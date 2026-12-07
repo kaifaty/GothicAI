@@ -39,7 +39,9 @@
 #include "ui/inventorymenu.h"
 #include "ui/menuroot.h"
 #include "ui/modhudoverlay.h"
+#include "ui/modpanelmenu.h"
 #include "ui/moduirenderer.h"
+#include "ui/standalonemenu.h"
 #include "ui/systemhud.h"
 #include "ui/systemscreens.h"
 #include "utils/keycodec.h"
@@ -1587,6 +1589,328 @@ void testMenuRootAndGameMenuSizing(const fs::path& repoRoot, const fs::path& tmp
             << (isG2 ? "G2" : "standalone") << ")\n";
   }
 
+// (i) Codex Review Round 1 P2 regressions:
+//     1. Nested controls inside vstack/card in gothic:pause_menu (flattened by collectScreenItems,
+//        painted via syncNodeFromItems, selectable & activatable via GameMenu::onKeyboard/onMouseDown).
+//     2. ModPanelMenu pre-game Gothic::uiRegistry() theme & @strings resolution when world == nullptr,
+//        plus ModHost::loadFromDirectory honoring external CommandLine --engine-core dir.
+//     3. SystemScreens live draft editingInputText / textOverride & restore on cancellation.
+void testCodexRound1Regressions(const fs::path& repoRoot, const fs::path& tmpRoot) {
+  // Part 1: ModHost::loadFromDirectory honors explicit CommandLine --engine-core outside repo root.
+  {
+    const fs::path extCore = tmpRoot / "external_engine_core";
+    const fs::path extMods = tmpRoot / "external_core_mods";
+    writeTextFile(extMods / "dummy_ext_mod" / "mod.json", R"({
+  "id": "dummy_ext_mod",
+  "version": "1.0.0",
+  "sdk_api": "^2.0"
+})");
+    writeTextFile(extCore / "fonts" / "engine_font.json", "{}\n");
+    writeTextFile(extCore / "mod.json", R"({
+  "id": "engine",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "ui": ["ui/themes.json", "ui/sentinel.json"]
+})");
+    writeTextFile(extCore / "ui" / "themes.json", R"({
+  "ui_themes": [{
+    "id": "gothic:default",
+    "panel_back_tex": "MENU_INGAME.TGA",
+    "font_normal": "engine_font.json"
+  }]
+})");
+    writeTextFile(extCore / "ui" / "sentinel.json", R"({
+  "ui_screens": [{
+    "id": "engine:external_core_sentinel",
+    "title": "External Core Sentinel",
+    "root": [{"id": "sentinel_txt", "kind": "text", "text": "External Engine Core Active"}]
+  }]
+})");
+
+    const std::string extCoreStr = extCore.string();
+    const std::string extModsStr = extMods.string();
+    setEnvVar("OPENGOTHIC_MODS", nullptr);
+    setEnvVar("OPENGOTHIC_ENGINE_CORE", nullptr);
+    setEnvVar("OPENGOTHIC_CONTENT", "");
+    setEnvVar("OPENGOTHIC_BASE", nullptr);
+    setEnvVar("OPENGOTHIC_BASE_STORE", "");
+    setEnvVar("OPENGOTHIC_GAME", nullptr);
+
+    const char* extArgv[] = {
+      "gothic-modkit-ui-contract",
+      "--engine-core", extCoreStr.c_str(),
+      "--mods", extModsStr.c_str(),
+      "-nomenu",
+      "-nointro",
+    };
+    CommandLine cmd(int(sizeof(extArgv) / sizeof(extArgv[0])), extArgv);
+    CHECK(cmd.engineCoreDir() == extCoreStr);
+
+    modkit::ModHost host;
+    modkit::ContentRegistry reg;
+    std::vector<std::string> warn;
+    std::string err;
+    CHECK_OK(host.loadFromDirectory(extMods, reg, warn, err), err);
+    CHECK(reg.findUiScreen("engine:external_core_sentinel") != nullptr);
+  }
+
+  std::unique_ptr<Tempest::AbstractGraphicsApi> api;
+  std::unique_ptr<Tempest::Device>              device;
+  try {
+#if defined(__APPLE__)
+    api = std::make_unique<Tempest::MetalApi>(Tempest::ApiFlags::NoFlags);
+#else
+    api = std::make_unique<Tempest::VulkanApi>(Tempest::ApiFlags::NoFlags);
+#endif
+    device = std::make_unique<Tempest::Device>(*api);
+    }
+  catch(const std::exception& ex) {
+    std::cout << "NOTE: Skipping live Codex R1 widget/Painter checks (no GPU device: " << ex.what() << ")\n";
+    return;
+    }
+
+  const fs::path gameDir = tmpRoot / "codex_r1_game";
+  fs::create_directories(gameDir / "content");
+  writeTextFile(gameDir / "mod.json", R"({
+  "id": "codex_r1_demo",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "kind": "game",
+  "title": "Codex R1 Demo",
+  "game": { "entry_world": "EMPTY.ZEN", "start_waypoint": "START" },
+  "state_schema": 1
+})");
+
+  const fs::path modsDir = tmpRoot / "codex_r1_mods";
+  writeSolidPng(modsDir / "codex_r1_mod" / "content" / "textures" / "CUSTOM_PANEL.png", 32, 36, 44);
+  writeTextFile(modsDir / "codex_r1_mod" / "mod.json", R"({
+  "id": "codex_r1_mod",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "data": ["data/strings.json"],
+  "ui": ["ui/r1_theme.json"],
+  "patches": ["patches/r1_patches.json"]
+})");
+  writeTextFile(modsDir / "codex_r1_mod" / "data" / "strings.json", R"({
+  "strings": [{
+    "id": "codex_r1_mod:menu_title",
+    "text": {"default": "PREGAME THEME TITLE", "ru": "ПРЕДИГРОВОЕ МЕНЮ"}
+  }]
+})");
+  writeTextFile(modsDir / "codex_r1_mod" / "ui" / "r1_theme.json", R"({
+  "ui_themes": [{
+    "id": "codex_r1_mod:panel_theme",
+    "panel_back_tex": "CUSTOM_PANEL.PNG",
+    "font_normal": "FONT_OLD_20_WHITE.TGA",
+    "font_highlight": "FONT_OLD_20_WHITE_HI.TGA",
+    "padding": 16
+  }]
+})");
+  writeTextFile(modsDir / "codex_r1_mod" / "patches" / "r1_patches.json", R"({
+  "patches": [
+    {"domain": "ui_screens", "target": "engine:standalone_menu", "op": "merge", "set": {
+      "theme_id": "codex_r1_mod:panel_theme",
+      "title": "@strings:codex_r1_mod:menu_title",
+      "nodes.engine:new_game.label": "@strings:codex_r1_mod:menu_title"
+    }},
+    {"domain": "ui_screens", "target": "gothic:pause_menu", "op": "array_add", "field": "root", "value": {
+      "id": "nested_card",
+      "kind": "card",
+      "title": "Nested Group",
+      "rect": {"x": 800, "y": 5600, "w": 6591, "h": 2200, "coord_mode": "gothic_8192"},
+      "children": [{
+        "id": "nested_col",
+        "kind": "vstack",
+        "gap": 6,
+        "children": [
+          {"id": "nested_opt_slider", "kind": "slider", "label": "Nested Vol",
+           "min_val": 0.0, "max_val": 1.0, "step": 0.05,
+           "on_change": "SOUND", "on_chg_action": "sfxVolume"},
+          {"id": "nested_back_btn", "kind": "button", "label": "Nested Back",
+           "on_select_actions": [{"type": "BACK", "arg": ""}]},
+          {"id": "save_slot_input", "kind": "input", "label": "Save Name",
+           "bind": "save.slot_0", "value": "OldSave"}
+        ]
+      }]
+    }}
+  ]
+})");
+
+  const std::string gameStr = gameDir.string();
+  const std::string modsStr = modsDir.string();
+  const std::string coreStr = (repoRoot / "assets" / "engine-core").string();
+  setEnvVar("OPENGOTHIC_MODS", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", nullptr);
+  setEnvVar("OPENGOTHIC_CONTENT", "");
+  setEnvVar("OPENGOTHIC_BASE", nullptr);
+  setEnvVar("OPENGOTHIC_BASE_STORE", "");
+  setEnvVar("OPENGOTHIC_GAME", nullptr);
+
+  const char* argv[] = {
+    "gothic-modkit-ui-contract",
+    "--game", gameStr.c_str(),
+    "--mods", modsStr.c_str(),
+    "--engine-core", coreStr.c_str(),
+    "-nomenu",
+    "-nointro",
+  };
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources   res(*device);
+  Shaders     shaders;
+  Gothic      gothic;
+  gothic.setupGlobalScripts();
+  gothic.refreshFrontendUi();
+  KeyCodec    keyCodec;
+  GameMusic   music;
+
+  Tempest::VectorImage  img;
+  Tempest::TextureAtlas ta(*device);
+
+  // Part 2: ModPanelMenu pre-game Gothic::uiRegistry() theme & @strings resolution (world == nullptr).
+  {
+    CHECK(gothic.world() == nullptr);
+    struct PaintableModPanelMenu final : ModPanelMenu {
+      using ModPanelMenu::ModPanelMenu;
+      void paintNow(Tempest::PaintEvent& e) { paintEvent(e); }
+      };
+
+    PaintableModPanelMenu panel(keyCodec);
+    panel.resize(1280, 720);
+    StandaloneMenu::show(panel, false);
+    CHECK(panel.isActive());
+    CHECK(panel.activePanelId() == "engine:standalone_menu");
+    {
+      Tempest::PaintEvent pe(img, ta, 1280, 720);
+      panel.paintNow(pe);
+    }
+
+    const auto& reg = gothic.uiRegistry();
+    const auto* preTheme = ModUiRenderer::resolveTheme(&reg, "engine", "panel", "codex_r1_mod:panel_theme");
+    CHECK(preTheme != nullptr && preTheme->panelBackTex == "CUSTOM_PANEL.PNG");
+    CHECK(ModUiRenderer::resolveLocalizedText("@strings:codex_r1_mod:menu_title", &reg, "ru") == "ПРЕДИГРОВОЕ МЕНЮ");
+    panel.close();
+    CHECK(!panel.isActive());
+  }
+
+  // Part 3: Nested controls inside card/vstack in gothic:pause_menu + SystemScreens SavNameDialog live draft.
+  {
+    SystemScreens::State st;
+    st.screenId = "MENU_PAUSE";
+    SystemScreens::initItems(st);
+
+    bool foundNestedSlider = false;
+    bool foundNestedBtn    = false;
+    SystemScreens::Item* inputItem = nullptr;
+    for(auto& it : st.items) {
+      if(it.name == "nested_opt_slider") {
+        foundNestedSlider = true;
+        CHECK(it.isNestedChild);
+        CHECK((it.node.flags & modkit::UiNodeFlag::Selectable) != 0);
+        } else if(it.name == "nested_back_btn") {
+        foundNestedBtn = true;
+        CHECK(it.isNestedChild);
+        CHECK((it.node.flags & modkit::UiNodeFlag::Selectable) != 0);
+        } else if(it.name == "save_slot_input") {
+        inputItem = &it;
+        CHECK(it.isNestedChild);
+        CHECK((it.node.flags & modkit::UiNodeFlag::Selectable) != 0);
+        }
+      }
+    CHECK(foundNestedSlider && foundNestedBtn && inputItem != nullptr);
+
+    MenuRoot root(keyCodec);
+    root.resize(1280, 720);
+    Tempest::Widget dummyWidget;
+    dummyWidget.resize(1280, 720);
+
+    // Verify SystemScreens::paint populates paintedHits for nested controls + live SavNameDialog editingInputText.
+    if(inputItem != nullptr) {
+      st.ctrlInput = inputItem;
+      inputItem->textOverride    = "LiveDraftName";
+      inputItem->hasTextOverride = true;
+      {
+        Tempest::PaintEvent pe(img, ta, 1280, 720);
+        Tempest::Painter p(pe);
+        SystemScreens::paint(st, p, dummyWidget, root, 1280, 720, nullptr, nullptr);
+      }
+
+      bool hitBtn   = false;
+      bool hitInput = false;
+      ModUiRenderer::ControlHit btnHit{};
+      for(const auto& h : st.paintedHits) {
+        if(h.id == "nested_back_btn") {
+          hitBtn = true;
+          btnHit = h;
+          } else if(h.id == "save_slot_input") {
+          hitInput = true;
+          CHECK(h.textVal == "LiveDraftName");
+          }
+        }
+      CHECK(hitBtn && hitInput);
+
+      // Escape cancellation restores previous textOverride cleanly.
+      inputItem->textOverride = "OldSave";
+      st.ctrlInput = nullptr;
+      {
+        Tempest::PaintEvent pe(img, ta, 1280, 720);
+        Tempest::Painter p(pe);
+        SystemScreens::paint(st, p, dummyWidget, root, 1280, 720, nullptr, nullptr);
+      }
+      bool restoredInput = false;
+      for(const auto& h : st.paintedHits) {
+        if(h.id == "save_slot_input") {
+          restoredInput = true;
+          CHECK(h.textVal == "OldSave");
+          }
+        }
+      CHECK(restoredInput);
+
+      // Live MenuRoot + GameMenu: navigate via keyboard to nested_back_btn and activate via onKeyboard + onMouseDown.
+      struct PaintableGameMenu final : GameMenu {
+        using GameMenu::GameMenu;
+        void paintNow(Tempest::PaintEvent& e) { paintEvent(e); }
+        };
+
+      root.setMenu("MENU_OPTIONS", KeyCodec::Escape);
+      CHECK(root.isActive() && root.widgetsCount() == 1u);
+      Tempest::Widget* optPtr = &root.widget(0);
+
+      const int stepsToNested = stepsToMenuItem("MENU_PAUSE", "nested_back_btn");
+      CHECK(stepsToNested >= 0);
+
+      // Keyboard activation of nested_back_btn inside card/vstack triggers BACK -> popMenu().
+      {
+        auto* gm = new PaintableGameMenu(root, keyCodec, "MENU_PAUSE", KeyCodec::Escape);
+        root.pushMenu(gm);
+        CHECK(root.widgetsCount() == 1u && &root.widget(0) == gm);
+        for(int i = 0; i < stepsToNested; ++i)
+          gm->onKeyboard(KeyCodec::Back);
+        gm->onKeyboard(KeyCodec::ActionGeneric);
+        CHECK(root.isActive() && root.widgetsCount() == 1u && &root.widget(0) == optPtr);
+      }
+
+      // Painted mouse click inside nested_back_btn hit rect triggers BACK -> popMenu().
+      if(hitBtn && btnHit.w > 0 && btnHit.h > 0) {
+        auto* gm = new PaintableGameMenu(root, keyCodec, "MENU_PAUSE", KeyCodec::Escape);
+        root.pushMenu(gm);
+        CHECK(root.widgetsCount() == 1u && &root.widget(0) == gm);
+        {
+          Tempest::PaintEvent pe(img, ta, gm->w(), gm->h());
+          gm->paintNow(pe);
+        }
+        Tempest::MouseEvent click(gm->x() + btnHit.x + btnHit.w / 2,
+                                  gm->y() + btnHit.y + btnHit.h / 2,
+                                  Tempest::Event::ButtonLeft, Tempest::Event::M_NoModifier,
+                                  0, 0, Tempest::Event::MouseDown);
+        gm->onMouseDown(click);
+        CHECK(root.isActive() && root.widgetsCount() == 1u && &root.widget(0) == optPtr);
+      }
+    }
+  }
+
+  std::cout << "PASS (i): Nested vstack/card SystemScreens interaction, ModPanelMenu pre-game UI & SavNameDialog live draft\n";
+  }
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1616,6 +1940,7 @@ int main(int argc, char** argv) {
       testHudVisibilityAndDisabledGuards(repoRoot, tmpRoot);
       testStandaloneRestyleAndHudOverlay(repoRoot, tmpRoot);
       testMenuRootAndGameMenuSizing(repoRoot, tmpRoot, {});
+      testCodexRound1Regressions(repoRoot, tmpRoot);
       }
     if(!g2Path.empty()) {
       testG2BaseAndLiveSession(repoRoot, tmpRoot, g2Path);

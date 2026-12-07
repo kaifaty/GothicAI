@@ -49,6 +49,8 @@ struct Item final {
   int32_t                      value          = 0;
   int32_t                      scroll         = 0;
   bool                         visible        = true;
+  bool                         isNestedChild  = false;
+  bool                         parentHidden   = false;
   bool                         hasTextOverride = false;
   std::string                  textOverride;
   std::string                  choiceOverride;

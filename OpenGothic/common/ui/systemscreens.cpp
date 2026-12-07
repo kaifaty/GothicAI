@@ -221,7 +221,8 @@ struct KeyEditDialog final : Dialog {
   };
 
 struct SavNameDialog final : Dialog {
-  explicit SavNameDialog(std::string& text) : text(text), text0(text) {
+  explicit SavNameDialog(std::string& text, Widget* repaintTarget = nullptr)
+    : text(text), text0(text), repaintTarget(repaintTarget) {
     setFocusPolicy(ClickFocus);
     setCursorShape(CursorShape::Hidden);
     setFocus(true);
@@ -236,27 +237,36 @@ struct SavNameDialog final : Dialog {
     update();
     if(e.key == Event::K_ESCAPE) {
       text = text0;
+      if(repaintTarget != nullptr)
+        repaintTarget->update();
       close();
       return;
       }
     if(e.key == Event::K_Return) {
       accepted = true;
+      if(repaintTarget != nullptr)
+        repaintTarget->update();
       close();
       return;
       }
     if(e.key == Event::K_Back && !text.empty()) {
       text.resize(GothicText::prevGrapheme(text, text.size()));
+      if(repaintTarget != nullptr)
+        repaintTarget->update();
       }
     }
   void textInputEvent(TextInputEvent& e) override {
     text.append(e.text);
     update();
+    if(repaintTarget != nullptr)
+      repaintTarget->update();
     }
   void paintEvent(PaintEvent&) override {}
   void paintShadow(PaintEvent&) override {}
 
   std::string& text;
   std::string  text0;
+  Widget*      repaintTarget = nullptr;
   bool         accepted = false;
   };
 
@@ -836,6 +846,10 @@ void execChgOption(State& st, Item& item, int slideDx) {
         item.value = 0;
       }
     Settings::setI(sec, opt, item.value);
+    } else if(item.node.kind == modkit::UiNodeKind::Toggle) {
+    updateItem(item);
+    item.value = (item.value == 0) ? 1 : 0;
+    Settings::setI(sec, opt, item.value);
     }
   (void)st;
   }
@@ -919,17 +933,24 @@ void execSingle(State& st, MenuRoot& owner, KeyCodec& keyCodec, Item& it, int sl
   if((it.node.kind == modkit::UiNodeKind::Input || it.node.kind == modkit::UiNodeKind::KeyBind) && slideDx == 0) {
     st.ctrlInput = &it;
     if(it.node.onChgAction.empty()) {
+      const std::string prevOverride = it.textOverride;
+      const bool        prevHasOver  = it.hasTextOverride;
       std::string draft = it.hasTextOverride ? it.textOverride : it.node.text;
       if(!it.savHdr.isCompatible() || !it.savCompatible)
         draft.clear();
-      SavNameDialog dlg{draft};
+      it.textOverride    = std::move(draft);
+      it.hasTextOverride = true;
+      owner.update();
+
+      SavNameDialog dlg{it.textOverride, &owner};
       dlg.resize(owner.size());
       dlg.exec();
       st.ctrlInput = nullptr;
-      if(!dlg.accepted)
+      if(!dlg.accepted) {
+        it.textOverride    = prevOverride;
+        it.hasTextOverride = prevHasOver;
         return;
-      it.textOverride    = std::move(draft);
-      it.hasTextOverride = true;
+        }
       } else if(hint == KeyCodec::K_Del) {
       keyCodec.clear(it.node.onChange, it.node.onChgAction);
       updateItem(it);
@@ -1158,6 +1179,69 @@ bool isStandaloneSystemNode(const modkit::UiNode& n) {
     }
   }
 
+std::string combineVisibleExpr(std::string_view parentVis, std::string_view childVis) {
+  if(parentVis.empty())
+    return std::string(childVis);
+  if(childVis.empty())
+    return std::string(parentVis);
+  return "(" + std::string(parentVis) + ") && (" + std::string(childVis) + ")";
+  }
+
+void collectScreenItems(const modkit::UiNode& node, bool nested, uint32_t inheritedFlags,
+                        bool inheritedHidden, std::string_view inheritedVis,
+                        std::vector<Item>& out) {
+  Item it;
+  it.name         = node.id;
+  it.node         = node;
+  it.isNestedChild = nested;
+  it.parentHidden = inheritedHidden;
+  it.node.flags  |= inheritedFlags;
+  if(nested && modkit::isInteractiveUiNode(it.node.kind))
+    it.node.flags |= modkit::UiNodeFlag::Selectable;
+  it.node.visibleWhen = combineVisibleExpr(inheritedVis, node.visibleWhen);
+  if(!nested && !node.texture.empty())
+    it.img = Resources::loadTexture(node.texture);
+  if(!nested && node.kind == modkit::UiNodeKind::List)
+    it.visible = false;
+  updateItem(it);
+  out.push_back(std::move(it));
+
+  if(!node.children.empty()) {
+    const uint32_t childFlags = inheritedFlags |
+        (node.flags & (modkit::UiNodeFlag::OnlyIngame | modkit::UiNodeFlag::OnlyOutgame | modkit::UiNodeFlag::Disabled));
+    const bool childHidden = inheritedHidden || isHidden(node);
+    const std::string childVis = combineVisibleExpr(inheritedVis, node.visibleWhen);
+    for(const auto& child : node.children)
+      collectScreenItems(child, true, childFlags, childHidden, childVis, out);
+    }
+  }
+
+void syncNodeFromItems(modkit::UiNode& node, const std::vector<Item>& items) {
+  if(!node.id.empty()) {
+    for(const auto& it : items) {
+      if(it.isNestedChild && it.name == node.id) {
+        if(it.hasTextOverride) {
+          node.text  = it.textOverride;
+          node.value = it.textOverride;
+          }
+        if(node.kind == modkit::UiNodeKind::Slider && !node.onChange.empty() && !node.onChgAction.empty() && Settings::exists()) {
+          node.numValue = Settings::getF(node.onChange, node.onChgAction);
+          } else if(node.kind == modkit::UiNodeKind::Toggle && !node.onChange.empty() && !node.onChgAction.empty()) {
+          node.checked = (it.value != 0);
+          } else if(node.kind == modkit::UiNodeKind::ChoiceBox) {
+          if(!it.choiceOverride.empty())
+            node.choiceText = it.choiceOverride;
+          if(!node.onChange.empty() && !node.onChgAction.empty())
+            node.selected = std::to_string(it.value);
+          }
+        break;
+        }
+      }
+    }
+  for(auto& child : node.children)
+    syncNodeFromItems(child, items);
+  }
+
 } // namespace
 
 std::string canonicalId(std::string_view menuName) {
@@ -1254,29 +1338,25 @@ void initItems(State& st) {
     }
 
   st.items.reserve(scr->root.size() + 2);
-  for(const auto& node : scr->root) {
-    Item it;
-    it.name = node.id;
-    it.node = node;
-    if(!node.texture.empty())
-      it.img = Resources::loadTexture(node.texture);
-    if(node.kind == modkit::UiNodeKind::List)
-      it.visible = false;
-    updateItem(it);
-    st.items.push_back(std::move(it));
-    }
+  for(const auto& node : scr->root)
+    collectScreenItems(node, false, modkit::UiNodeFlag::None, false, {}, st.items);
   }
 
 void reloadItems(State& st) {
   const auto* scr = findScreen(st.screenId);
   if(scr == nullptr)
     return;
+  std::vector<Item> fresh;
+  fresh.reserve(scr->root.size() + 2);
+  for(const auto& node : scr->root)
+    collectScreenItems(node, false, modkit::UiNodeFlag::None, false, {}, fresh);
+
   for(auto& it : st.items) {
-    for(const auto& node : scr->root) {
-      if(node.id == it.name) {
-        it.node = node;
-        if(!node.texture.empty())
-          it.img = Resources::loadTexture(node.texture);
+    for(const auto& src : fresh) {
+      if(src.name == it.name && src.isNestedChild == it.isNestedChild) {
+        it.node         = src.node;
+        it.parentHidden = src.parentHidden;
+        it.img          = src.img;
         updateItem(it);
         break;
         }
@@ -1427,6 +1507,9 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
   const std::string_view editId = (st.ctrlInput != nullptr)
       ? std::string_view(st.ctrlInput->name)
       : std::string_view{};
+  const std::string_view editText = (st.ctrlInput != nullptr)
+      ? std::string_view(st.ctrlInput->textOverride)
+      : std::string_view{};
 
   ModUiRenderer::UiDataResolver resolver;
   resolver.getString = [&](std::string_view key, std::string& out) -> bool {
@@ -1446,14 +1529,14 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
 
   ModUiRenderer::PaintContext ctx{
     p, scale, nullptr, nullptr, 0.f, nullptr, &st.paintedHits, nullptr, nullptr,
-    selId, st.hoveredId, {}, editId, {}, false, false, theme, &reg, locale, &resolver
+    selId, st.hoveredId, {}, editId, editText, (st.ctrlInput != nullptr), false, theme, &reg, locale, &resolver
     };
 
   const int clipTop = -widget.y();
   const int clipBot = owner.h() - widget.y();
 
   for(auto& it : st.items) {
-    if(!it.visible || it.name.empty() || isHidden(it.node))
+    if(it.isNestedChild || !it.visible || it.parentHidden || it.name.empty() || isHidden(it.node))
       continue;
     if(!it.node.visibleWhen.empty() && !ModUiRenderer::evaluateVisibleWhen(ctx, it.node))
       continue;
@@ -1465,7 +1548,13 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
     const int  szY = nr.h;
 
     if(isStandaloneSystemNode(it.node)) {
-      ModUiRenderer::paintNode(ctx, it.node, x, y, szX, szY, clipTop, clipBot);
+      if(!it.node.children.empty()) {
+        modkit::UiNode renderNode = it.node;
+        syncNodeFromItems(renderNode, st.items);
+        ModUiRenderer::paintNode(ctx, renderNode, x, y, szX, szY, clipTop, clipBot);
+        } else {
+        ModUiRenderer::paintNode(ctx, it.node, x, y, szX, szY, clipTop, clipBot);
+        }
       continue;
       }
 
@@ -1694,7 +1783,7 @@ void setSelection(State& st, int desired, int seek) {
   for(size_t step = 0; step < n; ++step) {
     const auto& item = st.items[size_t(cur)];
     const auto& node = item.node;
-    if(item.visible && !node.id.empty() && isSelectable(node) && isEnabled(node)) {
+    if(item.visible && !item.parentHidden && !node.id.empty() && isSelectable(node) && isEnabled(node)) {
       st.curItem = uint32_t(cur);
       for(const auto& act : node.onSelectActions) {
         if(act.kind == modkit::UiSelectActionKind::ExecuteCommands &&

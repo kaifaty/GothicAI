@@ -2,6 +2,7 @@
 #include "modcontent.h"
 #include "modhost_internal.h"
 
+#include "commandline.h"
 #include "savearchive.h"
 
 #include <lua.h>
@@ -815,7 +816,10 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
     registry.registerStockBase();
 
   // Layer 0: open assets/engine-core UI defaults before game/mod Pass 1 definitions.
-  if(const auto coreDir = findEngineCoreDir(); !coreDir.empty()) {
+  const std::string_view cliCoreDir = CommandLine::hasInstance()
+      ? CommandLine::inst().engineCoreDir()
+      : std::string_view{};
+  if(const auto coreDir = findEngineCoreDir(cliCoreDir); !coreDir.empty()) {
     std::error_code ec;
     const auto coreManifestPath = coreDir / "mod.json";
     bool loadedCoreUi = false;

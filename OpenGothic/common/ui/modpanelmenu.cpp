@@ -115,6 +115,7 @@ void ModPanelMenu::close() {
   rowScroll       = 0;
   bodyScrollPx    = 0;
   maxBodyScroll   = 0;
+  themeIdOverride.clear();
   previewRenderer.reset(true);
   update();
   }
@@ -127,7 +128,7 @@ void ModPanelMenu::onWorldChanged() {
 void ModPanelMenu::tick(uint64_t dt) {
   if(!active)
     return;
-  if(Gothic::inst().world() == nullptr) {
+  if(Gothic::inst().world() == nullptr && currentSpec.id != "engine:standalone_menu") {
     close();
     return;
     }
@@ -734,7 +735,9 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
   Painter p(e);
   const float scale = Gothic::interfaceScale(this);
   auto* world = Gothic::inst().world();
-  const modkit::ContentRegistry* reg = (world != nullptr) ? &world->contentRegistry() : nullptr;
+  const modkit::ContentRegistry* reg = (world != nullptr)
+      ? &world->contentRegistry()
+      : &Gothic::inst().uiRegistry();
   const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(reg, currentSpec.ownerMod, "panel", themeIdOverride);
   const std::string_view locale = ModUiRenderer::defaultLocale();
 
