@@ -4,6 +4,8 @@
 
 ## Как работает сейчас
 
+The model receives English instructions for appraising, proposing and withdrawing deals, including the guide and meeting hints. A cover story supplied in `cover.vouch` is speech and uses the game language.
+
 Для внутреннего контекста разговора сервер берёт английские описания из `characters.json`, `lore.json` и `places.json`. Например, Кавалорн получает один и тот же факт о пещере бандитов и в русском, и в польском сеансе. В старых наборах мира у факта может быть только исходный текст. В этом случае он остаётся доступен NPC. Оригинальные цитаты и реплики игрока сохраняют свой язык.
 
 Язык произносимых реплик задаёт сеанс игры (`game.language` / `GAME_LANG`, иначе язык установленного издания). Обычный разговор, быстрый ответ, сплетни и генерируемые квестовые диалоги получают это требование до вызова модели. Текст ответа отправляется в субтитры и синтез речи. Основной блок обстановки описывает на английском время, инвентарь, намерение и текущую реакцию тела. Имена предметов и персонажей берутся из игры. Восприятие и память описывают увиденное на английском. Время, место и источник отделяют личное наблюдение от показания свидетеля. Имена, слова героя и идентификаторы улик сохраняются при передаче модели. Перенос остальных служебных шаблонов на английский отслеживается в [#2076](https://github.com/kaifaty/GothicAI/issues/2076).
@@ -44,6 +46,8 @@ content-convert npc-snapshot "$WORK/base" "$WORK/snapshot"
 Copy `$WORK/snapshot/items.json` to the reference path on the machine running the AI server. The snapshot carries the English program fingerprint and covers 896 of 897 vanilla item constructors. The broken Eye of Innos uses game state and retains its in-game name. Keep the generated files outside git. Russian and Polish sessions use the same reference. The usual session language continues to govern NPC speech and subtitles.
 
 ## План и журнал
+
+2026-12-07. #2076. Migrated the deal tool descriptions and parameter help to English, including the variants for gate guards, truces, cover and bounty secrets.
 
 2026-12-07. #2076. Chest descriptions, tool instructions and inspection notes use English. A private reference from the English edition supplies item labels by script ID.
 

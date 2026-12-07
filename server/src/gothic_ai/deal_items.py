@@ -13,8 +13,8 @@ ITEM_LIST = {
     "items": {
         "type": "object",
         "properties": {
-            "item": {"type": "string", "description": "идентификатор предмета, золото — ITMI_GOLD"},
-            "count": {"type": "integer", "description": "сколько, не меньше 1"},
+            "item": {"type": "string", "description": "Item script ID, ITMI_GOLD for gold"},
+            "count": {"type": "integer", "description": "Quantity, at least 1"},
         },
         "required": ["item", "count"],
         "additionalProperties": False,
@@ -23,14 +23,14 @@ ITEM_LIST = {
 
 APPRAISE_TOOL = Tool(
     "appraise_deal",
-    "Узнать игровую цену названных вещей до торга, в том числе вещей, которые предлагает герой. "
-    "Укажи предметы и количества с каждой стороны. Получишь цену за штуку и сумму в золоте. "
-    "Оценка доступна независимо от того, у кого есть вещь.",
+    "Check game prices before bargaining, including for items offered by the hero. List items and "
+    "quantities for each side to get unit prices and totals in gold. You can appraise an item "
+    "regardless of who owns it.",
     {
         "type": "object",
         "properties": {
-            "npc_gives": {**ITEM_LIST, "description": "предметы с твоей стороны"},
-            "hero_gives": {**ITEM_LIST, "description": "предметы со стороны героя"},
+            "npc_gives": {**ITEM_LIST, "description": "Items you offer"},
+            "hero_gives": {**ITEM_LIST, "description": "Items the hero offers"},
         },
         "required": ["npc_gives", "hero_gives"],
         "additionalProperties": False,

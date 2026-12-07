@@ -190,7 +190,10 @@ async def test_where_it_may_lead_the_hero():
 async def test_it_is_told_it_may_lead_the_hero_unless_it_must_stay():
     guide, _, _, _, _ = _guide()
     await guide.prepare(MALETH)
-    assert (guide.situation(MALETH) or "").startswith("Можешь отвести героя к месту, если захочешь")
+    assert "guide the hero (lead)" in guide.situation(MALETH)
+    assert "meet" not in guide.situation(MALETH)
+    guide.meet_too = True
+    assert "arrange a meeting (meet)" in guide.situation(MALETH)
     await guide.prepare(XARDAS)  # the plot's: it stays where it is
     assert guide.situation(XARDAS) is None
 

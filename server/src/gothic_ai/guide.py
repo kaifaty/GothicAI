@@ -142,12 +142,12 @@ class Guide:
                 return None
             if self.meet_too:
                 return (
-                    "Можешь, если захочешь, отвести героя к месту (lead) или назначить ему встречу (meet): "
-                    "это условия сделки, даром или за плату. Где место и как туда пройти — where."
+                    "You can offer to guide the hero (lead) or arrange a meeting (meet) as part of a deal, "
+                    "for free or for payment. Use where to find the place and the route."
                 )
             return (
-                "Можешь отвести героя к месту, если захочешь: условие lead в сделке, даром или за плату. "
-                "Где место и как туда пройти — where."
+                "You can offer to guide the hero (lead) as part of a deal, for free or for payment. "
+                "Use where to find the place and the route."
             )
         if npc == "BDT_1014_BANDIT_L" and lead.way.place.id == "CASTLEMINE_HUT":
             return "Ты ведёшь героя к Декстеру за награду; " + (
