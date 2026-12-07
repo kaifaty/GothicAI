@@ -183,6 +183,8 @@ class RenderRig final {
     // the socket of a source node (ZS_RIGHTHAND) over the solved palette: M_bone(t) * offset; false - none
     bool             socket(std::string_view sourceNode, const Tempest::Matrix4x4* palette, Tempest::Matrix4x4& out) const;
     bool             socket(size_t sourceNode, const Tempest::Matrix4x4* palette, Tempest::Matrix4x4& out) const;
+    // Bind-pose matrix of a source socket (M_bone_bind * offset); false - none
+    bool             socketBind(size_t sourceNode, Tempest::Matrix4x4& out) const;
 
     // the source node a rig bone belongs to (the skin's points for the hit zones): its source, else the nearest
     // ancestor's, else the source's root node; size_t(-1) - no such bone
