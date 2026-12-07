@@ -118,10 +118,15 @@ class InventoryMenu : public Tempest::Widget {
     void          onTakeStuff();
     void          adjustScroll();
     void          drawAll   (Tempest::Painter& p, Npc& player, DrawPass pass);
+    void          drawInfoAt(Tempest::Painter& p, int x, int y, int dw, int dh,
+                             const Tempest::Texture2d* backTex, const class GthFont& fnt);
     void          drawItems (Tempest::Painter& p, DrawPass pass, const Page &inv, const PageLocal &sel, int x, int y, int wcount, int hcount);
     void          drawSlot  (Tempest::Painter& p, DrawPass pass, const Inventory::Iterator& it,
-                             const Page& page, const PageLocal &sel, int x, int y, size_t id);
+                             const Page& page, const PageLocal &sel, int x, int y, int cellW, int cellH,
+                             size_t id, const Tempest::Texture2d* slotTex, const Tempest::Texture2d* selTex);
     void          drawGold  (Tempest::Painter& p, Npc &player, int x, int y);
     void          drawHeader(Tempest::Painter& p, std::string_view title, int x, int y);
     void          drawInfo  (Tempest::Painter& p);
+
+    mutable size_t cachedVisRows = 0;
   };

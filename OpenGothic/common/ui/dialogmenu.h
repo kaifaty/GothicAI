@@ -48,7 +48,9 @@ class DialogMenu : public Tempest::Widget {
 
   protected:
     void paintEvent (Tempest::PaintEvent& e) override;
-    void paintChoice(Tempest::PaintEvent& e);
+    void paintChoice(Tempest::Painter& p, int rx, int ry, int rw, int rh,
+                     const Tempest::Texture2d* choiceTex, const class GthFont* hiFont,
+                     const class GthFont* normFont);
 
     void mouseDownEvent (Tempest::MouseEvent& event) override;
     void mouseWheelEvent(Tempest::MouseEvent& event) override;

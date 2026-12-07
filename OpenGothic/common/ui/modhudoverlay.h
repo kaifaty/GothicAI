@@ -17,6 +17,7 @@ class ModHudOverlay : public Tempest::Widget {
     ModHudOverlay();
 
     void setSuppressedCheck(std::function<bool()> fn) { suppressedFn = std::move(fn); }
+    void setThemeId(std::string id) { themeIdOverride = std::move(id); }
     void setWidget(const modkit::HudWidgetSpec& spec);
     void removeWidget(std::string_view id);
     void clearForMod(std::string_view modId);
@@ -30,6 +31,7 @@ class ModHudOverlay : public Tempest::Widget {
 
   private:
     const Tempest::Texture2d*                    backTex = nullptr;
+    std::string                                  themeIdOverride;
     std::function<bool()>                        suppressedFn;
     std::map<std::string, modkit::HudWidgetSpec> widgets;
   };

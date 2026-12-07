@@ -1,0 +1,46 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:dialog",
+      "theme_id": "gothic:default",
+      "title": "Dialog",
+      "bounds": { "x": 0, "y": 0, "w": 1920, "h": 1080, "coord_mode": "logical_px" },
+      "flags": ["OVERTOP"],
+      "root": [
+        {
+          "id": "dlg_ambient_back",
+          "kind": "image",
+          "texture": "DLG_AMBIENT.TGA",
+          "bind": "dialog.ambient_back",
+          "rect": { "x": 360, "y": 28, "w": 1200, "h": 140, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "dlg_subtitle",
+          "kind": "text",
+          "bind": "dialog.subtitle",
+          "font": "engine_font.json",
+          "align": "center",
+          "wrap": true,
+          "flags": ["MULTILINE"],
+          "rect": { "x": 390, "y": 42, "w": 1140, "h": 112, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "dlg_choice_back",
+          "kind": "image",
+          "texture": "DLG_CHOICE.TGA",
+          "bind": "dialog.choice_back",
+          "rect": { "x": 220, "y": 760, "w": 1480, "h": 280, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "dlg_choices",
+          "kind": "dialog_choices",
+          "bind": "dialog.choices",
+          "font": "engine_font.json",
+          "wrap": true,
+          "flags": ["SELECTABLE", "MULTILINE"],
+          "rect": { "x": 244, "y": 776, "w": 1432, "h": 248, "coord_mode": "logical_px" }
+        }
+      ]
+    }
+  ]
+}

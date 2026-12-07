@@ -6,6 +6,7 @@
 
 #include "gothic.h"
 #include "graphics/inventoryrenderer.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
 #include "utils/gthfont.h"
 #include "world/objects/item.h"
@@ -30,17 +31,6 @@ const GthFont& toneFont(modkit::PanelTone tone, const GthFont& fNorm,
   return fNorm;
   }
 
-Color toneAccentColor(modkit::PanelTone tone, float alpha) {
-  switch(tone) {
-    case modkit::PanelTone::Accent: return Color(0.88f, 0.56f, 0.18f, alpha);
-    case modkit::PanelTone::Good:   return Color(0.38f, 0.72f, 0.30f, alpha);
-    case modkit::PanelTone::Warn:   return Color(0.82f, 0.24f, 0.18f, alpha);
-    case modkit::PanelTone::Muted:  return Color(0.48f, 0.50f, 0.54f, alpha);
-    case modkit::PanelTone::Normal: return Color(0.76f, 0.60f, 0.28f, alpha);
-    }
-  return Color(0.76f, 0.60f, 0.28f, alpha);
-  }
-
 std::string formatSliderValue(float v, std::string_view unit) {
   char buf[64] = {};
   const float rounded = std::round(v);
@@ -63,7 +53,9 @@ int baseLineH(const GthFont& fnt, float scale, bool compact) {
                   int((compact ? 20 : 24) * scale));
   }
 
-int defaultGapPx(float scale, bool compact) {
+int defaultGapPx(const modkit::UiThemeDef* theme, float scale, bool compact) {
+  if(theme != nullptr && theme->gap >= 0 && !compact)
+    return spx(theme->gap, scale);
   return int((compact ? 6 : 8) * scale);
   }
 
@@ -140,7 +132,8 @@ void drawFrame(Painter& p, int x, int y, int w, int h, int ruleH, const Color& c
 
 bool ModUiRenderer::containsItemPreview(const std::vector<modkit::UiNode>& nodes) noexcept {
   for(const auto& n : nodes) {
-    if(n.kind == modkit::UiNodeKind::ItemPreview)
+    if(n.kind == modkit::UiNodeKind::ItemPreview ||
+       (n.kind == modkit::UiNodeKind::ItemGrid && n.show3dPreview))
       return true;
     if(containsItemPreview(n.children))
       return true;
@@ -150,11 +143,21 @@ bool ModUiRenderer::containsItemPreview(const std::vector<modkit::UiNode>& nodes
 
 void ModUiRenderer::collectControls(const std::vector<modkit::UiNode>& nodes,
                                     std::vector<std::pair<std::string, bool>>& out) {
+  collectControls(nodes, out, nullptr);
+  }
+
+void ModUiRenderer::collectControls(const std::vector<modkit::UiNode>& nodes,
+                                    std::vector<std::pair<std::string, bool>>& out,
+                                    const PaintContext* visibilityCtx) {
   for(const auto& n : nodes) {
-    if(modkit::isInteractiveUiNode(n.kind) && !n.id.empty())
-      out.emplace_back(n.id, n.enabled);
+    if(visibilityCtx != nullptr && !evaluateVisibleWhen(*visibilityCtx, n))
+      continue;
+    if(modkit::isInteractiveUiNode(n.kind) && !n.id.empty()) {
+      const bool en = n.enabled && ((n.flags & modkit::UiNodeFlag::Disabled) == 0);
+      out.emplace_back(n.id, en);
+      }
     if(!n.children.empty())
-      collectControls(n.children, out);
+      collectControls(n.children, out, visibilityCtx);
     }
   }
 
@@ -173,12 +176,25 @@ const modkit::UiNode* ModUiRenderer::findNodeById(const std::vector<modkit::UiNo
 
 int ModUiRenderer::measureList(const std::vector<modkit::UiNode>& nodes, int availW,
                                float scale, bool compact, int defaultGap) {
+  return measureList(nodes, availW, scale, compact, defaultGap, nullptr, nullptr, "default");
+  }
+
+int ModUiRenderer::measureNode(const modkit::UiNode& node, int availW,
+                               float scale, bool compact) {
+  return measureNode(node, availW, scale, compact, nullptr, nullptr, "default");
+  }
+
+int ModUiRenderer::measureList(const std::vector<modkit::UiNode>& nodes, int availW,
+                               float scale, bool compact, int defaultGap,
+                               const modkit::UiThemeDef* theme,
+                               const modkit::ContentRegistry* registry,
+                               std::string_view locale) {
   if(nodes.empty())
     return 0;
-  const int gap = (defaultGap >= 0) ? defaultGap : defaultGapPx(scale, compact);
+  const int gap = (defaultGap >= 0) ? defaultGap : defaultGapPx(theme, scale, compact);
   int total = 0;
   for(size_t i = 0; i < nodes.size(); ++i) {
-    total += measureNode(nodes[i], availW, scale, compact);
+    total += measureNode(nodes[i], availW, scale, compact, theme, registry, locale);
     if(i + 1 < nodes.size())
       total += gap;
     }
@@ -186,19 +202,22 @@ int ModUiRenderer::measureList(const std::vector<modkit::UiNode>& nodes, int ava
   }
 
 int ModUiRenderer::measureNode(const modkit::UiNode& node, int availW,
-                               float scale, bool compact) {
-  const auto& fNorm = Resources::font(Resources::FontType::Normal, scale);
-  const auto& fHi   = Resources::font(Resources::FontType::Hi,     scale);
-  const auto& fRed  = Resources::font(Resources::FontType::Red,    scale);
+                               float scale, bool compact,
+                               const modkit::UiThemeDef* theme,
+                               const modkit::ContentRegistry* registry,
+                               std::string_view locale) {
+  const auto& fNorm = resolveFont(theme, node.font, int(Resources::FontType::Normal), scale);
+  const auto& fHi   = resolveFont(theme, node.font, int(Resources::FontType::Hi),     scale);
+  const auto& fRed  = resolveFont(theme, node.font, int(Resources::FontType::Red),    scale);
   const int   lineH = baseLineH(fNorm, scale, compact);
-  const int   dGap  = defaultGapPx(scale, compact);
+  const int   dGap  = defaultGapPx(theme, scale, compact);
 
   switch(node.kind) {
     case modkit::UiNodeKind::VStack: {
       const int pad = (node.pad >= 0) ? spx(node.pad, scale) : 0;
       const int gap = (node.gap >= 0) ? spx(node.gap, scale) : dGap;
       const int innerW = std::max(1, availW - pad * 2);
-      return pad * 2 + measureList(node.children, innerW, scale, compact, gap);
+      return pad * 2 + measureList(node.children, innerW, scale, compact, gap, theme, registry, locale);
       }
     case modkit::UiNodeKind::HStack: {
       const int pad = (node.pad >= 0) ? spx(node.pad, scale) : 0;
@@ -207,11 +226,14 @@ int ModUiRenderer::measureNode(const modkit::UiNode& node, int availW,
       const auto colW  = computeHStackWidths(node.children, innerW, gap, scale);
       int maxH = 0;
       for(size_t i = 0; i < node.children.size(); ++i)
-        maxH = std::max(maxH, measureNode(node.children[i], colW[i], scale, compact));
+        maxH = std::max(maxH, measureNode(node.children[i], colW[i], scale, compact, theme, registry, locale));
       return pad * 2 + maxH;
       }
     case modkit::UiNodeKind::Card: {
-      const int pad = (node.pad >= 0) ? spx(node.pad, scale) : int((compact ? 8 : 10) * scale);
+      const int defPad = (theme != nullptr && theme->padding >= 0 && !compact)
+          ? spx(theme->padding, scale)
+          : int((compact ? 8 : 10) * scale);
+      const int pad = (node.pad >= 0) ? spx(node.pad, scale) : defPad;
       const int gap = (node.gap >= 0) ? spx(node.gap, scale) : dGap;
       const int innerW = std::max(1, availW - pad * 2);
       int h = pad * 2;
@@ -220,15 +242,16 @@ int ModUiRenderer::measureNode(const modkit::UiNode& node, int availW,
         if(!node.children.empty())
           h += int(4 * scale);
         }
-      h += measureList(node.children, innerW, scale, compact, gap);
+      h += measureList(node.children, innerW, scale, compact, gap, theme, registry, locale);
       return h;
       }
     case modkit::UiNodeKind::Text: {
       const auto& fnt = toneFont(node.tone, fNorm, fHi, fRed);
-      if(node.text.empty())
+      const std::string txt = resolveLocalizedText(node.text, registry, locale);
+      if(txt.empty())
         return int(fnt.pixelSize());
       if(node.wrap && availW > 0) {
-        const auto sz = fnt.textSize(availW, node.text);
+        const auto sz = fnt.textSize(availW, txt);
         return std::max(int(fnt.pixelSize()), sz.h) + int(2 * scale);
         }
       return int(fnt.pixelSize()) + int(4 * scale);
@@ -287,6 +310,13 @@ int ModUiRenderer::measureNode(const modkit::UiNode& node, int availW,
       const int lblH   = node.label.empty() ? 0 : (int(fNorm.pixelSize()) + int(4 * scale));
       return lblH + boxH;
       }
+    case modkit::UiNodeKind::ItemGrid:
+    case modkit::UiNodeKind::SaveSlotList:
+    case modkit::UiNodeKind::DocumentView:
+    case modkit::UiNodeKind::DialogChoices:
+    case modkit::UiNodeKind::KeyBind:
+    case modkit::UiNodeKind::ChoiceBox:
+      return measureSystemNode(node, availW, scale, compact, theme, registry, locale);
     }
   return lineH;
   }
@@ -295,14 +325,18 @@ void ModUiRenderer::paintList(PaintContext& ctx, const std::vector<modkit::UiNod
                               int x, int y, int w, int clipTop, int clipBottom, int defaultGap) {
   if(nodes.empty())
     return;
-  const int gap = (defaultGap >= 0) ? defaultGap : defaultGapPx(ctx.scale, ctx.compact);
+  const int gap = (defaultGap >= 0) ? defaultGap : defaultGapPx(ctx.theme, ctx.scale, ctx.compact);
   int cy = y;
+  bool anyPrev = false;
   for(size_t i = 0; i < nodes.size(); ++i) {
-    const int ch = measureNode(nodes[i], w, ctx.scale, ctx.compact);
+    if(!evaluateVisibleWhen(ctx, nodes[i]))
+      continue;
+    if(anyPrev)
+      cy += gap;
+    const int ch = measureNode(nodes[i], w, ctx.scale, ctx.compact, ctx.theme, ctx.registry, ctx.locale);
     paintNode(ctx, nodes[i], x, cy, w, ch, clipTop, clipBottom);
     cy += ch;
-    if(i + 1 < nodes.size())
-      cy += gap;
+    anyPrev = true;
     }
   }
 
@@ -310,14 +344,27 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
                               int x, int y, int w, int h, int clipTop, int clipBottom) {
   if(y + h <= clipTop || y >= clipBottom)
     return;
+  if(!evaluateVisibleWhen(ctx, node))
+    return;
+
+  // Two-pass DrawPass::Front only draws ItemGrid overlays and traverses containers.
+  if(ctx.drawPass == DrawPass::Front &&
+     node.kind != modkit::UiNodeKind::VStack &&
+     node.kind != modkit::UiNodeKind::HStack &&
+     node.kind != modkit::UiNodeKind::Card &&
+     node.kind != modkit::UiNodeKind::ItemGrid)
+    return;
 
   Painter&    p     = ctx.painter;
   const float scale = ctx.scale;
-  const auto& fNorm = Resources::font(Resources::FontType::Normal, scale);
-  const auto& fHi   = Resources::font(Resources::FontType::Hi,     scale);
-  const auto& fRed  = Resources::font(Resources::FontType::Red,    scale);
+  const auto& fNorm = resolveFont(ctx.theme, node.font, int(Resources::FontType::Normal), scale);
+  const auto& fHi   = resolveFont(ctx.theme, node.font, int(Resources::FontType::Hi),     scale);
+  const auto& fRed  = resolveFont(ctx.theme, node.font, int(Resources::FontType::Red),    scale);
+  const auto& fDis  = resolveFont(ctx.theme, node.font, int(Resources::FontType::Disabled), scale);
   const int   ruleH = std::max(1, int(scale));
-  const int   dGap  = defaultGapPx(scale, ctx.compact);
+  const int   dGap  = defaultGapPx(ctx.theme, scale, ctx.compact);
+  const bool  isEn  = node.enabled && ((node.flags & modkit::UiNodeFlag::Disabled) == 0);
+  const Color accentBase = resolveAccentColor(ctx.theme, node.tone, 0.90f);
 
   switch(node.kind) {
     case modkit::UiNodeKind::VStack: {
@@ -334,38 +381,47 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const auto colW  = computeHStackWidths(node.children, innerW, gap, scale);
       int cx = x + pad;
       for(size_t i = 0; i < node.children.size(); ++i) {
-        const int ch = measureNode(node.children[i], colW[i], scale, ctx.compact);
-        paintNode(ctx, node.children[i], cx, y + pad, colW[i], ch, clipTop, clipBottom);
+        if(evaluateVisibleWhen(ctx, node.children[i])) {
+          const int ch = measureNode(node.children[i], colW[i], scale, ctx.compact,
+                                     ctx.theme, ctx.registry, ctx.locale);
+          paintNode(ctx, node.children[i], cx, y + pad, colW[i], ch, clipTop, clipBottom);
+          }
         cx += colW[i] + gap;
         }
       break;
       }
 
     case modkit::UiNodeKind::Card: {
-      const int pad = (node.pad >= 0) ? spx(node.pad, scale) : int((ctx.compact ? 8 : 10) * scale);
+      const int defPad = (ctx.theme != nullptr && ctx.theme->padding >= 0 && !ctx.compact)
+          ? spx(ctx.theme->padding, scale)
+          : int((ctx.compact ? 8 : 10) * scale);
+      const int pad = (node.pad >= 0) ? spx(node.pad, scale) : defPad;
       const int gap = (node.gap >= 0) ? spx(node.gap, scale) : dGap;
       const int drawTop = std::max(y, clipTop);
       const int drawBot = std::min(y + h, clipBottom);
-      if(drawBot > drawTop) {
-        p.setBrush(Brush(Color(0.05f, 0.04f, 0.03f, 0.58f), Painter::Alpha));
+      const std::string titleTxt = resolveLocalizedText(node.title, ctx.registry, ctx.locale);
+      if(ctx.drawPass != DrawPass::Front && drawBot > drawTop &&
+         (node.flags & modkit::UiNodeFlag::Transparent) == 0) {
+        const float op = (ctx.theme != nullptr) ? ctx.theme->opacity : 1.f;
+        p.setBrush(Brush(Color(0.05f, 0.04f, 0.03f, 0.58f * op), Painter::Alpha));
         p.drawRect(x, drawTop, w, drawBot - drawTop);
         if(y >= clipTop && y + h <= clipBottom)
-          drawFrame(p, x, y, w, h, ruleH, toneAccentColor(node.tone, 0.42f));
+          drawFrame(p, x, y, w, h, ruleH, resolveAccentColor(ctx.theme, node.tone, 0.42f));
         if(node.tone == modkit::PanelTone::Accent || node.tone == modkit::PanelTone::Good ||
            node.tone == modkit::PanelTone::Warn) {
-          p.setBrush(Brush(toneAccentColor(node.tone, 0.85f), Painter::Alpha));
+          p.setBrush(Brush(resolveAccentColor(ctx.theme, node.tone, 0.85f), Painter::Alpha));
           p.drawRect(x, drawTop, std::max(2, int(3 * scale)), drawBot - drawTop);
           }
         }
       int cy = y + pad;
       const int innerX = x + pad;
       const int innerW = std::max(1, w - pad * 2);
-      if(!node.title.empty()) {
+      if(!titleTxt.empty()) {
         const int titleBase = cy + int(fHi.pixelSize());
-        if(cy >= clipTop && titleBase <= clipBottom) {
+        if(ctx.drawPass != DrawPass::Front && cy >= clipTop && titleBase <= clipBottom) {
           const auto& tf = (node.tone == modkit::PanelTone::Warn) ? fRed : fHi;
-          tf.drawText(p, innerX, titleBase, tf.elideText(node.title, innerW));
-          p.setBrush(Brush(toneAccentColor(node.tone, 0.35f), Painter::Alpha));
+          tf.drawText(p, innerX, titleBase, tf.elideText(titleTxt, innerW));
+          p.setBrush(Brush(resolveAccentColor(ctx.theme, node.tone, 0.35f), Painter::Alpha));
           p.drawRect(innerX, titleBase + int(4 * scale), innerW, ruleH);
           }
         cy += int(fHi.pixelSize()) + int(6 * scale);
@@ -379,20 +435,22 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
     case modkit::UiNodeKind::Text: {
       if(y < clipTop || y + int(fNorm.pixelSize()) > clipBottom)
         break;
-      const auto& fnt = toneFont(node.tone, fNorm, fHi, fRed);
-      if(node.text.empty())
+      const auto& fnt = !isEn ? fDis : toneFont(node.tone, fNorm, fHi, fRed);
+      const std::string txt = resolveNodeText(ctx, node, node.text);
+      if(txt.empty())
         break;
       if(node.wrap) {
-        const AlignFlag align = (node.align == modkit::UiAlign::Center)
+        const AlignFlag align = (node.align == modkit::UiAlign::Center ||
+                                 (node.flags & modkit::UiNodeFlag::Centered) != 0)
             ? AlignHCenter
             : (node.align == modkit::UiAlign::Right ? AlignRight : AlignLeft);
         const int availH = std::max(int(fnt.pixelSize()), std::min(h, clipBottom - y));
-        fnt.drawText(p, x, y + int(fnt.pixelSize()), w, availH, node.text, align);
+        fnt.drawText(p, x, y + int(fnt.pixelSize()), w, availH, txt, align);
         } else {
-        const std::string line = fnt.elideText(node.text, w);
+        const std::string line = fnt.elideText(txt, w);
         const int tw = fnt.textSize(line).w;
         int tx = x;
-        if(node.align == modkit::UiAlign::Center)
+        if(node.align == modkit::UiAlign::Center || (node.flags & modkit::UiNodeFlag::Centered) != 0)
           tx = x + std::max(0, (w - tw) / 2);
         else if(node.align == modkit::UiAlign::Right)
           tx = x + std::max(0, w - tw);
@@ -409,15 +467,17 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
           : (node.tone == modkit::PanelTone::Muted ? fNorm : fHi);
       const auto& lblFnt = (node.tone == modkit::PanelTone::Warn) ? fRed : fNorm;
       const int baseY    = y + (h + int(fNorm.pixelSize())) / 2 - int(1 * scale);
-      if(!node.value.empty()) {
-        const int vw = std::min(w / 2 + int(40 * scale), valFnt.textSize(node.value).w);
-        const std::string valTxt = valFnt.elideText(node.value, vw);
+      const std::string lbl = resolveLocalizedText(node.label, ctx.registry, ctx.locale);
+      const std::string val = resolveNodeText(ctx, node, node.value);
+      if(!val.empty()) {
+        const int vw = std::min(w / 2 + int(40 * scale), valFnt.textSize(val).w);
+        const std::string valTxt = valFnt.elideText(val, vw);
         const int realVw = valFnt.textSize(valTxt).w;
         const int maxLblW = std::max(int(36 * scale), w - realVw - int(8 * scale));
-        lblFnt.drawText(p, x, baseY, lblFnt.elideText(node.label, maxLblW));
+        lblFnt.drawText(p, x, baseY, lblFnt.elideText(lbl, maxLblW));
         valFnt.drawText(p, x + w - realVw, baseY, valTxt);
         } else {
-        lblFnt.drawText(p, x, baseY, lblFnt.elideText(node.label, w));
+        lblFnt.drawText(p, x, baseY, lblFnt.elideText(lbl, w));
         }
       break;
       }
@@ -425,23 +485,34 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
     case modkit::UiNodeKind::Bar: {
       if(y < clipTop || y + h > clipBottom)
         break;
+      float progress = node.progress;
+      if(!node.bind.empty() && ctx.resolver != nullptr && ctx.resolver->getFloat) {
+        float bv = progress;
+        if(ctx.resolver->getFloat(node.bind, bv) && std::isfinite(bv))
+          progress = std::clamp(bv, 0.f, 1.f);
+        }
+      const std::string lbl = resolveLocalizedText(node.label, ctx.registry, ctx.locale);
+      const std::string txt = resolveNodeText(ctx, node, node.text);
+
       const int trackH = (node.height > 0)
           ? std::max(int(8 * scale), spx(node.height, scale))
           : int((ctx.compact ? 11 : 14) * scale);
       int trackY = y;
-      if(!node.label.empty() || !node.text.empty()) {
+      if(!lbl.empty() || !txt.empty()) {
         const int baseY = y + int(fNorm.pixelSize());
         const auto& vf  = toneFont(node.tone, fHi, fHi, fRed);
-        if(!node.text.empty()) {
-          const int tw = vf.textSize(node.text).w;
+        if(!txt.empty()) {
+          const int tw = vf.textSize(txt).w;
           const int maxLblW = std::max(int(32 * scale), w - tw - int(8 * scale));
-          if(!node.label.empty())
-            fNorm.drawText(p, x, baseY, fNorm.elideText(node.label, maxLblW));
-          vf.drawText(p, x + w - tw, baseY, node.text);
+          if(!lbl.empty())
+            fNorm.drawText(p, x, baseY, fNorm.elideText(lbl, maxLblW));
+          vf.drawText(p, x + w - tw, baseY, txt);
           } else {
-          fNorm.drawText(p, x, baseY, fNorm.elideText(node.label, w));
+          fNorm.drawText(p, x, baseY, fNorm.elideText(lbl, w));
           }
         trackY = y + int(fNorm.pixelSize()) + int(4 * scale);
+        } else if(h > trackH) {
+        trackY = y;
         }
 
       p.setBrush(Brush(Color(0.04f, 0.03f, 0.025f, 0.86f), Painter::Alpha));
@@ -450,9 +521,9 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const int inset  = std::max(1, int(2 * scale));
       const int innerW = std::max(0, w - inset * 2);
       const int innerH = std::max(1, trackH - inset * 2);
-      const int fillW  = int(std::lround(float(innerW) * std::clamp(node.progress, 0.f, 1.f)));
+      const int fillW  = int(std::lround(float(innerW) * std::clamp(progress, 0.f, 1.f)));
       if(fillW > 0) {
-        p.setBrush(Brush(toneAccentColor(node.tone, 0.90f), Painter::Alpha));
+        p.setBrush(Brush(accentBase, Painter::Alpha));
         p.drawRect(x + inset, trackY + inset, fillW, innerH);
         const int sheenH = std::max(1, innerH / 3);
         p.setBrush(Brush(Color(1.f, 0.95f, 0.85f, 0.16f), Painter::Alpha));
@@ -468,7 +539,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const auto& bf = toneFont(node.tone, fNorm, fHi, fRed);
       const int padX = int((ctx.compact ? 8 : 10) * scale);
       const int maxTxtW = std::max(int(24 * scale), w - padX * 2);
-      const std::string txt = bf.elideText(node.text, maxTxtW);
+      const std::string txt = bf.elideText(resolveNodeText(ctx, node, node.text), maxTxtW);
       const int tw = bf.textSize(txt).w;
       const int bw = std::min(w, tw + padX * 2);
       int bx = x;
@@ -477,10 +548,10 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       else if(node.align == modkit::UiAlign::Right)
         bx = x + std::max(0, w - bw);
 
-      p.setBrush(Brush(toneAccentColor(node.tone, 0.22f), Painter::Alpha));
+      p.setBrush(Brush(resolveAccentColor(ctx.theme, node.tone, 0.22f), Painter::Alpha));
       p.drawRect(bx, y, bw, h);
-      drawFrame(p, bx, y, bw, h, ruleH, toneAccentColor(node.tone, 0.58f));
-      p.setBrush(Brush(toneAccentColor(node.tone, 0.90f), Painter::Alpha));
+      drawFrame(p, bx, y, bw, h, ruleH, resolveAccentColor(ctx.theme, node.tone, 0.58f));
+      p.setBrush(Brush(accentBase, Painter::Alpha));
       p.drawRect(bx, y, std::max(2, int(3 * scale)), h);
       const int baseY = y + (h + int(bf.pixelSize())) / 2 - int(1 * scale);
       bf.drawText(p, bx + (bw - tw) / 2, baseY, txt);
@@ -492,31 +563,42 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         break;
       const bool sel = !node.id.empty() && ctx.selectedControlId == node.id;
       const bool hov = !node.id.empty() && ctx.hoveredControlId  == node.id;
-      if(sel && node.enabled) {
-        p.setBrush(Brush(Color(0.36f, 0.26f, 0.11f, 0.65f), Painter::Alpha));
-        p.drawRect(x, y, w, h);
-        p.setBrush(Brush(toneAccentColor(node.tone, 0.92f), Painter::Alpha));
-        p.drawRect(x, y, std::max(2, int(3 * scale)), h);
-        } else if(hov && node.enabled) {
-        p.setBrush(Brush(Color(0.24f, 0.19f, 0.12f, 0.55f), Painter::Alpha));
-        p.drawRect(x, y, w, h);
-        } else {
-        p.setBrush(Brush(Color(0.14f, 0.11f, 0.08f, 0.45f), Painter::Alpha));
-        p.drawRect(x, y, w, h);
+      if((node.flags & modkit::UiNodeFlag::Transparent) == 0) {
+        if(sel && isEn) {
+          p.setBrush(Brush(Color(0.36f, 0.26f, 0.11f, 0.65f), Painter::Alpha));
+          p.drawRect(x, y, w, h);
+          p.setBrush(Brush(resolveAccentColor(ctx.theme, node.tone, 0.92f), Painter::Alpha));
+          p.drawRect(x, y, std::max(2, int(3 * scale)), h);
+          } else if(hov && isEn) {
+          p.setBrush(Brush(Color(0.24f, 0.19f, 0.12f, 0.55f), Painter::Alpha));
+          p.drawRect(x, y, w, h);
+          } else {
+          p.setBrush(Brush(Color(0.14f, 0.11f, 0.08f, 0.45f), Painter::Alpha));
+          p.drawRect(x, y, w, h);
+          }
+        drawFrame(p, x, y, w, h, ruleH,
+                  sel ? resolveAccentColor(ctx.theme, node.tone, 0.72f)
+                      : Color(0.62f, 0.50f, 0.34f, 0.35f));
         }
-      drawFrame(p, x, y, w, h, ruleH,
-                sel ? toneAccentColor(node.tone, 0.72f) : Color(0.62f, 0.50f, 0.34f, 0.35f));
 
-      const auto& bf = !node.enabled ? fRed : ((sel || hov) ? fHi : toneFont(node.tone, fNorm, fHi, fRed));
-      const std::string lbl = bf.elideText(node.label.empty() ? node.id : node.label, std::max(1, w - int(12 * scale)));
+      const auto& bf = !isEn ? fRed : ((sel || hov) ? fHi : toneFont(node.tone, fNorm, fHi, fRed));
+      const std::string rawCap = node.label.empty() ? (node.text.empty() ? node.id : node.text) : node.label;
+      const std::string lbl = bf.elideText(resolveNodeText(ctx, node, rawCap), std::max(1, w - int(12 * scale)));
       const int lw = bf.textSize(lbl).w;
       const int baseY = y + (h + int(bf.pixelSize())) / 2 - int(1 * scale);
-      bf.drawText(p, x + (w - lw) / 2, baseY, lbl);
+      int tx = x + (w - lw) / 2;
+      if(node.align == modkit::UiAlign::Left && (node.flags & modkit::UiNodeFlag::Centered) == 0 && !node.rect.hasRect)
+        tx = x + (w - lw) / 2;
+      else if(node.align == modkit::UiAlign::Left && node.rect.hasRect && (node.flags & modkit::UiNodeFlag::Centered) == 0)
+        tx = x + int(6 * scale);
+      else if(node.align == modkit::UiAlign::Right)
+        tx = x + std::max(0, w - lw - int(6 * scale));
+      bf.drawText(p, tx, baseY, lbl);
       if(ctx.controlHits != nullptr && !node.id.empty()) {
         ControlHit hit;
         hit.kind    = modkit::UiNodeKind::Button;
         hit.id      = node.id;
-        hit.enabled = node.enabled;
+        hit.enabled = isEn;
         hit.x = x; hit.y = y; hit.w = w; hit.h = h;
         ctx.controlHits->push_back(std::move(hit));
         }
@@ -532,9 +614,12 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const int inset = std::max(4, int(6 * scale));
       p.setBrush(Brush(Color(0.05f, 0.04f, 0.03f, 0.75f), Painter::Alpha));
       p.drawRect(bx, by, sz, sz);
-      if(ctx.slotTex != nullptr) {
-        p.setBrush(*ctx.slotTex);
-        p.drawRect(bx, by, sz, sz, 0, 0, ctx.slotTex->w(), ctx.slotTex->h());
+      const Texture2d* slot = ctx.slotTex;
+      if(slot == nullptr && ctx.theme != nullptr && !ctx.theme->slotTex.empty())
+        slot = Resources::loadTexture(ctx.theme->slotTex);
+      if(slot != nullptr) {
+        p.setBrush(*slot);
+        p.drawRect(bx, by, sz, sz, 0, 0, slot->w(), slot->h());
         } else {
         drawFrame(p, bx, by, sz, sz, ruleH, Color(0.72f, 0.58f, 0.36f, 0.55f));
         }
@@ -558,23 +643,28 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
     case modkit::UiNodeKind::Image: {
       if(y < clipTop || y + h > clipBottom)
         break;
-      const auto* tex = Resources::loadTexture(node.texture);
+      const Texture2d* tex = nullptr;
+      if(ctx.resolver != nullptr && ctx.resolver->getTexture)
+        tex = ctx.resolver->getTexture(node.bind.empty() ? node.texture : node.bind);
+      if(tex == nullptr && !node.texture.empty())
+        tex = Resources::loadTexture(node.texture);
       const int dw = (node.width > 0)
           ? std::min(w, spx(node.width, scale))
-          : (tex ? std::min(w, spx(tex->w(), scale)) : std::min(w, h));
+          : (node.rect.hasRect ? w : (tex ? std::min(w, spx(tex->w(), scale)) : std::min(w, h)));
       int dx = x;
       if(node.align == modkit::UiAlign::Center)
         dx = x + std::max(0, (w - dw) / 2);
       else if(node.align == modkit::UiAlign::Right)
         dx = x + std::max(0, w - dw);
-      if(tex != nullptr) {
+      if(tex != nullptr && !tex->isEmpty()) {
         p.setBrush(*tex);
         p.drawRect(dx, y, dw, h, 0, 0, tex->w(), tex->h());
-        } else {
+        } else if(!node.texture.empty() && (node.flags & modkit::UiNodeFlag::Transparent) == 0) {
         p.setBrush(Brush(Color(0.08f, 0.06f, 0.05f, 0.65f), Painter::Alpha));
         p.drawRect(dx, y, dw, h);
         }
-      drawFrame(p, dx, y, dw, h, ruleH, Color(0.72f, 0.58f, 0.36f, 0.42f));
+      if(!node.rect.hasRect && (node.flags & modkit::UiNodeFlag::Transparent) == 0)
+        drawFrame(p, dx, y, dw, h, ruleH, Color(0.72f, 0.58f, 0.36f, 0.42f));
       break;
       }
 
@@ -589,158 +679,24 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
     case modkit::UiNodeKind::Spacer:
       break;
 
-    case modkit::UiNodeKind::Tabs: {
-      if(y < clipTop || y + h > clipBottom || node.options.empty())
-        break;
-      const int n    = int(node.options.size());
-      const int gap  = int(6 * scale);
-      const int tabW = std::max(int(48 * scale), (w - gap * (n - 1)) / n);
-      const bool ctrlSel = !node.id.empty() && ctx.selectedControlId == node.id;
-
-      // Baseline rule across the full tab bar
-      p.setBrush(Brush(Color(0.72f, 0.58f, 0.36f, 0.45f), Painter::Alpha));
-      p.drawRect(x, y + h - ruleH, w, ruleH);
-
-      for(int i = 0; i < n; ++i) {
-        const auto& opt = node.options[size_t(i)];
-        const int tx = x + i * (tabW + gap);
-        const int tw = (i + 1 == n) ? std::max(tabW, x + w - tx) : tabW;
-        const bool isActive = (opt.id == node.selected);
-        const bool isHover  = (!node.id.empty() && ctx.hoveredControlId == node.id && ctx.hoveredSubId == opt.id);
-
-        if(isActive) {
-          p.setBrush(Brush(Color(0.32f, 0.23f, 0.10f, 0.72f), Painter::Alpha));
-          p.drawRect(tx, y, tw, h - ruleH);
-          drawFrame(p, tx, y, tw, h, ruleH,
-                    ctrlSel ? Color(0.92f, 0.72f, 0.32f, 0.85f) : Color(0.78f, 0.62f, 0.34f, 0.65f));
-          p.setBrush(Brush(Color(0.92f, 0.70f, 0.26f, 0.96f), Painter::Alpha));
-          p.drawRect(tx, y + h - std::max(2, int(3 * scale)), tw, std::max(2, int(3 * scale)));
-          } else if(isHover && opt.enabled) {
-          p.setBrush(Brush(Color(0.20f, 0.16f, 0.10f, 0.55f), Painter::Alpha));
-          p.drawRect(tx, y, tw, h - ruleH);
-          drawFrame(p, tx, y, tw, h - ruleH, ruleH, Color(0.62f, 0.50f, 0.32f, 0.40f));
-          } else {
-          p.setBrush(Brush(Color(0.08f, 0.06f, 0.045f, 0.58f), Painter::Alpha));
-          p.drawRect(tx, y, tw, h - ruleH);
-          drawFrame(p, tx, y, tw, h - ruleH, ruleH, Color(0.50f, 0.40f, 0.26f, 0.30f));
-          }
-
-        const auto& tf = !opt.enabled ? fRed : (isActive || isHover ? fHi : fNorm);
-        std::string caption = opt.label;
-        if(!opt.badge.empty())
-          caption += " (" + opt.badge + ")";
-        caption = tf.elideText(caption, std::max(1, tw - int(12 * scale)));
-        const int cw = tf.textSize(caption).w;
-        const int baseY = y + (h + int(tf.pixelSize())) / 2 - int(2 * scale);
-        tf.drawText(p, tx + (tw - cw) / 2, baseY, caption);
-
-        if(ctx.controlHits != nullptr && !node.id.empty()) {
-          ControlHit hit;
-          hit.kind    = modkit::UiNodeKind::Tabs;
-          hit.id      = node.id;
-          hit.subId   = opt.id;
-          hit.enabled = node.enabled && opt.enabled;
-          hit.x = tx; hit.y = y; hit.w = tw; hit.h = h;
-          ctx.controlHits->push_back(std::move(hit));
-          }
-        }
+    case modkit::UiNodeKind::Tabs:
+    case modkit::UiNodeKind::List:
+      paintTabsAndListNode(ctx, node, x, y, w, h, clipTop, clipBottom);
       break;
-      }
-
-    case modkit::UiNodeKind::List: {
-      if(y < clipTop || y + h > clipBottom)
-        break;
-      const int pad  = int(4 * scale);
-      const int rowH = std::max(int(fNorm.pixelSize()) + int(8 * scale), int(24 * scale));
-      const int vis  = std::max(1, std::min(int(node.maxVisible), std::max(1, int(node.options.size()))));
-      const int maxScr = std::max(0, int(node.options.size()) - vis);
-      int scr = 0;
-      if(ctx.listScrolls != nullptr && !node.id.empty()) {
-        if(auto it = ctx.listScrolls->find(node.id); it != ctx.listScrolls->end())
-          scr = std::clamp(it->second, 0, maxScr);
-        }
-
-      const bool ctrlSel = !node.id.empty() && ctx.selectedControlId == node.id;
-      p.setBrush(Brush(Color(0.04f, 0.03f, 0.025f, 0.72f), Painter::Alpha));
-      p.drawRect(x, y, w, h);
-      drawFrame(p, x, y, w, h, ruleH,
-                ctrlSel ? Color(0.88f, 0.68f, 0.30f, 0.72f) : Color(0.68f, 0.54f, 0.34f, 0.45f));
-
-      if(ctx.listBounds != nullptr && !node.id.empty())
-        ctx.listBounds->push_back(ListBounds{node.id, x, y, w, h, maxScr});
-
-      if(node.options.empty()) {
-        const std::string emptyTxt = "No entries";
-        const int baseY = y + (h + int(fNorm.pixelSize())) / 2 - int(1 * scale);
-        fNorm.drawText(p, x + int(10 * scale), baseY, emptyTxt);
-        break;
-        }
-
-      const int innerX = x + pad;
-      const int innerW = std::max(1, w - pad * 2);
-      for(int i = 0; i < vis && (scr + i) < int(node.options.size()); ++i) {
-        const auto& opt = node.options[size_t(scr + i)];
-        const int ry = y + pad + i * rowH;
-        const bool isSelected = (opt.id == node.selected);
-        const bool isHovered  = (!node.id.empty() && ctx.hoveredControlId == node.id && ctx.hoveredSubId == opt.id);
-
-        if(isSelected) {
-          p.setBrush(Brush(Color(0.32f, 0.23f, 0.10f, 0.60f), Painter::Alpha));
-          p.drawRect(innerX, ry, innerW, rowH);
-          p.setBrush(Brush(toneAccentColor(opt.tone, 0.92f), Painter::Alpha));
-          p.drawRect(innerX, ry, std::max(2, int(3 * scale)), rowH);
-          } else if(isHovered && opt.enabled) {
-          p.setBrush(Brush(Color(0.22f, 0.17f, 0.10f, 0.38f), Painter::Alpha));
-          p.drawRect(innerX, ry, innerW, rowH);
-          }
-
-        const auto& lf = !opt.enabled ? fRed : (isSelected ? fHi : toneFont(opt.tone, fNorm, fHi, fRed));
-        const std::string rightTxt = !opt.value.empty() ? opt.value : opt.badge;
-        const int baseY = ry + (rowH + int(lf.pixelSize())) / 2 - int(1 * scale);
-        const int rightPad = int(8 * scale);
-        int maxLblW = innerW - int(14 * scale);
-        if(!rightTxt.empty()) {
-          const auto& rf = !opt.enabled ? fRed : (isSelected ? fHi : fNorm);
-          const int rw = std::min(innerW / 2, rf.textSize(rightTxt).w);
-          const std::string rElided = rf.elideText(rightTxt, rw);
-          const int realRw = rf.textSize(rElided).w;
-          rf.drawText(p, innerX + innerW - rightPad - realRw, baseY, rElided);
-          maxLblW = std::max(int(36 * scale), innerW - realRw - int(22 * scale));
-          }
-        lf.drawText(p, innerX + int(8 * scale), baseY, lf.elideText(opt.label, maxLblW));
-
-        if(ctx.controlHits != nullptr && !node.id.empty()) {
-          ControlHit hit;
-          hit.kind    = modkit::UiNodeKind::List;
-          hit.id      = node.id;
-          hit.subId   = opt.id;
-          hit.enabled = node.enabled && opt.enabled;
-          hit.x = innerX; hit.y = ry; hit.w = innerW; hit.h = rowH;
-          ctx.controlHits->push_back(std::move(hit));
-          }
-        }
-
-      if(scr > 0) {
-        const int uw = fHi.textSize("^").w;
-        fHi.drawText(p, x + w - uw - int(4 * scale), y + int(fHi.pixelSize()), "^");
-        }
-      if(scr < maxScr) {
-        const int dw = fHi.textSize("v").w;
-        fHi.drawText(p, x + w - dw - int(4 * scale), y + h - int(3 * scale), "v");
-        }
-      break;
-      }
 
     case modkit::UiNodeKind::Toggle: {
       if(y < clipTop || y + h > clipBottom)
         break;
+      bool checked = node.checked;
+      if(!node.bind.empty() && ctx.resolver != nullptr && ctx.resolver->getBool)
+        ctx.resolver->getBool(node.bind, checked);
       const bool sel = !node.id.empty() && ctx.selectedControlId == node.id;
       const bool hov = !node.id.empty() && ctx.hoveredControlId  == node.id;
       if(sel || hov) {
         p.setBrush(Brush(Color(0.24f, 0.18f, 0.10f, sel ? 0.42f : 0.28f), Painter::Alpha));
         p.drawRect(x, y, w, h);
         if(sel) {
-          p.setBrush(Brush(Color(0.88f, 0.68f, 0.30f, 0.90f), Painter::Alpha));
+          p.setBrush(Brush(accentBase, Painter::Alpha));
           p.drawRect(x, y, std::max(2, int(3 * scale)), h);
           }
         }
@@ -750,31 +706,32 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const int swX = x + w - swW - int(4 * scale);
       const int swY = y + (h - swH) / 2;
 
-      const auto& lf = !node.enabled ? fRed : (sel || hov ? fHi : fNorm);
+      const auto& lf = !isEn ? fRed : (sel || hov ? fHi : fNorm);
       const int lblBase = y + (h + int(lf.pixelSize())) / 2 - int(1 * scale);
       const int maxLblW = std::max(int(40 * scale), swX - x - int(14 * scale));
-      lf.drawText(p, x + int(6 * scale), lblBase, lf.elideText(node.label, maxLblW));
+      const std::string lbl = resolveLocalizedText(node.label, ctx.registry, ctx.locale);
+      lf.drawText(p, x + int(6 * scale), lblBase, lf.elideText(lbl, maxLblW));
 
-      const Color trackCol = !node.enabled
+      const Color trackCol = !isEn
           ? Color(0.14f, 0.10f, 0.10f, 0.65f)
-          : (node.checked ? Color(0.26f, 0.50f, 0.22f, 0.85f) : Color(0.10f, 0.08f, 0.06f, 0.82f));
+          : (checked ? Color(0.26f, 0.50f, 0.22f, 0.85f) : Color(0.10f, 0.08f, 0.06f, 0.82f));
       p.setBrush(Brush(trackCol, Painter::Alpha));
       p.drawRect(swX, swY, swW, swH);
       drawFrame(p, swX, swY, swW, swH, ruleH,
-                node.checked ? Color(0.55f, 0.82f, 0.40f, 0.72f) : Color(0.65f, 0.52f, 0.34f, 0.50f));
+                checked ? Color(0.55f, 0.82f, 0.40f, 0.72f) : Color(0.65f, 0.52f, 0.34f, 0.50f));
 
       const int knobW = int(14 * scale);
       const int knobPad = std::max(2, int(2 * scale));
-      const int knobX = node.checked ? (swX + swW - knobW - knobPad) : (swX + knobPad);
-      p.setBrush(Brush(node.checked ? Color(0.92f, 0.78f, 0.42f, 0.95f) : Color(0.56f, 0.48f, 0.38f, 0.90f),
+      const int knobX = checked ? (swX + swW - knobW - knobPad) : (swX + knobPad);
+      p.setBrush(Brush(checked ? Color(0.92f, 0.78f, 0.42f, 0.95f) : Color(0.56f, 0.48f, 0.38f, 0.90f),
                        Painter::Alpha));
       p.drawRect(knobX, swY + knobPad, knobW, std::max(2, swH - knobPad * 2));
 
-      const std::string stateTxt = node.checked ? "ON" : "OFF";
-      const auto& sf = node.checked ? fHi : fNorm;
+      const std::string stateTxt = checked ? "ON" : "OFF";
+      const auto& sf = checked ? fHi : fNorm;
       const int stW = sf.textSize(stateTxt).w;
       const int stBase = swY + (swH + int(sf.pixelSize())) / 2 - int(1 * scale);
-      const int stX = node.checked
+      const int stX = checked
           ? (swX + (swW - knobW - knobPad - stW) / 2)
           : (swX + knobW + knobPad + (swW - knobW - knobPad - stW) / 2);
       sf.drawText(p, stX, stBase, stateTxt);
@@ -783,8 +740,8 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         ControlHit hit;
         hit.kind    = modkit::UiNodeKind::Toggle;
         hit.id      = node.id;
-        hit.enabled = node.enabled;
-        hit.checked = node.checked;
+        hit.enabled = isEn;
+        hit.checked = checked;
         hit.x = x; hit.y = y; hit.w = w; hit.h = h;
         ctx.controlHits->push_back(std::move(hit));
         }
@@ -794,15 +751,22 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
     case modkit::UiNodeKind::Slider: {
       if(y < clipTop || y + h > clipBottom)
         break;
+      float numVal = node.numValue;
+      if(!node.bind.empty() && ctx.resolver != nullptr && ctx.resolver->getFloat) {
+        float bv = numVal;
+        if(ctx.resolver->getFloat(node.bind, bv))
+          numVal = modkit::quantizeSliderValue(node.minVal, node.maxVal, node.step, bv);
+        }
       const bool sel = !node.id.empty() && ctx.selectedControlId == node.id;
       const bool hov = !node.id.empty() && ctx.hoveredControlId  == node.id;
       const int baseY = y + int(fNorm.pixelSize());
-      const std::string readout = formatSliderValue(node.numValue, node.unit);
-      const auto& vf = !node.enabled ? fRed : fHi;
+      const std::string lbl = resolveLocalizedText(node.label, ctx.registry, ctx.locale);
+      const std::string readout = formatSliderValue(numVal, node.unit);
+      const auto& vf = !isEn ? fRed : fHi;
       const int rw = vf.textSize(readout).w;
       const int maxLblW = std::max(int(40 * scale), w - rw - int(10 * scale));
-      const auto& lf = !node.enabled ? fRed : (sel || hov ? fHi : fNorm);
-      lf.drawText(p, x, baseY, lf.elideText(node.label, maxLblW));
+      const auto& lf = !isEn ? fRed : (sel || hov ? fHi : fNorm);
+      lf.drawText(p, x, baseY, lf.elideText(lbl, maxLblW));
       vf.drawText(p, x + w - rw, baseY, readout);
 
       const int trackH = int(12 * scale);
@@ -815,36 +779,44 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       p.drawRect(trackX, trackY, trackW, trackH);
 
       const float span = std::max(1e-5f, node.maxVal - node.minVal);
-      const float frac = std::clamp((node.numValue - node.minVal) / span, 0.f, 1.f);
+      const float frac = std::clamp((numVal - node.minVal) / span, 0.f, 1.f);
       const int inset  = std::max(1, int(2 * scale));
       const int fillW  = int(std::lround(float(std::max(0, trackW - inset * 2)) * frac));
       if(fillW > 0) {
-        p.setBrush(Brush(toneAccentColor(node.tone, node.enabled ? 0.90f : 0.45f), Painter::Alpha));
+        p.setBrush(Brush(resolveAccentColor(ctx.theme, node.tone, isEn ? 0.90f : 0.45f), Painter::Alpha));
         p.drawRect(trackX + inset, trackY + inset, fillW, std::max(1, trackH - inset * 2));
         }
       drawFrame(p, trackX, trackY, trackW, trackH, ruleH,
                 sel ? Color(0.92f, 0.72f, 0.32f, 0.82f) : Color(0.72f, 0.58f, 0.36f, 0.52f));
 
+      const Texture2d* knobTex = (ctx.theme != nullptr && !ctx.theme->sliderKnobTex.empty())
+          ? Resources::loadTexture(ctx.theme->sliderKnobTex)
+          : nullptr;
       const int thumbX = trackX + int(std::lround(float(trackW) * frac)) - thumbW / 2;
       const int thumbY = trackY - int(2 * scale);
       const int thumbH = trackH + int(4 * scale);
-      p.setBrush(Brush(sel || hov ? Color(0.96f, 0.78f, 0.36f, 0.98f) : Color(0.84f, 0.66f, 0.30f, 0.94f),
-                       Painter::Alpha));
-      p.drawRect(thumbX, thumbY, thumbW, thumbH);
-      drawFrame(p, thumbX, thumbY, thumbW, thumbH, ruleH, Color(0.12f, 0.08f, 0.04f, 0.90f));
+      if(knobTex != nullptr && !knobTex->isEmpty()) {
+        p.setBrush(*knobTex);
+        p.drawRect(thumbX, thumbY, thumbW, thumbH, 0, 0, knobTex->w(), knobTex->h());
+        } else {
+        p.setBrush(Brush(sel || hov ? Color(0.96f, 0.78f, 0.36f, 0.98f) : Color(0.84f, 0.66f, 0.30f, 0.94f),
+                         Painter::Alpha));
+        p.drawRect(thumbX, thumbY, thumbW, thumbH);
+        drawFrame(p, thumbX, thumbY, thumbW, thumbH, ruleH, Color(0.12f, 0.08f, 0.04f, 0.90f));
+        }
 
       if(ctx.controlHits != nullptr && !node.id.empty()) {
         ControlHit hit;
         hit.kind    = modkit::UiNodeKind::Slider;
         hit.id      = node.id;
-        hit.enabled = node.enabled;
+        hit.enabled = isEn;
         hit.x = x; hit.y = y; hit.w = w; hit.h = h;
         hit.trackX  = trackX;
         hit.trackW  = trackW;
         hit.minVal  = node.minVal;
         hit.maxVal  = node.maxVal;
         hit.step    = node.step;
-        hit.numVal  = node.numValue;
+        hit.numVal  = numVal;
         ctx.controlHits->push_back(std::move(hit));
         }
       break;
@@ -856,11 +828,12 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const bool editing = !node.id.empty() && ctx.editingInputId == node.id;
       const bool sel     = !node.id.empty() && ctx.selectedControlId == node.id;
       const bool hov     = !node.id.empty() && ctx.hoveredControlId  == node.id;
+      const std::string lbl = resolveLocalizedText(node.label, ctx.registry, ctx.locale);
 
       int boxY = y;
-      if(!node.label.empty()) {
-        const auto& lf = !node.enabled ? fRed : (editing || sel ? fHi : fNorm);
-        lf.drawText(p, x, y + int(lf.pixelSize()), lf.elideText(node.label, w));
+      if(!lbl.empty()) {
+        const auto& lf = !isEn ? fRed : (editing || sel ? fHi : fNorm);
+        lf.drawText(p, x, y + int(lf.pixelSize()), lf.elideText(lbl, w));
         boxY = y + int(fNorm.pixelSize()) + int(4 * scale);
         }
       const int boxH = std::max(int(fNorm.pixelSize()) + int(10 * scale), y + h - boxY);
@@ -877,7 +850,9 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         p.drawRect(x, boxY, std::max(2, int(3 * scale)), boxH);
         }
 
-      const std::string_view shown = editing ? ctx.editingInputText : std::string_view(node.value);
+      const std::string boundVal = editing ? std::string(ctx.editingInputText)
+                                           : resolveNodeText(ctx, node, node.value);
+      const std::string_view shown = boundVal;
       const int padX  = int(8 * scale);
       const int maxTW = std::max(1, w - padX * 2);
       const int baseY = boxY + (boxH + int(fNorm.pixelSize())) / 2 - int(1 * scale);
@@ -893,7 +868,8 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
           }
         } else {
         if(!node.placeholder.empty()) {
-          const std::string ph = fNorm.elideText(node.placeholder, maxTW);
+          const std::string ph = fNorm.elideText(
+              resolveLocalizedText(node.placeholder, ctx.registry, ctx.locale), maxTW);
           fNorm.drawText(p, x + padX, baseY, ph);
           }
         if(editing && ctx.caretVisible) {
@@ -907,13 +883,22 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         ControlHit hit;
         hit.kind      = modkit::UiNodeKind::Input;
         hit.id        = node.id;
-        hit.enabled   = node.enabled;
-        hit.textVal   = node.value;
+        hit.enabled   = isEn;
+        hit.textVal   = boundVal;
         hit.maxLength = node.maxLength;
         hit.x = x; hit.y = boxY; hit.w = w; hit.h = boxH;
         ctx.controlHits->push_back(std::move(hit));
         }
       break;
       }
+
+    case modkit::UiNodeKind::ItemGrid:
+    case modkit::UiNodeKind::SaveSlotList:
+    case modkit::UiNodeKind::DocumentView:
+    case modkit::UiNodeKind::DialogChoices:
+    case modkit::UiNodeKind::KeyBind:
+    case modkit::UiNodeKind::ChoiceBox:
+      paintSystemNode(ctx, node, x, y, w, h, clipTop, clipBottom);
+      break;
     }
   }

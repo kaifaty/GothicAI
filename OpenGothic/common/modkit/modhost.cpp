@@ -814,7 +814,52 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
   if(registerGothicStockBase)
     registry.registerStockBase();
 
-  // Data Stage Pass 1: items, recipes, quests, dialogs & factions in deterministic load order.
+  // Layer 0: open assets/engine-core UI defaults before game/mod Pass 1 definitions.
+  if(const auto coreDir = findEngineCoreDir(); !coreDir.empty()) {
+    std::error_code ec;
+    const auto coreManifestPath = coreDir / "mod.json";
+    bool loadedCoreUi = false;
+    if(std::filesystem::is_regular_file(coreManifestPath, ec)) {
+      std::string mText;
+      if(!readTextFile(coreManifestPath, mText, error))
+        return false;
+      ModManifest coreManifest;
+      if(!ContentRegistry::parseManifestJson(mText, coreManifest, error))
+        return false;
+      if(dirByMod.find(coreManifest.id) != dirByMod.end()) {
+        loadedCoreUi = true;
+        } else if(!coreManifest.uiFiles.empty()) {
+        for(const auto& rel : coreManifest.uiFiles) {
+          std::string text;
+          if(!readTextFile(coreDir / rel, text, error))
+            return false;
+          if(!registry.loadUiJson(coreManifest.id, text, error, /*allowOverride=*/true))
+            return false;
+          }
+        loadedCoreUi = true;
+        }
+      }
+    if(!loadedCoreUi) {
+      const auto coreUiDir = coreDir / "ui";
+      if(std::filesystem::is_directory(coreUiDir, ec)) {
+        std::vector<std::filesystem::path> uiPaths;
+        for(const auto& entry : std::filesystem::directory_iterator(coreUiDir, ec)) {
+          if(entry.is_regular_file() && entry.path().extension() == ".json")
+            uiPaths.push_back(entry.path());
+          }
+        std::sort(uiPaths.begin(), uiPaths.end());
+        for(const auto& p : uiPaths) {
+          std::string text;
+          if(!readTextFile(p, text, error))
+            return false;
+          if(!registry.loadUiJson("engine", text, error, /*allowOverride=*/true))
+            return false;
+          }
+        }
+      }
+    }
+
+  // Data Stage Pass 1: items, recipes, quests, dialogs, factions & UI screens/themes in deterministic load order.
   for(const auto& m : orderedManifests) {
     const auto& dir = dirByMod.at(m.id);
     for(const auto& rel : m.dataFiles) {
@@ -830,6 +875,14 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
       if(!readTextFile(dir / m.game->rulesFile, text, error))
         return false;
       if(!registry.loadDataJson(m.id, text, error))
+        return false;
+      }
+    const bool allowUiOverride = (m.kind == ModKind::Game || m.id == "base_gothic");
+    for(const auto& rel : m.uiFiles) {
+      std::string text;
+      if(!readTextFile(dir / rel, text, error))
+        return false;
+      if(!registry.loadUiJson(m.id, text, error, allowUiOverride))
         return false;
       }
     }

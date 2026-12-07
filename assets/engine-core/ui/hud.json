@@ -1,0 +1,129 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:hud",
+      "theme_id": "gothic:default",
+      "title": "HUD",
+      "bounds": { "x": 0, "y": 0, "w": 1920, "h": 1080, "coord_mode": "logical_px" },
+      "flags": ["OVERTOP"],
+      "root": [
+        {
+          "id": "hp_bar_back",
+          "kind": "image",
+          "texture": "BAR_BACK.TGA",
+          "visible_when": "opt.showHealthBar",
+          "rect": { "x": 16, "y": 1040, "w": 180, "h": 26, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "hp_bar",
+          "kind": "bar",
+          "texture": "BAR_HEALTH.TGA",
+          "bind": "hero.hp",
+          "label": "HP",
+          "visible_when": "opt.showHealthBar",
+          "rect": { "x": 26, "y": 1044, "w": 160, "h": 18, "coord_mode": "logical_px" },
+          "progress": 1.0
+        },
+        {
+          "id": "stamina_bar_back",
+          "kind": "image",
+          "texture": "BAR_BACK.TGA",
+          "visible_when": "hero.has_melee_weapon",
+          "rect": { "x": 16, "y": 1010, "w": 180, "h": 22, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "stamina_bar",
+          "kind": "bar",
+          "texture": "BAR_MISC.TGA",
+          "bind": "hero.stamina",
+          "label": "Stamina",
+          "visible_when": "hero.has_melee_weapon",
+          "rect": { "x": 26, "y": 1013, "w": 160, "h": 16, "coord_mode": "logical_px" },
+          "progress": 1.0
+        },
+        {
+          "id": "mana_bar_back",
+          "kind": "image",
+          "texture": "BAR_BACK.TGA",
+          "visible_when": "opt.showManaBar && hero.is_mage_or_inv",
+          "rect": { "x": 1724, "y": 1040, "w": 180, "h": 26, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "mana_bar",
+          "kind": "bar",
+          "texture": "BAR_MANA.TGA",
+          "bind": "hero.mana",
+          "label": "Mana",
+          "visible_when": "opt.showManaBar && hero.is_mage_or_inv",
+          "rect": { "x": 1734, "y": 1044, "w": 160, "h": 18, "coord_mode": "logical_px" },
+          "progress": 1.0
+        },
+        {
+          "id": "swim_bar_back",
+          "kind": "image",
+          "texture": "BAR_BACK.TGA",
+          "visible_when": "opt.showSwimBar && hero.is_diving",
+          "rect": { "x": 870, "y": 1040, "w": 180, "h": 26, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "swim_bar",
+          "kind": "bar",
+          "texture": "BAR_MISC.TGA",
+          "bind": "hero.dive",
+          "label": "Air",
+          "visible_when": "opt.showSwimBar && hero.is_diving",
+          "rect": { "x": 880, "y": 1044, "w": 160, "h": 18, "coord_mode": "logical_px" },
+          "progress": 1.0
+        },
+        {
+          "id": "focus_label",
+          "kind": "text",
+          "bind": "hero.focus_name",
+          "texture": "FOCUS_HIGHLIGHT.TGA",
+          "font": "engine_font.json",
+          "visible_when": "hero.has_focus",
+          "align": "center",
+          "rect": { "x": 760, "y": 40, "w": 400, "h": 32, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "hud_fps",
+          "kind": "text",
+          "bind": "gothic.fps",
+          "font": "engine_font.json",
+          "visible_when": "gothic.show_fps",
+          "align": "left",
+          "rect": { "x": 8, "y": 8, "w": 220, "h": 24, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "hud_clock",
+          "kind": "text",
+          "bind": "gothic.clock",
+          "font": "engine_font.json",
+          "visible_when": "gothic.show_clock",
+          "align": "right",
+          "rect": { "x": 1760, "y": 8, "w": 150, "h": 24, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "hud_messages",
+          "kind": "text",
+          "bind": "dialog.messages",
+          "font": "engine_font.json",
+          "align": "center",
+          "wrap": true,
+          "flags": ["MULTILINE"],
+          "rect": { "x": 460, "y": 24, "w": 1000, "h": 140, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "hud_loading_bar",
+          "kind": "bar",
+          "texture": "PROGRESS_BAR.TGA",
+          "bind": "gothic.loading_progress",
+          "label": "Loading",
+          "visible_when": "gothic.is_loading",
+          "rect": { "x": 1420, "y": 120, "w": 320, "h": 28, "coord_mode": "logical_px" },
+          "progress": 0.0
+        }
+      ]
+    }
+  ]
+}
