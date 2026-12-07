@@ -2,9 +2,12 @@
 
 #include "game/gamehost.h"
 #include "game/serialize.h"
+#include "graphics/mesh/lipsync.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/world.h"
+#include "world/worldsound.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,14 +18,72 @@ namespace modkit {
 
 namespace {
 
-class NullAiOutputPipe final : public AiOuputPipe {
+bool endsWithCi(std::string_view text, std::string_view ext) {
+  if(text.size() < ext.size())
+    return false;
+  const size_t off = text.size() - ext.size();
+  for(size_t i = 0; i < ext.size(); ++i) {
+    if(std::tolower(static_cast<unsigned char>(text[off + i])) != ext[i])
+      return false;
+    }
+  return true;
+  }
+
+std::string resolveModAudioCue(std::string_view text) {
+  if(text.empty())
+    return {};
+  if(endsWithCi(text, ".wav") || endsWithCi(text, ".ogg"))
+    return std::string(text);
+  return std::string(text) + ".WAV";
+  }
+
+class ModAiOutputPipe final : public AiOuputPipe {
   public:
-    bool output(Npc&, std::string_view) override { return true; }
-    bool outputSvm(Npc&, std::string_view, std::string_view, Npc*) override { return true; }
-    bool outputOv(Npc&, std::string_view, std::string_view, Npc*) override { return true; }
-    bool printScr(Npc&, int, std::string_view, int, int, std::string_view) override { return true; }
+    explicit ModAiOutputPipe(ModGameRules& rules) : rules(rules) {}
+
+    bool output(Npc& npc, std::string_view text) override {
+      return emitLine(npc, text, false);
+      }
+
+    bool outputSvm(Npc& npc, std::string_view text, std::string_view svm, Npc* target) override {
+      return emitSvm(npc, text, svm, target, false);
+      }
+
+    bool outputOv(Npc& npc, std::string_view text, std::string_view svm, Npc* target) override {
+      return emitSvm(npc, text, svm, target, true);
+      }
+
+    bool printScr(Npc&, int, std::string_view msg, int, int, std::string_view) override {
+      GameHost::inst().emitPrint(msg);
+      return true;
+      }
+
     bool isFinished() override { return true; }
     bool close() override { return true; }
+
+  private:
+    bool emitLine(Npc& npc, std::string_view text, bool overlay) {
+      const std::string audioCue = resolveModAudioCue(text);
+      uint64_t dt = 0;
+      std::shared_ptr<LipSync::Track> voice;
+      npc.world().addDlgSound(audioCue, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
+      npc.startSpeech(std::move(voice));
+      npc.setAiOutputBarrier(rules.messageTime(text), overlay);
+      return true;
+      }
+
+    bool emitSvm(Npc& npc, std::string_view text, std::string_view svm, Npc* target, bool overlay) {
+      if(!text.empty()) {
+        if(auto& fn = GameHost::inst().interceptSvm; fn && fn(npc, svm, text, target, overlay)) {
+          npc.setAiOutputBarrier(rules.messageTime(text), overlay);
+          return true;
+          }
+        return emitLine(npc, text, overlay);
+        }
+      return true;
+      }
+
+    ModGameRules& rules;
   };
 
 FocusRecord makeFocus(float npcR2, float itemR2, float mobR2, float azi) {
@@ -56,7 +117,7 @@ ModGameRules::ModGameRules()
   }
 
 ModGameRules::ModGameRules(Config cfg)
-  : config(std::move(cfg)), nullPipe(std::make_unique<NullAiOutputPipe>()), rng(config.rngSeed) {
+  : config(std::move(cfg)), nullPipe(std::make_unique<ModAiOutputPipe>(*this)), rng(config.rngSeed) {
   initDefaults();
   }
 
@@ -443,7 +504,74 @@ Attitude ModGameRules::personAttitude(const Npc& a, const Npc& b) const {
   return ATT_NEUTRAL;
   }
 
+Attitude ModGameRules::guildAttitude(const Npc& a, const Npc& b) const {
+  return personAttitude(a, b);
+  }
+
 bool ModGameRules::isFriendlyFire(const Npc&, const Npc&) const { return false; }
+
+static bool asciiContainsLower(std::string_view haystack, std::string_view needle) {
+  if(needle.empty() || haystack.size() < needle.size())
+    return false;
+  for(size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+    bool match = true;
+    for(size_t j = 0; j < needle.size(); ++j) {
+      const char a = char(std::tolower(static_cast<unsigned char>(haystack[i + j])));
+      const char b = char(std::tolower(static_cast<unsigned char>(needle[j])));
+      if(a != b) {
+        match = false;
+        break;
+        }
+      }
+    if(match)
+      return true;
+    }
+  return false;
+  }
+
+bool ModGameRules::isGuildWolf(uint32_t guild) const {
+  if(registry == nullptr)
+    return false;
+  for(const auto& [id, arch] : registry->npcs()) {
+    if(arch.disabled || arch.guild != guild)
+      continue;
+    if(asciiContainsLower(arch.id, "wolf") || asciiContainsLower(arch.faction, "wolf"))
+      return true;
+    }
+  return false;
+  }
+
+bool ModGameRules::isHumanGuild(uint32_t guild) const {
+  return traits.has(int64_t(guild), GuildTraits::Human);
+  }
+
+bool ModGameRules::isBanditGuild(uint32_t guild) const {
+  if(registry == nullptr)
+    return false;
+  for(const auto& [id, arch] : registry->npcs()) {
+    if(arch.disabled || arch.guild != guild)
+      continue;
+    if(asciiContainsLower(arch.faction, "bandit") || asciiContainsLower(arch.faction, "raider") ||
+       asciiContainsLower(arch.id, "bandit") || asciiContainsLower(arch.id, "raider"))
+      return true;
+    }
+  return false;
+  }
+
+std::string_view ModGameRules::guildName(uint32_t guild) const {
+  if(registry != nullptr) {
+    for(const auto& [id, arch] : registry->npcs()) {
+      if(arch.disabled || arch.guild != guild || arch.faction.empty())
+        continue;
+      if(const auto* fac = registry->findFaction(arch.faction)) {
+        if(!fac->name.empty())
+          return fac->name;
+        }
+      return arch.faction;
+      }
+    }
+  return {};
+  }
 
 DamageValue ModGameRules::damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell,
                                       const Damage& spellDamage, CollideMask, int) {
@@ -576,7 +704,20 @@ auto ModGameRules::dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_pt
   }
 
 std::string_view ModGameRules::messageFromSvm(std::string_view, int) const { return {}; }
-uint32_t ModGameRules::messageTime(std::string_view) const { return 1500; }
+std::string_view ModGameRules::messageByName(std::string_view id) const {
+  std::string_view msg;
+  uint32_t         time = 0;
+  if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, time))
+    return msg;
+  return {};
+  }
+uint32_t ModGameRules::messageTime(std::string_view id) const {
+  std::string_view msg;
+  uint32_t         time = 0;
+  if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, time))
+    return time > 0 ? time : 1500u;
+  return 1500u;
+  }
 
 void ModGameRules::printCannotUseError(Npc&, int32_t, int32_t) { GameHost::inst().emitPrint("Cannot equip item"); }
 void ModGameRules::printCannotCastError(Npc&, int32_t, int32_t) { GameHost::inst().emitPrint("Not enough mana"); }

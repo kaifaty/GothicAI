@@ -238,11 +238,32 @@ def check(
     return ([] if errors else out), bool(args.get("quiet")), errors
 
 
+def _scene_instructions(dialogue: DialogueManager, world_pack: Any = None) -> str:
+    pack = world_pack or getattr(dialogue, "world_pack", None)
+    if pack is None:
+        return INSTRUCTIONS
+    if "gossip_scene" in pack.prompts:
+        return str(pack.prompts["gossip_scene"])
+    if not pack.meta.is_gothic_default:
+        return (
+            f"Write a short scene between two residents {pack.meta.setting}.\n"
+            "The storyteller passes on the supplied news about the hero. The listener answers in character. "
+            "Give them distinct, plain, grounded voices. Write one or two sentences per line, without\n"
+            "stage directions or speaker labels. They know where the hero is and whether he can see them. "
+            "Their personalities determine whether they whisper (quiet), hint, drop the subject or gossip "
+            "openly.\n"
+            "Use only the news and supplied character facts. Return one lines call with two to four "
+            "alternating lines, the storyteller first."
+        )
+    return INSTRUCTIONS
+
+
 class SceneModel:
     """The cloud model that writes a scene: one call, the tool `lines` (as the director's amends do)."""
 
-    def __init__(self, dialogue: DialogueManager) -> None:
+    def __init__(self, dialogue: DialogueManager, *, instructions: str | None = None) -> None:
         self.dialogue = dialogue
+        self.instructions = instructions if instructions is not None else _scene_instructions(dialogue)
 
     def warm(self) -> None:
         """Its connection opened as the scene begins: the write after the holds and the walk does not wait."""
@@ -265,7 +286,7 @@ class SceneModel:
         calls: list[ToolCall] = []
         try:
             events = llm.stream(
-                instructions=INSTRUCTIONS + "\n" + speech_instruction(),
+                instructions=self.instructions + "\n" + speech_instruction(),
                 messages=messages, tools=[lines_tool(labels)], cache_key=CACHE_KEY
             )
             async for ev in with_deadlines(
@@ -300,6 +321,7 @@ class GossipDesk:
         *,
         trace: TraceWriter | None = None,
         journal: Journal | None = None,
+        world_pack: Any = None,
     ) -> None:
         self.link = link
         self.dialogue = dialogue
@@ -313,7 +335,7 @@ class GossipDesk:
         self.bodies = bodies
         self.trace = trace
         self.journal = journal or dialogue.journal
-        self.model = SceneModel(dialogue)
+        self.model = SceneModel(dialogue, instructions=_scene_instructions(dialogue, world_pack))
         self.planner: NpcPlanner | None = None  # follow(): the shadow question, the veto
         self.initiative: InitiativeDesk | None = None
         self.scene: Scene | None = None  # the one being written or played

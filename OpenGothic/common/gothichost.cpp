@@ -180,3 +180,50 @@ void Gothic::clearModHud(std::string_view modId) {
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
   return ParticleContent::nameChecker(Resources::extraContentDirs());
   }
+
+World* Gothic::activeWorld() const {
+  return game ? game->world() : nullptr;
+  }
+
+const modkit::ModHost* Gothic::activeModHost() const {
+  return game ? &game->modHost() : nullptr;
+  }
+
+IStoryScriptHost* Gothic::sessionStoryHost(GameSession& session) {
+  return session.script();
+  }
+
+IStoryScriptHost* Gothic::activeStoryHost() const {
+  return game ? game->script() : nullptr;
+  }
+
+uint64_t Gothic::sessionTickCount() const {
+  return game ? game->tickCount() : 0;
+  }
+
+uint32_t Gothic::remapSavedItemId(uint32_t id) const {
+  return game ? game->remapSavedItemId(id) : id;
+  }
+
+uint32_t Gothic::remapSavedNpcId(uint32_t id) const {
+  return game ? game->remapSavedNpcId(id) : id;
+  }
+
+std::vector<::DlgChoice> Gothic::updateDialogChoices(const ::DlgChoice& dlg, Npc& player, Npc& npc) {
+  return updateDialog(dlg, player, npc);
+  }
+
+void Gothic::execDialogChoice(const ::DlgChoice& dlg, Npc& player, Npc& npc) {
+  dialogExec(dlg, player, npc);
+  }
+
+void Gothic::exitGameSession() {
+  if(game)
+    game->exitSession();
+  }
+
+Tempest::SoundEffect Gothic::loadSessionSound(std::unique_ptr<Tempest::SoundProducer>&& src) {
+  if(!game)
+    return {};
+  return game->loadSound(std::move(src));
+  }

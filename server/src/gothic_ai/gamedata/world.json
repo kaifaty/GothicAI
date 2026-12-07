@@ -1,0 +1,54 @@
+{
+  "id": "base_gothic",
+  "game_id": "gothic2",
+  "title": "Gothic II: Night of the Raven (island of Khorinis)",
+  "setting_en": "in the world of Gothic II: Night of the Raven (island of Khorinis)",
+  "hero_intro_en": "You are speaking to the Nameless Hero.",
+  "resident_fallback_en": "a resident of Khorinis",
+  "world_boundary_en": "the world of Gothic",
+  "is_gothic_default": true,
+  "read_original_lines": true,
+  "killer_guilds": [9],
+  "plot_npcs": [
+    "NONE_100_XARDAS",
+    "PC_",
+    "PAL_200_HAGEN",
+    "PAL_250_GAROND",
+    "KDF_500_PYROKAR",
+    "KDF_501_SERPENTES",
+    "KDF_502_ULTHAR",
+    "KDF_505_MARDUK",
+    "VLK_439_VATRAS",
+    "VLK_449_LARES",
+    "SLD_800_LEE",
+    "SLD_809_BENNET",
+    "DJG_705_ANGAR",
+    "KDW_1400_ADDON_SATURAS",
+    "KDW_14000_ADDON_SATURAS",
+    "BDT_1090_ADDON_RAVEN",
+    "DRAGON_"
+  ],
+  "freed_dialogs": [
+    "DIA_BDT_1013_BANDIT_WHERE",
+    "DIA_1013_BANDIT_AMBUSH",
+    "DIA_BDT_1014_BANDIT_KILLER",
+    "DIA_1015_BANDIT_AMBUSH",
+    "DIA_ADDON_CAVALORN_LETSKILLBANDITS",
+    "DIA_ALVARES_HAUAB",
+    "DIA_ALVARES_ATTACK",
+    "DIA_ALVARES_ATTACK_KERLE",
+    "DIA_ALVARES_ATTACK_SOELDNER",
+    "DIA_ALVARES_ATTACK_WITZ",
+    "DIA_ALVARES_ATTACK_AERGER",
+    "DIA_ALVARES_ATTACK_LIEFERUNG",
+    "DIA_ALVARES_SCHLUSS",
+    "DIA_ENGARDO_HALLO"
+  ],
+  "special_guides": {
+    "BDT_1014_BANDIT_L:CASTLEMINE_HUT": {
+      "allow_outdoor_house": true,
+      "situation_waiting": "You are guiding the hero to Dexter for a reward. The hero fell behind and you are waiting.",
+      "situation_going": "You are guiding the hero to Dexter for a reward. The hero is following you."
+    }
+  }
+}

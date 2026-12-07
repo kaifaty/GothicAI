@@ -1,15 +1,20 @@
 #pragma once
 
+#include <Tempest/Signal>
 #include <Tempest/SoundEffect>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "camera.h"
+#include "game/chronicle.h"
 #include "game/fighttactic.h"
+#include "game/scripttypes.h"
 #include "gametime.h"
 #include "rpgvocabulary.h"
 
@@ -17,25 +22,43 @@ class AiOuputPipe;
 class GameRules;
 class GameScript;
 class GameSession;
+class IStoryScriptHost;
 class Interactive;
 class Npc;
+class QuestLog;
+class Serialize;
 class SoundFx;
+class World;
 struct HeroDeed;
 struct PhysicsNoise;
+namespace Tempest {
+class SoundProducer;
+class Widget;
+}
 namespace modkit {
 class ContentRegistry;
 class IdGenerator;
 class ModHost;
 struct ModFact;
+struct ModManifest;
 struct PanelSpec;
 struct HudWidgetSpec;
 struct QuestRuntimeState;
 }
 
-// Services supplied by the game program to the RPG framework. Without a host,
+// Services supplied by the game program to the RPG framework and the AI bridge. Without a host,
 // modes and dialogs are off, sounds are empty and notifications have no listeners.
 class GameHost {
   public:
+    enum class LoadState : int {
+      Idle       = 0,
+      Loading    = 1,
+      Saving     = 2,
+      Finalize   = 3,
+      FailedLoad = 4,
+      FailedSave = 5
+      };
+
     using ParticleNameCheck = std::function<bool(std::string_view, const std::filesystem::path&,
                                                const std::filesystem::path&, std::vector<std::string>&)>;
     virtual ~GameHost() { if(instance==this) instance = nullptr; }
@@ -44,6 +67,47 @@ class GameHost {
       static GameHost empty(nullptr);
       return instance!=nullptr ? *instance : empty;
       }
+
+    virtual LoadState loadState() const { return LoadState::Idle; }
+    virtual bool isInGame() const { return false; }
+    virtual bool isInGameAndAlive() const { return false; }
+    virtual bool isPaused() const { return false; }
+    virtual bool isHudHidden() const { return false; }
+    virtual void setHudHidden(bool) {}
+    virtual float widgetInterfaceScale(const Tempest::Widget*) const { return 1.f; }
+    virtual bool isStandaloneGame() const noexcept { return false; }
+    virtual const modkit::ModManifest* standaloneGameManifest() const noexcept { return nullptr; }
+    virtual const std::filesystem::path& standaloneGameDir() const noexcept {
+      static const std::filesystem::path empty{};
+      return empty;
+      }
+    virtual const QuestLog* activeQuestLog() const { return nullptr; }
+    virtual const ChronicleData& chronicle() const {
+      static const ChronicleData empty{};
+      return empty;
+      }
+    virtual void setChronicle(ChronicleData) {}
+    virtual World* activeWorld() const { return nullptr; }
+    virtual Npc* activePlayer() { return nullptr; }
+    virtual const modkit::ModHost* activeModHost() const { return nullptr; }
+    virtual IStoryScriptHost* sessionStoryHost(GameSession&) { return nullptr; }
+    virtual IStoryScriptHost* activeStoryHost() const { return nullptr; }
+    virtual bool hasStoryScript() const { return activeStoryHost() != nullptr; }
+    virtual bool hasSession() const { return false; }
+    virtual uint64_t sessionTickCount() const { return 0; }
+    virtual uint32_t remapSavedItemId(uint32_t id) const { return id; }
+    virtual uint32_t remapSavedNpcId(uint32_t id) const { return id; }
+    virtual std::vector<::DlgChoice> updateDialogChoices(const ::DlgChoice&, Npc&, Npc&) { return {}; }
+    virtual void execDialogChoice(const ::DlgChoice&, Npc&, Npc&) {}
+    virtual std::string_view messageByName(std::string_view) const { return {}; }
+    virtual std::string_view gameDefaultWorld() const { return {}; }
+    virtual void gameSave(std::string_view, std::string_view) {}
+    virtual void gameLoad(std::string_view) {}
+    virtual void gameQuickSave() {}
+    virtual void gameQuickLoad() {}
+    virtual void startGameSession(std::string_view) {}
+    virtual void exitGameSession() {}
+    virtual Tempest::SoundEffect loadSessionSound(std::unique_ptr<Tempest::SoundProducer>&&) { return {}; }
 
     virtual bool isMarvinEnabled() const { return false; }
     virtual bool isBenchmarkMode() const { return false; }
@@ -119,6 +183,40 @@ class GameHost {
     virtual void setModHud(const modkit::HudWidgetSpec&) {}
     virtual void removeModHud(std::string_view) {}
     virtual void clearModHud(std::string_view) {}
+
+    Tempest::Signal<void(uint64_t)>                                     onTick;
+    Tempest::Signal<void()>                                             onWorldLoaded;
+    Tempest::Signal<void()>                                             onStartLoading;
+    Tempest::Signal<void()>                                             onSessionUnload;  // the session and its sound device are about to go
+    Tempest::Signal<void(Npc&,Npc&,Npc*,PercType)>                      onExternalPerception;
+    Tempest::Signal<void(Npc&,Npc&,Npc*,PercType)>                      onObservedPerception;
+    Tempest::Signal<void(Npc&,const PhysicsNoise&)>                     onPhysicsNoiseHeard;
+    Tempest::Signal<void(Npc&,Npc&,int32_t,std::string_view)>           onCombatHit;
+    Tempest::Signal<void(const HeroDeed&)>                              onHeroDeed;
+    Tempest::Signal<void(const modkit::ModFact&)>                       onModFact;
+    Tempest::Signal<void()>                                             onModCatalogChanged;
+    Tempest::Signal<void(std::string_view)>                             onPrint;
+    Tempest::Signal<void(Npc&,Npc&,AiOuputPipe*&)>                      onDialogPipe;
+    Tempest::Signal<void(const ::DlgChoice&,Npc&,Npc&)>                 onDialogChosen;
+
+    std::function<bool(Npc&,Npc&,Npc*,PercType,const HeroDeed*)>         interceptPerception;
+    std::function<bool(Npc&,std::string_view,std::string_view,Npc*,bool)> interceptSvm;
+    std::function<bool(std::string_view,std::string&)>                   consoleCommandFn;
+    std::function<bool(std::string_view,std::string_view&,uint32_t&)>    externalMessageFn;
+    std::function<bool(std::string_view kind)>                           takeGameEnd;
+    std::function<std::vector<std::string>()>                            dialogEntriesFn;
+    std::function<bool(size_t)>                                          dialogPickFn;
+    std::function<void(Serialize&)>                                      saveExtFn;
+    std::function<void(Serialize*)>                                      sessionStartFn;
+    std::function<void(const ::DlgChoice&,Npc&,Npc&)>                    dialogExtraExecFn;
+    std::function<void(const ::DlgChoice&,std::vector<::DlgChoice>&)>    dialogExtraChoicesFn;
+    std::function<bool(uint32_t,int32_t&)>                               dialogScriptFn;
+    std::function<void(bool ran,bool failed)>                            dialogStockResultFn;
+    std::function<void(const DialogNodeRef&,bool&)>                      dialogFilterFn;
+    std::function<bool(const DialogNodeRef&,int32_t)>                    dialogChoiceFilterFn;
+    std::function<void(uint32_t,bool,std::vector<::DlgChoice>&)>         dialogExtraFn;
+    std::function<bool(const Npc*)>                                      isNpcInDialogFn;
+    std::function<bool()>                                                isDialogActiveFn = [] { return false; };
 
   protected:
     GameHost() { instance = this; }

@@ -1,7 +1,9 @@
 """Timing, prompts and limits shared by the dialogue modules."""
 
 import json
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 CHAT_TEXT_EVERY = 0.06  # seconds between chat_text updates while a reply streams in
 TTS_PAUSE = 30.0  # after a failure, lines go out silent for a while instead of each waiting to fail
@@ -58,7 +60,10 @@ SVM_HINT = (
     "[Сейчас: {event}. В этот момент обычно говорят: «{text}» — эти слова не повторяй. "
     "Скажи то же по смыслу по-своему, одной короткой фразой — как сказал бы ты, {to}.]"
 )
-SVM_EVENTS = json.loads((Path(__file__).parent / "gamedata" / "svm_events.json").read_text(encoding="utf-8"))
+@cache
+def default_svm_events() -> dict[str, Any]:
+    """Default Gothic SVM event table loaded lazily when no WorldPack is provided."""
+    return json.loads((Path(__file__).parent / "gamedata" / "svm_events.json").read_text(encoding="utf-8"))
 SUMMARY_FIRST_S = 60.0  # the summary is not waited for by anyone: more patience
 MAX_HISTORY = 40  # messages in the prompt; older ones are folded into a summary
 KEEP_RECENT = 16  # messages left verbatim after folding

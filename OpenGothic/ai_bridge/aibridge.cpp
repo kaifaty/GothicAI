@@ -12,12 +12,13 @@
 #include <utility>
 #include <vector>
 
-#include "game/gamescript.h"
 #include "game/bodyobservations.h"
 #include "game/bodycontroller.h"
 #include "game/bodyenginepolicy.h"
+#include "game/gamehost.h"
 #include "game/herodeed.h"
 #include "game/serialize.h"
+#include "game/storyscripthost.h"
 #include "commandline.h"
 #include "physics/physicsnoise.h"
 #include "utils/ascii.h"
@@ -25,7 +26,6 @@
 #include "world/world.h"
 #include "world/worldsound.h"
 #include "npcchests.h"
-#include "gothic.h"
 #include "frameprofile.h"
 
 #include "storycast.h"
@@ -48,9 +48,7 @@ namespace {
 
 constexpr int         ProtocolVersion = 68;
 AiBridge*             activeBridge = nullptr;
-constexpr const char* SaveEntry       = "ai_bridge/session";  // own entry in save games
 constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
-constexpr float       IntroCm         = 3000;  // -nointro: those this near the hero at the start
 
 constexpr uint32_t    AddressedTail   = 3000;  // a voice may last this much longer than its subtitle time
 constexpr uint32_t    MoodHoldMs      = 2000;  // the face of a line stays this long after it, then fades (a second)
@@ -80,24 +78,10 @@ std::string upperSymbol(std::string_view s) {
   return r;
   }
 
-// random id of a line of play (see Session below)
-std::string newBranchId() {
-  static std::mt19937_64 rng{std::random_device{}() ^ uint64_t(std::time(nullptr))};
-  static const char*     hex = "0123456789abcdef";
-  std::string id;
-  for(int i=0; i<2; ++i) {
-    uint64_t v = rng();
-    for(int k=0; k<16; ++k, v>>=4)
-      id += hex[v&0xF];
-    }
-  return id;
-  }
-
 // listening to the hero's voice, thinking of an answer (tickListener)
 constexpr float    ListenRange  = 1500;   // cm: who listens to the hero's voice is this near (talk.py PARTNER_CM)
 constexpr float    ListenFront  = 0.34f;  // ...and in front of him (cos of 70 degrees), unless he looks at it
 constexpr uint64_t ListenAfter  = 4000;   // ms after the key: it listens on until the final transcript, at most
-constexpr uint64_t ThinkMax     = 12000;  // ms: no answer by then, it stops thinking
 constexpr uint64_t ThinkVoice   = 2500;   // ms after the text is done (idle): the voice may come that late
 
 std::vector<std::string> split(std::string_view s) {
@@ -115,109 +99,7 @@ AiBridge::Impl::Impl() {
   const char* envUrl = std::getenv("GOTHIC_AI_URL");
   url = (envUrl!=nullptr && envUrl[0]!='\0') ? envUrl : DefaultUrl;
 
-  auto& gothic = Gothic::inst();
-  gothic.onTick              .bind(this,&Impl::onTick);
-  gothic.onStartLoading      .bind(this,&Impl::onStartLoading);
-  // the voices play on the session's sound device: let them go before it (quitting the game, back to the menu)
-  gothic.onSessionUnload     .bind(this,&Impl::onSessionUnload);
-  gothic.onWorldLoaded       .bind(this,&Impl::onWorldLoaded);
-  gothic.onExternalPerception.bind(this,&Impl::onPerception);
-  gothic.onObservedPerception.bind(this,&Impl::onObservedPerception);
-  gothic.onPhysicsNoiseHeard .bind(this,&Impl::onPhysicsNoiseHeard);
-  gothic.onCombatHit         .bind(this,&Impl::onCombatHit);
-  gothic.onHeroDeed          .bind(this,&Impl::onHeroDeed);
-  gothic.onModFact           .bind(this,&Impl::onModFact);
-  gothic.onModCatalogChanged .bind(this,&Impl::onModCatalogChanged);
-  gothic.interceptPerception = [this](Npc& self, Npc& other, Npc* victim, PercType perc, const HeroDeed* deed) {
-    World* world = Gothic::inst().world();
-    // the wolves' own (they leave the hero be) without the server too: the console drives them on the bench
-    return world!=nullptr &&
-           (beasts.intercept(*world,self,other,victim,perc) ||
-            (connected && observer.intercept(*world,self,other,victim,perc,deed,
-                                            deed!=nullptr ? session.branch+"/deed-"+std::to_string(deed->id) : "")));
-    };
-  gothic.interceptSvm = [this](Npc& npc, std::string_view svm, std::string_view line, Npc* target, bool overlay) {
-    return onSvmLine(npc,svm,line,target,overlay);
-    };
-  gothic.consoleCommandFn = [this](std::string_view cmd, std::string& reply) {
-    return onConsoleCommand(cmd,reply);
-    };
-  gothic.externalMessageFn = [this](std::string_view id, std::string_view& text, uint32_t& time) {
-    if(lines.lookup(id,text,time))
-      return true;
-    if(!originalLines.empty())
-      onOriginalLine(id);
-    return false;
-    };
-  gothic.externalSoundFn = [this](std::string_view file, std::vector<uint8_t>& wav) {
-    return lines.sound(file,wav);
-    };
-  // both run on the loading thread
-  gothic.saveExtFn = [this](Serialize& fout) {
-    std::lock_guard<std::mutex> guard(saveSync);
-    fout.setEntry(SaveEntry);
-    fout.write(saveRecord);
-    };
-  gothic.sessionStartFn = [this](Serialize* fin) {
-    std::string rec;
-    if(fin!=nullptr && fin->setEntry(SaveEntry))
-      fin->read(rec);
-    std::lock_guard<std::mutex> guard(saveSync);
-    pendingSession  = true;
-    pendingFromSave = fin!=nullptr;
-    pendingRecord   = std::move(rec);
-    };
-  debugTimer.timeout.bind(this,&Impl::runDebug);
-  bodyTimer.timeout.bind(this,&Impl::pumpBodyControl);
-  bodyTimer.start(50);
-  fate.setAsk([](std::string kind, std::string killer, std::string name,
-                 std::function<void(const FateCard&)> answer) {
-    AiBridge::requestFateCard(std::move(kind),std::move(killer),std::move(name),std::move(answer));
-    });
-  necro.onEnd = [this]() {
-    if(auto w = Gothic::inst().world())
-      fate.finish(*w,"wrath",true);
-    };
-  Gothic::inst().takeGameEnd = [this](std::string_view kind) {
-    auto w = Gothic::inst().world();
-    if(w==nullptr)
-      return false;
-    fate.finish(*w,kind,false);
-    return true;
-    };
-  if(Bench::isActive())
-    Bench::aiReached = [this](std::string_view key, std::string_view stage) {
-      return (key=="necro" && necro.reached(stage)) || (key=="fate" && fate.reached(stage));
-      };
-  if(Bench::isActive())
-    Bench::npcView = [](World& world, std::string_view npc) {
-      // The production npc_view writer, for native stands without a server (body-traces).
-      rapidjson::Document names(rapidjson::kArrayType);
-      names.PushBack(rapidjson::Value(npc.data(),rapidjson::SizeType(npc.size()),names.GetAllocator()),names.GetAllocator());
-      return NpcView([](std::string&&) {}).views(world,names);
-      };
-  if(Bench::isActive())
-    Bench::aiBusy = [this]() {
-      for(auto& v:voices)
-        if(v.drainedAt==0)
-          return true;
-      // still thinking of the answer: the "Хм..." said at once was not it
-      if(auto w = Gothic::inst().world(); w!=nullptr && !thinker.empty() &&
-         w->tickCount()<thinkUntil && thinkUntil<=w->tickCount()+ThinkMax)
-        return true;
-      return lines.pending();
-      };
-  lines.onStart   = [this](const LineLibrary::Line& l) { onLineStarted(l); };
-  graph.chosen    = [this](Npc& npc, const std::string& node) {
-    if(auto world = Gothic::inst().world())
-      triggers.onDialog(*world,npc,node);
-    };
-  ctrl.onFollowEnded = [this](const std::string& npc, std::string_view) {
-    // following on its own ended: back to its routine (the server takes it again if it wants)
-    std::string err;
-    if(auto world = Gothic::inst().world())
-      ctrl.detach(*world,npc,"follow_ended",err);
-    };
+  bindHost();
 
   ix::initNetSystem();
   ws.setUrl(url);
@@ -254,29 +136,7 @@ AiBridge::Impl::Impl() {
 
 AiBridge::Impl::~Impl() {
   bodyTimer.stop();
-  auto& gothic = Gothic::inst();
-  gothic.takeGameEnd = nullptr;
-  gothic.onTick              .ubind(this,&Impl::onTick);
-  gothic.onStartLoading      .ubind(this,&Impl::onStartLoading);
-  gothic.onSessionUnload     .ubind(this,&Impl::onSessionUnload);
-  gothic.onWorldLoaded       .ubind(this,&Impl::onWorldLoaded);
-  gothic.onExternalPerception.ubind(this,&Impl::onPerception);
-  gothic.onObservedPerception.ubind(this,&Impl::onObservedPerception);
-  gothic.onPhysicsNoiseHeard .ubind(this,&Impl::onPhysicsNoiseHeard);
-  gothic.onCombatHit         .ubind(this,&Impl::onCombatHit);
-  gothic.onHeroDeed          .ubind(this,&Impl::onHeroDeed);
-  gothic.onModFact           .ubind(this,&Impl::onModFact);
-  gothic.onModCatalogChanged .ubind(this,&Impl::onModCatalogChanged);
-  gothic.interceptPerception = nullptr;
-  gothic.interceptSvm       = nullptr;
-  gothic.consoleCommandFn  = nullptr;
-  gothic.externalMessageFn = nullptr;
-  gothic.externalSoundFn   = nullptr;
-  gothic.saveExtFn         = nullptr;
-  gothic.sessionStartFn    = nullptr;
-  Bench::aiBusy        = nullptr;
-  Bench::aiReached     = nullptr;
-  Bench::npcView       = nullptr;
+  unbindHost();
   BodyObservations::disable();
   voices.clear();  // before the game's sound device goes
   chat.reset();
@@ -285,9 +145,9 @@ AiBridge::Impl::~Impl() {
   }
 
 void AiBridge::Impl::onTick(uint64_t /*dt*/) {
-  BodyController::pause(Gothic::inst().isPause());
+  BodyController::pause(GameHost::inst().isPaused());
   BodyController::pumpWatchdogs();
-  finishBodyReset(Gothic::inst().world());
+  finishBodyReset(GameHost::inst().activeWorld());
   std::vector<Inbound> queue;
   World* world = nullptr;
   {
@@ -296,24 +156,21 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
       std::lock_guard<std::mutex> guard(sync);
       queue.swap(inbound);
       }
-    world = Gothic::inst().world();
+    world = GameHost::inst().activeWorld();
     for(auto& in:queue)
       processInbound(world,in);
     }
 
   if(world!=nullptr) {
-    const bool hasScript = world->hasScript();
-    if(hasScript) {
-      ctrl.tick(*world);
-      beasts.tick(*world);  // its reports go nowhere without the server; the console drives it then
+    const bool hasScript = world->rules().storyHost()!=nullptr;
+    ctrl.tick(*world);
+    beasts.tick(*world);  // its reports go nowhere without the server; the console drives it then
+    if(hasScript)
       triggers.tick(*world);  // the director's story goes on without the server too
-      }
     if(connected) {
-      if(hasScript) {
-        observer.tick(*world);
-        view.tick(*world);
-        story.tick(*world);
-        }
+      observer.tick(*world);
+      view.tick(*world);
+      story.tick(*world);
       // Samples are taken by SimulationStep after world/player/animation updates. This bridge
       // callback precedes those updates, so transport sends the previous completed sample here.
       // A slow socket leaves rows in the bounded builder queue: its counters expose overflow.
@@ -339,10 +196,9 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
     tickDeal(*world);
     tickListener(*world);
     tickAddressed(*world);
-    if(hasScript) {
+    if(hasScript)
       necro.tick(*world);
-      fate.tick(*world,necro.active());
-      }
+    fate.tick(*world,necro.active());
     }
   ensureChat();
   chat->setHidden(necro.hidesChat());
@@ -358,7 +214,7 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
       BodyController::disconnect("");
       bodyResetPending = true;
       finishBodyReset(world);
-      BodyController::pause(Gothic::inst().isPause());
+      BodyController::pause(GameHost::inst().isPaused());
       connected = true;
       lastError.clear();
       Log::i("[ai] connected to ",url);
@@ -386,7 +242,7 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
       BodyController::disconnect("");
       if(connected) {
         Log::i("[ai] disconnected: ",in.text);
-        Gothic::inst().onPrint("Связь с ИИ-сервером потеряна");
+        GameHost::inst().onPrint("Связь с ИИ-сервером потеряна");
         // nobody drives the npc's anymore: hand them back to their routines, threats to their scripts
         if(world!=nullptr) {
           if(auto* pl = world->player())
@@ -409,7 +265,7 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
         callback({});
       for(auto& [req,callback]:std::exchange(fateCardCallbacks,{}))
         callback({});
-      Gothic::inst().setChronicle({});
+      GameHost::inst().setChronicle({});
       if(in.kind==Inbound::Error)
         lastError = in.text;
       break;
@@ -419,278 +275,10 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
     }
   }
 
-void AiBridge::Impl::onStartLoading() {
-  playerVoice.finish();
-  if(Gothic::inst().checkLoading()==Gothic::LoadState::Saving) {
-    // the same session continues after saving: npc's stay attached
-    saving = true;
-    return;
-    }
-  saving = false;
-  // Deliver cancellation with the old identity before reset invalidates and clears its
-  // bounded event stream. The loading notification follows it on the same transport.
-  BodyController::cancelPending("loading");
-  if(connected)
-    send(BodyController::drainJson());
-  resetBodyObservations();
-  if(chat!=nullptr) {
-    chat->closeInput();
-    chat->hideDeal("");
-    }
-  voices.clear();  // the world and its sound device are about to go
-  lastLine.clear();
-  originalLines.clear();
-  lines.clear();
-  listener.clear();
-  thinker.clear();
-  pttHeld = false;
-  listenUntil = thinkUntil = 0;
-  if(auto world = Gothic::inst().world())
-    observer.cancelDeeds(*world);
-  observer.clear();
-  view.clear();
-  Log::i("[story] ",graph.status(),"; ",triggers.status());
-  // the server sends the patches of the new branch
-  graph.clear();
-  triggers.clear();
-  triggers.clearWorld();
-  runtime.clear();
-  story.clear();
-  necro.clear();
-  fate.clear();
-  if(auto world = Gothic::inst().world()) {
-    ctrl.detachAll(*world,"loading");
-    beasts.releaseAll(*world);
-    } else {
-    ctrl.dropAll("loading");
-    }
-  beasts.clear();
-  send(JsonWriter("loading").finish());
-  }
-
-void AiBridge::Impl::onWorldLoaded() {
-  if(saving) {
-    saving = false;
-    send(JsonWriter("saved").str("branch",session.branch).integer("seq",session.seq).finish());
-    return;
-    }
-  const bool newGame = takePendingSession();
-  if(newGame && !CommandLine::inst().doIntro() && Gothic::inst().world()!=nullptr)
-    skipIntro(*Gothic::inst().world());
-  sendWorld("world_loaded",Gothic::inst().world());
-  sendModCatalog(Gothic::inst().world());
-  }
-
-void AiBridge::Impl::sendModCatalog(World* world) {
-  if(!connected || world==nullptr)
-    return;
-  std::string msg = ModBridge::buildCatalogJson(*world);
-  if(!msg.empty())
-    send(std::move(msg));
-  }
-
-void AiBridge::Impl::onModCatalogChanged() {
-  sendModCatalog(Gothic::inst().world());
-  }
-
-void AiBridge::Impl::onModFact(const modkit::ModFact& fact) {
-  if(!connected)
-    return;
-  send(ModBridge::buildFactJson(fact));
-  }
-
-void AiBridge::Impl::skipIntro(World& world) {
-  // -nointro (autotests): the important dialogs of those around the hero at the start count as told, as
-  // `debug skip_important` does: Xardas does not stop him for his first talk (and the addon's intro video)
-  if(!world.hasScript())
-    return;
-  Npc* pl = world.player();
-  if(pl==nullptr)
-    return;
-  uint32_t near = 0;
-  for(uint32_t i=0; i<world.npcCount(); ++i) {
-    Npc* npc = world.npcById(i);
-    if(npc==nullptr || npc==pl || npc->qDistTo(*pl)>IntroCm*IntroCm)
-      continue;
-    world.script().skipImportantInfos(*npc,*pl);
-    near++;
-    }
-  Log::i("[ai] no intro: the important dialogs of ",near," npc's around the hero count as told");
-  }
-
-bool AiBridge::Impl::takePendingSession() {
-  bool        pending  = false;
-  bool        fromSave = false;
-  std::string rec;
-  {
-    std::lock_guard<std::mutex> guard(saveSync);
-    std::swap(pending,pendingSession);
-    fromSave = pendingFromSave;
-    rec      = std::move(pendingRecord);
-  }
-  if(!pending) {
-    // a world change: same line of play
-    if(!session.branch.empty())
-      return false;
-    startBranch("",0,"new_game");
-    return true;
-    }
-  std::string parent;
-  int64_t     parentSeq = 0;
-  if(fromSave && !rec.empty()) {
-    rapidjson::Document doc;
-    doc.Parse(rec.c_str(),rec.size());
-    if(!doc.HasParseError() && doc.IsObject()) {
-      parent    = std::string(JsonRead::str(doc,"branch"));
-      parentSeq = JsonRead::integer(doc,"seq",0);
-      }
-    }
-  startBranch(std::move(parent),parentSeq,fromSave ? "load" : "new_game");
-  return !fromSave;
-  }
-
-void AiBridge::Impl::startBranch(std::string parent, int64_t parentSeq, std::string_view reason) {
-  session.branch    = newBranchId();
-  session.parent    = std::move(parent);
-  session.parentSeq = session.parent.empty() ? 0 : parentSeq;
-  session.seq       = session.parentSeq;
-  session.reason    = std::string(reason);
-  updateSaveRecord();
-  if(session.parent.empty())
-    Log::i("[ai] session ",session.branch," (",reason,")"); else
-    Log::i("[ai] session ",session.branch," (",reason," from ",session.parent,"@",session.parentSeq,")");
-  sendSession();
-  refreshChronicle();
-  }
-
-void AiBridge::Impl::sendSession() {
-  if(session.branch.empty())
-    return;
-  JsonWriter j("session");
-  j.str("branch",session.branch);
-  if(!session.parent.empty())
-    j.str("parent",session.parent).integer("parent_seq",session.parentSeq);
-  j.str("reason",session.reason);
-  send(j.finish());
-  }
-
-void AiBridge::Impl::updateSaveRecord() {
-  auto rec = JsonWriter("ai_session").str("branch",session.branch).integer("seq",session.seq).finish();
-  std::lock_guard<std::mutex> guard(saveSync);
-  saveRecord = std::move(rec);
-  }
-
-void AiBridge::Impl::onPerception(Npc& self, Npc& other, Npc* victim, PercType perc) {
-  if(auto world = Gothic::inst().world())
-    ctrl.perception(*world,self,other,victim,perc);
-  }
-
-void AiBridge::Impl::onObservedPerception(Npc& self, Npc& other, Npc* victim, PercType perc) {
-  if(!connected)
-    return;
-  if(auto world = Gothic::inst().world())
-    observer.perception(*world,self,other,victim,perc);
-  }
-
-void AiBridge::Impl::onHeroDeed(const HeroDeed& d) {
-  if(!connected)
-    return;
-  const bool npcDeed = d.culprit.npc!="PLAYER";
-  JsonWriter j(npcDeed ? "npc_deed" : "hero_deed");
-  if(npcDeed)
-    j.str("culprit",d.culprit.npc).integer("culprit_guild",d.culprit.guild)
-     .integer("culprit_npctype",d.culprit.npctype);
-  j.str("id",session.branch+"/deed-"+std::to_string(d.id))
-   .str("kind",d.kind).str("item",d.item).integer("count",int64_t(d.count))
-   .str("owner",d.owner.npc).integer("owner_guild",d.ownerGuild)
-   .integer("owner_npc_guild",d.owner.guild).integer("owner_npctype",d.owner.npctype)
-   .boolean("item_dropped",d.itemDropped)
-   .str("room",d.room).str("room_owner",d.roomOwner.npc).integer("room_guild",d.roomGuild)
-   .integer("room_owner_guild",d.roomOwner.guild).integer("room_owner_npctype",d.roomOwner.npctype)
-   .str("chest",d.chest).str("chest_owner",d.chestOwner.npc).integer("chest_guild",d.chestGuild)
-   .integer("chest_owner_guild",d.chestOwner.guild).integer("chest_owner_npctype",d.chestOwner.npctype)
-   .str("victim",d.victim.npc).integer("victim_guild",d.victim.guild).integer("victim_npctype",d.victim.npctype)
-   .boolean("victim_is_monster",d.victimIsMonster).boolean("victim_is_sheep",d.victimIsSheep)
-   .boolean("victim_tough_guy",d.victimToughGuy).boolean("victim_in_fight",d.victimInFight)
-   .boolean("victim_enemy",d.victimEnemy).boolean("victim_started_fight",d.victimStartedFight)
-   .integer("hero_guild",d.heroGuild)
-   .object("position").num("x",d.position.x).num("y",d.position.y).num("z",d.position.z).end()
-   .str("waypoint",d.waypoint).integer("day",d.day).integer("hour",d.hour).integer("minute",d.minute)
-   .array("witnesses");
-  for(auto& witness:d.witnesses)
-    j.item(witness.npc);
-  j.endArray().array("witnesses_metadata");
-  for(auto& witness:d.witnesses)
-    j.object().str("npc",witness.npc).integer("guild",witness.guild).integer("npctype",witness.npctype).end();
-  j.endArray();
-  if(d.kind=="pickpocket") {
-    const auto inventory = [&](std::string_view key, const std::vector<HeroDeed::InventoryItem>& items) {
-      j.array(key);
-      for(auto& item:items)
-        j.object().str("item",item.item).integer("count",int64_t(item.count)).end();
-      j.endArray();
-      };
-    inventory("inventory_before",d.inventoryBefore);
-    inventory("inventory_after",d.inventoryAfter);
-    j.integer("picked_pocket_before",d.pickedPocketBefore).integer("picked_pocket_after",d.pickedPocketAfter)
-     .boolean("caught",d.caught);
-    }
-  send(j.finish());
-  }
-
-void AiBridge::Impl::onPhysicsNoiseHeard(Npc& self, const PhysicsNoise& noise) {
-  if(!connected)
-    return;
-  if(auto world = Gothic::inst().world())
-    observer.physicsNoise(*world,self,noise);
-  }
-
-void AiBridge::Impl::onCombatHit(Npc& npc, Npc& by, int32_t damage, std::string_view kind) {
-  auto& gothic = Gothic::inst();
-  auto* world = gothic.world();
-  auto* hero = world!=nullptr ? world->player() : nullptr;
-  if(!connected || hero==nullptr || gothic.isInDialog() || damage<=0)
-    return;
-  const auto nearbyHuman = [&](const Npc& who) {
-    return !who.isPlayer() && who.guild()<GIL_SEPERATOR_HUM && who.qDistTo(*hero)<=3000.f*3000.f;
-    };
-  if(!nearbyHuman(npc) && !nearbyHuman(by))
-    return;
-  send(JsonWriter("combat_hit")
-         .str("npc",npc.isPlayer() ? "PLAYER" : npcSymbol(*world,npc))
-         .str("by",by.isPlayer() ? "PLAYER" : npcSymbol(*world,by))
-         .integer("damage",damage).integer("hp",npc.attribute(ATR_HITPOINTS))
-         .integer("hp_max",npc.attribute(ATR_HITPOINTSMAX))
-         .boolean("down",npc.isDown()).boolean("dead",npc.isDead()).str("kind",kind).finish());
-  }
-
-bool AiBridge::Impl::onSvmLine(Npc& npc, std::string_view svm, std::string_view line, Npc* target, bool overlay) {
-  auto* world = Gothic::inst().world();
-  if(world==nullptr || npc.isPlayer() || npc.guild()>=GIL_SEPERATOR_HUM)
-    return false;
-  const auto symbol = npcSymbol(*world,npc);
-  const auto duration = world->script().messageTime(line);
-  if(!connected || !replaceSvm) {
-    Log::i("[ai] native svm ",symbol," ",svm," line=",line," game_ms=",world->tickCount(),
-           " duration_ms=",duration);
-    return false;
-    }
-  send(JsonWriter("svm_line")
-         .str("id","svm-"+std::to_string(++svmLines))
-         .str("npc",symbol)
-         .str("svm",storygraph::ident(svm))
-         .str("text",world->script().messageByName(line))
-         .str("target",target!=nullptr ? npcSymbol(*world,*target) : "")
-         .boolean("overlay",overlay)
-         .finish());
-  Log::i("[ai] svm_line ",symbol," ",svm," game_ms=",world->tickCount()," duration_ms=",duration);
-  return true;
-  }
-
 std::string_view AiBridge::Impl::npcOwner(std::string_view symbol) const {
   if(ctrl.isAttached(symbol))
     return "attached";
-  if(auto world = Gothic::inst().world()) {
+  if(auto world = GameHost::inst().activeWorld()) {
     if(auto npc = npcBySymbol(*world,symbol); npc!=nullptr && BodyController::owns(*npc))
       return "body";
     }
@@ -982,12 +570,12 @@ void AiBridge::Impl::finishBodyReset(World* world) {
 void AiBridge::Impl::pumpBodyControl() {
   // MainWindow does not tick the world while paused. The application timer still runs on the
   // same main thread, so pause and wall timeout invalidate pending commands without simulation.
-  if(Gothic::inst().checkLoading()!=Gothic::LoadState::Idle)
+  if(GameHost::inst().loadState()!=GameHost::LoadState::Idle)
     return;
-  BodyController::pause(Gothic::inst().isPause());
+  BodyController::pause(GameHost::inst().isPaused());
   BodyController::pumpWatchdogs();
-  finishBodyReset(Gothic::inst().world());
-  if(!Gothic::inst().isPause())
+  finishBodyReset(GameHost::inst().activeWorld());
+  if(!GameHost::inst().isPaused())
     return;
   std::vector<Inbound> queue;
   {
@@ -1009,13 +597,13 @@ void AiBridge::Impl::pumpBodyControl() {
   }
   // Reply to body requests and close the transport during pause; legacy gameplay commands keep
   // their existing behavior of waiting for the next world tick.
-  auto world = Gothic::inst().world();
+  auto world = GameHost::inst().activeWorld();
   for(auto& in:queue)
     processInbound(world,in);
   }
 
 void AiBridge::Impl::onBodyControl(World& world, const rapidjson::Value& msg) {
-  BodyController::pause(Gothic::inst().isPause());
+  BodyController::pause(GameHost::inst().isPaused());
   const auto req = JsonRead::str(msg,"req");
   if(req.empty())
     return;
@@ -1030,7 +618,7 @@ void AiBridge::Impl::onBodyControl(World& world, const rapidjson::Value& msg) {
     if(npc!=nullptr) {
       const auto symbol = npcSymbol(world,*npc);
       if(ctrl.isAttached(symbol) || observer.isActing(symbol) || npc->isTalk() ||
-         Gothic::inst().isNpcInDialog(*npc)) {
+         GameHost::inst().isNpcInDialog(*npc)) {
         sendResult(req,false,"NPC already has conversation or soft-action body ownership");
         return;
         }
@@ -1063,7 +651,7 @@ void AiBridge::Impl::onBodyWatch(World& world, const rapidjson::Value& msg) {
       npc = world.player();
       }
     else {
-      if(const auto instance = world.script().storyNpcId(symbol)) {
+      if(const auto instance = AiNpc::npcInstanceId(world,symbol)) {
         npc = world.findNpcByInstance(*instance);
         // Script symbols identify types; refuse copies instead of silently watching the first.
         if(world.findNpcByInstance(*instance,1)!=nullptr) {
@@ -1098,7 +686,7 @@ void AiBridge::Impl::onBodyWatch(World& world, const rapidjson::Value& msg) {
       }
     BodyController::setActors(watched);
     }
-  BodyController::pause(Gothic::inst().isPause());
+  BodyController::pause(GameHost::inst().isPaused());
   // Observation alone does not attach a controller, clear AI queues or claim body ownership.
   sendResult(req,true,"",BodyObservations::statsJson());
   }
@@ -1200,7 +788,7 @@ bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) 
   if(args.empty() || lower(args[0])!="ai")
     return false;
 
-  World*     world = Gothic::inst().world();
+  World*     world = GameHost::inst().activeWorld();
   const auto sub   = args.size()>1 ? lower(args[1]) : std::string("status");
 
   if(sub=="status") {
@@ -1304,7 +892,8 @@ bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) 
       reply = "no npc " + args[2];
       return true;
       }
-    world->script().skipImportantInfos(*npc,*pl);
+    if(auto* sh = world->rules().storyHost())
+      sh->skipImportantInfos(*npc,*pl);
     reply = "skipped " + args[2];
     return true;
     }
@@ -1359,15 +948,6 @@ AiBridge::~AiBridge() {
   activeBridge = nullptr;
   }
 
-void AiBridge::Impl::refreshChronicle() {
-  if(!connected)
-    return;
-  const auto req = "chronicle:"+std::to_string(++chronicleRequests);
-  // The diary reads Gothic's copy: the game is paused while it is open, and the bridge answers nothing then.
-  chronicleCallbacks.emplace(req,[](const ChronicleData& data) { Gothic::inst().setChronicle(data); });
-  send(JsonWriter("chronicle_get").str("req",req).finish());
-  }
-
 void AiBridge::requestChronicle(std::function<void(const ChronicleData&)> callback) {
   if(activeBridge==nullptr || activeBridge->impl==nullptr || !activeBridge->impl->connected) {
     callback({});
@@ -1393,7 +973,7 @@ void AiBridge::requestFateCard(std::string kind, std::string killer, std::string
   }
 
 void AiBridge::Impl::askVoice(const std::string& line, const std::string& npc, const std::string& text) {
-  World* world = Gothic::inst().world();
+  World* world = GameHost::inst().activeWorld();
   Npc*   who   = world!=nullptr ? npcBySymbol(*world,npc) : nullptr;
   if(who==nullptr || who->isPlayer())
     return;  // the hero's lines of the director's stay subtitles: his voice is the game's own
@@ -1437,7 +1017,7 @@ void AiBridge::Impl::onSay(World& world, const rapidjson::Value& msg) {
     // a free npc (v6) may speak too, unless it is in a dialog or out of action
     npc = npcBySymbol(world,symbol);
     if(npc!=nullptr && (npc->isPlayer() || npc->isDead() || npc->isDown() || npc->isTalk() ||
-                        Gothic::inst().isNpcInDialog(*npc)))
+                        GameHost::inst().isNpcInDialog(*npc)))
       npc = nullptr;
     }
   if(npc==nullptr || pl==nullptr) {
@@ -1449,7 +1029,7 @@ void AiBridge::Impl::onSay(World& world, const rapidjson::Value& msg) {
   Npc*       to    = pl;
   if(!toSym.empty() && toSym!="PLAYER") {
     to = npcBySymbol(world,toSym);
-    if(to==nullptr || to==npc || to->isDead() || to->isDown() || Gothic::inst().isNpcInDialog(*to)) {
+    if(to==nullptr || to==npc || to->isDead() || to->isDown() || GameHost::inst().isNpcInDialog(*to)) {
       Log::e("[ai] say: no one to say it to: ",symbol," -> ",toSym," ",line);
       return;
       }
@@ -1463,7 +1043,8 @@ void AiBridge::Impl::onSay(World& world, const rapidjson::Value& msg) {
     }
   if(!LineLibrary::isExternal(line)) {
     // an original line of the game (v8): subtitle and voice come from the game's own files
-    const auto key = world.script().originalMessageName(storygraph::resourceName(line));
+    auto* sh = world.rules().storyHost();
+    const auto key = sh!=nullptr ? sh->originalMessageName(storygraph::resourceName(line)) : std::string_view();
     if(key.empty()) {
       Log::e("[ai] say: no such line: ",line);
       return;
@@ -1530,10 +1111,10 @@ void AiBridge::Impl::onSayAudio(World& world, const rapidjson::Value& msg) {
   }
 
 void AiBridge::Impl::startVoice(const LineLibrary::Line& line) {
-  World*       world   = Gothic::inst().world();
-  GameSession* session = Gothic::inst().gameSession();
-  Npc*         npc     = world!=nullptr ? npcBySymbol(*world,line.npc) : nullptr;
-  if(npc==nullptr || session==nullptr)
+  auto&  host  = GameHost::inst();
+  World* world = host.activeWorld();
+  Npc*   npc   = world!=nullptr ? npcBySymbol(*world,line.npc) : nullptr;
+  if(npc==nullptr || !host.hasSession())
     return;
   Voice v;
   v.line      = line.id;
@@ -1542,7 +1123,7 @@ void AiBridge::Impl::startVoice(const LineLibrary::Line& line) {
   v.startedAt = world->tickCount();
   v.sized     = line.voice->isFinished() || line.overlay;  // nothing to correct then
   v.overlay   = line.overlay;
-  v.effect    = session->loadSound(VoiceBuffer::producer(line.voice));
+  v.effect    = host.loadSessionSound(VoiceBuffer::producer(line.voice));
   if(!v.effect.isEmpty()) {
     v.effect.setPosition(npc->mapHeadBone());
     v.effect.setMaxDistance(WorldSound::talkRange);
@@ -1633,7 +1214,7 @@ void AiBridge::Impl::onTranscript(const rapidjson::Value& msg) {
   if(!JsonRead::boolean(msg,"final",true)) {
     chat->setPartial(text);
     // his words came: the one listening may nod
-    if(World* world = Gothic::inst().world(); world!=nullptr && !listener.empty())
+    if(World* world = GameHost::inst().activeWorld(); world!=nullptr && !listener.empty())
       if(Npc* npc = npcBySymbol(*world,listener))
         npc->heardWords();
     return;
@@ -1653,7 +1234,7 @@ void AiBridge::Impl::onTranscript(const rapidjson::Value& msg) {
   chat->addLine(std::move(who),text,time);
 
   // the hero and the one he speaks to look at each other
-  World* world = Gothic::inst().world();
+  World* world = GameHost::inst().activeWorld();
   Npc*   pl    = world!=nullptr ? world->player() : nullptr;
   Npc*   npc   = world!=nullptr ? npcBySymbol(*world,std::string(JsonRead::str(msg,"to"))) : nullptr;
   if(pl!=nullptr && npc!=nullptr && npc!=pl) {
@@ -1700,9 +1281,9 @@ void AiBridge::Impl::ensureChat() {
     };
   chat->onPttCancel = [this]() { sendPtt("ptt_cancel"); };
   chat->canDeal     = [this]() {
-    auto&  gothic = Gothic::inst();
-    World* world  = gothic.world();
-    return connected && world!=nullptr && world->player()!=nullptr && !gothic.isPause();
+    auto&  host  = GameHost::inst();
+    World* world = host.activeWorld();
+    return connected && world!=nullptr && world->player()!=nullptr && !host.isPaused();
     };
   chat->onDealAccept = [this](const std::string& deal, int32_t version) {
     send(JsonWriter("deal_accept").str("deal",deal).integer("version",version).finish());
@@ -1743,9 +1324,7 @@ void AiBridge::Impl::tickDeal(World& world) {
   chat->markMissing([&](const ChatOverlay::DealLine& l) {
     if(l.item.empty())
       return false;  // not a thing given now: a lie forgiven, a debt to pay later
-    if(!world.hasScript())
-      return false;
-    const auto id = world.script().findItemInstance(l.item);
+    const auto id = AiNpc::findItemInstance(world,l.item);
     return !id || pl->itemCount(*id) < size_t(std::max(0,l.count));
     });
   }
@@ -1774,13 +1353,13 @@ std::string AiBridge::Impl::dealJson() {
   }
 
 bool AiBridge::Impl::canSpeak() {
-  auto&  gothic = Gothic::inst();
-  World* world  = gothic.world();
-  Npc*   pl     = world!=nullptr ? world->player() : nullptr;
-  if(pl==nullptr || gothic.isPause() || gothic.isInDialog() || pl->isDown())
+  auto&  host  = GameHost::inst();
+  World* world = host.activeWorld();
+  Npc*   pl    = world!=nullptr ? world->player() : nullptr;
+  if(pl==nullptr || host.isPaused() || host.isInDialog() || pl->isDown())
     return false;
   if(!connected) {
-    gothic.onPrint("ИИ-сервер не подключён");
+    host.onPrint("ИИ-сервер не подключён");
     return false;
     }
   return true;
@@ -1795,7 +1374,7 @@ std::string AiBridge::Impl::focusSymbol(World& world) {
   }
 
 void AiBridge::Impl::submitChat(const std::string& text) {
-  World* world = Gothic::inst().world();
+  World* world = GameHost::inst().activeWorld();
   if(world==nullptr || world->player()==nullptr || text.empty())
     return;
   // shown once the server has decided whom it is said to (transcript)
@@ -1888,14 +1467,14 @@ void AiBridge::Impl::sendPtt(std::string_view type, std::string_view audio) {
     playerVoice.begin(Application::tickCount()); else
     playerVoice.finish();
   JsonWriter j(type);
-  if(World* world = Gothic::inst().world())
+  if(World* world = GameHost::inst().activeWorld())
     if(auto focus = focusSymbol(*world); !focus.empty())
       j.str("focus",focus);
   if(!audio.empty())
     j.str("audio",audio);
   send(j.finish());
 
-  World* world = Gothic::inst().world();
+  World* world = GameHost::inst().activeWorld();
   if(world==nullptr)
     return;
   if(type=="ptt_start") {
@@ -1926,7 +1505,7 @@ void AiBridge::Impl::onLineStarted(const LineLibrary::Line& line) {
   lastLine[line.npc] = line.id;
   if(line.voice!=nullptr)
     startVoice(line);
-  World*      world = Gothic::inst().world();
+  World*      world = GameHost::inst().activeWorld();
   Npc*        npc   = world!=nullptr ? npcBySymbol(*world,line.npc) : nullptr;
   Npc*        to    = world!=nullptr && !line.to.empty() ? npcBySymbol(*world,line.to) : nullptr;
   std::string name  = npc!=nullptr ? std::string(npc->displayName()) : line.npc;
@@ -1984,15 +1563,15 @@ void AiBridge::Impl::onOriginalLine(std::string_view id) {
   send(JsonWriter("line_started").str("npc",pending.npc).str("line",pending.wireId).boolean("voiced",true).finish());
   lastLine[pending.npc] = pending.wireId;
   std::string name = pending.npc;
-  if(auto world = Gothic::inst().world())
+  if(auto world = GameHost::inst().activeWorld())
     if(auto n = npcBySymbol(*world,pending.npc))
       name = std::string(n->displayName());
   // said to an npc (v15)
   if(!pending.to.empty())
-    if(auto world = Gothic::inst().world())
+    if(auto world = GameHost::inst().activeWorld())
       if(auto n = npcBySymbol(*world,pending.to))
         name += " -> " + std::string(n->displayName());
-  const auto text = std::string(Gothic::inst().messageByName(id));
+  const auto text = std::string(GameHost::inst().messageByName(id));
   ensureChat();
   chat->addLine(std::move(name),text,LineLibrary::durationFor(text));
   }

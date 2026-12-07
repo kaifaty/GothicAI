@@ -13,13 +13,14 @@
 #include <unordered_map>
 #include <vector>
 
-#include "game/gamescript.h"
+#include "game/scripttypes.h"
 
 #include "storygraph/expr.h"
 #include "storygraph/program.h"
 #include "storyeffects.h"
 #include "storyruntime.h"
 
+class IStoryScriptHost;
 class Npc;
 class World;
 
@@ -94,21 +95,21 @@ class DialogGraph final {
       storygraph::Program               program;
       };
 
-    void        onFilter(const daedalus::IInfo& info, bool& visible);
-    bool        onChoiceFilter(const daedalus::IInfo& info, int32_t fn);
-    void        onExtra(const daedalus::INpc& npc, bool important, std::vector<GameScript::DlgChoice>& out);
-    void        onExec(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc);
-    void        onChoices(const GameScript::DlgChoice& dlg, std::vector<GameScript::DlgChoice>& out);
+    void        onFilter(const DialogNodeRef& info, bool& visible);
+    bool        onChoiceFilter(const DialogNodeRef& info, int32_t fn);
+    void        onExtra(uint32_t npcSymbolIndex, bool important, std::vector<::DlgChoice>& out);
+    void        onExec(const ::DlgChoice& dlg, Npc& player, Npc& npc);
+    void        onChoices(const ::DlgChoice& dlg, std::vector<::DlgChoice>& out);
     // runs steps of a dialog of the director: its program, or a choice it offered; `node` gets the choices
     void        runOwn(const std::string& node, const std::vector<storygraph::Step>& steps, Npc& npc, Npc& player);
-    void        onChosen(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc);
+    void        onChosen(const ::DlgChoice& dlg, Npc& player, Npc& npc);
     bool        onScript(uint32_t fn, int32_t& result);
 
     std::string readNode(const rapidjson::Value& v, Node& n);
-    std::optional<uint32_t> functionOf(GameScript& script, const std::string& node, bool condition,
+    std::optional<uint32_t> functionOf(IStoryScriptHost& script, const std::string& node, bool condition,
                                        std::string& error) const;
-    const storygraph::Program* replacedProgram(GameScript& script, uint32_t fn);
-    void        check(const daedalus::IInfo& info, bool visible);
+    const storygraph::Program* replacedProgram(IStoryScriptHost& script, uint32_t fn);
+    void        check(const DialogNodeRef& info, bool visible);
 
     std::function<void(std::string&&)>                               send;
     std::function<std::string(const std::string&,const std::string&)> addLine;
@@ -123,7 +124,7 @@ class DialogGraph final {
     std::string                                            runningOwn;  // the dialog of the director whose steps run
     std::map<std::string,Replaced>                         replaced;    // by node, or node + ":CONDITION"
     std::unordered_map<uint32_t,const storygraph::Program*> replacedFns; // by function symbol, for replacedFor
-    GameScript*                                            replacedFor = nullptr;
+    IStoryScriptHost*                                      replacedFor = nullptr;
 
     size_t                                                 ran = 0, notPrograms = 0, runErrors = 0, replacedRuns = 0;
 

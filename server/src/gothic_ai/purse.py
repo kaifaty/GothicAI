@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -60,12 +60,20 @@ def _gift(fact: Fact) -> int:
 
 
 class Purse:
-    def __init__(self, chronicle: Chronicle, path: Path = STASH_FILE) -> None:
+    def __init__(
+        self,
+        chronicle: Chronicle,
+        path: Path | None = STASH_FILE,
+        *,
+        data: Mapping[str, Any] | None = None,
+    ) -> None:
         self.chronicle = chronicle
         self.rules: dict[str, dict[str, Any]] = {}
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            self.rules = {npc.upper(): limits for npc, limits in data.get("purse", {}).items()}
+        loaded: Mapping[str, Any] | None = data
+        if loaded is None and path is not None and path.is_file():
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        if loaded is not None:
+            self.rules = {npc.upper(): limits for npc, limits in loaded.get("purse", {}).items()}
 
     def error(self, deal: Deal, debts: Iterable[Debt], hero_words: Collection[str]) -> str:
         limits = self.rules.get(deal.npc)

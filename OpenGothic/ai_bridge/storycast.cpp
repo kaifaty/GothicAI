@@ -9,7 +9,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
-#include "game/gamescript.h"
+#include "game/storyscripthost.h"
 #include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
@@ -39,7 +39,7 @@ struct Description final {
   std::string     like, name;
   const WayPoint* at    = nullptr;
   std::optional<int32_t> guild;
-  std::optional<GameScript::DirectorNpcLook> look;
+  std::optional<IStoryScriptHost::DirectorNpcLook> look;
   std::vector<std::pair<uint32_t,int32_t>> items;
   std::vector<Entry> routine;
   };
@@ -57,8 +57,7 @@ bool clock(std::string_view s, gtime& t) {
   }
 
 // everything is checked before anything is made: a half-made npc would stay in the save
-std::string read(World& world, const rapidjson::Value& msg, Description& d) {
-  auto& script = world.script();
+std::string read(World& world, IStoryScriptHost& script, const rapidjson::Value& msg, Description& d) {
   d.like = upper(JsonRead::str(msg,"like"));
   d.name = JsonRead::str(msg,"name");
   if(d.name.empty())
@@ -99,7 +98,7 @@ std::string read(World& world, const rapidjson::Value& msg, Description& d) {
       }
     if(!script.hasDirectorNpcVisual())
       return "look: no prepared visual helper";
-    d.look = GameScript::DirectorNpcLook{std::move(head),*genderId,*faceId,*skinId,armorId};
+    d.look = IStoryScriptHost::DirectorNpcLook{std::move(head),*genderId,*faceId,*skinId,armorId};
     }
 
   if(auto it = msg.FindMember("items"); it!=msg.MemberEnd() && it->value.IsArray()) {
@@ -150,13 +149,16 @@ std::string answer(std::string_view npc, std::string_view state, uint32_t index)
 }
 
 std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::string& error) {
-  auto&      script = world.script();
-  auto&      own    = script.ownSymbols();
+  auto*      script = world.rules().storyHost();
+  if(script==nullptr) {
+    error = "no story script";
+    return {};
+    }
   const auto id     = upper(JsonRead::str(msg,"npc"));
 
-  if(auto* e = own.find(id)) {
+  if(const auto e = script->findDirectorSymbol(id)) {
     // made before (the save has it): what became of it stays
-    if(e->kind!=OwnSymbols::Kind::Npc) {
+    if(e->kind!=IStoryScriptHost::DirectorSymbolKind::Npc) {
       error = id + " is not an npc";
       return {};
       }
@@ -165,9 +167,9 @@ std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::strin
     }
 
   Description d;
-  if(error = read(world,msg,d); !error.empty())
+  if(error = read(world,*script,msg,d); !error.empty())
     return {};
-  const auto index = script.addDirectorNpcSymbol(id,d.like,error);
+  const auto index = script->addDirectorNpcSymbol(id,d.like,error);
   if(!index)
     return {};
   // at its point, not at the template's: its day is its own
@@ -191,7 +193,7 @@ std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::strin
     npc->setTrueGuild(*d.guild);
     }
 
-  script.setupDirectorNpcEquipment(*npc,d.look ? &*d.look : nullptr,d.items);
+  script->setupDirectorNpcEquipment(*npc,d.look ? &*d.look : nullptr,d.items);
 
   if(!d.routine.empty()) {
     // its own day in place of the template's; it starts on the npc's first tick

@@ -63,14 +63,7 @@ jobs:
       - name: Check engine layers
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: |
-          # Only warns: forbidden includes the PR adds across the engine layers.
-          tool=$(mktemp -d)
-          if git show "$BASE_SHA:scripts/engine_layers.py" > "$tool/engine_layers.py" 2> /dev/null; then
-            python3 "$tool/engine_layers.py" check --base "$BASE_SHA" \
-              || echo "::warning title=Engine layers::Layer check failed. See the step log."
-          else
-            echo "The PR base has no engine layer checker. Skipping it."
-          fi
+          python3 scripts/engine_layers.py check --base "$BASE_SHA" --strict
 
   select:
     runs-on: ubuntu-24.04

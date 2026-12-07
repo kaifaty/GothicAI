@@ -213,6 +213,8 @@ async def extract(
     book: PlaceBook,
     people: dict[str, Person],
     llm: LLMBackend,
+    *,
+    instructions: str = INSTRUCTIONS,
 ) -> list[dict[str, Any]]:
     """The facts of one npc, checked: its own dialogs, places and people of the lists given, no more than
     FACTS_MAX. A broken answer is asked once more."""
@@ -226,7 +228,7 @@ async def extract(
     got: list[Any] | None = None
     for attempt in (1, 2):
         answer = ""
-        async for ev in llm.stream(instructions=INSTRUCTIONS, messages=[Message("user", ask)]):
+        async for ev in llm.stream(instructions=instructions, messages=[Message("user", ask)]):
             if isinstance(ev, TextDelta):
                 answer += ev.text
         got = _parse(answer)
@@ -281,6 +283,7 @@ async def build(
     done: dict[str, list[dict[str, Any]]] | None = None,
     save: Callable[[dict[str, list[dict[str, Any]]]], None] | None = None,
     concurrency: int = CONCURRENCY,
+    instructions: str = INSTRUCTIONS,
 ) -> dict[str, list[dict[str, Any]]]:
     """The facts of these npc's, CONCURRENCY at a time; those `done` are kept, and each one written as it
     comes (`save`): a long run picks up where it stopped."""
@@ -290,7 +293,7 @@ async def build(
 
     async def one(npc: str) -> None:
         async with gate:
-            got = await extract(npc, graph, book, people, llm)
+            got = await extract(npc, graph, book, people, llm, instructions=instructions)
         facts[npc] = got
         log.info("lore: %s, %d fact(s) (%d of %d)", npc, len(got), len(facts), len(npcs))
         if save is not None:

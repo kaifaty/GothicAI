@@ -2309,8 +2309,8 @@ int main(int argc,const char** argv) {
       expect(copied!=current,"dialog fixture uses a copied NPC instance");
       auto previousExtra=std::move(gothic.dialogExtraFn);
       bool receivedCurrent=false;
-      gothic.dialogExtraFn=[&](const auto& npc,bool,std::vector<GameScript::DlgChoice>&) {
-        receivedCurrent=&npc==current.get();
+      gothic.dialogExtraFn=[&](uint32_t npcSymbol,bool,std::vector<GameScript::DlgChoice>&) {
+        receivedCurrent=npcSymbol==std::static_pointer_cast<NpcInstance>(current)->symbol_index();
         };
       const bool offered=NpcDefinitionContract::checkInfo(script,copied,hero);
       gothic.dialogExtraFn=std::move(previousExtra);

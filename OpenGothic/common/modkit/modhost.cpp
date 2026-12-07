@@ -756,6 +756,8 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   mods.clear();
   orderedManifests.clear();
   gameId.clear();
+  activeGamePath.clear();
+  activeAiPackRel.clear();
   activeRegistry = &registry;
 
   std::map<std::string, std::filesystem::path> dirByMod;
@@ -779,6 +781,8 @@ bool ModHost::loadGamePackage(const std::filesystem::path& gameDir,
   mods.clear();
   orderedManifests.clear();
   gameId.clear();
+  activeGamePath.clear();
+  activeAiPackRel.clear();
   activeRegistry = &registry;
 
   ModManifest gameManifest;
@@ -796,6 +800,9 @@ bool ModHost::loadGamePackage(const std::filesystem::path& gameDir,
     orderedManifests.push_back(gameManifest);
     }
   gameId = gameManifest.id;
+  activeGamePath = resolvedGameDir;
+  if(gameManifest.game && !gameManifest.game->aiPack.empty())
+    activeAiPackRel = gameManifest.game->aiPack;
   return loadResolvedMods(dirByMod, registry, registerGothicStockBaseFallback, warnings, error);
   }
 
@@ -965,16 +972,40 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
   return true;
   }
 
+static bool hasAiJsonFiles(const std::filesystem::path& dir) {
+  std::error_code ec;
+  if(!std::filesystem::is_directory(dir, ec) || ec)
+    return false;
+  for(const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if(ec)
+      return false;
+    std::error_code fileEc;
+    if(entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".json")
+      return true;
+    }
+  return false;
+  }
+
+std::filesystem::path ModHost::activeAiPackDir() const {
+  if(activeGamePath.empty())
+    return {};
+  const std::string rel = activeAiPackRel.empty() ? std::string("ai") : activeAiPackRel;
+  std::filesystem::path candidate(rel);
+  if(candidate.is_relative())
+    candidate = activeGamePath / candidate;
+  if(hasAiJsonFiles(candidate))
+    return candidate.lexically_normal();
+  return {};
+  }
+
 std::vector<std::filesystem::path> ModHost::aiOverlayDirs() const {
   std::vector<std::filesystem::path> out;
-  std::error_code ec;
   for(const auto& m : mods) {
     if(!m->enabled || m->manifest.kind == ModKind::Game || m->rootDir.empty())
       continue;
     const auto aiDir = m->rootDir / "ai";
-    if(std::filesystem::is_directory(aiDir, ec) && !ec)
+    if(hasAiJsonFiles(aiDir))
       out.push_back(aiDir);
-    ec.clear();
     }
   return out;
   }

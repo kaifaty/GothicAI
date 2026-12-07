@@ -866,21 +866,30 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
         } else if(info.condition) {
         valid = dialogFunction(uint32_t(info.condition))!=0;
         }
-      if(Gothic::inst().dialogFilterFn)
-        Gothic::inst().dialogFilterFn(info,valid);
+      if(GameHost::inst().dialogFilterFn) {
+        const DialogNodeRef ref{
+          info.symbol_index(),
+          info.condition > 0 ? uint32_t(info.condition) : 0u,
+          info.information > 0 ? uint32_t(info.information) : 0u,
+          info.npc > 0 ? uint32_t(info.npc) : 0u,
+          };
+        GameHost::inst().dialogFilterFn(ref, valid);
+        }
       if(!valid)
         continue;
 
       DlgChoice ch;
-      ch.title    = info.description;
-      ch.scriptFn = uint32_t(info.information);
-      ch.handle   = i;
-      ch.isTrade  = info.trade!=0;
-      ch.sort     = info.nr;
+      ch.title      = info.description;
+      ch.scriptFn   = uint32_t(info.information);
+      ch.infoSymbol = info.symbol_index();
+      ch.infoFn     = uint32_t(info.information);
+      ch.handle     = i;
+      ch.isTrade    = info.trade!=0;
+      ch.sort       = info.nr;
       choice.emplace_back(std::move(ch));
       }
-    if(Gothic::inst().dialogExtraFn)
-      Gothic::inst().dialogExtraFn(static_cast<const daedalus::INpc&>(*hnpc),important!=0,choice);
+    if(GameHost::inst().dialogExtraFn)
+      GameHost::inst().dialogExtraFn(static_cast<const daedalus::INpc&>(*hnpc).symbol_index(),important!=0,choice);
     if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
       if(Npc* npcObj = findNpc(hnpc.get())) {
         modkit::RealWorldAdapter adapter(world());
@@ -920,14 +929,24 @@ std::vector<GameScript::DlgChoice> GameScript::updateDialog(const GameScript::Dl
 
   for(size_t i=0;i<info.choices.size();++i){
     auto& sub = info.choices[i];
-    if(Gothic::inst().dialogChoiceFilterFn && !Gothic::inst().dialogChoiceFilterFn(info,sub.function))
-      continue;
+    if(GameHost::inst().dialogChoiceFilterFn) {
+      const DialogNodeRef ref{
+        info.symbol_index(),
+        info.condition > 0 ? uint32_t(info.condition) : 0u,
+        info.information > 0 ? uint32_t(info.information) : 0u,
+        info.npc > 0 ? uint32_t(info.npc) : 0u,
+        };
+      if(!GameHost::inst().dialogChoiceFilterFn(ref, sub.function))
+        continue;
+      }
     GameScript::DlgChoice ch;
-    ch.title    = sub.text;
-    ch.scriptFn = uint32_t(sub.function);
-    ch.handle   = dlg.handle;
-    ch.isTrade  = false;
-    ch.sort     = int(i);
+    ch.title      = sub.text;
+    ch.scriptFn   = uint32_t(sub.function);
+    ch.infoSymbol = info.symbol_index();
+    ch.infoFn     = uint32_t(info.information);
+    ch.handle     = dlg.handle;
+    ch.isTrade    = false;
+    ch.sort       = int(i);
     ret.push_back(ch);
     }
 

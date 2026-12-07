@@ -31,12 +31,10 @@ Then the same happens as with the director's quests (quests.unmask): memory, hos
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
@@ -71,9 +69,6 @@ LOOK_CM = 1800  # how close it comes to what it goes to see
 WALK_TIMEOUT_MS = 120_000
 BACK_CM = 300  # how close it comes back to the hero to tell him
 LOG_RUNNING, LOG_SUCCESS, LOG_OBSOLETE = 1, 2, 4
-QUEST_REWARDS: dict[str, dict[str, int]] = json.loads(
-    (Path(__file__).parent / "gamedata" / "quest_rewards.json").read_text(encoding="utf-8")
-)
 STATUS = {1: "LOG_RUNNING", 2: "LOG_SUCCESS", 3: "LOG_FAILED", 4: "LOG_OBSOLETE"}
 CHECK_EVERY_S = 1.0
 MORNING_EVERY_S = 5.0
@@ -408,6 +403,7 @@ class VanillaQuests:
         hero_distance: Callable[[str], float | None] | None = None,
         journal: Journal | None = None,
         trust: Trust | None = None,
+        quest_rewards: Mapping[str, Mapping[str, int]] | None = None,
     ) -> None:
         self.link = link
         self.dialogue = dialogue
@@ -416,7 +412,14 @@ class VanillaQuests:
         self.hero_distance = hero_distance or (lambda _npc: None)
         self.journal = journal or dialogue.journal
         self.trust = trust or Trust(chronicle)
-        self.plot_vars = Rules.of(graph).plot_vars
+        if quest_rewards is None:
+            from .worldpack import WorldPack
+
+            rewards = WorldPack.default().quest_rewards
+        else:
+            rewards = quest_rewards
+        self.quest_rewards: dict[str, dict[str, int]] = {k: dict(v) for k, v in rewards.items()}
+        self.plot_vars = Rules.of(graph, plot_npcs=()).plot_vars
         self.titles = topic_titles(graph)
         self._topic_uses = Counter(t for q in graph.quests.values() for t in q.topics)
         self.offers: dict[str, dict[str, Offer]] = {}  # npc -> quest -> offer, as of its last turn
@@ -455,7 +458,7 @@ class VanillaQuests:
             return
         quests = sorted({q for n in endings for q in _ends(n)} | {q for q, _ in begins})
         items = {i for n in [*endings, *(n for _, n in begins)] for i in _items(n)}
-        items.update(i for q in quests for i in QUEST_REWARDS.get(q, {}))
+        items.update(i for q in quests for i in self.quest_rewards.get(q, {}))
         state = await self.link.story_state(
             vars=quests, items=sorted(items | {"ITMI_GOLD"}), knows=sorted({n.id for _, n in begins})
         )
@@ -1155,11 +1158,10 @@ class VanillaQuests:
         payment = f"paid the reward: {reward}" if pay == "full" else f"gave no goods. {reward}"
         return f"You accepted “{offer.title}” and {payment}. The hero still gets experience.", True
 
-    @staticmethod
-    def _bonus(quest: str) -> list[dict[str, Any]]:
+    def _bonus(self, quest: str) -> list[dict[str, Any]]:
         return [
             {"do": "give", "item": item, "count": count}
-            for item, count in QUEST_REWARDS.get(quest, {}).items()
+            for item, count in self.quest_rewards.get(quest, {}).items()
         ]
 
     async def _pay_bonus(self, quest: str, npc: str, *, branch: str | None = None) -> None:
@@ -1203,7 +1205,7 @@ class VanillaQuests:
             task = asyncio.create_task(self._see_death(fact, self.chronicle.branch))
         elif fact.get("fact") == "vanilla_quest" and fact.get("to") == "success":
             quest = fact["quest"]
-            if quest not in QUEST_REWARDS or quest not in self.graph.quests:
+            if quest not in self.quest_rewards or quest not in self.graph.quests:
                 return
             givers = {self.graph.nodes[n].npc for n in self.graph.quests[quest].running}
             if len(givers) != 1:
