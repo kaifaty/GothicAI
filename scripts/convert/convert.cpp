@@ -1242,6 +1242,14 @@ int main(int argc, char** argv) {
       cookTreeNanite(path(1),path(2),path(3),args.size()==5 ? path(4) : std::filesystem::path{});
       return 0;
       }
+    if(!args.empty() && args[0]=="cook-tree-clod") {
+      if(args.size()!=4 && args.size()!=5) {
+        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json]\n";
+        return 2;
+        }
+      cookTreeClod(path(1),path(2),path(3),args.size()==5 ? path(4) : std::filesystem::path{});
+      return 0;
+      }
     if(!args.empty() && (args[0]=="cook-mesh-lod" || (args.size()>=2 && args[0]=="cluster-lod-census" && args[1]=="--meshes"))) {
       const bool cook = args[0]=="cook-mesh-lod";
       const size_t first = cook ? 1 : 2;

@@ -133,6 +133,7 @@ void Shaders::compileShaders() noexcept {
   clusterPatch        = computeShader("cluster_patch.comp.sprv");
   clusterLodCut       = computeShader("cluster_lod_cut.comp.sprv");
   clusterPageUpload   = computeShader("cluster_page_upload.comp.sprv");
+  treePose            = computeShader("tree_pose.comp.sprv");
   clusterPageCull     = computeShader("cluster_page_cull.comp.sprv");
   clusterPageCullHiZ  = computeShader("cluster_page_cull_hiz.comp.sprv");
   clusterPageCullHiZ2 = computeShader("cluster_page_cull_hiz2.comp.sprv");
@@ -1017,6 +1018,9 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto vs   = device.shader(shVs.data, shVs.len);
     auto fs   = device.shader(shFs.data, shFs.len);
     visHwRaster = device.pipeline(Triangles, st, vs, fs);
+    RenderState st2 = st;
+    st2.setCullFaceMode(RenderState::CullMode::NoCull);
+    visHwRasterTwoSided = device.pipeline(Triangles, st2, vs, fs);
 
     if(opts.doMaterialMaps) {
       auto shDvs = GothicShader::get("vis_disp_hw_raster.vert.sprv");
@@ -1029,7 +1033,8 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto shMfs = GothicShader::get(use64 ? "vis_hw_raster64_mesh.frag.sprv" : "vis_hw_raster_att_mesh.frag.sprv");
       auto ms    = device.shader(shMs.data, shMs.len);
       auto mfs   = device.shader(shMfs.data, shMfs.len);
-      visHwRasterMesh = device.pipeline(st, Shader(), ms, mfs);
+      visHwRasterMesh         = device.pipeline(st,  Shader(), ms, mfs);
+      visHwRasterMeshTwoSided = device.pipeline(st2, Shader(), ms, mfs);
 
       if(opts.doMaterialMaps) {
         auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");

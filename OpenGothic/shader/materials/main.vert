@@ -319,7 +319,12 @@ vec4  processVertex(out Varyings var, uint instanceOffset, const uint meshletId,
 #endif
 #if (MESH_TYPE==T_PFX)
   const Vertex vert = pullVertex(instanceOffset);
-#elif ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+#elif (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS)
+  uint skinTmp = 0xFFFFFFFFu;
+  const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertexSkinned(meshletId, laneID, skinTmp)
+                                                : pullVertex(bucketId, vboOffset);
+  pagedTreeSkin = skinTmp;
+#elif (MESH_TYPE==T_LANDSCAPE) && !defined(TREE_BOUGH_CARDS)
   const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertex(meshletId, laneID) : pullVertex(bucketId, vboOffset);
 #else
   const Vertex vert = pullVertex(bucketId, vboOffset);

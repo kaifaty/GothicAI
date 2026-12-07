@@ -1,0 +1,296 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+#include "materials/foliage_tree.glsl"
+
+// Nanite Phase 4.1 — Unified GPU Tree Wind Pose Solver for ClusterPagePool + VisBuffer + VSM.
+// 1 workgroup (64 lanes) per rigged tree instance:
+//   - Evaluates foliageTreeFade + travelling gust front (foliageFrontAt) in the tree's local axes.
+//   - Distant/calm trees with fade.x == 0 emit INVALID_POSE (0xFFFFFFFFu) -> 0 palette reads in raster/resolve/VSM.
+//   - Active trees compute current & previous bone palettes in shared memory (1 localPose per bone, 3-step hierarchy
+//     Root -> Trunk -> Whorl -> Shoot with automatic fallback for general bone trees) matching tree_nanite_pose.comp.
+layout(local_size_x = 64) in;
+
+const uint INVALID_POSE = 0xFFFFFFFFu;
+const uint MAX_SHARED_BONES = 384u;
+const float Tau = 6.28318530718;
+
+struct TreeBone {
+  vec3 pivot;
+  uint parent;
+  vec3 axis;
+  uint kind;
+  };
+
+struct TreePose {
+  vec4 x;
+  vec4 y;
+  vec4 z;
+  };
+
+layout(binding = 0, std140) uniform           UboScene        { SceneDesc scene;          };
+layout(binding = 1, std430) readonly  buffer  Mem             { uint      instanceMem[];  };
+layout(binding = 2, std430) readonly  buffer  TreeRigBoneBuf  { TreeBone  rigBones[];     };
+// Each job: x=instanceId, y=boneOffset, z=boneCount|(active<<16), w=floatBitsToUint(rigHeightCm)
+layout(binding = 3, std430) readonly  buffer  TreePoseJobBuf  { uvec4     jobs[];         };
+// Per rig-instance output: x=curPoseBase, y=prevPoseBase, z=boneCount, w=flags
+layout(binding = 4, std430) writeonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[]; };
+layout(binding = 5, std430) writeonly buffer  TreePoseBuf     { TreePose  treePoses[];    };
+layout(binding = 6, std430) buffer            TreePoseAlloc   { uint      poseAlloc[];    };
+
+layout(push_constant, std430) uniform UboPush {
+  uint jobCount;
+  uint maxPoseBones;
+  uint jobOffset;
+  uint pad0;
+  } push;
+
+shared mat4x3 sMat;
+shared float  sHeight;
+shared uint   sBoneOff;
+shared uint   sBoneCnt;
+shared uint   sCurBase;
+shared uint   sPrevBase;
+shared uint   sGeneralHier;
+shared vec4   sWindCur;
+shared vec4   sWindPrev;
+shared vec4   sFade;
+shared TreePose sPose[MAX_SHARED_BONES];
+
+mat4x3 pullInstanceMat(uint i) {
+  i *= 16u;
+  mat4x3 m;
+  m[0][0] = uintBitsToFloat(instanceMem[i + 0u]);
+  m[0][1] = uintBitsToFloat(instanceMem[i + 1u]);
+  m[0][2] = uintBitsToFloat(instanceMem[i + 2u]);
+  m[1][0] = uintBitsToFloat(instanceMem[i + 3u]);
+  m[1][1] = uintBitsToFloat(instanceMem[i + 4u]);
+  m[1][2] = uintBitsToFloat(instanceMem[i + 5u]);
+  m[2][0] = uintBitsToFloat(instanceMem[i + 6u]);
+  m[2][1] = uintBitsToFloat(instanceMem[i + 7u]);
+  m[2][2] = uintBitsToFloat(instanceMem[i + 8u]);
+  m[3][0] = uintBitsToFloat(instanceMem[i + 9u]);
+  m[3][1] = uintBitsToFloat(instanceMem[i + 10u]);
+  m[3][2] = uintBitsToFloat(instanceMem[i + 11u]);
+  return m;
+  }
+
+TreePose identityPose() {
+  return TreePose(vec4(1.0, 0.0, 0.0, 0.0),
+                  vec4(0.0, 1.0, 0.0, 0.0),
+                  vec4(0.0, 0.0, 1.0, 0.0));
+  }
+
+TreePose mulPose(const TreePose a, const TreePose b) {
+  const vec4 bx = vec4(b.x.x, b.y.x, b.z.x, 0.0);
+  const vec4 by = vec4(b.x.y, b.y.y, b.z.y, 0.0);
+  const vec4 bz = vec4(b.x.z, b.y.z, b.z.z, 0.0);
+  const vec4 bw = vec4(b.x.w, b.y.w, b.z.w, 1.0);
+  return TreePose(
+    vec4(dot(a.x, bx), dot(a.x, by), dot(a.x, bz), dot(a.x, bw)),
+    vec4(dot(a.y, bx), dot(a.y, by), dot(a.y, bz), dot(a.y, bw)),
+    vec4(dot(a.z, bx), dot(a.z, by), dot(a.z, bz), dot(a.z, bw))
+    );
+  }
+
+TreePose rotateAtPose(vec3 pivot, vec3 axis, float angle) {
+  const mat3 skew = mat3(0.0, axis.z, -axis.y, -axis.z, 0.0, axis.x, axis.y, -axis.x, 0.0);
+  const mat3 rot  = mat3(1.0) + skew * sin(angle) + (skew * skew) * (1.0 - cos(angle));
+  const vec3 tr   = pivot - rot * pivot;
+  return TreePose(
+    vec4(rot[0][0], rot[1][0], rot[2][0], tr.x),
+    vec4(rot[0][1], rot[1][1], rot[2][1], tr.y),
+    vec4(rot[0][2], rot[1][2], rot[2][2], tr.z)
+    );
+  }
+
+// Mirrors tree_nanite_pose.comp's bone wind law with strictly bounded angles <= TreeWindAngleLimit.
+TreePose evalLocalPose(const TreeBone bone, const vec4 wind, const vec4 fade) {
+  if(bone.kind == 0u || wind.y <= 0.0 || fade.x <= 0.0)
+    return identityPose();
+  const vec2 w2 = vec2(wind.z, wind.w);
+  const float wLen2 = dot(w2, w2);
+  if(wLen2 <= 1e-8)
+    return identityPose();
+  const vec3 windDir = vec3(w2 * inversesqrt(wLen2), 0.0).xzy; // (wx, 0, wz)
+  const vec3 boneDir = normalize(bone.axis);
+  const float phase = fract(dot(bone.pivot, vec3(0.01367, 0.00191, 0.00611)));
+
+  if(bone.kind == 1u) {
+    const float rate = round(5.688 + 33210.0 / clamp(fade.w, 300.0, 6000.0));
+    const float a = Tau * fract(wind.x * rate / 60.0 + 0.31);
+    const float b = Tau * fract(wind.x * (rate + 3.0) / 60.0 + 0.57);
+    const float sway = 0.6 * sin(a) + 0.4 * sin(b);
+    const float side = 0.6 * cos(a) - 0.4 * cos(b);
+    const vec3 turn = (0.72 + 0.28 * sway) * cross(boneDir, windDir) + vec3(windDir.x, 0.0, windDir.z) * (0.09 * side);
+    const float len2 = dot(turn, turn);
+    return len2 > 1e-8 ? rotateAtPose(bone.pivot, turn * inversesqrt(len2),
+                                      min(sqrt(len2), 1.0) * wind.y * fade.x * 0.022)
+                       : identityPose();
+    }
+
+  const float delayed = wind.x - bone.pivot.z / 500.0;
+  const float wave = 0.5 + 0.5 * sin(Tau * fract(delayed * (47.0 / 60.0) + phase));
+  if(bone.kind == 2u) {
+    const vec3 axis = cross(boneDir, windDir);
+    const float len2 = dot(axis, axis);
+    return len2 > 1e-8 ? rotateAtPose(bone.pivot, axis * inversesqrt(len2),
+                                      min(sqrt(len2), 1.0) * wave * wind.y * fade.y * 0.025)
+                       : identityPose();
+    }
+
+  const float lift = 0.6 * dot(windDir, boneDir);
+  const vec3 dir = windDir + vec3(0.0, lift, 0.0);
+  const vec3 axis = cross(boneDir, dir);
+  const float len2 = dot(axis, axis);
+  if(len2 <= 1e-8)
+    return identityPose();
+  const float flutter = sin(Tau * fract(delayed * 2.6 + phase)) +
+                        0.5 * sin(Tau * fract(delayed * 3.8 + 1.618 * phase));
+  const float rawAngle = wind.y * (fade.y * (0.20 + 0.55 * wave) + fade.z * 0.16 * flutter) * 0.10;
+  // Clamp strictly within TreeWindAngleLimit[3] = 0.10 rad so offline bounding spheres remain 100% conservative.
+  const float angle = clamp(rawAngle, -0.10, 0.10);
+  return rotateAtPose(bone.pivot, axis * inversesqrt(len2), angle * min(sqrt(len2), 1.0));
+  }
+
+vec4 buildInstanceWind(const mat4x3 mat, const vec4 fWind, const vec4 fSwing, const vec2 frontPh, const float placeHash) {
+  if(fWind.w <= 0.0)
+    return vec4(0.0);
+  const vec3 al = vec3(length(mat[0]), length(mat[1]), length(mat[2]));
+  const vec3 w = vec3(fWind.x, 0.0, fWind.y);
+  const float wx = al.x > 1e-6 ? dot(w, mat[0]) / al.x : 0.0;
+  const float wz = al.z > 1e-6 ? dot(w, mat[2]) / al.z : 0.0;
+  const vec3 front = foliageFrontAt(mat[3].z, frontPh, scene.foliageFrontK, fWind, fSwing);
+  const float pressure = clamp(front.x, 0.0, 1.0);
+  const float timeSec = (fSwing.x + placeHash) * 60.0;
+  return vec4(timeSec, pressure, wx, wz);
+  }
+
+void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint lane) {
+  const uint bOff = sBoneOff;
+  const uint bCnt = sBoneCnt;
+  if(bCnt <= MAX_SHARED_BONES) {
+    if(lane == 0u)
+      sGeneralHier = 0u;
+    barrier();
+    for(uint b = lane; b < bCnt; b += 64u) {
+      const TreeBone bone = rigBones[bOff + b];
+      sPose[b] = evalLocalPose(bone, wind, fade);
+      if(b > 0u) {
+        const uint pKind = rigBones[bOff + bone.parent].kind;
+        if(bone.kind != 1u && bone.kind <= pKind)
+          atomicOr(sGeneralHier, 1u);
+        }
+      }
+    barrier();
+
+    if(sGeneralHier == 0u) {
+      if(lane == 0u) {
+        for(uint b = 1u; b < bCnt; ++b) {
+          const TreeBone bone = rigBones[bOff + b];
+          if(bone.kind == 1u)
+            sPose[b] = mulPose(sPose[bone.parent], sPose[b]);
+          }
+        }
+      barrier();
+      for(uint b = lane; b < bCnt; b += 64u) {
+        const TreeBone bone = rigBones[bOff + b];
+        if(bone.kind == 2u)
+          sPose[b] = mulPose(sPose[bone.parent], sPose[b]);
+        }
+      barrier();
+      for(uint b = lane; b < bCnt; b += 64u) {
+        const TreeBone bone = rigBones[bOff + b];
+        if(bone.kind == 3u)
+          sPose[b] = mulPose(sPose[bone.parent], sPose[b]);
+        }
+      barrier();
+      } else {
+      if(lane == 0u) {
+        for(uint b = 1u; b < bCnt; ++b) {
+          const uint p = rigBones[bOff + b].parent;
+          sPose[b] = mulPose(sPose[p], sPose[b]);
+          }
+        }
+      barrier();
+      }
+
+    for(uint b = lane; b < bCnt; b += 64u)
+      treePoses[poseBase + b] = sPose[b];
+    barrier();
+    return;
+    }
+
+  for(uint b = lane; b < bCnt; b += 64u) {
+    TreePose acc = identityPose();
+    for(uint cur = b; cur != 0u; cur = rigBones[bOff + cur].parent)
+      acc = mulPose(evalLocalPose(rigBones[bOff + cur], wind, fade), acc);
+    treePoses[poseBase + b] = acc;
+    }
+  }
+
+void main() {
+  const uint jobIdx = push.jobOffset + gl_WorkGroupID.x;
+  if(gl_WorkGroupID.x >= push.jobCount)
+    return;
+  const uint lane = gl_LocalInvocationID.x;
+
+  if(lane == 0u) {
+    const uvec4 job = jobs[jobIdx];
+    const uint instId  = job.x;
+    const uint bOff    = job.y;
+    const uint bCnt    = job.z & 0xFFFFu;
+    const bool isActive = ((job.z >> 16u) & 1u) != 0u;
+    const float height  = max(uintBitsToFloat(job.w), 1.0);
+
+    sBoneOff  = bOff;
+    sBoneCnt  = bCnt;
+    sHeight   = height;
+    sCurBase  = INVALID_POSE;
+    sPrevBase = INVALID_POSE;
+
+    if(isActive && instId != INVALID_POSE && bCnt > 0u) {
+      const mat4x3 mat = pullInstanceMat(instId);
+      sMat = mat;
+      // Packed bits: AnchorTree (1<<24), wind=1.0, flutter=1.0
+      const uint treeBits = (FoliageAnchorTree << 24u) | 0x00004040u;
+      const vec3 fade3 = foliageTreeFade(treeBits, height, mat, scene.camPos, scene.foliageFade.x);
+      const float scaleY = max(length(mat[1]), 1e-3);
+      sFade = vec4(fade3, height * scaleY);
+      const float placeHash = foliagePlaceHash(mat[3]);
+      sWindCur  = buildInstanceWind(mat, scene.foliageWind,     scene.foliageSwing,     scene.foliageFront.xy, placeHash);
+      sWindPrev = buildInstanceWind(mat, scene.foliageWindPrev, scene.foliageSwingPrev, scene.foliageFront.zw, placeHash);
+
+      const bool needCur  = (fade3.x > 0.0 && sWindCur.y > 0.0);
+      const bool needPrev = (scene.motionVectors != 0u && fade3.x > 0.0 && sWindPrev.y > 0.0);
+      const uint needed   = (needCur ? bCnt : 0u) + (needPrev ? bCnt : 0u);
+      if(needed > 0u) {
+        const uint base = atomicAdd(poseAlloc[0], needed);
+        if(base + needed <= push.maxPoseBones) {
+          uint cursor = base;
+          if(needCur) {
+            sCurBase = cursor;
+            cursor += bCnt;
+            }
+          if(needPrev) {
+            sPrevBase = cursor;
+            }
+          atomicAdd(poseAlloc[1], 1u);
+          } else {
+          atomicMin(poseAlloc[0], push.maxPoseBones);
+          }
+        }
+      }
+    treePoseMeta[jobIdx] = uvec4(sCurBase, sPrevBase, bCnt, 0u);
+    }
+  barrier();
+
+  if(sCurBase != INVALID_POSE)
+    solvePass(sCurBase, sWindCur, sFade, lane);
+  if(sPrevBase != INVALID_POSE)
+    solvePass(sPrevBase, sWindPrev, sFade, lane);
+  }
