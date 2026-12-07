@@ -182,7 +182,8 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     obj.deformCount = 0;
     obj.deformFirst = 0;
     if(auto mesh=obj.bucketId->staticMesh) {
-      owner->clustersMem[obj.clusterId].r = mesh->drawn.rConservative+obj.bucketId->mat.waveMaxAmplitude+
+      const float dispGrow = Displacement::enabled() ? obj.bucketId->mat.displacement.maxAbsCm() : 0.f;
+      owner->clustersMem[obj.clusterId].r = mesh->drawn.rConservative+obj.bucketId->mat.waveMaxAmplitude+dispGrow+
                                             FoliageTree::travel(obj.bucketId->mat.foliage,mesh->bbox.bbox[0],mesh->bbox.bbox[1]);
       obj.treeFade = FoliageTree::fadeCode(FoliageTree::Fade());
       owner->clustersMem.markClusters(obj.clusterId);
@@ -1210,7 +1211,8 @@ void VisualObjects::preFrameUpdateTrees() {
       // Keep the material's own bend, flutter and radius growth for its cluster.
       const auto bits = FoliageWind::pack(mat.foliage, wind);
       obj.treeFade = code;
-      clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude +
+      const float dispGrow = Displacement::enabled() ? mat.displacement.maxAbsCm() : 0.f;
+      clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude + dispGrow +
                                      FoliageTree::travel(bits, reach, fade);
       clustersMem.markClusters(obj.clusterId);
       }
@@ -1623,7 +1625,8 @@ void VisualObjects::preFrameUpdateWind() {
         const Vec3 z(object.pos.at(2,0),object.pos.at(2,1),object.pos.at(2,2));
         const float scale = std::sqrt(Vec3::dotProduct(x,x)+Vec3::dotProduct(y,y)+Vec3::dotProduct(z,z));
         e.center    = middle;
-        e.radius    = mesh->bbox.rConservative*scale + object.bucketId->mat.waveMaxAmplitude + Margin;
+        const float dispGrow = Displacement::enabled() ? object.bucketId->mat.displacement.maxAbsCm() : 0.f;
+        e.radius    = mesh->bbox.rConservative*scale + object.bucketId->mat.waveMaxAmplitude + dispGrow + Margin;
         e.hasBounds = true;
         }
       }

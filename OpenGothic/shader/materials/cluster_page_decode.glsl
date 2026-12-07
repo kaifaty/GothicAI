@@ -11,9 +11,10 @@
 
 const uint CLUSTER_PAGE_FLAG_BIT = 0x80000000u;
 const uint CLUSTER_PAGE_WORDS    = 16384u; // 65536 / 4
-const uint CLUSTER_OCT_BITS      = 8u;
-const uint CLUSTER_OCT_MAX       = 255u;
-const uint CLUSTER_FLAG_GREY_RGB = 1u;
+const uint CLUSTER_OCT_BITS           = 8u;
+const uint CLUSTER_OCT_MAX            = 255u;
+const uint CLUSTER_FLAG_GREY_RGB      = 1u;
+const uint CLUSTER_FLAG_SMOOTH_NORMAL = 2u;
 
 bool isPagedMeshlet(const uint meshletId) {
   return (meshletId & CLUSTER_PAGE_FLAG_BIT) != 0u;
@@ -82,7 +83,7 @@ uvec3 pagedProcessPrimitive(const uint meshletId, const uint primId) {
   }
 
 #if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
-Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
+Vertex pagedPullVertexSmooth(const uint meshletId, const uint vertId, out vec3 smoothNormal) {
   uint pageBaseWord;
   const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
 
@@ -121,7 +122,10 @@ Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
   const uint dr  = pagedReadBits(vWordOff, bit, cbR); bit += cbR;
   const uint dg  = pagedReadBits(vWordOff, bit, cbG); bit += cbG;
   const uint db  = pagedReadBits(vWordOff, bit, cbB); bit += cbB;
-  const uint da  = pagedReadBits(vWordOff, bit, cbA);
+  const uint da  = pagedReadBits(vWordOff, bit, cbA); bit += cbA;
+
+  const bool hasSmooth = (cFlags & CLUSTER_FLAG_SMOOTH_NORMAL) != 0u;
+  const uint smoothOct = hasSmooth ? pagedReadBits(vWordOff, bit, CLUSTER_OCT_BITS * 2u) : oct;
 
   const uint baseR = baseColor & 0xFFu;
   const uint baseG = (baseColor >> 8u) & 0xFFu;
@@ -139,7 +143,13 @@ Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
   ret.normal = pagedDecodeOctNormal8x2(oct);
   ret.uv     = vec2(qUvOrigin + ivec2(int(du), int(dv))) * uvStep;
   ret.color  = rr | (gg << 8u) | (bb << 16u) | (aa << 24u);
+  smoothNormal = hasSmooth ? pagedDecodeOctNormal8x2(smoothOct) : ret.normal;
   return ret;
+  }
+
+Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
+  vec3 unusedSmooth;
+  return pagedPullVertexSmooth(meshletId, vertId, unusedSmooth);
   }
 #endif
 

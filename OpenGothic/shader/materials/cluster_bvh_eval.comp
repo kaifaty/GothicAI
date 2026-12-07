@@ -512,14 +512,14 @@ void evalLeafCluster(const uvec4 lf, const uint ci, const bool forceL0, const bo
   const bool hasTransform = (inst.instanceId != INVALID_INDEX);
   mat4x3 mat = mat4x3(1.0);
   float objScale = 1.0;
-  float fatnessPad = 0.0;
+  float fatnessPad = max(bucket[inst.bucketId].dispMaxCm, 0.0);
   if(hasTransform) {
     Instance obj = pullInstance(inst.instanceId);
     if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
       applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
     mat = obj.mat;
     objScale = clusterLodScale(mat);
-    fatnessPad = abs(obj.fatness);
+    fatnessPad += abs(obj.fatness);
     }
   const uint poolSlot = lf.y >> 10u;
   const uint clusterStart = lf.y & 0x3FFu;

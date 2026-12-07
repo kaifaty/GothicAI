@@ -60,9 +60,11 @@ uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t m
   const auto ret = implAlloc(1);
 
   Cluster& c = clusters[ret];
-  if(bucket.staticMesh!=nullptr)
-    c.r = bucket.staticMesh->drawn.rConservative + bucket.mat.waveMaxAmplitude +
-          FoliageTree::travel(bucket.mat.foliage, bucket.staticMesh->bbox.bbox[0], bucket.staticMesh->bbox.bbox[1]); else
+  if(bucket.staticMesh!=nullptr) {
+    const float dispGrow = Displacement::enabled() ? bucket.mat.displacement.maxAbsCm() : 0.f;
+    c.r = bucket.staticMesh->drawn.rConservative + bucket.mat.waveMaxAmplitude + dispGrow +
+          FoliageTree::travel(bucket.mat.foliage, bucket.staticMesh->bbox.bbox[0], bucket.staticMesh->bbox.bbox[1]);
+    } else
     c.r = bucket.animMesh->bbox.rConservative;
   c.bucketId     = bucketId;
   c.commandId    = commandId;

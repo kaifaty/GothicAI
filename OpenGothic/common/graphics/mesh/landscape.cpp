@@ -55,7 +55,7 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
     if(seams!=nullptr && material.isSolid() && !material.isAlphaTestRequired() &&
        !material.hasFrameAnimation() && !material.hasUvAnimation() && material.waveMaxAmplitude==0.f &&
        material.emissive<=0.f && !material.hasProjection() &&
-       material.antitile==Material::Antitile::Off && !material.parallax.enabled() &&
+       material.antitile==Material::Antitile::Off && !material.parallax.enabled() && !material.displacement.enabled() &&
        !material.hair && !material.eye && !material.skin && !material.foliage.on && !material.window.on) {
       lsCls = LandscapeBlend::classify(sub.material.texture, sub.material.group);
       if(lsCls!=LandscapeBlend::Class::None) {

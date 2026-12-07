@@ -16,9 +16,11 @@ constexpr uint32_t PageAlignBytes = 16u;
 constexpr uint32_t BvhArity       = 4u;
 constexpr uint32_t InvalidIndex   = 0xFFFFFFFFu;
 constexpr uint32_t BvhLeafBit     = 0x80000000u;
-constexpr uint32_t PageFlagRoot       = 1u;
-constexpr uint32_t ClusterFlagGreyRgb = 1u;
-constexpr uint32_t MaxLeafClusters    = 8u;
+constexpr uint32_t PageFlagRoot            = 1u;
+constexpr uint32_t PageFlagSmoothNormals   = 2u;
+constexpr uint32_t ClusterFlagGreyRgb      = 1u;
+constexpr uint32_t ClusterFlagSmoothNormal = 2u;
+constexpr uint32_t MaxLeafClusters         = 8u;
 
 // Exact binary power-of-two quantization grid steps (centimetres).
 // Using an identical power-of-two grid across adjacent world chunks guarantees
@@ -135,6 +137,12 @@ struct BuildOptions {
   float minPositionStep   = MinObjectPositionStep;
   float minUvStep         = MinUvStep;
   bool  fixedPositionStep = false; // true for world chunks so adjacent chunks share an identical global grid
+  // Optional per-material max |displacement| in cm (indexed by Cluster::material) to conservatively
+  // inflate cluster, page, and BVH visibility bounds offline.
+  std::span<const float>             materialMaxDisplacementCm = {};
+  // Optional per-vertex smooth positional displacement normals (parallel to graph.vertices, e.g.
+  // stitched across 64 m world chunk boundaries). Empty => computed deterministically from graph.
+  std::span<const ClusterLod::Point> smoothNormals             = {};
   };
 
 // Self-contained paged cluster hierarchy + 4-way BVH for one mesh or world chunk.
@@ -169,6 +177,31 @@ float   dequantizeCoord(int32_t q, float step);
 uint32_t encodeOctNormal8x2(const ClusterLod::Point& n);
 ClusterLod::Point decodeOctNormal8x2(uint32_t packed);
 
+// Compute deterministic angle-weighted smooth positional displacement normals (parallel to graph.vertices)
+// keyed by quantized lattice coordinates on positionStep so shared vertices across hard edges, UV seams,
+// material seams, clusters, and mixed LOD cuts receive bit-identical displacement directions.
+std::vector<ClusterLod::Point> computeSmoothNormals(const ClusterLod::Graph& graph, float positionStep);
+
+// Shared deterministic angle-weighted smooth normal accumulator (also used by worldchunkcook.cpp
+// so adjacent 64 m .wcb chunks share bit-identical smooth normals across chunk borders).
+class SmoothNormalAccumulator {
+  public:
+    explicit SmoothNormalAccumulator(float positionStep = DefaultWorldPositionStep);
+    ~SmoothNormalAccumulator();
+    SmoothNormalAccumulator(SmoothNormalAccumulator&&) noexcept;
+    SmoothNormalAccumulator& operator=(SmoothNormalAccumulator&&) noexcept;
+
+    void addTriangle(const ClusterLod::Point& p0, const ClusterLod::Point& p1, const ClusterLod::Point& p2,
+                     const ClusterLod::Point& n0, const ClusterLod::Point& n1, const ClusterLod::Point& n2,
+                     bool isL0 = true);
+    ClusterLod::Point resolve(const ClusterLod::Point& position, const ClusterLod::Point& fallbackNormal) const;
+
+  private:
+    struct Impl;
+    float posStep = DefaultWorldPositionStep;
+    Impl* impl    = nullptr;
+  };
+
 // Build compressed 64 KB pages (Root + Streaming) and a 4-way BVH from a ClusterLod::Graph.
 Asset build(const ClusterLod::Graph& graph, const BuildOptions& options = {});
 
@@ -183,10 +216,11 @@ bool validatePageBytes(std::span<const uint8_t> pageBytes, uint32_t expectedPage
 
 // Decode one cluster from raw page bytes into vertices (<= 64) and local triangle indices (<= 192).
 struct DecodedCluster {
-  ClusterLod::Cluster          meta {};
+  ClusterLod::Cluster             meta {};
   std::vector<ClusterLod::Vertex> vertices;
-  std::vector<uint8_t>         indices;
-  uint32_t                     globalClusterIndex = 0;
+  std::vector<ClusterLod::Point>  smoothNormals; // displacement normals (parallel to vertices; == shading normal if unsplit)
+  std::vector<uint8_t>            indices;
+  uint32_t                        globalClusterIndex = 0;
   };
 
 bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterIndex, DecodedCluster& out);

@@ -685,6 +685,21 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
     fail("the stitched mesh of "+dir.string()+" and its chunk table disagree");
   const auto lists = chunkTriangleLists(mesh,table);
   const auto worldContacts = worldChunkContacts(mesh,table);
+  // Compute stitched world-wide smooth positional displacement normals on the global world grid
+  // so adjacent 64 m chunks receive bit-identical displacement directions across chunk borders.
+  ClusterPages::SmoothNormalAccumulator worldSmoothAccum(ClusterPages::DefaultWorldPositionStep);
+  for(size_t tri=0; tri<n; ++tri) {
+    const auto& v0 = mesh.vertices[p.vertex_indices[tri*3+0]];
+    const auto& v1 = mesh.vertices[p.vertex_indices[tri*3+1]];
+    const auto& v2 = mesh.vertices[p.vertex_indices[tri*3+2]];
+    const auto& f0 = mesh.features[p.feature_indices[tri*3+0]];
+    const auto& f1 = mesh.features[p.feature_indices[tri*3+1]];
+    const auto& f2 = mesh.features[p.feature_indices[tri*3+2]];
+    worldSmoothAccum.addTriangle({v0.x,v0.y,v0.z}, {v1.x,v1.y,v1.z}, {v2.x,v2.y,v2.z},
+                                 {f0.normal.x,f0.normal.y,f0.normal.z},
+                                 {f1.normal.x,f1.normal.y,f1.normal.z},
+                                 {f2.normal.x,f2.normal.y,f2.normal.z}, true);
+    }
   TextureInputIndex textureIndex(dir);
 
   // Source triangles come first, in ascending order: the orders they skip are the missing ones.
@@ -825,7 +840,12 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
     const auto hierarchy = buildHierarchy(data.positions,data.features,data.triangles,materialInput.locked,data.contacts);
     data.hierarchy = hierarchy.view();
     data.textureInput = materialInput.summary;
-    data.clusterPages = buildChunkClusterPages(data.positions,data.features,data.hierarchy);
+    std::vector<ClusterLod::Point> cellSmoothNormals(data.positions.size(), {0.f, 1.f, 0.f});
+    for(size_t i=0; i<data.positions.size(); ++i) {
+      const auto& pos = data.positions[i];
+      cellSmoothNormals[i] = worldSmoothAccum.resolve({pos.x, pos.y, pos.z}, {0.f, 1.f, 0.f});
+      }
+    data.clusterPages = buildChunkClusterPages(data.positions,data.features,data.hierarchy,cellSmoothNormals);
     const auto encoded = encodeCookedChunk(data);
     if(writeCookedFile(cookedChunkPath(dir,overrideDir,entry.file,outDir),encoded,removeIndex))
       ++stats.written;

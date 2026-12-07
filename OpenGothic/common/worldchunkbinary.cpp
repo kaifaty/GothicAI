@@ -386,25 +386,37 @@ void checkHierarchy(const CookedChunk& chunk, const std::string& name) {
 
 ClusterPages::Asset buildChunkClusterPages(std::span<const wcb::Position> positions,
                                            std::span<const wcb::Feature> features,
-                                           const wcb::HierarchyView& hierarchy) {
+                                           const wcb::HierarchyView& hierarchy,
+                                           std::span<const ClusterLod::Point> positionSmoothNormals,
+                                           std::span<const float> materialMaxDisplacementCm) {
   if(hierarchy.clusters.empty())
     return {};
   ClusterLod::Graph graph;
   graph.vertices.resize(hierarchy.vertices.size());
+  std::vector<ClusterLod::Point> graphSmoothNormals;
+  if(!positionSmoothNormals.empty()) {
+    if(positionSmoothNormals.size()!=positions.size())
+      throw std::invalid_argument("buildChunkClusterPages: positionSmoothNormals size mismatch");
+    graphSmoothNormals.resize(hierarchy.vertices.size());
+    }
   for(size_t i=0; i<hierarchy.vertices.size(); ++i) {
     const auto& ref = hierarchy.vertices[i];
     const auto& p   = positions[ref.position];
     const auto& f   = features[ref.feature];
     graph.vertices[i] = {{p.x,p.y,p.z},{f.nx,f.ny,f.nz},{f.u,f.v},f.light};
+    if(!graphSmoothNormals.empty())
+      graphSmoothNormals[i] = positionSmoothNormals[ref.position];
     }
   graph.vertexIndices.assign(hierarchy.vertexIndices.begin(),hierarchy.vertexIndices.end());
   graph.indices.assign(hierarchy.indices.begin(),hierarchy.indices.end());
   graph.clusters.assign(hierarchy.clusters.begin(),hierarchy.clusters.end());
   graph.groups.assign(hierarchy.groups.begin(),hierarchy.groups.end());
   return ClusterPages::build(graph, ClusterPages::BuildOptions{
-    .minPositionStep   = ClusterPages::DefaultWorldPositionStep,
-    .minUvStep         = ClusterPages::MinUvStep,
-    .fixedPositionStep = true,
+    .minPositionStep           = ClusterPages::DefaultWorldPositionStep,
+    .minUvStep                 = ClusterPages::MinUvStep,
+    .fixedPositionStep         = true,
+    .materialMaxDisplacementCm = materialMaxDisplacementCm,
+    .smoothNormals             = graphSmoothNormals,
     });
   }
 

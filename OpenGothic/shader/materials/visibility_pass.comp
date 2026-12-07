@@ -281,6 +281,8 @@ void runCluster(const uint clusterId) {
   Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled or deleted
+  if(cluster.instanceId == 0xFFFFFFFF)
+    cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
   if(push.ownMeshMask != 0u) {
     const uint bucketId = cluster.bucketId;

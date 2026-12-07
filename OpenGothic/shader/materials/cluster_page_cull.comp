@@ -282,14 +282,14 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
   const bool hasTransform = (inst.instanceId != INVALID_INDEX);
   mat4x3 mat;
   float objScale = 1.0;
-  float fatnessPad = 0.0;
+  float fatnessPad = max(bucket[inst.bucketId].dispMaxCm, 0.0);
   if(hasTransform) {
     Instance obj = pullInstance(inst.instanceId);
     if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
       applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
     mat = obj.mat;
     objScale = clusterLodScale(mat);
-    fatnessPad = abs(obj.fatness);
+    fatnessPad += abs(obj.fatness);
     }
 
   const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
@@ -415,6 +415,8 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
                        uintBitsToFloat(pageWords[clWord + 3u]));
     if(hasTransform)
       bounds = vec4(mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + fatnessPad);
+    else
+      bounds.w += fatnessPad;
 #if !defined(VSM)
     if(!frustumSphereTest(bounds))
       continue;

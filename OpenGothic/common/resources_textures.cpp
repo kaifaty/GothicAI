@@ -548,6 +548,37 @@ void Resources::indexMaterialMaps() {
       else
         maps.sheen = float(sh->value.GetDouble());
       }
+    // Nanite geometric displacement (docs/nanite-geometry-plan.md Phase 3):
+    // `"displacement": {"scale_cm": 4.0, "center": 0.5, "max_subdiv": 8, "fade_start_cm": 800, "fade_end_cm": 1600}`
+    // with height in ORM.a (default), ORM.r (`"source": "ao"`), or separate `"height"` map (reuses fringeTex).
+    if(const auto disp = entry.value.FindMember("displacement"); disp!=entry.value.MemberEnd()) {
+      Displacement::Params dp;
+      bool hasHeightPath = false;
+      bool ok = Displacement::parseParams(disp->value, dp, hasHeightPath);
+      std::string heightPath;
+      if(ok && hasHeightPath)
+        ok = pathIn(disp->value, "height", heightPath) && !heightPath.empty();
+      if(ok && dp.enabled()) {
+        const bool baseConflict = maps.hair || maps.strand || maps.eye || maps.skin ||
+                                  maps.antitile!=Material::Antitile::Off || maps.projectionTile>0.f ||
+                                  maps.foliage.on || maps.grass.on || maps.verge.on || maps.track.on;
+        if(baseConflict)
+          ok = false;
+        if(dp.source==Displacement::Source::HeightMap) {
+          if(maps.wrinkle.on || maps.detailNormalStrength>0.f)
+            ok = false;
+          } else {
+          if(maps.orm.empty() || (dp.source==Displacement::Source::OrmAlpha && maps.emissive>0.f))
+            ok = false;
+          }
+        }
+      if(!ok)
+        valid = false;
+      else {
+        maps.displacement       = dp;
+        maps.displacementHeight = std::move(heightPath);
+        }
+      }
     if(maps.grass.on || maps.verge.on || maps.track.on)
       maps.grassOnly = entry.value.MemberCount()==rapidjson::SizeType(entry.value.HasMember("grass")) +
                        rapidjson::SizeType(entry.value.HasMember("ground")) + rapidjson::SizeType(entry.value.HasMember("verge")) +
@@ -1586,6 +1617,16 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.eye = files.eye;
   ret.skin = files.skin;
   ret.parallax = files.parallax;
+  if(files.displacement.enabled()) {
+    ret.displacement.params = files.displacement;
+    if(files.displacement.source==Displacement::Source::HeightMap) {
+      ret.displacement.height = inst->implLoadMaterialTexture(files.displacementHeight, TextureKind::Orm);
+      if(ret.displacement.height==nullptr) {
+        Log::e("materials: \"",name,"\": displacement height map does not load, drawn without displacement");
+        ret.displacement = {};
+        }
+      }
+    }
   if(files.wrinkle.on) {
     ret.wrinkle.params = files.wrinkle;
     ret.wrinkle.mask   = inst->implLoadMaterialTexture(files.wrinkleMask,TextureKind::Orm);

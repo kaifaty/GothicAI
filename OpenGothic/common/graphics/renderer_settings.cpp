@@ -465,6 +465,19 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_PARALLAX" : " by [INTERNAL] parallax");
   }
 
+  // Nanite geometric displacement (graphics/displacement.h, Phase 3): [INTERNAL] displacement=0|1, OPENGOTHIC_DISPLACEMENT wins
+  {
+    bool dispOn = false;
+    const auto iniDisp = ::Settings::getS("INTERNAL", "displacement");
+    if(!iniDisp.empty())
+      Displacement::parseSwitch(iniDisp, dispOn);
+    const char* envDisp = std::getenv("OPENGOTHIC_DISPLACEMENT");
+    const bool  fromEnv = envDisp!=nullptr && *envDisp!='\0' && Displacement::parseSwitch(envDisp, dispOn);
+    Displacement::setEnabled(dispOn);
+    Log::i("render: displacement = ", dispOn ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_DISPLACEMENT" : " by [INTERNAL] displacement");
+  }
+
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
   settings.volumetricLightsEnabled = true;
   {

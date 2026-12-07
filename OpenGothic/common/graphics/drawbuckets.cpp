@@ -765,6 +765,40 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         bx.flags |= BK_PARALLAX_AO;
       bx.parallaxScale = i.mat.parallax.scale;
       }
+    // Nanite geometric displacement (graphics/displacement.h, Phase 3.1):
+    // expands culling bounds by maxDisplacement and exposes packed parameters in BucketGpu.
+    if(i.staticMesh!=nullptr && i.mat.displacement.enabled() && Displacement::enabled() &&
+       (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
+                    BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK | BK_MORPH))==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      const auto& d = i.mat.displacement;
+      const bool useHeightTex = d.params.source==Displacement::Source::HeightMap;
+      const bool texOk = useHeightTex
+        ? (d.height!=nullptr && (bx.flags & (BK_FRINGE | BK_WRINKLE))==0 && (bx.extraFlags & BK2_DETAIL_NORMAL)==0)
+        : ((bx.flags & BK_ORM)!=0);
+      if(texOk) {
+        if(useHeightTex) {
+          const std::array<const Tempest::Texture2d*,3> set = {
+            &Resources::fallbackTexture(), &Resources::fallbackTexture(), d.height
+            };
+          auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
+          if(at==fringeMaps.end())
+            at = fringeMaps.insert(fringeMaps.end(),set);
+          bx.fringeTex   = fringeBase+uint32_t(at-fringeMaps.begin());
+          bx.extraFlags |= BK2_DISPLACEMENT_TEX;
+          } else if(d.params.source==Displacement::Source::OrmAo) {
+          bx.extraFlags |= BK2_DISPLACEMENT_AO;
+          }
+        const float grow  = d.maxAbsCm();
+        bx.bbox[0]       -= Vec4(grow, grow, grow, 0.f);
+        bx.bbox[1]       += Vec4(grow, grow, grow, 0.f);
+        bx.dispScaleCm    = d.params.scaleCm;
+        bx.dispMaxCm      = grow;
+        bx.dispParams     = d.params.packParams();
+        bx.dispFadePacked = d.params.packFade();
+        bx.extraFlags    |= BK2_DISPLACEMENT;
+        }
+      }
     // Dynamic facial wrinkle maps (graphics/skinwrinkle.h): reuses fringeMaps/fringeTex on skin buckets
     if(i.mat.hasWrinkle() && SkinWrinkle::enabled() &&
        (bx.flags & (BK_SSS | BK_MATERIAL_MAPS))==(BK_SSS | BK_MATERIAL_MAPS) &&
@@ -787,6 +821,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.mat.hasDetailNormal() && (bx.flags & BK_MATERIAL_MAPS)!=0 &&
        (bx.flags & (BK_MORPH | BK_FRINGE | BK_GROUND | BK_VERGE | BK_TRACK | BK_WRINKLE |
                     BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE))==0 &&
+       (bx.extraFlags & BK2_DISPLACEMENT_TEX)==0 &&
        (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
       const auto& dn = i.mat.detailNormal;
       const std::array<const Tempest::Texture2d*,3> set = {

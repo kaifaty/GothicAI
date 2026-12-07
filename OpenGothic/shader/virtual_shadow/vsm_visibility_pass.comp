@@ -236,9 +236,11 @@ bool pageHiZTest(ivec4 iaabb, float depthMax, const ivec3 at, const ivec2 sz) {
   }
 
 void runCluster(const uint clusterId, const uint mip) {
-  const Cluster cluster = clusters[clusterId];
+  Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled or deleted
+  if(cluster.instanceId == 0xFFFFFFFF)
+    cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
   uint level;
   if(!clusterLodVisible(clusterId, level))
@@ -331,9 +333,11 @@ void runCluster(const uint clusterId, const uint mip) {
 
 
 void runClusterOmni(const uint clusterId) {
-  const Cluster cluster = clusters[clusterId];
+  Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled, deleted or hidden
+  if(cluster.instanceId == 0xFFFFFFFF)
+    cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
   uint level;
   if(!clusterLodVisible(clusterId, level))

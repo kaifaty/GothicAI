@@ -7,6 +7,7 @@
 #include "asset/material.h"
 #include "asset/worldtypes.h"
 #include "records/definitions.h"
+#include "graphics/displacement.h"
 #include "graphics/foliagetree.h"
 #include "graphics/grass/grassground.h"
 #include "graphics/grass/grassparams.h"
@@ -110,6 +111,18 @@ class Material final {
       bool  present() const { return normal!=nullptr && scale>0.f && strength>0.f; }
       };
 
+    // materials.json "displacement": Nanite geometric displacement (docs/nanite-geometry-plan.md Phase 3).
+    // Height lives in ORM.a (DXT5), ORM.r (AO), or a dedicated linear height texture (reuses fringeTex ORM slot).
+    struct DisplacementMap final {
+      const Tempest::Texture2d* height = nullptr; // optional dedicated height texture (Source::HeightMap)
+      Displacement::Params      params;
+      bool  operator==(const DisplacementMap&) const = default;
+      bool  enabled() const {
+        return params.enabled() && (params.source!=Displacement::Source::HeightMap || height!=nullptr);
+        }
+      float maxAbsCm() const { return enabled() ? params.maxAbsCm() : 0.f; }
+      };
+
     const Tempest::Texture2d* tex=nullptr;
     const Tempest::Texture2d* normal=nullptr;
     const Tempest::Texture2d* orm=nullptr;
@@ -143,6 +156,7 @@ class Material final {
     Layers                    layers;                  // its own two layers, or a verge's (materials.json): BK_GROUND, BK_VERGE
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
     Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
+    DisplacementMap           displacement;            // Nanite geometric displacement (materials.json): BK2_DISPLACEMENT, Phase 3
     uint32_t                  landscapeMeta    = 0;    // packed LandscapeBlend::packMeta (landscape opaque natural surfaces only)
     Waterfalls::Kind          waterfallKind    = Waterfalls::Kind::None;
     bool                      isStreamBed      = false; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): BK2_STREAM_BED

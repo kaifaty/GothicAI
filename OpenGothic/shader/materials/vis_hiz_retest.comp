@@ -129,12 +129,15 @@ void main() {
                        uintBitsToFloat(pageWords[clWord + 1u]),
                        uintBitsToFloat(pageWords[clWord + 2u]),
                        uintBitsToFloat(pageWords[clWord + 3u]));
+    const float dispPad = max(bucket[inst.bucketId].dispMaxCm, 0.0);
     if(inst.instanceId != INVALID_INDEX) {
       Instance obj = pullInstance(inst.instanceId);
       if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
         applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
       const float objScale = clusterLodScale(obj.mat);
-      bounds = vec4(obj.mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + abs(obj.fatness));
+      bounds = vec4(obj.mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + abs(obj.fatness) + dispPad);
+      } else {
+      bounds.w += dispPad;
       }
 
     vec4 clAabb;
