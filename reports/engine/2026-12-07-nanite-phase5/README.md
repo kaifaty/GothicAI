@@ -115,3 +115,44 @@
   - `harbour-night` (00:00): **`MAE = 0,004164 / 255`**, `max = 1` (**`0,0000 %`** пикселей > 1).
 
 ![Ночной паритет кэша omni-ламп VSM: market-night и harbour-night (omniCache=0, omniCache=1, ×8 diff)](omni-night-parity.jpg)
+
+---
+
+## Шаг 5.4 — Иерархический Tile-based Material Binning (`64×64 / 32×32 / 16×16`) для `vis_resolve`
+
+Дата: 2026-12-08. Ветка: `feat/nanite-phase5-4-vis-tile-binning` (выполнен перед 5.2, чтобы разгрузить мегашейдер `vis_resolve.frag` и подготовить 4 корзины тайлов до переноса ландшафта и `AlphaTest`).
+
+### Цель и критерии приёмки
+- Разделить полноэкранный проход `vis_resolve.frag` на компактные непрямые списки экранных тайлов: полностью пропускать `TILE_EMPTY` (небо, вода, legacy `GBuffer`), отправлять простые статичные PBR/ORM-материалы в облегчённый шейдер `VIS_RESOLVE_LIGHT` (без веток `vis_displacement`, `vis_tree_deform`, `parallax`, `antitile`, `projection`, `window_glow`, `hearth_fire`, `BK_FOLIAGE`/`BK_CROWN`/`BK_SSS` и без дескрипторов 13–15), а сложные материалы и ближний дисплейсмент/POM — в `VIS_RESOLVE_HEAVY`.
+- Сохранить единый render pass `GBuffer` (on-chip TBDR tile memory на Apple Silicon Metal + аппаратные `2×2` квады для `dFdx/dFdy` в `SpecularAA`) и зарезервировать `MaxTileBins = 4` (слоты 2 и 3 под `TILE_LANDSCAPE` и `TILE_ATEST` этапов 5.2–5.3).
+- Паритет `OPENGOTHIC_VIS_TILE_BINNING=1` vs `=0`: `MAE ≤ 0,05/255` на Metal GPU-контракте (`pureLight`, `pureHeavy`, `mixedSw`, вкл. `drawIndirect` с `instanceCount == 0`) и паритет в пределах межкадрового шума на RTX 3080 `2560×1440` без швов на границах тайлов.
+
+### Реализация и инженерная находка (квадродерево `64×64 / 32×32 / 16×16`)
+- **Профилирование `8×8`-квадов на RTX 3080:** первый прототип на `8×8`-тайлах ускорил `VisBuffer-Resolve` на `−57 %…−60 %` в `view-2`/`view-3`, но на сплошном близком дисплейсменте (`view-1-closeup`) дал `+0,372 мс` (`+27 %`), поскольку в каждом `8×8`-кваде (`4×4 = 16` аппаратных `2×2`-квадов) диагональ разделяет `4/16 = +25 %` квадов с двойным вызовом фрагментного шейдера.
+- **Иерархическое квадродерево (`vis_tile_classify.comp`, `vis_tile_quad.vert`, `visbuffer.cpp`):**
+  - `vis_tile_classify{64,32}.comp` (`16×16` WG = один супертайл `64×64`, 16 коалесцированных 128-байтных чтений субтайлов `16×16`, безударная фильтрация `atomicOr` по `sSubMask[16]`): однородные зоны сворачиваются в один `64×64`-квад (`3,1 %` диагональных квадов, в ~50× меньше треугольников), смешанные — в `32×32` (`6,25 %`) или `16×16` на границах неба/материалов; `tileCoords[]` упаковывает `(x16, y16, sizeLog2)` в `uint32` (`225 КиБ` на 4 корзины при 1440p).
+  - Классификатор учитывает линейную глубину `viewZ` для POM (`1600 см`) и цельнокластерного `N=1` дисплейсмента (`dispFadeEnd + 600 см` с запасом на размер крышных треугольников), поэтому удалённые дисплейсмент/POM-поверхности автоматически уходят в лёгкий `VIS_RESOLVE_LIGHT`.
+  - В `VisBuffer::resolve()` выполняются 2 косвенных вызова `cmd.drawIndirect(tileIndirect_, 0 / 16)` (`LIGHT`, затем `HEAVY`) внутри того же render pass `GBuffer`. Переключатель: `OPENGOTHIC_VIS_TILE_BINNING=0|1` / `[INTERNAL] visTileBinning=0|1` (по умолчанию `1`).
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `OPENGOTHIC_MS=0`)
+- `gothic-mesh-impostor-test --gpu` (`3 051` проверок, оба режима `MS=1` и `MS=0`) — **PASS**:
+  - **`pureLightMae = 0 (max = 0)`** (`heavyCount == 0`, проверка Metal `drawIndirect` с нулевым числом инстансов);
+  - **`pureHeavyMae = 0 (max = 0)`** (`lightCount == 0`);
+  - **`mixedSwMae = 0 (max = 0)`** (смешанные `LIGHT + HEAVY` с HW+SW `swPx=64`).
+- `gothic-island-content-test`, `gothic-island-program-test`, `gothic-cluster-lod-test`, `gothic-vsm-grid-test`, `scripts/check.py run` (`12 passed`), `scripts/engine_layers.py` (`0` нарушений), `scripts/debt.py check --base origin/main` — **PASS**.
+
+#### 2. `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `highpoly-nanite.bench`, `Disp=1`, `MP4=1`, `VsmOmniCache=1`)
+
+Артефакты прогонов (вне git): `D:\gothic-ai\nanite-phase0\runs\p54-{det,hp}-{off,on}`.
+
+| Ракурс (`highpoly-nanite.bench`, `2560×1440`) | `Resolve` (`OFF`) | `TileClassify` (`ON`) | `Resolve` (`ON`) | Итог `Classify + Resolve` |
+|---|---:|---:|---:|---:|
+| **`view-2-flythrough`** | `0,390 мс` | `0,057 мс` | **`0,163 мс` (`−58,2 %`)** | **`0,220 мс` (`−0,169 мс`, `−43,5 %`)** |
+| **`view-3-dense-city`** | `0,353 мс` | `0,058 мс` | **`0,137 мс` (`−61,2 %`)** | **`0,196 мс` (`−0,158 мс`, `−44,6 %`)** |
+| `view-1-closeup` (100 % ближний дисплейсмент) | `1,340 мс` | `0,049 мс` | `1,417 мс` (`+0,077 мс`, вкл. ~3 % дрейф; было `1,736 мс` на `8×8`) | `1,466 мс` (`+0,126 мс` в худшем 100 %-HEAVY кадре) |
+
+- **Детерминированный паритет (`highpoly-shots-det.bench`, `2560×1440`, `TAA=0`, `tileBin=1` vs `0`):** `view-1-closeup` — **`MAE = 0,05729 / 255`** (`p99.9 = 11`, `max = 90`), что **ниже собственного межкадрового шума `OFF1 vs OFF2`** (`MAE = 0,07128 / 255`, `p99.9 = 12`, `max = 126` из-за живой воды/SSR); на ×8 диффе город, скалы, дома и дисплейсмент-блоки совпадают без швов на границах тайлов.
+
+![Паритет тайл-биннинга VisBuffer Resolve: OFF, ON и ×8 diff (полный кадр и 1:1 кроп)](tile-binning-parity.jpg)

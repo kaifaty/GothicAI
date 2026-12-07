@@ -1,0 +1,204 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+
+// Nanite Phase 5.4 — Hierarchical 64x64 / 32x32 / 16x16 Tile-Based Material Classifier
+// for Deferred VisBuffer Resolve.
+// Classifies each 64x64 super-tile (16x16 workgroup iterating 4x4 coalesced 16x16 sub-tiles)
+// and coalesces uniform regions into 64x64 or 32x32 quads (3.1% / 6.25% diagonal 2x2 helper-quad
+// overhead vs 25% on 8x8 quads), while preserving 16x16 precision along sky/material boundaries:
+//   - TILE_EMPTY (skipped completely — zero shading on sky, water, transparent/legacy pixels)
+//   - Bin 0 (TILE_LIGHT): simple rigid/static solid PBR/ORM + SpecularAA + motion vectors (low VGPR)
+//   - Bin 1 (TILE_HEAVY): displaced micro-tess, active near POM/displacement, rigged tree wind,
+//                         antitile, projection, window glow, hearth fire, foliage, crown, SSS.
+// Preserves multiples of 2x2 hardware quads so dFdx/dFdy in specularAaRoughness
+// and Apple Metal TBDR single-render-pass tile memory remain 100% intact.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0, std140) uniform           UboScene        { SceneDesc scene;            };
+layout(binding = 1, std430) readonly  buffer  VisPayBuf       { uvec4     visPayload[];     };
+layout(binding = 2, std140) readonly  buffer  Bbo             { Bucket    bucket[];         };
+#if defined(VISBUF_ATT)
+layout(binding = 3)         uniform usampler2D visIdTex;
+layout(binding = 4, std430) readonly  buffer  VisDepth32Buf   { uint      visDepth32[];     };
+layout(binding = 5, std430) readonly  buffer  VisSwId32Buf    { uint      visSwId32[];      };
+#else
+layout(binding = 3, std430) readonly  buffer  VisBuf64Raw     { uvec2     visBuf64[];       };
+#endif
+layout(binding = 6, std430) writeonly buffer  VisTileCoords   { uint      tileCoords[];     };
+layout(binding = 7, std430) buffer            VisTileIndirect { uint      tileIndirect[];   };
+
+layout(push_constant, std430) uniform UboPush {
+  uint screenW;
+  uint screenH;
+  uint flags;      // bit0: swActive32, bit1: dispEnabled
+  uint maxTiles;   // stride between bin coordinate lists in tileCoords[]
+  } push;
+
+const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
+const uint TILE_VALID_BIT       = 1u;
+const uint TILE_HEAVY_BIT       = 2u;
+const float POM_FADE_END_CM     = 1600.0;
+// Generous triangle-span margin for whole-cluster N=1 vertex displacement (a single roof/wall
+// triangle may span several meters, so its near vertex can enter dispFadeEnd while a pixel lies farther).
+const float DISP_TRI_MARGIN_CM  = 600.0;
+
+shared uint sSubMask[16];
+
+uint classifyPixel(const uvec2 px) {
+  uint  visId    = 0u;
+  float viewZ    = 0.0;
+  bool  hasDepth = false;
+
+#if defined(VISBUF_ATT)
+  uint swDepthKey = 0u;
+  if((push.flags & 1u) != 0u) {
+    const uint pixIdx = px.y * push.screenW + px.x;
+    swDepthKey = visDepth32[pixIdx];
+    if(swDepthKey != 0u) {
+      visId = visSwId32[pixIdx];
+      const float zNdc  = uintBitsToFloat(0xFFFFFFFFu - swDepthKey);
+      const float denom = zNdc - scene.project[2][2];
+      if(abs(denom) > 1e-7) {
+        viewZ    = abs(scene.project[3][2] / denom);
+        hasDepth = true;
+        }
+      }
+    }
+  if(swDepthKey == 0u)
+    visId = texelFetch(visIdTex, ivec2(px), 0).r;
+#else
+  const uvec2 v64 = visBuf64[px.y * push.screenW + px.x];
+  if(v64.y != 0u && v64.x != 0u) {
+    visId = v64.x;
+    const float zNdc  = uintBitsToFloat(0xFFFFFFFFu - v64.y);
+    const float denom = zNdc - scene.project[2][2];
+    if(abs(denom) > 1e-7) {
+      viewZ    = abs(scene.project[3][2] / denom);
+      hasDepth = true;
+      }
+    }
+#endif
+
+  if(visId == 0u)
+    return 0u;
+
+  uint mask = TILE_VALID_BIT;
+  if((visId & VIS_ID_DISPLACED_BIT) != 0u) {
+    return mask | TILE_HEAVY_BIT;
+    }
+
+  const uint  visClusterIdx = (visId >> 7u) - 1u;
+  const uvec4 cl            = visPayload[visClusterIdx];
+  const uint  rigPoseRef    = cl.w >> 8u;
+  if(cl.x == 0xFFFFFFFFu || rigPoseRef != 0u) {
+    return mask | TILE_HEAVY_BIT;
+    }
+
+  const Bucket b      = bucket[cl.z];
+  const uint   bFlags = b.flags;
+  const uint alwaysHeavyFlags = BK_ANTITILE | BK_PROJECTION | BK_WINDOW |
+                                BK_FOLIAGE | BK_CROWN | BK_SSS;
+  if((bFlags & alwaysHeavyFlags) != 0u || b.emissive > 0.0) {
+    return mask | TILE_HEAVY_BIT;
+    }
+
+  // Distance-aware check for POM and whole-cluster N=1 displacement:
+  // viewZ <= length(camPos - pos), so beyond maxRangeCm neither effect can activate.
+  const bool dispOn = ((push.flags & 2u) != 0u) &&
+                      ((b.extraFlags & BK2_DISPLACEMENT) != 0u) &&
+                      (b.dispScaleCm > 0.0);
+  const bool pomOn  = ((scene.viewFlags2 & VF2_PARALLAX) != 0u) &&
+                      ((bFlags & (BK_PARALLAX | BK_ORM)) == (BK_PARALLAX | BK_ORM));
+  if(dispOn || pomOn) {
+    if(!hasDepth) {
+      return mask | TILE_HEAVY_BIT;
+      }
+    const float dispFadeEnd = dispOn ? float((b.dispFadePacked >> 16u) & 0xFFFFu) : 0.0;
+    const float dispRange   = dispOn ? (dispFadeEnd + DISP_TRI_MARGIN_CM) : 0.0;
+    const float pomRange    = pomOn ? ((dispOn ? dispFadeEnd * 1.25 : POM_FADE_END_CM) + 100.0) : 0.0;
+    if(viewZ <= max(dispRange, pomRange))
+      mask |= TILE_HEAVY_BIT;
+    }
+  return mask;
+  }
+
+void emitTile(const uint bin, const uint x16, const uint y16, const uint sizeLog2) {
+  const uint slot = atomicAdd(tileIndirect[bin * 4u + 1u], 1u);
+  if(slot < push.maxTiles)
+    tileCoords[bin * push.maxTiles + slot] = (x16 & 0x3FFu) | ((y16 & 0x3FFu) << 10u) | ((sizeLog2 & 3u) << 20u);
+  }
+
+void main() {
+  if(gl_LocalInvocationIndex < 16u)
+    sSubMask[gl_LocalInvocationIndex] = 0u;
+  barrier();
+
+  const uint baseX = gl_WorkGroupID.x * 64u + gl_LocalInvocationID.x;
+  const uint baseY = gl_WorkGroupID.y * 64u + gl_LocalInvocationID.y;
+  for(uint oy = 0u; oy < 4u; ++oy) {
+    const uint py = baseY + oy * 16u;
+    if(py >= push.screenH)
+      continue;
+    for(uint ox = 0u; ox < 4u; ++ox) {
+      const uint px = baseX + ox * 16u;
+      if(px >= push.screenW)
+        continue;
+      const uint m = classifyPixel(uvec2(px, py));
+      if(m != 0u) {
+        const uint subIdx = oy * 4u + ox;
+        if((sSubMask[subIdx] & m) != m)
+          atomicOr(sSubMask[subIdx], m);
+        }
+      }
+    }
+  barrier();
+
+  if(gl_LocalInvocationIndex == 0u) {
+    uint b[16];
+    for(uint i = 0u; i < 16u; ++i) {
+      const uint m = sSubMask[i];
+      b[i] = ((m & TILE_VALID_BIT) == 0u) ? 0u : (((m & TILE_HEAVY_BIT) != 0u) ? 2u : 1u);
+      }
+
+    const uint gx16 = gl_WorkGroupID.x * 4u;
+    const uint gy16 = gl_WorkGroupID.y * 4u;
+
+    const uint b0 = b[0];
+    bool allSame = true;
+    for(uint i = 1u; i < 16u; ++i) {
+      if(b[i] != b0) {
+        allSame = false;
+        break;
+        }
+      }
+
+    if(allSame) {
+      if(b0 != 0u)
+        emitTile(b0 - 1u, gx16, gy16, 2u); // 64x64 super-tile
+      } else {
+      for(uint qy = 0u; qy < 2u; ++qy) {
+        for(uint qx = 0u; qx < 2u; ++qx) {
+          const uint i00 = (qy * 2u + 0u) * 4u + (qx * 2u + 0u);
+          const uint i01 = (qy * 2u + 0u) * 4u + (qx * 2u + 1u);
+          const uint i10 = (qy * 2u + 1u) * 4u + (qx * 2u + 0u);
+          const uint i11 = (qy * 2u + 1u) * 4u + (qx * 2u + 1u);
+          const uint qb  = b[i00];
+          if(qb == b[i01] && qb == b[i10] && qb == b[i11]) {
+            if(qb != 0u)
+              emitTile(qb - 1u, gx16 + qx * 2u, gy16 + qy * 2u, 1u); // 32x32 quadrant
+            } else {
+            if(b[i00] != 0u) emitTile(b[i00] - 1u, gx16 + qx * 2u + 0u, gy16 + qy * 2u + 0u, 0u); // 16x16
+            if(b[i01] != 0u) emitTile(b[i01] - 1u, gx16 + qx * 2u + 1u, gy16 + qy * 2u + 0u, 0u);
+            if(b[i10] != 0u) emitTile(b[i10] - 1u, gx16 + qx * 2u + 0u, gy16 + qy * 2u + 1u, 0u);
+            if(b[i11] != 0u) emitTile(b[i11] - 1u, gx16 + qx * 2u + 1u, gy16 + qy * 2u + 1u, 0u);
+            }
+          }
+        }
+      }
+    }
+  }

@@ -1329,6 +1329,9 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                           view.visualObjects().instanceSsbo(), view.drawBuckets(),
                           ClusterPagePool::inst());
     }
+  if(visBuffer.activeThisFrame() && VisBuffer::tileBinningEnabled()) {
+    visBuffer.classifyTiles(cmd, view.sceneGlobals(), view.drawBuckets(), ClusterPagePool::inst());
+    }
   cmd.setDebugMarker("GBuffer");
   if(winners!=nullptr && Shaders::options().doMaterialMaps) {
     cmd.setFramebuffer({{gbufDiffuse, Vec4(), Preserve}, {gbufNormal, Vec4(), Preserve},

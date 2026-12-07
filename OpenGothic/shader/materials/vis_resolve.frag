@@ -20,7 +20,9 @@ layout(binding = 7)         uniform sampler   samplerMain;
 #if defined(MATERIAL_MAPS)
 layout(binding = 8)         uniform texture2D textureNormal[];
 layout(binding = 9)         uniform texture2D textureOrm[];
+#if !defined(VIS_RESOLVE_LIGHT)
 layout(binding = 13, std430) readonly buffer  VisDispPatchBuf { uvec2     visDispPatches[];   };
+#endif
 #endif
 #if defined(VISBUF_ATT)
 layout(binding = 10)        uniform usampler2D visIdTex;
@@ -29,8 +31,10 @@ layout(binding = 12, std430) readonly buffer   VisSwId32Buf    { uint      visSw
 #else
 layout(binding = 10, std430) readonly buffer  VisBuf64Raw     { uvec2     visBuf64[];         };
 #endif
+#if !defined(VIS_RESOLVE_LIGHT)
 layout(binding = 14, std430) readonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[];     };
 layout(binding = 15, std430) readonly buffer  TreePoseBuf     { vec4      treePosesRaw[];     };
+#endif
 
 layout(push_constant, std430) uniform UboPush {
   uint screenW;
@@ -66,18 +70,22 @@ struct Vertex {
 #define T_OBJ 1
 #define BINDLESS 1
 #include "materials/cluster_page_decode.glsl"
+#if !defined(VIS_RESOLVE_LIGHT)
 #define VIS_TREE_HAS_POSE_BUFFERS 1
 #include "materials/vis_tree_deform.glsl"
 #include "lighting/crown_light.glsl"
+#endif
 
 #if defined(MATERIAL_MAPS)
+#define GBUFFER 1
+#include "materials/specular_aa.glsl"
+uint bucketId;
+#if !defined(VIS_RESOLVE_LIGHT)
 #define DISP_HAS_HEIGHT_SAMPLER 1
 #define DISP_HEIGHT_SAMPLER samplerMain
 #include "materials/vis_displacement.glsl"
-// Include specular AA, window glow, hearth fire, projection & parallax helpers
+// Include window glow, hearth fire, projection & parallax helpers
 // (they reference scene, bucket[], textureMain/Normal/Orm, samplerMain, shInp).
-#define GBUFFER 1
-#include "materials/specular_aa.glsl"
 #include "materials/window_glow.glsl"
 #include "materials/hearth_fire.glsl"
 struct VisShInp {
@@ -86,7 +94,6 @@ struct VisShInp {
   vec2 uv;
   };
 VisShInp shInp;
-uint bucketId;
 #include "materials/material_projection.glsl"
 #include "materials/parallax.glsl"
 
@@ -127,6 +134,7 @@ void visProjectionPlanes(out Projection p, vec3 pos, vec3 rawNormal, vec3 dpdx, 
   projectionPlane(p.uv1, p.dx1, p.dy1, p.t1, p.b1, median, select, n, pos, dpdx, dpdy, k, frame);
   projectionFringe(p);
   }
+#endif
 #else
 uint bucketId;
 #endif
@@ -206,6 +214,19 @@ vec3 visQuadDerivative(vec3 q, vec3 dq, float oddPixel) {
   }
 
 #if defined(MATERIAL_MAPS)
+vec3 mappedNormal(vec3 normal, vec3 dpdx, vec3 dpdy, vec2 duvdx, vec2 duvdy, vec3 tangentNormal) {
+  vec3 n = normalize(normal);
+  vec3 py = cross(dpdy, n);
+  vec3 px = cross(n, dpdx);
+  vec3 t = py * duvdx.x + px * duvdy.x;
+  vec3 b = py * duvdx.y + px * duvdy.y;
+  float len2 = max(dot(t, t), dot(b, b));
+  if(len2 <= 1e-20)
+    return n;
+  return normalize(mat3(t * inversesqrt(len2), b * inversesqrt(len2), n) * tangentNormal);
+  }
+
+#if !defined(VIS_RESOLVE_LIGHT)
 struct AntitileCell {
   vec2 uv;
   vec2 cs;
@@ -235,18 +256,6 @@ AntitileCell antitileCell(ivec2 id, vec2 uv, vec2 duvdx, vec2 duvdy, float cellS
   return cell;
   }
 
-vec3 mappedNormal(vec3 normal, vec3 dpdx, vec3 dpdy, vec2 duvdx, vec2 duvdy, vec3 tangentNormal) {
-  vec3 n = normalize(normal);
-  vec3 py = cross(dpdy, n);
-  vec3 px = cross(n, dpdx);
-  vec3 t = py * duvdx.x + px * duvdy.x;
-  vec3 b = py * duvdx.y + px * duvdy.y;
-  float len2 = max(dot(t, t), dot(b, b));
-  if(len2 <= 1e-20)
-    return n;
-  return normalize(mat3(t * inversesqrt(len2), b * inversesqrt(len2), n) * tangentNormal);
-  }
-
 vec2 antitileSlope(uint tId, AntitileCell cell) {
   nonuniformEXT uint texId = tId;
   vec4 nm = textureGrad(sampler2D(textureNormal[texId], samplerMain), cell.uv,
@@ -270,6 +279,7 @@ float emberBreath(vec3 pos) {
   const float b = sin((pos.x - pos.z) * 0.11 + pos.y * 0.3 + t * 1.9);
   return 0.775 + 0.225 * (0.6 * a + 0.4 * b);
   }
+#endif
 #endif
 
 void main() {
@@ -320,7 +330,7 @@ void main() {
 
   if(visValid) {
   const bool frontFacing   = ((visId >> 6u) & 1u) != 0u;
-#if defined(MATERIAL_MAPS)
+#if defined(MATERIAL_MAPS) && !defined(VIS_RESOLVE_LIGHT)
   const bool isDisplaced   = (visId & VIS_ID_DISPLACED_BIT) != 0u;
   uint visClusterIdx       = 0u;
   uint primId              = 0u;
@@ -352,12 +362,16 @@ void main() {
   const uint pagedMeshletId = cl.y;
   bucketId                  = cl.z;
   const uint clusterLevel   = (cl.w & 0xFFu); // non-zero only when OPENGOTHIC_CLUSTER_LOD=levels
-  const uint rigPoseRef     = (cl.w >> 8u);
 
   const uvec3 tri = pagedProcessPrimitive(pagedMeshletId, primId);
+#if defined(VIS_RESOLVE_LIGHT)
+  Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
+  Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
+  Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
+#elif defined(MATERIAL_MAPS)
+  const uint rigPoseRef = (cl.w >> 8u);
   uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
   const Bucket bMeta = bucket[bucketId];
-#if defined(MATERIAL_MAPS)
   const Bucket bDispMeta = bMeta;
   const bool isClusterDisp = !isDisplaced && ((push.swEnabled & 2u) != 0u) &&
                              ((bDispMeta.extraFlags & BK2_DISPLACEMENT) != 0u) &&
@@ -368,6 +382,9 @@ void main() {
   Vertex v1 = pagedPullVertexAll(pagedMeshletId, tri.y, sn1Local, sk1);
   Vertex v2 = pagedPullVertexAll(pagedMeshletId, tri.z, sn2Local, sk2);
 #else
+  const uint rigPoseRef = (cl.w >> 8u);
+  uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
+  const Bucket bMeta = bucket[bucketId];
   Vertex v0 = pagedPullVertexSkinned(pagedMeshletId, tri.x, sk0);
   Vertex v1 = pagedPullVertexSkinned(pagedMeshletId, tri.y, sk1);
   Vertex v2 = pagedPullVertexSkinned(pagedMeshletId, tri.z, sk2);
@@ -388,6 +405,7 @@ void main() {
       }
     }
 
+#if !defined(VIS_RESOLVE_LIGHT)
   const vec3 restPos0 = v0.pos;
   const vec3 restPos1 = v1.pos;
   const vec3 restPos2 = v2.pos;
@@ -400,6 +418,7 @@ void main() {
     visDeformTreeVertex(v1.pos, v1.normal, v1.color, sk1, bMeta, mat, rigPoseRef, false);
     visDeformTreeVertex(v2.pos, v2.normal, v2.color, sk2, bMeta, mat, rigPoseRef, false);
     }
+#endif
 
   vec3 n0 = hasInst ? (mat * vec4(v0.normal, 0.0)) : v0.normal;
   vec3 n1 = hasInst ? (mat * vec4(v1.normal, 0.0)) : v1.normal;
@@ -409,6 +428,7 @@ void main() {
   vec3 p1 = hasInst ? (mat * vec4(v1.pos, 1.0) + n1 * fatness) : v1.pos;
   vec3 p2 = hasInst ? (mat * vec4(v2.pos, 1.0) + n2 * fatness) : v2.pos;
 
+#if !defined(VIS_RESOLVE_LIGHT)
   if(hasInst && (bMeta.flags & BK_CROWN) != 0u) {
     float open0 = unpackUnorm4x8(v0.color).a;
     float open1 = unpackUnorm4x8(v1.color).a;
@@ -431,6 +451,7 @@ void main() {
     n1 *= (0.5 + 0.5 * open1);
     n2 *= (0.5 + 0.5 * open2);
     }
+#endif
 
   vec2 uv0 = v0.uv;
   vec2 uv1 = v1.uv;
@@ -440,6 +461,11 @@ void main() {
   vec3 d1Prev = vec3(0.0);
   vec3 d2Prev = vec3(0.0);
   if(scene.motionVectors != 0u && hasInst) {
+#if defined(VIS_RESOLVE_LIGHT)
+    d0Prev = (prevMat - mat) * vec4(v0.pos, 1.0);
+    d1Prev = (prevMat - mat) * vec4(v1.pos, 1.0);
+    d2Prev = (prevMat - mat) * vec4(v2.pos, 1.0);
+#else
     vec3 prevL0 = restPos0, prevN0 = restNrm0;
     vec3 prevL1 = restPos1, prevN1 = restNrm1;
     vec3 prevL2 = restPos2, prevN2 = restNrm2;
@@ -449,9 +475,10 @@ void main() {
     d0Prev = (prevMat - mat) * vec4(prevL0, 1.0) + mat * vec4(prevL0 - v0.pos, 0.0);
     d1Prev = (prevMat - mat) * vec4(prevL1, 1.0) + mat * vec4(prevL1 - v1.pos, 0.0);
     d2Prev = (prevMat - mat) * vec4(prevL2, 1.0) + mat * vec4(prevL2 - v2.pos, 0.0);
+#endif
     }
 
-#if defined(MATERIAL_MAPS)
+#if defined(MATERIAL_MAPS) && !defined(VIS_RESOLVE_LIGHT)
   if(isDisplaced) {
     const uint N = max(dispE01, max(dispE12, dispE20));
     const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
@@ -567,7 +594,9 @@ void main() {
   vec2 duvdx = uvMat * dx;
   vec2 duvdy = uvMat * dy;
 #if defined(MATERIAL_MAPS)
+#if !defined(VIS_RESOLVE_LIGHT)
   shInp = VisShInp(pos, normal, rawUv);
+#endif
   const float uvScale = bucket[bucketId].uvScale;
   uv    *= uvScale;
   duvdx *= uvScale;
@@ -579,7 +608,7 @@ void main() {
     diffuseTexId = bucket[bucketId].diffuseFrames +
                    (scene.tickCount32 / bucket[bucketId].frameDuration) % bucket[bucketId].frameCount;
 
-#if defined(MATERIAL_MAPS)
+#if defined(MATERIAL_MAPS) && !defined(VIS_RESOLVE_LIGHT)
   const uint bFlags = bucket[bucketId].flags;
   const bool isAntitile = (bFlags & (BK_MATERIAL_MAPS | BK_ANTITILE)) == (BK_MATERIAL_MAPS | BK_ANTITILE);
   Projection proj;
@@ -668,8 +697,28 @@ void main() {
   outMotion      = motion;
 
 #if defined(MATERIAL_MAPS)
-  outOrm = vec4(1.0, 1.0, 0.0, (bFlags & BK_MATERIAL_MAPS) != 0u ? 1.0 : 0.0);
+  const uint bFlagsLight = bucket[bucketId].flags;
+  outOrm = vec4(1.0, 1.0, 0.0, (bFlagsLight & BK_MATERIAL_MAPS) != 0u ? 1.0 : 0.0);
   nonuniformEXT uint mapTexId = bucketId;
+#if defined(VIS_RESOLVE_LIGHT)
+  if((bFlagsLight & BK_ORM) != 0u)
+    outOrm.rgb = textureGrad(sampler2D(textureOrm[mapTexId], samplerMain), uv,
+                             duvdx * scene.mipGradScale, duvdy * scene.mipGradScale).rgb;
+  if((bFlagsLight & BK_NORMAL) != 0u) {
+    vec4 nm = textureGrad(sampler2D(textureNormal[mapTexId], samplerMain), uv,
+                          duvdx * scene.mipGradScale, duvdy * scene.mipGradScale);
+    vec2 xy = nm.ag * 2.0 - 1.0;
+    vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
+    outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
+    }
+  if((scene.viewFlags & VF_SPECULAR_AA) != 0u && outOrm.a > 0.5) {
+    const float nLen = max(length(normal), 1e-6);
+    geoDnDx = dndx / nLen;
+    geoDnDy = dndy / nLen;
+    shadedNormal = decodeNormal(outNormal);
+    applySpecAa = true;
+    }
+#else
   if(isAntitile) {
     const bool hasNormal = (bFlags & BK_NORMAL) != 0u;
     const bool hasOrm    = (bFlags & BK_ORM) != 0u;
@@ -778,15 +827,18 @@ void main() {
         }
       }
     }
-#else
+#endif
+#elif !defined(VIS_RESOLVE_LIGHT)
   if((bucket[bucketId].flags & BK_FOLIAGE) != 0u && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) {
     if(foliageTranslucency(bucket[bucketId].foliage) > 0.0)
       outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
     }
 #endif
 
+#if !defined(VIS_RESOLVE_LIGHT)
   if((bucket[bucketId].flags & BK_SSS) != 0u)
     outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufSkinBits) / 255.0;
+#endif
 
   if(clusterLevel != 0u)
     outDiffuse.rgb = debugColors[(clusterLevel - 1u) % uint(debugColors.length())];
