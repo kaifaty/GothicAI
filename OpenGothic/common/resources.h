@@ -168,6 +168,7 @@ class Resources final {
       Material::Layers         layers;  // "ground", "verge", "track": the layers by world position, loaded (graphics/grass/)
       WindowGlow::Params       window;  // "window": the glow is a window's, lit of an evening (graphics/windowglow.h)
       Parallax::Params         parallax; // "parallax": height-map POM (graphics/parallax.h, step D4)
+      Material::DisplacementMap displacement; // "displacement": Nanite geometric displacement (graphics/displacement.h, Phase 3)
       bool                     present = false; // the material is drawn by its record; not for a record of `grass`, `ground`, `verge`, `track` alone
       bool                     hasAlbedo = false;
       };
@@ -771,6 +772,8 @@ class Resources final {
       Grass::Params grass;         // `on` with the field
       WindowGlow::Params window;   // `on` with the field
       Parallax::Params   parallax; // "parallax": height-map POM (scale > 0)
+      Displacement::Params displacement; // "displacement": Nanite geometric displacement (scale_cm > 0)
+      std::string          displacementHeight; // optional separate linear height map path ("displacement.height")
       bool        grassOnly = false; // nothing but `grass`, `ground`, `verge`, `track`: the ground keeps the texture it has without a record
       Grass::Ground ground;        // `on` with the field: the six maps below
       std::string swardAlbedo, swardNormal, swardOrm, earthAlbedo, earthNormal, earthOrm;

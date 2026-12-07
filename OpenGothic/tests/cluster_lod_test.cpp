@@ -1,3 +1,4 @@
+#include "graphics/displacement.h"
 #include "graphics/mesh/clusterlod.h"
 #include "graphics/mesh/clusterpages.h"
 #define RT_PROXY_BLAS_NO_SETTINGS
@@ -1699,6 +1700,331 @@ void checkClusterPageLru() {
   std::cout << "cluster-page-lru: installs=" << installs << " evictions=" << lru.evictionCount() << '\n';
   }
 
+void checkDisplacementSmoothNormalsAndBounds() {
+  // 1. Displacement::Params math & packing contracts.
+  {
+    Displacement::Params p;
+    require(!p.enabled() && p.maxAbsCm() == 0.f && p.minOffsetCm() == 0.f && p.maxOffsetCm() == 0.f,
+            "default displacement params must be disabled with zero bounds");
+    p.scaleCm = 10.f;
+    p.center  = 0.5f;
+    require(p.enabled() && std::abs(p.maxAbsCm() - 5.f) < 1e-6f &&
+            std::abs(p.minOffsetCm() + 5.f) < 1e-6f && std::abs(p.maxOffsetCm() - 5.f) < 1e-6f,
+            "symmetric displacement center=0.5 must split range evenly");
+    p.center = 0.25f;
+    require(std::abs(p.maxAbsCm() - 7.5f) < 1e-6f &&
+            std::abs(p.minOffsetCm() + 2.5f) < 1e-6f && std::abs(p.maxOffsetCm() - 7.5f) < 1e-6f,
+            "asymmetric displacement center=0.25 must report max(|1-center|,|center|)*scale");
+    p.center = 0.0f;
+    require(std::abs(p.maxAbsCm() - 10.f) < 1e-6f, "center=0 displacement must report full scale_cm");
+    require(std::abs(p.fadeWeight(0.f) - 1.f) < 1e-6f &&
+            std::abs(p.fadeWeight(800.f) - 1.f) < 1e-6f &&
+            std::abs(p.fadeWeight(1200.f) - 0.5f) < 1e-5f &&
+            std::abs(p.fadeWeight(1600.f) - 0.f) < 1e-6f &&
+            std::abs(p.fadeWeight(2500.f) - 0.f) < 1e-6f,
+            "displacement fade curve must be 1 up to fade_start, 0.5 at midpoint, 0 past fade_end");
+
+    p.center = 0.375f;
+    p.maxSubdiv = 6;
+    p.fadeStartCm = 650.f;
+    p.fadeEndCm = 1950.f;
+    const uint32_t packedP = p.packParams();
+    const uint32_t packedF = p.packFade();
+    require(std::abs(Displacement::Params::unpackCenter(packedP) - 0.375f) < 1e-4f &&
+            Displacement::Params::unpackMaxSubdiv(packedP) == 6u &&
+            Displacement::Params::unpackFadeStartCm(packedF) == 650.f &&
+            Displacement::Params::unpackFadeEndCm(packedF) == 1950.f,
+            "displacement GPU packing must round-trip cleanly");
+    bool sw = false;
+    require(Displacement::parseSwitch("1", sw) && sw &&
+            Displacement::parseSwitch("off", sw) && !sw &&
+            !Displacement::parseSwitch("maybe", sw),
+            "displacement switch parser must accept standard booleans and reject invalid values");
+  }
+
+  // 2. Hard-edge 90-degree stone block (6 faces, 20x20 grid per face, UV seams, 2 materials, asymmetric
+  //    diagonal triangulation) -> multi-level ClusterLod DAG + ClusterPages with maxDisplacement = 10 cm.
+  constexpr int N = 20;
+  constexpr float Half = 100.f;
+  constexpr float MaxDispCm = 10.f;
+  std::vector<Vertex> verts;
+  std::vector<Triangle> tris;
+  struct FaceSpec { Point origin, uAxis, vAxis, normal; uint32_t mat; bool flipDiag; };
+  const std::array<FaceSpec, 6> faces = {{
+    {{-Half, -Half,  Half}, { 2*Half, 0, 0}, {0,  2*Half, 0}, { 0,  0,  1}, 0u, false}, // +Z
+    {{ Half, -Half, -Half}, {-2*Half, 0, 0}, {0,  2*Half, 0}, { 0,  0, -1}, 0u, true }, // -Z
+    {{ Half, -Half,  Half}, {0, 0, -2*Half}, {0,  2*Half, 0}, { 1,  0,  0}, 1u, true }, // +X (mat 1)
+    {{-Half, -Half, -Half}, {0, 0,  2*Half}, {0,  2*Half, 0}, {-1,  0,  0}, 1u, false}, // -X (mat 1)
+    {{-Half,  Half,  Half}, { 2*Half, 0, 0}, {0, 0, -2*Half}, { 0,  1,  0}, 0u, true }, // +Y
+    {{-Half, -Half, -Half}, { 2*Half, 0, 0}, {0, 0,  2*Half}, { 0, -1,  0}, 1u, false}, // -Y (mat 1)
+    }};
+  for(const auto& f : faces) {
+    const uint32_t base = uint32_t(verts.size());
+    for(int y = 0; y <= N; ++y) {
+      const float tv = float(y) / float(N);
+      for(int x = 0; x <= N; ++x) {
+        const float tu = float(x) / float(N);
+        Point pos = {
+          f.origin[0] + f.uAxis[0] * tu + f.vAxis[0] * tv,
+          f.origin[1] + f.uAxis[1] * tu + f.vAxis[1] * tv,
+          f.origin[2] + f.uAxis[2] * tu + f.vAxis[2] * tv,
+          };
+        verts.push_back({pos, f.normal, {tu * 2.f, tv * 2.f}, 0xffffffffu});
+        }
+      }
+    for(int y = 0; y < N; ++y) {
+      for(int x = 0; x < N; ++x) {
+        const uint32_t i00 = base + uint32_t(y * (N + 1) + x);
+        const uint32_t i10 = i00 + 1u;
+        const uint32_t i01 = i00 + uint32_t(N + 1);
+        const uint32_t i11 = i01 + 1u;
+        if(f.flipDiag) {
+          tris.push_back({{i00, i10, i01}, f.mat, false});
+          tris.push_back({{i10, i11, i01}, f.mat, false});
+          } else {
+          tris.push_back({{i00, i10, i11}, f.mat, false});
+          tris.push_back({{i00, i11, i01}, f.mat, false});
+          }
+        }
+      }
+    }
+
+  const auto cubeGraph = ClusterLod::build(verts, tris, std::vector<uint8_t>(verts.size(), 0u));
+  const std::array<float, 2> dispPads = {MaxDispCm, MaxDispCm};
+  const auto cubeAsset = ClusterPages::build(cubeGraph, ClusterPages::BuildOptions{
+    .minPositionStep           = ClusterPages::MinObjectPositionStep,
+    .minUvStep                 = ClusterPages::MinUvStep,
+    .materialMaxDisplacementCm = dispPads,
+    });
+  require(ClusterPages::validate(cubeAsset), "hard-edge displaced cube ClusterPages must validate");
+  const auto cubeAsset2 = ClusterPages::build(cubeGraph, ClusterPages::BuildOptions{
+    .minPositionStep           = ClusterPages::MinObjectPositionStep,
+    .minUvStep                 = ClusterPages::MinUvStep,
+    .materialMaxDisplacementCm = dispPads,
+    });
+  require(ClusterPages::digest64(cubeAsset) == ClusterPages::digest64(cubeAsset2),
+          "smooth-normal ClusterPages build must be strictly deterministic");
+
+  struct QKey {
+    int32_t x, y, z;
+    bool operator<(const QKey& o) const {
+      if(x != o.x) return x < o.x;
+      if(y != o.y) return y < o.y;
+      return z < o.z;
+      }
+    };
+  std::map<QKey, Point> canonicalSmooth;
+  uint32_t smoothFlagClusters = 0u;
+  uint32_t zeroOverheadClusters = 0u;
+  uint32_t cornersChecked = 0u;
+  double maxSeamGap = 0.0;
+
+  // Walk every cluster in every page and verify:
+  //   a) identical smoothNormals at every shared quantized position across ALL clusters, materials, UV seams & LODs
+  //   b) 0-gap displaced vertices at +/-10 cm
+  //   c) 90-degree corners point along (+/-1,+/-1,+/-1)/sqrt(3)
+  //   d) every displaced vertex (+/-10 cm) stays strictly inside cluster, page, and BVH root spheres.
+  std::vector<ClusterLod::Sphere> pageSpheres(cubeAsset.pages.size());
+  for(uint32_t pid = 0; pid < cubeAsset.pages.size(); ++pid) {
+    const auto& ph = cubeAsset.pages[pid];
+    pageSpheres[pid] = ph.bounds;
+    std::span<const uint8_t> pageBytes(cubeAsset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+    ClusterPages::InPageHeader hdr {};
+    std::memcpy(&hdr, pageBytes.data(), sizeof(hdr));
+    for(uint32_t ci = 0; ci < ph.clusterCount; ++ci) {
+      ClusterPages::InPageCluster clHdr {};
+      std::memcpy(&clHdr, pageBytes.data() + size_t(hdr.clusterTableWordOffset) * 4u + size_t(ci) * sizeof(clHdr),
+                  sizeof(clHdr));
+      if((clHdr.clusterFlags() & ClusterPages::ClusterFlagSmoothNormal) != 0u)
+        ++smoothFlagClusters;
+      else
+        ++zeroOverheadClusters;
+
+      ClusterPages::DecodedCluster dc;
+      require(ClusterPages::decodeCluster(pageBytes, ci, dc), "decodeCluster failed on displaced cube");
+      require(dc.smoothNormals.size() == dc.vertices.size(), "decoded smoothNormals count mismatch");
+
+      for(size_t vi = 0; vi < dc.vertices.size(); ++vi) {
+        const auto& v = dc.vertices[vi];
+        const auto& sn = dc.smoothNormals[vi];
+        const QKey qk = {
+          ClusterPages::quantizeCoord(v.position[0], cubeAsset.positionStep),
+          ClusterPages::quantizeCoord(v.position[1], cubeAsset.positionStep),
+          ClusterPages::quantizeCoord(v.position[2], cubeAsset.positionStep),
+          };
+        if(const auto it = canonicalSmooth.find(qk); it == canonicalSmooth.end()) {
+          canonicalSmooth.emplace(qk, sn);
+          } else {
+          // Displace both copies by +10 cm and -10 cm and verify 0 gap!
+          for(float dir : {MaxDispCm, -MaxDispCm}) {
+            const double dx = double(sn[0] - it->second[0]) * double(dir);
+            const double dy = double(sn[1] - it->second[1]) * double(dir);
+            const double dz = double(sn[2] - it->second[2]) * double(dir);
+            maxSeamGap = std::max(maxSeamGap, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+          require(sn == it->second,
+                  "shared vertex across hard edge/UV/material/LOD seam must decode bit-identical smooth normal");
+          }
+
+        // Check 90-degree cube corners: (|x|,|y|,|z|) == (Half, Half, Half) -> diagonal normal.
+        if(std::abs(std::abs(v.position[0]) - Half) < 1e-2f &&
+           std::abs(std::abs(v.position[1]) - Half) < 1e-2f &&
+           std::abs(std::abs(v.position[2]) - Half) < 1e-2f) {
+          const float invSqrt3 = 1.f / std::sqrt(3.f);
+          const float sx = v.position[0] > 0.f ? invSqrt3 : -invSqrt3;
+          const float sy = v.position[1] > 0.f ? invSqrt3 : -invSqrt3;
+          const float sz = v.position[2] > 0.f ? invSqrt3 : -invSqrt3;
+          const float dotCorner = sn[0] * sx + sn[1] * sy + sn[2] * sz;
+          require(dotCorner > 0.995f,
+                  "90-degree hard corner smooth normal must point along symmetric (+/-1,+/-1,+/-1)/sqrt(3) bisector");
+          ++cornersChecked;
+          }
+
+        // Offline bounds inflation check: displaced vertices at +/-MaxDispCm must stay inside cluster & page spheres.
+        for(float dir : {MaxDispCm, -MaxDispCm}) {
+          const double px = double(v.position[0]) + double(sn[0]) * double(dir);
+          const double py = double(v.position[1]) + double(sn[1]) * double(dir);
+          const double pz = double(v.position[2]) + double(sn[2]) * double(dir);
+          const auto inSphere = [&](const ClusterLod::Sphere& s) {
+            const double dx = px - double(s.center[0]);
+            const double dy = py - double(s.center[1]);
+            const double dz = pz - double(s.center[2]);
+            return std::sqrt(dx * dx + dy * dy + dz * dz) <= double(s.radius) + 1e-3;
+            };
+          require(inSphere(dc.meta.bounds), "displaced vertex (+/-10 cm) escaped inflated cluster bounding sphere");
+          require(inSphere(ph.bounds), "displaced vertex (+/-10 cm) escaped inflated page bounding sphere");
+          }
+        }
+      }
+    }
+  require(smoothFlagClusters > 0u, "hard-edge cube must encode smooth normals on edge/corner clusters");
+  require(zeroOverheadClusters > 0u, "interior flat face clusters must keep 0-bit smooth normal overhead");
+  require(cornersChecked >= 24u, "all 8 corners x 3 faces must be verified");
+  require(maxSeamGap == 0.0, "hard-edge/UV/material seams must have 0.0 cm displacement crack gap");
+
+  // Verify BVH hierarchy bounds strictly enclose all leaf spheres (and thus all +/-10 cm displaced vertices).
+  for(const auto& node : cubeAsset.bvhNodes) {
+    for(const auto& ch : node.children) {
+      if(!ch.isValid() || !ch.isLeaf())
+        continue;
+      const auto& ph = cubeAsset.pages[ch.leafPageId()];
+      std::span<const uint8_t> pageBytes(cubeAsset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+      for(uint32_t k = 0; k < ch.leafClusterCount(); ++k) {
+        ClusterPages::DecodedCluster dc;
+        require(ClusterPages::decodeCluster(pageBytes, ch.leafClusterStart() + k, dc), "leaf decode failed");
+        for(size_t vi = 0; vi < dc.vertices.size(); ++vi) {
+          for(float dir : {MaxDispCm, -MaxDispCm}) {
+            const double dx = double(dc.vertices[vi].position[0]) + double(dc.smoothNormals[vi][0]) * double(dir) - double(ch.bounds.center[0]);
+            const double dy = double(dc.vertices[vi].position[1]) + double(dc.smoothNormals[vi][1]) * double(dir) - double(ch.bounds.center[1]);
+            const double dz = double(dc.vertices[vi].position[2]) + double(dc.smoothNormals[vi][2]) * double(dir) - double(ch.bounds.center[2]);
+            require(std::sqrt(dx * dx + dy * dy + dz * dz) <= double(ch.bounds.radius) + 1e-3,
+                    "displaced vertex (+/-10 cm) escaped BVH leaf sphere");
+            }
+          }
+        }
+      }
+    }
+
+  // 3. Adversarial malformed ClusterFlagSmoothNormal page with truncated vertexBitStride must be rejected.
+  {
+    auto bad = cubeAsset;
+    bool corrupted = false;
+    for(const auto& ph : bad.pages) {
+      ClusterPages::InPageHeader hdr {};
+      std::memcpy(&hdr, bad.pageBlob.data() + ph.blobOffset, sizeof(hdr));
+      for(uint32_t ci = 0; ci < ph.clusterCount; ++ci) {
+        const size_t off = size_t(ph.blobOffset) + size_t(hdr.clusterTableWordOffset) * 4u + size_t(ci) * sizeof(ClusterPages::InPageCluster);
+        ClusterPages::InPageCluster cl {};
+        std::memcpy(&cl, bad.pageBlob.data() + off, sizeof(cl));
+        if((cl.clusterFlags() & ClusterPages::ClusterFlagSmoothNormal) != 0u) {
+          const uint32_t oldStride = cl.vertexBitStride();
+          cl.colorBitsAndStride = (cl.colorBitsAndStride & ~(0xFFu << 16u)) | ((oldStride - 16u) << 16u);
+          std::memcpy(bad.pageBlob.data() + off, &cl, sizeof(cl));
+          corrupted = true;
+          break;
+          }
+        }
+      if(corrupted)
+        break;
+      }
+    require(corrupted, "must find a smooth-normal cluster to test malformed stride rejection");
+    require(!ClusterPages::validate(bad),
+            "validate() must reject ClusterFlagSmoothNormal cluster whose vertexBitStride omits smooth normal bits");
+  }
+
+  // 4. Cross-chunk .wcb smooth normal parity: horizontal ground (chunk A, x<=0) meeting vertical wall (chunk B, x==0).
+  {
+    Graph chunkA, chunkB;
+    // Chunk A: horizontal quad on y=0, x in [-100, 0], z in [0, 100], shading normal (0, 1, 0).
+    chunkA.vertices = {
+      {{-100.f, 0.f,   0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}, 0xffffffffu},
+      {{   0.f, 0.f,   0.f}, {0.f, 1.f, 0.f}, {1.f, 0.f}, 0xffffffffu},
+      {{   0.f, 0.f, 100.f}, {0.f, 1.f, 0.f}, {1.f, 1.f}, 0xffffffffu},
+      {{-100.f, 0.f, 100.f}, {0.f, 1.f, 0.f}, {0.f, 1.f}, 0xffffffffu},
+      };
+    chunkA.vertexIndices = {0, 1, 2, 3};
+    chunkA.indices = {0, 1, 2, 0, 2, 3};
+    chunkA.groups = {{{{-50.f, 0.f, 50.f}, 80.f}, Infinity}};
+    chunkA.clusters = {{{{-50.f, 0.f, 50.f}, 80.f}, 0u, 0u, NoGroup, 0u, 0u, 0u, 4u, 2u}};
+
+    // Chunk B: vertical wall at x=0, y in [0, 100], z in [0, 100], shading normal (-1, 0, 0).
+    chunkB.vertices = {
+      {{0.f,   0.f,   0.f}, {-1.f, 0.f, 0.f}, {0.f, 0.f}, 0xffffffffu},
+      {{0.f, 100.f,   0.f}, {-1.f, 0.f, 0.f}, {0.f, 1.f}, 0xffffffffu},
+      {{0.f, 100.f, 100.f}, {-1.f, 0.f, 0.f}, {1.f, 1.f}, 0xffffffffu},
+      {{0.f,   0.f, 100.f}, {-1.f, 0.f, 0.f}, {1.f, 0.f}, 0xffffffffu},
+      };
+    chunkB.vertexIndices = {0, 1, 2, 3};
+    chunkB.indices = {0, 1, 2, 0, 2, 3};
+    chunkB.groups = {{{{0.f, 50.f, 50.f}, 80.f}, Infinity}};
+    chunkB.clusters = {{{{0.f, 50.f, 50.f}, 80.f}, 0u, 0u, NoGroup, 0u, 0u, 0u, 4u, 2u}};
+
+    ClusterPages::SmoothNormalAccumulator worldAcc(ClusterPages::DefaultWorldPositionStep);
+    auto feed = [&](const Graph& g) {
+      for(const auto& c : g.clusters) {
+        for(uint32_t t = 0; t < c.triangleCount; ++t) {
+          const auto& v0 = g.vertices[g.vertexIndices[c.vertexOffset + g.indices[c.indexOffset + t * 3u + 0u]]];
+          const auto& v1 = g.vertices[g.vertexIndices[c.vertexOffset + g.indices[c.indexOffset + t * 3u + 1u]]];
+          const auto& v2 = g.vertices[g.vertexIndices[c.vertexOffset + g.indices[c.indexOffset + t * 3u + 2u]]];
+          worldAcc.addTriangle(v0.position, v1.position, v2.position, v0.normal, v1.normal, v2.normal, true);
+          }
+        }
+      };
+    feed(chunkA);
+    feed(chunkB);
+    std::vector<Point> smoothA(chunkA.vertices.size()), smoothB(chunkB.vertices.size());
+    for(size_t i = 0; i < chunkA.vertices.size(); ++i)
+      smoothA[i] = worldAcc.resolve(chunkA.vertices[i].position, chunkA.vertices[i].normal);
+    for(size_t i = 0; i < chunkB.vertices.size(); ++i)
+      smoothB[i] = worldAcc.resolve(chunkB.vertices[i].position, chunkB.vertices[i].normal);
+
+    const auto pagesA = ClusterPages::build(chunkA, {ClusterPages::DefaultWorldPositionStep, ClusterPages::MinUvStep, true, {}, smoothA});
+    const auto pagesB = ClusterPages::build(chunkB, {ClusterPages::DefaultWorldPositionStep, ClusterPages::MinUvStep, true, {}, smoothB});
+    ClusterPages::DecodedCluster decA, decB;
+    require(ClusterPages::decodeCluster(std::span<const uint8_t>(pagesA.pageBlob.data(), pagesA.pages[0].byteSize), 0u, decA) &&
+            ClusterPages::decodeCluster(std::span<const uint8_t>(pagesB.pageBlob.data(), pagesB.pages[0].byteSize), 0u, decB),
+            "cross-chunk smooth normal pages must decode cleanly");
+    uint32_t matchedSeamVerts = 0u;
+    for(size_t ia = 0; ia < decA.vertices.size(); ++ia) {
+      for(size_t ib = 0; ib < decB.vertices.size(); ++ib) {
+        if(decA.vertices[ia].position == decB.vertices[ib].position) {
+          require(decA.smoothNormals[ia] == decB.smoothNormals[ib],
+                  "cross-chunk 90-degree seam must produce bit-identical smooth displacement normals");
+          const float dot45 = decA.smoothNormals[ia][0] * (-0.70710678f) + decA.smoothNormals[ia][1] * 0.70710678f;
+          require(dot45 > 0.995f, "cross-chunk 90-degree seam smooth normal must bisect ground and wall");
+          ++matchedSeamVerts;
+          }
+        }
+      }
+    require(matchedSeamVerts == 2u, "both shared cross-chunk seam vertices must be matched");
+  }
+
+  std::cout << "displacement-smooth-normals: OK (smoothClusters=" << smoothFlagClusters
+            << ", zeroOverheadClusters=" << zeroOverheadClusters
+            << ", corners=" << cornersChecked
+            << ", maxSeamGap=" << maxSeamGap << " cm)\n";
+  }
+
 }
 
 int main() {
@@ -1730,6 +2056,7 @@ int main() {
     checkProxyCut();
     checkClusterPages();
     checkClusterPageLru();
+    checkDisplacementSmoothNormalsAndBounds();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");

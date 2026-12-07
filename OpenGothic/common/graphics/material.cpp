@@ -132,6 +132,14 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     parallax = (maps.orm!=nullptr && !hair && !eye && !skin && maps.antitile==Material::Antitile::Off &&
                 maps.projectionTile<=0.f && (maps.parallax.source!=Parallax::Source::Alpha || emissive<=0.f))
                    ? maps.parallax : Parallax::Params();
+    displacement = (!hair && !eye && !strand && !skin && maps.antitile==Material::Antitile::Off &&
+                    maps.projectionTile<=0.f && !maps.foliage.on && !maps.grass.on &&
+                    !maps.layers.present() && !maps.layers.hasTrack() &&
+                    (maps.displacement.params.source==Displacement::Source::HeightMap
+                       ? (maps.displacement.height!=nullptr && !wrinkle.present() && !detailNormal.present())
+                       : (maps.orm!=nullptr &&
+                          (maps.displacement.params.source!=Displacement::Source::OrmAlpha || emissive<=0.f))))
+                     ? maps.displacement : DisplacementMap();
     // OPENGOTHIC_EYE_SHADER=0: the eye as before the eye shader, Lambert of its colour; its roughness map is the
     // eye shader's
     if(eye && !eyeShaderEnabled())
@@ -199,6 +207,7 @@ bool Material::operator ==(const Material& other) const {
          detailNormal==other.detailNormal &&
          sheen==other.sheen &&
          parallax==other.parallax &&
+         displacement==other.displacement &&
          landscapeMeta==other.landscapeMeta &&
          waterfallKind==other.waterfallKind &&
          isStreamBed==other.isStreamBed &&

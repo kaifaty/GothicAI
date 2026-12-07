@@ -269,13 +269,14 @@ bool loadInstanceState(const PagedInstance inst,
     return false;
 #endif
   hasTransform = (inst.instanceId != INVALID_INDEX);
+  fatnessPad = max(bucket[inst.bucketId].dispMaxCm, 0.0);
   if(hasTransform) {
     Instance obj = pullInstance(inst.instanceId);
     if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
       applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
     mat = obj.mat;
     objScale = clusterLodScale(mat);
-    fatnessPad = abs(obj.fatness);
+    fatnessPad += abs(obj.fatness);
     }
   return true;
   }

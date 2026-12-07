@@ -253,6 +253,9 @@ const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckwee
 const uint BK2_AQUATIC_MASK  = 0xEu;
 const uint BK2_DETAIL_NORMAL = 0x10u; // tiled micro-detail normal map (fringeTex, fringeBottom0=scale, fringeBottom1=strength)
 const uint BK2_SHEEN         = 0x20u; // Charlie fabric sheen (sheen strength in Bucket::sheen; gbufOrm.a + GBufClothBits)
+const uint BK2_DISPLACEMENT     = 0x40u;  // Nanite geometric displacement active (dispScaleCm/dispMaxCm/dispParams/dispFadePacked)
+const uint BK2_DISPLACEMENT_AO  = 0x80u;  // displacement height sampled from ORM.r (AO) instead of ORM.a
+const uint BK2_DISPLACEMENT_TEX = 0x100u; // displacement height sampled from dedicated textureOrm[fringeTex].r
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -300,8 +303,12 @@ struct Bucket {
   float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045)
   uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
   uint  emberAuto;      // HearthFire::EmberStyle (0: off / manual ORM emissive; sizeof(Bucket) == 160)
-  uint  extraFlags;     // BK2_* second 32-bit flag word (sizeof(Bucket) == 160; scalar fields avoid Metal array bug)
+  uint  extraFlags;     // BK2_* second 32-bit flag word (scalar fields avoid Metal array bug)
   float sheen;          // BK2_SHEEN: Charlie fabric sheen strength [0..1]
+  float dispScaleCm;    // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
+  float dispMaxCm;      // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
+  uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16)
+  uint  dispFadePacked; // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); sizeof(Bucket) == 176
   };
 
 #endif

@@ -50,7 +50,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
   require(sizeof(DrawClusters::ShadowCluster)*2==shaders.vsmCullMeshlets.sizeofBuffer(13, 2),
           "the test's ShadowCluster follows scene.glsl");
   require(sizeof(Light)==shaders.vsmCullMeshlets.sizeofBuffer(6, 1), "the test's LightSource follows scene.glsl");
-  require(shaders.vsmCullMeshlets.sizeofBuffer(3, 1)==160, "Bucket of scene.glsl is DrawBuckets::BucketGpu's 160 bytes");
+  require(shaders.vsmCullMeshlets.sizeofBuffer(3, 1)==176, "Bucket of scene.glsl is DrawBuckets::BucketGpu's 176 bytes");
 
   // the sun's view scales x and y by 1/1024 per cm, as the game's does: vsm_cull.glsl takes a sphere's centre through the
   // view and its radius by that scale (smWidthInv). Mip 0's page (16,16) is then x and y of 0..64, mip 1's of 0..128,
@@ -82,11 +82,11 @@ void vsmPairCapRecords(Tempest::Device& device) {
     {{0.f, 0.f, 0.f, 400.f}, 0u, 0u, ObjectMeshlet, 7, 0u, {}},
     {{32.f, 32.f, 0.f, 20.f}, 1u, 1u, 77, 1, 0xFFFFFFFFu, {}},
     };
-  std::vector<uint32_t> bucket(2*36, 0); // Bucket of scene.glsl, std140: bboxRadius at 10, meshletSpheres at 32
+  std::vector<uint32_t> bucket(2*44, 0); // Bucket of scene.glsl, std140 (176 B = 44 u32): bboxRadius at 10, meshletSpheres at 32
   const float radius = 390.f;
   std::memcpy(&bucket[10], &radius, sizeof(radius));
   bucket[32]    = SpheresAt;
-  bucket[36+32] = 0xFFFFFFFFu;
+  bucket[44+32] = 0xFFFFFFFFu;
   std::vector<float> instance(16, 0.f);
   instance[0] = instance[4] = instance[8] = 2.f; // mat4x3 by columns, then fatness, animPtr, deformPtr, deformCount
   std::vector<uint32_t> older(size_t(Slots)*4); // the slots as an older frame left them: draw 0, meshlet 999
@@ -636,7 +636,7 @@ void vsmLayoutRecords(Tempest::Device& device) {
   // one cluster of the landscape kind (no spheres of its meshlets: whole in each entry), over all of mip 0 and in
   // front of the marked receivers (depth 0.5)
   const Cluster cluster = {{0.f, 0.f, 0.6f, 1024.f}, 0u, 0u, 0, int32_t(Meshlets), 0xFFFFFFFFu, {}};
-  std::vector<uint32_t> bucket(36, 0);     // Bucket of scene.glsl, std140: meshletSpheres at 32
+  std::vector<uint32_t> bucket(44, 0);     // Bucket of scene.glsl, std140 (176 B = 44 u32): meshletSpheres at 32
   bucket[32] = 0xFFFFFFFFu;
   const Light light = {{0.f, 0.f, 0.f}, 1.f, {1.f, 1.f, 1.f}, 0.f, 0.f, 0.f, {0.f, 0.f}};
   std::vector<float> instance(16, 0.f), spheres(4, 0.f);

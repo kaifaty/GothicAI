@@ -303,9 +303,13 @@ struct CookedChunkData {
   };
 
 // Builds compressed 64 KiB pages + 4-way BVH on the shared world position grid for one chunk.
+// Optional positionSmoothNormals (parallel to positions) supplies world-stitched smooth displacement
+// normals so adjacent 64 m chunks share bit-identical displacement directions on chunk borders.
 ClusterPages::Asset buildChunkClusterPages(std::span<const wcb::Position> positions,
                                            std::span<const wcb::Feature> features,
-                                           const wcb::HierarchyView& hierarchy);
+                                           const wcb::HierarchyView& hierarchy,
+                                           std::span<const ClusterLod::Point> positionSmoothNormals = {},
+                                           std::span<const float> materialMaxDisplacementCm = {});
 
 std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t version = wcb::Version);
 

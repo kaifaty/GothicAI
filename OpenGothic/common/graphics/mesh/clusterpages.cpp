@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 
@@ -131,7 +132,9 @@ bool validInPageCluster(const InPageCluster& cl, uint32_t groupCount, uint32_t t
   const uint32_t cbR = cl.colorBitsR(), cbG = cl.colorBitsG(), cbB = cl.colorBitsB(), cbA = cl.colorBitsA();
   if(cbR > 8u || cbG > 8u || cbB > 8u || cbA > 8u)
     return false;
-  const uint32_t expectedStride = pbX + pbY + pbZ + (OctBits * 2u) + ubU + ubV + cbR + cbG + cbB + cbA;
+  const uint32_t smoothNormalBits = (cl.clusterFlags() & ClusterFlagSmoothNormal) != 0u ? (OctBits * 2u) : 0u;
+  const uint32_t expectedStride =
+    pbX + pbY + pbZ + (OctBits * 2u) + ubU + ubV + cbR + cbG + cbB + cbA + smoothNormalBits;
   const uint32_t vStride = cl.vertexBitStride();
   if(vStride < expectedStride)
     return false;
@@ -211,7 +214,9 @@ struct EncodedCluster {
   };
 
 EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t clusterIdx,
-                                float posStep, float uvStep) {
+                                float posStep, float uvStep,
+                                std::span<const ClusterLod::Point> smoothNormals,
+                                float dispPadCm) {
   const auto& c = graph.clusters[clusterIdx];
   if(c.vertexCount == 0u || c.vertexCount > ClusterLod::MaxVertices ||
      c.triangleCount == 0u || c.triangleCount > ClusterLod::MaxTriangles ||
@@ -221,13 +226,16 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   // Order local vertices along the cluster's longest quantized axis (sweep-line order)
   // so every triangle's vertex index span stays narrow (~8-14 -> 4-bit deltas instead of 6-bit).
   std::vector<ClusterLod::Vertex> rawVerts(c.vertexCount);
+  std::vector<ClusterLod::Point>  rawSmooth(c.vertexCount);
   std::vector<std::array<int32_t, 3>> rawQPos(c.vertexCount);
   int32_t rawMinQ[3] = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max(),
                         std::numeric_limits<int32_t>::max()};
   int32_t rawMaxQ[3] = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min(),
                         std::numeric_limits<int32_t>::min()};
   for(uint32_t i = 0; i < c.vertexCount; ++i) {
-    rawVerts[i] = graph.vertices[graph.vertexIndices[c.vertexOffset + i]];
+    const uint32_t gIdx = graph.vertexIndices[c.vertexOffset + i];
+    rawVerts[i] = graph.vertices[gIdx];
+    rawSmooth[i] = gIdx < smoothNormals.size() ? smoothNormals[gIdx] : rawVerts[i].normal;
     for(size_t a = 0; a < 3; ++a) {
       const int32_t q = quantizeCoord(rawVerts[i].position[a], posStep);
       rawQPos[i][a] = q;
@@ -255,9 +263,11 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     });
   std::array<uint8_t, ClusterLod::MaxVertices> oldToNew {};
   std::vector<ClusterLod::Vertex> verts(c.vertexCount);
+  std::vector<ClusterLod::Point>  smoothVerts(c.vertexCount);
   for(uint32_t newIdx = 0; newIdx < c.vertexCount; ++newIdx) {
     oldToNew[perm[newIdx]] = uint8_t(newIdx);
     verts[newIdx] = rawVerts[perm[newIdx]];
+    smoothVerts[newIdx] = rawSmooth[perm[newIdx]];
     }
 
   std::vector<std::array<uint8_t, 3>> tris(c.triangleCount);
@@ -344,11 +354,24 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     greyRgb ? 0u : bitsNeeded(uint32_t(maxCol[2] - minCol[2])),
     bitsNeeded(uint32_t(maxCol[3] - minCol[3])),
     };
-  const uint32_t clusterFlags = greyRgb ? ClusterFlagGreyRgb : 0u;
+  std::vector<uint32_t> octShading(c.vertexCount);
+  std::vector<uint32_t> octSmooth(c.vertexCount);
+  bool hasSmoothNormal = false;
+  for(uint32_t i = 0; i < c.vertexCount; ++i) {
+    octShading[i] = encodeOctNormal8x2(verts[i].normal);
+    octSmooth[i]  = encodeOctNormal8x2(smoothVerts[i]);
+    if(octSmooth[i] != octShading[i])
+      hasSmoothNormal = true;
+    }
+
+  const uint32_t clusterFlags =
+    (greyRgb ? ClusterFlagGreyRgb : 0u) |
+    (hasSmoothNormal ? ClusterFlagSmoothNormal : 0u);
 
   const uint32_t vertexBitStride =
     posBits[0] + posBits[1] + posBits[2] + (OctBits * 2u) +
-    uvBits[0] + uvBits[1] + colBits[0] + colBits[1] + colBits[2] + colBits[3];
+    uvBits[0] + uvBits[1] + colBits[0] + colBits[1] + colBits[2] + colBits[3] +
+    (hasSmoothNormal ? (OctBits * 2u) : 0u);
   if(vertexBitStride > 255u)
     throw std::runtime_error("ClusterPages::build: vertex bit stride overflow");
 
@@ -356,7 +379,7 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   enc.globalClusterIndex = clusterIdx;
   enc.source = c;
   // Expand the cluster's bounding sphere to strictly enclose all decoded quantized vertices
-  // so frustum/Hi-Z/VSM culling never rejects a cluster whose quantized vertex moved outward.
+  // and any offline displacement padding so frustum/Hi-Z/VSM culling never rejects a displaced vertex.
   ClusterLod::Sphere quantBounds = c.bounds;
   double maxQuantDist = double(c.bounds.radius);
   for(uint32_t i = 0; i < c.vertexCount; ++i) {
@@ -367,6 +390,8 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
     }
   if(maxQuantDist > double(quantBounds.radius))
     quantBounds.radius = std::nextafter(float(maxQuantDist), Infinity);
+  if(dispPadCm > 0.f && std::isfinite(dispPadCm))
+    quantBounds.radius = std::nextafter(float(double(quantBounds.radius) + double(dispPadCm)), Infinity);
   enc.header.bounds = quantBounds;
   enc.header.qOrigin[0] = minQ[0];
   enc.header.qOrigin[1] = minQ[1];
@@ -392,7 +417,7 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
       vw.write(uint32_t(int64_t(qPos[i][0]) - int64_t(minQ[0])), posBits[0]);
       vw.write(uint32_t(int64_t(qPos[i][1]) - int64_t(minQ[1])), posBits[1]);
       vw.write(uint32_t(int64_t(qPos[i][2]) - int64_t(minQ[2])), posBits[2]);
-      vw.write(encodeOctNormal8x2(verts[i].normal), OctBits * 2u);
+      vw.write(octShading[i], OctBits * 2u);
       vw.write(uint32_t(int64_t(qUv[i][0]) - int64_t(minUv[0])), uvBits[0]);
       vw.write(uint32_t(int64_t(qUv[i][1]) - int64_t(minUv[1])), uvBits[1]);
       const uint32_t col = verts[i].color;
@@ -400,6 +425,8 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
         const uint8_t v = uint8_t((col >> (ch * 8)) & 0xFFu);
         vw.write(uint32_t(v - minCol[ch]), colBits[ch]);
         }
+      if(hasSmoothNormal)
+        vw.write(octSmooth[i], OctBits * 2u);
       }
     vw.alignWord();
   }
@@ -686,6 +713,152 @@ ClusterLod::Point decodeOctNormal8x2(uint32_t packed) {
   return {0.f, 1.f, 0.f};
   }
 
+struct SmoothNormalAccumulator::Impl {
+  struct QuantPosKey {
+    int32_t x, y, z;
+    bool operator<(const QuantPosKey& o) const {
+      if(x != o.x) return x < o.x;
+      if(y != o.y) return y < o.y;
+      return z < o.z;
+      }
+    };
+  struct SmoothAccum {
+    double            nx = 0.0, ny = 0.0, nz = 0.0;
+    ClusterLod::Point firstNormal   = {0.f, 1.f, 0.f};
+    uint32_t          firstOct      = 0u;
+    bool              hasFirst      = false;
+    bool              allSameNormal = true;
+    };
+
+  std::map<QuantPosKey, SmoothAccum> l0Accum;
+  std::map<QuantPosKey, SmoothAccum> nonL0Accum;
+
+  static std::array<double, 3> normalizeUnit(const ClusterLod::Point& n) {
+    const double len = std::sqrt(double(n[0]) * double(n[0]) +
+                                 double(n[1]) * double(n[1]) +
+                                 double(n[2]) * double(n[2]));
+    if(len > 1e-12)
+      return {double(n[0]) / len, double(n[1]) / len, double(n[2]) / len};
+    return {0.0, 1.0, 0.0};
+    }
+
+  static QuantPosKey quantKey(const ClusterLod::Point& p, float step) {
+    return {quantizeCoord(p[0], step), quantizeCoord(p[1], step), quantizeCoord(p[2], step)};
+    }
+
+  static double cornerAngle(const ClusterLod::Point& a, const ClusterLod::Point& b, const ClusterLod::Point& c) {
+    const double ux = double(b[0]) - double(a[0]);
+    const double uy = double(b[1]) - double(a[1]);
+    const double uz = double(b[2]) - double(a[2]);
+    const double vx = double(c[0]) - double(a[0]);
+    const double vy = double(c[1]) - double(a[1]);
+    const double vz = double(c[2]) - double(a[2]);
+    const double cx = uy * vz - uz * vy;
+    const double cy = uz * vx - ux * vz;
+    const double cz = ux * vy - uy * vx;
+    const double crossLen = std::sqrt(cx * cx + cy * cy + cz * cz);
+    const double dotVal   = ux * vx + uy * vy + uz * vz;
+    if(crossLen <= 1e-18 && std::fabs(dotVal) <= 1e-18)
+      return 0.0;
+    return std::atan2(crossLen, dotVal);
+    }
+
+  static ClusterLod::Point finalize(const SmoothAccum& acc) {
+    if(acc.allSameNormal)
+      return acc.firstNormal;
+    const double len = std::sqrt(acc.nx * acc.nx + acc.ny * acc.ny + acc.nz * acc.nz);
+    if(len > 1e-12)
+      return {float(acc.nx / len), float(acc.ny / len), float(acc.nz / len)};
+    return acc.firstNormal;
+    }
+  };
+
+SmoothNormalAccumulator::SmoothNormalAccumulator(float positionStep)
+  : posStep(positionStep), impl(new Impl()) {}
+
+SmoothNormalAccumulator::~SmoothNormalAccumulator() {
+  delete impl;
+  }
+
+SmoothNormalAccumulator::SmoothNormalAccumulator(SmoothNormalAccumulator&& o) noexcept
+  : posStep(o.posStep), impl(o.impl) {
+  o.impl = nullptr;
+  }
+
+SmoothNormalAccumulator& SmoothNormalAccumulator::operator=(SmoothNormalAccumulator&& o) noexcept {
+  if(this != &o) {
+    delete impl;
+    posStep = o.posStep;
+    impl    = o.impl;
+    o.impl  = nullptr;
+    }
+  return *this;
+  }
+
+void SmoothNormalAccumulator::addTriangle(const ClusterLod::Point& p0, const ClusterLod::Point& p1,
+                                          const ClusterLod::Point& p2, const ClusterLod::Point& n0,
+                                          const ClusterLod::Point& n1, const ClusterLod::Point& n2,
+                                          bool isL0) {
+  const ClusterLod::Point* pts[3]  = {&p0, &p1, &p2};
+  const ClusterLod::Point* nrms[3] = {&n0, &n1, &n2};
+  const double angles[3] = {
+    Impl::cornerAngle(p0, p1, p2),
+    Impl::cornerAngle(p1, p2, p0),
+    Impl::cornerAngle(p2, p0, p1),
+    };
+  auto& targetMap = isL0 ? impl->l0Accum : impl->nonL0Accum;
+  for(uint32_t k = 0; k < 3u; ++k) {
+    const auto key = Impl::quantKey(*pts[k], posStep);
+    const auto un  = Impl::normalizeUnit(*nrms[k]);
+    const uint32_t oct = encodeOctNormal8x2(*nrms[k]);
+    auto& acc = targetMap[key];
+    if(!acc.hasFirst) {
+      acc.hasFirst    = true;
+      acc.firstNormal = {float(un[0]), float(un[1]), float(un[2])};
+      acc.firstOct    = oct;
+      } else if(oct != acc.firstOct) {
+      acc.allSameNormal = false;
+      }
+    if(angles[k] > 0.0) {
+      acc.nx += un[0] * angles[k];
+      acc.ny += un[1] * angles[k];
+      acc.nz += un[2] * angles[k];
+      }
+    }
+  }
+
+ClusterLod::Point SmoothNormalAccumulator::resolve(const ClusterLod::Point& position,
+                                                   const ClusterLod::Point& fallbackNormal) const {
+  const auto key = Impl::quantKey(position, posStep);
+  if(const auto it = impl->l0Accum.find(key); it != impl->l0Accum.end() && it->second.hasFirst)
+    return Impl::finalize(it->second);
+  if(const auto it2 = impl->nonL0Accum.find(key); it2 != impl->nonL0Accum.end() && it2->second.hasFirst)
+    return Impl::finalize(it2->second);
+  const auto un = Impl::normalizeUnit(fallbackNormal);
+  return {float(un[0]), float(un[1]), float(un[2])};
+  }
+
+std::vector<ClusterLod::Point> computeSmoothNormals(const ClusterLod::Graph& graph, float positionStep) {
+  std::vector<ClusterLod::Point> result(graph.vertices.size(), {0.f, 1.f, 0.f});
+  if(graph.vertices.empty())
+    return result;
+
+  SmoothNormalAccumulator accum(positionStep);
+  for(const auto& c : graph.clusters) {
+    const bool isL0 = (c.level == 0u);
+    for(uint32_t t = 0; t < c.triangleCount; ++t) {
+      const auto& v0 = graph.vertices[graph.vertexIndices[c.vertexOffset + graph.indices[c.indexOffset + t * 3u + 0u]]];
+      const auto& v1 = graph.vertices[graph.vertexIndices[c.vertexOffset + graph.indices[c.indexOffset + t * 3u + 1u]]];
+      const auto& v2 = graph.vertices[graph.vertexIndices[c.vertexOffset + graph.indices[c.indexOffset + t * 3u + 2u]]];
+      accum.addTriangle(v0.position, v1.position, v2.position, v0.normal, v1.normal, v2.normal, isL0);
+      }
+    }
+
+  for(size_t vi = 0; vi < graph.vertices.size(); ++vi)
+    result[vi] = accum.resolve(graph.vertices[vi].position, graph.vertices[vi].normal);
+  return result;
+  }
+
 Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
   Asset asset;
   if(graph.clusters.empty())
@@ -697,13 +870,26 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
   asset.groups       = graph.groups;
   asset.groupChildPage.assign(graph.groups.size(), InvalidIndex);
 
+  std::vector<ClusterLod::Point> computedSmooth;
+  std::span<const ClusterLod::Point> smoothSpan = options.smoothNormals;
+  if(smoothSpan.empty()) {
+    computedSmooth = computeSmoothNormals(graph, asset.positionStep);
+    smoothSpan = computedSmooth;
+    } else if(smoothSpan.size() != graph.vertices.size()) {
+    throw std::invalid_argument("ClusterPages::build: smoothNormals size mismatch");
+    }
+
   // 1. Encode every cluster deterministically on the global position & UV lattices.
   std::vector<EncodedCluster> encoded;
   encoded.reserve(graph.clusters.size());
   ClusterLod::Point bmin = {Infinity, Infinity, Infinity};
   ClusterLod::Point bmax = {-Infinity, -Infinity, -Infinity};
   for(uint32_t i = 0; i < graph.clusters.size(); ++i) {
-    encoded.push_back(encodeOneCluster(graph, i, asset.positionStep, uvStep));
+    const uint32_t matIdx = graph.clusters[i].material;
+    const float dispPad = matIdx < options.materialMaxDisplacementCm.size()
+                            ? std::max(0.f, options.materialMaxDisplacementCm[matIdx])
+                            : 0.f;
+    encoded.push_back(encodeOneCluster(graph, i, asset.positionStep, uvStep, smoothSpan, dispPad));
     for(size_t a = 0; a < 3; ++a) {
       bmin[a] = std::min(bmin[a], encoded.back().header.bounds.center[a]);
       bmax[a] = std::max(bmax[a], encoded.back().header.bounds.center[a]);
@@ -909,10 +1095,13 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     std::vector<InPageCluster> pageClusters(order.size());
     std::vector<uint32_t> pageClusterIds(order.size());
     ClusterLod::Sphere pageBounds {{0.f, 0.f, 0.f}, -1.f};
+    bool pageHasSmoothNormals = false;
 
     for(uint32_t localIdx = 0; localIdx < order.size(); ++localIdx) {
       const auto& e = encoded[order[localIdx]];
       InPageCluster hdr = e.header;
+      if((hdr.clusterFlags() & ClusterFlagSmoothNormal) != 0u)
+        pageHasSmoothNormals = true;
       const uint32_t lRef = e.source.refinedGroup == ClusterLod::NoGroup
                               ? NoLocalGroup
                               : findLocalGroup(e.source.refinedGroup);
@@ -936,6 +1125,10 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     if(byteSize > PageSizeBytes)
       throw std::runtime_error("ClusterPages::build: aligned page exceeds 64 KiB");
 
+    const uint32_t pageFlags =
+      (draft.isRoot ? PageFlagRoot : 0u) |
+      (pageHasSmoothNormals ? PageFlagSmoothNormals : 0u);
+
     InPageHeader inHdr {};
     inHdr.clusterCount           = uint32_t(order.size());
     inHdr.groupCount             = uint32_t(localGroups.size());
@@ -943,7 +1136,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     inHdr.clusterTableWordOffset = clusterTableWordOffset;
     inHdr.positionStep           = asset.positionStep;
     inHdr.pageId                 = pageId;
-    inHdr.flags                  = draft.isRoot ? PageFlagRoot : 0u;
+    inHdr.flags                  = pageFlags;
     inHdr.clusterIdsWordOffset   = clusterIdsWordOffset;
 
     const uint64_t blobOffset = asset.pageBlob.size();
@@ -994,7 +1187,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     ph.clusterCount = uint32_t(order.size());
     ph.depOffset    = uint32_t(asset.pageDeps.size());
     ph.depCount     = uint32_t(deps.size());
-    ph.flags        = draft.isRoot ? PageFlagRoot : 0u;
+    ph.flags        = pageFlags;
     ph.maxLevel     = draft.maxLevel;
     asset.pages[pageId] = ph;
     asset.pageDeps.insert(asset.pageDeps.end(), deps.begin(), deps.end());
@@ -1228,6 +1421,8 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
   out.meta.triangleCount = tCount;
 
   out.vertices.resize(vCount);
+  out.smoothNormals.resize(vCount);
+  const bool hasSmoothNormal = (cl.clusterFlags() & ClusterFlagSmoothNormal) != 0u;
   for(uint32_t v = 0; v < vCount; ++v) {
     uint32_t bit = v * vStride;
     const uint32_t dx = readBits(words, vWordOff, bit, pbX); bit += pbX;
@@ -1239,7 +1434,8 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
     const uint32_t dr = readBits(words, vWordOff, bit, cbR); bit += cbR;
     const uint32_t dg = readBits(words, vWordOff, bit, cbG); bit += cbG;
     const uint32_t db = readBits(words, vWordOff, bit, cbB); bit += cbB;
-    const uint32_t da = readBits(words, vWordOff, bit, cbA);
+    const uint32_t da = readBits(words, vWordOff, bit, cbA); bit += cbA;
+    const uint32_t smoothOct = hasSmoothNormal ? readBits(words, vWordOff, bit, OctBits * 2u) : oct;
     const bool greyRgb = (cl.clusterFlags() & ClusterFlagGreyRgb) != 0u;
     const uint32_t rr = (baseR + dr) & 0xFFu;
     const uint32_t gg = greyRgb ? rr : ((baseG + dg) & 0xFFu);
@@ -1254,7 +1450,8 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
     vert.uv[0]       = dequantizeCoord(cl.qUvOrigin[0] + int32_t(du), cl.uvStep);
     vert.uv[1]       = dequantizeCoord(cl.qUvOrigin[1] + int32_t(dv), cl.uvStep);
     vert.color       = rr | (gg << 8u) | (bb << 16u) | (aa << 24u);
-    out.vertices[v] = vert;
+    out.vertices[v]      = vert;
+    out.smoothNormals[v] = hasSmoothNormal ? decodeOctNormal8x2(smoothOct) : vert.normal;
     }
 
   out.indices.resize(tCount * 3u);
