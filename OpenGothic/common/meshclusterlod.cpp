@@ -58,9 +58,17 @@ struct HeaderV3 {
   float              positionStep   = ClusterPages::MinObjectPositionStep;
   };
 
+struct HeaderV4 {
+  HeaderV3 base {};
+  uint32_t boneCount          = 0;
+  uint32_t headerFlags        = 0; // PagedFlag*
+  float    rigHeightCm        = 0.f;
+  float    rigMaxWindTravelCm = 0.f;
+  };
+
 static_assert(std::endian::native==std::endian::little);
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
-static_assert(sizeof(HeaderV2)==48 && sizeof(HeaderV3)==64);
+static_assert(sizeof(HeaderV2)==48 && sizeof(HeaderV3)==64 && sizeof(HeaderV4)==80);
 static_assert(sizeof(Vertex)==36 && sizeof(Cluster)==48 && sizeof(Group)==20);
 constexpr size_t StridesV2[SectionCountV2] = {sizeof(Vertex),sizeof(uint32_t),sizeof(uint8_t),sizeof(Cluster),sizeof(Group)};
 
@@ -175,34 +183,53 @@ std::optional<Graph> parseV2(std::span<const uint8_t> bytes, size_t glbSize, uin
   return graph;
   }
 
-std::optional<PagedFile> parseV3(std::span<const uint8_t> bytes, size_t glbSize, uint32_t glbCrc32) {
+std::optional<PagedFile> parseV3OrV4(std::span<const uint8_t> bytes, size_t glbSize, uint32_t glbCrc32) {
   if(bytes.size()<sizeof(HeaderV3))
     return std::nullopt;
   HeaderV3 h;
   std::memcpy(&h,bytes.data(),sizeof(h));
-  if(h.magic!=std::array<char,4>{'G','C','L','D'} || h.version!=CurrentVersion ||
+  const bool isV4 = (h.version==SkinnedVersion);
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || (h.version!=CurrentVersion && !isV4) ||
      h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
      h.glbSize!=glbSize || h.glbCrc32!=glbCrc32 || h.pageSize!=ClusterPages::PageSizeBytes)
     return std::nullopt;
+  uint32_t boneCount = 0;
+  float rigHeightCm = 0.f, rigMaxWindTravelCm = 0.f;
+  size_t headerSize = sizeof(HeaderV3);
+  if(isV4) {
+    if(bytes.size()<sizeof(HeaderV4))
+      return std::nullopt;
+    HeaderV4 h4 {};
+    std::memcpy(&h4,bytes.data(),sizeof(h4));
+    boneCount = h4.boneCount;
+    rigHeightCm = h4.rigHeightCm;
+    rigMaxWindTravelCm = h4.rigMaxWindTravelCm;
+    if(boneCount>ClusterPages::MaxTreeBones || !std::isfinite(rigHeightCm) || !std::isfinite(rigMaxWindTravelCm))
+      return std::nullopt;
+    headerSize = sizeof(HeaderV4);
+    }
   const uint64_t metaSize =
     uint64_t(h.groupCount)*sizeof(Group) +
     uint64_t(h.groupCount)*sizeof(uint32_t) +
     uint64_t(h.bvhNodeCount)*sizeof(ClusterPages::BvhNode) +
     uint64_t(h.totalPageCount)*sizeof(ClusterPages::PageHeader) +
-    uint64_t(h.depCount)*sizeof(uint32_t);
+    uint64_t(h.depCount)*sizeof(uint32_t) +
+    uint64_t(boneCount)*sizeof(ClusterPages::TreeBone);
   const uint64_t payloadSize = metaSize + uint64_t(h.pageBlobBytes);
-  if(payloadSize!=bytes.size()-sizeof(HeaderV3))
+  if(payloadSize!=bytes.size()-headerSize)
     return std::nullopt;
-  const uint8_t* payload = bytes.data()+sizeof(HeaderV3);
+  const uint8_t* payload = bytes.data()+headerSize;
   if(uint32_t(mz_crc32(0,payload,size_t(payloadSize)))!=h.payloadCrc32)
     return std::nullopt;
 
   PagedFile out;
-  out.version = CurrentVersion;
-  out.pageBlobFileOffset = sizeof(HeaderV3) + metaSize;
-  out.asset.positionStep  = h.positionStep;
-  out.asset.rootPageCount = h.rootPageCount;
-  out.asset.clusterCount  = h.clusterCount;
+  out.version = h.version;
+  out.pageBlobFileOffset = headerSize + metaSize;
+  out.asset.positionStep       = h.positionStep;
+  out.asset.rootPageCount      = h.rootPageCount;
+  out.asset.clusterCount       = h.clusterCount;
+  out.asset.rigHeightCm        = rigHeightCm;
+  out.asset.rigMaxWindTravelCm = rigMaxWindTravelCm;
 
   const auto* p = payload;
   get(p,out.asset.groups,h.groupCount);
@@ -210,6 +237,7 @@ std::optional<PagedFile> parseV3(std::span<const uint8_t> bytes, size_t glbSize,
   get(p,out.asset.bvhNodes,h.bvhNodeCount);
   get(p,out.asset.pages,h.totalPageCount);
   get(p,out.asset.pageDeps,h.depCount);
+  get(p,out.asset.rigBones,boneCount);
   get(p,out.asset.pageBlob,h.pageBlobBytes);
   if(!ClusterPages::validate(out.asset))
     return std::nullopt;
@@ -283,14 +311,22 @@ void write(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32, 
     writeCookedFile(pathFor(glb),bytes);
     return;
     }
-  if(version!=CurrentVersion)
+  if(version!=CurrentVersion && version!=SkinnedVersion)
     throw std::invalid_argument("mesh cluster LOD: unsupported .clod version "+std::to_string(version));
 
   const auto asset = ClusterPages::build(graph, ClusterPages::BuildOptions{
     .minPositionStep = ClusterPages::MinObjectPositionStep,
     .minUvStep       = ClusterPages::MinUvStep,
     });
-  HeaderV3 header;
+  writePagedAsset(glb, glbSize, glbCrc32, asset, 0u);
+  }
+
+void writePagedAsset(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32,
+                     const ClusterPages::Asset& asset, uint32_t headerFlags) {
+  const bool useV4 = !asset.rigBones.empty() || headerFlags != 0u;
+  HeaderV4 h4 {};
+  auto& header = h4.base;
+  header.version        = useV4 ? SkinnedVersion : CurrentVersion;
   header.glbSize        = narrow(glbSize);
   header.glbCrc32       = glbCrc32;
   header.rootPageCount  = asset.rootPageCount;
@@ -301,18 +337,25 @@ void write(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32, 
   header.depCount       = narrow(asset.pageDeps.size());
   header.pageBlobBytes  = narrow(asset.pageBlob.size());
   header.positionStep   = asset.positionStep;
+  h4.boneCount          = narrow(asset.rigBones.size());
+  h4.headerFlags        = headerFlags | (asset.rigBones.empty() ? 0u : PagedFlagOfflineWindBounds);
+  h4.rigHeightCm        = asset.rigHeightCm;
+  h4.rigMaxWindTravelCm = asset.rigMaxWindTravelCm;
 
+  const size_t headerSize  = useV4 ? sizeof(HeaderV4) : sizeof(HeaderV3);
   const size_t payloadSize = asset.totalByteSize();
-  std::vector<uint8_t> bytes(sizeof(HeaderV3)+payloadSize);
-  auto* p = bytes.data()+sizeof(HeaderV3);
+  std::vector<uint8_t> bytes(headerSize + payloadSize);
+  auto* p = bytes.data() + headerSize;
   put(p,asset.groups);
   put(p,asset.groupChildPage);
   put(p,asset.bvhNodes);
   put(p,asset.pages);
   put(p,asset.pageDeps);
+  if(useV4)
+    put(p,asset.rigBones);
   put(p,asset.pageBlob);
-  header.payloadCrc32 = uint32_t(mz_crc32(0,bytes.data()+sizeof(HeaderV3),payloadSize));
-  std::memcpy(bytes.data(),&header,sizeof(HeaderV3));
+  header.payloadCrc32 = uint32_t(mz_crc32(0,bytes.data()+headerSize,payloadSize));
+  std::memcpy(bytes.data(),&h4,headerSize);
   writeCookedFile(pathFor(glb),bytes);
   }
 
@@ -322,8 +365,8 @@ std::optional<PagedFile> readPaged(const std::filesystem::path& glb, size_t glbS
     return std::nullopt;
   uint32_t version = 0;
   std::memcpy(&version,bytes->data()+4,4);
-  if(version==CurrentVersion)
-    return parseV3(*bytes,glbSize,glbCrc32);
+  if(version==CurrentVersion || version==SkinnedVersion)
+    return parseV3OrV4(*bytes,glbSize,glbCrc32);
   if(version==LegacyVersion) {
     const auto graph = parseV2(*bytes,glbSize,glbCrc32);
     if(!graph)
@@ -350,10 +393,29 @@ std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb,
   HeaderV3 h {};
   if(!file.read(reinterpret_cast<char*>(&h),sizeof(h)))
     return std::nullopt;
-  if(h.magic!=std::array<char,4>{'G','C','L','D'} || h.version!=CurrentVersion ||
+  const bool isV4 = (h.version==SkinnedVersion);
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || (h.version!=CurrentVersion && !isV4) ||
      h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
      h.glbSize!=glbSize || h.glbCrc32!=glbCrc32 || h.pageSize!=ClusterPages::PageSizeBytes)
     return std::nullopt;
+  uint32_t boneCount = 0;
+  uint32_t headerFlags = 0;
+  float rigHeightCm = 0.f, rigMaxWindTravelCm = 0.f;
+  size_t headerSize = sizeof(HeaderV3);
+  if(isV4) {
+    if(size<std::streamoff(sizeof(HeaderV4)))
+      return std::nullopt;
+    struct V4Ext { uint32_t boneCount, headerFlags; float rigHeightCm, rigMaxWindTravelCm; } ext {};
+    if(!file.read(reinterpret_cast<char*>(&ext),sizeof(ext)))
+      return std::nullopt;
+    boneCount          = ext.boneCount;
+    headerFlags        = ext.headerFlags;
+    rigHeightCm        = ext.rigHeightCm;
+    rigMaxWindTravelCm = ext.rigMaxWindTravelCm;
+    if(boneCount>ClusterPages::MaxTreeBones || !std::isfinite(rigHeightCm) || !std::isfinite(rigMaxWindTravelCm))
+      return std::nullopt;
+    headerSize = sizeof(HeaderV4);
+    }
   if(!(h.positionStep>0.f) || !std::isfinite(h.positionStep))
     return std::nullopt;
   if(h.totalPageCount==0u || h.rootPageCount==0u || h.rootPageCount>h.totalPageCount || h.bvhNodeCount==0u)
@@ -364,9 +426,10 @@ std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb,
     uint64_t(h.groupCount)*sizeof(uint32_t) +
     uint64_t(h.bvhNodeCount)*sizeof(ClusterPages::BvhNode) +
     uint64_t(h.totalPageCount)*sizeof(ClusterPages::PageHeader) +
-    uint64_t(h.depCount)*sizeof(uint32_t);
+    uint64_t(h.depCount)*sizeof(uint32_t) +
+    uint64_t(boneCount)*sizeof(ClusterPages::TreeBone);
   const uint64_t payloadSize = metaSize + uint64_t(h.pageBlobBytes);
-  if(payloadSize!=uint64_t(size)-sizeof(HeaderV3) || metaSize>std::numeric_limits<size_t>::max())
+  if(payloadSize!=uint64_t(size)-headerSize || metaSize>std::numeric_limits<size_t>::max())
     return std::nullopt;
 
   std::vector<uint8_t> metaBuf((size_t(metaSize)));
@@ -375,10 +438,13 @@ std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb,
 
   PagedMetadata out;
   out.filePath           = path;
-  out.pageBlobFileOffset = sizeof(HeaderV3) + metaSize;
+  out.pageBlobFileOffset = headerSize + metaSize;
   out.positionStep       = h.positionStep;
   out.rootPageCount      = h.rootPageCount;
   out.clusterCount       = h.clusterCount;
+  out.headerFlags        = headerFlags;
+  out.rigHeightCm        = rigHeightCm;
+  out.rigMaxWindTravelCm = rigMaxWindTravelCm;
 
   const auto* p = metaBuf.data();
   get(p,out.groups,h.groupCount);
@@ -386,6 +452,9 @@ std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb,
   get(p,out.bvhNodes,h.bvhNodeCount);
   get(p,out.pages,h.totalPageCount);
   get(p,out.pageDeps,h.depCount);
+  get(p,out.rigBones,boneCount);
+  if(!out.rigBones.empty() && !ClusterPages::validateTreeRig(out.rigBones))
+    return std::nullopt;
 
   // Validate page headers, deps, and compute contiguous Root Pages prefix size.
   uint64_t rootEnd = 0;
@@ -438,8 +507,8 @@ std::optional<Graph> read(const std::filesystem::path& glb, size_t glbSize, uint
   std::optional<Graph> graph;
   if(version==LegacyVersion) {
     graph = parseV2(*bytes,glbSize,glbCrc32);
-    } else if(version==CurrentVersion) {
-    const auto paged = parseV3(*bytes,glbSize,glbCrc32);
+    } else if(version==CurrentVersion || version==SkinnedVersion) {
+    const auto paged = parseV3OrV4(*bytes,glbSize,glbCrc32);
     if(!paged)
       return std::nullopt;
     graph = ClusterPages::decodeToGraph(paged->asset);

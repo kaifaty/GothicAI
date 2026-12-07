@@ -4,10 +4,13 @@
 #include "gltfmeshcolor.h"
 #include "gothicglb.h"
 #include "graphics/foliagetree.h"
+#include "meshclusterlod.h"
 #include "treenaniteasset.h"
 #include "worldchunkbinary.h"
 
 #include <meshoptimizer.h>
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include <miniz.h>
 
 #include <algorithm>
 #include <bit>
@@ -673,4 +676,49 @@ void cookTreeNanite(const std::filesystem::path& geometry, const std::filesystem
     }
   TreeNanite::write(output,result);
   std::cout << "asset_bytes\t" << std::filesystem::file_size(output) << '\n';
+  }
+
+void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::path& materials,
+                  const std::filesystem::path& targetGlb, const std::filesystem::path& rig) {
+  const auto glbBytes = gothicglb::readFile(targetGlb);
+  require(!glbBytes.empty(), "target GLB is empty");
+  const uint32_t glbCrc = uint32_t(mz_crc32(0, glbBytes.data(), glbBytes.size()));
+
+  const auto input = readInput(geometry, materials, rig);
+  ClusterLod::BuildStats stats;
+  const auto graph = ClusterLod::buildFoliage(input.vertices, input.triangles, input.locks, stats,
+                                              /*logical128=*/false, input.skin);
+  verifySource(input, graph);
+
+  std::vector<ClusterPages::TreeBone> rigBones;
+  rigBones.reserve(input.bones.size());
+  for(const auto& b : input.bones)
+    rigBones.push_back(ClusterPages::TreeBone{b.pivot, b.parent, b.axis, b.kind});
+
+  std::vector<float> matWindPad;
+  if(rigBones.empty() && !input.wind.empty()) {
+    matWindPad.reserve(input.wind.size());
+    for(uint32_t wBits : input.wind)
+      matWindPad.push_back(FoliageTree::travel(wBits, input.height));
+    }
+
+  ClusterPages::BuildOptions opts;
+  opts.minPositionStep   = ClusterPages::MinObjectPositionStep;
+  opts.minUvStep         = ClusterPages::MinUvStep;
+  opts.vertexSkin        = graph.skin;
+  opts.materialWindPadCm = matWindPad;
+  opts.rigBones          = rigBones;
+  opts.rigHeightCm       = input.height;
+
+  const auto asset = ClusterPages::build(graph, opts);
+  const uint32_t flags = (!rigBones.empty() || !matWindPad.empty()) ? MeshClusterLod::PagedFlagOfflineWindBounds : 0u;
+  MeshClusterLod::writePagedAsset(targetGlb, glbBytes.size(), glbCrc, asset, flags);
+
+  auto outPath = targetGlb;
+  outPath.replace_extension(".clod");
+  std::cout << "clod_path\t" << outPath.string() << '\n'
+            << "pages\t" << asset.pages.size() << "\troot_pages\t" << asset.rootPageCount
+            << "\tclusters\t" << asset.clusterCount << "\tbvh_nodes\t" << asset.bvhNodes.size()
+            << "\tbones\t" << asset.rigBones.size() << "\tmax_wind_cm\t" << asset.rigMaxWindTravelCm
+            << "\tbytes\t" << std::filesystem::file_size(outPath) << '\n';
   }

@@ -258,6 +258,7 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
         cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
         st.landscapeBound = true;
         st.waterfallBound = false; // shares slot 26 (L_EnvField)
+        st.treePoseBound  = false; // shares slot 27 (L_TreePoses)
         }
       } else {
       cmd.setBinding(L_Normal, !bx.normal.isEmpty() ? bx.normal : Resources::fallbackTexture());
@@ -274,6 +275,7 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
           (cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest) && !st.landscapeBound) {
     cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
     st.landscapeBound = true;
+    st.treePoseBound  = false; // shares slot 27 (L_TreePoses)
     }
 
   if(v==SceneGlobals::V_Main && cx.isShadowmapRequired() && !st.shadowBound) {
@@ -288,12 +290,23 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_MorphId,  buckets.morphId());
       cmd.setBinding(L_Morph,    buckets.morph());
       st.bindlessMorphBound = true;
+      st.treePoseBound      = false; // shares slots 10/11
       }
     }
   else if(cx.type==Morph && !bx.morphId.isEmpty()) {
     cmd.setBinding(L_MorphId,  bx.morphId);
     cmd.setBinding(L_Morph,    bx.morph);
     st.bindlessMorphBound = false;
+    st.treePoseBound      = false; // shares slots 10/11
+    }
+  else if((cx.type==Static || cx.type==Movable) && !st.treePoseBound) {
+    auto& pool = ClusterPagePool::inst();
+    cmd.setBinding(L_TreePoseInstMap, pool.treePoseInstMapSsbo());
+    cmd.setBinding(L_TreePoseMeta,    pool.treePoseMetaSsbo());
+    cmd.setBinding(L_TreePoses,       pool.treePosesSsbo());
+    st.treePoseBound      = true;
+    st.bindlessMorphBound = false; // shares slots 10/11
+    st.landscapeBound     = false; // shares slot 27
     }
 
   if(v==SceneGlobals::V_Main && (cx.isSceneInfoRequired() || cx.alpha==Material::Transparent) && !st.sceneInfoBound) {
