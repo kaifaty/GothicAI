@@ -887,6 +887,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
 
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
     ClusterPagePool::inst().prepareFrame(cmd, fId);
+    ClusterPagePool::inst().updateTreePoses(cmd, wview.sceneGlobals(), wview.visualObjects().instanceSsbo());
     wview.visibilityPass(cmd, 0, false, false, visTwoPass);
     }
   if(!captureLandscapeDepth) {

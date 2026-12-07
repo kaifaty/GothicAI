@@ -26,6 +26,7 @@ layout(binding = 10)        uniform sampler2D hiZ;
 layout(binding = 11, std430) writeonly buffer SsboGlob        { uvec4         payload[];           };
 layout(binding = 12, std430) buffer           IndirectBuf     { IndirectCmd   cmd[];               };
 layout(binding = 13, std430) readonly  buffer CmdCapBuf       { uint          cmdCap[];            };
+#include "materials/vis_tree_deform.glsl"
 
 Instance pullInstance(uint i) {
   i *= 16u;
@@ -129,13 +130,15 @@ void main() {
                        uintBitsToFloat(pageWords[clWord + 1u]),
                        uintBitsToFloat(pageWords[clWord + 2u]),
                        uintBitsToFloat(pageWords[clWord + 3u]));
-    const float dispPad = max(bucket[inst.bucketId].dispMaxCm, 0.0);
+    const Bucket bx = bucket[inst.bucketId];
+    const float dispPad = max(bx.dispMaxCm, 0.0);
     if(inst.instanceId != INVALID_INDEX) {
       Instance obj = pullInstance(inst.instanceId);
-      if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+      if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
         applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
       const float objScale = clusterLodScale(obj.mat);
-      bounds = vec4(obj.mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + abs(obj.fatness) + dispPad);
+      const float windPad  = pagedFoliageWindPadWorld(bx, obj.mat, objScale, (inst.flags & 32u) != 0u);
+      bounds = vec4(obj.mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + abs(obj.fatness) + dispPad + windPad);
       } else {
       bounds.w += dispPad;
       }
@@ -162,7 +165,8 @@ void main() {
         }
       continue;
       }
-    visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, debugLevel);
+    visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId,
+                                (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
     const Bucket bDisp = bucket[inst.bucketId];
     bool routeDisp = false;
     if((push.flags & 2048u) != 0u && (bDisp.extraFlags & BK2_DISPLACEMENT) != 0u && bDisp.dispScaleCm > 0.0) {
@@ -184,10 +188,18 @@ void main() {
       const uint swIdx = atomicAdd(visDrawIndirectP2[11], 1u);
       visIndexLists[visCap + swIdx] = visSlot;
       atomicMax(visDrawIndirectP2[8], min(swIdx + 1u, push.maxGroupsX));
+      } else if((bDisp.flags & BK_TWO_SIDED) != 0u) {
+      const uint hw2Idx = atomicAdd(visDrawIndirectP2[25], 1u);
+      visIndexLists[visCap * 3u + hw2Idx] = visSlot;
+      const uint hw2Cnt = hw2Idx + 1u;
+      atomicMax(visDrawIndirectP2[28], min(hw2Cnt, 32768u));
+      atomicMax(visDrawIndirectP2[29], (hw2Cnt + 32767u) >> 15u);
       } else {
       const uint hwIdx = atomicAdd(visDrawIndirectP2[1], 1u);
       visIndexLists[hwIdx] = visSlot;
-      atomicMax(visDrawIndirectP2[4], hwIdx + 1u);
+      const uint hwCnt = hwIdx + 1u;
+      atomicMax(visDrawIndirectP2[4], min(hwCnt, 32768u));
+      atomicMax(visDrawIndirectP2[5], (hwCnt + 32767u) >> 15u);
       }
     }
   }

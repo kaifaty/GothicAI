@@ -7,6 +7,10 @@
 #if (MESH_TYPE==T_SKINING)
 #include "materials/skin_dqs.glsl"
 #endif
+#if (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS) && !defined(GL_FRAGMENT_SHADER)
+#define VIS_TREE_HAS_POSE_BUFFERS 1
+#include "vis_tree_deform.glsl"
+#endif
 
 struct Vertex {
 #if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ) || (MESH_TYPE==T_MORPH)
@@ -252,9 +256,19 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #endif
 
 #if (MESH_TYPE==T_OBJ) && defined(LVL_OBJECT)
+#if !defined(TREE_BOUGH_CARDS)
+  const bool hasTreeRigSkin = (pagedTreeSkin != 0xFFFFFFFFu);
+  uint treeRigPoseRef = 0u;
+  if(hasTreeRigSkin) {
+    treeRigPoseRef = (instanceId < treePoseInstMap.length()) ? treePoseInstMap[instanceId] : 0u;
+    visDeformTreeVertex(v.pos, v.normal, v.color, pagedTreeSkin, bucket[bucketId], obj.mat, treeRigPoseRef, false);
+    }
+#else
+  const bool hasTreeRigSkin = false;
+#endif
   // Living foliage (foliage_wind.glsl, foliage_tree.glsl): the leaves of a material with `foliage` move in the
   // world's wind, as a tuft or as a tree, in every pass alike, so the shadow moves with them. The normal stays
-  const uint rawFol  = (bucket[bucketId].flags & BK_FOLIAGE)!=0u ? bucket[bucketId].foliage : 0u;
+  const uint rawFol  = (!hasTreeRigSkin && (bucket[bucketId].flags & BK_FOLIAGE)!=0u) ? bucket[bucketId].foliage : 0u;
   const uint foliage = ((rawFol >> 24)==FoliageAnchorAuto && (scene.viewFlags2 & VF2_FOLIAGE_AUTO)==0u) ? 0u : rawFol;
   // far off a tree's wind fades, and past that its vertices are not moved at all (foliageTreeFade): by the main
   // camera, whose place every view's scene keeps, so the tree and its shadow fade as one
@@ -474,6 +488,12 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #endif
       }
 #if (MESH_TYPE==T_OBJ)
+#if !defined(TREE_BOUGH_CARDS)
+    if(hasTreeRigSkin) {
+      vec3 prevNrm = v.normal;
+      visDeformTreeVertex(local, prevNrm, v.color, pagedTreeSkin, bucket[bucketId], obj.mat, treeRigPoseRef, true);
+      }
+#endif
     // the leaf where the previous frame's wind had it; the same wind (a pause) gives the same place and no motion.
     // The fade is this frame's: the vector is the wind's alone
     if(treeFade.x>0.0) {

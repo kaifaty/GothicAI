@@ -26,12 +26,14 @@ class WorldView;
 class VisBuffer final {
   public:
     static bool  enabled();
+    static bool  treeVisBufferEnabled();
     static bool  uses64BitAtomics();
     static bool  swRasterEnabled();
     static float swThresholdPx();
     static float effectiveSwThresholdPx();
     static bool  twoPassHiZEnabled();
     static void  setEnabledOverride(std::optional<bool> overrideValue);
+    static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
     bool activeThisFrame() const { return activeThisFrame_; }
