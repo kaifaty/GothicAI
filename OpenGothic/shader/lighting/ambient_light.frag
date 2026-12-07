@@ -188,11 +188,14 @@ void main() {
     // The existing sky LUT has no roughness mips. Its diffuse convolution
     // supplies the broad lobe without another pass; split-sum attenuates it.
     const vec3 reflectedSky = mix(sharpSky, sky, orm.g*orm.g);
-    const float surfW = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a))
+    const bool isCloth = isGBufCloth(diff4.a);
+    const float surfW = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a) && !isCloth)
                           ? surfaceReflWeight(orm.g, orm.b) : 0.0;
     color += reflectedSky * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) *
              materialSpecularWeight(orm.g, orm.b) * (1.0 - surfW);
-    if(!isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a)) {
+    if(isCloth)
+      color += clothEnvSheen(linear, diffuseLight, norm, view, orm.g, clothDecodeSheen(orm.a));
+    if(!isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a) && !isCloth) {
       // Wet glossy dielectric saliva/enamel clearcoat (e.g. teeth IOR 1.63 F0=0.057, wet gums/tongue, glazed wet surfaces):
       // small curved oral geometry gets roughness lifted to ~0.16..0.28 by specularAaScreen and sits inside large-radius
       // SSAO; a restrained sky-dome + key clearcoat lobe gated strictly by baked cavity AO (orm.r^2) restores authentic

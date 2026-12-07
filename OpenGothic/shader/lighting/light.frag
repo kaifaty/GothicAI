@@ -703,6 +703,7 @@ void main() {
     const vec3 view = normalize(scene.camPos - surfacePos);
     const vec3 brdf = isHair ? hairBrdf(linear, decodeHairDir(normal, orm.b), view, -normalize(ldir), orm.g, hairBacklit(-dot(normalize(ldir),normal)), hairDecodeRoughness(orm.a), orm.r)
                     : isEye  ? eyeBrdf(linear, normal, view, -normalize(ldir), orm.g)
+                    : isGBufCloth(hint) ? clothBrdf(linear, normal, view, -normalize(ldir), orm.rgb, clothDecodeSheen(orm.a))
                              : materialBrdf(linear, normal, view, -normalize(ldir), orm.rgb);
     ret = brdf * (color * light) * max(1.0, scene.exposure) * 0.25;
     if(isHair && (scene.viewFlags & VF_HAIR_DEBUG)!=0u)

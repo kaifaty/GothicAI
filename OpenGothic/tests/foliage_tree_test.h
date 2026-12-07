@@ -621,9 +621,15 @@ void twoSidedRecords(Tempest::Device& device, const Fixture& fixture, const char
               shaders.materialPipeline(none,DrawCommands::Static,pass,bindless)==one,
               "an object's two-sided material takes one more pipeline per pass, the same for both of its kinds; "
               "a one-sided material keeps its own");
-      for(const auto type:{DrawCommands::Landscape,DrawCommands::Animated,DrawCommands::Morph})
+      const auto* oneAnim  = shaders.materialPipeline(none,DrawCommands::Animated,pass,bindless);
+      const auto* twoAnim  = shaders.materialPipeline(sameOfNone,DrawCommands::Animated,pass,bindless);
+      const auto* flipAnim = shaders.materialPipeline(flipOfNone,DrawCommands::Animated,pass,bindless);
+      require(oneAnim!=nullptr && twoAnim!=nullptr && twoAnim!=oneAnim && flipAnim==twoAnim &&
+              shaders.materialPipeline(off,DrawCommands::Animated,pass,bindless)==oneAnim,
+              "a skinned two-sided material takes one more pipeline per pass, the same for both of its kinds");
+      for(const auto type:{DrawCommands::Landscape,DrawCommands::Morph})
         require(shaders.materialPipeline(sameOfNone,type,pass,bindless)==shaders.materialPipeline(none,type,pass,bindless),
-                "the world mesh, a skin and a morph are drawn by the pipeline of a one-sided material");
+                "the world mesh and a morph are drawn by the pipeline of a one-sided material");
       }
     }
   twoSidedPixels(device,shaders,{off,same,flip},lampShot);

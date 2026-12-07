@@ -299,10 +299,11 @@ void main() {
     color += skinEnvSpecular(linear, envLight, norm, viewDir, orm.g, ownMaterial) * ao;
     } else
   if(ownMaterial) {
+    const bool isCloth = isGBufCloth(diff4.a);
     color *= orm.r * (1.0 - orm.b);
     const float specW = materialSpecularWeight(orm.g, orm.b);
     if(specW>0.0) {
-      const float surfW   = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !crown && !foliage)
+      const float surfW   = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !crown && !foliage && !isCloth)
                               ? surfaceReflWeight(orm.g, orm.b) : 0.0;
       const float envKeep = 1.0 - surfW;
       if(envKeep>0.0) {
@@ -325,7 +326,9 @@ void main() {
         color += envLight * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) * specW * envKeep * ao;
         }
       }
-    if(!crown && !foliage) {
+    if(isCloth)
+      color += clothEnvSheen(linear, colorSum.rgb * orm.r, norm, viewDir, orm.g, clothDecodeSheen(orm.a)) * ao;
+    if(!crown && !foliage && !isCloth) {
       // Wet glossy dielectric saliva/enamel clearcoat (matches ambient_light.frag on non-RT Metal path)
       const float wetCoat = smoothstep(0.42, 0.12, orm.g) * (1.0 - smoothstep(0.02, 0.12, orm.b)) * (orm.r * orm.r);
       if(wetCoat > 0.001) {

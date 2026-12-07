@@ -427,7 +427,7 @@ void meshShader(const uvec4 task, const uint materialRef) {
 #else
     const bool twoSided = scene.vsmLampSides>=2u;
 #endif
-#if (MESH_TYPE==T_OBJ)
+#if (MESH_TYPE==T_OBJ || MESH_TYPE==T_SKINING)
     // a material of two sides (materials.json "two_sided") is in every page with both, as its pipelines draw it
     const bool bothSides = (bucket[bucketId].flags & BK_TWO_SIDED)!=0u;
 #else

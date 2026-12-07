@@ -23,7 +23,7 @@ bool isWorldDecalExcluded(const float hint, const bool hasOrm, const float ormAl
   // PNG/RGBA8/DXT5 landscape & building surfaces (e.g. standalone worlds and remastered stone) as AlphaTest.
   // Dedicated hint bits protect water, characters, foliage, tree crowns, glowing windows, and embers.
   if(isGBufWater(hint) || isGBufSkin(hint) || isGBufHair(hint) || isGBufEye(hint) ||
-     isGBufFoliage(hint) || isGBufCrown(hint) || isGBufWindow(hint))
+     isGBufFoliage(hint) || isGBufCrown(hint) || isGBufWindow(hint) || isGBufCloth(hint))
     return true;
   // Emissive meshes (embers/charcoal): orm.a in (0.5, 0.995).
   if(hasOrm && ormAlpha > 0.5 && ormAlpha < 0.995)

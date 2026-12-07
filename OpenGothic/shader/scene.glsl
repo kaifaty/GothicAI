@@ -251,6 +251,8 @@ const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & roc
 const uint BK2_STREAM_BED    = 0x1; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
 const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckweed, 2=LilyPad, 3=LilyFlower, 4=WaterReed)
 const uint BK2_AQUATIC_MASK  = 0xEu;
+const uint BK2_DETAIL_NORMAL = 0x10u; // tiled micro-detail normal map (fringeTex, fringeBottom0=scale, fringeBottom1=strength)
+const uint BK2_SHEEN         = 0x20u; // Charlie fabric sheen (sheen strength in Bucket::sheen; gbufOrm.a + GBufClothBits)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -299,7 +301,7 @@ struct Bucket {
   uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
   uint  emberAuto;      // HearthFire::EmberStyle (0: off / manual ORM emissive; sizeof(Bucket) == 160)
   uint  extraFlags;     // BK2_* second 32-bit flag word (sizeof(Bucket) == 160; scalar fields avoid Metal array bug)
-  uint  landscapePad2;
+  float sheen;          // BK2_SHEEN: Charlie fabric sheen strength [0..1]
   };
 
 #endif

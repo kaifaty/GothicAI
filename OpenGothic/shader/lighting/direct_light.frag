@@ -407,6 +407,8 @@ void main(void) {
       luminance = hairBrdf(linear, decodeHairDir(normal, orm.b), view, scene.sunDir, orm.g, hairBacklit(dot(scene.sunDir,normal)), hairDecodeRoughness(orm.a), orm.r) * illuminance; else
     if(isEye)
       luminance = eyeBrdf(linear, normal, view, scene.sunDir, orm.g) * illuminance; else
+    if(isGBufCloth(diff.a))
+      luminance = clothBrdf(linear, normal, view, scene.sunDir, orm.rgb, clothDecodeSheen(orm.a)) * illuminance; else
       luminance = materialBrdf(linear, normal, view, scene.sunDir, orm.rgb) * illuminance;
     }
   if(isHair && (scene.viewFlags & VF_HAIR_DEBUG)!=0u)

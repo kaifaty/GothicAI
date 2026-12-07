@@ -503,6 +503,51 @@ void Resources::indexMaterialMaps() {
       else
         maps.skin = true;
       }
+    // Tiled micro-detail normal map (BK2_DETAIL_NORMAL): shares Bucket::fringeTex, so mutually exclusive with
+    // projection/grass/verge/track/antitile/wrinkle and hair/eye/strand.
+    if(const auto dn = entry.value.FindMember("detail_normal"); dn!=entry.value.MemberEnd()) {
+      const auto& value = dn->value;
+      const bool conflict = maps.hair || maps.strand || maps.eye || maps.projectionTile>0 ||
+                            maps.grass.on || maps.verge.on || maps.track.on ||
+                            maps.antitile!=Material::Antitile::Off || maps.wrinkle.on;
+      bool ok = !conflict && value.IsObject() && value.HasMember("texture") &&
+                pathIn(value,"texture",maps.detailNormalTex) && !maps.detailNormalTex.empty();
+      float scale = 8.f, strength = 0.5f;
+      if(ok) {
+        if(const auto s = value.FindMember("scale"); s!=value.MemberEnd()) {
+          if(!s->value.IsNumber() || !std::isfinite(s->value.GetDouble()) ||
+             s->value.GetDouble()<=0.0 || s->value.GetDouble()>256.0)
+            ok = false;
+          else
+            scale = float(s->value.GetDouble());
+          }
+        if(const auto st = value.FindMember("strength"); st!=value.MemberEnd()) {
+          if(!st->value.IsNumber() || !std::isfinite(st->value.GetDouble()) ||
+             st->value.GetDouble()<=0.0 || st->value.GetDouble()>2.0)
+            ok = false;
+          else
+            strength = float(st->value.GetDouble());
+          }
+        }
+      if(!ok)
+        valid = false;
+      else {
+        maps.detailNormalScale    = scale;
+        maps.detailNormalStrength = strength;
+        }
+      }
+    // Charlie fabric sheen (BK2_SHEEN): grazing wool/linen/velvet sheen [0..1]; encodes in gbufOrm.a with
+    // GBufClothBits, so mutually exclusive with hair/strand/eye/skin/foliage/window/emissive/grass/verge/track.
+    if(const auto sh = entry.value.FindMember("sheen"); sh!=entry.value.MemberEnd()) {
+      const bool conflict = maps.hair || maps.strand || maps.eye || maps.skin || maps.foliage.on ||
+                            maps.window.on || maps.emissive>0.f || maps.grass.on || maps.verge.on || maps.track.on;
+      if(!sh->value.IsNumber() || !std::isfinite(sh->value.GetDouble()) ||
+         sh->value.GetDouble()<0.0 || sh->value.GetDouble()>1.0 ||
+         (sh->value.GetDouble()>0.0 && conflict))
+        valid = false;
+      else
+        maps.sheen = float(sh->value.GetDouble());
+      }
     if(maps.grass.on || maps.verge.on || maps.track.on)
       maps.grassOnly = entry.value.MemberCount()==rapidjson::SizeType(entry.value.HasMember("grass")) +
                        rapidjson::SizeType(entry.value.HasMember("ground")) + rapidjson::SizeType(entry.value.HasMember("verge")) +
@@ -1030,9 +1075,10 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
   // the fringe's maps are asked at the density of its material: finer than the layer's own tile needs, never coarser.
   // The maps of the ground's two layers (Material::layers) as well: of the meadow and of the road with its verge
   const auto& ground=material.layers;
-  std::array<const Texture2d*,27> maps={material.tex,material.normal,material.orm,
+  std::array<const Texture2d*,28> maps={material.tex,material.normal,material.orm,
                                         material.fringe.albedo,material.fringe.normal,material.fringe.orm,
                                         material.wrinkle.mask,material.wrinkle.normal,material.wrinkle.orm,
+                                        material.detailNormal.normal,
                                         ground.sward[0],ground.sward[1],ground.sward[2],
                                         ground.earth[0],ground.earth[1],ground.earth[2],
                                         ground.border[0],ground.border[1],ground.border[2],
@@ -1550,6 +1596,16 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
       ret.wrinkle = {};
       }
     }
+  if(!files.detailNormalTex.empty() && files.detailNormalStrength>0.f) {
+    ret.detailNormal.normal   = inst->implLoadMaterialTexture(files.detailNormalTex,TextureKind::Normal);
+    ret.detailNormal.scale    = files.detailNormalScale;
+    ret.detailNormal.strength = files.detailNormalStrength;
+    if(!ret.detailNormal.present()) {
+      Log::e("materials: \"",name,"\": detail_normal map does not load, drawn without detail normal");
+      ret.detailNormal = {};
+      }
+    }
+  ret.sheen = files.sheen;
   ret.foliage = files.foliage;
   ret.twoSided = files.twoSided;
   ret.grass = files.grass;

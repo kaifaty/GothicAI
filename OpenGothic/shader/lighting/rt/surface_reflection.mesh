@@ -26,7 +26,7 @@ bool isReflectiveSurface() {
     return false;
   const ivec2 px   = ivec2(gl_GlobalInvocationID.xy);
   const float hint = texelFetch(gbufDiffuse, px, 0).a;
-  if(isGBufWater(hint) || isGBufHair(hint) || isGBufEye(hint) || isGBufSkin(hint) || isGBufFoliage(hint) || isGBufCrown(hint))
+  if(isGBufWater(hint) || isGBufHair(hint) || isGBufEye(hint) || isGBufSkin(hint) || isGBufFoliage(hint) || isGBufCrown(hint) || isGBufCloth(hint))
     return false;
   const vec4 orm = gbufOrmMaterial(texelFetch(gbufOrm, px, 0), hint);
   if(orm.a <= 0.5)

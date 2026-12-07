@@ -75,4 +75,49 @@ vec3 materialEnvBrdf(vec3 f0, float roughness, float noV) {
   return max(f0*ab.x + ab.y, vec3(0.0));
   }
 
+// Charlie Fabric Sheen BRDF (Estevez & Kulla 2017, Sony Imageworks / Filament):
+// Grazing micro-fiber scattering for coarse wool, linen, and velvet without lifting metallic rivets.
+vec3 clothSheenColor(vec3 albedo, float sheen) {
+  const vec3 fiberTint = mix(vec3(0.78), clamp(albedo * 1.45 + vec3(0.06), vec3(0.08), vec3(1.0)), 0.45);
+  return clamp(fiberTint * clamp(sheen, 0.0, 1.0), vec3(0.0), vec3(1.0));
+  }
+
+float charlieDistribution(float roughness, float noH) {
+  const float alpha  = max(roughness * roughness, 0.07);
+  const float invR   = 1.0 / alpha;
+  const float cos2h  = clamp(noH * noH, 0.0, 1.0);
+  const float sin2h  = max(1.0 - cos2h, 0.0078125);
+  return (2.0 + invR) * pow(sin2h, invR * 0.5) / (2.0 * M_PI);
+  }
+
+float neubeltVisibility(float noV, float noL) {
+  return 1.0 / max(4.0 * (noL + noV - noL * noV), 1e-4);
+  }
+
+vec3 clothBrdf(vec3 albedo, vec3 normal, vec3 view, vec3 light, vec3 orm, float sheen) {
+  const float noL = max(dot(normal, light), 0.0);
+  const float noV = max(dot(normal, view), 0.0);
+  const vec3  base = materialBrdf(albedo, normal, view, light, orm);
+  if(noL<=0.0 || noV<=0.0 || sheen<=0.005)
+    return base;
+  const vec3  sum   = view + light;
+  const vec3  h     = sum * inversesqrt(max(dot(sum, sum), 1e-8));
+  const float noH   = max(dot(normal, h), 0.0);
+  const vec3  sc    = clothSheenColor(albedo, sheen);
+  const float d     = charlieDistribution(orm.g, noH);
+  const float v     = neubeltVisibility(noV, noL);
+  const float maxS  = max(sc.r, max(sc.g, sc.b));
+  const float atten = max(1.0 - maxS * 0.25 * (1.0 - max(noV, noL)), 0.55);
+  return base * atten + sc * (d * v * 0.65);
+  }
+
+// Grazing fiber retro-scatter under diffuse sky / GI probe irradiance (envLight is already /pi irradiance).
+vec3 clothEnvSheen(vec3 albedo, vec3 envLight, vec3 normal, vec3 view, float roughness, float sheen) {
+  if(sheen<=0.005)
+    return vec3(0.0);
+  const float noV = clamp(dot(normal, view), 0.0, 1.0);
+  const float rim = pow(1.0 - noV, 2.5) * mix(0.18, 0.34, clamp(roughness, 0.0, 1.0));
+  return envLight * clothSheenColor(albedo, sheen) * rim;
+  }
+
 #endif

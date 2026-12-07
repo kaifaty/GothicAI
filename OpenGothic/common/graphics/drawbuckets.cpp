@@ -122,8 +122,12 @@ void DrawBuckets::fillBucketPub(const Bucket& b, BucketPub& pb) {
     pb.frAlbedo = b.mat.wrinkle.mask->shared();
     pb.frNormal = b.mat.wrinkle.normal->shared();
     pb.frOrm    = (b.mat.wrinkle.orm!=nullptr ? b.mat.wrinkle.orm : &Resources::fallbackTexture())->shared();
+    } else if(b.mat.hasDetailNormal()) {
+    pb.frAlbedo = Resources::fallbackTexture().shared();
+    pb.frNormal = b.mat.detailNormal.normal->shared();
+    pb.frOrm    = Resources::fallbackTexture().shared();
     }
-  pb.fringeOn = b.mat.hasFringe() || b.mat.hasWrinkle();
+  pb.fringeOn = b.mat.hasFringe() || b.mat.hasWrinkle() || b.mat.hasDetailNormal();
   pb.frames.reserve(b.mat.frames.size());
   for(const auto* t:b.mat.frames)
     pb.frames.push_back(t->shared());
@@ -191,6 +195,8 @@ void DrawBuckets::publishBuckets() {
           refresh(b.mat.wrinkle.mask,pb.frAlbedo);
           refresh(b.mat.wrinkle.normal,pb.frNormal);
           refresh(b.mat.wrinkle.orm,pb.frOrm);
+          } else if(b.mat.hasDetailNormal()) {
+          refresh(b.mat.detailNormal.normal,pb.frNormal);
           }
         for(size_t frame=0; frame<b.mat.frames.size(); ++frame)
           refresh(b.mat.frames[frame],pb.frames[frame]);
@@ -722,6 +728,11 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
           bx.flags |= BK_ORM;
         if(i.mat.hasMaterialMaps())
           bx.flags |= BK_MATERIAL_MAPS;
+        if(i.mat.twoSided!=Material::TwoSided::Off) {
+          bx.flags |= BK_TWO_SIDED;
+          if(i.mat.twoSided==Material::TwoSided::Flip)
+            bx.flags |= BK_TWO_SIDED_FLIP;
+          }
         }
       }
     if(i.mat.alpha==Material::Solid)
@@ -771,6 +782,30 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       bx.fringeTop0  = w.params.cavity;
       bx.fringeTop1  = w.orm!=nullptr ? 1.f : 0.f;
       bx.flags      |= BK_WRINKLE;
+      }
+    // Tiled micro-detail normal map (BK2_DETAIL_NORMAL): reuses fringeMaps/fringeTex on static and skinned buckets
+    if(i.mat.hasDetailNormal() && (bx.flags & BK_MATERIAL_MAPS)!=0 &&
+       (bx.flags & (BK_MORPH | BK_FRINGE | BK_GROUND | BK_VERGE | BK_TRACK | BK_WRINKLE |
+                    BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE))==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      const auto& dn = i.mat.detailNormal;
+      const std::array<const Tempest::Texture2d*,3> set = {
+        &Resources::fallbackTexture(), dn.normal, &Resources::fallbackTexture()
+        };
+      auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
+      if(at==fringeMaps.end())
+        at = fringeMaps.insert(fringeMaps.end(),set);
+      bx.fringeTex     = fringeBase+uint32_t(at-fringeMaps.begin());
+      bx.fringeBottom0 = dn.scale;
+      bx.fringeBottom1 = dn.strength;
+      bx.extraFlags   |= BK2_DETAIL_NORMAL;
+      }
+    // Charlie fabric sheen (BK2_SHEEN): grazing wool/linen/velvet sheen encoded via GBufClothBits + gbufOrm.a
+    if(i.mat.sheen>0.f && (bx.flags & BK_MATERIAL_MAPS)!=0 &&
+       (bx.flags & (BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE | BK_CROWN | BK_WINDOW | BK_WATER))==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      bx.sheen       = i.mat.sheen;
+      bx.extraFlags |= BK2_SHEEN;
       }
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;

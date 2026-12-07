@@ -100,6 +100,16 @@ class Material final {
       bool  present() const { return params.on && mask!=nullptr && normal!=nullptr; }
       };
 
+    // materials.json "detail_normal": tiled micro-detail normal map blended over the base normal via RNM
+    // before specular AA (BK2_DETAIL_NORMAL; shares fringeTex bindless slot).
+    struct DetailNormal final {
+      const Tempest::Texture2d* normal   = nullptr; // tangent-space tileable detail normal map (DXT5nm)
+      float                     scale    = 8.f;     // UV repeat multiplier (> 0)
+      float                     strength = 0.f;     // blend strength in (0..2]
+      bool  operator==(const DetailNormal&) const = default;
+      bool  present() const { return normal!=nullptr && scale>0.f && strength>0.f; }
+      };
+
     const Tempest::Texture2d* tex=nullptr;
     const Tempest::Texture2d* normal=nullptr;
     const Tempest::Texture2d* orm=nullptr;
@@ -125,6 +135,8 @@ class Material final {
     bool                      eye              = false; // an eyeball (materials.json): BK_EYE
     bool                      skin             = false; // human skin (materials.json or HUM_HEAD_/HUM_BODY_NAKED): BK_SSS
     Wrinkle                   wrinkle;                 // dynamic skin wrinkle maps (materials.json): BK_WRINKLE
+    DetailNormal              detailNormal;            // tiled micro-detail normal (materials.json): BK2_DETAIL_NORMAL
+    float                     sheen            = 0.f;  // Charlie fabric sheen strength [0..1] (materials.json): BK2_SHEEN
     FoliageWind::Params       foliage;                 // leaves in the wind (materials.json): BK_FOLIAGE
     TwoSided                  twoSided         = TwoSided::Off; // both sides (materials.json): BK_TWO_SIDED, BK_TWO_SIDED_FLIP
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
@@ -152,6 +164,11 @@ class Material final {
     bool hasWrinkle()            const {
       return materialMaps && skin && !hair && !eye && !strand && projectionTile<=0 &&
              !grass.on && !layers.present() && !layers.hasTrack() && wrinkle.present();
+      }
+    // tiled micro-detail normal (BK2_DETAIL_NORMAL): shares fringeTex slot (mutually exclusive with projection/grass/layers/wrinkle)
+    bool hasDetailNormal()       const {
+      return materialMaps && !hair && !eye && !strand && projectionTile<=0 &&
+             !grass.on && !layers.present() && !layers.hasTrack() && !hasWrinkle() && detailNormal.present();
       }
     // UV units per metre the shader samples at, from the mesh's (TexelDensity): uv*uvScale, or by world position;
     // a morph mesh is drawn by its UV

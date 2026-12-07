@@ -135,7 +135,10 @@ class DrawBuckets {
       };
 
     enum BucketExtraFlg : uint32_t {
-      BK2_STREAM_BED = 0x1, // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+      BK2_STREAM_BED    = 0x1,  // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+      // bits 1..3 (0xE) belong to AquaticFlora::Class
+      BK2_DETAIL_NORMAL = 0x10, // tiled micro-detail normal map (reuses fringeTex, fringeBottom0=scale, fringeBottom1=strength)
+      BK2_SHEEN         = 0x20, // Charlie fabric sheen (sheen strength in BucketGpu::sheen; encoded in gbufOrm.a + GBufClothBits)
       };
 
     struct BucketGpu final {
@@ -175,7 +178,7 @@ class DrawBuckets {
       uint32_t       landscapeMeta    = 0;   // LandscapeBlend::packMeta (natural landscape surfaces only)
       uint32_t       emberAuto        = 0;   // HearthFire::EmberStyle (reuses std140 pad slot; sizeof(BucketGpu)==160)
       uint32_t       extraFlags       = 0;   // BucketExtraFlg (BK2_*); occupies former landscapePad1 slot (stride stays 160 B)
-      uint32_t       landscapePad2    = 0;
+      float          sheen            = 0.f; // BK2_SHEEN: Charlie fabric sheen strength [0..1] (occupies former pad slot)
       };
     static_assert(sizeof(BucketGpu)==160); // GPU array stride of Bucket in scene.glsl
 
