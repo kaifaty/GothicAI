@@ -144,6 +144,10 @@ class Shaders {
     Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullVsm;
     Tempest::ComputePipeline clusterBvhTraverse, clusterBvhTraverseHiZ, clusterBvhTraverseVsm;
     Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
+    // Visibility Buffer (Nanite Phase 2.1)
+    Tempest::ComputePipeline visClear;
+    Tempest::RenderPipeline  visHwRaster, visHwRasterMesh;
+    Tempest::RenderPipeline  visResolve, visResolveHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
     Tempest::ComputePipeline visibilityPassHiZProbe, visibilityPassHiZProbeOrd;
@@ -231,6 +235,7 @@ class Shaders {
     void compileHairShaders(bool historySupported);
     void compileGpuParticlesShaders();
     void compileClothGpuShaders(bool historySupported);
+    void compileVisBufferShaders(bool historySupported);
     Tempest::RenderPipeline  fogShader (std::string_view name);
     Tempest::RenderPipeline  inWaterShader   (std::string_view name, bool isScattering);
     Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false,

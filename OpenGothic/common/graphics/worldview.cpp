@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/clusterpagepool.h"
 #include "graphics/landscapefartiles.h"
 #include "graphics/landscapestart.h"
 #include "graphics/streamedvisual.h"
@@ -1727,9 +1728,14 @@ void WorldView::updateFrustrum(const Frustrum fr[]) {
     sGlobal.frustrum[i] = fr[i];
   }
 
-void WorldView::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history) {
+void WorldView::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history,
+                               bool visBufferActive) {
   cmd.setDebugMarker("Visibility");
-  visuals.visibilityPass(cmd, pass, history);
+  visuals.visibilityPass(cmd, pass, history, visBufferActive);
+  }
+
+bool WorldView::hasPagedVisBufferInstances() const {
+  return ClusterPagePool::inst().hasVisBufferInstances(&visuals);
   }
 
 void WorldView::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {

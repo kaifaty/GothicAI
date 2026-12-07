@@ -529,7 +529,7 @@ const StorageBuffer& DrawCommands::activeClusterCut() const {
   return (cur->hasLevels && cur->clusterCount>0 && !clusterCut.isEmpty()) ? clusterCut : noClusterCut;
   }
 
-void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool useHistory) {
+void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool useHistory, bool visBufferActive) {
   static bool freeze = false;
   if(freeze)
     return;
@@ -660,7 +660,8 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
                                        viewport==SceneGlobals::V_Main,
                                        viewport==SceneGlobals::V_Main,
                                        lod.thresholdPx, lod.projection, lod.height,
-                                       lod.camera, lod.forwardAndGuard, pagedDebug, ordered);
+                                       lod.camera, lod.forwardAndGuard, pagedDebug, ordered,
+                                       visBufferActive && viewport==SceneGlobals::V_Main);
       }
     }
   }

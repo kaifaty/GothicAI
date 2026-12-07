@@ -910,8 +910,15 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   const bool history = historyView && DrawCommands::treeHistoryEnabled() &&
                        wview.treeHistoryCommands().prepareHistory(cmd, textureCast<const Texture2d&>(
                            usesAttachment(treeHistory.winners, TextureFormat::R32U, zbuffer.size())), fId);
+  const bool visActive = VisBuffer::enabled() &&
+                         !captureLandscapeDepth &&
+                         treeProbe==nullptr &&
+                         !settings.pathTraceEnabled &&
+                         ((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u &&
+                         wview.hasPagedVisBufferInstances();
+  visBuffer.setActiveThisFrame(visActive);
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
-  wview.visibilityPass(cmd, 1, history);
+  wview.visibilityPass(cmd, 1, history, visActive);
   ClusterPagePool::inst().recordFeedbackReadback(cmd, fId);
   if(treeProbe==nullptr && !captureLandscapeDepth)
     wview.visibilityStats(cmd, fId);
@@ -1301,6 +1308,11 @@ void Renderer::buildHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::
 
 void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& view,
                             DrawCommands::HistoryDraw history, Attachment* winners) {
+  if(visBuffer.activeThisFrame()) {
+    visBuffer.rasterizeHw(cmd, view.sceneGlobals(), zbuffer,
+                          view.visualObjects().instanceSsbo(), view.drawBuckets().ssbo(),
+                          ClusterPagePool::inst());
+    }
   cmd.setDebugMarker("GBuffer");
   if(winners!=nullptr && Shaders::options().doMaterialMaps) {
     cmd.setFramebuffer({{gbufDiffuse, Vec4(), Preserve}, {gbufNormal, Vec4(), Preserve},
@@ -1321,6 +1333,11 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                         {gbufNormal, Tempest::Vec4(), Tempest::Preserve},
                         {gbufMotion, Tempest::Vec4(), Tempest::Preserve}},
                        {zbuffer, Tempest::Preserve, Tempest::Preserve});
+    }
+  if(visBuffer.activeThisFrame()) {
+    visBuffer.resolve(cmd, view.sceneGlobals(), view.drawBuckets(),
+                      view.visualObjects().instanceSsbo(), view.visualObjects().instanceSsboPrev(),
+                      ClusterPagePool::inst(), winners!=nullptr);
     }
   view.drawGBuffer(cmd,fId,captureLandscapeDepth,history);
   }
