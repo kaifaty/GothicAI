@@ -436,7 +436,7 @@ class GameScript final : public GameRules {
     CollideMask runStockSpellCollision(Npc& target, Npc& caster, int32_t spellId);
     std::optional<int> runStockSpellMana(Npc& caster, int mana);
     std::optional<int> runSpecialSpellMana(Npc& caster, int spell, int mana);
-    bool runStockSpellCast(Npc& caster, std::string_view function, int32_t level);
+    bool runStockSpellCast(Npc& caster, std::string_view function, int32_t level, int32_t spellId = -1);
     bool runStockTeleportCast(const std::shared_ptr<daedalus::INpc>& actor, std::string_view function);
     void assessMagic(Npc& npc);
     static bool hasScriptedMagicState(int32_t spellId) noexcept;
@@ -924,6 +924,8 @@ class GameScript final : public GameRules {
     std::string_view activeLocaleCode() const noexcept;
     std::string_view resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept;
     std::optional<std::string_view> patchedUiStringText(std::string_view name) const;
+    int32_t stockSpellManaCost(int32_t spellId, std::string_view fallbackCostSymbol) const;
+    bool isNpcDisabledRuntime(uint32_t id) const;
     bool applyPatchedTradesForTrader(const std::shared_ptr<daedalus::INpc>& actor, std::string_view functionName);
     bool applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor, const modkit::TradeDef& tradeDef);
     bool applyModAddedTrades(const std::shared_ptr<daedalus::INpc>& actor);
@@ -943,6 +945,7 @@ class GameScript final : public GameRules {
     std::unordered_map<std::string, ActivityDefinitions::PointActivity> baselineStockPointActivities;
     std::unordered_map<uint32_t, ActivityDefinitionRuntime::Phase> baselineStockActivityPhases;
     std::unordered_map<std::string, SpellRecord>                baselineStockSpells;
+    std::unordered_map<int32_t, int32_t>                        patchedSpellManaByRuntimeId;
     std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
     std::unordered_set<uint32_t>                                disabledNpcRuntimeIds;
     std::unordered_map<uint32_t, std::vector<std::pair<std::string, std::string>>> patchedNpcFields;

@@ -1182,7 +1182,7 @@ std::optional<int> GameScript::runSpecialSpellMana(Npc& caster, int spell, int m
     return SPL_RECEIVEINVEST;
 
   const auto available=[&] { return self->attribute[ATR_MANA]; };
-  const auto runeCost=itemRuntimeInt(rule->runeCost);
+  const auto runeCost=stockSpellManaCost(spell, rule->runeCost);
   const auto scrollCost=itemRuntimeInt("SPL_COST_SCROLL");
   if(spell==SuckEnergy) {
     const bool canPayScroll=available()>=scrollCost;

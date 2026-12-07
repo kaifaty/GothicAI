@@ -254,13 +254,14 @@ bool GameScript::wld_detectitem(std::shared_ptr<daedalus::INpc> npcRef, int flag
 
 void GameScript::wld_spawnnpcrange(std::shared_ptr<daedalus::INpc> npcRef, int clsId, int count, float lifeTime) {
   auto at = findNpc(npcRef);
-  if(at==nullptr || clsId<=0)
+  if(at==nullptr || clsId<=0 || isNpcDisabledRuntime(uint32_t(clsId)))
     return;
 
   (void)lifeTime;
   for(int32_t i=0;i<count;++i) {
     auto* npc = world().addNpc(size_t(clsId),at->position());
-    fixNpcPosition(*npc,at->rotation() + 360.f*float(i)/float(count),100);
+    if(npc!=nullptr)
+      fixNpcPosition(*npc,at->rotation() + 360.f*float(i)/float(count),100);
     }
   }
 
@@ -391,7 +392,7 @@ void GameScript::mdl_applyrandomfaceani(std::shared_ptr<daedalus::INpc> npcRef, 
 
 void GameScript::wld_insertnpc(int npcInstance, std::string_view spawnpoint) {
   LoadProbe::Startup::Detail::Scope detail("wld_insertnpc",[&]{return std::string(spawnpoint);});
-  if(npcInstance<=0)
+  if(npcInstance<=0 || isNpcDisabledRuntime(uint32_t(npcInstance)))
     return;
 
   auto npc = world().addNpc(size_t(npcInstance),spawnpoint);

@@ -9,6 +9,8 @@
 //   - Patched dialog npc owner (`4822929862`): moving stock dialog `npc` removes it from old NPC and exposes it on new NPC
 //   - Patched spell fields (`4822929869`): spellDesc(SPL_FIREBOLT) honors patched damage/damage_type/range while preserving other fields
 //   - Bridge NPC lookup (`4822929885`): storyNpcId (exact & uppercase) and storyNpcName resolve declarative mod NPCs cleanly
+//   - Patched spell cost_mana (`4824117331`): directRuneManaCost, invokeMana admission/rejection, and invokeSpell mana debit
+//   - Disabled NPC boundary filtering (`4824117342`): wld_spawnnpcrange and wld_insertnpc skip disabled stock NPCs
 
 #include "ai_bridge/npcchests.h"
 #include "asset/activitydefinitions.h"
@@ -19,6 +21,7 @@
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "resources.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/records/spellrecord.h"
 #include "world/world.h"
@@ -205,7 +208,9 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
        << R"({"domain":"activities","target":"base_gothic:zs_cook_cauldron","op":"remove"},)"
        << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"damage","value":123},)"
        << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"damage_type","value":"fire"},)"
-       << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"range","value":4321.0})"
+       << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"range","value":4321.0},)"
+       << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"cost_mana","value":42},)"
+       << R"({"domain":"npcs","target":"base_gothic:summoned_skeleton","op":"disable"})"
        << R"(]})";
     writeFileText(modDir / "patches" / "r5.json", js.str());
   }
@@ -422,7 +427,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       RCHECK(!sawCauldron);
     }
 
-    // 4822929869: Patched spell damage / damage_type / range propagate into GameScript::spellDesc while preserving unpatched fields
+    // 4822929869 & 4824117331: Patched spell damage/damage_type/range/cost_mana in spellDesc, directRuneManaCost, invokeMana, invokeSpell
     const auto fireboltId = vm->intConstant("SPL_FIREBOLT");
     RCHECK(fireboltId.has_value());
     if(fireboltId.has_value()) {
@@ -431,6 +436,39 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       RCHECK(sp.damage_type == (1 << PROT_FIRE));
       RCHECK(sp.target_collect_range == 4321);
       RCHECK(sp.time_per_mana > 0.f || sp.target_collect_algo != 0 || sp.can_turn_during_invest != 0);
+      RCHECK(vm->directRuneManaCost(*fireboltId) == 42);
+
+      const auto runeOpt = reg.runtimeIdOfItem("base_gothic:itru_firebolt");
+      RCHECK(runeOpt.has_value());
+      if(runeOpt.has_value()) {
+        Item* runeItem = player->addItem(*runeOpt, 1u);
+        RCHECK(runeItem != nullptr);
+        RCHECK(player->drawSpell(*fireboltId));
+        RCHECK(player->activeWeapon() != nullptr && player->activeWeapon()->isSpellOrRune());
+
+        player->changeAttribute(ATR_MANAMAX, 100 - player->attribute(ATR_MANAMAX), false);
+        player->changeAttribute(ATR_MANA, 10 - player->attribute(ATR_MANA), false);
+        RCHECK(player->attribute(ATR_MANA) == 10);
+        RCHECK(vm->invokeMana(*player, nullptr, 0) == SPL_SENDSTOP);
+
+        player->changeAttribute(ATR_MANA, 50 - player->attribute(ATR_MANA), false);
+        RCHECK(player->attribute(ATR_MANA) == 50);
+        RCHECK(vm->invokeMana(*player, nullptr, 0) == SPL_SENDCAST);
+        vm->invokeSpell(*player, nullptr, *player->activeWeapon());
+        RCHECK(player->attribute(ATR_MANA) == 8);
+        }
+      }
+
+    // 4824117342: Disabled stock NPCs are skipped at dynamic spawn boundaries (wld_spawnnpcrange & wld_insertnpc)
+    const auto skelOpt = reg.runtimeIdOfNpc("base_gothic:summoned_skeleton");
+    RCHECK(skelOpt.has_value());
+    if(skelOpt.has_value()) {
+      const uint32_t npcsBefore = world->npcCount();
+      RCHECK(vm->callStoryFunction("WLD_SPAWNNPCRANGE", player, player, {player, int32_t(*skelOpt), int32_t(2), 0.f}).ok);
+      RCHECK(world->npcCount() == npcsBefore);
+      RCHECK(vm->callStoryFunction("WLD_INSERTNPC", player, player, {int32_t(*skelOpt), std::string("START")}).ok);
+      RCHECK(world->npcCount() == npcsBefore);
+      RCHECK(world->findNpcByInstance(*skelOpt) == nullptr);
       }
 
     // 4822929885: GameScript::storyNpcId (exact & uppercase) and storyNpcName resolve declarative mod NPCs cleanly
@@ -460,6 +498,6 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
   }
 
 #undef RCHECK
-  std::cout << "PASS: Round-5, Round-6 & Round-7 Codex P2 regressions (UI stringSymbol, disabled/removed item filtering, placement world_id relocation, routine schedule, lesson caption, NpcChests startItems, activities, dialog npc owner, spellDesc, mod bridge storyNpcId/Name)\n";
+  std::cout << "PASS: Round-5, Round-6, Round-7 & Round-8 Codex P2 regressions (UI stringSymbol, disabled/removed item filtering, placement world_id relocation, routine schedule, lesson caption, NpcChests startItems, activities, dialog npc owner, spellDesc+cost_mana, mod bridge storyNpcId/Name, disabled NPC dynamic spawn)\n";
   return localFails;
   }

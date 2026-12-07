@@ -126,10 +126,7 @@ int32_t GameScript::nativeWorldActorId(std::string_view name,bool npc) {
 
 void GameScript::nativeWorldSpawn(const NativeWorldPlacement::Spawn& row) {
   if(row.npc) {
-    if(disabledNpcRuntimeIds.contains(row.instance))
-      return;
-    if(const auto* npcArch = owner.contentRegistry().findNpcByRuntimeId(row.instance);
-       npcArch != nullptr && npcArch->disabled)
+    if(isNpcDisabledRuntime(row.instance))
       return;
     } else if(disabledItemRuntimeIds.contains(row.instance)) {
     return;
@@ -148,23 +145,16 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
   outPos.reset();
   outYaw.reset();
   const auto& reg = owner.contentRegistry();
-  auto isNpcDisabled = [&](uint32_t instanceId) {
-    if(disabledNpcRuntimeIds.contains(instanceId))
-      return true;
-    if(const auto* npcArch = reg.findNpcByRuntimeId(instanceId); npcArch != nullptr && npcArch->disabled)
-      return true;
-    return false;
-    };
   if(canonicalPlacementId.empty()) {
     if(fallbackRow.npc)
-      return !isNpcDisabled(fallbackRow.instance);
+      return !isNpcDisabledRuntime(fallbackRow.instance);
     return !disabledItemRuntimeIds.contains(fallbackRow.instance);
     }
   if(removedPlacementIds.contains(std::string(canonicalPlacementId)))
     return false;
   if(!patchedPlacementIds.contains(std::string(canonicalPlacementId))) {
     if(fallbackRow.npc) {
-      if(isNpcDisabled(fallbackRow.instance))
+      if(isNpcDisabledRuntime(fallbackRow.instance))
         return false;
       } else if(disabledItemRuntimeIds.contains(fallbackRow.instance)) {
       return false;
@@ -215,7 +205,7 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
         }
       }
     }
-  if(outRow.npc && isNpcDisabled(outRow.instance))
+  if(outRow.npc && isNpcDisabledRuntime(outRow.instance))
     return false;
   if(!outRow.npc && disabledItemRuntimeIds.contains(outRow.instance))
     return false;
@@ -257,7 +247,7 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
       if(npcArch != nullptr && npcArch->disabled)
         continue;
       const size_t sym = npcArch ? size_t(npcArch->runtimeId) : findSymbolIndex(def.archetypeId);
-      if(sym == size_t(-1) || disabledNpcRuntimeIds.contains(uint32_t(sym)))
+      if(sym == size_t(-1) || isNpcDisabledRuntime(uint32_t(sym)))
         continue;
       if(def.pos.has_value()) {
         if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))

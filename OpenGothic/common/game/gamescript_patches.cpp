@@ -269,6 +269,24 @@ std::optional<std::string_view> GameScript::patchedUiStringText(std::string_view
   return std::nullopt;
   }
 
+int32_t GameScript::stockSpellManaCost(int32_t spellId, std::string_view fallbackCostSymbol) const {
+  if(const auto it = patchedSpellManaByRuntimeId.find(spellId); it != patchedSpellManaByRuntimeId.end())
+    return it->second;
+  return itemRuntimeInt(fallbackCostSymbol);
+  }
+
+bool GameScript::isNpcDisabledRuntime(uint32_t id) const {
+  if(disabledNpcRuntimeIds.contains(id))
+    return true;
+  if(id >= modkit::ContentRegistry::ModNpcIdBase) {
+    const auto* arch = owner.contentRegistry().findNpcByRuntimeId(id);
+    return arch == nullptr || arch->disabled;
+    }
+  if(const auto* arch = owner.contentRegistry().findNpcByRuntimeId(id))
+    return arch->disabled;
+  return false;
+  }
+
 void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) {
   disabledDialogInfoIds.clear();
   patchedOuKeys.clear();
@@ -420,6 +438,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     }
 
   patchedItemRuntimeIds.clear();
+  patchedSpellManaByRuntimeId.clear();
   disabledItemRuntimeIds.clear();
   disabledNpcRuntimeIds.clear();
   patchedNpcFields.clear();
@@ -855,45 +874,47 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       }
     }
 
-  if(spells) {
-    for(const auto& [id, fields] : patchedSpellFields) {
-      const auto* sp = registry.findSpell(id);
-      if(sp == nullptr || sp->disabled)
-        continue;
-      std::string key = toUpperSuffix(id);
+  for(const auto& [id, fields] : patchedSpellFields) {
+    const auto* sp = registry.findSpell(id);
+    if(sp == nullptr || sp->disabled)
+      continue;
+    auto hasField = [&](std::string_view k) {
+      return fields.contains("") || fields.contains(std::string(k));
+      };
+    if(hasField("cost_mana"))
+      patchedSpellManaByRuntimeId[sp->runtimeId] = sp->costMana;
+    if(!spells)
+      continue;
+    std::string key = toUpperSuffix(id);
+    if(key.starts_with("SPELL_"))
+      key.erase(0, 6);
+    SpellRecord* rec = spells->findMutable(key);
+    if(rec == nullptr && !sp->name.empty()) {
+      key = toUpperSuffix(sp->name);
       if(key.starts_with("SPELL_"))
         key.erase(0, 6);
-      SpellRecord* rec = spells->findMutable(key);
-      if(rec == nullptr && !sp->name.empty()) {
-        key = toUpperSuffix(sp->name);
-        if(key.starts_with("SPELL_"))
-          key.erase(0, 6);
-        rec = spells->findMutable(key);
-        }
-      if(rec == nullptr)
-        continue;
-      baselineStockSpells.try_emplace(key, *rec);
-      auto hasField = [&](std::string_view k) {
-        return fields.contains("") || fields.contains(std::string(k));
-        };
-      if(hasField("damage"))
-        rec->damage_per_level = sp->damage;
-      if(hasField("damage_type")) {
-        std::string dt;
-        dt.reserve(sp->damageType.size());
-        for(char c : sp->damageType)
-          dt.push_back(char(std::tolower(static_cast<unsigned char>(c))));
-        if(dt == "fire")         rec->damage_type = (1 << PROT_FIRE);
-        else if(dt == "edge")    rec->damage_type = (1 << PROT_EDGE);
-        else if(dt == "blunt")   rec->damage_type = (1 << PROT_BLUNT);
-        else if(dt == "point")   rec->damage_type = (1 << PROT_POINT);
-        else if(dt == "fly")     rec->damage_type = (1 << PROT_FLY);
-        else if(dt == "barrier") rec->damage_type = (1 << PROT_BARRIER);
-        else if(dt == "fall")    rec->damage_type = (1 << PROT_FALL);
-        else                     rec->damage_type = (1 << PROT_MAGIC);
-        }
-      if(hasField("range"))
-        rec->target_collect_range = int32_t(std::lround(std::max(0.f, sp->range)));
+      rec = spells->findMutable(key);
       }
+    if(rec == nullptr)
+      continue;
+    baselineStockSpells.try_emplace(key, *rec);
+    if(hasField("damage"))
+      rec->damage_per_level = sp->damage;
+    if(hasField("damage_type")) {
+      std::string dt;
+      dt.reserve(sp->damageType.size());
+      for(char c : sp->damageType)
+        dt.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+      if(dt == "fire")         rec->damage_type = (1 << PROT_FIRE);
+      else if(dt == "edge")    rec->damage_type = (1 << PROT_EDGE);
+      else if(dt == "blunt")   rec->damage_type = (1 << PROT_BLUNT);
+      else if(dt == "point")   rec->damage_type = (1 << PROT_POINT);
+      else if(dt == "fly")     rec->damage_type = (1 << PROT_FLY);
+      else if(dt == "barrier") rec->damage_type = (1 << PROT_BARRIER);
+      else if(dt == "fall")    rec->damage_type = (1 << PROT_FALL);
+      else                     rec->damage_type = (1 << PROT_MAGIC);
+      }
+    if(hasField("range"))
+      rec->target_collect_range = int32_t(std::lround(std::max(0.f, sp->range)));
     }
   }

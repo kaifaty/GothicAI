@@ -1194,7 +1194,7 @@ void GameScript::invokeSpell(Npc &npc, Npc* target, Item &it) {
     return;
     }
   // The original transform spells apply their form through active spell info.
-  if(function=="SPELL_CAST_TRANSFORM" || runStockSpellCast(npc,function,0))
+  if(function=="SPELL_CAST_TRANSFORM" || runStockSpellCast(npc,function,0,it.spellId()))
     return;
   throw std::runtime_error("unknown spell effect "+function);
   }
