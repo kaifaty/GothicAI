@@ -15,8 +15,8 @@
 //   - 1 workgroup (64 lanes) per SW cluster:
 //     1) Cooperative vertex decode + transform into shared sClip[64] (<= 64 vertices).
 //     2) 1 lane per triangle (<= 64 primitives): backface cull matching Vulkan VK_FRONT_FACE_CLOCKWISE
-//        + VK_CULL_MODE_FRONT_BIT (visible iff signed screen area < 0), 8-bit subpixel snap
-//        (matching NVIDIA Ampere HW subpixel grid; 4-bit fallback if forced on > 128 px triangles),
+//        + VK_CULL_MODE_FRONT_BIT (visible iff signed screen area < 0), constant 8-bit subpixel grid
+//        (matching NVIDIA Ampere HW grid; 32-bit fast path <= 64 px, exact 64-bit edge path > 64 px),
 //        exact top-left fill rule (0 holes & 0 double-writes at HW/SW and inter-triangle seams),
 //        early-Z test against zbufferTex, and single-instruction 64-bit atomicMax into visBuf64[].
 layout(local_size_x = 64) in;
@@ -82,17 +82,31 @@ shared uint   sMeshletId;
 shared uint   sVertCount;
 shared uint   sPrimCount;
 
-void rasterizeTriangle(const vec2 p0, const vec2 p1, const vec2 p2,
-                       const float z0, const float z1, const float z2,
-                       const uint payload, const int subShift) {
-  const int   SUB    = 1 << subShift;
-  const int   HALF   = SUB >> 1;
-  const float fSub   = float(SUB);
-  const float invSub = 1.0 / fSub;
+void writeVisPixel(const int px, const int py, const uint rowBase, const float z, const uint payload) {
+  if(z >= 0.0 && z <= 1.0) {
+    const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
+    // Allow 8 ULP slack so HW drawHiZ prepass depth never self-rejects the same triangle in SW;
+    // clamp stored depth to existingZ so vis_resolve's LEqual gl_FragDepth always passes too.
+    const float zLimit = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+    if(z <= zLimit) {
+      const float zOut = min(z, existingZ);
+      const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
+#if defined(VISBUF_64)
+      const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
+      atomicMax(visBuf64[rowBase + uint(px)], packed);
+#endif
+      }
+    }
+  }
 
-  const ivec2 q0 = ivec2(round(p0 * fSub));
-  const ivec2 q1 = ivec2(round(p1 * fSub));
-  const ivec2 q2 = ivec2(round(p2 * fSub));
+// Constant 8-bit subpixel grid (SUB = 256) matching NVIDIA Ampere HW rasterizer for every SW triangle
+// so adjacent triangles always quantize shared vertices identically (0 cracks at any threshold).
+void rasterizeTriangleSmall(const ivec2 q0, const ivec2 q1, const ivec2 q2,
+                            const float z0, const float z1, const float z2,
+                            const uint payload) {
+  const int   SUB    = 256;
+  const int   HALF   = 128;
+  const float invSub = 1.0 / 256.0;
 
   const ivec2 e01 = q1 - q0;
   const ivec2 e12 = q2 - q1;
@@ -154,22 +168,8 @@ void rasterizeTriangle(const vec2 p0, const vec2 p1, const vec2 p2,
     float z = zRow;
     const uint rowBase = uint(py) * push.screenW;
     for(int px = minX; px <= maxX; ++px) {
-      if((c01 | c12 | c20) >= 0) {
-        if(z >= 0.0 && z <= 1.0) {
-          const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
-          // Allow 8 ULP slack so HW drawHiZ prepass depth never self-rejects the same triangle in SW;
-          // clamp stored depth to existingZ so vis_resolve's LEqual gl_FragDepth always passes too.
-          const float zLimit = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
-          if(z <= zLimit) {
-            const float zOut = min(z, existingZ);
-            const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
-#if defined(VISBUF_64)
-            const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
-            atomicMax(visBuf64[rowBase + uint(px)], packed);
-#endif
-            }
-          }
-        }
+      if((c01 | c12 | c20) >= 0)
+        writeVisPixel(px, py, rowBase, z, payload);
       c01 += stepX01;
       c12 += stepX12;
       c20 += stepX20;
@@ -181,6 +181,89 @@ void rasterizeTriangle(const vec2 p0, const vec2 p1, const vec2 p2,
     zRow  += dzDy;
     }
   }
+
+#if defined(VISBUF_64)
+// Exact 64-bit edge evaluator on the same 8-bit subpixel grid (SUB = 256) for > 64 px triangles
+// when OPENGOTHIC_VISBUFFER_SW_PX > 64: prevents int32 overflow while keeping shared edges watertight.
+void rasterizeTriangleLarge(const ivec2 q0, const ivec2 q1, const ivec2 q2,
+                            const float z0, const float z1, const float z2,
+                            const uint payload) {
+  const int64_t SUB  = 256l;
+  const int     HALF = 128;
+  const float   invSub = 1.0 / 256.0;
+
+  const int64_t e01x = int64_t(q1.x) - int64_t(q0.x);
+  const int64_t e01y = int64_t(q1.y) - int64_t(q0.y);
+  const int64_t e12x = int64_t(q2.x) - int64_t(q1.x);
+  const int64_t e12y = int64_t(q2.y) - int64_t(q1.y);
+  const int64_t e20x = int64_t(q0.x) - int64_t(q2.x);
+  const int64_t e20y = int64_t(q0.y) - int64_t(q2.y);
+
+  const int64_t areaSub = e01x * (int64_t(q2.y) - int64_t(q0.y)) - e01y * (int64_t(q2.x) - int64_t(q0.x));
+  if(areaSub >= 0l)
+    return;
+
+  const int minQx = min(q0.x, min(q1.x, q2.x));
+  const int maxQx = max(q0.x, max(q1.x, q2.x));
+  const int minQy = min(q0.y, min(q1.y, q2.y));
+  const int maxQy = max(q0.y, max(q1.y, q2.y));
+
+  const int minX = max(int(ceil(float(minQx - HALF) * invSub)), 0);
+  const int maxX = min(int(floor(float(maxQx - HALF) * invSub)), int(push.screenW) - 1);
+  const int minY = max(int(ceil(float(minQy - HALF) * invSub)), 0);
+  const int maxY = min(int(floor(float(maxQy - HALF) * invSub)), int(push.screenH) - 1);
+  if(minX > maxX || minY > maxY)
+    return;
+
+  const int64_t bias01 = ((e01y > 0l) || (e01y == 0l && e01x < 0l)) ? 0l : -1l;
+  const int64_t bias12 = ((e12y > 0l) || (e12y == 0l && e12x < 0l)) ? 0l : -1l;
+  const int64_t bias20 = ((e20y > 0l) || (e20y == 0l && e20x < 0l)) ? 0l : -1l;
+
+  const int64_t pStartX = int64_t(minX) * SUB + int64_t(HALF);
+  const int64_t pStartY = int64_t(minY) * SUB + int64_t(HALF);
+  int64_t row01 = e01y * (pStartX - int64_t(q0.x)) - e01x * (pStartY - int64_t(q0.y));
+  int64_t row12 = e12y * (pStartX - int64_t(q1.x)) - e12x * (pStartY - int64_t(q1.y));
+  int64_t row20 = e20y * (pStartX - int64_t(q2.x)) - e20x * (pStartY - int64_t(q2.y));
+
+  const int64_t stepX01 = e01y * SUB;
+  const int64_t stepX20 = e20y * SUB;
+  const int64_t stepX12 = e12y * SUB;
+  const int64_t stepY01 = -e01x * SUB;
+  const int64_t stepY12 = -e12x * SUB;
+  const int64_t stepY20 = -e20x * SUB;
+
+  const float invArea = -1.0 / float(areaSub);
+  const float dz10 = z1 - z0;
+  const float dz20 = z2 - z0;
+  float zRow = z0 + (float(row20) * dz10 + float(row01) * dz20) * invArea;
+  const float dzDx = (float(stepX20) * dz10 + float(stepX01) * dz20) * invArea;
+  const float dzDy = (float(stepY20) * dz10 + float(stepY01) * dz20) * invArea;
+
+  row01 += bias01;
+  row12 += bias12;
+  row20 += bias20;
+
+  for(int py = minY; py <= maxY; ++py) {
+    int64_t c01 = row01;
+    int64_t c12 = row12;
+    int64_t c20 = row20;
+    float z = zRow;
+    const uint rowBase = uint(py) * push.screenW;
+    for(int px = minX; px <= maxX; ++px) {
+      if((c01 | c12 | c20) >= 0l)
+        writeVisPixel(px, py, rowBase, z, payload);
+      c01 += stepX01;
+      c12 += stepX12;
+      c20 += stepX20;
+      z   += dzDx;
+      }
+    row01 += stepY01;
+    row12 += stepY12;
+    row20 += stepY20;
+    zRow  += dzDy;
+    }
+  }
+#endif
 
 void main() {
   const uint swCount = visDrawIndirect[11];
@@ -242,18 +325,24 @@ void main() {
         const float minPy = min(p0.y, min(p1.y, p2.y));
         const float maxPy = max(p0.y, max(p1.y, p2.y));
         const float span = max(maxPx - minPx, maxPy - minPy);
-        // Keep |e| <= 16384 subpixels so 2 * |e|^2 <= 5.37e8 (< INT32_MAX / 4): zero signed int overflow.
-        const int subShift = (span <= 64.0) ? 8 : ((span <= 1024.0) ? 4 : 2);
-        // Expand quick empty-bbox cull conservatively by max subpixel rounding error (0.5 / SUB)
+        // Expand quick empty-bbox cull conservatively by max 8-bit subpixel rounding error (0.5 / 256)
         // so snapped vertices in rasterizeTriangle can never be falsely rejected.
-        const float snapPad = 0.5 / float(1 << subShift);
+        const float snapPad = 1.0 / 512.0;
         if(span <= 4096.0 &&
            ceil(minPx - 0.5 - snapPad) <= floor(maxPx - 0.5 + snapPad) &&
            ceil(minPy - 0.5 - snapPad) <= floor(maxPy - 0.5 + snapPad) &&
            maxPx + snapPad >= 0.0 && minPx - snapPad <= viewport.x &&
            maxPy + snapPad >= 0.0 && minPy - snapPad <= viewport.y) {
+          const ivec2 q0 = ivec2(round(p0 * 256.0));
+          const ivec2 q1 = ivec2(round(p1 * 256.0));
+          const ivec2 q2 = ivec2(round(p2 * 256.0));
           const uint payload = ((sVisClusterIdx + 1u) << 7u) | (lane & 0x3Fu);
-          rasterizeTriangle(p0, p1, p2, ndc0.z, ndc1.z, ndc2.z, payload, subShift);
+          if(span <= 64.0)
+            rasterizeTriangleSmall(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
+#if defined(VISBUF_64)
+          else
+            rasterizeTriangleLarge(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
+#endif
           }
         }
       }
