@@ -41,18 +41,8 @@ void GameScript::setItemRuntimeInt(std::string_view name, int32_t value) {
   }
 
 std::string_view GameScript::itemRuntimeText(std::string_view name) const {
-  if(!patchedUiStringKeys.empty() || !removedUiStringKeys.empty()) {
-    std::string upper;
-    upper.reserve(name.size());
-    for(char c : name)
-      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-    if(removedUiStringKeys.contains(upper))
-      return {};
-    if(const auto it = patchedUiStringKeys.find(upper); it != patchedUiStringKeys.end()) {
-      if(const auto* entry = owner.contentRegistry().findString(it->second))
-        return entry->disabled ? std::string_view{} : resolvePatchedStringText(*entry);
-      }
-    }
+  if(const auto patched = patchedUiStringText(name))
+    return *patched;
   if(const auto* field=std::get_if<ScriptVars::Array<std::string>>(runtimeState.find(name)))
     return field->values.front();
   if(const auto* constant=NativeBaseCatalog::findConstant(*baseNativeCatalog(),name))

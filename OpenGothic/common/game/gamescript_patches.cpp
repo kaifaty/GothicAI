@@ -196,8 +196,9 @@ std::string_view GameScript::activeLocaleCode() const noexcept {
   }
 
 std::string_view GameScript::resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept {
+  static constexpr char kEmptyString[] = "";
   if(entry.disabled)
-    return {};
+    return std::string_view(kEmptyString, 0);
   const std::string_view locale = activeLocaleCode();
   if(!locale.empty()) {
     if(auto it = entry.text.find(std::string(locale)); it != entry.text.end() && !it->second.empty())
@@ -209,7 +210,7 @@ std::string_view GameScript::resolvePatchedStringText(const modkit::StringEntryD
     return it->second;
   if(!entry.text.empty())
     return entry.text.begin()->second;
-  return {};
+  return std::string_view(kEmptyString, 0);
   }
 
 bool GameScript::hasPatchedOutputUnit(std::string_view key) const {
@@ -247,6 +248,23 @@ std::string GameScript::resolveOutputAudioCue(std::string_view outputname) const
       }
     }
   return std::string(outputname) + ".WAV";
+  }
+
+std::optional<std::string_view> GameScript::patchedUiStringText(std::string_view name) const {
+  static constexpr char kEmptyString[] = "";
+  if(patchedUiStringKeys.empty() && removedUiStringKeys.empty())
+    return std::nullopt;
+  std::string upper;
+  upper.reserve(name.size());
+  for(char c : name)
+    upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  if(removedUiStringKeys.contains(upper))
+    return std::string_view(kEmptyString, 0);
+  if(const auto it = patchedUiStringKeys.find(upper); it != patchedUiStringKeys.end()) {
+    if(const auto* entry = owner.contentRegistry().findString(it->second))
+      return entry->disabled ? std::string_view(kEmptyString, 0) : resolvePatchedStringText(*entry);
+    }
+  return std::nullopt;
   }
 
 void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) {
@@ -381,6 +399,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   hasModAddedTrophies = false;
   patchedPlacementIds.clear();
   patchedPlacementYawIds.clear();
+  relocatedPlacementIds.clear();
+  spawnedStockPlacementIds.clear();
   removedPlacementIds.clear();
   hasModAddedPlacements = false;
 
@@ -433,6 +453,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         patchedPlacementIds.insert(rec.targetId);
         if(rec.op != "disable" && rec.field == "yaw")
           patchedPlacementYawIds.insert(rec.targetId);
+        if(rec.op != "disable" && rec.field == "world_id")
+          relocatedPlacementIds.insert(rec.targetId);
         }
       } else if(rec.domain == "rules") {
       rulesPatched = true;
@@ -470,6 +492,11 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     (void)id;
     if(npc.disabled)
       disabledNpcRuntimeIds.insert(npc.runtimeId);
+    }
+  for(const auto& [id, item] : registry.items()) {
+    (void)id;
+    if(item.disabled)
+      disabledItemRuntimeIds.insert(item.runtimeId);
     }
 
   for(const auto& id : patchedItemIds) {

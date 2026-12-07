@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace modkit {
@@ -154,6 +155,8 @@ class ContentRegistry final {
     const ItemArchetype* findItem(std::string_view canonicalId) const;
     const ItemArchetype* findItemByRuntimeId(uint32_t runtimeId) const;
     std::optional<uint32_t> runtimeIdOfItem(std::string_view canonicalId) const;
+    bool isItemDisabled(uint32_t runtimeId) const;
+    bool isItemDisabled(std::string_view idOrSymbol) const;
 
     const RecipeDef* findRecipe(std::string_view canonicalId) const;
     std::vector<const RecipeDef*> recipesForStation(std::string_view stationScheme) const;
@@ -262,6 +265,7 @@ class ContentRegistry final {
 
     std::map<std::string, ItemArchetype,   std::less<>> itemsById;
     std::unordered_map<uint32_t, std::string>           itemIdByRuntime;
+    std::unordered_set<std::string>                     removedItemIds;
     std::map<std::string, RecipeDef,       std::less<>> recipesById;
     std::map<std::string, QuestDef,        std::less<>> questsById;
     std::map<std::string, DialogDef,       std::less<>> dialogsById;

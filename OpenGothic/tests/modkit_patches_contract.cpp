@@ -1872,6 +1872,8 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
 
 } // namespace
 
+int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot, const fs::path& g2Arg);
+
 int main(int argc, char** argv) {
   fs::path g2Path;
   bool g2Only = false;
@@ -1898,8 +1900,10 @@ int main(int argc, char** argv) {
       testAdversarialBoundaryProbes();
       testCodexReviewRegressions(tmpRoot);
       }
-    if(!g2Path.empty())
+    if(!g2Path.empty()) {
       testG2BaseAndRuntimePatches(repoRoot, tmpRoot, g2Path);
+      failCount += testRound5PatchRegressions(repoRoot, tmpRoot, g2Path);
+      }
     }
   catch(const std::exception& ex) {
     std::fprintf(stderr, "UNHANDLED EXCEPTION: %s\n", ex.what());

@@ -18,6 +18,23 @@
 namespace {
 constexpr storygraph::NativeInstance operationActor = 1;
 
+std::string_view normalizeWorldStem(std::string_view worldId) noexcept {
+  if(const size_t colon = worldId.find(':'); colon != std::string_view::npos)
+    worldId = worldId.substr(colon + 1);
+  if(const size_t dot = worldId.rfind('.'); dot != std::string_view::npos)
+    worldId = worldId.substr(0, dot);
+  return worldId;
+  }
+
+bool eqIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
+  if(a.size() != b.size())
+    return false;
+  for(size_t i = 0; i < a.size(); ++i)
+    if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+  return true;
+  }
+
 struct ShipCompanion {
   std::string_view flag, npc, partner = {};
   };
@@ -122,6 +139,7 @@ void GameScript::nativeWorldSpawn(const NativeWorldPlacement::Spawn& row) {
   }
 
 bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId,
+                                           std::string_view currentWorldTag,
                                            const NativeWorldPlacement::Spawn& fallbackRow,
                                            NativeWorldPlacement::Spawn& outRow,
                                            std::optional<Tempest::Vec3>& outPos,
@@ -145,14 +163,29 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
   if(removedPlacementIds.contains(std::string(canonicalPlacementId)))
     return false;
   if(!patchedPlacementIds.contains(std::string(canonicalPlacementId))) {
-    if(fallbackRow.npc)
-      return !isNpcDisabled(fallbackRow.instance);
-    return !disabledItemRuntimeIds.contains(fallbackRow.instance);
+    if(fallbackRow.npc) {
+      if(isNpcDisabled(fallbackRow.instance))
+        return false;
+      } else if(disabledItemRuntimeIds.contains(fallbackRow.instance)) {
+      return false;
+      }
+    spawnedStockPlacementIds.insert(std::string(canonicalPlacementId));
+    return true;
     }
 
   const auto* def = reg.findPlacement(canonicalPlacementId);
   if(def == nullptr || def->disabled)
     return false;
+
+  if(relocatedPlacementIds.contains(std::string(canonicalPlacementId)) && !currentWorldTag.empty()) {
+    const std::string_view defWorld = normalizeWorldStem(def->worldId);
+    if(defWorld.empty()) {
+      if(eqIgnoreCaseAscii(currentWorldTag, "global"))
+        return false;
+      } else if(!eqIgnoreCaseAscii(defWorld, currentWorldTag)) {
+      return false;
+      }
+    }
 
   if(def->kind == "npc" || def->kind == "item")
     outRow.npc = (def->kind == "npc");
@@ -192,36 +225,30 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
   if(std::isfinite(def->yaw) &&
      (def->yaw != 0.f || patchedPlacementYawIds.contains(std::string(canonicalPlacementId))))
     outYaw = def->yaw;
+  spawnedStockPlacementIds.insert(std::string(canonicalPlacementId));
   return true;
   }
 
 void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
-  if(!hasModAddedPlacements)
+  if(!hasModAddedPlacements && relocatedPlacementIds.empty())
     return;
   const auto& reg = owner.contentRegistry();
-  auto eqIgnoreCase = [](std::string_view a, std::string_view b) {
-    if(a.size() != b.size())
-      return false;
-    for(size_t i = 0; i < a.size(); ++i)
-      if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-        return false;
-    return true;
-    };
   for(const auto& [id, def] : reg.placements()) {
-    (void)id;
-    if(def.disabled || def.ownerMod == "base_gothic" || def.ownerMod == "gothic")
+    if(def.disabled)
+      continue;
+    const bool isModAdded  = (def.ownerMod != "base_gothic" && def.ownerMod != "gothic");
+    const bool isRelocated = (!isModAdded && relocatedPlacementIds.contains(id));
+    if(!isModAdded && !isRelocated)
+      continue;
+    if(isRelocated && spawnedStockPlacementIds.contains(id))
       continue;
     if(def.kind != "npc" && def.kind != "item")
       continue;
-    std::string_view defWorld = def.worldId;
-    if(const size_t colon = defWorld.find(':'); colon != std::string_view::npos)
-      defWorld = defWorld.substr(colon + 1);
-    if(const size_t dot = defWorld.rfind('.'); dot != std::string_view::npos)
-      defWorld = defWorld.substr(0, dot);
+    const std::string_view defWorld = normalizeWorldStem(def.worldId);
     if(defWorld.empty()) {
-      if(eqIgnoreCase(startupTag, "global"))
+      if(eqIgnoreCaseAscii(startupTag, "global"))
         continue;
-      } else if(!eqIgnoreCase(defWorld, startupTag)) {
+      } else if(!eqIgnoreCaseAscii(defWorld, startupTag)) {
       continue;
       }
 
@@ -230,7 +257,7 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
       if(npcArch != nullptr && npcArch->disabled)
         continue;
       const size_t sym = npcArch ? size_t(npcArch->runtimeId) : findSymbolIndex(def.archetypeId);
-      if(sym == size_t(-1))
+      if(sym == size_t(-1) || disabledNpcRuntimeIds.contains(uint32_t(sym)))
         continue;
       if(def.pos.has_value()) {
         if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))
@@ -263,9 +290,11 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
       if(itemArch != nullptr && itemArch->disabled)
         continue;
       const size_t sym = itemArch ? size_t(itemArch->runtimeId) : findSymbolIndex(def.archetypeId);
-      if(sym == size_t(-1))
+      if(sym == size_t(-1) || disabledItemRuntimeIds.contains(uint32_t(sym)))
         continue;
       if(def.pos.has_value()) {
+        if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))
+          continue;
         world().addItem(sym, Tempest::Vec3{def.pos->x, def.pos->y, def.pos->z});
         } else if(!def.waypoint.empty()) {
         nativeWorldSpawn({uint32_t(sym), def.waypoint, false});
@@ -275,6 +304,7 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
   }
 
 void GameScript::applyStartupPlacementOverrides(World& wrld) {
+  spawnedStockPlacementIds.clear();
   if(startupPlacementOverrides.empty())
     return;
   for(const auto& ov : startupPlacementOverrides) {
@@ -329,7 +359,7 @@ void GameScript::runStartup(std::string_view name) {
       NativeWorldPlacement::Spawn adjusted;
       std::optional<Tempest::Vec3> overridePos;
       std::optional<float> overrideYaw;
-      if(shouldSpawnStockPlacement("base_gothic:dragonisland_" + std::to_string(i),
+      if(shouldSpawnStockPlacement("base_gothic:dragonisland_" + std::to_string(i), "dragonisland",
                                    nativeWorldPlacement.dragonIsland[i], adjusted, overridePos, overrideYaw)) {
         if(overridePos.has_value()) {
           if(adjusted.npc) {
@@ -393,7 +423,7 @@ void GameScript::runStartup(std::string_view name) {
         Spawn adjusted;
         std::optional<Tempest::Vec3> overridePos;
         std::optional<float> overrideYaw;
-        if(shouldSpawnStockPlacement(cid, value, adjusted, overridePos, overrideYaw)) {
+        if(shouldSpawnStockPlacement(cid, startupTag, value, adjusted, overridePos, overrideYaw)) {
           if(overridePos.has_value()) {
             if(adjusted.npc) {
               if(Npc* spawned = world().addNpc(adjusted.instance, *overridePos)) {

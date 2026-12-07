@@ -411,6 +411,9 @@ void GameScript::wld_removenpc(int npcInstance) {
 void GameScript::wld_insertitem(int itemInstance, std::string_view spawnpoint) {
   if(spawnpoint.empty() || itemInstance<=0)
     return;
+  const uint32_t rtId = uint32_t(itemInstance);
+  if(disabledItemRuntimeIds.contains(rtId) || owner.contentRegistry().isItemDisabled(rtId))
+    return;
 
   world().addItem(size_t(itemInstance),spawnpoint);
   }
@@ -837,6 +840,12 @@ void GameScript::createinvitem(std::shared_ptr<daedalus::INpc> npcRef, int itemI
     });
   auto self = findNpc(npcRef);
   if(self!=nullptr) {
+    if(itemInstance <= 0 ||
+       disabledItemRuntimeIds.contains(uint32_t(itemInstance)) ||
+       owner.contentRegistry().isItemDisabled(uint32_t(itemInstance))) {
+      storeItem(nullptr);
+      return;
+      }
     Item* itm = self->addItem(uint32_t(itemInstance),1);
     storeItem(itm);
     }
@@ -849,6 +858,12 @@ void GameScript::createinvitems(std::shared_ptr<daedalus::INpc> npcRef, int item
     });
   auto self = findNpc(npcRef);
   if(self!=nullptr && amount>0) {
+    if(itemInstance <= 0 ||
+       disabledItemRuntimeIds.contains(uint32_t(itemInstance)) ||
+       owner.contentRegistry().isItemDisabled(uint32_t(itemInstance))) {
+      storeItem(nullptr);
+      return;
+      }
     Item* itm = self->addItem(uint32_t(itemInstance),size_t(amount));
     storeItem(itm);
     }

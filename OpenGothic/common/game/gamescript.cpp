@@ -1343,7 +1343,7 @@ std::string_view GameScript::messageByName(std::string_view id) const {
       return "";
     if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
       if(const auto* entry = owner.contentRegistry().findString(it->second))
-        return entry->disabled ? std::string_view{} : resolvePatchedStringText(*entry);
+        return entry->disabled ? "" : resolvePatchedStringText(*entry);
       }
     }
 

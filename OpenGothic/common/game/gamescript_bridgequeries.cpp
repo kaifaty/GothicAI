@@ -69,6 +69,8 @@ std::optional<uint32_t> GameScript::addDirectorNpcSymbol(std::string_view name, 
   }
 
 std::string_view GameScript::stringSymbol(std::string_view name, std::string_view fallback) const {
+  if(const auto patched = patchedUiStringText(name))
+    return *patched;
   if(const auto* field = std::get_if<ScriptVars::Array<std::string>>(runtimeState.find(name)))
     return field->values.front();
   if(const auto* constant = NativeBaseCatalog::findConstant(*baseNativeCatalog(),name))

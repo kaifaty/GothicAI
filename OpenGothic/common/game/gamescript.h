@@ -923,11 +923,13 @@ class GameScript final : public GameRules {
     void makeCurrent(Item* w);
     std::string_view activeLocaleCode() const noexcept;
     std::string_view resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept;
+    std::optional<std::string_view> patchedUiStringText(std::string_view name) const;
     bool applyPatchedTradesForTrader(const std::shared_ptr<daedalus::INpc>& actor, std::string_view functionName);
     bool applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor, const modkit::TradeDef& tradeDef);
     bool applyModAddedTrades(const std::shared_ptr<daedalus::INpc>& actor);
     void spawnModAddedPlacements(std::string_view startupKey);
     bool shouldSpawnStockPlacement(std::string_view canonicalPlacementId,
+                                   std::string_view currentWorldTag,
                                    const NativeWorldPlacement::Spawn& fallbackRow,
                                    NativeWorldPlacement::Spawn& outRow,
                                    std::optional<Tempest::Vec3>& outPos,
@@ -951,6 +953,8 @@ class GameScript final : public GameRules {
     bool                                                        hasModAddedTrophies = false;
     std::unordered_set<std::string>                             patchedPlacementIds;
     std::unordered_set<std::string>                             patchedPlacementYawIds;
+    std::unordered_set<std::string>                             relocatedPlacementIds;
+    std::unordered_set<std::string>                             spawnedStockPlacementIds;
     std::unordered_set<std::string>                             removedPlacementIds;
     bool                                                        hasModAddedPlacements = false;
     struct StartupPlacementOverride {

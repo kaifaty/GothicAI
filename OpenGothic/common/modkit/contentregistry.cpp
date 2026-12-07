@@ -941,6 +941,14 @@ bool ContentRegistry::freeze(std::string& error) {
     return false;
   if(!validateDomainsFreeze(error))
     return false;
+  removedItemIds.clear();
+  for(const auto& rec : patchHistoryLog) {
+    if(rec.domain == "items" && rec.op == "remove") {
+      removedItemIds.insert(rec.targetId);
+      if(const auto alias = canonicalAliasId(rec.targetId); !alias.empty())
+        removedItemIds.insert(alias);
+      }
+    }
   frozen = true;
   return true;
   }
@@ -952,6 +960,7 @@ void ContentRegistry::clear() {
   nextModItemId = ModItemIdBase;
   itemsById.clear();
   itemIdByRuntime.clear();
+  removedItemIds.clear();
   recipesById.clear();
   questsById.clear();
   dialogsById.clear();
@@ -976,6 +985,39 @@ std::optional<uint32_t> ContentRegistry::runtimeIdOfItem(std::string_view canoni
   if(const auto* item = findItem(canonicalId))
     return item->runtimeId;
   return std::nullopt;
+  }
+
+bool ContentRegistry::isItemDisabled(uint32_t runtimeId) const {
+  if(const auto* arch = findItemByRuntimeId(runtimeId))
+    return arch->disabled;
+  return false;
+  }
+
+bool ContentRegistry::isItemDisabled(std::string_view idOrSymbol) const {
+  if(idOrSymbol.empty())
+    return false;
+  std::string lower;
+  lower.reserve(idOrSymbol.size());
+  for(char c : idOrSymbol)
+    lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+  const std::string key = (lower.find(':') != std::string::npos) ? lower : ("base_gothic:" + lower);
+  if(const auto* arch = findItem(key))
+    return arch->disabled;
+  if(!removedItemIds.empty()) {
+    if(removedItemIds.contains(key))
+      return true;
+    if(const auto alias = canonicalAliasId(key); !alias.empty() && removedItemIds.contains(alias))
+      return true;
+    }
+  if(!frozen && !patchHistoryLog.empty()) {
+    const auto alias = canonicalAliasId(key);
+    for(const auto& rec : patchHistoryLog) {
+      if(rec.domain == "items" && rec.op == "remove" &&
+         (rec.targetId == key || (!alias.empty() && rec.targetId == alias)))
+        return true;
+      }
+    }
+  return false;
   }
 
 const RecipeDef* ContentRegistry::findRecipe(std::string_view canonicalId) const {
