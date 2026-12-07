@@ -1626,19 +1626,8 @@ bool isValidDomainName(std::string_view d) {
          d == "factions" || d == "worlds" || d == "npcs" || d == "mobs" ||
          d == "spells" || d == "statuses" || d == "rules" || d == "trades" ||
          d == "trophies" || d == "placements" || d == "routines" ||
-         d == "activities" || d == "strings";
-  }
-
-bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noexcept {
-  if(child.size() <= parent.size() || child.compare(0, parent.size(), parent) != 0)
-    return false;
-  const char next = child[parent.size()];
-  return next == '.' || next == '[';
-  }
-
-bool fieldsConflict(std::string_view a, std::string_view b) noexcept {
-  return a == b || a == "*" || b == "*" ||
-         isFieldPrefixConflict(a, b) || isFieldPrefixConflict(b, a);
+         d == "activities" || d == "strings" ||
+         d == "ui_screens" || d == "ui_themes";
   }
 
 } // namespace
@@ -1667,24 +1656,7 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
 
   auto recordField = [&](std::string_view domain, const std::string& targetId,
                          const std::string& field, std::string_view op) {
-    const auto key = std::make_pair(targetId, field);
-    std::string prevMod;
-    for(auto it = patchHistoryLog.rbegin(); it != patchHistoryLog.rend(); ++it) {
-      if(it->domain != domain || it->targetId != targetId || !fieldsConflict(it->field, field))
-        continue;
-      if(it->modId != modId) {
-        prevMod = it->modId;
-        warnings.push_back("Patch conflict on " + targetId + "." + field + ": '" + modId +
-                           "' overwrites '" + prevMod + "'");
-        break;
-        }
-      if(it->field == field || isFieldPrefixConflict(it->field, field))
-        break;
-      }
-    patchProvenance[key] = modId;
-    patchHistoryLog.push_back(PatchProvenanceRecord{
-      std::string(domain), targetId, field, std::string(op),
-      modId, std::move(prevMod), static_cast<uint64_t>(patchHistoryLog.size())});
+    recordPatchField(modId, domain, targetId, field, op, warnings);
     };
 
   for(const auto& pVal : patchesIt->value.GetArray()) {
@@ -1776,6 +1748,12 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
         }
       continue;
       }
+
+    bool uiHandled = false;
+    if(!tryApplyUiPatchEntry(modId, domainHint, target, op, &pVal, false, warnings, error, uiHandled))
+      return false;
+    if(uiHandled)
+      continue;
 
     // Resolve target across all 17 domains (16 map-keyed + singleton rules).
     std::string resolvedDomain;

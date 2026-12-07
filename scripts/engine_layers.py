@@ -117,6 +117,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/game/activitydefinitionruntime", "gothic"),
     ("common/game/routinedefinitionruntime", "gothic"),
     ("common/game/gamesession", "gothic"),
+    ("common/game/definitions/menudefinitions", "import"),
     ("common/game/definitions/*", "gothic"),
     # Pure mesh packing over our asset types, independent of Gothic.
     ("common/game/compatibility/phoenix", "platform"),

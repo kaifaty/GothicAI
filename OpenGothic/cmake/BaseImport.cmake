@@ -24,7 +24,7 @@ set(BASE_RUNTIME_SOURCES
   common/fontdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp
   common/itemdefinitions.cpp common/routinedefinitions.cpp common/npcdefinitions.cpp common/placementdefinitions.cpp common/activitydefinitions.cpp
   common/npchelperdefinitions.cpp common/asset/npchelperdefinitions.cpp
-  common/game/definitions/fightdefinitiondata.cpp common/game/definitions/menudefinitions.cpp
+  common/game/definitions/fightdefinitiondata.cpp
   common/game/definitions/cameradefinitiondata.cpp common/game/definitions/sfxdefinitiondata.cpp
   common/game/definitions/musicdefinitiondata.cpp
   common/game/definitions/questclosuredata.cpp

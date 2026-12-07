@@ -1,0 +1,20 @@
+{
+  "id": "engine",
+  "version": "1.0.0",
+  "kind": "mod",
+  "title": "OpenGothic Engine Core",
+  "author": "OpenGothic",
+  "description": "Layer-0 default UI themes and screen layouts for standalone and fallback play.",
+  "sdk_api": "^2.0",
+  "ui": [
+    "ui/themes.json",
+    "ui/hud.json",
+    "ui/inventory.json",
+    "ui/dialog.json",
+    "ui/document.json",
+    "ui/chapter.json",
+    "ui/standalone_menu.json",
+    "ui/pause_menu.json",
+    "ui/options.json"
+  ]
+}

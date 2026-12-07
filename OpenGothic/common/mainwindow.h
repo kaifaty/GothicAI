@@ -39,6 +39,7 @@
 #include "ui/documentmenu.h"
 #include "ui/videowidget.h"
 #include "ui/menuroot.h"
+#include "ui/systemhud.h"
 #include "ui/consolewidget.h"
 #include "ui/touchinput.h"
 #include "input/handmotion.h"
@@ -74,20 +75,7 @@ class MainWindow : public Tempest::Window {
 
     void focusEvent     (Tempest::FocusEvent&  event) override;
 
-    void paintFocus     (Tempest::Painter& p, const Focus& fc, const Tempest::Matrix4x4& vp);
-    void paintFocus     (Tempest::Painter& p, Tempest::Rect rect);
-    void paintCrosshair (Tempest::Painter& p, const Tempest::Matrix4x4& vp);
-
-    void drawBar(Tempest::Painter& p, const Tempest::Texture2d *bar, int x, int y, float v, Tempest::AlignFlag flg,
-                 float height = 1.f, const Tempest::Color& tint = Tempest::Color(1,1,1,1), float mark = -1.f);
-    int  barHeight() const;
-    void drawStamina(Tempest::Painter& p, const Npc& pl, bool aboveHealth);
-    void drawMsg(Tempest::Painter& p);
     void drawChunks(Tempest::Painter& p, const World& world, const Camera& camera);
-    void drawProgress(Tempest::Painter& p, int x, int y, int w, int h, float v);
-    void drawLoading (Tempest::Painter& p,int x,int y,int w,int h);
-    void drawSaving  (Tempest::Painter& p);
-    void drawSaving  (Tempest::Painter& p, const Tempest::Texture2d& back, int w, int h, float scale);
 
     void startGame(std::string_view slot);
     void loadGame (std::string_view slot);
@@ -169,23 +157,11 @@ class MainWindow : public Tempest::Window {
     void                   recordLoop();
     void                   joinRecord();
 
-    Tempest::Texture2d        background;
-    const Tempest::Texture2d* loadBox=nullptr;
-    const Tempest::Texture2d* loadVal=nullptr;
-
-    const Tempest::Texture2d* barBack=nullptr;
-    const Tempest::Texture2d* barHp  =nullptr;
-    const Tempest::Texture2d* barMisc=nullptr;
-    const Tempest::Texture2d* barMana=nullptr;
-
-    const Tempest::Texture2d* focusImg=nullptr;
-
-    const Tempest::Texture2d* saveback=nullptr;
-
     bool                      mouseP[Tempest::MouseEvent::ButtonBack]={};
 
     KeyCodec                  keycodec;
 
+    SystemHud                 systemHud;
     MenuRoot                  rootMenu;
     VideoWidget               video;
     InventoryMenu             inventory;

@@ -563,14 +563,27 @@ def cull_hidden_soma_skin(soma_outfit: bpy.types.Object, garment: bpy.types.Obje
     gbm.free()
     border_arr = np.array([[p.x, p.y, p.z] for p in border_pts], dtype=np.float64) if border_pts else np.zeros((1, 3))
 
+    # Compute per-vertex Jaw weight so SOMA-X's own chin, jaw, and lips (sy=159.5..165 cm, Jaw weight > 0.15)
+    # are cleanly dropped and NEVER poke through hero-head-v2's mouth or jaw!
+    jnames_fit = [str(x) for x in fitted_npz["joint_names"]]
+    jaw_w = np.zeros(n_v, dtype=np.float32)
+    if "Jaw" in jnames_fit:
+        jaw_idx = jnames_fit.index("Jaw")
+        ji_f = fitted_npz["joint_indices"]
+        jw_f = fitted_npz["joint_weights"]
+        jaw_w = np.where(ji_f == jaw_idx, jw_f, 0.0).sum(axis=1)
+
     keep_vert = np.zeros(n_v, dtype=bool)
     for vi in range(n_v):
         if vi in head_drop:
             continue
         sx, sy, sz = v_soma[vi]
-        # Drop head above 164.8 cm (hero-head-v2 mounts around ~160.8 cm; 4 cm internal neck overlap prevents any gap
-        # during extreme nods/turns, and upper 3.5 cm tapers softly inward inside the head cavity!)
-        if sy > 164.8:
+        # Drop SOMA-X face, chin, and lips strictly: keep only the pure round neck cylinder behind the chin.
+        # Keep the rear occiput sleeve (sz < -1.0, strictly behind ears/spine) up to sy = 165.0 cm so
+        # upward head pitches (e.g. T_SEARCH) never expose a gap behind the ear, while capping the front
+        # strictly at jaw_w <= 0.15 and sy <= 162.0 cm (159.5 cm forward of sz > 2.5) so mouth/chin stay 100% clear.
+        front_head_cut = (sz >= -1.0 and sy > 162.0) or (sy > 159.5 and sz > 2.5)
+        if sy > 165.0 or jaw_w[vi] > 0.15 or front_head_cut:
             continue
         # Keep continuous neck, upper chest & shoulder skin under the entire upper tunic (|x| <= 18 cm, y >= 128 cm)
         # so combat hunching can NEVER reveal a culled hole inside the collar opening!
@@ -597,11 +610,11 @@ def cull_hidden_soma_skin(soma_outfit: bpy.types.Object, garment: bpy.types.Obje
         if not keep_vert[v.index]:
             continue
         sx, sy, sz = v_soma[v.index]
-        # Taper upper neck overlap (sy > 162.8 cm) gently inward toward neck axis so it hides strictly inside hero-head-v2
+        # Taper upper neck overlap (sy > 161.5 cm) gently inward toward neck axis so it hides strictly inside hero-head-v2
         # without ever pinching the visible neck during extreme head turns/tilts!
-        if sy > 162.8 and abs(sx) < 10.0:
-            alpha = min(1.0, (sy - 162.8) / 2.2)
-            shrink = 1.0 - 0.14 * alpha
+        if sy > 161.5 and abs(sx) < 10.0:
+            alpha = min(1.0, (sy - 161.5) / 3.5)
+            shrink = 1.0 - 0.12 * alpha
             nsx = sx * shrink
             nsz = z_neck_top + (sz - z_neck_top) * shrink
             bl_p = soma_cm_to_blender_m(np.array([[nsx, sy, nsz]], dtype=np.float64))[0]

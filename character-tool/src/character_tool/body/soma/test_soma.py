@@ -283,4 +283,28 @@ def test_none_archetype_and_out_of_range_pose_audit() -> None:
     assert rep["before"]["Escape"]["max_penetration_mm"] > 30.0
 
 
+def test_smooth_neck_twist_weights_linear_twist_and_strips_jaw() -> None:
+    from character_tool.body.soma.soma_skin_transfer import smooth_neck_twist_weights
+
+    jnames = ["Chest", "Neck1", "Neck2", "Head", "Jaw"]
+    bt = np.tile(np.eye(4, dtype=np.float64), (5, 1, 1))
+    bt[1, 1, 3] = 152.0  # Neck1
+    bt[2, 1, 3] = 158.0  # Neck2
+    bt[3, 1, 3] = 165.0  # Head
+    # 3 verts along neck: bottom (150.5), mid (157.25), top (164.5), originally polluted with Jaw!
+    co = np.array([[0.0, 150.5, 0.0], [0.0, 157.25, 0.0], [0.0, 164.5, 0.0]], dtype=np.float64)
+    ji = np.array([[1, 0, 0, 0], [1, 4, 0, 0], [4, 3, 0, 0]], dtype=np.int32)
+    jw = np.array([[1.0, 0.0, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0], [0.8, 0.2, 0.0, 0.0]], dtype=np.float32)
+
+    oj, ow = smooth_neck_twist_weights(co, ji, jw, jnames, bt)
+    for vi in range(3):
+        wm = {jnames[int(j)]: float(w) for j, w in zip(oj[vi], ow[vi]) if w > 1e-4}
+        assert "Jaw" not in wm
+        assert np.isclose(sum(wm.values()), 1.0, atol=1e-5)
+    # Mid-neck vertex (t ~ 0.5) must give Neck2 peak weight ~0.50!
+    mid_wm = {jnames[int(j)]: float(w) for j, w in zip(oj[1], ow[1]) if w > 1e-4}
+    assert mid_wm.get("Neck2", 0.0) > 0.45
+    # Top-neck vertex (t = 1.0) must hand off 100% to Head
+    top_wm = {jnames[int(j)]: float(w) for j, w in zip(oj[2], ow[2]) if w > 1e-4}
+    assert np.isclose(top_wm.get("Head", 0.0), 1.0, atol=1e-5)
 

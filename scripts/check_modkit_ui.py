@@ -102,8 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     craft_game_log = (craft_out / "game.log").read_text(encoding="utf-8", errors="replace")
     craft_bench_log = (craft_out / "bench.log").read_text(encoding="utf-8", errors="replace")
 
-    if "[modkit] loaded 4 mod(s)" not in craft_game_log:
-        raise AssertionError("Pass 1 game.log missing '[modkit] loaded 4 mod(s)'")
+    if not re.search(r"\[modkit\] loaded [45] mod\(s\)", craft_game_log):
+        raise AssertionError("Pass 1 game.log missing '[modkit] loaded 4/5 mod(s)'")
     if _max_preview_draws(craft_bench_log) <= 0:
         raise AssertionError(f"Pass 1 did not record 3D preview_draws > 0 in {craft_out / 'bench.log'}")
     if "modui assert-item ember_smithing:ember_blade have=2 want=2" not in craft_bench_log:

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "gothic.h"
+#include "modkit/contentregistry.h"
 #include "moduirenderer.h"
 #include "resources.h"
 #include "utils/gthfont.h"
@@ -106,16 +107,18 @@ void ModHudOverlay::paintEvent(PaintEvent& e) {
 
   Painter p(e);
   const float scale = Gothic::interfaceScale(this);
-  const auto& fntHi = Resources::font(Resources::FontType::Hi, scale);
-  const int   pad   = int(10 * scale);
-  const int   gap   = int(8 * scale);
-  const int   ruleH = std::max(1, int(scale));
+  const modkit::ContentRegistry* reg = &world->contentRegistry();
+  const std::string_view locale = ModUiRenderer::defaultLocale();
+  const int   gap     = int(8 * scale);
+  const int   ruleH   = std::max(1, int(scale));
   const int   marginX = int(14 * scale);
 
   struct CardBox {
-    const modkit::HudWidgetSpec* spec = nullptr;
+    const modkit::HudWidgetSpec* spec  = nullptr;
+    const modkit::UiThemeDef*    theme = nullptr;
     int boxW = 0;
     int boxH = 0;
+    int pad  = 0;
     };
 
   std::vector<CardBox> groups[8];
@@ -123,6 +126,13 @@ void ModHudOverlay::paintEvent(PaintEvent& e) {
     (void)id;
     if(!spec.visible)
       continue;
+    const modkit::UiThemeDef* cardTheme = ModUiRenderer::resolveTheme(reg, spec.ownerMod, "hud", themeIdOverride);
+    const auto& fntHi = (cardTheme != nullptr && !cardTheme->fontHighlight.empty())
+        ? Resources::font(cardTheme->fontHighlight, Resources::FontType::Hi, scale)
+        : Resources::font(Resources::FontType::Hi, scale);
+    const int pad = (cardTheme != nullptr)
+        ? std::max(int(6 * scale), int(float(cardTheme->padding) * scale))
+        : int(10 * scale);
     const int boxW = std::min(w() - marginX * 2, int(float(spec.width) * scale));
     const int innerW = std::max(1, boxW - pad * 2);
     int boxH = pad * 2;
@@ -131,10 +141,10 @@ void ModHudOverlay::paintEvent(PaintEvent& e) {
       if(!spec.body.empty())
         boxH += int(4 * scale);
       }
-    boxH += ModUiRenderer::measureList(spec.body, innerW, scale, true);
+    boxH += ModUiRenderer::measureList(spec.body, innerW, scale, true, -1, cardTheme, reg, locale);
     const size_t gi = size_t(spec.anchor);
     if(gi < 8)
-      groups[gi].push_back(CardBox{&spec, boxW, boxH});
+      groups[gi].push_back(CardBox{&spec, cardTheme, boxW, boxH, pad});
     }
 
   for(auto& grp : groups) {
@@ -146,30 +156,48 @@ void ModHudOverlay::paintEvent(PaintEvent& e) {
     }
 
   auto paintCard = [&](const CardBox& cb, int x, int y) {
-    if(backTex != nullptr) {
-      p.setBrush(Brush(Color(0.03f, 0.02f, 0.015f, 0.62f), Painter::Alpha));
+    const modkit::UiThemeDef* cardTheme = cb.theme;
+    const auto& fntHi = (cardTheme != nullptr && !cardTheme->fontHighlight.empty())
+        ? Resources::font(cardTheme->fontHighlight, Resources::FontType::Hi, scale)
+        : Resources::font(Resources::FontType::Hi, scale);
+    const Texture2d* effBackTex = (cardTheme != nullptr && !cardTheme->panelBackTex.empty())
+        ? Resources::loadTexture(cardTheme->panelBackTex)
+        : backTex;
+    if(effBackTex == nullptr)
+      effBackTex = backTex;
+    const float op = (cardTheme != nullptr) ? cardTheme->opacity : 1.f;
+    const Color borderCol = (cardTheme != nullptr)
+        ? Color(float(cardTheme->accentColor.r) / 255.f,
+                float(cardTheme->accentColor.g) / 255.f,
+                float(cardTheme->accentColor.b) / 255.f,
+                0.52f * op)
+        : Color(0.76f, 0.60f, 0.32f, 0.52f);
+
+    if(effBackTex != nullptr) {
+      p.setBrush(Brush(Color(0.03f, 0.02f, 0.015f, 0.62f * op), Painter::Alpha));
       p.drawRect(x, y, cb.boxW, cb.boxH);
-      p.setBrush(*backTex);
-      p.drawRect(x, y, cb.boxW, cb.boxH, 0, 0, backTex->w(), backTex->h());
-      p.setBrush(Brush(Color(0.03f, 0.02f, 0.015f, 0.35f), Painter::Alpha));
+      p.setBrush(*effBackTex);
+      p.drawRect(x, y, cb.boxW, cb.boxH, 0, 0, effBackTex->w(), effBackTex->h());
+      p.setBrush(Brush(Color(0.03f, 0.02f, 0.015f, 0.35f * op), Painter::Alpha));
       p.drawRect(x, y, cb.boxW, cb.boxH);
       } else {
-      p.setBrush(Brush(Color(0.05f, 0.04f, 0.03f, 0.86f), Painter::Alpha));
+      p.setBrush(Brush(Color(0.05f, 0.04f, 0.03f, 0.86f * op), Painter::Alpha));
       p.drawRect(x, y, cb.boxW, cb.boxH);
       }
-    p.setBrush(Brush(Color(0.76f, 0.60f, 0.32f, 0.52f), Painter::Alpha));
+    p.setBrush(Brush(borderCol, Painter::Alpha));
     p.drawRect(x, y, cb.boxW, ruleH);
     p.drawRect(x, y + cb.boxH - ruleH, cb.boxW, ruleH);
     p.drawRect(x, y, ruleH, cb.boxH);
     p.drawRect(x + cb.boxW - ruleH, y, ruleH, cb.boxH);
 
-    int cy = y + pad;
-    const int innerX = x + pad;
-    const int innerW = std::max(1, cb.boxW - pad * 2);
+    int cy = y + cb.pad;
+    const int innerX = x + cb.pad;
+    const int innerW = std::max(1, cb.boxW - cb.pad * 2);
     if(!cb.spec->title.empty()) {
       const int titleBase = cy + int(fntHi.pixelSize());
-      fntHi.drawText(p, innerX, titleBase, cb.spec->title);
-      p.setBrush(Brush(Color(0.76f, 0.60f, 0.32f, 0.40f), Painter::Alpha));
+      const std::string titleTxt = ModUiRenderer::resolveLocalizedText(cb.spec->title, reg, locale);
+      fntHi.drawText(p, innerX, titleBase, fntHi.elideText(titleTxt, innerW));
+      p.setBrush(Brush(Color(borderCol.r(), borderCol.g(), borderCol.b(), 0.40f * op), Painter::Alpha));
       p.drawRect(innerX, titleBase + int(3 * scale), innerW, ruleH);
       cy += int(fntHi.pixelSize()) + int(6 * scale);
       if(!cb.spec->body.empty())
@@ -177,7 +205,8 @@ void ModHudOverlay::paintEvent(PaintEvent& e) {
       }
 
     ModUiRenderer::PaintContext ctx{
-      p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr, {}, {}, {}, {}, {}, false, true
+      p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr, {}, {}, {}, {}, {}, false, true,
+      cardTheme, reg, locale
       };
     ModUiRenderer::paintList(ctx, cb.spec->body, innerX, cy, innerW, y, y + cb.boxH);
     };
