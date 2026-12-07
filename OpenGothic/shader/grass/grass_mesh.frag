@@ -88,6 +88,9 @@ void main() {
     ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : clamp(texO.r * inVertAo * mix(0.54, 1.0, smoothstep(0.0, 0.34, t)), 0.14, 1.0);
     rough   = clamp(texO.g, 0.22, 0.94);
     through = clamp(texO.b, 0.08, 0.92);
+    // Thin translucent leaves viewed from below transmit diffuse sky light instead of turning black in shade
+    if(backFace && through > 0.25)
+      N = normalize(vec3(N.x, mix(N.y, max(N.y, 0.18), 0.58 * through), N.z));
     } else {
     color   = min(inColor.rgb * (1.0 + inPbr.z * t), vec3(1.0));
     ao      = clamp(inColor.a, 0.15, 1.0);
