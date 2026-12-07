@@ -533,31 +533,6 @@ std::optional<uint32_t> GameScript::npcTemplateId(uint32_t instance) const {
   return std::nullopt;
   }
 
-void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, size_t instance) {
-  LoadProbe::Startup::Detail::Scope detail("npc_init",[&] { return std::string(storyNpcName(uint32_t(instance))); });
-  LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Script);
-  if(instance>UINT32_MAX)
-    throw BaseStore::Error("Invalid NPC identity");
-  const auto id = uint32_t(instance);
-  const auto model = npcTemplateId(id);
-  auto* alias = ownedInstance(id);
-  if(!model || alias==nullptr)
-    throw BaseStore::Error("Unknown NPC identity "+std::to_string(id));
-
-  npc->setRecordIdentity(id);
-  *alias = npc;
-  ScopeVar context(storyActorSlot("SELF"),npc);
-  // The authored constructor can name its own template when instantiating a director NPC.
-  ScopeVar constructor(*ownedInstance(*model),npc);
-  initializeNpcDefinition(npc,*model);
-  if(npc->daily_routine!=0) {
-    const auto routine = routineDefinitions.routines.find(uint32_t(npc->daily_routine));
-    if(routine==routineDefinitions.routines.end())
-      throw BaseStore::Error("Missing prepared daily routine ID "+std::to_string(npc->daily_routine));
-    addPreparedRoutine(findNpc(npc),routine->second);
-    }
-  }
-
 void GameScript::saveQuests(Serialize &fout) {
   quests.save(fout);
   fout.write(uint32_t(dlgKnownInfos.size()));
@@ -1613,6 +1588,10 @@ Item* GameScript::findItemById(const std::shared_ptr<daedalus::DaedalusInstance>
 Npc* GameScript::findNpcById(size_t id) {
   if(id>UINT32_MAX)
     return nullptr;
+  if(id>=modkit::ContentRegistry::ModNpcIdBase) {
+    const auto* arch = owner.contentRegistry().findNpcByRuntimeId(uint32_t(id));
+    return (arch != nullptr && !arch->disabled) ? world().findNpcByInstance(id) : nullptr;
+    }
   auto* alias = ownedInstance(uint32_t(id));
   if(alias==nullptr)
     return nullptr;

@@ -231,6 +231,8 @@ class ContentRegistry final {
     std::string serializeManifestJson(const std::vector<ModManifest>& activeMods,
                                       std::string_view gameId = {}) const;
 
+    static bool manifestHasNpcRegistryMap(std::string_view savedManifestJson);
+
     // Builds an old_runtime_id -> new_runtime_id remap table from a saved `mods/manifest.json`.
     // Archetypes that were removed from the active mod set are reported in `missingArchetypes`
     // rather than failing the load.

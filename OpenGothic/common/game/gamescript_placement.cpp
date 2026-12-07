@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <stdexcept>
 #include <type_traits>
 
@@ -204,12 +205,14 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
       if(sym == size_t(-1))
         continue;
       if(def.pos.has_value()) {
+        if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))
+          continue;
         if(Npc* spawned = world().addNpc(sym, Tempest::Vec3{def.pos->x, def.pos->y, def.pos->z})) {
-          if(def.yaw != 0.f)
+          if(std::isfinite(def.yaw) && def.yaw != 0.f)
             spawned->setDirection(def.yaw);
           spawned->updateTransform();
           }
-        } else if(!def.waypoint.empty()) {
+        } else if(!def.waypoint.empty() && world().findPoint(def.waypoint, false) != nullptr) {
         nativeWorldSpawn({uint32_t(sym), def.waypoint, true});
         }
       } else {

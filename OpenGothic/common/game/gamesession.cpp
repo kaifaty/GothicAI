@@ -298,6 +298,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     std::string modLoadErr;
     if(!modRuntime.load(fin, savedItemRemap, savedNpcRemap, missingArchetypes, modLoadErr))
       Log::e("Modkit save load warning: ", modLoadErr);
+    hasSavedNpcMap = modRuntime.hasSavedNpcRemap();
     for(const auto& missing : missingArchetypes)
       Log::e("Modkit save references missing archetype: ", missing);
     if(modDiff.hasWarning()) {
@@ -503,7 +504,7 @@ uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {
 uint32_t GameSession::remapSavedNpcId(uint32_t savedId) const {
   if(const auto it = savedNpcRemap.find(savedId); it!=savedNpcRemap.end())
     return it->second;
-  if(hasSavedManifest && savedId >= modkit::ContentRegistry::ModNpcIdBase)
+  if(hasSavedNpcMap && savedId >= modkit::ContentRegistry::ModNpcIdBase)
     return uint32_t(-1);
   return savedId;
   }

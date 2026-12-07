@@ -125,6 +125,7 @@ class GameSession final {
     std::unordered_map<uint32_t, uint32_t>   savedItemRemap;
     std::unordered_map<uint32_t, uint32_t>   savedNpcRemap;
     bool                                     hasSavedManifest = false;
+    bool                                     hasSavedNpcMap   = false;
     std::string                              modLoadWarning;
 
     uint64_t                       ticks = 0, wrldTimePart = 0;

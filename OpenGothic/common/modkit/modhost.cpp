@@ -1425,6 +1425,8 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
     };
 
   for(const auto* dlg : dialogs) {
+    if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
+      continue;
     if(dlg->important != important)
       continue;
     if(!dlg->permanent && state.hasOnceKey(dlg->ownerMod, "dialog:" + dlg->id))
@@ -1642,6 +1644,7 @@ bool ModHost::load(SaveArchive& fin,
   outSaveRemap.clear();
   outNpcSaveRemap.clear();
   outMissingArchetypes.clear();
+  savedNpcRemapPresent = false;
 
   if(activeRegistry != nullptr && fin.setEntry("mods/manifest.json")) {
     std::string manifestJson;
@@ -1653,6 +1656,7 @@ bool ModHost::load(SaveArchive& fin,
       manifestJson.clear();
       }
     if(!manifestJson.empty()) {
+      savedNpcRemapPresent = ContentRegistry::manifestHasNpcRegistryMap(manifestJson);
       if(!activeRegistry->buildSaveRemap(manifestJson, outSaveRemap, outNpcSaveRemap, outMissingArchetypes, error))
         return false;
       }

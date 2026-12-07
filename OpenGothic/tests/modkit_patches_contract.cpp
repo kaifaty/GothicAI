@@ -724,6 +724,158 @@ void testAll17DomainsPatchesAndModHub(const fs::path& repoRoot, const fs::path& 
   std::cout << "PASS: All 17 domains + rules patches/*.json, derived item damage, remove/disable freeze, provenance & ModHub badge\n";
   }
 
+void testCodexReviewRegressions(const fs::path& tmpRoot) {
+  using namespace modkit;
+  const fs::path regRoot = tmpRoot / "codex_regressions";
+  fs::remove_all(regRoot);
+
+  // Codex P2 (4819989691): Two ID-less data/rules.json mods on top of base_gothic:rules
+  {
+    const fs::path gameDir = regRoot / "rules_game";
+    const fs::path modsDir = regRoot / "rules_mods";
+    const fs::path modADir = modsDir / "rules_mod_a";
+    const fs::path modBDir = modsDir / "rules_mod_b";
+    fs::create_directories(gameDir / "data");
+    fs::create_directories(gameDir / "content" / "worlds" / "MEADOW");
+
+    writeTextFile(gameDir / "mod.json", R"({
+  "id": "base_gothic",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "kind": "game",
+  "game": { "entry_world": "MEADOW.ZEN", "start_waypoint": "START", "rules": "data/rules.json" },
+  "data": ["data/rules.json"]
+})");
+    writeTextFile(gameDir / "data" / "rules.json", R"({"rules":{"id":"base_gothic:rules","xp_base":500,"xp_step":100,"lp_per_level":10}})");
+
+    writeTextFile(modADir / "mod.json", R"({
+  "id": "rules_mod_a",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "data": ["data/rules.json"]
+})");
+    writeTextFile(modADir / "data" / "rules.json", R"({"rules":{"xp_base":600,"xp_step":250}})");
+
+    writeTextFile(modBDir / "mod.json", R"({
+  "id": "rules_mod_b",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "dependencies": ["rules_mod_a"],
+  "data": ["data/rules.json"]
+})");
+    writeTextFile(modBDir / "data" / "rules.json", R"({"rules":{"lp_per_level":15}})");
+
+    ContentRegistry reg;
+    ModHost host;
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(host.loadGamePackage(gameDir, modsDir, reg, false, warnings, err));
+    CHECK(err.empty());
+    CHECK(reg.rules().xpBase == 600);
+    CHECK(reg.rules().xpStep == 250);
+    CHECK(reg.rules().lpPerLevel == 15);
+
+    // Explicit foreign "id" in data/rules.json must still be rejected
+    ContentRegistry badReg;
+    std::string badErr;
+    CHECK(!badReg.loadDataJson("rules_mod_bad", R"({"rules":{"id":"base_gothic:rules","xp_base":999}})", badErr));
+    CHECK(!badErr.empty());
+  }
+
+  // Codex P2 (4819989703): Parent "damage" vs child "damage.edge" patch conflict (both orders + ModHub badge)
+  {
+    const fs::path gameDir = regRoot / "dmg_game";
+    const fs::path modsDir = regRoot / "dmg_mods";
+    const fs::path modADir = modsDir / "dmg_mod_a";
+    const fs::path modBDir = modsDir / "dmg_mod_b";
+    fs::create_directories(gameDir / "data");
+    fs::create_directories(gameDir / "content" / "worlds" / "MEADOW");
+
+    writeTextFile(gameDir / "mod.json", R"({
+  "id": "base_gothic",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "kind": "game",
+  "game": { "entry_world": "MEADOW.ZEN", "start_waypoint": "START" },
+  "data": ["data/items.json"]
+})");
+    writeTextFile(gameDir / "data" / "items.json", R"({
+  "items": [{
+    "id": "base_gothic:itmw_1h_sld_sword",
+    "runtime_id": 6782,
+    "name": "Rough Sword",
+    "category": "weapon_1h",
+    "base_value": 40,
+    "damage": { "edge": 25 }
+  }]
+})");
+    writeTextFile(modADir / "mod.json", R"({
+  "id": "dmg_mod_a",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "patches": ["patches/p.json"]
+})");
+    writeTextFile(modADir / "patches" / "p.json", R"({
+  "patches": [{ "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "set", "field": "damage", "value": { "edge": 50, "fire": 10 } }]
+})");
+    writeTextFile(modBDir / "mod.json", R"({
+  "id": "dmg_mod_b",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "dependencies": ["dmg_mod_a"],
+  "patches": ["patches/p.json"]
+})");
+    writeTextFile(modBDir / "patches" / "p.json", R"({
+  "patches": [{ "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "set", "field": "damage.edge", "value": 85 }]
+})");
+
+    ContentRegistry reg;
+    ModHost host;
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(host.loadGamePackage(gameDir, modsDir, reg, false, warnings, err));
+    CHECK(err.empty());
+    bool sawDmgWarning = false;
+    for(const auto& w : warnings) {
+      if(w.find("Patch conflict on base_gothic:itmw_1h_sld_sword.damage.edge") != std::string::npos &&
+         w.find("dmg_mod_b") != std::string::npos &&
+         w.find("dmg_mod_a") != std::string::npos) {
+        sawDmgWarning = true;
+        break;
+        }
+      }
+    CHECK(sawDmgWarning);
+    CHECK(reg.patchConflicts().size() == 1u);
+
+    HeadlessWorldAdapter hubWorld(reg);
+    hubWorld.addActor("HERO", true);
+    host.openModHub(hubWorld);
+    bool sawBadge = false;
+    if(hubWorld.activePanel().has_value() && !hubWorld.activePanel()->body.empty()) {
+      for(const auto& opt : hubWorld.activePanel()->body[0].options) {
+        if(opt.id == "mods" && opt.badge.find("(1!)") != std::string::npos)
+          sawBadge = true;
+        }
+      }
+    CHECK(sawBadge);
+
+    // Reverse order: child "damage.edge" first, parent "damage" second
+    ContentRegistry rev;
+    ItemRecord sw{};
+    sw.name = "Sword";
+    sw.main_flag = int32_t(ITM_CAT_NF);
+    sw.damage[DamageType::EDGE] = 25;
+    std::string rErr;
+    std::vector<std::string> rw;
+    CHECK(rev.registerStockItem("base_gothic:itmw_1h_sld_sword", 6782u, sw, rErr));
+    CHECK(rev.applyPatchesJson("mod_child", R"({"patches":[{"domain":"items","target":"base_gothic:itmw_1h_sld_sword","op":"set","field":"damage.edge","value":40}]})", rw, rErr));
+    CHECK(rev.applyPatchesJson("mod_parent", R"({"patches":[{"domain":"items","target":"base_gothic:itmw_1h_sld_sword","op":"set","field":"damage","value":{"edge":60}}]})", rw, rErr));
+    CHECK(rev.patchConflicts().size() == 1u);
+  }
+
+  std::cout << "PASS: Codex regressions (ID-less rules.json merge & parent/child damage conflict badge)\n";
+  }
+
 void testAdversarialBoundaryProbes() {
   using namespace modkit;
   std::string err;
@@ -972,37 +1124,122 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     CHECK(chestAId != 0 && chestBId != 0);
   }
 
+  // Discover both a latched chapter trade (once: true) and a repeatable trade (once: false) for Codex #4819989687
+  std::string latchedTradeId;
+  std::string latchedFnName;
+  std::string latchedBatchSymbol;
+  size_t      latchedBatchIdx = 0;
+  std::string repeatableTradeId;
+  std::string repeatableFnName;
+  size_t      repeatableBatchIdx = 0;
+  size_t      onceTrueCount   = 0;
+  size_t      onceFalseCount  = 0;
+  {
+    std::ifstream tf(baseRoot / "data" / "trades.json", std::ios::binary);
+    const std::string tText{std::istreambuf_iterator<char>(tf), std::istreambuf_iterator<char>()};
+    rapidjson::Document td;
+    td.Parse(tText.data(), tText.size());
+    CHECK(!td.HasParseError() && td.IsObject() && td.HasMember("trades") && td["trades"].IsArray());
+    if(!td.HasParseError() && td.IsObject() && td.HasMember("trades") && td["trades"].IsArray()) {
+      for(const auto& tr : td["trades"].GetArray()) {
+        if(!tr.IsObject() || !tr.HasMember("batches") || !tr["batches"].IsArray())
+          continue;
+        const std::string tid = tr.HasMember("id") && tr["id"].IsString() ? tr["id"].GetString() : "";
+        const std::string fn  = tr.HasMember("function_name") && tr["function_name"].IsString() ? tr["function_name"].GetString() : "";
+        const auto& batches = tr["batches"].GetArray();
+        for(rapidjson::SizeType bi = 0; bi < batches.Size(); ++bi) {
+          const auto& b = batches[bi];
+          if(!b.IsObject())
+            continue;
+          const bool isOnce = b.HasMember("once") && b["once"].IsBool() && b["once"].GetBool();
+          const std::string bid = b.HasMember("id") && b["id"].IsString() ? b["id"].GetString() : "";
+          const int minCh = b.HasMember("minimum_chapter") && b["minimum_chapter"].IsInt() ? b["minimum_chapter"].GetInt() : 0;
+          const bool reqOw = b.HasMember("requires_old_world") && b["requires_old_world"].IsBool() && b["requires_old_world"].GetBool();
+          if(isOnce) {
+            ++onceTrueCount;
+            CHECK(!bid.empty() && bid.rfind("batch_", 0) != 0);
+            if(latchedTradeId.empty() && minCh <= 1 && !reqOw && !tid.empty() && !fn.empty() && !bid.empty() &&
+               tid != "base_gothic:b_givetradeinv_matteo" && tid != "base_gothic:b_givetradeinv_bosper") {
+              latchedTradeId     = tid;
+              latchedFnName      = fn;
+              latchedBatchSymbol = bid;
+              latchedBatchIdx    = size_t(bi);
+              }
+            } else {
+            ++onceFalseCount;
+            if(repeatableTradeId.empty() && minCh <= 1 && !reqOw && !tid.empty() && !fn.empty() &&
+               tid != "base_gothic:b_givetradeinv_matteo" && tid != "base_gothic:b_givetradeinv_bosper") {
+              repeatableTradeId  = tid;
+              repeatableFnName   = fn;
+              repeatableBatchIdx = size_t(bi);
+              }
+            }
+          }
+        }
+      }
+  }
+  CHECK(onceTrueCount > 0u && onceFalseCount > 0u && !latchedTradeId.empty() && !repeatableTradeId.empty());
+
   // Step 2: Create two addon mods patching stock G2 records via patches/*.json ONLY (0 C++ changes)
-  // Mod A: registers starter chest placement entries + patches sword damage, trades, trophies, ou, svm
+  // Mod A: registers starter chest placement entries + custom mod NPC + mod trophy + patches sword damage, trades, trophies, dialogs, ou, svm
   writeTextFile(modADir / "mod.json", R"({
   "id": "patch_mod_a",
   "version": "1.0.0",
   "sdk_api": "^2.0",
-  "data": ["data/placements.json"],
+  "data": ["data/placements.json", "data/npcs.json", "data/trophies.json"],
   "patches": ["patches/mod_a.json"]
+})");
+  writeTextFile(modADir / "data" / "npcs.json", R"({
+  "npcs": [
+    {
+      "id": "patch_mod_a:custom_scout",
+      "name": "Custom Scout",
+      "skeleton": "HUMANS.MDS",
+      "guild": 1,
+      "level": 12,
+      "attrs": { "hp": 180, "hp_max": 180, "str": 40 }
+    }
+  ]
+})");
+  writeTextFile(modADir / "data" / "trophies.json", R"({
+  "trophies": [
+    {
+      "id": "patch_mod_a:wolf_extra_gold",
+      "target": "species:wolf",
+      "talent": "unconditional",
+      "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 3, "chance": 1.0 }]
+    }
+  ]
 })");
   {
     std::ostringstream pl;
     pl << R"({"placements":[)"
        << R"({"id":"patch_mod_a:newworld_mob_)" << chestAId << R"(","world_id":"base_gothic:newworld","kind":"mob",)"
        << R"("pos":[)" << chestAPos.x << "," << chestAPos.y << "," << chestAPos.z << R"(],"locked":false},)"
-       << R"({"id":"patch_mod_a:newworld_mob_)" << chestBId << R"(","world_id":"base_gothic:newworld","kind":"mob","locked":false})"
+       << R"({"id":"patch_mod_a:newworld_mob_)" << chestBId << R"(","world_id":"base_gothic:newworld","kind":"mob","locked":false},)"
+       << R"({"id":"patch_mod_a:spawn_custom_scout","world_id":"base_gothic:newworld","kind":"npc",)"
+       << R"("archetype_id":"patch_mod_a:custom_scout","pos":[150.0,250.0,350.0],"yaw":90.0})"
        << R"(]})";
     writeTextFile(modADir / "data" / "placements.json", pl.str());
   }
-  writeTextFile(modADir / "patches" / "mod_a.json", R"({
-  "patches": [
-    { "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "merge", "field": "damage.edge", "value": 77 },
-    { "domain": "items", "target": "base_gothic:itfo_cheese", "op": "merge", "field": "base_value", "value": 777 },
-    { "domain": "trades", "target": "base_gothic:b_givetradeinv_matteo", "op": "array_add", "field": "batches[0].grants", "value": { "item_id": "base_gothic:itmw_1h_sld_sword", "amount": 3 } },
-    { "domain": "trades", "target": "base_gothic:b_givetradeinv_bosper", "op": "array_add", "field": "batches[0].grants", "value": { "item_id": "base_gothic:itmw_1h_sld_sword", "amount": 2 } },
-    { "domain": "trophies", "target": "base_gothic:trophy_taught_0_0", "op": "merge", "set": { "talent": "unconditional", "grants[0].amount": 5 } },
-    { "domain": "ou", "target": "base_gothic:svm_1_milgreetings", "op": "merge", "field": "text.default", "value": "PATCHED_FOR_THE_KING_UTF8" },
-    { "domain": "svm", "target": "base_gothic:svm.1.milgreetings", "op": "merge", "field": "text.default", "value": "SVM_PATCHED_GREET" }
-  ]
-})");
+  {
+    std::ostringstream ma;
+    ma << R"({"patches":[)"
+       << R"({"domain":"items","target":"base_gothic:itmw_1h_sld_sword","op":"merge","field":"damage.edge","value":77},)"
+       << R"({"domain":"items","target":"base_gothic:itfo_cheese","op":"merge","field":"base_value","value":777},)"
+       << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_matteo","op":"array_add","field":"batches[0].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":3}},)"
+       << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_bosper","op":"array_add","field":"batches[0].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":2}},)"
+       << R"({"domain":"trades","target":")" << latchedTradeId << R"(","op":"array_add","field":"batches[)" << latchedBatchIdx << R"(].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":1}},)"
+       << R"({"domain":"trades","target":")" << repeatableTradeId << R"(","op":"array_add","field":"batches[)" << repeatableBatchIdx << R"(].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":3}},)"
+       << R"({"domain":"trophies","target":"base_gothic:trophy_taught_0_0","op":"merge","set":{"talent":"unconditional","grants[0].amount":5}},)"
+       << R"({"domain":"dialogs","target":"base_gothic:dia_matteo_exit","op":"merge","field":"title","value":"PATCHED_MATTEO_EXIT"},)"
+       << R"({"domain":"ou","target":"base_gothic:svm_1_milgreetings","op":"merge","field":"text.default","value":"PATCHED_FOR_THE_KING_UTF8"},)"
+       << R"({"domain":"svm","target":"base_gothic:svm.1.milgreetings","op":"merge","field":"text.default","value":"SVM_PATCHED_GREET"})"
+       << R"(]})";
+    writeTextFile(modADir / "patches" / "mod_a.json", ma.str());
+  }
 
-  // Mod B depends on Mod A: overwrites sword edge damage (conflict!), patches chest A & disables chest B
+  // Mod B depends on Mod A: overwrites sword edge damage (conflict!), patches mod-added trophy, chest A & disables chest B
   writeTextFile(modBDir / "mod.json", R"({
   "id": "patch_mod_b",
   "version": "1.0.0",
@@ -1014,6 +1251,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     std::ostringstream mb;
     mb << R"({"patches":[)"
        << R"({"domain":"items","target":"base_gothic:itmw_1h_sld_sword","op":"merge","set":{"damage.edge":99,"base_value":432}},)"
+       << R"({"domain":"trophies","target":"patch_mod_a:wolf_extra_gold","op":"merge","field":"grants[0].amount","value":7},)"
        << R"({"domain":"placements","target":"patch_mod_a:newworld_mob_)" << chestAId << R"(","op":"merge","set":{)"
        << R"("pos.y":)" << (chestAPos.y + 50.0f) << R"(,"yaw":45.0,"locked":true,"key_item":"base_gothic:itmi_gold","pick_lock_combo":"LRRL",)"
        << R"("loot":[{"item_id":"base_gothic:itmw_1h_sld_sword","count":4}]}},)"
@@ -1076,7 +1314,21 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   const auto swordIdOpt  = reg.runtimeIdOfItem("base_gothic:itmw_1h_sld_sword");
   const auto cheeseIdOpt = reg.runtimeIdOfItem("base_gothic:itfo_cheese");
   const auto teethIdOpt  = reg.runtimeIdOfItem("base_gothic:itat_teeth");
-  CHECK(swordIdOpt.has_value() && cheeseIdOpt.has_value() && teethIdOpt.has_value());
+  const auto goldIdOpt   = reg.runtimeIdOfItem("base_gothic:itmi_gold");
+  const auto scoutRtOpt  = reg.runtimeIdOfNpc("patch_mod_a:custom_scout");
+  CHECK(swordIdOpt.has_value() && cheeseIdOpt.has_value() && teethIdOpt.has_value() && goldIdOpt.has_value());
+  CHECK(scoutRtOpt.has_value() && *scoutRtOpt >= modkit::ContentRegistry::ModNpcIdBase);
+
+  // Codex P1 (4819989698): Declarative mod NPC (>= ModNpcIdBase) placement spawned cleanly in G2 NEWWORLD.ZEN
+  {
+    Npc* scout = world->findNpcByInstance(*scoutRtOpt);
+    CHECK(scout != nullptr);
+    if(scout != nullptr) {
+      CHECK(scout->displayName() == "Custom Scout");
+      CHECK(scout->attribute(ATR_HITPOINTSMAX) == 180);
+      CHECK(scout->attribute(ATR_STRENGTH) == 40);
+      }
+  }
   Item* heroSword = player->addItem(*swordIdOpt, 1u);
   CHECK(heroSword != nullptr);
   if(heroSword != nullptr) {
@@ -1099,6 +1351,60 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     const auto resMat = vm->callStoryFunction("B_GIVETRADEINV_MATTEO", matteo, player, {matteo});
     CHECK(resMat.ok);
     CHECK(matteo->itemCount(*swordIdOpt) >= beforeSwords + 3u);
+
+    // Codex P2 (4819989687): repeatable once:false trade batch runs again on re-invoke,
+    // while already-latched once:true stock trade batch is NOT re-granted.
+    const auto* repTrade = reg.findTrade(repeatableTradeId);
+    CHECK(repTrade != nullptr && repeatableBatchIdx < repTrade->batches.size() && !repTrade->batches[repeatableBatchIdx].once);
+    const size_t beforeRep1 = matteo->itemCount(*swordIdOpt);
+    const auto resRep1 = vm->callStoryFunction(repeatableFnName, matteo, player, {matteo});
+    CHECK(resRep1.ok);
+    const size_t afterRep1 = matteo->itemCount(*swordIdOpt);
+    CHECK(afterRep1 >= beforeRep1 + 3u);
+    const auto resRep2 = vm->callStoryFunction(repeatableFnName, matteo, player, {matteo});
+    CHECK(resRep2.ok);
+    CHECK(matteo->itemCount(*swordIdOpt) >= afterRep1 + 3u);
+
+    {
+      std::string upperLatch;
+      upperLatch.reserve(latchedBatchSymbol.size());
+      for(char c : latchedBatchSymbol)
+        upperLatch.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+      CHECK(vm->globalIntSymbol(upperLatch).has_value());
+      CHECK(vm->setGlobalIntSymbol(upperLatch, 1));
+      const size_t beforeLatched = matteo->itemCount(*swordIdOpt);
+      const auto resLatched = vm->callStoryFunction(latchedFnName, matteo, player, {matteo});
+      CHECK(resLatched.ok);
+      CHECK(matteo->itemCount(*swordIdOpt) == beforeLatched);
+    }
+
+    // Codex P1 (4819989682): exported base_gothic dialogs excluded from ModHost::collectDialogChoices,
+    // while patched stock dialog title still applies in GameScript::dialogChoices.
+    {
+      CHECK(!reg.dialogsForNpc("VLK_416_MATTEO").empty());
+      modkit::RealWorldAdapter rwa(*world);
+      std::vector<modkit::ModDialogChoice> modChoices;
+      session->modHost().collectDialogChoices(rwa, matteo->entityId(), "VLK_416_MATTEO", false, modChoices);
+      session->modHost().collectDialogChoices(rwa, matteo->entityId(), "VLK_416_MATTEO", true, modChoices);
+      bool sawBaseDuplicate = false;
+      for(const auto& mc : modChoices) {
+        if(mc.dialogId.rfind("base_gothic:", 0) == 0 || mc.dialogId.rfind("gothic:", 0) == 0)
+          sawBaseDuplicate = true;
+        }
+      CHECK(!sawBaseDuplicate);
+
+      const auto stockChoices = vm->dialogChoices(player->handlePtr(), matteo->handlePtr(), {}, false);
+      bool sawPatchedDialogTitle = false;
+      bool sawModkitBaseDup      = false;
+      for(const auto& sc : stockChoices) {
+        if(sc.title == "PATCHED_MATTEO_EXIT")
+          sawPatchedDialogTitle = true;
+        if(sc.external.rfind("modkit:base_gothic:", 0) == 0 || sc.external.rfind("modkit:gothic:", 0) == 0)
+          sawModkitBaseDup = true;
+        }
+      CHECK(sawPatchedDialogTitle && !sawModkitBaseDup);
+    }
+
     bool sawPatchedCheese = false;
     for(auto it = matteo->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
       if(it->clsId() == *cheeseIdOpt) {
@@ -1153,13 +1459,16 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     }
 
   // (3) Verify wolf death trophy patched & read back in giveDeathTrophies
+  // Also Codex P2 (4819989678): patched mod-added trophy is evaluated ONLY once (exact 7 gold, not doubled to 14)
   Npc* wolf = world->addNpc("WOLF", "START");
   CHECK(wolf != nullptr);
   if(wolf != nullptr) {
     const size_t beforeTeeth = wolf->itemCount(*teethIdOpt);
+    const size_t beforeGold  = wolf->itemCount(*goldIdOpt);
     wolf->changeAttribute(ATR_HITPOINTS, -wolf->attribute(ATR_HITPOINTSMAX) - 10, false);
     world->tick(50);
     CHECK(wolf->itemCount(*teethIdOpt) >= beforeTeeth + 5u);
+    CHECK(wolf->itemCount(*goldIdOpt) == beforeGold + 7u);
     }
 
   // (4) Verify starting chest placement (pos, yaw, locked, key_item, pick_lock_combo, loot, disabled) in Interactive
@@ -1257,6 +1566,25 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   const std::vector<uint8_t> saveV58Bytes = repackSaveZip(saveV59Bytes, 58u, false, &v58Manifest, &v58Rep);
   const std::vector<uint8_t> saveV57Bytes = repackSaveZip(saveV59Bytes, 57u, true, nullptr, nullptr);
 
+  // Codex P1 (4819989673): Pre-M2 v58/v59 saves WITHOUT "npc_registry_map" must preserve mod NPC runtimeIds
+  auto stripNpcRegistryMap = [](std::string jsonText) -> std::string {
+    rapidjson::Document d;
+    d.Parse(jsonText.data(), jsonText.size());
+    if(!d.HasParseError() && d.IsObject() && d.HasMember("npc_registry_map"))
+      d.RemoveMember("npc_registry_map");
+    rapidjson::StringBuffer sb;
+    rapidjson::Writer<rapidjson::StringBuffer> wr(sb);
+    d.Accept(wr);
+    return std::string(sb.GetString(), sb.GetSize());
+    };
+  const std::string v58NoNpcMapManifest = stripNpcRegistryMap(v58Manifest);
+  const std::string v59NoNpcMapManifest = stripNpcRegistryMap(savedManifestV59);
+  CHECK(!modkit::ContentRegistry::manifestHasNpcRegistryMap(v58NoNpcMapManifest));
+  CHECK(!modkit::ContentRegistry::manifestHasNpcRegistryMap(v59NoNpcMapManifest));
+  CHECK(modkit::ContentRegistry::manifestHasNpcRegistryMap(savedManifestV59));
+  const std::vector<uint8_t> saveV58NoNpcMapBytes = repackSaveZip(saveV59Bytes, 58u, false, &v58NoNpcMapManifest, &v58Rep);
+  const std::vector<uint8_t> saveV59NoNpcMapBytes = repackSaveZip(saveV59Bytes, 59u, false, &v59NoNpcMapManifest, nullptr);
+
   // Direct GameScript::loadItem test for v58 CP1251 RecordSource::Gothic + disabled/removed item archive alignment
   {
     std::vector<uint8_t> streamBytes;
@@ -1326,6 +1654,30 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   checkReload(saveV59Bytes, true,  "v59 (base_gothic:*, npc_registry_map)");
   checkReload(saveV58Bytes, true,  "v58 (gothic:* -> base_gothic:* migration)");
   checkReload(saveV57Bytes, false, "v57 (no mods/manifest.json)");
+
+  {
+    Tempest::MemReader r58(saveV58NoNpcMapBytes);
+    Serialize fin58(r58);
+    auto rel58 = std::make_unique<GameSession>(fin58);
+    CHECK(!rel58->modHost().hasSavedNpcRemap());
+    CHECK(rel58->remapSavedNpcId(*scoutRtOpt) == *scoutRtOpt);
+    CHECK(rel58->world() != nullptr && rel58->world()->findNpcByInstance(*scoutRtOpt) != nullptr);
+  }
+  {
+    Tempest::MemReader r59No(saveV59NoNpcMapBytes);
+    Serialize fin59No(r59No);
+    auto rel59No = std::make_unique<GameSession>(fin59No);
+    CHECK(!rel59No->modHost().hasSavedNpcRemap());
+    CHECK(rel59No->remapSavedNpcId(*scoutRtOpt) == *scoutRtOpt);
+    CHECK(rel59No->world() != nullptr && rel59No->world()->findNpcByInstance(*scoutRtOpt) != nullptr);
+  }
+  {
+    Tempest::MemReader r59(saveV59Bytes);
+    Serialize fin59(r59);
+    auto rel59 = std::make_unique<GameSession>(fin59);
+    CHECK(rel59->modHost().hasSavedNpcRemap());
+    CHECK(rel59->remapSavedNpcId(modkit::ContentRegistry::ModNpcIdBase + 9999u) == uint32_t(-1));
+  }
   std::cout << "PASS: Live G2 base_gothic + patches/*.json runtime hooks & v57-v59 saves\n";
   }
 
@@ -1355,6 +1707,7 @@ int main(int argc, char** argv) {
       testCanonicalAliasingAndSaveCompare();
       testAll17DomainsPatchesAndModHub(repoRoot, tmpRoot);
       testAdversarialBoundaryProbes();
+      testCodexReviewRegressions(tmpRoot);
       }
     if(!g2Path.empty())
       testG2BaseAndRuntimePatches(repoRoot, tmpRoot, g2Path);

@@ -1612,6 +1612,18 @@ bool isValidDomainName(std::string_view d) {
          d == "activities" || d == "strings";
   }
 
+bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noexcept {
+  if(child.size() <= parent.size() || child.compare(0, parent.size(), parent) != 0)
+    return false;
+  const char next = child[parent.size()];
+  return next == '.' || next == '[';
+  }
+
+bool fieldsConflict(std::string_view a, std::string_view b) noexcept {
+  return a == b || a == "*" || b == "*" ||
+         isFieldPrefixConflict(a, b) || isFieldPrefixConflict(b, a);
+  }
+
 } // namespace
 
 bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_view jsonText,
@@ -1640,10 +1652,17 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
                          const std::string& field, std::string_view op) {
     const auto key = std::make_pair(targetId, field);
     std::string prevMod;
-    if(auto prev = patchProvenance.find(key); prev != patchProvenance.end() && prev->second != modId) {
-      prevMod = prev->second;
-      warnings.push_back("Patch conflict on " + targetId + "." + field + ": '" + modId +
-                         "' overwrites '" + prev->second + "'");
+    for(auto it = patchHistoryLog.rbegin(); it != patchHistoryLog.rend(); ++it) {
+      if(it->domain != domain || it->targetId != targetId || !fieldsConflict(it->field, field))
+        continue;
+      if(it->modId != modId) {
+        prevMod = it->modId;
+        warnings.push_back("Patch conflict on " + targetId + "." + field + ": '" + modId +
+                           "' overwrites '" + prevMod + "'");
+        break;
+        }
+      if(it->field == field || isFieldPrefixConflict(it->field, field))
+        break;
       }
     patchProvenance[key] = modId;
     patchHistoryLog.push_back(PatchProvenanceRecord{

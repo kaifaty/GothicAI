@@ -860,7 +860,14 @@ void exportTrades(const fs::path& out, const StockContext& ctx) {
         for(size_t bi = 0; bi < st.batches.size(); ++bi) {
           const auto& b = st.batches[bi];
           Json bObj(rapidjson::kObjectType);
-          addStr(bObj, "id", "batch_" + std::to_string(bi), a);
+          std::string batchId = "batch_" + std::to_string(bi);
+          const bool batchOnce = b.granted.has_value();
+          if(b.granted.has_value()) {
+            if(auto symIt = ctx.symbolByIdx.find(*b.granted); symIt != ctx.symbolByIdx.end() && !symIt->second.empty())
+              batchId = symIt->second;
+            }
+          addStr(bObj, "id", batchId, a);
+          bObj.AddMember("once", batchOnce, a);
           if(b.minimumChapter)
             bObj.AddMember("minimum_chapter", *b.minimumChapter, a);
           bObj.AddMember("requires_old_world", b.requiresOldWorld, a);

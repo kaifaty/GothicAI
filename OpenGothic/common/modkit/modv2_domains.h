@@ -24,6 +24,7 @@ struct TradeBatchDef final {
   std::string                id;
   std::optional<int32_t>     minimumChapter;
   bool                       requiresOldWorld = false;
+  bool                       once             = true; // true for one-time / granted-latched batches; false for unlatched repeatable batches
   std::vector<TradeGrantDef> grants;
   std::string                bonusCondition; // "" | "hero_guild" | "secret_sign"
   std::vector<TradeGrantDef> bonusGrants;

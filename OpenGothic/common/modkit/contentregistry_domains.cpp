@@ -375,6 +375,8 @@ bool ContentRegistry::loadDomainsJson(const std::string& modId, std::string_view
             batch.minimumChapter = it->value.GetInt();
           if(auto it = bVal.FindMember("requires_old_world"); it != bVal.MemberEnd() && it->value.IsBool())
             batch.requiresOldWorld = it->value.GetBool();
+          if(auto it = bVal.FindMember("once"); it != bVal.MemberEnd() && it->value.IsBool())
+            batch.once = it->value.GetBool();
           batch.bonusCondition = strOf(bVal, "bonus_condition");
           if(!parseTradeGrantArray(bVal, "grants", batch.grants, error))
             return false;

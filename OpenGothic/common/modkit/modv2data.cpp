@@ -803,6 +803,8 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
     def.ownerMod = modId;
     if(auto it = rVal.FindMember("id"); it != rVal.MemberEnd() && it->value.IsString())
       def.id.assign(it->value.GetString(), it->value.GetStringLength());
+    else
+      def.id.clear();
     if(auto it = rVal.FindMember("start_attrs"); it != rVal.MemberEnd() && it->value.IsObject()) {
       for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
         if(m->value.IsInt())

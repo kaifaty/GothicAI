@@ -117,6 +117,13 @@ std::string_view GameScript::storyProgramName(uint32_t id) {
   }
 
 std::string_view GameScript::storySymbolName(uint32_t id) {
+  if(id >= modkit::ContentRegistry::ModNpcIdBase) {
+    if(const auto* arch = owner.contentRegistry().findNpcByRuntimeId(id))
+      return arch->id;
+    } else if(id >= modkit::ContentRegistry::ModItemIdBase) {
+    if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(id))
+      return arch->id;
+    }
   const auto* catalog = baseNativeCatalog();
   if(const auto [entry,kind] = nativeStoryIdentity(*catalog,id); entry!=nullptr)
     return entry->name;
@@ -279,7 +286,7 @@ bool GameScript::applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor,
 
     std::string upperBatchId;
     bool usesRuntimeLatch = false;
-    if(!batch.id.empty()) {
+    if(batch.once && !batch.id.empty()) {
       upperBatchId = upperStr(batch.id);
       if(const auto val = globalIntSymbol(upperBatchId)) {
         usesRuntimeLatch = true;
@@ -302,7 +309,7 @@ bool GameScript::applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor,
       }
     grantList(batch.followingGrants);
 
-    if(!batch.id.empty()) {
+    if(batch.once && !batch.id.empty()) {
       if(usesRuntimeLatch)
         setGlobalIntSymbol(upperBatchId, yes);
       else

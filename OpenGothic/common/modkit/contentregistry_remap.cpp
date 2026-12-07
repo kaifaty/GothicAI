@@ -61,6 +61,16 @@ std::string ContentRegistry::serializeManifestJson(const std::vector<ModManifest
   return std::string(buf.GetString(), buf.GetSize());
   }
 
+bool ContentRegistry::manifestHasNpcRegistryMap(std::string_view savedManifestJson) {
+  if(savedManifestJson.empty())
+    return false;
+  rapidjson::Document doc;
+  doc.Parse(savedManifestJson.data(), savedManifestJson.size());
+  if(doc.HasParseError() || !doc.IsObject())
+    return false;
+  return doc.HasMember("npc_registry_map");
+  }
+
 bool ContentRegistry::buildSaveRemap(std::string_view savedManifestJson,
                                      std::unordered_map<uint32_t, uint32_t>& oldToNew,
                                      std::vector<std::string>& missingArchetypes,

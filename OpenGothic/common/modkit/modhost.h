@@ -91,6 +91,7 @@ class ModHost final {
     std::string_view activeGameId() const noexcept { return gameId; }
 
     bool hasMods() const noexcept { return !mods.empty(); }
+    bool hasSavedNpcRemap() const noexcept { return savedNpcRemapPresent; }
     bool hasDamageHook()        const noexcept { return (fastFlags & FlagDamageHook)        != 0; }
     bool hasSpellCastHook()     const noexcept { return (fastFlags & FlagSpellCastHook)     != 0; }
     bool hasLootRollHook()      const noexcept { return (fastFlags & FlagLootRollHook)      != 0; }
@@ -309,7 +310,8 @@ class ModHost final {
     IWorldAdapter*                            currentWorld   = nullptr;
     ModRuntime*                               currentMod     = nullptr;
     TxPlan*                                   currentTx      = nullptr;
-    bool                                      inReadOnlyHook = false;
+    bool                                      inReadOnlyHook       = false;
+    bool                                      savedNpcRemapPresent = false;
   };
 
 } // namespace modkit

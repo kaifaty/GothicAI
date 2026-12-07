@@ -189,15 +189,22 @@ void GameScript::giveDeathTrophies(const std::shared_ptr<daedalus::INpc>& actor)
         }
       };
 
+    std::unordered_set<std::string> evaluatedPatchedTrophies;
     for(const auto& id : patchedTrophyIds) {
-      if(const auto* def = reg.findTrophy(id))
+      if(const auto* def = reg.findTrophy(id)) {
+        const std::string canonical = modkit::ContentRegistry::canonicalAliasId(def->id);
+        evaluatedPatchedTrophies.insert(canonical.empty() ? def->id : canonical);
         evalDef(*def);
+        }
       }
     if(hasModAddedTrophies) {
       for(const auto& [id, def] : reg.trophies()) {
-        (void)id;
-        if(def.ownerMod != "base_gothic" && def.ownerMod != "gothic")
+        if(def.ownerMod != "base_gothic" && def.ownerMod != "gothic") {
+          const std::string canonical = modkit::ContentRegistry::canonicalAliasId(id);
+          if(evaluatedPatchedTrophies.contains(canonical.empty() ? id : canonical))
+            continue;
           evalDef(def);
+          }
         }
       }
     }

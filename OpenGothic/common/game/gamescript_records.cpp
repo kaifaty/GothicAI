@@ -15,10 +15,13 @@
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
+#include "loadprobe.h"
 #include "modkit/contentregistry.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+
+#include <utility>
 
 namespace {
 
@@ -79,6 +82,132 @@ uint32_t GameScript::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& rec
   auto npc = std::static_pointer_cast<NpcInstance>(record);
   initializeInstanceNpc(npc,instance);
   return npc->symbol_index();
+  }
+
+void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, size_t instance) {
+  LoadProbe::Startup::Detail::Scope detail("npc_init",[&] { return std::string(storyNpcName(uint32_t(instance))); });
+  LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Script);
+  if(instance>UINT32_MAX)
+    throw BaseStore::Error("Invalid NPC identity");
+  const auto id = uint32_t(instance);
+
+  if(id >= modkit::ContentRegistry::ModNpcIdBase) {
+    const auto* arch = owner.contentRegistry().findNpcByRuntimeId(id);
+    if(arch == nullptr || arch->disabled)
+      throw BaseStore::Error("Unknown or disabled mod NPC identity " + std::to_string(id));
+
+    npc->setRecordIdentity(id);
+    npc->id           = int32_t(id & 0x7FFFFFFFu);
+    npc->name[0]      = arch->name.empty() ? arch->id : arch->name;
+    npc->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
+    npc->level        = arch->level;
+    npc->fight_tactic = arch->fightTactic;
+    npc->type         = arch->isBoss ? NpcType::G2_MAIN : NpcType::G2_AMBIENT;
+    npc->voice        = 1;
+    npc->damage_type  = 2;
+    npc->senses       = 1 | 2 | 4; // SEE | HEAR | SMELL
+    npc->senses_range = 2000;
+
+    auto getAttr = [&](const char* k, int32_t defVal) {
+      auto it = arch->attrs.find(k);
+      return it != arch->attrs.end() ? it->second : defVal;
+      };
+    npc->attribute[ATR_HITPOINTS]    = getAttr("hp",       100);
+    npc->attribute[ATR_HITPOINTSMAX] = getAttr("hp_max",   npc->attribute[ATR_HITPOINTS]);
+    npc->attribute[ATR_MANA]         = getAttr("mana",     50);
+    npc->attribute[ATR_MANAMAX]      = getAttr("mana_max", npc->attribute[ATR_MANA]);
+    npc->attribute[ATR_STRENGTH]     = getAttr("str",      15);
+    npc->attribute[ATR_DEXTERITY]    = getAttr("dex",      15);
+
+    auto setProt = [&](const char* k, Protection p) {
+      if(auto it = arch->protections.find(k); it != arch->protections.end())
+        npc->protection[p] = it->second;
+      };
+    setProt("edge",  PROT_EDGE);
+    setProt("blunt", PROT_BLUNT);
+    setProt("point", PROT_POINT);
+    setProt("fire",  PROT_FIRE);
+    setProt("magic", PROT_MAGIC);
+    setProt("fall",  PROT_FALL);
+
+    if(npc->user_ptr != nullptr) {
+      if(Npc* actor = findNpc(npc)) {
+        const std::string& visSource = !arch->model.empty() ? arch->model : arch->skeleton;
+        if(!visSource.empty()) {
+          std::string vis = visSource;
+          std::string ext;
+          if(vis.size() > 4) {
+            ext = vis.substr(vis.size() - 4);
+            for(auto& c : ext)
+              c = char(std::tolower(static_cast<unsigned char>(c)));
+            }
+          if(ext == ".glb") {
+            for(auto& c : vis)
+              c = char(std::toupper(static_cast<unsigned char>(c)));
+            if(Resources::isSkinnedGltfVisual(vis)) {
+              actor->setVisual(vis);
+              actor->setVisualBody(0, 0, 0, 0, vis, "");
+              actor->setAnim(Npc::Anim::Idle);
+              } else {
+              vis = vis.substr(0, vis.size() - 4) + ".3DS";
+              actor->setVisualBody(0, 0, 0, 0, vis, "");
+              }
+            } else if(ext == ".3ds" || ext == ".mrm") {
+            actor->setVisualBody(0, 0, 0, 0, vis, "");
+            } else {
+            actor->setVisual(vis);
+            }
+          }
+
+        auto resolveItemRtId = [&](std::string_view itemId) -> std::optional<uint32_t> {
+          if(auto rtId = owner.contentRegistry().runtimeIdOfItem(itemId))
+            return rtId;
+          const size_t idx = findSymbolIndex(itemId);
+          if(idx != size_t(-1) && idx <= UINT32_MAX)
+            return uint32_t(idx);
+          return std::nullopt;
+          };
+        for(const auto& itemId : arch->equipment) {
+          if(auto rtId = resolveItemRtId(itemId)) {
+            if(actor->itemCount(*rtId) == 0)
+              actor->addItem(*rtId, 1);
+            actor->useItem(*rtId, Item::NSLOT, true);
+            }
+          }
+        for(const auto& entry : arch->inventory) {
+          if(entry.count == 0)
+            continue;
+          if(auto rtId = resolveItemRtId(entry.itemId))
+            actor->addItem(*rtId, entry.count);
+          }
+        }
+      }
+    return;
+    }
+
+  const auto model = npcTemplateId(id);
+  auto* alias = ownedInstance(id);
+  if(!model || alias==nullptr)
+    throw BaseStore::Error("Unknown NPC identity "+std::to_string(id));
+
+  npc->setRecordIdentity(id);
+  *alias = npc;
+  struct RestoreObject {
+    ScriptVars::Object& slot;
+    ScriptVars::Object previous;
+    ~RestoreObject() { slot = std::move(previous); }
+    };
+  RestoreObject context{storyActorSlot("SELF"), std::exchange(storyActorSlot("SELF"), std::static_pointer_cast<NpcInstance>(npc))};
+  // The authored constructor can name its own template when instantiating a director NPC.
+  auto& ctorSlot = *ownedInstance(*model);
+  RestoreObject constructor{ctorSlot, std::exchange(ctorSlot, std::static_pointer_cast<NpcInstance>(npc))};
+  initializeNpcDefinition(npc,*model);
+  if(npc->daily_routine!=0) {
+    const auto routine = routineDefinitions.routines.find(uint32_t(npc->daily_routine));
+    if(routine==routineDefinitions.routines.end())
+      throw BaseStore::Error("Missing prepared daily routine ID "+std::to_string(npc->daily_routine));
+    addPreparedRoutine(findNpc(npc),routine->second);
+    }
   }
 
 auto GameScript::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
