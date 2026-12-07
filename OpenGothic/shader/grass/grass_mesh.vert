@@ -63,6 +63,7 @@ layout(location = 5) out vec3 outViewDir;    // scene.camPos - worldPos (for gua
 layout(location = 6) out vec4 outEnv;        // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
 layout(location = 7) out vec4 outLocal;      // textured: world tangent xyz + sign; fallback: local coords + harmony
 layout(location = 8) flat out uint outTexMode; // 1u: 4K PBR atlas, 0u: procedural vertex fallback
+layout(location = 9) out float outVertAo;    // textured: per-vertex 3D heart/cavity AO; fallback: 1.0
 
 out gl_PerVertex {
   vec4 gl_Position;
@@ -136,6 +137,7 @@ void hideMesh() {
   outEnv        = vec4(0);
   outLocal      = vec4(0);
   outTexMode    = 0u;
+  outVertAo     = 1.0;
   }
 
 void main() {
@@ -298,6 +300,7 @@ void main() {
     outPbr     = vec4(mv.matInfo.x, mv.matInfo.y, sheen, mv.matInfo.w);
     outLocal   = vec4(worldT, mv.colAo.w);
     outTexMode = 1u;
+    outVertAo  = clamp(mv.matInfo.z, 0.14, 1.0);
     } else {
     // Harmonize green foliage & stems gently with local ground luminance/tone while preserving vivid blossom species hues
     const float gLuma     = max(dot(groundCol, vec3(0.30, 0.59, 0.11)), 0.04);
@@ -314,6 +317,7 @@ void main() {
     outPbr     = vec4(mv.matInfo.x, mv.normSss.w, sheen, mv.matInfo.w);
     outLocal   = vec4(mv.posFlex.xyz, mv.matInfo.y);
     outTexMode = 0u;
+    outVertAo  = 1.0;
     }
   outViewDir = scene.camPos - pos;
   outEnv     = env;

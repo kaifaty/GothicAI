@@ -25,6 +25,7 @@ layout(location = 5) in vec3 inViewDir;
 layout(location = 6) in vec4 inEnv;        // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
 layout(location = 7) in vec4 inLocal;      // textured: world tangent xyz + sign; fallback: local coords + harmony
 layout(location = 8) flat in uint inTexMode;
+layout(location = 9) in float inVertAo;
 
 layout(location = 0) out vec4 outDiffuse;
 layout(location = 1) out uint outNormal;
@@ -63,7 +64,7 @@ void main() {
     const vec3 texN = texture(floraMeshNormal, uv, -0.35).xyz * 2.0 - 1.0;
     const vec4 texO = texture(floraMeshOrm,    uv, -0.35); // r=AO, g=rough, b=SSS, a=foliageHarmony
 
-    // Reconstruct orthonormal tangent frame & perturb normal with baked 1K/512 PBR normal map
+    // Reconstruct orthonormal tangent frame & perturb normal with crisp 1K/512 PBR relief
     if((partsOff & GrassPartNormal)==0u) {
       vec3 T = inLocal.xyz - N * dot(inLocal.xyz, N);
       const float tLen = length(T);
@@ -71,20 +72,20 @@ void main() {
         T /= tLen;
         const float bSign = (inLocal.w < 0.0 ? -1.0 : 1.0) * (backFace ? -1.0 : 1.0);
         const vec3  B     = cross(N, T) * bSign;
-        N = normalize(T * texN.x + B * texN.y + N * max(texN.z, 0.25));
+        N = normalize(T * (texN.x * 1.25) + B * (texN.y * 1.25) + N * max(texN.z, 0.22));
         }
       }
-    N = normalize(N + vec3(0.0, 0.14, 0.0));
+    N = normalize(N + vec3(0.0, 0.04, 0.0));
 
     // Gently harmonize green foliage & stems with local ground tone while preserving vivid blossoms
     const float isGreen  = clamp(texO.a, 0.0, 1.0);
     const float gLuma    = max(dot(inColor.rgb, vec3(0.30, 0.59, 0.11)), 0.04);
     const float harmK    = clamp(gLuma / 0.14, 0.62, 1.28);
     const vec3  folCol   = mix(albL * harmK, albL * (0.62 + 0.38 * (inColor.rgb / max(gLuma, 0.06)) * harmK), 0.32);
-    const float rootK    = (partsOff & GrassPartRoot)!=0u ? 1.0 : mix(0.58, 1.0, smoothstep(0.0, 0.24, t));
+    const float rootK    = (partsOff & GrassPartRoot)!=0u ? 1.0 : mix(0.50, 1.0, smoothstep(0.0, 0.28, t));
     const float jitter   = inColor.a;
     color   = min(mix(albL, folCol, isGreen) * (jitter * rootK * (1.0 + inPbr.z * t)), vec3(1.0));
-    ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : clamp(texO.r * mix(0.72, 1.0, smoothstep(0.0, 0.32, t)), 0.18, 1.0);
+    ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : clamp(texO.r * inVertAo * mix(0.54, 1.0, smoothstep(0.0, 0.34, t)), 0.14, 1.0);
     rough   = clamp(texO.g, 0.22, 0.94);
     through = clamp(texO.b, 0.08, 0.92);
     } else {

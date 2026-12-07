@@ -336,10 +336,10 @@ def bake_species_lod(raw_v_t, raw_f_t, raw_c_t, raw_r_t, raw_vn, bvh,
     flip = (Nh * N).sum(dim=-1, keepdim=True) < 0.0
     Nh = torch.where(flip, -Nh, Nh)
 
-    # Tangent-space normal (OpenGL +Y)
-    nx = (Nh * T).sum(dim=-1)
-    ny = (Nh * B).sum(dim=-1)
-    nz = (Nh * N).sum(dim=-1).clamp(min=0.10)
+    # Tangent-space normal (OpenGL +Y) with crisp micro-relief boost so shaded leaves never read flat
+    nx = (Nh * T).sum(dim=-1) * 1.32
+    ny = (Nh * B).sum(dim=-1) * 1.32
+    nz = (Nh * N).sum(dim=-1).clamp(min=0.14)
     nlen = torch.sqrt(nx * nx + ny * ny + nz * nz).clamp(min=1e-8)
     ts_n = torch.stack([nx / nlen, ny / nlen, nz / nlen], dim=-1) * 0.5 + 0.5
 
@@ -353,7 +353,7 @@ def bake_species_lod(raw_v_t, raw_f_t, raw_c_t, raw_r_t, raw_vn, bvh,
         ao_pos += ((hfid >= 0) & (depth > 0.002) & (depth < 0.35)).float()
     ao = 1.0 - ao_pos / 16.0
 
-    low_idx = torch.nonzero(ao < 0.35, as_tuple=False).squeeze(-1)
+    low_idx = torch.nonzero(ao < 0.28, as_tuple=False).squeeze(-1)
     if len(low_idx) > 0:
         ao_neg = torch.zeros(len(low_idx), dtype=torch.float32, device="cuda")
         P_l, N_l, T_l, B_l = P[low_idx], -N[low_idx], T[low_idx], B[low_idx]
@@ -363,8 +363,8 @@ def bake_species_lod(raw_v_t, raw_f_t, raw_c_t, raw_r_t, raw_vn, bvh,
             _, hfid, depth = bvh.ray_trace(orig_n, rd)
             ao_neg += ((hfid >= 0) & (depth > 0.002) & (depth < 0.35)).float()
         ao[low_idx] = torch.maximum(ao[low_idx], 1.0 - ao_neg / 16.0)
-    # Soft natural botanical AO lift (foliage diffuses light through thin tissue)
-    ao = (0.38 + 0.62 * ao).clamp(0.32, 1.0)
+    # Deep natural botanical cavity AO so plants sculpt with rich 3D volume even in deep forest shade
+    ao = (0.16 + 0.84 * torch.pow(ao.clamp(0.0, 1.0), 1.35)).clamp(0.16, 1.0)
 
     alb_np = albedo_lin.cpu().numpy()
     ao_np = ao.cpu().numpy()
@@ -413,9 +413,12 @@ def bake_species_lod(raw_v_t, raw_f_t, raw_c_t, raw_r_t, raw_vn, bvh,
     root_lock = np.clip((hfrac - 0.03) / 0.14, 0.0, 1.0)
     wflex = np.clip(root_lock * (np.power(hfrac, 1.18) + 0.18 * rad), 0.0, 1.25)
 
+    # Per-vertex grounding/heart AO (deepens crown/stem base cavity in shade)
+    ao_v = np.clip(0.58 + 0.42 * np.clip(hfrac * 1.35 + rad * 0.45, 0.0, 1.0), 0.45, 1.0).astype(np.float32)
+
     return {
         "v": v_np, "f": f_np, "n": n_np, "t": t_np, "tsign": ts_np, "uv": uv_np,
-        "wflex": wflex.astype(np.float32), "hfrac": hfrac.astype(np.float32),
+        "wflex": wflex.astype(np.float32), "hfrac": hfrac.astype(np.float32), "ao_v": ao_v,
         "alb": alb_tile, "nrm": nrm_tile, "orm": orm_tile,
         "cov": float(mask.mean() * 100.0),
     }
@@ -455,6 +458,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=None)
     parser.add_argument("--pre-simplified-dir", type=Path, default=None)
+    parser.add_argument("--override-dir", type=Path, default=None)
     parser.add_argument("--lod0-faces", type=int, default=LOD0_TARGET_FACES)
     parser.add_argument("--lod1-faces", type=int, default=LOD1_TARGET_FACES)
     parser.add_argument("--png-only", action="store_true")
@@ -478,31 +482,39 @@ def main() -> None:
     vert_offset = 0
 
     for sp_id, name, h_scale, max_r, sss_base, cattail_mode, bury_frac in SPECIES:
-        raw_path = args.raw_dir / name / "raw.npz"
-        if not raw_path.is_file():
-            raise FileNotFoundError(f"Missing raw mesh for species {sp_id} ({name}): {raw_path}")
         t0 = time.time()
         print(f"=== [{sp_id}/9] {name} ===", flush=True)
-        d = np.load(raw_path)
-        rv_np, max_y = trellis_to_opengothic_yup(d["vertices"], h_scale, max_r, bury_frac)
-        rv = torch.tensor(rv_np, dtype=torch.float32, device="cuda")
-        rf = torch.tensor(d["faces"], dtype=torch.long, device="cuda")
-        rc = torch.tensor(d["color"], dtype=torch.float32, device="cuda")
-        rr = torch.tensor(d["roughness"] if "roughness" in d else np.full(len(rv), 0.55), dtype=torch.float32, device="cuda")
-        raw_vn = compute_vertex_normals(rv, rf)
-        bvh = cumesh.cuBVH(rv, rf.int())
+        has_override = args.override_dir is not None and (args.override_dir / f"{name}_lod0" / "override.npz").is_file()
+        if not has_override:
+            raw_path = args.raw_dir / name / "raw.npz"
+            if not raw_path.is_file():
+                raise FileNotFoundError(f"Missing raw mesh for species {sp_id} ({name}): {raw_path}")
+            d = np.load(raw_path)
+            rv_np, max_y = trellis_to_opengothic_yup(d["vertices"], h_scale, max_r, bury_frac)
+            rv = torch.tensor(rv_np, dtype=torch.float32, device="cuda")
+            rf = torch.tensor(d["faces"], dtype=torch.long, device="cuda")
+            rc = torch.tensor(d["color"], dtype=torch.float32, device="cuda")
+            rr = torch.tensor(d["roughness"] if "roughness" in d else np.full(len(rv), 0.55), dtype=torch.float32, device="cuda")
+            raw_vn = compute_vertex_normals(rv, rf)
+            bvh = cumesh.cuBVH(rv, rf.int())
 
         for lod, (target_f, tsize) in enumerate([(args.lod0_faces, LOD0_TILE), (args.lod1_faces, LOD1_TILE)]):
-            pre_p = (args.pre_simplified_dir / f"{name}_lod{lod}.npz") if args.pre_simplified_dir else None
-            res = bake_species_lod(rv, rf, rc, rr, raw_vn, bvh, target_f, tsize, max_y, sss_base, cattail_mode,
-                                   pre_simplified=pre_p, daisy_pollen_lift=(name == "daisy"))
+            if has_override:
+                od = np.load(args.override_dir / f"{name}_lod{lod}" / "override.npz")
+                res = {
+                    "v": od["v"], "f": od["f"], "n": od["n"], "t": od["t"], "tsign": od["tsign"],
+                    "uv": od["uv"], "wflex": od["wflex"], "hfrac": od["hfrac"], "ao_v": od["ao_v"],
+                    "alb": od["alb"], "nrm": od["nrm"], "orm": od["orm"], "cov": 100.0,
+                }
+            else:
+                pre_p = (args.pre_simplified_dir / f"{name}_lod{lod}.npz") if args.pre_simplified_dir else None
+                res = bake_species_lod(rv, rf, rc, rr, raw_vn, bvh, target_f, tsize, max_y, sss_base, cattail_mode,
+                                       pre_simplified=pre_p, daisy_pollen_lift=(name == "daisy"))
             x0, y0, sz = tile_rect(sp_id, lod)
             atlas_alb[y0:y0+sz, x0:x0+sz] = res["alb"]
             atlas_nrm[y0:y0+sz, x0:x0+sz] = res["nrm"]
             atlas_orm[y0:y0+sz, x0:x0+sz] = res["orm"]
 
-            # Remap local tile UV (u in [0,1], v=1 top -> image y=0) into 4K atlas UV (OpenGL/Vulkan v=0 at top of PNG/DDS)
-            # Note: In OpenGothic DDS textures loaded top-to-bottom, uv.y = 0 is top row (y=0), uv.y = 1 is bottom row!
             u_atlas = (x0 + res["uv"][:, 0] * sz) / float(ATLAS_SIZE)
             v_atlas = (y0 + (1.0 - res["uv"][:, 1]) * sz) / float(ATLAS_SIZE)
 
@@ -516,7 +528,7 @@ def main() -> None:
             pack_v[:, 11]  = res["tsign"]
             pack_v[:, 12]  = u_atlas
             pack_v[:, 13]  = v_atlas
-            pack_v[:, 14]  = 0.5
+            pack_v[:, 14]  = res["ao_v"]
             pack_v[:, 15]  = res["hfrac"]
             all_verts_chunks.append(pack_v)
 
@@ -526,10 +538,12 @@ def main() -> None:
             else:
                 lod1_indices_per_sp.append(idx_flat)
             vert_offset += nv
-            print(f"  LOD{lod}: {nv} v, {len(res['f'])} f, UV cov {res['cov']:.1f}%", flush=True)
+            tag = "override" if has_override else f"cov {res['cov']:.1f}%"
+            print(f"  LOD{lod}: {nv} v, {len(res['f'])} f, {tag}", flush=True)
 
-        del bvh, rv, rf, rc, rr, raw_vn
-        torch.cuda.empty_cache()
+        if not has_override:
+            del bvh, rv, rf, rc, rr, raw_vn
+            torch.cuda.empty_cache()
         print(f"  done in {time.time()-t0:.1f}s", flush=True)
 
     lod0_stride = max(len(a) for a in lod0_indices_per_sp)
