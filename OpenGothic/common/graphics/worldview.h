@@ -122,7 +122,7 @@ class WorldView {
     void updateFrustrum (const Frustrum fr[]);
     void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
                          bool visBufferActive = false, bool skipVisEligible = false);
-    bool hasPagedVisBufferInstances() const;
+    bool hasPagedVisBufferInstances(uint32_t hiddenTypes = 0u) const;
     const VisualObjects& visualObjects() const { return visuals; }
     DrawCommands& treeHistoryCommands() { return visuals.treeHistoryCommands(); }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);

@@ -17,10 +17,13 @@
 #include "gltfmesh.h"
 #include "meshclusterlod.h"
 #include "resources.h"
+#include "worldchunkbinary.h"
+#include "worldchunksruntime.h"
 #include "graphics/clusterpagepool.h"
 #include "graphics/displacement.h"
 #include "graphics/drawbuckets.h"
 #include "graphics/mesh/protomesh.h"
+#include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshlevels.h"
 #include "graphics/renderer.h"
@@ -131,6 +134,38 @@ void writeDxt5Dds(const std::filesystem::path& path, uint32_t width, uint32_t he
   std::ofstream out(path, std::ios::binary);
   out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
   require(bool(out), "unable to write DDS " + path.string());
+  }
+
+void writeDxt1Dds(const std::filesystem::path& path, uint32_t width, uint32_t height,
+                  uint8_t r, uint8_t g, uint8_t b) {
+  std::filesystem::create_directories(path.parent_path());
+  const uint16_t c0 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+  const uint16_t c1 = c0 > 0 ? uint16_t(c0 - 1u) : uint16_t(1u); // c0 > c1 => 4-color opaque DXT1
+  std::array<uint8_t, 8> blk {};
+  blk[0] = uint8_t(c0 & 0xFFu); blk[1] = uint8_t(c0 >> 8u);
+  blk[2] = uint8_t(c1 & 0xFFu); blk[3] = uint8_t(c1 >> 8u);
+  const size_t payloadBytes = size_t((width + 3u) / 4u) * size_t((height + 3u) / 4u) * 8u;
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0x81007u);
+  putWord(3,  height);
+  putWord(4,  width);
+  putWord(5,  uint32_t(payloadBytes));
+  putWord(7,  1u);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x31545844u); // "DXT1"
+  putWord(27, 0x1000u);
+  for(size_t off = 128; off < bytes.size(); off += 8)
+    std::memcpy(bytes.data() + off, blk.data(), 8);
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write DXT1 DDS " + path.string());
   }
 
 // Patterned DXT5 ORM DDS with high-contrast cobblestone height in alpha (4x4 blocks: 255 ridges, 20 grout)
@@ -429,6 +464,8 @@ struct Fixture {
     writeDxt5Dds(content / "materials/orm.dds", 8, 8, 1, 255, 190, 0, 255);
     writeDxt5Dds(content / "materials/disp-stone.dds", 16, 16, 1, 205, 130, 65, 255);
     writeDxt5Dds(content / "materials/tree-needles.dds", 16, 16, 1, 52, 132, 56, 255);
+    writeDxt1Dds(content / "materials/ls-ground.dds", 16, 16, 92, 138, 66);
+    writeDxt1Dds(content / "materials/ls-stone.dds", 16, 16, 148, 136, 122);
     writePatternedHeightOrmDds(content / "materials/disp-orm.dds", 64);
     writeDxt5Dds(atlasAlbedo, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
                  MeshLevels::ImpostorMipCount, 40, 210, 80, 255);
@@ -551,7 +588,9 @@ struct Fixture {
              R"("parallax":{"scale":0.04,"source":"alpha"},)"
              R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}},)"
              R"("OWN_TREE_NEEDLES.TGA":{"albedo":"tree-needles.dds","orm":"orm.dds","two_sided":"flip",)"
-             R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}}})");
+             R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
+             R"("OWN_LS_GROUND.TGA":{"albedo":"ls-ground.dds","orm":"orm.dds"},)"
+             R"("OWN_LS_STONE.TGA":{"albedo":"ls-stone.dds","orm":"orm.dds"}})");
     }
 
   ~Fixture() {
@@ -1337,6 +1376,185 @@ void runGpuTest(const Fixture& fx) {
               "omni lamp shadow test scene must produce visible moving-lamp and dynamic-blocker shadow deltas");
       require(maeFlicker <= 0.5 && maeMoved <= 0.5 && maeDynIn <= 0.5 && maeDynOut <= 0.5,
               "VSM static omni cache + persistent pageData must match uncached VSM within 0.5/255 MAE across flicker, move, and dynamic overlay");
+    }
+
+    // Phase 5.2 contract: T_LANDSCAPE (.wcb v7 ClusterPages) rendered through VisBuffer
+    // (zero legacy DrawClusters, zero-RAM disk streaming from .wcb, analytical flatBit & derivatives).
+    {
+      constexpr uint32_t GN = 24u;
+      CookedChunkData cdata {};
+      std::vector<ClusterLod::Vertex> clVerts;
+      std::vector<ClusterLod::Triangle> clTris;
+      cdata.positions.reserve((GN + 1u) * (GN + 1u));
+      cdata.features.reserve((GN + 1u) * (GN + 1u));
+      clVerts.reserve((GN + 1u) * (GN + 1u));
+      for(uint32_t iz = 0; iz <= GN; ++iz) {
+        for(uint32_t ix = 0; ix <= GN; ++ix) {
+          const float u = float(ix) / float(GN);
+          const float v = float(iz) / float(GN);
+          const float wx = (u - 0.5f) * 900.f;
+          const float wz = (v - 0.5f) * 900.f;
+          const float wy = 45.f * std::sin(u * 4.5f) * std::cos(v * 3.5f) + 18.f * u;
+          const float dwdx = (45.f * 4.5f * std::cos(u * 4.5f) * std::cos(v * 3.5f) + 18.f) / 900.f;
+          const float dwdz = (-45.f * 3.5f * std::sin(u * 4.5f) * std::sin(v * 3.5f)) / 900.f;
+          Tempest::Vec3 n = Tempest::Vec3(-dwdx, 1.f, -dwdz);
+          n = Tempest::Vec3::normalize(n);
+          cdata.positions.push_back({wx, wy, wz, 0u});
+          cdata.features.push_back({u * 3.f, v * 3.f, 0xFFFFFFFFu, n.x, n.y, n.z, 0u});
+          ClusterLod::Vertex cv {};
+          cv.position = {wx, wy, wz};
+          cv.normal   = {n.x, n.y, n.z};
+          cv.uv       = {u * 3.f, v * 3.f};
+          cv.color    = 0xFFFFFFFFu;
+          clVerts.push_back(cv);
+          }
+        }
+      for(uint32_t iz = 0; iz < GN; ++iz) {
+        for(uint32_t ix = 0; ix < GN; ++ix) {
+          const uint32_t i00 = iz * (GN + 1u) + ix;
+          const uint32_t i10 = i00 + 1u;
+          const uint32_t i01 = i00 + (GN + 1u);
+          const uint32_t i11 = i01 + 1u;
+          const uint32_t matId = (ix < GN / 2u) ? 0u : 1u;
+          auto addTri = [&](uint32_t a, uint32_t b, uint32_t c) {
+            wcb::Triangle t {};
+            t.vertex[0] = a; t.vertex[1] = b; t.vertex[2] = c;
+            t.feature[0] = a; t.feature[1] = b; t.feature[2] = c;
+            t.material = matId;
+            t.order = uint32_t(cdata.triangles.size());
+            t.lightmap = -1;
+            cdata.triangles.push_back(t);
+            clTris.push_back({{a, b, c}, matId, false});
+            };
+          addTri(i00, i01, i10);
+          addTri(i10, i01, i11);
+          }
+        }
+
+      asset::Material mat0 {};
+      mat0.name = "LS_GROUND";
+      mat0.texture = "OWN_LS_GROUND.TGA";
+      mat0.color = {255, 255, 255, 255};
+      mat0.alpha_func = asset::AlphaFunction::NONE;
+      asset::Material mat1 {};
+      mat1.name = "LS_STONE";
+      mat1.texture = "OWN_LS_STONE.TGA";
+      mat1.color = {255, 255, 255, 255};
+      mat1.alpha_func = asset::AlphaFunction::NONE;
+      cdata.materials.push_back({0u, mat0});
+      cdata.materials.push_back({1u, mat1});
+      cdata.textureInput.materialCount = 2u;
+
+      std::vector<uint8_t> boundary(clVerts.size(), 0u);
+      const auto clGraph = ClusterLod::build(clVerts, clTris, boundary);
+      require(clGraph.clusters.size() >= 16u, "landscape parity mesh must build cluster hierarchy");
+
+      std::vector<wcb::VertexRef> wRefs;
+      wRefs.reserve(clGraph.vertices.size());
+      for(uint32_t vi = 0; vi < uint32_t(clGraph.vertices.size()); ++vi) {
+        if(vi < cdata.positions.size()) {
+          wRefs.push_back({vi, vi});
+          } else {
+          const auto& gv = clGraph.vertices[vi];
+          const uint32_t pIdx = uint32_t(cdata.positions.size());
+          const uint32_t fIdx = uint32_t(cdata.features.size());
+          cdata.positions.push_back({gv.position[0], gv.position[1], gv.position[2], wcb::None});
+          cdata.features.push_back({gv.uv[0], gv.uv[1], gv.color, gv.normal[0], gv.normal[1], gv.normal[2], wcb::None});
+          wRefs.push_back({pIdx, fIdx});
+          }
+        }
+      cdata.hierarchy.vertices      = wRefs;
+      cdata.hierarchy.clusters      = clGraph.clusters;
+      cdata.hierarchy.groups        = clGraph.groups;
+      cdata.hierarchy.vertexIndices = clGraph.vertexIndices;
+      cdata.hierarchy.indices       = clGraph.indices;
+
+      const auto wcbBytes = encodeCookedChunk(cdata, wcb::Version);
+      const auto wcbPath = fx.root / "landscape_visbuf_parity.wcb";
+      {
+        std::ofstream out(wcbPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(wcbBytes.data()), std::streamsize(wcbBytes.size()));
+      }
+      auto cooked = std::make_shared<CookedChunk>(CookedChunk::read(wcbPath, /*readHierarchy=*/true));
+      require(cooked->hasClusterPages() && !cooked->filePath().empty() && cooked->pageBlobFileOffset() > 0u,
+              "landscape parity .wcb v7 must roundtrip with ClusterPages and disk offset");
+
+      WorldChunkMesh chunkMesh {};
+      chunkMesh.mesh.vertices.reserve(cooked->positions().size());
+      for(const auto& p : cooked->positions())
+        chunkMesh.mesh.vertices.push_back({p.x, p.y, p.z});
+      chunkMesh.mesh.features.reserve(cooked->features().size());
+      for(const auto& f : cooked->features())
+        chunkMesh.mesh.features.push_back({{f.u, f.v}, f.light, {f.nx, f.ny, f.nz}});
+      chunkMesh.mesh.materials = {mat0, mat1};
+      chunkMesh.mesh.polygons.material_indices.reserve(cooked->triangles().size());
+      for(const auto& t : cooked->triangles())
+        chunkMesh.mesh.polygons.material_indices.push_back(t.material);
+      chunkMesh.clusterHierarchy = cooked;
+      chunkMesh.clusterMaterialIds = {0u, 1u};
+      const std::vector<uint32_t> matMap = {0u, 1u};
+
+      PackedMesh packed(chunkMesh, matMap);
+      require(packed.cookedChunk != nullptr && packed.subMeshes.size() == 2u &&
+              packed.subMeshes[0].pagedMaterial != uint32_t(-1) &&
+              packed.subMeshes[1].pagedMaterial != uint32_t(-1),
+              "PackedMesh(WorldChunkMesh) must expose cookedChunk and pagedMaterial per submesh");
+
+      auto renderLandscape = [&](bool lsVisOn, float swPx) -> Tempest::Pixmap {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setLandscapeVisBufferOverride(lsVisOn);
+        VisBuffer::setSwThresholdOverride(swPx);
+        Displacement::setEnabled(false);
+
+        WorldView lsView(packed, "LANDSCAPE_VISBUF.ZEN");
+        require(lsView.hasPagedVisBufferInstances() == lsVisOn,
+                "WorldView::hasPagedVisBufferInstances must reflect landscapeVisBufferEnabled for landscape-only worlds");
+        require(!lsView.hasPagedVisBufferInstances(1u << DrawCommands::Landscape),
+                "hiding DrawCommands::Landscape must filter out paged landscape VisBuffer instances");
+
+        services.game.view = &lsView;
+        camera.setPosition({0.f, 220.f, 520.f});
+        camera.setAngles({22.f, -90.f});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks += 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, lsView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        device.waitIdle();
+        return pix;
+        };
+
+      const auto lsVisHw = renderLandscape(true,  0.f);
+      const auto lsVisSw = renderLandscape(true,  64.f);
+      const auto lsLeg   = renderLandscape(false, 0.f);
+      VisBuffer::setLandscapeVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      int maxHwLeg = 0, maxHwSw = 0;
+      const double maeHwLeg = imageMae(lsVisHw, lsLeg,   0, 0, 256, 256, maxHwLeg);
+      const double maeHwSw  = imageMae(lsVisHw, lsVisSw, 0, 0, 256, 256, maxHwSw);
+      std::cout << "GPU landscape VisBuffer parity: hwVsLegacyMae=" << maeHwLeg << " (max=" << maxHwLeg
+                << ") hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw << ")\n";
+      require(maeHwLeg <= 0.5,
+              "landscape VisBuffer (HW) must match legacy T_LANDSCAPE DrawCommands within 0.5/255 MAE");
+      require(maeHwSw <= 0.5,
+              "landscape VisBuffer HW vs SW must match within 0.5/255 MAE");
     }
   }
 

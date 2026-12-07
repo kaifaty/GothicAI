@@ -1734,8 +1734,8 @@ void WorldView::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, in
   visuals.visibilityPass(cmd, pass, history, visBufferActive, skipVisEligible);
   }
 
-bool WorldView::hasPagedVisBufferInstances() const {
-  return ClusterPagePool::inst().hasVisBufferInstances(&visuals);
+bool WorldView::hasPagedVisBufferInstances(uint32_t hiddenTypes) const {
+  return ClusterPagePool::inst().hasVisBufferInstances(&visuals, hiddenTypes);
   }
 
 void WorldView::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {

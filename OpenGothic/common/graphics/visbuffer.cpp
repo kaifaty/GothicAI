@@ -22,6 +22,7 @@ using namespace Tempest;
 namespace {
 
 std::optional<bool>  gEnabledOverride;
+std::optional<bool>  gLandscapeVisBufferOverride;
 std::optional<bool>  gTreeVisBufferOverride;
 std::optional<float> gSwThresholdOverride;
 
@@ -67,6 +68,10 @@ void VisBuffer::setEnabledOverride(std::optional<bool> overrideValue) {
   gEnabledOverride = overrideValue;
   }
 
+void VisBuffer::setLandscapeVisBufferOverride(std::optional<bool> overrideValue) {
+  gLandscapeVisBufferOverride = overrideValue;
+  }
+
 void VisBuffer::setTreeVisBufferOverride(std::optional<bool> overrideValue) {
   gTreeVisBufferOverride = overrideValue;
   }
@@ -109,6 +114,15 @@ bool VisBuffer::enabled() {
   if(gEnabledOverride.has_value())
     return *gEnabledOverride;
   static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER", "visBuffer", true);
+  return on;
+  }
+
+bool VisBuffer::landscapeVisBufferEnabled() {
+  if(!enabled())
+    return false;
+  if(gLandscapeVisBufferOverride.has_value())
+    return *gLandscapeVisBufferOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_LANDSCAPE_VISBUFFER", "landscapeVisBuffer", true);
   return on;
   }
 
@@ -687,6 +701,9 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     }
   cmd.setBinding(14, pool.treePoseMetaSsbo());
   cmd.setBinding(15, pool.treePosesSsbo());
+  cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+  if(Shaders::options().doMaterialMaps)
+    cmd.setBinding(17, scene.grassBorder != nullptr ? *scene.grassBorder : scene.grassBorderNone);
   cmd.setPushData(push);
   cmd.setPipeline(pso);
   cmd.draw(nullptr, 0, 3);

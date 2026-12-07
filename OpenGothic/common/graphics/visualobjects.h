@@ -100,7 +100,7 @@ class VisualObjects final {
     // texturePosition: a landscape package's chunk; texel: its triangles' UV density and world bounds
     Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster, DrawCommands::Type type,
                const Tempest::Vec3* texturePosition = nullptr, const TexelDensity* texel = nullptr,
-               std::span<const PackedMesh::ClusterLevel> levels = {});
+               std::span<const PackedMesh::ClusterLevel> levels = {}, uint32_t pagedMaterial = uint32_t(-1));
     // All Items referencing the mesh must have been released first.
     void   invalidate(const StaticMesh& mesh);
     void   setTextureResidency(ChunkResidency* residency);

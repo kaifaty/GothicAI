@@ -11,6 +11,7 @@
 #include <fstream>
 #include <string_view>
 
+#include "graphics/drawcommands.h"
 #include "graphics/shaders.h"
 #include "resources.h"
 #include "settings.h"
@@ -496,6 +497,37 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   return handle;
   }
 
+std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerLandscapeAsset(ClusterPages::Asset&& asset,
+                                                                                const std::filesystem::path& filePath,
+                                                                                uint64_t pageBlobFileOffset) {
+  if(asset.pages.empty() || asset.bvhNodes.empty() || asset.rootPageCount == 0u)
+    return nullptr;
+  MeshClusterLod::PagedMetadata meta;
+  meta.filePath           = filePath;
+  meta.pageBlobFileOffset = pageBlobFileOffset;
+  meta.positionStep       = asset.positionStep;
+  meta.clusterCount       = asset.clusterCount;
+  meta.groups             = std::move(asset.groups);
+  meta.groupChildPage     = std::move(asset.groupChildPage);
+  meta.bvhNodes           = std::move(asset.bvhNodes);
+  meta.pages              = std::move(asset.pages);
+  meta.pageDeps           = std::move(asset.pageDeps);
+  if(filePath.empty()) {
+    // In-memory cooked chunk (e.g. unit test without disk .wcb): upload all pages as root pages.
+    meta.rootPageCount = uint32_t(meta.pages.size());
+    meta.rootPagesBlob = std::move(asset.pageBlob);
+    } else {
+    meta.rootPageCount = asset.rootPageCount;
+    size_t rootEnd = 0u;
+    for(uint32_t pid = 0u; pid < meta.rootPageCount && pid < meta.pages.size(); ++pid)
+      rootEnd = std::max(rootEnd, size_t(meta.pages[pid].blobOffset) + size_t(meta.pages[pid].byteSize));
+    if(rootEnd > asset.pageBlob.size())
+      return nullptr;
+    meta.rootPagesBlob.assign(asset.pageBlob.begin(), asset.pageBlob.begin() + ptrdiff_t(rootEnd));
+    }
+  return registerAsset(std::move(meta), {});
+  }
+
 void ClusterPagePool::unregisterAsset(uint32_t assetId) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(assetId >= assets_.size() || !assets_[assetId].alive)
@@ -732,12 +764,18 @@ bool ClusterPagePool::hasActiveInstances(const void* ownerTag) const {
   return false;
   }
 
-bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag) const {
+bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag, uint32_t hiddenTypes) const {
   std::lock_guard<std::mutex> lk(mutex_);
+  const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
+  const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
   for(size_t i=0; i<instancesCpu_.size(); ++i) {
-    if((instancesCpu_[i].flags & 9u) != 9u)
+    const uint32_t f = instancesCpu_[i].flags;
+    if((f & 9u) != 9u)
       continue;
-    if((instancesCpu_[i].flags & 4u) != 0u)
+    if((f & 4u) != 0u)
+      continue;
+    const bool isLand = (f & 2u) != 0u;
+    if(isLand ? hideLandscape : hideStatic)
       continue;
     if(ownerTag != nullptr && (i >= instanceOwners_.size() || instanceOwners_[i] != ownerTag))
       continue;
@@ -1241,7 +1279,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
                                float visSwThresholdPx,
                                bool skipVisEligible,
                                bool visOnly,
-                               const Texture2d* prevHiZ) {
+                               const Texture2d* prevHiZ,
+                               uint32_t hiddenTypes) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
@@ -1281,7 +1320,9 @@ void ClusterPagePool::cullView(const void* ownerTag,
   const auto& visIdxBuf   = routeVis ? visIndexListsGpu_   : dummySsbo_;
   const auto& visDisocBuf = routeVis ? visDisoccludedGpu_  : dummySsbo_;
 
-  const bool mainOrHiZ = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
+  const bool mainOrHiZ     = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
+  const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
+  const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
   const uint32_t flags = (emitFeedback ? 1u : 0u) |
                          ((lodDebug & 1u) << 1u) |
                          ((lodDebug & 2u) << 1u) |
@@ -1292,7 +1333,9 @@ void ClusterPagePool::cullView(const void* ownerTag,
                          (skipVisEligible ? 256u : 0u) |
                          (visOnly ? 512u : 0u) |
                          (usePrevHiZ ? 1024u : 0u) |
-                         (routeDisp ? 2048u : 0u);
+                         (routeDisp ? 2048u : 0u) |
+                         (hideStatic ? 16384u : 0u) |
+                         (hideLandscape ? 32768u : 0u);
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
@@ -1592,15 +1635,19 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
                               float lodHeight,
                               const Vec4& lodCamera,
                               const Vec4& lodForwardAndGuard,
-                              uint32_t casterMask) {
+                              uint32_t casterMask,
+                              uint32_t hiddenTypes) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
 
   ensureDummyBuffers();
-  const bool vsmDispOn = Displacement::enabled() && Shaders::options().doMaterialMaps &&
-                         !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
-  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u);
+  const bool vsmDispOn     = Displacement::enabled() && Shaders::options().doMaterialMaps &&
+                             !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
+  const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
+  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u) |
+                             (hideStatic ? 16384u : 0u) | (hideLandscape ? 32768u : 0u);
   const StorageBuffer& dispClBuf  = vsmDispOn ? vsmDispClustersGpu_ : dummySsbo_;
   const StorageBuffer& dispIndBuf = vsmDispOn ? vsmDispIndGpu_      : dummySsbo_;
 

@@ -316,6 +316,9 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
   const PagedInstance inst = pagedInstances[task.pagedInstIdx];
   if((inst.flags & 1u) == 0u)
     return;
+  const bool isLandscape = (inst.flags & 2u) != 0u;
+  if(isLandscape ? ((push.flags & 32768u) != 0u) : ((push.flags & 16384u) != 0u))
+    return;
 #if defined(VSM)
   if(vsm.header.pageCount == 0u)
     return;

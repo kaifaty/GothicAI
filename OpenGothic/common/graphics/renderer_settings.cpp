@@ -16,6 +16,7 @@
 #include "graphics/clothgpu.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
+#include "graphics/visbuffer.h"
 
 using namespace Tempest;
 
@@ -512,6 +513,12 @@ void Renderer::setupSettings() {
     VsmCache::setOmniCacheEnabled(vsmOmniOn);
     Log::i("render: vsm omni cache = ", vsmOmniOn ? "on" : "off",
            omniEnv ? " by OPENGOTHIC_VSM_OMNI_CACHE" : " by [INTERNAL] vsmOmniCache");
+  }
+  {
+    const char* envLsVis = std::getenv("OPENGOTHIC_LANDSCAPE_VISBUFFER");
+    const bool  lsVisOn  = VisBuffer::landscapeVisBufferEnabled();
+    Log::i("render: landscape visbuffer = ", lsVisOn ? "on" : "off",
+           (envLsVis!=nullptr && *envLsVis!='\0') ? " by OPENGOTHIC_LANDSCAPE_VISBUFFER" : " by [INTERNAL] landscapeVisBuffer");
   }
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins

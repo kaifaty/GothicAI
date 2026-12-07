@@ -247,6 +247,12 @@ vec3 mappedNormal(vec3 normal, vec3 dpdx, vec3 dpdy, vec2 duvdx, vec2 duvdy, vec
   return normalize(mat3(t * inversesqrt(len2), b * inversesqrt(len2), n) * tangentNormal);
   }
 
+vec3 mappedNormal(vec3 normal, vec3 dpdx, vec3 dpdy, vec2 duvdx, vec2 duvdy, vec4 tex) {
+  vec2 xy = tex.ag * 2.0 - 1.0; // DXT5nm: X in alpha, Y in green (linear).
+  vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
+  return mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal);
+  }
+
 vec2 antitileSlope(uint tId, AntitileCell cell) {
   nonuniformEXT uint texId = tId;
   vec4 nm = textureGrad(sampler2D(textureNormal[texId], samplerMain), cell.uv,
@@ -270,7 +276,15 @@ float emberBreath(vec3 pos) {
   const float b = sin((pos.x - pos.z) * 0.11 + pos.y * 0.3 + t * 1.9);
   return 0.775 + 0.225 * (0.6 * a + 0.4 * b);
   }
+
+#define L_GrassBorder 17u
+#include "grass/grass_ground.glsl"
+#include "grass/grass_track.glsl"
 #endif
+
+#define VIS_RESOLVE 1
+#define L_LandscapeSeam 16u
+#include "materials/landscape_blend.glsl"
 
 void main() {
   const ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -579,13 +593,33 @@ void main() {
     diffuseTexId = bucket[bucketId].diffuseFrames +
                    (scene.tickCount32 / bucket[bucketId].frameDuration) % bucket[bucketId].frameCount;
 
+  const bool isLandscape = !hasInst;
+  const vec3 flatCross   = isLandscape ? cross(dpdx, dpdy) : vec3(0.0);
+  const bool flatBit     = isLandscape && dot(flatCross, flatCross) > 1e-20 &&
+                           (dot(normalize(flatCross), scene.sunDir) <= 0.01);
+
 #if defined(MATERIAL_MAPS)
   const uint bFlags = bucket[bucketId].flags;
+  GrassLayer grassLayer;
+  float sward = -1.0, grassStrip = 0.0;
+  const uint extraHints = BK_HAIR | BK_STRAND | BK_EYE | BK_FOLIAGE | BK_CROWN | BK_PROJECTION;
+  const bool probePaint = isLandscape &&
+                          (scene.viewFlags & GrassPartGroundPaint) != 0u &&
+                          (bFlags & (BK_GROUND | BK_VERGE)) != 0u &&
+                          (bFlags & extraHints) == 0u &&
+                          bucket[bucketId].emissive <= 0.0;
+  if(probePaint)
+    sward = grassOwnLayers(bucket[bucketId], pos, normal, dpdx, dpdy, grassLayer, grassStrip);
+  const bool skipPaint = probePaint && sward >= 0.0 && grassLayer.share == 1.0;
+
   const bool isAntitile = (bFlags & (BK_MATERIAL_MAPS | BK_ANTITILE)) == (BK_MATERIAL_MAPS | BK_ANTITILE);
   Projection proj;
-  visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
+  if(!skipPaint)
+    visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
+  else
+    proj.on = false;
   float pomHeight = 1.0;
-  if((scene.viewFlags2 & VF2_PARALLAX) != 0u &&
+  if(!skipPaint && (scene.viewFlags2 & VF2_PARALLAX) != 0u &&
      (bFlags & (BK_PARALLAX | BK_ORM)) == (BK_PARALLAX | BK_ORM) &&
      !isAntitile && !proj.on) {
     const float pomScale = bucket[bucketId].parallaxScale * scene.pomParams.x;
@@ -616,10 +650,12 @@ void main() {
       }
     }
 
-  vec4 t;
+  vec4 t = vec4(0.0);
   AntitileCell atA, atB, atC;
   vec3 atWeights = vec3(1.0, 0.0, 0.0);
-  if(isAntitile) {
+  if(skipPaint) {
+    t = vec4(0.0, 0.0, 0.0, 1.0);
+    } else if(isAntitile) {
     const float cellSize = bucket[bucketId].antitileCell;
     vec2 grid = uv / cellSize;
     vec2 skew = vec2(grid.x - grid.y * 0.57735026919, grid.y * 1.15470053838);
@@ -663,13 +699,14 @@ void main() {
 #endif
 
   outDiffuse.rgb = t.rgb;
-  outDiffuse.a   = 0.0; // Solid static object hint bits == 0 (matches encodeHintBits())
+  outDiffuse.a   = flatBit ? (2.0 / 255.0) : 0.0; // Matches encodeHintBits() (bit 1 = flat landscape)
   outNormal      = encodeNormal(normal);
   outMotion      = motion;
 
 #if defined(MATERIAL_MAPS)
   outOrm = vec4(1.0, 1.0, 0.0, (bFlags & BK_MATERIAL_MAPS) != 0u ? 1.0 : 0.0);
   nonuniformEXT uint mapTexId = bucketId;
+  if(!skipPaint) {
   if(isAntitile) {
     const bool hasNormal = (bFlags & BK_NORMAL) != 0u;
     const bool hasOrm    = (bFlags & BK_ORM) != 0u;
@@ -718,6 +755,9 @@ void main() {
         }
       }
     }
+
+  if(isLandscape)
+    applyLandscapeBlend(bucketId, pos, normal, dpdx, dpdy, uv, duvdx, duvdy, outDiffuse, outNormal, outOrm);
 
   if((scene.viewFlags & VF_SPECULAR_AA) != 0u && outOrm.a > 0.5) {
     const float nLen = max(length(normal), 1e-6);
@@ -778,7 +818,24 @@ void main() {
         }
       }
     }
+  } // !skipPaint
+
+  if(isLandscape) {
+    const Bucket lMat = bucket[bucketId];
+    if((bFlags & (BK_GROUND | BK_VERGE | BK_TRACK)) != 0u) {
+      if(!probePaint)
+        sward = grassOwnLayers(lMat, pos, normal, dpdx, dpdy, grassLayer, grassStrip);
+      grassOwnGround(lMat, sward, grassLayer, grassStrip, uv, duvdx, duvdy,
+                     pos, normal, dpdx, dpdy, outDiffuse, outNormal, outOrm);
+      applyLandscapeBlendAfterGrass(bucketId, pos, normal, dpdx, dpdy,
+                                    uv, duvdx, duvdy, outDiffuse, outNormal, outOrm);
+      }
+    if(sward > -1.5 && ((bFlags & BK_GRASS) != 0u || sward > 0.0))
+      grassGround(lMat.foliage, pos, normal, sward, outDiffuse, outNormal, outOrm);
+    }
 #else
+  if(isLandscape)
+    applyLandscapeBlend(bucketId, pos, normal, dpdx, dpdy, uv, duvdx, duvdy, outDiffuse, outNormal);
   if((bucket[bucketId].flags & BK_FOLIAGE) != 0u && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) {
     if(foliageTranslucency(bucket[bucketId].foliage) > 0.0)
       outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;

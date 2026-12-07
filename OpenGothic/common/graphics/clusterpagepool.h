@@ -314,6 +314,9 @@ class ClusterPagePool final {
 
     std::shared_ptr<Asset> registerAsset(MeshClusterLod::PagedMetadata&& meta,
                                          std::vector<uint32_t> submeshMaxClusters);
+    std::shared_ptr<Asset> registerLandscapeAsset(ClusterPages::Asset&& asset,
+                                                  const std::filesystem::path& filePath,
+                                                  uint64_t pageBlobFileOffset);
 
     uint32_t addInstance(const void* ownerTag, const Asset& asset, uint32_t instanceId, uint32_t bucketId,
                          uint32_t commandId, uint32_t materialIndex, bool isLandscape = false,
@@ -326,7 +329,7 @@ class ClusterPagePool final {
     void     removeInstance(uint32_t pagedInstanceId);
 
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
-    bool     hasVisBufferInstances(const void* ownerTag = nullptr) const;
+    bool     hasVisBufferInstances(const void* ownerTag = nullptr, uint32_t hiddenTypes = 0u) const;
     Stats    stats() const;
 
     const Tempest::StorageBuffer& poolSsbo() const;
@@ -378,7 +381,8 @@ class ClusterPagePool final {
                   float visSwThresholdPx = 0.f,
                   bool skipVisEligible = false,
                   bool visOnly = false,
-                  const Tempest::Texture2d* prevHiZ = nullptr);
+                  const Tempest::Texture2d* prevHiZ = nullptr,
+                  uint32_t hiddenTypes = 0u);
     void retestVisDisoccluded(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                               const SceneGlobals& scene,
                               const Tempest::StorageBuffer& visClusters,
@@ -404,7 +408,8 @@ class ClusterPagePool final {
                  float lodHeight,
                  const Tempest::Vec4& lodCamera,
                  const Tempest::Vec4& lodForwardAndGuard,
-                 uint32_t casterMask = 0u);
+                 uint32_t casterMask = 0u,
+                 uint32_t hiddenTypes = 0u);
     void recordFeedbackReadback(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void resetDevice();
 

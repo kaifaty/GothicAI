@@ -327,6 +327,9 @@ bool loadInstanceState(const PagedInstance inst,
   fatnessPad = 0.0;
   if((inst.flags & 1u) == 0u || inst.bvhRootNode == INVALID_INDEX)
     return false;
+  const bool isLandscape = (inst.flags & 2u) != 0u;
+  if(isLandscape ? ((push.flags & 32768u) != 0u) : ((push.flags & 16384u) != 0u))
+    return false;
   if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
     return false;
   if((push.flags & 256u) != 0u && (inst.flags & 8u) != 0u)
