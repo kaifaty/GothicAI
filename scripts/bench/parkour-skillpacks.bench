@@ -1,0 +1,71 @@
+# Phase 2B live hero Active Ragdoll Skill Packs bench (run with OPENGOTHIC_PARKOUR_SKILLPACKS=1):
+# 1) Open flat Khorinis cobblestones: calm stand -> smooth walk -> run -> calm stop (loco.parkournet)
+# 2) Open flat Khorinis cobblestones: forward parkour roll -> 1-stage upright handoff (acrobatics -> loco)
+# 3) Coragon's tavern table (~79 cm): mantle onto table top -> calm stand (climb -> loco)
+# @timeout 240
+seed 73401
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+walkmode walk
+
+# Case 1: Wide flat sunlit field — full body & feet visible (stand -> walk -> stop)
+label parkour-loco
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 600
+clear 3000
+face -145
+watch player
+cam follow 340 130 200
+wait 500
+rec parkour-loco
+wait 900
+walkmode walk
+hold forward 2200
+wait 2200
+wait 1400
+pos
+stop
+
+# Case 2: Forward parkour roll -> 1-stage seamless handoff to calm stand
+label parkour-roll
+release all
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 600
+clear 3000
+face -145
+watch player
+cam follow 340 130 200
+wait 400
+walkmode run
+rec parkour-roll
+hold forward 700
+wait 400
+tap dodge
+wait 2800
+pos
+stop
+
+# Case 3: Coragon's tavern table mantle -> calm stand on top
+label parkour-table
+release all
+character prop table
+clear 3000
+goto pos 8470 128 1215
+wait 500
+face 90
+walkmode run
+watch player
+cam at 8770 250 1310 8470 210 1360
+wait 500
+rec parkour-table
+hold forward 550
+wait 250
+tap jump
+wait 2600
+pos
+stop
+character cleanup

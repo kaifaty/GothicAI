@@ -160,8 +160,11 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
                                          movement.turnRightLeft.value());
     return;
     }
-  if(a==Action::Dodge)
+  if(a==Action::Dodge) {
+    if(pl!=nullptr && pl->isParkourSkillpacksActive())
+      pl->tryTriggerParkourManeuver(true);
     return;
+    }
   if(pl!=nullptr && a==Action::Jump && Settings::physicsFlags().traversal)
     pl->bufferTraversalJump();
 
@@ -1111,6 +1114,21 @@ void PlayerControl::implMove(uint64_t dt) {
         actrl[ActRight]  = false;
         }
       }
+    }
+
+  if(pl.isParkourSkillpacksActive()) {
+    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
+    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
+    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    pl.setParkourControlInput(fwd, str, wlk, pl.rotationRad());
+    if(ctrl[Action::Dodge]) {
+      pl.tryTriggerParkourManeuver(true);
+      ctrl[Action::Dodge] = false;
+      } else if(ctrl[Action::Jump]) {
+      pl.tryTriggerParkourManeuver(false);
+      ctrl[Action::Jump] = false;
+      }
+    return;
     }
 
   if(this->wantsToStrafeLeft()) {

@@ -1173,6 +1173,7 @@ struct Ragdoll::Impl final {
   std::vector<JPH::Quat> fadeTargets;
   std::unique_ptr<RagdollBrace::Rig> brace;
   std::unique_ptr<RagdollFall> fall;
+  std::unique_ptr<Parkour::RagdollController> parkour;
   std::optional<RagdollBrace::Report> preservedBraceReport;
   std::vector<JPH::Quat> preGetupTargets;
   float preGetupAge=-1.f, preGetupDuration=0.18f;
@@ -1803,6 +1804,10 @@ void Ragdoll::prepareKinematicStep(float deltaSeconds, float targetFraction) {
     impl->hits.clear();
     }
   if(!impl->kinematic) {
+    if(impl->parkour) {
+      impl->parkour->fixedStep(deltaSeconds,*impl->native,system);
+      return;
+      }
     if(impl->preGetupAge>=0.f) {
       impl->stepPreGetup(deltaSeconds);
       return;
@@ -2226,6 +2231,37 @@ void Ragdoll::endBrace() {
   impl->clearPreGetup();
   if(hadFall && valid() && !impl->kinematic && impl->rig->v2) { impl->knockedOff=false; impl->startFade(impl->world->physicsSystem()); }
   }
+
+bool Ragdoll::attachParkourController(std::unique_ptr<Parkour::SkillRouter> router,
+                                      Parkour::SkillRouter::GroundHeightFn groundZ) {
+  if(!valid() || impl->kinematic || !router || !impl->rig || !impl->rig->humanoid) return false;
+  std::vector<BoneRole> roles;
+  std::vector<JPH::Quat> bindRots;
+  std::vector<JPH::Vec3> bindPos;
+  roles.reserve(impl->rig->parts.size());
+  bindRots.reserve(impl->rig->parts.size());
+  bindPos.reserve(impl->rig->parts.size());
+  for(const auto& p : impl->rig->parts) {
+    roles.push_back(p.role);
+    bindRots.push_back(p.bind.GetQuaternion().Normalized());
+    bindPos.push_back(p.bind.GetTranslation());
+    }
+  impl->parkour = std::make_unique<Parkour::RagdollController>(std::move(router), std::move(groundZ), roles, bindRots, bindPos);
+  setAllowSleeping(false);
+  return true;
+  }
+void Ragdoll::detachParkourController() { if(impl) impl->parkour.reset(); }
+bool Ragdoll::hasParkourController() const { return valid() && impl->parkour!=nullptr; }
+void Ragdoll::setParkourCommand(const Parkour::StepCommand& cmd) { if(hasParkourController()) impl->parkour->setCommand(cmd); }
+bool Ragdoll::requestParkourManeuver(Parkour::ManeuverKind kind, float obstacleHeightM,
+                                     const Parkour::Vec3f& anchorPosPolicy, float anchorYawRad) {
+  return hasParkourController() && impl->parkour->requestManeuver(kind, obstacleHeightM, anchorPosPolicy, anchorYawRad);
+  }
+void Ragdoll::setParkourSkillEnabled(Parkour::SkillBit bit, bool enabled) {
+  if(hasParkourController()) impl->parkour->setSkillEnabled(bit, enabled);
+  }
+bool Ragdoll::parkourInManeuver() const { return hasParkourController() && impl->parkour->inManeuver(); }
+uint8_t Ragdoll::parkourActiveSkillBit() const { return hasParkourController() ? impl->parkour->activeSkillBit() : 0; }
 
 std::vector<RagdollBrace::MotorProbe> Ragdoll::motorProbes() const {
   if(!valid() || impl->kinematic) return {};

@@ -186,9 +186,12 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
       profile.set(role, id);
     };
 
-  // Priority order in every list: Gothic BIP01 -> UE/MPFB game_engine -> Mixamo -> VRM/Godot/Generic.
+  // Priority order in every list: X-SOMA (canonical) -> UE/MPFB game_engine -> Mixamo -> VRM/Generic -> legacy BIP01 (deprecated).
+  const bool hasSomaLegs =
+    findFirstNormalized(norm, {"leftshin", "left_shin", "rightshin", "right_shin"}) != Invalid;
+
   pick(BoneRole::Root, {
-    "bip01", "root", "armature", "skeleton_root", "character_root",
+    "root", "armature", "skeleton_root", "character_root", "bip01",
     });
   if(profile.find(BoneRole::Root) == Invalid && parents.size() == nodeNames.size()) {
     for(size_t i = 0; i < parents.size(); ++i)
@@ -199,19 +202,31 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
     }
 
   pick(BoneRole::Pelvis, {
-    "bip01_pelvis", "pelvis", "hips", "c_hips", "hip", "root_pelvis",
+    "hips", "pelvis", "bip01_pelvis", "c_hips", "hip", "root_pelvis",
     });
-  pick(BoneRole::Spine, {
-    "bip01_spine", "spine_01", "spine", "spine1", "c_spine", "lower_spine",
-    });
-  pick(BoneRole::Spine1, {
-    "bip01_spine1", "spine_02", "spine1", "spine2", "c_spine1",
-    });
-  pick(BoneRole::Chest, {
-    "bip01_spine2", "spine_03", "chest", "spine2", "upper_chest", "upperchest", "c_chest",
-    });
+  // X-SOMA uses Spine1 -> Spine2 -> Chest (without an unnumbered "Spine").
+  const bool hasSomaSpine =
+    findFirstNormalized(norm, {"spine1"}) != Invalid &&
+    findFirstNormalized(norm, {"spine2"}) != Invalid &&
+    findFirstNormalized(norm, {"chest"}) != Invalid &&
+    findFirstNormalized(norm, {"spine"}) == Invalid;
+  if(hasSomaSpine) {
+    pick(BoneRole::Spine,  {"spine1"});
+    pick(BoneRole::Spine1, {"spine2"});
+    pick(BoneRole::Chest,  {"chest"});
+    } else {
+    pick(BoneRole::Spine, {
+      "bip01_spine", "spine_01", "spine", "spine1", "c_spine", "lower_spine",
+      });
+    pick(BoneRole::Spine1, {
+      "bip01_spine1", "spine_02", "spine1", "spine2", "c_spine1",
+      });
+    pick(BoneRole::Chest, {
+      "bip01_spine2", "spine_03", "chest", "spine2", "upper_chest", "upperchest", "c_chest",
+      });
+    }
   pick(BoneRole::UpperChest, {
-    "spine_04", "upper_chest", "upperchest", "spine_03", "bip01_spine2", "chest",
+    "spine_04", "upper_chest", "upperchest", "spine_03", "chest", "bip01_spine2",
     });
   // When a 2-spine rig uses spine_01 + spine_02 without spine_03, promote spine_02 to Chest.
   if(profile.find(BoneRole::Chest) == Invalid) {
@@ -226,86 +241,96 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
     profile.set(BoneRole::Spine, profile.find(BoneRole::Spine1));
 
   pick(BoneRole::Neck, {
-    "bip01_neck", "neck_01", "neck", "c_neck", "neck1",
+    "neck1", "neck_01", "neck", "bip01_neck", "c_neck",
     });
   pick(BoneRole::Head, {
-    "bip01_head", "head", "c_head", "head_01", "skull",
+    "head", "bip01_head", "c_head", "head_01", "skull",
     });
   pick(BoneRole::Jaw, {
-    "bip01_kiefer", "jaw", "c_jaw", "kiefer", "lower_jaw",
+    "jaw", "bip01_kiefer", "c_jaw", "kiefer", "lower_jaw",
     });
   pick(BoneRole::LeftEye, {
-    "eye_l", "lefteye", "left_eye", "l_eye",
+    "lefteye", "left_eye", "eye_l", "l_eye",
     });
   pick(BoneRole::RightEye, {
-    "eye_r", "righteye", "right_eye", "r_eye",
+    "righteye", "right_eye", "eye_r", "r_eye",
     });
 
   // Left arm
   pick(BoneRole::LeftClavicle, {
-    "bip01_l_clavicle", "clavicle_l", "leftshoulder", "left_shoulder", "l_clavicle", "shoulder_l",
+    "leftshoulder", "left_shoulder", "clavicle_l", "bip01_l_clavicle", "l_clavicle", "shoulder_l",
     });
   pick(BoneRole::LeftUpperArm, {
-    "bip01_l_upperarm", "upperarm_l", "leftarm", "leftupperarm", "left_upper_arm", "upper_arm_l", "l_upperarm", "arm_l",
+    "leftarm", "leftupperarm", "left_upper_arm", "upperarm_l", "bip01_l_upperarm", "upper_arm_l", "l_upperarm", "arm_l",
     });
   pick(BoneRole::LeftLowerArm, {
-    "bip01_l_forearm", "lowerarm_l", "leftforearm", "leftlowerarm", "left_lower_arm", "forearm_l", "lower_arm_l", "l_forearm",
+    "leftforearm", "leftlowerarm", "left_lower_arm", "lowerarm_l", "bip01_l_forearm", "forearm_l", "lower_arm_l", "l_forearm",
     });
   pick(BoneRole::LeftHand, {
-    "bip01_l_hand", "hand_l", "lefthand", "left_hand", "l_hand",
+    "lefthand", "left_hand", "hand_l", "bip01_l_hand", "l_hand",
     });
   pick(BoneRole::LeftFinger, {
-    "bip01_l_finger0", "bip01_l_finger", "index_01_l", "middle_01_l", "lefthandindex1", "left_index_proximal", "finger_l",
+    "lefthandindex1", "lefthandmiddle1", "lefthandmiddleend", "index_01_l", "middle_01_l",
+    "left_index_proximal", "finger_l", "bip01_l_finger0", "bip01_l_finger",
     });
 
   // Right arm
   pick(BoneRole::RightClavicle, {
-    "bip01_r_clavicle", "clavicle_r", "rightshoulder", "right_shoulder", "r_clavicle", "shoulder_r",
+    "rightshoulder", "right_shoulder", "clavicle_r", "bip01_r_clavicle", "r_clavicle", "shoulder_r",
     });
   pick(BoneRole::RightUpperArm, {
-    "bip01_r_upperarm", "upperarm_r", "rightarm", "rightupperarm", "right_upper_arm", "upper_arm_r", "r_upperarm", "arm_r",
+    "rightarm", "rightupperarm", "right_upper_arm", "upperarm_r", "bip01_r_upperarm", "upper_arm_r", "r_upperarm", "arm_r",
     });
   pick(BoneRole::RightLowerArm, {
-    "bip01_r_forearm", "lowerarm_r", "rightforearm", "rightlowerarm", "right_lower_arm", "forearm_r", "lower_arm_r", "r_forearm",
+    "rightforearm", "rightlowerarm", "right_lower_arm", "lowerarm_r", "bip01_r_forearm", "forearm_r", "lower_arm_r", "r_forearm",
     });
   pick(BoneRole::RightHand, {
-    "bip01_r_hand", "hand_r", "righthand", "right_hand", "r_hand",
+    "righthand", "right_hand", "hand_r", "bip01_r_hand", "r_hand",
     });
   pick(BoneRole::RightFinger, {
-    "bip01_r_finger0", "bip01_r_finger", "index_01_r", "middle_01_r", "righthandindex1", "right_index_proximal", "finger_r",
+    "righthandindex1", "righthandmiddle1", "righthandmiddleend", "index_01_r", "middle_01_r",
+    "right_index_proximal", "finger_r", "bip01_r_finger0", "bip01_r_finger",
     });
 
-  // Legs (humanoid legs OR quadruped hind legs)
-  pick(BoneRole::LeftThigh, {
-    "bip01_l_thigh", "thigh_l", "leftupleg", "leftupperleg", "left_upper_leg", "l_thigh", "upper_leg_l",
-    "leg_bl_upper", "hind_leg_l_upper", "back_leg_l_upper", "rear_leg_l_upper",
-    });
-  pick(BoneRole::LeftCalf, {
-    "bip01_l_calf", "calf_l", "leftleg", "leftlowerleg", "left_lower_leg", "l_calf", "lower_leg_l", "shin_l",
-    "leg_bl_lower", "hind_leg_l_lower", "back_leg_l_lower", "rear_leg_l_lower",
-    });
+  // Legs (humanoid legs OR quadruped hind legs).
+  // In X-SOMA, LeftLeg/RightLeg are thighs and LeftShin/RightShin are calves;
+  // in Mixamo, LeftUpLeg/RightUpLeg are thighs and LeftLeg/RightLeg are calves.
+  if(hasSomaLegs) {
+    pick(BoneRole::LeftThigh,  {"leftleg", "left_leg", "leftthigh", "left_thigh"});
+    pick(BoneRole::LeftCalf,   {"leftshin", "left_shin", "leftcalf", "left_calf"});
+    pick(BoneRole::RightThigh, {"rightleg", "right_leg", "rightthigh", "right_thigh"});
+    pick(BoneRole::RightCalf,  {"rightshin", "right_shin", "rightcalf", "right_calf"});
+    } else {
+    pick(BoneRole::LeftThigh, {
+      "thigh_l", "leftupleg", "leftupperleg", "left_upper_leg", "bip01_l_thigh", "l_thigh", "upper_leg_l",
+      "leg_bl_upper", "hind_leg_l_upper", "back_leg_l_upper", "rear_leg_l_upper",
+      });
+    pick(BoneRole::LeftCalf, {
+      "calf_l", "leftleg", "leftlowerleg", "left_lower_leg", "bip01_l_calf", "l_calf", "lower_leg_l", "shin_l",
+      "leg_bl_lower", "hind_leg_l_lower", "back_leg_l_lower", "rear_leg_l_lower",
+      });
+    pick(BoneRole::RightThigh, {
+      "thigh_r", "rightupleg", "rightupperleg", "right_upper_leg", "bip01_r_thigh", "r_thigh", "upper_leg_r",
+      "leg_br_upper", "hind_leg_r_upper", "back_leg_r_upper", "rear_leg_r_upper",
+      });
+    pick(BoneRole::RightCalf, {
+      "calf_r", "rightleg", "rightlowerleg", "right_lower_leg", "bip01_r_calf", "r_calf", "lower_leg_r", "shin_r",
+      "leg_br_lower", "hind_leg_r_lower", "back_leg_r_lower", "rear_leg_r_lower",
+      });
+    }
   pick(BoneRole::LeftFoot, {
-    "bip01_l_foot", "foot_l", "leftfoot", "left_foot", "l_foot",
+    "leftfoot", "left_foot", "foot_l", "bip01_l_foot", "l_foot",
     "leg_bl_paw", "paw_bl", "hind_paw_l", "back_foot_l",
     });
   pick(BoneRole::LeftToe, {
-    "bip01_l_toe0", "bip01_l_toe", "ball_l", "lefttoebase", "lefttoes", "left_toes", "toe_l", "l_toe", "toe_bl",
-    });
-
-  pick(BoneRole::RightThigh, {
-    "bip01_r_thigh", "thigh_r", "rightupleg", "rightupperleg", "right_upper_leg", "r_thigh", "upper_leg_r",
-    "leg_br_upper", "hind_leg_r_upper", "back_leg_r_upper", "rear_leg_r_upper",
-    });
-  pick(BoneRole::RightCalf, {
-    "bip01_r_calf", "calf_r", "rightleg", "rightlowerleg", "right_lower_leg", "r_calf", "lower_leg_r", "shin_r",
-    "leg_br_lower", "hind_leg_r_lower", "back_leg_r_lower", "rear_leg_r_lower",
+    "lefttoebase", "lefttoes", "left_toes", "ball_l", "bip01_l_toe0", "bip01_l_toe", "toe_l", "l_toe", "toe_bl",
     });
   pick(BoneRole::RightFoot, {
-    "bip01_r_foot", "foot_r", "rightfoot", "right_foot", "r_foot",
+    "rightfoot", "right_foot", "foot_r", "bip01_r_foot", "r_foot",
     "leg_br_paw", "paw_br", "hind_paw_r", "back_foot_r",
     });
   pick(BoneRole::RightToe, {
-    "bip01_r_toe0", "bip01_r_toe", "ball_r", "righttoebase", "righttoes", "right_toes", "toe_r", "r_toe", "toe_br",
+    "righttoebase", "righttoes", "right_toes", "ball_r", "bip01_r_toe0", "bip01_r_toe", "toe_r", "r_toe", "toe_br",
     });
 
   // Quadruped front legs: explicit front-leg names take precedence; fall back to upper/lower arms for BIP01 creatures.

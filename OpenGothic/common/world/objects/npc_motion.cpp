@@ -35,6 +35,8 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
      simTickState.idleParked || simTickState.walkScheduled || societySleeping)
     wakeSociety();
   const auto displacement = position()-pos;
+  if(parkourActive && displacement.quadLength()>100.f*100.f)
+    stopParkourSkillpacks(false);
   const bool liveTeleport = !isDown() && !ragdoll && displacement.quadLength()>300.f*300.f;
   bool syncMovedBody = false;
   if(ragdoll || hasRagdollDormant()) {

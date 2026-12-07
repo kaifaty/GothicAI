@@ -597,6 +597,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isMeleeKnockedDown() const { return meleeKnockdown; }
     bool      isHighFallRagdoll() const { return highFallRagdoll; }
     bool      isLiveRagdollFall() const { return meleeKnockdown || highFallRagdoll; }
+    bool      isParkourSkillpacksActive() const;
+    void      setParkourControlInput(float forwardInput, float strafeInput, bool walkModeFlag, float facingRotRad);
+    void      setParkourSkillEnabled(uint8_t skillBit, bool enabled);
+    bool      isParkourSkillEnabled(uint8_t skillBit) const;
+    bool      tryTriggerParkourManeuver(bool preferRoll);
+    void      stopParkourSkillpacks(bool blend = true);
     struct BodyImpactWindow final {
       uint64_t until = 0;
       float speed = 0; // centimetres per millisecond, as damageFall expects
@@ -1203,6 +1209,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      takeFallDamage(const Tempest::Vec3& fallSpeed);
     bool      tryStartHighFallRagdoll(const Tempest::Vec3& fallSpeed, float heightCm);
     bool      tickHighFallRagdoll(uint64_t dt);
+    bool      tickParkourSkillpacks(uint64_t dt);
     void      takeDrownDamage();
 
     void      dropTorch(bool burnout = false);
@@ -1533,6 +1540,13 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     std::unique_ptr<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
     bool                          meleeKnockdown = false;
     bool                          highFallRagdoll = false;
+    bool                          parkourActive = false;
+    uint64_t                      parkourEnabledSkills = 0x7ull; // Loco | Acrobatics | Climb
+    float                         parkourDesiredVelX = 0.f;
+    float                         parkourDesiredVelY = 0.f;
+    float                         parkourDesiredYaw  = 0.f;
+    bool                          parkourHasDesiredYaw = false;
+    uint64_t                      parkourLastInputTick = 0;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;
     uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;

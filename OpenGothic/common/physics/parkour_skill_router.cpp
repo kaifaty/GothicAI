@@ -2,6 +2,8 @@
 
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Ragdoll/Ragdoll.h>
@@ -82,6 +84,12 @@ inline Vec3f vecSub(Vec3f a, Vec3f b) {
   return {a.x - b.x, a.y - b.y, a.z - b.z};
   }
 
+inline float wrapAngleRad(float a) {
+  while(a >  Pi) a -= 2.f * Pi;
+  while(a < -Pi) a += 2.f * Pi;
+  return a;
+  }
+
 inline QuatWxyz eulerXYZToQuat(float rx, float ry, float rz) {
   const QuatWxyz qx{std::cos(0.5f * rx), std::sin(0.5f * rx), 0.f, 0.f};
   const QuatWxyz qy{std::cos(0.5f * ry), 0.f, std::sin(0.5f * ry), 0.f};
@@ -89,18 +97,46 @@ inline QuatWxyz eulerXYZToQuat(float rx, float ry, float rz) {
   return quatNorm(quatMul(quatMul(qx, qy), qz));
   }
 
+// Exact inverse of intrinsic XYZ Euler q = qx(rx) * qy(ry) * qz(rz) (matching MuJoCo humanoid.xml).
 inline void quatToEulerXYZ(QuatWxyz q, float& rx, float& ry, float& rz) {
   q = quatNorm(q);
-  const float sinr = 2.f * (q.w * q.x + q.y * q.z);
-  const float cosr = 1.f - 2.f * (q.x * q.x + q.y * q.y);
-  rx = std::atan2(sinr, cosr);
+  const float r00 = 1.f - 2.f * (q.y * q.y + q.z * q.z);
+  const float r01 = 2.f * (q.x * q.y - q.w * q.z);
+  const float r02 = 2.f * (q.x * q.z + q.w * q.y);
+  const float r12 = 2.f * (q.y * q.z - q.w * q.x);
+  const float r22 = 1.f - 2.f * (q.x * q.x + q.y * q.y);
 
-  const float sinp = std::clamp(2.f * (q.w * q.y - q.z * q.x), -1.f, 1.f);
-  ry = std::asin(sinp);
+  ry = std::asin(std::clamp(r02, -1.f, 1.f));
+  if(std::abs(r02) < 0.9999f) {
+    rx = std::atan2(-r12, r22);
+    rz = std::atan2(-r01, r00);
+    } else {
+    const float r10 = 2.f * (q.x * q.y + q.w * q.z);
+    const float r11 = 1.f - 2.f * (q.x * q.x + q.z * q.z);
+    rx = std::atan2(r10, r11);
+    rz = 0.f;
+    }
+  }
 
-  const float siny = 2.f * (q.w * q.z + q.x * q.y);
-  const float cosy = 1.f - 2.f * (q.y * q.y + q.z * q.z);
-  rz = std::atan2(siny, cosy);
+// Shortest-arc unit quaternion rotating unit vector `from` onto unit vector `to`.
+inline QuatWxyz shortestArcQuat(Vec3f from, Vec3f to) {
+  const float fn = std::sqrt(from.x * from.x + from.y * from.y + from.z * from.z);
+  const float tn = std::sqrt(to.x * to.x + to.y * to.y + to.z * to.z);
+  if(fn < 1.e-5f || tn < 1.e-5f)
+    return {1.f, 0.f, 0.f, 0.f};
+  from = {from.x / fn, from.y / fn, from.z / fn};
+  to   = {to.x / tn,   to.y / tn,   to.z / tn};
+  const float d = std::clamp(from.x * to.x + from.y * to.y + from.z * to.z, -1.f, 1.f);
+  if(d > 0.99999f)
+    return {1.f, 0.f, 0.f, 0.f};
+  if(d < -0.99999f)
+    return {0.f, 1.f, 0.f, 0.f};
+  const Vec3f c{
+    from.y * to.z - from.z * to.y,
+    from.z * to.x - from.x * to.z,
+    from.x * to.y - from.y * to.x,
+    };
+  return quatNorm({1.f + d, c.x, c.y, c.z});
   }
 
 } // namespace
@@ -253,14 +289,59 @@ bool SkillRouter::requestManeuver(ManeuverKind kind, float obstacleHeightM,
   if(!hasPack(meta.skillBit))
     return false;
 
-  maneuverActive    = true;
-  maneuverClipId    = uint32_t(cid);
-  curManeuverFrame  = 0;
-  maneuverAnchorPos = anchorPosPolicy;
-  maneuverAnchorYaw = anchorYawRad;
-  curSkillBit       = meta.skillBit;
-  crossfadeLeft     = CrossfadeFrames;
-  inertializeLeft   = 0;
+  int32_t startFrame = 0;
+  float clipOffX = 0.f;
+  float clipOffY = 0.f;
+
+  if(meta.scenario == 0) {
+    // Open-ground maneuver (e.g. RollForward): anchorPosPolicy is Hero's current XY + floor Z.
+    // Clips start around f0.x = -1.80 m, so subtract fStart.xy so frame startFrame begins right at Hero's XY!
+    if(hasLastObs) {
+      const float fwdSpd = std::cos(anchorYawRad) * lastObsVel.x + std::sin(anchorYawRad) * lastObsVel.y;
+      if(fwdSpd >= 2.0f && meta.length > 20)
+        startFrame = 14;
+      else if(fwdSpd >= 1.0f && meta.length > 16)
+        startFrame = 10;
+      }
+    const auto fStart = parkourBank->sampleFrame(size_t(cid), startFrame);
+    clipOffX = fStart.rootPos[0];
+    clipOffY = fStart.rootPos[1];
+    } else if(hasLastObs) {
+    // Obstacle maneuver (Fence / Table78 / Crate105): x = 0 in clip space is the obstacle front face.
+    // Pick the clip approach frame whose rootPos.x matches Hero's signed distance to anchorPosPolicy,
+    // keeping x = 0 pinned to the real physical obstacle edge with zero jump!
+    const float dx = lastObsPos.x - anchorPosPolicy.x;
+    const float dy = lastObsPos.y - anchorPosPolicy.y;
+    const float heroLocalX = std::cos(anchorYawRad) * dx + std::sin(anchorYawRad) * dy;
+    float bestErr = std::numeric_limits<float>::infinity();
+    int32_t bestT = 0;
+    const int32_t maxSearch = std::max(1, int32_t(meta.length) - 12);
+    for(int32_t t = 0; t < maxSearch; ++t) {
+      const auto ft = parkourBank->sampleFrame(size_t(cid), t);
+      if(ft.rootPos[0] > -0.22f)
+        break; // don't skip past the hand-plant / launch before the obstacle front face
+      const float err = std::abs(ft.rootPos[0] - heroLocalX);
+      if(err < bestErr) {
+        bestErr = err;
+        bestT   = t;
+        }
+      }
+    startFrame = bestT;
+    const auto fStart = parkourBank->sampleFrame(size_t(cid), startFrame);
+    clipOffX = 0.f;
+    clipOffY = fStart.rootPos[1];
+    }
+
+  maneuverActive      = true;
+  maneuverClipId      = uint32_t(cid);
+  curManeuverFrame    = startFrame;
+  maneuverAnchorPos   = anchorPosPolicy;
+  maneuverAnchorYaw   = anchorYawRad;
+  maneuverClipOffsetX = clipOffX;
+  maneuverClipOffsetY = clipOffY;
+  curSkillBit         = meta.skillBit;
+  crossfadeLeft       = 0; // crisp launch into roll/vault/mantle (5-frame crossfade is for parkour -> loco handoff)
+  inertializeLeft     = 0;
   return true;
   }
 
@@ -270,7 +351,10 @@ void SkillRouter::resetToLoco(const BodyObservationInput& state) {
   inertializeLeft = 0;
   crossfadeLeft   = 0;
   hasPrevTarget   = false;
-  locoSinceMatch  = 999;
+  locoSinceMatch  = 0;
+  lastObsPos      = state.rootPos;
+  lastObsVel      = state.rootLinVel;
+  hasLastObs      = true;
 
   locoAnchorPos = {state.rootPos.x, state.rootPos.y, state.groundZ};
   locoAnchorYaw = calcHeadingYaw(quatNorm(state.rootRotWxyz));
@@ -301,7 +385,7 @@ void SkillRouter::sampleHeightmap(const Vec3f& rootPos, float yawRad, const Grou
       const float ly = -1.0f + 0.1f * float(iy); // [-1.0, 1.0] step 0.10 m
       const float wx = rootPos.x + cy * lx - sy * ly;
       const float wy = rootPos.y + sy * lx + cy * ly;
-      const float gz = groundZ ? groundZ(wx, wy) : 0.f;
+      const float gz = groundZ ? groundZ(wx, wy, rootPos.z) : 0.f;
       outHf[ix * HfSize + iy] = sanitize(gz - rootPos.z, -2.0f, 2.5f);
       }
     }
@@ -464,8 +548,10 @@ SmallNet::ParkourClipBank::Frame SkillRouter::evaluateManeuverRef(int32_t stepOf
   const QuatWxyz qYaw = headingQuat(maneuverAnchorYaw);
 
   SmallNet::ParkourClipBank::Frame out;
-  out.rootPos[0] = maneuverAnchorPos.x + c * f.rootPos[0] - s * f.rootPos[1];
-  out.rootPos[1] = maneuverAnchorPos.y + s * f.rootPos[0] + c * f.rootPos[1];
+  const float lx = f.rootPos[0] - maneuverClipOffsetX;
+  const float ly = f.rootPos[1] - maneuverClipOffsetY;
+  out.rootPos[0] = maneuverAnchorPos.x + c * lx - s * ly;
+  out.rootPos[1] = maneuverAnchorPos.y + s * lx + c * ly;
   out.rootPos[2] = maneuverAnchorPos.z + f.rootPos[2];
 
   const QuatWxyz rq = quatMul(qYaw, quatNorm({f.rootRotWxyz[0], f.rootRotWxyz[1], f.rootRotWxyz[2], f.rootRotWxyz[3]}));
@@ -543,6 +629,9 @@ void SkillRouter::beginImmediateLocoHandoff(const BodyObservationInput& state, c
 
 StepOutput SkillRouter::step(const BodyObservationInput& state, const StepCommand& cmd) {
   StepOutput out;
+  lastObsPos = state.rootPos;
+  lastObsVel = state.rootLinVel;
+  hasLastObs = true;
 
   // 1-stage immediate upright handoff from maneuver -> loco (eliminates the 35-frame 2-stage pause!).
   if(maneuverActive && parkourBank) {
@@ -558,49 +647,139 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
       }
     }
 
-  // Periodic Motion Matching refresh while in locomotion.
+  // Locomotion Motion Matching with stationary stand lock & DReCon virtual-root coupling.
   if(!maneuverActive && locoBank && locoBank->clipCount() > 0) {
     ++locoSinceMatch;
+    locoAnchorPos.z = state.groundZ;
+
     const auto& cm = locoBank->locoClip(locoClipId);
+    const float desSpd = std::hypot(cmd.desiredVelX, cmd.desiredVelY);
+    const float curSpd = std::hypot(state.rootLinVel.x, state.rootLinVel.y);
     const bool nearEnd = (locoFrame + 32 >= int32_t(cm.length));
-    if(locoSinceMatch >= 6 || nearEnd) {
-      const float yaw = calcHeadingYaw(quatNorm(state.rootRotWxyz));
-      const float desSpd = std::hypot(cmd.desiredVelX, cmd.desiredVelY);
-      const float cy = std::cos(-yaw);
-      const float sy = std::sin(-yaw);
-      const float desLocX = cy * cmd.desiredVelX - sy * cmd.desiredVelY;
-      const float desLocY = sy * cmd.desiredVelX + cy * cmd.desiredVelY;
-      const float curLocX = cy * state.rootLinVel.x - sy * state.rootLinVel.y;
-      const float curLocY = sy * state.rootLinVel.x + cy * state.rootLinVel.y;
 
-      std::array<float, SmallNet::ParkourClipBank::FeatDim> qf{};
-      qf[0] = desLocX * 0.20f; qf[1] = desLocY * 0.20f;
-      qf[2] = desLocX * 0.40f; qf[3] = desLocY * 0.40f;
-      qf[4] = desLocX;         qf[5] = desLocY;
-      qf[6] = curLocX;         qf[7] = curLocY;
-
-      SmallNet::ParkourClipBank::LocoQueryFilter flt;
-      flt.curClip  = int32_t(locoClipId);
-      flt.curFrame = locoFrame;
-      if(desSpd < 0.15f)
-        flt.allowedKindMask = (1u << 0) | (1u << 3) | (1u << 6);
-      else if(desSpd < 2.2f)
-        flt.allowedKindMask = (1u << 1) | (1u << 2);
-      else
-        flt.allowedKindMask = (1u << 4) | (1u << 5);
-
-      const auto match = locoBank->queryLoco(qf, flt);
-      if(match.valid && (match.clipId != locoClipId || std::abs(int32_t(match.frame) - locoFrame) > 3)) {
-        locoClipId = match.clipId;
-        locoFrame  = int32_t(match.frame);
-        locoAnchorPos = {state.rootPos.x, state.rootPos.y, state.groundZ};
-        locoAnchorYaw = cmd.hasDesiredYaw ? cmd.desiredYaw : yaw;
-        const auto f0 = locoBank->sampleFrame(locoClipId, locoFrame);
-        locoAnchorClipX   = f0.rootPos[0];
-        locoAnchorClipY   = f0.rootPos[1];
-        locoAnchorClipYaw = calcHeadingYaw({f0.rootRotWxyz[0], f0.rootRotWxyz[1], f0.rootRotWxyz[2], f0.rootRotWxyz[3]});
+    if(desSpd < 0.15f && cm.kind == 0) {
+      // Stationary stand: ALWAYS stay in stand clip (never jump into stop_walk/stop_run on sway!)
+      // and keep locoAnchorPos.xy LOCKED so the policy's restoring force holds upright balance.
+      if(nearEnd) {
+        locoFrame = std::min(5, std::max(0, int32_t(cm.length) - 33));
+        const auto fWrap = locoBank->sampleFrame(locoClipId, locoFrame);
+        locoAnchorClipX   = fWrap.rootPos[0];
+        locoAnchorClipY   = fWrap.rootPos[1];
+        locoAnchorClipYaw = calcHeadingYaw({fWrap.rootRotWxyz[0], fWrap.rootRotWxyz[1], fWrap.rootRotWxyz[2], fWrap.rootRotWxyz[3]});
+        }
+      const float driftXY = std::hypot(state.rootPos.x - locoAnchorPos.x, state.rootPos.y - locoAnchorPos.y);
+      if(driftXY > 0.65f) {
+        locoAnchorPos.x = state.rootPos.x;
+        locoAnchorPos.y = state.rootPos.y;
+        }
+      if(cmd.hasDesiredYaw) {
+        const float dYaw = std::clamp(wrapAngleRad(cmd.desiredYaw - locoAnchorYaw), -0.08f, 0.08f);
+        locoAnchorYaw = wrapAngleRad(locoAnchorYaw + dYaw);
         }
       locoSinceMatch = 0;
+      } else {
+      const bool startMovingNow = (desSpd >= 0.15f && cm.kind == 0);
+      const bool stopNow        = (desSpd < 0.15f && cm.kind != 0 && curSpd < 0.45f);
+      if(locoSinceMatch >= 6 || nearEnd || startMovingNow || stopNow) {
+        const float yaw = calcHeadingYaw(quatNorm(state.rootRotWxyz));
+        const float cy = std::cos(-yaw);
+        const float sy = std::sin(-yaw);
+        const float desLocX = cy * cmd.desiredVelX - sy * cmd.desiredVelY;
+        const float desLocY = sy * cmd.desiredVelX + cy * cmd.desiredVelY;
+        const float curLocX = cy * state.rootLinVel.x - sy * state.rootLinVel.y;
+        const float curLocY = sy * state.rootLinVel.x + cy * state.rootLinVel.y;
+
+        // Critically-damped velocity spring (halflife=0.22s, matching Phase 1 motion_matcher.py)
+        // so starting from standstill smoothly selects start_walk / start_run instead of snapping mid-sprint.
+        auto predictTraj = [](float cvx, float cvy, float dvx, float dvy,
+                              float& d6x, float& d6y, float& d12x, float& d12y, float& v6x, float& v6y) {
+          constexpr float dt = 1.f / 30.f;
+          const float y = (4.f * 0.69314718f) / 0.22f;
+          const float eydt = std::exp(-y * dt);
+          float px = 0.f, py = 0.f;
+          float vx = cvx, vy = cvy;
+          float ax = 0.f, ay = 0.f;
+          for(int st = 1; st <= 12; ++st) {
+            const float j0x = vx - dvx, j0y = vy - dvy;
+            const float j1x = ax + j0x * y, j1y = ay + j0y * y;
+            vx = eydt * (j0x + j1x * dt) + dvx;
+            vy = eydt * (j0y + j1y * dt) + dvy;
+            ax = eydt * (ax - j1x * y * dt);
+            ay = eydt * (ay - j1y * y * dt);
+            px += vx * dt;
+            py += vy * dt;
+            if(st == 6) { d6x = px; d6y = py; v6x = vx; v6y = vy; }
+            }
+          d12x = px; d12y = py;
+          };
+
+        std::array<float, SmallNet::ParkourClipBank::FeatDim> qf{};
+        predictTraj(curLocX, curLocY, desLocX, desLocY, qf[0], qf[1], qf[2], qf[3], qf[4], qf[5]);
+        qf[6] = curLocX;         qf[7] = curLocY;
+        const QuatWxyz rootQNorm = quatNorm(state.rootRotWxyz);
+        const QuatWxyz qHeadInv = headingQuat(-yaw);
+        const Vec3f rfLoc = quatRotate(qHeadInv, vecSub(state.bodyPosW[11], state.rootPos));
+        const Vec3f lfLoc = quatRotate(qHeadInv, vecSub(state.bodyPosW[14], state.rootPos));
+        qf[12] = rfLoc.x; qf[13] = rfLoc.y; qf[14] = rfLoc.z;
+        qf[15] = lfLoc.x; qf[16] = lfLoc.y; qf[17] = lfLoc.z;
+        // [22..23] pelvis pitch & roll matching export_parkour_net.py!
+        const float sinP = std::clamp(2.f * (rootQNorm.w * rootQNorm.y - rootQNorm.z * rootQNorm.x), -1.f, 1.f);
+        qf[22] = std::asin(sinP);
+        qf[23] = std::atan2(2.f * (rootQNorm.w * rootQNorm.x + rootQNorm.y * rootQNorm.z),
+                            1.f - 2.f * (rootQNorm.x * rootQNorm.x + rootQNorm.y * rootQNorm.y));
+        qf[24] = state.dofPos[15]; qf[25] = state.dofPos[17];
+        qf[26] = state.dofPos[22]; qf[27] = state.dofPos[24];
+
+        // Straight-forward locomotion: populate desired heading-change features qf[8..11] = 0
+        // and prefer straight forward strides over turning clips when moving straight.
+        SmallNet::ParkourClipBank::LocoQueryFilter flt;
+        flt.curClip    = int32_t(locoClipId);
+        flt.curFrame   = locoFrame;
+        flt.hysteresis = (nearEnd || startMovingNow || stopNow) ? 0.f : 25.f;
+        if(desSpd < 0.15f) {
+          flt.allowedKindMask = (curSpd < 0.45f) ? (1u << 0) : ((1u << 0) | (1u << 3) | (1u << 6));
+          } else if(desSpd < 2.2f) {
+          flt.allowedKindMask = (curSpd < 0.45f) ? (1u << 1) : ((1u << 1) | (1u << 2));
+          if(curSpd < 0.45f) flt.minV0 = 0.25f; // skip idle lead-in frames on start_walk
+          } else {
+          // Launch cleanly via straight start_walk/walk into straight run (kind=5) to avoid curved start_run turn-ins.
+          flt.allowedKindMask = (curSpd < 0.85f) ? ((1u << 1) | (1u << 2)) : (1u << 5);
+          if(curSpd < 0.85f) flt.minV0 = 0.40f;
+          }
+
+        const auto match = locoBank->queryLoco(qf, flt);
+        if(match.valid && (match.clipId != locoClipId || std::abs(int32_t(match.frame) - locoFrame) > 3)) {
+          const auto curVirtual = evaluateLocoRef(0, state);
+          locoClipId = match.clipId;
+          locoFrame  = int32_t(match.frame);
+          const uint8_t newKind = locoBank->locoClip(locoClipId).kind;
+          if(newKind == 0) {
+            // Entering calm stand: lock anchor ONCE at current standing spot.
+            locoAnchorPos = {state.rootPos.x, state.rootPos.y, state.groundZ};
+            } else {
+            // Moving: DReCon virtual-root coupling keeps forward stride lead while capping drift <= 0.35 m.
+            float ax = curVirtual.rootPos[0] + 0.35f * (state.rootPos.x - curVirtual.rootPos[0]);
+            float ay = curVirtual.rootPos[1] + 0.35f * (state.rootPos.y - curVirtual.rootPos[1]);
+            const float dx = ax - state.rootPos.x;
+            const float dy = ay - state.rootPos.y;
+            const float dist = std::hypot(dx, dy);
+            if(dist > 0.35f) {
+              const float sc = 0.35f / dist;
+              ax = state.rootPos.x + dx * sc;
+              ay = state.rootPos.y + dy * sc;
+              }
+            locoAnchorPos = {ax, ay, state.groundZ};
+            }
+          // Smoothly track desired heading (wrap to [-Pi, Pi]) so clip yaw aligns with desired velocity.
+          const float wantYaw = cmd.hasDesiredYaw ? wrapAngleRad(cmd.desiredYaw) : yaw;
+          locoAnchorYaw = wantYaw;
+          const auto f0 = locoBank->sampleFrame(locoClipId, locoFrame);
+          locoAnchorClipX   = f0.rootPos[0];
+          locoAnchorClipY   = f0.rootPos[1];
+          locoAnchorClipYaw = calcHeadingYaw({f0.rootRotWxyz[0], f0.rootRotWxyz[1], f0.rootRotWxyz[2], f0.rootRotWxyz[3]});
+          }
+        locoSinceMatch = 0;
+        }
       }
     }
 
@@ -665,13 +844,25 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
   return out;
   }
 
-void JoltActiveDriver::bind(const std::vector<BoneRole>& partRoles) {
+void JoltActiveDriver::bind(const std::vector<BoneRole>& partRoles,
+                            const std::vector<JPH::Quat>& bindWorldRotJolt,
+                            const std::vector<JPH::Vec3>& bindWorldPosJolt) {
+  auto bindPol = [&](size_t pi) -> QuatWxyz {
+    if(pi < bindWorldRotJolt.size())
+      return quatNorm(joltToPolicyQuat(bindWorldRotJolt[pi].Normalized()));
+    return {1.f, 0.f, 0.f, 0.f};
+    };
+
   boundCount = 0;
+  spinePart = {-1, BoneRole::Spine, {1.f, 0.f, 0.f, 0.f}};
+  neckPart  = {-1, BoneRole::Neck,  {1.f, 0.f, 0.f, 0.f}};
+
   for(size_t ci = 0; ci < BodyCount; ++ci) {
-    bindings[ci] = {-1, CanonicalRoles[ci]};
+    bindings[ci] = {-1, CanonicalRoles[ci], {1.f, 0.f, 0.f, 0.f}};
     for(size_t pi = 0; pi < partRoles.size(); ++pi) {
       if(partRoles[pi] == CanonicalRoles[ci]) {
         bindings[ci].joltPartIndex = int32_t(pi);
+        bindings[ci].bindRotPolicy = bindPol(pi);
         ++boundCount;
         break;
         }
@@ -682,10 +873,46 @@ void JoltActiveDriver::bind(const std::vector<BoneRole>& partRoles) {
     for(size_t pi = 0; pi < partRoles.size(); ++pi) {
       if(partRoles[pi] == BoneRole::Spine || partRoles[pi] == BoneRole::Spine1) {
         bindings[1].joltPartIndex = int32_t(pi);
+        bindings[1].bindRotPolicy = bindPol(pi);
         ++boundCount;
         break;
         }
       }
+    }
+  // Record distinct intermediate Spine / Neck parts for 17-part humanoid rigs (X-SOMA / Active Ragdoll v2).
+  for(size_t pi = 0; pi < partRoles.size(); ++pi) {
+    if(partRoles[pi] == BoneRole::Spine && int32_t(pi) != bindings[1].joltPartIndex) {
+      spinePart = {int32_t(pi), BoneRole::Spine, bindPol(pi)};
+      break;
+      }
+    }
+  for(size_t pi = 0; pi < partRoles.size(); ++pi) {
+    if(partRoles[pi] == BoneRole::Neck && int32_t(pi) != bindings[2].joltPartIndex) {
+      neckPart = {int32_t(pi), BoneRole::Neck, bindPol(pi)};
+      break;
+      }
+    }
+
+  // T-pose limb alignment: if a rig's bind pose is A-pose (arms angled down, e.g. legacy BIP01),
+  // rotate each arm's bind reference frame to horizontal T-pose (+Y left / -Y right) via shortest arc.
+  // On X-SOMA (already horizontal T-pose), shortestArcQuat is identity (0 deg correction).
+  if(bindWorldPosJolt.size() == partRoles.size()) {
+    auto alignLimbToTPose = [&](size_t parentCi, size_t childCi, Vec3f canonicalDir) {
+      const int32_t pIdx = bindings[parentCi].joltPartIndex;
+      const int32_t cIdx = bindings[childCi].joltPartIndex;
+      if(pIdx < 0 || cIdx < 0 || size_t(pIdx) >= bindWorldPosJolt.size() || size_t(cIdx) >= bindWorldPosJolt.size())
+        return;
+      const Vec3f pPos = joltToPolicyVec(bindWorldPosJolt[size_t(pIdx)]);
+      const Vec3f cPos = joltToPolicyVec(bindWorldPosJolt[size_t(cIdx)]);
+      const Vec3f dir  = vecSub(cPos, pPos);
+      // Policy expects q_world_in_Tpose = q_align * q_world_in_bind => q_bind_Tpose = q_align * q_bind_raw.
+      const QuatWxyz qAlign = shortestArcQuat(dir, canonicalDir);
+      bindings[parentCi].bindRotPolicy = quatNorm(quatMul(qAlign, bindings[parentCi].bindRotPolicy));
+      };
+    alignLimbToTPose(3, 4, {0.f, -1.f, 0.f}); // RightUpperArm -> RightLowerArm (-Y in Policy T-pose)
+    alignLimbToTPose(4, 5, {0.f, -1.f, 0.f}); // RightLowerArm -> RightHand
+    alignLimbToTPose(6, 7, {0.f,  1.f, 0.f}); // LeftUpperArm  -> LeftLowerArm  (+Y in Policy T-pose)
+    alignLimbToTPose(7, 8, {0.f,  1.f, 0.f}); // LeftLowerArm  -> LeftHand
     }
   }
 
@@ -714,11 +941,52 @@ bool JoltActiveDriver::extractObservation(const JPH::Ragdoll& ragdoll,
   const JPH::Vec3 pLin = bi.GetLinearVelocity(pelvisId);
   const JPH::Vec3 pAng = bi.GetAngularVelocity(pelvisId);
 
-  outObs.rootPos     = joltToPolicyVec(JPH::Vec3(pPos));
-  outObs.rootRotWxyz = joltToPolicyQuat(pRot);
+  // Compute automatic anatomical height normalization factor (1.0 on 1.75 m humanoid.xml / headless rig;
+  // ~0.90 on 1.90 m Khorinis Hero) directly from bind pose so tall/short characters share exact policy space.
+  const auto* settings = ragdoll.GetRagdollSettings();
+  float heightScale = 1.f;
+  if(settings != nullptr && bindings[0].joltPartIndex >= 0 && bindings[11].joltPartIndex >= 0 &&
+     size_t(bindings[0].joltPartIndex) < settings->mParts.size() &&
+     size_t(bindings[11].joltPartIndex) < settings->mParts.size()) {
+    const auto& pPelv = settings->mParts[size_t(bindings[0].joltPartIndex)];
+    const auto& pFoot = settings->mParts[size_t(bindings[11].joltPartIndex)];
+    const float pelvY = float(pPelv.mPosition.GetY());
+    float footBottomY = float(pFoot.mPosition.GetY()) - 0.05f;
+    if(pFoot.GetShape() != nullptr) {
+      const auto wb = pFoot.GetShape()->GetWorldSpaceBounds(
+        JPH::Mat44::sRotationTranslation(pFoot.mRotation, JPH::Vec3(pFoot.mPosition)),
+        JPH::Vec3::sReplicate(1.f));
+      footBottomY = wb.mMin.GetY();
+      }
+    const float standH = pelvY - footBottomY;
+    if(standH > 0.55f && standH < 1.45f)
+      heightScale = std::clamp(0.8789f / standH, 0.72f, 1.25f);
+    }
+
+  // Calibrated pelvis world rotation in Policy T-pose space: q_pol = q_world * conj(q_bind_world).
+  const Vec3f rawRootPos = joltToPolicyVec(JPH::Vec3(pPos));
+  outObs.groundZ     = groundHeightPolicyZ ? groundHeightPolicyZ(rawRootPos.x, rawRootPos.y, rawRootPos.z) : 0.f;
+  outObs.rootPos     = {rawRootPos.x, rawRootPos.y, outObs.groundZ + (rawRootPos.z - outObs.groundZ) * heightScale};
+  outObs.rootRotWxyz = quatNorm(quatMul(joltToPolicyQuat(pRot), quatConj(bindings[0].bindRotPolicy)));
   outObs.rootLinVel  = joltToPolicyVec(pLin);
-  outObs.rootAngVelW = joltToPolicyVec(pAng);
-  outObs.groundZ     = groundHeightPolicyZ ? groundHeightPolicyZ(outObs.rootPos.x, outObs.rootPos.y) : 0.f;
+  outObs.rootAngVelW = joltToPolicyAngVel(pAng);
+
+  // Store calibrated Policy-space world rotation & exact joint-origin world position (matching MuJoCo d.xpos)
+  // for every canonical body: q_pol[ci] = q_world[ci] * conj(q_bind[ci]).
+  auto jointOriginWorld = [&](int32_t pi, const JPH::BodyID& id, const JPH::RVec3& fallback) -> JPH::RVec3 {
+    if(settings != nullptr && pi > 0) {
+      const auto& map = settings->GetBodyIndexToConstraintIndex();
+      const int cIdx = (size_t(pi) < map.size()) ? map[size_t(pi)] : (pi - 1);
+      if(cIdx >= 0 && size_t(cIdx) < ragdoll.GetConstraintCount()) {
+        const auto* base = ragdoll.GetConstraint(cIdx);
+        if(base != nullptr && base->GetSubType() == JPH::EConstraintSubType::SwingTwist) {
+          const auto* st = static_cast<const JPH::SwingTwistConstraint*>(base);
+          return bi.GetCenterOfMassTransform(id) * st->GetLocalSpacePosition2();
+          }
+        }
+      }
+    return fallback;
+    };
 
   std::array<QuatWxyz, BodyCount> bodyRotPolicy{};
   std::array<Vec3f, BodyCount>    bodyAngVelPolicy{};
@@ -732,9 +1000,22 @@ bool JoltActiveDriver::extractObservation(const JPH::Ragdoll& ragdoll,
     JPH::RVec3 bp;
     JPH::Quat  br;
     bi.GetPositionAndRotation(id, bp, br);
-    outObs.bodyPosW[ci]  = joltToPolicyVec(JPH::Vec3(bp));
-    bodyRotPolicy[ci]    = joltToPolicyQuat(br);
-    bodyAngVelPolicy[ci] = joltToPolicyVec(bi.GetAngularVelocity(id));
+    JPH::RVec3 originW = bp;
+    if(ci == 2 && neckPart.joltPartIndex > 0 && size_t(neckPart.joltPartIndex) < ragdoll.GetBodyCount()) {
+      // On 17-part rigs (X-SOMA / OpenGothic Hero), humanoid.xml's `head` body origin is the neck base!
+      const JPH::BodyID neckId = ragdoll.GetBodyID(neckPart.joltPartIndex);
+      originW = jointOriginWorld(neckPart.joltPartIndex, neckId, bp);
+      } else if(ci > 0) {
+      originW = jointOriginWorld(bindings[ci].joltPartIndex, id, bp);
+      }
+    const Vec3f rawBodyPol = joltToPolicyVec(JPH::Vec3(originW));
+    outObs.bodyPosW[ci] = {
+      outObs.rootPos.x + (rawBodyPol.x - rawRootPos.x) * heightScale,
+      outObs.rootPos.y + (rawBodyPol.y - rawRootPos.y) * heightScale,
+      outObs.rootPos.z + (rawBodyPol.z - rawRootPos.z) * heightScale,
+      };
+    bodyRotPolicy[ci]    = quatNorm(quatMul(joltToPolicyQuat(br), quatConj(bindings[ci].bindRotPolicy)));
+    bodyAngVelPolicy[ci] = joltToPolicyAngVel(bi.GetAngularVelocity(id));
     }
 
   // Relative joint Euler angles & angular velocities for the 12 actuated joints (28 DoF).
@@ -761,29 +1042,50 @@ bool JoltActiveDriver::extractObservation(const JPH::Ragdoll& ragdoll,
                                      vecSub(bodyAngVelPolicy[childCi], bodyAngVelPolicy[parentCi]));
     outObs.dofVel[dofIdx] = relW.y;
     };
+  auto read1DofZ = [&](size_t parentCi, size_t childCi, size_t dofIdx) {
+    const QuatWxyz relQ = quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]);
+    float rx = 0.f, ry = 0.f, rz = 0.f;
+    quatToEulerXYZ(relQ, rx, ry, rz);
+    outObs.dofPos[dofIdx] = rz;
+    const Vec3f relW = quatRotateInv(bodyRotPolicy[parentCi],
+                                     vecSub(bodyAngVelPolicy[childCi], bodyAngVelPolicy[parentCi]));
+    outObs.dofVel[dofIdx] = relW.z;
+    };
 
   read3Dof(0, 1, 0);   // abdomen (pelvis -> chest)
   read3Dof(1, 2, 3);   // neck (chest -> head)
   read3Dof(1, 3, 6);   // right shoulder
-  read1DofY(3, 4, 9);  // right elbow
+  read1DofZ(3, 4, 9);  // right elbow (PARC humanoid.xml: axis="0 0 1")
   read3Dof(1, 6, 10);  // left shoulder
-  read1DofY(6, 7, 13); // left elbow
+  read1DofZ(6, 7, 13); // left elbow  (PARC humanoid.xml: axis="0 0 1")
   read3Dof(0, 9, 14);  // right hip
-  read1DofY(9, 10, 17); // right knee
+  read1DofY(9, 10, 17); // right knee (PARC humanoid.xml: axis="0 1 0")
   read3Dof(10, 11, 18); // right ankle
   read3Dof(0, 12, 21);  // left hip
-  read1DofY(12, 13, 24); // left knee
+  read1DofY(12, 13, 24); // left knee (PARC humanoid.xml: axis="0 1 0")
   read3Dof(13, 14, 25); // left ankle
 
-  // 4 end-effector ground contacts (RHand, LHand, RFoot, LFoot < 6.2 cm above surface).
+  // 4 end-effector ground contacts (RHand, LHand, RFoot, LFoot): check lowest point of collider AABB
+  // above local surface (< 3.8 cm) so contact works across any shoe sole thickness or ankle height!
   for(size_t i = 0; i < 4; ++i) {
-    const Vec3f ep = outObs.bodyPosW[EndEffectorIndices[i]];
-    const float egz = groundHeightPolicyZ ? groundHeightPolicyZ(ep.x, ep.y) : 0.f;
-    outObs.eeContact[i] = ((ep.z - egz) < 0.062f) ? 1.f : 0.f;
+    const size_t ci = EndEffectorIndices[i];
+    const JPH::BodyID eid = bodyOf(ci);
+    const Vec3f ep = outObs.bodyPosW[ci];
+    const float egz = groundHeightPolicyZ ? groundHeightPolicyZ(ep.x, ep.y, rawRootPos.z) : 0.f;
+    float lowestZ = ep.z;
+    if(!eid.IsInvalid()) {
+      const auto wb = bi.GetTransformedShape(eid).GetWorldSpaceBounds();
+      lowestZ = wb.mMin.GetY();
+      }
+    outObs.eeContact[i] = ((lowestZ - egz) < 0.038f) ? 1.f : 0.f;
     }
 
   const float yaw = calcHeadingYaw(outObs.rootRotWxyz);
-  SkillRouter::sampleHeightmap(outObs.rootPos, yaw, groundHeightPolicyZ, outObs.heightmap);
+  SkillRouter::sampleHeightmap(rawRootPos, yaw, groundHeightPolicyZ, outObs.heightmap);
+  if(std::abs(heightScale - 1.f) > 1.e-3f) {
+    for(float& h : outObs.heightmap)
+      h = sanitize(h * heightScale, -2.0f, 2.5f);
+    }
   return true;
   }
 
@@ -795,69 +1097,205 @@ JoltActiveDriver::DriveStats JoltActiveDriver::applyMotorTargets(const StepOutpu
   if(!stepOut.valid)
     return stats;
 
+  const auto* settings = ragdoll.GetRagdollSettings();
+  if(settings == nullptr)
+    return stats;
+
   auto& bi = system.GetBodyInterfaceNoLock();
   const auto& q = stepOut.targetDofPos;
 
-  // Map canonical policy bodies (1..14) to their corresponding target relative orientation in policy frame.
-  struct JointMap final {
-    size_t bodyCi;
-    float  rx, ry, rz;
-    };
-  const JointMap maps[] = {
-    {1,  q[0],  q[1],  q[2]},  // abdomen
-    {2,  q[3],  q[4],  q[5]},  // neck
-    {3,  q[6],  q[7],  q[8]},  // right shoulder
-    {4,  0.f,   q[9],  0.f},   // right elbow
-    {6,  q[10], q[11], q[12]}, // left shoulder
-    {7,  0.f,   q[13], 0.f},   // left elbow
-    {9,  q[14], q[15], q[16]}, // right hip
-    {10, 0.f,   q[17], 0.f},   // right knee
-    {11, q[18], q[19], q[20]}, // right ankle
-    {12, q[21], q[22], q[23]}, // left hip
-    {13, 0.f,   q[24], 0.f},   // left knee
-    {14, q[25], q[26], q[27]}, // left ankle
-    };
-
-  for(const auto& m : maps) {
-    const int32_t pi = bindings[m.bodyCi].joltPartIndex;
-    if(pi <= 0 || size_t(pi - 1) >= ragdoll.GetConstraintCount())
-      continue;
-    auto* base = ragdoll.GetConstraint(pi - 1);
+  // Drive one Jolt SwingTwistConstraint in Body Space:
+  //   q_target_BS_policy = conj(bindParent) * q_cmd_policy * bindChild.
+  // Identity on X-SOMA (world-aligned T-pose bind), exact calibrated rotation on any other rig!
+  auto driveJoint = [&](int32_t childPartIdx, const QuatWxyz& parentBindPol, const QuatWxyz& childBindPol,
+                        float rx, float ry, float rz, const JointPdParams& pd) {
+    if(childPartIdx <= 0)
+      return;
+    const auto& map = settings->GetBodyIndexToConstraintIndex();
+    const int cIdx = (size_t(childPartIdx) < map.size())
+                       ? map[size_t(childPartIdx)]
+                       : (childPartIdx - 1);
+    if(cIdx < 0 || size_t(cIdx) >= ragdoll.GetConstraintCount())
+      return;
+    auto* base = ragdoll.GetConstraint(cIdx);
     if(base == nullptr || base->GetSubType() != JPH::EConstraintSubType::SwingTwist)
-      continue;
+      return;
     auto* st = static_cast<JPH::SwingTwistConstraint*>(base);
 
-    const QuatWxyz targetPol  = eulerXYZToQuat(m.rx, m.ry, m.rz);
-    const JPH::Quat targetJolt = policyToJoltQuat(targetPol).Normalized();
-    const JointPdParams pd = jointPdForRole(bindings[m.bodyCi].role);
-
-    if(!std::isfinite(m.rx) || !std::isfinite(m.ry) || !std::isfinite(m.rz)) {
+    if(!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(rz)) {
       stats.allFinite = false;
-      continue;
+      return;
       }
-    stats.maxTargetRad = std::max({stats.maxTargetRad, std::abs(m.rx), std::abs(m.ry), std::abs(m.rz)});
+    stats.maxTargetRad = std::max({stats.maxTargetRad, std::abs(rx), std::abs(ry), std::abs(rz)});
+
+    const QuatWxyz qCmdPol  = eulerXYZToQuat(rx, ry, rz);
+    const QuatWxyz qBsPol   = quatNorm(quatMul(quatMul(quatConj(parentBindPol), qCmdPol), childBindPol));
+    const JPH::Quat qBsJolt = policyToJoltQuat(qBsPol).Normalized();
 
     st->SetSwingMotorState(JPH::EMotorState::Position);
     st->SetTwistMotorState(JPH::EMotorState::Position);
     st->SetMaxFrictionTorque(0.f);
-    auto& swingM = st->GetSwingMotorSettings();
-    auto& twistM = st->GetTwistMotorSettings();
-    swingM.mSpringSettings.mMode      = JPH::ESpringMode::StiffnessAndDamping;
-    swingM.mSpringSettings.mStiffness = pd.kp;
-    swingM.mSpringSettings.mDamping   = pd.kv;
-    swingM.SetTorqueLimit(pd.maxTorqueNm);
-    twistM.mSpringSettings.mMode      = JPH::ESpringMode::StiffnessAndDamping;
-    twistM.mSpringSettings.mStiffness = pd.kp;
-    twistM.mSpringSettings.mDamping   = pd.kv;
-    twistM.SetTorqueLimit(pd.maxTorqueNm);
-    st->SetTargetOrientationCS(targetJolt);
+    for(auto* motor : {&st->GetSwingMotorSettings(), &st->GetTwistMotorSettings()}) {
+      motor->mSpringSettings.mMode      = JPH::ESpringMode::StiffnessAndDamping;
+      motor->mSpringSettings.mStiffness = pd.kp;
+      motor->mSpringSettings.mDamping   = pd.kv;
+      motor->SetTorqueLimit(pd.maxTorqueNm);
+      }
+    st->SetTargetOrientationBS(qBsJolt);
 
-    const JPH::BodyID bid = ragdoll.GetBodyID(pi);
+    const JPH::BodyID bid = ragdoll.GetBodyID(childPartIdx);
     if(!bid.IsInvalid())
       bi.ActivateBody(bid);
     ++stats.drivenMotors;
+    };
+
+  // Abdomen: split 50/50 across Spine + Chest on 17-part rigs, or 100% Pelvis->Chest on 15-part rigs.
+  if(spinePart.joltPartIndex > 0) {
+    const auto pd = jointPdForRole(BoneRole::Spine);
+    driveJoint(spinePart.joltPartIndex, bindings[0].bindRotPolicy, spinePart.bindRotPolicy,
+               0.5f * q[0], 0.5f * q[1], 0.5f * q[2], pd);
+    driveJoint(bindings[1].joltPartIndex, spinePart.bindRotPolicy, bindings[1].bindRotPolicy,
+               0.5f * q[0], 0.5f * q[1], 0.5f * q[2], pd);
+    } else {
+    driveJoint(bindings[1].joltPartIndex, bindings[0].bindRotPolicy, bindings[1].bindRotPolicy,
+               q[0], q[1], q[2], jointPdForRole(BoneRole::Chest));
     }
+
+  // Neck: split 50/50 across Neck + Head on 17-part rigs, or 100% Chest->Head on 15-part rigs.
+  if(neckPart.joltPartIndex > 0) {
+    const auto pd = jointPdForRole(BoneRole::Neck);
+    driveJoint(neckPart.joltPartIndex, bindings[1].bindRotPolicy, neckPart.bindRotPolicy,
+               0.5f * q[3], 0.5f * q[4], 0.5f * q[5], pd);
+    driveJoint(bindings[2].joltPartIndex, neckPart.bindRotPolicy, bindings[2].bindRotPolicy,
+               0.5f * q[3], 0.5f * q[4], 0.5f * q[5], pd);
+    } else {
+    driveJoint(bindings[2].joltPartIndex, bindings[1].bindRotPolicy, bindings[2].bindRotPolicy,
+               q[3], q[4], q[5], jointPdForRole(BoneRole::Head));
+    }
+
+  // Arms & legs (exact 10 remaining actuated joints; elbows = +Z, knees = +Y per PARC humanoid.xml).
+  driveJoint(bindings[3].joltPartIndex,  bindings[1].bindRotPolicy,  bindings[3].bindRotPolicy,  q[6],  q[7],  q[8],  jointPdForRole(BoneRole::RightUpperArm));
+  driveJoint(bindings[4].joltPartIndex,  bindings[3].bindRotPolicy,  bindings[4].bindRotPolicy,  0.f,   0.f,   q[9],  jointPdForRole(BoneRole::RightLowerArm));
+  driveJoint(bindings[6].joltPartIndex,  bindings[1].bindRotPolicy,  bindings[6].bindRotPolicy,  q[10], q[11], q[12], jointPdForRole(BoneRole::LeftUpperArm));
+  driveJoint(bindings[7].joltPartIndex,  bindings[6].bindRotPolicy,  bindings[7].bindRotPolicy,  0.f,   0.f,   q[13], jointPdForRole(BoneRole::LeftLowerArm));
+  driveJoint(bindings[9].joltPartIndex,  bindings[0].bindRotPolicy,  bindings[9].bindRotPolicy,  q[14], q[15], q[16], jointPdForRole(BoneRole::RightThigh));
+  driveJoint(bindings[10].joltPartIndex, bindings[9].bindRotPolicy,  bindings[10].bindRotPolicy, 0.f,   q[17], 0.f,   jointPdForRole(BoneRole::RightCalf));
+  driveJoint(bindings[11].joltPartIndex, bindings[10].bindRotPolicy, bindings[11].bindRotPolicy, q[18], q[19], q[20], jointPdForRole(BoneRole::RightFoot));
+  driveJoint(bindings[12].joltPartIndex, bindings[0].bindRotPolicy,  bindings[12].bindRotPolicy, q[21], q[22], q[23], jointPdForRole(BoneRole::LeftThigh));
+  driveJoint(bindings[13].joltPartIndex, bindings[12].bindRotPolicy, bindings[13].bindRotPolicy, 0.f,   q[24], 0.f,   jointPdForRole(BoneRole::LeftCalf));
+  driveJoint(bindings[14].joltPartIndex, bindings[13].bindRotPolicy, bindings[14].bindRotPolicy, q[25], q[26], q[27], jointPdForRole(BoneRole::LeftFoot));
+
+  // Neutral wrist stabilization (hands are passive in the 28-DoF policy, hold soft bind alignment).
+  const JointPdParams wristPd{120.f, 12.f, 45.f};
+  if(bindings[5].joltPartIndex > 0)
+    driveJoint(bindings[5].joltPartIndex, bindings[4].bindRotPolicy, bindings[5].bindRotPolicy, 0.f, 0.f, 0.f, wristPd);
+  if(bindings[8].joltPartIndex > 0)
+    driveJoint(bindings[8].joltPartIndex, bindings[7].bindRotPolicy, bindings[8].bindRotPolicy, 0.f, 0.f, 0.f, wristPd);
+
   return stats;
+  }
+
+RagdollController::RagdollController(std::unique_ptr<SkillRouter> inRouter,
+                                     SkillRouter::GroundHeightFn groundZ,
+                                     const std::vector<BoneRole>& partRoles,
+                                     const std::vector<JPH::Quat>& bindWorldRotJolt,
+                                     const std::vector<JPH::Vec3>& bindWorldPosJolt)
+  : router(std::move(inRouter)), groundHeightFn(std::move(groundZ)) {
+  driver.bind(partRoles, bindWorldRotJolt, bindWorldPosJolt);
+  }
+
+bool RagdollController::requestManeuver(ManeuverKind kind, float obstacleHeightM,
+                                        const Vec3f& anchorPosPolicy, float anchorYawRad) {
+  return router && router->requestManeuver(kind, obstacleHeightM, anchorPosPolicy, anchorYawRad);
+  }
+
+void RagdollController::setSkillEnabled(SkillBit bit, bool enabled) {
+  if(router)
+    router->setSkillEnabled(bit, enabled);
+  }
+
+bool RagdollController::isSkillEnabled(SkillBit bit) const {
+  return router && router->isSkillEnabled(bit);
+  }
+
+uint8_t RagdollController::activeSkillBit() const {
+  return router ? router->activeSkillBit() : uint8_t(SkillBit::Loco);
+  }
+
+bool RagdollController::inManeuver() const {
+  return router && router->inManeuver();
+  }
+
+void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsSystem& system) const {
+  auto& bi = system.GetBodyInterfaceNoLock();
+  // Low sliding friction on torso/pelvis/head so shoulder rolls preserve forward momentum over the back;
+  // full 1.0 traction on hands, forearms, shins, and flat shoe-box feet for standing, running, and mantles.
+  for(size_t i = 0; i < ragdoll.GetBodyCount(); ++i) {
+    const JPH::BodyID bid = ragdoll.GetBodyID(int(i));
+    if(bid.IsInvalid())
+      continue;
+    bi.SetFriction(bid, 0.20f);
+    bi.SetRestitution(bid, 0.f);
+    JPH::BodyLockWrite lock(system.GetBodyLockInterfaceNoLock(), bid);
+    if(lock.Succeeded() && lock.GetBody().IsDynamic()) {
+      auto* mp = lock.GetBody().GetMotionProperties();
+      mp->SetLinearDamping(0.02f);
+      mp->SetAngularDamping(0.05f);
+      }
+    }
+  for(size_t eeCi : {size_t(4), size_t(5), size_t(7), size_t(8), size_t(10), size_t(11), size_t(13), size_t(14)}) {
+    const int32_t pi = bindings[eeCi].joltPartIndex;
+    if(pi >= 0 && size_t(pi) < ragdoll.GetBodyCount())
+      bi.SetFriction(ragdoll.GetBodyID(pi), 1.0f);
+    }
+  // Replace round capsule feet with flat shoe-box soles (9 cm wide x 5.5 cm tall x 17.7 cm long)
+  // so ankle motors have real ground support polygon for standing & walking balance.
+  for(size_t footCi : {size_t(11), size_t(14)}) {
+    const int32_t pi = bindings[footCi].joltPartIndex;
+    if(pi < 0 || size_t(pi) >= ragdoll.GetBodyCount())
+      continue;
+    const JPH::BodyID bid = ragdoll.GetBodyID(pi);
+    if(bid.IsInvalid())
+      continue;
+    const JPH::ShapeRefC oldShape = bi.GetShape(bid);
+    const JPH::Vec3 soleCenter = oldShape ? oldShape->GetLocalBounds().GetCenter() : JPH::Vec3::sZero();
+    JPH::ShapeRefC box = new JPH::BoxShape(JPH::Vec3(0.045f, 0.0275f, 0.0885f));
+    const JPH::Quat soleRot = policyToJoltQuat(quatConj(bindings[footCi].bindRotPolicy)).Normalized();
+    JPH::ShapeRefC sole = new JPH::RotatedTranslatedShape(soleCenter, soleRot, box);
+    bi.SetShape(bid, sole, false, JPH::EActivation::Activate);
+    }
+  // Ensure passive constraint limits allow full athletic roll/mantle ROM (160 deg = 2.8 rad; policy enforces exact anatomical limits).
+  for(size_t i = 0; i < ragdoll.GetConstraintCount(); ++i) {
+    auto* base = ragdoll.GetConstraint(int(i));
+    if(base != nullptr && base->GetSubType() == JPH::EConstraintSubType::SwingTwist) {
+      auto* st = static_cast<JPH::SwingTwistConstraint*>(base);
+      st->SetNormalHalfConeAngle(std::max(st->GetNormalHalfConeAngle(), 2.8f));
+      st->SetPlaneHalfConeAngle(std::max(st->GetPlaneHalfConeAngle(), 2.8f));
+      st->SetTwistMinAngle(std::min(st->GetTwistMinAngle(), -2.8f));
+      st->SetTwistMaxAngle(std::max(st->GetTwistMaxAngle(),  2.8f));
+      }
+    }
+  }
+
+void RagdollController::fixedStep(float deltaSeconds, JPH::Ragdoll& ragdoll, JPH::PhysicsSystem& system) {
+  if(!router || driver.boundPartCount() < 12)
+    return;
+  if(!initialized)
+    driver.preparePhysicsBodies(ragdoll, system);
+  accumSec += std::max(deltaSeconds, 0.f);
+  if(!initialized || accumSec >= ControlPeriodSec - 1.e-4f) {
+    BodyObservationInput obs;
+    if(driver.extractObservation(ragdoll, system, groundHeightFn, obs)) {
+      if(!initialized) {
+        router->resetToLoco(obs);
+        initialized = true;
+        }
+      lastStepOut = router->step(obs, command);
+      }
+    accumSec = std::fmod(accumSec, ControlPeriodSec);
+    }
+  if(lastStepOut.valid)
+    lastStats = driver.applyMotorTargets(lastStepOut, ragdoll, system);
   }
 
 } // namespace Parkour

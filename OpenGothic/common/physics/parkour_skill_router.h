@@ -93,8 +93,11 @@ const std::array<float, DofCount>&         standPoseQ();
 const std::array<JointPdParams, DofCount>& jointPdTable();
 JointPdParams                              jointPdForRole(BoneRole role);
 
-// Exact SO(3) basis conversion:
-//   OpenGothic/Jolt Y-up (+X=left, +Y=up, +Z=forward) <-> Policy Z-up (+X=forward, +Y=left, +Z=up).
+// Exact orthogonal basis conversion between OpenGothic's left-handed world (+X=right, +Y=up, +Z=forward)
+// and Policy's right-handed Z-up frame (+X=forward, +Y=left, +Z=up).
+// Because det(M) = -1 (single reflection X_g <-> -Y_p), polar vectors transform via M while axial vectors
+// (angular velocities) and unit quaternions transform via det(M)*M = (-z, +x, -y) — an exact Lie-group
+// isomorphism preserving q1*q2 and q*v equivariance!
 struct Vec3f final {
   float x = 0.f, y = 0.f, z = 0.f;
   };
@@ -104,19 +107,23 @@ struct QuatWxyz final {
   };
 
 inline Vec3f joltToPolicyVec(const JPH::Vec3& v) {
-  return {v.GetZ(), v.GetX(), v.GetY()};
+  return {v.GetZ(), -v.GetX(), v.GetY()};
   }
 
 inline JPH::Vec3 policyToJoltVec(const Vec3f& v) {
-  return JPH::Vec3(v.y, v.z, v.x);
+  return JPH::Vec3(-v.y, v.z, v.x);
+  }
+
+inline Vec3f joltToPolicyAngVel(const JPH::Vec3& w) {
+  return {-w.GetZ(), w.GetX(), -w.GetY()};
   }
 
 inline QuatWxyz joltToPolicyQuat(const JPH::Quat& q) {
-  return {q.GetW(), q.GetZ(), q.GetX(), q.GetY()};
+  return {q.GetW(), -q.GetZ(), q.GetX(), -q.GetY()};
   }
 
 inline JPH::Quat policyToJoltQuat(const QuatWxyz& q) {
-  return JPH::Quat(q.y, q.z, q.x, q.w);
+  return JPH::Quat(q.y, -q.z, -q.x, q.w);
   }
 
 // Physical 15-BoneRole state in policy Z-up metres/radians, ready for observation packing.
@@ -196,7 +203,8 @@ class SkillRouter final {
                                  std::array<float, SmallNet::ParkourNet::VecDim>& outVecObs);
 
     // Samples a 21x21 local heightmap (xs in [-0.6, 1.4], ys in [-1.0, 1.0]) in policy Z-up frame.
-    using GroundHeightFn = std::function<float(float wx, float wy)>;
+    // GroundHeightFn takes (worldX_policy, worldY_policy, refZ_policy) and returns surface Z in metres.
+    using GroundHeightFn = std::function<float(float wx, float wy, float refZ)>;
     static void sampleHeightmap(const Vec3f& rootPos, float yawRad, const GroundHeightFn& groundZ,
                                 std::array<float, HfSize * HfSize>& outHf);
 
@@ -223,12 +231,19 @@ class SkillRouter final {
     float    locoAnchorClipYaw = 0.f;
     int32_t  locoSinceMatch = 999;
 
+    // Last physical observation (used to align maneuver entry frame & anchor cleanly)
+    Vec3f lastObsPos{};
+    Vec3f lastObsVel{};
+    bool  hasLastObs = false;
+
     // Active parkour maneuver cursor
-    bool     maneuverActive     = false;
-    uint32_t maneuverClipId     = 0;
-    int32_t  curManeuverFrame   = 0;
+    bool     maneuverActive      = false;
+    uint32_t maneuverClipId      = 0;
+    int32_t  curManeuverFrame    = 0;
     Vec3f    maneuverAnchorPos{};
-    float    maneuverAnchorYaw  = 0.f;
+    float    maneuverAnchorYaw   = 0.f;
+    float    maneuverClipOffsetX = 0.f;
+    float    maneuverClipOffsetY = 0.f;
 
     // 1-stage handoff smoothing state (10f quadratic inertialization + 5f target_q crossfade)
     int32_t                     inertializeLeft = 0;
@@ -240,14 +255,20 @@ class SkillRouter final {
     bool                        hasPrevTarget = false;
   };
 
-// Bridges a Jolt JPH::Ragdoll (15 canonical BoneRoles, Active Ragdoll v2) with SkillRouter:
-// extracts physical state in Y-up Jolt coordinates, converts to Policy Z-up, evaluates the
-// active skill pack, and drives Jolt SwingTwistConstraint motors with 75 kg athletic PD limits.
+// Bridges a Jolt JPH::Ragdoll (15 canonical BoneRoles, Active Ragdoll v2, X-SOMA first)
+// with SkillRouter:
+// - Calibrates automatically to each part's bind-pose world orientation (identity on X-SOMA,
+//   exact conjugated frame on any legacy/other skeleton).
+// - Handles both 15-part and 17-part rigs (splitting abdomen across Spine+Chest and neck
+//   across Neck+Head, and holding wrists neutrally so hands never flop).
+// - Uses Jolt Body-Space motors (SetTargetOrientationBS + GetConstraintIndexForBodyIndex)
+//   with 75 kg athletic PD limits.
 class JoltActiveDriver final {
   public:
     struct PartBinding final {
       int32_t  joltPartIndex = -1;
       BoneRole role          = BoneRole::Count;
+      QuatWxyz bindRotPolicy = {1.f, 0.f, 0.f, 0.f}; // part world rotation in bind/T-pose (policy Z-up)
       };
 
     struct DriveStats final {
@@ -257,8 +278,14 @@ class JoltActiveDriver final {
       bool   allFinite      = true;
       };
 
-    void bind(const std::vector<BoneRole>& partRoles);
+    void bind(const std::vector<BoneRole>& partRoles,
+              const std::vector<JPH::Quat>& bindWorldRotJolt = {},
+              const std::vector<JPH::Vec3>& bindWorldPosJolt = {});
     size_t boundPartCount() const { return boundCount; }
+
+    // Configures flat shoe-box foot soles, high contact friction (1.0), and low passive damping
+    // on an attached parkour ragdoll so ankle balance and hand mantles match Phase 1 physics.
+    void preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsSystem& system) const;
 
     bool extractObservation(const JPH::Ragdoll& ragdoll,
                             const JPH::PhysicsSystem& system,
@@ -271,7 +298,46 @@ class JoltActiveDriver final {
 
   private:
     std::array<PartBinding, BodyCount> bindings{};
+    PartBinding                        spinePart{}; // optional intermediate Spine between Pelvis & Chest
+    PartBinding                        neckPart{};  // optional intermediate Neck between Chest & Head
     size_t                             boundCount = 0;
+  };
+
+// Self-contained fixed-step Active Ragdoll controller owned optionally by Ragdoll::Impl
+// (keeps ragdoll.cpp minimal while running 30 Hz skill-pack inference inside 120 Hz Jolt).
+class RagdollController final {
+  public:
+    static constexpr float ControlPeriodSec = 1.f / 30.f;
+
+    RagdollController(std::unique_ptr<SkillRouter> router,
+                      SkillRouter::GroundHeightFn groundZ,
+                      const std::vector<BoneRole>& partRoles,
+                      const std::vector<JPH::Quat>& bindWorldRotJolt,
+                      const std::vector<JPH::Vec3>& bindWorldPosJolt = {});
+
+    void setCommand(const StepCommand& cmd) { command = cmd; }
+    bool requestManeuver(ManeuverKind kind, float obstacleHeightM,
+                         const Vec3f& anchorPosPolicy, float anchorYawRad);
+    void setSkillEnabled(SkillBit bit, bool enabled);
+    bool isSkillEnabled(SkillBit bit) const;
+    uint8_t activeSkillBit() const;
+    bool inManeuver() const;
+
+    // Called from Ragdoll::prepareKinematicStep on every Jolt fixed step.
+    void fixedStep(float deltaSeconds, JPH::Ragdoll& ragdoll, JPH::PhysicsSystem& system);
+
+    const JoltActiveDriver::DriveStats& lastDriveStats() const { return lastStats; }
+    const StepOutput&                   lastStepOutput() const { return lastStepOut; }
+
+  private:
+    std::unique_ptr<SkillRouter> router;
+    SkillRouter::GroundHeightFn  groundHeightFn;
+    JoltActiveDriver             driver;
+    StepCommand                  command;
+    StepOutput                   lastStepOut;
+    JoltActiveDriver::DriveStats lastStats;
+    float                        accumSec    = ControlPeriodSec; // evaluate immediately on first step
+    bool                         initialized = false;
   };
 
 } // namespace Parkour
