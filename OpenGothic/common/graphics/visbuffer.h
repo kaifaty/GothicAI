@@ -22,9 +22,12 @@ class SceneGlobals;
 // Default OFF in Step 2.1-2.2 (OPENGOTHIC_VISBUFFER=1 or [INTERNAL] visBuffer=1); promoted in Step 2.3.
 class VisBuffer final {
   public:
-    static bool enabled();
-    static bool uses64BitAtomics();
-    static void setEnabledOverride(std::optional<bool> overrideValue);
+    static bool  enabled();
+    static bool  uses64BitAtomics();
+    static bool  swRasterEnabled();
+    static float swThresholdPx();
+    static void  setEnabledOverride(std::optional<bool> overrideValue);
+    static void  setSwThresholdOverride(std::optional<float> overridePx);
 
     bool activeThisFrame() const { return activeThisFrame_; }
     void setActiveThisFrame(bool active) { activeThisFrame_ = active; }

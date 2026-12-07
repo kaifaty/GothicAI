@@ -17,7 +17,20 @@ using namespace Tempest;
 
 namespace {
 
-std::optional<bool> gEnabledOverride;
+std::optional<bool>  gEnabledOverride;
+std::optional<float> gSwThresholdOverride;
+
+float envOrIniFloat(const char* env, const char* setting, float defVal) {
+  if(const char* v = std::getenv(env); v!=nullptr && *v!='\0') {
+    char* end = nullptr;
+    const float parsed = std::strtof(v, &end);
+    if(end!=v && *end=='\0' && parsed>=0.f)
+      return parsed;
+    }
+  if(Settings::exists() && Settings::has("INTERNAL", setting))
+    return std::max(0.f, Settings::getF("INTERNAL", setting));
+  return defVal;
+  }
 
 bool parseBoolFlag(const char* value, bool& out) {
   if(value==nullptr || *value=='\0')
@@ -49,8 +62,23 @@ void VisBuffer::setEnabledOverride(std::optional<bool> overrideValue) {
   gEnabledOverride = overrideValue;
   }
 
+void VisBuffer::setSwThresholdOverride(std::optional<float> overridePx) {
+  gSwThresholdOverride = overridePx;
+  }
+
 bool VisBuffer::uses64BitAtomics() {
   return Resources::device().properties().bufferInt64Atomics;
+  }
+
+float VisBuffer::swThresholdPx() {
+  if(gSwThresholdOverride.has_value())
+    return std::max(0.f, *gSwThresholdOverride);
+  static const float px = envOrIniFloat("OPENGOTHIC_VISBUFFER_SW_PX", "visBufferSwPx", 32.f);
+  return px;
+  }
+
+bool VisBuffer::swRasterEnabled() {
+  return uses64BitAtomics() && swThresholdPx() > 0.f;
   }
 
 bool VisBuffer::enabled() {
@@ -121,6 +149,30 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setPipeline(shaders.visClear);
     cmd.dispatch(groups);
 
+    // Step 2.2: Compute Software Rasterizer for small/subpixel clusters (shares visBuf64_ via atomicMax).
+    if(swRasterEnabled() && !shaders.visSwRaster.isEmpty()) {
+      struct SwPush {
+        uint32_t screenW;
+        uint32_t screenH;
+        uint32_t visCap;
+        uint32_t pad0;
+        } swPush = { w, h, pool.visPayloadCapacity(), 0u };
+      cmd.setDebugMarker("VisBuffer-SW");
+      cmd.setFramebuffer({});
+      cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1, pool.visPayloadSsbo());
+      cmd.setBinding(2, instanceSsbo);
+      cmd.setBinding(3, pool.poolSsbo());
+      cmd.setBinding(4, pool.visDrawIndirectSsbo());
+      cmd.setBinding(5, pool.visIndexListsSsbo());
+      cmd.setBinding(6, visBuf64_);
+      cmd.setBinding(7, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRaster);
+      cmd.dispatchIndirect(pool.visDrawIndirectSsbo(), 32u);
+      cmd.setDebugMarker("VisBuffer-HW");
+      }
+
     // Depth-only framebuffer (early-Z against zbuffer, ZWrite=false; vis_resolve writes gl_FragDepth).
     cmd.setFramebuffer({}, {zbuffer, Preserve, Preserve});
     } else {
@@ -142,6 +194,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(4, pool.poolSsbo());
   if(use64)
     cmd.setBinding(5, visBuf64_);
+  cmd.setBinding(6, pool.visIndexListsSsbo());
   cmd.setPushData(push);
   cmd.setPipeline(useMesh ? shaders.visHwRasterMesh : shaders.visHwRaster);
   if(useMesh)

@@ -946,8 +946,10 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     return;
   auto& device = Resources::device();
   const bool use64 = device.properties().bufferInt64Atomics;
-  if(use64)
-    visClear = computeShader("vis_clear.comp.sprv");
+  if(use64) {
+    visClear    = computeShader("vis_clear.comp.sprv");
+    visSwRaster = computeShader("vis_sw_raster64.comp.sprv");
+    }
 
   {
     RenderState st;

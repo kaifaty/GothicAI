@@ -50,13 +50,13 @@ layout(push_constant, std430) uniform UboPush {
   float lodPx;
   float lodProjection;
   float lodHeight;
-  uint  flags;       // bit0=emitFeedback (VSM: emit), bit1=lodDebug, bit2=useHistory, bit3=mainOrHiZ, bit4=ordered
+  uint  flags;       // bit0=emitFeedback (VSM: emit), bit1=lodDebug, bit2=useHistory, bit3=mainOrHiZ, bit4=ordered, bit6=routeVis, bit7=routeSw
   uint  instOffset;  // first index in ownerInstIds[] for this owner/chunk
   uint  pairCap;     // VSM pair cap (unused outside VSM)
   vec4  lodCamera;
   vec4  lodForwardAndGuard;
   uint  maxGroupsX;
-  uint  pad0;
+  float swThresholdPx;
   uint  pad1;
   uint  pad2;
   } push;

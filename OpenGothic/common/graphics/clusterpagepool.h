@@ -329,6 +329,8 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& instancesSsbo() const;
     const Tempest::StorageBuffer& visDrawIndirectSsbo() const;
     const Tempest::StorageBuffer& visPayloadSsbo() const;
+    const Tempest::StorageBuffer& visIndexListsSsbo() const;
+    uint32_t                      visPayloadCapacity() const { return visPayloadCap_; }
     bool                          visQueueReady() const { return visQueueReady_; }
 
     // Frame lifecycle (called from Renderer / DrawCommands).
@@ -352,7 +354,8 @@ class ClusterPagePool final {
                   const Tempest::Vec4& lodForwardAndGuard,
                   uint32_t lodDebug,
                   bool ordered = false,
-                  bool visBufferActive = false);
+                  bool visBufferActive = false,
+                  float visSwThresholdPx = 0.f);
     void cullVsm(const void* ownerTag,
                  Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,
@@ -479,6 +482,8 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       visDrawIndirectGpu_;
     Tempest::StorageBuffer       visDrawIndirectZeroGpu_;
     Tempest::StorageBuffer       visPayloadGpu_;
+    Tempest::StorageBuffer       visIndexListsGpu_;
+    uint32_t                     visPayloadCap_ = 0;
     Tempest::StorageBuffer       pagePriorityGpu_;
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];
     uint32_t                     feedbackReadWords_[FramesInFlight] = {};
