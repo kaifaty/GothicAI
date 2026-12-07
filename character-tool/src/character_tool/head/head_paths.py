@@ -28,7 +28,14 @@ def base_cache_root():
 
 def base_cache():
     root = base_cache_root()
-    dirs = [os.path.join(root, d) for d in os.listdir(root) if os.path.isdir(os.path.join(root, d, 'models'))]
+    dirs = []
+    for d in os.listdir(root):
+        entry = os.path.join(root, d)
+        content = os.path.join(entry, 'content')
+        if os.path.isdir(os.path.join(content, 'models')):
+            dirs.append(content)
+        elif os.path.isdir(os.path.join(entry, 'models')):
+            dirs.append(entry)
     if not dirs:
         raise SystemExit('build_head: no imported game base in ' + root)
     return max(dirs, key=os.path.getmtime)

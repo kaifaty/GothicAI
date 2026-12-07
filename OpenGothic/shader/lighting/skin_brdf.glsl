@@ -19,14 +19,14 @@ float skinShadowTerm(float noL) {
   }
 
 // Analytical fit to Penner & Borshukov (GPU Pro 2) pre-integrated skin diffuse curve:
-// preserves 1.0 at noL = 1.0 (zero hue shift on front-lit faces) while adding a restrained rose-peach hemoglobin
-// scattering band (~0.14 R / 0.07 G / 0.03 B at noL = 0) across nose ridge, cheekbones, jaw, neck, and arms.
+// preserves 1.0 at noL = 1.0 (zero hue shift on front-lit faces) while adding a restrained warm dermal
+// scattering band across nose ridge, cheekbones, jaw, neck, and arms without pushing tanned skin into copper under sunset.
 vec3 skinDiffuseWrap(float noL) {
   const float base = max(noL, 0.0);
-  const vec3  wrap = clamp((vec3(noL) + vec3(0.20, 0.10, 0.04)) / vec3(1.20, 1.10, 1.04), vec3(0.0), vec3(1.0));
+  const vec3  wrap = clamp((vec3(noL) + vec3(0.16, 0.10, 0.06)) / vec3(1.16, 1.10, 1.06), vec3(0.0), vec3(1.0));
   const float term = exp(-pow((noL - 0.04) / 0.26, 2.0));
-  const vec3  hemo = vec3(0.038, 0.014, 0.004) * term;
-  return mix(vec3(base), wrap, 0.60) + hemo;
+  const vec3  hemo = vec3(0.022, 0.010, 0.004) * term;
+  return mix(vec3(base), wrap, 0.50) + hemo;
   }
 
 // Thin-feature backlit translucency (ears, nose wings, grazing jaw rim): strictly requires shadow > 0, grazing view
@@ -35,7 +35,7 @@ vec3 skinBackscatter(vec3 normal, vec3 view, vec3 lightDir, float noL) {
   const float rim  = pow(clamp(1.0 - max(dot(normal, view), 0.0), 0.0, 1.0), 2.5);
   const float back = pow(clamp(dot(-lightDir, view), 0.0, 1.0), 2.5);
   const float side = smoothstep(0.35, -0.20, noL);
-  return vec3(1.0, 0.28, 0.10) * (0.18 * rim * back * side);
+  return vec3(1.0, 0.36, 0.16) * (0.11 * rim * back * side);
   }
 
 // Legacy Gothic heads & naked bodies bake dark eyes, brows, beard, blonde/brown hair and tunic cloth onto the skin
@@ -53,17 +53,17 @@ float skinFeatureMask(vec3 albedo, bool ownMaterial) {
   }
 
 // Dual-lobe sebum/micro-skin GGX specular (F0 = 0.028).
-// On 156-vertex legacy heads without normal/ORM maps, keep specular broad and gentle so low-poly mouth/hair facets
-// never pick up harsh plastic streaks.
+// Keep the primary lobe satin-matte on weathered custom skin so angled sun never flashes white ridges on creases,
+// and broad/gentle on 156-vertex legacy heads without normal/ORM maps.
 vec3 skinSpecular(vec3 albedo, vec3 normal, vec3 view, vec3 lightDir, float ormRoughness, bool ownMaterial) {
-  const float r1    = ownMaterial ? clamp(ormRoughness, 0.25, 0.75) : 0.56;
-  const float r2    = clamp(r1 * 1.65, 0.55, 0.92);
-  const float scale = (ownMaterial ? 1.0 : 0.24) * skinFeatureMask(albedo, ownMaterial);
+  const float r1    = ownMaterial ? clamp(ormRoughness, 0.34, 0.82) : 0.56;
+  const float r2    = clamp(r1 * 1.65, 0.60, 0.94);
+  const float scale = (ownMaterial ? 0.72 : 0.24) * skinFeatureMask(albedo, ownMaterial);
   if(scale<=0.0)
     return vec3(0.0);
   const vec3 s1 = materialSpecular(normal, view, lightDir, vec3(SkinF0), r1);
   const vec3 s2 = materialSpecular(normal, view, lightDir, vec3(SkinF0), r2);
-  return (0.70 * s1 + 0.30 * s2) * scale;
+  return (0.55 * s1 + 0.45 * s2) * scale;
   }
 
 // Complete direct-light skin response per unit of shadowed irradiance (`lightColor * shadowOnly`).
@@ -78,8 +78,8 @@ vec3 skinDirectRadiance(vec3 albedo, vec3 normal, vec3 view, vec3 lightDir, floa
 
 // Environment Fresnel satin sheen for skin in ambient/GI probe passes (never runs mirror RT SurfaceRefl).
 vec3 skinEnvSpecular(vec3 albedo, vec3 envLight, vec3 normal, vec3 view, float ormRoughness, bool ownMaterial) {
-  const float r     = ownMaterial ? clamp(ormRoughness, 0.28, 0.75) : 0.62;
-  const float scale = (ownMaterial ? 0.85 : 0.16) * skinFeatureMask(albedo, ownMaterial);
+  const float r     = ownMaterial ? clamp(ormRoughness, 0.38, 0.82) : 0.62;
+  const float scale = (ownMaterial ? 0.46 : 0.16) * skinFeatureMask(albedo, ownMaterial);
   if(scale<=0.0)
     return vec3(0.0);
   const float noV = max(dot(normal, view), 0.0);
