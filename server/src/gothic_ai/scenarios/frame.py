@@ -172,7 +172,7 @@ async def frame(
         finally:
             if held:
                 dialogue.return_body(conv, "scenario-frame-chest")
-        return check(f"{label}_discovered", opened.status == "done" and "пропало" in note, note)
+        return check(f"{label}_discovered", opened.status == "done" and "Missing:" in note, note)
 
     async def speak(words: str) -> None:
         before = {row["id"] for row in turns()}

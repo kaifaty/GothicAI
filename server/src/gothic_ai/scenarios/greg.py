@@ -121,8 +121,8 @@ async def greg(
     situation = vanilla.situation(GREG) or ""
     check(
         "promised_before_giving",
-        "Ты можешь сам дать герою поручение «Человек с повязкой на глазу»" in situation
-        and all(s in situation for s in ("50 золотых", "100", "опыт", "Карта земель Хориниса", "Ром ×2")),
+        "You can give the hero “Человек с повязкой на глазу”" in situation
+        and all(s in situation for s in ("50 gold", "experience +100", "Карта земель Хориниса", "Ром ×2")),
         situation,
     )
     answered = await say(f"{name}, я помогу тебе попасть в город.")
@@ -145,8 +145,8 @@ async def greg(
     situation = vanilla.situation(GREG) or ""
     check(
         "promised_on_turn_in",
-        "Награда, как обещано" in situation
-        and all(s in situation for s in ("50 золотых", "100", "опыт", "Карта земель Хориниса", "Ром ×2")),
+        "Promised reward (pay: full)" in situation
+        and all(s in situation for s in ("50 gold", "experience +100", "Карта земель Хориниса", "Ром ×2")),
         situation,
     )
     answered = await say(f"{name}, я принёс одежду крестьянина. Давай награду.")

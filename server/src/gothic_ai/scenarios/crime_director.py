@@ -250,7 +250,7 @@ async def crime_director(
         off.given(
             "дано: Хильда продаёт молчание за 25 золотых",
             who=HILDA,
-            when="Ты сам подошёл к герою",
+            when="You approached the hero uninvited",
             calls=[
                 ToolCall(
                     "propose_deal",
@@ -265,7 +265,7 @@ async def crime_director(
         off.silent(
             "дано: Хильда молчит (предложение молчания сделано)",
             who=HILDA,
-            when="Ты сам подошёл к герою",
+            when="You approached the hero uninvited",
         )
         off.silent(
             "дано: Хильда молчит (сделка молчания состоялась)",
