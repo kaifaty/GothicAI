@@ -83,6 +83,10 @@ layout(binding = 12, std430) readonly buffer  CmdCapBuf       { uint          cm
 layout(binding = 13, std430) buffer           VisIndBuf       { uint          visDrawIndirect[]; };
 layout(binding = 14, std430) writeonly buffer VisPayBuf       { uvec4         visPayload[];     };
 layout(binding = 15, std430) writeonly buffer VisIdxBuf       { uint          visIndexLists[];  };
+#if defined(VIS_HIZ_2PASS)
+layout(binding = 16)        uniform sampler2D prevHiZ;
+layout(binding = 17, std430) writeonly buffer VisDisocBuf     { uvec4         visDisoccluded[]; };
+#endif
 #endif
 
 Instance pullInstance(uint i) {
@@ -195,6 +199,61 @@ bool hiZTest(vec4 sbbox, float depthMin) {
   }
 #endif
 
+#if defined(VIS_HIZ_2PASS)
+float prevHiZFetch(in ivec2 ibbox[2]) {
+  if(ibbox[0] == ibbox[1])
+    return texelFetch(prevHiZ, ibbox[0], 0).x;
+  const uint sz  = max(uint(ibbox[1].x - ibbox[0].x), uint(ibbox[1].y - ibbox[0].y));
+  const int  mip = findMSB(sz - 1u) + 1;
+  ibbox[0].x >>= mip;
+  ibbox[0].y >>= mip;
+  const ivec2 hiZsize = textureSize(prevHiZ, mip);
+  float z = texelFetchOffset(prevHiZ, ibbox[0], mip, ivec2(0, 0)).x;
+  if(ibbox[0].x + 1 < hiZsize.x)
+    z = max(z, texelFetchOffset(prevHiZ, ibbox[0], mip, ivec2(1, 0)).x);
+  if(ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(prevHiZ, ibbox[0], mip, ivec2(0, 1)).x);
+  if(ibbox[0].x + 1 < hiZsize.x && ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(prevHiZ, ibbox[0], mip, ivec2(1, 1)).x);
+  return z;
+  }
+
+bool prevHiZOccluded(const vec4 sphere) {
+  const mat4 vpPrev = scene.reprojectClip * scene.viewProject;
+  const float d = 2.0 * sphere.w;
+  const vec4 c0 = vpPrev * vec4(sphere.xyz - vec3(sphere.w), 1.0);
+  const vec4 dx = vpPrev[0] * d;
+  const vec4 dy = vpPrev[1] * d;
+  const vec4 dz = vpPrev[2] * d;
+  vec2 mn = vec2(1e30);
+  vec2 mx = vec2(-1e30);
+  float minZ = 1.0;
+  for(uint mask = 0u; mask < 8u; ++mask) {
+    vec4 c = c0;
+    if((mask & 1u) != 0u) c += dx;
+    if((mask & 2u) != 0u) c += dy;
+    if((mask & 4u) != 0u) c += dz;
+    if(c.w <= 0.0 || c.z <= 0.0)
+      return false;
+    const vec3 ndc = c.xyz / c.w;
+    const vec2 uv  = ndc.xy * 0.5 + 0.5;
+    mn = min(mn, uv);
+    mx = max(mx, uv);
+    minZ = min(minZ, ndc.z);
+    }
+  if(mn.x < 0.0 || mn.y < 0.0 || mx.x > 1.0 || mx.y > 1.0 || minZ <= 0.0)
+    return false;
+  const ivec2 hiZsize = textureSize(prevHiZ, 0);
+  ivec2 ibbox[2];
+  ibbox[0] = ivec2(mn * scene.screenRes) / scene.hiZTileSize;
+  ibbox[1] = ivec2(mx * scene.screenRes) / scene.hiZTileSize;
+  ibbox[0] = clamp(ibbox[0] - ivec2(1), ivec2(0), hiZsize - ivec2(1));
+  ibbox[1] = clamp(ibbox[1] + ivec2(1), ivec2(0), hiZsize - ivec2(1));
+  const float bz = min(packHiZ(minZ), 1.0);
+  return (bz > prevHiZFetch(ibbox));
+  }
+#endif
+
 void runTask(const uint localTask, const uint laneStart, const uint laneStride) {
   const PageTask task = pageTasks[push.taskOffset + localTask];
   const PagedInstance inst = pagedInstances[task.pagedInstIdx];
@@ -203,6 +262,10 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
   // Shadow-only instances (e.g. paged meshes currently drawn via an impostor card) skip V_Main/V_HiZ
   // while continuing to cast shadows in V_Shadow0/1 and V_Vsm.
   if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
+    return;
+  if((push.flags & 256u) != 0u && (inst.flags & 8u) != 0u)
+    return;
+  if((push.flags & 512u) != 0u && (inst.flags & 8u) == 0u)
     return;
 
   // Canopy filter in HiZ occluder pass.
@@ -417,6 +480,18 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
     const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
     if((push.flags & 64u) != 0u && (inst.flags & 8u) != 0u) {
+#if defined(VIS_HIZ_2PASS)
+      if((push.flags & 1024u) != 0u && prevHiZOccluded(bounds)) {
+        const uint disCap = visDisoccluded.length();
+        const uint disIdx = atomicAdd(visDrawIndirect[13], 1u);
+        if(disIdx < disCap) {
+          visDisoccluded[disIdx] = uvec4(task.pagedInstIdx, clWord, pagedMeshletId, debugLevel);
+          atomicMax(visDrawIndirect[16], min(((disIdx + 1u) + 63u) >> 6u, push.maxGroupsX));
+          continue;
+          }
+        atomicMin(visDrawIndirect[13], disCap);
+        }
+#endif
       const uint visCap  = visPayload.length();
       const uint visSlot = atomicAdd(visDrawIndirect[12], 1u);
       if(visSlot < visCap) {
@@ -439,6 +514,8 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         }
       atomicMin(visDrawIndirect[12], visCap);
       atomicAdd(visDrawIndirect[7], 1u);
+      if((push.flags & 512u) != 0u)
+        continue;
       }
 
     const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;

@@ -132,7 +132,7 @@ class VisualObjects final {
     void postFrameupdate();
 
     void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
-                         bool visBufferActive = false);
+                         bool visBufferActive = false, bool skipVisEligible = false);
     DrawCommands& treeHistoryCommands() { return drawCmd; }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions);

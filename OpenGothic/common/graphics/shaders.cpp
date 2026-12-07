@@ -135,12 +135,14 @@ void Shaders::compileShaders() noexcept {
   clusterPageUpload   = computeShader("cluster_page_upload.comp.sprv");
   clusterPageCull     = computeShader("cluster_page_cull.comp.sprv");
   clusterPageCullHiZ  = computeShader("cluster_page_cull_hiz.comp.sprv");
+  clusterPageCullHiZ2 = computeShader("cluster_page_cull_hiz2.comp.sprv");
   clusterPageCullVsm  = computeShader("cluster_page_cull_vsm.comp.sprv");
   clusterBvhTraverse    = computeShader("cluster_bvh_traverse.comp.sprv");
   clusterBvhTraverseHiZ = computeShader("cluster_bvh_traverse_hiz.comp.sprv");
   clusterBvhTraverseVsm = computeShader("cluster_bvh_traverse_vsm.comp.sprv");
   clusterBvhEval        = computeShader("cluster_bvh_eval.comp.sprv");
   clusterBvhEvalHiZ     = computeShader("cluster_bvh_eval_hiz.comp.sprv");
+  clusterBvhEvalHiZ2    = computeShader("cluster_bvh_eval_hiz2.comp.sprv");
   clusterBvhEvalVsm     = computeShader("cluster_bvh_eval_vsm.comp.sprv");
   clusterBvhEvalVsmEmit = computeShader("cluster_bvh_eval_vsm_emit.comp.sprv");
   visibilityPassSh    = computeShader("visibility_pass.comp.sprv");
@@ -946,9 +948,16 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     return;
   auto& device = Resources::device();
   const bool use64 = device.properties().bufferInt64Atomics;
+  visClear     = computeShader("vis_clear.comp.sprv");
+  visHiZRetest = computeShader("vis_hiz_retest.comp.sprv");
+  hiZPotVis    = computeShader(use64 ? "hiz_pot_vis64.comp.sprv" : "hiz_pot_vis32.comp.sprv");
+  if(historySupported)
+    hizHistoryPotVis = computeShader(use64 ? "hiz_history_pot_vis64.comp.sprv" : "hiz_history_pot_vis32.comp.sprv");
   if(use64) {
-    visClear    = computeShader("vis_clear.comp.sprv");
     visSwRaster = computeShader("vis_sw_raster64.comp.sprv");
+    } else {
+    visSwRaster32Depth = computeShader("vis_sw_raster32_depth.comp.sprv");
+    visSwRaster32Id    = computeShader("vis_sw_raster32_id.comp.sprv");
     }
 
   {
@@ -976,7 +985,7 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     RenderState st;
     st.setCullFaceMode(RenderState::CullMode::NoCull);
     st.setZTestMode   (use64 ? RenderState::ZTestMode::LEqual : RenderState::ZTestMode::Always);
-    st.setZWriteEnabled(use64);
+    st.setZWriteEnabled(true);
 
     auto shVs = GothicShader::get("triangle.vert.sprv");
     auto vs   = device.shader(shVs.data, shVs.len);

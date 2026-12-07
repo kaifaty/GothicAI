@@ -529,8 +529,8 @@ void DxCommandBuffer::dispatchIndirect(const AbstractGraphicsApi::Buffer& indire
 
   implSetUniforms(PipelineStage::S_Compute);
   implSetPushData(PipelineStage::S_Compute);
-  resState.onUavUsage(bindings.read, bindings.write, PipelineStage::S_Compute);
   resState.onUavUsage(ind.nonUniqId, NonUniqResId::I_None, PipelineStage::S_Indirect);
+  resState.onUavUsage(bindings.read, bindings.write, PipelineStage::S_Compute);
   resState.flush(*this);
 
   impl->ExecuteIndirect(sign, 1, ind.impl.get(), UINT64(offset), nullptr, 0);

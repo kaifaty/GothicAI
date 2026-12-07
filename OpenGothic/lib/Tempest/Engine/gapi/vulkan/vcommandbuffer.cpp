@@ -653,9 +653,10 @@ void VCommandBuffer::dispatchIndirect(const AbstractGraphicsApi::Buffer& indirec
 
   implSetUniforms(PipelineStage::S_Compute);
   implSetPushData(PipelineStage::S_Compute);
-  resState.onUavUsage(bindings.read, bindings.write, PipelineStage::S_Compute, bindings.host);
-  // block future writers
+  // Indirect arguments are fetched before the compute shader runs; record S_Indirect before S_Compute
+  // so consuming prior writes into S_Indirect does not clear S_Compute writes produced by this dispatch.
   resState.onUavUsage(ind.nonUniqId, NonUniqResId::I_None, PipelineStage::S_Indirect);
+  resState.onUavUsage(bindings.read, bindings.write, PipelineStage::S_Compute, bindings.host);
   resState.flush(*this);
 
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE

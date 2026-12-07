@@ -77,7 +77,9 @@ class DrawCommands {
     void     setBoughTransform(uint32_t cluster, const Tempest::Matrix4x4& transform);
 
     void     visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
-                            bool visBufferActive = false);
+                            bool visBufferActive = false, bool skipVisEligible = false);
+    void     cullVisBufferPass1(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d* prevHiZ);
+    void     cullVisBufferPass2(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void     writeTreeOcclusionDecisions(std::ostream& out);
     void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);

@@ -23,6 +23,8 @@ layout(binding = 9)         uniform texture2D textureOrm[];
 #endif
 #if defined(VISBUF_ATT)
 layout(binding = 10)        uniform usampler2D visIdTex;
+layout(binding = 11, std430) readonly buffer   VisDepth32Buf   { uint      visDepth32[];       };
+layout(binding = 12, std430) readonly buffer   VisSwId32Buf    { uint      visSwId32[];        };
 #else
 layout(binding = 10, std430) readonly buffer  VisBuf64Raw     { uvec2     visBuf64[];         };
 #endif
@@ -30,7 +32,7 @@ layout(binding = 10, std430) readonly buffer  VisBuf64Raw     { uvec2     visBuf
 layout(push_constant, std430) uniform UboPush {
   uint screenW;
   uint screenH;
-  uint pad0;
+  uint swEnabled;
   uint pad1;
   } push;
 
@@ -268,9 +270,19 @@ void main() {
 
   uint visId = 0u;
 #if defined(VISBUF_ATT)
-  if(inBounds)
-    visId = texelFetch(visIdTex, pixel, 0).r;
+  uint swDepthKey = 0u;
+  if(inBounds) {
+    if(push.swEnabled != 0u) {
+      const uint pixIdx = uint(pixel.y) * push.screenW + uint(pixel.x);
+      swDepthKey = visDepth32[pixIdx];
+      if(swDepthKey != 0u)
+        visId = visSwId32[pixIdx];
+      }
+    if(swDepthKey == 0u)
+      visId = texelFetch(visIdTex, pixel, 0).r;
+    }
   const bool visValid = inBounds && (visId != 0u);
+  float resolvedDepth = (swDepthKey != 0u) ? uintBitsToFloat(0xFFFFFFFFu - swDepthKey) : 1.0;
 #else
   uint depthKey = 0u;
   if(inBounds) {
@@ -345,6 +357,13 @@ void main() {
   const VisInterp interp = visInterpolation(clip0, clip1, clip2, gl_FragCoord.xy, viewport);
   const float qSum = sum3(interp.q);
   const vec3 weights = (qSum == 0.0) ? vec3(1.0, 0.0, 0.0) : (interp.q / qSum);
+#if defined(VISBUF_ATT)
+  if(swDepthKey == 0u) {
+    const float clipZ = dot(vec3(clip0.z, clip1.z, clip2.z), weights);
+    const float clipW = dot(vec3(clip0.w, clip1.w, clip2.w), weights);
+    resolvedDepth = (clipW > 0.0) ? clamp(clipZ / clipW, 0.0, 1.0) : 1.0;
+    }
+#endif
 
   const vec3 dx = visQuadDerivative(interp.q, interp.dqDx, float(pixel.x & 1));
   const vec3 dy = visQuadDerivative(interp.q, interp.dqDy, float(pixel.y & 1));
@@ -582,6 +601,9 @@ void main() {
     }
 #endif
 
+#if defined(VISBUF_ATT)
+  gl_FragDepth = resolvedDepth;
+#endif
   if(!visValid)
     discard;
   }
