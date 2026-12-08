@@ -4,6 +4,7 @@
 #include <Tempest/Vec>
 
 #include "ragdoll_brace.h"
+#include "parkour_skill_router.h"
 
 #include <cstdint>
 #include <memory>
@@ -179,6 +180,11 @@ class Ragdoll final {
     bool preGetupReady() const;
     void cancelPreGetup();
     void endBrace();
+    // Modular Active Ragdoll skill-pack controller (opt-in via [GAME] parkour_skillpacks=1).
+    bool attachParkourController(std::unique_ptr<Parkour::SkillRouter> router,
+                                 Parkour::SkillRouter::GroundHeightFn groundZ);
+    void detachParkourController();
+    Parkour::RagdollController* parkourController() const;
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;
     // Rejects incompatible, nonfinite or malformed states without changing bodies.

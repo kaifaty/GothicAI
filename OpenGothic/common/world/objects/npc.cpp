@@ -1157,6 +1157,8 @@ void Npc::tick(uint64_t dt) {
     return;
   if(highFallRagdoll && tickHighFallRagdoll(dt))
     return;
+  if(isPlayer() && tickParkourSkillpacks(dt))
+    return;
   if(nonlethalTarget!=size_t(-1) && owner.tickCount()>nonlethalUntil) {
     auto* other = owner.findNpcByInstance(nonlethalTarget);
     if(other==nullptr || (!isAttack() && !isDown() && !other->isAttack() && !other->isDown()))

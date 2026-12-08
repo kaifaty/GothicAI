@@ -88,62 +88,6 @@ Vec3 asidePoint(const Vec3& head, const Vec3& target, float yaw, float pitch) {
 
 }
 
-namespace {
-
-bool blendPhysicalBone(const Matrix4x4& animated, const Matrix4x4& physical, float weight, Matrix4x4& out) {
-  if(weight>=1.f) {
-    out=physical;
-    return true;
-    }
-  double inverse[3][3];
-  if(!inverseBasis(animated,inverse))
-    return false;
-  // Native frames retain the animation's affine stretch. Their world-space delta is rigid;
-  // interpolate that rotation, then apply it to the intact animated basis.
-  auto delta=Matrix4x4::mkIdentity();
-  for(int c=0; c<3; ++c)
-    for(int r=0; r<3; ++r) {
-      double value=0;
-      for(int k=0; k<3; ++k)
-        value+=double(physical.at(k,r))*inverse[k][c];
-      delta.set(c,r,float(value));
-      }
-  const auto rotation=IkMath::toMat3(IkMath::slerp({},IkMath::toQuat(IkMath::rotationOf(delta)),weight));
-  out=animated;
-  for(int c=0; c<3; ++c)
-    for(int r=0; r<3; ++r) {
-      float value=0;
-      for(int k=0; k<3; ++k)
-        value+=rotation.m[r][k]*animated.at(c,k);
-      out.set(c,r,value);
-      }
-  for(int r=0; r<3; ++r)
-    out.set(3,r,float(double(animated.at(3,r))+(double(physical.at(3,r))-animated.at(3,r))*weight));
-  return true;
-  }
-
-bool followPhysicalParent(const Matrix4x4& animatedParent, const Matrix4x4& renderedParent,
-                          const Matrix4x4& animated, Matrix4x4& out) {
-  double inverse[3][3];
-  if(!inverseBasis(animatedParent,inverse))
-    return false;
-  auto local=Matrix4x4::mkIdentity();
-  for(int c=0; c<4; ++c)
-    for(int r=0; r<3; ++r) {
-      double value=0;
-      for(int k=0; k<3; ++k) {
-        const double v=c<3 ? double(animated.at(c,k)) : double(animated.at(3,k))-animatedParent.at(3,k);
-        value+=inverse[r][k]*v;
-        }
-      local.set(c,r,float(value));
-      }
-  // Subtract world translations before inversion, keeping small slot/finger offsets precise.
-  out=renderedParent*local;
-  return true;
-  }
-
-}
-
 MdlVisual::MdlVisual()
   :skInst(std::make_unique<Pose>()) {
   pos.identity();
@@ -212,67 +156,6 @@ void MdlVisual::setVisual(const Skeleton *v) {
     syncAttaches();
   }
 
-bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
-                                const std::vector<size_t>& bones, float weight) {
-  const size_t count=skInst->boneCount();
-  if(skeleton==nullptr || skeleton->nodes.size()!=count || physical.size()!=count || bones.empty() ||
-     !std::isfinite(weight) || weight<=0.f)
-    return clearPhysicalPose();
-  for(const auto i:bones)
-    if(i>=count || !validRenderFrame(physical[i]))
-      return clearPhysicalPose();
-
-  const auto* animated=skInst->transform();
-  renderedPose.assign(animated,animated+count);
-  renderedMask.assign(count,0);
-  constexpr uint8_t Selected=1, Finished=2, Affected=4, Visiting=8;
-  for(const auto i:bones)
-    renderedMask[i]=Selected;
-  weight=std::min(weight,1.f);
-  auto bone=[&](auto&& self, size_t i) -> bool {
-    if(renderedMask[i]&Finished)
-      return true;
-    if(renderedMask[i]&Visiting)
-      return false;
-    renderedMask[i]|=Visiting;
-    const size_t parent=skeleton->nodes[i].parent;
-    if(parent<count && !self(self,parent))
-      return false;
-    if(renderedMask[i]&Selected) {
-      if(!blendPhysicalBone(animated[i],physical[i],weight,renderedPose[i]))
-        return false;
-      renderedMask[i]|=Affected;
-      }
-    else if(parent<count && (renderedMask[parent]&Affected)) {
-      if(!followPhysicalParent(animated[parent],renderedPose[parent],animated[i],renderedPose[i]))
-        return false;
-      renderedMask[i]|=Affected;
-      }
-    renderedMask[i]=uint8_t((renderedMask[i]|Finished)&~Visiting);
-    return true;
-    };
-  for(size_t i=0; i<count; ++i)
-    if(!bone(bone,i))
-      return clearPhysicalPose();
-  pushBodyPose();
-  return true;
-  }
-
-bool MdlVisual::clearPhysicalPose() {
-  if(renderedPose.empty())
-    return false;
-  renderedPose.clear();
-  renderedMask.clear();
-  pushBodyPose();
-  return true;
-  }
-
-const Matrix4x4& MdlVisual::renderedBone(size_t bone) const {
-  if(bone<renderedPose.size())
-    return renderedPose[bone];
-  return skInst->bone(bone);
-  }
-
 MdlVisual::GroomRigState& MdlVisual::ensureGroomRig() {
   if(!groomRig)
     groomRig = std::make_unique<GroomRigState>();
@@ -326,12 +209,18 @@ bool MdlVisual::bindBodyRig() {
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
     gr.rigPalette.resize(rig->bones());
     gr.gpuPalette.resize(rig->bones());
+    if(!gr.xsomaPose || bodyRig!=rig || gr.xsomaPose->sourceSkeleton()!=skeleton) {
+      if(!gr.xsomaPose)
+        gr.xsomaPose = std::make_unique<XsomaPose>();
+      gr.xsomaPose->bind(rig, skeleton);
+      }
     }
   else if(groomRig) {
     if(bodyRig!=rig)
       groomRig->rigGait = groomRig->rigGaitNow = RenderRig::Gait();
     groomRig->rigPalette.clear();
     groomRig->gpuPalette.clear();
+    groomRig->xsomaPose.reset();
     }
   bodyRig = rig;
   view.setSkeleton(rig!=nullptr ? &rig->skeleton() : skeleton);
@@ -361,45 +250,6 @@ void MdlVisual::endBodyPoseBatch(const Npc* npc) {
     FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::watchedActor(npc));
     pushBodyPose();
     }
-  }
-
-void MdlVisual::pushBodyPose() {
-  if(deferBodyPose) {
-    bodyPoseDirty = true;
-    return;
-    }
-  const Matrix4x4* source = renderedPose.empty() ? skInst->transform() : renderedPose.data();
-  if(bodyRig==nullptr) {
-    view.setPose(pos,source);
-    return;
-    }
-  auto& gr = *groomRig;
-  // the legs' memory: every push of a frame is one step from what the last frame left (rigGait), so pushing twice
-  // in a frame - the place first, the pose after - does not step twice
-  RenderRig::Gait gait = gr.rigGait;
-  const auto& rc = skInst->reachIk();
-  const RenderRig::Hands rigHands{
-    rigHold,
-    {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
-    rc.openHandWeight(0),
-    rc.openHandWeight(1)
-    };
-  const bool solved = bodyRig->solve(source,skInst->boneCount(),gr.rigPalette.data(),rigHands,&gait,rigStep);
-  if(solved)
-    gr.rigGaitNow = gait;
-  if(!solved) {
-    // the Gothic pose is not there yet: the rig's bind pose where the body stands
-    const auto& bind = bodyRig->skeleton().tr;
-    for(size_t i=0; i<gr.rigPalette.size() && i<bind.size(); ++i)
-      gr.rigPalette[i] = pos*bind[i];
-    }
-  const Matrix4x4* animBones = gr.rigPalette.data();
-  if(RenderRig::dqsEnabled()) {
-    gr.gpuPalette.resize(gr.rigPalette.size());
-    bodyRig->encodeDqsPalette(gr.rigPalette.data(),gr.rigPalette.size(),gr.gpuPalette.data());
-    animBones = gr.gpuPalette.data();
-    }
-  view.setPose(pos,gr.rigPalette.data(),animBones);
   }
 
 Matrix4x4 MdlVisual::attachMatrix(size_t node) const {
@@ -984,6 +834,8 @@ void MdlVisual::setObjMatrix(const Tempest::Matrix4x4 &m, bool syncAttach) {
   FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::actorContext());
   pos = m;
   skInst->setObjectMatrix(m,syncAttach);
+  if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
+    xp->setObjectMatrix(m,syncAttach);
   pushBodyPose();
   if(syncAttach || skeleton==nullptr)
     syncAttaches();
@@ -1197,8 +1049,17 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     if(groomRig && !groomRig->hairV2.view.isEmpty())
       groomRig->hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
     }
-  const bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
+  bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force); }();
+  if(npc!=nullptr && !pausePose) {
+    if(npc->updateMotionMatchVisual(dt,force))
+      changed = true;
+    }
+  if(groomRig) {
+    groomRig->xsomaTickCount = tickCount;
+    if(groomRig->xsomaPose && groomRig->xsomaPose->isReturning())
+      changed = true;
+    }
   if(npc!=nullptr && npc->isPlayer()) {
     static const bool log = std::getenv("OPENGOTHIC_ANIBLEND_LOG")!=nullptr;
     pose.setBlendLog(log);
@@ -1246,32 +1107,6 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
 
 bool MdlVisual::hasQuadrupedIk() const {
   return FootIk::isEnabled() && skInst->footIk().isQuadruped();
-  }
-
-bool MdlVisual::updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedToGround) {
-  if(npc.usesSimplifiedMovement())
-    return false;
-  Pose& pose = *skInst;
-  auto& ik   = pose.footIk();
-  if(!ik.isValid()) {
-    if(npc.isPlayer())
-      ik.probe(FootIk::playerProbe,FootIk::Input());
-    return false;
-    }
-
-  pose.prepareFootIkCapture();
-  auto       in      = mkFootIkInput(ik,npc,world,pos,alignedToGround,dt,&pose.aimWalk());
-  // crouched stepping with the bow drawn: the steps are low already (sneaking), as low as crouched standing
-  in.crouch = std::max(0.f, in.crouch - pose.aimWalk().lowered());
-  const bool changed = pose.updateFootIk(in);
-  if(FootIk::isProbing() || FootIk::isDebugLogging())
-    pose.flushSkeleton();
-  ik.debugLog(npc.displayName(),in,npc.isPlayer());
-  if(npc.isPlayer())
-    ik.probe(FootIk::playerProbe,in);
-  if(changed)
-    pushBodyPose();
-  return changed;
   }
 
 void MdlVisual::processLayers(World& world) {

@@ -1,0 +1,134 @@
+# Variant I Step 1 paired hero locomotion bench on X-SOMA (MOTION_MATCHING=1 vs 0):
+# 1) Sunlit Khorinis square: calm stand, walk, run, L/R stops, 90/180 deg turns, L/R strafe
+# 2) Slope / uneven ground: FootIK + Lean on X-SOMA
+# 3) Coragon's table: Reach v2 tabletop hands + bump LivePD on XsomaPose (unobstructed daylight camera)
+# 4) Khorinis street: running shoulder brush with frozen NPC -> Layer 4 LivePD bump delta on XsomaPose
+# 5) Combat weapon draw/sheath: clean Layer 2A <-> Layer 2B inertialization
+# @world NEWWORLD.ZEN
+# @timeout 240
+seed 73501
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+walkmode walk
+
+# Case 1: Calm stand -> walk -> stop -> run -> stop -> 90/180 turns -> L/R strafe
+label loco-flat
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+face rel 15
+wait 500
+watch player
+cam follow 290 110 120
+wait 500
+rec loco-flat
+wait 900
+walkmode walk
+hold forward 1400
+wait 1700
+walkmode run
+hold forward 1200
+wait 1500
+hold turnr 600
+hold forward 1000
+wait 1100
+turn 180
+hold forward 900
+wait 1200
+hold left 900
+wait 1000
+hold right 900
+wait 1100
+pos
+stop
+
+# Case 2: Slope FootIK + Lean
+label loco-slope
+release all
+goto NW_XARDAS_TOWER_VALLEY_05
+wait 500
+face uphill
+watch player
+cam follow 270 70 100
+wait 400
+rec loco-slope
+walkmode run
+hold forward 1800
+wait 2000
+face downhill
+hold forward 1600
+wait 1900
+pos
+stop
+
+# Case 3a: Reach v2 on Coragon's table + waist bump reaction in unobstructed daylight
+label loco-reach-table
+release all
+character prop table
+clear 3000
+goto pos 8470 128 1180
+wait 500
+face 90
+watch player
+cam at 8770 260 1280 8470 215 1360
+wait 400
+rec loco-reach-table
+walkmode walk
+hold forward 1400
+wait 1700
+pos
+stop
+character cleanup
+
+# Case 3b: Running shoulder brush into frozen NPC -> Layer 4 LivePD physical delta on XsomaPose
+label loco-livepd-bump
+release all
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+wait 400
+insert BDT_1013_BANDIT_L
+wait 200
+freeze BDT_1013_BANDIT_L
+put BDT_1013_BANDIT_L 150 8
+watch player
+cam follow 270 105 110
+wait 400
+rec loco-livepd-bump
+walkmode run
+hold forward 1100
+wait 1600
+pos
+stop
+
+# Case 4: Layer 2A -> 2B weapon draw & Layer 2B -> 2A sheath inertialization
+label loco-weapon-switch
+release all
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+wait 500
+give ItMw_1h_SLD_Sword
+equip ItMw_1h_SLD_Sword
+watch player
+cam follow 260 105 110
+wait 400
+rec loco-weapon-switch
+walkmode run
+hold forward 700
+wait 750
+tap weapon
+wait 900
+hold forward 800
+wait 900
+tap weapon
+wait 900
+hold forward 800
+wait 1100
+pos
+stop
+release all

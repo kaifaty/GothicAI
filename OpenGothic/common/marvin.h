@@ -106,6 +106,8 @@ class Marvin {
       C_ToggleWallStop,
       C_ToggleHighFallRagdoll,
       C_ToggleTraversal,
+      C_ToggleParkourSkillpacks,
+      C_ToggleMotionMatching,
       C_ToggleFurnitureParts,
       C_TogglePhysicsNoise,
       C_ToggleDestruction,

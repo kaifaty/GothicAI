@@ -28,6 +28,7 @@
 
 class Serialize;
 class ObjVisual;
+class XsomaPose;
 class Npc;
 struct NpcLogicalState;
 class Item;
@@ -144,6 +145,9 @@ class MdlVisual final {
 
     Pose&                          pose() { return *skInst; }
     const Pose&                    pose() const { return *skInst; }
+    XsomaPose*                     xsomaPose();
+    const XsomaPose*               xsomaPose() const;
+    const Tempest::Matrix4x4*      livingPose(size_t& count);
     // A render-only physical layer: gameplay and aiming continue to read the ordinary Pose.
     // Both setters return whether attached visuals need synchronization.
     bool                           setPhysicalPose(const std::vector<Tempest::Matrix4x4>& physical,

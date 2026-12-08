@@ -14,6 +14,7 @@
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
 #include "physics/collisionworld.h"
+#include "physics/physics_handoff.h"
 #include "world/bullet.h"
 #include "world/world.h"
 #include "frameprofile.h"
@@ -54,6 +55,23 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
     ragdoll->addImpulse(impulseNs,culprit);
     bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
     return true;
+    }
+  if(!isDown() && isHuman() && isInParkourTraversal()) {
+    if(interruptTraversalToRagdoll(culprit,nullptr,-1,nullptr,&impulseNs)) {
+      bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      return true;
+      }
+    }
+  if(!isDown() && isPlayer() && isHuman() &&
+     !mvAlgo.isTraversalActive() && bodyStateMasked() != BS_CLIMB &&
+     !mvAlgo.isInAir() && !mvAlgo.isFalling() &&
+     !mvAlgo.isJumpUp() && !mvAlgo.isClimb() &&
+     !isInWater() && !mvAlgo.isSwim() && !mvAlgo.isDive()) {
+    const float horizNs = std::hypot(impulseNs.x, impulseNs.z);
+    if(horizNs >= 90.f && horizNs <= 450.f && triggerParkourPushRecovery(impulseNs)) {
+      bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      return true;
+      }
     }
   if(isDown()) {
     pendingSpellImpulse += impulseNs;
@@ -134,8 +152,10 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
         velocity *= 3000.f/speed;
       }
     }
-  auto body = owner.physic()->createRagdoll(*skeleton,visual.hitZoneShape(),visual.pose().transform(),
-                                          visual.pose().boneCount(),visual.transform(),velocity);
+  size_t ragBoneCount = 0;
+  const auto* ragBones = visual.livingPose(ragBoneCount);
+  auto body = owner.physic()->createRagdoll(*skeleton,visual.hitZoneShape(),ragBones,
+                                          ragBoneCount,visual.transform(),velocity);
   if(!body || !body->valid())
     return false;
   if(hasRagdollDormant() && !body->restore(*ragdollState->dormant)) {
@@ -215,13 +235,30 @@ bool Npc::recoverRagdoll(bool force) {
     }
 
   // Sample frame 0 of the get-up clip once (used for both Stage 5 Pre-Getup motor tuck and yaw alignment).
+  // When Step 3 Layer 5 -> Layer 2A handoff is ready, drive Pre-Getup (0.18 s) toward a crouched/kneeling
+  // ready pose (mid-rise of T_WOUNDED*_2_STAND) instead of flat prone S_WOUNDED* frame 0.
+  const bool handoffLayer2A = !returnToAnchor && canHandoffPhysicsToMotionMatch();
   const char* wounded = onBack ? "S_WOUNDEDB" : "S_WOUNDED";
+  const char* riseClip = onBack ? "T_WOUNDEDB_2_STAND" : "T_WOUNDED_2_STAND";
   Pose sampled;
   const Animation::Sequence* woundedSeq = nullptr;
   bool sampledOk = false;
   if(!returnToAnchor) {
     if(const auto* sk = visual.visualSkeleton()) {
-      if(const auto* seq = sk->sequence(wounded); seq!=nullptr && seq->data!=nullptr) {
+      const auto* seq = sk->sequence(wounded);
+      const auto* crouchSeq = handoffLayer2A ? sk->sequence(riseClip) : nullptr;
+      if(crouchSeq != nullptr && crouchSeq->data != nullptr) {
+        sampled.setSkeleton(sk);
+        AnimationSolver solver;
+        solver.setSkeleton(sk);
+        if(sampled.startAnim(solver,crouchSeq,0,BS_NONE,Pose::Force,0)) {
+          const uint64_t crouchT = uint64_t(std::round(float(crouchSeq->totalTime()) * 0.45f));
+          sampled.update(0,crouchT);
+          woundedSeq = seq != nullptr ? seq : crouchSeq;
+          sampledOk  = true;
+          }
+        }
+      if(!sampledOk && seq!=nullptr && seq->data!=nullptr) {
         sampled.setSkeleton(sk);
         AnimationSolver solver;
         solver.setSkeleton(sk);
@@ -288,17 +325,32 @@ bool Npc::recoverRagdoll(bool force) {
   visual.setObjMatrix(objMat,false);
   visual.pose().gazeIk().clear();
   visual.pose().stopAllAnim();
-  if(visual.startAnimAndGet(*this,wounded,calcAniComb(),isLiveRagdollFall() ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
-    // Creatures without wounded poses retain the standard idle fallback.
+
+  // Step 3: direct 1-pass Layer 5 Pre-Getup -> Layer 2A Motion Matching handoff (skips scripted S_WOUNDED*,
+  // keeps Pose::saveRagdollRecovery 56-bone format completely invariant).
+  PhysicsHandoffState handoff;
+  if(handoffLayer2A) {
+    if(const auto* sk = visual.visualSkeleton())
+      handoff = PhysicsHandoffState::captureFromRagdoll(*ragdoll,*sk,at.y,rotationRad(),true);
+    }
+  bool usedLayer2A = false;
+  if(handoff.valid) {
     visual.startAnimAndGet("S_RUN",owner.tickCount(),true);
+    usedLayer2A = handoffPhysicsToMotionMatch(handoff,at.y);
+    }
+  if(!usedLayer2A) {
+    if(visual.startAnimAndGet(*this,wounded,calcAniComb(),isLiveRagdollFall() ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
+      // Creatures without wounded poses retain the standard idle fallback.
+      visual.startAnimAndGet("S_RUN",owner.tickCount(),true);
+      }
     }
   finishRagdollBrace("getup");
-  // Do not interpolate a world-space corpse pose across the whole ravine.
-  releaseRagdoll(!returnToAnchor);
+  // Do not interpolate a world-space corpse pose across the whole ravine (or override Layer 2A blend).
+  releaseRagdoll(!returnToAnchor && !usedLayer2A);
   clearRagdollDormant();
   if(!returnToAnchor)
     ragdollQuestReturn.armed = false;
-  ragdollRecovering = true;
+  ragdollRecovering = !usedLayer2A;
   ragdollHasLastPosition = false;
   ragdollLastVelocity = {};
   mvAlgo.clearSpeed();
@@ -444,7 +496,7 @@ void Npc::prepareRagdollImpl() {
       }
     }
   updateRagdollQuestAnchor(true);
-  if(isLiveRagdollFall())
+  if(isLiveRagdollFall() || parkourActive)
     return;
   const bool enabled = physFlags.ragdoll;
   if(!enabled) {

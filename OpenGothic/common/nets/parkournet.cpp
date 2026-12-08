@@ -295,34 +295,54 @@ ParkourClipBank::LocoMatch ParkourClipBank::queryLoco(const std::array<float, Fe
     qSq += qs[i] * qs[i];
     }
 
-  float bestCost = std::numeric_limits<float>::infinity();
-  for(size_t i = 0; i < queries.size(); ++i) {
-    const auto& e = queries[i];
-    if(((filter.allowedKindMask >> e.kind) & 1u) == 0u)
-      continue;
-    if(e.speed > filter.maxV0 || e.speed < filter.minV0)
-      continue;
-    if(e.vx0 > filter.maxVx0 || e.clipEndSpd > filter.maxEndSpd)
-      continue;
+  // Match Phase 1 motion_matcher.py straight-line trajectory filter for forward locomotion
+  // (not step_back = kind 7): prefer |dy24| <= 0.28 rad (~16 deg) & |lat12| <= 0.16 m,
+  // falling back to |dy12| <= 0.35 rad, then unfiltered if no candidates match.
+  const bool wantStraight = ((filter.allowedKindMask & (1u << 7)) == 0u);
+  auto runPass = [&](int straightMode) -> LocoMatch {
+    LocoMatch res;
+    float bestCost = std::numeric_limits<float>::infinity();
+    for(size_t i = 0; i < queries.size(); ++i) {
+      const auto& e = queries[i];
+      if(((filter.allowedKindMask >> e.kind) & 1u) == 0u)
+        continue;
+      if(straightMode == 2 && (e.dy24 > 0.28f || e.lat12 > 0.16f))
+        continue;
+      if(straightMode == 1 && e.dy12 > 0.35f)
+        continue;
+      if(e.speed > filter.maxV0 || e.speed < filter.minV0)
+        continue;
+      if(e.vx0 > filter.maxVx0 || e.clipEndSpd > filter.maxEndSpd)
+        continue;
 
-    const float* row = qFeatsScaled.data() + i * FeatDim;
-    float d2 = qSq + qFeatsSq[i] - 2.f * dot4(qs.data(), row, FeatDim);
-    if(d2 < 0.f)
-      d2 = 0.f;
+      const float* row = qFeatsScaled.data() + i * FeatDim;
+      float d2 = qSq + qFeatsSq[i] - 2.f * dot4(qs.data(), row, FeatDim);
+      if(d2 < 0.f)
+        d2 = 0.f;
 
-    if(filter.curClip >= 0 && int32_t(e.clipId) == filter.curClip &&
-       std::abs(int32_t(e.frame) - filter.curFrame) <= 2) {
-      d2 = std::max(0.f, d2 - filter.hysteresis);
+      if(filter.curClip >= 0 && int32_t(e.clipId) == filter.curClip &&
+         std::abs(int32_t(e.frame) - filter.curFrame) <= 4) {
+        d2 = std::max(0.f, d2 - filter.hysteresis);
+        }
+
+      if(d2 < bestCost) {
+        bestCost   = d2;
+        res.clipId = e.clipId;
+        res.frame  = e.frame;
+        res.cost   = d2;
+        res.valid  = true;
+        }
       }
+    return res;
+    };
 
-    if(d2 < bestCost) {
-      bestCost    = d2;
-      best.clipId = e.clipId;
-      best.frame  = e.frame;
-      best.cost   = d2;
-      best.valid  = true;
-      }
+  if(wantStraight) {
+    best = runPass(2);
+    if(!best.valid)
+      best = runPass(1);
     }
+  if(!best.valid)
+    best = runPass(0);
   return best;
   }
 

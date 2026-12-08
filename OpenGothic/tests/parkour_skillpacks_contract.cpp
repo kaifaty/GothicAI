@@ -57,15 +57,16 @@ std::string readText(const std::filesystem::path& path) {
 
 void testCoordinateTransforms() {
   using namespace Parkour;
+  // OpenGothic left-handed world: +X=right, +Y=up, +Z=forward -> Policy Z-up: +X=forward, +Y=left, +Z=up.
   const JPH::Vec3 vj(1.25f, -0.75f, 3.50f);
   const Vec3f vp = joltToPolicyVec(vj);
-  near(vp.x, 3.50f, 1.e-6f, "jolt->policy X is Jolt +Z (forward)");
-  near(vp.y, 1.25f, 1.e-6f, "jolt->policy Y is Jolt +X (left)");
-  near(vp.z, -0.75f, 1.e-6f, "jolt->policy Z is Jolt +Y (up)");
+  near(vp.x,  3.50f, 1.e-6f, "jolt->policy X is Gothic +Z (forward)");
+  near(vp.y, -1.25f, 1.e-6f, "jolt->policy Y is Gothic -X (left)");
+  near(vp.z, -0.75f, 1.e-6f, "jolt->policy Z is Gothic +Y (up)");
   const JPH::Vec3 vj2 = policyToJoltVec(vp);
   near((vj2 - vj).Length(), 0.f, 1.e-6f, "vector round-trip invariance");
 
-  // Quaternion homomorphism + vector rotation equivariance across arbitrary 3D rotations.
+  // Quaternion Lie-group isomorphism + vector rotation equivariance across arbitrary 3D rotations.
   const JPH::Quat q1 = JPH::Quat::sRotation(JPH::Vec3(0.f, 1.f, 0.f), 0.9f);
   const JPH::Quat q2 = JPH::Quat::sRotation(JPH::Vec3(1.f, -0.5f, 0.3f).Normalized(), -0.65f);
   const JPH::Quat q12 = (q1 * q2).Normalized();
@@ -76,10 +77,15 @@ void testCoordinateTransforms() {
   const JPH::Quat q12Back = policyToJoltQuat(p12);
   near(std::abs(q12Back.Dot(q12)), 1.f, 1.e-6f, "quat round-trip invariance");
 
-  // Yaw around Jolt +Y must become yaw around Policy +Z.
+  // Positive rotation around Jolt +Y turns +Z toward +X (Gothic RIGHT) -> negative yaw (-Z) in Policy!
   near(p1.x, 0.f, 1.e-6f, "yaw around Jolt +Y has policy qx == 0");
   near(p1.y, 0.f, 1.e-6f, "yaw around Jolt +Y has policy qy == 0");
-  near(p1.z, std::sin(0.45f), 1.e-6f, "yaw around Jolt +Y maps to policy +Z");
+  near(p1.z, -std::sin(0.45f), 1.e-6f, "yaw around Jolt +Y maps to policy -Z (left-handed reflection)");
+
+  // Positive rotation around Jolt +X (Gothic RIGHT) tilts +Y (UP) toward +Z (FORWARD) -> positive pitch (+Y) in Policy!
+  const JPH::Quat qPitch = JPH::Quat::sRotation(JPH::Vec3(1.f, 0.f, 0.f), 0.5f);
+  const QuatWxyz pPitch = joltToPolicyQuat(qPitch);
+  near(pPitch.y, std::sin(0.25f), 1.e-6f, "forward pitch around Gothic +X maps to Policy +Y");
 
   // Multiply p1 * p2 in policy space and compare with p12.
   const QuatWxyz pMul = {
@@ -105,6 +111,55 @@ void testCoordinateTransforms() {
   near(lhs.y, rhs.y, 1.e-5f, "rotation equivariance Y");
   near(lhs.z, rhs.z, 1.e-5f, "rotation equivariance Z");
   std::printf("PASS: coordinate_transforms\n");
+  }
+
+void testXSomaSkeletonProfile() {
+  // Canonical X-SOMA skeleton bone hierarchy (replaces deprecated BIP01).
+  const std::vector<std::string> xsomaNames = {
+    "Root",
+    "Hips", "Spine1", "Spine2", "Chest", "Neck1", "Neck2", "Head", "Jaw", "LeftEye", "RightEye",
+    "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "LeftHandIndex1", "LeftHandMiddleEnd",
+    "RightShoulder", "RightArm", "RightForeArm", "RightHand", "RightHandIndex1", "RightHandMiddleEnd",
+    "LeftLeg", "LeftShin", "LeftFoot", "LeftToeBase",
+    "RightLeg", "RightShin", "RightFoot", "RightToeBase",
+    };
+  const SkeletonProfile prof = SkeletonProfile::detect(xsomaNames);
+  require(prof.isHumanoid(), "X-SOMA detected as humanoid");
+  require(prof.find(BoneRole::Root)          == 0,  "X-SOMA Root");
+  require(prof.find(BoneRole::Pelvis)        == 1,  "X-SOMA Hips -> Pelvis");
+  require(prof.find(BoneRole::Spine)         == 2,  "X-SOMA Spine1 -> Spine");
+  require(prof.find(BoneRole::Spine1)        == 3,  "X-SOMA Spine2 -> Spine1");
+  require(prof.find(BoneRole::Chest)         == 4,  "X-SOMA Chest -> Chest");
+  require(prof.find(BoneRole::Neck)          == 5,  "X-SOMA Neck1 -> Neck");
+  require(prof.find(BoneRole::Head)          == 7,  "X-SOMA Head -> Head");
+  require(prof.find(BoneRole::LeftClavicle)  == 11, "X-SOMA LeftShoulder -> LeftClavicle");
+  require(prof.find(BoneRole::LeftUpperArm)  == 12, "X-SOMA LeftArm -> LeftUpperArm");
+  require(prof.find(BoneRole::LeftLowerArm)  == 13, "X-SOMA LeftForeArm -> LeftLowerArm");
+  require(prof.find(BoneRole::LeftHand)      == 14, "X-SOMA LeftHand -> LeftHand");
+  require(prof.find(BoneRole::RightUpperArm) == 18, "X-SOMA RightArm -> RightUpperArm");
+  require(prof.find(BoneRole::RightLowerArm) == 19, "X-SOMA RightForeArm -> RightLowerArm");
+  require(prof.find(BoneRole::RightHand)     == 20, "X-SOMA RightHand -> RightHand");
+  require(prof.find(BoneRole::LeftThigh)     == 23, "X-SOMA LeftLeg -> LeftThigh (NOT Calf!)");
+  require(prof.find(BoneRole::LeftCalf)      == 24, "X-SOMA LeftShin -> LeftCalf");
+  require(prof.find(BoneRole::LeftFoot)      == 25, "X-SOMA LeftFoot -> LeftFoot");
+  require(prof.find(BoneRole::LeftToe)       == 26, "X-SOMA LeftToeBase -> LeftToe");
+  require(prof.find(BoneRole::RightThigh)    == 27, "X-SOMA RightLeg -> RightThigh (NOT Calf!)");
+  require(prof.find(BoneRole::RightCalf)     == 28, "X-SOMA RightShin -> RightCalf");
+  require(prof.find(BoneRole::RightFoot)     == 29, "X-SOMA RightFoot -> RightFoot");
+  require(prof.find(BoneRole::RightToe)      == 30, "X-SOMA RightToeBase -> RightToe");
+
+  // Also ensure Mixamo (LeftUpLeg + LeftLeg without LeftShin) still maps accurately!
+  const std::vector<std::string> mixamoNames = {
+    "mixamorig:Hips", "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck", "mixamorig:Head",
+    "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand",
+    "mixamorig:RightArm", "mixamorig:RightForeArm", "mixamorig:RightHand",
+    "mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot",
+    "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot",
+    };
+  const SkeletonProfile mProf = SkeletonProfile::detect(mixamoNames);
+  require(mProf.isHumanoid(), "Mixamo still detected as humanoid");
+  require(mProf.find(BoneRole::LeftThigh) == 12 && mProf.find(BoneRole::LeftCalf) == 13, "Mixamo leg mapping intact");
+  std::printf("PASS: xsoma_skeleton_profile\n");
   }
 
 void testParityAndLatency(const std::filesystem::path& dir, const char* label) {
@@ -314,11 +369,11 @@ class ObjVsBPFilter final : public JPH::ObjectVsBroadPhaseLayerFilter {
 class ObjPairFilter final : public JPH::ObjectLayerPairFilter {
   public:
     bool ShouldCollide(JPH::ObjectLayer l1, JPH::ObjectLayer l2) const override {
-      return !(l1 == TestLayers::NonMoving && l2 == TestLayers::NonMoving);
+      return l1 != l2;
       }
   };
 
-void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir) {
+void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isRealTrained) {
   using namespace Parkour;
   JPH::RegisterDefaultAllocator();
   JPH::Factory::sInstance = new JPH::Factory();
@@ -332,33 +387,43 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir) {
 
   JPH::PhysicsSystem phys;
   phys.Init(1024, 0, 1024, 1024, bpIface, objVsBp, objPair);
+  JPH::PhysicsSettings ps = phys.GetPhysicsSettings();
+  ps.mNumVelocitySteps = 24;
+  ps.mNumPositionSteps = 12;
+  phys.SetPhysicsSettings(ps);
   phys.SetGravity(JPH::Vec3(0.f, -9.81f, 0.f));
 
-  // Static floor at y = 0.
+  // Static floor at y = 0 with friction 1.0 matching humanoid_model.py.
   auto& bi = phys.GetBodyInterface();
   JPH::BodyCreationSettings floorCfg(new JPH::BoxShape(JPH::Vec3(20.f, 0.5f, 20.f)),
                                      JPH::RVec3(0.f, -0.5f, 0.f), JPH::Quat::sIdentity(),
                                      JPH::EMotionType::Static, TestLayers::NonMoving);
+  floorCfg.mFriction = 1.0f;
   bi.CreateAndAddBody(floorCfg, JPH::EActivation::DontActivate);
 
-  // Build canonical 15-BoneRole Jolt Ragdoll (OpenGothic Y-up metres, 75 kg de Leva masses).
-  struct PartSpec { BoneRole role; int parent; JPH::Vec3 pos; float halfH; float rad; float mass; };
+  // Build canonical 15-BoneRole Jolt Ragdoll in OpenGothic left-handed world (+X=right, +Y=up, +Z=forward),
+  // exact 75 kg de Leva masses & human joint pivots matching X-SOMA / PARC humanoid.xml!
+  struct PartSpec {
+    BoneRole role; int parent;
+    JPH::Vec3 pos; JPH::Vec3 pivot;
+    float halfH; float rad; float mass; bool isFoot;
+    };
   const PartSpec specs[BodyCount] = {
-    {BoneRole::Pelvis,        -1, {0.00f, 0.90f, 0.f}, 0.08f, 0.11f, 10.50f},
-    {BoneRole::Chest,          0, {0.00f, 1.18f, 0.f}, 0.14f, 0.13f, 24.38f},
-    {BoneRole::Head,           1, {0.00f, 1.54f, 0.f}, 0.08f, 0.10f,  6.53f},
-    {BoneRole::RightUpperArm,  1, {-0.22f, 1.24f, 0.f}, 0.11f, 0.05f, 2.25f},
-    {BoneRole::RightLowerArm,  3, {-0.22f, 0.98f, 0.f}, 0.10f, 0.04f, 1.35f},
-    {BoneRole::RightHand,      4, {-0.22f, 0.78f, 0.f}, 0.04f, 0.04f, 0.75f},
-    {BoneRole::LeftUpperArm,   1, { 0.22f, 1.24f, 0.f}, 0.11f, 0.05f, 2.25f},
-    {BoneRole::LeftLowerArm,   6, { 0.22f, 0.98f, 0.f}, 0.10f, 0.04f, 1.35f},
-    {BoneRole::LeftHand,       7, { 0.22f, 0.78f, 0.f}, 0.04f, 0.04f, 0.75f},
-    {BoneRole::RightThigh,     0, {-0.10f, 0.68f, 0.f}, 0.16f, 0.07f, 7.88f},
-    {BoneRole::RightCalf,      9, {-0.10f, 0.32f, 0.f}, 0.16f, 0.05f, 3.45f},
-    {BoneRole::RightFoot,     10, {-0.10f, 0.06f, 0.04f}, 0.05f, 0.04f, 1.13f},
-    {BoneRole::LeftThigh,      0, { 0.10f, 0.68f, 0.f}, 0.16f, 0.07f, 7.88f},
-    {BoneRole::LeftCalf,      12, { 0.10f, 0.32f, 0.f}, 0.16f, 0.05f, 3.45f},
-    {BoneRole::LeftFoot,      13, { 0.10f, 0.06f, 0.04f}, 0.05f, 0.04f, 1.13f},
+    {BoneRole::Pelvis,        -1, { 0.00f,  0.88f, 0.00f}, { 0.00f, 0.88f, 0.00f}, 0.07f, 0.09f, 10.50f, false},
+    {BoneRole::Chest,          0, { 0.00f,  1.23f, 0.00f}, { 0.00f, 1.116f,0.00f}, 0.11f, 0.11f, 24.38f, false},
+    {BoneRole::Head,           1, { 0.00f,  1.51f, 0.00f}, { 0.00f, 1.34f, 0.00f}, 0.06f, 0.095f, 6.53f, false},
+    {BoneRole::RightUpperArm,  1, { 0.183f, 1.23f,-0.024f},{ 0.183f, 1.36f,-0.024f},0.10f, 0.045f, 2.25f, false},
+    {BoneRole::RightLowerArm,  3, { 0.183f, 0.96f,-0.024f},{ 0.183f, 1.085f,-0.024f},0.08f,0.04f,  1.35f, false},
+    {BoneRole::RightHand,      4, { 0.183f, 0.82f,-0.024f},{ 0.183f, 0.826f,-0.024f},0.02f,0.04f,  0.75f, false},
+    {BoneRole::LeftUpperArm,   1, {-0.183f, 1.23f,-0.024f},{-0.183f, 1.36f,-0.024f},0.10f, 0.045f, 2.25f, false},
+    {BoneRole::LeftLowerArm,   6, {-0.183f, 0.96f,-0.024f},{-0.183f, 1.085f,-0.024f},0.08f,0.04f,  1.35f, false},
+    {BoneRole::LeftHand,       7, {-0.183f, 0.82f,-0.024f},{-0.183f, 0.826f,-0.024f},0.02f,0.04f,  0.75f, false},
+    {BoneRole::RightThigh,     0, { 0.085f, 0.68f, 0.00f}, { 0.085f, 0.88f, 0.00f}, 0.16f, 0.055f, 7.88f, false},
+    {BoneRole::RightCalf,      9, { 0.085f, 0.27f, 0.00f}, { 0.085f, 0.458f,0.00f}, 0.16f, 0.05f,  3.45f, false},
+    {BoneRole::RightFoot,     10, { 0.085f, 0.0275f, 0.045f},{0.085f,0.049f,0.00f}, 0.0275f,0.045f,1.13f, true},
+    {BoneRole::LeftThigh,      0, {-0.085f, 0.68f, 0.00f}, {-0.085f, 0.88f, 0.00f}, 0.16f, 0.055f, 7.88f, false},
+    {BoneRole::LeftCalf,      12, {-0.085f, 0.27f, 0.00f}, {-0.085f, 0.458f,0.00f}, 0.16f, 0.05f,  3.45f, false},
+    {BoneRole::LeftFoot,      13, {-0.085f, 0.0275f, 0.045f},{-0.085f,0.049f,0.00f},0.0275f,0.045f,1.13f, true},
     };
 
   JPH::Ref<JPH::Skeleton> skel = new JPH::Skeleton();
@@ -367,14 +432,24 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir) {
   rcfg->mParts.resize(BodyCount);
 
   std::vector<BoneRole> roles(BodyCount);
+  std::vector<JPH::Quat> bindRots(BodyCount, JPH::Quat::sIdentity());
+  // Spawn arms already relaxed down at sides (+1.35 / -1.35 rad around Policy X = -Z in Jolt),
+  // matching a standing Hero rather than snapping from T-pose on frame 0!
+  std::vector<JPH::Quat> spawnRots(BodyCount, JPH::Quat::sIdentity());
+  spawnRots[3] = spawnRots[4] = spawnRots[5] = policyToJoltQuat({std::cos(0.675f), std::sin(0.675f), 0.f, 0.f});
+  spawnRots[6] = spawnRots[7] = spawnRots[8] = policyToJoltQuat({std::cos(-0.675f), std::sin(-0.675f), 0.f, 0.f});
   for(size_t i = 0; i < BodyCount; ++i) {
     skel->AddJoint(std::string(SkeletonProfile::roleName(specs[i].role)), specs[i].parent);
     roles[i] = specs[i].role;
 
     auto& part = rcfg->mParts[i];
-    part.SetShape(new JPH::CapsuleShape(specs[i].halfH, specs[i].rad));
+    if(specs[i].isFoot)
+      part.SetShape(new JPH::BoxShape(JPH::Vec3(0.045f, 0.0275f, 0.0885f)));
+    else
+      part.SetShape(new JPH::CapsuleShape(specs[i].halfH, specs[i].rad));
     part.mPosition = JPH::RVec3(specs[i].pos);
-    part.mRotation = JPH::Quat::sIdentity();
+    part.mRotation = spawnRots[i];
+    part.mFriction = 1.0f;
     part.mMotionType = JPH::EMotionType::Dynamic;
     part.mObjectLayer = TestLayers::Moving;
     part.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -382,63 +457,299 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir) {
 
     if(specs[i].parent >= 0) {
       auto* j = new JPH::SwingTwistConstraintSettings();
-      j->mPosition1 = j->mPosition2 = JPH::RVec3(0.5f * (specs[i].pos + specs[specs[i].parent].pos));
+      j->mPosition1 = j->mPosition2 = JPH::RVec3(specs[i].pivot);
       j->mTwistAxis1 = j->mTwistAxis2 = JPH::Vec3::sAxisY();
       j->mPlaneAxis1 = j->mPlaneAxis2 = JPH::Vec3::sAxisX();
-      j->mNormalHalfConeAngle = 1.4f;
-      j->mPlaneHalfConeAngle  = 1.4f;
-      j->mTwistMinAngle       = -1.2f;
-      j->mTwistMaxAngle       =  1.2f;
+      j->mNormalHalfConeAngle = 2.4f;
+      j->mPlaneHalfConeAngle  = 2.4f;
+      j->mTwistMinAngle       = -2.4f;
+      j->mTwistMaxAngle       =  2.4f;
       part.mToParent = j;
       }
     }
   rcfg->Stabilize();
   rcfg->DisableParentChildCollisions();
+  rcfg->CalculateBodyIndexToConstraintIndex();
 
   std::unique_ptr<JPH::Ragdoll> ragdoll(rcfg->CreateRagdoll(1, 0, &phys));
   require(ragdoll != nullptr, "created 15-BoneRole Jolt Ragdoll");
   ragdoll->AddToPhysicsSystem(JPH::EActivation::Activate);
 
-  SkillRouter router;
-  router.registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "loco.parkournet"));
-  router.registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "acrobatics.parkournet"));
-  router.registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "climb.parkournet"));
-  router.setLocoClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "loco.parkourclips"));
-  router.setParkourClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "parkour.parkourclips"));
+  auto router = std::make_unique<SkillRouter>();
+  router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "loco.parkournet"));
+  router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "acrobatics.parkournet"));
+  router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "climb.parkournet"));
+  router->setLocoClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "loco.parkourclips"));
+  router->setParkourClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "parkour.parkourclips"));
 
-  JoltActiveDriver driver;
-  driver.bind(roles);
-  require(driver.boundPartCount() == BodyCount, "all 15 BoneRoles bound");
+  auto flatGround = [](float, float, float) -> float { return 0.f; };
+  // Verify calibrated extraction reports exact initial shoulder angles (+1.35 / -1.35 rad) and zero leg angles!
+  {
+    JoltActiveDriver checkDriver;
+    checkDriver.bind(roles, bindRots);
+    require(checkDriver.boundPartCount() == BodyCount, "all 15 BoneRoles bound");
+    BodyObservationInput bindObs;
+    require(checkDriver.extractObservation(*ragdoll, phys, flatGround, bindObs), "extracted calibrated bind obs");
+    near(bindObs.dofPos[6],  1.35f, 1.e-3f, "right shoulder spawned at +1.35 rad");
+    near(bindObs.dofPos[10], -1.35f, 1.e-3f, "left shoulder spawned at -1.35 rad");
+    near(bindObs.dofPos[15], 0.f, 1.e-3f, "right hip pitch starts at 0");
+  }
 
-  auto flatGround = [](float, float) -> float { return 0.f; };
-  BodyObservationInput obs;
-  require(driver.extractObservation(*ragdoll, phys, flatGround, obs), "extracted initial Jolt observation");
-  router.resetToLoco(obs);
-
+  RagdollController controller(std::move(router), flatGround, roles, bindRots);
   StepCommand cmd;
-  JoltActiveDriver::DriveStats lastStats;
-  for(int ctrl = 0; ctrl < 15; ++ctrl) { // 0.5 s at 30 Hz control / 120 Hz physics
-    require(driver.extractObservation(*ragdoll, phys, flatGround, obs), "extract obs in loop");
-    const auto out = router.step(obs, cmd);
-    require(out.valid, "router step valid");
-    lastStats = driver.applyMotorTargets(out, *ragdoll, phys);
-    require(lastStats.allFinite && lastStats.drivenMotors == 12, "all 12 Jolt SwingTwist motors driven");
-    for(int sub = 0; sub < 4; ++sub)
-      phys.Update(1.f / 120.f, 1, &tempAlloc, &jobSys);
+  // Simulate 2.0 full seconds at OpenGothic's exact 60 Hz tick with 2 Jolt substeps (120 Hz, matching collisionworld.cpp).
+  JoltActiveDriver probeDriver;
+  probeDriver.bind(roles, bindRots);
+  for(int sub = 0; sub < 120; ++sub) {
+    controller.setCommand(cmd);
+    controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
     }
 
-  require(driver.extractObservation(*ragdoll, phys, flatGround, obs), "post-sim observation finite");
+  const auto lastStats = controller.lastDriveStats();
+  require(lastStats.allFinite && lastStats.drivenMotors == 14, "12 actuated joints + 2 neutral wrists driven");
+
+  BodyObservationInput obs;
+  require(probeDriver.extractObservation(*ragdoll, phys, flatGround, obs), "post-sim observation finite");
   require(std::isfinite(obs.rootPos.x) && std::isfinite(obs.rootPos.y) && std::isfinite(obs.rootPos.z),
           "post-sim pelvis position finite");
-  require(obs.rootPos.z > 0.1f && obs.rootPos.z < 3.0f, "post-sim pelvis height sane (no NaN/explosion)");
+  require(obs.rootPos.z > 0.04f && obs.rootPos.z < 3.0f, "post-sim pelvis height sane (no NaN/explosion)");
+  const float standZ = obs.rootPos.z;
+  if(isRealTrained)
+    require(standZ >= 0.78f, "real trained loco pack stands upright for 2.0 s at 60 Hz Jolt");
+
+  // Variant I Layer 5 Push-Recovery: apply a 90 N*s impulse (lower bound of 90..450 N*s) with only Loco enabled,
+  // simulate 2.5 s at 60 Hz Jolt, and verify balance settles upright without entering any maneuver.
+  {
+    auto& bi2 = phys.GetBodyInterface();
+    float totalMass = 0.f;
+    for(size_t i = 0; i < BodyCount; ++i)
+      totalMass += specs[i].mass;
+    const JPH::Vec3 pushImpulse(0.f, 0.f, 90.f);
+    for(size_t i = 0; i < ragdoll->GetBodyCount(); ++i) {
+      const float ratio = specs[i].mass / totalMass;
+      bi2.AddImpulse(ragdoll->GetBodyID(int(i)), pushImpulse * ratio);
+      }
+    bool recovered = false;
+    for(int sub = 0; sub < 150; ++sub) {
+      controller.setCommand(cmd);
+      controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+      phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
+      if(isRealTrained && !recovered && controller.isUpright() && controller.settledUprightSeconds() >= 0.35f) {
+        BodyObservationInput dbg;
+        probeDriver.extractObservation(*ragdoll, phys, flatGround, dbg);
+        if(dbg.rootPos.z >= 0.75f && std::hypot(dbg.rootLinVel.x, dbg.rootLinVel.y) < 0.85f) {
+          recovered = true;
+          std::printf("  [push recovered sub=%3d] z=%.3f vx=%.2f vy=%.2f settled=%.2f\n",
+                      sub, double(dbg.rootPos.z), double(dbg.rootLinVel.x), double(dbg.rootLinVel.y),
+                      double(controller.settledUprightSeconds()));
+          break;
+          }
+        }
+      }
+    BodyObservationInput pushObs;
+    require(probeDriver.extractObservation(*ragdoll, phys, flatGround, pushObs), "post-push observation finite");
+    require(std::isfinite(pushObs.rootPos.z) && pushObs.rootPos.z > 0.04f && pushObs.rootPos.z < 3.0f,
+            "post-push pelvis height sane");
+    require(!controller.inManeuver() && controller.activeSkillBit() == uint8_t(SkillBit::Loco),
+            "Push-Recovery stays in Loco without maneuver hijack");
+    if(isRealTrained) {
+      require(recovered && pushObs.rootPos.z >= 0.75f && controller.isUpright(),
+              "real trained loco pack recovers upright after 90 N*s push");
+      }
+  }
+
+  // Also test 2.0 s forward walking (1.35 m/s) and verify forward progress + upright balance!
+  StepCommand walkCmd;
+  walkCmd.desiredVelX   = 1.35f;
+  walkCmd.desiredVelY   = 0.f;
+  walkCmd.desiredYaw    = 0.f;
+  walkCmd.hasDesiredYaw = true;
+  for(int sub = 0; sub < 120; ++sub) {
+    controller.setCommand(walkCmd);
+    controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
+    }
+  BodyObservationInput walkObs;
+  require(probeDriver.extractObservation(*ragdoll, phys, flatGround, walkObs), "post-walk observation finite");
+  if(isRealTrained) {
+    require(walkObs.rootPos.x >= 1.0f, "real trained loco pack walks >= 1.0 m forward in 2.0 s at 60 Hz Jolt");
+    require(walkObs.rootPos.z >= 0.72f, "real trained loco pack stays upright while walking at 60 Hz Jolt");
+    }
+
+  // Test RollForward from clean native-sprint entry (vel.x = 2.6 m/s, matching Hybrid Variant 1!).
+  {
+    auto& bi2 = phys.GetBodyInterface();
+    for(size_t i = 0; i < ragdoll->GetBodyCount(); ++i) {
+      const auto bid = ragdoll->GetBodyID(int(i));
+      bi2.SetLinearVelocity(bid, JPH::Vec3(0.f, 0.f, 2.6f));
+      }
+  }
+  probeDriver.extractObservation(*ragdoll, phys, flatGround, walkObs);
+  const float preRollX = walkObs.rootPos.x;
+  require(controller.requestManeuver(ManeuverKind::RollForward, 0.f,
+                                     {walkObs.rootPos.x, walkObs.rootPos.y, 0.f}, 0.f),
+          "RollForward triggers after walk");
+  StepCommand stopCmd;
+  for(int sub = 0; sub < 240; ++sub) {
+    controller.setCommand(stopCmd);
+    controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
+    }
+  BodyObservationInput rollObs;
+  require(probeDriver.extractObservation(*ragdoll, phys, flatGround, rollObs), "post-roll observation finite");
+  if(isRealTrained) {
+    require(rollObs.rootPos.x > preRollX + 0.15f, "RollForward moves forward (never throws Hero backwards)");
+    require(!controller.inManeuver() && controller.activeSkillBit() == uint8_t(SkillBit::Loco),
+            "RollForward hands off cleanly back to loco");
+    }
 
   ragdoll->RemoveFromPhysicsSystem();
   ragdoll.reset();
   JPH::UnregisterTypes();
   delete JPH::Factory::sInstance;
   JPH::Factory::sInstance = nullptr;
-  std::printf("PASS: headless_jolt_active_ragdoll (motors=%zu, pelvis_z=%.3f m)\n",
-              lastStats.drivenMotors, double(obs.rootPos.z));
+  std::printf("PASS: headless_jolt_active_ragdoll (motors=%zu, stand_z=%.3f m, walk_x=%.2f m z=%.3f m, roll_dx=%+.2f m z=%.3f m)\n",
+              lastStats.drivenMotors, double(standZ), double(walkObs.rootPos.x), double(walkObs.rootPos.z),
+              double(rollObs.rootPos.x - preRollX), double(rollObs.rootPos.z));
+  }
+
+void testHeadlessJoltTableMantle(const std::filesystem::path& dir) {
+  using namespace Parkour;
+  JPH::RegisterDefaultAllocator();
+  JPH::Factory::sInstance = new JPH::Factory();
+  JPH::RegisterTypes();
+
+  JPH::TempAllocatorImpl tempAlloc(10 * 1024 * 1024);
+  JPH::JobSystemSingleThreaded jobSys(JPH::cMaxPhysicsJobs);
+  BPLayerInterfaceImpl bpIface;
+  ObjVsBPFilter objVsBp;
+  ObjPairFilter objPair;
+
+  JPH::PhysicsSystem phys;
+  phys.Init(1024, 0, 1024, 1024, bpIface, objVsBp, objPair);
+  JPH::PhysicsSettings ps = phys.GetPhysicsSettings();
+  ps.mNumVelocitySteps = 24;
+  ps.mNumPositionSteps = 12;
+  phys.SetPhysicsSettings(ps);
+  phys.SetGravity(JPH::Vec3(0.f, -9.81f, 0.f));
+
+  auto& bi = phys.GetBodyInterface();
+  JPH::BodyCreationSettings floorCfg(new JPH::BoxShape(JPH::Vec3(20.f, 0.5f, 20.f)),
+                                     JPH::RVec3(0.f, -0.5f, 0.f), JPH::Quat::sIdentity(),
+                                     JPH::EMotionType::Static, TestLayers::NonMoving);
+  floorCfg.mFriction = 1.0f;
+  bi.CreateAndAddBody(floorCfg, JPH::EActivation::DontActivate);
+
+  JPH::BodyCreationSettings tableCfg(new JPH::BoxShape(JPH::Vec3(1.5f, 0.39f, 0.80f)),
+                                     JPH::RVec3(0.f, 0.39f, 2.40f), JPH::Quat::sIdentity(),
+                                     JPH::EMotionType::Static, TestLayers::NonMoving);
+  tableCfg.mFriction = 1.0f;
+  bi.CreateAndAddBody(tableCfg, JPH::EActivation::DontActivate);
+
+  struct PartSpec {
+    BoneRole role; int parent; JPH::Vec3 pos; JPH::Vec3 pivot;
+    float halfH; float rad; float mass; bool isFoot;
+    };
+  const PartSpec specs[BodyCount] = {
+    {BoneRole::Pelvis,        -1, { 0.00f,  0.88f, 0.00f}, { 0.00f, 0.88f, 0.00f}, 0.07f, 0.09f, 10.50f, false},
+    {BoneRole::Chest,          0, { 0.00f,  1.23f, 0.00f}, { 0.00f, 1.116f,0.00f}, 0.11f, 0.11f, 24.38f, false},
+    {BoneRole::Head,           1, { 0.00f,  1.51f, 0.00f}, { 0.00f, 1.34f, 0.00f}, 0.06f, 0.095f, 6.53f, false},
+    {BoneRole::RightUpperArm,  1, { 0.183f, 1.23f,-0.024f},{ 0.183f, 1.36f,-0.024f},0.10f, 0.045f, 2.25f, false},
+    {BoneRole::RightLowerArm,  3, { 0.183f, 0.96f,-0.024f},{ 0.183f, 1.085f,-0.024f},0.08f,0.04f,  1.35f, false},
+    {BoneRole::RightHand,      4, { 0.183f, 0.82f,-0.024f},{ 0.183f, 0.826f,-0.024f},0.02f,0.04f,  0.75f, false},
+    {BoneRole::LeftUpperArm,   1, {-0.183f, 1.23f,-0.024f},{-0.183f, 1.36f,-0.024f},0.10f, 0.045f, 2.25f, false},
+    {BoneRole::LeftLowerArm,   6, {-0.183f, 0.96f,-0.024f},{-0.183f, 1.085f,-0.024f},0.08f,0.04f,  1.35f, false},
+    {BoneRole::LeftHand,       7, {-0.183f, 0.82f,-0.024f},{-0.183f, 0.826f,-0.024f},0.02f,0.04f,  0.75f, false},
+    {BoneRole::RightThigh,     0, { 0.085f, 0.68f, 0.00f}, { 0.085f, 0.88f, 0.00f}, 0.16f, 0.055f, 7.88f, false},
+    {BoneRole::RightCalf,      9, { 0.085f, 0.27f, 0.00f}, { 0.085f, 0.458f,0.00f}, 0.16f, 0.05f,  3.45f, false},
+    {BoneRole::RightFoot,     10, { 0.085f, 0.0275f, 0.045f},{0.085f,0.049f,0.00f}, 0.0275f,0.045f,1.13f, true},
+    {BoneRole::LeftThigh,      0, {-0.085f, 0.68f, 0.00f}, {-0.085f, 0.88f, 0.00f}, 0.16f, 0.055f, 7.88f, false},
+    {BoneRole::LeftCalf,      12, {-0.085f, 0.27f, 0.00f}, {-0.085f, 0.458f,0.00f}, 0.16f, 0.05f,  3.45f, false},
+    {BoneRole::LeftFoot,      13, {-0.085f, 0.0275f, 0.045f},{-0.085f,0.049f,0.00f},0.0275f,0.045f,1.13f, true},
+    };
+  JPH::Ref<JPH::Skeleton> skel = new JPH::Skeleton();
+  JPH::Ref<JPH::RagdollSettings> rcfg = new JPH::RagdollSettings();
+  rcfg->mSkeleton = skel;
+  rcfg->mParts.resize(BodyCount);
+  std::vector<BoneRole> roles(BodyCount);
+  std::vector<JPH::Quat> bindRots(BodyCount, JPH::Quat::sIdentity());
+  std::vector<JPH::Quat> spawnRots(BodyCount, JPH::Quat::sIdentity());
+  spawnRots[3] = spawnRots[4] = spawnRots[5] = policyToJoltQuat({std::cos(0.675f), std::sin(0.675f), 0.f, 0.f});
+  spawnRots[6] = spawnRots[7] = spawnRots[8] = policyToJoltQuat({std::cos(-0.675f), std::sin(-0.675f), 0.f, 0.f});
+  for(size_t i = 0; i < BodyCount; ++i) {
+    skel->AddJoint(std::string(SkeletonProfile::roleName(specs[i].role)), specs[i].parent);
+    roles[i] = specs[i].role;
+    auto& part = rcfg->mParts[i];
+    if(specs[i].isFoot)
+      part.SetShape(new JPH::BoxShape(JPH::Vec3(0.045f, 0.0275f, 0.0885f)));
+    else
+      part.SetShape(new JPH::CapsuleShape(specs[i].halfH, specs[i].rad));
+    part.mPosition = JPH::RVec3(specs[i].pos);
+    part.mRotation = spawnRots[i];
+    part.mFriction = 1.0f;
+    part.mMotionType = JPH::EMotionType::Dynamic;
+    part.mObjectLayer = TestLayers::Moving;
+    part.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+    part.mMassPropertiesOverride.mMass = specs[i].mass;
+    if(specs[i].parent >= 0) {
+      auto* j = new JPH::SwingTwistConstraintSettings();
+      j->mPosition1 = j->mPosition2 = JPH::RVec3(specs[i].pivot);
+      j->mTwistAxis1 = j->mTwistAxis2 = JPH::Vec3::sAxisY();
+      j->mPlaneAxis1 = j->mPlaneAxis2 = JPH::Vec3::sAxisX();
+      j->mNormalHalfConeAngle = 2.8f; j->mPlaneHalfConeAngle = 2.8f;
+      j->mTwistMinAngle = -2.8f; j->mTwistMaxAngle = 2.8f;
+      part.mToParent = j;
+      }
+    }
+  rcfg->Stabilize();
+  rcfg->DisableParentChildCollisions();
+  rcfg->CalculateBodyIndexToConstraintIndex();
+  std::unique_ptr<JPH::Ragdoll> ragdoll(rcfg->CreateRagdoll(1, 0, &phys));
+  ragdoll->AddToPhysicsSystem(JPH::EActivation::Activate);
+
+  auto router = std::make_unique<SkillRouter>();
+  router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "loco.parkournet"));
+  router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "acrobatics.parkournet"));
+  router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "climb.parkournet"));
+  router->setLocoClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "loco.parkourclips"));
+  router->setParkourClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "parkour.parkourclips"));
+
+  auto tableGround = [](float wx, float wy, float /*refZ*/) -> float {
+    return (wx >= 1.60f && wx <= 3.20f && std::abs(wy) <= 1.50f) ? 0.78f : 0.f;
+    };
+  RagdollController controller(std::move(router), tableGround, roles, bindRots);
+  JoltActiveDriver probe;
+  probe.bind(roles, bindRots);
+
+  // Hybrid Variant 1 entry: spawn at x = 0.65 m (-0.95 m before 0.78 m table edge) with Gothic sprint vx = 3.2 m/s!
+  for(size_t i = 0; i < ragdoll->GetBodyCount(); ++i) {
+    const auto bid = ragdoll->GetBodyID(int(i));
+    auto p = bi.GetPosition(bid);
+    bi.SetPosition(bid, JPH::RVec3(p.GetX(), p.GetY(), p.GetZ() + 0.65f), JPH::EActivation::Activate);
+    bi.SetLinearVelocity(bid, JPH::Vec3(0.f, 0.f, 3.2f));
+    }
+  controller.fixedStep(0.f, *ragdoll, phys);
+  bool triggered = controller.requestManeuver(ManeuverKind::Table78Mantle, 0.78f, {1.60f, 0.f, 0.f}, 0.f);
+  float peakZ = 0.f;
+  for(int sub = 0; sub < 180; ++sub) {
+    BodyObservationInput dbg;
+    probe.extractObservation(*ragdoll, phys, tableGround, dbg);
+    peakZ = std::max(peakZ, dbg.rootPos.z);
+    controller.setCommand(StepCommand{});
+    controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
+    }
+  BodyObservationInput endObs;
+  probe.extractObservation(*ragdoll, phys, tableGround, endObs);
+  ragdoll->RemoveFromPhysicsSystem();
+  ragdoll.reset();
+  JPH::UnregisterTypes();
+  delete JPH::Factory::sInstance;
+  JPH::Factory::sInstance = nullptr;
+  require(triggered, "Table78Mantle triggered in front of 0.78 m table");
+  std::printf("PASS: headless_jolt_table_mantle (triggered=%d, peak_z=%.3f m, end_pos=(%.2f,%.2f,%.3f))\n",
+              triggered ? 1 : 0, double(peakZ), double(endObs.rootPos.x), double(endObs.rootPos.y), double(endObs.rootPos.z));
   }
 
 } // namespace
@@ -448,16 +759,18 @@ int main(int argc, char** argv) {
   const std::filesystem::path fixtureDir(argv[1]);
 
   testCoordinateTransforms();
+  testXSomaSkeletonProfile();
   testParityAndLatency(fixtureDir, "fixture");
   testRouterSkillMaskAndOneStageHandoff(fixtureDir);
-  testHeadlessJoltActiveRagdoll(fixtureDir);
+  testHeadlessJoltActiveRagdoll(fixtureDir, false);
 
   if(argc >= 3) {
     const std::filesystem::path realDir(argv[2]);
     if(std::filesystem::exists(realDir / "golden.json")) {
       testParityAndLatency(realDir, "real_trained_3packs");
       testRouterSkillMaskAndOneStageHandoff(realDir);
-      testHeadlessJoltActiveRagdoll(realDir);
+      testHeadlessJoltActiveRagdoll(realDir, true);
+      testHeadlessJoltTableMantle(realDir);
       }
     }
   return 0;

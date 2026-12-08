@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 using namespace Tempest;
 
@@ -231,12 +232,61 @@ void testMotionWarpingContinuityAndHandTargets() {
     }
   }
 
+void testStage4RollForwardAndClipNames() {
+  // Vault left/right, MantleLow, MantleMid clip names (X-SOMA native Stage 4).
+  {
+    auto inL = baseRunningFenceInput(90.f, 35.f, 0.f);
+    inL.preferredHand = 0;
+    const auto planL = TraversalSignal::select(inL);
+    require(planL.kind == TraversalSignal::Kind::Vault && planL.handMask == 1u, "preferredHand=0 must pick left vault");
+    require(TraversalSignal::clipName(planL) != nullptr && std::strcmp(TraversalSignal::clipName(planL), "T_VAULT_L") == 0,
+            "left vault clipName must be T_VAULT_L");
+
+    auto inR = baseRunningFenceInput(90.f, 35.f, 0.f);
+    inR.preferredHand = 1;
+    const auto planR = TraversalSignal::select(inR);
+    require(planR.kind == TraversalSignal::Kind::Vault && planR.handMask == 2u, "preferredHand=1 must pick right vault");
+    require(TraversalSignal::clipName(planR) != nullptr && std::strcmp(TraversalSignal::clipName(planR), "T_VAULT_R") == 0,
+            "right vault clipName must be T_VAULT_R");
+
+    auto inML = baseRunningFenceInput(90.f, 85.f, 0.f);
+    const auto planML = TraversalSignal::select(inML);
+    require(TraversalSignal::clipName(planML) != nullptr && std::strcmp(TraversalSignal::clipName(planML), "T_MANTLE_LOW") == 0,
+            "MantleLow clipName must be T_MANTLE_LOW");
+
+    auto inMM = baseRunningFenceInput(155.f, 0.f, 0.f);
+    const auto planMM = TraversalSignal::select(inMM);
+    require(TraversalSignal::clipName(planMM) != nullptr && std::strcmp(TraversalSignal::clipName(planMM), "T_MANTLE_MID") == 0,
+            "MantleMid clipName must be T_MANTLE_MID");
+
+    auto inCH = baseRunningFenceInput(260.f, 0.f, 0.f);
+    const auto planCH = TraversalSignal::select(inCH);
+    require(TraversalSignal::clipName(planCH) == nullptr, "ClimbHigh keeps JumpUp/JumpHang fallback");
+    }
+
+  // Out-of-combat Action::Dodge -> RollForward (T_ROLL_FORWARD).
+  {
+    const auto roll = TraversalSignal::makeRollForward({100.f, 20.f, 50.f}, {0.f, 0.f, 1.f}, true);
+    require(roll.active() && roll.kind == TraversalSignal::Kind::RollForward, "makeRollForward must produce RollForward");
+    require(std::strcmp(TraversalSignal::kindName(roll.kind), "roll_forward") == 0, "kindName must be roll_forward");
+    require(TraversalSignal::clipName(roll) != nullptr && std::strcmp(TraversalSignal::clipName(roll), "T_ROLL_FORWARD") == 0,
+            "RollForward clipName must be T_ROLL_FORWARD");
+    require(roll.handMask == 0u && roll.exitRunning, "running RollForward must keep handMask=0 and exitRunning=true");
+    near((TraversalSignal::warpPosition(roll, 0.f) - roll.startPos).length(), 0.f, 1.e-4f, "RollForward u=0");
+    near((TraversalSignal::warpPosition(roll, 1.f) - roll.endPos).length(), 0.f, 1.e-4f, "RollForward u=1");
+    near(roll.endPos.z - roll.startPos.z, TraversalSignal::RollDistanceCm, 1.e-3f, "RollForward travel");
+    const auto hands = TraversalSignal::handTargets(roll, 0.5f, {1.f, 0.f, 0.f});
+    require(!hands.active, "RollForward must never request external Reach hand targets");
+    }
+  }
+
 } // namespace
 
 int main() {
   testJumpBuffer();
   testSelectionTableAndReachabilityInvariant();
   testMotionWarpingContinuityAndHandTargets();
-  std::puts("Traversal Stage 3 contracts passed");
+  testStage4RollForwardAndClipNames();
+  std::puts("Traversal Stage 3 & Stage 4 (X-SOMA) contracts passed");
   return EXIT_SUCCESS;
   }

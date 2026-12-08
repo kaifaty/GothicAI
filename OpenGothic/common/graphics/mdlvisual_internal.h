@@ -4,6 +4,7 @@
 #include <Tempest/Vec>
 
 #include "mdlvisual.h"
+#include "graphics/mesh/xsoma_pose.h"
 
 struct MdlVisual::QuiverState final {
   struct Ground {
@@ -60,6 +61,8 @@ struct MdlVisual::GroomRigState final {
   RenderRig::Gait                 rigGait, rigGaitNow;
   std::vector<Tempest::Matrix4x4> rigPalette;
   std::vector<Tempest::Matrix4x4> gpuPalette;
+  std::unique_ptr<XsomaPose>      xsomaPose;
+  uint64_t                        xsomaTickCount = 0;
   };
 
 namespace MdlVisualInternal {
