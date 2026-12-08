@@ -658,8 +658,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
            Grass::enabled().mode!=Grass::Off && i.mat.projectionUvScale()<=0) {
           const auto& l      = i.mat.layers;
           const bool  ground = l.present(), track = l.hasTrack() && !i.mat.grass.on;
-          const bool  carpet = ground && l.hasCarpet() && !Grass::carpetOff() &&
-                               (bx.extraFlags & BK2_DISPLACEMENT)==0u;
+          const bool  carpet = ground && (l.verge.on || i.mat.grass.on) && l.hasCarpet() && !Grass::carpetOff();
           std::vector<std::array<const Tempest::Texture2d*,3>> run;
           if(ground) {
             run.push_back({l.sward[0],l.sward[1],l.sward[2]});
@@ -786,6 +785,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.staticMesh!=nullptr && i.mat.displacement.enabled() && Displacement::enabled() &&
        (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
                     BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK | BK_MORPH))==0 &&
+       (bx.extraFlags & BK2_CARPET)==0 &&
        (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
       const auto& d = i.mat.displacement;
       const bool useHeightTex = d.params.source==Displacement::Source::HeightMap;

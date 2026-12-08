@@ -142,7 +142,7 @@ def vertex_colour_material(patch, name: str, leaf_albedo: float = 0.45, through:
     up = nodes.new('ShaderNodeVectorMath')
     up.operation = 'SCALE'
     patch.link(tree, geometry.outputs['Normal'], up.inputs[0])
-    patch.link(tree, sign.outputs[0], up.inputs[1])
+    patch.link(tree, sign.outputs[0], up.inputs['Scale'])
     packed = nodes.new('ShaderNodeVectorMath')
     packed.operation = 'MULTIPLY_ADD'
     patch.link(tree, up.outputs[0], packed.inputs[0])
@@ -214,7 +214,7 @@ def tripo_material(patch, material, leaf_albedo: float = 0.45, through: float = 
     bright = nodes.new('ShaderNodeVectorMath')
     bright.operation = 'SCALE'
     patch.link(tree, dry_tint.outputs['Result'], bright.inputs[0])
-    patch.link(tree, sep_c.outputs['Red'], bright.inputs[1])
+    patch.link(tree, sep_c.outputs['Red'], bright.inputs['Scale'])
 
     # Flip normal upward (+Z) and pack [-1, 1] -> [0, 1]
     sep_n = nodes.new('ShaderNodeSeparateXYZ')
@@ -225,7 +225,7 @@ def tripo_material(patch, material, leaf_albedo: float = 0.45, through: float = 
     up_n = nodes.new('ShaderNodeVectorMath')
     up_n.operation = 'SCALE'
     patch.link(tree, normal_sock, up_n.inputs[0])
-    patch.link(tree, sgn.outputs[0], up_n.inputs[1])
+    patch.link(tree, sgn.outputs[0], up_n.inputs['Scale'])
     packed_n = nodes.new('ShaderNodeVectorMath')
     packed_n.operation = 'MULTIPLY_ADD'
     patch.link(tree, up_n.outputs[0], packed_n.inputs[0])

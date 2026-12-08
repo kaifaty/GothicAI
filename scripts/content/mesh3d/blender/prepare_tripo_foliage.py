@@ -97,7 +97,7 @@ def rewire_for_passes(material):
     up = nodes.new('ShaderNodeVectorMath')
     up.operation = 'SCALE'
     links.new(normal_sock, up.inputs[0])
-    links.new(sgn.outputs[0], up.inputs[1])
+    links.new(sgn.outputs[0], up.inputs['Scale'])
     packed = nodes.new('ShaderNodeVectorMath')
     packed.operation = 'MULTIPLY_ADD'
     links.new(up.outputs[0], packed.inputs[0])

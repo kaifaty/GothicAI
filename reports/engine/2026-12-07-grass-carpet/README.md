@@ -9,7 +9,7 @@
 Ограничения:
 - **тон и палитра** принятого луга сохраняются, без ступени на границе 6–10 м;
 - **без `discard` и геометрического овердро** — один полигон земли, сохраняется Early-Z (травинки рисуются раньше земли), работает одинаково на Vulkan и Apple Metal;
-- **без мерцания под TAA** и без изменения формата базы, отпечатка и размера `BucketGpu` (144 байта);
+- **без мерцания под TAA** и без изменения формата базы, отпечатка и размера `BucketGpu` (176 байт);
 - **управляемость:** включается полем `ground.carpet` в `materials.json`, выключается переменной `OPENGOTHIC_GRASS_CARPET=0` для чистого A/B-сравнения.
 
 ## 2. Как устроен ковёр на деле — эталон с числами
@@ -85,7 +85,7 @@
 
 ### Пайплайн и модели Tripo H3.5
 - Запекание 6 горизонтальных срезов в Blender Cycles (Metal GPU): [`scripts/content/mesh3d/blender/meadow_carpet.py`](../../../scripts/content/mesh3d/blender/meadow_carpet.py).
-- Подготовка 4 ботанических 4K PBR моделей **Tripo H3.5** (`v3.5-20261108`, ~4,7–5,0 млн треугольников → инстанс-библиотека `scatter_lib.blend` по ~65 тыс. тр. с 4K Color/ORM/NormalGL): [`scripts/content/mesh3d/blender/prepare_tripo_foliage.py`](../../../scripts/content/mesh3d/blender/prepare_tripo_foliage.py) — подорожник (`plantain_rosette`), зубчатый одуванчик (`dandelion_rosette`), трёхлистный клевер (`clover_clump`), бархатистая подушка мха (`moss_cushion`) ([превью моделей сверху](shots/tripo-top-4.jpg)).
+- Подготовка 4 ботанических 4K PBR моделей **Tripo H3.5** (`v3.5-20261108`, ~4,7–5,0 млн треугольников → инстанс-библиотека `scatter_lib.blend` по ~65 тыс. тр. с 4K Color/ORM/NormalGL) — **по явному решению пользователя (2026-12-08)** как исключение для высокодетализированных ботанических исходников запекания срезов в Cycles (в движке используются только запечённые DXT5-срезы, а не сгенерированные 3D-меши; исключение зафиксировано в `AGENTS.md`): [`scripts/content/mesh3d/blender/prepare_tripo_foliage.py`](../../../scripts/content/mesh3d/blender/prepare_tripo_foliage.py) — подорожник (`plantain_rosette`), зубчатый одуванчик (`dandelion_rosette`), трёхлистный клевер (`clover_clump`), бархатистая подушка мха (`moss_cushion`) ([превью моделей сверху](shots/tripo-top-4.jpg)).
 - Сборщик набора с оливковой калибровкой `warm_olive_harmonize`, дилатацией RGB и альфа-взвешенными линейными мипами DXT5 RGBA + DXT5nm: [`scripts/content/landscape_meadow_carpet.py`](../../../scripts/content/landscape_meadow_carpet.py).
 - Состав запечённого тайла 2×2 м (`meadow-carpet-3`): 490 подушек мха, 300 кустиков клевера, 64 розетки подорожника, 56 розеток одуванчика, 2 257 примятых пучков `grass_medium_01`, 2 267 сухих стеблей, 24 микро-камешка; покрытие срезов `100 % → 55,9 % → 49,8 % → 19,9 % → 6,9 % → 2,8 %`; средний линейный цвет композита совпал с `meadow_sward` до 4 знаков (`0,0896 / 0,0827 / 0,0147`).
   - Превью 6 срезов: [`shots/preview-slabs.jpg`](shots/preview-slabs.jpg)

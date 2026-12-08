@@ -320,9 +320,12 @@ def main() -> int:
 
     source_p = Path(args.source).expanduser()
     source = source_p if source_p.is_absolute() else (STAGING / args.source)
+    preview_only = bool(args.preview) and args.set == '-'
+    if args.set == '-' and not args.preview:
+        raise SystemExit('set name "-" is only valid with --preview DIR')
     output = STAGING / args.set
     mine = (output / 'meadow-carpet.json').exists()
-    if output.exists() and not args.preview and not (args.again and mine):
+    if not preview_only and output.exists() and not (args.again and mine):
         raise SystemExit(f'{output}: staging set exists; use --again or a new name')
 
     bake_file = args.work / 'carpet_bake.npz'
@@ -388,13 +391,11 @@ def main() -> int:
         placed=patch_info['placed'],
     )
 
-    if args.preview and not args.again and args.set == '-':
+    if preview_only:
         print(json.dumps(report, indent=2))
         return 0
 
     if not mine:
-        if output.exists():
-            shutil.rmtree(output)
         shutil.copytree(source, output, ignore=shutil.ignore_patterns('bakeoff'))
 
     carpet_dir = output / 'materials/meadow_carpet'
