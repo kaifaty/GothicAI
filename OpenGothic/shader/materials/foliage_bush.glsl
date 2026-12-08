@@ -83,6 +83,10 @@ vec3 foliageOptTintFactor(vec3 worldPos, float tint) {
   return clamp(vec3(1.0 + luma + warmth * 0.7, 1.0 + luma + warmth * 0.2, 1.0 + luma - warmth * 0.6), vec3(0.7), vec3(1.3));
   }
 
+bool foliageOptHasDynamicShadowCutoff(uint extraFlags, uint opt) {
+  return (extraFlags & BK2_BUSH_OPT)!=0u && (extraFlags & BK2_NO_SHADOW)==0u && foliageOptShadowDistCm(opt)>0.0;
+  }
+
 bool foliageOptShadowCulled(uint extraFlags, uint opt, vec4 sphere, vec3 mainCamPos) {
   if((extraFlags & BK2_NO_SHADOW)!=0u)
     return true;

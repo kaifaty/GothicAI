@@ -231,14 +231,16 @@ void foliageBushRecords(Tempest::Device& device, const Fixture& fixture) {
 
   Material fernMat(source("BUSH_FERN.TGA"), true);
   fernMat.alpha = Material::AlphaTest;
-  require(!RtScene::isSupported(fernMat, RtScene::Static) || FoliageBush::forceRtEnabled(),
-          "material with foliage.rt=false is excluded from RtScene");
+  require((!RtScene::isSupported(fernMat, RtScene::Static) &&
+           !RtScene::isMergedLandscape(fernMat, RtScene::Landscape)) || FoliageBush::forceRtEnabled(),
+          "material with foliage.rt=false is excluded from RtScene and merged landscape BLAS");
 
   Material defaultMat(source("BUSH_FERN.TGA"), true);
   defaultMat.alpha = Material::AlphaTest;
   defaultMat.foliage.rt = true;
-  require(RtScene::isSupported(defaultMat, RtScene::Static),
-          "material with foliage.rt=true stays in RtScene");
+  require(RtScene::isSupported(defaultMat, RtScene::Static) &&
+          RtScene::isMergedLandscape(defaultMat, RtScene::Landscape),
+          "material with foliage.rt=true stays in RtScene and merged landscape BLAS");
 
   for(const auto* bad : {"BUSH_BAD_RT.TGA","BUSH_BAD_SHADOW.TGA","BUSH_BAD_SDIST.TGA",
                          "BUSH_BAD_CULL.TGA","BUSH_BAD_THIN.TGA","BUSH_BAD_CFADE.TGA","BUSH_BAD_TINT.TGA"})

@@ -221,7 +221,8 @@ bool RtScene::isSupported(const Material& mat, Category cat) {
   }
 
 bool RtScene::isMergedLandscape(const Material& mat, Category cat) {
-  return cat==RtScene::Landscape && (mat.alpha==Material::Solid || mat.alpha==Material::AlphaTest);
+  return cat==RtScene::Landscape && (mat.alpha==Material::Solid || mat.alpha==Material::AlphaTest) &&
+         FoliageBush::rtAllowed(mat.foliage);
   }
 
 uint32_t RtScene::bucketId(const Texture2d* t, const StorageBuffer* v, const StorageBuffer* i) {

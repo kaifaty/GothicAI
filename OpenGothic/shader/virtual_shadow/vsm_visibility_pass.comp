@@ -289,8 +289,11 @@ bool pageHiZTest(ivec4 iaabb, float depthMax, const ivec3 at, const ivec2 sz) {
 bool isAlwaysDynamicCluster(const Cluster cluster) {
   if(cluster.instanceId == 0xFFFFFFFFu)
     return false;
-  const uint bFlags = bucket[cluster.bucketId].flags;
-  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+  const Bucket bx = bucket[cluster.bucketId];
+  if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+    return true;
+  // Camera-distance shadow_max_dist depends on scene.camPos: keep out of static VSM cache so crossing the cutoff updates immediately.
+  if(foliageOptHasDynamicShadowCutoff(bx.extraFlags, bx.dispFadePacked))
     return true;
   if(cluster.pad0 != 0u)
     return true;

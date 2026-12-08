@@ -265,9 +265,23 @@ bool isAlwaysDynamicPagedInst(const PagedInstance inst) {
     return false;
   if((inst.flags & 16u) != 0u)
     return true;
-  const uint bFlags = bucket[inst.bucketId].flags;
-  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
-    return true;
+  if((inst.flags & 64u) == 0u) {
+    const Bucket bx = bucket[inst.bucketId];
+    if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+      return true;
+    if(foliageOptHasDynamicShadowCutoff(bx.extraFlags, bx.dispFadePacked))
+      return true;
+    } else {
+    for(uint m = 0u; m < inst.commandId; ++m) {
+      const uint bId = matLut[inst.bucketId + m].x;
+      if(bId == INVALID_INDEX)
+        continue;
+      const Bucket bx = bucket[bId];
+      if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u ||
+         foliageOptHasDynamicShadowCutoff(bx.extraFlags, bx.dispFadePacked))
+        return true;
+      }
+    }
   const uint base   = inst.instanceId * 16u;
   const uint defCnt = instanceMem[base + 15u];
   return defCnt != 0u;
