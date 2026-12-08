@@ -12,10 +12,10 @@
       "sha256",
       "bytes"
     ],
-    "files": 865,
-    "bytes": 969304393,
-    "unique_objects": 814,
-    "matches_feed": true,
+    "files": 921,
+    "bytes": 1001942250,
+    "unique_objects": 870,
+    "matches_feed": false,
     "working_set_audit": {
       "unchanged_hashed_payloads": 613,
       "unchanged_index_entries": {
@@ -23,21 +23,21 @@
         "meshes": 241
       },
       "installed_index_entries": {
-        "materials": 153,
-        "meshes": 270
+        "materials": 161,
+        "meshes": 302
       },
       "different_live_indexes": [
         "materials/materials.json",
         "meshes/meshes.json"
       ],
-      "additional_installed_files_outside_staged_runtime_paths": 250,
+      "additional_installed_files_outside_staged_runtime_paths": 306,
       "staged_indexes_sha256": {
         "materials/materials.json": "be9a39447c57a03d208e7a45155389b99a583c41ad1df25afb3e277ba53c4a6a",
         "meshes/meshes.json": "f905de1467c7fdb19de5819f046d7e5977a4bfcb1b0bb25fae2ff2698803b855"
       },
       "added_index_entries": {
-        "materials": 24,
-        "meshes": 29
+        "materials": 32,
+        "meshes": 61
       }
     },
     "feed_published_at": "2026-12-08T00:32:30+03:00"
@@ -1563,8 +1563,8 @@
       "files": {
         "characters/characters.json": ["f9bb607c55758e71da33891e4d6923d763d7c3228d870b9b1819303b49ae1798", 612],
         "enabled.json": ["e2a2ddecf4c253bee0c3b64c9a2071963e415d0d05bfe483490deda171fa6f52", 14758],
-        "materials/materials.json": ["a51a649aff22e87bf58ab4be88ae21edcf45af04679e0f791806dd6e8bd32b2b", 39461],
-        "meshes/meshes.json": ["4e2ba004bfec848580a36dc00491206f7a3fa22d164ae23f90c81d3d385945d3", 21683],
+        "materials/materials.json": ["05482fc037f66f3388169d4cbe8ac03e6575a0a34f0536960796f3d61cd1b638", 41779],
+        "meshes/meshes.json": ["10b48d23bc106635b3a0057089f514409e9d6afffaa483bd139fe9598542e6ba", 24094],
         "models/HUMANS.MSB.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
         "models/HUMANS.MSB.json": ["a8160f9eb3ddf18135e16b7cb6b1e23cf0636fb76120d79897266372cb492cf2", 13307],
         "models/HUMANS_1HST1.MSB.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
@@ -1750,6 +1750,138 @@
         "OW_MUSHROOM_V1",
         "OW_MUSHROOM_V2"
       ]
+    },
+    "flora-ferns-and-meadow": {
+      "decision": "installed_under_review",
+      "evidence": [
+        "docs/flora-pipeline.md",
+        "reports/content/2026-12-07-flora-pipeline/README.md:72"
+      ],
+      "note": "Eight woodland fern, meadow grass-group, broad-plant and hanging-weed meshes (2,833 placements across worlds) with three 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
+      "files": {
+        "materials/flora-broad-plant/albedo.dds": ["48c5e8c4ae380c27646135de55722289ea2c7d1b81e2268141c932fda4ff9fd8", 699192],
+        "materials/flora-broad-plant/normal.dds": ["42ef1f86216b6eb4c48600c9cfdd77b4bfb4f52e0a28784d8f4956686dacd924", 1398256],
+        "materials/flora-broad-plant/orm.dds": ["346e976809606519f2dec5ef38f25a9a93798eb329a5adfb17c33b70b7f16ba1", 699192],
+        "materials/flora-grassgroup/albedo.dds": ["aa27b0cad910d6a27c3fa1a90cb86fff18b194c87a595c8e32aa3203163b877c", 699192],
+        "materials/flora-grassgroup/normal.dds": ["ab21efe7cb7ae4bd57976fb46f825409d5b1acc96afdf25536503797472d2012", 1398256],
+        "materials/flora-grassgroup/orm.dds": ["22425625789c1692c200f4907ebbf88b67783a540a8474a8df373d71d12a8c23", 699192],
+        "materials/flora-woodland-fern/albedo.dds": ["bc5a60a9bb5c7ab0ecd353b46b643850807d5a5961244ea20d8767cbcce4f08a", 699192],
+        "materials/flora-woodland-fern/normal.dds": ["ee33bc2c7b6b9ab5b69caaf3498aeb999481fbd0a486f6d2971110d198c565ef", 1398256],
+        "materials/flora-woodland-fern/orm.dds": ["a1f70be9ba8a752d6b30f6adcb26788f7f8dcaa59a2db12948dd04679055006e", 699192],
+        "meshes/flora-farn-102p/model.glb": ["8feb1b5d7fa1e80bf1fe74db5074579a60f902384463400e8eee2324bc2fb784", 203168],
+        "meshes/flora-farn-big-01/model.glb": ["23debe0bdc58bfd5ffded87cd5cf8944e53235bd86202b4da7be2acb893b891a", 243544],
+        "meshes/flora-farn-small-102p/model.glb": ["ae5bcb9903631eabe121442529c92fb149e5bdfafee2a40d6f93292a71529e5e", 162812],
+        "meshes/flora-farnteppich-306p/model.glb": ["b89306fab481cd75d4f2763bc3d592d4b580d35bf245df049b33361bc0eb5e85", 668212],
+        "meshes/flora-farnteppich-612p/model.glb": ["92d792ea588d3fd5eeef85830563338db3947bb910e8f5175fe59e673f477e12", 1156232],
+        "meshes/flora-grassgroup-01/model.glb": ["002d12525c32428421c4f284017f286878171500978c51ca85a8ede24310d196", 318136],
+        "meshes/flora-plant-02/model.glb": ["0a87c1f17bbb4dff00f54fd053fea8947a40bd7a9e5afc46f7f5a181d509c66e", 22480],
+        "meshes/flora-smallweed-24p/model.glb": ["ccfb2201e674756f1c66e596c18ba01ceac0e7733da781c752afc7445a91d892", 77028]
+      },
+      "entries": [
+        "OWN_FLORA_BROAD_PLANT.TGA",
+        "OWN_FLORA_GRASSGROUP.TGA",
+        "OWN_FLORA_WOODLAND_FERN.TGA",
+        "NW_NATURE_FARNTEPPICH_306P",
+        "NW_NATURE_FARNTEPPICH_612P",
+        "NW_NATURE_FARN_102P",
+        "NW_NATURE_FARN_BIG_01",
+        "NW_NATURE_FARN_SMALL_102P",
+        "NW_NATURE_GRASSGROUP_01",
+        "NW_NATURE_PLANT_02",
+        "NW_NATURE_SMALLWEED_24P"
+      ]
+    },
+    "flora-aquatic-and-marsh": {
+      "decision": "installed_under_review",
+      "evidence": [
+        "docs/flora-pipeline.md",
+        "reports/content/2026-12-07-flora-pipeline/README.md:78"
+      ],
+      "note": "Nine lakeside reed, cattail, watergrass, duckweed and 3D red/white waterlily meshes (318 placements across worlds) with three 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
+      "files": {
+        "materials/flora-duckweed/albedo.dds": ["69def0cb73f22afb51df217cda3c2077734742ff82bc46ef7a92e039b8102350", 699192],
+        "materials/flora-duckweed/normal.dds": ["30405bf29692b60e6f9620723c34e7cc3279e49bf59165d76f42cae10419b3cf", 1398256],
+        "materials/flora-duckweed/orm.dds": ["f3c8376a719ef87f71da1dedbce1c2aeeb3b342262ac1c106554216e3d61d03c", 699192],
+        "materials/flora-marsh-reed/albedo.dds": ["9537bf767bdea056061fb60727de4f10037dae404b4d39ea70e813f4f4381f14", 699192],
+        "materials/flora-marsh-reed/normal.dds": ["738f2e6f582546e59fce6a1fb53e387716e43e9a43eaf3ed57491e5b51188acf", 1398256],
+        "materials/flora-marsh-reed/orm.dds": ["b74d7f2ac4f9e567a3a8bf938e17250ced16289f717a799b8b46d5d4a6ef2865", 699192],
+        "materials/flora-waterlily/albedo.dds": ["a2201dac1f6a97489f3780533090aebf31b27777910bd32f6e0fa0a7112d54ff", 699192],
+        "materials/flora-waterlily/normal.dds": ["8c56d89e74a62bba69da24edeb3b21806a7e3e93d45e71d7f0c3e6740fe19413", 1398256],
+        "materials/flora-waterlily/orm.dds": ["f7bef9deadbe25bc589b4e7da4c79f1c80e3e20e1e236c95940013c40dcc2587", 699192],
+        "meshes/flora-bush-water-v1/model.glb": ["f6294911d7d5de391f5cb068bd23c119220bb29edcbfd86cbc81cc97cb537dcd", 42644],
+        "meshes/flora-duckweed-144p/model.glb": ["f4092308ed6cd989cd0015b9fde1dce88d1a5ec3be1d3301ced2b41cf05e00a7", 772468],
+        "meshes/flora-duckweed-72p/model.glb": ["38d252ce59928b40b0ba3624179c44a71fc825f83514751a21c36b4c6fdbfd15", 570496],
+        "meshes/flora-reed-v1/model.glb": ["ac81fb4434c3b4951c6d6ba1619c77b271315c637ccb17f946c65b9ffdf6e727", 139304],
+        "meshes/flora-watergrass-02-100p/model.glb": ["ae030e2cc815d95ae11f5f401057dfb2bb3f19d955474176e830794834197d87", 183500],
+        "meshes/flora-watergrass-56p/model.glb": ["a56c4688b415a8478af31c721c6c801e8825758511781b539ac680f850151f41", 178740],
+        "meshes/flora-waterlily-red-32p/model.glb": ["882bf3d5b66b70ca686759603a03a7b3db06977e08d0303b3f2bf5f418a4a137", 35708],
+        "meshes/flora-waterlily-white-32p/model.glb": ["b70914cbdb60616ebe0e2c83eb83d2f38722fc1e2ef2d3c9329e1a3130d27674", 35712],
+        "meshes/flora-waterlily-white-64p/model.glb": ["747f12b915f45f61cb654f9015a69c6503526cbdda5a369d4c3d3c4b0ced377f", 68720]
+      },
+      "entries": [
+        "OWN_FLORA_DUCKWEED.TGA",
+        "OWN_FLORA_MARSH_REED.TGA",
+        "OWN_FLORA_WATERLILY.TGA",
+        "NW_NATURE_DUCKWEED_144P",
+        "NW_NATURE_DUCKWEED_72P",
+        "NW_NATURE_WATERGRASS_02_100P",
+        "NW_NATURE_WATERGRASS_56P",
+        "NW_NATURE_WATERLILI_RED_32P",
+        "NW_NATURE_WATERLILI_WHITE_32P",
+        "NW_NATURE_WATERLILI_WHITE_64P",
+        "OW_LOB_BUSH_REED_V1",
+        "OW_LOB_BUSH_WATER_V1"
+      ]
+    },
+    "flora-bushes-and-shrubs": {
+      "decision": "installed_under_review",
+      "evidence": [
+        "docs/flora-pipeline.md",
+        "reports/content/2026-12-07-flora-pipeline/README.md:84"
+      ],
+      "note": "Fifteen Khorinis leafy hedgerow/shrub and Valley of Mines dry-scrub/briar/deadwood/cycad/heather meshes (2,718 placements across worlds) with two 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
+      "files": {
+        "materials/flora-bush-leaf/albedo.dds": ["48526c56a17ede6ffdb0ea57bd7a5e099b85fb3c23a031f2316f85cc89aaf26d", 699192],
+        "materials/flora-bush-leaf/normal.dds": ["a1312f1d9d74623e79901d011b8308c453f59c8b9fcbf8241a3fa46af6e886ed", 1398256],
+        "materials/flora-bush-leaf/orm.dds": ["8df0f30eed7c331778a03aa5c6921e4f73eab0d2a876353a1faf84bcd58914ca", 699192],
+        "materials/flora-dry-scrub/albedo.dds": ["372b6cac82128fe1cd72443c1878a568966be67522fa97c2bec130e5bf197e3c", 699192],
+        "materials/flora-dry-scrub/normal.dds": ["a690b7ded9cbe1bb56ed79f3b02f2be0e6cf2294a3c06cbcd7e73d415de34525", 1398256],
+        "materials/flora-dry-scrub/orm.dds": ["2074e1e5906367abc992d017498fd422b891c0e9758e6ca23aa6475757693071", 699192],
+        "meshes/flora-bush-01/model.glb": ["8454c5977e58f90489eb1aedd1705444f179afc3c4f0dee94b672e78c86a6f50", 487472],
+        "meshes/flora-bush-120p/model.glb": ["ead5cd826acd1206a66afa5b2451e46beef3359a89f164b473f5077c06ce171d", 639400],
+        "meshes/flora-bush-25p/model.glb": ["8864a6e20367d7f616f3ce09d14026d67fd3cdfec1c0870d271bd050b8e1f684", 274780],
+        "meshes/flora-bush-300p/model.glb": ["886abc8911095524147edb45816e9a8313de55804d0d886ff2adc07ab6d29bd0", 426704],
+        "meshes/flora-bush-56p/model.glb": ["6a90e163f5d267e714efe55835dd3e4b22619e1db6d97318dbf476adbe3ef770", 305164],
+        "meshes/flora-bush-60p/model.glb": ["601062950a9919aa986bb0ac9f2db41539cd58ed4aad8c34f61ca901e56242f3", 244400],
+        "meshes/flora-lob-bush-v1/model.glb": ["eb6145f6aa2990bb7828b5ca0c16a5fbbde5b18c01bfff8341a2cc0e50281ec6", 487464],
+        "meshes/flora-lob-bush-v2/model.glb": ["f2f3c683c73e55bfa5f6e5b22664d476a2dcd7b5f0187b9927f8fa67cfc90b4f", 426696],
+        "meshes/flora-lob-bush-v4/model.glb": ["efe79acf64397f68d8b6612d489570c89249333be10f44e25f505f11523fb67a", 305160],
+        "meshes/flora-lob-bush-v5/model.glb": ["524e058c3ffbba463588fd03289a596aa96f748699e6335e832cc2ed8e33ab6c", 123716],
+        "meshes/flora-lob-bush-v7/model.glb": ["c7dfefa872909553a068417f9eb95d7f83bb23b5272c89ee7ea0a90e949c16da", 106840],
+        "meshes/flora-lob-bush-v8/model.glb": ["90b7332c8f90809e151013968d2085156346de751736eb028de4dae04ac12818", 197152],
+        "meshes/flora-long-bush-360p/model.glb": ["3b79348fbee5a43e0ec07cccb05a7f7247b47c54b2f477c649218b9f926901b6", 730564],
+        "meshes/flora-ow-bush-01/model.glb": ["a719c54fb8d60533257cbff0c31d91eb00fa25920418ad00c78013087c67f13f", 269452],
+        "meshes/flora-ow-bush-02/model.glb": ["eff09d1447d7651bb1fb6fe6d63d7578a2e983f9928c6d6554781b3330f3d983", 356140]
+      },
+      "entries": [
+        "OWN_FLORA_BUSH_LEAF.TGA",
+        "OWN_FLORA_DRY_SCRUB.TGA",
+        "NW_NATURE_BUSH_01",
+        "NW_NATURE_BUSH_120P",
+        "NW_NATURE_BUSH_25P",
+        "NW_NATURE_BUSH_300P",
+        "NW_NATURE_BUSH_56P",
+        "NW_NATURE_BUSH_60P",
+        "NW_NATURE_LONG_BUSH_360P",
+        "OW_LOB_BUSH_V1",
+        "OW_LOB_BUSH_V2",
+        "OW_LOB_BUSH_V4",
+        "OW_LOB_BUSH_V5",
+        "OW_LOB_BUSH_V7",
+        "OW_LOB_BUSH_V8",
+        "OW_NATURE_BUSH_01",
+        "OW_NATURE_BUSH_02"
+      ]
     }
   },
   "staging_only": {
@@ -1768,8 +1900,8 @@
       "model_index_sha256": "605bd01a2ff25124232769a61f33e56c1c4d8cb059323d92c3cedd8a810c3afe",
       "counts": {
         "static_mesh": {
-          "original": 1305,
-          "registered_mesh_override": 43,
+          "original": 1273,
+          "registered_mesh_override": 75,
           "placement_edits_only": 3
         },
         "morph_model": {
@@ -2744,33 +2876,16 @@
           "NW_NATURE_BAUMSTUMPF_154P",
           "NW_NATURE_BIGTREE_356P",
           "NW_NATURE_BIGTREE_SUNNY_356P",
-          "NW_NATURE_BUSH_01",
-          "NW_NATURE_BUSH_120P",
-          "NW_NATURE_BUSH_25P",
-          "NW_NATURE_BUSH_300P",
-          "NW_NATURE_BUSH_56P",
-          "NW_NATURE_BUSH_60P",
-          "NW_NATURE_DUCKWEED_144P",
-          "NW_NATURE_DUCKWEED_72P",
-          "NW_NATURE_FARNTEPPICH_306P",
-          "NW_NATURE_FARNTEPPICH_612P",
-          "NW_NATURE_FARN_102P",
-          "NW_NATURE_FARN_BIG_01",
-          "NW_NATURE_FARN_SMALL_102P",
           "NW_NATURE_FENCE_01",
-          "NW_NATURE_GRASSGROUP_01",
           "NW_NATURE_HOHETANNEN_01_531P",
           "NW_NATURE_HOHETANNEN_02_531P",
           "NW_NATURE_HOHETANNE_59P",
           "NW_NATURE_HOHETANNE_91P",
           "NW_NATURE_HOHETANNE_MIDDLE_59P",
           "NW_NATURE_HOHETANNE_VERYHIGH_59P",
-          "NW_NATURE_LONG_BUSH_360P",
           "NW_NATURE_PLANT_01",
-          "NW_NATURE_PLANT_02",
           "NW_NATURE_SMALLTREE_103P",
           "NW_NATURE_SMALLTREE_79P",
-          "NW_NATURE_SMALLWEED_24P",
           "NW_NATURE_STONE_BIGFLAT_01",
           "NW_NATURE_STONE_BIGFLAT_02",
           "NW_NATURE_STONE_BIGHIGH_01",
@@ -2787,11 +2902,6 @@
           "NW_NATURE_STONE_MANYSTONES_01",
           "NW_NATURE_TANNE_100P",
           "NW_NATURE_TANNE_75P",
-          "NW_NATURE_WATERGRASS_02_100P",
-          "NW_NATURE_WATERGRASS_56P",
-          "NW_NATURE_WATERLILI_RED_32P",
-          "NW_NATURE_WATERLILI_WHITE_32P",
-          "NW_NATURE_WATERLILI_WHITE_64P",
           "NW_NATURE_WOODPIECE_01",
           "NW_ORETRAIL_BETA",
           "NW_SHIP_STAIRS_AND_MASTS_01",
@@ -2964,14 +3074,6 @@
           "OW_FOREST_TREE_V3",
           "OW_FOREST_TREE_V4",
           "OW_FOREST_TREE_V5",
-          "OW_LOB_BUSH_REED_V1",
-          "OW_LOB_BUSH_V1",
-          "OW_LOB_BUSH_V2",
-          "OW_LOB_BUSH_V4",
-          "OW_LOB_BUSH_V5",
-          "OW_LOB_BUSH_V7",
-          "OW_LOB_BUSH_V8",
-          "OW_LOB_BUSH_WATER_V1",
           "OW_LOB_DEADTREE_04",
           "OW_LOB_DEADTREE_06",
           "OW_LOB_DEADTREE_07",
@@ -3014,8 +3116,6 @@
           "OW_MISC_BURNED_WALL_03",
           "OW_MISC_TENT_01",
           "OW_NATURE_BIG_TREE_02_380P",
-          "OW_NATURE_BUSH_01",
-          "OW_NATURE_BUSH_02",
           "OW_NATURE_DEADTREE_01",
           "OW_NATURE_OLDTREE_01",
           "OW_NATURE_OLDTREE_02",
@@ -3140,16 +3240,48 @@
           "NW_HARBOUR_IRONROPEHOLDER_01",
           "NW_HARBOUR_IRONROPEHOLDER_WROPE_01",
           "NW_HARBOUR_ROPE_01",
+          "NW_NATURE_BUSH_01",
+          "NW_NATURE_BUSH_120P",
+          "NW_NATURE_BUSH_25P",
+          "NW_NATURE_BUSH_300P",
+          "NW_NATURE_BUSH_56P",
+          "NW_NATURE_BUSH_60P",
+          "NW_NATURE_DUCKWEED_144P",
+          "NW_NATURE_DUCKWEED_72P",
+          "NW_NATURE_FARNTEPPICH_306P",
+          "NW_NATURE_FARNTEPPICH_612P",
+          "NW_NATURE_FARN_102P",
+          "NW_NATURE_FARN_BIG_01",
+          "NW_NATURE_FARN_SMALL_102P",
+          "NW_NATURE_GRASSGROUP_01",
           "NW_NATURE_HANGPLANTS_01",
           "NW_NATURE_HANGPLANTS_02",
           "NW_NATURE_LIANA_01_400P",
           "NW_NATURE_LIANA_01_87P",
+          "NW_NATURE_LONG_BUSH_360P",
+          "NW_NATURE_PLANT_02",
           "NW_NATURE_SIDEPLANT_01",
           "NW_NATURE_SIDEPLANT_BIG_01",
           "NW_NATURE_SIDEPLANT_CORNER_01",
+          "NW_NATURE_SMALLWEED_24P",
           "NW_NATURE_SMALL_ROOTS_30P",
+          "NW_NATURE_WATERGRASS_02_100P",
+          "NW_NATURE_WATERGRASS_56P",
+          "NW_NATURE_WATERLILI_RED_32P",
+          "NW_NATURE_WATERLILI_WHITE_32P",
+          "NW_NATURE_WATERLILI_WHITE_64P",
+          "OW_LOB_BUSH_REED_V1",
+          "OW_LOB_BUSH_V1",
+          "OW_LOB_BUSH_V2",
+          "OW_LOB_BUSH_V4",
+          "OW_LOB_BUSH_V5",
+          "OW_LOB_BUSH_V7",
+          "OW_LOB_BUSH_V8",
+          "OW_LOB_BUSH_WATER_V1",
           "OW_MUSHROOM_V1",
-          "OW_MUSHROOM_V2"
+          "OW_MUSHROOM_V2",
+          "OW_NATURE_BUSH_01",
+          "OW_NATURE_BUSH_02"
         ],
         "placement_edits_only": [
           "NW_NATURE_GREAT_WEED_XGROUP",
@@ -9509,6 +9641,7 @@
     "herbs": "On 2026-12-08 the user accepted all nineteen rebuilt/re-baked pickable herbs. Track the ten grass-field species separately.",
     "snapshot_update": "Preserve an installed candidate as such. On acceptance or replacement, update its decision evidence, file pins, shared indexes and affected geometry coverage in the same change. Content IDs shared by several NPCs identify one underlying geometry.",
     "world_coverage": "World chunks are counted separately from standalone models. Placement edits describe explicit visual substitutions and removals, not a pass over individual triangles, runtime spawns, or a guarantee that an asset is visible during a particular playthrough.",
-    "flora_vines_and_mushrooms": "On 2026-12-08 the user accepted all ten architectural, draping and mushroom-cluster meshes."
+    "flora_vines_and_mushrooms": "On 2026-12-08 the user accepted all ten architectural, draping and mushroom-cluster meshes.",
+    "flora_batches_3_to_5": "On 2026-12-08 the user requested continuing with the next non-tree vegetation batches. Thirty-two meshes across flora-ferns-and-meadow (8), flora-aquatic-and-marsh (9) and flora-bushes-and-shrubs (15) are installed and verified live in NEWWORLD.ZEN; user visual signoff remains open."
   }
 }

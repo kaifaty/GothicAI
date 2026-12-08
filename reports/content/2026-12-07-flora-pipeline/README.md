@@ -68,3 +68,21 @@
 - **Лианы и пещерные корни (`OWN_FLORA_LIANA_BARK.TGA`, 1024 PBR):** `NW_NATURE_LIANA_01_87P` (3 312 tris), `NW_NATURE_LIANA_01_400P` (3 664 tris), `NW_NATURE_SMALL_ROOTS_30P` (2 044 tris) — двухжильные плетёные лианы 1:1 по путям оригинала и трёхуровневые узловатые пещерные корни.
 - **Декоративные грибные кластеры (`OWN_FLORA_OW_MUSHROOM_V1.TGA`, `OWN_FLORA_OW_MUSHROOM_V2.TGA`, 1024 PBR):** `OW_MUSHROOM_V1` (16 лесных грибов, 21 664 tris / 26 064 verts — в пределах 16-битного лимита MRM 65 535 вершин) и `OW_MUSHROOM_V2` (14 конических пещерных грибов `TRELLIS.2 1024_cascade → Direct3D-V3 1024³ → bake_vob_pbr.py`, 14 826 tris / 14 098 verts) по точным 3D-позициям, высотам и наклонам оригинала.
 - Установлены в `~/.local/share/gothic-ai/content/` (25 файлов: 10 GLB + 15 DDS) и проверены живыми прогонами `NEWWORLD.ZEN` (`vines_mush_ingame_v2`, `vines_mush_ingame_v3`, 0 ошибок в `game.log`). Приняты пользователем 2026-12-08 (`accepted`).
+
+### 3. Папоротники, луговые пучки и широколиственные (`flora-ferns-and-meadow`, 8 визуалов, 2 833 инстанса)
+
+- **Папоротники (`OWN_FLORA_WOODLAND_FERN.TGA`, 1024 PBR, `foliage.anchor = auto`):** `NW_NATURE_FARN_102P` (2 180 tris), `NW_NATURE_FARN_SMALL_102P` (1 744 tris), `NW_NATURE_FARN_BIG_01` (2 616 tris), `NW_NATURE_FARNTEPPICH_306P` (7 204 tris, 3 розетки + подлесок по K-means оригинала), `NW_NATURE_FARNTEPPICH_612P` (12 480 tris, 6 розеток + подлесок) — 100% непрозрачные скульптурные перистые 3D-вайи (15–19 пар листочков на вайю).
+- **Луговые пучки, широколиственные и висячие сорняки (`OWN_FLORA_GRASSGROUP.TGA`, `OWN_FLORA_BROAD_PLANT.TGA`):** `NW_NATURE_GRASSGROUP_01` (5 600 tris, 925 инстансов), `NW_NATURE_PLANT_02` (396 tris, 63 инстанса), `NW_NATURE_SMALLWEED_24P` (1 036 tris, 10 инстансов).
+- Установлены в `~/.local/share/gothic-ai/content/` (17 файлов: 8 GLB + 9 DDS), проверены живым прогоном `NEWWORLD.ZEN` (`batch345_ingame_v1`, 0 ошибок в `game.log`). Статус — `installed_under_review`.
+
+### 4. Водная и болотная растительность (`flora-aquatic-and-marsh`, 9 визуалов, 318 инстансов)
+
+- **Тростник с рогозом и водная осока (`OWN_FLORA_MARSH_REED.TGA`, 1024 PBR, `foliage.anchor = auto`):** `OW_LOB_BUSH_REED_V1` (2 722 tris, 14 цилиндрических стеблей с бархатными початками рогоза + осока), `NW_NATURE_WATERGRASS_56P` (3 136 tris), `NW_NATURE_WATERGRASS_02_100P` (3 220 tris), `OW_LOB_BUSH_WATER_V1` (756 tris).
+- **Кувшинки и ряска (`OWN_FLORA_WATERLILY.TGA`, `OWN_FLORA_DUCKWEED.TGA`, 1024 PBR):** `NW_NATURE_WATERLILI_RED_32P` (449 tris), `NW_NATURE_WATERLILI_WHITE_64P` (895 tris), `NW_NATURE_WATERLILI_WHITE_32P` (449 tris) — восковые 3D-листья с вырезом и многолепестковые 3D-бутоны кувшинок на точных координатах оригинала; `NW_NATURE_DUCKWEED_72P` (8 370 tris) и `NW_NATURE_DUCKWEED_144P` (11 340 tris) — органические плавающие ковры ряски.
+- Установлены в `~/.local/share/gothic-ai/content/` (18 файлов: 9 GLB + 9 DDS), проверены живым прогоном `NEWWORLD.ZEN` (`batch345_ingame_v1`, 0 ошибок в `game.log`). Статус — `installed_under_review`.
+
+### 5. Кусты Хориниса и Долины Рудников (`flora-bushes-and-shrubs`, 15 визуалов, 2 718 инстансов)
+
+- **Лиственные кусты и живые изгороди (`OWN_FLORA_BUSH_LEAF.TGA`, 1024 PBR, `foliage.anchor = auto`):** `NW_NATURE_BUSH_120P`, `NW_NATURE_LONG_BUSH_360P`, `NW_NATURE_BUSH_25P`, `NW_NATURE_BUSH_56P`, `NW_NATURE_BUSH_300P`, `NW_NATURE_BUSH_60P`, `NW_NATURE_BUSH_01`, `OW_LOB_BUSH_V4`, `OW_LOB_BUSH_V1`, `OW_LOB_BUSH_V2` — 3D-скелет из дугообразных древесных ветвей по PCA-ориентации оригинала и сотни скульптурных V-листьев (3 552–10 656 tris).
+- **Сухая и болотная поросль Долины Рудников (`OWN_FLORA_DRY_SCRUB.TGA`, 1024 PBR, `foliage.anchor = auto`):** `OW_NATURE_BUSH_02` (степная колючая осока, 6 272 tris), `OW_NATURE_BUSH_01` (колючий терновник, 4 704 tris), `OW_LOB_BUSH_V5` (обгорелый голый куст, 2 400 tris), `OW_LOB_BUSH_V7` (болотный саговник со стволом и перистыми вайями, 1 406 tris), `OW_LOB_BUSH_V8` (стелющийся вереск, 2 880 tris).
+- Установлены в `~/.local/share/gothic-ai/content/` (21 файл: 15 GLB + 6 DDS), проверены живым прогоном `NEWWORLD.ZEN` (`batch345_ingame_v1`, 0 ошибок в `game.log`). Статус — `installed_under_review`.
