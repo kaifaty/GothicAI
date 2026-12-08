@@ -257,9 +257,9 @@ def _extract_head_neck_rim(
         sign_out = 1.0 if (not top_m.any() or float(fn[top_m, 1].mean()) >= 0.0) else -1.0
         out_fn = fn * sign_out
         ell = ((tri_c[:, 0] - ncx) / max(nrx, 1.0)) ** 2 + ((tri_c[:, 2] - ncz) / max(nrz, 1.0)) ** 2
-        # Slanted anatomical ceiling: low under chin (front), rising smoothly to nape/occiput below hairline (back)
-        y_ceil = (y_n1_g + 9.8) - 0.40 * (tri_c[:, 2] - ncz)
-        cand_drop = outer_tri & (ell < 1.0) & (tri_c[:, 1] < y_ceil) & (out_fn[:, 1] < 0.28)
+        # Slanted anatomical ceiling: low under chin/beard (front), rising smoothly to nape/occiput below hairline (back)
+        y_ceil = (y_n1_g + 9.2) - 0.38 * (tri_c[:, 2] - ncz)
+        cand_drop = outer_tri & (ell < 1.0) & (tri_c[:, 1] < y_ceil) & (out_fn[:, 1] < 0.22)
         # Keep only the single largest connected component (over welded `roots` spanning face+nape) -> zero isolated pinholes!
         cand_idx = np.where(cand_drop)[0]
         if 0 < len(cand_idx) < int(outer_tri.sum()) // 4:
@@ -290,37 +290,62 @@ def _extract_head_neck_rim(
             drop_tri[cand_idx[best_comp]] = True
             kept_faces = faces[~drop_tri]
 
-    f_out = kept_faces[outer_mask[kept_faces[:, 0]]]
-    fw = roots[f_out]
-    good = (fw[:, 0] != fw[:, 1]) & (fw[:, 1] != fw[:, 2]) & (fw[:, 2] != fw[:, 0])
-    fw = fw[good]
-    es = np.sort(np.vstack([fw[:, [0, 1]], fw[:, [1, 2]], fw[:, [2, 0]]]), axis=1)
-    u_edges, counts = np.unique(es, axis=0, return_counts=True)
-    bedges = u_edges[counts == 1]
+    # Extract the neck boundary loop at exact 0.05 mm weld (`inv_exact`) so EVERY boundary vertex on head.glb
+    # is matched 1-to-1 by the body bridge (eliminating 2-3 mm triangular slits caused by 0.28 cm rim merging!).
+    # Fall back to 0.28 cm `roots` only if exact weld does not form a single closed loop across face+nape shells.
+    exact_rep = np.zeros(n_ex, dtype=np.int64)
+    for vi in range(n_v):
+        exact_rep[int(inv_exact[vi])] = vi
+    exact_roots = exact_rep[inv_exact]
 
-    adj: dict[int, list[int]] = defaultdict(list)
-    for a, b in bedges:
-        adj[int(a)].append(int(b))
-        adj[int(b)].append(int(a))
+    def _find_boundary_loops(weld_roots: np.ndarray) -> tuple[list[list[int]], dict[int, list[int]]]:
+        f_out_l = kept_faces[outer_mask[kept_faces[:, 0]]]
+        fw_l = weld_roots[f_out_l]
+        good_l = (fw_l[:, 0] != fw_l[:, 1]) & (fw_l[:, 1] != fw_l[:, 2]) & (fw_l[:, 2] != fw_l[:, 0])
+        fw_l = fw_l[good_l]
+        es_l = np.sort(np.vstack([fw_l[:, [0, 1]], fw_l[:, [1, 2]], fw_l[:, [2, 0]]]), axis=1)
+        u_e_l, cnt_l = np.unique(es_l, axis=0, return_counts=True)
+        be_l = u_e_l[cnt_l == 1]
+        adj_l: dict[int, list[int]] = defaultdict(list)
+        for a, b in be_l:
+            adj_l[int(a)].append(int(b))
+            adj_l[int(b)].append(int(a))
+        vis_l: set[int] = set()
+        lps_l: list[list[int]] = []
+        for bv in np.unique(be_l):
+            bv_i = int(bv)
+            if bv_i in vis_l:
+                continue
+            q = deque([bv_i])
+            vis_l.add(bv_i)
+            comp: list[int] = []
+            while q:
+                cur = q.popleft()
+                comp.append(cur)
+                for nb in adj_l[cur]:
+                    if nb not in vis_l:
+                        vis_l.add(nb)
+                        q.append(nb)
+            if len(comp) >= 12:
+                lps_l.append(comp)
+        return lps_l, adj_l
 
-    visited: set[int] = set()
-    loops: list[list[int]] = []
-    for bv in np.unique(bedges):
-        bv_i = int(bv)
-        if bv_i in visited:
-            continue
-        q = deque([bv_i])
-        visited.add(bv_i)
-        comp: list[int] = []
-        while q:
-            cur = q.popleft()
-            comp.append(cur)
-            for nb in adj[cur]:
-                if nb not in visited:
-                    visited.add(nb)
-                    q.append(nb)
-        if len(comp) >= 12:
-            loops.append(comp)
+    coarse_loops, coarse_adj = _find_boundary_loops(roots)
+    exact_loops, exact_adj = _find_boundary_loops(exact_roots)
+    use_exact = False
+    if exact_loops and coarse_loops:
+        ex_lp = min(exact_loops, key=lambda lp: float(p_head_g[lp, 1].min()))
+        co_lp = min(coarse_loops, key=lambda lp: float(p_head_g[lp, 1].min()))
+        if (
+            all(len(exact_adj[v]) == 2 for v in ex_lp)
+            and len(ex_lp) >= len(co_lp)
+            and float(p_head_g[ex_lp, 1].max() - p_head_g[co_lp, 1].max()) <= 1.5
+        ):
+            use_exact = True
+    if use_exact:
+        loops, adj, use_roots = exact_loops, exact_adj, exact_roots
+    else:
+        loops, adj, use_roots = coarse_loops, coarse_adj, roots
 
     if not loops:
         raise ValueError("Could not locate an open neck boundary loop on head.glb")
@@ -362,7 +387,7 @@ def _extract_head_neck_rim(
     # Map each representative root -> all original vertex indices welded to it (UV seams, etc.)
     root_to_verts: dict[int, list[int]] = defaultdict(list)
     for vi in outer_idx:
-        root_to_verts[int(roots[vi])].append(int(vi))
+        root_to_verts[int(use_roots[vi])].append(int(vi))
     rim_groups = [np.array(root_to_verts[int(r)], dtype=np.int64) for r in rim_reps]
 
     return rim_reps, rim_groups, outer_mask, np.array([cx, cz], dtype=np.float64), kept_faces
@@ -477,8 +502,8 @@ def stitch_head_and_soma_body(
         nk_pts = co_in_g[m_nk_ref]
         ncx = float(0.5 * (nk_pts[:, 0].min() + nk_pts[:, 0].max()))
         ncz = float(0.5 * (nk_pts[:, 2].min() + nk_pts[:, 2].max()))
-        nrx = float(np.clip(0.5 * (nk_pts[:, 0].max() - nk_pts[:, 0].min()), 6.0, 8.4))
-        nrz = float(np.clip(0.5 * (nk_pts[:, 2].max() - nk_pts[:, 2].min()), 6.0, 8.4))
+        nrx = float(np.clip(0.5 * (nk_pts[:, 0].max() - nk_pts[:, 0].min()), 6.0, 7.6))
+        nrz = float(np.clip(0.5 * (nk_pts[:, 2].max() - nk_pts[:, 2].min()), 6.0, 8.0))
         neck_ellipse = (ncx, ncz, nrx, nrz, y_n1_g)
 
     rim_reps, rim_groups, outer_mask, center_xz, kept_head_faces = _extract_head_neck_rim(

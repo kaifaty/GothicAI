@@ -56,7 +56,7 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
         trapezius_lift_cm=0.45,
         supraclavicular_fill_cm=0.45,
         nape_back_cm=1.0,
-        upper_back_flatten_cm=3.4,
+        upper_back_flatten_cm=3.2,
     ),
     "gothic_male_standard": ArchetypeSpec(
         name="gothic_male_standard",
@@ -270,20 +270,20 @@ def apply_archetype_sculpt(
         wx = 1.0 - _smoothstep(x, 15.0, 22.0)
         disp[m_chest, 2] += (co0[m_chest, 2] - chest_z0) * (spec.chest_depth_gain * wy * wx)
 
-    # 2b. Upper-back / C7 kyphosis flattening (removes rounded Tripo upper-back hump visible in combat hunch)
+    # 2b. Upper-back / C7 kyphosis flattening (fades smoothly 146 -> 158.5 so spine-to-nape curve stays monotonic)
     if spec.upper_back_flatten_cm > 0.0:
-        m_uback = (co0[:, 1] >= 122.0) & (co0[:, 1] <= 161.0) & (np.abs(co0[:, 0]) <= 22.0)
+        m_uback = (co0[:, 1] >= 120.0) & (co0[:, 1] <= 159.0) & (np.abs(co0[:, 0]) <= 22.0)
         if np.any(m_uback):
             yb = co0[m_uback, 1]
             xb = np.abs(co0[m_uback, 0])
             zb = co0[m_uback, 2]
-            wy_b = _smoothstep(yb, 122.0, 138.0) * (1.0 - _smoothstep(yb, 152.0, 161.0))
+            wy_b = _smoothstep(yb, 120.0, 136.0) * (1.0 - _smoothstep(yb, 146.0, 158.5))
             wx_b = 1.0 - _smoothstep(xb, 11.0, 22.0)
             # Only pull back-facing upper thoracic / scapula surface (behind Chest joint Z) forward (+Z)
             wz_b = _smoothstep(chest_z0 - zb, 2.0, 8.0)
             disp[m_uback, 2] += spec.upper_back_flatten_cm * wy_b * wx_b * wz_b
 
-    # 3. Masculine Neck Thickness & Rear Nape Fill (proportional to heroic 19.8 cm head without bodybuilder traps)
+    # 3. Masculine Neck Thickness & Upper-Nape Occiput Transition (strictly non-overlapping with upper_back_flatten)
     p_n1, p_n2 = J("Neck1"), J("Neck2")
     m_neck = (co0[:, 1] >= 146.0) & (co0[:, 1] <= 167.5) & (np.abs(co0[:, 0]) <= 10.2)
     if np.any(m_neck):
@@ -295,15 +295,16 @@ def apply_archetype_sculpt(
         wy = _smoothstep(y, 146.0, 151.0) * (1.0 - _smoothstep(y, 163.5, 167.5))
         wx = 1.0 - _smoothstep(np.abs(x), 7.2, 10.2)
         w = wy * wx
-        # Keep rear depth expansion strictly on the neck column above C7 (y >= 153.5) so upper back stays smooth (no C7 hump!)
-        w_rear_y = _smoothstep(y, 153.5, 157.5) * (1.0 - _smoothstep(y, 163.5, 167.5))
         dz_rel = z - zc
-        w_depth = np.where(dz_rel < 0.0, w_rear_y * wx, w)
         disp[m_neck, 0] += x * (spec.neck_width_gain * w)
-        disp[m_neck, 2] += dz_rel * (spec.neck_depth_gain * w_depth)
+        # Apply neck_depth_gain to front/throat (+Z) only; rear nape (-Z) gets a gentle flare ONLY at Y >= 158.5
+        # under the occiput so it never collides with upper_back_flatten or forms a mid-neck lump!
+        w_front_depth = np.where(dz_rel < 0.0, 0.0, w)
+        disp[m_neck, 2] += dz_rel * (spec.neck_depth_gain * w_front_depth)
         if spec.nape_back_cm > 0.0:
-            w_back = _smoothstep(-dz_rel, 0.0, 3.5) * (1.0 - _smoothstep(-dz_rel, 6.5, 9.0))
-            disp[m_neck, 2] -= spec.nape_back_cm * (w_rear_y * wx) * w_back
+            wy_rear = _smoothstep(y, 158.5, 163.5) * (1.0 - _smoothstep(y, 165.5, 168.5))
+            w_back = _smoothstep(-dz_rel, 0.0, 3.0) * (1.0 - _smoothstep(-dz_rel, 6.0, 8.5))
+            disp[m_neck, 2] -= spec.nape_back_cm * (wy_rear * wx) * w_back
 
     # 4. Monotonic Diagonal Trapezius & Supraclavicular Slope (peaks at neck base |x|=5.8..7.2 cm -> 0 at acromion)
     m_trap = (co0[:, 1] >= 142.0) & (co0[:, 1] <= 158.0) & (np.abs(co0[:, 0]) >= 3.0) & (np.abs(co0[:, 0]) <= 18.0)

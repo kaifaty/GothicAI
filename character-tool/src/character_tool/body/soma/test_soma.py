@@ -512,5 +512,156 @@ def test_fit_garment_shoulder_drape_covers_trapezius_without_moving_vneck() -> N
     assert np.allclose(out[m_vneck], gar_co[m_vneck], atol=1e-5)
 
 
+def test_archetype_spine_nape_no_midneck_lump() -> None:
+    from character_tool.body.soma.soma_archetype import apply_archetype_sculpt, get_archetype
+
+    pos = {
+        "Root": [0.0, 0.0, 0.0],
+        "Hips": [0.0, 95.0, 0.0],
+        "Chest": [0.0, 138.0, 0.0],
+        "Neck1": [0.0, 152.0, 0.0],
+        "Neck2": [0.0, 158.0, 0.0],
+        "Head": [0.0, 165.0, 0.0],
+        "LeftArm": [17.0, 145.0, 0.0],
+        "LeftForeArm": [35.0, 125.0, 0.0],
+        "LeftHand": [50.0, 105.0, 0.0],
+        "RightArm": [-17.0, 145.0, 0.0],
+        "RightForeArm": [-35.0, 125.0, 0.0],
+        "RightHand": [-50.0, 105.0, 0.0],
+        "LeftLeg": [10.0, 92.0, 0.0],
+        "LeftShin": [10.0, 50.0, 0.0],
+        "LeftFoot": [10.0, 8.0, 0.0],
+        "RightLeg": [-10.0, 92.0, 0.0],
+        "RightShin": [-10.0, 50.0, 0.0],
+        "RightFoot": [-10.0, 8.0, 0.0],
+    }
+    jnames = list(pos.keys())
+    bt = np.tile(np.eye(4, dtype=np.float64), (len(jnames), 1, 1))
+    for i, n in enumerate(jnames):
+        bt[i, :3, 3] = pos[n]
+
+    # Sample rear midline (x=0, z=-6.5) from upper thoracic (Y=136) to occiput (Y=164)
+    ys = np.array([136.0, 144.0, 150.0, 154.0, 157.0, 158.5, 162.5], dtype=np.float64)
+    co = np.column_stack([np.zeros_like(ys), ys, np.full_like(ys, -6.5)])
+    spec = get_archetype("gothic_male_hero")
+    co_out, _ = apply_archetype_sculpt(co, bt, jnames, spec)
+    dz = co_out[:, 2] - co[:, 2]
+
+    # Upper thoracic (Y=136..144) flattens forward (+Z)
+    assert dz[0] > 2.0 and dz[1] > 2.0
+    # Mid-neck rear (Y=150..158.5) must NEVER push backward (-Z) into a lump!
+    assert float(dz[2:6].min()) >= -1e-6
+    # Occiput transition (Y=162.5) receives gentle rear nape fill (-Z)
+    assert dz[6] < -0.2
+
+
+def test_head_stitch_preserves_sub_3mm_rim_vertices_zero_slits(tmp_path) -> None:
+    from character_tool.body.soma.soma_head_stitch import stitch_head_and_soma_body, write_glb
+
+    # Non-uniform azimuths with a tight 0.18 cm (< 0.28 cm coarse weld!) vertex pair on the rim
+    ang = np.sort(np.concatenate([np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False), [0.036]]))
+    n_seg = len(ang)
+    rings = [(0.0, 5.0), (-0.04, 6.2), (-0.12, 6.8), (-0.20, 0.01)]
+    h_pos, h_nrm, h_uv = [], [], []
+    for xg, r in rings:
+        for a in ang:
+            h_pos.append([xg, r * 0.01 * np.sin(a), r * 0.01 * np.cos(a)])
+            h_nrm.append([0.0, np.sin(a), np.cos(a)])
+            h_uv.append([a / (2.0 * np.pi), (-xg) / 0.20])
+    h_pos = np.array(h_pos, dtype=np.float32)
+    h_nrm = np.array(h_nrm, dtype=np.float32)
+    h_uv = np.array(h_uv, dtype=np.float32)
+    h_tris = []
+    for ri in range(len(rings) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0, a1 = ri * n_seg + si, ri * n_seg + s1
+            b0, b1 = (ri + 1) * n_seg + si, (ri + 1) * n_seg + s1
+            h_tris.append([a0, a1, b1])
+            h_tris.append([a0, b1, b0])
+    h_idx = np.array(h_tris, dtype=np.uint16).ravel()
+
+    bin_buf = bytearray()
+    bvs, accs = [], []
+
+    def add_arr(arr: np.ndarray, ctype: int, atype: str) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.append(0)
+        off = len(bin_buf)
+        raw = np.ascontiguousarray(arr).tobytes()
+        bin_buf.extend(raw)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw)})
+        accs.append({"bufferView": len(bvs) - 1, "componentType": ctype, "count": int(arr.shape[0]), "type": atype})
+        return len(accs) - 1
+
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "face", "mesh": 0}],
+        "materials": [{"name": "OWN_TEST_HEAD"}],
+        "meshes": [{
+            "name": "face",
+            "primitives": [{
+                "attributes": {
+                    "POSITION": add_arr(h_pos, 5126, "VEC3"),
+                    "NORMAL": add_arr(h_nrm, 5126, "VEC3"),
+                    "TEXCOORD_0": add_arr(h_uv, 5126, "VEC2"),
+                },
+                "indices": add_arr(h_idx, 5123, "SCALAR"),
+                "material": 0,
+            }],
+        }],
+        "buffers": [{"byteLength": len(bin_buf)}],
+        "bufferViews": bvs,
+        "accessors": accs,
+    }
+    in_glb = tmp_path / "tight_head.glb"
+    out_glb = tmp_path / "tight_head_out.glb"
+    write_glb(in_glb, gltf, bin_buf)
+
+    m_sock = np.array([
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 62.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    ys_neck = np.linspace(52.0, 65.0, 8)
+    s_ang = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
+    s_pos, s_nrm = [], []
+    for y in ys_neck:
+        for a in s_ang:
+            s_pos.append([5.5 * np.sin(a), y, 5.5 * np.cos(a)])
+            s_nrm.append([np.sin(a), 0.0, np.cos(a)])
+    s_pos = np.array(s_pos, dtype=np.float64)
+    s_nrm = np.array(s_nrm, dtype=np.float64)
+    s_tris = []
+    for ri in range(len(ys_neck) - 1):
+        for si in range(16):
+            s1 = (si + 1) % 16
+            a0, a1 = ri * 16 + si, ri * 16 + s1
+            b0, b1 = (ri + 1) * 16 + si, (ri + 1) * 16 + s1
+            s_tris.append([a0, b1, a1])
+            s_tris.append([a0, b0, b1])
+    s_tri_v = np.array(s_tris, dtype=np.int32)
+    s_tri_l = np.arange(len(s_tri_v) * 3, dtype=np.int32).reshape(-1, 3)
+    s_uv = np.full((len(s_tri_v) * 3, 2), 0.5, dtype=np.float32)
+    s_ln = s_nrm[s_tri_v.ravel()]
+    jnames = ["Hips", "Chest", "Neck1", "Neck2", "Head"]
+    s_j4 = np.zeros((len(s_pos), 4), dtype=np.int32)
+    s_j4[:, 0] = 2
+    s_w4 = np.zeros((len(s_pos), 4), dtype=np.float32)
+    s_w4[:, 0] = 1.0
+
+    _, _, _, _, _, _, _, rep = stitch_head_and_soma_body(
+        in_glb, out_glb, m_sock, s_pos, s_tri_v, s_tri_l, s_uv, s_ln, s_j4, s_w4,
+        jnames, y_n1_g=54.0, floor_y=-100.0,
+    )
+    # Exact 0.05 mm rim loop must retain ALL 17 vertices (not collapse the 1.8 mm pair to 16!)
+    assert rep["head_rim_verts"] == n_seg
+    assert rep["max_seam_gap_mm"] == 0.0
+
+
+
 
 
