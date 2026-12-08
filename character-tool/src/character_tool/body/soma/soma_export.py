@@ -29,6 +29,7 @@ from .soma_archetype import (
     normalize_arm_points,
     reparent_neck2_twist,
 )
+from .soma_garment_fit import fit_garment_to_body
 from .soma_head_stitch import stitch_head_and_soma_body
 from .soma_pose_audit import audit_and_tuck_poses, write_pose_audit
 from .soma_skin_textures import (
@@ -37,6 +38,7 @@ from .soma_skin_textures import (
     rasterize_skin_zones,
 )
 from .soma_skin_transfer import fold_top4_weights, refine_garment_weights, smooth_neck_twist_weights
+from .verify_garment import verify_garment, write_garment_verify
 
 FLOOR = fit.FLOOR  # 99.95 cm
 F_MIRROR = np.diag([-1.0, 1.0, 1.0])
@@ -180,6 +182,8 @@ def export_hero(
     auto_tuck: bool = True,
     head_glb_path: Path | None = None,
     head_glb_out: Path | None = None,
+    garment_fit: str = "auto",
+    garment_layer: str = "leather",
 ) -> None:
     arch = get_archetype(archetype_name)
     if build_scale is None:
@@ -281,12 +285,31 @@ def export_hero(
 
     outfit_ji_src = outfit_d.get("joint_indices_raw", outfit_d["joint_indices"])
     outfit_jw_src = outfit_d.get("joint_weights_raw", outfit_d["joint_weights"])
+    full_body_co = fitted["verts_outfit"]
+    body_tris = fitted["triangles"] if "triangles" in fitted else None
+    met_path = run_dir / "bake" / "outfit_metallic.png"
     if arch.name != "none":
-        outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
-        full_body_co = fitted["verts_outfit"]
-        outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)
-        outfit_co_sculpted, drape_stats = fit_garment_shoulder_drape(outfit_co_sculpted, full_body_co)
-        print(f"[garment-tailor] {json.dumps({**tailor_stats, **drape_stats})}")
+        if garment_fit == "auto":
+            pre_path = run_dir / "fitted_soma_pre_sculpt.npz"
+            pre_body = np.load(pre_path, allow_pickle=True)["verts_outfit"] if pre_path.is_file() else None
+            co_in = outfit_d["co"] if pre_body is not None else apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)[0]
+            outfit_co_sculpted, fit_stats = fit_garment_to_body(
+                co_in,
+                outfit_d["tri_v"],
+                full_body_co,
+                body_tris=body_tris,
+                body_src_co=pre_body,
+                layer=garment_layer,
+                tri_l=outfit_d["tri_l"],
+                uv=outfit_d["uv"],
+                metallic_path=met_path if met_path.is_file() else None,
+            )
+            print(f"[garment-fit] {json.dumps(fit_stats)}")
+        else:
+            outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
+            outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)
+            outfit_co_sculpted, drape_stats = fit_garment_shoulder_drape(outfit_co_sculpted, full_body_co)
+            print(f"[garment-tailor] {json.dumps({**tailor_stats, **drape_stats})}")
     else:
         outfit_co_sculpted = outfit_d["co"].copy()
     outfit_j4, outfit_w4, garment_stats = refine_garment_weights(
@@ -327,6 +350,19 @@ def export_hero(
         auto_tuck=auto_tuck,
     )
     write_pose_audit(pose_audit, run_dir / "pose_audit.json")
+    garment_verdict = verify_garment(
+        outfit_d["co"],
+        outfit_co_sculpted,
+        outfit_d["tri_v"],
+        full_body_co,
+        body_tris=body_tris,
+        pose_audit=pose_audit,
+        tri_l=outfit_d["tri_l"],
+        uv=outfit_d["uv"],
+        metallic_path=met_path if met_path.is_file() else None,
+    )
+    write_garment_verify(garment_verdict, run_dir / "garment_verify.json")
+    print(f"[garment-verify] passed={garment_verdict['passed']} {json.dumps(garment_verdict['metrics'])}")
     print(
         f"[pose-audit] tucked={pose_audit['tucked_verts']} verts (max {pose_audit['max_tuck_mm']} mm) | "
         + ", ".join(
@@ -901,6 +937,10 @@ def main() -> None:
                     help="Optional head.glb to stitch 1-to-1 onto SOMA-X neck with shared normals & DQS skinning")
     ap.add_argument("--head-glb-out", type=Path, default=None,
                     help="Destination path for the skinned/normal-matched head.glb (default: <out>/characters/hero/head.glb)")
+    ap.add_argument("--garment-fit", choices=("auto", "legacy"), default="auto",
+                    help="Garment fitting mode: auto (cage warp + SDF + rigid lock) or legacy heuristics")
+    ap.add_argument("--garment-layer", choices=("cloth", "leather", "armor"), default="leather",
+                    help="KCD2-style garment clearance profile for --garment-fit auto (default: leather)")
     args = ap.parse_args()
     export_hero(
         args.run, args.mdh, args.orig_mdm, args.head_skin, args.out, args.variant,
@@ -910,6 +950,8 @@ def main() -> None:
         auto_tuck=not args.no_auto_tuck,
         head_glb_path=args.head_glb,
         head_glb_out=args.head_glb_out,
+        garment_fit=args.garment_fit,
+        garment_layer=args.garment_layer,
     )
 
 
