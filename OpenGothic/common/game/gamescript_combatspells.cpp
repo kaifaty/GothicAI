@@ -26,7 +26,8 @@ void GameScript::memorizePlayerCrime(const std::shared_ptr<daedalus::INpc>& witn
   storyActorSlot("B_MEMORIZEPLAYERCRIME.TAETER") = offender;
   storyActorSlot("B_MEMORIZEPLAYERCRIME.SLF") = witness;
   const auto& rules = activeRules();
-  const bool exempt = !rules.crime.witnessExemptGuilds.empty()
+  const bool useConfiguredExempt = rules.crime.hasWitnessExemptGuilds || !rules.crime.witnessExemptGuilds.empty();
+  const bool exempt = useConfiguredExempt
                         ? modkit::RpgCrimeRules::isWitnessExempt(rules, witness ? int32_t(witness->guild) : -1)
                         : (witness!=nullptr && witness->guild==GIL_DMT);
   if(!npc_isplayer(offender) || witness==nullptr || exempt)

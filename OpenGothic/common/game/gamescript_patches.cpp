@@ -730,7 +730,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     *cGuildVal = baselineGuildVal;
     }
 
-  if(rulesPatched) {
+  if(rulesPatched || registry.hasCustomRules()) {
     const auto& r = registry.rules();
     tradeValMult    = r.trade.sellMultiplier;
     tradeBuyMult    = r.trade.buyMultiplier;

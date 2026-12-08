@@ -571,6 +571,46 @@ void testPartA1DeclarativeRulesFactionsGuildsAndPatches(const fs::path& tmpRoot)
       CHECK(reg.rules().crime.disguises.hasPirateArmors && reg.rules().crime.disguises.pirateArmors.empty());
     }
 
+    // Codex Round 2 P2: data-file progression activates rulesProgressionPatched() for user mods (not base_gothic),
+    // and explicitly emptied crime.witness_exempt_guilds sets hasWitnessExemptGuilds
+    {
+      modkit::ContentRegistry baseReg;
+      std::string err;
+      CHECK(baseReg.loadDataJson("base_gothic", R"JSON({
+        "rules": {
+          "progression": { "lp_per_level": 10 },
+          "crime": { "witness_exempt_guilds": [11] }
+        }
+      })JSON", err));
+      CHECK(!baseReg.rulesProgressionPatched());
+      CHECK(baseReg.rules().crime.hasWitnessExemptGuilds);
+      CHECK(modkit::RpgCrimeRules::isWitnessExempt(baseReg.rules(), 11));
+
+      CHECK(baseReg.loadDataJson("user_rules_data_mod", R"JSON({
+        "rules": {
+          "progression": { "lp_per_level": 15 },
+          "crime": { "witness_exempt_guilds": [] }
+        }
+      })JSON", err));
+      CHECK(baseReg.rulesProgressionPatched());
+      CHECK(baseReg.rules().crime.hasWitnessExemptGuilds);
+      CHECK(baseReg.rules().crime.witnessExemptGuilds.empty());
+      CHECK(!modkit::RpgCrimeRules::isWitnessExempt(baseReg.rules(), 11));
+
+      modkit::ContentRegistry patchReg;
+      std::vector<std::string> warns;
+      CHECK(patchReg.loadDataJson("base_gothic", R"JSON({
+        "rules": { "crime": { "witness_exempt_guilds": [11] } }
+      })JSON", err));
+      CHECK(patchReg.applyPatchesJson("remove_exempt_mod", R"JSON({
+        "patches": [
+          { "domain": "rules", "target": "rules", "op": "array_remove", "field": "crime.witness_exempt_guilds", "value": 11 }
+        ]
+      })JSON", warns, err));
+      CHECK(patchReg.rules().crime.hasWitnessExemptGuilds);
+      CHECK(patchReg.rules().crime.witnessExemptGuilds.empty());
+    }
+
     // P2: monster_attitudes op:"set" removes stale monster overrides without dropping human attitude overrides
     {
       modkit::ContentRegistry reg;
@@ -1872,7 +1912,8 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
       }
   }
 
-  // B.3c: Codex Round 1 P2 — data/factions.json guild traits activate without any guild patch
+  // B.3c: Codex Round 1 & 2 P2 — data/factions.json guild traits and data/rules.json trade/progression/crime
+  //       activate in a live G2 session without any guild/rules patches
   {
     const fs::path dataTraitsModDir = modsRoot / "m5b_data_traits_mod";
     writeTextFile(dataTraitsModDir / "mod.json", R"JSON({
@@ -1880,12 +1921,19 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
       "version": "1.0.0",
       "sdk_api": "^2.0",
       "dependencies": ["base_gothic"],
-      "data": ["data/factions.json"]
+      "data": ["data/factions.json", "data/rules.json"]
     })JSON");
     writeTextFile(dataTraitsModDir / "data" / "factions.json", R"JSON({
       "guilds": [
         { "id": 18, "symbol": "GIL_SHEEP", "traits": ["human"] }
       ]
+    })JSON");
+    writeTextFile(dataTraitsModDir / "data" / "rules.json", R"JSON({
+      "rules": {
+        "trade": { "buy_multiplier": 1.75 },
+        "progression": { "lp_per_level": 17 },
+        "crime": { "witness_exempt_guilds": [] }
+      }
     })JSON");
 
     setEnvVar("OPENGOTHIC_MODS_DISABLED", "m5b_data_mod,m5b_hooks_mod,m5b_empty_ma_mod");
@@ -1893,15 +1941,18 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
     auto* dtRules  = dtSession->rules();
     const auto& dtReg = dtSession->contentRegistry();
     CHECK(dtRules != nullptr);
-    bool anyGuildPatch = false;
+    bool anyGuildOrRulesPatch = false;
     for(const auto& rec : dtReg.patchHistory()) {
-      if(rec.domain == "guilds")
-        anyGuildPatch = true;
+      if(rec.domain == "guilds" || rec.domain == "rules")
+        anyGuildOrRulesPatch = true;
       }
-    CHECK(!anyGuildPatch);
+    CHECK(!anyGuildOrRulesPatch);
+    CHECK(dtReg.rulesProgressionPatched());
+    CHECK(dtReg.rules().crime.hasWitnessExemptGuilds && dtReg.rules().crime.witnessExemptGuilds.empty());
     if(dtRules != nullptr) {
       CHECK(dtRules->guildTraits().has(18, GuildTraits::Human));
       CHECK(!dtRules->guildTraits().has(18, GuildTraits::Monster));
+      CHECK(std::fabs(dtRules->tradeBuyMultiplier() - 1.75f) < 1e-4f);
       }
   }
 

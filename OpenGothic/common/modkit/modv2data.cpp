@@ -1223,6 +1223,7 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       if(auto v = cr.FindMember("bothered_by_weapon_ignore_friendly"); v != cr.MemberEnd() && v->value.IsBool())
         def.crime.botheredByWeaponIgnoreFriendly = v->value.GetBool();
       if(auto v = cr.FindMember("witness_exempt_guilds"); v != cr.MemberEnd() && v->value.IsArray()) {
+        def.crime.hasWitnessExemptGuilds = true;
         def.crime.witnessExemptGuilds.clear();
         for(const auto& g : v->value.GetArray()) {
           if(g.IsInt())
@@ -1313,6 +1314,12 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       def.disabled = it->value.GetBool();
     if(!mergeRules(def, error))
       return false;
+    if(modId != "base_gothic" && modId != "gothic") {
+      if(rVal.HasMember("progression") || rVal.HasMember("lp_per_level") ||
+         rVal.HasMember("hp_per_level") || rVal.HasMember("xp_base") ||
+         rVal.HasMember("xp_step") || rVal.HasMember("xp_thresholds"))
+        rulesProgWasPatched = true;
+      }
     }
 
   return true;

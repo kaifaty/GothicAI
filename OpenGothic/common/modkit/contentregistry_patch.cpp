@@ -1413,7 +1413,12 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
       const std::string& fk = segs[1].key;
       if(fk == "crime_expire_days")                  return expectInt32(val, rules.crime.crimeExpireDays, fullPath, error);
       if(fk == "bothered_by_weapon_ignore_friendly") return expectBool(val, rules.crime.botheredByWeaponIgnoreFriendly, fullPath, error);
-      if(fk == "witness_exempt_guilds")              return applyIntArrayField(rules.crime.witnessExemptGuilds, op, val, fullPath, error);
+      if(fk == "witness_exempt_guilds") {
+        if(!applyIntArrayField(rules.crime.witnessExemptGuilds, op, val, fullPath, error))
+          return false;
+        rules.crime.hasWitnessExemptGuilds = true;
+        return true;
+        }
       }
     if(segs.size() == 3 && !segs[1].index.has_value() && !segs[2].index.has_value()) {
       const std::string& sub = segs[1].key;

@@ -513,6 +513,7 @@ struct CrimeRulesDef final {
   CrimePerceptionDistancesDef               perceptionDistances{};
   int32_t                                   crimeExpireDays = 2;
   std::vector<int32_t>                      witnessExemptGuilds;
+  bool                                      hasWitnessExemptGuilds = false;
   bool                                      botheredByWeaponIgnoreFriendly = true;
   std::map<std::string, JurisdictionRulesDef> jurisdictions;
   DisguiseRulesDef                          disguises{};
