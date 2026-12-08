@@ -44,7 +44,9 @@ class ContentCensus;
 struct ChunkTable;
 class ChunkResidency;
 struct GltfAnimationLibrary;
+class MotionMatchBank;
 
+namespace XsomaSidecar { struct ManifestIndex; }
 namespace asset { struct WorldMesh; }
 
 namespace WorldData { struct Data; struct ZenFile; }
@@ -422,6 +424,7 @@ class Resources final {
     static std::filesystem::path      worldContentDir(const std::filesystem::path& root, std::string_view world);
     static bool                      loadBaseZen(std::string_view name, std::string_view kind, WorldData::ZenFile& out);
     static bool                      writeCensus();
+    static bool                      writeAnimCoverage();
 
     static const Tempest::IndexBuffer<uint16_t>&   cubeIbo();
 
@@ -845,8 +848,15 @@ class Resources final {
     std::unordered_map<std::string,std::unique_ptr<Skeleton>>         skeletonCache;
     std::unordered_map<std::string,std::unique_ptr<Animation>>        animCache;
     std::unordered_map<std::string,std::unique_ptr<GltfAnimationLibrary>> animLibCache;
-    const GltfAnimationLibrary*                                       implLoadAnimationLibrary(const std::filesystem::path& path);
-    std::filesystem::path                                             defaultHumanoidAnimLibrary() const;
+    std::unordered_map<std::string,std::shared_ptr<MotionMatchBank>>      xsomaBankCache;
+    std::unordered_map<std::string,std::shared_ptr<Skeleton>>             xsomaSkeletonCache;
+    std::shared_ptr<XsomaSidecar::ManifestIndex>                          xsomaSidecars;
+    const GltfAnimationLibrary*                                           implLoadAnimationLibrary(const std::filesystem::path& path);
+    std::shared_ptr<const MotionMatchBank>                                implLoadXsomaBank(const std::filesystem::path& path);
+    const Skeleton*                                                       implLoadXsomaSkeleton(std::string_view name);
+    void                                                                  indexXsomaSidecars();
+    void                                                                  attachXsomaSidecars(std::string_view animName, Animation& anim);
+    std::filesystem::path                                                 defaultHumanoidAnimLibrary() const;
     std::unordered_map<BindK,std::unique_ptr<AttachBinder>,Hash>      bindCache;
     std::unordered_map<std::string,std::unique_ptr<PfxEmitterMesh>>   emiMeshCache;
     std::unordered_map<std::string,std::unique_ptr<VobTree>>          zenCache;

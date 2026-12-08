@@ -22,6 +22,7 @@
 class Skeleton;
 class SaveArchive;
 class AnimationSolver;
+class RenderRig;
 
 class Pose final {
   public:
@@ -62,6 +63,11 @@ class Pose final {
       }
     bool               hasStateFlag(BodyState f) const;
     void               setSkeleton(const Skeleton *sk);
+    void               setUseXsomaSidecars(bool enable);
+    bool               usesXsomaSidecars() const { return useXsomaSidecars; }
+    void               setXsomaShadowRig(const RenderRig* rig, const Skeleton* xsomaSkel);
+    const Animation::AnimData& seqData(const Animation::Sequence* seq) const { return seq->timingData(useXsomaSidecars); }
+    void               applyShadowTransforms(const Tempest::Matrix4x4* shadowTr, size_t count);
     bool               startAnim(const AnimationSolver &solver, const Animation::Sequence* sq,
                                  uint8_t comb, BodyState bs,
                                  StartHint hint, uint64_t tickCount);
@@ -93,6 +99,7 @@ class Pose final {
     bool               hasAnimSfx() const { return hasSfx!=0; }
     bool               hasAnimPfx() const { return hasPfx!=0; }
     bool               hasHalt() const { return haltSeq!=nullptr; }
+    const Animation::Sequence* haltSequence() const { return haltSeq; }
 
     Tempest::Vec3      animMoveSpeed(uint64_t tickCount, uint64_t dt) const;
     void               processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore=0);
@@ -328,13 +335,16 @@ class Pose final {
     void recordLogicalInput(LogicalInput::Kind kind, const Layer* layer, uint64_t at,
                             LogicalInput::Cause cause=LogicalInput::Cause::Explicit, uint64_t until=0);
 
-    static bool hasLayerEvents(const Layer& l);
-    static bool hasLayerNonGroundEvents(const Layer& l);
+    bool hasLayerEvents(const Layer& l) const;
+    bool hasLayerNonGroundEvents(const Layer& l) const;
 
     template<class T,class F>
     void removeIf(T& t,F f);
 
     const Skeleton*                 skeleton=nullptr;
+    const RenderRig*                xsomaShadowRig=nullptr;
+    const Skeleton*                 xsomaShadowSkel=nullptr;
+    bool                            useXsomaSidecars=false;
     std::vector<Layer>              lay;
     const Animation::Sequence*      rotation=nullptr;
     int32_t                         itemUseSt     = 0;
