@@ -890,6 +890,124 @@ def test_realistic_skin_delight_normal_roughness_and_biology(tmp_path: Path) -> 
     assert b_fingers > 0.80 > b_neck > b_elbow
 
 
+def test_garment_fit_cage_sdf_balloon_and_rigid_buckle() -> None:
+    from character_tool.body.soma.soma_garment_fit import fit_garment_to_body
+    from character_tool.body.soma.verify_garment import GarmentGateThresholds, verify_garment
+
+    # Synthetic cylindrical torso body (Y = 0..170 cm, radius 14 cm) + sculpted target (+2 cm wider in X)
+    n_y, n_a = 18, 24
+    ys = np.linspace(0.0, 170.0, n_y)
+    angs = np.linspace(0.0, 2.0 * np.pi, n_a, endpoint=False)
+    b_src, b_dst = [], []
+    for y in ys:
+        for a in angs:
+            b_src.append([14.0 * np.cos(a), y, 12.0 * np.sin(a)])
+            b_dst.append([16.0 * np.cos(a), y, 12.0 * np.sin(a)])
+    b_src = np.array(b_src, dtype=np.float32)
+    b_dst = np.array(b_dst, dtype=np.float32)
+    b_tris = []
+    for iy in range(n_y - 1):
+        for ia in range(n_a):
+            ia1 = (ia + 1) % n_a
+            p00, p01 = iy * n_a + ia, iy * n_a + ia1
+            p10, p11 = (iy + 1) * n_a + ia, (iy + 1) * n_a + ia1
+            b_tris.append([p00, p01, p11])
+            b_tris.append([p00, p11, p10])
+    b_tris = np.array(b_tris, dtype=np.int32)
+
+    # Garment cylinder around torso (Y = 90..150 cm):
+    # - left side dents INWARD (penetration!), front puffs OUTWARD (Tripo balloon!), bottom front has metallic buckle!
+    gy_n, ga_n = 12, 24
+    gys = np.linspace(90.0, 150.0, gy_n)
+    g_co = []
+    g_uv_v = []
+    for iy, y in enumerate(gys):
+        for ia, a in enumerate(angs):
+            rx, rz = 15.0, 13.0
+            if np.cos(a) > 0.7 and 110.0 <= y <= 135.0:
+                rx = 12.0  # inward skin penetration
+            if np.sin(a) > 0.7 and 115.0 <= y <= 140.0:
+                rz = 18.5  # Tripo front chest balloon (+6.5 cm!)
+            g_co.append([rx * np.cos(a), y, rz * np.sin(a)])
+            # Put front lower buckle vertices into UV [0.8..1.0, 0.8..1.0]
+            is_buckle = (iy in (1, 2, 3)) and (ia in (5, 6, 7))
+            g_uv_v.append([0.9, 0.9] if is_buckle else [0.1, 0.1])
+    g_co = np.array(g_co, dtype=np.float32)
+    g_uv_v = np.array(g_uv_v, dtype=np.float32)
+    g_tris = []
+    for iy in range(gy_n - 1):
+        for ia in range(ga_n):
+            ia1 = (ia + 1) % ga_n
+            p00, p01 = iy * ga_n + ia, iy * ga_n + ia1
+            p10, p11 = (iy + 1) * ga_n + ia, (iy + 1) * ga_n + ia1
+            g_tris.append([p00, p01, p11])
+            g_tris.append([p00, p11, p10])
+    g_tris = np.array(g_tris, dtype=np.int32)
+    g_tri_l = np.arange(len(g_tris) * 3, dtype=np.int32).reshape(-1, 3)
+    g_uv = g_uv_v[g_tris.ravel()]
+
+    # Metallic mask: UV >= 0.75 is rigid metal buckle
+    met_img = np.zeros((32, 32), dtype=np.float32)
+    met_img[:8, 24:] = 1.0  # Blender v=0.9 -> row=(1-0.9)*31 ~ 3, col=0.9*31 ~ 28
+
+    fitted_co, rep = fit_garment_to_body(
+        g_co,
+        g_tris,
+        b_dst,
+        body_tris=b_tris,
+        body_src_co=b_src,
+        layer="leather",
+        tri_l=g_tri_l,
+        uv=g_uv,
+        metallic_img=met_img,
+    )
+    assert rep["penetrating_before"] > 0
+    assert rep["penetrating_after"] == 0
+    assert rep["chest_depth_after_cm"] < rep["chest_depth_before_cm"]
+    assert rep["rigid_clusters"] == 1
+    assert rep["rigid_max_strain_pct"] == 0.0
+
+    verdict = verify_garment(
+        g_co,
+        fitted_co,
+        g_tris,
+        b_dst,
+        body_tris=b_tris,
+        tri_l=g_tri_l,
+        uv=g_uv,
+        metallic_img=met_img,
+        thresholds=GarmentGateThresholds(max_torso_depth_cm=34.0),
+    )
+    assert verdict["passed"], f"Expected garment verification pass, got {verdict}"
+    # Verify gate catches budget violation cleanly (tris and UV-split wedges!)
+    strict_fail = verify_garment(
+        g_co,
+        fitted_co,
+        g_tris,
+        b_dst,
+        body_tris=b_tris,
+        thresholds=GarmentGateThresholds(max_tris=10),
+    )
+    assert not strict_fail["passed"]
+    assert any("tris" in f for f in strict_fail["failures"])
+    # Distinct UV per corner -> wedges > geometric verts; gate must reject when wedges exceed max_verts
+    split_uv = np.stack([np.linspace(0.0, 1.0, len(g_tris) * 3), np.linspace(0.0, 1.0, len(g_tris) * 3)], axis=1)
+    wedge_fail = verify_garment(
+        g_co,
+        fitted_co,
+        g_tris,
+        b_dst,
+        body_tris=b_tris,
+        tri_l=g_tri_l,
+        uv=split_uv,
+        thresholds=GarmentGateThresholds(max_verts=len(g_co) + 5),
+    )
+    assert not wedge_fail["passed"]
+    assert wedge_fail["metrics"]["wedges"] > len(g_co) + 5
+    assert any("wedges" in f for f in wedge_fail["failures"])
+
+
+
 
 
 

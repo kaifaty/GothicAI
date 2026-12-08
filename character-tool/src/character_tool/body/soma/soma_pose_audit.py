@@ -528,9 +528,10 @@ def audit_and_tuck_poses(
             adj[c].extend((a, b))
 
         total_tuck = np.zeros(len(co_s), dtype=np.float64)
+        frozen = np.zeros(len(co_s), dtype=bool)
         cur_pen = worst_pen
         for _ in range(4):
-            need = np.where(cur_pen > -target_clearance_cm, cur_pen + target_clearance_cm, 0.0)
+            need = np.where((cur_pen > -target_clearance_cm) & ~frozen, cur_pen + target_clearance_cm, 0.0)
             need[~covered] = 0.0
             if float(np.max(need)) <= 1e-4:
                 break
@@ -540,13 +541,23 @@ def audit_and_tuck_poses(
                 nxt = feathered.copy()
                 for vi in np.where(feathered > 1e-4)[0]:
                     for nb in adj[vi]:
-                        if covered[nb]:
+                        if covered[nb] and not frozen[nb]:
                             nxt[nb] = max(nxt[nb], feathered[vi] * decay)
                 feathered = nxt
             step = np.minimum(feathered, np.maximum(0.0, max_tuck_cm - total_tuck))
+            prev_co = co_s.copy()
+            prev_tuck = total_tuck.copy()
+            prev_pen = cur_pen.copy()
             co_s -= tuck_dir * step[:, None]
             total_tuck += step
             _, cur_pen = measure_all(co_s)
+            # Monotonic guard: never accept a tuck step that worsens penetration on an inverted/cuff anchor
+            worse = (step > 1e-4) & (cur_pen > prev_pen + 0.02)
+            if np.any(worse):
+                co_s[worse] = prev_co[worse]
+                total_tuck[worse] = prev_tuck[worse]
+                cur_pen[worse] = prev_pen[worse]
+                frozen[worse] = True
 
         tucked_verts = int(np.sum(total_tuck > 1e-4))
         max_applied_mm = round(float(np.max(total_tuck) * 10.0), 2)
