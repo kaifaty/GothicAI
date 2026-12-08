@@ -10,6 +10,13 @@
 
 layout(local_size_x = 16, local_size_y = 8) in;
 
+layout(push_constant, std140) uniform Push {
+  uint stride;
+  uint jitterX;
+  uint jitterY;
+  uint pad;
+  } allocPush;
+
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
@@ -120,7 +127,8 @@ void main() {
   tidSh = 0xFFFFFFFF;
   barrier();
 
-  fragCoord  = ivec2(gl_GlobalInvocationID.xy);
+  const uint stride = max(allocPush.stride, 1u);
+  fragCoord  = ivec2(gl_GlobalInvocationID.xy)*int(stride) + ivec2(allocPush.jitterX, allocPush.jitterY);
   screenSize = ivec2(textureSize(depth,0));
 
   const bool valid = all(lessThan(fragCoord, screenSize));
@@ -147,6 +155,8 @@ void main() {
     pHigh = pq.pHigh;
     }
   barrier();
+  if(tidSh==0xFFFFFFFFu)
+    return;
 
   if(pLow==pq.pLow && pHigh==pq.pHigh) {
     if(gl_LocalInvocationIndex!=tidSh)

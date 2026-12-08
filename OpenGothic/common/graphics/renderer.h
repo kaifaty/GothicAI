@@ -30,6 +30,7 @@
 #include "visbuffer.h"
 #include "vsmcache.h"
 #include "giambienthalfres.h"
+#include "giopt.h"
 
 class Camera;
 
@@ -307,6 +308,9 @@ class Renderer final {
 
       GiMethod       giMethod           = GiMethod::None;
       bool           giAmbientHalfRes   = true; // [INTERNAL] giAmbientHalfRes=0|1, OPENGOTHIC_GI_AMBIENT_HALF_RES wins
+      uint32_t       giAllocStride      = 2;    // [INTERNAL] giAllocStride=1|2, OPENGOTHIC_GI_ALLOC_STRIDE wins
+      bool           giActiveDispatch   = true; // [INTERNAL] giActiveDispatch=0|1, OPENGOTHIC_GI_ACTIVE_DISPATCH wins
+      bool           giStableRelit      = true; // [INTERNAL] giStableRelit=0|1, OPENGOTHIC_GI_STABLE_RELIT wins
       bool           aaEnabled          = false;
       bool           taaEnabled         = false;
       float          taaSharpness       = 0.75f; // RCAS after the resolve, 0..1
@@ -563,6 +567,7 @@ class Renderer final {
       Tempest::StorageBuffer    voteTable, hashTable, freeList, newList, voteTiles;
       Tempest::StorageBuffer    requests;           // the age histogram and the requests of probes at hits
       Tempest::StorageBuffer    probes;
+      Tempest::StorageBuffer    activeProbes;       // indirect dispatch headers + compacted active probe IDs
       Tempest::StorageImage     probesGBuffDiff;
       Tempest::StorageImage     probesGBuffNorm;
       Tempest::StorageImage     probesGBuffRayT;
