@@ -1,0 +1,116 @@
+#version 460
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+#extension GL_EXT_control_flow_attributes : enable
+
+#extension GL_KHR_shader_subgroup_basic   : enable
+#extension GL_KHR_shader_subgroup_vote    : enable
+#extension GL_KHR_shader_subgroup_ballot  : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+
+#include "lighting/rt/probe_common.glsl"
+#include "scene.glsl"
+#include "common.glsl"
+#include "lighting/material_brdf.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0, std140) uniform UboScene {
+  SceneDesc scene;
+  };
+layout(binding = 1) uniform sampler2D  gbufDiffuse;
+layout(binding = 2) uniform usampler2D gbufNormal;
+layout(binding = 3) uniform sampler2D  depth;
+layout(binding = 4, std430) readonly buffer Hbo0 { uint hashTable[]; };
+layout(binding = 5, std430) readonly buffer Pbo  { ProbesHeader probeHeader; Probe probe[]; };
+layout(binding = 6) uniform sampler2D  probesLighting;
+layout(binding = 7, rgba16f) uniform writeonly image2D  outDiffSky;
+layout(binding = 8, r32f)    uniform writeonly image2D  outHalfDepth;
+layout(binding = 9, r32ui)   uniform writeonly uimage2D outHalfNormal;
+#if defined(MATERIAL_MAPS)
+layout(binding = 10)          uniform sampler2D         gbufOrm;
+layout(binding = 11, rgba16f) uniform writeonly image2D outFolCrown;
+#endif
+
+#include "lighting/rt/probe_ambient_common.glsl"
+
+void main() {
+  const ivec2 halfCoord = ivec2(gl_GlobalInvocationID.xy);
+  const ivec2 halfSize  = imageSize(outDiffSky);
+  if(any(greaterThanEqual(halfCoord, halfSize)))
+    return;
+
+  const ivec2 fullSize  = ivec2(textureSize(depth, 0));
+  const ivec2 baseCoord = halfCoord * 2;
+
+  float bestZ     = 1.0;
+  ivec2 bestCoord = min(baseCoord, fullSize - 1);
+  for(int oy = 0; oy < 2; ++oy) {
+    for(int ox = 0; ox < 2; ++ox) {
+      const ivec2 fc = min(baseCoord + ivec2(ox, oy), fullSize - 1);
+      const float z  = texelFetch(depth, fc, 0).x;
+      if(z < bestZ) {
+        bestZ     = z;
+        bestCoord = fc;
+        }
+      }
+    }
+
+  imageStore(outHalfDepth, halfCoord, vec4(bestZ, 0.0, 0.0, 0.0));
+  if(bestZ >= 1.0) {
+    imageStore(outDiffSky,    halfCoord, vec4(0.0, 0.0, 0.0, 1.0));
+    imageStore(outHalfNormal, halfCoord, uvec4(0u));
+#if defined(MATERIAL_MAPS)
+    imageStore(outFolCrown,   halfCoord, vec4(0.0));
+#endif
+    return;
+    }
+
+  const uint rawNorm = texelFetch(gbufNormal, bestCoord, 0).r;
+  imageStore(outHalfNormal, halfCoord, uvec4(rawNorm, 0u, 0u, 0u));
+  const vec3 norm = decodeNormal(rawNorm);
+
+  const vec3 basePos = unprojectDepthAt(bestCoord, bestZ, fullSize, scene.viewProjectInv);
+  const int  lod     = probeGridLod(basePos, scene.camPos, scene.probeLodScale);
+  const vec3 pos     = basePos + norm * probeCageBias;
+  const vec3 viewDir = normalize(scene.camPos - basePos);
+
+  bool probeSpecOn  = false;
+  vec3 reflDir      = vec3(0.0);
+  bool crownThrough = false;
+  vec3 throughDir   = vec3(0.0);
+#if defined(MATERIAL_MAPS)
+  const vec4 diff4       = texelFetch(gbufDiffuse, bestCoord, 0);
+  const vec4 ormG        = texelFetch(gbufOrm, bestCoord, 0);
+  const vec4 orm         = gbufOrmMaterial(ormG, diff4.a);
+  const bool ownMaterial = orm.a > 0.5 && !isGBufHair(diff4.a);
+  const bool isSkin      = (scene.viewFlags2 & VF2_SKIN_SSS) != 0u && isGBufSkin(diff4.a);
+  const bool crown       = ownMaterial && isGBufCrown(diff4.a);
+  const bool foliage     = ownMaterial && isGBufFoliage(diff4.a);
+  if(crown && foliage) {
+    crownThrough = true;
+    throughDir   = -viewDir;
+    }
+  const float metal = isGBufSkin(diff4.a) ? 0.0 : orm.b;
+  if((ownMaterial || isSkin) && !isGBufEye(diff4.a) && !crown && !foliage &&
+     (isSkin || materialSpecularWeight(orm.g, metal) > 0.0) && (scene.viewFlags & VF_PROBE_SPECULAR) != 0u) {
+    probeSpecOn = true;
+    reflDir     = reflect(-viewDir, norm);
+    }
+#endif
+
+  ProbeGatherResult res;
+  bool err = false;
+  probeGather(basePos, pos, norm, lod, true, probeSpecOn, reflDir, crownThrough, throughDir, false, res, err);
+
+  imageStore(outDiffSky, halfCoord, vec4(res.colorSum.rgb, res.skyVisibilitySum));
+#if defined(MATERIAL_MAPS)
+  if(crownThrough)
+    imageStore(outFolCrown, halfCoord, vec4(res.throughSum, 2.0));
+  else if(probeSpecOn)
+    imageStore(outFolCrown, halfCoord, vec4(res.reflSum, 1.0));
+  else
+    imageStore(outFolCrown, halfCoord, vec4(0.0));
+#endif
+  }

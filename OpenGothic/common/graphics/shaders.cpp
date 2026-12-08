@@ -505,6 +505,12 @@ void Shaders::compileShaders() noexcept {
       fs = device.shader(sh.data,sh.len);
       probeAmbientWet = device.pipeline(Triangles,state,vs,fs);
       }
+    probeAmbientHalf  = computeShader(string_frm("probe_ambient_half",  materialMaps, ".comp.sprv"));
+    probeAmbientApply = ambientLightShader(string_frm("probe_ambient_apply", materialMaps));
+    if(!opts.doMaterialMaps) {
+      probeAmbientHalfWet  = computeShader("probe_ambient_half_orm.comp.sprv");
+      probeAmbientApplyWet = ambientLightShader("probe_ambient_apply_orm");
+      }
     }
 
   if(isGi2Supported()) {

@@ -41,168 +41,37 @@ layout(binding = 12) uniform sampler2D gbufOrm;
 layout(binding = 13) uniform sampler2D skyViewLut;
 #endif
 
+#include "lighting/rt/probe_ambient_common.glsl"
+
 layout(location = 0) out vec4 outColor;
 
-vec4 colorSum  = vec4(0);
-bool err       = false;
-#if defined(MATERIAL_MAPS)
-bool ownMaterial = false;
-float skyVisibilitySum = 0.0;
-// directional L2 GI specular (step 2a): evaluated from the same 7 SH texels already fetched per probe
-bool probeSpecOn = false;
-vec3 reflDir     = vec3(0);
-vec3 reflSum     = vec3(0);
-// a leaf of a tree's crown (crown_light.glsl): the light of the same probes on a surface that faces away from the eye
-bool crownThrough = false;
-vec3 throughDir   = vec3(0);
-vec3 throughSum   = vec3(0);
-#endif
-
-vec3 unprojectDepth(const float z) {
-  const ivec2 fragCoord  = ivec2(gl_FragCoord.xy);
-  const vec2  screenSize = ivec2(textureSize(depth,0));
-
-  const vec2  inPos      = vec2(2*fragCoord+ivec2(1,1))/vec2(screenSize)-vec2(1,1);
-  const vec4  pos        = vec4(inPos.xy,z,1);
-  const vec4  ret        = scene.viewProjectInv*pos;
-  return (ret.xyz/ret.w);
-  }
-
-float texLinearDepth(vec2 uv) {
-  float d = textureLod(depth, uv, 0).x;
-  return linearDepth(d, scene.clipInfo);
-  }
-
-Probe mkZeroProbe() {
-  Probe px;
-  px.bits = UNUSED_BIT;
-  return px;
-  }
-
-Probe readProbe(const ivec3 gridPos, const vec3 wpos, out uint id) {
-  const uint h       = probeGridPosHash(gridPos) % hashTable.length();
-  const uint count   = min(probeHeader.count, uint(probe.length()));
-  uint       probeId = hashTable[h];
-
-  [[loop]]
-  for(uint i=0; i<count && probeId<count; ++i) {
-    const Probe p = probe[probeId];
-    if((p.bits & UNUSED_BIT)!=0)
-      err = true;
-
-    if((p.bits & TRACED_BIT)==0) {
-      probeId = p.pNext;
-      continue;
-      }
-
-    if(!probeIsSame(p.pos, wpos, 0)) {
-      probeId = p.pNext;
-      continue;
-      }
-    id = probeId;
-    return p;
-    }
-
-  return mkZeroProbe();
-  }
-
-void addProbe(vec3 wpos, uint probeId, uint bits, vec3 pixelPos, vec3 pixelNorm) {
-  const vec3 ldir = wpos-pixelPos;
-  if(dot(ldir, pixelNorm)<=0)
-    return;
-  if((bits & TRACED_BIT)==0)
-    return;
-
-  float weight = 1;
-  // cosine weight from https://advances.realtimerendering.com/s2015/SIGGRAPH_2015_Remedy_Notes.pdf
-  weight *= max(0.01, dot(normalize(ldir), pixelNorm));
-  // distnace based weight
-  weight *= 1.0/(dot(ldir,ldir) + 0.00001);
-  if((bits & BAD_BIT)!=0)
-    weight *= 0.00001;
-
-  vec4 sh[7];
-  probeFetchSh(probesLighting, probeId, sh);
-  colorSum.rgb += probeShEval(sh, pixelNorm) * (1.0/probeStoreScale) * weight;
-  colorSum.w   += weight;
-#if defined(MATERIAL_MAPS)
-  if(ownMaterial)
-    skyVisibilitySum += probeReadSkyVisibility(bits, pixelNorm) * weight;
-  if(probeSpecOn)
-    reflSum += probeShEval(sh, reflDir) * (1.0/probeStoreScale) * weight;
-  if(crownThrough)
-    throughSum += probeShEval(sh, throughDir) * (1.0/probeStoreScale) * weight;
-#endif
-  }
-
-void processProbe(ivec3 gridPos, vec3 wpos, int lod, vec3 pixelPos, vec3 pixelNorm) {
-  const vec3 ldir = wpos-pixelPos;
-  if(dot(ldir, pixelNorm)<=0)
-    return;
-
-  uint probeId = 0;
-  const Probe p = readProbe(gridPos, wpos, probeId);
-  addProbe(wpos, probeId, p.bits, pixelPos, pixelNorm);
-  }
-
-void gather(vec3 basePos, vec3 pos, vec3 norm, int lod) {
-  colorSum = vec4(0);
-
-  probeQuery pq;
-  probeQueryInitialize(pq, pos, lod);
-
-  // The cage of a probe cell spans 14-28 pixels: most subgroups share it. Then lane i finds corner i in the hash
-  // once for all lanes, and every lane weighs the eight probes for its own pixel (the same probes and weights).
-  const bool sameCage = gl_SubgroupSize>=8 && subgroupAllEqual(lod) && subgroupAllEqual(pq.pLow) &&
-                      subgroupAllEqual(pq.pHigh) && (subgroupBallot(true).x & 0xFFu)==0xFFu;
-  if(sameCage) {
-    uint myId   = 0;
-    uint myBits = UNUSED_BIT;
-    if(gl_SubgroupInvocationID<8) {
-      probeQuery q = pq;
-      probeQueryProceed(q, int(gl_SubgroupInvocationID));
-      const Probe p = readProbe(probeQueryGridPos(q), probeQueryWorldPos(q), myId);
-      myBits = p.bits;
-      }
-    for(uint i=0; i<8; ++i) {
-      probeQuery q = pq;
-      probeQueryProceed(q, int(i));
-      const uint id   = subgroupShuffle(myId,   i);
-      const uint bits = subgroupShuffle(myBits, i);
-      addProbe(probeQueryWorldPos(q), id, bits, basePos, norm);
-      }
-    return;
-    }
-
-  while(probeQueryProceed(pq)) {
-    vec3  wpos = probeQueryWorldPos(pq);
-    ivec3 gPos = probeQueryGridPos(pq);
-    processProbe(gPos, wpos, lod, basePos, norm);
-    }
-  }
-
-
 void main() {
-  const float minW    = uintBitsToFloat(0x00000008);
-  const float z       = texelFetch(depth,ivec2(gl_FragCoord.xy),0).x;
+  const ivec2 fragCoord  = ivec2(gl_FragCoord.xy);
+  const ivec2 screenSize = ivec2(textureSize(depth, 0));
+  const float z          = texelFetch(depth, fragCoord, 0).x;
 
-  const vec4  diff4   = texelFetch(gbufDiffuse, ivec2(gl_FragCoord.xy), 0);
+  const vec4  diff4   = texelFetch(gbufDiffuse, fragCoord, 0);
   const vec3  diff    = diff4.rgb;
-  const vec3  norm    = normalFetch(gbufNormal, ivec2(gl_FragCoord.xy));
+  const vec3  norm    = normalFetch(gbufNormal, fragCoord);
+  bool        ownMaterial = false;
 #if defined(MATERIAL_MAPS)
-  const vec4 ormG = texelFetch(gbufOrm, ivec2(gl_FragCoord.xy), 0);
+  const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
   const vec4 orm  = gbufOrmMaterial(ormG, diff4.a);
   // hair cards keep their own values in the ORM channels (common.glsl, GBufHairBit): the probes light them as a
   // matte surface of the hair's colour, like the pixels of the original
-  ownMaterial = orm.a>0.5 && !isGBufHair(diff4.a);
+  ownMaterial = orm.a > 0.5 && !isGBufHair(diff4.a);
 #endif
 
-  const vec3  basePos = unprojectDepth(z);
+  const vec3  basePos = unprojectDepthAt(fragCoord, z, screenSize, scene.viewProjectInv);
   // must be exactly same as in allocation !
   const int   lod     = probeGridLod(basePos, scene.camPos, scene.probeLodScale);
-  const vec3  pos     = basePos + norm*probeCageBias;
-  const bool  isSkin  = (scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(diff4.a);
+  const vec3  pos     = basePos + norm * probeCageBias;
+  const bool  isSkin  = (scene.viewFlags2 & VF2_SKIN_SSS) != 0u && isGBufSkin(diff4.a);
   const vec3  viewDir = normalize(scene.camPos - basePos);
+  bool        probeSpecOn  = false;
+  vec3        reflDir      = vec3(0.0);
+  bool        crownThrough = false;
+  vec3        throughDir   = vec3(0.0);
 #if defined(MATERIAL_MAPS)
   const bool  crown   = ownMaterial && isGBufCrown(diff4.a);
   const bool  foliage = ownMaterial && isGBufFoliage(diff4.a);
@@ -210,38 +79,25 @@ void main() {
   if(crown && foliage) {
     throughDir   = -viewDir;
     through      = crownSkyThrough(ormG.b, norm, viewDir);
-    crownThrough = through>0.0;
+    crownThrough = through > 0.0;
     }
   if((ownMaterial || isSkin) && !isGBufEye(diff4.a) && !crown && !foliage &&
-     (isSkin || materialSpecularWeight(orm.g, orm.b)>0.0) && (scene.viewFlags & VF_PROBE_SPECULAR)!=0u) {
+     (isSkin || materialSpecularWeight(orm.g, orm.b) > 0.0) && (scene.viewFlags & VF_PROBE_SPECULAR) != 0u) {
     probeSpecOn = true;
     reflDir     = reflect(-viewDir, norm);
     }
 #endif
 
-  gather(basePos, pos, norm, lod);
+  ProbeGatherResult res;
+  bool err = false;
+  probeGather(basePos, pos, norm, lod, ownMaterial, probeSpecOn, reflDir, crownThrough, throughDir, true, res, err);
 
-  if(colorSum.w<=minW) {
-    // debug
-    // colorSum = vec4(vec3(1,0,0)*scene.GSunIntensity,1);
-    colorSum.rgb = probeReadIrradiance(probesLighting, 0, norm);
-    colorSum.w   = 1;  // * Fd_Lambert is accounted in integration
+  const vec4  colorSum         = res.colorSum;
 #if defined(MATERIAL_MAPS)
-    skyVisibilitySum = 1.0;
-    if(probeSpecOn)
-      reflSum = probeReadIrradiance(probesLighting, 0, reflDir);
-    if(crownThrough)
-      throughSum = probeReadIrradiance(probesLighting, 0, throughDir);
+  const float skyVisibilitySum = res.skyVisibilitySum;
+  const vec3  reflSum          = res.reflSum;
+  const vec3  throughSum       = res.throughSum;
 #endif
-    } else {
-    colorSum.rgb = colorSum.rgb/max(colorSum.w, minW);
-#if defined(MATERIAL_MAPS)
-    skyVisibilitySum /= max(colorSum.w, minW);
-    if(probeSpecOn)
-      reflSum        /= max(colorSum.w, minW);
-    throughSum       /= max(colorSum.w, minW);
-#endif
-    }
 
   // const vec3  linear = vec3(1);
   const vec3  linear  = textureAlbedo(diff);

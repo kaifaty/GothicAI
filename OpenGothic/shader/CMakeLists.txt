@@ -727,6 +727,10 @@ add_shader(probe_lighting_ordered_orm.comp lighting/rt/probe_lighting.comp -DMAT
 add_shader(probe_ambient.vert        triangle.vert)
 add_shader(probe_ambient.frag        lighting/rt/probe_ambient.frag --target-env vulkan1.1)
 add_shader(probe_ambient_orm.frag     lighting/rt/probe_ambient.frag -DMATERIAL_MAPS --target-env vulkan1.1)
+add_shader(probe_ambient_half.comp     lighting/rt/probe_ambient_half.comp --target-env vulkan1.1)
+add_shader(probe_ambient_half_orm.comp lighting/rt/probe_ambient_half.comp -DMATERIAL_MAPS --target-env vulkan1.1)
+add_shader(probe_ambient_apply.frag     lighting/rt/probe_ambient_apply.frag --target-env vulkan1.1)
+add_shader(probe_ambient_apply_orm.frag lighting/rt/probe_ambient_apply.frag -DMATERIAL_MAPS --target-env vulkan1.1)
 
 # Surfels
 add_shader(surf_dbg.vert             lighting/surfels/surf_dbg.vert)

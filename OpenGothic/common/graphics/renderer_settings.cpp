@@ -378,6 +378,17 @@ void Renderer::setupSettings() {
     settings.giMethod = GiMethod::None;
     }
 
+  {
+    bool fromEnv = false;
+    settings.giAmbientHalfRes = GiAmbientHalfRes::envOrIniEnabled(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giAmbientHalfRes)) {
+      logged = int(settings.giAmbientHalfRes);
+      Log::i("render: gi ambient half res = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_AMBIENT_HALF_RES" : " by [INTERNAL] giAmbientHalfRes");
+      }
+  }
+
   // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
   settings.tonemapMode   = Tonemap::Mode::Agx;
   settings.agxLookCustom = false;
