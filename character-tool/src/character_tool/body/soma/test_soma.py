@@ -979,7 +979,7 @@ def test_garment_fit_cage_sdf_balloon_and_rigid_buckle() -> None:
         thresholds=GarmentGateThresholds(max_torso_depth_cm=34.0),
     )
     assert verdict["passed"], f"Expected garment verification pass, got {verdict}"
-    # Verify gate catches budget violation cleanly
+    # Verify gate catches budget violation cleanly (tris and UV-split wedges!)
     strict_fail = verify_garment(
         g_co,
         fitted_co,
@@ -990,6 +990,21 @@ def test_garment_fit_cage_sdf_balloon_and_rigid_buckle() -> None:
     )
     assert not strict_fail["passed"]
     assert any("tris" in f for f in strict_fail["failures"])
+    # Distinct UV per corner -> wedges > geometric verts; gate must reject when wedges exceed max_verts
+    split_uv = np.stack([np.linspace(0.0, 1.0, len(g_tris) * 3), np.linspace(0.0, 1.0, len(g_tris) * 3)], axis=1)
+    wedge_fail = verify_garment(
+        g_co,
+        fitted_co,
+        g_tris,
+        b_dst,
+        body_tris=b_tris,
+        tri_l=g_tri_l,
+        uv=split_uv,
+        thresholds=GarmentGateThresholds(max_verts=len(g_co) + 5),
+    )
+    assert not wedge_fail["passed"]
+    assert wedge_fail["metrics"]["wedges"] > len(g_co) + 5
+    assert any("wedges" in f for f in wedge_fail["failures"])
 
 
 

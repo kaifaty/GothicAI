@@ -350,6 +350,13 @@ def export_hero(
         auto_tuck=auto_tuck,
     )
     write_pose_audit(pose_audit, run_dir / "pose_audit.json")
+    np.savez_compressed(
+        run_dir / "outfit_fitted.npz",
+        co=outfit_co_sculpted.astype(np.float32),
+        garment_fit=np.array(garment_fit),
+        garment_layer=np.array(garment_layer),
+        archetype=np.array(arch.name),
+    )
     garment_verdict = verify_garment(
         outfit_d["co"],
         outfit_co_sculpted,

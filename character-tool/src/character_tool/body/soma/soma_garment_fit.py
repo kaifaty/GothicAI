@@ -432,9 +432,16 @@ def drape_garment_blender(
             f"""import bpy, numpy as np
 d = np.load({str(in_npz)!r})
 bpy.ops.wm.read_factory_settings(use_empty=True)
+def soma_to_blender(co_cm):
+    # SOMA-X is Y-up (+Z front); Blender is Z-up (-Y front), matching soma_blender_bake.py!
+    c = np.asarray(co_cm, dtype=np.float64) * 0.01
+    return np.stack([c[:, 0], -c[:, 2], c[:, 1]], axis=1)
+def blender_to_soma(co_m):
+    c = np.asarray(co_m, dtype=np.float64) * 100.0
+    return np.stack([c[:, 0], c[:, 2], -c[:, 1]], axis=1)
 def make_obj(name, co, tris):
     me = bpy.data.meshes.new(name)
-    me.from_pydata((co * 0.01).tolist(), [], tris.tolist())
+    me.from_pydata(soma_to_blender(co).tolist(), [], tris.tolist())
     me.update()
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
@@ -458,7 +465,7 @@ for f in range(1, {int(frames)} + 1):
 deps = bpy.context.evaluated_depsgraph_get()
 ev = gar.evaluated_get(deps)
 me_ev = ev.to_mesh()
-out_co = np.array([v.co[:] for v in me_ev.vertices], dtype=np.float32) * 100.0
+out_co = blender_to_soma(np.array([v.co[:] for v in me_ev.vertices], dtype=np.float64)).astype(np.float32)
 ev.to_mesh_clear()
 np.savez({str(out_npz)!r}, outfit_co=out_co)
 """,

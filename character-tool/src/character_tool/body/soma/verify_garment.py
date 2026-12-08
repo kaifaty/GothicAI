@@ -59,6 +59,13 @@ def verify_garment(
 
     n_verts = len(fitted)
     n_tris = len(tri_v)
+    if tri_l is not None and uv is not None:
+        flat_v = tri_v.ravel()
+        flat_uv = np.round(np.asarray(uv, dtype=np.float64)[np.asarray(tri_l, dtype=np.int64).ravel()] * 1e5)
+        wedge_key = np.c_[flat_v, flat_uv]
+        n_wedges = int(len(np.unique(wedge_key, axis=0)))
+    else:
+        n_wedges = n_verts
 
     # 1. Rest-pose SDF clearance & torso depth
     sdf = BodySurfaceSDF(body, body_tris)
@@ -108,6 +115,8 @@ def verify_garment(
         failures.append(f"tris {n_tris} > {thresholds.max_tris}")
     if n_verts > thresholds.max_verts:
         failures.append(f"verts {n_verts} > {thresholds.max_verts}")
+    if n_wedges > thresholds.max_verts:
+        failures.append(f"wedges {n_wedges} > {thresholds.max_verts}")
     if draw_calls > thresholds.max_draw_calls:
         failures.append(f"draw_calls {draw_calls} > {thresholds.max_draw_calls}")
     if torso_depth_cm > thresholds.max_torso_depth_cm:
@@ -126,6 +135,7 @@ def verify_garment(
         "failures": failures,
         "metrics": {
             "verts": n_verts,
+            "wedges": n_wedges,
             "tris": n_tris,
             "draw_calls": int(draw_calls),
             "torso_depth_cm": torso_depth_cm,
@@ -150,6 +160,7 @@ def main() -> None:
     ap.add_argument("--run", type=Path, required=True, help="SOMA-X run directory containing fitted_soma.npz & outfit_v9.npz")
     ap.add_argument("--outfit-npz", type=str, default="outfit_v9.npz", help="Garment NPZ filename inside --run")
     ap.add_argument("--layer", default="leather", choices=("cloth", "leather", "armor"))
+    ap.add_argument("--refit", action="store_true", help="Dry-run auto fitting instead of checking exported outfit_fitted.npz")
     ap.add_argument("--out", type=Path, default=None, help="Output JSON report path (default: <run>/garment_verify.json)")
     ap.add_argument("--fail-on-error", action="store_true", help="Exit with code 1 if any verification gate fails")
     args = ap.parse_args()
@@ -157,24 +168,40 @@ def main() -> None:
     from .soma_garment_fit import fit_garment_to_body
 
     fitted = np.load(args.run / "fitted_soma.npz", allow_pickle=True)
-    pre_path = args.run / "fitted_soma_pre_sculpt.npz"
-    pre_body = np.load(pre_path, allow_pickle=True)["verts_outfit"] if pre_path.is_file() else None
     outfit = np.load(args.run / args.outfit_npz, allow_pickle=True)
-    pose_path = args.run / "pose_audit.json"
-    pose_audit = json.loads(pose_path.read_text(encoding="utf-8")) if pose_path.is_file() else None
     met_path = args.run / "bake" / "outfit_metallic.png"
+    exported_fit_path = args.run / "outfit_fitted.npz"
+    pose_path = args.run / "pose_audit.json"
 
-    co_fit, fit_rep = fit_garment_to_body(
-        outfit["co"],
-        outfit["tri_v"],
-        fitted["verts_outfit"],
-        body_tris=fitted["triangles"] if "triangles" in fitted else None,
-        body_src_co=pre_body,
-        layer=args.layer,
-        tri_l=outfit["tri_l"],
-        uv=outfit["uv"],
-        metallic_path=met_path if met_path.is_file() else None,
-    )
+    fit_rep: dict | None = None
+    if not args.refit and exported_fit_path.is_file():
+        exp_d = np.load(exported_fit_path, allow_pickle=True)
+        co_fit = exp_d["co"]
+        pose_audit = json.loads(pose_path.read_text(encoding="utf-8")) if pose_path.is_file() else None
+        source_meta = {
+            "source": "outfit_fitted.npz",
+            "garment_fit": str(exp_d["garment_fit"]) if "garment_fit" in exp_d else "unknown",
+            "garment_layer": str(exp_d["garment_layer"]) if "garment_layer" in exp_d else args.layer,
+            "archetype": str(exp_d["archetype"]) if "archetype" in exp_d else "unknown",
+        }
+    else:
+        pre_path = args.run / "fitted_soma_pre_sculpt.npz"
+        pre_body = np.load(pre_path, allow_pickle=True)["verts_outfit"] if pre_path.is_file() else None
+        co_fit, fit_rep = fit_garment_to_body(
+            outfit["co"],
+            outfit["tri_v"],
+            fitted["verts_outfit"],
+            body_tris=fitted["triangles"] if "triangles" in fitted else None,
+            body_src_co=pre_body,
+            layer=args.layer,
+            tri_l=outfit["tri_l"],
+            uv=outfit["uv"],
+            metallic_path=met_path if met_path.is_file() else None,
+        )
+        # Do not cross-contaminate a dry-run refit with a pose_audit.json from a different export configuration!
+        pose_audit = None
+        source_meta = {"source": "refit_dry_run", "garment_fit": "auto", "garment_layer": args.layer}
+
     verdict = verify_garment(
         outfit["co"],
         co_fit,
@@ -186,7 +213,9 @@ def main() -> None:
         uv=outfit["uv"],
         metallic_path=met_path if met_path.is_file() else None,
     )
-    verdict["fit_report"] = fit_rep
+    verdict["export_meta"] = source_meta
+    if fit_rep is not None:
+        verdict["fit_report"] = fit_rep
     out_path = args.out or (args.run / "garment_verify.json")
     write_garment_verify(verdict, out_path)
     print(json.dumps(verdict, indent=2))
