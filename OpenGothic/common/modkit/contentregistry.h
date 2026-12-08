@@ -47,6 +47,7 @@ struct ModManifest final {
   std::vector<std::string>       dataFiles;
   std::vector<std::string>       uiFiles;
   std::vector<std::string>       patchFiles;
+  std::vector<std::string>       scripts;
   };
 
 struct ItemArchetype final {
@@ -56,6 +57,7 @@ struct ItemArchetype final {
   bool                             stackable = true;
   std::optional<ItemInstanceProps> defaultProps;
   std::vector<std::string>         aiTags;
+  ItemEffectsDef                   effects{};
   bool                             disabled = false;
   std::string                      ownerMod;
   };
@@ -166,7 +168,10 @@ class ContentRegistry final {
     // Runtime read-only lookups.
     const ItemArchetype* findItem(std::string_view canonicalId) const;
     const ItemArchetype* findItemByRuntimeId(uint32_t runtimeId) const;
+    const ItemArchetype* findItemBySymbolOrId(std::string_view idOrSymbol) const;
     std::optional<uint32_t> runtimeIdOfItem(std::string_view canonicalId) const;
+    std::vector<const ItemArchetype*> hotkeyItems(std::string_view group) const;
+    std::vector<const ItemArchetype*> mapPresetItems() const;
     bool isItemDisabled(uint32_t runtimeId) const;
     bool isItemDisabled(std::string_view idOrSymbol) const;
 
@@ -187,6 +192,7 @@ class ContentRegistry final {
     const MobDef*          findMob(std::string_view canonicalId) const;
     const SpellDef*        findSpell(std::string_view canonicalId) const;
     const SpellDef*        findSpellByRuntimeId(int32_t runtimeId) const;
+    const SpellDef*        findSpellBySymbolOrId(std::string_view idOrSymbol) const;
     const StatusEffectDef* findStatusEffect(std::string_view canonicalId) const;
     const RulesDef&        rules() const noexcept { return activeRulesDef; }
     bool                   hasCustomRules() const noexcept { return hasRulesDef; }
@@ -318,5 +324,14 @@ class ContentRegistry final {
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
     std::vector<PatchProvenanceRecord>                         patchHistoryLog;
   };
+
+namespace detail {
+bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::string_view op,
+                          const void* jsonValPtr, std::string& error);
+bool applySpellField(SpellDef& sp, std::string_view fieldPath, std::string_view op,
+                     const void* jsonValPtr, std::string& error);
+bool applyStatusField(StatusEffectDef& st, std::string_view fieldPath, std::string_view op,
+                      const void* jsonValPtr, std::string& error);
+} // namespace detail
 
 } // namespace modkit

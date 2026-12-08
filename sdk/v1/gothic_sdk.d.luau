@@ -178,6 +178,18 @@ export type TxContext = {
   set_weather: (self: TxContext, weather: "clear" | "rain" | "snow") -> boolean,
   set_camera_mode: (self: TxContext, mode: "normal" | "first_person" | "dialog" | "free") -> boolean,
   play_sound: (self: TxContext, sound_name: string, pos: Vec3?) -> boolean,
+  apply_status: (self: TxContext, entity: EntityId, status_id: string, source_entity: EntityId?) -> boolean,
+  remove_status: (self: TxContext, entity: EntityId, status_id: string) -> boolean,
+  show_document: (self: TxContext, doc_spec_or_item_id: string | { [string]: any }) -> boolean,
+  modify_talent: (self: TxContext, entity: EntityId, talent_name: string, delta: number) -> boolean,
+  play_vfx: (self: TxContext, vfx_name: string, origin: EntityId?, target: EntityId?, level: number?, damage: number?, damage_type: number?, is_projectile: boolean?) -> boolean,
+  play_ani: (self: TxContext, entity: EntityId, ani_name: string) -> boolean,
+  play_anim: (self: TxContext, entity: EntityId, ani_name: string) -> boolean,
+  standup: (self: TxContext, entity: EntityId, force_quick: boolean?) -> boolean,
+  print_screen: (self: TxContext, msg: string, pos_x: number?, pos_y: number?, font: string?, time_sec: number?) -> boolean,
+  print_notice: (self: TxContext, text: string) -> boolean,
+  transform_npc: (self: TxContext, entity: EntityId, npc_symbol: string) -> boolean,
+  transform_back: (self: TxContext, entity: EntityId) -> boolean,
 }
 
 export type TradeQuoteCtx = {
@@ -195,6 +207,14 @@ export type ItemUseCtx = {
   actor: EntityId,
   item_uid: ItemUid,
   item_id: string,
+  props: ItemInstanceProps?,
+}
+
+export type ItemEquipCtx = {
+  actor: EntityId,
+  item_uid: ItemUid,
+  item_id: string,
+  slot: string,
   props: ItemInstanceProps?,
 }
 
@@ -242,6 +262,39 @@ export type SpellCastHookCtx = {
   damage_per_level: number,
 }
 
+export type SpellManaHookCtx = {
+  caster: EntityId,
+  target: EntityId,
+  spell_id: number,
+  canonical_id: string,
+  script_fn: string?,
+  mana_invested: number,
+  mana_cost: number,
+  spell_level: number,
+  is_scroll: boolean,
+  target_selected: boolean,
+  release: boolean,
+}
+
+export type SpellManaHookResult = {
+  handled: boolean?,
+  status: ("continue" | "cast" | "stop" | "next_level" | number)?, -- also "dont_invest" | "no_manadec"
+  mana_cost: number?,
+  next_level: number?,
+  fx_name: string?,
+}
+
+export type SpellExecuteCtx = {
+  caster: EntityId,
+  target: EntityId,
+  spell_id: number,
+  canonical_id: string,
+  script_fn: string?,
+  mana_invested: number,
+  spell_level: number,
+  is_scroll: boolean,
+}
+
 export type LootRollCtx = {
   victim: EntityId,
   victim_symbol: string,
@@ -286,7 +339,7 @@ declare events: {
 }
 
 declare hooks: {
-  register: (hook_name: "trade.quote" | "item.use" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.cast" | "combat.formula" | "level.up", fn: (...any) -> ...any) -> (),
+  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up", filter_id: string, fn: (...any) -> ...any) -> ()),
 }
 
 declare timers: {
@@ -323,6 +376,19 @@ declare query: {
   rules: () -> { [string]: any },
   spell: (id: string) -> { [string]: PropScalar }?,
   npc_archetype: (id: string) -> { [string]: PropScalar }?,
+  guild: (entity: EntityId) -> number,
+  is_player: (entity: EntityId) -> boolean,
+  is_dead: (entity: EntityId) -> boolean,
+  is_unconscious: (entity: EntityId) -> boolean,
+  talent: (entity: EntityId, talent_name: string) -> number,
+  npc_flag: ((entity: EntityId) -> number) & ((entity: EntityId, flag_name: string | number) -> boolean),
+  has_transform: (entity: EntityId) -> boolean,
+}
+
+declare bridge: {
+  get_int: (symbol: string) -> number?,
+  set_int: (symbol: string, value: number) -> boolean,
+  get_text: (symbol: string) -> string?,
 }
 
 declare log: {

@@ -832,6 +832,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      startDive();
     bool      transformInto(size_t instance); // shape change spell: another creature until transformBack
     void      transformBack();
+    bool      isTransformed() const noexcept { return transformSpl != nullptr; }
 
     auto      dialogChoices(Npc &player, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<::DlgChoice>;
 

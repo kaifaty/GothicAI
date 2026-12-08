@@ -438,6 +438,7 @@ void Npc::beginItemUseEffect(const Item& item) {
   if(!enabled) {
     if(item.handle().on_state[0]!=0)
       owner.rules().invokeItem(this,uint32_t(item.handle().on_state[0]));
+    owner.rules().onUseItem(*this,const_cast<Item&>(item));
     return;
     }
   const auto moment = Healing::effectMoment(category,flags.meleeHealInterrupt,flags.foodOverTime,
@@ -452,7 +453,7 @@ void Npc::finishItemUseEffect(const char* moment) {
   itemUse = {};
   invent.setCurrentItem(0);
   invent.clearSlot(*this,"",false);
-  const auto* item = invent.getItem(use.item);
+  auto* item = invent.getItem(use.item);
   if(item==nullptr) {
     clearSlotItem("");
     return;
@@ -465,6 +466,7 @@ void Npc::finishItemUseEffect(const char* moment) {
   collectingFood = use.food && Settings::physicsFlags().foodOverTime;
   if(function!=0)
     owner.rules().invokeItem(this,function);
+  owner.rules().onUseItem(*this,*item);
   collectingFood = false;
   if(use.food && !isDown()) {
     Healing::add(foodPool,foodHp,foodMana);

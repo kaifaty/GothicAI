@@ -1,15 +1,34 @@
 #include "statuseffects.h"
+#include "world/objects/npc.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace {
 const StatusModifiers IdentityModifiers{};
 
+bool ieqAscii(std::string_view a, std::string_view b) noexcept {
+  if(a.size()!=b.size())
+    return false;
+  for(size_t i=0; i<a.size(); ++i) {
+    if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+    }
+  return true;
+  }
+
 float scalePow(float base, uint16_t stacks) {
   if(stacks<=1 || base==1.f)
     return base;
   return std::pow(base,float(stacks));
+  }
+
+bool isGuildImmune(const StatusDef& def, const Npc* target, bool hasRealNpc) {
+  if(!hasRealNpc || target==nullptr || def.immuneGuilds.empty())
+    return false;
+  const uint32_t g = target->guild();
+  return std::find(def.immuneGuilds.begin(), def.immuneGuilds.end(), g) != def.immuneGuilds.end();
   }
 }
 
@@ -17,11 +36,39 @@ StatusEffectSystem::StatusEffectSystem(WorldScheduler& scheduler, SimEventBus& e
   : scheduler(scheduler), events(events) {
   }
 
+uint32_t parseStatusControlFlag(std::string_view name) noexcept {
+  if(name.empty() || ieqAscii(name,"none"))
+    return StatusControlFlag::None;
+  if(ieqAscii(name,"freeze"))
+    return StatusControlFlag::Freeze;
+  if(ieqAscii(name,"sleep"))
+    return StatusControlFlag::Sleep;
+  if(ieqAscii(name,"flee") || ieqAscii(name,"fear"))
+    return StatusControlFlag::Flee;
+  if(ieqAscii(name,"whirlwind"))
+    return StatusControlFlag::Whirlwind;
+  if(ieqAscii(name,"shrink"))
+    return StatusControlFlag::Shrink;
+  if(ieqAscii(name,"inflate"))
+    return StatusControlFlag::Inflate;
+  if(ieqAscii(name,"root"))
+    return StatusControlFlag::Root;
+  if(ieqAscii(name,"stun"))
+    return StatusControlFlag::Stun;
+  if(ieqAscii(name,"charm"))
+    return StatusControlFlag::Charm;
+  if(ieqAscii(name,"silence"))
+    return StatusControlFlag::Silence;
+  return StatusControlFlag::None;
+  }
+
 bool StatusEffectSystem::registerDef(StatusDef def) {
   if(def.id.empty())
     return false;
   if(def.maxStacks==0)
     def.maxStacks = 1;
+  if(def.controlFlagBit==0u && !def.controlFlag.empty())
+    def.controlFlagBit = parseStatusControlFlag(def.controlFlag);
   const std::string key = def.id;
   defs.insert_or_assign(key,std::move(def));
   return true;
@@ -76,10 +123,12 @@ void StatusEffectSystem::emitStatus(Npc* target, Npc* source, const StatusDef& d
 
 void StatusEffectSystem::recomputeActor(Npc* target, ActorState& state) {
   StatusModifiers agg{};
-  uint32_t tags = 0;
+  uint32_t tags   = 0;
+  uint32_t cFlags = 0;
   for(const auto& inst:state.instances) {
     const auto& def = *inst.def;
-    tags |= def.tags;
+    tags   |= def.tags;
+    cFlags |= def.controlFlagBit;
     agg.damageOutgoingScale *= scalePow(def.modifiers.damageOutgoingScale,inst.stacks);
     agg.damageIncomingScale *= scalePow(def.modifiers.damageIncomingScale,inst.stacks);
     agg.moveSpeedScale      *= scalePow(def.modifiers.moveSpeedScale,inst.stacks);
@@ -92,6 +141,7 @@ void StatusEffectSystem::recomputeActor(Npc* target, ActorState& state) {
   agg.staminaRegenScale   = std::clamp(agg.staminaRegenScale,0.f,10.f);
   state.cached       = agg;
   state.combinedTags = tags;
+  state.controlFlags = cFlags;
   if(flagSink)
     flagSink(target,!state.instances.empty());
   }
@@ -114,6 +164,9 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
   if(def==nullptr)
     return ApplyResult::UnknownDef;
 
+  if(isGuildImmune(*def, target, bool(flagSink)))
+    return ApplyResult::Blocked;
+
   if(def->blockedByTags!=0 && hasTag(target,def->blockedByTags))
     return ApplyResult::Blocked;
 
@@ -135,6 +188,8 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
         inst.source    = source;
         scheduleInstanceTimers(target,inst,nowSimMs,duration);
         recomputeActor(target,state);
+        if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
+          visualSink(target,source,*def,true);
         emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Replaced,nowSimMs);
         if(def->onApply)
           def->onApply(target,inst.stacks,source);
@@ -173,6 +228,8 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
   ++totalInstances;
   scheduleInstanceTimers(target,state.instances.back(),nowSimMs,duration);
   recomputeActor(target,state);
+  if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
+    visualSink(target,source,*def,true);
   emitStatus(target,source,*def,1,SimEventBus::StatusChangeKind::Applied,nowSimMs);
   if(def->onApply)
     def->onApply(target,1,source);
@@ -195,6 +252,8 @@ bool StatusEffectSystem::remove(Npc* target, std::string_view id, uint64_t nowSi
         --totalInstances;
       removedAny = true;
       recomputeActor(target,it->second);
+      if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
+        visualSink(target,source,*def,false);
       emitStatus(target,source,*def,stacks,SimEventBus::StatusChangeKind::Dispelled,nowSimMs);
       if(def->onExpire)
         def->onExpire(target,stacks);
@@ -239,6 +298,8 @@ size_t StatusEffectSystem::dispelByTag(Npc* target, uint32_t tagMask, uint64_t n
   recomputeActor(target,it->second);
   eraseActorIfEmpty(target);
   for(const auto& r:removed) {
+    if(visualSink && (!r.def->vfx.empty() || !r.def->sfx.empty()))
+      visualSink(target,r.source,*r.def,false);
     emitStatus(target,r.source,*r.def,r.stacks,SimEventBus::StatusChangeKind::Dispelled,nowSimMs);
     if(r.def->onExpire)
       r.def->onExpire(target,r.stacks);
@@ -320,6 +381,8 @@ void StatusEffectSystem::handleExpire(Npc* target, uint64_t instanceId) {
       --totalInstances;
     recomputeActor(target,it->second);
     eraseActorIfEmpty(target);
+    if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
+      visualSink(target,source,*def,false);
     emitStatus(target,source,*def,stacks,SimEventBus::StatusChangeKind::Expired,atMs);
     if(def->onExpire)
       def->onExpire(target,stacks);
@@ -342,6 +405,17 @@ bool StatusEffectSystem::hasTag(const Npc* target, uint32_t tagMask) const {
     return false;
   auto it = actors.find(const_cast<Npc*>(target));
   return it!=actors.end() && (it->second.combinedTags & tagMask)!=0;
+  }
+
+uint32_t StatusEffectSystem::controlFlags(const Npc* target) const noexcept {
+  auto it = actors.find(const_cast<Npc*>(target));
+  return it!=actors.end() ? it->second.controlFlags : 0u;
+  }
+
+bool StatusEffectSystem::hasControlFlag(const Npc* target, uint32_t mask) const noexcept {
+  if(mask==0u)
+    return false;
+  return (controlFlags(target) & mask) != 0u;
   }
 
 uint16_t StatusEffectSystem::stacks(const Npc* target, std::string_view id) const {
@@ -421,6 +495,8 @@ bool StatusEffectSystem::restore(const SavedInstance& rec, uint64_t nowSimMs) {
     return false;
   const StatusDef* def = findDef(rec.statusId);
   if(def==nullptr)
+    return false;
+  if(isGuildImmune(*def, rec.target, bool(flagSink)))
     return false;
   ActiveInstance inst{};
   inst.instanceId = nextInstanceId++;

@@ -13,6 +13,7 @@
 
 #include "utils/string_frm.h"
 #include "worldstatestorage.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/chunkresidency.h"
@@ -29,6 +30,67 @@
 #include "loadprobe.h"
 
 using namespace Tempest;
+
+static bool showStandaloneDocument(const modkit::DocumentOpenSpec& spec, const World* wrld) {
+  DocumentMenu::Show doc;
+  doc.pages.resize(spec.pages.size());
+  for(size_t i = 0; i < spec.pages.size(); ++i) {
+    const auto& src = spec.pages[i];
+    auto&       dst = doc.pages[i];
+    if(!src.texture.empty()) {
+      dst.img = src.texture;
+      dst.flg = DocumentMenu::Flags(dst.flg | DocumentMenu::F_Backgr);
+      }
+    if(!src.font.empty()) {
+      dst.font = src.font;
+      dst.flg  = DocumentMenu::Flags(dst.flg | DocumentMenu::F_Font);
+      }
+    if(src.margins[0] != 0 || src.margins[1] != 0 || src.margins[2] != 0 || src.margins[3] != 0) {
+      dst.margins = Tempest::Margin(src.margins[0], src.margins[2], src.margins[1], src.margins[3]);
+      dst.flg     = DocumentMenu::Flags(dst.flg | DocumentMenu::F_Margin);
+      }
+    for(const auto& line : src.lines) {
+      dst.text += line;
+      dst.text += "\n";
+      }
+    }
+  if(spec.isMap) {
+    if(!spec.level.empty() && wrld != nullptr) {
+      std::string lvl = spec.level;
+      const size_t bg = lvl.rfind('\\');
+      if(bg != std::string::npos)
+        lvl = lvl.substr(bg + 1);
+      for(char& ch : lvl)
+        ch = GothicText::asciiLower(ch);
+      doc.showPlayer = (wrld->name() == lvl);
+      }
+    doc.wbounds = Tempest::Rect(spec.levelCoords[0], spec.levelCoords[1],
+                                spec.levelCoords[2] - spec.levelCoords[0],
+                                spec.levelCoords[3] - spec.levelCoords[1]);
+    }
+  Gothic::inst().onShowDocument(doc);
+  return true;
+  }
+
+static void wireModAdapter(modkit::RealWorldAdapter& adapter, GameScript* vm, const World* wrld = nullptr) {
+  if(vm != nullptr) {
+    adapter.setSymbolBridge(&vm->scriptBridge());
+    adapter.setDocumentHandler([vm](const modkit::DocumentOpenSpec& spec) {
+      return vm->openModDocument(spec);
+      });
+    } else {
+    adapter.setDocumentHandler([wrld](const modkit::DocumentOpenSpec& spec) {
+      return showStandaloneDocument(spec, wrld);
+      });
+    }
+  adapter.setPrintScreenHandler([](std::string_view msg, int32_t posX, int32_t posY,
+                                   std::string_view font, int32_t timeSec) {
+    auto& f = Resources::font(font.empty() ? std::string_view("FONT_DEFAULT.TGA") : font,
+                              Resources::FontType::Normal, 1.0);
+    Gothic::inst().onPrintScreen(msg, posX, posY, timeSec, f);
+    return true;
+    });
+  }
 
 // rate 14.5 to 1
 const uint64_t GameSession::multTime=14500;
@@ -209,6 +271,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   if(modRuntime.hasMods() && wrld != nullptr) {
     wrld->syncModBindings();
     modkit::RealWorldAdapter adapter(*wrld);
+    wireModAdapter(adapter, vm, wrld.get());
     if(Gothic::inst().isStandaloneGame())
       modRuntime.populateWorldSpawns(adapter);
     modRuntime.dispatchWorldLoaded(adapter);
@@ -336,6 +399,11 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     vm->loadBennetProgress(fin);
     }
 
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(fin.setEntry("game/mod-effect-flags"))
+      mr->loadEffectState(fin);
+    }
+
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
 
@@ -423,6 +491,10 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
     fout.setEntry("game/bennet");
     vm->saveBennetProgress(fout);
     }
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    fout.setEntry("game/mod-effect-flags");
+    mr->saveEffectState(fout);
+    }
   if(auto& fn = Gothic::inst().saveExtFn)
     fn(fout);
   Gothic::inst().setLoadingProgress(80);
@@ -452,8 +524,11 @@ void GameSession::initMods() {
       if(!ok)
         Log::e("Modkit game package load failed (", Resources::baseDir().string(), "): ", err);
       } else {
-      if(vm)
+      if(vm) {
         vm->registerStockItems(modRegistry);
+        vm->registerStockSpells(modRegistry);
+        vm->registerStockStatuses(modRegistry);
+        }
       ok = modRuntime.loadFromDirectory(root, modRegistry, warnings, err);
       if(!ok)
         Log::e("Modkit load failed (", root.string(), "): ", err);
@@ -461,12 +536,14 @@ void GameSession::initMods() {
     }
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     mr->setContentRegistry(&modRegistry);
+    mr->setModHost(&modRuntime);
     mr->setRemapCallback([this](uint32_t savedId) { return remapSavedItemId(savedId); });
     mr->setNpcRemapCallback([this](uint32_t savedId) { return remapSavedNpcId(savedId); });
     mr->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {
       if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
         return modkit::CombatFormulaResult{};
       modkit::RealWorldAdapter adapter(*wrld);
+      wireModAdapter(adapter, vm, wrld.get());
       return modRuntime.evaluateCombatFormula(adapter, in);
       });
     mr->setDialogChoicesCallback([this](Npc&, Npc& npc, bool important) {
@@ -474,6 +551,7 @@ void GameSession::initMods() {
       if(!modRuntime.hasMods() || wrld == nullptr)
         return out;
       modkit::RealWorldAdapter adapter(*wrld);
+      wireModAdapter(adapter, vm, wrld.get());
       std::vector<modkit::ModDialogChoice> modChoices;
       modRuntime.collectDialogChoices(adapter, npc.entityId(), wrld->npcSymbolName(&npc), important, modChoices);
       out.reserve(modChoices.size());
@@ -485,6 +563,31 @@ void GameSession::initMods() {
         out.emplace_back(std::move(ch));
         }
       return out;
+      });
+    mr->setDocumentSink([this](Npc&, const modkit::DocumentOpenSpec& spec) {
+      if(vm != nullptr)
+        return vm->openModDocument(spec);
+      return showStandaloneDocument(spec, wrld.get());
+      });
+    mr->setMapSink([this](Npc& player, const modkit::ItemArchetype& arch) -> int32_t {
+      if(arch.effects.document.has_value() || !arch.effects.onUseScript.empty() ||
+         modRuntime.hasItemUseEffectHook(arch.id)) {
+        player.useItem(arch.runtimeId, Item::NSLOT, false);
+        } else {
+        modkit::DocumentOpenSpec spec;
+        spec.isMap = true;
+        if(arch.effects.mapPreset.has_value())
+          spec.level = arch.effects.mapPreset->levelName;
+        showStandaloneDocument(spec, wrld.get());
+        }
+      return int32_t(arch.runtimeId);
+      });
+    mr->setPrintScreenHandler([](std::string_view msg, int32_t posX, int32_t posY,
+                                 std::string_view font, int32_t timeSec) {
+      auto& f = Resources::font(font.empty() ? std::string_view("FONT_DEFAULT.TGA") : font,
+                                Resources::FontType::Normal, 1.0);
+      Gothic::inst().onPrintScreen(msg, posX, posY, timeSec, f);
+      return true;
       });
     }
   for(const auto& w : warnings)
@@ -625,6 +728,7 @@ void GameSession::tick(uint64_t dt) {
   if(modRuntime.hasMods() && wrld!=nullptr) {
     wrld->syncModBindingsIfNeeded();
     modkit::RealWorldAdapter adapter(*wrld);
+    wireModAdapter(adapter, vm, wrld.get());
     modRuntime.tick(adapter, dt);
     }
   // std::this_thread::sleep_for(std::chrono::milliseconds(60));
@@ -786,6 +890,7 @@ void GameSession::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc&
         player.stopAnim("");
       if(dlg.external.rfind("modkit:", 0) == 0) {
         modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm);
         modRuntime.execDialog(adapter, std::string_view(dlg.external).substr(7),
                               player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
         }

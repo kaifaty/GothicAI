@@ -7,6 +7,7 @@
 #include "modstate.h"
 #include "modv2schemas.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -21,6 +22,31 @@ class ContentRegistry;
 struct ModEvent final {
   std::string                          name;
   std::map<std::string, ItemPropValue> payload;
+  };
+
+// Optional read/write bridge for legacy Daedalus globals & localized text symbols
+// (implemented by GameSession / GameScript in gothic layer; nullptr in headless tests).
+class IScriptSymbolBridge {
+  public:
+    virtual ~IScriptSymbolBridge() = default;
+    virtual std::optional<int32_t>     getInt(std::string_view symbol) const = 0;
+    virtual bool                       setInt(std::string_view symbol, int32_t value) = 0;
+    virtual std::optional<std::string> getText(std::string_view symbol) const = 0;
+  };
+
+struct DocumentPageSpec final {
+  std::string              texture;
+  std::string              font;
+  std::vector<std::string> lines;
+  std::array<int32_t, 4>   margins = {50, 50, 50, 50};
+  int32_t                  scale   = 0;
+  };
+
+struct DocumentOpenSpec final {
+  bool                          isMap = false;
+  std::string                   level;
+  std::array<int32_t, 4>        levelCoords = {};
+  std::vector<DocumentPageSpec> pages;
   };
 
 // Abstract world interface implemented by both RealWorldAdapter (Gothic2Notr)
@@ -130,6 +156,47 @@ class IWorldAdapter {
       (void)target; return StatusModSummary{};
       }
     virtual void             advanceWorldSim(uint64_t dtMs) { (void)dtMs; }
+
+    // M5a item/spell parity queries, mutations, and legacy symbol bridge hooks.
+    virtual int32_t              guild(EntityId entity) const { (void)entity; return 0; }
+    virtual bool                 isPlayer(EntityId entity) const { (void)entity; return false; }
+    virtual bool                 isDead(EntityId entity) const { (void)entity; return false; }
+    virtual bool                 isUnconscious(EntityId entity) const { (void)entity; return false; }
+    virtual int32_t              talent(EntityId entity, int32_t talentId) const {
+      (void)entity; (void)talentId; return 0;
+      }
+    virtual int32_t              npcFlag(EntityId entity) const { (void)entity; return 0; }
+    virtual bool                 hasTransform(EntityId entity) const { (void)entity; return false; }
+
+    virtual bool                 modifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+      (void)entity; (void)talentId; (void)delta; return false;
+      }
+    virtual bool                 playVfx(std::string_view fxName, EntityId origin, EntityId target,
+                                         int32_t level, int32_t damage, int32_t damageType,
+                                         bool isProjectile) {
+      (void)fxName; (void)origin; (void)target; (void)level; (void)damage;
+      (void)damageType; (void)isProjectile; return false;
+      }
+    virtual bool                 playAnim(EntityId entity, std::string_view animName) {
+      (void)entity; (void)animName; return false;
+      }
+    virtual bool                 standup(EntityId entity, bool forceQuick) {
+      (void)entity; (void)forceQuick; return false;
+      }
+    virtual bool                 printScreen(std::string_view msg, int32_t posX, int32_t posY,
+                                             std::string_view font, int32_t timeSec) {
+      (void)msg; (void)posX; (void)posY; (void)font; (void)timeSec; return false;
+      }
+    virtual bool                 showDocument(const DocumentOpenSpec& spec) {
+      (void)spec; return false;
+      }
+    virtual bool                 transformNpc(EntityId entity, std::string_view npcSymbol) {
+      (void)entity; (void)npcSymbol; return false;
+      }
+    virtual bool                 transformBack(EntityId entity) { (void)entity; return false; }
+
+    virtual IScriptSymbolBridge* symbolBridge() const { return nullptr; }
+    virtual void                 setSymbolBridge(IScriptSymbolBridge* bridge) { (void)bridge; }
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -183,6 +250,19 @@ class TxPlan final {
     void addRemoveStatus(EntityId target, std::string statusId);
     void addDispelStatus(EntityId target, uint32_t tagMask);
 
+    // M5a item/spell parity transactional operations.
+    void addModifyTalent(EntityId entity, int32_t talentId, int32_t delta);
+    void addPlayVfx(std::string fxName, EntityId origin, EntityId target,
+                    int32_t level = 0, int32_t damage = 0, int32_t damageType = 0,
+                    bool isProjectile = false);
+    void addPlayAnim(EntityId entity, std::string animName);
+    void addStandup(EntityId entity, bool forceQuick = false);
+    void addPrintScreen(std::string message, int32_t posX = -1, int32_t posY = -1,
+                        std::string font = {}, int32_t timeSec = 2);
+    void addShowDocument(DocumentOpenSpec spec);
+    void addTransformNpc(EntityId entity, std::string npcSymbol);
+    void addTransformBack(EntityId entity);
+
     bool hasPendingOnceKey(std::string_view key) const;
     std::vector<EntityId> xpTargets() const;
     const std::string& modId() const noexcept { return ownerMod; }
@@ -227,6 +307,14 @@ class TxPlan final {
       ApplyStatus,
       RemoveStatus,
       DispelStatus,
+      ModifyTalent,
+      PlayVfx,
+      PlayAnim,
+      Standup,
+      PrintScreen,
+      ShowDocument,
+      TransformNpc,
+      TransformBack,
       };
 
     struct Op final {
@@ -243,6 +331,8 @@ class TxPlan final {
       int64_t                          delta   = 0;
       int32_t                          intA  = 0;
       int32_t                          intB  = 0;
+      int32_t                          intC  = 0;
+      bool                             boolA = false;
       std::optional<Vec3f>             pos;
       std::optional<float>             yaw;
       QuestSection                     questSection = QuestSection::Mission;
@@ -253,6 +343,7 @@ class TxPlan final {
       std::optional<ModFact>           fact;
       std::optional<PanelSpec>         panel;
       std::optional<HudWidgetSpec>     hud;
+      std::optional<DocumentOpenSpec>  document;
       ItemPropValue                    stateVal;
       std::map<std::string, ItemPropValue> payload;
       };
