@@ -258,7 +258,7 @@ void ClusterPagePool::resetDevice() {
 void ClusterPagePool::ensureDummyBuffers() const {
   if(!dummySsbo_.isEmpty() || !Resources::hasGraphicsDevice())
     return;
-  const uint32_t zero[16] = {};
+  const uint32_t zero[48] = {};
   dummySsbo_ = Resources::device().ssbo(zero, sizeof(zero));
   }
 
@@ -307,12 +307,20 @@ void ClusterPagePool::ensureVisBufferQueues() {
     // [20..22] VkDispatchIndirectCommand {dispClusterGroupsX, 1, 1}, [23] reserved
     // [24..27] VkDrawIndirectCommand {192, hw2SidedCount, 0, 0}
     // [28..31] VkDrawMeshTasksIndirectCommandEXT {hw2SidedCount, 1, 1, 0}
-    const uint32_t initVis[32] = {
+    // [32..35] VkDrawIndirectCommand {192, hwAt1SidedCount, 0, 0}
+    // [36..39] VkDrawMeshTasksIndirectCommandEXT {hwAt1SidedCount, 1, 1, 0}
+    // [40..43] VkDrawIndirectCommand {192, hwAt2SidedCount, 0, 0}
+    // [44..47] VkDrawMeshTasksIndirectCommandEXT {hwAt2SidedCount, 1, 1, 0}
+    const uint32_t initVis[48] = {
       192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
       0u,   0u, 0u, 0u,
       0u,   1u, 1u, 0u,
+      0u,   1u, 1u, 0u,
+      192u, 0u, 0u, 0u,
+      0u,   1u, 1u, 0u,
+      192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
@@ -328,7 +336,7 @@ void ClusterPagePool::ensureVisBufferQueues() {
     const uint32_t cap = DefaultVisPayloadCap;
     visPayloadCap_     = cap;
     visPayloadGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
-    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 4u * sizeof(uint32_t));
+    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 6u * sizeof(uint32_t));
     visDisoccludedGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
     }
   }
@@ -1477,7 +1485,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(0, visDrawIndirectGpu_);
     cmd.setBinding(1, visDrawIndirectZeroGpu_);
     cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(32u);
+    cmd.dispatchThreads(48u);
     visQueueReady_ = true;
     }
   const auto& visIndBuf   = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
@@ -1732,7 +1740,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(0, visDrawIndirectPass2Gpu_);
   cmd.setBinding(1, visDrawIndirectZeroGpu_);
   cmd.setPipeline(Shaders::inst().copyBuf);
-  cmd.dispatchThreads(32u);
+  cmd.dispatchThreads(48u);
 
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
   const bool routeSw   = (visSwThresholdPx > 0.f);

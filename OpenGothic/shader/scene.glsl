@@ -258,6 +258,7 @@ const uint BK2_SHEEN         = 0x20u; // Charlie fabric sheen (sheen strength in
 const uint BK2_DISPLACEMENT     = 0x40u;  // Nanite geometric displacement active (dispScaleCm/dispMaxCm/dispParams/dispFadePacked)
 const uint BK2_DISPLACEMENT_AO  = 0x80u;  // displacement height sampled from ORM.r (AO) instead of ORM.a
 const uint BK2_DISPLACEMENT_TEX = 0x100u; // displacement height sampled from dedicated textureOrm[fringeTex].r
+const uint BK2_ALPHA_TEST       = 0x200u; // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).

@@ -151,6 +151,7 @@ class Shaders {
     Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
     Tempest::ComputePipeline visTileClassify;
     Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visHwRasterTwoSided, visHwRasterMeshTwoSided;
+    Tempest::RenderPipeline  visHwRasterAt, visHwRasterAtMesh, visHwRasterAtTwoSided, visHwRasterAtMeshTwoSided;
     Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh, visDispHwRasterMeshMp4;
     Tempest::RenderPipeline  visResolve, visResolveHist;
     Tempest::RenderPipeline  visResolveTileLight, visResolveTileHeavy, visResolveTileLandscape;

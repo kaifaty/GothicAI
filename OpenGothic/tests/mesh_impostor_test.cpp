@@ -240,6 +240,56 @@ void writePatternedHeightOrmDds(const std::filesystem::path& path, uint32_t size
   require(bool(out), "unable to write patterned DDS " + path.string());
   }
 
+// Patterned DXT5 albedo+alpha DDS for Phase 5.3 AlphaTest / BK_HASHED_ALPHA parity:
+//   - left half (bx < blocks/2):      opaque green (alpha=255)
+//   - third quarter (bx < 3*blocks/4): transparent hole (alpha=0) revealing geometry behind
+//   - right quarter:                  semi-transparent (alpha=90) for BK_HASHED_ALPHA dither
+void writePatternedAlphaDds(const std::filesystem::path& path, uint32_t size) {
+  std::filesystem::create_directories(path.parent_path());
+  auto makeBlock = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    std::array<uint8_t, 16> blk {};
+    blk[0] = a;
+    blk[1] = a;
+    const uint16_t c565 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    blk[8]  = uint8_t(c565 & 0xFFu);
+    blk[9]  = uint8_t(c565 >> 8u);
+    blk[10] = blk[8];
+    blk[11] = blk[9];
+    return blk;
+    };
+  const uint32_t bw = std::max(1u, (size + 3u) / 4u);
+  const size_t payloadBytes = size_t(bw) * size_t(bw) * 16u;
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);
+  putWord(3,  size);
+  putWord(4,  size);
+  putWord(5,  uint32_t(payloadBytes));
+  putWord(7,  1u);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x35545844u); // "DXT5"
+  putWord(27, 0x1000u);
+  size_t off = 128;
+  for(uint32_t by = 0; by < bw; ++by) {
+    for(uint32_t bx = 0; bx < bw; ++bx) {
+      const auto blk = (bx * 2u < bw)       ? makeBlock(45, 195, 65, 255)
+                     : (bx * 4u < bw * 3u)  ? makeBlock(255, 0, 255, 0)
+                                            : makeBlock(220, 200, 50, 90);
+      std::memcpy(bytes.data() + off, blk.data(), 16);
+      off += 16;
+      }
+    }
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write patterned alpha DDS " + path.string());
+  }
+
 // Builds a hard-edge 90-degree subdivided stone cube GLB (6 faces x side x side) in metres
 // so ClusterPages encodes ClusterFlagSmoothNormal on edges/corners for Step 3.2 GPU crack testing.
 void writeHardCubeGlb(const std::filesystem::path& path, std::string_view matName, uint16_t gridN) {
@@ -429,10 +479,16 @@ struct Fixture {
   std::filesystem::path blendGlb;
   std::filesystem::path dispBlockGlb;
   std::filesystem::path treeRigGlb;
+  std::filesystem::path atest1sGlb;
+  std::filesystem::path atest2sGlb;
+  std::filesystem::path treeAtestImpGlb;
   std::filesystem::path clod;
   std::filesystem::path winClod;
   std::filesystem::path dispBlockClod;
   std::filesystem::path treeRigClod;
+  std::filesystem::path atest1sClod;
+  std::filesystem::path atest2sClod;
+  std::filesystem::path treeAtestImpClod;
   std::filesystem::path lodGlb;
   std::filesystem::path atlasAlbedo;
   std::filesystem::path atlasSurface;
@@ -449,10 +505,16 @@ struct Fixture {
     blendGlb = content / "meshes/prop/grid-blend.glb";
     dispBlockGlb = content / "meshes/prop/disp-block.glb";
     treeRigGlb = content / "meshes/prop/tree-rig.glb";
+    atest1sGlb = content / "meshes/prop/atest-1s.glb";
+    atest2sGlb = content / "meshes/prop/atest-2s.glb";
+    treeAtestImpGlb = content / "meshes/prop/tree-atest-imp.glb";
     clod = content / "meshes/prop/grid.clod";
     winClod = content / "meshes/prop/grid-win.clod";
     dispBlockClod = content / "meshes/prop/disp-block.clod";
     treeRigClod = content / "meshes/prop/tree-rig.clod";
+    atest1sClod = content / "meshes/prop/atest-1s.clod";
+    atest2sClod = content / "meshes/prop/atest-2s.clod";
+    treeAtestImpClod = content / "meshes/prop/tree-atest-imp.clod";
     lodGlb = content / "meshes/prop/lod1.glb";
     atlasAlbedo = content / "meshes/prop/atlas-albedo.dds";
     atlasSurface = content / "meshes/prop/atlas-surface.dds";
@@ -464,6 +526,7 @@ struct Fixture {
     writeDxt5Dds(content / "materials/orm.dds", 8, 8, 1, 255, 190, 0, 255);
     writeDxt5Dds(content / "materials/disp-stone.dds", 16, 16, 1, 205, 130, 65, 255);
     writeDxt5Dds(content / "materials/tree-needles.dds", 16, 16, 1, 52, 132, 56, 255);
+    writePatternedAlphaDds(content / "materials/atest-card.dds", 16);
     writeDxt1Dds(content / "materials/ls-ground.dds", 16, 16, 92, 138, 66);
     writeDxt1Dds(content / "materials/ls-stone.dds", 16, 16, 148, 136, 122);
     writePatternedHeightOrmDds(content / "materials/disp-orm.dds", 64);
@@ -484,6 +547,9 @@ struct Fixture {
     writeGridGlb(lodGlb, "OWN_IMPOSTOR_WOOD", 4);
     writeHardCubeGlb(dispBlockGlb, "OWN_DISP_STONE", 8);
     writeGridGlb(treeRigGlb, "OWN_TREE_NEEDLES", 21);
+    writeGridGlb(atest1sGlb, "OWN_ATEST_1S_MAT", 21, "MASK");
+    writeGridGlb(atest2sGlb, "OWN_ATEST_2S_MAT", 21, "MASK");
+    writeGridGlb(treeAtestImpGlb, "OWN_TREE_ATEST_MAT", 21, "MASK");
 
     // Build real .clod cluster hierarchies beside grid.glb and grid-win.glb.
     auto buildClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
@@ -515,6 +581,36 @@ struct Fixture {
     buildClod(glb, clod);
     buildClod(winGlb, winClod);
     buildClod(dispBlockGlb, dispBlockClod);
+    // Build multi-level paged .clod v3 for AlphaTest (MASK) meshes using ClusterLod::build
+    // (mirrors cook-tree-clod / foliage simplification without collapsing card bounds).
+    auto buildAtestClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
+      std::vector<uint8_t> bytes;
+      const auto mesh = loadGltfMesh(src, &bytes);
+      const auto crc = uint32_t(mz_crc32(0, bytes.data(), bytes.size()));
+      const auto& sub = mesh.sub_meshes[0];
+      std::vector<ClusterLod::Vertex> verts;
+      std::vector<ClusterLod::Triangle> tris;
+      verts.reserve(sub.wedges.size());
+      for(const auto& w : sub.wedges) {
+        const auto& p = mesh.positions[w.index];
+        ClusterLod::Vertex v {};
+        v.position = {p.x, p.y, p.z};
+        v.normal   = {w.normal.x, w.normal.y, w.normal.z};
+        v.uv       = {w.texture.x, w.texture.y};
+        v.color    = 0xFFFFFFFFu;
+        verts.push_back(v);
+        }
+      for(const auto& tri : sub.triangles)
+        tris.push_back({{tri.wedges[0], tri.wedges[1], tri.wedges[2]}, 0u, false});
+      std::vector<uint8_t> locks(verts.size(), 0u);
+      const auto graph = ClusterLod::build(verts, tris, locks);
+      require(std::ranges::any_of(graph.clusters, [](const auto& c) { return c.level > 0; }),
+              "AlphaTest parity mesh must simplify into >= 2 cluster LOD levels");
+      MeshClusterLod::write(src, bytes.size(), crc, graph, MeshClusterLod::CurrentVersion);
+      require(std::filesystem::is_regular_file(dst), "AlphaTest .clod sidecar must be written");
+      };
+    buildAtestClod(atest1sGlb, atest1sClod);
+    buildAtestClod(atest2sGlb, atest2sClod);
 
     // Phase 4.1: build a rigged wind tree .clod v4 sidecar and verify full v4 roundtrip.
     {
@@ -579,6 +675,13 @@ struct Fixture {
       require(rMeta && rMeta->hasTreeRig() && rMeta->hasOfflineWindBounds() &&
               rMeta->rigBones.size() == rig.size() && rMeta->rigHeightCm == 200.f,
               ".clod v4 readPagedMetadata must preserve rig bones and wind bounds");
+      // Also write .clod v4 for the AlphaTest rigged tree + impostor fixture (Phase 5.3).
+      {
+        std::vector<uint8_t> atBytes;
+        (void)loadGltfMesh(treeAtestImpGlb, &atBytes);
+        const auto atCrc = uint32_t(mz_crc32(0, atBytes.data(), atBytes.size()));
+        MeshClusterLod::writePagedAsset(treeAtestImpGlb, atBytes.size(), atCrc, built, MeshClusterLod::PagedFlagOfflineWindBounds);
+      }
     }
 
     textFile(content / "materials/materials.json",
@@ -588,6 +691,10 @@ struct Fixture {
              R"("parallax":{"scale":0.04,"source":"alpha"},)"
              R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}},)"
              R"("OWN_TREE_NEEDLES.TGA":{"albedo":"tree-needles.dds","orm":"orm.dds","two_sided":"flip",)"
+             R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
+             R"("OWN_ATEST_1S_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds"},)"
+             R"("OWN_ATEST_2S_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip"},)"
+             R"("OWN_TREE_ATEST_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip",)"
              R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
              R"("OWN_LS_GROUND.TGA":{"albedo":"ls-ground.dds","orm":"orm.dds"},)"
              R"("OWN_LS_STONE.TGA":{"albedo":"ls-stone.dds","orm":"orm.dds"}})");
@@ -732,7 +839,11 @@ void runGpuTest(const Fixture& fx) {
                R"("OWN_WIN_PROP":{"glb":"prop/grid-win.glb","impostor":{)"
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
                R"("OWN_DISP_BLOCK":{"glb":"prop/disp-block.glb"},)"
-               R"("OWN_TREE_RIG":{"glb":"prop/tree-rig.glb"}})");
+               R"("OWN_TREE_RIG":{"glb":"prop/tree-rig.glb"},)"
+               R"("OWN_ATEST_1S":{"glb":"prop/atest-1s.glb"},)"
+               R"("OWN_ATEST_2S":{"glb":"prop/atest-2s.glb"},)"
+               R"("OWN_TREE_ATEST_IMP":{"glb":"prop/tree-atest-imp.glb","impostor":{)"
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
 
 #if defined(__APPLE__)
   Tempest::MetalApi api;
@@ -1634,6 +1745,160 @@ void runGpuTest(const Fixture& fx) {
                 << ") mixedSwMae=" << mixedMae << " (max=" << mixedMax << ")\n";
       require(lightMae <= 0.05 && heavyMae <= 0.05 && mixedMae <= 0.05,
               "8x8 tile-binned vis_resolve must match fullscreen resolve within 0.05/255 MAE across pure-LIGHT, pure-HEAVY, and mixed HW+SW scenes");
+    }
+
+    // Phase 5.3 contract: AlphaTest + BK_HASHED_ALPHA in VisBuffer (1-sided + 2-sided, opaque SW behind AT,
+    // Hi-Z non-occlusion through alpha holes) + .clod v4 rigged AlphaTest tree <-> Impostor D6.6 handoff.
+    {
+      auto renderAtestScene = [&](const char* atMesh, bool atVisOn, float swPx,
+                                  Tempest::Vec3 camPos, float yawDeg, float propZ, bool withBg = true) -> Tempest::Pixmap {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setAlphaTestVisBufferOverride(atVisOn);
+        VisBuffer::setSwThresholdOverride(swPx);
+        Displacement::setEnabled(false);
+
+        WorldView aView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "ATEST_VIS.ZEN");
+        MeshObjects::Mesh bg;
+        if(withBg) {
+          bg = aView.addStaticView("OWN_PROP.3DS");
+          Tempest::Matrix4x4 mBg = Tempest::Matrix4x4::mkIdentity();
+          mBg.translate(0.f, 0.f, propZ);
+          bg.setObjMatrix(mBg);
+          }
+        auto card = aView.addStaticView(atMesh);
+        card.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+        services.game.view = &aView;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t ticksBase = 5000u;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, aView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        device.waitIdle();
+        return pix;
+        };
+
+      // Warm up paged assets so both ON and OFF evaluate the identical resident cut.
+      (void)renderAtestScene("OWN_ATEST_1S.3DS", true, 0.f, {0.f, 100.f, 380.f}, -90.f, -80.f);
+      (void)renderAtestScene("OWN_ATEST_2S.3DS", true, 0.f, {0.f, 100.f, 380.f}, -90.f, -80.f);
+      ::usleep(40000);
+
+      const auto at1HwOn  = renderAtestScene("OWN_ATEST_1S.3DS", true,  0.f,  {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1HwOff = renderAtestScene("OWN_ATEST_1S.3DS", false, 0.f,  {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1SwOn  = renderAtestScene("OWN_ATEST_1S.3DS", true,  64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1SwOff = renderAtestScene("OWN_ATEST_1S.3DS", false, 64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1NoBg  = renderAtestScene("OWN_ATEST_1S.3DS", true,  64.f, {0.f, 100.f,  380.f}, -90.f, -80.f, false);
+      const auto at2FrOn  = renderAtestScene("OWN_ATEST_2S.3DS", true,  64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at2FrOff = renderAtestScene("OWN_ATEST_2S.3DS", false, 64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at2BkOn  = renderAtestScene("OWN_ATEST_2S.3DS", true,  64.f, {0.f, 100.f, -380.f},  90.f,  80.f);
+      const auto at2BkOff = renderAtestScene("OWN_ATEST_2S.3DS", false, 64.f, {0.f, 100.f, -380.f},  90.f,  80.f);
+
+      int max1Hw = 0, max1Sw = 0, max2Fr = 0, max2Bk = 0, maxHoleSig = 0;
+      const double mae1Hw   = imageMae(at1HwOn, at1HwOff, 0, 0, 256, 256, max1Hw);
+      const double mae1Sw   = imageMae(at1SwOn, at1SwOff, 0, 0, 256, 256, max1Sw);
+      const double mae2Fr   = imageMae(at2FrOn, at2FrOff, 0, 0, 256, 256, max2Fr);
+      const double mae2Bk   = imageMae(at2BkOn, at2BkOff, 0, 0, 256, 256, max2Bk);
+      const double holeSig  = imageMae(at1SwOn, at1NoBg,  64, 64, 192, 192, maxHoleSig);
+
+      int greenCardPix = 0;
+      const auto* atPx = reinterpret_cast<const uint8_t*>(at1SwOn.data());
+      for(int y = 64; y < 192; ++y) {
+        for(int x = 64; x < 192; ++x) {
+          const uint8_t* p = atPx + (size_t(y) * 256u + size_t(x)) * 4u;
+          if(int(p[1]) > int(p[0]) + 25 && int(p[1]) > int(p[2]) + 25)
+            ++greenCardPix;
+          }
+        }
+      std::cout << "GPU AlphaTest VisBuffer parity: 1sHwMae=" << mae1Hw << " (max=" << max1Hw
+                << ") 1sSwMae=" << mae1Sw << " (max=" << max1Sw
+                << ") 2sFrontSwMae=" << mae2Fr << " (max=" << max2Fr
+                << ") 2sBackSwMae=" << mae2Bk << " (max=" << max2Bk
+                << ") greenCardPix=" << greenCardPix << " holeBgSignal=" << holeSig << " (max=" << maxHoleSig << ")\n";
+      require(greenCardPix > 1500 && holeSig > 3.0,
+              "AlphaTest card must draw opaque green strip and expose opaque SW wood block through alpha-discarded hole");
+      require(mae1Hw <= 0.5 && mae1Sw <= 0.5 && mae2Fr <= 0.5 && mae2Bk <= 0.5,
+              "AlphaTest VisBuffer (1-sided + 2-sided front/back, HW & SW background) must match legacy GBuffer within 0.5/255 MAE");
+
+      // Part B: .clod v4 rigged AlphaTest tree + top-level D6.6 octahedral impostor handoff.
+      const auto* tImpProto = Resources::loadMesh("own_tree_atest_imp.3ds");
+      require(tImpProto != nullptr && !tImpProto->attach.empty(), "own_tree_atest_imp.3ds must load");
+      const auto& tImpMesh = tImpProto->attach[0];
+      require(tImpMesh.pagedAsset != nullptr && tImpMesh.pagedAsset->hasTreeRig &&
+              tImpMesh.impostor.px == 48.f && !tImpMesh.sub.empty() &&
+              tImpMesh.sub[0].material.alpha == Material::AlphaTest,
+              ".clod v4 AlphaTest rigged tree must load with top-level impostor px=48");
+
+      VisBuffer::setAlphaTestVisBufferOverride(true);
+      VisBuffer::setSwThresholdOverride(0.f);
+      WorldView tImpView(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "TREE_IMP.ZEN");
+      auto tImpItem = tImpView.addStaticView("OWN_TREE_ATEST_IMP.3DS");
+      tImpItem.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+      services.game.view = &tImpView;
+
+      auto drawTreeImp = [&](VisualObjects::BenchImpostors mode, Tempest::Vec3 camPos) {
+        VisualObjects::benchImpostors = mode;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, -90.f});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t impTicksBase = 9000u;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = impTicksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, tImpView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        return pix;
+        };
+
+      (void)drawTreeImp(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
+      ::usleep(40000);
+      const auto t3d    = drawTreeImp(VisualObjects::BenchImpostors::Off,   {0.f, 100.f, 400.f});
+      const auto tForce = drawTreeImp(VisualObjects::BenchImpostors::Force, {0.f, 100.f, 400.f});
+      const auto tFar   = drawTreeImp(VisualObjects::BenchImpostors::Auto,  {0.f, 100.f, 1600.f});
+      const auto tBack  = drawTreeImp(VisualObjects::BenchImpostors::Auto,  {0.f, 100.f, 400.f});
+      // Compare 3D near vs forced impostor (impostor atlas is uniform solid green without the alpha hole!).
+      int maxImpDiff = 0;
+      const double maeNearVsForce = imageMae(t3d, tForce, 64, 64, 192, 192, maxImpDiff);
+      const double maeNearVsBack  = imageMae(t3d, tBack,  64, 64, 192, 192, maxImpDiff);
+      const int farGreen = greenExcess(tFar, 112, 144);
+      std::cout << "GPU .clod v4 AlphaTest tree <-> impostor: nearVsForceMae=" << maeNearVsForce
+                << " nearVsBackMae=" << maeNearVsBack << " farGreen=" << farGreen << "\n";
+      require(maeNearVsForce > 5.0 && farGreen > 100 && maeNearVsBack <= 1.0,
+              ".clod v4 AlphaTest tree must switch to impostor far away and return cleanly to 3D near");
+
+      VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+      VisBuffer::setAlphaTestVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+      device.waitIdle();
     }
   }
 

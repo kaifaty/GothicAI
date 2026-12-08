@@ -352,8 +352,11 @@ void main() {
     if((push.swEnabled & 1u) != 0u) {
       const uint pixIdx = uint(pixel.y) * push.screenW + uint(pixel.x);
       swDepthKey = visDepth32[pixIdx];
-      if(swDepthKey != 0u)
+      if(swDepthKey != 0u) {
         visId = visSwId32[pixIdx];
+        if(visId == 0u)
+          swDepthKey = 0u;
+        }
       }
     if(swDepthKey == 0u)
       visId = texelFetch(visIdTex, pixel, 0).r;
@@ -836,7 +839,8 @@ void main() {
 #endif
 
   outDiffuse.rgb = t.rgb;
-  outDiffuse.a   = flatBit ? (2.0 / 255.0) : 0.0; // Matches encodeHintBits() (bit 1 = flat landscape)
+  const int hintBits = (flatBit ? 2 : 0) | (((bucket[bucketId].extraFlags & BK2_ALPHA_TEST) != 0u) ? 4 : 0);
+  outDiffuse.a   = float(hintBits) / 255.0; // Matches encodeHintBits() (bit 1 = flat landscape, bit 2 = ATEST)
   outNormal      = encodeNormal(normal);
   outMotion      = motion;
 

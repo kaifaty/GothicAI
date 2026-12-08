@@ -28,6 +28,7 @@ class VisBuffer final {
     static bool  enabled();
     static bool  landscapeVisBufferEnabled();
     static bool  treeVisBufferEnabled();
+    static bool  alphaTestVisBufferEnabled();
     static bool  tileBinningEnabled();
     static bool  uses64BitAtomics();
     static bool  swRasterEnabled();
@@ -37,6 +38,7 @@ class VisBuffer final {
     static void  setEnabledOverride(std::optional<bool> overrideValue);
     static void  setLandscapeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
+    static void  setAlphaTestVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTileBinningOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
@@ -66,6 +68,13 @@ class VisBuffer final {
                      const DrawBuckets& buckets,
                      const ClusterPagePool& pool,
                      bool isPass2 = false);
+
+    void rasterizeAlphaTest(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                            const SceneGlobals& scene,
+                            Tempest::ZBuffer& zbuffer,
+                            const Tempest::StorageBuffer& instanceSsbo,
+                            const DrawBuckets& buckets,
+                            const ClusterPagePool& pool);
 
     void runEarlyTwoPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                          WorldView& view,
