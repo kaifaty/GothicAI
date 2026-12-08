@@ -675,7 +675,7 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
     const float curSpd = std::hypot(state.rootLinVel.x, state.rootLinVel.y);
     const bool nearEnd = (locoFrame + 32 >= int32_t(cm.length));
 
-    if(desSpd < 0.15f && cm.kind == 0) {
+    if(desSpd < 0.15f && cm.kind == 0 && curSpd < 0.70f) {
       // Stationary stand: ALWAYS stay in stand clip (never jump into stop_walk/stop_run on sway!)
       // and keep locoAnchorPos.xy LOCKED so the policy's restoring force holds upright balance.
       if(nearEnd) {
@@ -802,8 +802,8 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
           const uint8_t newKind = locoBank->locoClip(locoClipId).kind;
           if(newKind == 0) {
             locoAnchorPos = {state.rootPos.x, state.rootPos.y, state.groundZ};
-            } else if(startMovingNow) {
-            // Leaving calm stand: re-center near physical pelvis (75% sim + 25% virtual).
+            } else if(cm.kind == 0) {
+            // Leaving calm stand (move start or push-recovery): re-center near physical pelvis.
             locoAnchorPos = {
               0.75f * state.rootPos.x + 0.25f * prevRef.rootPos[0],
               0.75f * state.rootPos.y + 0.25f * prevRef.rootPos[1],

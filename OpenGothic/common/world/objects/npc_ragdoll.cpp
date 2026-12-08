@@ -55,7 +55,11 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
     bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
     return true;
     }
-  if(!isDown() && isPlayer() && isHuman()) {
+  if(!isDown() && isPlayer() && isHuman() &&
+     !mvAlgo.isTraversalActive() && bodyStateMasked() != BS_CLIMB &&
+     !mvAlgo.isInAir() && !mvAlgo.isFalling() &&
+     !mvAlgo.isJumpUp() && !mvAlgo.isClimb() &&
+     !isInWater() && !mvAlgo.isSwim() && !mvAlgo.isDive()) {
     const float horizNs = std::hypot(impulseNs.x, impulseNs.z);
     if(horizNs >= 90.f && horizNs <= 450.f && triggerParkourPushRecovery(impulseNs)) {
       bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();

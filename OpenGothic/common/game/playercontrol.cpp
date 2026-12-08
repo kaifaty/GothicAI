@@ -160,11 +160,8 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
                                          movement.turnRightLeft.value());
     return;
     }
-  if(a==Action::Dodge) {
-    if(pl!=nullptr)
-      pl->tryTriggerParkourManeuver(true);
+  if(a==Action::Dodge)
     return;
-    }
   if(pl!=nullptr && a==Action::Jump && Settings::physicsFlags().traversal)
     pl->bufferTraversalJump();
 
@@ -1121,13 +1118,6 @@ void PlayerControl::implMove(uint64_t dt) {
     const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
     const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
     pl.setParkourControlInput(fwd, str, wlk, pl.rotationRad());
-    if(ctrl[Action::Dodge]) {
-      pl.tryTriggerParkourManeuver(true);
-      ctrl[Action::Dodge] = false;
-      } else if(ctrl[Action::Jump]) {
-      pl.tryTriggerParkourManeuver(false);
-      ctrl[Action::Jump] = false;
-      }
     return;
     }
 
@@ -1155,14 +1145,6 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
-
-  if(ctrl[Action::Jump] && !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
-     !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
-     !pl.isAttackAnim() && !pl.isCasting() && !(bs==BS_JUMP && pl.isFlyAnim()) &&
-     pl.tryTriggerParkourManeuver(false)) {
-    ctrl[Action::Jump] = false;
-    return;
-    }
 
   if(Settings::physicsFlags().traversal && pl.hasBufferedTraversalJump() &&
      !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&

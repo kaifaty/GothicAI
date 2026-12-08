@@ -184,16 +184,7 @@ class Ragdoll final {
     bool attachParkourController(std::unique_ptr<Parkour::SkillRouter> router,
                                  Parkour::SkillRouter::GroundHeightFn groundZ);
     void detachParkourController();
-    bool hasParkourController() const;
-    void setParkourCommand(const Parkour::StepCommand& cmd);
-    bool requestParkourManeuver(Parkour::ManeuverKind kind, float obstacleHeightM,
-                                const Parkour::Vec3f& anchorPosPolicy, float anchorYawRad);
-    void setParkourSkillEnabled(Parkour::SkillBit bit, bool enabled);
-    bool parkourInManeuver() const;
-    uint8_t parkourActiveSkillBit() const;
-    float parkourActiveSec() const;
-    float parkourSettledUprightSec() const;
-    bool parkourIsUpright() const;
+    Parkour::RagdollController* parkourController() const;
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;
     // Rejects incompatible, nonfinite or malformed states without changing bodies.

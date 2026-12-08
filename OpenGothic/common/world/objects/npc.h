@@ -601,7 +601,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      setParkourControlInput(float forwardInput, float strafeInput, bool walkModeFlag, float facingRotRad);
     void      setParkourSkillEnabled(uint8_t skillBit, bool enabled);
     bool      isParkourSkillEnabled(uint8_t skillBit) const;
-    bool      tryTriggerParkourManeuver(bool preferRoll);
     bool      triggerParkourPushRecovery(const Tempest::Vec3& impulseNs);
     void      stopParkourSkillpacks(bool blend = true);
     struct BodyImpactWindow final {
@@ -1544,7 +1543,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                          meleeKnockdown = false;
     bool                          highFallRagdoll = false;
     bool                          parkourActive = false;
-    uint64_t                      parkourEnabledSkills = 0x7ull; // Loco | Acrobatics | Climb
+    uint64_t                      parkourEnabledSkills = 0x1ull; // Layer 5 Push-Recovery (Loco)
     float                         parkourDesiredVelX = 0.f;
     float                         parkourDesiredVelY = 0.f;
     float                         parkourDesiredYaw  = 0.f;

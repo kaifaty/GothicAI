@@ -518,6 +518,47 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isReal
   if(isRealTrained)
     require(standZ >= 0.78f, "real trained loco pack stands upright for 2.0 s at 60 Hz Jolt");
 
+  // Variant I Layer 5 Push-Recovery: apply a 90 N*s impulse (lower bound of 90..450 N*s) with only Loco enabled,
+  // simulate 2.5 s at 60 Hz Jolt, and verify balance settles upright without entering any maneuver.
+  {
+    auto& bi2 = phys.GetBodyInterface();
+    float totalMass = 0.f;
+    for(size_t i = 0; i < BodyCount; ++i)
+      totalMass += specs[i].mass;
+    const JPH::Vec3 pushImpulse(0.f, 0.f, 90.f);
+    for(size_t i = 0; i < ragdoll->GetBodyCount(); ++i) {
+      const float ratio = specs[i].mass / totalMass;
+      bi2.AddImpulse(ragdoll->GetBodyID(int(i)), pushImpulse * ratio);
+      }
+    bool recovered = false;
+    for(int sub = 0; sub < 150; ++sub) {
+      controller.setCommand(cmd);
+      controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+      phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
+      if(isRealTrained && !recovered && controller.isUpright() && controller.settledUprightSeconds() >= 0.35f) {
+        BodyObservationInput dbg;
+        probeDriver.extractObservation(*ragdoll, phys, flatGround, dbg);
+        if(dbg.rootPos.z >= 0.75f && std::hypot(dbg.rootLinVel.x, dbg.rootLinVel.y) < 0.85f) {
+          recovered = true;
+          std::printf("  [push recovered sub=%3d] z=%.3f vx=%.2f vy=%.2f settled=%.2f\n",
+                      sub, double(dbg.rootPos.z), double(dbg.rootLinVel.x), double(dbg.rootLinVel.y),
+                      double(controller.settledUprightSeconds()));
+          break;
+          }
+        }
+      }
+    BodyObservationInput pushObs;
+    require(probeDriver.extractObservation(*ragdoll, phys, flatGround, pushObs), "post-push observation finite");
+    require(std::isfinite(pushObs.rootPos.z) && pushObs.rootPos.z > 0.04f && pushObs.rootPos.z < 3.0f,
+            "post-push pelvis height sane");
+    require(!controller.inManeuver() && controller.activeSkillBit() == uint8_t(SkillBit::Loco),
+            "Push-Recovery stays in Loco without maneuver hijack");
+    if(isRealTrained) {
+      require(recovered && pushObs.rootPos.z >= 0.75f && controller.isUpright(),
+              "real trained loco pack recovers upright after 90 N*s push");
+      }
+  }
+
   // Also test 2.0 s forward walking (1.35 m/s) and verify forward progress + upright balance!
   StepCommand walkCmd;
   walkCmd.desiredVelX   = 1.35f;

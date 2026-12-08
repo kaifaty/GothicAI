@@ -2023,11 +2023,17 @@ bool Ragdoll::settled() const {
 
 bool Ragdoll::onBack() const {
   if(!valid()) return false;
-  // Carry the model's forward reference through the pelvis bind frame instead of
-  // assuming a fixed local axis; BodyAxes handles non-Gothic forward conventions too.
   const auto modelForward=impl->rig->axes.valid ? impl->rig->axes.forward : JPH::Vec3::sAxisZ();
-  const auto front=impl->rig->parts.front().bind.InversedRotationTranslation().Multiply3x3(modelForward);
-  return (impl->world->physicsSystem().GetBodyInterface().GetRotation(impl->native->GetBodyID(0))*front).GetY()>0.f;
+  const auto& bodies=impl->world->physicsSystem().GetBodyInterface();
+  float sumY=0.f; size_t hits=0;
+  for(size_t i=0;i<impl->rig->parts.size();++i) {
+    const auto r=impl->rig->parts[i].role;
+    if(i!=0 && r!=BoneRole::Pelvis && r!=BoneRole::Chest && r!=BoneRole::UpperChest && r!=BoneRole::Spine) continue;
+    const auto front=impl->rig->parts[i].bind.InversedRotationTranslation().Multiply3x3(modelForward);
+    sumY+=(bodies.GetRotation(impl->native->GetBodyID(int(i)))*front).GetY()*(r==BoneRole::Chest ? 2.f : 1.f);
+    ++hits;
+    }
+  return hits>0 && sumY>0.f;
   }
 
 void Ragdoll::activate() { if(valid()) impl->native->Activate(); }
@@ -2235,30 +2241,17 @@ void Ragdoll::endBrace() {
 bool Ragdoll::attachParkourController(std::unique_ptr<Parkour::SkillRouter> router, Parkour::SkillRouter::GroundHeightFn groundZ) {
   if(!valid() || impl->kinematic || !router || !impl->rig || !impl->rig->humanoid) return false;
   std::vector<BoneRole> roles; std::vector<JPH::Quat> bindRots; std::vector<JPH::Vec3> bindPos;
-  roles.reserve(impl->rig->parts.size()); bindRots.reserve(impl->rig->parts.size()); bindPos.reserve(impl->rig->parts.size());
-  for(const auto& p : impl->rig->parts) {
-    roles.push_back(p.role); bindRots.push_back(p.bind.GetQuaternion().Normalized()); bindPos.push_back(p.bind.GetTranslation());
-    }
-  impl->parkour = std::make_unique<Parkour::RagdollController>(std::move(router), std::move(groundZ), roles, bindRots, bindPos);
+  for(const auto& p : impl->rig->parts) { roles.push_back(p.role); bindRots.push_back(p.bind.GetQuaternion().Normalized()); bindPos.push_back(p.bind.GetTranslation()); }
+  impl->parkour=std::make_unique<Parkour::RagdollController>(std::move(router),std::move(groundZ),roles,bindRots,bindPos);
   setAllowSleeping(false);
-  impl->parkour->fixedStep(0.f, *impl->native, impl->world->physicsSystem());
+  impl->parkour->fixedStep(0.f,*impl->native,impl->world->physicsSystem());
   return true;
   }
-void Ragdoll::detachParkourController() { if(impl) impl->parkour.reset(); }
-bool Ragdoll::hasParkourController() const { return valid() && impl->parkour!=nullptr; }
-void Ragdoll::setParkourCommand(const Parkour::StepCommand& cmd) { if(hasParkourController()) impl->parkour->setCommand(cmd); }
-bool Ragdoll::requestParkourManeuver(Parkour::ManeuverKind kind, float obstacleHeightM,
-                                     const Parkour::Vec3f& anchorPosPolicy, float anchorYawRad) {
-  return hasParkourController() && impl->parkour->requestManeuver(kind, obstacleHeightM, anchorPosPolicy, anchorYawRad);
+void Ragdoll::detachParkourController() {
+  const bool had=impl && impl->parkour!=nullptr; if(impl) impl->parkour.reset();
+  if(had && valid() && !impl->kinematic) impl->startFade(impl->world->physicsSystem());
   }
-void Ragdoll::setParkourSkillEnabled(Parkour::SkillBit bit, bool enabled) {
-  if(hasParkourController()) impl->parkour->setSkillEnabled(bit, enabled);
-  }
-bool Ragdoll::parkourInManeuver() const { return hasParkourController() && impl->parkour->inManeuver(); }
-uint8_t Ragdoll::parkourActiveSkillBit() const { return hasParkourController() ? impl->parkour->activeSkillBit() : 0; }
-float Ragdoll::parkourActiveSec() const { return hasParkourController() ? impl->parkour->activeSeconds() : 0.f; }
-float Ragdoll::parkourSettledUprightSec() const { return hasParkourController() ? impl->parkour->settledUprightSeconds() : 0.f; }
-bool Ragdoll::parkourIsUpright() const { return hasParkourController() && impl->parkour->isUpright(); }
+Parkour::RagdollController* Ragdoll::parkourController() const { return valid() ? impl->parkour.get() : nullptr; }
 
 std::vector<RagdollBrace::MotorProbe> Ragdoll::motorProbes() const {
   if(!valid() || impl->kinematic) return {};
@@ -2525,40 +2518,13 @@ float Ragdoll::speciesMass(std::string_view name) {
   std::string normalized(name);
   for(char& c:normalized) c=char(std::toupper(static_cast<unsigned char>(c)));
   name=normalized;
-  if(named(name,"TROLL")) return 600.f;
-  if(named(name,"GOLEM") || named(name,"STONEGUARDIAN")) return 500.f;
-  if(named(name,"SHADOW")) return 250.f;
-  if(named(name,"DRAGONSNAPPER")) return 120.f;
-  if(named(name,"DRAGON")) return 2000.f;
-  if(named(name,"DEMON")) return 200.f;
-  if(named(name,"DRACONIAN")) return 100.f;
-  if(named(name,"ORCBITER")) return 45.f;
-  if(named(name,"ORC")) return 150.f;
-  if(named(name,"WARG")) return 60.f;
-  if(named(name,"WOLF")) return 40.f;
-  if(named(name,"SCAVENGER")) return 45.f;
-  if(named(name,"MOLERAT")) return 30.f;
-  if(named(name,"GOBBO") || named(name,"GOBLIN")) return 18.f;
-  if(named(name,"SKELETON")) return 45.f;
-  if(named(name,"SNAPPER")) return 90.f;
-  if(named(name,"LURKER")) return 80.f;
-  if(named(name,"RAZOR")) return 75.f;
-  if(named(name,"ALLIGATOR")) return 250.f;
-  if(named(name,"BLATTCRAWLER")) return 80.f;
-  if(named(name,"CRAWLER")) return 120.f;
-  if(named(name,"BLOODFLY")) return 5.f;
-  if(named(name,"GIANT_BUG")) return 5.f;
-  if(named(name,"GIANT_RAT")) return 10.f;
-  if(named(name,"HARPIE")) return 40.f;
-  if(named(name,"IRRLICHT") || named(name,"SWARM")) return 1.f;
-  if(named(name,"KEILER")) return 100.f;
-  if(named(name,"MEATBUG")) return .5f;
-  if(named(name,"SHEEP")) return 50.f;
-  if(named(name,"STONEPUMA")) return 80.f;
-  if(named(name,"SWAMPDRONE")) return 10.f;
-  if(named(name,"SWAMPRAT")) return 15.f;
-  if(named(name,"SWAMPSHARK")) return 300.f;
-  if(named(name,"WARAN")) return 80.f;
-  if(named(name,"ZOMBIE") || named(name,"ZOM")) return 75.f;
+  static constexpr struct { std::string_view key; float mass; } table[] = {
+    {"TROLL",600.f}, {"GOLEM",500.f}, {"STONEGUARDIAN",500.f}, {"SHADOW",250.f}, {"DRAGONSNAPPER",120.f}, {"DRAGON",2000.f}, {"DEMON",200.f}, {"DRACONIAN",100.f},
+    {"ORCBITER",45.f}, {"ORC",150.f}, {"WARG",60.f}, {"WOLF",40.f}, {"SCAVENGER",45.f}, {"MOLERAT",30.f}, {"GOBBO",18.f}, {"GOBLIN",18.f},
+    {"SKELETON",45.f}, {"SNAPPER",90.f}, {"LURKER",80.f}, {"RAZOR",75.f}, {"ALLIGATOR",250.f}, {"BLATTCRAWLER",80.f}, {"CRAWLER",120.f}, {"BLOODFLY",5.f},
+    {"GIANT_BUG",5.f}, {"GIANT_RAT",10.f}, {"HARPIE",40.f}, {"IRRLICHT",1.f}, {"SWARM",1.f}, {"KEILER",100.f}, {"MEATBUG",.5f}, {"SHEEP",50.f},
+    {"STONEPUMA",80.f}, {"SWAMPDRONE",10.f}, {"SWAMPRAT",15.f}, {"SWAMPSHARK",300.f}, {"WARAN",80.f}, {"ZOMBIE",75.f}, {"ZOM",75.f},
+    };
+  for(const auto& e:table) if(named(name,e.key)) return e.mass;
   return 75.f;
   }
