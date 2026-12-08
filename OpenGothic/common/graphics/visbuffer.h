@@ -29,7 +29,12 @@ class VisBuffer final {
     static bool  landscapeVisBufferEnabled();
     static bool  treeVisBufferEnabled();
     static bool  alphaTestVisBufferEnabled();
+    static bool  alphaTestEarlyRejectEnabled();
+    static bool  alphaTestSwEnabled();
+    static float alphaTestSwThresholdPx();
+    static float effectiveAlphaTestSwThresholdPx();
     static bool  tileBinningEnabled();
+    static bool  foliageBinEnabled();
     static bool  uses64BitAtomics();
     static bool  swRasterEnabled();
     static float swThresholdPx();
@@ -39,7 +44,11 @@ class VisBuffer final {
     static void  setLandscapeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setAlphaTestVisBufferOverride(std::optional<bool> overrideValue);
+    static void  setAlphaTestEarlyRejectOverride(std::optional<bool> overrideValue);
+    static void  setAlphaTestSwOverride(std::optional<bool> overrideValue);
+    static void  setAlphaTestSwThresholdOverride(std::optional<float> overridePx);
     static void  setTileBinningOverride(std::optional<bool> overrideValue);
+    static void  setFoliageBinOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
     bool activeThisFrame() const { return activeThisFrame_; }

@@ -77,11 +77,19 @@ void main() {
       }
     N = normalize(N + vec3(0.0, 0.04, 0.0));
 
-    // Gently harmonize green foliage & stems with local ground tone while preserving vivid blossoms
+    // Harmonize green foliage & stems with Gothic's warm olive meadow tone while keeping flower petals vivid
     const float isGreen  = clamp(texO.a, 0.0, 1.0);
-    const float gLuma    = max(dot(inColor.rgb, vec3(0.30, 0.59, 0.11)), 0.04);
-    const float harmK    = clamp(gLuma / 0.14, 0.62, 1.28);
-    const vec3  folCol   = mix(albL * harmK, albL * (0.62 + 0.38 * (inColor.rgb / max(gLuma, 0.06)) * harmK), 0.32);
+    const float gLuma    = max(dot(inColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.025);
+    const vec3  gChroma  = inColor.rgb / max(gLuma, 0.04);
+    // Pull only excess cold green (G > 1.05*R) toward warm olive chlorophyll; neutral buds/petals stay clean
+    const float gOver    = max(albL.g - albL.r * 1.05, 0.0);
+    const vec3  olive    = vec3(albL.r + gOver * 0.30, albL.g - gOver * 0.58, albL.b * mix(0.72, 0.45, clamp(gOver * 6.0, 0.0, 1.0)));
+    const vec3  folHarm  = mix(olive, olive * mix(vec3(1.0), gChroma, 0.52), 0.58);
+    // Softly cap overly bright green foliage tiles (e.g. plantain rosette at 0.29G) so no clump glows above the meadow
+    const float folLuma  = max(dot(folHarm, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    const float lumaCap  = folLuma > 0.10 ? (0.10 + (folLuma - 0.10) * 0.30) / folLuma : 1.0;
+    const float harmK    = clamp(gLuma / 0.11, 0.56, 1.12);
+    const vec3  folCol   = folHarm * (harmK * lumaCap);
     const float rootK    = (partsOff & GrassPartRoot)!=0u ? 1.0 : mix(0.50, 1.0, smoothstep(0.0, 0.28, t));
     const float jitter   = inColor.a;
     color   = min(mix(albL, folCol, isGreen) * (jitter * rootK * (1.0 + inPbr.z * t)), vec3(1.0));

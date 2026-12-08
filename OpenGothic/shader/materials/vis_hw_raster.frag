@@ -39,7 +39,7 @@ layout(push_constant, std430) uniform UboPush {
   uint clusterOffset;
   uint screenW;
   uint screenH;
-  uint clusterCount; // low 8 bits: indirect count word; bit 8: swActive32 (Metal); bit 9: doMaterialMaps
+  uint clusterCount; // low 8 bits: indirect count word; bit 8: swActive32 (Metal); bit 9: doMaterialMaps; bit 10: earlyReject
   } push;
 #endif
 
@@ -74,6 +74,25 @@ void main() {
   if(px >= push.screenW || py >= push.screenH)
     discard;
 
+  const uint pixIdx      = py * push.screenW + px;
+  const uint depthKey    = 0xFFFFFFFFu - floatBitsToUint(clamp(gl_FragCoord.z, 0.0, 1.0));
+  const bool earlyReject = (push.clusterCount & 1024u) != 0u;
+#if defined(VISBUF_64)
+  if(earlyReject) {
+    if(gl_FragCoord.z > texelFetch(zbuffer, ivec2(px, py), 0).r)
+      discard;
+    if(depthKey <= uint(visBuf64[pixIdx] >> 32ul))
+      discard;
+    }
+#else
+  uint swDepthKey = 0u;
+  if(earlyReject && (push.clusterCount & 256u) != 0u) {
+    swDepthKey = visDepth32[pixIdx];
+    if(swDepthKey != 0u && depthKey < swDepthKey)
+      discard;
+    }
+#endif
+
   const Bucket b = bucket[visBucketId];
   vec2 texAnim = vec2(0.0);
   if(b.texAniMapDirPeriod.x != 0)
@@ -95,19 +114,17 @@ void main() {
 #if defined(VISBUF_64)
   // Without early_fragment_tests, hardware depth test runs after SSBO atomics; reject occluded
   // fragments against read-only zbuffer (landscape + legacy Hi-Z occluders) before atomicMax.
-  if(gl_FragCoord.z > texelFetch(zbuffer, ivec2(px, py), 0).r)
+  if(!earlyReject && gl_FragCoord.z > texelFetch(zbuffer, ivec2(px, py), 0).r)
     discard;
-  const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(clamp(gl_FragCoord.z, 0.0, 1.0));
   const uint payload  = visClusterAndPrim | (gl_FrontFacing ? 64u : 0u);
   const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
-  atomicMax(visBuf64[py * push.screenW + px], packed);
+  atomicMax(visBuf64[pixIdx], packed);
 #else
   if((push.clusterCount & 256u) != 0u) {
-    const uint pixIdx = py * push.screenW + px;
-    const uint swDepthKey = visDepth32[pixIdx];
+    if(!earlyReject)
+      swDepthKey = visDepth32[pixIdx];
     if(swDepthKey != 0u) {
-      const uint myDepthKey = 0xFFFFFFFFu - floatBitsToUint(clamp(gl_FragCoord.z, 0.0, 1.0));
-      if(myDepthKey < swDepthKey)
+      if(!earlyReject && depthKey < swDepthKey)
         discard;
       visSwId32[pixIdx] = 0u;
       }

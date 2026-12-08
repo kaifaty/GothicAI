@@ -46,25 +46,15 @@
 
 ## Оптимизации Фазы 6
 
-### Этап 6.1 — `VisBuffer-AlphaTest` (pre-texture reject + SW Compute AlphaTest) и 4-я корзина `VIS_RESOLVE_FOLIAGE`
+### Этап 6.1 — `VisBuffer-AlphaTest` (pre-texture reject + SW Compute AlphaTest) и 4-я корзина `VIS_RESOLVE_FOLIAGE` — **ЗАВЕРШЁН**
 
-- **Цель:** срезать `VisBuffer-HW-AlphaTest` в лесах (`2,68…6,48 мс`) на **`−2,0…4,0 мс`** и разгрузить `VisBuffer-Resolve` (`1,42 мс` в `view-1` леса и `view-1-closeup`).
-- **Модули:** `OpenGothic/shader/materials/{vis_hw_raster.frag,vis_sw_raster.comp,vis_tile_classify.comp,vis_resolve.frag,cluster_bvh_eval.comp,cluster_page_cull.comp,vis_hiz_retest.comp}`, `OpenGothic/common/graphics/{visbuffer.*,clusterpagepool.*,shaders.*,renderer_settings.cpp}`, `OpenGothic/shader/CMakeLists.txt`.
-- **Подшаги:**
-  1. **6.1a — Pre-texture depth/VisBuf64 reject (`vis_hw_raster.frag` `-DATEST`):**
-     - На Vulkan (`VISBUF_64`): перенести проверку `gl_FragCoord.z > texelFetch(zbuffer, ivec2(px, py), 0).r` и добавить раннюю проверку `depthKey <= uint(visBuf64[pixIdx] >> 32ul)` **строго до** `texture(sampler2D(textureMain[tId], ...))`.
-     - На Metal (`VISBUF_ATT`): проверять `swDepthKey` (`visDepth32[pixIdx]`) **до** выборки текстуры (отбрасывая заведомо закрытые SW-геометрией фрагменты без texture fetch).
-     - Оценить увеличение `visPayloadCap_` (`524 288 → 1 048 576` при `clusterPoolMb ≥ 256` или динамический рост) для устранения перелива `view-3/4` леса обратно в `GBuffer`.
-  2. **6.1b — SW Compute AlphaTest (`vis_sw_raster_at64.comp` / `vis_sw_raster_at32_{depth,id}.comp`):**
-     - Добавить маршрутизацию мелких (`max(pxSize) <= effAtSwPx`, default `12–16` пкс, строго перед `znear`) кластеров `BK2_ALPHA_TEST` в compute SW-растеризатор с интерполяцией `uv`, аналитическим `mip` (из экранных производных треугольника), `BK_HASHED_ALPHA` и ранним тестом `depthKey <= curDepthKey` **до** выборки текстуры (убирает `2×2` HW quad overdraw на хвое).
-     - Переключатель: `OPENGOTHIC_VISBUFFER_ATEST_SW=0|1` / `[INTERNAL] visBufferAlphaTestSw` (default `1`).
-  3. **6.1c — 4-я корзина `VIS_RESOLVE_FOLIAGE` в `vis_tile_classify` + `vis_resolve`:**
-     - Задействовать зарезервированный бит 3 (`TILE_FOLIAGE_BIT`) в `vis_tile_classify.comp` для пикселей с `rigPoseRef != 0` / `BK_FOLIAGE` / `BK_CROWN` / `BK2_ALPHA_TEST` без `BK2_DISPLACEMENT` / `BK_PARALLAX` / `BK_ANTITILE` / `BK_PROJECTION` / `BK_WINDOW`.
-     - Собрать облегчённую пермутацию `VIS_RESOLVE_FOLIAGE` (ветровая деформация + листва/кроны/SSS + `ATEST` hint, но **без** дисплейсмента, POM, антитайлинга, проекций, окон и `landscape_blend`) — снижает давление VGPR на `view-1/5` леса и освобождает `VIS_RESOLVE_HEAVY` под дисплейсмент/POM.
-- **Ожидаемый выигрыш:** **`−2,0…4,0 мс`** в `perf-trees.bench` (`view-1/2/3/5`), **`−0,2…0,4 мс`** в `VisBuffer-Resolve` леса; `0` регрессий в городе.
-- **Риски и проверки:**
-  - *Риск:* расхождение выбора мип-уровня в SW Compute AlphaTest (нет аппаратных `dFdx/dFdy`) → использовать точные аналитические производные UV по экранным барицентрикам (`visQuadDerivative`) + проверить `MAE ≤ 0,5/255` на `perf-trees.bench` и `gothic-mesh-impostor-test --gpu` (Metal + Vulkan).
-  - *Бюджет замеров:* 3 прогона `perf-trees.bench` (`off` / `6.1a` / `6.1a+b+c`) + 2 детерминированных (`TAA=0`) ≈ 12 мин на `ryzen-win`.
+- **Цель:** срезать `VisBuffer-HW-AlphaTest` в лесах (`2,68…6,48 мс`) и разгрузить `VisBuffer-Resolve` (`1,42 мс` в `view-1` леса и `view-1-closeup`).
+- **Модули:** `OpenGothic/shader/materials/{vis_hw_raster.frag,vis_sw_raster.comp,vis_tile_classify.comp,vis_resolve.frag,cluster_bvh_common.glsl,cluster_bvh_eval.comp,cluster_page_cull.comp,vis_hiz_retest.comp}`, `OpenGothic/common/graphics/{visbuffer.*,clusterpagepool.*,shaders.*,renderer_settings.cpp}`, `OpenGothic/shader/CMakeLists.txt`.
+- **Реализация и решение по подшагам:**
+  1. **6.1a — Pre-texture depth/VisBuf64 reject (`OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT=1`) + размер очередей (`visPayloadCap_`):** в `vis_hw_raster.frag` (`-DATEST`) ранняя проверка `zbuffer` + `visBuf64` (Vulkan) / `visDepth32` (Metal) до выборки текстуры; `visPayloadCap_` увеличен до `1 048 576` при `clusterPoolMb ≥ 256` (`OPENGOTHIC_VIS_PAYLOAD_CAP`), что убрало перелив `view-3/4` леса обратно в `GBuffer`.
+  2. **6.1b — SW Compute AlphaTest (`vis_sw_raster_at64.comp` / `vis_sw_raster_at32_{depth,id}.comp`, `OPENGOTHIC_VISBUFFER_ATEST_SW=0` opt-in, `_PX=16`):** код и GPU-тесты реализованы и верифицированы (`MAE = 0` на Metal/Vulkan), но замер на RTX 3080 (`perf-trees.bench`) показал чистое замедление `+0,133…+0,443 мс` против HW Mesh Shaders + TMU с 6.1a, поэтому переключатель по умолчанию установлен в **`0` (opt-in)**.
+  3. **6.1c — 4-я корзина `VIS_RESOLVE_FOLIAGE` (`OPENGOTHIC_VIS_FOLIAGE_BIN=1`):** задействован `TILE_FOLIAGE_BIT = 8u` в `vis_tile_classify.comp` и собрана облегчённая пермутация `VIS_RESOLVE_FOLIAGE` в `vis_resolve.frag`.
+- **Итоги приёмки ([подробный отчёт](../reports/engine/2026-12-08-nanite-phase6/README.md#этап-61--visbuffer-alphatest-и-4-я-корзина-vis_resolve_foliage)):** на `ryzen-win` RTX 3080 `perf-trees.bench` (`1440p`) — `−1,674 мс` (`−8,5 %`, `view-1`) и `−1,467 мс` (`−8,1 %`, `view-5`), `VisBuffer-HW-AlphaTest` `−20,6…−20,8 %`, `VisBuffer-Resolve` `−19,0…−22,6 %`, `GBuffer` `view-3` `−0,725 мс` (0 перелива); `highpoly-nanite.bench` — `0` регрессий (`10,011 / 9,460 / 10,122 мс`); Metal `gothic-mesh-impostor-test --gpu` (`MS=1/0`, `3 097` пров.) — PASS.
 
 ---
 
@@ -183,3 +173,4 @@ flowchart LR
 ## Журнал
 
 - **2026-12-08 (постановка плана Фазы 6 после PR #2134):** по результатам профилирования `ryzen-win` RTX 3080 (`2560×1440`) на `highpoly-nanite`, `perf-harbour-night` и `perf-trees.bench` зафиксирован 5-этапный план следующих оптимизаций рендера (`6.1` AlphaTest pre-texture reject / SW / `VIS_RESOLVE_FOLIAGE`, `6.2` объединённый `OpaqueLighting`, `6.3` `GI-Alloc` 2×2 + active-probe `GI-Lighting`, `6.4` half-res отражения + VSM zero-skip + `Update globals`, `6.5` CPU `encode_record`).
+- **2026-12-08 (Этап 6.1 завершён):** реализованы 6.1a (`OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT=1` + `visPayloadCap_=1 048 576`), 6.1b (`OPENGOTHIC_VISBUFFER_ATEST_SW=0` opt-in по результатам замера на RTX 3080: `+0,133…+0,443 мс` из-за дивергентного `textureGrad` в compute против HW Mesh Shaders) и 6.1c (`OPENGOTHIC_VIS_FOLIAGE_BIN=1`, 4-я корзина `VIS_RESOLVE_FOLIAGE`). На `ryzen-win` `perf-trees.bench` (1440p) получено **`−1,67 мс`** (`view-1`, `−8,5 %`) и **`−1,47 мс`** (`view-5`, `−8,1 %`), `VisBuffer-Resolve` ускорен на **`−19,0…22,6 %`**, `highpoly-nanite` без регрессий (`10,011 / 9,460 / 10,122 мс`), Metal `gothic-mesh-impostor-test --gpu` (`MS=1/0`, `3 097` пров.) пройден. [Отчёт 6.1](../reports/engine/2026-12-08-nanite-phase6/README.md#этап-61--visbuffer-alphatest-и-4-я-корзина-vis_resolve_foliage).
