@@ -290,6 +290,78 @@ void writePatternedAlphaDds(const std::filesystem::path& path, uint32_t size) {
   require(bool(out), "unable to write patterned alpha DDS " + path.string());
   }
 
+// Multi-mip DXT5 AlphaTest DDS (64x64 with full mip chain) where mip 0..1 is opaque green (alpha=255)
+// on the left/right checkerboard and mip 2..6 transitions to alpha=0 on one quadrant so oblique/foreshortened
+// triangles strongly exercise textureGrad() mip selection parity vs HW texture(..., mipBias).
+void writeMultiMipAlphaDds(const std::filesystem::path& path, uint32_t size) {
+  std::filesystem::create_directories(path.parent_path());
+  uint32_t mipCount = 1u;
+  for(uint32_t s = size; s > 1u; s >>= 1u)
+    ++mipCount;
+
+  auto makeBlock = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    std::array<uint8_t, 16> blk {};
+    blk[0] = a;
+    blk[1] = a;
+    const uint16_t c565 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    blk[8]  = uint8_t(c565 & 0xFFu);
+    blk[9]  = uint8_t(c565 >> 8u);
+    blk[10] = blk[8];
+    blk[11] = blk[9];
+    return blk;
+    };
+
+  size_t payloadBytes = 0;
+  uint32_t mw = size, mh = size;
+  for(uint32_t m = 0; m < mipCount; ++m) {
+    payloadBytes += size_t((mw + 3u) / 4u) * size_t((mh + 3u) / 4u) * 16u;
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);
+  putWord(3,  size);
+  putWord(4,  size);
+  putWord(5,  ((size + 3u) / 4u) * ((size + 3u) / 4u) * 16u);
+  putWord(7,  mipCount);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x35545844u); // "DXT5"
+  putWord(27, 0x401008u);
+
+  size_t off = 128;
+  mw = size;
+  mh = size;
+  for(uint32_t m = 0; m < mipCount; ++m) {
+    const uint32_t bxCount = (mw + 3u) / 4u;
+    const uint32_t byCount = (mh + 3u) / 4u;
+    for(uint32_t by = 0; by < byCount; ++by) {
+      for(uint32_t bx = 0; bx < bxCount; ++bx) {
+        const bool leftHalf = (bx * 2u < bxCount);
+        const uint8_t alpha = (m <= 1u) ? (leftHalf ? 255u : 0u)
+                            : (m == 2u) ? (leftHalf ? 180u : 60u)
+                                        : 0u;
+        const auto blk = (alpha >= 128u) ? makeBlock(45, 195, 65, alpha) : makeBlock(255, 0, 255, alpha);
+        std::memcpy(bytes.data() + off, blk.data(), 16);
+        off += 16;
+        }
+      }
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write multi-mip alpha DDS " + path.string());
+  }
+
 // Builds a hard-edge 90-degree subdivided stone cube GLB (6 faces x side x side) in metres
 // so ClusterPages encodes ClusterFlagSmoothNormal on edges/corners for Step 3.2 GPU crack testing.
 void writeHardCubeGlb(const std::filesystem::path& path, std::string_view matName, uint16_t gridN) {
@@ -481,6 +553,7 @@ struct Fixture {
   std::filesystem::path treeRigGlb;
   std::filesystem::path atest1sGlb;
   std::filesystem::path atest2sGlb;
+  std::filesystem::path atestMipGlb;
   std::filesystem::path treeAtestImpGlb;
   std::filesystem::path clod;
   std::filesystem::path winClod;
@@ -488,6 +561,7 @@ struct Fixture {
   std::filesystem::path treeRigClod;
   std::filesystem::path atest1sClod;
   std::filesystem::path atest2sClod;
+  std::filesystem::path atestMipClod;
   std::filesystem::path treeAtestImpClod;
   std::filesystem::path lodGlb;
   std::filesystem::path atlasAlbedo;
@@ -507,6 +581,7 @@ struct Fixture {
     treeRigGlb = content / "meshes/prop/tree-rig.glb";
     atest1sGlb = content / "meshes/prop/atest-1s.glb";
     atest2sGlb = content / "meshes/prop/atest-2s.glb";
+    atestMipGlb = content / "meshes/prop/atest-mip.glb";
     treeAtestImpGlb = content / "meshes/prop/tree-atest-imp.glb";
     clod = content / "meshes/prop/grid.clod";
     winClod = content / "meshes/prop/grid-win.clod";
@@ -514,6 +589,7 @@ struct Fixture {
     treeRigClod = content / "meshes/prop/tree-rig.clod";
     atest1sClod = content / "meshes/prop/atest-1s.clod";
     atest2sClod = content / "meshes/prop/atest-2s.clod";
+    atestMipClod = content / "meshes/prop/atest-mip.clod";
     treeAtestImpClod = content / "meshes/prop/tree-atest-imp.clod";
     lodGlb = content / "meshes/prop/lod1.glb";
     atlasAlbedo = content / "meshes/prop/atlas-albedo.dds";
@@ -527,6 +603,7 @@ struct Fixture {
     writeDxt5Dds(content / "materials/disp-stone.dds", 16, 16, 1, 205, 130, 65, 255);
     writeDxt5Dds(content / "materials/tree-needles.dds", 16, 16, 1, 52, 132, 56, 255);
     writePatternedAlphaDds(content / "materials/atest-card.dds", 16);
+    writeMultiMipAlphaDds(content / "materials/atest-mip.dds", 64);
     writeDxt1Dds(content / "materials/ls-ground.dds", 16, 16, 92, 138, 66);
     writeDxt1Dds(content / "materials/ls-stone.dds", 16, 16, 148, 136, 122);
     writePatternedHeightOrmDds(content / "materials/disp-orm.dds", 64);
@@ -549,6 +626,7 @@ struct Fixture {
     writeGridGlb(treeRigGlb, "OWN_TREE_NEEDLES", 21);
     writeGridGlb(atest1sGlb, "OWN_ATEST_1S_MAT", 21, "MASK");
     writeGridGlb(atest2sGlb, "OWN_ATEST_2S_MAT", 21, "MASK");
+    writeGridGlb(atestMipGlb, "OWN_ATEST_MIP_MAT", 21, "MASK");
     writeGridGlb(treeAtestImpGlb, "OWN_TREE_ATEST_MAT", 21, "MASK");
 
     // Build real .clod cluster hierarchies beside grid.glb and grid-win.glb.
@@ -611,6 +689,7 @@ struct Fixture {
       };
     buildAtestClod(atest1sGlb, atest1sClod);
     buildAtestClod(atest2sGlb, atest2sClod);
+    buildAtestClod(atestMipGlb, atestMipClod);
 
     // Phase 4.1: build a rigged wind tree .clod v4 sidecar and verify full v4 roundtrip.
     {
@@ -694,6 +773,7 @@ struct Fixture {
              R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
              R"("OWN_ATEST_1S_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds"},)"
              R"("OWN_ATEST_2S_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip"},)"
+             R"("OWN_ATEST_MIP_MAT.TGA":{"albedo":"atest-mip.dds","orm":"orm.dds","two_sided":"flip"},)"
              R"("OWN_TREE_ATEST_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip",)"
              R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
              R"("OWN_LS_GROUND.TGA":{"albedo":"ls-ground.dds","orm":"orm.dds"},)"
@@ -842,6 +922,7 @@ void runGpuTest(const Fixture& fx) {
                R"("OWN_TREE_RIG":{"glb":"prop/tree-rig.glb"},)"
                R"("OWN_ATEST_1S":{"glb":"prop/atest-1s.glb"},)"
                R"("OWN_ATEST_2S":{"glb":"prop/atest-2s.glb"},)"
+               R"("OWN_ATEST_MIP":{"glb":"prop/atest-mip.glb"},)"
                R"("OWN_TREE_ATEST_IMP":{"glb":"prop/tree-atest-imp.glb","impostor":{)"
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
 
@@ -1892,6 +1973,309 @@ void runGpuTest(const Fixture& fx) {
               ".clod v4 AlphaTest tree must switch to impostor far away and return cleanly to 3D near");
 
       VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+      VisBuffer::setAlphaTestVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+      device.waitIdle();
+    }
+
+    // Phase 6.1 contract:
+    //   6.1a: Pre-texture occluder reject parity (earlyReject=1 vs 0) with opaque occluder in front + bg through alpha-0 hole.
+    //   6.1b: SW Compute AlphaTest parity (vis_sw_raster_at* vs HW-AT and legacy GBuffer) + visPayloadCapacity >= 1048576.
+    //   6.1c: VIS_RESOLVE_FOLIAGE 4th tile bin parity (foliageBin=1 vs unbinned and vs 3-bin fallback).
+    {
+      // 6.1a + 6.1b: AlphaTest early reject & SW Compute AlphaTest.
+      auto renderStage61At = [&](const char* atMesh, bool atVisOn, bool earlyRejectOn, bool atSwOn,
+                                 float swPx, float atSwPx, bool withFrontOcc,
+                                 Tempest::Vec3 camPos, float yawDeg, float bgZ, float occZ) -> Tempest::Pixmap {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setAlphaTestVisBufferOverride(atVisOn);
+        VisBuffer::setAlphaTestEarlyRejectOverride(earlyRejectOn);
+        VisBuffer::setAlphaTestSwOverride(atSwOn);
+        VisBuffer::setAlphaTestSwThresholdOverride(atSwPx);
+        VisBuffer::setSwThresholdOverride(swPx);
+        Displacement::setEnabled(false);
+        VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Off;
+
+        WorldView sView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "ATEST_61.ZEN");
+        auto bg = sView.addStaticView("OWN_PROP.3DS");
+        Tempest::Matrix4x4 mBg = Tempest::Matrix4x4::mkIdentity();
+        mBg.translate(0.f, 0.f, bgZ);
+        bg.setObjMatrix(mBg);
+
+        MeshObjects::Mesh occ;
+        if(withFrontOcc) {
+          occ = sView.addStaticView("OWN_PROP.3DS");
+          Tempest::Matrix4x4 mOcc = Tempest::Matrix4x4::mkIdentity();
+          mOcc.translate(-40.f, -50.f, occZ);
+          occ.setObjMatrix(mOcc);
+          }
+
+        auto card = sView.addStaticView(atMesh);
+        card.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+        services.game.view = &sView;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t ticksBase = 5000u;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, sView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        device.waitIdle();
+        return pix;
+        };
+
+      // Warm up paged assets so all comparisons evaluate the identical resident cut.
+      (void)renderStage61At("OWN_ATEST_1S.3DS", true, true, true, 64.f, 64.f, true, {0.f, 100.f,  420.f}, -90.f, -80.f, 60.f);
+      (void)renderStage61At("OWN_ATEST_2S.3DS", true, true, true, 64.f, 64.f, true, {0.f, 100.f,  420.f}, -90.f, -80.f, 60.f);
+      (void)renderStage61At("OWN_TREE_ATEST_IMP.3DS", true, true, true, 64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      ::usleep(40000);
+
+      // 6.1a: Pre-texture occluder reject parity (earlyReject=true vs false) under both swPx=0 and swPx=64.
+      const auto er1HwOn  = renderStage61At("OWN_ATEST_1S.3DS", true, true,  false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er1HwOff = renderStage61At("OWN_ATEST_1S.3DS", true, false, false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er1SwOn  = renderStage61At("OWN_ATEST_1S.3DS", true, true,  false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er1SwOff = renderStage61At("OWN_ATEST_1S.3DS", true, false, false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2HwOn  = renderStage61At("OWN_ATEST_2S.3DS", true, true,  false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2HwOff = renderStage61At("OWN_ATEST_2S.3DS", true, false, false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2SwOn  = renderStage61At("OWN_ATEST_2S.3DS", true, true,  false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2SwOff = renderStage61At("OWN_ATEST_2S.3DS", true, false, false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+
+      int maxEr1Hw = 0, maxEr1Sw = 0, maxEr2Hw = 0, maxEr2Sw = 0;
+      const double maeEr1Hw = imageMae(er1HwOn, er1HwOff, 0, 0, 256, 256, maxEr1Hw);
+      const double maeEr1Sw = imageMae(er1SwOn, er1SwOff, 0, 0, 256, 256, maxEr1Sw);
+      const double maeEr2Hw = imageMae(er2HwOn, er2HwOff, 0, 0, 256, 256, maxEr2Hw);
+      const double maeEr2Sw = imageMae(er2SwOn, er2SwOff, 0, 0, 256, 256, maxEr2Sw);
+
+      std::cout << "GPU Stage 6.1a early-reject parity: 1sHwMae=" << maeEr1Hw << " (max=" << maxEr1Hw
+                << ") 1sSwMae=" << maeEr1Sw << " (max=" << maxEr1Sw
+                << ") 2sHwMae=" << maeEr2Hw << " (max=" << maxEr2Hw
+                << ") 2sSwMae=" << maeEr2Sw << " (max=" << maxEr2Sw << ")\n";
+      require(maeEr1Hw <= 0.01 && maxEr1Hw == 0 &&
+              maeEr1Sw <= 0.01 && maxEr1Sw == 0 &&
+              maeEr2Hw <= 0.01 && maxEr2Hw == 0 &&
+              maeEr2Sw <= 0.01 && maxEr2Sw == 0,
+              "Stage 6.1a earlyReject=1 must match earlyReject=0 bit-for-bit across 1S/2S and HW/SW occluders");
+
+      // 6.1b: SW Compute AlphaTest parity vs HW-AT and legacy GBuffer, plus visPayloadCapacity >= 1048576.
+      if(ClusterPagePool::poolBudgetMb() >= 256u) {
+        require(ClusterPagePool::inst().visPayloadCapacity() >= 1048576u,
+                "Stage 6.1a ClusterPagePool::visPayloadCapacity must be >= 1048576 when poolBudgetMb >= 256");
+        }
+
+      const auto sw1AtSw  = renderStage61At("OWN_ATEST_1S.3DS", true,  true, true,  64.f, 64.f, true,  {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw1AtHw  = renderStage61At("OWN_ATEST_1S.3DS", true,  true, false, 64.f, 64.f, true,  {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw1Leg   = renderStage61At("OWN_ATEST_1S.3DS", false, true, false, 64.f, 64.f, true,  {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+
+      const auto sw2FrSw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, true,  64.f, 64.f, false, {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw2FrHw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, false, 64.f, 64.f, false, {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw2FrLeg = renderStage61At("OWN_ATEST_2S.3DS", false, true, false, 64.f, 64.f, false, {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+
+      const auto sw2BkSw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, true,  64.f, 64.f, false, {0.f, 100.f, -420.f},  90.f,  80.f, -60.f);
+      const auto sw2BkHw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, false, 64.f, 64.f, false, {0.f, 100.f, -420.f},  90.f,  80.f, -60.f);
+      const auto sw2BkLeg = renderStage61At("OWN_ATEST_2S.3DS", false, true, false, 64.f, 64.f, false, {0.f, 100.f, -420.f},  90.f,  80.f, -60.f);
+
+      const auto swTrSw   = renderStage61At("OWN_TREE_ATEST_IMP.3DS", true,  true, true,  64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto swTrHw   = renderStage61At("OWN_TREE_ATEST_IMP.3DS", true,  true, false, 64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto swTrLeg  = renderStage61At("OWN_TREE_ATEST_IMP.3DS", false, true, false, 64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+
+      int maxSw1Hw = 0, maxSw1Leg = 0, maxSw2FrHw = 0, maxSw2FrLeg = 0, maxSw2BkHw = 0, maxSw2BkLeg = 0, maxSwTrHw = 0, maxSwTrLeg = 0;
+      const double maeSw1Hw    = imageMae(sw1AtSw, sw1AtHw,  0, 0, 256, 256, maxSw1Hw);
+      const double maeSw1Leg   = imageMae(sw1AtSw, sw1Leg,   0, 0, 256, 256, maxSw1Leg);
+      const double maeSw2FrHw  = imageMae(sw2FrSw, sw2FrHw,  0, 0, 256, 256, maxSw2FrHw);
+      const double maeSw2FrLeg = imageMae(sw2FrSw, sw2FrLeg, 0, 0, 256, 256, maxSw2FrLeg);
+      const double maeSw2BkHw  = imageMae(sw2BkSw, sw2BkHw,  0, 0, 256, 256, maxSw2BkHw);
+      const double maeSw2BkLeg = imageMae(sw2BkSw, sw2BkLeg, 0, 0, 256, 256, maxSw2BkLeg);
+      const double maeSwTrHw   = imageMae(swTrSw,  swTrHw,   0, 0, 256, 256, maxSwTrHw);
+      const double maeSwTrLeg  = imageMae(swTrSw,  swTrLeg,  0, 0, 256, 256, maxSwTrLeg);
+
+      auto woodPixCount = [](const Tempest::Pixmap& p, uint32_t lo, uint32_t hi) {
+        const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+        int count = 0;
+        for(uint32_t y = lo; y < hi; ++y)
+          for(uint32_t x = lo; x < hi; ++x) {
+            const size_t o = (size_t(y) * p.w() + x) * 4u;
+            if(int(d[o + 0]) > int(d[o + 2]) + 15)
+              ++count;
+            }
+        return count;
+        };
+      const int sw1Green = greenExcess(sw1AtSw, 64, 192);
+      const int sw1Wood  = woodPixCount(sw1AtSw, 64, 192);
+      const int swTrGreen = greenExcess(swTrSw, 64, 192);
+      require(sw1Green > 400 && sw1Wood > 1500 && swTrGreen > 500,
+              "Stage 6.1a/6.1b scene must visibly render green AlphaTest strips, brown wood occluder/bg, and rigged AT tree");
+
+      std::cout << "GPU Stage 6.1b SW-AlphaTest parity (cap=" << ClusterPagePool::inst().visPayloadCapacity()
+                << ", green=" << sw1Green << ", wood=" << sw1Wood << ", treeGreen=" << swTrGreen
+                << "): 1sVsHw=" << maeSw1Hw << " (max=" << maxSw1Hw << ") 1sVsLeg=" << maeSw1Leg << " (max=" << maxSw1Leg
+                << ") 2sFrVsHw=" << maeSw2FrHw << " (max=" << maxSw2FrHw << ") 2sFrVsLeg=" << maeSw2FrLeg << " (max=" << maxSw2FrLeg
+                << ") 2sBkVsHw=" << maeSw2BkHw << " (max=" << maxSw2BkHw << ") 2sBkVsLeg=" << maeSw2BkLeg << " (max=" << maxSw2BkLeg
+                << ") treeVsHw=" << maeSwTrHw << " (max=" << maxSwTrHw << ") treeVsLeg=" << maeSwTrLeg << " (max=" << maxSwTrLeg << ")\n";
+      require(maeSw1Hw <= 0.5 && maeSw1Leg <= 0.5 &&
+              maeSw2FrHw <= 0.5 && maeSw2FrLeg <= 0.5 &&
+              maeSw2BkHw <= 0.5 && maeSw2BkLeg <= 0.5 &&
+              maeSwTrHw <= 0.5 && maeSwTrLeg <= 0.5,
+              "Stage 6.1b SW Compute AlphaTest must match both HW-AT and legacy GBuffer within 0.5/255 MAE");
+
+      // 6.1c: VIS_RESOLVE_FOLIAGE 4th bin parity & fallback (mixed LIGHT + HEAVY + FOLIAGE under swPx=0 and swPx=64).
+      auto renderFoliageBinCase = [&](const char* foliageMesh, float swPx) {
+        auto captureMixed = [&](bool binningOn, bool foliageBinOn) -> Tempest::Pixmap {
+          VisBuffer::setEnabledOverride(true);
+          VisBuffer::setAlphaTestVisBufferOverride(true);
+          VisBuffer::setAlphaTestEarlyRejectOverride(true);
+          VisBuffer::setAlphaTestSwOverride(true);
+          VisBuffer::setAlphaTestSwThresholdOverride(swPx);
+          VisBuffer::setSwThresholdOverride(swPx);
+          VisBuffer::setTileBinningOverride(binningOn);
+          VisBuffer::setFoliageBinOverride(foliageBinOn);
+          Displacement::setEnabled(true);
+          VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Off;
+
+          WorldView mView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "FOL_BIN_61.ZEN");
+          auto lightObj = mView.addStaticView("OWN_PROP.3DS");
+          Tempest::Matrix4x4 mL = Tempest::Matrix4x4::mkIdentity();
+          mL.translate(-95.f, 20.f, 0.f);
+          lightObj.setObjMatrix(mL);
+
+          auto heavyObj = mView.addStaticView("OWN_DISP_BLOCK.3DS");
+          Tempest::Matrix4x4 mH = Tempest::Matrix4x4::mkIdentity();
+          mH.translate(95.f, 0.f, 0.f);
+          heavyObj.setObjMatrix(mH);
+
+          auto folObj = mView.addStaticView(foliageMesh);
+          Tempest::Matrix4x4 mF = Tempest::Matrix4x4::mkIdentity();
+          mF.translate(0.f, 10.f, 20.f);
+          folObj.setObjMatrix(mF);
+
+          services.game.view = &mView;
+          camera.setPosition({0.f, 110.f, 380.f});
+          camera.setAngles({0.f, -90.f});
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          const uint64_t ticksBase = 7000u;
+          for(int i = 0; i < 6; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks = ticksBase + uint64_t(i) * 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, mView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        // Warm up once so all 3 captures use identical resident LOD pages.
+        (void)captureMixed(true, true);
+        ::usleep(30000);
+        const auto bin4     = captureMixed(true,  true);
+        const auto bin3     = captureMixed(true,  false);
+        const auto unbinned = captureMixed(false, true);
+
+        int maxVsUnb = 0, maxVs3 = 0;
+        const double maeVsUnb = imageMae(bin4, unbinned, 0, 0, 256, 256, maxVsUnb);
+        const double maeVs3   = imageMae(bin4, bin3,     0, 0, 256, 256, maxVs3);
+        const int folGreen = greenExcess(bin4, 0, 256);
+        const int folWarm  = woodPixCount(bin4, 0, 256);
+        require(folGreen > 400 && folWarm > 2000,
+                "Stage 6.1c mixed scene must visibly render both green foliage and warm LIGHT/HEAVY geometry");
+        return std::tuple{maeVsUnb, maxVsUnb, maeVs3, maxVs3};
+        };
+
+      const auto [rigHwUnbMae, rigHwUnbMax, rigHw3Mae, rigHw3Max] = renderFoliageBinCase("OWN_TREE_RIG.3DS", 0.f);
+      const auto [rigSwUnbMae, rigSwUnbMax, rigSw3Mae, rigSw3Max] = renderFoliageBinCase("OWN_TREE_RIG.3DS", 64.f);
+      const auto [atHwUnbMae,  atHwUnbMax,  atHw3Mae,  atHw3Max]  = renderFoliageBinCase("OWN_TREE_ATEST_IMP.3DS", 0.f);
+      const auto [atSwUnbMae,  atSwUnbMax,  atSw3Mae,  atSw3Max]  = renderFoliageBinCase("OWN_TREE_ATEST_IMP.3DS", 64.f);
+
+      std::cout << "GPU Stage 6.1c VIS_RESOLVE_FOLIAGE parity: "
+                << "rigHw(unb=" << rigHwUnbMae << "/" << rigHwUnbMax << ",3bin=" << rigHw3Mae << "/" << rigHw3Max << ") "
+                << "rigSw(unb=" << rigSwUnbMae << "/" << rigSwUnbMax << ",3bin=" << rigSw3Mae << "/" << rigSw3Max << ") "
+                << "atImpHw(unb=" << atHwUnbMae << "/" << atHwUnbMax << ",3bin=" << atHw3Mae << "/" << atHw3Max << ") "
+                << "atImpSw(unb=" << atSwUnbMae << "/" << atSwUnbMax << ",3bin=" << atSw3Mae << "/" << atSw3Max << ")\n";
+      require(rigHwUnbMae <= 0.05 && rigHwUnbMax <= 1 && rigHw3Mae <= 0.05 && rigHw3Max <= 1 &&
+              rigSwUnbMae <= 0.05 && rigSwUnbMax <= 1 && rigSw3Mae <= 0.05 && rigSw3Max <= 1 &&
+              atHwUnbMae  <= 0.05 && atHwUnbMax  <= 1 && atHw3Mae  <= 0.05 && atHw3Max  <= 1 &&
+              atSwUnbMae  <= 0.05 && atSwUnbMax  <= 1 && atSw3Mae  <= 0.05 && atSw3Max  <= 1,
+              "Stage 6.1c VIS_RESOLVE_FOLIAGE 4th bin must match both unbinned and 3-bin fallback within MAE <= 0.05/255 (maxDiff <= 1)");
+
+      // Stage 6.1 adversarial regression checks:
+      //   1. Toggle/clamp contracts (Metal <= 64 px cap, 0 when SW or AT-VisBuffer disabled, foliageBin gated by tileBinning).
+      VisBuffer::setEnabledOverride(true);
+      VisBuffer::setAlphaTestVisBufferOverride(true);
+      VisBuffer::setAlphaTestSwOverride(true);
+      VisBuffer::setSwThresholdOverride(128.f);
+      VisBuffer::setAlphaTestSwThresholdOverride(128.f);
+      const float expectedAtCap = VisBuffer::uses64BitAtomics() ? 128.f : 64.f;
+      require(VisBuffer::effectiveAlphaTestSwThresholdPx() == expectedAtCap,
+              "effectiveAlphaTestSwThresholdPx must clamp >64 px to 64 px on 32-bit Metal");
+      VisBuffer::setAlphaTestSwOverride(false);
+      require(VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
+              "alphaTestSwOverride(false) must zero effectiveAlphaTestSwThresholdPx");
+      VisBuffer::setAlphaTestSwOverride(true);
+      VisBuffer::setSwThresholdOverride(0.f);
+      require(VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
+              "swThresholdOverride(0) must zero effectiveAlphaTestSwThresholdPx");
+      VisBuffer::setSwThresholdOverride(64.f);
+      VisBuffer::setAlphaTestVisBufferOverride(false);
+      require(!VisBuffer::alphaTestEarlyRejectEnabled() && VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
+              "alphaTestVisBufferOverride(false) must gate both earlyReject and SW AlphaTest");
+      VisBuffer::setTileBinningOverride(false);
+      require(!VisBuffer::foliageBinEnabled(),
+              "tileBinningOverride(false) must gate foliageBinEnabled");
+      VisBuffer::setTileBinningOverride(true);
+
+      //   2. Multi-mip perspective-foreshortened / oblique AlphaTest SW vs HW parity (front + twoSided back-face).
+      (void)renderStage61At("OWN_ATEST_MIP.3DS", true, true, true, 64.f, 64.f, false, {240.f, 100.f,  260.f}, -132.f, -120.f, 60.f);
+      ::usleep(30000);
+      const auto mipFrSw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, true,  64.f, 64.f, false, {240.f, 100.f,  260.f}, -132.f, -120.f, 60.f);
+      const auto mipFrHw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, false, 64.f, 64.f, false, {240.f, 100.f,  260.f}, -132.f, -120.f, 60.f);
+      const auto mipBkSw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, true,  64.f, 64.f, false, {240.f, 100.f, -260.f},  132.f,  120.f, -60.f);
+      const auto mipBkHw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, false, 64.f, 64.f, false, {240.f, 100.f, -260.f},  132.f,  120.f, -60.f);
+      int maxMipFr = 0, maxMipBk = 0;
+      const double maeMipFr = imageMae(mipFrSw, mipFrHw, 0, 0, 256, 256, maxMipFr);
+      const double maeMipBk = imageMae(mipBkSw, mipBkHw, 0, 0, 256, 256, maxMipBk);
+      const int mipFrGreen = greenExcess(mipFrSw, 0, 256);
+      const int mipBkGreen = greenExcess(mipBkSw, 0, 256);
+      std::cout << "GPU Stage 6.1b oblique multi-mip SW-AlphaTest parity (green=" << mipFrGreen << "/" << mipBkGreen
+                << "): frontMae=" << maeMipFr << " (max=" << maxMipFr << ") backMae=" << maeMipBk << " (max=" << maxMipBk << ")\n";
+      require(mipFrGreen > 500 && mipBkGreen > 500,
+              "oblique multi-mip AlphaTest card must visibly render green texels on front and back views");
+      require(maeMipFr <= 0.5 && maeMipBk <= 0.5,
+              "oblique multi-mip SW-AlphaTest (front & twoSided back) must match HW-AT within 0.5/255 MAE");
+
+      // Cleanup all Stage 6.1 overrides cleanly.
+      VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+      Displacement::setEnabled(false);
+      VisBuffer::setFoliageBinOverride(std::nullopt);
+      VisBuffer::setTileBinningOverride(std::nullopt);
+      VisBuffer::setAlphaTestSwThresholdOverride(std::nullopt);
+      VisBuffer::setAlphaTestSwOverride(std::nullopt);
+      VisBuffer::setAlphaTestEarlyRejectOverride(std::nullopt);
       VisBuffer::setAlphaTestVisBufferOverride(std::nullopt);
       VisBuffer::setSwThresholdOverride(std::nullopt);
       VisBuffer::setEnabledOverride(std::nullopt);

@@ -57,7 +57,7 @@ layout(push_constant, std430) uniform UboPush {
   vec4  lodForwardAndGuard;
   uint  maxGroupsX;
   float swThresholdPx;
-  uint  pad1;
+  float atSwThresholdPx;
   uint  pad2;
   } push;
 
