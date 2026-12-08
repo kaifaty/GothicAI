@@ -293,18 +293,20 @@ void main() {
              clamp(skyVisibilitySum, 0.0, 1.0);
     } else
   if(isSkin) {
+    const float skinAo = ownMaterial ? orm.r : 1.0;
     if(ownMaterial)
-      color *= orm.r;
+      color *= skinMultiScatterAo(skinAo);
     const vec3 envLight = probeSpecOn ? reflSum : colorSum.rgb;
-    color += skinEnvSpecular(linear, envLight, norm, viewDir, orm.g, ownMaterial) * ao;
+    color += skinEnvSpecular(linear, envLight, norm, viewDir, orm.g, ownMaterial ? orm.b : 0.0, ownMaterial) * (skinAo * ao);
     } else
   if(ownMaterial) {
-    const bool isCloth = isGBufCloth(diff4.a);
-    color *= orm.r * (1.0 - orm.b);
-    const float specW = materialSpecularWeight(orm.g, orm.b);
+    const bool  isCloth = isGBufCloth(diff4.a);
+    const float metal   = isGBufSkin(diff4.a) ? 0.0 : orm.b;
+    color *= orm.r * (1.0 - metal);
+    const float specW = materialSpecularWeight(orm.g, metal);
     if(specW>0.0) {
       const float surfW   = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !crown && !foliage && !isCloth)
-                              ? surfaceReflWeight(orm.g, orm.b) : 0.0;
+                              ? surfaceReflWeight(orm.g, metal) : 0.0;
       const float envKeep = 1.0 - surfW;
       if(envKeep>0.0) {
         const float noV        = max(dot(norm, viewDir), 0.0);
@@ -323,14 +325,14 @@ void main() {
           const vec3 sky = probeReadIrradiance(probesLighting, 0, norm);
           envLight = mix(sharpSky, sky, orm.g*orm.g) * skyVis;
           }
-        color += envLight * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) * specW * envKeep * ao;
+        color += envLight * materialEnvBrdf(materialF0(linear, metal), orm.g, noV) * specW * envKeep * ao;
         }
       }
     if(isCloth)
       color += clothEnvSheen(linear, colorSum.rgb * orm.r, norm, viewDir, orm.g, clothDecodeSheen(orm.a)) * ao;
     if(!crown && !foliage && !isCloth) {
       // Wet glossy dielectric saliva/enamel clearcoat (matches ambient_light.frag on non-RT Metal path)
-      const float wetCoat = smoothstep(0.42, 0.12, orm.g) * (1.0 - smoothstep(0.02, 0.12, orm.b)) * (orm.r * orm.r);
+      const float wetCoat = smoothstep(0.42, 0.12, orm.g) * (1.0 - smoothstep(0.02, 0.12, metal)) * (orm.r * orm.r);
       if(wetCoat > 0.001) {
         const float noV        = max(dot(norm, viewDir), 0.0);
         const vec3  reflection = reflect(-viewDir, norm);
@@ -360,7 +362,7 @@ void main() {
     }
 #else
   if(isSkin)
-    color += skinEnvSpecular(linear, colorSum.rgb, norm, viewDir, 0.52, false) * ao;
+    color += skinEnvSpecular(linear, colorSum.rgb, norm, viewDir, 0.52, 0.0, false) * ao;
 #endif
   color *= scene.exposure;
 #if defined(MATERIAL_MAPS)
