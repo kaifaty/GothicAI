@@ -20,6 +20,7 @@
 #include "graphics/mesh/speechface.h"
 #include "graphics/mesh/quiver.h"
 #include "graphics/mesh/renderrig.h"
+#include "graphics/mesh/anim_coverage.h"
 #include "game/rpgvocabulary.h"
 #include "meshobjects.h"
 #include "hair/hairrenderer.h"
@@ -147,6 +148,12 @@ class MdlVisual final {
     const Pose&                    pose() const { return *skInst; }
     XsomaPose*                     xsomaPose();
     const XsomaPose*               xsomaPose() const;
+    bool                           useXsomaSidecars() const;
+    const RenderRig*               xsomaRig() const { return bodyRig; }
+    const Skeleton*                xsomaSkeleton() const;
+    bool                           syncXsomaShadowPose();
+    void                           recordAnimCoverage(uint64_t dtMs, bool visibleOnScreen,
+                                                      std::string_view parkourKind = {}) const;
     const Tempest::Matrix4x4*      livingPose(size_t& count);
     // A render-only physical layer: gameplay and aiming continue to read the ordinary Pose.
     // Both setters return whether attached visuals need synchronization.
@@ -359,6 +366,10 @@ class MdlVisual final {
     void implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, const int32_t version);
     // the body's rig by its mesh and the visual's skeleton, the body's view on its skeleton; true - the rig changed
     bool bindBodyRig();
+    void syncXsomaBinding();
+    bool isXsomaRig() const;
+    void prepareXsomaPose(Npc* npc, bool pausePose);
+    bool updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pausePose, uint64_t tickCount);
     // the pose to the body's view, every time it changes: Gothic's final matrices (renderedPose, else the Pose's),
     // the rig's solved from them when the body has one
     void pushBodyPose();
@@ -473,6 +484,9 @@ class MdlVisual final {
     bool                           bodyPoseDirty = false;
     bool                           hasLastLeanYaw = false;
     float                          lastLeanYaw = 0.f;
+    AnimBackendPath                lastAnimPath = AnimBackendPath::LegacyBip01;
+    bool                           lastPathAParkour = false;
+    uint64_t                       lastAnimTick = 0;
     float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
     float                          rigStep = 0;                // seconds of this frame
     friend bool TestBench::ragdollBodyDrawable(const Npc& npc);

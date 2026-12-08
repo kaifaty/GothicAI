@@ -37,9 +37,11 @@ std::string Npc::combatPoseLayers() const {
       }
     return json + "]";
     };
-  for(const auto& layer:visual.pose().combatLayers(owner.tickCount())) {
+  const auto& pose = visual.pose();
+  const bool preferXsoma = pose.usesXsomaSidecars();
+  for(const auto& layer:pose.combatLayers(owner.tickCount())) {
     const auto& seq = *layer.sequence;
-    const auto& data = *seq.data;
+    const auto& data = pose.seqData(layer.sequence);
     std::vector<int32_t> optimal;
     for(const auto& ev:data.events)
       if(ev.type==asset::MdsEventType::OPTIMAL_FRAME)
@@ -52,8 +54,8 @@ std::string Npc::combatPoseLayers() const {
               ",\"start\":" + std::to_string(layer.start) + ",\"clock\":" + std::to_string(layer.time) +
               ",\"speed\":" + std::to_string(layer.speed) + ",\"combination\":" + std::to_string(layer.combination) +
               ",\"body_state\":" + std::to_string(unsigned(layer.state)) +
-              ",\"combo_length\":" + std::to_string(visual.pose().comboLength()) +
-              ",\"fps\":" + std::to_string(data.fpsRate) + ",\"duration_ms\":" + std::to_string(seq.totalTime()) +
+              ",\"combo_length\":" + std::to_string(pose.comboLength()) +
+              ",\"fps\":" + std::to_string(data.fpsRate) + ",\"duration_ms\":" + std::to_string(seq.totalTime(preferXsoma)) +
               ",\"def_window_ms\":" + times(data.defWindow) + ",\"def_par_ms\":" + times(data.defParFrame) +
               ",\"hit_end_ms\":" + times(data.defHitEnd) + ",\"optimal_frames\":" + times(optimal) + "}";
     }
@@ -292,19 +294,20 @@ Npc::BodyObservationState Npc::bodyObservationState() const {
   s.defWindow = pose.isDefWindow(now);
   s.parWindow = pose.isDefParWindow(now);
   s.interruptible = true;
+  const bool preferXsoma = pose.usesXsomaSidecars();
   for(const auto& layer:pose.combatLayers(now)) {
     if(layer.sequence==nullptr)
       continue;
     const auto& seq = *layer.sequence;
     if(seq.isAttackAnim() || layer.state==BS_PARADE) {
-      const auto duration=seq.isAttackAnim() ? seq.atkTotalTime(pose.comboLength()) : seq.totalTime();
+      const auto duration=seq.isAttackAnim() ? seq.atkTotalTime(pose.comboLength(),preferXsoma) : seq.totalTime(preferXsoma);
       const auto elapsed=layer.time>=layer.start ? double(layer.time-layer.start) : 0.0;
       if(double(duration)>=elapsed && layer.speed>0)
         s.segmentRemainingMs=std::max(s.segmentRemainingMs,uint64_t(std::ceil((double(duration)-elapsed)/double(layer.speed)))+1);
       }
-    const bool finished = seq.isFinished(layer.time,layer.start,pose.comboLength()) &&
+    const bool finished = seq.isFinished(layer.time,layer.start,pose.comboLength(),preferXsoma) &&
                           seq.next.empty() && seq.animCls!=Animation::Loop;
-    if(layer.state==BS_ITEMINTERACT || (!finished && !seq.canInterrupt(layer.time,layer.start,pose.comboLength())))
+    if(layer.state==BS_ITEMINTERACT || (!finished && !seq.canInterrupt(layer.time,layer.start,pose.comboLength(),preferXsoma)))
       s.interruptible = false;
     }
   // AttackBlock's generic solver draws std::rand() for G2 sword variants. Only inspect the

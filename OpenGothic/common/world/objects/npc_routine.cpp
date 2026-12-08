@@ -317,7 +317,7 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
   if(currentInteract!=nullptr && owner.isInSfxRange(position())) {
     const auto& pose = visual.pose();
     for(size_t i=0; i<pose.logicalLayerCount(); ++i)
-      if(!pose.logicalLayer(i).sequence->data->sfx.empty())
+      if(!pose.seqData(pose.logicalLayer(i).sequence).sfx.empty())
         return false;
     }
 

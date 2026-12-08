@@ -63,6 +63,12 @@ struct MdlVisual::GroomRigState final {
   std::vector<Tempest::Matrix4x4> gpuPalette;
   std::unique_ptr<XsomaPose>      xsomaPose;
   uint64_t                        xsomaTickCount = 0;
+  bool                            rigPaletteValid = false;
+  bool                            hybridOverlayActive = false;
+  bool                            hasCachedLeanInput = false;
+  Lean::Input                     cachedLeanInput{};
+  const Animation::Sequence*      lastXsomaBaseSeq = nullptr;
+  uint64_t                        lastXsomaBaseOrigin = 0;
   };
 
 namespace MdlVisualInternal {

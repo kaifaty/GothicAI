@@ -508,7 +508,7 @@ bool Npc::setAnimItem(std::string_view scheme, int state, bool allowMissing) {
   if(allowMissing && !visual.hasAnim(string_frm("T_",scheme,"_STAND_2_S0")))
     return true;
   if(auto sq = visual.startAnimItem(*this,scheme,state)) {
-    implAniWait(uint64_t(sq->totalTime()));
+    implAniWait(uint64_t(sq->totalTime(visual.useXsomaSidecars())));
     return true;
     }
   return false;
@@ -990,6 +990,9 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   AnimationTail::noteAnimationUpdate();
   // Frames the animation LOD skipped: the pose follows the world clock, the
   // smoothing filters and effects get the whole interval at once.
+  const bool wasDeferred = hasDeferredAnimation();
+  const uint64_t deferredDt = animLodPendingDt;
+  const uint64_t rawFrameDt = dt;
   if(hasDeferredAnimation()) {
     dt += animLodPendingDt;
     animLodPendingDt = 0;
@@ -1008,10 +1011,13 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     }
   const bool frozen = spellFrozen();
   const bool clearedPhysicalPose = visual.clearPhysicalPose();
+  uint64_t effectiveFrameDt = rawFrameDt;
   if(isPlayer()) {
     const auto camera = GameServices::inst().camera();
-    if(camera!=nullptr && camera->isFree())
+    if(camera!=nullptr && camera->isFree()) {
       dt = 0;
+      effectiveFrameDt = 0;
+      }
     }
 
   updateCharacterVisualHeight();
@@ -1044,6 +1050,25 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   if(!frozen && !ragdoll)
     syncAtt |= visual.updateLean(*this,dt);
   syncAtt |= visual.updateAnimation(this,nullptr,owner,dt,force,frozen);
+  if(!frozen) {
+    std::string_view parkourKind;
+    if(isInParkourTraversal())
+      parkourKind = mvAlgo.isTraversalActive() ? TraversalSignal::kindName(mvAlgo.traversalPlan().kind) : "climb";
+    if(wasDeferred) {
+      if(deferredDt+effectiveFrameDt>0)
+        visual.recordAnimCoverage(deferredDt+effectiveFrameDt,false,parkourKind);
+      } else if(effectiveFrameDt>0) {
+      bool visibleOnScreen = true;
+      if(auto* gs = GameServices::tryInst(); gs!=nullptr && gs->camera()!=nullptr) {
+        AnimationLod::View lodView;
+        lodView.make(gs->camera()->viewProj(),gs->camera()->originLwc(),nullptr);
+        visibleOnScreen = lodView.probeVisible(*this);
+        } else {
+        visibleOnScreen = (processPolicy()<=NpcProcessPolicy::AiNormal);
+        }
+      visual.recordAnimCoverage(effectiveFrameDt,visibleOnScreen,parkourKind);
+      }
+    }
   if(frozen) {
     { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
       visual.pose().endSkeletonBatch(); }
@@ -1082,6 +1107,7 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   syncAtt |= visual.updateReach(*this,dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
     visual.pose().endSkeletonBatch(); }
+  visual.syncXsomaShadowPose();
   syncAtt |= updateLyingVisualHeight();
   if(living) {
     size_t livingCount = 0;

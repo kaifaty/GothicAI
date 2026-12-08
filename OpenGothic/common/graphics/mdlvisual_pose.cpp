@@ -81,6 +81,7 @@ const XsomaPose* MdlVisual::xsomaPose() const {
 const Matrix4x4* MdlVisual::livingPose(size_t& count) {
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive()) {
     xp->flushSkeleton();
+    skInst->applyShadowTransforms(xp->shadowTransform(),xp->shadowBoneCount());
     count = xp->shadowBoneCount();
     return xp->shadowTransform();
     }
@@ -181,9 +182,11 @@ void MdlVisual::pushBodyPose() {
     };
   if(gr.xsomaPose && gr.xsomaPose->isActive()) {
     gr.xsomaPose->flushSkeleton();
+    skInst->applyShadowTransforms(gr.xsomaPose->shadowTransform(),gr.xsomaPose->shadowBoneCount());
     const auto rigHands = gr.xsomaPose->reachHands(rigHold,rigWorld);
     if(gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands)) {
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+      gr.rigPaletteValid = true;
       submitRigPalette();
       return;
       }
@@ -209,6 +212,11 @@ void MdlVisual::pushBodyPose() {
     }
   if(gr.xsomaPose && gr.xsomaPose->isReturning())
     gr.xsomaPose->blendReturnPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+  if(gr.hybridOverlayActive && gr.xsomaPose && !gr.xsomaPose->isActive() && gr.xsomaPose->isBound() && solved) {
+    gr.xsomaPose->importWorldPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+    gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands);
+    }
+  gr.rigPaletteValid = true;
   submitRigPalette();
   }
 
@@ -330,6 +338,8 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   }
 
 bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
+  if(groomRig)
+    groomRig->hasCachedLeanInput = false;
   auto* xp = xsomaPose();
   const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
@@ -351,6 +361,14 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
                       npc.interactive()==nullptr && !quad;
   in.active   = (bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX)) && ground;
   in.grounded = in.active || (bs==(BS_STAND & BS_MAX) && ground);
+  if(!xpActive && groomRig && xp!=nullptr && xp->isBound() && xp->leanIk().isValid() &&
+     (in.active || xp->leanIk().isActive())) {
+    const float a = npc.rotationRad();
+    in.position = npc.position();
+    in.forward  = {std::cos(a), 0, std::sin(a)};
+    groomRig->cachedLeanInput    = in;
+    groomRig->hasCachedLeanInput = true;
+    }
   if(!in.active && !in.grounded && !lean.isActive() && !npc.isPlayer() && &npc!=Lean::probeNpc)
     return false;
   const float a  = npc.rotationRad();
