@@ -56,7 +56,28 @@ class VisBuffer final {
       activeThisFrame_          = active;
       rasterizedEarlyThisFrame_ = false;
       tilesClassifiedThisFrame_ = false;
+      poolSnap_                 = {};
       }
+
+    class PoolSnapshotScope final {
+      public:
+        PoolSnapshotScope(VisBuffer& owner, const ClusterPagePool& pool, bool enabled)
+          : owner_(owner), active_(enabled) {
+          if(active_)
+            owner_.beginPoolSnapshot(pool);
+          }
+        ~PoolSnapshotScope() {
+          if(active_)
+            owner_.endPoolSnapshot();
+          }
+        PoolSnapshotScope(const PoolSnapshotScope&)            = delete;
+        PoolSnapshotScope& operator=(const PoolSnapshotScope&) = delete;
+      private:
+        VisBuffer& owner_;
+        bool       active_ = false;
+      };
+    void beginPoolSnapshot(const ClusterPagePool& pool);
+    void endPoolSnapshot();
 
     bool rasterizedEarlyThisFrame() const { return rasterizedEarlyThisFrame_; }
     void setRasterizedEarlyThisFrame(bool done) { rasterizedEarlyThisFrame_ = done; }
@@ -107,6 +128,21 @@ class VisBuffer final {
                  bool withHistoryOwner);
 
   private:
+    struct PoolBindings {
+      const ClusterPagePool*        ownerPool            = nullptr;
+      const Tempest::StorageBuffer* pool                 = nullptr;
+      const Tempest::StorageBuffer* visDrawIndirect      = nullptr;
+      const Tempest::StorageBuffer* visDrawIndirectPass2 = nullptr;
+      const Tempest::StorageBuffer* visPayload           = nullptr;
+      const Tempest::StorageBuffer* visIndexLists        = nullptr;
+      const Tempest::StorageBuffer* treePoseMeta         = nullptr;
+      const Tempest::StorageBuffer* treePoses            = nullptr;
+      uint32_t                      visPayloadCapacity   = 0u;
+      bool                          visQueueReady        = false;
+      bool                          valid                = false;
+      };
+
+    PoolBindings resolvePoolBindings(const ClusterPagePool& pool) const;
     void clearBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer& buf);
     void ensureDispQueues();
     void ensureTileBinningBuffers();
@@ -121,6 +157,7 @@ class VisBuffer final {
     bool                   rasterizedEarlyThisFrame_ = false;
     bool                   tilesClassifiedThisFrame_ = false;
     bool                   prevHiZValid_             = false;
+    PoolBindings           poolSnap_;
     Tempest::StorageBuffer visBuf64_;
     Tempest::Attachment    visIdTex_;
     Tempest::StorageBuffer visDepth32_;

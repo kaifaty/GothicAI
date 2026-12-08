@@ -20,7 +20,7 @@ constexpr size_t RecordsPerChunk=4096, MaxChunks=64, MaxAttempts=RecordsPerChunk
 // five events a load; a flythrough on textures four times larger makes about 4000 loads
 constexpr size_t MaxTextureEvents=100000;
 const char* textureNames[]={"read","upload","complete","ready","publish"};
-const char* names[Zones]={"tick","finish_step","camera","observations","bench","fence_poll","recycle","ui",
+const char* names[]={"tick","finish_step","camera","observations","bench","fence_poll","recycle","ui",
   "encode","submit","present","limiter","world_logic","prepare","physics","sync","world_misc",
   "parallel_animation","native_export","forced_sync_animation","actor_animation_elapsed_sum","pose_elapsed_sum","palette_elapsed_sum",
   "storage_join","storage_commit","storage_pack","storage_dispatch","storage_grow","storage_upload_execution_elapsed",
@@ -35,7 +35,10 @@ const char* names[Zones]={"tick","finish_step","camera","observations","bench","
   "world_pre_frame","visuals_prepare","wind_prepare","morph_prepare","strands_prepare","trees_prepare","levels_prepare","prepare_uniforms",
   "storage_plan_scan","storage_plan_copy","storage_plan_history","clusters_commit","houses_tick","lights_tick","grass_update","commit_ubo",
   "visibility_cpu","lighting_prep","gbuffer_record","sky_prepare",
-  "encode_record","bucket_publish","pfx_tick"};
+  "encode_record","bucket_publish","pfx_tick",
+  "encode_hiz","encode_vsm","encode_visbuffer","encode_gbuffer_draws","encode_grass_draw","encode_pfx_draw",
+  "encode_pre_shadow","encode_lighting_inner"};
+static_assert(sizeof(names)/sizeof(names[0])==Zones,"FrameProfile::Zone names mismatch");
 const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_calls","identical_bytes",
   "patch_calls","patch_bytes","patch_blocks","grow_bytes","upload_execution_bytes","draw_calls","dispatch_calls",
   "bindless_texture_slots","bindless_buffer_slots","bindless_patched_slots",

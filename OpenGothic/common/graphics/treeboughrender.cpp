@@ -1,5 +1,7 @@
 #include "treeboughrender.h"
 
+#include "graphics/encodebatch.h"
+
 #include <Tempest/Log>
 
 #include <algorithm>
@@ -422,6 +424,7 @@ void TreeBoughRender::countCoverage(Encoder<CommandBuffer>& enc, const Texture2d
   }
 
 void TreeBoughRender::draw(Encoder<CommandBuffer>& enc, DrawCommands::HistoryDraw history) {
+  const bool batch = EncodeBatchOpt::isBatchEnabled();
   DrawCommands::PassBindState bindState;
   for(size_t i=0; i<pubCommands.size(); ++i) {
     const auto& c = pubCommands[i].draw;
@@ -431,7 +434,10 @@ void TreeBoughRender::draw(Encoder<CommandBuffer>& enc, DrawCommands::HistoryDra
     owner.setBindings(enc,c,SceneGlobals::V_Main,payload,bindState);
     const uint32_t push[] = {c.firstPayload,c.isMeshShader() ? pubCommands[i].unit : c.maxPayload};
     enc.setPushData(push);
-    enc.setPipeline(*pso);
+    if(!batch || bindState.boundPipeline!=pso) {
+      enc.setPipeline(*pso);
+      bindState.boundPipeline = pso;
+      }
     const size_t offset = i*sizeof(DrawCommands::IndirectCmd);
     if(c.isMeshShader())
       enc.dispatchMeshIndirect(indirect,offset+sizeof(uint32_t));

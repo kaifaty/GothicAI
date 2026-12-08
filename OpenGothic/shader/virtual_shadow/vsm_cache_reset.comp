@@ -1,0 +1,49 @@
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, std430) uniform UboPush {
+  uint dirtyVec4;
+  uint pageVec4;
+  uint omniMetaVec4;
+  uint clearOmniMeta;
+  uint clearCacheAlloc;
+  uint pad0;
+  uint pad1;
+  uint pad2;
+  } push;
+
+layout(binding = 0, std430) writeonly buffer DirtyBuf      { uvec4 dirtyVec4[];     };
+layout(binding = 1, std430) writeonly buffer OmniMetaBuf   { uvec4 omniCacheMeta[]; };
+layout(binding = 2, std430) writeonly buffer CacheDrawBuf  { uint  cacheDraw[];     };
+layout(binding = 3, std430) writeonly buffer FrameTileBuf  { uvec4 frameTileVec4[]; };
+layout(binding = 4, std430) writeonly buffer CacheAllocBuf { uint  cacheAlloc[];    };
+
+void main() {
+  const uint gid    = gl_GlobalInvocationID.x;
+  const uint stride = gl_NumWorkGroups.x * 64u;
+
+  for(uint i = gid; i < push.dirtyVec4; i += stride)
+    dirtyVec4[i] = uvec4(0u);
+
+  if(push.clearOmniMeta != 0u) {
+    for(uint i = gid; i < push.omniMetaVec4; i += stride)
+      omniCacheMeta[i] = uvec4(0u);
+    }
+
+  for(uint i = gid; i < push.pageVec4; i += stride)
+    frameTileVec4[i] = uvec4(0xFFFFFFFFu);
+
+  if(gid < 28u) {
+    uint val = 0u;
+    if(gid == 0u)
+      val = 6u;
+    else if(gid == 5u || gid == 6u || gid == 17u || gid == 18u ||
+            gid == 21u || gid == 22u || gid == 25u || gid == 26u)
+      val = 1u;
+    cacheDraw[gid] = val;
+    }
+
+  if(push.clearCacheAlloc != 0u && gid < 2u)
+    cacheAlloc[gid] = 0u;
+  }

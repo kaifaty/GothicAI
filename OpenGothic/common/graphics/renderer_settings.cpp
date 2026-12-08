@@ -596,6 +596,28 @@ void Renderer::setupSettings() {
       }
   }
   {
+    bool fromEnv = false;
+    settings.encodeBatch = EncodeBatchOpt::envOrIniBatch(fromEnv);
+    EncodeBatchOpt::setBatchEnabled(settings.encodeBatch);
+    static int logged = -1;
+    if(logged!=int(settings.encodeBatch)) {
+      logged = int(settings.encodeBatch);
+      Log::i("render: encode batch = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_ENCODE_BATCH" : " by [INTERNAL] encodeBatch");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.encodeProfileMarkers = EncodeBatchOpt::envOrIniProfileMarkers(fromEnv);
+    EncodeBatchOpt::setProfileMarkersEnabled(settings.encodeProfileMarkers);
+    static int logged = -1;
+    if(logged!=int(settings.encodeProfileMarkers)) {
+      logged = int(settings.encodeProfileMarkers);
+      Log::i("render: encode profile markers = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_ENCODE_PROFILE_MARKERS" : " by [INTERNAL] encodeProfileMarkers");
+      }
+  }
+  {
     const char* envLsVis = std::getenv("OPENGOTHIC_LANDSCAPE_VISBUFFER");
     const bool  lsVisOn  = VisBuffer::landscapeVisBufferEnabled();
     Log::i("render: landscape visbuffer = ", lsVisOn ? "on" : "off",

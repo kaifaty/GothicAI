@@ -109,6 +109,7 @@ class GrassField final {
       };
     Stats stats() const { return last; }
     bool  hasLiveCells() const { return last.cells > 0; }
+    bool  hasDraws() const { return !draws.empty(); }
     // nothing is being built for the camera's place of the last frame, and no chunk came since; without the blades
     // (the ground's look alone) no cell is ever built. The borders are those of the chunks that are in
     bool  ready() const {

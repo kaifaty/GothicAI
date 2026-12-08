@@ -21,6 +21,11 @@ VTexture::VTexture(VTexture&& other) {
   std::swap(isFilterable,   other.isFilterable);
   std::swap(extViews,       other.extViews);
   std::swap(extDescr,       other.extDescr);
+  for(size_t i=0; i<mipViews.size(); ++i) {
+    const VkImageView cur = mipViews[i].load(std::memory_order_relaxed);
+    mipViews[i].store(other.mipViews[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+    other.mipViews[i].store(cur, std::memory_order_relaxed);
+    }
   }
 
 VTexture::~VTexture() {
@@ -45,10 +50,23 @@ VkImageView VTexture::view(const ComponentMapping& m, uint32_t mipLevel, bool is
     return imgView;
     }
 
+  const bool fastMip = vkEncodeBatchEnabled() &&
+                       m==ComponentMapping() &&
+                       is3D==this->is3D &&
+                       mipLevel<mipViews.size();
+  if(fastMip) {
+    VkImageView mv = mipViews[mipLevel].load(std::memory_order_acquire);
+    if(mv!=VK_NULL_HANDLE)
+      return mv;
+    }
+
   std::lock_guard<Detail::SpinLock> guard(syncViews);
   for(auto& i:extViews) {
-    if(i.m==m && i.mip==mipLevel && i.is3D==is3D)
+    if(i.m==m && i.mip==mipLevel && i.is3D==is3D) {
+      if(fastMip && i.v!=VK_NULL_HANDLE)
+        mipViews[mipLevel].store(i.v, std::memory_order_release);
       return i.v;
+      }
     }
   View v;
   createView(v.v,dev,format,&m,mipLevel,is3D);
@@ -62,6 +80,8 @@ VkImageView VTexture::view(const ComponentMapping& m, uint32_t mipLevel, bool is
     vkDestroyImageView(dev,v.v,nullptr);
     throw;
     }
+  if(fastMip)
+    mipViews[mipLevel].store(v.v, std::memory_order_release);
   return v.v;
   }
 
@@ -126,6 +146,9 @@ void VTexture::destroyViews(VkDevice device) {
   vkDestroyImageView(device,imgView,nullptr);
   for(auto& i:extViews)
     vkDestroyImageView(device,i.v,nullptr);
+  extViews.clear();
+  for(auto& mv:mipViews)
+    mv.store(VK_NULL_HANDLE, std::memory_order_relaxed);
   }
 
 void VTexture::createView(VkImageView& ret, VkDevice device, VkFormat format,

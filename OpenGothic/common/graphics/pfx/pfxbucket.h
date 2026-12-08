@@ -6,6 +6,7 @@
 #include <map>
 #include <unordered_set>
 
+#include "graphics/encodebatch.h"
 #include "graphics/lightgroup.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
@@ -16,6 +17,12 @@ class ParticleTarget;
 class ParticleFx;
 class PfxObjects;
 class VisualObjects;
+
+struct PfxBindState final {
+  EncodeBatchOpt::PfxBindStateModel model;
+  Tempest::Texture2d                boundDiffuse;
+  const Tempest::RenderPipeline*    boundPso = nullptr;
+  };
 
 class PfxBucket {
   public:
@@ -197,6 +204,10 @@ class PfxBucket {
     void                        drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, const Draw& itm,
                                            SceneGlobals::VisCamera view, Material::AlphaFunc func, bool trl, const PubDraw& pub,
                                            bool historyOwner = false);
+    void                        drawCommonBatched(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
+                                                  uint8_t fId, bool trl, SceneGlobals::VisCamera view,
+                                                  Material::AlphaFunc func, const PubDraw& pub,
+                                                  PfxBindState& st, bool historyOwner = false) const;
 
     void                        tickEmit(Block& p, ImplEmitter& emitter, uint64_t emited);
     bool                        shrink();
@@ -259,5 +270,6 @@ class PfxBucket {
     static std::mt19937         rndEngine;
 
     friend class PfxSlot;
+    friend class PfxObjects;
   };
 

@@ -1324,3 +1324,116 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   cmd.setPipeline(*pso);
   cmd.draw(nullptr, 0, 6, 0, itm.count);
   }
+
+void PfxBucket::drawCommonBatched(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
+                                  uint8_t fId, bool trl, SceneGlobals::VisCamera view,
+                                  Material::AlphaFunc func, const PubDraw& pub,
+                                  PfxBindState& st, bool historyOwner) const {
+  const Draw& itm = trl ? itemTrl[fId] : item[fId];
+  if(itm.isEmpty())
+    return;
+
+  if(pub.alpha!=func)
+    return;
+
+  const RenderPipeline* pso = nullptr;
+  switch(view) {
+    case SceneGlobals::V_Shadow0:
+    case SceneGlobals::V_Shadow1:
+    case SceneGlobals::V_Vsm:
+      pso = itm.pShadow;
+      break;
+    case SceneGlobals::V_Main:
+      pso = historyOwner ? itm.pHistory : itm.pMain;
+      break;
+    case SceneGlobals::V_HiZ:
+    case SceneGlobals::V_Count:
+      break;
+    }
+  if(pso==nullptr)
+    return;
+
+  const bool isMainView   = (view==SceneGlobals::V_Main);
+  const bool isShadowView = SceneGlobals::isShadowView(view);
+
+  const Texture2d* diffTex = nullptr;
+  uintptr_t        diffId  = 0;
+  if(isMainView || Material::isTextureInShadowPass(pub.alpha)) {
+    if(trl) {
+      diffTex = &pub.trl;
+      }
+    else if(!pub.frames.empty() && pub.texAniFPSInv!=0) {
+      auto frame = size_t((itm.timeShift+scene.tickCount)/pub.texAniFPSInv);
+      diffTex = &pub.frames[frame%pub.frames.size()];
+      }
+    else {
+      diffTex = &pub.tex;
+      }
+    if(diffTex!=nullptr && !diffTex->isEmpty()) {
+      if(st.model.diffuseId!=0 && st.boundDiffuse.sharesImpl(*diffTex)) {
+        diffId = st.model.diffuseId;
+        } else {
+        uintptr_t nextId = st.model.diffuseId + 1u;
+        if(nextId==0)
+          nextId = 1u;
+        diffId = nextId;
+        }
+      }
+    }
+
+  const auto step = EncodeBatchOpt::evaluatePfxBind(
+    st.model,
+    reinterpret_cast<uintptr_t>(pso),
+    uint8_t(pub.alpha),
+    isMainView,
+    isShadowView,
+    diffId,
+    pub.hazeShift>0.f);
+
+  if(diffTex!=nullptr && step.bindDiffuse) {
+    cmd.setBinding(L_Diffuse, *diffTex);
+    st.boundDiffuse = diffTex->isEmpty() ? Texture2d() : diffTex->shared();
+    }
+  if(step.bindSampler) {
+    auto smp = isShadowView ? Sampler::trillinear() : Sampler::anisotrophy();
+    cmd.setBinding(L_Sampler, smp);
+    }
+
+  if(step.bindShadow) {
+    cmd.setBinding(L_Shadow0,  *scene.shadowMap[0], Resources::shadowSampler());
+    cmd.setBinding(L_Shadow1,  *scene.shadowMap[1], Resources::shadowSampler());
+    DrawCommands::bindSunVsm(cmd, scene, L_VsmPageTbl, L_VsmPageAtlas);
+    }
+
+  if(step.bindSceneClr) {
+    cmd.setBinding(L_SceneClr, pub.hazeShift>0 ? *scene.sceneHaze : *scene.sceneColor,
+                   Sampler::bilinear(ClampMode::MirroredRepeat));
+    }
+  if(step.bindGDepthMirror) {
+    cmd.setBinding(L_GDepth, *scene.sceneDepth, Sampler::nearest(ClampMode::MirroredRepeat));
+    }
+  if(step.bindGDepthClamp) {
+    cmd.setBinding(L_GDepth, *scene.sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
+    }
+
+  if(step.bindFog) {
+    cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
+    cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
+    cmd.setBinding(L_FogOcc,   *scene.fogOcclusion);
+    }
+
+  if(step.bindCommon) {
+    cmd.setBinding(L_Scene, scene.uboGlobal[view]);
+    }
+
+  // L_Pfx and pushData must NEVER be cached across draws.
+  cmd.setBinding(L_Pfx, itm.pfxGpu);
+  if(step.pushData) {
+    cmd.setPushData(push);
+    }
+  if(step.bindPso || st.boundPso!=pso) {
+    cmd.setPipeline(*pso);
+    st.boundPso = pso;
+    }
+  cmd.draw(nullptr, 0, 6, 0, itm.count);
+  }

@@ -2,10 +2,13 @@
 
 #include <Tempest/RenderPipeline>
 #include <Tempest/StorageBuffer>
+#include <Tempest/Texture2d>
+#include <array>
 #include <iosfwd>
 #include <memory>
 #include <vector>
 
+#include "graphics/encodebatch.h"
 #include "sceneglobals.h"
 
 class VisualObjects;
@@ -55,6 +58,7 @@ class DrawCommands {
 
       // bindfull only
       uint32_t                       bucketId     = 0;
+      uint32_t                       pipeSortKey  = 0;
 
       bool                           isForwardShading() const;
       bool                           isShadowmapRequired() const;
@@ -187,6 +191,10 @@ class DrawCommands {
     const Tempest::StorageBuffer& activeClusterCut() const;
 
     struct PassBindState {
+      const Tempest::RenderPipeline* boundPipeline        = nullptr;
+      uint32_t                       boundBucketId        = uint32_t(-1);
+      Tempest::Texture2d             boundDiffuse;
+      int8_t                         boundSamplerIsShadow = -1;
       bool commonBound        = false;
       bool bindlessGeoBound   = false;
       bool bindlessTexBound   = false;
@@ -201,7 +209,16 @@ class DrawCommands {
       bool treePoseBound      = false;
       };
 
+    struct BindTarget;
+    void                     setBindingsImpl(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const BindTarget& cx,
+                                             SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
+                                             PassBindState& st, const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx,
+                                         SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
+                                         PassBindState& st,
+                                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
+    void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                                         const EncodeBatchOpt::BakedDrawEntry& cx,
                                          SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
                                          PassBindState& st,
                                          const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
@@ -221,11 +238,15 @@ class DrawCommands {
     // Published draw state of the frame being recorded: tick writes cmd/ord, recording reads cur.
     // Rebuilt at commit only when the commands or the cluster count changed; otherwise reused.
     struct Pub {
-      std::vector<DrawCmd>        cmd;
-      std::vector<const DrawCmd*> ord;
-      size_t                maxPayload   = 0;
-      size_t                clusterCount = 0;
-      bool                  hasLevels    = false;
+      std::vector<DrawCmd>                     cmd;
+      std::vector<const DrawCmd*>              ord;
+      EncodeBatchOpt::BakedDrawTable           baked;
+      std::array<EncodeBatchOpt::BakedSlice,2> shadowSlices = {};
+      size_t                                   maxPayload   = 0;
+      size_t                                   clusterCount = 0;
+      bool                                     hasLevels    = false;
+      bool                                     batchBuilt   = false;
+      bool                                     treeHistory  = false;
       };
     std::shared_ptr<Pub>     pub;
     const Pub*               cur = nullptr;

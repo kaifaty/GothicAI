@@ -4,9 +4,12 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include <array>
 #include <memory>
 #include <list>
+#include <vector>
 
+#include "graphics/encodebatch.h"
 #include "graphics/visualobjects.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
@@ -72,9 +75,30 @@ class PfxObjects final {
     VisualObjects&                visual;
     std::recursive_mutex          sync;
 
+    struct PassDrawEntry final {
+      PfxBucket*                     bucket     = nullptr;
+      uint32_t                       pubIndex   = 0u;
+      const Tempest::RenderPipeline* pMain      = nullptr;
+      const Tempest::RenderPipeline* pShadow    = nullptr;
+      const Tempest::RenderPipeline* pHistory   = nullptr;
+      Material::AlphaFunc            alpha      = Material::AlphaTest;
+      bool                           trl        = false;
+      bool                           isAutoHaze = false;
+      };
+
+    struct FrameWorklist final {
+      EncodeBatchOpt::PfxPassMask activePassMask = EncodeBatchOpt::PfxPassMask::None;
+      std::vector<PassDrawEntry>  gbufDraws;
+      std::vector<PassDrawEntry>  shadowDraws;
+      std::vector<PassDrawEntry>  mulDraws;
+      std::vector<PassDrawEntry>  transDraws;
+      std::vector<PassDrawEntry>  hazeDraws;
+      };
+
     std::list<PfxBucket>          bucket;
     std::vector<PfxBucket*>       ssboBuckets;
     std::vector<PubBucket>        pubBucket;
+    std::array<FrameWorklist, Resources::MaxFramesInFlight> passWorklists = {};
     std::vector<SpriteEmitter>    spriteEmit;
 
     Tempest::Vec3                 viewerPos={};

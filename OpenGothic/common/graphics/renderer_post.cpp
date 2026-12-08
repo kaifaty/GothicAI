@@ -7,6 +7,7 @@
 
 #include "camera.h"
 #include "graphics/aquaticflora.h"
+#include "graphics/encodebatch.h"
 #include "graphics/foliageauto.h"
 #include "graphics/grass/grassflora.h"
 #include "graphics/hearthfire.h"
@@ -506,8 +507,13 @@ void Renderer::drawHairOit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   // Pass 1: Fullscreen premultiplied composite (exact T = exp(-sum(tau)) = prod(1 - alpha_i)) over sceneLinear,
   // plus velocity-gated TAA reactive mask so moving/swinging OIT hair never smears into stale background history.
   cmd.setDebugMarker("HairOIT-Resolve");
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
-                      {taa.reactive, Tempest::Preserve, Tempest::Preserve}});
+  if(EncodeBatchOpt::isBatchEnabled()) {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
+                        {taa.reactive, Tempest::Vec4(), Tempest::Preserve}});
+    } else {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
+                        {taa.reactive, Tempest::Preserve, Tempest::Preserve}});
+    }
   HairRenderer::drawOitResolve(cmd, accum.attachment(), tau.attachment());
   }
 

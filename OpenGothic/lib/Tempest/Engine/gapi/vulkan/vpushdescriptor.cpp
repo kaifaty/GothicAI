@@ -182,13 +182,16 @@ void VPushDescriptor::pushDirect(VkCommandBuffer cmd, VkPipelineBindPoint bindPo
   WriteInfo              winfo[MaxBindings];
   VkWriteDescriptorSet   wr   [MaxBindings];
   uint32_t               cntWr = 0;
+  const bool             skipZero = vkEncodeBatchEnabled();
 
   for(; mask!=0; mask &= mask-1) {
     const size_t i   = std::countr_zero(mask);
     auto         cls = lay.bindings[i];
     auto&        wx  = wr[cntWr];
-    wx               = {};
-    winfo[cntWr]     = {};
+    if(!skipZero) {
+      wx           = {};
+      winfo[cntWr] = {};
+      }
     VPushDescriptor::write(dev, wx, winfo[cntWr], uint32_t(i), cls,
                            binding.data[i], binding.offset[i], binding.map[i], binding.smp[i]);
     if(wx.descriptorCount>0)
@@ -205,13 +208,16 @@ VkDescriptorSet VPushDescriptor::push(VkDescriptorSetLayout dLay, const LayoutDe
   WriteInfo              winfo[MaxBindings];
   VkWriteDescriptorSet   wr   [MaxBindings];
   uint32_t               cntWr = 0;
+  const bool             skipZero = vkEncodeBatchEnabled();
 
   for(uint32_t mask=lay.active; mask!=0; mask &= mask-1) {
     const size_t i   = std::countr_zero(mask);
     auto         cls = lay.bindings[i];
     auto&        wx  = wr[cntWr];
-    wx               = {};
-    winfo[cntWr]     = {};
+    if(!skipZero) {
+      wx           = {};
+      winfo[cntWr] = {};
+      }
     VPushDescriptor::write(dev, wx, winfo[cntWr], uint32_t(i), cls,
                            binding.data[i], binding.offset[i], binding.map[i], binding.smp[i]);
     wx.dstSet = set;
@@ -251,13 +257,16 @@ void VPushDescriptor::write(VDevice& dev, VkWriteDescriptorSet& wx, WriteInfo& i
         info.range  = 0;
         }
 
-      wx.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      wx.dstSet          = VK_NULL_HANDLE;
-      wx.dstBinding      = dstBinding;
-      wx.dstArrayElement = 0;
-      wx.descriptorType  = nativeFormat(cls);
-      wx.descriptorCount = 1;
-      wx.pBufferInfo     = &info;
+      wx.sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      wx.pNext            = nullptr;
+      wx.dstSet           = VK_NULL_HANDLE;
+      wx.dstBinding       = dstBinding;
+      wx.dstArrayElement  = 0;
+      wx.descriptorType   = nativeFormat(cls);
+      wx.descriptorCount  = 1;
+      wx.pImageInfo       = nullptr;
+      wx.pBufferInfo      = &info;
+      wx.pTexelBufferView = nullptr;
       break;
       }
     case ShaderReflection::Texture:
@@ -270,32 +279,38 @@ void VPushDescriptor::write(VDevice& dev, VkWriteDescriptorSet& wx, WriteInfo& i
       bool     isUAV     = (cls==ShaderReflection::ImgR || cls==ShaderReflection::ImgRW);
 
       VkDescriptorImageInfo& info = infoW.image;
-      if(cls==ShaderReflection::Texture) {
-        info.sampler = dev.samplers.get(smp, tex);
-        }
+      info.sampler     = (cls==ShaderReflection::Texture) ? dev.samplers.get(smp, tex) : VK_NULL_HANDLE;
       info.imageView   = tex->view(mapping, mipLevel, is3DImage, isUAV);
       info.imageLayout = tex->defaultLayout();
 
-      wx.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      wx.dstSet          = VK_NULL_HANDLE;
-      wx.dstBinding      = dstBinding;
-      wx.dstArrayElement = 0;
-      wx.descriptorType  = nativeFormat(cls);
-      wx.descriptorCount = 1;
-      wx.pImageInfo      = &info;
+      wx.sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      wx.pNext            = nullptr;
+      wx.dstSet           = VK_NULL_HANDLE;
+      wx.dstBinding       = dstBinding;
+      wx.dstArrayElement  = 0;
+      wx.descriptorType   = nativeFormat(cls);
+      wx.descriptorCount  = 1;
+      wx.pImageInfo       = &info;
+      wx.pBufferInfo      = nullptr;
+      wx.pTexelBufferView = nullptr;
       break;
       }
     case ShaderReflection::Sampler: {
       VkDescriptorImageInfo& info = infoW.image;
-      info.sampler = dev.samplers.get(smp);
+      info.sampler     = dev.samplers.get(smp);
+      info.imageView   = VK_NULL_HANDLE;
+      info.imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-      wx.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      wx.dstSet          = VK_NULL_HANDLE;
-      wx.dstBinding      = dstBinding;
-      wx.dstArrayElement = 0;
-      wx.descriptorType  = nativeFormat(cls);
-      wx.descriptorCount = 1;
-      wx.pImageInfo      = &info;
+      wx.sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      wx.pNext            = nullptr;
+      wx.dstSet           = VK_NULL_HANDLE;
+      wx.dstBinding       = dstBinding;
+      wx.dstArrayElement  = 0;
+      wx.descriptorType   = nativeFormat(cls);
+      wx.descriptorCount  = 1;
+      wx.pImageInfo       = &info;
+      wx.pBufferInfo      = nullptr;
+      wx.pTexelBufferView = nullptr;
       break;
       }
     case ShaderReflection::Tlas: {
@@ -303,20 +318,34 @@ void VPushDescriptor::write(VDevice& dev, VkWriteDescriptorSet& wx, WriteInfo& i
 
       auto& info = infoW.tlas;
       info.sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+      info.pNext                      = nullptr;
       info.accelerationStructureCount = 1;
       info.pAccelerationStructures    = &tlas->impl;
 
-      wx.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-      wx.pNext           = &info;
-      wx.dstSet          = VK_NULL_HANDLE;
-      wx.dstBinding      = dstBinding;
-      wx.dstArrayElement = 0;
-      wx.descriptorType  = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-      wx.descriptorCount = 1;
+      wx.sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      wx.pNext            = &info;
+      wx.dstSet           = VK_NULL_HANDLE;
+      wx.dstBinding       = dstBinding;
+      wx.dstArrayElement  = 0;
+      wx.descriptorType   = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+      wx.descriptorCount  = 1;
+      wx.pImageInfo       = nullptr;
+      wx.pBufferInfo      = nullptr;
+      wx.pTexelBufferView = nullptr;
       break;
       }
     case ShaderReflection::Push:
     case ShaderReflection::Count:
+      wx.sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      wx.pNext            = nullptr;
+      wx.dstSet           = VK_NULL_HANDLE;
+      wx.dstBinding       = dstBinding;
+      wx.dstArrayElement  = 0;
+      wx.descriptorType   = VK_DESCRIPTOR_TYPE_MAX_ENUM;
+      wx.descriptorCount  = 0;
+      wx.pImageInfo       = nullptr;
+      wx.pBufferInfo      = nullptr;
+      wx.pTexelBufferView = nullptr;
       break;
     }
   }

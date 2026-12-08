@@ -1,5 +1,7 @@
 #include "resourcestate.h"
 
+#include <bit>
+
 using namespace Tempest;
 using namespace Tempest::Detail;
 
@@ -98,7 +100,8 @@ static SyncStage toSyncStage(PipelineStage s, bool read) {
 void ResourceState::onUavUsage(const Usage& u, PipelineStage st, bool host) {
   if(u.read==NonUniqResId::I_None && u.write==NonUniqResId::I_None && !host)
     return;
-  for(PipelineStage p = PipelineStage::S_First; p<PipelineStage::S_Count; p = PipelineStage(p+1)) {
+
+  auto checkDep = [&](PipelineStage p) {
     if((uavWrite[st].depend[p] & u.write)!=0) {
       // WaW - execution+cache
       uavSrcBarrier = uavSrcBarrier | toSyncStage(p,  true) | toSyncStage(p,  false);
@@ -106,6 +109,7 @@ void ResourceState::onUavUsage(const Usage& u, PipelineStage st, bool host) {
 
       uavRead [st].depend[p] = NonUniqResId::I_None;
       uavWrite[st].depend[p] = NonUniqResId::I_None;
+      return true;
       }
     else if((uavWrite[st].depend[p] & u.read)!=0) {
       // RaW barrier - execution+cache
@@ -114,6 +118,7 @@ void ResourceState::onUavUsage(const Usage& u, PipelineStage st, bool host) {
 
       uavRead [st].depend[p] = NonUniqResId::I_None;
       uavWrite[st].depend[p] = NonUniqResId::I_None;
+      return true;
       }
     else if((uavRead[st].depend[p] & u.write)!=0) {
       // WaR barrier - only exec barrier
@@ -122,9 +127,34 @@ void ResourceState::onUavUsage(const Usage& u, PipelineStage st, bool host) {
 
       uavRead [st].depend[p] = NonUniqResId::I_None;
       uavWrite[st].depend[p] = NonUniqResId::I_None;
+      return true;
       }
-    else {
-      // RaR - no barrier needed
+    return false;
+    };
+
+  if(vkEncodeBatchEnabled()) {
+    uint32_t scanMask = activeWriteMask[st];
+    if(u.write!=NonUniqResId::I_None)
+      scanMask |= activeReadMask[st];
+    uint32_t cleared = 0;
+    for(uint32_t m = scanMask; m!=0; m &= m - 1u) {
+      const auto p = PipelineStage(std::countr_zero(m));
+      if(checkDep(p))
+        cleared |= (1u << p);
+      }
+    if(cleared!=0) {
+      activeReadMask [st] = uint8_t(activeReadMask [st] & ~cleared);
+      activeWriteMask[st] = uint8_t(activeWriteMask[st] & ~cleared);
+      }
+    } else {
+    uint32_t cleared = 0;
+    for(PipelineStage p = PipelineStage::S_First; p<PipelineStage::S_Count; p = PipelineStage(p+1)) {
+      if(checkDep(p))
+        cleared |= (1u << p);
+      }
+    if(cleared!=0) {
+      activeReadMask [st] = uint8_t(activeReadMask [st] & ~cleared);
+      activeWriteMask[st] = uint8_t(activeWriteMask[st] & ~cleared);
       }
     }
 
@@ -135,9 +165,16 @@ void ResourceState::onUavUsage(const Usage& u, PipelineStage st, bool host) {
   if(u.speculative)
     return;
 
-  for(PipelineStage p = PipelineStage::S_First; p<PipelineStage::S_Count; p = PipelineStage(p+1)) {
-    uavRead [p].depend[st] |= u.read;
-    uavWrite[p].depend[st] |= u.write;
+  const uint32_t stBit    = 1u << st;
+  const uint32_t addRead  = (u.read !=NonUniqResId::I_None) ? stBit : 0u;
+  const uint32_t addWrite = (u.write!=NonUniqResId::I_None) ? stBit : 0u;
+  if(addRead!=0 || addWrite!=0) {
+    for(PipelineStage p = PipelineStage::S_First; p<PipelineStage::S_Count; p = PipelineStage(p+1)) {
+      uavRead [p].depend[st] |= u.read;
+      uavWrite[p].depend[st] |= u.write;
+      activeReadMask [p]      = uint8_t(activeReadMask [p] | addRead);
+      activeWriteMask[p]      = uint8_t(activeWriteMask[p] | addWrite);
+      }
     }
   }
 
@@ -151,6 +188,8 @@ void ResourceState::clearReaders() {
   for(auto& i:uavRead)
     for(auto& r:i.depend)
       r = NonUniqResId::I_None;
+  for(auto& m:activeReadMask)
+    m = 0;
   }
 
 void ResourceState::finalize(AbstractGraphicsApi::CommandBuffer& cmd) {
@@ -176,14 +215,19 @@ void ResourceState::finalize(AbstractGraphicsApi::CommandBuffer& cmd) {
     i = Stage();
   for(auto& i:uavWrite)
     i = Stage();
+  for(auto& m:activeWriteMask)
+    m = 0;
   fillReads();
   }
 
 void ResourceState::fillReads() {
+  static constexpr uint8_t AllStagesMask = uint8_t((1u << PipelineStage::S_Count) - 1u);
   // assume that previous command buffer may read anything
   for(auto& i:uavRead)
     for(auto& r:i.depend)
       r = NonUniqResId::I_All;
+  for(auto& m:activeReadMask)
+    m = AllStagesMask;
   }
 
 ResourceState::ImgState& ResourceState::findImg(AbstractGraphicsApi::Texture* img, AbstractGraphicsApi::Swapchain* sw, uint32_t id, bool discard) {

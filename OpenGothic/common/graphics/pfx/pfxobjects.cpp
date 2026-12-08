@@ -1,9 +1,12 @@
 #include "pfxobjects.h"
 
 #include <Tempest/Log>
+#include <algorithm>
 #include <cstring>
 
+#include "frameprofile.h"
 #include "graphics/drawcommands.h"
+#include "graphics/encodebatch.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/worldview.h"
 #include "physics/elementalfield.h"
@@ -221,6 +224,14 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
   if(erased) {
     for(auto& pb : pubBucket)
       pb.b = nullptr;
+    for(auto& wl : passWorklists) {
+      wl.activePassMask = EncodeBatchOpt::PfxPassMask::None;
+      wl.gbufDraws.clear();
+      wl.shadowDraws.clear();
+      wl.mulDraws.clear();
+      wl.transDraws.clear();
+      wl.hazeDraws.clear();
+      }
     }
 
   for(auto& i:bucket)
@@ -257,44 +268,203 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
     pb.d.hazeShift = i.decl.hazeShift;
     }
   pubBucket.resize(idx);
+
+  // Refresh per-fId active pass mask and compact pass worklists outside the PubDraw texture-copy skip
+  // because PfxBucket::preFrameUpdate updates per-fId item/itemTrl counts and pipelines every frame.
+  auto& wl = passWorklists[fId];
+  wl.activePassMask = EncodeBatchOpt::PfxPassMask::None;
+  wl.gbufDraws.clear();
+  wl.shadowDraws.clear();
+  wl.mulDraws.clear();
+  wl.transDraws.clear();
+  wl.hazeDraws.clear();
+
+  for(size_t pubIdx = 0; pubIdx < pubBucket.size(); ++pubIdx) {
+    const auto& pb = pubBucket[pubIdx];
+    PfxBucket*  b  = pb.b;
+    if(b==nullptr)
+      continue;
+    const auto alpha    = pb.d.alpha;
+    const bool haze     = pb.d.hazeShift > 0.f;
+    const bool autoHaze = b->isAutoHazeBucket();
+
+    const auto addItem = [&](const PfxBucket::Draw& itm, bool trl) {
+      if(itm.isEmpty())
+        return;
+
+      const PassDrawEntry entry {
+        b,
+        uint32_t(pubIdx),
+        itm.pMain,
+        itm.pShadow,
+        itm.pHistory,
+        alpha,
+        trl,
+        autoHaze,
+        };
+
+      if(alpha==Material::Solid || alpha==Material::AlphaTest) {
+        if(itm.pMain!=nullptr || itm.pHistory!=nullptr) {
+          wl.gbufDraws.push_back(entry);
+          wl.activePassMask |= EncodeBatchOpt::PfxPassMask::Gbuf;
+          }
+        if(itm.pShadow!=nullptr) {
+          wl.shadowDraws.push_back(entry);
+          wl.activePassMask |= EncodeBatchOpt::PfxPassMask::Shadow;
+          }
+        }
+      else if(alpha==Material::Multiply || alpha==Material::Multiply2) {
+        if(itm.pMain!=nullptr) {
+          wl.mulDraws.push_back(entry);
+          wl.activePassMask |= EncodeBatchOpt::PfxPassMask::Multiply;
+          }
+        }
+      else if(alpha==Material::Transparent || alpha==Material::AdditiveLight || alpha==Material::Ghost) {
+        if(!haze && itm.pMain!=nullptr) {
+          wl.transDraws.push_back(entry);
+          wl.activePassMask |= EncodeBatchOpt::PfxPassMask::Translucent;
+          }
+        }
+      };
+
+    addItem(b->item[fId], false);
+    addItem(b->itemTrl[fId], true);
+
+    if(haze && !b->item[fId].isEmpty() && b->item[fId].pMain!=nullptr) {
+      wl.hazeDraws.push_back({
+        b,
+        uint32_t(pubIdx),
+        b->item[fId].pMain,
+        b->item[fId].pShadow,
+        b->item[fId].pHistory,
+        alpha,
+        false,
+        autoHaze,
+        });
+      wl.activePassMask |= EncodeBatchOpt::PfxPassMask::Haze;
+      }
+    }
+
+  if(wl.gbufDraws.size() > 1) {
+    std::stable_sort(wl.gbufDraws.begin(), wl.gbufDraws.end(), [](const PassDrawEntry& a, const PassDrawEntry& b) {
+      if(a.alpha != b.alpha)
+        return a.alpha < b.alpha;
+      if(a.pMain != b.pMain)
+        return a.pMain < b.pMain;
+      return a.pHistory < b.pHistory;
+      });
+    }
+  if(wl.shadowDraws.size() > 1) {
+    std::stable_sort(wl.shadowDraws.begin(), wl.shadowDraws.end(), [](const PassDrawEntry& a, const PassDrawEntry& b) {
+      if(a.alpha != b.alpha)
+        return a.alpha < b.alpha;
+      return a.pShadow < b.pShadow;
+      });
+    }
   }
 
 void PfxObjects::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner) {
   if(hiddenByBench())
     return;
-  for(const auto& i:pubBucket)
-    i.b->drawGBuffer(cmd, scene, fId, historyOwner, i.d);
+  if(!EncodeBatchOpt::isBatchEnabled()) {
+    for(const auto& i:pubBucket)
+      i.b->drawGBuffer(cmd, scene, fId, historyOwner, i.d);
+    return;
+    }
+  const auto& wl = passWorklists[fId];
+  if(!EncodeBatchOpt::hasPfxPass(wl.activePassMask, EncodeBatchOpt::PfxPassMask::Gbuf) || wl.gbufDraws.empty())
+    return;
+  bool any = false;
+  for(const auto& e : wl.gbufDraws) {
+    if((historyOwner ? e.pHistory : e.pMain) != nullptr) {
+      any = true;
+      break;
+      }
+    }
+  if(!any)
+    return;
+  FrameProfile::Scope z(FrameProfile::Zone::EncodePfxDraw, EncodeBatchOpt::isProfileMarkersEnabled());
+  PfxBindState st;
+  for(const auto& e : wl.gbufDraws) {
+    if((historyOwner ? e.pHistory : e.pMain) == nullptr)
+      continue;
+    e.bucket->drawCommonBatched(cmd, scene, fId, e.trl, SceneGlobals::V_Main, e.alpha, pubBucket[e.pubIndex].d, st, historyOwner);
+    }
   }
 
 void PfxObjects::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, int layer) {
   if(hiddenByBench())
     return;
-  for(const auto& i:pubBucket)
-    i.b->drawShadow(cmd, scene, fId, layer, i.d);
+  if(!EncodeBatchOpt::isBatchEnabled()) {
+    for(const auto& i:pubBucket)
+      i.b->drawShadow(cmd, scene, fId, layer, i.d);
+    return;
+    }
+  const auto& wl = passWorklists[fId];
+  if(!EncodeBatchOpt::hasPfxPass(wl.activePassMask, EncodeBatchOpt::PfxPassMask::Shadow) || wl.shadowDraws.empty())
+    return;
+  FrameProfile::Scope z(FrameProfile::Zone::EncodePfxDraw, EncodeBatchOpt::isProfileMarkersEnabled());
+  const auto view = SceneGlobals::VisCamera(SceneGlobals::V_Shadow0 + layer);
+  PfxBindState st;
+  for(const auto& e : wl.shadowDraws)
+    e.bucket->drawCommonBatched(cmd, scene, fId, e.trl, view, e.alpha, pubBucket[e.pubIndex].d, st);
   }
 
 void PfxObjects::drawMultiply(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   if(hiddenByBench())
     return;
-  for(const auto& i:pubBucket)
-    i.b->drawMultiply(cmd, scene, fId, i.d);
+  if(!EncodeBatchOpt::isBatchEnabled()) {
+    for(const auto& i:pubBucket)
+      i.b->drawMultiply(cmd, scene, fId, i.d);
+    return;
+    }
+  const auto& wl = passWorklists[fId];
+  if(!EncodeBatchOpt::hasPfxPass(wl.activePassMask, EncodeBatchOpt::PfxPassMask::Multiply) || wl.mulDraws.empty())
+    return;
+  FrameProfile::Scope z(FrameProfile::Zone::EncodePfxDraw, EncodeBatchOpt::isProfileMarkersEnabled());
+  PfxBindState st;
+  for(const auto& e : wl.mulDraws)
+    e.bucket->drawCommonBatched(cmd, scene, fId, e.trl, SceneGlobals::V_Main, e.alpha, pubBucket[e.pubIndex].d, st);
   }
 
 void PfxObjects::drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   if(hiddenByBench())
     return;
-  for(const auto& i:pubBucket)
-    i.b->drawTranslucent(cmd, scene, fId, i.d);
+  if(!EncodeBatchOpt::isBatchEnabled()) {
+    for(const auto& i:pubBucket)
+      i.b->drawTranslucent(cmd, scene, fId, i.d);
+    return;
+    }
+  const auto& wl = passWorklists[fId];
+  if(!EncodeBatchOpt::hasPfxPass(wl.activePassMask, EncodeBatchOpt::PfxPassMask::Translucent) || wl.transDraws.empty())
+    return;
+  FrameProfile::Scope z(FrameProfile::Zone::EncodePfxDraw, EncodeBatchOpt::isProfileMarkersEnabled());
+  PfxBindState st;
+  for(const auto& e : wl.transDraws)
+    e.bucket->drawCommonBatched(cmd, scene, fId, e.trl, SceneGlobals::V_Main, e.alpha, pubBucket[e.pubIndex].d, st);
   }
 
 bool PfxObjects::hasHaze(uint8_t fId) const {
   if(hiddenByBench())
     return false;
+  if(!EncodeBatchOpt::isBatchEnabled()) {
+    const bool autoOn = FireHaze::enabled();
+    for(const auto& i:pubBucket) {
+      if(!autoOn && i.b->isAutoHazeBucket())
+        continue;
+      if(i.b->hasHaze(fId))
+        return true;
+      }
+    return false;
+    }
+  const auto& wl = passWorklists[fId];
+  if(!EncodeBatchOpt::hasPfxPass(wl.activePassMask, EncodeBatchOpt::PfxPassMask::Haze) || wl.hazeDraws.empty())
+    return false;
   const bool autoOn = FireHaze::enabled();
-  for(const auto& i:pubBucket) {
-    if(!autoOn && i.b->isAutoHazeBucket())
-      continue;
-    if(i.b->hasHaze(fId))
+  if(autoOn)
+    return true;
+  for(const auto& e : wl.hazeDraws) {
+    if(!e.isAutoHaze)
       return true;
     }
   return false;
@@ -303,11 +473,36 @@ bool PfxObjects::hasHaze(uint8_t fId) const {
 void PfxObjects::drawHaze(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   if(hiddenByBench())
     return;
+  if(!EncodeBatchOpt::isBatchEnabled()) {
+    const bool autoOn = FireHaze::enabled();
+    for(const auto& i:pubBucket) {
+      if(!autoOn && FireHaze::isAutoHazeName(i.b->decl.dbgName))
+        continue;
+      i.b->drawHaze(cmd, scene, fId, i.d);
+      }
+    return;
+    }
+  const auto& wl = passWorklists[fId];
+  if(!EncodeBatchOpt::hasPfxPass(wl.activePassMask, EncodeBatchOpt::PfxPassMask::Haze) || wl.hazeDraws.empty())
+    return;
   const bool autoOn = FireHaze::enabled();
-  for(const auto& i:pubBucket) {
-    if(!autoOn && FireHaze::isAutoHazeName(i.b->decl.dbgName))
+  if(!autoOn) {
+    bool any = false;
+    for(const auto& e : wl.hazeDraws) {
+      if(!e.isAutoHaze) {
+        any = true;
+        break;
+        }
+      }
+    if(!any)
+      return;
+    }
+  FrameProfile::Scope z(FrameProfile::Zone::EncodePfxDraw, EncodeBatchOpt::isProfileMarkersEnabled());
+  PfxBindState st;
+  for(const auto& e : wl.hazeDraws) {
+    if(!autoOn && e.isAutoHaze)
       continue;
-    i.b->drawHaze(cmd, scene, fId, i.d);
+    e.bucket->drawCommonBatched(cmd, scene, fId, false, SceneGlobals::V_Main, Material::Ghost, pubBucket[e.pubIndex].d, st);
     }
   }
 

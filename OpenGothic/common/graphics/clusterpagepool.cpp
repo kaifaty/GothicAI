@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "graphics/drawcommands.h"
+#include "graphics/encodebatch.h"
 #include "graphics/globalsopt.h"
 #include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
@@ -238,9 +239,20 @@ void ClusterPagePool::resetDevice() {
   pagePriorityGpu_   = {};
   for(uint32_t i=0; i<FramesInFlight; ++i) {
     feedbackRead_[i]      = {};
+    uploadStaging_[i]     = {};
+    uploadSlotStaging_[i] = {};
     feedbackReadWords_[i] = 0;
     feedbackWritten_[i]   = false;
     }
+  feedbackScratch_      = {};
+  scratchRequests_      = {};
+  scratchToQueue_       = {};
+  scratchReady_         = {};
+  scratchUploadBytes_   = {};
+  scratchUploadSlots_   = {};
+  scratchDeferred_      = {};
+  scratchOwnerGroups_   = {};
+  scratchOwnerLookup_   = {};
   poolCapacitySlots_ = 0;
   lastTaskCount_     = 0;
   totalUploads_      = 0;
@@ -494,6 +506,8 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   rec.pages              = std::move(meta.pages);
   rec.pageDeps           = std::move(meta.pageDeps);
   assets_.push_back(std::move(rec));
+  if(assets_.back().pageCount > 0u)
+    assetPageRanges_.push_back({pageTableOffset + assets_.back().pageCount, assetId});
 
   const bool     hasTreeRig        = meta.hasTreeRig();
   const bool     offlineWindBounds = meta.hasOfflineWindBounds();
@@ -937,8 +951,7 @@ void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
   pageTasksValid_ = false;
   }
 
-bool ClusterPagePool::hasActiveInstances(const void* ownerTag) const {
-  std::lock_guard<std::mutex> lk(mutex_);
+bool ClusterPagePool::hasActiveInstancesLocked(const void* ownerTag) const {
   for(size_t i=0; i<instancesCpu_.size(); ++i) {
     if((instancesCpu_[i].flags & 1u) == 0u)
       continue;
@@ -949,8 +962,7 @@ bool ClusterPagePool::hasActiveInstances(const void* ownerTag) const {
   return false;
   }
 
-bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag, uint32_t hiddenTypes) const {
-  std::lock_guard<std::mutex> lk(mutex_);
+bool ClusterPagePool::hasVisBufferInstancesLocked(const void* ownerTag, uint32_t hiddenTypes) const {
   const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
   const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
   for(size_t i=0; i<instancesCpu_.size(); ++i) {
@@ -967,6 +979,43 @@ bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag, uint32_t hidde
     return true;
     }
   return false;
+  }
+
+bool ClusterPagePool::hasActiveInstances(const void* ownerTag) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  return hasActiveInstancesLocked(ownerTag);
+  }
+
+bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag, uint32_t hiddenTypes) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  return hasVisBufferInstancesLocked(ownerTag, hiddenTypes);
+  }
+
+ClusterPagePool::CullBindingsSnapshot ClusterPagePool::cullBindingsSnapshot(const void* ownerTag,
+                                                                            uint32_t hiddenTypes) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  ensureDummyBuffers();
+  CullBindingsSnapshot snap;
+  snap.pool                  = !poolGpu_.isEmpty() ? &poolGpu_ : &dummySsbo_;
+  snap.visDrawIndirect       = !visDrawIndirectGpu_.isEmpty() ? &visDrawIndirectGpu_ : &dummySsbo_;
+  snap.visDrawIndirectPass2  = !visDrawIndirectPass2Gpu_.isEmpty() ? &visDrawIndirectPass2Gpu_ : &dummySsbo_;
+  snap.visPayload            = !visPayloadGpu_.isEmpty() ? &visPayloadGpu_ : &dummySsbo_;
+  snap.visIndexLists         = !visIndexListsGpu_.isEmpty() ? &visIndexListsGpu_ : &dummySsbo_;
+  snap.treePoseInstMap       = !rigInstMapGpu_.isEmpty() ? &rigInstMapGpu_ : &dummySsbo_;
+  snap.treePoseMeta          = !treePoseMetaGpu_.isEmpty() ? &treePoseMetaGpu_ : &dummySsbo_;
+  snap.treePoses             = !treePosesGpu_.isEmpty() ? &treePosesGpu_ : &dummySsbo_;
+  snap.vsmDispClusters       = !vsmDispClustersGpu_.isEmpty() ? &vsmDispClustersGpu_ : &dummySsbo_;
+  snap.vsmDispInd            = !vsmDispIndGpu_.isEmpty() ? &vsmDispIndGpu_ : &dummySsbo_;
+  snap.dummy                 = &dummySsbo_;
+  snap.visPayloadCapacity    = visPayloadCap_;
+  snap.vsmDispCapacity       = vsmDispCap_;
+  snap.vsmInstGroupCount     = (ownerTag != nullptr) ? vsmInstGroupCountLocked(ownerTag) : 0u;
+  snap.visQueueReady         = visQueueReady_;
+  snap.hasVsmDispQueue       = !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  snap.hasRiggedTrees        = !rigJobsCpu_.empty() && !rigBonesCpu_.empty();
+  snap.hasActiveInstances    = hasActiveInstancesLocked(ownerTag);
+  snap.hasVisBufferInstances = hasVisBufferInstancesLocked(ownerTag, hiddenTypes);
+  return snap;
   }
 
 ClusterPagePool::Stats ClusterPagePool::stats() const {
@@ -1061,6 +1110,88 @@ void ClusterPagePool::ioWorkerLoop() {
     }
   }
 
+const ClusterPagePool::AssetRecord* ClusterPagePool::findAssetForGlobal(uint32_t gid, uint32_t& outLocal) const {
+  if(EncodeBatchOpt::isBatchEnabled()) {
+    const auto it = std::upper_bound(assetPageRanges_.begin(), assetPageRanges_.end(), gid,
+                                     [](uint32_t val, const AssetPageRange& r) { return val < r.globalEnd; });
+    if(it == assetPageRanges_.end())
+      return nullptr;
+    const auto& a = assets_[it->assetId];
+    if(!a.alive || gid < a.pageTableOffset)
+      return nullptr;
+    outLocal = gid - a.pageTableOffset;
+    return &a;
+    }
+  for(const auto& a : assets_) {
+    if(!a.alive) continue;
+    if(gid >= a.pageTableOffset && gid < a.pageTableOffset + a.pageCount) {
+      outLocal = gid - a.pageTableOffset;
+      return &a;
+      }
+    }
+  return nullptr;
+  }
+
+size_t ClusterPagePool::groupActiveInstances(bool withLeafStats) {
+  size_t activeGroups = 0u;
+  const void* lastTag = nullptr;
+  uint32_t lastGroupIdx = ClusterPages::InvalidIndex;
+  scratchOwnerLookup_.clear();
+
+  auto getGroupIdx = [&](const void* tag) -> uint32_t {
+    if(lastGroupIdx != ClusterPages::InvalidIndex && tag == lastTag)
+      return lastGroupIdx;
+    if(activeGroups <= 8u) {
+      for(size_t i = 0u; i < activeGroups; ++i) {
+        if(scratchOwnerGroups_[i].tag == tag) {
+          lastTag = tag;
+          lastGroupIdx = uint32_t(i);
+          return lastGroupIdx;
+          }
+        }
+      } else {
+      if(const auto it = scratchOwnerLookup_.find(tag); it != scratchOwnerLookup_.end()) {
+        lastTag = tag;
+        lastGroupIdx = it->second;
+        return lastGroupIdx;
+        }
+      }
+    const uint32_t idx = uint32_t(activeGroups++);
+    if(activeGroups > scratchOwnerGroups_.size())
+      scratchOwnerGroups_.resize(activeGroups);
+    auto& g = scratchOwnerGroups_[idx];
+    g.tag           = tag;
+    g.totalLeaves   = 0u;
+    g.maxInstLeaves = 0u;
+    g.instIds.clear();
+    if(activeGroups > 8u) {
+      if(scratchOwnerLookup_.empty()) {
+        for(uint32_t j = 0u; j < idx; ++j)
+          scratchOwnerLookup_.emplace(scratchOwnerGroups_[j].tag, j);
+        }
+      scratchOwnerLookup_.emplace(tag, idx);
+      }
+    lastTag = tag;
+    lastGroupIdx = idx;
+    return idx;
+    };
+
+  for(uint32_t instIdx = 0u; instIdx < instancesCpu_.size(); ++instIdx) {
+    const auto& gi = instancesCpu_[instIdx];
+    if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
+      continue;
+    const void* tag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
+    auto& g = scratchOwnerGroups_[getGroupIdx(tag)];
+    g.instIds.push_back(instIdx);
+    if(withLeafStats) {
+      const uint32_t lc = assets_[gi.assetId].bvhLeafCount;
+      g.totalLeaves += lc;
+      g.maxInstLeaves = std::max(g.maxInstLeaves, lc);
+      }
+    }
+  return activeGroups;
+  }
+
 void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   std::lock_guard<std::mutex> lk(mutex_);
   visQueueReady_ = false;
@@ -1076,133 +1207,139 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   if(feedbackWritten_[fi] && !feedbackRead_[fi].isEmpty() && feedbackReadWords_[fi] > 0u) {
     feedbackWritten_[fi] = false;
     const uint32_t readCount = std::min(totalGlobalPages, feedbackReadWords_[fi]);
-    feedbackScratch_.resize(readCount);
-    Resources::device().readBytes(feedbackRead_[fi], feedbackScratch_.data(), size_t(readCount) * sizeof(uint32_t));
+    if(readCount > 0u) {
+      feedbackScratch_.resize(readCount);
+      Resources::device().readBytes(feedbackRead_[fi], feedbackScratch_.data(), size_t(readCount) * sizeof(uint32_t));
 
-    // Build reverse map from globalPageId -> (assetId, localPageId) only when requests exist.
-    std::vector<std::pair<uint32_t, uint32_t>> requests; // (priority, globalPageId)
-    for(uint32_t gid=0; gid<readCount; ++gid) {
-      const uint32_t word = feedbackScratch_[gid];
-      if(word == 0u)
-        continue;
-      if((word & 0x80000000u) != 0u)
-        lru_.touch(gid, frameIndex_);
-      const uint32_t prio = word & 0x7FFFFFFFu;
-      if(prio > 0u && !lru_.isResident(gid))
-        requests.emplace_back(prio, gid);
-      }
-
-    if(!requests.empty()) {
-      std::sort(requests.begin(), requests.end(),
-                [](const auto& a, const auto& b) { return a.first > b.first; });
-
-      std::vector<IoRequest> toQueue;
-      auto findAssetForGlobal = [&](uint32_t gid, uint32_t& outLocal) -> const AssetRecord* {
-        for(const auto& a : assets_) {
-          if(!a.alive) continue;
-          if(gid >= a.pageTableOffset && gid < a.pageTableOffset + a.pageCount) {
-            outLocal = gid - a.pageTableOffset;
-            return &a;
-            }
+      scratchRequests_.clear();
+      auto processFeedbackWord = [&](uint32_t gid, uint32_t word) {
+        if((word & 0x80000000u) != 0u)
+          lru_.touch(gid, frameIndex_);
+        const uint32_t prio = word & 0x7FFFFFFFu;
+        if(prio > 0u && !lru_.isResident(gid))
+          scratchRequests_.emplace_back(prio, gid);
+        };
+      uint32_t gid = 0u;
+      if(EncodeBatchOpt::isBatchEnabled()) {
+        for(; gid + 1u < readCount; gid += 2u) {
+          uint64_t w64 = 0u;
+          std::memcpy(&w64, &feedbackScratch_[gid], sizeof(w64));
+          if(w64 == 0u)
+            continue;
+          if(feedbackScratch_[gid] != 0u)
+            processFeedbackWord(gid, feedbackScratch_[gid]);
+          if(feedbackScratch_[gid + 1u] != 0u)
+            processFeedbackWord(gid + 1u, feedbackScratch_[gid + 1u]);
           }
-        return nullptr;
-        };
-
-      auto enqueueOne = [&](uint32_t gid, uint32_t prio) {
-        if(toQueue.size() >= 128u || gid >= pageInFlight_.size())
-          return;
-        if(lru_.isResident(gid) || pageInFlight_[gid] != 0u)
-          return;
-        uint32_t localPid = 0;
-        const AssetRecord* a = findAssetForGlobal(gid, localPid);
-        if(!a || localPid < a->rootPageCount || a->filePath.empty())
-          return;
-        const auto& ph = a->pages[localPid];
-        pageInFlight_[gid] = 1u;
-        IoRequest r;
-        r.globalPageId     = gid;
-        r.localPageId      = localPid;
-        r.priority         = prio;
-        r.filePath         = a->filePath;
-        r.fileOffset       = a->pageBlobFileOffset + ph.blobOffset;
-        r.byteSize         = ph.byteSize;
-        r.expectedClusters = ph.clusterCount;
-        r.expectedPosStep  = a->positionStep;
-        r.groupCount       = a->groupCount;
-        r.totalClusters    = a->clusterCount;
-        toQueue.push_back(std::move(r));
-        };
-
-      // Recursively queue the full transitive ancestor closure (oldest ancestors first)
-      // so DAG prefix dependencies from off-screen sibling branches never deadlock deferred completions.
-      auto enqueueWithDeps = [&](auto& self, uint32_t gid, uint32_t prio, uint32_t depth) -> void {
-        if(depth > 64u || toQueue.size() >= 128u || gid >= pageInFlight_.size())
-          return;
-        if(lru_.isResident(gid))
-          return;
-        if(gid < lru_.pages().size()) {
-          for(uint32_t dep : lru_.pages()[gid].deps)
-            self(self, dep, std::min<uint32_t>(0x7FFFFFFFu, prio + 1024u), depth + 1u);
-          }
-        enqueueOne(gid, prio);
-        };
-
-      for(const auto& [prio, gid] : requests) {
-        if(toQueue.size() >= 128u)
-          break;
-        enqueueWithDeps(enqueueWithDeps, gid, prio, 0u);
+        }
+      for(; gid < readCount; ++gid) {
+        const uint32_t word = feedbackScratch_[gid];
+        if(word != 0u)
+          processFeedbackWord(gid, word);
         }
 
-      if(!toQueue.empty()) {
-        std::lock_guard<std::mutex> ioLk(ioMutex_);
-        if(ioPending_.size() < 512u) {
-          for(auto& r : toQueue)
-            ioPending_.push_back(std::move(r));
-          ioCv_.notify_one();
-          } else {
-          for(const auto& r : toQueue)
-            pageInFlight_[r.globalPageId] = 0u;
+      if(!scratchRequests_.empty()) {
+        std::sort(scratchRequests_.begin(), scratchRequests_.end(),
+                  [](const auto& a, const auto& b) { return a.first > b.first; });
+
+        scratchToQueue_.clear();
+        auto enqueueOne = [&](uint32_t reqGid, uint32_t prio) {
+          if(scratchToQueue_.size() >= 128u || reqGid >= pageInFlight_.size())
+            return;
+          if(lru_.isResident(reqGid) || pageInFlight_[reqGid] != 0u)
+            return;
+          uint32_t localPid = 0;
+          const AssetRecord* a = findAssetForGlobal(reqGid, localPid);
+          if(!a || localPid < a->rootPageCount || a->filePath.empty())
+            return;
+          const auto& ph = a->pages[localPid];
+          pageInFlight_[reqGid] = 1u;
+          IoRequest r;
+          r.globalPageId     = reqGid;
+          r.localPageId      = localPid;
+          r.priority         = prio;
+          r.filePath         = a->filePath;
+          r.fileOffset       = a->pageBlobFileOffset + ph.blobOffset;
+          r.byteSize         = ph.byteSize;
+          r.expectedClusters = ph.clusterCount;
+          r.expectedPosStep  = a->positionStep;
+          r.groupCount       = a->groupCount;
+          r.totalClusters    = a->clusterCount;
+          scratchToQueue_.push_back(std::move(r));
+          };
+
+        // Recursively queue the full transitive ancestor closure (oldest ancestors first)
+        // so DAG prefix dependencies from off-screen sibling branches never deadlock deferred completions.
+        auto enqueueWithDeps = [&](auto& self, uint32_t reqGid, uint32_t prio, uint32_t depth) -> void {
+          if(depth > 64u || scratchToQueue_.size() >= 128u || reqGid >= pageInFlight_.size())
+            return;
+          if(lru_.isResident(reqGid))
+            return;
+          if(reqGid < lru_.pages().size()) {
+            for(uint32_t dep : lru_.pages()[reqGid].deps)
+              self(self, dep, std::min<uint32_t>(0x7FFFFFFFu, prio + 1024u), depth + 1u);
+            }
+          enqueueOne(reqGid, prio);
+          };
+
+        for(const auto& [prio, reqGid] : scratchRequests_) {
+          if(scratchToQueue_.size() >= 128u)
+            break;
+          enqueueWithDeps(enqueueWithDeps, reqGid, prio, 0u);
           }
+
+        if(!scratchToQueue_.empty()) {
+          std::lock_guard<std::mutex> ioLk(ioMutex_);
+          if(ioPending_.size() < 512u) {
+            for(auto& r : scratchToQueue_)
+              ioPending_.push_back(std::move(r));
+            ioCv_.notify_one();
+            } else {
+            for(const auto& r : scratchToQueue_)
+              pageInFlight_[r.globalPageId] = 0u;
+            }
+          }
+        scratchToQueue_.clear();
         }
       }
     }
 
   // 2. Drain completed pages (all Root pages immediately; up to 32 Streaming pages/frame -> 0 spikes).
-  std::vector<CompletedPage> ready;
+  scratchReady_.clear();
   {
     std::lock_guard<std::mutex> ioLk(ioMutex_);
     if(!ioCompleted_.empty())
-      ready.swap(ioCompleted_);
+      scratchReady_.swap(ioCompleted_);
   }
 
   constexpr uint32_t MaxStreamingUploadsPerFrame = 32u;
   uint32_t streamingUploaded = 0u;
-  std::vector<uint8_t>  uploadBytes;
-  std::vector<uint32_t> uploadSlots;
-  std::vector<CompletedPage> deferred;
+  scratchUploadBytes_.clear();
+  scratchUploadSlots_.clear();
+  scratchDeferred_.clear();
 
   // Sort so Root pages and pages with already-resident deps install first.
-  std::stable_sort(ready.begin(), ready.end(), [](const CompletedPage& a, const CompletedPage& b) {
+  std::stable_sort(scratchReady_.begin(), scratchReady_.end(), [](const CompletedPage& a, const CompletedPage& b) {
     if(a.isRoot != b.isRoot) return a.isRoot > b.isRoot;
     return a.globalPageId < b.globalPageId;
     });
 
-  for(auto& cp : ready) {
+  for(auto& cp : scratchReady_) {
     if(cp.globalPageId >= pageTableCpu_.size())
       continue;
     if(!cp.isRoot && streamingUploaded >= MaxStreamingUploadsPerFrame) {
-      deferred.push_back(std::move(cp));
+      scratchDeferred_.push_back(std::move(cp));
       continue;
       }
     if(!lru_.depsResident(cp.globalPageId)) {
-      deferred.push_back(std::move(cp));
+      scratchDeferred_.push_back(std::move(cp));
       continue;
       }
     uint32_t evictedGid = ClusterPages::InvalidIndex;
     const uint32_t slot = lru_.install(cp.globalPageId, frameIndex_, &evictedGid);
     if(slot == ClusterPageLru::InvalidSlot) {
       // Pool saturated with pinned/in-flight slots: retry next frame (0 OOM!).
-      deferred.push_back(std::move(cp));
+      scratchDeferred_.push_back(std::move(cp));
       continue;
       }
     if(evictedGid != ClusterPages::InvalidIndex && evictedGid < pageTableCpu_.size())
@@ -1212,34 +1349,66 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       pageInFlight_[cp.globalPageId] = 0u;
     pageTableDirty_ = true;
 
-    uploadSlots.push_back(slot);
-    uploadBytes.insert(uploadBytes.end(), cp.bytes.begin(), cp.bytes.end());
+    scratchUploadSlots_.push_back(slot);
+    scratchUploadBytes_.insert(scratchUploadBytes_.end(), cp.bytes.begin(), cp.bytes.end());
     ++totalUploads_;
     if(!cp.isRoot)
       ++streamingUploaded;
     }
 
-  if(!deferred.empty()) {
+  if(!scratchDeferred_.empty()) {
     std::lock_guard<std::mutex> ioLk(ioMutex_);
-    for(auto& cp : deferred)
+    for(auto& cp : scratchDeferred_)
       ioCompleted_.push_back(std::move(cp));
     }
+  scratchDeferred_.clear();
+  scratchReady_.clear();
 
-  if(!uploadSlots.empty()) {
+  if(!scratchUploadSlots_.empty()) {
     ensurePoolCapacity(cmd, lru_.allocatedSlots());
     auto& device = Resources::device();
-    auto stagingWords = device.ssbo(BufferHeap::Upload, uploadBytes.data(), uploadBytes.size());
-    auto stagingSlots = device.ssbo(BufferHeap::Upload, uploadSlots.data(), uploadSlots.size() * sizeof(uint32_t));
-    const uint32_t pageCount = uint32_t(uploadSlots.size());
-    cmd.setFramebuffer({});
-    cmd.setBinding(0, poolGpu_);
-    cmd.setBinding(1, stagingWords);
-    cmd.setBinding(2, stagingSlots);
-    cmd.setPushData(&pageCount, sizeof(pageCount));
-    cmd.setPipeline(Shaders::inst().clusterPageUpload);
-    cmd.dispatch(ClusterPages::PageSizeWords / 64u, pageCount, 1u);
-    Resources::recycle(std::move(stagingWords));
-    Resources::recycle(std::move(stagingSlots));
+    const uint32_t pageCount   = uint32_t(scratchUploadSlots_.size());
+    const size_t   bytesNeeded = scratchUploadBytes_.size();
+    const size_t   slotsNeeded = scratchUploadSlots_.size() * sizeof(uint32_t);
+    if(EncodeBatchOpt::isBatchEnabled()) {
+      auto& stagingWords = uploadStaging_[fi];
+      auto& stagingSlots = uploadSlotStaging_[fi];
+      if(stagingWords.isEmpty() || stagingWords.byteSize() < bytesNeeded) {
+        size_t capBytes = std::max<size_t>(ClusterPages::PageSizeBytes * 8u, stagingWords.byteSize() * 2u);
+        while(capBytes < bytesNeeded)
+          capBytes *= 2u;
+        Resources::recycle(std::move(stagingWords));
+        stagingWords = device.ssbo(BufferHeap::Upload, Uninitialized, capBytes);
+        }
+      if(stagingSlots.isEmpty() || stagingSlots.byteSize() < slotsNeeded) {
+        size_t capSlots = std::max<size_t>(32u * sizeof(uint32_t), stagingSlots.byteSize() * 2u);
+        while(capSlots < slotsNeeded)
+          capSlots *= 2u;
+        Resources::recycle(std::move(stagingSlots));
+        stagingSlots = device.ssbo(BufferHeap::Upload, Uninitialized, capSlots);
+        }
+      stagingWords.update(scratchUploadBytes_.data(), 0u, bytesNeeded);
+      stagingSlots.update(scratchUploadSlots_.data(), 0u, slotsNeeded);
+      cmd.setFramebuffer({});
+      cmd.setBinding(0, poolGpu_);
+      cmd.setBinding(1, stagingWords);
+      cmd.setBinding(2, stagingSlots);
+      cmd.setPushData(&pageCount, sizeof(pageCount));
+      cmd.setPipeline(Shaders::inst().clusterPageUpload);
+      cmd.dispatch(ClusterPages::PageSizeWords / 64u, pageCount, 1u);
+      } else {
+      auto stagingWords = device.ssbo(BufferHeap::Upload, scratchUploadBytes_.data(), bytesNeeded);
+      auto stagingSlots = device.ssbo(BufferHeap::Upload, scratchUploadSlots_.data(), slotsNeeded);
+      cmd.setFramebuffer({});
+      cmd.setBinding(0, poolGpu_);
+      cmd.setBinding(1, stagingWords);
+      cmd.setBinding(2, stagingSlots);
+      cmd.setPushData(&pageCount, sizeof(pageCount));
+      cmd.setPipeline(Shaders::inst().clusterPageUpload);
+      cmd.dispatch(ClusterPages::PageSizeWords / 64u, pageCount, 1u);
+      Resources::recycle(std::move(stagingWords));
+      Resources::recycle(std::move(stagingSlots));
+      }
     }
 
   // 3. Upload side tables if dirty & rebuild compact resident-page task list.
@@ -1277,34 +1446,14 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(ownerInstDirty_ || (ownerInstIdsGpu_.isEmpty() && !ownerInstIdsCpu_.empty())) {
       ownerInstIdsCpu_.clear();
       ownerInstRanges_.clear();
-      std::vector<const void*> uniqueOwners;
-      for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
-        const auto& gi = instancesCpu_[instIdx];
-        if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
-          continue;
-        const void* tag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
-        if(std::find(uniqueOwners.begin(), uniqueOwners.end(), tag) == uniqueOwners.end())
-          uniqueOwners.push_back(tag);
-        }
-      for(const void* tag : uniqueOwners) {
+      const size_t activeGroups = groupActiveInstances(true);
+      for(size_t gi = 0u; gi < activeGroups; ++gi) {
+        const auto& g = scratchOwnerGroups_[gi];
         const uint32_t first = uint32_t(ownerInstIdsCpu_.size());
-        uint64_t totalLeaves = 0u;
-        uint32_t maxInstLeaves = 0u;
-        for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
-          const auto& gi = instancesCpu_[instIdx];
-          if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
-            continue;
-          const void* instTag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
-          if(instTag != tag)
-            continue;
-          ownerInstIdsCpu_.push_back(instIdx);
-          const uint32_t lc = assets_[gi.assetId].bvhLeafCount;
-          totalLeaves += lc;
-          maxInstLeaves = std::max(maxInstLeaves, lc);
-          }
-        const uint32_t count = uint32_t(ownerInstIdsCpu_.size()) - first;
+        ownerInstIdsCpu_.insert(ownerInstIdsCpu_.end(), g.instIds.begin(), g.instIds.end());
+        const uint32_t count = uint32_t(g.instIds.size());
         if(count > 0u)
-          ownerInstRanges_[tag] = {first, count, totalLeaves, maxInstLeaves};
+          ownerInstRanges_[g.tag] = {first, count, g.totalLeaves, g.maxInstLeaves};
         }
       ownerInstDirty_ = false;
       if(!ownerInstIdsCpu_.empty()) {
@@ -1317,26 +1466,14 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     // Legacy Step 1.3 flat page-task fallback (OPENGOTHIC_CLUSTER_BVH=0).
     pageTasksCpu_.clear();
     ownerTaskRanges_.clear();
-    std::vector<const void*> uniqueOwners;
-    for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
-      const auto& gi = instancesCpu_[instIdx];
-      if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
-        continue;
-      const void* tag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
-      if(std::find(uniqueOwners.begin(), uniqueOwners.end(), tag) == uniqueOwners.end())
-        uniqueOwners.push_back(tag);
-      }
-    for(const void* tag : uniqueOwners) {
+    const size_t activeGroups = groupActiveInstances(false);
+    for(size_t gIdx = 0u; gIdx < activeGroups; ++gIdx) {
+      const auto& g = scratchOwnerGroups_[gIdx];
       const uint32_t first = uint32_t(pageTasksCpu_.size());
-      for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
+      for(uint32_t instIdx : g.instIds) {
         const auto& gi = instancesCpu_[instIdx];
-        if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
-          continue;
-        const void* instTag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
-        if(instTag != tag)
-          continue;
-        for(uint32_t lp=0; lp<gi.pageCount; ++lp) {
-          const uint32_t gid = gi.pageTableOffset + lp;
+        for(uint32_t lp = 0u; lp < gi.pageCount; ++lp) {
+          const uint32_t gid  = gi.pageTableOffset + lp;
           const uint32_t slot = pageTableCpu_[gid];
           if(slot != ClusterPages::InvalidIndex)
             pageTasksCpu_.push_back({instIdx, lp, slot, gid});
@@ -1344,7 +1481,7 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         }
       const uint32_t count = uint32_t(pageTasksCpu_.size()) - first;
       if(count > 0u)
-        ownerTaskRanges_[tag] = {first, count};
+        ownerTaskRanges_[g.tag] = {first, count};
       }
     lastTaskCount_ = uint32_t(pageTasksCpu_.size());
     pageTasksValid_ = true;
@@ -1850,8 +1987,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.dispatchIndirect(visDrawIndirectGpu_, 64u);
   }
 
-uint32_t ClusterPagePool::vsmInstGroupCount(const void* ownerTag) const {
-  std::lock_guard<std::mutex> lk(mutex_);
+uint32_t ClusterPagePool::vsmInstGroupCountLocked(const void* ownerTag) const {
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return 0u;
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
@@ -1875,6 +2011,11 @@ uint32_t ClusterPagePool::vsmInstGroupCount(const void* ownerTag) const {
   if(range.count > maxGroupsX)
     return 0u;
   return range.count;
+  }
+
+uint32_t ClusterPagePool::vsmInstGroupCount(const void* ownerTag) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  return vsmInstGroupCountLocked(ownerTag);
   }
 
 void ClusterPagePool::cullVsm(const void* ownerTag,

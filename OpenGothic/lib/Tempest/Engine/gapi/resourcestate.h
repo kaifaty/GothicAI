@@ -1,10 +1,26 @@
 #pragma once
 
 #include <Tempest/AbstractGraphicsApi>
+#include <cstdint>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 
 namespace Tempest {
 namespace Detail {
+
+inline bool vkEncodeBatchEnabled() {
+  static const bool enabled = []() {
+    const char* v = std::getenv("OPENGOTHIC_VK_ENCODE_BATCH");
+    if(v==nullptr || *v=='\0')
+      return true;
+    const std::string_view s(v);
+    if(s=="0" || s=="off" || s=="OFF" || s=="false" || s=="FALSE" || s=="no" || s=="NO")
+      return false;
+    return true;
+    }();
+  return enabled;
+  }
 
 class ResourceState {
   public:
@@ -58,6 +74,8 @@ class ResourceState {
       };
     Stage     uavRead [PipelineStage::S_Count] = {};
     Stage     uavWrite[PipelineStage::S_Count] = {};
+    uint8_t   activeReadMask [PipelineStage::S_Count] = {};
+    uint8_t   activeWriteMask[PipelineStage::S_Count] = {};
     SyncStage uavSrcBarrier = SyncStage::None;
     SyncStage uavDstBarrier = SyncStage::None;
   };

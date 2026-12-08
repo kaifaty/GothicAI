@@ -14,6 +14,7 @@
 #include <vector>
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
 #include <string>
+#include <string_view>
 #endif
 
 namespace Tempest {
@@ -33,10 +34,18 @@ struct VFrameProfileQueries {
   // [0] start and [1] end of the command buffer, then a begin/end pair per debug-marker region.
   static constexpr uint32_t MaxTimestamps=512;
   struct Region {
-    std::string label;
+    char        labelBuf[48] = {};
+    uint8_t     labelLen     = 0;
+    std::string overflowLabel;
     uint32_t    first=0;
     uint64_t    drawCalls=0, dispatchCalls=0;
     bool        timed=false;
+
+    std::string_view labelView() const {
+      if(labelLen==uint8_t(-1))
+        return overflowLabel;
+      return std::string_view(labelBuf, labelLen);
+      }
     };
   VkDevice device=VK_NULL_HANDLE;
   VkQueryPool pool=VK_NULL_HANDLE;       // pipeline statistics; null without the device feature
@@ -163,10 +172,13 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
     void profileTimestamp(uint32_t id);
 #endif
 
-    void bindVbo(const VBuffer& vbo, size_t stride);
-    void implSetUniforms(const PipelineStage st);
-    void implSetPushData(const PipelineStage st);
-    void handleSync(const ShaderReflection::LayoutDesc& lay, const ShaderReflection::SyncDesc& sync, PipelineStage st);
+    void            bindVbo(const VBuffer& vbo, size_t stride);
+    void            implSetUniforms(const PipelineStage st);
+    void            implSetPushData(const PipelineStage st);
+    void            handleSync(const ShaderReflection::LayoutDesc& lay, const ShaderReflection::SyncDesc& sync, PipelineStage st);
+    void            clearBindlessL1(uint64_t newEpoch);
+    VkDescriptorSet lookupBindlessL1(VkDescriptorSetLayout dLay, uint32_t active, uint64_t hash) const;
+    void            storeBindlessL1(VkDescriptorSetLayout dLay, uint32_t active, uint64_t hash, VkDescriptorSet set);
 
     struct PipelineInfo:VkPipelineRenderingCreateInfoKHR {
       VkFormat colorFrm[MaxFramebufferAttachments];
@@ -219,6 +231,23 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
     size_t                                  vboStride         = 0;
     bool                                    reuseDescriptorArrays = false;
     bool                                    splitDescriptors      = false;
+
+    static constexpr size_t BindlessL1Sets = 16;
+    static constexpr size_t BindlessL1Ways = 2;
+    struct BindlessL1Entry {
+      uint64_t                     hash      = 0;
+      VkDescriptorSetLayout        dLay      = VK_NULL_HANDLE;
+      VkDescriptorSet              set       = VK_NULL_HANDLE;
+      uint32_t                     active    = 0;
+      uint32_t                     arrayMask = 0;
+      AbstractGraphicsApi::NoCopy* data  [MaxBindings] = {};
+      uint32_t                     offset[MaxBindings] = {};
+      Sampler                      smp   [MaxBindings] = {};
+      ComponentMapping             map   [MaxBindings] = {};
+      };
+    BindlessL1Entry                         bindlessL1[BindlessL1Sets][BindlessL1Ways] = {};
+    uint8_t                                 bindlessL1Next[BindlessL1Sets]             = {};
+    uint64_t                                bindlessL1Epoch                            = 0;
 
     bool                                    isDbgRegion = false;
   };
