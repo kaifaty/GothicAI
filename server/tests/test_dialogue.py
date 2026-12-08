@@ -368,7 +368,7 @@ async def test_player_phrases_get_replies_line_by_line():
     # the llm saw the whole conversation and the persona
     instructions, messages, tools = llm.calls[-1]
     assert "Ксардас" in instructions and messages[-1] == Message("user", "Где я?")
-    assert messages[-2].role == "developer" and "Обстановка" in messages[-2].content
+    assert messages[-2].role == "developer" and "Situation" in messages[-2].content
     assert {t.name for t in tools} == {
         "set_intent",
         "give_item",
@@ -377,15 +377,21 @@ async def test_player_phrases_get_replies_line_by_line():
     }  # no body tools
 
 
-async def test_cavalorns_fragmented_tool_text_is_logged_without_being_said_or_remembered(
-    caplog, monkeypatch
-):
-    npc = "BAU_4300_ADDON_CAVALORN"
-    spoken = [
-        "Вот это разговор.",
-        "Внизу по дороге их пещера — там и вернём моё добро.",
+@pytest.mark.parametrize(("lang", "language", "question", "spoken"), [
+    ("ru", "Russian", "Помочь тебе?", [
+        "Вот это разговор.", "Внизу по дороге их пещера — там и вернём моё добро.",
         "Прикроешь мне спину, только не лезь под удар.",
-    ]
+    ]),
+    ("pl", "Polish", "Pomóc ci?", [
+        "To rozumiem.", "W jaskini przy drodze odzyskamy moje rzeczy.",
+        "Osłaniaj mnie i uważaj na siebie.",
+    ]),
+])
+async def test_cavalorns_fragmented_tool_text_is_logged_without_being_said_or_remembered(
+    caplog, monkeypatch, lang, language, question, spoken,
+):
+    monkeypatch.setenv("GAME_LANG", lang)
+    npc = "BAU_4300_ADDON_CAVALORN"
     clean = " ".join(spoken)
     leak = "protoc function give_quest?"
     llm = FakeBackend(clean + "\n " + leak + " \n", chunk=3, delay=0)
@@ -397,9 +403,16 @@ async def test_cavalorns_fragmented_tool_text_is_logged_without_being_said_or_re
             link, llm, PersonaProvider(None), tts=TtsClient(url), journal=Journal(entries.append)
         )
         conv = dialogue.open(npc, "Кавалорн")
-        await dialogue.say_as_player(npc, "Помочь тебе?")
+        await dialogue.say_as_player(npc, question)
         await _until(lambda: len(fake.say_ends) == 3 and fake.statuses[-1:] == ["idle"])
 
+    instructions, messages, _ = llm.calls[0]
+    assert f"Write every spoken line in {language}" in instructions
+    assert "Resourceful, brave and companionable" in instructions
+    assert any(
+        isinstance(m, Message) and m.role == "developer" and "[Situation" in m.content for m in messages
+    )
+    assert Message("user", question) in messages
     assert fake.said == spoken
     assert [r["text"] for r in requests] == spoken
     texts = [m["text"] for m in fake.received if m["type"] == "chat_text"]
@@ -444,7 +457,7 @@ async def test_situation_prepares_current_context_without_starting_a_model_turn(
         text = await dialogue.situation(XARDAS.lower(), "Ксардас")
         conv = dialogue.conversations[XARDAS]
 
-        assert "Обстановка" in text and "An available quest from the extension." in text
+        assert "Situation" in text and "An available quest from the extension." in text
         extra.prepare.assert_awaited_once_with(XARDAS)
         assert conv.reply is None and conv.talked_at == float("-inf")
         assert llm.attempts == [] and fake.said == []
@@ -898,7 +911,7 @@ async def test_end_conversation_waits_for_the_goodbye_to_be_spoken():
         await _until(lambda: bool(ended), timeout=6)
 
     assert ended == [(XARDAS, 1)] and fake.said  # once the goodbye was said
-    assert dialogue.conversations[XARDAS].history[-1].content == "[Ты закончил разговор]"
+    assert dialogue.conversations[XARDAS].history[-1].content == "[You ended the conversation]"
 
 
 async def test_reply_text_streams_to_the_chat_before_its_lines():
@@ -2096,7 +2109,7 @@ async def test_an_npc_that_means_to_fight_the_hero_attacks_him_through_the_scrip
 
 
 def _situation_of(messages) -> str:
-    return next(m.content for m in reversed(messages) if m.role == "developer" and "Обстановка" in m.content)
+    return next(m.content for m in reversed(messages) if m.role == "developer" and "Situation" in m.content)
 
 
 async def test_a_line_in_a_fight_is_the_quick_models_and_the_turns_model_only_acts():
@@ -2120,9 +2133,9 @@ async def test_a_line_in_a_fight_is_the_quick_models_and_the_turns_model_only_ac
     (_, quick_messages, quick_tools), (_, messages, tools) = quick.calls[0], llm.calls[0]
     assert quick_tools == [] and "set_intent" in {t.name for t in tools}
     brief, full = _situation_of(quick_messages), _situation_of(messages)
-    assert dialogue_module.QUICK_HINT in brief and "Цели для намерения" not in brief
-    assert "Цели для намерения" in full and "Ты уже сказал вслух: «Это он! Держи его!»" in full
-    assert "Твою реплику уже произносят вслух." not in full
+    assert dialogue_module.QUICK_HINT in brief and "Available targets" not in brief
+    assert "Available targets" in full and "You already said aloud: «Это он! Держи его!»" in full
+    assert "Your line is already being spoken." not in full
     history = dialogue.conversations[XARDAS].history
     assert history[-1].content.startswith("[Ты напал") or history[-2].content == "Это он! Держи его!"
     assert any(m.role == "assistant" and m.content == "Это он! Держи его!" for m in history)
@@ -2164,8 +2177,8 @@ async def test_out_of_a_fight_the_quick_model_only_says_the_first_words():
     assert said[0]["filler"] is True and said[0]["mood"] == "angry" and said[0].get("reply") is None
     _, messages, _ = llm.calls[0]
     situation = _situation_of(messages)
-    assert "Ты уже сказал вслух: «Тьфу!»" in situation and dialogue_module.REACT_HINT not in situation
-    assert all("Твою реплику уже произносят вслух." not in _situation_of(call[1]) for call in llm.calls)
+    assert "You already said aloud: «Тьфу!»" in situation and dialogue_module.REACT_HINT not in situation
+    assert all("Your line is already being spoken." not in _situation_of(call[1]) for call in llm.calls)
     assert [m.content for m in dialogue.conversations[XARDAS].history][:2] == ["Ты старый дурак", "Не спеши."]
 
 
@@ -2226,11 +2239,8 @@ async def test_sol_overlaps_first_words_only_for_a_hero_combat_phrase(combat, mo
             await asyncio.gather(turn, return_exceptions=True)
 
     situation = _situation_of(llm.calls[0][1])
-    assert ("Ты уже сказал вслух: «Стой!»" in situation) is not combat
-    instruction = (
-        "Твою реплику уже произносят вслух. Не пиши текст: если нужно действие, сразу вызови инструмент; "
-        "если делать ничего не нужно, ответь пустым сообщением."
-    )
+    assert ("You already said aloud: «Стой!»" in situation) is not combat
+    instruction = dialogue_module.PARALLEL_ACT_HINT
     assert (instruction in situation) is combat
     assert not combat or situation.endswith(instruction)
     assert fake.said == (["Стой!"] if combat else ["Стой!", "Сам справлюсь!"])
@@ -2254,10 +2264,10 @@ async def test_empty_parallel_first_words_voice_sol_once(failed, silent, tmp_pat
         await dialogue.say_as_player(XARDAS, "Хватит!")
         await _until(lambda: fake.said == ["Сам справлюсь!"])
     assert len(llm.calls) == (2 if silent else 1)
-    assert "Твою реплику уже произносят вслух." in _situation_of(llm.calls[0][1])
+    assert "Your line is already being spoken." in _situation_of(llm.calls[0][1])
     if silent:
         assert llm.tool_choices[-1] == "none"
-        assert "Твою реплику уже произносят вслух." not in _situation_of(llm.calls[-1][1])
+        assert "Your line is already being spoken." not in _situation_of(llm.calls[-1][1])
     assert dialogue.conversations[XARDAS].history[-1].content == "Сам справлюсь!"
     turn, _ = find_turn(writer.path(), None)
     assert turn["status"] == "completed"
@@ -2320,7 +2330,7 @@ async def test_a_rejected_call_stays_in_the_history_for_the_next_turn():
         history = dialogue.conversations[XARDAS].history
         assert [m.role for m in history] == ["user", "assistant", "developer"]
         assert history[1].content == "Держи свиток."
-        assert history[2].content.startswith("[give_item не прошёл: У тебя нет предмета ITSC_FIREBALL")
+        assert history[2].content.startswith("[give_item failed: У тебя нет предмета ITSC_FIREBALL")
         assert "Отклонено" not in history[2].content
 
         await dialogue.say_as_player(XARDAS, "Ну так дай.")
@@ -2332,11 +2342,12 @@ async def test_a_rejected_call_stays_in_the_history_for_the_next_turn():
 
 def test_a_refusal_note_keeps_the_reason_and_cuts_a_long_one():
     assert refusal_note("propose_deal", "Отклонено: нет таких предметов: ITWR_CAVALORNLETTER.") == (
-        "propose_deal не прошёл: нет таких предметов: ITWR_CAVALORNLETTER."
+        "propose_deal failed: нет таких предметов: ITWR_CAVALORNLETTER."
     )
-    assert refusal_note("give_item", "У героя нет места.") == "give_item не прошёл: У героя нет места."
+    assert refusal_note("propose_deal", "Rejected: unknown item.") == "propose_deal failed: unknown item."
+    assert refusal_note("give_item", "У героя нет места.") == "give_item failed: У героя нет места."
     long = refusal_note("propose_deal", "Отклонено: " + "предмет, " * 100)
-    assert len(long) <= len("propose_deal не прошёл: ") + REFUSAL_MAX + 1 and long.endswith("…")
+    assert len(long) <= len("propose_deal failed: ") + REFUSAL_MAX + 1 and long.endswith("…")
 
 
 async def test_first_words_do_not_end_a_turn_after_a_silent_accepted_call():
@@ -2435,7 +2446,7 @@ async def test_an_npc_acting_on_its_quick_line_is_done_speaking():
     assert first.cancelled()
     history = [m.content for m in dialogue.conversations[XARDAS].history]
     assert history[:2] == ["[Событие: Волк нападает на тебя]", "Держись!"]
-    assert not any("перебил" in h for h in history)
+    assert not any("interrupted" in h for h in history)
 
 
 async def test_a_quick_line_ends_at_its_first_blank_line():
@@ -2658,7 +2669,7 @@ async def test_one_fighting_the_hero_may_call_it_off_and_keeps_to_it():
     assert effect["npc"] == XARDAS and effect["effects"] == [{"do": "calm", "attitude": "ATT_NEUTRAL"}]
     assert calmed == [XARDAS]
     situation = next(m.content for m in llm.calls[0][1] if m.role == "developer")
-    assert "Ты дерёшься с героем. Прекратить драку" in situation
+    assert "You are fighting the hero. To stop" in situation
 
 
 async def test_words_with_a_hostile_heart_do_not_end_the_fight():
@@ -2705,7 +2716,7 @@ async def test_a_rejection_after_the_quick_fight_line_keeps_the_next_step_silent
     assert "ничего не говори" not in result.output
     history = dialogue.conversations[XARDAS].history
     assert history[-2].content == "Держись!"
-    assert history[-1].content.startswith("[give_item не прошёл: У тебя нет предмета ITSC_FIREBALL")
+    assert history[-1].content.startswith("[give_item failed: У тебя нет предмета ITSC_FIREBALL")
 
 
 async def test_surrender_probe_uses_a_separate_slot_and_leaves_the_npc_cache_intact():

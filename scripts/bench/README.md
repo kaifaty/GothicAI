@@ -361,15 +361,12 @@ uv run --no-project --with pillow --with numpy python \
   --host ryzen --shots perf-market,perf-harbour,perf-forest,perf-island a="$first" b="$second"
 ```
 
-On `8cfe16dc4`, one Ryzen RTX 3080 pair at 1920×1080 with VSM and probe GI and three Metal pairs
-at 800×600 matched at all four points. On `95f9dfdea`, the Ryzen pair had 0, 0, 5 and 1 changed
-RGBA pixels in market, harbour, forest and island respectively. The maximum channel differences were
-0, 0, 1 and 1. Issue #946 remains open. [Measurements](../../reports/engine/2026-11-03-streaming-optimisation/deterministic-shots.md#пара-ryzen-после-ревью).
-
-The regular VSM fog pass uses one NDC from the top-left depth pixel for both epipolar ray selection and the shadow threshold.
-It supplies zero depth for a missing ray or texel and keeps all 32 threshold comparisons.
-Replaying the FGT2 inputs on the CPU removes the divergence reproduced by contracting the old NDC expression.
-Two standard RTX 3080 runs on `01fdf2a6b` differed in 0, 62, 0 and 1 RGBA pixels respectively across the four waited shots, with a maximum channel difference of 1. [Replay and control](../../reports/engine/2026-11-03-streaming-optimisation/deterministic-shots.md#контроль-ryzen-после-исправления-тумана).
+On Metal (Mac, 800×600), three consecutive pairs matched with 0 changed pixels at all four points.
+On Ryzen (RTX 3080, 1920×1080, NVIDIA driver `615.71.09`), engine races in GI, fog and NPC paths
+are fixed (`#1718`, `#1722`, `#1724`); rare 0–68 px shifts with `max Δ = 1` come from the driver's
+background shader recompiler (`libnvidia-eglcore → libnvidia-glvkspirv`) toggling FP contraction mid-run,
+so `max Δ <= 1` is accepted on this driver (`#946` closed).
+[Measurements](../../reports/engine/2026-11-03-streaming-optimisation/deterministic-shots.md#фоновая-перекомпиляция-драйвера-nvidia-6157109-2026-11-30).
 
 `motion-vectors` and `motion-vectors-clips` check the motion vectors of objects (graphics plan 1b,
 [report](../../reports/render-features/2026-11-10-motion-vectors/step-1b.md)). `motion-vectors` takes stills: a still
@@ -404,6 +401,11 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
 
 ## План и журнал
 
+- 2026-11-30: isolated the remaining Ryzen ±1-level `streaming-shots` shifts (0–68 px, `max Δ = 1`) to
+  NVIDIA driver `615.71.09` background shader recompilation (`libnvidia-eglcore → libnvidia-glvkspirv`)
+  toggling FMA contraction mid-run across `fog_epipolar_occlusion.comp`, `probe_ambient.frag` and
+  `direct_light.frag`; `__GL_THREADED_OPTIMIZATIONS=0` does not disable it. Documented the driver limit
+  and closed `#946`.
 - 2026-11-22: a deterministic wait starts probe GI from an empty pool and phase zero. Its fixed
   steps give the same offscreen turn, hit request selection and use stamp under a permutation of probe slots.
 - 2026-11-11: `deterministic on` walks visibility clusters in a canonical order (sorted by sphere and meshlets,
@@ -479,7 +481,12 @@ The complete `<zone>` list (each produces all four columns above):
 `storage_dispatch`, `storage_grow`, `storage_upload_execution_elapsed`, `bodynet`, `cloth`, `water`,
 `destruction`, `ai_bridge`, `sound`, `npc_full_tick`, `npc_simplified_tick`, `npc_logic_shadow`, `encode_shadows`, `encode_main`,
 `encode_water`, `encode_post`, `encode_ui`, `animation_npc_pass`, `melee_shadow`, `melee_contacts`,
-`interactive_animation`, `logical_body_sync`, `pfx_prepare`, `upload_wait`, `rt_scene`.
+`interactive_animation`, `logical_body_sync`, `pfx_prepare`, `upload_wait`, `rt_scene`,
+`world_pre_frame`, `visuals_prepare`, `wind_prepare`, `morph_prepare`, `strands_prepare`, `trees_prepare`,
+`levels_prepare`, `prepare_uniforms`,
+`storage_plan_scan`, `storage_plan_copy`, `storage_plan_history`, `clusters_commit`, `houses_tick`,
+`lights_tick`, `grass_update`, `commit_ubo`, `visibility_cpu`, `lighting_prep`, `gbuffer_record`, `sky_prepare`,
+`encode_record`.
 
 `animation_npc_pass`, `melee_shadow`, `melee_contacts`, `interactive_animation` and `logical_body_sync`
 split `parallel_animation`: the worker pass over NPCs (with the posing of their melee shadow bodies), then
@@ -499,6 +506,23 @@ instances that rays meet (the merged landscape and the visible slots), unique BL
 them (index ranges / 3), the TLAS storage, the sum over the unique BLAS storage, the CPU time of that frame's
 `RtScene::commit`, the slots given out and the buckets. The bytes are the Vulkan acceleration-structure sizes
 (`accelerationStructureSize`); Metal keeps none and writes `-1`.
+
+`world_pre_frame` is `WorldView::preFrameUpdate` inside the frame encode; `visuals_prepare` is
+`VisualObjects::preFrameUpdate` within it, split into `wind_prepare`, `morph_prepare`, `strands_prepare`,
+`trees_prepare` and `levels_prepare` (the legacy wind, morphs, strands, tree fade and mesh LOD loops).
+`prepare_uniforms` is `Renderer::prepareUniforms`. They attribute the CPU preparation before command
+recording; the wind loop runs on the worker pool by default (`OPENGOTHIC_WIND_PARALLEL=0` keeps it on the caller).
+
+`storage_plan_scan`, `storage_plan_copy` and `storage_plan_history` split `InstanceStorage::planCommit`:
+the dirty-bit scan, the payload memcpy into the patch buffer, and the motion-history copy runs.
+`clusters_commit` is `DrawClusters::commit` (the dirty-cluster patch and its upload). `houses_tick`,
+`lights_tick`, `grass_update` and `commit_ubo` are the world-side steps of `WorldView::preFrameUpdate`;
+`visibility_cpu`, `sky_prepare`, `gbuffer_record` and `lighting_prep` attribute the rest of the encode
+preparation and recording. Small loops (lights tick, plan copy) measured negative on the worker pool
+under the stand's CPU quota: the dispatch wake and join cost more than the loop saves.
+`encode_record` is the command-recording half of the frame when the render pipeline is on
+(`OPENGOTHIC_RENDER_PIPELINE=1`): it runs on the recording thread while the main thread ticks the next
+frame; `encode_main` then covers only the preparation half on the main thread.
 
 `npc_full_tick` and `npc_simplified_tick` split the `Npc::tick` loop inside `world_logic` by NPC simulation
 tier (`common/world/npcsimtier.h`); their calls count runs of consecutive same-tier NPCs, not NPCs. The
@@ -1040,6 +1064,8 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `seed <n>` | the random numbers start over: the scripts' (the dice, the release cone), the bench's (`volley` jitter), the hero's sway |
 | `npcequip <npc> <item> [count]` | into the npc's inventory, the first put on |
 | `arc <npc> <count> <dist> <step deg>` | that many of the npc stand that far in front of the hero, a step apart round it, facing it: the crew of `fight all` (a new arc replaces it, `clear` takes the gone out) |
+| `npcscale <count> [spread cm 2000] [symbols=CSV]`, `npcscale stats <label>` | the population scale probe: that many peaceful civilians (default `BAU_904_BAUER,BAU_951_HILDA,BAU_950_LOBART,VLK_451_BUERGER,VLK_452_BUERGER`) with their native routines, spread over the map waypoints with a jitter of `spread`, none within 150 m of the hero; prints the spawn wall ms. `stats`: a one-pass life histogram (ZS states, routine indexes, dead/down) and the tier tick counters into `npc-scale-<label>.json`. The day journal is not used: its per-tick poll of every NPC would dominate the frame at this scale ([note](../../reports/engine/2026-11-26-npc-scale/README.md)) |
+| `society export <name>`, `society start <name>` | writes the society stand's world (format v3, `SocietyExport::build`) of the LIVE world into `<out>/<name>` — the same export as the runner's `--society-export`, but after bench commands such as `npcscale` have changed the world; a Society ownership A/B at scale needs the export of the spawned world (the pilot matches the NPC list). `start` writes that export and engages the permanent Society pilot (`GROUP=32 WIDE=1 EARLY=1`) on it at the current game time, atomically (no world step between export and start, so the fresh-world `startTime == now` check passes); reports active/inactive. Reads the world for the export; the pilot is the existing flag-gated engine path, off by default |
 | `wander [radius cm 3000] [walk\|run]`, `wander stats` | the npcs of `arc` are held (as the AI server holds a body) and walk by the waynet to a random waypoint within the radius of the hero, then to another: a crowd for the speed probe of docs/navigation.md; `stats`: how many walk, how many ways they went |
 | `stuck begin <label> [radius cm 3000]`, `stuck end` | measure native routine walks around the hero's position at `begin`, without controlling NPCs; requires `OPENGOTHIC_STUCK_LOG=<absolute JSONL path>`. Default observation radius is 30 m. `end` writes the observation summary to `<path>.summary.json` and closes ongoing episodes as censored (`observation_end`). |
 | `fight <npc\|all> <target\|player> [deed]` | it attacks as the game starts a fight (`ZS_ATTACK`, attack reason to kill: archers keep the bow beyond 9 m); `deed` uses the nonlethal native `npc_act fight{deed:true}` start for a standing human NPC target |
@@ -1373,13 +1399,21 @@ trace. Select two to four distinct actors by a unique script instance, `id:<worl
 [`archery-smoke.bench`](archery-smoke.bench), open the trace with `npcfight-record begin archer crew player` after
 the archer and hero are ready, then close it after `waitdown`.
 
-`events.jsonl` has `npc_fight_record_begin` with the seed, initial stats, weapons, mana and positions,
+`events.jsonl` has `npc_fight_record_begin` with the seed, initial stats, weapons, mana, ammunition, active item,
+target creation ID, physical body suspension and positions,
 `npc_fight_record_hit` with native positive HP loss typed `melee`, `ranged` or `spell`, and
 `npc_fight_record_end` with elapsed simulation time, final HP, position, down and dead flags. Creation IDs identify
 actors within the trace even if two have the same instance. Hits involving a participant and a bystander have
 `external:true`. A removed or reloaded actor has `present:false` at the end. A missing end produces
 `npc_fight_record_error`. The trace captures the chosen window. An oracle for a combat model also needs scenarios
 with verified starting conditions and an episode-level outcome rule.
+
+[`far-fight.bench`](far-fight.bench) starts a regular duel with `fight`, moves the hero away, saves during the
+exchange, then returns. Run with `OPENGOTHIC_FAR_FIGHT=1 WORLD=NEWWORLD.ZEN scripts/bench.sh far-fight`.
+In `npc-scale-{distant,before_return,returned}.json`, expect two far fighters, more attempts before the return,
+then zero fighters. `far_strikes` counts attempts, including misses. Check `events.jsonl` for actual HP losses
+and a fresh native hit after returning. `session-midway.sav` can be passed back to the bench as `SAVE`
+without `WORLD`; use the same far camera and the commands after `character save midway`, without reseeding.
 
 `npcfight-handoff arm <archer A> <archer B>` exercises one bench-only transfer between the native game and the Society
 combat queue. Equip the two existing NPCs with bows and at least 20 arrows each. Start their native fight and use
@@ -1613,6 +1647,27 @@ For [standing](society-standing-handoff.bench), look for `Society pilot tick` sk
 and contact near the hero, and resumed skips after departure. For [route](society-route-handoff.bench), look
 for `Society route` movement steps in both far phases and none near the hero. Compare the position, destination,
 animation and collision ray samples with the native control.
+
+#### Generic far walking
+
+The [walking scenario](society-walk-handoff.bench) needs no Society export or pilot selection. It adds 200 civilians,
+runs one game minute on the shared script RNG, saves on confirmed edges and turns the camera toward deferred actors.
+Run the native and persistent-owner pair with the same binary:
+
+```bash
+WORLD=NEWWORLD.ZEN OPENGOTHIC_NPC_SIM_TICK_MS=66 OPENGOTHIC_SOCIETY_WALK=0 \
+  scripts/bench.sh society-walk-handoff "$out/walk-off"
+WORLD=NEWWORLD.ZEN OPENGOTHIC_NPC_SIM_TICK_MS=66 OPENGOTHIC_SOCIETY_WALK=2 \
+  OPENGOTHIC_SOCIETY_POSE_TRACE=1 scripts/bench.sh society-walk-handoff "$out/walk-on"
+```
+
+The world exports, NPC-day journals and saved NPC entries must match. `society_walk_holds` and
+`society_walk_materializations` must be nonzero. With `OPENGOTHIC_SOCIETY_POSE_TRACE=1` on both runs,
+`society_pose` events compare the root, six bones and four capsule rays at the first exposed tick.
+
+For skipped dispatch slots use the default 33 ms period and compare `OPENGOTHIC_SOCIETY_WALK=2` with `=3`.
+Require `society_walk_slots_skipped > 0` in the latter, and compare gameplay entries in both
+`session-walk-mid.sav` and `session-walk-turned.sav`. The game log identifies saves taken with live intervals.
 
 #### Guarded post
 
@@ -2088,6 +2143,15 @@ also checks those fields, so window/runner comparisons need to report this diffe
 Compare only runs from the same build,
 base and environment. Days of one build are byte-identical on a host and between dev-ubuntu and Ryzen, so a difference is a real change, not noise; nothing in the simulation may depend on heap addresses ([why](../../docs/world-streaming.md#почему-сутки-перестали-повторяться-фаза-lod-анимации-2026-11-07)). A day writes about 55 MB.
 With `OPENGOTHIC_NPC_LOGIC_AUDIT=1`, `npc-day-heights.csv` compares sampled Simplified positions with a ground ray; movement itself does not cast these verification rays. The comparer splits position errors into `stationary_both` and `moving_either` from the existing body-state column, and accepts final-HP, matched-death and stationary-p95 guards.
+
+A Society ownership A/B runs the same day twice from one build: the control without Society variables,
+the other with `OPENGOTHIC_SOCIETY_WORLD=<out>/world.json`, `OPENGOTHIC_SOCIETY_PILOT_GROUP=32`,
+`OPENGOTHIC_SOCIETY_PILOT_WIDE=1`, `OPENGOTHIC_SOCIETY_PILOT_EARLY=1` and empty
+`OPENGOTHIC_SOCIETY_CONFIG`/`OPENGOTHIC_SOCIETY_WEIGHTS`. The transport uploads only the scenario, so
+`scripts/ryzen.sh` produces the export inside the run output with the same runner and base before the
+game starts (`gothic-body-runner --society-export`); a file already present is left as is. Compare with
+`--require-journal-identical true --require-done true --require-full-length true`
+([D1 note](../../reports/engine/2026-11-26-society-idle/README.md)).
 
 Use `npc-day-parity.tolerances.json` for Full and `OPENGOTHIC_NPC_SIMPLE_MOVE=0` controls against
 the current-main noise floor. It requires identical nonhero sample fields except `tier` and all

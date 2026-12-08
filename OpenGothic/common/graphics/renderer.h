@@ -11,9 +11,28 @@
 #include "worldview.h"
 #include "shaders.h"
 #include "blooddecals.h"
+#include "worlddecals.h"
 #include "taa.h"
+#include "tonemapping.h"
+#include "grading.h"
+#include "dof.h"
+#include "motionblur.h"
+#include "landscapeblend.h"
+#include "skinsss.h"
+#include "wetness.h"
+#include "parallax.h"
+#include "volumetriclights.h"
+#include "volumetricclouds.h"
+#include "reflections.h"
+#include "globalsopt.h"
+#include "encodebatch.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
+#include "rendergraph.h"
+#include "visbuffer.h"
+#include "vsmcache.h"
+#include "giambienthalfres.h"
+#include "giopt.h"
 
 class Camera;
 
@@ -33,12 +52,59 @@ class Renderer final {
     // the camera are read off the screen as before 2026-11-13, 2 the frame is the blurred occlusion alone (red)
     static uint32_t benchSsaoStudy;
     static bool     benchClusterLodMask;
+    // bench `tonemap aces|agx|agx-base|neutral|default`: override display tonemapper per shot (-1: setting)
+    static int32_t  benchTonemapMode;
+    // bench `reflections auto|rt|rt-only|ssr|sky|default`: override water reflections per shot (-1: setting)
+    static int32_t  benchReflectionsMode;
+    // bench `grading off|natural|gothic|vivid|default`: override color grading profile per shot (-1: setting)
+    static int32_t  benchGradingMode;
+    // bench `dof off|dialog|on|default [focusCm] [strength]`: override dialogue DoF per shot (-1: setting)
+    static int32_t  benchDofMode;
+    static float    benchDofFocusCm;
+    static float    benchDofStrength;
+    // bench `sss off|on|default [widthCm] [strength]`: override skin SSS per shot (-1: setting)
+    static int32_t  benchSkinSss;
+    static float    benchSkinSssWidthCm;
+    static float    benchSkinSssStrength;
+    // bench `rain <0..1|off|light|heavy|default>`, `wet <0..1|off|light|heavy|default>`, `pom on|off|default [scaleMul]`
+    static float    benchRain;
+    static float    benchWetness;
+    static int32_t  benchParallax;
+    static float    benchParallaxScaleMul;
+    // bench `volfog off|on|default [densityMul]`: live volumetric point lights override (-1: setting)
+    static int32_t  benchVolumetricLights;
+    static float    benchVolumetricScale;
+    // bench `clouds off|on|default [coverage]`: live volumetric 3D clouds override (-1: setting / auto)
+    static int32_t  benchVolumetricClouds;
+    static float    benchCloudCoverage;
+    // bench `shore off|on|default`: live water shoreline foam, caustics & wet shore band override (-1: setting)
+    static int32_t  benchWaterShore;
+    // bench `waterfall off|on|default`, `waterfall flipbook off|on|default` (-1: setting)
+    static int32_t  benchWaterfalls;
+    static int32_t  benchWaterfallFlipbook;
+    // bench `river off|on|default`: live river flow, mountain stream & 2.5D wave solver override (-1: setting)
+    static int32_t  benchRiverFlow;
+    // bench `motionblur off|object|on|default [strength]`: live motion blur mode override (-1: setting, 0: off, 1: object, 2: full)
+    static int32_t  benchMotionBlur;
+    static float    benchMotionBlurStrength;
+    // bench `landscapeblend off|cliff|seam|on|default`: live landscape height-blend & cliff projection override (-1: setting)
+    static int32_t  benchLandscapeBlend;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
+    void prepareScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                      bool sceneActive);
+    void recordScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                     bool sceneActive);
     Tempest::ZBuffer& uiDepthBuffer();
     void draw(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
               WorldView& view, const Camera& camera);
+    // Pipeline split: prepareFrame mutates and publishes on the caller; recordFrame only records and may
+    // run on the recording thread while the caller simulates the next tick.
+    void prepareFrame(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                      WorldView& view, const Camera& camera);
+    void recordFrame(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                     WorldView& view, const Camera& camera);
 
     void dbgDraw(Tempest::Painter& painter);
 
@@ -57,14 +123,20 @@ class Renderer final {
     uint32_t treeProbeIndex = 0;
     Tempest::StorageImage landscapeDepth;
     bool captureLandscapeDepth = false;
+    bool prepBloodReady = false;
+    bool prepShotNative = false;
+    bool prepInWater    = false;
     void captureTreeOcclusion(Tempest::Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify);
     struct {
       Tempest::Attachment winners, earlyOwners, referenceOwners;
       Tempest::StorageImage pyramid, earlyDepth;
       Tempest::ZBuffer referenceDepth;
       HiZHistoryVerify verify;
+      BenchProbe::HistoryVerifyRequest request;
+      bool verifyFailed = false;
       bool valid = false;
       } treeHistory;
+    void prepareHistoryVerify();
     void drawTreeHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& view,
                          const BenchProbe::HistoryVerifyRequest& request);
     struct {
@@ -108,10 +180,13 @@ class Renderer final {
     void resetSkyFog();
 
     void prepareSky       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+    void prepareClouds    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareSSAO      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareFog       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareIrradiance(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareGi        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& wview);
+    bool canUseHalfResGiAmbient() const;
+    void prepareGiAmbientHalf(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void readGiStats      (uint8_t fId);
     void prepareExposure  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     bool eyeActive() const;
@@ -130,7 +205,8 @@ class Renderer final {
     void surfelsTrace     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, Tempest::StorageBuffer& surfels, bool postPass);
 
     void drawHiZ          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& view);
-    void buildHiZ         (Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageImage* history = nullptr);
+    void buildHiZ         (Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageImage* history = nullptr,
+                           bool isHistoryFormat = true);
     void drawVsm          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& view);
     void logVsmStats      (const WorldView& view);
     void logVsmFrame      (uint8_t fId);
@@ -143,8 +219,40 @@ class Renderer final {
     void drawShadowResolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view,
                            bool useGrassContactMask, uint32_t grassContactStudy);
     void drawLights       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
+    void drawLightFog     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawSky          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawAmbient      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
+    Tonemap::VideoSettings tonemapSettings(Tempest::Size targetSize) const;
+    void drawDof          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                           const Tempest::Texture2d& srcHdr, float rcasSharpness);
+    void setupMotionBlurSettings();
+    void prepareMotionBlur(uint64_t tickCount);
+    void prepareLandscapeBlend(WorldView& wview);
+    void drawMotionBlur   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                           const Tempest::Texture2d& srcHdr, float rcasSharpness);
+    void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    void drawHairOit      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview, uint8_t fId);
+    void drawWetSurfaces  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    void setupWaterfallsSettings();
+    void prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
+    void drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    void setupRiverFlowSettings();
+    void prepareRivers    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
+    const Tempest::Attachment& activeGbufDiffuse() const {
+      return wet.activeThisFrame ? wet.diffuse : (worldDecals.activeThisFrame() ? worldDecals.outDiffuse() : gbufDiffuse);
+      }
+    const Tempest::Attachment& activeGbufNormal()  const {
+      return wet.activeThisFrame ? wet.normal  : (worldDecals.activeThisFrame() ? worldDecals.outNormal()  : gbufNormal);
+      }
+    const Tempest::Attachment& activeGbufOrm()     const {
+      return wet.activeThisFrame ? wet.orm     : (worldDecals.activeThisFrame() ? worldDecals.outOrm()     : gbufOrm);
+      }
+    bool                       hasActiveOrm()      const {
+      return Shaders::options().doMaterialMaps || wet.activeThisFrame || worldDecals.activeThisFrame();
+      }
+    bool                       hasSynthesizedOrm() const {
+      return (wet.activeThisFrame || worldDecals.activeThisFrame()) && !Shaders::options().doMaterialMaps;
+      }
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -157,6 +265,7 @@ class Renderer final {
     void drawMotionCamera (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTonemappingTemporal(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     bool useTemporalUpscale(Tempest::Size res, Tempest::Size fullRes) const;
+    void drawSurfaceReflections(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawReflections  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawUnderwater   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawFog          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -200,6 +309,10 @@ class Renderer final {
       uint64_t       windPeriod         = 6000;
 
       GiMethod       giMethod           = GiMethod::None;
+      bool           giAmbientHalfRes   = true; // [INTERNAL] giAmbientHalfRes=0|1, OPENGOTHIC_GI_AMBIENT_HALF_RES wins
+      uint32_t       giAllocStride      = 2;    // [INTERNAL] giAllocStride=1|2, OPENGOTHIC_GI_ALLOC_STRIDE wins
+      bool           giActiveDispatch   = true; // [INTERNAL] giActiveDispatch=0|1, OPENGOTHIC_GI_ACTIVE_DISPATCH wins
+      bool           giStableRelit      = true; // [INTERNAL] giStableRelit=0|1, OPENGOTHIC_GI_STABLE_RELIT wins
       bool           aaEnabled          = false;
       bool           taaEnabled         = false;
       float          taaSharpness       = 0.75f; // RCAS after the resolve, 0..1
@@ -225,6 +338,7 @@ class Renderer final {
       float          taauDepthTol       = 0.01f; // OPENGOTHIC_TAAU_DEPTH_TOL: a history nearer by this share of the depth hid the point; 0: no test
       float          taauDepthClip      = 1.f;   // OPENGOTHIC_TAAU_DEPTH_CLIP: the weight a hidden point's history loses
       float          taauEdgeBox        = 1.f;   // OPENGOTHIC_TAAU_EDGE_BOX: 1: no wider box at another surface's edge
+      float          taauAntiFlicker    = 1.f;   // [INTERNAL] taauAntiFlicker / OPENGOTHIC_TAAU_ANTI_FLICKER: phase-scaled edge stability boost (0: off)
       bool           bloomEnabled       = true;
       // the glare of the bloom (bloom_down.frag): a pixel whose brightest channel is over bloomGlareTo whites of
       // the frame gives the chain 1 + bloomGlare times its light, from bloomGlareFrom on by a smooth step.
@@ -248,6 +362,30 @@ class Renderer final {
       float          zVidBrightness     = 0.5;
       float          zVidContrast       = 0.5;
       float          zVidGamma          = 0.5;
+      Tonemap::Mode  tonemapMode        = Tonemap::Mode::Agx;
+      Tonemap::Look  agxLook            = Tonemap::AgxDefaultLook;
+      bool           agxLookCustom      = false;
+      Grading::Mode  gradingMode        = Grading::Mode::Natural;
+      Dof::Mode      dofMode            = Dof::Mode::Dialog;
+      MotionBlur::Mode motionBlurMode   = MotionBlur::Mode::Full;
+      float            motionBlurStrength = 1.f;
+      bool           skinSssEnabled     = true;
+      bool           rainWetnessEnabled      = true;
+      bool           parallaxEnabled         = true;
+      bool           volumetricLightsEnabled = true;
+      bool           volumetricCloudsEnabled = true;
+      bool           waterShoreEnabled       = true;
+      LandscapeBlend::Mode landscapeBlendMode = LandscapeBlend::Mode::Full;
+      bool           waterfallsEnabled       = true;
+      bool           waterfallFlipbook       = true;
+      bool           riverFlowEnabled        = true;
+      Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
+      bool           reflectionsHalfRes    = true;  // [INTERNAL] reflectionsHalfRes=0|1, OPENGOTHIC_REFL_HALF_RES wins
+      bool           vsmEmptySkip          = true;  // [INTERNAL] vsmEmptySkip=0|1, OPENGOTHIC_VSM_EMPTY_SKIP wins
+      bool           globalsBatch          = true;  // [INTERNAL] globalsBatch=0|1, OPENGOTHIC_GLOBALS_BATCH wins
+      bool           globalsProfileMarkers = false; // [INTERNAL] globalsProfileMarkers=0|1, OPENGOTHIC_GLOBALS_PROFILE_MARKERS wins
+      bool           encodeBatch           = true;  // [INTERNAL] encodeBatch=0|1, OPENGOTHIC_ENCODE_BATCH wins
+      bool           encodeProfileMarkers  = false; // [INTERNAL] encodeProfileMarkers=0|1, OPENGOTHIC_ENCODE_PROFILE_MARKERS wins
 
       float          sunSize            = 0;
       float          moonSize           = 0;
@@ -282,6 +420,9 @@ class Renderer final {
     Tempest::Matrix4x4        shadowMatrixVsm;
     Tempest::Vec3             clipInfo;
 
+    RenderGraph::TransientPool transientPool;
+    RenderGraph::FrameGraph    frameGraph;
+
     Tempest::Attachment       sceneLinear;
     // bloom chain: half, quarter, ... of the internal resolution (drawBloom)
     std::array<Tempest::Attachment,6> bloomChain;
@@ -289,8 +430,24 @@ class Renderer final {
     Tempest::ZBuffer          zbufferUi;
 
     Tempest::Attachment       sceneOpaque;
-    Tempest::Attachment       sceneHaze;   // the frame before the haze pass (drawHaze); made at the first haze in view
     Tempest::Attachment       sceneDepth;
+    struct {
+      Tempest::Attachment     history[2];  // Pass 2: virtual-motion temporally accumulated smooth reflection
+      uint8_t                 cur         = 0;
+      bool                    valid       = false;
+      bool                    lastHalfRes = false;
+      uint32_t                frame       = 0;
+      int32_t                 lastMode    = -1;
+      } waterRefl;
+    struct {
+      Tempest::Attachment     history[2];  // Pass 2: temporally accumulated PBR surface reflections
+      uint8_t                 cur             = 0;
+      bool                    valid           = false;
+      bool                    activeThisFrame = false;
+      bool                    lastHalfRes     = false;
+      uint32_t                frame           = 0;
+      int32_t                 lastMode        = -1;
+      } surfaceRefl;
 
     Tempest::Attachment       gbufDiffuse;
     Tempest::Attachment       gbufNormal;
@@ -320,7 +477,16 @@ class Renderer final {
       Tempest::Sampler       sampler = Tempest::Sampler::bilinear();
 
       bool                   lutIsInitialized = false;
+      bool                   cloudNoiseInitialized = false;
       Tempest::Attachment    transLut, multiScatLut, viewLut, viewCldLut;
+      Tempest::StorageImage  cloudShape3D, cloudDetail3D, cloudWeather2D, cloudCirrus2D;
+      Tempest::Attachment    cloudHistory[2];
+      uint8_t                cloudCur              = 0;
+      uint32_t               cloudFrame            = 0;
+      bool                   cloudValid            = false;
+      bool                   cloudsActiveThisFrame = false;
+      float                  lastCloudCoverage     = -1.f;
+      float                  lastCloudStorm        = -1.f;
       Tempest::StorageImage  cloudsLut, fogLut3D, fogLut3DMs;
       Tempest::StorageImage  occlusionLut, irradianceLut;
       } sky;
@@ -385,7 +551,7 @@ class Renderer final {
     // OPENGOTHIC_UPSCALE=taau: our own resolve (drawTaau), the history is taa.history at the swapchain's size
     struct {
       Tempest::Attachment       motion;              // MetalFX, RG16F: to where the point was a frame ago, input texture coordinates
-      Tempest::Attachment       boxMid, boxExt;      // our own, RGBA16F of the input's size (taau_prepare.frag): the colour box, the motion in the alphas
+      Tempest::Attachment       boxMid[2], boxExt[2];// our own, RGBA16F of the input's size (taau_prepare.frag), by taa.cur: colour box + motion in alpha
       Tempest::Attachment       depth[2];            // our own, RGBA16F, by taa.cur: 1 - depth and the motion of the frame for the next one's test
       Tempest::Attachment       flags;               // our own, RG8: what that test found (hidden, the edge)
       Tempest::StorageImage     output;              // MetalFX: linear HDR of the swapchain's size
@@ -404,6 +570,7 @@ class Renderer final {
     struct {
       Tempest::StorageImage     hiZ;
       } hiz;
+    VisBuffer                   visBuffer;
 
     struct {
       const uint32_t            atlasDim  = 256; // sqrt(maxProbes)
@@ -412,6 +579,7 @@ class Renderer final {
       Tempest::StorageBuffer    voteTable, hashTable, freeList, newList, voteTiles;
       Tempest::StorageBuffer    requests;           // the age histogram and the requests of probes at hits
       Tempest::StorageBuffer    probes;
+      Tempest::StorageBuffer    activeProbes;       // indirect dispatch headers + compacted active probe IDs
       Tempest::StorageImage     probesGBuffDiff;
       Tempest::StorageImage     probesGBuffNorm;
       Tempest::StorageImage     probesGBuffRayT;
@@ -428,6 +596,11 @@ class Renderer final {
       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
       Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
       bool                      statsWritten[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+      Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+      Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+      Tempest::StorageImage     halfNormal;    // R32U half-res: selected representative pixel raw packed gbufNormal
+      bool                      halfPreparedThisFrame = false;
       } gi;
 
     EyeAdaptation             eye; // the eye's adaptation under GI (renderer_eye.cpp)
@@ -474,10 +647,33 @@ class Renderer final {
       Tempest::StorageImage     pageTbl;
       Tempest::StorageImage     pageHiZ;
       Tempest::ZBuffer          pageData;
+      Tempest::ZBuffer          staticPageData;
       Tempest::StorageBuffer    pageList;
       Tempest::StorageBuffer    pageListTmp;
+      Tempest::StorageBuffer    dirtyPageList;
+      Tempest::StorageBuffer    cacheTags;
+      Tempest::StorageBuffer    cacheAlloc;
+      Tempest::StorageBuffer    cacheAllocZero;
+      Tempest::StorageBuffer    cacheDraw;
+      Tempest::StorageBuffer    cacheDrawZero;
+      Tempest::StorageBuffer    dirtySlots;
+      Tempest::StorageBuffer    copyPairs;
+      Tempest::StorageBuffer    frameTileStatic;
+      Tempest::StorageBuffer    frameTileUnused;
+      Tempest::StorageBuffer    staticTileGen;
+      Tempest::StorageBuffer    omniFaceSlot;
+      Tempest::StorageBuffer    omniCacheMeta;
+      Tempest::StorageBuffer    pageDataOwner;
+      Tempest::StorageBuffer    pagePrepDraw;
+      Tempest::StorageBuffer    pagePrepDrawZero;
+      Tempest::StorageBuffer    pageClearSlots;
       Tempest::StorageBuffer    pageTblOmni;
       Tempest::StorageBuffer    visibleLights;
+      VsmCache::Controller      cacheCtrl;
+      VsmCache::OmniController  omniCtrl;
+      uint32_t                  omniCacheFrame = 0u;
+      bool                      staticPageInit = false;
+      bool                      pageDataInit   = false;
 
       Tempest::StorageImage     vsmDbg;
 
@@ -500,9 +696,70 @@ class Renderer final {
       bool                      lampCounted = false; // lampProbe holds a counted frame
       } vsm;
 
+    struct {
+      RenderGraph::TransientPool::ScopedAttachment output;
+      float                     blend           = 0.f;
+      float                     focusDistCm     = 180.f;
+      float                     strength        = 1.f;
+      uint64_t                  lastTick        = 0;
+      bool                      activeThisFrame = false;
+      } dof;
+
+    struct {
+      RenderGraph::TransientPool::ScopedAttachment output; // RGBA16F, full output size: reconstructed HDR linear frame
+      Tempest::Matrix4x4        reproject;      // camera reprojection for current frame (from prepareMotion)
+      uint64_t                  lastTick         = 0;
+      float                     halfShutterScale = 0.f;
+      float                     cameraWeight     = 1.f;
+      bool                      activeThisFrame  = false;
+      } motionBlur;
+
+    struct {
+      float                     widthCm         = SkinSss::DefaultWidthCm;
+      float                     strength        = SkinSss::DefaultStrength;
+      bool                      activeThisFrame = false;
+      } sss;
+
+    struct {
+      Tempest::ZBuffer          depth; // lazy-allocated only when OIT hair draws exist (0 VRAM otherwise)
+      } hairOit;
+
+    struct {
+      Tempest::Attachment       diffuse, normal, orm; // lazy-allocated only when wet (0 VRAM when dry)
+      Wetness::State            state;
+      uint64_t                  lastTick        = 0;
+      uint64_t                  timeMs          = 0;
+      bool                      activeThisFrame = false;
+      } wet;
+
+    struct {
+      bool                      texReady           = false;
+      Tempest::StorageImage     fluidTex; // 1024x1024 RGBA8 curl-advected fluid filaments & normals
+      Tempest::StorageImage     foamTex;  // 1024x1024 RGBA8 lacy spider-web bubble foam & normals
+      bool                      flipbookLoaded     = false;
+      bool                      flipbookReady      = false;
+      bool                      lastFlipbookActive = false;
+      const Tempest::Texture2d* surgePos           = nullptr;
+      const Tempest::Texture2d* surgeNeg           = nullptr;
+      const Tempest::Texture2d* surgeMv            = nullptr;
+      const Tempest::Texture2d* boilPos            = nullptr;
+      const Tempest::Texture2d* boilNeg            = nullptr;
+      const Tempest::Texture2d* boilMv             = nullptr;
+      uint64_t                  lastSimTick        = 0;
+      uint32_t                  frameIdx           = 0;
+      } wfRes;
+
+    struct {
+      uint64_t                  lastSimTick        = 0;
+      } riverRes;
+
+    Grading::Params             prepGrading;
+    float                       prepIndoorWarmth = 0.f;
+
     Tempest::TextureFormat    shadowFormat  = Tempest::TextureFormat::Depth16;
     Tempest::TextureFormat    zBufferFormat = Tempest::TextureFormat::Depth16;
 
     Shaders&                  shaders = Shaders::inst(false);
     BloodDecals               blood;
+    WorldDecals               worldDecals;
   };

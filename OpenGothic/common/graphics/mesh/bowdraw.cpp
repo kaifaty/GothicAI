@@ -368,6 +368,8 @@ bool BowDraw::update(const Input& in) {
   }
 
 void BowDraw::hold(Matrix4x4* tr, size_t numBones, const Matrix4x4& object) {
+  if(!trackMetrics && !holding && !capture && !active && !(align>0.f) && !(weight>0.f) && !(relBack*relFade>0.f))
+    return;
   if(!valid || bodyTree.empty() || bodyTree.back()>=numBones || bodyRoot>=numBones)
     return;
   // the frame the upper body is held in: turned as the body faces, at the pelvis
@@ -421,6 +423,11 @@ void BowDraw::measureHead(const Matrix4x4* tr, size_t numBones) {
   }
 
 void BowDraw::apply(Matrix4x4* tr, size_t numBones) {
+  if(!trackMetrics && !active && !holding && !(align>0.f) && !(weight>0.f) && !(relBack*relFade>0.f)) {
+    ownStarted = false;
+    seen       = Vec3();
+    return;
+    }
   implApply(tr,numBones);
   measureHead(tr,numBones);
   measureReload(tr,numBones);

@@ -11,7 +11,7 @@ using namespace DefinitionJson;
 using namespace MenuDefinitions;
 
 constexpr std::string_view format = "gothic-menu-definitions";
-constexpr int version = 1;
+constexpr int version = 2;
 
 template<class T>
 void fields(T& menu, auto&& field) requires std::is_same_v<std::remove_const_t<T>,Menu> {
@@ -63,9 +63,9 @@ void fields(T& item, auto&& field) requires std::is_same_v<std::remove_const_t<T
   }
 
 template<class T>
-void decode(const Json& value, T& field) {
+void decode(const Json& value, T& field,bool display=false,bool legacy=false) {
   if constexpr(std::is_same_v<T,std::string>) {
-    field = bytes(value);
+    field = display ? displayText(value,legacy) : bytes(value);
     } else if constexpr(std::is_same_v<T,float>) {
     require(value.IsNumber() && std::isfinite(value.GetFloat()),"invalid menu float");
     field = value.GetFloat();
@@ -75,7 +75,7 @@ void decode(const Json& value, T& field) {
     } else if constexpr(std::is_array_v<T>) {
     require(value.IsArray() && value.Size()==std::extent_v<T>,"invalid menu field count");
     for(rapidjson::SizeType i=0; i<value.Size(); ++i)
-      decode(value[i],field[i]);
+      decode(value[i],field[i],display,legacy);
     } else {
     static_assert(std::is_same_v<T,int32_t>);
     field = integer(value);
@@ -83,15 +83,15 @@ void decode(const Json& value, T& field) {
   }
 
 template<class T>
-Json encodeValue(const T& field, Allocator& allocator) {
+Json encodeValue(const T& field, Allocator& allocator,bool display=false) {
   if constexpr(std::is_same_v<T,std::string>) {
-    return text(DefinitionJson::encode(field),allocator);
+    return text(display ? field : DefinitionJson::encode(field),allocator);
     } else if constexpr(std::is_enum_v<T>) {
     return Json(uint32_t(field));
     } else if constexpr(std::is_array_v<T>) {
     Json values(rapidjson::kArrayType);
     for(const auto& value : field)
-      values.PushBack(encodeValue(value,allocator),allocator);
+      values.PushBack(encodeValue(value,allocator,display),allocator);
     return values;
     } else {
     static_assert(std::is_same_v<T,int32_t> || std::is_same_v<T,float>);
@@ -100,14 +100,14 @@ Json encodeValue(const T& field, Allocator& allocator) {
   }
 
 template<class Map>
-void readRows(Map& map, const Json& rows) {
+void readRows(Map& map, const Json& rows,bool legacy) {
   require(rows.IsObject(),"invalid menu table");
   for(auto it=rows.MemberBegin(); it!=rows.MemberEnd(); ++it) {
     const auto [entry,inserted] = map.try_emplace(bytes(it->name));
     require(inserted && it->value.IsObject(),"invalid or duplicate menu row");
     size_t fieldCount = 0;
     fields(entry->second,[&](const char* key, auto& field) {
-      decode(at(it->value,key),field);
+      decode(at(it->value,key),field,std::string_view(key)=="text",legacy);
       ++fieldCount;
       });
     require(fieldCount==it->value.MemberCount(),"unexpected menu fields");
@@ -120,7 +120,7 @@ Json writeRows(const Map& map, Allocator& allocator) {
   for(const auto& [name,record] : map) {
     Json row(rapidjson::kObjectType);
     fields(record,[&](const char* key, const auto& field) {
-      put(row,key,encodeValue(field,allocator),allocator);
+      put(row,key,encodeValue(field,allocator,std::string_view(key)=="text"),allocator);
       });
     rows.AddMember(text(DefinitionJson::encode(name),allocator),row,allocator);
     }
@@ -158,7 +158,7 @@ Catalog MenuDefinitions::read(const fs::path& base, std::string_view program) {
   const auto path = section(base,program);
   const auto doc = DefinitionJson::read(path);
   object(doc,{"format","version","program_sha256","info_position","menus","items","execute"});
-  require(string(doc["format"])==format && integer(doc["version"])==version &&
+  require(string(doc["format"])==format && (integer(doc["version"])==1 || integer(doc["version"])==version) &&
           string(doc["program_sha256"])==program,"invalid menu format or program in "+path.string());
 
   Catalog result;
@@ -167,8 +167,8 @@ Catalog MenuDefinitions::read(const fs::path& base, std::string_view program) {
     require(position.IsArray() && position.Size()==2,"invalid menu information position");
     result.infoPosition = {integer(position[0]),integer(position[1])};
     }
-  readRows(result.menus,doc["menus"]);
-  readRows(result.items,doc["items"]);
+  readRows(result.menus,doc["menus"],doc["version"]==1);
+  readRows(result.items,doc["items"],doc["version"]==1);
   const auto& actions = doc["execute"];
   require(actions.IsArray(),"invalid menu actions");
   for(const auto& row : actions.GetArray()) {

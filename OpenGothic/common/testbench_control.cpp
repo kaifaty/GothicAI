@@ -76,7 +76,7 @@ std::string rest(const std::string& line) {
   }
 
 Npc* npcBySymbol(World& w, std::string_view symbol) {
-  const size_t id = w.script().findSymbolIndex(symbol);
+  const size_t id = w.rules().findSymbolIndex(symbol);
   return id==size_t(-1) ? nullptr : w.findNpcByInstance(id);
   }
 

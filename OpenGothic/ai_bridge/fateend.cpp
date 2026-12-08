@@ -8,14 +8,14 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamesession.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
 #include "utils/gthfont.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
-#include "gothic.h"
 #include "resources.h"
 #include "world/benchhooks.h"
-#include "textcodec.h"
+#include "npcfind.h"
 
 using namespace Tempest;
 
@@ -35,10 +35,10 @@ const GthFont& font(Resources::FontType type, float px) {
   }
 
 std::string sinceDay(const FateCard& c) {
-  auto s = TextCodec::fromUtf8("Глава ") + std::to_string(c.chapter) +
-           TextCodec::fromUtf8(", день ") + std::to_string(c.day);
+  auto s = "Глава " + std::to_string(c.chapter) +
+           ", день " + std::to_string(c.day);
   if(c.count>0)
-    s += TextCodec::fromUtf8(". В летописи: ") + std::to_string(c.count);
+    s += ". В летописи: " + std::to_string(c.count);
   return s;
   }
 
@@ -71,7 +71,7 @@ class FateEnd::Screen final : public Tempest::UiOverlay {
       update();
       }
     void setWaiting() {
-      waiting = TextCodec::fromUtf8("Летописец подводит итог...");
+      waiting = "Летописец подводит итог...";
       update();
       }
     void set(float b, float c, float p, float k) {
@@ -156,7 +156,7 @@ class FateEnd::Screen final : public Tempest::UiOverlay {
       veil(pt,0,0,w(),h(),1.f-shownCard);
       if(keyHint>0.f) {
         auto& hint = font(Resources::FontType::Disabled,side/50.f);
-        const auto txt = TextCodec::fromUtf8("Любая клавиша - главное меню");
+        const auto txt = "Любая клавиша - главное меню";
         hint.drawText(pt,0,h()-hint.pixelSize(),w(),0,txt,AlignHCenter);
         veil(pt,0,h()-2*hint.pixelSize(),w(),2*hint.pixelSize(),1.f-keyHint);
         }
@@ -225,8 +225,8 @@ void FateEnd::tick(World& world, bool busy) {
         return;
       std::string killer, name;
       if(Npc* by = hero->lastHitBy(); by!=nullptr && by!=hero) {
-        killer = world.script().storyNpcName(by->instanceSymbol());
-        name = std::string(by->displayName());
+        killer = AiNpc::npcSymbol(world,*by);
+        name   = std::string(by->displayName());
         }
       exits = false;
       request(world,"death",std::move(killer),std::move(name));
@@ -274,18 +274,17 @@ void FateEnd::request(World& world, std::string k, std::string killer, std::stri
     screen->onKey = [this]() {
       if(stage!=Stage::Card || Bench::isActive())
         return;
-      auto* w = Gothic::inst().world();
+      auto* w = GameHost::inst().activeWorld();
       if(w==nullptr || w->tickCount()-since < CardMs+KeyAfterMs)
         return;
       Log::i("[fate] the end: back to the main menu");
       clear();
-      if(auto s = Gothic::inst().gameSession())
-        s->exitSession();
+      GameHost::inst().exitGameSession();
       };
     SystemApi::addOverlay(screen.get());
     }
   screen->setWaiting();
-  Gothic::inst().setHudHidden(true);
+  GameHost::inst().setHudHidden(true);
   Log::i("[fate] ",kind,": asking the chronicler");
   const uint64_t g = ++gen;
   if(!ask) {
@@ -306,7 +305,7 @@ void FateEnd::answer(uint64_t g, const FateCard& c) {
     }
   card  = c;
   stage = Stage::Card;
-  if(auto* w = Gothic::inst().world())
+  if(auto* w = GameHost::inst().activeWorld())
     since = w->tickCount();
   screen->setCard(card);
   Log::i("[fate] ",kind,": the card, ",card.feats.size()," deeds");
@@ -317,18 +316,17 @@ void FateEnd::end() {
   stage = Stage::Done;
   if(screen!=nullptr && !exits) {
     screen->set(0.f,0.f,0.f,0.f);
-    Gothic::inst().setHudHidden(false);
+    GameHost::inst().setHudHidden(false);
     }
   if(exits) {
     clear();
-    if(auto s = Gothic::inst().gameSession())
-      s->exitSession();
+    GameHost::inst().exitGameSession();
     }
   }
 
 void FateEnd::clear() {
   if(stage!=Stage::Idle)
-    Gothic::inst().setHudHidden(false);
+    GameHost::inst().setHudHidden(false);
   stage = Stage::Idle;
   ++gen;
   if(screen!=nullptr)

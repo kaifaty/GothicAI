@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Tempest/Texture2d>
+#include <array>
+#include <atomic>
 #include <vector>
 
 #include "utility/spinlock.h"
@@ -28,6 +30,9 @@ class VSamplerCache final {
     void      setDevice(VDevice &dev);
 
   private:
+    static constexpr size_t FastCacheSize = 32;
+    static uint16_t packKey(const Sampler& s);
+
     struct Entry {
       Sampler   smp;
       uint64_t  value   = 0;
@@ -36,8 +41,11 @@ class VSamplerCache final {
     uint64_t  implGet(const Sampler& s);
     VkSampler alloc(const Sampler& s);
 
-    mutable SpinLock   sync;
-    std::vector<Entry> chunks;
+    mutable SpinLock                      sync;
+    std::vector<Entry>                    chunks;
+    std::atomic<uint32_t>                 fastCount{0};
+    std::array<uint16_t, FastCacheSize>   fastKeys = {};
+    std::array<uint64_t, FastCacheSize>   fastVals = {};
 
     VDevice*           device     = nullptr;
     uint64_t           smpDefault = VK_NULL_HANDLE;

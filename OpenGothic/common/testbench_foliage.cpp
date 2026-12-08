@@ -6,7 +6,11 @@
 #include "physics/cloth.h"
 #include "physics/dynamicworld.h"
 #include "physics/worldwind.h"
+#include "graphics/aquaticflora.h"
+#include "graphics/foliageauto.h"
 #include "graphics/foliagefront.h"
+#include "graphics/hearthfire.h"
+#include "graphics/windowauto.h"
 #include "graphics/worldview.h"
 #include "world/world.h"
 
@@ -19,6 +23,54 @@ namespace testbench_detail {
 // The gust runs over the world as a front (graphics/foliagefront.h): the wait is counted for the place at
 // <z cm>, the third number; without it for the camera of the last frame
 bool foliageCommand(const std::vector<std::string>& a,World& w) {
+  if(a.size()>=2 && a[0]=="aquatic") {
+    if(a[1]=="on" || a[1]=="1")
+      AquaticFlora::setBenchSwitch(1);
+    else if(a[1]=="off" || a[1]=="0")
+      AquaticFlora::setBenchSwitch(0);
+    else if(a[1]=="default")
+      AquaticFlora::setBenchSwitch(-1);
+    else
+      arenaAbort("aquatic expects on|off|default");
+    event("aquatic_flora","\"enabled\":"+std::string(AquaticFlora::enabled() ? "true" : "false"));
+    return true;
+    }
+  if(a.size()>=2 && a[0]=="hearthfire") {
+    if(a[1]=="on" || a[1]=="1")
+      HearthFire::setBenchSwitch(1);
+    else if(a[1]=="off" || a[1]=="0")
+      HearthFire::setBenchSwitch(0);
+    else if(a[1]=="default")
+      HearthFire::setBenchSwitch(-1);
+    else
+      arenaAbort("hearthfire expects on|off|default");
+    event("hearth_fire","\"enabled\":"+std::string(HearthFire::enabled() ? "true" : "false"));
+    return true;
+    }
+  if(a.size()>=3 && a[0]=="window" && a[1]=="auto") {
+    if(a[2]=="on" || a[2]=="1")
+      WindowAuto::setBenchSwitch(1);
+    else if(a[2]=="off" || a[2]=="0")
+      WindowAuto::setBenchSwitch(0);
+    else if(a[2]=="default")
+      WindowAuto::setBenchSwitch(-1);
+    else
+      arenaAbort("window auto expects on|off|default");
+    event("window_auto","\"enabled\":"+std::string(WindowAuto::enabled() ? "true" : "false"));
+    return true;
+    }
+  if(a.size()>=3 && a[0]=="foliage" && a[1]=="auto") {
+    if(a[2]=="on" || a[2]=="1")
+      FoliageAuto::setBenchSwitch(1);
+    else if(a[2]=="off" || a[2]=="0")
+      FoliageAuto::setBenchSwitch(0);
+    else if(a[2]=="default")
+      FoliageAuto::setBenchSwitch(-1);
+    else
+      arenaAbort("foliage auto expects on|off|default");
+    event("foliage_auto","\"enabled\":"+std::string(FoliageAuto::enabled() ? "true" : "false"));
+    return true;
+    }
   if(a.size()<2 || a[0]!="foliage" || (a[1]!="wait-gust" && a[1]!="wait-lull"))
     return false;
   const double period = double(uint64_t((::Settings::getF("ENGINE","zWindCycleTime") +

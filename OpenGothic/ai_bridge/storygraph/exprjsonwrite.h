@@ -1,7 +1,6 @@
 #pragma once
 
 #include "expr.h"
-#include "textcodec.h"
 
 #include <rapidjson/rapidjson.h>
 
@@ -29,7 +28,7 @@ void writeExpr(W& w, const ExprP& e) {
       break;
     case Expr::Str:
       tag("str");
-      writeStr(w, TextCodec::toUtf8(e->text));
+      writeStr(w, e->text);
       if(!e->name.empty())
         writeStr(w, ident(e->name));
       break;

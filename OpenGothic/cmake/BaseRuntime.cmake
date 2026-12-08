@@ -32,11 +32,11 @@ set_property(SOURCE "${BASE_ROOT}/common/worldchunksruntime.cpp"
 target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/worldchunkmanifest.cpp"
   "${BASE_ROOT}/common/worldchunkbinary.cpp" "${BASE_ROOT}/common/worldchunkindex.cpp" "${BASE_ROOT}/common/worldchunkcook.cpp"
   "${BASE_ROOT}/common/worldchunkassemble.cpp" "${BASE_ROOT}/common/worldchunkcookedsource.cpp"
-  "${BASE_ROOT}/common/worldchunkcatalogue.cpp" "${BASE_ROOT}/common/meshclusterlod.cpp")
+  "${BASE_ROOT}/common/worldchunkcatalogue.cpp" "${BASE_ROOT}/common/meshclusterlod.cpp"
+  "${BASE_ROOT}/common/worldfartilebundle.cpp")
 include(${CMAKE_CURRENT_LIST_DIR}/WorldCloth.cmake)
 if(MSVC)
-  # musicnative.c (runtime) and basemusic.c/musicnativeimport.c (import) read dmusic's private structs
+  # basemusic.c/musicnativeimport.c/musicnative.c (import only) read dmusic's private structs
   # with C11 _Atomic counters; dmusic opts its own sources in the same way.
-  target_compile_options(gothic-base-runtime PRIVATE $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
   target_compile_options(gothic-base-import PRIVATE $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
 endif()

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <unordered_map>
 
-#include "game/constants.h"
+#include "game/rpgvocabulary.h"
 
 class Npc;
 class World;

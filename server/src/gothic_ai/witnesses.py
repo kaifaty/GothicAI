@@ -93,18 +93,16 @@ TICK_S = 5.0
 ASK = "ask_witness"
 HERO_ASK_TOOL = Tool(
     ASK,
-    "Расспросить знакомого о герое, когда сам ты не видел, а его слова проверить хочешь (кого можно спросить "
-    "и где он — в обстановке). Рядом — окликнешь, и он подойдёт; поодаль — сходишь к нему и вернёшься; "
-    "далеко — спросишь при встрече, ответ узнаешь потом. Сначала скажи вслух, кого и о чём спросишь, и "
-    "вызови: «спрошу» без вызова ничего не делает. Ответ "
-    "придёт ремаркой и строкой С1 в «Что тебе рассказали о герое другие»; уличить по ней — catch_lie.",
+    "Check the hero's own words with an acquaintance listed in your situation. Call a nearby witness over, "
+    "walk to someone farther away, or ask at your next meeting. Say whom you intend to ask and why, then "
+    "call this tool. The answer becomes a testimony row (С1, etc.) usable by catch_lie.",
     {
         "type": "object",
         "properties": {
-            "who": {"type": "string", "description": "кого спрашиваешь: имя, как в обстановке"},
+            "who": {"type": "string", "description": "Name of the witness as listed in your situation"},
             "said": {
                 "type": "string",
-                "description": "его слова, которые проверяешь, коротко: «всё утро был в городе»",
+                "description": "A short verbatim quote of the claim to check",
             },
         },
         "required": ["who", "said"],
@@ -114,14 +112,14 @@ HERO_ASK_TOOL = Tool(
 
 ASK_TOOL = Tool(
     ASK,
-    HERO_ASK_TOOL.description + " С about — что свидетель видел о другом человеке; не о герое.",
+    HERO_ASK_TOOL.description + " Use about to ask what the witness saw of another person.",
     {
         **HERO_ASK_TOOL.parameters,
         "properties": {
             **HERO_ASK_TOOL.parameters["properties"],
             "about": {
                 "type": ["string", "null"],
-                "description": "о ком спрашиваешь: имя человека из обстановки; null — о герое",
+                "description": "Subject name from the situation, or null for the hero",
             },
         },
         "required": ["who", "said", "about"],
@@ -359,7 +357,7 @@ class Witnesses:
             lines = [
                 f"- {c.name} — {self._where(c)}{self._warning(npc, c.npc)}" for c in near
             ]
-            parts.append("Кого из знакомых можно расспросить о герое (ask_witness):\n" + "\n".join(lines))
+            parts.append("Acquaintances you can ask about the hero (ask_witness):\n" + "\n".join(lines))
         waiting = [q for q in self.inquiries.values() if q.npc == npc]
         trigger = conv.trigger if (conv := self.dialogue.conversations.get(npc)) is not None else None
         phrase = trigger.content if trigger is not None and trigger.role == "user" else ""
@@ -367,17 +365,17 @@ class Witnesses:
         if offered := [c.name for c in _named(near, phrase) if c.npc not in asked]:
             # 2026-10-29 live: on «спроси Ватраса» Lobart said «Встречу Ватраса — спрошу» and called nothing
             parts.append(
-                f"Герой предлагает расспросить: {', '.join(offered)}. Решишь расспросить — вызови "
-                "ask_witness: сказать «спрошу» мало, без вызова ты не спросишь."
+                f"The hero suggests asking: {', '.join(offered)}. If you decide to ask, call "
+                "ask_witness to carry it out."
             )
         if waiting:
             lines = [
                 f"- {q.witness_name} — "
-                + (f"о человеке {q.about_name}, " if q.about != HERO else "")
-                + f"о его словах «{q.said}» (встретитесь {self._at(q.meets)})"
+                + (f"about {q.about_name}, " if q.about != HERO else "")
+                + f"about the claim «{q.said}» (you meet {self._at(q.meets)})"
                 for q in waiting
             ]
-            parts.append("Ты собирался расспросить при встрече:\n" + "\n".join(lines))
+            parts.append("Pending questions for your next meeting:\n" + "\n".join(lines))
         shown: dict[str, Told] = {}
         self._npc_rows = {row for row in self._npc_rows if row[0] != npc}
         for t in self.testimonies(npc):
@@ -404,9 +402,9 @@ class Witnesses:
             lines = [
                 f"- {sid}: {t.words}.{self._warning(npc, t.witness)}" for sid, t in shown.items()
             ]
-            subject = "" if any(row[0] == npc for row in self._npc_rows) else " о герое"
+            subject = "" if any(row[0] == npc for row in self._npc_rows) else " about the hero"
             parts.append(
-                f"Что тебе рассказали{subject} другие (с их слов, сам ты этого не видел):\n"
+                f"What others told you{subject} (secondhand):\n"
                 + "\n".join(lines)
             )
         return "\n".join(parts) or None
@@ -501,11 +499,12 @@ class Witnesses:
         recent = self.testimonies(npc, KEPT_MIN * 3, 10)
         told = [t for t in recent if t.witness_name.lower()[:4] in q
                 or (t.about_name and t.about_name.lower()[:4] in q)]
-        told = told or ([t for t in recent if t.about == HERO] if "геро" in q else [])
+        hero = any(w in q for w in ("геро", "hero", "bohater"))
+        told = told or ([t for t in recent if t.about == HERO] if hero else [])
         if not told:
             return None
-        subject = "" if any(t.about != HERO for t in told) else " о герое"
-        return f"Что тебе рассказали{subject} другие:\n" + "\n".join(f"- {self._told(t)}" for t in told)
+        subject = "" if any(t.about != HERO for t in told) else " about the hero"
+        return f"What others told you{subject}:\n" + "\n".join(f"- {self._told(t)}" for t in told)
 
     # --- for sightings.catch_lie (sightings.Hearsay) -----------------------------------------------
 
@@ -633,36 +632,31 @@ class Witnesses:
         if self.crimes is not None or t.about != HERO:
             deeds = "; ".join(self._describe(t, f) for f in self._deeds(t))
             saw = "; ".join(part for part in (saw, deeds) if part)
+        subject = t.about_name if t.about != HERO else "the hero"
+        missing = ("you did not see this person then" if t.about != HERO
+                   else "you did not see him in the preceding day")
         cue = (
-            f"[{t.name} спрашивает тебя о герое: тот говорит «{t.said}». Что ты видел сам: "
-            f"{saw or 'героя ты не видел за сутки до того'}. Ответь коротко тому, кто спрашивает, своими "
-            "словами и в своём характере — только то, что видел сам.]"
+            f"[{t.name} asks you about {subject}. The hero said «{t.said}». What you saw: {saw or missing}. "
+            "Reply briefly in character to the asker, based only on what you personally saw.]"
         )
-        if t.about != HERO:
-            cue = (
-                f"[{t.name} спрашивает тебя о человеке {t.about_name}: герой говорит «{t.said}». "
-                f"Что ты видел сам: {saw or 'этого человека ты тогда не видел'}. "
-                "Ответь коротко тому, кто спрашивает, своими словами и в своём характере — "
-                "только то, что видел сам.]"
-            )
         if t.cover:
             decision = (
-                "ты боишься героя: скажи, что ничего не видел"
+                "You fear the hero. Say you saw nothing."
                 if t.cover == "fear"
-                else f"ты обещал прикрыть героя: скажи «{t.vouch}»"
+                else f"You promised to cover for him. Vouch for him in these terms: «{t.vouch}»."
                 if t.vouch
-                else "ты обещал прикрыть героя: скажи, что не видел"
+                else "You promised to cover for him. Say you saw nothing."
             )
             cue = (
-                f"[{t.name} спрашивает тебя о герое: тот говорит «{t.said}». {decision}. "
-                + (f"Остальное, о чём можешь рассказать: {saw}. " if saw else "")
-                + "Ответь коротко тому, кто спрашивает, своими словами и в своём характере.]"
+                f"[{t.name} asks you about the hero's words «{t.said}». {decision} "
+                + (f"Other observations you may share: {saw}. " if saw else "")
+                + "Reply briefly in character to the asker.]"
             )
         if t.gate_claim:
             cue = (
-                f"[{t.name} спрашивает тебя о заявлении героя у ворот: «{t.said}». "
-                f"Установленный факт: {t.gate_claim}. Ответь коротко своими словами и в своём характере. "
-                "Подтверждай только установленную кодом правду; ложное заявление отрицай.]"
+                f"[{t.name} asks you about the hero's claim at the gate: «{t.said}». "
+                f"Established fact: {t.gate_claim}. Confirm only what is established and deny false claims. "
+                "Reply briefly in character.]"
             )
         # a free witness answers on the move; one held for this stands and talks
         task = self.dialogue.event_turn(
@@ -686,22 +680,19 @@ class Witnesses:
     def _react(self, npc: str, t: Testimony) -> None:
         """The asker hears the answer: whether it contradicts the hero is its own judgment."""
         cue = (
-            f"[Ответ: {self._told(t)}. Улики — строки С1… в «Что тебе рассказали о герое другие». "
-            "Противоречит ли это "
-            f"словам героя «{t.said}» и что сказать ему — решай сам. Решишь, что он солгал, — уличи его "
-            "вызовом catch_lie (seen — строка С…), веришь ему — set_intent: одно слово «соврал» его не "
-            "уличает.]"
+            f"[Witness report: {self._told(t)}. Compare the testimony rows (С1, etc.) with the hero's "
+            f"words «{t.said}». Decide what to tell him. If you judge it a lie, use catch_lie with the "
+            "corresponding row ID. If you believe him, use set_intent. Words alone do not record a lie.]"
         )
         if t.about != HERO:
             cue = (
-                f"[Ответ о человеке {t.about_name}: {self._told(t)}. "
-                "Показание — строки С1… в «Что тебе рассказали другие». "
-                "Кого считать виновным и что сказать герою — решай сам.]"
+                f"[Report about {t.about_name}: {self._told(t)}. Refer to the testimony rows (С1, etc.). "
+                "Decide whom to hold responsible and what to tell the hero.]"
             )
         if t.gate_claim:
             cue = (
-                f"[Ответ: {self._told(t)}. Правда заявления у ворот установлена кодом, "
-                "последствия уже применены. Что сказать герою — решай сам.]"
+                f"[Witness report: {self._told(t)}. The claim at the gate has been verified and its "
+                "consequences applied. Decide what to tell the hero.]"
             )
         if self.budget is None or self.budget.allow(npc):
             tools = ("set_intent",) if t.gate_claim else (
@@ -788,10 +779,10 @@ class Witnesses:
         self.journal.add("testimony", npc=npc, name=name, witness=witness, saw=len(t.saw), tier=tier)
         self.dialogue.remember(
             witness, wname,
-            f"Тебя расспрашивали о {about_name or 'герое'} ({name}): герой говорит «{said}»",
+            f"{name} asked you about {about_name or 'the hero'}. The hero said «{said}»",
         )
         if tier == "far":
-            self.dialogue.remember(npc, name, f"Ты расспросил при встрече: {self._told(t)}")
+            self.dialogue.remember(npc, name, f"You asked at your meeting: {self._told(t)}")
         return t
 
     def _subject(self, npc: str, who: str) -> tuple[str, str] | None:
@@ -854,7 +845,7 @@ class Witnesses:
             return self.crimes.describe(crime)
         if self.crimes is not None:
             description = self.crimes.describe(crime)
-            return description.replace("герой ", f"{t.about_name} ", 1) + f" (дело {crime['id']})"
+            return f"{t.about_name} {description.removeprefix('the hero ')} (deed {crime['id']})"
         victim = "на тебя" if crime.get("victim") == t.npc else "на другого человека"
         item = str(crime.get("item_name") or crime.get("item") or "чужую вещь")
         where = " из твоего сундука" if crime.get("chest") and crime.get("owner") == t.npc else ""
@@ -866,11 +857,11 @@ class Witnesses:
         if crime != "":
             deeds = [f for f in self._deeds(t) if not crime or f["id"] == crime]
             if deeds:
-                parts.append("видел собственными глазами: " + "; ".join(self._describe(t, f) for f in deeds))
+                parts.append("witnessed firsthand: " + "; ".join(self._describe(t, f) for f in deeds))
         if not crime:
-            parts.extend(f"видел: {t.about_name} — {self.sightings.words(s, now)}" for s in t.told)
-        what = "; ".join(parts) or f"{t.about_name} тогда не видел"
-        return f"{t.witness_name}, {self._day(t.minute, now)}, о человеке {t.about_name}: {what}"
+            parts.extend(f"saw {t.about_name} — {self.sightings.words(s, now)}" for s in t.told)
+        what = "; ".join(parts) or f"did not see {t.about_name} then"
+        return f"{t.witness_name}, {self._day(t.minute, now)}, about {t.about_name}: {what}"
 
     def _cover(self, t: Testimony) -> None:
         """Accepted promises, then fear. Neither changes the witness's actual evidence."""
@@ -1150,53 +1141,55 @@ class Witnesses:
         if t.gate_claim:
             return (
                 f"{t.witness_name}, {self._day(t.minute, now)}, "
-                f"о его словах «{t.said}»: {t.gate_claim}"
+                f"on the claim «{t.said}»: {t.gate_claim}"
             )
-        spoke = f" (он сказал их {self._day(t.at, now)})" if t.minute - t.at > 30 else ""
+        spoke = f" (he said this {self._day(t.at, now)})" if t.minute - t.at > 30 else ""
         seen = "; ".join(self.sightings.words(s, now) for s in t.told)
-        parts = [f"героя видели {seen}"] if seen and not crime else []
+        parts = [f"saw the hero {seen}"] if seen and not crime else []
         if crime != "" and self.crimes is not None and (deeds := self._deeds(t)):
             deeds = [f for f in deeds if not crime or f["id"] == crime]
-            parts.append("видел собственными глазами: " + "; ".join(self.crimes.describe(f) for f in deeds))
+            parts.append("witnessed firsthand: " + "; ".join(self.crimes.describe(f) for f in deeds))
         if t.cover and crime is None:
             parts.insert(0, self._cover_words(t))
-        what = "; ".join(parts) or "героя не видели за сутки до того"
-        return f"{t.witness_name}, {self._day(t.minute, now)}, о его словах «{t.said}»{spoke}: {what}"
+        what = "; ".join(parts) or "did not see the hero in the preceding day"
+        return f"{t.witness_name}, {self._day(t.minute, now)}, on the claim «{t.said}»{spoke}: {what}"
 
     @staticmethod
     def _cover_words(t: Testimony) -> str:
         return (
-            f"{t.witness_name} говорит: «{t.vouch}»"
-            if t.vouch else f"{t.witness_name} говорит, что не видел"
+            f"{t.witness_name} says: «{t.vouch}»"
+            if t.vouch else f"{t.witness_name} says they saw nothing"
         )
 
     def _where(self, c: Candidate) -> str:
         if c.tier == "near":
-            return f"рядом, в {_m(c.cm or 0)} м: окликнешь" + ("" if c.moves else ", но с места не сойдёт")
+            return f"nearby, {_m(c.cm or 0)} m away: call them over" + (
+                "" if c.moves else ", they will stay where they are"
+            )
         if c.tier == "walk":
-            return f"в {_m(c.cm or 0)} м: дойдёшь и спросишь"
-        return f"далеко: спросишь при встрече ({self._at(c.meets or 0)})"
+            return f"{_m(c.cm or 0)} m away: walk over to ask"
+        return f"far away: ask at your next meeting ({self._at(c.meets or 0)})"
 
     def _at(self, minute: int) -> str:
         now = self._now()
         days = minute // DAY - now // DAY
-        day = "сегодня" if days <= 0 else "завтра" if days == 1 else "послезавтра"
-        return f"{day} около {minute % DAY // 60:02d}:{minute % 60:02d}"
+        day = "today" if days <= 0 else "tomorrow" if days == 1 else "the day after tomorrow"
+        return f"{day} around {minute % DAY // 60:02d}:{minute % 60:02d}"
 
     @staticmethod
     def _day(minute: int, now: int) -> str:
         """«сегодня в 09:35», «вчера в 20:10»."""
         days = now // DAY - minute // DAY
         label = (
-            "сегодня"
+            "today"
             if days <= 0
-            else "вчера"
+            else "yesterday"
             if days == 1
-            else "позавчера"
+            else "two days ago"
             if days == 2
-            else f"{days} дн. назад"
+            else f"{days} days ago"
         )
-        return f"{label} в {minute % DAY // 60:02d}:{minute % 60:02d}"
+        return f"{label} at {minute % DAY // 60:02d}:{minute % 60:02d}"
 
     def _now(self) -> int:
         return self.now or self.sightings.now

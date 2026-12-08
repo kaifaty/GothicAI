@@ -1,0 +1,30 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:document",
+      "theme_id": "gothic:default",
+      "title": "Document",
+      "back_tex": "MENU_INGAME.TGA",
+      "bounds": { "x": 0, "y": 0, "w": 1920, "h": 1080, "coord_mode": "logical_px" },
+      "flags": ["OVERTOP"],
+      "root": [
+        {
+          "id": "doc_pages",
+          "kind": "document_view",
+          "texture": "MENU_INGAME.TGA",
+          "bind": "document.pages",
+          "rect": { "x": 460, "y": 90, "w": 1000, "h": 900, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "doc_body",
+          "kind": "text",
+          "bind": "document.text",
+          "font": "engine_font.json",
+          "wrap": true,
+          "flags": ["MULTILINE"],
+          "rect": { "x": 510, "y": 140, "w": 900, "h": 800, "coord_mode": "logical_px" }
+        }
+      ]
+    }
+  ]
+}

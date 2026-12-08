@@ -30,6 +30,7 @@ const uint GrassPartPaint       = 64u;
 const uint GrassPartHide        = 128u;
 const uint GrassPartCover       = 256u; // the paint of the meadow's own ground (grass_layers.glsl): sward green, earth red
 const uint GrassPartBands       = 512u; // the ground of the grass painted by the bands of its distance (grassPaintFarBand)
+const uint GrassPartVelvetGround = 1024u; // disable chlorophyll turf bounce & 2D velvet wind waves on far hills
 const uint GrassPartLayers      = 4096u; // a ground with its own layers as a painted ground: no layers, its blades as there
 const uint GrassPartCells       = 8192u;
 const uint GrassPartTrack       = 16384u; // a road with `track` as with its `verge` alone
@@ -79,14 +80,24 @@ vec3 grassPaintCells(vec2 xz) {
 // The look. A blade takes the colour of the ground under its root (a coarse level of its texture) and is darker
 // at the root and lighter at the tip: the tone grows as the root of the height along it, so the shade sits low
 // in the grass and what the eye meets from the side is the lit upper half
-const float GrassRoughness   = 0.92;
-const float GrassRootShade   = 0.55;                     // of the ground's colour at the root
-const vec3  GrassTipGreen    = vec3(1.10, 1.40, 0.90);   // of it at the tip, by the tuft's dryness
-const vec3  GrassTipStraw    = vec3(1.46, 1.38, 0.96);
-const float GrassRootAo      = 0.35;
-const float GrassWidth       = 1.3;                      // cm at the root, and per step of the blade's four bits
-const float GrassWidthStep   = 0.11;
-const float GrassTaper       = 0.7;                      // of the width is gone at the tip
+const float GrassRoughness   = 0.62;
+const float GrassRootShade   = 0.30;                     // deep turf grounding at the soil line
+const vec3  GrassTipGreen    = vec3(0.96, 1.24, 0.70);   // vibrant living meadow green tip (zero chalky washout)
+const vec3  GrassTipStraw    = vec3(1.18, 1.04, 0.56);   // warm golden-ochre hay tip (never bleached white)
+const float GrassRootAo      = 0.24;
+const float GrassWidth       = 1.04;                     // cm at the root, and per step of the blade's four bits
+const float GrassWidthStep   = 0.085;
+const float GrassTaper       = 0.7;                      // legacy linear taper factor (kept for non-blade cards)
+
+// Botanical grass blade width profile: tucked basal sheath (0.68), organic lower belly near t=0.20,
+// then slender concave taper to a fine tip without pow(0,y) or smoothstep (C++ test shim).
+float grassBladeProfile(float t) {
+  const float u      = clamp(t, 0.0, 1.0);
+  const float s      = clamp(u * (1.0 / 0.20), 0.0, 1.0);
+  const float sheath = mix(0.68, 1.0, s * s * (3.0 - 2.0 * s));
+  const float taper  = (1.0 - u) * (1.0 + 0.32 * (1.0 - u) * u);
+  return sheath * taper;
+  }
 // A stalk with an ear (grass_ear.glsl; the record's "kind": "ear"): of the ground's colour too, the stalk as straw,
 // the ear as gold, paler by the tuft's dryness
 const vec3  GrassEarStalk      = vec3(0.95);
@@ -101,7 +112,9 @@ const float GrassEarDroopMax   = 2.1445;
 // (none) to GrassGrazeFrom (whole), and by the distance: the shade between the blades is a thing of the close view,
 // gone from where the blades start to thin to half of the distance where they start to go (grass_ground.glsl)
 const float GrassGroundShade = 0.72;
+const vec3  GrassGroundChlorophyll = vec3(0.66, 0.82, 0.56); // lush green ambient bounce in root shadow between tufts
 const vec3  GrassFarTint     = vec3(1.00, 1.10, 0.74);
+const vec3  GrassVelvetFarTint = vec3(0.92, 1.16, 0.64);     // lush sunlit velvet meadow hills (OPENGOTHIC_GRASS_VELVET_GROUND)
 // of a ground with its own layers (grass_layers.glsl): the shade between the blades is in part baked into its
 // sward, and its fine blades cover less of it than broad ones. At 0.74 the nearest ground came out at 0.83 to 0.88
 // of the meadow with broad blades (reports/engine/2026-11-14-meadow-ground, "Вторая попытка")

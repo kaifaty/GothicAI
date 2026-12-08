@@ -1,19 +1,15 @@
 #include "commandline.h"
 
 #include <Tempest/Log>
-#include <Tempest/TextCodec>
 #include <cstdlib>
 #include <cstring>
 #include <cassert>
-
-#if defined(__APPLE__)
 #include <filesystem>
-#endif
-
 #include <algorithm>
 
 #include "utils/installdetect.h"
 #include "utils/fileutil.h"
+#include "utils/utf8path.h"
 #include "utils/string_frm.h"
 
 using namespace Tempest;
@@ -29,6 +25,14 @@ static int intArg(std::string_view v) {
   if(v=="false")
     return 0;
   return (std::stoi(std::string(v)));
+  }
+
+bool CommandLine::renderPipelineEnabled() {
+  static const bool enabled = [] {
+    const char* env = std::getenv("OPENGOTHIC_RENDER_PIPELINE");
+    return env!=nullptr && env[0]=='1';
+    }();
+  return enabled;
   }
 
 CommandLine::CommandLine(int argc, const char** argv) {
@@ -53,6 +57,12 @@ CommandLine::CommandLine(int argc, const char** argv) {
   // OPENGOTHIC_EYE=0|1: the eye's adaptation under GI (graphics/eyeadaptation.h) for benches; -eye wins
   if(const char* eye = std::getenv("OPENGOTHIC_EYE"); eye!=nullptr && *eye!='\0')
     isEye = boolArg(eye);
+  // OPENGOTHIC_MODS=<dir>: mod directory for the Modkit runtime; --mods <dir> wins
+  modsPath = pathToUtf8(envPath("OPENGOTHIC_MODS"));
+  // OPENGOTHIC_GAME=<path_or_id>: standalone RPG game package; --game <path_or_id> wins
+  gameSpec = pathToUtf8(envPath("OPENGOTHIC_GAME"));
+  engineCore = pathToUtf8(envPath("OPENGOTHIC_ENGINE_CORE"));
+  aiGamedataPath = pathToUtf8(envPath("GOTHIC_AI_GAMEDATA"));
   if(argc<1)
     return;
 
@@ -67,7 +77,7 @@ CommandLine::CommandLine(int argc, const char** argv) {
     else if(arg=="-g") {
       ++i;
       if(i<argc)
-        gpath.assign(argv[i],argv[i]+std::strlen(argv[i]));
+        gpath = pathFromUtf8(argv[i]).u16string();
       }
     else if(arg=="-devmode") {
       // http://www.gothic-library.ru/publ/marvin/1-1-0-547
@@ -105,6 +115,26 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     else if(arg=="--no-hand-motion") {
       noHandMotion = true;
+      }
+    else if(arg=="--mods") {
+      ++i;
+      if(i<argc)
+        modsPath = argv[i];
+      }
+    else if(arg=="--game") {
+      ++i;
+      if(i<argc)
+        gameSpec = argv[i];
+      }
+    else if(arg=="--engine-core") {
+      ++i;
+      if(i<argc)
+        engineCore = argv[i];
+      }
+    else if(arg=="--ai-gamedata") {
+      ++i;
+      if(i<argc)
+        aiGamedataPath = argv[i];
       }
     else if(arg=="-benchmark") {
       isBenchmark = Benchmark::Normal;
@@ -186,7 +216,17 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     }
 
-  if(gpath.empty()) {
+  if(!modsPath.empty()) {
+    std::error_code ec;
+    const auto mp = pathFromUtf8(modsPath);
+    if(mp.is_relative()) {
+      auto absPath = std::filesystem::absolute(mp, ec);
+      if(!ec)
+        modsPath = pathToUtf8(absPath.lexically_normal());
+      }
+    }
+
+  if(gpath.empty() && gameSpec.empty()) {
     InstallDetect inst;
     gpath = inst.detectG2();
 #if defined(__APPLE__)
@@ -203,7 +243,7 @@ CommandLine::CommandLine(int argc, const char** argv) {
   if(gpath.size()>0 && gpath.back()!='/')
     gpath.push_back('/');
 
-  gmod    = TextCodec::toUtf16(mod);
+  gmod = pathFromUtf8(mod).u16string();
   if(!gmod.empty())
     gmod = nestedPath({u"system",gmod.c_str()},Dir::FT_File);
   }
@@ -211,6 +251,10 @@ CommandLine::CommandLine(int argc, const char** argv) {
 const CommandLine& CommandLine::inst() {
   assert(instance!=nullptr);
   return *instance;
+  }
+
+bool CommandLine::hasInstance() noexcept {
+  return instance!=nullptr;
   }
 
 CommandLine::GraphicBackend CommandLine::graphicsApi() const {

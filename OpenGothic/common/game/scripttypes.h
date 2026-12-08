@@ -6,6 +6,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
+
+inline constexpr std::string_view DirectorSymbolPrefix = "DIR_";
+
+enum class StorySymbolKind : uint8_t {
+  Other    = 0,
+  Npc      = 1,
+  Item     = 2,
+  Info     = 3,
+  Constant = 4,
+  Variable = 5,
+  Function = 6,
+  };
+
+struct DialogNodeRef final {
+  uint32_t symbolIndex    = 0;
+  uint32_t conditionFn    = 0;
+  uint32_t infoFn         = 0;
+  uint32_t npcSymbolIndex = 0;
+  };
 
 class ScriptFn final {
   public:
@@ -23,10 +43,12 @@ class ScriptFn final {
 
 struct DlgChoice final {
   std::string      title;
-  int32_t          sort     = 0;
-  uint32_t         scriptFn = 0;
-  bool             isTrade  = false;
-  daedalus::IInfo*   handle   = nullptr;
+  int32_t          sort       = 0;
+  uint32_t         scriptFn   = 0;
+  uint32_t         infoSymbol = 0;
+  uint32_t         infoFn     = 0;
+  bool             isTrade    = false;
+  daedalus::IInfo* handle     = nullptr;
   std::string      external;  // a dialog made at runtime (ai_bridge): its id; handle and scriptFn are empty
   };
 

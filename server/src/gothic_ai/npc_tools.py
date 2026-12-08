@@ -11,6 +11,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .brain.situation import GUILD_ROLES
+from .contracts import GOLD
 from .executor import ATTITUDES, GOALS, Intent, describe_targets
 from .game import GameError, GameLink
 from .llm import Tool, ToolCall
@@ -53,68 +55,39 @@ TAKE_S = 40.0  # the bridge gives a pick-up 30 s once the npc has said its lines
 TOOLS = [
     Tool(
         SET_INTENT,
-        "Изменить своё намерение: чего ты сейчас хочешь, как относишься к герою, чего хочешь от него. "
-        "Тело и привычки выполнят его сами. Вызывай, только когда что-то меняется; текущее намерение "
-        "есть в обстановке — передавай его целиком, неизменные поля повтори.",
-        _object(
-            {
-                "goal": {"type": "string", "enum": list(GOALS), "description": "чего ты хочешь сейчас"},
-                "target": {
-                    "type": ["string", "null"],
-                    "description": "на кого или куда: id из списка целей в обстановке "
-                    "(PLAYER — герой); null — без цели",
-                },
-                "attitude": {"type": "string", "enum": list(ATTITUDES), "description": "отношение к герою"},
-                "agenda": {
-                    "type": ["string", "null"],
-                    "description": "по-английски, до 15 слов: чего ты в долгую хочешь от героя или что "
-                    "задумал; null — оставить как есть (мгновенные события его не меняют); "
-                    "пустая строка — ничего",
-                },
-            }
-        ),
+        "Change your goal, attitude or agenda only when it changes. Your body follows your intent. "
+        "Return the entire intent, repeating unchanged fields from the situation.",
+        _object({
+            "goal": {"type": "string", "enum": list(GOALS), "description": "What you want to do now"},
+            "target": {"type": ["string", "null"], "description": "Target ID from the situation, PLAYER "
+                       "for the hero, or null for no target"},
+            "attitude": {"type": "string", "enum": list(ATTITUDES), "description": "Attitude to the hero"},
+            "agenda": {"type": ["string", "null"], "description": "Long-term plan in English, up to 15 "
+                       "words. Use null to keep it or an empty string to clear it."},
+        }),
     ),
     Tool(
-        GIVE_ITEM,
-        "Отдать герою предмет из СВОЕГО инвентаря (список — в обстановке). Тело подойдёт и отдаст после "
-        "твоей реплики. Не раздавай ценное без причины.",
-        _object(
-            {
-                "item": {
-                    "type": "string",
-                    "description": "идентификатор предмета из инвентаря, например ITPO_HEALTH_01",
-                },
-                "count": {"type": "integer", "description": "сколько штук, не меньше 1"},
-            }
-        ),
+        GIVE_ITEM, "Hand the hero an item from your own inventory after speaking. Give valuables only "
+        "when you have a reason.",
+        _object({
+            "item": {"type": "string", "description": "Inventory item ID, such as ITPO_HEALTH_01"},
+            "count": {"type": "integer", "description": "Quantity, at least one"},
+        }),
     ),
     Tool(
-        TAKE_ITEM,
-        "Поднять предмет, который лежит на земле и который ты видишь (строка «На земле» в обстановке): "
-        "тело подойдёт и поднимет его после твоей реплики, и он станет твоим. Например, то, что герой "
-        "бросил тебе под ноги.",
-        _object(
-            {
-                "item": {
-                    "type": "string",
-                    "description": "идентификатор предмета из строки «На земле», например ITPL_BEET",
-                },
-            }
-        ),
+        TAKE_ITEM, "After speaking, approach a visible item on the ground and pick it up. "
+        "For example, the hero may have dropped something at your feet.",
+        _object({"item": {"type": "string", "description": "Visible ground item ID, such as ITPL_BEET"}}),
     ),
     Tool(
-        RECALL,
-        "Вспомнить подробности: прежние встречи с героем, которых нет в сводке твоей памяти (что он "
-        "рассказывал, о чём просил, что ты обещал), и что ты знаешь о мире и своих делах — темы из "
-        "«Что ты знаешь» целиком, люди, места, слухи. Перед вызовом скажи только «Хм…» или «Дай "
-        "вспомнить…», без вопросов; ответишь, когда вспомнишь.",
-        _object({"query": {"type": "string", "description": "о чём вспомнить, ключевые слова"}}),
+        RECALL, "Recall earlier conversations, promises and requests missing from your memory summary, "
+        "or details about the world, your affairs, people, places and rumors. Utter only a hesitation "
+        "before the call, then answer after receiving the result.",
+        _object({"query": {"type": "string", "description": "What to remember, in keywords"}}),
     ),
     Tool(
-        END_CONVERSATION,
-        "Закончить разговор и вернуться к своим делам. Используй, когда сказать больше нечего "
-        "или герой ведёт себя грубо. Перед этим попрощайся.",
-        _object(),
+        END_CONVERSATION, "Say goodbye, end the conversation and return to your business when you "
+        "have nothing more to say or the hero is rude.", _object(),
     ),
 ]
 
@@ -191,14 +164,14 @@ def guild_name(guild: int) -> str:
 def light(hour: int) -> str:
     """The part of the day, as one says it."""
     if 5 <= hour < 10:
-        return "утро"
+        return "morning"
     if 10 <= hour < 18:
-        return "день"
-    return "вечер" if 18 <= hour < 22 else "ночь"
+        return "daytime"
+    return "evening" if 18 <= hour < 22 else "night"
 
 
 def _metres(cm: float) -> str:
-    return f"{max(1, round(cm / 100))} м"
+    return f"{max(1, round(cm / 100))} m"
 
 
 def render_situation(
@@ -210,19 +183,19 @@ def render_situation(
     model, dialogue.py), without the inventory and the targets of intents: only words, no acts."""
     if snap is None:
         if sight is None:
-            return "[Обстановка неизвестна]" + (f"\nТвоё намерение: {intent.describe()}." if intent else "")
+            return "[Situation unknown]" + (f"\nYour intent: {intent.describe_en()}" if intent else "")
         # a free npc nobody asked a snapshot of: what it sees is all there is
         seen = [sight.place, *([sight.hero] if sight.hero else []), sight.people]
         seen += [sight.ground] if sight.ground else []
         seen += [sight.traces] if sight.traces else []
-        intent_line = [f"Твоё намерение: {intent.describe()}."] if intent else []
-        return "\n".join(["[Обстановка — видна только тебе, герою её не пересказывай]", *seen, *intent_line])
+        intent_line = [f"Your intent: {intent.describe_en()}"] if intent else []
+        return "\n".join(["[Situation (private; do not recite it to the hero)]", *seen, *intent_line])
     w, npc, pl = snap.world, snap.npc, snap.player
     lines = [
-        "[Обстановка — видна только тебе, герою её не пересказывай]",
-        f"Время: день {w.day + 1}, {w.hour:02d}:{w.minute:02d}"
+        "[Situation (private; do not recite it to the hero)]",
+        f"Time: day {w.day + 1}, {w.hour:02d}:{w.minute:02d}"
         + (f", {light(w.hour)}." if sight else ".")
-        + ("" if sight else f" Ты у точки {npc.waypoint or npc.nearest_waypoint or 'неизвестно где'}."),
+        + ("" if sight else f" Your waypoint is {npc.waypoint or npc.nearest_waypoint or 'unknown'}."),
     ]
     if sight is not None:
         lines.append(sight.place)
@@ -230,14 +203,19 @@ def render_situation(
             lines.append(sight.hero)
     elif pl is not None:
         lines.append(
-            f"Герой в {_metres(pl.distance)} от тебя. Гильдия героя: {guild_name(pl.guild)}. "
-            f"Доспех: {pl.armor or 'нет'}. Оружие: {pl.melee or 'нет'}"
+            f"The hero is {_metres(pl.distance)} away. "
+            f"The hero is {GUILD_ROLES.get(pl.guild, 'a creature')}. "
+            f"Armor: {pl.armor or 'none'}. Weapon: {pl.melee or 'none'}"
             f"{f', {pl.ranged}' if pl.ranged else ''}."
-            + (f" Здоровье героя: {pl.hp}/{pl.hp_max}." if pl.hp is not None and pl.hp_max else "")
+            + (f" Hero health: {pl.hp}/{pl.hp_max}." if pl.hp is not None and pl.hp_max else "")
         )
     if not brief:
-        items = [f"{it.name} ({it.item}) ×{it.count}" for it in npc.inventory if not it.equipped]
-        lines.append("Твой инвентарь: " + ("; ".join(items) if items else "пусто") + ".")
+        items = [
+            f"{it.name} ({it.item}) ×{it.count}"
+            + (f" ({it.value} gold each)" if it.item != GOLD and it.value is not None else "")
+            for it in npc.inventory if not it.equipped
+        ]
+        lines.append("Your inventory: " + ("; ".join(items) if items else "empty") + ".")
     if sight is not None:
         lines.append(sight.people)
         if sight.ground:
@@ -245,12 +223,12 @@ def render_situation(
         if sight.traces:
             lines.append(sight.traces)
     else:
-        near = [f"{o.name} ({_metres(o.distance)}{', мёртв' if o.dead else ''})" for o in snap.nearby_npcs]
-        lines.append("Рядом: " + (", ".join(near) if near else "никого") + ".")
-    lines.append("Сейчас ты идёшь за героем." if npc.following else "Сейчас ты стоишь на месте.")
+        near = [f"{o.name} ({_metres(o.distance)}{', dead' if o.dead else ''})" for o in snap.nearby_npcs]
+        lines.append("Nearby: " + (", ".join(near) if near else "nobody") + ".")
+    lines.append("You are following the hero." if npc.following else "You are standing still.")
     if intent is not None:
-        lines.append(f"Твоё намерение: {intent.describe()}.")
+        lines.append(f"Your intent: {intent.describe_en()}")
         if not brief:
             targets = sight.targets if sight is not None and sight.targets else None
-            lines.append(f"Цели для намерения (target): {describe_targets(snap, targets)}.")
+            lines.append(f"Available targets (target): {describe_targets(snap, targets)}.")
     return "\n".join(lines)

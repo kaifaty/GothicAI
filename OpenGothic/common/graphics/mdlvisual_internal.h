@@ -3,10 +3,75 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
 
+#include "mdlvisual.h"
+#include "graphics/mesh/xsoma_pose.h"
+
+struct MdlVisual::QuiverState final {
+  struct Ground {
+    bool           valid = false;
+    Tempest::Vec3  at, bottom;
+    Quiver::Ground plane;
+    };
+  Quiver quiv;
+  Ground ground;
+  float  stepUs = 0;
+  float  cpuUs = 0, rayUs = 0, clear = 0;
+  int    rays = 0;
+  bool   near = false;
+  float  hand = 0;
+  };
+
+struct MdlVisual::TalkState final {
+  LipSync                    mouth;
+  TalkGestures               gestures;
+  const Animation::Sequence* gestureSeq = nullptr;
+  uint64_t                   gestureHead = 0;
+  uint32_t                   gestureSyl = 0;
+  EyeBlink                   blink;
+  uint32_t                   blinkShift = 0;
+  uint32_t                   listenNodsSeen = 0;
+  };
+
+struct MdlVisual::FaceState final {
+  FaceRig                           face;
+  Eyes                              eyes;
+  Gaze::Source                      lookSource = Gaze::Source::None;
+  Tempest::Vec3                     lookAt;
+  SpeechCues                        cues;
+  SpeechCues::Out                   cueStarts;
+  SpeechBrows                       voiceBrows;
+  SpeechFace                        voiceFace;
+  size_t                            accentsLogged = 0;
+  std::shared_ptr<LipSync::Track>   voiceNow;
+  uint64_t                          voiceAt = 0;
+  bool                              voiceOwnBrows = false;
+  SpeechBrows                       heardBrows;
+  std::optional<FaceProfile::Brows> heardRule;
+  ListenFace                        listenFace;
+  TalkGestures::Mood                lineMood = TalkGestures::Mood::Neutral;
+  uint64_t                          lineMoodUntil = 0;
+  TalkGestures::Mood                heardMood = TalkGestures::Mood::Neutral;
+  uint32_t                          cueCount = 0;
+  float                             faceUploadUs = 0;
+  };
+
+struct MdlVisual::GroomRigState final {
+  MeshAttach                      groom;
+  Attach<HairRenderer::Item>      hairV2;
+  RenderRig::Gait                 rigGait, rigGaitNow;
+  std::vector<Tempest::Matrix4x4> rigPalette;
+  std::vector<Tempest::Matrix4x4> gpuPalette;
+  std::unique_ptr<XsomaPose>      xsomaPose;
+  uint64_t                        xsomaTickCount = 0;
+  };
+
 namespace MdlVisualInternal {
 
 bool inverseBasis(const Tempest::Matrix4x4& m, double inverse[3][3]);
 bool validRenderFrame(const Tempest::Matrix4x4& m);
+// Strip non-uniform lateral body scale (Gothic II B_SetNpcVisual 1.1/0.9 X scale) and shear from a head bone
+// frame while preserving exact volume (isotropic cbrt(|det|)), orientation, and translation.
+Tempest::Matrix4x4 uniformHeadFrame(const Tempest::Matrix4x4& m);
 // thinking of an answer: the point aside and up of the one it talks to (TalkGestures::eyesAside), turned around
 // `head` by yaw (+ to the left as Gaze turns) and pitch, radians
 Tempest::Vec3 asidePoint(const Tempest::Vec3& head, const Tempest::Vec3& target, float yaw, float pitch);

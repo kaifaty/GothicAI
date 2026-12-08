@@ -263,7 +263,7 @@ async def test_a_free_npc_standing_about_stops_and_listens():
     say = next(m for m in fake.received if m["type"] == "say")
     assert "overlay" not in say  # standing, with gestures
     situation = llm.calls[0][1][-2].content
-    assert "Твоё тело сейчас: ты остановился, повернулся к герою и слушаешь" in situation
+    assert "Current action: stop what you are doing, turn to the hero and listen" in situation
 
 
 async def test_an_npc_can_open_the_conversation():
@@ -331,7 +331,7 @@ async def test_the_hero_interrupts_the_npc():
     history = [m.content for m in dialogue.conversations[XARDAS].history]
     assert history[0] == "Расскажи о драконах"
     assert history[1] == hush["said"]  # only what it said
-    assert history[2] == "[Герой перебил тебя]"
+    assert history[2] == "[The hero interrupted you]"
 
 
 async def test_witnesses_remember_what_they_heard():
@@ -363,7 +363,10 @@ async def test_the_conversation_ends_when_the_hero_walks_away():
         await cm.__aexit__(None, None, None)
 
     assert talk.held == {}  # back to its routine
-    assert dialogue.conversations[XARDAS].history[-1].content == "[Герой ушёл, разговор закончился]"
+    assert (
+        dialogue.conversations[XARDAS].history[-1].content
+        == "[The hero walked away and the conversation ended]"
+    )
 
 
 async def test_the_heros_doings_mid_conversation_are_remembered():
@@ -379,7 +382,10 @@ async def test_the_heros_doings_mid_conversation_are_remembered():
     finally:
         await cm.__aexit__(None, None, None)
 
-    assert dialogue.conversations[XARDAS].history[-1].content == "[Герой посреди разговора достал оружие]"
+    assert (
+        dialogue.conversations[XARDAS].history[-1].content
+        == "[The hero drew a weapon during your conversation]"
+    )
 
 
 async def test_a_free_npc_is_held_only_to_hand_an_item_over():
@@ -489,9 +495,12 @@ async def test_an_npc_held_for_a_scene_listens_to_the_hero():
     assert "overlay" not in say  # it stands and listens, not an answer on the move
     assert not any("posture" in c["questions"] for c in decider.calls)
     situation = llm.calls[0][1][-2].content
-    assert "Твоё тело сейчас: ты остановился, повернулся к герою и слушаешь" in situation
+    assert "Current action: stop what you are doing, turn to the hero and listen" in situation
     assert ended == [(HILDA, "walked_away")]
-    assert dialogue.conversations[HILDA].history[-1].content == "[Герой ушёл, разговор закончился]"
+    assert (
+        dialogue.conversations[HILDA].history[-1].content
+        == "[The hero walked away and the conversation ended]"
+    )
 
 
 BANDIT = "BDT_1013_BANDIT_L"
@@ -616,8 +625,18 @@ async def test_rule_refusal_blocks_voice_model_and_ends_existing_partner_until_r
 
 
 @pytest.mark.parametrize("reaction", ["refuse", "flee"])
-@pytest.mark.parametrize("victim_name", ["Браго", None])
-async def test_crime_refusal_logs_its_reason_and_shows_notice(caplog, reaction, victim_name):
+@pytest.mark.parametrize(("language", "npc_name", "victim_name"), [
+    (None, "Кавалорн", "Браго"), (None, "Кавалорн", None),
+    ("pl", "Cavalorn", "Brago"), ("pl", "Cavalorn", None),
+])
+async def test_crime_refusal_logs_its_reason_and_shows_notice(
+    caplog, monkeypatch, reaction, language, npc_name, victim_name,
+):
+    monkeypatch.delenv("GOTHIC_DUB_LANG", raising=False)
+    if language:
+        monkeypatch.setenv("GAME_LANG", language)
+    else:
+        monkeypatch.delenv("GAME_LANG", raising=False)
     npc, victim = "BAU_4300_ADDON_CAVALORN", "BDT_1014_BANDIT_L"
     fake = FakeGame()
     llm = FakeBackend("Я здесь.", delay=0)
@@ -632,9 +651,9 @@ async def test_crime_refusal_logs_its_reason_and_shows_notice(caplog, reaction, 
     talk.refusal = lambda who: reason if who == npc else None
     caplog.set_level("INFO", logger="gothic_ai.talk")
     try:
-        await fake.roster(person(npc, "Кавалорн", 3, True))
+        await fake.roster(person(npc, npc_name, 3, True))
         await _until(lambda: npc in talk.people)
-        await fake.send(type="player_text", text="Кавалорн, всё хорошо?", focus=npc)
+        await fake.send(type="player_text", text=f"{npc_name}?", focus=npc)
         await _until(lambda: any(
             message["type"] == "chat_status" and message["status"] == "notice"
             for message in fake.received
@@ -643,10 +662,12 @@ async def test_crime_refusal_logs_its_reason_and_shows_notice(caplog, reaction, 
         assert notice["status"] == "notice"
         assert notice["npc"] == npc
         assert notice["detail"] == (
-            f"Кавалорн не хочет говорить: знает об убийстве. Жертва: {victim_name or victim}"
+            f"{npc_name} nie chce rozmawiać, bo wie o zabójstwie. Ofiara: {victim_name or victim}"
+            if language == "pl"
+            else f"{npc_name} не хочет говорить: знает об убийстве. Жертва: {victim_name or victim}"
         )
         assert (
-            f"talk refused npc={npc} (Кавалорн) crime=brago-murder kind=murder "
+            f"talk refused npc={npc} ({npc_name}) crime=brago-murder kind=murder "
             f"victim={victim} role=stranger reaction={reaction}"
         ) in caplog.messages
         assert not llm.calls

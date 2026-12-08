@@ -6,11 +6,13 @@ void BaseSpaceIndex::clear() {
   arr.clear();
   index.clear();
   dynamic.clear();
+  ++ver;
   }
 
 void BaseSpaceIndex::invalidate() {
   index.clear();
   dynamic.clear();
+  ++ver;
   }
 
 void BaseSpaceIndex::add(Vob* v) {
@@ -18,6 +20,7 @@ void BaseSpaceIndex::add(Vob* v) {
   index.reserve(arr.size());
   index.clear();
   dynamic.clear();
+  ++ver;
   }
 
 void BaseSpaceIndex::del(Vob* v) {
@@ -27,6 +30,7 @@ void BaseSpaceIndex::del(Vob* v) {
       arr.pop_back();
       index.clear();
       dynamic.clear();
+      ++ver;
       return;
       }
     }
@@ -46,6 +50,12 @@ void BaseSpaceIndex::find(const Tempest::Vec3& p, float R, const void* ctx, void
     buildIndex();
   for(auto& i:dynamic)
     (*func)(ctx,i);
+  implFind(index.data(),index.size(),0,p,R,ctx,func);
+  }
+
+void BaseSpaceIndex::findStatic(const Tempest::Vec3& p, float R, const void* ctx, void (*func)(const void*, Vob*)) {
+  if(index.size()==0 && dynamic.size()==0 && !arr.empty())
+    buildIndex();
   implFind(index.data(),index.size(),0,p,R,ctx,func);
   }
 

@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import json
 
 import pytest
 
@@ -8,6 +9,7 @@ from gothic_ai.chests import BACK, CHEST, ChestDesk
 from gothic_ai.chronicle import Chronicle
 from gothic_ai.deals import Deals
 from gothic_ai.dialogue import DialogueManager
+from gothic_ai.gamedata.item_labels import CAVALORN_ITEMS, ENGLISH_PROGRAM, english_item_labels
 from gothic_ai.llm import ToolCall
 from gothic_ai.llm.fake import FakeBackend, FakeStep
 from gothic_ai.memory import MemoryStore
@@ -47,12 +49,12 @@ def short_lines(monkeypatch):
     monkeypatch.setattr(gothic_ai.dialogue, "line_duration", lambda text: 0.1)
 
 
-async def _desk(fake: FakeGame, llm, store: MemoryStore):
+async def _desk(fake: FakeGame, llm, store: MemoryStore, labels=CAVALORN_ITEMS):
     cm = connected(fake)
     link = await cm.__aenter__()
     dialogue = DialogueManager(link, llm, PersonaProvider(None))
     TalkDesk(link, dialogue, end_silence_s=30)  # it holds the body for the walk
-    chests = ChestDesk(link, store)
+    chests = ChestDesk(link, store, item_labels=labels)
     dialogue.extensions.append(chests)
     dialogue.open(BRAGO, "Браго")
     return cm, dialogue, chests
@@ -71,21 +73,38 @@ def take(*items: tuple[str, int]) -> FakeStep:
     return FakeStep("Сейчас принесу.", [ToolCall(CHEST, {"take": moves, "put": [], "chest": None}, "c1")])
 
 
-async def test_it_knows_what_lies_in_its_chest(tmp_path):
+@pytest.mark.parametrize(("lang", "question", "reply", "language"), [
+    ("ru", "Что у тебя есть?", "У меня есть лук.", "Russian"),
+    ("pl", "Co masz?", "Mam łuk.", "Polish"),
+])
+async def test_it_knows_what_lies_in_its_chest(tmp_path, monkeypatch, lang, question, reply, language):
+    monkeypatch.setenv("GAME_LANG", lang)
+    monkeypatch.setenv("GOTHIC_AI_DATA", str(tmp_path))
+    assert english_item_labels()["ITPO_HEALTH_01"] == "Potion — Essence of Healing"
+    catalog = tmp_path / "reference" / "en" / "items.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text(json.dumps({
+        "format": "gothic-npc-snapshot-items", "version": 1, "sha256": ENGLISH_PROGRAM,
+        "records": [
+            {"symbol": BOW, "status": "captured", "fields": {"name": "Bow", "description": "Shortbow"}},
+        ],
+    }), encoding="utf-8")
     fake = FakeGame()
     fake.chests[BRAGO] = [chest()]
-    llm = FakeBackend("Чего надо?", delay=0)
-    cm, dialogue, chests = await _desk(fake, llm, MemoryStore(tmp_path / "m.sqlite3"))
+    llm = FakeBackend(reply, delay=0)
+    cm, dialogue, chests = await _desk(fake, llm, MemoryStore(tmp_path / "m.sqlite3"), english_item_labels())
     try:
-        dialogue.say_as_player(BRAGO, "Что у тебя есть?")
+        dialogue.say_as_player(BRAGO, question)
         await _until(lambda: len(llm.calls) == 1 and not dialogue.speaking(BRAGO))
     finally:
         await cm.__aexit__(None, None, None)
 
     assert (
-        "Сундук там, где ты живёшь — в 7 м отсюда, заперт. В нём, насколько ты знаешь: Короткий лук "
-        "(ITRW_BOW_L_01), Золото (ITMI_GOLD) ×29, Стрела (ITRW_ARROW) ×15."
+        "The chest where you live — 7 m away, locked. As far as you know, it contains: Bow — Shortbow "
+        "(ITRW_BOW_L_01), Gold (ITMI_GOLD) ×29, Стрела (ITRW_ARROW) ×15."
     ) in situation(llm)
+    assert f"Write every spoken line in {language}" in llm.calls[0][0]
+    assert fake.said == [reply]
     assert CHEST in [t.name for t in llm.calls[0][2]]  # offered: it has a chest
 
 
@@ -98,7 +117,8 @@ async def test_no_chest_no_tool(tmp_path):
         await _until(lambda: len(llm.calls) == 1 and not dialogue.speaking(BRAGO))
     finally:
         await cm.__aexit__(None, None, None)
-    assert "сундук" not in situation(llm).lower() and CHEST not in [t.name for t in llm.calls[0][2]]
+    assert "The chest where you live" not in situation(llm)
+    assert CHEST not in [t.name for t in llm.calls[0][2]]
 
 
 async def test_it_goes_to_its_chest_and_takes_it_out(tmp_path):
@@ -115,7 +135,7 @@ async def test_it_goes_to_its_chest_and_takes_it_out(tmp_path):
     acts = [m for m in fake.received if m.get("type") == "action" and m["action"] == "use_chest"]
     assert acts and acts[0]["args"] == {"chest": CAVE, "take": [{"item": BOW, "count": 1}], "put": []}
     assert fake.npc_items[BRAGO] == {BOW: 1}
-    assert "[Ты сходил к своему сундуку и открыл его; достал: Короткий лук.]" in notes(dialogue)
+    assert "[You opened your chest; took out: Короткий лук.]" in notes(dialogue)
     assert BOW not in chests.known(BRAGO)[CAVE].items  # it knows it took it out
     # back from the chest it goes on talking (the bow in hand: a give, a deal), its chest's tool offered too
     assert llm.calls[-1][1][-1].content == BACK and CHEST in [t.name for t in llm.calls[-1][2]]
@@ -129,13 +149,13 @@ async def test_what_was_taken_unseen_is_missing_when_it_looks(tmp_path):
     cm, dialogue, chests = await _desk(fake, llm, MemoryStore(tmp_path / "m.sqlite3"))
     try:
         dialogue.say_as_player(BRAGO, "Принеси свой лук.")
-        await _until(lambda: any("сундуку" in n for n in notes(dialogue)), 5)
+        await _until(lambda: any("You opened your chest" in n for n in notes(dialogue)), 5)
     finally:
         await cm.__aexit__(None, None, None)
 
     assert (
-        "[Ты сходил к своему сундуку и открыл его; достал: Короткий лук. Из сундука пропало: Золото ×29 — "
-        "кто-то в нём рылся.]"
+        "[You opened your chest; took out: Короткий лук. Missing: Gold ×29. "
+        "Someone has been through your chest.]"
     ) in notes(dialogue)
     assert GOLD not in chests.known(BRAGO)[CAVE].items  # it knows now
 
@@ -157,7 +177,7 @@ async def test_npc_suspicion_runs_only_after_owner_opens_and_notices_missing(tmp
         assert observed == []  # cached world truth does not reveal the loss to its owner
         note = await desk.looked(BRAGO, CAVE, "")
         assert observed == [(BRAGO, CAVE, {GOLD: 29})]
-        assert "подозрение, не доказательство" in note
+        assert "grounds for suspicion but no proof" in note
         await desk.looked(BRAGO, CAVE, "")
         assert len(observed) == 1
         if desk._tasks:
@@ -177,7 +197,7 @@ async def test_what_is_not_in_its_chest_it_cannot_take_out(tmp_path):
         await cm.__aexit__(None, None, None)
 
     result = next(i.output for i in llm.calls[1][1] if getattr(i, "output", None))
-    assert result.startswith("Отклонено: ITMW_1H_SWORD нет в сундуке. Там: Короткий лук")
+    assert result.startswith("Rejected: There is no ITMW_1H_SWORD in the chest. Contents: Короткий лук")
     assert not [m for m in fake.received if m.get("type") == "action" and m["action"] == "use_chest"]
 
 
@@ -189,7 +209,7 @@ async def test_what_it_knows_of_its_chest_is_kept_in_the_save_branch(tmp_path):
     cm, dialogue, chests = await _desk(fake, llm, store)
     try:
         dialogue.say_as_player(BRAGO, "Дай денег.")
-        await _until(lambda: any("сундуку" in n for n in notes(dialogue)), 5)
+        await _until(lambda: any("You opened your chest" in n for n in notes(dialogue)), 5)
     finally:
         await cm.__aexit__(None, None, None)
     # the server starts again: what it knows comes back from the branch
@@ -216,4 +236,4 @@ async def test_a_deal_points_to_what_it_keeps_in_its_chest(tmp_path):
     finally:
         await cm.__aexit__(None, None, None)
     assert gives is None
-    assert "Короткий лук (ITRW_BOW_L_01) ×1 лежит у тебя в сундуке: сначала достань (инструмент chest)" in why
+    assert "Your chest holds Короткий лук (ITRW_BOW_L_01) ×1. Retrieve it with chest" in why

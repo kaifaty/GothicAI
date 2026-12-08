@@ -92,7 +92,7 @@ async def test_the_model_names_places_and_a_broken_answer_is_asked_again():
     desk._views["BAU_950_LOBART"] = (desk.clock(), view)
     sight = desk.sight("BAU_950_LOBART")
     assert sight is not None
-    assert sight.place == "Ты во дворе фермы Лобарта, под открытым небом. Ты стоишь, скрестив руки."
+    assert sight.place == "You are in Lobart's farmyard, outdoors. You stand with arms crossed."
     assert desk.english("BAU_950_LOBART")[0] == "You are in Lobart's farmyard."
 
 
@@ -119,7 +119,7 @@ def test_the_book_knows_the_bandits_cave_is_a_cave_entered_from_the_steps():
     cave = book.get("XARDAS_BANDITS")
     assert cave is not None and cave.kind == "cave" and cave.inside
     assert [e.side for e in cave.entrances] == ["XARDAS_STAIRS"]
-    assert book.ways_in_ru(cave) == "вход — на ступенях на дороге от башни Ксардаса"
+    assert book.entrances_text(cave) == "entrance: on the steps on the road from Xardas's tower"
     assert book.get("WP_XXX") is None and "WP_XXX_ADD_02" in cave.points  # the way through it is the cave
     fire = book.get("XARDAS_GOBBO")
     assert fire is not None and fire.kind == "camp" and not fire.inside  # trees over it, but no room
@@ -158,12 +158,12 @@ def test_the_waynet_and_rooms_tell_a_caves_way_in_and_neighbours():
         g.id: {"ru": g.id.lower(), "where_ru": f"у {g.id.lower()}", "en": g.id, "where_en": g.id}
         for g in groups
     }
-    names["XARDAS_STAIRS"]["where_ru"] = "на ступенях"
+    names["XARDAS_STAIRS"]["where_en"] = "on the steps"
     places = PlaceBook(book(groups, names, "newworld.zen", surveys, {"XARDAS_STAIRS": "road"}))
     there = places.get("XARDAS_BANDITS")
     assert there is not None and there.kind == "cave" and there.kind_ru == "пещера" and there.inside
     assert there.anchor == "NW_XARDAS_BANDITS_04"  # its own waypoint nearest its middle (the way through too)
-    assert places.ways_in_ru(there) == "вход — на ступенях"
+    assert places.entrances_text(there) == "entrance: on the steps"
     assert there.entrances[0].outside == "NW_XARDAS_STAIRS_04" and there.entrances[0].pos == (0, 0, 0)
     assert places.distance(there, (-500.0, 0.0, 0.0)) == 500  # to its way in, not its middle
 
@@ -204,6 +204,6 @@ def test_where_a_place_is_from_the_hero_and_the_nearest_of_each_kind():
     assert side_of((0, 0, 0), (1, 0), (0, -1), (0, 0, 2000)) == "left"
     assert side_of((0, 0, 0), (1, 0), (0, -1), (3000, 0, 100)) == "ahead"
     assert side_of((0, 0, 0), (1, 0), (0, -1), (-3000, 0, 100)) == "behind"
-    line = places.line_ru(cave, 2000, (0, 0, 0), (1, 0), (0, -1))
-    assert line == "CAVE — пещера бандитов: пещера, 20 м, слева от героя; вход — у места 1"
-    assert places.line_ru(cave, 2000) == "CAVE — пещера бандитов: пещера, 20 м; вход — у места 1"
+    line = places.description(cave, 2000, (0, 0, 0), (1, 0), (0, -1))
+    assert line == "CAVE — cave: cave, 20 m, left relative to the hero; entrance: at a spot"
+    assert places.description(cave, 2000) == "CAVE — cave: cave, 20 m; entrance: at a spot"

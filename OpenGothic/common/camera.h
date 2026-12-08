@@ -4,6 +4,7 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/Point>
 
+#include "graphics/vsmgrid.h"
 #include "records/definitions.h"
 
 class CameraTarget;
@@ -85,6 +86,7 @@ class Camera final {
     bool isFree() const;
     bool isInWater() const;
     bool isCutscene() const;
+    bool isDialog() const { return camMod==Dialog; }
 
     void setToggleEnable(bool e);
     bool isToggleEnabled() const;
@@ -130,6 +132,8 @@ class Camera final {
     void               setAngles(const Tempest::PointF& pos);
     void               setPosition(const Tempest::Vec3& pos);
     void               setDialogDistance(float d);
+    void               setDialogFocus(const Tempest::Vec3& pos);
+    float              dialogFocusDist() const;
 
     void               onRotateMouse(const Tempest::PointF& dpos);
 
@@ -142,6 +146,7 @@ class Camera final {
     Tempest::Matrix4x4 viewProjLwc() const;
     Tempest::Matrix4x4 viewShadowLwc(const Tempest::Vec3& ldir, size_t layer) const;
 
+    VsmSunGrid::View   vsmSunView(const Tempest::Vec3& ldir) const;
     Tempest::Matrix4x4 viewShadowVsm(const Tempest::Vec3& ldir) const;
     Tempest::Matrix4x4 viewShadowVsmLwc(const Tempest::Vec3& ldir) const;
 
@@ -186,7 +191,9 @@ class Camera final {
 
     float                 targetVelo = 0;
 
-    float                 dlgRange   = 0;
+    float                 dlgRange      = 0;
+    Tempest::Vec3         dlgFocus      = {};
+    bool                  dlgFocusValid = false;
 
     Tempest::Matrix4x4    proj;
     float                 nearClip = 10.f;
@@ -246,7 +253,6 @@ class Camera final {
     Tempest::Matrix4x4    mkRotation(const Tempest::Vec3& spin) const;
     Tempest::Matrix4x4    mkViewShadow(const Tempest::Vec3& cameraPos, float rotation,
                                        const Tempest::Matrix4x4& viewProj, const Tempest::Vec3& lightDir, size_t layer) const;
-    Tempest::Matrix4x4    mkViewShadowVsm(const Tempest::Vec3& cameraPos, const Tempest::Vec3& ldir) const;
 
     Tempest::Vec3         followTarget(Tempest::Vec3 pos,  Tempest::Vec3 dest, float dtF);
     Tempest::Vec3         followTrans (Tempest::Vec3 pos,  Tempest::Vec3 dest, float dtF, float velo);

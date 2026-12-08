@@ -1,30 +1,38 @@
 #include "exprjson.h"
+#include "utils/ascii.h"
 
 #include "exprjsonwrite.h"
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
-#include <cctype>
+#include "utils/utf8.h"
 #include <set>
 
 using namespace storygraph;
 
-std::string storygraph::symbolName(std::string_view utf8) {
+std::string storygraph::resourceName(std::string_view utf8) {
   std::string r;
   for(size_t i=0; i<utf8.size(); ++i) {
     auto c = uint8_t(utf8[i]);
     if(c<0x80) {
-      r += char(std::toupper(c));
+      r += char(c);
       continue;
       }
     // two-byte sequences up to U+00FF, the inverse of ident()
-    if((c & 0xE0)!=0xC0 || c>0xC3 || i+1>=utf8.size())
+    if((c!=0xc2 && c!=0xc3) || i+1>=utf8.size() || (uint8_t(utf8[i+1]) & 0xc0)!=0x80)
       return {};
     auto cp = uint32_t(((c & 0x1F) << 6) | (uint8_t(utf8[++i]) & 0x3F));
     r += char(cp);
     }
   return r;
+  }
+
+std::string storygraph::symbolName(std::string_view utf8) {
+  auto name = resourceName(utf8);
+  for(auto& c : name)
+    c = GothicText::asciiUpper(c);
+  return name;
   }
 
 namespace {
@@ -99,7 +107,7 @@ struct Reader final {
     if(tag=="str") {
       if(n<2 || !v[1].IsString())
         return fail("str: no text");
-      return ex::str(TextCodec::fromUtf8(std::string_view(v[1].GetString(), v[1].GetStringLength())), optName(2));
+      return ex::str(std::string(v[1].GetString(), v[1].GetStringLength()), optName(2));
       }
     if(tag=="var") {
       if(n<2)
@@ -192,6 +200,7 @@ struct StepReader final {
   Reader       expr;
   bool         returns = false;
   std::string& error;
+  bool         stockDat;
 
   bool fail(std::string why) {
     if(error.empty())
@@ -228,6 +237,16 @@ struct StepReader final {
         st.call = value(s, "call", at);
         if(st.call==nullptr)
           return false;
+        const bool output = st.call->kind==Expr::Call && st.call->name=="AI_OUTPUT";
+        const auto encoding = s.FindMember("line_encoding");
+        if(encoding!=s.MemberEnd()) {
+          if(!output || (encoding->value!="windows-1250" && encoding->value!="windows-1251"))
+            return fail("step " + std::to_string(at) + ": invalid AI_OUTPUT line encoding");
+          const auto page = encoding->value=="windows-1250" ? GothicText::Codepage::Windows1250 : GothicText::Codepage::Windows1251;
+          st.call = ex::call(st.call->name, st.call->args, page);
+          } else if(output && stockDat) {
+          st.call = ex::call(st.call->name, st.call->args, GothicText::Codepage::Windows1251);
+          }
         } else if(kind=="set") {
         st.kind   = Step::Store;
         st.target = value(s, "target", at);
@@ -269,9 +288,9 @@ struct StepReader final {
         auto l = s.FindMember("line");
         auto t = s.FindMember("text");
         if(l!=s.MemberEnd() && l->value.IsString())
-          st.line = symbolName(std::string_view(l->value.GetString(), l->value.GetStringLength()));
+          st.line = resourceName(std::string_view(l->value.GetString(), l->value.GetStringLength()));
         if(t!=s.MemberEnd() && t->value.IsString())
-          st.text = TextCodec::fromUtf8(std::string_view(t->value.GetString(), t->value.GetStringLength()));
+          st.text = std::string(t->value.GetString(), t->value.GetStringLength());
         if(st.line.empty()==st.text.empty())
           return fail("step " + std::to_string(at) + ": say takes a line or a text");
         } else if(kind=="choice") {
@@ -279,12 +298,14 @@ struct StepReader final {
         auto t  = s.FindMember("text");
         auto id = s.FindMember("id");
         if(t!=s.MemberEnd() && t->value.IsString())
-          st.text = TextCodec::fromUtf8(std::string_view(t->value.GetString(), t->value.GetStringLength()));
+          st.text = std::string(t->value.GetString(), t->value.GetStringLength());
         if(st.text.empty())
           return fail("step " + std::to_string(at) + ": a choice needs its text");
         if(id!=s.MemberEnd() && id->value.IsString()) {
-          st.id = symbolName(std::string_view(id->value.GetString(), id->value.GetStringLength()));
-          if(st.id.empty())
+          st.id.assign(id->value.GetString(), id->value.GetStringLength());
+          for(auto& c : st.id)
+            c = GothicText::asciiUpper(c);
+          if(st.id.empty() || !GothicText::valid(st.id))
             return fail("step " + std::to_string(at) + ": bad choice id");
           }
         auto body = s.FindMember("steps");
@@ -304,9 +325,9 @@ struct StepReader final {
 
 }
 
-Program storygraph::readProgram(const rapidjson::Value& v, bool returns) {
+Program storygraph::readProgram(const rapidjson::Value& v, bool returns, bool stockDat) {
   Program    p;
-  StepReader r{Reader{p.error, true}, returns, p.error};
+  StepReader r{Reader{p.error, true}, returns, p.error, stockDat};
   p.returns = returns;
   if(!r.steps(v, p.steps, 0) && p.error.empty())
     p.error = "bad steps";
@@ -332,6 +353,9 @@ void writeSteps(W& w, const std::vector<Step>& steps) {
       case Step::Call:
         w.Key("do"); w.String("call");
         w.Key("call"); writeExprRaw(w, s.call);
+        if(s.call && s.call->outputKeyEncoding) {
+          w.Key("line_encoding"); w.String(*s.call->outputKeyEncoding==GothicText::Codepage::Windows1250 ? "windows-1250" : "windows-1251");
+          }
         break;
       case Step::Store:
         w.Key("do"); w.String("set");
@@ -355,7 +379,7 @@ void writeSteps(W& w, const std::vector<Step>& steps) {
       case Step::Say: {
         w.Key("do");      w.String("say");
         w.Key("speaker"); w.String(s.hero ? "other" : "self");
-        auto text = s.line.empty() ? TextCodec::toUtf8(s.text) : s.line;
+        auto text = s.line.empty() ? s.text : ident(s.line);
         w.Key(s.line.empty() ? "text" : "line");
         w.String(text.c_str(), rapidjson::SizeType(text.size()));
         break;
@@ -365,8 +389,7 @@ void writeSteps(W& w, const std::vector<Step>& steps) {
         if(!s.id.empty()) {
           w.Key("id"); w.String(s.id.c_str(), rapidjson::SizeType(s.id.size()));
           }
-        auto text = TextCodec::toUtf8(s.text);
-        w.Key("text");  w.String(text.c_str(), rapidjson::SizeType(text.size()));
+        w.Key("text"); w.String(s.text.c_str(), rapidjson::SizeType(s.text.size()));
         w.Key("steps"); writeSteps(w, s.then);
         break;
         }

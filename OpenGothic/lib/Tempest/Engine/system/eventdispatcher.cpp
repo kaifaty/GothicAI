@@ -161,6 +161,21 @@ void EventDispatcher::dispatchMouseWheel(Widget& wnd, MouseEvent &e) {
   implMouseWheel(wnd,e1);
   }
 
+void EventDispatcher::dispatchTextInput(Widget& wnd, TextInputEvent& event) {
+  auto deliver = [&](Widget& root) {
+    Widget* w = &root;
+    while(w->astate.focus!=nullptr)
+      w = w->astate.focus;
+    event.accept();
+    w->textInputEvent(event);
+    return event.isAccepted();
+    };
+  for(auto* overlay : overlays)
+    if(overlay->bind(wnd) && deliver(*overlay))
+      return;
+  deliver(wnd);
+  }
+
 void EventDispatcher::dispatchKeyDown(Widget &wnd, KeyEvent &e, uint32_t scancode) {
   auto k = keyUp[scancode];
   if(auto w = lock(k)) {

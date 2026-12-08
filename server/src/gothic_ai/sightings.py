@@ -45,7 +45,7 @@ from .journal import Journal
 from .knowledge import roots
 from .llm import Tool, ToolCall
 from .memory import MemoryStore
-from .perception import WEAPON, _doing, armor_look, trace_name
+from .perception import ARMOR_LOOKS, BODY, DOING, WEAPON, _doing, armor_look, trace_name
 from .protocol import (
     NOISE_PROTOCOL,
     TRACE_PROTOCOL,
@@ -92,34 +92,29 @@ AGED_TRACES = ("broken", "body", "blood")  # their age when first seen is kept: 
 # the freshest blood
 
 NOTABLE = {
-    "weapon": "с оружием наголо",
-    "hurt": "в крови",
-    "fight": "в драке",
-    "down": "без сознания",
-    "hostile": "враг тебе",
+    "weapon": "weapon drawn",
+    "hurt": "bloodied",
+    "fight": "fighting",
+    "down": "unconscious",
+    "hostile": "hostile to you",
 }
 
 CATCH = "catch_lie"
 CATCH_TOOL = Tool(
     CATCH,
-    "Уличить героя во лжи тем, что ты видел своими глазами: он говорит, что был где-то или делал что-то, "
-    "а ты сам видел его в другом месте или другим (строка из «Что ты видел сам», например В2) — или его "
-    "видел тот, кого ты расспросил (строка С1 из «Что тебе рассказали о герое другие»). "
-    "Уликой может быть и след из «Следы, которые ты видел», если слова героя прямо ему противоречат "
-    "(например, он говорит, что стрела старая, а ты видел, что она свежая). "
-    "Или говорит, что забор сломан с весны, а ты видел свежие обломки. Дело героя, которое ты видел сам "
-    "(строка Д1), тоже улика, если он отрицает его. Только если его слова прямо противоречат "
-    "увиденному. Ты это запомнишь, люди вокруг услышат.",
+    "Challenge the hero only if his own words directly contradict your observations (В rows), deeds you "
+    "witnessed (Д rows), or a witness report (С rows). Traces you saw can disprove a claim about their age. "
+    "You will remember the lie and people nearby will hear.",
     {
         "type": "object",
         "properties": {
             "said": {
                 "type": "string",
-                "description": "его слова, в которых ложь, коротко, как он сказал: «всё утро был в городе»",
+                "description": "Quote the relevant words exactly as the hero said them",
             },
             "seen": {
                 "type": "string",
-                "description": "номер строки: что ты видел сам или тебе рассказали, например В2, Д1 или С1",
+                "description": "Evidence row ID, e.g. В2, Д1 or С1",
             },
         },
         "required": ["said", "seen"],
@@ -260,6 +255,9 @@ class Sightings:
         self.link = link
         self.memory = memory
         self.desk = desk
+        self._place_names = {
+            p.where_ru: p.where_en for p in desk.places.places if p.where_en
+        } if desk.places else {}
         self.chronicle = chronicle
         self.knows_hero = knows_hero
         self.journal = journal or Journal()
@@ -318,7 +316,9 @@ class Sightings:
                 self._close(viewer, mind, s)
                 s = None
             if s is None:
-                name = "Герой" if who == HERO else look.name if known else self.desk.label(viewer, look)
+                name = "Герой" if who == HERO else look.name if known else self.desk.label(
+                    viewer, look, english=False
+                )
                 s = Sighting(who, name, now, now, known=known)
                 mind.sightings.append(s)
                 del mind.sightings[:-KEEP]
@@ -351,7 +351,7 @@ class Sightings:
                     if (dead := self.desk.dead_of(view, trace)) is not None:
                         # whose body: by name if it knew him, else by his look («незнакомец, по виду…»)
                         known = self.desk.knows(viewer, dead)
-                        name = self.desk.label(viewer, dead).removeprefix("тело: ")
+                        name = self.desk.label(viewer, dead, english=False).removeprefix("тело: ")
                     s = Sighting(
                         who,
                         name,
@@ -480,35 +480,43 @@ class Sightings:
         """The hero's latest sightings, the latest first."""
         return [s for s in reversed(self.mind(npc).sightings) if s.who == HERO]
 
+    def place_text(self, place: str) -> str:
+        if place.startswith("у точки "):
+            return "at waypoint " + place.removeprefix("у точки ")
+        if place in ("рядом", "где-то рядом"):
+            return "nearby"
+        return self._place_names.get(place, place)
+
     def words(self, s: Sighting, now: int | None = None, bare: bool = True) -> str:
         """A sighting in words: «сегодня 08:10–08:14, около часа назад — на пастбище у…; без доспеха».
         `bare=False` leaves out «без доспеха» when he wore nothing all along (a witness's answer)."""
         now = max(self.now if now is None else now, s.end)
-        parts = [", потом ".join(s.places) or "где-то"]
+        parts = [", then ".join(self.place_text(p) for p in s.places) or "somewhere"]
         if s.trace_kind:
             age = ""
             if s.trace_kind == "broken":
-                age = "; давность при наблюдении " + (
-                    f"{s.trace_age} мин" if s.trace_age is not None else "неизвестна"
+                age = "; age when seen: " + (
+                    f"{s.trace_age} min" if s.trace_age is not None else "unknown"
                 )
             elif s.trace_kind == "body":
                 age = "; " + (
-                    f"смерть примерно за {s.trace_age} мин до того" if s.trace_age is not None
-                    else "когда умер — не знаешь"
+                    f"death about {s.trace_age} min earlier" if s.trace_age is not None
+                    else "time of death unknown"
                 )
             elif s.trace_kind == "blood":
                 age = "; " + (
-                    f"пролита примерно за {s.trace_age} мин до того" if s.trace_age is not None
-                    else "когда пролита — не знаешь"
+                    f"spilled about {s.trace_age} min earlier" if s.trace_age is not None
+                    else "time of spill unknown"
                 )
-            return f"{_observed_when(s.start, now)} — {trace_name(s.trace_kind, s.name)}; {parts[0]}{age}"
+            trace = trace_name(s.trace_kind, _seen_name(s))
+            return f"{_observed_when(s.start, now)} — {trace}; {parts[0]}{age}"
         if s.who == HERO:
             parts.append(_wore(s) if bare or any(s.armor) else "")
         parts += [NOTABLE[n] for n in s.notable if n in NOTABLE]
         return f"{when(s.start, s.end, now)} — " + "; ".join(p for p in parts if p)
 
     def _other(self, s: Sighting, now: int) -> str:
-        who = f"тело: {s.name}" if "dead" in s.notable else s.name
+        who = f"body: {s.name}" if s.known and "dead" in s.notable else _seen_name(s)
         return f"{who} — {self.words(s, now)}"
 
     # --- TurnExtension --------------------------------------------------------------------------
@@ -525,14 +533,15 @@ class Sightings:
         trail = self.hero_trail(npc)[:HERO_SHOWN]
         if trail:
             lines.append(
-                "Героя:" if self.knows_hero(npc) else "Героя (имени его ты не знаешь, но в лицо узнаёшь):"
+                "The hero:" if self.knows_hero(npc)
+                else "The hero (you recognize his face but do not know his name):"
             )
             for i, s in enumerate(trail, 1):
                 shown[f"В{i}"] = s
                 lines.append(f"- В{i}: {self.words(s)}.")
         traces = sorted(self.mind(npc).traces.values(), key=lambda s: s.start, reverse=True)[:TRACES_SHOWN]
         if traces:
-            lines.append("Следы, которые ты видел:")
+            lines.append("Traces you saw:")
             for s in traces:
                 sid = f"В{len(shown) + 1}"
                 shown[sid] = s
@@ -541,9 +550,9 @@ class Sightings:
         deeds = self.crimes.seen(npc) if self.crimes is not None else []
         self._crime_shown[npc] = {f"Д{i}": deed for i, deed in enumerate(reversed(deeds), 1)}
         if deeds:
-            lines.append("Дела героя, которые ты видел сам (улики для catch_lie):")
+            lines.append("Deeds you witnessed (evidence for catch_lie):")
             lines += [
-                f"- {sid}: ты видел, как {self.crimes.describe(deed)}."
+                f"- {sid}: you saw: {self.crimes.describe(deed)}."
                 for sid, deed in self._crime_shown[npc].items()
             ]
         view = self.desk.view(npc)
@@ -559,20 +568,22 @@ class Sightings:
             if len(others) >= PEOPLE_SHOWN:
                 break
         if others:
-            lines.append("Знакомых, последний раз:")
+            lines.append("When you last saw acquaintances:")
             lines += [f"- {self._other(s, self.now)}." for s in others]
         if noted := self.noted(npc, in_sight):
-            lines.append("Недавно видел, сейчас не видишь:")
+            lines.append("Recently seen, now out of sight:")
             lines += [
-                f"- {s.name} (id {s.who}) — {self.words(s)}{f'; {s.doing}' if s.doing else ''}."
+                f"- {_seen_name(s)} (id {s.who}) — {self.words(s)}"
+                + (f"; activity: {_ACTIVITY.get(s.doing, s.doing)}" if s.doing else "") + "."
                 for s in noted
             ]
         self._shown[npc] = shown
-        seen = "Что ты видел сам, своими глазами (не с чужих слов):\n" + "\n".join(lines) if lines else ""
+        seen = "What you saw firsthand:\n" + "\n".join(lines) if lines else ""
         sounds = self.mind(npc).heard[-HEARD_SHOWN:]
         if sounds:
-            heard = "Что ты слышал сам (звук не говорит, кто его вызвал):\n" + "\n".join(
-                f"- {_observed_when(sound.time, max(self.now, sound.time))} — слышал грохот {sound.place}."
+            heard = "What you heard (you cannot tell who caused it):\n" + "\n".join(
+                f"- {_observed_when(sound.time, max(self.now, sound.time))} — "
+                f"heard a crash {self.place_text(sound.place)}."
                 for sound in reversed(sounds)
             )
             return "\n".join(part for part in (seen, heard) if part)
@@ -600,7 +611,8 @@ class Sightings:
         """Whom it saw lately and may point its intent to though it does not see them now (perception.py):
         id -> how it knows him. Not the dead."""
         return {
-            s.who: f"{s.name}, видел {ago(self.now - s.end)} — {', потом '.join(s.places) or 'где-то'}"
+            s.who: f"{_seen_name(s)}, seen {ago(self.now - s.end, english=True)} — "
+                   + (", then ".join(self.place_text(p) for p in s.places) or "somewhere")
             for s in self.noted(npc)
             if "dead" not in s.notable
         }
@@ -672,7 +684,7 @@ class Sightings:
                 return ToolOutcome(
                     "Отклонено: такого дела ты сам не видел — укажи строку Д1, Д2….", "rejected"
                 )
-            how = f"сам видел: {self.crimes.describe(deed)}"
+            how = f"saw firsthand: {self.crimes.describe(deed)}"
             extra = {"crime": deed["id"]}
         else:
             s = self._shown.get(conv.npc, {}).get(sid)
@@ -681,7 +693,7 @@ class Sightings:
                     "Отклонено: такого ты сам не видел — укажи строку из «Что ты видел сам» (В1, В2…).",
                     "rejected",
                 )
-            how = f"сам видел: {self.words(s)}" if s.trace_kind else f"сам видел его {self.words(s)}"
+            how = f"saw firsthand: {self.words(s)}" if s.trace_kind else f"saw him {self.words(s)}"
         if not said:
             return ToolOutcome("Отклонено: скажи, в каких его словах ложь.", "rejected")
         # his words: in his latest lines, or those a witness was asked about (checked when it was asked)
@@ -728,12 +740,14 @@ class Sightings:
         observations = sorted([*mind.sightings, *mind.traces.values()], key=lambda s: s.start, reverse=True)
         for s in observations:
             if s.who == HERO:
-                hit = "геро" in q
+                hit = "геро" in q or "hero" in q or "bohater" in q
             elif s.known:
                 hit = s.name.lower()[:4] in q
             else:  # «бандиты»: by its look
-                hit = any(w in words for w in roots(s.name) if len(w) >= 4)
-            hit = hit or any(w in words for p in s.places for w in roots(p) if len(w) >= 5)
+                hit = any(w in words for w in roots(s.name + " " + _seen_name(s)) if len(w) >= 4)
+            hit = hit or any(
+                w in words for p in s.places for w in roots(p + " " + self.place_text(p)) if len(w) >= 5
+            )
             if hit:
                 hits.append(s)
             if len(hits) >= RECALLED:
@@ -741,9 +755,9 @@ class Sightings:
         if not hits:
             return None
         lines = [
-            f"- героя: {self.words(s)}" if s.who == HERO else f"- {self._other(s, self.now)}" for s in hits
+            f"- the hero: {self.words(s)}" if s.who == HERO else f"- {self._other(s, self.now)}" for s in hits
         ]
-        return "Что ты видел сам:\n" + "\n".join(lines)
+        return "What you saw firsthand:\n" + "\n".join(lines)
 
     def _spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
         async def run() -> None:
@@ -761,37 +775,33 @@ class Sightings:
 
 
 def when(start: int, end: int, now: int) -> str:
-    """«сейчас, с 09:12», «сегодня 08:10–08:14, около часа назад», «вчера 19:05–19:40, вечером»."""
+    """Describe an observation in game time relative to the current turn."""
     span = _hhmm(start) + (f"–{_hhmm(end)}" if end - start >= 2 else "")
     if now - end <= 1:
-        return f"сейчас, с {_hhmm(start)}" if end - start >= 2 else "сейчас"
+        return f"now, since {_hhmm(start)}" if end - start >= 2 else "now"
     days = now // 1440 - start // 1440
     if days == 0:
-        return f"сегодня {span}, {ago(now - end)}"
-    label = (
-        "вчера"
-        if days == 1
-        else "позавчера"
-        if days == 2
-        else f"{days} {_plural(days, 'день', 'дня', 'дней')} назад"
-    )
+        return f"today {span}, {ago(now - end, english=True)}"
+    label = "yesterday" if days == 1 else "two days ago" if days == 2 else f"{days} days ago"
     return f"{label} {span}, {_part_of_day(start % 1440)}"
 
 
 def _observed_when(time: int, now: int) -> str:
-    """A single observation keeps its clock time even while it is still fresh."""
     words = when(time, time, now)
-    return f"сегодня {_hhmm(time)}, только что" if words == "сейчас" else words
+    return f"today {_hhmm(time)}, just now" if words == "now" else words
 
 
-def ago(minutes: int) -> str:
+def ago(minutes: int, *, english: bool = False) -> str:
     if minutes < 3:
-        return "только что"
+        return "just now" if english else "только что"
     if minutes < 50:
-        return f"{max(5, round(minutes / 5) * 5)} минут назад"
+        rounded = max(5, round(minutes / 5) * 5)
+        return f"{rounded} minutes ago" if english else f"{rounded} минут назад"
     if minutes < 90:
-        return "около часа назад"
+        return "about an hour ago" if english else "около часа назад"
     h = round(minutes / 60)
+    if english:
+        return f"{h} hours ago"
     return f"{h} {_plural(h, 'час', 'часа', 'часов')} назад"
 
 
@@ -802,7 +812,11 @@ def _hhmm(t: int) -> str:
 
 def _part_of_day(minute: int) -> str:
     h = minute // 60
-    return "утром" if 5 <= h < 12 else "днём" if 12 <= h < 17 else "вечером" if 17 <= h < 22 else "ночью"
+    if 5 <= h < 12:
+        return "morning"
+    if 12 <= h < 17:
+        return "afternoon"
+    return "evening" if 17 <= h < 22 else "night"
 
 
 def _plural(n: int, one: str, few: str, many: str) -> str:
@@ -850,17 +864,34 @@ def _notable(look: Look) -> list[str]:
     return flags
 
 
+# Save files store the original descriptions. Translate only labels the server assigned to strangers.
+_STRANGER = {"незнакомец": "a stranger", **{
+    f"незнакомец, по виду {ru}": f"a stranger who looks like {en}" for ru, en in ARMOR_LOOKS.values()
+}}
+_ACTIVITY = {ru: en for ru, _, en in DOING.values()} | {ru: state for state, (ru, _) in BODY.items()}
+
+
+def _seen_name(s: Sighting) -> str:
+    if s.known:
+        return s.name
+    for prefix, english in (("тело: ", "body: "), ("туша: ", "carcass: ")):
+        if s.name.startswith(prefix):
+            who = s.name.removeprefix(prefix)
+            return english + _STRANGER.get(who, who)
+    return _STRANGER.get(s.name, s.name)
+
+
 def _wore(s: Sighting) -> str:
     """What the hero wore, as the npc saw it: «без доспеха», «на нём: Лёгкий доспех ополчения (по виду
     ополченец)»."""
     worn = []
     for item, name in zip(s.armor, s.armor_names, strict=False):
         if not item:
-            worn.append("без доспеха")
+            worn.append("unarmored")
             continue
         look = armor_look(item)
-        worn.append(f"на нём: {name}" + (f" (по виду {look[0]})" if look else ""))
-    return ", потом ".join(worn)
+        worn.append(f"wearing: {name}" + (f" (looks like {look[1]})" if look else ""))
+    return ", then ".join(worn)
 
 
 def _sid(text: str) -> str:

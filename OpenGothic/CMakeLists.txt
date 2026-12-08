@@ -1,6 +1,22 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(OpenGothic LANGUAGES C CXX)
+
+# Whole-program link-time optimization. GCC -flto / Clang ThinLTO; off by default so
+# untested platforms and fast Debug iteration are unaffected. The perf stand and the
+# Linux release build enable it. OpenAL Soft is excluded (its SIMD mixer miscompiles
+# under GCC LTO — heap corruption in MixHrtfBlend/Voice::mix at startup).
+option(OPENGOTHIC_ENABLE_LTO "Link-time optimization for Release/RelWithDebInfo" OFF)
+if(OPENGOTHIC_ENABLE_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT OPENGOTHIC_IPO_SUPPORTED OUTPUT OPENGOTHIC_IPO_ERROR)
+  if(OPENGOTHIC_IPO_SUPPORTED)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+  else()
+    message(WARNING "LTO requested but not supported: ${OPENGOTHIC_IPO_ERROR}")
+  endif()
+endif()
 include(cmake/CompilerCache.cmake)
 set(CMAKE_CXX_STANDARD 20)
 set(BUILD_SHARED_LIBS OFF)
@@ -35,7 +51,12 @@ file(STRINGS "${nativeCatalogHeader}" nativeCatalogVersion REGEX "^inline conste
 if(NOT nativeCatalogVersion MATCHES "catalogVersion = ([1-9][0-9]*)")
   message(FATAL_ERROR "The native catalog version is missing")
 endif()
-file(GENERATE OUTPUT "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" CONTENT "${CMAKE_MATCH_1}\n")
+set(nativeCatalogCurrent "${CMAKE_MATCH_1}")
+file(STRINGS "${nativeCatalogHeader}" oldestCatalogVersion REGEX "^inline constexpr int oldestCatalogVersion = [1-9][0-9]*;")
+if(NOT oldestCatalogVersion MATCHES "oldestCatalogVersion = ([1-9][0-9]*)")
+  message(FATAL_ERROR "The oldest supported native catalog version is missing")
+endif()
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" CONTENT "${nativeCatalogCurrent}\n${CMAKE_MATCH_1}\n")
 
 if(MSVC)
   add_definitions(-D_USE_MATH_DEFINES)
@@ -45,7 +66,7 @@ if(MSVC)
   # std::stable_sort of Jolt's 16-byte aligned contacts (physics/collisionworld.cpp) needs the conforming
   # aligned_storage; without this MSVC stops with C2338 instead of choosing a layout silently
   add_definitions(-D_ENABLE_EXTENDED_ALIGNED_STORAGE)
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /wd4800")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8 /wd4800")
 endif()
 
 if(NOT MSVC)
@@ -88,14 +109,17 @@ endif()
 
 # sources
 file(GLOB_RECURSE OPENGOTHIC_SOURCES "common/*.h" "common/*.cpp")
-foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedalus/classes baseidentity basestoreimport sha256 baseimport basesources import/npcsnapshot import/itemdefinitions itemdefinitions import/routinedefinitions routinedefinitions import/npcdefinitions npcdefinitions import/placementdefinitions placementdefinitions import/activitydefinitions activitydefinitions worldchunks worldchunksruntime worldchunkmanifest worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble worldchunkcookedsource worldchunkcatalogue physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh worlddata modeldata fontdata programdata import/programcodec outputunits audiodata basemesh gothicglb gltfmesh asset/fromzenkit asset/worldfromzenkit asset/modelfromzenkit asset/programfromzenkit
+foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedalus/classes baseidentity basestoreimport sha256 baseimport basesources import/npcsnapshot import/itemdefinitions itemdefinitions import/routinedefinitions routinedefinitions import/npcdefinitions npcdefinitions import/placementdefinitions placementdefinitions import/activitydefinitions activitydefinitions worldchunks worldchunksruntime worldchunkmanifest worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle physics/worldcollisionbuild worlddata modeldata fontdata programdata import/programcodec outputunits audiodata basemesh gothicglb gltfmesh asset/fromzenkit asset/worldfromzenkit asset/modelfromzenkit asset/programfromzenkit
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
-               dmusic/hydra dmusic/directmusicimport dmusic/dlsruntime dmusic/styleruntime dmusic/waveruntime
+               dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
+               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
-list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterlod.cpp")
+list(REMOVE_ITEM OPENGOTHIC_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterlod.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterpages.cpp")
 list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/npchelperdefinitions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/asset/npchelperdefinitions.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npchelperdefinitions.cpp")
 list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/fightdefinitiondata.cpp"
@@ -140,6 +164,9 @@ endif()
 list(FILTER OPENGOTHIC_SOURCES EXCLUDE REGEX "/common/society/")
 add_subdirectory(common/society)
 
+# The society world export is read by the bench command `society export` (engine library) and by the
+# runner's --society-export; compile it once into the library.
+list(APPEND OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/game/societyexport.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${OPENGOTHIC_SOURCES} ${ObjCSOURCES})
 
 # The movable-vob allowlist is data, embedded so installed builds do not depend
@@ -154,6 +181,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/cloth-vobs.csv" CLOTH_VOBS_DATA)
 configure_file(common/graphics/clothdata.h.in generated/clothdata.h @ONLY)
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Gothic's bitmap fonts have empty Unicode slots. Embed the open atlas with the executable so
+# a game launched from a save directory or an installed binary can render the missing glyphs.
+set(engine_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../assets/engine-core/fonts")
+foreach(extension json png)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${engine_font_dir}/engine_font.${extension}")
+  file(READ "${engine_font_dir}/engine_font.${extension}" bytes HEX)
+  string(REGEX REPLACE "(..)" "0x\\1,\n" "font_${extension}" "${bytes}")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/enginefontdata.h" CONTENT
+  "constexpr unsigned char engineFontJson[] = {@font_json@};\nconstexpr unsigned char engineFontPng[] = {@font_png@};\n" @ONLY)
 
 # The census builder digest is generated at build time, without reconfiguring
 # after an implementation edit. Only placedcensuscache.cpp includes the header.
@@ -197,23 +235,18 @@ set(ZK_ENABLE_DEPRECATION      OFF CACHE INTERNAL "")
 
 add_subdirectory(lib/ZenKit)
 
-# dmusic
+# dmusic (import-only: excluded from game runtime)
 set(DM_BUILD_STATIC            ON  CACHE INTERNAL "")
 set(DM_ENABLE_ASAN             OFF CACHE INTERNAL "")
 
-add_subdirectory(lib/dmusic)
-target_link_libraries(${PROJECT_NAME} dmusic)
-
-# TinySoundFont
-add_definitions(-DTSF_NO_STDIO)
-include_directories(lib/TinySoundFont)
+add_subdirectory(lib/dmusic EXCLUDE_FROM_ALL)
 
 # Rapidjson
 include_directories(lib/rapidjson/include)
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE lib/rapidjson/include)
 
 # Tempest
-if(WIN32)
+if(WIN32 AND NOT OPENGOTHIC_ENABLE_FRAME_PROFILE)
   set(TEMPEST_BUILD_SHARED ON  CACHE INTERNAL "")
 else()
   set(TEMPEST_BUILD_SHARED OFF CACHE INTERNAL "")
@@ -225,6 +258,13 @@ if(OPENGOTHIC_ENABLE_FRAME_PROFILE)
 endif()
 include_directories(lib/Tempest/Engine/include)
 target_link_libraries(${PROJECT_NAME} Tempest)
+if(TEMPEST_BUILD_AUDIO)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TEMPEST_BUILD_AUDIO)
+endif()
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/Tempest/Engine/thirdparty/minivorbis")
+if(WIN32)
+  target_link_libraries(${PROJECT_NAME} minivorbis)
+endif()
 
 # zip
 include_directories(lib/miniz)
@@ -263,8 +303,17 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/storyrecordfields.h
 # Runtime manifest reading, cooked chunks, world cloth and the MSVC flag: one list for every build with the base.
 include(cmake/BaseRuntime.cmake)
 include(cmake/VideoImport.cmake)
+# The wind fade's distance intervals against the full fadeBound, without a game, base or GPU.
+add_executable(gothic-fade-interval-test EXCLUDE_FROM_ALL tests/fade_interval_test.cpp)
+target_include_directories(gothic-fade-interval-test PRIVATE common)
+if(NOT MSVC)
+  target_compile_options(gothic-fade-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+endif()
 # Compile the builder with a replaceable simplifier call in the CPU test only.
-add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL tests/cluster_lod_test.cpp common/graphics/mesh/clusterlod.cpp)
+add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL
+  tests/cluster_lod_test.cpp
+  common/graphics/mesh/clusterlod.cpp
+  common/graphics/mesh/clusterpages.cpp)
 target_include_directories(gothic-cluster-lod-test PRIVATE common)
 target_link_libraries(gothic-cluster-lod-test PRIVATE meshoptimizer)
 target_compile_definitions(gothic-cluster-lod-test PRIVATE
@@ -367,6 +416,10 @@ endif()
 target_sources(Gothic2Notr PRIVATE game/main.cpp)
 if(WIN32)
   target_sources(Gothic2Notr PRIVATE icon.rc)
+  target_link_libraries(Gothic2Notr PRIVATE shell32)
+endif()
+if(MSVC)
+  target_sources(Gothic2Notr PRIVATE cmake/utf8.manifest)
 endif()
 target_link_libraries(Gothic2Notr PRIVATE OpenGothic)
 
@@ -379,20 +432,22 @@ target_link_libraries(${PROJECT_NAME} StoryGraphRuntime)
 add_subdirectory(ai_bridge)
 target_link_libraries(Gothic2Notr PRIVATE AiBridge)
 
+# The society world export (game/societyexport.cpp, in the library for the bench command `society export`
+# and the runner's --society-export) names the engine's commit: refreshed on every build, the header is
+# rewritten only when the commit changes ("unknown" in a copy without .git).
+add_custom_target(gothic-engine-commit
+  COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
+          -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/engine-commit/enginecommit.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EngineCommit.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/engine-commit/enginecommit.h)
+add_dependencies(${PROJECT_NAME} gothic-engine-commit)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/engine-commit)
+
 # Uses the shared engine/CPU simulation without constructing a window or graphics/audio device.
 if(UNIX)
-  add_executable(gothic-body-runner game/bodyrunner.cpp game/societyexport.cpp)
+  add_executable(gothic-body-runner game/bodyrunner.cpp)
   target_compile_definitions(gothic-body-runner PRIVATE GOTHIC_NATIVE_V3=1)
   target_link_libraries(gothic-body-runner PRIVATE OpenGothic AiBridge)
-  # --society-export names the engine's commit: refreshed on every build of the runner, the header is
-  # rewritten only when the commit changes ("unknown" in a copy without .git).
-  add_custom_target(gothic-engine-commit
-    COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
-            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/engine-commit/enginecommit.h
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EngineCommit.cmake
-    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/engine-commit/enginecommit.h)
-  add_dependencies(gothic-body-runner gothic-engine-commit)
-  target_include_directories(gothic-body-runner PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/engine-commit)
   # Pure production resolver/command gates: no assets, simulation or rendering device.
   add_executable(gothic-body-resolver-test tests/body_resolver_test.cpp)
   target_link_libraries(gothic-body-resolver-test PRIVATE OpenGothic AiBridge)
@@ -414,6 +469,19 @@ if(UNIX)
   add_executable(gothic-anim-tail-test EXCLUDE_FROM_ALL tests/anim_tail_test.cpp common/world/animationtail.cpp)
   target_include_directories(gothic-anim-tail-test PRIVATE common)
   target_compile_options(gothic-anim-tail-test PRIVATE -Wall -Wconversion -Werror)
+  # IndexedDeadlineHeap + WorldScheduler parity & 100k/1M scale benchmark; no game data.
+  add_executable(gothic-scheduler-contract EXCLUDE_FROM_ALL tests/scheduler_contract.cpp common/world/simscheduler.cpp)
+  target_include_directories(gothic-scheduler-contract PRIVATE common)
+  target_compile_options(gothic-scheduler-contract PRIVATE -Wall -Wconversion -Werror)
+  # SimEventBus + sparse StatusEffectSystem contract & 100k-NPC scale test; no game data.
+  add_executable(gothic-mechanics-contract EXCLUDE_FROM_ALL tests/mechanics_contract.cpp
+    common/world/simscheduler.cpp common/world/simeventbus.cpp common/world/statuseffects.cpp)
+  target_include_directories(gothic-mechanics-contract PRIVATE common)
+  target_compile_options(gothic-mechanics-contract PRIVATE -Wall -Wconversion -Werror)
+  # Flat Society::PlaceIndex parity fuzz & farm-chair stress benchmark; no game data.
+  add_executable(gothic-placeindex-contract EXCLUDE_FROM_ALL tests/placeindex_contract.cpp)
+  target_link_libraries(gothic-placeindex-contract PRIVATE society-core)
+  target_compile_options(gothic-placeindex-contract PRIVATE -Wall -Wconversion -Werror)
   if(OPENGOTHIC_ENABLE_FRAME_PROFILE)
     # Standalone recorder capacity and late-callback checks; no engine or game data.
     add_executable(gothic-frame-profile-test EXCLUDE_FROM_ALL tests/frame_profile_test.cpp common/frameprofile.cpp)
@@ -434,6 +502,10 @@ if(UNIX)
   add_executable(gothic-taa-test EXCLUDE_FROM_ALL tests/taa_test.cpp)
   target_link_libraries(gothic-taa-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-taa-test PRIVATE -Wall -Wconversion -Werror)
+  # World-grid page-snapped sun VSM (graphics/vsmgrid.h): LWC parity, page stillness, per-mip invariance; CPU only.
+  add_executable(gothic-vsm-grid-test EXCLUDE_FROM_ALL tests/vsm_grid_test.cpp)
+  target_link_libraries(gothic-vsm-grid-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-vsm-grid-test PRIVATE -Wall -Wconversion -Werror)
   # Who gets ray tracing by default (graphics/raytracingrule): the device table and who decides over it; CPU only.
   add_executable(gothic-raytracing-rule-test EXCLUDE_FROM_ALL tests/raytracing_rule_test.cpp)
   target_link_libraries(gothic-raytracing-rule-test PRIVATE OpenGothic AiBridge)
@@ -444,6 +516,18 @@ if(UNIX)
   target_link_libraries(gothic-grass-test PRIVATE OpenGothic AiBridge)
   target_include_directories(gothic-grass-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include ${PROJECT_SOURCE_DIR}/shader)
   target_compile_options(gothic-grass-test PRIVATE -Wall -Wconversion -Werror)
+  # Stage 1 GPU particle pool contract (graphics/pfx/gpuparticles.h): layouts, quota planner, presets, fire/debris classifiers, switches; CPU only.
+  add_executable(gothic-gpuparticles-test EXCLUDE_FROM_ALL tests/gpu_particles_test.cpp)
+  target_link_libraries(gothic-gpuparticles-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-gpuparticles-test PRIVATE -Wall -Wconversion -Werror)
+  # Stage 2 GPU XPBD cloth contract (graphics/clothgpu.h): GPU struct layout, rest mesh, pin modes, fade curve, teleport guard, capsule projection, switches; CPU only.
+  add_executable(gothic-clothgpu-test EXCLUDE_FROM_ALL tests/cloth_gpu_test.cpp)
+  target_link_libraries(gothic-clothgpu-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-clothgpu-test PRIVATE -Wall -Wconversion -Werror)
+  # Stage 3 ElementalField + EnvField contract (physics/elementalfield.h, graphics/envfield.h): wind-driven fire spread, ice melt/steam, wet-boosted freeze, water extinguish, zero idle cost, clipmap rasterize, switches; CPU only.
+  add_executable(gothic-elemental-test EXCLUDE_FROM_ALL tests/elemental_field_test.cpp)
+  target_link_libraries(gothic-elemental-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-elemental-test PRIVATE -Wall -Wconversion -Werror)
   # Windows that glow at night (graphics/windowglow.h) and the house they go out with (graphics/houselights.h); CPU only.
   add_executable(gothic-window-glow-test EXCLUDE_FROM_ALL tests/window_glow_test.cpp)
   target_link_libraries(gothic-window-glow-test PRIVATE OpenGothic AiBridge)
@@ -470,6 +554,59 @@ if(UNIX)
   target_link_libraries(gothic-platform-draw-test PRIVATE OpenGothic)
   target_include_directories(gothic-platform-draw-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   target_compile_options(gothic-platform-draw-test PRIVATE -Wall -Wconversion -Werror)
+  # Dynamic facial wrinkle maps GPU contract (Metal / Vulkan, no Gothic base).
+  add_executable(gothic-skin-wrinkle-test EXCLUDE_FROM_ALL tests/skin_wrinkle_test.cpp)
+  target_link_libraries(gothic-skin-wrinkle-test PRIVATE OpenGothic)
+  target_include_directories(gothic-skin-wrinkle-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-skin-wrinkle-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-skin-wrinkle
+    COMMAND $<TARGET_FILE:gothic-skin-wrinkle-test>
+    DEPENDS gothic-skin-wrinkle-test USES_TERMINAL)
+  # Projected PBR world decals (Step D5) CPU + GPU contract (Metal / Vulkan, no Gothic base).
+  add_executable(gothic-world-decals-test EXCLUDE_FROM_ALL tests/world_decals_test.cpp)
+  target_link_libraries(gothic-world-decals-test PRIVATE OpenGothic)
+  target_include_directories(gothic-world-decals-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-world-decals-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-world-decals
+    COMMAND $<TARGET_FILE:gothic-world-decals-test>
+    DEPENDS gothic-world-decals-test USES_TERMINAL)
+  # Standalone GLB & Cluster-LOD (.clod) mesh impostor CPU + optional GPU contract (Step D6, task 6).
+  add_executable(gothic-mesh-impostor-test EXCLUDE_FROM_ALL tests/mesh_impostor_test.cpp)
+  target_link_libraries(gothic-mesh-impostor-test PRIVATE OpenGothic)
+  target_include_directories(gothic-mesh-impostor-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-mesh-impostor-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-mesh-impostor
+    COMMAND $<TARGET_FILE:gothic-mesh-impostor-test>
+    COMMAND $<TARGET_FILE:gothic-mesh-impostor-test> --check-switch impostors-off
+    COMMAND $<TARGET_FILE:gothic-mesh-impostor-test> --check-switch levels-off
+    DEPENDS gothic-mesh-impostor-test USES_TERMINAL)
+  # Next-gen GRM2 hair CPU format/LOD/skin/physics contract and live GPU contracts (Metal / Vulkan, no Gothic base).
+  add_executable(gothic-groom-test EXCLUDE_FROM_ALL
+    tests/groom_test.cpp
+    common/graphics/hair/hairformat.cpp
+    common/graphics/hair/hairskin.cpp
+    common/graphics/hair/hairphysics.cpp
+    common/graphics/mesh/skeletonprofile.cpp)
+  target_link_libraries(gothic-groom-test PRIVATE Tempest)
+  target_include_directories(gothic-groom-test PRIVATE common lib/Tempest/Engine/include lib/Tempest/Engine)
+  target_compile_options(gothic-groom-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-groom
+    COMMAND $<TARGET_FILE:gothic-groom-test>
+    DEPENDS gothic-groom-test USES_TERMINAL)
+  add_executable(gothic-hair-render-test EXCLUDE_FROM_ALL tests/hair_render_test.cpp)
+  target_link_libraries(gothic-hair-render-test PRIVATE OpenGothic)
+  target_include_directories(gothic-hair-render-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-hair-render-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-hair-render
+    COMMAND $<TARGET_FILE:gothic-hair-render-test>
+    DEPENDS gothic-hair-render-test USES_TERMINAL)
+  add_executable(gothic-hair-physics-test EXCLUDE_FROM_ALL tests/hair_physics_test.cpp)
+  target_link_libraries(gothic-hair-physics-test PRIVATE OpenGothic)
+  target_include_directories(gothic-hair-physics-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-hair-physics-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-hair-physics
+    COMMAND $<TARGET_FILE:gothic-hair-physics-test>
+    DEPENDS gothic-hair-physics-test USES_TERMINAL)
 endif()
 
   # Plays N days of an export by the routine: the journal, the 5-minute marks and the time.
@@ -664,7 +801,9 @@ endif()
   # the routine and checks the 5-minute marks, the journal's repeat and snapshot, the speed and gothic-society-day;
   # then the same with the needs of data/society/config.json.
   if(TARGET gothic-body-runner)
-    add_executable(gothic-society-core-contract EXCLUDE_FROM_ALL tests/society_core_contract.cpp)
+    add_executable(gothic-society-core-contract EXCLUDE_FROM_ALL
+      tests/society_core_contract.cpp
+      tests/society_travel_contract.cpp)
     add_dependencies(gothic-society-core-contract gothic-body-runner gothic-society-day)
     target_link_libraries(gothic-society-core-contract PRIVATE society-core)
     get_filename_component(SOCIETY_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../data/society/config.json" ABSOLUTE)
@@ -804,6 +943,12 @@ endif()
       target_compile_options(gothic-worldcloth-cooked-contract PRIVATE -Wall -Wconversion -Werror)
     endif()
   endif()
+  add_executable(gothic-fartiles-contract EXCLUDE_FROM_ALL tests/fartiles_contract.cpp)
+  target_link_libraries(gothic-fartiles-contract PRIVATE OpenGothic AiBridge gothic-base-import gothic-video-import)
+  target_include_directories(gothic-fartiles-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-fartiles-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
   add_executable(gothic-worldcollision-chunks-contract EXCLUDE_FROM_ALL tests/worldcollision_chunks_contract.cpp)
   target_link_libraries(gothic-worldcollision-chunks-contract PRIVATE OpenGothic AiBridge gothic-base-import gothic-video-import)
   target_include_directories(gothic-worldcollision-chunks-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
@@ -872,6 +1017,11 @@ endif()
     DEPENDS gothic-cloth-contract gothic-clothgeometry-contract gothic-worldcloth-contract USES_TERMINAL)
   add_executable(gothic-ragdoll-contract EXCLUDE_FROM_ALL tests/physics_ragdoll_contract.cpp tests/physics_ragdoll_brace_contract.cpp)
   target_link_libraries(gothic-ragdoll-contract PRIVATE OpenGothic AiBridge gothic-base-import)
+  add_executable(gothic-ragdoll-v2-contract EXCLUDE_FROM_ALL tests/physics_ragdoll_v2_contract.cpp)
+  target_link_libraries(gothic-ragdoll-v2-contract PRIVATE OpenGothic AiBridge gothic-base-import)
+  add_custom_target(check-ragdoll-v2
+    COMMAND $<TARGET_FILE:gothic-ragdoll-v2-contract>
+    DEPENDS gothic-ragdoll-v2-contract USES_TERMINAL)
   add_executable(gothic-bump-contract EXCLUDE_FROM_ALL tests/bump_contract.cpp common/game/bumpsignal.cpp)
   target_include_directories(gothic-bump-contract PRIVATE
     common lib/Tempest/Engine/include lib/Tempest/Engine)
@@ -883,6 +1033,69 @@ endif()
     common lib/Tempest/Engine/include lib/Tempest/Engine)
   if(NOT MSVC)
     target_compile_options(gothic-reach-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_executable(gothic-traversal-contract EXCLUDE_FROM_ALL tests/traversal_contract.cpp common/game/traversalsignal.cpp)
+  target_include_directories(gothic-traversal-contract PRIVATE
+    common lib/Tempest/Engine/include lib/Tempest/Engine)
+  if(NOT MSVC)
+    target_compile_options(gothic-traversal-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-traversal
+    COMMAND $<TARGET_FILE:gothic-traversal-contract>
+    DEPENDS gothic-traversal-contract USES_TERMINAL)
+  add_executable(gothic-parkour-contract EXCLUDE_FROM_ALL
+    tests/parkour_skillpacks_contract.cpp
+    common/nets/smallnet.cpp
+    common/nets/parkournet.cpp
+    common/physics/parkour_skill_router.cpp
+    common/graphics/mesh/skeletonprofile.cpp)
+  target_include_directories(gothic-parkour-contract PRIVATE common)
+  target_include_directories(gothic-parkour-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_link_libraries(gothic-parkour-contract PRIVATE Jolt)
+  if(NOT MSVC)
+    target_compile_options(gothic-parkour-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(check-parkour
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/parkour_net.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/parkour-fixture
+      COMMAND $<TARGET_FILE:gothic-parkour-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/parkour-fixture
+      DEPENDS gothic-parkour-contract USES_TERMINAL)
+  endif()
+  add_executable(gothic-motionmatch-contract EXCLUDE_FROM_ALL tests/motionmatch_contract.cpp)
+  target_link_libraries(gothic-motionmatch-contract PRIVATE engine-platform)
+  target_include_directories(gothic-motionmatch-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-motionmatch-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(check-motionmatch
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/locomatch_db.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      COMMAND $<TARGET_FILE:gothic-motionmatch-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      DEPENDS gothic-motionmatch-contract USES_TERMINAL)
+  endif()
+  add_executable(gothic-physics-handoff-contract EXCLUDE_FROM_ALL tests/physics_handoff_contract.cpp)
+  target_link_libraries(gothic-physics-handoff-contract PRIVATE engine-platform)
+  target_include_directories(gothic-physics-handoff-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-physics-handoff-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(check-physics-handoff
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/locomatch_db.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      COMMAND $<TARGET_FILE:gothic-physics-handoff-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      DEPENDS gothic-physics-handoff-contract USES_TERMINAL)
   endif()
   add_executable(gothic-ragdoll-save-contract EXCLUDE_FROM_ALL tests/ragdoll_save_contract.cpp)
   target_link_libraries(gothic-ragdoll-save-contract PRIVATE OpenGothic AiBridge gothic-base-import)
@@ -936,13 +1149,199 @@ endif()
     COMMAND $<TARGET_FILE:gothic-followtrail-contract>
     DEPENDS gothic-followtrail-contract USES_TERMINAL)
 
+# Modkit Luau runtime (upstream Luau Common, Ast, Bytecode, Compiler, VM) and standalone microbenchmark.
+add_subdirectory(lib/luau EXCLUDE_FROM_ALL)
+add_executable(gothic-mod-bench EXCLUDE_FROM_ALL tests/mod_bench.cpp)
+target_link_libraries(gothic-mod-bench PRIVATE Luau.VM Luau.Compiler)
+if(NOT MSVC)
+  target_compile_options(gothic-mod-bench PRIVATE -Wall -Wconversion -Werror)
+endif()
+
+# Phase 1 modkit foundation contract tests (EntityId, ItemInstanceProps, ContentRegistry, Save v58).
+add_executable(gothic-modkit-phase1-contract EXCLUDE_FROM_ALL tests/modkit_phase1_contract.cpp)
+target_link_libraries(gothic-modkit-phase1-contract PRIVATE OpenGothic AiBridge)
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase1-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase1
+  COMMAND $<TARGET_FILE:gothic-modkit-phase1-contract>
+  DEPENDS gothic-modkit-phase1-contract USES_TERMINAL)
+
+# Phase 2/R2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner, build-world).
+add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-mod-runner PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-mod-runner SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+if(NOT MSVC)
+  target_compile_options(gothic-mod-runner PRIVATE -Wall -Wconversion -Werror)
+endif()
+
+# Phase 2 modkit contract tests (Luau ModHost, 3-mod vertical slice, migrations, hot reload, OOM, live NEWWORLD.ZEN).
+add_executable(gothic-modkit-phase2-contract EXCLUDE_FROM_ALL tests/modkit_phase2_contract.cpp)
+target_link_libraries(gothic-modkit-phase2-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-modkit-phase2-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase2-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase2
+  COMMAND $<TARGET_FILE:gothic-modkit-phase2-contract>
+  DEPENDS gothic-modkit-phase2-contract USES_TERMINAL)
+
+# Phase 3 modkit contract tests (quests, native dialogs at GOTHIC_AI=0, reputation, routines, AI-bridge mod_catalog/mod_fact).
+add_executable(gothic-modkit-phase3-contract EXCLUDE_FROM_ALL tests/modkit_phase3_contract.cpp)
+target_link_libraries(gothic-modkit-phase3-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-modkit-phase3-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase3-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase3
+  COMMAND $<TARGET_FILE:gothic-modkit-phase3-contract>
+  DEPENDS gothic-modkit-phase3-contract USES_TERMINAL)
+
+# Phase 4 modkit contract tests (synchronous <=0.25 ms combat/spell/tooltip hooks, loot.roll, declarative UI panels).
+add_executable(gothic-modkit-phase4-contract EXCLUDE_FROM_ALL tests/modkit_phase4_contract.cpp)
+target_link_libraries(gothic-modkit-phase4-contract PRIVATE OpenGothic)
+target_compile_definitions(gothic-modkit-phase4-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase4-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase4
+  COMMAND $<TARGET_FILE:gothic-modkit-phase4-contract>
+  DEPENDS gothic-modkit-phase4-contract USES_TERMINAL)
+
+# Phase 5A modkit contract tests (OPENGOTHIC_MODS_DISABLED, multi-root mod content stack, ParticleContent stack).
+add_executable(gothic-modkit-phase5-contract EXCLUDE_FROM_ALL tests/modkit_phase5_contract.cpp)
+target_link_libraries(gothic-modkit-phase5-contract PRIVATE OpenGothic)
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase5-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase5
+  COMMAND $<TARGET_FILE:gothic-modkit-phase5-contract>
+  DEPENDS gothic-modkit-phase5-contract USES_TERMINAL)
+
+# Phase R1 standalone RPG contract (UTF-8 GthFont, kind="game", ModGameRules, --game session & v58 save without Gothic II).
+add_executable(gothic-standalone-game-contract EXCLUDE_FROM_ALL tests/standalone_game_contract.cpp)
+target_link_libraries(gothic-standalone-game-contract PRIVATE OpenGothic)
+target_compile_definitions(gothic-standalone-game-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-standalone-game-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-standalone-game
+  COMMAND $<TARGET_FILE:gothic-standalone-game-contract>
+  DEPENDS gothic-standalone-game-contract USES_TERMINAL)
+
+# Phase R2 SDK v2.0 & build-world contract (5 schemas, v2 queries/tx/events/hooks, GLB->chunks/Jolt/Recast navmesh.bin, live --game).
+add_executable(gothic-modkit-v2-contract EXCLUDE_FROM_ALL tests/modkit_v2_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-modkit-v2-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-v2-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-v2-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-v2-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-v2-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-v2
+  COMMAND $<TARGET_FILE:gothic-modkit-v2-contract>
+  DEPENDS gothic-modkit-v2-contract USES_TERMINAL)
+
+# Track 3C Luau status.* API + SimEventBus bridge contract (0 Gothic II files).
+add_executable(gothic-modkit-status-contract EXCLUDE_FROM_ALL tests/modkit_status_contract.cpp)
+target_link_libraries(gothic-modkit-status-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-status-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-status-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-status
+  COMMAND $<TARGET_FILE:gothic-modkit-status-contract>
+  DEPENDS gothic-modkit-status-contract USES_TERMINAL)
+
+# Phase R4 playable standalone vertical-slice contract (ashvale_demo: 0 Gothic II files, navmesh, both endings, v58 save).
+add_executable(gothic-ashvale-demo-contract EXCLUDE_FROM_ALL tests/ashvale_demo_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-ashvale-demo-contract PRIVATE OpenGothic)
+target_include_directories(gothic-ashvale-demo-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-ashvale-demo-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-ashvale-demo-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-ashvale-demo-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-ashvale-demo
+  COMMAND $<TARGET_FILE:gothic-ashvale-demo-contract>
+  DEPENDS gothic-ashvale-demo-contract USES_TERMINAL)
+
+# Native glTF 2.0 skins + animations & BoneRole / SkeletonProfile unit tests.
+add_executable(gothic-gltf-skin-test EXCLUDE_FROM_ALL tests/gltf_skin_test.cpp)
+target_link_libraries(gothic-gltf-skin-test PRIVATE engine-platform)
+target_include_directories(gothic-gltf-skin-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-gltf-skin-test PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-gltf-skin-test PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-gltf-skin
+  COMMAND $<TARGET_FILE:gothic-gltf-skin-test>
+  DEPENDS gothic-gltf-skin-test USES_TERMINAL)
+
+# Phase M1 modkit asset independence contract (sounds, music, VFX, particles, cameras, FightAi, fonts, video, anim overrides).
+add_executable(gothic-modkit-assets-contract EXCLUDE_FROM_ALL tests/modkit_assets_contract.cpp)
+target_link_libraries(gothic-modkit-assets-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-assets-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-assets-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-assets-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-assets-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-assets
+  COMMAND $<TARGET_FILE:gothic-modkit-assets-contract>
+  DEPENDS gothic-modkit-assets-contract USES_TERMINAL)
+
+# Phase M2 universal patches/*.json, base_gothic root package & v57-v59 save compatibility contract.
+add_executable(gothic-modkit-patches-contract EXCLUDE_FROM_ALL tests/modkit_patches_contract.cpp tests/modkit_patches_relocation_contract.cpp)
+target_link_libraries(gothic-modkit-patches-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-modkit-patches-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-patches-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-patches-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-patches-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-patches
+  COMMAND $<TARGET_FILE:gothic-modkit-patches-contract>
+  DEPENDS gothic-modkit-patches-contract USES_TERMINAL)
+
+# Phase M3 declarative UI, theming & MENU.DAT removal contract.
+add_executable(gothic-modkit-ui-contract EXCLUDE_FROM_ALL tests/modkit_ui_contract.cpp)
+target_link_libraries(gothic-modkit-ui-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-modkit-ui-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(gothic-modkit-ui-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-ui-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-ui
+  COMMAND $<TARGET_FILE:gothic-modkit-ui-contract>
+  DEPENDS gothic-modkit-ui-contract USES_TERMINAL)
+
+# Phase M4 decoupled ai_bridge <-> rpg contract (bridge -> gothic = 0, ModBridge, IStoryScriptHost, AiBridge lifecycle).
+add_executable(gothic-ai-bridge-contract EXCLUDE_FROM_ALL tests/ai_bridge_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-ai-bridge-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-ai-bridge-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-ai-bridge-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-ai-bridge-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-ai-bridge-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-ai-bridge
+  COMMAND $<TARGET_FILE:gothic-ai-bridge-contract>
+  DEPENDS gothic-ai-bridge-contract USES_TERMINAL)
+
 # installation
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM5aTests.cmake")
+  include(cmake/ModkitM5aTests.cmake)
+endif()
+
 install(TARGETS Gothic2Notr DESTINATION bin)
+install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/OpenGothic/ptserif)
+install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/OpenGothic/unicode)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)
 
 include(cmake/ZenKitGuard.cmake)
 include(cmake/EngineLayerGuard.cmake)
 include(cmake/EnginePlatform.cmake)
-# Society belongs to the RPG layer and the platform must not inherit it.
-target_link_libraries(OpenGothic society-core)
+# Society and Modkit Luau runtime belong to the RPG layer and the platform must not inherit them.
+include(cmake/EngineRpg.cmake)
 include(cmake/Island.cmake)

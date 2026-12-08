@@ -7,8 +7,12 @@ import {
   restartApp,
   showWindow,
   toMenuBar,
+  type CatalogView,
   type CoreMessage,
   type JournalEntry,
+  type ModExportResult,
+  type ModInfo,
+  type ModsInventory,
   type Providers,
   type ServiceEvent,
   type State,
@@ -120,7 +124,11 @@ class Launcher {
   state = $state<State | null>(null);
   schema = $state<Schema | null>(null);
   providers = $state<Providers | null>(null);
+  mods = $state<ModsInventory | null>(null);
+  catalog = $state<CatalogView | null>(null);
   checking = $state(false);
+  modsBusy = $state(false);
+  catalogBusy = $state(false);
   lines = $state<Line[]>([]);
   coreDown = $state(false);
   /** The microphone check while it records: recent levels (0..1) and the text heard so far. */
@@ -134,10 +142,117 @@ class Launcher {
     [this.schema] = await Promise.all([call<Schema>("schema"), this.refresh()]);
     this.lines = (this.state?.journal ?? []).map(journalLine).filter((l): l is Line => l !== null);
     void this.checkProviders();
+    void this.refreshMods();
   }
 
   async refresh(): Promise<void> {
     this.state = await call<State>("state");
+  }
+
+  async refreshMods(): Promise<void> {
+    this.modsBusy = true;
+    try {
+      this.mods = await call<ModsInventory>("mods.list");
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async toggleMod(id: string, enabled: boolean): Promise<void> {
+    this.modsBusy = true;
+    try {
+      this.mods = await call<ModsInventory>("mods.toggle", { id, enabled });
+      await this.refresh();
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async installMod(path: string, sha256?: string): Promise<ModInfo> {
+    this.modsBusy = true;
+    try {
+      const params: Record<string, unknown> = { path };
+      if (sha256 && sha256.trim()) params.sha256 = sha256.trim();
+      const res = await call<{ installed: ModInfo; inventory: ModsInventory }>("mods.install", params);
+      this.mods = res.inventory;
+      await this.refresh();
+      return res.installed;
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async installModUrl(url: string, sha256?: string): Promise<{ installed: ModInfo; sha256: string }> {
+    this.modsBusy = true;
+    try {
+      const params: Record<string, unknown> = { url: url.trim() };
+      if (sha256 && sha256.trim()) params.sha256 = sha256.trim();
+      const res = await call<{ installed: ModInfo; sha256: string; inventory: ModsInventory }>(
+        "mods.install_url",
+        params,
+      );
+      this.mods = res.inventory;
+      await this.refresh();
+      return { installed: res.installed, sha256: res.sha256 };
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async exportMod(id: string, path: string): Promise<ModExportResult> {
+    this.modsBusy = true;
+    try {
+      return await call<ModExportResult>("mods.export", { id, path });
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async refreshCatalog(url?: string): Promise<CatalogView> {
+    this.catalogBusy = true;
+    try {
+      const params: Record<string, unknown> = {};
+      if (url && url.trim()) params.url = url.trim();
+      this.catalog = await call<CatalogView>("mods.catalog", params);
+      return this.catalog;
+    } finally {
+      this.catalogBusy = false;
+    }
+  }
+
+  async installFromCatalog(id: string, url?: string): Promise<ModInfo[]> {
+    this.modsBusy = true;
+    this.catalogBusy = true;
+    try {
+      const params: Record<string, unknown> = { id };
+      if (url && url.trim()) params.url = url.trim();
+      const res = await call<{ installed: ModInfo[]; catalog: CatalogView; inventory: ModsInventory }>(
+        "mods.install_catalog",
+        params,
+      );
+      this.mods = res.inventory;
+      this.catalog = res.catalog;
+      await this.refresh();
+      return res.installed;
+    } finally {
+      this.modsBusy = false;
+      this.catalogBusy = false;
+    }
+  }
+
+  async removeMod(id: string): Promise<void> {
+    this.modsBusy = true;
+    try {
+      this.mods = await call<ModsInventory>("mods.remove", { id });
+      await this.refresh();
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async ensureModsDir(): Promise<string> {
+    const res = await call<{ dir: string }>("mods.ensure_dir");
+    return res.dir;
   }
 
   async checkProviders(): Promise<void> {
@@ -154,6 +269,10 @@ class Launcher {
     try {
       this.state = await call<State>("settings.set", { key, value });
       this.error = null;
+      if (key.startsWith("mods.")) {
+        void this.refreshMods();
+        if (key === "mods.catalog_url" && this.catalog) void this.refreshCatalog();
+      }
     } catch (err) {
       this.error = String(err);
       throw err;

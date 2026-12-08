@@ -1,0 +1,98 @@
+# Stage 2 high-fall (> 5 m) RagdollFall verification:
+# 1) Hero 3 m drop (below threshold -> no ragdoll, 0 damage)
+# 2) Hero 6.5 m survivable drop (RagdollFall + exact vanilla damageFall + Pre-Getup + smooth camera)
+# 3) Human NPC 6.5 m survivable drop (RagdollFall + exact vanilla damageFall + Pre-Getup)
+# 4) Hero ~7.7 m deep harbour water drop (RagdollFall -> 0 damage + clean Swim exit)
+# 5) Hero 15 m lethal drop (RagdollFall across mid-air free-fall -> lethal damageFall -> staggered death fade)
+# @timeout 600
+seed 73201
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+water on
+
+# Case 1: Hero 3 m drop (below 5 m falldown_height)
+label hero-3m
+watch player
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 600
+clear 3000
+stats hpmax 500 hp 500
+pin player 0 0 300
+wait 20
+pin off
+wait 2000
+hp PC_HERO
+pos
+
+# Case 2: Hero 6.5 m survivable drop onto flat ground
+label hero-6m
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 400
+stats hpmax 500 hp 500
+rec hero-6m
+pin player 0 0 650
+wait 20
+pin off
+wait 5500
+hp PC_HERO
+pos
+shot hero-6m-after
+stop
+
+# Case 3: Human NPC 6.5 m survivable drop
+label npc-6m
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 400
+clear 3000
+arc SLD_815_SOELDNER 1 600 0
+freeze SLD_815_SOELDNER
+stats npc SLD_815_SOELDNER hpmax 500 hp 500
+wait 400
+watch SLD_815_SOELDNER
+cam follow 460 140 270
+rec npc-6m
+pin SLD_815_SOELDNER 400 0 650
+wait 20
+pin off
+wait 5500
+hp SLD_815_SOELDNER
+shot npc-6m-after
+stop
+watch player
+clear 3000
+
+# Case 4: Hero ~7.7 m drop directly over Khorinis deep harbour water
+label hero-water
+water setup deep
+wait 800
+stats hpmax 500 hp 500
+rec hero-water
+pin player 1800 0 250
+wait 20
+pin off
+wait 5000
+hp PC_HERO
+pos
+shot hero-water-after
+stop
+
+# Case 5: Hero 15 m lethal drop onto flat ground (LAST because hero dies!)
+label hero-15m
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+wait 400
+clear 3000
+stats hpmax 150 hp 150
+watch player
+cam follow 520 180 270
+rec hero-15m
+pin player 0 0 1500
+wait 20
+pin off
+wait 5500
+hp PC_HERO
+pos
+shot hero-15m-after
+stop

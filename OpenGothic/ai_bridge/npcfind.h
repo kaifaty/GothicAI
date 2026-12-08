@@ -1,11 +1,15 @@
 #pragma once
 
 #include <algorithm>
-#include <cctype>
+#include <optional>
 #include <string>
 #include <string_view>
 
-#include "game/gamescript.h"
+#include "game/scripttypes.h"
+#include "game/storyscripthost.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -16,16 +20,153 @@ inline constexpr float GiveRange = 350;  // cm: an npc hands an item over from t
 inline std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
+  }
+
+inline bool iequals(std::string_view a, std::string_view b) {
+  if(a.size()!=b.size())
+    return false;
+  for(size_t i = 0; i<a.size(); ++i)
+    if(GothicText::asciiUpper(a[i])!=GothicText::asciiUpper(b[i]))
+      return false;
+  return true;
+  }
+
+inline const modkit::ContentRegistry* contentRegistryOf(const World& world) {
+  if(const auto* mh = world.modHost()) {
+    if(const auto* reg = mh->registry())
+      return reg;
+    }
+  return &world.contentRegistry();
+  }
+
+inline std::string npcSymbol(World& world, const Npc& npc) {
+  if(auto* sh = world.rules().storyHost()) {
+    const auto name = sh->storyNpcName(npc.instanceSymbol());
+    if(!name.empty())
+      return std::string(name);
+    }
+  if(const auto* reg = contentRegistryOf(world)) {
+    if(const auto* def = reg->findNpcByRuntimeId(uint32_t(npc.instanceSymbol())))
+      return def->aiPersona.empty() ? def->id : def->aiPersona;
+    }
+  if(const auto name = world.rules().symbolName(npc.instanceSymbol()); !name.empty())
+    return std::string(name);
+  return npc.isPlayer() ? std::string("PC_HERO") : std::string();
+  }
+
+inline std::string npcId(World& world, const Npc& npc) {
+  if(npc.isPlayer())
+    return "PLAYER";
+  return npcSymbol(world,npc);
+  }
+
+inline std::optional<size_t> npcInstanceId(World& world, std::string_view symbol) {
+  if(symbol.empty())
+    return std::nullopt;
+  if(auto* sh = world.rules().storyHost()) {
+    if(const auto id = sh->storyNpcId(symbol))
+      return size_t(*id);
+    }
+  if(const auto* reg = contentRegistryOf(world)) {
+    std::string lowerSym(symbol);
+    for(char& c : lowerSym)
+      c = GothicText::asciiLower(c);
+    if(const auto id = reg->runtimeIdOfNpc(lowerSym))
+      return size_t(*id);
+    for(const auto& [id, def] : reg->npcs()) {
+      if(def.disabled)
+        continue;
+      if((!def.aiPersona.empty() && iequals(def.aiPersona, symbol)) || iequals(def.id, symbol))
+        return size_t(def.runtimeId);
+      }
+    for(const auto& [id, def] : reg->npcs()) {
+      if(def.disabled)
+        continue;
+      const size_t colon = def.id.find(':');
+      if(colon!=std::string::npos && iequals(std::string_view(def.id).substr(colon+1), symbol))
+        return size_t(def.runtimeId);
+      }
+    }
+  if(const size_t idx = world.rules().findSymbolIndex(symbol); idx!=size_t(-1) && world.rules().isNpcInstance(idx))
+    return idx;
+  if(iequals(symbol,"PC_HERO")) {
+    if(const Npc* pl = world.player())
+      return pl->instanceSymbol();
+    }
+  return std::nullopt;
+  }
+
+inline std::string itemSymbol(World& world, size_t cls) {
+  if(cls==size_t(-1))
+    return {};
+  if(auto* sh = world.rules().storyHost()) {
+    const auto name = sh->storyItemName(uint32_t(cls));
+    if(!name.empty())
+      return std::string(name);
+    }
+  if(const auto* reg = contentRegistryOf(world)) {
+    if(const auto* item = reg->findItemByRuntimeId(uint32_t(cls)))
+      return item->id;
+    }
+  if(const auto name = world.rules().symbolName(cls); !name.empty())
+    return std::string(name);
+  return {};
+  }
+
+inline std::optional<size_t> findItemInstance(World& world, std::string_view symbol) {
+  if(symbol.empty())
+    return std::nullopt;
+  if(auto* sh = world.rules().storyHost()) {
+    if(const auto id = sh->findItemInstance(symbol))
+      return size_t(*id);
+    }
+  if(const auto* reg = contentRegistryOf(world)) {
+    std::string lowerSym(symbol);
+    for(char& c : lowerSym)
+      c = GothicText::asciiLower(c);
+    if(const auto id = reg->runtimeIdOfItem(lowerSym))
+      return size_t(*id);
+    for(const auto& [id, item] : reg->items()) {
+      if(item.disabled)
+        continue;
+      if(iequals(item.id, symbol))
+        return size_t(item.runtimeId);
+      }
+    for(const auto& [id, item] : reg->items()) {
+      if(item.disabled)
+        continue;
+      const size_t colon = item.id.find(':');
+      if(colon!=std::string::npos && iequals(std::string_view(item.id).substr(colon+1), symbol))
+        return size_t(item.runtimeId);
+      }
+    }
+  if(const size_t idx = world.rules().findSymbolIndex(symbol); idx!=size_t(-1) && !world.rules().isNpcInstance(idx))
+    return idx;
+  return std::nullopt;
+  }
+
+inline std::string itemDisplayName(World& world, size_t cls) {
+  if(cls==size_t(-1))
+    return {};
+  if(auto* sh = world.rules().storyHost()) {
+    if(const auto name = sh->itemNameForQuery(uint32_t(cls)))
+      return std::string(*name);
+    }
+  if(const auto* reg = contentRegistryOf(world)) {
+    if(const auto* item = reg->findItemByRuntimeId(uint32_t(cls)))
+      return item->record.name;
+    }
+  return {};
   }
 
 // An npc by script symbol ("PLAYER" for the hero). Symbols of monsters are shared by all of their kind
 // ("WOLF"): with `near` the closest living one is taken, not just the first in the world.
 inline Npc* findNpc(World& world, std::string_view name, const Npc* near = nullptr) {
-  if(name=="PLAYER" || name=="HERO")
+  if(iequals(name,"PLAYER") || iequals(name,"HERO"))
     return world.player();
-  const auto id = world.script().storyNpcId(name);
+  const auto id = npcInstanceId(world,name);
   if(!id)
     return nullptr;
   if(near!=nullptr) {
@@ -48,13 +189,15 @@ inline Npc* findNpc(World& world, std::string_view name, const Npc* near = nullp
 
 // a script state function (ZS_ATTACK, ZS_FLEE...), invalid if the scripts have none by that name
 inline ScriptFn scriptState(World& world, std::string_view name) {
-  const auto id = world.script().storyScriptFunctionId(name);
+  auto* sh = world.rules().storyHost();
+  const auto id = sh!=nullptr ? sh->storyScriptFunctionId(name) : std::nullopt;
   return id ? ScriptFn(*id) : ScriptFn();
   }
 
 // the name of a script state function, empty if none
 inline std::string stateName(World& world, ScriptFn fn) {
-  return fn.isValid() ? std::string(world.script().storyProgramName(uint32_t(fn.ptr))) : std::string();
+  auto* sh = world.rules().storyHost();
+  return (fn.isValid() && sh!=nullptr) ? std::string(sh->storyProgramName(uint32_t(fn.ptr))) : std::string();
   }
 
 // `from` hands up to `count` of `item` to `to` once it has walked up (within twice GiveRange): an attached

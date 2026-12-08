@@ -1,0 +1,125 @@
+#version 450
+
+#extension GL_GOOGLE_include_directive    : enable
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_EXT_samplerless_texture_functions : enable
+
+#include "virtual_shadow/vsm_common.glsl"
+
+// Nanite Phase 5.1b — Per-Tile Persistent pageData Prepare (skips full 8192x8192 clear & redundant copies).
+// Runs AFTER VSM-dynamic-overlay visibility (vsm_pack_draws1) and BEFORE VSM-rendering:
+//   - Expands vsm.header.dynEntryBits[] (and any dynamic vsmDispClusters[]) into per-tile sTileDyn[].
+//   - For each active 128x128 tile dstSlot in pageData:
+//       * Cached tile whose pageDataOwner already holds (staticSlot, curGen) with prevHadDynamic == 0:
+//           SKIP both clear and staticPageData -> pageData copy! (0 pixels touched!)
+//       * Cached tile with changed slot/gen or prevHadDynamic == 1:
+//           Emit copyPairs[] for vsm_cache_copy (ZTest=Always overwrites depth -> no clear needed).
+//       * Uncached active tile (VSM_TILE_UNCACHED):
+//           Emit pageClearSlots[] for targeted 128x128 clear via vsm_cache_clear.
+layout(local_size_x = 256) in;
+
+layout(push_constant, std430) uniform UboPush {
+  uint fullReset;
+  uint hasVsmDisp;
+  uint dispCap;
+  uint pad0;
+  } push;
+
+layout(binding = 0, std430) readonly  buffer PagesBuf       { VsmHeader header; uint pageList[]; } vsm;
+layout(binding = 1, std430) readonly  buffer FrameTileBuf   { uint      frameTileStatic[]; };
+layout(binding = 2, std430) readonly  buffer StaticGenBuf   { uint      staticTileGen[]; };
+layout(binding = 3, std430) buffer           OwnerBuf       { uvec4     pageDataOwner[]; };  // [4096]: (staticSlot, staticGen, hadDyn, 0)
+layout(binding = 4, std430) buffer           PrepDrawBuf    { uint      prepDraw[]; };       // [0..3]=clearInd, [4..7]=copyInd, [8]=clearCnt, [9]=copyCnt, [10]=skipCnt, [11]=dynTileCnt
+layout(binding = 5, std430) writeonly buffer ClearSlotBuf   { uint      pageClearSlots[]; };
+layout(binding = 6, std430) writeonly buffer CopyPairBuf    { uvec2     copyPairs[]; };
+layout(binding = 7, std430) readonly  buffer VsmDispClBuf   { uvec4     vsmDispClusters[]; };
+layout(binding = 8, std430) readonly  buffer VsmDispIndBuf  { uint      vsmDispInd[]; };
+
+shared uint sTileDyn[VSM_PAGE_WORDS];
+
+void markEntryTilesDynamic(const uint entry) {
+  if(entry >= uint(VSM_MAX_PAGES))
+    return;
+  const uint  data = vsm.pageList[entry];
+  const ivec2 sz   = unpackVsmPageSize(data);
+  if(sz.x <= 0 || sz.y <= 0)
+    return;
+  const ivec2 rc = unpackVsmPageId(entry);
+  for(int dy = 0; dy < sz.y; ++dy) {
+    for(int dx = 0; dx < sz.x; ++dx) {
+      const uint tile = uint((rc.y + dy) * VSM_PAGE_PER_ROW + (rc.x + dx));
+      if(tile < uint(VSM_MAX_PAGES))
+        atomicOr(sTileDyn[tile >> 5u], 1u << (tile & 31u));
+      }
+    }
+  }
+
+void main() {
+  const uint lane = gl_LocalInvocationIndex;
+  if(lane < VSM_PAGE_WORDS)
+    sTileDyn[lane] = 0u;
+  barrier();
+
+  // 1. Expand dynEntryBits[] into per-tile sTileDyn[].
+  if(lane < VSM_PAGE_WORDS) {
+    uint mask = vsm.header.dynEntryBits[lane];
+    while(mask != 0u) {
+      const uint bit   = uint(findLSB(mask));
+      mask            &= (mask - 1u);
+      const uint entry = (lane << 5u) | bit;
+      markEntryTilesDynamic(entry);
+      }
+    }
+
+  // 2. Also mark tiles touched by any dynamic VSM displacement clusters.
+  if(push.hasVsmDisp != 0u) {
+    const uint dispCnt = min(vsmDispInd[3], push.dispCap);
+    for(uint i = lane; i < dispCnt; i += 256u)
+      markEntryTilesDynamic(vsmDispClusters[i].w & 0x1FFFu);
+    }
+
+  barrier();
+
+  // 3. Decide clear / copy / skip for every physical 128x128 tile in pageData.
+  for(uint dstSlot = lane; dstSlot < uint(VSM_MAX_PAGES); dstSlot += 256u) {
+    if(push.fullReset != 0u)
+      pageDataOwner[dstSlot] = uvec4(0u);
+
+    const uint st = frameTileStatic[dstSlot];
+    if(st == VSM_TILE_UNUSED)
+      continue;
+
+    if(st == VSM_TILE_UNCACHED || st >= uint(VSM_MAX_PAGES)) {
+      if(push.fullReset == 0u) {
+        const uint clIdx = atomicAdd(prepDraw[8], 1u);
+        if(clIdx < uint(VSM_MAX_PAGES)) {
+          pageClearSlots[clIdx] = dstSlot;
+          atomicMax(prepDraw[1], clIdx + 1u);
+          }
+        }
+      pageDataOwner[dstSlot] = uvec4(0xFFFFFFFFu, 0u, 1u, 0u);
+      continue;
+      }
+
+    const uint curGen = staticTileGen[st];
+    const uint curDyn = ((sTileDyn[dstSlot >> 5u] & (1u << (dstSlot & 31u))) != 0u) ? 1u : 0u;
+    if(curDyn != 0u)
+      atomicAdd(prepDraw[11], 1u);
+
+    const uvec4 prev = pageDataOwner[dstSlot];
+    if(push.fullReset == 0u && prev.x == st && prev.y == curGen && curGen != 0u && prev.z == 0u) {
+      // Exact static contents are already resident in pageData[dstSlot] -> skip both clear and copy!
+      if(curDyn != 0u)
+        pageDataOwner[dstSlot].z = 1u;
+      atomicAdd(prepDraw[10], 1u);
+      continue;
+      }
+
+    const uint cIdx = atomicAdd(prepDraw[9], 1u);
+    if(cIdx < uint(VSM_MAX_PAGES)) {
+      copyPairs[cIdx] = uvec2(st, dstSlot);
+      atomicMax(prepDraw[5], cIdx + 1u);
+      }
+    pageDataOwner[dstSlot] = uvec4(st, curGen, curDyn, 0u);
+    }
+  }

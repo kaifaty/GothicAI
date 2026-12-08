@@ -34,6 +34,7 @@ class Texture2d final {
     bool          uploadReady() const;
 
     Texture2d     shared() const;
+    bool          sharesImpl(const Texture2d& other) const { return impl.handler==other.impl.handler; }
     void          markRetired();
 
     // Sampled asset payloads, excluding render attachments and storage images.

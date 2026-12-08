@@ -571,7 +571,7 @@ Npc* findNpc(World& w, Npc& pl, const std::string& name) {
     return best;
     }
   // by its script symbol; of several (two sheep inserted) a living one, the nearest
-  const size_t id = w.script().findSymbolIndex(name);
+  const size_t id = w.rules().findSymbolIndex(name);
   if(id==size_t(-1))
     return nullptr;
   Npc*  best = nullptr;
@@ -596,7 +596,8 @@ namespace testbench_detail {
 std::string symName(World& w, const Npc* n) {
   if(n==nullptr)
     return "-";
-  const auto name = w.script().storyNpcName(uint32_t(n->instanceSymbol()));
+  const auto name = w.hasScript() ? w.script().storyNpcName(uint32_t(n->instanceSymbol()))
+                                  : w.rules().symbolName(size_t(n->instanceSymbol()));
   return name.empty() ? nameUtf8(*n) : std::string(name);
   }
 
@@ -623,7 +624,7 @@ namespace testbench_detail {
 // the script state it is in (ZS_SMALLTALK), "-" for none
 std::string stateName(World& w, const Npc& n) {
   const ScriptFn fn  = n.currentState();
-  const auto name = fn.isValid() ? w.script().storyProgramName(uint32_t(fn.ptr)) : std::string_view{};
+  const auto name = (fn.isValid() && w.hasScript()) ? w.script().storyProgramName(uint32_t(fn.ptr)) : std::string_view{};
   return name.empty() ? "-" : std::string(name);
   }
 

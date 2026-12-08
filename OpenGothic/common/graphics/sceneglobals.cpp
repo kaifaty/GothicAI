@@ -6,6 +6,8 @@
 #include "graphics/grasscontact.h"
 #include "graphics/hizoccluders.h"
 #include "graphics/lampcontact.h"
+#include "graphics/specularaa.h"
+#include "physics/worldwind.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <string_view>
 
 #include "graphics/shaders.h"
+#include "graphics/globalsopt.h"
 #include "graphics/sky/sky.h"
 #include "worldview.h"
 
@@ -46,7 +49,8 @@ SceneGlobals::SceneGlobals() {
   vsmDbg      = device.image2d(Tempest::TextureFormat::R32U, 64, 64);
 
   const uint32_t noBorder[4] = {};
-  grassBorderNone = device.ssbo(noBorder,sizeof(noBorder));
+  grassBorderNone    = device.ssbo(noBorder,sizeof(noBorder));
+  landscapeSeamsNone = device.ssbo(noBorder,sizeof(noBorder));
 
   for(uint8_t lay=0; lay<V_Count; ++lay) {
     uboGlobal[lay] = device.ssbo(nullptr,sizeof(UboGlobal));
@@ -151,9 +155,15 @@ void SceneGlobals::setViewLwc(const Tempest::Matrix4x4& view, const Tempest::Mat
     uboGlobalCpu.viewShadowLwc[i] = sh[i];
   }
 
-void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc) {
+void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc, Tempest::Point pageOrigin) {
+  static_assert(sizeof(Tempest::Point)==8, "std140: ivec2 is 8 bytes");
+  static_assert(offsetof(UboGlobal, viewFlags2)==offsetof(UboGlobal, grassGroundParts)+4,
+                "std140: viewFlags2 occupies the 4-byte slot between grassGroundParts and vsmPageOrigin");
+  static_assert(offsetof(UboGlobal, vsmPageOrigin)==offsetof(UboGlobal, grassGroundParts)+8,
+                "std140: vsmPageOrigin shares the trailing 16-byte slot with grassGroundParts");
   uboGlobalCpu.viewVirtualShadow    = view;
   uboGlobalCpu.viewVirtualShadowLwc = viewLwc;
+  uboGlobalCpu.vsmPageOrigin        = pageOrigin;
 
   auto vsmMat = uboGlobalCpu.viewVirtualShadowLwc;
   vsmMat.mul(uboGlobalCpu.viewProjectLwcInv);
@@ -210,7 +220,8 @@ void SceneGlobals::setTaaFrame(bool taa, bool lampTaa, uint32_t frame) {
   uboGlobalCpu.viewFlags = (taa ? VF_TAA : 0) | (hairDebug ? VF_HAIR_DEBUG : 0) | (LampContact::enabled() ? VF_LAMP_CONTACT : 0) |
                            (ContactAo::enabled() ? VF_CONTACT_AO : 0) | (grassDrawn && GrassContact::enabled() ? VF_GRASS_CONTACT : 0) |
                            (CrownLight::mode()==CrownLight::Mask ? VF_CROWN_MASK : 0) |
-                           (HiZOccluders::skipCrowns() ? VF_HIZ_NO_CANOPY : 0) | (hizPrecise ? VF_HIZ_PRECISE : 0);
+                           (HiZOccluders::skipCrowns() ? VF_HIZ_NO_CANOPY : 0) | (hizPrecise ? VF_HIZ_PRECISE : 0) |
+                           (SpecularAa::enabled() ? VF_SPECULAR_AA : 0);
   }
 
 void SceneGlobals::setMotion(bool enabled, const Tempest::Matrix4x4& reprojectClip,
@@ -260,6 +271,154 @@ void SceneGlobals::setVsmStudy(uint32_t bits) {
   uboGlobalCpu.vsmStudy = bits;
   }
 
+void SceneGlobals::setReflectionsFlags(bool probeSpecular, bool surfaceRefl) {
+  uboGlobalCpu.viewFlags &= ~(VF_PROBE_SPECULAR | VF_SURFACE_REFL);
+  if(probeSpecular)
+    uboGlobalCpu.viewFlags |= VF_PROBE_SPECULAR;
+  if(surfaceRefl)
+    uboGlobalCpu.viewFlags |= VF_SURFACE_REFL;
+  }
+
+void SceneGlobals::setSkinSss(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_SKIN_SSS;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_SKIN_SSS;
+  }
+
+void SceneGlobals::setParallax(bool enabled, float scaleMul) {
+  static_assert(offsetof(UboGlobal, pomParams)%16==0, "std140: vec4 pomParams starts at 16 bytes");
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_PARALLAX;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_PARALLAX;
+  uboGlobalCpu.pomParams.x = std::clamp(scaleMul, 0.f, 4.f);
+  }
+
+void SceneGlobals::setWaterShore(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_WATER_SHORE;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_WATER_SHORE;
+  }
+
+void SceneGlobals::setLandscapeBlend(bool seamEnabled, bool cliffEnabled) {
+  if(seamEnabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_LANDSCAPE_BLEND;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_LANDSCAPE_BLEND;
+  if(cliffEnabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_LANDSCAPE_CLIFF;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_LANDSCAPE_CLIFF;
+  }
+
+void SceneGlobals::setFoliageAuto(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_FOLIAGE_AUTO;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_FOLIAGE_AUTO;
+  }
+
+void SceneGlobals::setWindowAuto(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_WINDOW_AUTO;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_WINDOW_AUTO;
+  }
+
+void SceneGlobals::setHearthFire(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_HEARTH_FIRE;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_HEARTH_FIRE;
+  }
+
+void SceneGlobals::setWaterfalls(bool enabled,
+                                 const std::array<Tempest::Vec4, 4>& plunges,
+                                 const std::array<Tempest::Vec4, 4>& plungeDirs) {
+  static_assert(offsetof(UboGlobal, waterfallPlunge)==offsetof(UboGlobal, grassBenderPrev)+16,
+                "std140: vec4 waterfallPlunge[4] follows grassBenderPrev at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, waterfallPlungeDir)==offsetof(UboGlobal, waterfallPlunge)+64,
+                "std140: vec4 waterfallPlungeDir[4] follows waterfallPlunge at 16-byte alignment");
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_WATERFALLS;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_WATERFALLS;
+  for(size_t i = 0; i < 4; ++i) {
+    uboGlobalCpu.waterfallPlunge[i]    = enabled ? plunges[i]    : Tempest::Vec4{};
+    uboGlobalCpu.waterfallPlungeDir[i] = enabled ? plungeDirs[i] : Tempest::Vec4{};
+    }
+  }
+
+void SceneGlobals::setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind) {
+  static_assert(offsetof(UboGlobal, cloudParams)==offsetof(UboGlobal, pomParams)+16,
+                "std140: vec4 cloudParams follows pomParams at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, cloudWind)==offsetof(UboGlobal, cloudParams)+16,
+                "std140: vec4 cloudWind follows cloudParams at 16-byte alignment");
+  uboGlobalCpu.cloudParams = params;
+  uboGlobalCpu.cloudWind   = wind;
+  }
+
+void SceneGlobals::setGrassBender(const Tempest::Vec3& pos, float radiusCm) {
+  static_assert(offsetof(UboGlobal, grassBender)==offsetof(UboGlobal, cloudWind)+16,
+                "std140: vec4 grassBender follows cloudWind at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, grassBenderPrev)==offsetof(UboGlobal, grassBender)+16,
+                "std140: vec4 grassBenderPrev follows grassBender at 16-byte alignment");
+  const Tempest::Vec4 next(pos.x, pos.y, pos.z, radiusCm);
+  const float dx = pos.x - uboGlobalCpu.grassBender.x;
+  const float dy = pos.y - uboGlobalCpu.grassBender.y;
+  const float dz = pos.z - uboGlobalCpu.grassBender.z;
+  const bool continuous = grassBenderValid && radiusCm>0.f && uboGlobalCpu.grassBender.w>0.f &&
+                          (dx*dx + dy*dy + dz*dz) < (400.f*400.f);
+  uboGlobalCpu.grassBenderPrev = continuous ? uboGlobalCpu.grassBender : next;
+  uboGlobalCpu.grassBender     = next;
+  grassBenderValid             = (radiusCm > 0.f);
+  }
+
+void SceneGlobals::setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex) {
+  static_assert(offsetof(UboGlobal, envField)==offsetof(UboGlobal, waterfallPlungeDir)+64,
+                "std140: vec4 envField follows waterfallPlungeDir at 16-byte alignment");
+  uboGlobalCpu.envField = params;
+  envFieldTex           = tex;
+  }
+
+void SceneGlobals::setRiverFlow(bool enabled,
+                                const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
+                                const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex) {
+  static_assert(offsetof(UboGlobal, riverFlow)==offsetof(UboGlobal, worldWindPrev)+16,
+                "std140: vec4 riverFlow follows worldWindPrev at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, riverSim)==offsetof(UboGlobal, riverFlow)+16,
+                "std140: vec4 riverSim follows riverFlow at 16-byte alignment");
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_RIVER_FLOW;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_RIVER_FLOW;
+  uboGlobalCpu.riverFlow = enabled ? flowParams : Tempest::Vec4{};
+  uboGlobalCpu.riverSim  = enabled ? simParams  : Tempest::Vec4{};
+  riverFlowTex           = enabled ? flowTex    : nullptr;
+  riverSimTex            = enabled ? simTex     : nullptr;
+  }
+
+void SceneGlobals::setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
+                                    const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex) {
+  static_assert(offsetof(UboGlobal, grassBendGrid)==offsetof(UboGlobal, riverSim)+16,
+                "std140: vec4 grassBendGrid follows riverSim at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, grassBendGridPrev)==offsetof(UboGlobal, grassBendGrid)+16,
+                "std140: vec4 grassBendGridPrev follows grassBendGrid at 16-byte alignment");
+  uboGlobalCpu.grassBendGrid     = curGrid;
+  uboGlobalCpu.grassBendGridPrev = prevGrid;
+  grassBendTex                   = curTex;
+  grassBendPrevTex               = prevTex;
+  }
+
+void SceneGlobals::setAquaticFlora(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_AQUATIC_FLORA;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_AQUATIC_FLORA;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }
@@ -289,7 +448,18 @@ void SceneGlobals::setTime(uint64_t time) {
                                              ran ? uboGlobalCpu.foliageFront.x : front.phase.x,
                                              ran ? uboGlobalCpu.foliageFront.y : front.phase.y);
   uboGlobalCpu.foliageFrontK = front.k;
-  static_assert(offsetof(UboGlobal, foliageActors)%16==0, "std140: vec4 array starts at 16 bytes");
+  static_assert(offsetof(UboGlobal, worldWind)==offsetof(UboGlobal, envField)+16,
+                "std140: vec4 worldWind follows envField at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, worldWindPrev)==offsetof(UboGlobal, worldWind)+16,
+                "std140: vec4 worldWindPrev follows worldWind at 16-byte alignment");
+  const auto ww = WorldWind::frameParams(tickCount, windPeriod, zWindEnabled, windScale, legacyWind);
+  const Tempest::Vec4 wwVec(ww.direction.x, ww.direction.y, ww.basePhase, ww.active ? 1.f : 0.f);
+  uboGlobalCpu.worldWindPrev = next ? uboGlobalCpu.worldWind : wwVec;
+  uboGlobalCpu.worldWind     = wwVec;
+  static_assert(offsetof(UboGlobal, foliageActorCount)==offsetof(UboGlobal, grassBendGridPrev)+16,
+                "std140: foliageActorCount follows grassBendGridPrev at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, foliageActors)==offsetof(UboGlobal, foliageActorCount)+16,
+                "std140: vec4 foliageActors starts at 16 bytes after actor header");
   if(next && time!=foliageTick) {
     uboGlobalCpu.foliageActorPrevCount = uboGlobalCpu.foliageActorCount;
     for(uint32_t i=0; i<uboGlobalCpu.foliageActorCount; ++i)
@@ -343,10 +513,25 @@ Tempest::StorageBuffer SceneGlobals::treeHistoryReferenceUbo() const {
 
 void SceneGlobals::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   static_assert(sizeof(UboGlobal)%sizeof(uint32_t)==0);
+  static_assert(sizeof(UboGlobal)%16==0);
+  static_assert(V_Count==5);
 
-  cmd.setDebugMarker("Update globals");
+  cmd.setDebugMarker(GlobalsOpt::isProfileMarkersEnabled() ? "Globals-ubo" : "Update globals");
   cmd.setFramebuffer({});
-  auto& pso = Shaders::inst().copyBuf;
+  auto& shaders = Shaders::inst();
+  if(GlobalsOpt::isBatchEnabled() && !shaders.copyGlobals.isEmpty()) {
+    const uint32_t vec4Count = GlobalsOpt::uboVec4Count(sizeof(UboGlobal));
+    for(uint8_t lay=0; lay<V_Count; ++lay) {
+      cmd.setBinding(lay,           uboGlobal[lay]);
+      cmd.setBinding(V_Count + lay, uboGlobalPf[fId][lay]);
+      }
+    cmd.setPushData(vec4Count);
+    cmd.setPipeline(shaders.copyGlobals);
+    cmd.dispatch(GlobalsOpt::uboCopyGroupsX(sizeof(UboGlobal)), V_Count, 1);
+    return;
+    }
+
+  auto& pso = shaders.copyBuf;
   for(uint8_t lay=0; lay<V_Count; ++lay) {
     cmd.setBinding(0, uboGlobal[lay]);
     cmd.setBinding(1, uboGlobalPf[fId][lay]);

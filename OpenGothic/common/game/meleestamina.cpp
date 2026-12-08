@@ -13,10 +13,14 @@ float MeleeStamina::attackCost(int strengthRequirement, int talent, bool fists) 
   }
 
 void MeleeStamina::reset(State& state, float maximum, uint64_t now) {
-  state = State{maximum,now,now,false,true};
+  state.current     = maximum;
+  state.lastSpend   = now;
+  state.lastUpdate  = now;
+  state.exhausted   = false;
+  state.initialized = true;
   }
 
-void MeleeStamina::recover(State& state, float maximum, uint64_t now, bool parade) {
+void MeleeStamina::recover(State& state, float maximum, uint64_t now, bool parade, float rateScale) {
   if(!state.initialized) {
     reset(state,maximum,now);
     return;
@@ -24,8 +28,8 @@ void MeleeStamina::recover(State& state, float maximum, uint64_t now, bool parad
   const uint64_t begin = std::max(state.lastUpdate,state.lastSpend+800);
   state.lastUpdate = now;
   state.current = std::min(state.current,maximum);
-  if(!parade && now>begin)
-    state.current = std::min(maximum,state.current+float(now-begin)*.035f);
+  if(!parade && now>begin && rateScale>0.f)
+    state.current = std::min(maximum,state.current+float(now-begin)*.035f*rateScale);
   if(state.current>=.25f*maximum)
     state.exhausted = false;
   }

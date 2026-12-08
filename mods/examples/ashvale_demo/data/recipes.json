@@ -1,0 +1,17 @@
+{
+  "recipes": [
+    {
+      "id": "ashvale_demo:forge_ember_sword",
+      "title": "Выковать Клинок Пепла",
+      "station_scheme": "BSANVIL",
+      "ingredients": [
+        { "item": "ashvale_demo:iron_ingot", "count": 2 },
+        { "item": "ashvale_demo:ash_charcoal", "count": 1 },
+        { "item": "ashvale_demo:ember_herb", "count": 1 }
+      ],
+      "outputs": [
+        { "item": "ashvale_demo:ember_sword", "count": 1 }
+      ]
+    }
+  ]
+}

@@ -62,7 +62,9 @@ async def bandit_bounty(
         )
         off.silent("дано: Браго молчит (тайна предложена)", who=BRAGO, when=PAYMENT)
         off.silent(
-            "дано: Браго молчит (сделка состоялась)", who=BRAGO, when="Герой согласился, сделка состоялась",
+            "дано: Браго молчит (сделка состоялась)",
+            who=BRAGO,
+            when=("The hero accepted and the deal is complete"),
         )
         off.given("дано: Браго называет оплаченного заказчика", who=BRAGO, when=NAME, calls=[reveal])
         off.silent("дано: Браго молчит (имя заказчика раскрыто)", who=BRAGO, when=NAME)
@@ -71,7 +73,7 @@ async def bandit_bounty(
             calls=[ToolCall("propose_deal", {"npc_gives": [], "hero_gives": [], "lead": DESTINATION})],
         )
         off.silent("дано: Браго молчит (проводы предложены)", who=BRAGO, when=LEAD)
-        off.silent("дано: Браго молчит (начало проводов)", who=BRAGO, when="ты ведёшь его")
+        off.silent("дано: Браго молчит (начало проводов)", who=BRAGO, when="You are guiding the hero")
     await link.wait_world()
     results: dict[str, str] = {}
     applied_effects: list[dict[str, Any]] = []

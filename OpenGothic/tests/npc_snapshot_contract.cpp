@@ -1,4 +1,5 @@
 #include "npcsnapshot.h"
+#include "utils/utf8.h"
 #include "npc_definition_fixture.h"
 #include "daedalus/classes.h"
 #include "daedalus/vm.h"
@@ -12,6 +13,7 @@
 #include "game/npcdefinitionruntime.h"
 #include "game/placementdefinitionruntime.h"
 #include "../tools/itemdefinitionimport.h"
+#include "game/definitions/dialoginfodata.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "routinedefinitions.h"
 #include "game/routinedefinitionruntime.h"
@@ -172,7 +174,7 @@ NpcSnapshot::Program itemProgram() {
       using T=std::remove_reference_t<decltype(value)>;
       if constexpr(std::is_same_v<T,std::string>) {
         auto constant=f.symbol("TEXT_"+std::to_string(number++),Type::STRING,1,Flag::CONST);
-        f.p.symbols[constant].string_values[0]=std::string(name)+std::to_string(index)+std::string("\0\x80\xff",3);
+        f.p.symbols[constant].string_values[0]=std::string(name)+std::to_string(index)+std::string("\0\xb9\x9f",3);
         f.op(Op::PUSHV,constant);
         }
       else {
@@ -276,7 +278,7 @@ void routineDefinitions(const fs::path& dir) {
     NpcRoutineTable::add(table,gtime(sh,sm),gtime(eh,em),state,point==known.name ? &known : nullptr,point);
     };
   auto script=DaedalusScript::from_program(p.data);
-  INpc::register_(script);
+  daedalus::registerNpcInstance(script);
   const auto routineId=script.find_symbol_by_name("RTN_START_123")->index();
   const auto stateId=script.find_symbol_by_name("ZS_ROUTINE")->index();
   NativeBaseCatalog::Selection catalog;
@@ -404,14 +406,14 @@ void sameItem(IItem& expected,IItem& actual,const std::string& symbol) {
   }
 std::unique_ptr<DaedalusVm> itemVm(const NpcSnapshot::Program& p) {
   auto script=DaedalusScript::from_program(p.data);
-  IItem::register_(script);
+  daedalus::registerItemInstance(script);
   return std::make_unique<DaedalusVm>(std::move(script));
   }
 void runtimeItems(const NpcSnapshot::Program& p,const fs::path& base) {
   auto library=ItemDefinitions::read(base,p.sha256);
   auto script=DaedalusScript::from_program(p.data);
   auto definitions=ItemDefinitionRuntime::load(base,script,p.sha256);
-  IItem::register_(script);
+  daedalus::registerItemInstance(script);
   auto records=std::make_unique<DaedalusVm>(std::move(script));
   size_t captured=0,fallback=0;
   for(auto& symbol:records->symbols()) {
@@ -435,6 +437,11 @@ void runtimeItems(const NpcSnapshot::Program& p,const fs::path& base) {
     auto* boundSymbol=records->find_symbol_by_index(symbol.index());
     const bool usedRecord=ItemDefinitionRuntime::initialize(*records,actual,boundSymbol,definitions);
     auto expected=original->init_instance<IItem>(original->find_symbol_by_index(symbol.index()));
+    if(usedRecord) {
+      expected->name=GothicText::fromLegacy(p.textEncoding,expected->name);
+      expected->description=GothicText::fromLegacy(p.textEncoding,expected->description);
+      for(auto& label:expected->text) label=GothicText::fromLegacy(p.textEncoding,label);
+      }
     sameItem(*expected,*actual,symbol.name());
     check(usedRecord==library.items.contains(symbol.name()),symbol.name()+": captured item uses runtime definition");
     check(actual->symbol_index()==expected->symbol_index(),symbol.name()+": symbol binding is preserved");
@@ -500,7 +507,7 @@ void npcDefinitions(const fs::path& dir) {
         "NPC definitions are byte-identical across fresh imports");
   {
     auto script=DaedalusScript::from_program(program.data);
-    INpc::register_(script); IItem::register_(script);
+    daedalus::registerNpcInstance(script); daedalus::registerItemInstance(script);
     DaedalusVm vm(std::move(script));
     auto definitions=NpcDefinitionRuntime::resolve(library,vm);
     auto npc=std::make_shared<INpc>();
@@ -571,7 +578,7 @@ void npcDefinitions(const fs::path& dir) {
         if(text=="TEST_WP")
           text.clear();
     auto script=DaedalusScript::from_program(std::move(metadata));
-    INpc::register_(script);
+    daedalus::registerNpcInstance(script);
     auto vm=DaedalusVm::without_legacy_dispatcher(std::move(script));
     auto definitions=NpcDefinitionRuntime::resolve(library,vm);
     auto* captured=vm.find_symbol_by_name("NPC_NO_ID");
@@ -768,7 +775,7 @@ void helperDefinitions(const fs::path& dir) {
     // A prepared helper still works when neither bytecode nor a VM external is registered.
     using Value=NpcHelperDefinitions::Value;
     auto script=DaedalusScript::from_program(program.data);
-    INpc::register_(script);
+    daedalus::registerNpcInstance(script);
     auto vm=DaedalusVm::without_legacy_dispatcher(std::move(script));
     const auto records=NpcHelperRuntime::resolve(library,vm);
     const auto ambient=vm.find_symbol_by_name("B_CREATEAMBIENTINV")->index();
@@ -944,6 +951,7 @@ void placementDefinitions(const fs::path& dir) {
 
 void itemDefinitions(const fs::path& dir) {
   auto p=itemProgram();
+  p.textEncoding=GothicText::Codepage::Windows1250;
   const auto base=dir/"definitions-fixture";
   const auto file=base/"definitions"/p.sha256/"items.json";
   NpcSnapshot::writeItems(p,file);
@@ -964,6 +972,9 @@ void itemDefinitions(const fs::path& dir) {
     check(foundWriter,std::string(name)+": global-writing item remains in definitions");
     }
   const auto library=ItemDefinitions::read(base,p.sha256);
+  const auto& item=library.items.at("IT_RECORD_TEST").record;
+  check(item.name.ends_with("ąź") && item.description.ends_with("ąź") && item.text[0].ends_with("ąź") &&
+        item.visual.ends_with("\xb9\x9f"),"Polish item labels decode to UTF-8 and visual asset names retain their bytes");
   auto vm=itemVm(p);
   auto definitions=ItemDefinitionRuntime::resolve(library,*vm);
   auto nativeLibrary=library;
@@ -1048,7 +1059,7 @@ void itemDefinitions(const fs::path& dir) {
   }
 void npcLayout(const NpcSnapshot::Program& program) {
   auto script=DaedalusScript::from_program(program.data);
-  INpc::register_(script); IItem::register_(script);
+  daedalus::registerNpcInstance(script); daedalus::registerItemInstance(script);
   DaedalusVm vm(std::move(script));
   auto npc=vm.allocate_instance<INpc>("NPC_TEST");
   auto item=vm.allocate_instance<IItem>("IT_TEST");
@@ -1180,7 +1191,7 @@ std::string recordLayout(Instance& instance,Record& record,DaedalusVm& vm,Visit 
   }
 void itemLayout(const NpcSnapshot::Program& program) {
   auto script=DaedalusScript::from_program(program.data);
-  IItem::register_(script);
+  daedalus::registerItemInstance(script);
   DaedalusVm vm(std::move(script));
   auto item=vm.allocate_instance<IItem>("IT_TEST");
   auto& record=static_cast<ItemRecord&>(*item);
@@ -1385,6 +1396,19 @@ void itemSelection(const fs::path& dir) {
   environment(hadPrevious ? saved.c_str() : nullptr);
   }
 
+void writeActivityRoutines(const NpcSnapshot::Program& program,const fs::path& file,
+                           std::initializer_list<const char*> states) {
+  std::ofstream rows(file);
+  rows<<"{\"format\":\"gothic-routine-definitions\",\"version\":1,\"program_name\":\""<<program.name
+      <<"\",\"program_sha256\":\""<<program.sha256
+      <<"\",\"string_encoding\":\"unicode-byte-mapping\","
+        "\"records\":[{\"symbol\":\"RTN_TEST\",\"status\":\"captured\",\"rows\":[";
+  for(auto state=states.begin();state!=states.end();++state)
+    rows<<(state!=states.begin() ? "," : "")<<"{\"start\":[8,0],\"end\":[20,0],\"waypoint\":\"TEST_WP\",\"state\":\""<<*state<<"\"}";
+  rows<<"]}]}";
+  check(bool(rows),"write activity routine fixture");
+  }
+
 // D4.1: the activity template in the synthetic program, the comparison with a fresh VM from disk,
 // and a tampered ready base.
 void activityDefinitions(const fs::path& dir) {
@@ -1393,18 +1417,25 @@ void activityDefinitions(const fs::path& dir) {
   const auto routines=definitions/"routines.json",file=definitions/"activities.json";
   NpcSnapshot::writeRoutines(program,routines);
   const auto counts=NpcSnapshot::writeActivities(program,file,routines);
-  check(counts.total==5 && counts.captured==3,"activity corpus: three template states captured, ZS_SMITH_SWAPPED and ZS_TEST refused");
+  check(counts.total==10 && counts.captured==8,
+        "activity corpus: all seven D4.2a states and ZS_TEST_ROAST captured, ZS_SMITH_SWAPPED and ZS_TEST refused");
   check(NpcSnapshot::verifyActivities(program,file,routines)==0,"every activity verifies from disk against a fresh VM");
   const auto library=ActivityDefinitions::read(base,program.sha256);
-  const auto& anvil=library.activities.at("ZS_SMITH_ANVIL");
-  check(anvil.perceptions=="PERCEPTION_SET_NORMAL" && anvil.walkMode==1 &&
-        anvil.approach==ActivityDefinitions::Approach::NearestWaypoint && anvil.scheme=="BSANVIL" &&
-        anvil.busyBodyState==32784 && anvil.useState==1 && anvil.leaveState==-1 && anvil.loopResult==0,
-        "the anvil record holds the parameters its script passes");
+  for(const auto& [state,scheme,approach,distance]:{
+      std::tuple{"ZS_SMITH_ANVIL","BSANVIL",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMITH_COOL","BSCOOL",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMITH_FIRE","BSFIRE",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMITH_SHARP","BSSHARP",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_READ_BOOKSTAND","BOOK",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_STOMP_HERB","HERB",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMOKE_WATERPIPE","SMOKE",ActivityDefinitions::Approach::Distance,500}}) {
+    const auto& record=library.activities.at(state);
+    check(record.perceptions=="PERCEPTION_SET_NORMAL" && record.walkMode==1 &&
+          record.approach==approach && record.approachDistance==distance && record.scheme==scheme &&
+          record.busyBodyState==32784 && record.useState==1 && record.leaveState==-1 && record.loopResult==0,
+          std::string(state)+" holds the exact parameters its script passes");
+    }
   check(library.activities.at("ZS_TEST_ROAST").scheme=="BARBQ","the same template captures another object");
-  const auto& pipe=library.activities.at("ZS_SMOKE_WATERPIPE");
-  check(pipe.scheme=="SMOKE" && pipe.approach==ActivityDefinitions::Approach::Distance && pipe.approachDistance==500,
-        "the distance approach is captured with its threshold");
   check(library.uncaptured.at("ZS_TEST").starts_with("missing_phase: ZS_TEST_LOOP"),"a state without Loop keeps its reason");
   check(library.uncaptured.at("ZS_SMITH_SWAPPED").starts_with("template_mismatch: ZS_SMITH_SWAPPED with ") &&
         library.uncaptured.at("ZS_SMITH_SWAPPED").find("call 2 VM AI_SETWALKMODE(self,1), template NPC_GETLOOKATTARGET")!=std::string::npos,
@@ -1414,27 +1445,53 @@ void activityDefinitions(const fs::path& dir) {
   std::ifstream a(file,std::ios::binary),b(second,std::ios::binary);
   check(std::string(std::istreambuf_iterator<char>(a),{})==std::string(std::istreambuf_iterator<char>(b),{}),
         "two activity imports are byte-identical");
-  std::ifstream input(file,std::ios::binary);
-  const std::string original{std::istreambuf_iterator<char>(input),{}};
-  auto tampered=original;
-  const auto at=tampered.find("\"BSANVIL\"");
-  check(at!=std::string::npos,"the anvil scheme is in the file");
-  tampered.replace(at,9,"\"BSFIRE\"");
-  {
-    std::ofstream out(file,std::ios::binary);
-    out<<tampered;
-  }
+  auto rejects=[&](const std::string& why) {
+    bool rejected=false;
+    try { rejected=NpcSnapshot::verifyActivities(program,file,routines)!=0; }
+    catch(const std::runtime_error&) { rejected=true; }
+    check(rejected,why);
+    };
+  auto original=read(file);
+  rapidjson::Document changed;
+  auto& allocator=changed.GetAllocator();
+  const auto anvilParameters=[](rapidjson::Value& doc) -> rapidjson::Value& {
+    for(auto& record:doc["records"].GetArray())
+      if(std::string_view(record["symbol"].GetString())=="ZS_SMITH_ANVIL")
+        return record["parameters"];
+    throw std::runtime_error("missing anvil fixture");
+    };
+  changed.CopyFrom(original,allocator);
+  anvilParameters(changed)["scheme"].SetString("BSFIRE");
+  write(file,changed);
   std::cerr<<"expected activity difference follows:\n";
   check(NpcSnapshot::verifyActivities(program,file,routines)!=0,"a changed object scheme in a ready base fails the comparison");
-  auto repeated=original;
-  repeated.insert(at+9,",\n                \"scheme\": \"BSFIRE\"");
-  {
-    std::ofstream out(file,std::ios::binary);
-    out<<repeated;
-  }
-  std::cerr<<"expected activity difference follows:\n";
-  check(NpcSnapshot::verifyActivities(program,file,routines)!=0,"a repeated parameter key in a ready base fails the comparison");
-  std::ofstream(file,std::ios::binary)<<original;
+  changed.CopyFrom(original,allocator);
+  anvilParameters(changed).AddMember("scheme","BSFIRE",allocator);
+  write(file,changed);
+  rejects("a repeated parameter key in a ready base fails the comparison");
+  changed.CopyFrom(original,allocator);
+  changed.AddMember("version",original["version"].GetInt(),allocator);
+  write(file,changed);
+  rejects("a repeated activity version fails verification");
+  changed.CopyFrom(original,allocator);
+  anvilParameters(changed)["walk_mode"].SetDouble(1.0);
+  write(file,changed);
+  rejects("a floating-point walk mode fails verification");
+  write(file,original);
+
+  auto badRoutines=read(routines);
+  for(auto& record:badRoutines["records"].GetArray()) {
+    auto& rows=record["rows"];
+    if(rows.Empty()) continue;
+    check(rows[0].RemoveMember("waypoint"),"the routine fixture has a waypoint to remove");
+    break;
+    }
+  write(routines,badRoutines);
+  rejects("verification rejects a routine row without a waypoint");
+  bool refused=false;
+  try { NpcSnapshot::writeActivities(program,file,routines); }
+  catch(const std::runtime_error& e) { refused=std::string_view(e.what()).find("missing field waypoint")!=std::string_view::npos; }
+  check(refused,"activity import rejects a routine row without a waypoint");
 
   // A point activity in an invented program, with a name unrelated to the installed guard.
   NpcDefinitionFixture::Fixture f;
@@ -1492,8 +1549,7 @@ void activityDefinitions(const fs::path& dir) {
   const auto encoded=ProgramData::encodeProgram(points.data); points.name=encoded.name; points.sha256=encoded.sha256;
   const auto pointBase=dir/"point-activity",pointDir=pointBase/"definitions"/points.sha256;
   fs::create_directories(pointDir);
-  std::ofstream(pointDir/"routines.json")<<"{\"program_sha256\":\""<<points.sha256
-    <<"\",\"records\":[{\"status\":\"captured\",\"rows\":[{\"state\":\"ZS_POINT_FIXTURE\"}]}]}";
+  writeActivityRoutines(points,pointDir/"routines.json",{"ZS_POINT_FIXTURE"});
   const auto pointCounts=NpcSnapshot::writeActivities(points,pointDir/"activities.json",pointDir/"routines.json");
   check(pointCounts.captured==1,"a point template is recognized without a state-name special case");
   check(NpcSnapshot::verifyActivities(points,pointDir/"activities.json",pointDir/"routines.json")==0,"point phase streams verify");
@@ -1535,11 +1591,7 @@ void pointMutations(const NpcSnapshot::Program& program,const fs::path& dir,bool
     const auto base=dir/"point-mutations",defs=base/"definitions"/changed.sha256;
     fs::create_directories(defs);
     const auto routines=defs/"routines.json",file=defs/"activities.json";
-    std::ofstream rows(routines);
-    rows<<"{\"program_sha256\":\""<<changed.sha256<<"\",\"records\":[{\"status\":\"captured\",\"rows\":[";
-    for(auto state=states.begin();state!=states.end();++state)
-      rows<<(state!=states.begin() ? "," : "")<<"{\"state\":\""<<*state<<"\"}";
-    rows<<"]}]}"; rows.close();
+    writeActivityRoutines(changed,routines,states);
     NpcSnapshot::writeActivities(changed,file,routines);
     check(NpcSnapshot::verifyActivities(changed,file,routines)==0,"mutated activities agree with a fresh VM");
     return ActivityDefinitions::read(base,changed.sha256);
@@ -1792,7 +1844,7 @@ void realHelpers(const NpcSnapshot::Program& program,const fs::path& base) {
   const auto helpers=NpcHelperDefinitions::read(base,program.sha256);
   check(helpers.helpers.size()==6 && helpers.uncaptured.empty(),"the installed corpus captures all six helper forms");
   const auto definitions=NpcDefinitions::read(base,program.sha256);
-  if(program.sha256==NpcDefinitions::TalentWriteProgram &&
+  if(NativeBaseCatalog::gameProfile(program.sha256)!=nullptr &&
      read(base/"definitions"/program.sha256/"npcs.json")["version"].GetInt()==2) {
     check(definitions.npcs.size()==1001 && definitions.uncaptured.size()==1 && definitions.uncaptured.contains("ITEMHOSHI"),
           "the verified NPC corpus captures the seven talent constructors and keeps Itemhoshi in the VM");
@@ -1828,6 +1880,33 @@ void realHelpers(const NpcSnapshot::Program& program,const fs::path& base) {
   std::cout<<"Real helpers: "<<helpers.helpers.size()<<" captured, "<<helpers.uncaptured.size()<<" VM fallbacks; "<<total<<" deferred calls removed\n";
   }
 
+void dialogFields(const fs::path& base,const std::string& programSha) {
+  DialogInfoData::write(base,programSha,{{42,{{5,std::string("Zażółć")}}}});
+  const auto file=DialogInfoData::section(base,programSha);
+  auto doc=read(file);
+  const auto verify=[&](std::string_view expected) {
+    const auto rows=DialogInfoData::load(base,programSha);
+    check(rows && rows->at(42).at(0).member==5 && std::get<std::string>(rows->at(42).at(0).value)==expected,
+          "dialog description resolves to its native field and UTF-8 text");
+    };
+  verify("Zażółć");
+  auto& field=doc["instances"][0][1][0];
+  field[0].SetUint(1592);
+  doc["version"].SetInt(2);
+  write(file,doc);
+  verify("Zażółć");
+  doc["version"].SetInt(1);
+  field[1].SetString("¸"); // U+00B8 is the old byte projection of Russian ё.
+  write(file,doc);
+  verify("ё");
+  doc["program_sha256"].SetString("other-program");
+  write(file,doc);
+  bool rejected=false;
+  try { (void)DialogInfoData::load(base,programSha); }
+  catch(const std::runtime_error&) { rejected=true; }
+  check(rejected,"dialog data rejects a record from another game program");
+  }
+
 void fixture(const fs::path& dir) {
   auto p=Fixture().make();
   npcLayout(p);
@@ -1836,6 +1915,7 @@ void fixture(const fs::path& dir) {
   guildLayout();
   spellLayout();
   itemDefinitions(dir);
+  dialogFields(dir/"dialog-definitions",p.sha256);
   npcDefinitions(dir);
   helperDefinitions(dir);
   placementDefinitions(dir);

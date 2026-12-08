@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -14,10 +13,11 @@
 #include "npcfind.h"
 #include "physics/dynamicworld.h"
 #include "settings.h"
+#include "utils/ascii.h"
 #include "world/benchhooks.h"
-#include "textcodec.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
+#include "world/records/npcrecord.h"
 #include "world/waypoint.h"
 
 #include "aibridge_impl.h"
@@ -56,22 +56,22 @@ void AiBridge::Impl::runDebug() {
   const auto cmd  = std::move(debugCmd);
   const auto slot = std::move(debugSlot);
   debugReq.clear();
-  auto& gothic = Gothic::inst();
-  if(gothic.checkLoading()!=Gothic::LoadState::Idle) {
+  auto& host = GameHost::inst();
+  if(host.loadState()!=GameHost::LoadState::Idle) {
     sendResult(req,false,"busy loading or saving");
     return;
     }
   if(cmd=="save") {
     // the game refuses to save during dialogs and cutscenes
-    if(gothic.isInDialog() || (gothic.world()!=nullptr && gothic.world()->currentCs()!=nullptr)) {
+    if(host.isInDialog() || (host.activeWorld()!=nullptr && host.activeWorld()->currentCs()!=nullptr)) {
       sendResult(req,false,"cannot save now (dialog or cutscene)");
       return;
       }
-    gothic.save(slot,"AI test");
-    sendResult(req,gothic.checkLoading()==Gothic::LoadState::Saving,"save did not start");
+    host.gameSave(slot,"AI test");
+    sendResult(req,host.loadState()==GameHost::LoadState::Saving,"save did not start");
     }
   else if(cmd=="load") {
-    gothic.load(slot);
+    host.gameLoad(slot);
     sendResult(req,true,"");
     }
   else {
@@ -82,7 +82,7 @@ void AiBridge::Impl::runDebug() {
 void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
   const auto req   = JsonRead::str(msg,"req");
   const auto cmd   = JsonRead::str(msg,"cmd");
-  World*     world = Gothic::inst().world();
+  World*     world = GameHost::inst().activeWorld();
   Npc*       pl    = world!=nullptr ? world->player() : nullptr;
   if(world==nullptr || pl==nullptr) {
     sendResult(req,false,"no world loaded");
@@ -184,8 +184,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     // a creature next to an npc (or the player): monsters for tests of threats
     std::string inst(JsonRead::str(msg,"instance"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto   id   = world->script().storyNpcId(inst);
+      c = GothicText::asciiUpper(c);
+    const auto   id   = AiNpc::npcInstanceId(*world,inst);
     const auto   near = JsonRead::str(msg,"near");
     Npc*         at   = near.empty() ? pl : npcBySymbol(*world,near);
     if(!id || at==nullptr) {
@@ -273,13 +273,17 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
   if(cmd=="own_npc") {
     // Make a persistent director NPC from the named archetype.
     std::string why;
-    auto& script=world->script();
-    const auto id=script.addDirectorNpcSymbol(JsonRead::str(msg,"npc"),JsonRead::str(msg,"like"),why);
+    auto* script = world->rules().storyHost();
+    if(script==nullptr) {
+      sendResult(req,false,"no story script");
+      return;
+      }
+    const auto id = script->addDirectorNpcSymbol(JsonRead::str(msg,"npc"),JsonRead::str(msg,"like"),why);
     if(!id) {
       sendResult(req,false,why);
       return;
       }
-    const std::string name(script.storyNpcName(*id));
+    const std::string name(script->storyNpcName(*id));
     const auto wp  = JsonRead::str(msg,"waypoint");
     Npc*       npc = nullptr;
     if(!wp.empty()) {
@@ -304,7 +308,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     // {npc, index: its symbol, name: as the game shows it}
     rapidjson::StringBuffer                    buf;
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
-    const auto                                 shown = TextCodec::toUtf8(npc->displayName());
+    const auto                                 shown = npc->displayName();
     w.StartObject();
     w.Key("npc");   w.String(name.data(),rapidjson::SizeType(name.size()));
     w.Key("index"); w.Uint(*id);
@@ -331,7 +335,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     pl->setPosition(pos);
     pl->setDirection(at->position()-pos);
     pl->updateTransform();
-    if(auto c = Gothic::inst().camera())
+    if(auto c = GameServices::inst().camera())
       c->reset(pl);
     sendResult(req,true,"");
     return;
@@ -386,7 +390,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       sendResult(req,false,"unknown npc");
       return;
       }
-    world->script().skipImportantInfos(*npc,*pl);
+    if(auto* sh = world->rules().storyHost())
+      sh->skipImportantInfos(*npc,*pl);
     sendResult(req,true,"");
     return;
     }
@@ -518,7 +523,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
   if(cmd=="type") {
     // a line typed into the input line and sent
     sendResult(req,true,"");
-    submitChat(TextCodec::fromUtf8(JsonRead::str(msg,"text")));
+    submitChat(std::string(JsonRead::str(msg,"text")));
     return;
     }
   if(cmd=="waypoints") {
@@ -560,8 +565,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     // the player gets an item and puts it on (armor of another guild, for the npc's eyes)
     std::string inst(JsonRead::str(msg,"item"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto id = world->script().findItemInstance(inst);
+      c = GothicText::asciiUpper(c);
+    const auto id = AiNpc::findItemInstance(*world,inst);
     if(!id) {
       sendResult(req,false,"unknown item " + inst);
       return;
@@ -576,8 +581,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     // the player throws a thing down, as with the game's own key (v22): he is given it first if he has none
     std::string inst(JsonRead::str(msg,"item"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto id = world->script().findItemInstance(inst);
+      c = GothicText::asciiUpper(c);
+    const auto id = AiNpc::findItemInstance(*world,inst);
     if(!id) {
       sendResult(req,false,"unknown item " + inst);
       return;
@@ -595,8 +600,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     // stays unowned; no test-only owner is manufactured here.
     std::string inst(JsonRead::str(msg,"item"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto id = world->script().findItemInstance(inst);
+      c = GothicText::asciiUpper(c);
+    const auto id = AiNpc::findItemInstance(*world,inst);
     if(!id) {
       sendResult(req,false,"unknown item " + inst);
       return;
@@ -620,8 +625,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     Npc* npc = npcBySymbol(*world,JsonRead::str(msg,"npc"));
     std::string inst(JsonRead::str(msg,"item"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto id = world->script().findItemInstance(inst);
+      c = GothicText::asciiUpper(c);
+    const auto id = AiNpc::findItemInstance(*world,inst);
     if(npc==nullptr || npc==pl || npc->isDead() || !id) {
       sendResult(req,false,npc==nullptr ? "unknown npc" : "unknown item or unavailable npc");
       return;
@@ -673,7 +678,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       return;
       }
     bool vulnerable = false;
-    for(size_t i=0; i<daedalus::DamageType::NUM; ++i)
+    for(size_t i=0; i<DamageType::NUM; ++i)
       if((weapon->handle().damage_type&(1<<i))!=0 && victim->handle().protection[i]>=0)
         vulnerable = true;
     if(!vulnerable) {
@@ -701,8 +706,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     // the hero picks up the nearest such thing lying within `distance` cm (v29), as with the game's own key
     std::string inst(JsonRead::str(msg,"item"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto id = world->script().findItemInstance(inst);
+      c = GothicText::asciiUpper(c);
+    const auto id = AiNpc::findItemInstance(*world,inst);
     if(!id) {
       sendResult(req,false,"unknown item " + inst);
       return;
@@ -730,8 +735,8 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     Interactive* chest = NpcChests::find(*world,JsonRead::str(msg,"chest"));
     std::string  inst(JsonRead::str(msg,"item"));
     for(auto& c:inst)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto id = world->script().findItemInstance(inst);
+      c = GothicText::asciiUpper(c);
+    const auto id = AiNpc::findItemInstance(*world,inst);
     if(chest==nullptr || !id) {
       sendResult(req,false,chest==nullptr ? "no such chest" : "unknown item " + inst);
       return;
@@ -780,22 +785,20 @@ void AiBridge::Impl::onDialogDebug(World* world, const rapidjson::Value& msg) {
     rapidjson::StringBuffer                    buf;
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
     w.StartArray();
-    if(Gothic::inst().dialogEntriesFn)
-      for(auto& e : Gothic::inst().dialogEntriesFn()) {
-        auto text = TextCodec::toUtf8(e);
+    if(GameHost::inst().dialogEntriesFn)
+      for(const auto& text : GameHost::inst().dialogEntriesFn())
         w.String(text.data(),rapidjson::SizeType(text.size()));
-        }
     w.EndArray();
     sendResult(req,true,"",std::string_view(buf.GetString(),buf.GetSize()));
     return;
     }
   if(cmd=="menu_pick") {
     // picks the entry with this text, as the player does with the keys
-    const auto text    = TextCodec::fromUtf8(JsonRead::str(msg,"text"));
-    auto       entries = Gothic::inst().dialogEntriesFn ? Gothic::inst().dialogEntriesFn() : std::vector<std::string>();
+    const auto text    = std::string(JsonRead::str(msg,"text"));
+    auto       entries = GameHost::inst().dialogEntriesFn ? GameHost::inst().dialogEntriesFn() : std::vector<std::string>();
     auto       at      = std::find(entries.begin(),entries.end(),text);
-    const bool ok      = at!=entries.end() && Gothic::inst().dialogPickFn &&
-                         Gothic::inst().dialogPickFn(size_t(at-entries.begin()));
+    const bool ok      = at!=entries.end() && GameHost::inst().dialogPickFn &&
+                         GameHost::inst().dialogPickFn(size_t(at-entries.begin()));
     sendResult(req,ok,"the window does not offer it now");
     return;
     }

@@ -270,7 +270,7 @@ async def test_rumors_on_the_game_clock(graph, monkeypatch):
         heard = {f["to"]: f for f in chronicle.facts("rumor")}
         assert set(heard) == {HILDA, VINO}
         trust = Trust(chronicle)
-        assert "ты слышал, что он обманул других: Лобарт («Убрать поле репы», со слов: Хильда)" in (
+        assert "You heard that he deceived others: Лобарт («Убрать поле репы», as reported by Хильда)" in (
             trust.situation(VINO) or ""
         )
         assert "Слух (со слов: Хильда): герой обманул человека по имени Лобарт — уверял" in str(
@@ -510,7 +510,7 @@ def test_justified_murder_upgrades_known_news_and_keeps_its_source_on_reload(gra
     assert (upgraded["excuse"], upgraded["excuse_by"], upgraded["excuse_by_name"]) == (
         "fought", HILDA, "Хильда",
     )
-    assert "Хильда говорит:" in notes[-1] and "дрался с ним" in notes[-1]
+    assert "Хильда says:" in notes[-1] and "fought him" in notes[-1]
     assert rumor.known[LOBART] == 1
     assert r.tell(rumor, HILDA, LOBART) == "no"
     assert r.tell(rumor, LOBART, ANDRE) == "told"
@@ -810,7 +810,7 @@ def test_retold_rumor_keeps_said(graph, monkeypatch):
     deals.chronicle = type("C", (), {"facts": lambda self, kind=None: facts})()
     known, _, _ = deals.lies_of(VINO)
     assert known[rumor.key].words(VINO) == (
-        "обманул человека по имени Лобарт: сказал «Убрать поле репы», а это неправда"
+        "lied to Лобарт by saying “Убрать поле репы”"
     )
     r2, _, facts2 = _rumors(s)
     r2.spread(DAY + _h(9), DAY + _h(23))
@@ -1141,6 +1141,6 @@ def test_hilda_calls_a_character_she_knows_by_name():
 
     garet = _person("DIR_NPC_1", "Гарет", (_h(6), _h(21), CITY))
     look = Look(id="DIR_NPC_1", name="Гарет", distance=150)
-    for bonds, label in (({}, "незнакомец"), ({"DIR_NPC_1": {HILDA: "берёт у неё молоко"}}, "Гарет")):
+    for bonds, label in (({}, "a stranger"), ({"DIR_NPC_1": {HILDA: "берёт у неё молоко"}}, "Гарет")):
         s = Social([*PEOPLE, garet], None, bonds=bonds)
         assert PerceptionDesk(Link(), social=lambda s=s: s).label(HILDA, look) == label  # type: ignore[arg-type]

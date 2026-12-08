@@ -2,6 +2,9 @@
 
 #include "collisionworld.h"
 #include "ragdoll_brace_rig.h"
+#include "ragdoll_fall.h"
+#include "ragdoll_live_pd.h"
+#include "ragdoll_rig.h"
 #include "dynamicworld.h"
 #include "physicshost.h"
 #include "graphics/mesh/hitzones.h"
@@ -105,6 +108,11 @@ namespace {
     JPH::Vec3 scale=JPH::Vec3::sOne();
     float volumeScale=1.f;
     bool uniform=true;
+    // Precomputed for non-uniform scale fast polar decomposition:
+    // objRot = R_obj, invScaledObj = diag(1/sx, 1/sy, 1/sz) * R_obj^T.
+    double objRot[3][3] {};
+    double invScaledObj[3][3] {};
+    double sortedScale[3] {};
     };
 
   bool objectFrame(const Tempest::Matrix4x4& matrix, ObjectFrame& frame) {
@@ -126,6 +134,22 @@ namespace {
                                      double(m[8])*(double(m[1])*m[6]-double(m[5])*m[2])));
     frame.uniform=std::abs(frame.scale.GetY()-frame.scale.GetX())<=frame.scale.GetX()*1.e-3f &&
                   std::abs(frame.scale.GetZ()-frame.scale.GetX())<=frame.scale.GetX()*1.e-3f;
+    if(!frame.uniform) {
+      for(size_t c=0;c<3;++c) {
+        frame.objRot[0][c]=double(axes[c].GetX());
+        frame.objRot[1][c]=double(axes[c].GetY());
+        frame.objRot[2][c]=double(axes[c].GetZ());
+        }
+      for(size_t r=0;r<3;++r) {
+        const double invS=1./double(frame.scale[JPH::uint(r)]);
+        for(size_t c=0;c<3;++c)
+          frame.invScaledObj[r][c]=frame.objRot[c][r]*invS;
+        }
+      frame.sortedScale[0]=double(frame.scale.GetX());
+      frame.sortedScale[1]=double(frame.scale.GetY());
+      frame.sortedScale[2]=double(frame.scale.GetZ());
+      std::sort(frame.sortedScale,frame.sortedScale+3);
+      }
     const auto q=JPH::Mat44(JPH::Vec4(axes[0],0),JPH::Vec4(axes[1],0),JPH::Vec4(axes[2],0),JPH::Vec3::sZero()).GetQuaternion().Normalized();
     frame.rigid=JPH::Mat44::sRotationTranslation(q,JPH::Vec3(m[12]*.01f,m[13]*.01f,m[14]*.01f));
     return true;
@@ -150,33 +174,34 @@ namespace {
     return true;
     }
 
-  std::array<double,3> singularValues(const Matrix3& a) {
-    Matrix3 gram {};
-    for(size_t r=0;r<3;++r)
-      for(size_t c=0;c<3;++c)
-        for(size_t i=0;i<3;++i) gram[r][c]+=a[i][r]*a[i][c];
-    // Jacobi rotations on the symmetric Gram matrix avoid a fragile column
-    // normalization: a rotated anisotropic bone legitimately contains shear.
-    for(size_t step=0;step<32;++step) {
-      size_t p=0,q=1;
-      for(auto pair: {std::pair<size_t,size_t>{0,2}, {1,2}})
-        if(std::abs(gram[pair.first][pair.second])>std::abs(gram[p][q])) { p=pair.first; q=pair.second; }
-      const double largest=std::max({std::abs(gram[0][0]),std::abs(gram[1][1]),std::abs(gram[2][2])});
-      if(std::abs(gram[p][q])<=largest*1.e-15) break;
-      const double angle=.5*std::atan2(2*gram[p][q],gram[q][q]-gram[p][p]);
-      const double c=std::cos(angle),s=std::sin(angle),pp=gram[p][p],qq=gram[q][q],pq=gram[p][q];
-      gram[p][p]=c*c*pp-2*c*s*pq+s*s*qq;
-      gram[q][q]=s*s*pp+2*c*s*pq+c*c*qq;
-      gram[p][q]=gram[q][p]=0;
-      for(size_t i=0;i<3;++i) if(i!=p && i!=q) {
-        const double ip=gram[i][p],iq=gram[i][q];
-        gram[i][p]=gram[p][i]=c*ip-s*iq;
-        gram[i][q]=gram[q][i]=s*ip+c*iq;
-        }
+  std::array<double,3> symmetricEigenvalues(const Matrix3& s) {
+    // Closed-form eigenvalues of a 3x3 real symmetric matrix (Smith 1961 / Viete).
+    const double p1=s[0][1]*s[0][1]+s[0][2]*s[0][2]+s[1][2]*s[1][2];
+    std::array<double,3> eig;
+    if(p1<=1.e-30) {
+      eig={s[0][0],s[1][1],s[2][2]};
       }
-    std::array<double,3> result {std::sqrt(std::max(0.,gram[0][0])),std::sqrt(std::max(0.,gram[1][1])),std::sqrt(std::max(0.,gram[2][2]))};
-    std::sort(result.begin(),result.end());
-    return result;
+    else {
+      const double q=(s[0][0]+s[1][1]+s[2][2])/3.;
+      const double d0=s[0][0]-q,d1=s[1][1]-q,d2=s[2][2]-q;
+      const double p2=d0*d0+d1*d1+d2*d2+2.*p1;
+      const double p=std::sqrt(p2/6.);
+      const double invP=1./p;
+      const Matrix3 b {{
+        {d0*invP,      s[0][1]*invP, s[0][2]*invP},
+        {s[0][1]*invP, d1*invP,      s[1][2]*invP},
+        {s[0][2]*invP, s[1][2]*invP, d2*invP}
+        }};
+      const double r=std::clamp(determinant(b)*0.5,-1.,1.);
+      const double phi=std::acos(r)/3.;
+      constexpr double twoPiOver3=2.0943951023931954923;
+      const double eig2=q+2.*p*std::cos(phi);
+      const double eig0=q+2.*p*std::cos(phi+twoPiOver3);
+      const double eig1=3.*q-eig0-eig2;
+      eig={eig0,eig1,eig2};
+      }
+    std::sort(eig.begin(),eig.end());
+    return eig;
     }
 
   bool posedFrame(const Tempest::Matrix4x4& matrix, const ObjectFrame& object, JPH::Mat44& frame) {
@@ -191,27 +216,71 @@ namespace {
     Matrix3 a {};
     for(size_t r=0;r<3;++r) for(size_t c=0;c<3;++c) a[r][c]=m[c*4+r];
     if(determinant(a)<=0.) return false;
-    const auto actual=singularValues(a);
-    std::array<double,3> expected {object.scale.GetX(),object.scale.GetY(),object.scale.GetZ()};
-    std::sort(expected.begin(),expected.end());
-    for(size_t i=0;i<3;++i)
-      if(!std::isfinite(actual[i]) || std::abs(actual[i]-expected[i])>expected[i]*.001) return false;
-    // Newton's polar decomposition extracts the proper rotation while retaining
-    // the complete affine stretch separately for skinning and save restoration.
+    // Fast path for ordinary animated bones M = R_obj * diag(s) * R_local:
+    // L = diag(1/s) * R_obj^T * M is orthonormal, so R = R_obj * L is the exact unique polar factor
+    // and the singular values equal object.scale without Jacobi/Newton iteration.
+    Matrix3 local {};
+    for(size_t r=0;r<3;++r)
+      for(size_t c=0;c<3;++c)
+        local[r][c]=object.invScaledObj[r][0]*a[0][c]+
+                    object.invScaledObj[r][1]*a[1][c]+
+                    object.invScaledObj[r][2]*a[2][c];
+    const auto colDot=[&](size_t c0, size_t c1) {
+      return local[0][c0]*local[0][c1]+local[1][c0]*local[1][c1]+local[2][c0]*local[2][c1];
+      };
+    if(std::abs(colDot(0,0)-1.)<=2.e-5 && std::abs(colDot(1,1)-1.)<=2.e-5 && std::abs(colDot(2,2)-1.)<=2.e-5 &&
+       std::abs(colDot(0,1))<=2.e-5 && std::abs(colDot(0,2))<=2.e-5 && std::abs(colDot(1,2))<=2.e-5 &&
+       determinant(local)>.9999) {
+      Matrix3 rotation {};
+      for(size_t r=0;r<3;++r)
+        for(size_t c=0;c<3;++c)
+          rotation[r][c]=object.objRot[r][0]*local[0][c]+
+                         object.objRot[r][1]*local[1][c]+
+                         object.objRot[r][2]*local[2][c];
+      const auto column=[&](size_t c) { return JPH::Vec4(float(rotation[0][c]),float(rotation[1][c]),float(rotation[2][c]),0); };
+      const auto q=JPH::Mat44(column(0),column(1),column(2),JPH::Vec3::sZero()).GetQuaternion().Normalized();
+      frame=JPH::Mat44::sRotationTranslation(q,JPH::Vec3(m[12]*.01f,m[13]*.01f,m[14]*.01f));
+      return true;
+      }
+    // General path (e.g. non-uniform bone rotated on the left by FootIk/Gaze, or validation failure):
+    // Scaled Newton polar decomposition converges to 1e-12 in 3-5 iterations.
     Matrix3 rotation=a;
-    for(auto& row:rotation) for(double& v:row) v/=expected[2];
-    for(size_t step=0;step<32;++step) {
-      Matrix3 inv,next;
+    for(size_t step=0;step<24;++step) {
+      Matrix3 inv;
       if(!inverse(rotation,inv)) return false;
+      double norm=0,invNorm=0;
+      for(size_t r=0;r<3;++r)
+        for(size_t c=0;c<3;++c) {
+          norm+=rotation[r][c]*rotation[r][c];
+          invNorm+=inv[c][r]*inv[c][r];
+          }
+      if(!(norm>0.) || !(invNorm>0.)) return false;
+      const double gamma=std::sqrt(std::sqrt(invNorm/norm));
+      const double invGamma=1./gamma;
       double error=0;
-      for(size_t r=0;r<3;++r) for(size_t c=0;c<3;++c) {
-        next[r][c]=.5*(rotation[r][c]+inv[c][r]);
-        error=std::max(error,std::abs(next[r][c]-rotation[r][c]));
-        }
-      rotation=next;
+      for(size_t r=0;r<3;++r)
+        for(size_t c=0;c<3;++c) {
+          const double next=.5*(gamma*rotation[r][c]+inv[c][r]*invGamma);
+          error=std::max(error,std::abs(next-rotation[r][c]));
+          rotation[r][c]=next;
+          }
       if(error<1.e-12) break;
       }
     if(std::abs(determinant(rotation)-1.)>1.e-8) return false;
+    // S = R^T * A is symmetric positive definite; its eigenvalues are the singular values of A.
+    Matrix3 stretch {};
+    for(size_t r=0;r<3;++r)
+      for(size_t c=0;c<3;++c)
+        stretch[r][c]=rotation[0][r]*a[0][c]+rotation[1][r]*a[1][c]+rotation[2][r]*a[2][c];
+    for(size_t r=0;r<3;++r)
+      for(size_t c=r+1;c<3;++c) {
+        const double avg=0.5*(stretch[r][c]+stretch[c][r]);
+        stretch[r][c]=stretch[c][r]=avg;
+        }
+    const auto actual=symmetricEigenvalues(stretch);
+    for(size_t i=0;i<3;++i)
+      if(!std::isfinite(actual[i]) || actual[i]<=0. ||
+         std::abs(actual[i]-object.sortedScale[i])>object.sortedScale[i]*.001) return false;
     const auto column=[&](size_t c) { return JPH::Vec4(float(rotation[0][c]),float(rotation[1][c]),float(rotation[2][c]),0); };
     const auto q=JPH::Mat44(column(0),column(1),column(2),JPH::Vec3::sZero()).GetQuaternion().Normalized();
     frame=JPH::Mat44::sRotationTranslation(q,JPH::Vec3(m[12]*.01f,m[13]*.01f,m[14]*.01f));
@@ -250,15 +319,6 @@ namespace {
     return name.find(part)!=std::string_view::npos;
     }
 
-  float partBuoyancyFraction(std::string_view name) {
-    if(named(name,"HEAD") || named(name,"NECK") || named(name,"JAW") || named(name,"KIEFER")) return .95f;
-    if(named(name,"CLAVICLE") || named(name,"ARM") || named(name,"HAND") || named(name,"FINGER") ||
-       named(name,"THIGH") || named(name,"CALF") || named(name,"HORSELINK") || named(name,"FOOT") || named(name,"TOE") ||
-       named(name,"LEG") || named(name,"TAIL") || named(name,"CLAW") || named(name,"ZANGE") ||
-       named(name,"PINCER") || named(name,"FUEHLER") || named(name,"WING")) return 1.f;
-    return .9f;
-    }
-
   JPH::Vec3 perpendicular(JPH::Vec3Arg axis, JPH::Vec3Arg preferred) {
     auto result=preferred-axis*preferred.Dot(axis);
     if(result.IsNearZero())
@@ -276,28 +336,45 @@ struct Ragdoll::Impl final {
     };
   struct Part {
     size_t bone=noBone;
+    BoneRole role=BoneRole::Count;
     std::string name;
     int parent=-1;
     JPH::Mat44 bind;
     std::vector<Capsule> capsules;
     float volume=0;
+    float massShare=0;
+    float nominalTorque=0;
     };
   struct Schema {
     struct Ancestor { size_t bone,anchorPart; };
     std::string name;
     size_t numBones=0;
     float totalMass=0;
+    bool v2=false;
+    bool humanoid=false;
+    RagdollRig::BodyAxes axes;
     std::vector<Part> parts;
     std::vector<size_t> boneIndices;
+    std::vector<int> ownPart;
+    std::vector<int> boneToPart;
     std::vector<Ancestor> ancestors;
     std::map<float,JPH::Ref<JPH::RagdollSettings>> scaled;
     };
 
-  static std::shared_ptr<Schema> schema(const Skeleton& sk) {
+  static std::vector<RagdollRig::PartMeta> partMeta(const Schema& schema) {
+    std::vector<RagdollRig::PartMeta> meta;
+    meta.reserve(schema.parts.size());
+    for(const auto& p:schema.parts)
+      meta.push_back({p.bone,p.role,p.parent,p.bind,p.volume,p.massShare,0.f,0.f,p.nominalTorque});
+    return meta;
+    }
+
+  static std::shared_ptr<Schema> schema(const Skeleton& sk, bool v2 = RagdollRig::activeRagdollV2()) {
     // Resources owns skeletons throughout the game. Geometry is derived from
     // their canonical HitZones, so clothing and head meshes do not change rigs.
-    static std::map<const Skeleton*,std::shared_ptr<Schema>> cache;
-    auto found=cache.find(&sk);
+    static std::map<std::pair<const Skeleton*,bool>,std::shared_ptr<Schema>> cache;
+    const auto key=std::make_pair(&sk,v2);
+    auto found=cache.find(key);
     if(found!=cache.end() && found->second->name==sk.name() && found->second->numBones==sk.nodes.size())
       return found->second;
     HitZones zones;
@@ -306,10 +383,35 @@ struct Ragdoll::Impl final {
     result->name=std::string(sk.name());
     result->numBones=sk.nodes.size();
     result->totalMass=Ragdoll::speciesMass(sk.name());
+    result->v2=v2;
+    const auto roles=RagdollRig::classifyBones(sk);
+    result->humanoid=RagdollRig::isHumanoidRig(sk);
+    result->axes=RagdollRig::computeBodyAxes(sk,roles);
     std::vector<bool> owners(sk.nodes.size(),false);
     for(const auto& cap:zones.caps)
       if(cap.owner<owners.size())
         owners[cap.owner]=true;
+
+    // In v2 humanoid mode, merge distal/accessory bones (clavicles, spine1, fingers, toes, jaw)
+    // into their anatomical parent part's compound shape for a clean 15-17 body rig.
+    std::vector<size_t> mergeTarget(sk.nodes.size(),noBone);
+    if(v2 && result->humanoid) {
+      for(size_t i=0;i<sk.nodes.size();++i) {
+        size_t target=noBone;
+        if(RagdollRig::shouldMergeBoneV2(sk,roles,i,target) && target<sk.nodes.size()) {
+          mergeTarget[i]=target;
+          if(owners[i]) owners[target]=true;
+          }
+        }
+      // Resolve any multi-hop merges to their final physical host.
+      for(size_t i=0;i<sk.nodes.size();++i) {
+        size_t cur=mergeTarget[i];
+        for(size_t limit=0;cur<sk.nodes.size() && mergeTarget[cur]<sk.nodes.size() && limit<sk.nodes.size();++limit)
+          cur=mergeTarget[cur];
+        mergeTarget[i]=cur;
+        }
+      }
+
     // HitZones never give the skeleton root flesh: for a human it is the floor
     // point under the pelvis. An insect's root is its thorax (Bloodfly: BIP01
     // CENTER carries legs, wings, pincers and tail). Without a part there, all
@@ -318,11 +420,11 @@ struct Ragdoll::Impl final {
     std::vector<size_t> rootChildren;
     size_t root=noBone;
     for(size_t i=0;i<owners.size();++i) {
-      if(!owners[i]) continue;
+      if(!owners[i] || mergeTarget[i]!=noBone) continue;
       size_t top=i;
       bool nested=false;
       for(size_t p=sk.nodes[i].parent,limit=0;p<sk.nodes.size() && limit<sk.nodes.size();p=sk.nodes[p].parent,++limit) {
-        if(owners[p]) { nested=true; break; }
+        if(owners[p] && mergeTarget[p]==noBone) { nested=true; break; }
         top=p;
         }
       if(nested || top==i) continue;
@@ -336,174 +438,152 @@ struct Ragdoll::Impl final {
     std::vector<size_t> pending;
     if(root!=noBone) pending.push_back(root);
     for(size_t i=0;i<owners.size();++i)
-      if(owners[i]) pending.push_back(i);
+      if(owners[i] && mergeTarget[i]==noBone) pending.push_back(i);
     auto depth=[&](size_t bone) {
       size_t d=0;
       for(size_t p=sk.nodes[bone].parent;p<sk.nodes.size() && d<sk.nodes.size();p=sk.nodes[p].parent) ++d;
       return d;
       };
     std::stable_sort(pending.begin(),pending.end(),[&](size_t a,size_t b) { return depth(a)<depth(b); });
-    std::vector<int> boneToPart(sk.nodes.size(),-1);
+
+    // First pass: create physical parts and populate ownPart / boneToPart maps.
+    result->ownPart.assign(sk.nodes.size(),-1);
+    result->boneToPart.assign(sk.nodes.size(),-1);
     for(size_t bone:pending) {
       Part part;
       part.bone=bone;
+      part.role=bone<roles.size() ? roles[bone] : BoneRole::Count;
       part.name=sk.nodes[bone].name;
       float bindScale=1;
       if(!rigidTransform(sk.tr[bone],part.bind,bindScale) || std::abs(bindScale-1.f)>1.e-3f)
         throw std::runtime_error("Unsupported ragdoll bind transform");
-      size_t parent=sk.nodes[bone].parent;
-      for(size_t limit=0;parent<sk.nodes.size() && boneToPart[parent]<0 && limit<sk.nodes.size();++limit)
-        parent=sk.nodes[parent].parent;
-      part.parent=parent<sk.nodes.size() ? boneToPart[parent] : (result->parts.empty() ? -1 : 0);
-      // Gothic hangs the clavicles from the neck bone. A physical shoulder hung
-      // there follows every nod of the head; it belongs to the chest below it.
-      if(named(part.name,"CLAVICLE") && part.parent>0 && named(result->parts[size_t(part.parent)].name,"NECK"))
-        part.parent=result->parts[size_t(part.parent)].parent;
-      const auto inverse=part.bind.InversedRotationTranslation();
-      for(const auto& cap:zones.caps) {
-        if(cap.owner!=bone || cap.a.bone>=sk.tr.size() || cap.b.bone>=sk.tr.size()) continue;
-        Capsule c {inverse*sourcePoint(sk,cap.a.bone,cap.a.at),inverse*sourcePoint(sk,cap.b.bone,cap.b.at),cap.r*.01f};
-        c.aBone=cap.a.bone; c.bBone=cap.b.bone; c.aLocal=cap.a.at; c.bLocal=cap.b.at;
-        if(!std::isfinite(c.radius) || c.radius<=0.f) continue;
-        part.volume+=pi*c.radius*c.radius*(c.b-c.a).Length()+4.f/3.f*pi*c.radius*c.radius*c.radius;
-        part.capsules.push_back(c);
-        }
-      if(bone==root) {
-        // HitZones' trunk thickness (12 cm for a 160 cm human) at this creature's size.
-        const float radius=12.f/160.f*zones.size*.01f;
-        for(size_t child:rootChildren) {
-          Capsule c {inverse*sourcePoint(sk,bone,{}),inverse*sourcePoint(sk,child,{}),radius};
-          c.aBone=bone; c.bBone=child; c.aLocal=c.bLocal=Tempest::Vec3();
-          part.volume+=pi*c.radius*c.radius*(c.b-c.a).Length()+4.f/3.f*pi*c.radius*c.radius*c.radius;
-          part.capsules.push_back(c);
-          }
-        }
-      if(part.capsules.empty()) continue;
-      boneToPart[bone]=int(result->parts.size());
+      const int partIdx=int(result->parts.size());
+      result->ownPart[bone]=partIdx;
+      result->boneToPart[bone]=partIdx;
       result->boneIndices.push_back(bone);
       result->parts.push_back(std::move(part));
       }
+    for(size_t bone=0;bone<sk.nodes.size();++bone) {
+      if(mergeTarget[bone]<sk.nodes.size() && result->ownPart[mergeTarget[bone]]>=0)
+        result->boneToPart[bone]=result->ownPart[mergeTarget[bone]];
+      }
+
+    // Second pass: resolve physical parents (clavicles and upper arms never hang off Neck).
+    for(size_t idx=0;idx<result->parts.size();++idx) {
+      auto& part=result->parts[idx];
+      size_t parent=sk.nodes[part.bone].parent;
+      for(size_t limit=0;parent<sk.nodes.size() && result->boneToPart[parent]<0 && limit<sk.nodes.size();++limit)
+        parent=sk.nodes[parent].parent;
+      part.parent=parent<sk.nodes.size() ? result->boneToPart[parent] : (idx==0 ? -1 : 0);
+      if(part.parent==int(idx)) part.parent=idx==0 ? -1 : 0;
+      const bool shoulderAttach=part.role==BoneRole::LeftClavicle || part.role==BoneRole::RightClavicle ||
+                                part.role==BoneRole::LeftUpperArm || part.role==BoneRole::RightUpperArm ||
+                                (part.role==BoneRole::Count && named(part.name,"CLAVICLE"));
+      if(shoulderAttach && part.parent>0) {
+        const auto& parentPart=result->parts[size_t(part.parent)];
+        const bool isNeck=parentPart.role==BoneRole::Neck || (parentPart.role==BoneRole::Count && named(parentPart.name,"NECK"));
+        if(isNeck && parentPart.parent>=0)
+          part.parent=parentPart.parent;
+        }
+      }
+
+    // Third pass: assign HitZones capsules (including merged child capsules) to host parts.
+    for(const auto& cap:zones.caps) {
+      if(cap.owner>=result->boneToPart.size() || cap.a.bone>=sk.tr.size() || cap.b.bone>=sk.tr.size()) continue;
+      const int hostIdx=result->boneToPart[cap.owner];
+      if(hostIdx<0) continue;
+      auto& part=result->parts[size_t(hostIdx)];
+      const auto inverse=part.bind.InversedRotationTranslation();
+      Capsule c {inverse*sourcePoint(sk,cap.a.bone,cap.a.at),inverse*sourcePoint(sk,cap.b.bone,cap.b.at),cap.r*.01f};
+      if(!std::isfinite(c.radius) || c.radius<=0.f) continue;
+      if(result->ownPart[cap.a.bone]>=0) { c.aBone=cap.a.bone; c.aLocal=cap.a.at; }
+      else { c.aBone=part.bone; c.aLocal=CollisionWorld::toCentimeters(c.a); }
+      if(result->ownPart[cap.b.bone]>=0) { c.bBone=cap.b.bone; c.bLocal=cap.b.at; }
+      else { c.bBone=part.bone; c.bLocal=CollisionWorld::toCentimeters(c.b); }
+      part.volume+=pi*c.radius*c.radius*(c.b-c.a).Length()+4.f/3.f*pi*c.radius*c.radius*c.radius;
+      part.capsules.push_back(c);
+      }
+    if(root!=noBone && result->ownPart[root]>=0) {
+      auto& part=result->parts[size_t(result->ownPart[root])];
+      const auto inverse=part.bind.InversedRotationTranslation();
+      // HitZones' trunk thickness (12 cm for a 160 cm human) at this creature's size.
+      const float radius=12.f/160.f*zones.size*.01f;
+      for(size_t child:rootChildren) {
+        Capsule c {inverse*sourcePoint(sk,root,{}),inverse*sourcePoint(sk,child,{}),radius};
+        c.aBone=root; c.bBone=result->ownPart[child]>=0 ? child : root;
+        c.aLocal=Tempest::Vec3();
+        c.bLocal=result->ownPart[child]>=0 ? Tempest::Vec3() : CollisionWorld::toCentimeters(c.b);
+        part.volume+=pi*c.radius*c.radius*(c.b-c.a).Length()+4.f/3.f*pi*c.radius*c.radius*c.radius;
+        part.capsules.push_back(c);
+        }
+      }
+
+    // Remove any degenerate part that ended up with no finite capsules.
+    if(std::any_of(result->parts.begin(),result->parts.end(),[](const Part& p) { return p.capsules.empty(); })) {
+      std::vector<int> remap(result->parts.size(),-1);
+      std::vector<Part> kept;
+      std::vector<size_t> keptBones;
+      for(size_t i=0;i<result->parts.size();++i) {
+        if(result->parts[i].capsules.empty()) continue;
+        remap[i]=int(kept.size());
+        keptBones.push_back(result->parts[i].bone);
+        kept.push_back(std::move(result->parts[i]));
+        }
+      for(auto& p:kept) {
+        while(p.parent>=0 && remap[size_t(p.parent)]<0) p.parent=0;
+        p.parent=p.parent>=0 ? remap[size_t(p.parent)] : -1;
+        }
+      for(int& idx:result->ownPart) idx=idx>=0 ? remap[size_t(idx)] : -1;
+      for(int& idx:result->boneToPart) idx=idx>=0 ? remap[size_t(idx)] : -1;
+      result->parts=std::move(kept);
+      result->boneIndices=std::move(keptBones);
+      }
+
+    // Capture non-physical ancestor bones (root, merged clavicles/spine1) so getPose carries them
+    // rigidly on their host part (e.g. merged clavicles ride on Chest, not Neck or UpperArm).
     std::vector<bool> captured(sk.nodes.size(),false);
     for(size_t part=0;part<result->parts.size();++part) {
       size_t parent=sk.nodes[result->parts[part].bone].parent;
       for(size_t limit=0;parent<sk.nodes.size() && limit<sk.nodes.size();++limit) {
-        if(boneToPart[parent]>=0) break;
+        if(result->ownPart[parent]>=0) break;
         if(!captured[parent]) {
-          result->ancestors.push_back({parent,part});
+          const size_t anchor=result->boneToPart[parent]>=0 ? size_t(result->boneToPart[parent]) : part;
+          result->ancestors.push_back({parent,anchor});
           captured[parent]=true;
           }
         parent=sk.nodes[parent].parent;
         }
       }
     std::sort(result->ancestors.begin(),result->ancestors.end(),[](const Schema::Ancestor& a,const Schema::Ancestor& b) { return a.bone<b.bone; });
-    cache[&sk]=result;
-    return result;
-    }
 
-  // Model-space directions of a biped, from its bind pose: the thighs give its
-  // left, the toes its front. Other creatures keep the generic joint table.
-  struct BodyAxes { bool valid=false; JPH::Vec3 left,up,forward; };
-
-  static BodyAxes bodyAxes(const Schema& schema) {
-    const auto find=[&](std::string_view name) -> const Part* {
-      for(const auto& p:schema.parts) if(named(p.name,name)) return &p;
-      return nullptr;
-      };
-    const auto at=[](const Part* p) { return p->bind.GetTranslation(); };
-    BodyAxes result;
-    const Part* lt=find(" L THIGH"), *rt=find(" R THIGH"), *lf=find(" L FOOT"), *rf=find(" R FOOT");
-    const Part* ltoe=find(" L TOE"), *rtoe=find(" R TOE"), *head=find("HEAD");
-    if(!lt || !rt || !lf || !rf || !ltoe || !rtoe || !head || !find("PELVIS") || !find(" L UPPERARM") || !find(" R UPPERARM"))
-      return result;
-    const auto left=at(lt)-at(rt);
-    if(left.LengthSq()<1.e-6f || at(head).GetY()<=at(lt).GetY()) return result;
-    result.left=left.Normalized();
-    result.up=perpendicular(result.left,JPH::Vec3::sAxisY());
-    result.forward=result.left.Cross(result.up);
-    if(result.forward.Dot(at(ltoe)-at(lf)+at(rtoe)-at(rf))<0.f) result.forward=-result.forward;
-    result.valid=true;
-    return result;
-    }
-
-  // Degrees: flexion moves the bone towards 'front', abduction towards 'side',
-  // a positive twist turns 'front' towards 'medial'. Passive human ranges,
-  // somewhat inside the extremes a living body reaches only with effort.
-  struct JointRange { float flexMin,flexMax,sideMin,sideMax,twistMin,twistMax; };
-
-  // An elliptic swing cone centred inside an asymmetric range. The parent frame
-  // carries the centre; the child frame is the bind bone reached from it by the
-  // shortest swing, so the bind pose has zero twist and lies inside the cone.
-  static void anatomicalCone(JPH::SwingTwistConstraintSettings& joint, JPH::Vec3Arg bone, JPH::Vec3Arg neutral,
-                             JPH::Vec3Arg front, JPH::Vec3Arg side, JPH::Vec3Arg medial, const JointRange& r) {
-    constexpr float rad=pi/180.f;
-    const auto f=perpendicular(neutral,front);
-    const auto s=perpendicular(f,perpendicular(neutral,side));
-    const auto offset=f*((r.flexMin+r.flexMax)*.5f*rad)+s*((r.sideMin+r.sideMax)*.5f*rad);
-    auto centre=JPH::Quat::sIdentity();
-    if(offset.LengthSq()>1.e-8f)
-      centre=JPH::Quat::sRotation(neutral.Cross(offset).Normalized(),offset.Length());
-    const auto c=(centre*neutral).Normalized(), cf=(centre*f).Normalized();
-    joint.mTwistAxis1=c;
-    joint.mPlaneAxis1=cf;
-    joint.mTwistAxis2=bone;
-    joint.mPlaneAxis2=perpendicular(bone,JPH::Quat::sFromTo(c,bone)*cf);
-    // Jolt: the plane angle bounds the swing towards the plane axis, the normal angle across it.
-    joint.mPlaneHalfConeAngle=(r.flexMax-r.flexMin)*.5f*rad;
-    joint.mNormalHalfConeAngle=(r.sideMax-r.sideMin)*.5f*rad;
-    // A positive native twist turns the plane axis towards twist x plane.
-    const bool positive=c.Cross(cf).Dot(medial)>=0.f;
-    joint.mTwistMinAngle=(positive ? r.twistMin : -r.twistMax)*rad;
-    joint.mTwistMaxAngle=(positive ? r.twistMax : -r.twistMin)*rad;
-    }
-
-  // Joints of a biped other than the knee and elbow hinges. Returns false
-  // for a part the table does not describe (a jaw, a tail).
-  static bool humanJoint(JPH::SwingTwistConstraintSettings& joint, const Schema& schema, const Part& src,
-                         const BodyAxes& axes) {
-    const auto& name=src.name;
-    const auto here=src.bind.GetTranslation();
-    // The bone runs to the child that continues its chain; an end part
-    // (a toe, a finger, the head) continues its parent.
-    JPH::Vec3 bone=(here-schema.parts[size_t(src.parent)].bind.GetTranslation()).NormalizedOr(axes.up);
-    for(const auto& child:schema.parts)
-      if(child.parent>=0 && &schema.parts[size_t(child.parent)]==&src &&
-         !named(child.name,"CLAVICLE") && !named(child.name,"THIGH")) {
-        const auto d=child.bind.GetTranslation()-here;
-        if(d.LengthSq()>1.e-8f) { bone=d.Normalized(); break; }
+    // Compute anatomical mass shares (v2 humanoid) and subtree-scaled nominal torques.
+    auto meta=partMeta(*result);
+    if(v2 && result->humanoid)
+      RagdollRig::assignAnatomicalMassShares(meta);
+    std::vector<JPH::Vec3> comLocal(result->parts.size(),JPH::Vec3::sZero());
+    std::vector<float> effRadius(result->parts.size(),0.05f);
+    for(size_t i=0;i<result->parts.size();++i) {
+      const auto& p=result->parts[i];
+      JPH::Vec3 weighted=JPH::Vec3::sZero();
+      float wsum=0.f, maxR=0.05f;
+      for(const auto& cap:p.capsules) {
+        const float len=(cap.b-cap.a).Length();
+        const float vol=pi*cap.radius*cap.radius*len+4.f/3.f*pi*cap.radius*cap.radius*cap.radius;
+        weighted+=(cap.a+cap.b)*(.5f*vol);
+        wsum+=vol;
+        maxR=std::max(maxR,cap.radius+len*.25f);
         }
-    const float side=named(name," R ") ? -1.f : 1.f;
-    const auto lateral=axes.left*side;
-    if(named(name,"THIGH"))
-      anatomicalCone(joint,bone,-axes.up,axes.forward,lateral,-lateral,{-15,110,-20,40,-40,30});
-    else if(named(name,"FOOT")) // dorsiflexion up (a buckling knee needs a squat's), toe out, inversion
-      anatomicalCone(joint,bone,bone,axes.up,lateral,lateral,{-45,35,-15,15,-15,25});
-    else if(named(name,"TOE"))
-      anatomicalCone(joint,bone,bone,axes.up,lateral,lateral,{-25,45,-10,10,-5,5});
-    else if(named(name,"SPINE"))
-      anatomicalCone(joint,bone,bone,axes.forward,axes.left,axes.left,{-8,25,-10,10,-12,12});
-    else if(named(name,"NECK") || named(name,"HEAD"))
-      anatomicalCone(joint,bone,bone,axes.forward,axes.left,axes.left,{-25,30,-20,20,-35,35});
-    else if(named(name,"CLAVICLE")) // forward and up, from the bind shoulder
-      anatomicalCone(joint,bone,bone,axes.forward,axes.up,axes.up,{-12,12,-8,15,-10,10});
-    else if(named(name,"UPPERARM"))
-      anatomicalCone(joint,bone,-axes.up,axes.forward,lateral,-lateral,{-40,135,-30,120,-70,70});
-    else if(named(name,"HAND"))
-      anatomicalCone(joint,bone,bone,axes.forward,axes.up,axes.up,{-45,45,-45,45,-80,80});
-    else if(named(name,"FINGER"))
-      anatomicalCone(joint,bone,bone,axes.forward,axes.up,axes.up,{-30,30,-30,30,-10,10});
-    else
-      return false;
-    return true;
-    }
+      if(wsum>0.f) comLocal[i]=weighted/wsum;
+      effRadius[i]=maxR;
+      }
+    RagdollRig::computeSubtreeTorques(meta,comLocal,effRadius,result->totalMass,v2 && result->humanoid);
+    for(size_t i=0;i<result->parts.size();++i) {
+      result->parts[i].massShare=meta[i].massShare;
+      result->parts[i].nominalTorque=meta[i].nominalTorque;
+      }
 
-  // Passive joint tissue: a dead limb still resists turning, in proportion to
-  // its weight, so it settles short of its limits instead of flopping onto them.
-  static float jointFriction(std::string_view name, float mass) {
-    // Light in the legs: knees that resist give a corpse standing on locked legs.
-    if(named(name,"NECK") || named(name,"HEAD")) return .3f*mass;
-    if(named(name,"THIGH") || named(name,"CALF") || named(name,"FOOT") || named(name,"TOE")) return .2f*mass;
-    if(named(name,"CLAVICLE") || named(name,"ARM") || named(name,"HAND") || named(name,"FINGER")) return .4f*mass;
-    return .6f*mass;
+    cache[key]=result;
+    return result;
     }
 
   static JPH::Ref<JPH::RagdollSettings> settings(Schema& schema, float scale) {
@@ -513,9 +593,14 @@ struct Ragdoll::Impl final {
     result->mSkeleton=new JPH::Skeleton();
     const float totalVolume=std::accumulate(schema.parts.begin(),schema.parts.end(),0.f,[](float v,const Part& p) { return v+p.volume; });
     const float totalMass=schema.totalMass;
-    const auto axes=bodyAxes(schema);
+    const auto& axes=schema.axes;
+    const bool v2Humanoid=schema.v2 && schema.humanoid;
+    const JPH::uint velSteps=v2Humanoid ? 10u : 12u;
+    const JPH::uint posSteps=v2Humanoid ? 8u : 10u;
+    const auto meta=partMeta(schema);
     std::vector<JPH::Mat44> bind;
-    for(const auto& src:schema.parts) {
+    for(size_t partIdx=0;partIdx<schema.parts.size();++partIdx) {
+      const auto& src=schema.parts[partIdx];
       result->mSkeleton->AddJoint(src.name,src.parent);
       JPH::StaticCompoundShapeSettings compound;
       for(const auto& cap:src.capsules) {
@@ -542,27 +627,31 @@ struct Ragdoll::Impl final {
       part.mAngularDamping=.3f;
       part.mMotionQuality=JPH::EMotionQuality::LinearCast;
       part.mOverrideMassProperties=JPH::EOverrideMassProperties::CalculateInertia;
-      part.mMassPropertiesOverride.mMass=totalMass*src.volume/totalVolume;
-      part.mInertiaMultiplier=2.f;
-      part.mNumVelocityStepsOverride=12;
+      part.mMassPropertiesOverride.mMass=v2Humanoid && src.massShare>0.f ? totalMass*src.massShare : totalMass*src.volume/totalVolume;
+      part.mInertiaMultiplier=v2Humanoid ? 1.25f : 2.f;
+      part.mNumVelocityStepsOverride=velSteps;
       // CCD can stop a foot during a step while its parent still advances.
-      // More position iterations keep the connected bone anchors together at
-      // that first ground impact without redistributing the anatomical masses.
-      part.mNumPositionStepsOverride=10;
+      // Position iterations keep connected bone anchors together at ground impact;
+      // v2's <=10:1 anatomical mass table lets the solver converge cleanly in 8/6 steps.
+      part.mNumPositionStepsOverride=posSteps;
       if(src.parent>=0) {
         JPH::Ref<JPH::SwingTwistConstraintSettings> joint=new JPH::SwingTwistConstraintSettings();
-        joint->mNumVelocityStepsOverride=12;
-        joint->mNumPositionStepsOverride=10;
+        joint->mNumVelocityStepsOverride=velSteps;
+        joint->mNumPositionStepsOverride=posSteps;
         joint->mPosition1=joint->mPosition2=part.mPosition;
         const auto& name=src.name;
         const auto direction=src.bind.Multiply3x3((src.capsules.front().b-src.capsules.front().a).NormalizedOr(JPH::Vec3::sAxisY()));
         auto twist=direction;
         auto plane=perpendicular(twist,src.bind.GetAxisZ());
         bool anatomical=false;
-        if(named(name,"CALF") || named(name,"FOREARM")) {
-          // Gothic's limb bone X runs along the capsule: projecting it onto the
-          // lateral plane would normalize a few float ULPs into an arbitrary
-          // hinge axis. The two anatomical segments define the flexion plane.
+        bool isKnee=false;
+        const bool isHinge=RagdollRig::isHingeRole(src.role,isKnee) ||
+                           (src.role==BoneRole::Count && (named(name,"CALF") || named(name,"FOREARM")));
+        if(isHinge && src.role==BoneRole::Count)
+          isKnee=named(name,"CALF");
+        if(isHinge) {
+          // Limb bone axes vary by skeleton convention. The two anatomical segments
+          // define the flexion plane; model-space forward resolves straight binds.
           const auto& parent=schema.parts[size_t(src.parent)];
           const auto upper=(src.bind.GetTranslation()-parent.bind.GetTranslation()).NormalizedOr(direction);
           const auto cross=upper.Cross(direction);
@@ -574,10 +663,8 @@ struct Ragdoll::Impl final {
             }
           else {
             if(dot<=0.f) throw std::runtime_error("Unsupported reversed ragdoll hinge");
-            // A straight knee flexes behind model-forward; an elbow in front.
-            // These are model-space references, carried with the bind frames,
-            // so rotating the actor cannot change the hinge or its handedness.
-            const auto flexion=named(name,"CALF") ? -JPH::Vec3::sAxisZ() : JPH::Vec3::sAxisZ();
+            const auto fwd=axes.valid ? axes.forward : JPH::Vec3::sAxisZ();
+            const auto flexion=isKnee ? -fwd : fwd;
             twist=direction.Cross(flexion);
             if(twist.LengthSq()<1.e-4f) {
               const auto y=src.bind.GetAxisY()-direction*src.bind.GetAxisY().Dot(direction);
@@ -590,23 +677,23 @@ struct Ragdoll::Impl final {
           plane=direction;
           joint->mNormalHalfConeAngle=0.f;
           joint->mPlaneHalfConeAngle=0.f;
-          // Constraint zero remains the canonical bind pose. Account for the
-          // bind's existing flexion so the anatomical range is still 0..150
-          // degrees (an elbow 0..145): straightening and bending are permitted.
           joint->mTwistMinAngle=-bend;
-          joint->mTwistMaxAngle=(named(name,"CALF") ? 150.f : 145.f)*pi/180.f-bend;
+          joint->mTwistMaxAngle=(isKnee ? 150.f : 145.f)*pi/180.f-bend;
           }
-        else if(axes.valid && humanJoint(*joint,schema,src,axes)) {
+        else if(axes.valid && RagdollRig::buildHumanoidJoint(*joint,partIdx,meta,axes)) {
           anatomical=true; // asymmetric limits carry their own frames
           }
-        else if(named(name,"SPINE") || named(name,"NECK") || named(name,"PELVIS")) {
+        else if(RagdollRig::isTorsoRole(src.role) || src.role==BoneRole::Neck ||
+                (src.role==BoneRole::Count && (named(name,"SPINE") || named(name,"NECK") || named(name,"PELVIS")))) {
           joint->mNormalHalfConeAngle=25.f*pi/180.f;
           joint->mPlaneHalfConeAngle=20.f*pi/180.f;
           joint->mTwistMinAngle=-20.f*pi/180.f;
           joint->mTwistMaxAngle=20.f*pi/180.f;
           }
         else {
-          const bool shoulder=named(name,"UPPERARM") || named(name,"CLAVICLE");
+          const bool shoulder=src.role==BoneRole::LeftUpperArm || src.role==BoneRole::RightUpperArm ||
+                              src.role==BoneRole::LeftClavicle || src.role==BoneRole::RightClavicle ||
+                              (src.role==BoneRole::Count && (named(name,"UPPERARM") || named(name,"CLAVICLE")));
           joint->mNormalHalfConeAngle=(shoulder ? 80.f : 50.f)*pi/180.f;
           joint->mPlaneHalfConeAngle=(shoulder ? 75.f : 40.f)*pi/180.f;
           joint->mTwistMinAngle=-40.f*pi/180.f;
@@ -616,7 +703,7 @@ struct Ragdoll::Impl final {
           joint->mTwistAxis1=joint->mTwistAxis2=twist;
           joint->mPlaneAxis1=joint->mPlaneAxis2=plane;
           }
-        joint->mMaxFrictionTorque=axes.valid ? jointFriction(name,part.mMassPropertiesOverride.mMass) : .15f;
+        joint->mMaxFrictionTorque=axes.valid ? RagdollRig::jointFriction(src.role,name,part.mMassPropertiesOverride.mMass) : .15f;
         part.mToParent=joint;
         }
       bind.push_back(JPH::Mat44::sRotationTranslation(part.mRotation,JPH::Vec3(part.mPosition)));
@@ -690,7 +777,11 @@ struct Ragdoll::Impl final {
       volume.push_back(v);
       }
     const float total=std::accumulate(volume.begin(),volume.end(),0.f);
-    for(size_t i=0;i<volume.size();++i) result->mParts[i].mMassPropertiesOverride.mMass=schema.totalMass*volume[i]/total;
+    const bool v2Humanoid=schema.v2 && schema.humanoid;
+    for(size_t i=0;i<volume.size();++i)
+      result->mParts[i].mMassPropertiesOverride.mMass=v2Humanoid && schema.parts[i].massShare>0.f ?
+                                                      schema.totalMass*schema.parts[i].massShare :
+                                                      schema.totalMass*volume[i]/total;
     result->DisableParentChildCollisions(frames.data(),.001f);
     result->CalculateConstraintPriorities();
     result->CalculateBodyIndexToConstraintIndex();
@@ -737,6 +828,39 @@ struct Ragdoll::Impl final {
     return result;
     }
 
+  static bool partIsArm(const Part& p) {
+    return p.role!=BoneRole::Count ? RagdollRig::isArmRole(p.role)
+                                   : (named(p.name,"CLAVICLE") || named(p.name,"UPPERARM") || named(p.name,"FOREARM") || named(p.name,"HAND") || named(p.name,"FINGER"));
+    }
+
+  static bool partIsLeg(const Part& p) {
+    return p.role!=BoneRole::Count ? RagdollRig::isLegRole(p.role)
+                                   : (named(p.name,"THIGH") || named(p.name,"CALF") || named(p.name,"FOOT") || named(p.name,"TOE") || named(p.name,"LEG"));
+    }
+
+  static bool partIsHead(const Part& p) {
+    return p.role!=BoneRole::Count ? (RagdollRig::isHeadRole(p.role) || p.role==BoneRole::Jaw)
+                                   : (named(p.name,"NECK") || named(p.name,"HEAD") || named(p.name,"JAW") || named(p.name,"KIEFER"));
+    }
+
+  static bool partIsSpine(const Part& p) {
+    return p.role!=BoneRole::Count ? RagdollRig::isSpineRole(p.role) : named(p.name,"SPINE");
+    }
+
+  static bool partIsPelvis(const Part& p) {
+    return p.role!=BoneRole::Count ? p.role==BoneRole::Pelvis : named(p.name,"PELVIS");
+    }
+
+  static bool partIsFoot(const Part& p) {
+    return p.role!=BoneRole::Count ? RagdollRig::isFootRole(p.role) : (named(p.name,"FOOT") || named(p.name,"TOE"));
+    }
+
+  float torqueScaleByObject() const {
+    // Mass scales with volumeScale (s^3), lever scales with linear scale (s), so torque scales as s^4.
+    const float linear=std::cbrt(std::max(1.e-6f,object.volumeScale));
+    return object.volumeScale*linear;
+    }
+
   bool ensureMotors(JPH::PhysicsSystem& system) {
     if(motorReady) return true;
     // Build outside the broad phase. Reusing the original settings keeps the
@@ -764,27 +888,31 @@ struct Ragdoll::Impl final {
     }
 
   size_t reactionRoot(size_t part) const {
-    const auto& name=rig->parts[part].name;
-    const auto arm=[](std::string_view n) { return named(n,"CLAVICLE") || named(n,"UPPERARM") || named(n,"FOREARM") || named(n,"HAND") || named(n,"FINGER"); };
-    const auto leg=[](std::string_view n) { return named(n,"THIGH") || named(n,"CALF") || named(n,"FOOT") || named(n,"TOE"); };
-    const auto head=[](std::string_view n) { return named(n,"NECK") || named(n,"HEAD") || named(n,"JAW") || named(n,"KIEFER"); };
+    const auto& cur=rig->parts[part];
+    const bool isArm=partIsArm(cur), isLeg=partIsLeg(cur), isHead=partIsHead(cur);
     while(rig->parts[part].parent>0) {
       const auto parent=size_t(rig->parts[part].parent);
-      const auto& parentName=rig->parts[parent].name;
-      if((arm(name) && arm(parentName)) || (leg(name) && leg(parentName)) || (head(name) && head(parentName))) part=parent;
+      const auto& par=rig->parts[parent];
+      if((isArm && partIsArm(par)) || (isLeg && partIsLeg(par)) || (isHead && partIsHead(par))) part=parent;
       else break;
       }
     return part;
     }
 
   size_t startReaction(size_t hitPart, JPH::Vec3Arg point, float strength, float stiffness, JPH::PhysicsSystem& system) {
+    if(!benchActive && livePd.enabled()) {
+      const size_t resolved=livePd.startHit(hitPart,point,strength,stiffness,*native,activeParts,reactionBones,system);
+      if(resolved!=noBone)
+        reactionWeight=livePd.renderWeight();
+      return resolved;
+      }
     auto& interface=system.GetBodyInterface();
     if(hitPart==0) {
       // The gameplay root is never dynamic. A living pelvis transfers its hit
       // to the closest spine; limp bodies retain the exact addressed bone.
       float distance=std::numeric_limits<float>::max();
       for(size_t i=1;i<rig->parts.size();++i) {
-        if(!named(rig->parts[i].name,"SPINE")) continue;
+        if(!partIsSpine(rig->parts[i])) continue;
         const float d=(JPH::Vec3(interface.GetPosition(native->GetBodyID(int(i))))-point).LengthSq();
         if(d<distance) { distance=d; hitPart=i; }
         }
@@ -792,13 +920,13 @@ struct Ragdoll::Impl final {
       }
     const size_t root=reactionRoot(hitPart);
     if(root==0) return noBone;
-    const bool torso=named(rig->parts[hitPart].name,"SPINE");
+    const bool torso=partIsSpine(rig->parts[hitPart]);
     for(size_t i=1;i<rig->parts.size();++i) {
       size_t ancestor=i;
       while(ancestor>root && rig->parts[ancestor].parent>=0) ancestor=size_t(rig->parts[ancestor].parent);
       // A torso impact bends the spine without dropping the whole head/arm
       // subtree under gravity. Direct head and limb hits retain their chains.
-      if(ancestor!=root || activeParts[i] || (torso && !named(rig->parts[i].name,"SPINE"))) continue;
+      if(ancestor!=root || activeParts[i] || (torso && !partIsSpine(rig->parts[i]))) continue;
       activeParts[i]=true;
       const auto id=native->GetBodyID(int(i));
       interface.SetObjectLayer(id,DynamicWorld::C_ActiveBody);
@@ -825,10 +953,15 @@ struct Ragdoll::Impl final {
     }
 
   void driveMotors() {
+    if(!benchActive && livePd.enabled() && livePd.isActive()) {
+      livePd.driveStep(stepSeconds,torqueScaleByObject(),targets,activeParts,*native,world->physicsSystem());
+      return;
+      }
     // Same body-relative orientation convention as DriveToPoseUsingMotors;
     // the already decomposed animation targets avoid another SkeletonPose solve.
     const float recovery=benchActive ? 1.f : std::clamp(reactionAge/.35f,0.f,1.f);
     const float torqueScale=1.f-.9f*reactionStrength*(1.f-recovery);
+    const float objTorqueScale=torqueScaleByObject();
     for(size_t i=1;i<activeParts.size();++i) {
       if(!activeParts[i]) continue;
       const int index=native->GetRagdollSettings()->GetConstraintIndexForBodyIndex(int(i));
@@ -836,9 +969,10 @@ struct Ragdoll::Impl final {
       if(index<0 || parent<0) continue;
       auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
       const float partMass=motorSource->mParts[i].mMassPropertiesOverride.mMass;
+      const float baseTorque=rig->v2 ? rig->parts[i].nominalTorque*objTorqueScale : partMass*8.f;
       for(auto* motor:{&joint->GetSwingMotorSettings(),&joint->GetTwistMotorSettings()}) {
         motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,(4.f+2.f*recovery)*reactionStiffness,1.f);
-        motor->SetTorqueLimit(partMass*8.f*torqueScale*reactionStiffness*reactionStiffness);
+        motor->SetTorqueLimit(baseTorque*torqueScale*reactionStiffness*reactionStiffness);
         }
       joint->SetSwingMotorState(JPH::EMotorState::Position);
       joint->SetTwistMotorState(JPH::EMotorState::Position);
@@ -864,10 +998,12 @@ struct Ragdoll::Impl final {
       interface.SetMotionType(id,JPH::EMotionType::Kinematic,JPH::EActivation::DontActivate);
       interface.SetObjectLayer(id,DynamicWorld::C_LivingBody);
       interface.SetMotionQuality(id,JPH::EMotionQuality::Discrete);
+      interface.SetGravityFactor(id,0.f);
       interface.SetPositionAndRotation(id,targets[i].GetTranslation(),targets[i].GetQuaternion(),JPH::EActivation::DontActivate);
       interface.SetLinearAndAngularVelocity(id,JPH::Vec3::sZero(),JPH::Vec3::sZero());
       activeParts[i]=false;
       }
+    livePd.resetReaction();
     reactionBones.clear();
     reactionStrength=reactionWeight=reactionAge=0.f;
     reactionStiffness=1.f;
@@ -878,18 +1014,18 @@ struct Ragdoll::Impl final {
   // The motors hold the joint angles of the moment of death, never a new pose.
   // Knocked off the feet, the legs keep their stance while the trunk tips over them
   // and give on the way down, and the trunk stays whole longer: a fall, not a faint.
-  static void fadeTiming(std::string_view name, bool knockedOff, float& hold, float& fade) {
-    if(named(name,"THIGH") || named(name,"CALF") || named(name,"FOOT") || named(name,"TOE") || named(name,"LEG")) {
+  static void fadeTiming(const Part& p, bool knockedOff, float& hold, float& fade) {
+    if(partIsLeg(p)) {
       hold=knockedOff ? .12f : 0.f; fade=knockedOff ? .5f : .15f;
       }
-    else if(named(name,"SPINE")) { hold=knockedOff ? .25f : .1f; fade=knockedOff ? .8f : .6f; }
-    else if(named(name,"NECK") || named(name,"HEAD")) { hold=.15f; fade=.7f; }
+    else if(partIsSpine(p)) { hold=knockedOff ? .25f : .1f; fade=knockedOff ? .8f : .6f; }
+    else if(partIsHead(p)) { hold=.15f; fade=.7f; }
     else { hold=.05f; fade=.45f; }
     }
 
-  static float fadeStrength(std::string_view name) {
-    if(named(name,"THIGH") || named(name,"CALF") || named(name,"FOOT") || named(name,"TOE") || named(name,"LEG")) return 4.f;
-    if(named(name,"SPINE")) return 2.f;
+  static float fadeStrength(const Part& p) {
+    if(partIsLeg(p)) return 4.f;
+    if(partIsSpine(p)) return 2.f;
     return 1.f;
     }
 
@@ -907,40 +1043,87 @@ struct Ragdoll::Impl final {
     fadeAge+=deltaSeconds;
     bool active=false;
     const auto* settings=native->GetRagdollSettings();
+    const float objTorqueScale=torqueScaleByObject();
     for(size_t i=1;i<rig->parts.size();++i) {
       const int index=settings->GetConstraintIndexForBodyIndex(int(i));
       const int parent=rig->parts[i].parent;
       if(index<0 || parent<0) continue;
       auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
-      float hold=0,fade=1;
-      fadeTiming(rig->parts[i].name,knockedOff,hold,fade);
-      // a living stance carries the body: thrown, the legs bear it while the trunk tips
-      const float strength=knockedOff ? fadeStrength(rig->parts[i].name) : 1.f;
-      const float t=std::clamp((fadeAge-hold)/fade,0.f,1.f);
-      const float weight=1.f-t*t*(3.f-2.f*t);
-      // The living reaction's strength: enough to keep a limb's shape for an
-      // instant, too weak to carry the body, so the knees buckle under it.
+      float torque=0.f, hz=6.f, damping=1.f;
       const float partMass=settings->mParts[i].mMassPropertiesOverride.mMass;
-      float torque=partMass*8.f*weight*strength, hz=6.f;
+      const float baseTorque=rig->v2 ? rig->parts[i].nominalTorque*objTorqueScale : partMass*8.f;
+      if(rig->v2 && !knockedOff && !fall) {
+        float dur=0.25f, tScale=0.5f;
+        RagdollFall::deathFadeParams(rig->parts[i].role,dur,tScale,hz,damping);
+        const float t=std::clamp(fadeAge/std::max(dur,1.e-3f),0.f,1.f);
+        torque=baseTorque*tScale*(1.f-t*t*(3.f-2.f*t));
+        }
+      else {
+        float hold=0,fade=1;
+        fadeTiming(rig->parts[i],knockedOff,hold,fade);
+        const float strength=knockedOff ? fadeStrength(rig->parts[i]) : 1.f;
+        const float t=std::clamp((fadeAge-hold)/fade,0.f,1.f);
+        torque=baseTorque*(1.f-t*t*(3.f-2.f*t))*strength;
+        }
       auto target=fadeTargets[size_t(parent)].Conjugated()*fadeTargets[i];
-      if(brace) brace->drive(i,partMass,target,torque,hz); // a protective fall leads to its pose
+      if(fall) fall->drive(i,objTorqueScale,target,torque,hz,damping);
+      else if(brace) brace->drive(i,partMass,target,torque,hz);
       joint->SetTargetOrientationBS(target);
       if(torque<=0.f) {
         joint->SetSwingMotorState(JPH::EMotorState::Off);
         joint->SetTwistMotorState(JPH::EMotorState::Off);
+        if(rig->v2) joint->SetMaxFrictionTorque(std::max(joint->GetMaxFrictionTorque(),0.04f*baseTorque));
         continue;
         }
       active=true;
       for(auto* motor:{&joint->GetSwingMotorSettings(),&joint->GetTwistMotorSettings()}) {
-        motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,hz,1.f);
+        motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,hz,damping);
         motor->SetTorqueLimit(torque);
         }
       joint->SetSwingMotorState(JPH::EMotorState::Position);
       joint->SetTwistMotorState(JPH::EMotorState::Position);
       }
-    if(!active && !brace) {
+    if(!active && !brace && !fall) {
       fadeAge=-1.f;
       fadeTargets.clear();
+      }
+    }
+
+  void stepPreGetup(float deltaSeconds) {
+    if(preGetupAge<0.f || preGetupTargets.size()!=rig->parts.size()) return;
+    preGetupAge+=deltaSeconds;
+    const float u=std::clamp(preGetupAge/0.06f,0.f,1.f);
+    const float ramp=u*u*(3.f-2.f*u);
+    const auto* settings=native->GetRagdollSettings();
+    const float objTorqueScale=torqueScaleByObject();
+    for(size_t i=1;i<rig->parts.size();++i) {
+      const int index=settings->GetConstraintIndexForBodyIndex(int(i));
+      if(index<0 || rig->parts[i].parent<0) continue;
+      auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
+      const float partMass=settings->mParts[i].mMassPropertiesOverride.mMass;
+      const float baseTorque=rig->v2 ? rig->parts[i].nominalTorque*objTorqueScale : partMass*8.f;
+      const float torque=1.2f*baseTorque*ramp;
+      joint->SetTargetOrientationBS(preGetupTargets[i]);
+      for(auto* motor:{&joint->GetSwingMotorSettings(),&joint->GetTwistMotorSettings()}) {
+        motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,6.f,1.f);
+        motor->SetTorqueLimit(torque);
+        }
+      joint->SetSwingMotorState(JPH::EMotorState::Position);
+      joint->SetTwistMotorState(JPH::EMotorState::Position);
+      }
+    }
+
+  void clearPreGetup() {
+    if(preGetupAge<0.f) return;
+    preGetupAge=-1.f;
+    preGetupTargets.clear();
+    const auto* settings=native->GetRagdollSettings();
+    for(size_t i=1;i<rig->parts.size();++i) {
+      const int index=settings->GetConstraintIndexForBodyIndex(int(i));
+      if(index<0) continue;
+      auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
+      joint->SetSwingMotorState(JPH::EMotorState::Off);
+      joint->SetTwistMotorState(JPH::EMotorState::Off);
       }
     }
 
@@ -989,6 +1172,12 @@ struct Ragdoll::Impl final {
   std::unique_ptr<BirthBench> birthBench;
   std::vector<JPH::Quat> fadeTargets;
   std::unique_ptr<RagdollBrace::Rig> brace;
+  std::unique_ptr<RagdollFall> fall;
+  std::unique_ptr<Parkour::RagdollController> parkour;
+  std::optional<RagdollBrace::Report> preservedBraceReport;
+  std::vector<JPH::Quat> preGetupTargets;
+  float preGetupAge=-1.f, preGetupDuration=0.18f;
+  RagdollLivePd livePd;
   std::vector<JPH::Mat44> targets, scratch;
   std::vector<bool> dirty;
   std::vector<size_t> changed, moving;
@@ -1148,7 +1337,8 @@ Ragdoll::Ragdoll(CollisionWorld& world, const Skeleton& skeleton, const HitZones
   impl->hits.reserve(4);
   if(kinematic) {
     impl->motorSource=settings;
-    settings=Impl::kinematicSettings(*settings);
+    if(!impl->rig->v2)
+      settings=Impl::kinematicSettings(*settings);
     impl->targets=pose;
     impl->scratch.resize(pose.size());
     impl->dirty.resize(pose.size(),false);
@@ -1171,6 +1361,41 @@ Ragdoll::Ragdoll(CollisionWorld& world, const Skeleton& skeleton, const HitZones
   if(impl->native==nullptr) { world.unregisterRagdoll(*this); impl->world=nullptr; return; }
   impl->native->SetPose(JPH::RVec3::sZero(),pose.data());
   impl->native->SetLinearVelocity(CollisionWorld::toMeters(initialVelocity));
+  if(kinematic && impl->rig->v2) {
+    // v2 living rig: keep pre-created dynamic mass/inertia and constraints disabled until a hit,
+    // avoiding body tear-down and broadphase churn in ensureMotors().
+    auto& interface=world.physicsSystem().GetBodyInterface();
+    for(auto id:impl->native->GetBodyIDs()) {
+      interface.SetMotionType(id,JPH::EMotionType::Kinematic,JPH::EActivation::DontActivate);
+      interface.SetObjectLayer(id,DynamicWorld::C_LivingBody);
+      interface.SetMotionQuality(id,JPH::EMotionQuality::Discrete);
+      interface.SetGravityFactor(id,0.f);
+      }
+    for(size_t i=0;i<impl->native->GetConstraintCount();++i)
+      impl->native->GetConstraint(int(i))->SetEnabled(false);
+    impl->motorReady=true;
+    if(impl->rig->humanoid) {
+      const size_t n=impl->rig->parts.size();
+      std::vector<float> subMass(n,0.f);
+      for(size_t i=0;i<n;++i)
+        subMass[i]=std::max(1.e-3f,impl->motorSource->mParts[i].mMassPropertiesOverride.mMass);
+      for(size_t i=n;i-->1;) {
+        const int p=impl->rig->parts[i].parent;
+        if(p>=0 && size_t(p)<n)
+          subMass[size_t(p)]+=subMass[i];
+        }
+      std::vector<RagdollLivePd::PartInfo> info;
+      info.reserve(n);
+      for(size_t i=0;i<n;++i) {
+        const auto& p=impl->rig->parts[i];
+        const float partKg=std::max(1.e-3f,impl->motorSource->mParts[i].mMassPropertiesOverride.mMass);
+        const float cap=RagdollRig::isHeadRole(p.role) ? 1.2f : 1.75f;
+        const float chainScale=std::clamp(std::sqrt(subMass[i]/partKg),1.f,cap);
+        info.push_back({p.bone,p.role,p.parent,p.nominalTorque,chainScale});
+        }
+      impl->livePd.init(std::move(info),impl->targets);
+      }
+    }
   impl->initialObject=objectMatrix;
   impl->initialPelvis=JPH::Vec3(world.physicsSystem().GetBodyInterface().GetPosition(impl->native->GetBodyID(0)));
   impl->native->AddToPhysicsSystem(kinematic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
@@ -1203,10 +1428,9 @@ bool Ragdoll::queueHit(size_t bone, const Tempest::Vec3& pointCm,
   if(!valid() || !finite(pointCm) || !finite(impulseNs) || !std::isfinite(strength) || strength<=0.f || strength>1.f ||
      std::abs(pointCm.x)>1.e8f || std::abs(pointCm.y)>1.e8f || std::abs(pointCm.z)>1.e8f ||
      impulseNs.quadLength()<=0.f || impulseNs.quadLength()>1.e8f) return false;
-  const auto found=std::find(impl->rig->boneIndices.begin(),impl->rig->boneIndices.end(),bone);
-  if(found==impl->rig->boneIndices.end()) return false;
+  if(bone>=impl->rig->boneToPart.size() || impl->rig->boneToPart[bone]<0) return false;
   if(!std::isfinite(stiffness)) return false;
-  impl->hits.push_back({size_t(found-impl->rig->boneIndices.begin()),pointCm,impulseNs,strength,std::clamp(stiffness,1.f,4.f)});
+  impl->hits.push_back({size_t(impl->rig->boneToPart[bone]),pointCm,impulseNs,strength,std::clamp(stiffness,1.f,4.f)});
   setNoiseCulprit(culprit);
   return true;
   }
@@ -1233,8 +1457,10 @@ void Ragdoll::sampleBirth(float deltaSeconds) {
   for(auto& guard:sample.guards)
     if(guard.second<0 && std::find(groups.begin(),groups.end(),guard.first)==groups.end()) guard.second=sample.ageMs;
   for(size_t i=0;i<partCount();++i) {
-    const auto& name=impl->rig->parts[i].name;
-    const size_t region=named(name,"PELVIS") ? 0 : named(name,"SPINE") ? 1 : named(name,"HEAD") ? 2 : 3;
+    const auto& part=impl->rig->parts[i];
+    const auto& name=part.name;
+    const size_t region=Impl::partIsPelvis(part) ? 0 : Impl::partIsSpine(part) ? 1 :
+                        (part.role==BoneRole::Head || (part.role==BoneRole::Count && named(name,"HEAD"))) ? 2 : 3;
     if(region==3) continue;
     const auto id=impl->native->GetBodyID(int(i));
     const float speed=system.GetBodyInterface().GetLinearVelocity(id).Length();
@@ -1310,7 +1536,7 @@ void Ragdoll::updateBuoyancyFractions() {
   // A fraction above one leaves weight even when fully immersed. Stone and
   // bones still receive water drag and entry splashes, but settle on the bed.
   for(size_t i=0;i<impl->waterParts.size();++i)
-    impl->waterParts[i].fraction=sinks ? 1.5f : partBuoyancyFraction(impl->rig->parts[i].name);
+    impl->waterParts[i].fraction=sinks ? 1.5f : RagdollRig::buoyancyFraction(impl->rig->parts[i].role,impl->rig->parts[i].name);
   }
 
 Npc* Ragdoll::impactCulprit() const {
@@ -1319,10 +1545,13 @@ Npc* Ragdoll::impactCulprit() const {
   }
 
 bool Ragdoll::impactBone(size_t bone) const {
-  for(const auto& part:impl->rig->parts)
-    if(part.bone==bone)
-      return named(part.name,"PELVIS") || named(part.name,"SPINE") || named(part.name,"HEAD");
-  return false;
+  if(impl->rig==nullptr || bone>=impl->rig->boneToPart.size()) return false;
+  const int partIdx=impl->rig->boneToPart[bone];
+  if(partIdx<0) return false;
+  const auto& part=impl->rig->parts[size_t(partIdx)];
+  if(part.role!=BoneRole::Count)
+    return RagdollRig::isImpactRole(part.role);
+  return named(part.name,"PELVIS") || named(part.name,"SPINE") || named(part.name,"HEAD");
   }
 
 void Ragdoll::recordImpactSpeed(float speed) { impl->impactSpeed=std::max(impl->impactSpeed,speed); }
@@ -1366,9 +1595,25 @@ float Ragdoll::reactionWeight() const { return impl->reactionWeight; }
 
 const std::vector<size_t>& Ragdoll::reactionBones() const { return impl->reactionBones; }
 
+Ragdoll::LivePdProbe Ragdoll::livePdProbe() const {
+  LivePdProbe out;
+  if(!valid() || !impl->livePd.enabled())
+    return out;
+  const auto p=impl->livePd.probe(impl->activeParts,impl->native.GetPtr(),&impl->world->physicsSystem());
+  out.active=p.active;
+  out.converged=p.converged;
+  out.age=p.age;
+  out.maxBoneErrorDeg=p.maxBoneErrorDeg;
+  out.maxOmegaErrRadS=p.maxOmegaErrRadS;
+  out.tones=p.tones;
+  out.gravityFactors=p.gravityFactors;
+  return out;
+  }
+
 bool Ragdoll::configureBench(BenchMode mode, BenchPelvis pelvis) {
   const char* flag=std::getenv("OPENGOTHIC_MELEE_BENCH");
-  if(flag==nullptr || flag[0]==0 || std::string_view(flag)=="0" || !valid() || !impl->kinematic || partCount()!=24) return false;
+  const bool benchHumanoid=partCount()==24 || (impl->rig!=nullptr && impl->rig->v2 && impl->rig->humanoid);
+  if(flag==nullptr || flag[0]==0 || std::string_view(flag)=="0" || !valid() || !impl->kinematic || !benchHumanoid) return false;
   auto& system=impl->world->physicsSystem();
   if(!impl->ensureMotors(system)) return false;
   clearBench();
@@ -1394,9 +1639,10 @@ bool Ragdoll::configureBench(BenchMode mode, BenchPelvis pelvis) {
     system.AddConstraint(impl->benchHand.GetPtr());
     }
   for(size_t i=0;i<partCount();++i) {
-    const auto& name=impl->rig->parts[i].name;
-    const bool arm=named(name," R ") && (named(name,"CLAVICLE") || named(name,"UPPERARM") || named(name,"FOREARM") || named(name,"HAND") || named(name,"FINGER"));
-    const bool dynamic=i==0 ? pelvis==BenchPelvis::Dynamic : mode==BenchMode::Full || named(name,"SPINE") || arm;
+    const auto& part=impl->rig->parts[i];
+    const bool rightArm=part.role!=BoneRole::Count ? (RagdollRig::isRightRole(part.role) && RagdollRig::isArmRole(part.role))
+                                                   : (named(part.name," R ") && Impl::partIsArm(part));
+    const bool dynamic=i==0 ? pelvis==BenchPelvis::Dynamic : mode==BenchMode::Full || Impl::partIsSpine(part) || rightArm;
     impl->activeParts[i]=dynamic;
     const auto id=impl->native->GetBodyID(int(i));
     interface.SetObjectLayer(id,dynamic ? DynamicWorld::C_ActiveBody : DynamicWorld::C_LivingBody);
@@ -1466,8 +1712,7 @@ Ragdoll::BenchStats Ragdoll::benchStats() const {
       squaredError+=double(error)*error;
       result.poseMaxCm=std::max(result.poseMaxCm,error);
       }
-    const auto& name=impl->rig->parts[i].name;
-    if(named(name,"FOOT") || named(name,"TOE")) {
+    if(Impl::partIsFoot(impl->rig->parts[i])) {
       const auto bounds=body.GetWorldSpaceBounds();
       const float bottom=bounds.mMin.GetY()*100.f;
       const auto* shape=body.GetShape();
@@ -1514,8 +1759,10 @@ bool Ragdoll::moveKinematic(const Tempest::Matrix4x4* worldPose, size_t numBones
     impl->changed.push_back(i);
     }
   for(const auto& ancestor:impl->ancestors) {
-    JPH::Mat44 frame;
-    if(!posedFrame(worldPose[ancestor.bone],object,frame)) return false;
+    const auto& frame=worldPose[ancestor.bone];
+    if(std::equal(frame.data(),frame.data()+16,ancestor.referenceTransform.data())) continue;
+    JPH::Mat44 rigid;
+    if(!posedFrame(frame,object,rigid)) return false;
     }
   // Validation is complete before any target or public pose is changed.
   for(size_t i:impl->changed) {
@@ -1533,6 +1780,8 @@ bool Ragdoll::moveKinematic(const Tempest::Matrix4x4* worldPose, size_t numBones
     ancestor.referenceTransform=frame;
     impl->ancestorCorrections[i]=impl->targets[part].InversedRotationTranslation()*affineMeters(frame);
     }
+  if(impl->livePd.enabled())
+    impl->livePd.updateTargets(impl->targets,deltaSeconds);
   impl->initialObject=objectMatrix;
   return true;
   }
@@ -1555,7 +1804,16 @@ void Ragdoll::prepareKinematicStep(float deltaSeconds, float targetFraction) {
     impl->hits.clear();
     }
   if(!impl->kinematic) {
-    if(impl->brace) impl->brace->advance(deltaSeconds);
+    if(impl->parkour) {
+      impl->parkour->fixedStep(deltaSeconds,*impl->native,system);
+      return;
+      }
+    if(impl->preGetupAge>=0.f) {
+      impl->stepPreGetup(deltaSeconds);
+      return;
+      }
+    if(impl->fall) impl->fall->update(deltaSeconds,*impl->world,*this,*impl->native,impl->world->physicsSystem().GetBodyInterface());
+    else if(impl->brace) impl->brace->advance(deltaSeconds);
     impl->stepFade(deltaSeconds);
     return;
     }
@@ -1587,22 +1845,45 @@ void Ragdoll::prepareKinematicStep(float deltaSeconds, float targetFraction) {
   }
 
 void Ragdoll::finishKinematicStep() {
-  if(valid() && impl->brace) impl->brace->afterStep(*impl->native,impl->world->physicsSystem().GetBodyInterface());
+  if(valid() && impl->fall) impl->fall->afterStep(*impl->native,impl->world->physicsSystem().GetBodyInterface());
+  else if(valid() && impl->brace) impl->brace->afterStep(*impl->native,impl->world->physicsSystem().GetBodyInterface());
   if(!valid() || !impl->kinematic) return;
   auto& interface=impl->world->physicsSystem().GetBodyInterface();
   // MoveKinematic sets velocities rather than a persistent destination. Stop
   // once the fixed step reaches it, including when no new animation arrives.
-  for(size_t i:impl->moving)
-    interface.SetLinearAndAngularVelocity(impl->native->GetBodyID(int(i)),JPH::Vec3::sZero(),JPH::Vec3::sZero());
+  // Deactivate stopped kinematic bones so idle substeps hit Jolt's zero-active fast path.
+  JPH::BodyID toDeactivate[64];
+  int deactivateCount = 0;
+  for(size_t i:impl->moving) {
+    const auto id=impl->native->GetBodyID(int(i));
+    interface.SetLinearAndAngularVelocity(id,JPH::Vec3::sZero(),JPH::Vec3::sZero());
+    if(!impl->activeParts[i] && !impl->dirty[i]) {
+      toDeactivate[deactivateCount++]=id;
+      if(deactivateCount==64) {
+        interface.DeactivateBodies(toDeactivate,deactivateCount);
+        deactivateCount=0;
+        }
+      }
+    }
+  if(deactivateCount>0)
+    interface.DeactivateBodies(toDeactivate,deactivateCount);
   impl->moving.clear();
   if(!impl->benchActive && !impl->reactionBones.empty()) {
-    // The native rig may remain displaced against an obstacle; its visible
-    // influence fades out before the bounded return to the ordinary kin pose.
-    constexpr float hold=.12f, duration=1.1f;
-    impl->reactionAge+=impl->stepSeconds;
-    const float t=std::clamp((impl->reactionAge-hold)/(duration-hold),0.f,1.f);
-    impl->reactionWeight=impl->reactionStrength*(1.f-t*t*(3.f-2.f*t));
-    if(impl->reactionAge>=duration) impl->endReaction(impl->world->physicsSystem());
+    if(impl->livePd.enabled() && impl->livePd.isActive()) {
+      const bool done=impl->livePd.afterStep(impl->stepSeconds,impl->targets,impl->activeParts,
+                                             *impl->native,impl->world->physicsSystem());
+      impl->reactionWeight=impl->livePd.renderWeight();
+      if(done) impl->endReaction(impl->world->physicsSystem());
+      }
+    else {
+      // The native rig may remain displaced against an obstacle; its visible
+      // influence fades out before the bounded return to the ordinary kin pose.
+      constexpr float hold=.12f, duration=1.1f;
+      impl->reactionAge+=impl->stepSeconds;
+      const float t=std::clamp((impl->reactionAge-hold)/(duration-hold),0.f,1.f);
+      impl->reactionWeight=impl->reactionStrength*(1.f-t*t*(3.f-2.f*t));
+      if(impl->reactionAge>=duration) impl->endReaction(impl->world->physicsSystem());
+      }
     }
   }
 
@@ -1623,6 +1904,71 @@ std::vector<uint32_t> Ragdoll::diagnosticBodyIds() const {
   }
 size_t Ragdoll::boneCount() const { return impl->rig!=nullptr ? impl->rig->numBones : 0; }
 float Ragdoll::mass() const { return valid() ? impl->actualMass : 0.f; }
+
+float Ragdoll::partMassKg(size_t partIndex) const {
+  if(!valid() || partIndex>=partCount()) return 0.f;
+  const auto* s=impl->kinematic && impl->motorSource!=nullptr ? impl->motorSource.GetPtr() : impl->native->GetRagdollSettings();
+  return s!=nullptr && partIndex<s->mParts.size() ? s->mParts[partIndex].mMassPropertiesOverride.mMass : 0.f;
+  }
+
+int Ragdoll::partParent(size_t partIndex) const {
+  return impl->rig!=nullptr && partIndex<impl->rig->parts.size() ? impl->rig->parts[partIndex].parent : -1;
+  }
+
+float Ragdoll::nominalTorqueNm(size_t partIndex) const {
+  if(!valid() || partIndex>=impl->rig->parts.size()) return 0.f;
+  return impl->rig->parts[partIndex].nominalTorque*impl->torqueScaleByObject();
+  }
+
+bool Ragdoll::activeRagdollV2() { return RagdollRig::activeRagdollV2(); }
+void Ragdoll::setActiveRagdollV2(bool enabled) { RagdollRig::setActiveRagdollV2(enabled); }
+float Ragdoll::recoveryYawDeg(const Tempest::Vec3& bodyAxisXZ, const Tempest::Vec3& clipAxisXZ) {
+  return RagdollRig::recoveryYawDeg(bodyAxisXZ,clipAxisXZ);
+  }
+
+bool Ragdoll::lyingAxisXZ(Tempest::Vec3& outXZ) const {
+  if(!valid() || partCount()==0) return false;
+  const auto& interface=impl->world->physicsSystem().GetBodyInterface();
+  const auto& parts=impl->rig->parts;
+  size_t pelvisIdx=0;
+  for(size_t i=0;i<parts.size();++i)
+    if(Impl::partIsPelvis(parts[i])) { pelvisIdx=i; break; }
+  size_t upperIdx=noBone;
+  // Prefer Chest -> Spine1 -> Spine -> Head for a stable trunk vector independent of neck twist.
+  const auto pickRole=[&](BoneRole want) {
+    if(upperIdx!=noBone) return;
+    for(size_t i=0;i<parts.size();++i)
+      if(i!=pelvisIdx && parts[i].role==want) { upperIdx=i; return; }
+    };
+  pickRole(BoneRole::Chest);
+  pickRole(BoneRole::UpperChest);
+  pickRole(BoneRole::Spine1);
+  pickRole(BoneRole::Spine);
+  pickRole(BoneRole::Head);
+  if(upperIdx==noBone) {
+    for(size_t i=0;i<parts.size();++i)
+      if(i!=pelvisIdx && (Impl::partIsSpine(parts[i]) || Impl::partIsHead(parts[i]))) { upperIdx=i; break; }
+    }
+  const auto pPelvis=JPH::Vec3(interface.GetPosition(impl->native->GetBodyID(int(pelvisIdx))));
+  if(upperIdx!=noBone) {
+    const auto pUpper=JPH::Vec3(interface.GetPosition(impl->native->GetBodyID(int(upperIdx))));
+    const float dx=pUpper.GetX()-pPelvis.GetX();
+    const float dz=pUpper.GetZ()-pPelvis.GetZ();
+    const float len=std::hypot(dx,dz);
+    if(len>=0.08f) {
+      outXZ={dx/len,0.f,dz/len};
+      return true;
+      }
+    }
+  // Fallback when pelvis->chest is nearly vertical or missing: project bind-up of pelvis into world XZ.
+  const auto upInBind=parts[pelvisIdx].bind.InversedRotationTranslation().Multiply3x3(
+    impl->rig->axes.valid ? impl->rig->axes.up : JPH::Vec3::sAxisY());
+  const auto worldUp=interface.GetRotation(impl->native->GetBodyID(int(pelvisIdx)))*upInBind;
+  const float len=std::hypot(worldUp.GetX(),worldUp.GetZ());
+  if(len<1.e-4f) return false;
+  outXZ={worldUp.GetX()/len,0.f,worldUp.GetZ()/len};
+  return true;
+  }
 
 const std::vector<size_t>& Ragdoll::boneIndices() const {
   static const std::vector<size_t> empty;
@@ -1677,10 +2023,17 @@ bool Ragdoll::settled() const {
 
 bool Ragdoll::onBack() const {
   if(!valid()) return false;
-  // Gothic bind bone axes differ between species. Carry the model's forward
-  // reference through the bind frame instead of assuming a pelvis local axis.
-  const auto front=impl->rig->parts.front().bind.InversedRotationTranslation().Multiply3x3(JPH::Vec3::sAxisZ());
-  return (impl->world->physicsSystem().GetBodyInterface().GetRotation(impl->native->GetBodyID(0))*front).GetY()>0.f;
+  const auto modelForward=impl->rig->axes.valid ? impl->rig->axes.forward : JPH::Vec3::sAxisZ();
+  const auto& bodies=impl->world->physicsSystem().GetBodyInterface();
+  float sumY=0.f; size_t hits=0;
+  for(size_t i=0;i<impl->rig->parts.size();++i) {
+    const auto r=impl->rig->parts[i].role;
+    if(i!=0 && r!=BoneRole::Pelvis && r!=BoneRole::Chest && r!=BoneRole::UpperChest && r!=BoneRole::Spine) continue;
+    const auto front=impl->rig->parts[i].bind.InversedRotationTranslation().Multiply3x3(modelForward);
+    sumY+=(bodies.GetRotation(impl->native->GetBodyID(int(i)))*front).GetY()*(r==BoneRole::Chest ? 2.f : 1.f);
+    ++hits;
+    }
+  return hits>0 && sumY>0.f;
   }
 
 void Ragdoll::activate() { if(valid()) impl->native->Activate(); }
@@ -1699,6 +2052,7 @@ void Ragdoll::setAllowSleeping(bool allow) {
 
 void Ragdoll::addImpulse(const Tempest::Vec3& impulse, Npc* culprit) {
   if(!valid() || impl->kinematic || !finite(impulse)) return;
+  impl->clearPreGetup();
   setNoiseCulprit(culprit);
   impl->impactCulprit=culprit!=nullptr ? impl->host->npcHandle(*culprit) : std::weak_ptr<void>();
   auto& interface=impl->world->physicsSystem().GetBodyInterface();
@@ -1711,6 +2065,7 @@ void Ragdoll::addImpulse(const Tempest::Vec3& impulse, Npc* culprit) {
 
 void Ragdoll::knockOff(const Tempest::Vec3& direction, float impulseNs, Npc* culprit) {
   if(!valid() || impl->kinematic || !finite(direction) || !std::isfinite(impulseNs)) return;
+  impl->clearPreGetup();
   Tempest::Vec3 d(direction.x,0.f,direction.z);
   if(d.length()<1e-3f) return;
   d=Tempest::Vec3::normalize(d);
@@ -1723,12 +2078,9 @@ void Ragdoll::knockOff(const Tempest::Vec3& direction, float impulseNs, Npc* cul
   auto& interface=impl->world->physicsSystem().GetBodyInterface();
   const auto* settings=impl->native->GetRagdollSettings();
   for(size_t i=0;i<partCount();++i) {
-    const auto& name=impl->rig->parts[i].name;
-    float share=1.f;
-    if(named(name,"THIGH") || named(name,"CALF") || named(name,"FOOT") || named(name,"TOE") || named(name,"LEG"))
-      share=0.f; else
-    if(named(name,"PELVIS"))
-      share=.4f;
+    const auto& part=impl->rig->parts[i];
+    float share=impl->rig->v2 ? RagdollFall::knockOffShare(part.role)
+                              : (Impl::partIsLeg(part) ? 0.f : Impl::partIsPelvis(part) ? .4f : 1.f);
     if(share<=0.f) continue;
     const float partMass=settings->mParts[i].mMassPropertiesOverride.mMass;
     interface.AddImpulse(impl->native->GetBodyID(int(i)),JPH::Vec3(d.x,0.f,d.z)*(speed*share*partMass));
@@ -1736,15 +2088,15 @@ void Ragdoll::knockOff(const Tempest::Vec3& direction, float impulseNs, Npc* cul
   }
 
 RagdollBrace::Kind Ragdoll::braceKind(const Tempest::Vec3& d) const {
-  const auto axes=valid() && !impl->kinematic ? Impl::bodyAxes(*impl->rig) : Impl::BodyAxes();
-  if(!axes.valid) return RagdollBrace::Kind::None;
+  if(!valid() || impl->kinematic || !impl->rig->axes.valid) return RagdollBrace::Kind::None;
+  const auto& axes=impl->rig->axes;
   const auto forward=impl->object.rigid.Multiply3x3(axes.forward), left=impl->object.rigid.Multiply3x3(axes.left);
   return RagdollBrace::select(d.x*forward.GetX()+d.z*forward.GetZ(),d.x*left.GetX()+d.z*left.GetZ());
   }
 
 bool Ragdoll::brace(RagdollBrace::Kind kind, const Tempest::Matrix4x4* modelPose, size_t numBones,
                     const RagdollBrace::Profile& profile, const Tempest::Matrix4x4* landPose) {
-  if(!valid() || impl->kinematic || impl->fadeAge<0.f || impl->brace || !Impl::bodyAxes(*impl->rig).valid) return false;
+  if(!valid() || impl->kinematic || impl->fadeAge<0.f || impl->brace || !impl->rig->axes.valid) return false;
   std::vector<JPH::Quat> pose, land;
   if(kind!=RagdollBrace::Kind::None) {
     if(modelPose==nullptr || numBones!=boneCount()) return false;
@@ -1759,7 +2111,7 @@ bool Ragdoll::brace(RagdollBrace::Kind kind, const Tempest::Matrix4x4* modelPose
       }
     }
   std::vector<RagdollBrace::Rig::Joint> joints;
-  for(const auto& part:impl->rig->parts) joints.push_back({part.name,part.parent});
+  for(const auto& part:impl->rig->parts) joints.push_back({part.name,part.parent,part.role});
   impl->brace=RagdollBrace::Rig::create(kind,profile,*impl->native,joints,pose,impl->fadeAge,land);
   if(!impl->brace) return false;
   impl->world->trackBraceContacts(impl->group,&impl->brace->contacts());
@@ -1767,15 +2119,139 @@ bool Ragdoll::brace(RagdollBrace::Kind kind, const Tempest::Matrix4x4* modelPose
   return true;
   }
 
-bool Ragdoll::braceReport(RagdollBrace::Report& report) const {
-  if(impl->brace) report=impl->brace->report();
-  return bool(impl->brace);
+bool Ragdoll::braceProcedural(RagdollBrace::Kind kind) {
+  if(!valid() || impl->kinematic || impl->fadeAge<0.f || impl->brace || impl->fall || !impl->rig->axes.valid) return false;
+  std::vector<RagdollFall::PartInfo> parts;
+  parts.reserve(impl->rig->parts.size());
+  for(const auto& p:impl->rig->parts) parts.push_back({p.name,p.role,p.parent,p.nominalTorque});
+  const auto& bodies=impl->world->physicsSystem().GetBodyInterface();
+  const auto fwd=impl->object.rigid.Multiply3x3(impl->rig->axes.forward);
+  const auto up =impl->object.rigid.Multiply3x3(impl->rig->axes.up);
+  impl->fall=RagdollFall::create(kind,*impl->native,bodies,parts,fwd,up,impl->fadeAge);
+  if(!impl->fall) return false;
+  impl->world->trackBraceContacts(impl->group,&impl->fall->contacts());
+  if(kind!=RagdollBrace::Kind::None) {
+    impl->fall->update(0.f,*impl->world,*this,*impl->native,bodies);
+    impl->stepFade(0.f);
+    }
+  return true;
   }
 
-void Ragdoll::endBrace() {
-  if(impl->brace && impl->world!=nullptr) impl->world->trackBraceContacts(impl->group,nullptr);
-  impl->brace.reset();
+bool Ragdoll::braceReport(RagdollBrace::Report& report) const {
+  if(impl->fall) { report=impl->fall->report(); return true; }
+  if(impl->brace) { report=impl->brace->report(); return true; }
+  if(impl->preservedBraceReport) { report=*impl->preservedBraceReport; return true; }
+  return false;
   }
+
+Ragdoll::FallProbe Ragdoll::fallProbe() const {
+  FallProbe out;
+  if(!impl->fall) return out;
+  const auto p=impl->fall->probe();
+  out.active=p.active; out.predictedHit=p.predictedHit; out.timeToHit=p.timeToHit;
+  out.chinTuckActive=p.chinTuckActive; out.headImpactMS=p.headImpactMS;
+  for(size_t s=0;s<2;++s) { out.armTouched[s]=p.armTouched[s]; out.armHz[s]=p.armHz[s]; out.armDamping[s]=p.armDamping[s]; out.armTorqueNm[s]=p.armTorqueNm[s]; }
+  return out;
+  }
+
+Ragdoll::JointLimitProbe Ragdoll::jointLimitProbe() const {
+  JointLimitProbe out;
+  if(!valid() || impl->kinematic) return out;
+  const auto& bodies=impl->world->physicsSystem().GetBodyInterface();
+  const auto* settings=impl->native->GetRagdollSettings();
+  constexpr float radToDeg=180.f/pi;
+  for(size_t i=0;i<impl->rig->parts.size();++i) {
+    const int cIdx=settings->GetConstraintIndexForBodyIndex(int(i));
+    const int pIdx=impl->rig->parts[i].parent;
+    if(cIdx<0 || pIdx<0) continue;
+    const auto* j=static_cast<const JPH::SwingTwistConstraint*>(impl->native->GetConstraint(cIdx));
+    const auto r1=bodies.GetRotation(impl->native->GetBodyID(pIdx)).Normalized();
+    const auto r2=bodies.GetRotation(impl->native->GetBodyID(int(i))).Normalized();
+    JPH::Quat q=((r1*j->GetConstraintToBody1()).Conjugated()*(r2*j->GetConstraintToBody2())).Normalized();
+    if(q.GetW()<0.f) q=-q;
+    JPH::Quat qSwing, qTwist;
+    q.GetSwingTwist(qSwing,qTwist);
+    if(qSwing.GetW()<0.f) qSwing=-qSwing;
+    if(qTwist.GetW()<0.f) qTwist=-qTwist;
+    const float twist=2.f*std::atan2(qTwist.GetX(),qTwist.GetW());
+    float err=std::max(0.f,std::max(j->GetTwistMinAngle()-twist,twist-j->GetTwistMaxAngle()));
+    const float nLim=j->GetNormalHalfConeAngle(), pLim=j->GetPlaneHalfConeAngle();
+    if(nLim<=1.e-4f && pLim<=1.e-4f) {
+      err=std::max(err,2.f*std::acos(std::clamp(qSwing.GetW(),0.f,1.f)));
+      } else {
+      // In Jolt SwingTwistConstraint::UpdateLimits: Swing Y is bounded by mPlaneHalfConeAngle,
+      // and Swing Z is bounded by mNormalHalfConeAngle.
+      const float sy=2.f*std::atan2(qSwing.GetY(),qSwing.GetW());
+      const float sz=2.f*std::atan2(qSwing.GetZ(),qSwing.GetW());
+      const float u=pLim>1.e-4f ? sy/pLim : 0.f;
+      const float v=nLim>1.e-4f ? sz/nLim : 0.f;
+      const float r=std::hypot(u,v);
+      if(r>1.f) err=std::max(err,(r-1.f)/r*std::hypot(sy,sz));
+      }
+    const float errDeg=err*radToDeg;
+    if(errDeg>out.maxViolationDeg) { out.maxViolationDeg=errDeg; out.worstPart=impl->rig->parts[i].name; }
+    }
+  return out;
+  }
+
+bool Ragdoll::startPreGetup(const Tempest::Matrix4x4* modelPose, size_t numBones, float durationSeconds) {
+  if(!valid() || impl->kinematic || modelPose==nullptr || numBones!=boneCount() || impl->rig->parts.size()<2)
+    return false;
+  std::vector<JPH::Quat> pose;
+  pose.reserve(impl->rig->boneIndices.size());
+  for(size_t bone:impl->rig->boneIndices) {
+    JPH::Mat44 frame;
+    if(!posedFrame(impl->initialObject*modelPose[bone],impl->object,frame))
+      return false;
+    pose.push_back(frame.GetQuaternion().Normalized());
+    }
+  impl->preGetupTargets.assign(impl->rig->parts.size(),JPH::Quat::sIdentity());
+  for(size_t i=1;i<impl->rig->parts.size();++i) {
+    const int p=impl->rig->parts[i].parent;
+    if(p>=0 && size_t(p)<pose.size())
+      impl->preGetupTargets[i]=(pose[size_t(p)].Conjugated()*pose[i]).Normalized();
+    }
+  if(impl->fall) impl->preservedBraceReport=impl->fall->report();
+  else if(impl->brace) impl->preservedBraceReport=impl->brace->report();
+  if((impl->brace || impl->fall) && impl->world!=nullptr)
+    impl->world->trackBraceContacts(impl->group,nullptr);
+  impl->brace.reset();
+  impl->fall.reset();
+  impl->fadeAge=-1.f;
+  impl->fadeTargets.clear();
+  impl->preGetupAge=0.f;
+  impl->preGetupDuration=std::clamp(durationSeconds,0.05f,0.5f);
+  impl->native->Activate();
+  impl->stepPreGetup(0.f);
+  return true;
+  }
+
+bool Ragdoll::preGetupActive() const { return valid() && impl->preGetupAge>=0.f; }
+bool Ragdoll::preGetupReady()  const { return valid() && impl->preGetupAge>=impl->preGetupDuration; }
+void Ragdoll::cancelPreGetup()       { if(valid()) impl->clearPreGetup(); }
+
+void Ragdoll::endBrace() {
+  const bool hadFall=bool(impl->fall);
+  if((impl->brace || hadFall) && impl->world!=nullptr) impl->world->trackBraceContacts(impl->group,nullptr);
+  impl->brace.reset(); impl->fall.reset(); impl->preservedBraceReport.reset();
+  impl->clearPreGetup();
+  if(hadFall && valid() && !impl->kinematic && impl->rig->v2) { impl->knockedOff=false; impl->startFade(impl->world->physicsSystem()); }
+  }
+
+bool Ragdoll::attachParkourController(std::unique_ptr<Parkour::SkillRouter> router, Parkour::SkillRouter::GroundHeightFn groundZ) {
+  if(!valid() || impl->kinematic || !router || !impl->rig || !impl->rig->humanoid) return false;
+  std::vector<BoneRole> roles; std::vector<JPH::Quat> bindRots; std::vector<JPH::Vec3> bindPos;
+  for(const auto& p : impl->rig->parts) { roles.push_back(p.role); bindRots.push_back(p.bind.GetQuaternion().Normalized()); bindPos.push_back(p.bind.GetTranslation()); }
+  impl->parkour=std::make_unique<Parkour::RagdollController>(std::move(router),std::move(groundZ),roles,bindRots,bindPos);
+  setAllowSleeping(false);
+  impl->parkour->fixedStep(0.f,*impl->native,impl->world->physicsSystem());
+  return true;
+  }
+void Ragdoll::detachParkourController() {
+  const bool had=impl && impl->parkour!=nullptr; if(impl) impl->parkour.reset();
+  if(had && valid() && !impl->kinematic) impl->startFade(impl->world->physicsSystem());
+  }
+Parkour::RagdollController* Ragdoll::parkourController() const { return valid() ? impl->parkour.get() : nullptr; }
 
 std::vector<RagdollBrace::MotorProbe> Ragdoll::motorProbes() const {
   if(!valid() || impl->kinematic) return {};
@@ -1912,6 +2388,7 @@ bool Ragdoll::restore(const State& state) {
   impl->native->RemoveFromPhysicsSystem();
   impl->native=replacement;
   impl->native->AddToPhysicsSystem(JPH::EActivation::DontActivate);
+  impl->world->bumpGeometryEpoch();
   // A restored body carries no muscles: the saved state is all there is.
   impl->fadeAge=-1.f;
   impl->fadeTargets.clear();
@@ -2041,40 +2518,13 @@ float Ragdoll::speciesMass(std::string_view name) {
   std::string normalized(name);
   for(char& c:normalized) c=char(std::toupper(static_cast<unsigned char>(c)));
   name=normalized;
-  if(named(name,"TROLL")) return 600.f;
-  if(named(name,"GOLEM") || named(name,"STONEGUARDIAN")) return 500.f;
-  if(named(name,"SHADOW")) return 250.f;
-  if(named(name,"DRAGONSNAPPER")) return 120.f;
-  if(named(name,"DRAGON")) return 2000.f;
-  if(named(name,"DEMON")) return 200.f;
-  if(named(name,"DRACONIAN")) return 100.f;
-  if(named(name,"ORCBITER")) return 45.f;
-  if(named(name,"ORC")) return 150.f;
-  if(named(name,"WARG")) return 60.f;
-  if(named(name,"WOLF")) return 40.f;
-  if(named(name,"SCAVENGER")) return 45.f;
-  if(named(name,"MOLERAT")) return 30.f;
-  if(named(name,"GOBBO") || named(name,"GOBLIN")) return 18.f;
-  if(named(name,"SKELETON")) return 45.f;
-  if(named(name,"SNAPPER")) return 90.f;
-  if(named(name,"LURKER")) return 80.f;
-  if(named(name,"RAZOR")) return 75.f;
-  if(named(name,"ALLIGATOR")) return 250.f;
-  if(named(name,"BLATTCRAWLER")) return 80.f;
-  if(named(name,"CRAWLER")) return 120.f;
-  if(named(name,"BLOODFLY")) return 5.f;
-  if(named(name,"GIANT_BUG")) return 5.f;
-  if(named(name,"GIANT_RAT")) return 10.f;
-  if(named(name,"HARPIE")) return 40.f;
-  if(named(name,"IRRLICHT") || named(name,"SWARM")) return 1.f;
-  if(named(name,"KEILER")) return 100.f;
-  if(named(name,"MEATBUG")) return .5f;
-  if(named(name,"SHEEP")) return 50.f;
-  if(named(name,"STONEPUMA")) return 80.f;
-  if(named(name,"SWAMPDRONE")) return 10.f;
-  if(named(name,"SWAMPRAT")) return 15.f;
-  if(named(name,"SWAMPSHARK")) return 300.f;
-  if(named(name,"WARAN")) return 80.f;
-  if(named(name,"ZOMBIE") || named(name,"ZOM")) return 75.f;
+  static constexpr struct { std::string_view key; float mass; } table[] = {
+    {"TROLL",600.f}, {"GOLEM",500.f}, {"STONEGUARDIAN",500.f}, {"SHADOW",250.f}, {"DRAGONSNAPPER",120.f}, {"DRAGON",2000.f}, {"DEMON",200.f}, {"DRACONIAN",100.f},
+    {"ORCBITER",45.f}, {"ORC",150.f}, {"WARG",60.f}, {"WOLF",40.f}, {"SCAVENGER",45.f}, {"MOLERAT",30.f}, {"GOBBO",18.f}, {"GOBLIN",18.f},
+    {"SKELETON",45.f}, {"SNAPPER",90.f}, {"LURKER",80.f}, {"RAZOR",75.f}, {"ALLIGATOR",250.f}, {"BLATTCRAWLER",80.f}, {"CRAWLER",120.f}, {"BLOODFLY",5.f},
+    {"GIANT_BUG",5.f}, {"GIANT_RAT",10.f}, {"HARPIE",40.f}, {"IRRLICHT",1.f}, {"SWARM",1.f}, {"KEILER",100.f}, {"MEATBUG",.5f}, {"SHEEP",50.f},
+    {"STONEPUMA",80.f}, {"SWAMPDRONE",10.f}, {"SWAMPRAT",15.f}, {"SWAMPSHARK",300.f}, {"WARAN",80.f}, {"ZOMBIE",75.f}, {"ZOM",75.f},
+    };
+  for(const auto& e:table) if(named(name,e.key)) return e.mass;
   return 75.f;
   }

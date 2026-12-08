@@ -11,7 +11,7 @@
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
 #include "world/world.h"
-#include "../ai_bridge/textcodec.h"
+#include "utils/utf8.h"
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -40,14 +40,13 @@ std::string upper(std::string_view s) {
   return ret;
   }
 
-// Game strings are Windows-1251; the file is UTF-8 (as the AI bridge's).
-void text(Writer& w, std::string_view game) {
-  const auto utf8 = TextCodec::toUtf8(game);
+void text(Writer& w, std::string_view utf8) {
   w.String(utf8.data(),rapidjson::SizeType(utf8.size()));
   }
 
-void ascii(Writer& w, std::string_view s) {
-  w.String(s.data(),rapidjson::SizeType(s.size()));
+// Gothic resource keys keep the original bytes for lookup. JSON exposes their readable spelling.
+void resourceName(Writer& w, std::string_view name) {
+  text(w,GothicText::fromWindows1251(name));
   }
 
 // Fixed precision: the same float always prints the same, and 0.1 cm is far below anything the stand needs.
@@ -71,10 +70,10 @@ void optionalId(Writer& w, const std::optional<uint32_t>& id) {
     w.Null();
   }
 
-void optionalText(Writer& w, std::string_view s) {
+void optionalResourceName(Writer& w, std::string_view s) {
   if(s.empty())
     w.Null(); else
-    text(w,s);
+    resourceName(w,s);
   }
 
 // As the npc-day journal names script symbols (common/npcdayjournal.cpp): routine states, NPC instances.
@@ -225,7 +224,34 @@ struct Records {
     }
   };
 
+struct Actor { Npc* npc; std::string symbol; float x, z, y; uint32_t index; };
+
+std::vector<Actor> orderedActors(World& world) {
+  std::vector<Actor> all;
+  all.reserve(world.npcCount());
+  for(uint32_t i=0; i<world.npcCount(); ++i) {
+    auto* npc=world.npcById(i);
+    const auto p=npc->position();
+    all.push_back({npc,symbolName(world,npc->instanceSymbol()),p.x,p.z,p.y,i});
+    }
+  std::sort(all.begin(),all.end(),[](const Actor& a,const Actor& b) {
+    return std::tie(a.symbol,a.x,a.z,a.y,a.index)<std::tie(b.symbol,b.x,b.z,b.y,b.index);
+    });
+  return all;
+  }
+
 }
+
+Npc* atKey(World& world, std::string_view key) {
+  const auto actors=orderedActors(world);
+  uint32_t ordinal=0;
+  for(size_t i=0;i<actors.size();++i) {
+    ordinal=i>0 && actors[i-1].symbol==actors[i].symbol ? ordinal+1 : 0;
+    if(actors[i].symbol+"#"+std::to_string(ordinal)==key)
+      return actors[i].npc;
+    }
+  return nullptr;
+  }
 
 Result build(World& world) {
   // Points: the waynet's waypoints in ZEN order, then the freepoints (World::forEachWayPoint). Start points
@@ -254,7 +280,7 @@ Result build(World& world) {
   std::set<std::string> roomNames;
   const auto writeRoom = [&](Writer& w, const Tempest::Vec3& at) {
     const auto room = roomAt(world,at);
-    optionalText(w,room);
+    optionalResourceName(w,room);
     if(!room.empty())
       roomNames.insert(room);
     };
@@ -265,7 +291,7 @@ Result build(World& world) {
     Buffer b; Writer w(b);
     w.StartObject();
     w.Key("id");            w.Uint(uint32_t(i));
-    w.Key("name");          text(w,p.name);
+    w.Key("name");          resourceName(w,p.name);
     w.Key("pos");           position(w,p.position());
     w.Key("room");          writeRoom(w,p.position());
     w.Key("freepoint");     w.Bool(fp);
@@ -306,14 +332,14 @@ Result build(World& world) {
     Buffer b; Writer w(b);
     w.StartObject();
     w.Key("id");          w.Uint(uint32_t(i));
-    w.Key("vob");         text(w,m.vobNameStr());
-    w.Key("scheme");      text(w,m.schemeName());
-    w.Key("focus");       text(w,m.focusName());
+    w.Key("vob");         resourceName(w,m.vobNameStr());
+    w.Key("scheme");      resourceName(w,m.schemeName());
+    w.Key("focus");       resourceName(w,m.focusName());
     w.Key("pos");         position(w,mobs[i].pos);
     w.Key("room");        writeRoom(w,mobs[i].pos);
     w.Key("waypoint");    w.Uint(nearestGraph(mobs[i].pos));
-    w.Key("owner_npc");   optionalText(w,ownerNpc);
-    w.Key("owner_guild"); optionalText(w,ownerGuild);
+    w.Key("owner_npc");   optionalResourceName(w,ownerNpc);
+    w.Key("owner_guild"); optionalResourceName(w,ownerGuild);
     w.Key("container");   w.Bool(m.isContainer());
     w.EndObject();
     objects.add(b);
@@ -337,11 +363,11 @@ Result build(World& world) {
       std::fprintf(stderr,"society room guild unresolved: %s -> %s\n",room.c_str(),guild.unresolved.c_str());
     Buffer b; Writer w(b);
     w.StartObject();
-    w.Key("name");        text(w,room);
-    w.Key("owner_npc");   optionalText(w,owner.npc);
+    w.Key("name");        resourceName(w,room);
+    w.Key("owner_npc");   optionalResourceName(w,owner.npc);
     // A room assigned to a guild, not the guild of its private NPC owner; GIL_PUBLIC grants public access.
     w.Key("owner_guild");
-    if(guild.id>GIL_NONE && guild.id!=GIL_PUBLIC)
+    if(guild.id>int32_t(GIL_NONE) && guild.id!=int32_t(GIL_PUBLIC))
       w.Int(guild.id); else
       w.Null();
     w.EndObject();
@@ -350,16 +376,7 @@ Result build(World& world) {
 
   // NPCs ordered and keyed as the npc-day journal keys them (NpcDayJournal::start): the instance symbol,
   // then the position, then the place in the world's array; `key` is SYMBOL#ordinal among the same symbol.
-  struct Start { Npc* npc; std::string symbol; float x, z, y; uint32_t index; };
-  std::vector<Start> all;
-  for(uint32_t i=0; i<world.npcCount(); ++i) {
-    auto* npc = world.npcById(i);
-    const auto p = npc->position();
-    all.push_back({npc,symbolName(world,size_t(npc->instanceSymbol())),p.x,p.z,p.y,i});
-    }
-  std::sort(all.begin(),all.end(),[](const Start& a, const Start& b) {
-    return std::tie(a.symbol,a.x,a.z,a.y,a.index)<std::tie(b.symbol,b.x,b.z,b.y,b.index);
-    });
+  const auto all=orderedActors(world);
   std::vector<double> walk, run;
   size_t people = 0, entries = 0, unresolved = 0, aistates = 0, schedules = 0;
   std::vector<std::pair<size_t,size_t>> mmAivars;
@@ -381,8 +398,8 @@ Result build(World& world) {
       }
     Buffer b; Writer w(b);
     w.StartObject();
-    w.Key("id");             ascii(w,all[i].symbol);
-    w.Key("key");            ascii(w,key);
+    w.Key("id");             resourceName(w,all[i].symbol);
+    w.Key("key");            resourceName(w,key);
     w.Key("name");           text(w,npc.displayName());
     w.Key("guild");          w.Uint(npc.guild());
     w.Key("person");         w.Bool(person);
@@ -391,7 +408,7 @@ Result build(World& world) {
     const auto aistate = npc.handle().start_aistate;
     w.Key("start_aistate");
     if(aistate!=0)
-      ascii(w,symbolName(world,size_t(aistate))); else
+      resourceName(w,symbolName(world,size_t(aistate))); else
       w.Null();
     // This NPC's own walk speed, as movement.walk_cm_per_s is the median of; 0 without a walk animation.
     const float walkSpeed = npc.simplifiedMoveSpeed(WalkBit::WM_Walk);
@@ -407,7 +424,7 @@ Result build(World& world) {
       w.StartArray();
       for(size_t k=0; k<mmAivars.size(); ++k) {
         w.StartArray();
-        ascii(w,GameScript::monsterRoutineWindows[k].state);
+        text(w,GameScript::monsterRoutineWindows[k].state);
         w.Int(aiv[mmAivars[k].first]);
         w.Int(aiv[mmAivars[k].second]);
         w.EndArray();
@@ -427,9 +444,9 @@ Result build(World& world) {
       w.StartObject();
       w.Key("start");         w.Int(minuteOfDay(r.start));
       w.Key("end");           w.Int(minuteOfDay(r.end));
-      w.Key("state");         ascii(w,symbolName(world,r.state.ptr));
+      w.Key("state");         resourceName(w,symbolName(world,r.state.ptr));
       w.Key("waypoint");      optionalId(w,id);
-      w.Key("waypoint_name"); text(w,r.point);
+      w.Key("waypoint_name"); resourceName(w,r.point);
       w.EndObject();
       ++entries;
       unresolved += id ? 0 : 1;
@@ -463,11 +480,11 @@ Result build(World& world) {
 
   Buffer head; Writer w(head);
   w.StartObject();
-  w.Key("format");           ascii(w,"society-world");
+  w.Key("format");           text(w,"society-world");
   w.Key("version");          w.Int(3);
-  w.Key("world");            text(w,world.name());
-  w.Key("data_fingerprint"); ascii(w,fingerprint);
-  w.Key("engine_commit");    ascii(w,OPENGOTHIC_ENGINE_COMMIT);
+  w.Key("world");            resourceName(w,world.name());
+  w.Key("data_fingerprint"); text(w,fingerprint);
+  w.Key("engine_commit");    text(w,OPENGOTHIC_ENGINE_COMMIT);
   w.Key("start");
   w.StartObject();
   w.Key("day");    w.Int64(now.day());
@@ -481,7 +498,7 @@ Result build(World& world) {
   w.StartObject();
   w.Key("walk_cm_per_s"); number(w,median(walk));
   w.Key("run_cm_per_s");  number(w,median(run));
-  w.Key("source");        ascii(w,source);
+  w.Key("source");        text(w,source);
   w.EndObject();
   w.EndObject();
   // The header object without its closing brace; then one record per line, so files diff line by line.

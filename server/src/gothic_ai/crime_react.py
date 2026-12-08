@@ -234,10 +234,16 @@ class CrimeReact:
         community = crime.get("community")
         if self.law.is_guard(npc, community, person):
             return "guard"
-        if "guild" not in person or (person.get("guild") in {1, 2, 3} and "npctype" not in person):
+        if "guild" not in person or (
+            person.get("guild") in self.law.rules.ambiguous_guilds() and "npctype" not in person
+        ):
             return None
-        # Bandits do not take the side of a victim merely because both belong to BL.
-        if community and community != "bl" and self.law.community_of(npc, person) == community:
+        # Communities without solidarity (such as bandits) do not side with a victim merely by membership.
+        if (
+            community
+            and self.law.rules.has_solidarity(community)
+            and self.law.community_of(npc, person) == community
+        ):
             return "member"
         if not community:
             owner = str(crime.get("owner") or crime.get("victim") or "").upper()
@@ -357,7 +363,7 @@ class CrimeReact:
             metadata = {**self.crimes.people.get(guard, {}), **person}
             if not self.law.is_guard(guard, crime.get("community"), metadata):
                 guild = int(metadata.get("guild", -1))
-                if guild not in {1, 2, 4, 7}:
+                if guild not in self.law.rules.all_guard_guilds():
                     continue
                 await self._person(guard)
                 metadata = {**self.crimes.people.get(guard, {}), **person}

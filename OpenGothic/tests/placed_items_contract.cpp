@@ -53,11 +53,17 @@
 struct NpcDefinitionContract {
   static bool mobGestureDue(const Npc& npc) { return npc.mobGestureDue(); }
   // the views of items (graphics/itemview): the sword and the bow on a body, a lying item's
-  static const ItemView& sword(const Npc& npc) { return npc.visual.sword.view; }
-  static const ItemView& bow(const Npc& npc) { return npc.visual.bow.view; }
+  static const ItemView& sword(const Npc& npc) {
+    static const ItemView empty;
+    return npc.visual.sword.view ? *npc.visual.sword.view : empty;
+    }
+  static const ItemView& bow(const Npc& npc) {
+    static const ItemView empty;
+    return npc.visual.bow.view ? *npc.visual.bow.view : empty;
+    }
   static const ItemView* lying(const Item& item) {
     const auto& v=item.visual;
-    return v.type==ObjVisual::M_Mesh && v.mesh.worldItem ? &v.mesh.item : nullptr;
+    return v.type==ObjVisual::M_Mesh && v.mesh.worldItem ? v.mesh.item.get() : nullptr;
     }
   static StreamedVisual& visual(Item& item) { return item.visual; }
   static const ItemView& stuckArrow(const Npc& npc, size_t i) { return npc.visual.stuckArrows[i].view; }
@@ -97,7 +103,7 @@ struct NpcDefinitionContract {
     return in.setEntry("contract/arrows") && npc.visual.loadStuckArrows(in,world);
     }
   // an object's model and its effects of the animations' events (MdlVisual::startEffect)
-  static const MdlVisual& model(const Interactive& mob) { return mob.objVisual().mdl.view; }
+  static const MdlVisual& model(const Interactive& mob) { return *mob.objVisual().mdl.view; }
   static const auto& effects(const MdlVisual& view) { return view.effects; }
   static const auto& effects(const Npc& npc) { return effects(npc.visual); }
   static size_t bone(const MdlVisual& view, std::string_view name) { return view.skeleton->findNode(name); }

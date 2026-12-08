@@ -217,4 +217,9 @@ struct StaticCollisionProbe {
       out.queries.push_back(std::move(q));
       }
     }
+
+  static auto rayCast(const DynamicWorld& dw, const Tempest::Vec3& from,
+                      const Tempest::Vec3& to, uint32_t mask) {
+    return dw.world->rayCast(from,to,mask);
+    }
   };

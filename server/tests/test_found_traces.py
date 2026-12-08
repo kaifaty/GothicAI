@@ -165,11 +165,11 @@ async def test_an_older_bridge_has_no_body_traces(store, protocol):
     assert (KEY in w.seen.mind(LOBART).traces) == newer
     assert "TRACE:vob:12:moved" in w.seen.mind(LOBART).traces  # older kinds stay
     assert bool(w.stimuli()) == newer and bool(w.suspected()) == newer
-    assert ("— тело: Малет; во дворе" in (w.seen.situation(LOBART) or "")) == newer  # the trace line
+    assert ("— body: Малет; in Lobart's farmyard" in (w.seen.situation(LOBART) or "")) == newer
     desk = PerceptionDesk(w.link, social=Social, places=BOOK, clock=Clock())  # type: ignore[arg-type]
     desk._store(found_view(AT_8 + 60, physical_trace(), body()))
     sight = desk.sight(LOBART)
-    assert sight is not None and ("тело: Малет (" in (sight.traces or "")) == newer
+    assert sight is not None and ("body: Малет (" in (sight.traces or "")) == newer
     assert "Стол" in (sight.traces or "")
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
@@ -202,10 +202,10 @@ async def test_the_first_sight_of_a_body_is_one_find_and_suspicion_of_those_seen
     assert all(f["suspect"] not in {MALETH, LOBART} for f in w.suspected())
     assert w.crimes.known(LOBART) == []  # a suspicion without a deed id is no knowledge of a real deed
     situation = w.seen.situation(LOBART) or ""
-    line = next(row for row in situation.splitlines() if "тело: Малет" in row)
-    assert "смерть примерно за 50 мин до того" in line and "здесь кого-то убили" in line
-    assert "герой, Хильда" in line and "подозрение, не доказательство" in line
-    assert "Около того времени" in line
+    line = next(row for row in situation.splitlines() if "body: Малет" in row)
+    assert "death about 50 min earlier" in line and "someone was killed here" in line
+    assert "the hero, Хильда" in line and "suspicion, not proof" in line
+    assert "Around that time" in line
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
 
@@ -253,13 +253,13 @@ async def test_no_suspicion_without_evidence(store, case):
     assert len(w.chronicle.facts("trace_judged")) == 1
     assert len(w.stimuli()) == 1
     context = w.stimuli()[0][2]["context"]
-    line = next(row for row in (w.seen.situation(LOBART) or "").splitlines() if "тело: Малет" in row)
+    line = next(row for row in (w.seen.situation(LOBART) or "").splitlines() if "body: Малет" in row)
     if case == "witnessed":
-        assert "ты видел это сам" in line and "saw the killing" in context
+        assert "you saw it yourself" in line and "saw the killing" in context
     else:
-        assert "кто это сделал — не знаешь" in line and context == ""
+        assert "you do not know who did it" in line and context == ""
     if case == "unknown_age":
-        assert "когда умер — не знаешь" in line and find.died is None
+        assert "time of death unknown" in line and find.died is None
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
 
@@ -295,8 +295,8 @@ async def test_the_find_and_its_suspicion_follow_the_save_branch(tmp_path):
     again.saw(found_view(AT_8 + 120))  # the same body after a load: remembered, not found anew
     assert again.finds == [] and again.stimuli() == []
     assert [f["suspect"] for f in again.suspected()] == ["PLAYER"]
-    line = next(row for row in (again.seen.situation(LOBART) or "").splitlines() if "тело: Малет" in row)
-    assert "здесь кого-то убили" in line and "герой" in line
+    line = next(row for row in (again.seen.situation(LOBART) or "").splitlines() if "body: Малет" in row)
+    assert "someone was killed here" in line and "the hero" in line
     store.ensure_branch("before", "A", 0)
     before = World(store, branch="before")
     before.saw(found_view(AT_8 + 120))  # a save from before the find: it finds the body now, nobody seen
@@ -365,11 +365,11 @@ MERC = look(
 @pytest.mark.parametrize(
     ("dead", "npc", "line", "other_name"),
     [
-        ({}, MALETH, "тело; во дворе", "a stranger"),  # the bridge says only «тело»; the body is out of sight
-        (look("BAU_960_X", "Батрак", 3, kind="body", body="dead"), MALETH, "тело; во дворе", "a stranger"),
-        (look(MALETH, "Малет", 3, kind="body", body="dead"), MALETH, "тело: Малет; во дворе", "Малет"),
+        ({}, MALETH, "body;", "a stranger"),
+        (look("BAU_960_X", "Батрак", 3, kind="body", body="dead"), MALETH, "body;", "a stranger"),
+        (look(MALETH, "Малет", 3, kind="body", body="dead"), MALETH, "body: Малет;", "Малет"),
         # Lobart never met this mercenary: a stranger by his look
-        (MERC, "SLD_801_Y", "тело: незнакомец, по виду наёмник; во дворе", "a stranger"),
+        (MERC, "SLD_801_Y", "body: a stranger who looks like a mercenary;", "a stranger"),
     ],
 )
 async def test_whose_body_is_how_the_finder_sees_it(store, dead, npc, line, other_name):
@@ -377,12 +377,12 @@ async def test_whose_body_is_how_the_finder_sees_it(store, dead, npc, line, othe
     w = World(store)
     w.saw(found_view(AT_8 + 60, trace, dead=dead))
     situation = w.seen.situation(LOBART) or ""
-    assert line in situation and "тело: тело" not in situation
+    assert f"{line} in Lobart's farmyard" in situation and "body: body" not in situation
     assert w.stimuli()[0][2]["other_name"] == other_name
     desk = PerceptionDesk(w.link, social=Social, places=BOOK, clock=Clock())  # type: ignore[arg-type]
     desk._store(found_view(AT_8 + 60, trace, dead=dead))
     traces = desk.sight(LOBART).traces or ""  # type: ignore[union-attr]
-    assert line.split(";")[0] in traces and "тело: тело" not in traces
+    assert line.split(";")[0] in traces and "body: body" not in traces
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
 
@@ -394,13 +394,13 @@ async def test_a_finder_who_was_there_when_he_died_suspects_no_one(store, seen_b
     w.saw(seen_view(AT_8))  # the hero and Maleth alive in the yard
     found_at = AT_8 + 60
     w.saw(found_view(found_at, body(age=found_at - AT_8 - seen_before)))  # died `seen_before` after it
-    line = next(row for row in (w.seen.situation(LOBART) or "").splitlines() if "тело: Малет" in row)
+    line = next(row for row in (w.seen.situation(LOBART) or "").splitlines() if "body: Малет" in row)
     context = w.stimuli()[0][2]["context"]
     if there:
-        assert w.suspected() == [] and "ты был здесь, когда он умер" in line
-        assert context == " You were here when they died." and "герой" not in line
+        assert w.suspected() == [] and "you were here when they died" in line
+        assert context == " You were here when they died." and "the hero" not in line
     else:
-        assert [f["suspect"] for f in w.suspected()] == ["PLAYER"] and "подозрение" in line
+        assert [f["suspect"] for f in w.suspected()] == ["PLAYER"] and "suspicion" in line
         assert context == ""
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
@@ -535,6 +535,6 @@ async def test_a_body_found_the_minute_he_died_is_no_sight_of_him_alive(store):
     w.saw(seen_view(AT_8))  # the hero and Maleth alive in the yard at 08:10
     w.saw(found_view(AT_8 + 12, body(age=0)))  # killed at 08:22, unseen; found at once
     assert [f["suspect"] for f in w.suspected()] == ["PLAYER"]
-    line = next(row for row in (w.seen.situation(LOBART) or "").splitlines() if "тело: Малет" in row)
-    assert "ты был здесь" not in line and "герой" in line
+    line = next(row for row in (w.seen.situation(LOBART) or "").splitlines() if "body: Малет" in row)
+    assert "you were here" not in line and "the hero" in line
     await asyncio.gather(*w.seen._background, *w.chronicle._background)

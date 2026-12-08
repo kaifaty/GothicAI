@@ -10,6 +10,9 @@
 
 #include "materials_common.glsl"
 #include "vertex_process.glsl"
+#if ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+#include "cluster_page_decode.glsl"
+#endif
 
 #if !defined(GL_VERTEX_SHADER)
 #extension GL_EXT_mesh_shader : enable
@@ -95,6 +98,23 @@ layout(location = 3) out flat uint vsmMipIdOut;
 layout(location = 3) out flat uint vsmMipIdOut[];
 #endif
 
+#if defined(MAT_WRINKLE)
+#if defined(GL_VERTEX_SHADER)
+layout(location = 6) out flat uint wrinkleOut;
+#else
+layout(location = 6) out flat uint wrinkleOut[];
+#endif
+uint instanceWrinkles(uint instanceId, uint bucketId) {
+#if (MESH_TYPE==T_OBJ)
+  return (bucket[bucketId].flags & BK_WRINKLE)!=0u ? instanceMem[instanceId*16u+13u] : 0u;
+#elif (MESH_TYPE==T_SKINING)
+  return (bucket[bucketId].flags & BK_WRINKLE)!=0u ? instanceMem[instanceId*16u+14u] : 0u;
+#else
+  return 0u;
+#endif
+  }
+#endif
+
 #if defined(VIRTUAL_SHADOW)
 uint shadowPageId = 0;
 #endif
@@ -136,7 +156,7 @@ vec4 mapViewportOrtho(const uint data, vec4 pos, out float clipDistance[4]) {
   pos.xy /= float(1u << page.z);
 
   pos.xy = (pos.xy*0.5+0.5); // [0..1]
-  pos.xy = (pos.xy*VSM_PAGE_TBL_SIZE - page.xy);
+  pos.xy = (pos.xy*VSM_PAGE_TBL_SIZE + vsmMipPageBias(page.z, scene.vsmPageOrigin) - page.xy);
 
   {
     clipDistance[0] = 0   +pos.x;
@@ -174,9 +194,10 @@ vec4 processVertexVsm(out Varyings var, const Vertex vert, const uint bucketId, 
   vec4  pos4;
   float fixture = 1.0;
   if(vsmPageIsOmni(data)) {
-    const uvec2       page = unpackLightId(data);
-    const LightSource lx   = lights[page.x];
-    const vec3        pos  = vsmMapDirToFace((wpos - lx.pos)/lx.range, page.y);
+    const uvec2       page   = unpackLightId(data);
+    const LightSource lx     = lights[page.x];
+    const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+    const vec3        pos    = vsmMapDirToFace((wpos - lx.pos)/sRange, page.y);
 
     pos4 = vsmApplyProjective(pos);
     // a lamp's own fixture (a brazier's basket, a lantern's frame, a candle holder) casts no shadow of its light:
@@ -184,7 +205,7 @@ vec4 processVertexVsm(out Varyings var, const Vertex vert, const uint bucketId, 
     // face keeps what stands behind it. Left out at the lookup instead, it took the wall behind it out of the map
     // too, and the light passed the planks of a hut (reports/render-features/2026-11-10-lamp-wall-leak). The world
     // mesh is never a fixture: it keeps the projection's near plane alone
-    fixture = pos.z - scene.vsmLampNear/lx.range;
+    fixture = pos.z - scene.vsmLampNear/sRange;
     } else {
     pos4 = scene.viewProject*vec4(wpos,1.0);
     }
@@ -241,6 +262,10 @@ uvec2 boughBandShadow(uint instanceId, uint bucketId, vec3 pos, out vec2 cell) {
 
 #if !defined(TREE_BOUGH_CARDS)
 uvec2 processMeshlet(const uint meshletId, const uint bucketId) {
+#if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
+  if(isPagedMeshlet(meshletId))
+    return pagedProcessMeshlet(meshletId);
+#endif
 #if defined(BINDLESS)
   nonuniformEXT uint bId = bucketId;
 #else
@@ -267,6 +292,10 @@ uvec2 processMeshlet(const uint meshletId, const uint bucketId) {
   }
 
 uvec3 processPrimitive(const uint meshletId, const uint bucketId, const uint outId) {
+#if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
+  if(isPagedMeshlet(meshletId))
+    return pagedProcessPrimitive(meshletId, outId);
+#endif
 #if defined(BINDLESS)
   nonuniformEXT uint bId = bucketId;
 #else
@@ -291,6 +320,13 @@ vec4  processVertex(out Varyings var, uint instanceOffset, const uint meshletId,
 #endif
 #if (MESH_TYPE==T_PFX)
   const Vertex vert = pullVertex(instanceOffset);
+#elif (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS)
+  uint skinTmp = 0xFFFFFFFFu;
+  const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertexSkinned(meshletId, laneID, skinTmp)
+                                                : pullVertex(bucketId, vboOffset);
+  pagedTreeSkin = skinTmp;
+#elif (MESH_TYPE==T_LANDSCAPE) && !defined(TREE_BOUGH_CARDS)
+  const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertex(meshletId, laneID) : pullVertex(bucketId, vboOffset);
 #else
   const Vertex vert = pullVertex(bucketId, vboOffset);
 #endif
@@ -321,6 +357,9 @@ void vertexShader(const uvec4 task, const uint materialRef) {
 
 #if defined(MAT_VARYINGS)
   bucketIdOut = materialRef;
+#endif
+#if defined(MAT_WRINKLE)
+  wrinkleOut  = instanceWrinkles(instanceId, bucketId);
 #endif
   Varyings var;
   uint idx = processPrimitive(meshletId, bucketId, laneID)[gl_VertexIndex%3];
@@ -358,6 +397,9 @@ void meshShader(const uvec4 task, const uint materialRef) {
 #if defined(MAT_VARYINGS)
     bucketIdOut[laneID] = materialRef;
 #endif
+#if defined(MAT_WRINKLE)
+    wrinkleOut[laneID]  = instanceWrinkles(instanceId, bucketId);
+#endif
     vec4 pos = processVertex(var, instanceId, meshletId, bucketId, laneID);
     gl_MeshVerticesEXT[laneID].gl_Position = pos;
 #if defined(TREE_BOUGH_JOINT) && defined(DEPTH_ONLY)
@@ -391,7 +433,7 @@ void meshShader(const uvec4 task, const uint materialRef) {
 #else
     const bool twoSided = scene.vsmLampSides>=2u;
 #endif
-#if (MESH_TYPE==T_OBJ)
+#if (MESH_TYPE==T_OBJ || MESH_TYPE==T_SKINING)
     // a material of two sides (materials.json "two_sided") is in every page with both, as its pipelines draw it
     const bool bothSides = (bucket[bucketId].flags & BK_TWO_SIDED)!=0u;
 #else
@@ -443,7 +485,7 @@ void main() {
 #else
   uint materialRef     = task.z;
 #if defined(MAT_CLUSTER_LEVEL)
-  materialRef |= task.w << 16u;
+  materialRef |= (task.w & 0x3Fu) << 24u;
 #endif
 #if defined(MAT_MOTION) || (MESH_TYPE==T_LANDSCAPE && defined(MAT_CLUSTER_LEVEL))
   // The probe uses the existing flat output to recover both the bucket and cluster.

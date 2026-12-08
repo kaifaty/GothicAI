@@ -402,9 +402,10 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
       const auto& quest=npc->ragdollQuestReturnState();
       const bool guardedReturn=quest.armed && quest.hazards!=0;
       const bool ready=bench.ragdoll.waitRagdollState=="knockdown" ? npc->isMeleeKnockedDown() :
+                       bench.ragdoll.waitRagdollState=="highfall" ? npc->isHighFallRagdoll() :
                        bench.ragdoll.waitRagdollState=="sleep" ? body!=nullptr && body->isSleeping() :
                        bench.ragdoll.waitRagdollState=="recovery" ? npc->isRagdollBlending() :
-                       body==nullptr && !npc->isDown() && !npc->isMeleeKnockedDown() && !npc->isRagdollBlending() &&
+                       body==nullptr && !npc->isDown() && !npc->isLiveRagdollFall() && !npc->isRagdollBlending() &&
                        (!guardedReturn || (npc->isStanding() && !quest.armed));
       if(!ready && bench.time<bench.ragdoll.waitRagdollEnd)
         return;
@@ -584,6 +585,10 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
         }
       else if(args.size()==2 && args[0]=="placed-items" && args[1]=="initial") {
         ++bench.pc;placedItemsSnapshot(*world,"initial",dt);
+        }
+      else if(dt==0 && args.size()==3 && args[0]=="society" && args[1]=="resident") {
+        // Read the loaded district and arm its continuation wait before the first native step.
+        run(*world,*player,ctrl);
         }
       else if(args.size()==2 && args[0]=="item-save" && args[1]=="initial") {
         ++bench.pc;
@@ -837,6 +842,7 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
   furniturePerformanceSample(bench.furnitureParts,*world,dt);
   tickRoute(*player,dt);
   run(*world,*player,ctrl);
+  tickClothGpu(*world);
   renderSound(dt);
   if(bench.done)
     return false;

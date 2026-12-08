@@ -5,6 +5,7 @@
 #include <Tempest/Device>
 #include <future>
 #include <list>
+#include <mutex>
 
 #include "graphics/drawcommands.h"
 #include "engineconstants.h"
@@ -50,8 +51,19 @@ class Shaders {
     Tempest::RenderPipeline  lightsVsmProbe; // OPENGOTHIC_VSM_LAMP and OPENGOTHIC_VSM_STATS: lamp filter study
     Tempest::RenderPipeline  directLight,  directLightSh, directLightRq;
     Tempest::RenderPipeline  ambientLight, ambientLightSsao, ambientLightSurf;
+    // ORM-enabled lighting pipelines used when rain wetness creates a transient wet.orm on vanilla/HD textures (!doMaterialMaps).
+    Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
+    Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet;
+    Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
+    Tempest::ComputePipeline probeAmbientHalf, probeAmbientHalfWet;
+    Tempest::RenderPipeline  probeAmbientApply, probeAmbientApplyWet;
+    // Deferred rain wetness & puddle G-buffer pass (Stage 3)
+    Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
+    // Volumetric point lights in fog (Stage 2 / item 1)
+    Tempest::RenderPipeline  lightVol, lightVolVsm, lightVolRt, lightVolApply;
 
     Tempest::ComputePipeline copyBuf;
+    Tempest::ComputePipeline copyGlobals;
     Tempest::ComputePipeline copyImg;
     Tempest::ComputePipeline patch;
     Tempest::ComputePipeline patchCopy; // InstanceStorage history: cur -> prev by a list in the patch buffer
@@ -73,22 +85,51 @@ class Shaders {
 
     // Blood on the GBuffer (physics stage 8, step 4c): albedo RGB, and roughness with material maps
     Tempest::RenderPipeline  bloodDecal, bloodDecalAlbedo; // with and without the ORM target
-    Tempest::RenderPipeline  grass[2], grassCulled[2];      // indexed by whether the G-buffer writes history owners
+    // Projected PBR world decals (world detail plan step D5): DBuffer box pass + G-buffer composite
+    Tempest::RenderPipeline  worldDecal, worldDecalApply;
+    Tempest::RenderPipeline  grass[2], grassCulled[2];      // plain opaque blades (early_fragment_tests), indexed by historyOwner
+    Tempest::RenderPipeline  grassFlora[2], grassFloraCulled[2]; // ears & distant flora cards (alpha discard), indexed by historyOwner
+    Tempest::RenderPipeline  grassMesh[2], grassMeshCulled[2];   // true 3D volumetric flora meshes (early_fragment_tests), indexed by historyOwner
     Tempest::ComputePipeline grassCull, grassCullFinish;
     Tempest::ComputePipeline grassContactMask;
+    Tempest::ComputePipeline grassBend;
+    // GRM2 vertex-pulling hair strands & Phase H2 guide physics (reports/render-features/2026-12-01-hair-next-gen)
+    Tempest::RenderPipeline  hairStrand[2], hairOitDepth, hairOitAccum[2], hairOitResolve, hairShadow;
+    Tempest::ComputePipeline hairSim;
+    // GPU compute particle & micro-debris pool (docs/physics-fx-architecture.md, Stage 1)
+    Tempest::ComputePipeline gpuPfxInit, gpuPfxPrepare, gpuPfxEmit, gpuPfxSim, gpuPfxFinalize;
+    Tempest::RenderPipeline  gpuPfxDrawAdd, gpuPfxDrawAlpha;
+    // GPU XPBD compute cloth solver & renderer (docs/physics-fx-architecture.md, Stage 2)
+    Tempest::ComputePipeline clothGpuSim;
+    Tempest::RenderPipeline  clothGpuDraw[4], clothGpuShadow; // [doMaterialMaps*2 + historyOwner]
     Tempest::RenderPipeline  sun;
     Tempest::ComputePipeline cloudsLut, fogOcclusion, fogOcclusionEmpty;
+    Tempest::ComputePipeline cloudShapeGen, cloudDetailGen, cloudWeatherGen, cloudCirrusGen;
+    Tempest::RenderPipeline  cloudMarch, cloudResolve;
     Tempest::ComputePipeline fogViewLut3d, fogViewLutSep;
     Tempest::ComputePipeline skyExposure;
     Tempest::ComputePipeline eyeMeter;
 
     Tempest::RenderPipeline  underwaterT, underwaterS;
+    Tempest::ComputePipeline waterfallTexGen, waterfallSim, waterfallSimRt;
+    Tempest::ComputePipeline riverSim;
+    Tempest::RenderPipeline  waterfallMist, waterfallParticles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
+    Tempest::RenderPipeline  waterReflectionRT, waterReflectionRTNoGi;
+    Tempest::RenderPipeline  waterReflectionHalf, waterReflectionSSRHalf;
+    Tempest::RenderPipeline  waterReflectionRTHalf, waterReflectionRTNoGiHalf;
+    Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;
+    Tempest::RenderPipeline  surfaceReflectionRT, surfaceReflectionRTNoGi;
+    Tempest::RenderPipeline  surfaceReflectionRTHalf, surfaceReflectionRTNoGiHalf;
+    Tempest::RenderPipeline  surfaceReflectionTaa, surfaceReflectionApply;
 
     Tempest::RenderPipeline  tonemapping, tonemappingUpscale;
     Tempest::RenderPipeline  motionView; // debug: gbufMotion as the frame (OPENGOTHIC_MOTION_VIEW=1)
     Tempest::RenderPipeline  reactiveView; // debug: the TAA reactive mask as the frame (OPENGOTHIC_TAA_REACTIVE_VIEW=1)
     Tempest::RenderPipeline  bloomDownKaris, bloomDown, bloomUp, bloomMix;
+    Tempest::RenderPipeline  dofPrefilter, dofDilate, dofBokeh, dofFill, dofComposite;
+    Tempest::RenderPipeline  motionBlurVelocity, motionBlurTileMax, motionBlurNeighborMax, motionBlurGather;
+    Tempest::RenderPipeline  sssBlur;
 
     // AA
     Tempest::ComputePipeline cmaa2EdgeColor2x2Presets[uint32_t(AaPreset::PRESETS_COUNT)];
@@ -102,11 +143,26 @@ class Shaders {
     // HUD
 
     // HiZ
-    Tempest::ComputePipeline hiZPot, hiZMip;
-    Tempest::ComputePipeline hizHistoryPot, hizHistoryMip, hizHistoryClassify, hizHistoryCompact, hizHistorySample, hizHistoryVerify;
+    Tempest::ComputePipeline hiZPot, hiZPotVis, hiZMip;
+    Tempest::ComputePipeline hizHistoryPot, hizHistoryPotVis, hizHistoryMip, hizHistoryClassify, hizHistoryCompact, hizHistorySample, hizHistoryVerify;
 
     // Cluster
-    Tempest::ComputePipeline clusterInit, clusterPatch;
+    Tempest::ComputePipeline clusterInit, clusterPatch, clusterLodCut;
+    Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullHiZ2, clusterPageCullVsm;
+    Tempest::ComputePipeline clusterBvhTraverse, clusterBvhTraverseHiZ, clusterBvhTraverseVsm;
+    Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalHiZ2, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
+    Tempest::ComputePipeline treePose;
+    // Visibility Buffer (Nanite Phase 2.1-2.3, 5.4, 6.1)
+    Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest;
+    Tempest::ComputePipeline visSwRasterAt, visSwRasterAt32Depth, visSwRasterAt32Id;
+    Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
+    Tempest::ComputePipeline visTileClassify;
+    Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visHwRasterTwoSided, visHwRasterMeshTwoSided;
+    Tempest::RenderPipeline  visHwRasterAt, visHwRasterAtMesh, visHwRasterAtTwoSided, visHwRasterAtMeshTwoSided;
+    Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh, visDispHwRasterMeshMp4;
+    Tempest::RenderPipeline  visResolve, visResolveHist;
+    Tempest::RenderPipeline  visResolveTileLight, visResolveTileHeavy, visResolveTileFoliage, visResolveTileLandscape;
+    Tempest::RenderPipeline  visResolveTileLightHist, visResolveTileHeavyHist, visResolveTileFoliageHist, visResolveTileLandscapeHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
     Tempest::ComputePipeline visibilityPassHiZProbe, visibilityPassHiZProbeOrd;
@@ -152,6 +208,9 @@ class Shaders {
     Tempest::ComputePipeline vsmPackDraw0, vsmPackDraw1;
     Tempest::ComputePipeline vsmCullMeshletsStats, vsmPackDraw0Stats, vsmPackDraw1Stats, vsmCountPrimitives;
     Tempest::ComputePipeline vsmFogPages, vsmFogShadow;
+    Tempest::ComputePipeline vsmCacheReset, vsmCacheSync, vsmOmniCacheSync, vsmPagePrepare, vsmDispSplit;
+    Tempest::RenderPipeline  vsmCacheClear, vsmCacheCopy;
+    Tempest::RenderPipeline  vsmDispRaster, vsmDispRasterMesh, vsmDispRasterMeshMp4;
     Tempest::RenderPipeline  vsmDirectLight;
     Tempest::RenderPipeline  vsmDbg;
 
@@ -172,12 +231,15 @@ class Shaders {
       DrawCommands::Type      type         = DrawCommands::Static;
       PipelineType            pipelineType = PipelineType::T_Main;
       bool                    bindless     = false;
-      bool                    trivial      = false;
-      bool                    twoSided     = false;
-      Bough                   bough        = Bough::None;
+      bool                    trivial        = false;
+      bool                    twoSided       = false;
+      bool                    waterfallDepth = false;
+      Bough                   bough          = Bough::None;
       };
 
     mutable Tempest::RenderPipeline impostor[2][2];
+    // guards the lazy find-or-create of impostor and materials: recording and tick may ask at the same time
+    mutable std::mutex              pipelineSync;
 
     void                     setupOptions();
     void                     compileKeyShaders();
@@ -188,11 +250,17 @@ class Shaders {
     Tempest::RenderPipeline  postEffect(std::string_view vs, std::string_view fs, Tempest::RenderState::ZTestMode ztest = Tempest::RenderState::ZTestMode::LEqual);
     Tempest::ComputePipeline computeShader(std::string_view name);
     void compileGrassShaders(bool historySupported);
+    void compileHairShaders(bool historySupported);
+    void compileGpuParticlesShaders();
+    void compileClothGpuShaders(bool historySupported);
+    void compileVisBufferShaders(bool historySupported);
     Tempest::RenderPipeline  fogShader (std::string_view name);
     Tempest::RenderPipeline  inWaterShader   (std::string_view name, bool isScattering);
-    Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets);
+    Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false,
+                                              std::string_view meshShader = "water_reflection.mesh.sprv");
     Tempest::RenderPipeline  ambientLightShader(std::string_view name);
     Tempest::RenderPipeline bloodDecalShader(bool materialMaps);
+    Tempest::RenderPipeline worldDecalShader();
 
     Options         opts;
     static Shaders* instance;

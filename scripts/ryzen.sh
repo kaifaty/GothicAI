@@ -391,7 +391,7 @@ remote_probe() {
   toolchain
   local frame_profile=OFF require_runner=0
   if [[ "$action" == bench ]]; then
-    case "$(basename "$scenario")" in streaming-flythrough.bench|cluster-lod-meshes.bench|fir-bough-*.bench) frame_profile=ON ;; esac
+    case "$(basename "$scenario")" in streaming-flythrough.bench|cluster-lod-meshes.bench|fir-bough-*.bench|society-npc-*.bench) frame_profile=ON ;; esac
   fi
   if [[ "$action" == bench && "${BENCH_HEADLESS:-0}" == 1 ]]; then require_runner=1; fi
   digest="$(source_digest "$frame_profile")"
@@ -422,7 +422,7 @@ remote_prepare() {
   if [[ "$action" == e2e ]]; then check_protocol; fi
   local frame_profile=OFF require_runner=0
   if [[ "$action" == bench ]]; then
-    case "$(basename "$scenario")" in streaming-flythrough.bench|cluster-lod-meshes.bench|fir-bough-*.bench) frame_profile=ON ;; esac
+    case "$(basename "$scenario")" in streaming-flythrough.bench|cluster-lod-meshes.bench|fir-bough-*.bench|society-npc-*.bench) frame_profile=ON ;; esac
   fi
   if [[ "$action" == bench && "${BENCH_HEADLESS:-0}" == 1 ]]; then require_runner=1; fi
   build_engine "$state" "$digest" "$frame_profile" "$require_runner"
@@ -562,6 +562,12 @@ PY
   require_prepared bench "$state" "$run" "$scenario"
   local out="$state/runs/$run"
   mkdir -p "$out"
+  # The transport uploads only the scenario: a Society export asked for inside the output
+  # is produced here with the same runner and base before the game reads it.
+  if [[ -n "${OPENGOTHIC_SOCIETY_WORLD:-}" && "$OPENGOTHIC_SOCIETY_WORLD" == "$out/"* && ! -f "$OPENGOTHIC_SOCIETY_WORLD" ]]; then
+    "$(dirname "$RYZEN_GAME_BIN")/gothic-body-runner" -g "$GOTHIC_DIR" --world "${WORLD:-NEWWORLD.ZEN}" \
+      --society-export "$OPENGOTHIC_SOCIETY_WORLD" || return 1
+  fi
   if [[ "${BENCH_HEADLESS:-0}" == 1 ]]; then
     export GAME_BIN="$RYZEN_GAME_BIN"
   else
@@ -1533,7 +1539,7 @@ game_queue_args() {
   GAME_ENV=()
   if [[ "$ACTION" == bench ]]; then
     if [[ "${BENCH_HEADLESS:-0}" == 1 ]]; then
-      GQ_ARGS=(--class "${BENCH_CLASS:-batch}" --threads 4 --mem 6G --max "${RYZEN_MAX:-30m}" --wait-max "$LOCK_WAIT")
+      GQ_ARGS=(--class "${BENCH_CLASS:-batch}" --threads 4 --mem "${BENCH_MEM:-6G}" --max "${RYZEN_MAX:-30m}" --wait-max "$LOCK_WAIT")
     elif ! bench_window; then
       # Offscreen: the same game without --display, so no window slot to wait for.
       # Peak ~0.7 GB of video memory per offscreen game (2026-11-09), ~1 GB with ray tracing on by the device rule
@@ -1646,7 +1652,7 @@ PY
   while IFS= read -r name; do
     case "$name" in
       GOTHIC_DIR|OPENGOTHIC_BASE*|OPENGOTHIC_VIDEOS_FINGERPRINT|OPENGOTHIC_TEXTURES|OPENGOTHIC_FRACTURE|OPENGOTHIC_CONVEX_PARTS|OPENGOTHIC_CONTENT) continue ;;
-      OPENGOTHIC_*|GOTHIC_*|TEMPEST_*|WORLD|TIMEOUT|BENCH_HEADLESS|BENCH_PROGRESS|BENCH_STALL|SOUND|MUSIC|MOVABLE_VOBS|ITEM_HULLS|ITEM_DEEPEST_CONTACT|RAGDOLL_BIRTH_GUARD|RAGDOLL_BRACE|BUMP_REACTIONS|WALL_REACH|WALL_STOP|FURNITURE_PARTS|ARROW_STICKING|PHYSICS_NOISE|DESTRUCTION|BUOYANCY|CLOTH|ITEM_WAKE|PLACED_ITEMS|BODY_IMPACT_DAMAGE|BODY_TRACES|BLOOD|STATIC_COLLISION_SPLIT|CHARACTER_VIRTUAL|NPC_CHARACTER_VIRTUAL|MONSTER_CHARACTER_VIRTUAL|MELEE_BLADE_SHADOW|MELEE_PHYSICS_HITS|MELEE_POSTURE|MELEE_REACTIONS|MELEE_DOWN_TACTICS|MELEE_HITSTOP|MELEE_STAMINA|MELEE_PARRY|MELEE_PARRY_AI|MELEE_AI_DODGE|MELEE_AI_CHARGE|MELEE_STAGGER|MELEE_BEAST_POISE|MELEE_BACKSTAB|MELEE_DODGE|MELEE_CHARGE|MELEE_HEAL_INTERRUPT|MELEE_USE_IN_HAND|FOOD_OVER_TIME)
+      OPENGOTHIC_*|GOTHIC_*|TEMPEST_*|WORLD|TIMEOUT|BENCH_HEADLESS|BENCH_PROGRESS|BENCH_STALL|SOUND|MUSIC|MOVABLE_VOBS|ITEM_HULLS|ITEM_DEEPEST_CONTACT|RAGDOLL_BIRTH_GUARD|RAGDOLL_BRACE|HIGH_FALL_RAGDOLL|TRAVERSAL|BUMP_REACTIONS|WALL_REACH|WALL_STOP|FURNITURE_PARTS|ARROW_STICKING|PHYSICS_NOISE|DESTRUCTION|BUOYANCY|CLOTH|ITEM_WAKE|PLACED_ITEMS|BODY_IMPACT_DAMAGE|BODY_TRACES|BLOOD|STATIC_COLLISION_SPLIT|CHARACTER_VIRTUAL|NPC_CHARACTER_VIRTUAL|MONSTER_CHARACTER_VIRTUAL|MELEE_BLADE_SHADOW|MELEE_PHYSICS_HITS|MELEE_POSTURE|MELEE_REACTIONS|MELEE_DOWN_TACTICS|MELEE_HITSTOP|MELEE_STAMINA|MELEE_PARRY|MELEE_PARRY_AI|MELEE_AI_DODGE|MELEE_AI_CHARGE|MELEE_STAGGER|MELEE_BEAST_POISE|MELEE_BACKSTAB|MELEE_DODGE|MELEE_CHARGE|MELEE_HEAL_INTERRUPT|MELEE_USE_IN_HAND|FOOD_OVER_TIME)
         value="$(bench_path "${!name}")"
         ENV_ARGS+=("$name=$value") ;;
     esac

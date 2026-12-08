@@ -58,9 +58,9 @@ struct Fixture {
   void set(uint32_t field,int value) { op(Op::PUSHI,uint32_t(value)); op(Op::PUSHV,field); op(Op::MOVI); }
   void call(uint32_t id) { op(Op::BL,uint32_t(p.symbols[id].address)); }
   };
-// D4.1: routine states of the activity template with Gothic 2's own bytecode, names and external
-// signatures. ZS_SMITH_ANVIL and ZS_SMOKE_WATERPIPE (the distance approach) are accepted, ZS_TEST_ROAST is
-// captured but not accepted, ZS_SMITH_SWAPPED is refused.
+// D4.1/D4.2a: routine states of the activity template with Gothic 2's own bytecode, names and external
+// signatures. All seven D4.2a accepted states (including ZS_SMOKE_WATERPIPE's distance approach) are
+// accepted, ZS_TEST_ROAST is captured but not accepted, ZS_SMITH_SWAPPED is refused.
 inline void activities(Fixture& f,uint32_t self,uint32_t perceptionHandler,uint32_t ta,uint32_t point) {
   auto constant=[&](const char* name,int value) {
     const auto id=f.symbol(name,Type::INT,1,Flag::CONST); f.p.symbols[id].int_values[0]=value; return id;
@@ -148,11 +148,18 @@ inline void activities(Fixture& f,uint32_t self,uint32_t perceptionHandler,uint3
     return init;
     };
   const auto anvil=mobState("ZS_SMITH_ANVIL","BSANVIL");
+  const auto cool=mobState("ZS_SMITH_COOL","BSCOOL");
+  const auto fire=mobState("ZS_SMITH_FIRE","BSFIRE");
+  const auto sharp=mobState("ZS_SMITH_SHARP","BSSHARP");
+  const auto book=mobState("ZS_READ_BOOKSTAND","BOOK");
+  const auto herb=mobState("ZS_STOMP_HERB","HERB");
   const auto roast=mobState("ZS_TEST_ROAST","BARBQ");
   const auto swapped=mobState("ZS_SMITH_SWAPPED","BSCOOL",true);
   const auto pipe=mobState("ZS_SMOKE_WATERPIPE","SMOKE",false,500);
   const auto routine=f.fn("RTN_SMITH_7"); f.begin(routine);
-  for(auto [from,to,state]:{std::tuple{8u,12u,anvil},std::tuple{12u,16u,roast},std::tuple{16u,20u,swapped},std::tuple{20u,24u,pipe}}) {
+  for(auto [from,to,state]:{std::tuple{0u,2u,anvil},std::tuple{2u,4u,cool},std::tuple{4u,6u,fire},
+                            std::tuple{6u,8u,sharp},std::tuple{8u,10u,book},std::tuple{10u,12u,herb},
+                            std::tuple{12u,16u,roast},std::tuple{16u,20u,swapped},std::tuple{20u,24u,pipe}}) {
     f.op(Op::PUSHVI,self); f.op(Op::PUSHI,from); f.op(Op::PUSHI,0u); f.op(Op::PUSHI,to); f.op(Op::PUSHI,0u);
     f.op(Op::PUSHI,state); f.op(Op::PUSHV,point); f.op(Op::BE,ta);
     }

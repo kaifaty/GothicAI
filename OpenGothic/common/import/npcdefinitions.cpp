@@ -125,8 +125,8 @@ class Runner {
     Capture capture(uint32_t id,const std::set<uint32_t>& deferred) const {
       Capture result;
       auto script=DaedalusScript::from_program(program.data);
-      INpc::register_(script);
-      if(script.find_symbol_by_name("C_ITEM")) IItem::register_(script);
+      daedalus::registerNpcInstance(script);
+      if(script.find_symbol_by_name("C_ITEM")) daedalus::registerItemInstance(script);
       DaedalusVm vm(std::move(script));
       vm.register_exception_handler([](DaedalusVm&,const DaedalusScriptError& error,const DaedalusInstruction&)
                                       -> DaedalusVmExceptionStrategy {
@@ -137,7 +137,7 @@ class Runner {
       auto npc=std::make_shared<INpc>();
       auto* root=vm.find_symbol_by_index(id);
       require(root!=nullptr,"missing NPC symbol "+std::to_string(id));
-      const bool captureTalents=program.sha256==TalentWriteProgram && writesPlayerTalents(root->name());
+      const bool captureTalents=NativeBaseCatalog::gameProfile(program.sha256)!=nullptr && writesPlayerTalents(root->name());
       bool engineState=false;
       std::vector<const DaedalusSymbol*> frames;
       auto overridden=[&](const DaedalusSymbol& function) {
@@ -410,14 +410,14 @@ std::vector<uint32_t> corpus(const NpcSnapshot::Program& program) {
 using DefinitionJson::text;
 using DefinitionJson::put;
 using DefinitionJson::encode;
-Json valueJson(const Value& value,Allocator& allocator) {
+Json valueJson(const Value& value,Allocator& allocator,GothicText::Codepage page,bool display=false) {
   Json json(rapidjson::kObjectType);
   const char* type=nullptr;
   Json data;
   switch(value.kind) {
     case Value::Kind::Int: type="int"; data.SetInt(value.integer); break;
     case Value::Kind::Float: type="float"; data.SetDouble(value.real); break;
-    case Value::Kind::String: type="string"; data=text(encode(value.text),allocator); break;
+    case Value::Kind::String: type="string"; data=text(display ? GothicText::fromLegacy(page,value.text) : encode(value.text),allocator); break;
     case Value::Kind::Symbol: type="symbol"; data=text(value.text,allocator); break;
     case Value::Kind::Self: type="self"; break;
     case Value::Kind::Null: type="null"; break;
@@ -426,7 +426,7 @@ Json valueJson(const Value& value,Allocator& allocator) {
   if(value.kind!=Value::Kind::Self && value.kind!=Value::Kind::Null) put(json,"value",std::move(data),allocator);
   return json;
   }
-Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allocator) {
+Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allocator,GothicText::Codepage page) {
   Json json(rapidjson::kObjectType),steps(rapidjson::kArrayType);
   put(json,"symbol",text(symbol,allocator),allocator);
   put(json,"status",text(capture.reason.empty() ? "captured" : "uncaptured",allocator),allocator);
@@ -439,7 +439,7 @@ Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allo
     if(const auto* field=std::get_if<Field>(&step)) {
       put(value,"field",text(field->binding,allocator),allocator);
       put(value,"index",Json(field->index),allocator);
-      put(value,"value",valueJson(field->value,allocator),allocator);
+      put(value,"value",valueJson(field->value,allocator,page,field->binding=="C_NPC.NAME"),allocator);
       }
     else if(const auto* write=std::get_if<GlobalIntWrite>(&step)) {
       put(value,"global",text(write->binding,allocator),allocator);
@@ -449,7 +449,7 @@ Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allo
     else {
       const auto& call=std::get<Call>(step);
       Json arguments(rapidjson::kArrayType);
-      for(const auto& argument:call.args) arguments.PushBack(valueJson(argument,allocator),allocator);
+      for(const auto& argument:call.args) arguments.PushBack(valueJson(argument,allocator,page),allocator);
       put(value,"function",text(call.function,allocator),allocator);
       put(value,"arguments",std::move(arguments),allocator);
       put(value,"deferred",Json(call.deferred),allocator);
@@ -462,10 +462,10 @@ Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allo
 Json envelope(const NpcSnapshot::Program& program,Allocator& allocator) {
   Json json(rapidjson::kObjectType);
   put(json,"format",text("gothic-npc-definitions",allocator),allocator);
-  put(json,"version",Json(program.sha256==TalentWriteProgram ? 2 : 1),allocator);
+  put(json,"version",Json(3),allocator);
   put(json,"program_name",text(program.name,allocator),allocator);
   put(json,"program_sha256",text(program.sha256,allocator),allocator);
-  put(json,"string_encoding",text("unicode-byte-mapping",allocator),allocator);
+  put(json,"string_encoding",text("utf-8-display",allocator),allocator);
   return json;
   }
 using DefinitionJson::difference;
@@ -483,7 +483,7 @@ NpcSnapshot::NpcCounts NpcSnapshot::writeNpcs(const Program& program,const fs::p
     auto capture=runner.run(id);
     ++counts.total;
     if(capture.reason.empty()) ++counts.captured;
-    records.PushBack(recordJson(program.data.symbols[id].name,capture,allocator),allocator);
+    records.PushBack(recordJson(program.data.symbols[id].name,capture,allocator,program.textEncoding),allocator);
     }
   put(json,"records",std::move(records),allocator);
   rapidjson::StringBuffer buffer;
@@ -518,7 +518,7 @@ int NpcSnapshot::verifyNpcs(const Program& program,const fs::path& file) {
   for(size_t i=0;i<ids.size();++i) {
     const auto& name=program.data.symbols[ids[i]].name;
     auto capture=runner.run(ids[i]);
-    difference(recordJson(name,capture,allocator),records[rapidjson::SizeType(i)],"npcs."+name,errors);
+    difference(recordJson(name,capture,allocator,program.textEncoding),records[rapidjson::SizeType(i)],"npcs."+name,errors);
     }
   return errors;
   }
@@ -528,10 +528,7 @@ int BaseImport::convertNpcDefinitions(const fs::path& base) {
   const auto index=ProgramData::readIndex(base/"programs");
   size_t total=0,captured=0,programs=0;
   for(const auto& [name,sha]:index.programs) {
-    NpcSnapshot::Program program;
-    program.name=name;
-    program.data=ProgramData::readProgram(index.dir/(name+".json"),&program.sha256);
-    if(program.sha256!=sha) throw std::runtime_error("NPC definitions: program SHA differs: "+name);
+    const auto program=NpcSnapshot::readProgram(index.dir/(name+".json"),name,sha);
     if(corpus(program).empty()) continue;
     ++programs;
     const auto file=base/"definitions"/sha/"npcs.json";

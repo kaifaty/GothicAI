@@ -1737,6 +1737,11 @@ void waterFilmFraming(WaterFilmContext ctx,World& world,uint32_t width,uint32_t 
 bool waterFilmCommand(WaterFilmContext ctx,const std::vector<std::string>& a,World& w,Npc& pl);
 bool foliageCommand(const std::vector<std::string>& a,World& w); // testbench_foliage.cpp: waits by the world's wind
 bool grassCommand(const std::vector<std::string>& a,World& w);   // testbench_grass.cpp: the ring's wait and counts
+bool gpuPfxCommand(const std::vector<std::string>& a,World& w);  // testbench_gpupfx.cpp: GPU particle pool controls
+bool fireHazeCommand(const std::vector<std::string>& a,World& w); // testbench_gpupfx.cpp: automatic fire heat haze controls
+bool clothGpuCommand(const std::vector<std::string>& a,World& w); // testbench_clothgpu.cpp: GPU XPBD cloth controls
+void tickClothGpu(World& w);
+bool elementalCommand(const std::vector<std::string>& a,World& w); // testbench_elemental.cpp: Stage 3 ElementalField + EnvField controls
 
 bool waterOwns(Water& state,const DynamicWorld::WaterBodySnapshot& body);
 void waterFields(Water& state,const WaterContext& context,World& world);
@@ -1897,6 +1902,8 @@ void npcDayCheckpointReset();
 void npcDayCheckpointForget(const Npc* npc);
 bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& line,const std::vector<std::string>& a,
                         World& w,Npc& pl,PlayerControl& ctrl);
+bool npcScaleCommand(const std::vector<std::string>& a,World& w,Npc& pl);
+bool societyExportCommand(const std::vector<std::string>& a,World& w);
 
 ArcheryContext archeryContext();
 bool archeryCommand(const ArcheryContext& context,const std::string& line,const std::vector<std::string>& a,

@@ -38,12 +38,19 @@ void main() {
     header.omniTileLightsMax = 0;
     header.candidateCount    = 0;
     header.clusterPairs      = 0;
+    header.uncachedOmniCount = 0;
+    header.uncachedSunCount  = 0;
     }
 
   if(gl_WorkGroupID==uvec3(0)) {
-    const uint lane = gl_LocalInvocationIndex;
-    for(uint i=lane; i<VSM_PAIR_BINS; i+=gl_WorkGroupSize.x*gl_WorkGroupSize.y)
+    const uint lane   = gl_LocalInvocationIndex;
+    const uint stride = gl_WorkGroupSize.x*gl_WorkGroupSize.y;
+    for(uint i=lane; i<VSM_PAIR_BINS; i+=stride)
       header.pairDemand[i] = 0;
+    for(uint i=lane; i<VSM_PAGE_WORDS; i+=stride) {
+      header.cachedBits[i]   = 0u;
+      header.dynEntryBits[i] = 0u;
+      }
     if(lane<VSM_BIN_WORDS)
       header.admitPrevBits[lane] = header.admitBits[lane];
     }

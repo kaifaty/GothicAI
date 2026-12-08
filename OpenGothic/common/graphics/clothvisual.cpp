@@ -115,6 +115,7 @@ const Definition* definition(std::string_view visual) {
 struct Geometry {
   std::vector<Vec3> positions, normals, physicsPositions;
   std::vector<uint32_t> triangles, physicsTriangles, packedToPhysics, pins;
+  std::vector<uint8_t> triangleFlip;
   std::vector<Vec3> sourcePositions;
   std::vector<uint32_t> sourceVertexIds;
   std::vector<ClothGeometry::SourceWeights> sourceWeights;
@@ -168,6 +169,12 @@ void tessellate(Geometry& out, const std::vector<ClothGeometry::Vertex>& vertice
     mesh.positions.push_back({v.pos[0],v.pos[1],v.pos[2]});
     }
   out.physicsPositions = coarsePhysics ? out.sourcePositions : out.positions;
+  out.triangleFlip.resize(out.triangles.size()/3);
+  for(size_t i=0;i+2<out.triangles.size();i+=3) {
+    const uint32_t a=out.triangles[i], b=out.triangles[i+1], c=out.triangles[i+2];
+    const auto rest = Vec3::crossProduct(out.positions[b]-out.positions[a],out.positions[c]-out.positions[a]);
+    out.triangleFlip[i/3] = Vec3::dotProduct(rest,out.normals[a])<0.f ? 1 : 0;
+    }
   const size_t childrenPerTriangle = size_t(1)<<(dense.subdivisionDepth*2);
   for(size_t at=0;at<dense.indices.size();at+=3) {
     const auto material = triangleMaterials[(at/3)/childrenPerTriangle];
@@ -342,6 +349,8 @@ struct ClothVisual::State {
   Resources::TextureCategory textureCategory = Resources::TextureCategory::Static;
   bool nativeCollision = false, colliderInitialized = false, colliderClothEnabled = false;
   bool nativeMovable = false;
+  bool stateSynced = false, lastSimulated = false, lastViewVisible = false, matrixDirty = true;
+  bool deformationPrepared = false;
   Matrix4x4 matrix = Matrix4x4::mkIdentity();
   Matrix4x4 referenceTransform = Matrix4x4::mkIdentity();
   uint64_t referenceTick = uint64_t(-1);
@@ -375,11 +384,8 @@ struct ClothVisual::State {
             source[i] += (Vec3(p0.x,p0.y,p0.z)*(1.f-sample.alpha)+Vec3(p1.x,p1.y,p1.z)*sample.alpha)*sample.intensity;
             }
           }
-      const float cycle = Settings::getF("ENGINE","zWindCycleTime")+
-                          Settings::getF("ENGINE","zWindCycleTimeVar");
-      const auto period = std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : uint64_t(0);
-      const auto wind = WorldWind::shaderMatrix(matrix,tick,period,
-                                                Settings::getI("ENGINE","zWindEnabled")!=0,
+      const auto wind = WorldWind::shaderMatrix(matrix,tick,world->physic()->windPeriodMs(),
+                                                world->physic()->windEnabled(),
                                                 mode,strength,world->physic()->cloth().windScale());
       auto inverse = matrix;
       inverse.inverse();
@@ -448,27 +454,17 @@ struct ClothVisual::State {
         return state->reference(index,local);
       return local;
       });
+    physics->setAsyncPrepareCallback([weak](const std::vector<Vec3>& positions, float weight) {
+      if(auto state=weak.lock())
+        state->prepareDeformation(positions,weight);
+      });
     physics->setUpdateCallback([weak](const std::vector<Vec3>& positions, float weight) {
       if(auto state=weak.lock())
         state->update(positions,weight);
       });
     }
 
-  void update(const std::vector<Vec3>& positions, float weight) {
-    syncCollider();
-    const bool enabled = world->physic()->cloth().enabled();
-    const bool simulated = enabled && weight>0.f;
-    if(view!=nullptr) {
-      view->setVisible(!simulated && (!surface || enabled));
-      view->setObjMatrix(matrix);
-      }
-    clothView.setVisible(simulated);
-    rigidView.setVisible(simulated);
-    rigidView.setObjMatrix(matrix);
-    if(!simulated) {
-      clothView.setDeformation({});
-      return;
-      }
+  void computeDeformation(const std::vector<Vec3>& positions, float weight) {
     if(geometry->coarsePhysics) {
       // The callback has already blended each coarse particle with its exact
       // native fallback. Barycentric interpolation commutes with that blend,
@@ -488,23 +484,35 @@ struct ClothVisual::State {
     const auto position = [&](uint32_t id) {
       return id<visiblePositions.size() ? visiblePositions[id] : geometry->positions[id];
       };
-    for(size_t i=0;i+2<geometry->triangles.size();i+=3) {
-      const uint32_t a=geometry->triangles[i], b=geometry->triangles[i+1], c=geometry->triangles[i+2];
+    const auto& tris = geometry->triangles;
+    const auto& flip = geometry->triangleFlip;
+    for(size_t i=0, t=0;i+2<tris.size();i+=3, ++t) {
+      const uint32_t a=tris[i], b=tris[i+1], c=tris[i+2];
       Vec3 normal = Vec3::crossProduct(position(b)-position(a),position(c)-position(a));
-      const auto rest = Vec3::crossProduct(geometry->positions[b]-geometry->positions[a],geometry->positions[c]-geometry->positions[a]);
-      if(Vec3::dotProduct(rest,geometry->normals[a])<0)
+      if(flip[t])
         normal = -normal;
-      for(const uint32_t id:{a,b,c})
-        normals[id] += normal;
+      normals[a] += normal;
+      normals[b] += normal;
+      normals[c] += normal;
       }
-    for(size_t i=0;i<normals.size();++i) {
-      Vec3 native = geometry->normals[i];
-      float w = 0;
-      referenceTransform.project(native.x,native.y,native.z,w);
-      const Vec3 simulatedNormal = normals[i].quadLength()>1e-8f ? Vec3::normalize(normals[i]) : geometry->normals[i];
-      normals[i] = native*(1.f-weight)+simulatedNormal*weight;
-      if(normals[i].quadLength()>1e-8f)
-        normals[i] = Vec3::normalize(normals[i]);
+    if(weight>=1.f) {
+      for(size_t i=0;i<normals.size();++i) {
+        if(normals[i].quadLength()>1e-8f)
+          normals[i] = Vec3::normalize(normals[i]);
+        else
+          normals[i] = geometry->normals[i];
+        }
+      } else {
+      const float invWeight = 1.f-weight;
+      for(size_t i=0;i<normals.size();++i) {
+        Vec3 native = geometry->normals[i];
+        float w = 0;
+        referenceTransform.project(native.x,native.y,native.z,w);
+        const Vec3 simulatedNormal = normals[i].quadLength()>1e-8f ? Vec3::normalize(normals[i]) : geometry->normals[i];
+        normals[i] = native*invWeight+simulatedNormal*weight;
+        if(normals[i].quadLength()>1e-8f)
+          normals[i] = Vec3::normalize(normals[i]);
+        }
       }
     deformation.assign(geometry->packedToPhysics.size()*2,Vec4());
     for(size_t i=0;i<geometry->packedToPhysics.size();++i) {
@@ -515,13 +523,50 @@ struct ClothVisual::State {
       deformation[i*2] = Vec4(p.x,p.y,p.z,1.f);
       deformation[i*2+1] = Vec4(n.x,n.y,n.z,0);
       }
-    clothView.setObjMatrix(matrix);
+    }
+
+  void prepareDeformation(const std::vector<Vec3>& positions, float weight) {
+    computeDeformation(positions,weight);
+    deformationPrepared = true;
+    }
+
+  void update(const std::vector<Vec3>& positions, float weight) {
+    syncCollider();
+    const bool enabled = world->physic()->cloth().enabled();
+    const bool simulated = enabled && weight>0.f;
+    const bool viewVisible = !simulated && (!surface || enabled);
+    if(!stateSynced || lastSimulated!=simulated || lastViewVisible!=viewVisible || matrixDirty) {
+      if(view!=nullptr) {
+        view->setVisible(viewVisible);
+        view->setObjMatrix(matrix);
+        }
+      clothView.setVisible(simulated);
+      rigidView.setVisible(simulated);
+      rigidView.setObjMatrix(matrix);
+      if(simulated)
+        clothView.setObjMatrix(matrix);
+      stateSynced = true;
+      lastSimulated = simulated;
+      lastViewVisible = viewVisible;
+      matrixDirty = false;
+      }
+    if(!simulated) {
+      deformationPrepared = false;
+      clothView.setDeformation({});
+      return;
+      }
+    if(!deformationPrepared)
+      computeDeformation(positions,weight);
+    deformationPrepared = false;
     clothView.setDeformation(deformation);
     }
   };
 
 ClothVisual::ClothVisual() = default;
-ClothVisual::~ClothVisual() = default;
+ClothVisual::~ClothVisual() {
+  if(state && state->physics)
+    state->physics->clearCallbacks();
+  }
 
 bool ClothVisual::supports(std::string_view visual) {
   return definition(visual)!=nullptr;
@@ -665,6 +710,10 @@ std::unique_ptr<ClothVisual> ClothVisual::createSurface(ClothWorld& world, const
     if(!state.physics)
       return nullptr;
     state.physics->setLinearDamping(linearDamping);
+    // Tall/maritime world cloth (paladin ship flags & furled sails, or large landmark banners >= 3.6 m diagonal)
+    // stays live out to 135 m so harbour flags and upper sails move from the quay instead of freezing past 40 m.
+    if(shipFlag || furledSail || (hi - lo).length() >= 360.f)
+      state.physics->setActiveRadius(13500.f, 11500.f);
     state.setupViews();
     state.setupCallbacks(out->state);
     return out;
@@ -677,15 +726,18 @@ std::unique_ptr<ClothVisual> ClothVisual::createSurface(ClothWorld& world, const
 
 void ClothVisual::setView(MeshObjects::Mesh& view) {
   state->view = &view;
+  state->stateSynced = false;
   }
 
 void ClothVisual::setMatrix(const Matrix4x4& matrix) {
+  state->physics->setMatrix(matrix);
   state->matrix = matrix;
+  state->matrixDirty = true;
+  state->deformationPrepared = false;
   const Vec3 texturePosition(matrix[3][0],matrix[3][1],matrix[3][2]);
   state->clothView.setTexturePosition(texturePosition);
   state->rigidView.setTexturePosition(texturePosition);
   state->referenceTick = uint64_t(-1);
-  state->physics->setMatrix(matrix);
   if(state->collider)
     state->collider->setObjMatrix(matrix);
   }

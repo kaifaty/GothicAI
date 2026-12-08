@@ -113,12 +113,19 @@ void GameScript::loadNativeRoutines() {
     {"ZS_ZAPPED",             &GameScript::runMagicHurtState},
     };
   for(const auto& routine : routines) {
+    const MonsterRoutineWindow* window = nullptr;
+    for(const auto& candidate : monsterRoutineWindows)
+      if(routine.state==candidate.state) {
+        window = &candidate;
+        break;
+        }
     for(const std::string_view suffix : {"", "_LOOP", "_END"}) {
       const auto function = findFunction(std::string(routine.state).append(suffix));
       if(!function.isValid())
         continue; // Some stock states have only Init or Init and Loop.
       auto phase = routine;
       phase.enters = suffix.empty();
+      phase.monsterWindow = window;
       nativeRoutinePhases.emplace(uint32_t(function.ptr),phase);
       }
     }
@@ -310,6 +317,36 @@ bool GameScript::routineTimerDue(const Npc& npc, ScriptFn loop) const {
       return npc.stateTime()>=phase.minStateTime;
     }
   return true;
+  }
+
+std::optional<gtime> GameScript::monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const {
+  if(!activityEvents || nativeRoutinePhases.empty() || floorDefer.active() || !loop.isValid())
+    return {};
+  const auto guild = npc.handlePtr()->guild;
+  if(guild==GIL_Stoneguardian || guild==GIL_DRAGON)
+    return {};
+  const auto it = nativeRoutinePhases.find(uint32_t(loop.ptr));
+  if(it==nativeRoutinePhases.end())
+    return {};
+  const MonsterRoutineWindow* found = it->second.monsterWindow;
+  if(found==nullptr)
+    return {};
+  const auto& aivar = npc.handlePtr()->aivar;
+  const int32_t start = aivar[found->stockStart];
+  const int32_t end   = aivar[found->stockEnd];
+  if(start==-1)
+    return gtime::endOfTime();
+  if(start<0 || start>24 || end<0 || end>24)
+    return {};
+  const gtime cur   = gtime(0,now.hour(),now.minute());
+  const gtime begin = gtime(start,0);
+  const gtime stop  = gtime(end,0);
+  const bool active = begin<=stop ? (begin<=cur && cur<stop) : (cur<stop || begin<=cur);
+  if(!active)
+    return {};
+  if(cur<stop)
+    return gtime(now.day(),end,0);
+  return gtime(now.day()+1,end,0);
   }
 
 void GameScript::runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) {

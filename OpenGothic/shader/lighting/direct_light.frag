@@ -13,12 +13,14 @@
 #include "lighting/purkinje_shift.glsl"
 #include "scene.glsl"
 #include "common.glsl"
+#include "sky/cloud_shadow.glsl"
 #include "grass/grass_light.glsl"
-#if defined(MATERIAL_MAPS)
 #include "lighting/material_brdf.glsl"
+#include "lighting/skin_brdf.glsl"
+#include "lighting/foliage_light.glsl"
+#if defined(MATERIAL_MAPS)
 #include "lighting/hair_brdf.glsl"
 #include "lighting/eye_brdf.glsl"
-#include "lighting/foliage_light.glsl"
 #endif
 #if defined(VIRTUAL_SHADOW)
 #include "virtual_shadow/vsm_sun_shadow.glsl"
@@ -44,6 +46,7 @@ layout(binding = 3) uniform sampler2D  depth;
 layout(binding = 12) uniform sampler2D gbufOrm;
 layout(binding = 13) uniform usampler2D grassContactMask;
 #endif
+layout(binding = 14) uniform sampler2D cloudWeatherTex;
 
 #if defined(SHADOW_MAP)
 layout(binding = 4) uniform sampler2D textureSm0;
@@ -131,7 +134,7 @@ vec3 depthNormalWide(ivec2 c, float d, vec3 n1) {
   const vec2 shPos1 = vsmShadowPos(wpos, scene.vsmDdx).xy;
   const vec2 shPos2 = vsmShadowPos(wpos, scene.vsmDdy).xy;
   int mip = vsmSunLod((shPos1 - shPos0.xy)*VSM_CLIPMAP_SIZE, (shPos2 - shPos0.xy)*VSM_CLIPMAP_SIZE, push.vsmMipBias);
-  mip = vsmCalcMipIndex(shPos0.xy, mip);
+  mip = vsmCalcMipIndexAligned(shPos0.xy, mip, scene.vsmPageOrigin);
   const mat4  m     = scene.viewVirtualShadowLwc;
   const float texel = (2.0*float(1 << mip)/float(VSM_CLIPMAP_SIZE)) / length(vec3(m[0][0], m[1][0], m[2][0])); // cm
   const vec3  p0    = lwcAt(c, d);
@@ -176,7 +179,8 @@ float sunShadowVsm(const float depth, const vec3 normal) {
   const vec2 shPos1 = vsmShadowPos(wpos, scene.vsmDdx).xy;
   const vec2 shPos2 = vsmShadowPos(wpos, scene.vsmDdy).xy;
   const vec3 planeN = (geomNormal!=vec3(0)) ? geomNormal : normal;
-  return vsmSunShadow(shPos0, shPos1, shPos2, scene.viewVirtualShadowLwc, planeN, push.vsmMipBias, pageTbl, pageData);
+  return vsmSunShadow(shPos0, shPos1, shPos2, scene.viewVirtualShadowLwc, planeN, push.vsmMipBias,
+                      scene.vsmPageOrigin, pageTbl, pageData);
   }
 #endif
 
@@ -239,6 +243,10 @@ float shadowFactor(const float depth, const vec3 normal, float light) {
       }
 #endif
 
+  if(light>0.001 && scene.cloudParams.w>0.5) {
+    light *= evalCloudShadow(wpos + push.originLwc, scene.sunDir, scene.cloudParams, scene.cloudWind, cloudWeatherTex);
+    }
+
   return light;
   }
 
@@ -265,6 +273,8 @@ void main(void) {
 #endif
 
   const bool  isFlat = isGBufFlat(diff.a);
+  const bool  isSkin = (scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(diff.a) && !isFlat;
+  const float skinTerm = isSkin ? skinShadowTerm(dot(scene.sunDir, normal)) : 0.0;
 #if defined(MATERIAL_MAPS)
   const vec4  ormG   = texelFetch(gbufOrm, fragCoord, 0);
   const vec4  orm    = gbufOrmMaterial(ormG, diff.a);
@@ -275,9 +285,15 @@ void main(void) {
   // offset along its normal would put the point behind its own card
   float through      = 0.0;
   vec3  shadowNormal = normal;
-  if(orm.a>0.5 && isGBufFoliage(diff.a) && !isFlat) {
+  if(((orm.a>0.5 && !isFlat) || (scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u) && isGBufFoliage(diff.a)) {
     const vec4 pos = worldPos(d);
-    through = foliageThrough(ormG.b, normal, normalize(scene.camPos - pos.xyz/pos.w), scene.sunDir);
+    const vec3 viewDir = normalize(scene.camPos - pos.xyz/pos.w);
+    through = foliageThrough(ormG.b, normal, viewDir, scene.sunDir);
+    if(isGBufGrass(diff.a)) {
+      // Thin grass blades transmit warm diffuse sunlight even under side/overhead sun (prevents dark backlit silhouettes)
+      const float backNdotL = max(-dot(scene.sunDir, normal), 0.0);
+      through += ormG.b * backNdotL * 0.45;
+      }
     if(through>0.0 && dot(scene.sunDir,normal)<0.0) {
       shadowNormal = -normal;
 #if defined(VIRTUAL_SHADOW)
@@ -285,9 +301,11 @@ void main(void) {
 #endif
       }
     }
+  const float directNdotL = isFlat ? 0.0 : max(dot(scene.sunDir,normal),0.0);
   float       light  = shadowFactor(d, shadowNormal, isHair ? hairShell(dot(scene.sunDir,normal)) :
-                                    (through>0.0 ? max(dot(scene.sunDir,normal),0.0) + through :
-                                    (isFlat ? 0 : dot(scene.sunDir,normal))));
+                                    (isSkin ? skinTerm :
+                                    (through>0.0 ? directNdotL + through :
+                                    (isFlat ? 0 : dot(scene.sunDir,normal)))));
   uint grassClass = 0u;
   if((scene.viewFlags & VF_GRASS_CONTACT)!=0u && light>0.0)
     light *= grassContact(depth, gbufDiffuse, grassContactMask, gl_FragCoord.xy, d,
@@ -301,15 +319,32 @@ void main(void) {
     }
   float lightThrough = 0.0;
   if(through>0.0) {
-    const float lit = light/(max(dot(scene.sunDir,normal),0.0) + through); // what the shadow leaves of the sun
+    const float lit = light/(directNdotL + through); // what the shadow leaves of the sun
     lightThrough = through*lit;
-    light        = max(dot(scene.sunDir,normal),0.0)*lit;
+    light        = directNdotL*lit;
     }
   // the lid's soft shade over the eye, which the shadow map is too coarse to see (eye_brdf.glsl)
   if(isEye)
     light *= eyeLidDirect(orm.b);
 #else
-  const float light  = shadowFactor(d, normal, isFlat ? 0 : dot(scene.sunDir,normal));
+  float through      = 0.0;
+  vec3  shadowNormal = normal;
+  if((scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u && isGBufFoliage(diff.a)) {
+    const vec4 pos = worldPos(d);
+    through = foliageThrough(0.54, normal, normalize(scene.camPos - pos.xyz/pos.w), scene.sunDir);
+    if(through>0.0 && dot(scene.sunDir,normal)<0.0)
+      shadowNormal = -normal;
+    }
+  const float directNdotL = isFlat ? 0.0 : max(dot(scene.sunDir,normal),0.0);
+  float light        = shadowFactor(d, shadowNormal, isSkin ? skinTerm :
+                                    (through>0.0 ? directNdotL + through :
+                                    (isFlat ? 0 : dot(scene.sunDir,normal))));
+  float lightThrough = 0.0;
+  if(through>0.0) {
+    const float lit = light/(directNdotL + through);
+    lightThrough = through*lit;
+    light        = directNdotL*lit;
+    }
 #endif
 
 #if defined(SHADOW_MAP)
@@ -359,20 +394,36 @@ void main(void) {
     }
 #endif
 #if defined(MATERIAL_MAPS)
+  if(isSkin && light>0.0 && skinTerm>1e-4) {
+    const vec4  pos        = worldPos(d);
+    const vec3  view       = normalize(scene.camPos - pos.xyz/pos.w);
+    const float shadowOnly = light / skinTerm;
+    luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, orm.g, orm.a>0.5 ? orm.r : 1.0, orm.a>0.5 ? orm.b : 0.0, orm.a>0.5) * (scene.sunColor * shadowOnly);
+    } else
   if(orm.a>0.5 && light>0.0) {
     const vec4 pos = worldPos(d);
     const vec3 view = normalize(scene.camPos - pos.xyz/pos.w);
     if(isHair)
-      luminance = hairBrdf(linear, decodeHairDir(normal, orm.b), view, scene.sunDir, orm.g, hairBacklit(dot(scene.sunDir,normal))) * illuminance * hairShade(orm.r); else
+      luminance = hairBrdf(linear, decodeHairDir(normal, orm.b), view, scene.sunDir, orm.g, hairBacklit(dot(scene.sunDir,normal)), hairDecodeRoughness(orm.a), orm.r) * illuminance; else
     if(isEye)
       luminance = eyeBrdf(linear, normal, view, scene.sunDir, orm.g) * illuminance; else
-      luminance = materialBrdf(linear, normal, view, scene.sunDir, orm.rgb) * illuminance;
+    if(isGBufCloth(diff.a))
+      luminance = clothBrdf(linear, normal, view, scene.sunDir, orm.rgb, clothDecodeSheen(orm.a)) * illuminance; else
+      luminance = materialBrdf(linear, normal, view, scene.sunDir, isGBufSkin(diff.a) ? vec3(orm.r, orm.g, 0.0) : orm.rgb) * illuminance;
     }
   if(isHair && (scene.viewFlags & VF_HAIR_DEBUG)!=0u)
     luminance = vec3(0);
   luminance += linear * scene.sunColor * (lightThrough*Fd_Lambert) * FoliageThroughTint;
   // the depth of a tree's crown (lighting/crown_light.glsl) gets its share of the sun as of any light
   luminance *= gbufCrownShade(ormG, diff.a);
+#else
+  if(isSkin && light>0.0 && skinTerm>1e-4) {
+    const vec4  pos        = worldPos(d);
+    const vec3  view       = normalize(scene.camPos - pos.xyz/pos.w);
+    const float shadowOnly = light / skinTerm;
+    luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, 0.40, 1.0, 0.0, false) * (scene.sunColor * shadowOnly);
+    }
+  luminance += linear * scene.sunColor * (lightThrough*Fd_Lambert) * FoliageThroughTint;
 #endif
 
   outColor = vec4(luminance * scene.exposure, 0.0);

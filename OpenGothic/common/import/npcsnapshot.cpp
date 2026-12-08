@@ -1,9 +1,12 @@
 #include "npcsnapshot.h"
 #include "definitionjson.h"
+#include "stocklanguage.h"
+#include "asset/itemdocuments.h"
 #include "daedalus/classes.h"
 #include "npcsnapshotfields.h"
 #include "daedalus/vm.h"
 #include "programdata.h"
+#include "outputunits.h"
 #include <rapidjson/document.h>
 #include <rapidjson/prettywriter.h>
 #include <rapidjson/stringbuffer.h>
@@ -51,13 +54,13 @@ int32_t symbolIndex(const DaedalusScript& vm,const J& j) {
   return int32_t(s->index());
   }
 
-template<class T> J fieldJson(const T& v,bool function,const DaedalusScript& vm,A& a) {
+template<class T> J fieldJson(const T& v,bool function,const DaedalusScript& vm,A& a,GothicText::Codepage page,bool display) {
   if constexpr(std::is_array_v<T>) {
     J out(rapidjson::kArrayType);
-    for(auto& x:v) out.PushBack(fieldJson(x,function,vm,a),a);
+    for(auto& x:v) out.PushBack(fieldJson(x,function,vm,a,page,display),a);
     return out;
     }
-  else if constexpr(std::is_same_v<T,std::string>) return text(encode(v),a);
+  else if constexpr(std::is_same_v<T,std::string>) return text(display ? GothicText::fromLegacy(page,v) : encode(v),a);
   else {
     if(function) {
       if(int32_t(v)==-1) return J(-1);
@@ -68,36 +71,39 @@ template<class T> J fieldJson(const T& v,bool function,const DaedalusScript& vm,
     else return J(int32_t(v));
     }
   }
-template<class T> void restoreField(T& v,const J& j,bool function,const DaedalusScript& vm) {
+template<class T> void restoreField(T& v,const J& j,bool function,const DaedalusScript& vm,bool display) {
   if constexpr(std::is_array_v<T>) {
     require(j.IsArray() && j.Size()==std::extent_v<T>,"array extent differs");
-    for(size_t i=0;i<std::extent_v<T>;++i) restoreField(v[i],j[rapidjson::SizeType(i)],function,vm);
+    for(size_t i=0;i<std::extent_v<T>;++i) restoreField(v[i],j[rapidjson::SizeType(i)],function,vm,display);
     }
-  else if constexpr(std::is_same_v<T,std::string>) v=bytes(j);
+  else if constexpr(std::is_same_v<T,std::string>) v=display ? string(j) : bytes(j);
   else {
     if(function) v=T(symbolIndex(vm,j));
     else if constexpr(std::is_floating_point_v<T>) { require(j.IsNumber(),"expected number"); v=T(j.GetDouble()); }
     else { require(j.IsInt(),"expected int32"); v=T(j.GetInt()); }
     }
   }
-template<class T> bool equalField(const T& a,const T& b) {
+template<class T> bool equalField(const T& a,const T& b,GothicText::Codepage page,bool display) {
   if constexpr(std::is_array_v<T>) {
-    for(size_t i=0;i<std::extent_v<T>;++i) if(!equalField(a[i],b[i])) return false;
+    for(size_t i=0;i<std::extent_v<T>;++i) if(!equalField(a[i],b[i],page,display)) return false;
     return true;
     }
+  else if constexpr(std::is_same_v<T,std::string>) return display ? GothicText::fromLegacy(page,a)==b : a==b;
   else return a==b;
   }
-template<class T> J fields(T& instance,const DaedalusScript& vm,A& a) {
+template<class T> J fields(T& instance,const DaedalusScript& vm,A& a,GothicText::Codepage page,bool utf8Item=false) {
   J j(rapidjson::kObjectType);
-  snapshotFields(instance,[&](const char* name,auto& value,bool fn,const char*) { put(j,name,fieldJson(value,fn,vm,a),a); });
+  snapshotFields(instance,[&](const char* name,auto& value,bool fn,const char*) {
+    put(j,name,fieldJson(value,fn,vm,a,page,utf8Item && ItemDefinitions::isDisplayField(name)),a);
+    });
   return j;
   }
-template<class T> void verifyFields(T& expected,const J& j,const DaedalusScript& vm) {
+template<class T> void verifyFields(T& expected,const J& j,const DaedalusScript& vm,GothicText::Codepage page,bool utf8Item=false) {
   // Restore an actual native instance; compare every native field, not just keys found in JSON.
   T restored{};
   size_t count=0;
   snapshotFields(restored,[&](const char* name,auto& value,bool fn,const char*) {
-    try { restoreField(value,at(j,name),fn,vm); }
+    try { restoreField(value,at(j,name),fn,vm,utf8Item && ItemDefinitions::isDisplayField(name)); }
     catch(const std::exception& e) { throw std::runtime_error(std::string(name)+": "+e.what()); }
     ++count;
     });
@@ -106,7 +112,7 @@ template<class T> void verifyFields(T& expected,const J& j,const DaedalusScript&
     bool equal=false;
     snapshotFields(restored,[&](const char* other,auto& actual,bool,const char*) {
       if constexpr(std::is_same_v<std::remove_reference_t<decltype(value)>,std::remove_reference_t<decltype(actual)>>)
-        if(std::string_view(name)==other) equal=equalField(value,actual);
+        if(std::string_view(name)==other) equal=equalField(value,actual,page,utf8Item && ItemDefinitions::isDisplayField(name));
       });
     require(equal,std::string(name)+": value differs from constructor");
     });
@@ -169,12 +175,13 @@ struct Capture {
 class Runner {
   public:
     Runner(const NpcSnapshot::Program& p):program(p),analysis(DaedalusScript::from_program(p.data)) {}
-    Capture run(uint32_t id,const std::string& kind,A& a,bool routineDefinition=false) const {
+    Capture run(uint32_t id,const std::string& kind,A& a,bool definition=false) const {
+      const bool routineDefinition=definition && kind=="routines";
       Capture c;
       auto script=DaedalusScript::from_program(program.data);
       // Only these two classes execute in D1; other classes need no binding.
-      if(script.find_symbol_by_name("C_NPC")) INpc::register_(script);
-      if(script.find_symbol_by_name("C_ITEM")) IItem::register_(script);
+      if(script.find_symbol_by_name("C_NPC")) daedalus::registerNpcInstance(script);
+      if(script.find_symbol_by_name("C_ITEM")) daedalus::registerItemInstance(script);
       c.vm=std::make_unique<DaedalusVm>(std::move(script));
       auto& vm=*c.vm;
       auto* root=vm.find_symbol_by_index(id);
@@ -327,8 +334,8 @@ class Runner {
         put(c.record,"reason",text("execution_error",a),a); put(c.record,"detail",text(e.what(),a),a);
         c.npc.reset(); c.item.reset(); calls.Clear(); rows.Clear();
         }
-      if(c.npc) put(c.record,"fields",fields(*c.npc,vm,a),a);
-      if(c.item) put(c.record,"fields",fields(*c.item,vm,a),a);
+      if(c.npc) put(c.record,"fields",fields(*c.npc,vm,a,program.textEncoding),a);
+      if(c.item) put(c.record,"fields",fields(*c.item,vm,a,program.textEncoding,definition),a);
       if(kind=="routines") {
         if(!routineDefinition) {
           auto name=root->name(); auto split=name.find_last_of('_');
@@ -378,10 +385,10 @@ J envelope(const char* kind,const NpcSnapshot::Program& p,A& a) {
 J itemEnvelope(const NpcSnapshot::Program& p,A& a) {
   J j(rapidjson::kObjectType);
   put(j,"format",text("gothic-item-definitions",a),a);
-  put(j,"version",J(1),a);
+  put(j,"version",J(2),a);
   put(j,"program_name",text(p.name,a),a);
   put(j,"program_sha256",text(p.sha256,a),a);
-  put(j,"string_encoding",text("unicode-byte-mapping",a),a);
+  put(j,"string_encoding",text("utf-8-display",a),a);
   put(j,"native_schema",text(IItemSchema,a),a);
   return j;
   }
@@ -397,17 +404,30 @@ J routineEnvelope(const NpcSnapshot::Program& p,A& a) {
 using DefinitionJson::difference;
 }
 
+NpcSnapshot::Program NpcSnapshot::readProgram(const fs::path& path,const std::string& name,const std::string& expectedSha) {
+  Program program;
+  program.name=name;
+  program.data=ProgramData::readProgram(path,&program.sha256);
+  require(program.sha256==expectedSha,"program SHA differs from base index: "+name);
+  if(const auto* profile=NativeBaseCatalog::gameProfile(expectedSha))
+    program.textEncoding=profile->textEncoding;
+  return program;
+  }
+
 NpcSnapshot::Program NpcSnapshot::load(const fs::path& base) {
   const auto index=ProgramData::readIndex(base/"programs");
-  // Same default request and precedence as loadBaseProgram(GOTHIC.DAT, NONE).
+  if(fs::is_regular_file(base/"outputunits"/"outputunits.json")) {
+    const auto units=OutputUnits::readIndex(base/"outputunits");
+    if(const auto stock=ProgramData::stockSelection(index,units)) {
+      const auto& game=*stock->game;
+      return readProgram(index.path(game),game.program,game.recordSha256);
+      }
+    }
+  // Inspection of a custom or standalone DAT keeps the default engine request.
   auto* source=index.findVfs("GOTHIC.DAT");
   if(source==nullptr) source=index.findHost("_work/Data/Scripts/_compiled/GOTHIC.DAT");
   require(source!=nullptr,"main program GOTHIC.DAT is absent from base index");
-  Program p;
-  p.name=source->program;
-  p.data=ProgramData::readProgram(index.path(*source),&p.sha256);
-  require(p.sha256==source->recordSha256,"main program SHA differs from base index");
-  return p;
+  return readProgram(index.path(*source),source->program,source->recordSha256);
   }
 
 namespace {
@@ -493,8 +513,8 @@ int NpcSnapshot::verify(const Program& p,const fs::path& input) {
       if(i>=records.Size()) { ++errors; std::cerr<<path<<": missing record\n"; continue; }
       auto& actual=records[rapidjson::SizeType(i)];
       try {
-        if(c.npc) verifyFields(*c.npc,at(actual,"fields"),*c.vm);
-        if(c.item) verifyFields(*c.item,at(actual,"fields"),*c.vm);
+        if(c.npc) verifyFields(*c.npc,at(actual,"fields"),*c.vm,p.textEncoding);
+        if(c.item) verifyFields(*c.item,at(actual,"fields"),*c.vm,p.textEncoding);
         }
       catch(const std::exception& e) { ++errors; std::cerr<<path<<".fields."<<e.what()<<'\n'; }
       // Includes ordering of engine calls, deferred calls, rows, omissions and safe prefixes.
@@ -520,7 +540,7 @@ NpcSnapshot::ItemCounts NpcSnapshot::writeItems(const Program& p,const fs::path&
   ItemCounts counts;
   const auto ids=corpus(p).at("items");
   for(auto id:ids) {
-    auto c=runner.run(id,"items",a);
+    auto c=runner.run(id,"items",a,true);
     ++counts.total;
     if(c.item) ++counts.captured;
     records.PushBack(c.record,a);
@@ -545,10 +565,10 @@ int NpcSnapshot::verifyItems(const Program& p,const fs::path& file) {
   Runner runner(p);
   for(size_t i=0;i<ids.size();++i) {
     const auto path="items."+p.data.symbols[ids[i]].name;
-    auto c=runner.run(ids[i],"items",a);
+    auto c=runner.run(ids[i],"items",a,true);
     const auto& actual=records[rapidjson::SizeType(i)];
     try {
-      if(c.item) verifyFields(*c.item,at(actual,"fields"),*c.vm);
+      if(c.item) verifyFields(*c.item,at(actual,"fields"),*c.vm,p.textEncoding,true);
       }
     catch(const std::exception& e) { throw std::runtime_error(path+".fields."+e.what()); }
     difference(c.record,actual,path,errors);

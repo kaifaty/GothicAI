@@ -91,17 +91,17 @@ class Intent:
 
 def targets(snap: Snapshot | None) -> dict[str, str]:
     """Who and where an intent may point to: id -> what it is (for the model and for the check)."""
-    out = {"PLAYER": "герой"}
+    out = {"PLAYER": "the hero"}
     if snap is None:
         return out
     for o in snap.nearby_npcs:
         if not o.dead:
-            out[o.id] = f"{o.name}, {max(1, round(o.distance / 100))} м"
+            out[o.id] = f"{o.name}, {max(1, round(o.distance / 100))} m"
     for wp in snap.nearby_waypoints:
-        out.setdefault(wp.name, f"точка, {max(1, round(wp.distance / 100))} м")
+        out.setdefault(wp.name, f"waypoint, {max(1, round(wp.distance / 100))} m")
     for wp in (snap.npc.waypoint, snap.npc.nearest_waypoint):
         if wp:
-            out.setdefault(wp, "точка, где ты стоишь")
+            out.setdefault(wp, "your current waypoint")
     return out
 
 

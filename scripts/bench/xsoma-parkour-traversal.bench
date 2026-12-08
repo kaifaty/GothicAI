@@ -1,0 +1,97 @@
+# Variant I Step 2 (Layer 2C) X-SOMA Traversal & RollForward bench in Khorinis:
+# 1) Open flat ground: running out-of-combat Action::Dodge -> X-SOMA T_ROLL_FORWARD (swept collision, FootIk hard-off)
+# 2) Coragon's table (~79.5 cm): running jump -> X-SOMA T_MANTLE_LOW + C1 Motion Warping
+# 3) Lobart's farm wooden fence (h~102 cm, depth 30 cm): running jump -> X-SOMA T_VAULT_L/R + Reach v2 hand pin
+# 4) Mid-maneuver physical interruption: spell impulse mid-roll -> immediate Layer 5 RagdollFall + Pre-Getup recovery
+# @world NEWWORLD.ZEN
+# @timeout 240
+seed 73502
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+walkmode run
+
+# Case 1: Out-of-combat Dodge -> X-SOMA T_ROLL_FORWARD on sunlit Khorinis square
+label roll-forward
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+wait 400
+watch player
+cam follow 280 105 120
+wait 400
+rec roll-forward
+walkmode run
+hold forward 1400
+wait 450
+tap dodge
+wait 1400
+pos
+stop
+
+# Case 2: Running jump at Coragon's tavern table (~79.5 cm) -> X-SOMA T_MANTLE_LOW
+label mantle-low-table
+release all
+character prop table
+clear 3000
+goto pos 8470 128 1130
+wait 400
+face 90
+walkmode run
+watch player
+cam at 8770 260 1280 8470 215 1360
+wait 400
+rec mantle-low-table
+hold forward 1200
+wait 480
+hold jump 250
+wait 1500
+pos
+stop
+character cleanup
+
+# Case 3: Running jump at Lobart's farm wooden fence (zenId 19355) -> X-SOMA T_VAULT_L/R + Reach v2
+label fence-vault
+release all
+destruction2 farm 19355
+clear 3000
+tap weapon
+wait 800
+walkmode run
+hold back 400
+wait 500
+watch player
+cam follow 340 160 220
+wait 400
+rec fence-vault
+hold forward 1400
+wait 460
+hold jump 250
+wait 1500
+pos
+stop
+
+# Case 4: Mid-maneuver physical hit (spell impulse mid-T_ROLL_FORWARD) -> instant Layer 5 RagdollFall -> recovery
+label mid-roll-interrupt
+release all
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+wait 400
+watch player
+cam follow 300 115 130
+wait 400
+rec mid-roll-interrupt
+walkmode run
+hold forward 650
+wait 350
+tap dodge
+wait 180
+push player -1 0.25 -1 260
+wait 3200
+pos
+stop
+release all

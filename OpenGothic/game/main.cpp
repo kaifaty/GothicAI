@@ -16,6 +16,7 @@
 #include "utils/crashlog.h"
 #include "mainwindow.h"
 #include "gothic.h"
+#include "gamemusic.h"
 #include "build.h"
 #include "commandline.h"
 #include "resources.h"
@@ -23,10 +24,12 @@
 #include "basestore.h"
 #include "testbench.h"
 
-#include <dmusic.h>
-
 #include <cstdlib>
 #include <string_view>
+
+#ifdef _WIN32
+#include "utils/windowsargs.h"
+#endif
 
 std::string_view selectDevice(const Tempest::AbstractGraphicsApi& api) {
   auto d = api.devices();
@@ -92,6 +95,16 @@ static void setupPipelineCache() {
   }
 
 int main(int argc,const char** argv) {
+#ifdef _WIN32
+  const auto arguments=FileUtil::windowsArguments();
+  argc=int(arguments.size());
+  std::vector<const char*> pointers;
+  pointers.reserve(arguments.size()+1);
+  for(const auto& argument:arguments)
+    pointers.push_back(argument.c_str());
+  pointers.push_back(nullptr);
+  argv=pointers.data();
+#endif
   TestBench::install();
   try {
     static Tempest::WFile logFile("log.txt");
@@ -106,23 +119,6 @@ int main(int argc,const char** argv) {
     Tempest::Log::e("unable to setup logfile - fallback to console log");
     }
   CrashLog::setup();
-
-  Dm_setLogger(DmLogLevel_INFO, [](void* ctx, DmLogLevel lvl, char const* msg) {
-    switch (lvl) {
-      case DmLogLevel_FATAL:
-      case DmLogLevel_ERROR:
-      case DmLogLevel_WARN:
-        Tempest::Log::e("[dmusic] ", msg);
-        break;
-      case DmLogLevel_INFO:
-        Tempest::Log::i("[dmusic] ", msg);
-        break;
-      case DmLogLevel_DEBUG:
-      case DmLogLevel_TRACE:
-        Tempest::Log::d("[dmusic] ", msg);
-        break;
-      }
-    }, nullptr);
 
   Tempest::Log::i(appBuild);
   Workers::setThreadName("Main thread");

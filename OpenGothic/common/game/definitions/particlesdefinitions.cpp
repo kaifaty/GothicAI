@@ -11,15 +11,20 @@
 using namespace Tempest;
 
 ParticlesDefinitions::ParticlesDefinitions() {
-  const auto base=Resources::baseDir();
-  catalog=ParticleContent::openStockCatalog(base);
-  const auto section=EffectDefinitionData::particleSection(base,EffectDefinitionData::stockParticleProgram);
-  if(!catalog)
-    throw BaseStore::Error(section.string()+": particles require the supported prepared catalog");
+  if(Resources::isStandaloneMode()) {
+    catalog.emplace(EffectDefinitionData::Particles{});
+    } else {
+    const auto base=Resources::baseDir();
+    catalog=ParticleContent::openStockCatalog(base);
+    const auto section=EffectDefinitionData::particleSection(base,EffectDefinitionData::stockParticleProgram);
+    if(!catalog)
+      throw BaseStore::Error(section.string()+": particles require the supported prepared catalog");
 
-  if(auto* census=Resources::contentCensus())
-    census->replaced("ParticleFx.dat","base/"+section.lexically_relative(base).generic_string());
-  content=ParticleContent::load(*catalog,Resources::contentDir());
+    if(auto* census=Resources::contentCensus())
+      census->replaced("ParticleFx.dat","base/"+section.lexically_relative(base).generic_string());
+    }
+  content=ParticleContent::load(*catalog,Resources::contentDirs(),Resources::modDataDirs(),
+                                Resources::packageDirs(),Resources::contentDir());
   for(const auto& error:content.errors) Log::e("particles: skipped ",error);
   }
 
@@ -134,8 +139,10 @@ std::shared_ptr<Def::ParticleEffect> ParticlesDefinitions::implGetDirect(std::st
     return effect->second;
 
   if(name=="PFX_GAI_PEE")
-    return peeStream();
+    return catalog ? peeStream() : nullptr;
 
+  if(!catalog)
+    return nullptr;
   auto ret=catalog->materialize(name);
   if(ret==nullptr) {
     if(!relaxed)

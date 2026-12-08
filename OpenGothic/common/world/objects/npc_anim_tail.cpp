@@ -20,14 +20,17 @@ bool Npc::meleeShadowSettled() const {
     return !meleeShadowBody; // clearMeleeShadow: no window to finish, no body to remove
   uint32_t scale = 0;
   uint64_t shape = 0;
-  const auto& cached = meleeShadowPose;
-  if(!meleeShadowBody || cached.published==0 || cached.published!=cached.body.serial ||
+  if(!meleeShadowBody || !meleeShadowState)
+    return false;
+  const auto& cached = meleeShadowState->pose;
+  if(cached.published==0 || cached.published!=cached.body.serial ||
      !meleeShadowPoseCurrent(scale,shape))
     return false;
-  // syncMeleeShadowSwing's first branch, with no window to finish; an armed human looks for an attack.
+  // syncMeleeShadowSwing's first branch, with no window to finish; an armed human only needs it while attacking.
   const auto mode = weaponState();
-  return !isHuman() || isDown() || meleeKnockdown ||
-         (mode!=WeaponState::Fist && mode!=WeaponState::W1H && mode!=WeaponState::W2H);
+  return !isHuman() || isDown() || isLiveRagdollFall() ||
+         (mode!=WeaponState::Fist && mode!=WeaponState::W1H && mode!=WeaponState::W2H) ||
+         (!meleeDownStrike && !visual.pose().isAttackAnim());
   }
 
 uint8_t Npc::animationTailPlan(bool shadowSkipped, bool keepShadow) const {
@@ -107,7 +110,8 @@ void Npc::checkSkippedTailStep(uint8_t step) {
     case Shadow: {
       const auto state = [this] {
         return ShadowState{meleeShadowBody,hasMeleeWindow(),meleeDownStrike,meleeShadow ? meleeShadow->id : 0,
-                           meleeShadowPose.body.serial,meleeShadowPose.published};
+                           meleeShadowState ? meleeShadowState->pose.body.serial : 0,
+                           meleeShadowState ? meleeShadowState->pose.published : 0};
         };
       const auto before = state();
       if(before.window) {

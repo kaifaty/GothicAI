@@ -100,52 +100,63 @@ Tempest::Texture2d* Resources::implLoadTexture(std::string_view cname, bool forc
   }
 
 void Resources::indexHdTextures() {
-  const char* dir = std::getenv("OPENGOTHIC_TEXTURES");
-  if(dir==nullptr || dir[0]=='\0')
-    return;
-  std::error_code ec;
-  for(auto& e:std::filesystem::directory_iterator(dir,ec)) {
-    auto ext = e.path().extension().string();
-    for(auto& c:ext)
-      c = char(std::toupper(uint8_t(c)));
-    if(ext!=".DDS" && ext!=".PNG")
-      continue;
-    auto key = e.path().stem().string();
-    for(auto& c:key)
-      c = char(std::toupper(uint8_t(c)));
-    // DXT with mipmaps (DDS) over RGBA (PNG): a fraction of the memory
-    auto& path = hdTextures[key];
-    if(path.empty() || ext==".DDS")
-      path = e.path().string();
+  auto scanDir = [&](const std::filesystem::path& dir, bool overwriteExisting) {
+    std::error_code ec;
+    if(!std::filesystem::is_directory(dir, ec))
+      return;
+    size_t count = 0;
+    for(auto& e : std::filesystem::directory_iterator(dir, ec)) {
+      auto ext = e.path().extension().string();
+      for(auto& c : ext)
+        c = char(std::toupper(uint8_t(c)));
+      if(ext!=".DDS" && ext!=".PNG")
+        continue;
+      auto key = e.path().stem().string();
+      for(auto& c : key)
+        c = char(std::toupper(uint8_t(c)));
+      // DXT with mipmaps (DDS) over RGBA (PNG): a fraction of the memory
+      auto& path = hdTextures[key];
+      if(overwriteExisting || path.empty() || ext==".DDS") {
+        path = e.path().string();
+        ++count;
+        }
+      }
+    if(ec)
+      Log::e("textures: unable to read \"",dir.string(),"\"");
+    if(count>0)
+      Log::i("textures: ",count," of our own from \"",dir.string(),"\"");
+    };
+  if(const char* dir = std::getenv("OPENGOTHIC_TEXTURES"); dir!=nullptr && dir[0]!='\0')
+    scanDir(dir, false);
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  std::error_code baseEc;
+  const auto baseCanon = baseContent.empty() ? std::filesystem::path()
+                                             : std::filesystem::weakly_canonical(baseContent, baseEc);
+  const auto baseLex   = baseContent.lexically_normal();
+  for(const auto& extra : extraContentDirs()) {
+    if(!baseContent.empty()) {
+      std::error_code ec;
+      const auto canon = std::filesystem::weakly_canonical(extra, ec);
+      if((!baseCanon.empty() && !ec && canon == baseCanon) || extra.lexically_normal() == baseLex)
+        continue;
+      }
+    scanDir(extra/"textures", true);
     }
-  if(ec)
-    Log::e("textures: unable to read \"",dir,"\"");
-  Log::i("textures: ",hdTextures.size()," of our own from \"",dir,"\"");
   }
 
 void Resources::indexMaterialMaps() {
-  std::filesystem::path root;
-  if(const char* dir = std::getenv("OPENGOTHIC_CONTENT")) {
-    if(dir[0]=='\0')
-      return;
-    root = dir;
-    } else if(const auto home=userHome(); !home.empty()) {
-    root = home/".local/share/gothic-ai/content";
-    } else {
-    return;
-    }
-  root /= "materials";
-
-  std::ifstream file(root/"materials.json", std::ios::binary);
-  if(!file)
-    return;
-  const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-  rapidjson::Document table;
-  table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(), text.size());
-  if(table.HasParseError() || !table.IsObject()) {
-    Log::e("materials: invalid materials.json in \"",root.string(),"\"");
-    return;
-    }
+  for(const auto& contentRoot : contentDirs()) {
+    const auto root = contentRoot / "materials";
+    std::ifstream file(root/"materials.json", std::ios::binary);
+    if(!file)
+      continue;
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    rapidjson::Document table;
+    table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(), text.size());
+    if(table.HasParseError() || !table.IsObject()) {
+      Log::e("materials: invalid materials.json in \"",root.string(),"\"");
+      continue;
+      }
 
   for(auto& entry:table.GetObject()) {
     if(!entry.value.IsObject()) {
@@ -257,6 +268,60 @@ void Resources::indexMaterialMaps() {
       else
         maps.eye = eye->value.GetBool();
       }
+    // Human skin (reports/render-features/2026-12-01-skin-sss/README.md): Separable Screen-Space SSS + skin BRDF.
+    if(const auto skin = entry.value.FindMember("skin"); skin!=entry.value.MemberEnd()) {
+      if(!skin->value.IsBool())
+        valid = false;
+      else {
+        maps.skin = skin->value.GetBool();
+        maps.skinExplicit = true;
+        }
+      }
+    // Height-map Parallax Occlusion Mapping (step D4, reports/render-features/2026-12-01-wet-pom/README.md):
+    // `"parallax": 0.03`, `"parallax": true`, or `"parallax": {"scale": 0.03, "source": "alpha"|"ao"}`.
+    // Height lives in ORM.a (DXT5, mutually exclusive with emissive) or optionally ORM.r (AO).
+    if(const auto parallax = entry.value.FindMember("parallax"); parallax!=entry.value.MemberEnd()) {
+      Parallax::Params p;
+      bool ok = true;
+      if(parallax->value.IsBool()) {
+        p.scale = parallax->value.GetBool() ? Parallax::DefaultScale : 0.f;
+        } else if(parallax->value.IsNumber()) {
+        const double v = parallax->value.GetDouble();
+        if(!std::isfinite(v) || v<0.0 || v>double(Parallax::MaxScale))
+          ok = false;
+        else
+          p.scale = float(v);
+        } else if(parallax->value.IsObject()) {
+        p.scale = Parallax::DefaultScale;
+        if(const auto s = parallax->value.FindMember("scale"); s!=parallax->value.MemberEnd()) {
+          if(!s->value.IsNumber() || !std::isfinite(s->value.GetDouble()) ||
+             s->value.GetDouble()<0.0 || s->value.GetDouble()>double(Parallax::MaxScale))
+            ok = false;
+          else
+            p.scale = float(s->value.GetDouble());
+          }
+        if(const auto src = parallax->value.FindMember("source"); src!=parallax->value.MemberEnd()) {
+          if(!src->value.IsString()) {
+            ok = false;
+            } else {
+            const std::string_view sv(src->value.GetString(), src->value.GetStringLength());
+            if(sv=="alpha" || sv=="orm_a")
+              p.source = Parallax::Source::Alpha;
+            else if(sv=="ao" || sv=="orm_r")
+              p.source = Parallax::Source::Ao;
+            else
+              ok = false;
+            }
+          }
+        } else {
+        ok = false;
+        }
+      if(!ok || (p.scale>0.f && maps.orm.empty()) ||
+         (p.scale>0.f && p.source==Parallax::Source::Alpha && maps.emissive>0.f))
+        valid = false;
+      else
+        maps.parallax = p;
+      }
     // Both sides of an object's mesh (reports/engine/2026-11-16-modern-trees/two-sided.md): "same" keeps the vertex
     // normal on the side away from the winding, "flip" turns it to the eye; a card is then listed once
     if(const auto sides = entry.value.FindMember("two_sided"); sides!=entry.value.MemberEnd()) {
@@ -365,10 +430,11 @@ void Resources::indexMaterialMaps() {
       if(ok)
         if(const auto it = value.FindMember("anchor"); it!=value.MemberEnd()) {
           const std::string_view anchor = it->value.IsString() ? it->value.GetString() : "";
-          p.anchor = anchor=="tree" ? FoliageWind::AnchorTree :
-                     (anchor=="field" ? FoliageWind::AnchorField :
-                      (anchor=="bush" ? FoliageWind::AnchorBush : FoliageWind::AnchorLine));
-          ok       = anchor=="tree" || anchor=="line" || anchor=="field" || anchor=="bush";
+          p.anchor = anchor=="tree" ? FoliageWind::AnchorTree
+                   : (anchor=="field" ? FoliageWind::AnchorField
+                   : (anchor=="auto" ? FoliageWind::AnchorAuto
+                   : (anchor=="bush" ? FoliageWind::AnchorBush : FoliageWind::AnchorLine)));
+          ok       = anchor=="tree" || anchor=="line" || anchor=="field" || anchor=="auto" || anchor=="bush";
           }
       if(!ok || !number("wind",p.wind,FoliageWind::MaxScale) || !number("flutter",p.flutter,FoliageWind::MaxScale) ||
          !number("translucency",p.translucency,1.0) || !flag("rt",p.rt) || !flag("cast_shadow",p.castShadow) ||
@@ -416,6 +482,21 @@ void Resources::indexMaterialMaps() {
            !layer("border",maps.border[0],maps.border[1],maps.border[2]))
           valid = false;
         }
+      // near volumetric carpet slices (reports/engine/2026-12-07-grass-carpet): array of {albedo, normal}
+      if(const auto carpet = value.FindMember("carpet"); valid && carpet!=value.MemberEnd() && maps.ground.carpet.on) {
+        const auto& slices = carpet->value["slices"];
+        maps.carpetSlices.reserve(slices.Size());
+        for(rapidjson::SizeType i=0; i<slices.Size(); ++i) {
+          const auto& s = slices[i];
+          std::string a, n;
+          if(!s.IsObject() || !s.HasMember("albedo") || !s.HasMember("normal") ||
+             !pathIn(s,"albedo",a) || !pathIn(s,"normal",n)) {
+            valid = false;
+            break;
+            }
+          maps.carpetSlices.push_back({std::move(a),std::move(n)});
+          }
+        }
       }
     if(const auto verge = entry.value.FindMember("verge"); verge!=entry.value.MemberEnd()) {
       const auto& value = verge->value;
@@ -452,6 +533,96 @@ void Resources::indexMaterialMaps() {
          !triple("ribbon","tint","normal","mask",maps.ribbon))
         valid = false;
       }
+    // Dynamic facial wrinkle maps (reports/render-features/2026-12-01-skin-wrinkles/README.md):
+    // shares Bucket::fringeTex, so incompatible with projection/grass/verge/track/antitile and non-skin flags.
+    if(const auto wrinkle = entry.value.FindMember("wrinkle"); wrinkle!=entry.value.MemberEnd()) {
+      const auto& value = wrinkle->value;
+      const bool conflict = maps.hair || maps.strand || maps.eye || (maps.skinExplicit && !maps.skin) ||
+                            maps.projectionTile>0 || maps.grass.on || maps.verge.on || maps.track.on ||
+                            maps.antitile!=Material::Antitile::Off || maps.parallax.enabled();
+      if(conflict || !SkinWrinkle::parseParams(value,maps.wrinkle) ||
+         !pathIn(value,"mask",maps.wrinkleMask) || !pathIn(value,"normal",maps.wrinkleNormal) ||
+         !pathIn(value,"orm",maps.wrinkleOrm))
+        valid = false;
+      else
+        maps.skin = true;
+      }
+    // Tiled micro-detail normal map (BK2_DETAIL_NORMAL): shares Bucket::fringeTex, so mutually exclusive with
+    // projection/grass/verge/track/antitile/wrinkle and hair/eye/strand.
+    if(const auto dn = entry.value.FindMember("detail_normal"); dn!=entry.value.MemberEnd()) {
+      const auto& value = dn->value;
+      const bool conflict = maps.hair || maps.strand || maps.eye || maps.projectionTile>0 ||
+                            maps.grass.on || maps.verge.on || maps.track.on ||
+                            maps.antitile!=Material::Antitile::Off || maps.wrinkle.on;
+      bool ok = !conflict && value.IsObject() && value.HasMember("texture") &&
+                pathIn(value,"texture",maps.detailNormalTex) && !maps.detailNormalTex.empty();
+      float scale = 8.f, strength = 0.5f;
+      if(ok) {
+        if(const auto s = value.FindMember("scale"); s!=value.MemberEnd()) {
+          if(!s->value.IsNumber() || !std::isfinite(s->value.GetDouble()) ||
+             s->value.GetDouble()<=0.0 || s->value.GetDouble()>256.0)
+            ok = false;
+          else
+            scale = float(s->value.GetDouble());
+          }
+        if(const auto st = value.FindMember("strength"); st!=value.MemberEnd()) {
+          if(!st->value.IsNumber() || !std::isfinite(st->value.GetDouble()) ||
+             st->value.GetDouble()<=0.0 || st->value.GetDouble()>2.0)
+            ok = false;
+          else
+            strength = float(st->value.GetDouble());
+          }
+        }
+      if(!ok)
+        valid = false;
+      else {
+        maps.detailNormalScale    = scale;
+        maps.detailNormalStrength = strength;
+        }
+      }
+    // Charlie fabric sheen (BK2_SHEEN): grazing wool/linen/velvet sheen [0..1]; encodes in gbufOrm.a with
+    // GBufClothBits, so mutually exclusive with hair/strand/eye/skin/foliage/window/emissive/grass/verge/track.
+    if(const auto sh = entry.value.FindMember("sheen"); sh!=entry.value.MemberEnd()) {
+      const bool conflict = maps.hair || maps.strand || maps.eye || maps.skin || maps.foliage.on ||
+                            maps.window.on || maps.emissive>0.f || maps.grass.on || maps.verge.on || maps.track.on;
+      if(!sh->value.IsNumber() || !std::isfinite(sh->value.GetDouble()) ||
+         sh->value.GetDouble()<0.0 || sh->value.GetDouble()>1.0 ||
+         (sh->value.GetDouble()>0.0 && conflict))
+        valid = false;
+      else
+        maps.sheen = float(sh->value.GetDouble());
+      }
+    // Nanite geometric displacement (docs/nanite-geometry-plan.md Phase 3):
+    // `"displacement": {"scale_cm": 4.0, "center": 0.5, "max_subdiv": 8, "fade_start_cm": 800, "fade_end_cm": 1600}`
+    // with height in ORM.a (default), ORM.r (`"source": "ao"`), or separate `"height"` map (reuses fringeTex).
+    if(const auto disp = entry.value.FindMember("displacement"); disp!=entry.value.MemberEnd()) {
+      Displacement::Params dp;
+      bool hasHeightPath = false;
+      bool ok = Displacement::parseParams(disp->value, dp, hasHeightPath);
+      std::string heightPath;
+      if(ok && hasHeightPath)
+        ok = pathIn(disp->value, "height", heightPath) && !heightPath.empty();
+      if(ok && dp.enabled()) {
+        const bool baseConflict = maps.hair || maps.strand || maps.eye || maps.skin ||
+                                  maps.antitile!=Material::Antitile::Off || maps.projectionTile>0.f ||
+                                  maps.foliage.on || maps.grass.on || maps.verge.on || maps.track.on;
+        if(baseConflict)
+          ok = false;
+        if(dp.source==Displacement::Source::HeightMap) {
+          if(maps.wrinkle.on || maps.detailNormalStrength>0.f)
+            ok = false;
+          } else {
+          if(maps.orm.empty() || (dp.source==Displacement::Source::OrmAlpha && maps.emissive>0.f))
+            ok = false;
+          }
+        }
+      if(!ok)
+        valid = false;
+      else {
+        maps.displacement       = dp;
+        maps.displacementHeight = std::move(heightPath);
+        }
+      }
     if(maps.grass.on || maps.verge.on || maps.track.on)
       maps.grassOnly = entry.value.MemberCount()==rapidjson::SizeType(entry.value.HasMember("grass")) +
                        rapidjson::SizeType(entry.value.HasMember("ground")) + rapidjson::SizeType(entry.value.HasMember("verge")) +
@@ -465,8 +636,9 @@ void Resources::indexMaterialMaps() {
       c = char(std::toupper(uint8_t(c)));
     materialMaps[std::move(key)] = std::move(maps);
     }
+    Log::i("materials: ",materialMaps.size()," entries from \"",root.string(),"\"");
+    }
   materialMapsPresent = !materialMaps.empty();
-  Log::i("materials: ",materialMaps.size()," entries from \"",root.string(),"\"");
   }
 
 const Texture2d* Resources::implLoadMaterialTexture(const std::string& path, TextureKind kind) {
@@ -978,14 +1150,21 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
   // the fringe's maps are asked at the density of its material: finer than the layer's own tile needs, never coarser.
   // The maps of the ground's two layers (Material::layers) as well: of the meadow and of the road with its verge
   const auto& ground=material.layers;
-  std::array<const Texture2d*,24> maps={material.tex,material.normal,material.orm,
+  std::array<const Texture2d*,28+2*Grass::MaxCarpetSlices> maps={
+                                        material.tex,material.normal,material.orm,
                                         material.fringe.albedo,material.fringe.normal,material.fringe.orm,
+                                        material.wrinkle.mask,material.wrinkle.normal,material.wrinkle.orm,
+                                        material.detailNormal.normal,
                                         ground.sward[0],ground.sward[1],ground.sward[2],
                                         ground.earth[0],ground.earth[1],ground.earth[2],
                                         ground.border[0],ground.border[1],ground.border[2],
                                         ground.crust[0],ground.crust[1],ground.crust[2],
                                         ground.loose[0],ground.loose[1],ground.loose[2],
                                         ground.ribbon[0],ground.ribbon[1],ground.ribbon[2]};
+  for(size_t i=0; i<Grass::MaxCarpetSlices; ++i) {
+    maps[28+2*i]   = ground.carpetAlbedo[i];
+    maps[28+2*i+1] = ground.carpetNormal[i];
+    }
   const auto unique=[&](const Texture2d* texture, size_t index) {
     for(size_t i=0;i<index && i<maps.size();++i)
       if(maps[i]==texture)
@@ -1058,7 +1237,7 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
 void Resources::retireTexture(Texture2d&& texture) {
   if(texture.isEmpty())
     return;
-  auto& queue=recycled[recycledId];
+  auto& queue=recycled[recycleBin()];
   queue.textureBytes+=LoadProbe::textureBytes(texture);
   texture.markRetired();
   queue.textures.emplace_back(std::move(texture));
@@ -1485,6 +1664,38 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.hair = files.hair;
   ret.strand = files.strand;
   ret.eye = files.eye;
+  ret.skin = files.skin;
+  ret.parallax = files.parallax;
+  if(files.displacement.enabled()) {
+    ret.displacement.params = files.displacement;
+    if(files.displacement.source==Displacement::Source::HeightMap) {
+      ret.displacement.height = inst->implLoadMaterialTexture(files.displacementHeight, TextureKind::Orm);
+      if(ret.displacement.height==nullptr) {
+        Log::e("materials: \"",name,"\": displacement height map does not load, drawn without displacement");
+        ret.displacement = {};
+        }
+      }
+    }
+  if(files.wrinkle.on) {
+    ret.wrinkle.params = files.wrinkle;
+    ret.wrinkle.mask   = inst->implLoadMaterialTexture(files.wrinkleMask,TextureKind::Orm);
+    ret.wrinkle.normal = inst->implLoadMaterialTexture(files.wrinkleNormal,TextureKind::Normal);
+    ret.wrinkle.orm    = inst->implLoadMaterialTexture(files.wrinkleOrm,TextureKind::Orm);
+    if(!ret.wrinkle.present()) {
+      Log::e("materials: \"",name,"\": a wrinkle map does not load, drawn without wrinkles");
+      ret.wrinkle = {};
+      }
+    }
+  if(!files.detailNormalTex.empty() && files.detailNormalStrength>0.f) {
+    ret.detailNormal.normal   = inst->implLoadMaterialTexture(files.detailNormalTex,TextureKind::Normal);
+    ret.detailNormal.scale    = files.detailNormalScale;
+    ret.detailNormal.strength = files.detailNormalStrength;
+    if(!ret.detailNormal.present()) {
+      Log::e("materials: \"",name,"\": detail_normal map does not load, drawn without detail normal");
+      ret.detailNormal = {};
+      }
+    }
+  ret.sheen = files.sheen;
   ret.foliage = files.foliage;
   ret.twoSided = files.twoSided;
   ret.grass = files.grass;
@@ -1500,6 +1711,21 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
     l.ground    = of->ground;
     l.verge     = files.verge;
     l.grassBits = Grass::pack(of->grass);
+    if(of->ground.carpet.on && !of->carpetSlices.empty()) {
+      const size_t n = std::min(of->carpetSlices.size(), Grass::MaxCarpetSlices);
+      l.carpetCount = uint8_t(n);
+      for(size_t i=0; i<n; ++i) {
+        l.carpetAlbedo[i] = inst->implLoadMaterialTexture(of->carpetSlices[i][0],TextureKind::Color);
+        l.carpetNormal[i] = inst->implLoadMaterialTexture(of->carpetSlices[i][1],TextureKind::Normal);
+        }
+      if(!l.hasCarpet()) {
+        Log::e("materials: \"",name,"\": a map of ground.carpet does not load, drawn without carpet");
+        l.carpetAlbedo = {};
+        l.carpetNormal = {};
+        l.carpetCount  = 0;
+        l.ground.carpet.on = false;
+        }
+      }
     if(files.borderTile>0) {
       l.border     = {inst->implLoadMaterialTexture(files.border[0],TextureKind::Color),
                       inst->implLoadMaterialTexture(files.border[1],TextureKind::Normal),
@@ -1537,6 +1763,126 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.window = files.window;
   ret.present = !files.grassOnly;
   ret.hasAlbedo = !files.albedo.empty();
+  return ret;
+  }
+
+const Texture2d* Resources::loadDecalTexture(std::string_view relPath, bool isNormal, bool isOrm, bool& outDxt5nm) {
+  outDxt5nm = false;
+  if(inst==nullptr || isHeadless() || relPath.empty())
+    return nullptr;
+  std::error_code ec;
+  std::filesystem::path resolved;
+  const auto roots = contentDirs();
+  for(const auto& root : roots) {
+    if(root.empty())
+      continue;
+    for(const char* sub : {"decals", "materials"}) {
+      const auto cand = root / sub / relPath;
+      if(std::filesystem::is_regular_file(cand, ec)) {
+        resolved = cand;
+        break;
+        }
+      }
+    if(!resolved.empty())
+      break;
+    }
+  if(resolved.empty()) {
+    Log::e("decals: texture not found \"", relPath, "\"");
+    return nullptr;
+    }
+  std::string ext = resolved.extension().string();
+  for(char& c : ext)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  std::lock_guard<std::recursive_mutex> g(inst->sync);
+  if(ext==".dds") {
+    const auto kind = isNormal ? TextureKind::Normal : (isOrm ? TextureKind::Orm : TextureKind::Color);
+    const auto* tex = inst->implLoadMaterialTexture(resolved.string(), kind);
+    outDxt5nm = isNormal && tex!=nullptr;
+    return tex;
+    }
+  const std::string key = "decal_img:" + resolved.string();
+  if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
+    return it->second.get();
+  std::unique_ptr<Texture2d> texture;
+  try {
+    Pixmap pm(resolved.string().c_str());
+    if(!pm.isEmpty()) {
+      if(pm.format()!=TextureFormat::RGBA8)
+        pm = Pixmap(pm, TextureFormat::RGBA8);
+      texture = std::make_unique<Texture2d>(device().texture(pm, true));
+      }
+    }
+  catch(...) {
+    Log::e("decals: unable to load image \"", resolved.generic_string(), "\"");
+    }
+  const auto* ret = texture.get();
+  inst->materialTextureCache.emplace(key, std::move(texture));
+  return ret;
+  }
+
+const Texture2d* Resources::loadOptionalLinearTexture(std::string_view relPath) {
+  if(inst==nullptr || isHeadless() || relPath.empty())
+    return nullptr;
+  std::error_code ec;
+  std::filesystem::path resolved;
+  const auto roots = contentDirs();
+  for(const auto& root : roots) {
+    if(root.empty())
+      continue;
+    const auto cand = root / "materials" / relPath;
+    if(std::filesystem::is_regular_file(cand, ec)) {
+      resolved = cand;
+      break;
+      }
+    }
+  if(resolved.empty())
+    return nullptr;
+  std::string ext = resolved.extension().string();
+  for(char& c : ext)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  std::lock_guard<std::recursive_mutex> g(inst->sync);
+  if(ext==".dds") {
+    const std::string key = "opt_lin_dds:" + resolved.string();
+    if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
+      return it->second.get();
+    std::unique_ptr<Texture2d> texture;
+    try {
+      // Global shader atlases (waterfalls, grass blade/flora PBR) have no mesh streaming owner: load full mip 0 pinned.
+      TextureData data = decodeBaseTexture(resolved.string(), false, 0);
+      if(data.pixmap.format()!=TextureFormat::DXT5 && data.pixmap.format()!=TextureFormat::DXT1) {
+        Log::e("materials: unsupported linear DDS format in \"", resolved.generic_string(), "\"");
+        } else {
+        data.useMipmap = data.pixmap.mipCount()>1;
+        data.source    = resolved.string();
+        texture = std::make_unique<Texture2d>(device().texture(data.pixmap, data.useMipmap));
+        inst->trackTexture(texture.get(), data, TextureKind::Orm, true);
+        inst->textureRecords.at(texture.get()).sourceKind = TextureSource::Material;
+        }
+      }
+    catch(...) {
+      Log::e("materials: unable to load linear DDS \"", resolved.generic_string(), "\"");
+      }
+    const auto* ret = texture.get();
+    inst->materialTextureCache.emplace(key, std::move(texture));
+    return ret;
+    }
+  const std::string key = "opt_lin_img:" + resolved.string();
+  if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
+    return it->second.get();
+  std::unique_ptr<Texture2d> texture;
+  try {
+    Pixmap pm(resolved.string().c_str());
+    if(!pm.isEmpty()) {
+      if(pm.format()!=TextureFormat::RGBA8)
+        pm = Pixmap(pm, TextureFormat::RGBA8);
+      texture = std::make_unique<Texture2d>(device().texture(pm, true));
+      }
+    }
+  catch(...) {
+    Log::e("materials: unable to load linear texture \"", resolved.generic_string(), "\"");
+    }
+  const auto* ret = texture.get();
+  inst->materialTextureCache.emplace(key, std::move(texture));
   return ret;
   }
 

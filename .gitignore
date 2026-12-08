@@ -23,6 +23,7 @@ secrets/
 *.sqlite3
 data/
 !reports/navigation/2026-11-04-nav-sim-research/data/
+!mods/**/data/
 !/data/
 /data/*
 !/data/npc/
@@ -36,6 +37,7 @@ data/
 !/data/content/
 /data/content/*
 !/data/content/registry.jsonl
+!/data/content/manifest.json
 !/data/content/mesh3d-pilot.json
 !/data/content/mesh3d-market.json
 !/data/content/mesh3d-rigging.json

@@ -1,0 +1,45 @@
+# @headless
+# Regular game ownership: the bench starts the fight, never hands it off.
+seed 73106
+cheat god
+world-check NEWWORLD.ZEN
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 150
+cam game
+wait 500
+put BDT_1011_BANDIT_M 650 -7
+put BAU_904_BAUER 650 7
+stats npc BDT_1011_BANDIT_M str 80 1h 70 talent auto hpmax 2400 hp 2400
+stats npc BAU_904_BAUER str 80 1h 70 talent auto hpmax 2400 hp 2400
+npcequip BDT_1011_BANDIT_M ITMW_1H_VLK_AXE
+npcequip BAU_904_BAUER ITMW_1H_VLK_AXE
+npcfight-record begin exchange BDT_1011_BANDIT_M BAU_904_BAUER
+fight BDT_1011_BANDIT_M BAU_904_BAUER
+fight BAU_904_BAUER BDT_1011_BANDIT_M
+wait 3200
+goto NW_XARDAS_TOWER_VALLEY_091
+cam at 23546 1200 -10265 22546 1200 -10265
+wait 8000
+npcscale stats distant
+character save midway
+wait 5000
+npcscale stats before_return
+character save continued
+goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
+face 150
+cam game
+wait 8000
+npcscale stats returned
+npcfight-record end
+npcfight-record begin intervention player BDT_1011_BANDIT_M
+melee-shadow weapon 1h
+melee-shadow controls classic
+near BDT_1011_BANDIT_M 100
+face npc BDT_1011_BANDIT_M
+press action
+tap forward
+wait 700
+tap left
+wait 700
+release all
+npcfight-record end

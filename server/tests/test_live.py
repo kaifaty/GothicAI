@@ -323,9 +323,11 @@ async def test_live_cave_normalizes_the_call_and_waits_for_actual_arrival(
                                speaking=lambda _: False)
     talk = SimpleNamespace(people={npc: SimpleNamespace(distance=300)}, hear=hear, orders=SimpleNamespace(
         companion=lambda _: True,
-        situation=lambda _: "Места рядом: пещера бандитов: пещера, перед героем, вход — на ступенях",
+        situation=lambda _: (
+            "Nearby places: Bandits' cave: cave, ahead relative to the hero; entrance: on the steps"
+        ),
     ))
-    whereabouts = SimpleNamespace(book=book, where=lambda *_: "XARDAS_BANDITS — вход — на ступенях. Рядом:")
+    whereabouts = SimpleNamespace(book=book, where=lambda *_: "XARDAS_BANDITS — entrance: on the steps. Nearby:")
     with suite.case("cave_unnamed") as case:
         results = await scenario.cave_scenario(link, dialogue, talk, whereabouts, live=case)
     assert all(value.startswith("done") for value in results.values())
@@ -549,7 +551,7 @@ async def test_live_vcheck_records_execution_instead_of_promised_check(
     trace = TraceWriter(tmp_path / "traces")
     suite = LiveSuite("live_lies", trace)
     npc = scenario.LOBART
-    caught = {"npc": npc, "quest": scenario.BUGS, "how": "сходил проверить: хищники живы"}
+    caught = {"npc": npc, "quest": scenario.BUGS, "how": "went to check and saw the field raiders alive"}
     facts = {}
 
     async def debug(command, **kwargs):

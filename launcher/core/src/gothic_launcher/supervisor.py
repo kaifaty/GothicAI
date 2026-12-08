@@ -26,13 +26,13 @@ import sys
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 import httpx
 
-from .commands import Proc, child_env
+from .commands import Proc, child_env, latest_save, prepared_game_base, stock_game_home, stock_language
 from .state import SessionFile
 
 if TYPE_CHECKING:
@@ -85,10 +85,12 @@ class Supervisor:
         session: SessionFile | None = None,
         echo: Callable[[str, str], None] | None = None,
         preparation: Proc | None = None,
+        continue_after_prepare: bool = False,
     ) -> None:
         self.services = services
         self.game = game
         self.preparation = preparation
+        self.continue_after_prepare = continue_after_prepare
         self.log_dir = log_dir
         self.on_event = on_event
         self.session = session or SessionFile()
@@ -170,7 +172,27 @@ class Supervisor:
                 path = Path(result)
                 if path.is_absolute() and (path / "base.json").is_file():
                     self._prepared_base = result
-                self.on_event(Event("prepare", "ready", f"in {time.monotonic() - r.started:.1f}s"))
+                selection = None
+                if self.game is not None and "-g" in self.game.argv:
+                    if self._prepared_base is None:
+                        self.on_event(Event("prepare", "failed", "Converter did not return a prepared base path"))
+                        return 1
+                    try:
+                        _, program = prepared_game_base(
+                            Path(self.game.argv[0]), path, {**self.game.env, "OPENGOTHIC_BASE": result}
+                        )
+                    except RuntimeError as error:
+                        self.on_event(Event("prepare", "failed", str(error)))
+                        return 1
+                    for service in self.services:
+                        service.env["GOTHIC_DUB_LANG"] = stock_language(program)
+                    self.game = replace(self.game, cwd=stock_game_home(self.game.cwd, program))
+                    if self.continue_after_prepare:
+                        slot = latest_save(self.game.cwd, program)
+                        if slot is not None:
+                            self.game = replace(self.game, argv=[*self.game.argv, "-save", slot])
+                        selection = {"save": slot}
+                self.on_event(Event("prepare", "ready", f"in {time.monotonic() - r.started:.1f}s", selection))
             return code
         finally:
             ended.cancel()

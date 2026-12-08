@@ -164,6 +164,7 @@ def test_regression_mac_uses_run_settings_and_writes_three_done_rows(tmp_path):
 
     assert RUN.keys() == OFF | GIVEN
     script, env = regression_runner(tmp_path)
+    env.update(TTS="inworld", ASR="inworld", PAID_TTS="1", PAID_ASR="1")
     done = subprocess.run(
         ["bash", str(script), "graph", "lie", "deal"], env=env,
         capture_output=True, text=True, timeout=10,
@@ -176,6 +177,8 @@ def test_regression_mac_uses_run_settings_and_writes_three_done_rows(tmp_path):
     for name in ("graph", "lie", "deal"):
         observed = json.loads((tmp_path / f"out/{name}/env.json").read_text())
         assert observed["LLM"] == "auto" and observed["GAME_BIN"] == "/game"
+        assert observed["TTS"] == observed["ASR"] == "fake"
+        assert observed["PAID_TTS"] == observed["PAID_ASR"] == "0"
         assert observed["TIMEOUT"] == str(RUN[name]["timeout"])
         assert ("SAVE" in observed) == RUN[name]["save"]
     markdown = (tmp_path / "out/regression.md").read_text()

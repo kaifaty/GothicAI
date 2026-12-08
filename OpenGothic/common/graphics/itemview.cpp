@@ -100,7 +100,7 @@ void ItemView::moveFrom(ItemView& other) {
   pos      = other.pos;
   mesh     = std::move(other.mesh);
   if(!other.hasEffect()) {
-    effect = Effect();
+    effect.reset();
     return;
     }
   {
@@ -110,9 +110,8 @@ void ItemView::moveFrom(ItemView& other) {
     l.views.insert(this);
   }
   effect = std::move(other.effect);
-  other.effect = Effect();
   // the particles are born on this mesh now, not on the moved-from one
-  effect.setMesh(&mesh);
+  effect->setMesh(&mesh);
   }
 
 bool ItemView::enabled() {
@@ -133,21 +132,21 @@ ItemView::Census ItemView::census(const World& owner) {
     if(v->world!=&owner)
       continue;
     ++ret.alive;
-    if(owner.isInPfxRange(v->effect.position()))
+    if(owner.isInPfxRange(v->effect->position()))
       ++ret.near;
     }
   return ret;
   }
 
 bool ItemView::effectPosition(Tempest::Vec3& out) const {
-  return hasEffect() && effect.emitterPosition(out);
+  return hasEffect() && effect->emitterPosition(out);
   }
 
 void ItemView::setObjMatrix(const Tempest::Matrix4x4& m) {
   pos = m;
   mesh.setObjMatrix(m);
   if(hasEffect())
-    effect.setObjMatrix(m);
+    effect->setObjMatrix(m);
   }
 
 float ItemView::setTextureOwner(const Tempest::Vec3& position, bool spatial) {
@@ -159,9 +158,9 @@ void ItemView::setLevel(int32_t lvl) {
   if(!hasEffect())
     return;
   // a new key makes the effect's particles and light again: on the same mesh, where the view is
-  effect.setKey(*world,SpellFxKey::Invest,lvl);
-  effect.setMesh(&mesh);
-  effect.setObjMatrix(pos);
+  effect->setKey(*world,SpellFxKey::Invest,lvl);
+  effect->setMesh(&mesh);
+  effect->setObjMatrix(pos);
   }
 
 void ItemView::fadeEffectIn(uint64_t ms) {
@@ -178,7 +177,7 @@ void ItemView::tick(uint64_t dt) {
     fadeAt = 0;
     }
   if(hasEffect())
-    effect.tick(dt);
+    effect->tick(dt);
   }
 
 void ItemView::release() {
@@ -199,14 +198,14 @@ void ItemView::startEffect() {
   if(fx==nullptr || world==nullptr || mesh.isEmpty() || !enabled())
     return;
   // as MdlVisual::setNpcEffect: active, looped, the particles born on the item's own mesh
-  effect = Effect(*fx,*world,Tempest::Vec3(pos.at(3,0),pos.at(3,1),pos.at(3,2)),SpellFxKey::Count);
-  effect.setPhysicsDisable();
-  effect.setActive(true);
-  effect.setLooped(true);
+  effect = std::make_unique<Effect>(*fx,*world,Tempest::Vec3(pos.at(3,0),pos.at(3,1),pos.at(3,2)),SpellFxKey::Count);
+  effect->setPhysicsDisable();
+  effect->setActive(true);
+  effect->setLooped(true);
   if(keyLevel>0)
-    effect.setKey(*world,SpellFxKey::Invest,keyLevel);
-  effect.setMesh(&mesh);
-  effect.setObjMatrix(pos);
+    effect->setKey(*world,SpellFxKey::Invest,keyLevel);
+  effect->setMesh(&mesh);
+  effect->setObjMatrix(pos);
   auto& l = live();
   std::lock_guard<std::mutex> guard(l.sync);
   l.views.insert(this);
@@ -220,6 +219,6 @@ void ItemView::stopEffect() {
     std::lock_guard<std::mutex> guard(l.sync);
     l.views.erase(this);
   }
-  effect.setActive(false);
-  effect = Effect();
+  effect->setActive(false);
+  effect.reset();
   }

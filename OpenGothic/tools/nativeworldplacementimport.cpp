@@ -1,13 +1,19 @@
 #include "nativeworldplacementimport.h"
 
 #include "daedalus/script.h"
+#include "stocklanguage.h"
 #include "placementdefinitions.h"
+
+#include <array>
+#include <vector>
 
 using namespace DefinitionJson;
 using daedalus::DaedalusDataType;
 
 rapidjson::Document NativeWorldPlacement::prepare(const std::filesystem::path& base,std::string_view programSha,
                                                 const daedalus::DaedalusScript& script) {
+  const auto* profile = NativeBaseCatalog::gameProfile(programSha);
+  require(profile!=nullptr,"unsupported world placement program");
   auto data = PlacementDefinitions::read(base,programSha);
   rapidjson::Document out(rapidjson::kObjectType);
   auto& alloc = out.GetAllocator();
@@ -91,25 +97,54 @@ rapidjson::Document NativeWorldPlacement::prepare(const std::filesystem::path& b
     region(name.c_str(),std::move(rooms),std::move(mobs));
     }
 
+  // These calls push two symbols before invoking the external. Generated literal names
+  // vary across releases, while the enclosing function and argument positions are stable.
+  const auto literals = [&](const char* root,const char* external,size_t argument,size_t count) {
+    using Op = daedalus::DaedalusOpcode;
+    const auto& function = byName(root);
+    const auto& callee = byName(external);
+    std::array<daedalus::DaedalusInstruction,2> args{};
+    std::vector<const daedalus::DaedalusSymbol*> found;
+    for(auto pc=function.address();pc<script.size();) {
+      const auto op=script.instruction_at(pc);
+      pc+=op.size;
+      if(op.op==Op::RSR)
+        break;
+      if(op.op==Op::BE && op.symbol==callee.index()) {
+        require(args[0].op==Op::PUSHV && args[1].op==Op::PUSHV,"invalid arguments to "+callee.name()+" in "+root);
+        const auto& literal=byId(args[argument].symbol);
+        require(literal.is_generated() && literal.is_const() && literal.type()==DaedalusDataType::STRING &&
+                literal.count()==1,"expected a string literal in "+function.name());
+        found.push_back(&literal);
+        }
+      args[0]=args[1];
+      args[1]=op;
+      }
+    require(found.size()==count,"unexpected "+callee.name()+" call count in "+root);
+    return found;
+    };
+  const auto farmLabels=literals("INIT_SUB_NEWWORLD_PART_FARM_01","WLD_ASSIGNROOMTOGUILD",0,4);
   const auto publicRoom = intValue(byName("GIL_PUBLIC"));
   Json farm(rapidjson::kArrayType);
-  farm.PushBack(room(byName("$54786"),publicRoom),alloc);
-  farm.PushBack(room(byName("$54787"),publicRoom),alloc);
+  farm.PushBack(room(*farmLabels[0],publicRoom),alloc);
+  farm.PushBack(room(*farmLabels[1],publicRoom),alloc);
   farm.PushBack(choice(byName("LOBART_KLEIDUNG_VERKAUFT"),intValue(byName("TRUE")),
-                      room(byName("$54788"),intValue(byName("GIL_NONE"))),room(byName("$54789"),publicRoom)),alloc);
+                      room(*farmLabels[2],intValue(byName("GIL_NONE"))),room(*farmLabels[3],publicRoom)),alloc);
   region("INIT_SUB_NEWWORLD_PART_FARM_01",std::move(farm),Json(rapidjson::kArrayType));
 
+  const auto surfaceLabels=literals("INIT_SUB_SURFACE","WLD_ASSIGNROOMTOGUILD",0,2);
   const auto seekers = intValue(byName("GIL_DMT"));
   Json surface(rapidjson::kArrayType);
-  surface.PushBack(room(byName("$54426"),seekers),alloc);
-  surface.PushBack(room(byName("$54427"),seekers),alloc);
+  surface.PushBack(room(*surfaceLabels[0],seekers),alloc);
+  surface.PushBack(room(*surfaceLabels[1],seekers),alloc);
   region("INIT_SUB_SURFACE",std::move(surface),Json(rapidjson::kArrayType));
 
-  put(out,"version",Json(1),alloc);
+  put(out,"version",Json(2),alloc);
   put(out,"program_sha256",text(programSha,alloc),alloc);
   put(out,"dragon_island",spawns(data.dragonIsland),alloc);
   put(out,"addon_chapter_4",spawns(data.addonChapter4),alloc);
   put(out,"rooms",std::move(regions),alloc);
-  put(out,"dragon_arrival",stringValue(byName("$53061")),alloc);
+  const auto arrival=literals("STARTUP_DRAGONISLAND","LOG_ADDENTRY",1,1).front();
+  put(out,"dragon_arrival",text(GothicText::fromLegacy(profile->textEncoding,arrival->get_string()),alloc),alloc);
   return out;
   }

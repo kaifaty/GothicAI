@@ -3,11 +3,14 @@
 #include <Tempest/Matrix4x4>
 #include "asset/worldtypes.h"
 
+#include <atomic>
+
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/animationinteractive.h"
 #include "graphics/objvisual.h"
 #include "world/triggers/abstracttrigger.h"
 #include "game/inventory.h"
+#include "modkit/entityid.h"
 #include "utils/keycodec.h"
 #include "vob.h"
 #include "animationsound.h"
@@ -49,7 +52,12 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     auto                bBox() const -> const Tempest::Vec3*;
 
     int32_t             stateId() const { return state; }
+    // Parked by the idle state machine: the world's tick walk skips it until a mutator wakes it.
+    bool                isParked() const { return !animChanged && parked.load(std::memory_order_relaxed); }
+    bool                isAnimStatic() const { return animStatic.load(std::memory_order_relaxed); }
     uint32_t            zenId() const { return vobObjectID; }
+    modkit::EntityId    entityId() const { return entId; }
+    void                setEntityId(modkit::EntityId id) { entId = id; }
     const ObjVisual&    objVisual() const { return visual; }
     int32_t             stateCount() const { return stateNum; }
     bool                setMobState(std::string_view scheme,int32_t st) override;
@@ -68,6 +76,7 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     bool                needToLockpick(const Npc& pl) const;
     // ai_bridge (npc chests): the name in the world, whether it is locked now, and the key's instance
     std::string_view    vobNameStr() const { return vobName; }
+    std::string_view    modMobId() const;
     bool                isLocked() const { return locked && !isLockCracked; }
     std::string_view    keyName() const { return keyInstance; }
     std::string_view    startItems() const { return startContents; }  // "ItMi_Gold:29,ItRw_Arrow:15"
@@ -135,6 +144,7 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     void                autoDetachNpc();
     void                implChState(bool next);
     bool                checkUseConditions(Npc& npc);
+    void                wake();
 
     auto                setAnim(Anim t) -> const Animation::Sequence*;
     bool                setAnim(Npc* npc, Anim dir);
@@ -182,7 +192,18 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
 
     uint64_t            waitAnim      = 0;
     bool                animChanged   = false;
+    // Idle parking (OPENGOTHIC_INTERACTIVE_LOD): set by tick at rest, cleared by every mutator. A worker may
+    // wake it from an animation event while the main thread walks the tick list, hence atomic.
+    std::atomic<bool>   parked{false};
+    // Static idle visual (OPENGOTHIC_INTERACTIVE_LOD): parked object with no animated/PFX/SFX pose work.
+    std::atomic<bool>   animStatic{false};
+    std::atomic<bool>   inActiveTick{false};
+    std::atomic<bool>   inActiveAnim{false};
+    uint32_t            interactiveOrderIndex = 0;
 
     std::vector<Pos>    attPos;
     ObjVisual           visual;
+    modkit::EntityId    entId{};
+    mutable std::atomic<uint32_t> cachedStateMask{uint32_t(-1)};
+  friend class WorldObjects;
   };

@@ -80,7 +80,7 @@ def test_native_chronicle_parser_contract(tmp_path):
          "-I", str(bridge), "-I", str(engine / "common"),
          "-isystem", str(engine / "lib" / "rapidjson" / "include"),
          str(bridge / "tests" / "chronicle_contract.cpp"), str(bridge / "chronicledata.cpp"),
-         str(bridge / "textcodec.cpp"), "-o", str(executable)],
+         "-o", str(executable)],
         check=True, capture_output=True, text=True, timeout=60,
     )
     checked = subprocess.run([str(executable)], check=True, capture_output=True, text=True, timeout=10)
@@ -164,7 +164,7 @@ def test_v64_player_audio_is_a_silent_pcm_stream_with_delivery_timing():
 
 
 def test_v65_routine_distinguishes_unavailable_catalog_from_legacy_bridge():
-    assert PROTOCOL_VERSION == 65
+    assert PROTOCOL_VERSION >= 65
     payload = {"type": "routine", "npc": "X"}
     legacy = parse_game_message(_json(payload))
     assert isinstance(legacy, RoutineInfo) and legacy.event_activities is None
@@ -172,6 +172,17 @@ def test_v65_routine_distinguishes_unavailable_catalog_from_legacy_bridge():
     for catalog in ([], ["ZS_SIT_CAMPFIRE", "ZS_STAND_WP"]):
         routine = parse_game_message(_json({**payload, "event_activities": catalog}))
         assert isinstance(routine, RoutineInfo) and routine.event_activities == catalog
+
+
+def test_v67_inventory_carries_script_unit_prices_and_accepts_older_snapshots():
+    assert PROTOCOL_VERSION >= 67
+    raw = FakeGame().snapshot("X")
+    entries = raw["npc"]["inventory"]
+    entries[0]["value"] = 3000
+    entries.append({**entries[0], "value": 0})
+    snapshot = parse_game_message(_json(raw))
+    assert isinstance(snapshot, Snapshot)
+    assert [item.value for item in snapshot.npc.inventory] == [3000, None, 0]
 
 
 def test_word_timings_are_optional_for_streamed_and_whole_audio():

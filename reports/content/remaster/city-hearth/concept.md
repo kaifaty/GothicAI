@@ -81,4 +81,4 @@
 
 ## Брифы концептов
 
-Брифы — в `~/.local/share/gothic-ai/remaster/city-hearth/briefs/`, по шаблону [`brief-concept.txt`](../../../../.claude/skills/remaster/templates/brief-concept.txt). Цвета — замеры оригинала, числом.
+Брифы — в `~/.local/share/gothic-ai/remaster/city-hearth/briefs/`, по шаблону [`brief-concept.txt`](../../../../.agents/skills/remaster/templates/brief-concept.txt). Цвета — замеры оригинала, числом.

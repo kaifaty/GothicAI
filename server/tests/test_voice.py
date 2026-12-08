@@ -314,12 +314,14 @@ async def capturing_asr(*, drop_first: bool = False):
 
 
 @pytest.mark.parametrize("hints", [None, [], ["Ватрас", "Лотара", "Хориниса"]])
-async def test_asr_start_includes_only_nonempty_hints(hints):
+@pytest.mark.parametrize("language", ["ru", "pl"])
+async def test_asr_start_includes_only_nonempty_hints(hints, language, monkeypatch):
+    monkeypatch.setenv("GOTHIC_DUB_LANG", language)
     async with capturing_asr() as (url, starts, _):
         asr = AsrClient(url)
         session = await asr.open(24000, hints=hints)
         await session.finish()
-        expected = {"type": "start", "lang": "ru", "sample_rate": 24000, "format": "pcm16"}
+        expected = {"type": "start", "lang": language, "sample_rate": 24000, "format": "pcm16"}
         if hints:
             expected["hints"] = hints
         assert starts == [expected]

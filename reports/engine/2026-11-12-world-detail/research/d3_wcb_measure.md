@@ -482,3 +482,52 @@ Milliseconds of each mark (`stage_ms`); `world_end` is the whole `World` constru
 | `scripts/bench.sh streaming-flythrough` (`BENCH_HOST=ryzen`, `RYZEN_BENCH_CLASS=quiet`, own cold cache) | exit 0, 201 s; `mesh_chunks_read` 3.2 ms `start=catalogue`; `[world-chunks] cooked_reads=403 glb_reads=0`, 139.3 ms; whole route 18 463 frames, 116.4 FPS, p99 11.0 ms, max 35.7 ms |
 
 The look was not assessed: the contract compares every cell's triangles, ids and the packing's materials field by field.
+
+## Task 9 & Task 10: non-streaming path without whole `WorldMesh` and final D3 acceptance (2026-12-05)
+
+### Task 9: non-streaming complete landscape (`OPENGOTHIC_STREAMING=0`, `-benchmark`) without stitching
+
+Until Task 9, `OPENGOTHIC_STREAMING=0` (`worldchunkcatalogue.cpp`) and `-benchmark` (`worldbase.cpp`) refused the catalogue start and fell back to `readWorldChunks` + a whole stitched `asset::WorldMesh` + `PackedMesh(worldMesh, PK_VisualLnd)`.
+
+Now `startWorldChunks` runs for non-streaming and `-benchmark` loads whenever `OPENGOTHIC_WORLD_CATALOGUE != 0` and `OPENGOTHIC_WCB != 0`:
+- `loadWorld` takes the catalogue start (`start=catalogue`, zero GLBs/whole `WorldMesh` stitched), while `ChunkResidency::create` still returns `nullptr` for `OPENGOTHIC_STREAMING=0` (keeping every NPC Full and vobs resident).
+- `WorldView::loadCompleteLandscape(worldMesh, chunks)` (`common/graphics/worldview.cpp`, shared `packLandscapeChunkMesh` in `common/graphics/landscapestart.cpp`) reads and packs all non-empty cells from `.wcb` in bounded parallel waves (`Batch = 16`, `Workers::parallelTasks`) directly into paged GPU storage (`LandscapePages` + `staticLandChunks`) with per-chunk Cluster LOD (`.wcb` v6) and RT BLAS support (`-rt 1`), then releases `chunks.source` right after load.
+- Kill-switches `OPENGOTHIC_WORLD_CATALOGUE=0` and `OPENGOTHIC_WCB=0` retain the stitched `PackedMesh(worldMesh, PK_VisualLnd)` fallback.
+
+### Ryzen RTX 3080 acceptance (`NEWWORLD`, offscreen Vulkan, `OPENGOTHIC_CONTENT=""`, `OPENGOTHIC_TEXTURES=""`)
+
+Measured on Ryzen 3950X / RTX 3080 (`RelWithDebInfo`, `TEMPEST_OFFSCREEN=1`, `800×600`, `gq quick`), cooked ×1 (`stress-base --subdivide 0`) and `g16` (`stress-base --subdivide 2`, with D4 coarse `collision.wcol` and D5 parallel streaming):
+
+#### Task 9 — Non-streaming (`OPENGOTHIC_STREAMING=0` and `-benchmark`)
+
+| Stage (`stage_ms` / MB) | `g16` stitched warm (`CATALOGUE=0`) | `g16` Task 9 cold (`STREAMING=0`) | `g16` Task 9 warm (`STREAMING=0`) | `g16` `-benchmark` warm | ×1 stitched warm | ×1 Task 9 warm (`STREAMING=0`) | ×1 `-benchmark` warm |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `mesh_chunks_read` | 7 920.3 (`stitched`) | **3.8** (`catalogue`) | **3.8** (`catalogue`) | **4.0** (`catalogue`) | 510.3 (`stitched`) | **3.1** (`catalogue`) | **3.1** (`catalogue`) |
+| `world_read_total` | 8 235.6 | 309.8 | **321.8** | **304.3** | 809.2 | **323.7** | **301.2** |
+| `landscape_pack` (all cells) | 3 047.1 | 2 735.4 | 2 702.2 (463 cells) | 2 698.2 (463 cells) | 222.8 | 1 113.7 (403 cells) | 1 104.6 (403 cells) |
+| `landscape_view` | 4 803.1 | — | **2 818.9** | **2 819.1** | 441.7 | 1 227.1 | 1 218.4 |
+| `physics_static` | 53.5 (cache) | 834.2 (`collision.wcol`) | 53.9 (cache) | 55.8 (cache) | 755.7 (build) | 45.6 (cache) | 45.0 (cache) |
+| **`world_end`** | **14 051.9** | — | **3 934.5** (**×3.57**) | **3 914.2** | 3 830.2 | 2 307.8 | 2 263.7 |
+| **`first_frame` (`t_ms`)** | **16 969.8** | — | **6 913.0** (**×2.45**) | **6 856.8** | 6 604.1 | 4 793.1 | 4 621.2 |
+| RSS at `landscape_view` / `world_end`, MB | 2 776.6 / 2 448.3 | — | **1 811.9 / 1 919.2** (**−965 MB** peak) | 1 905.8 / 2 014.0 | 1 189.1 / 1 207.6 | 1 054.7 / 1 172.1 | 1 056.8 / 1 174.5 |
+
+#### Task 10 — Full D3+D4+D5 streaming acceptance (×1 vs `g16`, cold and warm)
+
+| Stage (`stage_ms` / MB) | ×1 cold | ×1 warm | `g16` cold (7.58M tris) | `g16` warm (7.58M tris) |
+|---|---:|---:|---:|---:|
+| `mesh_chunks_read` | **3.1** | **3.1** | **4.0** | **3.8** |
+| `world_read_total` | 300.4 | 312.1 | 317.8 | **300.8** |
+| `physics_static` | 744.4 (`chunks`) | 45.6 (`cache`, read 42.5) | 857.3 (`collision.wcol` 9.3 ms) | **55.3** (`cache`, read 50.9) |
+| `cloth_surfaces` | 38.8 | 39.4 | 55.0 | 52.3 |
+| **`world_end`** | **3 307.8** | **1 044.5** | **3 422.1** | **1 038.4** |
+| `landscape_pack` (Near 5×5) | 15.0 | 19.3 | 140.7 | **129.8** |
+| `landscape_view` (Near 5×5) | 184.7 | 149.2 | 358.0 | **312.4** |
+| **`first_frame` (`t_ms`)** | **6 206.2** | **3 553.7** | **6 644.5** | **3 911.9** |
+| RSS at `world_end`, MB | 1 050.6 | 993.1 | 1 051.4 | **978.4** |
+
+#### Task 10 — Saves (`cloth-legacy-load`) and contracts
+
+- **Pre-change saves note:** Archived saves from October–November 2026 on Ryzen (`save_slot_1.sav` 2026-10-11, `height-load-rewind-slot7.sav` 2026-11-03) are save format version 55 (`Unsupported save version 55 (expected 57-58)` due to an unrelated save-schema bump on `main`). A v58 save (`session-cloth-stitched.sav`, 12 MiB) written by the legacy stitched path (`OPENGOTHIC_STREAMING=0 OPENGOTHIC_WORLD_CATALOGUE=0 OPENGOTHIC_WCB=0`) was loaded through `scripts/bench/cloth-legacy-load.bench` (`cloth=0` in `Gothic.ini`) into both D3 catalogue streaming (`OPENGOTHIC_STREAMING=1`) and Task 9 non-streaming (`OPENGOTHIC_STREAMING=0`):
+  - both logged `[world-catalogue] ... 403 cells` and `[world-cloth] bundle ... 17 surfaces, 1280 triangles`, passed `ini-off`, `marvin-on`, `marvin-off`, `cloth verify anchors` (`pass=True`, `17/17` surfaces, `max_anchor_err=0 cm`), and `after-legacy-load` (`[bench] done`);
+  - `cloth-legacy-off.png` visual parity between streaming and Task 9 non-streaming: `MAE = 0.596 / 255` (0.23 %).
+- **Contracts:** `gothic-world-catalogue-contract` (updated to assert `OPENGOTHIC_STREAMING=0` takes the catalogue start while `OPENGOTHIC_WORLD_CATALOGUE=0` / `OPENGOTHIC_WCB=0` fall back to stitched) and `gothic-wcb-source-contract` passed; `scripts/check.py run` (24/24), `scripts/engine_layers.py`, and `scripts/debt.py check` passed.

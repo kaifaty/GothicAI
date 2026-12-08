@@ -10,9 +10,9 @@
 // 1. Bush wind (`"foliage": {"anchor": "bush"}`) — multi-stemmed shrub/fern/reed bending from its root at y=0,
 //    higher natural frequencies (0.85..2.0 Hz) and stronger flexible lean than a rigid tree trunk, with early
 //    pixel-based wind fade so distant undergrowth stops burning vertex ALU.
-// 2. Undergrowth performance controls packed into the existing 32-bit Bucket::foliageOpt slot (zero BucketGpu
-//    size growth): screen-size culling + stochastic thinning, shadow-distance cutoff, camera-proximity dither fade,
-//    and organic world-space tint variation.
+// 2. Undergrowth performance controls packed into the shared 32-bit BucketGpu::dispFadePacked slot (zero BucketGpu
+//    size growth; mutually exclusive with BK2_DISPLACEMENT): screen-size culling + stochastic thinning,
+//    shadow-distance cutoff, camera-proximity dither fade, and organic world-space tint variation.
 // Processor side of shader/materials/foliage_bush.glsl; keep constants and math in step.
 namespace FoliageBush {
 
@@ -112,7 +112,7 @@ inline bool castsShadow(const FoliageWind::Params& p) {
   return !p.on || p.castShadow || !optEnabled();
   }
 
-// Pack bush/undergrowth performance parameters into BucketGpu::foliageOpt (32 bits):
+// Pack bush/undergrowth performance parameters into BucketGpu::dispFadePacked (32 bits, tagged by BK2_BUSH_OPT):
 //   bits  0..7 : cullPx (0..255 px, 0 = disabled)
 //   bits  8..15: shadowMaxDist in metres (0..255 m, 0 = unlimited)
 //   bits 16..23: cameraFade / 2 cm (0..255 -> 0..510 cm, 0 = disabled)

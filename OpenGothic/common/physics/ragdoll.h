@@ -4,6 +4,7 @@
 #include <Tempest/Vec>
 
 #include "ragdoll_brace.h"
+#include "parkour_skill_router.h"
 
 #include <cstdint>
 #include <memory>
@@ -83,6 +84,16 @@ class Ragdoll final {
     float takeImpactSpeed();
     float reactionWeight() const;
     const std::vector<size_t>& reactionBones() const;
+    struct LivePdProbe final {
+      bool  active          = false;
+      bool  converged       = false;
+      float age             = 0.f;
+      float maxBoneErrorDeg = 0.f;
+      float maxOmegaErrRadS = 0.f;
+      std::vector<float> tones;
+      std::vector<float> gravityFactors;
+      };
+    LivePdProbe livePdProbe() const;
     enum class BenchMode : uint8_t { Full, Chain };
     enum class BenchPelvis : uint8_t { Kinematic, Dynamic };
     struct BenchStats final {
@@ -104,6 +115,11 @@ class Ragdoll final {
     size_t boneCount() const;
     // Actual native mass in kilograms: speciesMass * absdet(object scale).
     float mass() const;
+    // Per-part diagnostics: actual native mass (kg), canonical parent index (-1 for root),
+    // and subtree-scaled nominal motor torque limit (N*m).
+    float partMassKg(size_t partIndex) const;
+    int   partParent(size_t partIndex) const;
+    float nominalTorqueNm(size_t partIndex) const;
     const std::vector<size_t>& boneIndices() const;
     // Ancestors have no bodies; their shown frame is carried by a native child.
     const std::vector<size_t>& poseIndices() const;
@@ -112,6 +128,11 @@ class Ragdoll final {
     bool getPose(std::vector<Tempest::Matrix4x4>& worldBones) const;
     Tempest::Matrix4x4 pelvisTransform() const;
     Tempest::Matrix4x4 rootTransform() const;
+    // Horizontal world-space torso axis (pelvis -> chest/head) of a lying body, normalized in XZ.
+    bool lyingAxisXZ(Tempest::Vec3& outXZ) const;
+    static float recoveryYawDeg(const Tempest::Vec3& bodyAxisXZ, const Tempest::Vec3& clipAxisXZ);
+    static bool  activeRagdollV2();
+    static void  setActiveRagdollV2(bool enabled);
     bool isSleeping() const;
     bool settled() const;
     bool onBack() const;
@@ -130,11 +151,40 @@ class Ragdoll final {
     // has its muscles; Kind::None with no pose only measures the fall. endBrace returns the
     // motors to the ordinary fade from the next step. Optional landPose is the same
     // model's landing frame, indexed by the same skeleton and sampled at its first frame.
+    struct FallProbe final {
+      bool  active         = false;
+      bool  predictedHit   = false;
+      float timeToHit      = -1.f;
+      bool  armTouched[2]  = {false, false};
+      float armHz[2]       = {0.f, 0.f};
+      float armDamping[2]  = {0.f, 0.f};
+      float armTorqueNm[2] = {0.f, 0.f};
+      bool  chinTuckActive = false;
+      float headImpactMS   = -1.f;
+      };
     RagdollBrace::Kind braceKind(const Tempest::Vec3& throwDirection) const;
     bool brace(RagdollBrace::Kind kind, const Tempest::Matrix4x4* modelPose, size_t numBones,
                const RagdollBrace::Profile& profile, const Tempest::Matrix4x4* landPose = nullptr);
+    bool braceProcedural(RagdollBrace::Kind kind);
     bool braceReport(RagdollBrace::Report& report) const;
+    struct JointLimitProbe final {
+      float            maxViolationDeg = 0.f;
+      std::string_view worstPart;
+      };
+    FallProbe fallProbe() const;
+    JointLimitProbe jointLimitProbe() const;
+    // Stage 5 Pre-Getup: drives soft critically damped motors (6 Hz, zeta = 1.0) toward frame 0 of
+    // the get-up clip for ~0.18 s before releasing the ragdoll into the animated get-up blend.
+    bool startPreGetup(const Tempest::Matrix4x4* modelPose, size_t numBones, float durationSeconds = 0.18f);
+    bool preGetupActive() const;
+    bool preGetupReady() const;
+    void cancelPreGetup();
     void endBrace();
+    // Modular Active Ragdoll skill-pack controller (opt-in via [GAME] parkour_skillpacks=1).
+    bool attachParkourController(std::unique_ptr<Parkour::SkillRouter> router,
+                                 Parkour::SkillRouter::GroundHeightFn groundZ);
+    void detachParkourController();
+    Parkour::RagdollController* parkourController() const;
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;
     // Rejects incompatible, nonfinite or malformed states without changing bodies.

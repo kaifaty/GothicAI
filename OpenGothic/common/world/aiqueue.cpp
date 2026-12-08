@@ -4,6 +4,7 @@
 
 #include <limits>
 #include "game/serialize.h"
+#include "utils/utf8.h"
 #include "world/world.h"
 #include "world/waypoint.h"
 
@@ -58,8 +59,11 @@ void AiQueue::load(Serialize& fin, const World& world) {
         });
       i.i1=i.activity ? AiAction::SavedGuardCommand : AiAction::ExternalPointWalk;
       }
-    if(i.act==AI_PrintScreen)
+    if(i.act==AI_PrintScreen) {
       fin.read(i.i2,i.s1);
+      if(fin.version()<SaveArchive::Utf8Text && world.hasScript())
+        i.s0 = GothicText::fromWindows1251(i.s0,true);
+      }
     }
   }
 

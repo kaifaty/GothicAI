@@ -1,0 +1,31 @@
+{
+  "id": "ashvale_demo",
+  "version": "1.0.0",
+  "kind": "game",
+  "title": "Долина Эшвейл (Demo RPG)",
+  "description": "Standalone 3D Action-RPG vertical slice built 100% on Modkit SDK v2.0, engine-core, and WorldPack with zero Gothic II files: 100x100 m valley, 4 AI NPCs + 2 hostiles, anvil crafting, Ember Spark sign, two-ending quest, and custom HUD.",
+  "author": "GothicAI",
+  "sdk_api": "^2.0",
+  "state_schema": 1,
+  "game": {
+    "title": "Долина Эшвейл",
+    "entry_world": "ASHVALE.ZEN",
+    "start_waypoint": "WP_ASH_START",
+    "player_archetype": "ashvale_demo:hero",
+    "rules": "data/rules.json",
+    "ai_pack": "ai"
+  },
+  "data": [
+    "data/items.json",
+    "data/recipes.json",
+    "data/factions.json",
+    "data/quests.json",
+    "data/dialogs.json",
+    "data/npcs.json",
+    "data/mobs.json",
+    "data/spells.json",
+    "data/rules.json",
+    "data/worlds.json"
+  ],
+  "patches": []
+}

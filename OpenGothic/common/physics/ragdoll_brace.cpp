@@ -147,6 +147,56 @@ void Contacts::mark(uint32_t part, float penetrationM, float approachMs) {
   if((fast&bit)!=0 && approachMs>0.f) raise(speedMmS,scaled(approachMs,1.e3f));
   }
 
+namespace {
+  Role roleFromBone(BoneRole r, std::string_view fallback) {
+    switch(r) {
+      case BoneRole::Pelvis:        return Role::Pelvis;
+      case BoneRole::Spine:
+      case BoneRole::Spine1:
+      case BoneRole::Chest:
+      case BoneRole::UpperChest:    return Role::Spine;
+      case BoneRole::Neck:          return Role::Neck;
+      case BoneRole::Head:          return Role::Head;
+      case BoneRole::LeftClavicle:
+      case BoneRole::RightClavicle: return Role::Clavicle;
+      case BoneRole::LeftUpperArm:
+      case BoneRole::RightUpperArm: return Role::UpperArm;
+      case BoneRole::LeftLowerArm:
+      case BoneRole::RightLowerArm: return Role::Forearm;
+      case BoneRole::LeftHand:
+      case BoneRole::RightHand:     return Role::Hand;
+      case BoneRole::LeftFinger:
+      case BoneRole::RightFinger:   return Role::Finger;
+      case BoneRole::LeftThigh:
+      case BoneRole::RightThigh:    return Role::Thigh;
+      case BoneRole::LeftCalf:
+      case BoneRole::RightCalf:     return Role::Calf;
+      case BoneRole::LeftFoot:
+      case BoneRole::RightFoot:     return Role::Foot;
+      case BoneRole::LeftToe:
+      case BoneRole::RightToe:      return Role::Toe;
+      default:                      return role(fallback);
+      }
+    }
+
+  Side sideFromBone(BoneRole r, std::string_view fallback) {
+    switch(r) {
+      case BoneRole::LeftClavicle: case BoneRole::LeftUpperArm: case BoneRole::LeftLowerArm:
+      case BoneRole::LeftHand:     case BoneRole::LeftFinger:
+      case BoneRole::LeftThigh:    case BoneRole::LeftCalf:     case BoneRole::LeftFoot:
+      case BoneRole::LeftToe:
+        return Side::Left;
+      case BoneRole::RightClavicle: case BoneRole::RightUpperArm: case BoneRole::RightLowerArm:
+      case BoneRole::RightHand:     case BoneRole::RightFinger:
+      case BoneRole::RightThigh:    case BoneRole::RightCalf:     case BoneRole::RightFoot:
+      case BoneRole::RightToe:
+        return Side::Right;
+      default:
+        return r == BoneRole::Count ? side(fallback) : Side::None;
+      }
+    }
+  }
+
 std::unique_ptr<Rig> Rig::create(Kind kind, const Profile& profile, JPH::Ragdoll& native,
                                  const std::vector<Joint>& joints, const std::vector<JPH::Quat>& pose, float age,
                                  const std::vector<JPH::Quat>& landPose) {
@@ -165,8 +215,8 @@ std::unique_ptr<Rig> Rig::create(Kind kind, const Profile& profile, JPH::Ragdoll
   rig->measures.landKind=rig->hasLandPose ? kind : Kind::None;
   for(size_t i=0;i<count;++i) {
     auto& p=rig->parts[i];
-    p.role=role(joints[i].name);
-    p.side=side(joints[i].name);
+    p.role=roleFromBone(joints[i].role,joints[i].name);
+    p.side=sideFromBone(joints[i].role,joints[i].name);
     const size_t s=p.side==Side::Right ? 1 : 0;
     switch(p.role) {
       case Role::Clavicle: case Role::Forearm: case Role::Hand: case Role::Finger: case Role::UpperArm:

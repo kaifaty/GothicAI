@@ -1,6 +1,7 @@
 #include "waymatrix.h"
 #include "loadprobe.h"
 #include "wayheights.h"
+#include "physics/worldcollisionmesh.h"
 #include "basestore.h"
 
 #include <Tempest/Log>
@@ -37,19 +38,29 @@ WayMatrix::WayMatrix(World &world, const asset::WayNet& dat)
   stk[1].reserve(256);
   }
 
-const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                                   float stepHeight,float slopeCos) {
+const WayHeights::Profile* WayMatrix::tryGroundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                       float stepHeight,float slopeCos,std::string* error) {
   if(heightCache==nullptr) {
     std::filesystem::path cacheRoot;
-    try { cacheRoot=BaseStore::cacheRoot(); }
-    catch(const std::exception&) { }
+    if(!Resources::isStandaloneMode()) {
+      try { cacheRoot=BaseStore::cacheRoot(); }
+      catch(const std::exception&) { }
+      }
     const auto inputs=Resources::wayHeightInputs(world.name());
     const auto& flags=Settings::physicsFlags();
     heightCache=std::make_unique<WayHeights>(cacheRoot,WayHeights::Key{inputs.baseFingerprint,
        std::filesystem::path(world.name()).stem().string(),inputs.contentFingerprint,
-       uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)});
+       uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(!collisionMeshEnabled())<<3)});
     }
-  return heightCache->profile(from,to,stepHeight,slopeCos,*world.physic());
+  return heightCache->tryProfile(from,to,stepHeight,slopeCos,*world.physic(),error);
+  }
+
+const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                   float stepHeight,float slopeCos) {
+  std::string error;
+  if(const auto* found=tryGroundProfile(from,to,stepHeight,slopeCos,&error))
+    return *found;
+  throw std::runtime_error(error);
   }
 
 void WayMatrix::buildIndex() {
@@ -58,7 +69,7 @@ void WayMatrix::buildIndex() {
   std::filesystem::path cacheRoot;
   Resources::WayHeightInputs inputs;
   const auto* cacheEnabled = std::getenv("OPENGOTHIC_WAYHEIGHT_CACHE");
-  if(cacheEnabled==nullptr || std::string_view(cacheEnabled)!="0") {
+  if(!Resources::isStandaloneMode() && (cacheEnabled==nullptr || std::string_view(cacheEnabled)!="0")) {
     try {
       cacheRoot = BaseStore::cacheRoot();
       }
@@ -69,7 +80,9 @@ void WayMatrix::buildIndex() {
     }
   const auto& flags = Settings::physicsFlags();
   WayHeights heights(cacheRoot,{inputs.baseFingerprint,std::filesystem::path(world.name()).stem().string(),
-                               inputs.contentFingerprint,uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1)});
+                               inputs.contentFingerprint,
+                               uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1) |
+                               (uint32_t(!collisionMeshEnabled())<<3)});
   const auto keyed = std::chrono::steady_clock::now();
   indexPoints.clear();
   adjustWaypoints(wayPoints,heights);

@@ -16,15 +16,20 @@
 #include <vector>
 
 #include "beasts.h"
+#include "bridge_host.h"
 #include "chatoverlay.h"
 #include "dialoggraph.h"
 #include "fateend.h"
 #include "game/bodycontroller.h"
-#include "game/gamescript.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
+#include "gameservices.h"
 #include "linelibrary.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
 #include "necromancy.h"
 #include "npccontroller.h"
+#include "npcfind.h"
 #include "npcobserver.h"
 #include "npcview.h"
 #include "playervoice.h"
@@ -46,19 +51,30 @@
 #undef far
 #endif
 
-namespace {
+namespace bridge_detail {
 
-std::string npcSymbol(World& world, Npc& npc) {
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+inline std::string npcSymbol(World& world, const Npc& npc) {
+  return AiNpc::npcSymbol(world, npc);
   }
 
 // An NPC of the world by its instance name.
-Npc* npcBySymbol(World& world, std::string_view symbol) {
-  const auto id = world.script().storyNpcId(symbol);
-  return id ? world.findNpcByInstance(*id) : nullptr;
+inline Npc* npcBySymbol(World& world, std::string_view symbol) {
+  if(const auto id = AiNpc::npcInstanceId(world, symbol)) {
+    if(Npc* n = world.findNpcByInstance(*id))
+      return n;
+    }
+  for(uint32_t i = 0; i < world.npcCount(); ++i) {
+    Npc* n = world.npcById(i);
+    if(n != nullptr && AiNpc::iequals(AiNpc::npcSymbol(world, *n), symbol))
+      return n;
+    }
+  return nullptr;
   }
 
-}
+} // namespace bridge_detail
+
+using bridge_detail::npcSymbol;
+using bridge_detail::npcBySymbol;
 
 struct Voice final {
   std::string                  line;
@@ -81,6 +97,9 @@ struct AiBridge::Impl final {
   Impl();
   ~Impl();
 
+  void bindHost();
+  void unbindHost();
+
   // A session is one line of play: a new game or a loaded save starts a new branch. The server
   // keeps npc memories per branch; the memory head (`seq`) it reports goes into every save, and a
   // load branches off what the save remembers. World changes keep the branch.
@@ -97,7 +116,7 @@ struct AiBridge::Impl final {
   void onStartLoading();
   void onSessionUnload() {
     playerVoice.finish();
-    if(auto world = Gothic::inst().world()) {
+    if(auto world = GameHost::inst().activeWorld()) {
       if(!saving)
         if(auto* pl = world->player())
           pl->setPlayerPose(false,"world reset");
@@ -122,6 +141,9 @@ struct AiBridge::Impl final {
   void onPhysicsNoiseHeard(Npc& self, const PhysicsNoise& noise);
   void onHeroDeed(const HeroDeed& deed);
   void onCombatHit(Npc& npc, Npc& by, int32_t damage, std::string_view kind);
+  void onModFact(const modkit::ModFact& fact);
+  void onModCatalogChanged();
+  void sendModCatalog(World* world);
   bool onSvmLine(Npc& npc, std::string_view svm, std::string_view line, Npc* target, bool overlay);
   // who drives the npc instead of its scripts: "attached" or nobody
   std::string_view npcOwner(std::string_view symbol) const;
@@ -136,7 +158,7 @@ struct AiBridge::Impl final {
   void onSay(World& world, const rapidjson::Value& msg);
   // the director's lines (story graph) get the npc's voice from the server (v26)
   void askVoice(const std::string& line, const std::string& npc, const std::string& text);
-  // a line of the director's own (npc symbol, text in the game codepage): a runtime line, voiced; its id
+  // a line of the director's own (npc symbol, UTF-8 text): a runtime line, voiced; its id
   std::string storyLine(const std::string& npc, const std::string& text);
   // a graph_patch message: the operations in order, the triggers' to the triggers; the ones not applied
   std::vector<std::string> applyPatch(const rapidjson::Value& msg);
@@ -226,8 +248,10 @@ struct AiBridge::Impl final {
   PlayerVoice                  playerVoice;
   std::unordered_map<std::string,std::string> lastLine;  // npc -> line it speaks (or spoke) last
   std::unordered_set<std::string>             voicing;   // the director's lines the server is asked to voice
-  std::unordered_map<std::string,std::string> originalLines;  // original line sent with `say` -> npc, until it starts
-  std::unordered_map<std::string,std::string> originalTo;     // ...-> the npc it is said to (v15), if not the hero
+  struct OriginalLine {
+    std::string npc, to, wireId;
+    };
+  std::unordered_map<std::string,OriginalLine> originalLines; // archive key -> pending say command
   std::unique_ptr<ChatOverlay> chat;
   Necromancy                   necro;
   // v56: the final card at any end of the game (docs/achievements.md)
@@ -241,6 +265,8 @@ struct AiBridge::Impl final {
     int32_t     heard = 0;   // accents it heard
     };
   std::unordered_map<std::string,Addressed> addressed;  // speaker -> its line said to an npc now
+  static constexpr uint64_t ThinkMax = 12000;  // ms: no answer by then, it stops thinking
+
   bool                         pttHeld     = false;
   uint64_t                     listenUntil = 0;  // after the key: until the final transcript, at most
   uint64_t                     thinkUntil  = 0;  // no answer by then: it stops thinking

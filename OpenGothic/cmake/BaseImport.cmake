@@ -6,6 +6,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/BaseFormat.cmake")
 set_source_files_properties(
   "${BASE_ROOT}/common/dmusic/dlscollection.cpp" "${BASE_ROOT}/common/dmusic/wave.cpp"
   "${BASE_ROOT}/common/dmusic/soundfont.cpp" "${BASE_ROOT}/common/dmusic/hydra.cpp"
+  "${BASE_ROOT}/common/dmusic/mixer.cpp" "${BASE_ROOT}/common/import/musicrender.cpp"
   PROPERTIES COMPILE_DEFINITIONS TSF_NO_STDIO
              COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
 # The musicnative sources see dmusic's private structs (_Internal.h, thread/Thread.h): it must use the C11-thread
@@ -23,16 +24,14 @@ set(BASE_RUNTIME_SOURCES
   common/fontdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp
   common/itemdefinitions.cpp common/routinedefinitions.cpp common/npcdefinitions.cpp common/placementdefinitions.cpp common/activitydefinitions.cpp
   common/npchelperdefinitions.cpp common/asset/npchelperdefinitions.cpp
-  common/game/definitions/fightdefinitiondata.cpp common/game/definitions/menudefinitions.cpp
+  common/game/definitions/fightdefinitiondata.cpp
   common/game/definitions/cameradefinitiondata.cpp common/game/definitions/sfxdefinitiondata.cpp
   common/game/definitions/musicdefinitiondata.cpp
   common/game/definitions/questclosuredata.cpp
   common/game/definitions/effectdefinitiondata.cpp common/game/definitions/dialoginfodata.cpp
   common/game/definitions/npcworlddata.cpp common/game/definitions/tradeinventorydata.cpp
   common/game/definitions/deathtrophydefinitions.cpp
-  common/gothicglb.cpp common/gltfmesh.cpp common/utils/fileutil.cpp common/musicdata.cpp common/dmusic/musicrecord.cpp common/musicnative.c
-  common/dmusic/dlsruntime.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp
-  common/dmusic/hydra.cpp common/dmusic/soundfont.cpp)
+  common/gothicglb.cpp common/gltfmesh.cpp common/utils/fileutil.cpp common/musicdata.cpp)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated/baseformat.h"
   CONTENT "#pragma once\ninline constexpr char BaseFormatSha256[] = \"@BASE_FORMAT_SHA256@\";\n" @ONLY)
 set(BASE_IMPORT_SOURCES ${BASE_SOURCES})
@@ -42,12 +41,11 @@ list(TRANSFORM BASE_RUNTIME_SOURCES PREPEND "${BASE_ROOT}/")
 add_library(gothic-base-runtime STATIC ${BASE_RUNTIME_SOURCES})
 target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/worldchunksruntime.cpp")
 add_library(gothic-base-import STATIC ${BASE_IMPORT_SOURCES})
+target_sources(gothic-base-import PRIVATE "${BASE_ROOT}/common/import/basegothic_ai.cpp")
 target_include_directories(gothic-base-runtime PUBLIC "${BASE_ROOT}/common" "${BASE_ROOT}/lib/Tempest/Engine/include")
 target_include_directories(gothic-base-runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated")
-target_include_directories(gothic-base-runtime SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include" "${BASE_ROOT}/lib/miniz"
-  "${BASE_ROOT}/lib/dmusic/src" "${BASE_ROOT}/lib/dmusic/vendor/TinySoundFont")
-set_target_properties(gothic-base-runtime PROPERTIES C_STANDARD 11)
-target_link_libraries(gothic-base-runtime PUBLIC miniz dmusic)
+target_include_directories(gothic-base-runtime SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include" "${BASE_ROOT}/lib/miniz")
+target_link_libraries(gothic-base-runtime PUBLIC miniz)
 add_library(gothic-program-codec STATIC "${BASE_ROOT}/common/programdata.cpp"
   "${BASE_ROOT}/common/import/programcodec.cpp")
 target_include_directories(gothic-program-codec SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include")
@@ -56,7 +54,8 @@ target_link_libraries(gothic-base-import PUBLIC gothic-base-runtime)
 target_include_directories(gothic-base-import PUBLIC "${BASE_ROOT}/common" "${BASE_ROOT}/lib/Tempest/Engine/include")
 target_include_directories(gothic-base-import PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated")
 target_include_directories(gothic-base-import SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include" "${BASE_ROOT}/lib/miniz"
-  "${BASE_ROOT}/lib/dmusic/src" "${BASE_ROOT}/lib/dmusic/vendor/TinySoundFont")
+  "${BASE_ROOT}/lib/TinySoundFont" "${BASE_ROOT}/lib/dmusic/src" "${BASE_ROOT}/lib/dmusic/vendor/TinySoundFont")
+target_compile_definitions(gothic-base-import PRIVATE TSF_NO_STDIO)
 # The source manifest runs the game's dmusic loader (target `dmusic`, static, added by the
 # including project) and reads its parsed structures, which need C11.
 set_target_properties(gothic-base-import PROPERTIES C_STANDARD 11)

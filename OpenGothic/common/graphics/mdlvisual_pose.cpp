@@ -1,10 +1,15 @@
 #include "mdlvisual.h"
 #include "mdlvisual_internal.h"
 
+#include "game/reachsignal.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
+#include "physics/ragdoll.h"
+#include "settings.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "frameprofile.h"
+#include "graphics/mesh/ikmath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,48 +17,309 @@
 using namespace Tempest;
 using namespace MdlVisualInternal;
 
-bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
+namespace {
+
+bool blendPhysicalBone(const Matrix4x4& animated, const Matrix4x4& physical, float weight, Matrix4x4& out) {
+  if(weight>=1.f) {
+    out=physical;
+    return true;
+    }
+  double inverse[3][3];
+  if(!inverseBasis(animated,inverse))
+    return false;
+  auto delta=Matrix4x4::mkIdentity();
+  for(int c=0; c<3; ++c)
+    for(int r=0; r<3; ++r) {
+      double value=0;
+      for(int k=0; k<3; ++k)
+        value+=double(physical.at(k,r))*inverse[k][c];
+      delta.set(c,r,float(value));
+      }
+  const auto rotation=IkMath::toMat3(IkMath::slerp({},IkMath::toQuat(IkMath::rotationOf(delta)),weight));
+  out=animated;
+  for(int c=0; c<3; ++c)
+    for(int r=0; r<3; ++r) {
+      float value=0;
+      for(int k=0; k<3; ++k)
+        value+=rotation.m[r][k]*animated.at(c,k);
+      out.set(c,r,value);
+      }
+  for(int r=0; r<3; ++r)
+    out.set(3,r,float(double(animated.at(3,r))+(double(physical.at(3,r))-animated.at(3,r))*weight));
+  return true;
+  }
+
+bool followPhysicalParent(const Matrix4x4& animatedParent, const Matrix4x4& renderedParent,
+                          const Matrix4x4& animated, Matrix4x4& out) {
+  double inverse[3][3];
+  if(!inverseBasis(animatedParent,inverse))
+    return false;
+  auto local=Matrix4x4::mkIdentity();
+  for(int c=0; c<4; ++c)
+    for(int r=0; r<3; ++r) {
+      double value=0;
+      for(int k=0; k<3; ++k) {
+        const double v=c<3 ? double(animated.at(c,k)) : double(animated.at(3,k))-animatedParent.at(3,k);
+        value+=inverse[r][k]*v;
+        }
+      local.set(c,r,float(value));
+      }
+  out=renderedParent*local;
+  return true;
+  }
+
+} // namespace
+
+XsomaPose* MdlVisual::xsomaPose() {
+  return (bodyRig!=nullptr && groomRig) ? groomRig->xsomaPose.get() : nullptr;
+  }
+
+const XsomaPose* MdlVisual::xsomaPose() const {
+  return (bodyRig!=nullptr && groomRig) ? groomRig->xsomaPose.get() : nullptr;
+  }
+
+const Matrix4x4* MdlVisual::livingPose(size_t& count) {
+  if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive()) {
+    xp->flushSkeleton();
+    count = xp->shadowBoneCount();
+    return xp->shadowTransform();
+    }
+  count = skInst->boneCount();
+  return skInst->transform();
+  }
+
+bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
+                                const std::vector<size_t>& bones, float weight) {
+  auto* xp = xsomaPose();
+  const bool xpActive = (xp!=nullptr && xp->isActive());
+  const size_t count = xpActive ? xp->shadowBoneCount() : skInst->boneCount();
+  if(skeleton==nullptr || skeleton->nodes.size()!=count || physical.size()!=count || bones.empty() ||
+     !std::isfinite(weight) || weight<=0.f)
+    return clearPhysicalPose();
+  for(const auto i:bones)
+    if(i>=count || !validRenderFrame(physical[i]))
+      return clearPhysicalPose();
+
+  if(xpActive)
+    xp->flushSkeleton();
+  const auto* animated = xpActive ? xp->shadowTransform() : skInst->transform();
+  renderedPose.assign(animated,animated+count);
+  renderedMask.assign(count,0);
+  constexpr uint8_t Selected=1, Finished=2, Affected=4, Visiting=8;
+  for(const auto i:bones)
+    renderedMask[i]=Selected;
+  weight=std::min(weight,1.f);
+  auto bone=[&](auto&& self, size_t i) -> bool {
+    if(renderedMask[i]&Finished)
+      return true;
+    if(renderedMask[i]&Visiting)
+      return false;
+    renderedMask[i]|=Visiting;
+    const size_t parent=skeleton->nodes[i].parent;
+    if(parent<count && !self(self,parent))
+      return false;
+    if(renderedMask[i]&Selected) {
+      if(!blendPhysicalBone(animated[i],physical[i],weight,renderedPose[i]))
+        return false;
+      renderedMask[i]|=Affected;
+      }
+    else if(parent<count && (renderedMask[parent]&Affected)) {
+      if(!followPhysicalParent(animated[parent],renderedPose[parent],animated[i],renderedPose[i]))
+        return false;
+      renderedMask[i]|=Affected;
+      }
+    renderedMask[i]=uint8_t((renderedMask[i]|Finished)&~Visiting);
+    return true;
+    };
+  for(size_t i=0; i<count; ++i)
+    if(!bone(bone,i))
+      return clearPhysicalPose();
+  if(xpActive)
+    xp->applyPhysicalDelta(renderedPose.data(),renderedPose.size());
+  pushBodyPose();
+  return true;
+  }
+
+bool MdlVisual::clearPhysicalPose() {
+  if(auto* xp = xsomaPose())
+    xp->clearPhysicalDelta();
+  if(renderedPose.empty())
+    return false;
+  renderedPose.clear();
+  renderedMask.clear();
+  pushBodyPose();
+  return true;
+  }
+
+const Matrix4x4& MdlVisual::renderedBone(size_t bone) const {
+  if(bone<renderedPose.size())
+    return renderedPose[bone];
+  if(const auto* xp = xsomaPose(); xp!=nullptr && xp->isActive() && bone<xp->shadowBoneCount())
+    return xp->shadowBone(bone);
+  return skInst->bone(bone);
+  }
+
+void MdlVisual::pushBodyPose() {
+  if(deferBodyPose) {
+    bodyPoseDirty = true;
+    return;
+    }
+  const Matrix4x4* source = renderedPose.empty() ? skInst->transform() : renderedPose.data();
+  if(bodyRig==nullptr) {
+    view.setPose(pos,source);
+    return;
+    }
+  auto& gr = *groomRig;
+  auto submitRigPalette = [&] {
+    const Matrix4x4* animBones = gr.rigPalette.data();
+    if(RenderRig::dqsEnabled()) {
+      gr.gpuPalette.resize(gr.rigPalette.size());
+      bodyRig->encodeDqsPalette(gr.rigPalette.data(),gr.rigPalette.size(),gr.gpuPalette.data());
+      animBones = gr.gpuPalette.data();
+      }
+    view.setPose(pos,gr.rigPalette.data(),animBones);
+    };
+  if(gr.xsomaPose && gr.xsomaPose->isActive()) {
+    gr.xsomaPose->flushSkeleton();
+    const auto rigHands = gr.xsomaPose->reachHands(rigHold,rigWorld);
+    if(gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands)) {
+      gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+      submitRigPalette();
+      return;
+      }
+    }
+  // the legs' memory: every push of a frame is one step from what the last frame left (rigGait), so pushing twice
+  // in a frame - the place first, the pose after - does not step twice
+  RenderRig::Gait gait = gr.rigGait;
+  const auto& rc = skInst->reachIk();
+  const RenderRig::Hands rigHands{
+    rigHold,
+    {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
+    rc.openHandWeight(0),
+    rc.openHandWeight(1)
+    };
+  const bool solved = bodyRig->solve(source,skInst->boneCount(),gr.rigPalette.data(),rigHands,&gait,rigStep);
+  if(solved)
+    gr.rigGaitNow = gait;
+  if(!solved) {
+    // the Gothic pose is not there yet: the rig's bind pose where the body stands
+    const auto& bind = bodyRig->skeleton().tr;
+    for(size_t i=0; i<gr.rigPalette.size() && i<bind.size(); ++i)
+      gr.rigPalette[i] = pos*bind[i];
+    }
+  if(gr.xsomaPose && gr.xsomaPose->isReturning())
+    gr.xsomaPose->blendReturnPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+  submitRigPalette();
+  }
+
+bool MdlVisual::updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedToGround) {
+  if(npc.usesSimplifiedMovement())
+    return false;
+  if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive()) {
+    auto& ik = xp->footIk();
+    if(!ik.isValid()) {
+      if(npc.isPlayer())
+        ik.probe(FootIk::playerProbe,FootIk::Input());
+      return false;
+      }
+    xp->prepareFootIkCapture();
+    auto in = mkFootIkInput(ik,npc,world,pos,alignedToGround,dt,nullptr);
+    const bool changed = xp->updateFootIk(in,true);
+    if(FootIk::isProbing() || FootIk::isDebugLogging())
+      xp->flushSkeleton();
+    ik.debugLog(npc.displayName(),in,npc.isPlayer());
+    if(npc.isPlayer())
+      ik.probe(FootIk::playerProbe,in);
+    if(changed)
+      pushBodyPose();
+    return changed;
+    }
   Pose& pose = *skInst;
-  auto& gaze = pose.gazeIk();
+  auto& ik   = pose.footIk();
+  if(!ik.isValid()) {
+    if(npc.isPlayer())
+      ik.probe(FootIk::playerProbe,FootIk::Input());
+    return false;
+    }
+
+  pose.prepareFootIkCapture();
+  auto       in      = mkFootIkInput(ik,npc,world,pos,alignedToGround,dt,&pose.aimWalk());
+  // crouched stepping with the bow drawn: the steps are low already (sneaking), as low as crouched standing
+  in.crouch = std::max(0.f, in.crouch - pose.aimWalk().lowered());
+  const bool changed = pose.updateFootIk(in);
+  if(FootIk::isProbing() || FootIk::isDebugLogging())
+    pose.flushSkeleton();
+  ik.debugLog(npc.displayName(),in,npc.isPlayer());
+  if(npc.isPlayer())
+    ik.probe(FootIk::playerProbe,in);
+  if(changed)
+    pushBodyPose();
+  return changed;
+  }
+
+bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
+  auto* xp = xsomaPose();
+  const bool xpActive = (xp!=nullptr && xp->isActive());
+  Pose& pose = *skInst;
+  auto& gaze = xpActive ? xp->gazeIk() : pose.gazeIk();
+  const bool quad = xpActive ? xp->footIk().isQuadruped() : pose.footIk().isQuadruped();
   if(!gaze.isValid()) {
-    lookSource = Gaze::Source::None;
+    if(faceState)
+      faceState->lookSource = Gaze::Source::None;
     if(&npc==Gaze::probeNpc)
       Gaze::subjectProbe = Gaze::Probe();
     return false;
     }
 
-  const float a = npc.rotationRad();
   Gaze::Input in;
   in.dt      = dt;
-  in.forward = {std::cos(a), 0, std::sin(a)};
-  in.talk    = {gestures.head().pitch, gestures.head().yaw, gestures.head().roll};
-  // its hands gesture as it speaks: the head is not the gesture's (updateGestures)
-  in.steady  = Gaze::holdsGestureHead() && npc.world().tickCount()<gestureHead;
-  // a blow throws the head around: the gaze lets go while one stumbles
-  if(!npc.isDown() && (npc.bodyStateMasked() & BS_MAX)!=BS_STUMBLE)
+  if(talkState) {
+    in.talk   = {talkState->gestures.head().pitch, talkState->gestures.head().yaw, talkState->gestures.head().roll};
+    // its hands gesture as it speaks: the head is not the gesture's (updateGestures)
+    in.steady = Gaze::holdsGestureHead() && npc.world().tickCount()<talkState->gestureHead;
+    }
+  // a blow throws the head around and lying down / getting up (BS_LIE) flips the torso horizontally:
+  // never apply upright gaze yaw on top of a lying body or during a stumble.
+  const auto bodyState = npc.bodyStateMasked() & BS_MAX;
+  if(npc.isDown() || bodyState==BS_LIE)
+    gaze.clear();
+  else if(bodyState!=BS_STUMBLE)
     in.source = npc.gazeTarget(in.target);
   // the eyes of an own head look there too (updateEyes)
-  lookSource = Gaze::isEnabled() ? in.source : Gaze::Source::None;
-  lookAt     = in.target;
+  if(faceState) {
+    faceState->lookSource = Gaze::isEnabled() ? in.source : Gaze::Source::None;
+    faceState->lookAt     = in.target;
+    }
+  if(!npc.isPlayer() && &npc!=Gaze::probeNpc && in.source==Gaze::Source::None &&
+     !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gaze.isIdle())
+    return false;
+  const float a = npc.rotationRad();
+  in.forward = {std::cos(a), 0, std::sin(a)};
   // thinking of an answer: the eyes go aside and up from the one it talks to (TalkGestures); with eyes of its
   // own the head goes only a part of the way
-  if(const auto& as = gestures.eyesAside(); as.weight>0.f && in.source==Gaze::Source::Talk) {
-    const float k = as.weight*(eyes.isActive() ? EyeAsideHead : 1.f);
-    in.target = asidePoint(npc.mapHeadBone(),in.target,as.yaw*k,as.pitch*k);
+  const bool eyesActive = faceState && faceState->eyes.isActive();
+  if(talkState) {
+    if(const auto& as = talkState->gestures.eyesAside(); as.weight>0.f && in.source==Gaze::Source::Talk) {
+      if(xpActive)
+        xp->flushSkeleton(); else
+        pose.flushSkeleton();
+      const float k = as.weight*(eyesActive ? EyeAsideHead : 1.f);
+      in.target = asidePoint(npc.mapHeadBone(),in.target,as.yaw*k,as.pitch*k);
+      }
     }
   // an own head with eyes turns so that its face points at the target from its eyes, not from the bone 11 cm below
   // them (a point above the eyes would raise the head past it); the heads of the original aim from the bone
-  in.eyes = eyes.isActive() && eyesInHead(in.eyesAt);
+  in.eyes = eyesActive && eyesInHead(in.eyesAt);
   if(in.source!=Gaze::Source::None) {
     in.active   = true;
     // the hero's body is the player's; one walking or busy at a bench, a book turns the head only;
     // a four-legged spine does not turn like a man's
     const auto bs = npc.bodyStateMasked() & BS_MAX;
     // aiming by hand the trunk is the aim's: a turn of it would throw the arrow off
-    in.headOnly = in.source==Gaze::Source::Input || npc.isPlayer() || npc.hasManualAim() || npc.interactive()!=nullptr || pose.footIk().isQuadruped() ||
+    in.headOnly = in.source==Gaze::Source::Input || npc.isPlayer() || npc.hasManualAim() || npc.interactive()!=nullptr || quad ||
                   bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX);
     }
-  const bool changed = pose.updateGaze(in);
+  const bool changed = xpActive ? xp->updateGaze(in) : pose.updateGaze(in);
   if(npc.isPlayer())
     gaze.probe(Gaze::playerProbe);
   if(&npc==Gaze::probeNpc)
@@ -64,8 +330,11 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   }
 
 bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
+  auto* xp = xsomaPose();
+  const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& lean = pose.leanIk();
+  auto& lean = xpActive ? xp->leanIk() : pose.leanIk();
+  const bool quad = xpActive ? xp->footIk().isQuadruped() : pose.footIk().isQuadruped();
   if(!lean.isValid()) {
     if(npc.isPlayer())
       Lean::playerProbe = Lean::Probe();
@@ -75,17 +344,25 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
     }
 
   // on the ground, going somewhere; four legs turn and climb their own way (FootIk)
-  const float a  = npc.rotationRad();
   const auto  bs = npc.bodyStateMasked() & BS_MAX;
   Lean::Input in;
   in.dt       = dt;
-  in.position = npc.position();
-  in.forward  = {std::cos(a), 0, std::sin(a)};
   const bool ground = !npc.isDown() && !npc.isInAir() && !npc.isSwim() && !npc.isDive() && !npc.isSlide() &&
-                      npc.interactive()==nullptr && !pose.footIk().isQuadruped();
+                      npc.interactive()==nullptr && !quad;
   in.active   = (bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX)) && ground;
   in.grounded = in.active || (bs==(BS_STAND & BS_MAX) && ground);
-  const bool changed = pose.updateLean(in);
+  if(!in.active && !in.grounded && !lean.isActive() && !npc.isPlayer() && &npc!=Lean::probeNpc)
+    return false;
+  const float a  = npc.rotationRad();
+  in.position = npc.position();
+  if(!in.active && in.grounded && Lean::isEnabled() && dt>0 &&
+     hasLastLeanYaw && lastLeanYaw==a && lean.isSettledAt(in.position) &&
+     !npc.isPlayer() && &npc!=Lean::probeNpc)
+    return false;
+  lastLeanYaw = a;
+  hasLastLeanYaw = true;
+  in.forward  = {std::cos(a), 0, std::sin(a)};
+  const bool changed = xpActive ? xp->updateLean(in) : pose.updateLean(in);
   if(npc.isPlayer())
     lean.probe(Lean::playerProbe);
   if(&npc==Lean::probeNpc)
@@ -109,12 +386,19 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   // drawing the bow at the target (a crossbow, a spell): where the shot leaves to, as World shoots it.
   // From where the bow is held in the stance, not from the hand: the turn moves the hand, the aim would
   // chase itself (straight down most of all)
-  const float a  = npc.rotationRad();
-  const auto  bs = npc.bodyStateMasked() & BS_MAX;
   const auto  ws = npc.weaponState();
   const Npc*  t  = npc.target();
   // aimed by hand (game/archery): at the crosshair, else at the target
   const bool  manual = npc.hasManualAim();
+  const bool  mayAim = (manual || ((t!=nullptr && t!=&npc) &&
+                                   (ws==WeaponState::Bow || ws==WeaponState::CBow || ws==WeaponState::Mage))) && !npc.isDown();
+  if(!mayAim && !npc.isPlayer() && &npc!=Aim::probeNpc &&
+     !pose.aimWalk().isActive() && !aim.isActive() && !pose.bowDrawIk().isActive() &&
+     pose.quiverHandIk().weight()<=0.f && (!quiverState || quiverState->hand<=0.f) && !stringByHand &&
+     npc.archerStage()==Archer::Lowered)
+    return false;
+  const float a  = npc.rotationRad();
+  const auto  bs = npc.bodyStateMasked() & BS_MAX;
   Aim::Input in;
   in.dt      = dt;
   in.forward = {std::cos(a), 0, std::sin(a)};
@@ -133,6 +417,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
       in.active = true;
       in.arrow  = true;
       if(manual) {
+        pose.flushSkeleton();
         // by hand: the arrow straight at the crosshair (the archer holds over by himself), from where
         // the arrow is (not too close: the turn moves it)
         in.dir    = npc.aimDirection(aimAt());
@@ -143,7 +428,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
         in.manual = true;
         in.follow = (1.f - CrouchSlow*npc.aimCrouch())*(1.f + CantQuick*(ws==WeaponState::Bow ? npc.aimCant() : 0.f));
         in.reload = pose.animProgress(ws==WeaponState::CBow ? Archery::CBowReload : Archery::BowReload,npc.world().tickCount())>=0.f;
-        in.holdOrigin = npc.archer().stage()==Archer::Reloading;
+        in.holdOrigin = npc.archerStage()==Archer::Reloading;
         // the shot leaves along the arrow (the bolt) as it lies: in the crossbow it is in the left hand
         in.slot   = ammunition.boneId;
         } else {
@@ -179,6 +464,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
         const float down = -std::atan2(d.y,std::sqrt(d.x*d.x+d.z*d.z));
         in.lean = Aim::leanForNpc(down);
         if(in.lean>0.f) {
+          pose.flushSkeleton();
           const float k = in.lean/(Aim::NpcLeanMax*float(M_PI)/180.f);
           const auto dir = Tempest::Vec3::normalize(Tempest::Vec3::normalize(Tempest::Vec3(d.x,0,d.z)) + in.forward*0.25f);
           const auto head = mapHeadBone();
@@ -220,21 +506,23 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   // a bow drawn by hand: the hand goes to the string as far as it is not drawn, the string with it (a
   // crossbow is not drawn). The bow of G2 is drawn by its morph: S_READY holds it as the animation does,
   // StringDrawn straight back as the bow is held by hand (graphics/mesh/bowdraw)
-  auto&          ar = npc.archer();
+  const Archer*  ar = npc.archerPtr();
+  const auto     arStage = ar!=nullptr ? ar->stage() : Archer::Lowered;
   BowDraw::Input bd;
   bd.dt     = dt;
   bd.active = manual && in.active && ws==WeaponState::Bow;
-  bd.ready  = ar.stage()==Archer::Nocked || ar.stage()==Archer::Drawing || ar.stage()==Archer::Held;
+  bd.ready  = arStage==Archer::Nocked || arStage==Archer::Drawing || arStage==Archer::Held;
   bd.span   = bowSpan();
   // straining, the drawing hand loses ground along the arrow and wins it back (seen only: the arrow leaves
   // drawn as far as Archer says)
-  bd.draw   = std::max(0.f,ar.draw() - (ar.stage()==Archer::Drawing || ar.stage()==Archer::Held ?
-                                        npc.manualAimShake().z/std::max(bd.span,1.f) : 0.f));
-  bd.arrow  = !ammunition.view.isEmpty() && ammunition.bone=="ZS_RIGHTHAND";
+  const float arDraw = ar!=nullptr ? ar->draw() : 0.f;
+  bd.draw   = std::max(0.f,arDraw - (arStage==Archer::Drawing || arStage==Archer::Held ?
+                                     npc.manualAimShake().z/std::max(bd.span,1.f) : 0.f));
+  bd.arrow  = !ammunition.isEmpty() && ammunition.bone=="ZS_RIGHTHAND";
   bd.cant   = npc.aimCant();
-  bd.kick   = ar.releaseKick();
-  bd.settle = ar.releaseSettle();
-  if(auto p = bow.view.protoMesh()) {
+  bd.kick   = ar!=nullptr ? ar->releaseKick() : 0.f;
+  bd.settle = ar!=nullptr ? ar->releaseSettle() : 0.f;
+  if(auto p = bow.view ? bow.view->protoMesh() : nullptr) {
     bool high = false, straight = false;
     for(auto& m:p->morph) {
       if(m.name==BowHeld) {
@@ -252,7 +540,9 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
     bd.bowAxis   = ext.x>=ext.y && ext.x>=ext.z ? Tempest::Vec3(1,0,0) : (ext.y>=ext.z ? Tempest::Vec3(0,1,0) : Tempest::Vec3(0,0,1));
     bd.hasString = high && straight;
     }
-  if(quiv.isShown() && skeleton!=nullptr && quiv.bone()<skInst->boneCount()) {
+  if(quiverState && quiverState->quiv.isShown() && skeleton!=nullptr && quiverState->quiv.bone()<skInst->boneCount()) {
+    auto& quiv = quiverState->quiv;
+    pose.flushSkeleton();
     // the quiver as it hung last (the reload's hand is led to it), relative to the pelvis
     const size_t sp = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
     auto pelvisInv = renderedBone(quiv.bone());
@@ -261,23 +551,25 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
     bd.quiverNow   = pelvisInv*quiv.frameNow(renderedBone(quiv.bone()),renderedBone(sp));
     bd.quiverClip  = quiv.reloadFrame();
     }
-  if(ar.stage()==Archer::Reloading) {
+  if(arStage==Archer::Reloading) {
     // how far the reload is: not begun (the shot), the animation, over (the bow comes to rest)
     const float p = pose.animProgress("T_BOWRELOAD",npc.world().tickCount());
-    bd.reload = p>=0.f ? p : (ar.isNocking() ? 1.f : 0.f);
+    bd.reload = p>=0.f ? p : (ar!=nullptr && ar->isNocking() ? 1.f : 0.f);
     }
   changed  |= pose.updateBowDraw(bd);
   // the right hand on the quiver while it slides along the belt (reports/archery/2026-11-12-quiver-to-hand)
   {
     QuiverHand::Input qh;
-    if(quiverHand>0.f && quiv.isShown() && skeleton!=nullptr && quiv.bone()<skInst->boneCount()) {
+    if(quiverState && quiverState->hand>0.f && quiverState->quiv.isShown() && skeleton!=nullptr && quiverState->quiv.bone()<skInst->boneCount()) {
+      auto& quiv = quiverState->quiv;
+      pose.flushSkeleton();
       const size_t sp = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
       auto pelvisInv = renderedBone(quiv.bone());
       pelvisInv.inverse();
       Tempest::Matrix4x4 at;
       at.identity();
       at.translate(Tempest::Vec3(0,-Quiver::GripDown,Quiver::MouthRadius+Quiver::GripOff));
-      qh.weight = quiverHand;
+      qh.weight = quiverState->hand;
       qh.grip   = pelvisInv*quiv.frameNow(renderedBone(quiv.bone()),renderedBone(sp))*at;
       }
     changed |= pose.updateQuiverHand(qh);
@@ -286,19 +578,23 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   const float string = pose.bowDrawIk().string();
   const float held   = pose.bowDrawIk().aligned();
   if(string>=0.f) {
-    bow.view.view().setMMShape(BowHeld,0,0,0,string*(1.f-held));
-    bow.view.view().setMMShape(BowDraw::StringDrawn,0,0,0,string*held);
+    if(bow.view) {
+      bow.view->view().setMMShape(BowHeld,0,0,0,string*(1.f-held));
+      bow.view->view().setMMShape(BowDraw::StringDrawn,0,0,0,string*held);
+      }
     stringByHand = true;
     }
   else if(stringByHand) {
     // let go: the string goes (the shot: it trembles at once, the animation's release is late), else the
     // animation's morphs from here
-    bow.view.view().startMMAnim(BowHeld,0,0);
-    bow.view.view().startMMAnim(BowDraw::StringDrawn,0,0);
-    if(pose.bowDrawIk().loosed()) {
-      // as hard as the shot: a heavy bow drawn fully rings, a light one drawn short less
-      bow.view.view().startMMAnim(held>0.5f ? BowDraw::StringLoose : BowLoose,BowDraw::looseIntensity(ar.releaseKick()),uint64_t(-1));
-      looseAt = npc.world().tickCount();
+    if(bow.view) {
+      bow.view->view().startMMAnim(BowHeld,0,0);
+      bow.view->view().startMMAnim(BowDraw::StringDrawn,0,0);
+      if(pose.bowDrawIk().loosed()) {
+        // as hard as the shot: a heavy bow drawn fully rings, a light one drawn short less
+        bow.view->view().startMMAnim(held>0.5f ? BowDraw::StringLoose : BowLoose,BowDraw::looseIntensity(bd.kick),uint64_t(-1));
+        looseAt = npc.world().tickCount();
+        }
       }
     stringByHand = false;
     }
@@ -311,8 +607,10 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   }
 
 bool MdlVisual::updateFlinch(Npc& npc, uint64_t dt) {
+  auto* xp = xsomaPose();
+  const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& fl   = pose.flinchIk();
+  auto& fl   = xpActive ? xp->flinchIk() : pose.flinchIk();
   if(!fl.isValid()) {
     if(npc.isPlayer())
       Flinch::playerProbe = Flinch::Probe();
@@ -320,12 +618,14 @@ bool MdlVisual::updateFlinch(Npc& npc, uint64_t dt) {
       Flinch::subjectProbe = Flinch::Probe();
     return false;
     }
+  if(!fl.isActive() && !npc.isPlayer() && &npc!=Flinch::probeNpc)
+    return false;
   const float a = npc.rotationRad();
   Flinch::Input in;
   in.dt       = dt;
   in.forward  = {std::cos(a), 0, std::sin(a)};
-  in.headOnly = pose.footIk().isQuadruped();
-  const bool changed = pose.updateFlinch(in);
+  in.headOnly = xpActive ? xp->footIk().isQuadruped() : pose.footIk().isQuadruped();
+  const bool changed = xpActive ? xp->updateFlinch(in) : pose.updateFlinch(in);
   if(npc.isPlayer())
     fl.probe(Flinch::playerProbe);
   if(&npc==Flinch::probeNpc)
@@ -337,17 +637,25 @@ bool MdlVisual::updateFlinch(Npc& npc, uint64_t dt) {
 
 void MdlVisual::flinch(const Npc& npc, const Flinch::Hit& hit) {
   const float a = npc.rotationRad();
-  skInst->flinchIk().hit(hit,{std::cos(a), 0, std::sin(a)});
+  const Vec3  f{std::cos(a), 0, std::sin(a)};
+  skInst->flinchIk().hit(hit,f);
+  if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
+    xp->flinchIk().hit(hit,f);
   }
 
 void MdlVisual::bump(const Npc& npc, const Flinch::Bump& hit) {
   const float a = npc.rotationRad();
-  skInst->flinchIk().bump(hit,{std::cos(a), 0, std::sin(a)});
+  const Vec3  f{std::cos(a), 0, std::sin(a)};
+  skInst->flinchIk().bump(hit,f);
+  if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
+    xp->flinchIk().bump(hit,f);
   }
 
 bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
+  auto* xp = xsomaPose();
+  const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& rc   = pose.reachIk();
+  auto& rc   = xpActive ? xp->reachIk() : pose.reachIk();
   if(!rc.isValid()) {
     if(npc.isPlayer())
       Reach::playerProbe = Reach::Probe();
@@ -355,13 +663,99 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
       Reach::subjectProbe = Reach::Probe();
     return false;
     }
+  const auto trHands = npc.traversalHandTargets();
+  if(trHands.active) {
+    Reach::Input in;
+    in.dt       = dt;
+    in.active   = true;
+    in.v2       = Ragdoll::activeRagdollV2();
+    in.external = true;
+    in.toward   = trHands.toward;
+    const float yaw = npc.rotationRad();
+    in.facing   = {std::cos(yaw), 0.f, std::sin(yaw)};
+    for(size_t i = 0; i < 2; ++i) {
+      in.free[i]   = trHands.has[i];
+      in.target[i] = {trHands.has[i], true, trHands.point[i], trHands.normal[i]};
+      }
+    const bool changed = xpActive ? xp->updateReach(in) : pose.updateReach(in);
+    if(npc.isPlayer())
+      rc.probe(Reach::playerProbe);
+    if(&npc==Reach::probeNpc)
+      rc.probe(Reach::subjectProbe);
+    if(changed)
+      pushBodyPose();
+    return changed;
+    }
+
   const auto wall = npc.wallReach();
+  const bool v2   = Ragdoll::activeRagdollV2();
+  const auto ws   = npc.weaponState();
+  const bool wallActive = wall.hands && !wall.person && wall.normal!=Vec3();
+  const bool mayCombatClearance = v2 && Settings::physicsFlags().wallReach && npc.isHuman() &&
+                                  (ws==WeaponState::W1H || ws==WeaponState::W2H ||
+                                   ws==WeaponState::Bow || ws==WeaponState::CBow);
+  if(!wallActive && !mayCombatClearance && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
+    return false;
+
+  const float yaw = npc.rotationRad();
   Reach::Input in;
-  in.dt     = dt;
-  in.active = wall.hands && !wall.person && wall.normal!=Vec3();
+  in.dt            = dt;
+  in.active        = wallActive;
+  in.v2            = v2;
+  in.facing        = {std::cos(yaw), 0.f, std::sin(yaw)};
+  in.approachSpeed = wall.avgSpeed;
+  in.stopping      = wall.stop || wall.press>=0.5f;
+  in.waist         = wall.waist;
+  in.waistHeight   = wall.waistHeight;
+
+  // Combat-stance wall clearance (1H/2H/Bow/CBow): pull weapon arm(s) back toward chest near walls,
+  // releasing with 0 ms delay the moment an attack, parry or dodge begins.
+  if(mayCombatClearance) {
+    switch(ws) {
+      case WeaponState::W1H:  in.combatStance = Reach::CombatStance::W1H;  break;
+      case WeaponState::W2H:  in.combatStance = Reach::CombatStance::W2H;  break;
+      case WeaponState::Bow:  in.combatStance = Reach::CombatStance::Bow;  break;
+      case WeaponState::CBow: in.combatStance = Reach::CombatStance::CBow; break;
+      default:                in.combatStance = Reach::CombatStance::None; break;
+      }
+    if(in.combatStance!=Reach::CombatStance::None) {
+      const bool busy = npc.isAttackAnim() || npc.hasState(BS_HIT) || npc.hasState(BS_PARADE) ||
+                        npc.isMeleeDodging() || npc.isMeleeDodgeRoll() ||
+                        npc.isLie() || npc.isDown() || npc.isLiveRagdollFall() ||
+                        npc.hasRagdoll() || npc.isInAir() || npc.isSwim() || npc.isDive() ||
+                        npc.interactive()!=nullptr || npc.isTalk();
+      in.combatBusy = busy;
+      if(!busy) {
+        using Hit = DynamicWorld::NavigationHit;
+        float clearance = 80.f;
+        if(in.combatStance==Reach::CombatStance::W2H)
+          clearance = 105.f;
+        else if(in.combatStance==Reach::CombatStance::Bow || in.combatStance==Reach::CombatStance::CBow)
+          clearance = 85.f;
+        float prox = 0.f;
+        Vec3  wallInto = wall.normal!=Vec3() ? wall.normal*-1.f : in.facing;
+        const Vec3 chestFrom = npc.position() + Vec3(0,125.f,0);
+        const auto ray = npc.world().physic()->navigationRay(chestFrom,chestFrom+in.facing*clearance,npc.livingBody());
+        if(ray.hasCol && std::abs(ray.normal.y)<=0.5f &&
+           (ray.kind==Hit::World || ray.kind==Hit::StaticVob || ray.kind==Hit::MovableVob) &&
+           Vec3::dotProduct(ray.normal,in.facing)<-0.25f) {
+          const float dist = (ray.point-chestFrom).length();
+          prox = std::clamp((clearance - dist)/(clearance*0.45f),0.f,1.f);
+          if(wall.normal==Vec3())
+            wallInto = Vec3::normalize(Vec3(-ray.normal.x,0,-ray.normal.z));
+          }
+        const float pressW = (!wall.person && wall.press>0.25f) ? std::clamp((wall.press-0.25f)/0.50f,0.f,1.f) : 0.f;
+        in.combatWall = std::max(prox,pressW);
+        if(in.combatWall>0.f && in.toward==Vec3())
+          in.toward = wallInto;
+        }
+      }
+    }
+
+  if(!in.active && in.combatWall<=0.f && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
+    return false;
   if(in.active) {
     // a hand is free when it holds nothing: a weapon drawn, a torch, a thing in use take theirs
-    const auto ws   = npc.weaponState();
     const bool none = ws==WeaponState::W2H || ws==WeaponState::Bow || ws==WeaponState::CBow || ws==WeaponState::Mage ||
                       npc.interactive()!=nullptr || npc.isTalk() || pose.isUsingItemInHand();
     in.free[0] = !none && !isUsingTorch();
@@ -375,15 +769,61 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
                            Vec3::normalize(in.toward*0.866f + down*0.5f),
                            Vec3::normalize(in.toward*0.574f + down*0.819f)};
     // straight on the wall may still be a run away; down, onto a table's top, only what is in reach
-    const float far[3] = {wall.warn ? 260.f : arm*1.15f, arm*1.15f, arm*1.15f};
-    const Vec3  sh[2]  = {IkMath::position(pose.bone(rc.upperBone(0))),IkMath::position(pose.bone(rc.upperBone(1)))};
+    const float warnFar = Reach::warnRayLength(wall.avgSpeed, wall.radius, arm, v2);
+    const float far[3]  = {wall.warn ? warnFar : arm*1.15f, arm*1.15f, arm*1.15f};
+    if(xpActive)
+      xp->flushSkeleton(); else
+      pose.flushSkeleton();
+    const auto boneAt = [&](size_t b) -> const Matrix4x4& {
+      return xpActive ? xp->bone(b) : pose.bone(b);
+      };
+    const size_t boneLimit = xpActive ? xp->boneCount() : pose.boneCount();
+    const Vec3  sh[2]   = {IkMath::position(boneAt(rc.upperBone(0))),IkMath::position(boneAt(rc.upperBone(1)))};
+    if(v2) {
+      // Closer shoulder along `toward` (into wall) picks the wall-side arm for >15 deg approaches.
+      in.nearArm = Vec3::dotProduct(sh[0]-sh[1], in.toward)>=0.f ? 0 : 1;
+      // Leading hand opposite to the forward foot in the current stride.
+      if(rc.footBone(0)<boneLimit && rc.footBone(1)<boneLimit) {
+        const Vec3 f0 = IkMath::position(boneAt(rc.footBone(0)));
+        const Vec3 f1 = IkMath::position(boneAt(rc.footBone(1)));
+        in.leadArmHint = Vec3::dotProduct(f0-f1, in.facing)>=0.f ? 1 : 0;
+        }
+      }
+    const int leadIdx = rc.activeLeadArm()>=0 ? rc.activeLeadArm() : (in.leadArmHint>=0 ? in.leadArmHint : 1);
+    const float feetY = npc.position().y;
     for(size_t i=0; i<2; ++i) {
       if(!in.free[i])
         continue;
       Vec3 out = sh[i]-sh[1-i];
       out = Vec3::normalize(Vec3(out.x,0,out.z));
-      // wider than the shoulders and a little above them: seen from behind too
-      const Vec3 from = sh[i] + out*Reach::form().side + Vec3(0,Reach::form().rise,0);
+      const float side = v2 ? Reach::V2Side : Reach::form().side;
+      // Waist obstacle (60..105 cm table/counter): probe downward onto the horizontal tabletop ahead of each shoulder.
+      if(v2 && wall.waist) {
+        const float edgeProbeY = feetY + std::clamp(wall.waistHeight - 8.f, ReachSignal::WaistMinY, ReachSignal::WaistMaxY - 5.f);
+        const Vec3  edgeFrom(sh[i].x + out.x*side, edgeProbeY, sh[i].z + out.z*side);
+        const float edgeFar = wall.warn ? warnFar : arm*1.15f;
+        const auto  edgeRay = npc.world().physic()->navigationRay(edgeFrom,edgeFrom+in.toward*edgeFar,npc.livingBody());
+        Vec3 topBase = edgeFrom + in.toward*(wall.radius + 16.f);
+        if(edgeRay.hasCol && (edgeRay.kind==Hit::World || edgeRay.kind==Hit::StaticVob || edgeRay.kind==Hit::MovableVob))
+          topBase = edgeRay.point + in.toward*14.f;
+        const Vec3 topFrom(topBase.x, feetY + ReachSignal::WaistMaxY + 25.f, topBase.z);
+        const Vec3 topTo  (topBase.x, feetY + ReachSignal::WaistMinY - 10.f, topBase.z);
+        const auto topRay = npc.world().physic()->navigationRay(topFrom,topTo,npc.livingBody());
+        if(topRay.hasCol && (topRay.kind==Hit::World || topRay.kind==Hit::StaticVob || topRay.kind==Hit::MovableVob) &&
+           topRay.normal.y>=ReachSignal::WaistTopNy) {
+          const float h = topRay.point.y - feetY;
+          if(h>=ReachSignal::WaistMinY && h<=ReachSignal::WaistMaxY) {
+            in.target[i].found  = true;
+            in.target[i].fixed  = topRay.kind!=Hit::MovableVob && wall.plant;
+            in.target[i].point  = topRay.point;
+            in.target[i].normal = Vec3::normalize(topRay.normal);
+            continue;
+            }
+          }
+        }
+      // v2 places palms at natural chest level (-14 cm) with +-4/-5 cm asymmetry between lead and trailing hand.
+      const float rise = v2 ? (Reach::V2Rise + (int(i)==leadIdx ? 4.f : -5.f)) : Reach::form().rise;
+      const Vec3  from = sh[i] + out*side + Vec3(0,rise,0);
       for(size_t r=0; r<3; ++r) {
         const auto ray = npc.world().physic()->navigationRay(from,from+dirs[r]*far[r],npc.livingBody());
         if(!ray.hasCol || (ray.kind!=Hit::World && ray.kind!=Hit::StaticVob && ray.kind!=Hit::MovableVob))
@@ -401,7 +841,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
         }
       }
     }
-  const bool changed = pose.updateReach(in);
+  const bool changed = xpActive ? xp->updateReach(in) : pose.updateReach(in);
   if(npc.isPlayer())
     rc.probe(Reach::playerProbe);
   if(&npc==Reach::probeNpc)
@@ -413,7 +853,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
 
 float MdlVisual::bowSpan() const {
   // how far the string goes from rest to held drawn: the string's middle moves the most
-  if(auto p = bow.view.protoMesh())
+  if(auto p = bow.view ? bow.view->protoMesh() : nullptr)
     for(auto& m:p->morph)
       if(m.name==BowHeld)
         return m.peak;
@@ -436,7 +876,10 @@ bool MdlVisual::arrowRay(Vec3& p, Vec3& d) const {
   }
 
 bool MdlVisual::aimAttachmentBounds(bool ammo, Matrix4x4& matrix, Vec3 (&bounds)[2]) const {
-  const auto& mesh = ammo ? ammunition.view.view() : bow.view.view();
+  const auto* itemView = ammo ? ammunition.view.get() : bow.view.get();
+  if(itemView==nullptr)
+    return false;
+  const auto& mesh = itemView->view();
   const auto* proto = mesh.protoMesh();
   if(mesh.isEmpty() || proto==nullptr)
     return false;
@@ -465,3 +908,46 @@ bool MdlVisual::isAimSteady() const {
 bool MdlVisual::isAimValid() const {
   return skInst->aimIk().isValid() && Aim::isEnabled();
   }
+
+namespace MdlVisualInternal {
+
+Tempest::Matrix4x4 uniformHeadFrame(const Tempest::Matrix4x4& m) {
+  const Vec3  c0{m.at(0,0), m.at(0,1), m.at(0,2)};
+  const Vec3  c1{m.at(1,0), m.at(1,1), m.at(1,2)};
+  const Vec3  c2{m.at(2,0), m.at(2,1), m.at(2,2)};
+  const float l0 = c0.length();
+  const float l1 = c1.length();
+  const float l2 = c2.length();
+  if(!(l0 > 1e-5f && l1 > 1e-5f && l2 > 1e-5f))
+    return m;
+  const float maxL = std::max({l0, l1, l2});
+  const float minL = std::min({l0, l1, l2});
+  const float shear = std::abs(Vec3::dotProduct(c0, c1)) +
+                      std::abs(Vec3::dotProduct(c1, c2)) +
+                      std::abs(Vec3::dotProduct(c2, c0));
+  if(maxL - minL <= 1e-4f * maxL && shear <= 1e-4f * maxL * maxL)
+    return m;
+  const float det = Vec3::dotProduct(c0, Vec3::crossProduct(c1, c2));
+  if(!std::isfinite(det) || std::abs(det) < 1e-12f)
+    return m;
+  const float s = std::cbrt(std::abs(det));
+  const Vec3  ux = c0 / l0;
+  Vec3        uz = c2 - ux * Vec3::dotProduct(ux, c2);
+  const float lz = uz.length();
+  if(!(lz > 1e-5f))
+    return m;
+  uz /= lz;
+  Vec3 uy = Vec3::crossProduct(uz, ux);
+  if(Vec3::dotProduct(uy, c1) < 0.f)
+    uy = -uy;
+  Matrix4x4  out = m;
+  const Vec3 nx  = ux * s;
+  const Vec3 ny  = uy * s;
+  const Vec3 nz  = uz * s;
+  out.set(0, 0, nx.x); out.set(0, 1, nx.y); out.set(0, 2, nx.z);
+  out.set(1, 0, ny.x); out.set(1, 1, ny.y); out.set(1, 2, ny.z);
+  out.set(2, 0, nz.x); out.set(2, 1, nz.y); out.set(2, 2, nz.z);
+  return out;
+  }
+
+}

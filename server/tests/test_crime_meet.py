@@ -480,8 +480,8 @@ async def test_ally_rumor_does_not_make_a_stranger_blame_the_hero(system, courag
     assert not knows_violence(STRANGER, system.crimes)
     assert memory_value(system.crimes, STRANGER) == (0, 0)
     situation = system.crimes.situation(STRANGER)
-    assert "дрался с ним" in situation
-    assert "не винишь героя" in situation
+    assert "fought him" in situation
+    assert "do not blame the hero" in situation
     system.meet.cards = {STRANGER: card(STRANGER, courage=courage)}
     near(system, STRANGER)
     await system.meet.tick()
@@ -647,7 +647,7 @@ async def test_excused_rumor_keeps_victims_community_and_guard_consequences(
     await system.meet.tick()
     [meeting] = system.chronicle.facts("crime_meet")
     assert (meeting["role"], meeting["reaction"]) == (role, reaction)
-    assert "не винишь героя" not in system.crimes.situation(npc)
+    assert "do not blame the hero" not in system.crimes.situation(npc)
 
 
 @pytest.mark.parametrize("npc", [STRANGER, GUARD])

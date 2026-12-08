@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 
 #include "frameprofile.h"
 #include "graphics/mesh/submesh/pfxemittermesh.h"
 #include "graphics/shaders.h"
 #include "graphics/visualobjects.h"
 #include "graphics/drawcommands.h"
+#include "graphics/hearthfire.h"
 #include "graphics/worldview.h"
 #include "pfxobjects.h"
 #include "particlefx.h"
@@ -58,13 +60,26 @@ float PfxBucket::ParState::lifeTime() const {
 std::mt19937 PfxBucket::rndEngine;
 
 bool PfxBucket::Draw::isEmpty() const {
-  return (pfxGpu.byteSize()==0);
+  return count==0 || pfxGpu.isEmpty();
   }
 
 PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlobals& scene, VisualObjects& visual)
   :decl(decl), parent(parent),
-   push{decl.hazeShift>0 ? Push{0.f, decl.hazeShift, 1.f/decl.hazeCell, 0.f}
-                         : Push{decl.taaReactive(), decl.hdrFrom, decl.hdrTo>decl.hdrFrom ? 1.f/(decl.hdrTo-decl.hdrFrom) : 0.f, decl.hdrEdge}},
+   push{decl.hazeShift>0
+          ? Push{0.f, decl.hazeShift, 1.f/decl.hazeCell, 0.f, 0u}
+          : Push{decl.taaReactive(),
+                 decl.hdrFrom,
+                 decl.hdrTo>decl.hdrFrom ? 1.f/(decl.hdrTo-decl.hdrFrom) : 0.f,
+                 decl.hdrEdge,
+                 HearthFire::packFlamePush(
+                   HearthFire::classifyFlame(decl.dbgName,
+                                             decl.visTexName,
+                                             decl.visMaterial.alpha==Material::AdditiveLight,
+                                             decl.flipFrames>1,
+                                             decl.hdrTo>decl.hdrFrom,
+                                             decl.hazeShift>0.f),
+                   decl.flipCols,
+                   decl.flipRows)}},
    visual(visual)  {
   uint64_t lt      = decl.maxLifetime();
   uint64_t pps     = uint64_t(std::ceil(decl.maxPps()));
@@ -73,13 +88,39 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
   if(blockSize==0)
     blockSize=1;
 
+  isAutoHaze    = FireHaze::isAutoHazeName(decl.dbgName);
+  isFireEmitter = (decl.visMaterial.alpha==Material::AdditiveLight) && GpuPfx::isFireEmitterName(decl.dbgName);
+  if(isFireEmitter) {
+    const float sizeCm  = std::max(decl.visSizeStart.x, decl.visSizeStart.y);
+    fireSizeScale       = sizeCm > 0.f ? std::clamp(sizeCm / 32.f, 0.7f, 2.0f) : 1.0f;
+    fireRateScale       = std::max(0.5f, decl.ppsValue * 0.08f);
+    emitsAutoFireEmbers = GpuPfx::shouldEmitAutoFireEmbers(decl.dbgName, decl.own, decl.flipFrames>0);
+    fireHazeScale       = FireHaze::classifyFireScale(decl.dbgName, sizeCm);
+    }
+
+  meshBornBias = decl.own && decl.shpType==ParticleFx::EmitterType::Mesh && !decl.visZBias;
+  bits0Base    = 0;
+  bits0Base   |= uint32_t(decl.visZBias ? 1 : 0);
+  bits0Base   |= uint32_t(decl.visTexIsQuadPoly ? 1 : 0) << 1;
+  bits0Base   |= uint32_t(decl.visYawAlign ? 1 : 0) << 2;
+  bits0Base   |= uint32_t(decl.visOrientation) << 4;
+  if(meshBornBias)
+    bits0Base |= 1u;
+  if(decl.leanRise>0 || (decl.stretchMs>0 && decl.visOrientation!=ParticleFx::Orientation::None))
+    bits0Base |= uint32_t(3) << 4;
+  if(decl.minPixels>0)
+    bits0Base |= uint32_t(std::clamp(decl.minPixels*16.f+0.5f, 1.f, 255.f)) << 7;
+
+  const bool isGBufferAlpha = (decl.visMaterial.alpha==Material::Solid || decl.visMaterial.alpha==Material::AlphaTest);
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i) {
     auto& item = this->item[i];
     if(decl.visMaterial.tex==nullptr)
       continue;
 
-    item.pMain   = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Main, false);
-    item.pShadow = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Shadow, false);
+    item.pMain    = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Main, false);
+    item.pShadow  = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Shadow, false);
+    if(isGBufferAlpha && item.pMain!=nullptr)
+      item.pHistory = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_HistoryGBuffer, false);
     }
 
   if(decl.hasTrails()) {
@@ -93,8 +134,10 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
       if(mat.tex==nullptr)
         continue;
 
-      item.pMain   = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Main, false);
-      item.pShadow = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Shadow, false);
+      item.pMain    = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Main, false);
+      item.pShadow  = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Shadow, false);
+      if(isGBufferAlpha && item.pMain!=nullptr)
+        item.pHistory = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_HistoryGBuffer, false);
       }
     }
   if(decl.isDecal() && (textureResidency=visual.textureResidencyManager())!=nullptr) {
@@ -164,14 +207,30 @@ bool PfxBucket::isEmpty() const {
   return impl.size()==0;
   }
 
+bool PfxBucket::isEmptyForFrame(uint8_t fId) const {
+  return item[fId].isEmpty() && itemTrl[fId].isEmpty();
+  }
+
+size_t PfxBucket::liveDynamicParticles() const {
+  if(decl.isDecal())
+    return 0;
+  size_t total = 0;
+  for(const auto& p : block)
+    total += p.count;
+  return total;
+  }
+
 void PfxBucket::invalidateDecal() {
   if(!decl.isDecal())
     return;
+  decalSsboDirty = true;
   for(auto& dirty:forceUpdate)
     dirty = true;
   }
 
 size_t PfxBucket::allocBlock() {
+  decalSsboDirty = true;
+  dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
     forceUpdate[i] = true;
 
@@ -192,7 +251,6 @@ size_t PfxBucket::allocBlock() {
   b.timeTotal = 0;
 
   particles.resize(particles.size()+blockSize);
-  pfxCpu   .resize(particles.size());
 
   for(size_t i=0; i<blockSize; ++i)
     particles[b.offset+i].life = 0;
@@ -205,7 +263,8 @@ void PfxBucket::freeBlock(size_t& i) {
   auto& b = block[i];
   assert(b.count==0);
 
-  pfxCpu[b.offset].size = Vec3();
+  decalSsboDirty = true;
+  dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
 
   b.allocated = false;
   i = size_t(-1);
@@ -290,7 +349,6 @@ bool PfxBucket::shrink() {
     }
   if(particles.size()!=block.size()*blockSize) {
     particles.resize(block.size()*blockSize);
-    pfxCpu   .resize(particles.size());
     return true;
     }
   return false;
@@ -509,7 +567,7 @@ void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t parti
 
 void PfxBucket::finalize(size_t particle) {
   particles[particle] = {};
-  pfxCpu   [particle] = {};
+  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
 void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt) {
@@ -621,8 +679,23 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
     if(emitter.st==S_Free)
       continue;
 
-    const auto dp     = emitter.pos-viewPos;
-    const bool nearby = (dp.quadLength()<PfxObjects::viewRage*PfxObjects::viewRage);
+    const auto  dp     = emitter.pos-viewPos;
+    const float dist2  = dp.quadLength();
+    const bool  nearby = (dist2<PfxObjects::viewRage*PfxObjects::viewRage);
+    if(emitter.st==S_Active && nearby && decl.hazeShift>0.f && !isAutoHaze) {
+      parent.explicitHazePos.push_back(emitter.pos);
+      }
+    if(isFireEmitter && emitter.st==S_Active && nearby && dt>0 && dist2<3200.f*3200.f) {
+      if(emitsAutoFireEmbers) {
+        const uint32_t eid = uint32_t(size_t(&emitter-impl.data())) ^
+                             uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
+        parent.world.emitFireGpuSparks(emitter.pos, fireRateScale, float(dt)*0.001f, eid, fireSizeScale);
+        }
+      if(fireHazeScale != FireHaze::Scale::None && dist2 < FireHaze::MaxDistanceCm * FireHaze::MaxDistanceCm) {
+        const float liftY = (fireHazeScale == FireHaze::Scale::Large) ? 28.f : 14.f;
+        parent.autoHazeCandidates.push_back({emitter.pos + Vec3(0.f, liftY, 0.f), fireHazeScale});
+        }
+      }
 
     if(emitter.next==nullptr && decl.ppsCreateEm!=nullptr && emitter.waitforNext<dt && emitter.st==S_Active) {
       emitter.next.reset(new PfxSlot(parent,decl.ppsCreateEm));
@@ -737,9 +810,14 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
 
     if(emitter.block!=size_t(-1)) {
       auto& p = getBlock(emitter);
-      if(p.count>0) {
-        for(size_t i=0;i<blockSize;++i)
+      if(p.count>0 && !decl.flipSteady) {
+        size_t rem = p.count;
+        for(size_t i=0; i<blockSize && rem>0; ++i) {
+          if(particles[p.offset+i].life==0)
+            continue;
+          --rem;
           tick(p,emitter,i,dt);
+          }
         if(p.count==0 && (emitter.st==S_Fade || !nearby)) {
           // free mem
           freeBlock(emitter.block);
@@ -783,8 +861,10 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
 
     auto& p = getBlock(emitter);
     if(emitter.st==S_Active || emitter.st==S_Inactive) {
-      if(p.count==0)
+      if(p.count==0) {
         tickEmit(p,emitter,1);
+        decalSsboDirty = true;
+        }
       } else
     if(emitter.st==S_Fade) {
       for(size_t i=0; i<blockSize; ++i)
@@ -792,6 +872,7 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
       p.count = 0;
       freeBlock(emitter.block);
       emitter.st = S_Free;
+      decalSsboDirty = true;
       updateTextureDemand(size_t(&emitter-impl.data()));
       }
     }
@@ -824,13 +905,17 @@ static uint32_t packRgb9e5(const Vec3& c) {
   const float m = std::max({r, g, b});
   if(m<=1e-6f)
     return 0;
-  int   e     = std::max(-16, int(std::floor(std::log2(m)))) + 1 + 15;
-  float denom = std::exp2(float(e - 15 - 9));
-  if(int(std::floor(m/denom + 0.5f))==512) {
-    denom *= 2.f;
+  uint32_t mBits;
+  std::memcpy(&mBits, &m, sizeof(mBits));
+  int e = std::max(-16, int((mBits >> 23) & 0xFFu) - 127) + 16;
+  const uint32_t invBits = uint32_t((24 - e) + 127) << 23;
+  float invDenom;
+  std::memcpy(&invDenom, &invBits, sizeof(invDenom));
+  if(int(m*invDenom + 0.5f)==512) {
+    invDenom *= 0.5f;
     ++e;
     }
-  const auto q = [&](float v) { return uint32_t(std::min(511.f, std::floor(v/denom + 0.5f))); };
+  const auto q = [&](float v) { return uint32_t(std::min(511, int(v*invDenom + 0.5f))); };
   return q(r) | (q(g) << 9) | (q(b) << 18) | (uint32_t(e) << 27);
   }
 
@@ -849,35 +934,56 @@ static Vec3 pointLightAt(const std::vector<LightGroup::Near>& lights, const Vec3
   return sum;
   }
 
-void PfxBucket::buildSsbo() {
+void PfxBucket::buildSsbo(bool readOnlyLights) {
   buildSsboTrails();
+
+  if(decl.isDecal()) {
+    if(!decalSsboDirty)
+      return;
+    decalSsboDirty = false;
+    }
+
+  const bool wasEmpty = pfxCpu.empty();
+  pfxCpu.clear();
 
   // smoke and steam (blended, lit in the forward pass) take the light of the fires next to them
   const bool lit = decl.visMaterial.alpha==Material::AlphaFunc::Transparent;
-  std::vector<LightGroup::Near> lights;
+  auto& lights = scratchNearLights;
+  lights.clear();
 
-  auto  colorS          = decl.visTexColorStart;
-  auto  colorE          = decl.visTexColorEnd;
-  auto  visSizeStart    = decl.visSizeStart;
-  auto  visSizeEndScale = decl.visSizeEndScale;
-  auto  visAlphaStart   = decl.visAlphaStart;
-  auto  visAlphaEnd     = decl.visAlphaEnd;
-  auto  visAlphaFunc    = decl.visMaterial.alpha;
+  const auto  colorS          = decl.visTexColorStart;
+  const auto  colorE          = decl.visTexColorEnd;
+  const auto  visSizeStart    = decl.visSizeStart;
+  const auto  visSizeEndScale = decl.visSizeEndScale;
+  const auto  visAlphaStart   = decl.visAlphaStart;
+  const auto  visAlphaEnd     = decl.visAlphaEnd;
+  const auto  visAlphaFunc    = decl.visMaterial.alpha;
+  const bool  hasFlip         = decl.flipFrames>0;
+  const float flipFramesF     = float(decl.flipFrames);
+  const float flipFpsScale    = decl.flipFps * 0.001f;
+  const uint32_t flipBitsBase = hasFlip
+                                  ? ((1u << 6) | (uint32_t(decl.flipCols-1) << 7) | (uint32_t(decl.flipRows-1) << 10))
+                                  : 0u;
 
   for(auto& p:block) {
     if(p.count==0)
       continue;
-    if(lit)
-      parent.world.lights().nearLights(p.pos, 300.f, lights);
+    if(lit) {
+      if(readOnlyLights)
+        parent.world.lights().nearLightsReadOnly(p.pos, 300.f, lights);
+      else
+        parent.world.lights().nearLights(p.pos, 300.f, lights);
+      }
 
-    for(size_t pId=0; pId<blockSize; ++pId) {
+    size_t seen = 0;
+    for(size_t pId=0; pId<blockSize && seen<p.count; ++pId) {
       ParState& ps = particles[pId+p.offset];
-      auto&     px = pfxCpu   [pId+p.offset];
-
-      if(ps.life==0 || ps.landed) {
-        px.size = Vec3();
+      if(ps.life==0)
         continue;
-        }
+      ++seen;
+      if(ps.landed)
+        continue;
+      auto& px = pfxCpu.emplace_back();
 
       const float a     = decl.flipSteady ? 0.f : ps.lifeTime();
       const Vec3  cl    = colorS*(1.f-a)        + colorE*a;
@@ -920,25 +1026,24 @@ void PfxBucket::buildSsbo() {
       std::memcpy(&colorU32,&color,4);
       buildBilboard(px,p,ps, colorU32, szX,szY,szZ);
       px.colorB = (lit && !lights.empty()) ? packRgb9e5(pointLightAt(lights, px.pos)) : 0;
-      if(decl.flipFrames>0) {
+      if(hasFlip) {
         // the atlas frame by the particle's age (a steady one: by its emitter's clock) from its own start frame
         // (a hash of its slot and birth time)
-        const uint32_t seed   = uint32_t(pId+p.offset)*2654435761u ^ uint32_t(ps.maxLife)*40503u;
-        const float    frames = float(decl.flipFrames);
-        const float    age    = decl.flipSteady ? float(p.timeTotal%3600000u) : float(ps.maxLife-ps.life);
+        const uint32_t seed  = uint32_t(pId+p.offset)*2654435761u ^ uint32_t(ps.maxLife)*40503u;
+        const float    age   = decl.flipSteady ? float(p.timeTotal%3600000u) : float(ps.maxLife-ps.life);
         // once: the whole atlas over the particle's life, from the first frame, the last one held
-        const float    t      = decl.flipOnce ? std::min(age/float(std::max<uint16_t>(ps.maxLife,1))*frames, frames-1.f)
-                                              : age*decl.flipFps/1000.f + float(seed%997u)/997.f*frames;
-        const float    f      = std::fmod(t, frames);
-        const uint32_t f0     = uint32_t(f)%decl.flipFrames;
-        const uint32_t f1     = decl.flipOnce ? std::min<uint32_t>(f0+1,decl.flipFrames-1u) : (f0+1)%decl.flipFrames;
-        const uint32_t blend  = uint32_t((f-std::floor(f))*127.f+0.5f);
-        px.bits0 |= 1u << 6;
-        px.bits0 |= uint32_t(decl.flipCols-1) << 7 | uint32_t(decl.flipRows-1) << 10;
-        px.bits0 |= f0 << 13 | f1 << 19 | blend << 25;
+        const float    t     = decl.flipOnce ? std::min(age/float(std::max<uint16_t>(ps.maxLife,1))*flipFramesF, flipFramesF-1.f)
+                                             : age*flipFpsScale + float(seed%997u)*(1.f/997.f)*flipFramesF;
+        const uint32_t ti    = uint32_t(t);
+        const uint32_t f0    = ti % decl.flipFrames;
+        const uint32_t f1    = decl.flipOnce ? std::min<uint32_t>(f0+1,decl.flipFrames-1u) : (f0+1)%decl.flipFrames;
+        const uint32_t blend = uint32_t((t - float(ti))*127.f + 0.5f);
+        px.bits0 |= flipBitsBase | (f0 << 13) | (f1 << 19) | (blend << 25);
         }
       }
     }
+  if(!pfxCpu.empty() || !wasEmpty)
+    dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
 void PfxBucket::buildSsboTrails() {
@@ -971,23 +1076,16 @@ void PfxBucket::buildBilboard(PfxState& v, const Block& p, const ParState& ps, c
 
   v.size  = Vec3(szX,szY,szZ);
   v.color = color;
-  v.bits0 = 0;
-  v.bits0 |= uint32_t(decl.visZBias ? 1 : 0);
-  v.bits0 |= uint32_t(decl.visTexIsQuadPoly ? 1 : 0) << 1;
-  v.bits0 |= uint32_t(decl.visYawAlign ? 1 : 0) << 2;
-  v.bits0 |= uint32_t(0) << 3; // TODO: trails
-  v.bits0 |= uint32_t(decl.visOrientation) << 4;
+  v.bits0 = bits0Base;
   v.dir   = ps.dir;
-  if(decl.own && decl.shpType==ParticleFx::EmitterType::Mesh && !decl.visZBias) {
+  if(meshBornBias) {
     // a tongue born on a body's surface stands half inside the body: without the step to the camera only those
     // past the silhouette were seen, a rim of fire around a dark body (pfx.vert: visZBias, size.z in cm)
-    v.bits0 |= 1;
     v.size.z = MeshBornBiasCm;
     }
   if(decl.leanRise>0) {
     // a leaning flame card (particles.d "lean", pfx.vert): orientation 3 with a flipbook, dir the way from the
     // card's lower edge to its upper in card heights
-    v.bits0 |= uint32_t(3) << 4;
     v.dir    = p.lean;
     v.size.z = decl.leanAlong; // pfx.vert: the least length of the card seen along the flame, in card heights
     // a growing card keeps its lower edge where the full one has it
@@ -995,12 +1093,7 @@ void PfxBucket::buildBilboard(PfxState& v, const Block& p, const ParState& ps, c
     }
   else if(decl.stretchMs>0 && decl.visOrientation!=ParticleFx::Orientation::None) {
     // own streak (particles.d "stretch", pfx.vert): orientation 3, size.z the path of stretchMs at the velocity in cm
-    v.bits0 |= uint32_t(3) << 4;
     v.size.z = ps.dir.length()*decl.stretchMs;
-    }
-  if(decl.minPixels>0) {
-    // own least size on screen (particles.d "minPixels", pfx.vert), 1/16 px in bits 7..14: no flipbook here
-    v.bits0 |= uint32_t(std::clamp(decl.minPixels*16.f+0.5f, 1.f, 255.f)) << 7;
     }
   }
 
@@ -1046,83 +1139,125 @@ uint32_t PfxBucket::mkTrailColor(float clA) const {
   return cl;
   }
 
+static size_t nextPfxCapacity(size_t bytes) {
+  size_t cap = 256;
+  while(cap<bytes)
+    cap <<= 1;
+  return cap;
+  }
+
 void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
   auto& device = Resources::device();
+  const uint32_t fBit = 1u << fId;
+
+  const auto uploadMapped = [](StorageBuffer& ssbo, const void* src, size_t bytes) {
+    if(auto* mapped = ssbo.mappedData()) {
+      std::memcpy(mapped, src, bytes);
+      ssbo.flushMapped(0, bytes);
+      } else {
+      ssbo.updateAsync(src, 0, bytes);
+      }
+    };
 
   if(item[fId].pMain!=nullptr || item[fId].pShadow!=nullptr) {
     // hidden staging under the hood
     auto& ssbo = item[fId].pfxGpu;
-    if(pfxCpu.size()*sizeof(PfxBucket::PfxState)!=ssbo.byteSize()) {
-      auto heap = decl.isDecal() ? BufferHeap::Device : BufferHeap::Upload;
-      ssbo = device.ssbo(heap,pfxCpu);
-      } else {
-      if(!decl.isDecal() || forceUpdate[fId]) {
+    const size_t cpuBytes = pfxCpu.size()*sizeof(PfxBucket::PfxState);
+    item[fId].count = pfxCpu.size();
+    if(cpuBytes==0) {
+      forceUpdate[fId] = false;
+      dirtyGpuMask &= ~fBit;
+      } else if(decl.isDecal()) {
+      if(cpuBytes>ssbo.byteSize()) {
+        ssbo = device.ssbo(BufferHeap::Device, pfxCpu);
+        forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
+        } else if((dirtyGpuMask & fBit)!=0 || forceUpdate[fId]) {
         // A decal buffer lives in device memory: a plain update there waits for the GPU to finish the
         // frame in flight (Metal). The copy is queued ahead of this frame's commands, nobody reads this
         // frame's buffer before it, so the wait buys nothing.
-        ssbo.updateAsync(pfxCpu.data(), 0, pfxCpu.size()*sizeof(pfxCpu[0]));
+        ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
         forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
+        }
+      } else {
+      if(cpuBytes>ssbo.byteSize()) {
+        ssbo = device.ssbo(BufferHeap::Upload, Tempest::Uninitialized, nextPfxCapacity(cpuBytes));
+        uploadMapped(ssbo, pfxCpu.data(), cpuBytes);
+        forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
+        } else if((dirtyGpuMask & fBit)!=0 || forceUpdate[fId]) {
+        uploadMapped(ssbo, pfxCpu.data(), cpuBytes);
+        forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
         }
       }
     }
 
   if(itemTrl[fId].pMain!=nullptr || itemTrl[fId].pShadow!=nullptr) {
     auto& ssbo = itemTrl[fId].pfxGpu;
-    if(trlCpu.size()*sizeof(PfxBucket::PfxState)!=ssbo.byteSize()) {
-      ssbo = device.ssbo(BufferHeap::Upload, trlCpu);
-      } else {
-      ssbo.update(trlCpu);
+    const size_t trlBytes = trlCpu.size()*sizeof(PfxBucket::PfxState);
+    itemTrl[fId].count = trlCpu.size();
+    if(trlBytes>0) {
+      if(trlBytes>ssbo.byteSize())
+        ssbo = device.ssbo(BufferHeap::Upload, Tempest::Uninitialized, nextPfxCapacity(trlBytes));
+      uploadMapped(ssbo, trlCpu.data(), trlBytes);
       }
     }
   }
 
 void PfxBucket::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
-                            uint8_t fId, bool historyOwner) {
+                            uint8_t fId, bool historyOwner, const PubDraw& pub) {
   for(auto i:{Material::Solid, Material::AlphaTest}) {
-    drawCommon(cmd, scene, item[fId],    SceneGlobals::V_Main, i, false, historyOwner);
-    drawCommon(cmd, scene, itemTrl[fId], SceneGlobals::V_Main, i, true,  historyOwner);
+    drawCommon(cmd, scene, item[fId],    SceneGlobals::V_Main, i, false, pub, historyOwner);
+    drawCommon(cmd, scene, itemTrl[fId], SceneGlobals::V_Main, i, true,  pub, historyOwner);
     }
   }
 
-void PfxBucket::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId, int layer) {
+void PfxBucket::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId, int layer,
+                           const PubDraw& pub) {
   auto view = SceneGlobals::VisCamera(SceneGlobals::V_Shadow0 + layer);
   for(auto i:{Material::Solid, Material::AlphaTest}) {
-    drawCommon(cmd, scene, item[fId],    view, i, false);
-    drawCommon(cmd, scene, itemTrl[fId], view, i, true);
+    drawCommon(cmd, scene, item[fId],    view, i, false, pub);
+    drawCommon(cmd, scene, itemTrl[fId], view, i, true, pub);
     }
   }
 
-void PfxBucket::drawMultiply(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId) {
+void PfxBucket::drawMultiply(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId,
+                             const PubDraw& pub) {
   for(auto i:{Material::Multiply, Material::Multiply2}) {
-    drawCommon(cmd, scene, item[fId],    SceneGlobals::V_Main, i, false);
-    drawCommon(cmd, scene, itemTrl[fId], SceneGlobals::V_Main, i, true);
+    drawCommon(cmd, scene, item[fId],    SceneGlobals::V_Main, i, false, pub);
+    drawCommon(cmd, scene, itemTrl[fId], SceneGlobals::V_Main, i, true, pub);
     }
   }
 
-void PfxBucket::drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId) {
-  if(decl.hazeShift>0)
+void PfxBucket::drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId,
+                                const PubDraw& pub) {
+  if(pub.hazeShift>0)
     return; // drawHaze
   for(auto i:{/*Material::Water, */Material::Transparent, Material::AdditiveLight, Material::Ghost}) {
-    drawCommon(cmd, scene, item[fId],    SceneGlobals::V_Main, i, false);
-    drawCommon(cmd, scene, itemTrl[fId], SceneGlobals::V_Main, i, true);
+    drawCommon(cmd, scene, item[fId],    SceneGlobals::V_Main, i, false, pub);
+    drawCommon(cmd, scene, itemTrl[fId], SceneGlobals::V_Main, i, true, pub);
     }
   }
 
 bool PfxBucket::hasHaze(uint8_t fId) const {
-  return decl.hazeShift>0 && item[fId].pMain!=nullptr && !item[fId].pfxGpu.isEmpty();
+  return decl.hazeShift>0 && item[fId].pMain!=nullptr && !item[fId].isEmpty();
   }
 
-void PfxBucket::drawHaze(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId) {
-  if(decl.hazeShift>0)
-    drawCommon(cmd, scene, item[fId], SceneGlobals::V_Main, Material::Ghost, false);
+void PfxBucket::drawHaze(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId,
+                         const PubDraw& pub) {
+  if(pub.hazeShift>0)
+    drawCommon(cmd, scene, item[fId], SceneGlobals::V_Main, Material::Ghost, false, pub);
   }
 
 void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, const Draw& itm,
-                           SceneGlobals::VisCamera view, Material::AlphaFunc func, bool trl, bool historyOwner) {
-  if(itm.pfxGpu.isEmpty())
+                           SceneGlobals::VisCamera view, Material::AlphaFunc func, bool trl, const PubDraw& pub,
+                           bool historyOwner) {
+  if(itm.isEmpty())
     return;
 
-  if(decl.visMaterial.alpha!=func)
+  if(pub.alpha!=func)
     return;
 
   const RenderPipeline* pso = nullptr;
@@ -1133,9 +1268,7 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
       pso = itm.pShadow;
       break;
     case SceneGlobals::V_Main:
-      pso = itm.pMain;
-      if(historyOwner && pso!=nullptr)
-        pso = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_HistoryGBuffer, false);
+      pso = historyOwner ? itm.pHistory : itm.pMain;
       break;
     case SceneGlobals::V_HiZ:
     case SceneGlobals::V_Count:
@@ -1144,41 +1277,39 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   if(pso==nullptr)
     return;
 
-  auto& mat = decl.visMaterial;
-  if(view==SceneGlobals::V_Main || mat.isTextureInShadowPass()) {
+  if(view==SceneGlobals::V_Main || Material::isTextureInShadowPass(pub.alpha)) {
     auto smp = SceneGlobals::isShadowView(SceneGlobals::VisCamera(view)) ? Sampler::trillinear() : Sampler::anisotrophy();
     if(trl) {
-      cmd.setBinding(L_Diffuse, *decl.trlTexture);
+      cmd.setBinding(L_Diffuse, pub.trl);
       }
-    else if(mat.hasFrameAnimation()) {
-      auto frame = size_t((itm.timeShift+scene.tickCount)/mat.texAniFPSInv);
-      auto t     = mat.frames[frame%mat.frames.size()];
-      cmd.setBinding(L_Diffuse, *t);
+    else if(!pub.frames.empty() && pub.texAniFPSInv!=0) {
+      auto frame = size_t((itm.timeShift+scene.tickCount)/pub.texAniFPSInv);
+      cmd.setBinding(L_Diffuse, pub.frames[frame%pub.frames.size()]);
       }
     else {
-      cmd.setBinding(L_Diffuse, *mat.tex);
+      cmd.setBinding(L_Diffuse, pub.tex);
       }
     cmd.setBinding(L_Sampler, smp);
     }
 
-  if(view==SceneGlobals::V_Main && mat.isShadowmapRequired()) {
+  if(view==SceneGlobals::V_Main && Material::isShadowmapRequired(pub.alpha)) {
     cmd.setBinding(L_Shadow0,  *scene.shadowMap[0],Resources::shadowSampler());
     cmd.setBinding(L_Shadow1,  *scene.shadowMap[1],Resources::shadowSampler());
     DrawCommands::bindSunVsm(cmd, scene, L_VsmPageTbl, L_VsmPageAtlas);
     }
 
-  if(view==SceneGlobals::V_Main && mat.isSceneInfoRequired()) {
+  if(view==SceneGlobals::V_Main && Material::isSceneInfoRequired(pub.alpha)) {
     // a haze shifts the finished frame (the copy made before its pass), a ghost the opaque scene
-    cmd.setBinding(L_SceneClr, decl.hazeShift>0 ? *scene.sceneHaze : *scene.sceneColor, Sampler::bilinear(ClampMode::MirroredRepeat));
+    cmd.setBinding(L_SceneClr, pub.hazeShift>0 ? *scene.sceneHaze : *scene.sceneColor, Sampler::bilinear(ClampMode::MirroredRepeat));
     cmd.setBinding(L_GDepth,   *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
     }
 
-  if(view==SceneGlobals::V_Main && (mat.alpha==Material::Transparent || mat.alpha==Material::AdditiveLight)) {
+  if(view==SceneGlobals::V_Main && (pub.alpha==Material::Transparent || pub.alpha==Material::AdditiveLight)) {
     // soft particles (main_pfx_f/_e): the opaque depth, to fade where a sprite meets the scene
     cmd.setBinding(L_GDepth, *scene.sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
     }
 
-  if(view==SceneGlobals::V_Main && mat.isFogRequired()) {
+  if(view==SceneGlobals::V_Main && Material::isFogRequired(pub.alpha)) {
     cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogOcc,   *scene.fogOcclusion);
@@ -1186,10 +1317,123 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
 
   cmd.setBinding(L_Scene, scene.uboGlobal[view]);
   cmd.setBinding(L_Pfx,   itm.pfxGpu);
-  if(view==SceneGlobals::V_Main && (mat.alpha==Material::Transparent || mat.alpha==Material::AdditiveLight || mat.alpha==Material::Ghost)) {
+  if(view==SceneGlobals::V_Main && (pub.alpha==Material::Transparent || pub.alpha==Material::AdditiveLight || pub.alpha==Material::Ghost)) {
     // the weight of the TAA reactive mask (graphics plan 1v), the "hdr" of an additive effect (main.frag PushPfx)
     cmd.setPushData(push);
     }
   cmd.setPipeline(*pso);
-  cmd.draw(nullptr, 0, 6, 0, itm.pfxGpu.byteSize()/sizeof(PfxState));
+  cmd.draw(nullptr, 0, 6, 0, itm.count);
+  }
+
+void PfxBucket::drawCommonBatched(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
+                                  uint8_t fId, bool trl, SceneGlobals::VisCamera view,
+                                  Material::AlphaFunc func, const PubDraw& pub,
+                                  PfxBindState& st, bool historyOwner) const {
+  const Draw& itm = trl ? itemTrl[fId] : item[fId];
+  if(itm.isEmpty())
+    return;
+
+  if(pub.alpha!=func)
+    return;
+
+  const RenderPipeline* pso = nullptr;
+  switch(view) {
+    case SceneGlobals::V_Shadow0:
+    case SceneGlobals::V_Shadow1:
+    case SceneGlobals::V_Vsm:
+      pso = itm.pShadow;
+      break;
+    case SceneGlobals::V_Main:
+      pso = historyOwner ? itm.pHistory : itm.pMain;
+      break;
+    case SceneGlobals::V_HiZ:
+    case SceneGlobals::V_Count:
+      break;
+    }
+  if(pso==nullptr)
+    return;
+
+  const bool isMainView   = (view==SceneGlobals::V_Main);
+  const bool isShadowView = SceneGlobals::isShadowView(view);
+
+  const Texture2d* diffTex = nullptr;
+  uintptr_t        diffId  = 0;
+  if(isMainView || Material::isTextureInShadowPass(pub.alpha)) {
+    if(trl) {
+      diffTex = &pub.trl;
+      }
+    else if(!pub.frames.empty() && pub.texAniFPSInv!=0) {
+      auto frame = size_t((itm.timeShift+scene.tickCount)/pub.texAniFPSInv);
+      diffTex = &pub.frames[frame%pub.frames.size()];
+      }
+    else {
+      diffTex = &pub.tex;
+      }
+    if(diffTex!=nullptr && !diffTex->isEmpty()) {
+      if(st.model.diffuseId!=0 && st.boundDiffuse.sharesImpl(*diffTex)) {
+        diffId = st.model.diffuseId;
+        } else {
+        uintptr_t nextId = st.model.diffuseId + 1u;
+        if(nextId==0)
+          nextId = 1u;
+        diffId = nextId;
+        }
+      }
+    }
+
+  const auto step = EncodeBatchOpt::evaluatePfxBind(
+    st.model,
+    reinterpret_cast<uintptr_t>(pso),
+    uint8_t(pub.alpha),
+    isMainView,
+    isShadowView,
+    diffId,
+    pub.hazeShift>0.f);
+
+  if(diffTex!=nullptr && step.bindDiffuse) {
+    cmd.setBinding(L_Diffuse, *diffTex);
+    st.boundDiffuse = diffTex->isEmpty() ? Texture2d() : diffTex->shared();
+    }
+  if(step.bindSampler) {
+    auto smp = isShadowView ? Sampler::trillinear() : Sampler::anisotrophy();
+    cmd.setBinding(L_Sampler, smp);
+    }
+
+  if(step.bindShadow) {
+    cmd.setBinding(L_Shadow0,  *scene.shadowMap[0], Resources::shadowSampler());
+    cmd.setBinding(L_Shadow1,  *scene.shadowMap[1], Resources::shadowSampler());
+    DrawCommands::bindSunVsm(cmd, scene, L_VsmPageTbl, L_VsmPageAtlas);
+    }
+
+  if(step.bindSceneClr) {
+    cmd.setBinding(L_SceneClr, pub.hazeShift>0 ? *scene.sceneHaze : *scene.sceneColor,
+                   Sampler::bilinear(ClampMode::MirroredRepeat));
+    }
+  if(step.bindGDepthMirror) {
+    cmd.setBinding(L_GDepth, *scene.sceneDepth, Sampler::nearest(ClampMode::MirroredRepeat));
+    }
+  if(step.bindGDepthClamp) {
+    cmd.setBinding(L_GDepth, *scene.sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
+    }
+
+  if(step.bindFog) {
+    cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
+    cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
+    cmd.setBinding(L_FogOcc,   *scene.fogOcclusion);
+    }
+
+  if(step.bindCommon) {
+    cmd.setBinding(L_Scene, scene.uboGlobal[view]);
+    }
+
+  // L_Pfx and pushData must NEVER be cached across draws.
+  cmd.setBinding(L_Pfx, itm.pfxGpu);
+  if(step.pushData) {
+    cmd.setPushData(push);
+    }
+  if(step.bindPso || st.boundPso!=pso) {
+    cmd.setPipeline(*pso);
+    st.boundPso = pso;
+    }
+  cmd.draw(nullptr, 0, 6, 0, itm.count);
   }

@@ -1145,7 +1145,7 @@ async def authored_quest(
     left = await link.offered_dialogs(giver)
     check("once", give not in left and done not in left, " ".join(left))
     await _until(lambda: book.progress(q.id).state == "done", 5)
-    check("knows", "ты заплатил" in (book.situation(giver) or ""), book.situation(giver) or "")
+    check("knows", "you paid" in (book.situation(giver) or ""), book.situation(giver) or "")
     return _logged(results)
 
 
@@ -1393,7 +1393,7 @@ async def book_stages(
             advanced and book.progress(q.id).stage == 2
             and bool(terms)
             and any(f.get("stage") == 2 for f in stages) and not reached
-            and "Снято тобой:" in situation
+            and "Requirement waived:" in situation
         )
         check(
             "amended", accepted,
@@ -1464,7 +1464,7 @@ async def book_stages(
             f"{original_reward} -> {(gold, xp)}",
         )
         situation = book.situation(successor) or ""
-        check("successor_knows", "принял" in situation.lower() and "Хильд" in situation, situation)
+        check("successor_knows", "took over" in situation.lower() and "Хильд" in situation, situation)
 
     await _save_or_fail(link, slot)
     loaded = asyncio.ensure_future(wait_message(link, Session, lambda m: m.reason == "load"))
@@ -1486,7 +1486,7 @@ async def book_stages(
         check(
             "terms_after_load",
             any(f.get("drop") == [gid] and f.get("why") == why for f in terms)
-            and "Снято тобой:" in situation and why in situation,
+            and "Requirement waived:" in situation and why in situation,
             f"terms={terms}; {situation}",
         )
     if director is not None:
@@ -1538,7 +1538,7 @@ async def book_stages(
     )
     await _until(lambda: book.progress(q.id).state == "done", 5)
     situation = book.situation(successor) or ""
-    check("knows", "ты заплатил" in situation, situation)
+    check("knows", "you paid" in situation, situation)
     if amend is not None:
         outcomes = [f for f in book.chronicle.facts("quest_outcome") if f.get("quest") == q.id]
         check(
@@ -1547,7 +1547,8 @@ async def book_stages(
     if director is not None:
         left = [*left, *await link.offered_dialogs(HILDA)]
         check("once", not any(n.startswith(f"{q.id}_") for n in left), left)
-        check("book_done", book.progress(q.id).state == "done" and "герой выполнил" in situation, situation)
+        check("book_done",
+              book.progress(q.id).state == "done" and "The hero completed" in situation, situation)
     return _logged(results)
 
 
@@ -1934,7 +1935,7 @@ async def author_chain(
     check(
         "knows",
         all(q.title in situation and chains.book.progress(q.id).state == "done" for q in quests)
-        and situation.count("герой выполнил") == len(quests),
+        and situation.count("The hero completed") == len(quests),
         situation,
     )
     snap = await link.snapshot(giver, fresh=True)
@@ -2305,7 +2306,7 @@ async def cast_person(
         return _logged(results)
 
     persona = dialogue.personas.get(me, spec.name)
-    parts = (GARET.ru, GARET.past, GARET.knows[0], GARET.ties[0].how)
+    parts = (GARET.en, GARET.past, GARET.knows[0], GARET.ties[0].how)
     check(
         "persona",
         all(t in persona.instructions for t in parts)

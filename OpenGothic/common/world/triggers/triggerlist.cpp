@@ -1,5 +1,5 @@
 #include "triggerlist.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 
 #include <Tempest/Log>
 
@@ -39,7 +39,7 @@ void TriggerList::onTrigger(const TriggerEvent&) {
       break;
       }
     case asset::TriggerBatchMode::RANDOM: {
-      auto& i = targets[world.script().rand(uint32_t(targets.size()))];
+      auto& i = targets[world.rules().rand(uint32_t(targets.size()))];
 
       uint64_t time = world.tickCount()+uint64_t(i.delay*1000);
       TriggerEvent ex(i.name,vobName,time,TriggerEvent::T_Trigger);

@@ -4,6 +4,7 @@
 #include <Tempest/Vec>
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 class Skeleton;
@@ -22,7 +23,11 @@ class Skeleton;
 // Aim
 class BowDraw final {
   public:
-    static constexpr const char* ReloadAnim = "T_BOWRELOAD";
+    static constexpr const char* ReloadAnim     = "T_BOWRELOAD";
+    static constexpr const char* CBowReloadAnim = "T_CBOWRELOAD";
+    static bool isReloadAnim(std::string_view name) {
+      return name==ReloadAnim || name==CBowReloadAnim;
+      }
     // the reload from the quiver (reports/archery/2026-11-05-quiver-reload): own clips of that name (content, three
     // talent steps) play as ReloadAnim (Animation, OPENGOTHIC_QUIVERRELOAD; off: G2's). Their right arm and head
     // move over the aim: the hand to the quiver behind the right hip, the arrow out along its axis, onto the bow
@@ -164,6 +169,10 @@ class BowDraw final {
     // is in the tube; -1: none (the quiver's lift follows it)
     float          drawOut() const { return drawn; }
     bool           arrowInHand() const { return inHand; }
+    bool           isActive() const { return active || holding || align>0.f || weight>0.f || relBack*relFade>0.f || followT<FollowTime || kickK>0.f || settleK<1.f; }
+    bool           needsHold() const { return valid && (trackMetrics || holding || capture || active || align>0.f || weight>0.f || relBack*relFade>0.f); }
+    bool           needsApply() const { return valid && (trackMetrics || active || holding || align>0.f || weight>0.f || relBack*relFade>0.f || ownStarted || seen!=Tempest::Vec3()); }
+    void           setTrackMetrics(bool v) { trackMetrics = v; }
     static constexpr float TipDepth = 66.f;
 
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt
@@ -297,4 +306,5 @@ class BowDraw final {
     float               travel = 0;
     float               miss   = 0;
     float               shown  = 1;  // the string drawn as shown, 0..1
+    bool                trackMetrics = true;
   };

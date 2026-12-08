@@ -8,8 +8,10 @@
 #include <utility>
 #include <vector>
 
+class PackedMesh;
 class WorldView;
 struct ChunkTable;
+struct WorldChunkMesh;
 namespace asset { struct WorldMesh; }
 
 // What the streaming landscape's view takes at world load (world/world.cpp), before its first chunk is published:
@@ -27,3 +29,8 @@ LandscapeStart landscapeStart(const asset::WorldMesh& landscape, const ChunkTabl
 // Decodes landscapeStart's materials in their order and makes the view with its bounds.
 std::unique_ptr<WorldView> streamingWorldView(const asset::WorldMesh& landscape, const ChunkTable& chunks,
                                               std::string_view skyPreset);
+
+// Packs a single chunk's landscape mesh using its .wcb cluster hierarchy when present, else legacy meshlets.
+std::unique_ptr<PackedMesh> packLandscapeChunkMesh(const WorldChunkMesh& chunk,
+                                                   const std::vector<uint32_t>& materials,
+                                                   std::string_view cellFile);

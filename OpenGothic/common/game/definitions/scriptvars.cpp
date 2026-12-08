@@ -2,6 +2,7 @@
 
 #include "nativebasecatalog.h"
 #include "savearchive.h"
+#include "utils/utf8.h"
 
 #include <algorithm>
 #include <cctype>
@@ -53,7 +54,14 @@ ScriptVars::Row ScriptVars::readRow(SaveArchive& in) {
   switch(Tag(tag)) {
     case Tag::Float:   row.value = readValues<float>(in); break;
     case Tag::Int:     row.value = readValues<int32_t>(in); break;
-    case Tag::String:  row.value = readValues<std::string>(in); break;
+    case Tag::String: {
+      auto strings = readValues<std::string>(in);
+      if(in.globalVersion()<SaveArchive::Utf8Text)
+        for(auto& value : strings)
+          value = GothicText::fromWindows1251(value,true);
+      row.value = std::move(strings);
+      break;
+      }
     case Tag::Reference: {
       uint8_t type = 0;
       in.read(type);

@@ -94,9 +94,9 @@ bool same(const Value& a, const Value& b) {
 
 }
 
-ExecCheck::ExecCheck(daedalus::DaedalusVm& vm, Externals& world)
+ExecCheck::ExecCheck(daedalus::DaedalusVm& vm, Externals& world, GothicText::Codepage encoding)
   :vm(vm), book(std::make_unique<Ledger>(world, vm.find_symbol_by_name("NPC_HASITEMS"))),
-   recorder(std::make_unique<Recorder>(*book)), code(std::make_unique<Bytecode>(vm)),
+   recorder(std::make_unique<Recorder>(*book)), code(std::make_unique<Bytecode>(vm,encoding)),
    interp(std::make_unique<Interpreter>(vm, *recorder)),
    before(std::make_unique<State>(vm)), afterVm(std::make_unique<State>(vm)), afterProgram(std::make_unique<State>(vm)) {
   }

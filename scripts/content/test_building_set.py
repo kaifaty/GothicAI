@@ -230,6 +230,27 @@ def test_compose_brings_a_props_meshes_and_shared_atlas(tmp_path, monkeypatch):
         building_set.compose('two-barrels', ['barrel-1', 'roofs-1', 'barrel-2'])
 
 
+def test_compose_carries_top_level_impostor_atlases(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOTHIC_AI_DATA', str(tmp_path))
+    staged(tmp_path, 'roofs-1', {'ROOF_01.TGA': 'roofs-1-roof-01'})
+    staged_prop(tmp_path, 'barrel-1')
+    part_meshes = tmp_path / 'content-staging/barrel-1/meshes'
+    impostor = {}
+    for layer in ('albedo', 'surface', 'orm'):
+        rel = f'barrel-1/model.impostor-{layer}-0123456789abcdef.dds'
+        (part_meshes / rel).write_bytes(f'dds {layer}'.encode())
+        impostor[layer] = rel
+    index = json.loads((part_meshes / 'meshes.json').read_text())
+    index['NW_HARBOUR_BARREL_01']['impostor'] = {**impostor, 'px': 48}
+    (part_meshes / 'meshes.json').write_text(json.dumps(index))
+
+    building_set.compose('city-impostor', ['roofs-1', 'barrel-1'])
+    out = tmp_path / 'content-staging/city-impostor/meshes'
+    assert json.loads((out / 'meshes.json').read_text())['NW_HARBOUR_BARREL_01']['impostor'] == {**impostor, 'px': 48}
+    for layer, rel in impostor.items():
+        assert (out / rel).read_bytes() == f'dds {layer}'.encode()
+
+
 def test_compose_carries_a_parts_licences_once(tmp_path, monkeypatch):
     monkeypatch.setenv('GOTHIC_AI_DATA', str(tmp_path))
     for name, prefix in (('chairs-1', 'CHAIR'), ('beds-1', 'BED')):
@@ -277,6 +298,23 @@ def test_enable_replaces_only_materials_and_meshes(tmp_path, monkeypatch):
     assert not (live / 'meshes').exists() and (live / 'materials/roofs-1-roof-01/albedo.dds').is_file()
     with pytest.raises(ValueError, match='no materials'):
         building_set.enable('missing')
+
+
+def test_fresh_clod_accepts_v3_and_rejects_corrupt_v3(tmp_path):
+    glb = tmp_path / 'rock.glb'
+    clod = tmp_path / 'rock.clod'
+    raw_glb = b'glb rock v3 payload'
+    glb.write_bytes(raw_glb)
+    # 1 group (24B) + 1 BVH node (192B) + 1 page header (48B) + 0 deps + 64B page blob
+    payload = bytes(24 + 192 + 48 + 64)
+    header = building_set.CLOD_V3_HEADER.pack(
+        b'GCLD', 3, 1, 1, len(raw_glb), zlib.crc32(raw_glb), zlib.crc32(payload),
+        65536, 1, 1, 1, 1, 1, 0, 64, 1.0 / 256.0,
+    )
+    clod.write_bytes(header + payload)
+    assert building_set.fresh_clod(glb, clod)
+    clod.write_bytes(header + payload[:-1] + b'\x01')
+    assert not building_set.fresh_clod(glb, clod)
 
 
 def test_enable_needs_fresh_convex_parts_for_tables_and_cupboards(tmp_path, monkeypatch):
@@ -559,3 +597,21 @@ def test_an_edit_of_the_original_says_so():
     derived = building_set.source_input('NW_X.TGA', {'tool': 'scripts/content/edit_texture.py'})
     assert 'original texture NW_X.TGA' in derived and 'derivative' in derived
     assert 'no original texture pixels' in building_set.source_input('NW_X.TGA', {'tool': 'scripts/content/slate_bake.py'})
+
+
+def test_entry_maps_includes_wrinkle_maps():
+    entry = {
+        'albedo': 'head_diego/skin.dds',
+        'normal': 'head_diego/skin_normal.dds',
+        'orm': 'head_diego/skin_orm.dds',
+        'skin': True,
+        'wrinkle': {
+            'mask': 'head_diego/skin_wrinkle_mask.dds',
+            'normal': 'head_diego/skin_wrinkle_normal.dds',
+            'strength': 1.0,
+            'cavity': 0.18,
+        },
+    }
+    maps = building_set.entry_maps(entry)
+    assert 'head_diego/skin_wrinkle_mask.dds' in maps
+    assert 'head_diego/skin_wrinkle_normal.dds' in maps

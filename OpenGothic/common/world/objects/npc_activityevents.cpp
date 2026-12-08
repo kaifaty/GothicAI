@@ -62,7 +62,9 @@ bool Npc::canSuspendCampfireBody() const {
   }
 
 bool Npc::hasRestingBodyActivity() const {
-  return isRestingSleepState(aiState.hint) || !activityEvents.waitPoints.empty() || waitTime>owner.tickCount();
+  if(waitTime>owner.tickCount() || !activityEvents.waitPoints.empty())
+    return true;
+  return aiState.hint!=nullptr && aiState.hint[0]=='Z' && isRestingSleepState(aiState.hint);
   }
 
 bool Npc::canSuspendRestingBody() const {
@@ -105,6 +107,10 @@ bool Npc::suspendDistantBody(bool resting) {
   }
 
 void Npc::resumeBody() {
+  if(farOpponent) {
+    owner.stopFarFight(*this);
+    return;
+    }
   if(!bodySuspended() && !restingBody)
     return;
   physic.resumeBody();

@@ -7,12 +7,25 @@
 
 #include "graphics/mesh/landscape.h"
 #include "graphics/meshobjects.h"
+#include "graphics/hair/hairrenderer.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/pfx/pfxobjects.h"
+#include "graphics/clothgpu.h"
+#include "graphics/envfield.h"
+#include "graphics/pfx/gpuparticles.h"
 #include "graphics/sky/sky.h"
 #include "lightsource.h"
 #include "lightgroup.h"
 #include "houselamps.h"
+#include "aquaticfield.h"
+#include "forestfield.h"
+#include "worlddecaldata.h"
+#include "watershore.h"
+#include "landscapeseamfield.h"
+#include "waterfalls.h"
+#include "riverflow.h"
+#include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassbend.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -21,9 +34,11 @@ class Camera;
 class ParticleFx;
 class PackedMesh;
 class ChunkResidency;
+class LandscapePages;
 class StreamedVisual;
 class GrassField;
 struct ChunkId;
+struct ChunkTable;
 namespace asset { struct WorldMesh; }
 
 class WorldView {
@@ -35,6 +50,8 @@ class WorldView {
     ~WorldView();
 
     void startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
+    // Loads every non-empty landscape chunk from the catalogue (.wcb) into paged GPU storage without stitching a whole WorldMesh (Д3 task 9).
+    void loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks);
     void startVobStreaming(ChunkResidency& residency);
     void addVob(StreamedVisual& visual, ChunkId id);
     void removeVob(StreamedVisual& visual, bool release = true);
@@ -86,6 +103,11 @@ class WorldView {
     void setVsmLampSides(uint32_t sides) { sGlobal.setVsmLampSides(sides); }
     void setVsmStudy(uint32_t bits) { sGlobal.setVsmStudy(bits); }
     void setFoliageActors(const Tempest::Vec4* actors, uint32_t count) { sGlobal.setFoliageActors(actors, count); }
+    void setReflectionsFlags(bool probeSpecular, bool surfaceRefl) { sGlobal.setReflectionsFlags(probeSpecular, surfaceRefl); }
+    void setSkinSss(bool enabled) { sGlobal.setSkinSss(enabled); }
+    void setParallax(bool enabled, float scaleMul = 1.f) { sGlobal.setParallax(enabled, scaleMul); }
+    void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind) { sGlobal.setClouds(params, wind); }
+    void setGrassBender(const Tempest::Vec3& pos, float radiusCm) { sGlobal.setGrassBender(pos, radiusCm); }
     void setWindEnabled(bool enabled, uint64_t period);
     void setFog(const Tempest::StorageImage& lut, const Tempest::StorageImage& lutMs);
     void setFogOcclusion(const Tempest::StorageImage* occlusion) { sGlobal.setFogOcclusion(occlusion); }
@@ -99,18 +121,47 @@ class WorldView {
     void updateRtScene(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
 
     void updateFrustrum (const Frustrum fr[]);
-    void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false);
+    void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
+                         bool visBufferActive = false, bool skipVisEligible = false);
+    bool hasPagedVisBufferInstances(uint32_t hiddenTypes = 0u) const;
+    const VisualObjects& visualObjects() const { return visuals; }
     DrawCommands& treeHistoryCommands() { return visuals.treeHistoryCommands(); }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
-    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All,
+                         const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t vsmClusterCount() const;
 
     void drawHiZ        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, uint8_t layer);
-    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void prepareGrass   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::Texture2d& hiZ, float depthRoundoff = 0.f);
+    void prepareGrassCpu(uint8_t frameId);
+    void prepareHair    (uint8_t frameId);
+    void simulateHair   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    void simulateClothGpu(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    ClothGpu*           clothGpuRenderer() const { return clothGpu.get(); }
+    void simulateGpuParticles(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    GpuParticles*       gpuParticles() const { return gpuPfx.get(); }
+    void                emitGpuParticles(const GpuPfx::SpawnParams& params);
+    void                emitBreakDebris (const Tempest::Vec3& pos, asset::MaterialGroup surface, float impulse);
+    void                emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale = 1.f);
+    bool hasOitHair     () const;
+    void drawHairOitDepth(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId) const;
+    void drawHairOit    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
+                         const Tempest::StorageImage& skyIrradiance,
+                         const Tempest::Attachment& skyViewLut,
+                         const Tempest::Sampler& skySampler,
+                         const Tempest::ZBuffer& hairDepth) const;
+    void setHairWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY);
+    HairRenderer*       hairRenderer() const { return hair.get(); }
+    HairRenderer::Item  addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, bool landscapeOnly,
                          DrawCommands::HistoryDraw history = DrawCommands::HistoryDraw::Off);
+    bool hasVisibleWater(const Frustrum& fr);
     void drawWater      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
     void drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
@@ -118,6 +169,7 @@ class WorldView {
     bool hasHaze        (uint8_t frameId) const;
     void setHazeImage   (const Tempest::Texture2d& frame);
     void drawHaze       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    FireHaze::Stats     fireHazeStats(uint8_t frameId = 0) const;
 
     MeshObjects::Mesh   addView      (std::string_view visual, int32_t headTex, int32_t teethTex, int32_t bodyColor);
     MeshObjects::Mesh   addView      (const ProtoMesh* visual, int32_t material = 0);
@@ -142,6 +194,61 @@ class WorldView {
     const LightGroup&   lights() const { return gLights; }
     // the lamps of the world's houses, which go out before the house's bedtime (graphics/houselamps.h)
     HouseLamps&         houseLamps() { return houses; }
+    // World-space single-species aquatic flora planner & spatial deconfliction (graphics/aquaticfield.h).
+    AquaticField&       aquaticField()       { return aquatic; }
+    const AquaticField& aquaticField() const { return aquatic; }
+    // World-space single-species forest undergrowth planner & spatial deconfliction (graphics/forestfield.h).
+    ForestField&        forestField()        { return forest; }
+    const ForestField&  forestField()  const { return forest; }
+    // Projected PBR world decals loaded from content/worlds/<WORLD>/decals.d/*.json (step D5).
+    const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
+    void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
+    // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
+    WaterShore&         waterShore()       { return shore; }
+    const WaterShore&   waterShore() const { return shore; }
+    // Stage 3 ElementalField (CPU fire/ice/water) + EnvField (GPU clipmap)
+    ElementalField&       elementalField()       { return elemField; }
+    const ElementalField& elementalField() const { return elemField; }
+    EnvField&             envField()             { return envMap; }
+    const EnvField&       envField() const       { return envMap; }
+    uint32_t              elementalFireLightCount() const { return uint32_t(elemLights.size()); }
+    // Procedural waterfalls, plunge-pool mist emitters & wet spray zone.
+    WaterfallSystem&       waterfalls()       { return waterfallSys; }
+    const WaterfallSystem& waterfalls() const { return waterfallSys; }
+    // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver.
+    RiverSystem&           rivers()           { return riverSys; }
+    const RiverSystem&     rivers() const     { return riverSys; }
+    void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
+      riverSys.setActors(actors, count);
+      std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
+      const size_t gn = std::min(count, gActors.size());
+      for(size_t i = 0; i < gn; ++i) {
+        gActors[i].id       = actors[i].id;
+        gActors[i].x        = actors[i].pos.x;
+        gActors[i].y        = actors[i].pos.y;
+        gActors[i].z        = actors[i].pos.z;
+        gActors[i].radiusCm = Grass::BendRadiusCm;
+        }
+      grassBend.setActors(gActors.data(), gn);
+      if(count > 0) {
+        const auto heroCap = FoliageActors::packCapsule(actors[0].pos, actors[0].radiusCm, 180.f);
+        std::array<FoliageActors::Candidate, RiverFlow::MaxActors> cands;
+        size_t cn = 0;
+        for(size_t i = 1; i < count && cn < cands.size(); ++i) {
+          const float dx = actors[i].pos.x - actors[0].pos.x;
+          const float dy = actors[i].pos.y - actors[0].pos.y;
+          const float dz = actors[i].pos.z - actors[0].pos.z;
+          const float d2 = dx*dx + dy*dy + dz*dz;
+          if(d2 <= FoliageActors::MaxRangeCm*FoliageActors::MaxRangeCm)
+            cands[cn++] = {FoliageActors::packCapsule(actors[i].pos, actors[i].radiusCm, 180.f), d2};
+          }
+        std::array<Tempest::Vec4, FoliageActors::MaxActors> fActors = {};
+        const uint32_t fn = FoliageActors::select(&heroCap, cands.data(), cn, fActors);
+        sGlobal.setFoliageActors(fActors.data(), fn);
+        } else {
+        sGlobal.setFoliageActors(nullptr, 0u);
+        }
+      }
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;
 
@@ -151,14 +258,31 @@ class WorldView {
     Sky           gSky;
     LightGroup    gLights;
     HouseLamps    houses;
-    VisualObjects visuals;
+    std::vector<WorldDecalData::Decal> decals;
+    WaterShore         shore;
+    ElementalField     elemField;
+    EnvField           envMap;
+    uint64_t           elemLastTick = 0u;
+    std::vector<LightGroup::Light> elemLights;
+    LandscapeSeamField landscapeSeams;
+    WaterfallSystem    waterfallSys;
+    RiverSystem        riverSys;
+    GrassBendField     grassBend;
+    VisualObjects      visuals;
 
     MeshObjects   objGroup;
+    AquaticField  aquatic; // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
+    ForestField   forest;  // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
     PfxObjects    pfxGroup;
     std::unique_ptr<Landscape> land;
+    std::unique_ptr<LandscapePages>         staticPages;
+    std::vector<std::unique_ptr<Landscape>> staticLandChunks;
     std::unique_ptr<Landscape> originalCloth;
     std::filesystem::path       worldContent; // of the content's world: the ground it gives to the grass
     std::unique_ptr<GrassField> grass; // before `streaming`: the packing gives it the chunks
+    std::unique_ptr<HairRenderer> hair;
+    std::unique_ptr<ClothGpu>     clothGpu;
+    std::unique_ptr<GpuParticles> gpuPfx;
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
     struct VobStreaming;

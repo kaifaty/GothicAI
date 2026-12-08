@@ -8,11 +8,11 @@
 
 #include "asset/staticmesh.h"
 #include "asset/modeltypes.h"
+#include "utils/gthfont.h"
 #include "basestore.h"
 #include "audiodata.h"
 #include "musicdata.h"
 #include "asset/worldtypes.h"
-#include <dmusic.h>
 
 #include <tuple>
 #include <string_view>
@@ -32,16 +32,18 @@
 
 class StaticMesh;
 class ProtoMesh;
+struct GltfHeadMesh;
+class HairAsset;
 class Skeleton;
 class Animation;
 class AttachBinder;
 class RenderRig;
 class RenderRigIndex;
 class PfxEmitterMesh;
-class GthFont;
 class ContentCensus;
 struct ChunkTable;
 class ChunkResidency;
+struct GltfAnimationLibrary;
 
 namespace asset { struct WorldMesh; }
 
@@ -73,7 +75,7 @@ class Resources final {
       ShadowLayers      = 2,
       };
 
-    static const size_t MAX_NUM_SKELETAL_NODES = 96;
+    static const size_t MAX_NUM_SKELETAL_NODES = 255;
     static const size_t MAX_MORPH_LAYERS       = 4;
 
     struct Vertex {
@@ -156,16 +158,26 @@ class Resources final {
       bool                     hair = false; // hair cards: the ORM slot is the hair map, lit by the hair BRDF
       bool                     strand = false; // strands as ribbons: the albedo is the hair's colour ramp
       bool                     eye = false; // an eyeball: wet highlight, the lid's shade (reports/content/2026-11-hero-head/eye-shader.md)
+      bool                     skin = false; // human skin: subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
+      Material::Wrinkle        wrinkle;      // "wrinkle": dynamic facial wrinkle maps driven by FaceRig::wrinkleWeights (graphics/skinwrinkle.h)
+      Material::DetailNormal   detailNormal; // "detail_normal": tiled micro-detail normal map blended via RNM (BK2_DETAIL_NORMAL)
+      float                    sheen = 0.f;  // "sheen": Charlie fabric sheen strength [0..1] (BK2_SHEEN)
       FoliageWind::Params      foliage; // "foliage": leaves in the wind, the sun through them (graphics/foliagewind.h)
       Material::TwoSided       twoSided = Material::TwoSided::Off; // "two_sided": both sides of an object's mesh
       Grass::Params            grass;   // "grass": the ground grows grass (graphics/grass/grassparams.h)
       Material::Layers         layers;  // "ground", "verge", "track": the layers by world position, loaded (graphics/grass/)
       WindowGlow::Params       window;  // "window": the glow is a window's, lit of an evening (graphics/windowglow.h)
+      Parallax::Params         parallax; // "parallax": height-map POM (graphics/parallax.h, step D4)
+      Material::DisplacementMap displacement; // "displacement": Nanite geometric displacement (graphics/displacement.h, Phase 3)
       bool                     present = false; // the material is drawn by its record; not for a record of `grass`, `ground`, `verge`, `track` alone
       bool                     hasAlbedo = false;
       };
     static MaterialMaps              loadMaterialMaps(std::string_view name);
     static const Tempest::Texture2d* loadMaterialAlbedo(std::string_view name);
+    // Loads a custom PBR decal texture (.dds/.png/.tga) relative to content/decals/ or content/materials/.
+    static const Tempest::Texture2d* loadDecalTexture(std::string_view relPath, bool isNormal, bool isOrm, bool& outDxt5nm);
+    // Quietly loads an optional linear RGBA texture (.dds/.png/.tga) relative to content/materials/; nullptr if absent.
+    static const Tempest::Texture2d* loadOptionalLinearTexture(std::string_view relPath);
     // The `grass` field of the texture's record, no texture loaded; off without one
     static Grass::Params             grassParams(std::string_view name);
     // The meadow's ground of the record, no texture loaded: `ground` on with its field (and `grass`); `verge` on
@@ -303,6 +315,11 @@ class Resources final {
     static const ProtoMesh*          loadCharacterHead(std::string_view instance);
     // the strands of that head (characters.json "groom"), nullptr without them
     static const ProtoMesh*          loadCharacterGroom(std::string_view instance);
+    // shared GRM2/GRM1 SSBO hair asset (Phase H0/H1, cached by path across NPCs)
+    static const HairAsset*          loadCharacterHairAsset(std::string_view instance,
+                                                            const GltfHeadMesh* headForAutoBind = nullptr);
+    static const HairAsset*          loadHairAsset(const std::filesystem::path& path,
+                                                   const GltfHeadMesh* headForAutoBind = nullptr);
     // All static visual readers share the selected base and content overrides.
     // colors: COLOR_0 of the own GLB for PackedMesh (gltfmeshcolor.h); left empty for a mesh without it
     static asset::StaticMesh loadVisualMesh(std::string_view name, bool* replaced = nullptr,
@@ -317,6 +334,7 @@ class Resources final {
     static bool                      meshReplacementLoaded(std::string_view name, MeshReplacementSource* source = nullptr);
     static const PfxEmitterMesh*     loadEmiterMesh (std::string_view name);
     static const Skeleton*           loadSkeleton   (std::string_view name);
+    static bool                      isSkinnedGltfVisual(std::string_view name);
     // our render skeleton (models/render-rigs.json, graphics/mesh/renderrig.h): nullptr - none or broken
     static const RenderRig*          loadRenderRig  (std::string_view name);
     static const RenderRig*          renderRigOfMesh(std::string_view mesh);
@@ -327,9 +345,6 @@ class Resources final {
     static asset::MorphMesh           loadMorphData(std::string_view name);
     static Tempest::Sound            loadSoundBuffer(std::string_view name);
 
-    static std::vector<uint8_t>      readDxMusic(const std::vector<std::u16string>& paths, const char16_t* name,
-                                               const char* kind);
-    static DmSegment*                loadMusicSegment(char const* name);
     static std::unique_ptr<VideoData::Reader> loadVideo(std::string_view name);
     static void                      startVideoBase();
     static void                      videoFrameRead(std::string_view name);
@@ -357,6 +372,8 @@ class Resources final {
       }
 
     static void resetRecycled(uint8_t fId);
+    // Tag the calling thread's recycles with a frame slot (the recording thread); -1 restores the main slot.
+    static void setRecycleFrame(int fId);
     static void recycle(Tempest::DescriptorArray&& arr);
     static void recycle(Tempest::StorageBuffer&& ssbo);
     static void recycle(Tempest::StorageImage&& img);
@@ -367,10 +384,31 @@ class Resources final {
 
     static bool                      hasWorld(std::string_view name);
 
-    static std::filesystem::path      baseDir();
-    static std::filesystem::path      worldBaseDir(std::string_view world);
-    static std::filesystem::path      contentDir();
-    static std::filesystem::path      worldOverrideDir(std::string_view world);
+    static std::filesystem::path              baseDir();
+    static std::filesystem::path              baseContentRoot();
+    static std::filesystem::path              worldBaseDir(std::string_view world);
+    static void                               setStandaloneMode(bool enabled);
+    static bool                               isStandaloneMode();
+    static std::filesystem::path              contentDir();
+    static std::vector<std::filesystem::path> contentDirs();
+    static void                               setExtraContentDirs(std::vector<std::filesystem::path> dirs);
+    static std::vector<std::filesystem::path> extraContentDirs();
+    static void                               setModDataDirs(std::vector<std::filesystem::path> dirs);
+    static const std::vector<std::filesystem::path>& modDataDirs();
+    static void                               setPackageDirs(std::vector<std::filesystem::path> dirs);
+    static const std::vector<std::filesystem::path>& packageDirs();
+    static std::string                        toUpperAscii(std::string_view text);
+    static std::filesystem::path              resolveContentFile(std::string_view subDir, std::string_view rawPath);
+    static std::vector<std::filesystem::path> resolveContentFiles(std::string_view subDir, std::string_view rawPath);
+    static std::filesystem::path              resolveMusicAsset(std::string_view fileOrName,
+                                                                uint32_t* outLoopStartMs = nullptr,
+                                                                uint32_t* outLoopEndMs = nullptr);
+    static std::filesystem::path              resolveMusicAsset(std::string_view fileOrName,
+                                                                std::string* resolvedSource,
+                                                                uint32_t* outLoopStartMs = nullptr,
+                                                                uint32_t* outLoopEndMs = nullptr);
+    static std::filesystem::path              worldOverrideDir(std::string_view world);
+    static std::vector<std::filesystem::path> worldOverrideDirs(std::string_view world);
     struct WayHeightInputs {
       std::string baseFingerprint;
       std::string contentFingerprint;
@@ -418,6 +456,7 @@ class Resources final {
     std::shared_ptr<VideoBase> videoBase;
     std::mutex videoStartSync;
     std::thread videoWorker;
+    void stopVideoBase();
     void indexBaseContent();
     void indexContentModels();
     void indexRenderRigs(const std::filesystem::path& file);
@@ -539,10 +578,6 @@ class Resources final {
     std::unique_ptr<Animation> implLoadAnimation(std::string name);
     ProtoMesh*            implDecalMesh(const asset::VisualDecal& decal);
     Tempest::Sound        implLoadSoundBuffer(std::string_view name);
-    DmSegment*            implLoadMusicSegment(char const* name);
-    DmResult              readGkMusic(std::string_view name, const char* kind, std::vector<uint8_t>& bytes) noexcept;
-    std::vector<uint8_t>  readMusicRecord(std::string_view provider, std::string_view request,
-                                        const char* kind, const MusicData::Source& source);
     GthFont&              implLoadFont(std::string_view fname, FontType type, const float scale);
     PfxEmitterMesh*       implLoadEmiterMesh(std::string_view name);
     const VobTree*        implLoadVobBundle(std::string_view name, bool (*readLayer)(VobTree&,std::string_view));
@@ -581,7 +616,6 @@ class Resources final {
     std::unique_ptr<Tempest::SoundDevice> sound;
 
     std::recursive_mutex              sync;
-    DmLoader*                         dmLoader = nullptr;
     std::unique_ptr<ContentCensus>     census;
 
     std::vector<uint8_t>              fBuff;
@@ -600,6 +634,7 @@ class Resources final {
       };
     DeleteQueue recycled[MaxFramesInFlight];
     uint8_t     recycledId = 0;
+    uint8_t     recycleBin() const;
 
     struct TextureRecord {
       Tempest::Texture2d* texture = nullptr;
@@ -725,10 +760,21 @@ class Resources final {
       bool        hair = false;
       bool        strand = false;
       bool        eye = false;
+      bool        skin = false;
+      bool        skinExplicit = false;
+      std::string wrinkleMask, wrinkleNormal, wrinkleOrm;
+      SkinWrinkle::Params wrinkle; // `on` with the field; maps loaded with the record
+      std::string detailNormalTex;
+      float       detailNormalScale = 8.f;
+      float       detailNormalStrength = 0.f;
+      float       sheen = 0.f;
       FoliageWind::Params foliage; // `on` with the field
       Material::TwoSided twoSided = Material::TwoSided::Off;
       Grass::Params grass;         // `on` with the field
       WindowGlow::Params window;   // `on` with the field
+      Parallax::Params   parallax; // "parallax": height-map POM (scale > 0)
+      Displacement::Params displacement; // "displacement": Nanite geometric displacement (scale_cm > 0)
+      std::string          displacementHeight; // optional separate linear height map path ("displacement.height")
       bool        grassOnly = false; // nothing but `grass`, `ground`, `verge`, `track`: the ground keeps the texture it has without a record
       Grass::Ground ground;        // `on` with the field: the six maps below
       std::string swardAlbedo, swardNormal, swardOrm, earthAlbedo, earthNormal, earthOrm;
@@ -738,6 +784,7 @@ class Resources final {
       std::array<std::string,3> crust, loose, ribbon; // albedo, normal, orm; the ribbon's tint, normal, mask
       float       borderTile = 0.f; // `ground.border`: the earth of the notches by a road, its three maps
       std::array<std::string,3> border;
+      std::vector<std::array<std::string,2>> carpetSlices; // `ground.carpet.slices`: (albedo, normal) per height slab
       };
     std::unordered_map<std::string,MaterialMapFiles>                  materialMaps;
     // the record of a grass with `ground` by its upper-case name, or none
@@ -760,6 +807,9 @@ class Resources final {
       std::vector<std::pair<std::filesystem::path,float>> levels;
       MeshImpostor impostor;
       std::filesystem::path hierarchy;
+      // Optional "animations" from meshes.json: relative .json/.glb library paths, or useDefaultAnimations=false.
+      std::vector<std::filesystem::path> animations;
+      bool useDefaultAnimations = true;
       };
     // A level of detail of an own static mesh, its submeshes in the order of the mesh's (PackedMesh::addLevel)
     struct MeshLevel {
@@ -788,15 +838,29 @@ class Resources final {
       bool groomAttempted = false;
       };
     std::unordered_map<std::string,CharacterHead>                    characterHeads;
+    std::unordered_map<std::string,std::unique_ptr<HairAsset>>       hairAssetCache;
     std::map<Tempest::Color,std::unique_ptr<Tempest::Texture2d>,Less> pixCache;
     std::unordered_map<std::string,std::unique_ptr<ProtoMesh>>        aniMeshCache;
     std::unordered_map<DecalK,std::unique_ptr<ProtoMesh>,Hash>        decalMeshCache;
     std::unordered_map<std::string,std::unique_ptr<Skeleton>>         skeletonCache;
     std::unordered_map<std::string,std::unique_ptr<Animation>>        animCache;
+    std::unordered_map<std::string,std::unique_ptr<GltfAnimationLibrary>> animLibCache;
+    const GltfAnimationLibrary*                                       implLoadAnimationLibrary(const std::filesystem::path& path);
+    std::filesystem::path                                             defaultHumanoidAnimLibrary() const;
     std::unordered_map<BindK,std::unique_ptr<AttachBinder>,Hash>      bindCache;
     std::unordered_map<std::string,std::unique_ptr<PfxEmitterMesh>>   emiMeshCache;
     std::unordered_map<std::string,std::unique_ptr<VobTree>>          zenCache;
 
     std::recursive_mutex                                              syncFont;
     std::unordered_map<FontK,std::unique_ptr<GthFont>,Hash>           gothicFnt;
+    Tempest::Texture2d                                                builtinFontTexture;
+    std::unique_ptr<GthFont>                                          builtinFont;
+    GthFont::Ink                                                      builtinFontInk;
+    std::map<std::filesystem::path,GthFont::Ink>                      fontInk;
+    static Tempest::Color                                             unicodeFontColor(FontType type);
+    void                                                              attachBuiltinFont(GthFont& font, FontType type,
+                                                                                        const std::filesystem::path& atlas,
+                                                                                        const std::filesystem::path& metadata);
+    std::unique_ptr<GthFont>                                          implLoadUtf8Font(FontType type, float scale);
+    std::unique_ptr<GthFont>                                          implLoadModFont(std::string_view name, FontType type, float scale);
   };

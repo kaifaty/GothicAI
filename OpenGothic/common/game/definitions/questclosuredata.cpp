@@ -1,7 +1,6 @@
 #include "questclosuredata.h"
 
 #include "definitionjson.h"
-#include "gameplaydefinitions.h"
 
 namespace {
 
@@ -33,17 +32,17 @@ Number number(const Json& value) {
 
 }
 
-std::filesystem::path QuestClosureData::section(const std::filesystem::path& base) {
-  return base/"definitions"/GameplayDefinitions::stockProgram/"quest-closures.json";
+std::filesystem::path QuestClosureData::section(const std::filesystem::path& base, std::string_view programSha) {
+  return base/"definitions"/programSha/"quest-closures.json";
   }
 
-QuestClosureData::Groups QuestClosureData::read(const std::filesystem::path& base) {
-  const auto path = section(base);
+QuestClosureData::Groups QuestClosureData::read(const std::filesystem::path& base, std::string_view programSha) {
+  const auto path = section(base,programSha);
   try {
     const auto data = DefinitionJson::read(path);
     object(data,{"format","version","program_sha256","groups"});
     require(string(data["format"])=="gothic-quest-closures" && integer(data["version"])==1 &&
-            string(data["program_sha256"])==GameplayDefinitions::stockProgram,"invalid quest closure header");
+            string(data["program_sha256"])==programSha,"invalid quest closure header");
     const auto& groups = data["groups"];
     require(groups.IsArray() && groups.Size()==names.size(),"invalid quest closure groups");
     Groups result;
@@ -77,12 +76,12 @@ QuestClosureData::Groups QuestClosureData::read(const std::filesystem::path& bas
     }
   }
 
-void QuestClosureData::write(const std::filesystem::path& base, const Groups& groups) {
+void QuestClosureData::write(const std::filesystem::path& base, std::string_view programSha, const Groups& groups) {
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& alloc = doc.GetAllocator();
   put(doc,"format",text("gothic-quest-closures",alloc),alloc);
   put(doc,"version",Json(1),alloc);
-  put(doc,"program_sha256",text(GameplayDefinitions::stockProgram,alloc),alloc);
+  put(doc,"program_sha256",text(programSha,alloc),alloc);
   Json array(rapidjson::kArrayType);
   for(size_t i=0;i<groups.size();++i) {
     Json group(rapidjson::kObjectType);
@@ -113,6 +112,6 @@ void QuestClosureData::write(const std::filesystem::path& base, const Groups& gr
     array.PushBack(std::move(group),alloc);
     }
   put(doc,"groups",std::move(array),alloc);
-  std::filesystem::create_directories(section(base).parent_path());
-  DefinitionJson::write(section(base),doc);
+  std::filesystem::create_directories(section(base,programSha).parent_path());
+  DefinitionJson::write(section(base,programSha),doc);
   }

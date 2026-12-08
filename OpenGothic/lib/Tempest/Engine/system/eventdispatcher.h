@@ -18,6 +18,7 @@ class EventDispatcher final {
     void dispatchMouseMove (Widget& wnd, Tempest::MouseEvent& event);
     void dispatchMouseWheel(Widget& wnd, Tempest::MouseEvent& event);
 
+    void dispatchTextInput (Widget& wnd, TextInputEvent& event);
     void dispatchKeyDown   (Widget& wnd, Tempest::KeyEvent&   event, uint32_t scancode);
     void dispatchKeyUp     (Widget& wnd, Tempest::KeyEvent&   event, uint32_t scancode);
 

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from gothic_ai.gamedata import base
+from gothic_ai.gamedata import base, script_symbol
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ class StoryGraph:
     quests: dict[str, Quest]
 
     def node(self, id: str) -> Node:
-        return self.nodes[id.upper()]
+        return self.nodes[script_symbol(id)]
 
     def quest(self, var: str) -> Quest:
         return self.quests[var.upper()]
@@ -150,10 +150,9 @@ class StoryGraph:
         return self.instances.get(instance.upper(), instance.upper())
 
 
-def load(path: Path) -> StoryGraph:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+def from_dict(data: dict, source: str = "<dict>") -> StoryGraph:
     if data.get("version") != VERSION:
-        raise ValueError(f"{path}: story graph version {data.get('version')}, expected {VERSION}")
+        raise ValueError(f"{source}: story graph version {data.get('version')}, expected {VERSION}")
     nodes = {}
     for n in data["nodes"]:
         nodes[n["id"]] = Node(
@@ -193,6 +192,61 @@ def load(path: Path) -> StoryGraph:
     return StoryGraph(
         nodes=nodes, functions=data["functions"], instances=data["instances"], vars=vars, quests=quests
     )
+
+
+def to_dict(graph: StoryGraph) -> dict:
+    return {
+        "version": VERSION,
+        "nodes": [
+            {
+                "id": n.id,
+                "kind": n.kind,
+                "npc": n.npc,
+                "description": n.description,
+                "effects": list(n.effects),
+                "writes": sorted(n.writes),
+                "condition": n.condition,
+                "lifted": n.lifted,
+                "not_lifted": n.not_lifted,
+                "nr": n.nr,
+                "important": n.important,
+                "permanent": n.permanent,
+                "trade": n.trade,
+                "reads": sorted(n.reads),
+                "knows": sorted(n.knows),
+                "condition_effects": list(n.condition_effects),
+                "parents": list(n.parents),
+            }
+            for n in graph.nodes.values()
+        ],
+        "functions": dict(graph.functions),
+        "instances": dict(graph.instances),
+        "vars": {
+            name: {
+                "readers": sorted(v.readers),
+                "writers": sorted(v.writers),
+                "others": sorted(v.others),
+            }
+            for name, v in graph.vars.items()
+        },
+        "quests": [
+            {
+                "var": q.var,
+                "topics": [{"topic": t, "title": title} for t, title in q.topics.items()],
+                "running": sorted(q.running),
+                "success": sorted(q.success),
+                "failed": sorted(q.failed),
+                "obsolete": sorted(q.obsolete),
+                "other": sorted(q.other),
+            }
+            for q in graph.quests.values()
+        ],
+    }
+
+
+def load(path: Path) -> StoryGraph:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return from_dict(data, source=str(path))
 
 
 def ensure(game_dir: Path, cache: Path, tool: Path | None = None) -> Path | None:

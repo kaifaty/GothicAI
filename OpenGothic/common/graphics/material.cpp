@@ -1,5 +1,11 @@
 #include "material.h"
+#include "graphics/aquaticflora.h"
 #include "graphics/eyeshader.h"
+#include "graphics/foliageauto.h"
+#include "graphics/hearthfire.h"
+#include "graphics/riverflow.h"
+#include "graphics/skinsss.h"
+#include "graphics/windowauto.h"
 
 #include "utils/parser.h"
 #include "resources.h"
@@ -46,10 +52,18 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
 
   alpha = loadAlphaFunc(sourceAlphaFunc,sourceMaterialGroup,sourceColorAlpha,tex,alphaTestEnabled,alphaTestRequired);
   classifiedAlpha = alpha;
-  if(alpha==Water && m.name=="OWODWFALL_WATERFALL_01") {
+  waterfallKind = Waterfalls::classify(m.name, m.texture);
+  if(waterfallKind==Waterfalls::Kind::Body) {
+    // Render waterfall curtains through the forward translucent PBR pass (refraction, soft edges, VSM shadow & mist)
+    // instead of opaque solid cards or horizontal ocean Gerstner waves.
+    alpha = Transparent;
+    } else if(alpha==Water && m.name=="OWODWFALL_WATERFALL_01") {
     // NOTE: waterfall heuristics
     alpha = Solid;
     }
+  isStreamBed = isSolid() && m.group!=asset::MaterialGroup::WATER && RiverFlow::isStreamBed(m.name, m.texture);
+  if(isSolid() && alpha!=Water && waterfallKind==Waterfalls::Kind::None)
+    aquaticFlora = uint8_t(AquaticFlora::classify(m.name, m.texture));
 
   if(m.texture_anim_map_mode!=asset::AnimationMapping::NONE && tex!=nullptr) {
     auto texAniMapDir = m.texture_anim_map_dir;
@@ -95,17 +109,45 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     hair = maps.hair || maps.strand;
     strand = maps.strand;
     eye = maps.eye;
+    skin = (maps.skin || SkinSss::isGothicSkinTexture(m.texture)) && !hair && !eye;
+    wrinkle = skin ? maps.wrinkle : Wrinkle();
+    detailNormal = (!hair && !eye && !strand && projectionTile<=0.f && !maps.grass.on &&
+                    !maps.layers.present() && !maps.layers.hasTrack() && !wrinkle.present())
+                     ? maps.detailNormal : DetailNormal();
+    sheen = (!hair && !eye && !skin && !maps.foliage.on && !maps.window.on && emissive<=0.f && !maps.grass.on)
+              ? maps.sheen : 0.f;
     foliage = maps.foliage;
     twoSided = maps.twoSided;
     grass = maps.grass;
     layers = maps.layers;
     window = emissive>0.f ? maps.window : WindowGlow::Params();
+    if(!foliage.on && !hair && !eye && !skin && sheen<=0.f && !grass.on && !window.on && alpha!=Water)
+      foliage = FoliageAuto::autoParams(m.name, m.texture);
+    if(!window.on && !foliage.on && !hair && !eye && !skin && sheen<=0.f && !grass.on && alpha!=Water &&
+       emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
+      WindowAuto::autoParams(m.name, m.texture, window, emissive);
+    if(!window.on && !foliage.on && !hair && !eye && !skin && sheen<=0.f && !grass.on && alpha!=Water &&
+       emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
+      HearthFire::autoEmberParams(m.name, m.texture, emberAuto, emissive, false);
+    parallax = (maps.orm!=nullptr && !hair && !eye && !skin && maps.antitile==Material::Antitile::Off &&
+                maps.projectionTile<=0.f && (maps.parallax.source!=Parallax::Source::Alpha || emissive<=0.f))
+                   ? maps.parallax : Parallax::Params();
+    displacement = (!hair && !eye && !strand && !skin && maps.antitile==Material::Antitile::Off &&
+                    maps.projectionTile<=0.f && !maps.foliage.on && !maps.grass.on &&
+                    !maps.layers.present() && !maps.layers.hasTrack() &&
+                    (maps.displacement.params.source==Displacement::Source::HeightMap
+                       ? (maps.displacement.height!=nullptr && !wrinkle.present() && !detailNormal.present())
+                       : (maps.orm!=nullptr &&
+                          (maps.displacement.params.source!=Displacement::Source::OrmAlpha || emissive<=0.f))))
+                     ? maps.displacement : DisplacementMap();
     // OPENGOTHIC_EYE_SHADER=0: the eye as before the eye shader, Lambert of its colour; its roughness map is the
     // eye shader's
     if(eye && !eyeShaderEnabled())
       orm = nullptr;
     materialMaps = maps.present;
     }
+  if(isSolid() && alpha!=Water && emissive<=0.f && emberAuto==0u && (hasFrameAnimation() || hasUvAnimation()))
+    HearthFire::autoEmberParams(m.name, m.texture, emberAuto, emissive, true);
   }
 
 Material::Material(const asset::VisualDecal& decal)
@@ -117,6 +159,7 @@ Material::Material(const asset::VisualDecal& decal)
 
   alpha        = loadAlphaFunc(sourceAlphaFunc, sourceMaterialGroup, sourceColorAlpha, tex, alphaTestEnabled);
   classifiedAlpha = alpha;
+  waterfallKind = Waterfalls::classify(decal.name, decal.name);
   alphaWeight  = float(decal.alpha_weight)/255.f;
   }
 
@@ -155,9 +198,20 @@ bool Material::operator ==(const Material& other) const {
          turbidity==other.turbidity &&
          turbidityDepth==other.turbidityDepth &&
          emissive==other.emissive &&
+         emberAuto==other.emberAuto &&
          hair==other.hair &&
          strand==other.strand &&
          eye==other.eye &&
+         skin==other.skin &&
+         wrinkle==other.wrinkle &&
+         detailNormal==other.detailNormal &&
+         sheen==other.sheen &&
+         parallax==other.parallax &&
+         displacement==other.displacement &&
+         landscapeMeta==other.landscapeMeta &&
+         waterfallKind==other.waterfallKind &&
+         isStreamBed==other.isStreamBed &&
+         aquaticFlora==other.aquaticFlora &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

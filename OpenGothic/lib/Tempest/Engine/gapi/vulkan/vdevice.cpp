@@ -202,6 +202,12 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
   if(props.hasMemoryBudget) {
     rqExt.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     }
+  if(props.hasPushDescriptor) {
+    rqExt.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    }
+  if(props.bufferInt64Atomics) {
+    rqExt.push_back(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME);
+    }
 
   VkPhysicalDeviceFeatures supportedFeatures={};
   vkGetPhysicalDeviceFeatures(pdev,&supportedFeatures);
@@ -230,6 +236,8 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
 
   deviceFeatures.vertexPipelineStoresAndAtomics = supportedFeatures.vertexPipelineStoresAndAtomics;
   deviceFeatures.fragmentStoresAndAtomics       = supportedFeatures.fragmentStoresAndAtomics;
+  if(props.bufferInt64Atomics)
+    deviceFeatures.shaderInt64 = supportedFeatures.shaderInt64;
 
   VkDeviceCreateInfo createInfo = {};
   createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -279,6 +287,9 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     VkPhysicalDeviceDescriptorHeapFeaturesEXT dheapFeatures = {};
     dheapFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT;
 
+    VkPhysicalDeviceShaderAtomicInt64FeaturesKHR atomicInt64Features = {};
+    atomicInt64Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
+
     if(props.hasSync2) {
       sync2.pNext = features.pNext;
       features.pNext = &sync2;
@@ -325,6 +336,10 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     if(props.hasDescriptorHeap) {
       dheapFeatures.pNext = features.pNext;
       features.pNext = &dheapFeatures;
+      }
+    if(props.bufferInt64Atomics) {
+      atomicInt64Features.pNext = features.pNext;
+      features.pNext = &atomicInt64Features;
       }
 
     auto vkGetPhysicalDeviceFeatures2 = PFN_vkGetPhysicalDeviceFeatures2(vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceFeatures2KHR"));
@@ -411,6 +426,11 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     vkCmdBindResourceHeapEXT      = PFN_vkCmdBindResourceHeapEXT(vkGetDeviceProcAddr(device.impl,"vkCmdBindResourceHeapEXT"));
     vkCmdBindSamplerHeapEXT       = PFN_vkCmdBindSamplerHeapEXT(vkGetDeviceProcAddr(device.impl,"vkCmdBindSamplerHeapEXT"));
     }
+  if(props.hasPushDescriptor) {
+    vkCmdPushDescriptorSetKHR = PFN_vkCmdPushDescriptorSetKHR(vkGetDeviceProcAddr(device.impl,"vkCmdPushDescriptorSetKHR"));
+    if(vkCmdPushDescriptorSetKHR==nullptr)
+      props.hasPushDescriptor = false;
+    }
   }
 
 void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, VkPhysicalDevice physicalDevice, VkProps& props) {
@@ -466,6 +486,12 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
   if(hasDeviceFeatures2 && extensionSupport(ext,VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
     props.hasMemoryBudget = true;
     }
+  if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) {
+    props.hasPushDescriptor = true;
+    }
+  if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME)) {
+    props.bufferInt64Atomics = true;
+    }
   if(extensionSupport(ext,VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
      extensionSupport(ext,VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) &&
      extensionSupport(ext,VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME) &&
@@ -503,6 +529,8 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
 
   deviceFeatures.vertexPipelineStoresAndAtomics = supportedFeatures.vertexPipelineStoresAndAtomics;
   deviceFeatures.fragmentStoresAndAtomics       = supportedFeatures.fragmentStoresAndAtomics;
+  if(props.bufferInt64Atomics)
+    deviceFeatures.shaderInt64 = supportedFeatures.shaderInt64;
 
   // non-bindless limit
   props.descriptors.maxSamplers = std::max(devP.limits.maxDescriptorSetSamplers,
@@ -561,8 +589,14 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     VkPhysicalDeviceDescriptorHeapFeaturesEXT dheapFeatures = {};
     dheapFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT;
 
+    VkPhysicalDeviceShaderAtomicInt64FeaturesKHR atomicInt64Features = {};
+    atomicInt64Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
+
     VkPhysicalDeviceDescriptorHeapPropertiesEXT dheapProps = {};
     dheapProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT;
+
+    VkPhysicalDevicePushDescriptorPropertiesKHR pushDescProps = {};
+    pushDescProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR;
 
     if(props.hasSync2) {
       sync2.pNext = features.pNext;
@@ -616,6 +650,14 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
       dheapProps.pNext = properties.pNext;
       properties.pNext = &dheapProps;
       }
+    if(props.hasPushDescriptor) {
+      pushDescProps.pNext = properties.pNext;
+      properties.pNext = &pushDescProps;
+      }
+    if(props.bufferInt64Atomics) {
+      atomicInt64Features.pNext = features.pNext;
+      features.pNext = &atomicInt64Features;
+      }
 
     auto vkGetPhysicalDeviceFeatures2   = PFN_vkGetPhysicalDeviceFeatures2  (vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2KHR"));
     auto vkGetPhysicalDeviceProperties2 = PFN_vkGetPhysicalDeviceProperties2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2KHR"));
@@ -624,6 +666,8 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
 
     props.hasSync2                = (sync2.synchronization2==VK_TRUE);
+    props.bufferInt64Atomics      = (supportedFeatures.shaderInt64==VK_TRUE) &&
+                                    (atomicInt64Features.shaderBufferInt64Atomics==VK_TRUE);
     props.hasDynRendering         = (dynRendering.dynamicRendering==VK_TRUE);
     props.hasDeviceAddress        = (bdaFeatures.bufferDeviceAddress==VK_TRUE);
     props.raytracing.rayQuery     = (rayQueryFeatures.rayQuery==VK_TRUE);
@@ -693,6 +737,11 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
       props.descriptors.maxTexture  = maxRes/2;
 
       props.heapAlignment = uint32_t(std::max(dheapProps.resourceHeapAlignment, dheapProps.samplerHeapAlignment));
+      }
+    if(props.hasPushDescriptor) {
+      props.maxPushDescriptors = pushDescProps.maxPushDescriptors;
+      if(props.maxPushDescriptors==0)
+        props.hasPushDescriptor = false;
       }
     }
 

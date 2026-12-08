@@ -4,6 +4,7 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include <atomic>
 #include <condition_variable>
 #include <vector>
 #include <thread>
@@ -75,6 +76,12 @@ class InstanceStorage {
       uint32_t size;
       };
 
+    struct CopySpan {
+      uint32_t dst;
+      uint32_t src;
+      uint32_t size;
+      };
+
     // cur -> prev at the same offset; bytes while planning, uint's in patchCpu
     struct Copy {
       uint32_t at;
@@ -94,24 +101,37 @@ class InstanceStorage {
       };
 
     size_t gpuBytes() const;
-    Plan   planCommit(size_t gpuCapacity);
+    size_t commitBytes() const;
+    Plan   planCommit(size_t gpuCapacity, bool deferCopy = false);
+    void   materializePatch();
+    void   materializePatchTo(uint8_t* dst);
+    void   markDirty(size_t blockId);
+    void   markDirtyRange(size_t firstBlock, size_t blockCount);
+    void   noteDirtyWords(uint32_t firstWord, uint32_t endWord);
     void   markFresh(const Range& r);
     void   pushCopies(std::vector<Copy>& out, size_t firstBlock, size_t endBlock);
 
     std::vector<Range>      rgn;
     std::vector<uint32_t>   durty;
+    std::atomic<uint32_t>   dirtyMinWord {UINT32_MAX};
+    std::atomic<uint32_t>   dirtyMaxWord {0};
+    uint32_t                prevMinWord  = UINT32_MAX;
+    uint32_t                prevMaxWord  = 0;
     size_t                  blockCnt = 0;
 
     Tempest::StorageBuffer  patchGpu[Resources::MaxFramesInFlight];
     std::vector<uint8_t>    patchCpu;
     std::vector<Path>       patchBlock;
+    std::vector<CopySpan>   copySpans;
 
     Tempest::StorageBuffer  dataGpu;
     std::vector<uint8_t>    dataCpu;
+    size_t                  gpuCapacity = 0; // the GPU buffer's reserved capacity; dataCpu stays exact-fit
 
     // history: kept only while it is on
     bool                    history      = false;
     bool                    historyValid = false; // prev holds a full copy, kept by the 3-step rule
+    bool                    hasFresh     = false; // true only when markFresh set bits since previous commit
     std::vector<uint32_t>   durtyPrev;            // blocks dirty in the previous commit
     std::vector<uint32_t>   fresh;                // blocks allocated since the previous commit
     std::vector<Copy>       saveBlock;
@@ -121,7 +141,14 @@ class InstanceStorage {
     std::thread             uploadTh;
     std::mutex              sync;
     std::condition_variable uploadCnd;
+    std::condition_variable uploadDoneCnd;
+    std::atomic<bool>       uploadPending{false};
     int32_t                 uploadFId = -1;
+    size_t                  pendingHeaderSize  = 0;
+    size_t                  pendingPayloadSize = 0;
+    size_t                  pendingSaveSize    = 0;
+    size_t                  pendingFreshSize   = 0;
+    size_t                  pendingTotalSize   = 0;
 
     friend struct InstanceStorageContractAccess;
   };

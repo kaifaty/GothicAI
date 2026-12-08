@@ -5,7 +5,6 @@
 #include "world/objects/item.h"
 #include "world/objects/interactive.h"
 #include "world/world.h"
-#include "ui/inventorymenu.h"
 #include "physics/dynamicworld.h"
 #include "game/meleecharge.h"
 #include "camera.h"
@@ -16,6 +15,8 @@
 #include "gameservices.h"
 #include "game/gamehost.h"
 #include "game/rpgvocabulary.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 namespace {
 // the crosshair of the manual aim
 constexpr float MaxSpread   = 6.f*float(M_PI)/180.f; // wide open: the bow being raised, reloaded
@@ -129,7 +130,7 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
 
   if(w!=nullptr && w->isCutsceneLock())
     return;
-  if(pl!=nullptr && pl->isMeleeKnockedDown() && (c==nullptr || !c->isFree())) {
+  if(pl!=nullptr && pl->isLiveRagdollFall() && (c==nullptr || !c->isFree())) {
     clearInput();
     return;
     }
@@ -159,8 +160,13 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
                                          movement.turnRightLeft.value());
     return;
     }
-  if(a==Action::Dodge)
+  if(a==Action::Dodge) {
+    if(pl!=nullptr && Settings::physicsFlags().traversal)
+      pl->bufferTraversalRoll();
     return;
+    }
+  if(pl!=nullptr && a==Action::Jump && Settings::physicsFlags().traversal)
+    pl->bufferTraversalJump();
 
   if(pl!=nullptr) {
     if(a==Action::Weapon) {
@@ -319,7 +325,7 @@ void PlayerControl::onKeyReleased(KeyCodec::Action a, KeyCodec::Mapping mapping)
 
   auto w  = GameServices::inst().world();
   auto pl = w ? w->player() : nullptr;
-  if(pl!=nullptr && pl->isMeleeKnockedDown()) {
+  if(pl!=nullptr && pl->isLiveRagdollFall()) {
     clearInput();
     return;
     }
@@ -415,7 +421,7 @@ void PlayerControl::drawVobRay(DbgPainter& p) const {
 
 void PlayerControl::tickFocus() {
   auto w = GameServices::inst().world();
-  if(auto pl = w!=nullptr ? w->player() : nullptr; pl!=nullptr && pl->isMeleeKnockedDown()) {
+  if(auto pl = w!=nullptr ? w->player() : nullptr; pl!=nullptr && pl->isLiveRagdollFall()) {
     clearFocus();
     return;
     }
@@ -479,15 +485,31 @@ bool PlayerControl::interact(Interactive &it) {
   if(w==nullptr || w->player()==nullptr)
     return false;
   auto pl = w->player();
-  if(pl->isDown() || pl->isMeleeKnockedDown())
+  if(pl->isDown() || pl->isLiveRagdollFall())
     return true;
   if(!canInteract())
     return false;
+  if(const auto mobId = it.modMobId(); !mobId.empty()) {
+    if(auto* mh = w->modHost(); mh != nullptr && mh->hasMods()) {
+      modkit::RealWorldAdapter adapter(*w);
+      mh->dispatchInteract(adapter, pl->entityId(), mobId, it.schemeName(), it.isLocked());
+      }
+    const auto scheme = it.schemeName();
+    if(!scheme.empty() && !w->contentRegistry().recipesForStation(scheme).empty()) {
+      GameHost::inst().openCraftingMenu(*pl, it);
+      return true;
+      }
+    if(it.isContainer()) {
+      if(inv==nullptr)
+        return false;
+      return GameHost::inst().openInventory(*pl, it);
+      }
+    return true;
+    }
   if(it.isContainer()){
     if(inv==nullptr)
       return false;
-    inv->open(*pl,it);
-    return true;
+    return GameHost::inst().openInventory(*pl,it);
     }
   if(pl->setInteraction(&it)){
     }
@@ -499,11 +521,11 @@ bool PlayerControl::interact(Npc &other) {
   if(w==nullptr || w->player()==nullptr)
     return false;
   auto pl = w->player();
-  if(pl->isDown() || pl->isMeleeKnockedDown())
+  if(pl->isDown() || pl->isLiveRagdollFall())
     return true;
   if(!canInteract())
     return false;
-  if(other.isMeleeKnockedDown())
+  if(other.isLiveRagdollFall())
     return true;
   auto state = pl->bodyStateMasked();
   if(other.isDown()) {
@@ -511,7 +533,7 @@ bool PlayerControl::interact(Npc &other) {
       return false;
     if(inv==nullptr)
       return false;
-    if(!inv->ransack(*w->player(),other))
+    if(!GameHost::inst().ransackInventory(*w->player(),other))
       w->rules().printNothingToGet();
     } else {
     if((state&BS_MAX)!=BS_NONE)
@@ -528,7 +550,7 @@ bool PlayerControl::interact(Item &item) {
   auto pl = w->player();
   if(item.isTorchBurn() && pl->isUsingTorch())
     return false;
-  if(pl->isDown() || pl->isMeleeKnockedDown())
+  if(pl->isDown() || pl->isLiveRagdollFall())
     return true;
   if(!canInteract())
     return false;
@@ -600,7 +622,7 @@ bool PlayerControl::canInteract() const {
   if(w==nullptr || w->player()==nullptr)
     return false;
   auto pl = w->player();
-  if(pl->spellFrozen() || pl->isMeleeKnockedDown() || pl->weaponState()!=WeaponState::NoWeapon || pl->isAiBusy())
+  if(pl->spellFrozen() || pl->isLiveRagdollFall() || pl->weaponState()!=WeaponState::NoWeapon || pl->isAiBusy())
     return false;
   return true;
   }
@@ -684,7 +706,7 @@ Focus PlayerControl::findFocus(const Focus* prev) const {
   auto c = GameServices::inst().camera();
   if(w==nullptr)
     return Focus();
-  if(w->player()!=nullptr && (w->player()->isDown() || w->player()->isMeleeKnockedDown()))
+  if(w->player()!=nullptr && (w->player()->isDown() || w->player()->isLiveRagdollFall()))
     return Focus();
   if(c!=nullptr && c->isCutscene())
     return Focus();
@@ -773,7 +795,7 @@ bool PlayerControl::tickMove(uint64_t dt) {
     return true;
     }
 
-  if(pl->isMeleeKnockedDown()) {
+  if(pl->isLiveRagdollFall()) {
     clearInput();
     rotMouse = rotMouseY = 0;
     runAngleDest = 0;
@@ -858,6 +880,11 @@ void PlayerControl::implMove(uint64_t dt) {
     return;
 
   if(!pl.isAiQueueEmpty()) {
+    runAngleDest = 0;
+    return;
+    }
+
+  if(pl.isTraversalActive()) {
     runAngleDest = 0;
     return;
     }
@@ -1089,6 +1116,14 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
+  if(pl.isParkourSkillpacksActive()) {
+    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
+    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
+    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    pl.setParkourControlInput(fwd, str, wlk, pl.rotationRad());
+    return;
+    }
+
   if(this->wantsToStrafeLeft()) {
     ani = Npc::Anim::MoveL;
     }
@@ -1113,6 +1148,24 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
+
+  if(Settings::physicsFlags().traversal && pl.hasBufferedTraversalJump() &&
+     !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
+     !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
+     !pl.isAttackAnim() && !pl.isCasting() && !(bs==BS_JUMP && pl.isFlyAnim())) {
+    const bool running = this->wantsToMoveForward() && !pl.isStanding();
+    if((running || ctrl[Action::Jump]) && pl.tryStartTraversal(running))
+      return;
+    }
+
+  if(Settings::physicsFlags().traversal && pl.hasBufferedTraversalRoll() &&
+     !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
+     !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
+     !pl.isAttackAnim() && !pl.isCasting() && pl.weaponState()==WeaponState::NoWeapon) {
+    const bool running = this->wantsToMoveForward() && !pl.isStanding();
+    if(pl.tryStartTraversalRoll(running))
+      return;
+    }
 
   if(ctrl[Action::Jump]) {
     if(pl.bodyStateMasked()==BS_JUMP) {
@@ -1177,6 +1230,22 @@ void PlayerControl::implMove(uint64_t dt) {
 
     if(ani!=Npc::Anim::NoAnim)
       pl.setAnim(ani);
+    }
+
+  if(pl.isFreeLocomotionForMotionMatch() && ani!=Npc::Anim::Jump && !pl.isJump() && !pl.isInAir() &&
+     !pl.navigationClimbing() && pl.bodyStateMasked()!=BS_CLIMB) {
+    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
+    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
+    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    const bool  snk = (pl.walkMode() & WalkBit::WM_Sneak) == WalkBit::WM_Sneak;
+    const bool  spr = (pl.bodyStateMasked() & BS_MAX) == BS_SPRINT;
+    float dYawDeg = rot - pl.rotation();
+    while(dYawDeg >  180.f) dYawDeg -= 360.f;
+    while(dYawDeg < -180.f) dYawDeg += 360.f;
+    const float dYawRad = -dYawDeg * (float(M_PI) / 180.f);
+    pl.applyMotionMatchControl(dt, fwd, str, wlk, snk, spr, dYawRad);
+    } else {
+    pl.deactivateMotionMatch(pl.isDown());
     }
 
   setAnimRotate(pl, rot, ani==Npc::Anim::Idle ? rotation : 0, movement.turnRightLeft.any(), dt);
@@ -1500,7 +1569,7 @@ void PlayerControl::processLadder(Npc& pl, Interactive& inter, KeyCodec::Action 
 
 void PlayerControl::quitPicklock(Npc& pl) {
   if(inv!=nullptr)
-    inv->close();
+    GameHost::inst().closeInventory();
   pickLockProgress = 0;
   pl.setInteraction(nullptr);
   }

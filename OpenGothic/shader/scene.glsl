@@ -81,9 +81,26 @@ struct SceneDesc {
   // xyz the box's centre and w the cosine of its yaw; xyz its half size and w the sine; x the bedtime
   vec4  house[3*HOUSE_MAX];
   uint  grassGroundParts; // `grass ground <mask>` of the bench
+  uint  viewFlags2;       // VF2_* below (viewFlags bits 16..31 belong to Grass::Part)
+  ivec2 vsmPageOrigin;    // VsmSunGrid: mip-0 world-grid page origin for per-mip sun page alignment
+  vec4  pomParams;        // x: POM scale multiplier (default 1.0, bench `pom on <scaleMul>`), yzw: reserved
+  vec4  cloudParams;      // x: coverage [0..1], y: sigma_t (1/m), z: stormFactor [0..1], w: enabled (1 or 0)
+  vec4  cloudWind;        // xy: world-space cloud scroll offset (meters), z: baseHeightM, w: topHeightM
+  vec4  grassBender;      // xyz: hero world position (cm), w: parting radius (cm, 0 off)
+  vec4  grassBenderPrev;  // previous frame hero position for exact TAA/motion-blur vectors
+  vec4  waterfallPlunge[4];    // xyz: active waterfall plunge center (cm), w: plunge radius (cm, 0 = unused)
+  vec4  waterfallPlungeDir[4]; // xz: horizontal outward flow dir, y: height scale [0.5..1.5], w: active weight [0..1]
+  vec4  envField;              // xy: world clipmap origin XZ (cm), z: 1/extent (1/12800), w: active (0 or 1)
+  vec4  worldWind;             // xy: wind dir, z: basePhase, w: active 0|1 (WorldWind::frameParams)
+  vec4  worldWindPrev;         // previous frame worldWind for TAA motion vectors
+  vec4  riverFlow;             // xy: LOD1 flow field origin XZ (cm), z: 1/9600, w: active (0 or 1)
+  vec4  riverSim;              // xy: LOD0 2.5D sim origin XZ (cm), z: 1/3200, w: active (0 or 1)
+  vec4  grassBendGrid;         // xy: elastic bend grid origin XZ (cm), z: 1/3200, w: active (0 or 1)
+  vec4  grassBendGridPrev;     // previous frame bend grid for TAA motion vectors
   uint  foliageActorCount;
   uint  foliageActorPrevCount;
-  uint  foliageActorPad;
+  uint  foliageActorPad0;
+  uint  foliageActorPad1;
   vec4  foliageActors[FOLIAGE_ACTORS_MAX];     // xyz: waist world pos (cm), w: push radius (cm)
   vec4  foliageActorsPrev[FOLIAGE_ACTORS_MAX]; // previous frame's capsules for TAA motion vectors
   };
@@ -101,10 +118,12 @@ struct LightSource {
   float range;
   vec3  color;
   float cookie; // 0: none; else the light mask's slot (integer part) and the light's yaw in turns (fraction)
-  float sourceSize; // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
-  float nearLimit;  // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
-  float padding1;
-  float padding2;
+  float sourceSize;  // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
+  float nearLimit;   // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
+  float volScale;    // volumetric fog weight (0 skips static 2002 ambient-fill lights, 1 real fire/lamp/magic)
+  float volOffsetY;  // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on base FIRETREE_LAMP)
+  float shadowRange; // stable maxRange for VSM shadow projection so range_animation_scale keeps VSM faces 100% cached
+  float pad0, pad1, pad2;
   };
 
 struct MorphDesc {
@@ -122,6 +141,23 @@ struct Instance {
   uint   deformCount;
   };
 
+// GPU static world wind (VisualObjects::packGpuWind): rides in Instance::deformPtr when deformCount==0.
+// Bit 31 belongs to BoughBandTag (tree_bough_dissolve.glsl); bit 30 tags GPU static wind,
+// bits 0..23 hold magnitude / 0.1 (exact 24-bit float32 precision).
+const uint GpuWindTag   = 0x40000000u;
+const uint GpuWindMask  = 0xC0000000u;
+const uint GpuWindValue = 0x00FFFFFFu;
+
+void applyWorldWind(inout mat4x3 mat, uint deformPtr, uint deformCount, vec4 w) {
+  if(deformCount==0u && (deformPtr & GpuWindMask)==GpuWindTag && w.w>0.5) {
+    const float magnitude = float(deformPtr & GpuWindValue) * (0.1 / float(GpuWindValue));
+    const float shift     = mat[3][0]*w.x + mat[3][2]*w.y;
+    const float amount    = magnitude * cos(w.z + shift*0.0001);
+    mat[1][0] += w.x * amount;
+    mat[1][2] += w.y * amount;
+    }
+  }
+
 struct IndirectCmd {
   uint  vertexCount;
   uint  instanceCount;
@@ -132,21 +168,28 @@ struct IndirectCmd {
 
 struct Cluster {
   vec4  sphere;
-  uint  bucketId_commandId;
+  uint  bucketId;
+  uint  commandId;
   uint  firstMeshlet;
   int   meshletCount;
   uint  instanceId;
-  uint  shadowFirstMeshlet;
-  int   shadowMeshletCount;
-  uint  shadowCommandId;
-  uint  historyGeneration;
+  uint  pad0;
+  uint  pad1;
+  uint  pad2;
   };
 
-Cluster shadowCluster(Cluster cluster) {
-  if(cluster.shadowMeshletCount>0) {
-    cluster.firstMeshlet = cluster.shadowFirstMeshlet;
-    cluster.meshletCount = cluster.shadowMeshletCount;
-    cluster.bucketId_commandId = bitfieldInsert(cluster.bucketId_commandId, cluster.shadowCommandId, 0, 16);
+struct ShadowCluster {
+  uint  firstMeshlet;
+  int   meshletCount;
+  uint  commandId;
+  uint  padding;
+  };
+
+Cluster applyShadowCluster(Cluster cluster, ShadowCluster sc) {
+  if(sc.meshletCount>0) {
+    cluster.firstMeshlet = sc.firstMeshlet;
+    cluster.meshletCount = sc.meshletCount;
+    cluster.commandId    = sc.commandId & 0xFFFFu;
     }
   return cluster;
   }
@@ -162,8 +205,24 @@ const uint VF_TREE_OCCLUSION_PROBE = 0x200; // a bench-only G-buffer records the
 const uint VF_HIZ_PRECISE = 0x400;
 const uint VF_HIZ_VERIFY = 0x800;
 const uint VF_HIZ_HISTORY_REFERENCE = 0x1000; // the 3a probe reads the unfiltered history payload
+const uint VF_SPECULAR_AA = 0x2000; // normal-variance specular AA raises roughness on sub-pixel normal detail (specular_aa.glsl)
+const uint VF_PROBE_SPECULAR = 0x4000; // directional L2 GI probe specular for PBR surfaces (probe_ambient.frag)
+const uint VF_SURFACE_REFL = 0x8000; // pre-TAA traced PBR surface reflections replace probe_ambient specular by surfaceReflWeight
 const uint VF_HIZ_NO_CANOPY = 0x100; // the occluder pass leaves the crowns of trees out, BK_CANOPY (graphics/hizoccluders.h)
 const uint VF_HAIR_DEBUG = 0x4; // hair pixels show the strand's direction as a colour instead of light (OPENGOTHIC_HAIR_DEBUG=1)
+
+// SceneDesc::viewFlags2 (viewFlags bits 16..31 are owned by Grass::PartViewMask)
+const uint VF2_SKIN_SSS        = 0x1;  // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
+const uint VF2_PARALLAX        = 0x2;  // height-map Parallax Occlusion Mapping (materials/parallax.glsl, step D4)
+const uint VF2_WATER_SHORE     = 0x4;  // shoreline foam, soft edge, underwater caustics & wet shore band (water/water_shore.glsl)
+const uint VF2_LANDSCAPE_BLEND = 0x8;  // automatic landscape seam height-blending & world-projected ground (materials/landscape_blend.glsl)
+const uint VF2_LANDSCAPE_CLIFF = 0x10; // steep-cliff biplanar world projection, macro variation & x4 Vista anti-tiling
+const uint VF2_WATERFALLS      = 0x20; // procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (water/waterfall.glsl)
+const uint VF2_FOLIAGE_AUTO    = 0x40; // world-wide automatic living foliage wind & backlit leaf translucency (foliageauto.h)
+const uint VF2_WINDOW_AUTO     = 0x80;  // world-wide automatic glowing night windows (windowauto.h)
+const uint VF2_HEARTH_FIRE     = 0x100; // world-wide automatic procedural HDR fire & breathing hearth embers (hearthfire.h)
+const uint VF2_RIVER_FLOW      = 0x200; // rivers, mountain streams & progressive 2.5D GPU flow solver (water/river_flow.glsl)
+const uint VF2_AQUATIC_FLORA   = 0x400; // modern aquatic & lakeside flora: duckweed, lily pads, blossoms & reeds (aquatic_flora.glsl)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -191,8 +250,26 @@ const uint BK_TWO_SIDED_FLIP = 0x400000; // the side away from the winding is li
 const uint BK_CROWN = 0x800000; // a tree's crown: the openness of the vertex darkens it into the depth (lighting/crown_light.glsl)
 const uint BK_CANOPY = 0x1000000; // a tree's or bush's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
 const uint BK_OWN_MESH = 0x2000000; // coverage capture uses the indexed static replacements
-const uint BK_NO_SHADOW = 0x4000000; // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
-const uint BK_BUSH_OPT = 0x8000000; // undergrowth opts packed in Bucket::foliageOpt (graphics/foliagebush.h)
+const uint BK_SSS = 0x4000000; // human skin: subsurface scattering bit into G-buffer (common.glsl, GBufSkinBits)
+const uint BK_PARALLAX = 0x8000000; // height-map POM enabled for this material (materials/parallax.glsl)
+const uint BK_PARALLAX_AO = 0x10000000; // POM reads height from ORM.r (AO) instead of ORM.a (DXT5 height)
+const uint BK_WRINKLE = 0x20000000; // dynamic facial wrinkle maps (materials/skin_wrinkle.glsl): reuses fringeTex/Scale/Top0/Top1
+const uint BK_WATERFALL = 0x40000000; // falling waterfall curtain (water/waterfall.glsl, mainForward)
+const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & rock splash decals (water/waterfall.glsl)
+
+// Bucket::extraFlags (second 32-bit flag word, occupies former landscapePad1 slot -> sizeof(Bucket) unchanged at 176 B)
+const uint BK2_STREAM_BED    = 0x1; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckweed, 2=LilyPad, 3=LilyFlower, 4=WaterReed)
+const uint BK2_AQUATIC_MASK  = 0xEu;
+const uint BK2_DETAIL_NORMAL = 0x10u; // tiled micro-detail normal map (fringeTex, fringeBottom0=scale, fringeBottom1=strength)
+const uint BK2_SHEEN         = 0x20u; // Charlie fabric sheen (sheen strength in Bucket::sheen; gbufOrm.a + GBufClothBits)
+const uint BK2_DISPLACEMENT     = 0x40u;  // Nanite geometric displacement active (dispScaleCm/dispMaxCm/dispParams/dispFadePacked)
+const uint BK2_DISPLACEMENT_AO  = 0x80u;  // displacement height sampled from ORM.r (AO) instead of ORM.a
+const uint BK2_DISPLACEMENT_TEX = 0x100u; // displacement height sampled from dedicated textureOrm[fringeTex].r
+const uint BK2_ALPHA_TEST       = 0x200u; // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
+const uint BK2_CARPET           = 0x400u; // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
+const uint BK2_NO_SHADOW        = 0x800u; // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
+const uint BK2_BUSH_OPT         = 0x1000u;// undergrowth opts packed in Bucket::dispFadePacked (graphics/foliagebush.h)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -237,7 +314,15 @@ struct Bucket {
                         // +i; VSM_NO_SPHERES (0xFFFFFFFF) for none (vsm_cull_meshlets.comp)
   uint  treeHiZFirst;   // range of rest boxes for the tree's material and visual GLB (materials/tree_hiz_bounds.glsl)
   uint  treeHiZCount;
-  uint  foliageOpt;     // BK_BUSH_OPT: packed cull_px, shadow_max_dist, camera_fade, tint, thin (materials/foliage_bush.glsl)
+  float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045)
+  uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
+  uint  emberAuto;      // HearthFire::EmberStyle (0: off / manual ORM emissive; sizeof(Bucket) == 160)
+  uint  extraFlags;     // BK2_* second 32-bit flag word (scalar fields avoid Metal array bug)
+  float sheen;          // BK2_SHEEN: Charlie fabric sheen strength [0..1]
+  float dispScaleCm;    // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
+  float dispMaxCm;      // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
+  uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16); BK2_CARPET: Grass::packCarpet
+  uint  dispFadePacked; // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); BK2_BUSH_OPT: FoliageBush::packOpt; sizeof(Bucket) == 176
   };
 
 #endif

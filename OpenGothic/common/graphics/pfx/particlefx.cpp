@@ -1,4 +1,5 @@
 #include "particlefx.h"
+#include "firehaze.h"
 #include "gameservices.h"
 
 #include "utils/parser.h"
@@ -11,6 +12,7 @@ using namespace Tempest;
 
 ParticleFx::ParticleFx(const Material& mat, const asset::VirtualObject& vob) {
   dbgName          = vob.visual->name;
+  visTexName       = vob.visual->name;
 
   ppsValue         = -1;
   lspPartAvg       = 1000;
@@ -39,7 +41,7 @@ ParticleFx::ParticleFx(const Material& mat, const asset::VirtualObject& vob) {
   }
 
 ParticleFx::ParticleFx(const Def::ParticleEffect& src, std::string_view name)
-  :dbgName(name) {
+  :dbgName(name), visTexName(src.vis_name_s) {
   ppsValue            = std::max(0.f,src.pps_value);
   ppsScaleKeys        = loadArr(src.pps_scale_keys_s);
   ppsIsLooping        = src.pps_is_looping!=0;
@@ -356,4 +358,42 @@ float ParticleFx::fetchScaleKey(uint64_t time, const KeyList& keys, float fps, b
   if(alpha<0.5)
     return k0; else
     return k1;
+  }
+
+std::unique_ptr<ParticleFx> ParticleFx::makeAutoHaze(bool large) {
+  auto fx = std::unique_ptr<ParticleFx>(new ParticleFx());
+  fx->dbgName             = std::string(large ? FireHaze::AutoHazeLargeName : FireHaze::AutoHazeSmallName);
+  fx->ppsValue            = large ? 5.5f : 4.5f;
+  fx->ppsIsLooping        = true;
+  fx->shpType             = EmitterType::Circle;
+  fx->shpFOR              = Frame::World;
+  fx->shpDim              = large ? Vec3(22.f, 0.f, 22.f) : Vec3(8.f, 0.f, 8.f);
+  fx->dirMode             = Dir::Dir;
+  fx->dirFOR              = Frame::World;
+  fx->dirAngleElev        = 90.f;
+  fx->dirAngleElevVar     = 12.f;
+  fx->dirAngleHeadVar     = 180.f;
+  fx->velAvg              = 0.085f;
+  fx->velVar              = 0.02f;
+  fx->lspPartAvg          = large ? 1550.f : 1100.f;
+  fx->lspPartVar          = large ? 300.f : 200.f;
+  fx->visMaterial.tex     = &Resources::fallbackTexture();
+  fx->visMaterial.alpha   = Material::Ghost;
+  fx->visOrientation      = Orientation::None;
+  fx->visTexIsQuadPoly    = true;
+  fx->visTexColorStart    = Vec3(255.f, 255.f, 255.f);
+  fx->visTexColorEnd      = Vec3(255.f, 255.f, 255.f);
+  fx->visSizeStart        = large ? Vec2(64.f, 64.f) : Vec2(32.f, 32.f);
+  fx->visSizeEndScale     = 1.5f;
+  fx->visAlphaStart       = 235.f;
+  fx->visAlphaEnd         = 0.f;
+  fx->hazeShift           = large ? 2.9f : 2.1f;
+  fx->hazeCell            = large ? 5.0f : 4.2f;
+  fx->motion.curlStrength = 0.5f * 1e-4f;
+  fx->motion.curlWave     = 2.f * 3.14159265f * 0.8f / 100.f;
+  fx->motion.curlDrift    = 0.25f * 0.1f;
+  fx->motion.drag         = 0.3f * 1e-3f;
+  fx->wind                = 0.30f;
+  fx->useEmittersFOR      = false;
+  return fx;
   }

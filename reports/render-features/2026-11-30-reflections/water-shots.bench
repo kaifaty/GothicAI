@@ -1,0 +1,111 @@
+# Water reflection A/B shots: ssr (screen-space) | rt (hybrid SSR -> RT) | rt-only (pure RT).
+# Run with TEMPEST_WINDOW_SIZE=1920x1080 WORLD=NEWWORLD.ZEN on RTX 3080.
+seed 73013
+cheat god
+overlay off
+ui off
+cam lift off
+
+# 1. Khorinis harbour & paladin ship at noon (wide water, ship hull, quay, houses, cliffs)
+set time 12 0
+goto NW_CITY_HABOUR_SHIP_01
+watch player
+cam look 120
+cam world 1200 280 220
+wait 5000
+cam hold
+
+reflections ssr
+wait 200
+shot harbour-ship-day-ssr
+wait 200
+reflections rt
+wait 200
+shot harbour-ship-day-rt
+wait 200
+reflections hybrid
+wait 200
+shot harbour-ship-day-hybrid
+wait 200
+
+# 2. Khorinis harbour & paladin ship at sunset (19:30)
+set time 19 30
+wait 2000
+cam hold
+
+reflections ssr
+wait 200
+shot harbour-ship-sunset-ssr
+wait 200
+reflections rt
+wait 200
+shot harbour-ship-sunset-rt
+wait 200
+reflections hybrid
+wait 200
+shot harbour-ship-sunset-hybrid
+wait 200
+
+# 3. Khorinis harbour & paladin ship at night (23:00 — lanterns, ship, dark cliffs)
+set time 23 0
+wait 2000
+cam hold
+
+reflections ssr
+wait 200
+shot harbour-ship-night-ssr
+wait 200
+reflections rt
+wait 200
+shot harbour-ship-night-rt
+wait 200
+reflections hybrid
+wait 200
+shot harbour-ship-night-hybrid
+wait 200
+
+# 4. Khorinis harbour waterfront looking across bay at noon (eye-level boat + houses)
+set time 12 0
+goto NW_CITY_WAY_TO_SHIP_FISCHER_06
+watch player
+cam look 120
+cam world 900 220 180
+wait 4000
+cam hold
+
+reflections ssr
+wait 200
+shot harbour-bay-day-ssr
+wait 200
+reflections rt
+wait 200
+shot harbour-bay-day-rt
+wait 200
+reflections hybrid
+wait 200
+shot harbour-bay-day-hybrid
+wait 200
+
+# 5. Xardas valley waterfall & lake at noon (steep cliffs + trees reflected in water)
+set time 12 0
+goto NW_XARDAS_TOWER_WATERFALL_01
+watch player
+cam look 120
+cam world 700 240 180
+wait 5000
+cam hold
+
+reflections ssr
+wait 200
+shot waterfall-lake-ssr
+wait 200
+reflections rt
+wait 200
+shot waterfall-lake-rt
+wait 200
+reflections hybrid
+wait 200
+shot waterfall-lake-hybrid
+wait 200
+
+reflections default

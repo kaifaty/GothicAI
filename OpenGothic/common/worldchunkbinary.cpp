@@ -37,6 +37,12 @@ static_assert(sizeof(ClusterLod::Cluster)==48 && offsetof(ClusterLod::Cluster,le
               offsetof(ClusterLod::Cluster,triangleCount)==44);
 static_assert(sizeof(ClusterLod::Group)==20 && offsetof(ClusterLod::Group,errorCm)==16);
 static_assert(sizeof(wcb::VertexRef)==8 && offsetof(wcb::VertexRef,feature)==4);
+static_assert(sizeof(wcb::TextureInput)==48 && offsetof(wcb::TextureInput,materialCount)==4 &&
+              offsetof(wcb::TextureInput,lockedCount)==8 && offsetof(wcb::TextureInput,opaqueDdsCount)==12 &&
+              offsetof(wcb::TextureInput,sha256)==16);
+static_assert(sizeof(wcb::ContactPin)==8 && offsetof(wcb::ContactPin,b)==4);
+static_assert(sizeof(wcb::PageDataHeader)==32 && offsetof(wcb::PageDataHeader,blobBytes)==24);
+static_assert(sizeof(ClusterPages::BvhNode)==192 && sizeof(ClusterPages::PageHeader)==48);
 
 constexpr char     magic[4]    = {'G','W','C','B'};
 constexpr uint32_t maxSections = 16;
@@ -44,10 +50,14 @@ constexpr char     what[]      = "cooked chunk";
 
 enum Section : uint32_t {
   Positions=1, Features=2, Triangles=3, Materials=4, Strings=5,
-  Clusters=6, Groups=7, Indices=8, VertexIndices=9, VertexRefs=10, SectionEnd=11
+  Clusters=6, Groups=7, Indices=8, VertexIndices=9, VertexRefs=10, TextureInput=11, Contacts=12,
+  BvhNodes=13, PageHeaders=14, PageData=15, SectionEnd=16
   };
-constexpr uint32_t baseSections = Strings;
-constexpr uint32_t currentSections = SectionEnd-1;
+constexpr uint32_t baseSections         = Strings;
+constexpr uint32_t oldHierarchySections = VertexRefs;
+constexpr uint32_t v5Sections           = TextureInput;
+constexpr uint32_t v6Sections           = Contacts;
+constexpr uint32_t currentSections      = SectionEnd-1;
 
 constexpr wcb::SectionSpec specs[] = {
   {"positions",sizeof(wcb::Position)},
@@ -60,6 +70,11 @@ constexpr wcb::SectionSpec specs[] = {
   {"local indices",1},
   {"vertex indices",sizeof(uint32_t)},
   {"vertex refs",sizeof(wcb::VertexRef)},
+  {"texture input",sizeof(wcb::TextureInput)},
+  {"contacts",sizeof(wcb::ContactPin)},
+  {"bvh nodes",sizeof(ClusterPages::BvhNode)},
+  {"page headers",sizeof(ClusterPages::PageHeader)},
+  {"page data",1},
   };
 static_assert(std::size(specs)==currentSections);
 
@@ -287,13 +302,27 @@ void checkChunkPrologue(std::span<const uint8_t> bytes, uint64_t fileSize, const
   wcb::checkPrologueImpl(bytes,fileSize,magic,wcb::Version,wcb::LegacyVersion,wcb::HeaderSize,alignof(uint32_t),what,name);
   }
 
+uint32_t sectionCountForVersion(uint32_t version) {
+  if(version==wcb::LegacyVersion)
+    return baseSections;
+  if(version<5u)
+    return oldHierarchySections;
+  if(version<wcb::MinHierarchyVersion)
+    return v5Sections;
+  if(version<wcb::Version)
+    return v6Sections;
+  return currentSections;
+  }
+
 std::vector<wcb::SectionView> chunkDirectory(std::span<const uint8_t> bytes, uint64_t fileSize, const std::string& name) {
   const auto* b = bytes.data();
-  const bool hierarchyLayout = wcb::le32(b+4)>=wcb::OldHierarchyVersion;
+  const uint32_t version = wcb::le32(b+4);
+  const bool hierarchyLayout = version>=wcb::OldHierarchyVersion;
+  const uint32_t expectedSections = sectionCountForVersion(version);
   const auto offset   = wcb::le64(b+128);
   if(hierarchyLayout && offset!=wcb::HeaderSize)
     wcb::reject(what,name,"directory","the hierarchy layout requires the directory immediately after the header");
-  const auto sectionSpecs = std::span<const wcb::SectionSpec>(specs,hierarchyLayout ? currentSections : baseSections);
+  const auto sectionSpecs = std::span<const wcb::SectionSpec>(specs,expectedSections);
   auto sections = wcb::readDirectoryImpl(bytes,fileSize,wcb::HeaderSize,wcb::le32(b+124),offset,sectionSpecs,what,name);
   if(hierarchyLayout) {
     uint64_t end = 0;
@@ -355,18 +384,63 @@ void checkHierarchy(const CookedChunk& chunk, const std::string& name) {
 
 }
 
+ClusterPages::Asset buildChunkClusterPages(std::span<const wcb::Position> positions,
+                                           std::span<const wcb::Feature> features,
+                                           const wcb::HierarchyView& hierarchy,
+                                           std::span<const ClusterLod::Point> positionSmoothNormals,
+                                           std::span<const float> materialMaxDisplacementCm) {
+  if(hierarchy.clusters.empty())
+    return {};
+  ClusterLod::Graph graph;
+  graph.vertices.resize(hierarchy.vertices.size());
+  std::vector<ClusterLod::Point> graphSmoothNormals;
+  if(!positionSmoothNormals.empty()) {
+    if(positionSmoothNormals.size()!=positions.size())
+      throw std::invalid_argument("buildChunkClusterPages: positionSmoothNormals size mismatch");
+    graphSmoothNormals.resize(hierarchy.vertices.size());
+    }
+  for(size_t i=0; i<hierarchy.vertices.size(); ++i) {
+    const auto& ref = hierarchy.vertices[i];
+    const auto& p   = positions[ref.position];
+    const auto& f   = features[ref.feature];
+    graph.vertices[i] = {{p.x,p.y,p.z},{f.nx,f.ny,f.nz},{f.u,f.v},f.light};
+    if(!graphSmoothNormals.empty())
+      graphSmoothNormals[i] = positionSmoothNormals[ref.position];
+    }
+  graph.vertexIndices.assign(hierarchy.vertexIndices.begin(),hierarchy.vertexIndices.end());
+  graph.indices.assign(hierarchy.indices.begin(),hierarchy.indices.end());
+  graph.clusters.assign(hierarchy.clusters.begin(),hierarchy.clusters.end());
+  graph.groups.assign(hierarchy.groups.begin(),hierarchy.groups.end());
+  return ClusterPages::build(graph, ClusterPages::BuildOptions{
+    .minPositionStep           = ClusterPages::DefaultWorldPositionStep,
+    .minUvStep                 = ClusterPages::MinUvStep,
+    .fixedPositionStep         = true,
+    .materialMaxDisplacementCm = materialMaxDisplacementCm,
+    .smoothNormals             = graphSmoothNormals,
+    });
+  }
+
 std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t version) {
   using wcb::count32;
-  if(version!=wcb::Version && version!=wcb::LegacyVersion)
+  if(version!=wcb::Version && version!=wcb::MinHierarchyVersion && version!=wcb::LegacyVersion)
     throw std::runtime_error("cooked chunk: cannot write version "+std::to_string(version));
-  const bool withHierarchy = version==wcb::Version;
-  const uint32_t sectionCount = withHierarchy ? currentSections : baseSections;
+  const bool withHierarchy = version>=wcb::MinHierarchyVersion;
+  const bool withPages     = version==wcb::Version;
+  ClusterPages::Asset builtPages;
+  const ClusterPages::Asset* pagesPtr = &data.clusterPages;
+  if(withPages && data.clusterPages.empty() && !data.hierarchy.clusters.empty()) {
+    builtPages = buildChunkClusterPages(data.positions,data.features,data.hierarchy);
+    pagesPtr = &builtPages;
+    }
+  const uint32_t sectionCount = sectionCountForVersion(version);
   const auto& h = data.header;
   wcb::Writer w;
   w.out.reserve(wcb::HeaderSize+wcb::EntrySize*sectionCount+data.positions.size()*sizeof(wcb::Position)+
                 data.features.size()*sizeof(wcb::Feature)+data.triangles.size()*sizeof(wcb::Triangle)+
                 data.materials.size()*(sizeof(wcb::Material)+64)+wcb::SectionAlign*sectionCount+
-                (withHierarchy ? data.hierarchy.byteSize() : 0));
+                (withHierarchy ? data.hierarchy.byteSize()+sizeof(wcb::TextureInput)+
+                                 data.contacts.size()*sizeof(wcb::ContactPin) : 0)+
+                (withPages ? pagesPtr->totalByteSize()+sizeof(wcb::PageDataHeader)+32 : 0));
   for(const auto c:magic)
     w.u8(uint8_t(c));
   w.u32(version);
@@ -452,6 +526,64 @@ std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t ver
         w.u32(ref.feature);
         }
       });
+    w.section(TextureInput,sizeof(wcb::TextureInput),1,"texture input",[&] {
+      const auto& ti = data.textureInput;
+      w.u32(ti.flags);
+      w.u32(ti.materialCount);
+      w.u32(ti.lockedCount);
+      w.u32(ti.opaqueDdsCount);
+      for(const auto b:ti.sha256)
+        w.u8(b);
+      });
+    w.section(Contacts,sizeof(wcb::ContactPin),data.contacts.size(),"contacts",[&] {
+      for(const auto& pin:data.contacts) {
+        w.u32(pin.a);
+        w.u32(pin.b);
+        }
+      });
+    if(withPages) {
+      const auto& cp = *pagesPtr;
+      w.section(BvhNodes,sizeof(ClusterPages::BvhNode),cp.bvhNodes.size(),"bvh nodes",[&] {
+        if(!cp.bvhNodes.empty()) {
+          const auto* raw = reinterpret_cast<const uint8_t*>(cp.bvhNodes.data());
+          w.out.insert(w.out.end(),raw,raw+cp.bvhNodes.size()*sizeof(ClusterPages::BvhNode));
+          }
+        });
+      w.section(PageHeaders,sizeof(ClusterPages::PageHeader),cp.pages.size(),"page headers",[&] {
+        if(!cp.pages.empty()) {
+          const auto* raw = reinterpret_cast<const uint8_t*>(cp.pages.data());
+          w.out.insert(w.out.end(),raw,raw+cp.pages.size()*sizeof(ClusterPages::PageHeader));
+          }
+        });
+      if(cp.empty()) {
+        w.section(PageData,1,0,"page data",[&] {});
+        } else {
+        const size_t metaBytes = sizeof(wcb::PageDataHeader) +
+                                 cp.groupChildPage.size()*sizeof(uint32_t) +
+                                 cp.pageDeps.size()*sizeof(uint32_t);
+        const size_t blobOffset = (metaBytes + wcb::SectionAlign - 1u) & ~size_t(wcb::SectionAlign - 1u);
+        const size_t totalBytes = blobOffset + cp.pageBlob.size();
+        w.section(PageData,1,totalBytes,"page data",[&] {
+          wcb::PageDataHeader pdh {};
+          pdh.positionStep  = cp.positionStep;
+          pdh.rootPageCount = cp.rootPageCount;
+          pdh.clusterCount  = cp.clusterCount;
+          pdh.groupCount    = count32(cp.groupChildPage.size(),"group child pages");
+          pdh.depCount      = count32(cp.pageDeps.size(),"page deps");
+          pdh.blobOffset    = count32(blobOffset,"page blob offset");
+          pdh.blobBytes     = count32(cp.pageBlob.size(),"page blob bytes");
+          const auto* hRaw = reinterpret_cast<const uint8_t*>(&pdh);
+          w.out.insert(w.out.end(),hRaw,hRaw+sizeof(pdh));
+          for(uint32_t g:cp.groupChildPage)
+            w.u32(g);
+          for(uint32_t d:cp.pageDeps)
+            w.u32(d);
+          for(size_t pad = metaBytes; pad < blobOffset; ++pad)
+            w.u8(0);
+          w.out.insert(w.out.end(),cp.pageBlob.begin(),cp.pageBlob.end());
+          });
+        }
+      }
     }
   w.put64(fileSizeAt,w.out.size());
   return std::move(w.out);
@@ -518,13 +650,73 @@ CookedChunk CookedChunk::openRecords(std::span<const uint8_t> bytes, const std::
   for(size_t i=0;i<nm;++i)
     if(!wcb::materialStringsFit(c.materialSpan[i],c.stringSpan.size()))
       wcb::reject(what,name,"materials","material "+std::to_string(i)+" has a string past the string section");
-  if(readHierarchy && c.formatVersion==wcb::Version) {
+  if(readHierarchy && c.formatVersion>=wcb::MinHierarchyVersion) {
     c.hierarchyView.vertices      = wcb::view<wcb::VertexRef>(bytes,sections[VertexRefs-1]);
     c.hierarchyView.clusters      = wcb::view<ClusterLod::Cluster>(bytes,sections[Clusters-1]);
     c.hierarchyView.groups        = wcb::view<ClusterLod::Group>(bytes,sections[Groups-1]);
     c.hierarchyView.vertexIndices = wcb::view<uint32_t>(bytes,sections[VertexIndices-1]);
     c.hierarchyView.indices       = wcb::view<uint8_t>(bytes,sections[Indices-1]);
     checkHierarchy(c,name);
+    const auto tiSpan = wcb::view<wcb::TextureInput>(bytes,sections[TextureInput-1]);
+    if(tiSpan.size()!=1)
+      wcb::reject(what,name,"texture input","expected 1 record, got "+std::to_string(tiSpan.size()));
+    const auto& ti = tiSpan.front();
+    if((ti.flags & ~wcb::TextureIndexPresent)!=0u)
+      wcb::reject(what,name,"texture input","unknown flags "+std::to_string(ti.flags));
+    if(ti.materialCount!=c.materialSpan.size())
+      wcb::reject(what,name,"texture input","material count "+std::to_string(ti.materialCount)+
+                  " disagrees with chunk's "+std::to_string(c.materialSpan.size()));
+    if(ti.lockedCount>ti.materialCount || ti.opaqueDdsCount>ti.materialCount-ti.lockedCount)
+      wcb::reject(what,name,"texture input","locked or opaque DDS count exceeds material count");
+    c.textureInputRecord = ti;
+    c.hasTextureInputRecord = true;
+    const auto contactSpan = wcb::view<wcb::ContactPin>(bytes,sections[Contacts-1]);
+    for(size_t i=0;i<contactSpan.size();++i) {
+      const auto& pin = contactSpan[i];
+      const bool validPos = pin.a<nv && pin.b==wcb::None;
+      const bool validEdge = pin.a<pin.b && pin.b<nv;
+      if(!validPos && !validEdge)
+        wcb::reject(what,name,"contacts","contact pin "+std::to_string(i)+" has invalid position indices");
+      if(i>0) {
+        const auto& prev = contactSpan[i-1];
+        if(prev.a>pin.a || (prev.a==pin.a && prev.b>=pin.b))
+          wcb::reject(what,name,"contacts","contact pins must be strictly sorted and unique");
+        }
+      }
+    c.contactSpan = contactSpan;
+    if(c.formatVersion==wcb::Version) {
+      c.bvhNodeSpan    = wcb::view<ClusterPages::BvhNode>(bytes,sections[BvhNodes-1]);
+      c.pageHeaderSpan = wcb::view<ClusterPages::PageHeader>(bytes,sections[PageHeaders-1]);
+      const auto& pageSec = sections[PageData-1];
+      if(c.hierarchyView.clusters.empty()) {
+        if(!c.bvhNodeSpan.empty() || !c.pageHeaderSpan.empty() || pageSec.count!=0u)
+          wcb::reject(what,name,"page data","empty chunk must not carry cluster pages");
+        } else {
+        if(pageSec.count<sizeof(wcb::PageDataHeader))
+          wcb::reject(what,name,"page data","truncated page data header");
+        const auto pageBytes = bytes.subspan(size_t(pageSec.offset),pageSec.count);
+        wcb::PageDataHeader pdh {};
+        std::memcpy(&pdh,pageBytes.data(),sizeof(pdh));
+        const uint64_t metaEnd = uint64_t(sizeof(wcb::PageDataHeader)) +
+                                 uint64_t(pdh.groupCount)*sizeof(uint32_t) +
+                                 uint64_t(pdh.depCount)*sizeof(uint32_t);
+        if(pdh.groupCount!=c.hierarchyView.groups.size() || pdh.clusterCount!=c.hierarchyView.clusters.size() ||
+           pdh.blobOffset<metaEnd || (pdh.blobOffset%wcb::SectionAlign)!=0u ||
+           uint64_t(pdh.blobOffset)+pdh.blobBytes!=pageBytes.size())
+          wcb::reject(what,name,"page data","invalid page data layout");
+        c.pageDataHead = pdh;
+        c.pageBlobOffsetInFile = pageSec.offset + pdh.blobOffset;
+        c.groupChildPageSpan = {reinterpret_cast<const uint32_t*>(pageBytes.data()+sizeof(wcb::PageDataHeader)),
+                                pdh.groupCount};
+        c.pageDepSpan = {reinterpret_cast<const uint32_t*>(pageBytes.data()+sizeof(wcb::PageDataHeader)+
+                                                           size_t(pdh.groupCount)*sizeof(uint32_t)),
+                         pdh.depCount};
+        c.pageBlobSpan = pageBytes.subspan(pdh.blobOffset,pdh.blobBytes);
+        c.hasClusterPagesData = true;
+        if(!ClusterPages::validate(c.toClusterPagesAsset()))
+          wcb::reject(what,name,"page data","cluster pages validation failed");
+        }
+      }
     }
   return c;
   }
@@ -558,19 +750,24 @@ CookedChunk CookedChunk::read(const std::filesystem::path& path, bool readHierar
   extend(std::min(fileSize,size_t(wcb::HeaderSize)),"header");
   checkChunkPrologue(*bytes,fileSize,name);
   const auto version = wcb::le32(bytes->data()+4);
-  if(version==wcb::LegacyVersion || (version==wcb::Version && readHierarchy)) {
+  if(version==wcb::LegacyVersion || (version>=wcb::MinHierarchyVersion && readHierarchy)) {
     extend(fileSize,"sections");
     const std::span<const uint8_t> view(*bytes);
-    return openRecords(view,name,std::move(bytes),chunkDirectory(view,fileSize,name),readHierarchy);
+    auto out = openRecords(view,name,std::move(bytes),chunkDirectory(view,fileSize,name),readHierarchy);
+    out.sourcePath = path;
+    return out;
     }
 
-  const size_t directoryEnd = wcb::HeaderSize + currentSections*wcb::EntrySize;
+  const uint32_t sectionCount = sectionCountForVersion(version);
+  const size_t directoryEnd = wcb::HeaderSize + size_t(sectionCount)*wcb::EntrySize;
   extend(std::min(fileSize,directoryEnd),"directory");
   const auto sections = chunkDirectory(*bytes,fileSize,name);
   const auto& strings = sections[Strings-1];
   extend(size_t(strings.offset)+strings.count,"base sections");
   const std::span<const uint8_t> view(bytes->data(),bytes->size());
-  return openRecords(view,name,std::move(bytes),sections,false);
+  auto out = openRecords(view,name,std::move(bytes),sections,false);
+  out.sourcePath = path;
+  return out;
   }
 
 std::string_view CookedChunk::string(const wcb::StringRef& ref) const {
@@ -579,6 +776,22 @@ std::string_view CookedChunk::string(const wcb::StringRef& ref) const {
 
 asset::Material CookedChunk::material(size_t i) const {
   return wcb::readMaterial(materialSpan[i],stringSpan);
+  }
+
+ClusterPages::Asset CookedChunk::toClusterPagesAsset() const {
+  ClusterPages::Asset asset;
+  if(!hasClusterPagesData)
+    return asset;
+  asset.positionStep  = pageDataHead.positionStep;
+  asset.rootPageCount = pageDataHead.rootPageCount;
+  asset.clusterCount  = pageDataHead.clusterCount;
+  asset.groups.assign(hierarchyView.groups.begin(),hierarchyView.groups.end());
+  asset.groupChildPage.assign(groupChildPageSpan.begin(),groupChildPageSpan.end());
+  asset.bvhNodes.assign(bvhNodeSpan.begin(),bvhNodeSpan.end());
+  asset.pages.assign(pageHeaderSpan.begin(),pageHeaderSpan.end());
+  asset.pageDeps.assign(pageDepSpan.begin(),pageDepSpan.end());
+  asset.pageBlob.assign(pageBlobSpan.begin(),pageBlobSpan.end());
+  return asset;
   }
 
 std::array<uint8_t,32> sha256Bytes(std::span<const uint8_t> bytes) {

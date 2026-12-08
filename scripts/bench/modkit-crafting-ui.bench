@@ -1,0 +1,29 @@
+# Modkit CraftingMenu 3D preview & crafting flow visual verification.
+# Run via: python3 scripts/check_modkit_ui.py
+# @timeout 180
+seed 42
+overlay off
+cheat god
+set time 10 2
+goto NW_CITY_SMITH_ANVIL
+give ItMiSwordRaw 4
+wait 400
+ui on
+modui craft-open BSANVIL
+wait 500
+modui craft-status require-preview
+shot craft_ready
+wait 150
+modui craft-exec
+wait 450
+shot craft_after_1
+wait 150
+modui craft-exec
+wait 450
+shot craft_empty
+wait 150
+modui craft-close
+modui assert-item ember_smithing:ember_blade 2
+modui assert-item gothic:itmiswordraw 0
+modui save 7
+wait 2000

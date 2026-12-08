@@ -23,11 +23,11 @@ bool vsmProjectSphere(const mat4 viewProject, const vec4 sphere, out vec4 aabb, 
   return true;
   }
 
-// The box of vsmProjectSphere in the units of the page table of a mip
-vec4 vsmPageTableBox(vec4 aabb, uint mip) {
-  aabb /= (1u << mip);
+// The box of vsmProjectSphere in the units of the page table of a mip, aligned to the world page grid
+vec4 vsmPageTableBox(vec4 aabb, uint mip, ivec2 pageOrigin) {
+  aabb /= float(1u << mip);
   aabb = aabb*0.5+0.5; // [0..1]
-  return aabb*VSM_PAGE_TBL_SIZE;
+  return aabb*VSM_PAGE_TBL_SIZE + vsmMipPageBias(int(mip), pageOrigin).xyxy;
   }
 
 // The box in the units of the page table touches the entry's rect of sz pages at page.xy

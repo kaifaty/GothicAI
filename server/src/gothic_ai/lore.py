@@ -213,6 +213,8 @@ async def extract(
     book: PlaceBook,
     people: dict[str, Person],
     llm: LLMBackend,
+    *,
+    instructions: str = INSTRUCTIONS,
 ) -> list[dict[str, Any]]:
     """The facts of one npc, checked: its own dialogs, places and people of the lists given, no more than
     FACTS_MAX. A broken answer is asked once more."""
@@ -226,7 +228,7 @@ async def extract(
     got: list[Any] | None = None
     for attempt in (1, 2):
         answer = ""
-        async for ev in llm.stream(instructions=INSTRUCTIONS, messages=[Message("user", ask)]):
+        async for ev in llm.stream(instructions=instructions, messages=[Message("user", ask)]):
             if isinstance(ev, TextDelta):
                 answer += ev.text
         got = _parse(answer)
@@ -281,6 +283,7 @@ async def build(
     done: dict[str, list[dict[str, Any]]] | None = None,
     save: Callable[[dict[str, list[dict[str, Any]]]], None] | None = None,
     concurrency: int = CONCURRENCY,
+    instructions: str = INSTRUCTIONS,
 ) -> dict[str, list[dict[str, Any]]]:
     """The facts of these npc's, CONCURRENCY at a time; those `done` are kept, and each one written as it
     comes (`save`): a long run picks up where it stopped."""
@@ -290,7 +293,7 @@ async def build(
 
     async def one(npc: str) -> None:
         async with gate:
-            got = await extract(npc, graph, book, people, llm)
+            got = await extract(npc, graph, book, people, llm, instructions=instructions)
         facts[npc] = got
         log.info("lore: %s, %d fact(s) (%d of %d)", npc, len(got), len(facts), len(npcs))
         if save is not None:
@@ -325,6 +328,10 @@ class Fact:
     who: tuple[str, ...]
     ru: str
     en: str
+
+    @property
+    def text(self) -> str:
+        return self.en or self.ru  # Older world packs may supply only the original text.
 
 
 def npc_pos(
@@ -364,9 +371,9 @@ class Lore:
             npc.upper(): [
                 Fact(
                     npc.upper(),
-                    f["dialog"],
+                    str(f.get("dialog") or ""),
                     f.get("place"),
-                    tuple(f.get("who", ())),
+                    tuple(str(w).upper() for w in f.get("who", ())),
                     f["ru"],
                     f.get("en", ""),
                 )
@@ -374,7 +381,20 @@ class Lore:
             ]
             for npc, items in data.get("npcs", {}).items()
         }
+        self.world_facts: list[Fact] = [
+            Fact(
+                "*",
+                str(f.get("dialog") or ""),
+                f.get("place"),
+                tuple(str(w).upper() for w in f.get("who", ())),
+                f["ru"],
+                f.get("en", ""),
+            )
+            for f in data.get("world_facts", ())
+            if isinstance(f, dict) and f.get("ru")
+        ]
         self.names: dict[str, str] = {k.upper(): str(v) for k, v in data.get("names", {}).items()}
+        self.names_en = {k.upper(): str(v) for k, v in data.get("names_en", {}).items()}
 
     @classmethod
     def load(
@@ -396,15 +416,18 @@ class Lore:
 
     def known(self, npc: str) -> list[Fact]:
         """Its facts it knows now (Knowledge's latest view of it): their dialogs told, or open for sure by
-        the story. Not one that waits for the hero to bring something: Cavalorn does not know the ornament
-        is with the paladins until the hero has got it from Hagen."""
+        the story, plus unconditional WorldPack facts (``dialog == ""``). Not one that waits for the hero to
+        bring something: Cavalorn does not know the ornament is with the paladins until the hero has got it
+        from Hagen."""
         npc = npc.upper()
-        facts = self.facts.get(npc, [])
-        view = self.knowledge.views.get(npc) if self.knowledge is not None else None
-        if not facts or view is None:
+        facts = [*self.facts.get(npc, []), *self.world_facts]
+        if not facts:
             return []
+        view = self.knowledge.views.get(npc) if self.knowledge is not None else None
+        if view is None:
+            return [f for f in facts if not f.dialog]
         dialogs = {t.node.id for t in view.told} | {t.node.id for t in view.open if t.sure}
-        return [f for f in facts if f.dialog in dialogs]
+        return [f for f in facts if not f.dialog or f.dialog in dialogs]
 
     def of_place(self, npc: str, place: str) -> list[Fact]:
         return [f for f in self.known(npc) if f.place == place]
@@ -441,14 +464,14 @@ class Lore:
             place = self.book.get(f.place) if self.book is not None and f.place else None
             if place is not None and here is not None:
                 d = self.book.distance(place, here) if self.book is not None else d
-            if any(w in seen for w in f.who):
+            if any(w in seen for w in f.who) or (not f.dialog and f.place is None and not f.who):
                 d = min(d, 0.0)
             if d <= SHOWN_CM:
                 shown.append((d, f))
         if not shown:
             return None
-        lines = [f"- {f.ru}" for _, f in sorted(shown, key=lambda df: df[0])[:SHOWN_MAX]]
-        return "Что ты знаешь о местах и людях вокруг:\n" + "\n".join(lines)
+        lines = [f"- {f.text}" for _, f in sorted(shown, key=lambda df: df[0])[:SHOWN_MAX]]
+        return "What you know about nearby places and people:\n" + "\n".join(lines)
 
     def recall(self, npc: str, query: str) -> str | None:
         """Its facts the query's words meet, of their places' names too."""
@@ -457,14 +480,14 @@ class Lore:
             return None
         scored = []
         for i, f in enumerate(self.known(npc)):
-            text = f.ru
+            text = f"{f.text} {f.ru}"
             if self.book is not None and f.place and (p := self.book.get(f.place)) is not None:
-                text += " " + p.ru
+                text += f" {p.en} {p.ru}"
             score = len(words & roots(text))
             if score:
                 scored.append((-score, i, f))
         if not scored:
             return None
-        return "Ты знаешь о местах и людях:\n" + "\n".join(
-            f"- {f.ru}" for _, _, f in sorted(scored)[:RECALLED]
+        return "You know this about local places and people:\n" + "\n".join(
+            f"- {f.text}" for _, _, f in sorted(scored)[:RECALLED]
         )

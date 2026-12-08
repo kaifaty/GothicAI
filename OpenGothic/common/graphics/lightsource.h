@@ -24,8 +24,18 @@ class LightSource final {
     const Tempest::Vec3& position() const { return pos; }
 
     float                range() const { return rgn; }
+    float                maxRange() const {
+      float m = std::max(rgn, curRgn);
+      for(float s : rangeAniScale)
+        m = std::max(m, rgn*s);
+      return m;
+      }
+    float                flickerJitter() const { return flickerJitterCm; }
     void                 setRange(float r);
     void                 setRange(const std::vector<float>& rangeAniScale, float base, float fps, bool smooth);
+    void                 setBaseSourceSize(float cm) { baseSourceSize = cm; }
+    float                baseSourceRadius() const { return baseSourceSize; }
+    float                currentSourceSize() const;
 
     void                 setEnabled(bool e);
 
@@ -62,12 +72,14 @@ class LightSource final {
     uint64_t           timeOff = 0;
 
     std::vector<float> rangeAniScale;
-    uint64_t           rangeAniFPSInv = 0;
+    uint64_t           rangeAniFPSInv  = 0;
+    float              rangeAniInvFpsF = 0.f;
     bool               rangeSmooth = false;
     bool               keysOnce    = false; // the range and colour keys play once and hold the last (an own effect's fire)
 
     std::vector<Tempest::Vec3> colorAniList;
     uint64_t                   colorAniListFpsInv = 0;
+    float                      colorAniInvFpsF    = 0.f;
     bool                       colorSmooth = false;
 
     Tempest::Vec3      curClr;
@@ -77,6 +89,8 @@ class LightSource final {
     PfxMotion::Flicker flicker;
     float              flickerJitterCm = 0;
     float              flickerSwayHz   = 0;
+    float              curFlickerScale = 1.f;
+    float              baseSourceSize  = 6.f; // cm, VobLayer::DefaultLightSourceCm
 
     bool               enable = true;
   };

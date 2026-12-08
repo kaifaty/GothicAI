@@ -27,8 +27,8 @@ enum Part : uint32_t {
   PartCover       = 256, // the meadow's own ground painted by its cover: sward green, earth red (grass_layers.glsl)
   PartBands       = 512, // the ground of the grass painted by the bands of its distance (grassPaintFarBand), the
                          // blades as they are; with PartHide the whole ground (reports/engine/2026-11-18-grass-volume)
-  // 1024 and 2048 took back parts of a palette the blades of a ground with its own layers had for one round
-  // (reports/engine/2026-11-14-meadow-ground, "Что отняло жизнь": the table was made with them); unused since
+  // Bit 10 (1024): disable lush velvet ground bounce & 2D far-hill wind waves (OPENGOTHIC_GRASS_VELVET_GROUND=0)
+  PartVelvetGround = 1024,
   PartLayers      = 4096, // a ground with its own layers as a painted ground: no layers, its blades as there
   PartCells       = 8192, // with the mask's paint (1+64+128): squares of 0.5 m in red, of 5 m in green, by the world's x and z
   PartTrack       = 16384, // a road with `track` as with its `verge` alone: the painted road and the strip (grass_track.glsl)
@@ -78,6 +78,103 @@ inline bool orderOff() {
 inline bool squaresOff() {
   static const bool value = [] {
     const char* e = std::getenv("OPENGOTHIC_GRASS_SQUARES");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// The measures of reports/render-features/2026-12-05-grass-shape-opt, each with its own switch for the pair of its
+// measure. OPENGOTHIC_GRASS_PLAIN=0: plain blades go through the shader of the ears and flora (with `discard`), as
+// before the split
+inline bool plainOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_PLAIN");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_SQUARE_LINKS=0: the links of a blade are its cell's, not its 2 m square's
+inline bool squareLinksOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_SQUARE_LINKS");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_TIGHT=0: a square's view box and its nearest point as before: the cell's margin and reach on
+// every side, the distance along the ground less a metre
+inline bool tightOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_TIGHT");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_BLADE_TEX=0: plain grass blades skip the PBR blade atlas (albedo/normal/ORM) and fall back to
+// purely procedural shading (reports/render-features/2026-12-06-grass-pbr-flora)
+inline bool bladeTexOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_BLADE_TEX");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_FLORA_3D=0: wildflowers & meadow forbs fall back to procedural 2D SDF cards instead of
+// 3D crossed curved bouquets mapped to the Blender Cycles-baked PBR flora atlas.
+inline bool flora3dOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_FLORA_3D");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_CLUMP_FOLD=0: disable GPU 3x/2x multi-blade clump folding in the near 0..14 m meadow ring
+// (reports/render-features/2026-12-06-grass-lush-sea)
+inline bool clumpFoldOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_CLUMP_FOLD");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_VELVET_GROUND=0: disable near chlorophyll turf bounce and 2D wind-wave velvet sheen on far hills
+inline bool velvetGroundOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_VELVET_GROUND");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_FLORA_MESH=0: disable true 3D volumetric flora meshes (flowers, ferns, cattails) in the near ring
+// (reports/render-features/2026-12-07-volumetric-plants)
+inline bool floraMeshOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_FLORA_MESH");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_VBLADE=0: flatten physical 3D V-trough cross-section on macro grass blades back to 2D ribbons
+inline bool vBladeOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_VBLADE");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_CARPET=0: disable the near volumetric carpet slices under the meadow's grass (grass_layers.glsl)
+inline bool carpetOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_CARPET");
     return e!=nullptr && e[0]=='0' && e[1]=='\0';
     }();
   return value;

@@ -8,9 +8,8 @@
 #include "definitionjson.h"
 #include "execcore.h"
 #include "exprjson.h"
-#include "game/definitions/stockstoryprograms.h"
-#include "game/gamescript.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
 #include "resources.h"
 #include "world/world.h"
 
@@ -25,7 +24,7 @@ struct PreparedQueries {
   std::map<std::string,ExprP,std::less<>> conditions;
   };
 
-PreparedQueries readPreparedQueries() {
+PreparedQueries readPreparedQueries(std::string_view expectedSha256) {
   using namespace DefinitionJson;
   const auto path = Resources::baseDir()/"storygraph"/"story.json";
   if(!std::filesystem::exists(path))
@@ -34,7 +33,7 @@ PreparedQueries readPreparedQueries() {
   const auto graph = DefinitionJson::read(path);
   const auto& sources = at(graph,"sources");
   require(integer(at(graph,"version"))==1 &&
-          string(at(sources,"program_native_sha256"))==StockStoryPrograms::stockProgram,
+          string(at(sources,"program_native_sha256"))==expectedSha256,
           "prepared story graph differs from the active stock program");
 
   const auto& functions = at(graph,"functions");
@@ -133,7 +132,7 @@ class Query final {
         case Expr::Sym:
           if(auto id = host.symbolIndex(e.name))
             return Value::integer(*id);
-          return fail("no symbol " + e.name);
+          return fail("no symbol " + storygraph::ident(e.name));
         case Expr::Param:
           if(e.index<0 || size_t(e.index)>=params.size())
             return fail("no parameter " + std::to_string(e.index));
@@ -169,13 +168,13 @@ class Query final {
           return fail("script functions nested too deep");
         const auto entry = helpers.find(e.name);
         if(entry==helpers.end() || !entry->second.body || !entry->second.notLifted.empty())
-          return fail("script function not lifted: " + e.name);
+          return fail("script function not lifted: " + storygraph::ident(e.name));
         helper = &entry->second;
         }
       else {
         fn = host.findFunction(e.name);
         if(!fn || !host.acceptsCall(e.name,true))
-          return fail("no engine function " + e.name);
+          return fail("no engine function " + storygraph::ident(e.name));
         if(fn->parameters.size()!=e.args.size())
           return fail("wrong argument count: " + e.str());
         }
@@ -187,7 +186,7 @@ class Query final {
         if(!value)
           return std::nullopt;
         if(fn && value->type!=fn->parameters[i])
-          return fail("argument " + std::to_string(i) + " of " + e.name + " has the wrong type");
+          return fail("argument " + std::to_string(i) + " of " + storygraph::ident(e.name) + " has the wrong type");
         args.push_back(std::move(*value));
         }
       return helper!=nullptr ? eval(*helper->body,args,depth+1) : host.invoke(e.name,args,why);
@@ -241,9 +240,9 @@ StoryRuntime::StoryRuntime(std::function<std::string(const std::string&,const st
 
 StoryRuntime::~StoryRuntime() = default;
 
-GameScript* StoryRuntime::script() const {
-  World* w = Gothic::inst().world();
-  return w!=nullptr ? &w->script() : nullptr;
+IStoryScriptHost* StoryRuntime::script() const {
+  World* w = GameHost::inst().activeWorld();
+  return w!=nullptr ? w->rules().storyHost() : nullptr;
   }
 
 void StoryRuntime::clear() {
@@ -257,7 +256,7 @@ void StoryRuntime::clear() {
   }
 
 std::string StoryRuntime::addVar(const std::string& name, int32_t first) {
-  if(name.rfind(OwnSymbols::Prefix,0)!=0)
+  if(name.rfind(DirectorSymbolPrefix,0)!=0)
     return name + ": a variable of the director's is named DIR_...";
   if(auto* sc = script()) {
     if(auto err = whyNotVar(*sc,name); !err.empty())
@@ -288,11 +287,11 @@ void StoryRuntime::ensureVars() {
     }
   }
 
-std::string StoryRuntime::whyNotVar(GameScript& script, const std::string& name) {
-  if(name.rfind(OwnSymbols::Prefix,0)!=0)
+std::string StoryRuntime::whyNotVar(IStoryScriptHost& script, const std::string& name) {
+  if(name.rfind(DirectorSymbolPrefix,0)!=0)
     return name + ": a variable of the director's is named DIR_...";
-  auto* own = script.ownSymbols().find(name);
-  if(own!=nullptr ? own->kind!=OwnSymbols::Kind::Int : script.storySymbolIndex(name).has_value())
+  const auto own = script.findDirectorSymbol(name);
+  if(own ? own->kind!=IStoryScriptHost::DirectorSymbolKind::Int : script.storySymbolIndex(name).has_value())
     return name + " is taken";
   return {};
   }
@@ -300,14 +299,14 @@ std::string StoryRuntime::whyNotVar(GameScript& script, const std::string& name)
 std::optional<int32_t> StoryRuntime::intOf(const std::string& name) {
   ensureVars();
   if(auto* sc = script())
-    return sc->ownSymbols().intValue(name);
+    return sc->directorIntValue(name);
   return std::nullopt;
   }
 
 bool StoryRuntime::setInt(const std::string& name, int32_t value) {
   ensureVars();
   auto* sc = script();
-  return sc!=nullptr && sc->ownSymbols().setInt(name,value);
+  return sc!=nullptr && sc->setDirectorIntValue(name,value);
   }
 
 void StoryRuntime::ensurePredicates() {
@@ -318,7 +317,7 @@ void StoryRuntime::ensurePredicates() {
   PreparedQueries queries;
   try {
     if(sc->usesVerifiedNpcProgram())
-      queries = readPreparedQueries();
+      queries = readPreparedQueries(sc->stockGameSha256());
     }
   catch(const std::exception& e) {
     Log::e("[story] prepared queries unavailable: ",e.what());
@@ -368,21 +367,21 @@ std::string StoryRuntime::checkExpr(const ExprP& e) {
       case Expr::Var:
       case Expr::Inst:
         if(!host->hasVariable(querySlot(x).name,x.kind==Expr::Inst))
-          error = "no variable " + x.name;
+          error = "no variable " + storygraph::ident(x.name);
         break;
       case Expr::Sym:
         if(!host->symbolIndex(x.name))
-          error = "no symbol " + x.name;
+          error = "no symbol " + storygraph::ident(x.name);
         break;
       case Expr::Call:
         if(const auto fn = host->findFunction(x.name); !fn || !host->acceptsCall(x.name,true))
-          error = "no engine function " + x.name;
+          error = "no engine function " + storygraph::ident(x.name);
         else if(fn->parameters.size()!=x.args.size())
-          error = x.name + " takes " + std::to_string(fn->parameters.size()) + " arguments";
+          error = storygraph::ident(x.name) + " takes " + std::to_string(fn->parameters.size()) + " arguments";
         break;
       case Expr::Fn:
         if(const auto& helper = preparedHelpers.at(x.name); helper.params!=x.args.size())
-          error = x.name + " takes " + std::to_string(helper.params) + " arguments";
+          error = storygraph::ident(x.name) + " takes " + std::to_string(helper.params) + " arguments";
         break;
       default:
         break;
@@ -403,13 +402,13 @@ std::string StoryRuntime::checkProgram(const storygraph::Program& p, size_t argu
     for(const auto& step : steps) {
       if(!error.empty())
         return;
-      if(step.kind==storygraph::Step::Say && !step.line.empty() && Gothic::inst().messageByName(step.line).empty()) {
-        error = "no original line " + step.line;
+      if(step.kind==storygraph::Step::Say && !step.line.empty() && sc->originalMessageName(step.line).empty()) {
+        error = "no original line " + storygraph::ident(step.line);
         return;
         }
       if(step.kind==storygraph::Step::Store && step.target->kind!=Expr::Field &&
          !sc->storySlotWritable(step.target->name)) {
-        error = "store to the constant " + step.target->name;
+        error = "store to the constant " + storygraph::ident(step.target->name);
         return;
         }
       checkContents(step.then);
@@ -440,6 +439,8 @@ std::optional<storygraph::NativeValue> StoryRuntime::evaluate(const ExprP& e, st
     *instanceName = host->instanceName(result->inst);
     if(instanceName->empty())
       *instanceName = "?";
+    else if(!instanceName->starts_with(DirectorSymbolPrefix))
+      *instanceName = storygraph::ident(*instanceName);
     }
   return result;
   }

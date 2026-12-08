@@ -178,6 +178,17 @@ void Effect::tick(uint64_t dt) {
     syncAttachesSingle(pos);
   }
 
+bool Effect::isStatic() const {
+  if(next!=nullptr && !next->isStatic())
+    return false;
+  if(root==nullptr)
+    return true;
+  Vec3 vel = root->emSelfRotVel;
+  if(key!=nullptr)
+    vel = key->emSelfRotVel.value_or(vel);
+  return vel==Vec3();
+  }
+
 void Effect::setActive(bool e) {
   active = e;
   if(next!=nullptr)
@@ -212,6 +223,8 @@ void Effect::setOrigin(Npc* npc) {
   }
 
 void Effect::setObjMatrix(const Tempest::Matrix4x4& mt) {
+  if(isEmpty())
+    return;
   syncAttaches(mt);
   }
 
@@ -371,6 +384,8 @@ void Effect::bindAttaches(const Pose& p, const Skeleton& to) {
   }
 
 void Effect::onCollide(World& world, const VisualFx* root, const Vec3& pos, Npc* npc, Npc* other, int32_t splId) {
+  if(splId>=0)
+    world.applySpellElemental(splId, pos, other);
   if(root==nullptr)
     return;
 

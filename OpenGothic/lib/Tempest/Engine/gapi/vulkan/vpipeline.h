@@ -2,10 +2,13 @@
 
 #include <Tempest/AbstractGraphicsApi>
 #include <Tempest/RenderState>
+#include <array>
+#include <atomic>
 #include <vector>
 #include "vulkan_sdk.h"
 
 #include "gapi/vulkan/vframebuffermap.h"
+#include "gapi/vulkan/vpoolcache.h"
 #include "gapi/vulkan/vshader.h"
 #include "gapi/shaderreflection.h"
 #include "utility/dptr.h"
@@ -23,13 +26,14 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     ~VPipeline();
 
     struct Inst {
+      Inst() = default;
       Inst(VkPipeline val, VkPipelineLayout pLay, size_t stride):val(val),pLay(pLay),stride(stride){}
       Inst(Inst&&)=default;
       Inst& operator = (Inst&&)=default;
 
-      VkPipeline       val;
-      VkPipelineLayout pLay = VK_NULL_HANDLE;
-      size_t           stride;
+      VkPipeline       val    = VK_NULL_HANDLE;
+      VkPipelineLayout pLay   = VK_NULL_HANDLE;
+      size_t           stride = 0;
       };
 
     using Binding    = ShaderReflection::Binding;
@@ -41,8 +45,11 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     LayoutDesc         layout;
     SyncDesc           sync;
 
-    VkPipelineLayout   pipelineLayout = VK_NULL_HANDLE;
-    uint32_t           defaultStride  = 0;
+    VkDescriptorSetLayout           descSetLayout  = VK_NULL_HANDLE;
+    VkPipelineLayout                pipelineLayout = VK_NULL_HANDLE;
+    VPoolCache::BindlessLayoutCache bindlessCache;
+    uint32_t                        defaultStride  = 0;
+    bool                            usesPushDescriptors = false;
 
     bool               canSplitDescriptors() const { return supportsSplitDescriptors; }
     VkPipeline         instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
@@ -60,15 +67,17 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
       };
 
     struct InstDr : Inst {
+      InstDr() = default;
       InstDr(const VkPipelineRenderingCreateInfoKHR& lay, VkPipelineLayout pLay, size_t stride, VkPipeline val):Inst(val,pLay,stride),lay(lay){
         std::memcpy(colorFrm, lay.pColorAttachmentFormats, lay.colorAttachmentCount*sizeof(VkFormat));
         }
-      VkPipelineRenderingCreateInfoKHR lay;
+      VkPipelineRenderingCreateInfoKHR lay = {};
       VkFormat                         colorFrm[MaxFramebufferAttachments] = {};
 
       bool                             isCompatible(const VkPipelineRenderingCreateInfoKHR& dr, VkPipelineLayout pLay, size_t stride) const;
       };
 
+    static constexpr size_t                FastDrCount = 4;
     VDevice&                               device;
     Topology                               tp = Topology::Triangles;
     Tempest::RenderState                   st;
@@ -78,6 +87,8 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     IVec3                                  wgSize = {};
     bool                                   supportsSplitDescriptors = false;
 
+    std::atomic<uint32_t>                  fastDrCount{0};
+    std::array<InstDr, FastDrCount>        fastDr;
     SpinLock                               syncInst;
     std::vector<InstRp>                    instRp;
     std::vector<InstDr>                    instDr;
@@ -119,27 +130,34 @@ class VCompPipeline : public AbstractGraphicsApi::CompPipeline {
     LayoutDesc           layout;
     SyncDesc             sync;
 
-    VkPipelineLayout     pipelineLayout = VK_NULL_HANDLE;
-    VkPipeline           impl           = VK_NULL_HANDLE;
+    VkDescriptorSetLayout           descSetLayout  = VK_NULL_HANDLE;
+    VkPipelineLayout                pipelineLayout = VK_NULL_HANDLE;
+    VPoolCache::BindlessLayoutCache bindlessCache;
+    VkPipeline                      impl           = VK_NULL_HANDLE;
+    bool                            usesPushDescriptors = false;
 
   private:
     struct Inst {
+      Inst()=default;
       Inst(VkPipelineLayout dLay, VkPipeline val):val(val),dLay(dLay){}
       Inst(Inst&&)=default;
       Inst& operator = (Inst&&)=default;
 
       bool                  isCompatible(VkPipelineLayout dLay) const;
 
-      VkPipeline            val;
-      VkPipelineLayout      dLay;
+      VkPipeline            val  = VK_NULL_HANDLE;
+      VkPipelineLayout      dLay = VK_NULL_HANDLE;
       };
 
-    VDevice&           device;
-    IVec3              wgSize;
+    static constexpr size_t FastInstCount = 4;
+    VDevice&                device;
+    IVec3                   wgSize;
 
     Detail::DSharedPtr<const VShader*> shader;
 
-    SpinLock           syncInst;
-    std::vector<Inst>  inst;
+    std::atomic<uint32_t>            fastInstCount{0};
+    std::array<Inst, FastInstCount>  fastInst;
+    SpinLock                         syncInst;
+    std::vector<Inst>                inst;
   };
 }}

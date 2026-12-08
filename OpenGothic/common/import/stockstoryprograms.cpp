@@ -5,6 +5,7 @@
 #include "definitionjson.h"
 #include "npcsnapshot.h"
 #include "programdata.h"
+#include "stocklanguage.h"
 #include "game/definitions/stockstoryprograms.h"
 #include "game/definitions/symbolcatalog.h"
 #include "storygraph/bytecode.h"
@@ -57,15 +58,15 @@ Json writeTable(const T& values, Allocator& alloc, Encode&& encodeValue) {
   return result;
   }
 
-void writeCatalog(const std::filesystem::path& base, const Catalog& catalog) {
+void writeCatalog(const std::filesystem::path& base, std::string_view game, const Catalog& catalog) {
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& alloc = doc.GetAllocator();
   put(doc,"format",text(format,alloc),alloc);
   put(doc,"version",Json(version),alloc);
-  put(doc,"program_sha256",text(stockProgram,alloc),alloc);
+  put(doc,"program_sha256",text(game,alloc),alloc);
   put(doc,"symbols",writeTable(catalog.symbols,alloc,[](auto value) { return Json(value); }),alloc);
   put(doc,"integers",writeTable(catalog.integers,alloc,[](auto value) { return Json(value); }),alloc);
-  put(doc,"strings",writeTable(catalog.strings,alloc,[&](const auto& value) { return text(encode(value),alloc); }),alloc);
+  put(doc,"strings",writeTable(catalog.strings,alloc,[&](const auto& value) { return text(value,alloc); }),alloc);
   Json programs(rapidjson::kArrayType);
   for(const auto& [id,entry] : catalog.programs) {
     Json row(rapidjson::kObjectType);
@@ -84,7 +85,7 @@ void writeCatalog(const std::filesystem::path& base, const Catalog& catalog) {
     programs.PushBack(std::move(row),alloc);
     }
   put(doc,"programs",std::move(programs),alloc);
-  const auto path = section(base);
+  const auto path = section(base,game);
   std::filesystem::create_directories(path.parent_path());
   DefinitionJson::write(path,doc);
   }
@@ -145,7 +146,7 @@ bool sameExpr(const storygraph::ExprP& a, const storygraph::ExprP& b) {
   if(!a || !b)
     return a==b;
   return a->kind==b->kind && a->value==b->value && a->index==b->index && a->name==b->name && a->text==b->text &&
-         std::equal(a->args.begin(),a->args.end(),b->args.begin(),b->args.end(),sameExpr);
+         a->outputKeyEncoding==b->outputKeyEncoding && std::equal(a->args.begin(),a->args.end(),b->args.begin(),b->args.end(),sameExpr);
   }
 
 bool sameSteps(const std::vector<storygraph::Step>& a, const std::vector<storygraph::Step>& b) {
@@ -200,7 +201,7 @@ std::optional<Entry> captureEntry(Catalog& catalog, const DaedalusScript& script
   }
 
 void capturePrograms(Catalog& catalog, DaedalusVm& vm, const storygraph::Bytecode& code,
-                     const std::filesystem::path& base) {
+                     const std::filesystem::path& base, std::string_view game) {
   std::vector<uint32_t> pending;
   const auto addRoot = [&](std::string_view name) {
     if(!name.empty())
@@ -216,7 +217,7 @@ void capturePrograms(Catalog& catalog, DaedalusVm& vm, const storygraph::Bytecod
     });
 
   // Item playback uses the first on_state slot of each prepared constructor.
-  for(const auto& name : BaseImport::itemUseFunctions(base/"definitions"/stockProgram/"items.json"))
+  for(const auto& name : BaseImport::itemUseFunctions(base/"definitions"/game/"items.json"))
     addRoot(name);
 
   // World triggers and MOBSI callbacks are named by the imported VOB data.
@@ -233,7 +234,9 @@ void capturePrograms(Catalog& catalog, DaedalusVm& vm, const storygraph::Bytecod
       if(child!=nullptr)
         visit(visit,*child);
     };
-  for(const auto& dir : std::filesystem::directory_iterator(base/"worlds")) {
+  const auto worldsDir = std::filesystem::is_directory(base/"content"/"worlds")
+                           ? (base/"content"/"worlds") : (base/"worlds");
+  for(const auto& dir : std::filesystem::directory_iterator(worldsDir)) {
     if(!dir.is_directory())
       continue;
     const auto world = WorldData::read(dir.path());
@@ -263,12 +266,14 @@ void capturePrograms(Catalog& catalog, DaedalusVm& vm, const storygraph::Bytecod
 
 void BaseImport::convertStockStoryPrograms(const std::filesystem::path& base) {
   auto source = NpcSnapshot::load(base);
-  if(source.sha256!=stockProgram)
+  const auto* profile = NativeBaseCatalog::gameProfile(source.sha256);
+  if(profile==nullptr)
     return;
   const auto metadata = ProgramData::symbolMetadataPath(base,source.sha256);
   std::filesystem::create_directories(metadata.parent_path());
   ProgramData::writeSymbolMetadata(metadata,source.sha256,source.data);
 
+  storygraph::decodeScriptText(source.data,profile->textEncoding);
   auto script = DaedalusScript::from_program(std::move(source.data));
   std::vector<ScriptSymbolCatalog::Entry> symbols;
   symbols.reserve(script.symbols().size());
@@ -279,19 +284,19 @@ void BaseImport::convertStockStoryPrograms(const std::filesystem::path& base) {
   register_all_script_classes(script);
   DaedalusVm vm(std::move(script),DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
   vm.register_default_external([](const DaedalusSymbol&) {});
-  const storygraph::Bytecode code(vm);
+  const storygraph::Bytecode code(vm,profile->textEncoding);
   Catalog catalog;
   captureTransferConstants(catalog,vm);
-  capturePrograms(catalog,vm,code,base);
+  capturePrograms(catalog,vm,code,base,source.sha256);
   const auto* laresSymbol = vm.find_symbol_by_name("DIA_ADDON_LARES_PATCH_INFO");
   require(laresSymbol!=nullptr && catalog.programs.contains(laresSymbol->index()),"story programs: Lares's function was not captured");
   const auto& lares = catalog.programs.at(laresSymbol->index());
   require(lares.parameters.empty() && lares.returnType==uint32_t(DaedalusDataType::VOID) &&
           lares.calls==std::vector<uint32_t>{catalog.symbols.at("B_GIVEINVITEMS")},
           "story programs: Lares's function or dependencies changed");
-  writeCatalog(base,catalog);
+  writeCatalog(base,source.sha256,catalog);
 
-  const auto actual = StockStoryPrograms::read(base);
+  const auto actual = StockStoryPrograms::read(base,source.sha256);
   require(actual.programs.size()==catalog.programs.size() && actual.symbols==catalog.symbols &&
           actual.strings==catalog.strings && actual.integers==catalog.integers,
           "story programs: catalog differs after reading");

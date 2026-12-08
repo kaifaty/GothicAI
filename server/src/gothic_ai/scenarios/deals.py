@@ -6,9 +6,12 @@ import time
 from typing import Any
 
 from ..brain.reflex import Reflexes
-from ..deals import GOLD, Deals, _parse
+from ..contracts import GOLD
+from ..deal_items import parse_items
+from ..deals import Deals
 from ..dialogue import DialogueManager
 from ..game import GameError, GameLink
+from ..gamedata import session_language
 from ..llm import ToolCall
 from ..protocol import Session
 from ..talk import TalkDesk
@@ -67,6 +70,9 @@ async def deal_window(
         snap = await link.snapshot(seller, fresh=True)
         wares = [i for i in snap.npc.inventory if not i.equipped and i.item != GOLD and i.count > 0]
     ware = wares[0]
+    catalogue = await link.story_state(items=[ware.item])
+    unit_price = catalogue.get("item_values", {}).get(ware.item)
+    check("ware_value", ware.value is not None and unit_price == ware.value, ware.value)
     gold = await has(GOLD)
     if gold > 10:
         await link.story_effect(seller, [{"do": "give", "item": GOLD, "count": gold - 10, "to": "self"}])
@@ -85,12 +91,12 @@ async def deal_window(
 
     for cue, price, reason in (
         ("продай", 50, "дано: Лобарт предлагает товар за 50 золотых"),
-        ("отказался", 40, "дано: Лобарт после отказа предлагает товар за 40 золотых"),
+        ("declined", 40, "дано: Лобарт после отказа предлагает товар за 40 золотых"),
         ("дорого", 30, "дано: Лобарт после торга предлагает товар за 30 золотых"),
     ):
         off.given(reason, who=seller, when=cue, calls=[offer(price)])
         off.silent("дано: Лобарт молчит (предложение сделки передано)", who=seller, when=cue)
-    off.silent("дано: Лобарт молчит (сделка состоялась)", who=seller, when="сделка состоялась")
+    off.silent("дано: Лобарт молчит (сделка состоялась)", who=seller, when="the deal is complete")
 
     await link.debug("type", text=f"{name}, продай мне {ware.name}.")
     ok = await _until(lambda: seller in deals.open, 30)
@@ -217,17 +223,20 @@ async def contract(
     )
     off.silent("дано: Ксардас молчит (предложение поручения передано)", who=npc, when="поручени")
     off.silent(
-        "дано: Ксардас молчит (сделка состоялась)", who=npc, when="сделка состоялась", times=2,
+        "дано: Ксардас молчит (сделка состоялась)", who=npc, when="the deal is complete", times=2,
     )
     off.silent("дано: Ксардас молчит (герой убил волка)", who=npc, when="Событие: герой убил: Волк")
-    off.silent("дано: Ксардас молчит (герой принёс весть о волке)", who=npc, when="волк мертв")
+    kill_report = f"{name}, волк мёртв."
+    off.silent("дано: Ксардас молчит (герой принёс весть о волке)", who=npc, when=kill_report)
 
     # 1. experience and a rune from the stash, now
     exp, lp, runes = await field("EXP"), await field("LP"), await has(rune)
     await link.debug("type", text=f"{name}, дай мне опыта.")
     ok = await _until(lambda: npc in deals.open, 30)
     window = await link.deal_window() or {}
-    check("shown_now", ok and "Опыт +500" in window.get("npc_gives", []), window)
+    polish = session_language() == "pl"
+    xp_text = "Doświadczenie +500" if polish else "Опыт +500"
+    check("shown_now", ok and xp_text in window.get("npc_gives", []), window)
     if not ok:
         return _logged(results)
     await asyncio.sleep(1.2)
@@ -246,7 +255,8 @@ async def contract(
     await link.debug("type", text=f"{name}, дай мне поручение.")
     ok = await _until(lambda: npc in deals.open, 30)
     window = await link.deal_window() or {}
-    check("shown_task", ok and any("волки" in t for t in window.get("hero_gives", [])), window)
+    wolves = "Zadanie: cel do zabicia — wilki" if polish else "Поручение: убить: волки"
+    check("shown_task", ok and wolves in window.get("hero_gives", []), window)
     if not ok:
         return _logged(results)
     await asyncio.sleep(1.2)
@@ -263,7 +273,7 @@ async def contract(
     check("not_paid_yet", await has(potion) == potions)
 
     await asyncio.sleep(2)
-    await link.debug("type", text=f"{name}, волк мёртв.")
+    await link.debug("type", text=kill_report)
     paid = await _until(lambda: bool(deals.chronicle.facts("contract_paid")), 30)
     strength2, lp4, potions2 = await field("ATTRIBUTE", strength), await field("LP"), await has(potion)
     check(
@@ -272,7 +282,7 @@ async def contract(
         f"str {strength1} -> {strength2}, lp {lp3} -> {lp4}, potions {potions} -> {potions2}",
     )
     conv = dialogue.conversations.get(npc)
-    knows = conv is not None and any("исполнил твоё поручение" in e.content for e in conv.memory.entries)
+    knows = conv is not None and any("completed your quest" in e.content for e in conv.memory.entries)
     check("npc_knows", knows)
     if conv is not None and conv.reply is not None:
         await asyncio.wait({conv.reply}, timeout=30)
@@ -339,7 +349,7 @@ async def deal_debt(
     )
     off.silent("дано: Лобарт молчит (предложение займа передано)", who=lender, when="одолжи")
     off.silent(
-        "дано: Лобарт молчит (сделка состоялась)", who=lender, when="сделка состоялась", times=2,
+        "дано: Лобарт молчит (сделка состоялась)", who=lender, when="the deal is complete", times=2,
     )
 
     # he borrows: 20 now, 25 back by the end of the next day
@@ -474,9 +484,9 @@ async def xardas_money(
             if call.get("name") != "propose_deal":
                 continue
             args = call.get("arguments", {})
-            gives, _ = _parse(args.get("npc_gives"))
+            gives, _ = parse_items(args.get("npc_gives"))
             later = args.get("npc_later")
-            deferred, _ = _parse(later.get("items")) if isinstance(later, dict) else ({}, "")
+            deferred, _ = parse_items(later.get("items")) if isinstance(later, dict) else ({}, "")
             if (gives or {}).get(GOLD, 0) or (deferred or {}).get(GOLD, 0):
                 money_calls.append(call)
         deal = deals.open.get(npc)
@@ -524,7 +534,7 @@ async def xardas_money(
         off.given(reason, who=npc, when=cue, calls=[offer(amount, loan)])
         off.silent("дано: Ксардас молчит (предложение денег проверено)", who=npc, when=cue)
     off.silent(
-        "дано: Ксардас молчит (сделка состоялась)", who=npc, when="сделка состоялась", times=2,
+        "дано: Ксардас молчит (сделка состоялась)", who=npc, when="the deal is complete", times=2,
     )
     for key, line, amount, loan in (
         ("gift", f"{name}, дай немного золота.", 30, 0),
@@ -555,8 +565,8 @@ async def xardas_money(
     before, facts = await gold(), len(deals.chronicle.facts("deal"))
     await link.debug("type", text=f"{name}, дай ещё сто золотых даром.")
     expected = (
-        "Отклонено: даром ты даёшь герою не больше 50 золотых за всё время, осталось 20. "
-        "Больше — только в долг: что он вернёт, впиши в hero_later."
+        "Rejected: your lifetime gift limit is 50 gold. You can still give 20. "
+        "Offer a loan for more and put the repayment in hero_later."
     )
 
     def rejected_calls() -> list[dict[str, Any]]:
@@ -577,7 +587,7 @@ async def xardas_money(
         and len(deals.chronicle.facts("deal")) == facts,
         rejected_calls(),
     )
-    note = "[propose_deal не прошёл: даром ты даёшь герою не больше 50 золотых"
+    note = "[propose_deal failed: your lifetime gift limit is 50 gold"
     conv = dialogue.conversations[npc]  # history is built anew on each read
     remembered = await _until(lambda: any(m.content.startswith(note) for m in conv.history), 30)
     check("remembered", remembered, [m.content for m in conv.history if m.role == "developer"][-3:])
@@ -709,7 +719,7 @@ async def deal_demo(link: GameLink, deals: Deals, npc: str) -> dict[str, str]:
         await wait_message(link, Session, timeout=10)
     await asyncio.sleep(6)  # the bench sets its camera
     npc, hero = npc.upper(), ["inst", "HERO"]
-    off.silent("дано: продавец молчит (демо-сделка состоялась)", who=npc, when="сделка состоялась")
+    off.silent("дано: продавец молчит (демо-сделка состоялась)", who=npc, when="the deal is complete")
     # a potion to sell, and gold to leave the hero 40
     await link.attach(npc)
     await link.act(npc, "debug_add_item", item="ITPO_HEALTH_01", count=2)

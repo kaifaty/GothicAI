@@ -12,7 +12,9 @@ std::atomic_bool serialRequested{false};
 std::atomic_bool executionStarted{false};
 std::atomic_bool poolCreated{false};
 
-constexpr size_t defaultGrain=64, minGrain=16, maxGrain=1024;
+constexpr size_t defaultGrain = 64;
+constexpr size_t minGrain     = 16;
+constexpr size_t maxGrain     = 1024;
 
 size_t readGrain() {
   const char* v = std::getenv("OPENGOTHIC_WORKERS_GRAIN");
@@ -97,27 +99,28 @@ void Workers::setThreadName(const char* threadName) { (void)threadName; }
 using namespace Tempest;
 
 // Arrays this short run on the calling thread at any grain: waking the pool costs more.
-const size_t Workers::serialElements = 128;
-const size_t Workers::taskPerStep    = 16;
+const size_t       Workers::serialElements = 128;
+const size_t       Workers::taskPerStep    = 16;
+thread_local bool  Workers::inWorkerThread = false;
 
 Workers::Workers() {
-  size_t id=0;
-  for(auto& i:th) {
-    i = std::thread([this,id]() noexcept {
+  numWorkers = std::max<uint32_t>(1u, uint32_t(maxThreads()));
+  for(uint32_t id=0; id<numWorkers; ++id) {
+    th[id] = std::thread([this,id]() noexcept {
       threadFunc(id);
       });
-    ++id;
     }
   poolCreated.store(true,std::memory_order_relaxed);
   }
 
 Workers::~Workers() {
-  running  = false;
-  workSet  = nullptr;
-  workSize = MAX_THREADS;
-  execWork(minWorkSize<void,void>());
-  for(auto& i:th)
-    i.join();
+  {
+    std::lock_guard<std::mutex> lck(sync);
+    running = false;
+  }
+  workWait.notify_all();
+  for(uint32_t i=0; i<numWorkers; ++i)
+    th[i].join();
   }
 
 Workers &Workers::inst() {
@@ -164,12 +167,15 @@ uint32_t Workers::lastPoolTasks() {
   }
 
 uint8_t Workers::maxThreads() {
-  int32_t th = int32_t(std::thread::hardware_concurrency());
-  if(th<=0)
-    th = 1;
-  if(th>MAX_THREADS)
-    return MAX_THREADS;
-  return uint8_t(th);
+  static const uint8_t cached = []() -> uint8_t {
+    int32_t th = int32_t(std::thread::hardware_concurrency());
+    if(th<=0)
+      th = 1;
+    if(th>MAX_THREADS)
+      return MAX_THREADS;
+    return uint8_t(th);
+    }();
+  return cached;
   }
 
 double Workers::threadCpuUs() {
@@ -188,98 +194,120 @@ double Workers::threadCpuUs() {
   }
 
 void Workers::threadFunc(size_t id) {
+  inWorkerThread = true;
   {
   string_frm tname("Workers [",int(id),"]");
   setThreadName(tname.c_str());
   }
 
-  auto complete = [this] {
-    std::lock_guard<std::mutex> lck(sync);
-    if(taskDone.fetch_add(1)+1==int(taskCount))
-      workDone.notify_one();
-    };
-
   while(true) {
+    uint32_t active = 0;
     {
-    std::unique_lock<std::mutex> lck(sync);
-    workWait.wait(lck, [this]() { return workTbd>0; });
-    --workTbd;
+      std::unique_lock<std::mutex> lck(sync);
+      workWait.wait(lck,[this]() {
+        return !running || workTbd>0;
+        });
+      if(!running)
+        return;
+      --workTbd;
+      active = activeWorkers;
     }
 
-    if(!running) {
-      complete();
-      return;
-      }
-
-    if(workSet==nullptr) {
-      auto idx = progressIt.fetch_add(1);
-      workFunc(workSet+idx, 1);
-      } else {
+    if(workSet==nullptr)
+      indexedLoop();
+    else
       taskLoop();
-      }
 
-    complete();
+    if(completedWorkers.fetch_add(1,std::memory_order_acq_rel)+1u==active) {
+      std::lock_guard<std::mutex> lck(sync);
+      workDone.notify_one();
+      }
     }
   }
 
 uint32_t Workers::taskLoop() {
   uint32_t count = 0;
+  const size_t step = workStep>0 ? workStep : taskPerStep;
   while(true) {
-    size_t b = size_t(progressIt.fetch_add(taskPerStep));
-    size_t e = std::min(b+taskPerStep, workSize);
-    if(e<=b)
+    const size_t b = progressIt.fetch_add(step,std::memory_order_relaxed);
+    if(b>=workSize)
       break;
-
+    const size_t e = std::min(b+step, workSize);
     void* d = workSet + b*workEltSize;
-    workFunc(d,e-b);
+    workFn(workCtx,d,e-b);
     count += uint32_t(e-b);
     }
   return count;
   }
 
-void Workers::execWork(uint32_t& minElts) {
+void Workers::indexedLoop() {
+  while(true) {
+    const size_t idx = progressIt.fetch_add(1,std::memory_order_relaxed);
+    if(idx>=workSize)
+      break;
+    workFn(workCtx,reinterpret_cast<void*>(uintptr_t(idx)),1);
+    }
+  }
+
+void Workers::execWork(uint32_t& minElts, size_t grainOverride) {
   if(workSize==0)
     return;
 
+  uint32_t active = 0;
   if(workSet!=nullptr) {
-    taskCount = poolTasks(workSize,taskGrain(),maxThreads());
+    static const bool envGrainSet = [] {
+      const char* v = std::getenv("OPENGOTHIC_WORKERS_GRAIN");
+      return v!=nullptr && v[0]!='\0';
+      }();
+    const size_t grain = (!envGrainSet && grainOverride>=minGrain && grainOverride<=maxGrain) ? grainOverride : taskGrain();
+    taskCount = poolTasks(workSize,grain,maxThreads());
+
+    if(taskCount==1) {
+      workFn(workCtx,workSet,workSize);
+      return;
+      }
+
+    minElts = std::max<uint32_t>(minElts, uint32_t(serialElements));
+    if(workSize<=minElts) {
+      workFn(workCtx,workSet,workSize);
+      if(minElts > workSize*2)
+        minElts = 0;
+      return;
+      }
+    active = std::min<uint32_t>(taskCount,numWorkers);
     } else {
-    taskCount = uint32_t(workSize);
+    if(workSize<=1) {
+      workFn(workCtx,nullptr,1);
+      return;
+      }
+    active    = uint32_t(std::min<size_t>(workSize-1,size_t(numWorkers)));
+    taskCount = active;
     }
-
-  if(running && taskCount==1) {
-    workFunc(workSet, workSize);
-    return;
-    }
-
-  minElts = std::max<uint32_t>(minElts, uint32_t(serialElements));
-
-  if(workSet!=nullptr && workSize<=minElts && true) {
-    workFunc(workSet, workSize);
-    if(minElts > workSize*2)
-      minElts = 0;
-    return;
-    }
-
-  progressIt.store(0);
-  taskDone.store(0);
 
   {
-  std::unique_lock<std::mutex> lck(sync);
-  workTbd = int32_t(taskCount);
+    std::lock_guard<std::mutex> lck(sync);
+    progressIt.store(0,std::memory_order_relaxed);
+    completedWorkers.store(0,std::memory_order_relaxed);
+    activeWorkers = active;
+    workTbd       = int32_t(active);
   }
-  workWait.notify_all();
-
-  uint32_t cnt = 0;
-  if(workSet==nullptr) {
-    std::this_thread::yield();
+  if(active>=numWorkers) {
+    workWait.notify_all();
     } else {
-    cnt = taskLoop(); (void)cnt;
+    for(uint32_t i=0; i<active; ++i)
+      workWait.notify_one();
     }
 
-  // Sleep until all dispatched callbacks finish instead of competing with them
-  // in a yield loop. The completion predicate and notification share sync.
-  std::unique_lock<std::mutex> lck(sync);
-  workDone.wait(lck,[this] { return taskDone.load()==int(taskCount); });
-  taskDone.store(0);
+  // Caller participates alongside worker threads for both parallelFor and parallelTasks.
+  if(workSet==nullptr)
+    indexedLoop();
+  else
+    taskLoop();
+
+  if(completedWorkers.load(std::memory_order_acquire)!=active) {
+    std::unique_lock<std::mutex> lck(sync);
+    workDone.wait(lck,[this,active] {
+      return completedWorkers.load(std::memory_order_acquire)==active;
+      });
+    }
   }

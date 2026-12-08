@@ -9,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(binding = 0) uniform usampler2D winners;
 layout(binding = 1, std430) buffer History { uvec2 history[]; };
-layout(binding = 2, std430) readonly buffer Clusters { Cluster clusters[]; };
+layout(binding = 2, std430) readonly buffer ClusterHistory { uint clusterHistory[]; };
 layout(binding = 3, std430) writeonly buffer Status { uint status[]; };
 layout(binding = 4, std430) writeonly buffer Stats { uint stats[]; };
 
@@ -33,7 +33,7 @@ void main() {
   const uint at = gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex;
   if(push.phase == 0u) {
     if(at < push.clusterCount)
-      history[at] = uvec2(0u, clusters[at].historyGeneration);
+      history[at] = uvec2(0u, clusterHistory[at]);
     return;
     }
 

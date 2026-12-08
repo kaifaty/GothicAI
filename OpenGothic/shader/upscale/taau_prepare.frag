@@ -25,13 +25,17 @@ layout(push_constant, std430) uniform Push {
   float gamma;     // the variance box in sigmas
   float depthOff;  // 1/w of the view depth is in proportion to (1 - z) + depthOff (Taa::upscaleDepthOffset)
   float depthTol;  // a history nearer than the point by more than this share of its depth hid it; 0: no test
-  float pad0;
+  float boxDecay;  // temporal memory of the colour box on clean static texels (0: current 3x3 only)
+  float boxMotion; // input pixels a frame from which temporal box memory is dropped to 0
+  float pad0, pad1, pad2;
   } push;
 
 layout(binding = 0) uniform sampler2D depth;
-layout(binding = 1) uniform sampler2D motion;   // the objects' own motion (main.frag), same size as the depth
-layout(binding = 2) uniform sampler2D current;  // linear HDR, pre-exposed, same size
-layout(binding = 3) uniform sampler2D depthPrev; // outAux of the previous frame
+layout(binding = 1) uniform sampler2D motion;     // the objects' own motion (main.frag), same size as the depth
+layout(binding = 2) uniform sampler2D current;    // linear HDR, pre-exposed, same size
+layout(binding = 3) uniform sampler2D depthPrev;  // outAux of the previous frame
+layout(binding = 4) uniform sampler2D boxMidPrev; // outBoxMid of the previous frame
+layout(binding = 5) uniform sampler2D boxExtPrev; // outBoxExt of the previous frame
 
 layout(location = 0) out vec4 outBoxMid; // the box's centre, YCoCg; a: motion x
 layout(location = 1) out vec4 outBoxExt; // the box's half extent, YCoCg; a: motion y
@@ -102,19 +106,28 @@ void main() {
   // Only a surface that moved otherwise than this point has uncovered it: one that keeps its place beside the
   // point (a post against a wall, the camera still) is nearer in one frame's texel and not in the next's by the
   // jitter alone, so the previous frame's motion there has to differ from this texel's
-  float hidden = 0.0, beside = 0.0;
+  float hidden = 0.0, beside = 0.0, prevMoved = 0.0;
   if(push.depthTol>0.0 && prev.w>0.0) {
     const float iwNear = (1.0 - z)    + push.depthOff;
     const float iwFar  = (1.0 - zFar) + push.depthOff;
     const float iwExp  = max(iwNear/prev.w, 1e-12);
     const bool  dyn    = any(notEqual(texelFetch(motion, at, 0).xy, vec2(0)));
-    const float slope  = iwNear/max(iwFar, 1e-12) - 1.0;
+    // Cap continuous-surface slope tolerance so depth jumps across foliage/sky silhouettes never blind disocclusion.
+    const float slope  = min(iwNear/max(iwFar, 1e-12) - 1.0, 0.25);
     const float tol    = (dyn ? max(push.depthTol, DynTol) : push.depthTol) + slope;
     const float tolW   = tol + slope;
     const vec2  hp     = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
     const vec4  sW     = texelFetch(depthPrev, clamp(ivec2(floor(hp + 0.5)), ivec2(0), size-1), 0);
-    beside = clamp(length((sW.ba - mv)*vec2(size))/BorrowPx, 0.0, 1.0)
-            *clamp(((sW.r + push.depthOff)/iwExp - 1.0 - tolW)/max(tolW, 1e-6), 0.0, 1.0);
+    // If a differently-moving object occupied or bordered this texel on the previous frame (including shallow
+    // foreground occluders such as opening lips 5 mm ahead of teeth or blinking eyelids 2 mm ahead of eyeballs),
+    // drop temporal box memory and static soft-clipping and flush stale occluder history immediately.
+    const float dMvW          = length((sW.ba - mv)*vec2(size));
+    const float shallowNearW  = (sW.r + push.depthOff)/iwExp - 1.0;
+    const float movingOccW    = smoothstep(0.06, 0.25, dMvW) * smoothstep(0.002, 0.008, shallowNearW);
+    const float smoothUncover = smoothstep(0.006, 0.014, shallowNearW) * (1.0 - smoothstep(0.015, 0.04, slope));
+    prevMoved = max(clamp(dMvW/BorrowPx, 0.0, 1.0), max(smoothstep(0.06, 0.25, dMvW), smoothUncover));
+    beside    = max(clamp(dMvW/BorrowPx, 0.0, 1.0) * clamp((shallowNearW - tolW)/max(tolW, 1e-6), 0.0, 1.0),
+                    max(movingOccW, smoothUncover));
     if(beside>0.0) {
       const ivec2 h0 = ivec2(floor(hp));
       const vec2  hf = hp - vec2(h0);
@@ -123,20 +136,47 @@ void main() {
         const ivec2 o      = ivec2(i&1, i>>1);
         const vec4  s      = texelFetch(depthPrev, clamp(h0 + o, ivec2(0), size-1), 0);
         const float nearer = (s.g + push.depthOff)/iwExp - 1.0;
-        const float other  = clamp(length((s.ba - mv)*vec2(size))/BorrowPx, 0.0, 1.0);
+        const float dMv    = length((s.ba - mv)*vec2(size));
+        const float other  = clamp(dMv/BorrowPx, 0.0, 1.0);
         const float w      = (o.x==0 ? 1.0 - hf.x : hf.x)*(o.y==0 ? 1.0 - hf.y : hf.y);
-        hidden += w*other*clamp((nearer - tol)/max(tol, 1e-6), 0.0, 1.0);
+        const float hDeep  = other*clamp((nearer - tol)/max(tol, 1e-6), 0.0, 1.0);
+        const float hClose = smoothstep(0.06, 0.25, dMv)*smoothstep(0.002, 0.008, nearer);
+        hidden += w*max(max(hDeep, hClose), smoothUncover);
         }
       }
     }
 
   const vec3  mean  = m1/9.0;
   const vec3  sigma = sqrt(max(m2/9.0 - mean*mean, vec3(0)));
-  const vec3  vMin  = max(mean - push.gamma*sigma, nMin);
-  const vec3  vMax  = min(mean + push.gamma*sigma, nMax);
+  vec3        vMin  = max(mean - push.gamma*sigma, nMin);
+  vec3        vMax  = min(mean + push.gamma*sigma, nMax);
+
+  // Temporal colour-box envelope on clean static texels: sub-texel needles that miss all 3x3 input taps on a
+  // jitter phase keep the previous frame's decayed bounds so history is not falsely reset, while motion,
+  // disocclusion, borrowed edges and pixels just vacated by a moving object drop decay to 0 immediately.
+  const float edgeFlag = max(borrowed, max(beside, prevMoved));
+  if(push.boxDecay>0.0 && prev.w>0.0) {
+    const float speedIn   = length(mv*vec2(size));
+    const float stillPrep = (1.0 - clamp(speedIn/max(push.boxMotion, 1e-4), 0.0, 1.0))
+                           *(1.0 - max(hidden, edgeFlag));
+    const float decay     = push.boxDecay*stillPrep;
+    const vec2  hp        = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
+    if(decay>0.0 && all(greaterThanEqual(hp, vec2(-0.5))) && all(lessThan(hp, vec2(size) - 0.5))) {
+      const ivec2 hpI  = clamp(ivec2(floor(hp + 0.5)), ivec2(0), size - 1);
+      const vec3  pMid = texelFetch(boxMidPrev, hpI, 0).rgb;
+      const vec3  pExt = texelFetch(boxExtPrev, hpI, 0).rgb;
+      if(!any(isnan(pMid)) && !any(isnan(pExt))) {
+        vMin = min(vMin, mix(vMin, pMid - pExt, decay));
+        vMax = max(vMax, mix(vMax, pMid + pExt, decay));
+        }
+      }
+    }
 
   outBoxMid = vec4(0.5*(vMax + vMin), mv.x);
   outBoxExt = vec4(0.5*(vMax - vMin), mv.y);
   outAux    = vec4(1.0 - z, 1.0 - texelFetch(depth, pix, 0).r, mv);
-  outFlags  = vec2(hidden, max(borrowed, beside));
+  // A background pixel that borrowed a differently-moving foreground neighbour's motion (e.g. teeth just uncovered
+  // at a parting lip seam) would otherwise reproject into the foreground's history and copy the occluder's colour
+  // onto the static surface behind it; treat borrowed motion as disocclusion so history flushes immediately.
+  outFlags  = vec2(max(hidden, borrowed), edgeFlag);
   }

@@ -8,11 +8,9 @@
 #include <vector>
 
 struct NpcInstance : RecordInstance, NpcRecord {
-  static void register_(daedalus::DaedalusScript& script);
   };
 
 struct ItemInstance : RecordInstance, ItemRecord {
-  static void register_(daedalus::DaedalusScript& script);
   };
 
 struct DialogChoiceRecord {
@@ -34,6 +32,4 @@ struct DialogInstance : RecordInstance {
 
   void add_choice(const DialogChoiceRecord& choice) { choices.insert(choices.begin(),choice); }
   void remove_choice(size_t index) { choices.erase(choices.begin()+static_cast<decltype(choices)::difference_type>(index)); }
-
-  static void register_(daedalus::DaedalusScript& script);
   };

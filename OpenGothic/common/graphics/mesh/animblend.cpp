@@ -7,6 +7,7 @@
 #include <Tempest/Log>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -160,11 +161,18 @@ float AnimBlend::Curve::at(float t) const {
 
 void AnimBlend::reset(size_t numBones) {
   cur .assign(numBones,Driver());
-  drv .assign(numBones,Driver());
+  drv .assign(numBones,PrevDriver());
   off .assign(numBones,Offset());
   last.assign(numBones,Sample());
   outTime  = 0;
   lastTime = 0;
+  activeOffsets = 0;
+  drivenCount   = 0;
+  for(auto& w:drivenMask)
+    w = 0;
+  steadySeq     = nullptr;
+  steadyOrigin  = 0;
+  dirtyDrivers  = false;
   easeSeq  = nullptr;
   external.clear();
   externalPrevious.clear();
@@ -187,6 +195,8 @@ void AnimBlend::transitionFrom(const Sample* shown, size_t numBones, uint64_t no
     }
   for(auto& o:off)
     o = Offset();
+  activeOffsets = 0;
+  steadySeq = nullptr;
   pend.clear();
   outTime = now;
   lastTime = 0;
@@ -300,6 +310,8 @@ void AnimBlend::loadExternal(SaveArchive& fin, size_t expectedBones, bool hasVel
        !direction(o.dir,o.pos) || !direction(o.dirSide,o.posSide) || o.start>outTime ||
        o.end!=std::max({o.rot.t1,o.rotSide.t1,o.pos.t1,o.posSide.t1}) || (o.active && o.end==0))
       throw std::runtime_error("Invalid ragdoll blend offset");
+    if(o.active)
+      ++activeOffsets;
     }
   uint32_t pending = 0;
   fin.read(pending);
@@ -334,8 +346,8 @@ void AnimBlend::loadExternal(SaveArchive& fin, size_t expectedBones, bool hasVel
 // What the bone switched from: the shown pose and how it moved, carried on to now, against the new
 // animation and how that moves (from its key frames)
 void AnimBlend::prepare(size_t i, const Sample& target, const Sample& shown, float dtShown, float dtNow) {
-  const Driver& c = cur[i];
-  const Driver& d = drv[i];
+  const Driver&     c = cur[i];
+  const PrevDriver& d = drv[i];
 
   Vec3 vel, turn;
   if(dtShown>0) {
@@ -440,6 +452,8 @@ void AnimBlend::begin(uint64_t now) {
 
   for(auto& sw:pend) {
     Offset& o = off[sw.bone];
+    if(o.active)
+      --activeOffsets;
     o = Offset();
     o.start = now;
     const float t = sw.ease ? ease : time;
@@ -453,6 +467,8 @@ void AnimBlend::begin(uint64_t now) {
       }
     o.end    = std::max(std::max(o.rot.t1,o.rotSide.t1),std::max(o.pos.t1,o.posSide.t1));
     o.active = o.end>0;
+    if(o.active)
+      ++activeOffsets;
     if(log && o.active) {
       char buf[256];
       std::snprintf(buf,sizeof(buf),"aniblend: %llu bone %zu %s -> %s: turn %.1f deg v %.1f/%.1f side %.1f, move %.1f cm v %.0f, t %.3f",
@@ -468,10 +484,49 @@ void AnimBlend::begin(uint64_t now) {
 
 bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t now) {
   numBones = std::min(numBones,cur.size());
+  if(!dirtyDrivers && activeOffsets==0 && external.empty() && !externalDriven && now>=outTime) {
+    const bool next = (now!=outTime);
+    if(next)
+      easeSeq = nullptr;
+    if(drivenCount==cur.size() && numBones==cur.size()) {
+      if(next)
+        std::copy_n(out,numBones,last.data());
+      std::copy_n(raw,numBones,out);
+      } else if(numBones<=256) {
+      const size_t words = (numBones+63)>>6;
+      for(size_t w=0; w<words; ++w) {
+        uint64_t bits = drivenMask[w];
+        if(w+1==words && (numBones&63)!=0)
+          bits &= (uint64_t(1)<<(numBones&63)) - 1;
+        while(bits!=0) {
+          const size_t i = (w<<6) + size_t(std::countr_zero(bits));
+          bits &= bits - 1;
+          if(next)
+            last[i] = out[i];
+          out[i] = raw[i];
+          }
+        }
+      } else {
+      for(size_t i=0; i<numBones; ++i) {
+        if(cur[i].seq==nullptr)
+          continue;
+        if(next)
+          last[i] = out[i];
+        out[i] = raw[i];
+        }
+      }
+    if(next) {
+      lastTime = outTime;
+      outTime  = now;
+      }
+    return false;
+    }
+
   if(now<outTime) {
     // the time went back (a save loaded): nothing to blend from
     for(auto& o:off)
       o.active = false;
+    activeOffsets = 0;
     outTime  = 0;
     lastTime = 0;
     }
@@ -499,8 +554,8 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
 
   // the switches first: they start from the pose shown, before it changes
   for(size_t i=0; i<numBones; ++i) {
-    const Driver& c = cur[i];
-    const Driver& d = drv[i];
+    const Driver&     c = cur[i];
+    const PrevDriver& d = drv[i];
     if(c.seq==nullptr || d.seq==nullptr || (c.seq==d.seq && c.sAnim==d.sAnim))
       continue;
     started++;
@@ -509,12 +564,16 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
       continue;
       }
     Offset& o  = off[i];
+    if(o.active)
+      --activeOffsets;
     o          = Offset();
     o.fade     = true;
     o.from     = out[i];
     o.start    = now;
     o.fadeTime = float(std::max(c.in,c.out))*0.001f;
     o.active   = o.fadeTime>0;
+    if(o.active)
+      ++activeOffsets;
     lastBlend  = std::max(lastBlend,o.fadeTime);
     }
   if(!pend.empty())
@@ -527,9 +586,11 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
     const Driver& c = cur[i];
     if(c.seq==nullptr && !externalDriven)
       continue;
-    Driver&    d     = drv[i];
+    PrevDriver& d    = drv[i];
     const bool fresh = (d.seq==nullptr);
-    d = c;
+    d.seq   = c.seq;
+    d.sAnim = c.sAnim;
+    d.out   = c.out;
 
     Sample  res = raw[i];
     Offset& o   = off[i];
@@ -537,6 +598,7 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
       const float t = float(now-o.start)*0.001f;
       if(t>=o.fadeTime) {
         o.active = false;
+        --activeOffsets;
         } else {
         res      = mix(o.from,raw[i],t/o.fadeTime);
         blending = true;
@@ -546,6 +608,7 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
       const float t = float(now-o.start)*0.001f;
       if(t>=o.end) {
         o.active = false;
+        --activeOffsets;
         } else {
         if(t<o.rot.t1 || t<o.rotSide.t1)
           res.rotation = normalize(mul(fromRotVec(o.axis*o.rot.at(t) + o.axisSide*o.rotSide.at(t)),raw[i].rotation));
@@ -559,6 +622,8 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
     out[i] = res;
     }
 
+  if(numBones==cur.size())
+    dirtyDrivers = false;
   if(next) {
     lastTime = outTime;
     outTime  = now;

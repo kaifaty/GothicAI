@@ -50,7 +50,7 @@ struct MtSwapchain::Impl {
 
   CAMetalLayer* metalLayer() {
 #if defined(__OSX__)
-    return reinterpret_cast<CAMetalLayer*>(wnd.contentView.layer);
+    return reinterpret_cast<CAMetalLayer*>(view.layer);
 #endif
     }
   };
@@ -79,10 +79,12 @@ MtSwapchain::MtSwapchain(MtDevice& dev, SystemApi::Window *w)
   const CGRect rect = windowRect(pimpl->wnd);
   sz = {int(rect.size.width), int(rect.size.height)};
 
-  pimpl->view = [[MetalView alloc] initWithFrame:rect];
 #if defined(__OSX__)
+  SysView* content = pimpl->wnd.contentView;
+  pimpl->view = [[MetalView alloc] initWithFrame:content.bounds];
+  pimpl->view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   pimpl->view.wantsLayer = YES;
-  pimpl->wnd.contentView = pimpl->view;
+  [content addSubview:pimpl->view positioned:NSWindowBelow relativeTo:nil];
 #endif
 
   CAMetalLayer* lay = pimpl->metalLayer();
@@ -99,8 +101,8 @@ MtSwapchain::MtSwapchain(MtDevice& dev, SystemApi::Window *w)
   }
 
 MtSwapchain::~MtSwapchain() {
-  if(pimpl->view!=nil)
-    [pimpl->view release];
+  [pimpl->view removeFromSuperview];
+  [pimpl->view release];
   }
 
 void MtSwapchain::reset() {

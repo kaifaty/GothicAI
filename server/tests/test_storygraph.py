@@ -13,6 +13,7 @@ from tests.test_dialogue_text import _ready_base, parse_ou_bin
 
 REPO = Path(__file__).resolve().parents[2]
 TOOL = REPO / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "storygraph"
+POLISH_OU_SHA256 = "01d63fbb105a9dc25b387917de71f8866bbc87194022aed5eda9d90b69b7a5b6"
 GAME_DIR = Path(os.environ.get("GOTHIC_DIR", "/Volumes/DevSSD/Dev/games/Gothic II"))
 # original-format saves (ZenGin), one folder each; see docs/story-graph.md, stage 2
 SAVES = Path(os.environ.get("GOTHIC_SAVES", Path.home() / ".local/share/gothic-ai/saves/original"))
@@ -336,10 +337,12 @@ def test_other_versions_are_refused(tmp_path):
         load(path)
 
 
-@pytest.mark.usefixtures("ready_base")
-def test_the_real_game(tmp_path):
+def test_the_real_game(ready_base, tmp_path):
     out = tmp_path / "story.json"
-    subprocess.run([str(TOOL), str(GAME_DIR), "--json", str(out)], check=True, capture_output=True)
+    if ready_base.has_file("programs/programs.json"):
+        subprocess.run([str(TOOL), str(GAME_DIR), "--json", str(out)], check=True, capture_output=True)
+    else:
+        assert storygraph.ensure(GAME_DIR, out, TOOL) == out
     graph = load(out)
 
     dialogs = [n for n in graph.nodes.values() if not n.is_choice]
@@ -350,7 +353,9 @@ def test_the_real_game(tmp_path):
     assert set(ITEMS).isdisjoint(graph.things()), sorted(set(ITEMS) & graph.things())
 
     quest = graph.quest("MIS_LOBART_RUEBEN")
-    assert quest.topics == {"TOPIC_RUEBEN": "Убрать поле репы"}
+    ou_sha = ready_base.json("sources/sources.json")["server"]["storygraph_ou"]["sha256"]
+    expected_title = "Zebrać rzepę z pola" if ou_sha == POLISH_OU_SHA256 else "Убрать поле репы"
+    assert quest.topics == {"TOPIC_RUEBEN": expected_title}
     assert quest.running == {"DIA_LOBART_WORKNOW_OK", "DIA_LOBART_WORKNOW_WANNAFOOLME"}
     assert quest.success == {"DIA_LOBART_RUEBENRUNNING"}
     done = graph.node("DIA_LOBART_RUEBENRUNNING")
@@ -372,11 +377,20 @@ def test_the_real_game(tmp_path):
 
 def test_native_ou_matches_the_complete_legacy_server_view(ready_base, original_install, monkeypatch):
     index = ready_base.json("outputunits/outputunits.json")
-    source = index["sources"][index["server"]["ou_py"]]
+    source_id = index["server"]["ou_py"]
+    if source_id is None:
+        ou_path = ready_base.json("sources/sources.json")["server"]["storygraph_ou"]["path"]
+        source_id = index["host"][ou_path]
+    source = index["sources"][source_id]
+    original = (original_install / source["path"]).read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    assert digest == source["sha256"]
+    # The independently checked Polish Gold OU.BIN was compiled with Windows-1250.
+    encoding = "cp1250" if digest == POLISH_OU_SHA256 else "cp1251"
     monkeypatch.setenv("STORYGRAPH_TOOL", str(TOOL))
     messages = ou.native_messages(GAME_DIR)
     assert messages is not None
-    assert ou.lines_from_messages(messages) == parse_ou_bin((original_install / source["path"]).read_bytes())
+    assert ou.lines_from_messages(messages) == parse_ou_bin(original, encoding=encoding)
 
 
 def test_native_ou_metadata_and_overrides_preserve_the_graph(ready_base, tmp_path):
@@ -386,13 +400,12 @@ def test_native_ou_metadata_and_overrides_preserve_the_graph(ready_base, tmp_pat
         [str(TOOL), str(GAME_DIR), "--ou-messages"], check=True, capture_output=True, timeout=1800
     )
     exported = json.loads(result.stdout)
-    source = index["sources"][index["server"]["ou_py"]]
+    # The stock graph and its messages use the same physical OU, including on case-sensitive installations.
+    source = index["sources"][index["host"][provenance["storygraph_ou"]["path"]]]
     record = ready_base.path / "outputunits" / f"{source['record']}.json"
-    assert exported["format"] == "gothic-ou-messages" and exported["version"] == 1
+    assert exported["format"] == "gothic-ou-messages" and exported["version"] == 2
     assert exported["source"] == {"path": source["path"], "sha256": source["sha256"]}
-    assert exported["source"] == {
-        "path": provenance["ou_py"]["path"], "sha256": provenance["ou_py"]["sha256"]
-    }
+    assert source["sha256"] == provenance["storygraph_ou"]["sha256"]
     assert exported["native_sha256"] == hashlib.sha256(record.read_bytes()).hexdigest()
 
     def graph_with(*args):
@@ -404,13 +417,10 @@ def test_native_ou_metadata_and_overrides_preserve_the_graph(ready_base, tmp_pat
         return json.loads(out.read_text())
 
     graph = graph_with()
-    source = index["sources"][index["host"][provenance["storygraph_ou"]["path"]]]
-    record = ready_base.path / "outputunits" / f"{source['record']}.json"
     programs = ready_base.json("programs/programs.json")
     program = programs["sources"][programs["server"]["storygraph_dat"]]
     program_file = ready_base.path / "programs" / program["program"]
     assert program["sha256"] == provenance["storygraph_dat"]["sha256"]
-    assert source["sha256"] == provenance["storygraph_ou"]["sha256"]
     sources = graph.pop("sources")
     assert sources == {
         "program_native_sha256": hashlib.sha256(
@@ -447,6 +457,35 @@ def test_native_ou_metadata_and_overrides_preserve_the_graph(ready_base, tmp_pat
         [str(TOOL), str(empty_game), "--ou-messages"], check=True, capture_output=True, timeout=1800
     )
     assert json.loads(exported_without_installation.stdout) == exported
+
+
+@pytest.mark.parametrize("with_programs", [True, False], ids=["stock-selection", "legacy-ou-only"])
+def test_prepared_base_selects_stock_or_legacy_ou(ready_base, tmp_path, monkeypatch, with_programs):
+    if not ready_base.has_file("programs/programs.json"):
+        pytest.skip("needs a full base with a program index")
+    units = ready_base.json("outputunits/outputunits.json")
+    source_sha = ready_base.json(storygraph.PREPARED_GRAPH)["sources"]["ou_source_sha256"]
+    source = next(row for row in units["sources"] if row["sha256"] == source_sha and row["record"])
+    record = f"outputunits/{source['record']}.json"
+    # A stock install can lack the server's exact-case path. An OU-only base has just its legacy choice.
+    units["server"]["ou_py"] = None if with_programs else units["sources"].index(source)
+    files = {
+        "outputunits/outputunits.json": json.dumps(units).encode(),
+        record: ready_base.read(record),
+        "sources/sources.json": ready_base.read("sources/sources.json"),
+    }
+    if with_programs:
+        files["programs/programs.json"] = ready_base.read("programs/programs.json")
+    directory = _ready_base(tmp_path, monkeypatch, dict(sorted(files.items())))
+    metadata = json.loads((ready_base.path / "base.json").read_bytes())
+    metadata["manifest"] = json.loads((directory / "base.json").read_bytes())["manifest"]
+    (directory / "base.json").write_text(json.dumps(metadata), encoding="utf-8")
+    result = subprocess.run(
+        [str(TOOL), str(directory), "--ou-messages"], check=True, capture_output=True, timeout=1800
+    )
+    exported = json.loads(result.stdout)
+    assert exported["source"] and exported["source"]["sha256"] == source_sha
+    assert exported["native_sha256"] == source["record"] and exported["messages"]
 
 
 def test_storygraph_rejects_raw_ou(ready_base, original_install, tmp_path):

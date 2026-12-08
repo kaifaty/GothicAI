@@ -26,6 +26,7 @@ class Dialog : public Panel {
     void         closeEvent  (CloseEvent& e) override;
     void         keyDownEvent(KeyEvent&   e) override;
     void         keyUpEvent  (KeyEvent&   e) override;
+    void         textInputEvent(TextInputEvent& e) override { Panel::textInputEvent(e); }
     void         paintEvent  (PaintEvent& e) override;
     virtual void paintShadow (PaintEvent& e);
     virtual void showEvent();

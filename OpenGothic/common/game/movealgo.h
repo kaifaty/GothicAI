@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 
 #include "asset/material.h"
 
@@ -11,6 +12,7 @@
 #include "graphics/mesh/animationsolver.h"
 #include "bumpsignal.h"
 #include "reachsignal.h"
+#include "traversalsignal.h"
 
 class Npc;
 class World;
@@ -35,6 +37,10 @@ class MoveAlgo final {
       bool          flat      = false;  // what holds is a wall that stands flat to both sides of the body
       bool          plant     = false;  // the body is still or on its way: a palm's point is kept in the world
       bool          stop      = false;  // the wall stop holds the hero: his move asks only the way into the wall
+      bool          waist     = false;  // waist-high obstacle (60..105 cm table/rail) with horizontal top
+      float         waistHeight = 0;    // cm top surface height above feet (60..105)
+      float         avgSpeed  = 0;      // cm/s forward over the last 300 ms (Reach v2 / Wall-Stop v2)
+      float         radius    = 0;      // cm capsule radius
       uint64_t      tick      = 0;
       };
     WallReach wallReach(uint64_t now) const;
@@ -85,6 +91,7 @@ class MoveAlgo final {
     void    resetCharacterVirtual(bool mobTransition=false);
     void    carryCharacterVirtual(uint64_t dt);
     void    takeRagdollControl();
+    void    enterWaterSwim(float waterY);
     bool    accessDamFly(float dx, float dz, char hitType);
     bool    addSpellImpulse(const Tempest::Vec3& impulseNs, float massKg, bool reaction);
     Tempest::Vec3 spellVelocity() const { return fallSpeed*1000.f; } // cm/s
@@ -94,6 +101,18 @@ class MoveAlgo final {
 
     bool    startClimb(JumpStatus ani);
     void    startDive();
+    void    bufferTraversalJump();
+    bool    hasBufferedTraversalJump() const;
+    bool    tryStartTraversal(bool running);
+    void    bufferTraversalRoll();
+    bool    hasBufferedTraversalRoll() const;
+    bool    tryStartTraversalRoll(bool running);
+    bool    isTraversalActive() const { return traversal.active; }
+    bool    isTraversalRoll() const { return traversal.active && traversal.plan.kind == TraversalSignal::Kind::RollForward; }
+    const TraversalSignal::Plan& traversalPlan() const { return traversal.plan; }
+    float   traversalPhase() const;
+    TraversalSignal::HandTargets traversalHandTargets() const;
+    void    cancelTraversal();
 
     bool    isFalling() const;
     bool    isSlide()   const;
@@ -136,12 +155,29 @@ class MoveAlgo final {
     // Read-only support query along a world-space direction, without the movement guard's margin.
     EdgeProbe edgeAhead(const Tempest::Vec3& direction, float range) const;
 
+    struct MovePrefetch {
+      uint64_t                                 epoch = 0;
+      DynamicWorld::NpcItem::MoveWorldPrefetch world;
+      Tempest::Vec3                            landPos{};
+      float                                    landDy = 0.f;
+      DynamicWorld::RayLandResult              land;
+      bool                                     hasLand = false;
+      Tempest::Vec3                            waterPos{};
+      float                                    waterStepHeight = 0.f;
+      DynamicWorld::RayWaterResult             water;
+      bool                                     hasWater = false;
+      };
+    // Thread-safe read-only pre-query of static Jolt collision, landRay and waterRay.
+    bool    prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const;
+    void    setMovePrefetch(const MovePrefetch* p) { movePrefetch = p; }
+
   private:
     // Opt-in native movement observation, scoped to one tick; absent outside a body trace.
     struct MovementTrace;
 
     void    tickMobsi (uint64_t dt);
     void    tickClimb (uint64_t dt);
+    void    tickTraversal(uint64_t dt);
     void    tickJumpup(uint64_t dt);
     bool    implTick  (uint64_t dt, MvFlags fai);
     bool    tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displacement, bool standing = false,
@@ -187,19 +223,37 @@ class MoveAlgo final {
     auto    normalRay(const Tempest::Vec3& pos) const -> Tempest::Vec3;
 
     struct CacheLand : DynamicWorld::RayLandResult {
-      float x=0, y=0, z=std::numeric_limits<float>::infinity();
+      float         x=0, y=0, z=std::numeric_limits<float>::infinity();
+      float         dy=-1.f;
+      Tempest::Vec3 rayN={};
+      uint64_t      epoch=0;
+      uint64_t      geomEpoch=0;
       };
     struct CacheWater : DynamicWorld::RayWaterResult {
       float x=0, y=0, z=std::numeric_limits<float>::infinity();
       };
+    struct GuildCache {
+      uint32_t guild          = uint32_t(-1);
+      float    stepHeight     = 50.f;
+      float    slideAngle     = 0.f;
+      float    slideAngle2    = 0.f;
+      float    maxSlope       = 0.f;
+      float    waterKnee      = 0.f;
+      float    waterChest     = 0.f;
+      float    falldownHeight = 0.f;
+      bool     flyOverWater   = false;
+      };
+    const GuildCache& guildMetrics() const;
 
     Npc&                npc;
+    const MovePrefetch* movePrefetch = nullptr;
     MovementTrace*      movementTrace = nullptr;
     uint64_t            movementTraceSerial = 0;
     // Transient: projectile callbacks may accept a new impulse during a move.
     uint64_t            movementImpulseGeneration = 0;
     mutable CacheLand   cache;
     mutable CacheWater  cacheW;
+    mutable GuildCache  guildCache;
 
     std::string_view    portal;
     std::string_view    formerPortal;
@@ -211,11 +265,15 @@ class MoveAlgo final {
 
     // Controller contacts are transient: the saved origin and movement state stay unchanged.
     bool                virtualMovementActive = false;
+    bool                virtualBodyOwned = false;
     bool                npcVirtualInRange = false;
     bool                npcVirtualMobTransition = false;
     Tempest::Vec3       virtualGroundVelocity = {}; // cm/s
     Tempest::Vec3       virtualJumpVelocity = {};   // cm/ms, inherited during jump root motion
-    BumpSignal::State    bumpSignal;
+    uint64_t            itemEnableVersion = 0;
+    bool                itemEnableSkipPlaced = false;
+    Tempest::Vec3       itemEnableOrigin = {};
+    std::unique_ptr<BumpSignal::State> bumpSignal;
     ReachSignal::State   reachSignal;
     WallReach            reach;
     bool                 wallStopping = false;
@@ -224,6 +282,18 @@ class MoveAlgo final {
     Tempest::Vec3       climbPos0={};
     float               climbHeight=0.f;
     uint8_t             jmp=0;
+
+    struct TraversalState final {
+      TraversalSignal::JumpBuffer  jumpBuffer;
+      TraversalSignal::JumpBuffer  rollBuffer;
+      TraversalSignal::Plan        plan;
+      TraversalSignal::HandTargets hands;
+      bool                         active      = false;
+      bool                         hangStarted = false;
+      uint64_t                     elapsedMs   = 0;
+      uint32_t                     lastRays    = 0;
+      };
+    TraversalState      traversal;
 
     uint64_t            diveStart  = 0;
     uint64_t            lastBounce = 0;

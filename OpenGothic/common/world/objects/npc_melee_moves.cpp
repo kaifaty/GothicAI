@@ -8,6 +8,8 @@
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
+#include "graphics/mesh/skeleton.h"
+#include "physics/ragdoll.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
@@ -89,7 +91,7 @@ MeleeImpact::BackstabKind Npc::meleeBackstabKind(const Npc& attacker) const {
   const auto ws = attacker.weaponState();
   if(!Settings::physicsFlags().meleeBackstab || !attacker.isHuman() ||
      (ws!=WeaponState::Fist && ws!=WeaponState::W1H && ws!=WeaponState::W2H) ||
-     isDown() || meleeKnockdown || (!isHuman() && !(isMonster() && invent.activeWeapon()==nullptr)))
+     isDown() || isLiveRagdollFall() || (!isHuman() && !(isMonster() && invent.activeWeapon()==nullptr)))
     return MeleeImpact::BackstabKind::None;
   const auto state = owner.rules().symbolName(aiState.funcIni.ptr);
   const bool sleeping = (state=="ZS_SLEEP" || state=="ZS_MAGICSLEEP" ||
@@ -98,7 +100,8 @@ MeleeImpact::BackstabKind Npc::meleeBackstabKind(const Npc& attacker) const {
     return hit.first==&attacker && MeleeImpact::backstabRecentHit(owner.tickCount(),hit.second);
     });
   const bool combat = currentTarget==&attacker && (weaponState()!=WeaponState::NoWeapon || isAttack());
-  return MeleeImpact::backstabKind(MeleeImpact::backstabAngle(angle,angleDir(attacker.x-x,attacker.z-z)),
+  const auto dir = attacker.position()-position();
+  return MeleeImpact::backstabKind(MeleeImpact::backstabAngle(rotation(),angleDir(dir.x,dir.z)),
                                   attacker.talentSkill(TALENT_SNEAK),sleeping,isMeleeStunned(),
                                   recentHit || (combat && !sleeping));
   }
@@ -120,9 +123,9 @@ bool Npc::hasMeleeSuperArmor() const {
         return MeleeCharge::superArmor(false,true,layer.time-layer.start,layer.sequence->data->defHitEnd.back());
     }
   if(hasMeleeBeastPoise())
-    return !isDown() && !meleeKnockdown && !isMeleeStunned() &&
+    return !isDown() && !isLiveRagdollFall() && !isMeleeStunned() &&
            MeleeImpact::beastSize(physicsMass())!=MeleeImpact::BeastSize::Small && visual.pose().isAttackAnim();
-  if(!Settings::physicsFlags().meleeStagger || !isHuman() || isDown() || meleeKnockdown || isMeleeStunned() ||
+  if(!Settings::physicsFlags().meleeStagger || !isHuman() || isDown() || isLiveRagdollFall() || isMeleeStunned() ||
      (weaponState()!=WeaponState::W2H && !meleeDownStrike))
     return false;
   const auto* item = invent.activeWeapon();
@@ -151,9 +154,10 @@ bool Npc::hasMeleeSuperArmor() const {
   return false;
   }
 
-bool Npc::isMeleeStunned() const {
-  const bool enabled = meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
-  return enabled && owner.tickCount()<meleeStunUntil;
+bool Npc::implIsMeleeStunned() const {
+  if(owner.tickCount()>=meleeStunUntil)
+    return false;
+  return meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
   }
 
 bool Npc::allowMeleeStunAction(std::string_view action) {
@@ -168,7 +172,7 @@ bool Npc::allowMeleeStunAction(std::string_view action) {
 void Npc::startMeleeStun(Npc& by, std::string_view reason) {
   const bool enabled = reason=="posture" ? Settings::physicsFlags().meleeStagger : Settings::physicsFlags().meleeParry;
   const bool beast = reason=="posture" && hasMeleeBeastPoise() && MeleeImpact::beastCanAccumulatePosture(physicsMass());
-  if(!enabled || (!isHuman() && !beast) || isDown() || meleeKnockdown || isMeleeStunned())
+  if(!enabled || (!isHuman() && !beast) || isDown() || isLiveRagdollFall() || isMeleeStunned())
     return;
   interruptItemUse("stagger");
   endMeleeStun("timeout");
@@ -221,23 +225,34 @@ void Npc::meleeStunLook(const Npc& by) {
   meleeStunBeat = !posture;
   if(auto seq = setAnimAngGet(Anim::StumbleB))
     visual.setLayerSpeed(seq,staggerSpeed,owner.tickCount());
-  Flinch::Hit hit;
-  hit.dir      = away;
-  hit.height   = posture ? 0.55f : 0.85f;
-  hit.twist    = posture ? 0.25f : 0.4f; // the weapon hand goes back first and turns the trunk after it
-  hit.strength = posture ? 0.85f : 0.6f;
-  flinch(hit);
-  if(!Settings::physicsFlags().meleeReactions || !living)
+  const bool physicalStun = Settings::physicsFlags().meleeReactions && living;
+  if(!physicalStun || !Ragdoll::activeRagdollV2()) {
+    Flinch::Hit hit;
+    hit.dir      = away;
+    hit.height   = posture ? 0.55f : 0.85f;
+    hit.twist    = posture ? 0.25f : 0.4f; // the weapon hand goes back first and turns the trunk after it
+    hit.strength = posture ? 0.85f : 0.6f;
+    flinch(hit);
+    }
+  if(!physicalStun)
     return;
   const auto  ws       = weaponState();
   const float momentum = ws==WeaponState::W2H ? 30.f : (ws==WeaponState::W1H ? 22.f : 12.f);
   const Vec3  impulse  = Vec3::normalize(away+Vec3(0,0.3f,0))*(momentum*0.25f);
-  const size_t arm = visual.pose().findNode("BIP01 R FOREARM");
+  const auto* sk       = visual.visualSkeleton();
+  size_t arm = sk!=nullptr ? sk->findRole(BoneRole::RightLowerArm) : size_t(-1);
+  if(arm>=visual.pose().boneCount())
+    arm = visual.pose().findNode("BIP01 R FOREARM");
   if(arm<visual.pose().boneCount())
-    arrowImpacts.push_back({arm,visual.mapBone(arm),impulse,0.55f,by.handlePtr(),true,2.f});
-  const size_t chest = posture ? visual.pose().findNode("BIP01 SPINE2") : size_t(-1);
+    ensureRagdollState().arrowImpacts.push_back({arm,visual.mapBone(arm),impulse,0.55f,by.handlePtr(),true,2.f});
+  size_t chest = size_t(-1);
+  if(posture) {
+    chest = sk!=nullptr ? sk->findRole(BoneRole::Chest) : size_t(-1);
+    if(chest>=visual.pose().boneCount())
+      chest = visual.pose().findNode("BIP01 SPINE2");
+    }
   if(chest<visual.pose().boneCount())
-    arrowImpacts.push_back({chest,visual.mapBone(chest),Vec3::normalize(away)*(momentum*0.3f),0.5f,by.handlePtr(),true,1.5f});
+    ensureRagdollState().arrowImpacts.push_back({chest,visual.mapBone(chest),Vec3::normalize(away)*(momentum*0.3f),0.5f,by.handlePtr(),true,1.5f});
   }
 
 void Npc::tickMeleeStunLook() {
@@ -273,7 +288,7 @@ void Npc::endMeleeStun(std::string_view reason) {
 void Npc::tickMeleeParry() {
   const auto now = owner.tickCount();
   if(!Settings::physicsFlags().meleeParryAi || !Settings::physicsFlags().meleeParry ||
-     currentTarget==nullptr || isDown() || meleeKnockdown || isMeleeStunned())
+     currentTarget==nullptr || isDown() || isLiveRagdollFall() || isMeleeStunned())
     meleeParadeTiming.reset();
   const bool stunEnabled = meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
   if(meleeStunUntil!=0 && (!stunEnabled || now>=meleeStunUntil))
@@ -282,7 +297,7 @@ void Npc::tickMeleeParry() {
     meleeParadeOrigin.reset();
     return;
     }
-  if(!isHuman() || isDown() || meleeKnockdown)
+  if(!isHuman() || isDown() || isLiveRagdollFall())
     return;
   const auto layer = meleeParadeLayer(visual.pose(),now);
   const bool same = layer && meleeParadeOrigin && layer->origin==*meleeParadeOrigin;
@@ -346,13 +361,26 @@ void Npc::applyMeleeParry(Npc& attacker, const MeleeBladeContact* contact) {
 
 void Npc::tickMeleeStamina() {
   if(!hasStamina()) {
-    meleeStamina = {};
+    if(meleeStamina.initialized || meleeStamina.current!=0.f || meleeStamina.exhausted)
+      meleeStamina = {};
     return;
     }
-  const bool exhausted = meleeStamina.exhausted;
-  MeleeStamina::recover(meleeStamina,staminaMax(),owner.tickCount(),hasState(BS_PARADE) || isMeleeCharging());
+  const int32_t str = hnpc->attribute[ATR_STRENGTH];
+  if(meleeStamina.cachedStrength!=str) {
+    meleeStamina.cachedStrength = str;
+    meleeStamina.cachedMax      = MeleeStamina::maximum(str);
+    }
+  const float    max = meleeStamina.cachedMax;
+  const uint64_t now = owner.tickCount();
+  if(meleeStamina.initialized && !meleeStamina.exhausted && meleeStamina.current==max) {
+    meleeStamina.lastUpdate = now;
+    return;
+    }
+  const bool  exhausted  = meleeStamina.exhausted;
+  const float regenScale = hasStatusEffects() ? owner.statuses().modifiers(this).staminaRegenScale : 1.f;
+  MeleeStamina::recover(meleeStamina,max,now,hasState(BS_PARADE) || isMeleeCharging(),regenScale);
   if(exhausted && !meleeStamina.exhausted && Bench::bodyTracing())
-    Bench::bodyEvent(*this,currentTarget,"stamina_recovered",owner.tickCount(),
+    Bench::bodyEvent(*this,currentTarget,"stamina_recovered",now,
                         "\"after\":" + std::to_string(stamina()));
   }
 
@@ -454,7 +482,7 @@ MeleeDodge::Guard Npc::meleeGuard(const Npc& attacker) const {
   MeleeDodge::GuardSituation s;
   s.dodging     = isMeleeDodging();
   s.dodgeWindow = isMeleeDodgeInvulnerable();
-  s.knockedDown = meleeKnockdown;
+  s.knockedDown = isLiveRagdollFall();
   s.stunned     = isMeleeStunned();
   s.jumpBack    = pose.isJumpBack(now) && fghAlgo.isInJumpBackAngle(*this,attacker);
   s.parade      = pose.isDefence(now) && fghAlgo.isInFocusAngle(*this,attacker);
@@ -634,7 +662,7 @@ bool Npc::canMeleeCharge() const {
   s.attacking        = isAttackAnim();
   s.parading         = hasState(BS_PARADE);
   s.stunned          = isMeleeStunned();
-  s.knockedDown      = meleeKnockdown || isDown();
+  s.knockedDown      = isLiveRagdollFall() || isDown();
   s.inAir            = isInAir() || isFalling() || isSlide() || isJump() || isJumpUp();
   s.inWater          = isInWater() || isSwim() || isDive();
   return MeleeCharge::available(s);
@@ -716,7 +744,7 @@ void Npc::tickMeleeCharge() {
     const auto handle = meleeAiSpecialTarget.lock();
     auto* target = owner.rules().findNpc(handle.get());
     if(!Settings::physicsFlags().meleeAiCharge || target==nullptr || target!=currentTarget || target->isDown() ||
-       target->isLie() || target->meleeKnockdown) {
+       target->isLie() || target->isLiveRagdollFall()) {
       cancelMeleeCharge("AI target unavailable");
       return;
       }
@@ -787,7 +815,7 @@ bool Npc::meleeDodge(MeleeDodge::Direction direction) {
   s.meleeWeapon = isHuman() && (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H);
   s.attacking   = isAttackAnim();
   s.stunned     = isMeleeStunned();
-  s.knockedDown = meleeKnockdown || isDown();
+  s.knockedDown = isLiveRagdollFall() || isDown();
   s.inAir       = isInAir() || isFalling() || isSlide() || isJump() || isJumpUp();
   s.inWater     = isInWater() || isSwim() || isDive();
   s.dodging     = isMeleeDodging();

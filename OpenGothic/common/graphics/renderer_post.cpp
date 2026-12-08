@@ -3,10 +3,21 @@
 
 #include <Tempest/Log>
 #include <cstdio>
+#include <cstdlib>
 
 #include "camera.h"
+#include "graphics/aquaticflora.h"
+#include "graphics/encodebatch.h"
+#include "graphics/foliageauto.h"
+#include "graphics/grass/grassflora.h"
+#include "graphics/hearthfire.h"
+#include "graphics/windowauto.h"
 
 using namespace Tempest;
+
+int32_t Renderer::benchMotionBlur         = -1;
+float   Renderer::benchMotionBlurStrength = 1.f;
+int32_t Renderer::benchLandscapeBlend     = -1;
 
 void Renderer::prepareTaa(WorldView& wview, const Camera& camera) {
   // the path tracer accumulates its own frames, with a camera that stands still
@@ -47,7 +58,77 @@ void Renderer::prepareMotion(WorldView& wview) {
   const auto jitter = taa.active ? Taa::jitterMatrix(taa.jitter, uint32_t(zbuffer.w()), uint32_t(zbuffer.h()))
                                  : Matrix4x4::mkIdentity();
   const auto mc = Taa::motionCamera(camHistory.cur, camHistory.prev, camHistory.continuous, jitter);
+  motionBlur.reproject = mc.reprojectClip;
   wview.setMotionVectors(settings.motionVectors, mc.reprojectClip, mc.viewProjectPrev);
+  }
+
+void Renderer::setupMotionBlurSettings() {
+  // camera + per-object motion blur (graphics/motionblur.h): [INTERNAL] motionBlur=off|object|on|<strength>, OPENGOTHIC_MOTION_BLUR wins
+  settings.motionBlurMode     = MotionBlur::Mode::Full;
+  settings.motionBlurStrength = 1.f;
+  const auto iniMb = ::Settings::getS("INTERNAL", "motionBlur");
+  if(!iniMb.empty())
+    MotionBlur::parseSwitch(iniMb, settings.motionBlurMode, settings.motionBlurStrength);
+  const char* envMb   = std::getenv("OPENGOTHIC_MOTION_BLUR");
+  const bool  fromEnv = envMb!=nullptr && *envMb!='\0' &&
+                        MotionBlur::parseSwitch(envMb, settings.motionBlurMode, settings.motionBlurStrength);
+  Log::i("render: motion blur = ", MotionBlur::modeName(settings.motionBlurMode),
+         " (strength ", settings.motionBlurStrength, ")",
+         fromEnv ? " by OPENGOTHIC_MOTION_BLUR" : " by [INTERNAL] motionBlur");
+
+  // landscape seam height-blending & steep-cliff biplanar projection (graphics/landscapeblend.h)
+  settings.landscapeBlendMode = LandscapeBlend::Mode::Full;
+  const auto iniLb = ::Settings::getS("INTERNAL", "landscapeBlend");
+  if(!iniLb.empty())
+    LandscapeBlend::parseMode(iniLb, settings.landscapeBlendMode);
+  const int envLb = LandscapeBlend::envOverride();
+  if(envLb>=0)
+    settings.landscapeBlendMode = static_cast<LandscapeBlend::Mode>(envLb);
+  static const char* const lbNames[] = {"off","cliff","seam","on"};
+  Log::i("render: landscape blend = ", lbNames[uint8_t(settings.landscapeBlendMode) & 3u],
+         envLb>=0 ? " by OPENGOTHIC_LANDSCAPE_BLEND" : " by [INTERNAL] landscapeBlend");
+  FoliageAuto::setSwitch(::Settings::getI("INTERNAL", "foliageAuto")!=0);
+  Log::i("render: foliage auto = ", FoliageAuto::enabled() ? "on" : "off",
+         " by [INTERNAL] foliageAuto");
+  WindowAuto::setSwitch(::Settings::getI("INTERNAL", "windowAuto")!=0);
+  Log::i("render: window auto = ", WindowAuto::enabled() ? "on" : "off",
+         " by [INTERNAL] windowAuto");
+  HearthFire::setSwitch(::Settings::getI("INTERNAL", "hearthFire")!=0);
+  Log::i("render: hearth fire = ", HearthFire::enabled() ? "on" : "off",
+         " by [INTERNAL] hearthFire");
+  Grass::setFloraSwitch(::Settings::getI("INTERNAL", "grassFlora")!=0);
+  Log::i("render: grass flora = ", Grass::floraEnabled() ? "on" : "off",
+         " by [INTERNAL] grassFlora");
+  AquaticFlora::setSwitch(::Settings::getI("INTERNAL", "aquaticFlora")!=0);
+  Log::i("render: aquatic flora = ", AquaticFlora::enabled() ? "on" : "off",
+         " by [INTERNAL] aquaticFlora");
+  }
+
+void Renderer::prepareLandscapeBlend(WorldView& wview) {
+  const auto mode = LandscapeBlend::resolveMode(settings.landscapeBlendMode, benchLandscapeBlend);
+  const bool allow = !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+  wview.sceneGlobals().setLandscapeBlend(allow && LandscapeBlend::seamEnabled(mode),
+                                         allow && LandscapeBlend::cliffEnabled(mode));
+  wview.sceneGlobals().setFoliageAuto(allow && FoliageAuto::enabled());
+  wview.sceneGlobals().setWindowAuto(allow && WindowAuto::enabled());
+  wview.sceneGlobals().setHearthFire(allow && HearthFire::enabled());
+  wview.sceneGlobals().setAquaticFlora(allow && AquaticFlora::enabled());
+  }
+
+void Renderer::prepareMotionBlur(uint64_t tickCount) {
+  const auto  mbMode     = (benchMotionBlur>=0) ? MotionBlur::Mode(benchMotionBlur) : settings.motionBlurMode;
+  const float mbStrength = (benchMotionBlur>=0) ? benchMotionBlurStrength : settings.motionBlurStrength;
+  // Skip cleanly on cuts, teleports, first frame, and probe/pathtrace passes (0.000 ms GPU, 0 B lazy VRAM).
+  const bool  allowMb    = mbMode!=MotionBlur::Mode::Off && mbStrength>0.001f && camHistory.continuous &&
+                           !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr &&
+                           !zbuffer.isEmpty() && !gbufMotion.isEmpty();
+  float dtSec = MotionBlur::TargetFrameTimeSec;
+  if(motionBlur.lastTick!=0 && tickCount>motionBlur.lastTick)
+    dtSec = std::min(float(tickCount - motionBlur.lastTick) * 0.001f, 0.1f);
+  motionBlur.lastTick         = tickCount;
+  motionBlur.halfShutterScale = allowMb ? MotionBlur::evaluateHalfShutterScale(dtSec, mbStrength) : 0.f;
+  motionBlur.cameraWeight     = MotionBlur::cameraWeight(mbMode);
+  motionBlur.activeThisFrame  = allowMb && motionBlur.halfShutterScale>0.0001f;
   }
 
 void Renderer::drawMotionView(Attachment& result, Encoder<CommandBuffer>& cmd) {
@@ -92,6 +173,535 @@ void Renderer::drawSsaoView(Attachment& result, Encoder<CommandBuffer>& cmd) {
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const Size sz = gbufDiffuse.size();
+  const bool shoreOn = wview.waterShore().active();
+  const bool sprayOn = wview.waterfalls().hasSpray();
+  const bool envOn   = wview.envField().active();
+  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn && !sprayOn && !envOn))
+    return;
+
+  auto& outDiff = usesAttachment(wet.diffuse, TextureFormat::RGBA8, sz);
+  auto& outNorm = usesAttachment(wet.normal,  TextureFormat::R32U,  sz);
+  auto& outOrm  = usesAttachment(wet.orm,     TextureFormat::RGBA8, sz);
+
+  const auto& scene    = wview.sceneGlobals();
+  const bool  decOn    = worldDecals.activeThisFrame();
+  const auto& srcDiff  = decOn ? worldDecals.outDiffuse() : gbufDiffuse;
+  const auto& srcNorm  = decOn ? worldDecals.outNormal()  : gbufNormal;
+  const bool  hasOrm   = decOn || (Shaders::options().doMaterialMaps && !gbufOrm.isEmpty());
+  const bool  hasRt    = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
+  const auto& sp       = wview.waterShore().params();
+  const auto& sc       = wview.waterfalls().sprayCapsule();
+  const auto  push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt,
+                                           shoreOn, sp.originX, sp.originZ, sp.invExtent,
+                                           sprayOn ? sc.bottom : nullptr,
+                                           sprayOn ? sc.top    : nullptr);
+
+  cmd.setDebugMarker("WetSurfaces");
+  cmd.setFramebuffer({{outDiff, Tempest::Discard, Tempest::Preserve},
+                      {outNorm, Tempest::Discard, Tempest::Preserve},
+                      {outOrm,  Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, srcDiff, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, srcNorm, Sampler::nearest(ClampMode::ClampToEdge));
+  if(hasOrm)
+    cmd.setBinding(3, decOn ? worldDecals.outOrm() : gbufOrm, Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  if(shoreOn)
+    cmd.setBinding(5, wview.waterShore().texture(), Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(5, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+  if(envOn)
+    cmd.setBinding(12, wview.envField().texture(), Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(12, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+  if(hasRt) {
+    cmd.setBinding(6, scene.rtScene.tlas);
+    cmd.setPipeline(shaders.wetSurfaceRT);
+    } else {
+    cmd.setPipeline(shaders.wetSurface);
+    }
+  cmd.setPushData(push);
+  cmd.draw(nullptr, 0, 3);
+  }
+
+void Renderer::setupWaterfallsSettings() {
+  settings.waterfallsEnabled = true;
+  const auto iniWf = ::Settings::getS("INTERNAL", "waterfalls");
+  if(!iniWf.empty())
+    Waterfalls::parseSwitch(iniWf, settings.waterfallsEnabled);
+  const int envWf = Waterfalls::envOverride();
+  if(envWf>=0)
+    settings.waterfallsEnabled = envWf!=0;
+  Log::i("render: waterfalls = ", settings.waterfallsEnabled ? "on" : "off",
+         envWf>=0 ? " by OPENGOTHIC_WATERFALLS" : " by [INTERNAL] waterfalls");
+
+  settings.waterfallFlipbook = true;
+  const auto iniFb = ::Settings::getS("INTERNAL", "waterfallFlipbook");
+  if(!iniFb.empty())
+    Waterfalls::parseSwitch(iniFb, settings.waterfallFlipbook);
+  const int envFb = Waterfalls::flipbookEnvOverride();
+  if(envFb>=0)
+    settings.waterfallFlipbook = envFb!=0;
+  Log::i("render: waterfallFlipbook = ", settings.waterfallFlipbook ? "on" : "off",
+         envFb>=0 ? " by OPENGOTHIC_WATERFALL_FLIPBOOK" : " by [INTERNAL] waterfallFlipbook");
+  }
+
+void Renderer::setupRiverFlowSettings() {
+  settings.riverFlowEnabled = true;
+  const auto iniRiver = ::Settings::getS("INTERNAL", "riverFlow");
+  if(!iniRiver.empty())
+    RiverFlow::parseSwitch(iniRiver, settings.riverFlowEnabled);
+  const int envRiver = RiverFlow::envOverride();
+  if(envRiver>=0)
+    settings.riverFlowEnabled = envRiver!=0;
+  Log::i("render: river flow = ", settings.riverFlowEnabled ? "on" : "off",
+         envRiver>=0 ? " by OPENGOTHIC_RIVER_FLOW" : " by [INTERNAL] riverFlow");
+  }
+
+void Renderer::prepareRivers(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount) {
+  auto& rivers = wview.rivers();
+  if(!rivers.simActive() || shaders.riverSim.isEmpty()) {
+    riverRes.lastSimTick = tickCount;
+    return;
+    }
+
+  const auto& fp = rivers.flowParams();
+  const auto& sp = rivers.simParams();
+  const bool  forceReset = sp.pendingReset || riverRes.lastSimTick == 0u ||
+                           tickCount < riverRes.lastSimTick || (tickCount - riverRes.lastSimTick) > 2500u;
+  const float dtTotal    = forceReset ? RiverFlow::SimMaxSubstepSec
+                                      : std::clamp(float(tickCount - riverRes.lastSimTick) * 0.001f, 0.f, 0.024f);
+  riverRes.lastSimTick   = tickCount;
+
+  if(dtTotal <= 1e-5f && !forceReset && sp.pendingShiftX == 0 && sp.pendingShiftZ == 0)
+    return;
+
+  const uint32_t substeps = forceReset ? 1u
+                                       : std::clamp(uint32_t(std::ceil(dtTotal / RiverFlow::SimMaxSubstepSec)), 1u, 3u);
+  const float    dtSub    = forceReset ? RiverFlow::SimMaxSubstepSec : (dtTotal / float(substeps));
+  const float    timeSec  = float(tickCount % 3600000u) * 0.001f;
+  const auto     clampLin = Sampler::bilinear(ClampMode::ClampToEdge);
+
+  cmd.setDebugMarker("RiverSim");
+  cmd.setFramebuffer({});
+  for(uint32_t step = 0; step < substeps; ++step) {
+    RiverFlow::SimPush push;
+    push.dt            = dtSub;
+    push.timeSec       = timeSec + float(step) * dtSub;
+    push.simOriginX    = sp.originX;
+    push.simOriginZ    = sp.originZ;
+    push.shiftX        = (step == 0u) ? sp.pendingShiftX : 0;
+    push.shiftZ        = (step == 0u) ? sp.pendingShiftZ : 0;
+    push.flowOriginX   = fp.originX;
+    push.flowOriginZ   = fp.originZ;
+    push.flowInvExtent = fp.invExtent;
+    push.actorCount    = sp.actorCount;
+    push.reset         = (step == 0u && forceReset) ? 1u : 0u;
+    push.hasFlow       = rivers.flowActive() ? 1u : 0u;
+
+    cmd.setBinding(0, rivers.simReadImage(), clampLin);
+    cmd.setBinding(1, rivers.simWriteImage());
+    cmd.setBinding(2, rivers.flowActive() ? rivers.flowTexture() : Resources::fallbackBlack(), clampLin);
+    cmd.setBinding(3, rivers.actorBuffer());
+    cmd.setPushData(&push, sizeof(push));
+    cmd.setPipeline(shaders.riverSim);
+    cmd.dispatchThreads(RiverFlow::SimGridSize, RiverFlow::SimGridSize);
+
+    rivers.flipSimBuffer();
+    if(step == 0u)
+      rivers.consumeSimStepFlags();
+    }
+
+  wview.sceneGlobals().riverSimTex = &rivers.simReadImage();
+  }
+
+void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount) {
+  auto& scene = wview.sceneGlobals();
+  // One-shot GPU generation of tileable 1024x1024 curl-fluid & lacy spider-web foam maps (<1 ms, 0 bytes in git).
+  if(!wfRes.texReady && !shaders.waterfallTexGen.isEmpty()) {
+    wfRes.texReady = true;
+    auto& device = Resources::device();
+    wfRes.fluidTex = device.image2d(TextureFormat::RGBA8, 1024, 1024);
+    wfRes.foamTex  = device.image2d(TextureFormat::RGBA8, 1024, 1024);
+
+    cmd.setDebugMarker("Waterfall-tex-gen");
+    cmd.setFramebuffer({});
+    uint32_t mode = 0u;
+    cmd.setBinding(0, wfRes.fluidTex);
+    cmd.setPushData(&mode, sizeof(mode));
+    cmd.setPipeline(shaders.waterfallTexGen);
+    cmd.dispatchThreads(1024, 1024);
+
+    mode = 1u;
+    cmd.setBinding(0, wfRes.foamTex);
+    cmd.setPushData(&mode, sizeof(mode));
+    cmd.setPipeline(shaders.waterfallTexGen);
+    cmd.dispatchThreads(1024, 1024);
+    }
+
+  if(!wfRes.flipbookLoaded) {
+    wfRes.flipbookLoaded = true;
+    wfRes.surgePos = Resources::loadOptionalLinearTexture("own-waterfall/wf_surge_pos.dds");
+    wfRes.surgeNeg = Resources::loadOptionalLinearTexture("own-waterfall/wf_surge_neg.dds");
+    wfRes.surgeMv  = Resources::loadOptionalLinearTexture("own-waterfall/wf_surge_mv.dds");
+    wfRes.boilPos  = Resources::loadOptionalLinearTexture("own-waterfall/wf_boil_pos.dds");
+    wfRes.boilNeg  = Resources::loadOptionalLinearTexture("own-waterfall/wf_boil_neg.dds");
+    wfRes.boilMv   = Resources::loadOptionalLinearTexture("own-waterfall/wf_boil_mv.dds");
+    wfRes.flipbookReady = (wfRes.surgePos!=nullptr && wfRes.surgeNeg!=nullptr && wfRes.surgeMv!=nullptr &&
+                           wfRes.boilPos!=nullptr  && wfRes.boilNeg!=nullptr  && wfRes.boilMv!=nullptr);
+    Log::i("render: waterfall 6-way FLIP atlases = ",
+           wfRes.flipbookReady ? "loaded (own-waterfall/wf_{surge,boil}_{pos,neg,mv}.dds)"
+                               : "absent (procedural v3.1 fallback)");
+    }
+
+  if(wfRes.texReady) {
+    scene.waterfallFluid = &wfRes.fluidTex;
+    scene.waterfallFoam  = &wfRes.foamTex;
+    }
+
+  auto& wf = wview.waterfalls();
+  if(!wf.hasSim() || shaders.waterfallSim.isEmpty()) {
+    wfRes.lastSimTick = tickCount;
+    return;
+    }
+
+  const bool flipbookActive = wfRes.flipbookReady &&
+                              Waterfalls::resolveFlipbookEnabled(settings.waterfallFlipbook, benchWaterfallFlipbook);
+  const bool modeFlipped    = (flipbookActive != wfRes.lastFlipbookActive);
+  wfRes.lastFlipbookActive  = flipbookActive;
+  const uint32_t simCount   = flipbookActive ? WaterfallSystem::FlipbookParticles : wf.particleCount();
+
+  const bool  forceReset = wf.consumeSimReset() || modeFlipped || wfRes.lastSimTick == 0 ||
+                           tickCount < wfRes.lastSimTick || (tickCount - wfRes.lastSimTick) > 2500u;
+  const float dtSec      = forceReset ? 0.f : std::clamp(float(tickCount - wfRes.lastSimTick) * 0.001f, 0.f, 0.04f);
+  wfRes.lastSimTick      = tickCount;
+  ++wfRes.frameIdx;
+
+  Waterfalls::SimPush push;
+  push.dt            = dtSec;
+  push.timeSec       = float(tickCount % 3600000u) * 0.001f;
+  push.emitterCount  = wf.emitterCount();
+  push.particleCount = simCount;
+  push.reset         = forceReset ? 1u : 0u;
+  push.frameIndex    = wfRes.frameIdx;
+
+  const bool useRt = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty() && !shaders.waterfallSimRt.isEmpty();
+  cmd.setDebugMarker("WaterfallSim");
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, wf.emitterBuffer());
+  cmd.setBinding(1, wf.particleBuffer());
+  if(useRt) {
+    cmd.setBinding(2, scene.rtScene.tlas);
+    cmd.setPushData(&push, sizeof(push));
+    cmd.setPipeline(shaders.waterfallSimRt);
+    } else {
+    cmd.setPushData(&push, sizeof(push));
+    cmd.setPipeline(shaders.waterfallSim);
+    }
+  cmd.dispatchThreads(simCount);
+  }
+
+void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const auto& wf = wview.waterfalls();
+  if(!wf.hasSim() || shaders.waterfallParticles.isEmpty() || !wfRes.texReady)
+    return;
+  const auto& scene = wview.sceneGlobals();
+  if(scene.sceneDepth==nullptr || scene.fogLut==nullptr || scene.fogLutMs==nullptr ||
+     scene.shadowMap[0]==nullptr || scene.shadowMap[1]==nullptr)
+    return;
+
+  const bool flipbookActive = wfRes.flipbookReady &&
+                              Waterfalls::resolveFlipbookEnabled(settings.waterfallFlipbook, benchWaterfallFlipbook);
+  const uint32_t drawCount  = flipbookActive ? WaterfallSystem::FlipbookParticles : wf.particleCount();
+  Waterfalls::FlipbookPush fpush;
+  fpush.enabled = flipbookActive ? 1u : 0u;
+  fpush.mvScale = 24.f / 256.f;
+  fpush.cols    = 8u;
+  fpush.rows    = 8u;
+
+  const auto& fb = Resources::fallbackBlack();
+  const auto  clampLin = Sampler::bilinear(ClampMode::ClampToEdge);
+
+  cmd.setDebugMarker("WaterfallMist");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, wf.particleBuffer());
+  cmd.setBinding(2, *scene.sceneDepth,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, *scene.shadowMap[0], Resources::shadowSampler());
+  cmd.setBinding(4, *scene.shadowMap[1], Resources::shadowSampler());
+  DrawCommands::bindSunVsm(cmd, scene, 5, 6);
+  cmd.setBinding(7, *scene.fogLut,      clampLin);
+  cmd.setBinding(8, *scene.fogLutMs,    clampLin);
+  cmd.setBinding(9, wfRes.fluidTex,     Sampler::bilinear());
+  cmd.setBinding(10, wfRes.foamTex,     Sampler::bilinear());
+  cmd.setBinding(11, wfRes.surgePos ? *wfRes.surgePos : fb, clampLin);
+  cmd.setBinding(12, wfRes.surgeNeg ? *wfRes.surgeNeg : fb, clampLin);
+  cmd.setBinding(13, wfRes.surgeMv  ? *wfRes.surgeMv  : fb, clampLin);
+  cmd.setBinding(14, wfRes.boilPos  ? *wfRes.boilPos  : fb, clampLin);
+  cmd.setBinding(15, wfRes.boilNeg  ? *wfRes.boilNeg  : fb, clampLin);
+  cmd.setBinding(16, wfRes.boilMv   ? *wfRes.boilMv   : fb, clampLin);
+  cmd.setPushData(&fpush, sizeof(fpush));
+  cmd.setPipeline(shaders.waterfallParticles);
+  cmd.draw(nullptr, 0, 6, 0, drawCount);
+  }
+
+void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const Size sz = sceneLinear.size();
+  if(sz.w<=0 || sz.h<=0 || sss.strength<=0.001f)
+    return;
+
+  auto tmp = transientPool.acquire(TextureFormat::R11G11B10UF, sz, "sss.temp");
+  const auto& ubo = wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main];
+  const float projY = wview.sceneGlobals().verticalProjection();
+
+  // Pass 0 (Horizontal): demodulate skin albedo & blur irradiance horizontally into transient temp (non-skin copies in 1 fetch).
+  const auto pH = SkinSss::makePush(0u, uint32_t(sz.w), uint32_t(sz.h), projY, sss.widthCm, sss.strength);
+  cmd.setDebugMarker("SkinSSS-H");
+  cmd.setFramebuffer({{tmp.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, sceneLinear,         Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, activeGbufDiffuse(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, activeGbufNormal(),  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,             Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(pH);
+  cmd.setPipeline(shaders.sssBlur);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 1 (Vertical): blur demodulated irradiance vertically & remodulate crisp native-res albedo back into sceneLinear.
+  const auto pV = SkinSss::makePush(1u, uint32_t(sz.w), uint32_t(sz.h), projY, sss.widthCm, sss.strength);
+  cmd.setDebugMarker("SkinSSS-V");
+  cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, tmp.attachment(),    Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, activeGbufDiffuse(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, activeGbufNormal(),  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,             Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(pV);
+  cmd.setPipeline(shaders.sssBlur);
+  cmd.draw(nullptr, 0, 3);
+  }
+
+void Renderer::drawHairOit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview, uint8_t fId) {
+  const Size sz = sceneLinear.size();
+  if(sz.w <= 0 || sz.h <= 0 || !wview.hasOitHair())
+    return;
+
+  auto  accum     = transientPool.acquire(TextureFormat::RGBA16F, sz, "hairOit.accum");
+  auto  tau       = transientPool.acquire(TextureFormat::RG16F,   sz, "hairOit.tau");
+  auto& hairDepth = usesZBuffer(hairOit.depth, zBufferFormat, uint32_t(sz.w), uint32_t(sz.h));
+
+  // Pass 0a: Front hair-core depth prepass so Pass 0b weights strands by distance behind the frontmost visible hair.
+  cmd.setDebugMarker("HairOIT-Depth");
+  cmd.setFramebuffer({}, {hairDepth, 1.f, Tempest::Preserve});
+  wview.drawHairOitDepth(cmd, fId);
+
+  // Pass 0b: Forward Log-Transmittance WBOIT accumulation (hardware depth test vs head/world, zero discard stipple).
+  cmd.setDebugMarker("HairOIT-Accum");
+  cmd.setFramebuffer({{accum.attachment(), Vec4(0.f), Tempest::Preserve}, {tau.attachment(), Vec4(0.f), Tempest::Preserve}},
+                     {zbuffer, Tempest::Readonly});
+  wview.drawHairOit(cmd, fId, sky.irradianceLut, sky.viewLut, sky.sampler, hairDepth);
+
+  // Pass 1: Fullscreen premultiplied composite (exact T = exp(-sum(tau)) = prod(1 - alpha_i)) over sceneLinear,
+  // plus velocity-gated TAA reactive mask so moving/swinging OIT hair never smears into stale background history.
+  cmd.setDebugMarker("HairOIT-Resolve");
+  if(EncodeBatchOpt::isBatchEnabled()) {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
+                        {taa.reactive, Tempest::Vec4(), Tempest::Preserve}});
+    } else {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
+                        {taa.reactive, Tempest::Preserve, Tempest::Preserve}});
+    }
+  HairRenderer::drawOitResolve(cmd, accum.attachment(), tau.attachment());
+  }
+
+void Renderer::drawDof(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                       const Tempest::Texture2d& srcHdr, float rcasSharpness) {
+  const Size fullSz = srcHdr.size();
+  const Size halfSz = Size(std::max(fullSz.w/2, 1), std::max(fullSz.h/2, 1));
+  if(fullSz.w<=0 || fullSz.h<=0)
+    return;
+
+  auto halfColor = transientPool.acquire(TextureFormat::RGBA16F, halfSz, "dof.halfColor");
+  auto halfCoc   = transientPool.acquire(TextureFormat::RG16F,   halfSz, "dof.halfCoc");
+
+  const auto& ubo = wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main];
+  const auto  p   = Dof::makeParams(dof.focusDistCm, uint32_t(fullSz.h), dof.blend, rcasSharpness, dof.strength);
+
+  // Pass 1: half-res 2x2 CoC & far-weighted HDR prefilter (blocks in-focus head bleed into backdrop).
+  cmd.setDebugMarker("DoF-prefilter");
+  cmd.setFramebuffer({{halfColor.attachment(), Tempest::Discard, Tempest::Preserve},
+                      {halfCoc.attachment(),   Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, srcHdr,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(p);
+  cmd.setPipeline(shaders.dofPrefilter);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 2: separable near-CoC dilation (allows out-of-focus foreground shoulders to feather over sharp focus).
+  struct DilatePush {
+    int32_t dx = 0, dy = 0, radius = 3, pad0 = 0;
+    } dp;
+  dp.radius = std::clamp(int32_t(std::ceil(p.maxNearPx * 0.5f)), 1, 6);
+
+  auto dilA = transientPool.acquire(TextureFormat::RG16F, halfSz, "dof.dilA");
+  cmd.setDebugMarker("DoF-dilate-H");
+  dp.dx = 1; dp.dy = 0;
+  cmd.setFramebuffer({{dilA.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, halfCoc.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(dp);
+  cmd.setPipeline(shaders.dofDilate);
+  cmd.draw(nullptr, 0, 3);
+
+  auto dilB = transientPool.acquire(TextureFormat::RG16F, halfSz, "dof.dilB");
+  cmd.setDebugMarker("DoF-dilate-V");
+  dp.dx = 0; dp.dy = 1;
+  cmd.setFramebuffer({{dilB.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, dilA.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(dp);
+  cmd.setPipeline(shaders.dofDilate);
+  cmd.draw(nullptr, 0, 3);
+  dilA.release();
+
+  // Pass 3: 37-tap 3-ring concentric bokeh gather (far & near separated).
+  auto farRaw  = transientPool.acquire(TextureFormat::RGBA16F, halfSz, "dof.farRaw");
+  auto nearRaw = transientPool.acquire(TextureFormat::RGBA16F, halfSz, "dof.nearRaw");
+  cmd.setDebugMarker("DoF-bokeh");
+  cmd.setFramebuffer({{farRaw.attachment(),  Tempest::Discard, Tempest::Preserve},
+                      {nearRaw.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, halfColor.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(1, halfCoc.attachment(),   Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(2, dilB.attachment(),      Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setPushData(p);
+  cmd.setPipeline(shaders.dofBokeh);
+  cmd.draw(nullptr, 0, 3);
+  // halfColor, halfCoc, dilB are no longer needed: release immediately so farFill aliases halfColor.
+  halfColor.release();
+  halfCoc.release();
+  dilB.release();
+
+  // Pass 4: 3x3 tent flood-fill smoothing (eliminates any ring stepping on bright HDR bokeh highlights).
+  auto farFill  = transientPool.acquire(TextureFormat::RGBA16F, halfSz, "dof.farFill");
+  auto nearFill = transientPool.acquire(TextureFormat::RGBA16F, halfSz, "dof.nearFill");
+  cmd.setDebugMarker("DoF-fill");
+  cmd.setFramebuffer({{farFill.attachment(),  Tempest::Discard, Tempest::Preserve},
+                      {nearFill.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, farRaw.attachment(),  Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(1, nearRaw.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.dofFill);
+  cmd.draw(nullptr, 0, 3);
+  farRaw.release();
+  nearRaw.release();
+
+  // Pass 5: full-res depth-exact composite with RCAS restricted strictly to the sharp in-focus region.
+  dof.output = transientPool.acquire(TextureFormat::R11G11B10UF, fullSz, "dof.output");
+  cmd.setDebugMarker("DoF-composite");
+  cmd.setFramebuffer({{dof.output.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, srcHdr,                Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(2, zbuffer,               Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3, farFill.attachment(),  Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(4, nearFill.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setPushData(p);
+  cmd.setPipeline(shaders.dofComposite);
+  cmd.draw(nullptr, 0, 3);
+  }
+
+void Renderer::drawMotionBlur(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                              const Tempest::Texture2d& srcHdr, float rcasSharpness) {
+  const Size fullSz = srcHdr.size();
+  const Size velSz  = zbuffer.size();
+  if(fullSz.w<=0 || fullSz.h<=0 || velSz.w<=0 || velSz.h<=0)
+    return;
+
+  const auto     velFmt  = Resources::device().properties().hasAttachFormat(TextureFormat::RG16F)
+                               ? TextureFormat::RG16F
+                               : TextureFormat::RGBA16F;
+  const uint32_t tilePx  = MotionBlur::tileSizePx(uint32_t(velSz.h), uint32_t(fullSz.h));
+  const auto     grid    = MotionBlur::tileGridSize(uint32_t(velSz.w), uint32_t(velSz.h), tilePx);
+  const float    maxRad  = MotionBlur::maxRadiusPx(uint32_t(fullSz.h));
+
+  auto velTex = transientPool.acquire(velFmt, velSz, "motionBlur.velocity");
+
+  // Pass 1: combined camera + per-object velocity (half-blur vector in output pixels, clamped to maxRad).
+  {
+    MotionBlur::VelocityPush vp;
+    vp.reproject        = motionBlur.reproject;
+    vp.outW             = float(fullSz.w);
+    vp.outH             = float(fullSz.h);
+    vp.halfShutterScale = motionBlur.halfShutterScale;
+    vp.maxRadiusPx      = maxRad;
+    vp.cameraWeight     = motionBlur.cameraWeight;
+    cmd.setDebugMarker("MotionBlur-velocity");
+    cmd.setFramebuffer({{velTex.attachment(), Tempest::Discard, Tempest::Preserve}});
+    cmd.setBinding(0, zbuffer,    Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setBinding(1, gbufMotion, Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setPushData(vp);
+    cmd.setPipeline(shaders.motionBlurVelocity);
+    cmd.draw(nullptr, 0, 3);
+  }
+
+  // Pass 2a & 2b: separable 1D Tile-Max (H -> V) for exact 2D dominant velocity per tile.
+  auto tileMax = transientPool.acquire(velFmt, grid.w, grid.h, "motionBlur.tileMax");
+  {
+    auto tileH = transientPool.acquire(velFmt, grid.w, uint32_t(velSz.h), "motionBlur.tileMaxH");
+    MotionBlur::TileMaxPush tp;
+    tp.dirX   = 1;
+    tp.dirY   = 0;
+    tp.tilePx = int32_t(tilePx);
+    cmd.setDebugMarker("MotionBlur-tileMaxH");
+    cmd.setFramebuffer({{tileH.attachment(), Tempest::Discard, Tempest::Preserve}});
+    cmd.setBinding(0, velTex.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setPushData(tp);
+    cmd.setPipeline(shaders.motionBlurTileMax);
+    cmd.draw(nullptr, 0, 3);
+
+    tp.dirX = 0;
+    tp.dirY = 1;
+    cmd.setDebugMarker("MotionBlur-tileMaxV");
+    cmd.setFramebuffer({{tileMax.attachment(), Tempest::Discard, Tempest::Preserve}});
+    cmd.setBinding(0, tileH.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setPushData(tp);
+    cmd.setPipeline(shaders.motionBlurTileMax);
+    cmd.draw(nullptr, 0, 3);
+  }
+
+  // Pass 3: 3x3 Neighbor-Max so fast foreground motion spills cleanly across tile boundaries.
+  auto neighMax = transientPool.acquire(velFmt, grid.w, grid.h, "motionBlur.neighborMax");
+  {
+    cmd.setDebugMarker("MotionBlur-neighborMax");
+    cmd.setFramebuffer({{neighMax.attachment(), Tempest::Discard, Tempest::Preserve}});
+    cmd.setBinding(0, tileMax.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setPipeline(shaders.motionBlurNeighborMax);
+    cmd.draw(nullptr, 0, 3);
+    tileMax.release();
+  }
+
+  // Pass 4: depth-aware dual-axis reconstruction gather in HDR linear space (with still-pixel RCAS).
+  motionBlur.output = transientPool.acquire(TextureFormat::RGBA16F, fullSz, "motionBlur.output");
+  {
+    MotionBlur::GatherPush gp;
+    gp.invOutW       = 1.f / float(fullSz.w);
+    gp.invOutH       = 1.f / float(fullSz.h);
+    gp.rcasSharpness = std::max(rcasSharpness, 0.f);
+    gp.maxRadiusPx   = maxRad;
+    gp.tilePx        = int32_t(tilePx);
+    cmd.setDebugMarker("MotionBlur-gather");
+    cmd.setFramebuffer({{motionBlur.output.attachment(), Tempest::Discard, Tempest::Preserve}});
+    cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
+    cmd.setBinding(1, srcHdr,                Sampler::bilinear(ClampMode::ClampToEdge));
+    cmd.setBinding(2, velTex.attachment(),   Sampler::nearest (ClampMode::ClampToEdge));
+    cmd.setBinding(3, neighMax.attachment(), Sampler::nearest (ClampMode::ClampToEdge));
+    cmd.setBinding(4, zbuffer,               Sampler::nearest (ClampMode::ClampToEdge));
+    cmd.setPushData(gp);
+    cmd.setPipeline(shaders.motionBlurGather);
+    cmd.draw(nullptr, 0, 3);
+  }
+  }
+
 void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
   if(!settings.bloomEnabled || bloomChain[0].isEmpty())
     return;
@@ -99,7 +709,11 @@ void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
   // down: the scene to half resolution (Karis-weighted), then each level to the next
   for(size_t i=0; i<bloomChain.size(); ++i) {
     cmd.setFramebuffer({{bloomChain[i], Tempest::Discard, Tempest::Preserve}});
-    if(i==0 && temporal.active && !temporal.taau)
+    if(i==0 && motionBlur.activeThisFrame)
+      cmd.setBinding(0, motionBlur.output.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
+    else if(i==0 && dof.activeThisFrame)
+      cmd.setBinding(0, dof.output.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
+    else if(i==0 && temporal.active && !temporal.taau)
       cmd.setBinding(0, temporal.output, Sampler::bilinear(ClampMode::ClampToEdge));
     else if(i==0 && fused)
       cmd.setBinding(0, taa.history[taa.cur^1], Sampler::bilinear(ClampMode::ClampToEdge));
@@ -135,32 +749,48 @@ void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
     float levels   = 0;
     } push;
   push.levels = float(bloomChain.size());
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  auto& bloomTarget = motionBlur.activeThisFrame ? motionBlur.output.attachment()
+                                                 : (dof.activeThisFrame ? dof.output.attachment() : sceneLinear);
+  cmd.setFramebuffer({{bloomTarget, Tempest::Preserve, Tempest::Preserve}});
   cmd.setBinding(0, bloomChain[0], Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(push);
   cmd.setPipeline(shaders.bloomMix);
   cmd.draw(nullptr, 0, 3);
   }
 
-void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  struct Push {
-    float brightness = 0;
-    float contrast   = 1;
-    float gamma      = 1.f/2.2f;
-    float mul        = 1;
-    };
-
-  Push p;
+Tonemap::VideoSettings Renderer::tonemapSettings(Tempest::Size targetSize) const {
+  Tonemap::VideoSettings p;
   p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
   p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma      = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
+  p.gamma      = (1.f/2.2f)/std::max(2.0f*settings.zVidGamma, 0.01f);
+  p.mulExposure = eye.mul(); // 1 without GI (renderer_eye.cpp)
 
-  p.mul = eye.mul(); // 1 without GI (renderer_eye.cpp)
-  static float mul = 0.f;
-  if(mul>0)
-    p.mul = mul;
+  const auto mode = (benchTonemapMode>=0 && benchTonemapMode<=int32_t(Tonemap::Mode::PbrNeutral))
+                        ? Tonemap::Mode(benchTonemapMode)
+                        : settings.tonemapMode;
+  const auto look = settings.agxLookCustom ? settings.agxLook : Tonemap::defaultLook(mode);
+  p.tonemapMode     = uint32_t(mode);
+  p.agxExposure     = look.exposure;
+  p.agxPower        = look.power;
+  p.agxSaturation   = look.saturation;
+  p.gradeBalance    = prepGrading.balance;
+  p.gradeShadows    = prepGrading.shadows;
+  p.gradeHighlights = prepGrading.highlights;
+  p.gradeScreen     = {
+    targetSize.w > 0 ? 1.f / float(targetSize.w) : 0.f,
+    targetSize.h > 0 ? 1.f / float(targetSize.h) : 0.f,
+    prepIndoorWarmth,
+    dof.blend,
+    };
+  return p;
+  }
 
-  const bool native = (result.size()==sceneLinear.size());
+void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+  const auto p = tonemapSettings(result.size());
+  const auto& srcHdr = motionBlur.activeThisFrame ? motionBlur.output.attachment()
+                                                  : (dof.activeThisFrame ? dof.output.attachment() : sceneLinear);
+
+  const bool native = (result.size()==srcHdr.size());
   auto& pso = native ? shaders.tonemapping : shaders.tonemappingUpscale;
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
@@ -168,21 +798,23 @@ void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, 
   // Keep nearest sampling at native resolution.
   const auto sampler = native ? Sampler::nearest(ClampMode::ClampToEdge) :
                                 Sampler::bilinear(ClampMode::ClampToEdge);
-  cmd.setBinding(1, sceneLinear, sampler);
+  cmd.setBinding(1, srcHdr, sampler);
   cmd.setPushData(p);
   cmd.setPipeline(pso);
   cmd.draw(nullptr, 0, 3);
   }
 
 void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const auto&    srcHdr          = motionBlur.activeThisFrame ? motionBlur.output.attachment()
+                                                              : (dof.activeThisFrame ? dof.output.attachment() : sceneLinear);
   auto&          pso             = shaders.cmaa2EdgeColor2x2Presets[::Settings::options().aaPreset];
   const IVec3    inputGroupSize  = pso.workGroupSize();
   const IVec3    outputGroupSize = inputGroupSize - IVec3(2, 2, 0);
-  const uint32_t groupCountX     = uint32_t((sceneLinear.w() + outputGroupSize.x * 2 - 1) / (outputGroupSize.x * 2));
-  const uint32_t groupCountY     = uint32_t((sceneLinear.h() + outputGroupSize.y * 2 - 1) / (outputGroupSize.y * 2));
+  const uint32_t groupCountX     = uint32_t((srcHdr.w() + outputGroupSize.x * 2 - 1) / (outputGroupSize.x * 2));
+  const uint32_t groupCountY     = uint32_t((srcHdr.h() + outputGroupSize.y * 2 - 1) / (outputGroupSize.y * 2));
 
   cmd.setFramebuffer({});
-  cmd.setBinding(0, sceneLinear, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(0, srcHdr, Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setBinding(1, cmaa2.workingEdges);
   cmd.setBinding(2, cmaa2.shapeCandidates);
   cmd.setBinding(3, cmaa2.deferredBlendLocationList);
@@ -200,33 +832,18 @@ void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::
   cmd.dispatchIndirect(cmaa2.indirectBuffer, 0);
 
   // deferred color apply
-  struct Push {
-    float brightness = 0;
-    float contrast   = 1;
-    float gamma      = 1.f/2.2f;
-    float mul        = 1;
-    };
-
-  Push p;
-  p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
-  p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma      = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
-
-  p.mul = eye.mul(); // 1 without GI (renderer_eye.cpp)
-  static float mul = 0.f;
-  if(mul>0)
-    p.mul = mul;
+  const auto p = tonemapSettings(result.size());
 
   // CMAA2 writes pixels in sceneLinear coordinates: result must have the same size
   auto& psoTone = shaders.tonemapping;
   cmd.setFramebuffer({{result, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, sceneLinear, Sampler::nearest());
+  cmd.setBinding(1, srcHdr, Sampler::nearest());
   cmd.setPushData(&p, sizeof(p));
   cmd.setPipeline(psoTone);
   cmd.draw(nullptr, 0, 3);
 
-  cmd.setBinding(0, sceneLinear);
+  cmd.setBinding(0, srcHdr);
   cmd.setBinding(1, cmaa2.workingEdges);
   cmd.setBinding(2, cmaa2.shapeCandidates);
   cmd.setBinding(3, cmaa2.deferredBlendLocationList);
@@ -239,18 +856,34 @@ void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::
   }
 
 void Renderer::drawTaa(Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused) {
-  // In linear HDR after the translucent and underwater passes, before bloom (shader/antialiasing/taa_resolve.frag)
+  // In linear HDR after the translucent and underwater passes, before bloom (shader/antialiasing/temporal_resolve.glsl)
+  constexpr float NativeWMax = 9.f; // 1/(1 + 9) = 0.1 share at full history on smooth areas
   struct Push {
     Matrix4x4 reproject;
-    float     alpha = 0.1f; // the share of the new frame
-    uint32_t  reset = 0;    // no history: the frame as it is
-    float     reactiveMax = 0.9f; // the reactive mask (graphics plan 1v): its ceiling, and 0 when it is off
-    uint32_t  reactive    = 0;
+    float     wMax          = NativeWMax;
+    uint32_t  reset         = 0;    // no history: the frame as it is
+    float     reactiveMax   = 0.9f; // the reactive mask (graphics plan 1v): its ceiling, and 0 when it is off
+    uint32_t  reactive      = 0;
+    float     wBoost        = 0.f;  // extra static history weight cap on high-contrast sub-pixel edges
+    float     clipTrust     = 4.f;
+    float     moveWeight    = NativeWMax;
+    float     moveSpeed     = 1.f;
+    float     antiFlickerLo = Taa::AntiFlickerLo;
+    float     antiFlickerHi = Taa::AntiFlickerHi;
+    float     staticClip    = 1.f;
+    float     staticDecay   = 0.f;
     } push;
   push.reproject   = taa.reproject;
+  push.wMax        = NativeWMax;
   push.reset       = taa.valid ? 0 : 1;
   push.reactiveMax = settings.taaReactiveMax;
   push.reactive    = settings.taaReactive ? 1 : 0;
+  push.wBoost      = Taa::upscaleAntiFlickerBoost(push.wMax, Taa::Phases, settings.taauAntiFlicker);
+  push.clipTrust   = settings.taauClipTrust;
+  push.moveWeight  = NativeWMax;
+  push.moveSpeed   = settings.taauMoveSpeed;
+  push.staticClip  = Taa::temporalStaticClip(settings.taauAntiFlicker);
+  push.staticDecay = Taa::temporalStaticDecay(settings.taauAntiFlicker);
 
   auto& next = taa.history[taa.cur];
   auto& prev = taa.history[taa.cur^1];
@@ -301,26 +934,36 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   // the nearest point and the colour box the history is clipped to
   struct Prepare {
     Matrix4x4 reproject;
-    float     gamma    = 1;
-    float     depthOff = 0;
-    float     depthTol = 0;
-    float     pad0     = 0;
+    float     gamma     = 1;
+    float     depthOff  = 0;
+    float     depthTol  = 0;
+    float     boxDecay  = 0;
+    float     boxMotion = 1;
+    float     pad0      = 0;
+    float     pad1      = 0;
+    float     pad2      = 0;
     } prep;
   prep.reproject = taa.valid ? taa.reproject : Matrix4x4::mkIdentity();
   prep.gamma     = settings.taauGamma;
   prep.depthOff  = Taa::upscaleDepthOffset(camHistory.cur.proj);
   prep.depthTol  = taa.valid ? settings.taauDepthTol : 0.f;
-  // this frame's depth and motion; the previous frame's are the other one, as the history
-  auto& depthNow = temporal.depth[taa.cur];
+  prep.boxDecay  = taa.valid ? Taa::temporalBoxDecay(settings.taauAntiFlicker) : 0.f;
+  prep.boxMotion = Taa::AntiFlickerStillSpeed*float(sceneLinear.w())/float(std::max(temporal.outSize.w, 1));
+  // this frame's colour box, depth and motion; the previous frame's are the other one, as the history
+  auto& boxMidNow = temporal.boxMid[taa.cur];
+  auto& boxExtNow = temporal.boxExt[taa.cur];
+  auto& depthNow  = temporal.depth[taa.cur];
   cmd.setDebugMarker("TAAU-prepare");
-  cmd.setFramebuffer({{temporal.boxMid, Tempest::Discard, Tempest::Preserve},
-                      {temporal.boxExt, Tempest::Discard, Tempest::Preserve},
-                      {depthNow,        Tempest::Discard, Tempest::Preserve},
-                      {temporal.flags,  Tempest::Discard, Tempest::Preserve}});
-  cmd.setBinding(0, zbuffer,      Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(1, gbufMotion,   Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, sceneLinear,  Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, temporal.depth[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setFramebuffer({{boxMidNow,      Tempest::Discard, Tempest::Preserve},
+                      {boxExtNow,      Tempest::Discard, Tempest::Preserve},
+                      {depthNow,       Tempest::Discard, Tempest::Preserve},
+                      {temporal.flags, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, zbuffer,                    Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, gbufMotion,                 Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, sceneLinear,                Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, temporal.depth[taa.cur^1],  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, temporal.boxMid[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(5, temporal.boxExt[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(prep);
   cmd.setPipeline(shaders.taauPrepare);
   cmd.draw(nullptr, 0, 3);
@@ -340,9 +983,14 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     float     histSharp   = 0.5f;
     float     moveConf    = 1;
     float     moveSpeed   = 1;
-    float     depthClip   = 1;
-    float     edgeBox     = 1;
-    float     moveWeight  = 1;
+    float     depthClip     = 1;
+    float     edgeBox       = 1;
+    float     moveWeight    = 1;
+    float     wBoost        = 0;
+    float     antiFlickerLo = Taa::AntiFlickerLo;
+    float     antiFlickerHi = Taa::AntiFlickerHi;
+    float     staticClip    = 1;
+    float     staticDecay   = 0;
     } push;
   push.jitter      = taa.jitter;
   push.wMax        = 1.f/settings.taauAlpha - 1.f;
@@ -360,14 +1008,17 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   push.moveSpeed   = settings.taauMoveShare>0.f ? settings.taauMoveSpeed : 1e9f;
   push.depthClip   = settings.taauDepthClip;
   push.edgeBox     = settings.taauEdgeBox;
+  push.wBoost      = Taa::upscaleAntiFlickerBoost(push.wMax, temporal.phases, settings.taauAntiFlicker);
+  push.staticClip  = Taa::temporalStaticClip(settings.taauAntiFlicker);
+  push.staticDecay = Taa::temporalStaticDecay(settings.taauAntiFlicker);
 
   auto& next = taa.history[taa.cur];
   auto& prev = taa.history[taa.cur^1];
   cmd.setDebugMarker("TAAU");
   cmd.setFramebuffer({{next, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, sceneLinear,     Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(1, temporal.boxMid, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, temporal.boxExt, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, boxMidNow,       Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, boxExtNow,       Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(3, prev,            Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setBinding(4, taa.reactive,    Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(5, temporal.flags,  Sampler::nearest(ClampMode::ClampToEdge));
@@ -411,29 +1062,26 @@ void Renderer::drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd
 void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   // drawTaaSharpen, the mix of drawBloom and drawTonemapping in one pass (tonemapping.frag BLOOM, RCAS)
   struct Push {
-    float brightness    = 0;
-    float contrast      = 1;
-    float gamma         = 1.f/2.2f;
-    float mul           = 1;
-    float bloomStrength = 0.05f; // as drawBloom's mix
-    float bloomLevels   = 1;
-    float sharpness     = 0;
+    Tonemap::VideoSettings settings;
+    float                  bloomStrength = 0.05f; // as drawBloom's mix
+    float                  bloomLevels   = 1;
+    float                  sharpness     = 0;
     } p;
-  p.brightness  = (settings.zVidBrightness - 0.5f)*0.1f;
-  p.contrast    = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma       = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
+  p.settings    = tonemapSettings(result.size());
   p.bloomLevels = float(bloomChain.size());
-  p.sharpness   = settings.taaSharpness;
-  p.mul         = eye.mul();
+  // When dialogue DoF or Motion Blur ran, their pass already applied RCAS strictly to sharp/still pixels.
+  p.sharpness   = (dof.activeThisFrame || motionBlur.activeThisFrame) ? 0.f : settings.taaSharpness;
   // our own upscale comes here with the bloom off too: the frame itself stands in for it, with no share
   const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
   if(!bloom)
     p.bloomStrength = 0;
 
+  const auto& srcHdr = motionBlur.activeThisFrame ? motionBlur.output.attachment()
+                                                  : (dof.activeThisFrame ? dof.output.attachment() : taa.history[taa.cur^1]);
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, taa.history[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, bloom ? bloomChain[0] : taa.history[taa.cur^1], Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(1, srcHdr, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, bloom ? bloomChain[0] : srcHdr, Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(p);
   cmd.setPipeline(shaders.tonemappingTaa);
   cmd.draw(nullptr, 0, 3);
@@ -442,29 +1090,28 @@ void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cm
 void Renderer::drawTonemappingTemporal(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   // drawTonemapping at the output resolution, from the upscaled frame; the bloom goes in here (tonemapping.frag BLOOM)
   struct Push {
-    float brightness    = 0;
-    float contrast      = 1;
-    float gamma         = 1.f/2.2f;
-    float mul           = 1;
-    float bloomStrength = 0.05f; // as drawBloom's mix
-    float bloomLevels   = 1;
+    Tonemap::VideoSettings settings;
+    float                  bloomStrength = 0.05f; // as drawBloom's mix
+    float                  bloomLevels   = 1;
     } p;
-  p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
-  p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma      = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
-  p.mul        = eye.mul();
+  p.settings = tonemapSettings(result.size());
 
   const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, temporal.output, Sampler::nearest(ClampMode::ClampToEdge));
+  if(motionBlur.activeThisFrame)
+    cmd.setBinding(1, motionBlur.output.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+  else if(dof.activeThisFrame)
+    cmd.setBinding(1, dof.output.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(1, temporal.output, Sampler::nearest(ClampMode::ClampToEdge));
   if(bloom) {
     p.bloomLevels = float(bloomChain.size());
     cmd.setBinding(2, bloomChain[0], Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setPushData(p);
     cmd.setPipeline(shaders.tonemappingBloom);
     } else {
-    cmd.setPushData(&p, 4*sizeof(float));
+    cmd.setPushData(&p.settings, sizeof(p.settings));
     cmd.setPipeline(shaders.tonemapping);
     }
   cmd.draw(nullptr, 0, 3);

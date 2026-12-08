@@ -3,7 +3,9 @@
 #include "settings.h"
 #include "asset/fromzenkit.h"
 #include "physics/collisionworld.h"
+#include "physics/physicmeshshape.h"
 #include "physics/physicvbo.h"
+#include "physics/npcwalkcursor.h"
 #include "physics/ragdoll.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
@@ -118,6 +120,148 @@ namespace PhysicsContract {
     const auto cleared=world.rayNpc({900,90,0},{1100,90,0},nullptr);
     require(cleared.npcHit==nullptr,"removing a moved NPC must remove its only broad-phase record");
     world.tick(0);
+
+    auto walker=world.addGhostObj(&shape);
+    auto vacated=world.addGhostObj(&shape);
+    auto neighbor=world.addGhostObj(&shape);
+    walker.setPosition({-514,1000,0});
+    neighbor.setPosition({3000,1000,0});
+    require(!walker.hasCollision(),"distant active NPC must not block walking");
+    vacated.suspendBody(); // the last active slot is now the neighbor's new slot
+    neighbor.setPosition({-510,1000,0});
+    require(walker.hasCollision(),"teleported active NPC across a cell boundary must block walking immediately");
+    DynamicWorld::CollisionTest trial;
+    neighbor.testMove({3000,1000,0},{3000,1000,0},trial);
+    require(walker.hasCollision(),"a trial position must not move the blocker in the contact index");
+    neighbor.suspendBody();
+    require(!walker.hasCollision(),"a suspended NPC must leave its contact cell");
+    neighbor.resumeBody();
+    require(walker.hasCollision(),"a resumed NPC must immediately rejoin its contact cell");
+
+    // The endpoints are clear; first a neighbor and then a wall block intermediate samples.
+    const Tempest::Vec3 start(-1500,1000,0), goal(1500,1000,0);
+    walker.setPosition(start);
+    neighbor.setPosition({-1100,1000,0});
+    std::unique_ptr<PhysicMeshShape> wallShape(PhysicMeshShape::load(PackedMesh(movableCollisionBox({20,300,200}),PackedMesh::PK_Visual)));
+    auto wall=world.addStaticObj(wallShape.get(),at(100,1150,0));
+    int blockedStep=0;
+    const auto compare=[&](bool clear,bool land) {
+      DynamicWorld::CollisionTest native,grouped;
+      require(walker.testMove(goal,native)==clear && walker.position()==start,"native probe must restore its initial position");
+      require(walker.testMove(goal,grouped,true)==clear && walker.position()==start,"grouped probe must restore its initial position");
+      require(grouped.landCol==land && grouped.landCol==native.landCol && grouped.partial==native.partial &&
+              grouped.normal==native.normal && grouped.npcCol==native.npcCol,
+              "grouping must preserve the first collision, partial step and normal");
+      if(!clear && !land) require(grouped.npcCol>0,"empty geometry must still check NPCs");
+      require(walker.testSideMove(goal,blockedStep)==clear && walker.position()==start,
+              "the boolean side probe must preserve completion and restore the body");
+      };
+    compare(false,false);
+    require(blockedStep>2 && !walker.testSideMove(goal+Tempest::Vec3(0,0,5),blockedStep) && walker.position()==start,
+            "a neighboring angle must check its own intermediate blocker");
+    neighbor.suspendBody();
+    compare(false,true);
+    wall.setObjMatrix(at(100,3000,0));
+    compare(true,false);
+
+    neighbor.resumeBody();
+    neighbor.setPosition({-1100,1000,0});
+    require(!walker.testSideMove(goal,blockedStep) && blockedStep>2,"a fresh neighbor must block the trial");
+    vacated.resumeBody();
+    vacated.setPosition(start);
+    DynamicWorld::CollisionTest overlap;
+    require(walker.hasCollision() && walker.testMove(goal,overlap,true) && overlap.npcCol>0,
+            "initial overlap must permit later shallower contacts");
+    require(walker.testSideMove(goal,blockedStep) && walker.position()==start,
+            "a contact at the old blocked step must honor the new initial overlap allowance");
+    vacated.suspendBody();
+    neighbor.suspendBody();
+
+    NpcWalkCursor::Epoch clock{10,0};
+    NpcWalkCursor walk;
+    walk.epoch=&clock;
+    walk.start=10;
+    walk.slot=7;
+    walk.anchor.position={100,1000,100};
+    walk.lo=walk.anchor.position;
+    walk.hi={480,1038,100};
+    walk.advance=[](const NpcWalkCursor&,const NpcWalkCursor::Pose& p,NpcWalkCursor::Step s) {
+      return NpcWalkCursor::Pose{p.position+Tempest::Vec3(10,1,0)*float(s.dt),float(s.tick),s.dt,s.tick};
+      };
+    walker.setUserPointer(npc);
+    walker.setPosition(walk.anchor.position);
+    walker.setWalkCursor(&walk);
+    const auto hitAt=[&](float x) { return world.rayNpc({x,1070,0},{x,1070,200},nullptr).npcHit==npc; };
+    clock={11,6};
+    clock.steps[11%walk.Capacity]={20,20};
+    require(hitAt(100) && !hitAt(300),"a reader before the walk slot must find only the previous capsule");
+    clock.passed=8;
+    require(!hitAt(100) && hitAt(300) && walker.position()==Tempest::Vec3(300,1020,100) && walk.read().degrees==20,
+            "a reader after the skipped walk slot must find only the current capsule");
+    world.tick(0);
+    clock.frame=12;
+    clock.passed=6;
+    clock.steps[12%walk.Capacity]={18,38};
+    require(hitAt(300) && walk.read().degrees==20,"the next observer must still see the previous placement");
+    clock.passed=8;
+    require(hitAt(480) && !hitAt(300) && walk.read().degrees==38 && walker.position()==walk.hi,
+            "the cursor must consume the actual second dt");
+    world.tick(0);
+    walker.setPosition(walk.hi);
+    walker.setWalkCursor(nullptr);
+    require(hitAt(480) && !walker.canHoldMovingPlacement(),
+            "materialization after physics must preserve the capsule without reporting another movement");
+
+    walk.anchor.position={3000,1000,100};
+    walk.lo=walk.anchor.position;
+    walk.hi={3380,1038,100};
+    walker.setPosition(walk.anchor.position);
+    neighbor.resumeBody();
+    neighbor.setPosition({3200,1000,100});
+    world.tick(0);
+    world.tick(0);
+    clock.frame=walk.start;
+    walker.setWalkCursor(&walk);
+    require(walker.isWalkFrozen(),"frozen walker must report isWalkFrozen() == true");
+    ++clock.frame;
+    require(walker.publishWalkIndex() && !walker.canHoldMovingPlacement(),
+            "a frozen walker must update the sorted X record in its slot");
+    ++clock.frame;
+    require(walker.publishWalkIndex() && walker.canHoldMovingPlacement() && !walker.isWalkFrozen(),
+            "the next move from a tied X record must promote the body in native order");
+    walker.setPosition(walk.hi);
+    walker.setWalkCursor(nullptr);
+
+    // Incremental O(1) cursor cache must stay bit-for-bit identical to uncached replay across 20 steps.
+    NpcWalkCursor::Epoch longClock{100,0};
+    NpcWalkCursor cached, uncached;
+    cached.epoch=&longClock;
+    cached.start=100;
+    cached.slot=7;
+    cached.anchor={{10.f,20.f,30.f},45.f,0,1000};
+    cached.advance=[](const NpcWalkCursor&,const NpcWalkCursor::Pose& p,NpcWalkCursor::Step s) {
+      return NpcWalkCursor::Pose{p.position+Tempest::Vec3(0.37f,-0.11f,0.29f)*float(s.dt),
+                                 p.degrees+0.125f,s.dt,s.tick};
+      };
+    uncached=cached;
+    for(uint64_t step=1; step<=20; ++step) {
+      longClock.frame=100+step;
+      const uint64_t dt=33+(step%3==0 ? 1u : 0u);
+      longClock.steps[longClock.frame%NpcWalkCursor::Capacity]={dt,1000+step*33};
+      longClock.passed=5; // before slot 7 -> visibleFrame == 100+step-1
+      const auto beforeC=cached.read();
+      const auto beforeU=uncached.read();
+      require(beforeC.position==beforeU.position && beforeC.degrees==beforeU.degrees &&
+              beforeC.dt==beforeU.dt && beforeC.tick==beforeU.tick,
+              "cached before-slot read must match uncached replay bit-for-bit");
+      longClock.passed=8; // after slot 7 -> visibleFrame == 100+step
+      cached.advanceCache(longClock.frame);
+      const auto afterC=cached.read();
+      const auto afterU=uncached.read();
+      require(afterC.position==afterU.position && afterC.degrees==afterU.degrees &&
+              afterC.dt==afterU.dt && afterC.tick==afterU.tick,
+              "cached after-slot read must match uncached replay bit-for-bit");
+      }
     }
 
   void testNpcScalarWitness() {
@@ -141,6 +285,10 @@ namespace PhysicsContract {
             "NPC sweep frame 19 must retain the unblocked source-face pose");
     require(world.hasCollision(&capsule,{36720.9766f,4488.3374f,-32688.2539f},normal,vob),
             "NPC sweep frame 20 must block at the next source-face pose");
+    require(!world.capsuleBlockEmpty(capsule,{36600,4488,-32688},{36800,4489,-32688}),
+            "a block spanning a separated contact must retain the native query");
+    require(world.capsuleBlockEmpty(capsule,{36600,9000,-32688},{36800,9000,-32688}),
+            "a block above the mesh must be empty");
     // Frozen original scalar callback direction from this accepted pose.
     requireNear(normal.x,-.976384342f,.000002f,"NPC separated contact must preserve the original conservative X direction");
     requireNear(normal.y,-.126087219f,.000002f,"NPC separated contact must preserve the original conservative Y direction");

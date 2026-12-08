@@ -1,4 +1,5 @@
 #include "bodytrajectory.h"
+#include "world/simhooks.h"
 
 #include "bodyobservations.h"
 #include "bodycontroller.h"
@@ -163,6 +164,16 @@ const char* completedReason(const Active& active) {
 
 bool BodyTrajectory::enabled() { return state().enabled; }
 void BodyTrajectory::configure(bool enabled,size_t capacity) {
+  SimHooks::setBodyTrajectory({
+    &BodyTrajectory::enabled,
+    &BodyTrajectory::reset,
+    &BodyTrajectory::observe,
+    &BodyTrajectory::beginNative,
+    &BodyTrajectory::nativeAfterAttempt,
+    &BodyTrajectory::nativeConsumed,
+    &BodyTrajectory::postStep,
+    &BodyTrajectory::forget,
+    });
   auto& s=state();
   if(capacity<64 || capacity>16384) throw std::invalid_argument("trajectory capacity must be 64..16384");
   if(enabled) {

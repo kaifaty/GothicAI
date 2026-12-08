@@ -7,7 +7,7 @@
 #include "world/world.h"
 #include "settings.h"
 #include "loadprobe.h"
-#include "navdemos.h"
+#include "world/simhooks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,51 +24,65 @@ bool Npc::setPosition(const Tempest::Vec3& pos) {
   }
 
 bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
+  if(walkInterval)
+    wakeSociety();
+  if(isPlayer() && pos!=position())
+    owner.clearWalkIntervals();
   const float ix=pos.x, iy=pos.y, iz=pos.z;
   if(x==ix && y==iy && z==iz)
     return false;
-  wakeSociety();
+  if(farOpponent || monsterRestSleeping || societyWalkOwnedValue || restingBody ||
+     simTickState.idleParked || simTickState.walkScheduled || societySleeping)
+    wakeSociety();
   const auto displacement = position()-pos;
-  const bool liveTeleport = !isDown() && !ragdoll && displacement.length()>300.f;
-  const auto* skeleton = visual.visualSkeleton();
-  std::optional<Ragdoll::State> movedBody, movedDormant;
-  auto relocate = [&](Ragdoll::State& state) {
-    // A disabled body's origin can differ from the legacy animated origin.
-    const Vec3 at(float(double(ix)+(double(state.rootTransform.at(3,0))-double(x))),
-                  float(double(iy)+(double(state.rootTransform.at(3,1))-double(y))),
-                  float(double(iz)+(double(state.rootTransform.at(3,2))-double(z))));
-    return skeleton!=nullptr && Ragdoll::relocateState(*skeleton,state,at);
-    };
-  if(ragdoll) {
-    movedBody = ragdoll->state();
-    if(!relocate(*movedBody))
-      return false;
+  if(parkourActive && displacement.quadLength()>100.f*100.f)
+    stopParkourSkillpacks(false);
+  const bool liveTeleport = !isDown() && !ragdoll && displacement.quadLength()>300.f*300.f;
+  bool syncMovedBody = false;
+  if(ragdoll || hasRagdollDormant()) {
+    const auto* skeleton = visual.visualSkeleton();
+    std::optional<Ragdoll::State> movedBody, movedDormant;
+    auto relocate = [&](Ragdoll::State& state) {
+      // A disabled body's origin can differ from the legacy animated origin.
+      const Vec3 at(float(double(ix)+(double(state.rootTransform.at(3,0))-double(x))),
+                    float(double(iy)+(double(state.rootTransform.at(3,1))-double(y))),
+                    float(double(iz)+(double(state.rootTransform.at(3,2))-double(z))));
+      return skeleton!=nullptr && Ragdoll::relocateState(*skeleton,state,at);
+      };
+    if(ragdoll) {
+      movedBody = ragdoll->state();
+      if(!relocate(*movedBody))
+        return false;
+      }
+    if(hasRagdollDormant()) {
+      movedDormant = *ragdollState->dormant;
+      if(!relocate(*movedDormant))
+        return false;
+      }
+    if(movedBody) {
+      if(!ragdoll->restore(*movedBody))
+        return false;
+      ensureRagdollState().objectMatrix = ragdoll->rootTransform();
+      syncMovedBody = true;
+      }
+    if(movedDormant)
+      ensureRagdollState().dormant = std::move(movedDormant);
     }
-  if(ragdollDormant) {
-    movedDormant = *ragdollDormant;
-    if(!relocate(*movedDormant))
-      return false;
-    }
-  if(movedBody) {
-    if(!ragdoll->restore(*movedBody))
-      return false;
-    ragdollObjectMatrix = ragdoll->rootTransform();
-    }
-  if(movedDormant)
-    ragdollDormant = std::move(movedDormant);
   x = ix;
   y = iy;
   z = iz;
   owner.noteNpcCellChange(*this);
   visual.setTextureOwner(Vec3(x,y,z),!isPlayer());
-  resetCharacterVisualHeight();
-  if(!isPlayer() && (isHuman() || Settings::physicsFlags().monsterCharacterVirtual))
+  if(characterVisualYOffset!=0 || characterVisualHasSample || !characterVisualSteps.empty())
+    resetCharacterVisualHeight();
+  if(!isPlayer() && mvAlgo.characterVirtualActive() &&
+     (isHuman() || Settings::physicsFlags().monsterCharacterVirtual))
     mvAlgo.resetCharacterVirtual();
   if(liveTeleport) {
     // Recreate at the destination instead of sweeping a kinematic body through
     // every item between a scripted teleport's endpoints.
     living.reset();
-    arrowImpacts.clear();
+    clearArrowImpacts();
     // Large scripted relocations start a new history; normal movement samples
     // must retain the last supported position when the NPC steps off an edge.
     ragdollQuestReturn = {};
@@ -87,21 +101,29 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
     attachToPoint(nullptr);
     wakeActivity(ActivityEvents::Detached);
     }
-  if(movedBody)
+  if(syncMovedBody)
     syncRagdoll();
   return true;
   }
 
 void Npc::setViewPosition(const Tempest::Vec3& pos) {
-  if(pos!=position()) {
+  const bool moved = (pos.x!=x || pos.y!=y || pos.z!=z);
+  if(walkInterval)
     wakeSociety();
-    owner.noteNpcCellChange(*this);
+  if(moved) {
+    if(isPlayer())
+      owner.clearWalkIntervals();
+    if(farOpponent || monsterRestSleeping || societyWalkOwnedValue || restingBody ||
+       simTickState.idleParked || simTickState.walkScheduled || societySleeping)
+      wakeSociety();
     }
   // Routine legacy alignment must not move the frozen physical pose. Explicit
   // teleports use setPosition and translate the dormant state there.
   x = pos.x;
   y = pos.y;
   z = pos.z;
+  if(moved)
+    owner.noteNpcCellChange(*this);
   visual.setTextureOwner(pos,!isPlayer());
   durtyTranform |= TR_Pos;
   }
@@ -122,7 +144,9 @@ void Npc::setDirection(const Tempest::Vec3& pos) {
   }
 
 void Npc::setDirection(float rotation) {
-  if(angle!=rotation)
+  if(!walkInterval && angle==rotation)
+    return;
+  if(walkInterval || angle!=rotation)
     wakeSociety();
   durtyTranform |= TR_Rot;
   angle = rotation;
@@ -215,17 +239,19 @@ void Npc::clearSpeed() {
   }
 
 void Npc::resetNavigationEpisode() {
-  if(!NavDemos::fullSimulation(*this))
+  if(!SimHooks::navDemosFullSimulation(*this))
     return;
   setInteraction(nullptr,true);
   clearAiQueue();
   clearState(true);
   hnpc->attribute[ATR_HITPOINTS] = hnpc->attribute[ATR_HITPOINTSMAX];
   releaseRagdoll(false);
-  ragdollDormant.reset();
+  clearRagdollDormant();
   ragdollLegacyDown = ragdollRecovering = ragdollHasLastPosition = false;
   meleePosture.reset();
   meleeKnockdown = false;
+  highFallRagdoll = false;
+  mvAlgo.cancelTraversal();
   meleeGetupForced = false;
   meleeFallTick = meleeRiseTick = 0;
   meleeSlowSince = 0;
@@ -240,7 +266,7 @@ void Npc::resetNavigationEpisode() {
   bodyImpactLaunchCulprit.reset();
   bodyImpactPendingCulprit.reset();
   bodyImpactSpellFlight=false;
-  arrowImpacts.clear();
+  clearArrowImpacts();
   pendingSpellImpulse = {};
   spellImpulseCulprit.reset();
   visual.clearPhysicalPose();
@@ -252,6 +278,7 @@ void Npc::resetNavigationEpisode() {
   std::construct_at(&mvAlgo,*this);
   currentTarget = nearestEnemy = currentOther = currentVictim = lastHit = nullptr;
   owner.noteNpcCellChange(*this);
+  owner.noteNpcCombat(*this);
   outWaitTime = aiOutputBarrier = physicsNoiseUntil = 0;
   castLevel = CS_NoCast;
   currentSpellCast = size_t(-1);
@@ -394,6 +421,8 @@ void Npc::multSpeed(float s) {
   }
 
 bool Npc::testMove(const Vec3& pos) {
+  if(walkInterval)
+    wakeSociety();
   DynamicWorld::CollisionTest out;
   return physic.testMove(pos,out);
   }
@@ -403,8 +432,9 @@ bool Npc::tryMove(const Vec3& dp) {
   return tryMove(dp, out);
   }
 
-bool Npc::tryMove(const Vec3& dp, DynamicWorld::CollisionTest& out) {
-  return tryTranslate(Vec3(x,y,z) + dp, out);
+bool Npc::tryMove(const Vec3& dp, DynamicWorld::CollisionTest& out,
+                  const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch) {
+  return tryTranslate(position()+dp,out,prefetch);
   }
 
 bool Npc::tryTranslate(const Vec3& to) {
@@ -412,8 +442,11 @@ bool Npc::tryTranslate(const Vec3& to) {
   return tryTranslate(to,out);
   }
 
-bool Npc::tryTranslate(const Vec3& to, DynamicWorld::CollisionTest& out) {
-  switch(physic.tryMove(to, out)) {
+bool Npc::tryTranslate(const Vec3& to, DynamicWorld::CollisionTest& out,
+                       const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch) {
+  if(walkInterval)
+    wakeSociety();
+  switch(physic.tryMove(to, out, prefetch)) {
     case DynamicWorld::MoveCode::MC_Fail:
       return false;
     case DynamicWorld::MoveCode::MC_Partial:

@@ -1,5 +1,7 @@
 #include "fromzenkit.h"
 #include "gothicglb.h"
+#include "outputunits.h"
+#include "utils/utf8.h"
 #include <zenkit/Archive.hh>
 #include <zenkit/CutsceneLibrary.hh>
 #include <zenkit/Stream.hh>
@@ -1002,7 +1004,8 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
   return true;
   }
 
-void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out) {
+void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out,
+                         GothicText::Codepage page) {
   out=ZenFile{};
   out.source=source;
   out.kind="cutscene_library";
@@ -1043,6 +1046,8 @@ void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSo
   std::sort(sorted.begin(),sorted.end(),[](auto const& a, auto const& b) { return a->name < b->name; });
   const auto difference=textDifference(libraryText(library->blocks),libraryText(sorted),source.world+" sorted library");
   require(difference.empty(),difference);
+  for(const auto& message:OutputUnits::messagesInArchiveOrder(out))
+    message->text = GothicText::fromLegacy(page,message->text,true);
   }
 
 void selfTest(const fs::path& dir) {

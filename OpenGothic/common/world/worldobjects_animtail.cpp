@@ -1,5 +1,6 @@
 #include "worldobjects.h"
 
+#include <algorithm>
 #include "world/animationlod.h"
 #include "world/animationtail.h"
 #include "world/benchhooks.h"
@@ -26,11 +27,24 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
     Watch()  { begin(); }
     ~Watch() { end();   }
     } watch;
-  const auto& plan = tailPlan;
+  // A damage script can invalidate the plan. Even a full tail pass must leave
+  // the actors owned by the far fight alone, including in check mode.
+  const auto nativeStep = [&](Step step, auto run, auto check) {
+    loop(npcArr,tailPlan,step,[&](Npc& npc,bool planned,size_t idx) {
+      if(!npc.farOpponent) {
+        if constexpr(std::is_invocable_v<decltype(run),Npc&,bool,size_t>)
+          run(npc,planned,idx);
+        else
+          run(npc,planned);
+        }
+      },[&](Npc& npc) {
+      if(!npc.farOpponent) check(npc);
+      },tailAnyStep.load(std::memory_order_relaxed));
+    };
   uint64_t shadows = 0, logical = 0;
 
   // the own heads' faces: the eyes aim from the heads as posed now; the deformation goes out on this thread
-  loop(npcArr,plan,Face,[](Npc& npc,bool) {
+  nativeStep(Face,[](Npc& npc,bool) {
     npc.updateFace();
     },[](Npc& npc) {
     npc.checkSkippedTailStep(Face);
@@ -38,22 +52,29 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
 
   // Retiring a shadow window can also run damage scripts here. Scripts may
   // append or remove NPCs, so retain neither vector iterators nor references.
+  // Routine swing frames publish only this NPC's blade; real hits/stops call
+  // AnimationTail::touch() at the mutation site (npc_melee_shadow.cpp).
   FrameProfile::Scope meleeShadow(FrameProfile::Zone::MeleeShadow);
-  loop(npcArr,plan,Shadow,[&](Npc& npc,bool planned) {
+  nativeStep(Shadow,[&](Npc& npc,bool planned,size_t idx) {
     if(!planned && animationPassSkips(npc,player,skipFar,frozen))
       return;
     ++shadows;
     const bool window = npc.hasMeleeWindow();
     npc.updateMeleeShadow();
-    // A window's scripts can change any NPC (and remove this one); a window opened now has contacts ahead.
-    if(window || npc.hasMeleeWindow())
-      touch();
+    if(!window && npc.hasMeleeWindow()) {
+      if(!stale() && idx<tailPlan.size() && npcArr[idx].get()==&npc) {
+        tailPlan[idx] |= Contacts;
+        tailAnyStep.fetch_or(Contacts,std::memory_order_relaxed);
+        } else {
+        touch();
+        }
+      }
     },[&](Npc& npc) {
     if(animationPassSkips(npc,player,skipFar,frozen))
       return; // the full loop passes it over as well
     const bool window = npc.hasMeleeWindow();
     npc.checkSkippedTailStep(Shadow);
-    if(window || npc.hasMeleeWindow())
+    if(!window && npc.hasMeleeWindow())
       touch();
     });
   // Query the final published interval before callers can decide a terminal
@@ -62,26 +83,57 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
 
   FrameProfile::Scope meleeContacts(FrameProfile::Zone::MeleeContacts);
   owner.physic()->flushShadowBlades();
-  loop(npcArr,plan,Contacts,[](Npc& npc,bool) {
-    const bool window = npc.hasMeleeWindow();
+  nativeStep(Contacts,[](Npc& npc,bool) {
     npc.resolveMeleeContacts();
-    if(window)
-      touch();
     },[](Npc& npc) {
-    const bool window = npc.hasMeleeWindow();
     npc.checkSkippedTailStep(Contacts);
-    if(window)
-      touch();
     });
   meleeContacts.finish();
 
   if(!frozen) {
     FrameProfile::Scope interactive(FrameProfile::Zone::InteractiveAnimation);
-    AnimationLod::beginPass();
-    interactiveObj.parallelFor([dt](Interactive& i){
-      i.updateAnimation(dt);
-      });
-    AnimationLod::endPass();
+    bool added = false;
+    if(hasPendingWakeAnim.load(std::memory_order_acquire)) {
+      std::lock_guard guard(interactiveWakeLock);
+      if(!pendingWakeAnim.empty()) {
+        activeAnimInteractives.insert(activeAnimInteractives.end(),pendingWakeAnim.begin(),pendingWakeAnim.end());
+        pendingWakeAnim.clear();
+        added = true;
+        }
+      hasPendingWakeAnim.store(false,std::memory_order_release);
+      }
+    if(added && activeAnimInteractives.size()>1) {
+      std::sort(activeAnimInteractives.begin(),activeAnimInteractives.end(),[](const Interactive* a,const Interactive* b){
+        return a->interactiveOrderIndex<b->interactiveOrderIndex;
+        });
+      }
+    const size_t n = activeAnimInteractives.size();
+    bool anyStatic = false;
+    if(n!=0) {
+      AnimationLod::beginPass();
+      for(size_t idx=0; idx<n; ++idx) {
+        auto* i = activeAnimInteractives[idx];
+        if(!i->isAnimStatic())
+          i->updateAnimation(dt);
+        if(i->isAnimStatic())
+          anyStatic = true;
+        }
+      AnimationLod::endPass();
+      }
+    if(anyStatic) {
+      size_t write = 0;
+      for(size_t idx=0; idx<activeAnimInteractives.size(); ++idx) {
+        auto* i = activeAnimInteractives[idx];
+        if(i->isAnimStatic()) {
+          i->inActiveAnim.store(false,std::memory_order_release);
+          if(!i->isAnimStatic() && !i->inActiveAnim.exchange(true,std::memory_order_acq_rel))
+            activeAnimInteractives[write++] = i;
+          continue;
+          }
+        activeAnimInteractives[write++] = i;
+        }
+      activeAnimInteractives.resize(write);
+      }
     }
 
   // Audit the previous prediction after the body has advanced, then consume
@@ -92,7 +144,7 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
                                  logic.waitEarly,logic.waitLate,logic.reanchoredCount(),logic.bodySamples,logic.weaponSamples};
   {
   FrameProfile::Scope logicalBodies(FrameProfile::Zone::LogicalBodySync);
-  loop(npcArr,plan,Logic,[&](Npc& npc,bool) {
+  nativeStep(Logic,[&](Npc& npc,bool) {
     ++logical;
     npc.syncLogicalBodyState();
     },[](Npc& npc) {

@@ -75,12 +75,6 @@ void Lean::setSkeleton(const Skeleton* sk) {
     return;
 
   auto& nodes = sk->nodes;
-  auto  find  = [&](std::string_view name) {
-    for(size_t i=0; i<nodes.size(); ++i)
-      if(nodes[i].name==name)
-        return i;
-    return size_t(-1);
-    };
   auto  isUnder = [&](size_t id, size_t root) {
     for(size_t i=id; i<nodes.size(); i=nodes[i].parent)
       if(i==root)
@@ -93,11 +87,11 @@ void Lean::setSkeleton(const Skeleton* sk) {
         out.push_back(i);
     };
 
-  spine = find("BIP01 SPINE");
+  spine = sk->findRole(BoneRole::Spine);
   if(spine==size_t(-1))
-    spine = find("BIP01 SPINE1");
-  lfoot = find("BIP01 L FOOT");
-  rfoot = find("BIP01 R FOOT");
+    spine = sk->findRole(BoneRole::Spine1);
+  lfoot = sk->findRole(BoneRole::LeftFoot);
+  rfoot = sk->findRole(BoneRole::RightFoot);
   if(spine==size_t(-1) || lfoot==size_t(-1) || rfoot==size_t(-1))
     return;
   tree(spine,spineTree);
@@ -109,6 +103,14 @@ void Lean::setSkeleton(const Skeleton* sk) {
 bool Lean::update(const Input& in) {
   if(!valid)
     return false;
+
+  if(!in.active && in.grounded && enabled && in.dt>0 && isSettledAt(in.position)) {
+    const Vec3 f = normalize(Vec3(in.forward.x,0,in.forward.z));
+    if(length(f)>0.5f) {
+      forward = f;
+      return false;
+      }
+    }
 
   const float dt      = float(in.dt)/1000.f;
   const Vec3  f       = normalize(Vec3(in.forward.x,0,in.forward.z));
@@ -128,6 +130,8 @@ bool Lean::update(const Input& in) {
       LeanAccel::reset(accel);
       } else {
       speed += (dh/dt - speed)*lag(dt,SpeedLag);
+      if(dh==0.f && speed<1e-3f)
+        speed = 0.f;
       LeanAccel::step(accel,dot(Vec3(d.x,0,d.z),f)/dt,dt);
       if(on) {
         const Vec3  left = normalize(cross(forward,Up));

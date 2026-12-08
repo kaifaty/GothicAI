@@ -54,6 +54,8 @@ class AimWalk final {
     bool           isValid() const { return valid; }
     bool           isActive() const { return (weight>0.f || stopping) && seq!=nullptr; }
     bool           isStopping() const { return stopping; }
+    bool           needsApply() const { return armed; }
+    float          blendWeight() const { return weight; }
     // cm the steps lower the pelvis from the stance (the last pose)
     float          lowered() const { return std::max(drop,0.f); }
 
@@ -97,7 +99,7 @@ class AimWalk final {
     float                      phase  = 0;  // ms into the cycle
     float                      twist  = 0, chest = 0, drop = 0;
     bool                       blocked = false, stopping = false, contacts = false, haveFeet = false;
-    bool                       finishPose = false, resumeFade = false;
+    bool                       finishPose = false, resumeFade = false, armed = false;
     float                      stopTime = 0, stopWeight = 0;
     float                      resumeWeight = 0, resumePhase = 0;
     size_t                     support = 0;

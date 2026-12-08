@@ -1,4 +1,5 @@
 #include "npcdayjournal.h"
+#include "world/simhooks.h"
 #include "npcdaymeasurement.h"
 
 #include <Tempest/Log>
@@ -342,6 +343,7 @@ void finish(World& w, Journal& j, const char* reason) {
                 "\"npc_native_mobsi_approach_ticks\":%llu,"
                 "\"npc_graph_fp_load_resolutions\":%llu,\"npc_graph_fallback_ground\":%llu,"
                 "\"npc_graph_fallback_segment\":%llu,\"npc_graph_fallback_ticks\":%llu,"
+                 "\"society_walk_steps\":%llu,\"society_walk_deferred\":%llu,\"society_walk_slots_skipped\":%llu,"
                 "\"npc_full_tick_ms\":%.3f,\"npc_simplified_tick_ms\":%.3f,"
                 "\"npc_to_full\":%llu,\"npc_to_simplified\":%llu,\"npc_full_end\":%zu,\"npc_simplified_end\":%zu",
                 reason,(long long)w.time().toInt(),relativeMinutes(j,w.time().toInt()),wall,
@@ -355,7 +357,10 @@ void finish(World& w, Journal& j, const char* reason) {
                 (unsigned long long)s.fpLoadResolutions,
                 (unsigned long long)(s.graphFallbackGround-j.tiersAtStart.graphFallbackGround),
                 (unsigned long long)(s.graphFallbackSegment-j.tiersAtStart.graphFallbackSegment),
-                (unsigned long long)(s.graphFallbackNpcTicks-j.tiersAtStart.graphFallbackNpcTicks),fullMs,simpMs,
+                 (unsigned long long)(s.graphFallbackNpcTicks-j.tiersAtStart.graphFallbackNpcTicks),
+                 (unsigned long long)(s.societyWalkSteps-j.tiersAtStart.societyWalkSteps),
+                 (unsigned long long)(s.societyWalkDeferred-j.tiersAtStart.societyWalkDeferred),
+                 (unsigned long long)(s.societyWalkSlotsSkipped-j.tiersAtStart.societyWalkSlotsSkipped),fullMs,simpMs,
                 (unsigned long long)(s.toFull-j.tiersAtStart.toFull),
                 (unsigned long long)(s.toSimplified-j.tiersAtStart.toSimplified),s.full,s.simplified);
   // The last check for reservations without a living owner, then the day's activity counters.
@@ -388,6 +393,10 @@ bool NpcDayJournal::running() {
   }
 
 bool NpcDayJournal::start(World& w, const Options& options, std::string& error) {
+  SimHooks::setNpcDayJournal({
+    &NpcDayJournal::running,
+    &NpcDayJournal::arrived,
+    });
   auto& j = journal();
   if(j.active) {
     error = "a journal is already running";

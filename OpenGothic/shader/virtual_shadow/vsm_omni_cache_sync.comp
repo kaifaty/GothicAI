@@ -1,0 +1,304 @@
+#version 450
+
+#extension GL_GOOGLE_include_directive    : enable
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_EXT_samplerless_texture_functions : enable
+
+#include "virtual_shadow/vsm_common.glsl"
+
+// Nanite Phase 5.1b — VSM Static Omni-Lamp Face Cache Sync + Unified Entry Cache Bits.
+// Runs as a single 256-lane workgroup right after vsm_cache_sync.comp (sun):
+//   1. Marks vsm.header.cachedBits[entry] for every active sun stripe whose tiles are all cached.
+//   2. Resolves every active omni face (1x1, 2x2, 4x4) against the 3-bucket static omni pool
+//      in rows 32..63 of staticPageData (80x 4x4, 96x 2x2, 384x 1x1):
+//        - Hit (same lightSpatialEpoch & omniWorldEpoch & size) -> 0 static geometry rendered!
+//        - In-place refresh (same slot size, changed epoch)     -> reuses slot in-place, emits dirty entry.
+//        - Miss (new face or resized face)                      -> allocates empty or LRU slot not used this frame.
+//        - Volatile light (lightSpatialEpoch == 0) or bucket overflow -> uncached fallback (VSM_TILE_UNCACHED).
+layout(local_size_x = 256) in;
+
+layout(push_constant, std430) uniform UboPush {
+  uint omniWorldEpoch;
+  uint frameNo;
+  uint omniCacheOn;
+  uint lightsTotal;
+  uint visGroupsX;
+  uint visGroupsY;
+  uint cullGroupsX;
+  uint pagedGroupsX;
+  } push;
+
+layout(binding = 0, std430) buffer            PagesBuf      { VsmHeader header; uint pageList[]; } vsm;
+layout(binding = 1, std430) buffer            DirtyPagesBuf { VsmHeader header; uint pageList[]; } dirtyVsm;
+layout(binding = 2, std430) readonly buffer   LightEpochBuf { uint      lightSpatialEpoch[]; };
+layout(binding = 3, std430) buffer            FaceSlotBuf   { uint      omniFaceSlot[]; };
+layout(binding = 4, std430) buffer            OmniMetaBuf   { uvec4     omniCacheMeta[]; };    // [560]: (faceIdx+1, lightEp, worldEp, lastUsedFrame)
+layout(binding = 5, std430) buffer            FrameTileBuf  { uint      frameTileStatic[]; };  // [4096]: staticTile | VSM_TILE_UNCACHED | VSM_TILE_UNUSED
+layout(binding = 6, std430) buffer            StaticGenBuf  { uint      staticTileGen[]; };    // [4096]: monotonic content generation per static tile
+layout(binding = 7, std430) buffer            CacheDrawBuf  { uint      cacheDraw[]; };        // [0..3]=clearInd, [4..7]=visInd, [8]=dirty, [9]=hasDirty, [10]=sunHits, [11]=sunMisses, [12]=omniHits, [13]=omniMisses, [16..19]=cullInd, [20..23]=pagedInd, [24..27]=pack0Ind
+layout(binding = 8, std430) writeonly buffer  DirtySlotBuf  { uint      dirtySlots[]; };
+
+const uint MISS_Q_CAP = 384u;
+
+shared uint sMissCount[3];
+shared uint sMissEntry[3][MISS_Q_CAP];
+shared uint sMissLightEp[3][MISS_Q_CAP];
+
+shared uint sTierCount[3];
+shared uint sTierSlots[3][384];
+
+void markBlockUncached(const uint dstBase, const uint sz) {
+  const ivec2 dstRC = unpackVsmPageId(dstBase);
+  for(uint dy = 0u; dy < sz; ++dy) {
+    for(uint dx = 0u; dx < sz; ++dx) {
+      const uint dstTile = uint((dstRC.y + int(dy)) * VSM_PAGE_PER_ROW + (dstRC.x + int(dx)));
+      frameTileStatic[dstTile] = VSM_TILE_UNCACHED;
+      }
+    }
+  atomicAdd(vsm.header.uncachedOmniCount, 1u);
+  }
+
+void bindCachedOmniBlock(const uint entry, const uint slot, const uint sz, const bool dirty, const uint data) {
+  const ivec2 srcRC = vsmOmniSlotTile(slot);
+  const ivec2 dstRC = unpackVsmPageId(entry);
+  const uint  physBase = uint(srcRC.y * VSM_PAGE_PER_ROW + srcRC.x);
+
+  atomicOr(vsm.header.cachedBits[entry >> 5u], 1u << (entry & 31u));
+
+  if(dirty) {
+    dirtyVsm.pageList[physBase] = data;
+    atomicOr(dirtyVsm.header.cachedBits[physBase >> 5u], 1u << (physBase & 31u));
+    atomicMax(dirtyVsm.header.pageCount, physBase + 1u);
+    atomicAdd(dirtyVsm.header.pageOmniCount, 1u);
+    atomicAdd(dirtyVsm.header.pagePlaced, 1u);
+    }
+
+  for(uint dy = 0u; dy < sz; ++dy) {
+    for(uint dx = 0u; dx < sz; ++dx) {
+      const uint srcTile = uint((srcRC.y + int(dy)) * VSM_PAGE_PER_ROW + (srcRC.x + int(dx)));
+      const uint dstTile = uint((dstRC.y + int(dy)) * VSM_PAGE_PER_ROW + (dstRC.x + int(dx)));
+      frameTileStatic[dstTile] = srcTile;
+      if(dirty) {
+        const uint prevGen = atomicAdd(staticTileGen[srcTile], 1u);
+        if(prevGen == 0xFFFFFFFFu)
+          staticTileGen[srcTile] = 1u;
+        const uint dIdx = atomicAdd(cacheDraw[8], 1u);
+        if(dIdx < uint(VSM_MAX_PAGES)) {
+          dirtySlots[dIdx] = srcTile;
+          atomicMax(cacheDraw[1], dIdx + 1u);
+          }
+        }
+      }
+    }
+  }
+
+uint bucketForSize(const uint sz) {
+  if(sz == 4u)
+    return 0u;
+  if(sz == 2u)
+    return 1u;
+  return 2u;
+  }
+
+uint bucketBegin(const uint b) {
+  if(b == 0u)
+    return 0u;
+  if(b == 1u)
+    return VSM_OMNI_SLOTS_4;
+  return VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2;
+  }
+
+uint bucketSize(const uint b) {
+  if(b == 0u)
+    return VSM_OMNI_SLOTS_4;
+  if(b == 1u)
+    return VSM_OMNI_SLOTS_2;
+  return VSM_OMNI_SLOTS_1;
+  }
+
+void main() {
+  const uint lane = gl_LocalInvocationIndex;
+  if(lane < 3u)
+    sMissCount[lane] = 0u;
+  barrier();
+
+  const uint pageCount = min(vsm.header.pageCount, uint(VSM_MAX_PAGES));
+  const uint maxFaces  = push.lightsTotal * 6u;
+
+  // Phase 1: scan active vsm.pageList entries.
+  //   - Sun stripes: set cachedBits[entry] iff every tile in the stripe was cached by vsm_cache_sync.
+  //   - Omni faces:  resolve hits & in-place refreshes immediately (stamping lastUsedFrame = frameNo),
+  //                  release resized old slots, and queue misses by size bucket.
+  for(uint entry = lane; entry < pageCount; entry += 256u) {
+    const uint data = vsm.pageList[entry];
+    if(data == 0u)
+      continue;
+    const ivec2 sz = unpackVsmPageSize(data);
+    if(sz.x <= 0 || sz.y <= 0)
+      continue;
+
+    if(!vsmPageIsOmni(data)) {
+      const ivec2 rc = unpackVsmPageId(entry);
+      bool allCached = true;
+      for(int dy = 0; dy < sz.y && allCached; ++dy) {
+        for(int dx = 0; dx < sz.x; ++dx) {
+          const uint t = uint((rc.y + dy) * VSM_PAGE_PER_ROW + (rc.x + dx));
+          if(frameTileStatic[t] >= uint(VSM_MAX_PAGES)) {
+            allCached = false;
+            break;
+            }
+          }
+        }
+      if(allCached) {
+        atomicOr(vsm.header.cachedBits[entry >> 5u], 1u << (entry & 31u));
+        } else {
+        for(int dy = 0; dy < sz.y; ++dy) {
+          for(int dx = 0; dx < sz.x; ++dx) {
+            const uint t = uint((rc.y + dy) * VSM_PAGE_PER_ROW + (rc.x + dx));
+            if(frameTileStatic[t] >= uint(VSM_MAX_PAGES))
+              frameTileStatic[t] = VSM_TILE_UNCACHED;
+            }
+          }
+        atomicAdd(vsm.header.uncachedSunCount, 1u);
+        }
+      continue;
+      }
+
+    // Omni face (always square: 1x1, 2x2, or 4x4).
+    const uvec2 lf      = unpackLightId(data);
+    const uint  faceIdx = lf.x * 6u + lf.y;
+    const uint  dim     = uint(sz.x);
+    const uint  lightEp = (push.omniCacheOn != 0u && lf.x < push.lightsTotal && faceIdx < maxFaces &&
+                           (dim == 1u || dim == 2u || dim == 4u))
+                            ? lightSpatialEpoch[lf.x]
+                            : 0u;
+    if(lightEp == 0u) {
+      markBlockUncached(entry, dim);
+      continue;
+      }
+
+    const uint key     = faceIdx + 1u;
+    const uint oldSlot = omniFaceSlot[faceIdx];
+    if(oldSlot < VSM_OMNI_TOTAL_SLOTS) {
+      const uvec4 meta = omniCacheMeta[oldSlot];
+      if(meta.x == key) {
+        if(vsmOmniSlotSize(oldSlot) == dim) {
+          const bool isHit = (meta.y == lightEp && meta.z == push.omniWorldEpoch);
+          omniCacheMeta[oldSlot] = uvec4(key, lightEp, push.omniWorldEpoch, push.frameNo);
+          bindCachedOmniBlock(entry, oldSlot, dim, !isHit, data);
+          if(isHit)
+            atomicAdd(cacheDraw[12], 1u);
+          else
+            atomicAdd(cacheDraw[13], 1u);
+          continue;
+          }
+        // Face size changed (e.g. camera moved closer/farther) -> free old slot in its old bucket.
+        omniCacheMeta[oldSlot] = uvec4(0u);
+        omniFaceSlot[faceIdx]  = 0xFFFFFFFFu;
+        }
+      }
+
+    const uint b    = bucketForSize(dim);
+    const uint qIdx = atomicAdd(sMissCount[b], 1u);
+    if(qIdx < MISS_Q_CAP) {
+      sMissEntry[b][qIdx]   = entry;
+      sMissLightEp[b][qIdx] = lightEp;
+      } else {
+      markBlockUncached(entry, dim);
+      }
+    }
+
+  barrier();
+
+  // Phase 2: allocate empty or LRU-evictable slots (never touching slots stamped with push.frameNo).
+  for(uint b = 0u; b < 3u; ++b) {
+    const uint missCnt = min(sMissCount[b], MISS_Q_CAP);
+    if(missCnt == 0u)
+      continue;
+
+    if(lane < 3u)
+      sTierCount[lane] = 0u;
+    barrier();
+
+    const uint bStart = bucketBegin(b);
+    const uint bLen   = bucketSize(b);
+    for(uint i = lane; i < bLen; i += 256u) {
+      const uint  s    = bStart + i;
+      const uvec4 meta = omniCacheMeta[s];
+      if(meta.x == 0u) {
+        const uint idx = atomicAdd(sTierCount[0], 1u);
+        sTierSlots[0][idx] = s;
+        } else if(meta.w != push.frameNo) {
+        const uint age = push.frameNo - meta.w;
+        if(age >= 2u) {
+          const uint tier = (age >= 8u) ? 1u : 2u;
+          const uint idx  = atomicAdd(sTierCount[tier], 1u);
+          sTierSlots[tier][idx] = s;
+          }
+        }
+      }
+    barrier();
+
+    const uint t0 = sTierCount[0];
+    const uint t1 = sTierCount[1];
+    const uint t2 = sTierCount[2];
+    const uint availTotal = t0 + t1 + t2;
+
+    for(uint i = lane; i < missCnt; i += 256u) {
+      const uint  entry   = sMissEntry[b][i];
+      const uint  lightEp = sMissLightEp[b][i];
+      const uint  data    = vsm.pageList[entry];
+      const uint  dim     = uint(unpackVsmPageSize(data).x);
+      if(i < availTotal) {
+        uint s;
+        if(i < t0)
+          s = sTierSlots[0][i];
+        else if(i < t0 + t1)
+          s = sTierSlots[1][i - t0];
+        else
+          s = sTierSlots[2][i - t0 - t1];
+
+        const uvec4 oldMeta = omniCacheMeta[s];
+        if(oldMeta.x != 0u) {
+          const uint oldFace = oldMeta.x - 1u;
+          if(oldFace < maxFaces && omniFaceSlot[oldFace] == s)
+            omniFaceSlot[oldFace] = 0xFFFFFFFFu;
+          }
+
+        const uvec2 lf      = unpackLightId(data);
+        const uint  faceIdx = lf.x * 6u + lf.y;
+        omniCacheMeta[s]      = uvec4(faceIdx + 1u, lightEp, push.omniWorldEpoch, push.frameNo);
+        omniFaceSlot[faceIdx] = s;
+        bindCachedOmniBlock(entry, s, dim, true, data);
+        atomicAdd(cacheDraw[13], 1u);
+        } else {
+        // Bucket full with live faces in this single frame -> safe uncached fallback.
+        markBlockUncached(entry, dim);
+        }
+      }
+    barrier();
+    }
+
+  memoryBarrierBuffer();
+  barrier();
+  if(lane == 0u) {
+    const bool hasDirty = (dirtyVsm.header.pageCount != 0u);
+    cacheDraw[9]  = hasDirty ? 1u : 0u;
+    cacheDraw[4]  = hasDirty ? push.visGroupsX : 0u;
+    cacheDraw[5]  = hasDirty ? push.visGroupsY : 1u;
+    cacheDraw[6]  = 1u;
+    cacheDraw[7]  = 0u;
+    cacheDraw[16] = hasDirty ? push.cullGroupsX : 0u;
+    cacheDraw[17] = 1u;
+    cacheDraw[18] = 1u;
+    cacheDraw[19] = 0u;
+    cacheDraw[20] = hasDirty ? push.pagedGroupsX : 0u;
+    cacheDraw[21] = 1u;
+    cacheDraw[22] = 1u;
+    cacheDraw[23] = 0u;
+    cacheDraw[24] = hasDirty ? 1u : 0u;
+    cacheDraw[25] = 1u;
+    cacheDraw[26] = 1u;
+    cacheDraw[27] = 0u;
+    }
+  }

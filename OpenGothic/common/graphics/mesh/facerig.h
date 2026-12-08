@@ -2,6 +2,7 @@
 
 #include <Tempest/Vec>
 
+#include "headskin.h"
 #include "lidshade.h"
 
 #include <cstdint>
@@ -166,15 +167,36 @@ struct FaceProfile final {
     static bool matches(std::string_view pattern, std::string_view name);
     };
 
-  std::vector<Anim>    anims;
-  std::vector<Cue>     cues;
-  std::vector<Leak>    leaks;     // none: the profile has no "leaks"
-  LeakTime             leakTime;
-  std::vector<uint8_t> mouth;  // per head target: a mouth shape (its name starts with a "mouth" prefix)
-  std::optional<Eyes>  eyes;   // none: the eyes stay as modelled, the gestures of the eyes are left out of cues
-  std::optional<Brows> brows;  // none: the brows do not follow the voice
-  std::optional<Listen> listen; // none: the face does not answer the nods of the one listening
-  std::optional<Speech> speech; // none: no face from the voice, the voice moves the mouth by its loudness (VISEME)
+  // A combo/corrective blendshape driven by multiple base shapes ("correctives"): added after the base layers are
+  // summed and clamped so linear combinations (e.g. jawOpen + mouthClose) keep clean lip contact without extra bones.
+  struct Corrective final {
+    enum class Mode : uint8_t { Mul, Min };
+    uint32_t              target    = 0;
+    std::vector<uint32_t> drivers;
+    Mode                  mode      = Mode::Mul;
+    float                 weight    = 1.f;
+    float                 threshold = 0.f;
+    };
+
+  // Up to 4 dynamic wrinkle-map channels ("wrinkle_zones", e.g. forehead, glabella, eyes, nasolabial) driven by the
+  // solved shape weights and packed into a Vec4 for skin normal/roughness wrinkle blending.
+  struct WrinkleZone final {
+    std::string                            name;
+    std::vector<std::pair<uint32_t,float>> drivers;
+    };
+  static constexpr size_t MaxWrinkleZones = 4;
+
+  std::vector<Anim>        anims;
+  std::vector<Cue>         cues;
+  std::vector<Leak>        leaks;     // none: the profile has no "leaks"
+  LeakTime                 leakTime;
+  std::vector<uint8_t>     mouth;  // per head target: a mouth shape (its name starts with a "mouth" prefix)
+  std::optional<Eyes>      eyes;   // none: the eyes stay as modelled, the gestures of the eyes are left out of cues
+  std::optional<Brows>     brows;  // none: the brows do not follow the voice
+  std::optional<Listen>    listen; // none: the face does not answer the nods of the one listening
+  std::optional<Speech>    speech; // none: no face from the voice, the voice moves the mouth by its loudness (VISEME)
+  std::vector<Corrective>  correctives;
+  std::vector<WrinkleZone> wrinkleZones;
 
   const Anim* find(std::string_view name) const;
   size_t      index(std::string_view name) const;  // size_t(-1): none
@@ -218,6 +240,7 @@ class FaceRig final {
       float       voice    = 0;      // the face from the voice as shown, 0..1 (speech_face)
       bool        voiceEmotion = false; // ...its track was made with an emotion
       std::vector<float>  weights;   // the weights the deformation shows, per target of...
+      Tempest::Vec4       wrinkles;  // dynamic wrinkle-zone intensities [0..1], up to 4 channels
       const GltfHeadMesh* head = nullptr;  // ...this head
       };
 
@@ -289,6 +312,22 @@ class FaceRig final {
     std::vector<float> strength(std::string_view name) const;
     // the eyeballs turned so (Eyes): the balls are turned in the deformation, the lids follow by the profile's table
     void   setEyes(const EyeTurn& left, const EyeTurn& right);
+    // Optional CPU-DQS neck/jaw skinning (glTF JOINTS_0/WEIGHTS_0), evaluated after blendshapes & eyes
+    bool   hasSkin() const { return skin.hasSkin(); }
+    void   bindSkin(const Skeleton* skel, const RenderRig* rig, size_t headSourceBone) {
+      skin.bindSkeleton(skel,rig,headSourceBone);
+      }
+    void   setSkinBodyUsesDqs(bool on) {
+      skin.setBodyUsesDqs(on);
+      }
+    void   setSkinPose(const Tempest::Matrix4x4& headWorldFrame, const Tempest::Matrix4x4* bodyPalette, size_t bodyCount) {
+      skin.updatePose(headWorldFrame,bodyPalette,bodyCount);
+      }
+    void   setSkinRelativePose(const Tempest::Matrix4x4* relBones, size_t count) {
+      skin.setRelativePose(relBones,count);
+      }
+    // Update only neck/jaw skeletal skinning (for skinned heads without a FaceProfile, or AiFar NPCs with frozen expressions)
+    Result updateSkinOnly();
     // the face from the voice (speech_face, SpeechFace): the weights of its track now as head targets, how far it
     // shows (0..1), and whether the track was made with an emotion. Set by the owner each frame before update. While
     // it shows, VISEME (the mouth by loudness) and the brows of the voice give way to it, the mouth shapes of the
@@ -299,8 +338,11 @@ class FaceRig final {
     size_t target(std::string_view name) const;
 
     Result update(uint64_t now);
-    const std::vector<float>&         weights()     const { return applied; }
-    const std::vector<Tempest::Vec4>& deformation() const { return deform; }
+    const std::vector<float>&         weights()        const { return applied; }
+    Tempest::Vec4                     wrinkleWeights() const { return wrinkles; }
+    const std::vector<Tempest::Vec4>& deformation()      const { return deform; }
+    const std::vector<Tempest::Vec3>& logicalPositions() const { return pos; }
+    const std::vector<Tempest::Vec3>& restPositions()    const { return basePos; }
     // the drawn vertices [first, end) the last Deformed changed; the whole head after a rest or a new view
     std::pair<uint32_t,uint32_t>      changed()     const { return {changedFirst,changedEnd}; }
     void   probe(Probe& p, uint64_t now) const;
@@ -361,9 +403,10 @@ class FaceRig final {
     void   fadeOut(Slot& s, uint64_t now);
     Slot&  freeSlot(uint64_t now);
     void   mix(uint64_t now, std::vector<float>& out) const;
+    Tempest::Vec4 evalWrinkles(const std::vector<float>& w) const;
     void   blend();
-    void   turnEyes();
     void   writeEyes();
+    void   writeSkin();
     void   lidMargins();
     void   prepare();
     void   write(uint32_t v);
@@ -385,6 +428,7 @@ class FaceRig final {
     std::vector<uint8_t>       squint;            // per head target: eyeSquint*, cheekSquint* (a posed smile cuts them)
     std::vector<float>         want;      // the weights now
     std::vector<float>         applied;   // the weights the deformation shows
+    Tempest::Vec4              wrinkles;  // dynamic wrinkle-zone intensities [0..1] for the applied weights
     bool                       deformed = false;  // the head is not neutral
     bool                       dirty    = true;   // the view does not have the deformation yet
 
@@ -404,6 +448,7 @@ class FaceRig final {
     LidShade                   lidEdges[2];             // the lids' edges over each ball as the face shows them
     std::vector<uint8_t>       lidVertex;               // per logical vertex: one of the lids' (their edges move)
     bool                       lidShadeOn = false;
+    HeadSkin                   skin;
     uint32_t                   changedFirst = 0, changedEnd = 0;
     float                      blendUs = 0;
     uint32_t                   blends  = 0;

@@ -42,7 +42,7 @@ def test_intent_targets_must_be_around():
     assert intent is not None and intent.target == "PC_THIEF"
 
     intent, reason = executor.check_intent(Intent("flee", target="ORC_WARRIOR"), SNAP)
-    assert intent is None and "ORC_WARRIOR" in reason and "PC_THIEF (Диего, 6 м)" in reason
+    assert intent is None and "ORC_WARRIOR" in reason and "PC_THIEF (Диего, 6 m)" in reason
 
 
 def test_fight_reason_is_checked_after_target_normalisation():
@@ -124,7 +124,7 @@ async def test_a_rejected_give_comes_back_within_the_turn_and_never_reaches_the_
     assert fake.said[-1] == "Хотя нет, такого свитка у меня нет."
     history = dialogue.conversations[XARDAS].history
     assert history[-2].content == "Держи свиток огненного шара. Хотя нет, такого свитка у меня нет."
-    assert history[-1].content.startswith("[give_item не прошёл: У тебя нет предмета ITSC_FIREBALL")
+    assert history[-1].content.startswith("[give_item failed: У тебя нет предмета ITSC_FIREBALL")
 
 
 async def test_a_rejection_before_any_words_keeps_its_original_output():
@@ -192,7 +192,7 @@ async def test_follow_intent_moves_the_body_after_the_line_and_is_remembered():
     again = FakeBackend("Идём.", delay=0)
     await _turn(again, FakeGame(), store, "Ну что?")
     situation = again.calls[0][1][-2].content
-    assert "Твоё намерение: цель — идти за героем" in situation
+    assert "Your intent: You want to follow the hero" in situation
 
 
 async def test_the_same_intent_twice_is_not_carried_out_twice():

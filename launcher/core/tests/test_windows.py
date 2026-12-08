@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ from gothic_launcher.commands import LaunchError, Layout, Ports, Proc, child_env
 from gothic_launcher.settings import Config, VoiceSettings
 from gothic_launcher.state import AlreadyRunning, SessionFile
 from gothic_launcher.supervisor import Event, Supervisor
-from tests.test_checks import _ready_base
+from tests.test_checks import _ready_base, _stock_installation
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="real Windows job objects and locks")
 FAKE = str(Path(__file__).with_name("fake_service.py"))
@@ -281,6 +282,11 @@ def test_windows_paths(tmp_path, monkeypatch):
     assert procs["server"].env["STORYGRAPH_TOOL"] == str(tool)
     assert procs["tts"].env["STORYGRAPH_TOOL"] == str(tool)  # the original voices read OU.BIN through it
     assert "STORYGRAPH_TOOL" not in procs["asr"].env
+    polish = replace(layout, stock_program=checks.STOCK_LANGUAGES["gothic2-notr-pl"].game_record)
+    proc = game(Config.load(tmp_path), polish, Ports(1, 2, 3), save="4")
+    assert proc.cwd == layout.game_home / "saves" / "pl" and proc.argv[-2:] == ["-save", "4"]
+    assert checks.game_saves(polish) == (proc.cwd, None)
+    assert all(p.cwd == tmp_path for p in services(Config.load(tmp_path), polish, Ports(1, 2, 3), tmp_path))
     monkeypatch.setenv("STORYGRAPH_TOOL", "D:/own/storygraph.exe")
     assert commands.storygraph_env(layout) == {}  # the services take the explicit one as it is
 
@@ -435,16 +441,6 @@ async def test_windows_stop_ends_the_job_without_unix_signals(monkeypatch):
 # --- setup: the remote-only profile ----------------------------------------------------------------
 
 
-def gothic(folder: Path) -> Path:
-    (folder / "Data").mkdir(parents=True)
-    (folder / "Data" / "Speech_Addon.vdf").write_bytes(b"")
-    (folder / "Data" / "Worlds.vdf").write_bytes(b"")
-    cutscene = folder / "_work" / "Data" / "Scripts" / "Content" / "Cutscene"
-    cutscene.mkdir(parents=True)
-    (cutscene / "OU.BIN").write_bytes("Привет, Ксардас".encode("cp1251") * 20)
-    return folder
-
-
 @pytest.fixture
 def setup_env(tmp_path, monkeypatch):
     config = Config.load(tmp_path / "config")
@@ -477,7 +473,7 @@ def test_setup_sets_the_remote_profile_and_takes_the_key_hidden(setup_env, tmp_p
     config.set("llm.body_url", "tcp://gpu:47835")
     asked: list[str] = []
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: asked.append(prompt) or "iw-test-key")
-    folder = gothic(tmp_path / "Игры" / "Gothic II")
+    folder = _stock_installation(tmp_path / "Игры" / "Gothic II", monkeypatch)
 
     code = cli.setup(setup_args(game_dir=str(folder)))
 
@@ -534,7 +530,7 @@ def test_preflight_wants_a_prepared_base_or_the_converter(setup_env, tmp_path, m
     build = tmp_path / "repo" / "OpenGothic" / "build" / "opengothic"
     build.mkdir(parents=True)
     (build / "Gothic2Notr.exe").write_bytes(b"")
-    setup_env.set("game.dir", str(gothic(tmp_path / "Gothic II")))
+    setup_env.set("game.dir", str(_stock_installation(tmp_path / "Gothic II", monkeypatch)))
     cli.setup(setup_args(check=True))
     assert "Подготовьте игровую базу" in capsys.readouterr().out
     (build / "content-convert.exe").write_bytes(b"")
@@ -691,7 +687,11 @@ def test_a_base_read_here_holds_off_the_engines_cleanup(tmp_path):
     directory.mkdir(parents=True)
     manifest = json.dumps({"format": "gothic-base-files", "version": 1, "files": []}).encode()
     (directory / "base-files.json").write_bytes(manifest)
-    binding = {"path": "base-files.json", "size": len(manifest), "sha256": hashlib.sha256(manifest).hexdigest()}
+    binding = {
+        "path": "base-files.json",
+        "size": len(manifest),
+        "sha256": hashlib.sha256(manifest).hexdigest(),
+    }
     (directory / "base.json").write_text(json.dumps({
         "format": "gothic-base", "version": 2, "fingerprint": fingerprint, "manifest": binding,
     }))

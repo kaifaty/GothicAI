@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -15,14 +16,21 @@
 #include "bullet.h"
 #include "spaceindex.h"
 #include "physics/dynamicworld.h"
+#include "physics/npcwalkcursor.h"
 #include "game/gametime.h"
 #include "game/perceptionmsg.h"
 #include "game/rpgvocabulary.h"
+#include "modkit/entityid.h"
 #include "objects/vob.h"
 #include "npcsimtier.h"
 #include "npcsimtick.h"
 #include "animationlod.h"
 #include "mobreservations.h"
+#include "npcspatialtable.h"
+#include "simeventbus.h"
+#include "simscheduler.h"
+#include "statuseffects.h"
+#include "utils/deadlineheap.h"
 
 class Npc;
 class Item;
@@ -131,10 +139,20 @@ class WorldObjects final {
     Npc*           findNpcByInstance(size_t instance, size_t n = 0);
     Item*          findItemByInstance(size_t instance, size_t n = 0);
     void           detectNpcNear(const std::function<void(Npc&)>& f);
+    const std::vector<Npc*>& npcNearList() const { return npcNear; }
+    void           onPlacedItemPhysicsEnabled(Item& item);
+    void           onPlacedItemPhysicsDisabled(Item& item);
+    void           onItemPhysicsDisabled(Item& item);
+    void           invalidatePlacedItemCells() { placedItemCellsDirty = true; }
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
+    uint64_t       itemsVersion() const { return items.version(); }
+    void           enableCharacterItems(const Tempest::Vec3& center, float r, bool skipPlaced);
 
     uint32_t       npcId(const Npc *ptr) const;
+    Npc*           findNpcByEntityId(modkit::EntityId id) const;
+    Interactive*   findInteractiveByEntityId(modkit::EntityId id) const;
+    Item*          findItemByEntityId(modkit::EntityId id) const;
     size_t         npcCount()    const { return npcArr.size(); }
     // Active and retired (npcInvalid) NPCs: both are kept in a save.
     template<class F>
@@ -212,44 +230,91 @@ class WorldObjects final {
     void           emitPhysicsNoise(const PhysicsNoise& noise);
 
     void           resetPositionToTA();
+    WorldScheduler&           scheduler()       { return simScheduler; }
+    const WorldScheduler&     scheduler() const { return simScheduler; }
+    SimEventBus&              events()          { return eventBus; }
+    const SimEventBus&        events()    const { return eventBus; }
+    StatusEffectSystem&       statuses()        { return statusEffects; }
+    const StatusEffectSystem& statuses()  const { return statusEffects; }
+    void                      syncModBindings();
+    void                      syncModBindingsIfNeeded();
 
   private:
     friend class World;
     friend class SocietyProjection;
+    void tickFarFights(bool frozen);
+    void updateFarFightInterest();
+    void stopFarFight(Npc& npc, std::vector<Npc*>* woken = nullptr);
+    void saveFarFights(Serialize& out);
+    void loadFarFights(Serialize& in);
+    bool farFightOutside(const Npc& npc) const;
+    bool canTargetFar(const Npc& target) const;
+    bool canFightFar(Npc& npc, Npc& other) const;
+    bool tryFarFight(Npc& npc);
+    void holdFarFighter(Npc& npc, Npc& target, uint64_t due);
+    void strikeFar(Npc& npc, uint64_t due);
+    IndexedDeadlineHeap<uint64_t,Npc*,uint64_t> farStrikes;
+    uint64_t                                    farStrikeSeq = 1;
+    std::optional<AnimationLod::View> farFightView;
+    Tempest::Vec3 farFightHero;
+    struct FarIdleState;
+    struct FarIdleDeleter { void operator()(FarIdleState*) const; };
+    std::unique_ptr<FarIdleState, FarIdleDeleter> farIdle;
+    void destroyFarIdle();
+    bool farIdleEnabled() const;
+    const AnimationLod::View* farIdleInterestView() const;
+    uint64_t farIdleViewGeneration() const;
+    void prepareFarIdle(uint64_t dt);
+    void updateFarIdleInterest();
+    bool tryFarIdle(Npc& npc, bool enabledChecked = false);
+    void sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd = {}, uint64_t nativeThresholdMs = 0);
+    void wakeFarIdle(Npc& npc);
+    void wakeAllFarIdle();
+    void scheduleFarIdle(uint32_t seq, uint64_t now);
+    void resumeFarIdlePose(Npc& npc, uint64_t poseClock);
     void invalidateNpcOrder();
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
+    void noteNpcRagdoll(Npc& npc, bool active);
+    void noteNpcMeleeWindow(Npc& npc, bool active);
+    void noteNpcInstanceChange(Npc& npc);
+    void noteNpcCombat(Npc& npc);
+    void noteInteractiveWake(Interactive& obj);
+    void noteInteractiveTickActive(Interactive& obj);
     void refreshNpcCells();
     void updateNpcCell(Npc& npc);
-    void collectLatePoses(const AnimationLod::View& view, bool persistent);
+    const std::vector<Npc*>& collectLatePoses(const AnimationLod::View& view, bool persistent);
     bool bodyNeedsSimulation(const Npc& npc, const AnimationLod::View& view, bool resting) const;
 
     static constexpr float NpcNearPolicyRadius = 3000.f;
     using NpcCellKey = std::pair<int32_t,int32_t>;
-    struct NpcCellMember {
-      NpcCellKey    key{};
-      Tempest::Vec3 position{}, lo{}, hi{};
-      std::optional<NpcSimTier> tierOverride;
-      NpcProcessPolicy policy = NpcProcessPolicy::AiFar2;
-      bool          deferred = false;
-      bool          combat = false;
-      bool          bodyCandidate = false;
-      };
     struct NpcCell {
       std::vector<Npc*> actors;
       Tempest::Vec3 lo{}, hi{};
       size_t        deferred = 0;
+      size_t        deferredListIdx = size_t(-1);
       uint64_t      viewRevision = 0;
       bool          dirtyBounds = true;
       bool          couldSee = false;
       std::optional<std::array<NpcSimTier,2>> tiers;
       };
     std::map<NpcCellKey,NpcCell> npcCells;
-    std::unordered_map<Npc*,NpcCellMember> npcCellMembers;
+    std::vector<NpcCell*> deferredNpcCells;
     std::unordered_set<Npc*> societyPoseDebts;
     std::mutex npcCellChangeLock;
-    std::vector<Npc*> npcCellChanges, latePoses;
+    std::vector<Npc*> npcCellChanges, latePoses, cachedLatePoses;
+    bool latePosesDirty = true;
+    bool cachedLatePosesPersistent = false;
+    bool inAnimPass = false;
+    std::atomic<bool> anyPassCellChanges{false};
     std::optional<AnimationLod::View> latePoseView;
+    std::optional<AnimationLod::View> lastAnimPassView;
+    std::optional<AnimationLod::View> bodyCheckView;
+    const Npc* bodyCheckHero = nullptr;
+    Tempest::Vec3 bodyCheckHeroPos = {};
+    bool bodyCheckDirty = true;
+    uint64_t npcCellChangeSeq = 0;
+    uint64_t lastAnimPassCellSeq = 0;
     uint64_t latePoseViewRevision = 0;
     bool npcCellsDirty = true, npcSortDirty = true;
     bool npcTiersRebuild = true, npcPoliciesRebuild = true;
@@ -259,17 +324,26 @@ class WorldObjects final {
     const Npc* npcPolicyHero = nullptr;
     std::optional<std::pair<ChunkId,ChunkId>> npcTierFocus;
     std::optional<Tempest::Vec3> npcPolicyPosition;
-    std::unordered_set<Npc*> npcTierChanges, npcPolicyChanges, npcNearMembers, npcCombat, npcBodyCandidates;
-    std::vector<Npc*> npcSpatialOrder;
+    std::vector<Npc*> npcTierChanges, npcPolicyChanges;
+    std::unordered_set<Npc*> npcNearMembers, npcCombat, npcBodyCandidates;
+    std::vector<Npc*> npcSpatialOrder, npcBodyCandidatesOrder, animLodPinned;
+    bool npcBodyCandidatesDirty = true;
     static bool npcSimulationFixtureActive();
+    static bool isFrozenWorld();
+    void noteNpcTierChange(Npc& npc);
+    void noteNpcPolicyChange(Npc& npc);
+    void clearNpcTierChanges();
+    void clearNpcPolicyChanges();
+    void syncDeferredCell(NpcCell& cell);
     void orderNpcCandidates(const std::unordered_set<Npc*>& candidates);
+    void orderNpcCandidates(const std::vector<Npc*>& candidates);
     void updateSocietyDispatch(Npc& npc);
     void refreshSocietyPoseDispatch();
     size_t nextNativeNpc(size_t first, bool persistent, bool idleCadence) const;
     void noteIdleNpcChange(Npc& npc);
     void prepareIdleNpcCadence(uint64_t dt, uint64_t period);
-    size_t clearIdleNpcCadence(uint64_t clock, size_t visited = 0);
-    void parkIdleNpc(Npc& npc);
+    size_t clearIdleNpcCadence(uint64_t clock, size_t visited = 0, size_t* nativeDeferred = nullptr);
+    void parkIdleNpc(Npc& npc, bool nativeCombat);
     void unparkIdleNpc(Npc& npc, uint64_t clock);
     void noteNpcCadence(uint64_t dt);
     uint64_t societyDueStep(const Npc& npc, uint64_t entered) const;
@@ -282,11 +356,13 @@ class WorldObjects final {
     uint32_t       animationLodFrame = 0;
     uint64_t       animationLodDeferred = 0;
     std::vector<uint8_t> tailPlan; // per npcArr slot, AnimationTail::Step bits
+    alignas(64) std::atomic<uint8_t> tailAnyStep{0};
     std::vector<uint64_t> nativeNpcMask;
+    std::vector<uint64_t> walkIntervalMask, walkFrozenMask;
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
     std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> idlePhase;
     std::array<std::vector<uint64_t>, IdleAgeSlots> idleAge;
-    std::vector<uint64_t> idleParked, idleReady;
+    std::vector<uint64_t> idleParked, idleReady, societyWalkParked, idleNativeParked;
     std::unique_ptr<std::atomic<uint64_t>[]> idleUrgent;
     uint64_t idlePeriod = 0;
     bool idleCadenceInvalid = true;
@@ -295,6 +371,7 @@ class WorldObjects final {
     bool poseDispatchDirty = true;
     bool societyPoseWakePending = false;
     uint64_t npcAnimationClock = 0;
+    uint64_t societyWalkOwnedCount = 0;
     struct NpcCadenceStep {
       uint64_t clock = 0, dt = 0;
       };
@@ -302,6 +379,17 @@ class WorldObjects final {
     std::array<NpcCadenceStep, 68> npcCadence;
     size_t npcCadenceEnd = 0, npcCadenceCount = 0;
     std::vector<Tempest::Vec3> fighters;
+    std::vector<Item*> characterItemsScratch;
+    std::vector<Item*> unenabledNonPlacedItems;
+    struct NearNpcBound {
+      Npc*          npc = nullptr;
+      Tempest::Vec3 pos;
+      Tempest::Vec3 size;
+      };
+    std::vector<NearNpcBound> nearNpcBoundsScratch;
+    std::vector<size_t>       activeNearZonesScratch;
+    void           trackUnenabledNonPlacedItem(Item& item);
+    void           untrackUnenabledNonPlacedItem(Item& item);
     friend struct WorldDataContract;
     friend struct NpcDefinitionContract;
     void           saveItemPhysics(Serialize& fout) const;
@@ -338,30 +426,95 @@ class WorldObjects final {
     std::vector<std::unique_ptr<Vob>>  rootVobs;
 
     SpaceIndex<Interactive>            interactiveObj;
+    std::mutex                         interactiveWakeLock;
+    std::atomic<bool>                  hasPendingWakeTick{false};
+    std::atomic<bool>                  hasPendingWakeAnim{false};
+    std::vector<Interactive*>          activeTickInteractives;
+    std::vector<Interactive*>          activeAnimInteractives;
+    std::vector<Interactive*>          pendingWakeTick;
+    std::vector<Interactive*>          pendingWakeAnim;
     SpaceIndex<Item>                   items;
 
     std::vector<StaticObj*>            objStatic;
     std::vector<std::unique_ptr<Item>> itemArr;
     std::vector<PlacedItem>            placedItems;
+    struct PlacedCellItem {
+      Item*         item = nullptr;
+      Tempest::Vec3 pos{};
+      uint32_t      order = 0;
+      };
+    std::vector<Item*>                 placedDynamicItems;
+    std::unordered_map<int64_t,std::vector<PlacedCellItem>> placedItemCells;
+    std::vector<std::pair<uint32_t,Item*>> placedWakeScratch;
+    bool                               placedItemCellsDirty = true;
+    void                               rebuildPlacedItemCells();
     double                            placedValidationMs = 0;
     PlacedCensusLoad                  placedCensus;
     size_t                            placedCreatedThisFrame = 0;
     std::list<MobStates>               routines;
+    gtime                              nextMobRoutineAt    = gtime(0,0);
+    gtime                              lastMobRoutineCheck = gtime(0,0);
+    bool                               mobRoutinesDirty    = true;
+    void                               tickMobRoutines();
+    SimEventBus                        eventBus;
+    WorldScheduler                     simScheduler;
+    StatusEffectSystem                 statusEffects{simScheduler, eventBus};
+    SimEventBus::Subscription          modStatusSub{};
+    SimEventBus::Subscription          modDamageSub{};
+    SimEventBus::Subscription          modLifecycleSub{};
+    uint64_t                           syncedModBindingsVersion = 0;
+    void                               saveStatusEffects(Serialize& fout) const;
+    void                               loadStatusEffects(Serialize& fin);
 
     std::list<Bullet>                  bullets;
     std::vector<EffectState>           effects;
+
+    NpcSpatialTable                    npcSpatial;
+    std::vector<Npc*>                  activeRagdolls;
+    std::vector<Npc*>                  activeMeleeWindows;
+    Npc*                               heroCache = nullptr;
 
     std::vector<std::unique_ptr<Npc>>  npcArr;
     std::vector<std::unique_ptr<Npc>>  npcInvalid; // dead or invalid TA
     std::vector<std::unique_ptr<Npc>>  npcRemoved; // removed, but may have a dangling references in game
     std::vector<Npc*>                  npcNear;
+    std::unordered_map<uint64_t,Npc*>         npcByEntityId;
+    std::unordered_map<uint64_t,Interactive*> mobsiByEntityId;
+    std::unordered_map<uint64_t,Item*>        itemByEntityId;
+    void registerNpcEntity(Npc& npc);
+    void unregisterNpcEntity(const Npc& npc);
+    void registerInteractiveEntity(Interactive& obj);
+    void registerItemEntity(Item& item);
+    void unregisterItemEntity(const Item& item);
+    void saveEntityIds(Serialize& fout) const;
+    void loadEntityIds(Serialize& fin);
     NpcSimTiers::Stats                 simTiers;
     bool                               npcBodiesSuspended = false;
     static bool                       keepsFullSimulation(const Npc& npc);
     static bool                       keepsNearPolicy(const Npc& npc);
     void                              updateSimTiers(bool beforeTick);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
+    struct MovePrefetchStorage;
+    struct MovePrefetchDeleter { void operator()(MovePrefetchStorage*) const; };
+    std::unique_ptr<MovePrefetchStorage, MovePrefetchDeleter> movePrefetch;
+    uint64_t                          npcOrderGeneration = 0;
+    uint32_t                          lastMovingNativeCount = 0;
+    uint32_t                          prefetchProbeCounter = 0;
+    void                              prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc* pl, bool frozen);
     void                              tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool freeCam, bool frozen);
+    void                              stepNpc(Npc& npc, uint64_t dt, bool simplified);
+    bool                              societyWalkOutsideInterest(const Npc& npc) const;
+    void                              prepareSocietyWalk(bool frozen, uint64_t dt);
+    void                              advanceSkippedWalkers(size_t from, size_t to);
+    void                              planWalkInterval(Npc& npc);
+    void                              finishWalkInterval(Npc& npc);
+    void                              clearWalkIntervals();
+    void                              releaseSocietyWalks();
+    NpcWalkCursor::Epoch              walkEpoch;
+    uint64_t                          walkTick = 0;
+    IndexedDeadlineHeap<uint64_t,Npc*,uintptr_t> walkEnds;
+    IndexedDeadlineHeap<gtime,Npc*,uintptr_t>    walkWorldEnds;
+    std::optional<AnimationLod::View>  societyWalkView;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 

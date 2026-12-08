@@ -63,22 +63,40 @@ void grassGround(uint bits, vec3 pos, vec3 normal, float sward, inout vec4 diffu
   const vec3  toEye = scene.camPos - pos;
   const float d     = length(toEye);
   const bool  plain = detailOff || (partsOff & GrassPartFar)!=0u;
+  const bool  velvet = !plain && (partsOff & GrassPartVelvetGround)==0u;
   const float far   = plain ? 0.0 : smoothstep(ring.y*0.5, ring.y, d);
-  const float graze = plain ? 0.0 : 1.0 - smoothstep(GrassGrazeFrom, GrassGrazeTo, dot(gn,toEye)/max(d,1.0));
-  const float nearShade = (partsOff & GrassPartGroundShade)!=0u ? 1.0 : (sward>=0.0 ? GrassOwnGroundShade : GrassGroundShade);
+  const float ndotv = clamp(dot(gn, toEye)/max(d, 1.0), 0.0, 1.0);
+  const float graze = plain ? 0.0 : 1.0 - smoothstep(GrassGrazeFrom, GrassGrazeTo, ndotv);
+  const vec3  nearShade = (partsOff & GrassPartGroundShade)!=0u ? vec3(1.0)
+                        : (velvet ? (sward>=0.0 ? vec3(0.76, 0.88, 0.68) : GrassGroundChlorophyll)
+                                  : vec3(sward>=0.0 ? GrassOwnGroundShade : GrassGroundShade));
+  const vec3  farTint   = velvet ? GrassVelvetFarTint : GrassFarTint;
   const float along = plain ? 0.0 : max(max(far,graze), smoothstep(ring.x, ring.y*0.5, d));
-  vec3 tint = mix(vec3(mix(1.0, nearShade, stand)), mix(vec3(1.0), GrassFarTint, stand), along);
+  vec3 tint = mix(mix(vec3(1.0), nearShade, stand), mix(vec3(1.0), farTint, stand), along);
   if(far>0.0) {
-    // the far grass under the gust: the pressure of the place tilts the normal and lightens the tone, as the
-    // blades' own (grass.vert), so the band of the gust does not stop where the blades end
+    // Synchronized 2D travelling wind waves + velvet grazing turf sheen on distant meadow hills
     const vec3  loc   = foliageFrontAt(pos.z, scene.foliageFront.xy, scene.foliageFrontK, scene.foliageWind, scene.foliageSwing);
-    const float lean  = tan(min(grassLeanAngle(grassPackedHeight(bits))*loc.x*grassPackedWind(bits), 0.698))*scene.foliageWind.w;
+    const float wg    = velvet ? foliageWaves(pos, scene.foliagePhase) : 0.0;
+    const float windK = grassPackedWind(bits);
+    const float waveAmp = velvet ? mix(0.16, 0.34, clamp(windK, 0.0, 1.0)) : 0.0;
+    const float lean  = tan(min(grassLeanAngle(grassPackedHeight(bits))*loc.x*windK*((1.0 - waveAmp) + waveAmp*wg), 0.698))*scene.foliageWind.w;
     const float k     = stand*far;
-    tint     *= 1.0 + GrassLeanSheen*k*min(lean/(0.5*GrassLeanMaxTan), 1.0);
+    const float sheen = GrassLeanSheen*k*min(lean/(0.5*GrassLeanMaxTan), 1.0)*(velvet ? (0.70 + 0.60*(0.5 + 0.5*wg)) : 1.0);
+    float velvetBoost = 0.0;
+    if(velvet) {
+      // Soft two-scale sunlit meadow turf dappling + grazing velvet rim on rolling hills (grassValueNoise is 0..65280)
+      const float tuftN = (float(grassValueNoise(place, 5120, 0x91u)) * 0.65 +
+                           float(grassValueNoise(place, 17600, 0xD3u)) * 0.35) * (1.0/65280.0) - 0.5;
+      const float rim   = pow(1.0 - ndotv, 2.2) * 0.16;
+      velvetBoost = (rim + tuftN * 0.12) * k;
+      }
+    tint     *= max(1.0 + sheen + velvetBoost, 0.5);
     normalOut = encodeNormal(normalize(mix(decodeNormal(normalOut), gn, k) - vec3(scene.foliageWind.x, 0.0, scene.foliageWind.y)*(lean*GrassNormalLean*k)));
     orm.r     = mix(orm.r, GrassFarAo, k);
     orm.g     = mix(orm.g, GrassRoughness, far);
     orm.b     = grassPackedThrough(bits)*k;
+    // Only GBufFoliageBit (translucency), not GBufGrassBits: far meadow ground keeps its own receiver plane and
+    // lies beyond the blade contact-shadow range.
     diffuse.a = float(int(diffuse.a*255.0 + 0.5) | GBufFoliageBit)/255.0;
     }
   diffuse.rgb = min(diffuse.rgb*tint, vec3(1.0));

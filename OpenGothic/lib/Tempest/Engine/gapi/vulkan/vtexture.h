@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Tempest/AbstractGraphicsApi>
+#include <array>
+#include <atomic>
 #include "vulkan_sdk.h"
 
 #include "vallocator.h"
@@ -57,9 +59,10 @@ class VTexture : public AbstractGraphicsApi::Texture {
       bool             is3D  = false;
       VkImageView      v;
       };
-    Detail::SpinLock     syncViews;
-    std::vector<View>    extViews;
-    std::vector<uint8_t> extDescr;
+    Detail::SpinLock                       syncViews;
+    std::array<std::atomic<VkImageView>, 12> mipViews = {};
+    std::vector<View>                      extViews;
+    std::vector<uint8_t>                   extDescr;
 
     friend class VAllocator;
   };

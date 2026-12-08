@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from gothic_ai.embeddings import EmbedClient, EmbedError
-from gothic_ai.memory import SEARCH_NOTES, MemoryStore
+from gothic_ai.memory import MemoryStore
 
 
 def test_branches_follow_saves() -> None:
@@ -150,11 +150,17 @@ async def test_searches_exclude_only_service_notes_and_keep_them_in_memory():
     store = MemoryStore(":memory:")
     store.ensure_branch("A")
     first = store.append("A", "X", "assistant", "Маг живёт в башне.")
-    for note in SEARCH_NOTES:
-        store.append("A", "X", "developer", note + ", башня]")
+    notes = [
+        "Новая встреча с героем", "Ты закончил разговор", "Герой ушёл", "Герой перебил тебя",
+        "You meet the hero again", "You ended the conversation", "The hero interrupted you",
+        "The hero walked away before you finished speaking",
+        "The hero walked away and the conversation ended",
+    ]
+    for note in notes:
+        store.append("A", "X", "developer", f"[{note}, башня]")
     ordinary = store.append("A", "X", "developer", "Ты видел башню.")
-    player = store.append("A", "X", "user", SEARCH_NOTES[0] + ", башня]")
-    assert len(store.load("A", "X").entries) == 7
+    player = store.append("A", "X", "user", "[Новая встреча с героем, башня]")
+    assert len(store.load("A", "X").entries) == len(notes) + 3
     before = store.head("A")
     assert [r.seq for r in store.search("A", "X", "башня", before)] == [first, ordinary, player]
     client = _Embeddings()

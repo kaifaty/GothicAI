@@ -27,16 +27,17 @@ VSetLayoutCache::~VSetLayoutCache() {
     vkDestroyDescriptorSetLayout(dev.device.impl, i.lay, nullptr);
   }
 
-VkDescriptorSetLayout VSetLayoutCache::findLayout(const ShaderReflection::LayoutDesc& l) {
+VkDescriptorSetLayout VSetLayoutCache::findLayout(const ShaderReflection::LayoutDesc& l, bool pushDescriptor) {
   std::lock_guard<std::mutex> guard(syncLay);
   for(auto& i:layouts) {
-    if(!compare(i.desc,l))
+    if(i.pushDescriptor!=pushDescriptor || !compare(i.desc,l))
       continue;
     return i.lay;
     }
 
   Layout& ret = layouts.emplace_back();
-  ret.desc = l;
+  ret.desc           = l;
+  ret.pushDescriptor = pushDescriptor;
 
   VkDescriptorSetLayoutBinding bind[MaxBindings] = {};
   VkDescriptorBindingFlags     flg [MaxBindings] = {};
@@ -74,6 +75,9 @@ VkDescriptorSetLayout VSetLayoutCache::findLayout(const ShaderReflection::Layout
   if(l.isUpdateAfterBind()) {
     info.pNext  = &bindingFlags;
     info.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    }
+  else if(pushDescriptor) {
+    info.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
     }
 
   try {

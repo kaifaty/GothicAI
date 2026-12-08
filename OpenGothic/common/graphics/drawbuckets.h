@@ -3,7 +3,9 @@
 #include <Tempest/DescriptorArray>
 #include <Tempest/StorageBuffer>
 #include <array>
+#include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "material.h"
 #include "graphics/meshletspheres.h"
@@ -27,6 +29,24 @@ class DrawBuckets {
       const Tempest::StorageBuffer& vboBuffer() const;
       };
 
+    // Published bucket of the frame being recorded: mesh buffer and texture handles copied by value (ref-counted),
+    // so a streaming publish that move-assigns the holder, or destroys the chunk mesh / AnimMesh, cannot change
+    // what recording binds nor free the allocation before the recording joins. No live mesh pointer is dereferenced.
+    struct BucketPub {
+      Tempest::StorageBuffer ibo, vbo;
+      Tempest::StorageBuffer morphId, morph;
+      Tempest::Texture2d tex, normal, orm;
+      Tempest::Texture2d frAlbedo, frNormal, frOrm;
+      std::vector<Tempest::Texture2d> frames;
+      uint64_t texAniFPSInv = 0;
+      bool     frameAni     = false;
+      bool     fringeOn     = false;
+
+      const Tempest::StorageBuffer& iboBuffer() const { return ibo; }
+      const Tempest::StorageBuffer& vboBuffer() const { return vbo; }
+      };
+    const std::vector<BucketPub>& published() const { return *curBuckets; }
+
     class Id {
       public:
         Id() = default;
@@ -35,7 +55,7 @@ class DrawBuckets {
         Id& operator = (Id&& other) noexcept;
         ~Id();
 
-        uint16_t toInt() const { return id; }
+        uint32_t toInt() const { return id; }
 
         Bucket& operator *  () { return  owner->bucketsCpu[id]; }
         Bucket* operator -> () { return &owner->bucketsCpu[id]; }
@@ -44,7 +64,7 @@ class DrawBuckets {
         Id(DrawBuckets* owner, size_t id);
 
         DrawBuckets* owner = nullptr;
-        uint16_t     id    = 0;
+        uint32_t     id    = 0;
       friend class DrawBuckets;
       };
 
@@ -106,8 +126,26 @@ class DrawBuckets {
       BK_CROWN = 0x800000,
       BK_CANOPY = 0x1000000,
       BK_OWN_MESH = 0x2000000,
-      BK_NO_SHADOW = 0x4000000,
-      BK_BUSH_OPT = 0x8000000,
+      BK_SSS = 0x4000000,
+      BK_PARALLAX = 0x8000000,
+      BK_PARALLAX_AO = 0x10000000,
+      BK_WRINKLE = 0x20000000,
+      BK_WATERFALL = 0x40000000,
+      BK_WATERFALL_FOAM = 0x80000000,
+      };
+
+    enum BucketExtraFlg : uint32_t {
+      BK2_STREAM_BED    = 0x1,  // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+      // bits 1..3 (0xE) belong to AquaticFlora::Class
+      BK2_DETAIL_NORMAL = 0x10,  // tiled micro-detail normal map (reuses fringeTex, fringeBottom0=scale, fringeBottom1=strength)
+      BK2_SHEEN         = 0x20,  // Charlie fabric sheen (sheen strength in BucketGpu::sheen; encoded in gbufOrm.a + GBufClothBits)
+      BK2_DISPLACEMENT     = 0x40,  // Nanite geometric displacement active (dispScaleCm/dispMaxCm/dispParams/dispFadePacked)
+      BK2_DISPLACEMENT_AO  = 0x80,  // displacement height sampled from ORM.r (AO) instead of ORM.a
+      BK2_DISPLACEMENT_TEX = 0x100, // displacement height sampled from dedicated textureOrm[fringeTex].r
+      BK2_ALPHA_TEST       = 0x200, // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
+      BK2_CARPET           = 0x400, // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
+      BK2_NO_SHADOW        = 0x800, // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
+      BK2_BUSH_OPT         = 0x1000,// undergrowth opts packed in BucketGpu::dispFadePacked (graphics/foliagebush.h)
       };
 
     struct BucketGpu final {
@@ -143,9 +181,17 @@ class DrawBuckets {
       uint32_t       meshletSpheres   = MeshletSpheres::None; // its mesh's first sphere in meshletSpheres()
       uint32_t       treeHiZFirst     = 0;   // range of rest boxes in treeHiZBounds()
       uint32_t       treeHiZCount     = 0;
-      uint32_t       foliageOpt       = 0;   // BK_BUSH_OPT: FoliageBush::packOpt (cull_px, shadow_max_dist, camera_fade, tint, thin)
+      float          parallaxScale    = 0.f; // BK_PARALLAX: UV height scale
+      uint32_t       landscapeMeta    = 0;   // LandscapeBlend::packMeta (natural landscape surfaces only)
+      uint32_t       emberAuto        = 0;   // HearthFire::EmberStyle (reuses std140 pad slot; sizeof(BucketGpu)==160)
+      uint32_t       extraFlags       = 0;   // BucketExtraFlg (BK2_*); occupies former landscapePad1 slot
+      float          sheen            = 0.f; // BK2_SHEEN: Charlie fabric sheen strength [0..1]
+      float          dispScaleCm      = 0.f; // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
+      float          dispMaxCm        = 0.f; // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
+      uint32_t       dispParams       = 0;   // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16); BK2_CARPET: Grass::packCarpet
+      uint32_t       dispFadePacked   = 0;   // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); BK2_BUSH_OPT: FoliageBush::packOpt
       };
-    static_assert(sizeof(BucketGpu)==144); // GPU array stride of Bucket in scene.glsl
+    static_assert(sizeof(BucketGpu)==176); // GPU array stride of Bucket in scene.glsl
 
     struct BufferArrays {
       Tempest::DescriptorArray vbo;
@@ -175,7 +221,46 @@ class DrawBuckets {
     // (Material::Layers) are two entries one after the other, the sward's first
     std::vector<std::array<const Tempest::Texture2d*,3>> fringeMaps;
 
+    struct StaticBucketKey {
+      const StaticMesh*         mesh          = nullptr;
+      const TreeBough::Page*    page          = nullptr;
+      const Tempest::Texture2d* tex           = nullptr;
+      const Tempest::Texture2d* normal        = nullptr;
+      const Tempest::Texture2d* orm           = nullptr;
+      uint32_t                  uvScaleBits   = 0;
+      uint32_t                  landscapeMeta = 0;
+      Material::AlphaFunc       alpha         = Material::AlphaTest;
+      bool operator==(const StaticBucketKey&) const = default;
+      };
+    struct StaticBucketKeyHash {
+      size_t operator()(const StaticBucketKey& k) const noexcept;
+      };
+    struct AnimBucketKey {
+      const AnimMesh*           mesh        = nullptr;
+      const Tempest::Texture2d* tex         = nullptr;
+      const Tempest::Texture2d* normal      = nullptr;
+      const Tempest::Texture2d* orm         = nullptr;
+      uint32_t                  uvScaleBits = 0;
+      Material::AlphaFunc       alpha       = Material::AlphaTest;
+      bool operator==(const AnimBucketKey&) const = default;
+      };
+    struct AnimBucketKeyHash {
+      size_t operator()(const AnimBucketKey& k) const noexcept;
+      };
+
+    static void              fillBucketPub(const Bucket& b, BucketPub& pb);
+
     std::vector<Bucket>      bucketsCpu;
+    std::unordered_map<StaticBucketKey, std::vector<uint32_t>, StaticBucketKeyHash> staticIndex;
+    std::unordered_map<AnimBucketKey,   std::vector<uint32_t>, AnimBucketKeyHash>   animIndex;
+    std::unordered_map<const StaticMesh*, std::vector<uint32_t>>                    meshBuckets;
+    std::vector<uint32_t>    freeBuckets;
+    std::vector<uint32_t>    dirtyPubBuckets;
+    std::shared_ptr<std::vector<BucketPub>> pubBuckets;
+    const std::vector<BucketPub>* curBuckets = nullptr;
+    uint64_t                 pubGeneration = 0;
+    bool                     cpuDirty = true;
+    void                     publishBuckets();
     Tempest::StorageBuffer   bucketsGpu;
     Tempest::StorageBuffer   treeHiZBoundsGpu;
     Tempest::StorageBuffer   primitiveOffsets, primitiveCounts;

@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from gothic_ai.llm.fake import FakeBackend, FakeStep
 from gothic_ai.lore import Lore, Person, candidates, check, dialogs, extract, file, people_of
 from gothic_ai.places import PlaceBook
@@ -63,6 +65,7 @@ FACTS = {
             _fact("DIA_LOBART_HALLO", None, [VINO], "Вино работает на поле."),
         ]
     },
+    "names_en": {VINO: "Vino"},
     "names": {HILDA: "Хильда", ANDRE: "Андре", VINO: "Вино"},
 }
 
@@ -145,17 +148,19 @@ def test_an_npc_knows_the_facts_of_dialogs_the_story_lets_it_tell(graph):  # noq
     assert lore.known("DIR_NPC_GUARD_01") == [] and lore.known(HILDA) == []  # not in the book: nothing
 
 
-def test_the_situation_tells_the_facts_of_the_places_around_and_the_people_in_sight(graph):  # noqa: F811
+@pytest.mark.parametrize("lang", ["ru", "pl"])
+def test_the_situation_tells_facts_about_nearby_places_and_people(graph, monkeypatch, lang):  # noqa: F811
+    monkeypatch.setenv("GAME_LANG", lang)
     assert (
         _lore(graph).situation(LOBART)
-        == "Что ты знаешь о местах и людях вокруг:\n- Репа растёт на поле за амбаром."
+        == "What you know about nearby places and people:\n- Turnips grow."
     )
     vino = Look(id=VINO, name="Вино", distance=900)
     shown = _lore(graph, sees=[vino]).situation(LOBART)
     assert shown is not None and shown.splitlines()[1] == "- Вино работает на поле."  # in sight: first
     assert (
         _lore(graph).recall(LOBART, "где растёт репа?")
-        == "Ты знаешь о местах и людях:\n- Репа растёт на поле за амбаром."
+        == "You know this about local places and people:\n- Turnips grow."
     )
 
 
@@ -165,6 +170,7 @@ def test_where_tells_what_it_knows_of_a_place_and_of_someone_not_seen(graph):  #
     link = SimpleNamespace(snapshots=lore.link.snapshots, player=hero)  # type: ignore[union-attr]
     where = Whereabouts(link, BOOK, lore=lore)  # type: ignore[arg-type]
     field = where.where(LOBART, "FARM1_FIELD")
-    assert field.splitlines()[-1] == "Ты знаешь: Репа растёт на поле за амбаром."
+    assert field.splitlines()[-1] == "You know: Turnips grow."
     vino = where.where(LOBART, "где Вино?")
-    assert vino == "Сам ты его недавно не видел, но знаешь: Вино работает на поле."
+    assert where.where(LOBART, "Where is Vino?") == vino
+    assert vino == "You have not seen them recently, but you know: Вино работает на поле."

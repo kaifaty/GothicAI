@@ -195,6 +195,53 @@ def test_baking_the_same_mesh_level_produces_identical_atlases(tmp_path, monkeyp
     assert [record['levels'] for record in json.loads(index.read_text()).values()] == [[source, entry]] * 2
 
 
+def test_baking_standalone_prop_writes_top_level_impostor_and_refuses_symlinks(tmp_path, monkeypatch):
+    monkeypatch.setattr(impostor_bake, 'FRAMES', 4)
+    monkeypatch.setattr(impostor_bake, 'TILE', 16)
+    monkeypatch.setattr(impostor_bake, 'PADDING', 4)
+    monkeypatch.setattr(impostor_bake, 'MIPS', 3)
+    meshes = tmp_path / 'meshes'
+    materials = tmp_path / 'materials'
+    materials.mkdir()
+    part = {'name': 'OWN_PROP_WOOD', 'position': np.array(((-1, 0, 0), (1, 0, 0), (0, 2, 1))),
+            'normal': np.tile((0, 0, 1), (3, 1)), 'uv': np.array(((0, 1), (1, 1), (.5, 0))),
+            'index': np.array(((0, 1, 2),)), 'colour': np.tile((255, 255, 255, 255), (3, 1)), 'cutout': False}
+    tree_glb.write(meshes / 'prop/model.glb', [part])
+    dds = fir_set.sibling('test-material.py')
+    dds.write_dds(materials / 'wood.dds', np.tile((.5, .3, .2, 1), (4, 4, 1)))
+    (materials / 'materials.json').write_text(json.dumps({'OWN_PROP_WOOD.TGA': {'albedo': 'wood.dds'}}))
+    index = meshes / 'meshes.json'
+    index.write_text(json.dumps({'OWN_PROP': {'glb': 'prop/model.glb'}}))
+
+    first = impostor_bake.bake(tmp_path, 'OWN_PROP', 42)
+    assert first['mode'] == 'top-level'
+    rec = json.loads(index.read_text())['OWN_PROP']
+    assert 'levels' not in rec
+    assert rec['impostor'] == {**first['atlases'], 'px': 42}
+    first_paths = {meshes / p for p in first['atlases'].values()}
+    assert all(p.is_file() for p in first_paths)
+
+    # Re-baking with updated geometry replaces top-level impostor and removes unreferenced old DDS files.
+    part['position'][2, 1] = 3
+    tree_glb.write(meshes / 'prop/model.glb', [part])
+    updated = impostor_bake.bake(tmp_path, 'OWN_PROP', 36)
+    assert updated['atlases'] != first['atlases']
+    assert set((meshes / 'prop').glob('*.impostor-*.dds')) == {meshes / p for p in updated['atlases'].values()}
+    assert json.loads(index.read_text())['OWN_PROP']['impostor'] == {**updated['atlases'], 'px': 36}
+
+    # Invalid px rejected cleanly.
+    with pytest.raises(ValueError, match='positive'):
+        impostor_bake.bake(tmp_path, 'OWN_PROP', 0)
+
+    # Symlinked GLB path inside meshes/ is refused.
+    outside = tmp_path / 'outside.glb'
+    outside.write_bytes((meshes / 'prop/model.glb').read_bytes())
+    (meshes / 'prop/link.glb').symlink_to(outside)
+    index.write_text(json.dumps({'OWN_LINK': {'glb': 'prop/link.glb'}}))
+    with pytest.raises(ValueError, match='symlink'):
+        impostor_bake.bake(tmp_path, 'OWN_LINK', 40)
+
+
 def test_bough_x4_adds_hierarchy_without_changing_the_spruce_or_its_fallbacks(tmp_path, monkeypatch):
     control, impostor_root, hierarchy_root = (tmp_path / name for name in ('control', 'impostor', 'bake'))
     probes = tmp_path / 'probes'
@@ -356,13 +403,13 @@ def test_bough_x4_adds_hierarchy_without_changing_the_spruce_or_its_fallbacks(tm
 
 
 def test_spruce_a_and_its_four_levels_rebuild_byte_for_byte(tmp_path, monkeypatch):
-    reference = fir_set.PROBES / 'lod-designed/fir-probe-4'
+    reference = fir_set.PROBES / 'crown-fix/content'
     textures = reference / 'materials/trees_fir'
     meshes = reference / 'meshes/trees_fir'
     visual = 'OWN_TREE_FIR_A_4'
     names = [f'{visual}.glb', *(f'{visual}_L{i}.glb' for i in range(1, 5))]
     if not (textures / 'boughs-albedo.dds').is_file() or not all((meshes / name).is_file() for name in names):
-        pytest.skip('Requires the accepted fir-probe-4 GLBs and canopy atlas')
+        pytest.skip('Requires the crown-fix GLBs and canopy atlas')
 
     monkeypatch.syspath_prepend(str(fir_set.BLENDER))
     import fir_tree

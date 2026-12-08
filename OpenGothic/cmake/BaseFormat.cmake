@@ -29,7 +29,8 @@ set(BASE_SOURCES
   common/import/tradeinventorydata.cpp common/game/definitions/tradeinventorydata.cpp
   common/import/stockstoryprograms.cpp common/game/definitions/symbolcatalog.cpp
   common/import/deathtrophydefinitions.cpp common/game/definitions/deathtrophydefinitions.cpp
-  common/dmusic/directmusicimport.cpp common/dmusic/dlsruntime.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp)
+  common/dmusic/directmusic.cpp common/dmusic/directmusicimport.cpp common/dmusic/dlsruntime.cpp common/dmusic/mixer.cpp common/dmusic/music.cpp common/dmusic/patternlist.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp common/import/musicrender.cpp
+  common/import/basegothicexport.cpp common/import/basegothic_ui.cpp common/import/basegothic_effects.cpp)
 set(BASE_NATIVE_IO
   lib/Tempest/Engine/io/rfile.cpp lib/Tempest/Engine/io/idevice.cpp lib/Tempest/Engine/utility/dir.cpp
   lib/Tempest/Engine/utility/textcodec.cpp lib/Tempest/Engine/exceptions/exception.cpp
@@ -58,7 +59,7 @@ list(APPEND BASE_FORMAT_INPUTS ${BASE_SOURCES} ${BASE_NATIVE_IO}
   common/gothicglb.h common/gltfmesh.h common/utils/fileutil.h common/dmusic/sourcefile.h common/dmusic/riff.h common/dmusic/segment.h
   common/dmusic/track.h common/dmusic/style.h common/dmusic/band.h common/dmusic/reference.h common/dmusic/info.h common/dmusic/pattern.h
   common/dmusic/structs.h common/dmusic/dlscollection.h common/dmusic/wave.h common/dmusic/soundfont.h common/dmusic/hydra.h
-  common/musicdata.h common/dmusic/musicrecord.h common/musicnative.h lib/TinySoundFont/tsf.h lib/Tempest/Engine/sound/sound.h
+  common/musicdata.h common/dmusic/musicrecord.h common/dmusic/directmusic.h common/dmusic/mixer.h common/dmusic/music.h common/dmusic/patternlist.h common/import/musicrender.h common/musicnative.h lib/TinySoundFont/tsf.h lib/Tempest/Engine/sound/sound.h
   lib/Tempest/Engine/include/Tempest/Sound lib/Tempest/Engine/include/Tempest/MemReader lib/Tempest/Engine/include/Tempest/MemWriter
   lib/Tempest/Engine/include/Tempest/ODevice lib/Tempest/Engine/include/Tempest/Log
   lib/Tempest/Engine/system/platform.h lib/Tempest/Engine/include/Tempest/File lib/Tempest/Engine/include/Tempest/Dir
@@ -75,11 +76,12 @@ list(APPEND BASE_FORMAT_INPUTS common/npchelperdefinitions.h common/import/npche
   common/game/definitions/cameradefinitiondata.h common/game/definitions/sfxdefinitiondata.h
   common/game/definitions/musicdefinitiondata.h common/game/definitions/effectdefinitiondata.h)
 list(APPEND BASE_FORMAT_INPUTS common/game/definitions/symbolcatalog.h common/game/definitions/stockstoryprograms.h common/game/definitions/stockstoryprograms.cpp
-  common/game/definitions/deathtrophydefinitions.h
+  common/game/definitions/deathtrophydefinitions.h common/import/basegothicexport.h common/import/basegothic_ui.h
+  common/import/basegothic_effects.h
   ai_bridge/storygraph/bytecode.h ai_bridge/storygraph/bytecode.cpp
   ai_bridge/storygraph/program.h ai_bridge/storygraph/program.cpp ai_bridge/storygraph/vocab.h
   ai_bridge/storygraph/expr.h ai_bridge/storygraph/expr.cpp ai_bridge/storygraph/exprjson.h ai_bridge/storygraph/exprjson.cpp ai_bridge/storygraph/exprjsonwrite.h
-  ai_bridge/textcodec.h ai_bridge/textcodec.cpp)
+  common/stocklanguage.h common/utils/codepage.h common/utils/utf8.h common/utils/ascii.h)
 list(APPEND BASE_FORMAT_INPUTS ai_bridge/storygraph/graphjson.h ai_bridge/storygraph/graphjson.cpp
   ai_bridge/storygraph/lifter.h ai_bridge/storygraph/lifter.cpp
   ai_bridge/storygraph/model.h ai_bridge/storygraph/model.cpp

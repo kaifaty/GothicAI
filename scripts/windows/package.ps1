@@ -141,6 +141,8 @@ function Add-License([string]$Source, [string]$Relative) {
     $licenses.Add($Relative)
 }
 Add-License (Join-Path $Root 'OpenGothic\LICENSE') 'OpenGothic\LICENSE'
+Add-License (Join-Path $Root 'assets\engine-core\fonts\OFL.txt') 'ptserif\OFL.txt'
+Add-License (Join-Path $Root 'OpenGothic\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
 Add-License (Join-Path $Root 'OpenGothic\lib\VENDORED.md') 'OpenGothic\lib\VENDORED.md'
 $lib = Join-Path $Root 'OpenGothic\lib'
 Get-ChildItem -LiteralPath $lib -Recurse -File | Where-Object { $_.Name -match $LicenseName } |

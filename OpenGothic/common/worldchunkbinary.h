@@ -17,7 +17,7 @@
 //
 //   offset size  header field
 //        0    4  magic "GWCB"
-//        4    4  version (4; version 2 has only sections 1–5)
+//        4    4  version (7; v2 has sections 1–5; v3–v4 have 1–10; v5 has 1–11; v6 has 1–12; v7 adds 13–15)
 //        8    4  0x01020304 (byte order check)
 //       12    4  header size (144)
 //       16    8  file size
@@ -47,13 +47,22 @@
 //      8      1 indices    meshlet-local triangle indices u8
 //      9      4 vertex indices  meshlet-local vertex to graph vertex u32
 //     10      8 vertex refs     chunk position and feature indices u32
+//     11     48 texture input   flags, materialCount, lockedCount, opaqueDdsCount u32; canonical input SHA-256
+//     12      8 contacts        sorted cross-chunk non-manifold pins: (position, None) or (posA < posB) u32 x2
+//     13    192 bvh nodes       4-way ClusterPages::BvhNode array (std430 GPU-aligned)
+//     14     48 page headers    ClusterPages::PageHeader descriptors for 64 KiB compressed pages
+//     15      1 page data       PageDataHeader + groupChildPage + pageDeps + 16B-aligned compressed pageBlob
 //
 // Positions, features and materials are in first use: the order in which the
 // GLB's triangles (by ordinal, then corner) first name them. A position or
 // feature is one per distinct source key and value, as readWorldChunks keys them.
-// In v3 and v4 the directory begins immediately after the header and sections 6–10
+// In v3–v6 the directory begins immediately after the header and sections 6–12
 // follow all of the base sections, so readers can leave their bytes on disk.
-// Version 4 uses the same layout and marks the hierarchy with preserved thin surfaces.
+// Version 5 keeps the v4 hierarchy and adds section 11 recording the base texture
+// input (textures.json presence and DDS headers) used to classify locked materials.
+// Version 6 adds sheet/non-manifold boundaries and section 12 recording rare
+// cross-chunk non-manifold contact pins (edges and isolated vertices) so mixed
+// cuts cannot split them.
 // Cluster material IDs index section 4. Group IDs index section 7, or use
 // ClusterLod::NoGroup for a level-0 cluster's refined group. The cluster offsets
 // count records in sections 9 and 8, respectively. Graph vertices are unique
@@ -63,6 +72,7 @@
 // against the table above, and the writer stores field by field.
 
 #include "graphics/mesh/clusterlod.h"
+#include "graphics/mesh/clusterpages.h"
 #include "worldchunkmanifest.h"
 
 #include <array>
@@ -77,9 +87,10 @@
 
 namespace wcb {
 
-constexpr uint32_t Version       = 4;
-constexpr uint32_t OldHierarchyVersion = 3; // its geometry is still readable
-constexpr uint32_t LegacyVersion = 2;
+constexpr uint32_t Version             = 7;
+constexpr uint32_t MinHierarchyVersion = 6; // v6 has full ClusterLod hierarchy; v7 adds compressed pages + 4-way BVH
+constexpr uint32_t OldHierarchyVersion = 3; // v3–v5 geometry is still readable as level 0
+constexpr uint32_t LegacyVersion       = 2;
 constexpr uint32_t HeaderSize     = 144;
 constexpr uint32_t None           = 0xFFFFFFFFu; // no source key: geometry an edit added, or a material world.json lacks
 constexpr uint32_t Added          = 0xFFFFFFFFu; // Triangle::order of geometry an edit added
@@ -98,6 +109,40 @@ struct Feature {
 
 struct VertexRef {
   uint32_t position, feature;
+  };
+
+enum TextureInputFlag : uint32_t {
+  TextureIndexPresent = 1u, // base textures/textures.json was found and parsed
+  };
+
+struct TextureInput {
+  uint32_t flags          = 0; // TextureInputFlag bits
+  uint32_t materialCount  = 0; // chunk materials evaluated
+  uint32_t lockedCount    = 0; // chunk materials locked at level 0
+  uint32_t opaqueDdsCount = 0; // chunk materials unlocked via opaque DXT1 DDS header
+  uint8_t  sha256[32]     = {}; // SHA-256 of canonical texture input for this chunk's materials
+
+  bool operator==(const TextureInput&) const = default;
+  };
+
+// Canonical cross-chunk non-manifold contact pin into section 1 (positions):
+// either an isolated interior vertex (a, None) or an interior edge (a < b).
+struct ContactPin {
+  uint32_t a = 0;
+  uint32_t b = None;
+
+  bool operator==(const ContactPin&) const = default;
+  };
+
+struct PageDataHeader {
+  float    positionStep  = ClusterPages::DefaultWorldPositionStep;
+  uint32_t rootPageCount = 0;
+  uint32_t clusterCount  = 0;
+  uint32_t groupCount    = 0;
+  uint32_t depCount      = 0;
+  uint32_t blobOffset    = 0; // byte offset of pageBlob inside section 15 (16-byte aligned)
+  uint32_t blobBytes     = 0;
+  uint32_t reserved      = 0;
   };
 
 struct HierarchyView {
@@ -252,7 +297,19 @@ struct CookedChunkData {
   std::vector<wcb::Triangle>                      triangles;
   std::vector<std::pair<uint32_t,asset::Material>> materials; // source index or None, and record, in first use
   wcb::HierarchyView                              hierarchy;
+  wcb::TextureInput                               textureInput;
+  std::vector<wcb::ContactPin>                    contacts;
+  ClusterPages::Asset                             clusterPages;
   };
+
+// Builds compressed 64 KiB pages + 4-way BVH on the shared world position grid for one chunk.
+// Optional positionSmoothNormals (parallel to positions) supplies world-stitched smooth displacement
+// normals so adjacent 64 m chunks share bit-identical displacement directions on chunk borders.
+ClusterPages::Asset buildChunkClusterPages(std::span<const wcb::Position> positions,
+                                           std::span<const wcb::Feature> features,
+                                           const wcb::HierarchyView& hierarchy,
+                                           std::span<const ClusterLod::Point> positionSmoothNormals = {},
+                                           std::span<const float> materialMaxDisplacementCm = {});
 
 std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t version = wcb::Version);
 
@@ -275,6 +332,19 @@ class CookedChunk {
     std::span<const wcb::Triangle> triangles() const { return triangleSpan; }
     std::span<const wcb::Material> materials() const { return materialSpan; }
     wcb::HierarchyView             hierarchy() const { return hierarchyView; }
+    bool                           hasTextureInput() const { return hasTextureInputRecord; }
+    const wcb::TextureInput&       textureInput() const { return textureInputRecord; }
+    std::span<const wcb::ContactPin> contacts() const { return contactSpan; }
+    bool                           hasClusterPages() const { return hasClusterPagesData; }
+    const wcb::PageDataHeader&     pageDataHeader() const { return pageDataHead; }
+    const std::filesystem::path&   filePath() const { return sourcePath; }
+    uint64_t                       pageBlobFileOffset() const { return pageBlobOffsetInFile; }
+    std::span<const ClusterPages::BvhNode>    bvhNodes() const { return bvhNodeSpan; }
+    std::span<const ClusterPages::PageHeader> pageHeaders() const { return pageHeaderSpan; }
+    std::span<const uint32_t>                 groupChildPages() const { return groupChildPageSpan; }
+    std::span<const uint32_t>                 pageDeps() const { return pageDepSpan; }
+    std::span<const uint8_t>                  pageBlob() const { return pageBlobSpan; }
+    ClusterPages::Asset            toClusterPagesAsset() const;
     std::string_view               string(const wcb::StringRef& ref) const;
     asset::Material                material(size_t i) const;
     size_t                         byteSize() const { return bytes.size(); }
@@ -295,6 +365,18 @@ class CookedChunk {
     std::span<const wcb::Material> materialSpan;
     std::span<const uint8_t>       stringSpan;
     wcb::HierarchyView             hierarchyView;
+    wcb::TextureInput              textureInputRecord {};
+    std::span<const wcb::ContactPin> contactSpan;
+    bool                           hasTextureInputRecord = false;
+    bool                           hasClusterPagesData = false;
+    wcb::PageDataHeader            pageDataHead {};
+    std::filesystem::path          sourcePath;
+    uint64_t                       pageBlobOffsetInFile = 0;
+    std::span<const ClusterPages::BvhNode>    bvhNodeSpan;
+    std::span<const ClusterPages::PageHeader> pageHeaderSpan;
+    std::span<const uint32_t>                 groupChildPageSpan;
+    std::span<const uint32_t>                 pageDepSpan;
+    std::span<const uint8_t>                  pageBlobSpan;
     uint32_t                       formatVersion = 0;
     uint32_t                       addedCount = 0;
   };

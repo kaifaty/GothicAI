@@ -661,6 +661,25 @@ CellBlades buildCell(const CellInput& in) {
       r.z      = fz;
       r.slot   = t.slot;
       r.kind   = ear ? KindEar : (fine ? 1 : 0);
+      uint8_t floraSpecies = 0;
+      if(!ear && !fine && fp.flora!=0u) {
+        const auto pick = pickFlora(static_cast<FloraStyle>(fp.flora), fx, fz, h,
+                                    past>=0 || onVerge>=0 || edgeShare<0.85f || slopeShare<0.75f);
+        if(pick.kind!=0u) {
+          r.kind       = pick.kind;
+          floraSpecies = pick.species;
+          if(pick.kind==KindFlower) {
+            height = std::clamp(height*1.20f + 5.f, 16.f, 44.f);
+            lean   = 8.f + 14.f*float((h >> 51) & 0x3Fu)/63.f;
+            } else if(pick.kind==KindFern) {
+            height = std::clamp(28.f + 24.f*float((h >> 35) & 0xFFu)/255.f, 26.f, 54.f);
+            lean   = 28.f + 22.f*float((h >> 51) & 0x3Fu)/63.f;
+            } else if(pick.kind==KindCattail) {
+            height = std::clamp(68.f + 46.f*float((h >> 35) & 0xFFu)/255.f, 62.f, 118.f);
+            lean   = 8.f + 10.f*float((h >> 51) & 0x3Fu)/63.f;
+            }
+          }
+        }
       if(in.squares)
         r.square = uint8_t(std::clamp(floorDiv(fx-x0,SquareSize),0,CellSquares-1)*CellSquares +
                            std::clamp(floorDiv(fz-z0,SquareSize),0,CellSquares-1));
@@ -672,9 +691,11 @@ CellBlades buildCell(const CellInput& in) {
       // a blade of the sward is broad for its length, a blade of a tall clump is broad
       r.width  = fine ? uint8_t((h >> 57) & 7u) :
                  uint8_t(std::clamp(int((h >> 57) & 7u) + (tuft->clump ? 5 : (tuft->sward ? 3 : 0)),0,15));
-      // a tuft is green or dry as one, its blades within a step of it; the fine ones differ blade from blade
-      r.tint   = fine ? uint8_t(std::clamp(int(tuft->tint) + int((h >> 60) & 7u) - 3,0,15)) :
-                 uint8_t(std::clamp(int(tuft->tint) + int((h >> 60) & 3u) - 1,0,15));
+      // a tuft is green or dry as one, its blades within a step of it; the fine ones differ blade from blade;
+      // procedural flora kinds encode their species palette / shade directly into tint (0..15).
+      r.tint   = isFloraKind(r.kind) ? uint8_t(floraSpecies & 15u) :
+                 (fine ? uint8_t(std::clamp(int(tuft->tint) + int((h >> 60) & 7u) - 3,0,15)) :
+                         uint8_t(std::clamp(int(tuft->tint) + int((h >> 60) & 3u) - 1,0,15)));
       const double nx = b0*t.nx[0] + b1*t.nx[1] + b2*t.nx[2];
       const double ny = b0*t.ny[0] + b1*t.ny[1] + b2*t.ny[2];
       const double nz = b0*t.nz[0] + b1*t.nz[1] + b2*t.nz[2];
@@ -697,7 +718,7 @@ CellBlades buildCell(const CellInput& in) {
     });
   ret.minY = minY;
   ret.maxY = maxY;
-  ret.squareBounds.fill({maxY,minY});
+  ret.squareBounds.fill({maxY,minY,0});
   ret.blades.resize(raw.size());
   for(size_t i=0; i<raw.size(); ++i) {
     const Raw& r = raw[i];
@@ -711,6 +732,8 @@ CellBlades buildCell(const CellInput& in) {
     const int32_t y = rootHeight(packedY,minY);
     bounds.minY = std::min(bounds.minY,y);
     bounds.maxY = std::max(bounds.maxY,y);
+    const uint16_t hCm = uint16_t(std::ceil(float(r.height)*heightStep(r.kind)));
+    bounds.maxHeightCm = std::max(bounds.maxHeightCm, hCm);
     if(ret.batches.empty() || ret.batches.back().slot!=r.slot || ret.batches.back().kind!=r.kind ||
        ret.batches.back().square!=r.square)
       ret.batches.push_back(Batch{r.slot,r.kind,r.square,uint32_t(i),0});

@@ -8,18 +8,23 @@
 #include "game/bodyimpact.h"
 #include "game/herodeed.h"
 #include "game/bodyobservations.h"
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
+#include "physics/ragdoll.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "modkit/modgamerules.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 
 using namespace Tempest;
@@ -27,6 +32,104 @@ using namespace Tempest;
 // Damage, hit reactions, melee posture and body impacts of Npc. Moved from npc.cpp unchanged.
 
 namespace {
+
+struct CombatHitEval {
+  DamageValue                            result{};
+  int32_t                                baseDamage = 0;
+  std::optional<modkit::DamageHookInput> modIn;
+  };
+
+bool computeNonlethalHit(const Npc& victim, const Npc& attacker, CollideMask bMask, bool isSpell, bool isRanged) {
+  return victim.isNonlethalFight(attacker) ||
+         (((!isSpell && !isRanged) || (bMask & COLL_DONTKILL)) && !victim.isSwim());
+  }
+
+CombatHitEval evaluateCombatHit(World& owner, Npc& attacker, Npc& victim, const Bullet* b,
+                                CollideMask bMask, int32_t splId, bool isSpell, bool isRanged,
+                                const Damage& dmg, bool applyScale, float damageScale, int critRoll) {
+  CombatHitEval out;
+  const bool useProvidedDamage = isSpell || (b == nullptr && isRanged);
+  out.result     = owner.rules().damageValue(attacker, victim, b, useProvidedDamage, dmg, bMask, critRoll);
+  out.baseDamage = out.result.value;
+  if(applyScale && out.result.hasHit && !out.result.invincible)
+    out.result.value = int32_t(std::lround(float(out.result.value) * damageScale));
+  if(out.result.hasHit && !out.result.invincible && (attacker.hasStatusEffects() || victim.hasStatusEffects())) {
+    float   statusScale = 1.f;
+    int32_t statusArmor = 0;
+    if(attacker.hasStatusEffects())
+      statusScale *= owner.statuses().modifiers(&attacker).damageOutgoingScale;
+    if(victim.hasStatusEffects()) {
+      const auto& vm = owner.statuses().modifiers(&victim);
+      statusScale *= vm.damageIncomingScale;
+      statusArmor  = vm.armorFlat;
+      }
+    const int32_t adjusted = int32_t(std::lround(float(out.result.value) * statusScale)) - statusArmor;
+    out.result.value = std::max<int32_t>(adjusted, 0);
+    }
+  auto* modHost = owner.modHost();
+  if(out.result.hasHit && modHost != nullptr && (modHost->hasDamageHook() || modHost->hasCombatHitListener())) {
+    modkit::DamageHookInput in;
+    in.attacker       = attacker.entityId();
+    in.attackerSymbol = std::string(owner.npcSymbolName(&attacker));
+    in.victim         = victim.entityId();
+    in.victimSymbol   = std::string(owner.npcSymbolName(&victim));
+    in.kind           = isSpell ? "spell" : (isRanged ? "ranged" : "melee");
+    in.spellId        = splId;
+    in.baseDamage     = out.result.value;
+    in.critical       = out.result.critical;
+    in.invincible     = out.result.invincible;
+    if(!isSpell) {
+      if(const auto* w = attacker.inventory().activeWeapon()) {
+        in.weaponUid = w->uid();
+        if(w->clsId() <= std::numeric_limits<uint32_t>::max()) {
+          if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(w->clsId())))
+            in.weaponId = arch->id;
+          }
+        if(const auto* p = w->props())
+          in.weaponProps = *p;
+        }
+      }
+    if(modHost->hasDamageHook()) {
+      modkit::RealWorldAdapter adapter(owner);
+      const auto modRes = modHost->evaluateDamageCalculate(adapter, in);
+      if(modRes.modified) {
+        out.result.value    = modRes.damage;
+        out.result.critical = modRes.critical;
+        }
+      }
+    out.modIn = std::move(in);
+    }
+  return out;
+  }
+
+void emitCombatDamagePerc(World& owner, Npc& victim, Npc& attacker, CollideMask bMask,
+                          bool silent, std::shared_ptr<HeroDeed> heroAttack) {
+  if(bMask & (COLL_APPLYVICTIMSTATE | COLL_DOEVERYTHING)) {
+    owner.sendPassivePerc(victim, attacker, victim, PERC_ASSESSOTHERSDAMAGE, std::move(heroAttack));
+    if(victim.isUnconscious()) {
+      owner.sendPassivePerc(victim, attacker, victim, PERC_ASSESSDEFEAT);
+      }
+    else if(victim.isDead()) {
+      owner.sendPassivePerc(victim, attacker, victim, PERC_ASSESSMURDER);
+      }
+    else if(!silent && owner.rules().rand(2, &victim) == 0) {
+      victim.emitSoundSVM("SVM_%d_AARGH");
+      }
+    }
+  }
+
+void dispatchModCombatHit(World& owner, Npc& victim, Npc& attacker, int32_t splId,
+                          const CombatHitEval& eval, int32_t applied, bool dead, bool unconscious) {
+  auto* modHost = owner.modHost();
+  if(eval.modIn.has_value() && modHost != nullptr && modHost->hasCombatHitListener()) {
+    modkit::RealWorldAdapter adapter(owner);
+    modHost->dispatchCombatHit(adapter, *eval.modIn, applied, eval.result.critical, dead, unconscious);
+    }
+  if(owner.events().hasDamageListeners())
+    owner.events().emitDamage({&victim,&attacker,applied,splId,eval.result.critical,dead,unconscious,owner.tickCount()});
+  if((dead || unconscious) && owner.events().hasLifecycleListeners())
+    owner.events().emitLifecycle({&victim,dead ? SimEventBus::LifecycleKind::Died : SimEventBus::LifecycleKind::Unconscious,owner.tickCount()});
+  }
 
 const char* meleeBeastSizeClass(float mass) {
   const auto size = MeleeImpact::beastSize(mass);
@@ -45,7 +148,7 @@ void writeMeleePosture(const std::string& row) {
   static uintmax_t bytes = 0;
   constexpr uintmax_t limit = 8*1024*1024;
   const char* path = "melee-posture.jsonl";
-  const auto entry = "{\"arena_seed\":" + (BodyArena::enabled() ? std::to_string(BodyArena::seed()) : "null") + ',' + row.substr(1);
+  const auto entry = "{\"arena_seed\":" + (SimHooks::arenaEnabled() ? std::to_string(SimHooks::arenaSeed()) : "null") + ',' + row.substr(1);
   if(!out.is_open()) {
     std::error_code error;
     bytes = std::filesystem::file_size(path,error);
@@ -98,7 +201,7 @@ bool Npc::meleeDestructionBlow(MeleeDestructionBlow& blow) const {
   }
 
 void Npc::commitDamage() {
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return;
   auto* shadow = meleeShadow && meleeShadow->window ? meleeShadow.get() : nullptr;
   MeleeDestructionBlow blow;
@@ -280,7 +383,7 @@ void Npc::applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, boo
   const bool heavyOnStaggered = !beast && stunned &&
       stagger && meleeStunReason=="posture" && heavy!=MeleeImpact::HeavyHit::None;
   bool knocked = false, staggered = false;
-  const bool eligible = canAccumulateMeleePosture(true,blocked,meleeKnockdown,isDown()) &&
+  const bool eligible = canAccumulateMeleePosture(true,blocked,isLiveRagdollFall(),isDown()) &&
                         (!beast || MeleeImpact::beastCanAccumulatePosture(physicsMass()));
   const bool full = eligible && (!stagger || !stunned) &&
                     meleePosture.hit(impulse.length(),physicsMass(),owner.tickCount(),thresholdScale);
@@ -393,6 +496,8 @@ bool Npc::tickMeleePosture(uint64_t dt) {
   }
 
 void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float meleeScale, const MeleeBladeContact* contact) {
+  if(walkInterval)
+    wakeSociety();
   if(isDown())
     return;
   // Inside a dodge's window nothing passes: no damage, balance, reaction or perception
@@ -441,6 +546,8 @@ void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float mele
   }
 
 void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t splId) {
+  if(walkInterval)
+    wakeSociety();
   if(isDown())
     return;
   if(meleeDodgeEvades(other,"spell"))
@@ -452,12 +559,50 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t s
     setOther(&other);
 
   CollideMask bMask = owner.rules().canNpcCollideWithSpell(*this,&other,splId);
-  if(bMask!=COLL_DONOTHING)
+  if(bMask!=COLL_DONOTHING) {
     Effect::onCollide(owner,vfx,position(),this,&other,splId);
+    if((bMask & (COLL_APPLYVICTIMSTATE | COLL_DOEVERYTHING)) != 0) {
+      if(const auto* sdef = owner.contentRegistry().findSpellByRuntimeId(splId);
+         sdef != nullptr && !sdef->victimStatus.empty()) {
+        bool applyModVictimStatus =
+            (sdef->ownerMod != "base_gothic") ||
+            (sdef->runtimeId >= modkit::ContentRegistry::ModSpellIdBase) ||
+            (dynamic_cast<const modkit::ModGameRules*>(&owner.rules()) != nullptr);
+        if(!applyModVictimStatus) {
+          for(const auto& rec : owner.contentRegistry().patchHistory()) {
+            if(rec.domain == "spells" && rec.targetId == sdef->id &&
+               rec.op != "disable" && rec.op != "remove" &&
+               (rec.field.empty() || rec.field == "*" || rec.field == "victim_status")) {
+              applyModVictimStatus = true;
+              break;
+              }
+            }
+          }
+        if(applyModVictimStatus) {
+          owner.syncModBindingsIfNeeded();
+          bool immune = false;
+          if(const auto* stDef = owner.statuses().findDef(sdef->victimStatus)) {
+            for(uint32_t g : stDef->immuneGuilds) {
+              if(g == guild()) {
+                immune = true;
+                break;
+                }
+              }
+            }
+          if(!immune)
+            owner.statuses().apply(this, sdef->victimStatus, owner.tickCount(), &other);
+          }
+        }
+      }
+    }
   takeDamage(other,b,bMask,splId,true);
   }
 
 void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32_t splId, bool isSpell, float meleeScale, const MeleeBladeContact* contact) {
+  if(walkInterval)
+    wakeSociety();
+  if(other.walkInterval)
+    other.wakeSociety();
   if(simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
   const int32_t traceHpBefore = attribute(ATR_HITPOINTS);
@@ -477,10 +622,8 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     lastHitType='B';
 
   Damage                   dmg={};
-  DamageValue              hitResult;
   SpellCategory            splCat     = SpellCategory::SPELL_BAD;
-  const bool               dontKill   = isNonlethalFight(other) ||
-                                       (((b==nullptr && splId==0) || (bMask & COLL_DONTKILL)) && (!isSwim()));
+  const bool               dontKill   = computeNonlethalHit(*this, other, bMask, isSpell, b!=nullptr);
   int32_t                  damageType = owner.rules().damageTypeMask(other);
 
   if(isSpell) {
@@ -511,10 +654,11 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
       }
     }
 
-  hitResult = owner.rules().damageValue(other,*this,b,isSpell,dmg,bMask);
-  const int32_t baseDamage = hitResult.value;
-  if((contact!=nullptr || stunBonus!=1.f || backstabMult!=1.f || chargeMult!=1.f) && hitResult.hasHit && !hitResult.invincible)
-    hitResult.value = int32_t(std::lround(float(hitResult.value)*meleeScale*stunBonus*backstabMult*chargeMult));
+  const bool applyScale = contact!=nullptr || stunBonus!=1.f || backstabMult!=1.f || chargeMult!=1.f;
+  const auto hitEval    = evaluateCombatHit(owner, other, *this, b, bMask, splId, isSpell, b!=nullptr,
+                                            dmg, applyScale, meleeScale*stunBonus*backstabMult*chargeMult, -1);
+  const auto& hitResult = hitEval.result;
+  const int32_t baseDamage = hitEval.baseDamage;
   if(hitResult.hasHit && !hitResult.invincible) {
     const auto now = owner.tickCount();
     meleeRecentHits.erase(std::remove_if(meleeRecentHits.begin(),meleeRecentHits.end(),[&](const auto& hit) {
@@ -598,7 +742,19 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     return;
     }
 
-  if(hitResult.hasHit && !benchStill && !meleeKnockdown) {
+  bool traversalInterrupted = false;
+  const bool badSpellHit = !isSpell || splCat==SpellCategory::SPELL_BAD;
+  if(hitResult.hasHit && !benchStill && !isLiveRagdollFall() && badSpellHit && isInParkourTraversal()) {
+    if(hitResult.value>=attribute(ATR_HITPOINTS)) {
+      // Lethal hit mid-maneuver: cancel traversal so changeAttribute -> onNoHealth creates one death ragdoll.
+      mvAlgo.cancelTraversal();
+      stopTraversalXsomaClip(true);
+      } else if(interruptTraversalToRagdoll(&other,b,splId,contact!=nullptr ? &contact->velocityCmS : nullptr)) {
+      traversalInterrupted = true;
+      }
+    }
+
+  if(!traversalInterrupted && hitResult.hasHit && !benchStill && !isLiveRagdollFall()) {
     if(superArmor && hasMeleeBeastPoise() && Bench::bodyTracing())
       Bench::bodyEvent(*this,&other,"super_armor",owner.tickCount(),
                           "\"active\":true"+meleeBeastFields(physicsMass()));
@@ -624,7 +780,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   // throw enemy
   const bool physicalWind = isSpell && Settings::physicsFlags().spellPhysics &&
                             owner.rules().physicalSpell(splId)==::PhysicalSpell::WindFist;
-  if(hitResult.hasHit && (damageType & (1<<DamageType::FLY)) && !physicalWind &&
+  if(!traversalInterrupted && hitResult.hasHit && (damageType & (1<<DamageType::FLY)) && !physicalWind &&
      !(superArmor && (isMeleeCharging() || isMeleeChargeReleasing()))) {
     mvAlgo.accessDamFly(x-other.x, z-other.z, lastHitType);
     }
@@ -636,26 +792,40 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
       heroAttack.reset(); // native ASSESSOTHERSDAMAGE still runs, without changing our snapshot
       }
     currentOther = &other;
-    changeAttribute(ATR_HITPOINTS,-hitResult.value,dontKill);
-
-    if(bMask&(COLL_APPLYVICTIMSTATE|COLL_DOEVERYTHING)) {
-      owner.sendPassivePerc(*this,other,*this,PERC_ASSESSOTHERSDAMAGE,std::move(heroAttack));
-      if(isUnconscious()){
-        owner.sendPassivePerc(*this,other,*this,PERC_ASSESSDEFEAT);
-        }
-      else if(isDead()) {
-        owner.sendPassivePerc(*this,other,*this,PERC_ASSESSMURDER);
-        }
-      else {
-        if(owner.rules().rand(2,this)==0) {
-          emitSoundSVM("SVM_%d_AARGH");
-          }
-        }
-      }
+    changeAttribute(ATR_HITPOINTS, -hitResult.value, dontKill);
+    emitCombatDamagePerc(owner, *this, other, bMask, false, std::move(heroAttack));
     }
   if(hitResult.hasHit && !isSpell && b==nullptr)
     applyMeleePosture(other,contact,false,postureBefore);
   traceDamage();
+  const int32_t applied = std::max<int32_t>(0, traceHpBefore - attribute(ATR_HITPOINTS));
+  dispatchModCombatHit(owner, *this, other, splId, hitEval, applied, isDead(), isUnconscious());
+  }
+
+bool Npc::applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mask, int32_t spellId,
+                            bool isSpell, bool isRanged, int critRoll,
+                            const std::function<void()>& onBeforeLethal) {
+  const auto hitEval = evaluateCombatHit(owner, attacker, *this, nullptr, mask, spellId,
+                                         isSpell, isRanged, damage, false, 1.f, critRoll);
+  if(!hitEval.result.hasHit || hitEval.result.invincible || hitEval.result.value<=0)
+    return false;
+  const int32_t hpBefore = attribute(ATR_HITPOINTS);
+  if(hitEval.result.value >= hpBefore - 1 && onBeforeLethal)
+    onBeforeLethal();
+  lastHit = &attacker;
+  setOther(&attacker);
+  if(isSpell && spellId>=0)
+    lastHitSpell = spellId;
+  const bool dontKill = computeNonlethalHit(*this, attacker, mask, isSpell, isRanged);
+  changeAttribute(ATR_HITPOINTS, -hitEval.result.value, dontKill, true);
+  emitCombatDamagePerc(owner, *this, attacker, mask, true, nullptr);
+  const int32_t applied = std::max<int32_t>(0, hpBefore - attribute(ATR_HITPOINTS));
+  if(applied>0) {
+    const char* kind = isSpell ? "spell" : (isRanged ? "ranged" : "melee");
+    GameHost::inst().emitCombatHit(*this, attacker, applied, kind);
+    }
+  dispatchModCombatHit(owner, *this, attacker, spellId, hitEval, applied, isDead(), isUnconscious());
+  return applied>0;
   }
 
 void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact) {
@@ -697,8 +867,17 @@ void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool st
   hit.strength = std::clamp(0.35f + 2.5f*float(std::max(damage,0))/float(hpMax), 0.35f, 1.f);
   if(stumble)
     hit.strength *= 0.6f; // the stumble throws the body already
-  if(b==nullptr && queueMeleeReaction(other,at,contact))
-    hit.strength *= 0.5f; // the struck chain gives way physically, the fake bend only follows
+  if(b==nullptr) {
+    if(queueMeleeReaction(other,at,contact)) {
+      if(Ragdoll::activeRagdollV2())
+        return; // LivePD drives the full upper-body physical reaction without fake Flinch double-bend
+      hit.strength *= 0.5f; // the struck chain gives way physically, the fake bend only follows
+      }
+    }
+  else if(!b->isSpell() && Ragdoll::activeRagdollV2() &&
+          Settings::physicsFlags().arrowPhysics && living && isHuman()) {
+    return; // LivePD drives the physical arrow impact on the living rig
+    }
   flinch(hit);
   }
 
@@ -724,17 +903,19 @@ bool Npc::queueMeleeReaction(const Npc& other, const Vec3& at, const MeleeBladeC
   // the blade cuts on and the stance takes the rest: the chain gets a part of the momentum.
   // The stumble already throws the body, so the motors keep most of their hold: a weak
   // chain loses the authored swing of the arms and hangs like a rope
-  constexpr float transfer = 0.15f;
-  const float strength = 0.55f*std::clamp(momentum/40.f,0.25f,1.f);
+  const bool  v2       = Ragdoll::activeRagdollV2();
+  const float transfer = v2 ? 0.25f : 0.15f;
+  const float strength = (v2 ? 0.70f : 0.55f)*std::clamp(momentum/40.f,0.25f,1.f);
   const Vec3  impulse  = d*(momentum*transfer);
   // twice the arrow's spring keeps up with the stumble's fast swing of the arms
   constexpr float stiffness = 2.f;
-  arrowImpacts.push_back({bone,at,impulse,strength,other.handlePtr(),true,stiffness});
-  meleeReaction.bone      = bone;
-  meleeReaction.point     = at;
-  meleeReaction.impulseNs = impulse;
-  meleeReaction.strength  = strength;
-  ++meleeReaction.hits;
+  auto& rs = ensureRagdollState();
+  rs.arrowImpacts.push_back({bone,at,impulse,strength,other.handlePtr(),true,stiffness});
+  rs.meleeReaction.bone      = bone;
+  rs.meleeReaction.point     = at;
+  rs.meleeReaction.impulseNs = impulse;
+  rs.meleeReaction.strength  = strength;
+  ++rs.meleeReaction.hits;
   if(Bench::isActive()) {
     const auto who = Bench::who(this);
     char buf[200];
@@ -808,7 +989,7 @@ void Npc::applyBodyImpact() {
   }
 
 void Npc::tickBodyImpact() {
-  if(ragdoll) {
+  if(ragdoll && !highFallRagdoll) {
     const float speed=ragdoll->takeImpactSpeed();
     if(speed>0.f) {
       auto* culprit=ragdoll->impactCulprit();

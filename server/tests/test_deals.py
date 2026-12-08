@@ -7,9 +7,9 @@ import pytest
 import gothic_ai.deals
 from gothic_ai.bounty import Bounty
 from gothic_ai.chronicle import Chronicle
-from gothic_ai.contracts import gold_text
+from gothic_ai.contracts import Give, Kill, Reward, Task, gold_text
 from gothic_ai.crimes import Crimes
-from gothic_ai.deals import Deals, LieRef
+from gothic_ai.deals import Deal, Deals, LieRef
 from gothic_ai.dialogue import DialogueManager
 from gothic_ai.face_cues import choose_leak
 from gothic_ai.llm import ToolCall
@@ -104,7 +104,7 @@ async def test_haggle_then_accept_what_he_saw():
         assert (v2["deal"], v2["version"], v2["hero_gives"][0]["count"]) == (v1["deal"], 2, 30)
         situation = llm.calls[1][1][-2].content
         assert (
-            "Твоё предложение герою ждёт его согласия: ты отдаёшь — Эликсир лечения; герой отдаёт — 50"
+            "The hero has yet to accept your offer: From you: Эликсир лечения. From the hero: 50"
             in (situation)
         )
 
@@ -132,10 +132,10 @@ async def test_haggle_then_accept_what_he_saw():
         fact = chronicle.facts("deal")[0]
         assert (fact["npc"], fact["version"], fact["hero_gives"][0]["count"]) == (XARDAS, 2, 30)
         await _until(lambda: len(llm.calls) == 3)
-        assert "сделка состоялась" in llm.calls[2][1][-1].content
+        assert "the deal is complete" in llm.calls[2][1][-1].content
         assert [t.name for t in llm.calls[2][2]] == ["set_intent"]  # a wish fulfilled may be dropped
         notes = [e.content for e in dialogue.conversations[XARDAS].memory.entries]
-        assert any("Герой принял твою сделку" in n and "30 золотых" in n for n in notes)
+        assert any("The hero accepted your deal" in n and "30 gold" in n for n in notes)
         assert XARDAS not in deals.open and deals.situation(XARDAS) is None
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -158,7 +158,7 @@ async def test_declined_the_npc_offers_otherwise():
         # N: the window is gone in the game already; the npc hears of it and may offer again
         await fake.send(type="deal_decline", deal="D1", version=1)
         await _until(lambda: len(llm.calls) == 2)
-        assert "Герой отказался от сделки" in llm.calls[1][1][-1].content
+        assert "The hero declined the deal" in llm.calls[1][1][-1].content
         assert [t.name for t in llm.calls[1][2]] == ["propose_deal"]
         # offered less, the request's tools are the same: the start of the npc's requests does not change
         every = [t.name for t in llm.sent_tools[0]]
@@ -170,7 +170,7 @@ async def test_declined_the_npc_offers_otherwise():
         assert (again["deal"], again["version"], again["hero_gives"][0]["count"]) == ("D2", 1, 40)
         assert {"type": "deal_hide", "deal": "D1"} in fake.deals
         notes = [e.content for e in dialogue.conversations[XARDAS].memory.entries]
-        assert any("Герой отказался от твоего предложения" in n and "50 золотых" in n for n in notes)
+        assert any("The hero declined your offer" in n and "50 gold" in n for n in notes)
         assert chronicle.facts("deal") == []
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -190,16 +190,16 @@ async def test_what_cannot_be_offered():
 
         o = await offer([{"item": "ITAR_PAL_H", "count": 1}], [])
         assert (
-            o.status == "rejected" and "у тебя нет ITAR_PAL_H" in o.output and "Эликсир лечения" in o.output
+            o.status == "rejected" and "you have no ITAR_PAL_H" in o.output and "Эликсир лечения" in o.output
         )
         o = await offer([{"item": POTION, "count": 5}], [])
-        assert o.status == "rejected" and "у тебя только 3" in o.output
+        assert o.status == "rejected" and "you have only 3" in o.output
         o = await offer([{"item": "ITMW_ZWEIHAENDER1", "count": 1}], [])  # in its hands
         assert o.status == "rejected"
         o = await offer([], [{"item": "ITMI_NOTHING", "count": 1}])
-        assert o.status == "rejected" and "нет таких предметов: ITMI_NOTHING" in o.output
+        assert o.status == "rejected" and "unknown items: ITMI_NOTHING" in o.output
         o = await offer([], [])
-        assert o.status == "rejected" and "ничего нет" in o.output
+        assert o.status == "rejected" and "no terms" in o.output
         o = await offer([{"item": POTION, "count": 0}], [])
         assert o.status == "rejected"
         assert _shown(fake) == []
@@ -212,7 +212,7 @@ async def test_what_cannot_be_offered():
         await _until(lambda: _shown(fake) != [])
         assert _shown(fake)[-1]["npc_gives"][0]["count"] == 2
         o = await offer([{"item": POTION, "count": 2}], [{"item": GOLD, "count": 5}])
-        assert "уже видит" in o.output and len(_shown(fake)) == 1
+        assert "already sees" in o.output and len(_shown(fake)) == 1
 
         # withdrawn: the window goes
         call = ToolCall("withdraw_deal", {}, "w1")
@@ -255,7 +255,7 @@ async def test_a_thing_of_its_story_by_a_guessed_id():
         deals.things = lambda npc: {sealed, opened, GOLD}
         o = await offer([letter, {"item": GOLD, "count": 5}])
         assert o.status == "accepted"
-        assert "Предмета ITWR_CAVALORNLETTER нет" in o.output
+        assert "Unknown item ITWR_CAVALORNLETTER" in o.output
         assert f"Запечатанное послание ({sealed})" in o.output
         await _until(lambda: _shown(fake) != [])
         assert [t["item"] for t in _shown(fake)[-1]["hero_gives"]] == [sealed, GOLD]
@@ -266,18 +266,18 @@ async def test_a_thing_of_its_story_by_a_guessed_id():
             fake.hero_items = items
             o = await offer([letter])
             assert o.status == "rejected" and o.output == (
-                "Отклонено: нет таких предметов: ITWR_CAVALORNLETTER. Вещи из твоих дел: "
+                "Rejected: unknown items: ITWR_CAVALORNLETTER. Items from your quests: "
                 f"Карта ({map_}); Вскрытое послание ({opened}); Запечатанное послание ({sealed}); "
                 f"Золото ({GOLD})."
             )
         # what it wants brought some day is not looked for on him
         fake.hero_items = {sealed: 1}
         o = await offer([], bring=[letter])
-        assert o.status == "rejected" and "нет таких предметов: ITWR_CAVALORNLETTER." in o.output
+        assert o.status == "rejected" and "unknown items: ITWR_CAVALORNLETTER." in o.output
         # with no story graph it is just told there is no such thing
         deals.things = None
         o = await offer([letter])
-        assert o.output == "Отклонено: нет таких предметов: ITWR_CAVALORNLETTER."
+        assert o.output == "Rejected: unknown items: ITWR_CAVALORNLETTER."
         assert len(_shown(fake)) == 1
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -294,7 +294,7 @@ async def test_an_offer_not_taken_goes_with_the_conversation():
         deals.end(XARDAS, "walked_away")
         await _until(lambda: [m["type"] for m in fake.deals] == ["deal_show", "deal_hide"])
         notes = [e.content for e in dialogue.conversations[XARDAS].memory.entries]
-        assert any("Герой ушёл, не приняв его, твоё предложение снято" in n for n in notes)
+        assert any("The hero walked away without accepting. Your offer was withdrawn" in n for n in notes)
         # accepting it now does nothing
         fake.hero_items = {GOLD: 50}
         await fake.send(type="deal_accept", deal="D1", version=1)
@@ -338,9 +338,57 @@ async def test_the_npc_no_longer_has_it():
         assert fake.hero_items == {GOLD: 50} and chronicle.facts("deal") == []
         assert fake.deals[-1] == {"type": "deal_hide", "deal": "D1"}
         await _until(lambda: len(llm.calls) == 1)
-        assert "Сделка сорвалась" in llm.calls[0][1][-1].content
+        assert "The deal failed" in llm.calls[0][1][-1].content
     finally:
         await link_cm.__aexit__(None, None, None)
+
+
+@pytest.mark.parametrize(
+    "lang, expected",
+    [
+        (
+            None,
+            (
+                "Эликсир лечения",
+                "За поручение: опыт +50",
+                "Поручение: убить: волки ×2",
+                "Срок: до конца дня 3",
+            ),
+        ),
+        (
+            "pl",
+            (
+                "Mikstura leczenia",
+                "Nagroda za zadanie: doświadczenie +50",
+                "Zadanie: cel do zabicia — wilki ×2",
+                "Termin: do końca dnia 3",
+            ),
+        ),
+    ],
+)
+def test_offer_uses_game_language_while_the_model_reads_english(monkeypatch, lang, expected):
+    monkeypatch.delenv("GAME_LANG", raising=False)
+    monkeypatch.delenv("GOTHIC_DUB_LANG", raising=False)
+    if lang:
+        monkeypatch.setenv("GAME_LANG", lang)
+    offer = Deal(
+        "D1",
+        XARDAS,
+        "Xardas",
+        1,
+        (Give(POTION, 1, expected[0]),),
+        (),
+        task=Task((Kill("GIL_WOLF", 1, "волки", 2),), due=2),
+        reward=Reward(xp=50),
+        item_labels={POTION: "Healing potion"},
+    )
+    window = offer.show()
+    assert [row.text for row in (*window.npc_gives, *window.hero_gives)] == list(expected)
+    assert (window.npc_gives[0].item, window.npc_gives[0].count) == (POTION, 1)
+    assert offer.terms() == (
+        "From you: Healing potion, Quest reward: experience +50. "
+        "From the hero: Task: kill: wolves ×2, Deadline: by the end of day 3"
+    )
 
 
 def test_gold_reads_right():
@@ -370,9 +418,9 @@ async def test_he_forgives_a_lie_and_keeps_quiet_about_it():
             "title": "Принести книгу",
         }
         chronicle.record({**caught, "how": "видел сам", "day": 1})
-        assert "он уже лгал тебе" in Trust(chronicle).situation(XARDAS)
+        assert "He has lied to you before" in Trust(chronicle).situation(XARDAS)
         situation = deals.situation(XARDAS) or ""
-        assert f"- {BOOK}: он обманул тебя: уверял, что сделал «Принести книгу», а это неправда" in situation
+        assert f"- {BOOK}: the hero lied to you about completing “Принести книгу”" in situation
 
         async def offer(**terms):
             args = {
@@ -386,9 +434,9 @@ async def test_he_forgives_a_lie_and_keeps_quiet_about_it():
             return await deals.propose(XARDAS, "Ксардас", {**args, **terms}, snap)
 
         o = await offer(forgive=["caught:NOBODY:MIS_X"])
-        assert o.status == "rejected" and "ты не знаешь такой лжи" in o.output and BOOK in o.output
+        assert o.status == "rejected" and "unknown lie" in o.output and BOOK in o.output
         o = await offer(forgive=[BOOK], silence=[BOOK], hero_gives=[{"item": GOLD, "count": 30}])
-        assert o.status == "accepted" and "прощаешь ему ложь про «Принести книгу»" in o.output
+        assert o.status == "accepted" and "Forgives the lie about “Принести книгу”" in o.output
         await _until(lambda: _shown(fake) != [])
         shown = _shown(fake)[-1]
         assert [t["text"] for t in shown["npc_gives"]] == [
@@ -403,13 +451,13 @@ async def test_he_forgives_a_lie_and_keeps_quiet_about_it():
         assert (fact["forgive"], fact["silence"], fact["gold"]) == ([BOOK], [BOOK], 30)
         line = Trust(chronicle).situation(XARDAS) or ""
         assert (
-            "он уже лгал тебе" not in line
-            and "он загладил вину за ложь: «Принести книгу» — заплатил 30" in line
+            "He has lied to you before" not in line
+            and "He made amends for lying: «Принести книгу» — paid 30" in line
         )
         # forgiven: no longer among what he can forgive
         assert BOOK not in (deals.situation(XARDAS) or "")
         o = await offer(forgive=[BOOK])
-        assert o.status == "rejected" and "уже простил" in o.output
+        assert o.status == "rejected" and "already forgiven" in o.output
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -434,7 +482,7 @@ async def test_crime_deals_require_the_victim_or_an_actual_witness():
         _theft(chronicle, witness=XARDAS, victim="LESTER")
         snap = dialogue.link.snapshots[XARDAS]
         result = await deals.propose(XARDAS, "Ксардас", {"forgive": ["crime:C1"]}, snap)
-        assert result.status == "rejected" and "только пострадавший" in result.output
+        assert result.status == "rejected" and "only the victim" in result.output
         result = await deals.propose(XARDAS, "Ксардас", {"silence": ["crime:invented"]}, snap)
         assert result.status == "rejected"
         assert not chronicle.facts("forgiven") and not chronicle.facts("silenced")
@@ -444,7 +492,7 @@ async def test_crime_deals_require_the_victim_or_an_actual_witness():
             "fact": "rumor", "kind": "theft", "crime": "C1", "to": "LOBART", "from": XARDAS, "hops": 1,
         })
         result = await deals.propose("LOBART", "Лобарт", {"silence": ["crime:C1"]}, None)
-        assert result.status == "rejected" and "только видевший" in result.output
+        assert result.status == "rejected" and "only a witness" in result.output
 
         result = await deals.propose(XARDAS, "Ксардас", {"silence": ["crime:C1"]}, snap)
         assert result.status == "accepted" and "crime:C1" in (deals.situation(XARDAS) or "")
@@ -484,7 +532,7 @@ async def test_cover_terms_are_shown_and_recorded_only_on_acceptance(cover, expe
         assert not chronicle.facts("covered") and not chronicle.facts("silenced")
         offer = deals.open[XARDAS]
         assert "прикрыть тебя:" in offer.show().npc_gives[0].text
-        assert "обещаешь прикрыть его" in offer.terms()
+        assert "Cover for you" in offer.terms()
         await deals.accept(offer.id, offer.version)
         assert chronicle.facts("covered") == [
             {"fact": "covered", "npc": XARDAS, "deal": offer.id, **expected}
@@ -506,12 +554,12 @@ async def test_cover_terms_are_shown_and_recorded_only_on_acceptance(cover, expe
 @pytest.mark.parametrize(
     "cover,why",
     [
-        ({}, "хотя бы одно"),
-        ({"crime": None, "day": None, "vouch": None}, "хотя бы одно"),
-        ({"crime": "invented"}, "только видевший"),
-        ({"day": 4}, "сегодня"),
-        ({"day": 0}, "сегодня"),
-        ({"day": True}, "сегодня"),
+        ({}, "at least one"),
+        ({"crime": None, "day": None, "vouch": None}, "at least one"),
+        ({"crime": "invented"}, "only a witness"),
+        ({"day": 4}, "today"),
+        ({"day": 0}, "today"),
+        ({"day": True}, "today"),
         ({"vouch": "я" * 201}, "200"),
     ],
 )
@@ -545,7 +593,7 @@ async def test_cover_requires_seen_crime_and_can_follow_a_silence_deal():
             }
         )
         result = await deals.propose(XARDAS, "Ксардас", {"cover": {"crime": "C1"}}, None)
-        assert result.status == "rejected" and "только видевший" in result.output
+        assert result.status == "rejected" and "only a witness" in result.output
         chronicle.record({"fact": "crime_seen", "npc": XARDAS, "crime": "C1"})
         chronicle.record({"fact": "silenced", "npc": XARDAS, "crime": "C1", "deal": "old"})
         result = await deals.propose(XARDAS, "Ксардас", {"cover": {"crime": "C1"}}, None)
@@ -562,11 +610,11 @@ async def test_cover_is_unavailable_without_cover_or_crimes(crimes, cover):
     deals.crimes = Crimes(dialogue.link, chronicle) if crimes else None
     deals.cover = cover
     try:
-        [tool] = deals.tools(XARDAS)
+        tool = next(t for t in deals.tools(XARDAS) if t.name == "propose_deal")
         assert "cover" not in tool.parameters["properties"] and "(cover)" not in tool.description
         assert "cover" not in deals.all_tools[0].parameters["properties"]
         result = await deals.propose(XARDAS, "Ксардас", {"cover": {"vouch": ""}}, None)
-        assert result.status == "rejected" and "выключено" in result.output
+        assert result.status == "rejected" and "disabled" in result.output
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -609,7 +657,7 @@ async def test_repay_a_theft_returns_the_whole_item_quantity_once():
             result = await deals.propose(
                 XARDAS, "Ксардас", {"repay": ["crime:C1"], "hero_gives": wanted}, snap
             )
-            assert result.status == "rejected" and "все украденные вещи" in result.output
+            assert result.status == "rejected" and "all stolen goods" in result.output
         result = await deals.propose(XARDAS, "Ксардас", {
             "repay": ["crime:C1"], "hero_gives": [{"item": POTION, "count": 2}],
         }, snap)
@@ -653,15 +701,15 @@ async def test_repay_a_theft_by_agreed_price_only_forgives_after_transfer():
 
 def test_a_lie_in_his_own_words():
     said = LieRef(f"caught:{XARDAS}:", "всё утро был в городе", XARDAS, "Ксардас", said=True)
-    assert said.words(XARDAS) == "обманул тебя: сказал «всё утро был в городе», а это неправда"
+    assert said.words(XARDAS) == "lied to you by saying “всё утро был в городе”"
     assert said.words("LESTER") == (
-        "обманул человека по имени Ксардас: сказал «всё утро был в городе», а это неправда"
+        "lied to Ксардас by saying “всё утро был в городе”"
     )
     quest = LieRef(BOOK, "Принести книгу", XARDAS, "Ксардас")
-    assert quest.words(XARDAS) == "обманул тебя: уверял, что сделал «Принести книгу», а это неправда"
+    assert quest.words(XARDAS) == "lied to you about completing “Принести книгу”"
     # a reward taken for nothing reads the same with or without it
     found = LieRef(f"found_out:{XARDAS}:MIS_BOOK", "Принести книгу", XARDAS, "Ксардас", said=True)
-    assert "взял награду за «Принести книгу»" in found.words(XARDAS)
+    assert "taking the reward for “Принести книгу”" in found.words(XARDAS)
 
 
 async def test_lies_of_keeps_his_own_words():
@@ -678,7 +726,7 @@ async def test_lies_of_keeps_his_own_words():
         assert known[f"caught:{XARDAS}:"].said and not known[BOOK].said
         heard_of = deals.lies_of("LESTER")[0][f"caught:{XARDAS}:"]
         assert heard_of.said and heard_of.words("LESTER").endswith(
-            "сказал «всё утро был в городе», а это неправда"
+            "by saying “всё утро был в городе”"
         )
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -708,7 +756,7 @@ async def test_a_debt_by_its_day_or_a_broken_word():
             },
             snap,
         )
-        assert o.status == "accepted" and "отдаст позже 25 золотых до конца дня 3" in o.output  # today: day 2
+        assert o.status == "accepted" and "Later: 25 gold — by the end of day 3" in o.output  # today: day 2
         await _until(lambda: _shown(fake) != [])
         shown = _shown(fake)[-1]
         assert shown["hero_gives"] == [{"item": "", "count": 0, "text": "Позже: 25 золотых — до конца дня 3"}]
@@ -716,18 +764,18 @@ async def test_a_debt_by_its_day_or_a_broken_word():
         assert fake.hero_items == {POTION: 1}  # the potion now, the gold later
         (debt,) = deals.debts.values()
         assert (debt.due, debt.give.count, debt.paid) == (2, 25, False)
-        assert f"- {debt.id}: 25 золотых до конца дня 3" in (deals.situation(XARDAS) or "")
+        assert f"- {debt.id}: 25 gold by the end of day 3" in (deals.situation(XARDAS) or "")
 
         # the day is over: a broken word, to him and in his memory
         assert deals.overdue(2) == []
         assert deals.overdue(3) == [debt] and deals.overdue(4) == []
-        assert chronicle.facts("broken")[0]["what"] == "25 золотых до конца дня 3"
+        assert chronicle.facts("broken")[0]["what"] == "25 gold by the end of day 3"
         line = Trust(chronicle).situation(XARDAS) or ""
-        assert "он не сдержал слово: обещал вернуть 25 золотых до конца дня 3, а не вернул." in line
-        assert "На слово ты ему больше не веришь" in line and Trust(chronicle).broken(XARDAS)
-        assert "срок прошёл, он не сдержал слово" in (deals.situation(XARDAS) or "")
+        assert "He broke his word: promised to return 25 gold by the end of day 3 but did not." in line
+        assert "You no longer take the hero at his word" in line and Trust(chronicle).broken(XARDAS)
+        assert "overdue, the hero broke his word" in (deals.situation(XARDAS) or "")
         notes = [e.content for e in dialogue.conversations[XARDAS].memory.entries]
-        assert any("Герой не вернул тебе долг в срок" in n for n in notes)
+        assert any("The hero missed the debt deadline" in n for n in notes)
 
         # late, he pays it back
         o = await deals.propose(XARDAS, "Ксардас", {**args, "repay": ["nope"]}, snap)
@@ -736,7 +784,9 @@ async def test_a_debt_by_its_day_or_a_broken_word():
         twice = {**args, "repay": [debt.id], "hero_gives": [{"item": GOLD, "count": 25}]}
         o = await deals.propose(XARDAS, "Ксардас", twice, snap)
         assert (
-            o.status == "accepted" and "долг уже включает своё" in o.output and "всего 50 золотых" in o.output
+            o.status == "accepted"
+            and ("debt is included automatically") in o.output
+            and "50 gold in total" in o.output
         )
         await deals.propose(XARDAS, "Ксардас", {**args, "repay": [debt.id]}, snap)
         await _until(lambda: len(_shown(fake)) == 3)
@@ -745,7 +795,7 @@ async def test_a_debt_by_its_day_or_a_broken_word():
         fake.hero_items = {GOLD: 25}
         await deals.accept(shown["deal"], shown["version"])
         assert debt.paid and chronicle.facts("debt_paid")[0]["id"] == debt.id and fake.hero_items[GOLD] == 0
-        assert "Долги героя тебе" not in (deals.situation(XARDAS) or "")
+        assert "The hero's debts to you" not in (deals.situation(XARDAS) or "")
         # a load brings the debts back as they stand
         deals._load()
         assert deals.debts[debt.id].paid and deals.debts[debt.id].broken
@@ -979,11 +1029,11 @@ async def test_truce_requires_bandit_and_enabled_parley():
     try:
         assert "truce" not in deals.all_tools[0].parameters["properties"]
         result = await deals.propose(XARDAS, "Ксардас", {"truce": {"hours": 1}}, None)
-        assert result.status == "rejected" and "выключено" in result.output
+        assert result.status == "rejected" and "disabled" in result.output
         deals.parley = Parley(dialogue.link, dialogue, chronicle)
         assert "truce" in deals.all_tools[0].parameters["properties"]
         result = await deals.propose(XARDAS, "Ксардас", {"truce": {"hours": 1}}, None)
-        assert result.status == "rejected" and "только бандит" in result.output
+        assert result.status == "rejected" and "only a bandit" in result.output
         assert not deals.open
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -1040,7 +1090,7 @@ async def test_bandit_secret_sale_requires_its_real_price_and_records_the_paid_s
         result = await deals.propose(npc, "Бандит", terms, snap)
         assert result.status == "accepted"
         offer = deals.open[npc]
-        assert offer.secret == secret and "раскроешь" in offer.terms()
+        assert offer.secret == secret and "Reveals" in offer.terms()
         await _until(lambda: bool(_shown(fake)))
         assert any("Раскроет:" in term["text"] for term in _shown(fake)[-1]["npc_gives"])
         await deals.accept(offer.id, offer.version)
@@ -1103,7 +1153,7 @@ async def test_secret_sale_schema_and_requests_require_enabled_bounty():
     try:
         assert "secret" not in deals.all_tools[0].parameters["properties"]
         result = await deals.propose(BRAGO, "Браго", {"secret": "client_name"}, None)
-        assert result.status == "rejected" and "выключена" in result.output
+        assert result.status == "rejected" and "disabled" in result.output
         deals.bounty = Bounty(dialogue.link, dialogue, chronicle)
         for tool in (deals.all_tools[0], deals.tools(BRAGO)[0]):
             assert tool.parameters["properties"]["secret"]["enum"] == ["", "client_name", "client_place"]
@@ -1140,11 +1190,11 @@ async def test_gate_deal_request_schema_is_available_only_on_post(
         ]
         assert ("let_pass" in tool.parameters["properties"]) is (enabled and on_post)
         assert ("let_pass" in tool.parameters["required"]) is (enabled and on_post)
-        assert ("Пропуск через ворота" in tool.description) is (enabled and on_post)
+        assert ("grant passage (let_pass: true)" in tool.description) is (enabled and on_post)
         assert ("cover" in tool.parameters["properties"]) is cover
         assert ("truce" in tool.parameters["properties"]) is parley_enabled
         assert ("truce" in tool.parameters["required"]) is parley_enabled
-        assert ("Только бандитам" in tool.description) is parley_enabled
+        assert ("Bandits can offer a truce" in tool.description) is parley_enabled
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -1168,16 +1218,16 @@ async def test_gate_deal_is_shown_and_paid_only_with_the_passage(monkeypatch):
 
     gates.bribe.side_effect = transfer
     try:
-        [tool] = deals.tools(guard)
+        tool = next(t for t in deals.tools(guard) if t.name == "propose_deal")
         assert "let_pass" in tool.parameters["properties"]
         assert "let_pass" in tool.parameters["required"]
-        [tool] = deals.tools(XARDAS)
+        tool = next(t for t in deals.tools(XARDAS) if t.name == "propose_deal")
         assert "let_pass" not in tool.parameters["properties"] and "let_pass" not in tool.description
         dialogue.open(guard, "Стражник")
         result = await deals.propose(
             guard, "Стражник", {"let_pass": True, "hero_gives": [{"item": GOLD, "count": 100}]}, None
         )
-        assert result.status == "accepted" and "пропускаешь через ворота" in result.output
+        assert result.status == "accepted" and "Grants passage through the gate" in result.output
         await _until(lambda: len(_shown(fake)) == 1)
         shown = _shown(fake)[0]
         assert shown["npc_gives"] == [{"item": "", "count": 0, "text": "Пропускает через ворота"}]
@@ -1276,7 +1326,7 @@ async def test_gate_deal_requires_only_gold_now(terms):
         result = await deals.propose(
             XARDAS, "Ксардас", {"let_pass": True, **terms}, dialogue.link.snapshots[XARDAS]
         )
-        assert result.status == "rejected" and "золот" in result.output
+        assert result.status == "rejected" and "gold" in result.output
         gates.bribe_error.assert_not_awaited()
         assert _shown(fake) == []
     finally:

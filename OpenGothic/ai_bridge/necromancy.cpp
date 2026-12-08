@@ -7,16 +7,16 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "game/constants.h"
-#include "game/gamescript.h"
-#include "game/gamesession.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
+#include "gameservices.h"
 #include "graphics/effect.h"
 #include "graphics/mesh/skeleton.h"
 #include "utils/gthfont.h"
 #include "world/aiqueue.h"
 #include "world/objects/npc.h"
+#include "world/records/npcrecord.h"
 #include "world/world.h"
-#include "gothic.h"
 #include "resources.h"
 #include "world/benchhooks.h"
 
@@ -50,11 +50,12 @@ std::string runeOf(std::string_view spell) {
   }
 
 int32_t spellId(World& world, std::string_view spell) {
-  return world.script().intConstant(spell).value_or(-1);
+  auto* sh = world.rules().storyHost();
+  return sh!=nullptr ? sh->intConstant(spell).value_or(-1) : -1;
   }
 
 void playFx(World& world, std::string_view name, const Tempest::Vec3& at) {
-  const VisualFx* vfx = Gothic::inst().loadVisualFx(name);
+  const VisualFx* vfx = GameServices::inst().loadVisualFx(name);
   if(vfx==nullptr) {
     Log::i("[necro] no effect ",name);
     return;
@@ -173,11 +174,12 @@ bool Necromancy::start(World& world, Npc& npc, Card c, std::string spl, std::str
     error = "the hero can't raise himself";
     return false;
     }
-  if(spellId(world,spl)<0 || !world.script().findItemInstance(runeOf(spl))) {
+  auto* sh = world.rules().storyHost();
+  if(sh==nullptr || spellId(world,spl)<0 || !sh->findItemInstance(runeOf(spl))) {
     error = "no spell " + spl;
     return false;
     }
-  if(!world.script().storyNpcId(SkeletonNpc)) {
+  if(!sh->storyNpcId(SkeletonNpc)) {
     error = "no skeleton in the scripts";
     return false;
     }
@@ -186,9 +188,9 @@ bool Necromancy::start(World& world, Npc& npc, Card c, std::string spl, std::str
   spell  = std::move(spl);
   // the hero can die now (the bench and the scripts may keep him alive)
   auto& h = hero->handle();
-  h.flags = daedalus::NpcFlag(uint32_t(h.flags) & ~uint32_t(daedalus::NpcFlag::IMMORTAL));
+  h.flags = NpcFlag(uint32_t(h.flags) & ~uint32_t(NpcFlag::IMMORTAL));
   heroHp  = hero->attribute(ATR_HITPOINTS);
-  Gothic::inst().setHudHidden(true);  // a scene of its own from here on
+  GameHost::inst().setHudHidden(true);  // a scene of its own from here on
   // after its last words (they are in its queue), off the bookstand or the bench: a spell is cast standing
   npc.aiPush(AiQueue::aiStandup());
   enter(world,Stage::Cast);
@@ -205,7 +207,8 @@ void Necromancy::enter(World& world, Stage s) {
 
 bool Necromancy::cast(World& world, Npc& npc, Npc& hero) {
   const int32_t id   = spellId(world,spell);
-  const auto    rune = world.script().findItemInstance(runeOf(spell));
+  auto*         sh   = world.rules().storyHost();
+  const auto    rune = sh!=nullptr ? sh->findItemInstance(runeOf(spell)) : std::nullopt;
   if(id<0 || !rune)
     return false;
   npc.setTarget(&hero);
@@ -225,7 +228,8 @@ bool Necromancy::cast(World& world, Npc& npc, Npc& hero) {
 
 void Necromancy::raise(World& world, Npc& npc, Npc& hero) {
   const int32_t id   = spellId(world,SummonSpell);
-  const auto    rune = world.script().findItemInstance(SummonRune);
+  auto*         sh   = world.rules().storyHost();
+  const auto    rune = sh!=nullptr ? sh->findItemInstance(SummonRune) : std::nullopt;
   if(id>=0 && rune) {
     // the summoning readied, not cast: the creature comes out of the body, not beside the caster
     if(!npc.inventory().hasSpell(id))
@@ -241,7 +245,8 @@ void Necromancy::rise(World& world, Npc& hero) {
   // back from ZS_Dead, then the shape of a skeleton: the body that lay there gets up
   hero.clearState(true);
   hero.changeAttribute(ATR_HITPOINTS,hero.attribute(ATR_HITPOINTSMAX),false);
-  const auto id = world.script().storyNpcId(SkeletonNpc);
+  auto* sh = world.rules().storyHost();
+  const auto id = sh!=nullptr ? sh->storyNpcId(SkeletonNpc) : std::nullopt;
   const bool transformed = id && hero.transformInto(*id);
   if(!transformed)
     Log::e("[necro] the hero did not become a skeleton");
@@ -277,7 +282,7 @@ void Necromancy::tick(World& world) {
       if(hero->attribute(ATR_HITPOINTS)<heroHp || late) {
         // hit and still standing, or never reached: the spell's effect, and he falls
         if(late)
-          if(auto vfx = Gothic::inst().loadVisualFx("SPELLFX_" + spell.substr(4)))
+          if(auto vfx = GameServices::inst().loadVisualFx("SPELLFX_" + spell.substr(4)))
             caster->startEffect(*hero,*vfx);
         hero->changeAttribute(ATR_HITPOINTS,-hero->attribute(ATR_HITPOINTSMAX)-1,false);
         Log::i("[necro] the hero is finished off ",now-castFrom," ms after the cast");
@@ -312,7 +317,7 @@ void Necromancy::tick(World& world) {
           screen->onKey = [this]() {
             if(stage!=Stage::Card || Bench::isActive())
               return;
-            auto* w = Gothic::inst().world();
+            auto* w = GameHost::inst().activeWorld();
             if(w==nullptr || w->tickCount()-since < FadeMs+PictureMs+KeyAfterMs)
               return;
             clear();
@@ -321,8 +326,7 @@ void Necromancy::tick(World& world) {
               return;
               }
             Log::i("[necro] the end: back to the main menu");
-            if(auto s = Gothic::inst().gameSession())
-              s->exitSession();
+            GameHost::inst().exitGameSession();
             };
           SystemApi::addOverlay(screen.get());
           }
@@ -341,7 +345,7 @@ void Necromancy::tick(World& world) {
 
 void Necromancy::clear() {
   if(stage!=Stage::Idle)
-    Gothic::inst().setHudHidden(false);
+    GameHost::inst().setHudHidden(false);
   stage  = Stage::Idle;
   caster = nullptr;
   if(screen!=nullptr)

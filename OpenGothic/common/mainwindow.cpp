@@ -1,6 +1,8 @@
 #include "loadprobe.h"
 #include "appcadence.h"
 #include "mainwindow.h"
+#include "gamemusic.h"
+#include "ui/standalonemenu.h"
 
 #include <Tempest/Except>
 #include <Tempest/Painter>
@@ -16,7 +18,6 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "ui/crosshair.h"
 #include "ui/dialogmenu.h"
 #include "ui/menuroot.h"
 #include "ui/stacklayout.h"
@@ -28,6 +29,7 @@
 #include "world/objects/npc.h"
 #include "game/serialize.h"
 #include "game/savegameheader.h"
+#include "game/definitions/basescripts.h"
 #include "game/simulationstep.h"
 #include "game/globaleffects.h"
 #include "utils/gthfont.h"
@@ -35,6 +37,8 @@
 
 #include "commandline.h"
 #include "gothic.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "settings.h"
 #include "world/benchhooks.h"
 #include "frameprofile.h"
@@ -58,6 +62,8 @@ MainWindow::MainWindow(Device& device)
       (std::getenv("OPENGOTHIC_BENCH_VISIBLE")!=nullptr && std::strcmp(std::getenv("OPENGOTHIC_BENCH_VISIBLE"),"1")==0 ? Normal : Minimized) : Maximized),
     device(device),swapchain(SystemApi::isOffscreen() ? Swapchain() : Swapchain(device,hwnd())),
     atlas(device),rootMenu(keycodec),inventory(keycodec),
+    crafting(keycodec),
+    modPanel(keycodec),
     dialogs(inventory),document(keycodec),
     console(*this),
 #if defined(__MOBILE_PLATFORM__)
@@ -83,7 +89,9 @@ MainWindow::MainWindow(Device& device)
     Log::i("[offscreen] frame ",w(),"x",h(),", limit ",fps," fps (",offscreenFrameInv," ms)");
     }
 
-  setWindowTitle("Gothic II");
+  setWindowTitle(Gothic::inst().isStandaloneGame()
+                   ? std::string(Gothic::inst().standaloneGameTitle()).c_str()
+                   : "Gothic II");
 
   if(!CommandLine::inst().isWindowMode()) {
     setFullscreen(true);
@@ -97,16 +105,33 @@ MainWindow::MainWindow(Device& device)
       rootMenu.setPlayer(*pl);
     clearInput();
     };
-
-  barBack    = Resources::loadTexture("BAR_BACK.TGA");
-  barHp      = Resources::loadTexture("BAR_HEALTH.TGA");
-  barMisc    = Resources::loadTexture("BAR_MISC.TGA");
-  barMana    = Resources::loadTexture("BAR_MANA.TGA");
-
-  focusImg   = Resources::loadTexture("FOCUS_HIGHLIGHT.TGA");
-
-  loadBox    = Resources::loadTexture("PROGRESS.TGA");
-  loadVal    = Resources::loadTexture("PROGRESS_BAR.TGA");
+  Bench::craftingCommand = [this](std::string_view op, std::string_view arg) -> std::string {
+    if(op=="exec")
+      return crafting.benchCraftSelected() ? "ok" : "failed";
+    if(op=="status")
+      return crafting.statusSummary();
+    if(op=="close") {
+      crafting.close();
+      return "ok";
+      }
+    if(op=="panel-action")
+      return modPanel.benchTriggerAction(arg) ? "ok" : "failed";
+    if(op=="panel-change") {
+      const size_t eq = arg.find('=');
+      if(eq == std::string_view::npos)
+        return "failed";
+      return modPanel.benchSetControl(arg.substr(0, eq), arg.substr(eq + 1)) ? "ok" : "failed";
+      }
+    if(op=="panel-status")
+      return modPanel.statusSummary();
+    if(op=="panel-close") {
+      modPanel.close();
+      return "ok";
+      }
+    if(op=="hud-status")
+      return modHud.statusSummary();
+    return "unknown";
+    };
 
   Gothic::inst().onStartGame   .bind(this,&MainWindow::startGame);
   Gothic::inst().onLoadGame    .bind(this,&MainWindow::loadGame);
@@ -118,8 +143,8 @@ MainWindow::MainWindow(Device& device)
 
   Gothic::inst().onVideo       .bind(this,&MainWindow::onVideo);
 
-  if(CommandLine::inst().doIntro() && !Gothic::inst().isBenchmarkMode() &&
-     Settings::getI("GAME","scaleVideos")>=0)
+  if(!Gothic::inst().isStandaloneGame() && CommandLine::inst().doIntro() &&
+     !Gothic::inst().isBenchmarkMode() && Settings::getI("GAME","scaleVideos")>=0)
     Resources::startVideoBase();
 
   Gothic::inst().onBenchmarkFinished.bind(this,&MainWindow::onBenchmarkFinished);
@@ -131,6 +156,10 @@ MainWindow::MainWindow(Device& device)
   else if(!CommandLine::inst().doStartMenu()) {
     startGame(Gothic::inst().defaultWorld());
     rootMenu.popMenu();
+    }
+  else if(Gothic::inst().isStandaloneGame()) {
+    StandaloneMenu::show(modPanel, false);
+    Log::i("Standalone main menu ready: ", Gothic::inst().standaloneGameTitle());
     }
   else {
     rootMenu.processMusicTheme();
@@ -166,11 +195,27 @@ MainWindow::MainWindow(Device& device)
   }
 
 MainWindow::~MainWindow() {
-  Bench::openMenu = nullptr;
+  {
+  std::lock_guard<std::mutex> g(recMtx);
+  recStop = true;
+  }
+  recCv.notify_all();
+  if(recordTh.joinable())
+    recordTh.join();
+  for(auto& e:recEnc)
+    delete e;
+  Bench::openMenu        = nullptr;
+  Bench::craftingCommand = nullptr;
+  Gothic::inst().openInventoryFn    = nullptr;
+  Gothic::inst().ransackInventoryFn = nullptr;
+  Gothic::inst().closeInventoryFn   = nullptr;
   GameMusic::inst().stopMusic();
   Gothic::inst().cancelLoading();
   device.waitIdle();
   takeWidget(&dialogs);
+  takeWidget(&crafting);
+  takeWidget(&modHud);
+  takeWidget(&modPanel);
   takeWidget(&inventory);
   takeWidget(&chapter);
   takeWidget(&document);
@@ -180,12 +225,12 @@ MainWindow::~MainWindow() {
   takeWidget(&mobileUi);
 #endif
   removeAllWidgets();
-  // unload
-  Gothic::inst().setGame(std::unique_ptr<GameSession>());
   FrameProfile::flush();
 #ifdef OPENGOTHIC_ENABLE_APP_CADENCE
   AppCadence::flush();
 #endif
+  // unload
+  Gothic::inst().setGame(std::unique_ptr<GameSession>());
   }
 
 float MainWindow::uiScale() const {
@@ -194,8 +239,11 @@ float MainWindow::uiScale() const {
 
 void MainWindow::setupUi() {
   setLayout(new StackLayout());
+  addWidget(&modHud);
   addWidget(&document);
   addWidget(&dialogs);
+  addWidget(&crafting);
+  addWidget(&modPanel);
   addWidget(&inventory);
   addWidget(&chapter);
   addWidget(&video);
@@ -204,7 +252,25 @@ void MainWindow::setupUi() {
   addWidget(&mobileUi);
 #endif
 
-  rootMenu.setMainMenu();
+  if(!Gothic::inst().isStandaloneGame())
+    rootMenu.setMainMenu();
+  modPanel.setSystemActionHandler([this](std::string_view panelId, std::string_view actionId) {
+    return StandaloneMenu::handleAction(panelId, actionId, {
+      [this]() { modPanel.close(); },
+      [this]() { modPanel.close(); startGame(Gothic::inst().defaultWorld()); },
+      [this]() { modPanel.close(); Gothic::inst().quickSave(); },
+      [this]() { modPanel.close(); Gothic::inst().quickLoad(); },
+      []() {
+        if(auto* w = Gothic::inst().world()) {
+          if(auto* mh = w->modHost(); mh != nullptr && mh->hasMods()) {
+            modkit::RealWorldAdapter adapter(*w);
+            mh->openModHub(adapter);
+            }
+          }
+        },
+      []() { Tempest::SystemApi::exit(); },
+      });
+    });
   Gothic::inst().onDialogPipe  .bind(&dialogs,&DialogMenu::openPipe);
   Gothic::inst().isNpcInDialogFn = std::bind(&DialogMenu::isNpcInDialog, &dialogs, std::placeholders::_1);
   Gothic::inst().isDialogActiveFn = [this]() { return dialogs.isActive(); };
@@ -216,85 +282,33 @@ void MainWindow::setupUi() {
 
   Gothic::inst().onIntroChapter.bind(&chapter, &ChapterScreen::show);
   Gothic::inst().onShowDocument.bind(&document,&DocumentMenu::show);
+  Gothic::inst().onOpenCrafting.bind(&crafting,&CraftingMenu::open);
+  Gothic::inst().openInventoryFn = [this](Npc& pl, Interactive& it) {
+    inventory.open(pl,it);
+    };
+  Gothic::inst().ransackInventoryFn = [this](Npc& pl, Npc& other) {
+    return inventory.ransack(pl,other);
+    };
+  Gothic::inst().closeInventoryFn = [this]() {
+    inventory.close();
+    };
+  Gothic::inst().onShowModPanel.bind(&modPanel,&ModPanelMenu::show);
+  Gothic::inst().onCloseModPanel.bind(&modPanel,&ModPanelMenu::close);
+  Gothic::inst().onSetModHud.bind(&modHud,&ModHudOverlay::setWidget);
+  Gothic::inst().onRemoveModHud.bind(&modHud,&ModHudOverlay::removeWidget);
+  Gothic::inst().onClearModHud.bind(&modHud,&ModHudOverlay::clearForMod);
+  modHud.setSuppressedCheck([this]() {
+    return crafting.isActive() || modPanel.isActive() || inventory.isActive() ||
+           dialogs.isActive() || document.isActive() || chapter.isActive() ||
+           video.isActive() || rootMenu.isActive();
+    });
   }
 
 void MainWindow::paintEvent(PaintEvent& event) {
   Painter p(event);
   auto world = Gothic::inst().world();
-  auto st    = Gothic::inst().checkLoading();
 
-  if(!Gothic::inst().isInGame() && st==Gothic::LoadState::Idle && background.isEmpty()) {
-    background = Resources::loadTextureUncached("STARTSCREEN.TGA");
-    }
-
-  if(world==nullptr && !background.isEmpty()) {
-    p.setBrush(Color(0.0));
-    p.drawRect(0,0,w(),h());
-
-    if(st==Gothic::LoadState::Idle) {
-      p.setBrush(Brush(background,Painter::NoBlend));
-      p.drawRect(0,0,w(),h(),
-                 0,0,background.w(),background.h());
-      }
-    }
-
-  if(world!=nullptr) {
-    world->globalFx()->scrBlend(p,Rect(0,0,w(),h()));
-    }
-
-  if(st!=Gothic::LoadState::Idle && st!=Gothic::LoadState::Finalize) {
-    if(st==Gothic::LoadState::Saving) {
-      drawSaving(p);
-      } else {
-      if(auto back = Gothic::inst().loadingBanner()) {
-        p.setBrush(Brush(*back,Painter::NoBlend));
-        p.drawRect(0,0,this->w(),this->h(),
-                   0,0,back->w(),back->h());
-        }
-      if(loadBox!=nullptr && !loadBox->isEmpty()) {
-        drawLoading(p,int(w()*0.92)-loadBox->w(), int(h()*0.12), loadBox->w(),loadBox->h());
-        }
-      }
-    } else {
-    if(world!=nullptr && world->view() && !Gothic::inst().isHudHidden()){
-      auto& camera = *Gothic::inst().camera();
-
-      auto vp = camera.viewProj();
-      p.setBrush(Color(1.0));
-
-      drawMsg(p);
-
-      auto focus = world->validateFocus(player.focus());
-      paintFocus(p,focus,vp);
-      paintCrosshair(p,vp);
-
-      if(auto pl = Gothic::inst().player()){
-        if (!Gothic::inst().isDesktop()) {
-          auto& opt = Settings::options();
-          float hp  = float(pl->attribute(ATR_HITPOINTS))/float(pl->attribute(ATR_HITPOINTSMAX));
-          float mp  = float(pl->attribute(ATR_MANA))     /float(pl->attribute(ATR_MANAMAX));
-
-          bool showHealthBar = opt.showHealthBar;
-          bool showManaBar   = (opt.showManaBar==2) || (opt.showManaBar==1 && (pl->weaponState()==WeaponState::Mage || inventory.isActive()));
-          bool showSwimBar   = (opt.showSwimBar==2) || (opt.showSwimBar==1 && pl->isDive());
-
-          if(showHealthBar)
-            drawBar(p,barHp, 10, h()-10, hp, AlignLeft | AlignBottom);
-          drawStamina(p,*pl,showHealthBar);
-          if(showManaBar)
-            drawBar(p,barMana, w()-10, h()-10, mp, AlignRight | AlignBottom);
-          if(showSwimBar) {
-            uint32_t gl = pl->guild();
-            auto     v  = float(pl->world().script().guildVal().dive_time[gl]);
-            if(v>0) {
-              auto t = float(pl->diveTime())/1000.f;
-              drawBar(p,barMisc,w()/2,h()-10, (v-t)/(v), AlignHCenter | AlignBottom);
-              }
-            }
-          }
-        }
-      }
-    }
+  systemHud.paint(p, *this, w(), h(), player, dialogs, inventory.isActive(), fps.get());
 
   if(auto c = Gothic::inst().camera()) {
     DbgPainter dbg(p,c->viewProj(),w(),h());
@@ -311,24 +325,7 @@ void MainWindow::paintEvent(PaintEvent& event) {
 
   renderer.dbgDraw(p);
 
-  const float scale = Gothic::interfaceScale(this);
-  if(Gothic::inst().doFrate() && !Gothic::inst().isDesktop()) {
-    char fpsT[64]={};
-    std::snprintf(fpsT,sizeof(fpsT),"fps = %.2f",fps.get());
-
-    auto& fnt = Resources::font(scale);
-    fnt.drawText(p,5,fnt.pixelSize()+5,fpsT);
-    }
-
   if(!Gothic::inst().isDesktop() && world!=nullptr) {
-    if(Gothic::inst().doClock()) {
-      auto hour = world->time().hour();
-      auto min  = world->time().minute();
-      auto& fnt = Resources::font(scale);
-      string_frm clockT(int(hour),":",int(min));
-      fnt.drawText(p,w()-fnt.textSize(clockT).w-5,fnt.pixelSize()+5,clockT);
-      }
-
     auto c = Gothic::inst().camera();
     if(Gothic::inst().doVobBox() && c!=nullptr) {
       DbgPainter dbg(p,c->viewProj(),w(),h());
@@ -497,6 +494,8 @@ void MainWindow::drawChunks(Painter& p, const World& world, const Camera& camera
   }
 
 void MainWindow::resizeEvent(SizeEvent&) {
+  // The recording thread may still hold the old render target; join before replacing it.
+  joinRecord();
   for(auto& i:fence)
     i.wait();
   if(SystemApi::isOffscreen())
@@ -605,6 +604,8 @@ void MainWindow::tickMouse(uint64_t dt) {
   }
 
 void MainWindow::onSettings() {
+  // Renderer reconfiguration replaces attachments and paths the recording thread may still bind.
+  joinRecord();
   auto zMaxFps = Settings::options().fpsLimit;
   if(zMaxFps<=0)
     zMaxFps = Settings::getI("ENGINE", "zMaxFps");
@@ -614,10 +615,25 @@ void MainWindow::onSettings() {
   }
 
 void MainWindow::mouseWheelEvent(MouseEvent &event) {
+  if(modPanel.isActive()) {
+    modPanel.mouseWheelEvent(event);
+    return;
+    }
+  if(crafting.isActive()) {
+    crafting.mouseWheelEvent(event);
+    return;
+    }
   if(player.onMouseWheel(event.delta))
     return;
   if(auto camera = Gothic::inst().camera())
     camera->changeZoom(event.delta);
+  }
+
+void MainWindow::textInputEvent(TextInputEvent& event) {
+  if(modPanel.isActive())
+    modPanel.textInputEvent(event);
+  else
+    event.ignore();
   }
 
 void MainWindow::keyDownEvent(KeyEvent &event) {
@@ -627,6 +643,86 @@ void MainWindow::keyDownEvent(KeyEvent &event) {
     if(event.isAccepted()){
       uiKeyUp=&video;
       return;
+      }
+    }
+
+  if(modPanel.isActive() && modPanel.isEditingText()) {
+    modPanel.keyDownEvent(event);
+    uiKeyUp = &modPanel;
+    return;
+    }
+
+  const bool isModHubKey = (event.key == Event::K_F11) ||
+                           (event.key == Event::K_M && (event.modifier & Event::M_Alt) == Event::M_Alt);
+  if(isModHubKey && !chapter.isActive() && !document.isActive() && !dialogs.isActive() &&
+     !crafting.isActive() && !inventory.isActive()) {
+    if(auto* world = Gothic::inst().world()) {
+      if(auto* mh = world->modHost(); mh != nullptr && mh->hasMods()) {
+        event.accept();
+        if(rootMenu.isActive())
+          rootMenu.closeAll();
+        if(modPanel.isActive() && modPanel.activePanelId() == "gothic:mod_hub") {
+          modPanel.close();
+          } else {
+          modkit::RealWorldAdapter adapter(*world);
+          mh->openModHub(adapter);
+          }
+        uiKeyUp = &modPanel;
+        return;
+        }
+      }
+    }
+
+  if(!rootMenu.isActive() && !chapter.isActive() && !document.isActive() && !dialogs.isActive() &&
+     !crafting.isActive() && !inventory.isActive()) {
+    std::string_view modHotkey;
+    const bool altOnly = (event.modifier & Event::M_Alt) == Event::M_Alt &&
+                         (event.modifier & (Event::M_Ctrl | Event::M_Command)) == 0;
+    if(event.modifier == Event::M_NoModifier) {
+      switch(event.key) {
+        case Event::K_F6:  modHotkey = "F6";  break;
+        case Event::K_F7:  modHotkey = "F7";  break;
+        case Event::K_F8:  modHotkey = "F8";  break;
+        case Event::K_F9:  modHotkey = "F9";  break;
+        case Event::K_F10: modHotkey = "F10"; break;
+        default: break;
+        }
+      } else if(altOnly) {
+      switch(event.key) {
+        case Event::K_1: modHotkey = "Alt+1"; break;
+        case Event::K_2: modHotkey = "Alt+2"; break;
+        case Event::K_3: modHotkey = "Alt+3"; break;
+        case Event::K_4: modHotkey = "Alt+4"; break;
+        case Event::K_5: modHotkey = "Alt+5"; break;
+        case Event::K_6: modHotkey = "Alt+6"; break;
+        case Event::K_7: modHotkey = "Alt+7"; break;
+        case Event::K_8: modHotkey = "Alt+8"; break;
+        case Event::K_9: modHotkey = "Alt+9"; break;
+        case Event::K_G: modHotkey = "Alt+G"; break;
+        case Event::K_H: modHotkey = "Alt+H"; break;
+        case Event::K_J: modHotkey = "Alt+J"; break;
+        case Event::K_K: modHotkey = "Alt+K"; break;
+        case Event::K_L: modHotkey = "Alt+L"; break;
+        case Event::K_N: modHotkey = "Alt+N"; break;
+        case Event::K_P: modHotkey = "Alt+P"; break;
+        case Event::K_R: modHotkey = "Alt+R"; break;
+        case Event::K_U: modHotkey = "Alt+U"; break;
+        case Event::K_Y: modHotkey = "Alt+Y"; break;
+        default: break;
+        }
+      }
+    if(!modHotkey.empty()) {
+      if(auto* world = Gothic::inst().world()) {
+        if(auto* mh = world->modHost(); mh != nullptr && mh->hasMods()) {
+          modkit::RealWorldAdapter adapter(*world);
+          const std::string_view curPanel = modPanel.isActive() ? std::string_view(modPanel.activePanelId()) : std::string_view{};
+          if(mh->dispatchHotkey(adapter, modHotkey, curPanel)) {
+            event.accept();
+            uiKeyUp = &modPanel;
+            return;
+            }
+          }
+        }
       }
     }
 
@@ -662,6 +758,24 @@ void MainWindow::keyDownEvent(KeyEvent &event) {
     dialogs.keyDownEvent(event);
     if(event.isAccepted()){
       uiKeyUp=&dialogs;
+      return;
+      }
+    }
+
+  if(modPanel.isActive()){
+    event.accept();
+    modPanel.keyDownEvent(event);
+    if(event.isAccepted()){
+      uiKeyUp=&modPanel;
+      return;
+      }
+    }
+
+  if(crafting.isActive()){
+    event.accept();
+    crafting.keyDownEvent(event);
+    if(event.isAccepted()){
+      uiKeyUp=&crafting;
       return;
       }
     }
@@ -710,6 +824,16 @@ void MainWindow::keyRepeatEvent(KeyEvent& event) {
     if(event.isAccepted())
       return;
     }
+  if(uiKeyUp==&modPanel){
+    modPanel.keyRepeatEvent(event);
+    if(event.isAccepted())
+      return;
+    }
+  if(uiKeyUp==&crafting){
+    crafting.keyRepeatEvent(event);
+    if(event.isAccepted())
+      return;
+    }
   if(uiKeyUp==&inventory){
     inventory.keyRepeatEvent(event);
     if(event.isAccepted())
@@ -742,6 +866,16 @@ void MainWindow::keyUpEvent(KeyEvent &event) {
     if(event.isAccepted())
       return;
     }
+  if(uiKeyUp==&modPanel){
+    modPanel.keyUpEvent(event);
+    if(event.isAccepted())
+      return;
+    }
+  if(uiKeyUp==&crafting){
+    crafting.keyUpEvent(event);
+    if(event.isAccepted())
+      return;
+    }
   if(uiKeyUp==&inventory){
     inventory.keyUpEvent(event);
     if(event.isAccepted())
@@ -751,6 +885,13 @@ void MainWindow::keyUpEvent(KeyEvent &event) {
 
   auto act     = keycodec.tr(event);
   auto mapping = keycodec.mapping(event);
+
+  if(act==KeyCodec::Escape && Gothic::inst().isStandaloneGame()) {
+    StandaloneMenu::show(modPanel, Gothic::inst().isInGame());
+    clearInput();
+    uiKeyUp = &modPanel;
+    return;
+    }
 
   std::string_view menuEv;
   if(act==KeyCodec::Escape)
@@ -787,271 +928,6 @@ void MainWindow::focusEvent(FocusEvent &event) {
 
   if(SystemApi::isFullscreen(hwnd()))
     setCursorPosition(Point(w()/2,h()/2));
-  }
-
-void MainWindow::paintFocus(Painter& p, const Focus& focus, const Matrix4x4& vp) {
-  if(!focus || dialogs.isActive())
-    return;
-
-  const float scale = Gothic::interfaceScale(this);
-  auto        world = Gothic::inst().world();
-  auto        pl    = world==nullptr ? nullptr : world->player();
-  if(pl==nullptr)
-    return;
-
-  auto pw  = 1.f;
-  auto pos = focus.displayPosition();
-  vp.project(pos.x,pos.y,pos.z,pw);
-
-  if(pw<=0.f)
-    return;
-
-  pos /= pw;
-
-  int   ix  = int((0.5f*pos.x+0.5f)*float(w()));
-  int   iy  = int((0.5f*pos.y+0.5f)*float(h()));
-  auto& fnt = Resources::font(scale);
-
-  auto tsize = fnt.textSize(focus.displayName());
-  ix-=tsize.w/2;
-  if(iy<tsize.h)
-    iy = tsize.h;
-  if(iy>h())
-    iy = h();
-  fnt.drawText(p,ix,iy,focus.displayName());
-
-  if(focus.npc!=nullptr && !focus.npc->isDead()) {
-    float hp = float(focus.npc->attribute(ATR_HITPOINTS))/float(focus.npc->attribute(ATR_HITPOINTSMAX));
-    drawBar(p,barHp, w()/2,10, hp, AlignHCenter|AlignTop);
-    }
-
-  const int foc = Settings::getI("GAME","highlightMeleeFocus");
-  if(focus.npc!=nullptr  &&
-     (foc==1 || foc==3) &&
-     player.isPressed(KeyCodec::ActionGeneric) &&
-     pl->weaponState()!=WeaponState::NoWeapon &&
-     pl->weaponState()!=WeaponState::Fist) {
-    auto tr = vp;
-    tr.mul(focus.npc->transform());
-
-    const auto b    = focus.npc->bounds();
-    const auto bbox = b.bbox; //focus.npc->bBox();
-
-    Vec3 bx[] = {
-      {bbox[0].x, bbox[0].y, bbox[0].z},
-      {bbox[1].x, bbox[0].y, bbox[0].z},
-      {bbox[1].x, bbox[1].y, bbox[0].z},
-      {bbox[0].x, bbox[1].y, bbox[0].z},
-      {bbox[0].x, bbox[0].y, bbox[1].z},
-      {bbox[1].x, bbox[0].y, bbox[1].z},
-      {bbox[1].x, bbox[1].y, bbox[1].z},
-      {bbox[0].x, bbox[1].y, bbox[1].z},
-      };
-
-    int min[2]={ix,iy-20}, max[2]={ix,iy-20};
-    for(int i=0; i<8; ++i) {
-      tr.project(bx[i]);
-      int x = int((bx[i].x*0.5f+0.5f)*float(w()));
-      int y = int((bx[i].y*0.5f+0.5f)*float(h()));
-      min[0] = std::min(x,min[0]);
-      min[1] = std::min(y,min[1]);
-      max[0] = std::max(x,max[0]);
-      max[1] = std::max(y,max[1]);
-      }
-
-    paintFocus(p,Rect(min[0],min[1],max[0]-min[0],max[1]-min[1]));
-    }
-
-  // focusImg
-  /*
-  if(auto pl = focus.interactive){
-    pl->marchInteractives(p,vp,w(),h());
-    }*/
-  }
-
-void MainWindow::paintCrosshair(Painter& p, const Matrix4x4& vp) {
-  // aiming by hand (game/archery): a chevron "v", its tip where it aims, brackets round it as far apart as
-  // the arrow may go off - the sway, the trembling, the bow not turned to it yet - closing in as it
-  // steadies. The arrow drops: far off one holds over
-  auto  camera = Gothic::inst().camera();
-  Vec3  at;
-  float spread = 0;
-  if(camera==nullptr || dialogs.isActive() || !player.crosshair(at,spread))
-    return;
-  if(player.isCrosshairCentered()) {
-    // it aims at the center of the screen: there, this frame (the point is the last frame's)
-    at = Vec3(0,0,0);
-    } else {
-    float pw = 1.f;
-    vp.project(at.x,at.y,at.z,pw);
-    if(pw<=0.f)
-      return;
-    at /= pw;
-    }
-
-  const float scale = Gothic::interfaceScale(this);
-  const float x     = (0.5f*at.x+0.5f)*float(w());
-  const float y     = (0.5f*at.y+0.5f)*float(h());
-  const float r     = Crosshair::radius(spread,camera->fovY(),float(h()),scale);
-  Crosshair::paint(p,Crosshair::shape(x,y,r,scale),scale);
-  }
-
-void MainWindow::paintFocus(Painter& p, Rect rect) {
-  if(focusImg==nullptr)
-    return;
-  const int w2 = focusImg->w();
-  const int h2 = focusImg->h();
-  const int w  = w2/2;
-  const int h  = h2/2;
-
-  if(rect.w<w) {
-    int dw = w-rect.w;
-    rect.x -= dw/2;
-    rect.w += dw;
-    }
-  if(rect.h<h) {
-    int dh = h-rect.h;
-    rect.y -= dh/2;
-    rect.h += dh;
-    }
-
-  p.setBrush(Brush(*focusImg,Painter::Add));
-  p.drawRect(rect.x,         rect.y,         w,h, 0,0, w, h);
-  p.drawRect(rect.x+rect.w-w,rect.y,         w,h, w,0, w2,h);
-  p.drawRect(rect.x,         rect.y+rect.h-h,w,h, 0,h, w, h2);
-  p.drawRect(rect.x+rect.w-w,rect.y+rect.h-h,w,h, w,h, w2,h2);
-  }
-
-int MainWindow::barHeight() const {
-  if(barBack==nullptr)
-    return 0;
-  const float scale = Gothic::interfaceScale(this);
-  const float destW = 200.f*scale*float(std::min(w(),800))/800.f;
-  return int(float(barBack->h())*destW/float(std::max(barBack->w(),1)));
-  }
-
-void MainWindow::drawStamina(Painter& p, const Npc& pl, bool aboveHealth) {
-  // The hidden meter of melee shows only in a fight: a weapon of melee drawn, or still filling up after it.
-  // Thin gold under the frame of the health bar, as the game's own bars; spent to nothing it dims and
-  // marks the quarter it must come back to before a blow or a jump back.
-  if(!pl.hasStamina())
-    return;
-  const auto ws    = pl.weaponState();
-  const bool melee = ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H;
-  const float v    = pl.staminaFraction();
-  if(!melee && v>=1.f)
-    return;
-  constexpr float height = .6f;
-  const int   gap  = std::max(1,int(2.f*Gothic::interfaceScale(this)));
-  const int   y    = h()-10-(aboveHealth ? barHeight()+gap : 0);
-  if(pl.isStaminaExhausted())
-    drawBar(p,barMisc,10,y,v,AlignLeft|AlignBottom,height,Color(.55f,.42f,.32f,1.f),.25f); else
-    drawBar(p,barMisc,10,y,v,AlignLeft|AlignBottom,height);
-  }
-
-void MainWindow::drawBar(Painter &p, const Tempest::Texture2d* bar, int x, int y, float v, AlignFlag flg,
-                         float height, const Tempest::Color& tint, float mark) {
-  if(barBack==nullptr || bar==nullptr)
-    return;
-  const float scale   = Gothic::interfaceScale(this);
-  const float destW   = 200.f*scale*float(std::min(w(),800))/800.f;
-  const float k       = float(destW)/float(std::max(barBack->w(),1));
-  const float destH   = float(barBack->h())*k*height;
-  const float destHin = float(destH)*24.f/32.f;
-  //const float destHin = 20;//float(destH)*24.f/32.f;
-
-  v = std::max(0.f,std::min(v,1.f));
-  if(flg & AlignRight)
-    x-=int(destW);
-  else if(flg & AlignHCenter)
-    x-=int(destW)/2;
-  if(flg & AlignBottom)
-    y-=int(destH);
-
-  p.setBrush(*barBack);
-  p.drawRect(x,y,int(destW),int(destH), 0,0,barBack->w(),barBack->h());
-
-  int   dy = int(0.5f*(destH-destHin));
-  float pd = 9.f*k;
-  p.setBrush(Brush(*bar,tint,Painter::Alpha));
-  p.drawRect(x+int(pd),y+dy,int(float(destW-pd*2)*v),int(destHin),
-             0,0,bar->w(),bar->h());
-  if(mark>0.f && mark<1.f) {
-    const int mx = x+int(pd)+int(float(destW-pd*2)*mark);
-    p.setBrush(Brush(Color(.9f,.8f,.55f,.9f),Painter::Alpha));
-    p.drawRect(mx,y+dy,std::max(1,int(scale)),int(destHin));
-    }
-  }
-
-void MainWindow::drawMsg(Tempest::Painter& p) {
-  if(barBack==nullptr)
-    return;
-  const float scale   = Gothic::interfaceScale(this);
-  const float destW   = 200.f*scale*float(std::min(w(),800))/800.f;
-  const float k       = float(destW)/float(std::max(barBack->w(),1));
-  const float destH   = float(barBack->h())*k;
-
-  const int y = 10 + int(destH) + 10;
-  dialogs.drawMsg(p, y);
-  }
-
-void MainWindow::drawProgress(Painter &p, int x, int y, int w, int h, float v) {
-  if(v<0.1f)
-    v=0.1f;
-  p.setBrush(*loadBox);
-  p.drawRect(x,y,w,h, 0,0,loadBox->w(),loadBox->h());
-
-  int paddL = int((float(w)*75.f)/float(loadBox->w()));
-  int paddT = int((float(h)*10.f)/float(loadBox->h()));
-
-  p.setBrush(*loadVal);
-  p.drawRect(x+paddL,y+paddT,int(float(w-2*paddL)*v),h-2*paddT,
-             0,0,loadVal->w(),loadVal->h());
-  }
-
-void MainWindow::drawLoading(Painter &p, int x, int y, int w, int h) {
-  float v = float(Gothic::inst().loadingProgress())/100.f;
-  drawProgress(p,x,y,w,h,v);
-  }
-
-void MainWindow::drawSaving(Painter &p) {
-  if(auto back = Gothic::inst().loadingBanner()) {
-    p.setBrush(Brush(*back,Painter::NoBlend));
-    p.drawRect(0,0,this->w(),this->h(),
-               0,0,back->w(),back->h());
-    }
-
-  if(saveback==nullptr)
-    saveback = Resources::loadTexture("SAVING.TGA");
-  if(saveback==nullptr)
-    return;
-
-  const float scale = Gothic::interfaceScale(this);
-  int         szX   = Settings::options().saveGameImageSize.w;
-  int         szY   = Settings::options().saveGameImageSize.h;
-
-  if(szX<=460 || szY<=300) {
-    // way too small otherwise
-    szX = 460;
-    szY = 300;
-    }
-  szX = int(float(szX)*scale);
-  szY = int(float(szY)*scale);
-  drawSaving(p,*saveback,szX,szY,scale);
-  }
-
-void MainWindow::drawSaving(Painter& p, const Tempest::Texture2d& back, int sw, int sh, float scale) {
-  const int x = (w()-sw)/2, y = (h()-sh)/2;
-
-  // SAVING.TGA is semi-transparent image with the idea to accomulate alpha over time
-  // ... for loop for now
-  p.setBrush(back);
-  for(int i=0;i<10;++i) {
-    p.drawRect(x,y,sw,sh, 0,0,back.w(),back.h());
-    }
-
-  float v = float(Gothic::inst().loadingProgress())/100.f;
-  drawProgress(p, x+int(100.f*scale), y+sh-int(75.f*scale), sw-2*int(100.f*scale), int(40.f*scale), v);
   }
 
 void MainWindow::isDialogClosed(bool& ret) {
@@ -1161,8 +1037,11 @@ uint64_t MainWindow::tick() {
   auto st = Gothic::inst().checkLoading();
   if(st==Gothic::LoadState::Finalize || st==Gothic::LoadState::FailedLoad || st==Gothic::LoadState::FailedSave) {
     Gothic::inst().finishLoading();
-    if(st==Gothic::LoadState::FailedLoad)
-      rootMenu.setMainMenu();
+    if(st==Gothic::LoadState::FailedLoad) {
+      if(Gothic::inst().isStandaloneGame())
+        StandaloneMenu::show(modPanel, false); else
+        rootMenu.setMainMenu();
+      }
     if(st==Gothic::LoadState::FailedSave)
       Gothic::inst().onPrint("unable to write savegame file");
     return 0;
@@ -1205,8 +1084,10 @@ uint64_t MainWindow::tick() {
 
   dialogs.tick(dt);
   inventory.tick(dt);
+  crafting.tick(dt);
+  modPanel.tick(dt);
   SimulationStep::worldPlayerStep(dt,player,[&] {
-    if(document.isActive())
+    if(document.isActive() || crafting.isActive() || modPanel.isActive())
       clearInput();
     tickMouse(dt);
     });
@@ -1258,7 +1139,7 @@ void MainWindow::tickCamera(uint64_t dt) {
       }
     else if(pl!=nullptr && !camera.isFree()) {
       auto spin = camera.spin();
-      if(pl->interactive()==nullptr && !pl->isDown() && !pl->isMeleeKnockedDown())
+      if(pl->interactive()==nullptr && !pl->isDown() && !pl->isLiveRagdollFall())
         spin.y = pl->rotation();
       if(pl->isDive() && !camera.isMarvin())
         spin.x = -pl->rotationY();
@@ -1285,6 +1166,9 @@ Camera::Mode MainWindow::solveCameraMode() const {
   if(camera!=nullptr && camera->isFirstPerson())
     return Camera::FirstPerson;
 
+  if(crafting.isActive())
+    return Camera::Mobsi;
+
   if(inventory.isOpen()==InventoryMenu::State::Equip ||
      inventory.isOpen()==InventoryMenu::State::Ransack)
     return Camera::Inventory;
@@ -1297,7 +1181,7 @@ Camera::Mode MainWindow::solveCameraMode() const {
   if(auto pl = Gothic::inst().player()) {
     if(pl->isDead())
       return Camera::Death;
-    if(pl->isMeleeKnockedDown())
+    if(pl->isLiveRagdollFall())
       return Camera::Normal;
     if(pl->isDive())
       return Camera::Dive;
@@ -1332,11 +1216,12 @@ void MainWindow::startGame(std::string_view slot) {
 
   Gothic::inst().startLoad("LOADING.TGA",[slot=std::string(slot)](std::unique_ptr<GameSession>&& game){
     game = nullptr; // clear world-memory now
-    std::unique_ptr<GameSession> w(new GameSession(slot));
-    return w;
+    if(Gothic::inst().isStandaloneGame())
+      return std::make_unique<GameSession>(slot, Gothic::inst().createStandaloneRules());
+    return std::make_unique<GameSession>(slot);
     });
 
-  background = Texture2d();
+  systemHud.clearBackground();
   update();
   }
 
@@ -1347,9 +1232,7 @@ void MainWindow::loadGame(std::string_view slot) {
   try {
     Tempest::RFile file(slot);
     Serialize      archive(file);
-    SaveGameHeader header;
-    archive.setEntry("header");
-    archive.read(header);
+    const auto header=SaveGameHeader::load(archive,Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile());
     header.requireCompatible();
     }
   catch(const std::exception& e) {
@@ -1364,11 +1247,12 @@ void MainWindow::loadGame(std::string_view slot) {
     game = nullptr; // clear world-memory now
     Tempest::RFile file(slot);
     Serialize      s(file);
-    std::unique_ptr<GameSession> w(new GameSession(s));
-    return w;
+    if(Gothic::inst().isStandaloneGame())
+      return std::make_unique<GameSession>(s, Gothic::inst().createStandaloneRules());
+    return std::make_unique<GameSession>(s);
     });
 
-  background = Texture2d();
+  systemHud.clearBackground();
   update();
   }
 
@@ -1383,7 +1267,7 @@ Attachment MainWindow::screenshotWithUi(Attachment&& reuse) {
   CommandBuffer cmd;
   {
   auto enc = cmd.startEncoding(device);
-  drawGameFrame(renderer,img,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,video);
+  drawGameFrame(renderer,img,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,modPanel,video);
   }
   auto sync = device.submit(cmd);
   sync.wait();
@@ -1395,6 +1279,16 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
     return;
   if(auto w = Gothic::inst().world(); w!=nullptr && w->currentCs()!=nullptr)
     return;
+
+  const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
+  try {
+    SaveGameHeader::requireWritable(slot,profile);
+    }
+  catch(const std::exception& e) {
+    Log::e("saving error: ",e.what());
+    Gothic::inst().onPrint(e.what());
+    return;
+    }
 
   auto tex  = renderer.screenshoot(cmdId);
   auto lres = Attachment();
@@ -1424,11 +1318,13 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
   auto& thumb = lres.isEmpty() ? tex : lres;
   auto  pm    = device.readPixels(textureCast<const Texture2d&>(thumb));
 
-  Gothic::inst().startSave(std::move(textureCast<Texture2d&>(tex)),[slot=std::string(slot),name=std::string(name),pm](std::unique_ptr<GameSession>&& game){
+  Gothic::inst().startSave(std::move(textureCast<Texture2d&>(tex)),[slot=std::string(slot),name=std::string(name),pm,profile](std::unique_ptr<GameSession>&& game){
     if(!game)
       return std::move(game);
 
     {
+    // The UI preflight preceded the screenshot and worker handoff. Recheck the target before truncating it.
+    SaveGameHeader::requireWritable(slot,profile);
     Tempest::WFile  f(slot);
     Serialize      s(f);
     game->save(s,name,pm);
@@ -1453,10 +1349,16 @@ void MainWindow::onVideo(std::string_view fname, bool explicitRequest) {
 void MainWindow::onStartLoading() {
   player   .clearInput();
   inventory.onWorldChanged();
+  crafting .onWorldChanged();
+  modPanel .onWorldChanged();
+  modHud   .onWorldChanged();
   dialogs  .onWorldChanged();
   }
 
 void MainWindow::onWorldLoaded() {
+  crafting.onWorldChanged();
+  modPanel.onWorldChanged();
+  modHud  .onWorldChanged();
   dMouse = Point();
   if(Bench::isActive())
     Log::i("[bench] drawable ",frameW(),"x",frameH());
@@ -1492,10 +1394,20 @@ void MainWindow::onWorldLoaded() {
     pl->multSpeed(1.f);
   lastTick = Application::tickCount();
   player.clearFocus();
+
+  if(const auto warn = Gothic::inst().takeModLoadWarning(); !warn.empty()) {
+    const float scale = Gothic::interfaceScale(this);
+    Gothic::inst().onPrintScreen(warn, -1, 14, 7, Resources::font(Resources::FontType::Red, scale));
+    }
   }
 
 void MainWindow::onSessionExit() {
-  rootMenu.setMainMenu();
+  crafting.close();
+  modPanel.close();
+  modHud  .onWorldChanged();
+  if(Gothic::inst().isStandaloneGame())
+    StandaloneMenu::show(modPanel, false); else
+    rootMenu.setMainMenu();
   }
 
 void MainWindow::onBenchmarkFinished() {
@@ -1530,6 +1442,8 @@ void MainWindow::onBenchmarkFinished() {
   }
 
 void MainWindow::setGameImpl(std::unique_ptr<GameSession> &&w) {
+  // The recording thread may still read the old world's view/camera; join before teardown.
+  joinRecord();
   // clear pointers to outdated game-state
   inventory.onWorldChanged();
   dialogs  .onWorldChanged();
@@ -1558,6 +1472,58 @@ uint32_t MainWindow::frameH() const {
 void MainWindow::setFullscreen(bool fs) {
   SystemApi::setAsFullscreen(hwnd(),fs);
   setCursorShape(fs ? CursorShape::Hidden : CursorShape::Arrow);
+  }
+
+void MainWindow::joinRecord() {
+  std::unique_lock<std::mutex> lk(recMtx);
+  recCv.wait(lk,[this]{ return recDone; });
+  auto e = recErr;
+  recErr = nullptr;
+  lk.unlock();
+  if(e)
+    std::rethrow_exception(e);
+  }
+
+void MainWindow::recordLoop() {
+  for(;;) {
+    std::unique_lock<std::mutex> lk(recMtx);
+    recCv.wait(lk,[this]{ return recTask || recStop; });
+    if(recStop)
+      return;
+    recTask = false;
+    const uint8_t fId       = recFId;
+    Tempest::Attachment* result = recResult;
+    WorldView* wview        = recWview;
+    const Camera* camera    = recCamera;
+    void* prof              = recProfile;
+    lk.unlock();
+    FrameProfile::adoptContext(prof);
+    try {
+      Resources::setRecycleFrame(fId);
+      std::unique_ptr<Tempest::Encoder<Tempest::CommandBuffer>> enc(recEnc[fId]);
+      recEnc[fId] = nullptr;
+      renderer.recordFrame(*result, *enc, fId, *wview, *camera);
+      enc->setFramebuffer({{*result, Tempest::Preserve, Tempest::Preserve}});
+      {
+      FrameProfile::Scope uiTiming(FrameProfile::Zone::EncodeUi);
+      enc->setDebugMarker("UI");
+      uiMesh[fId].draw(*enc);
+      }
+      enc.reset();
+      fence[fId] = device.submit(commands[fId]);
+      if(!SystemApi::isOffscreen())
+        device.present(swapchain);
+      Resources::setRecycleFrame(-1);
+      }
+    catch(...) {
+      Resources::setRecycleFrame(-1);
+      recErr = std::current_exception();
+      }
+    FrameProfile::dropContext();
+    std::lock_guard<std::mutex> g(recMtx);
+    recDone = true;
+    recCv.notify_all();
+    }
   }
 
 void MainWindow::render(){
@@ -1600,6 +1566,8 @@ void MainWindow::render(){
       FrameProfile::Scope timing(FrameProfile::Zone::FinishStep);
       return SimulationStep::finishStep(dt,player,[&] { FrameProfile::Scope cameraTiming(FrameProfile::Zone::Camera); tickCamera(dt); });
       }();
+    // Join before streaming: chunk teardown destroys meshes/buffers the recording thread may still bind.
+    joinRecord();
     if(Bench::takeRenderReset())
       renderer.resetTemporal();
     if(auto world = Gothic::inst().world()) {
@@ -1620,6 +1588,15 @@ void MainWindow::render(){
       profile.flag(FrameProfile::Flag::CaptureRequested);
       Pixmap pm;
       const bool landscapeMask = Renderer::benchClusterLodMask;
+      if(pipeUsedLast && SystemApi::isOffscreen()) {
+        // Read back the frame the recording thread presented; a serial redraw would not validate it.
+        // Windowed swapchain images are not Texture2d-castable, so windowed captures stay serial.
+        fence[(cmdId+1u)%Resources::MaxFramesInFlight].wait();
+        pm = device.readPixels(frameImage());
+        profile.flag(FrameProfile::Flag::CaptureReadCompleted);
+        Bench::capture(pm,Gothic::interfaceScale(this));
+        }
+      else {
       // filming draws every frame of the video into one image: a new one each step costs an allocation
       auto tex = Bench::withUi() && !landscapeMask ? screenshotWithUi(std::move(captureImage))
             : renderer.screenshoot(cmdId,std::move(captureImage),!Bench::filming(),landscapeMask ? &pm : nullptr);
@@ -1629,14 +1606,18 @@ void MainWindow::render(){
         profile.flag(FrameProfile::Flag::CaptureReadCompleted);
         }
       Bench::capture(pm,Gothic::interfaceScale(this));
-      if(Bench::filming() && !tex.isEmpty()) {
-        // nobody watches the window: the captured frame is the frame (the GPU is idle after the capture)
+      if(!tex.isEmpty()) {
+        // The capture draw already rendered this tick and advanced temporal history (camera, TAA/TAAU
+        // previous depth/motion, and wview.postFrameupdate). Falling through to draw the same tick a
+        // second time produces a zero-motion frame that wipes previous motion vectors and double-blends
+        // moving silhouettes as static into temporal history.
         Resources::resetRecycled(cmdId);
         cmdId = (cmdId+1u)%Resources::MaxFramesInFlight;
         profile.outcome(FrameProfile::Outcome::Capture);
         captureImage = std::move(tex);
         return;
         }
+      }
       }
 
     { FrameProfile::Scope timing(FrameProfile::Zone::Recycle); Resources::resetRecycled(cmdId); }
@@ -1661,16 +1642,46 @@ void MainWindow::render(){
     }
 
     CommandBuffer& cmd = commands[cmdId];
-    {
-    FrameProfile::Scope timing(FrameProfile::Zone::Encode);
-    auto enc = cmd.startEncoding(device);
-    drawGameFrame(renderer,frameImage(),enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,video);
-    }
-    { FrameProfile::Scope timing(FrameProfile::Zone::Submit); sync = device.submit(cmd); }
-    profile.flag(FrameProfile::Flag::SubmitCompleted);
-    if(!SystemApi::isOffscreen()) {
-      { FrameProfile::Scope timing(FrameProfile::Zone::Present); device.present(swapchain); }
+    auto* wview  = GameServices::inst().worldView();
+    auto* camera = GameServices::inst().camera();
+    const bool pipeFrame = CommandLine::renderPipelineEnabled() && !capture && wview!=nullptr && camera!=nullptr &&
+                           Gothic::inst().checkLoading()==Gothic::LoadState::Idle &&
+                           !video.isActive() && !Bench::filming() &&
+                           inventory.isOpen()==InventoryMenu::State::Closed && !crafting.isActive() &&
+                           !(modPanel.isActive() && modPanel.hasPreview());
+    if(pipeFrame && !recordTh.joinable())
+      recordTh = std::thread(&MainWindow::recordLoop,this);
+    if(pipeFrame) {
+      recEnc[cmdId] = new Tempest::Encoder<Tempest::CommandBuffer>(cmd.startEncoding(device));
+      renderer.prepareScene(frameImage(), *recEnc[cmdId], cmdId, true);
+      {
+      std::lock_guard<std::mutex> g(recMtx);
+      recFId    = cmdId;
+      recResult = &frameImage();
+      recWview  = wview;
+      recCamera = camera;
+      recDone   = false;
+      recTask   = true;
+      recProfile = FrameProfile::captureContext();
+      }
+      recCv.notify_one();
+      pipeUsedLast = true;
+      profile.flag(FrameProfile::Flag::SubmitCompleted);
       profile.flag(FrameProfile::Flag::PresentCompleted);
+      }
+    else {
+      pipeUsedLast = false;
+      {
+      FrameProfile::Scope timing(FrameProfile::Zone::Encode);
+      auto enc = cmd.startEncoding(device);
+      drawGameFrame(renderer,frameImage(),enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,modPanel,video);
+      }
+      { FrameProfile::Scope timing(FrameProfile::Zone::Submit); sync = device.submit(cmd); }
+      profile.flag(FrameProfile::Flag::SubmitCompleted);
+      if(!SystemApi::isOffscreen()) {
+        { FrameProfile::Scope timing(FrameProfile::Zone::Present); device.present(swapchain); }
+        profile.flag(FrameProfile::Flag::PresentCompleted);
+        }
       }
     if(LoadProbe::enabled() && Gothic::inst().isInGame() && Gothic::inst().checkLoading()==Gothic::LoadState::Idle)
       LoadProbe::presented();

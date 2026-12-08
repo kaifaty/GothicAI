@@ -1,8 +1,10 @@
 #include "cloth.h"
 #include "collisionworld.h"
 #include "dynamicworld.h"
+#include "elementalfield.h"
 #include "frameprofile.h"
 
+#include <Jolt/Core/JobSystem.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
@@ -70,6 +72,7 @@ struct Cloth::Instance::Impl {
   JPH::Ref<JPH::SoftBodySharedSettings> settings;
   ShaderReference shader;
   UpdateCallback update;
+  UpdateCallback asyncPrepare;
   std::string visual;
   uint32_t zenId = uint32_t(-1);
   float stiffness = .8f, weight = 0, targetWeight = 0, shelterTimer = 0;
@@ -88,7 +91,13 @@ struct Cloth::Instance::Impl {
   uint64_t simulationSteps = 0;
   double accumulated = 0;
   float boundsRadius = 0;
+  float activeRadius = Cloth::radiusCm;
+  float activeBlendStart = Cloth::blendStartCm;
+  float elemUpdraftMS = 0.f;
+  float elemFrost = 0.f;
   bool exposed = true, recover = false, visible = true, stepPending = false, dirty = true;
+  bool asyncVisualPending = false, asyncRendered = false;
+  int pendingSteps = 0;
   Tempest::Vec3 supportFrom, supportTo;
   float supportRadiusCm=0;
   std::vector<JPH::Vec3> supportPrevious;
@@ -111,7 +120,20 @@ struct Cloth::Impl : JPH::SoftBodyContactListener {
   double frameSeconds = 0;
   bool enabled = true, hasObserver = false;
   float windScale = 1, currentWindScale = 1;
+  JPH::JobSystem::Barrier* asyncBarrier = nullptr;
+  std::vector<std::shared_ptr<Instance>> asyncPending;
+  bool asyncApplyPending = false;
   explicit Impl(CollisionWorld& world):world(world) {}
+
+  void waitAsyncStep() {
+    if(asyncBarrier!=nullptr) {
+      auto& jobs = world.jobSystem();
+      jobs.WaitForJobs(asyncBarrier);
+      jobs.DestroyBarrier(asyncBarrier);
+      asyncBarrier = nullptr;
+      }
+    asyncPending.clear();
+    }
 
   auto& system() { return world.physicsSystem(); }
   void OnSoftBodyContactAdded(const JPH::Body& native,const JPH::SoftBodyManifold& manifold) override {
@@ -228,164 +250,11 @@ struct Cloth::Impl : JPH::SoftBodyContactListener {
         } else it=instances.erase(it);
       }
     }
-  };
 
-Cloth::Instance::Instance(std::unique_ptr<Impl> impl):impl(std::move(impl)) {}
-Cloth::Instance::~Instance() { if(impl->owner!=nullptr) impl->owner->remove(*impl); }
-void Cloth::Instance::setMatrix(const Tempest::Matrix4x4& matrix) {
-  if(matrix==impl->matrix) return;
-  if(impl->owner!=nullptr) impl->owner->remove(*impl);
-  impl->matrix=matrix;
-  impl->inverse=matrix;
-  impl->inverse.inverse();
-  impl->weight=0;
-  impl->shelterTimer=0;
-  impl->dirty=true;
-  impl->boundsRadius=0;
-  for(const auto& vertex:impl->source)
-    impl->boundsRadius=std::max(impl->boundsRadius,2.f*(project(matrix,vertex)-impl->center()).length());
-  }
-void Cloth::Instance::setAttachmentCapsule(const Tempest::Vec3& from,const Tempest::Vec3& to,float radius) {
-  if(!finite(from) || !finite(to) || !std::isfinite(radius) || radius<=0.f) {
-    impl->supportRadiusCm=0;
-    return;
-    }
-  impl->supportFrom=from;
-  impl->supportTo=to;
-  impl->supportRadiusCm=radius;
-  }
-void Cloth::Instance::setLinearDamping(float value) {
-  if(!std::isfinite(value) || value<0.f) return;
-  impl->linearDamping=value;
-  if(impl->body.IsInvalid() || impl->owner==nullptr) return;
-  JPH::BodyLockWrite lock(impl->owner->system().GetBodyLockInterface(),impl->body);
-  if(lock.Succeeded()) lock.GetBody().GetMotionProperties()->SetLinearDamping(value);
-  }
-void Cloth::Instance::setShaderReference(ShaderReference reference) { impl->shader=std::move(reference); }
-void Cloth::Instance::setUpdateCallback(UpdateCallback callback) { impl->update=std::move(callback); }
-const std::vector<Tempest::Vec3>& Cloth::Instance::positionsCm() const { return impl->rendered; }
-float Cloth::Instance::simulationWeight() const { return impl->weight; }
-bool Cloth::Instance::active() const { return !impl->body.IsInvalid(); }
-
-Cloth::Cloth(CollisionWorld& world):impl(std::make_unique<Impl>(world)) {
-  world.cloth=this;
-  impl->system().SetSoftBodyContactListener(impl.get());
-  }
-Cloth::~Cloth() {
-  impl->each([&](Instance::Impl& body) { impl->remove(body); body.owner=nullptr; });
-  impl->system().SetSoftBodyContactListener(nullptr);
-  impl->world.cloth=nullptr;
-  }
-std::shared_ptr<Cloth::Instance> Cloth::add(const std::vector<Tempest::Vec3>& source,
-                                         const std::vector<uint32_t>& indices,
-                                         const std::vector<uint32_t>& pins,
-                                         const Tempest::Matrix4x4& matrix,float stiffness,
-                                         std::string visual,uint32_t zenId) {
-  if(source.empty() || indices.empty() || pins.empty() || indices.size()%3!=0) return {};
-  if(std::any_of(source.begin(),source.end(),[](const auto& v) { return !finite(v); })) return {};
-  for(auto index:indices) if(index>=source.size()) return {};
-  for(auto index:pins) if(index>=source.size()) return {};
-  auto body=std::make_unique<Instance::Impl>();
-  body->owner=impl.get();
-  body->source=body->simulated=body->previous=body->rendered=source;
-  body->indices=indices;
-  body->matrix=body->inverse=matrix;
-  body->inverse.inverse();
-  body->stiffness=std::clamp(stiffness,0.f,1.f);
-  body->visual=std::move(visual);
-  body->zenId=zenId;
-  std::map<std::tuple<int64_t,int64_t,int64_t>,uint32_t> welded;
-  auto min=source.front(),max=source.front();
-  for(const auto& vertex:source) {
-    // 0.01 cm: weld UV seams and the reversed back faces of Gothic cloth.
-    const auto key=std::make_tuple(int64_t(std::llround(vertex.x*100)),int64_t(std::llround(vertex.y*100)),int64_t(std::llround(vertex.z*100)));
-    const auto result=welded.emplace(key,uint32_t(welded.size()));
-    body->mapping.push_back(result.first->second);
-    min.x=std::min(min.x,vertex.x); min.y=std::min(min.y,vertex.y); min.z=std::min(min.z,vertex.z);
-    max.x=std::max(max.x,vertex.x); max.y=std::max(max.y,vertex.y); max.z=std::max(max.z,vertex.z);
-    }
-  body->localCenter=(min+max)*.5f;
-  // A free corner can fall by its entire span around a fixed attachment.
-  // Twice the authored half-diagonal bounds that swing, including long sails.
-  for(const auto& vertex:source)
-    body->boundsRadius=std::max(body->boundsRadius,2.f*(project(matrix,vertex)-body->center()).length());
-  body->pinned.resize(welded.size(),false);
-  for(auto index:pins) body->pinned[body->mapping[index]]=true;
-  if(std::all_of(body->pinned.begin(),body->pinned.end(),[](bool pin) { return pin; })) return {};
-  auto ret=std::shared_ptr<Instance>(new Instance(std::move(body)));
-  impl->instances.push_back(ret);
-  return ret;
-  }
-void Cloth::setEnabled(bool value) {
-  // World::tick applies the setting every tick: only a real toggle refreshes every view.
-  if(impl->enabled==value) return;
-  impl->enabled=value;
-  impl->each([](Instance::Impl& body) { body.dirty=true; });
-  // The static world-cloth fallback switches in this same call stack. Update
-  // the individual views now so a render between physics ticks has no gap.
-  finishFrame();
-  }
-bool Cloth::enabled() const { return impl->enabled; }
-void Cloth::setObserver(const Tempest::Vec3& position) { if(finite(position)) { impl->observer=position; impl->hasObserver=true; } }
-void Cloth::setWind(const Tempest::Vec3& wind) { impl->wind=finite(wind) ? wind : Tempest::Vec3(); }
-void Cloth::setWindScale(float value) { if(std::isfinite(value)) impl->windScale=std::clamp(value,0.f,4.f); }
-float Cloth::windScale() const { return impl->currentWindScale; }
-void Cloth::setExposureTest(std::function<bool(const Tempest::Vec3&)> test) {
-  impl->exposure=std::move(test);
-  impl->each([](Instance::Impl& body) { body.shelterTimer=0; });
-  }
-void Cloth::setVisibilityTest(std::function<bool(const Tempest::Vec3&,float)> test) {
-  impl->visibility=std::move(test);
-  }
-size_t Cloth::bodyCount() const {
-  size_t count=0;
-  for(const auto& weak:impl->instances) if(auto instance=weak.lock()) if(instance->active()) ++count;
-  return count;
-  }
-
-void Cloth::prepareFrame(uint64_t dt) {
-  FrameProfile::Scope timing(FrameProfile::Zone::Cloth);
-  const float seconds=std::min(float(dt)*.001f,.1f);
-  impl->frameSeconds=std::min(double(dt)*.001,.1);
-  impl->currentWindScale+=(impl->windScale-impl->currentWindScale)*(1.f-std::exp(-seconds*1.5f));
-  impl->each([&](Instance::Impl& body) {
-    if(body.recover) {
-      impl->remove(body);
-      body.recover=false;
-      body.weight=0;
-      }
-    const auto center=body.center();
-    body.visible=!impl->visibility || impl->visibility(center,body.boundsRadius);
-    const float distance=impl->hasObserver ? (center-impl->observer).length() : radiusCm+1.f;
-    float target=impl->enabled ? std::clamp((radiusCm-distance)/(radiusCm-blendStartCm),0.f,1.f) : 0.f;
-    body.targetWeight=target*target*(3.f-2.f*target);
-    body.shelterTimer-=seconds;
-    if(body.targetWeight>0.f && body.shelterTimer<=0.f) {
-      // BSP/portal rooms are authoritative. Upward solid rays cannot tell a
-      // ship's own yard, mast or deck from an indoor ceiling in the same mesh.
-      body.exposed=!impl->exposure || impl->exposure(center);
-      body.windOccluders.clear();
-      body.shelterTimer=.5f;
-      }
-    if(body.targetWeight>0.f && body.body.IsInvalid()) impl->create(body);
-    const float oldWeight=body.weight;
-    if(body.body.IsInvalid()) body.weight=0;
-    else body.weight+=std::clamp(body.targetWeight-body.weight,-seconds*2.f,seconds*2.f);
-    const float weightChange=std::abs(oldWeight-body.weight);
-    body.dirty|=weightChange>0.f;
-    if(weightChange>0.f) {
-      for(size_t i=0;i<body.source.size();++i)
-        body.transitionMaxDelta=std::max(body.transitionMaxDelta,(body.simulated[i]-body.reference(i)).length()*weightChange);
-      }
-    if(body.weight<=0.f && body.targetWeight<=0.f) impl->remove(body);
-    });
-  }
-void Cloth::prepareStep(float seconds,uint32_t nativeCollisionSteps) {
-  (void)nativeCollisionSteps;
-  impl->each([&](Instance::Impl& body) {
+  void prepareBody(Instance::Impl& body, float seconds) {
     if(body.body.IsInvalid() || !body.stepPending) return;
     body.contacts.clear();
-    JPH::BodyLockWrite lock(impl->system().GetBodyLockInterface(),body.body);
+    JPH::BodyLockWrite lock(system().GetBodyLockInterface(),body.body);
     if(!lock.Succeeded()) return;
     auto& motion=*static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
     // Cloth has its own fixed 30 Hz clock. Ragdoll/fragment collision steps
@@ -396,22 +265,26 @@ void Cloth::prepareStep(float seconds,uint32_t nativeCollisionSteps) {
       for(size_t i=0;i<body.supportPrevious.size();++i)
         body.supportPrevious[i]=motion.GetVertex(uint32_t(i)).mPosition;
       }
-    const auto wind=body.exposed ? CollisionWorld::toMeters(impl->wind*100.f*impl->currentWindScale) : JPH::Vec3::sZero();
+    const float windDamp=1.f-0.85f*std::clamp(body.elemFrost,0.f,1.f);
+    auto w=body.exposed ? CollisionWorld::toMeters(wind*100.f*currentWindScale*windDamp) : JPH::Vec3::sZero();
+    if(body.elemUpdraftMS>0.01f) {
+      const float flutter=1.f+0.35f*std::sin(float(body.simulationSteps)*0.7f);
+      w+=JPH::Vec3(0.f,body.elemUpdraftMS*flutter,0.f);
+      }
     for(auto& vertex:motion.GetVertices()) {
       if(vertex.mInvMass==0.f) { vertex.mVelocity=JPH::Vec3::sZero(); continue; }
       // Aerodynamic drag gives a bounded, gradual response to gusts. Native
       // damping remains active in calm weather to settle hanging cloth.
-      vertex.mVelocity=limited(vertex.mVelocity+(wind-vertex.mVelocity)*(.8f*seconds));
+      vertex.mVelocity=limited(vertex.mVelocity+(w-vertex.mVelocity)*(.8f*seconds));
       }
-    motion.CustomUpdate(seconds,lock.GetBody(),impl->system());
+    motion.CustomUpdate(seconds,lock.GetBody(),system());
     ++body.simulationSteps;
-    });
-  }
-void Cloth::finishStep() {
-  impl->each([&](Instance::Impl& body) {
+    }
+
+  void finishBody(Instance::Impl& body) {
     if(body.body.IsInvalid()) { body.maxSpeed=0; return; }
     if(!body.stepPending) return;
-    JPH::BodyLockWrite lock(impl->system().GetBodyLockInterface(),body.body);
+    JPH::BodyLockWrite lock(system().GetBodyLockInterface(),body.body);
     if(!lock.Succeeded()) return;
     auto& native=lock.GetBody();
     auto& motion=*static_cast<JPH::SoftBodyMotionProperties*>(native.GetMotionProperties());
@@ -502,43 +375,334 @@ void Cloth::finishStep() {
       const auto world=CollisionWorld::toCentimeters(JPH::Vec3(native.GetCenterOfMassTransform()*motion.GetVertex(body.mapping[i]).mPosition));
       body.simulated[i]=project(body.inverse,world);
       }
+    }
+  };
+
+Cloth::Instance::Instance(std::unique_ptr<Impl> impl):impl(std::move(impl)) {}
+Cloth::Instance::~Instance() {
+  if(impl->owner!=nullptr) {
+    impl->owner->waitAsyncStep();
+    impl->owner->remove(*impl);
+    }
+  }
+void Cloth::Instance::setMatrix(const Tempest::Matrix4x4& matrix) {
+  if(matrix==impl->matrix) return;
+  if(impl->owner!=nullptr) {
+    impl->owner->waitAsyncStep();
+    impl->owner->remove(*impl);
+    }
+  impl->matrix=matrix;
+  impl->inverse=matrix;
+  impl->inverse.inverse();
+  impl->weight=0;
+  impl->shelterTimer=0;
+  impl->dirty=true;
+  impl->boundsRadius=0;
+  for(const auto& vertex:impl->source)
+    impl->boundsRadius=std::max(impl->boundsRadius,2.f*(project(matrix,vertex)-impl->center()).length());
+  }
+void Cloth::Instance::setAttachmentCapsule(const Tempest::Vec3& from,const Tempest::Vec3& to,float radius) {
+  if(!finite(from) || !finite(to) || !std::isfinite(radius) || radius<=0.f) {
+    impl->supportRadiusCm=0;
+    return;
+    }
+  impl->supportFrom=from;
+  impl->supportTo=to;
+  impl->supportRadiusCm=radius;
+  }
+void Cloth::Instance::setLinearDamping(float value) {
+  if(!std::isfinite(value) || value<0.f) return;
+  if(impl->owner!=nullptr) impl->owner->waitAsyncStep();
+  impl->linearDamping=value;
+  if(impl->body.IsInvalid() || impl->owner==nullptr) return;
+  JPH::BodyLockWrite lock(impl->owner->system().GetBodyLockInterface(),impl->body);
+  if(lock.Succeeded()) lock.GetBody().GetMotionProperties()->SetLinearDamping(value);
+  }
+void Cloth::Instance::setActiveRadius(float activeRadiusCm, float activeBlendStartCm) {
+  if(!std::isfinite(activeRadiusCm) || activeRadiusCm<=0.f) return;
+  impl->activeRadius=std::clamp(activeRadiusCm,100.f,50000.f);
+  const float blend=std::isfinite(activeBlendStartCm) ? activeBlendStartCm : impl->activeRadius*0.85f;
+  impl->activeBlendStart=std::clamp(blend,0.f,std::max(0.f,impl->activeRadius-50.f));
+  }
+float Cloth::Instance::activeRadiusCm() const { return impl->activeRadius; }
+void Cloth::Instance::setShaderReference(ShaderReference reference) {
+  if(impl->owner!=nullptr) impl->owner->waitAsyncStep();
+  impl->shader=std::move(reference);
+  }
+void Cloth::Instance::setUpdateCallback(UpdateCallback callback) {
+  if(impl->owner!=nullptr) impl->owner->waitAsyncStep();
+  impl->update=std::move(callback);
+  }
+void Cloth::Instance::setAsyncPrepareCallback(UpdateCallback callback) {
+  if(impl->owner!=nullptr) impl->owner->waitAsyncStep();
+  impl->asyncPrepare=std::move(callback);
+  }
+void Cloth::Instance::clearCallbacks() {
+  if(impl->owner!=nullptr) impl->owner->waitAsyncStep();
+  impl->shader={};
+  impl->update={};
+  impl->asyncPrepare={};
+  }
+const std::vector<Tempest::Vec3>& Cloth::Instance::positionsCm() const { return impl->rendered; }
+float Cloth::Instance::simulationWeight() const { return impl->weight; }
+bool Cloth::Instance::active() const { return !impl->body.IsInvalid(); }
+
+Cloth::Cloth(CollisionWorld& world):impl(std::make_unique<Impl>(world)) {
+  world.cloth=this;
+  impl->system().SetSoftBodyContactListener(impl.get());
+  }
+Cloth::~Cloth() {
+  impl->waitAsyncStep();
+  impl->each([&](Instance::Impl& body) { impl->remove(body); body.owner=nullptr; });
+  impl->system().SetSoftBodyContactListener(nullptr);
+  impl->world.cloth=nullptr;
+  }
+std::shared_ptr<Cloth::Instance> Cloth::add(const std::vector<Tempest::Vec3>& source,
+                                         const std::vector<uint32_t>& indices,
+                                         const std::vector<uint32_t>& pins,
+                                         const Tempest::Matrix4x4& matrix,float stiffness,
+                                         std::string visual,uint32_t zenId) {
+  if(source.empty() || indices.empty() || pins.empty() || indices.size()%3!=0) return {};
+  if(std::any_of(source.begin(),source.end(),[](const auto& v) { return !finite(v); })) return {};
+  for(auto index:indices) if(index>=source.size()) return {};
+  for(auto index:pins) if(index>=source.size()) return {};
+  auto body=std::make_unique<Instance::Impl>();
+  body->owner=impl.get();
+  body->source=body->simulated=body->previous=body->rendered=source;
+  body->indices=indices;
+  body->matrix=body->inverse=matrix;
+  body->inverse.inverse();
+  body->stiffness=std::clamp(stiffness,0.f,1.f);
+  body->visual=std::move(visual);
+  body->zenId=zenId;
+  std::map<std::tuple<int64_t,int64_t,int64_t>,uint32_t> welded;
+  auto min=source.front(),max=source.front();
+  for(const auto& vertex:source) {
+    // 0.01 cm: weld UV seams and the reversed back faces of Gothic cloth.
+    const auto key=std::make_tuple(int64_t(std::llround(vertex.x*100)),int64_t(std::llround(vertex.y*100)),int64_t(std::llround(vertex.z*100)));
+    const auto result=welded.emplace(key,uint32_t(welded.size()));
+    body->mapping.push_back(result.first->second);
+    min.x=std::min(min.x,vertex.x); min.y=std::min(min.y,vertex.y); min.z=std::min(min.z,vertex.z);
+    max.x=std::max(max.x,vertex.x); max.y=std::max(max.y,vertex.y); max.z=std::max(max.z,vertex.z);
+    }
+  body->localCenter=(min+max)*.5f;
+  // A free corner can fall by its entire span around a fixed attachment.
+  // Twice the authored half-diagonal bounds that swing, including long sails.
+  for(const auto& vertex:source)
+    body->boundsRadius=std::max(body->boundsRadius,2.f*(project(matrix,vertex)-body->center()).length());
+  body->pinned.resize(welded.size(),false);
+  for(auto index:pins) body->pinned[body->mapping[index]]=true;
+  if(std::all_of(body->pinned.begin(),body->pinned.end(),[](bool pin) { return pin; })) return {};
+  auto ret=std::shared_ptr<Instance>(new Instance(std::move(body)));
+  impl->instances.push_back(ret);
+  return ret;
+  }
+void Cloth::setEnabled(bool value) {
+  // World::tick applies the setting every tick: only a real toggle refreshes every view.
+  if(impl->enabled==value) return;
+  impl->waitAsyncStep();
+  impl->enabled=value;
+  impl->each([](Instance::Impl& body) { body.dirty=true; });
+  // The static world-cloth fallback switches in this same call stack. Update
+  // the individual views now so a render between physics ticks has no gap.
+  impl->asyncApplyPending = true;
+  finishFrame();
+  }
+bool Cloth::enabled() const { return impl->enabled; }
+void Cloth::setObserver(const Tempest::Vec3& position) { if(finite(position)) { impl->observer=position; impl->hasObserver=true; } }
+void Cloth::setWind(const Tempest::Vec3& wind) { impl->wind=finite(wind) ? wind : Tempest::Vec3(); }
+void Cloth::setWindScale(float value) { if(std::isfinite(value)) impl->windScale=std::clamp(value,0.f,4.f); }
+float Cloth::windScale() const { return impl->currentWindScale; }
+void Cloth::setExposureTest(std::function<bool(const Tempest::Vec3&)> test) {
+  impl->exposure=std::move(test);
+  impl->each([](Instance::Impl& body) { body.shelterTimer=0; });
+  }
+void Cloth::setVisibilityTest(std::function<bool(const Tempest::Vec3&,float)> test) {
+  impl->visibility=std::move(test);
+  }
+size_t Cloth::bodyCount() const {
+  size_t count=0;
+  for(const auto& weak:impl->instances) if(auto instance=weak.lock()) if(instance->active()) ++count;
+  return count;
+  }
+
+void Cloth::prepareFrame(uint64_t dt) {
+  if(impl->asyncApplyPending || impl->asyncBarrier!=nullptr)
+    finishFrame();
+  FrameProfile::Scope timing(FrameProfile::Zone::Cloth);
+  const float seconds=std::min(float(dt)*.001f,.1f);
+  impl->frameSeconds=std::min(double(dt)*.001,.1);
+  impl->currentWindScale+=(impl->windScale-impl->currentWindScale)*(1.f-std::exp(-seconds*1.5f));
+  impl->each([&](Instance::Impl& body) {
+    if(body.recover) {
+      impl->remove(body);
+      body.recover=false;
+      body.weight=0;
+      }
+    if(!impl->enabled && body.body.IsInvalid() && body.weight<=0.f) {
+      body.targetWeight=0.f;
+      body.visible=false;
+      return;
+      }
+    const auto center=body.center();
+    const float instRadius=body.activeRadius;
+    const float instBlend=body.activeBlendStart;
+    const float distanceSq=impl->hasObserver ? (center-impl->observer).quadLength() : (instRadius+1.f)*(instRadius+1.f);
+    if(distanceSq>=instRadius*instRadius && body.body.IsInvalid() && body.weight<=0.f) {
+      body.targetWeight=0.f;
+      body.visible=false;
+      return;
+      }
+    const float distance=std::sqrt(distanceSq);
+    body.visible=!impl->visibility || impl->visibility(center,body.boundsRadius);
+    float target=impl->enabled ? std::clamp((instRadius-distance)/std::max(instRadius-instBlend,1.f),0.f,1.f) : 0.f;
+    body.targetWeight=target*target*(3.f-2.f*target);
+    body.shelterTimer-=seconds;
+    if(body.targetWeight>0.f && body.shelterTimer<=0.f) {
+      // BSP/portal rooms are authoritative. Upward solid rays cannot tell a
+      // ship's own yard, mast or deck from an indoor ceiling in the same mesh.
+      body.exposed=!impl->exposure || impl->exposure(center);
+      body.windOccluders.clear();
+      body.shelterTimer=.5f;
+      }
+    if(body.targetWeight>0.f && body.body.IsInvalid()) impl->create(body);
+    const float oldWeight=body.weight;
+    if(body.body.IsInvalid()) body.weight=0;
+    else body.weight+=std::clamp(body.targetWeight-body.weight,-seconds*2.f,seconds*2.f);
+    const float weightChange=std::abs(oldWeight-body.weight);
+    body.dirty|=weightChange>0.f;
+    if(weightChange>0.f) {
+      for(size_t i=0;i<body.source.size();++i)
+        body.transitionMaxDelta=std::max(body.transitionMaxDelta,(body.simulated[i]-body.reference(i)).length()*weightChange);
+      }
+    if(body.weight<=0.f && body.targetWeight<=0.f) impl->remove(body);
     });
   }
-void Cloth::finishFrame() {
-  FrameProfile::Scope timing(FrameProfile::Zone::Cloth);
-  constexpr double step=1.0/30.0;
+void Cloth::prepareStep(float seconds,uint32_t nativeCollisionSteps) {
+  (void)nativeCollisionSteps;
   impl->each([&](Instance::Impl& body) {
+    impl->prepareBody(body,seconds);
+    });
+  }
+void Cloth::finishStep() {
+  impl->each([&](Instance::Impl& body) {
+    impl->finishBody(body);
+    });
+  }
+void Cloth::beginAsyncStep() {
+  FrameProfile::Scope timing(FrameProfile::Zone::Cloth);
+  impl->waitAsyncStep();
+  constexpr double step=1.0/30.0;
+  impl->asyncPending.clear();
+  for(auto it=impl->instances.begin();it!=impl->instances.end();) {
+    auto instance=it->lock();
+    if(!instance) {
+      it=impl->instances.erase(it);
+      continue;
+      }
+    auto& body=*instance->impl;
+    body.asyncVisualPending=false;
+    body.asyncRendered=false;
+    if(body.body.IsInvalid()) {
+      body.stepPending=false;
+      body.pendingSteps=0;
+      body.maxSpeed=0;
+      ++it;
+      continue;
+      }
     // Hidden time is not accumulated. Keep both native state and the render
     // interpolation phase so returning to the camera resumes the last pose.
-    if(body.visible && !body.body.IsInvalid()) body.accumulated+=impl->frameSeconds;
-    });
-  for(int iteration=0;iteration<2;++iteration) {
-    bool any=false;
-    impl->each([&](Instance::Impl& body) {
-      body.stepPending=body.visible && !body.body.IsInvalid() && body.accumulated+1.e-9>=step;
-      if(!body.stepPending) return;
+    if(body.visible) body.accumulated+=impl->frameSeconds;
+    int steps=0;
+    while(steps<2 && body.visible && body.accumulated+1.e-9>=step) {
       body.accumulated=std::max(0.0,body.accumulated-step);
-      body.previous=body.simulated;
-      any=true;
-      });
-    if(!any) break;
-    prepareStep(float(step));
-    finishStep();
+      ++steps;
+      }
+    if(body.accumulated>=step) body.accumulated=std::fmod(body.accumulated,step);
+    body.pendingSteps=steps;
+    body.stepPending=steps>0;
+    const bool visualAsync=impl->enabled && body.visible && body.weight>=1.f && bool(body.asyncPrepare);
+    body.asyncVisualPending=visualAsync;
+    if(steps>0 || visualAsync)
+      impl->asyncPending.push_back(std::move(instance));
+    ++it;
     }
+  impl->asyncApplyPending = true;
+  if(impl->asyncPending.empty())
+    return;
+  auto& jobs=impl->world.jobSystem();
+  if(jobs.GetMaxConcurrency()>1) {
+    const size_t total=impl->asyncPending.size();
+    const size_t jobCount=std::min<size_t>(total,4);
+    impl->asyncBarrier=jobs.CreateBarrier();
+    JPH::JobHandle handles[4];
+    for(size_t j=0;j<jobCount;++j) {
+      handles[j]=jobs.CreateJob("ClothStep",JPH::Color::sCyan,[this,j,jobCount,total]() {
+        constexpr double stepSec=1.0/30.0;
+        for(size_t idx=j;idx<total;idx+=jobCount) {
+          auto* body=impl->asyncPending[idx]->impl.get();
+          for(int s=0;s<body->pendingSteps;++s) {
+            body->previous=body->simulated;
+            impl->prepareBody(*body,float(stepSec));
+            impl->finishBody(*body);
+            }
+          body->pendingSteps=0;
+          if(body->asyncVisualPending) {
+            const float alpha=float(std::clamp(body->accumulated/stepSec,0.0,1.0));
+            for(size_t i=0;i<body->rendered.size();++i)
+              body->rendered[i]=body->previous[i]+(body->simulated[i]-body->previous[i])*alpha;
+            body->asyncPrepare(body->rendered,body->weight);
+            body->asyncRendered=true;
+            body->asyncVisualPending=false;
+            }
+          }
+        });
+      }
+    impl->asyncBarrier->AddJobs(handles,JPH::uint(jobCount));
+    } else {
+    for(const auto& instance:impl->asyncPending) {
+      auto* body=instance->impl.get();
+      for(int s=0;s<body->pendingSteps;++s) {
+        body->previous=body->simulated;
+        impl->prepareBody(*body,float(1.0/30.0));
+        impl->finishBody(*body);
+        }
+      body->pendingSteps=0;
+      body->asyncVisualPending=false;
+      }
+    impl->asyncPending.clear();
+    }
+  }
+
+void Cloth::finishFrame() {
+  if(!impl->asyncApplyPending && impl->asyncBarrier==nullptr)
+    return;
+  FrameProfile::Scope timing(FrameProfile::Zone::Cloth);
+  impl->waitAsyncStep();
+  impl->asyncApplyPending = false;
+  constexpr double step=1.0/30.0;
   impl->each([&](Instance::Impl& body) {
     if(body.accumulated>=step) body.accumulated=std::fmod(body.accumulated,step);
     // A native fallback animates itself. Hidden cloth keeps its last uploaded
     // mesh; toggles and radius blending still update the views immediately.
-    if(!body.dirty && (!body.visible || body.weight<=0.f)) return;
-    const float alpha=float(std::clamp(body.accumulated/step,0.0,1.0));
-    for(size_t i=0;i<body.rendered.size();++i) {
-      const auto simulated=body.previous[i]+(body.simulated[i]-body.previous[i])*alpha;
-      if(body.weight>=1.f) body.rendered[i]=simulated;
-      else {
-        const auto reference=body.reference(i);
-        body.rendered[i]=reference+(simulated-reference)*body.weight;
+    if(!body.dirty && (!body.visible || body.weight<=0.f)) {
+      body.asyncRendered=false;
+      body.asyncVisualPending=false;
+      return;
+      }
+    if(!body.asyncRendered) {
+      const float alpha=float(std::clamp(body.accumulated/step,0.0,1.0));
+      for(size_t i=0;i<body.rendered.size();++i) {
+        const auto simulated=body.previous[i]+(body.simulated[i]-body.previous[i])*alpha;
+        if(body.weight>=1.f) body.rendered[i]=simulated;
+        else {
+          const auto reference=body.reference(i);
+          body.rendered[i]=reference+(simulated-reference)*body.weight;
+          }
         }
       }
+    body.asyncRendered=false;
+    body.asyncVisualPending=false;
     if(body.update) body.update(body.rendered,body.weight);
     body.dirty=false;
     });
@@ -546,6 +710,8 @@ void Cloth::finishFrame() {
   }
 
 std::vector<Cloth::Snapshot> Cloth::snapshots() const {
+  if(impl->asyncApplyPending || impl->asyncBarrier!=nullptr)
+    const_cast<Cloth*>(this)->finishFrame();
   std::vector<Snapshot> result;
   for(const auto& weak:impl->instances) {
     const auto instance=weak.lock();
@@ -609,6 +775,7 @@ std::vector<Cloth::Snapshot> Cloth::snapshots() const {
   return result;
   }
 void Cloth::resetStats() {
+  impl->waitAsyncStep();
   impl->each([](Instance::Impl& body) {
     body.maxAnchorError=body.maxSpeedEver=body.transitionMaxDelta=0;
     body.maxSpeedEverVertex=uint32_t(-1);
@@ -620,6 +787,8 @@ void Cloth::resetStats() {
   }
 size_t Cloth::projectile(const Tempest::Vec3& from,const Tempest::Vec3& to,const Tempest::Vec3& kick,bool arrow) {
   if(!impl->enabled || !finite(kick) || !finite(from) || !finite(to)) return 0;
+  if(impl->asyncApplyPending || impl->asyncBarrier!=nullptr)
+    finishFrame();
   size_t hitCount=0;
   impl->each([&](Instance::Impl& body) {
     if(body.body.IsInvalid() || body.weight<=0.f) return;
@@ -646,6 +815,7 @@ size_t Cloth::projectile(const Tempest::Vec3& from,const Tempest::Vec3& to,const
   }
 size_t Cloth::impulse(const Tempest::Vec3& center,float radius,const Tempest::Vec3& kick) {
   if(!impl->enabled || radius<=0.f || !std::isfinite(radius) || !finite(center) || !finite(kick)) return 0;
+  impl->waitAsyncStep();
   size_t count=0;
   impl->each([&](Instance::Impl& body) {
     if(body.body.IsInvalid()) return;
@@ -665,4 +835,34 @@ size_t Cloth::impulse(const Tempest::Vec3& center,float radius,const Tempest::Ve
     if(hit) { ++count; ++body.projectileHits; }
     });
   return count;
+  }
+
+void Cloth::applyElementalField(const ElementalField& field) {
+  if(field.empty()) {
+    clearElementalField();
+    return;
+    }
+  impl->waitAsyncStep();
+  impl->each([&](Instance::Impl& body) {
+    if(body.body.IsInvalid()) {
+      body.elemUpdraftMS=0.f;
+      body.elemFrost=0.f;
+      return;
+      }
+    const auto c=body.center();
+    const auto sMid=field.sample(c);
+    const auto sLow=field.sample({c.x,c.y-200.f,c.z});
+    const float heat=std::max(sMid.temp,sLow.temp);
+    const float frost=std::max(sMid.frost,sLow.frost);
+    body.elemUpdraftMS=heat>=0.25f ? std::clamp(heat,0.f,1.f)*3.8f : 0.f;
+    body.elemFrost=frost>=0.25f ? std::clamp(frost,0.f,1.f) : 0.f;
+    });
+  }
+
+void Cloth::clearElementalField() {
+  impl->waitAsyncStep();
+  impl->each([](Instance::Impl& body) {
+    body.elemUpdraftMS=0.f;
+    body.elemFrost=0.f;
+    });
   }

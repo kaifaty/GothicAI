@@ -32,6 +32,8 @@ def opt(name, default=None, n=1):
 parts = opt('--part', n=2); MORE = []
 while '--groom' in a:
     i = a.index('--groom'); MORE.append(a[i+1]); del a[i:i+2]
+DENOISE = '--denoise' in a
+if DENOISE: a.remove('--denoise')
 HEIGHT = opt('--height'); PORTRAIT = opt('--light') == 'portrait'; EYE = opt('--eye'); RAMP = opt('--ramp'); SIZE = int(opt('--size', 1200)); SPP = int(opt('--spp', 256))
 VIEWS = opt('--views', 'front,quarter,profile,back,hairline,knot').split(',')
 V = json.load(open(a[0])); G = np.load(a[2]); OUT, pre = a[3], a[4]
@@ -119,7 +121,7 @@ for rx, rz, en, wide in LIGHTS:
     ld = bpy.data.lights.new('l', 'SUN'); ld.energy = en; ld.angle = wide; lo = bpy.data.objects.new('l', ld); sc.collection.objects.link(lo)
     lo.rotation_euler = (math.radians(rx), 0, math.radians(rz))
 sc.world.node_tree.nodes['Background'].inputs[1].default_value = 0.4 if PORTRAIT else 0.5
-sc.render.engine = 'CYCLES'; sc.cycles.samples = SPP; sc.cycles.use_denoising = False; sc.render.film_transparent = True
+sc.render.engine = 'CYCLES'; sc.cycles.samples = SPP; sc.cycles.use_denoising = DENOISE; sc.render.film_transparent = True
 sc.cycles.max_bounces = 16; sc.cycles.transmission_bounces = 16; sc.cycles.transparent_max_bounces = 32
 try:
     pr = bpy.context.preferences.addons['cycles'].preferences; pr.compute_device_type = 'METAL'; pr.get_devices()

@@ -18,6 +18,7 @@ from gothic_ai.chronicle import Chronicle
 from gothic_ai.crime_react import CrimeReact
 from gothic_ai.crimes import Crimes
 from gothic_ai.dialogue import DialogueManager, SceneLine
+from gothic_ai.gamedata import speech_instruction
 from gothic_ai.gossip import INSTRUCTIONS, GossipDesk
 from gothic_ai.journal import Journal
 from gothic_ai.llm import FakeBackend, FakeStep, ToolCall
@@ -271,7 +272,7 @@ async def test_scene_instead_of_a_silent_pass(tmp_path):
     ]
     # one call, with the two names for speakers
     ((instructions, request, tools),) = g.llm.calls
-    assert instructions == INSTRUCTIONS and g.llm.cache_keys == ["gossip"]
+    assert instructions == INSTRUCTIONS + "\n" + speech_instruction() and g.llm.cache_keys == ["gossip"]
     assert tools[0].parameters["properties"]["lines"]["items"]["properties"]["speaker"]["enum"] == [
         "Лобарт",
         "Хильда",
@@ -286,7 +287,7 @@ async def test_scene_instead_of_a_silent_pass(tmp_path):
     )
     assert g.desk._source(fame, LOBART, "Лобарт") == "сам видел это сегодня"
     assert g.desk._source(fame, HILDA, "Хильда") == "сама видела это сегодня"
-    assert "- он уже лгал тебе: «Убрать поле репы»" in brief  # what Lobart knows of his word
+    assert "- He has lied to you before: «Убрать поле репы»" in brief  # what Lobart knows of his word
     assert "Герой стоит в 8 м от них. Лобарт видит его; Хильда видит его." in brief
     # both remember what was said, never as their own replies
     lines = [text for _, text, _ in THREE]
@@ -323,12 +324,15 @@ async def test_scene_instead_of_a_silent_pass(tmp_path):
 
 
 @pytest.mark.parametrize("retold", [False, True])
-@pytest.mark.parametrize("why,reason", [
-    ("fought", "Браго дрался с ним"),
-    ("companion", "Браго напал на героя и его спутников"),
-    ("hostile", "Браго был его врагом"),
-    ("quest", "сам хотел, чтобы Браго умер"),
-])
+@pytest.mark.parametrize(
+    "why,reason",
+    [
+        ("fought", "Браго fought him"),
+        ("companion", "Браго attacked the hero and his companions"),
+        ("hostile", "Браго was his enemy"),
+        ("quest", "wanted Браго dead"),
+    ],
+)
 async def test_crime_scene_brief_keeps_the_excuse_and_asks_teller_to_voice_it(tmp_path, retold, why, reason):
     async with _gossip(tmp_path) as g:
         crimes = Crimes(g.desk.link, g.chronicle, names=lambda npc: "Браго" if npc == "BRAGO" else npc)
@@ -347,7 +351,7 @@ async def test_crime_scene_brief_keeps_the_excuse_and_asks_teller_to_voice_it(tm
         scene.news = rumor.description()
         brief = g.desk._brief(scene, rumor)
         name = "Хильда" if retold else "Лобарт"
-        assert f"Оправдание: {name} говорит: {reason}" in brief
+        assert f"Оправдание: {name} says: {reason}" in brief
         assert "Рассказчик должен озвучить эту причину вместе с новостью." in brief
         assert crimes.excuse(LOBART, "c1")["excuse_by_name"] == source
 
@@ -488,7 +492,7 @@ async def test_hero_addresses_one_after_the_cut(tmp_path):
     assert "overlay" not in say and "to" not in say  # she stands and answers him
     request = [m.content for m in llm.calls[1][1]]
     assert any(c.startswith("[Лобарт рассказал тебе о герое: Лобарт: «") for c in request)
-    assert any("ты слышал, что он обманул других: Лобарт" in c for c in request)
+    assert any("You heard that he deceived others: Лобарт" in c for c in request)
     assert g.desk.last.why == "hero"
 
 

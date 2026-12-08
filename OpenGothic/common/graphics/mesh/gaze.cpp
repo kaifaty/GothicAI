@@ -43,11 +43,6 @@ constexpr float MaxFaceDown  = 0.8f;      // the face looks further down or up (
 constexpr float Snap         = 0.002f;
 constexpr float ShiftJump    = 15.f*Deg;  // the target moved this far in one update: the eyes jump
 
-bool enabled = []() {
-  const char* v = std::getenv("OPENGOTHIC_GAZE");
-  return v==nullptr || v[0]!='0';
-  }();
-
 bool gestureHead = []() {
   const char* v = std::getenv("OPENGOTHIC_GESTURE_HEAD");
   return v==nullptr || v[0]!='0';
@@ -93,16 +88,17 @@ float yawBetween(const Vec3& a, const Vec3& b) {
 
 }
 
+bool Gaze::enabledFlag = []() {
+  const char* v = std::getenv("OPENGOTHIC_GAZE");
+  return v==nullptr || v[0]!='0';
+  }();
+
 Gaze::Probe Gaze::playerProbe;
 Gaze::Probe Gaze::subjectProbe;
 const void* Gaze::probeNpc = nullptr;
 
-bool Gaze::isEnabled() {
-  return enabled;
-  }
-
 void Gaze::setEnabled(bool e) {
-  enabled = e;
+  enabledFlag = e;
   Log::i("gaze: ", e ? "on" : "off");
   }
 
@@ -121,12 +117,6 @@ void Gaze::setSkeleton(const Skeleton* sk) {
     return;
 
   auto& nodes = sk->nodes;
-  auto  find  = [&](std::string_view name) {
-    for(size_t i=0; i<nodes.size(); ++i)
-      if(nodes[i].name==name)
-        return i;
-    return size_t(-1);
-    };
   auto  isUnder = [&](size_t id, size_t root) {
     for(size_t i=id; i<nodes.size(); i=nodes[i].parent)
       if(i==root)
@@ -139,11 +129,13 @@ void Gaze::setSkeleton(const Skeleton* sk) {
         out.push_back(i);
     };
 
-  lthigh = find("BIP01 L THIGH");
-  rthigh = find("BIP01 R THIGH");
-  head  = find("BIP01 HEAD");
-  chest = find("BIP01 SPINE2");
-  waist = find("BIP01 SPINE1");
+  lthigh = sk->findRole(BoneRole::LeftThigh);
+  rthigh = sk->findRole(BoneRole::RightThigh);
+  head   = sk->findRole(BoneRole::Head);
+  chest  = sk->findRole(BoneRole::Chest);
+  waist  = sk->findRole(BoneRole::Spine1);
+  if(waist==chest)
+    waist = size_t(-1);
   if(head==size_t(-1))
     return;
   if(chest!=size_t(-1) && !isUnder(head,chest))
@@ -189,14 +181,29 @@ void Gaze::setSkeleton(const Skeleton* sk) {
   valid = true;
   }
 
+void Gaze::clear() {
+  source    = Source::None;
+  tracking  = false;
+  weight    = 0.f;
+  yaw       = 0.f;
+  pitch     = 0.f;
+  yawGoal   = 0.f;
+  pitchGoal = 0.f;
+  lastGoal  = 0.f;
+  steadyW   = 0.f;
+  talk      = {};
+  for(float& p : parts)
+    p = 0.f;
+  }
+
 bool Gaze::update(const Input& in) {
   if(!valid)
     return false;
 
   const float dt      = float(in.dt)/1000.f;
   bool        changed = false;
-  bool        on      = in.active && enabled;
-  const bool  hold    = in.steady && enabled;
+  bool        on      = in.active && enabledFlag;
+  const bool  hold    = in.steady && enabledFlag;
   headOnly = in.headOnly;
   if(in.talk.x!=talk.x || in.talk.y!=talk.y || in.talk.z!=talk.z) {
     talk    = in.talk;
@@ -291,6 +298,19 @@ bool Gaze::update(const Input& in) {
   return changed;
   }
 
+void Gaze::syncFromSkeleton(const Matrix4x4* tr, size_t numBones) {
+  if(!valid || head>=numBones || (!headTree.empty() && headTree.back()>=numBones) ||
+     (!chestTree.empty() && chestTree.back()>=numBones) || (!waistTree.empty() && waistTree.back()>=numBones))
+    return;
+  headPos = position(tr[head]);
+  hips    = {};
+  if(lthigh<numBones && rthigh<numBones) {
+    const Vec3 f = hipsForward(position(tr[lthigh]),position(tr[rthigh]));
+    if(length(f)>1.f)
+      hips = normalize(f);
+    }
+  }
+
 void Gaze::apply(Matrix4x4* tr, size_t numBones) {
   if(!valid || head>=numBones || (!headTree.empty() && headTree.back()>=numBones) ||
      (!chestTree.empty() && chestTree.back()>=numBones) || (!waistTree.empty() && waistTree.back()>=numBones))
@@ -301,6 +321,15 @@ void Gaze::apply(Matrix4x4* tr, size_t numBones) {
     const Vec3 f = hipsForward(position(tr[lthigh]),position(tr[rthigh]));
     if(length(f)>1.f)
       hips = normalize(f);
+    }
+
+  // When gaze is completely idle (no tracking, no steady-hold, no talk head motion),
+  // headPos and hips stay current for the first active frame, while trig extraction
+  // (atan2/asin) and bone rotations are skipped.
+  if(weight<=0.f && steadyW<=0.f && !tracking && talk.x==0.f && talk.y==0.f && talk.z==0.f) {
+    parts[0] = parts[1] = parts[2] = 0;
+    error    = -1;
+    return;
     }
 
   // without a bind pose to tell: the axis of the head bone closest to the body facing, as animated;

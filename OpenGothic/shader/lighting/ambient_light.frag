@@ -8,11 +8,12 @@
 #include "scene.glsl"
 #include "common.glsl"
 #if defined(MATERIAL_MAPS) && !defined(SURFEL_GI)
-#include "lighting/material_brdf.glsl"
 #include "lighting/eye_brdf.glsl"
 #include "lighting/crown_light.glsl"
 #endif
 #if defined(MATERIAL_MAPS)
+#include "lighting/material_brdf.glsl"
+#include "lighting/skin_brdf.glsl"
 #include "lighting/hair_brdf.glsl"
 #endif
 
@@ -104,9 +105,25 @@ void main() {
   const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
   const vec4 orm  = gbufOrmMaterial(ormG, diff4.a);
   if(orm.a>0.5 && isGBufHair(diff4.a)) {
-    // Hair cards: the ORM channels are the hair's own (no metal, no map AO); the sky and the ambient light it as a
-    // matte surface of the hair's colour, the highlights belong to the sun and the lamps
-    color = linear * (scene.ambient + skyIrradiance(norm)*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * hairShade(orm.r);
+    // Hair cards and GRM2 strands: chromatic Dual-Scattering self-shadowing keeps shadowed hair rich and deep
+    // instead of chalky clay; subtle keratin sky sheen on dry hair (IOR 1.55) + crisp water-film sheen when wet.
+    const vec3  sky   = skyIrradiance(norm);
+    const vec3  ms    = hairMultiScatterTint(linear, orm.r);
+    color = linear * (scene.ambient + sky*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * ms;
+    const float hairR = hairDecodeRoughness(orm.a);
+    const float wetH  = hairWetHint(hairR);
+    const float rOcc  = mix(0.12, 1.0, orm.r * orm.r);
+    const float z     = texelFetch(gbufferDepth, fragCoord, 0).r;
+    const vec4  pos   = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
+    const vec3  view  = normalize(scene.camPos - pos.xyz/pos.w);
+    const float noV   = max(dot(norm, view), 0.0);
+    const vec3  refl  = reflect(-view, norm);
+    const float dryR  = clamp(hairR * 1.15, 0.36, 0.72);
+    const float envR  = mix(dryR, hairR, wetH);
+    const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
+    const vec3  envCol   = mix(sharpSky, sky, envR*envR);
+    const float envGain  = mix(0.24 * rOcc, 0.65 * hairShade(orm.r), wetH);
+    color += envCol * materialEnvBrdf(vec3(mix(0.042, 0.032, wetH)), envR, noV) * envGain;
     } else
   if(orm.a>0.5 && isGBufEye(diff4.a)) {
     // An eyeball (eye_brdf.glsl): the lids' shade takes all of the ambient light and of the sky's reflection - a
@@ -122,16 +139,48 @@ void main() {
     const vec4 pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
     const vec3 view = normalize(scene.camPos - pos.xyz/pos.w);
     const float noV = max(dot(norm, view), 0.0);
-    const vec3 sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflect(-view, norm), scene.sunDir) * scene.GSunIntensity;
-    eyeReflection = mix(sharpSky, sky, orm.g*orm.g) * materialEnvBrdf(vec3(EyeF0), orm.g, noV) * lid;
+    const vec3 refl = reflect(-view, norm);
+    const vec3 sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
+    // Wet tear-film sky reflection + crisp specular catchlight on the curved corneal dome:
+    // Note: main.frag applies Kaplanyan-Tokuyoshi specularAaScreen() to outOrm.g, which raises roughness
+    // on the strongly curved corneal dome from 0.03 up to ~0.14..0.24! So smoothstep(0.38, 0.10, orm.g)
+    // stays active on the glossy cornea while fading off on rougher surfaces.
+    const float wetCornea = smoothstep(0.38, 0.10, orm.g);
+    const vec3  catchDir  = normalize(vec3(scene.sunDir.x, max(scene.sunDir.y, 0.38), scene.sunDir.z));
+    const vec3  camRight  = normalize(cross(vec3(0.0, 1.0, 0.0), view));
+    // Primary sky-window catchlight at classic 10:30 o'clock on the curved corneal dome (just off pupil,
+    // low enough in elevation so BOTH eyes catch a symmetric crisp spark cleanly below the hooded upper lid!)
+    const vec3  skyDomeDir = normalize(view * 0.86 + vec3(0.0, 0.30, 0.0) - camRight * 0.24);
+    const float skyLobe   = pow(max(dot(refl, catchDir), 0.0), 160.0) * 6.0 +
+                            pow(max(dot(refl, skyDomeDir), 0.0), 220.0) * 15.0;
+    const float upMask    = smoothstep(-0.05, 0.35, refl.y);
+    const vec3  skyRefl   = mix(sharpSky, sky, orm.g*orm.g) * (1.0 + 2.0 * wetCornea * upMask);
+    // Crisp white specular glint scaled by sky irradiance (bright outdoors, dims naturally at night/indoors)
+    const vec3  glintTint = mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), 0.72);
+    const vec3  catchCol  = (sharpSky * 0.30 + glintTint) * (skyLobe * wetCornea);
+    eyeReflection = (skyRefl * materialEnvBrdf(vec3(EyeF0), orm.g, noV) + catchCol) * smoothstep(0.06, 0.35, lid);
+    } else
+  if((scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(diff4.a)) {
+    const vec3  sky      = skyIrradiance(norm);
+    const bool  ownSkin  = orm.a>0.5;
+    const float skinAo   = ownSkin ? orm.r : 1.0;
+    const vec3  dermalAo = skinMultiScatterAo(skinAo);
+    const vec3  diffuseLight = scene.ambient * mix(vec3(1.0), dermalAo, 0.35) + sky*0.8*dermalAo +
+                               (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert;
+    color = linear * diffuseLight;
+    const float z = texelFetch(gbufferDepth, fragCoord, 0).r;
+    const vec4  pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
+    const vec3  view = normalize(scene.camPos - pos.xyz/pos.w);
+    color += skinEnvSpecular(linear, sky*0.8 + scene.ambient, norm, view, orm.g, ownSkin ? orm.b : 0.0, ownSkin) * skinAo;
     } else
   if(orm.a>0.5) {
     // Map AO occludes only diffuse sky light. Screen-space visibility below
     // remains shared with the old ambient path, including inside buildings.
+    const float metal = isGBufSkin(diff4.a) ? 0.0 : orm.b;
     const vec3 sky = skyIrradiance(norm);
     const vec3 diffuseLight = scene.ambient + sky*0.8*orm.r +
                               (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert;
-    color = linear * diffuseLight * (1.0 - orm.b);
+    color = linear * diffuseLight * (1.0 - metal);
 
     const float z = texelFetch(gbufferDepth, fragCoord, 0).r;
     const vec4 pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
@@ -142,8 +191,38 @@ void main() {
     // The existing sky LUT has no roughness mips. Its diffuse convolution
     // supplies the broad lobe without another pass; split-sum attenuates it.
     const vec3 reflectedSky = mix(sharpSky, sky, orm.g*orm.g);
-    color += reflectedSky * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) *
-             materialSpecularWeight(orm.g, orm.b);
+    const bool isCloth = isGBufCloth(diff4.a);
+    const float surfW = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a) && !isCloth)
+                          ? surfaceReflWeight(orm.g, metal) : 0.0;
+    color += reflectedSky * materialEnvBrdf(materialF0(linear, metal), orm.g, noV) *
+             materialSpecularWeight(orm.g, metal) * (1.0 - surfW);
+    if(isCloth)
+      color += clothEnvSheen(linear, diffuseLight, norm, view, orm.g, clothDecodeSheen(orm.a));
+    if(!isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a) && !isCloth) {
+      // Wet glossy dielectric saliva/enamel clearcoat (e.g. teeth IOR 1.63 F0=0.057, wet gums/tongue, glazed wet surfaces):
+      // small curved oral geometry gets roughness lifted to ~0.16..0.28 by specularAaScreen and sits inside large-radius
+      // SSAO; a restrained sky-dome + key clearcoat lobe gated strictly by baked cavity AO (orm.r^2) restores authentic
+      // wet specular glints on exposed front enamel & gum meniscus while keeping deep crevices/molars dark.
+      const float wetCoat = smoothstep(0.42, 0.12, orm.g) * (1.0 - smoothstep(0.02, 0.12, metal)) * (orm.r * orm.r);
+      if(wetCoat > 0.001) {
+        const vec3  camRight = normalize(cross(vec3(0.0, 1.0, 0.0), view));
+        const vec3  keyDir   = normalize(vec3(scene.sunDir.x, max(scene.sunDir.y, 0.30), scene.sunDir.z));
+        // Gentle +14 deg sky-window reflection catches curved vertical enamel crowns & wet gums cleanly
+        const vec3  domeDir  = normalize(view * 0.95 + vec3(0.0, 0.24, 0.0) - camRight * 0.14);
+        const float rDome    = clamp(dot(reflection, domeDir), 0.0, 1.0);
+        const float rKey     = clamp(dot(reflection, keyDir), 0.0, 1.0);
+        const float broad    = (rDome > 1e-4) ? pow(rDome, 12.0) * 0.80 : 0.0;
+        const float crisp    = ((rKey  > 1e-4) ? pow(rKey,  36.0) * 2.4 : 0.0) +
+                               ((rDome > 1e-4) ? pow(rDome, 42.0) * 4.2 : 0.0);
+        const vec3  specTint = mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), 0.85);
+        const vec3  coatCol  = (sharpSky * 0.18 + specTint) * (broad + crisp);
+        // Enamel/saliva Schlick Fresnel (IOR 1.63 -> F0=0.057) without pow(<=0) so noV==1 never produces NaN!
+        const float f1       = 1.0 - clamp(noV, 0.0, 1.0);
+        const float f2       = f1 * f1;
+        const float fWet     = 0.057 + 0.943 * (f2 * f2 * f1);
+        eyeReflection += coatCol * (0.30 + 2.6 * fWet) * wetCoat;
+        }
+      }
     if(isGBufCrown(diff4.a)) {
       // A tree's crown (crown_light.glsl): the same light from behind a leaf comes through it, and the shade of
       // the crown's depth takes its share of all of it
@@ -158,11 +237,24 @@ void main() {
     {
     color = linear;
     color *= luminance(norm);
+#if defined(MATERIAL_MAPS) && !defined(SURFEL_GI)
+    if((scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u && isGBufFoliage(diff4.a) && !isGBufGrass(diff4.a) && ormG.b>0.0) {
+      // Backlit sky translucency for auto-classified trees, bushes and forest canopies (FoliageAuto),
+      // matching the remastered crown path above while leaving legacy Lambert albedo intact.
+      const float z = texelFetch(gbufferDepth, fragCoord, 0).r;
+      const vec4  pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
+      const vec3  view = normalize(scene.camPos - pos.xyz/pos.w);
+      const vec3  behind = scene.ambient + skyIrradiance(-view)*0.8 + (0.75-view.y*0.25) * NightAmbient * Fd_Lambert;
+      color += linear * FoliageThroughTint * behind * crownSkyThrough(ormG.b, norm, view);
+      }
+#endif
 #if defined(MATERIAL_MAPS) && defined(SURFEL_GI)
     const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
     const vec4 orm = gbufOrmMaterial(ormG, diff4.a);
     if(orm.a>0.5 && isGBufEye(diff4.a))
       color *= orm.r * orm.b; // the lid's shade of an eye (common.glsl, GBufEyeBit)
+    else if(orm.a>0.5 && isGBufSkin(diff4.a))
+      color *= ((scene.viewFlags2 & VF2_SKIN_SSS)!=0u ? skinMultiScatterAo(orm.r) : vec3(orm.r));
     else if(orm.a>0.5 && !isGBufHair(diff4.a))
       color *= orm.r * (1.0 - orm.b) * gbufCrownShade(ormG, diff4.a);
 #endif

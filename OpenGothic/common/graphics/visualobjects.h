@@ -9,6 +9,7 @@
 #include "meshlevels.h"
 #include "texturescreendemand.h"
 
+#include <atomic>
 #include <filesystem>
 #include <unordered_set>
 #include <map>
@@ -16,6 +17,7 @@
 
 class SceneGlobals;
 class Camera;
+class Frustrum;
 class RtScene;
 class Landscape;
 class Sky;
@@ -68,6 +70,8 @@ class VisualObjects final {
       // With the same range as before only the vertices [changedFirst, changedEnd) of the mesh are written.
       void     setDeformation(const Tempest::Vec4* vertices, size_t count, uint32_t first,
                               uint32_t changedFirst, uint32_t changedEnd);
+      // Dynamic facial wrinkle-zone weights [0..1]^4 from FaceRig::wrinkleWeights() (graphics/skinwrinkle.h).
+      void     setWrinkles(const Tempest::Vec4& weights);
       // the packed vertices of the mesh this object draws: [first, end)
       std::pair<uint32_t,uint32_t> vertexRange() const;
       void     startMMAnim (std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly = false);
@@ -80,6 +84,7 @@ class VisualObjects final {
       Tempest::Matrix4x4 position() const;
       const StaticMesh*  mesh()     const;
       std::pair<uint32_t,uint32_t> meshSlice() const;
+      uint32_t           bucketId() const;
 
       private:
       VisualObjects* owner = nullptr;
@@ -89,12 +94,13 @@ class VisualObjects final {
     VisualObjects(const SceneGlobals& globals, const std::pair<Tempest::Vec3, Tempest::Vec3>& bbox);
     ~VisualObjects();
 
-    Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOffset, size_t iboLength, bool staticDraw);
+    Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOffset, size_t iboLength, bool staticDraw,
+               uint32_t subIndex = uint32_t(-1));
     Item   get(const AnimMesh& mesh,   const Material& mat, size_t iboOff, size_t iboLen, const InstanceStorage::Id& anim);
     // texturePosition: a landscape package's chunk; texel: its triangles' UV density and world bounds
     Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster, DrawCommands::Type type,
                const Tempest::Vec3* texturePosition = nullptr, const TexelDensity* texel = nullptr,
-               std::span<const PackedMesh::ClusterLevel> levels = {});
+               std::span<const PackedMesh::ClusterLevel> levels = {}, uint32_t pagedMaterial = uint32_t(-1));
     // All Items referencing the mesh must have been released first.
     void   invalidate(const StaticMesh& mesh);
     void   setTextureResidency(ChunkResidency* residency);
@@ -121,19 +127,26 @@ class VisualObjects final {
     const DrawClusters& clusters()     const { return clustersMem; }
     const DrawCommands& drawCommands() const { return drawCmd; }
     const DrawBuckets&  drawBuckets()  const { return bucketsMem; };
+    uint64_t            vsmStaticRev() const { return vsmStaticRev_.load(std::memory_order_relaxed); }
 
-    void preFrameUpdate ();
+    void preFrameUpdate (uint8_t fId);
     void prepareGlobals (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void postFrameupdate();
 
-    void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false);
+    void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
+                         bool visBufferActive = false, bool skipVisEligible = false);
     DrawCommands& treeHistoryCommands() { return drawCmd; }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions);
-    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All,
+                         const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t vsmClusterCount() const { return drawCmd.clusterCount(); }
 
     void drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    bool hasVisibleWater(const Frustrum& fr);
     void drawWater      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, DrawCommands::HistoryDraw history);
     enum class BenchImpostors { Auto, Force, Off };
@@ -143,7 +156,8 @@ class VisualObjects final {
     static std::optional<float> benchShadowNearPx;
     void logVsmShadowProbe(uint64_t frameNo) const;
     void drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int layer);
-    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void drawHiZ        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
 
     // The objects marked since the last frame into their slots of `out`, then the frame's upload and TLAS build
@@ -199,6 +213,7 @@ class VisualObjects final {
       InstanceStorage::Id objDeform;
       uint32_t            deformCount = 0;
       uint32_t            deformFirst = 0;  // the packed vertex objDeform starts at
+      uint32_t            wrinkleBits = 0;  // packed 4x7-bit wrinkle weights (SkinWrinkle::packWeights)
 
       DrawCommands::Type  type      = DrawCommands::Type::Landscape;
       uint32_t            iboOff    = 0;
@@ -207,6 +222,9 @@ class VisualObjects final {
       DrawBuckets::Id     bucketId;
       uint16_t            cmdId     = uint16_t(-1);
       uint16_t            impostorShadowCmd = uint16_t(-1);
+      uint16_t            pagedMainCmdId    = uint16_t(-1);
+      uint32_t            pagedInstanceId   = uint32_t(-1);
+      uint32_t            pagedPayloadReserve = 0;
       uint32_t            clusterId = 0;
       uint32_t            clusterCount = 1;
       uint64_t            timeShift = 0;
@@ -221,6 +239,13 @@ class VisualObjects final {
       uint8_t             strandLevel    = 0;    // ...the level: 2^(-level/8) of the list
       bool                tree           = false; // a tree in the wind: its sphere follows the wind's fade
       uint16_t            treeFade       = 0;     // ...the fade its sphere is grown by now (preFrameUpdateTrees)
+      // the fade's interval cache (foliagefadeinterval.h): the distance range where treeFade holds and the inputs
+      // it was derived from; fadeBound is re-evaluated only when the distance leaves the range or an input changes
+      float               fadeReach      = -1;
+      float               fadeScale      = -1;
+      float               fadePx         = -1;
+      float               fadeLo         = 0;
+      float               fadeHi         = 0;
       uint8_t             levelSub       = NoLevels; // its submesh of a mesh with levels of detail (meshlevels.h)
       MeshLevels::Selection level;                // ...the stage selected for this instance, 0 the mesh itself
       uint8_t             shadowLevel    = 0;
@@ -232,9 +257,18 @@ class VisualObjects final {
       uint16_t            bandCmd        = uint16_t(-1);
       uint32_t            bandReserve    = 0;
       uint32_t            bandWord       = 0;
+      // the level selection cache (preFrameUpdateLevels): the scene key and transform stamp of the last full
+      // selection, the deform count it was computed with and the heights the band replay takes;
+      // posStamp grows at setObjMatrix/setAsGhost
+      uint32_t            posStamp       = 0;
+      uint64_t            lodKey         = 0;
+      uint32_t            lodDeform      = 0;
+      float               lodHeight      = 0;
+      float               lodShadowHeight = 0;
       bool                clusterLod     = false;
       bool                isGhost       = false;
       bool                visible       = true;
+      bool                vsmDynamic    = false;
       Resources::TextureCategory textureCategory = Resources::TextureCategory::Dynamic;
       bool                textureDemand = false;
       bool                textureChunkRegistered = false;
@@ -275,6 +309,9 @@ class VisualObjects final {
     void     freeLevelBand(Object& obj);
     uint32_t updateLevelBand(Object& obj, float height, float shadowHeight, bool shadowLevels, bool fullShadows,
                              MeshLevels::Selection& level, uint8_t& shadowLevel, bool& shadowCoarse);
+    // Builds the impostor instances of impostorDraws and uploads impostorBuffer[fId]; drawImpostors reads only
+    // the published runs and the buffer
+    void     prepareImpostors(uint8_t fId);
     void     drawImpostors(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool history);
     // the meshlets the object's cluster draws while visible: [first, first+count) of its bucket's mesh
     std::pair<uint32_t,uint32_t> drawnMeshlets(Object& obj);
@@ -302,9 +339,9 @@ class VisualObjects final {
     void     scheduleTexture(Object& object, size_t id, double expiry);
     void     unscheduleTexture(Object& object);
 
-    uint32_t clusterId(const PackedMesh::Cluster* cx, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId,
+    uint32_t clusterId(const PackedMesh::Cluster* cx, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId,
                        uint16_t commandId, std::span<const PackedMesh::ClusterLevel> levels, uint32_t instanceId = uint32_t(-1));
-    uint32_t clusterId(const DrawBuckets::Bucket& bucket, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId, uint16_t commandId);
+    uint32_t clusterId(const DrawBuckets::Bucket& bucket, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId, uint16_t commandId);
 
     void     startMMAnim(size_t i, std::string_view animName, float intensity, uint64_t timeUntil, bool freeOnly);
     void     setMMShape (size_t i, std::string_view animName, uint32_t frame0, uint32_t frame1, float alpha, float intensity);
@@ -313,27 +350,64 @@ class VisualObjects final {
     auto     morphSlot  (Object& obj) -> MorphAnim&;
     void     setAsGhost(size_t i, bool g);
 
-    void     updateInstance(size_t id, Tempest::Matrix4x4* pos = nullptr);
+    void     updateInstance(size_t id, Tempest::Matrix4x4* pos = nullptr, bool skipClusterPos = false);
+    static bool gpuWindEnabled();
+    static uint32_t packGpuWind(asset::AnimationType mode, float intensity);
+    bool     canUseGpuWind(Object& obj) const;
+    void     syncWindState(size_t id);
     // Marks the object for the ray scene: its slot takes the object's state when the frame is built
     void     updateRtAs(size_t id);
     void     updateRtSlot(RtScene& out, Object& obj);
+    void     bumpVsmStaticRev() { vsmStaticRev_.fetch_add(1u, std::memory_order_relaxed); }
 
     void     dbgDraw(Tempest::Painter& p, Tempest::Vec2 wsz, const Camera& cam, const DrawClusters::Cluster& cx);
     void     dbgDrawBBox(Tempest::Painter& p, Tempest::Vec2 wsz, const Camera& cam, const DrawClusters::Cluster& c);
 
     const SceneGlobals&        scene;
+    std::atomic<uint64_t>      vsmStaticRev_{1u};
 
     InstanceStorage            instanceMem;
     DrawBuckets                bucketsMem;
     DrawClusters               clustersMem;
     DrawCommands               drawCmd;
 
+    struct WindEntry final {
+      uint32_t      id        = 0;
+      Tempest::Vec3 center;
+      float         radius    = 0.f;
+      bool          hasBounds = false;
+      };
+
     std::vector<Object>        objects;
     std::unordered_set<size_t> objectsWind;
+    std::vector<WindEntry>     windEntries; // dense sorted cache of objectsWind + precomputed world bounds
+    bool                       windEntriesDirty = true;
     std::unordered_set<size_t> objectsMorph;
     std::unordered_set<size_t> objectsStrand;
     std::unordered_set<size_t> objectsTree;
     std::unordered_set<size_t> objectsLevels;
+    std::unordered_set<size_t> objectsWater;
+    // Dense iteration caches of the two sets (reports/engine/2026-11-27-instance-management, next cycle): the sets
+    // stay the membership truth; the sorted id vectors give the frame loops sequential access to objects[] instead
+    // of a pointer chase through scattered set nodes and random object slots. Rebuilt only when membership changes.
+    std::vector<size_t>      treeIds;
+    std::vector<size_t>      levelsIds;
+    std::vector<size_t>      waterIds;
+    bool                     treeIdsDirty   = true;
+    bool                     levelsIdsDirty = true;
+    bool                     waterIdsDirty  = true;
+    // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
+    uint32_t               lodSceneKey = 1;
+    struct LodSceneInputs {
+      Tempest::Vec3 cam;
+      float    py      = 0;
+      int      resY    = 0;
+      float    nearPx  = 0;
+      float    probePx = 0;
+      uint32_t flags   = 0;
+      bool operator==(const LodSceneInputs&) const = default;
+      };
+    LodSceneInputs         lodScenePrev;
     struct ShadowProbe {
       uint32_t coarseTrees = 0, changedTrees = 0;
       uint64_t coarseMeshlets = 0, coarseTriangles = 0;
@@ -348,6 +422,15 @@ class VisualObjects final {
     std::vector<size_t>           impostorDraws;
     std::vector<ImpostorInstance> impostorInstances;
     Tempest::StorageBuffer       impostorBuffer[Resources::MaxFramesInFlight];
+    // Published impostor runs of the frame being recorded (prepareImpostors): one per mesh, its instance range in
+    // impostorBuffer[fId], the push and the texture handles by value (ref-counted), as DrawBuckets::BucketPub
+    struct ImpostorPub {
+      Tempest::Vec4      push;
+      Tempest::Texture2d tex[3];
+      size_t             first = 0, count = 0;
+      bool               joint = false;
+      };
+    std::vector<ImpostorPub>      impostorPub[Resources::MaxFramesInFlight];
     std::unordered_set<size_t> objectsFree;
     mutable std::recursive_mutex textureSync;
     ChunkResidency*            textureResidency = nullptr;

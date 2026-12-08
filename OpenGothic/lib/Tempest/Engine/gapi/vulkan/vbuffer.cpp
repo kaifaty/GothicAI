@@ -88,6 +88,18 @@ void VBuffer::read(void* out, size_t off, size_t size) {
   stage.read(out,0,size);
   }
 
+void* VBuffer::mappedData() {
+  if(alloc==nullptr || page.page==nullptr || !page.page->hostVisible)
+    return nullptr;
+  return alloc->mappedData(*this);
+  }
+
+void VBuffer::flushMapped(size_t off, size_t size) {
+  if(alloc==nullptr || page.page==nullptr || !page.page->hostVisible)
+    return;
+  alloc->flushMapped(*this,off,size);
+  }
+
 void VBuffer::fill(uint32_t data, size_t off, size_t size) {
   auto& dx = *alloc->device();
 

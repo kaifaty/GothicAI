@@ -74,8 +74,10 @@ void VisualObjects::allocLevelBand(Object& obj) {
   obj.bandCluster  = clustersMem.alloc(*obj.bucketId, obj.iboOff/PackedMesh::MaxInd, 0, obj.bucketId.toInt(), obj.bandCmd);
   auto& band = clustersMem[obj.bandCluster];
   band.instanceId = obj.bandInstance.offsetId<InstanceDesc>();
-  band.shadowCommandId = clustersMem[obj.clusterId].shadowCommandId & 0xFFFF0000u;
-  band.historyGeneration |= clustersMem[obj.clusterId].historyGeneration & DrawClusters::HistoryStatic;
+  if(const uint32_t flags = clustersMem.shadow(obj.clusterId).commandId & 0xFFFF0000u)
+    clustersMem.setShadow(obj.bandCluster, {0, 0, flags});
+  if((clustersMem.history(obj.clusterId) & DrawClusters::HistoryStatic)!=0)
+    clustersMem.setHistoryStatic(obj.bandCluster);
   drawCmd.addClusters(obj.bandCmd, reserve);
   }
 
@@ -99,7 +101,8 @@ uint32_t VisualObjects::updateLevelBand(Object& obj, float height, float shadowH
   const size_t count = std::min(mesh.levels.size(), MeshLevels::MaxLevels);
   const bool scale = FoliageTree::isTree(obj.bucketId->mat.foliage);
   const auto& own = clustersMem[obj.clusterId];
-  const bool treeStats = (own.shadowCommandId & (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0;
+  const bool treeStats = (clustersMem.shadow(obj.clusterId).commandId &
+                          (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0;
   uint32_t sunFlags = 0, coarseSunFlags = 0;
   TreeLevelBand::Pick main, shadow;
   if(!obj.isGhost && !level.impostor()) {
@@ -146,26 +149,28 @@ uint32_t VisualObjects::updateLevelBand(Object& obj, float height, float shadowH
   auto        next = clustersMem[obj.bandCluster];
   next.pos = own.pos;
   next.r   = own.r;
-  next.meshletCount = next.shadowMeshletCount = 0;
+  next.meshletCount = 0;
+  auto nextShadow = clustersMem.shadow(obj.bandCluster);
+  nextShadow.firstMeshlet = 0;
+  nextShadow.meshletCount = 0;
   if(word!=0 && obj.visible) {
     const auto coarseShadow = mesh.levelMeshlets(obj.iboOff, obj.iboLen, shadow.active() ? shadow.coarse : count);
     const auto coarseMain   = main.active() ? mesh.levelMeshlets(obj.iboOff, obj.iboLen, main.coarse) : coarseShadow;
     next.firstMeshlet       = coarseMain.first;
     next.meshletCount       = coarseMain.second;
-    next.shadowFirstMeshlet = coarseShadow.first;
-    next.shadowMeshletCount = coarseShadow.second;
+    nextShadow.firstMeshlet = coarseShadow.first;
+    nextShadow.meshletCount = coarseShadow.second;
     const uint32_t treeClass = !treeStats ? 0 :
                                (scale && shadowLevels ? DrawClusters::ShadowCoarse : DrawClusters::ShadowVisual);
-    next.shadowCommandId    = obj.bandCmd | treeClass | coarseSunFlags;
+    nextShadow.commandId    = obj.bandCmd | treeClass | coarseSunFlags;
     }
   auto& band = clustersMem[obj.bandCluster];
-  if(std::memcmp(&band, &next, sizeof(next))==0)
-    return sunFlags;
-  if(band.firstMeshlet!=next.firstMeshlet || band.meshletCount!=next.meshletCount) {
-    constexpr auto typeMask = DrawClusters::HistoryStatic;
-    next.historyGeneration = (next.historyGeneration & typeMask) | ((next.historyGeneration+1) & ~typeMask);
+  if(std::memcmp(&band, &next, sizeof(next))!=0) {
+    if(band.firstMeshlet!=next.firstMeshlet || band.meshletCount!=next.meshletCount)
+      clustersMem.bumpHistory(obj.bandCluster);
+    band = next;
+    clustersMem.markClusters(obj.bandCluster);
     }
-  band = next;
-  clustersMem.markClusters(obj.bandCluster);
+  clustersMem.setShadow(obj.bandCluster, nextShadow);
   return sunFlags;
   }

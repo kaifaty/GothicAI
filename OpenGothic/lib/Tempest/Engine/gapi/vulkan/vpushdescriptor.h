@@ -31,6 +31,9 @@ class VPushDescriptor {
     void            onNextCmdChunk();
 
     void            pushHeap(VkCommandBuffer cmd, uint32_t* indices, const PushBlock& pb, const LayoutDesc& lay, const Bindings& binding);
+    void            pushDirect(VkCommandBuffer cmd, VkPipelineBindPoint bindPoint, VkPipelineLayout pLay,
+                               const LayoutDesc& lay, const Bindings& binding, uint32_t mask);
+    VkDescriptorSet push(VkDescriptorSetLayout dLay, const LayoutDesc& lay, const Bindings& binding);
     VkDescriptorSet push(const PushBlock &pb, const LayoutDesc& lay, const Bindings& binding);
 
     static void     write(VDevice &dev, VkWriteDescriptorSet &wx, WriteInfo &infoW, uint32_t dstBinding,

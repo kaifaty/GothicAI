@@ -28,8 +28,10 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/data");
   fout.write(npcInstanceSymbol,*hnpc);
   fout.write(body,head,vHead,vTeeth,bdColor,vColor,bdFatness);
-  if(meleeKnockdown)
-    fout.write(meleeSavePosition.x,meleeSavePosition.y,meleeSavePosition.z,angle,sz);
+  const bool transientFall = isLiveRagdollFall();
+  const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition : meleeSavePosition;
+  if(transientFall)
+    fout.write(transientPos.x,transientPos.y,transientPos.z,angle,sz);
   else
     fout.write(x,y,z,angle,sz);
   fout.write(wlkMode,trGuild,talentsSk,talentsVl,refuseTalkMilis);
@@ -62,7 +64,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   fout.write(invTorch);
   fout.write(isUsingTorch());
 
-  Vec3 phyPos = meleeKnockdown ? meleeSavePosition : physic.position();
+  Vec3 phyPos = transientFall ? transientPos : physic.position();
   fout.write(phyPos);
 
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/visual");
@@ -75,17 +77,18 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   // Optional independent entry: the old NPC/visual byte layouts remain readable.
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll");
   RagdollSave::Snapshot state;
-  state.legacyDown = !meleeKnockdown && (ragdollLegacyDown || ragdollRecovering);
-  if(!meleeKnockdown)
-    state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state()) : ragdollDormant;
+  state.legacyDown = !transientFall && (ragdollLegacyDown || ragdollRecovering);
+  if(!transientFall)
+    state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state())
+                         : (ragdollState ? ragdollState->dormant : std::optional<Ragdoll::State>());
   RagdollSave::save(fout,state);
-  if(!meleeKnockdown) {
+  if(!transientFall) {
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-recovery");
     visual.pose().saveRagdollRecovery(fout);
     }
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-quest-return");
   auto savedReturn = ragdollQuestReturn;
-  if(meleeKnockdown) {
+  if(transientFall) {
     savedReturn.armed = false;
     savedReturn.hazards = 0;
     }
@@ -134,11 +137,12 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   meleeChargeReleased = false;
   meleePosture.reset();
   meleeKnockdown = false;
+  highFallRagdoll = false;
   meleeGetupForced = false;
   meleeFallTick = meleeRiseTick = 0;
   meleeSlowSince = 0;
   releaseRagdoll(false);
-  ragdollDormant.reset();
+  clearRagdollDormant();
   ragdollRecovering = false;
   ragdollHasLastPosition = false;
   ragdollLastVelocity = {};
@@ -155,6 +159,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   owner.rules().bindNpc(hnpc);
 
   fin.read(x,y,z,angle,sz);
+  owner.noteNpcCellChange(*this);
+  owner.noteNpcInstanceChange(*this);
   loadedFpPosition = position();
   loadedFpReferences = true;
   resetCharacterVisualHeight();
@@ -222,6 +228,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
 
   fin.setEntry("worlds/",fin.worldName(),directory,id,"/visual");
   visual.load(fin,*this);
+  if(visual.visualSkeleton()==nullptr && !physic.hasBody() && owner.physic()!=nullptr)
+    setPhysic(owner.physic()->addGhostObj(nullptr));
   physic.setPosition(phyPos);
 
   setVisualBody(vHead,vTeeth,vColor,bdColor,body,head);
@@ -256,17 +264,17 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
     if(RagdollSave::load(fin,state)) {
       ragdollLegacyDown = state.legacyDown;
       if(state.body && isDown())
-        ragdollDormant = std::move(state.body);
+        ensureRagdollState().dormant = std::move(state.body);
       if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-recovery")) {
         try {
           visual.pose().loadRagdollRecovery(fin);
-          ragdollRecovering = !ragdollDormant && visual.pose().isRagdollBlending();
+          ragdollRecovering = !hasRagdollDormant() && visual.pose().isRagdollBlending();
           } catch(const std::exception& e) {
           visual.pose().clearRagdollPose();
           Log::e("ragdoll recovery load: ",e.what());
           }
         }
-      if(ragdollDormant && Settings::physicsFlags().ragdoll)
+      if(hasRagdollDormant() && Settings::physicsFlags().ragdoll)
         prepareRagdoll();
       else if(visual.pose().isRagdollBlending())
         updateAnimation(0,true); // Optional recovery must be visible before the first loaded frame.
@@ -370,7 +378,8 @@ void Npc::loadAiState(Serialize& fin) {
   fin.read(aiState.funcIni,aiState.funcLoop,aiState.funcEnd,aiState.sTime,aiState.eTime,aiState.started,aiState.loopNextTime);
   fin.read(aiPrevState);
 
-  aiState.hint = aiState.funcIni.isValid() ? owner.rules().aiState(aiState.funcIni).name() : "";
+  aiState.setHint(aiState.funcIni.isValid() ? owner.rules().aiState(aiState.funcIni).name() : "");
+  refreshAiStateStatus();
 
   aiQueue.load(fin,owner);
   aiQueueOverlay.load(fin,owner);

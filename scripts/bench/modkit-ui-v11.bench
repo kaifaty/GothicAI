@@ -1,0 +1,57 @@
+# Mod-UI v1.1-v1.4 verification: In-Game Mod Hub (3D icon preview, Settings & Keys, Loaded Mods), F6 hotkey launch, Forgemaster Codex 3 tabs, and persistent HUD.
+# Run via: python3 scripts/check_modkit_ui.py
+# @timeout 180
+seed 42
+overlay off
+cheat god
+set time 10 2
+goto NW_CITY_SMITH_ANVIL
+give ItMiSwordRaw 2
+wait 300
+ui on
+modui craft-open BSANVIL
+wait 250
+modui craft-exec
+wait 250
+modui craft-close
+modui equip-mod ember_smithing:ember_blade
+wait 250
+modui hub-open
+wait 400
+modui panel-status require-preview
+shot mod_hub_panels
+wait 150
+modui panel-change hub_tab settings
+wait 250
+shot mod_hub_settings
+wait 150
+modui panel-change hub_tab mods
+wait 250
+shot mod_hub_mods
+wait 150
+modui panel-action close
+wait 200
+modui hotkey F6
+wait 550
+modui panel-status require-preview
+shot mod_panel_v11
+wait 150
+modui panel-change active_tab forge_tune
+wait 150
+modui panel-change ember_sparks true
+modui panel-change target_temp 760
+modui panel-change blade_note Dragonfire
+wait 250
+shot mod_panel_v12_tuning
+wait 150
+modui panel-change active_tab codex
+wait 150
+modui panel-change codex_entry tempering
+wait 250
+shot mod_panel_v12_list
+wait 150
+modui panel-action close
+wait 400
+modui hud-status require-active
+shot mod_hud_v11
+wait 200

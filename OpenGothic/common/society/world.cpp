@@ -1,6 +1,8 @@
 #include "core.h"
 
 #include <rapidjson/document.h>
+#include <rapidjson/writer.h>
+#include <rapidjson/stringbuffer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_set>
 
 namespace Society {
 namespace {
@@ -781,13 +784,22 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
 // What the config gives this world: the state rows, each person's decay by traits and guild, the object kinds.
 void applyConfig(World& w, const std::unordered_map<std::string,std::vector<uint8_t>>& cards) {
   const auto& c = w.config;
+  const size_t n = w.npcs.size(), scales = c.scales.size(), needs = c.needs.size();
   w.stateRow.assign(w.stateNames.size(),NoState);
+  w.stateFillMask.assign(w.stateNames.size(),0u);
   for(size_t i=0; i<w.stateNames.size(); ++i) {
     const auto it = std::lower_bound(c.states.name.begin(),c.states.name.end(),w.stateNames[i]);
-    if(it!=c.states.name.end() && *it==w.stateNames[i])
-      w.stateRow[i] = uint16_t(it-c.states.name.begin());
+    if(it!=c.states.name.end() && *it==w.stateNames[i]) {
+      const uint16_t row = uint16_t(it-c.states.name.begin());
+      w.stateRow[i] = row;
+      uint64_t mask = 0;
+      const size_t lim = std::min<size_t>(needs,64);
+      for(size_t k=0; k<lim; ++k)
+        if(c.states.fill[size_t(row)*needs+k]>0)
+          mask |= uint64_t(1u)<<k;
+      w.stateFillMask[i] = mask;
+      }
     }
-  const size_t n = w.npcs.size(), scales = c.scales.size(), needs = c.needs.size();
   w.npcCard.assign(n,0);
   w.npcScale.assign(n*scales,uint8_t(c.middle));
   w.npcDecay.assign(n*needs,0.0);
@@ -1015,7 +1027,40 @@ uint16_t startStateAt(const World& w, uint32_t npc, Time t) {
   return start;
   }
 
-World parseWorld(std::string_view json, std::string_view config, const std::filesystem::path& configDir) {
+namespace {
+
+void groupRoutines(rapidjson::Document& doc, DistrictResidents& rows) {
+  array(doc,"npcs");
+  auto& list=doc["npcs"];
+  std::unordered_map<std::string,uint32_t> clocks;
+  std::unordered_set<std::string> keys;
+  Value compact(rapidjson::kArrayType);
+  for(auto& row:list.GetArray()) {
+    const auto key=str(row,"key");
+    need(keys.insert(key).second,"duplicate resident key "+key);
+    rapidjson::StringBuffer buf;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
+    writer.StartObject();
+    for(const auto& field:row.GetObject())
+      if(std::string_view(field.name.GetString(),field.name.GetStringLength())!="key") {
+        field.name.Accept(writer);
+        field.value.Accept(writer);
+        }
+    writer.EndObject();
+    const auto [it,inserted]=clocks.try_emplace(std::string(buf.GetString(),buf.GetSize()),compact.Size());
+    if(inserted) {
+      rows.first.push_back(uint32_t(rows.key.size()));
+      rows.count.push_back(0);
+      compact.PushBack(row,doc.GetAllocator());
+      }
+    ++rows.count[it->second];
+    rows.clock.push_back(it->second);
+    rows.key.push_back(key);
+    }
+  list.Swap(compact);
+  }
+
+World parseExport(std::string_view json, DistrictResidents* rows) {
   World w;
   try {
     rapidjson::Document doc;
@@ -1028,12 +1073,28 @@ World parseWorld(std::string_view json, std::string_view config, const std::file
     readPoints(w,doc);
     readEdges(w,doc);
     readObjects(w,doc);
+    if(rows!=nullptr) {
+      groupRoutines(doc,*rows);
+      w.exportHash=fnv1a64("routine-district-1",w.exportHash);
+      }
     readNpcs(w,doc);
     buildTimelines(w);
     }
   catch(const Bad& e) {
     throw std::runtime_error(std::string("society-world: ")+e.what());
     }
+  return w;
+  }
+
+}
+
+World parseRoutineDistrict(std::string_view json, DistrictResidents& residents) {
+  residents={};
+  return parseExport(json,&residents);
+  }
+
+World parseWorld(std::string_view json, std::string_view config, const std::filesystem::path& configDir) {
+  auto w=parseExport(json,nullptr);
   if(config.empty())
     return w;
   try {

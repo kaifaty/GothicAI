@@ -18,6 +18,7 @@
 #include "graphics/clusterlodrender.h"
 #include "graphics/drawcommands.h"
 #include "graphics/renderer.h"
+#include "graphics/riverflow.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/skeleton.h"
 #include "world/chunkresidency.h"
@@ -917,6 +918,163 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     // ssao study <bits>: for shots of one frame (reports/engine/2026-11-13-ssao-behind-camera): 1 the samples behind
     // the camera are read off the screen as before 2026-11-13, 2 the frame is the occlusion alone (red); 0 the game's
     Renderer::benchSsaoStudy = uint32_t(std::clamp(int(num(a,2,0)), 0, 3));
+    }
+  else if(c=="tonemap" && a.size()>1) {
+    // tonemap aces|agx|agx-base|neutral|default: switch display tonemapper live for same-frame A/B shots
+    Tonemap::Mode m = Tonemap::Mode::Aces;
+    if(a[1]=="default")
+      Renderer::benchTonemapMode = -1;
+    else if(Tonemap::parseMode(a[1], m))
+      Renderer::benchTonemapMode = int32_t(m);
+    }
+  else if(c=="reflections" && a.size()>1) {
+    // reflections auto|rt|hybrid|ssr|sky|default: switch water reflection mode live for same-frame A/B shots
+    Reflections::Mode m = Reflections::Mode::Auto;
+    if(a[1]=="default")
+      Renderer::benchReflectionsMode = -1;
+    else if(Reflections::parseMode(a[1], m))
+      Renderer::benchReflectionsMode = int32_t(m);
+    }
+  else if(c=="grading" && a.size()>1) {
+    // grading off|natural|gothic|vivid|default: switch color grading profile live for same-frame A/B shots
+    Grading::Mode m = Grading::Mode::Natural;
+    if(a[1]=="default")
+      Renderer::benchGradingMode = -1;
+    else if(Grading::parseMode(a[1], m))
+      Renderer::benchGradingMode = int32_t(m);
+    }
+  else if(c=="dof" && a.size()>1) {
+    // dof off|dialog|on|default [focusCm] [strength]: control dialogue DoF live for A/B shots
+    Dof::Mode m = Dof::Mode::Dialog;
+    if(a[1]=="default") {
+      Renderer::benchDofMode     = -1;
+      Renderer::benchDofFocusCm  = 0.f;
+      Renderer::benchDofStrength = 1.f;
+      }
+    else if(Dof::parseMode(a[1], m)) {
+      Renderer::benchDofMode     = int32_t(m);
+      Renderer::benchDofFocusCm  = a.size()>2 ? std::max(0.f, num(a, 2, 0.f)) : 0.f;
+      Renderer::benchDofStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.1f, 2.5f) : 1.f;
+      }
+    }
+  else if(c=="motionblur" && a.size()>1) {
+    // motionblur off|object|on|default [strength]: control motion blur live for A/B shots
+    MotionBlur::Mode mode = MotionBlur::Mode::Full;
+    float            str  = 1.f;
+    if(a[1]=="default") {
+      Renderer::benchMotionBlur         = -1;
+      Renderer::benchMotionBlurStrength = 1.f;
+      }
+    else if(MotionBlur::parseSwitch(a[1], mode, str)) {
+      Renderer::benchMotionBlur         = int32_t(mode);
+      Renderer::benchMotionBlurStrength = (mode!=MotionBlur::Mode::Off && a.size()>2)
+                                              ? std::clamp(num(a, 2, str), 0.1f, 2.5f)
+                                              : str;
+      }
+    }
+  else if(c=="sss" && a.size()>1) {
+    // sss off|on|default [widthCm] [strength]: control skin SSS live for same-frame A/B shots
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchSkinSss         = -1;
+      Renderer::benchSkinSssWidthCm  = SkinSss::DefaultWidthCm;
+      Renderer::benchSkinSssStrength = SkinSss::DefaultStrength;
+      }
+    else if(SkinSss::parseSwitch(a[1], on)) {
+      Renderer::benchSkinSss         = on ? 1 : 0;
+      Renderer::benchSkinSssWidthCm  = a.size()>2 ? std::clamp(num(a, 2, SkinSss::DefaultWidthCm), 0.2f, 6.0f) : SkinSss::DefaultWidthCm;
+      Renderer::benchSkinSssStrength = a.size()>3 ? std::clamp(num(a, 3, SkinSss::DefaultStrength), 0.f, 2.f) : SkinSss::DefaultStrength;
+      }
+    }
+  else if(c=="rain" && a.size()>1) {
+    // rain <0..1|off|light|heavy|default>: live rain intensity & wetness override for A/B bench shots
+    float lvl = 0.f;
+    if(a[1]=="default")
+      Renderer::benchRain = -1.f;
+    else if(Wetness::parseLevel(a[1], lvl))
+      Renderer::benchRain = lvl;
+    }
+  else if(c=="wet" && a.size()>1) {
+    // wet <0..1|off|light|heavy|default>: direct surface wetness override (e.g. `rain 0` + `wet 1` for still puddles)
+    float lvl = 0.f;
+    if(a[1]=="default")
+      Renderer::benchWetness = -1.f;
+    else if(Wetness::parseLevel(a[1], lvl))
+      Renderer::benchWetness = lvl;
+    }
+  else if(c=="pom" && a.size()>1) {
+    // pom off|on|default [scaleMul]: live height-map POM toggle & scale multiplier for A/B bench shots
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchParallax         = -1;
+      Renderer::benchParallaxScaleMul = 1.f;
+      }
+    else if(Parallax::parseSwitch(a[1], on)) {
+      Renderer::benchParallax         = on ? 1 : 0;
+      Renderer::benchParallaxScaleMul = a.size()>2 ? std::clamp(num(a, 2, 1.f), 0.f, 4.f) : 1.f;
+      }
+    }
+  else if(c=="volfog" && a.size()>1) {
+    // volfog off|on|default [densityMul]: live volumetric point-light fog toggle & multiplier for A/B bench shots
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchVolumetricLights = -1;
+      Renderer::benchVolumetricScale  = 1.f;
+      }
+    else if(VolumetricLights::parseSwitch(a[1], on)) {
+      Renderer::benchVolumetricLights = on ? 1 : 0;
+      Renderer::benchVolumetricScale  = a.size()>2 ? std::clamp(num(a, 2, 1.f), 0.f, 6.f) : 1.f;
+      }
+    }
+  else if(c=="clouds" && a.size()>1) {
+    // clouds off|on|default [coverage]: live volumetric 3D clouds toggle & optional coverage override [0..1]
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchVolumetricClouds = -1;
+      Renderer::benchCloudCoverage    = -1.f;
+      }
+    else if(VolumetricClouds::parseSwitch(a[1], on)) {
+      Renderer::benchVolumetricClouds = on ? 1 : 0;
+      Renderer::benchCloudCoverage    = a.size()>2 ? std::clamp(num(a, 2, -1.f), 0.f, 1.f) : -1.f;
+      }
+    }
+  else if(c=="shore" && a.size()>1) {
+    // shore off|on|default: live water shoreline foam, caustics & wet shore band toggle for A/B bench shots
+    bool on = true;
+    if(a[1]=="default")
+      Renderer::benchWaterShore = -1;
+    else if(WaterShore::parseSwitch(a[1], on))
+      Renderer::benchWaterShore = on ? 1 : 0;
+    }
+  else if(c=="landscapeblend" && a.size()>1) {
+    // landscapeblend off|cliff|seam|on|default: live landscape height-blend & cliff projection toggle
+    LandscapeBlend::Mode mode = LandscapeBlend::Mode::Full;
+    if(a[1]=="default")
+      Renderer::benchLandscapeBlend = -1;
+    else if(LandscapeBlend::parseMode(a[1], mode))
+      Renderer::benchLandscapeBlend = int32_t(mode);
+    }
+  else if(c=="waterfall" && a.size()>1) {
+    // waterfall off|on|default | waterfall flipbook off|on|default
+    bool on = true;
+    if(a[1]=="flipbook" && a.size()>2) {
+      if(a[2]=="default")
+        Renderer::benchWaterfallFlipbook = -1;
+      else if(Waterfalls::parseSwitch(a[2], on))
+        Renderer::benchWaterfallFlipbook = on ? 1 : 0;
+      }
+    else if(a[1]=="default")
+      Renderer::benchWaterfalls = -1;
+    else if(Waterfalls::parseSwitch(a[1], on))
+      Renderer::benchWaterfalls = on ? 1 : 0;
+    }
+  else if(c=="river" && a.size()>1) {
+    // river off|on|default
+    bool on = true;
+    if(a[1]=="default")
+      Renderer::benchRiverFlow = -1;
+    else if(RiverFlow::parseSwitch(a[1], on))
+      Renderer::benchRiverFlow = on ? 1 : 0;
     }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded

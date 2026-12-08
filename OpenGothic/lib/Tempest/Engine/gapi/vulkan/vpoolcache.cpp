@@ -41,6 +41,47 @@ static ShaderReflection::LayoutDesc descriptorPart(ShaderReflection::LayoutDesc 
   return layout;
   }
 
+static uint64_t hashMix(uint64_t h, uint64_t v) {
+  h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+  return h;
+  }
+
+static uint64_t hashBindings(VkDescriptorSetLayout dLay, const Bindings& b, uint32_t active) {
+  uint64_t h = hashMix(uint64_t(dLay), uint64_t(b.array & active) | (uint64_t(active) << 32));
+  for(uint32_t mask=active; mask!=0; mask &= mask-1) {
+    const auto i = std::countr_zero(mask);
+    h = hashMix(h, reinterpret_cast<uintptr_t>(b.data[i]));
+    if((b.array & (1u << i))==0) {
+      const auto& s = b.smp[i];
+      const auto& m = b.map[i];
+      const uint64_t sm = uint64_t(b.offset[i]) |
+                          (uint64_t(s.minFilter) << 32) | (uint64_t(s.magFilter) << 35) |
+                          (uint64_t(s.mipFilter) << 38) | (uint64_t(s.uClamp) << 41) |
+                          (uint64_t(s.vClamp) << 44)    | (uint64_t(s.wClamp) << 47) |
+                          (uint64_t(s.anisotropic ? 1u : 0u) << 50) |
+                          (uint64_t(m.r) << 51) | (uint64_t(m.g) << 54) |
+                          (uint64_t(m.b) << 57) | (uint64_t(m.a) << 60);
+      h = hashMix(h, sm);
+      }
+    }
+  return h;
+  }
+
+static Bindings activeBindingsCopy(const Bindings& binding, uint32_t active) {
+  Bindings key;
+  key.array = binding.array & active;
+  for(uint32_t mask=active; mask!=0; mask &= mask-1) {
+    const auto i  = std::countr_zero(mask);
+    key.data[i]   = binding.data[i];
+    if((binding.array & (1u << i))==0) {
+      key.offset[i] = binding.offset[i];
+      key.smp[i]    = binding.smp[i];
+      key.map[i]    = binding.map[i];
+      }
+    }
+  return key;
+  }
+
 static bool sameActiveBindings(const Bindings& a, const Bindings& b, uint32_t active) {
   if(((a.array ^ b.array) & active)!=0)
     return false;
@@ -92,18 +133,29 @@ void VPoolCache::setupLimits() {
 void VPoolCache::notifyDestroy(const AbstractGraphicsApi::NoCopy* res) {
   std::lock_guard<std::mutex> guard(sync);
 
-  for(auto* entries : {&descriptors, &splitDescriptors}) {
-    for(size_t i=0; i<entries->size();) {
-      auto& d = (*entries)[i];
+  auto eraseFrom = [&](std::vector<DSet>& entries, std::vector<DSetKey>& keys, std::vector<uint32_t>& hashTable) {
+    bool erased = false;
+    for(size_t i=0; i<entries.size();) {
+      auto& d = entries[i];
       if(!d.bindings.contains(res)) {
         ++i;
         continue;
         }
       vkDestroyDescriptorPool(dev.device.impl, d.pool, nullptr);
-      d = std::move(entries->back());
-      entries->pop_back();
+      d       = std::move(entries.back());
+      keys[i] = keys.back();
+      entries.pop_back();
+      keys.pop_back();
+      erased = true;
       }
-    }
+    if(erased)
+      rebuildHash(hashTable, keys);
+    return erased;
+    };
+  const bool erasedDesc  = eraseFrom(descriptors,      descriptorKeys,      descriptorHash);
+  const bool erasedSplit = eraseFrom(splitDescriptors, splitDescriptorKeys, splitDescriptorHash);
+  if(erasedDesc || erasedSplit)
+    epoch.fetch_add(1, std::memory_order_release);
   }
 
 void VPoolCache::notifyUpdate(const VDescriptorArray& arr, uint32_t element) {
@@ -326,23 +378,114 @@ VPoolCache::LayoutDesc VPoolCache::bindlessLayout(const LayoutDesc& layout, cons
   return lx;
   }
 
-VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding) {
-  const auto lx = bindlessLayout(layout, binding);
+void VPoolCache::resolveBindlessLayout(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding,
+                                       BindlessLayoutCache* layoutCache,
+                                       VkDescriptorSetLayout& outDLay, VkPipelineLayout& outPLay) {
+  if(layoutCache!=nullptr && std::popcount(layout.runtime)<=4) {
+    uint32_t caps[4] = {};
+    uint32_t nCaps   = 0;
+    for(uint32_t mask=layout.runtime; mask!=0; mask &= mask-1) {
+      const auto i = std::countr_zero(mask);
+      if((binding.array & (1u << i))==0 || binding.data[i]==nullptr)
+        throw std::logic_error("Missing runtime descriptor array");
+      const auto* a = static_cast<const VDescriptorArray*>(binding.data[i]);
+      caps[nCaps++] = std::max(layout.count[i], bindlessCapacity(layout.bindings[i], a->size()));
+      }
+    const auto matches = [&](const BindlessLayoutCache::Entry& e) {
+      return e.dLay!=VK_NULL_HANDLE && e.nCaps==nCaps &&
+             (nCaps==0 || std::memcmp(e.caps, caps, nCaps*sizeof(uint32_t))==0);
+      };
+    const uint32_t fastCnt = layoutCache->fastCount.load(std::memory_order_acquire);
+    for(uint32_t i=0; i<fastCnt; ++i)
+      if(matches(layoutCache->fast[i])) {
+        outDLay = layoutCache->fast[i].dLay;
+        outPLay = layoutCache->fast[i].pLay;
+        return;
+        }
 
-  Inst ret;
-  ret.dLay = dev.setLayouts.findLayout(lx);
-  ret.pLay = dev.psoLayouts.findLayout(pb, ret.dLay);
-
-  std::lock_guard<std::mutex> guard(sync);
-  for(auto& i:descriptors) {
-    if(i.dLay!=ret.dLay || i.bindings!=binding)
-      continue;
-    ret.set = i.set;
-    return ret;
+    std::lock_guard<SpinLock> guard(layoutCache->sync);
+    const uint32_t curFast = layoutCache->fastCount.load(std::memory_order_relaxed);
+    for(uint32_t i=0; i<curFast; ++i)
+      if(matches(layoutCache->fast[i])) {
+        outDLay = layoutCache->fast[i].dLay;
+        outPLay = layoutCache->fast[i].pLay;
+        return;
+        }
+    if(matches(layoutCache->overflow)) {
+      outDLay = layoutCache->overflow.dLay;
+      outPLay = layoutCache->overflow.pLay;
+      return;
+      }
+    const auto lx = bindlessLayout(layout, binding);
+    outDLay = dev.setLayouts.findLayout(lx);
+    outPLay = dev.psoLayouts.findLayout(pb, outDLay);
+    BindlessLayoutCache::Entry e;
+    e.nCaps = nCaps;
+    for(uint32_t k=0; k<nCaps; ++k)
+      e.caps[k] = caps[k];
+    e.dLay = outDLay;
+    e.pLay = outPLay;
+    if(curFast<BindlessLayoutCache::FastCount) {
+      layoutCache->fast[curFast] = e;
+      layoutCache->fastCount.store(curFast + 1u, std::memory_order_release);
+      } else {
+      layoutCache->overflow = e;
+      }
+    return;
     }
 
-  ret.set = cacheSet(descriptors, ret.dLay, lx, binding);
+  const auto lx = bindlessLayout(layout, binding);
+  outDLay = dev.setLayouts.findLayout(lx);
+  outPLay = dev.psoLayouts.findLayout(pb, outDLay);
+  }
+
+uint64_t VPoolCache::hashBindless(VkDescriptorSetLayout dLay, const Bindings& binding, uint32_t active) {
+  return hashBindings(dLay, binding, active);
+  }
+
+VPoolCache::Inst VPoolCache::allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                                     const LayoutDesc& layout, const Bindings& binding) {
+  const uint64_t h = hashBindings(dLay, binding, layout.active);
+  return allocBindlessWithLayout(dLay, pLay, layout, binding, h);
+  }
+
+VPoolCache::Inst VPoolCache::allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                                     const LayoutDesc& layout, const Bindings& binding, uint64_t h) {
+  Inst ret;
+  ret.dLay = dLay;
+  ret.pLay = pLay;
+
+  const uint32_t active = layout.active;
+
+  std::lock_guard<std::mutex> guard(sync);
+  if(!descriptorHash.empty()) {
+    const size_t mask = descriptorHash.size() - 1;
+    size_t slot = size_t(h) & mask;
+    for(;;) {
+      const uint32_t idx = descriptorHash[slot];
+      if(idx == uint32_t(-1))
+        break;
+      const auto& k = descriptorKeys[idx];
+      if(k.hash==h && k.dLay==dLay && sameActiveBindings(descriptors[idx].bindings, binding, active)) {
+        ret.set = k.set;
+        return ret;
+        }
+      slot = (slot + 1) & mask;
+      }
+    }
+
+  const auto lx  = bindlessLayout(layout, binding);
+  const auto key = activeBindingsCopy(binding, active);
+  ret.set = cacheSet(descriptors, descriptorKeys, descriptorHash, dLay, h, lx, key);
   return ret;
+  }
+
+VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding,
+                                           BindlessLayoutCache* layoutCache) {
+  VkDescriptorSetLayout dLay = VK_NULL_HANDLE;
+  VkPipelineLayout      pLay = VK_NULL_HANDLE;
+  resolveBindlessLayout(pb, layout, binding, layoutCache, dLay, pLay);
+  return allocBindlessWithLayout(dLay, pLay, layout, binding);
   }
 
 VPoolCache::SplitInst VPoolCache::allocSplit(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding) {
@@ -366,21 +509,24 @@ VPoolCache::SplitInst VPoolCache::allocSplit(const PushBlock& pb, const LayoutDe
 
   std::lock_guard<std::mutex> guard(sync);
   const auto getSet = [&](const LayoutDesc& part, VkDescriptorSetLayout setLayout) {
-    for(const auto& entry : splitDescriptors)
-      if(entry.dLay==setLayout && sameActiveBindings(entry.bindings, binding, part.active))
-        return entry.set;
+    const uint64_t h = hashBindings(setLayout, binding, part.active);
+    if(!splitDescriptorHash.empty()) {
+      const size_t mask = splitDescriptorHash.size() - 1;
+      size_t slot = size_t(h) & mask;
+      for(;;) {
+        const uint32_t idx = splitDescriptorHash[slot];
+        if(idx == uint32_t(-1))
+          break;
+        const auto& k = splitDescriptorKeys[idx];
+        if(k.hash==h && k.dLay==setLayout && sameActiveBindings(splitDescriptors[idx].bindings, binding, part.active))
+          return k.set;
+        slot = (slot + 1) & mask;
+        }
+      }
 
     // Hold only the bindings used by this set so unrelated resources cannot evict it.
-    Bindings key;
-    key.array = binding.array & part.active;
-    for(auto mask=part.active; mask!=0; mask &= mask-1) {
-      const auto i  = std::countr_zero(mask);
-      key.data[i]   = binding.data[i];
-      key.offset[i] = binding.offset[i];
-      key.smp[i]    = binding.smp[i];
-      key.map[i]    = binding.map[i];
-      }
-    return cacheSet(splitDescriptors, setLayout, part, key);
+    const auto key = activeBindingsCopy(binding, part.active);
+    return cacheSet(splitDescriptors, splitDescriptorKeys, splitDescriptorHash, setLayout, h, part, key);
     };
 
   ret.sets[0] = getSet(scalars, scalarLayout);
@@ -388,7 +534,39 @@ VPoolCache::SplitInst VPoolCache::allocSplit(const PushBlock& pb, const LayoutDe
   return ret;
   }
 
-VkDescriptorSet VPoolCache::cacheSet(std::vector<DSet>& entries, VkDescriptorSetLayout setLayout,
+void VPoolCache::insertHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys, uint32_t idx) {
+  if(table.empty() || keys.size() * 2 > table.size()) {
+    rebuildHash(table, keys);
+    return;
+    }
+  const size_t mask = table.size() - 1;
+  size_t slot = size_t(keys[idx].hash) & mask;
+  while(table[slot] != uint32_t(-1))
+    slot = (slot + 1) & mask;
+  table[slot] = idx;
+  }
+
+void VPoolCache::rebuildHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys) {
+  if(keys.empty()) {
+    table.clear();
+    return;
+    }
+  size_t cap = 64;
+  while(cap < keys.size() * 2)
+    cap *= 2;
+  table.assign(cap, uint32_t(-1));
+  const size_t mask = cap - 1;
+  for(uint32_t i = 0; i < uint32_t(keys.size()); ++i) {
+    size_t slot = size_t(keys[i].hash) & mask;
+    while(table[slot] != uint32_t(-1))
+      slot = (slot + 1) & mask;
+    table[slot] = i;
+    }
+  }
+
+VkDescriptorSet VPoolCache::cacheSet(std::vector<DSet>& entries, std::vector<DSetKey>& keys,
+                                    std::vector<uint32_t>& hashTable,
+                                    VkDescriptorSetLayout setLayout, uint64_t hash,
                                     const LayoutDesc& layout, const Bindings& binding) {
   auto& desc = entries.emplace_back();
   try {
@@ -398,6 +576,8 @@ VkDescriptorSet VPoolCache::cacheSet(std::vector<DSet>& entries, VkDescriptorSet
     desc.pool     = allocPool(layout);
     desc.set      = allocDescSet(desc.pool, setLayout);
     initDescriptorSet(desc.set, binding, layout);
+    keys.push_back(DSetKey{hash, setLayout, desc.set});
+    insertHash(hashTable, keys, uint32_t(keys.size() - 1));
     }
   catch(...) {
     if(desc.pool!=VK_NULL_HANDLE)

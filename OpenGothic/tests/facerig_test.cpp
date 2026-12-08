@@ -27,10 +27,14 @@
 // (AnimSample) takes the clip's speed from the curve; the gestures the bench names (TalkGestures::setPicks).
 // CPU only: no device, no game data.
 #include "graphics/eyeshader.h"
+#include "graphics/mdlvisual_internal.h"
+#include "graphics/skinwrinkle.h"
 #include "graphics/mesh/animblend.h"
 #include "graphics/mesh/eyeblink.h"
 #include "graphics/mesh/gaze.h"
+#include "graphics/mesh/headskin.h"
 #include "graphics/mesh/ikmath.h"
+#include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/facerig.h"
 #include "graphics/mesh/eyes.h"
@@ -423,6 +427,10 @@ void timingCases(const FaceProfile& p) {
   Plan words("  one two\tthree  four five ");
   require(words.words.size()==5 && words.wordChar[0]==2 && words.wordChar[2]==10 && words.chars==27,
           "the words must be split by whitespace");
+
+  Plan utf8Words("Руна\u00a0ёж 🦊");
+  require(utf8Words.wordChar==std::vector<uint32_t>{0,5,8} && utf8Words.chars==9,
+          "speech timing uses Unicode whitespace and character offsets");
 
   // say.words: an upper gesture 0.1 s before its word
   auto plan = std::make_shared<Plan>("one two three four");
@@ -2797,6 +2805,526 @@ void headNodCases() {
   TalkGestures::setParam("Nod",0);
   }
 
+void correctiveAndWrinkleCases() {
+  GltfHeadMesh head = makeHead();
+  head.targets.push_back({"mouthClose",             {{0,{0,1,0},{}}}});
+  head.targets.push_back({"corr_jawOpen_mouthClose",{{3,{0,2,0},{}}}});
+  head.targets.push_back({"corr_smile_squint",      {{3,{2,0,0},{}}}});
+  const size_t tJaw   = 0;
+  const size_t tClose = head.targets.size()-3;
+  const size_t tCorr1 = head.targets.size()-2;
+  const size_t tCorr2 = head.targets.size()-1;
+
+  const char* json = R"({
+    "version": 1,
+    "mouth": ["mouth", "jaw", "viseme_"],
+    "anims": {
+      "S_COMBO": {
+        "layer": 1, "blend_in_ms": 0, "blend_out_ms": 0, "duration_ms": 1000, "frame_ms": 100,
+        "frames": [{"jawOpen": 0.8, "mouthClose": 0.5, "mouthSmileLeft": 0.8, "eyeSquintLeft": 0.6, "browDown": 0.9, "browUpLeft": 0.7}]
+      },
+      "S_SINGLE": {
+        "layer": 1, "blend_in_ms": 0, "blend_out_ms": 0, "duration_ms": 1000, "frame_ms": 100,
+        "frames": [{"jawOpen": 0.8}]
+      }
+    },
+    "correctives": [
+      {"target": "corr_jawOpen_mouthClose", "drivers": ["jawOpen", "mouthClose"], "mode": "mul", "weight": 1.0},
+      {"target": "corr_smile_squint", "drivers": ["mouthSmileLeft", "eyeSquintLeft"], "mode": "min", "weight": 1.5, "threshold": 0.2}
+    ],
+    "wrinkle_zones": [
+      {"name": "forehead",   "drivers": {"browUpLeft": 0.8, "browUpRight": 0.8}},
+      {"name": "glabella",   "drivers": {"browDown": 1.2}},
+      {"name": "eyes",       "drivers": {"eyeSquintLeft": 0.75}},
+      {"name": "nasolabial", "drivers": {"mouthSmileLeft": 0.5, "mouthSmileRight": 0.5}}
+    ]
+  })";
+
+  const auto profile = FaceProfile::parse(json,head);
+  require(profile->correctives.size()==2 && profile->wrinkleZones.size()==4,
+          "correctives and wrinkle_zones parsed");
+
+  FaceRig rig;
+  rig.setup(&head,profile.get());
+  rig.startAnim("S_SINGLE",1.f,1000,0);
+  require(rig.update(0)==FaceRig::Result::Deformed,"single driver deforms");
+  require(close(rig.weights()[tJaw],0.8f) && close(rig.weights()[tClose],0.f) && close(rig.weights()[tCorr1],0.f),
+          "mul corrective stays 0 when one driver is inactive");
+  require(close(rig.wrinkleWeights().x,0.f) && close(rig.wrinkleWeights().y,0.f),
+          "wrinkles stay 0 when wrinkle drivers are inactive");
+
+  rig.startAnim("S_COMBO",1.f,2000,100);
+  require(rig.update(100)==FaceRig::Result::Deformed,"combo deforms");
+  require(close(rig.weights()[tCorr1],0.4f),"mul corrective: 0.8 * 0.5 == 0.4");
+  require(close(rig.weights()[tCorr2],0.75f),"min corrective with threshold: (0.6-0.2)/0.8 * 1.5 == 0.75");
+
+  const auto wr = rig.wrinkleWeights();
+  require(close(wr.x,0.56f),"forehead wrinkle: 0.7 * 0.8 == 0.56");
+  require(close(wr.y,1.0f), "glabella wrinkle clamped to 1.0: 0.9 * 1.2 -> 1.0");
+  require(close(wr.z,0.45f),"eyes wrinkle: 0.6 * 0.75 == 0.45");
+  require(close(wr.w,0.40f),"nasolabial wrinkle: 0.8 * 0.5 == 0.40");
+
+  FaceRig::Probe p;
+  rig.probe(p,100);
+  require(close(p.wrinkles.x,wr.x) && close(p.wrinkles.y,wr.y) &&
+          close(p.wrinkles.z,wr.z) && close(p.wrinkles.w,wr.w),
+          "probe exposes wrinkle weights");
+
+  // Rest resets wrinkles to zero.
+  require(rig.update(3000)==FaceRig::Result::Rest,"returns to rest");
+  const auto wr0 = rig.wrinkleWeights();
+  require(close(wr0.x,0.f) && close(wr0.y,0.f) && close(wr0.z,0.f) && close(wr0.w,0.f),
+          "rest clears wrinkle weights");
+
+  // Validation rejections.
+  const std::vector<std::pair<const char*,const char*>> bad = {
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"corr_jawOpen_mouthClose","drivers":["jawOpen"]}]})",
+     "at least 2 targets"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"jawOpen","drivers":["jawOpen","mouthClose"]}]})",
+     "cannot drive itself"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"corr_jawOpen_mouthClose","drivers":["jawOpen","mouthClose"],"mode":"sum"}]})",
+     "mode must be"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"corr_jawOpen_mouthClose","drivers":["jawOpen","mouthClose"],"threshold":1.0}]})",
+     "threshold must be"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "wrinkle_zones":[{"name":"a","drivers":{"jawOpen":1}},{"name":"b","drivers":{"jawOpen":1}},{"name":"c","drivers":{"jawOpen":1}},{"name":"d","drivers":{"jawOpen":1}},{"name":"e","drivers":{"jawOpen":1}}]})",
+     "at most 4 zones"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "wrinkle_zones":[{"name":"a","drivers":{"jawOpen":1}},{"name":"a","drivers":{"browDown":1}}]})",
+     "duplicate zone"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "wrinkle_zones":[{"name":"a","drivers":{"jawOpen":0}}]})",
+     "weight must be > 0"},
+    };
+  for(const auto& [src,expect]:bad) {
+    bool threw = false;
+    try {
+      (void)FaceProfile::parse(src,head);
+      }
+    catch(const std::runtime_error& e) {
+      threw = std::string_view(e.what()).find(expect)!=std::string_view::npos;
+      require(threw,std::string("unexpected rejection: ")+e.what()+" (wanted "+expect+")");
+      }
+    require(threw,std::string("expected rejection: ")+expect);
+    }
+  }
+
+void skinWrinkleShaderMathCases() {
+  using namespace SkinWrinkle;
+
+  // 1. 4x7-bit packing invariants: top 4 bits always 0 (never collide with BoughJointTag / CanopyVertexNormal).
+  const uint32_t zeroBits = packWeights({0.f, 0.f, 0.f, 0.f});
+  require(zeroBits==0u, "zero wrinkle weights pack to 0");
+  const uint32_t fullBits = packWeights({1.f, 1.f, 1.f, 1.f});
+  require((fullBits & ReservedMask)==0u, "full wrinkle weights leave top 4 bits clear");
+  const auto fullOut = unpackWeights(fullBits);
+  require(close(fullOut.x,1.f) && close(fullOut.y,1.f) && close(fullOut.z,1.f) && close(fullOut.w,1.f),
+          "full wrinkle weights roundtrip to exact 1.0");
+
+  // Out-of-range / NaN inputs clamp safely to [0..1] and keep top 4 bits clear.
+  const uint32_t clampedBits = packWeights({-2.f, 5.f, std::numeric_limits<float>::quiet_NaN(), 0.5f});
+  require((clampedBits & ReservedMask)==0u, "clamped/NaN wrinkle weights leave top 4 bits clear");
+  const auto clampedOut = unpackWeights(clampedBits);
+  require(close(clampedOut.x,0.f) && close(clampedOut.y,1.f) && close(clampedOut.z,0.f) &&
+          std::abs(clampedOut.w-0.5f)<0.005f, "clamped/NaN wrinkle weights unpack accurately");
+
+  // Arbitrary 4-channel weights roundtrip within 0.5/127 (~0.004).
+  const Tempest::Vec4 sample(0.56f, 0.91f, 0.23f, 0.77f);
+  const uint32_t sampleBits = packWeights(sample);
+  require((sampleBits & ReservedMask)==0u, "sample wrinkle weights leave top 4 bits clear");
+  const auto sampleOut = unpackWeights(sampleBits);
+  require(std::abs(sampleOut.x-sample.x)<0.005f && std::abs(sampleOut.y-sample.y)<0.005f &&
+          std::abs(sampleOut.z-sample.z)<0.005f && std::abs(sampleOut.w-sample.w)<0.005f,
+          "arbitrary 4-zone wrinkle weights roundtrip within 0.005");
+
+  // 2. Effective zone weight: disjoint RGBA mask channels select their own weight independently.
+  require(close(effectiveWeight({1,0,0,0}, sample, 1.f), sample.x), "mask R selects zone 0");
+  require(close(effectiveWeight({0,1,0,0}, sample, 1.f), sample.y), "mask G selects zone 1");
+  require(close(effectiveWeight({0,0,1,0}, sample, 1.f), sample.z), "mask B selects zone 2");
+  require(close(effectiveWeight({0,0,0,1}, sample, 1.f), sample.w), "mask A selects zone 3");
+  require(close(effectiveWeight({0,1,0,0}, sample, 2.f), 1.f), "strength scales and clamps to 1");
+
+  // 3. RNM normal blending math (Barré-Brisebois & Hill 2012).
+  const Tempest::Vec3 baseN = normalizeSafe({0.25f, -0.15f, 0.956f});
+  const Tempest::Vec3 wrN   = normalizeSafe({0.60f,  0.30f, 0.742f});
+  const auto nAt0 = blendWrinkleNormal(baseN, wrN, 0.f);
+  require(close(nAt0.x,baseN.x) && close(nAt0.y,baseN.y) && close(nAt0.z,baseN.z),
+          "w=0 is exact identity on base normal");
+  const auto nNoBase = blendWrinkleNormal({0.f, 0.f, 1.f}, wrN, 1.f);
+  require(close(nNoBase.x,wrN.x) && close(nNoBase.y,wrN.y) && close(nNoBase.z,wrN.z),
+          "flat base normal + w=1 reproduces wrinkle normal exactly");
+  const auto nFlatWrinkle = blendWrinkleNormal(baseN, {0.f, 0.f, 1.f}, 1.f);
+  require(close(nFlatWrinkle.x,baseN.x) && close(nFlatWrinkle.y,baseN.y) && close(nFlatWrinkle.z,baseN.z),
+          "flat wrinkle normal preserves base skin pores");
+  const auto nHalf = blendWrinkleNormal(baseN, wrN, 0.5f);
+  const auto nFull = blendWrinkleNormal(baseN, wrN, 1.f);
+  const float lenHalf = std::sqrt(nHalf.x*nHalf.x + nHalf.y*nHalf.y + nHalf.z*nHalf.z);
+  const float lenFull = std::sqrt(nFull.x*nFull.x + nFull.y*nFull.y + nFull.z*nFull.z);
+  require(close(lenHalf,1.f) && close(lenFull,1.f), "RNM blended normals are unit length");
+  require(nFull.x>nHalf.x && nHalf.x>baseN.x && nFull.y>nHalf.y && nHalf.y>baseN.y,
+          "RNM tilts base normal monotonically along wrinkle slope");
+
+  // 4. Cavity micro-occlusion & roughness modulation.
+  const auto cFlat = applyCavity(0.9f, 0.45f, {0.f, 0.f, 1.f}, 1.f, 0.2f, false);
+  require(close(cFlat.ao,0.9f) && close(cFlat.albedoMul,1.f), "flat wrinkle normal applies zero synthetic cavity");
+  const auto cCrease = applyCavity(0.9f, 0.45f, wrN, 1.f, 0.2f, false);
+  require(cCrease.ao<0.9f && cCrease.ao>0.7f && cCrease.albedoMul<1.f && cCrease.albedoMul>0.9f,
+          "sloped wrinkle applies bounded synthetic cavity darkening");
+  const auto cOrm = applyCavity(0.9f, 0.45f, wrN, 0.5f, 0.2f, true, 0.5f, 0.65f);
+  require(close(cOrm.ao,0.675f) && close(cOrm.roughness,0.55f) && close(cOrm.albedoMul,0.95f),
+          "wrinkle ORM blends crease AO, roughness, and cavity albedo");
+
+  // 5. Switch toggle preserves state cleanly.
+  const bool prevEnabled = enabled();
+  setEnabled(false);
+  require(!enabled(), "SkinWrinkle::setEnabled(false) disables");
+  setEnabled(true);
+  require(enabled(), "SkinWrinkle::setEnabled(true) enables");
+  setEnabled(prevEnabled);
+
+  // 6. Strict materials.json "wrinkle" parameter validation.
+  auto parseObj = [](const char* json, Params& out) {
+    rapidjson::Document d;
+    d.Parse(json);
+    return !d.HasParseError() && parseParams(d, out);
+    };
+  Params p;
+  require(parseObj(R"({"mask":"m.dds","normal":"n.dds"})", p) &&
+          p.on && close(p.strength, DefaultStrength) && close(p.cavity, DefaultCavity),
+          "minimal wrinkle record parses with defaults");
+  require(parseObj(R"({"mask":"m.dds","normal":"n.dds","orm":"o.dds","strength":1.5,"cavity":0.3})", p) &&
+          close(p.strength, 1.5f) && close(p.cavity, 0.3f),
+          "full wrinkle record parses custom strength and cavity");
+  require(!parseObj(R"({"mask":"m.dds"})", p), "missing normal rejected");
+  require(!parseObj(R"({"normal":"n.dds"})", p), "missing mask rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","strength":0})", p), "zero strength rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","strength":2.5})", p), "strength > 2 rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","cavity":-0.1})", p), "negative cavity rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","cavity":0.8})", p), "cavity > 0.5 rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","unknown":1})", p), "unknown key rejected");
+  }
+
+void uniformHeadFrameCases() {
+  using namespace Tempest;
+  using MdlVisualInternal::uniformHeadFrame;
+  auto col = [](const Matrix4x4& m, int c) {
+    return Vec3(m.at(c, 0), m.at(c, 1), m.at(c, 2));
+    };
+  auto checkOrthoScale = [&](const Matrix4x4& out, float expectedScale, const Vec3& expectedPos, const char* label) {
+    const Vec3 c0 = col(out, 0), c1 = col(out, 1), c2 = col(out, 2);
+    require(close(c0.length(), expectedScale, 1e-4f) &&
+            close(c1.length(), expectedScale, 1e-4f) &&
+            close(c2.length(), expectedScale, 1e-4f),
+            std::string(label) + ": isotropic column lengths");
+    require(std::abs(Vec3::dotProduct(c0, c1)) < 1e-4f &&
+            std::abs(Vec3::dotProduct(c1, c2)) < 1e-4f &&
+            std::abs(Vec3::dotProduct(c2, c0)) < 1e-4f,
+            std::string(label) + ": orthogonal basis columns");
+    const float det = Vec3::dotProduct(c0, Vec3::crossProduct(c1, c2));
+    require(det > 0.f && close(det, expectedScale * expectedScale * expectedScale, 1e-4f),
+            std::string(label) + ": positive volume-preserving determinant");
+    const Vec3 pos(out.at(3, 0), out.at(3, 1), out.at(3, 2));
+    require(close(pos.x, expectedPos.x, 1e-5f) &&
+            close(pos.y, expectedPos.y, 1e-5f) &&
+            close(pos.z, expectedPos.z, 1e-5f),
+            std::string(label) + ": translation preserved");
+    };
+
+  // 1. Identity and uniform isotropic scale stay untouched.
+  const Matrix4x4 id = Matrix4x4::mkIdentity();
+  checkOrthoScale(uniformHeadFrame(id), 1.f, Vec3(0, 0, 0), "identity");
+
+  Matrix4x4 uni = Matrix4x4::mkIdentity();
+  uni.translate(Vec3(5.f, 160.f, -12.f));
+  uni.rotateOY(33.f);
+  uni.scale(1.5f, 1.5f, 1.5f);
+  checkOrthoScale(uniformHeadFrame(uni), 1.5f, Vec3(5.f, 160.f, -12.f), "uniform 1.5x");
+
+  // 2. Gothic II B_SetNpcVisual Mdl_SetModelScale(1.1, 1.0, 1.0) on strong NPCs (Diego) and (0.9, 1.0, 1.0) on thin NPCs (Xardas).
+  for(float sx : {1.1f, 0.9f}) {
+    Matrix4x4 body = Matrix4x4::mkIdentity();
+    body.translate(Vec3(10.f, 165.f, -20.f));
+    body.scale(sx, 1.f, 1.f);
+    body.rotateOY(45.f);  // rotated head under non-uniform body scale introduces shear
+    body.rotateOZ(-18.f);
+    const Matrix4x4 fixed = uniformHeadFrame(body);
+    checkOrthoScale(fixed, std::cbrt(sx), Vec3(10.f, 165.f, -20.f), sx > 1.f ? "strong 1.1x" : "thin 0.9x");
+    }
+
+  // 3. Degenerate zero-column matrix returns safely without NaN.
+  Matrix4x4 deg = Matrix4x4::mkIdentity();
+  deg.set(0, 0, 0.f);
+  const Matrix4x4 degOut = uniformHeadFrame(deg);
+  require(std::isfinite(degOut.at(0, 0)) && degOut.at(0, 0) == 0.f, "degenerate matrix safe no-op");
+  }
+
+void headDqsSkinningCases() {
+  using namespace Tempest;
+
+  // Build a 3-bone neck chain (Neck1 -> Neck2 -> Head) + matching skinned GltfHeadMesh
+  asset::ModelHierarchy hier;
+  auto addNode = [&](const char* name, int16_t parent, float tx, float ty, float tz) {
+    asset::ModelHierarchyNode n;
+    n.name         = name;
+    n.parent_index = parent;
+    n.transform[0] = {1,0,0,0};
+    n.transform[1] = {0,1,0,0};
+    n.transform[2] = {0,0,1,0};
+    n.transform[3] = {tx,ty,tz,1};
+    hier.nodes.push_back(n);
+    };
+  addNode("Neck1", -1, 0.f, 150.f, 0.f);
+  addNode("Neck2",  0, 0.f,   6.f, 0.f);
+  addNode("Head",   1, 0.f,   6.f, 0.f);
+  Skeleton skel(hier, nullptr, "TEST_NECK");
+
+  GltfHeadMesh head;
+  // v0: seam ring vertex at neck base (mixed Neck1/Neck2/Head)
+  // v1: jaw vertex with BOTH morph target AND skinning (Neck2/Head) -> verifies morph-before-skin order!
+  // v2: rigid face vertex (100% Head) -> must NOT be modified by neck skinning
+  head.mesh.positions = {{5.f, -6.f, 4.f}, {0.f, -2.f, 8.f}, {0.f, 5.f, 9.f}};
+  head.mesh.normals   = {{0.6f, 0.f, 0.8f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}};
+  head.targets.push_back({"jawOpen", {{1, {0.f, -3.f, 1.f}, {0.f, -0.3f, 0.f}}}});
+  head.renderVertexIds = {0, 1, 2};
+  head.skin.jointNames = {"Neck1", "Neck2", "Head"};
+  head.skin.vertices   = {
+    {{1, 0, 2, 0}, {0.50f, 0.25f, 0.25f, 0.f}},
+    {{2, 1, 0, 0}, {0.70f, 0.30f, 0.f,   0.f}},
+    {{2, 0, 0, 0}, {1.00f, 0.f,   0.f,   0.f}},
+    };
+
+  const char* profJson = R"({"version":1,"mouth":[],"anims":{"A_JAW":{"layer":1,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":-1,"frame_ms":1000,"frames":[{"jawOpen":1}]}}})";
+  auto prof = FaceProfile::parse(profJson, head);
+  FaceRig rig;
+  rig.setup(&head, prof.get());
+  require(rig.hasSkin(), "head skin must be detected");
+  rig.bindSkin(&skel, nullptr, 2);  // socket = Head bone (index 2)
+  rig.setSkinBodyUsesDqs(true);     // match RenderRig GPU DQS path for the 5 km DQS seam test
+
+  // Construct an extreme posed world frame at 5 km from origin (500,000 cm) with 60-deg yaw + 25-deg pitch + 20-deg roll!
+  auto rotMat = [](Vec3 axis, float deg) {
+    const auto r = IkMath::axisAngle(IkMath::normalize(axis), deg*float(M_PI)/180.f);
+    Matrix4x4 m = Matrix4x4::mkIdentity();
+    for(int row=0; row<3; ++row)
+      for(int col=0; col<3; ++col)
+        m.set(col, row, r.m[row][col]);
+    return m;
+    };
+  auto transMat = [](float x, float y, float z) {
+    Matrix4x4 m = Matrix4x4::mkIdentity();
+    m.set(3, 0, x); m.set(3, 1, y); m.set(3, 2, z);
+    return m;
+    };
+
+  const Matrix4x4 worldRoot = transMat(500000.f, 1200.f, -350000.f);
+  const Matrix4x4 mN1 = worldRoot * transMat(0.f, 150.f, 0.f);
+  const Matrix4x4 mN2 = mN1 * transMat(0.f, 6.f, 0.f) * rotMat({0,1,0}, 30.f);
+  const Matrix4x4 mHd = mN2 * transMat(0.f, 6.f, 0.f) * rotMat({0,1,0}, 30.f) * rotMat({1,0,0}, 25.f) * rotMat({0,0,1}, 20.f);
+  const Matrix4x4 palette[3] = {mN1, mN2, mHd};
+
+  rig.setSkinPose(mHd, palette, 3);
+  require(rig.update(10) == FaceRig::Result::Deformed, "active neck pose must deform neutral head");
+  // Static pose on next frame must NOT re-upload!
+  rig.setSkinPose(mHd, palette, 3);
+  require(rig.update(20) == FaceRig::Result::Same, "unchanged neck pose must return Same");
+
+  // Compute reference body-side world DQS for seam vertex v0 directly from world palette!
+  auto worldPoint = [](const Matrix4x4& m, Vec3 p) {
+    m.project(p);
+    return p;
+    };
+  auto matQuat = [](const Matrix4x4& m) {
+    IkMath::Mat3 r;
+    for(int row=0; row<3; ++row)
+      for(int col=0; col<3; ++col)
+        r.m[row][col] = m.at(col, row);
+    auto q = IkMath::toQuat(r);
+    if(q.w < 0.f) q = {-q.w, -q.x, -q.y, -q.z};
+    return q;
+    };
+  auto dqsDual = [](Vec3 v, IkMath::Quat q) {
+    return Vec4(0.5f*(v.x*q.w + v.y*q.z - v.z*q.y),
+                0.5f*(v.y*q.w + v.z*q.x - v.x*q.z),
+                0.5f*(v.z*q.w + v.x*q.y - v.y*q.x),
+               -0.5f*(v.x*q.x + v.y*q.y + v.z*q.z));
+    };
+  auto dqsRot = [](IkMath::Quat q, Vec3 v) {
+    const Vec3 qv(q.x, q.y, q.z);
+    return v + Vec3::crossProduct(qv, Vec3::crossProduct(qv, v) + v*q.w)*2.f;
+    };
+
+  // Seam vertex v0 in bind world space = skel.tr[2] * p_local
+  const Vec3 pBindWorld = worldPoint(skel.tr[2], {5.f, -6.f, 4.f});
+  const Vec3 nBindWorld = {0.6f, 0.f, 0.8f};
+  // Body GPU path: t_k = palette[b_k] * inv(skel.tr[b_k]) * pBindWorld
+  Vec3 tWorld[3];
+  IkMath::Quat qWorld[3];
+  for(size_t b=0; b<3; ++b) {
+    Matrix4x4 invB = skel.tr[b];
+    invB.inverse();
+    const Vec3 localB = worldPoint(invB, pBindWorld);
+    tWorld[b] = worldPoint(palette[b], localB);
+    qWorld[b] = matQuat(palette[b]);
+    }
+  // Weights on v0: Neck2=0.50 (dominant), Neck1=0.25, Head=0.25
+  const IkMath::Quat q0 = qWorld[1];
+  IkMath::Quat qr(q0.w*0.50f, q0.x*0.50f, q0.y*0.50f, q0.z*0.50f);
+  Vec4 qd(0,0,0,0);
+  for(auto [b, w] : {std::pair{size_t(0), 0.25f}, std::pair{size_t(2), 0.25f}}) {
+    const float dot0 = q0.w*qWorld[b].w + q0.x*qWorld[b].x + q0.y*qWorld[b].y + q0.z*qWorld[b].z;
+    const float wk   = dot0 < 0.f ? -w : w;
+    qr.w += qWorld[b].w*wk; qr.x += qWorld[b].x*wk; qr.y += qWorld[b].y*wk; qr.z += qWorld[b].z*wk;
+    qd += dqsDual(tWorld[b] - tWorld[1], qWorld[b])*wk;
+    }
+  const float qLen2 = qr.w*qr.w + qr.x*qr.x + qr.y*qr.y + qr.z*qr.z;
+  const Vec3 qrV(qr.x, qr.y, qr.z), qdV(qd.x, qd.y, qd.z);
+  const Vec3 bodyWorldPos = tWorld[1] + (qdV*qr.w - qrV*qd.w + Vec3::crossProduct(qrV, qdV))*(2.f/qLen2);
+  const float invL = 1.f/std::sqrt(qLen2);
+  const Vec3 bodyWorldNrm = dqsRot({qr.w*invL, qr.x*invL, qr.y*invL, qr.z*invL}, nBindWorld);
+
+  // Head CPU-DQS path transformed by head socket mHd!
+  const auto& def = rig.deformation();
+  const Vec3 headLocalPos(def[0].x, def[0].y, def[0].z);
+  const Vec3 headLocalNrm(def[1].x, def[1].y, def[1].z);
+  const Vec3 headWorldPos = worldPoint(mHd, headLocalPos);
+  const Vec3 headWorldNrm = Vec3(
+    mHd.at(0,0)*headLocalNrm.x + mHd.at(1,0)*headLocalNrm.y + mHd.at(2,0)*headLocalNrm.z,
+    mHd.at(0,1)*headLocalNrm.x + mHd.at(1,1)*headLocalNrm.y + mHd.at(2,1)*headLocalNrm.z,
+    mHd.at(0,2)*headLocalNrm.x + mHd.at(1,2)*headLocalNrm.y + mHd.at(2,2)*headLocalNrm.z);
+
+  const float seamPosErrCm = (headWorldPos - bodyWorldPos).length();
+  const float seamNrmDot   = Vec3::dotProduct(headWorldNrm, bodyWorldNrm);
+  require(seamPosErrCm < 0.05f, "head/body DQS seam mismatch at 5km: " + std::to_string(seamPosErrCm) + " cm");
+  require(seamNrmDot > 0.9999f, "head/body DQS normal seam mismatch: dot=" + std::to_string(seamNrmDot));
+
+  // Rigid face vertex v2 (100% Head) stays untouched in head local space
+  require(close(def[4].x, 0.f) && close(def[4].y, 5.f) && close(def[4].z, 9.f), "rigid face vertex must stay fixed");
+
+  // Deformer order: activate jawOpen morph on skinned vertex v1 -> morph delta must be rotated by DQS!
+  const Vec3 v1Before(def[2].x, def[2].y, def[2].z);
+  rig.startAnim("A_JAW", 1.f, 1000, 30);
+  require(rig.update(40) == FaceRig::Result::Deformed, "jaw morph over active neck skin must deform");
+  const Vec3 v1After(rig.deformation()[2].x, rig.deformation()[2].y, rig.deformation()[2].z);
+  const Vec3 dLocal = v1After - v1Before;
+  // Raw morph delta is (0, -3, +1); because v1 has 30% Neck2 (-30 deg relative yaw/pitch/roll),
+  // the actual displacement in head local space must differ significantly from raw (0, -3, +1)!
+  require(std::abs(dLocal.x) > 0.1f, "morph delta must be transformed by neck DQS skinning (morph-before-skin)");
+
+  // Far-range updateSkinOnly() must keep frozen facial morphs intact while tracking live neck pose!
+  const Matrix4x4 mN2Far = mN1 * transMat(0.f, 6.f, 0.f) * rotMat({0,1,0}, -20.f);
+  const Matrix4x4 mHdFar = mN2Far * transMat(0.f, 6.f, 0.f) * rotMat({0,1,0}, -20.f);
+  const Matrix4x4 palFar[3] = {mN1, mN2Far, mHdFar};
+  rig.setSkinPose(mHdFar, palFar, 3);
+  require(rig.updateSkinOnly() == FaceRig::Result::Deformed, "far updateSkinOnly must update neck pose");
+  const Vec3 v1Far(rig.deformation()[2].x, rig.deformation()[2].y, rig.deformation()[2].z);
+  require((v1Far - v1After).length() > 0.5f, "far neck turn must visibly move skinned jaw vertex");
+  // Returning neck to rest while far must restore rest neck WITHOUT dropping the frozen jawOpen morph!
+  const Matrix4x4 palRest[3] = {skel.tr[0], skel.tr[1], skel.tr[2]};
+  rig.setSkinPose(skel.tr[2], palRest, 3);
+  require(rig.updateSkinOnly() == FaceRig::Result::Deformed, "far rest neck must keep frozen face deformation");
+  const Vec3 v1FarRest(rig.deformation()[2].x, rig.deformation()[2].y, rig.deformation()[2].z);
+  require(close(v1FarRest.y, -5.f, 1e-3f) && close(v1FarRest.z, 9.f, 1e-3f),
+          "far rest neck must preserve frozen jawOpen morph (0, -2-3, 8+1)");
+
+  // Vanilla body without RenderRig (rig == nullptr -> bodyUsesDqs == false) must match body LBS!
+  {
+    FaceRig lbsRig;
+    lbsRig.setup(&head, prof.get());
+    lbsRig.bindSkin(&skel, nullptr, 2);  // no RenderRig -> automatic LBS mode
+    lbsRig.setSkinPose(mHd, palette, 3);
+    require(lbsRig.update(10) == FaceRig::Result::Deformed, "vanilla LBS head skin must deform");
+    const Vec3 bodyLbsPos = tWorld[1]*0.50f + tWorld[0]*0.25f + tWorld[2]*0.25f;
+    const Vec3 headLbsLocal(lbsRig.deformation()[0].x, lbsRig.deformation()[0].y, lbsRig.deformation()[0].z);
+    const Vec3 headLbsWorld = worldPoint(mHd, headLbsLocal);
+    const float lbsErrCm = (headLbsWorld - bodyLbsPos).length();
+    require(lbsErrCm < 0.05f, "vanilla body LBS seam mismatch: " + std::to_string(lbsErrCm) + " cm");
+  }
+
+  // Skinned head WITHOUT optional FaceProfile must still deform its neck and clear cleanly at rest!
+  {
+    FaceRig noProfRig;
+    noProfRig.setup(&head, nullptr);
+    require(!noProfRig.isActive() && noProfRig.hasSkin(), "no-profile skinned head must report hasSkin");
+    noProfRig.bindSkin(&skel, nullptr, 2);
+    noProfRig.setSkinBodyUsesDqs(true);
+    noProfRig.setSkinPose(mHd, palette, 3);
+    require(noProfRig.update(10) == FaceRig::Result::Deformed, "no-profile skinned head must deform");
+    const Vec3 npPos = worldPoint(mHd, {noProfRig.deformation()[0].x, noProfRig.deformation()[0].y, noProfRig.deformation()[0].z});
+    require((npPos - bodyWorldPos).length() < 0.05f, "no-profile skinned head seam must match DQS body");
+    noProfRig.setSkinPose(skel.tr[2], palRest, 3);
+    require(noProfRig.update(20) == FaceRig::Result::Rest, "no-profile skinned head must return Rest at identity");
+  }
+
+  // Also test binary GLB loading of a skinned head (skins + JOINTS_0 + WEIGHTS_0 + rigid unskinned part)
+  {
+    auto pushU32 = [](std::vector<uint8_t>& b, uint32_t v) {
+      b.push_back(uint8_t(v)); b.push_back(uint8_t(v>>8)); b.push_back(uint8_t(v>>16)); b.push_back(uint8_t(v>>24));
+      };
+    auto pushF32 = [&](std::vector<uint8_t>& b, float v) {
+      uint32_t u = 0; std::memcpy(&u, &v, 4); pushU32(b, u);
+      };
+    std::vector<uint8_t> bin;
+    std::vector<std::pair<size_t,size_t>> bv;
+    auto pushF = [&](std::initializer_list<float> vals) {
+      const size_t s = bin.size();
+      for(float v:vals) pushF32(bin, v);
+      bv.emplace_back(s, bin.size()-s);
+      };
+    pushF({0,0,0, .1f,0,0, 0,.1f,0});
+    pushF({0,0,1, 0,0,1, 0,0,1});
+    pushF({0,0, 1,0, 0,1});
+    const size_t jStart = bin.size();
+    bin.insert(bin.end(), {0,1,2,0,  2,0,0,0,  1,2,0,0});
+    bv.emplace_back(jStart, 12);
+    pushF({0.2f,0.6f,0.2f,0.f,  1.f,0.f,0.f,0.f,  0.5f,0.5f,0.f,0.f});
+    std::string j = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,2]}],)";
+    j += R"("nodes":[{"name":"face","mesh":0,"skin":0},{"name":"eye_L","mesh":1},{"name":"Neck1","children":[3]},{"name":"Neck2","children":[4]},{"name":"Head"}],)";
+    j += R"("skins":[{"joints":[2,3,4]}],"buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],"bufferViews":[)";
+    for(size_t i=0; i<bv.size(); ++i) {
+      if(i) j += ',';
+      j += R"({"buffer":0,"byteOffset":)" + std::to_string(bv[i].first) + R"(,"byteLength":)" + std::to_string(bv[i].second) + "}";
+      }
+    j += R"(],"accessors":[)";
+    j += R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)";
+    j += R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)";
+    j += R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},)";
+    j += R"({"bufferView":3,"componentType":5121,"count":3,"type":"VEC4"},)";
+    j += R"({"bufferView":4,"componentType":5126,"count":3,"type":"VEC4"}],)";
+    j += R"("materials":[{"name":"OWN_TEST_HEAD_SKIN"}],)";
+    j += R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"JOINTS_0":3,"WEIGHTS_0":4},"material":0}]},)";
+    j += R"({"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":0}]}]})";
+    while(j.size()%4!=0) j += ' ';
+    std::vector<uint8_t> glb;
+    pushU32(glb, 0x46546c67); pushU32(glb, 2); pushU32(glb, uint32_t(28+j.size()+bin.size()));
+    pushU32(glb, uint32_t(j.size())); pushU32(glb, 0x4e4f534a);
+    glb.insert(glb.end(), j.begin(), j.end());
+    pushU32(glb, uint32_t(bin.size())); pushU32(glb, 0x004e4942);
+    glb.insert(glb.end(), bin.begin(), bin.end());
+    const auto glbPath = std::filesystem::temp_directory_path() / "gothic_head_skin_test.glb";
+    std::ofstream out(glbPath, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(glb.data()), std::streamsize(glb.size()));
+    out.close();
+    const auto sh = loadGltfHeadMesh(glbPath);
+    std::error_code ec;
+    std::filesystem::remove(glbPath, ec);
+    require(sh.skin.jointNames.size()==3 && sh.skin.jointNames[0]=="Neck1" && sh.skin.jointNames[2]=="Head",
+            "skinned head GLB must load joint names in order");
+    require(sh.skin.vertices.size()==sh.mesh.positions.size(), "skin influences must match positions count");
+    size_t faceFirst = 0, eyeFirst = 0;
+    for(const auto& pt:sh.parts) {
+      if(pt.name=="face")  faceFirst = pt.firstVertex;
+      if(pt.name=="eye_L") eyeFirst  = pt.firstVertex;
+      }
+    require(sh.skin.vertices[faceFirst].joints[0]==1 && close(sh.skin.vertices[faceFirst].weights[0], 0.6f),
+            "dominant joint must be sorted first and normalized");
+    require(sh.skin.vertices[eyeFirst].weights[0]==0.f, "unskinned eye_L must have zero skin weights");
+  }
+  }
+
 int main() {
   try {
     const auto head    = makeHead();
@@ -2823,6 +3351,10 @@ int main() {
     easeOutCases();
     smoothSwitchCases();
     gesturePickCases();
+    correctiveAndWrinkleCases();
+    skinWrinkleShaderMathCases();
+    uniformHeadFrameCases();
+    headDqsSkinningCases();
     }
   catch(const std::exception& e) {
     std::cerr << "facerig test: FAIL: " << e.what() << " (after " << assertions << " checks)\n";

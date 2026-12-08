@@ -343,7 +343,7 @@ void refusals(const fs::path& root) {
   expectStitched("no index",dir,set,0);
 
   std::tie(dir,set)=copy();
-  for(const auto* flag:{"OPENGOTHIC_WCB","OPENGOTHIC_WORLD_CATALOGUE","OPENGOTHIC_STREAMING"}) {
+  for(const auto* flag:{"OPENGOTHIC_WCB","OPENGOTHIC_WORLD_CATALOGUE"}) {
     setEnv(flag,"0");
     try {
       expectStitched(std::string(flag)+"=0",dir,set,0);
@@ -354,6 +354,16 @@ void refusals(const fs::path& root) {
       }
     setEnv(flag,nullptr);
     }
+  // Task 9: OPENGOTHIC_STREAMING=0 still takes the catalogue start without stitching a whole WorldMesh.
+  setEnv("OPENGOTHIC_STREAMING","0");
+  try {
+    expectCatalogue("OPENGOTHIC_STREAMING=0",dir,set);
+    }
+  catch(...) {
+    setEnv("OPENGOTHIC_STREAMING",nullptr);
+    throw;
+    }
+  setEnv("OPENGOTHIC_STREAMING",nullptr);
 
   std::tie(dir,set)=copy();
   writeBytes(dir/"chunks/0_0.glb",padJson(fileBytes(dir/"chunks/0_0.glb")));

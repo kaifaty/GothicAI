@@ -1,0 +1,21 @@
+{
+  "ui_themes": [
+    {
+      "id": "gothic:default",
+      "panel_back_tex": "MENU_INGAME.TGA",
+      "slot_tex": "INV_SLOT.TGA",
+      "selection_tex": "INV_SLOT_HIGHLIGHTED.TGA",
+      "slider_knob_tex": "INV_SLOT_EQUIPPED.TGA",
+      "font_normal": "engine_font.json",
+      "font_highlight": "engine_font.json",
+      "font_disabled": "engine_font.json",
+      "font_red": "engine_font.json",
+      "accent_color": "#D8B86A",
+      "text_color": "#F0EDE2",
+      "danger_color": "#C84032",
+      "padding": 12,
+      "gap": 8,
+      "opacity": 0.95
+    }
+  ]
+}

@@ -91,8 +91,9 @@ bool Npc::implTurnAway(const Npc &oth, uint64_t dt) {
     return true;
 
   // turn npc's back to oth, so calculate direction from oth to npc
-  auto dx = x-oth.x;
-  auto dz = z-oth.z;
+  const auto at = oth.position();
+  auto dx = x-at.x;
+  auto dz = z-at.z;
   auto  gl   = guild();
   float step = float(owner.rules().guildVal().turn_speed[gl]);
   return rotateTo(dx,dz,step,AnimationSolver::TurnType::Std,dt);
@@ -131,18 +132,15 @@ bool Npc::implTurnToFai(const Npc& oth, uint64_t dt) {
   }
 
 bool Npc::implTurnTo(const Npc &oth, uint64_t dt) {
-  if(&oth==this)
-    return false;
-  auto dx = oth.x-x;
-  auto dz = oth.z-z;
-  return implTurnTo(dx,dz,AnimationSolver::TurnType::Std,dt);
+  return implTurnTo(oth,AnimationSolver::TurnType::Std,dt);
   }
 
 bool Npc::implTurnTo(const Npc& oth, AnimationSolver::TurnType anim, uint64_t dt) {
   if(&oth==this)
     return false;
-  auto dx = oth.x-x;
-  auto dz = oth.z-z;
+  const auto at = oth.position();
+  auto dx = at.x-x;
+  auto dz = at.z-z;
   return implTurnTo(dx,dz,anim,dt);
   }
 
@@ -271,8 +269,9 @@ bool Npc::implAiFlee(uint64_t dt) {
 
   auto anim = (go2.flag!=GT_No)?AnimationSolver::TurnType::None:AnimationSolver::TurnType::Std;
   if(wp==nullptr || oth.qDistTo(wp)<oth.qDistTo(*this)) {
-    auto  dx  = oth.x-x;
-    auto  dz  = oth.z-z;
+    const auto at = oth.position();
+    auto  dx  = at.x-x;
+    auto  dz  = at.z-z;
     if(implTurnTo(-dx,-dz,anim,dt))
       return (go2.flag==GT_Flee);
     } else {

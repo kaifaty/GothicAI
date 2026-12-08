@@ -22,7 +22,16 @@ BRAGO = "BDT_1014_BANDIT_L"
 
 
 def _place(id: str, ru: str, where: str, center: list[int], kind: str, **more: Any) -> dict[str, Any]:
-    return {"id": id, "ru": ru, "where_ru": where, "en": "", "where_en": "", "center": center, "kind": kind,
+    english = {
+        "FARM1_PATH_SHEEP": ("roadside pasture", "on the roadside pasture"),
+        "FARM1_MILL": ("Lobart's mill", "at Lobart's mill"),
+        "FARM1_INHOUSE": ("Lobart's house", "in Lobart's house"),
+        "FARM1_INSTABLE": ("Lobart's stable", "in Lobart's stable"),
+        "CITY_MARKET": ("market square", "in the market square"),
+    }
+    title, location = english[id]
+    return {"id": id, "ru": ru, "where_ru": where, "en": title, "where_en": location,
+            "center": center, "kind": kind,
             **more}  # fmt: skip
 
 
@@ -170,27 +179,32 @@ async def test_where_it_may_lead_the_hero():
     assert house.title() == "дом Лобарта, до входа" and house.where_ru() == "у входа: дом Лобарта"
     stable, _ = await guide.way(MALETH, "FARM1_INSTABLE", snap)
     assert stable is not None and not stable.door
-    assert (await guide.way(MALETH, "CITY_MARKET", snap))[1].startswith("рыночная площадь — слишком далеко")
-    assert (await guide.way(MALETH, "FARM1_PATH_SHEEP", snap))[1] == "вы и так здесь: на пастбище у дороги"
-    assert (await guide.way(MALETH, "замок", snap))[1].startswith("ты не знаешь такого места: «замок»")
+    assert (await guide.way(MALETH, "CITY_MARKET", snap))[1].startswith("market square is too far away")
+    assert (await guide.way(MALETH, "FARM1_PATH_SHEEP", snap))[
+        1
+    ] == "you are already here: on the roadside pasture"
+    assert (await guide.way(MALETH, "замок", snap))[1].startswith("unknown place “замок”")
 
     # whose body must stay where it is
     plot = (await guide.way(XARDAS, "FARM1_MILL", snap))[1]
-    assert plot == "тебе нельзя уходить отсюда (сюжетный: только слова)"
+    assert plot == "you must stay here (plot character: dialogue only)"
     assert (await guide.way("VLK_449_LARES", "FARM1_MILL", snap))[1] == plot  # he leads by the scripts
     talk.people[GUARD] = SimpleNamespace(state="ZS_GUARD_PASSAGE")
-    assert (await guide.way(GUARD, "FARM1_MILL", snap))[1].endswith("(стоит на посту)")
+    assert (await guide.way(GUARD, "FARM1_MILL", snap))[1].endswith("(on duty)")
     link.routines[MALETH][0] = RoutineEntry(start="05:00", end="21:00", state="ZS_GUIDE_PLAYER", waypoint="X")
     guide._routines.clear()  # read again: the scripts set it to lead the hero
-    assert (await guide.way(MALETH, "FARM1_MILL", snap))[1].startswith("тебе нельзя уходить: по распорядку")
+    assert (await guide.way(MALETH, "FARM1_MILL", snap))[1].startswith("your routine already requires")
     guide.companion = lambda npc: True
-    assert (await guide.way(MALETH, "FARM1_MILL", snap))[1].startswith("ты и так идёшь с героем")
+    assert (await guide.way(MALETH, "FARM1_MILL", snap))[1].startswith("you already accompany the hero")
 
 
 async def test_it_is_told_it_may_lead_the_hero_unless_it_must_stay():
     guide, _, _, _, _ = _guide()
     await guide.prepare(MALETH)
-    assert (guide.situation(MALETH) or "").startswith("Можешь отвести героя к месту, если захочешь")
+    assert "guide the hero (lead)" in guide.situation(MALETH)
+    assert "meet" not in guide.situation(MALETH)
+    guide.meet_too = True
+    assert "arrange a meeting (meet)" in guide.situation(MALETH)
     await guide.prepare(XARDAS)  # the plot's: it stays where it is
     assert guide.situation(XARDAS) is None
 
@@ -205,20 +219,24 @@ async def test_brago_may_lead_to_dexters_real_hut_but_not_meet_or_enter_other_ho
     way, why = await guide.way(BRAGO, hut.id, snap)
     assert why == "" and way is not None and not way.door
     assert way.points == hut.waynet and way.pos == hut.center
-    assert (await guide.way(MALETH, hut.id, snap))[1].endswith("где в него вход, ты не знаешь")
-    assert (await guide.way(BRAGO, hut.id, snap, meet=True))[1].endswith("где в него вход, ты не знаешь")
+    assert (await guide.way(MALETH, hut.id, snap))[1].endswith("you do not know the entrance")
+    assert (await guide.way(BRAGO, hut.id, snap, meet=True))[1].endswith("you do not know the entrance")
     far = _snap((-100000, 0, 0), (-100000, 0, 100))
-    assert "слишком далеко" in (await guide.way(BRAGO, hut.id, far))[1]
+    assert "too far away" in (await guide.way(BRAGO, hut.id, far))[1]
     talk.people[BRAGO] = SimpleNamespace(state="ZS_GUIDE_PLAYER")
-    assert "по скриптам" in (await guide.way(BRAGO, hut.id, snap))[1]
+    assert "scripted escort" in (await guide.way(BRAGO, hut.id, snap))[1]
     talk.people.clear()
     guide.book = BOOK
-    assert (await guide.way(BRAGO, "FARM1_INSTABLE", snap))[1].endswith("где в него вход, ты не знаешь")
+    assert (await guide.way(BRAGO, "FARM1_INSTABLE", snap))[1].endswith("you do not know the entrance")
 
     guide.leads[BRAGO] = Lead(BRAGO, "Браго", way, "D1", state="going")
-    assert guide.situation(BRAGO) == "Ты ведёшь героя к Декстеру за награду; он идёт за тобой."
+    assert guide.situation(BRAGO) == (
+        "You are guiding the hero to Dexter for a reward. The hero is following you."
+    )
     guide.leads[BRAGO].state = "waiting"
-    assert guide.situation(BRAGO) == "Ты ведёшь героя к Декстеру за награду; он отстал: ты ждёшь его."
+    assert guide.situation(BRAGO) == (
+        "You are guiding the hero to Dexter for a reward. The hero fell behind and you are waiting."
+    )
 
 
 async def test_it_leads_the_hero_waits_for_him_and_says_they_are_there():
@@ -226,10 +244,12 @@ async def test_it_leads_the_hero_waits_for_him_and_says_they_are_there():
     way, _ = await guide.way(MALETH, "FARM1_MILL", link.snapshots[MALETH])
     assert way is not None
     guide.start(MALETH, "Малет", way, "D1")
-    assert dialogue.cues[0].startswith("[Герой согласился, сделка состоялась: ты ведёшь его — мельница")
+    assert dialogue.cues[0].startswith(
+        "[The hero accepted the deal. You are guiding the hero to Lobart's mill"
+    )
     await _until(lambda: link.walk is not None)
     assert talk.held[MALETH] == {LEAD}  # it walks ahead: it answers him on the move
-    assert guide.situation(MALETH) == "Ты ведёшь героя — мельница фермы Лобарта; он идёт за тобой."
+    assert guide.situation(MALETH) == "You are guiding the hero to Lobart's mill. The hero is following you."
     assert dialogue.conv.actions  # no gesture cuts the way off
     go = link.acts[-1][1]
     assert go["points"] == ["NW_FARM1_MILL_01"] and go["pos"] == [6000, 0, 0]
@@ -238,15 +258,15 @@ async def test_it_leads_the_hero_waits_for_him_and_says_they_are_there():
     link.snapshots[MALETH] = _snap((2000, 0, 0), (0, 0, 0))
     await _until(lambda: guide.leads[MALETH].state == "waiting")
     assert link.acts[-1] == ("turn_to", {"npc": "PLAYER"})
-    assert dialogue.cues[-1] == "[Герой отстал: он в 20 м позади. Позови его — пусть идёт за тобой.]"
-    assert "отстал: ты ждёшь его" in (guide.situation(MALETH) or "")
+    assert dialogue.cues[-1] == "[The hero fell 20 m behind. Call out and ask the hero to follow.]"
+    assert "the hero fell behind. You are waiting" in (guide.situation(MALETH) or "")
     # he comes up: it goes on, and gets there
     link.snapshots[MALETH] = _snap((2000, 0, 0), (1700, 0, 0))
     await _until(lambda: link.acts[-1][0] == "go_to_waypoint" and not link.walk.done())
     link.snapshots[MALETH] = _snap((6000, 0, 0), (5600, 0, 0), "NW_FARM1_MILL_01")
     link.walk.set_result("done")
     await _until(lambda: MALETH not in guide.leads)
-    assert dialogue.cues[-1] == "[Вы пришли: у мельницы фермы Лобарта. Скажи герою, что пришли.]"
+    assert dialogue.cues[-1] == "[You have arrived: at Lobart's mill. Tell the hero.]"
     assert facts == [{"fact": "led", "npc": MALETH, "name": "Малет", "place": "FARM1_MILL", "door": False,
                       "deal": "D1", "how": "arrived", "day": 2, "hour": 19, "minute": 5}]  # fmt: skip
     assert talk.held[MALETH] == {"listen"}  # it stands by him while they talk
@@ -262,7 +282,9 @@ async def test_he_does_not_come_and_it_goes_back_to_its_business():
     link.snapshots[MALETH] = _snap((2000, 0, 0), (-1000, 0, 0))
     await _until(lambda: MALETH not in guide.leads)
     assert [f["how"] for f in facts] == ["lost"] and LEAD not in talk.held[MALETH]
-    assert dialogue.notes[-1].endswith("но он отстал и не пришёл; ты вернулся к своим делам")
+    assert dialogue.notes[-1].endswith(
+        "but the hero fell behind and never came. You returned to your routine"
+    )
 
 
 async def test_stuck_on_its_way_it_gets_back_onto_the_waynet_and_at_last_gives_up(monkeypatch):
@@ -274,7 +296,9 @@ async def test_stuck_on_its_way_it_gets_back_onto_the_waynet_and_at_last_gives_u
     hops = [args for action, args in link.acts if action == "go_to_waypoint" and "points" not in args]
     assert len(hops) == 3 and hops[0] == {"waypoint": "", "pos": [1000, 0, 0], "radius": 200}
     assert [f["how"] for f in facts] == ["failed"]
-    assert dialogue.cues[-1] == "[Ты не смог довести героя: дорогу туда не пройти. Скажи ему.]"
+    assert dialogue.cues[-1] == (
+        "[The route is blocked and you could not guide the hero there. Explain what happened.]"
+    )
 
 
 async def test_standing_while_it_says_its_line_is_not_stuck(monkeypatch):
@@ -311,19 +335,19 @@ async def test_the_way_is_a_term_of_a_deal_and_it_sets_off_once_he_says_yes():
     way = Way(mill, mill.points, (6000.0, 0.0, 0.0))
 
     async def way_of(npc: str, what: str, snap: Any) -> tuple[Way | None, str]:
-        return (way, "") if what == "мельница" else (None, "ты не знаешь такого места")
+        return (way, "") if what == "мельница" else (None, "unknown place")
 
     started: list[tuple[Any, ...]] = []
     deals.guide = SimpleNamespace(way=way_of, start=lambda *a: started.append(a))  # type: ignore[assignment]
     try:
         out = await deals.propose(XARDAS, "Ксардас", {"lead": "замок"}, None)
-        assert out.output == "Отклонено: ты не знаешь такого места"
+        assert out.output == "Rejected: unknown place"
         await dialogue.say_as_player(XARDAS, "Отведи меня к мельнице.")
         await _until(lambda: len(_shown(fake)) == 1)
         shown = _shown(fake)[0]
         assert shown["npc_gives"] == [{"item": "", "count": 0, "text": "Проводит: мельница фермы Лобарта"}]
         terms = deals.open[XARDAS].terms()
-        assert terms == "ты ведёшь его — мельница фермы Лобарта; герой отдаёт — 5 золотых"
+        assert terms == "From you: Guide to: Lobart's mill. From the hero: 5 gold"
 
         fake.hero_items = {GOLD: 10}
         await fake.send(type="deal_accept", deal=shown["deal"], version=1)

@@ -31,23 +31,23 @@ float vsmSunTexel(ivec2 tx, int mip, in utexture3D pageTbl, in texture2D pageDat
   return texelFetch(pageData, at, 0).x;
   }
 
-vec2 vsmSunTexelPos(vec2 shPos, int mip) {
-  return (shPos/float(1 << mip)*0.5 + 0.5)*float(VSM_CLIPMAP_SIZE) - 0.5;
+vec2 vsmSunTexelPos(vec2 shPos, int mip, ivec2 pageOrigin) {
+  return vsmSunPagePos(shPos, mip, pageOrigin)*float(VSM_PAGE_SIZE) - 0.5;
   }
 
 // shPos0: the receiver in the shadow space of shadowMat; shPosDx, shPosDy: its neighbours one pixel aside;
 // planeN: the receiver plane's normal in shadowMat's world space. 1 lit, 0 in shadow.
 float vsmSunShadow(const vec3 shPos0, const vec2 shPosDx, const vec2 shPosDy, const mat4 shadowMat, const vec3 planeN,
-                   const float mipBias, in utexture3D pageTbl, in texture2D pageData) {
+                   const float mipBias, const ivec2 pageOrigin, in utexture3D pageTbl, in texture2D pageData) {
   int mip = vsmSunLod((shPosDx - shPos0.xy)*VSM_CLIPMAP_SIZE, (shPosDy - shPos0.xy)*VSM_CLIPMAP_SIZE, mipBias);
-  mip = vsmCalcMipIndex(shPos0.xy, mip);
+  mip = vsmCalcMipIndexAligned(shPos0.xy, mip, pageOrigin);
 
   float zc = -1;
   [[unroll]]
   for(int i=0; i<5; ++i) {
     if(mip>=VSM_PAGE_MIPS)
       return 1.0;
-    zc = vsmSunTexel(ivec2(floor(vsmSunTexelPos(shPos0.xy, mip) + 0.5)), mip, pageTbl, pageData);
+    zc = vsmSunTexel(ivec2(floor(vsmSunTexelPos(shPos0.xy, mip, pageOrigin) + 0.5)), mip, pageTbl, pageData);
     if(zc>=0)
       break;
     mip++;
@@ -64,7 +64,7 @@ float vsmSunShadow(const vec3 shPos0, const vec2 shPosDx, const vec2 shPosDy, co
   const vec2  dz = -(pm.xy/mz) * (2.0*float(1 << mip)/float(VSM_CLIPMAP_SIZE));
   const float bias = 2.0/65535.0;
 
-  const vec2  t    = vsmSunTexelPos(shPos0.xy, mip);
+  const vec2  t    = vsmSunTexelPos(shPos0.xy, mip, pageOrigin);
   const ivec2 base = ivec2(floor(t));
   const vec2  f    = t - vec2(base);
   const float refZ = shPos0.z + bias;

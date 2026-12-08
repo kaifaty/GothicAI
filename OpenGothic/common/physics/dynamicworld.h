@@ -18,6 +18,7 @@
 
 class PhysicMeshShape;
 class PhysicVbo;
+class ElementalField;
 class PackedMesh;
 class Skeleton;
 class Bounds;
@@ -26,6 +27,7 @@ class Ragdoll;
 class ProtoMesh;
 
 class PhysicsHost;
+struct NpcWalkCursor;
 class Npc;
 class Item;
 class Interactive;
@@ -173,7 +175,11 @@ class DynamicWorld final {
 
         // Graph movement can update the saved placement while its collision body is absent.
         void  setPosition(const Tempest::Vec3& pos, bool keepSuspended = false);
-        const Tempest::Vec3& position() const;
+        Tempest::Vec3 position() const;
+        bool  canHoldMovingPlacement() const;
+        bool  isWalkFrozen() const;
+        bool  publishWalkIndex();
+        void  setWalkCursor(const NpcWalkCursor* cursor);
         bool  hasBody() const;
         bool  bodySuspended() const;
         void  suspendBody();
@@ -198,9 +204,25 @@ class DynamicWorld final {
         float capsuleRadius() const;
         float capsuleHeight() const;
 
-        bool  testMove(const Tempest::Vec3& to, CollisionTest& out);
-        bool  testMove(const Tempest::Vec3& to, const Tempest::Vec3& from, CollisionTest& out);
-        auto  tryMove (const Tempest::Vec3& to, CollisionTest& out) -> DynamicWorld::MoveCode;
+        bool  testMove(const Tempest::Vec3& to, CollisionTest& out, bool groupWorldQueries=false);
+        bool  testMove(const Tempest::Vec3& to, const Tempest::Vec3& from, CollisionTest& out, bool groupWorldQueries=false);
+        // Boolean-only trial. Share the failed substep only within one side-angle search.
+        bool  testSideMove(const Tempest::Vec3& to, int& blockedStep);
+        struct MoveWorldPrefetch {
+          uint64_t      epoch = 0;
+          Tempest::Vec3 from{};
+          Tempest::Vec3 to{};
+          int           count = 0;
+          int           firstWorldHitStep = 0;
+          Tempest::Vec3 hitNormal{};
+          Interactive*  hitVob = nullptr;
+          bool          valid = false;
+          bool          worldClear = false;
+          bool          hasHitAtStep = false;
+          };
+        // Thread-safe read-only static-world pre-query for tryMove(to, out).
+        void  prefetchMove(const Tempest::Vec3& to, MoveWorldPrefetch& out) const;
+        auto  tryMove (const Tempest::Vec3& to, CollisionTest& out, const MoveWorldPrefetch* prefetch = nullptr) -> DynamicWorld::MoveCode;
         bool  hasFloorBelow(const Tempest::Vec3& feet) const;
 
         struct VirtualMoveResult {
@@ -233,7 +255,9 @@ class DynamicWorld final {
         DynamicWorld*       owner  = nullptr;
         NpcBody*            obj    = nullptr;
 
-        auto  implTryMove    (const Tempest::Vec3& dp, const Tempest::Vec3& pos0, CollisionTest& out) -> DynamicWorld::MoveCode;
+        auto  implTryMove    (const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries=false,
+                              int* blockedStep=nullptr, bool stopOnFirstHit=false,
+                              const MoveWorldPrefetch* prefetch=nullptr) -> DynamicWorld::MoveCode;
         void  implSetPosition(const Tempest::Vec3& pos);
         VirtualMoveResult implMoveVirtual(const Tempest::Vec3& displacement, uint64_t dt,
                                          float stepHeight, float maxSlope, float mass, Npc* culprit, bool carry,
@@ -532,6 +556,22 @@ class DynamicWorld final {
     const Cloth&   cloth() const;
     void           setClothEnabled(bool enabled);
     bool           clothEnabled() const;
+    uint64_t       windPeriodMs() const;
+    bool           windEnabled() const;
+    uint64_t       geometryEpoch() const;
+    uint64_t       landscapeStaticEpoch() const;
+    bool           overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
+    void           setReadOnlyQueries(bool enabled, bool parallel = true);
+    struct ReadOnlyQueryScope final {
+      DynamicWorld* world = nullptr;
+      bool          parallel = true;
+      explicit ReadOnlyQueryScope(DynamicWorld* w, bool parallel = true):world(w),parallel(parallel) {
+        if(world!=nullptr) world->setReadOnlyQueries(true,parallel);
+        }
+      ~ReadOnlyQueryScope() {
+        if(world!=nullptr) world->setReadOnlyQueries(false,parallel);
+        }
+      };
     // Called after the complete authored vob tree has installed its collisions.
     void           finalizeMovableVobs();
     double         movableVobValidationMilliseconds() const;
@@ -746,7 +786,8 @@ class DynamicWorld final {
     BBoxBody       bboxObj(BBoxCallback* cb, const asset::Aabb& bbox);
     BBoxBody       bboxObj(BBoxCallback* cb, const Tempest::Vec3& pos, float R);
 
-    void           tick(uint64_t dt);
+    void           tick(uint64_t dt, bool deferCloth = false);
+    void           finishCloth();
 
     struct PhysicsStats {
       float    stepMilliseconds = 0;
@@ -774,6 +815,20 @@ class DynamicWorld final {
     std::array<size_t,4> navigationCollisionTriangles(
         const std::function<void(const CollisionWorld::StaticTriangle&)>& output) const;
 
+    struct ElementalStats final {
+      uint32_t iceSlabs     = 0u;
+      uint32_t burningProps = 0u;
+      uint32_t frozenProps  = 0u;
+      uint32_t burnedBreaks = 0u;
+      uint32_t frostBreaks  = 0u;
+      uint64_t tickUs       = 0u;
+      };
+    void           tickElemental(ElementalField& field, float dtSec,
+                                 const Tempest::Vec3& observerPos, bool hasObserver = true);
+    void           clearElemental();
+    ElementalStats elementalStats() const;
+    bool           isOnFrozenWater(const Tempest::Vec3& pos) const;
+
     void           deleteObj(BulletBody* obj);
 
     static float   materialFriction(asset::MaterialGroup mat);
@@ -795,7 +850,7 @@ class DynamicWorld final {
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,
                                  uint32_t solidMask = 0) const;
-    bool           hasCollision(const NpcItem &it, CollisionTest& out);
+    bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);
     void           prepareMovableVobShape(BodyData& body);
     void           rebuildMovableVob(BodyData& body);
     bool           meleeEligible(const BodyData& body) const;
@@ -843,7 +898,9 @@ class DynamicWorld final {
     std::unique_ptr<NpcBodyList>       npcList;
     std::unique_ptr<BulletsList>       bulletList;
     std::unique_ptr<BBoxList>          bboxList;
+    struct ElementalState;
     std::unique_ptr<MovableVobs>       movableVobs;
+    std::unique_ptr<ElementalState>    elemental;
     std::unique_ptr<ItemHulls>         itemHulls;
     int64_t                           traceTime = -1;
     Tempest::Vec3                     fragmentObserver;

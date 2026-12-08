@@ -36,7 +36,7 @@
 //       The dialog line library (OU.BIN/OU.DAT) of every engine, server and storygraph choice as
 //       WorldData ZenFile records of kind cutscene_library (common/outputunits.h); the import fails
 //       when the server's native message view differs from its original scanner.
-//   content-convert outputunits-file <OU.BIN|OU.DAT> <record.json>
+//   content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251]
 //       One external library to a native record, e.g. for storygraph --ou. Import only.
 //   content-convert audio|verify-audio <gothic dir> <dir>
 //       Every .WAV/.OGG request of the runtime VFS copied byte for byte (common/audiodata.h);
@@ -68,12 +68,15 @@
 //       Wall time of the stages (five runs) of the GLB and the cooked read, and of the world cloth.
 //   content-convert cluster-lod-census <world dir> [--out <file>]
 //       Cluster hierarchy totals for each draw GLB and the whole world, as TSV.
+//   content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]
+//       Build and verify an offline cluster DAG for the spruce pilot.
 //   content-convert --self-test
 //       Round trips of synthetic meshes, world data and presets; no game files.
 //
 // The output is Gothic content: it never goes into git.
 
 #include "baseimport.h"
+#include "utils/utf8path.h"
 #include "baseformat.h"
 #include "basestoreimport.h"
 #include "videodata.h"
@@ -87,8 +90,7 @@
 #include "outputunits.h"
 #include "audiodata.h"
 #include "musicdata.h"
-#include "dmusic/musicrecord.h"
-#include "musicnative.h"
+#include "import/musicrender.h"
 #include "worldchunksruntime.h"
 #include "worlddata.h"
 #include "world/voblayer.h"
@@ -96,6 +98,8 @@
 #include "game/definitions/effectdefinitiondata.h"
 #include "game/definitions/fightdefinitiondata.h"
 #include "game/definitions/menudefinitions.h"
+#include "import/basegothic_ui.h"
+#include "import/basegothic_ai.h"
 #include "game/definitions/musicdefinitiondata.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/nativeworldplacement.h"
@@ -112,6 +116,7 @@
 #include "nativebasecatalogimport.h"
 #include "nativeworldplacementimport.h"
 #include "worldcook.h"
+#include "treenanitecook.h"
 
 #include <zenkit/Archive.hh>
 #include <zenkit/CutsceneLibrary.hh>
@@ -152,6 +157,13 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include "utils/windowsargs.h"
+// Win32 macros also expand scoped names used by ZenKit and Daedalus.
+#undef CONST
+#undef ERROR
+#endif
+
 namespace fs = std::filesystem;
 
 void runClusterLodCensus(const fs::path& world, const fs::path& output);
@@ -174,7 +186,7 @@ rapidjson::Document fixtureJson(const fs::path& file, std::string* sha=nullptr) 
   const std::string_view raw(reinterpret_cast<const char*>(bytes.data()),bytes.size());
   rapidjson::Document doc;
   doc.Parse(raw.data(),raw.size());
-  require(!doc.HasParseError() && doc.IsObject(),"invalid JSON: "+file.string());
+  require(!doc.HasParseError() && doc.IsObject(),"invalid JSON: "+FileUtil::pathToUtf8(file));
   if(sha!=nullptr)
     *sha=BaseImport::sha256(raw);
   return doc;
@@ -191,9 +203,9 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
   const auto relative=out.lexically_relative(base);
   require(relative.empty() || *relative.begin()=="..","projection output must be outside the source base");
   if(temporary)
-    require(fs::is_directory(out) && fs::is_empty(out),"projection needs an empty temporary output: "+out.string());
+    require(fs::is_directory(out) && fs::is_empty(out),"projection needs an empty temporary output: "+FileUtil::pathToUtf8(out));
   else
-    require(!fs::exists(out),"projection output already exists: "+out.string());
+    require(!fs::exists(out),"projection output already exists: "+FileUtil::pathToUtf8(out));
 
   auto identity=BaseImport::readIdentity(base);
   std::string rejection;
@@ -204,9 +216,13 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
   require(!metadata.HasMember("no_programs_fixture") && !metadata.HasMember("native_script_base"),
           "projection source must contain the program records");
   const auto index=ProgramData::readIndex(base/"programs");
-  const auto* game=index.server();
-  require(game && game->origin=="host" && game->recordSha256==StockStoryPrograms::stockProgram,
-          "projection requires the stock game program identity");
+  const auto units=OutputUnits::readIndex(base/"outputunits");
+  const auto stock=ProgramData::stockSelection(index,units);
+  require(stock.has_value(),"projection requires a supported stock game, menu and dialogue set");
+  const auto* game=stock->game;
+  const auto* sourceProfile=stock->profile;
+  if(native && sourceProfile==&NativeBaseCatalog::polish)
+    BaseStore::verifyPolishMedia(base);
 
   std::string sourceManifest;
   const auto manifest=fixtureJson(base/"base-files.json",&sourceManifest);
@@ -250,18 +266,12 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
          EffectDefinitionData::particleSection,EffectDefinitionData::readParticles);
   verify(ProgramData::visualFxProgram(index),EffectDefinitionData::stockVisualProgram,"VisualFx.dat",
          EffectDefinitionData::visualSection,EffectDefinitionData::readVisuals);
-  bool menuSelected=false;
-  for(const auto& choice:index.selections) {
-    if(choice.request!="MENU.DAT" || !choice.source)
-      continue;
-    require(index.sources[*choice.source].recordSha256==MenuDefinitions::stockProgram,
-            "projection source has a non-stock MENU.DAT selection");
-    menuSelected=true;
-    }
-  require(menuSelected,"projection source has no MENU.DAT selection");
-  bound(MenuDefinitions::section(base,MenuDefinitions::stockProgram));
-  require(MenuDefinitions::read(base,MenuDefinitions::stockProgram).menus.contains("MENU_MAIN"),
+  bound(MenuDefinitions::section(base,sourceProfile->menuSha256));
+  const auto sourceMenus=MenuDefinitions::read(base,sourceProfile->menuSha256);
+  require(sourceMenus.menus.contains("MENU_MAIN"),
           "projection source has no MENU_MAIN definition");
+  if(fs::exists(base/"ui"))
+    BaseGothicUi::verifyUi(base,&sourceMenus);
 
   for(const auto& [name, sha]:index.programs) {
     const auto path="programs/"+name;
@@ -269,7 +279,7 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
             "projection source does not bind both program record files: "+path);
     }
 
-  auto program=NpcSnapshot::load(base);
+  auto program=NpcSnapshot::readProgram(index.path(*game),game->program,game->recordSha256);
   require(program.sha256==game->recordSha256,"projection requires the stock runtime program selection");
   std::optional<NativeBaseCatalog::Selection> catalogs;
   rapidjson::Document worldPlacement;
@@ -278,17 +288,17 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     bound(base/"definitions"/program.sha256/"routines.json");
     bound(base/"definitions"/program.sha256/"items.json");
     bound(base/"definitions"/program.sha256/"npcs.json");
-    catalogs=NativeBaseCatalog::prepare(index,OutputUnits::readIndex(base/"outputunits"));
+    catalogs=NativeBaseCatalog::prepare(index,units);
     auto script=daedalus::DaedalusScript::from_program(std::move(program.data));
     catalogs->directorFirstId=NativeBaseCatalog::prepareDirectorFirstId(script);
     catalogs->states=NativeBaseCatalog::prepareStates(script);
-    catalogs->initialState=NativeBaseCatalog::prepareInitialState(script);
-    catalogs->constants=NativeBaseCatalog::prepareConstants(script);
-    catalogs->identities=NativeBaseCatalog::prepareIdentities(script,base);
-    catalogs->routines=NativeBaseCatalog::prepareRoutines(script,base);
-    catalogs->itemCallbacks=NativeBaseCatalog::prepareItemCallbacks(script,base);
+    catalogs->initialState=NativeBaseCatalog::prepareInitialState(script,catalogs->profile->textEncoding);
+    catalogs->constants=NativeBaseCatalog::prepareConstants(script,catalogs->profile->textEncoding);
+    catalogs->identities=NativeBaseCatalog::prepareIdentities(script,base,*catalogs->profile);
+    catalogs->routines=NativeBaseCatalog::prepareRoutines(script,base,*catalogs->profile);
+    catalogs->itemCallbacks=NativeBaseCatalog::prepareItemCallbacks(script,base,*catalogs->profile);
     catalogs->npcCallbacks=NativeBaseCatalog::prepareNpcCallbacks(script);
-    catalogs->npcConstructor=NativeBaseCatalog::prepareNpcConstructor(script,base);
+    catalogs->npcConstructor=NativeBaseCatalog::prepareNpcConstructor(script,base,*catalogs->profile);
     bound(base/"definitions"/program.sha256/"placement.json");
     worldPlacement=NativeWorldPlacement::prepare(base,program.sha256,script);
     }
@@ -323,11 +333,11 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     }
 
   if(!temporary)
-    require(fs::create_directories(out),"cannot create projection output: "+out.string());
+    require(fs::create_directories(out),"cannot create projection output: "+FileUtil::pathToUtf8(out));
   try {
     for(const auto& [path, sha]:kept) {
       const auto from=base/path;
-      require(from==fs::canonical(from),"projection source contains a symbolic link: "+from.string());
+      require(from==fs::canonical(from),"projection source contains a symbolic link: "+FileUtil::pathToUtf8(from));
       const auto target=out/path;
       fs::create_directories(target.parent_path());
       fs::copy_file(from,target);
@@ -347,7 +357,7 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
       require(!items.items.empty() && !items.documents.empty() && !npcs.npcs.empty() && !routines.routines.empty(),
               "native base has missing gameplay definitions");
       } else if(native) {
-      RuntimeBindings::write(out,program.sha256,program.data,RuntimeBindings::collect(out,program.data));
+      RuntimeBindings::write(out,program.sha256,program.data,RuntimeBindings::collect(out,program.sha256,program.data));
       const auto file=RuntimeBindings::path(out,program.sha256);
       kept.emplace(file.lexically_relative(out).generic_string(),BaseImport::sha256File(file));
       } else {
@@ -370,6 +380,8 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     for(const auto& record:outputManifest["files"].GetArray())
       require(kept.at(record["path"].GetString())==record["sha256"].GetString(),
               std::string("projection source file changed: ")+record["path"].GetString());
+    if(fs::exists(out/"ui"))
+      BaseGothicUi::verifyUi(out,&sourceMenus);
     }
   catch(...) {
     if(!temporary) {
@@ -380,17 +392,18 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     }
   if(!temporary)
     std::cout << (v3 ? "Native game base v3: " : native ? "Native script base v2: " : "No-programs fixture: ")
-              << out.string()
+              << FileUtil::pathToUtf8(out)
               << " (" << identity.fingerprint << ", " << programs.size() << " program files omitted).\n";
   }
 
 BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport::Files& archives,
                                       const BaseImport::Progress& progress, bool explicitBase) {
-  const BaseStore::Profile profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion};
+  const BaseStore::Profile profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
+                                   .oldestCatalogVersion=explicitBase ? NativeBaseCatalog::oldestCatalogVersion : NativeBaseCatalog::catalogVersion};
   if(explicitBase)
     return BaseStore::resolve(gothic,archives,progress,{},profile);
 
-  // Settings-only launches can supply the fingerprint of the ready combined base.
+  // Reuse a catalog pinned by fingerprint or still matching the installation snapshot.
   try {
     return BaseStore::resolve(gothic,archives,progress,{},profile);
     }
@@ -572,6 +585,19 @@ int selfTest() {
   rejected = false;
   try { FontData::readFont(file); } catch(const std::exception&) { rejected = true; }
   require(rejected,"unsupported font record version must be rejected");
+
+  const auto media=dir/"mixed-polish-media";
+  fs::create_directories(media/"content/fonts");
+  std::ofstream(media/"content/fonts/fonts.json") << R"({"fonts":{"FONT_OLD_10_WHITE.FNT":"FONT_OLD_10_WHITE.FNT.json"}})";
+  asset::Font foreignFont;
+  foreignFont.name="FONT_OLD_10_WHITE.TGA";
+  foreignFont.height=18;
+  foreignFont.glyphs.resize(256);
+  FontData::writeFont(foreignFont,foreignFont.name,media/"content/fonts/FONT_OLD_10_WHITE.FNT.json");
+  std::string reason;
+  try { BaseStore::verifyPolishMedia(media); } catch(const std::runtime_error& e) { reason=e.what(); }
+  require(reason.find("incompatible media: content/fonts/FONT_OLD_10_WHITE.FNT.bin")!=std::string::npos,
+          "Polish font selection accepted another glyph table under the original name");
   }
 
   // A program record: generated name, raw string bytes with \0 and \xFF, float bits (NaN payload,
@@ -662,8 +688,9 @@ int selfTest() {
     b->name = std::move(name); b->block = inner;
     return b;
     };
-  const std::string nestedText = "\x98 nested\xA0";
-  auto shared = block("DIA_B_NESTED",atomic(msg(nestedText,"DIA_B_NESTED_01_01.WAV")));
+  const std::string nestedBytes = "\x98\xB9 nested\xA0";
+  const std::string nestedText = "�№ nested\xC2\xA0";
+  auto shared = block("DIA_B_NESTED",atomic(msg(nestedBytes,"DIA_B_NESTED_01_01.WAV")));
   auto library = std::make_shared<zenkit::CutsceneLibrary>();
   library->blocks = {block("DIA_C_02_01",atomic(msg(std::string("c\0d",3),"DIA_C_02_01.WAV"))),
                      block("DIA_A_01_01",atomic(msg("first","DIA_A_01_01.WAV"))),
@@ -681,7 +708,7 @@ int selfTest() {
   const auto ouFile = dir/"OU.BIN";
   gothicglb::writeFile(ouFile,bytes.data(),bytes.size());
   WorldData::ZenFile own;
-  WorldData::loadCutsceneLibrary(bytes,{"OU.BIN",bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},own);
+  WorldData::loadCutsceneLibrary(bytes,{"OU.BIN",bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},own,GothicText::Codepage::Windows1251);
   const auto names = [](const std::vector<std::shared_ptr<asset::CutsceneBlock>>& blocks) {
     std::string out;
     for(const auto& b:blocks) out += b->name+";";
@@ -715,6 +742,9 @@ int selfTest() {
   require(BaseImport::convertOutputUnitsFile(ouFile,dir/"ou-file.json")==0 &&
           WorldData::compareZen(own,OutputUnits::readLibrary(dir/"ou-file.json")).empty(),
           "one-file conversion must give the same record");
+  require(BaseImport::convertOutputUnitsFile(ouFile,dir/"ou-file-pl.json",GothicText::Codepage::Windows1250)==0 &&
+          OutputUnits::messagesInArchiveOrder(OutputUnits::readLibrary(dir/"ou-file-pl.json")).back()->text=="�ą nested\xC2\xA0",
+          "Polish single-file OU conversion must decode Windows-1250 before serializing Unicode");
   fs::resize_file(record,fs::file_size(record)-2);
   rejected = false;
   try { OutputUnits::readLibrary(record); } catch(const std::exception&) { rejected = true; }
@@ -819,11 +849,12 @@ int selfTest() {
   }
 
   {
-  // P16 music: synthetic RIFF files both providers parse, an installation around them, both record codecs
-  // and the GothicKit string check.
+  // M1-B music: synthetic playable RIFF (DMSG + DMST + DLS), deterministic MusicRender WAV output,
+  // MusicData v2 index/payload SHA-256 verification, failure recording, and empty installation.
   using Bytes = std::vector<uint8_t>;
   const auto put16 = [](Bytes& b, uint16_t v) { b.push_back(uint8_t(v)); b.push_back(uint8_t(v>>8)); };
   const auto put32 = [](Bytes& b, uint32_t v) { for(int i=0; i<4; ++i) b.push_back(uint8_t(v>>(8*i))); };
+  const auto put64 = [&](Bytes& b, uint64_t v) { put32(b,uint32_t(v)); put32(b,uint32_t(v>>32)); };
   const auto chunk = [&](const char* id, const Bytes& body) {
     Bytes b(id,id+4);
     put32(b,uint32_t(body.size()));
@@ -838,167 +869,104 @@ int selfTest() {
       body.insert(body.end(),c.begin(),c.end());
     return chunk(id,body);
     };
-  const auto utf16 = [&](std::u16string_view s, bool terminated) {
+  const auto utf16 = [&](std::u16string_view s) {
     Bytes b;
     for(const auto c:s)
       put16(b,uint16_t(c));
-    if(terminated)
-      put16(b,0);
+    put16(b,0);
     return b;
     };
-  const auto unfo = [&](const Bytes& unam) { return list("LIST","UNFO",{chunk("UNAM",unam)}); };
-  Bytes guid;
-  for(uint8_t i=1; i<=16; ++i)
-    guid.push_back(i);
+  Bytes guid(16,1), partGuid(16,2);
 
-  Bytes segh;
-  for(const uint32_t v:std::initializer_list<uint32_t>{1,768,0,0,768,0})
-    put32(segh,v);
-  const auto segment = [&](const Bytes& unam) { return list("RIFF","DMSG",{chunk("segh",segh),chunk("guid",guid),unfo(unam)}); };
-  const auto seg = segment(utf16(u"Seg",true));
+  // Synthetic DLS: 1 mono 44.1kHz PCM16 wave (non-zero triangle), 1 instrument covering all MIDI keys.
+  Bytes fmt;
+  put16(fmt,1); put16(fmt,1); put32(fmt,44100); put32(fmt,88200); put16(fmt,2); put16(fmt,16);
+  Bytes pcmData;
+  for(int i=0; i<4096; ++i) {
+    const int16_t smp = int16_t((i % 64 < 32 ? 1 : -1) * 12000);
+    put16(pcmData,uint16_t(smp));
+    }
+  Bytes wsmp;
+  put32(wsmp,20); put16(wsmp,60); put16(wsmp,0); put32(wsmp,0); put32(wsmp,0); put32(wsmp,0);
+  Bytes insh; put32(insh,1); put32(insh,0); put32(insh,0);
+  Bytes rgnh;
+  for(const uint16_t v:std::initializer_list<uint16_t>{0,127,0,127,0,0})
+    put16(rgnh,v);
+  Bytes wlnk;
+  put16(wlnk,0); put16(wlnk,0); put32(wlnk,0); put32(wlnk,0);
+  const auto dls = list("RIFF","DLS ",{
+    chunk("dlid",guid),
+    list("LIST","wvpl",{list("LIST","wave",{chunk("fmt ",fmt),chunk("data",pcmData)})}),
+    list("LIST","lins",{list("LIST","ins ",{
+      chunk("insh",insh),
+      list("LIST","lrgn",{list("LIST","rgn ",{chunk("rgnh",rgnh),chunk("wlnk",wlnk),chunk("wsmp",wsmp)})})
+      })})
+    });
+
+  // Synthetic Style: 120 BPM 4/4, 1 band -> BANK.DLS, 1 part with 1 fixed-pitch note, 1 normal pattern.
   Bytes styh = {4,4,4,0};
   {
   const double tempo = 120.0;
   uint64_t bits = 0;
   std::memcpy(&bits,&tempo,sizeof bits);
-  for(int i=0; i<8; ++i)
-    styh.push_back(uint8_t(bits>>(8*i)));
+  put64(styh,bits);
   }
-  const auto sty = list("RIFF","DMST",{chunk("guid",guid),chunk("styh",styh),unfo(utf16(u"Sty",true))});
-  // One instrument whose region key range ends above 255: GothicKit parses it, Dx8's Hydra finalization throws.
-  Bytes colh, insh, rgnh;
-  put32(colh,1);
-  for(const uint32_t v:std::initializer_list<uint32_t>{1,0,5})
-    put32(insh,v);
-  for(const uint16_t v:std::initializer_list<uint16_t>{0,300,0,127,0,0})
-    put16(rgnh,v);
-  const auto dls = list("RIFF","DLS ",{chunk("dlid",guid),chunk("colh",colh),
-                        list("LIST","lins",{list("LIST","ins ",{chunk("insh",insh),
-                             list("LIST","lrgn",{list("LIST","rgn ",{chunk("rgnh",rgnh)})})})})});
+  Bytes dmbi;
+  put32(dmbi,0); put32(dmbi,0);
+  for(int i=0; i<4; ++i) put32(dmbi,0);
+  put32(dmbi,0); put32(dmbi,0x0041u); dmbi.push_back(64); dmbi.push_back(127);
+  Bytes refh; refh.insert(refh.end(),guid.begin(),guid.end());
+  const auto bankRef = list("LIST","DMRF",{chunk("refh",refh),chunk("guid",guid),chunk("file",utf16(u"BANK.DLS"))});
+  const auto band = list("RIFF","DMBD",{
+    chunk("guid",guid),
+    list("LIST","lbil",{list("LIST","lbin",{chunk("bins",dmbi),bankRef})})
+    });
+  Bytes prth = {4,4,4,0};
+  for(int i=0; i<32; ++i) put32(prth,1);
+  prth.insert(prth.end(),partGuid.begin(),partGuid.end());
+  put16(prth,1); prth.push_back(0);
+  Bytes note;
+  put32(note,23);
+  put32(note,0); put32(note,1); put32(note,400); put16(note,0); put16(note,60);
+  note.push_back(127); note.push_back(0); note.push_back(0); note.push_back(0);
+  note.push_back(0); note.push_back(0); note.push_back(1);
+  Bytes ptnh = {4,4,4,0};
+  ptnh.push_back(0); ptnh.push_back(100); put16(ptnh,0); put16(ptnh,1);
+  Bytes prfc; prfc.insert(prfc.end(),partGuid.begin(),partGuid.end()); put16(prfc,0);
+  const auto sty = list("RIFF","DMST",{
+    chunk("guid",guid), chunk("styh",styh), band,
+    list("LIST","part",{chunk("prth",prth),chunk("note",note)}),
+    list("LIST","pttn",{chunk("ptnh",ptnh),list("LIST","pref",{chunk("prfc",prfc)})})
+    });
 
-  // The string check runs before the old parser converts in place; the offset names the UNAM chunk
-  // (RIFF header 12, segh 32, guid 24, UNFO list header 12).
-  const size_t unamAt = 12+32+24+12;
-  size_t bad = 99;
-  require(MusicNative_checkGkStrings(seg.data(),seg.size(),&bad)==DmResult_SUCCESS && bad==0,"ASCII GothicKit strings pass");
-  const auto nonAscii = segment(utf16(u"Seä",true));
-  require(MusicNative_checkGkStrings(nonAscii.data(),nonAscii.size(),&bad)==DmResult_FILE_CORRUPT && bad==unamAt,
-          "a non-ASCII GothicKit string is rejected before parsing");
-  const auto unterminated = segment(utf16(u"Seg!",false));
-  require(MusicNative_checkGkStrings(unterminated.data(),unterminated.size(),&bad)==DmResult_FILE_CORRUPT && bad==unamAt,
-          "an unterminated GothicKit string is rejected before parsing");
+  // Synthetic Segment: style track -> STY.STY.
+  Bytes segh;
+  for(const uint32_t v:std::initializer_list<uint32_t>{1,768,0,0,768,0})
+    put32(segh,v);
+  Bytes trkh(16,0);
+  put32(trkh,0); put32(trkh,0);
+  trkh.insert(trkh.end(),{'s','t','t','r',0,0,0,0});
+  Bytes stmp; put32(stmp,0);
+  const auto styRef = list("LIST","DMRF",{chunk("refh",refh),chunk("guid",guid),chunk("file",utf16(u"STY.STY"))});
+  const auto styTrack = list("RIFF","DMTK",{
+    chunk("trkh",trkh),
+    list("LIST","sttr",{list("LIST","strf",{chunk("stmp",stmp),styRef})})
+    });
+  const auto seg = list("RIFF","DMSG",{
+    chunk("segh",segh), chunk("guid",guid), list("LIST","trkl",{styTrack})
+    });
 
-  // GothicKit: old parser -> record -> factory -> the same record; every malformed record is refused whole.
-  DmSegment* parsed = nullptr;
-  require(MusicNative_parseSegment(seg.data(),seg.size(),&parsed)==DmResult_SUCCESS && parsed!=nullptr,
-          "GothicKit parses the synthetic segment");
-  uint8_t* enc = nullptr;
-  size_t   encLen = 0;
-  require(MusicNative_encodeSegment(parsed,&enc,&encLen)==DmResult_SUCCESS,"GothicKit segment encodes");
-  MusicNative_releaseSegment(parsed);
-  const Bytes gkSeg(enc,enc+encLen);
-  std::free(enc);
-  DmSegment* made = nullptr;
-  require(MusicNative_segment(gkSeg.data(),gkSeg.size(),&made)==DmResult_SUCCESS && made!=nullptr,"GothicKit factory");
-  require(MusicNative_encodeSegment(made,&enc,&encLen)==DmResult_SUCCESS && Bytes(enc,enc+encLen)==gkSeg,
-          "the factory object encodes as the parsed one");
-  std::free(enc);
-  MusicNative_releaseSegment(made);
-  for(size_t n=0; n<gkSeg.size(); ++n) {
-    DmSegment* cut = nullptr;
-    require(MusicNative_segment(gkSeg.data(),n,&cut)==DmResult_FILE_CORRUPT && cut==nullptr,
-            "a truncated GothicKit record is refused at "+std::to_string(n));
-    }
-  {
-  auto longer = gkSeg;
-  longer.push_back(0);
-  DmSegment* extra = nullptr;
-  require(MusicNative_segment(longer.data(),longer.size(),&extra)==DmResult_FILE_CORRUPT && extra==nullptr,
-          "trailing bytes in a GothicKit record are refused");
-  }
+  // Direct MusicRender determinism check.
+  MusicRender::Resolver res;
+  res.readStyle = [&](std::string_view) { return sty; };
+  res.readDls   = [&](std::string_view) { return dls; };
+  const auto r1 = MusicRender::renderSegment(seg,res);
+  const auto r2 = MusicRender::renderSegment(seg,res);
+  require(r1.ok && r2.ok && r1.wavBytes==r2.wavBytes && r1.durationMs>0 &&
+          r1.sampleRate==44100 && r1.channels==2,
+          "MusicRender must be deterministic: "+r1.failure.value_or("ok"));
 
-  // Dx8 codec: every field memberwise, owning lengths kept (embedded NUL), optional tracks.
-  const auto rejected = [](const std::function<void()>& fn) {
-    try { fn(); }
-    catch(const std::exception&) { return true; }
-    return false;
-    };
-  Dx8::Segment dseg;
-  dseg.track.emplace_back();
-  auto& track = dseg.track.back();
-  track.head.dwGroup = 7;
-  std::memcpy(track.head.ckid,"sttr",4);
-  track.sttr = std::make_shared<Dx8::Track::StyleTrack>();
-  track.sttr->styles.emplace_back();
-  track.sttr->styles.back().stmp = 3;
-  track.sttr->styles.back().reference.file = std::u16string(u"A\0B.STY",7);
-  track.cord = std::make_shared<Dx8::Track::Chord>();
-  track.cord->ioChord.wszName[0] = u'C';
-  track.cord->subchord.resize(2);
-  track.cord->subchord[1].bScaleRoot = 9;
-  track.cmnd = std::make_shared<Dx8::Track::CommandTrack>();
-  track.cmnd->commands.resize(1);
-  track.cmnd->commands[0].bCommand = Dx8::DMUS_COMMANDT_FILL;
-  dseg.track.emplace_back();
-  const auto segBin  = MusicData::encodeDx8(dseg);
-  const auto segBack = MusicData::decodeDx8Segment(segBin);
-  require(MusicData::encodeDx8(segBack)==segBin && segBack.track.size()==2 && segBack.track[1].sttr==nullptr &&
-          segBack.track[0].sttr->styles[0].reference.file==std::u16string(u"A\0B.STY",7) &&
-          segBack.track[0].cord->subchord[1].bScaleRoot==9 && segBack.track[0].cmnd->commands[0].bCommand==Dx8::DMUS_COMMANDT_FILL,
-          "Dx8 segment codec");
-  {
-  auto cut = segBin;
-  cut.pop_back();
-  auto longer = segBin;
-  longer.push_back(0);
-  require(rejected([&] { (void)MusicData::decodeDx8Segment(cut); }) &&
-          rejected([&] { (void)MusicData::decodeDx8Segment(longer); }),"a malformed Dx8 record is refused");
-  }
-
-  Dx8::Style dsty;
-  dsty.styh.dblTempo = 97.5;
-  dsty.band.emplace_back();
-  dsty.band.back().intrument.emplace_back();
-  dsty.band.back().intrument.back().header.dwPatch = 0x10203;
-  dsty.band.back().intrument.back().reference.file = u"BANK.DLS";
-  dsty.parts.emplace_back();
-  dsty.parts.back().notes.resize(2);
-  dsty.parts.back().notes[1].nTimeOffset = -5;
-  dsty.parts.back().curves.resize(1);
-  dsty.parts.back().curves[0].wMergeIndex = 11;
-  dsty.patterns.emplace_back();
-  dsty.patterns.back().partref.resize(1);
-  dsty.patterns.back().info.unam = u"P";
-  const auto styBin  = MusicData::encodeDx8(dsty);
-  const auto styBack = MusicData::decodeDx8Style(styBin);
-  require(MusicData::encodeDx8(styBack)==styBin && styBack.styh.dblTempo==97.5 && styBack.parts[0].notes[1].nTimeOffset==-5 &&
-          styBack.band[0].intrument[0].reference.file==u"BANK.DLS" && styBack.patterns[0].info.unam==u"P","Dx8 style codec");
-
-  Dx8::DlsCollection::Parsed ddls;
-  ddls.version = 0x0001000200030004ull;
-  ddls.instrument.emplace_back();
-  auto& ins = ddls.instrument.back();
-  ins.info.inam = "I";
-  ins.regions.emplace_back();
-  ins.regions.back().head.RangeKey.usHigh = 127;
-  ins.regions.back().loop.resize(1);
-  ins.articulators.emplace_back();
-  ins.articulators.back().connectionBlocks.resize(1);
-  ins.articulators.back().connectionBlocks[0].lScale = -65536;
-  ddls.wave.emplace_back();
-  auto& wave = ddls.wave.back();
-  wave.wfmt.wFormatTag     = Dx8::Wave::PCM;
-  wave.wfmt.wBitsPerSample = 16;
-  wave.extra    = {1,2};
-  wave.wavedata = {3,4,5,6};
-  wave.loop.resize(1);
-  const auto dlsBin  = MusicData::encodeDx8(ddls);
-  const auto dlsBack = MusicData::decodeDx8Dls(dlsBin);
-  require(MusicData::encodeDx8(dlsBack)==dlsBin && dlsBack.version==ddls.version &&
-          dlsBack.instrument[0].articulators[0].connectionBlocks[0].lScale==-65536 &&
-          dlsBack.wave[0].wavedata==wave.wavedata && dlsBack.wave[0].extra==wave.extra,"Dx8 DLS codec");
-
-  // An installation: three archive files and one host file in the first Dx8 search directory.
+  // Full MusicImport v2 round-trip (archive + host + broken segment).
   const auto game = dir/"music-game";
   fs::create_directories(game/"Data");
   fs::create_directories(game/"_work/Data/Music/newworld");
@@ -1012,82 +980,38 @@ int selfTest() {
   add("SEG.SGT",seg);
   add("STY.STY",sty);
   add("BANK.DLS",dls);
+  const Bytes badSgt = {'b','a','d'};
+  add("BAD.SGT",badSgt);
   auto archive = zenkit::Write::to(game/"Data/MUSIC.VDF");
   vdf.save(archive.get(),zenkit::GameVersion::GOTHIC_2);
   }
   gothicglb::writeFile(game/"_work/Data/Music/newworld/HOST.SGT",seg.data(),seg.size());
 
   const auto out = dir/"music-out";
-  require(BaseImport::convertMusic(game,out,false)==0 && BaseImport::convertMusic(game,out,true)==0,"music import and verify");
+  require(BaseImport::convertMusic(game,out,false)==0 && BaseImport::convertMusic(game,out,true)==0,"music v2 import and verify");
   const auto index = MusicData::readIndex(out);
-  std::string names;
-  for(const auto& [name,i]:index.gk)
-    names += name+";";
-  require(names=="BANK.DLS;HOST.SGT;SEG.SGT;STY.STY;","GothicKit selection by basename");
-  require(index.dx8.size()==1 && index.dx8.count("_work/Data/Music/newworld/HOST.SGT")==1,"Dx8 table: files of the search directories");
-  const auto* s     = index.findGk("seg.sgt \t");
-  const auto* host  = index.findDx8("_WORK/data/Music/NewWorld/host.sgt");
-  const auto* bank  = index.findGk("BANK.DLS");
-  const auto* style = index.findGk("STY.STY");
-  require(s!=nullptr && s==index.findGk("SEG.SGT") && index.findGk(" SEG.SGT")==nullptr && index.findGk("NEWWORLD/SEG.SGT")==nullptr &&
-          host!=nullptr && host==index.findGk("HOST.SGT") && bank!=nullptr && style!=nullptr && index.findDx8("SEG.SGT")==nullptr,
-          "music lookups");
-  require(s->origin=="archive" && s->archive=="MUSIC.VDF" && host->origin=="host" && s->kind=="segment" &&
-          bank->kind=="dls" && style->kind=="style","music provenance and kinds");
-  require(s->gk.record.rfind("gk/segment/",0)==0 && s->dx8.record.rfind("dx8/segment/",0)==0 && !s->gk.failure && !s->dx8.failure,
-          "a segment parsed by both providers");
-  require(host->gk.record==s->gk.record && host->dx8.record==s->dx8.record,"equal bytes share their records");
-  require(s->gk.identity!=s->sha256 && s->gk.record.substr(s->gk.record.rfind('/')+1)!=s->sha256,
-          "record names and identities are not the source SHA-256");
-  require(style->gk.record.rfind("gk/style/",0)==0 && style->dx8.record.rfind("dx8/style/",0)==0,"a style parsed by both providers");
-  require(bank->gk.record.rfind("gk/dls/",0)==0 && bank->dx8.record.empty() && bank->dx8.failure &&
-          *bank->dx8.failure=="hydra.igen range error","a Hydra-rejected DLS is a Dx8 failure; GothicKit still parses it");
+  require(index.tracks.size()==3,"music v2 index tracks count");
+  const auto* s    = index.find("seg.sgt \t");
+  const auto* host = index.find("_WORK/data/Music/NewWorld/host.sgt");
+  const auto* bad  = index.find("BAD.SGT");
+  require(s!=nullptr && !s->failure && host!=nullptr && !host->failure &&
+          bad!=nullptr && bad->failure.has_value() && bad->file.empty(),"music v2 lookups and failure outcome");
+  require(s->origin=="archive" && s->archive=="MUSIC.VDF" && host->origin=="host" &&
+          s->sha256==host->sha256 && s->file==host->file,"identical segments share rendered WAV payload");
 
-  const auto key = s->gk.record;
-  const auto gkBin = MusicData::readRecord(index,key);
-  require(gkBin==gkSeg,"the GothicKit segment record is the parsed object");
-  require(MusicData::decodeDx8Segment(MusicData::readRecord(index,s->dx8.record)).track.empty(),"Dx8 segment without a track list");
-  const auto sha      = key.substr(key.rfind('/')+1);
-  const auto binFile  = out/"gk"/"segment"/(sha+".bin");
-  const auto jsonFile = out/"gk"/"segment"/(sha+".json");
-  const auto rejectedRecord = [&](const std::string& k, const char* what) {
-    bool failed = false;
-    try { (void)MusicData::readRecord(index,k); }
-    catch(const std::exception& e) { failed = std::string(e.what()).find(k)!=std::string::npos; }
-    require(failed,std::string("music record must be rejected: ")+what);
-    };
-  rejectedRecord("gk/style/"+sha,"key of another kind");
-  auto altered = gkBin;
-  altered.back() ^= 1;
-  gothicglb::writeFile(binFile,altered.data(),altered.size());
-  rejectedRecord(key,"same size, different bytes");
-  gothicglb::writeFile(binFile,gkBin.data(),gkBin.size()-1);
-  rejectedRecord(key,"resized");
-  fs::remove(binFile);
-  rejectedRecord(key,"missing");
-  gothicglb::writeFile(binFile,gkBin.data(),gkBin.size());
-  auto json = gothicglb::readFile(jsonFile);
-  const auto jsonBack = json;
-  json.push_back(' ');
-  gothicglb::writeFile(jsonFile,json.data(),json.size());
-  rejectedRecord(key,"altered envelope");
-  gothicglb::writeFile(jsonFile,jsonBack.data(),jsonBack.size());
-  require(MusicData::readRecord(index,key)==gkBin,"a restored record reads again");
+  std::vector<uint8_t> payload;
+  MusicData::readPayload(index,*s,"SEG.SGT",payload);
+  require(payload==r1.wavBytes,"music v2 payload matches MusicRender WAV");
 
-  // A string the old parser cannot convert exactly stops the import with the file named.
-  const auto badGame = dir/"music-bad";
-  fs::create_directories(badGame/"Data");
-  fs::create_directories(badGame/"_work");
-  {
-  zenkit::Vfs vdf;
-  vdf.mount(zenkit::VfsNode::file("BAD.SGT",zenkit::VfsFileDescriptor{reinterpret_cast<const std::byte*>(nonAscii.data()),nonAscii.size(),false}),"/");
-  auto archive = zenkit::Write::to(badGame/"Data/BAD.VDF");
-  vdf.save(archive.get(),zenkit::GameVersion::GOTHIC_2);
-  }
-  bool stopped = false;
-  try { (void)BaseImport::convertMusic(badGame,dir/"music-bad-out",false); }
-  catch(const std::exception& e) { stopped = std::string(e.what()).find("BAD.SGT")!=std::string::npos; }
-  require(stopped,"a GothicKit string its parser cannot convert stops the music import");
+  const auto wavFile = out/s->file;
+  auto altered = payload; altered.back() ^= 1;
+  gothicglb::writeFile(wavFile,altered.data(),altered.size());
+  bool rejected = false;
+  try { MusicData::readPayload(index,*s,"SEG.SGT",altered); }
+  catch(const std::exception&) { rejected = altered.empty(); }
+  require(rejected,"corrupted music payload must be rejected");
+  gothicglb::writeFile(wavFile,payload.data(),payload.size());
+  require(MusicData::verifyPayloadFile(index,*s,"SEG.SGT")==wavFile,"restored music payload verifies");
 
   const auto empty = dir/"music-empty";
   fs::create_directories(empty/"Data");
@@ -1101,8 +1025,7 @@ int selfTest() {
   }
   require(BaseImport::convertMusic(empty,dir/"music-empty-out",false)==0,"music import of an installation without music");
   const auto emptyIndex = MusicData::readIndex(dir/"music-empty-out");
-  require(emptyIndex.sources.empty() && emptyIndex.records.empty() && emptyIndex.gk.empty() && emptyIndex.dx8.empty(),
-          "an installation without music gives an empty index");
+  require(emptyIndex.tracks.empty(),"an installation without music gives an empty tracks index");
   }
 
   WorldData::selfTest(dir/"world-data");
@@ -1110,20 +1033,58 @@ int selfTest() {
   // Native catalog selection keeps the matching locale and the selected fight identity.
   {
   ProgramData::Index programs;
-  programs.sources.resize(3);
+  programs.sources.resize(4);
   programs.sources[0].recordSha256=StockStoryPrograms::stockProgram;
   programs.sources[1].recordSha256=MenuDefinitions::stockProgram;
   programs.sources[2].recordSha256=BaseImport::sha256("synthetic fight tactics");
+  programs.sources[3].recordSha256=BaseImport::sha256("unrelated menu");
   programs.vfs.emplace("FIGHT.DAT",2);
   programs.selections={
     {"GOTHIC.DAT",-1,{}, {},0},
+    {"MENU.DAT",-1,{}, {},3},
     {"GOTHIC.DAT", 3,{}, {},0},
     {"MENU.DAT",3,{}, {},1},
     };
   OutputUnits::Index units;
   units.sources.resize(1);
+  units.sources[0].sha256=NativeBaseCatalog::russian.outputUnitSha256;
+  units.selections.push_back({-1,{}, {}, {},0});
   units.selections.push_back({3,{}, {}, {},0});
   auto expectedCatalog=NativeBaseCatalog::prepare(programs,units);
+  {
+  const auto& pl=NativeBaseCatalog::polish;
+  const auto& ru=NativeBaseCatalog::russian;
+  units.sources[0].sha256=pl.outputUnitSha256;
+  require(!ProgramData::stockSelection(programs,units),"Russian programs accepted Polish dialogue");
+  programs.sources[0].recordSha256=pl.gameSha256;
+  require(!ProgramData::stockSelection(programs,units),"Polish game accepted a Russian menu");
+  programs.sources[1].recordSha256=pl.menuSha256;
+  const auto polish=NativeBaseCatalog::prepare(programs,units);
+  require(polish.profile==&pl && polish.language==3 && polish.profile->textEncoding==GothicText::Codepage::Windows1250,
+          "Polish programs and dialogue select Windows-1250");
+  units.sources[0].sha256=ru.outputUnitSha256;
+  require(!ProgramData::stockSelection(programs,units),"Polish programs accepted Russian dialogue");
+  units.sources[0].sha256=BaseImport::sha256("unverified Polish dialogue");
+  require(!ProgramData::stockSelection(programs,units),"Polish programs accepted unknown dialogue");
+  programs.sources[0].recordSha256=ru.gameSha256;
+  programs.sources[1].recordSha256=ru.menuSha256;
+  }
+  units.sources[0].sha256=BaseImport::sha256("custom Russian dialogue");
+  const auto custom=NativeBaseCatalog::prepare(programs,units);
+  require(custom.profile==&NativeBaseCatalog::russian && custom.outputUnitSha256==units.sources[0].sha256,
+          "native catalog preserves custom output units for the original Russian DAT pair");
+  for(auto* identity : {&programs.sources[0].recordSha256,&programs.sources[1].recordSha256}) {
+    auto savedIdentity=*identity;
+    *identity=BaseImport::sha256("unregistered localization");
+    bool accepted=false;
+    try {
+      (void)NativeBaseCatalog::prepare(programs,units);
+      accepted=true;
+      }
+    catch(const std::runtime_error&) {}
+    require(!accepted,"native catalog accepted a mixed game, menu and dialogue set");
+    *identity=std::move(savedIdentity);
+    }
   expectedCatalog.directorFirstId=502;
   expectedCatalog.states={
     {7,"ZS_TEST",8,9},
@@ -1136,7 +1097,7 @@ int selfTest() {
   expectedCatalog.initialState={
     {20,"INTS",std::vector<int32_t>{0,-1,12}},
     {21,"REALS",std::vector<float>{-0.f,1.25f}},
-    {22,"STRINGS",std::vector<std::string>{"",std::string("text\xFF",5)}},
+    {22,"STRINGS",std::vector<std::string>{"","Miłość"}},
     {23,"ACTOR",NativeBaseCatalog::Alias::Npc},
     {24,"ITEM",NativeBaseCatalog::Alias::Item},
     };
@@ -1152,9 +1113,17 @@ int selfTest() {
   expectedCatalog.npcConstructor.members={{"C_NPC.ID",{450,1,ConstructorType::Integer}}};
   expectedCatalog.npcConstructor.calls={{"CREATEINVITEM",{451,false,{ConstructorType::Instance,ConstructorType::Integer}}}};
   const auto output=dir/"native-catalog";
+  auto plCatalog=expectedCatalog;
+  plCatalog.profile=&NativeBaseCatalog::polish;
+  plCatalog.outputUnitSha256=plCatalog.profile->outputUnitSha256;
+  NativeBaseCatalog::write(output,plCatalog);
+  const auto restored=NativeBaseCatalog::read(output);
+  require(restored.profile==plCatalog.profile && restored.outputUnitSha256==plCatalog.outputUnitSha256,
+          "Polish catalog provenance round trip");
   NativeBaseCatalog::write(output,expectedCatalog);
   const auto catalog=NativeBaseCatalog::read(output);
-  require(catalog.fight==programs.sources[2].recordSha256 && catalog.language==3 && catalog.states==expectedCatalog.states &&
+  require(catalog.profile==expectedCatalog.profile && catalog.outputUnitSha256==expectedCatalog.outputUnitSha256 &&
+          catalog.fight==programs.sources[2].recordSha256 && catalog.language==3 && catalog.states==expectedCatalog.states &&
           catalog.directorFirstId==expectedCatalog.directorFirstId &&
           catalog.initialState==expectedCatalog.initialState && catalog.identities==expectedCatalog.identities &&
           catalog.constants==expectedCatalog.constants && catalog.routines==expectedCatalog.routines &&
@@ -1164,6 +1133,25 @@ int selfTest() {
           "native catalog identities, language, NPC phases, constants, routines, callbacks, constructors and initial state round trip");
   const auto stateFile=NativeBaseCatalog::section(output);
   auto invalid=DefinitionJson::read(stateFile);
+  {
+  invalid["text_encoding"].SetString("windows-1250");
+  DefinitionJson::write(stateFile,invalid);
+  bool accepted=false;
+  try {
+    (void)NativeBaseCatalog::read(output);
+    accepted=true;
+    }
+  catch(const std::runtime_error&) {}
+  require(!accepted,"native catalog accepted a code page belonging to a different profile");
+  for(const auto field : {"profile","text_encoding","game_sha256","menu_sha256","output_units_sha256"})
+    invalid.RemoveMember(field);
+  invalid["version"].SetInt(9);
+  DefinitionJson::write(stateFile,invalid);
+  const auto previous=NativeBaseCatalog::read(output);
+  require(previous.outputUnitSha256.empty() && previous.profile==catalog.profile && previous.initialState==catalog.initialState,"legacy v9 UTF-8 text and profile");
+  NativeBaseCatalog::write(output,catalog);
+  invalid=DefinitionJson::read(stateFile);
+  }
   invalid["npc_states"][0][2].SetNull();
   DefinitionJson::write(stateFile,invalid);
   bool rejected=false;
@@ -1220,6 +1208,159 @@ int selfTest() {
   require(rejected,"native catalog separates routine IDs and named constants");
   }
 
+  // base_gothic UI export and parity verification.
+  {
+  const auto uiBase=dir/"ui-base";
+  fs::create_directories(uiBase);
+  MenuDefinitions::Catalog menuCat;
+  {
+    MenuDefinitions::Menu mainMenu{};
+    mainMenu.back_pic    = "STARTSCREEN.TGA";
+    mainMenu.back_world  = "NEWWORLD.ZEN";
+    mainMenu.music_theme = "SYS_MENU";
+    mainMenu.flags       = static_cast<MenuDefinitions::MenuFlag>(
+      MenuDefinitions::MenuFlag::EXCLUSIVE | MenuDefinitions::MenuFlag::SHOW_INFO);
+    mainMenu.default_outgame = 0;
+    mainMenu.default_ingame  = 1;
+    mainMenu.pos_x = 0;
+    mainMenu.pos_y = 0;
+    mainMenu.dim_x = 8191;
+    mainMenu.dim_y = 8191;
+    mainMenu.items[0] = "MENUITEM_MAIN_NEWGAME";
+    mainMenu.items[1] = "MENUITEM_MAIN_OPTIONS";
+    menuCat.menus.emplace("MENU_MAIN",std::move(mainMenu));
+
+    MenuDefinitions::MenuItem newItem{};
+    newItem.type        = MenuDefinitions::MenuItemType::TEXT;
+    newItem.text[0]     = "New Game";
+    newItem.fontname    = "FONT_OLD_20_WHITE.TGA";
+    newItem.pos_x       = 0;
+    newItem.pos_y       = 2500;
+    newItem.dim_x       = 8191;
+    newItem.dim_y       = 600;
+    newItem.flags       = static_cast<MenuDefinitions::MenuItemFlag>(
+      MenuDefinitions::MenuItemFlag::SELECTABLE | MenuDefinitions::MenuItemFlag::CENTERED);
+    newItem.on_sel_action[0]   = int32_t(MenuDefinitions::MenuItemSelectAction::START_MENU);
+    newItem.on_sel_action_s[0] = "MENU_NEW";
+    newItem.on_event_action[0] = int32_t(MenuDefinitions::MenuItemSelectEvent::INIT);
+    menuCat.items.emplace("MENUITEM_MAIN_NEWGAME",std::move(newItem));
+
+    MenuDefinitions::MenuItem optItem{};
+    optItem.type        = MenuDefinitions::MenuItemType::TEXT;
+    optItem.text[0]     = "Options";
+    optItem.fontname    = "FONT_OLD_20_WHITE.TGA";
+    optItem.pos_x       = 0;
+    optItem.pos_y       = 3200;
+    optItem.dim_x       = 8191;
+    optItem.dim_y       = 600;
+    optItem.flags       = MenuDefinitions::MenuItemFlag::SELECTABLE;
+    optItem.on_sel_action[0]   = int32_t(MenuDefinitions::MenuItemSelectAction::START_MENU);
+    optItem.on_sel_action_s[0] = "MENU_OPTIONS";
+    menuCat.items.emplace("MENUITEM_MAIN_OPTIONS",std::move(optItem));
+
+    MenuDefinitions::Menu optMenu{};
+    optMenu.back_pic = "MENU_INGAME.TGA";
+    optMenu.items[0] = "MENUITEM_VID_RES_CHOICE";
+    optMenu.items[1] = "MENUITEM_VID_BRIGHTNESS";
+    optMenu.items[2] = "MENUITEM_KEY_JUMP";
+    optMenu.items[3] = "MENUITEM_LOG_LIST";
+    menuCat.menus.emplace("MENU_OPT_VIDEO",std::move(optMenu));
+
+    MenuDefinitions::MenuItem choiceItem{};
+    choiceItem.type     = MenuDefinitions::MenuItemType::CHOICEBOX;
+    choiceItem.text[0]  = "640x480|800x600|1920x1080";
+    choiceItem.flags    = static_cast<MenuDefinitions::MenuItemFlag>(
+      MenuDefinitions::MenuItemFlag::SELECTABLE | MenuDefinitions::MenuItemFlag::HOR_SELECTABLE);
+    choiceItem.on_chg_set_option_section = "VIDEO";
+    choiceItem.on_chg_set_option         = "zVidResFullscreenX";
+    choiceItem.on_sel_action[0]          = int32_t(MenuDefinitions::MenuItemSelectAction::EXECUTE_COMMANDS);
+    choiceItem.on_sel_action_s[0]        = "EFFECTS";
+    menuCat.items.emplace("MENUITEM_VID_RES_CHOICE",std::move(choiceItem));
+
+    MenuDefinitions::MenuItem sliderItem{};
+    sliderItem.type          = MenuDefinitions::MenuItemType::SLIDER;
+    sliderItem.user_float[0] = 10.f;
+    sliderItem.user_string[0]= "BAR_MISC.TGA";
+    sliderItem.flags         = static_cast<MenuDefinitions::MenuItemFlag>(
+      MenuDefinitions::MenuItemFlag::SELECTABLE | MenuDefinitions::MenuItemFlag::NEEDS_APPLY);
+    menuCat.items.emplace("MENUITEM_VID_BRIGHTNESS",std::move(sliderItem));
+
+    MenuDefinitions::MenuItem keyItem{};
+    keyItem.type     = MenuDefinitions::MenuItemType::INPUT;
+    keyItem.flags    = MenuDefinitions::MenuItemFlag::SELECTABLE;
+    keyItem.on_chg_set_option_section = "KEYS";
+    keyItem.on_chg_set_option         = "keyJump";
+    menuCat.items.emplace("MENUITEM_KEY_JUMP",std::move(keyItem));
+
+    MenuDefinitions::MenuItem listItem{};
+    listItem.type  = MenuDefinitions::MenuItemType::LISTBOX;
+    listItem.flags = MenuDefinitions::MenuItemFlag::MULTILINE;
+    menuCat.items.emplace("MENUITEM_LOG_LIST",std::move(listItem));
+
+    MenuDefinitions::Action vidAct{MenuDefinitions::Action::Kind::Video, "MENU_OPT_VIDEO"};
+    MenuDefinitions::Action applyVid{MenuDefinitions::Action::Kind::ApplyVideoOptions, {}};
+    MenuDefinitions::Action applyPerf{MenuDefinitions::Action::Kind::ApplyPerformanceOptions, {}};
+    menuCat.actions.emplace(1,std::vector<MenuDefinitions::Action>{vidAct,applyVid,applyPerf});
+  }
+  const std::string menuSha(NativeBaseCatalog::russian.menuSha256);
+  MenuDefinitions::write(uiBase,menuSha,menuCat);
+  NativeBaseCatalog::Selection uiSel;
+  uiSel.profile          = &NativeBaseCatalog::russian;
+  uiSel.outputUnitSha256 = uiSel.profile->outputUnitSha256;
+  uiSel.fight            = BaseImport::sha256("ui test fight");
+  uiSel.language         = 3;
+  uiSel.directorFirstId  = 502;
+  uiSel.states           = {{1,"ZS_TEST",std::nullopt,std::nullopt}};
+  uiSel.initialState     = {{20,"INTS",std::vector<int32_t>{1}}};
+  uiSel.constants        = {{"CONST_INT",{25,std::vector<int32_t>{2}}}};
+  uiSel.identities       = {{{100,"NPC_TEST"}},{{200,"IT_TEST"}},{{300,"DIA_TEST"}}};
+  uiSel.routines         = {{400,"RTN_TEST"}};
+  uiSel.itemCallbacks    = {{500,"EQ_TEST"}};
+  uiSel.npcCallbacks     = {{499,"B_TEST"}};
+  uiSel.npcConstructor.members = {{"C_NPC.ID",{450,1,NativeBaseCatalog::NpcConstructorType::Integer}}};
+  uiSel.npcConstructor.calls   = {{"CREATEINVITEM",{451,false,{NativeBaseCatalog::NpcConstructorType::Instance,NativeBaseCatalog::NpcConstructorType::Integer}}}};
+  NativeBaseCatalog::write(uiBase,uiSel);
+
+  BaseGothicUi::exportUi(uiBase);
+  BaseGothicUi::verifyUi(uiBase,&menuCat);
+  BaseGothicUi::verifyUi(uiBase,nullptr);
+
+  // Verify mod.json has "ui": [...] and menus.json rejects tampered back_tex.
+  const auto manifestDoc = DefinitionJson::read(uiBase/"mod.json");
+  require(manifestDoc.HasMember("ui") && manifestDoc["ui"].IsArray() && manifestDoc["ui"].Size()==7,
+          "base_gothic mod.json ui array exported");
+  auto brokenMenus = DefinitionJson::read(uiBase/"ui/menus.json");
+  brokenMenus["ui_screens"][0]["back_tex"].SetString("TAMPERED.TGA");
+  DefinitionJson::write(uiBase/"ui/menus.json",brokenMenus);
+  bool uiRejected = false;
+  try {
+    BaseGothicUi::verifyUi(uiBase,&menuCat);
+    }
+  catch(const std::runtime_error&) {
+    uiRejected = true;
+    }
+  require(uiRejected,"BaseGothicUi::verifyUi must reject tampered back_tex");
+  }
+  {
+  const fs::path aiSrc = dir/"ai_src";
+  const fs::path aiOut = dir/"ai_out";
+  fs::create_directories(aiSrc);
+  {
+    std::ofstream f(aiSrc/"world.json");
+    f << "{\"id\":\"base_gothic\",\"is_gothic_default\":true}\n";
+  }
+  {
+    std::ofstream f(aiSrc/"voices.json");
+    f << "{\"hero_voice\":\"15\"}\n";
+  }
+  BaseGothicAi::exportAi(aiOut,aiSrc);
+  require(fs::is_regular_file(aiOut/"ai/world.json"),"BaseGothicAi::exportAi must copy world.json");
+  require(fs::is_regular_file(aiOut/"ai/voices.json"),"BaseGothicAi::exportAi must copy voices.json");
+  const fs::path emptyOut = dir/"ai_empty";
+  BaseGothicAi::exportAi(emptyOut,dir/"missing_ai_src");
+  require(!fs::exists(emptyOut/"ai"),"BaseGothicAi::exportAi must be a no-op when source dir is missing");
+  }
+
   fs::remove_all(dir);
   std::cout << "self-test passed\n";
   return 0;
@@ -1233,7 +1374,21 @@ int main(int argc, char** argv) {
       std::cerr << "ZenKit " << component << ": " << message << '\n';
       BaseImport::onZenkitLog(level,component,message);
       });
-    const std::vector<std::string> args(argv+1,argv+argc);
+#ifdef _WIN32
+    const auto rawArgs=FileUtil::windowsArguments(1);
+#else
+    const std::vector<std::string> rawArgs(argv+1,argv+argc);
+#endif
+    std::vector<std::string> args;
+    args.reserve(rawArgs.size());
+    for(size_t i=0; i<rawArgs.size(); ++i) {
+      if(rawArgs[i]=="--ai-gamedata" && i+1<rawArgs.size()) {
+        BaseGothicAi::setGamedataDir(FileUtil::pathFromUtf8(rawArgs[++i]));
+        continue;
+        }
+      args.push_back(rawArgs[i]);
+      }
+    const auto path=[&](size_t i) { return FileUtil::pathFromUtf8(args[i]); };
     if(args.size()==1 && args[0]=="formats") {
       std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"videos\":\"" << VideoData::formatSha256()
                 << "\",\"script_base\":\"native\",\"catalog_version\":" << NativeBaseCatalog::catalogVersion << "}\n";
@@ -1243,11 +1398,27 @@ int main(int argc, char** argv) {
       return selfTest();
     if(args.size()==5 && args[0]=="stress-base" && args[3]=="--meshes" &&
        args[4].size()==1 && args[4][0]>='0' && args[4][0]<='3') {
-      stressOwnMeshContent(args[1],args[2],args[4][0]-'0');
+      stressOwnMeshContent(path(1),path(2),args[4][0]-'0');
       return 0;
       }
     if(const auto stress=StressBase::run(args)) return *stress;
     if(const auto cooked=WorldCook::run(args)) return *cooked;
+    if(!args.empty() && args[0]=="cook-tree-nanite") {
+      if(args.size()!=4 && args.size()!=5) {
+        std::cerr << "usage: content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n";
+        return 2;
+        }
+      cookTreeNanite(path(1),path(2),path(3),args.size()==5 ? path(4) : std::filesystem::path{});
+      return 0;
+      }
+    if(!args.empty() && args[0]=="cook-tree-clod") {
+      if(args.size()!=4 && args.size()!=5) {
+        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json]\n";
+        return 2;
+        }
+      cookTreeClod(path(1),path(2),path(3),args.size()==5 ? path(4) : std::filesystem::path{});
+      return 0;
+      }
     if(!args.empty() && (args[0]=="cook-mesh-lod" || (args.size()>=2 && args[0]=="cluster-lod-census" && args[1]=="--meshes"))) {
       const bool cook = args[0]=="cook-mesh-lod";
       const size_t first = cook ? 1 : 2;
@@ -1255,14 +1426,14 @@ int main(int argc, char** argv) {
       fs::path output;
       for(size_t i=first; i<args.size(); ++i) {
         if(!cook && i+2==args.size() && args[i]=="--out" && !args[i+1].empty()) {
-          output = args[i+1];
+          output = path(i+1);
           break;
           }
         if(args[i].empty() || args[i].starts_with("--")) {
           roots.clear();
           break;
           }
-        roots.emplace_back(args[i]);
+        roots.push_back(path(i));
         }
       if(roots.empty()) {
         std::cerr << "usage: " << clusterLodCensusUsage;
@@ -1276,11 +1447,11 @@ int main(int argc, char** argv) {
         std::cerr << "usage: " << clusterLodCensusUsage;
         return 2;
         }
-      runClusterLodCensus(args[1],args.size()==4 ? fs::path(args[3]) : fs::path());
+      runClusterLodCensus(path(1),args.size()==4 ? path(3) : fs::path());
       return 0;
       }
     if(args.size()==3 && args[0]=="check-particles") {
-      const auto result=ParticleContent::check(args[1],args[2]);
+      const auto result=ParticleContent::check(path(1),path(2));
       for(const auto& error:result.errors)
         std::cerr << error << '\n';
       if(!result.errors.empty()) return 1;
@@ -1289,9 +1460,9 @@ int main(int argc, char** argv) {
       }
     if((args.size()==3 || args.size()==4) && (args[0]=="check-vob-layer" || args[0]=="check-vob-tree")) {
       std::vector<std::shared_ptr<asset::VirtualObject>> tree;
-      const auto content=args.size()==4 ? fs::path(args[3]) : fs::path();
-      const auto result=args[0]=="check-vob-tree" ? VobLayer::readTree(tree,args[1],args[2],ParticleContent::nameChecker(),content)
-                                                  : VobLayer::check(args[1],args[2],ParticleContent::nameChecker(),content);
+      const auto content=args.size()==4 ? path(3) : fs::path();
+      const auto result=args[0]=="check-vob-tree" ? VobLayer::readTree(tree,path(1),path(2),ParticleContent::nameChecker(),content)
+                                                  : VobLayer::check(path(1),path(2),ParticleContent::nameChecker(),content);
       for(const auto& error:result.errors)
         std::cerr << error << '\n';
       if(!result.errors.empty()) return 1;
@@ -1300,53 +1471,61 @@ int main(int argc, char** argv) {
       return 0;
       }
     if(args.size()==4 && args[0]=="world")
-      return BaseImport::convertWorld(args[1],args[2],args[3]);
+      return BaseImport::convertWorld(path(1),args[2],path(3));
     if(args.size()==3 && args[0]=="base") {
-      BaseImport::build(args[1],args[2]);
+      BaseImport::build(path(1),path(2));
       return 0;
       }
     if(args.size()==3 && args[0]=="native-base-v3") {
-      prepareProgramProjection(args[1],args[2],ProgramProjection::NativeCatalogs);
+      prepareProgramProjection(path(1),path(2),ProgramProjection::NativeCatalogs);
       return 0;
       }
     if(args.size()==3 && (args[0]=="no-programs-fixture" || args[0]=="native-base")) {
-      prepareProgramProjection(args[1],args[2],args[0]=="native-base" ? ProgramProjection::Native
+      prepareProgramProjection(path(1),path(2),args[0]=="native-base" ? ProgramProjection::Native
                                                                     : ProgramProjection::TestFixture);
       return 0;
       }
     if(args.size()==3 && (args[0]=="zen" || args[0]=="verify-zen"))
-      return BaseImport::convertZen(args[1],args[2],args[0]=="verify-zen");
+      return BaseImport::convertZen(path(1),path(2),args[0]=="verify-zen");
     if(args.size()==3 && (args[0]=="meshes" || args[0]=="verify-meshes"))
-      return BaseImport::convertMeshes(args[1],args[2],args[0]=="verify-meshes");
+      return BaseImport::convertMeshes(path(1),path(2),args[0]=="verify-meshes");
     if(args.size()==3 && (args[0]=="models" || args[0]=="verify-models"))
-      return BaseImport::convertModels(args[1],args[2],args[0]=="verify-models");
+      return BaseImport::convertModels(path(1),path(2),args[0]=="verify-models");
     if(args.size()==3 && (args[0]=="fonts" || args[0]=="verify-fonts"))
-      return BaseImport::convertFonts(args[1],args[2],args[0]=="verify-fonts");
+      return BaseImport::convertFonts(path(1),path(2),args[0]=="verify-fonts");
     if(args.size()==3 && (args[0]=="npc-snapshot" || args[0]=="verify-npc-snapshot")) {
-      const auto base = fs::weakly_canonical(args[1]);
-      const auto output = fs::weakly_canonical(args[2]);
+      const auto base = fs::weakly_canonical(path(1));
+      const auto output = fs::weakly_canonical(path(2));
       const auto relative = output.lexically_relative(base);
       if(relative.empty() || *relative.begin()!="..")
         throw std::runtime_error("NPC snapshot output must be outside the base");
       const auto program = NpcSnapshot::load(base);
       if(args[0]=="verify-npc-snapshot")
-        return NpcSnapshot::verify(program,args[2])==0 ? 0 : 1;
-      NpcSnapshot::write(program,args[2]);
+        return NpcSnapshot::verify(program,path(2))==0 ? 0 : 1;
+      NpcSnapshot::write(program,path(2));
       return 0;
       }
     if(args.size()==3 && (args[0]=="programs" || args[0]=="verify-programs"))
-      return BaseImport::convertPrograms(args[1],args[2],args[0]=="verify-programs");
+      return BaseImport::convertPrograms(path(1),path(2),args[0]=="verify-programs");
     if(args.size()==3 && (args[0]=="outputunits" || args[0]=="verify-outputunits"))
-      return BaseImport::convertOutputUnits(args[1],args[2],args[0]=="verify-outputunits");
-    if(args.size()==3 && args[0]=="outputunits-file")
-      return BaseImport::convertOutputUnitsFile(args[1],args[2]);
+      return BaseImport::convertOutputUnits(path(1),path(2),args[0]=="verify-outputunits");
+    if((args.size()==3 || args.size()==4) && args[0]=="outputunits-file") {
+      std::optional<GothicText::Codepage> encoding;
+      if(args.size()==4) {
+        if(args[3]=="windows-1250") encoding=GothicText::Codepage::Windows1250;
+        else if(args[3]=="windows-1251") encoding=GothicText::Codepage::Windows1251;
+        else throw std::runtime_error("outputunits-file expects windows-1250 or windows-1251");
+        }
+      return BaseImport::convertOutputUnitsFile(path(1),path(2),encoding);
+      }
     if(args.size()==3 && (args[0]=="audio" || args[0]=="verify-audio"))
-      return BaseImport::convertAudio(args[1],args[2],args[0]=="verify-audio");
+      return BaseImport::convertAudio(path(1),path(2),args[0]=="verify-audio");
     if(args.size()==3 && (args[0]=="music" || args[0]=="verify-music"))
-      return BaseImport::convertMusic(args[1],args[2],args[0]=="verify-music");
+      return BaseImport::convertMusic(path(1),path(2),args[0]=="verify-music");
     if(args.size()==3 && (args[0]=="videos" || args[0]=="verify-videos"))
-      return VideoData::convert(args[1],args[2],args[0]=="verify-videos");
+      return VideoData::convert(path(1),path(2),args[0]=="verify-videos");
     if(args.size()==2 && (args[0]=="resolve-base" || args[0]=="resolve" || args[0]=="resolve-videos")) {
+      const auto installation=path(1);
       // Importers also write detailed reports to cout. Keep stdout exclusively for the result path.
       struct StdoutRedirect {
         std::streambuf* original;
@@ -1361,12 +1540,12 @@ int main(int argc, char** argv) {
         const auto* explicitBase=std::getenv("OPENGOTHIC_BASE");
         const auto* fingerprint=std::getenv("OPENGOTHIC_BASE_FINGERPRINT");
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
-          for(const auto& archive:BaseImport::runtimeArchives(args[1]))
+          for(const auto& archive:BaseImport::runtimeArchives(installation))
             if(!archive.mod) archives.emplace_back(archive.name,archive.size);
         if(args[0]=="resolve")
-          base=resolveNativeBase(args[1],archives,progress,explicitBase && *explicitBase);
+          base=resolveNativeBase(installation,archives,progress,explicitBase && *explicitBase);
         else
-          base=BaseStore::ensure(args[1],archives,progress);
+          base=BaseStore::ensure(installation,archives,progress);
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
         }
@@ -1376,7 +1555,7 @@ int main(int argc, char** argv) {
         std::cerr << "video base: disabled by OPENGOTHIC_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
-          auto videos=BaseStore::ensureVideos(args[1],progress);
+          auto videos=BaseStore::ensureVideos(installation,progress);
           if(videos.publication.valid()) videos.publication.get();
           if(args[0]=="resolve-videos") selected=videos.path;
           else if(VideoData::readIndex(videos.path).empty())
@@ -1387,16 +1566,15 @@ int main(int argc, char** argv) {
           std::cerr << "video base: warning: " << error.what() << '\n';
           }
         }
-      const auto path=selected.u8string();
-      output << std::string_view(reinterpret_cast<const char*>(path.data()),path.size()) << std::endl;
+      output << FileUtil::pathToUtf8(selected) << std::endl;
       return 0;
       }
     if(args.size()==3 && (args[0]=="sources" || args[0]=="verify-sources"))
-      return BaseImport::convertSources(args[1],args[2],args[0]=="verify-sources");
+      return BaseImport::convertSources(path(1),path(2),args[0]=="verify-sources");
     if(args.size()==3 && (args[0]=="textures" || args[0]=="verify-textures"))
-      return BaseImport::convertTextures(args[1],args[2],args[0]=="verify-textures");
+      return BaseImport::convertTextures(path(1),path(2),args[0]=="verify-textures");
     if((args.size()==4 || args.size()==5) && args[0]=="verify-world") {
-      return BaseImport::verifyWorld(args[1],args[2],args[3],args.size()==5 ? fs::path(args[4]) : fs::path());
+      return BaseImport::verifyWorld(path(1),args[2],path(3),args.size()==5 ? path(4) : fs::path());
       }
     std::cerr << "usage: content-convert world|verify-world <gothic dir> <WORLD.ZEN> <dir> [override]\n"
                  "       content-convert check-vob-layer <base world dir> <layer.json> [content dir]\n"
@@ -1408,7 +1586,7 @@ int main(int argc, char** argv) {
                  "       content-convert npc-snapshot|verify-npc-snapshot <ready base> <dir>\n"
                  "       content-convert programs|verify-programs <gothic dir> <dir>\n"
                  "       content-convert outputunits|verify-outputunits <gothic dir> <dir>\n"
-                 "       content-convert outputunits-file <OU.BIN|OU.DAT> <record.json>\n"
+                 "       content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251]\n"
                  "       content-convert audio|verify-audio <gothic dir> <dir>\n"
                  "       content-convert music|verify-music <gothic dir> <dir>\n"
                  "       content-convert videos|verify-videos <gothic dir> <dir>\n"
@@ -1418,7 +1596,8 @@ int main(int argc, char** argv) {
                  "       content-convert no-programs-fixture <ready stock base> <new dir>\n"
                  "       content-convert native-base <ready stock base> <new dir>\n"
                  "       content-convert native-base-v3 <ready stock base> <new dir>\n"
-                 "       content-convert formats\n" << StressBase::usage << WorldCook::usage <<
+                 "       content-convert formats\n"
+                 "       content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n" << StressBase::usage << WorldCook::usage <<
                  "       " << clusterLodCensusUsage <<
                  "       content-convert --self-test\n";
     return 2;

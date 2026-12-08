@@ -3,6 +3,7 @@
 #include <Tempest/StorageBuffer>
 
 #include <array>
+#include <functional>
 #include <map>
 #include <unordered_map>
 
@@ -18,12 +19,19 @@ class TreeBoughRender {
     void remove(uint32_t cluster);
     void setTransform(uint32_t cluster, const Tempest::Matrix4x4& transform);
     void commit();
-    bool ready() const { return !entries.empty() && !data.isEmpty(); }
+    bool ready() const { return pubEntryCount!=0 && !data.isEmpty(); }
     const Tempest::ComputePipeline& cull(Tempest::Encoder<Tempest::CommandBuffer>& enc, bool hiZ, bool probe,
                                          bool history, bool ordered, uint32_t& token);
     const Tempest::ComputePipeline& historyClassify();
     void expand(Tempest::Encoder<Tempest::CommandBuffer>& enc, uint32_t token, bool lateHiZ);
+    void countCoverage(Tempest::Encoder<Tempest::CommandBuffer>& enc, const Tempest::Texture2d& winners);
     void draw(Tempest::Encoder<Tempest::CommandBuffer>& enc, DrawCommands::HistoryDraw history);
+    static Tempest::StorageBuffer withReferenceCut(Tempest::Encoder<Tempest::CommandBuffer>& enc, DrawCommands& commands, bool late,
+                                 const std::function<void()>& draw);
+    static void compareCoverage(Tempest::Encoder<Tempest::CommandBuffer>& enc, DrawCommands& commands, uint8_t frame,
+                                const Tempest::Texture2d& refDepth, const Tempest::Texture2d& refOwners,
+                                const Tempest::Texture2d& depth, const Tempest::Texture2d& owners,
+                                const Tempest::StorageBuffer& previous, uint32_t sample, uint32_t taaFrame, uint32_t phase);
     void readStats(Tempest::Encoder<Tempest::CommandBuffer>& enc, uint8_t frame, bool expanded);
     bool diagnose(Tempest::Encoder<Tempest::CommandBuffer>& enc, uint8_t frame, const Tempest::Texture2d& depth,
                   const Tempest::Matrix4x4& viewProject, bool verify, uint64_t stamp);
@@ -59,7 +67,7 @@ class TreeBoughRender {
       uint32_t unit = 0; // the vertex path: indices of a node's class; the mesh path: nodes of a workgroup
       };
 
-    uint32_t command(const Material& material, uint16_t bucket, uint32_t unit);
+    uint32_t command(const Material& material, uint32_t bucket, uint32_t unit);
     void registerAsset(const StaticMesh& mesh, Asset& asset);
     void uploadData();
     void uploadReference();
@@ -73,6 +81,12 @@ class TreeBoughRender {
     std::unordered_map<uint32_t,Tempest::Matrix4x4> references;
     std::map<const StaticMesh*,Asset> assets;
     std::vector<Command> commands;
+    // Published snapshot of the frame being recorded: commit() copies the commands and the entry count after upload,
+    // so draw/cull/expand/diagnose read neither the live commands vector nor the entries map that tick/streaming
+    // mutate through addBough/removeBough. The counts match the entry table and indirect draws commit() uploaded.
+    std::vector<Command> pubCommands;
+    size_t               pubEntryCount = 0;
+    bool                 pubCoverageVisible = false;
     uint32_t referenceSize = 0;
     uint32_t epoch = 0;
     bool dirty = true;
@@ -82,6 +96,11 @@ class TreeBoughRender {
     std::array<bool,Resources::MaxFramesInFlight> readPending = {};
     Tempest::ComputePipeline cullPipelines[4][2];
     Tempest::ComputePipeline expandPipeline, copyPipeline, historyPipeline;
+    Tempest::ComputePipeline coverageExpand, coverageCount;
+    bool coverageRecorded = false;
+    Tempest::StorageBuffer coverageHistory, coverageDispatch;
+    Tempest::ComputePipeline coverageProof;
+    std::array<Tempest::StorageBuffer,Resources::MaxFramesInFlight> coverageProofRead;
     Tempest::ComputePipeline diagnosticPipeline;
     Tempest::StorageBuffer diagnosticCounts;
     std::array<DiagnosticRead,Resources::MaxFramesInFlight> diagnosticRead;

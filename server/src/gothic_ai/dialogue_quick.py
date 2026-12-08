@@ -260,7 +260,8 @@ class DialogueQuickMixin:
                 attempt["lock_wait_ms"] = round((time.monotonic() - locked) * 1000, 1)
                 attempt["request_ms"] = round((time.monotonic() - talked_at) * 1000, 1)
                 async with aclosing(self.quick.stream(
-                    instructions=SURRENDER_CLASSIFIER, messages=[Message("user", text_in)],
+                    instructions=str(self._prompt("surrender_classifier", SURRENDER_CLASSIFIER)),
+                    messages=[Message("user", text_in)],
                     tools=[], temperature=0, max_tokens=4, grammar='root ::= "да" | "нет"',
                 )) as events:
                     async for event in events:

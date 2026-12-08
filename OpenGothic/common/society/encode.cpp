@@ -61,15 +61,16 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
   const auto& s = sim.s;
   const Mode mode = Mode(s.mode[npc]);
   const bool chosen = mode==Mode::Chosen;
+  const auto* act = chosen ? chosenActivity(s,npc) : nullptr;
   const bool moving = detail::moving(s,npc);
-  const bool activityStarted = chosen && s.actBegin[npc]>=0;
-  const uint16_t kind = chosen ? s.actKind[npc] : s.routineKind[npc];
-  const Time elapsed = activityStarted ? s.now-s.actBegin[npc]
+  const bool activityStarted = act!=nullptr && act->begin>=0;
+  const uint16_t kind = act!=nullptr ? act->kind : s.routineKind[npc];
+  const Time elapsed = activityStarted ? s.now-act->begin
                      : mode==Mode::Routine && s.state[npc]!=NoState ? s.now-s.stateStart[npc] : 0;
-  const Time left = activityStarted ? std::max(Time(0),s.actEnd[npc]-s.now)
+  const Time left = activityStarted ? std::max(Time(0),act->end-s.now)
                   : chosen ? Time(c.objectKinds.minutes[kind])*60 : 0;
   const uint32_t point = moving ? NoPoint : s.place[npc];
-  const bool atObject = activityStarted ? s.actObject[npc]!=NoObject
+  const bool atObject = activityStarted ? act->object!=NoObject
                       : s.routineTarget[npc]!=NoObject && !targetIsPoint(s.routineTarget[npc]);
   const std::array fixed = {
     timeSin, timeCos, float(moving), float(chosen), minutes(elapsed), minutes(left),
@@ -83,7 +84,7 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
   for(size_t k=0; k<needs; ++k) {
     const size_t i = size_t(npc)*needs+k;
     const std::array values = {float(needLevel(sim,npc,k)), float(w.needActive.empty() || w.needActive[i]!=0),
-                               perHour(s.needDecay[i]), perHour(s.needRate[i])};
+                               perHour(needDecay(sim,npc,k)), perHour(needRate(sim,npc,k))};
     static_assert(values.size()==NeedNames.size());
     out = std::copy(values.begin(),values.end(),out);
     }
@@ -100,14 +101,15 @@ void encodeOption(const Sim& sim, uint32_t npc, const Option& o, Time routineLef
   const auto& kinds = w.config.objectKinds;
   const bool routine = o.type==OptionType::Routine;
   const bool chosen = Mode(s.mode[npc])==Mode::Chosen;
+  const auto* act = chosen ? chosenActivity(s,npc) : nullptr;
   const bool current = routine ? !chosen
-                     : chosen && OptionType(s.actType[npc])==o.type && s.actKind[npc]==o.kind &&
-                       s.actPoint[npc]==o.point && s.actObject[npc]==o.object;
+                     : act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
+                       act->point==o.point && act->object==o.object;
   const bool farBack = o.back==FarBack;
   const uint32_t capacity = routine ? 0 : kinds.capacity[o.kind];
   const uint32_t free = capacity>o.use ? capacity-o.use : 0;
   const float duration = routine ? minutes(routineLeft)
-                       : current && s.actBegin[npc]>=0 ? minutes(std::max(Time(0),s.actEnd[npc]-s.now))
+                       : current && act->begin>=0 ? minutes(std::max(Time(0),act->end-s.now))
                        : float(kinds.minutes[o.kind]);
   const std::array fixed = {
     float(routine), float(o.type==OptionType::Object), float(o.type==OptionType::Point),

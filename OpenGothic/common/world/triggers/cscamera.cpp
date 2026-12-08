@@ -3,9 +3,11 @@
 
 #include <Tempest/Log>
 #include <cassert>
-#include "game/definitions/cameradefinitions.h"
+#include "camera.h"
+#include "game/gamehost.h"
+#include "gameservices.h"
 #include "utils/dbgpainter.h"
-#include "gothic.h"
+#include "world/world.h"
 
 using namespace Tempest;
 
@@ -162,12 +164,12 @@ void CsCamera::onTrigger(const TriggerEvent& evt) {
   world.setCurrentCs(this);
   enableTicks();
 
-  auto& camera = world.gameSession().camera();
-  if(!camera.isCutscene()) {
+  auto* camera = GameHost::inst().sessionCamera(world.gameSession());
+  if(camera!=nullptr && !camera->isCutscene()) {
     auto cPos = position();
-    camera.setMode(Camera::Mode::Cutscene);
-    camera.setPosition(cPos);
-    camera.setAngles(spin(cPos));
+    camera->setMode(Camera::Mode::Cutscene);
+    camera->setPosition(cPos);
+    camera->setAngles(spin(cPos));
     }
   }
 
@@ -181,16 +183,17 @@ void CsCamera::onUntrigger(const TriggerEvent& evt) {
 
   world.setCurrentCs(nullptr);
 
-  auto& camera = world.gameSession().camera();
-  camera.setMode(Camera::Mode::Normal);
-  if(auto pl = Gothic::inst().player()) {
-    camera.reset(pl);
-    } else {
-    camera.setMarvinMode(Camera::M_Free);
+  if(auto* camera = GameHost::inst().sessionCamera(world.gameSession())) {
+    camera->setMode(Camera::Mode::Normal);
+    if(auto pl = world.player()) {
+      camera->reset(pl);
+      } else {
+      camera->setMarvinMode(Camera::M_Free);
+      }
     }
 
-  if(Gothic::inst().isBenchmarkMode())
-    Gothic::inst().onBenchmarkFinished();
+  if(GameHost::inst().isBenchmarkMode())
+    GameHost::inst().notifyBenchmarkFinished();
   }
 
 void CsCamera::tick(uint64_t /*dt*/) {
@@ -204,11 +207,11 @@ void CsCamera::tick(uint64_t /*dt*/) {
   if(time>duration)
     return;
 
-  auto& camera = world.gameSession().camera();
-  if(camera.isCutscene()) {
+  auto* camera = GameHost::inst().sessionCamera(world.gameSession());
+  if(camera!=nullptr && camera->isCutscene()) {
     auto cPos = position();
-    camera.setPosition(cPos);
-    camera.setAngles(spin(cPos));
+    camera->setPosition(cPos);
+    camera->setAngles(spin(cPos));
     }
   }
 
@@ -224,8 +227,10 @@ Vec3 CsCamera::position() {
   }
 
 PointF CsCamera::spin(Tempest::Vec3& d) {
-  if(targetSpline.size()==0)
-    d = d - Gothic::inst().camera()->originLwc();
+  if(targetSpline.size()==0) {
+    if(auto* cam = GameServices::inst().camera())
+      d = d - cam->originLwc();
+    }
   else if(targetSpline.size()==1)
     d = targetSpline.keyframe[0].c[3] - d;
   else if(targetSpline.size()>1) {

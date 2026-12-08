@@ -1,9 +1,11 @@
 #include "hitzones.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string>
 
 #include "ikmath.h"
 #include "skeleton.h"
@@ -34,38 +36,43 @@ bool isSlot(std::string_view name) {
   return name.substr(0,3)=="ZS_";
   }
 
-Kind kindOf(std::string_view n) {
+Kind kindOf(std::string_view raw) {
+  std::string upper;
+  upper.reserve(raw.size());
+  for(char c : raw)
+    upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  const std::string_view n = upper;
   if(has(n,"HEAD"))
     return {HitZones::Head,11};
   if(has(n,"KIEFER") || has(n,"JAW"))
     return {HitZones::Head,8};
   if(has(n,"NECK"))
     return {HitZones::Body,7};
-  if(has(n,"CLAVICLE"))
+  if(has(n,"CLAVICLE") || has(n,"SHOULDER"))
     return {HitZones::Body,8};
   if(has(n,"UPPERARM"))
     return {HitZones::Limb,6};
-  if(has(n,"FOREARM"))
+  if(has(n,"FOREARM") || has(n,"LOWERARM"))
     return {HitZones::Limb,5};
-  if(has(n,"FINGER"))
+  if(has(n,"FINGER") || has(n,"INDEX") || has(n,"THUMB"))
     return {HitZones::Limb,3};
   if(has(n,"HAND"))
     return {HitZones::Limb,4};
-  if(has(n,"THIGH"))
+  if(has(n,"THIGH") || has(n,"UPLEG") || has(n,"UPPERLEG"))
     return {HitZones::Limb,8};
-  if(has(n,"CALF"))
+  if(has(n,"CALF") || has(n,"SHIN") || has(n,"LOWERLEG"))
     return {HitZones::Limb,6};
-  if(has(n,"TOE"))
+  if(has(n,"TOE") || has(n,"BALL"))
     return {HitZones::Limb,4};
-  if(has(n,"FOOT"))
+  if(has(n,"FOOT") || has(n,"PAW"))
     return {HitZones::Limb,5};
   if(has(n,"TAIL"))
     return {HitZones::Limb,5};
   if(has(n,"LEG") || has(n,"ARM") || has(n,"CLAW") || has(n,"ZANGE") || has(n,"PINCER") || has(n,"FUEHLER") || has(n,"WING"))
     return {HitZones::Limb,4};
-  if(has(n,"PELVIS"))
+  if(has(n,"PELVIS") || has(n,"HIPS"))
     return {HitZones::Body,14};
-  if(has(n,"SPINE"))
+  if(has(n,"SPINE") || has(n,"CHEST"))
     return {HitZones::Body,15};
   return {HitZones::Body,12};
   }
@@ -303,9 +310,17 @@ void HitZones::fit(const std::vector<Shape>& sh) {
   }
 
 Vec3 HitZones::point(const Matrix4x4* tr, const End& e) {
-  Vec3 p = e.at;
-  tr[e.bone].project(p);
-  return p;
+  const float* m = tr[e.bone].data();
+  const float  x = e.at.x, y = e.at.y, z = e.at.z;
+  if(x==0.f && y==0.f && z==0.f)
+    return Vec3(m[12],m[13],m[14]);
+  const float w  = m[3]*x + m[7]*y + m[11]*z + m[15];
+  const float rx = m[0]*x + m[4]*y + m[8]*z  + m[12];
+  const float ry = m[1]*x + m[5]*y + m[9]*z  + m[13];
+  const float rz = m[2]*x + m[6]*y + m[10]*z + m[14];
+  if(w==1.f)
+    return Vec3(rx,ry,rz);
+  return Vec3(rx/w,ry/w,rz/w);
   }
 
 HitZones::Zone HitZones::rayTest(const Matrix4x4* tr, size_t numBones, float scale, const Vec3& from, const Vec3& to, float& t, size_t* bone) const {
@@ -383,6 +398,7 @@ bool HitZones::center(const Matrix4x4* tr, size_t numBones, Zone z, Vec3& at) co
 
 void HitZones::posed(const Matrix4x4* tr, size_t numBones, float scale, std::vector<Posed>& out) const {
   out.clear();
+  out.reserve(caps.size());
   for(auto& c:caps) {
     if(c.a.bone>=numBones || c.b.bone>=numBones)
       continue;

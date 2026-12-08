@@ -80,6 +80,12 @@ struct Dialog::Overlay : public Tempest::UiOverlay {
     dlg.paintShadow(e);
     }
 
+  void textInputEvent(TextInputEvent& e) override {
+    dlg.textInputEvent(e);
+    if(dlg.modal)
+      e.accept();
+    }
+
   void keyDownEvent(Tempest::KeyEvent& e) override {
     dlg.keyDownEvent(e);
     e.accept();

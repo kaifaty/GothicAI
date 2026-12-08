@@ -3,22 +3,24 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <limits>
 #include <map>
-
-#include "game/gamescript.h"
+#include <utility>
+#include <vector>
 
 #include "game/bodycontroller.h"
 #include "game/inventory.h"
+#include "game/storyscripthost.h"
 #include "physics/dynamicworld.h"
+#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
 #include "chesttake.h"
+#include "exprjson.h"
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "knockout.h"
@@ -27,7 +29,6 @@
 #include "npcsteal.h"
 #include "npcview.h"
 #include "storyeffects.h"
-#include "textcodec.h"
 
 using namespace Tempest;
 
@@ -39,16 +40,16 @@ constexpr uint64_t ReportMs = 1000;  // how often tags are reported
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
 std::string symbolOf(World& world, const Npc& npc) {
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  return AiNpc::npcSymbol(world,npc);
   }
 
 Npc* bySymbol(World& world, std::string_view symbol) {
-  const auto id = world.script().storyNpcId(symbol);
+  const auto id = AiNpc::npcInstanceId(world,symbol);
   return id ? world.findNpcByInstance(*id) : nullptr;
   }
 
@@ -57,8 +58,8 @@ float distance(const Npc& a, const Npc& b) {
   return std::sqrt(d.x*d.x+d.y*d.y+d.z*d.z);
   }
 
-std::string_view symbolKindName(GameScript::SymbolKind kind) {
-  using Kind = GameScript::SymbolKind;
+std::string_view symbolKindName(IStoryScriptHost::SymbolKind kind) {
+  using Kind = IStoryScriptHost::SymbolKind;
   switch(kind) {
     case Kind::Npc:      return "npc";
     case Kind::Item:     return "item";
@@ -99,7 +100,7 @@ int StoryWorld::spawn(World& world, const rapidjson::Value& msg, std::string& er
   const auto tag   = std::string(JsonRead::str(msg,"tag"));
   const auto near  = JsonRead::str(msg,"near");
   const auto count = std::clamp<int64_t>(JsonRead::integer(msg,"count",1),1,20);
-  const auto id    = world.script().storyNpcId(inst);
+  const auto id    = AiNpc::npcInstanceId(world,inst);
   Npc*       at    = near.empty() ? pl : bySymbol(world,near);
   if(!id || at==nullptr || pl==nullptr || tag.empty()) {
     error = tag.empty() ? "no tag" : !id ? "unknown instance " + inst : "unknown npc to spawn near";
@@ -181,12 +182,16 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
     error = "no npc " + std::string(JsonRead::str(msg,"npc"));
     return false;
     }
-  auto& script = world.script();
+  auto* script = world.rules().storyHost();
+  if(script==nullptr) {
+    error = "no story script";
+    return false;
+    }
   std::vector<StoryEffect> list;
   if(auto it = msg.FindMember("effects"); it!=msg.MemberEnd() && it->value.IsArray()) {
     for(auto& x : it->value.GetArray()) {
       StoryEffect e;
-      error = StoryEffect::read(x,script,e);
+      error = StoryEffect::read(x,*script,e);
       if(!error.empty())
         return false;
       list.push_back(std::move(e));
@@ -197,7 +202,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
     if(e.kind=="chest_take")
       takes.push_back({e.chest,e.item,e.count});
     // v39: a mission item (ITEM_MISSION) never goes from one npc to another
-    const auto id = e.kind=="give" && e.toNpc ? script.findItemInstance(e.item) : std::nullopt;
+    const auto id = e.kind=="give" && e.toNpc ? script->findItemInstance(e.item) : std::nullopt;
     if(auto* it = id ? const_cast<Inventory&>(npc->inventory()).getItem(*id) : nullptr; it!=nullptr && it->isMission()) {
       error = "a mission item: " + e.item;
       return false;
@@ -210,7 +215,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
     auto* source = NpcChests::find(world,chest);
     if(source==nullptr)
       return std::nullopt;
-    const auto id = script.findItemInstance(item);
+    const auto id = script->findItemInstance(item);
     if(!id)
       return std::nullopt;
     auto* stock = source->inventory().getItem(*id);
@@ -223,7 +228,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
     if(actor==nullptr)
       return state;
     state.exists = true;
-    state.human = actor->guild()<GIL_SEPERATOR_HUM;
+    state.human = actor->world().rules().isHumanGuild(actor->guild());
     state.hero = actor->isPlayer();
     state.dead = actor->isDead();
     state.down = actor->isDown();
@@ -233,7 +238,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
     state.externalControl = actor->isExternalControl();
     state.hp = actor->attribute(ATR_HITPOINTS);
     if(auto* weapon = actor->currentMeleeWeapon())
-      state.weapon = actor->world().script().storyItemName(uint32_t(weapon->clsId()));
+      state.weapon = AiNpc::itemSymbol(actor->world(),weapon->clsId());
     return state;
     };
   // Mandatory even without check:true, before any other effect or controller release.
@@ -285,7 +290,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
       else if(e.kind=="create")
         made[e.item] += e.count;
       else if(e.kind=="teach") {
-        const int32_t cost = e.learnCost(script,*npc,*pl,error);
+        const int32_t cost = e.learnCost(*script,*npc,*pl,error);
         if(cost<0)
           return false;
         lp += cost;
@@ -293,7 +298,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
       }
     for(auto& [k,count] : need) {
       Npc&         giver = k.first ? *pl : *npc;
-      const auto   id    = script.findItemInstance(k.second);
+      const auto   id    = script->findItemInstance(k.second);
       const auto   has   = int64_t(id ? giver.itemCount(*id) : 0) + (k.first ? 0 : made[k.second]);
       if(has<count) {
         error = "missing: " + std::string(k.first ? "hero " : "npc ") + k.second + " " + std::to_string(count) +
@@ -329,7 +334,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
       outcome.dropped.clear();
       if(auto* weapon = npc->currentMeleeWeapon()) {
         const auto id = weapon->clsId();
-        outcome.dropped = script.storyItemName(uint32_t(id));
+        outcome.dropped = AiNpc::itemSymbol(world,id);
         Matrix4x4 at;
         at.identity();
         at.translate(npc->position());
@@ -354,7 +359,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
       }
     if(e.kind=="attack" || e.kind=="refuse_talk" || e.kind=="calm")
       release(world,*npc);  // the scripts carry these out: an npc the server holds is let go first
-    e.run(script,*npc,*pl,who);
+    e.run(*script,*npc,*pl,who);
     }
   return true;
   }
@@ -375,7 +380,7 @@ std::string StoryWorld::nearby(World& world, const rapidjson::Value& msg) {
     if(d>radius)
       continue;
     auto sym  = symbolOf(world,*n);
-    auto name = TextCodec::toUtf8(n->displayName());
+    auto name = n->displayName();
     w.StartObject();
     w.Key("npc");      w.String(sym.data(),rapidjson::SizeType(sym.size()));
     w.Key("name");     w.String(name.data(),rapidjson::SizeType(name.size()));
@@ -388,7 +393,7 @@ std::string StoryWorld::nearby(World& world, const rapidjson::Value& msg) {
   }
 
 std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
-  auto& script = world.script();
+  auto* script = world.rules().storyHost();
   Npc*       pl = world.player();
   rapidjson::StringBuffer                    buf;
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
@@ -397,12 +402,15 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
 
   w.Key("vars");
   w.StartObject();
-  eachString(msg,"vars",[&](const std::string& name) {
-    if(const auto value = script.globalIntSymbol(name)) {
-      key(name);
-      w.Int(*value);
-      }
-    });
+  if(script!=nullptr) {
+    eachString(msg,"vars",[&](const std::string& name) {
+      const auto symbol = name.starts_with(DirectorSymbolPrefix) ? name : storygraph::symbolName(name);
+      if(const auto value = script->globalIntSymbol(symbol)) {
+        key(name);
+        w.Int(*value);
+        }
+      });
+    }
   w.EndObject();
 
   w.Key("npcs");
@@ -415,7 +423,7 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
     w.Key("state");
     w.String(n==nullptr ? "absent" : n->isDead() ? "dead" : "alive");
     if(n!=nullptr) {
-      auto display = TextCodec::toUtf8(n->displayName());
+      auto display = n->displayName();
       w.Key("name");
       w.String(display.data(),rapidjson::SizeType(display.size()));
       // v48: authoritative positions for a batch of far NPCs, without running their bodies.
@@ -436,9 +444,9 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
 
   w.Key("knows");
   w.StartObject();
-  if(pl!=nullptr) {
+  if(pl!=nullptr && script!=nullptr) {
     eachString(msg,"knows",[&](const std::string& name) {
-      if(const auto known = script.queryNpcKnowsInfo(*pl,name)) {
+      if(const auto known = script->queryNpcKnowsInfo(*pl,storygraph::symbolName(name))) {
         key(name);
         w.Bool(*known);
         }
@@ -448,27 +456,42 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
 
   w.Key("symbols");
   w.StartObject();
-  eachString(msg,"symbols",[&](const std::string& name) {
-    if(const auto kind = script.storySymbolKind(name)) {
-      key(name);
-      const auto label = symbolKindName(*kind);
-      w.String(label.data(),rapidjson::SizeType(label.size()));
-      }
-    });
+  if(script!=nullptr) {
+    eachString(msg,"symbols",[&](const std::string& name) {
+      const auto symbol = name.starts_with(DirectorSymbolPrefix) ? name : storygraph::symbolName(name);
+      if(const auto kind = script->storySymbolKind(symbol)) {
+        key(name);
+        const auto label = symbolKindName(*kind);
+        w.String(label.data(),rapidjson::SizeType(label.size()));
+        }
+      });
+    }
   w.EndObject();
 
+  std::vector<std::pair<std::string,int32_t>> itemValues;
   w.Key("items");
   w.StartObject();
-  eachString(msg,"items",[&](const std::string& name) {
-    const auto id = script.findItemInstance(name);
-    if(!id)
-      return;
-    if(const auto display = script.itemNameForQuery(*id)) {
-      const auto text = TextCodec::toUtf8(*display);
-      key(name);
-      w.String(text.data(),rapidjson::SizeType(text.size()));
-      }
-    });
+  if(script!=nullptr) {
+    eachString(msg,"items",[&](const std::string& name) {
+      const auto id = script->findItemInstance(name);
+      if(!id)
+        return;
+      if(const auto display = script->itemNameForQuery(*id)) {
+        key(name);
+        w.String(display->data(),rapidjson::SizeType(display->size()));
+        }
+      if(const auto val = script->itemValueForQuery(*id))
+        itemValues.emplace_back(name,*val);
+      });
+    }
+  w.EndObject();
+
+  w.Key("item_values");
+  w.StartObject();
+  for(const auto& [name,value] : itemValues) {
+    key(name);
+    w.Int(value);
+    }
   w.EndObject();
 
   if(auto target = msg.FindMember("deed_target"); target!=msg.MemberEnd() && target->value.IsObject()) {
@@ -497,7 +520,7 @@ std::string StoryWorld::people(World& world) {
     if(n==nullptr || n->isPlayer() || n->isDead() || n->isMonster())
       continue;
     auto sym  = symbolOf(world,*n);
-    auto name = TextCodec::toUtf8(n->displayName());
+    auto name = n->displayName();
     w.StartObject();
     w.Key("npc");   str(sym);
     w.Key("name");  str(name);
@@ -546,11 +569,12 @@ void StoryWorld::tick(World& world) {
     for(auto& death : deaths.look(world)) {
       Npc* n  = death.npc;
       Npc* by = death.killer;
-      if(by!=nullptr && (by->isPlayer() || world.script().isPartyMember(*by))) {
+      auto* sh = world.rules().storyHost();
+      if(by!=nullptr && (by->isPlayer() || (sh!=nullptr && sh->isPartyMember(*by)))) {
         // whoever the hero killed, person or creature (v17): an npc's contract may count it. One of his
         // companions killed counts too (v30), as the scripts give him the experience for it (ZS_Dead)
         JsonWriter k("hero_kill");
-        k.str("npc",symbolOf(world,*n)).str("name",TextCodec::toUtf8(n->displayName()))
+        k.str("npc",symbolOf(world,*n)).str("name",n->displayName())
          .integer("guild",int64_t(n->guild())).boolean("monster",n->isMonster());
         send(k.finish());
         }
@@ -561,7 +585,7 @@ void StoryWorld::tick(World& world) {
         if(std::find(list.begin(),list.end(),n)!=list.end())
           tag = t;
       JsonWriter j("npc_died");
-      j.str("npc",symbolOf(world,*n)).str("name",TextCodec::toUtf8(n->displayName()));
+      j.str("npc",symbolOf(world,*n)).str("name",n->displayName());
       if(!tag.empty())
         j.str("tag",tag);
       j.str("killer",by==nullptr ? std::string() : by->isPlayer() ? std::string("PLAYER") : symbolOf(world,*by));

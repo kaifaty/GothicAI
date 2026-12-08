@@ -25,7 +25,7 @@
 const uint DEBUG_DRAW_LOC = 20;
 #endif
 
-const uint MAX_NUM_SKELETAL_NODES = 96;
+const uint MAX_NUM_SKELETAL_NODES = 255;
 const uint MAX_MORPH_LAYERS       = 4;
 const uint MaxVert                = 64;
 const uint MaxPrim                = 64;
@@ -55,6 +55,15 @@ const uint L_VsmPageTbl = 19; // the sun's virtual shadow map in the forward pas
 const uint L_VsmPageAtlas = 20;
 const uint L_InstancePrev = 21; // instanceMem after the previous frame (InstanceStorage::ssboPrev), motion vectors
 const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric fog (fog3d.comp), for the fog under GI
+const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
+const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+const uint L_ClusterPagePool = 30; // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
+const uint L_TreePoseInstMap = L_MorphId; // T_OBJ only (disjoint with T_MORPH L_MorphId)
+const uint L_TreePoseMeta    = L_Morph;   // T_OBJ only (disjoint with T_MORPH L_Morph)
+const uint L_TreePoses       = 27;        // T_OBJ only (disjoint with T_LANDSCAPE L_LandscapeSeam)
+const uint L_EnvField       = 26; // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
+const uint L_RiverFlow      = 23; // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
+const uint L_RiverSim       = 24; // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
 const uint L_VsmPages   = L_Shadow0;
 const uint L_VsmLights  = L_Shadow1;
 
@@ -96,6 +105,12 @@ const uint L_VsmLights  = L_Shadow1;
 // Landscape and particles write 0 without them
 #if defined(GBUFFER_MOTION)
 #define MAT_MOTION 1
+#endif
+
+// Dynamic facial wrinkle weights (skin_wrinkle.glsl): packed 4x7-bit weights carried from main.vert to main.frag
+// on object/skinned/morph G-buffer passes with MATERIAL_MAPS (location 6, free below boughFadeIn at 7).
+#if defined(GBUFFER_MOTION) && defined(MATERIAL_MAPS) && !defined(TREE_BOUGH_CARDS)
+#define MAT_WRINKLE 1
 #endif
 
 // The main-view payload packs level + 1 above the 16-bit material bucket.
@@ -166,6 +181,15 @@ layout(binding = L_InstancePrev, std430) readonly buffer MemPrev { uint instance
 layout(binding = L_Ibo,      std430) readonly buffer Ibo  { uint    indexes [];    } ibo[];
 layout(binding = L_Vbo,      std430) readonly buffer Vbo  { float   vertices[];    } vbo[];
 #endif
+#if ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+layout(binding = L_ClusterPagePool, std430) readonly buffer ClusterPagePoolBuf { uint clusterPageWords[]; };
+#endif
+#if (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS) && !defined(GL_FRAGMENT_SHADER)
+layout(binding = L_TreePoseInstMap, std430) readonly buffer TreePoseInstMapBuf { uint  treePoseInstMap[]; };
+layout(binding = L_TreePoseMeta,    std430) readonly buffer TreePoseMetaBuf    { uvec4 treePoseMeta[];    };
+layout(binding = L_TreePoses,       std430) readonly buffer TreePoseBuf        { vec4  treePosesRaw[];    };
+uint pagedTreeSkin = 0xFFFFFFFFu;
+#endif
 
 #if defined(GL_FRAGMENT_SHADER) && defined(MAT_UV)
 layout(binding = L_Diffuse)          uniform  texture2D textureMain[];
@@ -202,11 +226,22 @@ layout(binding = L_FogOcc, r32ui)    uniform readonly uimage2D fogOcclusion;
 #define SOFT_PARTICLE 1
 #endif
 
-#if defined(GL_FRAGMENT_SHADER) && (defined(WATER) || defined(GHOST))
+#if defined(GL_FRAGMENT_SHADER) && (defined(WATER) || defined(GHOST) || (defined(FORWARD) && (MESH_TYPE!=T_PFX)))
 layout(binding = L_SceneClr)         uniform sampler2D sceneColor;
 layout(binding = L_GDepth  )         uniform sampler2D gbufferDepth;
 #elif defined(SOFT_PARTICLE)
 layout(binding = L_GDepth  )         uniform sampler2D gbufferDepth;
+#endif
+
+#if defined(GL_FRAGMENT_SHADER) && (defined(WATER) || (defined(FORWARD) && (MESH_TYPE!=T_PFX))) && !defined(DEPTH_ONLY)
+layout(binding = L_WaterfallFluid)   uniform sampler2D waterfallFluidTex;
+layout(binding = L_WaterfallFoam)    uniform sampler2D waterfallFoamTex;
+layout(binding = L_EnvField)         uniform sampler2D envFieldMap;
+#endif
+
+#if defined(GL_FRAGMENT_SHADER) && defined(WATER) && !defined(DEPTH_ONLY)
+layout(binding = L_RiverFlow)        uniform sampler2D riverFlowMap;
+layout(binding = L_RiverSim)         uniform sampler2D riverSimMap;
 #endif
 
 #if defined(VIRTUAL_SHADOW)

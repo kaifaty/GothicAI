@@ -1,82 +1,146 @@
 {
-  "PAL_200_HAGEN": {
-    "name": "Лорд Хаген",
-    "role": "паладин"
+  "community": "city",
+  "keepers": {
+    "MIL_310_STADTWACHE": {
+      "start_gold": 100,
+      "min_gold": 60,
+      "partner_inst": "STADTWACHE_333",
+      "admission_var": "MIL_310_SCHONMALREINGELASSEN",
+      "absolution_var": "MIL_310_PERSONAL_ABSOLUTIONLEVEL"
+    },
+    "MIL_333_STADTWACHE": {
+      "start_gold": 100,
+      "min_gold": 60,
+      "partner_inst": "STADTWACHE_310",
+      "admission_var": "MIL_333_SCHONMALREINGELASSEN",
+      "absolution_var": "MIL_333_PERSONAL_ABSOLUTIONLEVEL"
+    },
+    "MIL_305_TORWACHE": {
+      "start_gold": 0,
+      "min_gold": 0,
+      "admission_var": "MIL_305_SCHONMALREINGELASSEN",
+      "absolution_var": "MIL_305_PERSONAL_ABSOLUTIONLEVEL"
+    }
   },
-  "PAL_201_INGMAR": {
-    "name": "Ингмар",
-    "role": "паладин"
+  "city_gate_npcs": ["MIL_310_STADTWACHE", "MIL_333_STADTWACHE"],
+  "upper_gate_npcs": ["MIL_305_TORWACHE", "PAL_205_TORWACHE"],
+  "guards": {
+    "MIL_305_TORWACHE": "city",
+    "PAL_205_TORWACHE": "city",
+    "MIL_310_STADTWACHE": "city",
+    "MIL_333_STADTWACHE": "city"
   },
-  "PAL_202_ALBRECHT": {
-    "name": "Альбрехт",
-    "role": "паладин"
+  "city_entry_suffixes": [
+    "FIRSTWARN",
+    "BRIBE",
+    "PASSIERSCHEIN",
+    "ZUMSCHMIED",
+    "CONSTANTINO",
+    "PERM",
+    "PASSASCITIZEN",
+    "PASSASMIL",
+    "PASSASMAGE",
+    "PASSASSLD"
+  ],
+  "apprentices": {
+    "var": "PLAYER_ISAPPRENTICE",
+    "masters": {
+      "VLK_413_BOSPER": 1,
+      "VLK_412_HARAD": 2,
+      "VLK_417_CONSTANTINO": 3
+    }
   },
-  "PAL_203_LOTHAR": {
-    "name": "Лотар",
-    "role": "паладин"
+  "grounds": {
+    "PASSIERSCHEIN": "у героя пропуск",
+    "ZUMSCHMIED": "на герое одежда фермера, он знает про кузнеца от Малета",
+    "CONSTANTINO": "у героя травы для Константино, поручение выполняется",
+    "PASSASCITIZEN": "герой — ученик городского мастера",
+    "PASSASMIL": "герой служит в ополчении",
+    "PASSASMAGE": "герой — маг Огня",
+    "PASSASSLD": "герой — наёмник"
   },
-  "PAL_205_TORWACHE": {
-    "name": "Стражник у ворот",
-    "role": "паладин"
-  },
-  "PAL_207_GIRION": {
-    "name": "Гирион",
-    "role": "паладин"
-  },
-  "PAL_212_SCHIFFSWACHE": {
-    "name": "Корабельный стражник",
-    "role": "паладин"
-  },
-  "PAL_213_SCHIFFSWACHE": {
-    "name": "Корабельный стражник",
-    "role": "паладин"
-  },
-  "PAL_216_CEDRIC": {
-    "name": "Седрик",
-    "role": "паладин"
-  },
-  "PAL_297_RITTER": {
-    "name": "Рыцарь",
-    "role": "паладин"
-  },
-  "PAL_298_RITTER": {
-    "name": "Рыцарь",
-    "role": "паладин"
-  },
-  "PAL_299_SERGIO": {
-    "name": "Сержио",
-    "role": "паладин"
-  },
-  "MIL_311_ANDRE": {
-    "name": "Андре",
-    "role": "командир ополчения"
-  },
-  "MIL_312_WULFGAR": {
-    "name": "Вульфгар",
-    "role": "командир ополчения"
-  },
-  "VLK_412_HARAD": {
-    "name": "Гарад",
-    "role": "мастер-кузнец"
-  },
-  "VLK_413_BOSPER": {
-    "name": "Боспер",
-    "role": "мастер-охотник"
-  },
-  "VLK_417_CONSTANTINO": {
-    "name": "Константино",
-    "role": "мастер-алхимик"
-  },
-  "VLK_416_MATTEO": {
-    "name": "Маттео",
-    "role": "городской мастер"
-  },
-  "VLK_462_THORBEN": {
-    "name": "Торбен",
-    "role": "городской мастер"
-  },
-  "VLK_439_VATRAS": {
-    "name": "Ватрас",
-    "role": "маг Воды"
+  "vouch_observers": ["MIL_311_ANDRE", "PAL_200_HAGEN"],
+  "guard_guilds": [1, 2],
+  "vouchers": {
+    "PAL_200_HAGEN": {
+      "name": "Лорд Хаген",
+      "role": "паладин"
+    },
+    "PAL_201_INGMAR": {
+      "name": "Ингмар",
+      "role": "паладин"
+    },
+    "PAL_202_ALBRECHT": {
+      "name": "Альбрехт",
+      "role": "паладин"
+    },
+    "PAL_203_LOTHAR": {
+      "name": "Лотар",
+      "role": "паладин"
+    },
+    "PAL_205_TORWACHE": {
+      "name": "Стражник у ворот",
+      "role": "паладин"
+    },
+    "PAL_207_GIRION": {
+      "name": "Гирион",
+      "role": "паладин"
+    },
+    "PAL_212_SCHIFFSWACHE": {
+      "name": "Корабельный стражник",
+      "role": "паладин"
+    },
+    "PAL_213_SCHIFFSWACHE": {
+      "name": "Корабельный стражник",
+      "role": "паладин"
+    },
+    "PAL_216_CEDRIC": {
+      "name": "Седрик",
+      "role": "паладин"
+    },
+    "PAL_297_RITTER": {
+      "name": "Рыцарь",
+      "role": "паладин"
+    },
+    "PAL_298_RITTER": {
+      "name": "Рыцарь",
+      "role": "паладин"
+    },
+    "PAL_299_SERGIO": {
+      "name": "Сержио",
+      "role": "паладин"
+    },
+    "MIL_311_ANDRE": {
+      "name": "Андре",
+      "role": "командир ополчения"
+    },
+    "MIL_312_WULFGAR": {
+      "name": "Вульфгар",
+      "role": "командир ополчения"
+    },
+    "VLK_412_HARAD": {
+      "name": "Гарад",
+      "role": "мастер-кузнец"
+    },
+    "VLK_413_BOSPER": {
+      "name": "Боспер",
+      "role": "мастер-охотник"
+    },
+    "VLK_417_CONSTANTINO": {
+      "name": "Константино",
+      "role": "мастер-алхимик"
+    },
+    "VLK_416_MATTEO": {
+      "name": "Маттео",
+      "role": "городской мастер"
+    },
+    "VLK_462_THORBEN": {
+      "name": "Торбен",
+      "role": "городской мастер"
+    },
+    "VLK_439_VATRAS": {
+      "name": "Ватрас",
+      "role": "маг Воды"
+    }
   }
 }

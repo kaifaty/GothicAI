@@ -16,12 +16,15 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle, Fact
 from .crime_sides import CrimeSides
+from .deal_text import term
 from .game import GameError, GameLink
 from .gamedata.storygraph import StoryGraph
 from .mercy import fresh_surrender, fresh_yield
 from .people_knowledge import rumor_subject
 from .promise_breach import silence_facts
 from .protocol import DeedItem, DeedSnapshot, GameMessage, HeroDeed, NpcRoster, NpcViews, Session, Snapshot
+from .worldpack import Community as Community
+from .worldpack import LawRules, default_law_rules
 
 if TYPE_CHECKING:
     from .blame import Blame
@@ -53,20 +56,7 @@ PUBLIC_GUILDS = {-1, 0, 15}  # absent, GIL_NONE, GIL_PUBLIC
 TOUGH_GUILDS = {6, 7, 9, 13}  # GIL_DJG, GIL_SLD, GIL_BDT, GIL_PIR (C_NpcIsToughGuy)
 
 
-@dataclass(frozen=True)
-class Community:
-    name: str
-    helper: str
-    lawkeepers: tuple[str, ...]
-
-
-COMMUNITIES = {
-    "city": Community("город", "C_NPCBELONGSTOCITY", ("MIL_311_ANDRE", "PAL_200_HAGEN")),
-    "farm": Community("ферма", "C_NPCBELONGSTOFARM", ("SLD_800_LEE",)),
-    "monastery": Community("монастырь", "C_NPCBELONGSTOMONASTERY", ("KDF_504_PARLAN",)),
-    "oldcamp": Community("старый лагерь", "C_NPCBELONGSTOOLDCAMP", ("PAL_250_GAROND",)),
-    "bl": Community("бандиты", "C_NPCBELONGSTOBL", ()),
-}
+COMMUNITIES = default_law_rules().communities
 
 
 def _inventory(items: Iterable[DeedItem | Mapping[str, Any]]) -> Counter[str]:
@@ -115,9 +105,11 @@ class Crimes:
         names: Callable[[str], str] | None = None,
         cover: bool = True,
         mercy: bool = True,
+        law_rules: LawRules | None = None,
     ) -> None:
         self.link = link
         self.chronicle = chronicle
+        self.law_rules = law_rules or default_law_rules()
         self.graph = graph
         self.dialogue = dialogue
         self.places = places
@@ -207,13 +199,13 @@ class Crimes:
         by = excuse.get("excuse_by_name") or self.names(excuse.get("excuse_by", ""))
         victim = self.names(crime.get("victim", ""))
         reasons = {
-            "fought": f"{victim} дрался с ним",
-            "companion": f"{victim} напал на героя и его спутников",
-            "hostile": f"{victim} был его врагом",
-            "quest": f"сам хотел, чтобы {victim} умер",
+            "fought": f"{victim} fought him",
+            "companion": f"{victim} attacked the hero and his companions",
+            "hostile": f"{victim} was his enemy",
+            "quest": f"wanted {victim} dead",
         }
         reason = reasons.get(excuse.get("excuse", ""))
-        return f"{by} говорит: {reason}" if reason else ""
+        return f"{by} says: {reason}" if reason else ""
 
     def does_not_blame(self, npc: str, crime: Fact) -> bool:
         """A personal side, or an unrelated listener accepting a justified account."""
@@ -317,35 +309,42 @@ class Crimes:
                     )
         return list(out.values())
 
-    def describe(self, crime: Fact) -> str:
+    def describe(self, crime: Fact, lang: str = "en") -> str:
         """Describe a real deed; callers decide whether it is known or merely suspected."""
         victim = self.names(crime.get("victim") or crime.get("owner") or "")
-        item = crime.get("item_name") or crime.get("item") or "чужую вещь"
-        count = int(crime.get("count", 0))
-        amount = f" ×{count}" if count > 1 else ""
         match crime.get("kind"):
             case "theft":
-                action = f"взял {item}{amount}"
+                item = crime.get("item_name") or crime.get("item") or term("property", lang)
+                count = int(crime.get("count", 0))
+                goods = f"{item} ×{count}" if count > 1 else item
                 if crime.get("outcome") == "failure":
-                    action = "пытался обчистить карман"
+                    action = term("pickpocket_attempt", lang)
                 elif crime.get("method") == "pickpocket":
-                    action += " из кармана"
+                    action = term("stole_pocket", lang, goods)
                 elif crime.get("chest"):
-                    action += " из сундука"
+                    action = term("stole_chest", lang, goods)
+                else:
+                    action = term("stole", lang, goods)
                 if victim:
-                    action += f" (пострадавший: {victim})"
+                    action += " " + term("crime_victim", lang, victim)
             case "attack":
-                action = (f"сдался в бою {victim}, был отпущен и ударил его"
-                          if crime.get("yield_broken") else f"напал на {victim}")
+                action = term("betrayed" if crime.get("yield_broken") else "attacked", lang, victim)
             case "murder":
-                action = (f"убил того, кто сдался: {victim}" if crime.get("surrendered")
-                          else f"убил человека: {victim}")
+                action = term("killed_surrendered" if crime.get("surrendered") else "killed", lang, victim)
             case _:
-                action = "убил чужую овцу"
+                action = term("killed_sheep", lang)
         place = self.places.of(crime.get("waypoint")) if self.places is not None else None
-        where = f" {place.where_ru}" if place is not None else ""
-        when = f"день {crime.get('day', 0)}, {int(crime.get('hour', 0)):02}:{int(crime.get('minute', 0)):02}"
-        return f"герой {action}{where} ({when})"
+        where = ""
+        if place is not None:
+            if lang == "ru":
+                where = f" {place.where_ru}"
+            elif lang == "pl":
+                where = f" ({place.en or place.ru})"
+            else:
+                where = f" {place.where_en or place.en or place.ru}"
+        day = term("day", lang, crime.get("day", 0))
+        time = f"{int(crime.get('hour', 0)):02}:{int(crime.get('minute', 0)):02}"
+        return f"{term('hero_deed', lang, action)}{where} ({day}, {time})"
 
     def situation(self, npc: str) -> str | None:
         lines = []
@@ -355,26 +354,26 @@ class Crimes:
             what = self.describe(k.crime)
             if k.degree == "seen":
                 if k.crime.get("surrendered"):
-                    what = "он " + what.removeprefix("герой ")
-                line = f"Ты видел сам: {what}."
+                    what = "he " + what.removeprefix("the hero ")
+                line = f"You saw this yourself: {what}."
             elif k.degree == "heard":
-                line = f"Ты слышал (со слов: {self.names(k.source)}): {what}; переходов: {k.hops}."
+                line = f"You heard from {self.names(k.source)}: {what} (retellings: {k.hops})."
                 if k.excuse:
                     line += " " + self.excuse_text(k.crime, {
                         "excuse": k.excuse, "excuse_by": k.excuse_by, "excuse_by_name": k.excuse_by_name,
                     }) + "."
             else:
-                line = f"Ты подозреваешь: {what}. Ты видел героя рядом, самого дела не видел; это догадка."
+                line = f"You suspect this: {what}. You saw the hero nearby but did not witness the deed."
             if self.side(npc, k.crime["id"]) is not None:
-                line += " Жертва была твоим врагом: ты не винишь героя."
+                line += " The victim was your enemy. You do not blame the hero."
             elif self.does_not_blame(npc, k.crime):
-                line += " Ты не винишь героя."
+                line += " You do not blame the hero."
             if k.forgiven:
-                line += " Ты простил это дело."
+                line += " You forgave this deed."
             if k.silenced:
-                line += " Ты обещал молчать об этом деле."
+                line += " You promised to keep this deed secret."
             lines.append(line)
-        return "Что ты знаешь о делах героя:\n" + "\n".join(lines) if lines else None
+        return "What you know about the hero's deeds:\n" + "\n".join(lines) if lines else None
 
     def distrust(self, npc: str) -> list[str]:
         """Only direct proof, or a victim's learned grievance, breaks its reliance on his word."""
@@ -412,9 +411,9 @@ class Crimes:
     def _person_community(self, npc: str) -> str | None:
         person = self.people.get(npc.upper(), {})
         guild = int(person.get("guild", -1))
-        if guild in {1, 2, 3} and "npctype" not in person:
+        if guild in self.law_rules.ambiguous_guilds() and "npctype" not in person:
             return None  # do not mistake an OldCamp member for a townsman before reading its type
-        return self.community(guild, int(person.get("npctype", 0)))
+        return self.community(guild, int(person.get("npctype", 0)), npc=npc)
 
     async def prepare(self, npc: str) -> None:
         npc = npc.upper()
@@ -619,7 +618,7 @@ class Crimes:
                 npc.upper(),
                 1,
                 "ask the hero about missing property; you suspect him, without proof",
-                f"из твоего сундука пропало; подозреваешь героя: {self.describe(k.crime)}",
+                f"something went missing from your chest and you suspect the hero: {self.describe(k.crime)}",
             )
             for k in self.known(npc)
             if k.degree == "suspects"
@@ -637,7 +636,7 @@ class Crimes:
         return None
 
     def lawkeepers(self, community: str | None) -> tuple[str, ...]:
-        definition = COMMUNITIES.get(community or "")
+        definition = self.law_rules.communities.get(community or "")
         if definition is None:
             return ()
         if self.graph is None:
@@ -646,25 +645,22 @@ class Crimes:
         found = {node.npc for node in self.graph.nodes.values() if node.id.endswith("_PETZMASTER")}
         return tuple(npc for npc in definition.lawkeepers if npc in found)
 
-    def community(self, guild: int, npctype: int = 0) -> str | None:
-        """The vanilla community of a victim; a guild-only owner has ordinary NPCTYPE 0."""
+    def community(self, guild: int, npctype: int = 0, *, npc: str = "") -> str | None:
+        """The community of a victim; a guild-only owner has ordinary NPCTYPE 0."""
+        communities = self.law_rules.communities
         if self.graph is not None:
-            for key, definition in COMMUNITIES.items():
+            for key, definition in communities.items():
+                if not definition.helper:
+                    continue
                 function = self.graph.functions.get(definition.helper)
                 if function and function.get("lifted"):
                     if self._community_expr(function["body"], guild, npctype):
                         return key
             # Missing helpers in a partial graph do not make ordinary people stateless.
-        if guild in {1, 2, 3}:
-            fallback = "oldcamp" if npctype in {3, 4} else "city"
-        elif guild in {7, 8}:
-            fallback = "farm"
-        elif guild in {4, 5}:
-            fallback = "monastery"
-        else:
-            fallback = "bl" if npctype in {5, 7} else None
+        fallback = self.law_rules.match_community(guild, npctype, npc=npc)
         if fallback is not None and self.graph is not None:
-            function = self.graph.functions.get(COMMUNITIES[fallback].helper)
+            helper = communities[fallback].helper
+            function = self.graph.functions.get(helper) if helper else None
             if function and function.get("lifted"):
                 return None  # the actual DAT's helper rejected this vanilla fallback
         return fallback
@@ -778,7 +774,7 @@ class Crimes:
                     ):
                         return self._noncrime(deed.id)
                 victim = owner
-                community = self.community(guild, npctype)
+                community = self.community(guild, npctype, npc=owner)
                 kind = "theft"
             case "attack":
                 if not victim:
@@ -795,7 +791,7 @@ class Crimes:
                     or deed.victim_guild in TOUGH_GUILDS
                 ):
                     return self._noncrime(deed.id)
-                community = self.community(deed.victim_guild, deed.victim_npctype)
+                community = self.community(deed.victim_guild, deed.victim_npctype, npc=victim)
                 kind = "attack"
                 if betrayal:
                     extra["yield_broken"] = True
@@ -814,7 +810,7 @@ class Crimes:
                             candidate
                             for npc in deed.witnesses_metadata
                             if self._npc(npc.npc) in witnesses
-                            if (candidate := self.community(npc.guild, npc.npctype)) is not None
+                            if (candidate := self.community(npc.guild, npc.npctype, npc=npc.npc)) is not None
                         ),
                         None,
                     )
@@ -822,7 +818,7 @@ class Crimes:
                     return self._noncrime(deed.id)
                 else:
                     kind = "murder"
-                    community = self.community(deed.victim_guild, deed.victim_npctype)
+                    community = self.community(deed.victim_guild, deed.victim_npctype, npc=victim)
                     if self.mercy and fresh_surrender(
                         self.chronicle, victim, deed.day * 1440 + deed.hour * 60 + deed.minute,
                     ):
@@ -847,7 +843,7 @@ class Crimes:
                 if outcome is None or not victim:
                     return None
                 kind, owner = "theft", victim
-                community = self.community(deed.victim_guild, deed.victim_npctype)
+                community = self.community(deed.victim_guild, deed.victim_npctype, npc=victim)
                 extra = {"method": "pickpocket", "outcome": outcome}
                 gains = _inventory(deed.inventory_after) - _inventory(deed.inventory_before)
                 if outcome == "success":

@@ -3,6 +3,7 @@
 #include "game/aistate.h"
 #include "game/damagetypes.h"
 #include "game/fighttactic.h"
+#include "game/gametime.h"
 #include "game/guildtraits.h"
 #include "game/aiouputpipe.h"
 #include "game/scripttypes.h"
@@ -20,6 +21,7 @@
 #include <vector>
 
 class Bullet;
+class IStoryScriptHost;
 class Item;
 class Npc;
 class Serialize;
@@ -65,15 +67,20 @@ class GameRules {
     virtual const ActivityEvents::Record* eventActivity(ScriptFn init) = 0;
     virtual void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) = 0;
     virtual bool routineTimerDue(const Npc&, ScriptFn) const { return true; }
+    virtual std::optional<gtime> monsterRoutineWindowEnd(const Npc&, ScriptFn, gtime) const { return {}; }
     virtual void invokeItem(Npc* npc, ScriptFn fn) = 0;
+    virtual void onUseItem(Npc&, Item&) {}
+    virtual void onEquipItem(Npc&, Item&, bool /*equip*/) {}
     virtual int  invokeCond(Npc& npc, std::string_view func) = 0;
     virtual void invokePickLock(Npc& npc, int success, int brokenOpen) = 0;
     virtual void invokeRefreshAtInsert(Npc& npc) = 0;
+    virtual void invokeWorldTrigger(std::string_view fn) = 0;
     virtual void useInteractive(const std::shared_ptr<NpcRecord>& npc, std::string_view func) = 0;
     virtual bool isDead(const Npc& npc) = 0;
     virtual bool isUnconscious(const Npc& npc) = 0;
     virtual bool isTalk(const Npc& npc) = 0;
     virtual bool isAttack(const Npc& npc) const = 0;
+    virtual bool usesAiStateStatus() const { return false; }
     virtual ScriptFn playerPercAssessMagic() = 0;
     virtual const PerDist& percRanges() const = 0;
     virtual bool usesNativeQuietSound(ScriptFn) const { return false; }
@@ -82,10 +89,18 @@ class GameRules {
     virtual const GuildTraits& guildTraits() const = 0;
     virtual const GuildRecord& guildVal() const = 0;
     virtual Attitude personAttitude(const Npc& a, const Npc& b) const = 0;
+    virtual Attitude guildAttitude(const Npc& a, const Npc& b) const { return personAttitude(a, b); }
     virtual bool isFriendlyFire(const Npc& src, const Npc& dst) const = 0;
+    virtual bool isGuildWolf(uint32_t /*guild*/) const { return false; }
+    virtual bool isHumanGuild(uint32_t guild) const {
+      return guildTraits().has(int64_t(guild), GuildTraits::Human);
+      }
+    virtual bool isBanditGuild(uint32_t /*guild*/) const { return false; }
+    virtual std::string_view guildName(uint32_t /*guild*/) const { return {}; }
 
     // Damage and native combat tactics.
-    virtual DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask) = 0;
+    // A scheduled exchange supplies its own melee roll; native damage draws from the script stream.
+    virtual DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll=-1) = 0;
     virtual float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) = 0;
     virtual DamageValue damageFall(Npc& npc, float speed) = 0;
     virtual int32_t vanillaChance(int32_t hitChance, float distance) = 0;
@@ -98,6 +113,9 @@ class GameRules {
     virtual const SpellRecord& spellDesc(int32_t spellId) = 0;
     virtual const VisualFx* spellVfx(int32_t spellId) = 0;
     virtual PhysicalSpell physicalSpell(int32_t spellId) const = 0;
+    virtual std::string_view spellTag(int32_t /*spellId*/) const { return {}; }
+    // Non-zero mana cost only for instant single-target direct-damage runes without special states/AoE/summons.
+    virtual int32_t directRuneManaCost(int32_t /*spellId*/) { return 0; }
     virtual int  invokeMana(Npc& npc, Npc* target, int mana) = 0;
     virtual int  invokeManaRelease(Npc& npc, Npc* target, int mana) = 0;
     virtual void invokeSpell(Npc& npc, Npc* target, Item& item) = 0;
@@ -110,6 +128,7 @@ class GameRules {
     virtual AiOuputPipe* openDlgOuput(Npc& player, Npc& npc) = 0;
     virtual auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> = 0;
     virtual std::string_view messageFromSvm(std::string_view id, int voice) const = 0;
+    virtual std::string_view messageByName(std::string_view /*id*/) const { return {}; }
     virtual uint32_t messageTime(std::string_view id) const = 0;
     virtual void printCannotUseError(Npc& npc, int32_t attribute, int32_t value) = 0;
     virtual void printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) = 0;
@@ -133,6 +152,7 @@ class GameRules {
     virtual const FocusRecord& focusMage() const = 0;
 
     // Other game rules and startup placement.
+    virtual void tick(uint64_t /*dt*/) {}
     virtual int  npcDamDiveTime() = 0;
     virtual float tradeValueMultiplier() const = 0;
     virtual BodyState schemeToBodystate(std::string_view scheme) = 0;
@@ -146,4 +166,6 @@ class GameRules {
     virtual void startupFloorBeforeKeep(Npc& npc) = 0;
     virtual std::array<int32_t,3> storyNpcTypes() = 0;
     virtual size_t scriptStatePayloadSize() const = 0;
+    virtual IStoryScriptHost* storyHost() { return nullptr; }
+    virtual const IStoryScriptHost* storyHost() const { return nullptr; }
   };

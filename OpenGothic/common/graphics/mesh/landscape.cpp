@@ -4,21 +4,28 @@
 #include <cstddef>
 
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/grass/grassauto.h"
+#include "graphics/landscapeseamfield.h"
+#include "graphics/rtproxyblas.h"
 #include "graphics/shaders.h"
 
 using namespace Tempest;
 
-Landscape::Landscape(VisualObjects& visual, const PackedMesh &packed)
+Landscape::Landscape(VisualObjects& visual, const PackedMesh &packed, LandscapeSeamField* seams)
   :visual(visual),mesh(packed) {
-  init(packed,true);
+  init(packed,true,nullptr,seams,nullptr);
   }
 
-Landscape::Landscape(VisualObjects& visual, const PackedMesh& packed, LandscapePages& pages, const Vec3& texturePosition)
+Landscape::Landscape(VisualObjects& visual, const PackedMesh& packed, LandscapePages& pages, const Vec3& texturePosition,
+                     LandscapeSeamField* seams, const ChunkId* chunkId,
+                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit)
   :visual(visual),mesh(packed,pages) {
-  init(packed,false,&texturePosition);
+  init(packed,false,&texturePosition,seams,chunkId,rawSeams,immediateSeamCommit);
   }
 
-void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* texturePosition) {
+void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* texturePosition,
+                     LandscapeSeamField* seams, const ChunkId* chunkId,
+                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit) {
   if(packed.indices.empty())
     return;
   auto&      device = Resources::device();
@@ -30,6 +37,9 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
 
   std::vector<RtGeometry>        rtBuild[2];
   std::vector<RtScene::Geometry> rtGeom[2];
+  std::vector<LandscapeSeamField::SubInfo> seamSubs;
+  if(seams!=nullptr)
+    seamSubs.resize(packed.subMeshes.size());
   const bool hierarchy = !packed.clusterLevels.empty();
   blocks.reserve(packed.subMeshes.size());
   for(size_t i=0; i<packed.subMeshes.size(); ++i) {
@@ -40,29 +50,66 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
       continue;
       }
 
+    LandscapeBlend::Class lsCls    = LandscapeBlend::Class::None;
+    uint16_t              lsMatKey = 0u;
+    if(seams!=nullptr && material.isSolid() && !material.isAlphaTestRequired() &&
+       !material.hasFrameAnimation() && !material.hasUvAnimation() && material.waveMaxAmplitude==0.f &&
+       material.emissive<=0.f && !material.hasProjection() &&
+       material.antitile==Material::Antitile::Off && !material.parallax.enabled() && !material.displacement.enabled() &&
+       !material.hair && !material.eye && !material.skin && !material.foliage.on && !material.window.on) {
+      lsCls = LandscapeBlend::classify(sub.material.texture, sub.material.group);
+      if(lsCls!=LandscapeBlend::Class::None) {
+        lsMatKey = seams->internMaterial(material.tex);
+        const uint16_t tileCm = LandscapeBlend::tilePeriodCm(lsCls, sub.material.texture);
+        material.landscapeMeta = LandscapeBlend::packMeta(lsCls, lsMatKey, tileCm);
+        }
+      }
+
+    if(!material.grass.on && Grass::autoEnabled() && material.isSolid() && !material.isAlphaTestRequired() &&
+       !material.hasFrameAnimation() && !material.hasUvAnimation() && material.waveMaxAmplitude==0.f &&
+       material.emissive<=0.f && !material.hasProjection() && !material.foliage.on && !material.window.on) {
+      material.grass = Grass::autoParams(sub.material);
+      }
+
     const auto levels = hierarchy ? std::span(packed.clusterLevels).subspan(id,sub.iboLength/PackedMesh::MaxInd) :
                                     std::span<const PackedMesh::ClusterLevel>();
     Block b;
     b.mesh = visual.get(mesh,material,sub.iboOffset,sub.iboLength,&packed.meshletBounds[id],DrawCommands::Landscape,texturePosition,
-                        &sub.texel,levels);
+                        &sub.texel,levels,sub.pagedMaterial);
     b.mesh.setObjMatrix(Matrix4x4::mkIdentity());
     if(!b.mesh.isEmpty())
       levelRecords += levels.size();
+    if(seams!=nullptr && lsCls!=LandscapeBlend::Class::None && lsMatKey!=0u && !b.mesh.isEmpty())
+      seamSubs[i] = {b.mesh.bucketId(), lsMatKey, lsCls};
 
-    const auto rtLength = hierarchy ? sub.clusterL0Length : sub.iboLength;
+    const bool useProxy = hierarchy && RtProxyBlas::enabled() && sub.rtProxyLength>0;
+    const auto rtOffset = useProxy ? sub.rtProxyOffset : sub.iboOffset;
+    const auto rtLength = useProxy ? sub.rtProxyLength : (hierarchy ? sub.clusterL0Length : sub.iboLength);
     if(inRays && !b.mesh.isEmpty() && rtLength>0) {
       if(RtScene::isMergedLandscape(material,RtScene::Landscape)) {
         const size_t k = material.alpha==Material::Solid ? 0 : 1;
-        rtBuild[k].push_back(mesh.rtGeometry(sub.iboOffset,rtLength));
-        rtGeom [k].push_back({material.tex,&mesh.vboBuffer(),&mesh.rtIbo(),mesh.rtFirstIndex(sub.iboOffset),rtLength});
+        rtBuild[k].push_back(mesh.rtGeometry(rtOffset,rtLength));
+        rtGeom [k].push_back({material.tex,&mesh.vboBuffer(),&mesh.rtIbo(),mesh.rtFirstIndex(rtOffset),rtLength});
         }
       else if(RtScene::isSupported(material,RtScene::Landscape)) {
         // water: a slot of its own, its object finds the BLAS by the submesh's slice
+        mesh.sub[i].rtOffset = rtOffset;
         mesh.sub[i].rtLength = rtLength;
-        mesh.sub[i].blas = device.blas({mesh.rtGeometry(sub.iboOffset,rtLength)});
+        mesh.sub[i].blas = device.blas({mesh.rtGeometry(rtOffset,rtLength)});
         }
       }
     blocks.emplace_back(std::move(b));
+    }
+
+  if(seams!=nullptr) {
+    if(chunkId!=nullptr) {
+      if(rawSeams!=nullptr)
+        seams->addPrecomputedChunk(*chunkId, *rawSeams, seamSubs, immediateSeamCommit);
+      else
+        seams->addChunk(*chunkId, packed, seamSubs, immediateSeamCommit);
+      } else {
+      seams->addWholeWorld(packed, seamSubs);
+      }
     }
 
   for(size_t k=0; k<2; ++k) {

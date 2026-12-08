@@ -20,10 +20,19 @@ constexpr size_t GroupSize = 16;
 constexpr float Infinity = std::numeric_limits<float>::infinity();
 constexpr std::array<float, 9> AttributeWeightsCm = {50.f, 50.f, 50.f, 25.f, 25.f, 20.f, 20.f, 20.f, 20.f};
 
+enum class Profile { World, Foliage64, Foliage128 };
+
 using Indices = std::vector<uint32_t>;
-using Edge = std::array<uint32_t, 2>;
 using Boundary = std::map<Edge, int>;
+struct BoundaryEdge {
+  int      winding       = 0;
+  uint32_t count         = 0;
+  uint8_t  distinctFaces = 0;
+  bool operator==(const BoundaryEdge&) const = default;
+  };
+using SheetBoundary = std::map<Edge, BoundaryEdge>;
 using MaterialContours = std::map<uint32_t, Boundary>;
+using BorderMoves = std::map<uint32_t, Point>;
 
 struct Wedge {
   Point                position;
@@ -43,6 +52,21 @@ double distance(const Point& a, const Point& b) {
   const double y = double(a[1]) - b[1];
   const double z = double(a[2]) - b[2];
   return std::sqrt(x*x + y*y + z*z);
+  }
+
+using Vector = std::array<double, 3>;
+
+Vector delta(const Point& a, const Point& b) {
+  return {double(a[0]) - b[0], double(a[1]) - b[1], double(a[2]) - b[2]};
+  }
+
+double dot(const Vector& a, const Vector& b) {
+  return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
+  }
+
+Vector normal(const Point& a, const Point& b, const Point& c) {
+  const auto u = delta(b, a), v = delta(c, a);
+  return {u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]};
   }
 
 float enclosingRadius(double radius) {
@@ -91,7 +115,9 @@ Sphere mergeSpheres(std::span<const Sphere> spheres) {
 class Builder {
   public:
     Builder(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
-            std::span<const uint8_t> boundary, BuildStats* stats, CensusVariant variant);
+            std::span<const uint8_t> boundary, BuildStats* stats, CensusVariant variant,
+            Profile profile = Profile::World, std::span<const Skin> skin = {},
+            std::span<const Edge> pinnedEdges = {});
     Graph finish();
 
   private:
@@ -101,10 +127,12 @@ class Builder {
     Indices meshletWedges; // parallel to result.vertexIndices, for the build only
     Indices live;
     std::vector<uint8_t> fixed; // position locks from the chunk and finished branches
+    std::set<Edge> pinnedPositionEdges; // canonical position-edge pairs that must survive on every cut
     Indices materials;
     std::vector<float> coverageErrors;
     BuildStats* stats;
     CensusVariant variant;
+    Profile profile;
 
     void clusterize(const Indices& indices, uint32_t level, uint32_t refinedGroup, Indices& output);
     void appendIndices(Indices& target, const Cluster& cluster, bool remapPositions) const;
@@ -114,27 +142,51 @@ class Builder {
     void finishGroup(const Indices& clusters, const std::vector<uint8_t>& locks,
                      Indices& pending, std::vector<uint8_t>& nextFixed);
     Boundary openBoundary(const Indices& indices) const;
+    SheetBoundary sheetBoundary(const Indices& indices) const;
     bool retainsLocks(const Indices& original, const Indices& simplified, const std::vector<uint8_t>& locks) const;
-    MaterialContours materialContours(const Indices& indices, const Boundary& open) const;
-    float materialError(const MaterialContours& original, const Indices& simplified, const Boundary& open) const;
+    bool retainsPinnedEdges(const Indices& original, const Indices& simplified) const;
+    MaterialContours materialContours(const Indices& indices, const SheetBoundary& open) const;
+    float materialError(const MaterialContours& original, const Indices& simplified, const SheetBoundary& open) const;
     float foldError(const Indices& original, const Indices& simplified) const;
+    bool retainsFoliageBoundary(const Indices& original, const Indices& simplified,
+                                const Boundary& open, const Boundary& replacement,
+                                const std::vector<uint8_t>& locks) const;
+    bool dilateBorders(const Indices& original, const Indices& simplified, const Boundary& open,
+                       const Boundary& replacement, const std::vector<uint8_t>& locks,
+                       float budget, BorderMoves& moves, float& dilation) const;
+    void applyBorderMoves(Indices& simplified, const BorderMoves& moves, std::vector<uint8_t>& nextFixed);
   };
 
 Builder::Builder(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
-                 std::span<const uint8_t> boundary, BuildStats* stats, CensusVariant variant)
-  : stats(stats), variant(variant) {
+                 std::span<const uint8_t> boundary, BuildStats* stats, CensusVariant variant, Profile profile,
+                 std::span<const Skin> skin, std::span<const Edge> pinnedEdges)
+  : stats(stats), variant(variant), profile(profile) {
   if(boundary.size() != vertices.size())
     throw std::invalid_argument("Cluster LOD requires one boundary flag per vertex");
+  if(!skin.empty() && skin.size() != vertices.size())
+    throw std::invalid_argument("Tree DAG requires one set of joint weights per vertex");
+  for(const auto& edge : pinnedEdges) {
+    if(edge[0] >= vertices.size() || edge[1] >= vertices.size())
+      throw std::out_of_range("Cluster LOD pinned edge vertex index");
+    }
   offset(vertices.size());
   result.vertices.assign(vertices.begin(), vertices.end());
+  result.skin.assign(skin.begin(), skin.end());
   if(triangles.empty())
     return;
 
   Indices indices, locked;
+  Indices vertexWedge(vertices.size(), NoGroup);
+  uint32_t foliageMaterial = NoGroup;
   indices.reserve(triangles.size() * 3);
   std::map<std::array<uint32_t, 10>, uint32_t> unique;
   for(const auto& triangle : triangles) {
     const uint32_t material = variant == CensusVariant::NoMaterials && !triangle.locked ? 0 : triangle.material;
+    if(profile != Profile::World && !triangle.locked) {
+      if(foliageMaterial != NoGroup && material != foliageMaterial)
+        throw std::invalid_argument("Tree DAG expects one foliage material");
+      foliageMaterial = material;
+      }
     for(const auto id : triangle.vertices) {
       if(id >= vertices.size())
         throw std::out_of_range("Cluster LOD vertex index");
@@ -160,6 +212,11 @@ Builder::Builder(std::span<const Vertex> vertices, std::span<const Triangle> tri
         materials.push_back(material);
         fixed.push_back(0);
         }
+      else if(!skin.empty() && skin[id] != skin[wedges[it->second].vertex]) {
+        throw std::invalid_argument("Tree DAG coincident vertices have different joint weights");
+        }
+      if(vertexWedge[id] == NoGroup)
+        vertexWedge[id] = it->second;
       if(boundary[id] || triangle.locked)
         fixed[it->second] = meshopt_SimplifyVertex_Lock;
       (triangle.locked ? locked : indices).push_back(it->second);
@@ -168,8 +225,31 @@ Builder::Builder(std::span<const Vertex> vertices, std::span<const Triangle> tri
 
   positions.resize(wedges.size());
   meshopt_generatePositionRemap(positions.data(), wedges.front().position.data(), wedges.size(), sizeof(Wedge));
-  for(size_t i = 0; i < wedges.size(); ++i)
+  for(size_t i = 0; i < wedges.size(); ++i) {
+    if(!skin.empty() && skin[wedges[i].vertex] != skin[wedges[positions[i]].vertex])
+      throw std::invalid_argument("Tree DAG coincident vertices have different joint weights");
     fixed[positions[i]] |= fixed[i];
+    }
+  if(profile == Profile::World) {
+    for(const auto& edge : pinnedEdges) {
+      const uint32_t w0 = vertexWedge[edge[0]], w1 = vertexWedge[edge[1]];
+      if(w0 == NoGroup || w1 == NoGroup)
+        continue;
+      const uint32_t p0 = positions[w0], p1 = positions[w1];
+      fixed[p0] = meshopt_SimplifyVertex_Lock;
+      fixed[p1] = meshopt_SimplifyVertex_Lock;
+      if(p0 != p1)
+        pinnedPositionEdges.insert({std::min(p0, p1), std::max(p0, p1)});
+      }
+    for(size_t i = 0; i < locked.size(); i += 3) {
+      for(size_t j = 0; j < 3; ++j) {
+        const uint32_t p0 = positions[locked[i + j]];
+        const uint32_t p1 = positions[locked[i + (j + 1) % 3]];
+        if(p0 != p1)
+          pinnedPositionEdges.insert({std::min(p0, p1), std::max(p0, p1)});
+        }
+      }
+    }
   clusterize(indices, 0, NoGroup, live);
   if(!locked.empty()) {
     // Remove these faces from the partitioner. Pin their coincident positions
@@ -185,6 +265,8 @@ Builder::Builder(std::span<const Vertex> vertices, std::span<const Triangle> tri
     coverageErrors.push_back(0);
     if(stats) {
       stats->positionErrorCm.push_back(Infinity);
+      if(profile != Profile::World)
+        stats->dilationCm.push_back(0);
       ++stats->stoppedGroups[size_t(StopReason::Locked)];
       stats->stoppedTriangles[size_t(StopReason::Locked)] += locked.size()/3;
       }
@@ -199,18 +281,20 @@ void Builder::clusterize(const Indices& indices, uint32_t level, uint32_t refine
     }
 
   for(const auto& [material, materialIndices] : byMaterial) {
-    constexpr size_t MinTriangles = MaxTriangles / 3;
-    const size_t capacity = meshopt_buildMeshletsBound(materialIndices.size(), MaxVertices, MinTriangles);
+    const size_t maxVertices = profile == Profile::Foliage128 ? MaxFoliageVertices : MaxVertices;
+    const size_t maxTriangles = profile == Profile::Foliage128 ? MaxFoliageTriangles : MaxTriangles;
+    const size_t minTriangles = maxTriangles / 3;
+    const size_t capacity = meshopt_buildMeshletsBound(materialIndices.size(), maxVertices, minTriangles);
     std::vector<meshopt_Meshlet> meshlets(capacity);
     Indices vertexIndices(materialIndices.size());
     std::vector<uint8_t> localIndices(materialIndices.size());
     const auto count = meshopt_buildMeshletsFlex(meshlets.data(), vertexIndices.data(), localIndices.data(),
                                                materialIndices.data(), materialIndices.size(), wedges.front().position.data(),
-                                               wedges.size(), sizeof(Wedge), MaxVertices, MinTriangles, MaxTriangles, 0.f, 2.f);
+                                               wedges.size(), sizeof(Wedge), maxVertices, minTriangles, maxTriangles, 0.f, 2.f);
     for(size_t i = 0; i < count; ++i) {
       const auto& m = meshlets[i];
       const auto ids = std::span(vertexIndices).subspan(m.vertex_offset, m.vertex_count);
-      std::array<Point, MaxVertices> points;
+      std::array<Point, MaxFoliageVertices> points;
       for(size_t j = 0; j < ids.size(); ++j)
         points[j] = wedges[ids[j]].position;
       const auto b = meshopt_computeSphereBounds(points.front().data(), ids.size(), sizeof(Point), nullptr, 0);
@@ -306,6 +390,29 @@ Boundary Builder::openBoundary(const Indices& indices) const {
   return edges;
   }
 
+SheetBoundary Builder::sheetBoundary(const Indices& indices) const {
+  std::map<Edge, EdgeIncidence> incidence;
+  for(size_t i = 0; i < indices.size(); i += 3) {
+    const uint32_t p0 = positions[indices[i]];
+    const uint32_t p1 = positions[indices[i+1]];
+    const uint32_t p2 = positions[indices[i+2]];
+    if(p0 == p1 || p1 == p2 || p2 == p0)
+      continue;
+    const auto face = canonicalFace(p0, p1, p2);
+    const std::array<uint32_t, 3> tri = {p0, p1, p2};
+    for(size_t j = 0; j < 3; ++j) {
+      const uint32_t a = tri[j], b = tri[(j + 1) % 3];
+      incidence[{std::min(a, b), std::max(a, b)}].add(a, b, face);
+      }
+    }
+  SheetBoundary out;
+  for(const auto& [edge, state] : incidence) {
+    if(!state.isInterior())
+      out.emplace(edge, BoundaryEdge{state.winding, state.count, state.distinctFaces});
+    }
+  return out;
+  }
+
 bool Builder::retainsLocks(const Indices& original, const Indices& simplified, const std::vector<uint8_t>& locks) const {
   std::set<uint32_t> required;
   for(uint32_t wedge : original)
@@ -316,7 +423,35 @@ bool Builder::retainsLocks(const Indices& original, const Indices& simplified, c
   return required.empty();
   }
 
-MaterialContours Builder::materialContours(const Indices& indices, const Boundary& open) const {
+bool Builder::retainsPinnedEdges(const Indices& original, const Indices& simplified) const {
+  if(pinnedPositionEdges.empty())
+    return true;
+  std::set<Edge> required;
+  for(size_t i = 0; i < original.size(); i += 3) {
+    for(size_t j = 0; j < 3; ++j) {
+      const uint32_t a = positions[original[i + j]];
+      const uint32_t b = positions[original[i + (j + 1) % 3]];
+      if(a == b)
+        continue;
+      const Edge edge = {std::min(a, b), std::max(a, b)};
+      if(pinnedPositionEdges.contains(edge))
+        required.insert(edge);
+      }
+    }
+  if(required.empty())
+    return true;
+  for(size_t i = 0; i < simplified.size(); i += 3) {
+    for(size_t j = 0; j < 3; ++j) {
+      const uint32_t a = positions[simplified[i + j]];
+      const uint32_t b = positions[simplified[i + (j + 1) % 3]];
+      if(a != b)
+        required.erase({std::min(a, b), std::max(a, b)});
+      }
+    }
+  return required.empty();
+  }
+
+MaterialContours Builder::materialContours(const Indices& indices, const SheetBoundary& open) const {
   MaterialContours materials;
   for(size_t i = 0; i < indices.size(); i += 3) {
     auto& edges = materials[wedges[indices[i]].material];
@@ -325,7 +460,7 @@ MaterialContours Builder::materialContours(const Indices& indices, const Boundar
     }
   for(auto& [id, edges] : materials) {
     discardInteriorEdges(edges);
-    for(const auto& [edge, count] : open)
+    for(const auto& [edge, state] : open)
       edges.erase(edge);
     }
   return materials;
@@ -348,7 +483,7 @@ std::map<uint32_t, ContourPoint> contourPoints(const Boundary& edges) {
   return points;
   }
 
-float Builder::materialError(const MaterialContours& original, const Indices& simplified, const Boundary& open) const {
+float Builder::materialError(const MaterialContours& original, const Indices& simplified, const SheetBoundary& open) const {
   for(size_t i = 0; i < simplified.size(); i += 3) {
     const auto material = materials[simplified[i]];
     if(material != materials[simplified[i+1]] || material != materials[simplified[i+2]])
@@ -524,27 +659,176 @@ float Builder::foldError(const Indices& original, const Indices& simplified) con
   return enclosingRadius(error);
   }
 
+bool Builder::retainsFoliageBoundary(const Indices& original, const Indices& simplified,
+                                     const Boundary& open, const Boundary& replacement,
+                                     const std::vector<uint8_t>& locks) const {
+  const auto locked = [&](uint32_t id) { return (locks[id] & meshopt_SimplifyVertex_Lock) != 0; };
+  std::set<uint32_t> required;
+  for(uint32_t wedge : original)
+    if(locked(wedge))
+      required.insert(wedge);
+  for(uint32_t wedge : simplified)
+    required.erase(wedge);
+  if(!required.empty())
+    return false;
+  for(const auto& [edge, winding] : open) {
+    if(!locked(edge[0]) || !locked(edge[1]))
+      continue;
+    const auto found = replacement.find(edge);
+    if(found == replacement.end() || found->second != winding)
+      return false;
+    }
+  return true;
+  }
+
+// PreserveArea's free-border expansion follows meshoptimizer v1.3 dilateBorders.
+// The replacement gets its own positions, and a group with unsafe expansion stays fine.
+bool Builder::dilateBorders(const Indices& original, const Indices& simplified, const Boundary& open,
+                            const Boundary& replacement, const std::vector<uint8_t>& locks,
+                            float budget, BorderMoves& moves, float& dilation) const {
+  struct Offset { Vector direction{}; double length = 0; };
+  std::map<uint32_t, Offset> offsets;
+  double perimeter = 0;
+  // A triangulated opaque shoot can gain border-incident faces while
+  // shrinking overall. Use the foliage surface itself to measure that loss.
+  const bool preserveSurfaceArea = !result.skin.empty();
+  const auto locked = [&](uint32_t id) { return (locks[id] & meshopt_SimplifyVertex_Lock) != 0; };
+  const auto measure = [&](const Indices& indices, const Boundary& border, bool accumulate) {
+    double area = 0;
+    for(size_t i = 0; i < indices.size(); i += 3) {
+      bool touchesBorder = false;
+      for(size_t corner = 0; corner < 3; ++corner) {
+        const uint32_t a = positions[indices[i + corner]];
+        const uint32_t b = positions[indices[i + (corner + 1) % 3]];
+        const uint32_t c = positions[indices[i + (corner + 2) % 3]];
+        const auto edge = border.find({std::min(a,b), std::max(a,b)});
+        if(edge == border.end() || edge->second != (a < b ? 1 : -1) || (locked(a) && locked(b)))
+          continue;
+        touchesBorder = true;
+        if(!accumulate)
+          continue;
+        const auto ab = delta(wedges[b].position, wedges[a].position);
+        auto ca = delta(wedges[a].position, wedges[c].position);
+        const double edgeSquared = dot(ab, ab);
+        if(edgeSquared == 0)
+          continue;
+        const double projection = dot(ca, ab) / edgeSquared;
+        for(size_t axis = 0; axis < 3; ++axis)
+          ca[axis] -= ab[axis] * projection;
+        const double outwardLength = std::sqrt(dot(ca, ca));
+        if(outwardLength == 0)
+          continue;
+        const double length = std::sqrt(edgeSquared);
+        perimeter += preserveSurfaceArea && (locked(a) || locked(b)) ? length * 0.5 : length;
+        for(uint32_t point : {a, b}) {
+          if(locked(point))
+            continue;
+          auto& offset = offsets[point];
+          offset.length += length;
+          for(size_t axis = 0; axis < 3; ++axis)
+            offset.direction[axis] += ca[axis] * (length / outwardLength);
+          }
+        }
+      if(touchesBorder || preserveSurfaceArea) {
+        const auto n = normal(wedges[indices[i]].position, wedges[indices[i+1]].position, wedges[indices[i+2]].position);
+        area += 0.5 * std::sqrt(dot(n,n));
+        }
+      }
+    return area;
+    };
+  const double oldArea = measure(original, open, false);
+  const double newArea = measure(simplified, replacement, true);
+  if(newArea >= oldArea)
+    return true;
+  if(newArea < oldArea * 0.25 || perimeter == 0)
+    return false;
+
+  const double expansion = (oldArea - newArea) / perimeter;
+  for(auto& [id, offset] : offsets) {
+    auto& n = offset.direction;
+    for(double& axis : n)
+      axis /= offset.length;
+    const double miter = expansion / std::max(0.15, dot(n,n));
+    const auto& before = wedges[id].position;
+    Point after;
+    for(size_t axis = 0; axis < 3; ++axis)
+      after[axis] = float(double(before[axis]) + n[axis] * miter);
+    const double shift = distance(before, after);
+    if(shift > budget)
+      return false;
+    if(shift > 0)
+      moves.emplace(id, after);
+    dilation = std::max(dilation, enclosingRadius(shift));
+    }
+  const auto after = [&](uint32_t wedge) -> const Point& {
+    const auto moved = moves.find(positions[wedge]);
+    return moved == moves.end() ? wedges[wedge].position : moved->second;
+    };
+  for(size_t i = 0; i < simplified.size(); i += 3) {
+    const auto a = simplified[i], b = simplified[i+1], c = simplified[i+2];
+    const auto before = normal(wedges[a].position, wedges[b].position, wedges[c].position);
+    if(dot(before,before) > 0 && dot(before, normal(after(a), after(b), after(c))) <= 0)
+      return false;
+    }
+  return true;
+  }
+
+void Builder::applyBorderMoves(Indices& simplified, const BorderMoves& moves, std::vector<uint8_t>& nextFixed) {
+  std::map<uint32_t,uint32_t> newWedge, newPosition;
+  for(uint32_t& id : simplified) {
+    const uint32_t p = positions[id];
+    const auto moved = moves.find(p);
+    if(moved == moves.end())
+      continue;
+    const uint32_t next = offset(wedges.size());
+    const auto [it, inserted] = newWedge.try_emplace(id, next);
+    if(inserted) {
+      auto wedge = wedges[id];
+      auto vertex = result.vertices[wedge.vertex];
+      if(!result.skin.empty()) {
+        const auto binding = result.skin[wedge.vertex];
+        result.skin.push_back(binding);
+        }
+      vertex.position = wedge.position = moved->second;
+      wedge.vertex = offset(result.vertices.size());
+      result.vertices.push_back(vertex);
+      wedges.push_back(wedge);
+      materials.push_back(wedge.material);
+      positions.push_back(newPosition.try_emplace(p, next).first->second);
+      nextFixed.push_back(0);
+      }
+    id = it->second;
+    }
+  }
+
 void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& locks,
                           Indices& pending, std::vector<uint8_t>& nextFixed) {
   Indices original;
   for(uint32_t id : clusters)
     appendIndices(original, result.clusters[id], false);
 
-  const bool keepOpen = variant != CensusVariant::NoOpenBorder && variant != CensusVariant::NoBoundaries;
-  const auto open = openBoundary(original);
+  const bool foliage = profile != Profile::World;
+  const bool keepOpen = !foliage && variant != CensusVariant::NoOpenBorder && variant != CensusVariant::NoBoundaries;
+  const auto foliageOpen = foliage ? openBoundary(original) : Boundary{};
+  const auto open = foliage ? SheetBoundary{} : sheetBoundary(original);
   const auto material = wedges[original.front()].material;
   const bool mixed = std::ranges::any_of(original, [&](uint32_t id) { return wedges[id].material != material; });
   const auto contours = mixed ? materialContours(original, open) : MaterialContours{};
   auto groupLocks = locks;
+  groupLocks.resize(wedges.size());
   auto positionLocks = std::vector<uint8_t>(wedges.size());
   if(keepOpen)
-    for(const auto& [edge, count] : open)
+    for(const auto& [edge, state] : open)
       for(uint32_t position : edge)
         positionLocks[position] = meshopt_SimplifyVertex_Lock;
 
   // Keep contour junctions. Degree-two bends can move along their own seam.
   for(const auto& [id, edges] : contours)
     for(const auto& [position, links] : contourPoints(edges))
+      if(links.incoming != 1 || links.outgoing != 1)
+        positionLocks[position] = meshopt_SimplifyVertex_Lock;
+  if(foliage)
+    for(const auto& [position, links] : contourPoints(foliageOpen))
       if(links.incoming != 1 || links.outgoing != 1)
         positionLocks[position] = meshopt_SimplifyVertex_Lock;
 
@@ -555,11 +839,14 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
     for(uint32_t wedge : original) {
       const auto [it, inserted] = charts.try_emplace({positions[wedge], materials[wedge]}, wedge);
       if(!inserted && wedges[wedge].attributes != wedges[it->second].attributes)
-        positionLocks[positions[wedge]] |= meshopt_SimplifyVertex_Protect;
+        positionLocks[positions[wedge]] |= foliage ? meshopt_SimplifyVertex_Lock : meshopt_SimplifyVertex_Protect;
       }
     }
   for(uint32_t wedge : original)
     groupLocks[wedge] |= positionLocks[positions[wedge]];
+  if(foliage)
+    for(uint32_t wedge : original)
+      groupLocks[positions[wedge]] |= groupLocks[wedge];
 
   Indices simplified(original.size());
   float error = 0, positionError = 0;
@@ -574,23 +861,38 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
                       options, &error, &positionError));
 
   StopReason stop = StopReason::Count;
-  float seamError = 0;
+  float seamError = 0, dilation = 0;
+  BorderMoves moves;
   if(simplified.empty() || simplified.size() >= original.size() ||
      (variant != CensusVariant::AnyReduction && simplified.size() * 100 > original.size() * 85)) {
     stop = StopReason::Reduction;
     }
-  else {
+  else if(foliage) {
     const auto replacementOpen = openBoundary(simplified);
+    seamError = materialError({{material, foliageOpen}}, simplified, {});
+    if(!std::isfinite(seamError))
+      stop = StopReason::Material;
+    else if(!retainsLocks(original, simplified, locks) ||
+            !retainsFoliageBoundary(original, simplified, foliageOpen, replacementOpen, groupLocks))
+      stop = StopReason::Boundary;
+    else if(!dilateBorders(original, simplified, foliageOpen, replacementOpen, groupLocks,
+                           std::max({error, positionError, seamError}), moves, dilation))
+      stop = StopReason::Area;
+    }
+  else {
+    const auto replacementOpen = sheetBoundary(simplified);
     if(mixed)
       seamError = materialError(contours, simplified, replacementOpen);
     if(!std::isfinite(seamError))
       stop = StopReason::Material;
-    else if((keepOpen && open != replacementOpen) || !retainsLocks(original, simplified, locks))
+    else if((keepOpen && open != replacementOpen) || !retainsLocks(original, simplified, locks) ||
+            (variant != CensusVariant::NoBoundaries && !retainsPinnedEdges(original, simplified)))
       stop = StopReason::Boundary;
     }
 
   auto group = groupBounds(clusters);
   const uint32_t groupId = offset(result.groups.size());
+  const float localPositionError = positionError;
   float coverageError = 0, childCoverageError = 0;
   for(uint32_t id : clusters) {
     const uint32_t child = result.clusters[id].refinedGroup;
@@ -603,11 +905,26 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
     }
 
   if(stop == StopReason::Count) {
-    coverageError = enclosingRadius(double(childCoverageError) + std::max(seamError, foldError(original, simplified)));
-    // Cover float projection roundoff when the errors of two transitions tie.
-    group.errorCm = std::max({group.errorCm, error, positionError, coverageError}) *
-                    (1.f + 8 * std::numeric_limits<float>::epsilon());
+    const float shapeError = std::max(seamError, foldError(original, simplified));
+    constexpr float RoundingGuard = 1.f + 8 * std::numeric_limits<float>::epsilon();
+    if(foliage) {
+      const float localError = std::max({error, result.skin.empty() ? positionError : localPositionError, shapeError});
+      group.errorCm = enclosingRadius((double(group.errorCm) + localError +
+                                      dilation) * RoundingGuard);
+      applyBorderMoves(simplified, moves, nextFixed);
+      }
+    else {
+      coverageError = enclosingRadius(double(childCoverageError) + shapeError);
+      group.errorCm = std::max({group.errorCm, error, positionError, coverageError}) * RoundingGuard;
+      }
+    const size_t first = pending.size();
     clusterize(simplified, result.clusters[clusters.front()].level + 1, groupId, pending);
+    if(foliage) {
+      std::vector<Sphere> bothSides = {group.bounds};
+      for(size_t i = first; i < pending.size(); ++i)
+        bothSides.push_back(result.clusters[pending[i]].bounds);
+      group.bounds = mergeSpheres(bothSides);
+      }
     }
   else {
     group.errorCm = Infinity;
@@ -622,8 +939,11 @@ void Builder::finishGroup(const Indices& clusters, const std::vector<uint8_t>& l
     }
   result.groups.push_back(group);
   coverageErrors.push_back(coverageError);
-  if(stats)
+  if(stats) {
     stats->positionErrorCm.push_back(positionError);
+    if(foliage)
+      stats->dilationCm.push_back(stop == StopReason::Count ? dilation : 0.f);
+    }
   }
 
 Graph Builder::finish() {
@@ -645,19 +965,28 @@ Graph Builder::finish() {
 }
 
 size_t Graph::byteSize() const {
-  static_assert(sizeof(Vertex) == 36 && sizeof(Cluster) == 48 && sizeof(Group) == 20);
+  static_assert(sizeof(Vertex) == 36 && sizeof(Cluster) == 48 && sizeof(Group) == 20 && sizeof(Skin) == 8);
   return vertices.size() * sizeof(Vertex) + vertexIndices.size() * sizeof(uint32_t) + indices.size() +
-         clusters.size() * sizeof(Cluster) + groups.size() * sizeof(Group);
+         clusters.size() * sizeof(Cluster) + groups.size() * sizeof(Group) + skin.size() * sizeof(Skin);
   }
 
-Graph build(std::span<const Vertex> vertices, std::span<const Triangle> triangles, std::span<const uint8_t> boundary) {
-  return Builder(vertices, triangles, boundary, nullptr, CensusVariant::Normal).finish();
+Graph build(std::span<const Vertex> vertices, std::span<const Triangle> triangles, std::span<const uint8_t> boundary,
+            std::span<const Edge> pinnedEdges) {
+  return Builder(vertices, triangles, boundary, nullptr, CensusVariant::Normal, Profile::World, {}, pinnedEdges).finish();
   }
 
 Graph buildWithStats(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
-                     std::span<const uint8_t> boundary, BuildStats& stats, CensusVariant variant) {
+                     std::span<const uint8_t> boundary, BuildStats& stats, CensusVariant variant,
+                     std::span<const Edge> pinnedEdges) {
   stats = {};
-  return Builder(vertices, triangles, boundary, &stats, variant).finish();
+  return Builder(vertices, triangles, boundary, &stats, variant, Profile::World, {}, pinnedEdges).finish();
+  }
+
+Graph buildFoliage(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
+                   std::span<const uint8_t> boundary, BuildStats& stats, bool logical128, std::span<const Skin> skin) {
+  stats = {};
+  const auto profile = logical128 ? Profile::Foliage128 : Profile::Foliage64;
+  return Builder(vertices, triangles, boundary, &stats, CensusVariant::Normal, profile, skin).finish();
   }
 
 float projectError(const Group& group, const View& view) {
@@ -673,15 +1002,16 @@ float projectError(const Group& group, const View& view) {
       return Infinity;
     }
   const float nearDistance = std::max(std::sqrt(x*x + y*y + z*z) - group.bounds.radius, 1.f);
-  return group.errorCm / nearDistance * (0.5f * view.verticalProjection * view.viewportHeight);
+  return group.errorCm / nearDistance * (0.5f * std::abs(view.verticalProjection) * view.viewportHeight);
   }
 
 std::vector<uint32_t> selectCut(const Graph& graph, const View& view, float thresholdPx) {
   Indices selected;
+  const bool degenerateView = !(view.viewportHeight > 0.f) || !(std::abs(view.verticalProjection) > 0.f);
   for(uint32_t i = 0; i < graph.clusters.size(); ++i) {
     const auto& cluster = graph.clusters[i];
     const auto& parent = graph.groups[cluster.parentGroup];
-    if(thresholdPx <= 0) {
+    if(degenerateView || !(thresholdPx > 0.f)) {
       if(cluster.refinedGroup == NoGroup)
         selected.push_back(i);
       continue;
@@ -697,6 +1027,98 @@ std::vector<uint32_t> selectCut(const Graph& graph, const View& view, float thre
       selected.push_back(i);
     }
   return selected;
+  }
+
+ProxyCut selectProxyCut(std::span<const Cluster> clusters, std::span<const Group> groups,
+                        const ProxyBudget& budget, std::span<const uint8_t> blockedGroups) {
+  ProxyCut out;
+  if(clusters.empty() || groups.empty())
+    return out;
+
+  const auto isBlocked = [&](uint32_t groupId) -> bool {
+    return groupId < blockedGroups.size() && blockedGroups[groupId] != 0;
+    };
+  const auto skippedCluster = [&](const Cluster& c) -> bool {
+    return c.level != 0 && c.refinedGroup != NoGroup && isBlocked(c.refinedGroup);
+    };
+  const auto effectiveParentError = [&](const Cluster& c) -> float {
+    if(c.parentGroup >= groups.size() || isBlocked(c.parentGroup))
+      return Infinity;
+    return groups[c.parentGroup].errorCm;
+    };
+  const auto ownError = [&](const Cluster& c) -> float {
+    if(c.refinedGroup == NoGroup || c.refinedGroup >= groups.size())
+      return 0.f;
+    return groups[c.refinedGroup].errorCm;
+    };
+
+  for(const auto& c : clusters)
+    if(c.level == 0)
+      out.l0Triangles += c.triangleCount;
+  if(out.l0Triangles == 0)
+    return out;
+
+  const float minErr = std::isfinite(budget.minErrorCm) ? std::max(0.f, budget.minErrorCm) : 0.f;
+  const float maxErr = std::isnan(budget.maxErrorCm) ? Infinity : std::max(minErr, budget.maxErrorCm);
+  const float ratio  = std::isfinite(budget.targetRatio) ? std::clamp(budget.targetRatio, 0.f, 1.f) : 0.05f;
+  const size_t targetTris = std::max(budget.minTriangles,
+                                     size_t(std::ceil(double(out.l0Triangles) * double(ratio))));
+
+  std::vector<float> candidates;
+  candidates.push_back(minErr);
+  for(const auto& c : clusters) {
+    if(skippedCluster(c))
+      continue;
+    const float pe = effectiveParentError(c);
+    if(std::isfinite(pe) && pe > minErr && pe <= maxErr)
+      candidates.push_back(pe);
+    }
+  std::sort(candidates.begin(), candidates.end());
+  candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+  if(std::isinf(maxErr))
+    candidates.push_back(Infinity);
+
+  const auto inCut = [&](const Cluster& c, float threshold) -> bool {
+    if(skippedCluster(c))
+      return false;
+    const float pe = effectiveParentError(c);
+    if(std::isinf(threshold))
+      return std::isinf(pe);
+    return ownError(c) <= threshold && (std::isinf(pe) || pe > threshold);
+    };
+
+  const auto countTris = [&](float threshold) -> size_t {
+    size_t total = 0;
+    for(const auto& c : clusters)
+      if(inCut(c, threshold))
+        total += c.triangleCount;
+    return total;
+    };
+
+  // Every accepted DAG group replacement strictly shrinks triangle count, so countTris(T)
+  // is monotonically non-increasing in T. Find the smallest T meeting targetTris.
+  size_t lo = 0;
+  size_t hi = candidates.size() - 1;
+  if(countTris(candidates[hi]) > targetTris) {
+    lo = hi;
+    } else {
+    while(lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if(countTris(candidates[mid]) <= targetTris)
+        hi = mid;
+      else
+        lo = mid + 1;
+      }
+    }
+
+  out.selectedErrorCm = candidates[lo];
+  for(uint32_t i = 0; i < clusters.size(); ++i) {
+    if(inCut(clusters[i], out.selectedErrorCm)) {
+      out.clusters.push_back(i);
+      out.proxyTriangles += clusters[i].triangleCount;
+      }
+    }
+  return out;
   }
 
 }

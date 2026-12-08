@@ -70,7 +70,7 @@ class Gaze final {
       Tempest::Vec3 target   = {};
       };
 
-    static bool    isEnabled();
+    static bool    isEnabled() { return enabledFlag; }
     static void    setEnabled(bool e);
     // the head of one whose hands gesture is held against the gesture's animation, and a gesture whose voice is over
     // is stopped at ease (OPENGOTHIC_GESTURE_HEAD=0: the head goes with the gesture and the gesture is cut, as before)
@@ -80,10 +80,13 @@ class Gaze final {
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
     bool           isActive() const { return weight>0.f; }
+    bool           isIdle() const { return weight<=0.f && steadyW<=0.f && talk.x==0.f && talk.y==0.f && talk.z==0.f && !tracking; }
     uint32_t       shiftCount() const { return shifts; }  // the eyes went elsewhere: to a partner, away, a jump (a blink comes then)
 
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt
     bool           update(const Input& in);
+    void           clear();
+    void           syncFromSkeleton(const Tempest::Matrix4x4* tr, size_t numBones);
     void           apply(Tempest::Matrix4x4* tr, size_t numBones);
     void           probe(Probe& p) const;
 
@@ -92,6 +95,7 @@ class Gaze final {
     static const void* probeNpc;
 
   private:
+    static bool         enabledFlag;
     size_t              waist = size_t(-1), chest = size_t(-1), head = size_t(-1);
     size_t              lthigh = size_t(-1), rthigh = size_t(-1);
     std::vector<size_t> waistTree, chestTree, headTree;

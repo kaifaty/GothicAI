@@ -40,11 +40,38 @@ namespace Taa {
   // history then keeps min(gathered + conf, wMax)*(1 - mask*UpscaleMaskSmooth), never less than UpscaleWeightInit
   constexpr float    UpscaleWeightInit = 0.05f;
   constexpr float    UpscaleMaskSmooth = 8.f;
+  // Contrast-aware anti-flicker (taau_prepare / taau_resolve / taa_resolve): relative 3x3 YCoCg luminance spread
+  // `boxExt.x / (boxMid.x + 1e-4)` smoothly ramps the static history weight cap from `wBase` up to
+  // `wBase + wBoost`, keeping smooth surfaces responsive to lighting changes while locking sub-pixel edges.
+  // On clean static pixels (still, not disoccluded, not reactive), temporal box envelope memory in taau_prepare
+  // and bounded soft clipping prevent sub-texel needles that miss all 3x3 input taps from triggering false-positive
+  // history resets.
+  constexpr float    AntiFlickerLo          = 0.05f;
+  constexpr float    AntiFlickerHi          = 0.22f;
+  constexpr float    AntiFlickerStillSpeed  = 0.08f; // output px/frame: temporal box & soft clip engage only on truly stationary pixels
+  constexpr float    AntiFlickerBoxDecay    = 0.78f;
+  constexpr float    AntiFlickerStaticClip  = 0.50f;
+  constexpr float    AntiFlickerStaticDecay = 0.50f;
   struct UpscaleShare {
     float share  = 0; // of the new frame
     float weight = 0; // the history's alpha after this frame
     };
   UpscaleShare       upscaleShare(float conf, float gathered, float wMax, float moved, float clipTrust, float mask);
+  // Extra static history weight cap for high-contrast detail, scaled by the jitter phase count:
+  // at 2x upscale (32 phases, 4x native) wBase=4 gets wBoost=12 (cap 16); at 1.5x (18 phases) wBoost=5 (cap 9);
+  // at native 1x (8 phases) wBase=9 gets wBoost=4.5 (cap 13.5). strength=0 disables anti-flicker.
+  float              upscaleAntiFlickerBoost(float wBase, uint32_t phases, float strength = 1.f);
+  // Temporal box envelope decay on clean static input texels (0 when strength=0, AntiFlickerBoxDecay at strength=1)
+  float              temporalBoxDecay(float strength);
+  // Soft clip blend rate toward the colour box on clean static pixels (1 hard clip when strength=0, 0.25 at strength=1)
+  float              temporalStaticClip(float strength);
+  // Minimum per-frame history weight retention on a clean static box clip (0 when strength=0, 0.75 at strength=1)
+  float              temporalStaticDecay(float strength);
+  // Effective history weight cap from local contrast and pixel motion speed
+  float              temporalWeightCap(float wBase, float wBoost, float contrast, float cLo, float cHi,
+                                       float move, float moveWeight);
+  // Effective clip trust scaled with the boosted cap so a genuine box clip still drops history weight below 1
+  float              temporalClipTrust(float clipTrust, float wBase, float wCap);
   // In motion the history is read between its pixels every frame, and each reading softens it; a pixel far from
   // this frame's sample would keep that softened history for many frames. So from `moveSpeed` output pixels a frame
   // the new frame is its enlargement at every pixel, with one weight for all of them, `upscaleMoveConf`: the one that
@@ -52,7 +79,10 @@ namespace Taa {
   // A history in motion is an average of enlarged frames, which the samples at the pixels' centres should replace
   // soon after a stop: it keeps no more than the resolve's `moveWeight`, and `upscaleMoveConf` is taken against that
   float              upscaleMoveConf(float share, float wMax);
-  float              upscaleConfInMotion(float conf, float moveConf, float move);
+  float              upscaleConfInMotion(float conf, float moveConf, float move, float hidden = 0.f);
+  // Bounded surface-slope tolerance for the depth disocclusion test (taau_prepare.frag): caps depth jumps across
+  // foliage/sky silhouettes at 0.25 so a far background texel in 3x3 never blinds foreground disocclusion.
+  float              upscaleDepthSlope(float invWNear, float invWFar);
   // The history's cubic in full motion (Keys' -a) by the enlargement: `sharp` from 2 times by the width, Catmull-Rom's
   // 0.5 up to 1.5 times, where the enlarged frame brings more of the detail itself and deeper lobes overdo it
   // (cobbles under a walking camera at 67 %: 1.13 of the full resolution's sharpness with 0.75, 1.01 with 0.5)

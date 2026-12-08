@@ -13,6 +13,7 @@
 #include "graphics/mesh/texeldensity.h"
 
 class Bounds;
+class CookedChunk;
 struct WorldChunkMesh;
 namespace ClusterLod { struct Graph; }
 
@@ -42,7 +43,10 @@ class PackedMesh {
       bool             alphaTest = true;
       bool             alphaTestRequired = false;
       TexelDensity     texel;  // its triangles' lowest UV density and bounds, for the texture's mip level
-      size_t           clusterL0Length = 0; // prefix of a cluster hierarchy's index slice used by rays
+      size_t           clusterL0Length = 0; // prefix of a cluster hierarchy's index slice used by L0 rays/seams
+      size_t           rtProxyOffset   = 0; // contiguous proxy cut slice within [iboOffset, iboOffset+iboLength)
+      size_t           rtProxyLength   = 0; // 0 when no cluster hierarchy is present
+      uint32_t         pagedMaterial   = 0xFFFFFFFFu; // local .wcb v7 material index when paged ClusterPages eligible
       };
 
     struct Cluster final {
@@ -66,6 +70,7 @@ class PackedMesh {
     std::vector<SubMesh>  subMeshes;
     std::vector<Cluster>  meshletBounds;
     std::vector<ClusterLevel> clusterLevels; // empty without a hierarchy, else one per meshlet
+    std::shared_ptr<const CookedChunk> cookedChunk; // non-null when .wcb v7 ClusterPages are eligible for ClusterPagePool
     size_t legacyLandscapeMeshlets = 0; // counted while profiling the cooked landscape
 
     // Levels of detail of an own static mesh (graphics/meshlevels.h), coarser one after another: packed after the

@@ -24,20 +24,20 @@ void vsmPairCapRecords(Tempest::Device& device) {
   constexpr uint32_t ObjectMeshlet = 10, SpheresAt = 2; // the object's first meshlet, its mesh's first sphere
   struct Cluster {
     float sphere[4];
-    uint32_t bucketId_commandId, firstMeshlet;
+    uint32_t bucketId, commandId, firstMeshlet;
     int32_t meshletCount;
     uint32_t instanceId;
-    uint32_t shadowFirstMeshlet = 0;
-    int32_t shadowMeshletCount = 0;
-    uint32_t shadowCommandId = 0, padding = 0;
+    uint32_t pad[3];
     };
+  static_assert(sizeof(Cluster)==48);
   struct Cmd     { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
-  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
+  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; }; // LightSource, scene.glsl
   struct Header  { // VsmHeader of vsm_common.glsl
     uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
     int32_t  pageBbox[16][4];
     uint32_t pageOmniCount, pageListCount, pagePlaced, omniTileOverflow, omniTileLightsMax, pairSpill;
     uint32_t candidateCount, clusterPairs, admitBits[9], admitPrevBits[9], pairDemand[16+16*16];
+    uint32_t uncachedOmniCount, uncachedSunCount, cachedBits[128], dynEntryBits[128];
     };
   const auto prefix = [](uint32_t bins) { // the first bins drawn, the rest left out
     std::array<uint32_t,9> ret = {};
@@ -48,8 +48,10 @@ void vsmPairCapRecords(Tempest::Device& device) {
   const size_t headerSize = shaders.vsmClear.sizeofBuffer(0, 0);
   require(headerSize>=sizeof(Header) && headerSize<sizeof(Header)+16, "the test's VsmHeader follows vsm_common.glsl");
   require(sizeof(Cluster)*2==shaders.vsmCullMeshlets.sizeofBuffer(5, 2), "the test's Cluster follows scene.glsl");
+  require(sizeof(DrawClusters::ShadowCluster)*2==shaders.vsmCullMeshlets.sizeofBuffer(13, 2),
+          "the test's ShadowCluster follows scene.glsl");
   require(sizeof(Light)==shaders.vsmCullMeshlets.sizeofBuffer(6, 1), "the test's LightSource follows scene.glsl");
-  require(shaders.vsmCullMeshlets.sizeofBuffer(3, 1)==144, "Bucket of scene.glsl is DrawBuckets::BucketGpu's 144 bytes");
+  require(shaders.vsmCullMeshlets.sizeofBuffer(3, 1)==176, "Bucket of scene.glsl is DrawBuckets::BucketGpu's 176 bytes");
 
   // the sun's view scales x and y by 1/1024 per cm, as the game's does: vsm_cull.glsl takes a sphere's centre through the
   // view and its radius by that scale (smWidthInv). Mip 0's page (16,16) is then x and y of 0..64, mip 1's of 0..128,
@@ -78,14 +80,14 @@ void vsmPairCapRecords(Tempest::Device& device) {
   for(uint32_t i=0; i<7; ++i)
     std::memcpy(&spheres[(SpheresAt+ObjectMeshlet+i)*4], meshlets[i], sizeof(meshlets[i]));
   const Cluster clusters[2] = {
-    {{0.f, 0.f, 0.f, 400.f}, (0u << 16) | 0u, ObjectMeshlet, 7, 0u},
-    {{32.f, 32.f, 0.f, 20.f}, (1u << 16) | 1u, 77, 1, 0xFFFFFFFFu},
+    {{0.f, 0.f, 0.f, 400.f}, 0u, 0u, ObjectMeshlet, 7, 0u, {}},
+    {{32.f, 32.f, 0.f, 20.f}, 1u, 1u, 77, 1, 0xFFFFFFFFu, {}},
     };
-  std::vector<uint32_t> bucket(2*36, 0); // Bucket of scene.glsl, std140: bboxRadius at 10, meshletSpheres at 32
+  std::vector<uint32_t> bucket(2*44, 0); // Bucket of scene.glsl, std140 (176 B = 44 u32): bboxRadius at 10, meshletSpheres at 32
   const float radius = 390.f;
   std::memcpy(&bucket[10], &radius, sizeof(radius));
   bucket[32]    = SpheresAt;
-  bucket[36+32] = 0xFFFFFFFFu;
+  bucket[44+32] = 0xFFFFFFFFu;
   std::vector<float> instance(16, 0.f);
   instance[0] = instance[4] = instance[8] = 2.f; // mat4x3 by columns, then fatness, animPtr, deformPtr, deformCount
   std::vector<uint32_t> older(size_t(Slots)*4); // the slots as an older frame left them: draw 0, meshlet 999
@@ -102,10 +104,12 @@ void vsmPairCapRecords(Tempest::Device& device) {
   auto instanceBuf = device.ssbo(instance.data(), instance.size()*sizeof(float));
   auto sphereBuf   = device.ssbo(spheres.data(), spheres.size()*sizeof(float));
   auto lightBuf    = device.ssbo(&light, sizeof(light));
-  const uint32_t noLod[2] = {};
-  const uint32_t lodRecord[12] = {};
-  auto lodIndices  = device.ssbo(noLod, sizeof(noLod));
-  auto lodRecords  = device.ssbo(lodRecord, sizeof(lodRecord));
+  const uint32_t noCut[1] = {1u}; // no cluster hierarchy: every cluster stays visible (cluster_lod.glsl)
+  const uint32_t noShadowIndex[2] = {};
+  const DrawClusters::ShadowCluster noShadow = {};
+  auto cutBuf        = device.ssbo(noCut, sizeof(noCut));
+  auto shadowIndices = device.ssbo(noShadowIndex, sizeof(noShadowIndex));
+  auto shadowRecords = device.ssbo(&noShadow, sizeof(noShadow));
   auto candidates  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
   auto payloadDst  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
   auto indirect    = device.ssbo(Tempest::Uninitialized, 16);
@@ -166,12 +170,9 @@ void vsmPairCapRecords(Tempest::Device& device) {
         }
 
       struct Push {
-        uint32_t meshletCount, candidateCap, padding[2];
-        float lodPx, lodProjection, lodHeight;
-        uint32_t lodDebug;
-        float lodCamera[4], lodForwardAndGuard[4];
-        } push = {trees!=nullptr ? uint32_t(trees->clusters().size()) : 2u, cap, {}, 0.f, 0.f, 0.f, 0, {}, {}};
-      static_assert(sizeof(Push)==64);
+        uint32_t meshletCount, candidateCap;
+        } push = {trees!=nullptr ? uint32_t(trees->clusters().size()) : 2u, cap};
+      static_assert(sizeof(Push)==8);
       enc.setBinding(0, sceneUbo);
       enc.setBinding(1, candidates);
       enc.setBinding(2, trees!=nullptr ? trees->instanceSsbo() : instanceBuf);
@@ -182,8 +183,9 @@ void vsmPairCapRecords(Tempest::Device& device) {
       enc.setBinding(7, pageHiZ);
       enc.setBinding(8, pageBuf);
       enc.setBinding(9, dbg);
-      enc.setBinding(10, lodIndices);
-      enc.setBinding(11, lodRecords);
+      enc.setBinding(10, cutBuf);
+      enc.setBinding(12, trees!=nullptr ? trees->clusters().shadowIndicesSsbo() : shadowIndices);
+      enc.setBinding(13, trees!=nullptr ? trees->clusters().shadowsSsbo() : shadowRecords);
       enc.setPushData(&push, sizeof(push));
       enc.setPipeline(shaders.vsmVisibilityPass);
       enc.dispatchThreads(push.meshletCount, 17);
@@ -250,7 +252,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
   // skipped slot names draw 0, which exists: without the filter draw 0 would take it, two pairs instead of one
   {
   std::vector<uint32_t> slots = older;
-  const uint32_t first[3][4] = {{0, ObjectMeshlet, 0, 0}, {0, Old, 0, Skip}, {0xFFFFFFFFu, 77, (1u << 16) | 1u, 0}};
+  const uint32_t first[3][4] = {{0, ObjectMeshlet, 0, 0}, {0, Old, 0, Skip}, {0xFFFFFFFFu, 77, 1u, (1u << 16) | 0u}};
   std::memcpy(slots.data(), first, sizeof(first));
   std::vector<Cmd> counts = zero;
   counts[0].instanceCount = 2;
@@ -321,16 +323,17 @@ void vsmPairCapRecords(Tempest::Device& device) {
           pairsOf(all, 1, 3).empty(), "a cluster without spheres goes whole into each entry");
 
   {
-  Cluster shadowClusters[2] = {clusters[0], clusters[1]};
-  shadowClusters[0].shadowFirstMeshlet = ObjectMeshlet+2;
-  shadowClusters[0].shadowMeshletCount = 5;
-  clusterBuf.update(shadowClusters, 0, sizeof(shadowClusters));
+  const uint32_t overrideIdx[2] = {1u, 0u};
+  const DrawClusters::ShadowCluster overrideRec = {ObjectMeshlet+2, 5u, 0u, 0u};
+  shadowIndices.update(overrideIdx, 0, sizeof(overrideIdx));
+  shadowRecords.update(&overrideRec, 0, sizeof(overrideRec));
   const Frame shadow = run(false, Slots, {}, 0, zero, older);
   require(shadow.header.clusterPairs==23 && shadow.header.meshletCount==14 && shadow.header.pairSpill==0 &&
           pairsOf(shadow, 0, 0)==ids({5, 6}) && pairsOf(shadow, 0, 1)==ids({2, 5, 6}) &&
           pairsOf(shadow, 0, 2)==ids({2, 5, 6}) && pairsOf(shadow, 0, 3)==ids({2, 5, 6}),
           ("sun and lamp entries must cull and pack only the selected shadow meshlets"+demand(shadow)).c_str());
-  clusterBuf.update(clusters, 0, sizeof(clusters));
+  shadowIndices.update(noShadowIndex, 0, sizeof(noShadowIndex));
+  shadowRecords.update(&noShadow, 0, sizeof(noShadow));
   }
 
   // a cap of 16: the lamp's 6 and mip 0's 5 go in, mip 1's 6 would make 17: it and all after it are left out, mip 2's 5
@@ -358,9 +361,10 @@ void vsmPairCapRecords(Tempest::Device& device) {
   // The full range has no separate shadow command. Even with a stale command
   // in that field, selecting L1 must keep the original draw for this instance.
   entries = {sunEntry(2), sunEntry(3), entries[2]};
-  Cluster nearClusters[2] = {clusters[0], clusters[1]};
-  nearClusters[0].shadowCommandId = DrawClusters::ShadowSunLod | 1u;
-  clusterBuf.update(nearClusters, 0, sizeof(nearClusters));
+  const uint32_t nearIdx[2] = {1u, 0u};
+  const DrawClusters::ShadowCluster nearRec = {0u, 0u, DrawClusters::ShadowSunLod | 1u, 0u};
+  shadowIndices.update(nearIdx, 0, sizeof(nearIdx));
+  shadowRecords.update(&nearRec, 0, sizeof(nearRec));
   instance.resize(24);
   const uint32_t lod1[] = {ObjectMeshlet, ObjectMeshlet+5, 2};
   std::memcpy(instance.data()+20, lod1, sizeof(lod1));
@@ -435,13 +439,15 @@ void vsmPairCapRecords(Tempest::Device& device) {
     item.setObjMatrix(transform);
     if(bark!=nullptr)
       bark->setObjMatrix(transform);
+    const Tempest::Vec3 camPos(0, 1000.f*scale, (6000.f + 2000.f*540.f/height)*scale);
     auto view = Tempest::Matrix4x4::mkIdentity();
-    view.translate(0,-1000.f*scale,-(6000.f + 2000.f*540.f/height)*scale);
+    view.translate(-camPos);
     const auto identity = Tempest::Matrix4x4::mkIdentity();
     const Tempest::Matrix4x4 shadows[] = {identity, identity};
+    mainScene.originLwc = camPos;
     mainScene.setViewProject(view, identity, 1.f, 100000.f, shadows);
     VisualObjects::benchShadowLevels = mode;
-    trees.preFrameUpdate();
+    trees.preFrameUpdate(0);
     const std::vector<Cmd> counts(bark==nullptr ? 2 : 4, zero.front());
     const Frame f = run(false, Slots, {}, 0, counts, older, &trees);
     std::vector<DrawClusters::Cluster> clusters(trees.clusters().size());
@@ -524,7 +530,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
     const auto savedEntries = entries;
     entries = {sunEntry(4)};
     for(bool fogOnly : {false, true}) {
-      trees.preFrameUpdate();
+      trees.preFrameUpdate(0);
       const auto frame = run(false, Slots, {}, 0, zero, older, &trees, fogOnly);
       const auto& draw = frame.draws[fogOnly ? 1 : 0];
       const auto* pairs = frame.packed.data() + size_t(draw.writeOffset)*4;
@@ -575,16 +581,15 @@ void vsmLayoutRecords(Tempest::Device& device) {
   constexpr uint32_t Pool = 64*64;   // the pool's pages, as the game's 8192x8192
   constexpr uint32_t Sun0 = 16;      // the bin of mip 0's centre ring: the lamps' 16 bins come first
   constexpr uint32_t Meshlets = 10;  // of the one cluster, whole in every entry
-  struct Cluster { // Cluster of scene.glsl: 48 bytes with the tree's own shadow range, empty here
+  struct Cluster { // Cluster of scene.glsl: 48 bytes; shadow overrides live in the side table
     float sphere[4];
-    uint32_t bucketId_commandId, firstMeshlet;
+    uint32_t bucketId, commandId, firstMeshlet;
     int32_t meshletCount;
     uint32_t instanceId;
-    uint32_t shadowFirstMeshlet = 0;
-    int32_t shadowMeshletCount = 0;
-    uint32_t shadowCommandId = 0, padding = 0;
+    uint32_t pad[3];
     };
-  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
+  static_assert(sizeof(Cluster)==48);
+  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; }; // LightSource, scene.glsl
   struct Entry   { int x, y, mip, w, h; };
   const size_t headerWords = shaders.vsmClear.sizeofBuffer(0, 0)/sizeof(uint32_t);
   const size_t admitAt     = 4 + 16 + 16*4 + 8; // VsmHeader: counts, pagePerMip, pageBbox, then 8 counters
@@ -631,8 +636,8 @@ void vsmLayoutRecords(Tempest::Device& device) {
 
   // one cluster of the landscape kind (no spheres of its meshlets: whole in each entry), over all of mip 0 and in
   // front of the marked receivers (depth 0.5)
-  const Cluster cluster = {{0.f, 0.f, 0.6f, 1024.f}, 0u, 0, int32_t(Meshlets), 0xFFFFFFFFu};
-  std::vector<uint32_t> bucket(36, 0);     // Bucket of scene.glsl, std140: meshletSpheres at 32
+  const Cluster cluster = {{0.f, 0.f, 0.6f, 1024.f}, 0u, 0u, 0, int32_t(Meshlets), 0xFFFFFFFFu, {}};
+  std::vector<uint32_t> bucket(44, 0);     // Bucket of scene.glsl, std140 (176 B = 44 u32): meshletSpheres at 32
   bucket[32] = 0xFFFFFFFFu;
   const Light light = {{0.f, 0.f, 0.f}, 1.f, {1.f, 1.f, 1.f}, 0.f, 0.f, 0.f, {0.f, 0.f}};
   std::vector<float> instance(16, 0.f), spheres(4, 0.f);
@@ -641,10 +646,12 @@ void vsmLayoutRecords(Tempest::Device& device) {
   auto lightBuf    = device.ssbo(&light, sizeof(light));
   auto instanceBuf = device.ssbo(instance.data(), instance.size()*sizeof(float));
   auto sphereBuf   = device.ssbo(spheres.data(), spheres.size()*sizeof(float));
-  const uint32_t noLod[1] = {};        // the cluster has no levels of the cluster hierarchy (cluster_lod.glsl)
-  const uint32_t lodRecord[12] = {};
-  auto lodIndices  = device.ssbo(noLod, sizeof(noLod));
-  auto lodRecords  = device.ssbo(lodRecord, sizeof(lodRecord));
+  const uint32_t noCut[1] = {1u};      // no cluster hierarchy: every cluster stays visible (cluster_lod.glsl)
+  const uint32_t noShadow[1] = {};
+  const uint32_t shadowRecord[4] = {};
+  auto cutBuf      = device.ssbo(noCut, sizeof(noCut));
+  auto shadowIdx   = device.ssbo(noShadow, sizeof(noShadow));
+  auto shadowRec   = device.ssbo(shadowRecord, sizeof(shadowRecord));
 
   // a frame of renderer_vsm.cpp from the marks to the entries and, with a cap, the meshlets' pass under it. `words` is
   // the buffer of the header and the entries: its admitBits are the bins the frame before drew (vsm_clear.comp moves
@@ -701,12 +708,9 @@ void vsmLayoutRecords(Tempest::Device& device) {
 
     if(cap>0) {
       struct Push {
-        uint32_t meshletCount, candidateCap, padding[2];
-        float lodPx, lodProjection, lodHeight;
-        uint32_t lodDebug;
-        float lodCamera[4], lodForwardAndGuard[4];
-        } push = {1, cap, {}, 0.f, 0.f, 0.f, 0, {}, {}};
-      static_assert(sizeof(Push)==64);
+        uint32_t meshletCount, candidateCap;
+        } push = {1, cap};
+      static_assert(sizeof(Push)==8);
       enc.setBinding(0, sceneUbo);
       enc.setBinding(1, candidates);
       enc.setBinding(2, instanceBuf);
@@ -717,8 +721,9 @@ void vsmLayoutRecords(Tempest::Device& device) {
       enc.setBinding(7, pageHiZ);
       enc.setBinding(8, pages);
       enc.setBinding(9, dbg);
-      enc.setBinding(10, lodIndices);
-      enc.setBinding(11, lodRecords);
+      enc.setBinding(10, cutBuf);
+      enc.setBinding(12, shadowIdx);
+      enc.setBinding(13, shadowRec);
       enc.setPushData(&push, sizeof(push));
       enc.setPipeline(shaders.vsmVisibilityPass);
       enc.dispatchThreads(1, 17);
@@ -844,8 +849,143 @@ void vsmLayoutRecords(Tempest::Device& device) {
     }
   }
 
+// World-grid page-snapped sun VSM on the GPU: non-zero scene.vsmPageOrigin shifts vsmPageTableBox in
+// vsm_visibility_pass.comp and vsm_cull_meshlets.comp by vsmMipPageBias(mip, pageOrigin).
+void vsmGridAlignRecords(Tempest::Device& device) {
+  Resources resources(device);
+  Shaders   shaders;
+  shaders.waitCompiler();
+  if(!Shaders::isVsmSupported()) {
+    std::cout << "vsm grid align: skipped, no virtual shadow maps on this device\n";
+    return;
+    }
+
+  constexpr uint32_t Slots = 32;
+  struct Cluster {
+    float sphere[4];
+    uint32_t bucketId, commandId, firstMeshlet;
+    int32_t meshletCount;
+    uint32_t instanceId;
+    uint32_t pad[3];
+    };
+  static_assert(sizeof(Cluster)==48);
+  struct Cmd { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
+  struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; };
+  struct Header {
+    uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
+    int32_t  pageBbox[16][4];
+    uint32_t pageOmniCount, pageListCount, pagePlaced, omniTileOverflow, omniTileLightsMax, pairSpill;
+    uint32_t candidateCount, clusterPairs, admitBits[9], admitPrevBits[9], pairDemand[16+16*16];
+    uint32_t uncachedOmniCount, uncachedSunCount, cachedBits[128], dynEntryBits[128];
+    };
+  const size_t headerSize = shaders.vsmClear.sizeofBuffer(0, 0);
+
+  // Use mip 1 (128 cm/page). At pageOrigin = (1, 0), vsmMipPageBias(1, {1, 0}) = (-0.5, 0.0):
+  // a world sphere at x = 32 cm (radius 25 cm, covering x in [7, 57] cm) maps to raw page [16.055, 16.445]
+  // (strictly inside page 16) when pageOrigin = (0,0), and to aligned page [15.555, 15.945] (strictly inside
+  // page 15, disjoint from page 16!) when pageOrigin = (1,0).
+  const auto sunEntry = [](uint32_t x, uint32_t y, uint32_t mip) {
+    return (x << 1) | (y << 9) | (mip << 17) | (1u << 24) | (1u << 28);
+    };
+  const uint32_t entries[2] = {sunEntry(15, 16, 1), sunEntry(16, 16, 1)};
+  const Cluster  cluster    = {{32.f, 64.f, 0.f, 25.f}, 0u, 0u, 0, 1, 0xFFFFFFFFu, {}};
+  std::vector<uint32_t> bucket(36, 0);
+  bucket[32] = 0xFFFFFFFFu;
+  const float  instance[16] = {};
+  const float  spheres[4]   = {0, 0, 0, 1};
+  const Light  light           = {};
+  const uint32_t noCut[1]      = {1u};
+  const uint32_t noShadowIdx[2] = {};
+  const DrawClusters::ShadowCluster noShadow = {};
+
+  auto clusterBuf  = device.ssbo(&cluster, sizeof(cluster));
+  auto bucketBuf   = device.ssbo(bucket.data(), bucket.size()*sizeof(uint32_t));
+  auto instanceBuf = device.ssbo(instance, sizeof(instance));
+  auto sphereBuf   = device.ssbo(spheres, sizeof(spheres));
+  auto lightBuf    = device.ssbo(&light, sizeof(light));
+  auto cutBuf      = device.ssbo(noCut, sizeof(noCut));
+  auto shadowIdx   = device.ssbo(noShadowIdx, sizeof(noShadowIdx));
+  auto shadowRec   = device.ssbo(&noShadow, sizeof(noShadow));
+  auto candidates  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
+  auto payloadSrc  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
+  auto clearPages  = device.ssbo(Tempest::Uninitialized, shaders.vsmClear.sizeofBuffer(0, 16));
+  auto pageHiZ     = device.image3d(Tempest::TextureFormat::R32U, 32, 32, 16);
+  auto scratch     = device.image3d(Tempest::TextureFormat::R32U, 32, 32, 16);
+  auto dbg         = device.image2d(Tempest::TextureFormat::R32U, 1, 1);
+
+  const auto runWithOrigin = [&](Tempest::Point pageOrigin) {
+    SceneGlobals::UboGlobal ubo = {};
+    ubo.viewProject = Tempest::Matrix4x4::mkIdentity();
+    ubo.viewProject.scale(1.f/1024.f, 1.f/1024.f, 1.f/51200.f);
+    ubo.vsmPageOrigin = pageOrigin;
+    auto sceneUbo = device.ssbo(&ubo, sizeof(ubo));
+
+    std::vector<uint8_t> pages(shaders.vsmClear.sizeofBuffer(0, 16), 0);
+    Header hdr = {};
+    hdr.pageCount = 2;
+    std::memcpy(pages.data(), &hdr, sizeof(hdr));
+    std::memcpy(pages.data()+headerSize, entries, sizeof(entries));
+    auto pageBuf = device.ssbo(pages.data(), pages.size());
+    Cmd  cmd0    = {};
+    auto cmdBuf  = device.ssbo(&cmd0, sizeof(cmd0));
+
+    auto command = device.commandBuffer();
+    {
+    auto enc = command.startEncoding(device);
+    enc.setBinding(0, clearPages);
+    enc.setBinding(1, pageHiZ);
+    enc.setBinding(2, scratch);
+    enc.setPipeline(shaders.vsmClear);
+    enc.dispatchThreads(32, 32, 16);
+
+    struct Push {
+      uint32_t meshletCount, candidateCap;
+      } push = {1u, Slots};
+    static_assert(sizeof(Push)==8);
+    enc.setBinding(0, sceneUbo);
+    enc.setBinding(1, candidates);
+    enc.setBinding(2, instanceBuf);
+    enc.setBinding(3, bucketBuf);
+    enc.setBinding(4, cmdBuf);
+    enc.setBinding(5, clusterBuf);
+    enc.setBinding(6, lightBuf);
+    enc.setBinding(7, pageHiZ);
+    enc.setBinding(8, pageBuf);
+    enc.setBinding(9, dbg);
+    enc.setBinding(10, cutBuf);
+    enc.setBinding(12, shadowIdx);
+    enc.setBinding(13, shadowRec);
+    enc.setPushData(&push, sizeof(push));
+    enc.setPipeline(shaders.vsmVisibilityPass);
+    enc.dispatchThreads(1, 17);
+
+    struct CullPush { uint32_t pairCap, emit; } cull = {Slots, 0};
+    enc.setBinding(7, sphereBuf);
+    enc.setBinding(9, payloadSrc);
+    enc.setPipeline(shaders.vsmCullMeshlets);
+    for(cull.emit=0; cull.emit<2; ++cull.emit) {
+      enc.setPushData(&cull, sizeof(cull));
+      enc.dispatch(1);
+      }
+    }
+    auto fence = device.submit(command);
+    fence.wait();
+
+    Header outHdr = {};
+    device.readBytes(pageBuf, &outHdr, sizeof(outHdr));
+    std::vector<uint32_t> outPayload(size_t(Slots)*4, 0);
+    device.readBytes(payloadSrc, outPayload.data(), outPayload.size()*sizeof(uint32_t));
+    require(outHdr.meshletCount==1, "aligned sphere must hit exactly one of the two adjacent mip-1 pages");
+    return outPayload[3]; // page entry index: 0 -> page 15, 1 -> page 16
+    };
+
+  require(runWithOrigin({0, 0}) == 1u, "pageOrigin (0,0) places x=[7,57] cm strictly in mip-1 page 16");
+  require(runWithOrigin({1, 0}) == 0u, "pageOrigin (1,0) biases mip-1 by -0.5 page into page 15");
+  }
+
 // the records of this header, one call of material_texture_test.cpp
 void vsmRecords(Tempest::Device& device) {
   vsmPairCapRecords(device);
   vsmLayoutRecords(device);
+  vsmGridAlignRecords(device);
   }

@@ -34,7 +34,7 @@ class Group:
 LOCKED_PROJECTS = (
     "server", "asr-service", "tts-service", "launcher/core",
     "libs/chatgpt-auth", "decider-service", "embed-service", "laughter-service",
-    "a2f-service",
+    "likeness-service", "a2f-service",
 )
 PYTEST = ("pytest", "-q", "-rs", "--timeout=120", "--timeout-method=signal")
 # The pip interface scopes the CPU index to torch; uv run's --index affects all packages.
@@ -67,6 +67,10 @@ GROUPS = tuple(Group(p, p, ("uv", "run", "--locked", "--with", "pytest-timeout",
         "--with", "pillow", "--with", "scipy", "--with", "shapely",
         "--with", "ijson", "--with", "httpx", *PYTEST,
     )),
+    Group("character-tool", "character-tool", (
+        "uv", "run", "--no-project", "--with", ".[authoring]", "--with", "scipy",
+        "--with", "pytest", "--with", "pytest-timeout", *PYTEST,
+    )),
     Group("meshes", "scripts/meshes", (
         "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest", *PYTEST,
     )),
@@ -77,6 +81,10 @@ GROUPS = tuple(Group(p, p, ("uv", "run", "--locked", "--with", "pytest-timeout",
     Group("convex-parts", "scripts/convex-parts", (
         "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest",
         "--with", "numpy", "--with", "scipy", *PYTEST,
+    )),
+    Group("character-tool", "character-tool", (
+        "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest",
+        "--with", "numpy", "--with", "pillow", "--with", "scipy", "--with-editable", ".", *PYTEST,
     )),
 )
 
@@ -94,6 +102,8 @@ EXCLUSIONS: dict[str, str] = {
         "Archived experiment snapshot: code and configurations as of the report date.",
     "reports/npc-body/2026-10-14-combat/service-separation/validation/code/scripts/tests/test_body_stage8_final_report.py":
         "Archived experiment snapshot: code and configurations as of the report date.",
+    "society-sim/tests/test_vector.py":
+        "C++ nanobind/scikit-build-core extension depending on OpenGothic/common/society; built via cmake.",
 }
 
 

@@ -10,6 +10,13 @@
 
 layout(local_size_x = 16, local_size_y = 8) in;
 
+layout(push_constant, std140) uniform Push {
+  uint stride;
+  uint jitterX;
+  uint jitterY;
+  uint pad;
+  } allocPush;
+
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
@@ -46,14 +53,13 @@ uint allocProbe() {
   }
 
 bool reuseProbe(const uint h, vec3 pos, int lod) {
-  // the chain of the bucket (probe_aux.comp, hashmapInsert): a probe behind another one in its bucket was taken
-  // for missing, voted for again and traced anew every frame
-  uint probeId = hashTable[h];
+  // the chain of the bucket (probe_aux.comp, hashmapInsert): walk the whole chain so no live probe is missed
+  // regardless of insertion order
+  const uint count   = min(probeHeader.count, uint(probe.length()));
+  uint       probeId = hashTable[h];
 
   [[loop]]
-  for(int i=0; i<8; ++i) {
-    if(probeId>=probeHeader.count)
-      return false;
+  for(uint i=0; i<count && probeId<count; ++i) {
     const Probe p = probe[probeId];
     if((p.bits & TRACED_BIT)!=0 && probeIsSame(p.pos, pos, lod)) {
       // many pixels share a corner: one atomic per probe and frame is enough. The stamp of its use keeps it alive
@@ -121,7 +127,8 @@ void main() {
   tidSh = 0xFFFFFFFF;
   barrier();
 
-  fragCoord  = ivec2(gl_GlobalInvocationID.xy);
+  const uint stride = max(allocPush.stride, 1u);
+  fragCoord  = ivec2(gl_GlobalInvocationID.xy)*int(stride) + ivec2(allocPush.jitterX, allocPush.jitterY);
   screenSize = ivec2(textureSize(depth,0));
 
   const bool valid = all(lessThan(fragCoord, screenSize));
@@ -148,6 +155,8 @@ void main() {
     pHigh = pq.pHigh;
     }
   barrier();
+  if(tidSh==0xFFFFFFFFu)
+    return;
 
   if(pLow==pq.pLow && pHigh==pq.pHigh) {
     if(gl_LocalInvocationIndex!=tidSh)

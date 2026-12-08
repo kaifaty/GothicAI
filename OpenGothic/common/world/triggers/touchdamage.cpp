@@ -1,8 +1,8 @@
 #include "touchdamage.h"
-#include "daedalus/classes.h"
 
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "game/rpgvocabulary.h"
 #include "game/serialize.h"
 
 TouchDamage::TouchDamage(Vob* parent, World &world, const asset::VTouchDamage& dmg, Flags flags)
@@ -34,18 +34,18 @@ void TouchDamage::tick(uint64_t dt) {
     return;
 
   for(auto npc:intersections()) {
-    bool mask[daedalus::DamageType::NUM] = {};
-    mask[daedalus::DamageType::BARRIER] = barrier;
-    mask[daedalus::DamageType::BLUNT]   = blunt;
-    mask[daedalus::DamageType::EDGE]    = edge;
-    mask[daedalus::DamageType::FIRE]    = fire;
-    mask[daedalus::DamageType::FLY]     = fly;
-    mask[daedalus::DamageType::MAGIC]   = magic;
-    mask[daedalus::DamageType::POINT]   = point;
-    mask[daedalus::DamageType::FALL]    = fall;
+    bool mask[PROT_MAX] = {};
+    mask[PROT_BARRIER] = barrier;
+    mask[PROT_BLUNT]   = blunt;
+    mask[PROT_EDGE]    = edge;
+    mask[PROT_FIRE]    = fire;
+    mask[PROT_FLY]     = fly;
+    mask[PROT_MAGIC]   = magic;
+    mask[PROT_POINT]   = point;
+    mask[PROT_FALL]    = fall;
 
     auto& hnpc = npc->handle();
-    for(size_t i=0; i<daedalus::DamageType::NUM; ++i) {
+    for(size_t i=0; i<PROT_MAX; ++i) {
       if(!mask[i])
         continue;
       takeDamage(*npc,int32_t(damage),hnpc.protection[i]);

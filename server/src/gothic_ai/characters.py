@@ -88,6 +88,11 @@ class Card:
         answer a phrase to several (talk.py)."""
         return self.courage + self.pushy
 
+    def traits_en(self) -> str:
+        scales = ", ".join(f"{key} {getattr(self, key)}/5" for key in SCALES if key != "strangers")
+        strangers = ("hostile", "suspicious", "reserved", "welcoming", "trusting")[self.strangers - 1]
+        return f"Personality (1 = low, 5 = high): {scales}. Attitude to strangers: {strangers}."
+
     def traits_ru(self) -> str:
         """Its traits in words, for the conversational model."""
         parts = [

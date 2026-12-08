@@ -6,14 +6,23 @@
 #include <map>
 #include <unordered_set>
 
+#include "graphics/encodebatch.h"
+#include "graphics/lightgroup.h"
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
-#include "graphics/pfx/pfxobjects.h"
 #include "graphics/pfx/pfxmotion.h"
 #include "resources.h"
 
 class ParticleTarget;
 class ParticleFx;
+class PfxObjects;
 class VisualObjects;
+
+struct PfxBindState final {
+  EncodeBatchOpt::PfxBindStateModel model;
+  Tempest::Texture2d                boundDiffuse;
+  const Tempest::RenderPipeline*    boundPso = nullptr;
+  };
 
 class PfxBucket {
   public:
@@ -78,28 +87,47 @@ class PfxBucket {
       uint32_t      colorB = 0;
       };
 
+    // Published draw state of the frame being recorded: the material and its texture handles copied by value
+    // (ref-counted), so a streaming publish that move-assigns a holder cannot change what recording binds.
+    // Built by PfxObjects::preFrameUpdate; the per-fId Draw items and the scene stay as they are.
+    struct PubDraw {
+      Material::AlphaFunc             alpha        = Material::AlphaTest;
+      uint64_t                        texAniFPSInv = 1;
+      Tempest::Texture2d              tex, trl;
+      std::vector<Tempest::Texture2d> frames;
+      float                           hazeShift = 0;
+      };
+
     const ParticleFx&           decl;
     PfxObjects&                 parent;
     // the push data of main_pfx_f/_e (main.frag PushPfx); of a haze (main_pfx_x) hdrFrom is its shift and hdrInvRange
     // one over its cell, cm
     struct Push {
-      float reactive    = 0; // ParticleFx::taaReactive (graphics plan 1v)
-      float hdrFrom     = 0; // particles.d "hdr": the night's gain over a texel's brightness
-      float hdrInvRange = 0; // 1/(to - from); 0: off
-      float hdrEdge     = 1;
+      float    reactive    = 0; // ParticleFx::taaReactive (graphics plan 1v)
+      float    hdrFrom     = 0; // particles.d "hdr": the night's gain over a texel's brightness
+      float    hdrInvRange = 0; // 1/(to - from); 0: off
+      float    hdrEdge     = 1;
+      uint32_t fireStyle   = 0; // HearthFire::FlameStyle: procedural HDR fire for vanilla sprites (0: off)
       };
     const Push                  push;
 
     bool                        isEmpty() const;
+    bool                        isEmptyForFrame(uint8_t fId) const;
+    bool                        isAutoHazeBucket() const { return isAutoHaze; }
+    size_t                      liveDynamicParticles() const;
     void                        invalidateDecal();
 
     void                        preFrameUpdate(const SceneGlobals& scene, uint8_t fId);
     void                        drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene,
-                                                uint8_t fId, bool historyOwner);
-    void                        drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId, int layer);
-    void                        drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId);
-    void                        drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId);
-    void                        drawHaze       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId);
+                                                uint8_t fId, bool historyOwner, const PubDraw& pub);
+    void                        drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId, int layer,
+                                                const PubDraw& pub);
+    void                        drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId,
+                                                const PubDraw& pub);
+    void                        drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId,
+                                                const PubDraw& pub);
+    void                        drawHaze       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, uint8_t fId,
+                                                const PubDraw& pub);
     bool                        hasHaze        (uint8_t fId) const;
 
     size_t                      allocEmitter();
@@ -107,7 +135,7 @@ class PfxBucket {
 
     ImplEmitter&                get(size_t id) { return impl[id]; }
     void                        tick(uint64_t dt, const Tempest::Vec3& viewPos);
-    void                        buildSsbo();
+    void                        buildSsbo(bool readOnlyLights = false);
 
   private:
     enum UboLinkpackage : uint8_t {
@@ -162,17 +190,24 @@ class PfxBucket {
       };
 
     struct Draw {
-      const Tempest::RenderPipeline* pMain   = nullptr;
-      const Tempest::RenderPipeline* pShadow = nullptr;
+      const Tempest::RenderPipeline* pMain    = nullptr;
+      const Tempest::RenderPipeline* pShadow  = nullptr;
+      const Tempest::RenderPipeline* pHistory = nullptr;
 
       Tempest::StorageBuffer         pfxGpu;
+      size_t                         count     = 0;
       uint64_t                       timeShift = 0;
 
       bool                           isEmpty() const;
       };
 
     void                        drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals &scene, const Draw& itm,
-                                           SceneGlobals::VisCamera view, Material::AlphaFunc func, bool trl, bool historyOwner = false);
+                                           SceneGlobals::VisCamera view, Material::AlphaFunc func, bool trl, const PubDraw& pub,
+                                           bool historyOwner = false);
+    void                        drawCommonBatched(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
+                                                  uint8_t fId, bool trl, SceneGlobals::VisCamera view,
+                                                  Material::AlphaFunc func, const PubDraw& pub,
+                                                  PfxBindState& st, bool historyOwner = false) const;
 
     void                        tickEmit(Block& p, ImplEmitter& emitter, uint64_t emited);
     bool                        shrink();
@@ -219,10 +254,22 @@ class PfxBucket {
     std::vector<ParState>       particles;
     std::vector<ImplEmitter>    impl;
     std::vector<Block>          block;
+    std::vector<LightGroup::Near> scratchNearLights;
     bool                        forceUpdate[Resources::MaxFramesInFlight] = {};
+    uint32_t                    dirtyGpuMask        = (1u << Resources::MaxFramesInFlight) - 1u;
+    bool                        decalSsboDirty      = true;
+    bool                        isAutoHaze          = false;
+    bool                        isFireEmitter       = false;
+    bool                        emitsAutoFireEmbers = false;
+    bool                        meshBornBias        = false;
+    float                       fireSizeScale       = 1.f;
+    float                       fireRateScale       = 0.5f;
+    FireHaze::Scale             fireHazeScale       = FireHaze::Scale::None;
+    uint32_t                    bits0Base           = 0;
 
     static std::mt19937         rndEngine;
 
     friend class PfxSlot;
+    friend class PfxObjects;
   };
 

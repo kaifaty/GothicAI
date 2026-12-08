@@ -7,10 +7,14 @@
 #include "asset/material.h"
 #include "asset/worldtypes.h"
 #include "records/definitions.h"
+#include "graphics/displacement.h"
 #include "graphics/foliagetree.h"
 #include "graphics/grass/grassground.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/grass/grasstrack.h"
+#include "graphics/parallax.h"
+#include "graphics/skinwrinkle.h"
+#include "graphics/waterfalls.h"
 #include "graphics/windowglow.h"
 
 class Material final {
@@ -71,6 +75,9 @@ class Material final {
       const Tempest::Texture2d* earth[3] = {};
       Maps                      border = {};
       Maps                      crust  = {}, loose = {}, ribbon = {};
+      std::array<const Tempest::Texture2d*,Grass::MaxCarpetSlices> carpetAlbedo = {};
+      std::array<const Tempest::Texture2d*,Grass::MaxCarpetSlices> carpetNormal = {};
+      uint8_t                   carpetCount = 0;
       Grass::Ground             ground;
       Grass::Verge              verge;
       Grass::Track              track;
@@ -83,7 +90,48 @@ class Material final {
         }
       bool  hasBorder() const { return borderTile>0.f && all(border); }
       bool  hasTrack() const { return track.on && all(crust) && all(loose) && all(ribbon); }
+      bool  hasCarpet() const {
+        if(!ground.carpet.on || carpetCount<2 || carpetCount>Grass::MaxCarpetSlices)
+          return false;
+        for(uint8_t i=0; i<carpetCount; ++i)
+          if(carpetAlbedo[i]==nullptr || carpetNormal[i]==nullptr)
+            return false;
+        return true;
+        }
       static bool all(const Maps& m) { return m[0]!=nullptr && m[1]!=nullptr && m[2]!=nullptr; }
+      };
+
+    // materials.json "wrinkle": dynamic facial wrinkle normal/cavity layer driven by FaceRig::wrinkleWeights()
+    // (reports/render-features/2026-12-01-skin-wrinkles/README.md, shader/materials/skin_wrinkle.glsl).
+    struct Wrinkle final {
+      const Tempest::Texture2d* mask   = nullptr; // RGBA zone mask (linear UNORM: R/G/B/A -> wrinkleWeights.xyzw)
+      const Tempest::Texture2d* normal = nullptr; // tangent-space wrinkle normal map (DXT5nm)
+      const Tempest::Texture2d* orm    = nullptr; // optional crease AO (R) and wrinkle roughness (G)
+      SkinWrinkle::Params       params;
+      bool  operator==(const Wrinkle&) const = default;
+      bool  present() const { return params.on && mask!=nullptr && normal!=nullptr; }
+      };
+
+    // materials.json "detail_normal": tiled micro-detail normal map blended over the base normal via RNM
+    // before specular AA (BK2_DETAIL_NORMAL; shares fringeTex bindless slot).
+    struct DetailNormal final {
+      const Tempest::Texture2d* normal   = nullptr; // tangent-space tileable detail normal map (DXT5nm)
+      float                     scale    = 8.f;     // UV repeat multiplier (> 0)
+      float                     strength = 0.f;     // blend strength in (0..2]
+      bool  operator==(const DetailNormal&) const = default;
+      bool  present() const { return normal!=nullptr && scale>0.f && strength>0.f; }
+      };
+
+    // materials.json "displacement": Nanite geometric displacement (docs/nanite-geometry-plan.md Phase 3).
+    // Height lives in ORM.a (DXT5), ORM.r (AO), or a dedicated linear height texture (reuses fringeTex ORM slot).
+    struct DisplacementMap final {
+      const Tempest::Texture2d* height = nullptr; // optional dedicated height texture (Source::HeightMap)
+      Displacement::Params      params;
+      bool  operator==(const DisplacementMap&) const = default;
+      bool  enabled() const {
+        return params.enabled() && (params.source!=Displacement::Source::HeightMap || height!=nullptr);
+        }
+      float maxAbsCm() const { return enabled() ? params.maxAbsCm() : 0.f; }
       };
 
     const Tempest::Texture2d* tex=nullptr;
@@ -105,14 +153,25 @@ class Material final {
     float                     turbidity        = 0;
     float                     turbidityDepth   = 0;
     float                     emissive         = 0;  // own glow, 0..1 of EmissiveMeshPeak (materials.json)
+    uint8_t                   emberAuto        = 0;  // HearthFire::EmberStyle: automatic breathing coal/ember bed (0: off)
     bool                      hair             = false; // hair cards (materials.json): BK_HAIR
     bool                      strand           = false; // strands as ribbons (materials.json): BK_STRAND
     bool                      eye              = false; // an eyeball (materials.json): BK_EYE
+    bool                      skin             = false; // human skin (materials.json or HUM_HEAD_/HUM_BODY_NAKED): BK_SSS
+    Wrinkle                   wrinkle;                 // dynamic skin wrinkle maps (materials.json): BK_WRINKLE
+    DetailNormal              detailNormal;            // tiled micro-detail normal (materials.json): BK2_DETAIL_NORMAL
+    float                     sheen            = 0.f;  // Charlie fabric sheen strength [0..1] (materials.json): BK2_SHEEN
     FoliageWind::Params       foliage;                 // leaves in the wind (materials.json): BK_FOLIAGE
     TwoSided                  twoSided         = TwoSided::Off; // both sides (materials.json): BK_TWO_SIDED, BK_TWO_SIDED_FLIP
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
     Layers                    layers;                  // its own two layers, or a verge's (materials.json): BK_GROUND, BK_VERGE
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
+    Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
+    DisplacementMap           displacement;            // Nanite geometric displacement (materials.json): BK2_DISPLACEMENT, Phase 3
+    uint32_t                  landscapeMeta    = 0;    // packed LandscapeBlend::packMeta (landscape opaque natural surfaces only)
+    Waterfalls::Kind          waterfallKind    = Waterfalls::Kind::None;
+    bool                      isStreamBed      = false; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): BK2_STREAM_BED
+    uint8_t                   aquaticFlora     = 0;     // AquaticFlora::Class packed in Bucket::extraFlags (bits 1..3)
     float                     envMapping       = 0;
 
     bool operator == (const Material& other) const;
@@ -126,6 +185,16 @@ class Material final {
     float projectionUvScale()    const;
     // the layer drawn over the projection (BK_FRINGE): it needs the projection and all three of its maps
     bool hasFringe()             const { return projectionUvScale()>0 && fringe.present(); }
+    // dynamic facial wrinkle maps (BK_WRINKLE): skin only, shares fringeTex bindless slot (mutually exclusive with projection/grass/layers)
+    bool hasWrinkle()            const {
+      return materialMaps && skin && !hair && !eye && !strand && projectionTile<=0 &&
+             !grass.on && !layers.present() && !layers.hasTrack() && wrinkle.present();
+      }
+    // tiled micro-detail normal (BK2_DETAIL_NORMAL): shares fringeTex slot (mutually exclusive with projection/grass/layers/wrinkle)
+    bool hasDetailNormal()       const {
+      return materialMaps && !hair && !eye && !strand && projectionTile<=0 &&
+             !grass.on && !layers.present() && !layers.hasTrack() && !hasWrinkle() && detailNormal.present();
+      }
     // UV units per metre the shader samples at, from the mesh's (TexelDensity): uv*uvScale, or by world position;
     // a morph mesh is drawn by its UV
     float textureUvPerMetre(float meshUvPerMetre, bool morph = false) const;
@@ -133,7 +202,9 @@ class Material final {
     bool hasUvAnimation()        const { return texAniMapDirPeriod!=Tempest::Point(0); }
     // the weight of the TAA reactive mask of a translucent mesh (graphics plan 1v): 1 when its texture changes by
     // itself (frames or scrolling UV: waterfalls, a barrier, a mesh flame), 0 for still glass and cobwebs
-    float taaReactive()          const { return hasFrameAnimation() || hasUvAnimation() ? 1.f : 0.f; }
+    float taaReactive()          const { return hasFrameAnimation() || hasUvAnimation() || waterfallKind!=Waterfalls::Kind::None ? 1.f : 0.f; }
+    bool isWaterfallBody()       const { return waterfallKind==Waterfalls::Kind::Body; }
+    bool isWaterfallFoam()       const { return waterfallKind==Waterfalls::Kind::HitSurface || waterfallKind==Waterfalls::Kind::StoneSplash; }
     bool isTesselated()          const { return isTesselated(alpha);                   }
     bool isForwardShading()      const { return isForwardShading(alpha);               }
     bool isSceneInfoRequired()   const { return isSceneInfoRequired(alpha);            }

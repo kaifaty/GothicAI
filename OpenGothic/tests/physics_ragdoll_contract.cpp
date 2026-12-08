@@ -4,6 +4,7 @@
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
+#include "physics/ragdoll_rig.h"
 #include "physics/physicmeshshape.h"
 #include "graphics/bounds.h"
 #include "graphics/mesh/hitzones.h"
@@ -545,7 +546,15 @@ void testRagdollBirthGuard() {
     }
   }
 
+struct ScopedV1Fallback final {
+  bool prev = RagdollRig::activeRagdollV2();
+  ScopedV1Fallback() { RagdollRig::setActiveRagdollV2(false); }
+  ~ScopedV1Fallback() { RagdollRig::setActiveRagdollV2(prev); }
+  };
+
 void testLocalMotorReactions() {
+  // Explicitly exercises the OPENGOTHIC_ACTIVE_RAGDOLL_V2=0 single-branch hit-reaction fallback.
+  ScopedV1Fallback v1Guard;
   Fixture fixture;
   for(const size_t hitBone:{size_t(6),size_t(13),size_t(3)}) {
     const bool chest=hitBone==3;
@@ -1132,15 +1141,28 @@ void testAnatomicalHipAndAnkle() {
     const auto* d=m.data();
     return Tempest::Vec3(d[0]*v.x+d[1]*v.y+d[2]*v.z,d[4]*v.x+d[5]*v.y+d[6]*v.z,d[8]*v.x+d[9]*v.y+d[10]*v.z);
     };
+  const auto hasPart=[&](size_t bone) {
+    for(const auto& part:body->state().parts) if(part.bone==bone) return true;
+    return false;
+    };
+  const auto toePos=[&](size_t footBone, size_t toeBone) {
+    if(hasPart(toeBone)) return position(frame(toeBone));
+    auto invFoot=fixture.skeleton.tr[footBone];
+    invFoot.inverse();
+    auto offset=position(invFoot*fixture.skeleton.tr[toeBone]);
+    auto footFrame=frame(footBone);
+    footFrame.project(offset);
+    return offset;
+    };
   const float deg=180.f/float(3.14159265358979323846);
   require(body->queueHit(13,position(frame(13)),{0,0,-30},1),"a corpse calf must accept a kick");
-  require(body->queueHit(19,position(frame(19)),{40,0,0},1),"a corpse toe must accept a kick");
+  require(body->queueHit(19,toePos(18,19),{40,0,0},1),"a corpse toe must accept a kick");
   float hipBack=0,footOut=0;
   for(int i=0;i<40;++i) {
     world.tick(17);
     const auto thigh=local(frame(1),position(frame(13))-position(frame(12)));
     hipBack=std::max(hipBack,std::atan2(-thigh.z,-thigh.y)*deg);
-    const auto foot=local(frame(17),position(frame(19))-position(frame(18)));
+    const auto foot=local(frame(17),toePos(18,19)-position(frame(18)));
     footOut=std::max(footOut,std::asin(std::clamp(-foot.x/foot.length(),-1.f,1.f))*deg);
     }
   std::printf("anatomical limits hip_extension_deg=%.3f foot_out_deg=%.3f\n",double(hipBack),double(footOut));
@@ -1426,7 +1448,19 @@ void testRagdollWaterFloatSleepRestoreAndToggle() {
     require(loaded->isSleeping() && position(loaded->pelvisTransform()).y<-350.f,
             "switching buoyancy off must wake a floating corpse and restore its former sinking behavior");
     loadedWorld.setBuoyancyEnabled(true);
-    tickWater(loadedWorld,1800);
+    // Rising 5 m from the deep bed with anatomically proportioned v2 torso mass (46.5% at target 0.90)
+    // and water drag 2.8 s^-1 reaches the surface in ~25 s and settles asleep by ~36 s.
+    tickWater(loadedWorld,2400);
+    if(!loaded->isSleeping()) {
+      std::fprintf(stderr,"water re-enable sleep diagnostic skeleton=%.*s asleep=%d pelvis_y_cm=%.9g\n",
+                   int(fixture.skeleton.name().size()),fixture.skeleton.name().data(),int(loaded->isSleeping()),
+                   double(position(loaded->pelvisTransform()).y));
+      for(const auto& part:loadedWorld.waterBodySnapshot())
+        if(part.ragdoll==loaded.get())
+          std::fprintf(stderr,"water re-enable part bone=%u fraction=%.9g target=%.9g velocity_cm_s=[%.9g,%.9g,%.9g] active=%d\n",
+                       part.bone,double(part.submergedFraction),double(part.targetFraction),double(part.velocity.x),double(part.velocity.y),
+                       double(part.velocity.z),int(!part.sleeping));
+      }
     require(loaded->isSleeping(),"reenabling buoyancy must lift and settle a sunken human or wolf corpse");
     waterTorsoImmersion(loadedWorld,*loaded,fixture.skeleton);
     std::printf("Water ragdoll %.*s mass_kg=%.9g torso_fraction=%.9g sleep_s=%.9g cold_30s_drift_cm=%.9g\n",

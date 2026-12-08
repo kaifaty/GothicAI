@@ -13,10 +13,15 @@
 #include "game/definitions/basescripts.h"
 #include "game/definitions/dialoginfodata.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "game/gamesession.h"
 #include "game/serialize.h"
+#include "loadprobe.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+
+#include <utility>
 
 namespace {
 
@@ -56,6 +61,69 @@ int32_t fixedTalentLearnCost(int32_t talent, int32_t skill) {
     }
   }
 
+void applyModNpcVisual(Npc& actor, const modkit::NpcArchetypeDef& arch) {
+  const std::string& visSource = !arch.model.empty() ? arch.model : arch.skeleton;
+  if(visSource.empty())
+    return;
+  std::string vis = visSource;
+  std::string ext;
+  if(vis.size() > 4) {
+    ext = vis.substr(vis.size() - 4);
+    for(auto& c : ext)
+      c = char(std::tolower(static_cast<unsigned char>(c)));
+    }
+  if(ext == ".glb") {
+    for(auto& c : vis)
+      c = char(std::toupper(static_cast<unsigned char>(c)));
+    if(Resources::isSkinnedGltfVisual(vis)) {
+      actor.setVisual(vis);
+      actor.setVisualBody(0, 0, 0, 0, vis, "");
+      actor.setAnim(Npc::Anim::Idle);
+      } else {
+      vis = vis.substr(0, vis.size() - 4) + ".3DS";
+      actor.setVisualBody(0, 0, 0, 0, vis, "");
+      }
+    } else if(ext == ".3ds" || ext == ".mrm") {
+    actor.setVisualBody(0, 0, 0, 0, vis, "");
+    } else {
+    actor.setVisual(vis);
+    }
+  }
+
+void applyNpcAttrKey(NpcRecord& rec, std::string_view key, int32_t value) noexcept {
+  if(key == "hp" || key == "hitpoints")
+    rec.attribute[ATR_HITPOINTS] = value;
+  else if(key == "hp_max" || key == "hitpoints_max")
+    rec.attribute[ATR_HITPOINTSMAX] = value;
+  else if(key == "mana")
+    rec.attribute[ATR_MANA] = value;
+  else if(key == "mana_max")
+    rec.attribute[ATR_MANAMAX] = value;
+  else if(key == "str" || key == "strength")
+    rec.attribute[ATR_STRENGTH] = value;
+  else if(key == "dex" || key == "dexterity")
+    rec.attribute[ATR_DEXTERITY] = value;
+  else if(key == "regen_hp" || key == "regenerate_hp")
+    rec.attribute[ATR_REGENERATEHP] = value;
+  else if(key == "regen_mana" || key == "regenerate_mana")
+    rec.attribute[ATR_REGENERATEMANA] = value;
+  }
+
+void applyNpcProtKey(NpcRecord& rec, std::string_view key, int32_t value) noexcept {
+  if(key == "edge")
+    rec.protection[PROT_EDGE] = value;
+  else if(key == "blunt")
+    rec.protection[PROT_BLUNT] = value;
+  else if(key == "point")
+    rec.protection[PROT_POINT] = value;
+  else if(key == "fire")
+    rec.protection[PROT_FIRE] = value;
+  else if(key == "magic")
+    rec.protection[PROT_MAGIC] = value;
+  else if(key == "fall")
+    rec.protection[PROT_FALL] = value;
+  }
+
 } // namespace
 
 auto GameScript::createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
@@ -64,7 +132,9 @@ auto GameScript::createNpc(Npc& owner, size_t instance, std::string_view waypoin
   npc->user_ptr = &owner;
   npc->id = int32_t(instance & 0x7FFFFFFF);
   npc->wp = std::string(waypoint);
-  kind = npc->symbol_index();
+  // Expose the instance symbol before running the script constructor so Mdl_SetVisualBody
+  // can resolve custom character heads and GRM2 hair during new-game NPC creation.
+  kind = (instance!=size_t(-1) && instance<=UINT32_MAX) ? uint32_t(instance) : npc->symbol_index();
   if(instance!=size_t(-1))
     initializeInstanceNpc(npc,instance);
   kind = npc->symbol_index();
@@ -77,6 +147,215 @@ uint32_t GameScript::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& rec
   return npc->symbol_index();
   }
 
+void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, size_t instance) {
+  LoadProbe::Startup::Detail::Scope detail("npc_init",[&] { return std::string(storyNpcName(uint32_t(instance))); });
+  LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Script);
+  if(instance>UINT32_MAX)
+    throw BaseStore::Error("Invalid NPC identity");
+  const auto id = uint32_t(instance);
+
+  if(id >= modkit::ContentRegistry::ModNpcIdBase) {
+    const auto* arch = owner.contentRegistry().findNpcByRuntimeId(id);
+    if(arch == nullptr || arch->disabled)
+      throw BaseStore::Error("Unknown or disabled mod NPC identity " + std::to_string(id));
+
+    npc->setRecordIdentity(id);
+    npc->id           = int32_t(id & 0x7FFFFFFFu);
+    npc->name[0]      = arch->name.empty() ? arch->id : arch->name;
+    npc->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
+    npc->level        = arch->level;
+    npc->fight_tactic = arch->fightTactic;
+    npc->type         = arch->isBoss ? NpcType::G2_MAIN : NpcType::G2_AMBIENT;
+    npc->voice        = 1;
+    npc->damage_type  = 2;
+    npc->senses       = 1 | 2 | 4; // SEE | HEAR | SMELL
+    npc->senses_range = 2000;
+
+    auto getAttr = [&](const char* k, int32_t defVal) {
+      auto it = arch->attrs.find(k);
+      return it != arch->attrs.end() ? it->second : defVal;
+      };
+    npc->attribute[ATR_HITPOINTS]    = getAttr("hp",       100);
+    npc->attribute[ATR_HITPOINTSMAX] = getAttr("hp_max",   npc->attribute[ATR_HITPOINTS]);
+    npc->attribute[ATR_MANA]         = getAttr("mana",     50);
+    npc->attribute[ATR_MANAMAX]      = getAttr("mana_max", npc->attribute[ATR_MANA]);
+    npc->attribute[ATR_STRENGTH]     = getAttr("str",      15);
+    npc->attribute[ATR_DEXTERITY]    = getAttr("dex",      15);
+
+    auto setProt = [&](const char* k, Protection p) {
+      if(auto it = arch->protections.find(k); it != arch->protections.end())
+        npc->protection[p] = it->second;
+      };
+    setProt("edge",  PROT_EDGE);
+    setProt("blunt", PROT_BLUNT);
+    setProt("point", PROT_POINT);
+    setProt("fire",  PROT_FIRE);
+    setProt("magic", PROT_MAGIC);
+    setProt("fall",  PROT_FALL);
+
+    if(npc->user_ptr != nullptr) {
+      if(Npc* actor = findNpc(npc)) {
+        applyModNpcVisual(*actor, *arch);
+
+        auto resolveItemRtId = [&](std::string_view itemId) -> std::optional<uint32_t> {
+          if(auto rtId = owner.contentRegistry().runtimeIdOfItem(itemId))
+            return rtId;
+          const size_t idx = findSymbolIndex(itemId);
+          if(idx != size_t(-1) && idx <= UINT32_MAX)
+            return uint32_t(idx);
+          return std::nullopt;
+          };
+        for(const auto& itemId : arch->equipment) {
+          if(auto rtId = resolveItemRtId(itemId)) {
+            if(actor->itemCount(*rtId) == 0)
+              actor->addItem(*rtId, 1);
+            actor->useItem(*rtId, Item::NSLOT, true);
+            }
+          }
+        for(const auto& entry : arch->inventory) {
+          if(entry.count == 0)
+            continue;
+          if(auto rtId = resolveItemRtId(entry.itemId))
+            actor->addItem(*rtId, entry.count);
+          }
+        }
+      }
+    return;
+    }
+
+  const auto model = npcTemplateId(id);
+  auto* alias = ownedInstance(id);
+  if(!model || alias==nullptr)
+    throw BaseStore::Error("Unknown NPC identity "+std::to_string(id));
+
+  npc->setRecordIdentity(id);
+  *alias = npc;
+  struct RestoreObject {
+    ScriptVars::Object& slot;
+    ScriptVars::Object previous;
+    ~RestoreObject() { slot = std::move(previous); }
+    };
+  RestoreObject context{storyActorSlot("SELF"), std::exchange(storyActorSlot("SELF"), std::static_pointer_cast<NpcInstance>(npc))};
+  // The authored constructor can name its own template when instantiating a director NPC.
+  auto& ctorSlot = *ownedInstance(*model);
+  RestoreObject constructor{ctorSlot, std::exchange(ctorSlot, std::static_pointer_cast<NpcInstance>(npc))};
+  initializeNpcDefinition(npc,*model);
+
+  if(!patchedNpcFields.empty()) {
+    auto pIt = patchedNpcFields.find(id);
+    if(pIt == patchedNpcFields.end() && *model != id)
+      pIt = patchedNpcFields.find(*model);
+    if(pIt != patchedNpcFields.end()) {
+      if(const auto* arch = owner.contentRegistry().findNpcByRuntimeId(pIt->first)) {
+        bool applyVisual = false;
+        bool applyEquip  = false;
+        bool applyInv    = false;
+        for(const auto& [field, op] : pIt->second) {
+          if(field == "name")
+            npc->name[0] = arch->name;
+          else if(field == "guild")
+            npc->guild = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
+          else if(field == "level")
+            npc->level = arch->level;
+          else if(field == "fight_tactic")
+            npc->fight_tactic = arch->fightTactic;
+          else if(field == "is_boss")
+            npc->type = arch->isBoss ? NpcType::G2_MAIN : NpcType::G2_AMBIENT;
+          else if(field == "attrs") {
+            for(const auto& [ak, av] : arch->attrs)
+              applyNpcAttrKey(*npc, ak, av);
+            } else if(field.starts_with("attrs.")) {
+            const std::string ak = field.substr(6);
+            if(auto aIt = arch->attrs.find(ak); aIt != arch->attrs.end())
+              applyNpcAttrKey(*npc, ak, aIt->second);
+            } else if(field == "protections") {
+            if(op == "set")
+              std::fill(std::begin(npc->protection), std::end(npc->protection), 0);
+            for(const auto& [pk, pv] : arch->protections)
+              applyNpcProtKey(*npc, pk, pv);
+            } else if(field.starts_with("protections.")) {
+            const std::string pk = field.substr(12);
+            auto prIt = arch->protections.find(pk);
+            applyNpcProtKey(*npc, pk, prIt != arch->protections.end() ? prIt->second : 0);
+            } else if(field == "model" || field == "glb" || field == "skeleton") {
+            applyVisual = true;
+            } else if(field == "equipment" || field.starts_with("equipment.") || field.starts_with("equipment[")) {
+            applyEquip = true;
+            } else if(field == "inventory" || field.starts_with("inventory.") || field.starts_with("inventory[")) {
+            applyInv = true;
+            }
+          }
+        if((applyVisual || applyEquip || applyInv) && npc->user_ptr != nullptr) {
+          if(Npc* actor = findNpc(npc)) {
+            if(applyVisual)
+              applyModNpcVisual(*actor, *arch);
+            auto resolveItemRtId = [&](std::string_view itemId) -> std::optional<uint32_t> {
+              if(auto rtId = owner.contentRegistry().runtimeIdOfItem(itemId))
+                return rtId;
+              const size_t idx = findSymbolIndex(itemId);
+              if(idx != size_t(-1) && idx <= UINT32_MAX)
+                return uint32_t(idx);
+              return std::nullopt;
+              };
+            if(applyEquip || applyInv) {
+              struct ExistingItem {
+                modkit::ItemUid uid;
+                size_t          clsId    = 0;
+                uint32_t        count    = 0;
+                bool            equipped = false;
+                };
+              std::vector<ExistingItem> toRemove;
+              for(auto it = actor->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+                const bool eq = it.isEquipped();
+                if((applyEquip && eq) || (applyInv && !eq))
+                  toRemove.push_back(ExistingItem{it->uid(), it->clsId(), uint32_t(it.count()), eq});
+                }
+              for(const auto& item : toRemove) {
+                if(item.equipped) {
+                  if(item.uid.valid())
+                    actor->unequipItemByUid(item.uid);
+                  else
+                    actor->unequipItem(item.clsId);
+                  }
+                if(item.count > 0) {
+                  if(item.uid.valid())
+                    actor->delItemByUid(item.uid, item.count);
+                  else
+                    actor->delItem(item.clsId, item.count);
+                  }
+                }
+              }
+            if(applyEquip) {
+              for(const auto& itemId : arch->equipment) {
+                if(auto rtId = resolveItemRtId(itemId)) {
+                  if(actor->itemCount(*rtId) == 0)
+                    actor->addItem(*rtId, 1);
+                  actor->useItem(*rtId, Item::NSLOT, true);
+                  }
+                }
+              }
+            if(applyInv) {
+              for(const auto& entry : arch->inventory) {
+                if(entry.count == 0)
+                  continue;
+                if(auto rtId = resolveItemRtId(entry.itemId))
+                  actor->addItem(*rtId, entry.count);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+  if(npc->daily_routine!=0) {
+    const auto routine = routineDefinitions.routines.find(uint32_t(npc->daily_routine));
+    if(routine==routineDefinitions.routines.end())
+      throw BaseStore::Error("Missing prepared daily routine ID "+std::to_string(npc->daily_routine));
+    addPreparedRoutine(findNpc(npc),routine->second);
+    }
+  }
+
 auto GameScript::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
   auto npc = std::make_shared<daedalus::INpc>();
   if(owner!=nullptr)
@@ -84,13 +363,40 @@ auto GameScript::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::sha
   npc->user_ptr = owner;
   uint32_t symbol = 0;
   fin.read(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModNpc = (originalSymbol >= modkit::ContentRegistry::ModNpcIdBase);
+  symbol = this->owner.remapSavedNpcId(originalSymbol);
+  const auto source = savedAsModNpc ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic;
+
+  if(symbol >= modkit::ContentRegistry::ModNpcIdBase) {
+    if(this->owner.contentRegistry().findNpcByRuntimeId(symbol) != nullptr) {
+      npc->setRecordIdentity(symbol);
+      kind = npc->symbol_index();
+      fin.readNpc(*npc, source);
+      return npc;
+      }
+    if(savedAsModNpc) {
+      npc->setRecordIdentity(symbol);
+      kind = symbol;
+      fin.readNpc(*npc, source);
+      return npc;
+      }
+    }
+
   auto* alias = ownedInstance(symbol);
-  if(alias==nullptr || !npcTemplateId(symbol))
+  if(alias==nullptr || !npcTemplateId(symbol)) {
+    if(savedAsModNpc) {
+      npc->setRecordIdentity(uint32_t(-1));
+      kind = uint32_t(-1);
+      fin.readNpc(*npc, source);
+      return npc;
+      }
     throw BaseStore::Error("Unknown NPC identity in save: "+std::to_string(symbol));
+    }
   npc->setRecordIdentity(symbol);
   *alias = npc;
   kind = npc->symbol_index();
-  fin.readNpc(*npc);
+  fin.readNpc(*npc, source);
   return npc;
   }
 
@@ -183,8 +489,8 @@ void GameScript::loadNativeAmbientInfos() {
         apply(i);
       }
     };
-  const auto ambientData = DialogInfoData::loadAmbient(Resources::baseDir());
   const auto* catalog = baseNativeCatalog();
+  const auto ambientData = DialogInfoData::loadAmbient(Resources::baseDir(),catalog->profile->gameSha256);
   if(!ambientData)
     throw BaseStore::Error("native base is missing stock ambient dialog bindings");
   struct Binding {
@@ -232,14 +538,12 @@ void GameScript::loadNativeAmbientInfos() {
 
 void GameScript::readDialogInfos() {
   const auto* catalog = baseNativeCatalog();
-  const auto rows = DialogInfoData::load(Resources::baseDir());
+  const auto rows = DialogInfoData::load(Resources::baseDir(),catalog->profile->gameSha256);
   if(!rows)
     throw BaseStore::Error("native base is missing stock dialog definitions");
 
   using Info = DialogInstance;
-  // Member IDs in the verified stock program that supplies dialog-infos.json.
-  constexpr uint32_t firstMember = 1587;
-  static constexpr std::array<int32_t Info::*,8> members = {
+  static constexpr std::array<int32_t Info::*,DialogInfoData::memberNames.size()> members = {
     &Info::npc, &Info::nr, &Info::important, &Info::condition, &Info::information,
     nullptr, // DESCRIPTION holds text or a lesson expression.
     &Info::trade, &Info::permanent
@@ -282,10 +586,7 @@ void GameScript::readDialogInfos() {
     if(fields==rows->end())
       throw BaseStore::Error("dialog infos: missing instance "+name);
     for(const auto& field : fields->second) {
-      const auto member = field.member-firstMember;
-      if(member>=members.size())
-        throw BaseStore::Error("dialog infos: invalid member for "+name);
-      if(const auto number = members[member]) {
+      if(const auto number = members[field.member]) {
         const auto* value = std::get_if<int32_t>(&field.value);
         if(value==nullptr)
           throw BaseStore::Error("dialog infos: invalid numeric field for "+name);
@@ -375,9 +676,34 @@ auto GameScript::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::s
   item->user_ptr = &owner;
   uint32_t symbol = 0;
   fin.read(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModItem = (originalSymbol >= modkit::ContentRegistry::ModItemIdBase);
+  symbol = this->owner.remapSavedItemId(originalSymbol);
+  const auto source = savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic;
+
+  const auto& reg = this->owner.contentRegistry();
+  const auto* modArch = (symbol >= modkit::ContentRegistry::ModItemIdBase)
+                          ? reg.findItemByRuntimeId(symbol)
+                          : nullptr;
+  const bool removedOrDisabled =
+      disabledItemRuntimeIds.contains(symbol) ||
+      (symbol >= modkit::ContentRegistry::ModItemIdBase && (modArch == nullptr || modArch->disabled));
+  const bool canBind = !removedOrDisabled &&
+                       ((symbol >= modkit::ContentRegistry::ModItemIdBase)
+                          ? true
+                          : (ownedInstance(symbol) != nullptr &&
+                             (itemDefinitions.items.contains(symbol) || itemDefinitions.brokenEye == symbol)));
+  if(!canBind) {
+    ItemRecord scratch;
+    fin.readItem(scratch, source);
+    item->setRecordIdentity(uint32_t(-1));
+    kind = uint32_t(-1);
+    return item;
+    }
+
   bindPreparedItem(item,symbol);
   kind = item->symbol_index();
-  fin.readItem(*item);
+  fin.readItem(*item, source);
   return item;
   }
 

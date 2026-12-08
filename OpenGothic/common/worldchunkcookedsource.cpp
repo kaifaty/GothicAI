@@ -258,6 +258,15 @@ void CookedChunkSource::setResident(size_t cell, bool resident) const {
     }
   }
 
+void CookedChunkSource::evictHierarchy(size_t cell) const {
+  if(cell>=residentHierarchies.size())
+    return;
+  std::lock_guard lock(residencyMutex);
+  auto& state = residentHierarchies[cell];
+  state.generation += 2;
+  state.chunk.reset();
+  }
+
 std::shared_ptr<const CookedChunk> CookedChunkSource::clusterHierarchy(size_t cell) const {
   if(residentHierarchies.empty())
     return {};
@@ -376,7 +385,7 @@ std::optional<WorldChunkMesh> CookedChunkSource::readCooked(size_t cell, std::sp
     checkCookedCell(chunk,cell,cells[cell],set.source,*index,name);
     world.glb.verify();
     auto mesh = readMesh(chunk,cell,sources,landscape,world,name);
-    if(readHierarchy && chunk.version()==wcb::Version)
+    if(readHierarchy && chunk.version()>=wcb::MinHierarchyVersion)
       mesh.clusterHierarchy = std::make_shared<const CookedChunk>(std::move(chunk));
     return mesh;
     }

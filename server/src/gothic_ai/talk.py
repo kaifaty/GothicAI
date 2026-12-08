@@ -59,6 +59,7 @@ from .protocol import (
     RosterEntry,
     TranscriptCmd,
 )
+from .talk_text import notice
 from .trace import TraceWriter
 
 if TYPE_CHECKING:
@@ -95,12 +96,12 @@ ERRANDS = frozenset({"check", "witness", "chest", "lead"})
 # what the hero does mid-conversation, for the partner's memory (npc_event kinds; perceptions of an
 # attached npc map to them below)
 HERO_ACTS = {
-    "weapon_drawn": "Герой посреди разговора достал оружие",
-    "threatened": "Герой посреди разговора наставил на тебя оружие",
-    "attack": "Герой посреди разговора напал на {detail}",
-    "magic": "Герой посреди разговора колдует",
-    "theft": "Герой посреди разговора обокрал тебя",
-    "murder": "Герой посреди разговора убил {detail}",
+    "weapon_drawn": "The hero drew a weapon during your conversation",
+    "threatened": "The hero pointed a weapon at you during your conversation",
+    "attack": "The hero attacked {detail} during your conversation",
+    "magic": "The hero is casting a spell during your conversation",
+    "theft": "The hero stole from you during your conversation",
+    "murder": "The hero killed {detail} during your conversation",
 }
 PERC_ACTS = {"DRAWWEAPON": "weapon_drawn", "ASSESSTHREAT": "threatened"}
 
@@ -641,7 +642,7 @@ class TalkDesk:
         if squad or beast is not None:
             return  # carried out already (an order is in their memories), no answer is asked
         if to is None:
-            self._spawn(self.link.send(ChatStatusCmd(status="notice", detail="Рядом некому ответить")))
+            self._spawn(self.link.send(ChatStatusCmd(status="notice", detail=notice("no_listener"))))
             return
         if self._refused(to.id):
             return
@@ -736,7 +737,7 @@ class TalkDesk:
             return  # the hero turned to someone else meanwhile
         if self._refused(npc):
             return
-        body = POSTURE_OPTIONS[choice].ru if choice else None
+        body = POSTURE_OPTIONS[choice].text if choice else None
         self.dialogue.say_as_player(npc, text, overlay=choice not in (None, "listen"), body=body)
 
     async def _snapshot(self, npc: str) -> None:
@@ -819,16 +820,17 @@ class TalkDesk:
             return (entry.name if entry is not None else "") or (card.name if card else "") or who
 
         npc_name = name(npc)
-        detail = f"{npc_name} не хочет говорить"
         if reason is not None:
             crime = reason.crime
-            victim = str(crime.get("victim") or crime.get("owner") or "неизвестно")
+            victim = crime.get("victim") or crime.get("owner")
             log.info(
                 "talk refused npc=%s (%s) crime=%s kind=%s victim=%s role=%s reaction=%s",
                 npc, npc_name, crime["id"], crime.get("kind"), victim, reason.role, reason.reaction,
             )
-            detail += f": знает об убийстве. Жертва: {name(victim)}"
+            victim_name = name(str(victim)) if victim else notice("unknown_victim")
+            detail = notice("murder", npc=npc_name, victim=victim_name)
         else:
+            detail = notice("refused", npc=npc_name)
             log.info("talk refused npc=%s (%s)", npc, npc_name)
         self._spawn(self.link.send(ChatStatusCmd(npc=npc, status="notice", detail=detail)))
         self._spawn(self._soft(npc, "say_svm", svm="NOTNOW", overlay=True))
@@ -909,7 +911,7 @@ class TalkDesk:
             return
         if not talk.walked_off and self.dialogue.speaking(talk.npc):
             talk.walked_off = True
-            self.dialogue.note(talk.npc, "Герой ушёл, не дослушав тебя")
+            self.dialogue.note(talk.npc, "The hero walked away before you finished speaking")
         if self.clock() - talk.last_at >= self.end_silence_s:
             self._end("walked_away")
 
@@ -920,9 +922,9 @@ class TalkDesk:
         log.info("conversation with %s over: %s", talk.npc, why)
         self.journal.add("talk_end", npc=talk.npc, name=talk.name, reason=why)
         if why == "walked_away" and not talk.walked_off:
-            self.dialogue.note(talk.npc, "Герой ушёл, разговор закончился")
+            self.dialogue.note(talk.npc, "The hero walked away and the conversation ended")
         elif why == "switched":
-            self.dialogue.note(talk.npc, f"Герой отвернулся от тебя и заговорил с другим: {other}")
+            self.dialogue.note(talk.npc, f"The hero turned away from you and started talking to {other}")
         self.free(talk.npc, "listen")
         self.free(talk.npc, "walk")
         if self.planner is not None:
@@ -949,7 +951,7 @@ class TalkDesk:
         if now - self._noted.get((npc, kind), float("-inf")) < NOTE_EVERY_S:
             return
         self._noted[(npc, kind)] = now
-        whom = "тебя" if detail in (None, "you") else ("героя" if detail == "PLAYER" else detail)
+        whom = "you" if detail in (None, "you") else ("the hero" if detail == "PLAYER" else detail)
         self.dialogue.note(npc, HERO_ACTS[kind].format(detail=whom))
 
     def _spawn(self, coro: Coroutine[Any, Any, Any]) -> None:

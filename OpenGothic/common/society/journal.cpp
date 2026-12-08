@@ -135,13 +135,11 @@ void append(std::string& out, Sim& sim) {
     out += moving ? ",1," : ",0,";
     clean(out,w.points.name[s.place[i]]);
     out += ',';
-    std::array<float,3> at = w.points.pos[s.place[i]];
+    const auto at = position(sim,i);
     if(moving) {
       clean(out,w.points.name[s.dest[i]]);
       out += ',';
       minutes(out,s.arrive[i]-start);
-      const Time span = s.arrive[i]-s.depart[i];
-      at = sim.paths.along(s.place[i],s.dest[i],span>0 ? double(s.now-s.depart[i])/double(span) : 1.0);
       } else {
       out += "-,-";
       }
@@ -161,16 +159,17 @@ void append(std::string& out, Sim& sim) {
       if(s.mode[i]!=uint8_t(Mode::Chosen)) {
         out += ",routine,-";
         } else {
+        const auto* act = chosenActivity(s,i);
         out += ",need,";
-        out += w.config.objectKinds.id[s.actKind[i]];
+        out += w.config.objectKinds.id[act->kind];
         out += ':';
-        if(OptionType(s.actType[i])==OptionType::Object) {
-          const auto& vob = w.objects.vob[s.actObject[i]];
+        if(OptionType(act->type)==OptionType::Object) {
+          const auto& vob = w.objects.vob[act->object];
           if(vob.empty())
-            out += "#"+std::to_string(s.actObject[i]); else
+            out += "#"+std::to_string(act->object); else
             clean(out,vob);
           } else {
-          clean(out,w.points.name[s.actPoint[i]]);
+          clean(out,w.points.name[act->point]);
           }
         }
       }

@@ -57,6 +57,37 @@ character-tool body install ./staged ./test-content
 
 Для одетого героя задайте `RIG=1` при `create`. Шаг создаёт `body.blend` и сохраняет выбор рига в `landmarks.json`. В `outfit` список деталей передаётся одним аргументом в порядке сборки, по умолчанию это `trousers,boots`. Из `outfit.blend` шаг `export` пишет части в NPZ и риг в `rig.json`. Шаг `write` собирает записи MDM/MDH, таблицу ригов и материалы в `staged`. Последним аргументом можно задать цвет шеи, например `'#8a604a'`. При установке `--dry` показывает изменения, а `--models-only` использует уже подготовленные материалы целевого каталога.
 
+### Конвейер тел нового поколения (NVIDIA SOMA-X + Tripo 3.5)
+
+Для сборки высокополигональных тел и одежды на 110-костном риге `HUM_RIG_SOMA` (33 twist-кости + Dual-Quaternion Skinning в OpenGothic) используются модули `character_tool.body.soma.*`. Предпосылки: ассеты NVIDIA SOMA-X (`Apache 2.0`: `SOMA_neutral.npz`, `SOMA_template_rig.usda`, `SOMA_procedural_transforms.json`) в `~/.local/share/gothic-ai/soma-x/assets/`, сканы Tripo 3.5 (`naked/model.glb`, `outfit/model.glb`), Blender 5.x и кэш базы игры (`HUMANS.MDH.json`, `HUM_BODY_NAKED0.MDM.json`).
+
+```sh
+# 1. Подгонка SOMA-X PCA + поза рук + применение архетипа пропорций (по умолчанию gothic_male_hero)
+PYTHONPATH=character-tool/src uv run --with numpy --with scipy --with trimesh --with pillow \
+  python3 -m character_tool.body.soma.soma_fit \
+  --naked ~/.local/share/gothic-ai/soma-x/hero-body-tripo/naked/model.glb \
+  --outfit ~/.local/share/gothic-ai/soma-x/hero-body-tripo/outfit_v9/model.glb \
+  --out ~/.local/share/gothic-ai/soma-x/hero-run-1 --archetype gothic_male_hero
+
+# 2. Извлечение одежды по цилиндрическим осям рук, ретопология (~40k тр.), перенос raw-весов и 4K Cycles bake
+blender -b --python character-tool/src/character_tool/body/soma/soma_blender_bake.py -- \
+  ~/.local/share/gothic-ai/soma-x/hero-run-1 --tex-size 4096 --outfit-tris 40000
+
+# 3. Умный перенос весов одежды + авто-блокировка металла + иерархический топ-4 + 6-позный DQS-аудит/подгиб + экспорт MDM/MDH/DDS
+PYTHONPATH=character-tool/src uv run --with numpy --with pillow --with scipy \
+  python3 -m character_tool.body.soma.soma_export \
+  --run ~/.local/share/gothic-ai/soma-x/hero-run-1 \
+  --mdh "$OPENGOTHIC_BASE/models/HUMANS.MDH.json" \
+  --orig-mdm "$OPENGOTHIC_BASE/models/HUM_BODY_NAKED0.MDM.json" \
+  --head-skin ~/.local/share/gothic-ai/content/materials/head/skin.dds \
+  --out ~/.local/share/gothic-ai/soma-x/hero-run-1/staged --archetype gothic_male_hero
+
+# 4. Установка в изолированный тестовый контент (активный контент не трогается)
+character-tool body install ~/.local/share/gothic-ai/soma-x/hero-run-1/staged ./test-content
+```
+
+Ключи: `--archetype gothic_male_hero|gothic_male_standard|gothic_male_heavy|none`, `--skip-skin-bake`, `--reuse-outfit` (пересчитывает raw-веса и вырез кожи поверх сохранённой сетки и 4K-карт), `--skip-dds`, `--no-auto-tuck`; в движке `OPENGOTHIC_SKIN_DQS=0` возвращает LBS. Подробное описание и журнал — в [исследовании пайплайна тел](../reports/content/2026-12-07-body-pipeline-research/README.md#как-работает-сейчас).
+
 | Команда | Программа и данные |
 |---|---|
 | `character-tool head ./recipe --work ./work --content ./out` | `head --help` показывает параметры самого `head/build_head.py`. Сборщик читает `npc.json`, листы видов и плотные модели. Ему нужны Blender/MPFB, отдельные Python-окружения MPFB и MediaPipe и `texpack`. Выход включает `head.glb`, `head.face.json`, `head.frame.json`, `head.groom` и материалы. |

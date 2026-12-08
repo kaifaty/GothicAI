@@ -41,6 +41,10 @@
 #      BUMP_REACTIONS optional initial GAME bump_reactions setting (0 or 1): controller bump signal and reaction
 #      WALL_REACH optional initial GAME wall_reach setting (0 or 1): hands to the wall ahead, the stand when pressed
 #      RAGDOLL_BRACE optional initial GAME ragdoll_brace setting (0 or 1): the protective fall of a knockdown
+#      HIGH_FALL_RAGDOLL optional initial GAME high_fall_ragdoll setting (0 or 1): >5 m human fall into RagdollFall
+#      TRAVERSAL    optional initial GAME traversal setting (0 or 1): hero vault/mantle/climb with Motion Warping
+#      PARKOUR_SKILLPACKS optional initial GAME parkour_skillpacks setting (0 or 1): Layer 5 Push-Recovery (90..450 N*s)
+#      MOTION_MATCHING optional initial GAME motion_matching setting (0 or 1): Layer 2A X-SOMA Motion Matching locomotion
 #      FURNITURE_PARTS optional initial GAME furniture_parts setting (0 or 1)
 #      ARROW_STICKING optional initial GAME arrow_sticking setting (0 or 1), before world loading
 #      PHYSICS_NOISE optional initial GAME physics_noise setting (0 or 1), before world loading
@@ -104,6 +108,10 @@ NAME="$(basename "$SCEN" .bench)"
 if [[ -z "${TIMEOUT:-}" ]]; then
   SCEN_TIMEOUT="$(awk '$1 == "#" && $2 == "@timeout" { print $3; exit }' "$SCEN")"
   [[ -z "$SCEN_TIMEOUT" ]] || export TIMEOUT="$SCEN_TIMEOUT"
+fi
+if [[ -z "${WORLD:-}${SAVE:-}" ]]; then
+  SCEN_WORLD="$(awk '$1 == "#" && $2 == "@world" { print $3; exit }' "$SCEN")"
+  [[ -z "$SCEN_WORLD" ]] || export WORLD="$SCEN_WORLD"
 fi
 if [[ -z "${BENCH_HEADLESS+x}" ]]; then
   BENCH_HEADLESS=0
@@ -310,7 +318,7 @@ musicVolume=${MUSIC:-0}
 musicEnabled=$([[ "${MUSIC:-0}" == 0 || "${MUSIC:-0}" == 0.0 ]] && echo 0 || echo 1)
 worldSounds=${WORLD_SOUNDS:-1}
 EOF
-if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIRTH_GUARD:-}${RAGDOLL_BRACE:-}${BUMP_REACTIONS:-}${WALL_REACH:-}${WALL_STOP:-}${FURNITURE_PARTS:-}${ARROW_STICKING:-}${PHYSICS_NOISE:-}${DESTRUCTION:-}${BUOYANCY:-}${CLOTH:-}${ITEM_WAKE:-}${PLACED_ITEMS:-}${BODY_IMPACT_DAMAGE:-}${BODY_TRACES:-}${BLOOD:-}${STATIC_COLLISION_SPLIT:-}${CHARACTER_VIRTUAL:-}${NPC_CHARACTER_VIRTUAL:-}${MONSTER_CHARACTER_VIRTUAL:-}${MELEE_BLADE_SHADOW:-}${MELEE_PHYSICS_HITS:-}${MELEE_POSTURE:-}${MELEE_REACTIONS:-}${MELEE_DOWN_TACTICS:-}${MELEE_HITSTOP:-}${MELEE_STAMINA:-}${MELEE_PARRY:-}${MELEE_PARRY_AI:-}${MELEE_AI_DODGE:-}${MELEE_AI_CHARGE:-}${MELEE_STAGGER:-}${MELEE_BEAST_POISE:-}${MELEE_BACKSTAB:-}${MELEE_DODGE:-}${MELEE_CHARGE:-}${MELEE_HEAL_INTERRUPT:-}${MELEE_USE_IN_HAND:-}${FOOD_OVER_TIME:-}" ]]; then
+if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIRTH_GUARD:-}${RAGDOLL_BRACE:-}${HIGH_FALL_RAGDOLL:-}${TRAVERSAL:-}${PARKOUR_SKILLPACKS:-}${MOTION_MATCHING:-}${BUMP_REACTIONS:-}${WALL_REACH:-}${WALL_STOP:-}${FURNITURE_PARTS:-}${ARROW_STICKING:-}${PHYSICS_NOISE:-}${DESTRUCTION:-}${BUOYANCY:-}${CLOTH:-}${ITEM_WAKE:-}${PLACED_ITEMS:-}${BODY_IMPACT_DAMAGE:-}${BODY_TRACES:-}${BLOOD:-}${STATIC_COLLISION_SPLIT:-}${CHARACTER_VIRTUAL:-}${NPC_CHARACTER_VIRTUAL:-}${MONSTER_CHARACTER_VIRTUAL:-}${MELEE_BLADE_SHADOW:-}${MELEE_PHYSICS_HITS:-}${MELEE_POSTURE:-}${MELEE_REACTIONS:-}${MELEE_DOWN_TACTICS:-}${MELEE_HITSTOP:-}${MELEE_STAMINA:-}${MELEE_PARRY:-}${MELEE_PARRY_AI:-}${MELEE_AI_DODGE:-}${MELEE_AI_CHARGE:-}${MELEE_STAGGER:-}${MELEE_BEAST_POISE:-}${MELEE_BACKSTAB:-}${MELEE_DODGE:-}${MELEE_CHARGE:-}${MELEE_HEAL_INTERRUPT:-}${MELEE_USE_IN_HAND:-}${FOOD_OVER_TIME:-}" ]]; then
   printf '\n[GAME]\n' >>"$RUN/Gothic.ini"
   if [[ -n "${MOVABLE_VOBS:-}" ]]; then
     [[ "$MOVABLE_VOBS" == 0 || "$MOVABLE_VOBS" == 1 ]] || { echo "MOVABLE_VOBS must be 0 or 1" >&2; exit 2; }
@@ -331,6 +339,22 @@ if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIR
   if [[ -n "${RAGDOLL_BRACE:-}" ]]; then
     [[ "$RAGDOLL_BRACE" == 0 || "$RAGDOLL_BRACE" == 1 ]] || { echo "RAGDOLL_BRACE must be 0 or 1" >&2; exit 2; }
     printf 'ragdoll_brace=%s\n' "$RAGDOLL_BRACE" >>"$RUN/Gothic.ini"
+  fi
+  if [[ -n "${HIGH_FALL_RAGDOLL:-}" ]]; then
+    [[ "$HIGH_FALL_RAGDOLL" == 0 || "$HIGH_FALL_RAGDOLL" == 1 ]] || { echo "HIGH_FALL_RAGDOLL must be 0 or 1" >&2; exit 2; }
+    printf 'high_fall_ragdoll=%s\n' "$HIGH_FALL_RAGDOLL" >>"$RUN/Gothic.ini"
+  fi
+  if [[ -n "${TRAVERSAL:-}" ]]; then
+    [[ "$TRAVERSAL" == 0 || "$TRAVERSAL" == 1 ]] || { echo "TRAVERSAL must be 0 or 1" >&2; exit 2; }
+    printf 'traversal=%s\n' "$TRAVERSAL" >>"$RUN/Gothic.ini"
+  fi
+  if [[ -n "${PARKOUR_SKILLPACKS:-}" ]]; then
+    [[ "$PARKOUR_SKILLPACKS" == 0 || "$PARKOUR_SKILLPACKS" == 1 ]] || { echo "PARKOUR_SKILLPACKS must be 0 or 1" >&2; exit 2; }
+    printf 'parkour_skillpacks=%s\n' "$PARKOUR_SKILLPACKS" >>"$RUN/Gothic.ini"
+  fi
+  if [[ -n "${MOTION_MATCHING:-}" ]]; then
+    [[ "$MOTION_MATCHING" == 0 || "$MOTION_MATCHING" == 1 ]] || { echo "MOTION_MATCHING must be 0 or 1" >&2; exit 2; }
+    printf 'motion_matching=%s\n' "$MOTION_MATCHING" >>"$RUN/Gothic.ini"
   fi
   if [[ -n "${BUMP_REACTIONS:-}" ]]; then
     [[ "$BUMP_REACTIONS" == 0 || "$BUMP_REACTIONS" == 1 ]] || { echo "BUMP_REACTIONS must be 0 or 1" >&2; exit 2; }
@@ -499,6 +523,11 @@ BACKGROUND=1
 if [[ "$NAME" == streaming-flythrough ]]; then
   export OPENGOTHIC_FRAME_PROFILE="$OUT/frameprofile.csv" OPENGOTHIC_BENCH_VISIBLE=1 OPENGOTHIC_LOADPROBE=1
   BACKGROUND=0
+fi
+# The population scale probes read their frame zones headless; the build already has FRAME_PROFILE=ON
+# by the society-npc-* name in scripts/ryzen.sh.
+if [[ "$NAME" == society-npc-* ]]; then
+  export OPENGOTHIC_FRAME_PROFILE="$OUT/frameprofile.csv"
 fi
 GAME_RC=0
 RUN_MODE=window

@@ -203,18 +203,23 @@ std::map<std::string,std::shared_ptr<Visual>> layerVisuals(const WorldData::Data
     };
   visitVobs(data.vobs,baseVisual);
   visitVobs(context.removed,baseVisual);
-  if(fs::exists(base/"meshes/meshes.json")) {
-    auto index=layerIndex(base/"meshes/meshes.json");
+  const fs::path baseAssets = (!fs::exists(base/"meshes/meshes.json") &&
+                               !fs::exists(base/"models/models.json") &&
+                               (fs::exists(base/"content/meshes/meshes.json") ||
+                                fs::exists(base/"content/models/models.json")))
+                                ? (base/"content") : base;
+  if(fs::exists(baseAssets/"meshes/meshes.json")) {
+    auto index=layerIndex(baseAssets/"meshes/meshes.json");
     if(index.HasMember("meshes") && index["meshes"].IsObject())
       for(const auto& entry:index["meshes"].GetObject())
-        if(entry.value.IsString() && fs::is_regular_file(base/"meshes"/entry.value.GetString()))
+        if(entry.value.IsString() && fs::is_regular_file(baseAssets/"meshes"/entry.value.GetString()))
           staticVisual(meshKey(entry.name.GetString()));
     }
-  if(fs::exists(base/"models/models.json")) {
-    auto index=layerIndex(base/"models/models.json");
+  if(fs::exists(baseAssets/"models/models.json")) {
+    auto index=layerIndex(baseAssets/"models/models.json");
     if(index.HasMember("files") && index["files"].IsObject())
       for(const auto& entry:index["files"].GetObject()) {
-        if(!entry.value.IsString() || !fs::is_regular_file(base/"models"/entry.value.GetString())) continue;
+        if(!entry.value.IsString() || !fs::is_regular_file(baseAssets/"models"/entry.value.GetString())) continue;
         std::string name(entry.name.GetString(),entry.name.GetStringLength());
         for(auto& c:name) c=char(std::toupper(uint8_t(c)));
         const auto ext=fs::path(name).extension().string();
@@ -659,6 +664,16 @@ Result applyFile(WorldData::Data& data, Context& context, const fs::path& baseRo
   catch(const std::exception& e) { error({},e); }
   return result;
   }
+fs::path baseRootFromWorldDir(const fs::path& baseWorldDir) {
+  auto clean = baseWorldDir.lexically_normal();
+  if(clean.filename().empty() && clean.has_parent_path())
+    clean = clean.parent_path();
+  const auto worldsDir = clean.parent_path();
+  const auto contentOrBase = worldsDir.parent_path();
+  if(worldsDir.filename()=="worlds" && contentOrBase.filename()=="content")
+    return contentOrBase.parent_path();
+  return contentOrBase;
+  }
 } // namespace
 
 bool isAdded(const asset::VirtualObject& vob) {
@@ -694,7 +709,7 @@ Result apply(WorldData::Data& data,const fs::path& baseWorldDir,const fs::path& 
   context.particleNames=std::move(particleNames);
   context.ownMeshes = ownMeshes;
   for(const auto& file:files) {
-    const auto result=applyFile(data,context,baseWorldDir.parent_path().parent_path(),file,worldContentDir.parent_path().parent_path());
+    const auto result=applyFile(data,context,baseRootFromWorldDir(baseWorldDir),file,worldContentDir.parent_path().parent_path());
     if(result.errors.empty())
       Tempest::Log::i("vob layer: ",file.string(),": applied added=",result.added," removed=",result.removed," moved=",result.moved," lit=",result.lit," visual=",result.swapped);
     else
@@ -714,9 +729,9 @@ Result check(const fs::path& baseWorldDir,const fs::path& file,GameHost::Particl
   context.particleNames=std::move(particleNames);
   for(const auto& previous:layerFiles(world)) {
     if(previous.filename()>=file.filename()) break;
-    applyFile(data,context,baseWorldDir.parent_path().parent_path(),previous,contentRoot);
+    applyFile(data,context,baseRootFromWorldDir(baseWorldDir),previous,contentRoot);
     }
-  auto result=applyFile(data,context,baseWorldDir.parent_path().parent_path(),file,contentRoot);
+  auto result=applyFile(data,context,baseRootFromWorldDir(baseWorldDir),file,contentRoot);
   result.errors.insert(result.errors.end(),context.particleErrors.begin(),context.particleErrors.end());
   return result;
   }
@@ -732,4 +747,14 @@ Result readTree(std::vector<Vob>& tree, const fs::path& baseRoot, const fs::path
   return result;
   }
 
+fs::path baseRootFromWorldDir(const fs::path& baseWorldDir) {
+  auto clean = baseWorldDir.lexically_normal();
+  if(clean.filename().empty() && clean.has_parent_path())
+    clean = clean.parent_path();
+  const auto worldsDir = clean.parent_path();
+  const auto contentOrBase = worldsDir.parent_path();
+  if(worldsDir.filename()=="worlds" && contentOrBase.filename()=="content")
+    return contentOrBase.parent_path();
+  return contentOrBase;
+  }
 } // namespace VobLayer

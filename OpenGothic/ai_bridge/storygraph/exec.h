@@ -41,7 +41,7 @@ class Interpreter final {
     // Verified authored roots reject any nested script that cannot run as a program or a native override.
     bool allowUnresolvedScriptCalls = true;
 
-    // a line of its own (Step::Say with text): the speaker's symbol and the text in the game codepage -> the id
+    // a line of its own (Step::Say with text): the speaker's symbol and UTF-8 subtitle -> the id
     // of a line AI_Output plays; empty if it can't be had. Original lines need nothing.
     std::function<std::string(const std::string& npc, const std::string& text)> ownLine;
     // a Choice or ClearChoices step: the dialog that runs offers it or clears its choices; false if there is no

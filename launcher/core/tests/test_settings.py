@@ -21,6 +21,7 @@ def test_missing_files_mean_defaults(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="file modes and a POSIX path; Windows: test_windows.py")
 def test_saved_settings_load_back_and_keys_stay_in_their_own_file(tmp_path):
+    (tmp_path / "secrets.toml").write_text('tripo_api_key = "tripo-secret"\n')
     config = Config.load(tmp_path)
     config.set("game.dir", "/games/Gothic II")
     config.set("tts.original_voices", "false")
@@ -35,6 +36,8 @@ def test_saved_settings_load_back_and_keys_stay_in_their_own_file(tmp_path):
     assert again.settings.llm.body_policy == "service"
     assert str(again.settings.llm.body_net) == "/nets/p30.bodynet"
     assert again.secrets.inworld_api_key == "iw-secret"
+    assert again.secrets.tripo_api_key == "tripo-secret"
+    assert "tripo-secret" not in again.show()
     assert "iw-secret" not in config.settings_path.read_text()
     assert stat.S_IMODE(config.secrets_path.stat().st_mode) == 0o600
     assert tomllib.loads(config.settings_path.read_text())["game"]["dir"] == "/games/Gothic II"

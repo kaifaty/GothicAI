@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from .contracts import carried
 from .game import GameError, GameLink
+from .gamedata import script_symbol
 from .journal import Journal
 from .llm import Tool, ToolCall
 from .memory import MemoryStore
@@ -54,8 +55,8 @@ SHOWN_ITEMS = 15  # things of a chest in the situation
 # back from the chest, it goes on with what it went for (a give, a deal), the note of what it found before
 # 2026-10-14 Lobart, back with the clothes he had agreed to sell, gave them away (give_item): the deal it is
 BACK = (
-    "[Ты вернулся от сундука. Продолжай разговор с героем. Ходил за вещью для сделки — предложи сделку "
-    "сейчас (propose_deal), а не отдавай даром.]"
+    "[You are back from the chest. Continue the conversation with the hero. If you fetched something for "
+    "a deal, use propose_deal now.]"
 )
 
 Items = dict[str, tuple[int, str]]  # item -> (count, name)
@@ -65,8 +66,8 @@ _MOVES = {
     "items": {
         "type": "object",
         "properties": {
-            "item": {"type": "string", "description": "идентификатор предмета, например ITRW_BOW_L_01"},
-            "count": {"type": "integer", "description": "сколько, не меньше 1"},
+            "item": {"type": "string", "description": "Item ID, for example ITRW_BOW_L_01"},
+            "count": {"type": "integer", "description": "Quantity, at least 1"},
         },
         "required": ["item", "count"],
         "additionalProperties": False,
@@ -75,18 +76,18 @@ _MOVES = {
 
 CHEST_TOOL = Tool(
     CHEST,
-    "Достать вещи из своего сундука или положить в него (твои сундуки и что в них, насколько ты знаешь, — "
-    "в обстановке). Тело сходит к сундуку после твоей реплики, откроет его и закроет; достанное будет у "
-    "тебя в инвентаре — потом его можно отдать герою или предложить в сделке. Скажи, что идёшь за этим. "
-    "Ненужный список — пустой.",
+    "Take items from your chest or put inventory items into it. Your situation lists the chests "
+    "and their contents as you remember them. Tell the hero you are going. After you speak, you will "
+    "go to the chest, open it and close it. Retrieved items can then be given or traded. "
+    "Use an empty list for the unused direction.",
     {
         "type": "object",
         "properties": {
-            "take": {**_MOVES, "description": "что достать из сундука"},
-            "put": {**_MOVES, "description": "что положить в сундук из своего инвентаря"},
+            "take": {**_MOVES, "description": "Items to take from the chest"},
+            "put": {**_MOVES, "description": "Items to put in from your inventory"},
             "chest": {
                 "type": ["string", "null"],
-                "description": "id сундука, если их у тебя несколько; null — ближайший",
+                "description": "Chest ID if you have several. Use null for the nearest.",
             },
         },
         "required": ["take", "put", "chest"],
@@ -95,9 +96,9 @@ CHEST_TOOL = Tool(
 )
 
 OWNED = {
-    "owner": "Твой сундук",
-    "key": "Сундук, ключ от которого у тебя",
-    "home": "Сундук там, где ты живёшь",
+    "owner": "Your chest",
+    "key": "The chest you have a key for",
+    "home": "The chest where you live",
 }
 
 
@@ -125,13 +126,6 @@ def items_of(chest: Chest, *, start: bool = False) -> Items:
     return out
 
 
-def listed(items: Items, limit: int = SHOWN_ITEMS) -> str:
-    """«Короткий лук (ITRW_BOW_L_01), Золото (ITMI_GOLD) ×29»."""
-    parts = [f"{name} ({item}){f' ×{count}' if count > 1 else ''}" for item, (count, name) in items.items()]
-    more = f" и ещё {len(parts) - limit}" if len(parts) > limit else ""
-    return ", ".join(parts[:limit]) + more
-
-
 def parse_moved(detail: str | None) -> tuple[dict[str, int], dict[str, int]]:
     """What the bridge says moved: "took=ITEM:N,…;put=ITEM:N,…"."""
     took: dict[str, int] = {}
@@ -156,6 +150,7 @@ class ChestDesk:
         memory: MemoryStore,
         *,
         places: PlaceBook | None = None,
+        item_labels: Mapping[str, str] | None = None,
         journal: Journal | None = None,
         crimes: Crimes | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -163,6 +158,7 @@ class ChestDesk:
         self.link = link
         self.memory = memory
         self.places = places
+        self.item_labels = item_labels or {}
         self.journal = journal or Journal()
         self.crimes = crimes
         self.npc_suspect: Callable[..., list[Mapping[str, Any]]] | None = None
@@ -262,20 +258,34 @@ class ChestDesk:
             k = known.get(c.id) or Known(c.id)
             where = self._where(c)
             key = c.has_key and c.why != "key"  # «ключ от которого у тебя» says it already
-            lock = (", заперт, ключ у тебя" if key else ", заперт") if c.locked else ""
+            lock = (", locked, you have the key" if key else ", locked") if c.locked else ""
             ids = f"; id {c.id}" if len(found) > 1 else ""
             inside = (
-                f"В нём, насколько ты знаешь: {listed(k.items)}."
+                f"As far as you know, it contains: {self._listed(k.items)}."
                 if k.items
-                else "Он пуст, насколько ты знаешь."
+                else "As far as you know, it is empty."
             )
             lines.append(f"{OWNED[c.why]} — {where}{lock}{ids}. {inside}")
         return "\n".join(lines)
 
+    def _label(self, item: str, local_name: str) -> str:
+        return self.item_labels.get(script_symbol(item)) or local_name or item
+
+    def _listed(self, items: Items) -> str:
+        parts = []
+        for item, (count, name) in items.items():
+            label = self._label(item, name)
+            parts.append(f"{label} ({item})" + (f" ×{count}" if count > 1 else ""))
+            if len(parts) == SHOWN_ITEMS:
+                break
+        if len(items) > SHOWN_ITEMS:
+            parts.append(f"{len(items) - SHOWN_ITEMS} more")
+        return ", ".join(parts)
+
     def _where(self, c: Chest) -> str:
         place = self.places.of(c.waypoint) if self.places is not None else None
-        far = f"в {max(1, round(c.distance / 100))} м отсюда"
-        return f"{place.where_ru}, {far}" if place is not None else far
+        far = f"{max(1, round(c.distance / 100))} m away"
+        return f"{place.where_en or place.where_ru}, {far}" if place is not None else far
 
     all_tools: tuple[Tool, ...] = (CHEST_TOOL,)
 
@@ -292,25 +302,26 @@ class ChestDesk:
         cached = self._chests.get(npc)
         found = cached[1] if cached is not None else []
         if not found:
-            return ToolOutcome("Отклонено: у тебя нет сундука.", "rejected")
+            return ToolOutcome("Rejected: you have no chest.", "rejected")
         want = str(call.arguments.get("chest") or "").strip().upper()
         chest = next((c for c in found if c.id == want), None) if want else found[0]
         if chest is None:
             return ToolOutcome(
-                f"Отклонено: нет у тебя сундука {want}; твои: {', '.join(c.id for c in found)}.", "rejected"
+                f"Rejected: {want} is not your chest. Your chests: {', '.join(c.id for c in found)}.",
+                "rejected",
             )
         take, why = self._moves(
-            call.arguments.get("take"), self.known(npc).get(chest.id, Known(chest.id)).items, "в сундуке"
+            call.arguments.get("take"), self.known(npc).get(chest.id, Known(chest.id)).items, "in the chest"
         )
         if take is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
-        put, why = self._moves(call.arguments.get("put"), carried(snap), "у тебя в инвентаре")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
+        put, why = self._moves(call.arguments.get("put"), carried(snap), "in your inventory")
         if put is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         if not take and not put:
-            return ToolOutcome("Отклонено: ни что достать, ни что положить.", "rejected")
+            return ToolOutcome("Rejected: choose items to take or put in.", "rejected")
         if npc in self._going:
-            return ToolOutcome("Ты уже идёшь к сундуку.", "accepted")
+            return ToolOutcome("You are already walking to the chest.", "accepted")
         self._going.add(npc)
         args = {"chest": chest.id, "take": take, "put": put}
         log.info("%s goes to its chest %s: %s", npc, chest.id, args)
@@ -319,10 +330,9 @@ class ChestDesk:
         dialogue.after_speech(
             conv, lambda: self._go(dialogue, conv, chest.id, take, put, back=near), then=BACK, kind=CHEST
         )
-        return ToolOutcome("Принято: сходишь к сундуку после реплики.", "accepted")
+        return ToolOutcome("Accepted: you will go to the chest after speaking.", "accepted")
 
-    @staticmethod
-    def _moves(raw: Any, have: Items, where: str) -> tuple[list[dict[str, Any]] | None, str]:
+    def _moves(self, raw: Any, have: Items, where: str) -> tuple[list[dict[str, Any]] | None, str]:
         """The things to move, each in `have` as many as asked; or why not."""
         out: dict[str, int] = {}
         for m in raw or []:
@@ -333,9 +343,9 @@ class ChestDesk:
         for item, count in out.items():
             n, name = have.get(item, (0, item))
             if n == 0:
-                return None, f"{item} нет {where}. Там: {listed(have) or 'пусто'}."
+                return None, f"There is no {item} {where}. Contents: {self._listed(have) or 'empty'}."
             if n < count:
-                return None, f"{name} ({item}) {where} только {n}."
+                return None, f"There are only {n} × {self._label(item, name)} ({item}) {where}."
         return [{"item": i, "count": c} for i, c in out.items()], ""
 
     # --- at the chest ------------------------------------------------------------------------------
@@ -354,18 +364,18 @@ class ChestDesk:
         npc = conv.npc
         try:
             if not await dialogue.borrow_body(conv, CHEST):
-                return "Тело не смогло сходить к сундуку: ты занят", False
+                return "You could not go to the chest because you were busy.", False
             try:
                 res = await self.link.act(npc, "use_chest", chest=chest, take=take, put=put, timeout=CHEST_S)
                 if res.status == "done" and back:
                     await self._back(npc)
             except (GameError, TimeoutError) as err:
-                return f"Не вышло сходить к сундуку: {err or type(err).__name__}", False
+                return f"You could not reach the chest: {err or type(err).__name__}", False
             finally:
                 dialogue.return_body(conv, CHEST)
             if res.status != "done":
                 log.info("%s at its chest %s: %s %s", npc, chest, res.status, res.detail)
-                return f"Не вышло открыть сундук ({res.detail or res.status})", False
+                return f"You could not open the chest ({res.detail or res.status})", False
             return await self.looked(npc, chest, res.detail), True
         finally:
             self._going.discard(npc)
@@ -390,7 +400,7 @@ class ChestDesk:
         took, put = parse_moved(detail)
         now = next((c for c in await self.chests(npc, fresh=True) if c.id == chest), None)
         if generation != self._generation:
-            raise GameError("мир сменился во время осмотра сундука")
+            raise GameError("The world changed while inspecting the chest")
         after = items_of(now) if now is not None else {}
         names = {i: n for i, (_, n) in {**before, **after}.items()}
         missing: dict[str, int] = {}
@@ -402,24 +412,27 @@ class ChestDesk:
         self._learn(npc, Known(chest, after))
 
         def text(moved: dict[str, int]) -> str:
-            return ", ".join(f"{names.get(i, i)}{f' ×{n}' if n > 1 else ''}" for i, n in moved.items())
+            return ", ".join(
+                self._label(item, names.get(item, item)) + (f" ×{count}" if count > 1 else "")
+                for item, count in moved.items()
+            )
 
-        parts = ["Ты сходил к своему сундуку и открыл его"]
+        parts = ["You opened your chest"]
         if took:
-            parts.append(f"достал: {text(took)}")
+            parts.append(f"took out: {text(took)}")
         if put:
-            parts.append(f"положил: {text(put)}")
+            parts.append(f"put in: {text(put)}")
         note = "; ".join(parts) + "."
         if missing:
-            note += f" Из сундука пропало: {text(missing)} — кто-то в нём рылся."
+            note += f" Missing: {text(missing)}. Someone has been through your chest."
             if self.npc_suspect is not None:
                 suspects = self.npc_suspect(
                     npc, chest, missing, waypoint=now.waypoint if now is not None else "",
                 )
                 if suspects:
                     note += (
-                        " Ты вспоминаешь людей рядом около времени пропажи; "
-                        "это подозрение, не доказательство."
+                        " You remember people nearby around the time the items went missing. "
+                        "You have grounds for suspicion but no proof."
                     )
             if self.crimes is not None:
                 suspicions = self.crimes.suspect_chest(
@@ -430,8 +443,8 @@ class ChestDesk:
                 )
                 if any(f.get("suspect") == "PLAYER" for f in suspicions):
                     note += (
-                        " Ты вспоминаешь героя рядом около времени пропажи и подозреваешь его; "
-                        "доказательств нет."
+                        " You remember the hero nearby around the time the items went missing. "
+                        "You suspect him but have no proof."
                     )
         self.journal.add("chest", npc=npc, chest=chest, took=took, put=put, missing=missing)
         log.info("%s at its chest %s: took %s, put %s, missing %s", npc, chest, took, put, missing)

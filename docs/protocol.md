@@ -1,4 +1,4 @@
-# Протокол игра ↔ ИИ-сервер (v65)
+# Протокол игра ↔ ИИ-сервер (v68)
 
 ## Версии
 
@@ -86,6 +86,9 @@
 | v63 | лицо по звуку: `say_face` — дорожка весов 52 форм ARKit к реплике, посчитанная Audio2Face по её звуку | [Лицо по звуку](#лицо-по-звуку-v63) |
 | v64 | `ptt_audio`: живой PCM игрока в немую дорожку речи героя | [Живой голос игрока](#живой-голос-игрока-v64) |
 | v65 | `routine.event_activities` и проверка `start_activity.catalog_only` по загруженному каталогу | [Планировщик NPC](#планировщик-npc-v5) |
+| v66 | проекция модкита: `mod_catalog`, `mod_fact`, поля мод-предметов в `snapshot` (`player.mod_items`, `inventory[].canonical_id/uid/props/ai_tags`) | [Модкит](#модкит-v66) |
+| v67 | базовая цена за единицу в `snapshot.npc.inventory[].value` и `story_state.item_values` | [Сделки](#сделки-v10) |
+| v68 | выбор `WorldPack` в `hello`: `game_id`, `ai_pack`, `ai_overlays[]` для самостоятельных RPG-игр и аддон-оверлеев `<mod>/ai/` | [WorldPack](#worldpack-v68) |
 
 `ProtocolVersion` в мосту отставал от серверного номера на v22 и с v27 снова равен ему.
 
@@ -128,7 +131,7 @@ Native-защитник явно возвращается арбитром с `r
 
 | `type` | Поля | Когда |
 |---|---|---|
-| `hello` | `protocol`, `client`, `codepage`, `body_net` (v54) | сразу после подключения |
+| `hello` | `protocol`, `client`, `codepage`, `body_net` (v54), `game_id`, `ai_pack`, `ai_overlays` (v68) | сразу после подключения |
 | `session` | `branch`, `parent?`, `parent_seq?`, `reason` | ветка игры (см. «Сессии и память»): после `hello` (`reason:"connect"`), после новой игры (`new_game`) и загрузки сохранения (`load`), до `world_loaded` |
 | `world_loaded` | `world` | после подключения, загрузки и смены локации |
 | `loading` | — | перед загрузкой или сменой локации. Все NPC к этому моменту уже отпущены |
@@ -157,7 +160,7 @@ Native-защитник явно возвращается арбитром с `r
 | `follow_ended` | `npc`, `reason` | NPC перестал следовать. `stopped` / `replaced` — по команде. `target_gone` / `target_too_far` (> 60 м) / `timeout` (только если его задали в `follow`) — сам; тогда игра отпускает NPC (`detached`, `reason:"follow_ended"`) |
 
 **Поля `snapshot`:**
-- `npc`: `id`, `name`, `pos[3]`, `rot`, `hp`, `hp_max`, `busy`, `action?`, `following`, `gaze?` (v27), `waypoint?`, `nearest_waypoint?`, `inventory[]` (`item`, `name`, `count`, `equipped`, `mission` — v39, только у предмета миссии `ITEM_MISSION`; не больше 40 предметов);
+- `npc`: `id`, `name`, `pos[3]`, `rot`, `hp`, `hp_max`, `busy`, `action?`, `following`, `gaze?` (v27), `waypoint?`, `nearest_waypoint?`, `inventory[]` (`item`, `name`, `count`, `value` — цена за штуку в золоте (v67), `equipped`, `mission` — v39, только у предмета миссии `ITEM_MISSION`; не больше 40 предметов);
 - `player`: `name`, `pos[3]`, `ahead[2]?` и `right[2]?` (v32: куда он смотрит, `x` и `z`, и вправо от него, как на экране), `distance`, `guild`, `hp`, `hp_max`, `armor?`, `melee?`, `ranged?`;
 - `nearby_waypoints[]`: до 6 вейпоинтов в радиусе 20 м;
 - `nearby_npcs[]`: до 8 NPC в радиусе 15 м (`id`, `name`, `distance`, `guild`, `dead`), без самого NPC и игрока.
@@ -325,7 +328,7 @@ runtime fallback даёт `reason:"policy_fallback:<reason>"`, ошибка по
 | `engraving`, `icon` | абсолютные пути к `engraving.jpg` и `icon.png`: файл достижения, иначе файл его категории из `assets/feats/categories/<category>/` |
 | `epilogue` | текст эпилога, только если в его ветке есть `feat_epilogue_shown` |
 
-Пустая строка означает «нет»: отсутствующий файл даёт пустой путь, отсутствующий или ещё не показанный эпилог — пустой `epilogue`. Непоказанные эпилоги не передаются. Тексты в JSON — UTF-8; мост переводит их через `TextCodec::fromUtf8`, пути сохраняет как `std::string`.
+Пустая строка означает «нет»: отсутствующий файл даёт пустой путь, отсутствующий или ещё не показанный эпилог — пустой `epilogue`. Непоказанные эпилоги не передаются. И тексты JSON, и пути доступны игре в UTF-8.
 
 С v57 у развилки есть `ends` — список концов других судеб; по умолчанию он пуст. Конец из факта `fate_end` включается в ту же развилку (ключ `(common, cutoff)`), что и достижения его ветки, только если хотя бы одно её достижение, в том числе унаследованная копия, вошло в `feats` этой развилки: его нет в текущей ветке. Смерть без таких достижений не передаётся. Конец текущей ветки не попадает ни в `fate`, ни в `others`.
 
@@ -338,7 +341,7 @@ runtime fallback даёт `reason:"policy_fallback:<reason>"`, ошибка по
 | `name` | отображаемое имя убийцы, может быть пустым |
 | `chapter`, `day` | глава и игровой день конца игры, целые числа |
 
-Концы идут по времени записи факта. Один и тот же факт с одинаковыми `created` и содержимым в нескольких ветках-копиях даёт один конец. Мост переводит `title`, `text` и `name` через `TextCodec::fromUtf8`; отсутствующее поле `ends` оставляет список пустым.
+Концы идут по времени записи факта. Один и тот же факт с одинаковыми `created` и содержимым в нескольких ветках-копиях даёт один конец. Мост сохраняет UTF-8 в полях `title`, `text` и `name`. При отсутствии `ends` список пуст.
 
 Страница вызывает `AiBridge::requestChronicle(callback)` из главного потока. Ответ с совпадающим `req` вызывает callback в главном потоке игры; без связи callback сразу получает пустые данные. Данные собирает `fates.py`, консольная команда сервера `fates` печатает судьбу и развилки с названиями и открытыми эпилогами, а под развилкой — вид конца, имя судьбы и итоговую строку. Отрисовка страницы в этот контракт не входит.
 
@@ -366,7 +369,7 @@ runtime fallback даёт `reason:"policy_fallback:<reason>"`, ошибка по
 
 Итог записывается фактом `fate_end`: `kind`, `killer`, `name`, `title`, `text`, `best`, `chapter`, `day`, `fallback` (булево). Повтор в той же ветке читает этот факт без модели; загрузка раннего сейва создаёт ветку без прежнего итога. `collect_fates` не показывает окончания других судеб.
 
-`AiBridge::requestFateCard(kind, killer, name, callback)` переводит имя из кодовой страницы игры в UTF-8. `parseFateCard` переводит названия и строки ответа обратно через `TextCodec::fromUtf8`, пути картинок сохраняет без перевода. Совпадающий `req` вызывает callback в главном потоке, как у `requestChronicle`; без связи callback сразу получает `FateCard{off=true}`, при разрыве — все ожидающие. Карту рисует `ai_bridge/fateend.*` ([achievements.md](achievements.md#как-работает-сейчас)); `fate_end` игра шлёт через 4 с после смерти героя, по ключу карты гнева и вместо `exitsession` финала.
+`AiBridge::requestFateCard(kind, killer, name, callback)` передаёт имя в UTF-8. `parseFateCard` сохраняет названия, строки ответа и пути картинок в той же кодировке. Совпадающий `req` вызывает callback в главном потоке, как у `requestChronicle`; без связи callback сразу получает `FateCard{off=true}`, при разрыве — все ожидающие. Карту рисует `ai_bridge/fateend.*` ([achievements.md](achievements.md#как-работает-сейчас)); `fate_end` игра шлёт через 4 с после смерти героя, по ключу карты гнева и вместо `exitsession` финала.
 
 ### Поза героя (v52)
 
@@ -401,7 +404,7 @@ runtime fallback даёт `reason:"policy_fallback:<reason>"`, ошибка по
   - Текст и длительность движок берёт у моста через `Gothic::externalMessageFn`; длительность — около 65 мс на символ, от 1,5 до 12 с.
   - Когда NPC начинает реплику, она появляется в субтитрах (три последние записи), а игра шлёт `line_started`.
   - `hush` обрывает NPC: голос, реплики в очереди, субтитр.
-- **Кодировка.** Текст в протоколе в UTF-8. В игре он хранится в cp1251; символы вне cp1251 сервер убирает заранее.
+- **Кодировка.** Игра хранит текст протокола в UTF-8 и сообщает свою внутреннюю кодировку в строке `hello.codepage` (`utf-8` у нового клиента, `cp1251` у ранних сборок). Байты WebSocket в обоих случаях содержат JSON в UTF-8.
   - В русских шрифтах игры нет глифов для «ё», «—», «« »», «…», «№» и неразрывного пробела. Мост при выводе меняет их на «е», «–», `"`, `...`, `N` и пробел.
   - Сервер шлёт текст как есть, с «ё»: она нужна для озвучки (TTS).
 
@@ -699,7 +702,7 @@ runtime fallback даёт `reason:"policy_fallback:<reason>"`, ошибка по
 | `story_tag` | `req`, `tag`, `npcs[]` | NPC, уже живущие в мире, под меткой — как существа режиссёра: их смерти и расстояние до них приходят в `npc_died` и `story_world`. `result.value` — сколько нашлось |
 | `story_effect` | `req`, `npc`, `effects[]` | эффекты через функции самих скриптов, `self` — NPC, `other` — герой. Те же, что в диалогах режиссёра (`give`, `xp`, `set`, `journal`, `end`), и ещё два: `attack` — `B_Attack`, `reason` — константа `AR_*`, по умолчанию `AR_NONE`: бьёт, пока герой не упадёт, не до смерти; `refuse_talk` — `Npc_SetRefuseTalk`, `seconds`; `calm` (v20) — NPC прекращает драку с героем и держится этого: отношение к герою через `B_SetAttitude` (`attitude` — константа `ATT_*`, по умолчанию `ATT_NEUTRAL`), бой с ним обрывается, NPC убирает оружие и возвращается к распорядку. На время этих трёх мост отпускает NPC, если тот под управлением. Если тело NPC ведёт P30, мост ничего не применяет и отвечает ошибкой `body control is releasing…`: тело отпускается на ближайшей безопасной границе, а сервер (`GameLink.story_effect`) шлёт запрос заново каждые 50 мс до его срока. `routine` — смена распорядка, как в диалогах (`B_StartOtherRoutine`): `npc` — символ NPC (по умолчанию этот), `routine` — имя (`START`). `knows` (v31) — герой слышал диалог этого NPC (`info` — символ `C_INFO`), как будто его сыграли: меню его больше не предлагает, `Npc_KnowsInfo` его видит. `party` (v30) — `value` 1 или 0: NPC в отряде героя по скриптам (`AIV_PARTYMEMBER`), как его отмечает диалог спутника: за его убийства герою дают опыт (`ZS_Dead`), а `hero_kill` приходит и о них. `check: true` (v10) — всё или ничего: сначала проверяется, что у каждого отдающего есть всё, что он отдаёт по `give`; если нет, ничего не происходит, `error` — чего не хватает: `missing: hero ITMI_GOLD 30 (has 12)` |
 | `story_nearby` | `req`, `npc`, `radius`=2000 | люди в радиусе от NPC: `result.value` = `[{npc, name, distance, guild}]` |
-| `story_state` | `req`, `vars[]`, `npcs[]`, `near`?, `knows[]`, `symbols[]`, `items[]`, `deed_target`? (v47) | что читают правила режиссёра (этап 5). `result.value`: `vars` — значения глобалов `int`; `npcs` — `{state: "alive"/"dead"/"absent", name, distance, seen}`, если задан NPC `near`: `distance` — в см от него, живого или мёртвого, `seen` — видит ли он его сейчас, движковым зрением (v12); `knows` — слышал ли герой диалог; `symbols` — что это за имя в скриптах: `npc`, `item`, `info`, `var`, `const`, `func`, `other` (неизвестных нет в ответе); `items` — названия предметов; `dialog`, `cutscene` — идёт ли сейчас диалог или ролик; `day`, `hour`, `minute` — игровое время; `deed_target` — [проверка цели кражи](#дела-npc-v47) |
+| `story_state` | `req`, `vars[]`, `npcs[]`, `near`?, `knows[]`, `symbols[]`, `items[]`, `deed_target`? (v47) | что читают правила режиссёра (этап 5). `result.value`: `vars` — значения глобалов `int`; `npcs` — `{state: "alive"/"dead"/"absent", name, distance, seen}`, если задан NPC `near`: `distance` — в см от него, живого или мёртвого, `seen` — видит ли он его сейчас, движковым зрением (v12); `knows` — слышал ли герой диалог; `symbols` — что это за имя в скриптах: `npc`, `item`, `info`, `var`, `const`, `func`, `other` (неизвестных нет в ответе); `items` — названия предметов, `item_values` — их базовые цены в золоте за штуку (v67); `dialog`, `cutscene` — идёт ли сейчас диалог или ролик; `day`, `hour`, `minute` — игровое время; `deed_target` — [проверка цели кражи](#дела-npc-v47) |
 | `story_people` | `req` | все люди мира, для слухов (этап 5): живые, без героя и монстров. `result.value` — `[{npc, name, guild, routine: [{start, end, state, waypoint, pos?}]}]`; `start`, `end` — минуты дня, `pos` — где точка распорядка, если она есть в мире |
 | `story_eval` | `req`, `npc`, `exprs[]` | выражения графа на живой VM, `self` — NPC, `other` — герой; без `-devmode`. Из функций движка — только те, что читают мир (среди них `Npc_CheckInfo`: ждёт ли важный диалог). `result.value` — по значению на выражение, `null`, если не посчиталось |
 
@@ -792,6 +795,8 @@ runtime fallback даёт `reason:"policy_fallback:<reason>"`, ошибка по
 ## Сделки (v10)
 
 Сделка NPC с героем ([npc-tools.md](npc-tools.md#сделки)). В мосте — окно в [chatoverlay.cpp](../OpenGothic/ai_bridge/chatoverlay.cpp), на сервере — [deals.py](../server/src/gothic_ai/deals.py).
+
+С v67 снимок NPC включает базовую цену (`Item::cost()`) у каждой вещи. Запрос `story_state{items:[...]}` возвращает названия и базовые цены запрошенных предметов из нативного каталога (включая мод-предметы) по их символам. Это позволяет оценить и вещь, которую назвал герой, сохраняя содержимое его инвентаря в тайне. Ноль означает известную нулевую цену. У неизвестного символа и у старого моста цена отсутствует.
 
 **Сервер → игра:**
 
@@ -1442,3 +1447,21 @@ TTS-сервис запрашивает Inworld `timestampType: "WORD"`, `timest
 `npc_event enter_room` продолжает приходить как контекст. При включённых
 преступлениях планировщик не решает реакцию на него моделью. `--no-crimes`
 не включает удержание дел и комнат; их восприятия снова принадлежат ванили.
+
+## Модкит (v66)
+
+Проекция активных модов из `ModHost`/`ContentRegistry` на ИИ-сервер (`ai_bridge/modbridge.*` → `server/src/gothic_ai/modkit.py`, выключатель сервера `--no-mods`). При `GOTHIC_AI=0` квесты, диалоги, репутация и крафт модов продолжают работать в движке автономно.
+
+- `mod_catalog` (игра → сервер при `world_loaded`, подключении и `mod reload` / смене квеста или репутации): `mods[{id, version}]`, `items[{id, name, description, value, damage_total, ai_tags}]`, `recipes[{id, title, station_scheme, outputs}]`, `quests[{id, title, status, summary, entries}]`, `factions[{id, name, reputation}]`, `facts[{fact_id, mod, scope, subject, text, tags, t}]`.
+- `mod_fact` (игра → сервер при `tx:emit_fact`): `fact_id`, `mod`, `scope` (`"global"|"npc"|"faction"`), `subject`, `text`, `tags`, `t`. Сервер ветвит факты/квесты/репутацию по сохранениям (`session` / `saved`).
+- Поля в `snapshot`: опциональные `canonical_id`, `uid`, `props` (`quality`, `durability`, `max_durability`, `temperature`, `unique`) и `ai_tags` на предметах инвентаря, а также `player.mod_items` — мод-предметы и предметы с динамическими свойствами у героя.
+
+## WorldPack (v68)
+
+В сообщении `hello` мост передаёт контекст активной игры и ИИ-пакетов (`ai_bridge/modbridge.*` → `server/src/gothic_ai/worldpack.py`):
+
+- `game_id` — идентификатор самостоятельной игры из `mod.json` (`kind: "game"`), либо пустая строка для базовой Gothic II;
+- `ai_pack` — путь к каталогу `WorldPack` игры (`world.json`, `places.json`, `characters.json`, `lore.json`, `communities.json`, опциональный `story.json`), либо пустая строка;
+- `ai_overlays` — список каталогов `<mod>/ai/` подключённых аддон-модов в детерминированном порядке загрузки.
+
+Если `ai_pack` указан (или сервер запущен с `--world-pack <dir>`), сервер поднимает сессию поверх данных этого мира без допущений Хориниса, `OU.BIN` и обязательного `story.json` (патчи ванильного графа Daedalus отключаются, а диалоги, память, летопись, преступления/закон общин по `communities.json`, `mod_catalog`/`mod_fact` и откат по веткам сохранений продолжают работать). При пустых полях используется встроенный профиль Gothic II (`gamedata/`).

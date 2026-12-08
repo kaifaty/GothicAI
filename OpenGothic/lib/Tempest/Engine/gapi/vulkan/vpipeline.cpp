@@ -7,9 +7,28 @@
 #include "vshader.h"
 
 #include <Tempest/RenderState>
+#include <bit>
 
 using namespace Tempest;
 using namespace Tempest::Detail;
+
+static bool canUsePushDescriptors(const VDevice& device, const ShaderReflection::LayoutDesc& l) {
+  if(device.props.hasDescriptorHeap || !device.props.hasPushDescriptor)
+    return false;
+  if(l.isUpdateAfterBind() || l.array!=0 || l.active==0)
+    return false;
+  uint32_t total = 0;
+  for(uint32_t mask=l.active; mask!=0; mask &= mask-1) {
+    const size_t i = std::countr_zero(mask);
+    const auto cls = l.bindings[i];
+    if(cls==ShaderReflection::Count || cls==ShaderReflection::Push || cls==ShaderReflection::Tlas)
+      return false;
+    if(l.count[i]>1)
+      return false;
+    ++total;
+    }
+  return total>0 && total<=device.props.maxPushDescriptors;
+  }
 
 bool VPipeline::InstRp::isCompatible(const std::shared_ptr<VFramebufferMap::RenderPass>& dr, VkPipelineLayout pLay, size_t stride) const {
   if(this->stride!=stride)
@@ -85,7 +104,11 @@ VPipeline::VPipeline(VDevice& device, Topology tp, const RenderState& st, const 
       wgSize = mesh->comp.wgSize;
       }
 
-    pipelineLayout = device.props.hasDescriptorHeap ? VK_NULL_HANDLE : device.psoLayouts.findLayout(pb, layout);
+    if(!device.props.hasDescriptorHeap) {
+      usesPushDescriptors = canUsePushDescriptors(device, layout);
+      descSetLayout  = device.setLayouts.findLayout(layout, usesPushDescriptors);
+      pipelineLayout = device.psoLayouts.findLayout(pb, descSetLayout);
+      }
     }
   catch(...) {
     cleanup();
@@ -100,9 +123,18 @@ VPipeline::~VPipeline() {
 VkPipeline VPipeline::instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
                                bool splitDescriptors) {
   assert(!splitDescriptors || supportsSplitDescriptors);
+  const uint32_t fastCnt = fastDrCount.load(std::memory_order_acquire);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    if(fastDr[i].isCompatible(info,pLay,stride))
+      return fastDr[i].val;
+
   std::lock_guard<SpinLock> guard(syncInst);
 
   // The pipeline layout identifies the one-set and two-set variants.
+  const uint32_t curFast = fastDrCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<curFast; ++i)
+    if(fastDr[i].isCompatible(info,pLay,stride))
+      return fastDr[i].val;
   for(auto& i:instDr)
     if(i.isCompatible(info,pLay,stride))
       return i.val;
@@ -111,6 +143,11 @@ VkPipeline VPipeline::instance(const VkPipelineRenderingCreateInfoKHR& info, VkR
     val = initGraphicsPipeline(device,pLay,pass,&info,st,
                                decl.get(),declSize,stride,
                                tp,modules,splitDescriptors);
+    if(curFast<FastDrCount) {
+      fastDr[curFast] = InstDr(info,pLay,stride,val);
+      fastDrCount.store(curFast+1u, std::memory_order_release);
+      return val;
+      }
     instDr.emplace_back(info,pLay,stride,val);
     }
   catch(...) {
@@ -138,6 +175,9 @@ const VShader* VPipeline::findShader(ShaderReflection::Stage sh) const {
   }
 
 void VPipeline::cleanup() {
+  const uint32_t fastCnt = fastDrCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    vkDestroyPipeline(device.device.impl,fastDr[i].val,nullptr);
   for(auto& i:instRp)
     vkDestroyPipeline(device.device.impl,i.val,nullptr);
   for(auto& i:instDr)
@@ -417,7 +457,11 @@ VCompPipeline::VCompPipeline(VDevice& device, const VShader& comp)
   VkPipelineCreateFlags2CreateInfo createFlags2{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO};
   createFlags2.flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
 
-  pipelineLayout = device.props.hasDescriptorHeap ? VK_NULL_HANDLE : device.psoLayouts.findLayout(pb, layout);
+  if(!device.props.hasDescriptorHeap) {
+    usesPushDescriptors = canUsePushDescriptors(device, layout);
+    descSetLayout  = device.setLayouts.findLayout(layout, usesPushDescriptors);
+    pipelineLayout = device.psoLayouts.findLayout(pb, descSetLayout);
+    }
   shader         = Detail::DSharedPtr<const VShader*>{&comp};
 
   VkDevice dev = device.device.impl;
@@ -462,6 +506,9 @@ VCompPipeline::~VCompPipeline() {
     return;
   VkDevice dev = device.device.impl;
   vkDestroyPipeline(dev,impl,nullptr);
+  const uint32_t fastCnt = fastInstCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    vkDestroyPipeline(dev,fastInst[i].val,nullptr);
   for(auto& i:inst)
     vkDestroyPipeline(dev,i.val,nullptr);
   }
@@ -481,7 +528,16 @@ VkPipeline VCompPipeline::instance(VkPipelineLayout pLay) {
   if(device.props.hasDescriptorHeap)
     return impl; // no need to spam variants for heap-based pipelines
 
+  const uint32_t fastCnt = fastInstCount.load(std::memory_order_acquire);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    if(fastInst[i].isCompatible(pLay))
+      return fastInst[i].val;
+
   std::lock_guard<SpinLock> guard(syncInst);
+  const uint32_t curFast = fastInstCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<curFast; ++i)
+    if(fastInst[i].isCompatible(pLay))
+      return fastInst[i].val;
   for(auto& i:inst)
     if(i.isCompatible(pLay))
       return i.val;
@@ -505,6 +561,11 @@ VkPipeline VCompPipeline::instance(VkPipelineLayout pLay) {
     if(err!=VK_SUCCESS)
       throw std::system_error(Tempest::GraphicsErrc::InvalidShaderModule);
 
+    if(curFast<FastInstCount) {
+      fastInst[curFast] = Inst(pLay,val);
+      fastInstCount.store(curFast+1u, std::memory_order_release);
+      return val;
+      }
     inst.emplace_back(pLay,val);
     }
   catch(...) {

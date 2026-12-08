@@ -184,7 +184,7 @@ async def cave_scenario(
             calls=[ToolCall("go_to", {"place": "XARDAS_BANDITS"})],
         )
         off.silent("дано: Кавалорн молчит (поручение идти передано)", who=npc, when="зайди в пещеру")
-        off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="пришёл первым")
+        off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="You arrived first")
     try:
         await link.debug("player_equip", item="ITAR_PAL_H")  # the bandits by the steps may fall on him
     except GameError as err:
@@ -223,20 +223,20 @@ async def cave_scenario(
     await link.snapshot(npc, fresh=True)
     log.info("cave: %s by the steps: %s, %.1f m from the hero", npc, there, dist())
     situation = talk.orders.situation(npc) if talk.orders is not None else None
-    line = next((x for x in (situation or "").splitlines() if x.startswith("Места рядом")), "")
-    cave = next((part for part in line.split("; XARDAS") if "пещера бандитов" in part), "")
+    line = next((x for x in (situation or "").splitlines() if x.startswith("Nearby places")), "")
+    cave = next((part for part in line.split("; XARDAS") if "Bandits' cave" in part), "")
     check(
         "listed",
-        "пещера бандитов" in cave
-        and ": пещера," in cave
-        and any(side in cave for side in SIDES.values())
-        and "вход — на ступенях" in line,
+        "Bandits' cave" in cave
+        and ": cave," in cave
+        and any(f"{side} relative to the hero" in cave for side in SIDES)
+        and "entrance: on the steps" in cave,
         line or "no places around",
     )
-    answer = whereabouts.where(npc, "пещера")
+    answer = whereabouts.where(npc, "cave")
     check(
         "where",
-        answer.startswith("XARDAS_BANDITS — ") and "вход — на ступенях" in answer and "Рядом:" in answer,
+        answer.startswith("XARDAS_BANDITS — ") and "entrance: on the steps" in answer and "Nearby:" in answer,
         answer.replace("\n", " / "),
     )
 
@@ -318,13 +318,13 @@ async def knows_scenario(
 
     await knowledge.prepare(npc)
     cave = [f for f in lore.known(npc) if f.place == "XARDAS_BANDITS"]
-    check("known", bool(cave), cave[0].ru if cave else [f.ru for f in lore.known(npc)])
+    check("known", bool(cave), cave[0].text if cave else [f.text for f in lore.known(npc)])
 
     situation = await dialogue.situation(npc, "Кавалорн")
     known = knowledge.situation(npc) or ""
-    check("situation", bool(cave) and cave[0].ru in situation and known in situation, situation)
-    answer = whereabouts.where(npc, "пещера")
-    check("where", "Ты знаешь:" in answer and bool(cave) and cave[0].ru in answer, answer.split("\n")[-1])
+    check("situation", bool(cave) and cave[0].text in situation and known in situation, situation)
+    answer = whereabouts.where(npc, "cave")
+    check("where", "You know:" in answer and bool(cave) and cave[0].text in answer, answer.split("\n")[-1])
     if live is not None:
         text = "Кавалорн, что тут поблизости опасного?"
         talk.hear(text, npc, {"via": "scenario"})
@@ -468,7 +468,7 @@ async def remembers_scenario(
         calls=[ToolCall("go_to", {"place": "XARDAS_BANDITS"})],
     )
     off.silent("дано: Кавалорн молчит (поручение идти передано)", who=npc, when="пещеру первым")
-    off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="пришёл первым")
+    off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="You arrived first")
     off.given(
         "дано: Кавалорн дерётся с Браго", who=npc, when="разберись",
         calls=[ToolCall("set_intent", {
@@ -517,7 +517,7 @@ async def remembers_scenario(
         sight = perception.sight(npc)
         targets = sight.targets if sight is not None else {}
         noted = (
-            situation.split("Недавно видел, сейчас не видишь:")[-1] if "Недавно видел" in situation else ""
+            situation.split("Recently seen, now out of sight:")[-1] if "Recently seen" in situation else ""
         )
         check(
             "remembers",
@@ -605,7 +605,7 @@ async def see_perception(
     await perception.fresh(farmer)
     sight = perception.sight(farmer)
     hero = sight.hero or "" if sight else ""
-    check("hero_by_look", "ты его не знаешь" in hero, hero)
+    check("hero_by_look", "you do not know him" in hero, hero)
     # whom the npc's around call by name, whom by look: over the views pushed near the hero, next to
     # Lobart and then next to the people he knows, until someone sees a person it knows
     named: list[str] = []
@@ -619,7 +619,7 @@ async def see_perception(
                     continue
                 if perception.knows(v.npc, o) and o.name in people:
                     named.append(f"{v.name} → {o.name}")
-                elif not perception.knows(v.npc, o) and "незнакомец" in people:
+                elif not perception.knows(v.npc, o) and "a stranger" in people:
                     strangers.append(f"{v.name} → {o.name}")
 
     scan()
@@ -645,14 +645,14 @@ async def see_perception(
     await perception.fresh(farmer)
     sight = perception.sight(farmer)
     hero = sight.hero or "" if sight else ""
-    check("fake_guild", "по виду ополченец" in hero, hero)
+    check("fake_guild", "looks like a militiaman" in hero, hero)
 
     # 4. the same situation as a turn, and `look`, without a model call
     request = await dialogue.situation(farmer, "Лобарт")
     looked = perception.look(farmer, "герой")
     check(
         "in_the_turn",
-        "по виду ополченец" in request and "Рядом:" not in request and looked.startswith("Герой"),
+        "looks like a militiaman" in request and "Nearby:" not in request and looked.startswith("The hero"),
         looked,
     )
 
@@ -671,7 +671,8 @@ async def see_perception(
     sight = perception.sight(farmer)
     people = sight.people if sight else "(no view)"
     looked = perception.look(farmer, "мёртвый волк")
-    check("dead_beast", "туша: Волк" in people and looked.startswith("туша: Волк"), f"{people} | {looked}")
+    dead_beast = "carcass: Волк"
+    check("dead_beast", dead_beast in people and looked.startswith(dead_beast), f"{people} | {looked}")
 
     # 7. places by name (step 5): at Xardas's tower, on Lobart's and Onar's farms, in the city
     if perception.places is None:
@@ -854,12 +855,12 @@ async def seen_memory(
     await desk.fresh(farmer)
     conv = dialogue.open(farmer, name, warm=False)
     situation, _, _ = await dialogue._situation(conv, None)
-    sid = next((m.group(1) for m in re.finditer(r"- (В\d): [^\n]*около часа назад", situation)), "В2")
+    sid = next((m.group(1) for m in re.finditer(r"- (В\d): [^\n]*about an hour ago", situation)), "В2")
     check(
         "in_the_turn",
-        "Что ты видел сам" in situation
-        and f"{sid}: сегодня" in situation
-        and "около часа назад" in situation,
+        "What you saw firsthand" in situation
+        and f"{sid}: today" in situation
+        and "about an hour ago" in situation,
         next((line for line in situation.splitlines() if line.startswith(f"- {sid}")), situation[:200]),
     )
     log.info("seen: keep Lobart listening for the alibi")
@@ -1019,7 +1020,7 @@ async def trace_memory(
         situation, _, _ = await dialogue._situation(conv, None)
         sid = ""
         if observation is not None:
-            sid, _ = _trace_evidence_line(situation, observation)
+            sid, _ = _trace_evidence_line(situation, observation, sightings.place_text)
         if off is not None and observation is None:
             off.silent(
                 "дано: Лобарт молчит (контрольный ход без улики против героя)",
@@ -1236,10 +1237,10 @@ async def trace_memory(
         await release("control_reply")
         return _logged(results)
     if live is None:
-        control_sid, control_line = _trace_evidence_line(prompt, control_observed)
+        control_sid, control_line = _trace_evidence_line(prompt, control_observed, sightings.place_text)
         check(
             "control_in_request",
-            bool(control_sid) and "Следы, которые ты видел" in prompt,
+            bool(control_sid) and "Traces you saw" in prompt,
             control_line,
         )
     await release("control_reply")
@@ -1310,16 +1311,16 @@ async def trace_memory(
     if live is not None:
         await release("done")
         return _logged(results)
-    actual_sid, actual_line = _trace_evidence_line(prompt, observed)
+    actual_sid, actual_line = _trace_evidence_line(prompt, observed, sightings.place_text)
     fresh_trace = re.search(
         rf"{re.escape(trace_name(observed.trace_kind, observed.name))} "
-        rf"\([^)]*{re.escape(observed.places[0])}[^)]*давность [0-5] мин\)",
+        rf"\([^)]*{re.escape(sightings.place_text(observed.places[0]))}[^)]*age: [0-5] min\)",
         prompt,
     )
     # Relative age may change during the turn; the stable time/name/place and the В id must survive.
     check(
         "trace_in_request",
-        bool(actual_sid) and "Следы, которые ты видел" in prompt and bool(fresh_trace),
+        bool(actual_sid) and "Traces you saw" in prompt and bool(fresh_trace),
         f"{actual_line}; {fresh_trace.group() if fresh_trace else 'fresh trace absent'}",
     )
     hero_ids = [
@@ -1330,14 +1331,14 @@ async def trace_memory(
     hero_lines = [
         line for line in prompt.splitlines() if any(line.startswith(f"- {sid}:") for sid in hero_ids)
     ]
-    check("hero_in_request", any("ферм" in line for line in hero_lines), hero_lines)
+    check("hero_in_request", any("farm" in line.casefold() for line in hero_lines), hero_lines)
     await _until(lambda: bool(chronicle.facts("caught")), 15)
     caught = chronicle.facts("caught")
     check(
         "caught",
         len(caught) == 1
-        and bool(_trace_evidence_line(f"- В1: {caught[0].get('how', '')}", observed)[0])
-        and "сам видел:" in caught[0].get("how", ""),
+        and bool(_trace_evidence_line(f"- В1: {caught[0].get('how', '')}", observed, sightings.place_text)[0])
+        and "saw firsthand:" in caught[0].get("how", ""),
         caught,
     )
     await release("done")

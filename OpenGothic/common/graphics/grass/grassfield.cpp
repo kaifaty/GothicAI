@@ -8,6 +8,9 @@
 #include <cmath>
 #include <string>
 
+#include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassbladeatlas.h"
+#include "graphics/grass/grassfloramesh.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
@@ -45,6 +48,65 @@ GrassField::GrassField(SceneGlobals& scene, std::vector<ChunkId> ids, const std:
     world.insert(key(i.x,i.z));
 
   packBuffers.front() = Resources::device().ibo(Grass::packIndices(1));
+
+  if(blades && !Resources::isHeadless()) {
+    auto loadOpt = [](std::string_view stem) -> const Texture2d* {
+      if(const auto* t = Resources::loadOptionalLinearTexture(std::string(stem) + ".dds"))
+        return t;
+      return Resources::loadOptionalLinearTexture(std::string(stem) + ".png");
+      };
+    bladeAlbedo = loadOpt("grass_blade/albedo");
+    bladeNormal = loadOpt("grass_blade/normal");
+    bladeOrm    = loadOpt("grass_blade/orm");
+    if(bladeAlbedo==nullptr || bladeNormal==nullptr || bladeOrm==nullptr) {
+      const auto built = Grass::buildBladeAtlas();
+      auto&      dev   = Resources::device();
+      if(bladeAlbedo==nullptr) { bladeAlbedoOwn = dev.texture(built.albedo, true); bladeAlbedo = &bladeAlbedoOwn; }
+      if(bladeNormal==nullptr) { bladeNormalOwn = dev.texture(built.normal, true); bladeNormal = &bladeNormalOwn; }
+      if(bladeOrm==nullptr)    { bladeOrmOwn    = dev.texture(built.orm,    true); bladeOrm    = &bladeOrmOwn;    }
+      }
+    floraAlbedo = loadOpt("grass_flora/albedo");
+    floraNormal = loadOpt("grass_flora/normal");
+    floraOrm    = loadOpt("grass_flora/orm");
+    if(floraAlbedo==nullptr || floraNormal==nullptr || floraOrm==nullptr) {
+      floraAlbedo = nullptr;
+      floraNormal = nullptr;
+      floraOrm    = nullptr;
+      }
+    if(!Grass::floraMeshOff()) {
+      Grass::FloraMeshLibrary lib;
+      floraMeshAlbedo = loadOpt("grass_flora_mesh/albedo");
+      floraMeshNormal = loadOpt("grass_flora_mesh/normal");
+      floraMeshOrm    = loadOpt("grass_flora_mesh/orm");
+      bool loadedPack = false;
+      if(floraMeshAlbedo!=nullptr && floraMeshNormal!=nullptr && floraMeshOrm!=nullptr) {
+        std::error_code ec;
+        for(const auto& root : Resources::contentDirs()) {
+          if(root.empty())
+            continue;
+          const auto binPath = root / "materials" / "grass_flora_mesh" / "meshes.bin";
+          if(std::filesystem::is_regular_file(binPath, ec) && Grass::loadFloraMeshPack(binPath, lib)) {
+            loadedPack = true;
+            Log::i("grass: loaded 3D PBR flora mesh pack (", lib.vertices.size(), " verts, LOD0 ",
+                   lib.lod0Stride/3u, " tris, LOD1 ", lib.lod1Stride/3u, " tris)");
+            break;
+            }
+          }
+        }
+      if(!loadedPack) {
+        floraMeshAlbedo = nullptr;
+        floraMeshNormal = nullptr;
+        floraMeshOrm    = nullptr;
+        lib = Grass::buildFloraMeshLibrary();
+        }
+      auto& dev = Resources::device();
+      floraMeshVertsGpu  = dev.ssbo(lib.vertices.data(), lib.vertices.size()*sizeof(Grass::FloraMeshVertex));
+      floraMeshIdxGpu    = dev.ssbo(lib.indices.data(),  lib.indices.size()*sizeof(uint32_t));
+      floraMeshLod0Verts = lib.lod0Stride;
+      floraMeshLod1Verts = lib.lod1Stride;
+      floraMeshTextured  = lib.textured;
+      }
+    }
 
   // six more maps a ground: with bindless textures alone (DrawBuckets::commit)
   layers = Shaders::options().doBindless;
@@ -98,10 +160,20 @@ uint16_t GrassField::slotOf(const asset::Material& m) {
   std::string name = m.texture;
   for(auto& c:name)
     c = char(std::toupper(static_cast<unsigned char>(c)));
+  auto params = Resources::grassParams(name);
+  const bool explicitRec = params.on;
+  if(!explicitRec) {
+    if(!Grass::autoEnabled() || Grass::isExcludedRoom(m.name))
+      return uint16_t(-1);
+    params = Grass::autoParams(m);
+    if(!params.on)
+      return uint16_t(-1);
+    }
   if(const auto it = slotByTexture.find(name); it!=slotByTexture.end())
     return it->second;
-  auto params = Resources::grassParams(name);
-  if(params.on && layers) {
+  if(explicitRec && params.kind!=Grass::KindEar && params.flora==0u)
+    params.flora = uint8_t(Grass::classifyBiome(m.texture, m.name, m.group));
+  if(explicitRec && layers) {
     // the ground's own layers: the sward lies by the cover's rule, a blade takes its colour from the sward's map
     if(const auto g = Resources::groundParams(name); g.ground.on) {
       params.cover = true;
@@ -395,10 +467,13 @@ void GrassField::upload(Cell& c, Done&& d) {
   if(c.count==0)
     return;
   c.batches = std::move(d.blades.batches);
-  c.reach   = 80.f;
-  for(const auto& b:c.batches)
+  c.reach   = 96.f;
+  for(const auto& b:c.batches) {
     if(b.kind==Grass::KindEar)
-      c.reach = Grass::EarTop;
+      c.reach = std::max(c.reach, Grass::EarTop);
+    else if(b.kind==Grass::KindCattail)
+      c.reach = std::max(c.reach, 130.f);
+    }
   c.ranks.resize(c.count);
   for(size_t i=0; i<c.count; ++i)
     c.ranks[i] = uint8_t(d.blades.blades[i].w[1] >> 24);
@@ -412,7 +487,8 @@ void GrassField::update() {
     takeBorder();
   if(!blades)
     return;
-  scene.setGrassRing(Vec4(ring.full, ring.fadeFrom, ring.radius, 1.f + 2.f*float(Grass::partsOff())));
+  const uint32_t parts = Grass::partsOff() | (Grass::velvetGroundOff() ? uint32_t(Grass::PartVelvetGround) : 0u);
+  scene.setGrassRing(Vec4(ring.full, ring.fadeFrom, ring.radius, 1.f + 2.f*float(parts)));
   const Vec3    cam = scene.camPos();
   const int32_t ccx = int32_t(std::floor(cam.x/CellCm)), ccz = int32_t(std::floor(cam.z/CellCm));
   const int32_t r   = int32_t(std::ceil(ring.radius/CellCm));

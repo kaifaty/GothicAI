@@ -24,6 +24,15 @@ Methods (params in brackets):
     test.speech                        one line in Xardas' voice through a temporary TTS service, aloud
     session.start [mode, smoke?]       "menu" (default), "continue" or "new"; smoke: quota-free run
     session.stop
+    mods.list                          discovered mods in resolved load order with errors
+    mods.toggle [id, enabled]          enable or disable one mod; returns updated mods inventory
+    mods.install [path, sha256?]       validate & install a .gmod/.zip; returns installed & inventory
+    mods.install_url [url, sha256?]    download an HTTPS .gmod/.zip, verify SHA-256 & install
+    mods.catalog [url?]                fetch GitHub/HTTPS catalog.json with install/update status
+    mods.install_catalog [id, url?]    resolve deps & install a mod from catalog.json with SHA-256
+    mods.export [id, path]             export an installed mod to a deterministic .gmod archive
+    mods.remove [id]                   remove an installed mod directory; returns updated mods inventory
+    mods.ensure_dir                    ensure the configured mods directory exists; returns {"dir"}
     update.start                       release the install lock, update via systemd; restart when finished
     report.create                      a zip of the latest session's logs, keys removed
 
@@ -55,6 +64,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from . import checks
+from .catalog import fetch_catalog, install_from_catalog
 from .commands import (
     GAME_HOME,
     LOG_ROOT,
@@ -64,12 +74,23 @@ from .commands import (
     child_env,
     find_layout,
     game,
-    latest_save,
     load_config,
     new_log_dir,
     preparation,
     services,
     tools,
+)
+from .mods import (
+    ModError,
+    effective_mods_dir,
+    ensure_mods_dir,
+    export_mod,
+    inspect_mods,
+    install_archive,
+    install_from_url,
+    installed_games,
+    remove_mod,
+    toggle_mod,
 )
 from .settings import CONFIG_DIR, Config, Secrets, Settings
 from .state import STATE_DIR, AlreadyRunning, SessionFile
@@ -139,7 +160,7 @@ class Control:
         self.update_task: asyncio.Task[None] | None = None
         self._update_checked = False
         self._status_lock = asyncio.Lock()  # no status subprocess may outlive release of the install lock
-        self._state_layout: tuple[list[str], Path] | None = None
+        self._state_layout: tuple[list[str], Path, dict[str, Any] | None] | None = None
         self.methods: dict[str, Callable[..., Awaitable[Any]]] = {
             "state": self.state,
             "schema": self.schema,
@@ -155,6 +176,15 @@ class Control:
             "test.llm": self.test_llm,
             "session.start": self.session_start,
             "session.stop": self.session_stop,
+            "mods.list": self.mods_list,
+            "mods.toggle": self.mods_toggle,
+            "mods.install": self.mods_install,
+            "mods.install_url": self.mods_install_url,
+            "mods.catalog": self.mods_catalog,
+            "mods.install_catalog": self.mods_install_catalog,
+            "mods.export": self.mods_export,
+            "mods.remove": self.mods_remove,
+            "mods.ensure_dir": self.mods_ensure_dir,
             "update.start": self.update_start,
             "report.create": self.report_create,
         }
@@ -166,7 +196,7 @@ class Control:
             if method is None:
                 raise RequestError(f"unknown method {msg.get('method')!r}")
             result = await method(**(msg.get("params") or {}))
-        except (RequestError, LaunchError, AlreadyRunning, ValueError, TypeError) as err:
+        except (RequestError, LaunchError, AlreadyRunning, ModError, ValueError, TypeError) as err:
             self.write({"id": req, "error": str(err)})
         except Exception as err:  # the window gets an answer for every request, whatever happened
             log.exception("%s failed", msg.get("method"))
@@ -191,25 +221,31 @@ class Control:
         config = self._config()
         if self.updating is not None:
             assert self._state_layout is not None
-            problems, game_home = self._state_layout
+            problems, game_home, last_save = self._state_layout
         else:
             try:
                 layout = find_layout(config)
                 problems: list[str] = []
-                game_home = layout.game_home
+                game_home, save = checks.game_saves(layout)
             except LaunchError as err:
                 problems = str(err).splitlines()
                 game_home = config.settings.paths.game_home or GAME_HOME
-            self._state_layout = problems, game_home
-        save = latest_save(game_home)
-        save_file = game_home / f"save_slot_{save}.sav" if save is not None else None
+                save = None
+            last_save = None
+            if save is not None:
+                with contextlib.suppress(FileNotFoundError):
+                    last_save = {"slot": save, "time": (game_home / f"save_slot_{save}.sav").stat().st_mtime}
+            self._state_layout = problems, game_home, last_save
+        configured = (
+            config.settings.game.dir is not None or bool(config.settings.game.profile)
+        ) and not problems
         return {
-            "configured": config.settings.game.dir is not None and not problems,
+            "configured": configured,
             "problems": problems,
             "settings": config.settings.model_dump(mode="json"),
             "secrets": {name: bool(value) for name, value in config.secrets.model_dump().items()},
             "signed_in": checks.CHATGPT_TOKENS.is_file(),
-            "last_save": {"slot": save, "time": save_file.stat().st_mtime} if save_file else None,
+            "last_save": last_save,
             "session": self.session,
             "journal": list(self.journal),
             "update": self.update,
@@ -217,16 +253,25 @@ class Control:
                 "config": str(config.dir),
                 "logs": str(self.log_root),
                 "game_home": str(game_home),
+                "mods": str(effective_mods_dir(config.settings.mods.dir)),
             },
         }
 
     async def schema(self) -> dict[str, Any]:
         return {"settings": Settings.model_json_schema(), "secrets": Secrets.model_json_schema()}
 
+    @staticmethod
+    def _validate_mods_dir(raw: str) -> None:
+        candidate = Path(raw).expanduser()
+        if candidate.exists() and not candidate.is_dir():
+            raise RequestError(f"Папка модов должна быть каталогом, а не файлом: {candidate}")
+
     async def settings_set(self, key: str, value: Any = None) -> dict[str, Any]:
         config = self._config()
         if config.is_secret(key) and value == "":
             value = None  # an emptied key field removes the key
+        if key == "mods.dir" and value is not None:
+            await asyncio.to_thread(self._validate_mods_dir, str(value))
         config.set(key, value)
         config.save()
         return await self.state()
@@ -237,6 +282,81 @@ class Control:
         imported, skipped = config.import_env(env)
         config.save()
         return {"imported": imported, "skipped": skipped}
+
+    # --- mods ----------------------------------------------------------------------------------
+
+    async def mods_list(self) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        inv = await asyncio.to_thread(
+            inspect_mods, mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled
+        )
+        games = await asyncio.to_thread(installed_games, mods_dir)
+        payload = inv.plain()
+        payload["games"] = [g.plain() for g in games]
+        return payload
+
+    async def mods_toggle(self, id: str, enabled: bool) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        toggle_mod(config, id, bool(enabled))
+        return await self.mods_list()
+
+    async def mods_install(self, path: str, sha256: str | None = None) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        installed = await asyncio.to_thread(install_archive, Path(path), mods_dir, expected_sha256=sha256)
+        return {"installed": installed.plain(), "inventory": await self.mods_list()}
+
+    async def mods_install_url(self, url: str, sha256: str | None = None) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        installed, digest = await asyncio.to_thread(
+            install_from_url, url, mods_dir, expected_sha256=sha256
+        )
+        return {"installed": installed.plain(), "sha256": digest, "inventory": await self.mods_list()}
+
+    async def mods_catalog(self, url: str | None = None) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        source = url if (url is not None and str(url).strip()) else config.settings.mods.catalog_url
+        view = await asyncio.to_thread(fetch_catalog, source, mods_dir, config.settings.mods.disabled)
+        return view.plain()
+
+    async def mods_install_catalog(self, id: str, url: str | None = None) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        source = url if (url is not None and str(url).strip()) else config.settings.mods.catalog_url
+        installed, view = await asyncio.to_thread(
+            install_from_catalog, source, id, mods_dir, config.settings.mods.disabled
+        )
+        return {
+            "installed": [m.plain() for m in installed],
+            "catalog": view.plain(),
+            "inventory": await self.mods_list(),
+        }
+
+    async def mods_export(self, id: str, path: str) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        result = await asyncio.to_thread(export_mod, id, mods_dir, Path(path))
+        return result.plain()
+
+    async def mods_remove(self, id: str) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        await asyncio.to_thread(remove_mod, id, mods_dir)
+        if id in config.settings.mods.disabled:
+            toggle_mod(config, id, True)
+        if config.settings.game.profile == id:
+            config.settings.game.profile = None
+            config.save()
+        return await self.mods_list()
+
+    async def mods_ensure_dir(self) -> dict[str, str]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        created = await asyncio.to_thread(ensure_mods_dir, mods_dir)
+        return {"dir": str(created)}
 
     # --- checks --------------------------------------------------------------------------------
 
@@ -253,9 +373,9 @@ class Control:
         for folder in found:
             items = await asyncio.to_thread(checks.game_folder, folder)
             out.append(
-                {"path": str(folder), "ok": all(c.ok for c in items), "checks": [c.plain() for c in items]}
+                {"path": str(folder), "ok": checks.game_status(items), "checks": [c.plain() for c in items]}
             )
-        return sorted(out, key=lambda f: not f["ok"])
+        return sorted(out, key=lambda f: (f["ok"] is False, f["ok"] is None))
 
     async def mics(self) -> list[dict[str, Any]]:
         self._not_updating()
@@ -274,7 +394,8 @@ class Control:
         config = self._config()
         if not config.settings.voice.enabled:
             raise RequestError("Голосовой ввод выключен в настройках")
-        layout, ports = self._tool_layout(config), Ports.free()
+        program = await asyncio.to_thread(checks.preview_program, config)
+        layout, ports = self._tool_layout(config, program), Ports.free()
         argv = self._server_argv(layout, "voice-test", "--json", "--seconds", f"{seconds:g}")
         argv += ["--asr-url", f"ws://127.0.0.1:{ports.asr}"]
         if config.settings.voice.mic_device:
@@ -290,7 +411,8 @@ class Control:
                     result.update(msg)
 
         async with self._service_for_test(config, layout, ports, "asr"):
-            await _run("voice-test", argv, stdout=line)
+            env = {"GAME_LANG": checks.conversation_language(config, program)}
+            await _run("voice-test", argv, env=env, stdout=line)
         if "error" in result or "text" not in result:
             raise RequestError(result.get("error", "Проверка не удалась: voice-test ничего не ответил"))
         return result
@@ -300,8 +422,11 @@ class Control:
         config = self._config()
         if not config.settings.tts.enabled:
             raise RequestError("Озвучка выключена в настройках")
-        layout, ports = self._tool_layout(config), Ports.free()
+        program = await asyncio.to_thread(checks.preview_program, config)
+        layout, ports = self._tool_layout(config, program), Ports.free()
         argv = self._server_argv(layout, "speech-test", "--json", "--tts-url", f"ws://127.0.0.1:{ports.tts}")
+        if checks.conversation_language(config, program) == "pl":
+            argv += ["--text", "Czekałem na ciebie. Musimy porozmawiać."]
         if config.settings.game.dir:
             argv += ["--game-dir", str(config.settings.game.dir)]
         out: list[str] = []
@@ -315,11 +440,12 @@ class Control:
             raise RequestError(result["error"])
         return result
 
-    def _tool_layout(self, config: Config) -> Layout:
+    def _tool_layout(self, config: Config, program: str | None = None) -> Layout:
         """The repository and uv are enough for the checks: the game need not be built yet."""
         repo, uv = tools(config)
         game_dir = config.settings.game.dir or Path()
-        return Layout(repo, uv, Path(), game_dir, config.settings.paths.game_home or GAME_HOME)
+        return Layout(repo, uv, Path(), game_dir, config.settings.paths.game_home or GAME_HOME,
+                      stock_program=program)
 
     @staticmethod
     def _server_argv(layout: Layout, *args: str) -> list[str]:
@@ -402,7 +528,9 @@ class Control:
         except Exception:
             lock.release()
             raise
-        save = latest_save(layout.game_home) if mode == "continue" else None
+        save = None
+        if mode == "continue" and (layout.stock_program or layout.standalone_game):
+            save = checks.game_saves(layout)[1]
         ports = Ports.free()
         log_dir = self.session_log_dir or new_log_dir(self.log_root)
         self.journal.clear()
@@ -449,6 +577,7 @@ class Control:
                     self._on_event,
                     session=lock,
                     preparation=preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env),
+                    continue_after_prepare=mode == "continue" and layout.standalone_game is None,
                 )
                 if sys.platform == "linux":
                     self.session["voice_enabled"] = config.settings.voice.enabled
@@ -504,7 +633,10 @@ class Control:
         if self.session is not None:
             svc = self.session["services"].setdefault(e.proc, {})
             svc.update(state=e.kind, detail=e.detail)
-            if e.data:
+            if e.proc == "prepare" and e.kind == "ready" and e.data and "save" in e.data:
+                self.session["save"] = e.data["save"]
+                self.write({"event": "session", "data": self.session})
+            elif e.data:
                 svc["health"] = e.data
             if e.kind == "failed" and (e.proc != "queue" or self.session["failed"] is None):
                 self.session["failed"] = {"proc": e.proc, "detail": e.detail}

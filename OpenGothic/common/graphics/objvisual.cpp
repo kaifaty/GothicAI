@@ -169,23 +169,27 @@ ObjVisual::ObjVisual() {
 
 ObjVisual::ObjVisual(ObjVisual&& other) {
   renderMatrix = other.renderMatrix;
-  setType(other.type);
+  type = other.type;
   other.type = M_None;
 
   switch(type) {
     case M_None:
       break;
     case M_Mdl:
-      mdl = std::move(other.mdl);
+      new(&mdl) Mdl(std::move(other.mdl));
+      other.mdl.~Mdl();
       break;
     case M_Mesh:
-      mesh = std::move(other.mesh);
+      new(&mesh) Mesh(std::move(other.mesh));
+      other.mesh.~Mesh();
       break;
     case M_Pfx:
-      pfx = std::move(other.pfx);
+      new(&pfx) std::unique_ptr<PfxEmitter>(std::move(other.pfx));
+      other.pfx.~unique_ptr();
       break;
     case M_Bundle:
-      bundle = std::move(other.bundle);
+      new(&bundle) VobBundle(std::move(other.bundle));
+      other.bundle.~VobBundle();
       break;
     }
   fracture = std::move(other.fracture);
@@ -205,23 +209,27 @@ ObjVisual& ObjVisual::operator =(ObjVisual&& other) {
   renderMatrix = other.renderMatrix;
   fracture.reset();
   cloth.reset();
-  setType(other.type);
+  type = other.type;
   other.type = M_None;
 
   switch(type) {
     case M_None:
       break;
     case M_Mdl:
-      mdl = std::move(other.mdl);
+      new(&mdl) Mdl(std::move(other.mdl));
+      other.mdl.~Mdl();
       break;
     case M_Mesh:
-      mesh = std::move(other.mesh);
+      new(&mesh) Mesh(std::move(other.mesh));
+      other.mesh.~Mesh();
       break;
     case M_Pfx:
-      pfx = std::move(other.pfx);
+      new(&pfx) std::unique_ptr<PfxEmitter>(std::move(other.pfx));
+      other.pfx.~unique_ptr();
       break;
     case M_Bundle:
-      bundle = std::move(other.bundle);
+      new(&bundle) VobBundle(std::move(other.bundle));
+      other.bundle.~VobBundle();
       break;
     }
   fracture = std::move(other.fracture);
@@ -240,13 +248,13 @@ ObjVisual::~ObjVisual() {
   }
 
 void ObjVisual::save(Serialize& fout, const Interactive& mob) const {
-  if(type==M_Mdl)
-    return mdl.view.save(fout,mob);
+  if(type==M_Mdl && mdl.view)
+    return mdl.view->save(fout,mob);
   }
 
 void ObjVisual::load(Serialize& fin, Interactive& mob) {
-  if(type==M_Mdl)
-    return mdl.view.load(fin,mob);
+  if(type==M_Mdl && mdl.view)
+    return mdl.view->load(fin,mob);
   }
 
 void ObjVisual::cleanup() {
@@ -264,7 +272,7 @@ void ObjVisual::cleanup() {
       mesh.~Mesh();
       break;
     case M_Pfx:
-      pfx.~PfxEmitter();
+      pfx.~unique_ptr();
       break;
     case M_Bundle:
       bundle.~VobBundle();
@@ -282,12 +290,13 @@ void ObjVisual::setType(Type t) {
       break;
     case M_Mdl:
       new(&mdl) Mdl();
+      mdl.view = std::make_unique<MdlVisual>();
       break;
     case M_Mesh:
       new (&mesh) Mesh();
       break;
     case M_Pfx:
-      new (&pfx) PfxEmitter();
+      new (&pfx) std::unique_ptr<PfxEmitter>();
       break;
     case M_Bundle:
       new(&bundle) VobBundle();
@@ -305,7 +314,7 @@ void ObjVisual::setVisual(const ItemRecord& hitem, World& world, bool staticDraw
     } else {
     setType(M_Mesh);
     mesh.worldItem = true;
-    mesh.item = ItemView(world,hitem);
+    mesh.item = std::make_unique<ItemView>(world,hitem);
     }
   }
 
@@ -320,14 +329,14 @@ void ObjVisual::setWorldItem(const ItemRecord& item, World& world, const Tempest
   renderMatrix=matrix;
   const Tempest::Vec3 position(matrix[3][0],matrix[3][1],matrix[3][2]);
   // known, not made: the chunk's streaming makes the mesh and its effect (createView)
-  mesh.item=ItemView(world,item,false);
-  mesh.item.setObjMatrix(matrix);
+  mesh.item=std::make_unique<ItemView>(world,item,false);
+  mesh.item->setObjMatrix(matrix);
   if(world.view()!=nullptr && world.chunkResidency()!=nullptr)
     world.view()->addVob(*this,ChunkId::fromPosition(position.x,position.z));
   if(!streamView) {
-    mesh.item=ItemView(world,item);
-    mesh.item.setObjMatrix(matrix);
-    mesh.item.setTextureOwner(position,true);
+    mesh.item=std::make_unique<ItemView>(world,item);
+    mesh.item->setObjMatrix(matrix);
+    mesh.item->setTextureOwner(position,true);
     }
   }
 
@@ -401,14 +410,14 @@ void ObjVisual::setVisual(const asset::VirtualObject& vob, World& world, bool st
         }
       setType(M_Mdl);
       mdl.proto = view;
-      mdl.view.setYTranslationEnable(false);
-      mdl.view.setVisual(view->skeleton.get());
+      mdl.view->setYTranslationEnable(false);
+      mdl.view->setVisual(view->skeleton.get());
       mdl.staticBody=(view->skeleton==nullptr || view->skeleton->animation()==nullptr) && enableCollision;
 
       if(vob.show_visual) {
         if(streamMobsi && world.view()!=nullptr && world.chunkResidency()!=nullptr) {
-          mdl.view.setTextureOwner({vob.position.x,vob.position.y,vob.position.z},true);
-          mdl.view.clearVisualBody();
+          mdl.view->setTextureOwner({vob.position.x,vob.position.y,vob.position.z},true);
+          mdl.view->clearVisualBody();
           world.view()->addVob(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
           }
         if(!streamView) {
@@ -417,7 +426,7 @@ void ObjVisual::setVisual(const asset::VirtualObject& vob, World& world, bool st
             visual=world.addStaticView(view,true); else
             visual=world.addView(view);
           visual.setTextureCategory(staticDraw ? Resources::TextureCategory::Static : Resources::TextureCategory::Dynamic);
-          mdl.view.setVisualBody(world,std::move(visual));
+          mdl.view->setVisualBody(world,std::move(visual));
           }
         }
 
@@ -431,9 +440,9 @@ void ObjVisual::setVisual(const asset::VirtualObject& vob, World& world, bool st
       // *.TGA
       if(vob.sprite_camera_facing_mode!=asset::SpriteAlignment::NONE) {
         setType(M_Pfx);
-        pfx = PfxEmitter(world,vob);
-        pfx.setActive(true);
-        pfx.setLooped(true);
+        pfx = std::make_unique<PfxEmitter>(world,vob);
+        pfx->setActive(true);
+        pfx->setLooped(true);
         }
       else if(auto decal = dynamic_cast<const asset::VisualDecal*>(vob.visual.get())) {
         setType(M_Mesh);
@@ -450,9 +459,9 @@ void ObjVisual::setVisual(const asset::VirtualObject& vob, World& world, bool st
     case asset::VisualType::PARTICLE_EFFECT: {
       // *.PFX
       setType(M_Pfx);
-      pfx = PfxEmitter(world,vob);
-      pfx.setActive(true);
-      pfx.setLooped(true);
+      pfx = std::make_unique<PfxEmitter>(world,vob);
+      pfx->setActive(true);
+      pfx->setLooped(true);
       break;
       }
     case asset::VisualType::AI_CAMERA:
@@ -473,14 +482,14 @@ void ObjVisual::setObjMatrix(const Tempest::Matrix4x4& obj) {
       break;
     case M_Mdl:
       if(streamView)
-        mdl.view.setTextureOwner({obj[3][0],obj[3][1],obj[3][2]},true);
-      mdl.view.setObjMatrix(obj,true);
+        mdl.view->setTextureOwner({obj[3][0],obj[3][1],obj[3][2]},true);
+      mdl.view->setObjMatrix(obj,true);
       mdl.physic.setObjMatrix(obj);
       break;
     case M_Mesh:
-      if(mesh.worldItem) {
-        mesh.item.setObjMatrix(obj);
-        mesh.item.view().setTexturePosition(Tempest::Vec3(obj[3][0],obj[3][1],obj[3][2]));
+      if(mesh.worldItem && mesh.item) {
+        mesh.item->setObjMatrix(obj);
+        mesh.item->view().setTexturePosition(Tempest::Vec3(obj[3][0],obj[3][1],obj[3][2]));
         }
       else {
         mesh.view.setObjMatrix(fracture && fracture->broken ? hiddenFractureMatrix() : obj);
@@ -494,7 +503,8 @@ void ObjVisual::setObjMatrix(const Tempest::Matrix4x4& obj) {
         cloth->setMatrix(obj);
       break;
     case M_Pfx:
-      pfx.setObjMatrix(obj);
+      if(pfx)
+        pfx->setObjMatrix(obj);
       break;
     case M_Bundle:
       bundle.setObjMatrix(obj);
@@ -506,16 +516,16 @@ void ObjVisual::createView() {
   if(type==M_Mdl) {
     auto body=mdl.staticBody ? streamView->addStaticView(mdl.proto,true) : streamView->addView(mdl.proto);
     body.setTextureCategory(Resources::TextureCategory::Static);
-    mdl.view.setVisualBody(*streamView,std::move(body));
+    mdl.view->setVisualBody(*streamView,std::move(body));
     mdl.published=!isViewMissing();
     return;
     }
   const Tempest::Vec3 position(renderMatrix[3][0],renderMatrix[3][1],renderMatrix[3][2]);
-  if(mesh.worldItem) {
+  if(mesh.worldItem && mesh.item) {
     // the item's mesh and its effect come back together
-    mesh.item.setObjMatrix(renderMatrix);
-    mesh.item.restore(*streamView);
-    mesh.item.setTextureOwner(position,true);
+    mesh.item->setObjMatrix(renderMatrix);
+    mesh.item->restore(*streamView);
+    mesh.item->setTextureOwner(position,true);
     mesh.published=!isViewMissing();
     return;
     }
@@ -528,13 +538,14 @@ void ObjVisual::createView() {
 
 void ObjVisual::releaseView() {
   if(type==M_Mdl) {
-    mdl.view.clearVisualBody();
+    mdl.view->clearVisualBody();
     mdl.published=false;
     }
   else {
     // a lying item's effect goes with its mesh, no particles without it
     mesh.view={};
-    mesh.item.release();
+    if(mesh.item)
+      mesh.item->release();
     mesh.published=false;
     }
   }
@@ -549,7 +560,7 @@ bool ObjVisual::isViewMissing() const {
   }
 
 size_t ObjVisual::viewNodesCount() const {
-  return type==M_Mdl ? mdl.view.bodyNodesCount() : mesh.view.nodesCount()+mesh.item.nodesCount();
+  return type==M_Mdl ? mdl.view->bodyNodesCount() : mesh.view.nodesCount()+(mesh.item ? mesh.item->nodesCount() : 0u);
   }
 
 void ObjVisual::setupFracture(World& world, DynamicWorld::Item& body) {
@@ -573,9 +584,9 @@ void ObjVisual::setupFracture(World& world, DynamicWorld::Item& body) {
 
 float ObjVisual::setTextureOwner(const Tempest::Vec3& position, bool spatial) {
   if(type==M_Mesh)
-    return mesh.worldItem ? mesh.item.setTextureOwner(position,spatial) : mesh.view.setTextureOwner(position,spatial);
+    return (mesh.worldItem && mesh.item) ? mesh.item->setTextureOwner(position,spatial) : mesh.view.setTextureOwner(position,spatial);
   if(type==M_Mdl)
-    return mdl.view.setTextureOwner(position,spatial);
+    return mdl.view->setTextureOwner(position,spatial);
   return std::numeric_limits<float>::infinity();
   }
 
@@ -583,8 +594,8 @@ bool ObjVisual::renderPosition(Tempest::Vec3& out) const {
   if(fracture && fracture->broken)
     return false;
   if(type==M_Pfx)
-    return pfx.renderPosition(out);
-  const auto& view = type==M_Mesh && mesh.worldItem ? mesh.item.view() : mesh.view;
+    return pfx && pfx->renderPosition(out);
+  const auto& view = (type==M_Mesh && mesh.worldItem && mesh.item) ? mesh.item->view() : mesh.view;
   if(type==M_Mesh && !view.isEmpty()) {
     const auto m = view.node(0).position();
     out = Tempest::Vec3(m.at(3,0),m.at(3,1),m.at(3,2));
@@ -595,7 +606,7 @@ bool ObjVisual::renderPosition(Tempest::Vec3& out) const {
 
 void ObjVisual::setSlotItem(ItemView&& itm, std::string_view slot) {
   if(type==M_Mdl)
-    mdl.view.setSlotItem(std::move(itm), slot);
+    mdl.view->setSlotItem(std::move(itm), slot);
   }
 
 void ObjVisual::setInteractive(Interactive* it) {
@@ -617,22 +628,22 @@ void ObjVisual::setInteractive(Interactive* it) {
 
 const Animation::Sequence* ObjVisual::startAnimAndGet(std::string_view name, uint64_t tickCount, bool force) {
   if(type==M_Mdl) {
-    return mdl.view.startAnimAndGet(name,tickCount,force);
+    return mdl.view->startAnimAndGet(name,tickCount,force);
     }
   return nullptr;
   }
 
 bool ObjVisual::hasAnim(std::string_view name) const {
   if(type==M_Mdl)
-    return mdl.view.hasAnim(name);
+    return mdl.view->hasAnim(name);
   return false;
   }
 
 bool ObjVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint64_t dt, bool force) {
   if(type==M_Mdl) {
-    bool ret = mdl.view.updateAnimation(npc,mobsi,world,dt,force);
+    bool ret = mdl.view->updateAnimation(npc,mobsi,world,dt,force);
     if(ret)
-      mdl.view.syncAttaches();
+      mdl.view->syncAttaches();
     return ret;
     }
   return false;
@@ -640,18 +651,30 @@ bool ObjVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
 
 void ObjVisual::stopLoopedEffects() {
   if(type==M_Mdl)
-    mdl.view.stopLoopedEffects();
+    mdl.view->stopLoopedEffects();
   }
 
 void ObjVisual::processLayers(World& world) {
   if(type==M_Mdl) {
-    mdl.view.processLayers(world);
+    mdl.view->processLayers(world);
     }
+  }
+
+bool ObjVisual::isAnimIdle() const {
+  return type!=M_Mdl || !mdl.view->pose().hasLayerTransitions();
+  }
+
+bool ObjVisual::needsPoseUpdate() const {
+  return type==M_Mdl && mdl.view->needsPoseUpdate();
+  }
+
+bool ObjVisual::isStaticIdle() const {
+  return type!=M_Mdl || mdl.view->isStaticIdle();
   }
 
 void ObjVisual::syncPhysics() {
   if(type==M_Mdl)
-    mdl.physic.setPose(mdl.view.pose());
+    mdl.physic.setPose(mdl.view->pose());
   if(type==M_Mesh)
     ;//mesh.physic.setObjMatrix(mesh.view.);
   }
@@ -665,12 +688,12 @@ const ProtoMesh* ObjVisual::protoMesh() const {
   }
 
 std::string ObjVisual::animNames() const {
-  return type==M_Mdl ? mdl.view.pose().animNames() : std::string();
+  return type==M_Mdl ? mdl.view->pose().animNames() : std::string();
   }
 
 const Tempest::Matrix4x4& ObjVisual::bone(size_t i) const {
   if(type==M_Mdl)
-    return mdl.view.pose().bone(i);
+    return mdl.view->pose().bone(i);
   static const Tempest::Matrix4x4 m;
   return m;
   }

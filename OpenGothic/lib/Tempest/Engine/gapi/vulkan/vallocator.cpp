@@ -26,6 +26,9 @@ size_t tempestProbeVulkanGpuBytes() {
 
 // readback staging buffers from this size on get a memory page of their own
 static const size_t ReadbackDedicatedSize = 1024*1024;
+// large upload buffers (e.g. InstanceStorage::patchGpu) get their own VkDeviceMemory and mmapSync so
+// background upload worker writes never block main-thread DrawClusters / UBO / PFX updates on a shared page
+static const size_t UploadDedicatedSize   = 512*1024;
 
 static NonUniqResId nextId(){
   static std::atomic_uint32_t i = {};
@@ -75,27 +78,29 @@ void VAllocator::Provider::count(uint32_t typeId, size_t size, bool add) {
     heapBytes[heap].fetch_sub(uint64_t(size),std::memory_order_relaxed);
   }
 
+void VAllocator::Provider::release(DeviceMemory m, size_t size, uint32_t typeId) {
+  if(m.mapped!=nullptr)
+    vkUnmapMemory(device->device.impl, m.impl);
+  vkFreeMemory(device->device.impl, m.impl, nullptr);
+  count(typeId, size, false);
+  if(tempestLoadProbeEnabled())
+    probeBytes.fetch_sub(size, std::memory_order_relaxed);
+  }
+
 VAllocator::Provider::~Provider() {
-  if(lastFree!=VK_NULL_HANDLE) {
-    vkFreeMemory(device->device.impl,lastFree,nullptr);
-    count(lastType,lastSize,false);
-    if(tempestLoadProbeEnabled())
-      probeBytes.fetch_sub(lastSize,std::memory_order_relaxed);
-    }
+  if(lastFree.impl!=VK_NULL_HANDLE)
+    release(lastFree, lastSize, lastType);
   }
 
 VAllocator::Provider::DeviceMemory VAllocator::Provider::alloc(size_t size, uint32_t typeId) {
-  if(lastFree!=VK_NULL_HANDLE){
+  if(lastFree.impl!=VK_NULL_HANDLE){
     if(lastType==typeId && lastSize==size){
-      VkDeviceMemory memory=lastFree;
-      lastFree=VK_NULL_HANDLE;
+      DeviceMemory memory=lastFree;
+      lastFree={};
       return memory;
       }
-    vkFreeMemory(device->device.impl,lastFree,nullptr);
-    count(lastType,lastSize,false);
-    if(tempestLoadProbeEnabled())
-      probeBytes.fetch_sub(lastSize,std::memory_order_relaxed);
-    lastFree=VK_NULL_HANDLE;
+    release(lastFree, lastSize, lastType);
+    lastFree={};
     }
   VkDeviceMemory memory=VK_NULL_HANDLE;
 
@@ -115,20 +120,26 @@ VAllocator::Provider::DeviceMemory VAllocator::Provider::alloc(size_t size, uint
 
   auto code = vkAllocateMemory(device->device.impl,&memoryAllocateInfo,nullptr,&memory);
   if(code!=VK_SUCCESS)
-    return VK_NULL_HANDLE;
+    return {};
+  DeviceMemory ret;
+  ret.impl = memory;
+  const VkMemoryPropertyFlags memFlags = device->memoryPropertiesOf(typeId);
+  if((memFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)!=0) {
+    void* mapped = nullptr;
+    if(vkMapMemory(device->device.impl, memory, 0, VK_WHOLE_SIZE, 0, &mapped)==VK_SUCCESS) {
+      ret.mapped       = reinterpret_cast<uint8_t*>(mapped);
+      ret.hostCoherent = (memFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)!=0;
+      }
+    }
   count(typeId,size,true);
   if(tempestLoadProbeEnabled())
     probeBytes.fetch_add(size,std::memory_order_relaxed);
-  return memory;
+  return ret;
   }
 
 void VAllocator::Provider::free(VAllocator::Provider::DeviceMemory m, size_t size, uint32_t typeId) {
-  if(lastFree!=VK_NULL_HANDLE) {
-    vkFreeMemory(device->device.impl,lastFree,nullptr);
-    count(lastType,lastSize,false);
-    if(tempestLoadProbeEnabled())
-      probeBytes.fetch_sub(lastSize,std::memory_order_relaxed);
-    }
+  if(lastFree.impl!=VK_NULL_HANDLE)
+    release(lastFree, lastSize, lastType);
 
   lastFree = m;
   lastSize = size;
@@ -239,6 +250,8 @@ VBuffer VAllocator::alloc(const void *mem, size_t size, MemUsage usage, BufferHe
     propsCnt = 2;
     props[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     props[1] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    if(memRq.size>=UploadDedicatedSize)
+      memRq.dedicated = true;
     }
   else if(bufHeap==BufferHeap::Upload)
     props[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
@@ -498,12 +511,33 @@ void VAllocator::alignRange(VkMappedMemoryRange& rgn, size_t nonCoherentAtomSize
   }
 
 bool VAllocator::fill(VBuffer& dest, uint32_t mem, size_t offset, size_t size) {
+  if(size==0)
+    return true;
   auto& page = dest.page;
+  const auto& dmem = page.page->memory;
+
+  if(dmem.mapped!=nullptr) {
+    uint8_t* dst = dmem.mapped + page.offset + offset;
+    std::fill_n(reinterpret_cast<uint32_t*>(dst), size/sizeof(uint32_t), mem);
+    if(!dmem.hostCoherent) {
+      VkMappedMemoryRange rgn={};
+      rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+      rgn.memory = dmem.impl;
+      rgn.offset = page.offset+offset;
+      rgn.size   = size;
+      size_t shift = 0;
+      alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+      std::lock_guard<std::mutex> g(page.page->mmapSync);
+      vkFlushMappedMemoryRanges(dev,1,&rgn);
+      }
+    return true;
+    }
+
   void* data = nullptr;
 
   VkMappedMemoryRange rgn={};
   rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  rgn.memory = page.page->memory;
+  rgn.memory = dmem.impl;
   rgn.offset = page.offset+offset;
   rgn.size   = size;
 
@@ -511,24 +545,44 @@ bool VAllocator::fill(VBuffer& dest, uint32_t mem, size_t offset, size_t size) {
   alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
 
   std::lock_guard<std::mutex> g(page.page->mmapSync);
-  if(vkMapMemory(dev,page.page->memory,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
+  if(vkMapMemory(dev,dmem.impl,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
     return false;
 
   data = reinterpret_cast<uint8_t*>(data) + shift;
   std::fill_n(reinterpret_cast<uint32_t*>(data), size/sizeof(uint32_t), mem);
 
   vkFlushMappedMemoryRanges(dev,1,&rgn);
-  vkUnmapMemory(dev,page.page->memory);
+  vkUnmapMemory(dev,dmem.impl);
   return true;
   }
 
 bool VAllocator::update(VBuffer &dest, const void *mem, size_t offset, size_t size) {
+  if(size==0)
+    return true;
   auto& page = dest.page;
+  const auto& dmem = page.page->memory;
+
+  if(dmem.mapped!=nullptr) {
+    std::memcpy(dmem.mapped + page.offset + offset, mem, size);
+    if(!dmem.hostCoherent) {
+      VkMappedMemoryRange rgn={};
+      rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+      rgn.memory = dmem.impl;
+      rgn.offset = page.offset+offset;
+      rgn.size   = size;
+      size_t shift = 0;
+      alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+      std::lock_guard<std::mutex> g(page.page->mmapSync);
+      vkFlushMappedMemoryRanges(dev,1,&rgn);
+      }
+    return true;
+    }
+
   void* data = nullptr;
 
   VkMappedMemoryRange rgn={};
   rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  rgn.memory = page.page->memory;
+  rgn.memory = dmem.impl;
   rgn.offset = page.offset+offset;
   rgn.size   = size;
 
@@ -536,55 +590,106 @@ bool VAllocator::update(VBuffer &dest, const void *mem, size_t offset, size_t si
   alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
 
   std::lock_guard<std::mutex> g(page.page->mmapSync);
-  if(vkMapMemory(dev,page.page->memory,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
+  if(vkMapMemory(dev,dmem.impl,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
     return false;
 
   data = reinterpret_cast<uint8_t*>(data) + shift;
   std::memcpy(data, mem, size);
 
   vkFlushMappedMemoryRanges(dev,1,&rgn);
-  vkUnmapMemory(dev,page.page->memory);
+  vkUnmapMemory(dev,dmem.impl);
   return true;
   }
 
+void* VAllocator::mappedData(const VBuffer& buf) const {
+  if(buf.page.page==nullptr)
+    return nullptr;
+  const auto& dmem = buf.page.page->memory;
+  if(dmem.mapped==nullptr)
+    return nullptr;
+  return dmem.mapped + buf.page.offset;
+  }
+
+void VAllocator::flushMapped(VBuffer& buf, size_t offset, size_t size) {
+  if(size==0 || buf.page.page==nullptr)
+    return;
+  auto& page = buf.page;
+  const auto& dmem = page.page->memory;
+  if(dmem.mapped==nullptr || dmem.hostCoherent)
+    return;
+  VkMappedMemoryRange rgn={};
+  rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+  rgn.memory = dmem.impl;
+  rgn.offset = page.offset + offset;
+  rgn.size   = size;
+  size_t shift = 0;
+  alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+  std::lock_guard<std::mutex> g(page.page->mmapSync);
+  vkFlushMappedMemoryRanges(dev,1,&rgn);
+  }
+
 bool VAllocator::read(VBuffer &src, void *mem, size_t offset, size_t size) {
+  if(size==0)
+    return true;
   auto& page = src.page;
+  const auto& dmem = page.page->memory;
+
+  if(dmem.mapped!=nullptr) {
+    if(!dmem.hostCoherent) {
+      VkMappedMemoryRange rgn={};
+      rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+      rgn.memory = dmem.impl;
+      rgn.offset = page.offset+offset;
+      rgn.size   = size;
+      size_t shift = 0;
+      alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+      std::lock_guard<std::mutex> g(page.page->mmapSync);
+      vkInvalidateMappedMemoryRanges(dev,1,&rgn);
+      }
+    std::memcpy(mem, dmem.mapped + page.offset + offset, size);
+    return true;
+    }
+
   void* data = nullptr;
 
   VkMappedMemoryRange rgn={};
   rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  rgn.memory = page.page->memory;
+  rgn.memory = dmem.impl;
   rgn.offset = page.offset+offset;
   rgn.size   = size;
   size_t shift = 0;
   alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
 
   std::lock_guard<std::mutex> g(page.page->mmapSync);
-  if(vkMapMemory(dev,page.page->memory,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
+  if(vkMapMemory(dev,dmem.impl,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
     return false;
   vkInvalidateMappedMemoryRanges(dev,1,&rgn);
 
   data = reinterpret_cast<uint8_t*>(data)+shift;
   std::memcpy(mem,data,size);
 
-  vkUnmapMemory(dev,page.page->memory);
+  vkUnmapMemory(dev,dmem.impl);
   return true;
   }
 
 uint8_t* VAllocator::mapDescriptorHeap(VBuffer& src) {
   auto& page = src.page;
+  const auto& dmem = page.page->memory;
+  if(dmem.mapped!=nullptr)
+    return dmem.mapped + page.offset;
+
   void* data = nullptr;
 
   VkMappedMemoryRange rgn={};
   rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  rgn.memory = page.page->memory;
+  rgn.memory = dmem.impl;
   rgn.offset = page.offset;
   rgn.size   = page.size;
   size_t shift = 0;
   alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
 
   std::lock_guard<std::mutex> g(page.page->mmapSync);
-  if(vkMapMemory(dev,page.page->memory,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
+  if(vkMapMemory(dev,dmem.impl,rgn.offset,rgn.size,0,&data)!=VK_SUCCESS)
     return nullptr;
   return reinterpret_cast<uint8_t*>(data);
   }
@@ -592,17 +697,22 @@ uint8_t* VAllocator::mapDescriptorHeap(VBuffer& src) {
 void VAllocator::unmapDescriptorHeap(VBuffer& src) {
   if(src.page.page==nullptr)
     return;
-  vkUnmapMemory(dev, src.page.page->memory);
+  if(src.page.page->memory.mapped!=nullptr)
+    return;
+  vkUnmapMemory(dev, src.page.page->memory.impl);
   }
 
 void VAllocator::flushDescriptorHeap(VBuffer& src) {
   if(src.page.page==nullptr)
     return;
   auto& page = src.page;
+  const auto& dmem = page.page->memory;
+  if(dmem.mapped!=nullptr && dmem.hostCoherent)
+    return;
 
   VkMappedMemoryRange rgn={};
   rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  rgn.memory = page.page->memory;
+  rgn.memory = dmem.impl;
   rgn.offset = page.offset;
   rgn.size   = page.size;
   size_t shift = 0;
@@ -612,34 +722,53 @@ void VAllocator::flushDescriptorHeap(VBuffer& src) {
   vkFlushMappedMemoryRanges(dev,1,&rgn);
   }
 
-bool VAllocator::commit(VkDeviceMemory dmem, std::mutex &mmapSync, VkBuffer dest, size_t pageOffset, const void* mem, size_t size) {
-  VkMappedMemoryRange rgn={};
-  rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  rgn.memory = dmem;
-  rgn.offset = pageOffset;
-  rgn.size   = size;
-  size_t shift = 0;
-  alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+bool VAllocator::commit(Provider::DeviceMemory dmem, std::mutex &mmapSync, VkBuffer dest, size_t pageOffset, const void* mem, size_t size) {
+  {
+    std::lock_guard<std::mutex> g(mmapSync); // on practice bind requires external sync
+    if(vkBindBufferMemory(dev,dest,dmem.impl,pageOffset)!=VK_SUCCESS)
+      return false;
+  }
+  if(mem!=nullptr && size>0) {
+    if(dmem.mapped!=nullptr) {
+      std::memcpy(dmem.mapped + pageOffset, mem, size);
+      if(!dmem.hostCoherent) {
+        VkMappedMemoryRange rgn={};
+        rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        rgn.memory = dmem.impl;
+        rgn.offset = pageOffset;
+        rgn.size   = size;
+        size_t shift = 0;
+        alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+        std::lock_guard<std::mutex> g(mmapSync);
+        vkFlushMappedMemoryRanges(dev,1,&rgn);
+        }
+      return true;
+      }
 
-  std::lock_guard<std::mutex> g(mmapSync); // on practice bind requires external sync
-  if(vkBindBufferMemory(dev,dest,dmem,pageOffset)!=VK_SUCCESS)
-    return false;
-  if(mem!=nullptr) {
+    VkMappedMemoryRange rgn={};
+    rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+    rgn.memory = dmem.impl;
+    rgn.offset = pageOffset;
+    rgn.size   = size;
+    size_t shift = 0;
+    alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+
+    std::lock_guard<std::mutex> g(mmapSync);
     void* data=nullptr;
-    if(vkMapMemory(dev,dmem,pageOffset,rgn.size,0,&data)!=VK_SUCCESS)
+    if(vkMapMemory(dev,dmem.impl,pageOffset,rgn.size,0,&data)!=VK_SUCCESS)
       return false;
     data = reinterpret_cast<uint8_t*>(data)+shift;
     std::memcpy(data, mem, size);
     vkFlushMappedMemoryRanges(dev,1,&rgn);
-    vkUnmapMemory(dev,dmem);
+    vkUnmapMemory(dev,dmem.impl);
     }
 
   return true;
   }
 
-bool VAllocator::commit(VkDeviceMemory dmem, std::mutex& mmapSync, VkImage dest, size_t offset) {
+bool VAllocator::commit(Provider::DeviceMemory dmem, std::mutex& mmapSync, VkImage dest, size_t offset) {
   std::lock_guard<std::mutex> g(mmapSync); // on practice bind requires external sync
-  return vkBindImageMemory(dev, dest, dmem, offset)==VkResult::VK_SUCCESS;
+  return vkBindImageMemory(dev, dest, dmem.impl, offset)==VkResult::VK_SUCCESS;
   }
 
 #endif

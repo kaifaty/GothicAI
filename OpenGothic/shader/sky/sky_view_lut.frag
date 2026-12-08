@@ -24,7 +24,10 @@ vec3 raymarchScattering(vec3 pos, vec3 rayDir, vec3 sunDir, float tMax) {
 
   const float phaseMie      = miePhase(cosTheta);
   const float phaseRayleigh = rayleighPhase(-cosTheta);
-  const float clouds        = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
+  const float baseClouds    = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
+  const float storm         = scene.cloudParams.z * scene.cloudParams.w;
+  // Keep Gothic deep maritime sky clarity in storm (avoid exponential Mie whiteout).
+  const float clouds        = clamp(mix(baseClouds, max(baseClouds, 0.08), storm), 0.0, 0.45);
 
   vec3  scatteredLight = vec3(0.0);
   vec3  transmittance  = vec3(1.0);
@@ -90,6 +93,12 @@ void main() {
   float tMax        = (groundDist < 0.0) ? atmoDist : groundDist;
 
   vec3  sun  = raymarchScattering(viewPos, rayDir, sunDir, tMax);
+  const float storm = scene.cloudParams.z * scene.cloudParams.w;
+  if(storm > 0.001) {
+    // Keep Gothic deep blue-slate storm mood (gentle desaturation instead of pale pastel grey).
+    const float sunLum = dot(sun, vec3(0.2126, 0.7152, 0.0722));
+    sun = mix(sun, vec3(sunLum) * vec3(0.86, 0.93, 1.06), storm * 0.22) * mix(1.0, 0.72, storm);
+    }
   vec3  moon = raymarchScattering(viewPos, rayDir, normalize(vec3(-1,1,0)), tMax) * scene.isNight * (moonInt);
   outColor = finiteOrZero(vec4(sun+moon, 1.0));
   }

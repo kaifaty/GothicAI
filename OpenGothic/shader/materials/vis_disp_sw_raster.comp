@@ -1,0 +1,441 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_control_flow_attributes : enable
+#extension GL_EXT_nonuniform_qualifier : enable
+#if defined(VISBUF_64)
+#extension GL_ARB_gpu_shader_int64 : require
+#extension GL_EXT_shader_atomic_int64 : require
+#endif
+
+#include "common.glsl"
+#include "scene.glsl"
+
+// Nanite Phase 3.2 — Compute Software Rasterizer for Displaced Micro-Tessellated Patches.
+// 1 workgroup (64 lanes) per SW patch:
+//   1) Lane 0 fetches base triangle + smooth displacement normals + Bucket params.
+//   2) Lanes 0..vertCount-1 (<= 45): watertight snapped barycentric grid + canonical edge eval +
+//      distance-driven mip-filtered height displacement + clip projection into shared sClip[].
+//   3) Lanes 0..microCount-1 (<= 64): exact 8-bit subpixel top-left rasterization into VisBuffer
+//      with VIS_ID_DISPLACED_BIT | ((patchIdx + 1) << 7) | microTriId.
+layout(local_size_x = 64) in;
+
+layout(binding = 0, std140) uniform           UboScene          { SceneDesc scene;               };
+layout(binding = 1, std430) readonly  buffer  VisPayBuf         { uvec4     visPayload[];        };
+layout(binding = 2, std430) readonly  buffer  Mem               { uint      instanceMem[];       };
+layout(binding = 3, std140) readonly  buffer  Bbo               { Bucket    bucket[];            };
+layout(binding = 4, std430) readonly  buffer  PoolWordsBuf      { uint      clusterPageWords[];  };
+layout(binding = 5, std430) readonly  buffer  VisDispIndBuf     { uint      visDispIndirect[];   };
+layout(binding = 6, std430) readonly  buffer  VisDispPatchBuf   { uvec2     visDispPatches[];    };
+layout(binding = 7, std430) readonly  buffer  VisDispIdxBuf     { uint      visDispIndexLists[]; };
+#if defined(VISBUF_64)
+layout(binding = 8, std430) buffer            VisBuf64          { uint64_t  visBuf64[];          };
+#elif defined(VISBUF_32_DEPTH)
+layout(binding = 8, std430) buffer            VisDepth32        { uint      visDepth32[];        };
+#elif defined(VISBUF_32_ID)
+layout(binding = 8, std430) readonly  buffer  VisDepth32        { uint      visDepth32[];        };
+layout(binding = 12, std430) buffer           VisSwId32         { uint      visSwId32[];         };
+#endif
+layout(binding = 9)         uniform sampler2D zbufferTex;
+layout(binding = 10)        uniform texture2D textureOrm[];
+layout(binding = 11)        uniform sampler   samplerDisp;
+
+layout(push_constant, std430) uniform UboPush {
+  uint screenW;
+  uint screenH;
+  uint patchCap;
+  uint pad0;
+  } push;
+
+struct Vertex {
+  vec3 pos;
+  vec3 normal;
+  vec2 uv;
+  uint color;
+  };
+
+#define MESH_TYPE 1
+#define T_LANDSCAPE 0
+#define T_OBJ 1
+#include "materials/cluster_page_decode.glsl"
+
+#define DISP_HAS_HEIGHT_SAMPLER 1
+#define DISP_HEIGHT_SAMPLER samplerDisp
+#include "materials/vis_displacement.glsl"
+
+Instance pullInstance(uint i) {
+  i *= 16u;
+  Instance ret;
+  ret.mat[0][0]   = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1]   = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2]   = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0]   = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1]   = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2]   = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0]   = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1]   = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2]   = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0]   = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1]   = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2]   = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness     = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr     = instanceMem[i + 13u];
+  ret.deformPtr   = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
+  }
+
+shared vec4   sClip[64];
+shared vec3   sP[3];
+shared vec3   sN[3];
+shared vec3   sSN[3];
+shared vec2   sUv[3];
+shared vec2   sTexAnim;
+shared mat4x3 sMat;
+shared float  sFatness;
+shared uint   sHasInst;
+shared uint   sWholeCluster;
+shared uint   sVisClusterIdx;
+shared uint   sMeshletId;
+shared uint   sPatchIdx;
+shared uint   sBucketId;
+shared uint   sE01;
+shared uint   sE12;
+shared uint   sE20;
+shared uint   sNMax;
+shared uint   sVertCount;
+shared uint   sMicroCount;
+
+void writeVisPixel(const int px, const int py, const uint rowBase, const float z, const uint payload) {
+  if(z >= 0.0 && z <= 1.0) {
+    const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
+    const float zLimit = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+    if(z <= zLimit) {
+      const float zOut = min(z, existingZ);
+      const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
+      const uint pixIdx = rowBase + uint(px);
+#if defined(VISBUF_64)
+      const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
+      atomicMax(visBuf64[pixIdx], packed);
+#elif defined(VISBUF_32_DEPTH)
+      atomicMax(visDepth32[pixIdx], depthKey);
+#elif defined(VISBUF_32_ID)
+      if(depthKey == visDepth32[pixIdx])
+        atomicMax(visSwId32[pixIdx], payload);
+#endif
+      }
+    }
+  }
+
+void rasterizeTriangleSmall(const ivec2 q0, const ivec2 q1, const ivec2 q2,
+                            const float z0, const float z1, const float z2,
+                            const uint payload) {
+  const int   SUB    = 256;
+  const int   HALF   = 128;
+  const float invSub = 1.0 / 256.0;
+
+  const ivec2 e01 = q1 - q0;
+  const ivec2 e12 = q2 - q1;
+  const ivec2 e20 = q0 - q2;
+
+  const int areaSub = e01.x * (q2.y - q0.y) - e01.y * (q2.x - q0.x);
+  if(areaSub >= 0)
+    return;
+
+  const int minQx = min(q0.x, min(q1.x, q2.x));
+  const int maxQx = max(q0.x, max(q1.x, q2.x));
+  const int minQy = min(q0.y, min(q1.y, q2.y));
+  const int maxQy = max(q0.y, max(q1.y, q2.y));
+
+  const int minX = max(int(ceil(float(minQx - HALF) * invSub)), 0);
+  const int maxX = min(int(floor(float(maxQx - HALF) * invSub)), int(push.screenW) - 1);
+  const int minY = max(int(ceil(float(minQy - HALF) * invSub)), 0);
+  const int maxY = min(int(floor(float(maxQy - HALF) * invSub)), int(push.screenH) - 1);
+  if(minX > maxX || minY > maxY)
+    return;
+
+  const int bias01 = ((e01.y > 0) || (e01.y == 0 && e01.x < 0)) ? 0 : -1;
+  const int bias12 = ((e12.y > 0) || (e12.y == 0 && e12.x < 0)) ? 0 : -1;
+  const int bias20 = ((e20.y > 0) || (e20.y == 0 && e20.x < 0)) ? 0 : -1;
+
+  const ivec2 pStart = ivec2(minX * SUB + HALF, minY * SUB + HALF);
+  int row01 = e01.y * (pStart.x - q0.x) - e01.x * (pStart.y - q0.y);
+  int row12 = e12.y * (pStart.x - q1.x) - e12.x * (pStart.y - q1.y);
+  int row20 = e20.y * (pStart.x - q2.x) - e20.x * (pStart.y - q2.y);
+
+  const int stepX01 = e01.y * SUB;
+  const int stepX12 = e12.y * SUB;
+  const int stepX20 = e20.y * SUB;
+  const int stepY01 = -e01.x * SUB;
+  const int stepY12 = -e12.x * SUB;
+  const int stepY20 = -e20.x * SUB;
+
+  const float invArea = -1.0 / float(areaSub);
+  const float dz10 = z1 - z0;
+  const float dz20 = z2 - z0;
+  float zRow = z0 + (float(row20) * dz10 + float(row01) * dz20) * invArea;
+  const float dzDx = (float(stepX20) * dz10 + float(stepX01) * dz20) * invArea;
+  const float dzDy = (float(stepY20) * dz10 + float(stepY01) * dz20) * invArea;
+
+  row01 += bias01;
+  row12 += bias12;
+  row20 += bias20;
+
+  for(int py = minY; py <= maxY; ++py) {
+    int c01 = row01;
+    int c12 = row12;
+    int c20 = row20;
+    float z = zRow;
+    const uint rowBase = uint(py) * push.screenW;
+    for(int px = minX; px <= maxX; ++px) {
+      if((c01 | c12 | c20) >= 0)
+        writeVisPixel(px, py, rowBase, z, payload);
+      c01 += stepX01;
+      c12 += stepX12;
+      c20 += stepX20;
+      z   += dzDx;
+      }
+    row01 += stepY01;
+    row12 += stepY12;
+    row20 += stepY20;
+    zRow  += dzDy;
+    }
+  }
+
+#if defined(VISBUF_64)
+void rasterizeTriangleLarge(const ivec2 q0, const ivec2 q1, const ivec2 q2,
+                            const float z0, const float z1, const float z2,
+                            const uint payload) {
+  const int64_t SUB  = 256l;
+  const int     HALF = 128;
+  const float   invSub = 1.0 / 256.0;
+
+  const int64_t e01x = int64_t(q1.x) - int64_t(q0.x);
+  const int64_t e01y = int64_t(q1.y) - int64_t(q0.y);
+  const int64_t e12x = int64_t(q2.x) - int64_t(q1.x);
+  const int64_t e12y = int64_t(q2.y) - int64_t(q1.y);
+  const int64_t e20x = int64_t(q0.x) - int64_t(q2.x);
+  const int64_t e20y = int64_t(q0.y) - int64_t(q2.y);
+
+  const int64_t areaSub = e01x * (int64_t(q2.y) - int64_t(q0.y)) - e01y * (int64_t(q2.x) - int64_t(q0.x));
+  if(areaSub >= 0l)
+    return;
+
+  const int minQx = min(q0.x, min(q1.x, q2.x));
+  const int maxQx = max(q0.x, max(q1.x, q2.x));
+  const int minQy = min(q0.y, min(q1.y, q2.y));
+  const int maxQy = max(q0.y, max(q1.y, q2.y));
+
+  const int minX = max(int(ceil(float(minQx - HALF) * invSub)), 0);
+  const int maxX = min(int(floor(float(maxQx - HALF) * invSub)), int(push.screenW) - 1);
+  const int minY = max(int(ceil(float(minQy - HALF) * invSub)), 0);
+  const int maxY = min(int(floor(float(maxQy - HALF) * invSub)), int(push.screenH) - 1);
+  if(minX > maxX || minY > maxY)
+    return;
+
+  const int64_t bias01 = ((e01y > 0l) || (e01y == 0l && e01x < 0l)) ? 0l : -1l;
+  const int64_t bias12 = ((e12y > 0l) || (e12y == 0l && e12x < 0l)) ? 0l : -1l;
+  const int64_t bias20 = ((e20y > 0l) || (e20y == 0l && e20x < 0l)) ? 0l : -1l;
+
+  const int64_t pStartX = int64_t(minX) * SUB + int64_t(HALF);
+  const int64_t pStartY = int64_t(minY) * SUB + int64_t(HALF);
+  int64_t row01 = e01y * (pStartX - int64_t(q0.x)) - e01x * (pStartY - int64_t(q0.y));
+  int64_t row12 = e12y * (pStartX - int64_t(q1.x)) - e12x * (pStartY - int64_t(q1.y));
+  int64_t row20 = e20y * (pStartX - int64_t(q2.x)) - e20x * (pStartY - int64_t(q2.y));
+
+  const int64_t stepX01 = e01y * SUB;
+  const int64_t stepX12 = e12y * SUB;
+  const int64_t stepX20 = e20y * SUB;
+  const int64_t stepY01 = -e01x * SUB;
+  const int64_t stepY12 = -e12x * SUB;
+  const int64_t stepY20 = -e20x * SUB;
+
+  const float invArea = -1.0 / float(areaSub);
+  const float dz10 = z1 - z0;
+  const float dz20 = z2 - z0;
+  float zRow = z0 + (float(row20) * dz10 + float(row01) * dz20) * invArea;
+  const float dzDx = (float(stepX20) * dz10 + float(stepX01) * dz20) * invArea;
+  const float dzDy = (float(stepY20) * dz10 + float(stepY01) * dz20) * invArea;
+
+  row01 += bias01;
+  row12 += bias12;
+  row20 += bias20;
+
+  for(int py = minY; py <= maxY; ++py) {
+    int64_t c01 = row01;
+    int64_t c12 = row12;
+    int64_t c20 = row20;
+    float z = zRow;
+    const uint rowBase = uint(py) * push.screenW;
+    for(int px = minX; px <= maxX; ++px) {
+      if((c01 | c12 | c20) >= 0l)
+        writeVisPixel(px, py, rowBase, z, payload);
+      c01 += stepX01;
+      c12 += stepX12;
+      c20 += stepX20;
+      z   += dzDx;
+      }
+    row01 += stepY01;
+    row12 += stepY12;
+    row20 += stepY20;
+    zRow  += dzDy;
+    }
+  }
+#endif
+
+void main() {
+  const uint swPatchCount = visDispIndirect[11];
+  const uint lane         = gl_LocalInvocationID.x;
+  const vec2 viewport     = vec2(float(push.screenW), float(push.screenH));
+
+  for(uint swIdx = gl_WorkGroupID.x; swIdx < swPatchCount; swIdx += gl_NumWorkGroups.x) {
+    if(lane == 0u) {
+      const uint  patchIdx = visDispIndexLists[push.patchCap + swIdx];
+      const uvec2 patchRec = visDispPatches[patchIdx];
+      const uvec4 cl       = visPayload[patchRec.x];
+      sPatchIdx      = patchIdx;
+      sVisClusterIdx = patchRec.x;
+      sMeshletId     = cl.y;
+      sBucketId      = cl.z;
+      sTexAnim       = dispTexAnim(bucket[cl.z], scene.tickCount32);
+
+      if(patchRec.y == DISP_PATCH_WHOLE_CLUSTER) {
+        const uvec2 counts = pagedProcessMeshlet(cl.y);
+        sWholeCluster = 1u;
+        sVertCount    = min(counts.x, 64u);
+        sMicroCount   = min(counts.y, 64u);
+        if(cl.x != 0xFFFFFFFFu) {
+          Instance obj = pullInstance(cl.x);
+          applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+          sMat     = obj.mat;
+          sFatness = obj.fatness;
+          sHasInst = 1u;
+          } else {
+          sMat     = mat4x3(1.0);
+          sFatness = 0.0;
+          sHasInst = 0u;
+          }
+        } else {
+        const uint primId = patchRec.y & 0x3Fu;
+        const uint e01    = ((patchRec.y >> 6u) & 7u) + 1u;
+        const uint e12    = ((patchRec.y >> 9u) & 7u) + 1u;
+        const uint e20    = ((patchRec.y >> 12u) & 7u) + 1u;
+        const uint N      = max(e01, max(e12, e20));
+
+        sWholeCluster = 0u;
+        sE01          = e01;
+        sE12          = e12;
+        sE20          = e20;
+        sNMax         = N;
+        sVertCount    = dispVertCount(N);
+        sMicroCount   = N * N;
+
+        const uvec3 tri = pagedProcessPrimitive(cl.y, primId);
+        vec3 sn0, sn1, sn2;
+        const Vertex v0 = pagedPullVertexSmooth(cl.y, tri.x, sn0);
+        const Vertex v1 = pagedPullVertexSmooth(cl.y, tri.y, sn1);
+        const Vertex v2 = pagedPullVertexSmooth(cl.y, tri.z, sn2);
+
+        if(cl.x != 0xFFFFFFFFu) {
+          Instance obj = pullInstance(cl.x);
+          applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+          const vec3 wn0 = obj.mat * vec4(v0.normal, 0.0);
+          const vec3 wn1 = obj.mat * vec4(v1.normal, 0.0);
+          const vec3 wn2 = obj.mat * vec4(v2.normal, 0.0);
+          sP[0]  = obj.mat * vec4(v0.pos, 1.0) + wn0 * obj.fatness;
+          sP[1]  = obj.mat * vec4(v1.pos, 1.0) + wn1 * obj.fatness;
+          sP[2]  = obj.mat * vec4(v2.pos, 1.0) + wn2 * obj.fatness;
+          sN[0]  = wn0;
+          sN[1]  = wn1;
+          sN[2]  = wn2;
+          sSN[0] = normalize(obj.mat * vec4(sn0, 0.0));
+          sSN[1] = normalize(obj.mat * vec4(sn1, 0.0));
+          sSN[2] = normalize(obj.mat * vec4(sn2, 0.0));
+          } else {
+          sP[0]  = v0.pos;    sP[1]  = v1.pos;    sP[2]  = v2.pos;
+          sN[0]  = v0.normal; sN[1]  = v1.normal; sN[2]  = v2.normal;
+          sSN[0] = sn0;       sSN[1] = sn1;       sSN[2] = sn2;
+          }
+        sUv[0] = v0.uv;
+        sUv[1] = v1.uv;
+        sUv[2] = v2.uv;
+        }
+      }
+    barrier();
+
+    const uint whole      = sWholeCluster;
+    const uint N          = sNMax;
+    const uint vertCount  = sVertCount;
+    const uint microCount = sMicroCount;
+    if(lane < vertCount) {
+      if(whole != 0u) {
+        vec3 sn;
+        const Vertex v = pagedPullVertexSmooth(sMeshletId, lane, sn);
+        vec3 wPos = v.pos;
+        vec3 wSmooth = sn;
+        if(sHasInst != 0u) {
+          const vec3 wn = sMat * vec4(v.normal, 0.0);
+          wPos    = sMat * vec4(v.pos, 1.0) + wn * sFatness;
+          wSmooth = normalize(sMat * vec4(sn, 0.0));
+          }
+        const Bucket b = bucket[sBucketId];
+        const float dispCm = dispSampleOffsetCm(wPos, v.uv, sTexAnim, sBucketId, b, viewport.y);
+        sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+        } else {
+        const uvec2 ij = dispVertToGrid(lane, N);
+        vec3 wPos, wNorm, wSmooth;
+        vec2 wUv;
+        dispEvalGridAttr(ij, N, sE01, sE12, sE20,
+                         sP[0], sP[1], sP[2], sN[0], sN[1], sN[2],
+                         sSN[0], sSN[1], sSN[2], sUv[0], sUv[1], sUv[2],
+                         wPos, wNorm, wSmooth, wUv);
+        const Bucket b = bucket[sBucketId];
+        const float dispCm = dispSampleOffsetCm(wPos, wUv, sTexAnim, sBucketId, b, viewport.y);
+        sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+        }
+      }
+    barrier();
+
+    if(lane < microCount) {
+      const uvec3 mt = (whole != 0u) ? pagedProcessPrimitive(sMeshletId, lane) : dispMicroTriVerts(lane, N);
+      const vec4 c0 = sClip[mt.x];
+      const vec4 c1 = sClip[mt.y];
+      const vec4 c2 = sClip[mt.z];
+      if(c0.w > 0.0 && c1.w > 0.0 && c2.w > 0.0) {
+        const vec3 ndc0 = c0.xyz / c0.w;
+        const vec3 ndc1 = c1.xyz / c1.w;
+        const vec3 ndc2 = c2.xyz / c2.w;
+        const vec2 p0 = (ndc0.xy * 0.5 + 0.5) * viewport;
+        const vec2 p1 = (ndc1.xy * 0.5 + 0.5) * viewport;
+        const vec2 p2 = (ndc2.xy * 0.5 + 0.5) * viewport;
+
+        const float minPx = min(p0.x, min(p1.x, p2.x));
+        const float maxPx = max(p0.x, max(p1.x, p2.x));
+        const float minPy = min(p0.y, min(p1.y, p2.y));
+        const float maxPy = max(p0.y, max(p1.y, p2.y));
+        const float span = max(maxPx - minPx, maxPy - minPy);
+        const float snapPad = 1.0 / 512.0;
+        if(span <= 4096.0 &&
+           ceil(minPx - 0.5 - snapPad) <= floor(maxPx - 0.5 + snapPad) &&
+           ceil(minPy - 0.5 - snapPad) <= floor(maxPy - 0.5 + snapPad) &&
+           maxPx + snapPad >= 0.0 && minPx - snapPad <= viewport.x &&
+           maxPy + snapPad >= 0.0 && minPy - snapPad <= viewport.y) {
+          const ivec2 q0 = ivec2(round(p0 * 256.0));
+          const ivec2 q1 = ivec2(round(p1 * 256.0));
+          const ivec2 q2 = ivec2(round(p2 * 256.0));
+          const uint payload = (whole != 0u)
+                                 ? (((sVisClusterIdx + 1u) << 7u) | (lane & 0x3Fu))
+                                 : (VIS_ID_DISPLACED_BIT | ((sPatchIdx + 1u) << 7u) | (lane & 0x3Fu));
+          if(span <= 64.0)
+            rasterizeTriangleSmall(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
+#if defined(VISBUF_64)
+          else
+            rasterizeTriangleLarge(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
+#endif
+          }
+        }
+      }
+    barrier();
+    }
+  }

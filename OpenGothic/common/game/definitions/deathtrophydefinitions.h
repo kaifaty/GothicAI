@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace DeathTrophyDefinitions {
@@ -52,6 +53,6 @@ struct Catalog {
   bool operator==(const Catalog&) const = default;
   };
 
-std::optional<Catalog> load(const std::filesystem::path& base);
-void write(const std::filesystem::path& base, const Catalog& catalog);
+std::optional<Catalog> load(const std::filesystem::path& base, std::string_view programSha256);
+void write(const std::filesystem::path& base, std::string_view programSha256, const Catalog& catalog);
 }

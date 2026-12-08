@@ -258,6 +258,7 @@ bool AimWalk::update(const Input& in) {
     if(phase<0.f)
       phase += c;
     }
+  armed = (enabled && in.active) || weight>0.f || stopping || finishPose || !standing.empty();
   return isActive() || prev>0.f || wasStopping || (wasStanding && standing.empty());
   }
 

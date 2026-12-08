@@ -374,19 +374,30 @@ def test_activity_metrics_checks_and_state_filter(tmp_path):
     assert npc_day_parity.main([str(a), str(bare), "--tolerances", str(ACTIVITY), "--out", str(out),
                                 "--json", str(data)]) == 1
     assert {c["name"] for c in json.loads(data.read_text())["checks"] if not c["pass"]} == set(health.values())
-    # ...one counter missing in B fails exactly its own check...
+    # ...an archived control A without activity_events passes with a healthy B and fails when B lacks them...
+    assert npc_day_parity.main([str(bare), str(a), "--tolerances", str(ACTIVITY), "--out", str(out),
+                                "--json", str(data)]) == 0
+    assert all({c["name"]: c["value"] for c in json.loads(data.read_text())["checks"]}[check] == 0
+               for check in health.values())
+    assert npc_day_parity.main([str(bare), str(bare), "--tolerances", str(ACTIVITY), "--out", str(out),
+                                "--json", str(data)]) == 1
+    assert {c["name"] for c in json.loads(data.read_text())["checks"] if not c["pass"]} == set(health.values())
+    # ...one counter missing in B fails exactly its own check (with both healthy and archived A)...
     partial = tmp_path / "partial"
     journal(partial, a_rows, [], {**header, "activity_events": {k: v for k, v in healthy.items() if k != "reservation_expired"}})
-    assert npc_day_parity.main([str(a), str(partial), "--tolerances", str(ACTIVITY), "--out", str(out),
-                                "--json", str(data)]) == 1
-    assert [c["name"] for c in json.loads(data.read_text())["checks"] if not c["pass"]] == ["max_activity_reservation_expired"]
-    # ...one bad counter in B, with A healthy, fails exactly its own check...
+    for control in (a, bare):
+        assert npc_day_parity.main([str(control), str(partial), "--tolerances", str(ACTIVITY), "--out", str(out),
+                                    "--json", str(data)]) == 1
+        assert [c["name"] for c in json.loads(data.read_text())["checks"] if not c["pass"]] == [
+            "max_activity_reservation_expired"]
+    # ...one bad counter in B fails exactly its own check (with both healthy and archived A)...
     for counter, check in health.items():
         c = tmp_path / ("c-" + counter)
         journal(c, a_rows, [], {**header, "activity_events": {**healthy, counter: 1}})
-        assert npc_day_parity.main([str(a), str(c), "--tolerances", str(ACTIVITY), "--out", str(out),
-                                    "--json", str(data)]) == 1
-        assert [c["name"] for c in json.loads(data.read_text())["checks"] if not c["pass"]] == [check]
+        for control in (a, bare):
+            assert npc_day_parity.main([str(control), str(c), "--tolerances", str(ACTIVITY), "--out", str(out),
+                                        "--json", str(data)]) == 1
+            assert [c["name"] for c in json.loads(data.read_text())["checks"] if not c["pass"]] == [check]
         # ...and the same bad counter in A alone, with B healthy, fails nothing: the check shows B's 0.
         assert npc_day_parity.main([str(c), str(a), "--tolerances", str(ACTIVITY), "--out", str(out),
                                     "--json", str(data)]) == 0

@@ -50,8 +50,16 @@ class Pose final {
     void               load(SaveArchive& fin, const AnimationSolver &solver);
 
     void               setFlags(Flags f);
-    BodyState          bodyState() const;
-    bool               hasState(BodyState s) const;
+    BodyState          bodyState() const { return cachedBodyState; }
+    bool               hasState(BodyState s) const {
+      switch(s) {
+        case BS_MOBINTERACT: return (cachedStateMask & StateMobInteract)!=0;
+        case BS_CLIMB:       return (cachedStateMask & StateClimb)!=0;
+        case BS_HIT:         return (cachedStateMask & StateHit)!=0;
+        case BS_PARADE:      return (cachedStateMask & StateParade)!=0;
+        default:             return hasStateSlow(s);
+        }
+      }
     bool               hasStateFlag(BodyState f) const;
     void               setSkeleton(const Skeleton *sk);
     bool               startAnim(const AnimationSolver &solver, const Animation::Sequence* sq,
@@ -64,12 +72,27 @@ class Pose final {
     void               stopAllAnim();
 
     void               setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync);
+    void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; }
+    // Evaluates only the leg-chain ancestor bones into tr[] and captures FootIk pre-IK leg metrics
+    // while keeping skeletonDirty set so endSkeletonBatch() builds the full skeleton once.
+    void               prepareFootIkCapture();
+    void               flushSkeleton();
+    void               endSkeletonBatch();
     bool               update(uint64_t tickCount, bool force);
     bool               needsLayerPoseUpdate() const { return pendingLayerPose || blendingLayerPose; }
+    bool               needsPoseUpdate() const { return lastUpdate==0 || needToUpdate || pendingLayerPose || blendingLayerPose; }
+    bool               isSettledStatic() const;
+    bool               hasLayerTransitions() const { return hasTransitions!=0; }
     bool               hasLayerTickWork() const { return hasEvents!=0 || hasTransitions!=0; }
 
     void               processLayers(AnimationSolver &solver, uint64_t tickCount);
     bool               processEvents(uint64_t& barrier, uint64_t now, Animation::EvCount &ev, const LogicEventObserver* logic=nullptr) const;
+    bool               hasAnimEvents() const { return hasEvents!=0; }
+    bool               hasNonGroundAnimEvents() const { return hasNonGroundEvents!=0; }
+    bool               hasAnimTransitions() const { return hasTransitions!=0; }
+    bool               hasAnimSfx() const { return hasSfx!=0; }
+    bool               hasAnimPfx() const { return hasPfx!=0; }
+    bool               hasHalt() const { return haltSeq!=nullptr; }
 
     Tempest::Vec3      animMoveSpeed(uint64_t tickCount, uint64_t dt) const;
     void               processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore=0);
@@ -80,12 +103,12 @@ class Pose final {
     bool               isDefence(uint64_t tickCount) const;
     bool               isJumpBack(uint64_t tickCount) const;
     bool               isJumpAnim() const;
-    bool               isFlyAnim() const;
-    bool               isStanding() const;
-    bool               isUsingItemInHand() const;
+    bool               isFlyAnim() const { return isFlyCombined>0; }
+    bool               isStanding() const { return cachedStanding; }
+    bool               isUsingItemInHand() const { return cachedItemInHand; }
     bool               isPrehit(uint64_t now) const;
-    bool               isAttackAnim() const;
-    bool               isIdle() const;
+    bool               isAttackAnim() const { return cachedAttackAnim; }
+    bool               isIdle() const { return cachedIdle; }
     bool               isInAnim(std::string_view           sq) const;
     bool               isInAnim(const Animation::Sequence* sq) const;
     std::string        animNames() const; // the playing layers, for debugging
@@ -104,7 +127,7 @@ class Pose final {
     size_t             findNode(std::string_view b) const;
 
     void               setHeadRotation(float dx, float dz);
-    Tempest::Vec2      headRotation() const;
+    Tempest::Vec2      headRotation() const { return {headRotX,headRotY}; }
     FootIk&            footIk() { return ik; }
     const FootIk&      footIk() const { return ik; }
     bool               updateFootIk(const FootIk::Input& in);
@@ -134,6 +157,7 @@ class Pose final {
     void               hitStop(uint64_t until, float k);
     BowDraw&           bowDrawIk() { return bowDraw; }
     AimWalk&           aimWalk() { return walk; }
+    const AimWalk&     aimWalk() const { return walk; }
     bool               updateAimWalk(const AimWalk::Input& in);
     bool               updateBowDraw(const BowDraw::Input& in);
     const QuiverHand&  quiverHandIk() const { return qhand; }
@@ -281,7 +305,8 @@ class Pose final {
     void applyRagdollReturn();
 
     // sOrigin names the play for AnimBlend: a speed change moves sTime, it is no switch
-    bool updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now);
+    bool updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now,
+                     bool skipBlendDrive=false);
     // The root of a clip sampled on a curve (animsample.h) against the straight line the body travels by: what
     // drives the root this frame and how far its curve is off that line, along the ground
     struct RootDriver final {
@@ -298,10 +323,13 @@ class Pose final {
     void addLayer(const Animation::Sequence* seq, BodyState bs, uint8_t comb, uint64_t tickCount);
     void onAddLayer   (Layer& l, LogicalInput::Cause cause=LogicalInput::Cause::Explicit, uint64_t at=uint64_t(-1));
     void onRemoveLayer(const Layer& l, LogicalInput::Cause cause=LogicalInput::Cause::Explicit, uint64_t at=uint64_t(-1));
+    void updateLayerCache();
+    bool hasStateSlow(BodyState s) const;
     void recordLogicalInput(LogicalInput::Kind kind, const Layer* layer, uint64_t at,
                             LogicalInput::Cause cause=LogicalInput::Cause::Explicit, uint64_t until=0);
 
     static bool hasLayerEvents(const Layer& l);
+    static bool hasLayerNonGroundEvents(const Layer& l);
 
     template<class T,class F>
     void removeIf(T& t,F f);
@@ -319,9 +347,26 @@ class Pose final {
     bool                            needToUpdate = true;
     bool                            pendingLayerPose = false;
     bool                            blendingLayerPose = false;
+    bool                            deferSkeleton = false;
+    bool                            skeletonDirty = false;
+    enum CachedStateBit : uint8_t {
+      StateMobInteract = 1u<<0,
+      StateClimb       = 1u<<1,
+      StateHit         = 1u<<2,
+      StateParade      = 1u<<3,
+      };
     uint8_t                         hasEvents = 0;
+    uint8_t                         hasNonGroundEvents = 0;
     uint8_t                         isFlyCombined = 0;
     uint8_t                         hasTransitions = 0;
+    uint8_t                         hasPfx = 0;
+    uint8_t                         hasSfx = 0;
+    uint8_t                         cachedStateMask = 0;
+    bool                            cachedStanding = false;
+    bool                            cachedAttackAnim = false;
+    bool                            cachedIdle = true;
+    bool                            cachedItemInHand = false;
+    BodyState                       cachedBodyState = BS_NONE;
     std::vector<std::pair<std::string,float>> speeds; // setAnimSpeed
     bool                            logicalInputEnabled=false;
     std::vector<LogicalInput>       logicalInputQueue;

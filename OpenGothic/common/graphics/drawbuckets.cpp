@@ -1,7 +1,12 @@
 #include "drawbuckets.h"
+#include "graphics/aquaticflora.h"
 
 #include <Tempest/Vec>
 #include <algorithm>
+#include <bit>
+#include <cassert>
+#include <cstdlib>
+#include <unordered_set>
 
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/mesh/submesh/animmesh.h"
@@ -12,6 +17,7 @@
 #include "graphics/crownlight.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliagetree.h"
+#include "graphics/grass/grassdiag.h"
 #include "graphics/hizoccluders.h"
 #include "graphics/treeboughasset.h"
 
@@ -24,7 +30,7 @@ static size_t roundup(size_t i) {
   return i;
   };
 
-DrawBuckets::Id::Id(DrawBuckets* owner, size_t id):owner(owner), id(uint16_t(id)) {
+DrawBuckets::Id::Id(DrawBuckets* owner, size_t id):owner(owner), id(uint32_t(id)) {
   }
 
 DrawBuckets::Id::Id(Id&& other) noexcept {
@@ -57,11 +63,171 @@ const Tempest::StorageBuffer& DrawBuckets::Bucket::vboBuffer() const {
   return staticMesh!=nullptr ? staticMesh->vboBuffer() : animMesh->vbo;
   }
 
+static uint32_t canonicalFloatBits(float v) {
+  return v==0.f ? 0u : std::bit_cast<uint32_t>(v);
+  }
+
+size_t DrawBuckets::StaticBucketKeyHash::operator()(const StaticBucketKey& k) const noexcept {
+  auto mix = [](uint64_t a, uint64_t b) {
+    return a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2));
+    };
+  uint64_t h = uintptr_t(k.mesh);
+  h = mix(h, uintptr_t(k.page));
+  h = mix(h, uintptr_t(k.tex));
+  h = mix(h, uintptr_t(k.normal));
+  h = mix(h, uintptr_t(k.orm));
+  h = mix(h, uint64_t(k.uvScaleBits));
+  h = mix(h, uint64_t(k.landscapeMeta));
+  h = mix(h, uint64_t(k.alpha));
+  return size_t(h);
+  }
+
+size_t DrawBuckets::AnimBucketKeyHash::operator()(const AnimBucketKey& k) const noexcept {
+  auto mix = [](uint64_t a, uint64_t b) {
+    return a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2));
+    };
+  uint64_t h = uintptr_t(k.mesh);
+  h = mix(h, uintptr_t(k.tex));
+  h = mix(h, uintptr_t(k.normal));
+  h = mix(h, uintptr_t(k.orm));
+  h = mix(h, uint64_t(k.uvScaleBits));
+  h = mix(h, uint64_t(k.alpha));
+  return size_t(h);
+  }
+
+void DrawBuckets::fillBucketPub(const Bucket& b, BucketPub& pb) {
+  pb = BucketPub();
+  // the mesh buffers by value: Bucket::iboBuffer/vboBuffer resolve the bough page, the static mesh (or its
+  // landscape page) or the anim mesh; the copied handles keep the allocation alive past a streaming teardown
+  if(b.staticMesh!=nullptr || b.animMesh!=nullptr) {
+    pb.ibo = b.iboBuffer();
+    pb.vbo = b.vboBuffer();
+    }
+  if(b.staticMesh!=nullptr) {
+    if(b.staticMesh->morph.index!=nullptr)
+      pb.morphId = *b.staticMesh->morph.index;
+    if(b.staticMesh->morph.samples!=nullptr)
+      pb.morph = *b.staticMesh->morph.samples;
+    }
+  if(b.mat.tex!=nullptr)
+    pb.tex = b.mat.tex->shared();
+  if(b.mat.normal!=nullptr)
+    pb.normal = b.mat.normal->shared();
+  if(b.mat.orm!=nullptr)
+    pb.orm = b.mat.orm->shared();
+  if(b.mat.hasFringe()) {
+    pb.frAlbedo = b.mat.fringe.albedo->shared();
+    pb.frNormal = b.mat.fringe.normal->shared();
+    pb.frOrm    = b.mat.fringe.orm->shared();
+    } else if(b.mat.hasWrinkle()) {
+    pb.frAlbedo = b.mat.wrinkle.mask->shared();
+    pb.frNormal = b.mat.wrinkle.normal->shared();
+    pb.frOrm    = (b.mat.wrinkle.orm!=nullptr ? b.mat.wrinkle.orm : &Resources::fallbackTexture())->shared();
+    } else if(b.mat.hasDetailNormal()) {
+    pb.frAlbedo = Resources::fallbackTexture().shared();
+    pb.frNormal = b.mat.detailNormal.normal->shared();
+    pb.frOrm    = Resources::fallbackTexture().shared();
+    }
+  pb.fringeOn = b.mat.hasFringe() || b.mat.hasWrinkle() || b.mat.hasDetailNormal();
+  pb.frames.reserve(b.mat.frames.size());
+  for(const auto* t:b.mat.frames)
+    pb.frames.push_back(t->shared());
+  pb.texAniFPSInv = b.mat.texAniFPSInv;
+  pb.frameAni     = b.mat.hasFrameAnimation();
+  }
+
+void DrawBuckets::publishBuckets() {
+  FrameProfile::Scope timing(FrameProfile::Zone::BucketPublish);
+  const auto generation = Resources::textureGeneration();
+  FrameProfile::add(FrameProfile::Amount::BucketsTotal,bucketsCpu.size());
+  if(pubBuckets!=nullptr && !cpuDirty && pubGeneration==generation && pubBuckets->size()==bucketsCpu.size()) {
+    curBuckets = pubBuckets.get();
+    return;
+    }
+  static const bool selective = [] {
+    const char* env = std::getenv("OPENGOTHIC_BUCKET_SELECTIVE_REFRESH");
+    return env==nullptr || env[0]!='0';
+    }();
+  // prepareFrame runs after joinRecord: no recording thread is reading pubBuckets during this update.
+  if(selective && pubBuckets!=nullptr) {
+    size_t refreshed = 0;
+    const bool texChanged = (pubGeneration!=generation);
+    if(cpuDirty || pubBuckets->size()!=bucketsCpu.size()) {
+      const size_t prevSize = pubBuckets->size();
+      pubBuckets->resize(bucketsCpu.size());
+      for(uint32_t idx : dirtyPubBuckets) {
+        if(idx < bucketsCpu.size()) {
+          fillBucketPub(bucketsCpu[idx], (*pubBuckets)[idx]);
+          ++refreshed;
+          }
+        }
+      // If bucketsCpu grew without recording every new index, fill any uninitialized tail slots.
+      for(size_t i=prevSize; i<bucketsCpu.size(); ++i) {
+        if(std::find(dirtyPubBuckets.begin(), dirtyPubBuckets.end(), uint32_t(i))==dirtyPubBuckets.end()) {
+          fillBucketPub(bucketsCpu[i], (*pubBuckets)[i]);
+          ++refreshed;
+          }
+        }
+      dirtyPubBuckets.clear();
+      cpuDirty = false;
+      }
+    if(texChanged) {
+      const auto changes = Resources::textureChanges(pubGeneration);
+      const std::unordered_set<const Texture2d*> changed(changes.begin(),changes.end());
+      for(size_t i=0; i<bucketsCpu.size(); ++i) {
+        const auto& b = bucketsCpu[i];
+        auto& pb = (*pubBuckets)[i];
+        assert(pb.frames.size()==b.mat.frames.size());
+        bool bucketChanged = false;
+        auto refresh = [&](const Texture2d* source, Texture2d& destination) {
+          if(source!=nullptr && changed.find(source)!=changed.end()) {
+            destination = source->shared();
+            bucketChanged = true;
+            }
+          };
+        refresh(b.mat.tex,pb.tex);
+        refresh(b.mat.normal,pb.normal);
+        refresh(b.mat.orm,pb.orm);
+        if(b.mat.hasFringe()) {
+          refresh(b.mat.fringe.albedo,pb.frAlbedo);
+          refresh(b.mat.fringe.normal,pb.frNormal);
+          refresh(b.mat.fringe.orm,pb.frOrm);
+          } else if(b.mat.hasWrinkle()) {
+          refresh(b.mat.wrinkle.mask,pb.frAlbedo);
+          refresh(b.mat.wrinkle.normal,pb.frNormal);
+          refresh(b.mat.wrinkle.orm,pb.frOrm);
+          } else if(b.mat.hasDetailNormal()) {
+          refresh(b.mat.detailNormal.normal,pb.frNormal);
+          }
+        for(size_t frame=0; frame<b.mat.frames.size(); ++frame)
+          refresh(b.mat.frames[frame],pb.frames[frame]);
+        refreshed += bucketChanged ? 1u : 0u;
+        }
+      }
+    pubGeneration = generation;
+    curBuckets = pubBuckets.get();
+    FrameProfile::add(FrameProfile::Amount::BucketsRefreshed,refreshed);
+    return;
+    }
+  pubGeneration = generation;
+  auto p = std::make_shared<std::vector<BucketPub>>(bucketsCpu.size());
+  for(size_t i=0; i<bucketsCpu.size(); ++i)
+    fillBucketPub(bucketsCpu[i], (*p)[i]);
+  pubBuckets = std::move(p);
+  curBuckets = pubBuckets.get();
+  dirtyPubBuckets.clear();
+  cpuDirty   = false;
+  FrameProfile::add(FrameProfile::Amount::BucketsRefreshed,pubBuckets->size());
+  }
+
 DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const StaticMesh& mesh, const TreeBough::Page* page) {
-  for(size_t i=0; i<bucketsCpu.size(); ++i) {
-    auto& b = bucketsCpu[i];
-    if(b.staticMesh==&mesh && b.boughPage==page && b.mat==mat)
-      return Id(this, i);
+  const StaticBucketKey key{&mesh, page, mat.tex, mat.normal, mat.orm, canonicalFloatBits(mat.uvScale), mat.landscapeMeta, mat.alpha};
+  if(const auto it = staticIndex.find(key); it!=staticIndex.end()) {
+    for(const uint32_t idx : it->second) {
+      auto& b = bucketsCpu[idx];
+      if(b.staticMesh==&mesh && b.boughPage==page && b.mat==mat)
+        return Id(this, idx);
+      }
     }
 
   Bucket bx;
@@ -70,20 +236,30 @@ DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const StaticMesh& mesh, 
   bx.mat        = mat;
 
   bucketsDurtyBit = true;
-  for(size_t i=0;i<bucketsCpu.size();++i)
-    if(bucketsCpu[i].staticMesh==nullptr && bucketsCpu[i].animMesh==nullptr) {
-      bucketsCpu[i] = std::move(bx);
-      return Id(this,i);
-      }
-  bucketsCpu.emplace_back(std::move(bx));
-  return Id(this, bucketsCpu.size()-1);
+  cpuDirty = true;
+  uint32_t id = 0;
+  if(!freeBuckets.empty()) {
+    id = freeBuckets.back();
+    freeBuckets.pop_back();
+    bucketsCpu[id] = std::move(bx);
+    } else {
+    id = uint32_t(bucketsCpu.size());
+    bucketsCpu.emplace_back(std::move(bx));
+    }
+  staticIndex[key].push_back(id);
+  meshBuckets[&mesh].push_back(id);
+  dirtyPubBuckets.push_back(id);
+  return Id(this, id);
   }
 
 DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const AnimMesh& mesh) {
-  for(size_t i=0; i<bucketsCpu.size(); ++i) {
-    auto& b = bucketsCpu[i];
-    if(b.animMesh==&mesh && b.mat==mat)
-      return Id(this, i);
+  const AnimBucketKey key{&mesh, mat.tex, mat.normal, mat.orm, canonicalFloatBits(mat.uvScale), mat.alpha};
+  if(const auto it = animIndex.find(key); it!=animIndex.end()) {
+    for(const uint32_t idx : it->second) {
+      auto& b = bucketsCpu[idx];
+      if(b.animMesh==&mesh && b.mat==mat)
+        return Id(this, idx);
+      }
     }
 
   Bucket bx;
@@ -91,17 +267,51 @@ DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const AnimMesh& mesh) {
   bx.mat      = mat;
 
   bucketsDurtyBit = true;
-  bucketsCpu.emplace_back(std::move(bx));
-  return Id(this, bucketsCpu.size()-1);
+  cpuDirty = true;
+  uint32_t id = 0;
+  if(!freeBuckets.empty()) {
+    id = freeBuckets.back();
+    freeBuckets.pop_back();
+    bucketsCpu[id] = std::move(bx);
+    } else {
+    id = uint32_t(bucketsCpu.size());
+    bucketsCpu.emplace_back(std::move(bx));
+    }
+  animIndex[key].push_back(id);
+  dirtyPubBuckets.push_back(id);
+  return Id(this, id);
   }
 
 void DrawBuckets::invalidate(const StaticMesh& mesh) {
   spheres.forget(mesh);
-  for(auto& bucket:bucketsCpu)
-    if(bucket.staticMesh==&mesh) {
-      bucket = Bucket();
-      bucketsDurtyBit = true;
+  const auto it = meshBuckets.find(&mesh);
+  if(it==meshBuckets.end())
+    return;
+  for(const uint32_t id : it->second) {
+    auto& b = bucketsCpu[id];
+    if(b.staticMesh!=&mesh)
+      continue;
+    const StaticBucketKey key{b.staticMesh, b.boughPage, b.mat.tex, b.mat.normal, b.mat.orm,
+                              canonicalFloatBits(b.mat.uvScale), b.mat.landscapeMeta, b.mat.alpha};
+    if(const auto sit = staticIndex.find(key); sit!=staticIndex.end()) {
+      auto& vec = sit->second;
+      for(size_t k=0; k<vec.size(); ++k) {
+        if(vec[k]==id) {
+          vec[k] = vec.back();
+          vec.pop_back();
+          break;
+          }
+        }
+      if(vec.empty())
+        staticIndex.erase(sit);
       }
+    b = Bucket();
+    freeBuckets.push_back(id);
+    dirtyPubBuckets.push_back(id);
+    bucketsDurtyBit = true;
+    cpuDirty = true;
+    }
+  meshBuckets.erase(it);
   }
 
 const std::vector<DrawBuckets::Bucket>& DrawBuckets::buckets() const {
@@ -318,6 +528,7 @@ void DrawBuckets::updatePrimitiveCounts(Encoder<CommandBuffer>& cmd) {
 bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   rebuiltTextureBank = false;
   currentFrame=fId;
+  publishBuckets();
   spheres.commit(cmd,fId);
   const auto generation=Resources::textureGeneration();
   if(!bucketsDurtyBit) {
@@ -354,6 +565,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     bx.turbidity          = i.mat.turbidity;
     bx.turbidityDepth     = i.mat.turbidityDepth;
     bx.emissive           = i.mat.emissive;
+    bx.emberAuto          = i.mat.emberAuto;
     bx.reactive           = i.mat.taaReactive();
     bx.alphaWeight        = i.mat.alphaWeight;
     bx.envMapping         = i.mat.envMapping;
@@ -410,8 +622,9 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
           bx.flags        |= BK_FRINGE;
           }
         // Living foliage: the wind in the vertex shader and the sun through the leaves. A half that is switched off
-        // packs as zero; with both off the material is drawn as any other of our own
-        if(i.mat.foliage.on && i.mat.hasMaterialMaps()) {
+        // packs as zero; with both off the material is drawn as any other of our own.
+        // AnchorAuto (FoliageAuto) also applies to vanilla and HD textures without materials.json.
+        if(i.mat.foliage.on && (i.mat.hasMaterialMaps() || i.mat.foliage.anchor==FoliageWind::AnchorAuto)) {
           const uint32_t bits = FoliageWind::pack(i.mat.foliage, FoliageWind::enabled());
           if((bits & 0xFFFFFFu)!=0 || FoliageBush::isBush(i.mat.foliage)) {
             // the box the culling tests is the one the leaves stay in (visibility_pass.comp); the shader takes the
@@ -425,14 +638,17 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
             bx.flags       |= BK_FOLIAGE;
             }
           // a tree's or bush's crown (graphics/crownlight.h): with the foliage's light, whatever the material lets through
-          if(CrownLight::lit(i.mat.foliage, FoliageWind::enabled(), CrownLight::enabled(), i.mat.emissive))
+          if(i.mat.hasMaterialMaps() &&
+             CrownLight::lit(i.mat.foliage, FoliageWind::enabled(), CrownLight::enabled(), i.mat.emissive))
             bx.flags |= BK_CROWN;
           // Undergrowth performance controls (graphics/foliagebush.h): shadow skip/cutoff, screen-size cull, camera fade, tint
           if(!FoliageBush::castsShadow(i.mat.foliage))
-            bx.flags |= BK_NO_SHADOW;
-          bx.foliageOpt = FoliageBush::packOpt(i.mat.foliage);
-          if(bx.foliageOpt!=0u)
-            bx.flags |= BK_BUSH_OPT;
+            bx.extraFlags |= BK2_NO_SHADOW;
+          const uint32_t bushOpt = FoliageBush::packOpt(i.mat.foliage);
+          if(bushOpt!=0u) {
+            bx.dispFadePacked = bushOpt;
+            bx.extraFlags    |= BK2_BUSH_OPT;
+            }
           }
         // A ground that grows grass (graphics/grass/grassfield.h): its look under the blades and beyond them, in
         // the landscape's G-buffer pass. The record excludes `foliage`, so the slot of its bits is free
@@ -450,6 +666,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
            Grass::enabled().mode!=Grass::Off && i.mat.projectionUvScale()<=0) {
           const auto& l      = i.mat.layers;
           const bool  ground = l.present(), track = l.hasTrack() && !i.mat.grass.on;
+          const bool  carpet = ground && (l.verge.on || i.mat.grass.on) && l.hasCarpet() && !Grass::carpetOff();
           std::vector<std::array<const Tempest::Texture2d*,3>> run;
           if(ground) {
             run.push_back({l.sward[0],l.sward[1],l.sward[2]});
@@ -461,6 +678,12 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
             run.push_back(l.crust);
             run.push_back(l.loose);
             run.push_back(l.ribbon);
+            }
+          uint32_t carpetOffset = 0u;
+          if(carpet) {
+            carpetOffset = uint32_t(run.size());
+            for(uint8_t s=0; s<l.carpetCount; ++s)
+              run.push_back({l.carpetAlbedo[s], l.carpetNormal[s], l.sward[2]});
             }
           size_t at = 0;
           while(at+run.size()<=fringeMaps.size() && !std::equal(run.begin(),run.end(),fringeMaps.begin()+ptrdiff_t(at)))
@@ -482,6 +705,13 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
               bx.flags  |= BK_GROUND;
               if(l.hasBorder())
                 bx.fringeBottom0 = 1.f/(l.borderTile*100.f);
+              }
+            if(carpet) {
+              const uint32_t packed = Grass::packCarpet(carpetOffset, l.ground.carpet);
+              if(packed!=0u) {
+                bx.dispParams  = packed;
+                bx.extraFlags |= BK2_CARPET;
+                }
               }
             }
           if(track) {
@@ -521,6 +751,11 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
           bx.flags |= BK_ORM;
         if(i.mat.hasMaterialMaps())
           bx.flags |= BK_MATERIAL_MAPS;
+        if(i.mat.twoSided!=Material::TwoSided::Off) {
+          bx.flags |= BK_TWO_SIDED;
+          if(i.mat.twoSided==Material::TwoSided::Flip)
+            bx.flags |= BK_TWO_SIDED_FLIP;
+          }
         }
       }
     if(i.mat.alpha==Material::Solid)
@@ -542,8 +777,101 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     // An eyeball: the wet highlight and the lid's shade (OPENGOTHIC_EYE_SHADER=0: lit as any own material)
     if(i.mat.eye && (bx.flags & BK_MATERIAL_MAPS)!=0 && eyeShaderEnabled())
       bx.flags |= BK_EYE;
+    // Human skin: subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
+    if(i.mat.skin && (bx.flags & (BK_HAIR | BK_EYE))==0)
+      bx.flags |= BK_SSS;
+    // Height-map POM (graphics/parallax.h, step D4): static/world opaque meshes with ORM map.
+    if(i.staticMesh!=nullptr && i.mat.parallax.enabled() && (bx.flags & BK_ORM)!=0 &&
+       (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS))==0) {
+      bx.flags |= BK_PARALLAX;
+      if(i.mat.parallax.source==Parallax::Source::Ao)
+        bx.flags |= BK_PARALLAX_AO;
+      bx.parallaxScale = i.mat.parallax.scale;
+      }
+    // Nanite geometric displacement (graphics/displacement.h, Phase 3.1):
+    // expands culling bounds by maxDisplacement and exposes packed parameters in BucketGpu.
+    if(i.staticMesh!=nullptr && i.mat.displacement.enabled() && Displacement::enabled() &&
+       (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
+                    BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK | BK_MORPH))==0 &&
+       (bx.extraFlags & (BK2_CARPET | BK2_BUSH_OPT))==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      const auto& d = i.mat.displacement;
+      const bool useHeightTex = d.params.source==Displacement::Source::HeightMap;
+      const bool texOk = useHeightTex
+        ? (d.height!=nullptr && (bx.flags & (BK_FRINGE | BK_WRINKLE))==0 && (bx.extraFlags & BK2_DETAIL_NORMAL)==0)
+        : ((bx.flags & BK_ORM)!=0);
+      if(texOk) {
+        if(useHeightTex) {
+          const std::array<const Tempest::Texture2d*,3> set = {
+            &Resources::fallbackTexture(), &Resources::fallbackTexture(), d.height
+            };
+          auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
+          if(at==fringeMaps.end())
+            at = fringeMaps.insert(fringeMaps.end(),set);
+          bx.fringeTex   = fringeBase+uint32_t(at-fringeMaps.begin());
+          bx.extraFlags |= BK2_DISPLACEMENT_TEX;
+          } else if(d.params.source==Displacement::Source::OrmAo) {
+          bx.extraFlags |= BK2_DISPLACEMENT_AO;
+          }
+        const float grow  = d.maxAbsCm();
+        bx.bbox[0]       -= Vec4(grow, grow, grow, 0.f);
+        bx.bbox[1]       += Vec4(grow, grow, grow, 0.f);
+        bx.dispScaleCm    = d.params.scaleCm;
+        bx.dispMaxCm      = grow;
+        bx.dispParams     = d.params.packParams();
+        bx.dispFadePacked = d.params.packFade();
+        bx.extraFlags    |= BK2_DISPLACEMENT;
+        }
+      }
+    // Dynamic facial wrinkle maps (graphics/skinwrinkle.h): reuses fringeMaps/fringeTex on skin buckets
+    if(i.mat.hasWrinkle() && SkinWrinkle::enabled() &&
+       (bx.flags & (BK_SSS | BK_MATERIAL_MAPS))==(BK_SSS | BK_MATERIAL_MAPS) &&
+       (bx.flags & (BK_MORPH | BK_FRINGE | BK_GROUND | BK_VERGE | BK_TRACK))==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      const auto& w = i.mat.wrinkle;
+      const std::array<const Tempest::Texture2d*,3> set = {
+        w.mask, w.normal, w.orm!=nullptr ? w.orm : &Resources::fallbackTexture()
+        };
+      auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
+      if(at==fringeMaps.end())
+        at = fringeMaps.insert(fringeMaps.end(),set);
+      bx.fringeTex   = fringeBase+uint32_t(at-fringeMaps.begin());
+      bx.fringeScale = w.params.strength;
+      bx.fringeTop0  = w.params.cavity;
+      bx.fringeTop1  = w.orm!=nullptr ? 1.f : 0.f;
+      bx.flags      |= BK_WRINKLE;
+      }
+    // Tiled micro-detail normal map (BK2_DETAIL_NORMAL): reuses fringeMaps/fringeTex on static and skinned buckets
+    if(i.mat.hasDetailNormal() && (bx.flags & BK_MATERIAL_MAPS)!=0 &&
+       (bx.flags & (BK_MORPH | BK_FRINGE | BK_GROUND | BK_VERGE | BK_TRACK | BK_WRINKLE |
+                    BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE))==0 &&
+       (bx.extraFlags & BK2_DISPLACEMENT_TEX)==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      const auto& dn = i.mat.detailNormal;
+      const std::array<const Tempest::Texture2d*,3> set = {
+        &Resources::fallbackTexture(), dn.normal, &Resources::fallbackTexture()
+        };
+      auto at = std::find(fringeMaps.begin(),fringeMaps.end(),set);
+      if(at==fringeMaps.end())
+        at = fringeMaps.insert(fringeMaps.end(),set);
+      bx.fringeTex     = fringeBase+uint32_t(at-fringeMaps.begin());
+      bx.fringeBottom0 = dn.scale;
+      bx.fringeBottom1 = dn.strength;
+      bx.extraFlags   |= BK2_DETAIL_NORMAL;
+      }
+    // Charlie fabric sheen (BK2_SHEEN): grazing wool/linen/velvet sheen encoded via GBufClothBits + gbufOrm.a
+    if(i.mat.sheen>0.f && (bx.flags & BK_MATERIAL_MAPS)!=0 &&
+       (bx.flags & (BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE | BK_CROWN | BK_WINDOW | BK_WATER))==0 &&
+       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+      bx.sheen       = i.mat.sheen;
+      bx.extraFlags |= BK2_SHEEN;
+      }
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;
+    if(i.mat.isWaterfallBody())
+      bx.flags |= BK_WATERFALL;
+    else if(i.mat.isWaterfallFoam())
+      bx.flags |= BK_WATERFALL_FOAM;
     if(i.staticMesh!=nullptr && i.boughPage==nullptr && (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest) &&
        (bx.flags & (BK_MORPH|BK_STRAND|BK_GRASS|BK_VERGE|BK_TRACK))==0 && FoliageTree::isFading(i.mat.foliage)) {
       const auto bounds = i.staticMesh->treeHiZBounds();
@@ -551,6 +879,15 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       bx.treeHiZCount = uint32_t(bounds.size());
       treeBounds.insert(treeBounds.end(),bounds.begin(),bounds.end());
       }
+    if(i.staticMesh!=nullptr && i.mat.landscapeMeta!=0u && i.mat.isSolid() &&
+       (bx.flags & (BK_MORPH|BK_ANTITILE|BK_PROJECTION|BK_FRINGE|BK_PARALLAX|BK_HAIR|BK_EYE|BK_SSS|BK_FOLIAGE|BK_WINDOW))==0)
+      bx.landscapeMeta = i.mat.landscapeMeta;
+    if(i.staticMesh!=nullptr && i.mat.isStreamBed && i.mat.isSolid())
+      bx.extraFlags |= BK2_STREAM_BED;
+    if(i.mat.aquaticFlora!=0u && i.mat.isSolid())
+      bx.extraFlags |= AquaticFlora::packExtraFlags(static_cast<AquaticFlora::Class>(i.mat.aquaticFlora));
+    if(i.mat.alpha==Material::AlphaTest)
+      bx.extraFlags |= BK2_ALPHA_TEST;
     bucket.push_back(bx);
     }
 

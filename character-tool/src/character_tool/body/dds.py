@@ -80,13 +80,15 @@ def downsample(image: np.ndarray) -> np.ndarray:
     return image.reshape(h // 2, 2, w // 2, 2, channels).mean(axis=(1, 3))
 
 
-def write_dds(path: Path, image: np.ndarray, *, normal: bool = False) -> None:
+def write_dds(path: Path, image: np.ndarray, *, normal: bool = False, linear_alpha: bool = False) -> None:
     size = image.shape[0]
     levels = int(math.log2(size)) + 1
     # DXT5 makes the engine choose alpha-test even for an opaque texture.
     # Decide on actual holes at its cutoff, after hardening, not on PNG mode.
-    cutout = not normal and image.shape[2] == 4 and np.any(image[..., 3] < 0.5)
-    fourcc, block_bytes = (b"DXT5", 16) if normal or cutout else (b"DXT1", 8)
+    # linear_alpha=True writes a 4-channel linear DXT5 map (e.g. ORM + 8-bit POM height in alpha).
+    has_linear_alpha = not normal and linear_alpha and image.shape[2] == 4
+    cutout = not normal and not has_linear_alpha and image.shape[2] == 4 and np.any(image[..., 3] < 0.5)
+    fourcc, block_bytes = (b"DXT5", 16) if normal or cutout or has_linear_alpha else (b"DXT1", 8)
     header = [124, 0xA1007, size, size, (size // 4) ** 2 * block_bytes, 0, levels]
     header += [0] * 11
     header += [32, 4, int.from_bytes(fourcc, "little"), 0, 0, 0, 0, 0]
@@ -105,7 +107,34 @@ def write_dds(path: Path, image: np.ndarray, *, normal: bool = False) -> None:
                 encoded[:, :, 1] = n[:, :, 1] * 0.5 + 0.5
                 encoded[:, :, 3] = n[:, :, 0] * 0.5 + 0.5
                 output.write(bc3(blocks(quantize(encoded))).tobytes())
+            elif has_linear_alpha:
+                output.write(bc3(blocks(quantize(image))).tobytes())
             else:
                 output.write(bc1(blocks(quantize(image))).tobytes())
             if level + 1 < levels:
                 image = downsample(image)
+
+
+def normal_to_height(normal: np.ndarray, *, smooth_sigma: float = 2.5) -> np.ndarray:
+    """Periodic 2D FFT Frankot-Chellappa integration of tangent-space normal (H, W, 3) -> height in [0, 1].
+
+    Applies an optional frequency-domain Gaussian low-pass filter (smooth_sigma in texels) so micro-grain
+    stays in the normal map while the height map represents clean macro stone/cobble relief for POM.
+    """
+    nz = np.maximum(normal[:, :, 2], 0.15)
+    p = -normal[:, :, 0] / nz  # dh/du
+    q = -normal[:, :, 1] / nz  # dh/dv
+    h, w = p.shape
+    fx = np.fft.fftfreq(w)[None, :] * (2.0 * math.pi)
+    fy = np.fft.fftfreq(h)[:, None] * (2.0 * math.pi)
+    denom = fx * fx + fy * fy
+    denom[0, 0] = 1.0
+    z_hat = (-1j * fx * np.fft.fft2(p) - 1j * fy * np.fft.fft2(q)) / denom
+    z_hat[0, 0] = 0.0
+    if smooth_sigma > 0.0:
+        z_hat *= np.exp(-0.5 * (fx * fx + fy * fy) * (smooth_sigma * smooth_sigma))
+    height = np.fft.ifft2(z_hat).real.astype(np.float32)
+    lo, hi = float(np.percentile(height, 1.0)), float(np.percentile(height, 99.0))
+    if hi - lo <= 1e-6:
+        return np.ones_like(height, dtype=np.float32)
+    return np.clip((height - lo) / (hi - lo), 0.0, 1.0)

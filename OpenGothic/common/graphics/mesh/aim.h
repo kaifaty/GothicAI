@@ -111,6 +111,13 @@ class Aim final {
 
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
+    bool           isActive() const {
+      return aiming || weight>0.f || ready || steady || leanAmt!=0.f || sideAmt!=0.f ||
+             sway.x!=0.f || sway.y!=0.f || tremor.x!=0.f || tremor.y!=0.f || shake.x!=0.f || shake.y!=0.f;
+      }
+    bool           needsApply() const { return valid && (trackMetrics || aiming || weight>0.f || ready || measured || error>=0.f); }
+    bool           needsFinish() const { return valid && (trackMetrics || aiming || weight>0.f || ready); }
+    void           setTrackMetrics(bool v) { trackMetrics = v; }
     // The bow holds still in the aim (an arrow on the string), the upper body turned to the target
     bool           isSteady() const { return steady && ready && weight>=1.f; }
     // Degrees between where the arrow points (before the sway) and where the shot has to go, -1 not aiming
@@ -175,6 +182,8 @@ class Aim final {
 
     // from the last pose
     bool                measured  = false;
+    bool                aiming    = false;
+    bool                trackMetrics = true;
     Tempest::Vec3       animArrow = {}; // as animated
     Tempest::Vec3       prevArrow = {}; // the frame before
     float               error = -1;

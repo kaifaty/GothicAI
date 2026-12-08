@@ -9,6 +9,9 @@
 
 #include "sky_common.glsl"
 #include "scene.glsl"
+#if !defined(GL_COMPUTE_SHADER)
+#include "sky/cloud_shadow.glsl"
+#endif
 
 #if defined(GL_COMPUTE_SHADER)
 layout(local_size_x = 1*8, local_size_y = 2*8) in;
@@ -24,6 +27,8 @@ layout(location = 0) out vec4 outColor;
 #else
 layout(binding = 0) uniform sampler3D fogLut;
 layout(binding = 1) uniform sampler3D fogLutMs;
+layout(binding = 6) uniform sampler2D cloudTex;
+layout(binding = 7) uniform sampler2D cloudWeatherTex;
 #endif
 
 layout(binding = 2) uniform sampler2D depth;
@@ -96,6 +101,28 @@ vec3 project(mat4 m, vec3 pos) {
   return p.xyz/p.w;
   }
 
+#if !defined(GL_COMPUTE_SHADER)
+// Volumetric cloud god-rays (crepuscular shafts): modulate sunlit air along [dist0M, dist1M] by cloud transmittance.
+// Uses 1 IGN-jittered tap for short segments and 2 taps for long runs (TAA smooths noise, ~0.03 ms at 1440p).
+float evalCloudShaftFactor(vec3 viewDir, float dist0M, float dist1M, float ign) {
+  if(scene.cloudParams.w < 0.5 || scene.sunDir.y <= 0.01 || dist1M <= 40.0)
+    return 1.0;
+  float vis;
+  if(dist1M - dist0M > 280.0) {
+    const vec3 w0 = scene.camPos + viewDir * (mix(dist0M, dist1M, ign * 0.5) * 100.0);
+    const vec3 w1 = scene.camPos + viewDir * (mix(dist0M, dist1M, 0.5 + ign * 0.5) * 100.0);
+    vis = 0.5 * (evalCloudShadow(w0, scene.sunDir, scene.cloudParams, scene.cloudWind, cloudWeatherTex) +
+                 evalCloudShadow(w1, scene.sunDir, scene.cloudParams, scene.cloudWind, cloudWeatherTex));
+    } else {
+    const vec3 w0 = scene.camPos + viewDir * (mix(dist0M, dist1M, ign) * 100.0);
+    vis = evalCloudShadow(w0, scene.sunDir, scene.cloudParams, scene.cloudWind, cloudWeatherTex);
+    }
+  const float sunAlign   = pow(max(dot(viewDir, scene.sunDir), 0.0), 4.0) * smoothstep(0.01, 0.18, scene.sunDir.y);
+  const float shaftBoost = 1.0 + sunAlign * 0.55 * smoothstep(0.45, 0.95, vis);
+  return vis * shaftBoost;
+  }
+#endif
+
 #if defined(VOLUMETRIC)
 vec4 fog(vec2 uv, float z) {
   const int   steps    = 32;
@@ -152,8 +179,12 @@ vec4 fog(vec2 uv, float z) {
   const ivec2 occlusionRatio = (textureSize(depth,0) + occlusionSize - 1)/occlusionSize;
   const ivec2 coord          = ivec2(gl_FragCoord.xy)/occlusionRatio;
   const uint  occlusion      = imageLoad(occlusionLut, coord).r;
+  const vec3  viewDir        = normalize(ray);
+  const float segDistM       = min(distZ, dist);
+  const float cloudIgn       = interleavedGradientNoise();
   [[dont_unroll]]
   for(int i=0; i<steps; i++) {
+    const int runStart = i;
     bool  bit    = bitfieldExtract(occlusion,i,1)!=0;
     float shadow = bit ? 1.0 : 0.0;
 
@@ -171,6 +202,11 @@ vec4 fog(vec2 uv, float z) {
     const float dd  = (t*distZ)/(dist);
 
     const vec4  val = textureLod(fogLut, vec3(uv,dd), 0) * min(dd*steps*2.0, 1.0);
+    if(bit) {
+      const float d0M = (float(runStart) / float(steps)) * segDistM;
+      const float d1M = (float(i + 1)    / float(steps)) * segDistM;
+      shadow *= evalCloudShaftFactor(viewDir, d0M, d1M, cloudIgn);
+      }
     scatteredLight += (val.rgb-prevVal.rgb)*shadow;
     prevVal = val;
 #if defined(FOG_SKY_VIS)
@@ -215,13 +251,37 @@ vec4 fog(vec2 uv, float z) {
   // return vec4(debugColors[min(int(d*textureSize(fogLut,0).z), textureSize(fogLut,0).z-1)%MAX_DEBUG_COLORS], 0);
 
   // fades in from the camera over half the first slice, as the volumetric fog
-  const float near = min(d*float(textureSize(fogLut,0).z)*2.0, 1.0);
-  const vec4  val  = textureLod(fogLut, vec3(uv,d), 0);
-  return vec4(val.rgb*near, mix(1.0, val.a, near));
+  const float near    = min(d*float(textureSize(fogLut,0).z)*2.0, 1.0);
+  const vec4  val     = textureLod(fogLut, vec3(uv,d), 0);
+  const vec3  viewDir = normalize(inverse(vec3(inPos, 1.0)));
+  const float cShaft  = evalCloudShaftFactor(viewDir, 0.0, max(dZ - d0, 0.0) * 0.01, interleavedGradientNoise());
+  return vec4(val.rgb * near * cShaft, mix(1.0, val.a, near));
   }
 #endif
 
 #if !defined(GL_COMPUTE_SHADER)
+float sampleCloudSkyTrans(vec2 uv) {
+  const ivec2 sz   = textureSize(cloudTex, 0);
+  const vec2  fpos = uv * vec2(sz) - 0.5;
+  const ivec2 p0   = ivec2(floor(fpos));
+  const vec2  fr   = clamp(fpos - vec2(p0), vec2(0.0), vec2(1.0));
+  const ivec2 maxC = sz - ivec2(1);
+
+  const float a00 = texelFetch(cloudTex, clamp(p0 + ivec2(0, 0), ivec2(0), maxC), 0).a;
+  const float a10 = texelFetch(cloudTex, clamp(p0 + ivec2(1, 0), ivec2(0), maxC), 0).a;
+  const float a01 = texelFetch(cloudTex, clamp(p0 + ivec2(0, 1), ivec2(0), maxC), 0).a;
+  const float a11 = texelFetch(cloudTex, clamp(p0 + ivec2(1, 1), ivec2(0), maxC), 0).a;
+
+  const float w00 = (a00 >= 0.0) ? (1.0 - fr.x) * (1.0 - fr.y) : 0.0;
+  const float w10 = (a10 >= 0.0) ? (      fr.x) * (1.0 - fr.y) : 0.0;
+  const float w01 = (a01 >= 0.0) ? (1.0 - fr.x) * (      fr.y) : 0.0;
+  const float w11 = (a11 >= 0.0) ? (      fr.x) * (      fr.y) : 0.0;
+  const float ws  = w00 + w10 + w01 + w11;
+  if(ws <= 1e-5)
+    return 1.0;
+  return clamp((a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11) / ws, 0.0, 1.0);
+  }
+
 void main_frag() {
   const ivec2 size = textureSize(depth,0);
   inPos = vec2(gl_FragCoord.xy)/vec2(size);
@@ -239,6 +299,10 @@ void main_frag() {
 
   vec3  lum = val.rgb;// - maxVal;
   float tr  = isSky ? 1 : val.a;
+  if(isSky && scene.cloudParams.w > 0.5) {
+    // Match sky.frag: background sky had maxFog*cld.a subtracted; opaque clouds keep their physical radiance.
+    lum *= sampleCloudSkyTrans(uv);
+    }
 
   lum *= scene.GSunIntensity;
   lum *= scene.exposure;

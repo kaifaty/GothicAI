@@ -34,10 +34,16 @@ rapidjson::Document parseJson(const fs::path& file) {
   return doc;
   }
 
+fs::path meshPrefix(const fs::path& base) {
+  if(fs::is_regular_file(base/"content"/"meshes"/"meshes.json"))
+    return fs::path("content")/"meshes";
+  return "meshes";
+  }
+
 // meshes/meshes.json of a base: mesh name -> file name inside meshes/.
 std::map<std::string,std::string> meshIndex(const fs::path& base) {
   std::map<std::string,std::string> index;
-  const auto file = base/"meshes"/"meshes.json";
+  const auto file = base/meshPrefix(base)/"meshes.json";
   if(!fs::is_regular_file(file))
     return index;
   const auto doc = parseJson(file);
@@ -267,11 +273,14 @@ std::optional<asset::StaticMesh> subdivide(const asset::StaticMesh& mesh, std::s
 Built build(const fs::path& base, const fs::path& out, int level) {
   Built b;
   b.level = level;
+  const auto prefix = meshPrefix(base);
+  const auto srcDir = base/prefix;
+  const auto dstDir = out/prefix;
   const auto index = meshIndex(base);
   b.meshes = index.size();
   for(const auto& [name,file]:index) {
     // The game's reader: a source mesh it cannot read is an error, not a skip.
-    const auto source = readBaseMesh(base/"meshes"/file);
+    const auto source = readBaseMesh(srcDir/file);
     const uint64_t before = triangles(source);
     b.trianglesBefore += before;
     if(level==0) {
@@ -293,10 +302,10 @@ Built build(const fs::path& base, const fs::path& out, int level) {
     const uint64_t after = triangles(*mesh);
     require(after==(before<<(2*level)),"mesh "+name+": "+std::to_string(after)+" triangles after the split, expected "+
             std::to_string(before)+" x 4^"+std::to_string(level));
-    fs::create_directories(out/"meshes");
+    fs::create_directories(dstDir);
     // The importer's writer, under the importer's name for the mesh.
-    writeBaseMesh(*mesh,name,out/"meshes"/file);
-    b.written.insert("meshes/"+file);
+    writeBaseMesh(*mesh,name,dstDir/file);
+    b.written.insert((prefix/file).generic_string());
     b.trianglesAfter += after;
     ++b.split;
     }
@@ -349,16 +358,19 @@ Built recorded(const rapidjson::Document& stress, const fs::path& base) {
     b.skipped.emplace_back(name,e["reason"].GetString());
     }
   require(b.level>0 || skipped.empty(),"stress.json: meshes skipped at level 0");
+  const auto prefix = meshPrefix(base);
   if(b.level>0)
     for(const auto& [name,file]:index)
       if(skipped.count(name)==0)
-        b.written.insert("meshes/"+file);
+        b.written.insert((prefix/file).generic_string());
   require(b.split==b.written.size(),"stress.json: "+std::to_string(b.split)+" meshes split, the source has "+
           std::to_string(b.written.size())+" not skipped");
   return b;
   }
 
 void verify(const fs::path& base, const fs::path& copy, const Built& r) {
+  const auto srcDir = base/meshPrefix(base);
+  const auto dstDir = copy/meshPrefix(copy);
   const auto index = meshIndex(base);
   require(index==meshIndex(copy),"meshes.json of the copy differs from the source");
   std::set<std::string> skipped;
@@ -368,7 +380,7 @@ void verify(const fs::path& base, const fs::path& copy, const Built& r) {
   size_t split = 0;
   Check k;
   for(const auto& [name,file]:index) {
-    const auto s = readBaseMesh(base/"meshes"/file);
+    const auto s = readBaseMesh(srcDir/file);
     before += triangles(s);
     if(r.level==0 || skipped.count(name)!=0) {
       // Byte-equal to the source: the caller's manifest comparison checks it.
@@ -376,7 +388,7 @@ void verify(const fs::path& base, const fs::path& copy, const Built& r) {
       continue;
       }
     // The game's reader (resources.cpp, Resources::loadMesh path for base meshes).
-    const auto c = readBaseMesh(copy/"meshes"/file);
+    const auto c = readBaseMesh(dstDir/file);
     verifyMesh(s,c,r.level,"mesh "+name+": ",k);
     after += triangles(c);
     ++split;

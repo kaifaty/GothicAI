@@ -108,6 +108,8 @@ class GrassField final {
       CullStats cull;
       };
     Stats stats() const { return last; }
+    bool  hasLiveCells() const { return last.cells > 0; }
+    bool  hasDraws() const { return !draws.empty(); }
     // nothing is being built for the camera's place of the last frame, and no chunk came since; without the blades
     // (the ground's look alone) no cell is ever built. The borders are those of the chunks that are in
     bool  ready() const {
@@ -164,11 +166,12 @@ class GrassField final {
     struct Draw final {
       const Cell* cell      = nullptr;
       uint16_t    slot      = 0;
-      bool        fine      = false;
+      uint8_t     kind      = 0;
       uint8_t     links     = 0;
       uint32_t    count     = 0;
       uint32_t    table     = 0;
       uint32_t    instances = 0;
+      bool        fine() const { return kind==1; }
       };
 
     struct Job final {
@@ -234,16 +237,35 @@ class GrassField final {
     std::vector<const Tempest::Texture2d*> slotSward; // of a ground with its own layers the sward's map
     std::vector<Grass::Params>          slotParams;
     std::array<Tempest::IndexBuffer<uint16_t>, Grass::PackSizes.size()> packBuffers;
+    std::array<Tempest::IndexBuffer<uint32_t>, Grass::PackSizes.size()> floraMeshIbo;
     Tempest::StorageBuffer              borderGpu;
     std::vector<uint32_t>               borderCpu;
     Stats                               last;
     // a frame's draws and the table of their spans (prepare)
     std::vector<Draw>                   draws;
     const Tempest::IndexBuffer<uint16_t>* drawIbo = nullptr;
+    const Tempest::IndexBuffer<uint32_t>* drawFloraMeshIbo = nullptr;
     const Tempest::StorageBuffer*        drawIndirect = nullptr;
     std::vector<uint32_t>               spanCpu;
     Tempest::StorageBuffer              spanGpu[2];      // by the frame in flight (Resources::MaxFramesInFlight)
     Tempest::StorageBuffer              indirectGpu[2];
+    const Tempest::Texture2d*           bladeAlbedo = nullptr;
+    const Tempest::Texture2d*           bladeNormal = nullptr;
+    const Tempest::Texture2d*           bladeOrm    = nullptr;
+    Tempest::Texture2d                  bladeAlbedoOwn;
+    Tempest::Texture2d                  bladeNormalOwn;
+    Tempest::Texture2d                  bladeOrmOwn;
+    const Tempest::Texture2d*           floraAlbedo = nullptr;
+    const Tempest::Texture2d*           floraNormal = nullptr;
+    const Tempest::Texture2d*           floraOrm    = nullptr;
+    const Tempest::Texture2d*           floraMeshAlbedo = nullptr;
+    const Tempest::Texture2d*           floraMeshNormal = nullptr;
+    const Tempest::Texture2d*           floraMeshOrm    = nullptr;
+    Tempest::StorageBuffer              floraMeshVertsGpu;
+    Tempest::StorageBuffer              floraMeshIdxGpu;
+    uint32_t                            floraMeshLod0Verts = 0;
+    uint32_t                            floraMeshLod1Verts = 0;
+    bool                                floraMeshTextured  = false;
     struct CullFrame final {
       Tempest::DescriptorArray cells;
       Tempest::StorageBuffer   draws, blocks, compact, windows, stats;

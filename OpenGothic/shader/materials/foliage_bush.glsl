@@ -6,7 +6,7 @@
 // Modern bushes and undergrowth (reports/engine/2026-12-08-modern-bushes-foliage/README.md):
 // GPU side of common/graphics/foliagebush.h. Keep constants and formulas in step.
 
-const uint  FoliageAnchorBush     = 3u;
+const uint  FoliageAnchorBush     = 4u;
 
 const float FoliageBushLean       = 0.08;
 const float FoliageBushSwayCalm   = 0.004;
@@ -84,10 +84,10 @@ vec3 foliageOptTintFactor(vec3 worldPos, float tint) {
   return clamp(vec3(1.0 + luma + warmth * 0.7, 1.0 + luma + warmth * 0.2, 1.0 + luma - warmth * 0.6), vec3(0.7), vec3(1.3));
   }
 
-bool foliageOptShadowCulled(uint flags, uint opt, vec4 sphere, vec3 mainCamPos) {
-  if((flags & BK_NO_SHADOW)!=0u)
+bool foliageOptShadowCulled(uint extraFlags, uint opt, vec4 sphere, vec3 mainCamPos) {
+  if((extraFlags & BK2_NO_SHADOW)!=0u)
     return true;
-  if((flags & BK_BUSH_OPT)==0u)
+  if((extraFlags & BK2_BUSH_OPT)==0u)
     return false;
   const float maxDist = foliageOptShadowDistCm(opt);
   if(maxDist<=0.0)
@@ -95,8 +95,8 @@ bool foliageOptShadowCulled(uint flags, uint opt, vec4 sphere, vec3 mainCamPos) 
   return distance(sphere.xyz, mainCamPos) - sphere.w > maxDist;
   }
 
-bool foliageOptMainCulled(uint flags, uint opt, vec4 sphere, vec3 place, vec3 mainCamPos, float pxPerTan) {
-  if((flags & BK_BUSH_OPT)==0u || pxPerTan<=0.0)
+bool foliageOptMainCulled(uint extraFlags, uint opt, vec4 sphere, vec3 place, vec3 mainCamPos, float pxPerTan) {
+  if((extraFlags & BK2_BUSH_OPT)==0u || pxPerTan<=0.0)
     return false;
   const float cullPx = foliageOptEffectiveCullPx(opt, place);
   if(cullPx<=0.0)

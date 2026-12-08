@@ -478,6 +478,8 @@ std::string BodyController::visibilityDiagnosticsJson() {
   }
 
 void BodyController::pumpWatchdogs() {
+  if(state().pending.empty() && state().leases.empty())
+    return;
   const auto now=Clock::now();
   // Cancellation/expiration is wall-clock driven even when simulation does not advance.
   // Only the actor's simulation tick may grant a waiting request before native combat runs.
@@ -807,6 +809,8 @@ void BodyController::consumed(Npc& actor) { if(auto l=lease(actor); l && l->comm
 void BodyController::takeHit(Npc& actor) { if(auto l=lease(actor)) cancel(*l,"hit_reaction"); }
 
 bool BodyController::tick(Npc& actor,uint64_t dt) {
+  if(state().pending.empty() && state().leases.empty())
+    return false;
   pumpWatchdogs();
   pollAcquire(actor,true);
   auto l=lease(actor);

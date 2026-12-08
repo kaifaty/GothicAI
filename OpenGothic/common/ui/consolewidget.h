@@ -18,6 +18,7 @@ class ConsoleWidget : public Tempest::Widget {
     int  exec();
 
   protected:
+    void textInputEvent(Tempest::TextInputEvent& e) override;
     void paintEvent    (Tempest::PaintEvent& e) override;
     void keyDownEvent  (Tempest::KeyEvent&   e) override;
     void keyRepeatEvent(Tempest::KeyEvent&   e) override;
@@ -27,6 +28,7 @@ class ConsoleWidget : public Tempest::Widget {
 
   private:
     struct Overlay;
+    void alignCursorAfterEdit();
 
     const MainWindow&         mainWindow;
     Tempest::UiOverlay*       overlay    = nullptr;

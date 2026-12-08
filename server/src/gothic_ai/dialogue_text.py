@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from . import commands
-from .dialogue_constants import REACTION_WORDS_MAX, SVM_EVENTS, SVM_HINT
+from .dialogue_constants import REACTION_WORDS_MAX, SVM_HINT, default_svm_events
 from .protocol import MOODS, Cue, Mood, Snapshot
 
 _MARKDOWN = re.compile(r"[*_#`~]+")
@@ -28,16 +29,8 @@ def tool_leak(text: str, names: Collection[str]) -> bool:
 
 
 def to_game_text(text: str) -> str:
-    """Plain spoken text the game's 8-bit fonts can show (cp1251): no markdown, no emoji."""
-    text = _MARKDOWN.sub("", text)
-    out = []
-    for ch in text:
-        try:
-            ch.encode("cp1251")
-            out.append(ch)
-        except UnicodeEncodeError:
-            out.append(" ")
-    return _SPACES.sub(" ", "".join(out)).strip()
+    """Plain spoken Unicode text with markdown marks removed and whitespace collapsed."""
+    return _SPACES.sub(" ", _MARKDOWN.sub("", text)).strip()
 
 
 def paragraph_end(text: str) -> int | None:
@@ -47,7 +40,7 @@ def paragraph_end(text: str) -> int | None:
     return end if end > start else None
 
 
-_LETTERS = re.compile(r"[а-яёa-z]+", re.IGNORECASE)
+_LETTERS = re.compile(r"[^\W\d_]+")
 # what a model's answer may start with that the npc said already ("Хм... Хм, ты прав.")
 _INTERJECTION = re.compile(
     r"^\s*(?:(?:(?:хм+|м+)(?:-м+)*|э+)(?:[.,!?…]+|(?=\s))|(?:ну|так|угу|ага)[.,!?…]+)\s*", re.IGNORECASE
@@ -110,9 +103,10 @@ def svm_text(text: str) -> str:
 
 def svm_hint(
     svm: str, text: str, *, target_name: str | None = None, self_target: bool = False,
-    hint: str = SVM_HINT,
+    hint: str = SVM_HINT, events: Mapping[str, Any] | None = None,
 ) -> str:
-    event = SVM_EVENTS.get(svm.upper(), {}).get("event", "").format(
+    source = default_svm_events() if events is None else events
+    event = source.get(svm.upper(), {}).get("event", "").format(
         target=f" — {target_name}" if target_name else "",
     )
     if not event:
@@ -125,7 +119,7 @@ def svm_hint(
 
 def line_duration(text: str) -> float:
     """Seconds the game gives a line (mirrors LineLibrary::durationFor in ai_bridge)."""
-    return min(max(0.8 + 0.065 * len(text.encode("cp1251", "replace")), 1.5), 12.0)
+    return min(max(0.8 + 0.065 * len(text), 1.5), 12.0)
 
 
 _FOLLOW_DELAY = re.compile(
@@ -399,4 +393,4 @@ def game_time(snap: Snapshot | None) -> str | None:
     if snap is None:
         return None
     w = snap.world
-    return f"день {w.day + 1}, {w.hour:02d}:{w.minute:02d}"
+    return f"day {w.day + 1}, {w.hour:02d}:{w.minute:02d}"

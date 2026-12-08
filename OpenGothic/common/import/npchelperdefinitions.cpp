@@ -124,8 +124,8 @@ class ScriptRun {
   private:
     static DaedalusVm load(const NpcSnapshot::Program& program) {
       auto script=DaedalusScript::from_program(program.data);
-      if(script.find_symbol_by_name("C_NPC")) INpc::register_(script);
-      if(script.find_symbol_by_name("C_ITEM")) IItem::register_(script);
+      if(script.find_symbol_by_name("C_NPC")) daedalus::registerNpcInstance(script);
+      if(script.find_symbol_by_name("C_ITEM")) daedalus::registerItemInstance(script);
       return DaedalusVm(std::move(script));
       }
     Value instanceValue(const std::shared_ptr<DaedalusInstance>& instance) const {

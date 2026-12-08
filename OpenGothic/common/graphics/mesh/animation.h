@@ -37,6 +37,10 @@ class Animation final {
       asset::MdsFightMode weaponCh = asset::MdsFightMode::INVALID;
       std::vector<EvTimed> timed;
       std::vector<EvMorph> morph;
+      bool any() const {
+        return def_opt_frame!=0 || groundSounds!=0 || weaponCh!=asset::MdsFightMode::INVALID ||
+               !timed.empty() || !morph.empty();
+        }
       };
 
     // Sequence-local event clock for the logical NPC body. Times are relative
@@ -107,6 +111,7 @@ class Animation final {
     struct Sequence final {
       Sequence()=default;
       Sequence(const asset::MdsAnimation& hdr, std::string_view name);
+      Sequence(const asset::MdsAnimation& hdr, const asset::ModelAnimation& preloaded);
 
       bool                                   isRotate() const { return bool(flags & asset::AnimationFlags::ROTATE); }
       bool                                   isMove()   const { return bool(flags & asset::AnimationFlags::MOVE);   }
@@ -121,7 +126,7 @@ class Animation final {
       bool                                   isDefWindow(uint64_t t) const;
       float                                  totalTime() const;
 
-      bool                                   isAttackAnim() const;
+      bool                                   isAttackAnim() const { return attackAnim>=0 ? attackAnim!=0 : computeAttackAnim(); }
       bool                                   isPrehit(uint64_t sTime, uint64_t now) const;
       void                                   processEvents(uint64_t barrier, uint64_t sTime, uint64_t now, EvCount& ev,
                                                            const LogicEventObserver* observer = nullptr) const;
@@ -142,8 +147,11 @@ class Animation final {
       uint64_t                               blendIn   = 0;
       uint64_t                               blendOut  = 0;
       AnimClass                              animCls   = Transition;
-      bool                                   reverse   = false;
-      bool                                   ownReload = false; // the reload from the quiver (BowDraw::QuiverReloadAnim)
+      bool                                   reverse      = false;
+      bool                                   ownReload    = false; // the reload from the quiver (BowDraw::QuiverReloadAnim)
+      bool                                   reloadAnim   = false; // BowDraw::isReloadAnim(name)
+      bool                                   standingAnim = false;
+      int8_t                                 attackAnim   = -1;
 
       std::string                            next;
       const Sequence*                        nextPtr = nullptr;
@@ -156,10 +164,14 @@ class Animation final {
         LogicEvent                           logicEvent(LogicEvent::Kind kind, size_t index, uint64_t frame) const;
         static void                          processEvent(const asset::MdsEventTag& e, EvCount& ev, uint64_t time);
         bool                                 extractFrames(uint64_t &frameA, uint64_t &frameB, bool &invert, uint64_t barrier, uint64_t sTime, uint64_t now) const;
+        bool                                 computeAttackAnim() const;
       };
 
 
     Animation(asset::ModelScript &p, std::string_view name, bool ignoreErrChunks);
+    Animation(asset::ModelScript &p, std::string_view name, bool ignoreErrChunks,
+              const std::vector<asset::ModelAnimation>& preloadedOverrides);
+    Animation(asset::ModelScript &p, std::string_view name, const std::vector<asset::ModelAnimation>& preloaded);
 
     const Sequence*    sequence(std::string_view name) const;
     const Sequence*    sequenceAsc(std::string_view name) const;

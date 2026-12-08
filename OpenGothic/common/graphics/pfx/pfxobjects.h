@@ -4,15 +4,19 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include <array>
 #include <memory>
 #include <list>
+#include <vector>
 
+#include "graphics/encodebatch.h"
 #include "graphics/visualobjects.h"
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
+#include "graphics/pfx/pfxbucket.h"
 
 class SceneGlobals;
 class ParticleFx;
-class PfxBucket;
 class WorldView;
 
 class PfxObjects final {
@@ -32,6 +36,9 @@ class PfxObjects final {
 
     void       resetTicks();
     void       tick(uint64_t ticks);
+    bool       tickEmitters(uint64_t ticks);
+    void       buildAllSsbo(bool parallel);
+    bool       worthParallelTick() const { return lastLiveParticles >= 200; }
     bool       isInPfxRange(const Tempest::Vec3& pos) const;
 
     void       preFrameUpdate(uint8_t fId);
@@ -42,6 +49,15 @@ class PfxObjects final {
     void       drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     bool       hasHaze        (uint8_t fId) const;
     void       drawHaze       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
+    FireHaze::Stats fireHazeStats(uint8_t fId = 0) const;
+
+    // Published buckets of the frame being recorded: tick writes `bucket`, recording reads pubBucket.
+    // Rebuilt at the end of preFrameUpdate.
+    struct PubBucket {
+      PfxBucket*         b = nullptr;
+      PfxBucket::PubDraw d;
+      };
+    const std::vector<PubBucket>& published() const { return pubBucket; }
 
   private:
     struct SpriteEmitter {
@@ -59,7 +75,30 @@ class PfxObjects final {
     VisualObjects&                visual;
     std::recursive_mutex          sync;
 
+    struct PassDrawEntry final {
+      PfxBucket*                     bucket     = nullptr;
+      uint32_t                       pubIndex   = 0u;
+      const Tempest::RenderPipeline* pMain      = nullptr;
+      const Tempest::RenderPipeline* pShadow    = nullptr;
+      const Tempest::RenderPipeline* pHistory   = nullptr;
+      Material::AlphaFunc            alpha      = Material::AlphaTest;
+      bool                           trl        = false;
+      bool                           isAutoHaze = false;
+      };
+
+    struct FrameWorklist final {
+      EncodeBatchOpt::PfxPassMask activePassMask = EncodeBatchOpt::PfxPassMask::None;
+      std::vector<PassDrawEntry>  gbufDraws;
+      std::vector<PassDrawEntry>  shadowDraws;
+      std::vector<PassDrawEntry>  mulDraws;
+      std::vector<PassDrawEntry>  transDraws;
+      std::vector<PassDrawEntry>  hazeDraws;
+      };
+
     std::list<PfxBucket>          bucket;
+    std::vector<PfxBucket*>       ssboBuckets;
+    std::vector<PubBucket>        pubBucket;
+    std::array<FrameWorklist, Resources::MaxFramesInFlight> passWorklists = {};
     std::vector<SpriteEmitter>    spriteEmit;
 
     Tempest::Vec3                 viewerPos={};
@@ -76,8 +115,26 @@ class PfxObjects final {
     std::vector<std::pair<const ParticleFx*,Tempest::Vec3>> landAsked;
     std::vector<Landing>          landings;
     void       putLandings();
+
+    // Automatic refractive heat haze over active open fires (FireHaze, reports/render-features/2026-12-03-world-cloth-fire).
+    struct AutoHazeSlot {
+      PfxSlot         slot;
+      FireHaze::Scale scale = FireHaze::Scale::None;
+      };
+    std::unique_ptr<ParticleFx>   autoHazeSmallFx;
+    std::unique_ptr<ParticleFx>   autoHazeLargeFx;
+    std::vector<AutoHazeSlot>     autoHazeSlots;
+    std::vector<FireHaze::Source> autoHazeCandidates;
+    std::vector<FireHaze::Source> autoHazeSelected;
+    std::vector<Tempest::Vec3>    explicitHazePos;
+    uint32_t                      autoHazeActiveCount = 0u;
+    uint32_t                      autoHazeLastCandCount = 0u;
+    uint32_t                      autoHazeLastExplicitCount = 0u;
+    void       syncAutoHaze();
+
     uint64_t                      lastUpdate=0;
     uint64_t                      now=0;  // the world tick of the update: the curl field's clock and the flicker's
+    size_t                        lastLiveParticles=0;
 
   friend class PfxSlot;
   friend class PfxBucket;

@@ -10,7 +10,7 @@
 
 #include <mutex>
 
-#include "gamemusic.h"
+#include "game/rpgvocabulary.h"
 #include "graphics/mesh/lipsync.h"
 
 class GameSession;
@@ -76,11 +76,12 @@ class WorldSound final {
     void    tickSlot(std::vector<PEffect>& eff);
     void    tickSlot(Effect& slot);
     void    initSlot(Effect& slot);
-    bool    setMusic(std::string_view zone, GameMusic::Tags tags);
+    bool    setMusic(std::string_view zone, MusicTags tags);
 
     Sound   implAddSound(const SoundFx& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSound(Tempest::SoundEffect&& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSimulationSound(const Tempest::Sound& s, float volume, const Tempest::Vec3& pos, float rangeMax);
+    void    onSettingsChanged() { worldSoundsDirty = true; }
 
     GameSession&                            game;
     World&                                  owner;
@@ -90,7 +91,7 @@ class WorldSound final {
 
     uint64_t                                nextSoundUpdate=0;
     Zone*                                   currentZone = nullptr;
-    GameMusic::Tags                         currentTags = GameMusic::Tags::Std;
+    MusicTags                               currentTags = MUSIC_STD;
 
     Tempest::Vec3                           plPos;
 
@@ -98,6 +99,11 @@ class WorldSound final {
     std::vector<PEffect>                    effect;
     std::vector<PEffect>                    effect3d; // snd_play3d
     std::vector<WSound>                     worldEff;
+    std::vector<size_t>                     nearbyWorldEff;
+    Tempest::Vec3                           cachedEffPos = {-1000000,-1000000,-1000000};
+    bool                                    worldEffDirty = true;
+    bool                                    worldSoundsDirty = true;
+    bool                                    worldSoundsEnabled = true;
 
     std::mutex                              sync;
 

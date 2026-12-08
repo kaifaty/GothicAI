@@ -1,4 +1,5 @@
 #include "bodyarena.h"
+#include "world/simhooks.h"
 #include "bodyarenageometry.h"
 
 #include "bodycontroller.h"
@@ -91,6 +92,12 @@ void vectorJson(std::ostringstream& out,const Vec3& vector) { out << '[' << vect
 }
 
 void BodyArena::configure(const Config& config, uint64_t generation) {
+  SimHooks::setBodyArena({
+    &BodyArena::enabled,
+    &BodyArena::frozenWorld,
+    &BodyArena::isActor,
+    &BodyArena::seed,
+    });
   if(config.scenario!="distance" && config.scenario!="attack" && config.scenario!="block" &&
      config.scenario!="native_duel" && config.scenario!="reset_stress")
     throw std::invalid_argument("unknown arena scenario");

@@ -46,6 +46,11 @@ class ObjVisual : public StreamedVisual {
     bool updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint64_t dt, bool force);
     void stopLoopedEffects(); // MdlVisual::stopLoopedEffects
     void processLayers(World& world);
+    // No skeletal animation but idle ones: the interactive state machine may park such an object.
+    bool isAnimIdle() const;
+    bool needsPoseUpdate() const;
+    // Settled static idle visual (non-skeletal or 1-frame skeletal with no active effects/events).
+    bool isStaticIdle() const;
     void syncPhysics();
 
     const ProtoMesh* protoMesh() const;
@@ -62,29 +67,29 @@ class ObjVisual : public StreamedVisual {
       };
 
     struct Mdl {
-      PhysicMesh       physic;
-      MdlVisual        view;
-      const ProtoMesh* proto = nullptr;
+      PhysicMesh                 physic;
+      std::unique_ptr<MdlVisual> view;
+      const ProtoMesh*           proto = nullptr;
       bool staticBody = false;
       bool published = false;
       };
 
     struct Mesh {
-      PhysicMesh        physic;
-      MeshObjects::Mesh view;
-      const ProtoMesh*  proto = nullptr;
-      asset::AnimationType windMode = asset::AnimationType::NONE;
+      PhysicMesh                physic;
+      MeshObjects::Mesh         view;
+      const ProtoMesh*          proto = nullptr;
+      std::unique_ptr<ItemView> item;  // worldItem: the item's view in place of view
+      asset::AnimationType      windMode = asset::AnimationType::NONE;
       float windStrength = 0;
       bool published = false;
       bool worldItem = false;
-      ItemView item;  // worldItem: the item's view in place of view
       };
 
     union {
-      Mdl        mdl;
-      Mesh       mesh;
-      PfxEmitter pfx;
-      VobBundle  bundle;
+      Mdl                         mdl;
+      Mesh                        mesh;
+      std::unique_ptr<PfxEmitter> pfx;
+      VobBundle                   bundle;
       };
     Type type = M_None;
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rapidjson/document.h>
+#include <Tempest/Vec>
 
 #include <cstdint>
 #include <functional>
@@ -10,8 +11,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/rpgvocabulary.h"
+#include "game/scripttypes.h"
 
 class Npc;
 class World;

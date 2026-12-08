@@ -1,19 +1,27 @@
 #include "gamescript.h"
 
 #include "basestore.h"
-#include "game/definitions/gameplaydefinitions.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/basescripts.h"
+#include "game/gamesession.h"
 #include "gothic.h"
 #include "loadprobe.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
+#include "modkit/modcontent.h"
 #include "resources.h"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cctype>
 #include "settings.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/world.h"
 
 void GameScript::loadNativeDefinitions(const NativeBaseCatalog::Selection& catalog) {
   const auto& base = Resources::baseDir();
-  const auto sha = GameplayDefinitions::stockProgram;
+  const auto sha = catalog.profile->gameSha256;
   itemDefinitions = ItemDefinitionRuntime::loadNative(base,catalog,sha);
   routineDefinitions = RoutineDefinitionRuntime::load(base,catalog,sha);
   npcDefinitions = NpcDefinitionRuntime::load(base,catalog,sha);
@@ -38,12 +46,20 @@ void GameScript::setItemRuntimeInt(std::string_view name, int32_t value) {
     throw std::runtime_error("missing mutable item runtime integer "+std::string(name));
   }
 
-std::string_view GameScript::itemRuntimeText(std::string_view name) const {
+std::optional<std::string_view> GameScript::tryItemRuntimeText(std::string_view name) const {
+  if(const auto patched = patchedUiStringText(name))
+    return *patched;
   if(const auto* field=std::get_if<ScriptVars::Array<std::string>>(runtimeState.find(name)))
     return field->values.front();
   if(const auto* constant=NativeBaseCatalog::findConstant(*baseNativeCatalog(),name))
     if(const auto* values=std::get_if<std::vector<std::string>>(&constant->values))
       return values->front();
+  return std::nullopt;
+  }
+
+std::string_view GameScript::itemRuntimeText(std::string_view name) const {
+  if(const auto value = tryItemRuntimeText(name))
+    return *value;
   throw std::runtime_error("missing item runtime text "+std::string(name));
   }
 
@@ -60,6 +76,15 @@ auto GameScript::createItemForQuery(size_t instance) -> std::shared_ptr<ItemReco
   if(instance>UINT32_MAX)
     throw std::runtime_error("item archetype is out of range");
   const auto id=uint32_t(instance);
+  if(id>=modkit::ContentRegistry::ModItemIdBase) {
+    const auto* arch = owner.contentRegistry().findItemByRuntimeId(id);
+    if(arch!=nullptr) {
+      static_cast<ItemRecord&>(*item) = arch->record;
+      item->setRecordIdentity(id);
+      return item;
+      }
+    throw std::runtime_error("missing mod item archetype "+std::to_string(id));
+    }
   if(id==itemDefinitions.brokenEye) {
     static_cast<ItemRecord&>(*item)=brokenEyePrepared;
     item->text[0]=itemRuntimeText("TEXT_INNOSEYE_SETTING");
@@ -71,14 +96,55 @@ auto GameScript::createItemForQuery(size_t instance) -> std::shared_ptr<ItemReco
   return item;
   }
 
-std::optional<std::string> GameScript::itemNameForQuery(size_t instance) {
-  if(instance<=UINT32_MAX) {
-    const auto definition = itemDefinitions.items.find(uint32_t(instance));
-    if(definition!=itemDefinitions.items.end())
-      return definition->second.name;
-    if(itemDefinitions.brokenEye==instance)
-      return brokenEyePrepared.name;
+void GameScript::registerStockItems(modkit::ContentRegistry& registry) const {
+  const auto* catalog = baseNativeCatalog();
+  if(catalog==nullptr)
+    return;
+  std::string regErr;
+  for(const auto& ident : catalog->identities.items) {
+    std::string canonical = "base_gothic:";
+    canonical.reserve(canonical.size() + ident.name.size());
+    for(char c : ident.name)
+      canonical.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+    if(const auto baseIt = baselineStockItems.find(ident.id); baseIt!=baselineStockItems.end()) {
+      registry.registerStockItem(canonical, ident.id, baseIt->second, regErr);
+      continue;
+      }
+    if(ident.id == itemDefinitions.brokenEye) {
+      registry.registerStockItem(canonical, ident.id, brokenEyePrepared, regErr);
+      continue;
+      }
+    if(const auto it = itemDefinitions.items.find(ident.id); it!=itemDefinitions.items.end())
+      registry.registerStockItem(canonical, ident.id, it->second, regErr);
     }
+  }
+
+const ItemRecord* GameScript::itemRecordForQuery(size_t instance) const {
+  if(instance<=UINT32_MAX) {
+    const auto id = uint32_t(instance);
+    if(id>=modkit::ContentRegistry::ModItemIdBase) {
+      if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(id))
+        return &arch->record;
+      return nullptr;
+      }
+    const auto definition = itemDefinitions.items.find(id);
+    if(definition!=itemDefinitions.items.end())
+      return &definition->second;
+    if(itemDefinitions.brokenEye==instance)
+      return &brokenEyePrepared;
+    }
+  return nullptr;
+  }
+
+std::optional<std::string> GameScript::itemNameForQuery(size_t instance) {
+  if(const auto* record = itemRecordForQuery(instance))
+    return record->name;
+  return std::nullopt;
+  }
+
+std::optional<int32_t> GameScript::itemValueForQuery(size_t instance) const {
+  if(const auto* record = itemRecordForQuery(instance))
+    return record->value;
   return std::nullopt;
   }
 
@@ -161,6 +227,10 @@ void GameScript::bindPreparedInventory() {
   }
 
 bool GameScript::bindPreparedItem(const std::shared_ptr<daedalus::IItem>& item, uint32_t instance) {
+  if(instance>=modkit::ContentRegistry::ModItemIdBase) {
+    item->setRecordIdentity(instance);
+    return true;
+    }
   auto* alias=ownedInstance(instance);
   if(alias==nullptr || (!itemDefinitions.items.contains(instance) && itemDefinitions.brokenEye!=instance))
     throw std::runtime_error("missing prepared item archetype "+std::to_string(instance));
@@ -175,6 +245,14 @@ void GameScript::initializeInstanceItem(const std::shared_ptr<daedalus::IItem>& 
   if(instance>UINT32_MAX)
     throw std::runtime_error("item archetype is out of range");
   const auto id=uint32_t(instance);
+  if(id>=modkit::ContentRegistry::ModItemIdBase) {
+    const auto* arch = owner.contentRegistry().findItemByRuntimeId(id);
+    if(arch==nullptr)
+      throw std::runtime_error("missing mod item archetype "+std::to_string(id));
+    static_cast<ItemRecord&>(*item) = arch->record;
+    item->setRecordIdentity(id);
+    return;
+    }
   bindPreparedItem(item,id);
   if(itemDefinitions.brokenEye==id) {
     static_cast<ItemRecord&>(*item)=brokenEyePrepared;
@@ -227,4 +305,635 @@ bool GameScript::invokeStockItemProgram(uint32_t function) {
   if(failed)
     throw std::runtime_error("prepared item effect failed "+std::to_string(function));
   return ran;
+  }
+
+std::optional<int32_t> GameScript::ScriptSymbolBridge::getInt(std::string_view symbol) const {
+  if(const auto v = owner.globalIntSymbol(symbol))
+    return v;
+  if(const auto itemId = owner.findItemInstance(symbol))
+    return int32_t(*itemId);
+  if(const auto npcId = owner.storyNpcId(symbol))
+    return int32_t(*npcId);
+  if(const auto fnId = owner.storyScriptFunctionId(symbol))
+    return int32_t(*fnId);
+  return std::nullopt;
+  }
+
+bool GameScript::ScriptSymbolBridge::setInt(std::string_view symbol, int32_t value) {
+  return owner.setGlobalIntSymbol(symbol, value);
+  }
+
+std::optional<std::string> GameScript::ScriptSymbolBridge::getText(std::string_view symbol) const {
+  if(const auto text = owner.tryItemRuntimeText(symbol))
+    return std::string(*text);
+  return std::nullopt;
+  }
+
+GameScript::ActorScope::ActorScope(ScriptVars::Object& slot, Npc* actor)
+  : slot(slot), previous(slot) {
+  slot = actor != nullptr ? std::static_pointer_cast<daedalus::INpc>(actor->handlePtr()) : nullptr;
+  }
+
+bool GameScript::openModDocument(const modkit::DocumentOpenSpec& spec) {
+  using storygraph::NativeValue;
+  const auto invoke = [&](std::string_view name, std::span<const NativeValue> args) {
+    const auto action = nativeExternals.find(name);
+    if(action == nativeExternals.end())
+      throw std::runtime_error("missing engine action for document: " + std::string(name));
+    return action->second.call(args, {}, {});
+    };
+  const int32_t id = invoke(spec.isMap ? "DOC_CREATEMAP" : "DOC_CREATE", {}).value.i;
+  setGlobalIntSymbol("NDOCID", id);
+  const int32_t pageCount = int32_t(spec.pages.size());
+  if(pageCount > 0) {
+    const std::array args = {NativeValue::integer(id), NativeValue::integer(pageCount)};
+    invoke("DOC_SETPAGES", args);
+    }
+  for(int32_t i = 0; i < pageCount; ++i) {
+    const auto& page = spec.pages[size_t(i)];
+    if(!page.texture.empty()) {
+      const std::array args = {NativeValue::integer(id), NativeValue::integer(i), NativeValue::str(page.texture), NativeValue::integer(page.scale)};
+      invoke("DOC_SETPAGE", args);
+      }
+    if(!page.font.empty()) {
+      const std::array args = {NativeValue::integer(id), NativeValue::integer(i), NativeValue::str(page.font)};
+      invoke("DOC_SETFONT", args);
+      }
+    if(page.margins[0] != 0 || page.margins[1] != 0 || page.margins[2] != 0 || page.margins[3] != 0) {
+      const std::array args = {NativeValue::integer(id), NativeValue::integer(i), NativeValue::integer(page.margins[0]),
+                               NativeValue::integer(page.margins[1]), NativeValue::integer(page.margins[2]),
+                               NativeValue::integer(page.margins[3]), NativeValue::integer(1)};
+      invoke("DOC_SETMARGINS", args);
+      }
+    for(const auto& line : page.lines) {
+      const std::array args = {NativeValue::integer(id), NativeValue::integer(i), NativeValue::str(line)};
+      invoke("DOC_PRINTLINE", args);
+      }
+    }
+  if(spec.isMap) {
+    if(!spec.level.empty()) {
+      const std::array args = {NativeValue::integer(id), NativeValue::str(spec.level)};
+      invoke("DOC_SETLEVEL", args);
+      }
+    const std::array args = {NativeValue::integer(id), NativeValue::integer(spec.levelCoords[0]),
+                             NativeValue::integer(spec.levelCoords[1]), NativeValue::integer(spec.levelCoords[2]),
+                             NativeValue::integer(spec.levelCoords[3])};
+    invoke("DOC_SETLEVELCOORDS", args);
+    }
+  const std::array showArgs = {NativeValue::integer(id)};
+  invoke("DOC_SHOW", showArgs);
+  return true;
+  }
+
+modkit::RpgEffectEnv GameScript::makeEffectEnv(bool withDocumentSink) {
+  modkit::RpgEffectEnv env;
+  env.registry     = &owner.contentRegistry();
+  env.modHost      = &owner.modHost();
+  env.symbolBridge = &symbolBridge;
+  if(withDocumentSink) {
+    env.documentSink = [this](Npc&, const modkit::DocumentOpenSpec& spec) {
+      return openModDocument(spec);
+      };
+    }
+  return env;
+  }
+
+void GameScript::applyWispEquipmentEffect(bool equip) {
+  const auto name = equip ? "EQUIP_WISPDETECTOR.DETWSP" : "UNEQUIP_WISPDETECTOR.DETWSP";
+  const auto id = storyNpcId("WISP_DETECTOR").value();
+  const auto no = itemRuntimeInt("FALSE");
+  if(equip && itemRuntimeInt("EQUIP_WISPDETECTOR_ONETIME") == no) {
+    const auto yes = itemRuntimeInt("TRUE");
+    setItemRuntimeInt("PLAYER_TALENT_WISPDETECTOR", yes);
+    setItemRuntimeInt("WISPSEARCHING", itemRuntimeInt("WISPSEARCH_NF"));
+    setItemRuntimeInt("EQUIP_WISPDETECTOR_ONETIME", yes);
+    }
+  const auto wisp = hlp_getnpc(int32_t(id));
+  storyActorSlot(name) = wisp;
+  const bool hasLuaHook = equip
+    ? owner.modHost().hasItemEquipHook("base_gothic:itam_addon_wispdetector")
+    : owner.modHost().hasItemUnequipHook("base_gothic:itam_addon_wispdetector");
+  if(equip) {
+    ai_teleport(wisp, itemRuntimeText("ITEM_WISP_SPAWN_WAYPOINT"));
+    const auto self = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("SELF"));
+    wld_spawnnpcrange(self, int32_t(id), 1, 500.f);
+    if(!hasLuaHook) {
+      const auto spawned = hlp_getnpc(int32_t(id));
+      wld_playeffect(itemRuntimeText("ITEM_WISP_VISUAL"), spawned, spawned, 0, 0, 0, no);
+      snd_play(itemRuntimeText("ITEM_WISP_EQUIP_SOUND"));
+      }
+    } else {
+    if(!hasLuaHook && !npc_isdead(wisp))
+      snd_play(itemRuntimeText("ITEM_WISP_UNEQUIP_SOUND"));
+    ai_teleport(wisp, itemRuntimeText("ITEM_WISP_REMOVE_WAYPOINT"));
+    const auto [self, other] = storyActors();
+    const auto localId = runtimeState.id(name).value();
+    const auto removed = callStoryFunction("B_REMOVENPC", self, other, {int32_t(localId)});
+    if(!removed.ok)
+      throw std::runtime_error("cannot remove Wisp detector: " + removed.error);
+    ai_teleport(wisp, itemRuntimeText("ITEM_WISP_RETURN_WAYPOINT"));
+    }
+  }
+
+namespace {
+std::string_view attributeKeyForIndex(Attribute attr) {
+  switch(attr) {
+    case ATR_HITPOINTS:    return "hp";
+    case ATR_HITPOINTSMAX: return "hp_max";
+    case ATR_MANA:         return "mana";
+    case ATR_MANAMAX:      return "mana_max";
+    case ATR_STRENGTH:     return "str";
+    case ATR_DEXTERITY:    return "dex";
+    default:               return {};
+    }
+  }
+
+std::optional<Attribute> parsePermanentAttrKey(std::string_view stat) {
+  if(stat == "hp_max")   return ATR_HITPOINTSMAX;
+  if(stat == "mana_max") return ATR_MANAMAX;
+  if(stat == "str")      return ATR_STRENGTH;
+  if(stat == "dex")      return ATR_DEXTERITY;
+  return std::nullopt;
+  }
+
+std::string_view protectionKeyForIndex(Protection prot) {
+  switch(prot) {
+    case PROT_BARRIER: return "barrier";
+    case PROT_BLUNT:   return "blunt";
+    case PROT_EDGE:    return "edge";
+    case PROT_FIRE:    return "fire";
+    case PROT_FLY:     return "fly";
+    case PROT_MAGIC:   return "magic";
+    case PROT_POINT:   return "point";
+    case PROT_FALL:    return "fall";
+    default:           return {};
+    }
+  }
+
+std::optional<int32_t> talentIndexForKey(std::string_view stat) {
+  if(stat == "1h")        return TALENT_1H;
+  if(stat == "2h")        return TALENT_2H;
+  if(stat == "bow")       return TALENT_BOW;
+  if(stat == "crossbow")  return TALENT_CROSSBOW;
+  return std::nullopt;
+  }
+} // namespace
+
+const modkit::ItemArchetype* GameScript::fallbackStockItemArchetype(uint32_t runtimeId) {
+  if(const auto it = fallbackItemArchetypes.find(runtimeId); it != fallbackItemArchetypes.end())
+    return &it->second;
+
+  const auto* catalog = baseNativeCatalog();
+  const auto* rec = itemRecordForQuery(runtimeId);
+  if(catalog == nullptr || rec == nullptr)
+    return nullptr;
+
+  modkit::ItemArchetype def;
+  if(const auto* existing = owner.contentRegistry().findItemByRuntimeId(runtimeId))
+    def = *existing;
+  else {
+    def.runtimeId = runtimeId;
+    def.record    = *rec;
+    def.ownerMod  = "base_gothic";
+    if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.items, runtimeId)) {
+      def.id = "base_gothic:";
+      for(char c : ident->name)
+        def.id.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+      }
+    }
+
+  const uint32_t useFn = uint32_t(rec->on_state[0]);
+  if(useFn != 0) {
+    if(const auto it = itemDefinitions.restoreEffects.find(useFn); it != itemDefinitions.restoreEffects.end()) {
+      auto pushRestore = [&](const ItemDefinitionRuntime::RestoreChange& ch) {
+        modkit::ItemUseEffectDef eff;
+        eff.type   = "restore";
+        eff.stat   = std::string(attributeKeyForIndex(ch.attribute));
+        eff.amount = ch.amount;
+        if(!eff.stat.empty())
+          def.effects.useEffects.push_back(std::move(eff));
+        };
+      pushRestore(it->second.first);
+      if(it->second.second)
+        pushRestore(*it->second.second);
+      }
+    else if(const auto it = itemDefinitions.fullRestoreEffects.find(useFn); it != itemDefinitions.fullRestoreEffects.end()) {
+      modkit::ItemUseEffectDef eff;
+      eff.type = "full_restore";
+      eff.stat = std::string(attributeKeyForIndex(it->second.attribute));
+      if(!eff.stat.empty())
+        def.effects.useEffects.push_back(std::move(eff));
+      }
+    else if(const auto it = itemDefinitions.permanentAttributeEffects.find(useFn); it != itemDefinitions.permanentAttributeEffects.end()) {
+      modkit::ItemUseEffectDef eff;
+      eff.type   = "permanent_attr";
+      eff.stat   = std::string(attributeKeyForIndex(it->second.increase.attribute));
+      eff.amount = it->second.increase.amount;
+      if(it->second.refill)
+        eff.refillStat = std::string(attributeKeyForIndex(*it->second.refill));
+      if(!eff.stat.empty())
+        def.effects.useEffects.push_back(std::move(eff));
+      }
+    }
+
+  auto appendEquipFromCallback = [&](uint32_t cbId, bool isEquipSlot) {
+    if(cbId == 0)
+      return;
+    auto& dst = isEquipSlot ? def.effects.equipEffects : def.effects.unequipEffects;
+    if(const auto it = itemDefinitions.armorSetEffects.find(cbId); it != itemDefinitions.armorSetEffects.end()) {
+      if(!def.effects.armorSet.has_value()) {
+        modkit::ItemSetDef set;
+        set.role      = "armor";
+        set.armorFlag = std::string(storySymbolName(it->second.armorFlag));
+        set.beltFlag  = std::string(storySymbolName(it->second.beltFlag));
+        const int32_t bonus = itemRuntimeInt("BA_BONUS01");
+        set.equipBonus = bonus;
+        set.unequipBonus = bonus;
+        def.effects.armorSet = std::move(set);
+        }
+      return;
+      }
+    if(const auto it = itemDefinitions.fightSkillEffects.find(cbId); it != itemDefinitions.fightSkillEffects.end()) {
+      modkit::ItemEquipEffectDef eff;
+      eff.type = "talent_delta";
+      switch(it->second.talent) {
+        case TALENT_1H:       eff.stat = "1h"; break;
+        case TALENT_2H:       eff.stat = "2h"; break;
+        case TALENT_BOW:      eff.stat = "bow"; break;
+        case TALENT_CROSSBOW: eff.stat = "crossbow"; break;
+        default: break;
+        }
+      eff.amount     = it->second.delta;
+      eff.playerOnly = it->second.playerOnly;
+      if(!eff.stat.empty())
+        dst.push_back(std::move(eff));
+      return;
+      }
+    if(const auto it = itemDefinitions.equipmentStatEffects.find(cbId); it != itemDefinitions.equipmentStatEffects.end()) {
+      const int32_t sign = it->second.equip ? 1 : -1;
+      for(const auto& ch : it->second.changes) {
+        modkit::ItemEquipEffectDef eff;
+        if(const auto* prot = std::get_if<Protection>(&ch.stat)) {
+          eff.type = "protection_delta";
+          eff.stat = std::string(protectionKeyForIndex(*prot));
+          eff.amount = ch.amount * sign;
+          }
+        else if(const auto* write = std::get_if<ItemDefinitionRuntime::EquipmentAttributeWrite>(&ch.stat)) {
+          eff.type = "stat_delta";
+          eff.stat = std::string(attributeKeyForIndex(write->attribute));
+          eff.amount = ch.amount * sign;
+          eff.directWrite = true;
+          eff.minValue = write->minimum;
+          }
+        else {
+          eff.type = "stat_delta";
+          eff.stat = std::string(attributeKeyForIndex(std::get<Attribute>(ch.stat)));
+          eff.amount = ch.amount * sign;
+          }
+        if(!eff.stat.empty())
+          dst.push_back(std::move(eff));
+        }
+      return;
+      }
+    const auto* cbIdent = NativeBaseCatalog::findIdentity(catalog->itemCallbacks, cbId);
+    if(cbIdent == nullptr || (!cbIdent->name.starts_with("EQUIP_") && !cbIdent->name.starts_with("UNEQUIP_")))
+      return;
+    const bool fnEquip = cbIdent->name.starts_with("EQUIP_");
+    const int32_t sign = fnEquip ? 1 : -1;
+    const std::string_view itemTag = fnEquip ? std::string_view(cbIdent->name).substr(6)
+                                             : std::string_view(cbIdent->name).substr(8);
+    if(itemTag == "ITMI_INNOSEYE_BROKEN_MIS" && fnEquip) {
+      modkit::ItemEquipEffectDef eff;
+      eff.type = "script";
+      eff.stat = "play_vfx:spellFX_Fear";
+      dst.push_back(eff);
+      eff.stat = "play_sound:MFX_FEAR_CAST";
+      dst.push_back(eff);
+      }
+    else if(itemTag == "ZAUBERSTAB") {
+      modkit::ItemEquipEffectDef manaMax;
+      manaMax.type = "stat_delta"; manaMax.stat = "mana_max"; manaMax.amount = 20 * sign; manaMax.playerOnly = true;
+      modkit::ItemEquipEffectDef manaCur;
+      manaCur.type = "stat_delta"; manaCur.stat = "mana"; manaCur.amount = 20 * sign; manaCur.playerOnly = true; manaCur.minValue = 0;
+      dst.push_back(std::move(manaMax));
+      dst.push_back(std::move(manaCur));
+      }
+    else if(itemTag == "ORCELITERING") {
+      modkit::ItemEquipEffectDef eff;
+      eff.type = "stat_delta"; eff.stat = "str"; eff.amount = -20 * sign;
+      dst.push_back(std::move(eff));
+      }
+    else if(itemTag == "INNOSEYE" || itemTag == "ITAM_AMULETTOFDEATH_MIS") {
+      static constexpr std::pair<const char*, const char*> kEye[] = {
+        {"edge","AM_EYEPROTEDGE"}, {"blunt","AM_EYEPROTEDGE"}, {"point","AM_EYEPROTPOINT"},
+        {"fire","AM_EYEPROTFIRE"}, {"magic","AM_EYEPROTMAGE"},
+        };
+      for(const auto& [prot, sym] : kEye) {
+        modkit::ItemEquipEffectDef eff;
+        eff.type = "protection_delta"; eff.stat = prot;
+        eff.amount = ((itemTag == "INNOSEYE") ? itemRuntimeInt(sym) : 30) * sign;
+        dst.push_back(std::move(eff));
+        }
+      }
+    else {
+      if(def.effects.armorSet.has_value())
+        return;
+      static constexpr struct Belt {
+        std::string_view item;
+        const char* equipped;
+        const char* armor;
+        } kBelts[] = {
+          {"ITBE_ADDON_LEATHER_01", "LEATHER01_EQUIPPED", "LEATHERARMOR_EQUIPPED"},
+          {"ITBE_ADDON_SLD_01",     "SLD01_EQUIPPED",     "SLDARMOR_EQUIPPED"},
+          {"ITBE_ADDON_NOV_01",     "NOV01_EQUIPPED",     "NOVARMOR_EQUIPPED"},
+          {"ITBE_ADDON_MIL_01",     "MIL01_EQUIPPED",     "MILARMOR_EQUIPPED"},
+          {"ITBE_ADDON_KDF_01",     "KDF01_EQUIPPED",     "KDFARMOR_EQUIPPED"},
+          {"ITBE_ADDON_MC",         "MC_EQUIPPED",        "MCARMOR_EQUIPPED"},
+          };
+      for(const auto& b : kBelts) {
+        if(itemTag != b.item)
+          continue;
+        modkit::ItemSetDef set;
+        set.role = "belt";
+        set.setId = (itemTag == "ITBE_ADDON_MC") ? "mc" : std::string(b.item);
+        set.beltFlag = b.equipped;
+        set.armorFlag = b.armor;
+        set.applyBaseBeforePlayerCheck = (itemTag == "ITBE_ADDON_LEATHER_01");
+        const int32_t beltBase = itemRuntimeInt("BELT_PROT_01");
+        for(const char* prot : {"edge", "blunt", "point"})
+          set.baseEffects.push_back(modkit::ItemEquipEffectDef{"protection_delta", prot, beltBase, false, false, std::nullopt, {}, 0});
+        const int32_t b1 = itemRuntimeInt("BA_BONUS01");
+        for(const char* prot : {"edge", "blunt", "point", "magic", "fire"})
+          set.bonusEffects.push_back(modkit::ItemEquipEffectDef{"protection_delta", prot, b1, false, false, std::nullopt, {}, 0});
+        def.effects.armorSet = std::move(set);
+        return;
+        }
+      static constexpr struct SetSpec {
+        std::array<std::string_view, 3> items;
+        const char* prefix;
+        const char* visual;
+        const char* sound;
+        const char* stat;
+        } kSets[] = {
+          {{"ITAM_ADDON_HEALTH", "ITRI_ADDON_HEALTH_01", "ITRI_ADDON_HEALTH_02"}, "HP",  "ITEM_HEALTH_SET_VISUAL",   "ITEM_HEALTH_SET_SOUND",   "hp_max"},
+          {{"ITAM_ADDON_MANA",   "ITRI_ADDON_MANA_01",   "ITRI_ADDON_MANA_02"  }, "MA",  "ITEM_MANA_SET_VISUAL",     "ITEM_MANA_SET_SOUND",     "mana_max"},
+          {{"ITAM_ADDON_STR",    "ITRI_ADDON_STR_01",    "ITRI_ADDON_STR_02"   }, "STR", "ITEM_STRENGTH_SET_VISUAL", "ITEM_STRENGTH_SET_SOUND", "edge_blunt"},
+          };
+      for(const auto& s : kSets) {
+        const auto pos = std::ranges::find(s.items, itemTag);
+        if(pos == s.items.end())
+          continue;
+        const std::string pfx(s.prefix);
+        modkit::ItemSetDef set;
+        set.role = "artifact_piece";
+        set.setId = pfx;
+        set.amuletFlag = pfx + "_AMULETT_EQUIPPED";
+        set.ring1Flag  = pfx + "_RING_1_EQUIPPED";
+        set.ring2Flag  = pfx + "_RING_2_EQUIPPED";
+        const size_t idx = size_t(pos - s.items.begin());
+        set.pieceRole  = idx == 0 ? "amulet" : (idx == 1 ? "ring_1" : "ring_2");
+        set.pieceFlag  = idx == 0 ? set.amuletFlag : (idx == 1 ? set.ring1Flag : set.ring2Flag);
+        set.onceEffectFlag = pfx + "_ARTEFAKT_EFFEKT";
+        set.vfx = std::string(tryItemRuntimeText(s.visual).value_or(""));
+        set.sfx = std::string(tryItemRuntimeText(s.sound).value_or(""));
+        set.valueSymbol = "C_" + pfx + "_ARTEFAKTVALUE." + pfx + "_ARTEFAKT_VALUE";
+        set.oldValueSymbol = std::string(cbIdent->name) + ".OLDVALUE";
+        set.newValueSymbol = std::string(cbIdent->name) + ".NEWVALUE";
+        set.bonusStat = s.stat;
+        set.ringSoloBonus     = itemRuntimeInt(pfx + "_RING_SOLO_BONUS");
+        set.ringDoubleBonus   = itemRuntimeInt(pfx + "_RING_DOUBLE_BONUS");
+        set.amuletSoloBonus   = itemRuntimeInt(pfx + "_AMULETT_SOLO_BONUS");
+        set.amuletSingleBonus = itemRuntimeInt(pfx + "_AMULETT_EINRING_BONUS");
+        set.amuletSetBonus    = itemRuntimeInt(pfx + "_AMULETT_ARTEFAKT_BONUS");
+        def.effects.armorSet = std::move(set);
+        return;
+        }
+      }
+    };
+  if(rec->on_equip > 0)
+    appendEquipFromCallback(uint32_t(rec->on_equip), true);
+  if(rec->on_unequip > 0)
+    appendEquipFromCallback(uint32_t(rec->on_unequip), false);
+
+  auto [inserted, _] = fallbackItemArchetypes.emplace(runtimeId, std::move(def));
+  return &inserted->second;
+  }
+
+const modkit::ItemArchetype* GameScript::resolveItemArchetype(uint32_t runtimeId) {
+  const auto* regArch = owner.contentRegistry().findItemByRuntimeId(runtimeId);
+  if(runtimeId >= modkit::ContentRegistry::ModItemIdBase)
+    return regArch;
+  if(regArch != nullptr) {
+    if(!regArch->effects.empty())
+      return regArch;
+    for(const auto& rec : owner.contentRegistry().patchHistory()) {
+      if(rec.domain == "items" && rec.targetId == regArch->id &&
+         (rec.field.empty() || rec.field == "*" ||
+          rec.field == "use_effects" || rec.field == "equip_effects" ||
+          rec.field == "unequip_effects" || rec.field == "armor_set" ||
+          rec.field == "document" || rec.field == "on_use_script" ||
+          rec.field == "on_equip_script" || rec.field == "on_unequip_script"))
+        return regArch;
+      }
+    }
+  return fallbackStockItemArchetype(runtimeId);
+  }
+
+std::optional<uint32_t> GameScript::uniqueStockItemByUseFn(uint32_t fnId) const {
+  if(fnId == 0)
+    return std::nullopt;
+  std::optional<uint32_t> found;
+  for(const auto& [itemId, rec] : itemDefinitions.items) {
+    if(uint32_t(rec.on_state[0]) != fnId)
+      continue;
+    if(found.has_value())
+      return std::nullopt;
+    found = itemId;
+    }
+  return found;
+  }
+
+void GameScript::applyArmorSetParity(const modkit::ItemArchetype& arch, modkit::ItemArchetype& effective, bool equip) const {
+  if(!effective.effects.armorSet.has_value())
+    return;
+  auto& set = *effective.effects.armorSet;
+  if(set.role == "armor" && set.bonusEffects.empty() && set.equipBonus == 0 && set.equipBonusSymbol.empty()) {
+    const int32_t bonus = itemRuntimeInt("BA_BONUS01");
+    set.equipBonus   = bonus;
+    set.unequipBonus = bonus;
+    }
+  if(!equip && set.role == "belt" &&
+     (arch.id == "base_gothic:itbe_addon_mc" || set.setId == "mc" || set.beltFlag == "MC_EQUIPPED")) {
+    const int32_t b1 = itemRuntimeInt("BA_BONUS01");
+    const int32_t b2 = itemRuntimeInt("BA_BONUS02");
+    const bool asymmetricMc = (set.equipBonus > 0 && set.unequipBonus > 0 && set.equipBonus != set.unequipBonus);
+    if(asymmetricMc) {
+      set.equipBonus   = b1;
+      set.unequipBonus = b2;
+      } else {
+      for(auto& eff : set.bonusEffects) {
+        if(eff.stat == "magic" || eff.stat == "fire")
+          eff.amount = b2;
+        }
+      }
+    }
+  }
+
+bool GameScript::applyTalentEquipParity(Npc& npc, modkit::ItemArchetype& effective, bool equip) {
+  const auto addSkillId = storyScriptFunctionId("B_ADDFIGHTSKILL");
+  if(!addSkillId.has_value())
+    return false;
+  bool applied = false;
+  auto& list = equip ? effective.effects.equipEffects : effective.effects.unequipEffects;
+  for(auto it = list.begin(); it != list.end();) {
+    if(it->type != "talent_delta") {
+      ++it;
+      continue;
+      }
+    const auto talent = talentIndexForKey(it->stat);
+    if(!talent.has_value()) {
+      ++it;
+      continue;
+      }
+    if(!it->playerOnly || npc.isPlayer()) {
+      using Value = NpcHelperDefinitions::Value;
+      const std::array arguments = {Value{.kind = Value::Kind::Self}, Value{.integer = *talent}, Value{.integer = it->amount}};
+      invokeNpcHelper(std::static_pointer_cast<daedalus::INpc>(npc.handlePtr()), *addSkillId, arguments);
+      }
+    applied = true;
+    it = list.erase(it);
+    }
+  return applied;
+  }
+
+namespace {
+bool hasPatchedItemUseEffects(const modkit::ContentRegistry& registry, std::string_view itemId) {
+  for(const auto& rec : registry.patchHistory()) {
+    if(rec.domain != "items" || rec.targetId != itemId || rec.op == "disable" || rec.op == "remove")
+      continue;
+    if(rec.field.empty() || rec.field == "*" || rec.field == "use_effects" ||
+       rec.field.starts_with("use_effects.") || rec.field.starts_with("use_effects[") ||
+       rec.field == "on_use_script")
+      return true;
+    }
+  return false;
+  }
+} // namespace
+
+bool GameScript::executeItemUseEffects(Npc& npc, Item& it, const modkit::ItemArchetype& arch) {
+  ActorScope self(storyActorSlot("SELF"), &npc);
+  modkit::ItemArchetype rest = arch;
+  bool executed = false;
+
+  const bool externalHook    = owner.modHost().hasExternalItemUseEffectHook(arch.id);
+  const bool patchedUse      = hasPatchedItemUseEffects(owner.contentRegistry(), arch.id);
+  const bool suppressBaseLua = patchedUse && !externalHook;
+  if(suppressBaseLua)
+    rest.effects.onUseScript.clear();
+
+  const auto raiseId = storyScriptFunctionId("B_RAISEATTRIBUTE");
+  if(raiseId.has_value() && rest.effects.onUseScript.empty() &&
+     (suppressBaseLua || !owner.modHost().hasItemUseEffectHook(arch.id))) {
+    const auto actor = std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
+    const auto [_, other] = storyActors();
+    for(auto effIt = rest.effects.useEffects.begin(); effIt != rest.effects.useEffects.end();) {
+      if(effIt->type != "permanent_attr") {
+        ++effIt;
+        continue;
+        }
+      const auto attr = parsePermanentAttrKey(effIt->stat);
+      if(!attr.has_value()) {
+        ++effIt;
+        continue;
+        }
+      const auto raise = callStoryFunction("B_RAISEATTRIBUTE", &npc, other, {&npc, int32_t(*attr), effIt->amount});
+      if(!raise.ok)
+        throw std::runtime_error("cannot raise item attribute: " + raise.error);
+      if(effIt->refillStat == "hp")
+        npc_changeattribute(actor, ATR_HITPOINTS, effIt->amount);
+      else if(effIt->refillStat == "mana")
+        npc_changeattribute(actor, ATR_MANA, effIt->amount);
+      executed = true;
+      effIt = rest.effects.useEffects.erase(effIt);
+      }
+    }
+
+  if(!rest.effects.empty() || (!suppressBaseLua && owner.modHost().hasItemUseEffectHook(rest.id))) {
+    auto env = makeEffectEnv();
+    if(suppressBaseLua)
+      env.modHost = nullptr;
+    if(itemEffectRuntime.executeUse(npc, it, rest, env))
+      executed = true;
+    }
+  return executed;
+  }
+
+void GameScript::onUseItem(Npc& npc, Item& it) {
+  const uint32_t onState0 = uint32_t(it.handle().on_state[0]);
+  if(handledUseInvoke.first == &npc && onState0 != 0 && handledUseInvoke.second == onState0) {
+    handledUseInvoke = {nullptr, 0};
+    return;
+    }
+  handledUseInvoke = {nullptr, 0};
+
+  const uint32_t runtimeId = uint32_t(it.clsId());
+  const auto* arch = resolveItemArchetype(runtimeId);
+  if(arch == nullptr)
+    return;
+
+  if(onState0 != 0 && itemDefinitions.documents.contains(onState0) &&
+     !patchedItemRuntimeIds.contains(runtimeId) &&
+     arch->effects.onUseScript.empty() &&
+     !owner.modHost().hasItemUseEffectHook(arch->id) &&
+     arch->effects.useEffects.empty()) {
+    ActorScope self(storyActorSlot("SELF"), &npc);
+    invokeStockItemProgram(onState0);
+    return;
+    }
+
+  executeItemUseEffects(npc, it, *arch);
+  }
+
+void GameScript::onEquipItem(Npc& npc, Item& it, bool equip) {
+  ActorScope self(storyActorSlot("SELF"), &npc);
+  const uint32_t runtimeId = uint32_t(it.clsId());
+  const auto* arch = resolveItemArchetype(runtimeId);
+  if(arch == nullptr)
+    return;
+
+  const auto* catalog = baseNativeCatalog();
+  const auto* wispCb  = catalog ? NativeBaseCatalog::findIdentity(catalog->itemCallbacks, "EQUIP_WISPDETECTOR") : nullptr;
+  const bool  isWisp  = (wispCb != nullptr && uint32_t(it.handle().on_equip) == wispCb->id) ||
+                        arch->id == "base_gothic:itam_addon_wispdetector";
+  if(isWisp)
+    applyWispEquipmentEffect(equip);
+
+  const bool isRanger = arch->id == "base_gothic:itri_ranger_addon" ||
+                        arch->id == "base_gothic:itri_ranger_lares_addon" ||
+                        arch->id == "base_gothic:itri_lancering";
+  if(isRanger && !(equip ? owner.modHost().hasItemEquipHook(arch->id)
+                         : owner.modHost().hasItemUnequipHook(arch->id))) {
+    const auto actor = std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
+    const auto hero  = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
+    if(hlp_getinstanceid(actor) == hlp_getinstanceid(hero)) {
+      const auto yes = itemRuntimeInt("TRUE"), no = itemRuntimeInt("FALSE");
+      if(equip) {
+        if(itemRuntimeInt("ENTERED_ADDONWORLD") == no &&
+           npc_hasitems(hero, int32_t(findItemInstance("ITRI_RANGER_ADDON").value())) == no)
+          setItemRuntimeInt("RANGERRINGISLARESRING", yes);
+        setItemRuntimeInt("SCISWEARINGRANGERRING", yes);
+        Gothic::inst().onPrint(itemRuntimeText("PRINT_ADDON_SCISWEARINGRANGERRING"));
+        } else {
+        if(itemRuntimeInt("SC_ISRANGER") == no)
+          setItemRuntimeInt("SCISWEARINGRANGERRING", no);
+        setItemRuntimeInt("RANGERRINGISLARESRING", no);
+        }
+      }
+    return;
+    }
+
+  modkit::ItemArchetype effective = *arch;
+  applyArmorSetParity(*arch, effective, equip);
+  (void)applyTalentEquipParity(npc, effective, equip);
+  itemEffectRuntime.executeEquipChange(npc, it, effective, equip, makeEffectEnv(false));
   }

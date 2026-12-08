@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 #include <map>
 #include <optional>
 #include <string>
@@ -14,6 +16,12 @@ struct Lesson {
   int32_t talent = 0;
   int32_t skill = 0;
   std::string title;
+  };
+
+// Stable C_INFO field order used by dialog-infos v3.
+inline constexpr std::array<std::string_view,8> memberNames = {
+  "C_INFO.NPC","C_INFO.NR","C_INFO.IMPORTANT","C_INFO.CONDITION","C_INFO.INFORMATION",
+  "C_INFO.DESCRIPTION","C_INFO.TRADE","C_INFO.PERMANENT"
   };
 
 struct Write {
@@ -30,11 +38,11 @@ struct AmbientBinding {
   };
 
 using AmbientBindings = std::map<std::string,AmbientBinding,std::less<>>;
-std::optional<AmbientBindings> loadAmbient(const std::filesystem::path& base);
-void writeAmbient(const std::filesystem::path& base, const AmbientBindings& bindings);
+std::optional<AmbientBindings> loadAmbient(const std::filesystem::path& base, std::string_view programSha);
+void writeAmbient(const std::filesystem::path& base, std::string_view programSha, const AmbientBindings& bindings);
 
-std::filesystem::path section(const std::filesystem::path& base);
-std::optional<Rows> load(const std::filesystem::path& base);
-void write(const std::filesystem::path& base, const Rows& rows);
+std::filesystem::path section(const std::filesystem::path& base, std::string_view programSha);
+std::optional<Rows> load(const std::filesystem::path& base, std::string_view programSha);
+void write(const std::filesystem::path& base, std::string_view programSha, const Rows& rows);
 
 }

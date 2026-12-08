@@ -1,0 +1,78 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:pause_menu",
+      "theme_id": "gothic:default",
+      "title": "Pause",
+      "back_tex": "MENU_INGAME.TGA",
+      "bounds": { "x": 0, "y": 0, "w": 8191, "h": 8191, "coord_mode": "gothic_8192" },
+      "flags": ["EXCLUSIVE"],
+      "default_outgame": 0,
+      "default_ingame": 0,
+      "pause_game": true,
+      "exclusive": true,
+      "root": [
+        {
+          "id": "MENUITEM_PAUSE_RESUME",
+          "kind": "text",
+          "text": "Resume",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "CENTERED"],
+          "align": "center",
+          "rect": { "x": 0, "y": 2600, "w": 8191, "h": 500, "coord_mode": "gothic_8192" },
+          "on_select_actions": [
+            { "type": "CLOSE", "arg": "MENU_PAUSE" }
+          ]
+        },
+        {
+          "id": "MENUITEM_PAUSE_SAVE",
+          "kind": "text",
+          "text": "Quick Save",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "CENTERED", "ONLY_INGAME"],
+          "align": "center",
+          "rect": { "x": 0, "y": 3200, "w": 8191, "h": 500, "coord_mode": "gothic_8192" },
+          "on_select_actions": [
+            { "type": "SAVEGAME_SAVE", "arg": "0" }
+          ]
+        },
+        {
+          "id": "MENUITEM_PAUSE_LOAD",
+          "kind": "text",
+          "text": "Quick Load",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "CENTERED"],
+          "align": "center",
+          "rect": { "x": 0, "y": 3800, "w": 8191, "h": 500, "coord_mode": "gothic_8192" },
+          "on_select_actions": [
+            { "type": "SAVEGAME_LOAD", "arg": "0" }
+          ]
+        },
+        {
+          "id": "MENUITEM_PAUSE_OPTIONS",
+          "kind": "text",
+          "text": "Options",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "CENTERED"],
+          "align": "center",
+          "rect": { "x": 0, "y": 4400, "w": 8191, "h": 500, "coord_mode": "gothic_8192" },
+          "on_select_actions": [
+            { "type": "START_MENU", "arg": "gothic:menu_options" }
+          ]
+        },
+        {
+          "id": "MENUITEM_PAUSE_EXIT",
+          "kind": "text",
+          "text": "Exit Game",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "CENTERED"],
+          "align": "center",
+          "rect": { "x": 0, "y": 5000, "w": 8191, "h": 500, "coord_mode": "gothic_8192" },
+          "on_select_actions": [
+            { "type": "LEAVE_GAME", "arg": "" }
+          ]
+        }
+      ]
+    }
+  ]
+}

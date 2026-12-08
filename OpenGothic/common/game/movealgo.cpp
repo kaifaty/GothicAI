@@ -9,10 +9,12 @@
 #include "settings.h"
 #include "serialize.h"
 #include "world/benchhooks.h"
-#include "navdemos.h"
+#include "world/simhooks.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 #include <limits>
@@ -23,7 +25,7 @@
 struct MoveAlgo::MovementTrace final {
   MovementTrace(MoveAlgo& owner, uint64_t dt, MvFlags moveFlags)
     :owner(owner),previous(owner.movementTrace),dt(dt),moveFlags(moveFlags) {
-    active = Bench::bodyTracing() && (owner.npc.bodyTraceMovementActive || owner.npc.target()!=nullptr);
+    active = (owner.npc.bodyTraceMovementActive || owner.npc.target()!=nullptr) && Bench::bodyTracing();
     if(!active)
       return;
     start = owner.npc.position();
@@ -91,7 +93,7 @@ MoveAlgo::MoveAlgo(Npc& unit)
 
 void MoveAlgo::load(Serialize &fin) {
   resetCharacterVirtual();
-  bumpSignal = {};
+  bumpSignal.reset();
   reachSignal = {};
   reach = {};
   npcVirtualInRange = false;
@@ -159,7 +161,7 @@ bool MoveAlgo::tryMove(const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out
     out.bodyImpactVelocity=fallSpeed;
     out.bodyImpactSpeed=0;
     }
-  const bool accepted = npc.tryMove(dp,out);
+  const bool accepted = npc.tryMove(dp,out,movePrefetch!=nullptr ? &movePrefetch->world : nullptr);
   if(out.trackBodyImpact && out.bodyImpactSpeed>0.f)
     npc.recordBodyImpact(out.bodyImpactSpeed,npc.bodyImpactCulprit(),"spell_capsule");
   if(movementTrace!=nullptr)
@@ -199,6 +201,10 @@ void MoveAlgo::tickJumpup(uint64_t dt) {
   }
 
 void MoveAlgo::tickClimb(uint64_t dt) {
+  if(traversal.active) {
+    tickTraversal(dt);
+    return;
+    }
   if(npc.bodyStateMasked()!=BS_CLIMB) {
     //NOTE: climb allows npc to violate collision detection, need to readjust
     npc.owner.rules().fixNpcPosition(npc, 0, 0);
@@ -281,11 +287,16 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   const auto bs = npc.bodyStateMasked();
   const bool liftOff = bs==BS_JUMP && npc.isFlyAnim();
   const bool virtualEnabled = useCharacterVirtual();
-  const bool virtualWalking = characterVirtualReady();
+  const bool virtualWalking = virtualEnabled && npc.interactive()==nullptr && !npc.spellFrozen() &&
+                              !npcVirtualMobTransition && !npc.isDown() && npc.physic.isEnabled() &&
+                              !canFlyOverWater() && (flags==Run || flags==Slide || flags==InWater) && !liftOff;
   if(!virtualWalking) {
     if(virtualMovementActive && flags==Run && liftOff)
       virtualJumpVelocity = virtualGroundVelocity*0.001f;
-    npc.physic.resetVirtual();
+    if(virtualBodyOwned) {
+      npc.physic.resetVirtual();
+      virtualBodyOwned = false;
+      }
     virtualMovementActive = false;
     virtualGroundVelocity = {};
     }
@@ -337,7 +348,11 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
     dp += assist;
     // A body at rest passes only its stance's root sway: it must not slide
     // down a walkable slope (the controller's static friction).
-    const bool standing = bs==BS_STAND && assist==Tempest::Vec3() && state!=Slide;
+    const auto ws = npc.weaponState();
+    const bool ranged = ws==WeaponState::Bow || ws==WeaponState::CBow;
+    const bool aimRest = !npc.visual.pose().aimWalk().isActive() &&
+                         (bs==BS_AIMNEAR || bs==BS_AIMFAR || (ranged && bs==BS_HIT));
+    const bool standing = (bs==BS_STAND || bs==BS_CASTING || aimRest) && assist==Tempest::Vec3() && state!=Slide;
     const auto assistOrigin = npc.position();
     const bool moved = tickCharacterVirtual(dt,wallStop(dp),standing,assist!=Tempest::Vec3());
     npc.noteMeleeStep(root,assist,npc.position()-assistOrigin,dt);
@@ -351,6 +366,34 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   // then let the existing airborne integrator inherit the accumulated displacement.
   if(state==Jump || (state==Run && liftOff))
     dp += virtualJumpVelocity*float(dt);
+
+  if(state==Run && !dead && !virtualEnabled && !liftOff &&
+     movementTrace==nullptr && !npc.isPlayer() && !npc.bodySuspended() &&
+     !npc.societyWalkOwned() && !npc.ragdollQuestReturnState().armed &&
+     npc.physic.hasBody()) {
+    const auto pos1    = pos0 + dp;
+    const auto physPos = npc.physic.position();
+    constexpr float skipEps = 2.f; // DynamicWorld::NpcItem::tryMove legacy MC_Skip threshold
+    if(std::fabs(pos1.x-physPos.x)<skipEps && std::fabs(pos1.y-physPos.y)<skipEps && std::fabs(pos1.z-physPos.z)<skipEps &&
+       std::fabs(cache.x-pos1.x)<=eps && std::fabs(cache.y-pos1.y)<=eps && std::fabs(cache.z-pos1.z)<=eps &&
+       std::fabs(cacheW.x-pos1.x)<=eps && std::fabs(cacheW.y-pos1.y)<=eps && std::fabs(cacheW.z-pos1.z)<=eps &&
+       cache.hasCol && !std::isfinite(cacheW.wdepth) && !canFlyOverWater()) {
+      const float ground = cache.v.y;
+      if(dp==Tempest::Vec3() && pos0.y==ground)
+        return false;
+      const float dY = pos1.y - ground;
+      const float slideBegin = std::min(slideAngle(), 1.f);
+      const float slideEnd   = slideAngle2();
+      if(!(pos1.y>ground && dY>=stepHeight()) &&
+         !(slideEnd<cache.n.y && cache.n.y<slideBegin) &&
+         (pos1.y==ground || std::fabs(ground-physPos.y)<skipEps)) {
+        const Tempest::Vec3 finalPos(pos1.x, ground, pos1.z);
+        if(finalPos!=pos0)
+          npc.setViewPosition(finalPos);
+        return true;
+        }
+      }
+    }
 
   DynamicWorld::CollisionTest info;
   const bool moved=tryMove(dp,info);
@@ -425,7 +468,7 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
 
   bool  gValid  = false;
   auto  ground  = dropRay  (pos, gValid);
-  auto  normal  = normalRay(pos);
+  auto  normal  = cache.n;
   auto  water   = waterRay (pos);
   float dY      = pos.y-ground;
 
@@ -566,6 +609,8 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
       float height   = 0.5f*std::abs(gravity)*fallTime*fallTime;
 
       if(height>h0) {
+        if(npc.tryStartHighFallRagdoll(fallSpeed,height))
+          return true;
         npc.setAnim(AnimationSolver::FallDeep);
         npc.setAnimRotate(0);
         setState(Falling);
@@ -710,7 +755,7 @@ bool MoveAlgo::useCharacterVirtual() {
     return false;
   if(npc.isPlayer())
     return Settings::physicsFlags().characterVirtual;
-  if(NavDemos::forceCharacterVirtual(npc) && npc.isHuman() && !npc.isDown())
+  if(SimHooks::navDemosForceCharacterVirtual(npc) && npc.isHuman() && !npc.isDown())
     return true;
   const auto* hero = npc.world().player();
   const bool human = npc.isHuman();
@@ -726,24 +771,26 @@ bool MoveAlgo::useCharacterVirtual() {
 bool MoveAlgo::tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displacement, bool standing, bool meleeStep) {
   const auto origin = npc.position();
   auto& world = npc.world();
-  std::vector<Item*> nearbyItems;
-  world.detectItem(origin,DynamicWorld::characterItemRange,[&](Item& item) {
-    if(!item.isDynamic() && !(Settings::physicsFlags().placedItems && item.isPlacedItem()))
-      nearbyItems.push_back(&item);
-    });
-  // Creating a native body invalidates the item query index. Finish detection first,
-  // and preserve existing bodies with their current mass, sleep state and velocity.
-  for(auto* item:nearbyItems)
-    item->setPhysicsEnable(world);
-  const float maxSlope = std::acos(std::clamp(slideAngle(),0.f,1.f));
+  const bool skipPlaced = Settings::physicsFlags().placedItems;
+  const uint64_t itemsVer = world.itemsVersion();
+  if(itemEnableVersion!=itemsVer || itemEnableSkipPlaced!=skipPlaced || itemEnableOrigin!=origin) {
+    world.enableCharacterItems(origin,DynamicWorld::characterItemRange,skipPlaced);
+    itemEnableVersion = world.itemsVersion();
+    itemEnableSkipPlaced = skipPlaced;
+    itemEnableOrigin = origin;
+    }
+  const auto& gm = guildMetrics();
+  const float maxSlope = gm.maxSlope;
   const auto impulseGeneration=movementImpulseGeneration;
   const auto previousState=flags;
   const bool limitStairAdvance = !npc.isPlayer() && !npc.isHuman();
-  const auto moved = npc.physic.moveVirtual(displacement,dt,stepHeight(),maxSlope,npc.physicsMass(),&npc,
+  virtualBodyOwned = true;
+  const auto moved = npc.physic.moveVirtual(displacement,dt,gm.stepHeight,maxSlope,npc.physicsMass(),&npc,
                                            limitStairAdvance,limitStairAdvance,standing);
   if(preserveMovementImpulse(impulseGeneration,previousState,"virtual"))
     return true;
-  npc.setViewPosition(moved.position);
+  if(moved.position!=npc.position())
+    npc.setViewPosition(moved.position);
   virtualMovementActive = true;
   virtualGroundVelocity = moved.groundVelocity;
   tickBumpSignal(dt,origin,displacement,moved,meleeStep);
@@ -900,7 +947,10 @@ void MoveAlgo::clearSpeed() {
   }
 
 void MoveAlgo::resetCharacterVirtual(bool mobTransition) {
-  npc.physic.resetVirtual();
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
   virtualMovementActive = false;
   virtualGroundVelocity = {};
   virtualJumpVelocity = {};
@@ -919,13 +969,34 @@ void MoveAlgo::carryCharacterVirtual(uint64_t dt) {
   }
 
 void MoveAlgo::takeRagdollControl() {
+  cancelTraversal();
   // Native bodies replace this movement state machine, including airborne/climbing state.
   // Its stale InAir gate must not block queued script actions after the body settles.
+  if(flags==Run && !virtualMovementActive && !virtualBodyOwned && fallCount==0.f &&
+     fallSpeed==Tempest::Vec3() && virtualJumpVelocity==Tempest::Vec3() &&
+     virtualGroundVelocity==Tempest::Vec3())
+    return;
   clearSpeed();
-  npc.physic.resetVirtual();
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
   virtualMovementActive = false;
   virtualGroundVelocity = {};
   flags = Run;
+  }
+
+void MoveAlgo::enterWaterSwim(float waterY) {
+  cancelTraversal();
+  clearSpeed();
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
+  virtualMovementActive = false;
+  virtualGroundVelocity = {};
+  setState(Swim);
+  emitWaterSplash(waterY);
   }
 
 bool MoveAlgo::addSpellImpulse(const Tempest::Vec3& impulseNs, float massKg, bool reaction) {
@@ -1004,6 +1075,10 @@ void MoveAlgo::applyRotation(Tempest::Vec3& out, const Tempest::Vec3& dpos, floa
 
 Tempest::Vec3 MoveAlgo::animMoveSpeed(uint64_t dt) const {
   auto dp = npc.animMoveSpeed(dt);
+  if(dp==Tempest::Vec3())
+    return dp;
+  if(npc.hasStatusEffects())
+    dp *= npc.world().statuses().modifiers(&npc).moveSpeedScale;
   Tempest::Vec3 ret;
   applyRotation(ret,dp);
   return ret;
@@ -1077,12 +1152,28 @@ bool MoveAlgo::testSlide(const Tempest::Vec3& pos, const Tempest::Vec3& norm, Dy
   return true;
   }
 
+const MoveAlgo::GuildCache& MoveAlgo::guildMetrics() const {
+  const auto gl = npc.guild();
+  if(guildCache.guild!=gl) {
+    const auto& g = npc.world().rules().guildVal();
+    constexpr float k = float(M_PI)/180.f;
+    const float stp = float(g.step_height[gl]);
+    guildCache.guild          = gl;
+    guildCache.stepHeight     = stp>0.f ? stp : 50.f;
+    guildCache.slideAngle     = std::sin((90.f-float(g.slide_angle[gl]))*k);
+    guildCache.slideAngle2    = std::sin(float(g.slide_angle2[gl])*k);
+    guildCache.maxSlope       = std::acos(std::clamp(guildCache.slideAngle,0.f,1.f));
+    guildCache.waterKnee      = float(g.water_depth_knee[gl]);
+    guildCache.waterChest     = float(g.water_depth_chest[gl]);
+    guildCache.falldownHeight = float(g.falldown_height[gl]);
+    guildCache.flyOverWater   = g.water_depth_chest[gl]==flyOverWaterHint &&
+                                g.water_depth_knee [gl]==flyOverWaterHint;
+    }
+  return guildCache;
+  }
+
 float MoveAlgo::stepHeight() const {
-  auto gl = npc.guild();
-  auto v  = float(npc.world().rules().guildVal().step_height[gl]);
-  if(v>0.f)
-    return v;
-  return 50;
+  return guildMetrics().stepHeight;
   }
 
 bool MoveAlgo::isEdgeMoveBlocked(const Tempest::Vec3& modelDirection) const {
@@ -1189,37 +1280,27 @@ float MoveAlgo::edgeMoveFraction(const Tempest::Vec3& from, const Tempest::Vec3&
   }
 
 float MoveAlgo::slideAngle() const {
-  auto  gl = npc.guild();
-  float k  = float(M_PI)/180.f;
-  return std::sin((90.f-float(npc.world().rules().guildVal().slide_angle[gl]))*k);
+  return guildMetrics().slideAngle;
   }
 
 float MoveAlgo::slideAngle2() const {
-  auto  gl = npc.guild();
-  float k  = float(M_PI)/180.f;
-  return std::sin(float(npc.world().rules().guildVal().slide_angle2[gl])*k);
+  return guildMetrics().slideAngle2;
   }
 
 float MoveAlgo::waterDepthKnee() const {
-  auto gl = npc.guild();
-  return float(npc.world().rules().guildVal().water_depth_knee[gl]);
+  return guildMetrics().waterKnee;
   }
 
 float MoveAlgo::waterDepthChest() const {
-  auto gl = npc.guild();
-  return float(npc.world().rules().guildVal().water_depth_chest[gl]);
+  return guildMetrics().waterChest;
   }
 
 float MoveAlgo::falldownHeight() const {
-  auto gl = npc.guild();
-  return float(npc.world().rules().guildVal().falldown_height[gl]);
+  return guildMetrics().falldownHeight;
   }
 
 bool MoveAlgo::canFlyOverWater() const {
-  auto  gl = npc.guild();
-  auto& g  = npc.world().rules().guildVal();
-  return g.water_depth_chest[gl]==flyOverWaterHint &&
-         g.water_depth_knee [gl]==flyOverWaterHint;
+  return guildMetrics().flyOverWater;
   }
 
 bool MoveAlgo::canFallByGravity() const {
@@ -1514,16 +1595,36 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
     }
 
   if(std::abs(val)>=threshold && !info.preFall && bump) {
+    static const int probeMode = [] {
+      const auto* env = std::getenv("OPENGOTHIC_NPC_SIDE_PROBE_BLOCKS");
+      const std::string_view mode = env!=nullptr ? env : "";
+      return mode=="0" ? 0 : (mode=="1" ? 1 : 2);
+      }();
     // emulate bouncing behaviour of original game
-    Tempest::Vec3 corr;
-    for(int i=5; i<=35; i+=5) {
-      for(float angle:{float(i),-float(i)}) {
-        applyRotation(corr,dp,float(angle*M_PI)/180.f);
-        if(npc.testMove(corr)) {
-          if(forward)
-            npc.setDirection(npc.rotation()+angle);
-          return;
+    struct SideAngle final {
+      float angle, c, s;
+      };
+    static const std::array<SideAngle,14> sideAngles = [] {
+      std::array<SideAngle,14> arr{};
+      size_t idx = 0;
+      for(int i=5; i<=35; i+=5) {
+        for(float angle:{float(i),-float(i)}) {
+          const float rot = float(angle*M_PI)/180.f;
+          arr[idx++] = {angle,std::cos(rot),std::sin(rot)};
           }
+        }
+      return arr;
+      }();
+    Tempest::Vec3 corr;
+    int blockedStep = 0;
+    for(const auto& sa:sideAngles) {
+      corr.x = (dp.x*sa.c-dp.z*sa.s);
+      corr.z = (dp.x*sa.s+dp.z*sa.c);
+      DynamicWorld::CollisionTest probe;
+      if(probeMode==2 ? npc.physic.testSideMove(corr,blockedStep) : npc.physic.testMove(corr,probe,probeMode==1)) {
+        if(forward)
+          npc.setDirection(npc.rotation()+sa.angle);
+        return;
         }
       }
     }
@@ -1603,9 +1704,14 @@ void MoveAlgo::onGravityFailed(const DynamicWorld::CollisionTest& info, uint64_t
 
 float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   if(std::fabs(cacheW.x-pos.x)>eps || std::fabs(cacheW.y-pos.y)>eps || std::fabs(cacheW.z-pos.z)>eps) {
-    // const float threshold = canFlyOverWater() ? -stepHeight() : -0.1f;
-    const auto  spos      = pos; //Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
-    static_cast<DynamicWorld::RayWaterResult&>(cacheW) = npc.world().physic()->waterRay(spos, stepHeight());
+    const float stp = stepHeight();
+    if(movePrefetch!=nullptr && movePrefetch->hasWater &&
+       movePrefetch->epoch==npc.world().physic()->geometryEpoch() &&
+       movePrefetch->waterPos==pos && movePrefetch->waterStepHeight==stp) {
+      static_cast<DynamicWorld::RayWaterResult&>(cacheW) = movePrefetch->water;
+      } else {
+      static_cast<DynamicWorld::RayWaterResult&>(cacheW) = npc.world().physic()->waterRay(pos, stp);
+      }
     cacheW.x = pos.x;
     cacheW.y = pos.y;
     cacheW.z = pos.z;
@@ -1614,17 +1720,158 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   }
 
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {
-  if(std::fabs(cache.x-pos.x)>eps || std::fabs(cache.y-pos.y)>eps || std::fabs(cache.z-pos.z)>eps) {
-    float threshold = npc.physic.groundOffset() + 1.f;
-    float dy        = threshold+100;  // 1 meter extra offset
-    if(fallSpeed.y<0 || false)
-      dy = 0; // whole world
-    const auto  spos = Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
-    static_cast<DynamicWorld::RayLandResult&>(cache) = npc.world().physic()->landRay(spos,dy);
-    cache.x = pos.x;
-    cache.y = pos.y;
-    cache.z = pos.z;
+  const auto* physic = npc.world().physic();
+  const uint64_t geomEpoch = physic->geometryEpoch();
+  const uint64_t landEpoch = physic->landscapeStaticEpoch();
+  const float threshold = npc.physic.groundOffset() + 1.f;
+  const float dy = fallSpeed.y<0 ? 0.f : threshold+100.f; // 1 meter extra offset (0 = whole world)
+  const bool sameFrameHit = cache.geomEpoch==geomEpoch &&
+                            std::fabs(cache.x-pos.x)<=eps && std::fabs(cache.y-pos.y)<=eps && std::fabs(cache.z-pos.z)<=eps;
+  if(sameFrameHit)
+    return;
+  const float yTop = pos.y + threshold;
+  const float yBot = dy==0.f ? -1.e9f : yTop - dy;
+  const bool crossFrameHit = cache.epoch==landEpoch && cache.dy==dy &&
+                             cache.x==pos.x && cache.y==pos.y && cache.z==pos.z &&
+                             !physic->overlapsMovedLandscape(pos.x,yTop,yBot,pos.z);
+  if(crossFrameHit) {
+    // Restore landRay's normal in case tickCharacterVirtual overwrote cache.n with moved.groundNormal.
+    cache.n = cache.rayN;
+    cache.geomEpoch = geomEpoch;
+    return;
     }
+  if(movePrefetch!=nullptr && movePrefetch->hasLand &&
+     movePrefetch->epoch==geomEpoch &&
+     movePrefetch->landPos==pos && movePrefetch->landDy==dy) {
+    static_cast<DynamicWorld::RayLandResult&>(cache) = movePrefetch->land;
+    } else {
+    const auto  spos = Tempest::Vec3(pos.x, yTop, pos.z);
+    static_cast<DynamicWorld::RayLandResult&>(cache) = physic->landRay(spos,dy);
+    }
+  cache.x         = pos.x;
+  cache.y         = pos.y;
+  cache.z         = pos.z;
+  cache.dy        = dy;
+  cache.rayN      = cache.n;
+  cache.epoch     = landEpoch;
+  cache.geomEpoch = geomEpoch;
+  }
+
+bool MoveAlgo::prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const {
+  out.world.valid = false;
+  out.hasLand = false;
+  out.hasWater = false;
+  if(flags!=Run || npc.isPlayer() || npc.usesSimplifiedMovement() ||
+     npc.isDown() || npc.bodySuspended() || npc.interactive()!=nullptr ||
+     npc.spellFrozen() || npc.spellWhirling() || npc.isMeleeStunned() ||
+     npc.isMeleeCharging() || !npc.physic.hasBody() || !npc.physic.isEnabled())
+    return false;
+  const auto* hero = npc.world().player();
+  const bool human = npc.isHuman();
+  const bool cvEnabled = human ? Settings::physicsFlags().npcCharacterVirtual :
+                                 Settings::physicsFlags().monsterCharacterVirtual &&
+                                 Settings::physicsFlags().allowsMonsterCharacterVirtual(false,canFlyOverWater());
+  if(SimHooks::navDemosForceCharacterVirtual(npc) && human)
+    return false;
+  if(MeleeFighter::keepPhysics(cvEnabled,hero!=nullptr,npc.isMeleeFighter(),npcVirtualInRange,
+                               hero!=nullptr ? npc.qDistTo(*hero) : 0.f))
+    return false;
+  const auto* physic = npc.world().physic();
+  if(physic==nullptr)
+    return false;
+
+  const auto pos0 = npc.position();
+  float predAngle = npc.rotation();
+  const uint64_t now = npc.world().tickCount();
+  const bool waitMove = npc.waitTime>=now || npc.aniWaitTime>=now || npc.outWaitTime>now;
+  if(!waitMove && npc.go2.flag!=Npc::GT_No && npc.go2.flag!=Npc::GT_Flee && checkLastBounce()) {
+    if(npc.isRotationAllowed()) {
+      const auto target = npc.go2.target();
+      const auto dpos = target - pos0;
+      if(dpos.x!=0.f || dpos.z!=0.f) {
+        const float step = float(npc.world().rules().guildVal().turn_speed[npc.guild()])*(float(dt)/1000.f);
+        const float a = Npc::angleDir(dpos.x,dpos.z);
+        const float da = a - predAngle;
+        const double rad = double(da)*M_PI/180.0;
+        if(std::cos(rad)<=0.0)
+          return false; // rotateTo calls stopWalkAnim while turning around
+        if(float(std::abs(int(da)%360))<=(step*2.f)) {
+          predAngle = a;
+          } else {
+          const auto sgn = std::sin(rad);
+          if(sgn!=0.0) {
+            const int rot = (sgn<0.0) ? +1 : -1;
+            predAngle = predAngle - float(rot)*step;
+            }
+          }
+        }
+      }
+    }
+
+  auto dp = npc.animMoveSpeed(dt);
+  if(dp!=Tempest::Vec3()) {
+    Tempest::Vec3 rotated;
+    rotated.y = dp.y;
+    const float rot = float(predAngle*M_PI)/180.f + float(M_PI/2);
+    applyRotation(rotated,dp,rot);
+    rotated.x *= -mulSpeed;
+    rotated.z *= -mulSpeed;
+    dp = rotated;
+    }
+  if(!waitMove) {
+    const auto clampGo2 = [&](const Tempest::Vec3& to) {
+      const auto d = to - pos0;
+      const float qLen = d.x*d.x + d.z*d.z;
+      const float qSpeed = dp.x*dp.x + dp.z*dp.z;
+      if(qSpeed>0.01f) {
+        const float k = std::sqrt(std::min(qLen,qSpeed)/qSpeed);
+        dp.x *= k;
+        dp.z *= k;
+        }
+      };
+    if(npc.go2.npc)
+      clampGo2(npc.go2.npc->position());
+    else if(npc.go2.wp)
+      clampGo2(npc.go2.wp->position());
+    else if(npc.go2.flag!=Npc::GT_No)
+      clampGo2(npc.go2.pos);
+    }
+
+  const auto pos1 = pos0 + dp;
+  const bool needLand = std::fabs(cache.x-pos1.x)>eps || std::fabs(cache.y-pos1.y)>eps || std::fabs(cache.z-pos1.z)>eps;
+  const bool needWater = std::fabs(cacheW.x-pos1.x)>eps || std::fabs(cacheW.y-pos1.y)>eps || std::fabs(cacheW.z-pos1.z)>eps;
+  if(dp==Tempest::Vec3() && !needLand && !needWater)
+    return false;
+  const auto physPos = npc.physic.position();
+  const bool skipMove = std::fabs(pos1.x-physPos.x)<2.f && std::fabs(pos1.y-physPos.y)<2.f && std::fabs(pos1.z-physPos.z)<2.f;
+  if(skipMove && !needLand && !needWater)
+    return false;
+
+  const uint64_t epoch = physic->geometryEpoch();
+  out.epoch = epoch;
+
+  if(!skipMove)
+    npc.physic.prefetchMove(pos1,out.world);
+
+  if(!out.world.valid || out.world.worldClear) {
+    if(needLand) {
+      const float threshold = npc.physic.groundOffset() + 1.f;
+      const float dy = fallSpeed.y<0 ? 0.f : threshold+100.f;
+      const Tempest::Vec3 spos(pos1.x,pos1.y+threshold,pos1.z);
+      out.land = physic->landRay(spos,dy);
+      out.landPos = pos1;
+      out.landDy = dy;
+      out.hasLand = true;
+      }
+    if(needWater) {
+      const float stp = stepHeight();
+      out.water = physic->waterRay(pos1,stp);
+      out.waterPos = pos1;
+      out.waterStepHeight = stp;
+      out.hasWater = true;
+      }
+    }
+  return out.world.valid || out.hasLand || out.hasWater;
   }
 
 float MoveAlgo::dropRay(const Tempest::Vec3& pos, bool &hasCol) const {

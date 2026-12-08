@@ -697,7 +697,7 @@ async def gossip_scenario(
         )
         conv = dialogue.open(HILDA, "Хильда")
         situation = (await dialogue._situation(conv, None))[0]
-        keys = ("ты слышал, что он обманул других", "Лобарт")
+        keys = ("You heard that he deceived others", "Лобарт")
         missing = [key for key in keys if key not in situation]
         noted = any("рассказал тебе о герое" in note for note in notes(HILDA))
         check(

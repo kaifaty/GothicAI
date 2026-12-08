@@ -1,10 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 // The main-thread loops after the parallel animation pass (WorldObjects::updateAnimation): faces, melee
@@ -19,11 +22,12 @@
 namespace AnimationTail {
 
 enum Step : uint8_t {
-  Face     = 1, // MdlVisual::updateFace: an own head's face, or the eye probe's subject
-  Shadow   = 2, // Npc::updateMeleeShadow
-  Contacts = 4, // Npc::resolveMeleeContacts: an open melee window
-  Logic    = 8, // Npc::syncLogicalBodyState
-  All      = Face|Shadow|Contacts|Logic,
+  Face       = 1,  // MdlVisual::updateFace: an own head's face, or the eye probe's subject
+  Shadow     = 2,  // Npc::updateMeleeShadow
+  Contacts   = 4,  // Npc::resolveMeleeContacts: an open melee window
+  Logic      = 8,  // Npc::syncLogicalBodyState
+  CellChange = 16, // WorldObjects::noteNpcCellChange recorded lock-free during the parallel pass
+  All        = Face|Shadow|Contacts|Logic,
   };
 
 namespace Detail {
@@ -60,11 +64,36 @@ void reportCheck();
 // applies the full loop's own rules.
 template<class T, class Run, class Skipped>
 void loop(std::vector<std::unique_ptr<T>>& items, const std::vector<uint8_t>& plan, uint8_t step,
-          Run&& run, Skipped&& skipped) {
+          Run&& run, Skipped&& skipped, uint8_t anyStep = All) {
   const bool check = checking();
+  if(!check && !stale() && items.size()==plan.size() && (anyStep&step)==0)
+    return;
+  const uint64_t stepMask64 = uint64_t(step)*0x0101010101010101ULL;
   for(size_t i=0; i<items.size();) {
     const bool planned = !stale() && items.size()==plan.size();
-    const bool skip    = planned && (plan[i]&step)==0;
+    if(planned && !check) {
+      const size_t n = plan.size();
+      const uint8_t* p = plan.data();
+      while(i+8<=n) {
+        uint64_t word = 0;
+        std::memcpy(&word,p+i,sizeof(word));
+        const uint64_t bits = word&stepMask64;
+        if(bits!=0) {
+          if constexpr(std::endian::native==std::endian::little)
+            i += size_t(std::countr_zero(bits))>>3;
+          else
+            while((p[i]&step)==0) ++i;
+          break;
+          }
+        i += 8;
+        }
+      if(i+8>n)
+        while(i<n && (p[i]&step)==0)
+          ++i;
+      if(i>=n)
+        break;
+      }
+    const bool skip = planned && (plan[i]&step)==0;
     if(skip && !check) {
       ++i;
       continue;
@@ -73,6 +102,8 @@ void loop(std::vector<std::unique_ptr<T>>& items, const std::vector<uint8_t>& pl
     const size_t count = items.size();
     if(skip)
       skipped(*item);
+    else if constexpr(std::is_invocable_v<Run,T&,bool,size_t>)
+      run(*item,planned,i);
     else
       run(*item,planned);
     if(items.size()!=count)

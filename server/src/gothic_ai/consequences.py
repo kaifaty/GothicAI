@@ -23,11 +23,13 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle, Fact
 from .game import GameDisconnected, GameError, GameLink
+from .gamedata import script_symbol
 from .gamedata.storygraph import Expr, Node, StoryGraph
 from .journal import Journal
 from .programs import Step
@@ -59,7 +61,7 @@ def rewrite(steps: list[Step], quests: set[str], halve: bool) -> tuple[list[Step
     def expr(e: Any) -> Any:
         if not isinstance(e, list) or not e:
             return e
-        if e[0] == "var" and len(e) == 2 and str(e[1]).upper() in quests:
+        if e[0] == "var" and len(e) == 2 and script_symbol(str(e[1])) in quests:
             changed.add("quest")
             return list(RUNNING)
         e = [e[0], *(expr(a) for a in e[1:])]
@@ -95,7 +97,7 @@ def strip_reward(steps: list[Step], paying: set[str]) -> list[Step] | None:
     def gives(e: Any) -> bool:
         if not isinstance(e, list) or len(e) < 3:
             return False
-        name = str(e[1]).upper()
+        name = script_symbol(str(e[1]))
         return (
             (e[0] == "fn" and name == "B_GIVEPLAYERXP")
             or (e[0] == "fn" and name == "B_GIVEINVITEMS" and e[2:4] == [["inst", "SELF"], ["inst", "OTHER"]])
@@ -122,14 +124,14 @@ def strip_reward(steps: list[Step], paying: set[str]) -> list[Step] | None:
 
 
 def _sym(e: Any) -> str:
-    return str(e[1]).upper() if isinstance(e, list) and e[:1] == ["sym"] else ""
+    return script_symbol(str(e[1])) if isinstance(e, list) and e[:1] == ["sym"] else ""
 
 
 def _pays(e: Expr) -> bool:
     """B_GiveInvItems(self, other, ItMi_Gold, n) or CreateInvItems(other, ItMi_Gold, n), n a number."""
     if len(e) < 2 or not isinstance(e[-1], list) or e[-1][:1] != ["int"]:
         return False
-    head = [e[0], str(e[1]).upper(), *e[2:-1]]
+    head = [e[0], script_symbol(str(e[1])), *e[2:-1]]
     return head in (
         ["fn", "B_GIVEINVITEMS", ["inst", "SELF"], ["inst", "OTHER"], GOLD],
         ["call", "CREATEINVITEMS", ["inst", "OTHER"], GOLD],
@@ -172,6 +174,7 @@ class LieConsequences:
         *,
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -180,7 +183,7 @@ class LieConsequences:
         self.director = director
         self.dialogue = dialogue
         self.journal = journal or Journal()
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self._lock = asyncio.Lock()
         self._background: set[asyncio.Task[Any]] = set()
         chronicle.on_fact.append(self._on_fact)
@@ -341,7 +344,8 @@ class LieConsequences:
         out: dict[Key, list[Step] | None] = {}
         for op in self.patches.ops():
             if op.get("op") == "program":
-                out[(str(op.get("node", "")).upper(), op.get("part") or "information")] = op.get("steps")
+                node = script_symbol(str(op.get("node", "")))
+                out[(node, op.get("part") or "information")] = op.get("steps")
         return out
 
     async def _make(self, op: dict[str, Any], story: Story) -> bool:

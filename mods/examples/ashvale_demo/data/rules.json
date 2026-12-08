@@ -1,0 +1,37 @@
+{
+  "rules": {
+    "id": "ashvale_demo:rpg_rules",
+    "start_attrs": {
+      "hp": 120,
+      "hp_max": 120,
+      "mana": 50,
+      "mana_max": 50,
+      "strength": 18,
+      "dexterity": 15
+    },
+    "max_attrs": {
+      "hp_max": 600,
+      "mana_max": 300,
+      "strength": 120,
+      "dexterity": 120
+    },
+    "xp_thresholds": [100, 250, 500, 900, 1500],
+    "xp_base": 100,
+    "xp_step": 150,
+    "lp_per_level": 10,
+    "hp_per_level": 15,
+    "combat": {
+      "stamina": true,
+      "dodge": true,
+      "parry": true,
+      "posture": true,
+      "backstab": true,
+      "charge": true
+    },
+    "trade_multiplier": 0.4,
+    "fall_damage_threshold": 550.0,
+    "hud_preset": "minimal_rpg",
+    "combat_formula_hook": "combat.formula",
+    "level_up_hook": "level.up"
+  }
+}

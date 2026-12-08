@@ -6,12 +6,14 @@
 #include "scene.glsl"
 #include "common.glsl"
 #include "lighting/tonemapping.glsl"
+#include "sky/clouds_volumetric.glsl"
 
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
 layout(binding = 1) uniform sampler2D sunSprite;
 layout(binding = 2) uniform sampler2D tLUT;
+layout(binding = 3) uniform sampler2D viewCldLut;
 
 layout(push_constant, std430) uniform UboPush {
   vec2  sunPos;
@@ -30,18 +32,6 @@ layout(location = 0) out vec4 outColor;
 vec3 project(mat4 m, vec3 pos) {
   vec4 p = m*vec4(pos,1);
   return p.xyz/p.w;
-  }
-
-// 5.5.2. LUT parameterization
-vec3 textureLUT(sampler2D tex, vec3 pos, vec3 sunDir) {
-  float height   = length(pos);
-  vec3  up       = pos / height;
-  float cosAngle = dot(sunDir, up);
-
-  vec2 uv;
-  uv.x = 0.5 + 0.5*cosAngle;
-  uv.y = (height - RPlanet)/(RAtmos - RPlanet);
-  return texture(tex, uv).rgb;
   }
 
 void main() {
@@ -63,6 +53,12 @@ void main() {
 
   lum *= push.GSunIntensity;
   lum *= scene.exposure;
+
+  if(scene.cloudParams.w > 0.5) {
+    const float cldTr = textureSkyLUTAlpha(viewCldLut, vec3(0.0, RPlanet + scene.plPosY, 0.0), view, scene.sunDir);
+    // Sun and moon attenuate naturally behind thick cloud decks while peeking through wispy edges.
+    lum *= smoothstep(0.02, 0.82, cldTr);
+    }
 
   if(rayIntersect(pos, view, RPlanet)>=0.0) {
     lum = vec3(0.0);

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import programs
+from .gamedata import script_symbol
 from .gamedata.storygraph import Expr, StoryGraph, render, walk
 
 LOG_RUNNING, LOG_SUCCESS, LOG_FAILED, LOG_OBSOLETE = 1, 2, 3, 4
@@ -134,11 +135,11 @@ class Patches:
     def then(self, ops: Iterable[dict[str, Any]]) -> Patches:
         out = copy.deepcopy(self)
         for op in ops:
-            node = str(op.get("node", "")).upper() if not isinstance(op.get("node"), dict) else ""
+            node = script_symbol(str(op.get("node", ""))) if not isinstance(op.get("node"), dict) else ""
             match op.get("op"):
                 case "add_node":
                     made = dict(op["node"])
-                    made["id"] = str(made.get("id", "")).upper()
+                    made["id"] = script_symbol(str(made.get("id", "")))
                     made["npc"] = str(made.get("npc", "")).upper()
                     out.nodes[made["id"]] = made
                 case "remove_node":
@@ -214,7 +215,7 @@ class Story:
     def effects_of(self, id: str) -> list[dict[str, Any]]:
         """What the dialog (or choice) does when it runs: its lifted effects, or what the director's program
         in its place does; for a dialog of the director, its effects and its program's."""
-        id = id.upper()
+        id = script_symbol(id)
         if (made := self.patches.nodes.get(id)) is not None:
             return [*made.get("effects", []), *programs.effects(made.get("program"))]
         if id in self.patches.programs:
@@ -229,7 +230,7 @@ class Story:
     # --- dialogs ------------------------------------------------------------------------------
 
     def owner(self, id: str) -> str | None:
-        id = id.upper()
+        id = script_symbol(id)
         if (made := self.patches.nodes.get(id)) is not None:
             return made["npc"]
         node = self.graph.nodes.get(id)
@@ -238,7 +239,7 @@ class Story:
     def can_offer(self, id: str) -> bool:
         """The dialog (or choice) can be offered now or later: its npc is not dead, it is not switched off
         or used up, and its conditions can come true."""
-        id = id.upper()
+        id = script_symbol(id)
         if id not in self._open:
             self._open[id] = True  # a cycle through Npc_KnowsInfo: it does not close the dialog
             self._open[id] = self._can_offer(id)
@@ -397,7 +398,7 @@ class _Eval:
                     return None
                 return frozenset({1}) if self.story.state.dead(npc) else frozenset({0, 1})
             case "NPC_KNOWSINFO" if len(args) == 2 and self.hero(args[0]) and args[1][:1] == ["sym"]:
-                info = args[1][1].upper()
+                info = script_symbol(args[1][1])
                 if self.story.state.knows.get(info):
                     return frozenset({1})
                 if info not in self.story.graph.nodes and info not in self.story.patches.nodes:
@@ -431,20 +432,23 @@ class Rules:
     plot_npcs: set[str]
     plot_vars: set[str]
     plot_nodes: set[str]  # dialogs that change the chapter
+    plot_prefixes: tuple[str, ...] = ()
 
     @classmethod
-    def of(cls, graph: StoryGraph) -> Rules:
+    def of(cls, graph: StoryGraph, *, plot_npcs: Iterable[str] | None = None) -> Rules:
+        prefixes = PLOT_NPCS if plot_npcs is None else tuple(str(p).upper() for p in plot_npcs)
         chapter = {n.id for n in graph.nodes.values() if any(e["do"] == "chapter" for e in n.effects)}
         npcs = {graph.nodes[n].npc for n in chapter}
-        npcs |= {n.npc for n in graph.nodes.values() if n.npc.startswith(PLOT_NPCS)}
+        if prefixes:
+            npcs |= {n.npc for n in graph.nodes.values() if n.npc.startswith(prefixes)}
         plot_vars = {"KAPITEL"}
         for n in chapter:
             plot_vars |= graph.nodes[n].reads
-        return cls(plot_npcs=npcs, plot_vars=plot_vars, plot_nodes=chapter)
+        return cls(plot_npcs=npcs, plot_vars=plot_vars, plot_nodes=chapter, plot_prefixes=prefixes)
 
     def plot_npc(self, npc: str) -> bool:
         npc = npc.upper()
-        return npc in self.plot_npcs or npc.startswith(PLOT_NPCS)
+        return npc in self.plot_npcs or (bool(self.plot_prefixes) and npc.startswith(self.plot_prefixes))
 
 
 @dataclass
@@ -461,7 +465,7 @@ def names_in(ops: Iterable[dict[str, Any]]) -> set[str]:
     for op in ops:
         made = op.get("node") if isinstance(op.get("node"), dict) else None
         if made is not None:
-            out |= {str(made.get("id", "")).upper(), str(made.get("npc", "")).upper()}
+            out |= {script_symbol(str(made.get("id", ""))), str(made.get("npc", "")).upper()}
             out |= _expr_names(made.get("condition"))
             for e in made.get("effects", []):
                 for k in ("item", "var", "status"):
@@ -470,7 +474,7 @@ def names_in(ops: Iterable[dict[str, Any]]) -> set[str]:
             out |= programs.names(made.get("program"))
         out |= {str(v).upper() for v in op.get("vars") or {}}
         if op.get("op") == "trigger":
-            out |= {str(op.get(k) or "").upper() for k in ("id", "npc", "node")}
+            out |= {script_symbol(str(op.get(k) or "")) for k in ("id", "npc", "node")}
             out |= _expr_names(op.get("when"))
         out |= _expr_names(op.get("expr"))
         if isinstance(op.get("steps"), list):
@@ -551,7 +555,7 @@ def _check_node(
     repairs: str | None = None,
 ) -> list[str]:
     errors = []
-    id = str(made.get("id", "")).upper()
+    id = script_symbol(str(made.get("id", "")))
     npc = str(made.get("npc", "")).upper()
     symbols = after.symbols
     if not id.startswith(DIRECTOR_PREFIX):
@@ -701,7 +705,7 @@ def _check_trigger(
     npc = str(op.get("npc") or "").upper()
     if npc and symbols.get(npc) != "npc":
         errors.append(f"нет такого NPC: {npc}")
-    node = str(op.get("node") or "").upper()
+    node = script_symbol(str(op.get("node") or ""))
     if node and on != "dialog":
         errors.append("диалог (node) — только у триггера на диалог")
     elif node and story.owner(node) is None:
@@ -720,7 +724,7 @@ def _check_trigger(
 
 
 def _check_change(op: dict[str, Any], story: Story, symbols: dict[str, str], rules: Rules) -> list[str]:
-    node = str(op.get("node", "")).upper()
+    node = script_symbol(str(op.get("node", "")))
     owner = story.owner(node)
     if owner is None:
         return [f"нет такого диалога: {node}"]
@@ -732,7 +736,7 @@ def _check_change(op: dict[str, Any], story: Story, symbols: dict[str, str], rul
 
 
 def _check_program(op: dict[str, Any], story: Story, symbols: dict[str, str], rules: Rules) -> list[str]:
-    node = str(op.get("node", "")).upper()
+    node = script_symbol(str(op.get("node", "")))
     part = op.get("part", "information")
     if part not in ("information", "condition"):
         return [f"часть диалога: information или condition, а не {part!r}"]
@@ -790,7 +794,7 @@ def _expr_names(expr: Expr | None) -> set[str]:
     out = set()
     for e in walk(expr):
         if e[0] in ("var", "sym", "call") or (e[0] == "inst" and e[1] not in ("SELF", "OTHER", "HERO")):
-            out.add(str(e[1]).upper())
+            out.add(script_symbol(str(e[1])))
     return out
 
 

@@ -85,7 +85,7 @@ def tile(size: int, strength: float) -> tuple[np.ndarray, np.ndarray, np.ndarray
     roughness = 0.10 + 0.88 * matte
     metal = smoothstep((0.07 - np.abs(u - 0.375)) / 0.012)
     albedo = albedo * (1 - metal[:, :, None]) + np.array((0.83, 0.59, 0.28)) * metal[:, :, None]
-    orm = np.stack((ao, roughness, metal), axis=2)
+    orm = np.stack((ao, roughness, metal, np.clip(height, 0, 1)), axis=2)
     return albedo, normal, orm
 
 
@@ -177,6 +177,7 @@ def main() -> None:
     parser.add_argument("--flat-normal", action="store_true", help="neutral normal map for the relief comparison")
     parser.add_argument("--neutral-albedo", action="store_true", help="constant grey albedo to inspect relief lighting without colour spots")
     parser.add_argument("--no-ao", action="store_true", help="white AO for the occlusion comparison")
+    parser.add_argument("--parallax", type=float, default=0.0, help="pack 8-bit height into ORM.a (DXT5) and set materials.json parallax scale (e.g. 0.035)")
     measurement = parser.add_mutually_exclusive_group()
     measurement.add_argument("--autocorrelation", type=Path, metavar="FRAME", help="measure screenshot luminance autocorrelation instead of generating maps")
     measurement.add_argument("--psnr", type=Path, metavar="FRAME", help="measure RGB PSNR against --reference instead of generating maps")
@@ -236,8 +237,13 @@ def main() -> None:
         orm[:, :, 0] = 1
     fixture_dir.mkdir(parents=True, exist_ok=True)
     write_dds(fixture_dir / "tile-normal.dds", normal, normal=True)
-    write_dds(fixture_dir / "tile-orm.dds", orm)
+    if args.parallax > 0 and orm.shape[2] == 4:
+        write_dds(fixture_dir / "tile-orm.dds", orm, linear_alpha=True)
+    else:
+        write_dds(fixture_dir / "tile-orm.dds", orm[:, :, :3])
     entry = {"normal": "test-material/tile-normal.dds", "orm": "test-material/tile-orm.dds", "scale": args.scale}
+    if args.parallax > 0:
+        entry["parallax"] = args.parallax
     if args.antitile is not None or args.pattern == "antitile":
         entry.update(antitile=args.antitile or "off", antitile_cell=args.antitile_cell)
     if args.albedo or args.pattern == "antitile" or args.neutral_albedo:

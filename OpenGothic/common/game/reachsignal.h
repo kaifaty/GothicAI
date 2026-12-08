@@ -8,20 +8,24 @@
 // `press` - the body is held by it while it still asks to move, the legs stand instead of running in place.
 // Read-only movement observations as BumpSignal's; the state is transient and never serialized.
 namespace ReachSignal {
-  constexpr float ProbeSpeed = 200.f;  // cm/s forward over the last 300 ms: slower bodies do not look ahead
-  constexpr float WarnTime   = 0.25f;  // s to the contact: the hands start
-  constexpr float KeepTime   = 0.35f;  // s: a warning given holds on up to here
-  constexpr float WarnSpeed  = 200.f;  // cm/s of closing: the bump's own threshold of an answer
-  constexpr float KeepSpeed  = 150.f;
-  constexpr float PressFrom  = 0.55f;  // of the asked move not gone, any way: a wall met at 45 degrees leaves 0.7 of
-  constexpr float PressFull  = 0.85f;  // it as a slide (no stand), one met at 10 degrees 0.17
-  constexpr float PressTime  = 150.f;  // ms the stand comes and goes in
-  constexpr float HandsFrom  = 0.3f;   // of the press asked: the hands stay on what holds the body
-  constexpr uint64_t GraceTime = 150;  // ms after a warning the hands stay out whatever the press
+  constexpr float ProbeSpeed  = 200.f;  // cm/s forward over the last 300 ms: slower bodies do not look ahead
+  constexpr float WarnTime    = 0.25f;  // s to the contact: the hands start
+  constexpr float KeepTime    = 0.35f;  // s: a warning given holds on up to here
+  constexpr float WarnTimeV2  = 0.20f;  // s to contact in Reach v2 (~60-85 cm on run, no early zombie arms)
+  constexpr float KeepTimeV2  = 0.28f;  // s hold-on horizon in Reach v2
+  constexpr float WarnSpeed   = 200.f;  // cm/s of closing: the bump's own threshold of an answer
+  constexpr float KeepSpeed   = 150.f;
+  constexpr float PressFrom   = 0.55f;  // of the asked move not gone, any way: a wall met at 45 degrees leaves 0.7 of
+  constexpr float PressFull   = 0.85f;  // it as a slide (no stand), one met at 10 degrees 0.17
+  constexpr float PressTime   = 150.f;  // ms the stand comes and goes in
+  constexpr float PressTimeV2 = 220.f;  // ms smoother halt blend in Wall-Stop v2 while momentum brake absorbs impact
+  constexpr float HandsFrom   = 0.3f;   // of the press asked: the hands stay on what holds the body
+  constexpr uint64_t GraceTime = 150;   // ms after a warning the hands stay out whatever the press
 
   struct Input final {
     uint64_t dtMs     = 0;
     bool     enabled  = true;
+    bool     v2       = false; // Active Ragdoll v2 Stage 3 timing
     bool     eligible = false; // on the ground, a human, no fight move: BumpSignal's gates
     bool     moving   = false; // a move along the ground was asked
     bool     obstacle = false; // the move met something that is not the floor
@@ -62,18 +66,33 @@ namespace ReachSignal {
   constexpr float FlatStep   = 10.f;   // cm the wall may come nearer or go further between the looks: planks, beams
   constexpr float FlatRoom   = 25.f;   // cm past the capsule the wall may be at the furthest look
 
+  // Waist-high obstacle (tables, counters, low rails: 60..105 cm above feet with horizontal top surface).
+  constexpr float WaistRayY  = 70.f;   // cm forward ray height for waist obstacles
+  constexpr float WaistMinY  = 60.f;   // cm minimum top surface height above feet (above step_height)
+  constexpr float WaistMaxY  = 105.f;  // cm maximum top surface height above feet (jumplow_height)
+  constexpr float WaistTopNy = 0.7f;   // minimum upward normal Y for a tabletop surface
+
+  struct WaistProbe final {
+    bool  lowHit     = false; // forward ray at 70..90 cm hit a non-floor obstacle
+    bool  chestHit   = false; // forward ray at 130 cm hit an obstacle at comparable depth (full wall)
+    bool  topHit     = false; // downward ray behind front edge hit a top surface
+    float topHeight  = 0.f;   // cm top surface height above feet
+    float topNormalY = 0.f;   // upward normal Y of top surface
+    };
+
   struct WallLook final {
     bool  hit    = false; // a wall of the world or of a house, not a door, a thing or a body
     float facing = 0;     // cosine between its normal and the normal of what holds the body
     float gap    = 0;     // cm from the body's line to it
     };
 
+  bool   isWaistObstacle(const WaistProbe& probe);
   bool   flatWall   (const WallLook* looks, size_t count, float radius);
   // `into`: cosine between the asked move and the way into the wall
   bool   stops      (bool stopping, bool flat, float into);
 
   bool   wantsProbe (const Input& input);
   // cm from the body's axis: the capsule and the way of the warning time, with the room the hold-on needs
-  float  probeLength(float avgSpeed, float radius);
+  float  probeLength(float avgSpeed, float radius, bool v2 = false);
   Result update     (State& state, const Input& input);
   }

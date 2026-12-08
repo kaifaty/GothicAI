@@ -138,16 +138,34 @@ void Npc::dropTorch(bool burnout) {
 Tempest::Vec3 Npc::animMoveSpeed(uint64_t dt) const {
   if(!ragdoll && needsRagdollQuestReturn() && !visual.pose().isStanding())
     return {};
-  return visual.pose().animMoveSpeed(owner.tickCount(),dt);
+  auto kinematicSpeed = [&]() -> Tempest::Vec3 {
+    const float sec = float(dt) * 0.001f;
+    const bool  walking = bool(walkMode() & WalkBit::WM_Walk);
+    switch(kinematicAnim) {
+      case Anim::Move:     return Tempest::Vec3{0.f, 0.f, (walking ? 137.f : 345.f) * sec};
+      case Anim::MoveBack: return Tempest::Vec3{0.f, 0.f, -180.f * sec};
+      case Anim::MoveL:    return Tempest::Vec3{-220.f * sec, 0.f, 0.f};
+      case Anim::MoveR:    return Tempest::Vec3{ 220.f * sec, 0.f, 0.f};
+      default:             return {};
+      }
+    };
+  if(visual.visualSkeleton()==nullptr)
+    return kinematicSpeed();
+  if(isMotionMatchActive())
+    return motionMatchMoveDelta(dt);
+  const auto speed = visual.pose().animMoveSpeed(owner.tickCount(),dt);
+  if(speed==Tempest::Vec3{} && !owner.hasScript())
+    return kinematicSpeed();
+  return speed;
   }
 
 void Npc::setVisual(const Skeleton* v) {
   wakeSociety();
   if(visual.visualSkeleton()!=v) {
     living.reset();
-    arrowImpacts.clear();
+    clearArrowImpacts();
     releaseRagdoll(false);
-    ragdollDormant.reset();
+    clearRagdollDormant();
     ragdollRecovering = false;
     ragdollLegacyDown = false;
     ragdollHasLastPosition = false;
@@ -183,7 +201,10 @@ void Npc::setVisualBody(int32_t headTexNr, int32_t teethTexNr, int32_t bodyTexNr
 // ("bodies" of models/render-rigs.json): the hero's clothes are a variant of the naked body all men have.
 std::string Npc::bodyVisual() const {
   const std::string own = Resources::bodyOfVariant(body,vColor);
-  return FileExt::addExt(own.empty() ? body : own,".ASC");
+  const std::string& src = own.empty() ? body : own;
+  if(FileExt::hasExt(src,"3DS") || FileExt::hasExt(src,"MRM") || FileExt::hasExt(src,"GLB"))
+    return src;
+  return FileExt::addExt(src,".ASC");
   }
 
 void Npc::updateArmor() {
@@ -211,13 +232,29 @@ void Npc::updateArmor() {
   }
 
 void Npc::updateQuiver() {
-  Quiver::State st;
   const Item*   bow = invent.currentRangedWeapon();
-  st.on = Quiver::enabled() && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
+  if(bow==nullptr && !visual.quiver().state().on)
+    return;
+  const bool qEnabled = Quiver::enabled();
+  const uint32_t invVer = invent.version();
+  const int taken = visual.quiver().taken();
+  const void* bodyPtr = visual.bodyProto();
+  const void* skelPtr = visual.visualSkeleton();
+  if(quiverCacheInvVer==invVer && quiverCacheBow==bow && quiverCacheTaken==taken &&
+     quiverCacheOn==qEnabled && quiverCacheBody==bodyPtr && quiverCacheSkel==skelPtr)
+    return;
+  quiverCacheInvVer = invVer;
+  quiverCacheBow    = bow;
+  quiverCacheTaken  = taken;
+  quiverCacheBody   = bodyPtr;
+  quiverCacheSkel   = skelPtr;
+  quiverCacheOn     = qEnabled;
+  Quiver::State st;
+  st.on = qEnabled && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
           visual.bodyProto()!=nullptr && visual.visualSkeleton()!=nullptr;
   if(st.on) {
     st.ammo     = size_t(bow->handle().munition);
-    const auto n= Quiver::visibleArrows(invent.itemCount(st.ammo)) - visual.quiver().taken();
+    const auto n= Quiver::visibleArrows(invent.itemCount(st.ammo)) - taken;
     st.visible  = std::max(n,0);
     st.body     = visual.bodyProto();
     st.skeleton = visual.visualSkeleton();
@@ -329,9 +366,9 @@ void Npc::setScale(float x, float y, float z) {
   if(sz[0]!=x || sz[1]!=y || sz[2]!=z) {
     wakeSociety();
     living.reset();
-    arrowImpacts.clear();
+    clearArrowImpacts();
     releaseRagdoll(false);
-    ragdollDormant.reset();
+    clearRagdollDormant();
     ragdollLegacyDown = false;
     ragdollHasLastPosition = false;
     ragdollLastVelocity = {};
@@ -400,6 +437,8 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a) {
   }
 
 const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
+  if(walkInterval)
+    wakeSociety();
   if(a==Anim::AttackBlock && (!allowMeleeStunAction("parade") ||
      (Settings::physicsFlags().meleeParry && !allowStaminaAction("parade",0.f))))
     return nullptr;
@@ -435,6 +474,9 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
     }
   if(currentInteract!=nullptr && (a==Anim::InteractOut || a==Anim::InteractToStand))
     syncDeferredAnimation();
+  kinematicAnim = a;
+  if(visual.visualSkeleton()==nullptr)
+    return nullptr;
   const auto result = visual.startAnimAndGet(*this,a,comb,st,wlk);
   if(result!=nullptr && simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
@@ -505,10 +547,12 @@ float Npc::leakWeight() {
   }
 
 void Npc::startSpeech(const Tempest::Sound& voice, std::string_view name) {
-  visual.startSpeech(*this,LipSync::Track::fromSound(voice,name));
+  startSpeech(LipSync::Track::fromSound(voice,name));
   }
 
 void Npc::startSpeech(std::shared_ptr<LipSync::Track> voice) {
+  if(walkInterval)
+    wakeSociety();
   visual.startSpeech(*this,std::move(voice));
   }
 
@@ -525,6 +569,8 @@ void Npc::setTalkMood(std::string_view mood, std::string_view line, uint64_t hol
   }
 
 void Npc::listenTo(uint64_t ms, const Npc* speaker) {
+  if(walkInterval)
+    wakeSociety();
   auto toward = TalkGestures::Mood::Neutral;
   if(speaker!=nullptr)
     switch(owner.rules().personAttitude(*this,*speaker)) {  // as Npc_GetAttitude
@@ -545,10 +591,14 @@ void Npc::stopListening() {
   }
 
 void Npc::heardWords() {
+  if(walkInterval)
+    wakeSociety();
   visual.heard(owner.tickCount());
   }
 
 void Npc::thinkOfAnswer(uint64_t ms) {
+  if(walkInterval)
+    wakeSociety();
   const uint64_t now = owner.tickCount();
   visual.think(now,ms==0 ? 0 : now+ms);
   }
@@ -730,14 +780,16 @@ Vec3 Npc::groundNormal() const {
   }
 
 Matrix4x4 Npc::mkPositionMatrix() const {
-  if(ragdoll)
-    return ragdollObjectMatrix;
+  if(ragdoll && ragdollState)
+    return ragdollState->objectMatrix;
   const auto ground = groundNormal();
   const bool align  = isAlignedToGround();
 
+  // Pose workers and on-demand bone reads share the same slot frontier as physics.
+  const auto feet = walkInterval ? walkInterval->read() : NpcWalkCursor::Pose{{x,y,z},angle};
   float angY = mvAlgo.isDive() ? angleY : 0;
   if(align) {
-    float rot  = rotationRad();
+    float rot  = feet.degrees*float(M_PI)/180.f;
     float s    = std::sin(rot), c = std::cos(rot);
     auto  dir  = Vec3(c,0,s);
     auto  norm = Vec3::normalize(ground);
@@ -748,8 +800,8 @@ Matrix4x4 Npc::mkPositionMatrix() const {
 
   Matrix4x4 mt = Matrix4x4();
   mt.identity();
-  mt.translate(x,y,z);
-  mt.rotateOY(90-angle);
+  mt.translate(feet.position.x,feet.position.y,feet.position.z);
+  mt.rotateOY(90-feet.degrees);
   if(angY!=0)
     mt.rotateOX(-angY);
   if(isPlayer() && !align) {
@@ -956,22 +1008,25 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     }
   const bool frozen = spellFrozen();
   const bool clearedPhysicalPose = visual.clearPhysicalPose();
-  const auto camera = GameServices::inst().camera();
-  if(isPlayer() && camera!=nullptr && camera->isFree())
-    dt = 0;
+  if(isPlayer()) {
+    const auto camera = GameServices::inst().camera();
+    if(camera!=nullptr && camera->isFree())
+      dt = 0;
+    }
 
   updateCharacterVisualHeight();
 
-  if(durtyTranform) {
+  visual.beginBodyPoseBatch();
+  visual.pose().beginSkeletonBatch();
+  if(durtyTranform || walkInterval) {
     const auto ground = groundNormal();
     if(lastGroundNormal!=ground) {
       durtyTranform |= TR_Rot;
       lastGroundNormal = ground;
       }
 
-    sfxWeapon.setPosition(x,y,z);
     Matrix4x4 pos;
-    if(durtyTranform==TR_Pos) {
+    if(durtyTranform==TR_Pos && !walkInterval) {
       pos = visual.transform();
       pos.set(3,0,x);
       pos.set(3,1,y+characterVisualYOffset);
@@ -980,28 +1035,39 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
       pos = mkPositionMatrix();
       pos.set(3,1,pos.at(3,1)+characterVisualYOffset);
       }
-
+    sfxWeapon.setPosition(position());
     visual.setObjMatrix(pos,false);
     durtyTranform = 0;
     }
 
-  bool syncAtt = visual.updateAnimation(this,nullptr,owner,dt,force,frozen) || clearedPhysicalPose;
+  bool syncAtt = clearedPhysicalPose;
+  if(!frozen && !ragdoll)
+    syncAtt |= visual.updateLean(*this,dt);
+  syncAtt |= visual.updateAnimation(this,nullptr,owner,dt,force,frozen);
   if(frozen) {
-    if(living)
-      livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
+    { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
+      visual.pose().endSkeletonBatch(); }
+    visual.endBodyPoseBatch(this);
+    if(living) {
+      size_t livingCount = 0;
+      const auto* livingBones = visual.livingPose(livingCount);
+      livingNeedsRebuild = !living->moveKinematic(livingBones,livingCount,visual.transform(),
                                                 float(std::max<uint64_t>(dt,1))*0.001f);
+      }
     if(syncAtt || force)
       visual.syncAttaches();
     return;
     }
   if(ragdoll) {
+    { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
+      visual.pose().endSkeletonBatch(); }
+    visual.endBodyPoseBatch(this);
     // the quiver of a body down or dead lies on the ground too (graphics/mesh/quiver)
     syncAtt |= visual.updateQuiver(*this,dt);
     if(syncAtt || force)
       visual.syncAttaches();
     return;
     }
-  syncAtt |= visual.updateLean(*this,dt);
   // Headless body training can keep foot IK on the watched arena actors only: nobody
   // looks at the rest of the world there, and their foot IK is ~30% of a serial tick.
   static const bool footIkWatchedOnly = [] {
@@ -1014,13 +1080,22 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   syncAtt |= visual.updateGaze(*this,dt);
   syncAtt |= visual.updateFlinch(*this,dt);
   syncAtt |= visual.updateReach(*this,dt);
+  { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
+    visual.pose().endSkeletonBatch(); }
   syncAtt |= updateLyingVisualHeight();
-  if(living)
-    livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
+  if(living) {
+    size_t livingCount = 0;
+    const auto* livingBones = visual.livingPose(livingCount);
+    livingNeedsRebuild = !living->moveKinematic(livingBones,livingCount,visual.transform(),
                                               float(std::max<uint64_t>(dt,1))*0.001f);
+    }
   updateMeleeBenchBlade();
-  if(living && living->reactionWeight()>0.f && living->getPose(arrowPhysicalPose))
-    syncAtt |= visual.setPhysicalPose(arrowPhysicalPose,living->reactionBones(),living->reactionWeight());
+  if(living && living->reactionWeight()>0.f) {
+    auto& pose = ensureRagdollState().arrowPhysicalPose;
+    if(living->getPose(pose))
+      syncAtt |= visual.setPhysicalPose(pose,living->reactionBones(),living->reactionWeight());
+    }
+  visual.endBodyPoseBatch(this);
   syncAtt |= visual.updateQuiver(*this,dt);
   if(syncAtt)
     visual.syncAttaches();
@@ -1071,7 +1146,8 @@ FootIk::Input mkFootIkInput(const FootIk& ik, const Npc& npc, World& world, cons
 
   const uint32_t bs = npc.bodyStateMasked() & BS_MAX;
   if(bs==(BS_JUMP & BS_MAX) || bs==(BS_FALL & BS_MAX) || bs==(BS_SWIM & BS_MAX) ||
-     bs==(BS_DIVE & BS_MAX) || bs==(BS_CLIMB & BS_MAX)) {
+     bs==(BS_DIVE & BS_MAX) || bs==(BS_CLIMB & BS_MAX) || bs==(BS_LIE & BS_MAX) ||
+     npc.isTraversalRoll()) {
     in.hardOff = true;
     return in;
     }

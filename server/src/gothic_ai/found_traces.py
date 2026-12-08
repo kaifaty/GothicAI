@@ -309,31 +309,31 @@ class FoundTraces:
         find = self._find(npc.upper(), s)
         if find.kind == "blood":
             if self._saw_attack(find):
-                return "; здесь кого-то ранили, ты видел это сам"
+                return "; someone was hurt here, you saw it yourself"
             names = list(dict.fromkeys(_name(f) for f in self.suspicions(npc, find.trace)))
             if not names:
-                return "; здесь кого-то ранили, кто и кого — не знаешь"
+                return "; someone was hurt here, you do not know who was involved"
             return (
-                f"; здесь кого-то ранили. Около того времени ты сам видел здесь: {', '.join(names)} — "
-                "это подозрение, не доказательство"
+                f"; someone was hurt here. Around that time you personally saw here: {', '.join(names)} — "
+                "this is a suspicion, not proof"
             )
         if s.trace_kind != "body":
             return ""
         if find.body and self.witnessed(npc, find.body):
-            return "; здесь его убили, ты видел это сам"
+            return "; they were killed here, you saw it yourself"
         if (
             find.body
             and find.died is not None
             and find.place
             and self.was_there(npc, find.body, find.died, find.place)
         ):
-            return "; здесь кого-то убили, ты был здесь, когда он умер"
+            return "; someone was killed here, you were here when they died"
         names = list(dict.fromkeys(_name(f) for f in self.suspicions(npc, find.trace)))
         if not names:
-            return "; здесь кого-то убили, кто это сделал — не знаешь"
+            return "; someone was killed here, you do not know who did it"
         return (
-            f"; здесь кого-то убили. Около того времени ты сам видел здесь: {', '.join(names)} — "
-            "это подозрение, не доказательство"
+            f"; someone was killed here. Around that time you personally saw here: {', '.join(names)} — "
+            "this is a suspicion, not proof"
         )
 
     def _context(self, find: Found) -> str:
@@ -364,7 +364,7 @@ def trace_id(s: Sighting) -> str:
 
 def _name(fact: Fact) -> str:
     if fact.get("suspect") == HERO:
-        return "герой"
+        return "the hero"
     return str(fact.get("sighting", {}).get("name") or fact.get("suspect", ""))
 
 

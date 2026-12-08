@@ -135,6 +135,7 @@ class Widget {
     virtual void mouseDragEvent (Tempest::MouseEvent&  event);
     virtual void mouseWheelEvent(Tempest::MouseEvent&  event);
 
+    virtual void textInputEvent (Tempest::TextInputEvent& event);
     virtual void keyDownEvent   (Tempest::KeyEvent&    event);
     virtual void keyRepeatEvent (Tempest::KeyEvent&    event);
     virtual void keyUpEvent     (Tempest::KeyEvent&    event);

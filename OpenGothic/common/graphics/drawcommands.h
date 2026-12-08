@@ -2,10 +2,13 @@
 
 #include <Tempest/RenderPipeline>
 #include <Tempest/StorageBuffer>
+#include <Tempest/Texture2d>
+#include <array>
 #include <iosfwd>
 #include <memory>
 #include <vector>
 
+#include "graphics/encodebatch.h"
 #include "sceneglobals.h"
 
 class VisualObjects;
@@ -36,6 +39,7 @@ class DrawCommands {
     static bool     hidePfxObjects; // debug (test bench), `view hide pfx` only: the particles of PfxObjects too
 
     enum class HistoryDraw : uint8_t { Off, Unfiltered, Early, EarlyVerify, Filtered };
+    enum class VsmPassMode : uint32_t { All = 0, StaticDirty = 1, DynamicOverlay = 2 };
     static bool treeHistoryEnabled();
 
     struct DrawCmd {
@@ -54,6 +58,7 @@ class DrawCommands {
 
       // bindfull only
       uint32_t                       bucketId     = 0;
+      uint32_t                       pipeSortKey  = 0;
 
       bool                           isForwardShading() const;
       bool                           isShadowmapRequired() const;
@@ -76,10 +81,17 @@ class DrawCommands {
     void     removeBough(uint32_t cluster);
     void     setBoughTransform(uint32_t cluster, const Tempest::Matrix4x4& transform);
 
-    void     visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false);
+    void     visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
+                            bool visBufferActive = false, bool skipVisEligible = false);
+    void     cullVisBufferPass1(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d* prevHiZ);
+    void     cullVisBufferPass2(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void     writeTreeOcclusionDecisions(std::ostream& out);
-    void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                           const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                           VsmPassMode mode = VsmPassMode::All,
+                           const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t clusterCount() const;
 
     void     drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, SceneGlobals::VisCamera viewId, Material::AlphaFunc func,
@@ -98,7 +110,8 @@ class DrawCommands {
     const Tempest::StorageBuffer& historyStatus() const { return history.status; }
     uint32_t historyClusterCount() const;
 
-    void     drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void     drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                     const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
 
   private:
     enum TaskLinkpackage : uint8_t {
@@ -143,9 +156,19 @@ class DrawCommands {
       L_FringeMain   = 23, // the fringe's maps without bindless (material_projection.glsl); with it, in the arrays
       L_FringeNormal = 24,
       L_FringeOrm    = 25,
-      L_GrassBorder  = 26, // the meadows' borders with a verge, bindless only (shader/grass/grass_border.glsl)
-      L_VsmPages   = L_Shadow0,
-      L_Lights     = L_Shadow1,
+      L_GrassBorder    = 26, // the meadows' borders with a verge, bindless only (shader/grass/grass_border.glsl)
+      L_LandscapeSeam  = 27, // natural terrain 3D seam grid, bindless landscape G-buffer (shader/materials/landscape_blend.glsl)
+      L_WaterfallFluid  = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
+      L_WaterfallFoam   = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+      L_ClusterPagePool = 30, // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
+      L_EnvField       = 26, // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
+      L_RiverFlow      = 23, // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
+      L_RiverSim       = 24, // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
+      L_VsmPages        = L_Shadow0,
+      L_Lights          = L_Shadow1,
+      L_TreePoseInstMap = L_MorphId,       // T_OBJ non-bough-cards only (disjoint with Morph)
+      L_TreePoseMeta    = L_Morph,         // T_OBJ non-bough-cards only (disjoint with Morph)
+      L_TreePoses       = L_LandscapeSeam, // T_OBJ non-bough-cards only (disjoint with Landscape)
       };
 
     struct IndirectCmd {
@@ -163,9 +186,42 @@ class DrawCommands {
       };
 
     bool                     isViewEnabled(SceneGlobals::VisCamera v) const;
-    const Tempest::StorageBuffer& orderedClusters();
+    void                     prepareOrderedClusters();
+    void                     selectClusterLodCut(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    const Tempest::StorageBuffer& activeClusterCut() const;
 
-    void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx, SceneGlobals::VisCamera viewId);
+    struct PassBindState {
+      const Tempest::RenderPipeline* boundPipeline        = nullptr;
+      uint32_t                       boundBucketId        = uint32_t(-1);
+      Tempest::Texture2d             boundDiffuse;
+      int8_t                         boundSamplerIsShadow = -1;
+      bool commonBound        = false;
+      bool bindlessGeoBound   = false;
+      bool bindlessTexBound   = false;
+      bool bindlessMapsBound  = false;
+      bool bindlessMorphBound = false;
+      bool shadowBound        = false;
+      bool sceneInfoBound     = false;
+      bool waterfallBound     = false;
+      bool riverBound         = false;
+      bool fogBound           = false;
+      bool landscapeBound     = false;
+      bool treePoseBound      = false;
+      };
+
+    struct BindTarget;
+    void                     setBindingsImpl(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const BindTarget& cx,
+                                             SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
+                                             PassBindState& st, const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
+    void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx,
+                                         SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
+                                         PassBindState& st,
+                                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
+    void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                                         const EncodeBatchOpt::BakedDrawEntry& cx,
+                                         SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
+                                         PassBindState& st,
+                                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void                     sampleHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& owners, uint32_t phase);
 
     VisualObjects&           owner;
@@ -178,6 +234,24 @@ class DrawCommands {
     std::vector<DrawCmd*>    ord;
     bool                     cmdDurtyBit = false;
     View                     views[SceneGlobals::V_Count];
+
+    // Published draw state of the frame being recorded: tick writes cmd/ord, recording reads cur.
+    // Rebuilt at commit only when the commands or the cluster count changed; otherwise reused.
+    struct Pub {
+      std::vector<DrawCmd>                     cmd;
+      std::vector<const DrawCmd*>              ord;
+      EncodeBatchOpt::BakedDrawTable           baked;
+      std::array<EncodeBatchOpt::BakedSlice,2> shadowSlices = {};
+      size_t                                   maxPayload   = 0;
+      size_t                                   clusterCount = 0;
+      bool                                     hasLevels    = false;
+      bool                                     batchBuilt   = false;
+      bool                                     treeHistory  = false;
+      };
+    std::shared_ptr<Pub>     pub;
+    const Pub*               cur = nullptr;
+    bool                     pubDirty = true;
+    void                     publish();
 
     struct HistoryCommand {
       uint32_t first, blocks, flags, pad;
@@ -200,17 +274,26 @@ class DrawCommands {
 
     // bench `deterministic on`: cluster ids sorted by what they draw, not by the order they were allocated in
     std::vector<uint32_t>    orderIds, orderNext;
+    bool                     pubOrdered = false;
     Tempest::StorageBuffer   orderSsbo;
     Tempest::StorageBuffer   treeOcclusionDecisions;
     Tempest::StorageBuffer   vsmIndirectCmd;
     Tempest::StorageBuffer   vsmCandidates; // vsm_visibility_pass.comp: a cluster and a page entry, for the meshlets' pass
+    Tempest::StorageBuffer   vsmDispPatches;
+    Tempest::StorageBuffer   vsmDispPatchInd;
+    Tempest::StorageBuffer   vsmDispPatchIndZero;
+    uint32_t                 vsmDispPatchCap = 0;
+    // Shared per-frame cluster LOD cut (cluster_lod_cut.comp), read by HiZ, main, shadow and VSM visibility passes.
+    Tempest::StorageBuffer   clusterCut, noClusterCut;
+    Tempest::StorageBuffer   cmdCapsGpu;
 
     // the frame profile's counters of the main view (visibility_stats.comp): the GPU's sums, and per frame slot their
     // host-visible copy and whether it holds a frame not read yet
     Tempest::StorageBuffer   statsSum;
     Tempest::StorageBuffer   statsRead[Resources::MaxFramesInFlight];
     bool                     statsWritten[Resources::MaxFramesInFlight] = {};
-    std::unique_ptr<TreeBoughRender> boughs;
+    std::unique_ptr<TreeBoughRender> liveBoughs;
+    TreeBoughRender*         boughs = nullptr; // published at commit, before recording
     bool                     boughExpanded = false;
     uint32_t                 boughHistoryToken = 0;
     friend class TreeBoughRender;

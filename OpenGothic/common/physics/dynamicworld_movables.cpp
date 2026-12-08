@@ -133,6 +133,7 @@ DynamicWorld::Item DynamicWorld::addMovableVob(const ProtoMesh& proto, std::stri
   if((movableVobs->enabled || className=="fence") && obj->body==nullptr)
     return {};
   obj->movableOwner = movableVobs.get();
+  obj->movableOrderIndex = movableVobs->nextOrderIndex++;
   movableVobs->bodies.push_back(obj.get());
   return Item(this,obj.release());
   }
@@ -174,6 +175,8 @@ void DynamicWorld::rebuildMovableVob(BodyData& obj) {
   obj.fragmentBondBroken.clear();
   obj.fragmentRemnant.clear();
   obj.pendingBreak=false;
+  obj.frostBrittle=0.f;
+  obj.burnBreak=false;
   obj.pose->broken=false;
   obj.health=obj.fractureRule!=nullptr ? obj.fractureRule->health : 0.f;
   obj.current = obj.origin;
@@ -425,13 +428,15 @@ bool DynamicWorld::meleeStrike(BodyData& obj,const Tempest::Vec3& direction,cons
   const float damage=obj.fractureRule->meleeDamage(kind,weaponDamage,strength);
   if(!std::isfinite(damage) || damage<=0.f) return false;
   const float impulse=damage*.02f;
+  const float effectiveDamage=damage*fractureFrostDamageScale(obj.frostBrittle);
   // Fences keep a static sensor hull, so their rejected physical impulse
   // must still record the actor of the real weapon contact.
   obj.body->setTraceCulprit(attacker);
   obj.body->addImpulseAtPoint(direction*impulse,point,attacker);
-  obj.health=std::max(0.f,obj.health-damage);
+  obj.health=std::max(0.f,obj.health-effectiveDamage);
   if(obj.health>.001f) return true;
   obj.pendingBreak=true;
+  movableVobs->track(obj);
   obj.traceTime=traceTime;
   obj.traceCulprit=obj.body->traceCulprit();
   obj.breakImpulse=impulse;
@@ -560,6 +565,8 @@ void DynamicWorld::loadMovableVobs(SaveArchive& fin) {
         // even when the restored body is asleep and will never take a step.
         obj->wasSleeping = false;
         syncMovableVob(*obj);
+        if(!obj->wasSleeping)
+          movableVobs->track(*obj);
         break;
         }
       }
@@ -763,12 +770,14 @@ void DynamicWorld::damageMovableVob(BodyData& obj,float impulse,const Tempest::V
      obj.body==nullptr || obj.pose->broken || obj.pendingBreak || !std::isfinite(impulse) || impulse<=0.f)
     return;
   const auto& rule=*obj.fractureRule;
-  const float damage=arrow ? (impulse>=.5f ? impulse*rule.arrowDamage : 0.f) :
-                            std::max(impulse/obj.movableMass-rule.threshold,0.f)*rule.impactDamage;
+  float damage=arrow ? (impulse>=.5f ? impulse*rule.arrowDamage : 0.f) :
+                       std::max(impulse/obj.movableMass-rule.threshold,0.f)*rule.impactDamage;
+  damage *= fractureFrostDamageScale(obj.frostBrittle);
   if(damage<=0.f) return;
   obj.health=std::max(0.f,obj.health-damage);
   if(obj.health>.001f) return;
   obj.pendingBreak=true;
+  movableVobs->track(obj);
   obj.traceTime=traceTime;
   obj.traceCulprit=impactCulprit.empty() ? obj.body->traceCulprit() : impactCulprit;
   obj.breakImpulse=impulse;

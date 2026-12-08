@@ -46,6 +46,13 @@ void Npc::startDialog(Npc& pl) {
   if(pl.isDown() || pl.isInAir() || isPlayer())
     return;
   stopPhysicsInvestigation(false);
+  if(!owner.hasScript()) {
+    if(!dialogChoices(pl, {}, true).empty()) {
+      setOther(&pl);
+      aiPush(AiQueue::aiProcessInfo(pl));
+      }
+    return;
+    }
   if(perceptionProcess(pl,nullptr,0,PERC_ASSESSTALK))
     setOther(&pl);
   }
@@ -157,8 +164,11 @@ bool Npc::perceptionProcess(Npc &pl, Npc* victim, float quadDist, PercType perc,
     if(deed!=nullptr)
       deed->witnessed(*this);
     GameHost::inst().emitExternalPerception(*this,pl,victim,perc);
-    trace("external_control",false,false);
-    return false;
+    // The action key can hand an idle NPC back to the native dialogue.
+    if(perc!=PERC_ASSESSTALK || externalCtrl) {
+      trace("external_control",false,false);
+      return false;
+      }
     }
   GameHost::inst().emitObservedPerception(*this,pl,victim,perc);
 
@@ -217,6 +227,8 @@ bool Npc::perceptionProcess(Npc &pl, Npc* victim, float quadDist, PercType perc,
       return true;  // taken over by an outside AI (ai_bridge); it may hand it back
       }
     trace("native_callback",true,true);
+    if(societySleeping)
+      wakeSociety();
     owner.rules().invokeState(this,&pl,victim,perception[perc].func);
     return true;
     }
@@ -438,7 +450,9 @@ uint64_t Npc::percNextTime() const {
   }
 
 bool Npc::canSeeNpc(const Npc &oth, bool freeLos) const {
-  const auto mid = oth.physic.center();
+  auto mid = oth.physic.center();
+  if(oth.visual.visualSkeleton()==nullptr && mid==Vec3())
+    mid = oth.position() + Vec3(0, 100.f, 0);
   if(canRayHitPoint(mid,freeLos)) {
     // mid of dead npc may endedup inside a wall; extra check for physical center
     return true;

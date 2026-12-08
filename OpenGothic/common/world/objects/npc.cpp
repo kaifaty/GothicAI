@@ -25,14 +25,14 @@
 #include "game/herodeed.h"
 #include "game/deedwitness.h"
 #include "game/bodyobservations.h"
-#include "game/bodyarena.h"
 #include "game/bodycontroller.h"
-#include "game/bodytrajectory.h"
 #include "game/npckeys.h"
 #include "game/serialize.h"
 #include "physics/physicsnoise.h"
 #include "game/ragdollsave.h"
 #include "game/meleeparry.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "game/meleecharge.h"
 #include "game/gamerules.h"
 #include "utils/string_frm.h"
@@ -48,8 +48,6 @@
 #include "game/gamehost.h"
 #include "resources.h"
 #include "frameprofile.h"
-#include "navdemos.h"
-#include "npcdayjournal.h"
 
 #include <atomic>
 #include <bit>
@@ -70,7 +68,7 @@ using namespace Tempest;
 struct Npc::BodyMovementTrace final {
   BodyMovementTrace(Npc& npc, uint64_t dt)
     :npc(npc),dt(dt),serial(npc.mvAlgo.traceTickSerial()),previous(npc.bodyTraceMovementActive) {
-    active = Bench::bodyTracing() && npc.currentTarget!=nullptr;
+    active = npc.currentTarget!=nullptr && Bench::bodyTracing();
     if(active)
       start = npc.position();
     npc.bodyTraceMovementActive = previous || active;
@@ -241,6 +239,7 @@ void Npc::TransformBack::undo(Npc& self) {
 
     self.owner.rules().restoreNpc(self.hnpc,hnpc,self);
     self.npcInstanceSymbol = npcInstanceSymbol;
+    self.owner.noteNpcInstanceChange(self);
     self.hnpc->exp      = exp;
     self.hnpc->exp_next = exp_next;
     self.hnpc->lp       = lp;
@@ -268,7 +267,7 @@ void Npc::TransformBack::save(Serialize& fout) {
     }
 
 Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPolicy aiPolicy)
-  :owner(owner),aiPolicy(aiPolicy),mvAlgo(*this) {
+  :owner(owner),aiPolicy(aiPolicy),useAiStateStatusCache(owner.rules().usesAiStateStatus()),mvAlgo(*this) {
   static std::atomic<uint32_t> creationCounter{0};
   creationSeqValue = ++creationCounter;
   animLodSeed    = AnimationLod::nextSeed();
@@ -279,6 +278,9 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
   if(instance==size_t(-1))
     return;
 
+  if(!owner.hasScript())
+    owner.rules().initializeInstanceNpc(hnpc,instance);
+
   // vanilla behavior: equip best weapon and set non-zero damage type
   if(!isPlayer())
     invent.autoEquipWeapons(*this);
@@ -286,13 +288,29 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
     hnpc->damage_type = 2;
   setTrueGuild(hnpc->guild); // https://worldofplayers.ru/threads/12446/post-878087
   setPerceptionTime(5000);   // https://github.com/Try/OpenGothic/pull/720#issuecomment-2602908614
+  if(visual.visualSkeleton()==nullptr && !physic.hasBody() && owner.physic()!=nullptr)
+    setPhysic(owner.physic()->addGhostObj(nullptr));
   }
 
 Npc::~Npc(){
+  if(hasStatusEffectsFlag)
+    owner.statuses().forget(this);
+  if(owner.events().hasLifecycleListeners())
+    owner.events().emitLifecycle({this,SimEventBus::LifecycleKind::Destroyed,owner.tickCount()});
+  if(physic.hasBody())
+    physic.setWalkCursor(nullptr);
   if(startupFloorPendingValue)
     owner.rules().startupFloorForget(*this);
   endMeleeAiSpecial();
   clearMeleeShadow();
+  if(inActiveMeleeWindows)
+    owner.noteNpcMeleeWindow(*this,false);
+  if(inActiveRagdolls)
+    owner.noteNpcRagdoll(*this,false);
+  if(inNpcCombat) {
+    currentTarget = nullptr;
+    owner.noteNpcCombat(*this);
+    }
   if(std::getenv("OPENGOTHIC_MELEE_BENCH")!=nullptr && owner.physic()!=nullptr)
     owner.physic()->removeMeleeBlade(this);
   NpcKeys::forget(this);
@@ -369,11 +387,16 @@ uint64_t Npc::pendingSimTick() const {
   }
 
 void Npc::wakeSociety() {
+  if(farOpponent && !farFightApplying)
+    owner.stopFarFight(*this);
   monsterRestSleeping = false;
+  if(societyWalkOwnedValue && !societyWalkApplying)
+    releaseSocietyWalk();
   if(restingBody)
     resumeBody();
   if(simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
+  simTickState.walkScheduled = false;
   if(societySleeping)
     owner.wakeSocietyNpc(*this);
   }
@@ -409,7 +432,7 @@ void Npc::setSimTier(NpcSimTier t) {
   }
 
 void Npc::applySimTier(NpcSimTier t) {
-  if(simTierValue!=t)
+  if(simTierValue!=t && (!farOpponent || simTierAssigned))
     wakeSociety();
   simTierValue = t;
   simTierAssigned = true;
@@ -490,6 +513,8 @@ void Npc::applySimTier(NpcSimTier t) {
   }
 
 void Npc::setWalkMode(WalkBit m) {
+  if(walkInterval && m!=wlkMode)
+    wakeSociety();
   if(isUsingItemInHand() && !bool(m&WalkBit::WM_Walk))
     interruptItemUse("run");
   //NOTE: other bits are situational, and should not be set directly
@@ -539,7 +564,8 @@ bool Npc::checkHealth(bool onChange, bool allowUnconscious) {
       return false;
       }
     }
-  physic.setEnable(ragdoll==nullptr);
+  if(!farOpponent)
+    physic.setEnable(ragdoll==nullptr);
   return true;
   }
 
@@ -555,6 +581,8 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
   endMeleeStun("death");
   meleeParadeOrigin.reset();
   meleeKnockdown = false;
+  highFallRagdoll = false;
+  mvAlgo.cancelTraversal();
   meleeSlowSince = 0;
   meleePosture.reset();
   living.reset();
@@ -565,7 +593,7 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
     ragdollQuestReturn.armed = !death && !isPlayer() && isHuman() &&
         Settings::physicsFlags().questGuard && ragdollQuestReturn.hasAnchor;
     ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
-    ragdollDormant.reset();
+    clearRagdollDormant();
     }
   ragdollLegacyDown = false;
   ragdollRecovering = false;
@@ -621,6 +649,23 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
   if(death)
     physic.setEnable(false);
 
+  if(death && !wasDead) {
+    if(auto* mh = owner.modHost(); mh != nullptr && mh->hasLootRollHook()) {
+      modkit::LootRollInput lin;
+      lin.victim       = entityId();
+      lin.victimSymbol = std::string(owner.npcSymbolName(this));
+      if(lastHit != nullptr) {
+        lin.killer       = lastHit->entityId();
+        lin.killerSymbol = std::string(owner.npcSymbolName(lastHit));
+        }
+      lin.isMonster = isMonster();
+      modkit::RealWorldAdapter adapter(owner);
+      const auto drops = mh->evaluateLootRoll(adapter, lin);
+      for(const auto& d : drops)
+        adapter.giveItem(entityId(), d.itemId, d.count, d.props);
+      }
+    }
+
   if(death)
     setAnim(lastHitType=='A' ? Anim::DeadA        : Anim::DeadB); else
     setAnim(lastHitType=='A' ? Anim::UnconsciousA : Anim::UnconsciousB);
@@ -667,10 +712,6 @@ const World& Npc::world() const {
   return owner;
   }
 
-Vec3 Npc::position() const {
-  return {x,y,z};
-  }
-
 Matrix4x4 Npc::transform() const {
   auto matrix = visual.transform();
   // Gameplay users of this matrix retain the exact origin. The presentation
@@ -687,6 +728,8 @@ Vec3 Npc::characterVisualPosition() const {
   }
 
 Vec3 Npc::cameraBone(bool isFirstPerson) const {
+  if(visual.visualSkeleton()==nullptr)
+    return Vec3(x, y + (isFirstPerson ? 165.f : 140.f), z);
   syncDeferredAnimation();
   const size_t head = visual.pose().findNode("BIP01 HEAD");
 
@@ -710,11 +753,11 @@ Matrix4x4 Npc::cameraMatrix(bool isFirstPerson) const {
   }
 
 float Npc::rotation() const {
-  return angle;
+  return walkInterval ? walkInterval->read().degrees : angle;
   }
 
 float Npc::rotationRad() const {
-  return angle*float(M_PI)/180.f;
+  return rotation()*float(M_PI)/180.f;
   }
 
 float Npc::rotationY() const {
@@ -723,10 +766,6 @@ float Npc::rotationY() const {
 
 float Npc::rotationYRad() const {
   return angleY*float(M_PI)/180.f;
-  }
-
-Bounds Npc::bounds() const {
-  return visual.bounds();
   }
 
 auto Npc::bBoxCol() const -> const Vec3* {
@@ -750,7 +789,10 @@ Vec3 Npc::centerPosition() const {
 
 Vec3 Npc::collosionCenter() const {
   auto p = position();
-  p += physic.centerAsym();
+  if(physic.hasBody())
+    p += physic.centerAsym();
+  else
+    p.y += visual.pose().translateY();
   return p;
   }
 
@@ -810,8 +852,8 @@ Tempest::Vec3 Npc::fightDistanceTo(const Npc& tg) const {
   }
 
 uint8_t Npc::calcAniComb() const {
-  if(manualAim)
-    return Pose::calcAniComb(manualPoint-position(),angle);
+  if(ranged && ranged->manualAim)
+    return Pose::calcAniComb(ranged->manualPoint-position(),angle);
   if(currentTarget==nullptr)
     return 0;
   auto dpos = currentTarget->position() - position();
@@ -839,16 +881,26 @@ Npc *Npc::updateNearestEnemy() {
     dist = qDistTo(*ret);
     }
 
-  owner.detectNpcNear([this,&ret,&dist](Npc& n){
-    if(!isEnemy(n) || n.isDown() || &n==this)
-      return;
-
-    float d = qDistTo(n);
-    if(d<dist && canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
+  const float senseRange   = float(hnpc->senses_range);
+  const float senseRangeSq = senseRange*senseRange;
+  const auto  selfPos      = position();
+  for(Npc* ptr:owner.npcNearList()) {
+    Npc& n = *ptr;
+    if(&n==this)
+      continue;
+    const auto  nPos = n.position();
+    const float dx   = selfPos.x - nPos.x;
+    const float dz   = selfPos.z - nPos.z;
+    if(dx*dx+dz*dz>senseRangeSq)
+      continue;
+    const float d = qDistTo(n);
+    if(d>=dist || n.isDown() || !isEnemy(n))
+      continue;
+    if(canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
       ret  = &n;
       dist = d;
       }
-    });
+    }
   nearestEnemy = ret;
   return nearestEnemy;
   }
@@ -860,16 +912,24 @@ Npc* Npc::updateNearestBody() {
   Npc*  ret  = nullptr;
   float dist = std::numeric_limits<float>::max();
 
-  owner.detectNpcNear([this,&ret,&dist](Npc& n){
-    if(!n.isDead())
-      return;
-
-    float d = qDistTo(n);
-    if(d<dist && canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
+  const float senseRange   = float(hnpc->senses_range);
+  const float senseRangeSq = senseRange*senseRange;
+  const auto  selfPos      = position();
+  for(Npc* ptr:owner.npcNearList()) {
+    Npc& n = *ptr;
+    const auto  nPos = n.position();
+    const float dx   = selfPos.x - nPos.x;
+    const float dz   = selfPos.z - nPos.z;
+    if(dx*dx+dz*dz>senseRangeSq)
+      continue;
+    const float d = qDistTo(n);
+    if(d>=dist || !n.isDead())
+      continue;
+    if(canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
       ret  = &n;
       dist = d;
       }
-    });
+    }
   return ret;
   }
 
@@ -993,14 +1053,34 @@ void Npc::tickRegen(int32_t& v, const int32_t max, const int32_t chg, const uint
   }
 
 void Npc::tickAnimationTags() {
-  if(Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits || (meleeShadow && meleeShadow->window))
+  const auto ws = weaponState();
+  if((meleeShadow && meleeShadow->window) || meleeDownStrike ||
+     (!meleeShadowSuspended && isHuman() && !isDown() && !isLiveRagdollFall() &&
+      (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
+      visual.pose().isAttackAnim() &&
+      (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
-  Animation::EvCount ev;
   if(itemUse.item!=0 && !hasItemUseAnimation())
     interruptItemUse("animation interrupted");
+  const bool poseHasEvents = (isPlayer() || NpcLogicAudit::enabled())
+      ? visual.pose().hasAnimEvents()
+      : visual.pose().hasNonGroundAnimEvents();
+  if(!poseHasEvents) {
+    lastEventTime = owner.tickCount();
+    if(visual.pose().hasAnimTransitions())
+      visual.processLayers(owner);
+    if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
+      visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
+    if(itemUse.item!=0 && !hasItemUseAnimation())
+      finishItemUseEffect("animation end");
+    return;
+    }
+  Animation::EvCount ev;
   const bool hasEvents = visual.processEvents(owner,lastEventTime,ev,&logicalBody);
-  visual.processLayers(owner);
-  visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
+  if(visual.pose().hasAnimTransitions())
+    visual.processLayers(owner);
+  if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
+    visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
   if(itemUse.item!=0 && !hasItemUseAnimation()) {
     tickTimedEvt(ev);
     ev.timed.clear();
@@ -1035,15 +1115,18 @@ void Npc::tickAnimationTags() {
   tickTimedEvt(ev);
   }
 
-void Npc::tick(uint64_t dt) {
+bool Npc::tickBenchOverride(uint64_t dt) {
   const auto benchTick = Bench::beforeNpcTick(*this);
   if(benchTick==BenchNpcTick::MeleeDrain) {
     tickAnimationTags();
     if(isAttackAnim())
       mvAlgo.tick(dt,MoveAlgo::WaitMove);
-    return;
     }
-  if(benchTick==BenchNpcTick::Paused)
+  return benchTick!=BenchNpcTick::Normal;
+  }
+
+void Npc::tick(uint64_t dt) {
+  if(tickBenchOverride(dt))
     return;
   updateQuiver();
   updateSimpleMovement();
@@ -1052,17 +1135,29 @@ void Npc::tick(uint64_t dt) {
     bloodPoolDone = true;
     BloodSpawn::onDead(owner,*this);
     }
-  tickBodyImpact();
-  tickFoodPool();
-  tickMeleeParry();
+  if(ragdoll || bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight)
+    tickBodyImpact();
+  if(foodPool.remaining!=0)
+    tickFoodPool();
+  else
+    foodPoolTick = owner.tickCount();
+  if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin ||
+     (isHuman() && !isDown() && !isLiveRagdollFall() && weaponState()!=WeaponState::NoWeapon))
+    tickMeleeParry();
   tickMeleeStamina();
-  tickMeleeCharge();
-  tickMeleeAiSpecial();
+  if(meleeChargePhase!=ChargePhase::None)
+    tickMeleeCharge();
+  if(meleeAiSpecial!=MeleeAi::Special::None)
+    tickMeleeAiSpecial();
   // Only NPCs inserted in the live world are ticked. A restored NPC starts
   // with fresh shadow geometry, never a sweep from its former holding point.
   meleeShadowSuspended = false;
   headInput.reset();
-  if(tickMeleePosture(dt))
+  if((meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0) && tickMeleePosture(dt))
+    return;
+  if(highFallRagdoll && tickHighFallRagdoll(dt))
+    return;
+  if(isPlayer() && tickParkourSkillpacks(dt))
     return;
   if(nonlethalTarget!=size_t(-1) && owner.tickCount()>nonlethalUntil) {
     auto* other = owner.findNpcByInstance(nonlethalTarget);
@@ -1101,12 +1196,16 @@ void Npc::tick(uint64_t dt) {
     return;
     }
   tickAnimationTags();
-  tickPeeStream();
-  visual.updateMouth(*this,dt);
-  visual.updateGestures(*this,dt);
-  visual.updateBlink(*this,dt);
+  if(peeStream)
+    tickPeeStream();
+  if(aiPolicy<=NpcProcessPolicy::AiNormal || speechLeft()!=0 || visual.needsFarFaceTick(*this,owner.tickCount())) {
+    visual.updateMouth(*this,dt);
+    visual.updateGestures(*this,dt);
+    if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
+      visual.updateBlink(*this,dt);
+    }
 
-  if(!visual.pose().hasAnim())
+  if(visual.visualSkeleton()!=nullptr && !visual.pose().hasAnim())
     setAnim(AnimationSolver::Idle);
 
   if(meleeAiSpecial==MeleeAi::Special::Charge) {
@@ -1140,24 +1239,31 @@ void Npc::tick(uint64_t dt) {
       }
     }
 
-  nextAiAction(aiQueueOverlay,dt);
+  if(aiQueueOverlay.size()!=0)
+    nextAiAction(aiQueueOverlay,dt);
 
   if(tickCast(dt))
     return;
 
   if(!isDead()) {
-    tickRegen(hnpc->attribute[ATR_HITPOINTS],hnpc->attribute[ATR_HITPOINTSMAX],
-              hnpc->attribute[ATR_REGENERATEHP],dt);
-    tickRegen(hnpc->attribute[ATR_MANA],hnpc->attribute[ATR_MANAMAX],
-              hnpc->attribute[ATR_REGENERATEMANA],dt);
+    if(hnpc->attribute[ATR_REGENERATEHP]!=0)
+      tickRegen(hnpc->attribute[ATR_HITPOINTS],hnpc->attribute[ATR_HITPOINTSMAX],
+                hnpc->attribute[ATR_REGENERATEHP],dt);
+    if(hnpc->attribute[ATR_REGENERATEMANA]!=0)
+      tickRegen(hnpc->attribute[ATR_MANA],hnpc->attribute[ATR_MANAMAX],
+                hnpc->attribute[ATR_REGENERATEMANA],dt);
     }
 
-  if(visual.hasGaze())
+  if(aiPolicy==NpcProcessPolicy::AiFar2) {
+    if(attention.target()!=nullptr)
+      attention.clear();
+    } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
     attention.tick(*this,owner);
+    }
 
   // an archer aiming by hand draws, holds and reloads through the fight AI's waits (game/archerai)
-  if(!isPlayer())
-    archAi.tick(*this,dt);
+  if(!isPlayer() && ranged && !ranged->archAi.idle())
+    ranged->archAi.tick(*this,dt);
 
   if(BodyController::tick(*this,dt))
     return;
@@ -1187,11 +1293,12 @@ void Npc::tick(uint64_t dt) {
     physicsNoiseUntil = 0;
     }
 
-  if(tickPhysicsInvestigation(dt))
+  if(physicsInvestigationUntil!=0 && tickPhysicsInvestigation(dt))
     return;
 
   // Ahead of the walk and the queue, which keep the routine tick out (world/activityevents.h).
-  tickActivityDeadline();
+  if(activityEvents.activity!=nullptr)
+    tickActivityDeadline();
 
   if(aniWaitTime<owner.tickCount() && aniWaitTime==logicalBody.nativeWaitEnd)
     logicalBody.waitReleased(owner.tickCount());
@@ -1219,16 +1326,19 @@ void Npc::tick(uint64_t dt) {
   if(!isDown()) {
     if(visual.hasGaze()) {
       // the gaze turns the head and the body (gazeTarget): the old turn of the head goes back
-      implHeadBack(dt);
+      if(visual.pose().headRotation()!=Vec2())
+        implHeadBack(dt);
       } else {
-      implLookAtNpc(dt);
-      implLookAtWp(dt);
+      if(currentLookAtNpc!=nullptr)
+        implLookAtNpc(dt);
+      if(currentLookAt!=nullptr)
+        implLookAtWp(dt);
       }
 
-    if(implAttack(dt))
+    if((currentTarget!=nullptr || meleeParadeTiming || meleeAiDodgeTiming) && implAttack(dt))
       return;
 
-    if(implGoTo(dt)) {
+    if((!go2.empty() || aiQueue.size()!=0) && implGoTo(dt)) {
       if(go2.flag==GT_Flee)
         implAiTick(dt);
       return;
@@ -1298,6 +1408,7 @@ void Npc::setTarget(Npc *t) {
     }
   currentTarget = t;
   owner.noteNpcCellChange(*this);
+  owner.noteNpcCombat(*this);
   if(!go2.empty() && !isPlayer())
     clearGoTo();
   }
@@ -1450,6 +1561,7 @@ bool Npc::transformInto(size_t instance) {
   visual.clearOverlays();
 
   npcInstanceSymbol = owner.rules().initializeInstanceNpc(hnpc, instance);
+  owner.noteNpcInstanceChange(*this);
   hnpc->level = transformSpl->hnpc->level;
   return true;
   }
@@ -1463,6 +1575,19 @@ BodyState Npc::bodyState() const {
     return BS_FALL;
 
   uint32_t s = visual.pose().bodyState();
+  if(visual.visualSkeleton()==nullptr) {
+    switch(kinematicAnim) {
+      case Anim::Move:
+      case Anim::MoveBack:
+      case Anim::MoveL:
+      case Anim::MoveR:
+        s = bool(walkMode() & WalkBit::WM_Walk) ? uint32_t(BS_WALK) : uint32_t(BS_RUN);
+        break;
+      default:
+        s = uint32_t(BS_STAND);
+        break;
+      }
+    }
   if(const auto simple = simplifiedBodyState())
     s = uint32_t(*simple);
   if(auto i = interactive())
@@ -1507,30 +1632,81 @@ bool Npc::hasStateFlag(BodyState flg) const {
   return false;
   }
 
-bool Npc::spellWhirling() const {
-  if(!Settings::physicsFlags().spellPhysics || !aiState.funcIni.isValid() || isDown())
-    return false;
-  constexpr std::string_view whirlwind="ZS_WHIRLWIND";
-  const std::string_view state=aiState.hint;
-  if(state.size()!=whirlwind.size())
-    return false;
-  for(size_t i=0;i<whirlwind.size();++i)
-    if(std::toupper(static_cast<unsigned char>(state[i]))!=whirlwind[i])
+void Npc::AiState::setHint(const char* h) {
+  hint = h!=nullptr ? h : "";
+  const std::string_view state = hint;
+  hintKind     = HintKind::Other;
+  hintCombat   = false;
+  hintFrozen   = false;
+  hintWhirling = false;
+  if(state.size()>=7 && state[0]=='Z' && state[1]=='S' && state[2]=='_') {
+    switch(state[3]) {
+      case 'A':
+        hintCombat = (state=="ZS_ATTACK");
+        break;
+      case 'B':
+        if(state=="ZS_BANDIT")
+          hintKind = HintKind::Bandit;
+        break;
+      case 'F':
+        hintCombat = (state=="ZS_FLEE" || state=="ZS_FLEETOWP");
+        break;
+      case 'G':
+        if(state=="ZS_GOLEMDOWN")
+          hintKind = HintKind::GolemDown;
+        else if(state=="ZS_GUARD_PASSAGE")
+          hintKind = HintKind::GuardPassage;
+        break;
+      case 'M':
+        if(state.size()>=7 && state[4]=='M' && state[5]=='_' && state[6]=='R') {
+          if(state=="ZS_MM_RTN_ROAM")
+            hintKind = HintKind::MmRoam;
+          else if(state=="ZS_MM_RTN_WUSEL")
+            hintKind = HintKind::MmWusel;
+          else if(state=="ZS_MM_RTN_REST")
+            hintKind = HintKind::MmRest;
+          else if(state=="ZS_MM_RTN_EATGROUND")
+            hintKind = HintKind::MmEatGround;
+          else if(state=="ZS_MM_RTN_SLEEP")
+            hintKind = HintKind::MmSleep;
+          else if(state=="ZS_MM_RTN_ORCSIT")
+            hintKind = HintKind::MmOrcSit;
+          } else {
+          hintCombat = (state=="ZS_MM_ATTACK" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
+                        state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY");
+          }
+        break;
+      case 'S':
+        if(state=="ZS_SLEEP" || state=="ZS_SLEEP_DEEP")
+          hintKind = HintKind::Sleep;
+        else if(state=="ZS_SMALLTALK")
+          hintKind = HintKind::Smalltalk;
+        break;
+      case 'W':
+        hintCombat = (state=="ZS_WATCHFIGHT");
+        break;
+      default:
+        break;
+      }
+    }
+  auto eqUpper = [](std::string_view s, std::string_view ref) {
+    if(s.size()!=ref.size())
       return false;
-  return true;
+    for(size_t i=0; i<ref.size(); ++i)
+      if(std::toupper(static_cast<unsigned char>(s[i]))!=ref[i])
+        return false;
+    return true;
+    };
+  hintFrozen   = eqUpper(state,"ZS_MAGICFREEZE");
+  hintWhirling = eqUpper(state,"ZS_WHIRLWIND");
+  }
+
+bool Npc::spellWhirling() const {
+  return aiState.hintWhirling && Settings::physicsFlags().spellPhysics && aiState.funcIni.isValid() && !isDown();
   }
 
 bool Npc::spellFrozen() const {
-  if(!Settings::physicsFlags().spellPhysics || !aiState.funcIni.isValid() || isDown())
-    return false;
-  constexpr std::string_view frozen="ZS_MAGICFREEZE";
-  const std::string_view state=aiState.hint;
-  if(state.size()!=frozen.size())
-    return false;
-  for(size_t i=0; i<frozen.size(); ++i)
-    if(std::toupper(static_cast<unsigned char>(state[i]))!=frozen[i])
-      return false;
-  return true;
+  return aiState.hintFrozen && Settings::physicsFlags().spellPhysics && aiState.funcIni.isValid() && !isDown();
   }
 
 Vec3 Npc::mapWeaponBone() const {
@@ -1594,7 +1770,25 @@ bool Npc::isEnemy(const Npc &other) const {
   return owner.rules().personAttitude(*this,other)==ATT_HOSTILE;
   }
 
-bool Npc::isDead() const {
+void Npc::refreshAiStateStatus() {
+  if(!useAiStateStatusCache)
+    return;
+  auto& rules = owner.rules();
+  aiState.stateDead        = rules.isDead(*this);
+  aiState.stateUnconscious = rules.isUnconscious(*this);
+  aiState.stateTalk        = rules.isTalk(*this);
+  aiState.stateAttack      = rules.isAttack(*this);
+  }
+
+void Npc::noteFarIdleVisible() {
+  if(const auto gen = owner.farIdleViewGeneration(); gen!=0) {
+    farIdleVisibleGen    = gen;
+    farIdleVisiblePos    = position();
+    farIdleVisibleBounds = visual.boundsVersion();
+    }
+  }
+
+bool Npc::implIsDead() const {
   return owner.rules().isDead(*this);
   }
 
@@ -1602,19 +1796,15 @@ bool Npc::isLie() const {
   return bodyStateMasked()==BS_LIE;
   }
 
-bool Npc::isUnconscious() const {
+bool Npc::implIsUnconscious() const {
   return owner.rules().isUnconscious(*this);
   }
 
-bool Npc::isDown() const {
-  return isUnconscious() || isDead();
-  }
-
-bool Npc::isAttack() const {
+bool Npc::implIsAttack() const {
   return owner.rules().isAttack(*this);
   }
 
-bool Npc::isTalk() const {
+bool Npc::implIsTalk() const {
   return owner.rules().isTalk(*this);
   }
 

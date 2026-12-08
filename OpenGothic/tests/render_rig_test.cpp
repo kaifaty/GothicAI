@@ -982,7 +982,7 @@ int main() {
         for(size_t i=0; i<body.joints.size(); ++i)
           require(maxDiff(o[i],p[i])<=1e-4,"without hands the arms are as the other bones"+at);
 
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,1}),"world hands are solved"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,1}}),"world hands are solved"+at);
         for(const auto& [u,lo,h,g]:std::vector<std::array<size_t,4>>{{ul,ll,hl,gL},{ur,lr,hr,gR}}) {
           require(std::abs(distance(position(o[lo]),position(o[u]))-l1)<=1e-3 &&
                   std::abs(distance(position(o[h]),position(o[lo]))-l2)<=1e-3,"the arm keeps its lengths"+at);
@@ -993,17 +993,28 @@ int main() {
           require(maxDiff(linearOnly(o[h]),linearOnly(p[h]))<=1e-4,"the hand keeps its turn"+at);
           }
         require(distance(position(o[fl]),apply(o[hl],position(body.local[fl])))<=1e-3,"the finger follows the solved hand"+at);
+        // per-arm world IK: left arm only leaves right arm on FK; right arm only leaves left arm on FK
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,0}}),"left-only world hand is solved"+at);
+        for(size_t i:{ur,lr,hr})
+          require(maxDiff(o[i],p[i])<=1e-4,"world[0]=1,world[1]=0: right arm stays FK"+at);
+        if(distance(position(w[gL]),position(o[ul]))<l1+l2-0.5)
+          require(distance(position(o[hl]),position(w[gL]))<=0.01,"world[0]=1: left wrist on Gothic's"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{0,1}}),"right-only world hand is solved"+at);
+        for(size_t i:{ul,ll,hl})
+          require(maxDiff(o[i],p[i])<=1e-4,"world[0]=0,world[1]=1: left arm stays FK"+at);
+        if(distance(position(w[gR]),position(o[ur]))<l1+l2-0.5)
+          require(distance(position(o[hr]),position(w[gR]))<=0.01,"world[1]=1: right wrist on Gothic's"+at);
         // a palm laid flat (Hands::openLeft): the finger lies in the hand as in the bind pose, whatever its source does
         // (through a quaternion in floats: a fifth of a degree of room);
         // the right hand's weight does not open the left one
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,1,1,0}),"an open hand is solved"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,1},1,0}),"an open hand is solved"+at);
         const double openTurn = turnAngle(relative(o[hl],o[fl]),relative(body.world[hl],body.world[fl]));
         require(openTurn<=0.2,"open: the finger as in the bind pose's hand"+at+": "+std::to_string(openTurn));
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,1,0,1}) &&
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,1},0,1}) &&
                 plainRig->solve(w.data(),w.size(),p.data()),"the other hand's weight is solved"+at);
         require(maxDiff(linearOnly(o[fl]),linearOnly(p[fl]))<=1e-4,"open right: the left finger as the other bones"+at);
 
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{1,0}),"held hands are solved"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{1,{0,0}}),"held hands are solved"+at);
         for(size_t i:{ur,lr,hr})
           require(maxDiff(o[i],p[i])<=1e-4,"hold: the right arm as the other bones"+at);
         // the left wrist in the right hand's frame, ours turned back to Gothic's axes, against Gothic's
@@ -1023,7 +1034,8 @@ int main() {
     const std::map<std::string,std::string> broken = {
       {"BAD_BONE",   "bone \"knee_l\" is not in skeleton \"LEG.MDH\""},
       {"BAD_SOURCE", "source \"BIP01 R THIGH\" is not in skeleton \"SRC.MDH\""},
-      {"BAD_BIG",    "97 bones in \"BIG.MDH\", more than 96"},
+      {"BAD_BIG",    std::to_string(Resources::MAX_NUM_SKELETAL_NODES+1)+" bones in \"BIG.MDH\", more than "+
+                     std::to_string(Resources::MAX_NUM_SKELETAL_NODES)},
       {"BAD_RECORD", "no skeleton record \"NONE.MDH\""},
       {"BAD_TWIST",  "the twist bone \"fore\" has children"},
       {"BAD_RHYTHM", "the arm \"upper\" has no source"},
@@ -1090,6 +1102,211 @@ int main() {
     messages.clear();
     index.read(std::filesystem::temp_directory_path()/"gothic-render-rig-test-none"/"render-rigs.json");
     require(messages.empty() && index.size()==0 && index.rig("LEG")==nullptr,"no file - no rigs and no messages");
+
+    // (g) full 255-bone skeleton (UE5 Manny + twists + sockets + cape) builds and solves cleanly
+    static_assert(Resources::MAX_NUM_SKELETAL_NODES == 255);
+    {
+      std::vector<Joint> maxJoints;
+      maxJoints.reserve(Resources::MAX_NUM_SKELETAL_NODES);
+      maxJoints.push_back({"pelvis", -1, {0, 100, 0}});
+      for(int i=1; i<int(Resources::MAX_NUM_SKELETAL_NODES); ++i)
+        maxJoints.push_back({"b"+std::to_string(i), i-1, {0, 100.f+float(i), 0}});
+      const Skel maxSkel(maxJoints);
+
+      RenderRigSpec maxSpec;
+      maxSpec.name       = "MAX_255";
+      maxSpec.skeleton   = "MAX_255.MDH";
+      maxSpec.source     = "SRC.MDH";
+      maxSpec.rootBone   = "pelvis";
+      maxSpec.rootSource = "BIP01 PELVIS";
+      maxSpec.bones.push_back({"pelvis", "BIP01 PELVIS", IkMath::Quat()});
+      for(int i=1; i<int(Resources::MAX_NUM_SKELETAL_NODES); ++i)
+        maxSpec.bones.push_back({"b"+std::to_string(i), "", IkMath::Quat()});
+      auto maxRig = RenderRig::build(maxSpec, maxSkel.hierarchy(), source.hierarchy());
+      require(maxRig!=nullptr && maxRig->bones()==Resources::MAX_NUM_SKELETAL_NODES,
+              "255-bone rig must build cleanly");
+
+      std::vector<Matrix4x4> outMax(Resources::MAX_NUM_SKELETAL_NODES);
+      require(maxRig->solve(source.world.data(), source.world.size(), outMax.data()),
+              "255-bone rig must solve");
+      const Vec3 tip = position(outMax[Resources::MAX_NUM_SKELETAL_NODES - 1]);
+      require(distance(tip, Vec3(0.f, 100.f + float(Resources::MAX_NUM_SKELETAL_NODES - 1), 0.f)) <= 1e-2,
+              "255-bone rig last bone position matches bind chain");
+    }
+
+    // (h) dual-quaternion skinning palette encoding & exact GLSL vertex-origin-shifted DQS math
+    {
+      auto mulMat4x3 = [](const Matrix4x4& m, const Vec3& p) -> Vec3 {
+        return {
+          m.at(0,0)*p.x + m.at(1,0)*p.y + m.at(2,0)*p.z + m.at(3,0),
+          m.at(0,1)*p.x + m.at(1,1)*p.y + m.at(2,1)*p.z + m.at(3,1),
+          m.at(0,2)*p.x + m.at(1,2)*p.y + m.at(2,2)*p.z + m.at(3,2),
+          };
+        };
+      struct Q4 { float x, y, z, w; };
+      auto dqsDual = [](const Vec3& v, const Q4& q) -> Q4 {
+        return {
+          0.5f*(v.x*q.w + v.y*q.z - v.z*q.y),
+          0.5f*(v.y*q.w + v.z*q.x - v.x*q.z),
+          0.5f*(v.z*q.w + v.x*q.y - v.y*q.x),
+          -0.5f*(v.x*q.x + v.y*q.y + v.z*q.z),
+          };
+        };
+      auto dqsRotate = [](const Q4& q, const Vec3& v) -> Vec3 {
+        const Vec3 qv(q.x, q.y, q.z);
+        const Vec3 t = IkMath::cross(qv, v) + v*q.w;
+        return v + IkMath::cross(qv, t)*2.f;
+        };
+      auto evalDqs = [&](const Matrix4x4 m[4], const Vec3 posLocal[4], const float w[4],
+                         const Vec3& restNormal, Vec3& outNormal, bool& outUsedDqs) -> Vec3 {
+        Vec3 t[4];
+        for(int k=0; k<4; ++k)
+          t[k] = mulMat4x3(m[k], posLocal[k]);
+        const Q4 r0 = {m[0].at(0,3), m[0].at(1,3), m[0].at(2,3), m[0].at(3,3)};
+        const float r0Len2 = r0.x*r0.x + r0.y*r0.y + r0.z*r0.z + r0.w*r0.w;
+        if(r0Len2 <= 2.5f) {
+          outUsedDqs = false;
+          outNormal  = restNormal;
+          return t[0]*w[0] + t[1]*w[1] + t[2]*w[2] + t[3]*w[3];
+          }
+        outUsedDqs = true;
+        Q4 q[4];
+        for(int k=0; k<4; ++k)
+          q[k] = {0.5f*m[k].at(0,3), 0.5f*m[k].at(1,3), 0.5f*m[k].at(2,3), 0.5f*m[k].at(3,3)};
+        if(w[0] >= 0.9999f) {
+          outNormal = dqsRotate(q[0], restNormal);
+          return t[0];
+          }
+        float ws[4] = {w[0], w[1], w[2], w[3]};
+        for(int k=1; k<4; ++k)
+          if(q[0].x*q[k].x + q[0].y*q[k].y + q[0].z*q[k].z + q[0].w*q[k].w < 0.f)
+            ws[k] = -ws[k];
+        Q4 qr = {0,0,0,0}, qd = {0,0,0,0};
+        for(int k=0; k<4; ++k) {
+          qr.x += q[k].x*ws[k]; qr.y += q[k].y*ws[k]; qr.z += q[k].z*ws[k]; qr.w += q[k].w*ws[k];
+          if(k>0) {
+            const Q4 dk = dqsDual(t[k]-t[0], q[k]);
+            qd.x += dk.x*ws[k]; qd.y += dk.y*ws[k]; qd.z += dk.z*ws[k]; qd.w += dk.w*ws[k];
+            }
+          }
+        const float qLen2 = qr.x*qr.x + qr.y*qr.y + qr.z*qr.z + qr.w*qr.w;
+        const float invL2 = 1.f/qLen2;
+        const float invL  = std::sqrt(invL2);
+        const Q4 qNorm = {qr.x*invL, qr.y*invL, qr.z*invL, qr.w*invL};
+        outNormal = dqsRotate(qNorm, restNormal);
+        const Vec3 qrv(qr.x, qr.y, qr.z), qdv(qd.x, qd.y, qd.z);
+        const Vec3 off = (qdv*qr.w - qrv*qd.w + IkMath::cross(qrv, qdv))*(2.f*invL2);
+        return t[0] + off;
+        };
+
+      // Two-bone cylinder along +Y with random turned bind frames (assigned by Skel)
+      const std::vector<Joint> dqsJoints = {
+        {"base", -1, {0,  0, 0}},
+        {"tip",   0, {0, 30, 0}},
+        };
+      const Skel dqsSkel(dqsJoints);
+      RenderRigSpec dqsSpec;
+      dqsSpec.name       = "DQS_TEST";
+      dqsSpec.skeleton   = "DQS.MDH";
+      dqsSpec.source     = "SRC.MDH";
+      dqsSpec.rootBone   = "base";
+      dqsSpec.rootSource = "BIP01 PELVIS";
+      dqsSpec.bones.push_back({"base", "BIP01 PELVIS", IkMath::Quat()});
+      dqsSpec.bones.push_back({"tip",  "",             IkMath::Quat()});
+      auto dqsRig = RenderRig::build(dqsSpec, dqsSkel.hierarchy(), source.hierarchy());
+      require(dqsRig!=nullptr, "DQS test rig builds");
+
+      // 1) Pure 150-deg twist about +Y at 10 km from world origin: DQS preserves exact cylinder radius (10.0 cm),
+      //    whereas LBS collapses to 10 * cos(75 deg) = 2.59 cm (74% candy-wrapper shrinkage!).
+      const Vec3 worldFar(1000000.f, 50000.f, -800000.f);
+      const Vec3 pRest(10.f, 15.f, 0.f);
+      const Vec3 nRest(1.f, 0.f, 0.f);
+      const Matrix4x4 invBind0 = inverse(dqsSkel.world[0]);
+      const Matrix4x4 invBind1 = inverse(dqsSkel.world[1]);
+      const Vec3 pLocal[4] = {apply(invBind0, pRest), apply(invBind1, pRest), Vec3(), Vec3()};
+      const float w50[4] = {0.5f, 0.5f, 0.f, 0.f};
+
+      Matrix4x4 pose[2], gpu[2];
+      pose[0] = placed(worldFar + position(dqsSkel.world[0]), dqsSkel.world[0]);
+      pose[1] = placed(worldFar + position(dqsSkel.world[1]), turn({0,1,0}, 150.f) * dqsSkel.world[1]);
+      dqsRig->encodeDqsPalette(pose, 2, gpu);
+
+      // Verify sentinel row-3 norm == 4.0 and clean affine fallback when row 3 == (0,0,0,1)
+      for(int i=0; i<2; ++i) {
+        const float r2 = gpu[i].at(0,3)*gpu[i].at(0,3) + gpu[i].at(1,3)*gpu[i].at(1,3) +
+                         gpu[i].at(2,3)*gpu[i].at(2,3) + gpu[i].at(3,3)*gpu[i].at(3,3);
+        require(std::abs(r2 - 4.f) < 1e-4f, "encoded DQS row3 has squared norm 4");
+        }
+      Matrix4x4 m4[4] = {gpu[0], gpu[1], gpu[0], gpu[0]};
+      Vec3 nOut;
+      bool usedDqs = false;
+      const Vec3 pOut = evalDqs(m4, pLocal, w50, nRest, nOut, usedDqs);
+      require(usedDqs, "encoded palette triggers DQS path");
+      const Vec3 rel = pOut - worldFar;
+      const double radius = std::sqrt(double(rel.x)*rel.x + double(rel.z)*rel.z);
+      require(std::abs(radius - 10.0) < 0.25,
+              "DQS preserves radius at 150-deg twist 10 km from origin (got r=" + std::to_string(radius) +
+              ", rel=(" + std::to_string(rel.x) + "," + std::to_string(rel.y) + "," + std::to_string(rel.z) + "))");
+      require(std::abs(rel.y - 15.0) < 0.25,
+              "DQS preserves axial height during pure twist (got y=" + std::to_string(rel.y) + ")");
+
+      // High-precision check at 500 m (typical Khorinis world range): < 0.1 mm error
+      const Vec3 worldMid(50000.f, 2000.f, -40000.f);
+      Matrix4x4 poseMid[2], gpuMid[2];
+      poseMid[0] = placed(worldMid + position(dqsSkel.world[0]), dqsSkel.world[0]);
+      poseMid[1] = placed(worldMid + position(dqsSkel.world[1]), turn({0,1,0}, 150.f) * dqsSkel.world[1]);
+      dqsRig->encodeDqsPalette(poseMid, 2, gpuMid);
+      Matrix4x4 m4Mid[4] = {gpuMid[0], gpuMid[1], gpuMid[0], gpuMid[0]};
+      Vec3 nMid;
+      bool usedMid = false;
+      const Vec3 pMid = evalDqs(m4Mid, pLocal, w50, nRest, nMid, usedMid);
+      const Vec3 relMid = pMid - worldMid;
+      const double radMid = std::sqrt(double(relMid.x)*relMid.x + double(relMid.z)*relMid.z);
+      require(usedMid && std::abs(radMid - 10.0) < 1e-2 && std::abs(relMid.y - 15.0) < 1e-2,
+              "DQS preserves exact radius at 150-deg twist at 500 m (got r=" + std::to_string(radMid) + ")");
+      const Vec3 expectedN = apply(turn({0,1,0}, 75.f), nRest);
+      require(distance(nMid, expectedN) < 1e-3,
+              "DQS rotates normal by half the twist angle (got (" + std::to_string(nMid.x) + "," +
+              std::to_string(nMid.y) + "," + std::to_string(nMid.z) + "), expected (" +
+              std::to_string(expectedN.x) + "," + std::to_string(expectedN.y) + "," +
+              std::to_string(expectedN.z) + "))");
+
+      // 2) Antipodal quaternion continuity: flipping row 3 sign of bone 1 must give the exact same position & normal
+      Matrix4x4 gpuFlipped = gpu[1];
+      for(int c=0; c<4; ++c)
+        gpuFlipped.set(c, 3, -gpuFlipped.at(c, 3));
+      Matrix4x4 m4Flip[4] = {gpu[0], gpuFlipped, gpu[0], gpu[0]};
+      Vec3 nOutFlip;
+      bool usedFlip = false;
+      const Vec3 pOutFlip = evalDqs(m4Flip, pLocal, w50, nRest, nOutFlip, usedFlip);
+      require(usedFlip && distance(pOutFlip, pOut) < 1e-3 && distance(nOutFlip, nOut) < 1e-4,
+              "DQS antipodal sign flip produces identical position and normal");
+
+      // 3) Unencoded affine palette (row 3 = 0,0,0,1) falls back cleanly to classic LBS
+      Matrix4x4 m4Lbs[4] = {pose[0], pose[1], pose[0], pose[0]};
+      Vec3 nLbs;
+      bool usedLbsDqs = true;
+      const Vec3 pLbs = evalDqs(m4Lbs, pLocal, w50, nRest, nLbs, usedLbsDqs);
+      require(!usedLbsDqs, "unencoded affine matrices fall back to LBS");
+      const Vec3 relLbs = pLbs - worldFar;
+      const double radLbs = std::sqrt(double(relLbs.x)*relLbs.x + double(relLbs.z)*relLbs.z);
+      require(radLbs < 3.0, "LBS fallback exhibits expected linear midpoint on 150-deg twist");
+
+      // 4) Uniform NPC scale (1.2x) is preserved identically by vertex-origin-shifted DQS
+      Matrix4x4 scaleM;
+      scaleM.identity();
+      scaleM.scale(1.2f, 1.2f, 1.2f);
+      Matrix4x4 poseScaled[2] = {scaleM * dqsSkel.world[0], scaleM * turn({0,1,0}, 90.f) * dqsSkel.world[1]};
+      Matrix4x4 gpuScaled[2];
+      dqsRig->encodeDqsPalette(poseScaled, 2, gpuScaled);
+      Matrix4x4 m4Scaled[4] = {gpuScaled[0], gpuScaled[1], gpuScaled[0], gpuScaled[0]};
+      Vec3 nScaled;
+      bool usedScaled = false;
+      const Vec3 pScaled = evalDqs(m4Scaled, pLocal, w50, nRest, nScaled, usedScaled);
+      const double radScaled = std::sqrt(double(pScaled.x)*pScaled.x + double(pScaled.z)*pScaled.z);
+      require(usedScaled && std::abs(radScaled - 12.0) < 1e-2 && std::abs(pScaled.y - 18.0) < 1e-2,
+              "DQS preserves uniform NPC scale on blended joints");
+    }
 
     std::cout << "render rig test: " << assertions << " assertions passed (worst repeat " << worst << ", "
               << reached << " legs reached, " << stretched << " stretched)\n";

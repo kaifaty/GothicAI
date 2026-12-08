@@ -1,0 +1,41 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:chapter",
+      "theme_id": "gothic:default",
+      "title": "Chapter",
+      "back_tex": "MENU_INGAME.TGA",
+      "bounds": { "x": 0, "y": 0, "w": 1920, "h": 1080, "coord_mode": "logical_px" },
+      "flags": ["OVERTOP", "EXCLUSIVE"],
+      "pause_game": true,
+      "exclusive": true,
+      "root": [
+        {
+          "id": "chapter_back",
+          "kind": "image",
+          "texture": "MENU_INGAME.TGA",
+          "bind": "chapter.back",
+          "rect": { "x": 460, "y": 240, "w": 1000, "h": 600, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "chapter_title",
+          "kind": "text",
+          "bind": "chapter.title",
+          "font": "engine_font.json",
+          "align": "center",
+          "rect": { "x": 500, "y": 300, "w": 920, "h": 64, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "chapter_subtitle",
+          "kind": "text",
+          "bind": "chapter.subtitle",
+          "font": "engine_font.json",
+          "align": "center",
+          "wrap": true,
+          "flags": ["MULTILINE"],
+          "rect": { "x": 500, "y": 400, "w": 920, "h": 160, "coord_mode": "logical_px" }
+        }
+      ]
+    }
+  ]
+}

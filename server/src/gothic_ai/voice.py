@@ -23,6 +23,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 from .game import GameError, GameLink
+from .gamedata import session_language
 from .journal import Journal
 from .protocol import (
     ChatStatus,
@@ -89,17 +90,18 @@ class AsrClient:
     async def open(
         self,
         rate: int,
-        lang: str = "ru",
+        lang: str | None = None,
         on_partial: PartialCallback | None = None,
         hints: list[str] | None = None,
     ) -> AsrSession:
         """Start an utterance: feed audio as it is recorded, then `finish` or `cancel` it."""
         await self._lock.acquire()
-        session = AsrSession(self, rate, lang, on_partial, hints)
+        language = lang or session_language()
+        session = AsrSession(self, rate, language, on_partial, hints)
         await session.begin()
         return session
 
-    async def recognize(self, pcm: bytes, rate: int, lang: str = "ru") -> Recognized:
+    async def recognize(self, pcm: bytes, rate: int, lang: str | None = None) -> Recognized:
         session = await self.open(rate, lang)
         await session.feed(pcm)
         return await session.finish()
@@ -289,7 +291,7 @@ class VoiceInput:
         source: AudioSource,
         asr: AsrClient,
         *,
-        lang: str = "ru",
+        lang: str | None = None,
         journal: Journal | None = None,
         files: bool = False,
         player_face: bool = True,

@@ -2,10 +2,10 @@
 
 #include <charconv>
 #include <cstdint>
-#include <cctype>
 #include <type_traits>
 
 #include "utils/string_frm.h"
+#include "utils/utf8.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/objects/item.h"
@@ -26,30 +26,16 @@
 #include "graphics/mesh/eyeblink.h"
 #include "camera.h"
 #include "gothic.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "settings.h"
 
 static bool startsWith(std::string_view str, std::string_view needle) {
-  if(needle.size()>str.size())
-    return false;
-  for(size_t i=0; i<needle.size(); ++i) {
-    int n = std::tolower(needle[i]);
-    int s = std::tolower(str   [i]);
-    if(n!=s)
-      return false;
-    }
-  return true;
+  return needle.size()<=str.size() && GothicText::commonIdentifierPrefix(str,needle).size()==needle.size();
   }
 
 static bool compareNoCase(std::string_view sa, std::string_view sb) {
-  if(sa.size()!=sb.size())
-    return false;
-  for(size_t i=0; i<sa.size(); ++i) {
-    int a = std::tolower(sa[i]);
-    int b = std::tolower(sb[i]);
-    if(a!=b)
-      return false;
-    }
-  return true;
+  return sa.size()==sb.size() && startsWith(sa,sb);
   }
 
 template<class T>
@@ -79,6 +65,13 @@ Marvin::Marvin() {
   cmd = std::vector<Cmd>{
     {"census",                     C_Census},
     {"playvideo %s",               C_PlayVideo},
+    {"mod list",                   C_ModList},
+    {"mod reload",                 C_ModReload},
+    {"mod disable %s",             C_ModDisable},
+    {"mod enable %s",              C_ModEnable},
+    {"mod craft %s",               C_ModCraft},
+    {"mod panel %s",               C_ModPanel},
+    {"mod hub",                    C_ModHub},
     // gdb-like commands
     {"p %v",                       C_PrintVar},
     // similar to "Marvin Helper" https://steamcommunity.com/sharedfiles/filedetails/?id=2847617433
@@ -143,7 +136,8 @@ Marvin::Marvin() {
     {"toggle wayboxes",            C_Invalid},
     {"toggle waynet",              C_Invalid},
     {"version",                    C_Invalid},
-    {"zstartrain",                 C_Invalid},
+    {"zstartrain",                 C_StartRain},
+    {"zstoprain",                  C_StopRain},
     {"zstartsnow",                 C_Invalid},
     {"ztimer multiplyer %f",       C_TimeMultiplyer},
     {"ztimer realtime",            C_TimeRealtime},
@@ -203,6 +197,10 @@ Marvin::Marvin() {
     {"toggle bump_reactions",     C_ToggleBumpReactions},
     {"toggle wall_reach",         C_ToggleWallReach},
     {"toggle wall_stop",          C_ToggleWallStop},
+    {"toggle high_fall_ragdoll",  C_ToggleHighFallRagdoll},
+    {"toggle traversal",          C_ToggleTraversal},
+    {"toggle parkour_skillpacks", C_ToggleParkourSkillpacks},
+    {"toggle motion_matching",    C_ToggleMotionMatching},
     {"toggle furniture_parts",    C_ToggleFurnitureParts},
     {"toggle physics_noise",      C_TogglePhysicsNoise},
     {"toggle destruction",        C_ToggleDestruction},
@@ -353,6 +351,98 @@ bool Marvin::exec(std::string_view v) {
     case C_PlayVideo:
       Gothic::inst().onVideo(ret.argv[0],true);
       return true;
+    case C_ModList: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr || !mh->hasMods()) {
+        print("No mods loaded");
+        return true;
+        }
+      for(const auto& s : mh->statuses()) {
+        std::string line = s.id + "@" + s.version + (s.enabled ? " [ON]" : " [OFF]") +
+                           " schema=" + std::to_string(s.stateSchema) +
+                           " faults=" + std::to_string(s.faultCount) +
+                           " mem=" + std::to_string(s.liveBytes/1024u) + "KiB";
+        if(!s.lastError.empty())
+          line += " err=" + s.lastError;
+        print(line);
+        }
+      return true;
+      }
+    case C_ModReload: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr || !mh->hasMods()) {
+        print("No mods loaded");
+        return false;
+        }
+      Gothic::inst().onCloseModPanel();
+      Gothic::inst().onClearModHud("");
+      std::string report;
+      const bool ok = mh->reloadScripts(report);
+      if(ok)
+        Gothic::inst().onModCatalogChanged();
+      print(report);
+      return ok;
+      }
+    case C_ModDisable:
+    case C_ModEnable: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr) {
+        print("Mod host unavailable");
+        return false;
+        }
+      const bool en = (ret.cmd.type==C_ModEnable);
+      if(!mh->setModEnabled(ret.argv[0], en)) {
+        print("Unknown mod: " + std::string(ret.argv[0]));
+        return false;
+        }
+      if(!en)
+        Gothic::inst().onClearModHud(ret.argv[0]);
+      print(std::string(ret.argv[0]) + (en ? ": enabled" : ": disabled"));
+      return true;
+      }
+    case C_ModCraft: {
+      World* world  = Gothic::inst().world();
+      Npc*   player = Gothic::inst().player();
+      auto*  mh     = world ? world->modHost() : nullptr;
+      if(world==nullptr || player==nullptr || mh==nullptr) {
+        print("No active world/player/mods");
+        return false;
+        }
+      modkit::RealWorldAdapter adapter(*world);
+      const auto res = mh->craftRecipe(adapter, player->entityId(), modkit::EntityId{}, ret.argv[0]);
+      if(res.ok) {
+        print("Crafted " + std::string(ret.argv[0]));
+        return true;
+        }
+      print("Craft failed: " + res.error);
+      return false;
+      }
+    case C_ModPanel: {
+      World* world  = Gothic::inst().world();
+      Npc*   player = Gothic::inst().player();
+      auto*  mh     = world ? world->modHost() : nullptr;
+      if(world==nullptr || player==nullptr || mh==nullptr) {
+        print("No active world/player/mods");
+        return false;
+        }
+      modkit::RealWorldAdapter adapter(*world);
+      mh->dispatchOpenPanel(adapter, ret.argv[0], player->entityId());
+      return true;
+      }
+    case C_ModHub: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr || !mh->hasMods()) {
+        print("No mods loaded");
+        return false;
+        }
+      modkit::RealWorldAdapter adapter(*world);
+      mh->openModHub(adapter);
+      return true;
+      }
     case C_None:
       return true;
     case C_Incomplete:
@@ -364,6 +454,22 @@ bool Marvin::exec(std::string_view v) {
         pl->changeAttribute(ATR_HITPOINTS,pl->attribute(ATR_HITPOINTSMAX),false);
         }
       return true;
+      }
+    case C_StartRain: {
+      if(auto w = Gothic::inst().world()) {
+        w->setRain(1.f);
+        print("rain: on");
+        return true;
+        }
+      return false;
+      }
+    case C_StopRain: {
+      if(auto w = Gothic::inst().world()) {
+        w->setRain(0.f);
+        print("rain: off");
+        return true;
+        }
+      return false;
       }
     case C_CheatGod: {
       auto& fnt = Resources::font(1.0);
@@ -695,6 +801,18 @@ bool Marvin::exec(std::string_view v) {
     case C_ToggleWallStop:
       Settings::setI("GAME","wall_stop",Settings::getI("GAME","wall_stop")==0 ? 1 : 0);
       return true;
+    case C_ToggleHighFallRagdoll:
+      Settings::setI("GAME","high_fall_ragdoll",Settings::getI("GAME","high_fall_ragdoll")==0 ? 1 : 0);
+      return true;
+    case C_ToggleTraversal:
+      Settings::setI("GAME","traversal",Settings::getI("GAME","traversal")==0 ? 1 : 0);
+      return true;
+    case C_ToggleParkourSkillpacks:
+      Settings::setI("GAME","parkour_skillpacks",Settings::getI("GAME","parkour_skillpacks")==0 ? 1 : 0);
+      return true;
+    case C_ToggleMotionMatching:
+      Settings::setI("GAME","motion_matching",Settings::getI("GAME","motion_matching")==0 ? 1 : 0);
+      return true;
     case C_ToggleFurnitureParts:
       Settings::setI("GAME","furniture_parts",Settings::getI("GAME","furniture_parts")==0 ? 1 : 0);
       return true;
@@ -975,18 +1093,10 @@ std::string_view Marvin::completeInstanceName(std::string_view inp, bool& fullwo
       fullword = true;
       return;
       }
-    if(name.size()>match.size())
-      name = name.substr(0,match.size());
-    for(size_t i=0; i<name.size(); ++i) {
-      int n = std::tolower(name [i]);
-      int m = std::tolower(match[i]);
-      if(m!=n) {
-        name     = name.substr(0,i);
-        fullword = false;
-        break;
-        }
-      }
-    match = name;
+    const auto prefix = GothicText::commonIdentifierPrefix(name,match);
+    if(prefix.size()<std::min(name.size(),match.size()))
+      fullword = false;
+    match = prefix;
     };
   for(const auto& npc:catalog->identities.npcs) consider(npc.name);
   for(const auto& item:catalog->identities.items) consider(item.name);

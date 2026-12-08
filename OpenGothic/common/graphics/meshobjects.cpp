@@ -10,6 +10,7 @@
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/attachbinder.h"
 #include "graphics/mesh/protomesh.h"
+#include "gltfmesh.h"
 
 #include "visualobjects.h"
 #include "worldchunksruntime.h"
@@ -42,7 +43,10 @@ MeshObjects::Item MeshObjects::implGet(const StaticMesh &mesh, const StaticMesh:
       Tempest::Log::e("texture not found: \"",s.texName,"\"");
     return MeshObjects::Item();
     }
-  return parent->get(mesh,mat,s.iboOffset,s.iboLength,staticDraw);
+  const uint32_t subIndex = (&s >= mesh.sub.data() && &s < mesh.sub.data() + mesh.sub.size())
+                                ? uint32_t(&s - mesh.sub.data())
+                                : uint32_t(-1);
+  return parent->get(mesh,mat,s.iboOffset,s.iboLength,staticDraw,subIndex);
   }
 
 const Tempest::Texture2d *MeshObjects::solveTex(const Tempest::Texture2d *def, std::string_view format, int32_t v, int32_t c) {
@@ -64,9 +68,10 @@ void MeshObjects::Mesh::setPose(const Tempest::Matrix4x4& obj, const Pose &p) {
   setPose(obj,p.transform());
   }
 
-void MeshObjects::Mesh::setPose(const Tempest::Matrix4x4& obj, const Tempest::Matrix4x4* bones) {
+void MeshObjects::Mesh::setPose(const Tempest::Matrix4x4& obj, const Tempest::Matrix4x4* bones,
+                                const Tempest::Matrix4x4* animBones) {
   if(anim!=nullptr)
-    anim->set(bones);
+    anim->set(animBones!=nullptr ? animBones : bones);
   implSetObjMatrix(obj,bones);
   }
 
@@ -94,6 +99,32 @@ void MeshObjects::Mesh::setVisible(bool visible) {
     sub[i].setVisible(visible);
   }
 
+void MeshObjects::Mesh::setHeadPartVisible(const GltfHeadMesh& head, std::string_view partName, bool visible) {
+  size_t pFirst = 0, pEnd = 0;
+  for(const auto& part : head.parts) {
+    if(part.name == partName) {
+      pFirst = part.firstVertex;
+      pEnd   = pFirst + part.vertexCount;
+      break;
+      }
+    }
+  if(pFirst >= pEnd || head.renderVertexIds.empty())
+    return;
+  for(size_t i = 0; i < subCount; ++i) {
+    const auto [rFirst, rEnd] = sub[i].vertexRange();
+    bool matches = false;
+    for(uint32_t rv = rFirst; rv < rEnd && rv < head.renderVertexIds.size(); ++rv) {
+      const uint32_t lv = head.renderVertexIds[rv];
+      if(lv == UINT32_MAX)
+        continue;
+      matches = (lv >= pFirst && lv < pEnd);
+      break;
+      }
+    if(matches)
+      sub[i].setVisible(visible);
+    }
+  }
+
 void MeshObjects::Mesh::setDeformation(const std::vector<Tempest::Vec4>& vertices) {
   for(size_t i=0;i<subCount;++i)
     sub[i].setDeformation(vertices);
@@ -109,6 +140,11 @@ void MeshObjects::Mesh::setPartDeformation(const std::vector<Tempest::Vec4>& ver
       sub[i].setDeformation(nullptr,0,0,0,0); else
       sub[i].setDeformation(vertices.data()+size_t(first)*2,end-first,first,changedFirst,changedEnd);
     }
+  }
+
+void MeshObjects::Mesh::setWrinkles(const Tempest::Vec4& weights) {
+  for(size_t i=0;i<subCount;++i)
+    sub[i].setWrinkles(weights);
   }
 
 void MeshObjects::Mesh::startMMAnim(std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly) {
@@ -137,13 +173,15 @@ VisualObjects::MorphSample MeshObjects::Mesh::morphSample(std::string_view anim,
   return {};
   }
 
-Bounds MeshObjects::Mesh::bounds() const {
-  if(nodesCount()==0)
-    return Bounds();
+void MeshObjects::Mesh::updateBounds() {
+  if(nodesCount()==0) {
+    cachedBounds = Bounds();
+    return;
+    }
   auto b = node(0).bounds();
   for(size_t i=1; i<nodesCount(); ++i)
     b.assign(b,node(i).bounds());
-  return b;
+  cachedBounds = b;
   }
 
 const PfxEmitterMesh* MeshObjects::Mesh::toMeshEmitter() const {
@@ -174,6 +212,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh, int32_t vers
       n.position.identity();
       cpuSub.push_back(std::move(n));
       }
+    updateBounds();
     return;
     }
   sub.reset(new Item[mesh.sub.size()]);
@@ -188,6 +227,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh, int32_t vers
     sub[subCount] = std::move(it);
     ++subCount;
     }
+  updateBounds();
   }
 
 MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh,
@@ -204,6 +244,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh,
       n.position.identity();
       cpuSub.push_back(std::move(n));
       }
+    updateBounds();
     return;
     }
   sub.reset(new Item[mesh.sub.size()]);
@@ -215,6 +256,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh,
     sub[subCount] = std::move(it);
     ++subCount;
     }
+  updateBounds();
   }
 
 MeshObjects::Mesh::Mesh(MeshObjects& owner, const ProtoMesh& mesh,
@@ -244,6 +286,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const ProtoMesh& mesh,
         n.position.identity();
         cpuSub.push_back(std::move(n));
         }
+    updateBounds();
     return;
     }
   const size_t skinnedCount = mesh.skinedNodesCount();
@@ -282,6 +325,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const ProtoMesh& mesh,
       }
     }
 
+  updateBounds();
   if(mesh.morph.size()>0)
     startMMAnim(mesh.morph[0].name,1,uint64_t(-1));
   }
@@ -299,6 +343,7 @@ MeshObjects::Mesh &MeshObjects::Mesh::operator =(MeshObjects::Mesh &&other) {
   std::swap(textureOwnerSpatial, other.textureOwnerSpatial);
   std::swap(textureOwnerAnchor, other.textureOwnerAnchor);
   std::swap(textureOwnerReach, other.textureOwnerReach);
+  std::swap(cachedBounds, other.cachedBounds);
   return *this;
   }
 

@@ -16,6 +16,7 @@ automatically; to update one, copy the needed parts of a newer upstream version 
 | `rapidjson/` | https://github.com/Tencent/rapidjson | f54b0e47a08782a6131cc3d60f94d038fa6e0a51 (v1.1.0) | MIT | everything but `include/` (header-only) |
 | `cgltf/` | https://github.com/jkuhlmann/cgltf | 360db1a95480fe102ae9c69b27c5d101167ff5ba (v1.15) | MIT | everything but `cgltf.h` and `LICENSE` (single-header GLB parser) |
 | `TinySoundFont/` | https://github.com/schellingb/TinySoundFont | 92a8f0e9fe3c98358be7d8564db21fc4b1142d04 | MIT | `examples/`, `sfotool/` |
+| `luau/` | https://github.com/luau-lang/luau | 3d91c9d5c280c95bfc4be63aac46012cf861d394 (0.748) | MIT (`LICENSE.txt`, `lua_LICENSE.txt`) | everything except `Common/`, `Ast/`, `Bytecode/`, `Compiler/`, `VM/` and licenses (`Analysis/`, `CodeGen/`, `CLI/`, `Config/`, `Inliner/`, `Require/`, `extern/`, `tests/`, `bench/`, `fuzz/`, `tools/` omitted); local minimal CMake builds the five static libraries |
 | `edd-dbg/`, `miniz/` | as in upstream OpenGothic | — | see the directories | — |
 
 Git metadata of the libraries (`.git`, `.github`, `.gitmodules`, `.gitignore`) was not copied.
@@ -33,6 +34,12 @@ retained in `BulletCompat.LICENSE`; the Jolt library and its existing code retai
 ## Local changes
 
 Keep these when updating a library from upstream.
+
+- Tempest dispatches committed UTF-8 text separately from physical keys through Cocoa, XIM and
+  Win32. Widget editing and undo preserve complete encoded characters. The text codec validates
+  UTF-8, supports supplementary characters and handles unpaired UTF-16 surrogates. The Metal
+  swapchain attaches its render view beneath the Cocoa text input client so resizing and focus
+  changes preserve the native responder throughout the window's lifetime.
 
 - `meshoptimizer/src/simplifier.cpp`: test edge collapses for flips and zero area in double precision in the original coordinates. Normalizing positions in single precision can change the winding of thin triangles and hide collinearity on regular terrain grids.
 - `meshoptimizer/src/{meshoptimizer.h,simplifier.cpp}`: expose the positional quadric error of attribute-ranked collapses. The cluster LOD path supplies attribute weights in world units, evaluates the mean squared attribute residual, and can require all wedges of a collapse to retain their discrete tags.

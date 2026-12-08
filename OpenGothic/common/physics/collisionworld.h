@@ -31,7 +31,7 @@ struct MeleeBodyCapsule;
 struct MeleeShadowBody;
 struct MeleeBladeContact;
 class PhysicsHost;
-namespace JPH { class PhysicsSystem; class GroupFilter; }
+namespace JPH { class PhysicsSystem; class GroupFilter; class JobSystem; }
 namespace RagdollBrace { struct Contacts; }
 
 class CollisionWorld final {
@@ -134,6 +134,13 @@ class CollisionWorld final {
         Tempest::Matrix4x4  itemRestTransform;
         uint64_t            itemWakeUntilStep = 0;
         bool                itemRecovered = false;
+        bool                itemRestValid = false;
+        bool                itemSyncedSleeping = false;
+        bool                hasLastTransform = false;
+        JPH::Vec3           lastPosition = JPH::Vec3::sZero();
+        JPH::Quat           lastRotation = JPH::Quat::sIdentity();
+        size_t              movedLandscapeSlot = size_t(-1);
+        size_t              movedCharacterSlot = size_t(-1);
 
       friend class CollisionWorld;
       friend class DynamicBody;
@@ -185,6 +192,7 @@ class CollisionWorld final {
         void setPosition(const Tempest::Vec3& feet);
         void setDiagnosticsEnabled(bool enabled);
         bool diagnostics(CharacterVirtualDiagnostics& out) const;
+        bool hasDynamicSupport() const;
 
       private:
         struct Impl;
@@ -196,8 +204,10 @@ class CollisionWorld final {
     std::unique_ptr<VirtualCharacter> createVirtualCharacter(float radius, float height, const Tempest::Vec3& feet);
     // A character a new body of debris appeared around passes that body until they separate.
     void passCharacterOverlaps(const CollisionBody& body);
+    bool hasDynamicCharacterSupport() const;
 
-    void tick(uint64_t dt);
+    void tick(uint64_t dt, bool deferCloth = false);
+    void finishCloth();
     // Stage-0 cost probe. All entry points require OPENGOTHIC_MELEE_BENCH.
     void configureMeleeBench(int substeps);
     void updateMeleeBlade(const Npc* owner, const Tempest::Matrix4x4& hand, float lengthCm);
@@ -263,10 +273,22 @@ class CollisionWorld final {
     void updateAabbs() const {}
     void touchAabbs() const {}
 
+    struct FloorHitCache {
+      Tempest::Vec3 from = {};
+      float         maxDy = 0.f;
+      JPH::BodyID   bodyId;
+      const void*   shape = nullptr;
+      double        bodyPos[3] = {};
+      float         bodyRot[4] = {};
+      bool          valid = false;
+      };
+    bool hasFloorBelowCached(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache) const;
+
     // Accepted capsule contacts: support, outward normal, world point and support point velocity (cm/s).
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
     bool hasCollision(const JPH::Shape* shape, const Tempest::Vec3& center, Tempest::Vec3& normal, Interactive*& vob,
                       const CapsuleContact& contact = {}) const;
+    bool capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::Vec3& firstCenter, const Tempest::Vec3& lastCenter) const;
 
     // Diagnostic: every contact of the body's own shape at its current pose,
     // including separated ones within marginCm. Depth is positive when penetrating.
@@ -348,10 +370,17 @@ class CollisionWorld final {
                                                const Tempest::Matrix4x4* worldPose, size_t numBones,
                                                const Tempest::Matrix4x4& objectMatrix);
     size_t bodyCount() const;
+    uint32_t activeRigidBodyCount() const;
+    void visitActiveBodies(const std::function<void(CollisionBody&)>& f) const;
     JPH::Shape::Stats staticCollisionStats() const;
     float stepMilliseconds() const;
     uint64_t rayCount() const;
     uint64_t simulationStep() const;
+    uint64_t geometryEpoch() const;
+    void     bumpGeometryEpoch();
+    uint64_t landscapeStaticEpoch() const;
+    bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
+    void     setReadOnlyQueries(bool enabled, bool parallel = true);
 
     struct StaticTriangle {
       Tempest::Vec3 vertices[3]; // world metres, including the native shape's scale
@@ -380,7 +409,7 @@ class CollisionWorld final {
                  bool movable, bool sensor, float mass, bool startSleeping = false);
     void removeBody(CollisionBody& body);
     struct BuoyancyBody;
-    template<class F> void forEachBuoyancyBody(F&& callback) const;
+    template<class F> void forEachBuoyancyBody(F&& callback, bool skipKinematic = false) const;
     void restoreRagdollBuoyancy(Ragdoll& rig);
     void prepareBuoyancy(std::vector<PhysicsNoise>& splashes);
     void applyBuoyancyStep(float seconds);
@@ -397,6 +426,7 @@ class CollisionWorld final {
     void fillMaterial(QueryResult& result, const JPH::Shape& shape, JPH::SubShapeID subShape) const;
     void fillRagdoll(QueryResult& result, JPH::BodyID body) const;
     JPH::PhysicsSystem& physicsSystem();
+    JPH::JobSystem& jobSystem();
     friend class ClothContractDriver;
     friend class RagdollBraceContract;
     // A braced rig's touches (collisionworld_brace.cpp); null stops them. Main thread, outside Update.
@@ -409,6 +439,12 @@ class CollisionWorld final {
     std::unique_ptr<Impl> impl;
     std::vector<CollisionBody*> bodies;
     std::vector<DynamicBody*> rigid;
+    std::vector<DynamicBody*> rigidItems;
+    std::vector<DynamicBody*> rigidFragments;
+    std::vector<JPH::BodyID> itemSyncIds;
+    bool itemsRecoveryDirty = true;
+    bool rigidItemsSyncDirty = true;
+    bool anyBuoyancyWet = false;
     std::vector<Ragdoll*> ragdolls;
     uint32_t nextRagdollGroup = 1;
     // Disjoint from ragdoll groups: a ragdoll's filter table drops equal IDs with another filter.

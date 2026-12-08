@@ -3,6 +3,7 @@
 #include "programdata.h"
 #include "storygraph/bytecode.h"
 #include "storygraph/exec.h"
+#include "utils/utf8.h"
 #include "world/npcactivityprobe.h"
 #include <rapidjson/document.h>
 #include <iostream>
@@ -168,6 +169,21 @@ void checkOverrides() {
   }
 
 void checkNestedStoryPrograms() {
+  asset::ProgramRecord text;
+  const std::string word="\xa3\xf3" "d" "\x9f";
+  text.symbols.push_back({.name=word,.string_values={word,"\xc3\xb3"}});
+  storygraph::decodeScriptText(text,GothicText::Codepage::Windows1250);
+  check(text.symbols[0].name==word && text.symbols[0].string_values==std::vector<std::string>{"Łódź","Ăł"},
+        "a Polish DAT keeps raw symbol names and decodes every literal as CP1250, even if its bytes are valid UTF-8");
+  const auto replacement=GothicText::fromLegacy(GothicText::Codepage::Windows1250,"\x83",true);
+  bool ambiguous=false;
+  try {
+    storygraph::datResourceKey(replacement,GothicText::Codepage::Windows1250);
+    }
+  catch(const std::invalid_argument&) { ambiguous=true; }
+  check(ambiguous && storygraph::datResourceKey(replacement,GothicText::Codepage::Windows1251)=="\x98",
+        "an ambiguous CP1250 resource key must fail, while the single undefined CP1251 byte still round-trips");
+
   auto vm=makeVm();
   const auto* remember=vm.find_symbol_by_name("REMEMBER");
   storygraph::Bytecode code(vm);

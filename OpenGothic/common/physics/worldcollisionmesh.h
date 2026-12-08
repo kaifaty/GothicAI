@@ -37,12 +37,23 @@ class  ClothBundle;
 // its original mesh has.
 asset::WorldMesh assembleCollisionMesh(const CookedWorld& world, const ClothBundle& cloth);
 
+// True unless OPENGOTHIC_COLLISION_MESH=0 disables dedicated collision meshes (collision.wcol / role="collision").
+bool collisionMeshEnabled();
+
 struct WorldCollisionInput {
-  std::optional<asset::WorldMesh> mesh; // from the chunk records; empty: the stitched landscape gives the collision
+  enum class Source : uint8_t {
+    Landscape,       // fallback: stitched draw landscape
+    Chunks,          // Д3: assembled from cooked .wcb draw chunks + cloth.wcl
+    CollisionBundle, // Д4: cooked collision.wcol bundle
+    CollisionGlb,    // Д4: explicit role="collision" GLB files (with per-cell draw fallback)
+    };
+
+  std::optional<asset::WorldMesh> mesh; // empty: the stitched landscape gives the collision
+  Source                          source = Source::Landscape;
   double                          ms = 0; // the builder's wall time, also when it gave nothing
 
   const asset::WorldMesh& select(const asset::WorldMesh& landscape) const { return mesh ? *mesh : landscape; }
-  // For the physics_static load mark: " input=chunks input_ms=…" or " input=landscape input_ms=…".
+  // For the physics_static load mark: " input=collision-bundle|collision-glb|chunks|landscape input_ms=…".
   std::string probe() const;
   };
 

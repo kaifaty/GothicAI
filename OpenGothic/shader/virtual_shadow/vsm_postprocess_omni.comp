@@ -11,8 +11,13 @@ layout(local_size_x = 64) in;
 
 layout(push_constant, std140) uniform Push {
   uint lightsTotal;
+  uint hysteresisOn;
+  uint omniWorldEpoch;
+  uint pad0;
   };
-layout(binding = 0, std430) buffer Omni { uint pageTblOmni[]; };
+layout(binding = 0, std430) buffer          Omni        { uint  pageTblOmni[]; };
+layout(binding = 1, std430) readonly buffer FaceSlotBuf { uint  omniFaceSlot[]; };
+layout(binding = 2, std430) readonly buffer OmniMetaBuf { uvec4 omniCacheMeta[]; };
 
 bool hasPages(uint id) {
   for(uint i=0; i<6; ++i) {
@@ -31,8 +36,22 @@ void main() {
     return;
 
   for(uint i=0; i<6; ++i) {
-    uint v  = pageTblOmni[id*6+i];
+    const uint faceIdx = id*6 + i;
+    uint v  = pageTblOmni[faceIdx];
     uint pg = v>0 ? max(v-1, 1) : 0;
-    pageTblOmni[id*6+i] = pg;
+    // 1-step LOD hysteresis against cached omni faces: prevents TAA sub-pixel jitter from
+    // ping-ponging a face between 2x2 <-> 4x4 or 1x1 <-> 2x2 and thrashing VSM-static-dirty.
+    if(hysteresisOn != 0u && pg > 0u && pg < 4u) {
+      const uint oldSlot = omniFaceSlot[faceIdx];
+      if(oldSlot < VSM_OMNI_TOTAL_SLOTS) {
+        const uvec4 meta = omniCacheMeta[oldSlot];
+        if(meta.x == faceIdx + 1u && meta.z == omniWorldEpoch) {
+          const uint cachedDim = vsmOmniSlotSize(oldSlot);
+          if(cachedDim == pg * 2u)
+            pg = cachedDim;
+          }
+        }
+      }
+    pageTblOmni[faceIdx] = pg;
     }
   }

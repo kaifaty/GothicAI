@@ -21,6 +21,9 @@
 
 #include <vector>
 #include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <optional>
 
 #include "world/world.h"
 #include "world/focus.h"
@@ -28,11 +31,15 @@
 #include "graphics/renderer.h"
 #include "ui/gameframe.h"
 #include "ui/dialogmenu.h"
+#include "ui/craftingmenu.h"
+#include "ui/modhudoverlay.h"
+#include "ui/modpanelmenu.h"
 #include "ui/inventorymenu.h"
 #include "ui/chapterscreen.h"
 #include "ui/documentmenu.h"
 #include "ui/videowidget.h"
 #include "ui/menuroot.h"
+#include "ui/systemhud.h"
 #include "ui/consolewidget.h"
 #include "ui/touchinput.h"
 #include "input/handmotion.h"
@@ -61,26 +68,14 @@ class MainWindow : public Tempest::Window {
     void mouseMoveEvent (Tempest::MouseEvent& event) override;
     void mouseWheelEvent(Tempest::MouseEvent& event) override;
 
+    void textInputEvent (Tempest::TextInputEvent& event) override;
     void keyDownEvent   (Tempest::KeyEvent&   event) override;
     void keyRepeatEvent (Tempest::KeyEvent&   event) override;
     void keyUpEvent     (Tempest::KeyEvent&   event) override;
 
     void focusEvent     (Tempest::FocusEvent&  event) override;
 
-    void paintFocus     (Tempest::Painter& p, const Focus& fc, const Tempest::Matrix4x4& vp);
-    void paintFocus     (Tempest::Painter& p, Tempest::Rect rect);
-    void paintCrosshair (Tempest::Painter& p, const Tempest::Matrix4x4& vp);
-
-    void drawBar(Tempest::Painter& p, const Tempest::Texture2d *bar, int x, int y, float v, Tempest::AlignFlag flg,
-                 float height = 1.f, const Tempest::Color& tint = Tempest::Color(1,1,1,1), float mark = -1.f);
-    int  barHeight() const;
-    void drawStamina(Tempest::Painter& p, const Npc& pl, bool aboveHealth);
-    void drawMsg(Tempest::Painter& p);
     void drawChunks(Tempest::Painter& p, const World& world, const Camera& camera);
-    void drawProgress(Tempest::Painter& p, int x, int y, int w, int h, float v);
-    void drawLoading (Tempest::Painter& p,int x,int y,int w,int h);
-    void drawSaving  (Tempest::Painter& p);
-    void drawSaving  (Tempest::Painter& p, const Tempest::Texture2d& back, int w, int h, float scale);
 
     void startGame(std::string_view slot);
     void loadGame (std::string_view slot);
@@ -143,26 +138,36 @@ class MainWindow : public Tempest::Window {
     Tempest::CommandBuffer commands[Resources::MaxFramesInFlight];
     uint8_t                cmdId = 0;
 
-    Tempest::Texture2d        background;
-    const Tempest::Texture2d* loadBox=nullptr;
-    const Tempest::Texture2d* loadVal=nullptr;
-
-    const Tempest::Texture2d* barBack=nullptr;
-    const Tempest::Texture2d* barHp  =nullptr;
-    const Tempest::Texture2d* barMisc=nullptr;
-    const Tempest::Texture2d* barMana=nullptr;
-
-    const Tempest::Texture2d* focusImg=nullptr;
-
-    const Tempest::Texture2d* saveback=nullptr;
+    // Render pipeline: frame N records on a dedicated thread while the main thread ticks N+1.
+    // OPENGOTHIC_RENDER_PIPELINE=1 enables it; frames with capture/video/inventory stay serial.
+    std::thread            recordTh;
+    std::mutex             recMtx;
+    std::condition_variable recCv;
+    bool                   recTask = false;
+    bool                   recDone = true;
+    bool                   recStop = false;
+    bool                   pipeUsedLast = false;
+    void*                  recProfile = nullptr;
+    std::exception_ptr     recErr;
+    uint8_t                recFId = 0;
+    Tempest::Attachment*   recResult = nullptr;
+    WorldView*             recWview = nullptr;
+    const Camera*          recCamera = nullptr;
+    Tempest::Encoder<Tempest::CommandBuffer>* recEnc[Resources::MaxFramesInFlight] = {};
+    void                   recordLoop();
+    void                   joinRecord();
 
     bool                      mouseP[Tempest::MouseEvent::ButtonBack]={};
 
     KeyCodec                  keycodec;
 
+    SystemHud                 systemHud;
     MenuRoot                  rootMenu;
     VideoWidget               video;
     InventoryMenu             inventory;
+    CraftingMenu              crafting;
+    ModHudOverlay             modHud;
+    ModPanelMenu              modPanel;
     DialogMenu                dialogs;
     DocumentMenu              document;
     ChapterScreen             chapter;

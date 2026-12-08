@@ -1,4 +1,5 @@
 #include "model.h"
+#include "utils/ascii.h"
 
 #include <algorithm>
 
@@ -6,7 +7,6 @@
 #include "exprjsonwrite.h"
 #include "lifter.h"
 #include "predicates.h"
-#include "textcodec.h"
 #include "vocab.h"
 
 #include "daedalus/vm.h"
@@ -134,8 +134,8 @@ std::string name(const daedalus::DaedalusSymbol* s) {
   return s==nullptr ? std::string("?") : s->name();
   }
 
-std::string utf8(const ExprP& e) {
-  return e && e->kind==Expr::Str ? TextCodec::toUtf8(e->text) : std::string();
+std::string literalText(const ExprP& e) {
+  return e && e->kind==Expr::Str ? e->text : std::string();
   }
 
 }
@@ -223,23 +223,23 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
     if(fn=="AI_OUTPUT") {
       f.kind = "line";
       f.exprs = {{"speaker", arg(0)}, {"listener", arg(1)}};
-      auto id = arg(2)->kind==Expr::Str ? arg(2)->text : std::string();
+      auto id = arg(2)->kind==Expr::Str ? datResourceKey(arg(2)->text,code.textEncoding) : std::string();
       for(auto& c : id)
-        c = char(std::toupper(uint8_t(c)));
+        c = GothicText::asciiUpper(c);
       f.texts.emplace_back("id", id);
       auto it = lines.find(id);
       if(it!=lines.end())
-        f.texts.emplace_back("text", TextCodec::toUtf8(it->second));
+        f.texts.emplace_back("text", it->second);
       }
     else if(fn=="B_SAY") {
       f.kind  = "svm";
       f.exprs = {{"speaker", arg(0)}, {"listener", arg(1)}};
-      f.texts.emplace_back("svm", utf8(arg(2)));
+      f.texts.emplace_back("svm", literalText(arg(2)));
       }
     else if(fn=="LOG_CREATETOPIC") {
       f.kind = "journal_topic";
       f.texts.emplace_back("topic", arg(0)->name);
-      f.texts.emplace_back("title", utf8(arg(0)));
+      f.texts.emplace_back("title", literalText(arg(0)));
       f.exprs.emplace_back("section", arg(1));
       }
     else if(fn=="LOG_SETTOPICSTATUS") {
@@ -250,7 +250,7 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
     else if(fn=="LOG_ADDENTRY" || fn=="B_LOGENTRY") {
       f.kind = "journal_entry";
       f.texts.emplace_back("topic", arg(0)->name);
-      f.texts.emplace_back("text", utf8(arg(1)));
+      f.texts.emplace_back("text", literalText(arg(1)));
       }
     else if(fn=="B_GIVEPLAYERXP") {
       f.kind = "xp";
@@ -271,17 +271,17 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
     else if(fn=="NPC_EXCHANGEROUTINE" || fn=="B_STARTOTHERROUTINE") {
       f.kind = "routine";
       f.exprs.emplace_back("npc", arg(0));
-      f.texts.emplace_back("routine", utf8(arg(1)));
+      f.texts.emplace_back("routine", literalText(arg(1)));
       }
     else if(fn=="WLD_INSERTNPC") {
       f.kind = "insert_npc";
       f.exprs.emplace_back("npc", arg(0));
-      f.texts.emplace_back("waypoint", utf8(arg(1)));
+      f.texts.emplace_back("waypoint", literalText(arg(1)));
       }
     else if(fn=="WLD_INSERTITEM") {
       f.kind = "insert_item";
       f.exprs.emplace_back("item", arg(0));
-      f.texts.emplace_back("waypoint", utf8(arg(1)));
+      f.texts.emplace_back("waypoint", literalText(arg(1)));
       }
     else if(fn=="B_ATTACK") {
       f.kind  = "attack";
@@ -294,7 +294,7 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
     else if(fn=="INFO_ADDCHOICE") {
       f.kind = "choice";
       f.texts.emplace_back("node", symName(2));
-      f.texts.emplace_back("text", utf8(arg(1)));
+      f.texts.emplace_back("text", literalText(arg(1)));
       }
     else if(fn=="INFO_CLEARCHOICES") {
       f.kind = "clear_choices";
@@ -440,7 +440,7 @@ Model Builder::build() {
     Node n;
     n.id          = name(dat.find_symbol_by_index(info->symbol_index()));
     n.npc         = name(dat.find_symbol_by_index(uint32_t(info->npc)));
-    n.description = TextCodec::toUtf8(info->description);
+    n.description = info->description;
     n.nr          = info->nr;
     n.important   = info->important!=0;
     n.permanent   = info->permanent!=0;
@@ -712,7 +712,7 @@ static std::string effectText(const Effect& e) {
   auto ex = [&e](const char* k) { auto x = e.expr(k); return x ? x->str() : std::string("?"); };
   auto tx = [&e](const char* k) { auto x = e.text(k); return x ? *x : std::string(); };
   const auto& k = e.kind;
-  if(k=="line")          return ex("speaker") + ": «" + tx("text") + "» (" + tx("id") + ")";
+  if(k=="line")          return ex("speaker") + ": «" + tx("text") + "» (" + ident(tx("id")) + ")";
   if(k=="svm")           return ex("speaker") + ": SVM " + tx("svm");
   if(k=="set")           return "set " + ident(tx("var")) + (e.expr("index") ? "[" + ex("index") + "]" : "") + " = " + ex("value");
   if(k=="set_field")     return "set " + ex("of") + "." + tx("field") + (e.expr("index") ? "[" + ex("index") + "]" : "") + " = " + ex("value");

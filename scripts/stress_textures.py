@@ -175,7 +175,11 @@ def run_base(base: Path, out: Path, scale: int) -> dict:
         name, src, dst = item["path"], base / item["path"], out / item["path"]
         dst.parent.mkdir(parents=True, exist_ok=True)
         parts = name.split("/")
-        if len(parts) == 2 and parts[0] == "textures" and name.lower().endswith(".dds"):
+        is_texture = (
+            (len(parts) == 2 and parts[0] == "textures")
+            or (len(parts) == 3 and parts[0] == "content" and parts[1] == "textures")
+        )
+        if is_texture and name.lower().endswith(".dds"):
             data = src.read_bytes()
             try:
                 result = enlarge(data, steps)

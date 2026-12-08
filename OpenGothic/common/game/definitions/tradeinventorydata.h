@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -43,7 +44,7 @@ struct Record {
   std::vector<Stock> stock;
   };
 
-std::optional<Record> load(const std::filesystem::path& base);
-void write(const std::filesystem::path& base, const Record& record);
+std::optional<Record> load(const std::filesystem::path& base, std::string_view programSha);
+void write(const std::filesystem::path& base, std::string_view programSha, const Record& record);
 
 }

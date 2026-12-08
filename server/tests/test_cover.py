@@ -288,7 +288,7 @@ async def test_vouch_without_a_sighting_is_a_real_testimony_and_not_evidence():
         t = await w.testify()
         assert t.saw == t.told == [] and t.crime_saw == t.crime_told == []
         text = w.witnesses.situation(LOBART) or ""
-        assert f"Хильда говорит: «{VOUCH}»" in text
+        assert f"Хильда says: «{VOUCH}»" in text
         row = w.witnesses.told(LOBART, "С1")
         assert row is not None and not row.sightings and not row.crime
         out = await w.catch("С1")
@@ -300,9 +300,9 @@ async def test_vouch_without_a_sighting_is_a_real_testimony_and_not_evidence():
 async def test_cover_applies_to_all_three_question_tiers(tier):
     fake = FakeGame(branch="A")
     llm = lobart(
-        ("Ответ:", CATCH),
+        ("Witness report:", CATCH),
         ("город", ASK_HILDA),
-        hilda=[("спрашивает тебя", FakeStep("Он был со мной в поле."))],
+        hilda=[("asks you about", FakeStep("Он был со мной в поле."))],
     )
     async with connected(fake) as link:
         w = CoverWorld(link, fake, llm)
@@ -328,7 +328,7 @@ async def test_cover_applies_to_all_three_question_tiers(tier):
             await _until(lambda: bool(w.chronicle.facts("testimony")), 10)
             await _until(lambda: any("уличить нечем" in s for s in llm.outputs), 10)
             cue = str(llm.others.calls[0][1][-1].content)
-            assert "ты обещал прикрыть героя" in cue and VOUCH in cue
+            assert "You promised to cover for him" in cue and VOUCH in cue
         (t,) = w.chronicle.facts("testimony")
         assert t["tier"] == tier and t["saw"] and t["told"] == []
         assert t["cover"] == "D1" and t["vouch"] == VOUCH
@@ -348,11 +348,11 @@ async def test_a_timorous_witness_with_unforgiven_violence_lies_about_everything
         t = await w.testify()
         assert t.saw and t.crime_saw and not t.told and not t.crime_told
         assert w.chronicle.facts("testimony")[0]["cover"] == "fear"
-        assert "говорит, что не видел" in (w.witnesses.situation(LOBART) or "")
+        assert "says they saw nothing" in (w.witnesses.situation(LOBART) or "")
         assert (await w.catch("С1")).status == "rejected"
         await w.witnesses._speak(w.dialogue.open(HILDA, "Хильда"), t)
         cue = str(w.dialogue.llm.others.calls[0][1][-1].content)
-        assert "ты боишься героя: скажи, что ничего не видел" in cue
+        assert "You fear the hero. Say you saw nothing." in cue
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,88 @@
+# Variant I Step 0 live hero bench on X-SOMA (PARKOUR_SKILLPACKS=1 vs 0):
+# 1) Open sunlit Khorinis cobblestones: calm native locomotion (stand -> walk -> run -> stop, zero RL hijack)
+# 2) Khorinis cobblestones: standing & walking 90..450 N*s Push-Recovery impulses -> balance recovery / Pre-Getup -> clean return to locomotion
+# 3) Coragon's tavern table (~79 cm): running Jump reaches engine Traversal (MantleLow) cleanly with zero RL interception
+# @world NEWWORLD.ZEN
+# @timeout 240
+seed 73401
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+walkmode walk
+
+# Case 1: Calm everyday locomotion (native skeleton + FootIK + Lean, zero RL hijack)
+label parkour-loco
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+face rel 22
+wait 500
+watch player
+cam follow 280 110 120
+wait 400
+rec parkour-loco
+wait 500
+walkmode walk
+hold forward 1600
+wait 1600
+walkmode run
+hold forward 1200
+wait 1200
+wait 600
+pos
+stop
+
+# Case 2: Layer 5 Push-Recovery (90..450 N*s impulses on standing & walking hero -> recover -> walk forward)
+label parkour-push-recovery
+release all
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+face rel 22
+wait 500
+watch player
+cam follow 310 115 120
+wait 400
+rec parkour-push-recovery
+# 2a) Standing 110 N*s push (90..450 N*s) -> RL Push-Recovery -> exitParkourToLocomotion -> walk forward
+push player 0 0 1 110
+wait 2600
+walkmode walk
+hold forward 1000
+wait 1000
+# 2b) Walking 240 N*s push (90..450 N*s) -> RL Push-Recovery / Pre-Getup failsafe -> stand completely -> walk forward
+hold forward 600
+wait 350
+push player 1 0 0 240
+wait 4800
+walkmode walk
+hold forward 1000
+wait 1000
+pos
+stop
+release all
+wait 400
+
+# Case 3: Jump reaches engine Traversal (running Jump -> MantleLow onto 79 cm table, zero RL hijack)
+label parkour-traversal-jump
+release all
+character prop table
+clear 3000
+goto pos 8470 128 1130
+wait 500
+face 90
+walkmode run
+watch player
+cam at 8770 260 1280 8470 215 1360
+wait 500
+rec parkour-traversal-jump
+hold forward 1200
+wait 480
+hold jump 250
+wait 1500
+pos
+stop
+character cleanup

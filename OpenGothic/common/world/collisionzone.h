@@ -33,12 +33,19 @@ class CollisionZone final {
     const std::vector<Npc*>& intersections() const { return intersect; }
 
     bool          checkPos(const Npc& npc) const;
+    bool          checkPos(const Tempest::Vec3& pos, const Tempest::Vec3& size) const;
+    bool          overlapsAabb(const Tempest::Vec3& minP, const Tempest::Vec3& maxP) const {
+      if(type!=T_BBox)
+        return true;
+      return pos.x+size.x>minP.x && pos.x-size.x<maxP.x &&
+             pos.y+size.y>minP.y && pos.y-size.y<maxP.y &&
+             pos.z+size.z>minP.z && pos.z-size.z<maxP.z;
+      }
     void          onIntersect(Npc& npc);
     void          tick(uint64_t dt);
 
   private:
     bool          checkPos(const Tempest::Vec3& pos, const Tempest::Vec3* bbox) const;
-    bool          checkPos(const Tempest::Vec3& pos, const Tempest::Vec3& size) const;
 
     World*                    owner = nullptr;
     std::function<void(Npc&)> cb;

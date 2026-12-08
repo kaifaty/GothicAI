@@ -50,6 +50,7 @@ const float FoliageSwing2Leaf   = -0.009;
 // eye sees a wave on standing corn - a patch that lies over shows the faces of its stalks and is lighter. The same
 // crest as a tuft's, so the bounds are a tuft's
 const uint  FoliageAnchorField    = 2u;
+const uint  FoliageAnchorAuto     = 3u;
 const float FoliageFieldSteady    = 0.6;
 const float FoliageFieldSwing     = 0.4;
 const float FoliageFieldBreeze    = 0.45;  // of the gust's light the waves have in the breeze between gusts

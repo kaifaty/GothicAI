@@ -33,10 +33,13 @@
 #include "graphics/mesh/flinch.h"
 #include "graphics/visualobjects.h"
 #include "physics/ragdoll_brace.h"
+#include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/aiqueue.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "gothic.h"
 #include "marvin.h"
 #include "settings.h"
@@ -216,7 +219,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   dispatched=true;
   if(c=="water-film" && waterFilmCommand(waterFilmContext(),a,w,pl)) return;
   else if(c=="cloth" && clothCommand(clothContext(),a,w,pl)) return;
-  else if(c=="foliage" && foliageCommand(a,w)) return;
+  else if((c=="foliage" || c=="window" || c=="hearthfire" || c=="aquatic") && foliageCommand(a,w)) return;
   else if(c=="hiz-verify") {
     auto& verify = bench.historyVerify;
     if(a.size()==2 && a[1]=="finish") {
@@ -275,6 +278,10 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
       arenaAbort("shadow near expects a pixel height or auto");
     }
   else if(c=="grass" && grassCommand(a,w)) return;
+  else if(c=="gpupfx" && gpuPfxCommand(a,w)) return;
+  else if(c=="firehaze" && fireHazeCommand(a,w)) return;
+  else if(c=="clothgpu" && clothGpuCommand(a,w)) return;
+  else if(c=="elemental" && elementalCommand(a,w)) return;
   else if(waterCommand(bench.water,waterContext(),a,w,pl,ctrl)) return;
   else if(c=="item-save" && a.size()==2 && a[1]=="initial") {
     arenaAbort("item save initial must be the first scenario command before simulation");
@@ -332,6 +339,160 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     }
   else if(c=="ui") {
     bench.ui = !(a.size()>1 && a[1]=="off");
+    }
+  else if(c=="modui") {
+    const std::string sub = a.size()>1 ? a[1] : "";
+    if(sub=="craft-open") {
+      const std::string scheme = a.size()>2 ? a[2] : "BSANVIL";
+      Interactive* mob = w.availableMob(pl, scheme);
+      if(mob==nullptr) {
+        arenaAbort("modui craft-open: no available station for scheme " + scheme);
+        return;
+        }
+      GameHost::inst().openCraftingMenu(pl, *mob);
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("status","") : "";
+      say("modui craft-open " + scheme + " " + st);
+      if(st.find("active=1")==std::string::npos)
+        arenaAbort("modui craft-open: CraftingMenu did not activate (" + st + ")");
+      }
+    else if(sub=="craft-exec") {
+      if(!::Bench::craftingCommand) {
+        arenaAbort("modui craft-exec: no crafting hook");
+        return;
+        }
+      const std::string res = ::Bench::craftingCommand("exec","");
+      const std::string st  = ::Bench::craftingCommand("status","");
+      say("modui craft-exec " + res + " " + st);
+      }
+    else if(sub=="craft-status") {
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("status","") : "";
+      say("modui craft-status " + st);
+      if(a.size()>2 && a[2]=="require-preview" &&
+         (st.find("preview_draws=")==std::string::npos || st.find("preview_draws=0")!=std::string::npos))
+        arenaAbort("modui craft-status: expected 3D preview_draws > 0 (" + st + ")");
+      }
+    else if(sub=="craft-close") {
+      if(::Bench::craftingCommand)
+        ::Bench::craftingCommand("close","");
+      say("modui craft-close");
+      }
+    else if(sub=="equip-mod" && a.size()>2) {
+      const auto rtId = w.contentRegistry().runtimeIdOfItem(a[2]);
+      if(!rtId.has_value()) {
+        arenaAbort("modui equip-mod: unknown canonical item " + a[2]);
+        return;
+        }
+      Item* it = pl.getItem(size_t(*rtId));
+      if(it == nullptr)
+        it = pl.addItem(size_t(*rtId), 1);
+      if(it == nullptr) {
+        arenaAbort("modui equip-mod: failed to obtain item " + a[2]);
+        return;
+        }
+      pl.useItem(size_t(*rtId), 0, true);
+      say("modui equip-mod " + a[2]);
+      }
+    else if(sub=="hub-open") {
+      auto* mh = w.modHost();
+      if(mh == nullptr || !mh->hasMods()) {
+        arenaAbort("modui hub-open: modHost unavailable or no mods loaded");
+        return;
+        }
+      modkit::RealWorldAdapter adapter(w);
+      mh->openModHub(adapter);
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui hub-open " + st);
+      if(st.find("active=1")==std::string::npos || st.find("id=gothic:mod_hub")==std::string::npos)
+        arenaAbort("modui hub-open: Mod Hub did not activate (" + st + ")");
+      }
+    else if(sub=="hotkey" && a.size()>2) {
+      auto* mh = w.modHost();
+      if(mh == nullptr || !mh->hasMods()) {
+        arenaAbort("modui hotkey: modHost unavailable or no mods loaded");
+        return;
+        }
+      modkit::RealWorldAdapter adapter(w);
+      if(!mh->dispatchHotkey(adapter, a[2])) {
+        arenaAbort("modui hotkey: no enabled mod handled key " + a[2]);
+        return;
+        }
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui hotkey " + a[2] + " " + st);
+      }
+    else if(sub=="panel-open" && a.size()>2) {
+      auto* mh = w.modHost();
+      if(mh == nullptr) {
+        arenaAbort("modui panel-open: modHost unavailable");
+        return;
+        }
+      modkit::RealWorldAdapter adapter(w);
+      mh->dispatchOpenPanel(adapter, a[2], pl.entityId());
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui panel-open " + a[2] + " " + st);
+      if(st.find("active=1")==std::string::npos)
+        arenaAbort("modui panel-open: ModPanelMenu did not activate (" + st + ")");
+      }
+    else if(sub=="panel-action" && a.size()>2) {
+      if(!::Bench::craftingCommand) {
+        arenaAbort("modui panel-action: no hook");
+        return;
+        }
+      const std::string res = ::Bench::craftingCommand("panel-action", a[2]);
+      const std::string st  = ::Bench::craftingCommand("status","");
+      say("modui panel-action " + a[2] + " " + res + " " + st);
+      if(res != "ok")
+        arenaAbort("modui panel-action failed for " + a[2] + " (" + st + ")");
+      }
+    else if(sub=="panel-change" && a.size()>3) {
+      if(!::Bench::craftingCommand) {
+        arenaAbort("modui panel-change: no hook");
+        return;
+        }
+      std::string val = a[3];
+      for(size_t k = 4; k < a.size(); ++k)
+        val += " " + a[k];
+      const std::string res = ::Bench::craftingCommand("panel-change", a[2] + "=" + val);
+      const std::string st  = ::Bench::craftingCommand("panel-status","");
+      say("modui panel-change " + a[2] + "=" + val + " " + res + " " + st);
+      if(res != "ok")
+        arenaAbort("modui panel-change failed for " + a[2] + "=" + val + " (" + st + ")");
+      }
+    else if(sub=="panel-status") {
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui panel-status " + st);
+      if(a.size()>2 && a[2]=="require-preview" &&
+         (st.find("preview_draws=")==std::string::npos || st.find("preview_draws=0")!=std::string::npos))
+        arenaAbort("modui panel-status: expected 3D preview_draws > 0 (" + st + ")");
+      }
+    else if(sub=="panel-close") {
+      if(::Bench::craftingCommand)
+        ::Bench::craftingCommand("panel-close","");
+      say("modui panel-close");
+      }
+    else if(sub=="hud-status") {
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("hud-status","") : "";
+      say("modui hud-status " + st);
+      if(a.size()>2 && a[2]=="require-active" &&
+         (st.find("count=")==std::string::npos || st.find("count=0")!=std::string::npos))
+        arenaAbort("modui hud-status: expected active mod HUD widgets (" + st + ")");
+      }
+    else if(sub=="save" && a.size()>2) {
+      const std::string fname = "save_slot_" + a[2] + ".sav";
+      Gothic::inst().save(fname, "modkit_ui_test");
+      say("modui save " + fname);
+      }
+    else if(sub=="assert-item" && a.size()>3) {
+      modkit::RealWorldAdapter adapter(w);
+      const size_t have = adapter.itemCount(pl.entityId(), a[2]);
+      const size_t want = size_t(std::max(0.f, num(a,3,0)));
+      say("modui assert-item " + a[2] + " have=" + std::to_string(have) + " want=" + std::to_string(want));
+      if(have != want)
+        arenaAbort("modui assert-item failed for " + a[2] + ": have=" + std::to_string(have) +
+                   " want=" + std::to_string(want));
+      }
+    else {
+      arenaAbort("modui: unknown subcommand: " + line);
+      }
     }
   else if(c=="anims") {
     // anims: what the watched one (or the hero) plays, its body state, weapon and target
@@ -474,6 +635,8 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   else if(c=="arrows" && archeryCommand(archeryContext(),line,a,w,pl,ctrl)) return;
   else if((c=="npcequip" || c=="wander" || c=="stuck" || c=="fight") && npcCommandsCommand(npcCommandsContext(),line,a,w,pl,ctrl)) return;
   else if(c=="arc" && archeryCommand(archeryContext(),line,a,w,pl,ctrl)) return;
+  else if(c=="npcscale" && npcScaleCommand(a,w,pl)) return;
+  else if(c=="society" && societyExportCommand(a,w)) return;
   else dispatched=false;
   if(dispatched) return;
   dispatched=true;

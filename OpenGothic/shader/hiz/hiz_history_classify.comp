@@ -16,6 +16,7 @@ layout(binding = 4, std430) readonly buffer Previous { uvec2 previous[]; };
 layout(binding = 5) uniform sampler2D historyHiZ;
 layout(binding = 6, std430) buffer Status { uint status[]; };
 layout(binding = 7, std430) buffer Stats { uint stats[]; };
+layout(binding = 8, std430) readonly buffer ClusterHistory { uint clusterHistory[]; };
 
 layout(push_constant, std430) uniform Push {
   uint clusterCount;
@@ -159,7 +160,7 @@ void main() {
     return;
 
   const Cluster cluster = clusters[id];
-  const Bucket bucket = buckets[cluster.bucketId_commandId >> 16u];
+  const Bucket bucket = buckets[cluster.bucketId];
   if(push.phase == 0u) {
     uint flags = status[id];
     if((bucket.flags & BK_CANOPY) != 0u)
@@ -169,7 +170,7 @@ void main() {
        (flags & Bough) == 0u &&
 #endif
        id < push.previousCount && previous[id].x >= push.threshold &&
-       previous[id].y == cluster.historyGeneration) {
+       previous[id].y == clusterHistory[id]) {
       flags |= Early;
       if(push.statsEnabled != 0u) {
         atomicAdd(stats[0], 1u);

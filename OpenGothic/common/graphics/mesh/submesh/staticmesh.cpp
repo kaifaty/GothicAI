@@ -1,4 +1,5 @@
 #include "staticmesh.h"
+#include "graphics/treeboughdraw.h"
 #include "loadprobe.h"
 
 #include <cassert>
@@ -8,8 +9,12 @@
 
 #include "graphics/foliagetree.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/clusterpagepool.h"
 #include "graphics/meshlevels.h"
+#include "graphics/rtproxyblas.h"
 #include "graphics/shaders.h"
+#include "graphics/visbuffer.h"
+#include "worldchunkbinary.h"
 
 struct LandscapePages::State {
   static constexpr size_t PageMeshlets = 4096;
@@ -171,6 +176,15 @@ StaticMesh::StaticMesh(const PackedMesh& mesh) :clusterLevels(mesh.clusterLevels
       meshletSpheres.emplace_back(b.pos.x, b.pos.y, b.pos.z, b.r);
     }
 
+  if(mesh.cookedChunk!=nullptr && mesh.cookedChunk->hasClusterPages() &&
+     Resources::hasGraphicsDevice() && ClusterPagePool::enabled() &&
+     VisBuffer::enabled() && VisBuffer::landscapeVisBufferEnabled()) {
+    pagedAsset = ClusterPagePool::inst().registerLandscapeAsset(
+        mesh.cookedChunk->toClusterPagesAsset(),
+        mesh.cookedChunk->filePath(),
+        mesh.cookedChunk->pageBlobFileOffset());
+    }
+
   if(Resources::hasGraphicsDevice() && Shaders::options().doRtScene) {
     LoadProbe::Vobs::Scope probe("mesh_gpu");
     for(size_t i=0;i<mesh.subMeshes.size();++i) {
@@ -194,6 +208,14 @@ StaticMesh::StaticMesh(const PackedMesh& mesh, LandscapePages& pages)
       sub[i].rtLength  = sub[i].iboLength;
       }
     }
+  if(mesh.cookedChunk!=nullptr && mesh.cookedChunk->hasClusterPages() &&
+     Resources::hasGraphicsDevice() && ClusterPagePool::enabled() &&
+     VisBuffer::enabled() && VisBuffer::landscapeVisBufferEnabled()) {
+    pagedAsset = ClusterPagePool::inst().registerLandscapeAsset(
+        mesh.cookedChunk->toClusterPagesAsset(),
+        mesh.cookedChunk->filePath(),
+        mesh.cookedChunk->pageBlobFileOffset());
+    }
   bbox.assign(mesh.bbox());
   drawn = bbox;
   }
@@ -216,6 +238,7 @@ StaticMesh& StaticMesh::operator=(StaticMesh&& other) {
   treeBough=std::move(other.treeBough);
   meshletSpheres=std::move(other.meshletSpheres);
   clusterLevels=std::move(other.clusterLevels);
+  pagedAsset=std::move(other.pagedAsset);
   ownMesh=other.ownMesh;
   pageRange=std::move(other.pageRange);
   treeHiZBoxes=std::move(other.treeHiZBoxes);
@@ -271,8 +294,10 @@ void StaticMesh::initSubMeshes(const PackedMesh& mesh) {
     sub[i].iboOffset = mesh.subMeshes[i].iboOffset;
     sub[i].iboLength = mesh.subMeshes[i].iboLength;
     sub[i].texel     = mesh.subMeshes[i].texel;
-    sub[i].rtOffset  = sub[i].iboOffset;
-    sub[i].rtLength  = clusterLevels.empty() ? sub[i].iboLength : mesh.subMeshes[i].clusterL0Length;
+    const bool useProxy = !clusterLevels.empty() && RtProxyBlas::enabled() && mesh.subMeshes[i].rtProxyLength>0;
+    sub[i].rtOffset  = useProxy ? mesh.subMeshes[i].rtProxyOffset : sub[i].iboOffset;
+    sub[i].rtLength  = useProxy ? mesh.subMeshes[i].rtProxyLength
+                                : (clusterLevels.empty() ? sub[i].iboLength : mesh.subMeshes[i].clusterL0Length);
     }
   bbox.assign(mesh.bbox());
   drawn = bbox;
@@ -299,7 +324,7 @@ void StaticMesh::initTreeHiZBoxes(const PackedMesh& mesh) {
      std::ranges::none_of(sub, [](const auto& s) { return FoliageTree::isTree(s.material.foliage); }))
     return;
 
-  if(!levels.empty() && MeshLevels::vsmFrameStatsEnabled() && MeshLevels::shadowProbePx()) {
+  if(!levels.empty() && ((MeshLevels::vsmFrameStatsEnabled() && MeshLevels::shadowProbePx()) || TreeBough::coverageEnabled())) {
     constexpr size_t stride = PackedMesh::MaxPrim*4;
     const size_t meshlets = mesh.indices8.size()/stride;
     shadowProbeTriangleEnds.resize(meshlets+1);
@@ -375,7 +400,7 @@ std::pair<uint32_t,uint32_t> StaticMesh::levelMeshlets(size_t iboOffset, size_t 
 
 MeshLevels::Selection StaticMesh::pickLevel(uint8_t previous, float height, bool allowImpostor) const {
   const size_t glbs = std::min(levels.size(), MeshLevels::MaxLevels);
-  const bool card = allowImpostor && glbs>0 && impostor.px>0.f;
+  const bool card = allowImpostor && impostor.px>0.f;
   float px[MeshLevels::MaxLevels+1] = {};
   for(size_t i=0; i<glbs; ++i)
     px[i] = levels[i].px;

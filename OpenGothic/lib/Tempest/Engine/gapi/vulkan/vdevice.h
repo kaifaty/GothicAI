@@ -367,6 +367,8 @@ class VDevice : public AbstractGraphicsApi::Device {
       bool     hasMaintenance5    = false;
       bool     hasDescriptorHeap  = false;
       bool     hasMemoryBudget    = false; // VK_EXT_memory_budget
+      bool     hasPushDescriptor  = false; // VK_KHR_push_descriptor
+      uint32_t maxPushDescriptors = 0;
       };
 
     struct Queue final {
@@ -408,6 +410,9 @@ class VDevice : public AbstractGraphicsApi::Device {
     // the heap of memory type `typeId`, uint32_t(-1) for none
     uint32_t                memoryHeapOf(uint32_t typeId) const {
       return typeId<memoryProperties.memoryTypeCount ? memoryProperties.memoryTypes[typeId].heapIndex : uint32_t(-1);
+      }
+    VkMemoryPropertyFlags   memoryPropertiesOf(uint32_t typeId) const {
+      return typeId<memoryProperties.memoryTypeCount ? memoryProperties.memoryTypes[typeId].propertyFlags : 0;
       }
 
     using DataMgr = UploadEngine<VDevice,VCommandBuffer,VBuffer>;
@@ -484,6 +489,7 @@ class VDevice : public AbstractGraphicsApi::Device {
     PFN_vkCmdPushDataEXT              vkCmdPushDataEXT = nullptr;
     PFN_vkCmdBindResourceHeapEXT      vkCmdBindResourceHeapEXT = nullptr;
     PFN_vkCmdBindSamplerHeapEXT       vkCmdBindSamplerHeapEXT = nullptr;
+    PFN_vkCmdPushDescriptorSetKHR     vkCmdPushDescriptorSetKHR = nullptr;
 
     static const std::initializer_list<const char*> requiredExtensions;
 

@@ -26,26 +26,63 @@ const float EmissiveMeshPeak  = 0.6;
 const float EmissiveOrmCode   = 0.49;
 // Glowing charcoal by its share of heat: dull red where a block glows through (about 700 C) to orange deep in a crack
 // (about 1000 C). Albedo as the colour went white at a peak of 4 (r3) and read as lamp-lit orange paint below it (r5).
-// A window lit of an evening (materials/window_glow.glsl): bit 7 of the hint bits next to the glow's share in the ORM
-// alpha. Its light is a candle's off the walls of the room behind, not the heat of embers; the albedo stays
+// A window lit of an evening (materials/window_glow.glsl): bit 7 of the hint bits (without bit 6) next to the
+// glow's share in the ORM alpha. Its light is a candle's off the walls of the room behind, not the heat of embers;
+// the albedo stays.
+// Leaves (reports/engine/2026-11-14-living-foliage): bit 6 of the hint bits. Such a pixel keeps in gbufOrm.b, in
+// place of metal (a leaf has none), the share of the sun it lets through; r, g and a = 1 as any own material. The
+// sun reads it (direct_light.frag, lighting/foliage_light.glsl); every other reader of metal takes gbufOrmMaterial.
+// Grass blades (reports/engine/2026-11-14-grass-system, issue #1362): bits 6 and 7 together (window and foliage are
+// mutually exclusive in materials.json and DrawBuckets). Separates blades (grass.frag) from opaque `foliage`
+// materials and from far meadow ground (grass_ground.glsl, which carries GBufFoliageBit alone for translucency).
+const int   GBufFoliageBit = 1 << 6;
 const int   GBufWindowBit  = 1 << 7;
+const int   GBufGrassBits  = GBufFoliageBit | GBufWindowBit;
+const int   GBufCrownBit   = 1 << 0;
+// Cloth with Charlie fabric sheen (materials.json "sheen"): bits 0 and 7 without bit 6 (crowns never carry window
+// glow, so 0x81 is disjoint from crowns, windows, foliage and grass). Encodes sheen strength [0..1] in gbufOrm.a.
+const int   GBufClothMask  = GBufCrownBit | GBufFoliageBit | GBufWindowBit;
+const int   GBufClothBits  = GBufCrownBit | GBufWindowBit;
 const vec3  WindowColour   = vec3(1.0, 0.45, 0.10);
 const float WindowMeshPeak = 0.17;
 
 bool isGBufWindow(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufWindowBit)!=0;
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufClothMask)==GBufWindowBit;
   }
 
-// A tree's crown (lighting/crown_light.glsl): bit 0 of the hint bits. Such a pixel keeps the shade of the crown at
-// its depth in the ORM alpha, in the code of a glow's share (1 at the outside: the alpha of any own material) - a
-// crown does not glow. Every light pass multiplies its light by it; with the foliage bit the sky and the lamps come
-// through the leaf as the sun does
-const int   GBufCrownBit = 1 << 0;
+bool isGBufFoliage(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufFoliageBit)!=0;
+  }
 
+bool isGBufGrass(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufGrassBits)==GBufGrassBits;
+  }
+
+// A tree's crown (lighting/crown_light.glsl): bit 0 of the hint bits (excluding cloth bit-combo 0x81). Such a pixel
+// keeps the shade of the crown at its depth in the ORM alpha, in the code of a glow's share (1 at the outside: the
+// alpha of any own material) - a crown does not glow. Every light pass multiplies its light by it; with the foliage
+// bit the sky and the lamps come through the leaf as the sun does
 bool isGBufCrown(float v) {
   int x = int(v*255+0.5);
-  return (x & GBufCrownBit)!=0;
+  return (x & GBufCrownBit)!=0 && (x & GBufGrassBits)!=GBufWindowBit;
+  }
+
+bool isGBufCloth(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufClothMask)==GBufClothBits;
+  }
+
+float clothEncodeSheen(float sheen) {
+  return mix(0.55, 0.99, clamp(sheen, 0.0, 1.0));
+  }
+
+float clothDecodeSheen(float ormA) {
+  if(ormA>=0.995)
+    return 0.5;
+  return clamp((ormA - 0.55)/(0.99 - 0.55), 0.0, 1.0);
   }
 
 float gbufCrownShadeCode(float shade) {
@@ -65,8 +102,10 @@ vec3 emberColour(float share) {
 // The glow of an own mesh by the raw G-buffer ORM of its pixel (main.frag mainGBuffer): its own luminance under the
 // exposure, as a flame's. Every pass of the ambient light adds it after the exposure - ambient_light.frag and the
 // probes' probe_ambient.frag; a pass without it leaves the embers as dark as their albedo
+bool isGBufHair(float v);
+
 vec3 emissiveMeshGlow(vec4 orm, float hint, float sunIntensity, float exposure) {
-  if(orm.a<=0.5 || orm.a>=0.999 || isGBufCrown(hint))
+  if(orm.a<=0.5 || orm.a>=0.999 || isGBufCrown(hint) || isGBufHair(hint) || isGBufCloth(hint))
     return vec3(0);
   const float share = (1.0 - orm.a)/EmissiveOrmCode;
   const float gain  = min(EmissiveSunRatio * sunIntensity * exposure, EmissiveMaxGain);
@@ -200,37 +239,32 @@ bool isGBufWater(float v) {
   return (x & (1 << 3))!=0;
   }
 
-// Hair cards (reports/content/2026-11-npc-hair): bit 4 of the hint bits. Such a pixel keeps the normal of the
-// hair's surface in gbufNormal and, in gbufOrm, r the strand's shade, g its number, b the direction of the strand
-// as an angle around that normal (hair has no metal), a = 1
-const int GBufHairBit = 1 << 4;
+// Hair cards (reports/content/2026-11-npc-hair): bit 4 of the hint bits (without bit 5). Such a pixel keeps the normal
+// of the hair's surface in gbufNormal and, in gbufOrm, r the strand's shade, g its number, b the direction of the
+// strand as an angle around that normal (hair has no metal), a = 1.
+// Eyeballs (reports/content/2026-11-hero-head/eye-shader.md): bit 5 of the hint bits (without bit 4).
+// Human skin (reports/render-features/2026-12-01-skin-sss/README.md): bits 4 and 5 together (hair and eyeball are
+// mutually exclusive; works for both custom PBR skin and original Gothic HUM_HEAD_/HUM_BODY_NAKED materials).
+const int GBufHairBit  = 1 << 4;
+const int GBufEyeBit   = 1 << 5;
+const int GBufSkinBits = GBufHairBit | GBufEyeBit;
 
 bool isGBufHair(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufHairBit)!=0;
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufSkinBits)==GBufHairBit;
   }
-
-// Eyeballs (reports/content/2026-11-hero-head/eye-shader.md): bit 5 of the hint bits. Such a pixel keeps in gbufOrm
-// r the map's AO, g the roughness of the tear film, b how much the lids leave of the light (0 under the lid's edge,
-// 1 open; an eye has no metal), a = 1. The albedo is already darkened by the lid's shade (main.frag)
-const int GBufEyeBit = 1 << 5;
 
 bool isGBufEye(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufEyeBit)!=0;
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufSkinBits)==GBufEyeBit;
   }
 
-// Leaves (reports/engine/2026-11-14-living-foliage): bit 6 of the hint bits. Such a pixel keeps in gbufOrm.b, in
-// place of metal (a leaf has none), the share of the sun it lets through; r, g and a = 1 as any own material. The
-// sun reads it (direct_light.frag, lighting/foliage_light.glsl); every other reader of metal takes gbufOrmMaterial
-const int GBufFoliageBit = 1 << 6;
-
-bool isGBufFoliage(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufFoliageBit)!=0;
+bool isGBufSkin(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufSkinBits)==GBufSkinBits;
   }
 
-// gbufOrm as the material's AO, roughness and metal: a leaf has no metal
+// gbufOrm as the material's AO, roughness and metal: a leaf has no metal (GBufFoliageBit above)
 vec4 gbufOrmMaterial(vec4 orm, float hint) {
   if(orm.a>0.5 && isGBufFoliage(hint))
     orm.b = 0.0;
@@ -246,6 +280,42 @@ const float EyeLidFar = 0.7;
 // of it arrives still
 float hairShade(float reach) {
   return 0.22 + 0.78*reach;
+  }
+
+// Dual-scattering chromatic self-shadowing (Zinke 2008 / Karis 2016):
+// Light penetrating deep hair (low reach) bounces multiple times through keratin pigment. Dark hair (high melanin)
+// attenuates strongly (deep ~ 0.22), keeping shadowed dark hair rich and warm; melanin-free silver/white hair
+// (high linear albedo) scatters through the volume with much lower absorption (deep ~ 0.58) so it stays bright
+// silvery-white instead of turning muddy slate-grey in shadow or sky ambient.
+vec3 hairMultiScatterTint(vec3 linearAlbedo, float reach) {
+  const float r        = clamp(reach, 0.0, 1.0);
+  const float luma     = max(dot(linearAlbedo, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+  const vec3  chroma   = clamp(linearAlbedo / luma, vec3(0.35), vec3(1.65));
+  const float deepBase = mix(0.22, 0.58, smoothstep(0.18, 0.72, luma));
+  const vec3  deep     = clamp(deepBase * mix(vec3(1.0), chroma, 0.70), vec3(0.12), vec3(0.68));
+  return mix(deep, vec3(1.0), r);
+  }
+
+// Decodes per-pixel hair roughness from G-buffer ORM.a (reports/render-features/2026-12-01-hair-next-gen):
+// legacy orm.a >= 0.995 (hair cards and GRM1) keeps the exact default 0.40; GRM2 encodes [0.20..0.72] into [0.55..0.99].
+float hairDecodeRoughness(float ormA) {
+  if(ormA>=0.995)
+    return 0.40;
+  return mix(0.20, 0.72, clamp((ormA - 0.55)/(0.99 - 0.55), 0.0, 1.0));
+  }
+
+// Smooth wet-film hint [0..1] derived from GRM2 hair roughness (dry >= 0.38 -> 0, wet 0.22 -> 1).
+// Strictly 0 for legacy hair cards / GRM1 (orm.a == 1.0 -> 0.40) and all dry hair.
+float hairWetHint(float roughness) {
+  return clamp((0.38 - roughness)/(0.38 - 0.22), 0.0, 1.0);
+  }
+
+// Reoriented Normal Mapping (Barré-Brisebois & Hill 2012):
+// rotates a micro-detail or wrinkle tangent-space normal onto the macro base normal without washing out relief.
+vec3 blendNormalRnm(vec3 baseN, vec3 detailN) {
+  const vec3 t = baseN + vec3(0.0, 0.0, 1.0);
+  const vec3 u = detailN * vec3(-1.0, -1.0, 1.0);
+  return normalize(t * dot(t, u) - u * t.z);
   }
 
 float packHiZ(float z) {

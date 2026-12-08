@@ -582,7 +582,9 @@ async def _caught_by(
     return await _until(lambda: any(f.get("quest") == RUEBEN for f in facts("caught")), 60), None
 
 
-def _trace_evidence_line(prompt: str, observation: Sighting) -> tuple[str, str]:
+def _trace_evidence_line(
+    prompt: str, observation: Sighting, place_text: Callable[[str], str]
+) -> tuple[str, str]:
     """Find this trace's actual evidence id, even when a new hero sighting has renumbered the В lines."""
     if not observation.trace_kind or not observation.places:
         return "", ""
@@ -593,7 +595,7 @@ def _trace_evidence_line(prompt: str, observation: Sighting) -> tuple[str, str]:
             match
             and stamp in line
             and trace_name(observation.trace_kind, observation.name) in line
-            and observation.places[0] in line
+            and place_text(observation.places[0]) in line
         ):
             return match[1], line
     return "", ""

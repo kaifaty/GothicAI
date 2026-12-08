@@ -46,6 +46,7 @@ void Settings::loadSystemPackOptions(IniFile& systemPack) {
   opts.showHealthBar     = !(systemPack.getI("INTERFACE","HideHealthBar",0)!=0);
   opts.showManaBar       = uint8_t(std::clamp(systemPack.getI("INTERFACE","ShowManaBar",1), 0, 2));
   opts.showSwimBar       = uint8_t(std::clamp(systemPack.getI("INTERFACE","ShowSwimBar",1), 0, 2));
+  physicsFlagsDirty      = true;
   }
 
 void Settings::setupOptions() {
@@ -60,9 +61,11 @@ void Settings::setupOptions() {
   opts.aaPreset = CommandLine::inst().aaPreset();
   opts.taa      = CommandLine::inst().doTaa();
   opts.motionVectors = CommandLine::inst().motionVectors();
+  physicsFlagsDirty = true;
   }
 
 void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) {
+  physicsFlagsDirty = true;
   baseIniFile.reset(new IniFile(systemIni));
   iniFile    .reset(new IniFile(userIni));
   // 75 % where MetalFX upscales it (as sharp as full resolution, +15-20 FPS on an M1 Pro), full resolution elsewhere
@@ -99,6 +102,10 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("GAME", "bump_reactions",      1);
   defaults->set("GAME", "wall_reach",          1); // hands to the wall ahead and the stand of a body pressed into it
   defaults->set("GAME", "wall_stop",           1); // the hero held nearly head on by a flat wall stands, he does not creep along it
+  defaults->set("GAME", "high_fall_ragdoll",   1); // humans falling > falldown_height enter procedural RagdollFall with vanilla damageFall
+  defaults->set("GAME", "traversal",           1); // hero running vault/mantle/climb with Motion Warping and Reach v2 ledge hands
+  defaults->set("GAME", "parkour_skillpacks",  0); // opt-in modular Active Ragdoll skill-pack router (~/.local/share/gothic-ai/parkour/)
+  defaults->set("GAME", "motion_matching",     0); // opt-in Layer 2A X-SOMA Motion Matching locomotion (locomatch.parkourclips)
   defaults->set("GAME", "furniture_parts",     1);
   defaults->set("GAME", "physics_noise",       1);
   defaults->set("GAME", "destruction",         1);
@@ -175,7 +182,29 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   // the grass round the camera (graphics/grass/grassparams.h): 0 off, 1 a smaller and thinner ring, 2 the whole;
   // OPENGOTHIC_GRASS overrides it
   defaults->set("INTERNAL",     "grass", 2);
+  defaults->set("INTERNAL",     "grassAuto", 1); // graphics/grass/grassauto.h: world-wide biome grass
+  defaults->set("INTERNAL",     "grassBend", 1); // graphics/grass/grassbend.h: multi-actor elastic grass bending
+  defaults->set("INTERNAL",     "grassFlora", 1); // graphics/grass/grassflora.h: meadow wildflowers, forest ferns & swamp cattails
+  defaults->set("INTERNAL",     "aquaticFlora", 1); // graphics/aquaticflora.h: modern pond duckweed, lily pads, blossoms & reeds
+  defaults->set("INTERNAL",     "gpuParticles", 1); // graphics/pfx/gpuparticles.h: GPU compute particle & micro-debris pool
+  defaults->set("INTERNAL",     "clothGpu", 1);     // graphics/clothgpu.h: GPU XPBD compute cloth solver & renderer
+  defaults->set("INTERNAL",     "elementalField", 1); // physics/elementalfield.h: Stage 3 fire/ice/water ElementalField + EnvField clipmap
+  defaults->set("INTERNAL",     "fireHaze", 1);     // graphics/pfx/firehaze.h: automatic refractive heat shimmer above active open fires
+  defaults->set("INTERNAL",     "foliageAuto", 1);  // graphics/foliageauto.h: world-wide living wind & backlit SSS for Gothic trees/bushes
+  defaults->set("INTERNAL",     "windowAuto", 1);   // graphics/windowauto.h: world-wide automatic glowing night windows
+  defaults->set("INTERNAL",     "hearthFire", 1);   // graphics/hearthfire.h: modern procedural HDR fire & breathing hearth embers
   defaults->set("INTERNAL",     "taaSharpness", 0.75f);
+  defaults->set("INTERNAL",     "taauAntiFlicker", 1.f); // contrast-aware phase-scaled history weight boost (0: off)
+  defaults->set("INTERNAL",     "specularAa", 1); // graphics/specularaa.h: normal-variance specular AA (0: off)
+  defaults->set("INTERNAL",     "tonemap", "agx"); // graphics/tonemapping.h: agx|aces|agx-base|neutral
+  defaults->set("INTERNAL",     "reflections", "auto"); // graphics/reflections.h: auto|rt|hybrid|ssr|sky
+  defaults->set("INTERNAL",     "reflectionsHalfRes", 1); // graphics/reflections.h: 2x2 rotating phase half-res reflection trace
+  defaults->set("INTERNAL",     "vsmEmptySkip", 1); // graphics/vsmcache.h: GPU-skip empty VSM-static-dirty dispatches
+  defaults->set("INTERNAL",     "globalsBatch", 1); // graphics/globalsopt.h: batched 5-view UBO copy + GPU visClear + shared staging
+  defaults->set("INTERNAL",     "globalsProfileMarkers", 0); // graphics/globalsopt.h: split Update globals sub-markers
+  defaults->set("INTERNAL",     "encodeBatch", 1); // graphics/encodebatch.h: pre-baked sorted DrawCommands/PFX tables & bind-state dedup
+  defaults->set("INTERNAL",     "encodeProfileMarkers", 0); // graphics/encodebatch.h: split encode_record CPU sub-markers
+  defaults->set("INTERNAL",     "volumetricClouds", 1); // graphics/volumetricclouds.h: 3D clouds, ground shadows & storm sky
   // [INTERNAL] rayTracing=0|1 has no default on purpose: without the key the device rule decides
   // (graphics/raytracingrule.h, Shaders::setupOptions); -rt and OPENGOTHIC_RT are stronger
   // VSM lamp shadows: the soft PCSS, or 0 hard in one gather (Renderer::setupSettings); hard on Metal, where the PCSS
@@ -191,6 +220,10 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
 #endif
 
   defaults->set("INTERNAL",     "giContactAo", 1); // graphics/contactao.h
+  defaults->set("INTERNAL",     "giAmbientHalfRes", 1); // graphics/giambienthalfres.h: half-res GI probe gather + bilateral upsample
+  defaults->set("INTERNAL",     "giAllocStride", 2);    // graphics/giopt.h: 2x2 jittered GI-Alloc (1=full-res, 2=2x2)
+  defaults->set("INTERNAL",     "giActiveDispatch", 1); // graphics/giopt.h: indirect active-probe GI-Lighting dispatch
+  defaults->set("INTERNAL",     "giStableRelit", 1);    // graphics/giopt.h: stabilized relitPeriod floor (>=8)
   defaults->set("INTERNAL",     "crownLight", 1); // graphics/crownlight.h
   defaults->set("INTERNAL",     "hizSkipCrowns", 1); // graphics/hizoccluders.h
   defaults->set("INTERNAL",     "hizPrecise", 1);
@@ -200,6 +233,7 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "meshLevels", 1); // graphics/meshlevels.h
   defaults->set("INTERNAL",     "treeBoughLod", 0); // graphics/treeboughasset.h
   defaults->set("INTERNAL",     "treeBoughLodCpu", 0);
+  defaults->set("INTERNAL",     "coverageLod", 1);
   defaults->set("INTERNAL",     "impostors", 1); // graphics/meshlevels.h
   defaults->set("INTERNAL",     "shadowLevels", 1); // graphics/meshlevels.h
   defaults->set("INTERNAL",     "shadowLevelNearPx", MeshLevels::ShadowNearDefaultPx);
@@ -283,6 +317,7 @@ int Settings::getI(std::string_view sec, std::string_view name) {
 
 void Settings::setI(std::string_view sec, std::string_view name, int val) {
   instance->iniFile->set(sec,name,val);
+  instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
@@ -300,6 +335,7 @@ std::string_view Settings::getS(std::string_view sec, std::string_view name) {
 
 void Settings::setS(std::string_view sec, std::string_view name, std::string_view val) {
   instance->iniFile->set(sec,name,val);
+  instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
@@ -317,6 +353,7 @@ float Settings::getF(std::string_view sec, std::string_view name) {
 
 void Settings::setF(std::string_view sec, std::string_view name, float val) {
   instance->iniFile->set(sec,name,val);
+  instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
@@ -332,6 +369,9 @@ void Settings::flush() {
   }
 
 void Settings::refreshPhysicsFlags() {
+  if(!physicsFlagsDirty)
+    return;
+  physicsFlagsDirty = false;
   physicsFlagsCache = {
     getI("GAME","ragdoll")!=0,
     getI("GAME","ragdoll_quest_guard")!=0,
@@ -378,6 +418,10 @@ void Settings::refreshPhysicsFlags() {
     getI("GAME","ragdoll_brace")!=0,
     getI("GAME","bump_reactions")!=0,
     getI("GAME","wall_reach")!=0,
-    getI("GAME","wall_stop")!=0
+    getI("GAME","wall_stop")!=0,
+    getI("GAME","high_fall_ragdoll")!=0,
+    getI("GAME","traversal")!=0,
+    getI("GAME","parkour_skillpacks")!=0,
+    getI("GAME","motion_matching")!=0
     };
   }

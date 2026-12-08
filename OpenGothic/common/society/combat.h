@@ -73,6 +73,8 @@ struct Event {
   bool operator==(const Event&) const = default;
 };
 
+struct Access;
+
 // Copying the encounter preserves its scheduled events and random stream.
 // Construction validates the supplied profiles and bounded encounter state.
 class Encounter {

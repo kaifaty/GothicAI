@@ -2,15 +2,38 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
-#include "game/definitions/stockstoryprograms.h"
+#include "game/gamesession.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <stdexcept>
 #include <type_traits>
 
 namespace {
 constexpr storygraph::NativeInstance operationActor = 1;
+
+std::string_view normalizeWorldStem(std::string_view worldId) noexcept {
+  if(const size_t colon = worldId.find(':'); colon != std::string_view::npos)
+    worldId = worldId.substr(colon + 1);
+  if(const size_t dot = worldId.rfind('.'); dot != std::string_view::npos)
+    worldId = worldId.substr(0, dot);
+  return worldId;
+  }
+
+bool eqIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
+  if(a.size() != b.size())
+    return false;
+  for(size_t i = 0; i < a.size(); ++i)
+    if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+  return true;
+  }
 
 struct ShipCompanion {
   std::string_view flag, npc, partner = {};
@@ -57,7 +80,7 @@ void GameScript::loadNativeWorldEntry() {
   for(const auto& [name,field]:ghostFlags)
     bindRuntimeVariable(name,ghostProgress.*field);
   nativeWorldPlacement = NativeWorldPlacement::Definitions::load(Resources::baseDir(),
-                                                                 StockStoryPrograms::stockProgram,*catalog);
+                                                                 catalog->profile->gameSha256,*catalog);
   }
 
 NativeValue GameScript::nativeWorldActor(const ScriptVars::Object& actor) {
@@ -102,8 +125,189 @@ int32_t GameScript::nativeWorldActorId(std::string_view name,bool npc) {
   }
 
 void GameScript::nativeWorldSpawn(const NativeWorldPlacement::Spawn& row) {
+  if(row.npc) {
+    if(isNpcDisabledRuntime(row.instance))
+      return;
+    } else if(disabledItemRuntimeIds.contains(row.instance)) {
+    return;
+    }
   nativeWorldOperation(row.npc ? "WLD_INSERTNPC" : "WLD_INSERTITEM",
                       {NativeValue::integer(int32_t(row.instance)),NativeValue::str(row.point)});
+  }
+
+bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId,
+                                           std::string_view currentWorldTag,
+                                           const NativeWorldPlacement::Spawn& fallbackRow,
+                                           NativeWorldPlacement::Spawn& outRow,
+                                           std::optional<Tempest::Vec3>& outPos,
+                                           std::optional<float>& outYaw) {
+  outRow = fallbackRow;
+  outPos.reset();
+  outYaw.reset();
+  const auto& reg = owner.contentRegistry();
+  if(canonicalPlacementId.empty()) {
+    if(fallbackRow.npc)
+      return !isNpcDisabledRuntime(fallbackRow.instance);
+    return !disabledItemRuntimeIds.contains(fallbackRow.instance);
+    }
+  if(removedPlacementIds.contains(std::string(canonicalPlacementId)))
+    return false;
+  if(!patchedPlacementIds.contains(std::string(canonicalPlacementId))) {
+    if(fallbackRow.npc) {
+      if(isNpcDisabledRuntime(fallbackRow.instance))
+        return false;
+      } else if(disabledItemRuntimeIds.contains(fallbackRow.instance)) {
+      return false;
+      }
+    spawnedStockPlacementIds.insert(std::string(canonicalPlacementId));
+    return true;
+    }
+
+  const auto* def = reg.findPlacement(canonicalPlacementId);
+  if(def == nullptr || def->disabled)
+    return false;
+
+  if(relocatedPlacementIds.contains(std::string(canonicalPlacementId)) && !currentWorldTag.empty()) {
+    const std::string_view defWorld = normalizeWorldStem(def->worldId);
+    if(defWorld.empty()) {
+      if(eqIgnoreCaseAscii(currentWorldTag, "global"))
+        return false;
+      } else if(!eqIgnoreCaseAscii(defWorld, currentWorldTag)) {
+      return false;
+      }
+    }
+
+  if(def->kind == "npc" || def->kind == "item")
+    outRow.npc = (def->kind == "npc");
+  if(!def->waypoint.empty())
+    outRow.point = def->waypoint;
+  if(!def->archetypeId.empty()) {
+    if(outRow.npc) {
+      if(const auto* npcArch = reg.findNpc(def->archetypeId)) {
+        if(npcArch->disabled)
+          return false;
+        outRow.instance = npcArch->runtimeId;
+        } else {
+        const size_t idx = findSymbolIndex(def->archetypeId);
+        if(idx != size_t(-1))
+          outRow.instance = uint32_t(idx);
+        }
+      } else {
+      const auto* itemArch = reg.findItem(def->archetypeId);
+      if(itemArch != nullptr) {
+        if(itemArch->disabled)
+          return false;
+        outRow.instance = itemArch->runtimeId;
+        } else {
+        const size_t idx = findSymbolIndex(def->archetypeId);
+        if(idx != size_t(-1))
+          outRow.instance = uint32_t(idx);
+        }
+      }
+    }
+  if(outRow.npc && isNpcDisabledRuntime(outRow.instance))
+    return false;
+  if(!outRow.npc && disabledItemRuntimeIds.contains(outRow.instance))
+    return false;
+  if(def->pos.has_value() &&
+     std::isfinite(def->pos->x) && std::isfinite(def->pos->y) && std::isfinite(def->pos->z))
+    outPos = Tempest::Vec3{def->pos->x, def->pos->y, def->pos->z};
+  if(std::isfinite(def->yaw) &&
+     (def->yaw != 0.f || patchedPlacementYawIds.contains(std::string(canonicalPlacementId))))
+    outYaw = def->yaw;
+  spawnedStockPlacementIds.insert(std::string(canonicalPlacementId));
+  return true;
+  }
+
+void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
+  if(!hasModAddedPlacements && relocatedPlacementIds.empty())
+    return;
+  const auto& reg = owner.contentRegistry();
+  for(const auto& [id, def] : reg.placements()) {
+    if(def.disabled)
+      continue;
+    const bool isModAdded  = (def.ownerMod != "base_gothic" && def.ownerMod != "gothic");
+    const bool isRelocated = (!isModAdded && relocatedPlacementIds.contains(id));
+    if(!isModAdded && !isRelocated)
+      continue;
+    if(isRelocated && spawnedStockPlacementIds.contains(id))
+      continue;
+    if(def.kind != "npc" && def.kind != "item")
+      continue;
+    const std::string_view defWorld = normalizeWorldStem(def.worldId);
+    if(defWorld.empty()) {
+      if(eqIgnoreCaseAscii(startupTag, "global"))
+        continue;
+      } else if(!eqIgnoreCaseAscii(defWorld, startupTag)) {
+      continue;
+      }
+
+    if(def.kind == "npc") {
+      const auto* npcArch = reg.findNpc(def.archetypeId);
+      if(npcArch != nullptr && npcArch->disabled)
+        continue;
+      const size_t sym = npcArch ? size_t(npcArch->runtimeId) : findSymbolIndex(def.archetypeId);
+      if(sym == size_t(-1) || isNpcDisabledRuntime(uint32_t(sym)))
+        continue;
+      if(def.pos.has_value()) {
+        if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))
+          continue;
+        const Tempest::Vec3 targetPos{def.pos->x, def.pos->y, def.pos->z};
+        if(Npc* spawned = world().addNpc(sym, targetPos)) {
+          std::optional<float> yawOpt;
+          if(std::isfinite(def.yaw) && def.yaw != 0.f) {
+            yawOpt = def.yaw;
+            spawned->setDirection(def.yaw);
+            spawned->updateTransform();
+            }
+          startupPlacementOverrides.push_back(StartupPlacementOverride{
+            spawned->entityId().raw, targetPos, yawOpt});
+          }
+        } else if(!def.waypoint.empty() && world().findPoint(def.waypoint, false) != nullptr) {
+        if(std::isfinite(def.yaw) && def.yaw != 0.f) {
+          if(Npc* spawned = world().addNpc(sym, def.waypoint)) {
+            spawned->setDirection(def.yaw);
+            spawned->updateTransform();
+            startupPlacementOverrides.push_back(StartupPlacementOverride{
+              spawned->entityId().raw, std::nullopt, def.yaw});
+            }
+          } else {
+          nativeWorldSpawn({uint32_t(sym), def.waypoint, true});
+          }
+        }
+      } else {
+      const auto* itemArch = reg.findItem(def.archetypeId);
+      if(itemArch != nullptr && itemArch->disabled)
+        continue;
+      const size_t sym = itemArch ? size_t(itemArch->runtimeId) : findSymbolIndex(def.archetypeId);
+      if(sym == size_t(-1) || disabledItemRuntimeIds.contains(uint32_t(sym)))
+        continue;
+      if(def.pos.has_value()) {
+        if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))
+          continue;
+        world().addItem(sym, Tempest::Vec3{def.pos->x, def.pos->y, def.pos->z});
+        } else if(!def.waypoint.empty()) {
+        nativeWorldSpawn({uint32_t(sym), def.waypoint, false});
+        }
+      }
+    }
+  }
+
+void GameScript::applyStartupPlacementOverrides(World& wrld) {
+  spawnedStockPlacementIds.clear();
+  if(startupPlacementOverrides.empty())
+    return;
+  for(const auto& ov : startupPlacementOverrides) {
+    Npc* npc = wrld.findNpcByEntityId(modkit::EntityId{ov.entityRaw});
+    if(npc == nullptr)
+      continue;
+    if(ov.pos.has_value())
+      npc->setPosition(*ov.pos);
+    if(ov.yaw.has_value())
+      npc->setDirection(*ov.yaw);
+    npc->updateTransform();
+    }
+  startupPlacementOverrides.clear();
   }
 
 void GameScript::invokeWorldTrigger(std::string_view name) {
@@ -141,8 +345,38 @@ void GameScript::runStartup(std::string_view name) {
     aboard("NOV_600_PEDRO_DI");
     for(const auto* point : {"FP_ITEM_SHIP_03","FP_ITEM_SHIP_07"})
       nativeWorldSpawn({uint32_t(nativeWorldActorId("ITMI_FLASK",false)),point,false});
-    for(const auto& row : nativeWorldPlacement.dragonIsland)
-      nativeWorldSpawn(row);
+    for(size_t i = 0; i < nativeWorldPlacement.dragonIsland.size(); ++i) {
+      NativeWorldPlacement::Spawn adjusted;
+      std::optional<Tempest::Vec3> overridePos;
+      std::optional<float> overrideYaw;
+      if(shouldSpawnStockPlacement("base_gothic:dragonisland_" + std::to_string(i), "dragonisland",
+                                   nativeWorldPlacement.dragonIsland[i], adjusted, overridePos, overrideYaw)) {
+        if(overridePos.has_value()) {
+          if(adjusted.npc) {
+            if(Npc* spawned = world().addNpc(adjusted.instance, *overridePos)) {
+              if(overrideYaw.has_value()) {
+                spawned->setDirection(*overrideYaw);
+                spawned->updateTransform();
+                }
+              startupPlacementOverrides.push_back(StartupPlacementOverride{
+                spawned->entityId().raw, *overridePos, overrideYaw});
+              }
+            } else {
+            world().addItem(adjusted.instance, *overridePos);
+            }
+          } else if(adjusted.npc && overrideYaw.has_value()) {
+          if(Npc* spawned = world().addNpc(adjusted.instance, adjusted.point)) {
+            spawned->setDirection(*overrideYaw);
+            spawned->updateTransform();
+            startupPlacementOverrides.push_back(StartupPlacementOverride{
+              spawned->entityId().raw, std::nullopt, overrideYaw});
+            }
+          } else {
+          nativeWorldSpawn(adjusted);
+          }
+        }
+      }
+    spawnModAddedPlacements("dragonisland");
 
     nativeWorldOperation("PLAYVIDEO",{NativeValue::str("SHIP.BIK")});
     const auto* topic = NativeBaseCatalog::findConstant(*baseNativeCatalog(),"TOPIC_HALLENVONIRDORATH");
@@ -160,12 +394,51 @@ void GameScript::runStartup(std::string_view name) {
   const auto found = nativeWorldPlacement.startup.find(key);
   if(found==nativeWorldPlacement.startup.end())
     throw std::runtime_error("Missing world startup "+key);
+  std::string_view startupTag;
+  if(key == "STARTUP_NEWWORLD")        startupTag = "newworld";
+  else if(key == "STARTUP_OLDWORLD")   startupTag = "oldworld";
+  else if(key == "STARTUP_ADDONWORLD") startupTag = "addonworld";
+  else if(key == "STARTUP_GLOBAL")     startupTag = "global";
+
+  size_t spawnIdx = 0;
   using namespace NativeWorldPlacement;
   for(const auto& step : found->second) {
-    std::visit([this](const auto& value) {
+    std::visit([&](const auto& value) {
       using T = std::decay_t<decltype(value)>;
-      if constexpr(std::is_same_v<T,Spawn>)
-        nativeWorldSpawn(value);
+      if constexpr(std::is_same_v<T,Spawn>) {
+        const std::string cid = startupTag.empty()
+                                  ? std::string()
+                                  : ("base_gothic:" + std::string(startupTag) + "_" + std::to_string(spawnIdx));
+        ++spawnIdx;
+        Spawn adjusted;
+        std::optional<Tempest::Vec3> overridePos;
+        std::optional<float> overrideYaw;
+        if(shouldSpawnStockPlacement(cid, startupTag, value, adjusted, overridePos, overrideYaw)) {
+          if(overridePos.has_value()) {
+            if(adjusted.npc) {
+              if(Npc* spawned = world().addNpc(adjusted.instance, *overridePos)) {
+                if(overrideYaw.has_value()) {
+                  spawned->setDirection(*overrideYaw);
+                  spawned->updateTransform();
+                  }
+                startupPlacementOverrides.push_back(StartupPlacementOverride{
+                  spawned->entityId().raw, *overridePos, overrideYaw});
+                }
+              } else {
+              world().addItem(adjusted.instance, *overridePos);
+              }
+            } else if(adjusted.npc && overrideYaw.has_value()) {
+            if(Npc* spawned = world().addNpc(adjusted.instance, adjusted.point)) {
+              spawned->setDirection(*overrideYaw);
+              spawned->updateTransform();
+              startupPlacementOverrides.push_back(StartupPlacementOverride{
+                spawned->entityId().raw, std::nullopt, overrideYaw});
+              }
+            } else {
+            nativeWorldSpawn(adjusted);
+            }
+          }
+        }
       else if constexpr(std::is_same_v<T,SetFlag>)
         nativeWorldFlag(value.name,value.value);
       else if constexpr(std::is_same_v<T,KillNpc>)
@@ -178,6 +451,8 @@ void GameScript::runStartup(std::string_view name) {
         nativeWorldOperation("WLD_SETTIME",{NativeValue::integer(value.hour),NativeValue::integer(value.minute)});
       },step);
     }
+  if(!startupTag.empty())
+    spawnModAddedPlacements(startupTag);
   }
 
 void GameScript::runNativeWorldRooms(std::string_view name) {

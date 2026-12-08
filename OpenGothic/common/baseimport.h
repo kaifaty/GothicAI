@@ -1,6 +1,9 @@
 #pragma once
 
 #include "baseidentity.h"
+#include "utils/codepage.h"
+
+#include <optional>
 
 #include <set>
 
@@ -57,7 +60,8 @@ int convertNpcHelperDefinitions(const std::filesystem::path& base);
 // scanner. An installation without libraries gives an empty index.
 int convertOutputUnits(const std::filesystem::path& gothic, const std::filesystem::path& out, bool verifyOnly);
 // One external OU.BIN/OU.DAT to a native record at `record` (import only; prints both SHA-256).
-int convertOutputUnitsFile(const std::filesystem::path& source, const std::filesystem::path& record);
+int convertOutputUnitsFile(const std::filesystem::path& source, const std::filesystem::path& record,
+                           std::optional<GothicText::Codepage> encoding = {});
 // P15: audio/audio.json and one exact copy per distinct payload (common/audiodata.h) of every .WAV/.OGG
 // request of the runtime VFS and its Vfs::find winner. An installation without sounds gives an empty index.
 int convertAudio(const std::filesystem::path& gothic, const std::filesystem::path& out, bool verifyOnly);

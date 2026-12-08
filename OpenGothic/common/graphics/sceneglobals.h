@@ -2,6 +2,7 @@
 
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
+#include <cmath>
 
 #include "graphics/dynamic/frustrum.h"
 #include "rtscene.h"
@@ -45,6 +46,25 @@ class SceneGlobals final {
       VF_HIZ_PRECISE = 0x400,
       VF_HIZ_VERIFY  = 0x800,
       VF_HIZ_HISTORY_REFERENCE = 0x1000,
+      VF_SPECULAR_AA = 0x2000,
+      VF_PROBE_SPECULAR = 0x4000,
+      VF_SURFACE_REFL = 0x8000,
+      // Bits 16..31 of viewFlags belong to Grass::PartViewMask (sceneglobals.cpp commitUbo); use ViewFlag2 below.
+      };
+
+    // UboGlobal::viewFlags2, as VF2_* in scene.glsl
+    enum ViewFlag2 : uint32_t {
+      VF2_SKIN_SSS        = 0x1,
+      VF2_PARALLAX        = 0x2,
+      VF2_WATER_SHORE     = 0x4,
+      VF2_LANDSCAPE_BLEND = 0x8,
+      VF2_LANDSCAPE_CLIFF = 0x10,
+      VF2_WATERFALLS      = 0x20,
+      VF2_FOLIAGE_AUTO    = 0x40,
+      VF2_WINDOW_AUTO     = 0x80,
+      VF2_HEARTH_FIRE     = 0x100,
+      VF2_RIVER_FLOW      = 0x200,
+      VF2_AQUATIC_FLORA   = 0x400,
       };
 
     static bool isShadowView(VisCamera v);
@@ -53,7 +73,7 @@ class SceneGlobals final {
                         float zNear, float zFar,
                         const Tempest::Matrix4x4 *sh);
     void setViewLwc(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& proj, const Tempest::Matrix4x4 *sh);
-    void setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc);
+    void setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc, Tempest::Point pageOrigin = {});
     // TAA: the sub-pixel shift J of the main projection (J*proj), taken by the next setViewProject/setViewLwc;
     // nullptr leaves the projection as it is
     void setJitter(const Tempest::Matrix4x4* jitter);
@@ -82,6 +102,40 @@ class SceneGlobals final {
     void setVsmLampSides(uint32_t sides);
     // bench `vsm study <bits>`: the shadow test on a mesh's facets, VSM_STUDY_* of scene.glsl (0: the game's)
     void setVsmStudy(uint32_t bits);
+    // PBR environment reflections: directional L2 GI probe specular (2a) and pre-TAA traced surface reflections (2b)
+    void setReflectionsFlags(bool probeSpecular, bool surfaceRefl);
+    // Human skin subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
+    void setSkinSss(bool enabled);
+    // Height-map Parallax Occlusion Mapping (graphics/parallax.h, step D4)
+    void setParallax(bool enabled, float scaleMul = 1.f);
+    // Water shoreline foam, soft edge, underwater caustics & wet shore band (graphics/watershore.h, Stage 6 / B8)
+    void setWaterShore(bool enabled);
+    // Landscape seam height-blending & steep-cliff biplanar projection (graphics/landscapeblend.h, step B3)
+    void setLandscapeBlend(bool seamEnabled, bool cliffEnabled);
+    // World-wide automatic living foliage (wind + backlit leaf translucency, graphics/foliageauto.h)
+    void setFoliageAuto(bool enabled);
+    // World-wide automatic glowing night windows (graphics/windowauto.h)
+    void setWindowAuto(bool enabled);
+    // World-wide automatic procedural HDR fire & breathing hearth embers (graphics/hearthfire.h)
+    void setHearthFire(bool enabled);
+    // Procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (graphics/waterfalls.h)
+    void setWaterfalls(bool enabled,
+                       const std::array<Tempest::Vec4, 4>& plunges = {},
+                       const std::array<Tempest::Vec4, 4>& plungeDirs = {});
+    // Volumetric 3D clouds, ground cloud shadows & storm sky (graphics/volumetricclouds.h, Stage 6 / B8)
+    void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind);
+    // Interactive hero grass parting (graphics/grass/grassauto.h, shader/grass/grass.vert)
+    void setGrassBender(const Tempest::Vec3& pos, float radiusCm);
+    // Stage 3 ElementalField / EnvField GPU clipmap (graphics/envfield.h, shader/common/env_field.glsl)
+    void setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex);
+    // Stage 2 Rivers, mountain streams & progressive 2.5D GPU flow solver (graphics/riverflow.h, water/river_flow.glsl)
+    void setRiverFlow(bool enabled,
+                      const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
+                      const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex);
+    // GrassAuto v2 multi-actor elastic bend field (graphics/grass/grassbend.h) & aquatic pond flora (graphics/aquaticflora.h)
+    void setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
+                          const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex);
+    void setAquaticFlora(bool enabled);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -106,7 +160,7 @@ class SceneGlobals final {
     const Tempest::Vec3       clipInfo() const;
     // the eye of the main view and the size of the frame it is drawn into (the levels of strands, VisualObjects)
     Tempest::Vec3             camPos()    const { return uboGlobalCpu.camPos;    }
-    float                     verticalProjection() const { return uboGlobalCpu.project[1][1]; }
+    float                     verticalProjection() const { return std::abs(uboGlobalCpu.project[1][1]); }
     // SceneDesc::foliageFade.x of the frame (commitUbo): the scale of the tree's wind fade, 0 without it
     float                     foliageFade() const { return uboGlobalCpu.foliageFade.x; }
     // SceneDesc::grassRing: the field of grass says where its blades end (GrassField); zero without it
@@ -115,11 +169,15 @@ class SceneGlobals final {
     void                      setGrassDrawn(bool drawn) { grassDrawn = drawn; }
     bool                      grassContactActive() const { return (uboGlobalCpu.viewFlags & VF_GRASS_CONTACT)!=0; }
     Tempest::Point            screenRes() const { return uboGlobalCpu.screenRes; }
+    float                     vsmDepthTz() const { return uboGlobalCpu.viewVirtualShadow.at(3, 2); }
 
     const Tempest::Matrix4x4  viewProjectLwc() const;
     const Tempest::Matrix4x4  viewProjectLwcInv() const;
 
     uint64_t                          tickCount = 0;
+    Tempest::Vec3                     worldWindVelocity() const {
+      return WorldWind::sample(tickCount, windPeriod, zWindEnabled, windScale);
+      }
     const Tempest::Texture2d*         shadowMap[2] = {};
 
     Tempest::Matrix4x4                view, proj;
@@ -140,13 +198,27 @@ class SceneGlobals final {
     const Tempest::StorageImage*      fogLut       = &Resources::fallbackImage3d();
     const Tempest::StorageImage*      fogLutMs     = &Resources::fallbackImage3d();
     // the sun's bits along the ray of the volumetric fog (R32UI, fog3d.comp), read by the fog of translucent under GI
-    const Tempest::StorageImage*      fogOcclusion = &Resources::fallbackImage();
+    const Tempest::StorageImage*      fogOcclusion   = &Resources::fallbackImage();
+    // 1024x1024 GPU-generated curl-advected fluid filament & lacy spider-web foam maps (waterfall_tex_gen.comp)
+    const Tempest::StorageImage*      waterfallFluid = nullptr;
+    const Tempest::StorageImage*      waterfallFoam  = nullptr;
+    // 128x128 RGBA8 ElementalField clipmap (fireHeat, burn, frost, updraft; graphics/envfield.h)
+    const Tempest::Texture2d*         envFieldTex    = nullptr;
+    // Stage 2 RiverFlow LOD 1 (128x128 RGBA8) & LOD 0 (256x256 RGBA16F) maps (graphics/riverflow.h)
+    const Tempest::Texture2d*         riverFlowTex   = nullptr;
+    const Tempest::StorageImage*      riverSimTex    = nullptr;
+    // GrassAuto v2 multi-actor elastic bend ping-pong images (256x256 RGBA16F, graphics/grass/grassbend.h)
+    const Tempest::StorageImage*      grassBendTex     = nullptr;
+    const Tempest::StorageImage*      grassBendPrevTex = nullptr;
 
     const Tempest::StorageBuffer*     lights        = nullptr;
     // the meadows' borders with a verge (GrassField, shader/grass/grass_border.glsl); without a field the buffer
     // that says there is none
     const Tempest::StorageBuffer*     grassBorder   = nullptr;
     Tempest::StorageBuffer            grassBorderNone;
+    // natural landscape material seam 3D spatial grid (LandscapeSeamField, shader/materials/landscape_blend.glsl)
+    const Tempest::StorageBuffer*     landscapeSeams = nullptr;
+    Tempest::StorageBuffer            landscapeSeamsNone;
 
     const Tempest::Texture2d*         vsmPageData   = nullptr;
     const Tempest::StorageImage*      vsmPageTbl    = nullptr;
@@ -224,10 +296,27 @@ class SceneGlobals final {
       Tempest::Vec4                   grassRing;
       // the houses whose windows fade with their lamps (HouseLights::pack): three vectors a house
       Tempest::Vec4                   house[3*HouseLights::MaxHouses];
-      alignas(16) uint32_t            grassGroundParts      = 0;
-      uint32_t                        foliageActorCount     = 0;
+      alignas(16) uint32_t            grassGroundParts = 0;
+      uint32_t                        viewFlags2       = 0; // VF2_* of scene.glsl (shares padding slot before vsmPageOrigin)
+      Tempest::Point                  vsmPageOrigin    = {}; // mip-0 world-grid page origin (VsmSunGrid)
+      Tempest::Vec4                   pomParams        = {1.f, 0.f, 0.f, 0.f}; // x: POM scale multiplier
+      Tempest::Vec4                   cloudParams      = {0.46f, 0.048f, 0.f, 0.f}; // x: coverage, y: sigma_t, z: storm, w: enabled
+      Tempest::Vec4                   cloudWind        = {0.f, 0.f, 1400.f, 3800.f}; // xy: wind offset (m), z: baseH, w: topH
+      Tempest::Vec4                   grassBender      = {0.f, 0.f, 0.f, 0.f}; // xyz: hero pos cm, w: bend radius cm (0 off)
+      Tempest::Vec4                   grassBenderPrev  = {0.f, 0.f, 0.f, 0.f}; // previous frame for motion vectors
+      Tempest::Vec4                   waterfallPlunge[4]    = {}; // xyz: plunge center (cm), w: radius (cm, 0 = unused)
+      Tempest::Vec4                   waterfallPlungeDir[4] = {}; // xz: outward dir, y: height scale, w: active weight
+      Tempest::Vec4                   envField              = {}; // xy: clipmap origin XZ (cm), z: 1/extent, w: active 0|1
+      Tempest::Vec4                   worldWind             = {}; // xy: wind dir, z: basePhase, w: active 0|1 (WorldWind::frameParams)
+      Tempest::Vec4                   worldWindPrev         = {}; // previous frame for TAA motion vectors
+      Tempest::Vec4                   riverFlow             = {}; // xy: LOD1 origin XZ (cm), z: 1/9600, w: active 0|1
+      Tempest::Vec4                   riverSim              = {}; // xy: LOD0 origin XZ (cm), z: 1/3200, w: active 0|1
+      Tempest::Vec4                   grassBendGrid         = {}; // xy: bend origin XZ (cm), z: 1/3200, w: active 0|1
+      Tempest::Vec4                   grassBendGridPrev     = {}; // previous frame grid for TAA motion vectors
+      alignas(16) uint32_t            foliageActorCount     = 0;
       uint32_t                        foliageActorPrevCount = 0;
-      uint32_t                        foliageActorPad       = 0;
+      uint32_t                        foliageActorPad0      = 0;
+      uint32_t                        foliageActorPad1      = 0;
       Tempest::Vec4                   foliageActors[FoliageActors::MaxActors];
       Tempest::Vec4                   foliageActorsPrev[FoliageActors::MaxActors];
       };
@@ -239,6 +328,7 @@ class SceneGlobals final {
 
     bool                              zWindEnabled = false;
     bool                              grassDrawn   = false; // setGrassDrawn
+    bool                              grassBenderValid = false;
     bool                              landscapeMask = false;
     bool                              legacyWind = true;
     float                             windScale = 1.f;

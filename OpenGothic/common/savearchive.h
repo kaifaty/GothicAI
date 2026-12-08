@@ -7,6 +7,7 @@
 #include <Tempest/Matrix4x4>
 
 #include <vector>
+#include <optional>
 #include <unordered_set>
 #include <cstdint>
 #include <type_traits>
@@ -23,8 +24,9 @@
 class SaveArchive {
   public:
     enum Version : uint16_t {
-      Current    = 57, // keep the launcher's SAVE_VERSION in sync
-      MinVersion = Current,
+      Utf8Text   = 59,
+      Current    = Utf8Text, // keep the launcher's SAVE_VERSION in sync
+      MinVersion = 57,
 
       Last_2025  = 53,
       Last_2024  = 49,
@@ -55,6 +57,8 @@ class SaveArchive {
       string_frm s(args...);
       return implDirectorySize(s);
       }
+
+    std::optional<uint64_t> entrySize(const char* name);
 
     // raw
     void writeBytes(const void* v,size_t sz);

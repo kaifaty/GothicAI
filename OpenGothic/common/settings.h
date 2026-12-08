@@ -65,6 +65,10 @@ class Settings final {
       bool bumpReactions = true;
       bool wallReach = true;
       bool wallStop = true;
+      bool highFallRagdoll = true;
+      bool traversal = true;
+      bool parkourSkillpacks = false;
+      bool motionMatching = false;
 
       bool allowsMonsterCharacterVirtual(bool down, bool flying) const {
         return monsterCharacterVirtual && !down && !flying;
@@ -117,6 +121,7 @@ class Settings final {
   private:
     Options opts;
     PhysicsFlags physicsFlagsCache;
+    bool physicsFlagsDirty = true;
     std::unique_ptr<IniFile> defaults;
     std::unique_ptr<IniFile> baseIniFile;
     std::unique_ptr<IniFile> iniFile;

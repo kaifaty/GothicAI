@@ -292,13 +292,15 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
         self.assert_option(options, '--archive', '/task/far-fight/chunk')
 
     def test_headless_bench_uses_batch_without_display_or_gpu_memory(self):
-        for settings, expected_class in (({}, 'batch'), ({'RYZEN_BENCH_CLASS': 'quick'}, 'quick')):
+        for settings, expected_class, expected_mem in (({}, 'batch', '6G'),
+                                                       ({'RYZEN_BENCH_CLASS': 'quick'}, 'quick', '6G'),
+                                                       ({'BENCH_MEM': '12G'}, 'batch', '12G')):
             with self.subTest(settings=settings):
                 result, requests = self.run_game('bench', headless=True, window=settings)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(len(requests), 2, requests)
                 options = self.queue_options(requests[-1])
-                for name, value in (('--class', expected_class), ('--threads', '4'), ('--mem', '6G'),
+                for name, value in (('--class', expected_class), ('--threads', '4'), ('--mem', expected_mem),
                                     ('--max', '9m'), ('--name', 'bench smoke')):
                     self.assert_option(options, name, value)
                 for option in ('--display', '--display-shared', '--display-exclusive', '--display-column',
@@ -487,8 +489,12 @@ sys.exit('unexpected uv arguments: ' + repr(args))
                              PATH=str(root / 'bin') + os.pathsep + os.environ['PATH']),
                 )
                 self.assertEqual(startup.returncode, 0, startup.stdout + startup.stderr)
-                projects = ('server', *(json.loads(line)['project']
-                                        for line in (root / 'startup.jsonl').read_text().splitlines()))
+                started = [json.loads(line)['project']
+                           for line in (root / 'startup.jsonl').read_text().splitlines()]
+                # The services start concurrently, but the dependency probe checks TTS before ASR.
+                projects = ('server', *(project for project in ('tts-service', 'asr-service')
+                                        if project in started))
+                self.assertCountEqual(started, projects[1:])
                 harness = r'''
 set -euo pipefail
 ROOT="$TEST_ROOT/source"
@@ -522,9 +528,10 @@ remote_probe e2e "$TEST_ROOT/state" run "$TEST_SCENARIO"
                     self.assertTrue((source / project / '.venv/ready').exists())
                 self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], [
                     {'project': project, 'args': args}
-                    for args in (['sync', '--check', '--frozen'], ['sync', '--frozen'],
-                                 ['sync', '--check', '--frozen'])
-                    for project in projects
+                    for args, phase in ((['sync', '--check', '--frozen'], projects[:2]),
+                                        (['sync', '--frozen'], projects),
+                                        (['sync', '--check', '--frozen'], projects))
+                    for project in phase
                 ])
 
     def test_game_rejects_stale_engine_without_building(self):
@@ -2050,7 +2057,7 @@ remote() { "$@"; }
     def test_storygraph_digest_tracks_engine_and_converter_sources(self):
         # storygraph links base and video import from the engine tree, so it
         # shares the engine digest: OpenGothic plus scripts/convert.
-        inputs = ['OpenGothic/ai_bridge/storygraph/main.cpp', 'OpenGothic/ai_bridge/textcodec.cpp',
+        inputs = ['OpenGothic/ai_bridge/storygraph/main.cpp', 'OpenGothic/common/utils/utf8.h',
                   'OpenGothic/lib/ZenKit/src/Archive.cc', 'OpenGothic/common/basestore.cpp',
                   'OpenGothic/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh']
         for relative in inputs:

@@ -26,6 +26,14 @@ layout(binding = 6, std430) buffer Tbo  { uint voteTiles[]; }; // screen tiles w
 // the ages of the live probes after probe_prune (probe_clear picks what to free when places run out) and the requests
 // of probes at hits (probe_lighting.comp)
 layout(binding = 7, std430) buffer Rbo  { uint ageHistogram[probeAgeBuckets]; ProbeRequest request[]; } req;
+#if defined(CLEAR) || defined(MAKE_HASH)
+layout(binding = 8, std430) buffer Abo {
+  uvec4 relightCmd;
+  uvec4 relightNewCmd;
+  uvec4 lightingCmd;
+  uint  ids[];
+  } activeProbes;
+#endif
 
 #if defined(CLEAR)
 layout(push_constant, std140) uniform Push {
@@ -33,6 +41,13 @@ layout(push_constant, std140) uniform Push {
   uint expireAge; // frames: a probe unused for longer is freed (the expiry T by the frame time)
   uint reserve;   // places kept free for the allocations of a frame: the oldest probes go first to keep them
   uint lightReset; // the time of day jumped: every live probe is lit anew (Renderer::prepareGi)
+  };
+#elif defined(MAKE_HASH)
+layout(push_constant, std140) uniform PushHash {
+  uint frameId;
+  uint offPeriod;
+  uint perProbe;
+  uint maxProbes;
   };
 #endif
 
@@ -44,7 +59,7 @@ shared uint ageShared[probeAgeBuckets];
 
 void hashmapInsert(const uint probeId) {
   const vec3 gridPos = probe[probeId].pos/probeGridStep;
-  const uint h       = probeGridPosHash(ivec3(gridPos)) % hashTable.length();
+  const uint h       = probeGridPosHash(ivec3(round(gridPos))) % hashTable.length();
 
   uint pNext = atomicExchange(hashTable[h], probeId);
   probe[probeId].pNext = pNext;
@@ -125,6 +140,9 @@ void main_clear() {
     probeHeader.hitCount    = 0;
     probeHeader.freedCount  = 0;
     freeList.cursor         = 0;
+    activeProbes.relightCmd    = uvec4(0u, 1u, 1u, 0u);
+    activeProbes.relightNewCmd = uvec4(0u, 1u, 1u, 0u);
+    activeProbes.lightingCmd   = uvec4(0u, 1u, 1u, 0u);
     }
 #endif
   }
@@ -233,13 +251,20 @@ void main_prune() {
     atomicAdd(req.ageHistogram[lane], ageShared[lane]);
   }
 
+#if defined(MAKE_HASH)
 void main_mkHash() {
   const uint probeId = gl_GlobalInvocationID.x;
-  if(probeId>=probeHeader.count)
+  if(probeId==0u) {
+    const uint n = min(probeHeader.newCount, min(uint(probe.length()), uint(newList.length())));
+    activeProbes.relightNewCmd.x = min(n, 65535u);
+    activeProbes.relightNewCmd.w = n;
+    }
+  if(probeId>=min(probeHeader.count, uint(probe.length())))
     return;
 
-  const bool traced = ((probe[probeId].bits & TRACED_BIT)!=0);
-  const bool skip   = ((probe[probeId].bits & UNUSED_BIT)!=0);
+  const uint bits   = probe[probeId].bits;
+  const bool traced = (bits & TRACED_BIT)!=0;
+  const bool skip   = (bits & UNUSED_BIT)!=0;
 
   if(skip)
     return;
@@ -250,7 +275,34 @@ void main_mkHash() {
 #endif
   if(traced && probeId!=0)
     hashmapInsert(probeId);
+
+  const bool fresh = (bits & NEW_BIT)!=0 || !traced;
+  const bool off   = !fresh && (bits & SEEN_BIT)==0;
+  if(off) {
+    uint phase = probeId;
+#if defined(ORDERED)
+    uint key = probePositionKey(probe[probeId].pos);
+    phase = wangHash(key);
+#endif
+    if((frameId + phase)%max(offPeriod, 1u)!=0u)
+      return;
+    }
+
+  const uint lSlot = atomicAdd(activeProbes.lightingCmd.w, 1u);
+  if(lSlot<maxProbes) {
+    activeProbes.ids[maxProbes + lSlot] = probeId;
+    atomicMax(activeProbes.lightingCmd.x, min(lSlot + 1u, 65535u));
+    }
+
+  if(!fresh) {
+    const uint rSlot = atomicAdd(activeProbes.relightCmd.w, 1u);
+    if(rSlot<maxProbes) {
+      activeProbes.ids[rSlot] = probeId;
+      atomicMax(activeProbes.relightCmd.x, min(((rSlot + 1u)*perProbe + 63u)/64u, 65535u));
+      }
+    }
   }
+#endif
 
 #if defined(STATS)
 void main_stats() {

@@ -39,6 +39,7 @@ Item::Item(World &owner, size_t itemInstance, Type type, const Tempest::Matrix4x
   LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Item);
   LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Item,sizeof(Item));
   assert(itemInstance!=size_t(-1));
+  itemUid = owner.allocItemUid();
   hitem = owner.rules().createItem(*this,itemInstance,itemInstanceSymbol);
   setCount(1);
   // Mass and native inertia are fixed when physics is created. The default
@@ -59,7 +60,7 @@ Item::Item(World &owner, size_t itemInstance, Type type, const Tempest::Matrix4x
   }
 
 Item::Item(World& owner, std::shared_ptr<ItemRecord> record, uint32_t instance)
-  :Vob(owner), hitem(std::move(record)), itemInstanceSymbol(instance) {
+  :Vob(owner), hitem(std::move(record)), itemInstanceSymbol(instance), itemUid(owner.allocItemUid()) {
   owner.rules().attachItem(hitem,*this);
   setCount(1);
   setObjMatrix(Tempest::Matrix4x4::mkIdentity());
@@ -73,6 +74,25 @@ Item::Item(World &owner, Serialize &fin, Type type)
   fin.read(pos,equipped,itSlot);
   fin.read(mat);
   setLocalTransform(mat);
+
+  if(fin.version()>=58) {
+    uint64_t rawUid   = 0;
+    uint8_t  hasProps = 0;
+    fin.read(rawUid,hasProps);
+    if(rawUid!=0) {
+      itemUid = modkit::ItemUid{rawUid};
+      owner.observeItemUid(itemUid);
+      } else {
+      itemUid = owner.allocItemUid();
+      }
+    if(hasProps!=0) {
+      auto loaded = modkit::ItemInstanceProps::load(fin);
+      if(!loaded.empty())
+        instanceProps = std::make_unique<modkit::ItemInstanceProps>(std::move(loaded));
+      }
+    } else {
+    itemUid = owner.allocItemUid();
+    }
 
   if(type!=T_Inventory) {
     const auto* residency=world.chunkResidency();
@@ -93,7 +113,11 @@ Item::Item(World &owner, Serialize &fin, Type type)
 Item::Item(Item &&it)
   : Vob(it.world), hitem(std::move(it.hitem)),itemInstanceSymbol(it.itemInstanceSymbol),
     pos(it.pos),amount(it.amount),equipped(it.equipped),itSlot(it.itSlot),
-    placedZenId(it.placedZenId),placedAllowed(it.placedAllowed),proto(it.proto),visual(std::move(it.visual)) {
+    placedZenId(it.placedZenId),placedAllowed(it.placedAllowed),
+    itemUid(it.itemUid),entId(it.entId),instanceProps(std::move(it.instanceProps)),
+    proto(it.proto),visual(std::move(it.visual)) {
+  it.itemUid = {};
+  it.entId   = {};
   world.rules().attachItem(hitem,*this);
   setLocalTransform(it.localTransform());
   physic = std::move(it.physic);
@@ -141,6 +165,34 @@ void Item::save(Serialize &fout) const {
   fout.write(amount);
   fout.write(pos,equipped,itSlot);
   fout.write(localTransform());
+  const uint8_t hasProps = (instanceProps!=nullptr && !instanceProps->empty()) ? 1 : 0;
+  fout.write(itemUid.raw,hasProps);
+  if(hasProps!=0)
+    instanceProps->save(fout);
+  }
+
+modkit::ItemInstanceProps& Item::mutableProps() {
+  if(instanceProps==nullptr)
+    instanceProps = std::make_unique<modkit::ItemInstanceProps>();
+  return *instanceProps;
+  }
+
+void Item::setProps(std::optional<modkit::ItemInstanceProps> p) {
+  if(p.has_value() && !p->empty())
+    instanceProps = std::make_unique<modkit::ItemInstanceProps>(std::move(*p)); else
+    instanceProps.reset();
+  }
+
+std::unique_ptr<modkit::ItemInstanceProps> Item::cloneProps() const {
+  if(instanceProps==nullptr || instanceProps->empty())
+    return nullptr;
+  return std::make_unique<modkit::ItemInstanceProps>(*instanceProps);
+  }
+
+bool Item::canStackWith(const Item& other) const {
+  if(clsId()!=other.clsId())
+    return false;
+  return modkit::ItemInstanceProps::canStack(instanceProps.get(),other.instanceProps.get());
   }
 
 void Item::savePhysics(Serialize& fout) const {
@@ -167,6 +219,8 @@ bool Item::isTorchBurn() const {
 void Item::setPosition(float x, float y, float z) {
   pos={x,y,z};
   updateMatrix();
+  if(isPlacedItem() && !isDynamic())
+    world.invalidatePlacedItemCells();
   }
 
 void Item::setDirection(float, float, float) {
@@ -179,6 +233,8 @@ void Item::setObjMatrix(const Tempest::Matrix4x4 &m) {
   setLocalTransform(m);
   visual.setObjMatrix(m);
   visual.setTextureOwner(pos,true);
+  if(isPlacedItem() && !isDynamic())
+    world.invalidatePlacedItemCells();
   }
 
 void Item::setPhysicsMatrix(const Tempest::Matrix4x4& m) {
@@ -220,8 +276,14 @@ void Item::setPhysicsEnable(World& world) {
   }
 
 void Item::setPhysicsDisable() {
+  if(!isDynamic())
+    return;
   physic = DynamicWorld::Item();
   world.invalidateVobIndex();
+  if(inPlacedDynamic)
+    world.onPlacedItemPhysicsDisabled(*this);
+  if(inWorldItems && !isPlacedItem())
+    world.onItemPhysicsDisabled(*this);
   }
 
 bool Item::wakePhysics() {
@@ -259,6 +321,8 @@ void Item::setPhysicsEnable(const ProtoMesh* mesh) {
   physic = p.addDynamicObj(transform(),b,physicsMaterial(hitem->material),
                            mesh,hitem->visual,Settings::physicsFlags().itemHulls);
   physic.setItem(this);
+  if(isPlacedItem() && isDynamic())
+    world.onPlacedItemPhysicsEnabled(*this);
   }
 
 bool Item::addSpellImpulse(const Vec3& impulseNs, Npc* culprit) {
@@ -449,108 +513,122 @@ void Item::moveEvent() {
   }
 
 void Item::drawInventory(InventoryRenderer& renderer, int x, int y, int w, int h) const {
-  auto& itData = handle();
-  if(auto mesh = Resources::loadMesh(itData.visual)) {
-    auto     bbox = mesh->bbox();
-    float    sz   = (bbox[1]-bbox[0]).length();
-    auto     mv   = (bbox[1]+bbox[0])*0.5f;
-    ItmFlags flg  = ItmFlags(mainFlag());
+  drawInventoryRecord(renderer, handle(), x, y, w, h, 0.f);
+  }
 
-    mv = Vec3(mv.x,mv.y,mv.z);
+bool Item::drawInventoryRecord(InventoryRenderer& renderer, const ItemRecord& itData,
+                               int x, int y, int w, int h, float spinDeg) {
+  auto mesh = Resources::loadMesh(itData.visual);
+  if(mesh == nullptr)
+    return false;
+  auto     bbox = mesh->bbox();
+  float    sz   = (bbox[1]-bbox[0]).length();
+  auto     mv   = (bbox[1]+bbox[0])*0.5f;
+  ItmFlags flg  = ItmFlags(itData.main_flag);
 
-    sz = 2.f/sz;
-    if(sz>0.1f)
-      sz=0.1f;
+  mv = Vec3(mv.x,mv.y,mv.z);
 
-    Tempest::Matrix4x4 mat;
-    mat.identity();
+  if(sz <= 1e-4f)
+    return false;
+  sz = 2.f/sz;
+  if(sz>0.1f)
+    sz=0.1f;
 
-    float rotx = float(itData.inv_rot_x);
-    float roty = float(itData.inv_rot_y);
-    float rotz = float(itData.inv_rot_z);
+  Tempest::Matrix4x4 mat;
+  mat.identity();
 
-    if(flg&(ITM_CAT_NF | ITM_CAT_FF | ITM_CAT_MUN)) {
-      static const float invX = -45;
-      static const float invY = 0;
-      static const float invZ = 90;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
-    else if(flg&ITM_CAT_ARMOR) {
-      static const float invX = 0;
-      static const float invY = -90;
-      static const float invZ = 180;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
-    else if(flg&ITM_CAT_RUNE) {
-      static const float invX = 90;
-      static const float invY = 0;
-      static const float invZ = 90;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
-    else if((flg&ITM_CAT_MAGIC) || (ItmFlags(itData.flags)&ITM_RING)) {
-      static const float invX = 200;
-      static const float invY = 0;
-      static const float invZ = 90;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
-    else if(flg&ITM_CAT_POTION) {
-      static const float invX = 180;
-      static const float invY = 0;
-      static const float invZ = 0;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
-    else if(flg&ITM_CAT_FOOD) {
-      static const float invX = 180;
-      static const float invY = 0;
-      static const float invZ = 45;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
-    else if(flg&ITM_CAT_DOCS) {
-      static const float invX = 180;
-      static const float invY = 90;
-      static const float invZ = -90;
-      mat.rotateOX(invX);
-      mat.rotateOZ(invZ);
-      mat.rotateOY(invY);
-      }
-    else if(flg&ITM_CAT_NONE) {
-      static float invXa = 135;
-      static float invYa = 90;
-      static float invZa = 45;
-      //invXa++;
-      mat.rotateOX(invXa-rotx);
-      mat.rotateOZ(invZa-rotz);
-      mat.rotateOY(invYa-roty);
-      } else {
-      static const float invX = 180;
-      static const float invY = -90;
-      static const float invZ = -90;
-      mat.rotateOX(invX+rotx);
-      mat.rotateOZ(invZ+rotz);
-      mat.rotateOY(invY+roty);
-      }
+  float rotx = float(itData.inv_rot_x);
+  float roty = float(itData.inv_rot_y);
+  float rotz = float(itData.inv_rot_z);
 
-    for(int i=0; i<3; ++i){
-      auto trX = mat.at(i,0);
-      auto trY = mat.at(i,2);
-      mat.set(i,0,trY);
-      mat.set(i,2,trX);
-      }
-    mat.scale(sz);
-    mat.translate(-mv);
-
-    renderer.drawItem(x,y,w,h,*mesh,itData.material,mat);
+  if(flg&(ITM_CAT_NF | ITM_CAT_FF | ITM_CAT_MUN)) {
+    static const float invX = -45;
+    static const float invY = 0;
+    static const float invZ = 90;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
     }
+  else if(flg&ITM_CAT_ARMOR) {
+    static const float invX = 0;
+    static const float invY = -90;
+    static const float invZ = 180;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
+    }
+  else if(flg&ITM_CAT_RUNE) {
+    static const float invX = 90;
+    static const float invY = 0;
+    static const float invZ = 90;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
+    }
+  else if((flg&ITM_CAT_MAGIC) || (ItmFlags(itData.flags)&ITM_RING)) {
+    static const float invX = 200;
+    static const float invY = 0;
+    static const float invZ = 90;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
+    }
+  else if(flg&ITM_CAT_POTION) {
+    static const float invX = 180;
+    static const float invY = 0;
+    static const float invZ = 0;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
+    }
+  else if(flg&ITM_CAT_FOOD) {
+    static const float invX = 180;
+    static const float invY = 0;
+    static const float invZ = 45;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
+    }
+  else if(flg&ITM_CAT_DOCS) {
+    static const float invX = 180;
+    static const float invY = 90;
+    static const float invZ = -90;
+    mat.rotateOX(invX);
+    mat.rotateOZ(invZ);
+    mat.rotateOY(invY);
+    }
+  else if(flg&ITM_CAT_NONE) {
+    static float invXa = 135;
+    static float invYa = 90;
+    static float invZa = 45;
+    mat.rotateOX(invXa-rotx);
+    mat.rotateOZ(invZa-rotz);
+    mat.rotateOY(invYa-roty);
+    } else {
+    static const float invX = 180;
+    static const float invY = -90;
+    static const float invZ = -90;
+    mat.rotateOX(invX+rotx);
+    mat.rotateOZ(invZ+rotz);
+    mat.rotateOY(invY+roty);
+    }
+
+  for(int i=0; i<3; ++i){
+    auto trX = mat.at(i,0);
+    auto trY = mat.at(i,2);
+    mat.set(i,0,trY);
+    mat.set(i,2,trX);
+    }
+  mat.scale(sz);
+  mat.translate(-mv);
+
+  if(spinDeg != 0.f) {
+    Tempest::Matrix4x4 spin = Tempest::Matrix4x4::mkIdentity();
+    spin.rotateOY(spinDeg);
+    spin.mul(mat);
+    mat = spin;
+    }
+
+  renderer.drawItem(x,y,w,h,*mesh,itData.material,mat);
+  return true;
   }

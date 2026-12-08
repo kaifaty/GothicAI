@@ -92,6 +92,7 @@ class AnimationSolver final {
     void                           update(uint64_t tickCount);
 
     bool                           hasOverlay(const Skeleton*  sk) const;
+    bool                           hasAnyOverlay() const { return !overlay.empty(); }
     void                           addOverlay(const Skeleton*  sk, uint64_t time);
     void                           delOverlay(std::string_view sk);
     void                           delOverlay(const Skeleton*  sk);

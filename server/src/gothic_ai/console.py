@@ -10,8 +10,8 @@ import sys
 from typing import Any
 
 from . import programs
-from .crimes import COMMUNITIES
 from .game import GameError, GameLink, GameServer
+from .gamedata import script_symbol
 from .session import ServerState
 
 log = logging.getLogger("gothic_ai")
@@ -46,7 +46,7 @@ HELP = """commands (npc defaults to the last attached one):
   fates             this fate and the other fates, grouped by the save fork
   claims            quests of the scripts the hero said were done: believed, lies, found out
   know [npc] [query]  what the npc knows of the world now (M6), and what recall finds for the query
-  see [npc]         what the npc perceives now: in Russian for its words, in English for its body
+  see [npc]         what the NPC perceives now, for dialogue and behavior
   seen [npc] [query]  what the npc saw itself: the hero's sightings, the people it knows (and recall)
   witness [npc]     whom the npc may ask about the hero, its questions under way and what it was told
   trust [npc]       what the npc knows of the hero's word: lies, rumors, claims that were true
@@ -213,7 +213,7 @@ class Console:
                         ):
                             print("  " + json.dumps(reaction, ensure_ascii=False))
                     print("communities:")
-                    for community in COMMUNITIES:
+                    for community in crimes.law_rules.communities:
                         print(f"  {community}: {', '.join(crimes.lawkeepers(community)) or '-'}")
                     if self.state.crime_law is not None:
                         await self.state.crime_law.tick()
@@ -474,17 +474,17 @@ class Console:
                     print(json.dumps(op, ensure_ascii=False))
                 return
             case ["hide", node]:
-                op: dict[str, Any] = {"op": "disable", "node": node.upper()}
+                op: dict[str, Any] = {"op": "disable", "node": script_symbol(node)}
             case ["show", node]:
-                op = {"op": "enable", "node": node.upper()}
+                op = {"op": "enable", "node": script_symbol(node)}
             case ["cond", node, "-"]:
-                op = {"op": "condition", "node": node.upper(), "expr": None}
+                op = {"op": "condition", "node": script_symbol(node), "expr": None}
             case ["cond", node, expr]:
-                op = {"op": "condition", "node": node.upper(), "expr": json.loads(expr)}
+                op = {"op": "condition", "node": script_symbol(node), "expr": json.loads(expr)}
             case ["add", node]:
                 op = {"op": "add_node", "node": json.loads(node)}
             case ["remove", node]:
-                op = {"op": "remove_node", "node": node.upper()}
+                op = {"op": "remove_node", "node": script_symbol(node)}
             case ["program", node, *more] if len(more) <= 2:
                 part = "condition" if more[:1] == ["condition"] else "information"
                 more = more[1:] if more[:1] == ["condition"] else more
@@ -494,7 +494,7 @@ class Console:
                     print(programs.render(p.get("steps")))
                     return
                 steps = None if more[0] == "-" else json.loads(more[0])
-                op = {"op": "program", "node": node.upper(), "part": part, "steps": steps}
+                op = {"op": "program", "node": script_symbol(node), "part": part, "steps": steps}
             case _:
                 print(HELP)
                 return

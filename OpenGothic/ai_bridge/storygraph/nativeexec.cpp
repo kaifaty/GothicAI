@@ -301,7 +301,14 @@ bool NativeInterpreter::say(const Step& s) {
     return false;
     }
   auto line = s.line;
-  if(line.empty() && ownLine)
+  if(!line.empty()) {
+    host.resolveOutputKey(line,true);
+    if(line.empty()) {
+      fail("say: no original line " + ident(s.line));
+      return false;
+      }
+    }
+  else if(ownLine)
     line = ownLine(host.instanceName(from->inst), s.text);
   if(line.empty()) {
     fail("say: a line of its own can't be said here");
@@ -392,6 +399,13 @@ std::optional<NativeInterpreter::Item> NativeInterpreter::call(const Expr& e) {
 
   if(fn->program==nullptr) {
     std::string error;
+    if(e.name=="AI_OUTPUT" && args.size()==3 && args[2].type==NativeValue::Str) {
+      auto& key = args[2].s;
+      if(e.outputKeyEncoding)
+        key = datResourceKey(key,*e.outputKeyEncoding);
+      else if(std::any_of(key.begin(),key.end(),[](char c) { return uint8_t(c)>=0x80; }))
+        host.resolveOutputKey(key,false);
+      }
     auto result = host.invokeBound(e.name, args, error);
     if(!result)
       return fail(error.empty() ? "native function failed: " + ident(e.name) : std::move(error));

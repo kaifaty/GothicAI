@@ -167,6 +167,8 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
       {"bump_reactions",&Settings::PhysicsFlags::bumpReactions},
       {"wall_reach",&Settings::PhysicsFlags::wallReach},
       {"wall_stop",&Settings::PhysicsFlags::wallStop},
+      {"high_fall_ragdoll",&Settings::PhysicsFlags::highFallRagdoll},
+      {"traversal",&Settings::PhysicsFlags::traversal},
       {"furniture_parts",&Settings::PhysicsFlags::furnitureParts},
       {"placed_items",&Settings::PhysicsFlags::placedItems},
       {"cloth",&Settings::PhysicsFlags::cloth}
@@ -361,14 +363,20 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
     const Vec3 direction(num(a,2,0),num(a,3,0),num(a,4,0));
     const float magnitude=num(a,5,0), length=direction.length();
     const bool numbers=a.size()==6 && isNumber(a[2]) && isNumber(a[3]) && isNumber(a[4]) && isNumber(a[5]);
-    if(!numbers || npc==nullptr || npc->ragdollBody()==nullptr || !std::isfinite(length) || length<1e-6f ||
+    if(!numbers || npc==nullptr || !std::isfinite(length) || length<1e-6f ||
        !std::isfinite(magnitude) || magnitude<0) {
       say("push failed: expected a physical body and finite direction/impulse: "+line);
       event("ragdoll_error","\"command\":"+jsonStr(line));
       return true;
       }
     const Vec3 impulse=direction*(magnitude/length);
-    npc->addRagdollImpulse(impulse);
+    if(npc->ragdollBody()!=nullptr) {
+      npc->addRagdollImpulse(impulse);
+      } else if(!npc->isPlayer() || !npc->addSpellImpulse(impulse,false,nullptr)) {
+      say("push failed: expected a physical body and finite direction/impulse: "+line);
+      event("ragdoll_error","\"command\":"+jsonStr(line));
+      return true;
+      }
     say("push "+symName(w,npc)+" impulse="+ragdollVector(impulse));
     event("ragdoll_push","\"actor\":"+jsonStr(TestBench::who(npc))+",\"impulse_ns\":"+ragdollVector(impulse));
     }

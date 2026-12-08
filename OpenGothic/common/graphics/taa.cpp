@@ -147,13 +147,56 @@ Taa::UpscaleShare Taa::upscaleShare(float conf, float gathered, float wMax, floa
   return r;
   }
 
+float Taa::upscaleAntiFlickerBoost(float wBase, uint32_t phases, float strength) {
+  if(strength<=0.f || wBase<=0.f)
+    return 0.f;
+  if(phases<=Phases)
+    return wBase*0.5f*strength;
+  const float phaseScale = std::clamp(float(phases)/float(Phases), 1.f, 4.f);
+  return wBase*(phaseScale - 1.f)*strength;
+  }
+
+float Taa::temporalBoxDecay(float strength) {
+  return AntiFlickerBoxDecay*std::clamp(strength, 0.f, 1.f);
+  }
+
+float Taa::temporalStaticClip(float strength) {
+  return 1.f + (AntiFlickerStaticClip - 1.f)*std::clamp(strength, 0.f, 1.f);
+  }
+
+float Taa::temporalStaticDecay(float strength) {
+  return AntiFlickerStaticDecay*std::clamp(strength, 0.f, 1.f);
+  }
+
+float Taa::temporalWeightCap(float wBase, float wBoost, float contrast, float cLo, float cHi,
+                             float move, float moveWeight) {
+  const float span = std::max(cHi - cLo, 1e-5f);
+  const float u    = std::clamp((contrast - cLo)/span, 0.f, 1.f);
+  const float t    = u*u*(3.f - 2.f*u);
+  const float wSt  = wBase + std::max(wBoost, 0.f)*t;
+  const float m    = std::clamp(move, 0.f, 1.f);
+  return wSt + (moveWeight - wSt)*m;
+  }
+
+float Taa::temporalClipTrust(float clipTrust, float wBase, float wCap) {
+  if(clipTrust<=0.f)
+    return 0.f;
+  const float scale = std::max(wCap/std::max(wBase, 1.f), 1.f);
+  return clipTrust*scale;
+  }
+
 float Taa::upscaleMoveConf(float share, float wMax) {
   const float s = std::clamp(share, 0.f, 0.95f);
   return wMax*s/(1.f - s);
   }
 
-float Taa::upscaleConfInMotion(float conf, float moveConf, float move) {
-  return conf + (moveConf - conf)*std::clamp(move, 0.f, 1.f);
+float Taa::upscaleConfInMotion(float conf, float moveConf, float move, float hidden) {
+  const float moving = conf + (moveConf - conf)*std::clamp(move, 0.f, 1.f);
+  return moving + (1.f - moving)*std::clamp(hidden, 0.f, 1.f);
+  }
+
+float Taa::upscaleDepthSlope(float invWNear, float invWFar) {
+  return std::clamp(invWNear/std::max(invWFar, 1e-12f) - 1.f, 0.f, 0.25f);
   }
 
 float Taa::upscaleHistSharp(float sharp, uint32_t inW, uint32_t outW) {

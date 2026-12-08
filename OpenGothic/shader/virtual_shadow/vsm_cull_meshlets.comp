@@ -33,6 +33,10 @@ layout(binding = 7, std430) readonly buffer Sph  { vec4        spheres[];     };
 layout(binding = 8, std430) buffer Pages         { VsmHeader   header; uint  pageList[]; } vsm;
 layout(binding = 9, std430) writeonly buffer Pld { uvec4       payload[];     };
 
+const uint L_ClusterShadowIndex = 12;
+const uint L_ClusterShadow      = 13;
+#include "materials/cluster_shadow.glsl"
+
 shared uint sAdmit[VSM_BIN_WORDS]; // the bins drawn this frame
 shared uint sBase;  // the first slot of the candidate's pairs
 shared uint sPass;  // its meshlets found so far
@@ -61,7 +65,7 @@ Instance pullInstance(uint i) {
 
 // the meshlets of a cluster that cast a shadow: of strands, the first part of the list
 int shadowMeshlets(const Cluster cluster) {
-  if(cluster.instanceId!=0xFFFFFFFF && (bucket[cluster.bucketId_commandId >> 16].flags & BK_STRAND)!=0u)
+  if(cluster.instanceId!=0xFFFFFFFF && (bucket[cluster.bucketId].flags & BK_STRAND)!=0u)
     return strandShadowMeshlets(cluster.meshletCount, pullInstance(cluster.instanceId).fatness);
   return cluster.meshletCount;
   }
@@ -72,15 +76,17 @@ int shadowMeshlets(const Cluster cluster) {
 bool meshletInEntry(const vec4 local, const Instance obj, const float scale, const float pad, const uint data) {
   const vec4 sphere = vec4(obj.mat*vec4(local.xyz, 1.0), (local.w + pad)*scale);
   if(vsmPageIsOmni(data)) {
-    const uvec2 light = unpackLightId(data);
-    return vsmOmniFaceTest(sphere, lights[light.x].pos, lights[light.x].range, light.y);
+    const uvec2       light  = unpackLightId(data);
+    const LightSource lx     = lights[light.x];
+    const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+    return vsmOmniFaceTest(sphere, lx.pos, sRange, light.y);
     }
   vec4  aabb     = vec4(0);
   float depthMax = 0;
   if(!vsmProjectSphere(scene.viewProject, sphere, aabb, depthMax))
     return false;
   const ivec3 page = unpackVsmPageInfo(data);
-  return vsmEntryOverlap(vsmPageTableBox(aabb, uint(page.z)), page, unpackVsmPageSize(data));
+  return vsmEntryOverlap(vsmPageTableBox(aabb, uint(page.z), scene.vsmPageOrigin), page, unpackVsmPageSize(data));
   }
 
 void cullCandidate(const uint c) {
@@ -89,14 +95,15 @@ void cullCandidate(const uint c) {
   const uint tail = cand.w & ~(VSM_SUN_LOD1 | VSM_SUN_MASKED_L4);
   const bool lod1 = (cand.w & VSM_SUN_LOD1)!=0u;
   const bool maskedL4 = (cand.w & VSM_SUN_MASKED_L4)!=0u;
+  ShadowCluster sc = shadowClusterRecord(cand.x);
   if(tail!=0u && !lod1) {
     // SunCaster in visualobjects_levelband.cpp, shared by the sphere test, count and emission.
-    cluster.shadowFirstMeshlet = instanceMem[tail];
-    cluster.shadowMeshletCount = int(instanceMem[tail+1u] & ~VSM_SUN_COARSE_SIDE);
+    sc.firstMeshlet = instanceMem[tail];
+    sc.meshletCount = int(instanceMem[tail+1u] & ~VSM_SUN_COARSE_SIDE);
     if(!maskedL4)
-      cluster.shadowCommandId = instanceMem[tail+2u];
+      sc.commandId = instanceMem[tail+2u];
     }
-  cluster = shadowCluster(cluster);
+  cluster = applyShadowCluster(cluster, sc);
   if(lod1) {
     // Keep the resolved shadow command and the original transition mask.
     cluster.firstMeshlet = instanceMem[tail+5u];
@@ -113,12 +120,12 @@ void cullCandidate(const uint c) {
     sPass = 0;
     if(emit) {
       sBase = atomicAdd(vsm.header.meshletCount, cand.z);
-      atomicAdd(cmd[cluster.bucketId_commandId & 0xFFFF].instanceCount, cand.z);
+      atomicAdd(cmd[cluster.commandId].instanceCount, cand.z);
       }
     }
   barrier();
 
-  const uint bId     = cluster.bucketId_commandId >> 16;
+  const uint bId     = cluster.bucketId;
   uint       first   = VSM_NO_SPHERES;
   Instance   obj;
   float      scale   = 1;
@@ -127,6 +134,7 @@ void cullCandidate(const uint c) {
      (bucket[bId].flags & (BK_SKIN | BK_MORPH | BK_STRAND))==0u) {
     obj = pullInstance(cluster.instanceId);
     if(obj.deformCount==0u) {
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
       first = bucket[bId].meshletSpheres + cluster.firstMeshlet;
       scale = sqrt(max(max(dot(obj.mat[0], obj.mat[0]), dot(obj.mat[1], obj.mat[1])), dot(obj.mat[2], obj.mat[2])));
       pad   = max(cluster.sphere.w - bucket[bId].bboxRadius, 0.0) + abs(obj.fatness);
@@ -136,17 +144,18 @@ void cullCandidate(const uint c) {
   const int  count = shadowMeshlets(cluster);
   const uint data  = vsm.pageList[entry];
 #if defined(GEOMETRY_STATS)
-  const uint geometry = cluster.shadowCommandId & VSM_GEOMETRY_MASK;
-  const uint payloadEntry = entry | (lod1 ? ((geometry & VSM_GEOMETRY_PROBE) | VSM_GEOMETRY_COARSE) : geometry);
+  const uint geometry = sc.commandId & VSM_GEOMETRY_MASK;
+  const uint geomBits = (lod1 ? ((geometry & VSM_GEOMETRY_PROBE) | VSM_GEOMETRY_COARSE) : geometry) >> 3u;
+  const uint payloadEntry = (cluster.commandId << 16u) | (geomBits & 0xE000u) | (entry & 0x1FFFu);
 #else
-  const uint payloadEntry = entry;
+  const uint payloadEntry = (cluster.commandId << 16u) | (entry & 0x1FFFu);
 #endif
   for(int i=int(lane); i<count; i+=int(gl_WorkGroupSize.x)) {
     if(first!=VSM_NO_SPHERES && !meshletInEntry(spheres[first + uint(i)], obj, scale, pad, data))
       continue;
     const uint at = atomicAdd(sPass, 1);
     if(emit && at<cand.z)
-      payload[sBase + at] = uvec4(cluster.instanceId, cluster.firstMeshlet + uint(i), cluster.bucketId_commandId, payloadEntry);
+      payload[sBase + at] = uvec4(cluster.instanceId, cluster.firstMeshlet + uint(i), cluster.bucketId, payloadEntry);
     }
   barrier();
 
@@ -186,6 +195,12 @@ void admit() {
   }
 
 void main() {
+  if(vsm.header.pageCount == 0u)
+    return;
+  const uint count = min(vsm.header.candidateCount, push.pairCap);
+  if(count == 0u && (push.emit == 0u || gl_WorkGroupID.x != 0u))
+    return;
+
   if(push.emit!=0u && gl_LocalInvocationIndex==0) {
     admit();
     if(gl_WorkGroupID.x==0) {
@@ -195,7 +210,6 @@ void main() {
     }
   barrier();
 
-  const uint count = min(vsm.header.candidateCount, push.pairCap);
   for(uint c=gl_WorkGroupID.x; c<count; c+=gl_NumWorkGroups.x)
     cullCandidate(c);
   }

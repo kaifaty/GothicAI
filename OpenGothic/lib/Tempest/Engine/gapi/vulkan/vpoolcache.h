@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <vector>
 #include <mutex>
 #include <span>
@@ -7,6 +9,7 @@
 #include "vulkan_sdk.h"
 
 #include "gapi/shaderreflection.h"
+#include "utility/spinlock.h"
 
 namespace Tempest {
 namespace Detail {
@@ -19,6 +22,20 @@ class VPoolCache {
   public:
     VPoolCache(VDevice& dev);
     ~VPoolCache();
+
+    struct BindlessLayoutCache {
+      static constexpr size_t FastCount = 4;
+      struct Entry {
+        uint32_t              caps[4] = {};
+        uint32_t              nCaps   = 0;
+        VkDescriptorSetLayout dLay    = VK_NULL_HANDLE;
+        VkPipelineLayout      pLay    = VK_NULL_HANDLE;
+        };
+      std::atomic<uint32_t>        fastCount{0};
+      std::array<Entry, FastCount> fast;
+      SpinLock                     sync;
+      Entry                        overflow;
+      };
 
     using PushBlock  = ShaderReflection::PushBlock;
     using LayoutDesc = ShaderReflection::LayoutDesc;
@@ -42,11 +59,28 @@ class VPoolCache {
     VkDescriptorPool allocPool();
     void             freePool(VkDescriptorPool p);
 
-    Inst             allocBindless(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding);
+    void             resolveBindlessLayout(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding,
+                                           BindlessLayoutCache* layoutCache,
+                                           VkDescriptorSetLayout& outDLay, VkPipelineLayout& outPLay);
+    static uint64_t  hashBindless(VkDescriptorSetLayout dLay, const Bindings& binding, uint32_t active);
+    Inst             allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                             const LayoutDesc& layout, const Bindings& binding);
+    Inst             allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                             const LayoutDesc& layout, const Bindings& binding, uint64_t hash);
+    Inst             allocBindless(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding,
+                                   BindlessLayoutCache* layoutCache = nullptr);
     SplitInst        allocSplit(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding);
+
+    std::atomic<uint64_t> epoch{1};
 
   private:
     static constexpr const size_t MaxCache = 2;
+
+    struct DSetKey {
+      uint64_t              hash = 0;
+      VkDescriptorSetLayout dLay = VK_NULL_HANDLE;
+      VkDescriptorSet       set  = VK_NULL_HANDLE;
+      };
 
     struct DSet {
       VkDescriptorSetLayout dLay = VK_NULL_HANDLE;
@@ -61,8 +95,12 @@ class VPoolCache {
     LayoutDesc       bindlessLayout(const LayoutDesc& layout, const Bindings& binding);
     VkDescriptorPool allocPool(const LayoutDesc &l);
     VkDescriptorSet  allocDescSet(VkDescriptorPool pool, VkDescriptorSetLayout lay);
-    VkDescriptorSet  cacheSet(std::vector<DSet>& entries, VkDescriptorSetLayout setLayout,
-                             const LayoutDesc& layout, const Bindings& binding);
+    VkDescriptorSet  cacheSet(std::vector<DSet>& entries, std::vector<DSetKey>& keys,
+                              std::vector<uint32_t>& hashTable,
+                              VkDescriptorSetLayout setLayout, uint64_t hash,
+                              const LayoutDesc& layout, const Bindings& binding);
+    void             insertHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys, uint32_t idx);
+    void             rebuildHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys);
     void             initDescriptorSet(VkDescriptorSet dset, const Bindings &binding, const LayoutDesc& l);
 
     VDevice&                      dev;
@@ -72,7 +110,11 @@ class VPoolCache {
     std::mutex                    sync;
     std::vector<VkDescriptorPool> cache;
     std::vector<DSet>             descriptors;
+    std::vector<DSetKey>          descriptorKeys;
+    std::vector<uint32_t>         descriptorHash;
     std::vector<DSet>             splitDescriptors;
+    std::vector<DSetKey>          splitDescriptorKeys;
+    std::vector<uint32_t>         splitDescriptorHash;
   };
 
 }

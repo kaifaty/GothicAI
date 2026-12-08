@@ -3,10 +3,12 @@
 #include <thread>
 #include <mutex>
 #include <vector>
-#include <functional>
 #include <atomic>
 #include <algorithm>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <new>
 
 class Workers final {
@@ -27,7 +29,7 @@ class Workers final {
         for(auto it=b;it!=e;++it) func(*it);
         return;
         }
-      inst().runParallelFor(b,std::distance(b,e),func);
+      inst().runParallelFor(b,size_t(std::distance(b,e)),func,0,0);
       }
 
     template<class T,class F>
@@ -36,7 +38,16 @@ class Workers final {
         for(auto& item:data) func(item);
         return;
         }
-      inst().runParallelFor(data.data(),data.size(),func);
+      inst().runParallelFor(data.data(),data.size(),func,0,0);
+      }
+
+    template<class T,class F>
+    static void parallelFor(std::vector<T>& data, const F& func, size_t grain, size_t step) {
+      if(useSerialExecution()) {
+        for(auto& item:data) func(item);
+        return;
+        }
+      inst().runParallelFor(data.data(),data.size(),func,grain,step);
       }
 
     template<class T,class F>
@@ -46,7 +57,7 @@ class Workers final {
 
     template<class F>
     static void parallelTasks(size_t taskCount, const F& func) {
-      if(useSerialExecution()) {
+      if(useSerialExecution() || taskCount<=1) {
         for(size_t index=0;index<taskCount;++index) func(index);
         return;
         }
@@ -66,10 +77,12 @@ class Workers final {
 
   private:
     enum { MAX_THREADS=16 };
+    using WorkFn = void (*)(const void* ctx, void* data, size_t sz);
 
     void            threadFunc(size_t id);
-    void            execWork(uint32_t& minWorkSize);
+    void            execWork(uint32_t& minWorkSize, size_t grainOverride = 0);
     uint32_t        taskLoop();
+    void            indexedLoop();
     static Workers& inst();
     static bool     useSerialExecution();
 
@@ -79,50 +92,72 @@ class Workers final {
       return data;
       }
 
-
     template<class T,class F>
-    void runParallelFor(T* data, size_t sz, const F& func) {
+    void runParallelFor(T* data, size_t sz, const F& func, size_t grainOverride, size_t stepOverride) {
+      if(sz==0)
+        return;
+      if(inWorkerThread) {
+        for(size_t i=0;i<sz;++i)
+          func(data[i]);
+        return;
+        }
       workSet     = reinterpret_cast<uint8_t*>(data);
       workSize    = sz;
       workEltSize = sizeof(T);
-
-      workFunc = [&func](void* data, size_t sz) {
-        T* tdata = reinterpret_cast<T*>(data);
-        for(size_t i=0;i<sz;++i)
-          func(tdata[i]);
+      workStep    = stepOverride>0 ? stepOverride : taskPerStep;
+      workCtx     = &func;
+      workFn      = [](const void* ctx, void* ptr, size_t count) {
+        const auto& f = *static_cast<const F*>(ctx);
+        T* tdata = reinterpret_cast<T*>(ptr);
+        for(size_t i=0;i<count;++i)
+          f(tdata[i]);
         };
 
-      execWork(minWorkSize<T,F>());
+      execWork(minWorkSize<T,F>(),grainOverride);
       }
 
     template<class F>
-    void runParallelTasks(size_t taskCount, const F& func) {
+    void runParallelTasks(size_t count, const F& func) {
+      if(count==0)
+        return;
+      if(inWorkerThread) {
+        for(size_t i=0;i<count;++i)
+          func(i);
+        return;
+        }
       workSet     = nullptr;
-      workSize    = taskCount;
+      workSize    = count;
       workEltSize = 1;
-
-      workFunc = [&func](void* data, size_t sz) {
-        func(reinterpret_cast<uintptr_t>(data));
+      workStep    = 1;
+      workCtx     = &func;
+      workFn      = [](const void* ctx, void* ptr, size_t) {
+        const auto& f = *static_cast<const F*>(ctx);
+        f(static_cast<size_t>(reinterpret_cast<uintptr_t>(ptr)));
         };
+
       execWork(minWorkSize<void,F>());
       }
 
     static const size_t               serialElements;
     static const size_t               taskPerStep;
-    bool                              running=true;
+    static thread_local bool          inWorkerThread;
 
+    uint32_t                          numWorkers = 0;
     std::thread                       th[MAX_THREADS];
 
     std::mutex                        sync;
     std::condition_variable           workWait;
     std::condition_variable           workDone;
+    bool                              running = true;
     int32_t                           workTbd = 0;
+    uint32_t                          activeWorkers = 0;
 
     uint8_t*                          workSet=nullptr;
-    size_t                            workSize=0, workEltSize=0;
-    std::function<void(void*,size_t)> workFunc;
-
-    std::atomic_int                   progressIt{0};
+    size_t                            workSize=0, workEltSize=0, workStep=16;
+    const void*                       workCtx=nullptr;
+    WorkFn                            workFn=nullptr;
     uint32_t                          taskCount = 0;
-    std::atomic_int                   taskDone{0};
+
+    alignas(64) std::atomic<size_t>   progressIt{0};
+    alignas(64) std::atomic<uint32_t> completedWorkers{0};
   };

@@ -1,9 +1,9 @@
 #include "gamescript.h"
+#include "utils/ascii.h"
 
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <limits>
 
 #include "basestore.h"
@@ -254,13 +254,14 @@ bool GameScript::wld_detectitem(std::shared_ptr<daedalus::INpc> npcRef, int flag
 
 void GameScript::wld_spawnnpcrange(std::shared_ptr<daedalus::INpc> npcRef, int clsId, int count, float lifeTime) {
   auto at = findNpc(npcRef);
-  if(at==nullptr || clsId<=0)
+  if(at==nullptr || clsId<=0 || isNpcDisabledRuntime(uint32_t(clsId)))
     return;
 
   (void)lifeTime;
   for(int32_t i=0;i<count;++i) {
     auto* npc = world().addNpc(size_t(clsId),at->position());
-    fixNpcPosition(*npc,at->rotation() + 360.f*float(i)/float(count),100);
+    if(npc!=nullptr)
+      fixNpcPosition(*npc,at->rotation() + 360.f*float(i)/float(count),100);
     }
   }
 
@@ -281,12 +282,8 @@ void GameScript::wld_senduntrigger(std::string_view triggerTarget) {
   }
 
 bool GameScript::wld_israining() {
-  static bool first=true;
-  if(first){
-    Log::e("not implemented call [wld_israining]");
-    first=false;
-  }
-  return false;
+  const auto* w = owner.world();
+  return w!=nullptr && w->isRaining();
   }
 
 void GameScript::mdl_setvisual(std::shared_ptr<daedalus::INpc> npcRef, std::string_view visual) {
@@ -395,7 +392,7 @@ void GameScript::mdl_applyrandomfaceani(std::shared_ptr<daedalus::INpc> npcRef, 
 
 void GameScript::wld_insertnpc(int npcInstance, std::string_view spawnpoint) {
   LoadProbe::Startup::Detail::Scope detail("wld_insertnpc",[&]{return std::string(spawnpoint);});
-  if(npcInstance<=0)
+  if(npcInstance<=0 || isNpcDisabledRuntime(uint32_t(npcInstance)))
     return;
 
   auto npc = world().addNpc(size_t(npcInstance),spawnpoint);
@@ -414,6 +411,9 @@ void GameScript::wld_removenpc(int npcInstance) {
 
 void GameScript::wld_insertitem(int itemInstance, std::string_view spawnpoint) {
   if(spawnpoint.empty() || itemInstance<=0)
+    return;
+  const uint32_t rtId = uint32_t(itemInstance);
+  if(disabledItemRuntimeIds.contains(rtId) || owner.contentRegistry().isItemDisabled(rtId))
     return;
 
   world().addItem(size_t(itemInstance),spawnpoint);
@@ -841,6 +841,12 @@ void GameScript::createinvitem(std::shared_ptr<daedalus::INpc> npcRef, int itemI
     });
   auto self = findNpc(npcRef);
   if(self!=nullptr) {
+    if(itemInstance <= 0 ||
+       disabledItemRuntimeIds.contains(uint32_t(itemInstance)) ||
+       owner.contentRegistry().isItemDisabled(uint32_t(itemInstance))) {
+      storeItem(nullptr);
+      return;
+      }
     Item* itm = self->addItem(uint32_t(itemInstance),1);
     storeItem(itm);
     }
@@ -853,6 +859,12 @@ void GameScript::createinvitems(std::shared_ptr<daedalus::INpc> npcRef, int item
     });
   auto self = findNpc(npcRef);
   if(self!=nullptr && amount>0) {
+    if(itemInstance <= 0 ||
+       disabledItemRuntimeIds.contains(uint32_t(itemInstance)) ||
+       owner.contentRegistry().isItemDisabled(uint32_t(itemInstance))) {
+      storeItem(nullptr);
+      return;
+      }
     Item* itm = self->addItem(uint32_t(itemInstance),size_t(amount));
     storeItem(itm);
     }
@@ -923,7 +935,7 @@ void GameScript::snd_play(std::string_view fileS) {
 
   std::string file {fileS};
   for(auto& c:file)
-    c = char(std::toupper(c));
+    c = GothicText::asciiUpper(c);
   Gothic::inst().emitGlobalSound(file);
   }
 
@@ -936,7 +948,7 @@ void GameScript::snd_play3d(std::shared_ptr<daedalus::INpc> npcRef, std::string_
   if(npc==nullptr)
     return;
   for(auto& c:file)
-    c = char(std::toupper(c));
+    c = GothicText::asciiUpper(c);
   auto sfx = ::Sound(*owner.world(),::Sound::T_3D,file,npc->centerPosition(),0.f,false);
   sfx.play();
   }

@@ -9,9 +9,11 @@
 #include "utils/string_frm.h"
 #include "world/objects/npc.h"
 #include "gothic.h"
+#include "modkit/contentregistry.h"
 #include "settings.h"
 #include "inventorymenu.h"
 #include "resources.h"
+#include "ui/moduirenderer.h"
 
 using namespace Tempest;
 
@@ -193,6 +195,8 @@ void DialogMenu::dialogCamera(Camera& camera) {
         }
 
       camera.setDialogDistance(l);
+      const auto speakerHead = (curentIsPl ? pl->cameraBone() : other->cameraBone()) + Vec3(0,52,0);
+      camera.setDialogFocus(speakerHead);
       camera.setSpin(PointF(0,a));
       if(camSide!=int(curentIsPl))
         camera.markCut();
@@ -238,10 +242,11 @@ bool DialogMenu::aiOutput(Npc &npc, std::string_view msg) {
   current.txt     = Gothic::inst().messageByName(msg);
   current.msgTime = Gothic::inst().messageTime(msg);
   current.time    = current.msgTime + (dlgAnimation ? ANIM_TIME*2 : 0);
-  auto voice      = Resources::loadSoundBuffer(string_frm(msg,".wav"));
+  const auto cue  = Gothic::inst().messageAudio(msg);
+  auto voice      = Resources::loadSoundBuffer(cue);
   currentSnd      = soundDevice.load(voice);
   curentIsPl      = (pl==&npc);
-  npc.startSpeech(voice,string_frm(msg,".WAV"));  // named as WorldSound::addDlgSound names a line
+  npc.startSpeech(voice, cue);  // named as WorldSound::addDlgSound names a line
 
   currentSnd.play();
   npc.setAiOutputBarrier(current.msgTime,false);
@@ -435,38 +440,203 @@ void DialogMenu::onEntry(const GameScript::DlgChoice &e) {
 
 void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
   const float scale = Gothic::interfaceScale(this);
-
   Painter p(e);
+
+  const auto& reg = Gothic::inst().uiRegistry();
+  const auto* scr = reg.findUiScreen("gothic:dialog");
+  const modkit::UiThemeDef* theme = (scr != nullptr)
+      ? ModUiRenderer::resolveTheme(&reg, scr->ownerMod, "dialog", scr->themeId)
+      : ModUiRenderer::resolveTheme(&reg, {}, "dialog", {});
+  const std::string_view locale = ModUiRenderer::defaultLocale();
+
   const uint64_t da = dlgAnimation ? ANIM_TIME : 0;
-  const int      dw = std::min(w(),int(600*scale));
-  const int      dh = int(100*scale);
+  const bool showSub = (current.time > 0 && trade.isOpen() == InventoryMenu::State::Closed &&
+                        haveToShowSubtitles(curentIsPl));
+  const bool showChoices = (!choice.empty() && trade.isOpen() == InventoryMenu::State::Closed &&
+                            (choiceAnimTime > 0 || isChoiceMenuActive()));
 
-  if(current.time>0 && trade.isOpen()==InventoryMenu::State::Closed && haveToShowSubtitles(curentIsPl)) {
-    if(ambient!=nullptr) {
-      int dlgW = dw;
-      int dlgH = dh;
-
-      if(current.time>current.msgTime+da) {
-        float k = 1.f-float(current.time-current.msgTime-da)/float(da);
-        dlgW = int(float(dlgW)*k);
-        dlgH = int(float(dlgH)*k);
+  if(showSub || showChoices || choiceAnimTime > 0) {
+    if(scr != nullptr && !scr->disabled) {
+      modkit::UiScreenDef renderScreen = *scr;
+      renderScreen.backTex.clear();
+      if(renderScreen.bounds.coordMode == modkit::UiCoordMode::LogicalPx &&
+         renderScreen.bounds.w > 0.f && renderScreen.bounds.h > 0.f) {
+        const float rw = renderScreen.bounds.w;
+        const float rh = renderScreen.bounds.h;
+        auto normNodes = [&](auto& self, std::vector<modkit::UiNode>& nodes) -> void {
+          for(auto& n : nodes) {
+            if(n.rect.hasRect && n.rect.coordMode == modkit::UiCoordMode::LogicalPx) {
+              n.rect.x /= rw;
+              n.rect.y /= rh;
+              n.rect.w /= rw;
+              n.rect.h /= rh;
+              n.rect.coordMode = modkit::UiCoordMode::Normalized;
+              }
+            if(!n.children.empty())
+              self(self, n.children);
+            }
+          };
+        normNodes(normNodes, renderScreen.root);
+        renderScreen.bounds.x = 0.f;
+        renderScreen.bounds.y = 0.f;
+        renderScreen.bounds.w = 1.f;
+        renderScreen.bounds.h = 1.f;
+        renderScreen.bounds.coordMode = modkit::UiCoordMode::Normalized;
         }
-      else if(current.time<da) {
-        float k = float(current.time)/float(da);
-        dlgW = int(float(dlgW)*k);
-        dlgH = int(float(dlgH)*k);
-        }
 
-      p.setBrush(*ambient);
-      p.drawRect((w()-dlgW)/2, 20+(dh-dlgH)/2, dlgW, dlgH,
-                 0,0,ambient->w(),ambient->h());
+      ModUiRenderer::UiDataResolver resolver;
+      resolver.evalCondition = [&](std::string_view expr, bool& out) -> bool {
+        if(expr == "dialog.show_subtitle") { out = showSub; return true; }
+        if(expr == "dialog.has_choices")   { out = showChoices; return true; }
+        return false;
+        };
+      resolver.getString = [&](std::string_view key, std::string& out) -> bool {
+        if(key == "dialog.subtitle") {
+          out = (showSub && current.time > da && current.time < current.msgTime + da)
+              ? current.txt
+              : std::string{};
+          return true;
+          }
+        if(key == "dialog.pscreen") {
+          out.clear();
+          return true;
+          }
+        return false;
+        };
+      resolver.getDialogChoices = [&](std::string_view, std::vector<ModUiRenderer::DialogChoiceItem>& out) -> bool {
+        out.clear();
+        out.reserve(choice.size());
+        for(size_t i = 0; i < choice.size(); ++i) {
+          ModUiRenderer::DialogChoiceItem item;
+          item.index    = i;
+          item.id       = std::to_string(i);
+          item.text     = choice[i].title;
+          item.enabled  = true;
+          item.selected = (i == dlgSel);
+          out.push_back(std::move(item));
+          }
+        return true;
+        };
+
+      ModUiRenderer::PaintContext ctx{
+        p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr,
+        {}, {}, {}, {}, {}, false, false, theme, &reg, locale, &resolver, nullptr
+        };
+
+      std::vector<modkit::UiNode> filteredRoot;
+      filteredRoot.reserve(renderScreen.root.size());
+      for(const auto& node : renderScreen.root) {
+        if(!node.enabled || (node.flags & modkit::UiNodeFlag::Disabled) != 0)
+          continue;
+        if(!ModUiRenderer::evaluateVisibleWhen(ctx, node))
+          continue;
+        if(node.bind == "dialog.pscreen")
+          continue;
+
+        if(node.bind == "dialog.ambient_back") {
+          if(showSub && ambient == nullptr && !current.txt.empty()) {
+            const Texture2d* ambTex = !node.texture.empty() ? Resources::loadTexture(node.texture) : nullptr;
+            if(ambTex == nullptr || ambTex->isEmpty()) {
+              // ModUiRenderer renders fallback box only when subtitle is active
+              filteredRoot.push_back(node);
+              continue;
+              }
+            filteredRoot.push_back(node);
+            }
+          continue;
+          }
+
+        if(node.bind == "dialog.subtitle") {
+          if(!showSub)
+            continue;
+          const Texture2d* ambTex = !node.texture.empty() ? Resources::loadTexture(node.texture) : ambient;
+          if(ambTex == nullptr || ambTex->isEmpty())
+            ambTex = ambient;
+          if(ambTex != nullptr && !ambTex->isEmpty()) {
+            const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w(), h(), scale);
+            int dlgW = nr.w;
+            int dlgH = nr.h;
+            if(current.time > current.msgTime + da) {
+              const float k = 1.f - float(current.time - current.msgTime - da) / float(std::max<uint64_t>(1, da));
+              dlgW = int(float(dlgW) * k);
+              dlgH = int(float(dlgH) * k);
+              } else if(current.time < da) {
+              const float k = float(current.time) / float(std::max<uint64_t>(1, da));
+              dlgW = int(float(dlgW) * k);
+              dlgH = int(float(dlgH) * k);
+              }
+            p.setBrush(*ambTex);
+            p.drawRect(nr.x + (nr.w - dlgW) / 2, nr.y + (nr.h - dlgH) / 2, dlgW, dlgH,
+                       0, 0, ambTex->w(), ambTex->h());
+            if(current.time > da && current.time < current.msgTime + da)
+              drawTextMultiline(p, nr.x, nr.y, nr.w, nr.h, current.txt, curentIsPl);
+            continue;
+            }
+          filteredRoot.push_back(node);
+          continue;
+          }
+
+        if(node.bind == "dialog.choice_back") {
+          // DialogChoices already draws its own panel frame/texture cleanly; skip redundant outer frame.
+          continue;
+          }
+
+        if(node.kind == modkit::UiNodeKind::DialogChoices || node.bind == "dialog.choices") {
+          if(!showChoices && choiceAnimTime == 0)
+            continue;
+          const Texture2d* chTex = !node.texture.empty() ? Resources::loadTexture(node.texture) : nullptr;
+          if(chTex == nullptr && theme != nullptr && !theme->disabled && theme->id != "gothic:default" && !theme->panelBackTex.empty())
+            chTex = Resources::loadTexture(theme->panelBackTex);
+          if(chTex == nullptr)
+            chTex = tex;
+          if((chTex != nullptr && !chTex->isEmpty()) || (choiceAnimTime < ANIM_TIME && dlgAnimation)) {
+            const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w(), h(), scale);
+            const GthFont* hiF = (theme != nullptr && !theme->disabled && !theme->fontHighlight.empty() && theme->id != "gothic:default")
+                ? &Resources::font(theme->fontHighlight, Resources::FontType::Hi, scale)
+                : nullptr;
+            const GthFont* normF = (!node.font.empty())
+                ? &Resources::font(node.font, Resources::FontType::Normal, scale)
+                : ((theme != nullptr && !theme->disabled && !theme->fontNormal.empty() && theme->id != "gothic:default")
+                       ? &Resources::font(theme->fontNormal, Resources::FontType::Normal, scale)
+                       : nullptr);
+            paintChoice(p, nr.x, nr.y, nr.w, nr.h, chTex, hiF, normF);
+            continue;
+            }
+          filteredRoot.push_back(node);
+          continue;
+          }
+
+        filteredRoot.push_back(node);
+        }
+      renderScreen.root = std::move(filteredRoot);
+
+      ModUiRenderer::paintScreen(ctx, renderScreen, 0, 0, w(), h());
+      } else {
+      const int dw = std::min(w(), int(600 * scale));
+      const int dh = int(100 * scale);
+      if(showSub) {
+        if(ambient != nullptr) {
+          int dlgW = dw;
+          int dlgH = dh;
+          if(current.time > current.msgTime + da) {
+            const float k = 1.f - float(current.time - current.msgTime - da) / float(std::max<uint64_t>(1, da));
+            dlgW = int(float(dlgW) * k);
+            dlgH = int(float(dlgH) * k);
+            } else if(current.time < da) {
+            const float k = float(current.time) / float(std::max<uint64_t>(1, da));
+            dlgW = int(float(dlgW) * k);
+            dlgH = int(float(dlgH) * k);
+            }
+          p.setBrush(*ambient);
+          p.drawRect((w() - dlgW) / 2, 20 + (dh - dlgH) / 2, dlgW, dlgH,
+                     0, 0, ambient->w(), ambient->h());
+          }
+        if(current.time > da && current.time < current.msgTime + da)
+          drawTextMultiline(p, (w() - dw) / 2, 20, dw, dh, current.txt, curentIsPl);
+        }
+      paintChoice(p, (w() - dw) / 2, 0, dw, h() - int(20 * scale), tex, nullptr, nullptr);
       }
-
-    if(current.time>da && current.time<current.msgTime+da)
-      drawTextMultiline(p,(w()-dw)/2,20,dw,dh,current.txt,curentIsPl);
     }
-
-  paintChoice(e);
 
   for(size_t i=0;i<pscreen.size();++i){
     auto& sc   = pscreen[i];
@@ -492,33 +662,35 @@ void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
     }
   }
 
-void DialogMenu::paintChoice(PaintEvent &e) {
+void DialogMenu::paintChoice(Painter& p, int rx, int ry, int rw, int rh,
+                             const Texture2d* choiceTex, const GthFont* hiFont, const GthFont* normFont) {
   if(choice.size()==0)
     return;
 
   const float scale    = Gothic::interfaceScale(this);
   const int   padd     = int(20*scale);
-  const int   dw       = std::min(w(),int(600*scale));
+  const int   dw       = std::min(w(), rw > 0 ? rw : int(600*scale));
   const bool  isActive = isChoiceMenuActive();
+  const auto& baseFnt  = normFont != nullptr ? *normFont : Resources::dialogFont(scale);
 
   int  dh = padd*2;
   for(size_t i=0;i<choice.size();++i){
-    auto fnt = Resources::dialogFont(scale);
-    Size choiceTextSize = fnt.textSize(dw-padd, choice[i].title);
+    Size choiceTextSize = baseFnt.textSize(dw-padd, choice[i].title);
     dh += choiceTextSize.h;
     }
 
-  const int  y        = h()-dh-int(20*scale);
+  const int y = (ry + rh) - dh;
+  const int baseX = rx + (rw - dw) / 2;
+  const Texture2d* bgTex = choiceTex != nullptr ? choiceTex : tex;
 
-  if(tex!=nullptr && (choiceAnimTime>0 || isActive)) {
+  if(bgTex!=nullptr && (choiceAnimTime>0 || isActive)) {
     float k    = dlgAnimation ? (float(choiceAnimTime)/float(ANIM_TIME)) : 1.f;
     int   dlgW = int(float(dw)*k);
     int   dlgH = int(float(dh)*k);
 
-    Painter p(e);
-    p.setBrush(*tex);
-    p.drawRect((w()-dlgW)/2,y+(dh-dlgH)/2,dlgW,dlgH,
-               0,0,tex->w(),tex->h());
+    p.setBrush(*bgTex);
+    p.drawRect(baseX + (dw-dlgW)/2, y+(dh-dlgH)/2, dlgW, dlgH,
+               0, 0, bgTex->w(), bgTex->h());
     }
 
   if(choiceAnimTime<ANIM_TIME && dlgAnimation)
@@ -528,16 +700,11 @@ void DialogMenu::paintChoice(PaintEvent &e) {
     return;
 
   int textHeightOffset = padd;
-  Painter p(e);
+  const auto& hiF = hiFont != nullptr ? *hiFont : Resources::font(Resources::FontType::Hi, scale);
   for(size_t i=0;i<choice.size();++i){
-    GthFont fnt;
-    if(i==dlgSel)
-      fnt = Resources::font(Resources::FontType::Hi, scale); else
-      fnt = Resources::dialogFont(scale);
-
-    int x = (w()-dw)/2;
+    const auto& fnt = (i == dlgSel) ? hiF : baseFnt;
     Size choiceTextSize = fnt.textSize(dw-padd, choice[i].title);
-    fnt.drawText(p,x+padd,y+padd+textHeightOffset,dw-padd,0,choice[i].title,AlignLeft);
+    fnt.drawText(p, baseX+padd, y+padd+textHeightOffset, dw-padd, 0, choice[i].title, AlignLeft);
     textHeightOffset += choiceTextSize.h;
     }
   }

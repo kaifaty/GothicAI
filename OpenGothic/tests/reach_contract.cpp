@@ -190,6 +190,35 @@ int main() {
     // the move asks away from the wall
     check(!ReachSignal::stops(true,true,-1.f),"no_stop_away");
   }
+  // Active Ragdoll v2 Stage 3 timing: tighter warning horizon (0.20 s) and smoother halt blend (220 ms)
+  {
+    ReachSignal::State state;
+    auto at230ms = wallAt(35.f + 332.f*0.23f);
+    at230ms.v2 = true;
+    check(!ReachSignal::update(state,at230ms).warn,"v2_no_early_warn_at_230ms");
+    auto at180ms = wallAt(35.f + 332.f*0.18f);
+    at180ms.v2 = true;
+    check(ReachSignal::update(state,at180ms).warn,"v2_warns_at_180ms");
+    check(near(ReachSignal::probeLength(332.f,35.f,true),35.f+332.f*ReachSignal::KeepTimeV2),"v2_probe_length");
+    auto heldV2 = held(1.f);
+    heldV2.v2 = true;
+    const float p150 = pressAfter(heldV2,15);
+    check(p150>0.60f && p150<0.75f,"v2_press_smoother_at_150ms");
+    check(near(pressAfter(heldV2,22),1.f),"v2_press_full_220ms");
+  }
+  // Waist-high obstacle classification (tables / counters 60..105 cm with horizontal top surface)
+  {
+    using WP = ReachSignal::WaistProbe;
+    check(ReachSignal::isWaistObstacle(WP{true, false, true, 80.f, 1.0f}),   "waist_table_80cm");
+    check(ReachSignal::isWaistObstacle(WP{true, false, true, 60.f, 0.75f}),  "waist_min_60cm");
+    check(ReachSignal::isWaistObstacle(WP{true, false, true, 105.f, 0.95f}), "waist_max_105cm");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, true, 55.f, 1.0f}),  "waist_reject_step_below_60cm");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, true, 115.f, 1.0f}), "waist_reject_above_105cm");
+    check(!ReachSignal::isWaistObstacle(WP{true, true,  true, 80.f, 1.0f}),  "waist_reject_full_wall");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, true, 80.f, 0.5f}),  "waist_reject_steep_slope");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, false, 80.f, 1.0f}), "waist_reject_no_top");
+    check(!ReachSignal::isWaistObstacle(WP{false, false, true, 80.f, 1.0f}), "waist_reject_no_low_hit");
+  }
   if(failures!=0)
     return EXIT_FAILURE;
   std::puts("reach contract passed");

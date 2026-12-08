@@ -141,9 +141,7 @@ WorldChunkMesh WorldCatalogue::readGlb(size_t cell, const std::span<const uint32
 
 asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideDir, const WorldCellManifest& manifest,
                                   ChunkTable& chunks, bool catalogue) {
-  // Without streaming the whole landscape is drawn from the stitched mesh (ChunkResidency::create gives none).
-  if(!catalogue || switchedOff("OPENGOTHIC_STREAMING") || switchedOff("OPENGOTHIC_WORLD_CATALOGUE") ||
-     switchedOff("OPENGOTHIC_WCB"))
+  if(!catalogue || switchedOff("OPENGOTHIC_WORLD_CATALOGUE") || switchedOff("OPENGOTHIC_WCB"))
     return readWorldChunks(dir,overrideDir,&chunks);
   const auto indexPath = cookedIndexPath(dir,overrideDir);
   std::error_code error;

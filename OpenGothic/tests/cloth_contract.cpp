@@ -3,6 +3,7 @@
 #include <zenkit/Mesh.hh>
 #include "physics/cloth.h"
 #include "physics/collisionworld.h"
+#include "physics/elementalfield.h"
 #include "physics/dynamicworld.h"
 #include "physics/worldwind.h"
 #include "world/portalrooms.h"
@@ -564,6 +565,30 @@ int main() {
   require(fastSnapshots.back().worldPositionsCm[2].z>13.5f,"without an attachment guard the same fast particle crosses beyond the pole's far side");
   require(fastSupportCloth.worldPositionsCm[2].z<=2.51f,"a fast particle cannot tunnel through its narrow attachment capsule in one physics step");
   require(fastSupportCloth.maxAnchorErrorCm<=.5f && fastSupportCloth.recoveryCount==0,"the swept attachment guard keeps both fixed vertices unchanged");
+  fastSupport.reset();
+  fastReference.reset();
+  // Extended per-instance active radius (e.g. paladin ship flags & sails at 80 m) vs default 40 m cloth.
+  auto shipFlag=cloth.add(flag.vertices,flag.indices,flag.pins,Tempest::Matrix4x4::mkIdentity(),.82f,"ship-flag-far",18);
+  auto cityFlag=cloth.add(flag.vertices,flag.indices,flag.pins,Tempest::Matrix4x4::mkIdentity(),.85f,"city-flag-near",19);
+  shipFlag->setActiveRadius(13500.f,11500.f);
+  cloth.setObserver({8000.f,100.f,0.f});
+  cloth.setWind({0,0,5});
+  tick(collision,60);
+  require(shipFlag->active() && shipFlag->simulationWeight()>0.99f,"ship cloth with 135 m radius stays active at 80 m");
+  require(!cityFlag->active() && cityFlag->simulationWeight()==0.f,"default 40 m cloth stays inactive at 80 m");
+  // ElementalField coupling: fire updraft lifts cloth, frost damps wind response.
+  ElementalField elemField;
+  cloth.setObserver({60.f,100.f,0.f});
+  cloth.setWind({0,0,0});
+  elemField.addFire({60.f,0.f,0.f},220.f,1.f,1.f);
+  cloth.applyElementalField(elemField);
+  tick(collision,90);
+  const auto fireSnap=cloth.snapshots().front();
+  require(fireSnap.maxSpeedEverCmPerSec>5.f,"fire updraft moves hanging world cloth even in zero base wind");
+  elemField.clear();
+  cloth.applyElementalField(elemField);
+  shipFlag.reset();
+  cityFlag.reset();
   std::printf("cloth contract passed: calm_10s_max_vertex_cm_s=%.6g max_vertex_cm_s=%.6g anchor_drift_cm=%.6g boundary_delta_cm=%.6g roof_calm_lateral_cm_s=%.6g roof_wind_lateral_cm_s=%.6g wall_vertex_max_z_cm=%.6g character_vertex_max_z_cm=%.6g long_flag_gust_max_cm_s=%.6g long_flag_calm_10s_cm_s=%.6g collision_steps_pose_delta_cm=%.6g support_min_radius_cm=%.6g support_fast_vertex_z_cm=%.6g cadence_pose_delta_cm=%.6g recovery=0\n",
               double(calm.maxSpeedCmPerSec),double(windy.maxSpeedEverCmPerSec),double(windy.maxAnchorErrorCm),
               double(boundaryDelta),double(calmLateral),double(shelteredLateral),double(maxWallZ),double(maxCharacterZ),

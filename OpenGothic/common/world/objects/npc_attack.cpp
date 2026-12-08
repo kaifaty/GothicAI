@@ -4,7 +4,7 @@
 
 #include "game/bodyobservations.h"
 #include "game/bodycontroller.h"
-#include "game/bodytrajectory.h"
+#include "world/simhooks.h"
 #include "game/meleeparry.h"
 #include "game/gamerules.h"
 #include "world/objects/item.h"
@@ -174,7 +174,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
     meleeAiDodgeTiming.reset();
     if(bodyOverride) { BodyController::consumed(*this); return; }
     const auto before = fghAlgo.queuedAction();
-    BodyTrajectory::nativeConsumed(*this);
+    SimHooks::trajectoryNativeConsumed(*this);
     fghAlgo.consumeAction();
     if(Bench::bodyTracing())
       Bench::bodyEvent(*this,currentTarget,"native_consume",owner.tickCount(),
@@ -203,7 +203,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
   // Recorder labels describe the physical opportunity after all native gates. The pure
   // normalization mirrors the executor below without changing its queue, RNG or decisions.
   auto trajectoryEffective=act;
-  if(BodyTrajectory::enabled() && !bodyOverride) {
+  if(SimHooks::trajectoryEnabled() && !bodyOverride) {
     // Diagnostic effective primitives follow the native executor even when LOS makes the
     // separate shared policy mask invalid. Hidden geometry never enters capture features.
     auto resolver=nativeResolution;
@@ -218,7 +218,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
       else if(!resolver.focus5) trajectoryEffective=FightAlgo::MV_TURN2HIT;
       }
     }
-  BodyTrajectory::Attempt trajectory(*this,!bodyOverride,int(act),int(trajectoryEffective),
+  SimHooks::TrajectoryAttempt trajectory(*this,!bodyOverride,int(act),int(trajectoryEffective),
                                     fghAlgo.traceChoiceId(),fghAlgo.traceParentInstruction(),fghAlgo.traceEntrySerial());
 
   if(act==FightAlgo::MV_BLOCK) {
@@ -237,7 +237,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
         mvAlgo.tick(dt,MoveAlgo::FaiMove);
         };
       if(!meleeParadeTiming)
-        meleeParadeTiming = MeleeParadeTiming{currentTarget,nullptr,0,now};
+        meleeParadeTiming = std::make_unique<MeleeParadeTiming>(MeleeParadeTiming{currentTarget,nullptr,0,now});
       const auto held = now-meleeParadeTiming->began;
       if(held>=1000) {
         skip("timeout");
@@ -273,7 +273,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
         const double u = (double(owner.rules().rand(1u<<24,this))+.5)/double(1u<<24);
         const double v = (double(owner.rules().rand(1u<<24,this))+.5)/double(1u<<24);
         const float error = MeleeParry::timingSigmaMs(talent)*float(std::sqrt(-2.*std::log(u))*std::cos(2.*M_PI*v));
-        meleeParadeTiming = MeleeParadeTiming{currentTarget,swing->sequence,swing->origin,began,swing->contact,error};
+        *meleeParadeTiming = MeleeParadeTiming{currentTarget,swing->sequence,swing->origin,began,swing->contact,error};
         if(Bench::bodyTracing()) {
           const auto start = MeleeParry::paradeStartMs(now,swing->contact,talent,error,meleeParryLeadMs());
           Bench::bodyEvent(*this,currentTarget,"parade_timed",now,
@@ -377,12 +377,13 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
       consume();
       }
     else if(ws==WeaponState::Bow || ws==WeaponState::CBow) {
-      if(archAi.isDriving(*this)) {
+      auto& ai = archerAi();
+      if(ai.isDriving(*this)) {
         // aimed by hand (game/archerai): drawn and let go frame by frame, the attack is over with the arrow;
         // a run (a walk) stops first, as shootBow does: the bow is raised standing
         if(bs==BS_RUN || bs==BS_WALK || bs==BS_SNEAK)
           setAnim(Anim::Idle);
-        if(archAi.attack(*this))
+        if(ai.attack(*this))
           consume();
         }
       else if(shootBow()) {
@@ -514,7 +515,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
           if(!move)
             move = back;
           if(move)
-            meleeAiDodgeTiming = MeleeAiDodgeTiming{currentTarget,nullptr,0,now,0,0,*move};
+            meleeAiDodgeTiming = std::make_unique<MeleeAiDodgeTiming>(MeleeAiDodgeTiming{currentTarget,nullptr,0,now,0,0,*move});
           }
         }
       // With no usable clip execute the original jump back below, including its price.
@@ -722,7 +723,7 @@ bool Npc::canFinish(Npc& oth) {
 bool Npc::doAttack(Anim anim, BodyState bs) {
   if(isMeleeCharging())
     return false;
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return false;
   if(!allowMeleeStunAction(bs==BS_PARADE ? "parade" : "attack"))
     return false;
@@ -785,7 +786,7 @@ void Npc::fistShoot() {
   }
 
 bool Npc::blockFist() {
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return false;
   auto weaponSt=weaponState();
   if(weaponSt!=WeaponState::Fist)

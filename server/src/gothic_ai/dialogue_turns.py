@@ -26,6 +26,7 @@ from .game import GameError
 from .llm import Item, LLMError, Message, Tool, ToolCall, ToolChoice, ToolResult
 from .protocol import ChatTextCmd, Snapshot
 from .quest_tools import AMEND
+from .talk_text import notice
 from .trace import CallTrace, TurnTrace
 from .turn import MAX_STEPS, ToolOutcome, go_on, refusal_note, tool_choice, tool_output
 
@@ -69,7 +70,7 @@ class DialogueTurnsMixin:
             # a bug, not the model: logged now (conv.reply keeps the task), and the chat does not keep
             # "<npc> думает..." for good
             log.exception("%s: the %s turn failed", conv.npc, kind)
-            await self._status(conv, "error", f"сбой сервера ({type(err).__name__})")
+            await self._status(conv, "error", notice("server_error", error=type(err).__name__))
         finally:
             if self.floor is not None:
                 self.floor.done(conv.npc)
@@ -120,7 +121,8 @@ class DialogueTurnsMixin:
             if quick or react:
                 full = asyncio.create_task(self._situation(conv, body))
             if kind == "player":  # its first reaction at once: words (outside a fight) and a gesture
-                hint = Message("developer", f"{situation_text}\n{REACT_HINT}")
+                react_hint = str(self._prompt("react_hint", REACT_HINT))
+                hint = Message("developer", f"{situation_text}\n{react_hint}")
                 words = [*conv.history, hint, trigger] if react else None
                 first = asyncio.create_task(self._first_reaction(conv, trigger.content, words, trace))
             sound = await first if first is not None else ""
@@ -134,10 +136,12 @@ class DialogueTurnsMixin:
                 await asyncio.gather(first, return_exceptions=True)
             trace.close("cancelled" if isinstance(err, asyncio.CancelledError) else "error")
             raise
+        sound_said = str(self._prompt("sound_said", SOUND_SAID))
+        quick_hint = str(self._prompt("quick_hint", QUICK_HINT))
         if sound:
-            situation_text += SOUND_SAID.format(sound)
+            situation_text += sound_said.format(sound)
         if quick:
-            situation_text += "\n" + QUICK_HINT
+            situation_text += "\n" + quick_hint
         request: list[Item] = [*conv.history, Message("developer", situation_text), trigger]
         now = time.monotonic()
         lines = (*conv.earlier_lines, *conv.last_lines)
@@ -192,7 +196,7 @@ class DialogueTurnsMixin:
                     if state.dynamic_tools:
                         state.tools = self._offered(conv.npc, state.sight)
                     if sound:
-                        situation_text += SOUND_SAID.format(sound)
+                        situation_text += str(self._prompt("sound_said", SOUND_SAID)).format(sound)
                     request = [*conv.history, Message("developer", situation_text), trigger]
                 status = await self._steps(conv, state, request, trace)
             if state.text:
@@ -219,7 +223,7 @@ class DialogueTurnsMixin:
             if conv.cut is not None:  # the hero interrupted: only what was said counts
                 said, conv.cut = conv.cut, None
                 self._commit(conv, trigger, kind, state, said)
-                self._note(conv, "Герой перебил тебя" + ("" if said else ", ты не успел ничего сказать"))
+                self._note(conv, "The hero interrupted you" + ("" if said else " before you could speak"))
                 trace.close("interrupted")
                 raise
             self._commit(conv, trigger, kind, state)  # the npc remembers what it already said
@@ -323,8 +327,9 @@ class DialogueTurnsMixin:
                         await self._feed_lines(conv, state, pieces)
                         await self._say_rest(conv, state)
                     else:
+                        parallel_act = str(self._prompt("parallel_act_hint", PARALLEL_ACT_HINT))
                         request = [
-                            replace(item, content=item.content.removesuffix("\n" + PARALLEL_ACT_HINT))
+                            replace(item, content=item.content.removesuffix("\n" + parallel_act))
                             if isinstance(item, Message) and item.role == "developer" else item
                             for item in request
                         ]
@@ -420,11 +425,11 @@ class DialogueTurnsMixin:
         if quick_line is None:
             said = " ".join(s for s in (sound, state.text.strip()) if s)
             situation_text += (
-                f"\nТы уже сказал вслух: «{said}». Новых слов не нужно: реши, что ты делаешь, и сделай это "
-                "инструментами, если нужно."
+                f"\nYou already said aloud: «{said}». Do not speak again. Decide what to do and "
+                "call a tool if needed."
             )
         else:
-            situation_text += "\n" + PARALLEL_ACT_HINT
+            situation_text += "\n" + str(self._prompt("parallel_act_hint", PARALLEL_ACT_HINT))
         request: list[Item] = [*conv.history, Message("developer", situation_text), trigger]
         try:
             return await self._steps(conv, state, request, trace, speak=False, quick_line=quick_line)
@@ -446,7 +451,7 @@ class DialogueTurnsMixin:
             conv.new_meeting = False
             if conv.memory.entries or conv.memory.summary:
                 when = game_time(self.link.snapshots.get(conv.npc))
-                self._note(conv, f"Новая встреча с героем{f', {when}' if when else ''}")
+                self._note(conv, f"You meet the hero again{f', {when}' if when else ''}")
         if not brief:
             for ext in self.extensions:
                 try:
@@ -470,11 +475,11 @@ class DialogueTurnsMixin:
                 if extra:
                     situation_text += "\n" + extra
         if not brief and self.fights_hero(conv.npc):
-            situation_text += "\n" + FIGHTS_HERO
+            situation_text += "\n" + str(self._prompt("fights_hero", FIGHTS_HERO))
         if body:
-            situation_text += f"\nТвоё тело сейчас: {body} — это уже происходит, не противоречь этому."
+            situation_text += f"\nCurrent action: {body}. You are already doing this; speak accordingly."
         if conv.pending:  # events that came during the last turn
-            situation_text += "\nТолько что: " + "; ".join(c.strip("[]") for c in conv.pending) + "."
+            situation_text += "\nRecent events: " + "; ".join(c.strip("[]") for c in conv.pending) + "."
             if not brief:
                 conv.pending = []
         return situation_text, snap, sight

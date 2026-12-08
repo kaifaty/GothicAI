@@ -218,7 +218,7 @@ async def test_justified_hearsay_changes_only_an_unrelated_listeners_role(system
     assert system.react.role(npc, case) == expected
     assert system.crimes.does_not_blame(npc, case) is (expected == "ally")
     if expected == "ally":
-        assert "Ты не винишь героя" in system.crimes.situation(npc)
+        assert "You do not blame the hero" in system.crimes.situation(npc)
         system.chronicle.record({"fact": "crime_seen", "npc": npc, "crime": case["id"]})
         assert system.react.role(npc, case) == "stranger"
         assert not system.crimes.does_not_blame(npc, case)

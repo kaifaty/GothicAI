@@ -21,7 +21,8 @@ inline bool later(const Pending& x, const Pending& y) {
   }
 
 // sim.cpp
-uint64_t push(State& s, Time t, uint32_t npc, Pending::Kind kind);
+SimTime  toSimTime(Time t);
+Seq      push(State& s, Time t, uint32_t npc, Pending::Kind kind);
 void     pushBody(State& s, Time t, uint32_t npc, Pending::Kind kind);
 // An event of the journal; one that can change what a person does ends its needs' segment (thresholds first).
 void     emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c = 0);
@@ -33,19 +34,30 @@ uint32_t entryPoint(const Sim& sim, uint32_t npc, uint16_t e);
 uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e);
 inline bool deciding(const Sim& sim) { return !sim.s.mode.empty(); }
 inline bool moving(const State& s, uint32_t npc) { return (s.flags[npc] & Moving)!=0; }
+inline uint32_t targetOf(OptionType type, uint32_t object, uint32_t point) {
+  return type==OptionType::Object ? object : point|TargetPoint;
+  }
 
 // reach.cpp: what the decisions section gives a world at load.
 void   applyReach(World& w, const std::unordered_map<std::string,std::string>& placeOf);
 bool   fills(const World& w, uint16_t state, size_t need);        // the state raises the need
 bool   guildMay(const World& w, uint32_t npc, uint16_t kind);     // the kind's guilds let the NPC use it
+bool   guildMay(const Sim& sim, uint32_t npc, uint16_t kind);
 Access access(const World& w, uint32_t npc, uint32_t ownerNpc, int32_t ownerGuild);
+Access accessForGuild(uint32_t npc, uint32_t guild, uint32_t ownerNpc, int32_t ownerGuild);
 // Who an option's place is to the NPC by its kind's rule: outdoors and places are public, own rooms only own or
 // the guild's; Access::Other is closed.
 Access targetAccess(const World& w, uint32_t npc, uint32_t target, uint16_t kind);
+Access targetAccess(const Sim& sim, uint32_t npc, uint32_t target, uint16_t kind);
 
 // decide.cpp
 void   sizeDecisions(Sim& sim);
 void   resetDecisions(Sim& sim);
+void   clearDecisionsForSync(Sim& sim, uint32_t npc);
+void   rebuildPlaces(Sim& sim);
+void   changedPlace(Sim& sim, uint32_t target);
+void   waitAt(Sim& sim, uint32_t npc, uint32_t target, uint16_t kind);
+void   stopWaiting(Sim& sim, uint32_t npc);
 // At the start: a decider in a free entry (or with a critical need in an anchor one) is asked.
 void   startDecisions(Sim& sim, uint32_t npc);
 // The state's end of a decider has passed: the routine's next entry begins under the rules of decisions.
@@ -67,6 +79,7 @@ void   routinePlace(Sim& sim, uint32_t npc);
 void   arrivedChosen(Sim& sim, uint32_t npc);
 void   onActivity(Sim& sim, uint32_t npc);
 // The rows of the NPCs asked at this second; the ones whose only allowed option is the routine are answered here.
+size_t buildBatchInPlace(Sim& sim);
 size_t buildBatch(Sim& sim, DecisionBatch& out);
 void   applyChoices(Sim& sim, std::span<const Choice> choices);
 

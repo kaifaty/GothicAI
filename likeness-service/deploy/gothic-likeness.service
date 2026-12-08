@@ -1,0 +1,13 @@
+[Unit]
+Description=Gothic AI: character likeness verification (HTTP port 47836)
+After=network-online.target
+
+[Service]
+EnvironmentFile=-%h/gothic-ai/gothic-ai.env
+ExecStart=%h/gothic-ai/likeness/deploy/run.sh
+CPUAffinity=2-11
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

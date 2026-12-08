@@ -26,6 +26,8 @@ SECRETS_FILE = "secrets.toml"
 # variables of the repository's `.env` (see .env.example) and the settings they become
 ENV_KEYS = {
     "GOTHIC_DIR": "game.dir",
+    "GAME_LANG": "game.language",
+    "OPENGOTHIC_GAME": "game.profile",
     "GOTHIC_AI_CHAT_SCALE": "game.chat_scale",
     "GOTHIC_AI_LLM": "llm.backend",
     "GOTHIC_DECIDER_URL": "llm.decider_url",
@@ -42,6 +44,7 @@ ENV_KEYS = {
     "GOTHIC_TTS_FALLBACK": "tts.fallback",
     "GOTHIC_VOXCPM_URL": "tts.voxcpm_url",
     "GOTHIC_A2F_URL": "tts.a2f_url",
+    "OPENGOTHIC_MODS": "mods.dir",
     "OPENAI_API_KEY": "secrets.openai_api_key",
     "INWORLD_API_KEY": "secrets.inworld_api_key",
 }
@@ -56,9 +59,17 @@ class _Section(BaseModel):
 
 
 class GameSettings(_Section):
+    language: Literal["ru", "pl"] | None = Field(
+        None, title="Язык разговора", description="Пусто: язык издания Gothic II"
+    )
     dir: Path | None = Field(
         None, title="Папка игры",
         description="Каталог настроек с готовой базой; для первого импорта — установленная Gothic II",
+    )
+    profile: str | None = Field(
+        None,
+        title="Игровой профиль",
+        description="Пусто: Gothic II; id или путь автономной игры (kind: 'game'), например ashvale_demo",
     )
     dev_mode: bool = Field(
         False, title="Режим разработчика", description="Консоль Marvin (F2) и отладочные команды ИИ"
@@ -212,17 +223,55 @@ class PathSettings(_Section):
     )
 
 
+class ModsSettings(_Section):
+    enabled: bool = Field(
+        True,
+        title="Включить моды",
+        description="Загружать моды Luau и их ассеты; выключено: чистая игра (--no-mods)",
+    )
+    dir: Path | None = Field(
+        None,
+        title="Папка модов",
+        description="Каталог с модами (*/mod.json). Пусто: ~/.local/share/gothic-ai/mods",
+    )
+    disabled: list[str] = Field(
+        default_factory=list,
+        title="Отключённые моды",
+        description="ID модов, пропускаемых при запуске (OPENGOTHIC_MODS_DISABLED)",
+    )
+    catalog_url: str | None = Field(
+        None,
+        title="Каталог модов (GitHub)",
+        description=(
+            "https:// ссылка на catalog.json или github:owner/repo. "
+            "Пусто: официальный каталог GothicAI"
+        ),
+    )
+
+    @field_validator("disabled", mode="before")
+    @classmethod
+    def _parse_disabled(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            parts = [p.strip() for p in value.replace(";", ",").split(",")]
+            return sorted({p for p in parts if p})
+        if isinstance(value, list):
+            return sorted({str(p).strip() for p in value if str(p).strip()})
+        return value
+
+
 class Settings(_Section):
     game: GameSettings = Field(default_factory=GameSettings, title="Игра")
     llm: LlmSettings = Field(default_factory=LlmSettings, title="Мозг NPC")
     voice: VoiceSettings = Field(default_factory=VoiceSettings, title="Голос игрока")
     tts: TtsSettings = Field(default_factory=TtsSettings, title="Озвучка NPC")
+    mods: ModsSettings = Field(default_factory=ModsSettings, title="Моды")
     paths: PathSettings = Field(default_factory=PathSettings, title="Дополнительно")
 
 
 class Secrets(_Section):
     openai_api_key: str | None = Field(None, title="Ключ OpenAI", json_schema_extra={"secret": True})
     inworld_api_key: str | None = Field(None, title="Ключ Inworld", json_schema_extra={"secret": True})
+    tripo_api_key: str | None = Field(None, title="Ключ Tripo", json_schema_extra={"secret": True})
 
 
 @dataclass

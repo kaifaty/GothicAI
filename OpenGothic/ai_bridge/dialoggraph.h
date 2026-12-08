@@ -13,21 +13,22 @@
 #include <unordered_map>
 #include <vector>
 
-#include "game/gamescript.h"
+#include "game/scripttypes.h"
 
 #include "storygraph/expr.h"
 #include "storygraph/program.h"
 #include "storyeffects.h"
 #include "storyruntime.h"
 
+class IStoryScriptHost;
 class Npc;
 class World;
 
 // The director may filter stock dialogs, replace their native programs or add its own dialogs.
 class DialogGraph final {
   public:
-    // send: a message to the server; addLine: registers a runtime line (npc symbol, text in the game
-    // codepage) and returns its id; rt: what programs and conditions run on, shared with the triggers
+    // send: a message to the server; addLine: registers a runtime line (npc symbol, UTF-8 text) and returns its id;
+    // rt: what programs and conditions run on, shared with the triggers
     DialogGraph(std::function<void(std::string&&)> send,
                 std::function<std::string(const std::string&,const std::string&)> addLine,
                 StoryRuntime& rt);
@@ -66,13 +67,13 @@ class DialogGraph final {
     struct Line final {
       bool        hero = false;   // spoken by the hero ("other"), else by the npc
       std::string id;             // an original line (DIA_..._15_00), or empty
-      std::string text;           // a line of its own, game codepage
+      std::string text;           // a line of its own, UTF-8
       };
     // a dialog made by the director
     struct Node final {
       std::string                       id;
       std::string                       npc;          // script symbol
-      std::string                       description;  // game codepage
+      std::string                       description;  // UTF-8
       int32_t                           nr = 0;
       bool                              important = false, permanent = false;
       storygraph::ExprP                 condition;    // nullptr: always
@@ -84,7 +85,7 @@ class DialogGraph final {
     struct Choice final {
       std::string                       id;
       std::string                       node;         // the dialog that offers it
-      std::string                       text;         // game codepage
+      std::string                       text;         // UTF-8
       std::vector<storygraph::Step>     steps;        // run when the hero picks it
       };
     // a program of the director in place of a script function's own (op "program")
@@ -94,21 +95,21 @@ class DialogGraph final {
       storygraph::Program               program;
       };
 
-    void        onFilter(const daedalus::IInfo& info, bool& visible);
-    bool        onChoiceFilter(const daedalus::IInfo& info, int32_t fn);
-    void        onExtra(const daedalus::INpc& npc, bool important, std::vector<GameScript::DlgChoice>& out);
-    void        onExec(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc);
-    void        onChoices(const GameScript::DlgChoice& dlg, std::vector<GameScript::DlgChoice>& out);
+    void        onFilter(const DialogNodeRef& info, bool& visible);
+    bool        onChoiceFilter(const DialogNodeRef& info, int32_t fn);
+    void        onExtra(uint32_t npcSymbolIndex, bool important, std::vector<::DlgChoice>& out);
+    void        onExec(const ::DlgChoice& dlg, Npc& player, Npc& npc);
+    void        onChoices(const ::DlgChoice& dlg, std::vector<::DlgChoice>& out);
     // runs steps of a dialog of the director: its program, or a choice it offered; `node` gets the choices
     void        runOwn(const std::string& node, const std::vector<storygraph::Step>& steps, Npc& npc, Npc& player);
-    void        onChosen(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc);
+    void        onChosen(const ::DlgChoice& dlg, Npc& player, Npc& npc);
     bool        onScript(uint32_t fn, int32_t& result);
 
     std::string readNode(const rapidjson::Value& v, Node& n);
-    std::optional<uint32_t> functionOf(GameScript& script, const std::string& node, bool condition,
+    std::optional<uint32_t> functionOf(IStoryScriptHost& script, const std::string& node, bool condition,
                                        std::string& error) const;
-    const storygraph::Program* replacedProgram(GameScript& script, uint32_t fn);
-    void        check(const daedalus::IInfo& info, bool visible);
+    const storygraph::Program* replacedProgram(IStoryScriptHost& script, uint32_t fn);
+    void        check(const DialogNodeRef& info, bool visible);
 
     std::function<void(std::string&&)>                               send;
     std::function<std::string(const std::string&,const std::string&)> addLine;
@@ -123,7 +124,7 @@ class DialogGraph final {
     std::string                                            runningOwn;  // the dialog of the director whose steps run
     std::map<std::string,Replaced>                         replaced;    // by node, or node + ":CONDITION"
     std::unordered_map<uint32_t,const storygraph::Program*> replacedFns; // by function symbol, for replacedFor
-    GameScript*                                            replacedFor = nullptr;
+    IStoryScriptHost*                                      replacedFor = nullptr;
 
     size_t                                                 ran = 0, notPrograms = 0, runErrors = 0, replacedRuns = 0;
 

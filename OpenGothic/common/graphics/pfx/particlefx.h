@@ -6,6 +6,7 @@
 
 #include <Tempest/Texture2d>
 
+#include <memory>
 #include <utility>
 
 #include "graphics/visualfx.h"
@@ -19,6 +20,7 @@ class ParticleFx final {
     ParticleFx(const Material& mat, const asset::VirtualObject& vob);
     ParticleFx(const Def::ParticleEffect& src, std::string_view name);
     ParticleFx(const ParticleFx& proto, const VisualFx::Key& key);
+    static std::unique_ptr<ParticleFx> makeAutoHaze(bool large);
 
     enum class EmitterType:uint8_t {
       Point,
@@ -57,6 +59,7 @@ class ParticleFx final {
     using KeyList = std::vector<float>;
 
     std::string   dbgName;
+    std::string   visTexName;
 
     float         ppsValue            = 0;
     KeyList       ppsScaleKeys;
@@ -202,6 +205,7 @@ class ParticleFx final {
       }
 
   private:
+    ParticleFx() = default;
     uint64_t             calcPrefferedTimeSingle() const;
     static uint64_t      calcPrefferedTimeSingle(const KeyList& k, float fps);
 

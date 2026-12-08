@@ -9,13 +9,14 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
-#include "game/gamescript.h"
+#include "game/storyscripthost.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
 #include "world/world.h"
 
+#include "exprjson.h"
 #include "jsonread.h"
-#include "textcodec.h"
 
 using namespace Tempest;
 
@@ -24,7 +25,7 @@ namespace {
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -38,7 +39,7 @@ struct Description final {
   std::string     like, name;
   const WayPoint* at    = nullptr;
   std::optional<int32_t> guild;
-  std::optional<GameScript::DirectorNpcLook> look;
+  std::optional<IStoryScriptHost::DirectorNpcLook> look;
   std::vector<std::pair<uint32_t,int32_t>> items;
   std::vector<Entry> routine;
   };
@@ -56,10 +57,9 @@ bool clock(std::string_view s, gtime& t) {
   }
 
 // everything is checked before anything is made: a half-made npc would stay in the save
-std::string read(World& world, const rapidjson::Value& msg, Description& d) {
-  auto& script = world.script();
+std::string read(World& world, IStoryScriptHost& script, const rapidjson::Value& msg, Description& d) {
   d.like = upper(JsonRead::str(msg,"like"));
-  d.name = TextCodec::fromUtf8(JsonRead::str(msg,"name"));
+  d.name = JsonRead::str(msg,"name");
   if(d.name.empty())
     return "needs a name";
   const auto at = JsonRead::str(msg,"at");
@@ -67,7 +67,7 @@ std::string read(World& world, const rapidjson::Value& msg, Description& d) {
   if(d.at==nullptr)
     return "no waypoint " + std::string(at);
   if(auto g = upper(JsonRead::str(msg,"guild")); !g.empty()) {
-    d.guild = script.intConstant(g);
+    d.guild = script.intConstant(storygraph::symbolName(g));
     if(!d.guild)
       return "no guild " + g;
     }
@@ -77,13 +77,13 @@ std::string read(World& world, const rapidjson::Value& msg, Description& d) {
     const auto gender = upper(JsonRead::str(look,"gender"));
     const auto face   = upper(JsonRead::str(look,"face"));
     const auto skin   = upper(JsonRead::str(look,"skin"));
-    const auto genderId = script.intConstant(gender);
+    const auto genderId = script.intConstant(storygraph::symbolName(gender));
     if(!genderId)
       return "look: no gender " + gender;
-    const auto faceId = script.intConstant(face);
+    const auto faceId = script.intConstant(storygraph::symbolName(face));
     if(!faceId)
       return "look: no face " + face;
-    const auto skinId = script.intConstant(skin);
+    const auto skinId = script.intConstant(storygraph::symbolName(skin));
     if(!skinId)
       return "look: no skin " + skin;
     auto head = std::string(JsonRead::str(look,"head"));
@@ -98,7 +98,7 @@ std::string read(World& world, const rapidjson::Value& msg, Description& d) {
       }
     if(!script.hasDirectorNpcVisual())
       return "look: no prepared visual helper";
-    d.look = GameScript::DirectorNpcLook{std::move(head),*genderId,*faceId,*skinId,armorId};
+    d.look = IStoryScriptHost::DirectorNpcLook{std::move(head),*genderId,*faceId,*skinId,armorId};
     }
 
   if(auto it = msg.FindMember("items"); it!=msg.MemberEnd() && it->value.IsArray()) {
@@ -149,13 +149,16 @@ std::string answer(std::string_view npc, std::string_view state, uint32_t index)
 }
 
 std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::string& error) {
-  auto&      script = world.script();
-  auto&      own    = script.ownSymbols();
+  auto*      script = world.rules().storyHost();
+  if(script==nullptr) {
+    error = "no story script";
+    return {};
+    }
   const auto id     = upper(JsonRead::str(msg,"npc"));
 
-  if(auto* e = own.find(id)) {
+  if(const auto e = script->findDirectorSymbol(id)) {
     // made before (the save has it): what became of it stays
-    if(e->kind!=OwnSymbols::Kind::Npc) {
+    if(e->kind!=IStoryScriptHost::DirectorSymbolKind::Npc) {
       error = id + " is not an npc";
       return {};
       }
@@ -164,9 +167,9 @@ std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::strin
     }
 
   Description d;
-  if(error = read(world,msg,d); !error.empty())
+  if(error = read(world,*script,msg,d); !error.empty())
     return {};
-  const auto index = script.addDirectorNpcSymbol(id,d.like,error);
+  const auto index = script->addDirectorNpcSymbol(id,d.like,error);
   if(!index)
     return {};
   // at its point, not at the template's: its day is its own
@@ -190,7 +193,7 @@ std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::strin
     npc->setTrueGuild(*d.guild);
     }
 
-  script.setupDirectorNpcEquipment(*npc,d.look ? &*d.look : nullptr,d.items);
+  script->setupDirectorNpcEquipment(*npc,d.look ? &*d.look : nullptr,d.items);
 
   if(!d.routine.empty()) {
     // its own day in place of the template's; it starts on the npc's first tick

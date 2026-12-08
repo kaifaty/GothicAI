@@ -220,7 +220,7 @@ async def body_found(
             (
                 row
                 for row in (sightings.situation(LOBART) or "").splitlines()
-                if "тело" in row and "здесь кого-то убили" in row and "герой" in row
+                if "body" in row and "someone was killed here" in row and "the hero" in row
             ),
             "",
         )
@@ -254,7 +254,7 @@ async def body_found(
             (
                 row
                 for row in (sightings.situation(LOBART) or "").splitlines()
-                if "кто это сделал — не знаешь" in row
+                if "you do not know who did it" in row
             ),
             "",
         )

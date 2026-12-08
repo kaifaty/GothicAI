@@ -1,0 +1,211 @@
+#pragma once
+
+#include "contentregistry.h"
+#include "game/gamerules.h"
+#include "rpg_effects.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <random>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace modkit {
+
+// Pure data + Luau implementation of GameRules for standalone `--game` RPG packages.
+// Lives in the `rpg` layer with zero dependency on Daedalus, GameScript, or OPENGOTHIC_BASE.
+class ModGameRules final : public GameRules {
+  public:
+    struct Config final {
+      std::string gameId;
+      std::string playerArchetype = "PC_HERO";
+      uint32_t    rngSeed         = 0x52504731u; // "RPG1"
+      std::function<uint32_t(uint32_t)> remapSavedItemId;
+      std::function<uint32_t(uint32_t)> remapSavedNpcId;
+      };
+
+    ModGameRules();
+    explicit ModGameRules(Config cfg);
+    ~ModGameRules() override;
+
+    void setContentRegistry(const ContentRegistry* reg) noexcept { registry = reg; }
+    void setRemapCallback(std::function<uint32_t(uint32_t)> fn)    { config.remapSavedItemId = std::move(fn); }
+    void setNpcRemapCallback(std::function<uint32_t(uint32_t)> fn) { config.remapSavedNpcId = std::move(fn); }
+    void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
+      combatFormulaFn = std::move(fn);
+      }
+    void setDialogChoicesCallback(std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)> fn) {
+      dialogChoicesFn = std::move(fn);
+      }
+    void setDocumentSink(DocumentSink sink)          { documentSink = std::move(sink); }
+    void setMapSink(MapSink sink)                    { mapSink = std::move(sink); }
+    void setPrintScreenHandler(PrintScreenHandler h) { printScreenHandler = std::move(h); }
+    void setModHost(const ModHost* mh)               { modHostPtr = mh; }
+    ItemEffectRuntime& itemEffectRuntime() noexcept { return itemRuntime; }
+    SpellRuntime&      spellEffectRuntime() noexcept { return spellRuntime; }
+
+    // Symbols and kinds.
+    size_t           findSymbolIndex(std::string_view name) override;
+    std::string_view symbolName(size_t id) override;
+    ScriptFn         findFunction(std::string_view name) override;
+    int32_t          intSymbol(std::string_view name, int32_t fallback) override;
+    std::string_view stringSymbol(std::string_view name) override;
+    bool             isNpcInstance(size_t id) override;
+    auto             npcRecord(size_t id) -> std::shared_ptr<NpcRecord> override;
+    size_t           goldItemId() const override;
+    uint32_t         lockPickId() const override;
+
+    // Creating, loading and binding NPC and item instances.
+    auto     createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> override;
+    uint32_t initializeInstanceNpc(const std::shared_ptr<NpcRecord>& npc, size_t instance) override;
+    auto     loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> override;
+    void     bindNpc(const std::shared_ptr<NpcRecord>& npc) override;
+    auto     copyNpc(const std::shared_ptr<NpcRecord>& npc) -> std::shared_ptr<NpcRecord> override;
+    void     restoreNpc(const std::shared_ptr<NpcRecord>& dst, const std::shared_ptr<NpcRecord>& src, Npc& owner) override;
+    void     detachNpc(const std::shared_ptr<NpcRecord>& npc, Npc& owner) override;
+    Npc*     findNpc(NpcRecord* npc) override;
+    auto     createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
+    auto     createItem(size_t instance) -> std::shared_ptr<ItemRecord> override;
+    auto     loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
+    void     attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override;
+    void     setInstanceNPC(std::string_view name, Npc& npc) override;
+    void     setInstanceItem(Npc& holder, size_t itemId) override;
+
+    // AI states and script calls.
+    const AiState& aiState(ScriptFn id) override;
+    void invokeState(const std::shared_ptr<NpcRecord>& npc, const std::shared_ptr<NpcRecord>& other, const char* name) override;
+    int  invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) override;
+    const ActivityEvents::Record* eventActivity(ScriptFn init) override;
+    void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) override;
+    void invokeItem(Npc* npc, ScriptFn fn) override;
+    void onUseItem(Npc& npc, Item& item) override;
+    void onEquipItem(Npc& npc, Item& item, bool equip) override;
+    int  invokeCond(Npc& npc, std::string_view func) override;
+    void invokePickLock(Npc& npc, int success, int brokenOpen) override;
+    void invokeRefreshAtInsert(Npc& npc) override;
+    void invokeWorldTrigger(std::string_view fn) override;
+    void useInteractive(const std::shared_ptr<NpcRecord>& npc, std::string_view func) override;
+    bool isDead(const Npc& npc) override;
+    bool isUnconscious(const Npc& npc) override;
+    bool isTalk(const Npc& npc) override;
+    bool isAttack(const Npc& npc) const override;
+    ScriptFn playerPercAssessMagic() override;
+    const PerDist& percRanges() const override;
+
+    // Guilds and attitudes.
+    const GuildTraits& guildTraits() const override { return traits; }
+    const GuildRecord& guildVal() const override    { return guilds; }
+    Attitude personAttitude(const Npc& a, const Npc& b) const override;
+    Attitude guildAttitude(const Npc& a, const Npc& b) const override;
+    bool isFriendlyFire(const Npc& src, const Npc& dst) const override;
+    bool isGuildWolf(uint32_t guild) const override;
+    bool isHumanGuild(uint32_t guild) const override;
+    bool isBanditGuild(uint32_t guild) const override;
+    std::string_view guildName(uint32_t guild) const override;
+
+    // Damage and native combat tactics.
+    DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll = -1) override;
+    float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) override;
+    DamageValue damageFall(Npc& npc, float speed) override;
+    int32_t vanillaChance(int32_t hitChance, float distance) override;
+    Damage rangeDamageValue(Npc& npc) override;
+    int32_t damageTypeMask(Npc& npc) override;
+    const FightTactic& fightAi(size_t tactic) override;
+    float attackFinishDistance() override;
+
+    // Spells.
+    const SpellRecord& spellDesc(int32_t spellId) override;
+    const VisualFx* spellVfx(int32_t spellId) override;
+    PhysicalSpell physicalSpell(int32_t spellId) const override;
+    int32_t directRuneManaCost(int32_t spellId) override;
+    int  invokeMana(Npc& npc, Npc* target, int mana) override;
+    int  invokeManaRelease(Npc& npc, Npc* target, int mana) override;
+    void invokeSpell(Npc& npc, Npc* target, Item& item) override;
+    CollideMask canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t spellId) override;
+    std::string_view spellCastAnim(Npc& npc, Item& item) override;
+    int whirlwindDuration() override;
+
+    // Messages and dialogue.
+    AiOuputPipe* openAiOuput() override;
+    AiOuputPipe* openDlgOuput(Npc& player, Npc& npc) override;
+    auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> override;
+    std::string_view messageFromSvm(std::string_view id, int voice) const override;
+    std::string_view messageByName(std::string_view id) const override;
+    uint32_t messageTime(std::string_view id) const override;
+    void printCannotUseError(Npc& npc, int32_t attribute, int32_t value) override;
+    void printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) override;
+    void printCannotBuyError(Npc& npc) override;
+    void printMobMissingItem(Npc& npc) override;
+    void printMobAnotherIsUsing(Npc& npc) override;
+    void printMobMissingKey(Npc& npc) override;
+    void printMobMissingKeyOrLockpick(Npc& npc) override;
+    void printMobMissingLockpick(Npc& npc) override;
+    void printMobTooFar(Npc& npc) override;
+    void printNothingToGet() override;
+
+    // Random numbers.
+    uint32_t rand(uint32_t max, const Npc* actor = nullptr) override;
+    std::string randomState(const Npc* actor) const override;
+
+    // Focus.
+    const FocusRecord& focusNorm() const override  { return fNorm;  }
+    const FocusRecord& focusMelee() const override { return fMelee; }
+    const FocusRecord& focusRange() const override { return fRange; }
+    const FocusRecord& focusMage() const override  { return fMage;  }
+
+    // Other game rules and startup placement.
+    void tick(uint64_t dt) override;
+    int  npcDamDiveTime() override;
+    float tradeValueMultiplier() const override;
+    BodyState schemeToBodystate(std::string_view scheme) override;
+    int  playerHotKeyScreenMap(Npc& player) override;
+    void playerHotLamePotion(Npc& player) override;
+    void playerHotLameHeal(Npc& player) override;
+    void onWldItemRemoved(const Item& item) override;
+    void fixNpcPosition(Npc& npc, float angle, float distanceBias) override;
+    void startupFloorForget(Npc& npc) override;
+    void startupFloorBeforeResetMove(Npc& npc, const Tempest::Vec3& destination) override;
+    void startupFloorBeforeKeep(Npc& npc) override;
+    std::array<int32_t, 3> storyNpcTypes() override;
+    size_t scriptStatePayloadSize() const override;
+    void saveEffectState(Serialize& fout) const;
+    void loadEffectState(Serialize& fin);
+
+  private:
+    static constexpr uint32_t kPlayerSymbolId = 1u;
+
+    void initDefaults();
+    RpgEffectEnv makeEffectEnv(World& wrld) const;
+    std::shared_ptr<NpcRecord> makeDefaultNpcRecord(size_t instance) const;
+    std::string normalizeSymbol(std::string_view name) const;
+
+    Config                 config;
+    const ContentRegistry* registry   = nullptr;
+    const ModHost*         modHostPtr = nullptr;
+
+    GuildTraits traits{};
+    GuildRecord guilds{};
+    FocusRecord fNorm{}, fMelee{}, fRange{}, fMage{};
+    PerDist     perRanges{};
+    AiState     emptyState{};
+    FightTactic defaultTactic{};
+    ItemEffectRuntime  itemRuntime;
+    SpellRuntime       spellRuntime;
+    DocumentSink       documentSink;
+    MapSink            mapSink;
+    PrintScreenHandler printScreenHandler;
+    std::unique_ptr<AiOuputPipe> nullPipe;
+    std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
+    std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;
+
+    std::mt19937 rng;
+    std::unordered_map<std::string, size_t>     symbolToId;
+    std::unordered_map<size_t, std::string>     idToSymbol;
+    std::unordered_map<const NpcRecord*, Npc*>  npcOwners;
+    std::unordered_map<std::string, Npc*>       namedNpcs;
+  };
+
+} // namespace modkit

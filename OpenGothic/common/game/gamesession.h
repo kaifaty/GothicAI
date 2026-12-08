@@ -2,9 +2,14 @@
 
 #include <Tempest/Sound>
 #include <Tempest/SoundDevice>
+#include <filesystem>
 #include <memory>
+#include <unordered_map>
 
 #include "game/gamescript.h"
+#include "modkit/contentregistry.h"
+#include "modkit/entityid.h"
+#include "modkit/modhost.h"
 #include "camera.h"
 #include "gametime.h"
 
@@ -24,7 +29,9 @@ class GameSession final {
     GameSession()=delete;
     GameSession(const GameSession&)=delete;
     GameSession(std::string file);
+    GameSession(std::string file, std::unique_ptr<GameRules> customRules);
     GameSession(Serialize&  fin);
+    GameSession(Serialize&  fin, std::unique_ptr<GameRules> customRules);
     ~GameSession();
 
     void         save(Serialize& fout, std::string_view name, const Tempest::Pixmap &screen);
@@ -40,7 +47,19 @@ class GameSession final {
     World*       world()       { return wrld.get(); }
 
     WorldView*   view()   const;
-    GameScript*  script() const { return vm.get(); }
+    GameRules*   rules()  const { return activeRules.get(); }
+    GameScript*  script() const { return vm; }
+
+    modkit::IdGenerator&                   modIdGenerator()        { return modIds; }
+    const modkit::IdGenerator&             modIdGenerator() const  { return modIds; }
+    modkit::ContentRegistry&               contentRegistry()       { return modRegistry; }
+    const modkit::ContentRegistry&         contentRegistry() const { return modRegistry; }
+    modkit::ModHost&                       modHost()               { return modRuntime; }
+    const modkit::ModHost&                 modHost() const         { return modRuntime; }
+    const std::vector<modkit::ModManifest>& loadedMods() const     { return modRuntime.manifests(); }
+    uint32_t                               remapSavedItemId(uint32_t savedId) const;
+    uint32_t                               remapSavedNpcId(uint32_t savedId) const;
+    std::string                            takeModLoadWarning();
 
     Camera&      camera()       { return     *cam; }
 
@@ -56,6 +75,7 @@ class GameSession final {
     void         setTime(gtime t);
     void         tick(uint64_t dt);
     uint64_t     tickCount() const { return ticks; }
+    const uint64_t* tickCountPtr() const { return &ticks; }
 
     void         setTimeMultiplyer(float t);
     // Game seconds per second of world time at time multiplier 1 (14.5): the society export's clock.
@@ -87,6 +107,7 @@ class GameSession final {
       };
 
     bool         isWorldKnown(std::string_view name) const;
+    void         initMods();
     void         initScripts(bool firstTime);
     auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint) -> std::unique_ptr<GameSession>;
     auto         findStorage(std::string_view name) -> const WorldStateStorage&;
@@ -94,8 +115,18 @@ class GameSession final {
     std::unique_ptr<Tempest::SoundDevice> sound;
 
     std::unique_ptr<Camera>        cam;
-    std::unique_ptr<GameScript>    vm;
+    std::unique_ptr<GameRules>     activeRules;
+    GameScript*                    vm = nullptr; // non-null when activeRules is a Gothic GameScript
     std::unique_ptr<World>         wrld;
+
+    modkit::IdGenerator                      modIds;
+    modkit::ContentRegistry                  modRegistry;
+    modkit::ModHost                          modRuntime;
+    std::unordered_map<uint32_t, uint32_t>   savedItemRemap;
+    std::unordered_map<uint32_t, uint32_t>   savedNpcRemap;
+    bool                                     hasSavedManifest = false;
+    bool                                     hasSavedNpcMap   = false;
+    std::string                              modLoadWarning;
 
     uint64_t                       ticks = 0, wrldTimePart = 0;
     uint64_t                       timeMul = 1000, timeMulFract = 0;

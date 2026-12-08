@@ -10,6 +10,8 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -414,8 +416,9 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
   r->bone.resize(count);
   for(size_t i=0; i<count; ++i) {
     auto& b = r->bone[i];
-    b.parent = rig.nodes[i].parent;
-    b.local  = (b.parent!=None ? inverse(rig.tr[b.parent]) : inverse(src.tr[r->sourceRoot]))*rig.tr[i];
+    b.parent   = rig.nodes[i].parent;
+    b.local    = (b.parent!=None ? inverse(rig.tr[b.parent]) : inverse(src.tr[r->sourceRoot]))*rig.tr[i];
+    b.bindRotT = IkMath::transpose(IkMath::rotationOf(rig.tr[i]));
     }
   std::vector<uint8_t> listed(count,0);
   for(const auto& sb:spec.bones) {
@@ -575,6 +578,8 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
       arm.lower      = rigNode(a.lower,"bone");
       arm.hand       = rigNode(a.hand,"bone");
       arm.sourceHand = sourceNode(a.sourceHand);
+      arm.left       = src.findRole(BoneRole::LeftHand)==arm.sourceHand ||
+                       src.nodes[arm.sourceHand].name.find(" L ")!=std::string::npos;
       if(r->bone[arm.lower].parent!=arm.upper || r->bone[arm.hand].parent!=arm.lower)
         error(where+"not a chain "+a.upper+" -> "+a.lower+" -> "+a.hand);
       for(const size_t i:{arm.upper,arm.lower,arm.hand})
@@ -661,6 +666,12 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
     }
   for(const auto& a:r->arms)
     need(a.sourceHand);
+  r->rigForSource.assign(src.nodes.size(),None);
+  for(const size_t i:r->order) {
+    const size_t s = r->bone[i].source;
+    if(s<r->rigForSource.size() && r->rigForSource[s]==None)
+      r->rigForSource[s] = i;
+    }
   return r;
   }
 
@@ -721,6 +732,125 @@ bool RenderRig::solve(const Matrix4x4* source, size_t sourceCount, Matrix4x4* ou
     }
   for(const auto& t:twists)
     solveTwist(t,out);
+  return true;
+  }
+
+void RenderRig::applyTwistsOnly(Matrix4x4* rigPalette, size_t count) const {
+  if(rigPalette==nullptr || count<bone.size())
+    return;
+  for(const auto& t:twists)
+    solveTwist(t,rigPalette);
+  }
+
+void RenderRig::applyOpenHandsOnly(Matrix4x4* rigPalette, size_t count, float openLeft, float openRight) const {
+  if(rigPalette==nullptr || count<bone.size())
+    return;
+  if(!(openLeft>0.f) && !(openRight>0.f))
+    return;
+  for(const size_t i:afterArms) {
+    const Bone& b    = bone[i];
+    if(b.openHand==None)
+      continue;
+    if(b.parent<count) {
+      const Vec3 childPos = apply(rigPalette[b.parent], IkMath::position(b.local));
+      setPosition(rigPalette[i], childPos);
+      }
+    const float open = std::clamp(b.openLeft ? openLeft : openRight, 0.f, 1.f);
+    if(open>0.f) {
+      const Mat3 flat = IkMath::mul(IkMath::rotationOf(rigPalette[b.openHand]), b.openRel);
+      Mat3 turned = IkMath::toMat3(IkMath::slerp(IkMath::toQuat(IkMath::rotationOf(rigPalette[i])), IkMath::toQuat(flat), open));
+      const float size = Vec3(rigPalette[i].at(0,0), rigPalette[i].at(0,1), rigPalette[i].at(0,2)).length();
+      for(auto& row:turned.m)
+        for(auto& v:row)
+          v *= size;
+      setLinear(rigPalette[i], turned);
+      }
+    }
+  }
+
+size_t RenderRig::rigBoneForSource(size_t sourceNode) const {
+  return sourceNode<rigForSource.size() ? rigForSource[sourceNode] : None;
+  }
+
+bool RenderRig::syncSourceFromRig(const Matrix4x4& worldPos, const Matrix4x4* rigWorld, size_t rigCount,
+                                  const Skeleton& srcSkel, Matrix4x4* srcWorld, size_t srcCount) const {
+  if(rigWorld==nullptr || srcWorld==nullptr || rigCount<bone.size() || srcCount<srcSkel.nodes.size() ||
+     srcSkel.nodes.size()>rigForSource.size())
+    return false;
+  for(size_t s=0; s<srcSkel.nodes.size(); ++s) {
+    const size_t parent = srcSkel.nodes[s].parent;
+    Matrix4x4 m = (parent<srcCount ? srcWorld[parent] : worldPos)*srcSkel.nodes[s].tr;
+    const size_t r = rigForSource[s];
+    if(r<rigCount && bone[r].source==s) {
+      Mat3 rs = IkMath::mul(IkMath::rotationOf(rigWorld[r]), IkMath::transpose(bone[r].turn));
+      const float sz = Vec3(rigWorld[r].at(0,0), rigWorld[r].at(0,1), rigWorld[r].at(0,2)).length();
+      const Vec3 p = IkMath::position(rigWorld[r]) - (s==rootSource ? IkMath::mul(rs, rootLocal)*sz : Vec3());
+      Mat3 scaled = rs;
+      for(auto& row:scaled.m)
+        for(auto& v:row)
+          v *= sz;
+      setLinear(m, scaled);
+      setPosition(m, p);
+      }
+    srcWorld[s] = m;
+    }
+  for(const auto& s:sockets) {
+    if(s.source<srcCount && s.bone<rigCount)
+      srcWorld[s.source] = rigWorld[s.bone]*s.offset;
+    }
+  return true;
+  }
+
+bool RenderRig::transferSourceDeltaToRig(const Matrix4x4* srcBefore, const Matrix4x4* srcAfter, size_t srcCount,
+                                         Matrix4x4* rigWorld, size_t rigCount) const {
+  if(srcBefore==nullptr || srcAfter==nullptr || rigWorld==nullptr || rigCount<bone.size() ||
+     bone.size()>Resources::MAX_NUM_SKELETAL_NODES)
+    return false;
+  Matrix4x4 prev[Resources::MAX_NUM_SKELETAL_NODES];
+  for(size_t i=0; i<bone.size(); ++i)
+    prev[i] = rigWorld[i];
+
+  for(const size_t i:order) {
+    const Bone& b = bone[i];
+    const size_t p = b.parent;
+    Vec3 pos = IkMath::position(prev[i]);
+    if(p<bone.size()) {
+      const Vec3 relP = IkMath::mul(IkMath::transpose(IkMath::rotationOf(prev[p])),
+                                    IkMath::position(prev[i]) - IkMath::position(prev[p]));
+      pos = IkMath::position(rigWorld[p]) + IkMath::mul(linear(rigWorld[p]), relP);
+      }
+    if(b.role==Role::Twist) {
+      rigWorld[i] = prev[i];
+      setPosition(rigWorld[i], pos);
+      continue;
+      }
+    if(b.source<srcCount) {
+      const Mat3 dR = IkMath::mul(IkMath::rotationOf(srcAfter[b.source]),
+                                  IkMath::transpose(IkMath::rotationOf(srcBefore[b.source])));
+      const Mat3 newR = IkMath::mul(dR, IkMath::rotationOf(prev[i]));
+      const float sz = Vec3(prev[i].at(0,0), prev[i].at(0,1), prev[i].at(0,2)).length();
+      Mat3 scaled = newR;
+      for(auto& row:scaled.m)
+        for(auto& v:row)
+          v *= sz;
+      setLinear(rigWorld[i], scaled);
+      if(i==rootBone)
+        pos = IkMath::position(prev[i]) + (IkMath::position(srcAfter[b.source]) - IkMath::position(srcBefore[b.source]));
+      setPosition(rigWorld[i], pos);
+      }
+    else if(p<bone.size()) {
+      const Mat3 relR = IkMath::mul(IkMath::transpose(IkMath::rotationOf(prev[p])), IkMath::rotationOf(prev[i]));
+      const Mat3 newR = IkMath::mul(IkMath::rotationOf(rigWorld[p]), relR);
+      const float sz = Vec3(prev[i].at(0,0), prev[i].at(0,1), prev[i].at(0,2)).length();
+      Mat3 scaled = newR;
+      for(auto& row:scaled.m)
+        for(auto& v:row)
+          v *= sz;
+      setLinear(rigWorld[i], scaled);
+      setPosition(rigWorld[i], pos);
+      }
+    }
+  applyTwistsOnly(rigWorld, rigCount);
   return true;
   }
 
@@ -1114,7 +1244,7 @@ void RenderRig::solveArm(const Arm& a, const Matrix4x4* source, Matrix4x4* out, 
   using IkMath::normalize;
   out[a.lower] = place(a.lower,source,out);
   const float hold  = a.holds!=None ? std::clamp(hands.hold,0.f,1.f) : 0.f;
-  const float world = std::clamp(hands.world,0.f,1.f);
+  const float world = std::clamp(hands.world[a.left ? 0 : 1],0.f,1.f);
   if(!(hold>0) && !(world>0)) {
     out[a.hand] = place(a.hand,source,out);
     return;
@@ -1230,6 +1360,15 @@ bool RenderRig::socket(size_t sourceNode, const Matrix4x4* palette, Matrix4x4& o
   return false;
   }
 
+bool RenderRig::socketBind(size_t sourceNode, Matrix4x4& out) const {
+  for(const auto& s:sockets)
+    if(s.source==sourceNode) {
+      out = own->tr[s.bone]*s.offset;
+      return true;
+      }
+  return false;
+  }
+
 size_t RenderRig::sourceOf(size_t i) const {
   if(i>=bone.size())
     return None;
@@ -1239,6 +1378,42 @@ size_t RenderRig::sourceOf(size_t i) const {
     i = bone[i].parent;
     }
   return sourceRoot;
+  }
+
+bool RenderRig::dqsEnabled() {
+  static const bool enabled = []() {
+    const char* env = std::getenv("OPENGOTHIC_SKIN_DQS");
+    return env==nullptr || std::strcmp(env,"0")!=0;
+    }();
+  return enabled;
+  }
+
+void RenderRig::encodeDqsPalette(const Matrix4x4* pose, size_t count, Matrix4x4* out) const {
+  const size_t n = std::min(count, bone.size());
+  for(size_t i=0; i<n; ++i) {
+    Matrix4x4 m = pose[i];
+    const Vec3 c0 = IkMath::normalize(Vec3(m.at(0,0), m.at(0,1), m.at(0,2)));
+    const Vec3 r1 = Vec3(m.at(1,0), m.at(1,1), m.at(1,2));
+    const Vec3 c1 = IkMath::normalize(r1 - c0*IkMath::dot(c0, r1));
+    const Vec3 c2 = IkMath::cross(c0, c1);
+    IkMath::Quat q;
+    if(IkMath::length(c0)>=IkMath::Eps && IkMath::length(c1)>=IkMath::Eps) {
+      const Mat3 rot = IkMath::fromColumns(c0, c1, c2);
+      q = IkMath::toQuat(IkMath::mul(rot, bone[i].bindRotT));
+      const float len = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
+      if(len>IkMath::Eps) {
+        const float inv = (q.w<0.f ? -1.f : 1.f)/len;
+        q.w *= inv; q.x *= inv; q.y *= inv; q.z *= inv;
+        } else {
+        q = IkMath::Quat();
+        }
+      }
+    m.set(0, 3, 2.f*q.x);
+    m.set(1, 3, 2.f*q.y);
+    m.set(2, 3, 2.f*q.z);
+    m.set(3, 3, 2.f*q.w);
+    out[i] = m;
+    }
   }
 
 RenderRigIndex::RenderRigIndex(Lookup lookup, Report report)

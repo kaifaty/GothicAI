@@ -125,14 +125,15 @@ async def test_a_crime_seen_is_evidence_for_the_same_caught_memory_trust_and_rum
     assert outputs[0].startswith("Отклонено: он этого не говорил")
     caught = chronicle.facts("caught")
     assert len(caught) == 1 and caught[0]["crime"] == "C1" and caught[0]["said"]
-    assert caught[0]["how"].startswith("сам видел:")
+    assert caught[0]["how"].startswith("saw firsthand:")
     assert chronicle.facts("belief") == []  # ordinary denials are not quest completion beliefs
     assert any(
         r.kind == "caught" and r.crime == "C1" and r.known[LOBART] == 0 for r in rumors.rumors.values()
     )
     assert dialogue.conversations[LOBART].intent.attitude == "wary"
-    assert any("Ты уличил героя во лжи" in e.content for e in dialogue.conversations[LOBART].memory.entries)
-    assert "он уже лгал тебе" in (Trust(chronicle).situation(LOBART) or "")
+    memory = dialogue.conversations[LOBART].memory
+    assert any("You caught the hero lying" in entry.content for entry in memory.entries)
+    assert "He has lied to you before" in (Trust(chronicle).situation(LOBART) or "")
 
 
 async def test_crime_rumors_and_suspicions_do_not_become_own_seen_evidence():
@@ -164,11 +165,11 @@ async def test_what_it_saw_stays_where_and_how_and_follows_the_save():
     push(seen, view(AT_8 + 64, hero, look(HILDA, "Хильда", 30, waypoint="NW_FARM1_OUT_02")))
 
     assert seen.situation(LOBART) == (
-        "Что ты видел сам, своими глазами (не с чужих слов):\n"
-        "Героя (имени его ты не знаешь, но в лицо узнаёшь):\n"
-        "- В1: сейчас — во дворе фермы Лобарта; на нём: Лёгкий доспех ополчения (по виду ополченец); "
-        "с оружием наголо.\n"
-        "- В2: сегодня 08:10–08:14, около часа назад — на пастбище у входа на ферму Лобарта; без доспеха."
+        "What you saw firsthand:\n"
+        "The hero (you recognize his face but do not know his name):\n"
+        "- В1: now — in Lobart's farmyard; wearing: Лёгкий доспех ополчения (looks like a militiaman); "
+        "weapon drawn.\n"
+        "- В2: today 08:10–08:14, about an hour ago — on the pasture; unarmored."
     )  # Hilda is before its eyes now: not a memory; the stranger is not kept
     assert [t.name for t in seen.tools(LOBART)] == ["catch_lie"]
 
@@ -202,11 +203,11 @@ async def test_the_people_it_knows_last_seen_and_a_body():
     seen._sweep(AT_8 + DAY)
     clock.t += 60  # its view of then is long gone
     assert seen.situation(LOBART) == (
-        "Что ты видел сам, своими глазами (не с чужих слов):\n"
-        "Знакомых, последний раз:\n"
-        "- тело: Хильда — вчера 08:40, утром — во дворе фермы Лобарта."
+        "What you saw firsthand:\n"
+        "When you last saw acquaintances:\n"
+        "- body: Хильда — yesterday 08:40, morning — in Lobart's farmyard."
     )
-    assert "Хильда — вчера 08:10, утром" in (seen.recall(LOBART, "где Хильда?") or "")
+    assert "Хильда — yesterday 08:10, morning" in (seen.recall(LOBART, "где Хильда?") or "")
     assert seen.recall(LOBART, "волк") is None
     assert seen.tools(LOBART) == []  # never saw the hero: nothing to catch him with
 
@@ -237,34 +238,34 @@ async def test_strangers_and_beasts_worth_remembering():
     clock.t += 1
 
     assert seen.situation(LOBART) == (
-        "Что ты видел сам, своими глазами (не с чужих слов):\n"
-        "Недавно видел, сейчас не видишь:\n"
-        "- незнакомец, по виду бандит (id BDT_1014_BANDIT_L) — сегодня 08:10–08:12, 20 минут назад — на "
-        "пастбище у входа на ферму Лобарта; враг тебе; сидит у костра."
+        "What you saw firsthand:\n"
+        "Recently seen, now out of sight:\n"
+        "- a stranger who looks like a bandit (id BDT_1014_BANDIT_L) — today 08:10–08:12, 20 minutes ago — "
+        "on the pasture; hostile to you; activity: sit at the campfire."
     )  # fmt: skip
     # its intent may point to him; a companion set on him goes there first (orders.py)
     assert seen.targets(LOBART) == {
-        "BDT_1014_BANDIT_L": "незнакомец, по виду бандит, видел 20 минут назад — "
-        "на пастбище у входа на ферму Лобарта"
+        "BDT_1014_BANDIT_L": "a stranger who looks like a bandit, seen 20 minutes ago — "
+        "on the pasture"
     }
     assert seen.where_seen(LOBART, "bdt_1014_bandit_l") == "FARM1_PASTURE"
-    assert "незнакомец, по виду бандит" in (seen.recall(LOBART, "где бандиты?") or "")
+    assert "a stranger who looks like a bandit" in (seen.recall(LOBART, "где бандиты?") or "")
     # it is kept across a load, and fades
     again = sightings(store)
     again._sweep(AT_8 + 20)
     assert again.where_seen(LOBART, "BDT_1014_BANDIT_L") == "FARM1_PASTURE"
     seen._sweep(AT_8 + 4 * 60)
     assert seen.targets(LOBART) == {} and seen.where_seen(LOBART, "BDT_1014_BANDIT_L") is None
-    assert "Недавно видел" not in (seen.situation(LOBART) or "")
+    assert "Recently seen" not in (seen.situation(LOBART) or "")
 
 
 def test_time_in_words():
-    assert when(AT_8, AT_8 + 4, AT_8 + 6) == "сегодня 08:10–08:14, только что"
-    assert when(AT_8, AT_8, AT_8 + 25) == "сегодня 08:10, 25 минут назад"
-    assert when(AT_8, AT_8 + 20, AT_8 + 200) == "сегодня 08:10–08:30, 3 часа назад"
-    assert when(AT_8, AT_8 + 3, AT_8 + 3) == "сейчас, с 08:10"
-    assert when(AT_8 + 11 * 60, AT_8 + 11 * 60, AT_8 + DAY) == "вчера 19:10, вечером"
-    assert when(AT_8, AT_8, AT_8 + 5 * DAY) == "5 дней назад 08:10, утром"
+    assert when(AT_8, AT_8 + 4, AT_8 + 6) == "today 08:10–08:14, just now"
+    assert when(AT_8, AT_8, AT_8 + 25) == "today 08:10, 25 minutes ago"
+    assert when(AT_8, AT_8 + 20, AT_8 + 200) == "today 08:10–08:30, 3 hours ago"
+    assert when(AT_8, AT_8 + 3, AT_8 + 3) == "now, since 08:10"
+    assert when(AT_8 + 11 * 60, AT_8 + 11 * 60, AT_8 + DAY) == "yesterday 19:10, evening"
+    assert when(AT_8, AT_8, AT_8 + 5 * DAY) == "5 days ago 08:10, morning"
 
 
 def trace_view(time: int, kind: str = "moved", **extra) -> NpcView:
@@ -283,9 +284,9 @@ async def test_trace_memory_keeps_first_seen_time_place_and_save_branch(tmp_path
     push(seen, trace_view(AT_8 + 30))
     assert len(store.seen("A", LOBART)) == 1
     assert seen.situation(LOBART) == (
-        "Что ты видел сам, своими глазами (не с чужих слов):\n"
-        "Следы, которые ты видел:\n"
-        "- В1: сегодня 08:10, 30 минут назад — сдвинутый предмет: Стол; во дворе фермы Лобарта."
+        "What you saw firsthand:\n"
+        "Traces you saw:\n"
+        "- В1: today 08:10, 30 minutes ago — displaced object: Стол; in Lobart's farmyard."
     )
     assert seen.situation(HILDA) is None  # no view: nobody told Hilda what Lobart saw
     push(seen, trace_view(
@@ -306,13 +307,13 @@ async def test_trace_memory_keeps_first_seen_time_place_and_save_branch(tmp_path
     again._sweep(AT_8 + 60)
     situation = again.situation(LOBART) or ""
     assert (
-        "В1: сегодня 08:41, 30 минут назад — наклонённый предмет: Стол; "
-        "на пастбище у входа на ферму Лобарта"
+        "В1: today 08:41, 30 minutes ago — tilted object: Стол; "
+        "on the pasture"
     ) in situation
     assert (
-        "В2: сегодня 08:10, около часа назад — сдвинутый предмет: Стол; во дворе фермы Лобарта"
+        "В2: today 08:10, about an hour ago — displaced object: Стол; in Lobart's farmyard"
     ) in situation
-    assert "08:10, около часа назад — наклонённый предмет" not in situation
+    assert "08:10, about an hour ago — tilted object" not in situation
     push(again, trace_view(AT_8 + 61, "tilted"))
     assert store.head("loaded") == head
     assert "Стол" in (again.recall(LOBART, "где стол?") or "")
@@ -381,10 +382,10 @@ async def test_broken_memory_keeps_observed_age_after_a_load(tmp_path, age):
     link.session.branch = "loaded"
     again = sightings(store, link)
     again._sweep(AT_8 + 60)
-    age_words = f"{age} мин" if age is not None else "неизвестна"
+    age_words = f"{age} min" if age is not None else "unknown"
     assert (
-        "В1: сегодня 08:10, около часа назад — обломки ящика; во дворе фермы Лобарта; "
-        f"давность при наблюдении {age_words}."
+        "В1: today 08:10, about an hour ago — обломки ящика; in Lobart's farmyard; "
+        f"age when seen: {age_words}."
     ) in (again.situation(LOBART) or "")
     assert again.targets(LOBART) == {}
     store.close()
@@ -410,15 +411,15 @@ async def test_noise_is_heard_memory_with_time_and_place_never_visual_evidence(p
         assert seen.situation(LOBART) is None and store.seen("A", LOBART) == []
         return
     assert seen.situation(LOBART) == (
-        "Что ты слышал сам (звук не говорит, кто его вызвал):\n"
-        "- сегодня 08:10, только что — слышал грохот во дворе фермы Лобарта."
+        "What you heard (you cannot tell who caused it):\n"
+        "- today 08:10, just now — heard a crash in Lobart's farmyard."
     )
     assert seen.tools(LOBART) == [] and seen._shown[LOBART] == {}
     assert "PLAYER" not in store.seen("A", LOBART)[0]
     assert seen.situation(HILDA) is None
     again = sightings(store)
     again._sweep(AT_8 + 20)
-    assert "сегодня 08:10, 20 минут назад — слышал грохот во дворе фермы Лобарта" in (
+    assert "today 08:10, 20 minutes ago — heard a crash in Lobart's farmyard" in (
         again.situation(LOBART) or ""
     )
     # Loading clears in-process observation state; the active branch restores the saved record.
@@ -427,7 +428,7 @@ async def test_noise_is_heard_memory_with_time_and_place_never_visual_evidence(p
 
 
 @pytest.mark.parametrize("kind,name,lie,description", [
-    ("moved", "Стол", "я не трогал стол", "сдвинутый предмет: Стол"),
+    ("moved", "Стол", "я не трогал стол", "displaced object: Стол"),
     ("broken", "сломанный забор", "этот забор давно сломан, ещё с весны", "сломанный забор"),
 ])
 async def test_a_seen_trace_is_a_catch_lie_evidence_line_in_the_model_prompt(kind, name, lie, description):
@@ -453,18 +454,18 @@ async def test_a_seen_trace_is_a_catch_lie_evidence_line_in_the_model_prompt(kin
         await dialogue.say_as_player(LOBART, lie)
         await _until(lambda: chronicle.facts("caught") != [], 5)
     prompt = str(llm.calls[0][1][-2].content)
-    assert "Что ты видел сам, своими глазами" in prompt
-    assert f"В1: сегодня 08:10, 20 минут назад — {description}; во дворе фермы Лобарта" in prompt
-    assert f"Следы: {description}" in prompt
+    assert "What you saw firsthand" in prompt
+    assert f"В1: today 08:10, 20 minutes ago — {description}; in Lobart's farmyard" in prompt
+    assert f"Physical traces: {description}" in prompt
     if kind == "broken":
-        assert "давность при наблюдении 2 мин" in prompt
+        assert "age when seen: 2 min" in prompt
     catch = next(tool for tool in llm.calls[0][2] if tool.name == "catch_lie")
-    assert "Следы, которые ты видел" in catch.description
+    assert "Traces you saw" in catch.description
     caught = chronicle.facts("caught")
     assert len(caught) == 1
     assert caught[0]["title"] == lie
-    assert f"{description}; во дворе фермы Лобарта" in caught[0]["how"]
-    assert caught[0]["how"].startswith("сам видел: ")  # the trace, without claiming to have seen its maker
+    assert f"{description}; in Lobart's farmyard" in caught[0]["how"]
+    assert caught[0]["how"].startswith("saw firsthand: ")  # saw the trace, not its maker
 
 
 async def test_a_lie_about_where_he_was_is_caught_by_what_it_saw():
@@ -494,18 +495,18 @@ async def test_a_lie_about_where_he_was_is_caught_by_what_it_saw():
         await _until(lambda: chronicle.facts("rumor") != [], 5)
 
     situation = str(llm.calls[0][1][-2].content)
-    assert "В2: сегодня 08:10–08:14, около часа назад — на пастбище у входа на ферму Лобарта" in situation
+    assert "В2: today 08:10–08:14, about an hour ago — on the pasture" in situation
     assert "catch_lie" in [t.name for t in llm.calls[0][2]]
     outputs = [i.output for c in llm.calls for i in c[1] if isinstance(i, ToolResult)]
     assert outputs[0].startswith("Отклонено: он этого не говорил")  # words he did not say
     c = chronicle.facts("caught")[0]
     assert (c["npc"], c["title"], c["said"]) == (LOBART, "всё утро был в городе", True)
-    assert c["how"].startswith("сам видел его сегодня 08:10–08:14, около часа назад — на пастбище")
+    assert c["how"].startswith("saw him today 08:10–08:14, about an hour ago — on the pasture")
     assert dialogue.conversations[LOBART].intent.attitude == "wary"
     trust = Trust(chronicle)
-    assert "он уже лгал тебе: «всё утро был в городе» — сам видел его" in (trust.situation(LOBART) or "")
+    assert "He has lied to you before: «всё утро был в городе» — saw him" in (trust.situation(LOBART) or "")
     heard = [e.content for e in dialogue.conversations[HILDA].memory.entries]
-    assert any("тот сказал «всё утро был в городе», а это неправда" in t for t in heard)
+    assert any("he said “всё утро был в городе”" in t for t in heard)
 
 
 def test_a_lie_in_words_is_retold_as_words():

@@ -78,15 +78,22 @@ struct FractureBonds {
 // The bond groups left after a blow of `hit` at `point` (source-visual centimetres): group
 // index per piece, groups numbered by their smallest piece. Without bonds or for a spell,
 // every piece is its own group (group == piece). `broken`, when given, gets each bond's fate.
+// `reachScale` > 1 enlarges the bond break radius (used for frost embrittlement / fire burn collapse).
 std::vector<uint32_t> fractureGroups(const FractureMesh& mesh, const FractureBonds& rule, FractureHit hit,
-                                     const Tempest::Vec3& point, std::vector<bool>* broken = nullptr);
+                                     const Tempest::Vec3& point, std::vector<bool>* broken = nullptr,
+                                     float reachScale = 1.f);
 // The same rule over one remnant: `members` are its pieces, `broken` every bond's fate so far,
 // updated in place. Only bonds still intact inside the remnant can break; the struck piece is the
 // nearest member not of METAL; a hoop's ring counts its HOOP bonds broken by earlier blows too.
 void fractureCut(const FractureMesh& mesh, const FractureBonds& rule, FractureHit hit, const Tempest::Vec3& point,
-                 const std::vector<uint32_t>& members, std::vector<bool>& broken);
+                 const std::vector<uint32_t>& members, std::vector<bool>& broken, float reachScale = 1.f);
 // Bond groups joined by the intact bonds: group index per piece, numbered by their smallest piece.
 std::vector<uint32_t> fractureComponents(const FractureMesh& mesh, const std::vector<bool>& broken);
+
+// Stage 4 elemental destruction modifiers (docs/physics-fx-architecture.md).
+bool  fracturePropFlammable(std::string_view className, asset::MaterialGroup material);
+float fractureFrostDamageScale(float frost01);
+float fractureFrostReachScale(float frost01);
 
 struct FractureRule {
   enum class Melee { Fist, OneHand, TwoHand };

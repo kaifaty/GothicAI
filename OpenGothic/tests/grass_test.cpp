@@ -5,8 +5,13 @@
 // and the processor's mirror of the wind's travelling front against the scene's wind. CPU only: no device, no game
 // data.
 #include "graphics/foliagefront.h"
+#include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassbend.h"
+#include "graphics/grass/grassbladeatlas.h"
+#include "graphics/grass/grassfloramesh.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grassfield.h"
+#include "graphics/grass/grassflora.h"
 #include "graphics/grass/grasspack.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/grass/grassplace.h"
@@ -452,10 +457,22 @@ void packIndices() {
     0,1,2, 1,3,2, 2,3,4,
     0,1,2,
     };
-  require(Grass::packIndices(1)==legacy, "single-blade indices must keep the original topology and order");
+  const auto single = Grass::packIndices(1);
+  require(single.size()>=legacy.size() && std::equal(legacy.begin(), legacy.end(), single.begin()),
+          "single-blade indices must keep the original topology and order for links 1..4");
+  const size_t extSingle = Grass::packIndexCount(Grass::Flora3DNearLink, 1)
+                         + Grass::packIndexCount(Grass::Flora3DFarLink, 1)
+                         + Grass::packIndexCount(Grass::UltraNearLink, 1)
+                         + Grass::packIndexCount(Grass::Clump3NearLink, 1)
+                         + Grass::packIndexCount(Grass::Clump2MidLink, 1)
+                         + Grass::packIndexCount(Grass::Clump3UltraLink, 1)
+                         + Grass::packIndexCount(Grass::Clump2NearLink, 1)
+                         + Grass::packIndexCount(Grass::Clump3MacroLink, 1)
+                         + Grass::packIndexCount(Grass::Clump2MacroLink, 1);
   for(const uint32_t pack:Grass::PackSizes) {
     const auto indices = Grass::packIndices(pack);
-    require(indices.size()==legacy.size()*pack, "the index buffer must have one strip per blade in each pack");
+    require(indices.size()==(legacy.size()+extSingle)*pack,
+            "the index buffer must hold links 1..4 plus 3D flora, ultra-near and clump-fold layouts per pack");
     size_t base = 0;
     for(uint8_t links=Grass::MaxSegments; links>0; --links) {
       const size_t vertices = 2u*links+1;
@@ -475,6 +492,22 @@ void packIndices() {
         }
       base += count;
       }
+    // Verify extended index slices: 3D flora (5, 6), ultra-near (7), GPU clumps (8..13)
+    for(const uint8_t fl : {Grass::Flora3DNearLink, Grass::Flora3DFarLink, Grass::UltraNearLink,
+                            Grass::Clump3NearLink, Grass::Clump2MidLink,
+                            Grass::Clump3UltraLink, Grass::Clump2NearLink,
+                            Grass::Clump3MacroLink, Grass::Clump2MacroLink}) {
+      const size_t start = Grass::packIndexOffset(fl, pack);
+      const size_t count = Grass::packIndexCount(fl, pack);
+      const size_t verts = Grass::packVertsPerBlade(fl);
+      require(start+count<=indices.size(), "extended index slice must fit inside packed IBO");
+      for(size_t i=0; i<count; ++i)
+        require(indices[start+i]<pack*verts, "extended index must stay within packed vertex range");
+      }
+    // Verify 32-bit flora mesh IBO supports high-poly LOD0 (e.g. 6000 tris = 18000 verts) at every pack size
+    const auto fIbo = Grass::floraMeshIboIndices(18000u, pack);
+    require(fIbo.size() == size_t(18000u) * pack && fIbo.back() == 18000u * pack - 1u,
+            "32-bit flora mesh IBO must handle high-poly LOD0 across all pack sizes without uint16 overflow");
     }
   }
 
@@ -486,7 +519,13 @@ void environmentFallbacks() {
     if(child==0) {
       try {
         require(setenv("OPENGOTHIC_GRASS_ORDER","0",1)==0, "cannot set grass order switch");
+        require(setenv("OPENGOTHIC_GRASS_PLAIN","0",1)==0 &&
+                setenv("OPENGOTHIC_GRASS_SQUARE_LINKS","0",1)==0 &&
+                setenv("OPENGOTHIC_GRASS_TIGHT","0",1)==0 &&
+                setenv("OPENGOTHIC_GRASS_BLADE_TEX","0",1)==0, "cannot set grass optimization switches");
         drawOrder(true);
+        require(Grass::plainOff() && Grass::squareLinksOff() && Grass::tightOff() && Grass::bladeTexOff(),
+                "grass optimization switches must turn off with =0");
         const int result = links==nullptr ? unsetenv("OPENGOTHIC_GRASS_LINKS") : setenv("OPENGOTHIC_GRASS_LINKS",links,1);
         require(result==0, "cannot configure grass link thresholds");
         size_t errors = 0;
@@ -509,6 +548,39 @@ void environmentFallbacks() {
     int status = 0;
     require(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0,
             std::string("grass environment test failed for ")+(links==nullptr ? "unset thresholds" : links));
+    }
+  require(!Grass::plainOff() && !Grass::squareLinksOff() && !Grass::tightOff() &&
+          !Grass::bladeTexOff() && !Grass::flora3dOff() &&
+          !Grass::clumpFoldOff() && !Grass::velvetGroundOff(),
+          "grass optimization, PBR flora and lush-sea switches must default to enabled");
+  }
+
+void bladeAtlas() {
+  const auto atlas = Grass::buildBladeAtlas();
+  require(atlas.albedo.w()==1024 && atlas.albedo.h()==1024 &&
+          atlas.normal.w()==1024 && atlas.normal.h()==1024 &&
+          atlas.orm.w()==1024    && atlas.orm.h()==1024,
+          "built-in PBR grass blade atlas must be 1024x1024 across albedo/normal/orm");
+  const auto* alb = reinterpret_cast<const uint8_t*>(atlas.albedo.data());
+  const auto* nrm = reinterpret_cast<const uint8_t*>(atlas.normal.data());
+  const auto* orm = reinterpret_cast<const uint8_t*>(atlas.orm.data());
+  for(uint32_t s=0; s<4; ++s) {
+    double sumLuma = 0.0, nxSpread = 0.0;
+    uint8_t minRough = 255, maxRough = 0;
+    size_t cnt = 0;
+    for(uint32_t y=154; y<870; ++y)
+      for(uint32_t x=s*256+28; x<s*256+228; ++x) {
+        const size_t i = (size_t(y)*1024u + x)*4u;
+        sumLuma  += 0.30*alb[i+0] + 0.59*alb[i+1] + 0.11*alb[i+2];
+        nxSpread += std::abs(int(nrm[i+0]) - 128);
+        minRough  = std::min(minRough, orm[i+1]);
+        maxRough  = std::max(maxRough, orm[i+1]);
+        ++cnt;
+        }
+    const double meanLuma = sumLuma / double(cnt);
+    require(meanLuma >= 120.0 && meanLuma <= 136.0, "blade atlas strip albedo must stay neutral-mean (~128 = 1.0x)");
+    require(nxSpread / double(cnt) >= 12.0,         "blade atlas strip normal must carry real vascular relief");
+    require(maxRough > minRough + 25,               "blade atlas strip roughness must vary between cuticle and grooves");
     }
   }
 
@@ -705,6 +777,8 @@ void placementGround() {
       const auto i = Grass::decode(onGentle.blades[k],0,0,onGentle.minY);
       require(std::abs(double(i.y)-double(i.x)*double(tanOf(20)))<=8.0, "a root stands on the slope");
       require(bounds.minY<=i.y && i.y<=bounds.maxY, "the square's height range covers its root");
+      require(float(bounds.maxHeightCm)>=i.height && bounds.maxHeightCm<=64u,
+              "the square's maxHeightCm covers its blades");
       }
     }
   // by the share of the way to the limit left: 0.525 at 30 degrees of 25 to 35. The level meadow keeps every node
@@ -1256,11 +1330,252 @@ void plots() {
   require(fromDir.grass.size()==2, "the files of grass.d are read, a broken one among them is passed by");
   }
 
+void autoBiomes() {
+  using Grass::Biome;
+  // Positive biomes across NEWWORLD, OLDWORLD, ADDONWORLD
+  for(const char* tex : {"NW_NATURE_SWEETGRASS_01.TGA", "NW_NATURE_WALDBODEN_03.TGA",
+                         "OWODFLGRASSMI.TGA", "OWODFLGRASSLI.TGA", "OWODPAIGRASSMI.TGA",
+                         "NW_SEQ_GROUND_01_XL.TGA", "NW_SEQ_GROUND_02_XL.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Meadow, std::string("expected Meadow: ")+tex);
+
+  for(const char* tex : {"NW_NATURE_DARKWOOD_BODEN_01.TGA", "NW_NATURE_DARKWOOD_BODEN_VAR_02.TGA",
+                         "NW_NATURE_DARKWOOD_BODEN_ROOT_01.TGA", "NW_NATURE_DARKWOOD_TREE_QUAD_01.TGA",
+                         "NW_NATURE_WBODEN_VAR_02.TGA", "NW_NATURE_WBODEN_VAR_03.TGA",
+                         "OW_FOREST_FORESTGROUND_00.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Forest, std::string("expected Forest: ")+tex);
+
+  for(const char* tex : {"NW_NATURE_WALDBODEN_TRANS_01.TGA", "NW_NATURE_WALDBODEN_TRANS_ACKER_01.TGA",
+                         "NW_NATURE_TRANS_KIES_WALDBODEN_01.TGA", "NW_NATURE_SEESTRAND_TRANS_BODEN_01.TGA",
+                         "NW_NATURE_PATH_5_TO_GROUND_TRANS.TGA", "NW_NATURE_PATH_TO_DARKW_TRANS.TGA",
+                         "NW_NATURE_TRANS_PATH_07_TO_DARKW_06.TGA", "OW_FOREST_TRANS_01.TGA",
+                         "NW_SEQ_NATURE_GROUNDTRANS_05_XL.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Transition, std::string("expected Transition: ")+tex);
+
+  for(const char* tex : {"NW_SEQ_NATURE_SWAMPGROUND_01_XL.TGA", "PCODFLSWAMP01.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Swamp, std::string("expected Swamp: ")+tex);
+
+  for(const char* tex : {"OW_SURFACE_GRASSSTONES_02.TGA", "OW_SURFACE_GRASSSTONES_06.TGA",
+                         "OW_SURFACE_DRYGROUND_01.TGA", "OW_SURFACE_DRYGROUND_01A.TGA",
+                         "OW_SURFACE_PATHGREENSTONES_01.TGA", "OWODWAGRASSMISLOP.TGA",
+                         "NW_SEQ_GROUND_04_XL.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Dry, std::string("expected Dry: ")+tex);
+
+  // Strict exclusions: roads, plowed fields, sand, gravel, burned, rocks, city, monastery, decals, vegetation, caves
+  for(const char* tex : {"", "NW_NATURE_PATH_06.TGA", "NW_NATURE_PATH_02.TGA", "NW_NATURE_DARKWOOD_PATH_06.TGA",
+                         "NW_NATURE_DARKWOOD_PATH_07.TGA", "NW_SEQ_GRASSPATH_01_XL.TGA", "NW_SEQ_GRAVELPATH_01.TGA",
+                         "NW_NATURE_ACKER_01.TGA", "NW_NATURE_ACKER_02.TGA",
+                         "NW_NATURE_KIES_01.TGA", "NW_NATURE_SEESAND_01.TGA", "NW_NATURE_SEESTRAND_01.TGA",
+                         "NW_NATURE_SEEBODEN_01.TGA", "NW_NATURE_GREATSEA_SAND_03.TGA",
+                         "NW_NATURE_SMALL_STREAM_GROUND_01.TGA", "NW_SEQ_NATURE_WHITESAND_01.TGA",
+                         "NW_NATURE_WALDBODEN_BURNED_01.TGA", "NW_NATURE_WALDBODEN_TRANS_BURNED_01.TGA",
+                         "NW_NATURE_STEIN_02.TGA", "NW_NATURE_STEIN_03.TGA", "NW_NATURE_DARKWOOD_FELS_01.TGA",
+                         "NW_NATURE_GRASS_DECAL_01.TGA", "NW_MISC_GRASS_SPITZEN_01.TGA",
+                         "NW_NATURE_TREE_04.TGA", "NW_NATURE_BRANCH_01.TGA", "NW_NATURE_BARK_04.TGA",
+                         "NW_CITY_HAFENKAI_BODEN_01.TGA", "NW_MONASTERY_GROUND_04.TGA",
+                         "NW_MISC_OLDSTONEPATH_01.TGA", "NW_MISC_WATERFALL_MOSS_01.TGA",
+                         "OW_ICEDRAGON_SNOW_03.TGA", "OW_ICEDRAGON_GROUND_01.TGA",
+                         "OW_FIREDRAGON_GROUND_01.TGA", "OW_SURFACE_WASTELAND_04.TGA",
+                         "OWODWAGRASSDAMOUNTAINCLOSE.TGA", "NW_DRAGONISLAND_GROUND_01.TGA",
+                         "OWN_CROP_STAND.TGA", "GROUND_NONE.TGA", "UNLISTED.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::None, std::string("expected None: ")+tex);
+
+  // Interior/cave room copies must never grow outdoor grass even when reusing earth textures
+  require(Grass::isExcludedRoom("S:TROLLCAVE04_NW_NATURE_WALDBODEN_03"), "cave room excluded");
+  require(Grass::isExcludedRoom("S:GRPCAVE05_NW_NATURE_DARKWOOD_BODEN_01"), "cave room excluded");
+  require(Grass::isExcludedRoom("S:HAUS01_NW_NATURE_SWEETGRASS_01"), "house room excluded");
+  require(Grass::isExcludedRoom("S:ADDADANOS03_NW_SEQ_GROUND_02_XL"), "temple room excluded");
+  require(!Grass::isExcludedRoom("NW_NATURE_DARKWOOD_BODEN_01"), "outdoor material not excluded");
+  require(Grass::classifyBiome("NW_NATURE_DARKWOOD_BODEN_01.TGA", "S:TROLLCAVE04_NW_NATURE_DARKWOOD_BODEN_01")==Biome::None,
+          "cave copy of darkwood floor must not grow grass");
+  require(Grass::classifyBiome("NW_NATURE_SWEETGRASS_01.TGA", "", asset::MaterialGroup::WATER)==Biome::None,
+          "water group must not grow grass");
+
+  // Biome profiles produce valid packable Grass::Params, and non-solid/animated materials are skipped
+  for(Biome b : {Biome::Meadow, Biome::Forest, Biome::Transition, Biome::Swamp, Biome::Dry}) {
+    const auto p = Grass::biomeParams(b);
+    require(p.on && p.density>0.f && p.density<=Grass::MaxDensity && p.height>=5.f && p.height<=Grass::MaxHeight &&
+            Grass::pack(p)!=0u, "biome profile must be valid and packable");
+    }
+  require(!Grass::biomeParams(Biome::None).on, "None biome must be off");
+
+  asset::Material m;
+  m.texture            = "NW_NATURE_DARKWOOD_BODEN_01.TGA";
+  m.group              = asset::MaterialGroup::EARTH;
+  m.wave_max_amplitude = 1589.f; // leftover Spacer value with wave_mode==NONE must be ignored
+  require(Grass::autoParams(m).on, "solid outdoor darkwood floor gets auto grass");
+  m.alpha_func = asset::AlphaFunction::BLEND;
+  require(!Grass::autoParams(m).on, "alpha-blended material skipped");
+  m.alpha_func = asset::AlphaFunction::NONE;
+  m.wave_mode  = asset::WaveMode::GROUND;
+  require(!Grass::autoParams(m).on, "wavy material skipped");
+  m.wave_mode        = asset::WaveMode::NONE;
+  m.texture_anim_fps = 4.f;
+  require(!Grass::autoParams(m).on, "animated material skipped");
+
+  // Switch & bench override checks
+  Grass::setAutoSwitch(false, false);
+  require(!Grass::autoEnabled() && !Grass::bendEnabled(), "switches reflect false");
+  Grass::setBenchBend(1);
+  require(Grass::bendEnabled(), "bench bend on overrides ini");
+  Grass::setBenchBend(0);
+  require(!Grass::bendEnabled(), "bench bend off overrides ini");
+  Grass::setBenchBend(-1);
+  Grass::setAutoSwitch(true, true);
+  require(Grass::autoEnabled() && Grass::bendEnabled(), "switches restored to true");
+
+  // GrassAuto v2: GrassBend math & height-band isolation
+  {
+    int32_t cx0 = 0, cz0 = 0, cx1 = 0, cz1 = 0;
+    float ox0 = 0.f, oz0 = 0.f, ox1 = 0.f, oz1 = 0.f;
+    GrassBend::snapGridOrigin(1000.f, -2000.f, cx0, cz0, ox0, oz0);
+    GrassBend::snapGridOrigin(1000.f + GrassBend::CellSizeCm * 3.f, -2000.f - GrassBend::CellSizeCm * 2.f, cx1, cz1, ox1, oz1);
+    require(cx1 - cx0 == 3 && cz1 - cz0 == -2, "GrassBend grid snaps by integer texels");
+    require(std::fabs((ox1 - ox0) - 3.f * GrassBend::CellSizeCm) < 1e-3f, "GrassBend world origin shifts by exact cell multiples");
+    const float d0 = GrassBend::decayFactor(0.f, GrassBend::RecoveryTauSec);
+    const float d1 = GrassBend::decayFactor(0.016f, GrassBend::RecoveryTauSec);
+    const float d2 = GrassBend::decayFactor(0.10f, GrassBend::RecoveryTauSec);
+    require(d0 == 1.f && d1 < 1.f && d1 > d2 && d2 > 0.f, "GrassBend elastic recovery decays monotonically");
+    require(GrassBend::isWithinHeightBand(100.f, 180.f), "GrassBend affects grass at ground height");
+    require(!GrassBend::isWithinHeightBand(100.f, 320.f), "GrassBend ignores actor on bridge above grass");
+  }
+
+  // GrassAuto v2: botanical flora (wildflowers, woodland ferns & swamp cattails)
+  {
+    require(Grass::heightStep(Grass::KindCattail) == Grass::CattailHeightStep, "cattail uses 0.50 cm height step");
+    require(Grass::isFloraKind(Grass::KindFlower) && Grass::isFloraKind(Grass::KindFern) && Grass::isFloraKind(Grass::KindCattail),
+            "flora kind classification");
+    require(!Grass::isFloraKind(0) && !Grass::isFloraKind(1) && !Grass::isFloraKind(Grass::KindEar),
+            "regular grass and rye ears are not flora kinds");
+
+    // Verify biome params populate flora style and deterministic placement produces organic non-zero clusters.
+    const auto pMeadow = Grass::biomeParams(Grass::Biome::Meadow);
+    const auto pForest = Grass::biomeParams(Grass::Biome::Forest);
+    const auto pSwamp  = Grass::biomeParams(Grass::Biome::Swamp);
+    require(pMeadow.flora == uint8_t(Grass::FloraStyle::Meadow), "meadow gets Meadow flora");
+    require(pForest.flora == uint8_t(Grass::FloraStyle::Forest), "forest gets Forest flora");
+    require(pSwamp.flora  == uint8_t(Grass::FloraStyle::Swamp),  "swamp gets Swamp flora");
+
+    for(int32_t x = -5000; x <= 5000; x += 317)
+      for(int32_t z = -5000; z <= 5000; z += 317)
+        require(Grass::floraPatchDensity(x * 16, z * 16, 480 * 16, 0xF107u) <= 255u,
+                "floraPatchDensity stays strictly within 0..255");
+
+    Grass::Summary wide;
+    addField(wide, -800.f, -800.f, 3200.f, 3200.f, 0.f, 0);
+    size_t meadowTotal = 0, flowers = 0, ferns = 0, cattails = 0;
+    for(int32_t cz = 0; cz < 5; ++cz) {
+      for(int32_t cx = 0; cx < 5; ++cx) {
+        const auto mCell = build(wide, cx, cz, pMeadow);
+        meadowTotal += mCell.blades.size();
+        for(const auto& b : mCell.batches)
+          if(b.kind == Grass::KindFlower) flowers += b.count;
+        const auto fCell = build(wide, cx, cz, pForest);
+        for(const auto& b : fCell.batches)
+          if(b.kind == Grass::KindFern) ferns += b.count;
+        const auto sCell = build(wide, cx, cz, pSwamp);
+        for(const auto& b : sCell.batches)
+          if(b.kind == Grass::KindCattail) {
+            cattails += b.count;
+            const auto info = Grass::decode(sCell.blades[b.first], cx, cz, sCell.minY, b.kind);
+            require(info.height >= 60.f && info.height <= 125.f, "cattail decodes to tall reed height");
+            }
+        }
+      }
+    require(flowers > 50u && flowers * 12u < meadowTotal,
+            "meadow spawns naturally sparse wildflowers (<8% of blades, never solid carpet)");
+    require(ferns > 50u,    "forest spawns woodland ferns");
+    require(cattails > 20u, "swamp spawns tall cattails");
+
+    // Rye crop fields (KindEar) must NEVER receive wildflowers or ferns.
+    auto pEar = pMeadow;
+    pEar.kind = Grass::KindEar;
+    const auto earCell = build(wide, 1, 1, pEar);
+    for(const auto& b : earCell.batches)
+      require(!Grass::isFloraKind(b.kind), "KindEar crop field stays pure rye without wildflowers");
+
+    // Flora switch & bench override precedence.
+    Grass::setFloraSwitch(false);
+    require(!Grass::floraEnabled(), "flora switch false");
+    Grass::setBenchFlora(1);
+    require(Grass::floraEnabled(), "bench flora on overrides ini");
+    Grass::setBenchFlora(0);
+    require(!Grass::floraEnabled(), "bench flora off overrides ini");
+    Grass::setBenchFlora(-1);
+    Grass::setFloraSwitch(true);
+    require(Grass::floraEnabled(), "flora switch restored to true");
+  }
+  }
+
+void floraMeshLib() {
+  require(!Grass::floraMeshOff() && !Grass::vBladeOff(),
+          "3D volumetric flora meshes and macro 3D V-section blades must be enabled by default");
+  const auto lib = Grass::buildFloraMeshLibrary();
+  require(lib.triCount.size()==Grass::FloraMeshSpeciesCount, "all 10 botanical species must be built");
+  require(lib.lod0Stride==Grass::FloraMeshVerts && lib.lod1Stride==Grass::FloraMeshVerts && !lib.textured,
+          "procedural fallback library must report FloraMeshVerts strides and textured=false");
+  require(lib.indices.size()==Grass::FloraMeshHeaderUints + size_t(Grass::FloraMeshSpeciesCount)*Grass::FloraMeshVerts,
+          "index table must hold 4-uint header plus fixed stride FloraMeshVerts per species");
+  require(lib.indices[0]==lib.lod0Stride && lib.indices[1]==lib.lod1Stride &&
+          lib.indices[2]==Grass::FloraMeshHeaderUints && lib.indices[3]==Grass::FloraMeshSpeciesCount,
+          "GPU index header must match library metadata");
+  require(!lib.vertices.empty(), "flora mesh vertex buffer must be non-empty");
+  for(const auto& v : lib.vertices) {
+    require(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz), "vertex position must be finite");
+    const float nLen = std::sqrt(v.nx*v.nx + v.ny*v.ny + v.nz*v.nz);
+    require(nLen > 0.95f && nLen < 1.05f, "vertex normal must be unit length");
+    require(v.rough >= 0.15f && v.rough <= 0.98f && v.ao >= 0.15f && v.ao <= 1.0f, "PBR params must stay in range");
+    }
+  for(uint32_t s = 0; s < Grass::FloraMeshSpeciesCount; ++s) {
+    require(lib.triCount[s] >= 80u && lib.triCount[s] <= Grass::FloraMeshTris,
+            "each 3D botanical species must have rich non-empty geometry within FloraMeshTris");
+    const size_t base = Grass::FloraMeshHeaderUints + size_t(s) * Grass::FloraMeshVerts;
+    const size_t active = size_t(lib.triCount[s]) * 3u;
+    for(size_t i = 0; i < active; ++i)
+      require(lib.indices[base + i] < lib.vertices.size(), "active flora mesh index must be in vertex bounds");
+    for(size_t i = active; i < Grass::FloraMeshVerts; ++i)
+      require(lib.indices[base + i] == 0xFFFFFFFFu, "unused tail slots must be 0xFFFFFFFFu sentinel");
+    }
+
+  // Round-trip test for external 2-LOD PBR pack loader (loadFloraMeshPack)
+  const auto tmpPath = std::filesystem::temp_directory_path() / "gothic_flora_mesh_pack_test.bin";
+  {
+    const uint32_t hdr[8] = {
+      Grass::FloraMeshFileMagic, Grass::FloraMeshFileVersion, Grass::FloraMeshSpeciesCount, 2u,
+      6u, 3u, 3u, Grass::FloraMeshSpeciesCount * (6u + 3u)
+      };
+    Grass::FloraMeshVertex verts[3] = {};
+    verts[1].px = 0.5f; verts[2].py = 1.0f;
+    std::vector<uint32_t> idx(Grass::FloraMeshSpeciesCount * 9u, 0xFFFFFFFFu);
+    for(uint32_t s = 0; s < Grass::FloraMeshSpeciesCount; ++s) {
+      idx[s * 6u + 0u] = 0u; idx[s * 6u + 1u] = 1u; idx[s * 6u + 2u] = 2u;
+      idx[Grass::FloraMeshSpeciesCount * 6u + s * 3u + 0u] = 0u;
+      idx[Grass::FloraMeshSpeciesCount * 6u + s * 3u + 1u] = 1u;
+      idx[Grass::FloraMeshSpeciesCount * 6u + s * 3u + 2u] = 2u;
+      }
+    std::ofstream out(tmpPath, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    out.write(reinterpret_cast<const char*>(verts), sizeof(verts));
+    out.write(reinterpret_cast<const char*>(idx.data()), std::streamsize(idx.size() * sizeof(uint32_t)));
+    }
+  Grass::FloraMeshLibrary loaded;
+  require(Grass::loadFloraMeshPack(tmpPath, loaded), "valid 2-LOD PBR pack must load cleanly");
+  std::error_code ec;
+  std::filesystem::remove(tmpPath, ec);
+  require(loaded.textured && loaded.lod0Stride == 6u && loaded.lod1Stride == 3u && loaded.vertices.size() == 3u,
+          "loaded 2-LOD PBR pack must preserve strides, vertices and textured flag");
+  require(loaded.indices[2] == Grass::FloraMeshHeaderUints + Grass::FloraMeshSpeciesCount * 6u,
+          "loaded 2-LOD PBR pack must place LOD1 table right after LOD0 table");
+  for(uint32_t s = 0; s < Grass::FloraMeshSpeciesCount; ++s)
+    require(loaded.triCount[s] == 1u && loaded.lod1TriCount[s] == 1u, "loaded pack must tally triangles per LOD");
+  }
+
 }
 
 int main() {
   try {
     environmentFallbacks();
+    bladeAtlas();
+    floraMeshLib();
     records();
     bucketBits();
     switches();
@@ -1279,6 +1594,7 @@ int main() {
     placementKept();
     placementEar();
     plots();
+    autoBiomes();
     windFront();
     assertions += grassCoverTests();
     std::cout << "{\"test\":\"grass\",\"passed\":true,\"assertions\":" << assertions << "}\n";

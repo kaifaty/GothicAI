@@ -1,12 +1,14 @@
 #include "loadprobe.h"
 #include "worldobjects.h"
+#include "animationtail.h"
 #include "game/serialize.h"
 #include "game/physicssave.h"
 #include "physics/placedcensuscache.h"
 #include "basestore.h"
 #include "resources.h"
 #include "game/herodeed.h"
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
+#include "world/npcactivityprobe.h"
 #include "physics/physicsnoise.h"
 #include "game/bodyobservations.h"
 #include "world/objects/itemtorchburning.h"
@@ -21,6 +23,8 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/triggers/movetrigger.h"
 #include "world.h"
+#include "worldchunkmanifest.h"
+#include "residentdistrict.h"
 #include "utils/workers.h"
 #include "utils/dbgpainter.h"
 #include "settings.h"
@@ -38,7 +42,6 @@
 #include "graphics/mesh/eyeblink.h"
 #include "graphics/mesh/lipsync.h"
 #include "graphics/worldview.h"
-#include "navdemos.h"
 #include "sha256.h"
 #include <Tempest/Painter>
 #include <Tempest/Application>
@@ -90,12 +93,58 @@ WorldObjects::SearchOpt::SearchOpt(float rangeMin, float rangeMax, float azi, Ta
 
 WorldObjects::WorldObjects(World& owner):owner(owner){
   npcNear.reserve(512);
+  statusEffects.setFlagSink([](Npc* npc, bool hasAny) {
+    if(npc!=nullptr)
+      npc->setHasStatusEffects(hasAny);
+    });
+  statusEffects.setTickSink([](Npc* npc, int32_t hpDelta, int32_t manaDelta, Npc*) {
+    if(npc==nullptr || npc->isDead())
+      return;
+    if(hpDelta!=0) {
+      if(hpDelta>0) {
+        const int32_t cur = npc->attribute(ATR_HITPOINTS);
+        const int32_t max = npc->attribute(ATR_HITPOINTSMAX);
+        if(cur<max)
+          npc->changeAttribute(ATR_HITPOINTS,std::min(hpDelta,max-cur),false);
+        } else {
+        npc->changeAttribute(ATR_HITPOINTS,hpDelta,false);
+        }
+      }
+    if(manaDelta!=0) {
+      if(manaDelta>0) {
+        const int32_t cur = npc->attribute(ATR_MANA);
+        const int32_t max = npc->attribute(ATR_MANAMAX);
+        if(cur<max)
+          npc->changeAttribute(ATR_MANA,std::min(manaDelta,max-cur),false);
+        } else {
+        npc->changeAttribute(ATR_MANA,manaDelta,false);
+        }
+      }
+    });
   }
 
 WorldObjects::~WorldObjects() {
+  statusEffects.clear();
+  simScheduler.clear();
+  eventBus.clear();
+  destroyFarIdle();
+  for(const auto& entry:farStrikes.entries()) {
+    Npc* npc = entry.payload;
+    if(npc->farOpponent)
+      npc->farOpponent->farAttackers = 0;
+    npc->farOpponent=nullptr; // NPC destructors can wake their activity during world teardown.
+    npc->farStrikeHandle=IndexedDeadlineHeap<uint64_t,Npc*,uint64_t>::InvalidHandle;
+    }
   }
 
 void WorldObjects::load(Serialize &fin) {
+  statusEffects.clear();
+  simScheduler.clear();
+  wakeAllFarIdle();
+  destroyFarIdle();
+  while(!farStrikes.empty())
+    stopFarFight(*farStrikes.top().payload);
+  farFightView.reset();
   {
   uint16_t v = 0;
   fin.setEntry("worlds/",fin.worldName(),"/version");
@@ -104,8 +153,13 @@ void WorldObjects::load(Serialize &fin) {
   }
   for(auto& source:placedItems)
     source.item=nullptr;
+  placedDynamicItems.clear();
+  placedItemCells.clear();
+  placedItemCellsDirty = true;
   itemArr.clear();
   items.clear();
+  npcByEntityId.clear();
+  itemByEntityId.clear();
 
   uint32_t sz = fin.directorySize("worlds/",fin.worldName(),"/npc/");
   invalidateNpcOrder();
@@ -136,11 +190,18 @@ void WorldObjects::load(Serialize &fin) {
     if(burningTorch!=size_t(-1) && it->clsId()==burningTorch)
       it=std::make_unique<ItemTorchBurning>(std::move(*it));
     itemArr.emplace_back(std::move(it));
+    itemArr.back()->inWorldItems = true;
     items.add(itemArr.back().get());
     }
 
   loadPlacedItems(fin);
   loadItemPhysics(fin);
+  unenabledNonPlacedItems.clear();
+  for(auto& it:itemArr) {
+    it->inUnenabledNonPlaced = false;
+    if(!it->isPlacedItem() && !it->isDynamic())
+      trackUnenabledNonPlacedItem(*it);
+    }
 
   for(auto& i:rootVobs)
     i->loadVobTree(fin);
@@ -156,14 +217,20 @@ void WorldObjects::load(Serialize &fin) {
   routines.resize(sz);
   for(auto& i:routines)
     i.load(fin);
+  mobRoutinesDirty = true;
+
+  loadEntityIds(fin);
 
   for(auto& i:interactiveObj)
     i->postValidate();
   for(auto& i:npcArr)
     i->postValidate();
+  loadFarFights(fin);
+  loadStatusEffects(fin);
   }
 
 void WorldObjects::save(Serialize &fout) {
+  saveFarFights(fout);
   fout.setEntry("worlds/",fout.worldName(),"/version");
   fout.write(Serialize::Version::Current);
 
@@ -191,6 +258,9 @@ void WorldObjects::save(Serialize &fout) {
   fout.write(uint32_t(routines.size()));
   for(auto& i:routines)
     i.save(fout);
+
+  saveEntityIds(fout);
+  saveStatusEffects(fout);
   }
 
 void WorldObjects::saveItemPhysics(Serialize& fout) const {
@@ -298,7 +368,7 @@ std::vector<DynamicWorld::PlacedItemCensusEntry> WorldObjects::placedCensusVerdi
   std::vector<DynamicWorld::PlacedItemCensusEntry> verdicts;
   std::optional<PlacedCensusCache> cache;
   auto status=PlacedCensusCache::Status::Disabled;
-  if(PlacedCensusCache::enabled()) {
+  if(!Resources::isStandaloneMode() && PlacedCensusCache::enabled()) {
     std::filesystem::path cacheRoot;
     try {
       cacheRoot=BaseStore::cacheRoot();
@@ -406,6 +476,7 @@ void WorldObjects::finalizePlacedItems() {
           }
     owner.invalidateVobIndex();
     }
+  placedItemCellsDirty=true;
   placedValidationMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
   Tempest::Log::i("placed item geometry: ",placedItems.size()," candidates, ",allowed,
                  " allowed, ",placedValidationMs," ms");
@@ -429,17 +500,50 @@ WorldObjects::PhysicsDigest WorldObjects::physicsDigest() const {
   return result;
   }
 
-void WorldObjects::tickPlacedItems() {
-  placedCreatedThisFrame=0;
-  if(!Settings::physicsFlags().placedItems)
+static int64_t packPlacedCell(int32_t cx, int32_t cz) {
+  return (int64_t(cx)<<32) | uint32_t(cz);
+  }
+
+void WorldObjects::onPlacedItemPhysicsEnabled(Item& item) {
+  if(!item.isPlacedItem() || item.inPlacedDynamic)
     return;
-  const auto* hero=owner.player();
-  if(hero==nullptr)
+  item.inPlacedDynamic = true;
+  placedDynamicItems.push_back(&item);
+  }
+
+void WorldObjects::onPlacedItemPhysicsDisabled(Item& item) {
+  if(!item.inPlacedDynamic)
     return;
-  constexpr float enterSquared=2000.f*2000.f, leaveSquared=2200.f*2200.f;
-  constexpr size_t creationBudget=4;
-  for(auto& source:placedItems) {
-    auto* item=source.item;
+  item.inPlacedDynamic = false;
+  std::erase(placedDynamicItems,&item);
+  placedItemCellsDirty = true;
+  }
+
+void WorldObjects::trackUnenabledNonPlacedItem(Item& item) {
+  if(item.inUnenabledNonPlaced || !item.inWorldItems || item.isPlacedItem() || item.isDynamic())
+    return;
+  item.inUnenabledNonPlaced = true;
+  unenabledNonPlacedItems.push_back(&item);
+  }
+
+void WorldObjects::untrackUnenabledNonPlacedItem(Item& item) {
+  if(!item.inUnenabledNonPlaced)
+    return;
+  item.inUnenabledNonPlaced = false;
+  std::erase(unenabledNonPlacedItems,&item);
+  }
+
+void WorldObjects::onItemPhysicsDisabled(Item& item) {
+  if(item.inWorldItems && !item.isPlacedItem() && !item.isDynamic())
+    trackUnenabledNonPlacedItem(item);
+  }
+
+void WorldObjects::rebuildPlacedItemCells() {
+  constexpr float cellSize = 2200.f;
+  placedItemCells.clear();
+  for(size_t i=0; i<placedItems.size(); ++i) {
+    auto& source = placedItems[i];
+    auto* item = source.item;
     if(item==nullptr)
       continue;
     if(!source.validation.enabled) {
@@ -447,14 +551,65 @@ void WorldObjects::tickPlacedItems() {
         item->setPhysicsDisable();
       continue;
       }
-    const float distance=(item->position()-hero->position()).quadLength();
-    if(item->isDynamic()) {
-      if(distance>leaveSquared && item->physicsSleeping())
-        item->setPhysicsDisable();
+    const auto pos = item->position();
+    const int32_t cx = int32_t(std::floor(pos.x/cellSize));
+    const int32_t cz = int32_t(std::floor(pos.z/cellSize));
+    placedItemCells[packPlacedCell(cx,cz)].push_back({item,pos,uint32_t(i)});
+    }
+  placedItemCellsDirty = false;
+  }
+
+void WorldObjects::tickPlacedItems() {
+  placedCreatedThisFrame=0;
+  if(!Settings::physicsFlags().placedItems)
+    return;
+  const auto* hero=owner.player();
+  if(hero==nullptr)
+    return;
+  if(placedItemCellsDirty)
+    rebuildPlacedItemCells();
+  constexpr float cellSize=2200.f;
+  constexpr float enterSquared=2000.f*2000.f, leaveSquared=2200.f*2200.f;
+  constexpr size_t creationBudget=4;
+  const auto heroPos=hero->position();
+  for(size_t i=placedDynamicItems.size(); i-->0;) {
+    auto* item=placedDynamicItems[i];
+    if(!item->isDynamic()) {
+      item->inPlacedDynamic=false;
+      placedDynamicItems.erase(placedDynamicItems.begin()+ptrdiff_t(i));
+      continue;
       }
-    else if(distance<enterSquared && placedCreatedThisFrame<creationBudget) {
-      placedCreatedThisFrame+=item->wakePhysics() ? 1 : 0;
+    if(!item->placedAllowed) {
+      item->setPhysicsDisable();
+      continue;
       }
+    const float distance=(item->position()-heroPos).quadLength();
+    if(distance>leaveSquared && item->physicsSleeping())
+      item->setPhysicsDisable();
+    }
+  if(placedItemCellsDirty)
+    rebuildPlacedItemCells();
+  placedWakeScratch.clear();
+  const int32_t hcx=int32_t(std::floor(heroPos.x/cellSize));
+  const int32_t hcz=int32_t(std::floor(heroPos.z/cellSize));
+  for(int32_t dx=-1; dx<=1; ++dx)
+    for(int32_t dz=-1; dz<=1; ++dz) {
+      const auto it=placedItemCells.find(packPlacedCell(hcx+dx,hcz+dz));
+      if(it==placedItemCells.end())
+        continue;
+      for(const auto& entry:it->second) {
+        if((entry.pos-heroPos).quadLength()<enterSquared && !entry.item->isDynamic())
+          placedWakeScratch.emplace_back(entry.order,entry.item);
+        }
+      }
+  if(placedWakeScratch.size()>1)
+    std::sort(placedWakeScratch.begin(),placedWakeScratch.end(),
+              [](const auto& a, const auto& b) { return a.first<b.first; });
+  for(const auto& [order,item]:placedWakeScratch) {
+    (void)order;
+    if(placedCreatedThisFrame>=creationBudget)
+      break;
+    placedCreatedThisFrame+=item->wakePhysics() ? 1 : 0;
     }
   }
 
@@ -527,19 +682,24 @@ void WorldObjects::loadPlacedItems(Serialize& fin) {
       throw std::runtime_error("Unknown placed item save identity");
     linkPlacedItem(*source,*itemArr[index]);
     }
+  placedItemCellsDirty=true;
   }
 
 // Keep the training/arena dependencies in this translation unit, as for the animation tail.
 bool WorldObjects::keepsFullSimulation(const Npc& npc) {
-  return NavDemos::fullSimulation(npc) || BodyArena::isActor(npc);
+  return SimHooks::navDemosFullSimulation(npc) || SimHooks::arenaIsActor(npc);
   }
 
 bool WorldObjects::npcSimulationFixtureActive() {
-  return NavDemos::hasFullSimulationActors() || BodyArena::enabled();
+  return SimHooks::navDemosHasFullSimulationActors() || SimHooks::arenaEnabled();
+  }
+
+bool WorldObjects::isFrozenWorld() {
+  return SimHooks::arenaFrozenWorld();
   }
 
 bool WorldObjects::keepsNearPolicy(const Npc& npc) {
-  return NavDemos::fullSimulation(npc);
+  return SimHooks::navDemosFullSimulation(npc);
   }
 
 void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
@@ -558,7 +718,8 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   const bool freeCam = (camera!=nullptr && camera->isFree());
   const auto pl      = owner.player();
   // Body training with a frozen world: other NPCs (but the hero) and interactive objects stand still.
-  const bool frozen  = BodyArena::frozenWorld();
+  const bool frozen  = SimHooks::arenaFrozenWorld();
+  tickFarFights(frozen);
   tickNpcs(dt,dtPlayer,pl,freeCam,frozen);
   FrameProfile::add(FrameProfile::Amount::NpcLogicSamples,logic.ticks-logicBefore[0]);
   FrameProfile::add(FrameProfile::Amount::NpcLogicBodyMismatch,logic.bodyMismatch-logicBefore[1]);
@@ -573,13 +734,9 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   FrameProfile::add(FrameProfile::Amount::NpcLogicBodySamples,logic.bodySamples-logicBefore[10]);
   FrameProfile::add(FrameProfile::Amount::NpcLogicWeaponSamples,logic.weaponSamples-logicBefore[11]);
 
-  for(auto& i:routines) {
-    auto s = i.stateByTime(owner.time());
-    if(s!=i.curState) {
-      setMobState(i.scheme,s);
-      i.curState = s;
-      }
-    }
+  tickMobRoutines();
+  simScheduler.advanceSim(owner.tickCount());
+  simScheduler.advanceGameTime(owner.time().toInt());
 
   {
   FrameProfile::Scope timing(FrameProfile::Zone::CollisionZones);
@@ -593,9 +750,48 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
 
   {
   FrameProfile::Scope timing(FrameProfile::Zone::InteractiveTick);
-  if(!frozen)
-    for(auto& i:interactiveObj)
+  if(!frozen) {
+    bool added = false;
+    if(hasPendingWakeTick.load(std::memory_order_acquire)) {
+      std::lock_guard guard(interactiveWakeLock);
+      if(!pendingWakeTick.empty()) {
+        activeTickInteractives.insert(activeTickInteractives.end(),pendingWakeTick.begin(),pendingWakeTick.end());
+        pendingWakeTick.clear();
+        added = true;
+        }
+      hasPendingWakeTick.store(false,std::memory_order_release);
+      }
+    if(added && activeTickInteractives.size()>1) {
+      std::sort(activeTickInteractives.begin(),activeTickInteractives.end(),[](const Interactive* a,const Interactive* b){
+        return a->interactiveOrderIndex<b->interactiveOrderIndex;
+        });
+      }
+    uint64_t ticked = 0;
+    const size_t n = activeTickInteractives.size();
+    for(size_t idx=0; idx<n; ++idx) {
+      auto* i = activeTickInteractives[idx];
+      if(i->isParked()) {
+        i->tick(dt);
+        continue;
+        }
+      ++ticked;
       i->tick(dt);
+      }
+    size_t write = 0;
+    for(size_t idx=0; idx<activeTickInteractives.size(); ++idx) {
+      auto* i = activeTickInteractives[idx];
+      if(i->isParked()) {
+        i->inActiveTick.store(false,std::memory_order_release);
+        if(!i->isParked() && !i->inActiveTick.exchange(true,std::memory_order_acq_rel))
+          activeTickInteractives[write++] = i;
+        continue;
+        }
+      activeTickInteractives[write++] = i;
+      }
+    activeTickInteractives.resize(write);
+    const uint64_t parked = interactiveObj.size()>ticked ? uint64_t(interactiveObj.size())-ticked : 0;
+    FrameProfile::add(FrameProfile::Amount::InteractiveParked,parked);
+    }
   }
 
   {
@@ -658,6 +854,189 @@ uint32_t WorldObjects::npcId(const Npc *ptr) const {
   return uint32_t(-1);
   }
 
+void WorldObjects::registerNpcEntity(Npc& npc) {
+  if(!npc.entityId().valid())
+    npc.setEntityId(owner.allocEntityId()); else
+    owner.observeEntityId(npc.entityId());
+  npcByEntityId[npc.entityId().raw] = &npc;
+  }
+
+void WorldObjects::unregisterNpcEntity(const Npc& npc) {
+  if(!npc.entityId().valid())
+    return;
+  auto it = npcByEntityId.find(npc.entityId().raw);
+  if(it!=npcByEntityId.end() && it->second==&npc)
+    npcByEntityId.erase(it);
+  }
+
+void WorldObjects::registerInteractiveEntity(Interactive& obj) {
+  if(!obj.entityId().valid())
+    obj.setEntityId(owner.allocEntityId()); else
+    owner.observeEntityId(obj.entityId());
+  mobsiByEntityId[obj.entityId().raw] = &obj;
+  }
+
+void WorldObjects::registerItemEntity(Item& item) {
+  if(!item.entityId().valid())
+    item.setEntityId(owner.allocEntityId()); else
+    owner.observeEntityId(item.entityId());
+  itemByEntityId[item.entityId().raw] = &item;
+  }
+
+void WorldObjects::unregisterItemEntity(const Item& item) {
+  if(!item.entityId().valid())
+    return;
+  auto it = itemByEntityId.find(item.entityId().raw);
+  if(it!=itemByEntityId.end() && it->second==&item)
+    itemByEntityId.erase(it);
+  }
+
+Npc* WorldObjects::findNpcByEntityId(modkit::EntityId id) const {
+  if(!id.valid())
+    return nullptr;
+  auto it = npcByEntityId.find(id.raw);
+  return it==npcByEntityId.end() ? nullptr : it->second;
+  }
+
+Interactive* WorldObjects::findInteractiveByEntityId(modkit::EntityId id) const {
+  if(!id.valid())
+    return nullptr;
+  auto it = mobsiByEntityId.find(id.raw);
+  return it==mobsiByEntityId.end() ? nullptr : it->second;
+  }
+
+Item* WorldObjects::findItemByEntityId(modkit::EntityId id) const {
+  if(!id.valid())
+    return nullptr;
+  auto it = itemByEntityId.find(id.raw);
+  return it==itemByEntityId.end() ? nullptr : it->second;
+  }
+
+void WorldObjects::saveEntityIds(Serialize& fout) const {
+  static constexpr uint32_t Magic  = 0x31444945u; // "EID1"
+  static constexpr uint16_t Schema = 1;
+  fout.setEntry("worlds/",fout.worldName(),"/entity-ids");
+  fout.write(Magic,Schema);
+  fout.write(uint32_t(npcArr.size()));
+  for(const auto& n:npcArr)
+    fout.write(n->entityId().raw);
+  fout.write(uint32_t(npcInvalid.size()));
+  for(const auto& n:npcInvalid)
+    fout.write(n->entityId().raw);
+  fout.write(uint32_t(itemArr.size()));
+  for(const auto& it:itemArr)
+    fout.write(it->entityId().raw);
+  fout.write(uint32_t(interactiveObj.size()));
+  for(const auto* m:interactiveObj)
+    fout.write(m->zenId(),m->entityId().raw);
+  }
+
+void WorldObjects::loadEntityIds(Serialize& fin) {
+  npcByEntityId.clear();
+  itemByEntityId.clear();
+  mobsiByEntityId.clear();
+
+  for(auto& n:npcArr)
+    n->setEntityId({});
+  for(auto& n:npcInvalid)
+    n->setEntityId({});
+  for(auto& it:itemArr)
+    it->setEntityId({});
+
+  if(fin.setEntry("worlds/",fin.worldName(),"/entity-ids")) {
+    try {
+      static constexpr uint32_t Magic  = 0x31444945u; // "EID1"
+      static constexpr uint16_t Schema = 1;
+      uint32_t magic  = 0;
+      uint16_t schema = 0;
+      fin.read(magic,schema);
+      if(magic==Magic && schema==Schema) {
+        uint32_t nCnt = 0;
+        fin.read(nCnt);
+        std::vector<uint64_t> nIds(nCnt);
+        for(auto& id:nIds)
+          fin.read(id);
+
+        uint32_t invCnt = 0;
+        fin.read(invCnt);
+        std::vector<uint64_t> invIds(invCnt);
+        for(auto& id:invIds)
+          fin.read(id);
+
+        uint32_t itmCnt = 0;
+        fin.read(itmCnt);
+        std::vector<uint64_t> itmIds(itmCnt);
+        for(auto& id:itmIds)
+          fin.read(id);
+
+        uint32_t mobCnt = 0;
+        fin.read(mobCnt);
+        std::vector<std::pair<uint32_t,uint64_t>> mobIds(mobCnt);
+        for(auto& [zen,id]:mobIds)
+          fin.read(zen,id);
+
+        if(nIds.size()==npcArr.size()) {
+          for(size_t i=0; i<npcArr.size(); ++i)
+            if(nIds[i]!=0)
+              npcArr[i]->setEntityId(modkit::EntityId{nIds[i]});
+          }
+        if(invIds.size()==npcInvalid.size()) {
+          for(size_t i=0; i<npcInvalid.size(); ++i)
+            if(invIds[i]!=0)
+              npcInvalid[i]->setEntityId(modkit::EntityId{invIds[i]});
+          }
+        if(itmIds.size()==itemArr.size()) {
+          for(size_t i=0; i<itemArr.size(); ++i)
+            if(itmIds[i]!=0)
+              itemArr[i]->setEntityId(modkit::EntityId{itmIds[i]});
+          }
+
+        bool matchedByOrder = (mobIds.size()==interactiveObj.size());
+        if(matchedByOrder) {
+          size_t idx = 0;
+          for(const auto* m:interactiveObj) {
+            if(m->zenId()!=mobIds[idx++].first) {
+              matchedByOrder = false;
+              break;
+              }
+            }
+          }
+        if(matchedByOrder) {
+          size_t idx = 0;
+          for(auto* m:interactiveObj) {
+            const uint64_t savedId = mobIds[idx++].second;
+            if(savedId!=0)
+              m->setEntityId(modkit::EntityId{savedId});
+            }
+          } else {
+          std::unordered_map<uint32_t,uint64_t> byZen;
+          byZen.reserve(mobIds.size());
+          for(const auto& [zen,id]:mobIds)
+            if(zen!=0 && id!=0)
+              byZen.emplace(zen,id);
+          for(auto* m:interactiveObj) {
+            auto it = byZen.find(m->zenId());
+            if(it!=byZen.end())
+              m->setEntityId(modkit::EntityId{it->second});
+            }
+          }
+        }
+      }
+    catch(const std::exception& e) {
+      Log::e("world entity-ids load: ",e.what());
+      }
+    }
+
+  for(auto& n:npcArr)
+    registerNpcEntity(*n);
+  for(auto& n:npcInvalid)
+    registerNpcEntity(*n);
+  for(auto& it:itemArr)
+    registerItemEntity(*it);
+  for(auto* m:interactiveObj)
+    registerInteractiveEntity(*m);
+  }
+
 uint32_t WorldObjects::itmId(const void *ptr) const {
   for(size_t i=0;i<itemArr.size();++i)
     if(&itemArr[i]->handle()==ptr)
@@ -703,6 +1082,7 @@ Npc* WorldObjects::addNpc(size_t npcInstance, std::string_view at) {
     npcInvalid.emplace_back(npc);
     }
 
+  registerNpcEntity(*npc);
   return npc;
   }
 
@@ -722,6 +1102,7 @@ Npc* WorldObjects::addNpc(size_t npcInstance, const Vec3& pos) {
 
   invalidateNpcOrder();
   npcArr.emplace_back(npc);
+  registerNpcEntity(*npc);
   return npc;
   }
 
@@ -744,6 +1125,7 @@ Npc* WorldObjects::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view at)
   npc->updateTransform();
   invalidateNpcOrder();
   npcArr.emplace_back(std::move(npc));
+  registerNpcEntity(*npcArr.back());
   return npcArr.back().get();
   }
 
@@ -751,13 +1133,33 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
   for(size_t i=0; i<npcArr.size(); ++i){
     auto& npc=*npcArr[i];
     if(&npc==ptr){
-      npc.suspendRagdoll();
+      if(auto* district=owner.residentDistrict())
+        district->forget(npc);
       npc.wakeSociety();
+      npc.suspendRagdoll();
       npc.simTick().pending = npc.pendingSimTick();
       npc.simTick().idleParked = false;
+      npc.inNpcCellMembers = false;
+      npc.cellDeferred = false;
+      npc.inSocietyPoseDebts = false;
+      if(npc.inNpcCombat) {
+        npcCombat.erase(&npc);
+        npc.inNpcCombat = false;
+        }
+      npc.inNpcBodyCandidates = false;
+      npc.inNpcNearMembers = false;
+      npc.npcCellPtr = nullptr;
+      npc.npcPassCellChange = false;
+      npc.setAnimationLodTargeted(false);
+      std::erase(animLodPinned,&npc);
+      noteNpcRagdoll(npc,false);
+      noteNpcMeleeWindow(npc,false);
+      if(heroCache==&npc)
+        heroCache = nullptr;
       invalidateNpcOrder();
       auto ret=std::move(npcArr[i]);
       npcArr.erase(npcArr.begin() + int32_t(i));
+      unregisterNpcEntity(*ret);
       return ret;
       }
     }
@@ -765,6 +1167,10 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
   }
 
 void WorldObjects::removeNpc(Npc& npc) {
+  if(npc.farOpponent || npc.farAttackers>0)
+    stopFarFight(npc);
+  if(npc.societySleeping)
+    npc.wakeSociety();
   auto ptr = takeNpc(&npc);
   if(ptr==nullptr)
     return;
@@ -782,12 +1188,51 @@ void WorldObjects::removeNpc(Npc& npc) {
   }
 
 void WorldObjects::tickNear(uint64_t /*dt*/) {
+  if(npcNear.empty() || collisionZn.empty())
+    return;
+  nearNpcBoundsScratch.clear();
+  nearNpcBoundsScratch.reserve(npcNear.size());
+  Vec3 nearMin( std::numeric_limits<float>::infinity());
+  Vec3 nearMax(-std::numeric_limits<float>::infinity());
   for(Npc* i:npcNear) {
+    const auto* bbox = i->bBox();
+    const auto  cpos = i->centerPosition();
+    Vec3 p = cpos;
+    Vec3 sz(0);
+    if(bbox!=nullptr) {
+      sz = (bbox[1]-bbox[0])*0.5f;
+      p += (bbox[1]+bbox[0])*0.5f;
+      }
+    nearNpcBoundsScratch.push_back({i,p,sz});
+    nearMin.x = std::min(nearMin.x,p.x-sz.x);
+    nearMin.y = std::min(nearMin.y,p.y-sz.y);
+    nearMin.z = std::min(nearMin.z,p.z-sz.z);
+    nearMax.x = std::max(nearMax.x,p.x+sz.x);
+    nearMax.y = std::max(nearMax.y,p.y+sz.y);
+    nearMax.z = std::max(nearMax.z,p.z+sz.z);
+    }
+  const size_t initialZones = collisionZn.size();
+  activeNearZonesScratch.clear();
+  for(size_t r=0; r<initialZones; ++r) {
+    CollisionZone* z = collisionZn[r];
+    if(z!=nullptr && z->overlapsAabb(nearMin,nearMax))
+      activeNearZonesScratch.push_back(r);
+    }
+  if(activeNearZonesScratch.empty())
+    return;
+  for(const auto& nb:nearNpcBoundsScratch) {
     // note collisionZn might be changed by callbacks - need to be careful
-    for(size_t r=0; r<collisionZn.size(); ++r) {
+    for(const size_t r:activeNearZonesScratch) {
+      if(r>=collisionZn.size())
+        continue;
       CollisionZone* z = collisionZn[r];
-      if(z!=nullptr && z->checkPos(*i))
-        z->onIntersect(*i);
+      if(z!=nullptr && z->checkPos(nb.pos,nb.size))
+        z->onIntersect(*nb.npc);
+      }
+    for(size_t r=initialZones; r<collisionZn.size(); ++r) {
+      CollisionZone* z = collisionZn[r];
+      if(z!=nullptr && z->checkPos(nb.pos,nb.size))
+        z->onIntersect(*nb.npc);
       }
     }
   }
@@ -830,18 +1275,6 @@ bool WorldObjects::execTriggerEvent(const TriggerEvent& e) {
   return emitted;
   }
 
-void WorldObjects::prepareRagdolls() {
-  for(auto& npc:npcArr) {
-    npc->prepareRagdoll();
-    npc->prepareLivingBody();
-    }
-  }
-
-void WorldObjects::syncRagdolls() {
-  for(auto& npc:npcArr)
-    npc->syncRagdoll();
-  }
-
 static bool animationProbed(const Npc& npc) {
   // Test-bench probes sample this NPC's solved pose every frame.
   const void* p = &npc;
@@ -863,41 +1296,12 @@ bool WorldObjects::makeAnimationLodView(AnimationLod::View& view) const {
   return true;
   }
 
-void WorldObjects::pinAnimationLodTargets() {
-  // A blade's victims and bystanders: their melee shadow bodies are queried
-  // against every swing, and hit reactions read their bones. Only NPCs with a
-  // drawn weapon and a target swing; there are few of them.
-  constexpr float BladeReach = 400.f;
-  fighters.clear();
-  for(auto& npc:npcArr) {
-    npc->setAnimationLodTargeted(false);
-    if(npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
-      continue;
-    if(auto* t = npc->target()) {
-      t->wakeSociety();
-      t->setAnimationLodTargeted(true);
-      fighters.push_back(npc->position());
-      }
-    }
-  if(fighters.empty())
-    return;
-  for(auto& npc:npcArr) {
-    const auto at = npc->position();
-    for(const auto& f:fighters)
-      if((at-f).quadLength()<BladeReach*BladeReach) {
-        npc->wakeSociety();
-        npc->setAnimationLodTargeted(true);
-        break;
-        }
-    }
-  }
-
 bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture) const {
   // NpcProcessPolicy::AiNormal is the hero's 30 m ring: perceptions, living
   // bodies, dialogs and native combat around the hero read the pose there.
   return npc.processPolicy()!=NpcProcessPolicy::AiFar && npc.processPolicy()!=NpcProcessPolicy::AiFar2 ? true :
          npc.animationLodPinned(allowSettledFurniture) || view.nearCamera(npc) || BodyObservations::watched(npc) ||
-         BodyArena::isActor(npc) || NavDemos::fullSimulation(npc) || animationProbed(npc);
+         SimHooks::arenaIsActor(npc) || SimHooks::navDemosFullSimulation(npc) || animationProbed(npc);
   }
 
 bool WorldObjects::bodyNeedsSimulation(const Npc& npc, const AnimationLod::View& view, bool resting) const {
@@ -914,7 +1318,7 @@ bool WorldObjects::animationPassSkips(const Npc& npc, const Npc* player, bool sk
   if(npc.societyPoseSuspended ||
      (skipFar && npc.processPolicy()==NpcProcessPolicy::AiFar2 && !BodyObservations::watched(npc)))
     return true;
-  return frozen && &npc!=player && !BodyArena::isActor(npc);
+  return frozen && &npc!=player && !SimHooks::arenaIsActor(npc);
   }
 
 void WorldObjects::updateAnimation(uint64_t dt) {
@@ -928,9 +1332,9 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     const char* v = std::getenv("OPENGOTHIC_ANIM_SKIP_FAR");
     return v!=nullptr && v[0]=='1';
     }();
-  const bool frozen = BodyArena::frozenWorld();
+  const bool frozen = SimHooks::arenaFrozenWorld();
   const auto pl     = owner.player();
-  const bool persistent = owner.persistentSocietyEnabled();
+  const bool persistent = owner.persistentIdleEnabled();
   if(persistent)
     owner.updateSocietyInterest();
   bool animationProbe=FrameProfile::enabled();
@@ -944,7 +1348,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   const uint64_t gestureLead = 4*rate*dt;
   const uint32_t frame = animationLodFrame++;
   const auto now = owner.tickCount();
-  if(lod || societyLod || persistent)
+  if(lod || societyLod || persistent || Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)
     pinAnimationLodTargets();
   // Animation uses the step before the game-clock multiplier is applied.
   npcAnimationClock += dt;
@@ -953,20 +1357,28 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   // What the steps after the pass have to do for each NPC (world/animationtail.h); the pass
   // decides it at the end of its work on that NPC, the skipped ones included.
   tailPlan.assign(npcArr.size(),0);
+  tailAnyStep.store(0,std::memory_order_relaxed);
   std::atomic<uint64_t> deferred{0};
   std::atomic<uint64_t> societyDeferred{0};
   FrameProfile::Scope npcPass(FrameProfile::Zone::AnimationNpcPass);
   AnimationLod::beginPass();
+  const auto recordPlan = [&](uint8_t& slot, uint8_t value) {
+    slot = value;
+    if(value!=0 && (tailAnyStep.load(std::memory_order_relaxed)&value)!=value)
+      tailAnyStep.fetch_or(value,std::memory_order_relaxed);
+    };
   const auto updateNpc = [&](std::unique_ptr<Npc>& i){
+    if(i->farOpponent)
+      return;
     auto& plan = tailPlan[size_t(&i-npcArr.data())];
     if(animationPassSkips(*i,pl,skipFar,frozen)) {
-      plan = i->animationTailPlan(true,keepShadow);
+      recordPlan(plan,i->animationTailPlan(true,keepShadow));
       return;
       }
     if(i->restingBodySuspended()) {
       i->deferDistantAnimation(dt,now);
       deferred.fetch_add(1,std::memory_order_relaxed);
-      plan = i->animationTailPlan(true,keepShadow);
+      recordPlan(plan,uint8_t(i->animationTailPlan(true,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
       return;
       }
     const bool society = societyLod && i->processPolicy()==NpcProcessPolicy::AiFar2 &&
@@ -994,7 +1406,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
         }
       // The same bones the shadow loop would pose this body from in place.
       i->prepareMeleeShadowBody();
-      plan = i->animationTailPlan(false,keepShadow);
+      recordPlan(plan,uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
       return;
       }
     if(animationProbe) {
@@ -1009,16 +1421,54 @@ void WorldObjects::updateAnimation(uint64_t dt) {
       }
     // The melee shadow loop below publishes this body unless its bones move first.
     i->prepareMeleeShadowBody();
-    plan = i->animationTailPlan(false,keepShadow);
+    recordPlan(plan,uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
     };
-  if(persistent) {
-    refreshSocietyPoseDispatch();
-    Workers::parallelTasks(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); });
-    } else {
-    Workers::parallelTasks(npcArr,updateNpc);
+  static const bool meleeBenchActive = [] {
+    const char* v = std::getenv("OPENGOTHIC_MELEE_BENCH");
+    return v!=nullptr && v[0]!=0 && std::string_view(v)!="0";
+    }();
+  inAnimPass = true;
+  anyPassCellChanges.store(false,std::memory_order_relaxed);
+  {
+    // Worker animation updates only issue read-only physics queries (ray/navigationRay/landRay/rayStatic);
+    // Ragdoll::moveKinematic stages targets locally without mutating Jolt.
+    // Use finer grain/step (24/4) than default (64/16): nativePoseIndices has ~400-520 NPCs with
+    // heterogeneous cost (heavy full visible rigs vs fast deferred NPCs).
+    DynamicWorld::ReadOnlyQueryScope readOnly(meleeBenchActive ? nullptr : owner.physic());
+    if(persistent) {
+      refreshSocietyPoseDispatch();
+      Workers::parallelFor(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); },24,4);
+      } else {
+      Workers::parallelFor(npcArr,updateNpc,24,4);
+      }
+    }
+  inAnimPass = false;
+  if(anyPassCellChanges.load(std::memory_order_relaxed)) {
+    const auto drainPassCellChange = [&](size_t idx) {
+      if(tailPlan[idx]&AnimationTail::CellChange) {
+        auto* npc = npcArr[idx].get();
+        npc->npcPassCellChange = false;
+        if(!npcDispatchDirty && idx<npcSpatial.size())
+          npcSpatial.updatePosition(idx,npc->position(),bool(npc->walkInterval));
+        npcCellChanges.push_back(npc);
+        }
+      };
+    if(persistent) {
+      for(size_t idx:nativePoseIndices)
+        drainPassCellChange(idx);
+      } else {
+      for(size_t idx=0; idx<tailPlan.size(); ++idx)
+        drainPassCellChange(idx);
+      }
     }
   AnimationLod::endPass();
   npcPass.finish();
+  if(lod && hasView) {
+    lastAnimPassView    = view;
+    lastAnimPassCellSeq = npcCellChangeSeq;
+    } else {
+    lastAnimPassView.reset();
+    }
   const auto deferredBySociety = societyDeferred.load(std::memory_order_relaxed);
   animationLodDeferred = deferred.load(std::memory_order_relaxed)+deferredBySociety;
   FrameProfile::add(FrameProfile::Amount::NpcAnimDeferred,animationLodDeferred);
@@ -1028,11 +1478,14 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   }
 
 void WorldObjects::catchUpAnimation() {
+  if(!farStrikes.empty())
+    updateFarFightInterest();
   // Runs after the camera has moved for this frame and before anything is
   // drawn: an NPC the turn has brought into view gets its pose now.
   FrameProfile::add(FrameProfile::Amount::NpcAnimSyncOnRead,AnimationLod::takeSyncs());
-  const bool persistent = owner.persistentSocietyEnabled();
-  const bool catchUp = animationLodDeferred!=0 || societyPoseWakePending;
+  const bool persistent = owner.persistentIdleEnabled();
+  const bool hadSocietyWake = societyPoseWakePending;
+  const bool catchUp = animationLodDeferred!=0 || hadSocietyWake || societyWalkOwnedCount!=0;
   societyPoseWakePending = false;
   if(!catchUp && !npcBodiesSuspended)
     return;
@@ -1040,20 +1493,52 @@ void WorldObjects::catchUpAnimation() {
   AnimationLod::View view;
   if(!makeAnimationLodView(view))
     return;
+  const bool postPassCellChanges = npcCellsDirty || npcCellChangeSeq!=lastAnimPassCellSeq;
   if(npcBodiesSuspended) {
     // A camera turn can bring a suspended body into view in the same frame.
     // Restore the collision entry on this thread before the parallel pose pass.
-    refreshNpcCells();
-    orderNpcCandidates(npcBodyCandidates);
-    for(auto* npc:npcSpatialOrder)
-      if(npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended()))
-        npc->resumeBody();
+    const auto* hero = owner.player();
+    const bool heroChanged = bodyCheckHero!=hero || (hero!=nullptr && hero->position()!=bodyCheckHeroPos);
+    const bool needBodyScan = bodyCheckDirty || npcBodyCandidatesDirty || npcDispatchDirty ||
+                              postPassCellChanges || heroChanged ||
+                              !bodyCheckView || !bodyCheckView->sameView(view) ||
+                              BodyObservations::watchedCount()!=0 ||
+                              SimHooks::arenaFrozenWorld() || npcSimulationFixtureActive();
+    if(needBodyScan) {
+      refreshNpcCells();
+      if(npcBodyCandidatesDirty || npcDispatchDirty) {
+        refreshSocietyDispatch();
+        npcBodyCandidatesOrder.assign(npcBodyCandidates.begin(),npcBodyCandidates.end());
+        std::sort(npcBodyCandidatesOrder.begin(),npcBodyCandidatesOrder.end(),[](const Npc* a,const Npc* b) {
+          return a->societyDispatchIndex<b->societyDispatchIndex;
+          });
+        npcBodyCandidatesDirty = false;
+        }
+      bool resumedAny = false;
+      for(auto* npc:npcBodyCandidatesOrder)
+        if(!npc->farOpponent && npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended())) {
+          npc->resumeBody();
+          resumedAny = true;
+          }
+      bodyCheckView    = view;
+      bodyCheckHero    = hero;
+      bodyCheckHeroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
+      bodyCheckDirty   = resumedAny;
+      }
     }
   if(!catchUp)
     return;
-  collectLatePoses(view,persistent);
-  FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,latePoses.size());
+  if(!hadSocietyWake && societyWalkOwnedCount==0 && !postPassCellChanges &&
+     lastAnimPassView && lastAnimPassView->sameView(view) && societyPoseDebts.empty()) {
+    FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,cachedLatePoses.size());
+    return;
+    }
+  const auto& candidates = collectLatePoses(view,persistent);
+  FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,candidates.size());
   const auto needsPose = [&](const Npc& npc) {
+    if(npc.societyWalkOwned())
+      return view.visible(npc) || view.nearCamera(npc) || mustUpdateAnimation(npc,view) ||
+             !owner.societyHoldsAnimation(npc);
     if(!npc.hasDeferredAnimation())
       return false;
     const bool societyWake = npc.hasSocietyAnimationDebt() &&
@@ -1061,22 +1546,48 @@ void WorldObjects::catchUpAnimation() {
     return societyWake || view.visible(npc) || view.nearCamera(npc);
     };
 #ifndef NDEBUG
-  for(const auto& npc:npcArr)
+  for(const auto& npc:npcArr) {
+    if(npc->societyWalkOwned())
+      continue;
     if((!persistent || !npc->societyPoseSuspended) && needsPose(*npc))
-      assert(std::binary_search(latePoses.begin(),latePoses.end(),npc.get(),[](const Npc* a,const Npc* b) {
+      assert(std::binary_search(candidates.begin(),candidates.end(),npc.get(),[](const Npc* a,const Npc* b) {
         return a->societyDispatchIndex<b->societyDispatchIndex;
         }));
+    }
 #endif
+  if(candidates.empty())
+    return;
+  latePoses.clear();
+  for(auto* npc:candidates) {
+    if(!needsPose(*npc))
+      continue;
+    if(npc->societyWalkOwned()) {
+      npc->wakeSociety();
+      if(!needsPose(*npc))
+        continue;
+      }
+    latePoses.push_back(npc);
+    }
   if(latePoses.empty())
     return;
+  latePosesDirty = true;
   std::atomic<uint64_t> caught{0};
   AnimationLod::beginPass();
+  inAnimPass = true;
+  anyPassCellChanges.store(false,std::memory_order_relaxed);
   Workers::parallelTasks(latePoses,[&](Npc* npc) {
-    if(!needsPose(*npc))
-      return;
     npc->updateAnimation(0);
     caught.fetch_add(1,std::memory_order_relaxed);
     });
+  inAnimPass = false;
+  if(anyPassCellChanges.load(std::memory_order_relaxed)) {
+    for(auto* npc:latePoses) {
+      if(npc->npcPassCellChange) {
+        npc->npcPassCellChange = false;
+        npcCellChanges.push_back(npc);
+        }
+      }
+    }
   AnimationLod::endPass();
   FrameProfile::add(FrameProfile::Amount::NpcAnimCatchUp,caught.load(std::memory_order_relaxed));
   }
@@ -1088,12 +1599,16 @@ void WorldObjects::syncDeferredAnimation() {
   }
 
 bool WorldObjects::isTargeted(Npc& dst) {
-  std::atomic_flag flg = ATOMIC_FLAG_INIT;
-  Workers::parallelFor(npcArr,[&dst,&flg](std::unique_ptr<Npc>& i) {
+  if(!npcPoliciesRebuild) {
+    for(auto* npc:npcNear)
+      if(isTargetedBy(*npc,dst))
+        return true;
+    return false;
+    }
+  for(auto& i:npcArr)
     if(isTargetedBy(*i,dst))
-      flg.test_and_set();
-    });
-  return flg.test_and_set();
+      return true;
+  return false;
   }
 
 bool WorldObjects::isTargetedBy(Npc& npc, Npc& dst) {
@@ -1107,14 +1622,23 @@ bool WorldObjects::isTargetedBy(Npc& npc, Npc& dst) {
   }
 
 Npc *WorldObjects::findHero() {
+  if(heroCache!=nullptr && heroCache->processPolicy()==NpcProcessPolicy::Player)
+    return heroCache;
+  heroCache = nullptr;
   for(auto& i:npcArr){
-    if(i->processPolicy()==NpcProcessPolicy::Player)
-      return i.get();
+    if(i->processPolicy()==NpcProcessPolicy::Player) {
+      heroCache = i.get();
+      return heroCache;
+      }
     }
   return nullptr;
   }
 
 Npc *WorldObjects::findNpcByInstance(size_t instance, size_t n) {
+  if(!npcDispatchDirty && npcSpatial.size()==npcArr.size() && instance<=size_t(uint32_t(-1))) {
+    const size_t idx = npcSpatial.findByInstance(uint32_t(instance),n);
+    return idx<npcArr.size() ? npcArr[idx].get() : nullptr;
+    }
   for(auto& i:npcArr) {
     if(i->instanceSymbol()==instance) {
       if(n==0)
@@ -1141,16 +1665,6 @@ void WorldObjects::detectNpcNear(const std::function<void(Npc&)>& f) {
     f(*i);
   }
 
-void WorldObjects::detectNpc(const float x, const float y, const float z,
-                             const float r, const std::function<void(Npc&)>& f) {
-  float maxDist=r*r;
-  for(auto& i:npcArr) {
-    auto qDist = (i->position()-Vec3(x,y,z)).quadLength();
-    if(qDist<maxDist)
-      f(*i);
-    }
-  }
-
 void WorldObjects::detectItem(const float x, const float y, const float z,
                               const float r, const std::function<void(Item&)>& f) {
   const Vec3 center(x,y,z);
@@ -1164,6 +1678,37 @@ void WorldObjects::detectItem(const float x, const float y, const float z,
   // Spell callbacks can create bodies and invalidate this same spatial index.
   for(auto* item:nearby)
     f(*item);
+  }
+
+void WorldObjects::enableCharacterItems(const Vec3& center, float r, bool skipPlaced) {
+  const float maxDist = r*r;
+  if(skipPlaced) {
+    if(unenabledNonPlacedItems.empty())
+      return;
+    characterItemsScratch.clear();
+    size_t write = 0;
+    for(size_t i=0; i<unenabledNonPlacedItems.size(); ++i) {
+      auto* item = unenabledNonPlacedItems[i];
+      if(!item->inWorldItems || item->isDynamic() || item->isPlacedItem()) {
+        item->inUnenabledNonPlaced = false;
+        continue;
+        }
+      unenabledNonPlacedItems[write++] = item;
+      if((item->position()-center).quadLength()<maxDist)
+        characterItemsScratch.push_back(item);
+      }
+    unenabledNonPlacedItems.resize(write);
+    for(auto* item:characterItemsScratch)
+      item->setPhysicsEnable(owner);
+    return;
+    }
+  characterItemsScratch.clear();
+  items.findStatic(center,r,[&](Item& item) {
+    if(!item.isDynamic() && (item.position()-center).quadLength()<maxDist)
+      characterItemsScratch.push_back(&item);
+    });
+  for(auto* item:characterItemsScratch)
+    item->setPhysicsEnable(owner);
   }
 
 void WorldObjects::detectMover(const std::function<void(MoveTrigger&)>& f) {
@@ -1262,6 +1807,7 @@ Item* WorldObjects::addItem(const asset::VItem& vob) {
   source.origin=m;
   source.item=it;
   it->placedZenId=vob.id;
+  untrackUnenabledNonPlacedItem(*it);
   placedItems.push_back(std::move(source));
   return it;
   }
@@ -1273,6 +1819,10 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
       i = std::move(itemArr.back());
       itemArr.pop_back();
       items.del(ret.get());
+      ret->inWorldItems = false;
+      untrackUnenabledNonPlacedItem(*ret);
+      unregisterItemEntity(*ret);
+      ret->setEntityId({});
       ret->setPhysicsDisable();
       if(ret->isPlacedItem()) {
         for(auto& source:placedItems)
@@ -1282,6 +1832,7 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
             }
         ret->placedZenId=uint32_t(-1);
         ret->placedAllowed=true;
+        placedItemCellsDirty=true;
         }
       onItemRemoved(*ret);
       return ret;
@@ -1352,7 +1903,10 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   std::unique_ptr<Item> ptr{new Item(owner,itemInstance,Item::T_World)};
   auto* it=ptr.get();
   itemArr.emplace_back(std::move(ptr));
+  it->inWorldItems = true;
   items.add(itemArr.back().get());
+  trackUnenabledNonPlacedItem(*it);
+  registerItemEntity(*it);
 
   it->setPosition (pos.x, pos.y, pos.z);
   it->setDirection(dir.x, dir.y, dir.z);
@@ -1375,15 +1929,46 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   auto* it=ptr.get();
   it->handle().owner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
   itemArr.emplace_back(std::move(ptr));
+  it->inWorldItems = true;
   items.add(itemArr.back().get());
+  if(!it->isDynamic())
+    trackUnenabledNonPlacedItem(*it);
+  registerItemEntity(*it);
 
   it->setObjMatrix(pos);
 
   return it;
   }
 
+void WorldObjects::noteInteractiveWake(Interactive& obj) {
+  if(!obj.inActiveTick.exchange(true,std::memory_order_acq_rel)) {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeTick.push_back(&obj);
+    hasPendingWakeTick.store(true,std::memory_order_release);
+    }
+  if(!obj.inActiveAnim.exchange(true,std::memory_order_acq_rel)) {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeAnim.push_back(&obj);
+    hasPendingWakeAnim.store(true,std::memory_order_release);
+    }
+  }
+
+void WorldObjects::noteInteractiveTickActive(Interactive& obj) {
+  if(!obj.inActiveTick.exchange(true,std::memory_order_acq_rel)) {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeTick.push_back(&obj);
+    hasPendingWakeTick.store(true,std::memory_order_release);
+    }
+  }
+
 void WorldObjects::addInteractive(Interactive* obj) {
+  if(obj!=nullptr)
+    obj->interactiveOrderIndex = uint32_t(interactiveObj.size());
   interactiveObj.add(obj);
+  if(obj!=nullptr) {
+    registerInteractiveEntity(*obj);
+    noteInteractiveWake(*obj);
+    }
   }
 
 void WorldObjects::addStatic(StaticObj* obj) {
@@ -1559,6 +2144,9 @@ void WorldObjects::drawVobBoxNpcNear(DbgPainter& p) const {
   }
 
 Interactive *WorldObjects::availableMob(const Npc &pl, std::string_view dest) {
+  if(auto* probe = NpcActivityProbe::instance)
+    probe->mobLookup(pl,dest);
+
   const float  dist = MOBSI_SEARCH_DISTANCE;
   Interactive* ret  = nullptr;
 
@@ -1587,10 +2175,53 @@ Interactive *WorldObjects::availableMob(const Npc &pl, std::string_view dest) {
   return ret;
   }
 
+void WorldObjects::tickMobRoutines() {
+  if(routines.empty())
+    return;
+  const gtime now = owner.time();
+  if(!mobRoutinesDirty && !(now<lastMobRoutineCheck) && now<nextMobRoutineAt)
+    return;
+  lastMobRoutineCheck = now;
+  mobRoutinesDirty    = false;
+
+  const gtime   tod        = now.timeInDay();
+  const int64_t day        = now.day();
+  gtime         nextChange = gtime::endOfTime();
+
+  for(auto& i:routines) {
+    const auto s = i.stateByTime(now);
+    if(s!=i.curState) {
+      setMobState(i.scheme,s);
+      i.curState = s;
+      }
+    if(i.routines.empty())
+      continue;
+    gtime earliest = i.routines.front().time;
+    bool  hasLater = false;
+    gtime nextToday = gtime::endOfTime();
+    for(const auto& r:i.routines) {
+      if(r.time<earliest)
+        earliest = r.time;
+      if(tod<r.time && r.time<nextToday) {
+        nextToday = r.time;
+        hasLater  = true;
+        }
+      }
+    gtime candidate(hasLater ? day : day+1, 0, 0);
+    const int64_t offset = (hasLater ? nextToday : earliest).toInt();
+    if(offset>0)
+      candidate.addMilis(uint64_t(offset));
+    if(candidate<nextChange)
+      nextChange = candidate;
+    }
+  nextMobRoutineAt = nextChange;
+  }
+
 void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
   MobRoutine r;
   r.time  = time;
   r.state = state;
+  mobRoutinesDirty = true;
 
   for(auto& i:routines) {
     if(i.scheme==scheme) {
@@ -1714,8 +2345,10 @@ void WorldObjects::resetPositionToTA() {
   const bool keepBodies = Settings::physicsFlags().bodyTraces;
   std::vector<std::unique_ptr<Npc>> retired;
   for(auto& i:npcInvalid) {
-    if(i->handlePtr().use_count()<=1)
+    if(i->handlePtr().use_count()<=1) {
+      unregisterNpcEntity(*i);
       npcRemoved.push_back(std::move(i));
+      }
     else if(keepBodies && i->isDead())
       retired.push_back(std::move(i)); // retired earlier: it would only be retired again
     else

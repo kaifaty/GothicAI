@@ -1,6 +1,6 @@
 # Замысел головы героя
 
-Карточка по скиллу [`object-design`](../../../.claude/skills/object-design/SKILL.md), до концепта. Числа и код — в [README](README.md).
+Карточка по скиллу [`object-design`](../../../.agents/skills/object-design/SKILL.md), до концепта. Числа и код — в [README](README.md).
 
 ## Роль в игре
 

@@ -55,6 +55,33 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
   auto& scene   = wview.sceneGlobals();
 
   cmd.setDebugMarker("Sky LUT");
+  if(!sky.cloudNoiseInitialized && !shaders.cloudShapeGen.isEmpty()) {
+    sky.cloudNoiseInitialized = true;
+    auto& device = Resources::device();
+    sky.cloudShape3D   = device.image3d(TextureFormat::RGBA8, 128, 128, 128);
+    sky.cloudDetail3D  = device.image3d(TextureFormat::RGBA8, 32,  32,  32);
+    sky.cloudWeather2D = device.image2d(TextureFormat::RGBA8, 256, 256);
+    sky.cloudCirrus2D  = device.image2d(TextureFormat::R8,   1024, 1024);
+
+    cmd.setDebugMarker("Cloud-noise-gen");
+    cmd.setFramebuffer({});
+    cmd.setBinding(0, sky.cloudShape3D);
+    cmd.setPipeline(shaders.cloudShapeGen);
+    cmd.dispatchThreads(128, 128, 128);
+
+    cmd.setBinding(0, sky.cloudDetail3D);
+    cmd.setPipeline(shaders.cloudDetailGen);
+    cmd.dispatchThreads(32, 32, 32);
+
+    cmd.setBinding(0, sky.cloudWeather2D);
+    cmd.setPipeline(shaders.cloudWeatherGen);
+    cmd.dispatchThreads(256, 256);
+
+    cmd.setBinding(0, sky.cloudCirrus2D);
+    cmd.setPipeline(shaders.cloudCirrusGen);
+    cmd.dispatchThreads(1024, 1024);
+    }
+
   if(!sky.lutIsInitialized) {
     sky.lutIsInitialized = true;
 
@@ -103,14 +130,87 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
   cmd.setBinding(3, *wview.sky().cloudsDay()  .lay[1], Sampler::trillinear());
   cmd.setBinding(4, *wview.sky().cloudsNight().lay[0], Sampler::trillinear());
   cmd.setBinding(5, *wview.sky().cloudsNight().lay[1], Sampler::trillinear());
+  cmd.setBinding(6, sky.transLut, sky.sampler);
+  if(sky.cloudNoiseInitialized) {
+    cmd.setBinding(7,  sky.cloudWeather2D, Sampler::bilinear());
+    cmd.setBinding(8,  sky.cloudShape3D,   Sampler::bilinear());
+    cmd.setBinding(9,  sky.cloudDetail3D,  Sampler::bilinear());
+    cmd.setBinding(10, sky.cloudCirrus2D,  Sampler::bilinear());
+    } else {
+    cmd.setBinding(7,  Resources::fallbackBlack(),   Sampler::bilinear());
+    cmd.setBinding(8,  Resources::fallbackImage3d(), Sampler::bilinear());
+    cmd.setBinding(9,  Resources::fallbackImage3d(), Sampler::bilinear());
+    cmd.setBinding(10, Resources::fallbackBlack(),   Sampler::bilinear());
+    }
   cmd.setPushData(&sz, sizeof(sz));
   cmd.setPipeline(shaders.skyViewCldLut);
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::prepareClouds(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview) {
+  if(!sky.cloudsActiveThisFrame || !sky.cloudNoiseInitialized ||
+     shaders.cloudMarch.isEmpty() || shaders.cloudResolve.isEmpty()) {
+    sky.cloudValid = false;
+    return;
+    }
+
+  auto& scene = wview.sceneGlobals();
+  const uint32_t hw = std::max(1u, uint32_t(zbuffer.w() + 1) / 2u);
+  const uint32_t hh = std::max(1u, uint32_t(zbuffer.h() + 1) / 2u);
+
+  const bool resized = sky.cloudHistory[0].w()!=int(hw) || sky.cloudHistory[0].h()!=int(hh) ||
+                       sky.cloudHistory[1].w()!=int(hw) || sky.cloudHistory[1].h()!=int(hh);
+  auto  raw   = transientPool.acquire(TextureFormat::RGBA16F, hw, hh, "sky.cloudRaw");
+  auto& hist0 = usesAttachment(sky.cloudHistory[0], TextureFormat::RGBA16F, hw, hh);
+  auto& hist1 = usesAttachment(sky.cloudHistory[1], TextureFormat::RGBA16F, hw, hh);
+  (void)hist0; (void)hist1;
+
+  struct CloudPush {
+    int32_t  halfW = 1;
+    int32_t  halfH = 1;
+    uint32_t frame = 0;
+    uint32_t reset = 0;
+    };
+  const bool resetHist = !sky.cloudValid || resized || !camHistory.continuous;
+  const CloudPush push = {int32_t(hw), int32_t(hh), sky.cloudFrame, resetHist ? 1u : 0u};
+
+  // Pass 1: direct half-res volumetric cloud raymarch (early-skips geometry-occluded 2x2 depth blocks).
+  cmd.setFramebuffer({{raw.attachment(), Tempest::Discard, Tempest::Preserve}});
+  cmd.setDebugMarker("Clouds-march");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, sky.transLut,       sky.sampler);
+  cmd.setBinding(2, sky.viewLut,        sky.sampler);
+  cmd.setBinding(3, zbuffer,            Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, sky.cloudWeather2D, Sampler::bilinear());
+  cmd.setBinding(5, sky.cloudShape3D,   Sampler::bilinear());
+  cmd.setBinding(6, sky.cloudDetail3D,  Sampler::bilinear());
+  cmd.setBinding(7, sky.cloudCirrus2D,  Sampler::bilinear());
+  cmd.setPushData(&push, sizeof(push));
+  cmd.setPipeline(shaders.cloudMarch);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 2: half-res temporal reprojection & valid-sky neighborhood clamp into ping-pong history.
+  auto& nextHist = sky.cloudHistory[sky.cloudCur];
+  auto& prevHist = sky.cloudHistory[sky.cloudCur^1];
+  cmd.setFramebuffer({{nextHist, Tempest::Discard, Tempest::Preserve}});
+  cmd.setDebugMarker("Clouds-resolve");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, raw.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, prevHist, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, zbuffer,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(&push, sizeof(push));
+  cmd.setPipeline(shaders.cloudResolve);
+  cmd.draw(nullptr, 0, 3);
+
+  sky.cloudCur   ^= 1;
+  sky.cloudFrame += 1;
+  sky.cloudValid  = true;
+  }
+
 void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
   auto& scene = wview.sceneGlobals();
 
+  const bool hasCloud = sky.cloudsActiveThisFrame && sky.cloudValid && !sky.cloudHistory[sky.cloudCur^1].isEmpty();
   switch(sky.quality) {
     case None:
     case VolumetricLQ: {
@@ -118,6 +218,13 @@ void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
       cmd.setBinding(1, sky.fogLut3D, Sampler::bilinear(ClampMode::ClampToEdge));
       cmd.setBinding(2, zbuffer, Sampler::nearest()); // NOTE: wanna here depthFetch from gles2
       cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
+      if(hasCloud) {
+        cmd.setBinding(6, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(7, sky.cloudWeather2D,               Sampler::bilinear());
+        } else {
+        cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear());
+        }
       cmd.setPipeline(shaders.fog);
       break;
       }
@@ -127,6 +234,13 @@ void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
       cmd.setBinding(2, zbuffer,        Sampler::nearest());
       cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
       cmd.setBinding(4, sky.occlusionLut);
+      if(hasCloud) {
+        cmd.setBinding(6, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(7, sky.cloudWeather2D,               Sampler::bilinear());
+        } else {
+        cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear());
+        }
       // under GI with the sky seen from the camera (renderer_fogsky.cpp); the pipeline as before elsewhere
       const bool skyVis = fogSkyActive() && !scene.rtScene.tlas.isEmpty();
       cmd.setPipeline(skyVis ? shaders.fog3dHQSky : shaders.fog3dHQ);
@@ -198,6 +312,7 @@ void Renderer::drawSunMoon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, isSun ? wview.sky().sunImage() : wview.sky().moonImage());
   cmd.setBinding(2, sky.transLut, sky.sampler);
+  cmd.setBinding(3, sky.viewCldLut, sky.sampler);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.sun);
   cmd.draw(nullptr, 0, 6);
@@ -219,6 +334,10 @@ void Renderer::drawSky(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   cmd.setBinding(7, *wview.sky().cloudsDay()  .lay[1], Sampler::trillinear());
   cmd.setBinding(8, *wview.sky().cloudsNight().lay[0], Sampler::trillinear());
   cmd.setBinding(9, *wview.sky().cloudsNight().lay[1], Sampler::trillinear());
+  if(sky.cloudsActiveThisFrame && sky.cloudValid && !sky.cloudHistory[sky.cloudCur^1].isEmpty())
+    cmd.setBinding(10, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(10, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPipeline(skyShader);
   cmd.draw(nullptr, 0, 3);
   }
@@ -241,7 +360,8 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
     cmd.dispatchThreads(uint32_t(sky.fogLut3D.w()), uint32_t(sky.fogLut3D.h()));
     }
 
-  if(settings.vsmEnabled && !settings.pathTraceEnabled && sky.quality==VolumetricHQ) {
+  const bool sunActive = wview.mainLight().dir().y > Camera::minShadowY;
+  if(settings.vsmEnabled && !settings.pathTraceEnabled && sky.quality==VolumetricHQ && sunActive) {
     cmd.setFramebuffer({});
     cmd.setDebugMarker("VSM-epipolar-fog");
     cmd.setBinding(0, epipolar.epTrace);
@@ -263,7 +383,7 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
     case VolumetricHQ: {
       auto& occlusionLut = usesImage2d(sky.occlusionLut, TextureFormat::R32U, effectResolution());
       cmd.setDebugMarker("Fog-occlusion");
-      if(settings.vsmEnabled && !settings.pathTraceEnabled) {
+      if(settings.vsmEnabled && !settings.pathTraceEnabled && sunActive) {
         cmd.setFramebuffer({});
         cmd.setBinding(0, occlusionLut);
         cmd.setBinding(1, epipolar.epTrace);
@@ -274,7 +394,7 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
         cmd.dispatchThreads(occlusionLut.size());
         } else {
         // drawShadowMap cleared the map and drew nothing: the mask follows from the clear value alone
-        const bool emptyMap = !(wview.mainLight().dir().y > Camera::minShadowY);
+        const bool emptyMap = !sunActive;
         cmd.setFramebuffer({});
         cmd.setBinding(2, zbuffer, Sampler::nearest());
         cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
@@ -291,7 +411,7 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
 
 void Renderer::prepareEpipolar(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview) {
   const bool doVolumetricFog = sky.quality!=VolumetricLQ;
-  if(!doVolumetricFog || !settings.vsmEnabled)
+  if(!doVolumetricFog || !settings.vsmEnabled || !(wview.mainLight().dir().y > Camera::minShadowY))
     return;
 
   auto& scene  = wview.sceneGlobals();
@@ -339,4 +459,82 @@ void Renderer::prepareExposure(Encoder<CommandBuffer>& cmd, WorldView& wview) {
   cmd.setPushData(&push, sizeof(push));
   cmd.setPipeline(shaders.skyExposure);
   cmd.dispatch(1);
+  }
+
+void Renderer::drawLightFog(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+  const bool enabled = (benchVolumetricLights >= 0) ? (benchVolumetricLights != 0) : settings.volumetricLightsEnabled;
+  if(!enabled || captureLandscapeDepth || settings.pathTraceEnabled)
+    return;
+
+  const size_t lightCount = wview.lights().publishedCount();
+  if(lightCount == 0 || shaders.lightVolApply.isEmpty())
+    return;
+
+  const float scaleMul = (benchVolumetricLights >= 0) ? benchVolumetricScale : 1.f;
+  if(scaleMul <= 1e-4f)
+    return;
+
+  auto& scene = wview.sceneGlobals();
+  // Prefer VSM omni shadow maps when active (L2-cached 1-tap lookup + instant hidden-room culling via pageTblOmni);
+  // fall back to hardware ray query when VSM is off, or depth-only fallback on Metal/non-RT.
+  const bool useVsm = settings.vsmEnabled && !shaders.lightVolVsm.isEmpty();
+  const bool useRt  = !useVsm && Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty() && !shaders.lightVolRt.isEmpty();
+
+  const RenderPipeline* marchPso = useVsm ? &shaders.lightVolVsm
+                                 : useRt  ? &shaders.lightVolRt
+                                          : &shaders.lightVol;
+  if(marchPso->isEmpty())
+    return;
+
+  // Quarter-res volumetric scattering buffer (e.g. 640x360 at 1440p) paired with full-res depth-guided
+  // joint-bilateral upsample in light_vol_apply.frag: 4x faster march with razor-sharp full-res silhouettes.
+  const uint32_t vw = std::max(1u, uint32_t(zbuffer.w() + 3) / 4u);
+  const uint32_t vh = std::max(1u, uint32_t(zbuffer.h() + 3) / 4u);
+  auto volLight = transientPool.acquire(TextureFormat::RGBA16F, vw, vh, "sky.volLight");
+
+  const float sunY     = wview.sky().sunLight().dir().y;
+  const float nightMix = 1.f - VolumetricLights::smoothstep(-0.04f, 0.24f, sunY);
+  const float wetAir   = std::clamp(std::max(wet.state.rainIntensity, wet.state.wetness * 0.65f), 0.f, 1.f);
+
+  VolumetricLights::MarchPush mpush;
+  mpush.originLwc = scene.originLwc;
+  mpush.baseScale = VolumetricLights::DefaultDensity * scaleMul;
+  mpush.mieG      = VolumetricLights::DefaultMieG;
+  mpush.nightMix  = nightMix;
+  mpush.wetAir    = wetAir;
+  mpush.flags     = (useRt ? VolumetricLights::FlagHasRt : 0u) |
+                    (useVsm ? VolumetricLights::FlagHasVsm : 0u);
+
+  // Pass 1: Quarter-res additive equi-angular raymarch over frustum-culled point-light volumes.
+  cmd.setFramebuffer({{volLight.attachment(), Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+  cmd.setDebugMarker("LightFog-march");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(3, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, wview.lights().lightsSsbo());
+  if(useRt) {
+    cmd.setBinding(6, scene.rtScene.tlas);
+    } else if(useVsm) {
+    cmd.setBinding(5, vsm.pageTblOmni);
+    cmd.setBinding(6, vsm.pageData, Sampler::nearest(ClampMode::ClampToEdge));
+    }
+  for(size_t i = 0; i < LightGroup::MaxCookies; ++i)
+    cmd.setBinding(13 + i, wview.lights().publishedCookie(i), Sampler::bilinear());
+  cmd.setPushData(&mpush, sizeof(mpush));
+  cmd.setPipeline(*marchPso);
+  auto& ibo = Resources::cubeIbo();
+  cmd.draw(nullptr, ibo, 0, ibo.size(), 0, lightCount);
+
+  // Pass 2: Full-res depth-aware 3x3 joint-bilateral upsample + energy knee into sceneLinear.
+  VolumetricLights::ApplyPush apush;
+  apush.knee   = VolumetricLights::DefaultKnee;
+  apush.maxLum = VolumetricLights::DefaultMaxLum;
+  apush.gain   = 1.f;
+  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setDebugMarker("LightFog-apply");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, volLight.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, zbuffer,      Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(&apush, sizeof(apush));
+  cmd.setPipeline(shaders.lightVolApply);
+  cmd.draw(nullptr, 0, 3);
   }

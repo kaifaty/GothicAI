@@ -10,8 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/rpgvocabulary.h"
+#include "game/scripttypes.h"
 #include "npcsteal.h"
 
 class Npc;

@@ -3,6 +3,14 @@
 
 #include "common.glsl"
 #include "foliage_tree.glsl"
+#include "aquatic_flora.glsl"
+#if (MESH_TYPE==T_SKINING)
+#include "materials/skin_dqs.glsl"
+#endif
+#if (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS) && !defined(GL_FRAGMENT_SHADER)
+#define VIS_TREE_HAS_POSE_BUFFERS 1
+#include "vis_tree_deform.glsl"
+#endif
 
 struct Vertex {
 #if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ) || (MESH_TYPE==T_MORPH)
@@ -206,6 +214,9 @@ void rotate(out vec3 rx, out vec3 ry, float a, in vec3 x, in vec3 y){
 vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint instanceId, uint vboOffset) {
 #if defined(LVL_OBJECT)
   Instance obj = pullInstance(instanceId);
+#if (MESH_TYPE==T_OBJ)
+  applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+#endif
 #endif
 
 #if (MESH_TYPE==T_MORPH)
@@ -245,10 +256,21 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #endif
 
 #if (MESH_TYPE==T_OBJ) && defined(LVL_OBJECT)
+#if !defined(TREE_BOUGH_CARDS)
+  const bool hasTreeRigSkin = (pagedTreeSkin != 0xFFFFFFFFu);
+  uint treeRigPoseRef = 0u;
+  if(hasTreeRigSkin) {
+    treeRigPoseRef = (instanceId < treePoseInstMap.length()) ? treePoseInstMap[instanceId] : 0u;
+    visDeformTreeVertex(v.pos, v.normal, v.color, pagedTreeSkin, bucket[bucketId], obj.mat, treeRigPoseRef, false);
+    }
+#else
+  const bool hasTreeRigSkin = false;
+#endif
   // Living foliage (foliage_wind.glsl, foliage_tree.glsl, foliage_bush.glsl): wind and interactive bush bending
   // run in every pass alike, so shadows and TAA motion vectors follow the moved leaves.
-  const uint foliage = (bucket[bucketId].flags & BK_FOLIAGE)!=0u ? bucket[bucketId].foliage : 0u;
-  const bool isBush  = (bucket[bucketId].flags & BK_FOLIAGE)!=0u && (foliage >> 24)==FoliageAnchorBush;
+  const uint rawFol  = (!hasTreeRigSkin && (bucket[bucketId].flags & BK_FOLIAGE)!=0u) ? bucket[bucketId].foliage : 0u;
+  const uint foliage = ((rawFol >> 24)==FoliageAnchorAuto && (scene.viewFlags2 & VF2_FOLIAGE_AUTO)==0u) ? 0u : rawFol;
+  const bool isBush  = !hasTreeRigSkin && (bucket[bucketId].flags & BK_FOLIAGE)!=0u && (foliage >> 24)==FoliageAnchorBush;
   const vec3 bushRestPos = v.pos;
   // far off a tree's or bush's wind fades, and past that its vertices are not moved at all (foliageTreeFade): by the
   // main camera, whose place every view's scene keeps, so the plant and its shadow fade as one
@@ -287,29 +309,41 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #if (MESH_TYPE==T_SKINING)
   vec3 pos  = vec3(0);
   vec3 dpos = normal*obj.fatness;
-  {
-    const uvec4 boneId = v.boneId + uvec4(obj.animPtr);
-
-    const vec3  t0 = (pullMatrix(boneId.x)*vec4(v.pos0,1.0)).xyz;
-    const vec3  t1 = (pullMatrix(boneId.y)*vec4(v.pos1,1.0)).xyz;
-    const vec3  t2 = (pullMatrix(boneId.z)*vec4(v.pos2,1.0)).xyz;
-    const vec3  t3 = (pullMatrix(boneId.w)*vec4(v.pos3,1.0)).xyz;
-
-    pos = (t0*v.weight.x + t1*v.weight.y + t2*v.weight.z + t3*v.weight.w) + dpos;
+  const uvec4 boneId = v.boneId + uvec4(obj.animPtr);
+  const mat4  m0 = pullMatrix(boneId.x);
+  const mat4  m1 = pullMatrix(boneId.y);
+  const mat4  m2 = pullMatrix(boneId.z);
+  const mat4  m3 = pullMatrix(boneId.w);
+  const vec3  t0 = mat4x3(m0) * vec4(v.pos0, 1.0);
+  const vec3  t1 = mat4x3(m1) * vec4(v.pos1, 1.0);
+  const vec3  t2 = mat4x3(m2) * vec4(v.pos2, 1.0);
+  const vec3  t3 = mat4x3(m3) * vec4(v.pos3, 1.0);
+  vec4 dqsQuat;
+  bool useDqs;
+  const vec3 dqsOff = skinBlendOffset(m0, m1, m2, m3, t0, t1, t2, t3, v.weight, dqsQuat, useDqs);
+  const vec3 skinPos = useDqs
+    ? (t0 + dqsOff)
+    : (t0*v.weight.x + t1*v.weight.y + t2*v.weight.z + t3*v.weight.w);
+  pos = skinPos + dpos;
 
 #if defined(MAT_NORMAL)
-    // Shading follows the bones like the position. The fatness offset above keeps the rest normal, as the shadow
-    // passes do, so the surface stays where they put it.
-    if(v.color==0u) {
-      const vec3 n = mat3(pullMatrix(boneId.x))*octNormal(v.normalLocal.x)*v.weight.x +
-                     mat3(pullMatrix(boneId.y))*octNormal(v.normalLocal.y)*v.weight.y +
-                     mat3(pullMatrix(boneId.z))*octNormal(v.normalLocal.z)*v.weight.z +
-                     mat3(pullMatrix(boneId.w))*octNormal(v.normalLocal.w)*v.weight.w;
+  // Shading follows the bones like the position. The fatness offset above keeps the rest normal, as the shadow
+  // passes do, so the surface stays where they put it.
+  if(v.color==0u) {
+    if(useDqs) {
+      const vec3 n = dqsRotate(dqsQuat, v.normal);
+      if(dot(n,n)>1e-12)
+        normal = normalize(n);
+      } else {
+      const vec3 n = mat3(m0)*octNormal(v.normalLocal.x)*v.weight.x +
+                     mat3(m1)*octNormal(v.normalLocal.y)*v.weight.y +
+                     mat3(m2)*octNormal(v.normalLocal.z)*v.weight.z +
+                     mat3(m3)*octNormal(v.normalLocal.w)*v.weight.w;
       if(dot(n,n)>1e-12)
         normal = normalize(n);
       }
+    }
 #endif
-  }
 #elif (MESH_TYPE==T_OBJ || MESH_TYPE==T_MORPH)
   vec3 dpos = normal*obj.fatness;
 #if (MESH_TYPE==T_OBJ)
@@ -320,6 +354,32 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
   vec3 pos  = obj.mat*vec4(v.pos,1.0) + dpos;
 #else
   vec3 pos  = v.pos;
+#if (MESH_TYPE==T_LANDSCAPE) && defined(FORWARD)
+  if((scene.viewFlags2 & VF2_WATERFALLS)!=0u && (bucket[bucketId].flags & BK_WATERFALL)!=0u) {
+    const float tW   = float(scene.tickCount32 % 3600000u) * 0.001;
+    const float uS   = sin(clamp(v.uv.x, 0.0, 1.0) * M_PI);
+    const float vert = 1.0 - smoothstep(0.42, 0.85, abs(normal.y));
+    const float hLen = length(normal.xz);
+    const vec3  outN = (hLen > 0.05) ? vec3(-normal.x / hLen, 0.0, -normal.z / hLen) : vec3(0.0);
+    const float w1   = 0.5 + 0.5 * sin(pos.y * 0.017 + tW * 5.2 + (pos.x + pos.z) * 0.011);
+    const float w2   = 0.5 + 0.5 * sin(pos.y * 0.031 + tW * 7.8 - (pos.x - pos.z) * 0.016);
+    // Displace strictly OUTWARD (>= 0) so the water curtain swells with heavy surges and never sinks into cliff rock!
+    pos += outN * ((w1 * 11.0 + w2 * 5.0) * uS * vert);
+    }
+#endif
+#endif
+
+#if (MESH_TYPE==T_OBJ || MESH_TYPE==T_LANDSCAPE)
+  vec3 aquaticCurOff = vec3(0.0);
+  uint aquaticCls    = AquaticNone;
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+    aquaticCls = aquaticFloraClass(bucket[bucketId].extraFlags);
+    if(aquaticCls != AquaticNone) {
+      const float aqTime = float(scene.tickCount32 % 3600000u) * 0.001;
+      aquaticCurOff = evalAquaticVertexOffset(aquaticCls, pos, normal, aqTime, scene.grassBender);
+      pos += aquaticCurOff;
+      }
+    }
 #endif
 
 #if defined(MAT_UV)
@@ -400,11 +460,30 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
   shOut.prevDelta = vec3(0);
   if(scene.motionVectors!=0u) {
 #if (MESH_TYPE==T_SKINING)
-    const uvec4 boneId = v.boneId + uvec4(obj.animPtr);
-    shOut.prevDelta = ((pullMatrixPrev(boneId.x)-pullMatrix(boneId.x))*vec4(v.pos0,1.0)).xyz*v.weight.x +
-                      ((pullMatrixPrev(boneId.y)-pullMatrix(boneId.y))*vec4(v.pos1,1.0)).xyz*v.weight.y +
-                      ((pullMatrixPrev(boneId.z)-pullMatrix(boneId.z))*vec4(v.pos2,1.0)).xyz*v.weight.z +
-                      ((pullMatrixPrev(boneId.w)-pullMatrix(boneId.w))*vec4(v.pos3,1.0)).xyz*v.weight.w;
+    const mat4 mp0 = pullMatrixPrev(boneId.x);
+    const mat4 mp1 = pullMatrixPrev(boneId.y);
+    const mat4 mp2 = pullMatrixPrev(boneId.z);
+    const mat4 mp3 = pullMatrixPrev(boneId.w);
+    if(useDqs) {
+      const vec3 tp0 = mat4x3(mp0) * vec4(v.pos0, 1.0);
+      const vec3 tp1 = mat4x3(mp1) * vec4(v.pos1, 1.0);
+      const vec3 tp2 = mat4x3(mp2) * vec4(v.pos2, 1.0);
+      const vec3 tp3 = mat4x3(mp3) * vec4(v.pos3, 1.0);
+      vec4 prevQuat;
+      bool prevDqs;
+      const vec3 prevOff = skinBlendOffset(mp0, mp1, mp2, mp3, tp0, tp1, tp2, tp3, v.weight, prevQuat, prevDqs);
+      if(prevDqs) {
+        shOut.prevDelta = ((mat4x3(mp0) - mat4x3(m0)) * vec4(v.pos0, 1.0)) + (prevOff - dqsOff);
+        } else {
+        const vec3 prevPos = tp0*v.weight.x + tp1*v.weight.y + tp2*v.weight.z + tp3*v.weight.w;
+        shOut.prevDelta = prevPos - skinPos;
+        }
+      } else {
+      shOut.prevDelta = ((mat4x3(mp0)-mat4x3(m0))*vec4(v.pos0,1.0))*v.weight.x +
+                        ((mat4x3(mp1)-mat4x3(m1))*vec4(v.pos1,1.0))*v.weight.y +
+                        ((mat4x3(mp2)-mat4x3(m2))*vec4(v.pos2,1.0))*v.weight.z +
+                        ((mat4x3(mp3)-mat4x3(m3))*vec4(v.pos3,1.0))*v.weight.w;
+      }
 #else
     vec3 local = restPos;
 #if (MESH_TYPE==T_MORPH)
@@ -425,6 +504,12 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #endif
       }
 #if (MESH_TYPE==T_OBJ)
+#if !defined(TREE_BOUGH_CARDS)
+    if(hasTreeRigSkin) {
+      vec3 prevNrm = v.normal;
+      visDeformTreeVertex(local, prevNrm, v.color, pagedTreeSkin, bucket[bucketId], obj.mat, treeRigPoseRef, true);
+      }
+#endif
     // the leaf where the previous frame's wind and actors had it; a pause gives the same place and no motion.
     // The fade is this frame's: the vector is the wind's and actors' alone
     if(foliageMoves(foliage) && treeFade.x>0.0) {
@@ -449,10 +534,32 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
       }
 #endif
     // prev.mat*local' - mat*local = (prev.mat - mat)*local' + mat*(local' - local); v.pos is this frame's local
-    const mat4x3 prevMat = pullInstanceMatPrev(instanceId);
+    mat4x3 prevMat = pullInstanceMatPrev(instanceId);
+#if (MESH_TYPE==T_OBJ)
+    applyWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
+#endif
     shOut.prevDelta = (prevMat - obj.mat)*vec4(local,1.0) + obj.mat*vec4(local - v.pos,0.0);
+#if (MESH_TYPE==T_OBJ)
+    if(aquaticCls != AquaticNone) {
+      const float aqTimePrev = float((scene.tickCount32 >= 16u ? scene.tickCount32 - 16u : 0u) % 3600000u) * 0.001;
+      const vec3  basePos    = pos - aquaticCurOff;
+      const vec3  aqPrevOff  = evalAquaticVertexOffset(aquaticCls, basePos, normal, aqTimePrev, scene.grassBenderPrev);
+      shOut.prevDelta += (aqPrevOff - aquaticCurOff);
+      }
+#endif
 #endif
     }
+#endif
+#if defined(MAT_MOTION) && !defined(LVL_OBJECT)
+  shOut.prevDelta = vec3(0.0);
+#if (MESH_TYPE==T_LANDSCAPE)
+  if(scene.motionVectors!=0u && aquaticCls != AquaticNone) {
+    const float aqTimePrev = float((scene.tickCount32 >= 16u ? scene.tickCount32 - 16u : 0u) % 3600000u) * 0.001;
+    const vec3  basePos    = pos - aquaticCurOff;
+    const vec3  aqPrevOff  = evalAquaticVertexOffset(aquaticCls, basePos, normal, aqTimePrev, scene.grassBenderPrev);
+    shOut.prevDelta = aqPrevOff - aquaticCurOff;
+    }
+#endif
 #endif
 
   return pos;

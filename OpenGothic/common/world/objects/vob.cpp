@@ -22,6 +22,7 @@
 #include "world/voblight.h"
 #include "world/voblayer.h"
 #include "world/world.h"
+#include "modkit/contentregistry.h"
 #include "game/serialize.h"
 #include "loadprobe.h"
 
@@ -299,9 +300,11 @@ std::unique_ptr<Vob> Vob::load(Vob* parent, World& world, const asset::VirtualOb
       return std::unique_ptr<Vob>(new Vob(parent,world,vob,flags));
       }
     case asset::VirtualObjectType::oCItem: {
+      const auto& itemVob = reinterpret_cast<const asset::VItem&>(vob);
       // Rebuild the complete authored catalogue before loading saved items.
       // Trigger parents clear Static, including on their Item descendants.
-      world.addItem(reinterpret_cast<const asset::VItem&>(vob));
+      if(!world.contentRegistry().isItemDisabled(itemVob.instance))
+        world.addItem(itemVob);
       // FIXME
       return std::unique_ptr<Vob>(new Vob(parent,world,vob,flags));
       }

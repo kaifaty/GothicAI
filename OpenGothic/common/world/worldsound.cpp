@@ -13,7 +13,6 @@
 #include "sound/soundfx.h"
 #include "utils/string_frm.h"
 #include "world.h"
-#include "gamemusic.h"
 #include "resources.h"
 #include "world/benchhooks.h"
 #include "frameprofile.h"
@@ -106,9 +105,13 @@ WorldSound::WorldSound(GameSession &game, World& owner)
   :game(game), owner(owner) {
   plPos = {-1000000,-1000000,-1000000};
   effect.reserve(256);
+  if(Settings::exists())
+    Settings::inst().onSettingsChanged.bind(this,&WorldSound::onSettingsChanged);
   }
 
 WorldSound::~WorldSound() {
+  if(Settings::exists())
+    Settings::inst().onSettingsChanged.ubind(this,&WorldSound::onSettingsChanged);
   }
 
 void WorldSound::setDefaultZone(const asset::VZoneMusic &vob) {
@@ -162,6 +165,7 @@ void WorldSound::addSound(const asset::VSound &vob) {
     }
 
   worldEff.emplace_back(std::move(s));
+  worldEffDirty = true;
   }
 
 Sound WorldSound::addDlgSound(std::string_view s, const Tempest::Vec3& pos, float range, uint64_t& timeLen,
@@ -252,11 +256,30 @@ void WorldSound::tick(Npc& player) {
 
   GameHost::inst().updateListenerPos(game,cx);
 
-  const bool worldSounds = Settings::getI("SOUND","worldSounds")!=0;
+  if(worldSoundsDirty) {
+    worldSoundsEnabled = Settings::getI("SOUND","worldSounds")!=0;
+    worldSoundsDirty = false;
+    }
+  const bool worldSounds = worldSoundsEnabled;
+  if(worldSounds) {
+    constexpr float margin = 500.f; // 5 m cache radius around listener
+    if(worldEffDirty || (plPos-cachedEffPos).quadLength()>margin*margin) {
+      cachedEffPos = plPos;
+      worldEffDirty = false;
+      nearbyWorldEff.clear();
+      for(size_t idx=0; idx<worldEff.size(); ++idx) {
+        const auto& i = worldEff[idx];
+        const float reach = i.sndRadius + 2000.f + margin;
+        if(!i.current.isEmpty() || (i.pos-cachedEffPos).quadLength()<reach*reach)
+          nearbyWorldEff.push_back(idx);
+        }
+      }
+    }
   unsigned loadsLeft = 2;
-  for(auto& i:worldEff) {
+  for(size_t idx:nearbyWorldEff) {
     if(!worldSounds)
       break;
+    auto& i = worldEff[idx];
 
     // Prefetch 20 m beyond the radius; playback still starts at radius + 8 m.
     const float preloadDist = i.sndRadius + 2000.f;
@@ -346,15 +369,15 @@ void WorldSound::tickSoundZone(Npc& player) {
   bool  isDay = (gtime(4,0)<=time && time<=gtime(21,0));
   bool  isFgt = owner.isTargeted(player) || player.isDead();
 
-  GameMusic::Tags mode = GameMusic::Std;
+  MusicTags mode = MUSIC_STD;
   if(isFgt) {
     if(player.weaponState()==WeaponState::NoWeapon) {
-      mode  = GameMusic::Thr;
+      mode  = MUSIC_THR;
       } else {
-      mode = GameMusic::Fgt;
+      mode = MUSIC_FGT;
       }
     }
-  GameMusic::Tags tags = GameMusic::mkTags(isDay ? GameMusic::Day : GameMusic::Ngt,mode);
+  MusicTags tags = mkMusicTags(isDay ? MUSIC_DAY : MUSIC_NGT,mode);
 
   if(currentZone==zone && currentTags==tags)
     return;
@@ -362,9 +385,9 @@ void WorldSound::tickSoundZone(Npc& player) {
   currentZone = zone;
   currentTags = tags;
 
-  Zone*           zTry[]    = {zone, def.get()};
-  GameMusic::Tags dayTry[]  = {isDay ? GameMusic::Day : GameMusic::Ngt, GameMusic::Day};
-  GameMusic::Tags modeTry[] = {mode, mode==GameMusic::Thr ? GameMusic::Fgt : GameMusic::Std, GameMusic::Std};
+  Zone*     zTry[]    = {zone, def.get()};
+  MusicTags dayTry[]  = {isDay ? MUSIC_DAY : MUSIC_NGT, MUSIC_DAY};
+  MusicTags modeTry[] = {mode, mode==MUSIC_THR ? MUSIC_FGT : MUSIC_STD, MUSIC_STD};
 
   // multi-fallback strategy
   for(auto zone:zTry)
@@ -377,7 +400,7 @@ void WorldSound::tickSoundZone(Npc& player) {
         if(sep!=std::string::npos)
           tag = tag+sep+1;
 
-        tags = GameMusic::mkTags(day,mode);
+        tags = mkMusicTags(day,mode);
         if(setMusic(tag,tags))
           return;
         }
@@ -426,12 +449,12 @@ void WorldSound::initSlot(WorldSound::Effect& slot) {
   slot.setOcclusion(std::max(0.f,1.f-occ));
   }
 
-bool WorldSound::setMusic(std::string_view zone, GameMusic::Tags tags) {
-  bool             isDay = (tags&GameMusic::Ngt)==0;
+bool WorldSound::setMusic(std::string_view zone, MusicTags tags) {
+  bool             isDay = (tags&MUSIC_NGT)==0;
   std::string_view smode = "STD";
-  if(tags&GameMusic::Thr)
+  if(tags&MUSIC_THR)
     smode = "THR";
-  if(tags&GameMusic::Fgt)
+  if(tags&MUSIC_FGT)
     smode = "FGT";
 
   string_frm name(zone,'_',(isDay ? "DAY" : "NGT"),'_',smode);

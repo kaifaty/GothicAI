@@ -35,6 +35,7 @@ from .budget import Budget
 from .chronicle import Chronicle, Fact
 from .dialogue import DialogueManager, SceneLine, ScenePlay, mood_of, to_game_text
 from .game import GameError, GameLink
+from .gamedata import speech_instruction
 from .incidents import classify
 from .journal import Journal
 from .llm import LLMError, Message, Tool, ToolCall, open_ahead, with_deadlines
@@ -144,15 +145,13 @@ class Scene:
 # --- the model -------------------------------------------------------------------------------------
 
 LINES = "lines"
-INSTRUCTIONS = (
-    "Ты пишешь короткую сцену для Gothic II: Ночь Ворона. Двое жителей Хориниса говорят между собой рядом с "
-    "безымянным героем, как написал бы сценарист игры. Первый, рассказчик, передаёт второму новость о "
-    "герое; второй отвечает в своём характере. Говорят своими голосами, по-русски, просто, в духе Gothic: по "
-    "одному-два предложения на реплику, без ремарок, без имён в начале реплики. Они знают, где стоит герой "
-    "и видит ли он их: сплетничать при нём, понизить голос (quiet), намекнуть или замять — решает их "
-    "характер. Не выдумывай ничего сверх новости и того, что о них сказано. 2–4 реплики по очереди, первая "
-    "— рассказчика. Ответ — только вызов lines."
-)
+INSTRUCTIONS = """Write a short scene between two residents of Khorinis standing near the Nameless Hero.
+The storyteller passes on the supplied news about the hero. The listener answers in character. Give them
+distinct voices, plain and rough in the style of Gothic. Write one or two sentences per line, without
+stage directions or speaker labels. They know where the hero is and whether he can see them. Their
+personalities determine whether they whisper (quiet), hint, drop the subject or gossip openly.
+Use only the news and supplied character facts. Return one lines call with two to four alternating lines,
+the storyteller first."""
 NO_CALL = "ответ — вызов lines"
 
 
@@ -170,14 +169,14 @@ def lines_tool(labels: tuple[str, str]) -> Tool:
     }
     return Tool(
         LINES,
-        "Реплики сцены по очереди, первая — рассказчика.",
+        "Alternating dialogue lines, storyteller first.",
         {
             "type": "object",
             "properties": {
                 "lines": {"type": "array", "items": line},
                 "quiet": {
                     "type": "boolean",
-                    "description": "они понизили голос: не хотят, чтобы герой слышал",
+                    "description": "They lower their voices so the hero will not hear them",
                 },
                 "reason": {"type": "string"},
             },
@@ -239,11 +238,32 @@ def check(
     return ([] if errors else out), bool(args.get("quiet")), errors
 
 
+def _scene_instructions(dialogue: DialogueManager, world_pack: Any = None) -> str:
+    pack = world_pack or getattr(dialogue, "world_pack", None)
+    if pack is None:
+        return INSTRUCTIONS
+    if "gossip_scene" in pack.prompts:
+        return str(pack.prompts["gossip_scene"])
+    if not pack.meta.is_gothic_default:
+        return (
+            f"Write a short scene between two residents {pack.meta.setting}.\n"
+            "The storyteller passes on the supplied news about the hero. The listener answers in character. "
+            "Give them distinct, plain, grounded voices. Write one or two sentences per line, without\n"
+            "stage directions or speaker labels. They know where the hero is and whether he can see them. "
+            "Their personalities determine whether they whisper (quiet), hint, drop the subject or gossip "
+            "openly.\n"
+            "Use only the news and supplied character facts. Return one lines call with two to four "
+            "alternating lines, the storyteller first."
+        )
+    return INSTRUCTIONS
+
+
 class SceneModel:
     """The cloud model that writes a scene: one call, the tool `lines` (as the director's amends do)."""
 
-    def __init__(self, dialogue: DialogueManager) -> None:
+    def __init__(self, dialogue: DialogueManager, *, instructions: str | None = None) -> None:
         self.dialogue = dialogue
+        self.instructions = instructions if instructions is not None else _scene_instructions(dialogue)
 
     def warm(self) -> None:
         """Its connection opened as the scene begins: the write after the holds and the walk does not wait."""
@@ -266,7 +286,8 @@ class SceneModel:
         calls: list[ToolCall] = []
         try:
             events = llm.stream(
-                instructions=INSTRUCTIONS, messages=messages, tools=[lines_tool(labels)], cache_key=CACHE_KEY
+                instructions=self.instructions + "\n" + speech_instruction(),
+                messages=messages, tools=[lines_tool(labels)], cache_key=CACHE_KEY
             )
             async for ev in with_deadlines(
                 events, first_s=self.dialogue.llm_first_s, idle_s=self.dialogue.llm_idle_s, name=llm.name
@@ -300,6 +321,7 @@ class GossipDesk:
         *,
         trace: TraceWriter | None = None,
         journal: Journal | None = None,
+        world_pack: Any = None,
     ) -> None:
         self.link = link
         self.dialogue = dialogue
@@ -313,7 +335,7 @@ class GossipDesk:
         self.bodies = bodies
         self.trace = trace
         self.journal = journal or dialogue.journal
-        self.model = SceneModel(dialogue)
+        self.model = SceneModel(dialogue, instructions=_scene_instructions(dialogue, world_pack))
         self.planner: NpcPlanner | None = None  # follow(): the shadow question, the veto
         self.initiative: InitiativeDesk | None = None
         self.scene: Scene | None = None  # the one being written or played
@@ -742,7 +764,8 @@ class GossipDesk:
 
     def _she(self, npc: str, name: str) -> bool:
         """A woman, by her voice (a hand-written one says so, else the original actor's: persona.py)."""
-        return "woman" in self.dialogue.personas.get(npc, name).voice.lower()
+        persona = self.dialogue.personas.get(npc, name, guild=self.dialogue.guild_of(npc))
+        return "woman" in persona.voice.lower()
 
     # --- the sight tier -----------------------------------------------------------------------------
 

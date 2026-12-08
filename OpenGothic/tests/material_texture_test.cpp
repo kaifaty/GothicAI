@@ -972,10 +972,14 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
           tracked.textureUvPerMetre(0.1f)==0.5f && tracked.textureUvPerMetre(3.f)==3.f*std::abs(tracked.uvScale),
           "a ground with a track or a border is asked no coarser than a repeat per the finest of its tiles");
   }
+#include "two_sided_render_test.h"
 #include "foliage_tree_test.h" // foliageTreeMaths, foliageTreeRecords
 #include "crown_light_test.h"
+#include "grass_hint_test.h"
+#include "rt_texture_banks_test.h"
 #include "vsm_pair_cap_test.h" // vsmRecords
 #include "lights_bvh_test.h" // lightsBvhRecords
+#include "gi_probe_hash_test.h" // giProbeHashRecords
 
 // graphics/foliagewind.h: the processor's copy of the rule of shader/materials/foliage_wind.glsl
 void foliageWindMaths() {
@@ -1244,12 +1248,9 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   if(!blas.isEmpty()) {
     rayScene.setSlot(rayScene.allocSlot(),Tempest::Matrix4x4::mkIdentity(),blas,material,mesh,0,3,true);
     auto command=device.commandBuffer();
-    {
-    auto encoder=command.startEncoding(device);
-    rayScene.commit(encoder,0);
-    }
+    { auto encoder=command.startEncoding(device); rayScene.commit(encoder,0); }
     device.submit(command).wait();
-    require(!rayScene.tex.isEmpty() && !rayScene.refreshTextures(),
+    require(!rayScene.textures().isEmpty() && !rayScene.refreshTextures(0),
             "a built RT array must retain its current texture generation");
     }
 
@@ -1309,8 +1310,23 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   require(pixel(material.orm)==std::array<uint8_t,4>{255,255,0,255},
           "ORM placeholder must be unoccluded, rough and nonmetallic");
   require(commit() && !commit(),"payload replacement must refresh bindless arrays without rebuilding buckets");
+  {
+  const auto& published=buckets.published();
+  const auto samePayload=[](const Tempest::Texture2d& left, const Tempest::Texture2d& right) {
+    return Tempest::Detail::ResourcePtr<Tempest::Texture2d>(left)==Tempest::Detail::ResourcePtr<Tempest::Texture2d>(right);
+    };
+  require(published.size()==1 && samePayload(published[0].tex,*material.tex) &&
+          samePayload(published[0].normal,*material.normal) && samePayload(published[0].orm,*material.orm),
+          "selective refresh must publish the replacement material payloads");
+  require(published[0].frames.size()==material.frames.size() &&
+          std::equal(published[0].frames.begin(),published[0].frames.end(),material.frames.begin(),
+                     [&](const Tempest::Texture2d& left, const Tempest::Texture2d* right) {
+                       return right!=nullptr && samePayload(left,*right);
+                       }),
+          "selective refresh must replace animation frames in place");
+  }
   if(!blas.isEmpty())
-    require(rayScene.refreshTextures() && !rayScene.refreshTextures(),
+    require(rayScene.refreshTextures(0) && !rayScene.refreshTextures(0),
             "payload replacement must refresh RT descriptors once without rebuilding the TLAS");
   Resources::resetRecycled(1);
   require(Resources::textureStats().retiredBytes==fullBytes,
@@ -1337,7 +1353,7 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   require(material==copy && bucket->mat==copy && commit(),
           "reload must keep identities while refreshing actual bindless descriptors");
   if(!blas.isEmpty())
-    require(rayScene.refreshTextures(),"reload must refresh retained RT texture identities");
+    require(rayScene.refreshTextures(0),"reload must refresh retained RT texture identities");
   Resources::textureDemand(material,Resources::TextureCategory::Landscape,false);
   setenv("OPENGOTHIC_TEXTURE_STREAMING","0",1);
   Resources::configureTextures();
@@ -1387,6 +1403,7 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   Resources::updateTextures(&residency);
   require(lru.back().tex->w()==4 && Resources::textureStats().evicted==beforeSlice+16,
           "configuration refresh must apply the new budget without evicting an eligible texture below it");
+  rtTextureBanksTest(device,residency,lru[0],lru[1]);
   device.waitIdle();
   setenv("OPENGOTHIC_TEXTURE_STREAMING","1",1);
   unsetenv("OPENGOTHIC_TEXTURE_BUDGET_MB");
@@ -1566,6 +1583,10 @@ void textureMipResidency(Tempest::Device& device, const Fixture& fixture) {
     }
   require(!commit(0),"returning to an unchanged frame bank must not rewrite descriptors");
   checkColors(0xff00ff00u);
+  const size_t initialBucketsCount=buckets.published().size();
+  const size_t initialIboBytes=buckets.published()[0].ibo.byteSize();
+  const size_t initialVboBytes=buckets.published()[0].vbo.byteSize();
+  const Tempest::Detail::ResourcePtr<Tempest::Texture2d> unchangedPublishedPayload(buckets.published()[1].tex);
   auto oldOutput=device.ssbo(Tempest::Uninitialized,2*sizeof(uint32_t));
   auto oldCommand=device.commandBuffer();
   encodeProbe(oldCommand,oldOutput);
@@ -1599,6 +1620,19 @@ void textureMipResidency(Tempest::Device& device, const Fixture& fixture) {
             "mip replacement must preserve material pointers and the original mesh and bucket");
     require(commit(descriptorFrame) && !buckets.textureBankRebuilt() && !commit(descriptorFrame),
             "mip replacement must refresh descriptors once without recreating the texture bank");
+    {
+    const auto& published=buckets.published();
+    const auto samePayload=[](const Tempest::Texture2d& left, const Tempest::Texture2d& right) {
+      return Tempest::Detail::ResourcePtr<Tempest::Texture2d>(left)==Tempest::Detail::ResourcePtr<Tempest::Texture2d>(right);
+      };
+    require(published.size()==initialBucketsCount && samePayload(published[0].tex,*material.tex) &&
+            samePayload(published[0].normal,*material.normal) && samePayload(published[0].orm,*material.orm),
+            "selective refresh must publish the requested mip level");
+    require(Tempest::Detail::ResourcePtr<Tempest::Texture2d>(published[1].tex)==unchangedPublishedPayload &&
+            published[0].ibo.byteSize()==initialIboBytes &&
+            published[0].vbo.byteSize()==initialVboBytes,
+            "selective refresh must preserve the unchanged bucket and mesh buffer sizes");
+    }
     checkColors(wantFull ? 0xff0000ffu : 0xff00ff00u);
     };
 
@@ -3225,10 +3259,18 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
   unsetenv("OPENGOTHIC_TEXTURE_MIP_RESERVE");
   }
 
+#include "draw_buckets_d5_test.h"
+#include "cloth_detail_test.h"
+
 int main(int argc, char** argv) {
   try {
     const bool crownOnly = argc==2 && std::string_view(argv[1])=="--crown-light";
-    if(!crownOnly) {
+    const bool grassHintOnly = argc==2 && std::string_view(argv[1])=="--grass-hint";
+    const bool sidesOnly = (argc==2 || argc==3) && std::string_view(argv[1])=="--two-sided";
+    const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
+    const bool d5BucketsOnly = argc==2 && std::string_view(argv[1])=="--d5-buckets";
+    const bool vsmOnly = argc==2 && std::string_view(argv[1])=="--vsm";
+    if(!crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3245,10 +3287,35 @@ int main(int argc, char** argv) {
     CommandLine commandLine(0,nullptr);
     Tempest::VulkanApi api;
     Tempest::Device device(api);
+    if(d5BucketsOnly) {
+      drawBuckets32BitO1(device);
+      std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(vsmOnly) {
+      vsmRecords(device);
+      std::cout << "{\"test\":\"vsm\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(giHashOnly) {
+      giProbeHashRecords(device);
+      std::cout << "{\"test\":\"gi_probe_hash\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(sidesOnly) {
+      twoSidedRecords(device,fixture,argc==3 ? argv[2] : nullptr);
+      std::cout << "{\"test\":\"two_sided\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
     if(crownOnly) {
       crownLightMaths();
       crownLightPixels(device,fixture);
       std::cout << "{\"test\":\"crown_light\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(grassHintOnly) {
+      grassHintPixels(device,fixture);
+      std::cout << "{\"test\":\"grass_hint\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;
       }
     replacements(device,fixture);
@@ -3258,9 +3325,13 @@ int main(int argc, char** argv) {
     fringeRecords(device,fixture);
     foliageRecords(device,fixture);
     foliageTreeRecords(device,fixture);
+    clothDetailRecords(device,fixture);
     crownLightPixels(device,fixture);
+    grassHintPixels(device,fixture);
     vsmRecords(device);
+    drawBuckets32BitO1(device);
     lightsBvhRecords(device);
+    giProbeHashRecords(device);
     grassRecords(device,fixture);
     groundRecords(device,fixture);
     trackRecords(device,fixture);

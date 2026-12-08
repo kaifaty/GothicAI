@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include "animationsound.h"
 #include "particletarget.h"
 #include "cameratarget.h"
@@ -11,6 +12,7 @@
 #include "game/gametime.h"
 #include "game/movealgo.h"
 #include "game/inventory.h"
+#include "modkit/entityid.h"
 #include "game/fightalgo.h"
 #include "game/archerai.h"
 #include "game/gamerules.h"
@@ -26,10 +28,12 @@
 #include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/ragdoll.h"
+struct PhysicsHandoffState;
 #include "world/activityevents.h"
 #include "world/aiqueue.h"
 #include "world/npclogicalstate.h"
 #include "world/npcsimtick.h"
+#include "physics/npcwalkcursor.h"
 #include "world/objects/attention.h"
 #include "world/objects/archer.h"
 #include "world/objects/npcroutinetable.h"
@@ -140,7 +144,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       setRunAngle  (float angle);
 
     auto       transform()  const -> Tempest::Matrix4x4 override;
-    auto       position()   const -> Tempest::Vec3;
+    auto       position()   const -> Tempest::Vec3 { return walkInterval ? walkInterval->read().position : Tempest::Vec3{x,y,z}; }
     auto       cameraBone(bool isFirstPerson = false) const -> Tempest::Vec3;
     auto       cameraMatrix(bool isFirstPerson = false) const -> Tempest::Matrix4x4;
     auto       cameraTargetBone() const -> Tempest::Vec3 override { return cameraBone(); }
@@ -159,7 +163,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float      rotationYRad() const;
     float      runAngle() const { return runAng; }
     float      fatness() const { return bdFatness; }
-    Bounds     bounds() const;
+    const Bounds& bounds() const { return visual.bounds(); }
     auto       bBox() const -> const Tempest::Vec3*;
     auto       bBoxCol() const -> const Tempest::Vec3*;
 
@@ -185,10 +189,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       setSimTierOverride(std::optional<NpcSimTier> t);
     auto       simTierOverride() const -> std::optional<NpcSimTier> { return simTierOverrideValue; }
 
+    bool       hasStatusEffects() const noexcept { return hasStatusEffectsFlag; }
+    void       setHasStatusEffects(bool hasAny) noexcept { hasStatusEffectsFlag = hasAny; }
     bool       isPlayer() const;
     void       setWalkMode(WalkBit m);
     WalkBit    walkMode() const;
-    bool       usesSimplifiedMovement() const;
+    bool       usesSimplifiedMovement() const {
+      return simTierValue==NpcSimTier::Simplified && !simpleMovement.nativeFallback &&
+             aiPolicy!=NpcProcessPolicy::Player && implUsesSimplifiedMovement();
+      }
     bool       canDeferIdleMonsterTick() const;
     bool       graphMovementFallback() const { return simpleMovement.nativeFallback; }
     bool       nativeCombatMovement() const;
@@ -213,9 +222,28 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       suspendLogicalBodyState();
     void       tickAnimationTags();
     bool       startClimb(JumpStatus jump);
+    void       bufferTraversalJump() { mvAlgo.bufferTraversalJump(); }
+    bool       hasBufferedTraversalJump() const { return mvAlgo.hasBufferedTraversalJump(); }
+    bool       tryStartTraversal(bool running) { return mvAlgo.tryStartTraversal(running); }
+    void       bufferTraversalRoll() { mvAlgo.bufferTraversalRoll(); }
+    bool       hasBufferedTraversalRoll() const { return mvAlgo.hasBufferedTraversalRoll(); }
+    bool       tryStartTraversalRoll(bool running) { return mvAlgo.tryStartTraversalRoll(running); }
+    bool       isTraversalActive() const { return mvAlgo.isTraversalActive(); }
+    bool       isTraversalRoll() const { return mvAlgo.isTraversalRoll(); }
+    bool       isInParkourTraversal() const;
+    bool       startTraversalXsomaClip(const char* clipName);
+    void       stopTraversalXsomaClip(bool immediate = false);
+    bool       updateTraversalXsomaVisual(uint64_t nowTick);
+    bool       interruptTraversalToRagdoll(Npc* attacker, const Bullet* b, int32_t splId,
+                                           const Tempest::Vec3* contactVelCmS = nullptr,
+                                           const Tempest::Vec3* impulseNs = nullptr);
+    TraversalSignal::HandTargets traversalHandTargets() const { return mvAlgo.traversalHandTargets(); }
 
     auto       world() -> World&;
     auto       world() const -> const World&;
+
+    modkit::EntityId entityId() const { return entId; }
+    void             setEntityId(modkit::EntityId id) { entId = id; }
 
     auto       centerPosition() const -> Tempest::Vec3;
     auto       collosionCenter() const -> Tempest::Vec3;
@@ -460,7 +488,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float     staminaMax() const;
     float     staminaFraction() const;
     bool      isStaminaExhausted() const;
-    bool      isMeleeStunned() const;
+    bool      isMeleeStunned() const { return meleeStunUntil!=0 && implIsMeleeStunned(); }
     bool      meleeStunSecondBeat() const { return meleeStunBeat; }
     void      startMeleeStun(Npc& by, std::string_view reason);
     void      endMeleeAiSpecial();
@@ -494,23 +522,29 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isBowLoaded() const;
 
     // the bow aimed by hand (game/archery): the hero's input drives it (PlayerControl)
-    Archer&   archer() { return arch; }
-    void      setManualAim(bool on, const Tempest::Vec3& point = {}, const Tempest::Vec2& sway = {},
-                           const Tempest::Vec2& tremor = {}, const Tempest::Vec3& shake = {});
-    bool      hasManualAim() const { return manualAim; }
+    Archer&        archer() { return ensureRanged().arch; }
+    const Archer*  archerPtr() const { return ranged ? &ranged->arch : nullptr; }
+    Archer::Stage  archerStage() const { return ranged ? ranged->arch.stage() : Archer::Lowered; }
+    bool           archerAiIdle() const { return !ranged || ranged->archAi.idle(); }
+    void           setManualAim(bool on, const Tempest::Vec3& point = {}, const Tempest::Vec2& sway = {},
+                                const Tempest::Vec2& tremor = {}, const Tempest::Vec3& shake = {});
+    bool           hasManualAim() const { return ranged && ranged->manualAim; }
     // the stance aiming by hand: crouched 0..1, leaning out sideways -1 (left)..1 (right), the bow canted
     // for a quick shot 0..1, as smooth as whoever drives it makes it (PlayerControl); stepping -1 (back)..1
     // (forward)
-    void      setAimStance(float crouch, float peek, float cant = 0, float walk = 0, bool stopWalk = false) {
-      stanceCrouch = crouch; stancePeek = peek; stanceCant = cant; stanceWalk = walk;
-      stanceWalkStopped = stopWalk;
+    void           setAimStance(float crouch, float peek, float cant = 0, float walk = 0, bool stopWalk = false) {
+      if(!ranged && crouch==0.f && peek==0.f && cant==0.f && walk==0.f && !stopWalk)
+        return;
+      auto& r = ensureRanged();
+      r.stanceCrouch = crouch; r.stancePeek = peek; r.stanceCant = cant; r.stanceWalk = walk;
+      r.stanceWalkStopped = stopWalk;
       }
-    float     aimCrouch() const { return stanceCrouch; }
-    float     aimPeek()   const { return stancePeek; }
-    float     aimCant()   const { return stanceCant; }
-    float     aimWalk()   const { return stanceWalk; }
-    bool      isAimWalkStopped() const { return stanceWalkStopped; }
-    bool      isEdgeMoveBlocked(const Tempest::Vec3& modelDirection) const {
+    float          aimCrouch() const { return ranged ? ranged->stanceCrouch : 0.f; }
+    float          aimPeek()   const { return ranged ? ranged->stancePeek : 0.f; }
+    float          aimCant()   const { return ranged ? ranged->stanceCant : 0.f; }
+    float          aimWalk()   const { return ranged ? ranged->stanceWalk : 0.f; }
+    bool           isAimWalkStopped() const { return ranged && ranged->stanceWalkStopped; }
+    bool           isEdgeMoveBlocked(const Tempest::Vec3& modelDirection) const {
       return mvAlgo.isEdgeMoveBlocked(modelDirection);
       }
     // Passive stand measurement; never advances the actor or changes its guard.
@@ -518,33 +552,37 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       return mvAlgo.edgeAhead(direction,range);
       }
     // The manual stance looks from the hero's shoulder toward the crosshair, independently of the camera.
-    auto      aimLookAt(const Tempest::Vec3& target) const -> Tempest::Vec3;
-    void      setAimLook(const Tempest::Vec3& dir) { stanceLook = dir; }
-    auto      aimLook()   const -> Tempest::Vec3 { return stanceLook; }
+    auto           aimLookAt(const Tempest::Vec3& target) const -> Tempest::Vec3;
+    void           setAimLook(const Tempest::Vec3& dir) {
+      if(!ranged && dir==Tempest::Vec3())
+        return;
+      ensureRanged().stanceLook = dir;
+      }
+    auto           aimLook()   const -> Tempest::Vec3 { return ranged ? ranged->stanceLook : Tempest::Vec3{}; }
     // the animation of that name plays k times as fast from its next start (the reload by dexterity)
-    void      setAnimSpeed(std::string_view name, float k) { visual.setAnimSpeed(name,k); }
+    void           setAnimSpeed(std::string_view name, float k) { if(walkInterval) wakeSociety(); visual.setAnimSpeed(name,k); }
     // how far the animation of that name has played, 0..1; -1: it does not play
-    float     animProgress(std::string_view name) const;
-    auto      manualAimPoint() const -> Tempest::Vec3 { return manualPoint; }
-    auto      manualAimSway() const -> Tempest::Vec2 { return manualSway; }
-    auto      manualAimTremor() const -> Tempest::Vec2 { return manualTremor; }
-    auto      manualAimShake() const -> Tempest::Vec3 { return manualShake; }
-    bool      isAimSteady() const;
-    float     aimTrackError() const { return visual.aimTrackError(); }
+    float          animProgress(std::string_view name) const;
+    auto           manualAimPoint() const -> Tempest::Vec3 { return ranged ? ranged->manualPoint : Tempest::Vec3{}; }
+    auto           manualAimSway() const -> Tempest::Vec2 { return ranged ? ranged->manualSway : Tempest::Vec2{}; }
+    auto           manualAimTremor() const -> Tempest::Vec2 { return ranged ? ranged->manualTremor : Tempest::Vec2{}; }
+    auto           manualAimShake() const -> Tempest::Vec3 { return ranged ? ranged->manualShake : Tempest::Vec3{}; }
+    bool           isAimSteady() const;
+    float          aimTrackError() const { return visual.aimTrackError(); }
     // the arrow on the string as posed: its nock, where it points (the crosshair, the shot)
-    bool      arrowRay(Tempest::Vec3& pos, Tempest::Vec3& dir) const;
-    bool      aimAttachmentBounds(bool ammo, Tempest::Matrix4x4& matrix, Tempest::Vec3 (&bounds)[2]) const {
+    bool           arrowRay(Tempest::Vec3& pos, Tempest::Vec3& dir) const;
+    bool           aimAttachmentBounds(bool ammo, Tempest::Matrix4x4& matrix, Tempest::Vec3 (&bounds)[2]) const {
       return visual.aimAttachmentBounds(ammo,matrix,bounds);
       }
     // lets the arrow go along the arrow: drawn that far, thrown off by the release
-    bool      releaseArrow(float draw, const Archery::Stats& st);
+    bool           releaseArrow(float draw, const Archery::Stats& st);
     // one frame of the bow aimed by hand at `at`, the hero's (PlayerControl) or an npc's (ArcherAi): the
     // caller fills draw, breath, the stance and dt; the turn, ready, reload and loaded are measured here,
     // the reload plays as fast as the stats say; true: an arrow left
-    bool      tickManualAim(const Tempest::Vec3& at, Archer::Input in, const Archery::Stats& st);
+    bool           tickManualAim(const Tempest::Vec3& at, Archer::Input in, const Archery::Stats& st);
     // the upper body can aim by hand (Aim on, the bones there): else an npc shoots by the dice
-    bool      canAimByHand() const { return visual.isAimValid(); }
-    ArcherAi& archerAi() { return archAi; }
+    bool           canAimByHand() const { return visual.isAimValid(); }
+    ArcherAi&      archerAi() { return ensureRanged().archAi; }
     // the bow aimed by hand no more: the reload's tempo back, the string let down, no aim point; idle: back
     // to standing with the bow (the hero; an npc's fight plays its own animation)
     void      endManualAim(bool idle);
@@ -564,11 +602,30 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool        isBenchStill() const { return benchStill; }
 
     bool      isEnemy(const Npc& other) const;
-    bool      isDead() const;
+    bool      isDead() const { return useAiStateStatusCache ? aiState.stateDead : implIsDead(); }
     bool      isLie() const;
-    bool      isUnconscious() const;
-    bool      isDown() const;
+    bool      isUnconscious() const { return useAiStateStatusCache ? aiState.stateUnconscious : implIsUnconscious(); }
+    bool      isDown() const { return useAiStateStatusCache ? (aiState.stateUnconscious || aiState.stateDead) : (implIsUnconscious() || implIsDead()); }
     bool      isMeleeKnockedDown() const { return meleeKnockdown; }
+    bool      isHighFallRagdoll() const { return highFallRagdoll; }
+    bool      isLiveRagdollFall() const { return meleeKnockdown || highFallRagdoll; }
+    bool      isParkourSkillpacksActive() const;
+    void      setParkourControlInput(float forwardInput, float strafeInput, bool walkModeFlag, float facingRotRad);
+    void      setParkourSkillEnabled(uint8_t skillBit, bool enabled);
+    bool      isParkourSkillEnabled(uint8_t skillBit) const;
+    bool      triggerParkourPushRecovery(const Tempest::Vec3& impulseNs);
+    void      stopParkourSkillpacks(bool blend = true);
+    bool      isMotionMatchEnabled() const;
+    bool      isMotionMatchActive() const;
+    bool      isFreeLocomotionForMotionMatch() const;
+    void      applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeInput,
+                                      bool walkModeFlag, bool sneakModeFlag, bool sprintModeFlag,
+                                      float turnYawDeltaRad);
+    bool      updateMotionMatchVisual(uint64_t dt, bool force = false);
+    void      deactivateMotionMatch(bool immediate = false);
+    bool      canHandoffPhysicsToMotionMatch() const;
+    bool      handoffPhysicsToMotionMatch(const PhysicsHandoffState& handoff, float groundYCm);
+    Tempest::Vec3 motionMatchMoveDelta(uint64_t dt) const;
     struct BodyImpactWindow final {
       uint64_t until = 0;
       float speed = 0; // centimetres per millisecond, as damageFall expects
@@ -596,8 +653,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     static bool canAccumulateMeleePosture(bool enabled, bool blocked, bool knockedDown, bool down) {
       return enabled && !blocked && !knockedDown && !down;
       }
-    bool      isAttack() const;
-    bool      isTalk() const;
+    bool      isAttack() const { return useAiStateStatusCache ? aiState.stateAttack : implIsAttack(); }
+    bool      isTalk() const { return useAiStateStatusCache ? aiState.stateTalk : implIsTalk(); }
     // whom this npc talks or listens to, for a while: it looks at them (gaze)
     void      setTalkPartner(Npc* other, uint64_t ms);
     Npc*      talkPartner() const;
@@ -713,9 +770,19 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     static bool supportsSocietyActivity(const ActivityEvents::Record& activity);
     const WayPoint* societyWaitingPoint() const;
     bool      societyFurnitureHold() const;
+    bool      isSettledSleep() const;
     bool      societyGestureNeedsPose(uint64_t leadMs) const;
     std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const;
-    bool      trySocietyEarlyTick();
+    std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide,
+                                           const WayPoint* routinePoint, std::optional<bool> furnitureHold) const;
+    bool      trySocietyEarlyTick(bool standalone = false);
+    bool      tryFarNativeIdle(uint64_t& nextActionMs);
+    bool      tryFarMonsterSleep(gtime& windowEnd);
+    bool      societyWalkReady() const;
+    void      stepSocietyWalk(uint64_t dt);
+    bool      societyWalkOwned() const { return societyWalkOwnedValue; }
+    void      holdSocietyWalk();
+    void      releaseSocietyWalk();
     void      applySimTier(NpcSimTier t);
     bool      canDeferIdleMonsterBody() const;
     bool      canSleepMonsterRest() const;
@@ -727,10 +794,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      testMove(const Tempest::Vec3& pos);
     bool      tryMove(const Tempest::Vec3& dp);
-    bool      tryMove     (const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out);
+    bool      tryMove     (const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out,
+                           const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
     bool      tryTranslate(const Tempest::Vec3& to);
     bool      tryTranslate(const Tempest::Vec3&         to,
-                           DynamicWorld::CollisionTest& out);
+                           DynamicWorld::CollisionTest& out,
+                           const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
 
     JumpStatus tryJump();
     bool      hasCollision() const { return physic.hasCollision(); }
@@ -747,9 +816,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       float strength = 0;
       uint32_t hits = 0, applied = 0, corpseImpulses = 0;
       };
-    const ArrowPhysicsProbe& arrowPhysicsProbe() const { return arrowPhysics; }
+    const ArrowPhysicsProbe& arrowPhysicsProbe() const {
+      static const ArrowPhysicsProbe empty;
+      return ragdollState ? ragdollState->arrowPhysics : empty;
+      }
     // the last blade or fist blow handed to the living rig
-    const ArrowPhysicsProbe& meleeReactionProbe() const { return meleeReaction; }
+    const ArrowPhysicsProbe& meleeReactionProbe() const {
+      static const ArrowPhysicsProbe empty;
+      return ragdollState ? ragdollState->meleeReaction : empty;
+      }
     const Tempest::Matrix4x4& animationBone(size_t bone) const { return visual.pose().bone(bone); }
     const Tempest::Matrix4x4& renderedBone(size_t bone) const { return visual.renderedBone(bone); }
     using ArrowPinProbe = MdlVisual::ArrowPinProbe;
@@ -764,6 +839,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     const Tempest::Vec3& ragdollQuestReturnFrom() const { return ragdollQuestFrom; }
     void      prepareRagdoll();
     void      prepareLivingBody();
+    void      prepareRagdollAndLiving();
     void      refreshMeleeFighter();
     bool      isMeleeFighter() const;
     void      syncRagdoll();
@@ -785,6 +861,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      startDive();
     bool      transformInto(size_t instance); // shape change spell: another creature until transformBack
     void      transformBack();
+    bool      isTransformed() const noexcept { return transformSpl != nullptr; }
 
     auto      dialogChoices(Npc &player, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<::DlgChoice>;
 
@@ -793,27 +870,39 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     auto      inventory() const -> const Inventory& { return invent; }
     size_t    itemCount  (size_t id) const;
+    size_t    itemCountByUid(modkit::ItemUid uid) const;
     Item*     activeWeapon();
     Item*     getItem    (size_t id);
+    Item*     getItemByUid(modkit::ItemUid uid);
     Item*     addItem    (size_t id, size_t amount);
     Item*     addItem    (std::unique_ptr<Item>&& i);
     Item*     takeItem   (Item& i);
     void      onWldItemRemoved(const Item& itm);
     void      delItem    (size_t id, uint32_t amount);
+    void      delItemByUid(modkit::ItemUid uid, uint32_t amount);
     void      useItem    (size_t item);
     void      useItem    (size_t item, uint8_t slotHint, bool force);
+    void      useItemByUid(modkit::ItemUid uid);
+    void      useItemByUid(modkit::ItemUid uid, uint8_t slotHint, bool force);
     void      beginItemUseEffect(const Item& item);
     bool      startItemUse(const Item& item, bool allowMissing);
     std::string itemUseInHandAnimation(const Item& item) const;
     bool      isUsingItemInHand() const;
     void      setCurrentItem(size_t item);
     void      unequipItem(size_t item);
+    void      unequipItemByUid(modkit::ItemUid uid);
     void      addItem    (size_t id, Interactive& chest, size_t count=1);
     void      addItem    (size_t id, Npc& from,          size_t count=1);
     void      moveItem   (size_t id, Interactive& to,    size_t count=1);
     void      sellItem   (size_t id, Npc& to,            size_t count=1);
     void      buyItem    (size_t id, Npc& from,          size_t count=1);
     void      dropItem   (size_t id,                     size_t count=1);
+    void      addItemByUid (modkit::ItemUid uid, Interactive& chest, size_t count=1);
+    void      addItemByUid (modkit::ItemUid uid, Npc& from,          size_t count=1);
+    void      moveItemByUid(modkit::ItemUid uid, Interactive& to,    size_t count=1);
+    void      sellItemByUid(modkit::ItemUid uid, Npc& to,            size_t count=1);
+    void      buyItemByUid (modkit::ItemUid uid, Npc& from,          size_t count=1);
+    void      dropItemByUid(modkit::ItemUid uid,                     size_t count=1);
     void      clearInventory();
     Item*     currentArmor();
     Item*     currentMeleeWeapon();
@@ -941,9 +1030,13 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      doAttack(Anim anim, BodyState bs);
     void      commitSpell();
+    std::optional<Damage> commitFarSpellCast(Npc* target, Item& rune, int32_t manaCost);
     // Confirmed npc_hit contacts bypass defence.
     void      takeDamage(Npc& other, const Bullet* b, bool ignoreDefence = false, float meleeScale = 1.f, const MeleeBladeContact* contact = nullptr);
     void      takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t splId);
+    bool      applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mask, int32_t spellId,
+                                bool isSpell, bool isRanged, int critRoll,
+                                const std::function<void()>& onBeforeLethal = {});
     bool      isTargetableBySpell(TargetType t) const;
 
     void      emitSoundEffect(std::string_view sound, float range, bool freeSlot) override;
@@ -964,6 +1057,20 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       };
 
     struct AiState final {
+      enum class HintKind : uint8_t {
+        Other,
+        MmRoam,
+        MmWusel,
+        MmRest,
+        MmEatGround,
+        MmSleep,
+        MmOrcSit,
+        GolemDown,
+        Sleep,
+        Bandit,
+        GuardPassage,
+        Smalltalk,
+        };
       ScriptFn funcIni;
       ScriptFn funcLoop;
       ScriptFn funcEnd;
@@ -972,6 +1079,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       bool     started =false;
       uint64_t loopNextTime=0;
       const char* hint="";
+      HintKind hintKind     =HintKind::Other;
+      bool     hintCombat   =false;
+      bool     hintFrozen   =false;
+      bool     hintWhirling =false;
+      bool     stateDead        =false;
+      bool     stateUnconscious =false;
+      bool     stateTalk        =false;
+      bool     stateAttack      =false;
+      void     setHint(const char* h);
       };
 
     struct Perc final {
@@ -1031,6 +1147,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      implGoTo   (uint64_t dt);
     bool      implGoTo   (uint64_t dt, float destDist);
     bool      implSimpleGoTo(uint64_t dt, float destDist);
+    bool      advanceSimpleEdge(uint64_t dt, const Tempest::Vec3& target);
     auto      societyRouteDestination() const -> const WayPoint*;
     bool      nativeBodyAction() const;
     bool      hasNativeCombatActivity() const;
@@ -1062,6 +1179,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      setGoToLadder();
 
+    bool      implUsesSimplifiedMovement() const;
+    bool      implIsMeleeStunned() const;
+    bool      implIsDead() const;
+    bool      implIsUnconscious() const;
+    bool      implIsAttack() const;
+    bool      implIsTalk() const;
+    void      refreshAiStateStatus();
+    void      noteFarIdleVisible();
+
     bool      isPlayerEnabledState(const ::AiState& st) const;
     void      tickRoutine();
     void      finishState(bool noFinalize, uint16_t reason);
@@ -1070,6 +1196,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      restoreActivityEvents(const ActivityEvents::Record* activity);
     void      tickActivityEvents(bool runLoop);
     void      tickActivityDeadline();
+    bool      tickBenchOverride(uint64_t dt);
     void      fireActivityWatchdog();
     void      dropActivityCommand();
     void      stepActivityEvents(uint16_t wakes);
@@ -1087,6 +1214,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      nextAiAction(AiQueue& queue, uint64_t dt);
     bool      startQueuedState(const AiQueue::AiAction& act);
     void      commitDamage();
+    void      changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool fromFarFight);
     // The blow a destructible movable vob takes from this NPC's current melee weapon.
     struct MeleeDestructionBlow final {
       FractureRule::Melee kind = FractureRule::Melee::Fist;
@@ -1103,6 +1231,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32_t splId, bool isSpell, float meleeScale = 1.f, const MeleeBladeContact* contact = nullptr);
     void      hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact = nullptr);
     void      takeFallDamage(const Tempest::Vec3& fallSpeed);
+    bool      tryStartHighFallRagdoll(const Tempest::Vec3& fallSpeed, float heightCm);
+    bool      tickHighFallRagdoll(uint64_t dt);
+    bool      tickParkourSkillpacks(uint64_t dt);
     void      takeDrownDamage();
 
     void      dropTorch(bool burnout = false);
@@ -1125,8 +1256,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool               updateLyingVisualHeight();
     void               releaseRagdoll(bool blend);
     bool               recoverRagdoll(bool force = false);
-    bool               createRagdoll();
-    void               updateRagdollQuestAnchor();
+    bool               createRagdoll(const Tempest::Vec3* overrideVelocityCmS = nullptr);
+    bool               attachParkourSkillpacks(const Tempest::Vec3* overrideVelocityCmS = nullptr);
+    void               exitParkourToLocomotion(bool blend);
+    void               updateRagdollQuestAnchor(bool checkedNotSimplified = false);
+    void               prepareRagdollImpl();
+    void               prepareLivingBodyImpl();
     void               checkRagdollQuestHazard();
     bool               needsRagdollQuestReturn() const;
     bool               recoverSpellThrow();
@@ -1138,12 +1273,16 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     World&                         owner;
     // Debug trace cache only: neither serialized nor used by native AI/animation decisions.
-    std::string                    bodyTraceState, bodyTraceGate;
-    uint64_t                       bodyTraceSampleTime = 0;
+    struct BodyTraceDiagState final {
+      std::string              bodyTraceState, bodyTraceGate;
+      uint64_t                 bodyTraceSampleTime = 0;
+      uint64_t                 visibilityDiagnosticGeneration = 0, visibilityDiagnosticCount = 0;
+      std::array<uint64_t,2>   visibilityDiagnosticTime = {};
+      std::array<std::string,2> visibilityDiagnosticKey;
+      };
+    BodyTraceDiagState&            ensureBodyTraceDiag();
+    std::unique_ptr<BodyTraceDiagState> bodyTraceDiag;
     bool                           bodyTraceMovementActive = false;
-    uint64_t                       visibilityDiagnosticGeneration=0, visibilityDiagnosticCount=0;
-    std::array<uint64_t,2>          visibilityDiagnosticTime={};
-    std::array<std::string,2>       visibilityDiagnosticKey;
     // main props
     std::shared_ptr<NpcRecord>      hnpc={};
     uint32_t                       npcInstanceSymbol=uint32_t(-1);
@@ -1176,8 +1315,39 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyAnimationDebt = false;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
+    uint64_t                       farIdleVisibleGen = 0;
+    Tempest::Vec3                  farIdleVisiblePos{};
+    uint32_t                       farIdleVisibleBounds = 0;
+    Npc*                           farOpponent = nullptr; // Held target in far-fight queue (directed, N-vs-M safe).
+    uint16_t                       farAttackers = 0;      // Active far-fight queue entries targeting this NPC.
+    bool                           farFightApplying = false;
+    uint32_t                       farFightRandom = 0;
+    uint32_t                       farStrikeHandle = ~uint32_t(0);
+    bool                           societyWalkOwnedValue = false, societyWalkApplying = false;
+    std::unique_ptr<NpcWalkCursor> walkInterval;
+    uint32_t                       walkEndHandle = ~uint32_t(0);
+    uint32_t                       walkWorldEndHandle = ~uint32_t(0);
+    uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
-    bool                           npcCellChangePending = false;
+    std::atomic<bool>              npcCellChangePending{false};
+    bool                           npcPassCellChange = false;
+    bool                           inNpcCellMembers = false;
+    bool                           cellDeferred = false;
+    bool                           inSocietyPoseDebts = false;
+    bool                           inNpcCombat = false;
+    bool                           inNpcBodyCandidates = false;
+    bool                           inNpcNearMembers = false;
+    bool                           inNpcTierChanges = false;
+    bool                           inNpcPolicyChanges = false;
+    bool                           inActiveRagdolls = false;
+    bool                           inActiveMeleeWindows = false;
+    bool                           hasStatusEffectsFlag = false;
+    int32_t                        npcCellKeyX = 0, npcCellKeyZ = 0;
+    Tempest::Vec3                  npcCellPosition{};
+    std::optional<NpcSimTier>      npcCellTierOverride;
+    NpcProcessPolicy               npcCellPolicy = NpcProcessPolicy::AiFar2;
+    void*                          npcCellPtr = nullptr;
+    Tempest::Vec3                  cellLo{}, cellHi{};
     bool                           animLodTargeted = false;
     uint32_t                       animLodSeed = 0;
     NpcSimTick::State              simTickState;
@@ -1205,6 +1375,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     mutable std::unique_ptr<MeleeShadow> meleeShadow;
     bool                          meleeShadowBody = false;
     bool                          meleeShadowSuspended = false;
+    uint32_t                      quiverCacheInvVer = 0;
+    int                           quiverCacheTaken  = -1;
+    const Item*                   quiverCacheBow    = nullptr;
+    const void*                   quiverCacheBody   = nullptr;
+    const void*                   quiverCacheSkel   = nullptr;
+    bool                          quiverCacheOn     = false;
     // The shadow body posed last and what it was posed from. Equal inputs pose
     // bit-identical capsules, so a body posed in the parallel pass is published
     // as is unless something moved the bones since (a script, a sync on read).
@@ -1217,20 +1393,24 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       size_t                       slot  = size_t(-1); // in the published bodies, a hint
       uint64_t                     published = 0; // the serial this NPC published last; only it publishes its body
       };
-    MeleeShadowPose               meleeShadowPose;
-    bool          wantsMeleeShadowBody() const;
-    bool          meleeShadowPoseCurrent(uint32_t& scale, uint64_t& shape) const;
-    bool          meleeShadowSettled() const;
-    void          poseMeleeShadowBody();
     struct MeleeShadowMark final {
       Tempest::Vec3 point;
       uint64_t      time  = 0;
       bool          world = false;
       std::string   label;
       };
-    std::vector<MeleeBladeSegment> meleeShadowDrawPose;
+    struct MeleeShadowState final {
+      MeleeShadowPose                pose;
+      std::vector<MeleeBladeSegment> drawPose;
+      std::vector<MeleeShadowMark>   marks;
+      };
+    MeleeShadowState&              ensureMeleeShadowState();
+    std::unique_ptr<MeleeShadowState> meleeShadowState;
+    bool          wantsMeleeShadowBody() const;
+    bool          meleeShadowPoseCurrent(uint32_t& scale, uint64_t& shape) const;
+    bool          meleeShadowSettled() const;
+    void          poseMeleeShadowBody();
     bool                          meleeShadowDrawActive = false;
-    std::vector<MeleeShadowMark>  meleeShadowMarks;
     void          noteMeleeShadowMarks(const std::vector<MeleeBladeContact>& contacts);
     void syncMeleeShadowSwing();
     void cacheMeleeShadowWindows(const Animation::Sequence* sequence, float length, bool normalY) const;
@@ -1241,8 +1421,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void noteMeleeStep(const Tempest::Vec3& root, const Tempest::Vec3& offered, const Tempest::Vec3& moved, uint64_t dt);
     auto meleeStep(uint64_t dt) -> Tempest::Vec3;
     void clearMeleeShadow();
-    ArrowPhysicsProbe             arrowPhysics;
-    ArrowPhysicsProbe             meleeReaction;
     struct ArrowImpact {
       size_t bone;
       Tempest::Vec3 point, impulseNs;
@@ -1251,7 +1429,34 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       bool melee = false;
       float stiffness = 1.f;
       };
-    std::vector<ArrowImpact>       arrowImpacts;
+    struct RagdollRuntimeState final {
+      struct HighFall final {
+        Tempest::Vec3 entrySpeed   = {};
+        float         entryY       = 0.f;
+        float         entryPelvisY = 0.f;
+        Tempest::Vec3 savePosition = {};
+        uint64_t      startTick    = 0;
+        uint64_t      landTick     = 0;
+        uint64_t      riseTick     = 0;
+        uint64_t      slowSince    = 0;
+        bool          landed       = false;
+        bool          getupForced  = false;
+        };
+      ArrowPhysicsProbe               arrowPhysics;
+      ArrowPhysicsProbe               meleeReaction;
+      std::vector<ArrowImpact>        arrowImpacts;
+      std::vector<Tempest::Matrix4x4> arrowPhysicalPose;
+      std::optional<Ragdoll::State>   dormant;
+      std::vector<Tempest::Matrix4x4> ragdollPose;
+      Tempest::Matrix4x4              objectMatrix;
+      HighFall                        highFall;
+      };
+    RagdollRuntimeState&           ensureRagdollState();
+    bool                           hasRagdollDormant() const { return ragdollState && ragdollState->dormant.has_value(); }
+    bool                           hasArrowImpacts() const { return ragdollState && !ragdollState->arrowImpacts.empty(); }
+    void                           clearArrowImpacts() { if(ragdollState) ragdollState->arrowImpacts.clear(); }
+    void                           clearRagdollDormant() { if(ragdollState) ragdollState->dormant.reset(); }
+    std::unique_ptr<RagdollRuntimeState> ragdollState;
     Tempest::Vec3                  pendingSpellImpulse = {};
     std::weak_ptr<NpcRecord>     spellImpulseCulprit;
     BodyImpactWindow              bodyImpactWindow;
@@ -1260,11 +1465,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                          bodyImpactSpellFlight = false;
     void                          applyBodyImpact();
     void                          tickBodyImpact();
-    std::vector<Tempest::Matrix4x4> arrowPhysicalPose;
     std::unique_ptr<Ragdoll>       ragdoll;
-    std::optional<Ragdoll::State>  ragdollDormant;
-    std::vector<Tempest::Matrix4x4> ragdollPose;
-    Tempest::Matrix4x4             ragdollObjectMatrix;
     Tempest::Vec3                  ragdollLastPosition;
     Tempest::Vec3                  ragdollLastVelocity;
     uint64_t                      ragdollLastTick = 0;
@@ -1341,7 +1542,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       float errorMs = 0;
       MeleeDodge::Move move;
       };
-    std::optional<MeleeAiDodgeTiming> meleeAiDodgeTiming;
+    std::unique_ptr<MeleeAiDodgeTiming> meleeAiDodgeTiming;
     MeleeAi::DodgeStreak            meleeAiDodgeStreak;
     MeleeAi::SpecialSlot           meleeAiSpecialSlot; // held by an attacker of this NPC
     std::weak_ptr<NpcRecord>    meleeAiSpecialTarget;
@@ -1362,8 +1563,22 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       uint64_t                   origin = 0, began = 0, contact = 0;
       float                      errorMs = 0;
       };
-    std::optional<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
+    std::unique_ptr<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
     bool                          meleeKnockdown = false;
+    bool                          highFallRagdoll = false;
+    bool                          parkourActive = false;
+    uint64_t                      parkourEnabledSkills = 0x1ull; // Layer 5 Push-Recovery (Loco)
+    float                         parkourDesiredVelX = 0.f;
+    float                         parkourDesiredVelY = 0.f;
+    float                         parkourDesiredYaw  = 0.f;
+    bool                          parkourHasDesiredYaw = false;
+    uint64_t                      parkourLastInputTick = 0;
+    struct MotionMatchState;
+    struct MotionMatchDeleter { void operator()(MotionMatchState* p) const; };
+    std::unique_ptr<MotionMatchState, MotionMatchDeleter> motionMatch;
+    struct TraversalXsomaState;
+    struct TraversalXsomaDeleter { void operator()(TraversalXsomaState* p) const; };
+    std::unique_ptr<TraversalXsomaState, TraversalXsomaDeleter> traversalXsoma;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;
     uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;
@@ -1373,6 +1588,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     RagdollSave::QuestReturn       ragdollQuestReturn;
     bool                          ragdollQuestSpellThrow = false;
     uint64_t                      ragdollQuestSampleTick = 0;
+    Tempest::Vec3                 ragdollQuestSamplePos;
+    bool                          ragdollQuestHasSamplePos = false;
     uint32_t                      ragdollQuestReturns = 0;
     Tempest::Vec3                 ragdollQuestFrom;
 
@@ -1446,6 +1663,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Tempest::Vec3                  loadedFpPosition;
     std::optional<NpcSimTier>       simTierOverrideValue; // bench-only, not serialized
     NpcLogicalState                logicalBody;
+    bool                           useAiStateStatusCache=false;
     AiState                        aiState;
     ActivityEvents::State          activityEvents; // transient, not serialized
     bool                           activityCommands=false; // transient: the commands queued now are the activity's
@@ -1472,21 +1690,25 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     std::optional<Tempest::Vec2>    headInput; // transient yaw/pitch for this tick, no AI ownership
     Tempest::Vec3                  lookPoint;
     uint64_t                       lookPointUntil  =0;
-    Archer                         arch;
-    ArcherAi                       archAi;
-    Tempest::Vec3                  aimDirPrev  = {};  // the manual aim's last direction (a turn shakes it)
-    float                          reloadTempo = 1;   // how fast the reload plays (set on the model)
-    bool                           manualAim   = false;
-    Tempest::Vec3                  manualPoint = {};
-    Tempest::Vec2                  manualSway  = {};
-    Tempest::Vec2                  manualTremor = {};
-    Tempest::Vec3                  manualShake  = {};
-    float                          stanceCrouch = 0;
-    float                          stancePeek   = 0;
-    float                          stanceCant   = 0;
-    float                          stanceWalk   = 0;
-    bool                           stanceWalkStopped = false;
-    Tempest::Vec3                  stanceLook   = {};
+    struct RangedState final {
+      Archer        arch;
+      ArcherAi      archAi;
+      Tempest::Vec3 aimDirPrev  = {};  // the manual aim's last direction (a turn shakes it)
+      float         reloadTempo = 1;   // how fast the reload plays (set on the model)
+      bool          manualAim   = false;
+      Tempest::Vec3 manualPoint = {};
+      Tempest::Vec2 manualSway  = {};
+      Tempest::Vec2 manualTremor = {};
+      Tempest::Vec3 manualShake  = {};
+      float         stanceCrouch = 0;
+      float         stancePeek   = 0;
+      float         stanceCant   = 0;
+      float         stanceWalk   = 0;
+      bool          stanceWalkStopped = false;
+      Tempest::Vec3 stanceLook   = {};
+      };
+    RangedState&                   ensureRanged();
+    std::unique_ptr<RangedState>   ranged;
     bool                           benchStill   = false;
     Npc*                           currentTarget  =nullptr;
     std::string                    serverDeedKind;
@@ -1528,6 +1750,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float                          runAng   = 0.f;
 
     Sound                          sfxWeapon;
+    modkit::EntityId               entId{};
+    Anim                           kinematicAnim = Anim::Idle;
 
   friend class GameScript;
   friend class SocietyProjection;

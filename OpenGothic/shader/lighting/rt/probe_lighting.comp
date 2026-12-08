@@ -45,6 +45,8 @@ layout(push_constant, std140) uniform Push {
   uint  offPeriod;   // a probe no pixel takes this frame is relit and integrated once in so many frames
   float hitRadius;   // cm: a hit this close to the camera without a probe requests one
   uint  maxRequests; // requests per frame
+  uint  activeDispatch;
+  uint  maxProbes;
   };
 
 layout(binding = 0, std140) readonly buffer UboScene { // ubo is broken on NVidia?
@@ -71,6 +73,14 @@ layout(binding = 19, std430) buffer Rbo  { uint ageHistogram[probeAgeBuckets]; P
 #if defined(ORDERED) && (defined(RELIGHT) || defined(RELIGHT_NEW))
 layout(binding = 20, std430) readonly buffer Stamps { int cursor; uint lastUse[]; } source;
 #endif
+#if !defined(ORDER_REQUESTS)
+layout(binding = 21, std430) readonly buffer Abo {
+  uvec4 relightCmd;
+  uvec4 relightNewCmd;
+  uvec4 lightingCmd;
+  uint  ids[];
+  } activeProbes;
+#endif
 
 #if !defined(RELIGHT) && !defined(RELIGHT_NEW) && !defined(ORDER_REQUESTS)
 shared vec4 shSum [gl_WorkGroupSize.x][9]; // a thread's sums of L*Y_k over its samples, their count in [0].w (9 Kb)
@@ -83,10 +93,6 @@ shared vec2 skySamples[gl_WorkGroupSize.x][3][2];
 #endif
 shared uint shProbeId;
 #endif
-
-uint probePositionKey(vec3 pos) {
-  return probeGridPosHash(ivec3(round(pos/probeGridStep)));
-  }
 
 bool offscreenTurn(uint id) {
   uint phase = id;
@@ -367,11 +373,10 @@ int lookupProbe(vec3 pos, vec3 norm, int lod, out uint id, out ivec3 gridPos) {
   if(dot(wpos - pos, norm)<0)
     return 1; // no corner on the normal's side: nothing to request either
 
+  const uint count = min(probeHeader.count, uint(probe.length()));
   uint probeId = hashTable[probeGridPosHash(gridPos) % hashTable.length()];
   [[loop]]
-  for(int i=0; i<8; ++i) {
-    if(probeId>=probeHeader.count)
-      return 0;
+  for(uint i=0; i<count && probeId<count; ++i) {
     const Probe p = probe[probeId];
     if((p.bits & TRACED_BIT)!=0 && probeIsSame(p.pos, wpos, lod)) {
       id = probeId;
@@ -540,6 +545,20 @@ void main() {
 shared uint shIndex;
 
 void main() {
+  if(activeDispatch!=0u) {
+    const uint n = min(probeHeader.newCount, min(uint(probe.length()), uint(newList.length())));
+    for(uint i=gl_WorkGroupID.x; i<n; i+=gl_NumWorkGroups.x) {
+      const uint probeId = newList[i];
+      if(probeId>=probe.length())
+        continue;
+      const uint sampleId = gl_LocalInvocationIndex;
+      const vec3 dir      = sampleSphere(sampleId, samplesTotal, 0);
+      const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), false);
+      imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
+      }
+    return;
+    }
+
   // a workgroup per new probe of the frame, a thread per sample: it has no radiance yet, nor light of its own
   while(true) {
     if(gl_LocalInvocationIndex==0)
@@ -561,6 +580,28 @@ void main() {
 #elif defined(RELIGHT)
 void main() {
   const uint perProbe = samplesTotal/relitPeriod;
+  if(activeDispatch!=0u) {
+    const uint activeCount = min(activeProbes.relightCmd.w, maxProbes);
+    const uint totalTasks  = activeCount*perProbe;
+    const uint gridStride  = gl_NumWorkGroups.x*gl_WorkGroupSize.x;
+    for(uint tid=gl_GlobalInvocationID.x; tid<totalTasks; tid+=gridStride) {
+      const uint probeId = activeProbes.ids[tid/perProbe];
+      if(probeId>=probeHeader.count)
+        continue;
+      const uint bits = probe[probeId].bits;
+      if((bits & (UNUSED_BIT | NEW_BIT))!=0 || (bits & TRACED_BIT)==0)
+        continue;
+      if((bits & SEEN_BIT)==0 && !offscreenTurn(probeId))
+        continue;
+      const uint turn     = probe[probeId].turn;
+      const uint sampleId = (tid%perProbe)*relitPeriod + turn%relitPeriod;
+      const vec3 dir      = sampleSphere(sampleId, samplesTotal, 0);
+      const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), true);
+      imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
+      }
+    return;
+    }
+
   const uint probeId  = gl_GlobalInvocationID.x/perProbe;
   if(probeId>=probeHeader.count)
     return;
@@ -725,6 +766,18 @@ void processProbe(const uint probeId) {
   }
 
 void main() {
+  if(activeDispatch!=0u) {
+    const uint count = min(activeProbes.lightingCmd.w, maxProbes);
+    for(uint idx=gl_WorkGroupID.x; idx<count; idx+=gl_NumWorkGroups.x) {
+      const uint probeId = activeProbes.ids[maxProbes + idx];
+      if(probeId>=probeHeader.count)
+        continue;
+      processProbe(probeId);
+      barrier();
+      }
+    return;
+    }
+
   while(true) {
     if(gl_LocalInvocationIndex==0)
       shProbeId = atomicAdd(probeHeader.iterator2, 1);

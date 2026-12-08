@@ -210,6 +210,8 @@ void Camera::setMode(const Camera::Mode m) {
     state.target = origin;
     inter.target = origin;
     }
+  if(m!=Mode::Dialog)
+    dlgFocusValid = false;
 
   camMod = m;
 
@@ -427,6 +429,17 @@ void Camera::setDialogDistance(float d) {
   dlgRange = d;
   }
 
+void Camera::setDialogFocus(const Tempest::Vec3& pos) {
+  dlgFocus      = pos;
+  dlgFocusValid = true;
+  }
+
+float Camera::dialogFocusDist() const {
+  const Vec3 target = (camMod==Dialog && dlgFocusValid) ? dlgFocus : inter.target;
+  const float dist  = (target - (origin + shake)).length();
+  return dist > 10.f ? dist : 180.f;
+  }
+
 void Camera::onRotateMouse(const PointF& dpos) {
   state.spin.x += dpos.x;
   state.spin.y += dpos.y;
@@ -438,51 +451,16 @@ Matrix4x4 Camera::projective() const {
   return ret;
   }
 
+VsmSunGrid::View Camera::vsmSunView(const Tempest::Vec3& ldir) const {
+  return VsmSunGrid::build(inter.target, origin+shake, ldir);
+  }
+
 Matrix4x4 Camera::viewShadowVsm(const Tempest::Vec3& ldir) const {
-  return mkViewShadowVsm(inter.target,ldir);
+  return vsmSunView(ldir).view;
   }
 
 Matrix4x4 Camera::viewShadowVsmLwc(const Tempest::Vec3& ldir) const {
-  return mkViewShadowVsm(inter.target-(origin+shake),ldir);
-  }
-
-Matrix4x4 Camera::mkViewShadowVsm(const Vec3& cameraPos, const Vec3& ldir) const {
-  float smWidth    = 1024; // ~4 pixels per santimeter
-  float smDepth    = 10*5120;
-
-  float smWidthInv = 1.f/smWidth;
-  float zScale     = 1.f/smDepth;
-
-  auto up = std::abs(ldir.z)<0.999 ? Vec3(0,0,1) : Vec3(1,0,0);
-  auto z  = ldir;
-  auto x  = Vec3::normalize(Vec3::crossProduct(z, up));
-  auto y  = Vec3::crossProduct(x, z);
-
-  auto view = Matrix4x4 {
-           x.x, y.x, z.x, 0,
-           x.y, y.y, z.y, 0,
-           x.z, y.z, z.z, 0,
-             0,   0,   0, 1
-         };
-  view.transpose();
-  {
-    Matrix4x4 scale;
-    scale.identity();
-    scale.scale(smWidthInv, smWidthInv, zScale);
-    scale.mul(view);
-    view = scale;
-  }
-  view.translate(-cameraPos);
-
-  {
-    Matrix4x4 proj;
-    proj.identity();
-    proj.translate(0.f, 0.f, 0.5f);
-    proj.mul(view);
-    view = proj;
-  }
-
-  return view;
+  return vsmSunView(ldir).viewLwc;
   }
 
 Matrix4x4 Camera::viewShadow(const Vec3& lightDir, size_t layer) const {

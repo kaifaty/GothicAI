@@ -3,12 +3,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Check = { id: string; ok: boolean; title: string; detail: string };
+export type Check = { id: string; ok: boolean | null; title: string; detail: string };
 export type Part = { enabled: boolean; providers: Check[] };
 export type Providers = { brain: Part; voice: Part; speech: Part };
 
 export type Settings = {
-  game: { dir: string | null; dev_mode: boolean; chat_scale: number | null };
+  game: { dir: string | null; profile?: string | null; dev_mode: boolean; chat_scale: number | null };
   llm: { backend: string; model: string | null; base_url: string | null; reasoning_effort: string };
   voice: {
     enabled: boolean;
@@ -24,7 +24,68 @@ export type Settings = {
     voxcpm_url: string | null;
     loudness: number | "none" | null;
   };
+  mods: { enabled: boolean; dir: string | null; disabled: string[]; catalog_url: string | null };
   paths: { repo: string | null; uv: string | null; game_bin: string | null; game_home: string | null };
+};
+
+export type ModInfo = {
+  id: string;
+  version: string;
+  sdk_api: string;
+  kind?: "mod" | "game";
+  title: string;
+  description: string;
+  dependencies: string[];
+  load_after: string[];
+  conflicts: string[];
+  enabled: boolean;
+  load_order: number | null;
+  has_content: boolean;
+  path: string;
+  errors: string[];
+};
+
+export type ModsInventory = {
+  dir: string;
+  enabled: boolean;
+  mods: ModInfo[];
+  games?: ModInfo[];
+  load_order: string[];
+  errors: string[];
+};
+
+export type ModExportResult = {
+  id: string;
+  version: string;
+  path: string;
+  sha256: string;
+  size_bytes: number;
+};
+
+export type CatalogEntry = {
+  id: string;
+  version: string;
+  sdk_api: string;
+  kind?: "mod" | "game";
+  title: string;
+  description: string;
+  dependencies: string[];
+  load_after: string[];
+  conflicts: string[];
+  url: string;
+  sha256: string;
+  size_bytes: number;
+  author: string;
+  tags: string[];
+  homepage: string;
+  installed_version: string | null;
+  status: "not_installed" | "installed" | "update_available";
+};
+
+export type CatalogView = {
+  source: string;
+  url: string;
+  mods: CatalogEntry[];
 };
 
 export type Health = { ok: boolean; service?: string; game?: boolean; providers?: { name: string; ok?: boolean }[] };
@@ -63,7 +124,7 @@ export type JournalEntry = {
 };
 
 export type Mic = { index: number; name: string; default: boolean };
-export type FoundGame = { path: string; ok: boolean; checks: Check[] };
+export type FoundGame = { path: string; ok: boolean | null; checks: Check[] };
 export type VoiceResult = { text: string; provider: string; audio_s: number; latency_s: number };
 export type SpeechResult = { text: string; provider: string; first_chunk_s: number; audio_s: number; latency_s: number };
 
@@ -103,7 +164,7 @@ export type State = {
   last_save: { slot: string; time: number } | null;
   session: Session | null;
   journal: JournalEntry[];
-  paths: { config: string; logs: string; game_home: string };
+  paths: { config: string; logs: string; game_home: string; mods: string };
   update?: Update | null;
 };
 

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
 from .contracts import GOLD, STASH_FILE, Give
+from .memory import MEETING_NOTES
 
 if TYPE_CHECKING:
     from .deals import Deal, Debt
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 _MONEY = re.compile(
     r"\b(?:золот|монет|денег|деньг|денеж|деньж|грош|кошел|материальн|одолж|заим|заем|взаимы|ссуд)"
     r"|\b(?:долг|долга|долгу|долгом|долги|долгов|долгами|долгах)\b"
+    r"|\b(?:złot|monet|pieni[ąę]|gotówk|pożycz|grosz|dług|sakiewk|kieszonkow)"
     # a sum named: «давай, 200», «дай двести»
     r"|\b(?:\d{2,}|сто|сотн\w*|полсотн\w*|двест\w*|двухсот\w*|трист\w*|трехсот\w*|четырест\w*"
     r"|пятьсот\w*|пятисот\w*|пятьдесят\w*|пятидесят\w*|тысяч\w*)\b"
@@ -33,7 +35,7 @@ def meeting_words(conv: Conversation) -> tuple[str, ...]:
     """Only the hero's words since the last meeting note, including the uncommitted turn."""
     words = []
     for entry in reversed(conv.memory.entries):
-        if entry.role == "developer" and entry.content.startswith("[Новая встреча с героем"):
+        if entry.role == "developer" and entry.content.startswith(MEETING_NOTES):
             break
         if entry.role == "user":
             words.append(entry.content)
@@ -58,12 +60,20 @@ def _gift(fact: Fact) -> int:
 
 
 class Purse:
-    def __init__(self, chronicle: Chronicle, path: Path = STASH_FILE) -> None:
+    def __init__(
+        self,
+        chronicle: Chronicle,
+        path: Path | None = STASH_FILE,
+        *,
+        data: Mapping[str, Any] | None = None,
+    ) -> None:
         self.chronicle = chronicle
         self.rules: dict[str, dict[str, Any]] = {}
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            self.rules = {npc.upper(): limits for npc, limits in data.get("purse", {}).items()}
+        loaded: Mapping[str, Any] | None = data
+        if loaded is None and path is not None and path.is_file():
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        if loaded is not None:
+            self.rules = {npc.upper(): limits for npc, limits in loaded.get("purse", {}).items()}
 
     def error(self, deal: Deal, debts: Iterable[Debt], hero_words: Collection[str]) -> str:
         limits = self.rules.get(deal.npc)
@@ -75,15 +85,15 @@ class Purse:
             and limits["asked"]
             and not any(_asks_money(words) for words in hero_words)
         ):
-            return "Отклонено: герой не просил у тебя денег, а сам ты их не предлагаешь."
+            return "Rejected: the hero has not asked you for money and you do not offer it unprompted."
         later = _gold(x.give for x in deal.later)
         gift = max(0, given - later - _gold(deal.hero_gives))
         spent = sum(_gift(f) for f in self.chronicle.facts("deal") if f.get("npc") == deal.npc)
         if gift > 0 and spent + gift > limits["gift"]:
             left = max(0, limits["gift"] - spent)
             return (
-                f"Отклонено: даром ты даёшь герою не больше {limits['gift']} золотых за всё время, "
-                f"осталось {left}. Больше — только в долг: что он вернёт, впиши в hero_later."
+                f"Rejected: your lifetime gift limit is {limits['gift']} gold. You can still give {left}. "
+                "Offer a loan for more and put the repayment in hero_later."
             )
         repaid = {d.id for d in deal.repay}
         owed = sum(
@@ -93,7 +103,7 @@ class Purse:
         )
         if later > 0 and owed + later > limits["loan"]:
             return (
-                f"Отклонено: в долг — не больше {limits['loan']} золотых; сейчас он должен тебе "
-                f"{owed}, с этой сделкой будет {owed + later}."
+                f"Rejected: the loan limit is {limits['loan']} gold. The hero owes {owed} now and would "
+                f"owe {owed + later} after this deal."
             )
         return ""

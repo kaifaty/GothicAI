@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -20,8 +21,8 @@ struct AttitudeRule {
   int32_t to = 0;
   };
 
-std::optional<Globals> loadGlobals(const std::filesystem::path& base);
-std::optional<std::vector<AttitudeRule>> loadAttitudes(const std::filesystem::path& base);
-void write(const std::filesystem::path& base, const Globals& globals, const std::vector<AttitudeRule>& attitudes);
+std::optional<Globals> loadGlobals(const std::filesystem::path& base, std::string_view programSha);
+std::optional<std::vector<AttitudeRule>> loadAttitudes(const std::filesystem::path& base, std::string_view programSha);
+void write(const std::filesystem::path& base, std::string_view programSha, const Globals& globals, const std::vector<AttitudeRule>& attitudes);
 
 }

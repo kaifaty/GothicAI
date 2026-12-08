@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <chrono>
 #include <stdexcept>
+#include <string_view>
 #include <cstdlib>
 
 #include "graphics/mesh/submesh/packedmesh.h"
@@ -36,6 +37,10 @@ const float DynamicWorld::worldHeight = 20000; //TODO: remove
 
 namespace {
 constexpr uint32_t waterMask     = 1u << DynamicWorld::C_Water;
+const bool npcPairBoundsFirst = [] {
+  const auto* value = std::getenv("OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST");
+  return value==nullptr || std::string_view(value)!="0";
+  }();
 
 
 DynamicWorld::RayLandResult toResult(const CollisionWorld::QueryResult& hit, const Tempest::Vec3& to) {
@@ -183,10 +188,99 @@ struct DynamicWorld::ItemTrace {
   };
 
 struct DynamicWorld::WorldBodies {
+  struct WaterGrid {
+    bool               valid = false;
+    float              minX = 0.f, maxX = 0.f, minZ = 0.f, maxZ = 0.f;
+    float              invCell = 0.f;
+    int32_t            w = 0, h = 0;
+    std::vector<float> maxY;
+
+    void build(const PhysicVbo& mesh) {
+      const size_t n = mesh.triangleCount();
+      if(n==0)
+        return;
+      float loX = std::numeric_limits<float>::infinity(), hiX = -loX;
+      float loZ = std::numeric_limits<float>::infinity(), hiZ = -loZ;
+      JPH::Vec3 v[3];
+      bool any = false;
+      for(size_t i=0; i<n; ++i) {
+        if(!mesh.triangleVertices(uint32_t(i),v))
+          continue;
+        for(int k=0; k<3; ++k) {
+          const float x = v[k].GetX()*100.f;
+          const float z = v[k].GetZ()*100.f;
+          if(!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(v[k].GetY()))
+            continue;
+          loX = std::min(loX,x); hiX = std::max(hiX,x);
+          loZ = std::min(loZ,z); hiZ = std::max(hiZ,z);
+          any = true;
+          }
+        }
+      if(!any)
+        return;
+      minX = loX - 50.f; maxX = hiX + 50.f;
+      minZ = loZ - 50.f; maxZ = hiZ + 50.f;
+      const float spanX = std::max(maxX - minX, 1.f);
+      const float spanZ = std::max(maxZ - minZ, 1.f);
+      float cell = 800.f; // 8 m cells
+      if(spanX/cell > 512.f || spanZ/cell > 512.f)
+        cell = std::max(spanX,spanZ)/512.f;
+      invCell = 1.f/cell;
+      w = std::max(1, int32_t(std::ceil(spanX*invCell)));
+      h = std::max(1, int32_t(std::ceil(spanZ*invCell)));
+      maxY.assign(size_t(w)*size_t(h), -std::numeric_limits<float>::infinity());
+      for(size_t i=0; i<n; ++i) {
+        if(!mesh.triangleVertices(uint32_t(i),v))
+          continue;
+        const float x0 = std::min({v[0].GetX(),v[1].GetX(),v[2].GetX()})*100.f - 5.f;
+        const float x1 = std::max({v[0].GetX(),v[1].GetX(),v[2].GetX()})*100.f + 5.f;
+        const float z0 = std::min({v[0].GetZ(),v[1].GetZ(),v[2].GetZ()})*100.f - 5.f;
+        const float z1 = std::max({v[0].GetZ(),v[1].GetZ(),v[2].GetZ()})*100.f + 5.f;
+        const float y1 = std::max({v[0].GetY(),v[1].GetY(),v[2].GetY()})*100.f + 5.f;
+        if(!std::isfinite(x0) || !std::isfinite(x1) || !std::isfinite(z0) || !std::isfinite(z1) || !std::isfinite(y1))
+          continue;
+        const int32_t ix0 = std::clamp(int32_t(std::floor((x0-minX)*invCell)), 0, w-1);
+        const int32_t ix1 = std::clamp(int32_t(std::floor((x1-minX)*invCell)), 0, w-1);
+        const int32_t iz0 = std::clamp(int32_t(std::floor((z0-minZ)*invCell)), 0, h-1);
+        const int32_t iz1 = std::clamp(int32_t(std::floor((z1-minZ)*invCell)), 0, h-1);
+        for(int32_t iz=iz0; iz<=iz1; ++iz) {
+          float* row = maxY.data() + size_t(iz)*size_t(w);
+          for(int32_t ix=ix0; ix<=ix1; ++ix)
+            row[ix] = std::max(row[ix], y1);
+          }
+        }
+      valid = true;
+      }
+
+    bool mayHit(float x, float z, float minY) const {
+      if(!valid)
+        return true;
+      if(x<minX || x>maxX || z<minZ || z>maxZ)
+        return false;
+      const int32_t ix = std::clamp(int32_t(std::floor((x-minX)*invCell)), 0, w-1);
+      const int32_t iz = std::clamp(int32_t(std::floor((z-minZ)*invCell)), 0, h-1);
+      return maxY[size_t(iz)*size_t(w)+size_t(ix)] >= minY;
+      }
+    };
+
   std::vector<JPH::Vec3>                        clothVertices;
   std::unique_ptr<CollisionWorld::CollisionBody> landscape;
   std::unique_ptr<CollisionWorld::CollisionBody> water;
   std::unique_ptr<CollisionWorld::CollisionBody> originalCloth;
+  WaterGrid                                     waterGrid;
+  bool                                          windSettingsDirty = true;
+  uint64_t                                      windPeriodMs = 0;
+  bool                                          windEnabled = false;
+  void onSettingsChanged() { windSettingsDirty = true; }
+  void refreshWindSettings() {
+    if(!windSettingsDirty)
+      return;
+    const float cycle = Settings::getF("ENGINE","zWindCycleTime")+
+                        Settings::getF("ENGINE","zWindCycleTimeVar");
+    windPeriodMs = std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
+    windEnabled  = Settings::getI("ENGINE","zWindEnabled")!=0;
+    windSettingsDirty = false;
+    }
   };
 
 DynamicWorld::DynamicWorld(PhysicsHost* owner, const asset::WorldMesh& worldMesh, const asset::WorldMesh* originalCloth)
@@ -253,6 +347,8 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
 
   if(statics->waterShape!=nullptr) {
     bodies->water = world->addCollisionBody(statics->waterShape,mt,0,C_Water,false,true,statics->water.get());
+    if(statics->water!=nullptr)
+      bodies->waterGrid.build(*statics->water);
     JPH::Vec3 min, max;
     bodies->water->getAabb(min,max);
     bbox[0] = JPH::Vec3::sMin(bbox[0],min);
@@ -260,11 +356,13 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
     }
 
   world->setBBox(bbox[0],bbox[1]);
-  npcList   .reset(new NpcBodyList(*this));
+  npcList   .reset(new NpcBodyList(*this,npcPairBoundsFirst));
   bulletList.reset(new BulletsList(*this));
   bboxList  .reset(new BBoxList   (*this));
 
   if(owner!=nullptr) {
+    if(Settings::exists())
+      Settings::inst().onSettingsChanged.bind(bodies.get(),&WorldBodies::onSettingsChanged);
     world->setItemWakeCallback([owner](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t budget) {
       return owner->wakeItems(min,max,budget);
       });
@@ -275,6 +373,8 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
   }
 
 DynamicWorld::~DynamicWorld(){
+  if(bodies!=nullptr && Settings::exists())
+    Settings::inst().onSettingsChanged.ubind(bodies.get(),&WorldBodies::onSettingsChanged);
   for(auto* body:movableVobs->bodies)
     body->movableOwner = nullptr;
   }
@@ -329,10 +429,16 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
   }
 
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight, uint32_t solidMask) const {
+  RayWaterResult ret;
+  ret.wdepth = -std::numeric_limits<float>::infinity();
+  ret.hasCol = false;
+  if(bodies->water==nullptr)
+    return ret;
   const auto sFrom = from-Tempest::Vec3(0,stepHeight,0);
+  if(from.x==to.x && from.z==to.z && !bodies->waterGrid.mayHit(from.x,from.z,std::min(sFrom.y,to.y)))
+    return ret;
   const auto hit = world->rayCast(sFrom,to,waterMask,false);
 
-  RayWaterResult ret;
   if(hit.hasHit) {
     const float waterY = hit.point.y;
     const auto cave=world->rayCast(from,Tempest::Vec3(to.x,std::max(waterY,from.y),to.z),
@@ -347,8 +453,6 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
     return ret;
     }
 
-  ret.wdepth = -std::numeric_limits<float>::infinity();
-  ret.hasCol = false;
   return ret;
   }
 
@@ -445,7 +549,7 @@ float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3
   }
 
 DynamicWorld::NpcItem DynamicWorld::addGhostObj(const Skeleton* src) {
-  Tempest::Vec3 min={0,0,0}, max={0,0,0};
+  Tempest::Vec3 min={-35.f,0.f,-35.f}, max={35.f,180.f,35.f};
   if(src != nullptr) {
     min = src->bboxCol[0];
     max = src->bboxCol[1];
@@ -702,41 +806,67 @@ std::vector<DynamicWorld::RagdollSupport> DynamicWorld::ragdollSupports(const Ra
   return result;
   }
 
-void DynamicWorld::tick(uint64_t dt) {
+void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
   if(host!=nullptr) {
     world->setBodyImpactEnabled(Settings::physicsFlags().bodyImpactDamage);
-    const float cycle=Settings::getF("ENGINE","zWindCycleTime")+
-                      Settings::getF("ENGINE","zWindCycleTimeVar");
-    const uint64_t period=std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
-    clothWorld->setWind(WorldWind::sample(host->tickCount(),period,
-                                        Settings::getI("ENGINE","zWindEnabled")!=0));
+    bodies->refreshWindSettings();
+    clothWorld->setWind(WorldWind::sample(host->tickCount(),bodies->windPeriodMs,bodies->windEnabled));
     }
   npcList   ->tickAabbs();
   bulletList->tick(dt);
   if(itemTrace && itemTrace->enabled) itemTrace->sample(*world,true);
-  world     ->tick(dt);
+  world     ->tick(dt,deferCloth);
   if(itemTrace && itemTrace->enabled) itemTrace->sample(*world,false);
   {
     FrameProfile::Scope timing(FrameProfile::Zone::Destruction);
-    for(auto* obj:movableVobs->bodies)
-      if(movableVobs->enabled || obj->className=="fence" || obj->pose->broken) {
-        if(obj->pendingBreak) breakMovableVob(*obj); else if(obj->pose->broken) breakRemnants(*obj);
-        syncMovableVob(*obj);
-        cleanupFragments(*obj);
-        syncFragments(*obj);
+    if(world->activeRigidBodyCount()!=0) {
+      world->visitActiveBodies([&](CollisionWorld::CollisionBody& body) {
+        if(body.ptrType()==P_MovableVob && body.payload()!=nullptr) {
+          auto* obj = static_cast<BodyData*>(body.payload());
+          if(obj->movableOwner==movableVobs.get())
+            movableVobs->track(*obj);
+          }
+        });
+      }
+    auto& tracked = movableVobs->tracked;
+    if(!tracked.empty()) {
+      if(tracked.size()>1) {
+        std::sort(tracked.begin(),tracked.end(),[](const BodyData* a, const BodyData* b) {
+          return a->movableOrderIndex < b->movableOrderIndex;
+          });
         }
+      for(size_t i=0; i<tracked.size(); ) {
+        auto* obj = tracked[i];
+        if(movableVobs->enabled || obj->className=="fence" || obj->pose->broken) {
+          if(obj->pendingBreak) breakMovableVob(*obj); else if(obj->pose->broken) breakRemnants(*obj);
+          syncMovableVob(*obj);
+          cleanupFragments(*obj);
+          syncFragments(*obj);
+          }
+        if(!obj->pendingBreak && !obj->pose->broken && obj->wasSleeping && obj->fragments.empty()) {
+          obj->inTracked = false;
+          tracked[i] = tracked.back();
+          tracked.pop_back();
+          } else {
+          ++i;
+          }
+        }
+      }
     }
   // NPC walking runs before native body integration. Finish only the motion
   // of an already accepted moving support against the integrated world.
   // onMove may thaw a frozen entry, so collect pointers before updating them.
-  std::vector<Npc*> riders;
-  for(const auto* records:{&npcList->body,&npcList->frozen})
-    for(const auto& record:*records)
-      if(record.body!=nullptr && record.body->virtualCharacter!=nullptr)
-        if(auto* npc=record.body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
-          riders.push_back(npc);
-  for(auto* npc:riders)
-    host->finishNpcSupport(*npc,dt);
+  if(host!=nullptr && world->hasDynamicCharacterSupport()) {
+    std::vector<Npc*> riders;
+    for(const auto* records:{&npcList->body,&npcList->frozen})
+      for(const auto& record:*records)
+        if(record.body!=nullptr && record.body->virtualCharacter!=nullptr &&
+           record.body->virtualCharacter->hasDynamicSupport())
+          if(auto* npc=record.body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
+            riders.push_back(npc);
+    for(auto* npc:riders)
+      host->finishNpcSupport(*npc,dt);
+    }
   }
 
 std::unique_ptr<Ragdoll> DynamicWorld::createRagdoll(const Skeleton& skeleton, const HitZones& zones,
@@ -754,6 +884,37 @@ std::unique_ptr<Ragdoll> DynamicWorld::createKinematicBody(const Skeleton& skele
 
 DynamicWorld::PhysicsStats DynamicWorld::physicsStats() const {
   return {world->stepMilliseconds(),world->bodyCount(),world->rayCount()};
+  }
+
+uint64_t DynamicWorld::geometryEpoch() const {
+  return world->geometryEpoch();
+  }
+
+uint64_t DynamicWorld::landscapeStaticEpoch() const {
+  return world->landscapeStaticEpoch();
+  }
+
+bool DynamicWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float z) const {
+  return world->overlapsMovedLandscape(x,yTop,yBot,z);
+  }
+
+void DynamicWorld::finishCloth() {
+  if(world!=nullptr)
+    world->finishCloth();
+  }
+
+uint64_t DynamicWorld::windPeriodMs() const {
+  bodies->refreshWindSettings();
+  return bodies->windPeriodMs;
+  }
+
+bool DynamicWorld::windEnabled() const {
+  bodies->refreshWindSettings();
+  return bodies->windEnabled;
+  }
+
+void DynamicWorld::setReadOnlyQueries(bool enabled, bool parallel) {
+  world->setReadOnlyQueries(enabled,parallel);
   }
 
 DynamicWorld::BodyDigest DynamicWorld::bodyDigest() const {
@@ -959,19 +1120,20 @@ bool DynamicWorld::NpcBodyList::hiddenByReplay(const NpcBody& b) const {
   }
 
 bool DynamicWorld::NpcBodyList::hasCollision(const NpcBody& a, const NpcBody& b, Tempest::Vec3& normal, float& colDepth) const {
-    if((a.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*a.toNpc())) ||
-       (b.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*b.toNpc())))
-      return false;
-    const float objMaxRXZ = a.maxRXZ + b.maxRXZ;
-    const float objMaxRY  = a.maxRY  + b.maxRY;
-
-    if((Tempest::Vec2(a.pos.x,a.pos.z)-Tempest::Vec2(b.pos.x,b.pos.z)).quadLength() > objMaxRXZ*objMaxRXZ)
-      return false;
-
-    if(std::abs(a.pos.y-b.pos.y) > objMaxRY)
-      return false;
-
-    if(&a==&b)
+    if(a.walk || b.walk)
+      return false; // Confirmed graph movement is excluded by graphPair below.
+    const auto graphPair = [&] {
+      return (a.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*a.toNpc())) ||
+             (b.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*b.toNpc()));
+      };
+    const auto separated = [&] {
+      const float objMaxRXZ = a.maxRXZ + b.maxRXZ;
+      const float objMaxRY  = a.maxRY  + b.maxRY;
+      return (Tempest::Vec2(a.pos.x,a.pos.z)-Tempest::Vec2(b.pos.x,b.pos.z)).quadLength() > objMaxRXZ*objMaxRXZ ||
+             std::abs(a.pos.y-b.pos.y) > objMaxRY || &a==&b;
+      };
+    // Most pairs in the active body list are far apart. Reject them before asking the game about locomotion.
+    if(npcPairBoundsFirst ? (separated() || graphPair()) : (graphPair() || separated()))
       return false;
 
     const float acos = std::cos(a.angle), asin = std::sin(a.angle);
@@ -995,7 +1157,7 @@ bool DynamicWorld::NpcBodyList::hasCollision(const NpcBody& a, const NpcBody& b,
     return false;
     }
 
-bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out) {
+bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out, bool worldEmpty) {
   bool ret = false;
 
   out.normal = Tempest::Vec3();
@@ -1017,7 +1179,7 @@ bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out) {
           -Tempest::Vec3::dotProduct(out.bodyImpactVelocity-velocity*.001f,normal));
       };
     }
-  if(it.obj->shape!=nullptr && world->hasCollision(it.obj->shape.GetPtr(),it.obj->centerPosition(),out.normal,out.vob,contact)) {
+  if(!worldEmpty && it.obj->shape!=nullptr && world->hasCollision(it.obj->shape.GetPtr(),it.obj->centerPosition(),out.normal,out.vob,contact)) {
     out.landCol = true;
     ret = true;
     }

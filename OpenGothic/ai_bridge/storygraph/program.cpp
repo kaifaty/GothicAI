@@ -1,7 +1,6 @@
 #include "program.h"
 
 #include "bytecode.h"
-#include "textcodec.h"
 #include "vocab.h"
 
 #include "daedalus/script.h"
@@ -193,13 +192,13 @@ class Builder final {
           case DaedalusDataType::INSTANCE:
             return ex::inst(sym.name());
           default:
-            fail("constant " + sym.name() + " of type " + std::to_string(int(sym.type())));
-            return ex::unknown("constant " + sym.name());
+            fail("constant " + ident(sym.name()) + " of type " + std::to_string(int(sym.type())));
+            return ex::unknown("constant " + ident(sym.name()));
           }
         }
       if(sym.is_member()) {
         if(inst==nullptr) {
-          fail("member " + sym.name() + " without an instance");
+          fail("member " + ident(sym.name()) + " without an instance");
           return ex::unknown("no instance");
           }
         auto        name = memberName(sym.name());
@@ -215,7 +214,7 @@ class Builder final {
       if(sym.type()==DaedalusDataType::INSTANCE)
         return ex::inst(sym.name());
       if(sym.type()==DaedalusDataType::FLOAT)
-        fail("float variable " + sym.name());
+        fail("float variable " + ident(sym.name()));
       return ex::var(sym.name(), index);  // a global, or a static local FN.NAME
       }
 
@@ -321,7 +320,8 @@ class Builder final {
                 if(auto* r = script.find_symbol_by_index(uint32_t(a->value)))
                   a = ex::sym(r->name());
               }
-            auto call = op.op==DaedalusOpcode::BE ? ex::call(callee->name(), std::move(args))
+            const auto encoding = callee->name()=="AI_OUTPUT" ? std::optional{code.textEncoding} : std::nullopt;
+            auto call = op.op==DaedalusOpcode::BE ? ex::call(callee->name(), std::move(args), encoding)
                                                   : ex::fn  (callee->name(), std::move(args));
             Draft d;
             d.step.kind = Step::Call;
@@ -452,10 +452,10 @@ void describe(const std::vector<Step>& steps, const std::string& indent, std::st
         break;
       case Step::Say:
         out += indent + (s.hero ? "other" : "self") + " says " +
-               (s.line.empty() ? "\"" + TextCodec::toUtf8(s.text) + "\"" : s.line) + "\n";
+               (s.line.empty() ? "\"" + s.text + "\"" : s.line) + "\n";
         break;
       case Step::Choice:
-        out += indent + "choice " + s.id + " \"" + TextCodec::toUtf8(s.text) + "\"\n";
+        out += indent + "choice " + s.id + " \"" + s.text + "\"\n";
         describe(s.then, indent + "  ", out);
         break;
       case Step::ClearChoices:

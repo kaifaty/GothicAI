@@ -1,5 +1,5 @@
 #include "triggerscript.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 
 #include "asset/worldtypes.h"
 #include <Tempest/Log>
@@ -13,7 +13,7 @@ TriggerScript::TriggerScript(Vob* parent, World &world, const asset::VTriggerScr
 
 void TriggerScript::onTrigger(const TriggerEvent &) {
   try {
-    world.script().invokeWorldTrigger(function);
+    world.rules().invokeWorldTrigger(function);
     }
   catch(const std::exception& e){
     Tempest::Log::e("exception in trigger-script: ",e.what());

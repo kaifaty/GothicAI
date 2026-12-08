@@ -12,6 +12,7 @@
 #include <random>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 
 #include <Tempest/Matrix4x4>
@@ -24,6 +25,7 @@
 #include "game/aiouputpipe.h"
 #include "game/constants.h"
 #include "game/scripttypes.h"
+#include "game/storyscripthost.h"
 #include "game/gamerules.h"
 #include "game/gothicguildtraits.h"
 #include "game/questlog.h"
@@ -35,11 +37,13 @@
 #include "game/routinedefinitionruntime.h"
 #include "game/npcdefinitionruntime.h"
 #include "game/activitydefinitionruntime.h"
+#include "modkit/rpg_effects.h"
 #include "world/npcactivityprobe.h"
 #include "asset/worldtypes.h"
 #include "storygraph/nativeexec.h"
 
 namespace storygraph { struct Program; struct Value; }
+namespace modkit { class ContentRegistry; struct QuestRuntimeState; struct StringEntryDef; struct TradeDef; }
 
 class GameSession;
 class GameStoryExternals;
@@ -51,9 +55,7 @@ class ParticleFx;
 class Serialize;
 class Gothic;
 
-namespace storygraph { using StoryArgument = std::variant<int32_t,float,std::string,Npc*>; }
-
-class GameScript final : public GameRules {
+class GameScript final : public GameRules, public IStoryScriptHost {
   public:
     GameScript(GameSession &owner);
     ~GameScript() override;
@@ -62,19 +64,24 @@ class GameScript final : public GameRules {
     using PerDist = ::PerDist;
     using PhysicalSpell = ::PhysicalSpell;
 
-    using SymbolKind = ScriptSymbolCatalog::Kind;
+    using SymbolKind = ::StorySymbolKind;
 
-    std::optional<int32_t>    globalIntSymbol(std::string_view name) const;
-    std::string_view          stringSymbol(std::string_view name, std::string_view fallback) const;
-    bool                      isPartyMember(const Npc& npc);
-    std::optional<bool>       queryNpcKnowsInfo(const Npc& npc, std::string_view name);
-    std::optional<std::string> itemNameForQuery(size_t instance);
-    std::optional<int32_t>     intConstant(std::string_view name) const;
-    std::optional<uint32_t>    findItemInstance(std::string_view name) const;
-    bool                      setGlobalIntSymbol(std::string_view name, int32_t value);
-    void                      setPartyMember(Npc& npc, bool active);
-    bool                      markNpcInfoKnown(const Npc& npc, std::string_view name);
-    void                      endDirectorDialog(Npc& npc);
+    IStoryScriptHost*       storyHost() override { return this; }
+    const IStoryScriptHost* storyHost() const override { return this; }
+
+    std::optional<int32_t>    globalIntSymbol(std::string_view name) const override;
+    std::string_view          stringSymbol(std::string_view name, std::string_view fallback) const override;
+    bool                      isPartyMember(const Npc& npc) override;
+    std::optional<bool>       queryNpcKnowsInfo(const Npc& npc, std::string_view name) override;
+    std::optional<std::string> itemNameForQuery(size_t instance) override;
+    std::optional<int32_t>     itemValueForQuery(size_t instance) const override;
+    std::optional<int32_t>     intConstant(std::string_view name) const override;
+    std::optional<uint32_t>    findItemInstance(std::string_view name) const override;
+    bool                      setGlobalIntSymbol(std::string_view name, int32_t value) override;
+    void                      setPartyMember(Npc& npc, bool active) override;
+    bool                      markNpcInfoKnown(const Npc& npc, std::string_view name) override;
+    void                      endDirectorDialog(Npc& npc) override;
+    void                      applyStartupPlacementOverrides(World& wrld);
 
     std::string_view symbolName(size_t id) override;
     ScriptFn         findFunction(std::string_view name) override;
@@ -90,7 +97,7 @@ class GameScript final : public GameRules {
     std::array<int32_t,3> storyNpcTypes() override;
     size_t           scriptStatePayloadSize() const override;
 
-    DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask) override;
+    DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll=-1) override;
     float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) override;
     DamageValue damageFall(Npc& npc, float speed) override;
     int32_t vanillaChance(int32_t hitChance, float distance) override;
@@ -102,7 +109,7 @@ class GameScript final : public GameRules {
     bool         hasSymbolName(std::string_view fn);
     void         runStartup(std::string_view fn);
     void         runWorldInit(std::string_view fn);
-    void         invokeWorldTrigger(std::string_view fn);
+    void         invokeWorldTrigger(std::string_view fn) override;
 
     auto         createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> override;
     uint32_t     initializeInstanceNpc(const std::shared_ptr<NpcRecord>& npc, size_t instance) override;
@@ -114,14 +121,21 @@ class GameScript final : public GameRules {
     Npc*         findNpc(NpcRecord* npc) override;
     auto         createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
     auto         createItem(size_t instance) -> std::shared_ptr<ItemRecord> override;
-    auto         createItemForQuery(size_t instance) -> std::shared_ptr<ItemRecord>;
+    auto         createItemForQuery(size_t instance) -> std::shared_ptr<ItemRecord> override;
+    void         registerStockItems(modkit::ContentRegistry& registry) const;
+    void         registerStockSpells(modkit::ContentRegistry& registry) const;
+    void         registerStockStatuses(modkit::ContentRegistry& registry) const;
     auto         loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
     void         attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override;
     void         initializeInstanceItem(const std::shared_ptr<daedalus::IItem>& item, size_t instance);
-    bool         exchangeNpcRoutine(Npc& npc, std::string_view name);
+    bool         exchangeNpcRoutine(Npc& npc, std::string_view name) override;
     void         resetVarPointers();
 
     void         initDialogs();
+    void         refreshPatchedContent(const modkit::ContentRegistry& registry);
+    void         refreshPatchedDialogs(const modkit::ContentRegistry& registry);
+    bool         hasPatchedOutputUnit(std::string_view key) const override;
+    bool         hasPatchedTradeFunction(std::string_view upperFn) const;
     void         saveQuests(Serialize& fout);
     void         loadQuests(Serialize& fin);
     void         saveBennetProgress(Serialize& fout) const;
@@ -132,51 +146,55 @@ class GameScript final : public GameRules {
     void         savePerc(Serialize& fout);
     void         loadPerc(Serialize& fin);
 
-    bool         usesVerifiedNpcProgram() const { return nativeRoutineProgram; }
+    bool         usesVerifiedNpcProgram() const override { return nativeRoutineProgram; }
+    std::string_view stockGameSha256() const override;
     bool         ownsNativeBennetProgram(uint32_t function) const;
     // The caller binds the ambient NPC context for stock dialogs.
-    bool         invokeStockProgram(uint32_t id, int32_t& result, bool* failed = nullptr);
-    const storygraph::Program* preparedStockProgram(uint32_t id);
-    std::string_view storyProgramName(uint32_t id);
-    std::string_view storySymbolName(uint32_t id);
-    std::optional<int32_t> storySymbolIndex(std::string_view name);
-    std::optional<SymbolKind> storySymbolKind(std::string_view name);
-    std::optional<uint32_t> storyScriptFunctionId(std::string_view name);
-    bool storySlotWritable(std::string_view name);
-    std::string addStoryVariable(std::string_view name, int32_t first);
-    Npc* directorNpc(std::string_view name);
-    std::optional<uint32_t> storyNpcId(std::string_view name);
-    std::string_view storyNpcName(uint32_t id);
-    std::string_view storyItemName(uint32_t id);
-    std::vector<std::string_view> storyRoutineVariants(int32_t npcId) const;
-    std::optional<storygraph::NativeFunction> storyFunction(std::string_view name);
-    std::unique_ptr<storygraph::NativeExecutionHost> makeStoryHost(Npc* self, Npc* other, bool effects = false);
+    bool         invokeStockProgram(uint32_t id, int32_t& result, bool* failed = nullptr) override;
+    const storygraph::Program* preparedStockProgram(uint32_t id) override;
+    std::string_view storyProgramName(uint32_t id) override;
+    std::string_view storySymbolName(uint32_t id) override;
+    std::optional<int32_t> storySymbolIndex(std::string_view name) override;
+    std::optional<SymbolKind> storySymbolKind(std::string_view name) override;
+    std::optional<uint32_t> storyScriptFunctionId(std::string_view name) override;
+    bool storySlotWritable(std::string_view name) override;
+    std::string addStoryVariable(std::string_view name, int32_t first) override;
+    Npc* directorNpc(std::string_view name) override;
+    std::optional<uint32_t> storyNpcId(std::string_view name) override;
+    std::string_view storyNpcName(uint32_t id) override;
+    std::string_view storyItemName(uint32_t id) override;
+    std::vector<std::string_view> storyRoutineVariants(int32_t npcId) const override;
+    std::optional<storygraph::NativeFunction> storyFunction(std::string_view name) override;
+    std::unique_ptr<storygraph::NativeExecutionHost> makeStoryHost(Npc* self, Npc* other, bool effects = false) override;
     std::string checkStoryProgram(const storygraph::Program& program, size_t arguments = 0, bool choices = false,
-                                  bool effects = true);
+                                  bool effects = true) override;
     storygraph::NativeInterpreter::Result runStoryProgram(const storygraph::Program& program, Npc* self, Npc* other,
       bool effects = true, std::function<std::string(const std::string&,const std::string&)> ownLine = {},
-      std::function<bool(const storygraph::Step&)> choices = {}, const std::vector<storygraph::NativeValue>& args = {});
+      std::function<bool(const storygraph::Step&)> choices = {}, const std::vector<storygraph::NativeValue>& args = {}) override;
     storygraph::NativeInterpreter::Result callStoryFunction(std::string_view name, Npc* self, Npc* other,
-      const std::vector<storygraph::StoryArgument>& args = {});
+      const std::vector<storygraph::StoryArgument>& args = {}) override;
     // symbols of ours: the AI director's story variables and npc's
     inline auto& ownSymbols() { return own; }
+    std::optional<DirectorSymbolInfo> findDirectorSymbol(std::string_view name) const override;
+    std::optional<int32_t>            directorIntValue(std::string_view name) const override;
+    bool                              setDirectorIntValue(std::string_view name, int32_t value) override;
     bool loadDirectorState(Serialize& fin);
-    std::optional<uint32_t> addDirectorNpcSymbol(std::string_view name, std::string_view like, std::string& why);
+    std::optional<uint32_t> addDirectorNpcSymbol(std::string_view name, std::string_view like, std::string& why) override;
 
-    struct DirectorNpcLook {
-      std::string head;
-      int32_t     gender = 0, face = 0, skin = 0, armor = -1;
-      };
-    bool hasDirectorNpcVisual() const;
+    using DirectorNpcLook = ::DirectorNpcLook;
+    bool hasDirectorNpcVisual() const override;
     void setupDirectorNpcEquipment(Npc& npc, const DirectorNpcLook* look,
-                                   std::span<const std::pair<uint32_t,int32_t>> items);
+                                   std::span<const std::pair<uint32_t,int32_t>> items) override;
 
-    auto         questLog() const -> const QuestLog&;
+    auto         questLog() const -> const QuestLog& override;
+    void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
+    modkit::IScriptSymbolBridge& scriptBridge() { return symbolBridge; }
+    bool         openModDocument(const modkit::DocumentOpenSpec& spec);
 
     const World& world() const;
     World&       world();
     uint64_t     tickCount() const;
-    void         tick(uint64_t dt);
+    void         tick(uint64_t dt) override;
 
     // Draws for `actor` come from its own stream when the test bench isolated it; everything
     // else (and every NPC by default) shares randGen in tick order.
@@ -217,20 +235,23 @@ class GameScript final : public GameRules {
 
     // the hero has heard this dialog of the npc's, as when it is played (Npc_KnowsInfo)
     void                        setNpcInfoKnown(const NpcRecord& npc, const daedalus::IInfo& info);
-    bool                        doesNpcKnowInfo(const NpcRecord& npc, size_t infoInstance) const;
-    std::pair<Npc*,Npc*>         storyActors();
-    std::string_view            storyDialogName(uint32_t info) const;
-    std::optional<uint32_t>      storyDialogFunction(std::string_view name, bool condition = false) const;
+    bool                        doesNpcKnowInfo(const NpcRecord& npc, size_t infoInstance) const override;
+    std::pair<Npc*,Npc*>         storyActors() override;
+    std::string_view            storyDialogName(uint32_t info) const override;
+    std::optional<uint32_t>      storyDialogFunction(std::string_view name, bool condition = false) const override;
     size_t                      findSymbolIndex(std::string_view s) override;
 
     const AiState&              aiState  (ScriptFn id) override;
     const SpellRecord&          spellDesc(int32_t splId) override;
     const VisualFx*             spellVfx (int32_t splId) override;
     PhysicalSpell              physicalSpell(int32_t splId) const override;
+    std::string_view           spellTag(int32_t splId) const override;
+    int32_t                     directRuneManaCost(int32_t splId) override;
 
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<DlgChoice> override;
-    auto updateDialog (const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice>;
+    auto updateDialog (const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice> override;
     void exec(const DlgChoice &dlg, Npc &player, Npc &npc);
+    void execDialog(const DlgChoice &dlg, Npc &player, Npc &npc) override { exec(dlg, player, npc); }
 
     void  printCannotUseError         (Npc &npc, int32_t atr, int32_t nValue) override;
     void  printCannotCastError        (Npc &npc, int32_t plM, int32_t itM) override;
@@ -245,6 +266,8 @@ class GameScript final : public GameRules {
     void invokeState(const std::shared_ptr<NpcRecord>& hnpc, const std::shared_ptr<NpcRecord>& hother, const char* name) override;
     int  invokeState(Npc* npc, Npc* other, Npc *victim, ScriptFn fn) override;
     void invokeItem (Npc* npc, ScriptFn fn) override;
+    void onUseItem  (Npc& npc, Item& it) override;
+    void onEquipItem(Npc& npc, Item& it, bool equip) override;
     int  invokeMana (Npc& npc, Npc* target, int mana) override;
     int  invokeManaRelease (Npc& npc, Npc* target, int mana) override;
     void invokeSpell(Npc& npc, Npc *target, Item&  fn) override;
@@ -264,20 +287,27 @@ class GameScript final : public GameRules {
     bool isUnconscious(const Npc &pl) override;
     bool isTalk       (const Npc &pl) override;
     bool isAttack     (const Npc &pl) const override;
+    bool usesAiStateStatus() const override { return true; }
     // the npc's important dialogs count as told to the player: it will not stop him to talk (test helper)
-    void skipImportantInfos(Npc& npc, Npc& pl);
+    void skipImportantInfos(Npc& npc, Npc& pl) override;
 
     std::string_view spellCastAnim(Npc& npc, Item&  fn) override;
     std::string_view messageFromSvm(std::string_view id,int voice) const override;
-    std::string_view messageByName (std::string_view id) const;
+    std::string_view originalMessageName(std::string_view id) const override;
+    std::string_view messageByName (std::string_view id) const override;
+    std::string      resolveOutputAudioCue(std::string_view outputname) const;
     uint32_t         messageTime   (std::string_view id) const override;
 
     void     printNothingToGet() override;
     float    tradeValueMultiplier() const override { return tradeValMult; }
     void     useInteractive(const std::shared_ptr<NpcRecord>& hnpc, std::string_view func) override;
-    Attitude guildAttitude(const Npc& p0,const Npc& p1) const;
+    Attitude guildAttitude(const Npc& p0,const Npc& p1) const override;
     Attitude personAttitude(const Npc& p0,const Npc& p1) const override;
     bool     isFriendlyFire(const Npc& src, const Npc& dst) const override;
+    bool     isGuildWolf(uint32_t guild) const override;
+    bool     isHumanGuild(uint32_t guild) const override;
+    bool     isBanditGuild(uint32_t guild) const override;
+    std::string_view guildName(uint32_t guild) const override;
 
     BodyState schemeToBodystate(std::string_view sc) override;
 
@@ -286,9 +316,10 @@ class GameScript final : public GameRules {
     StartupFloor& startupFloor() { return floorDefer; }
 
     const ActivityEvents::Record* eventActivity(ScriptFn init) override;
-    std::vector<std::string_view> eventActivityNames();
+    std::vector<std::string_view> eventActivityNames() override;
     void         runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) override;
     bool         routineTimerDue(const Npc& npc, ScriptFn loop) const override;
+    std::optional<gtime> monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const override;
 
     // The scheduler checks these windows in order; the society export preserves that order.
     static constexpr const char* monsterScheduler = "ZS_MM_ALLSCHEDULER";
@@ -414,15 +445,8 @@ class GameScript final : public GameRules {
     void beliarWeaponSpecialDamage(const std::shared_ptr<daedalus::INpc>& attacker, const std::shared_ptr<daedalus::INpc>& defender);
     bool hasReadiedBeliarWeapon();
     bool isBeliarWeaponItem(const std::shared_ptr<daedalus::IItem>& weapon);
-    bool usesNativeShrinkSpell(const Item* item) const;
-    int runShrinkMana(Npc& caster, int mana, bool release);
-    void castShrink(Npc& caster, Npc* target);
-    CollideMask runStockSpellCollision(Npc& target, Npc& caster, int32_t spellId);
-    std::optional<int> runStockSpellMana(Npc& caster, int mana);
-    std::optional<int> runSpecialSpellMana(Npc& caster, int spell, int mana);
-    bool runStockSpellCast(Npc& caster, std::string_view function, int32_t level);
-    bool runStockTeleportCast(const std::shared_ptr<daedalus::INpc>& actor, std::string_view function);
     void assessMagic(Npc& npc);
+    static bool hasScriptedMagicState(int32_t spellId) noexcept;
     void givePlayerXp(int32_t amount);
     bool monsterRoutineWindowActive(const Npc& npc, const MonsterRoutineWindow& window);
     void enableMonsterRoutinePerceptions(Npc& npc);
@@ -448,6 +472,7 @@ class GameScript final : public GameRules {
       uint32_t minStateTime = 0;
       RoutineWake wake = RoutineWake::Timer;
       bool enters = false;
+      const MonsterRoutineWindow* monsterWindow = nullptr;
       };
     void refreshNpcAtInsert(Npc& npc);
     void loadNativeNpcDeath();
@@ -482,6 +507,7 @@ class GameScript final : public GameRules {
     bool invokeNpcHelper(const std::shared_ptr<daedalus::INpc>& npc,uint32_t function,
                          std::span<const NpcHelperDefinitions::Value> args);
     bool startHotkeyPotion(Npc& pl, bool mana);
+    bool useInstantHotkeyPotion(Npc& pl, bool mana, std::string_view emptyMsg, std::string_view fullMsg);
 
     struct GlobalOutput : AiOuputPipe {
       explicit GlobalOutput(GameScript& owner):owner(owner){}
@@ -540,8 +566,6 @@ class GameScript final : public GameRules {
     void runStockHeroEquipDenial(bool player, int32_t attribute, int32_t required);
     void runStockHeroCastDenial(bool player, int32_t requiredCircle, int32_t actualCircle);
     void runStockHeroWeaponPenalty();
-    auto stockHeroMap() -> int32_t;
-    void runStockPotionHotkey(bool mana);
 
     bool aiOutput   (Npc &from, std::string_view name, bool overlay);
     bool aiOutputSvm(Npc &from, std::string_view name, std::string_view svm, Npc* target, bool overlay);
@@ -601,17 +625,13 @@ class GameScript final : public GameRules {
     void startHumanWarning(const std::shared_ptr<daedalus::INpc>& self, ScriptFn state);
     int32_t botheredByWeapon(const std::shared_ptr<daedalus::INpc>& self, const std::shared_ptr<daedalus::INpc>& other);
     void loadNativeEquipment();
-    bool applyArmorSetEffect(Npc& npc, uint32_t callback);
-    bool applyFightSkillItemEffect(Npc& npc, uint32_t callback);
-    bool applyEquipmentStatEffect(Npc& npc, uint32_t callback);
-    bool applyStatefulEquipmentEffect(Npc& npc, std::string_view callback);
     bool invokeStockItemProgram(uint32_t function);
     int32_t itemRuntimeInt(std::string_view name) const;
     void setItemRuntimeInt(std::string_view name, int32_t value);
     std::string_view itemRuntimeText(std::string_view name) const;
+    std::optional<std::string_view> tryItemRuntimeText(std::string_view name) const;
     void setItemRuntimeText(std::string_view name, std::string_view value);
     void applyWispEquipmentEffect(bool equip);
-    bool applyQuestEquipmentEffect(std::string_view item, bool equip);
     void createAmmo(const std::shared_ptr<daedalus::INpc>& self);
     void selectWeapon(const std::shared_ptr<daedalus::INpc>& self, const std::shared_ptr<daedalus::INpc>& other);
     bool chooseCombatSpell(const std::shared_ptr<daedalus::INpc>& self, const std::shared_ptr<daedalus::INpc>& other);
@@ -903,8 +923,95 @@ class GameScript final : public GameRules {
 
     void onWldInstanceRemoved(const daedalus::DaedalusInstance* obj);
     void makeCurrent(Item* w);
+    std::string_view activeLocaleCode() const noexcept;
+    std::string_view resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept;
+    std::optional<std::string_view> patchedUiStringText(std::string_view name) const;
+    int32_t stockSpellManaCost(int32_t spellId, std::string_view fallbackCostSymbol) const;
+    struct ScriptSymbolBridge final : modkit::IScriptSymbolBridge {
+      explicit ScriptSymbolBridge(GameScript& owner) : owner(owner) {}
+      std::optional<int32_t>     getInt(std::string_view symbol) const override;
+      bool                       setInt(std::string_view symbol, int32_t value) override;
+      std::optional<std::string> getText(std::string_view symbol) const override;
+      GameScript& owner;
+      };
+    modkit::RpgEffectEnv makeEffectEnv(bool withDocumentSink = true);
+    struct ActorScope final {
+      ActorScope(ScriptVars::Object& slot, const std::shared_ptr<daedalus::INpc>& actor)
+        : slot(slot), previous(std::exchange(slot, actor)) {}
+      ActorScope(ScriptVars::Object& slot, Npc* actor);
+      ActorScope(const ActorScope&) = delete;
+      ~ActorScope() { slot = std::move(previous); }
+      ScriptVars::Object& slot;
+      ScriptVars::Object previous;
+      };
+    const modkit::ItemArchetype* resolveItemArchetype(uint32_t runtimeId);
+    const modkit::ItemArchetype* fallbackStockItemArchetype(uint32_t runtimeId);
+    const modkit::SpellDef*      fallbackStockSpellDef(int32_t spellId);
+    const modkit::ContentRegistry* activeSpellRegistry() const;
+    std::optional<uint32_t>      uniqueStockItemByUseFn(uint32_t fnId) const;
+    bool                         executeItemUseEffects(Npc& npc, Item& it, const modkit::ItemArchetype& arch);
+    void                         applyArmorSetParity(const modkit::ItemArchetype& arch, modkit::ItemArchetype& effective, bool equip) const;
+    bool                         applyTalentEquipParity(Npc& npc, modkit::ItemArchetype& effective, bool equip);
+    int32_t                      evaluateG2SpellMana(Npc& npc, Npc* target, int32_t manaInvested, bool release);
+    void                         executeG2SpellCast(Npc& npc, Npc* target, Item& item);
+    CollideMask                  checkG2SpellCollide(Npc& npc, Npc* shooter, int32_t spellId);
+    ScriptSymbolBridge                                          symbolBridge{*this};
+    modkit::ItemEffectRuntime                                   itemEffectRuntime;
+    mutable modkit::SpellRuntime                                spellRuntime;
+    mutable std::unordered_map<uint32_t, modkit::ItemArchetype> fallbackItemArchetypes;
+    mutable std::unordered_map<int32_t, modkit::SpellDef>       fallbackSpellDefs;
+    mutable std::unordered_map<int32_t, SpellRecord>            patchedSpellRecords;
+    std::pair<const Npc*, uint32_t>                             handledUseInvoke{nullptr, 0};
+    std::unordered_set<const Npc*>                              manaPaidInEvalForNpc;
+    bool isNpcDisabledRuntime(uint32_t id) const;
+    bool applyPatchedTradesForTrader(const std::shared_ptr<daedalus::INpc>& actor, std::string_view functionName);
+    bool applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor, const modkit::TradeDef& tradeDef);
+    bool applyModAddedTrades(const std::shared_ptr<daedalus::INpc>& actor);
+    void spawnModAddedPlacements(std::string_view startupKey);
+    bool shouldSpawnStockPlacement(std::string_view canonicalPlacementId,
+                                   std::string_view currentWorldTag,
+                                   const NativeWorldPlacement::Spawn& fallbackRow,
+                                   NativeWorldPlacement::Spawn& outRow,
+                                   std::optional<Tempest::Vec3>& outPos,
+                                   std::optional<float>& outYaw);
 
     GameSession&                                                owner;
+    std::unordered_set<uint32_t>                                patchedItemRuntimeIds;
+    std::unordered_map<uint32_t, ItemRecord>                    baselineStockItems;
+    std::unordered_map<uint32_t, RoutineDefinitionRuntime::Routine> baselineStockRoutines;
+    std::unordered_map<std::string, ActivityDefinitions::MobActivity> baselineStockMobActivities;
+    std::unordered_map<std::string, ActivityDefinitions::PointActivity> baselineStockPointActivities;
+    std::unordered_map<uint32_t, ActivityDefinitionRuntime::Phase> baselineStockActivityPhases;
+    std::unordered_map<std::string, SpellRecord>                baselineStockSpells;
+    std::unordered_map<int32_t, int32_t>                        patchedSpellManaByRuntimeId;
+    std::unordered_set<int32_t>                                 disabledSpellRuntimeIds;
+    std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
+    std::unordered_set<uint32_t>                                disabledNpcRuntimeIds;
+    std::unordered_map<uint32_t, std::vector<std::pair<std::string, std::string>>> patchedNpcFields;
+    std::unordered_set<uint32_t>                                disabledDialogInfoIds;
+    std::unordered_map<std::string, std::string>                patchedOuKeys;
+    std::unordered_set<std::string>                             removedOuKeys;
+    std::unordered_map<std::string, std::string>                patchedUiStringKeys;
+    std::unordered_set<std::string>                             removedUiStringKeys;
+    std::unordered_map<std::string, std::string>                patchedTradeFns;
+    std::unordered_set<std::string>                             relocatedTradeIds;
+    std::pair<const daedalus::INpc*, std::string>               lastAppliedPatchedTrade;
+    bool                                                        hasModAddedTrades = false;
+    std::unordered_set<const DeathTrophyDefinitions::Trophy*>   suppressedStockTrophies;
+    std::vector<std::string>                                    patchedTrophyIds;
+    bool                                                        hasModAddedTrophies = false;
+    std::unordered_set<std::string>                             patchedPlacementIds;
+    std::unordered_set<std::string>                             patchedPlacementYawIds;
+    std::unordered_set<std::string>                             relocatedPlacementIds;
+    std::unordered_set<std::string>                             spawnedStockPlacementIds;
+    std::unordered_set<std::string>                             removedPlacementIds;
+    bool                                                        hasModAddedPlacements = false;
+    struct StartupPlacementOverride {
+      uint64_t                     entityRaw = 0;
+      std::optional<Tempest::Vec3> pos;
+      std::optional<float>         yaw;
+      };
+    std::vector<StartupPlacementOverride>                       startupPlacementOverrides;
     ItemDefinitionRuntime::Definitions                          itemDefinitions;
     RoutineDefinitionRuntime::Definitions                       routineDefinitions;
     NpcDefinitionRuntime::Definitions                           npcDefinitions;
@@ -951,6 +1058,7 @@ class GameScript final : public GameRules {
     InventoryTransfer::Variables                                inventoryTransferVariables;
     InventoryTransfer::Text                                     inventoryTransferText;
     std::string_view                                            inventoryTransferFont;
+    const ItemRecord* itemRecordForQuery(size_t instance) const;
     ItemRecord                                                  brokenEyePrepared;
     int32_t                                                     bennetOreMission = 0, bennetOreTeaching = 0;
     struct PointGestureRolls {
@@ -976,6 +1084,7 @@ class GameScript final : public GameRules {
     std::set<std::pair<size_t,size_t>>                          dlgKnownInfos;
     std::vector<std::shared_ptr<daedalus::IInfo>>                 dialogsInfo;
     std::vector<std::shared_ptr<asset::CutsceneBlock>>           dialogs;
+    std::unordered_map<std::string,const asset::CutsceneBlock*>  dialogNames;
     std::unordered_map<size_t,AiState>                          aiStates;
     std::unique_ptr<AiOuputPipe>                                aiDefaultPipe;
 
@@ -990,6 +1099,10 @@ class GameScript final : public GameRules {
     float                                                       rangedChanceMin = 1500;
     float                                                       rangedChanceMax = 4500;
     mutable std::unordered_map<std::string,uint32_t>            msgTimings;
+    std::string                                                 mobSitSchemes;
+    std::string                                                 mobLieSchemes;
+    std::string                                                 mobClimbSchemes;
+    std::string                                                 mobNotInterruptableSchemes;
     size_t                                                      gilTblSize=0;
     size_t                                                      gilCount=0;
     std::vector<int32_t>                                        gilAttitudes;

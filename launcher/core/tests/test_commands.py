@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from gothic_launcher import cli, commands
+from gothic_launcher import checks, cli, commands
 from gothic_launcher.commands import (
     LaunchError,
     Layout,
@@ -88,6 +88,16 @@ def test_services_get_their_settings_and_find_each_other(config, tmp_path):
         "--loudness=-16",
     ]
     assert tts.env["INWORLD_API_KEY"] == "iw-secret"
+    assert server.env["GOTHIC_DUB_LANG"] == "ru"
+    polish = replace(LAYOUT, stock_program=commands.POLISH_STOCK_PROGRAM)
+    automatic = game(config, polish, PORTS)
+    assert automatic.env["GOTHIC_DUB_LANG"] == "pl" and "GAME_LANG" not in automatic.env
+    config.set("game.language", "ru")
+    engine = game(config, polish, PORTS)
+    assert engine.env["GOTHIC_DUB_LANG"] == "pl" and engine.env["GAME_LANG"] == "ru"
+    for service in services(config, polish, PORTS, tmp_path):
+        assert service.env["GOTHIC_DUB_LANG"] == "pl"
+        assert service.env["GAME_LANG"] == "ru"
     assert server.health == "http://127.0.0.1:50001/health" and server.cwd == tmp_path
     args = server.argv
     assert args[args.index("--asr-url") + 1] == "ws://127.0.0.1:50002"
@@ -185,7 +195,11 @@ def test_the_game_runs_in_its_home_and_finds_the_server(config):
     g = game(config, LAYOUT, PORTS)
     assert g.argv == ["/repo/Gothic2Notr", "-g", "/games/G2"]
     assert g.cwd == Path("/home/game") and not g.restart and g.health is None
-    assert g.env == {"GOTHIC_AI_URL": "ws://127.0.0.1:50001", "GOTHIC_AI_CHAT_SCALE": "1.5"}
+    assert g.env == {
+        "GOTHIC_AI_URL": "ws://127.0.0.1:50001",
+        "GOTHIC_AI_CHAT_SCALE": "1.5",
+        "GOTHIC_DUB_LANG": "ru",
+    }
     assert game(config, LAYOUT, PORTS, save="3").argv[-2:] == ["-save", "3"]
     assert game(config, LAYOUT, PORTS, new=True).argv[-1] == "-nomenu"
     config.set("game.dev_mode", "true")
@@ -261,16 +275,38 @@ def test_content_without_materials_is_not_enabled(tmp_path, monkeypatch, exists)
 
 def test_latest_save(tmp_path):
     assert latest_save(tmp_path) is None
-    for i, (slot, version) in enumerate([("1", 57), ("0", 57), ("12", 57), ("13", 56), ("14", 58)]):
+    russian = checks.STOCK_LANGUAGES["gothic2-notr-ru"].game_record
+    polish = checks.STOCK_LANGUAGES["gothic2-notr-pl"].game_record
+    slots = [
+        ("1", 57, None),
+        ("0", 58, polish),
+        ("11", 59, russian),
+        ("12", 59, polish + "\n"),
+        ("13", 56, polish),
+        ("14", 60, polish),
+    ]
+    for i, (slot, version, program) in enumerate(slots):
         p = tmp_path / f"save_slot_{slot}.sav"
         with ZipFile(p, "w") as archive:
             archive.writestr("header", b"OpenGothic/Save\0" + version.to_bytes(2, "little"))
+            if program is not None:
+                archive.writestr("game/stock-program.sha256", program.encode("ascii"))
         os.utime(p, (time.time() + i, time.time() + i))
     corrupt = tmp_path / "save_slot_15.sav"
     corrupt.write_bytes(b"broken archive")
     os.utime(corrupt, (time.time() + 10, time.time() + 10))
     (tmp_path / "save_slot_x.sav").write_bytes(b"")
     assert latest_save(tmp_path) == "12"
+    assert latest_save(tmp_path, russian) == "11"
+    assert latest_save(tmp_path, polish) == "0"
+    # Unmarked saves predate the Polish program. Standalone games still use only the version.
+    v57 = tmp_path / "save_slot_7.sav"
+    with ZipFile(v57, "w") as archive:
+        archive.writestr("header", b"OpenGothic/Save\0" + (57).to_bytes(2, "little"))
+    os.utime(v57, (time.time() + 20, time.time() + 20))
+    assert latest_save(tmp_path) == "7"
+    assert latest_save(tmp_path, russian) == "7"
+    assert latest_save(tmp_path, polish) == "0"
 
 
 def test_the_inherited_environment_cannot_override_the_settings(monkeypatch):
@@ -349,6 +385,11 @@ def test_find_layout_lists_everything_missing(config, tmp_path, monkeypatch):
     config.set("tts.provider", "inworld")
     for name in ("server", "tts"):
         assert by_name(services(config, layout, PORTS, tmp_path))[name].env["OPENGOTHIC_BASE"] == str(native)
+    version_file.write_text("8\n7\n")
+    assert commands.prepared_game_environment(binary, settings)["OPENGOTHIC_BASE"] == str(native)
+    version_file.write_text("6\n5\n")
+    with pytest.raises(RuntimeError, match="native catalog version is 7, game requires 5 through 6"):
+        commands.prepared_game_environment(binary, settings)
     version_file.write_text("8\n")
     with pytest.raises(LaunchError, match="native catalog version is 7, game requires 8"):
         find_layout(config)
@@ -586,3 +627,60 @@ def test_preparation_requires_an_executable_converter(tmp_path, monkeypatch, exi
         preparation(tmp_path / "Gothic2Notr", tmp_path, tmp_path)
     assert str(converter) in str(error.value)
     assert "scripts/build-engine.sh" in str(error.value)
+
+
+@posix_only
+def test_standalone_game_profile_layout_and_commands(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "server").mkdir(parents=True)
+    (repo / "server" / "pyproject.toml").write_text("[project]\nname='gothic-ai'\n")
+    (repo / "assets" / "engine-core").mkdir(parents=True)
+    uv = tmp_path / "uv"
+    uv.write_text("#!/bin/sh\nexit 0\n")
+    uv.chmod(0o755)
+    game_bin = tmp_path / "Gothic2Notr"
+    game_bin.write_text("#!/bin/sh\nexit 0\n")
+    game_bin.chmod(0o755)
+
+    mods_dir = tmp_path / "mods"
+    ash = mods_dir / "ashvale_demo"
+    (ash / "ai").mkdir(parents=True)
+    (ash / "mod.json").write_text(
+        '{"id":"ashvale_demo","version":"1.0.0","kind":"game","sdk_api":"^2.0",'
+        '"title":"Долина Эшвейл","game":{"entry_world":"ASHVALE.ZEN","ai_pack":"ai"}}',
+        encoding="utf-8",
+    )
+    (ash / "ai" / "world.json").write_text('{"id":"ashvale_demo","title":"Долина Эшвейл"}', encoding="utf-8")
+
+    cfg = Config.load(tmp_path / "cfg")
+    cfg.settings.paths.repo = repo
+    cfg.settings.paths.uv = uv
+    cfg.settings.paths.game_bin = game_bin
+    cfg.settings.paths.game_home = tmp_path / "home"
+    cfg.settings.mods.dir = mods_dir
+    cfg.settings.game.dir = None  # zero Gothic II directory configured!
+    cfg.settings.game.profile = "ashvale_demo"
+
+    layout = find_layout(cfg)
+    assert layout.standalone_game == ash.resolve()
+    assert layout.standalone_game_id == "ashvale_demo"
+    assert layout.world_pack == (ash / "ai").resolve()
+    assert layout.game_env["OPENGOTHIC_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
+    assert layout.hd_textures is None and layout.fracture_cache is None
+
+    g = game(cfg, layout, PORTS)
+    assert g.argv == [str(game_bin), "--game", str(ash.resolve())]
+    assert "-g" not in g.argv
+    assert g.env["OPENGOTHIC_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
+
+    procs = by_name(services(cfg, layout, PORTS, tmp_path))
+    srv_argv = procs["server"].argv
+    assert "--world-pack" in srv_argv
+    assert srv_argv[srv_argv.index("--world-pack") + 1] == str((ash / "ai").resolve())
+    assert "--game-dir" not in srv_argv
+    tts_argv = procs["tts"].argv
+    assert "--game-dir" not in tts_argv
+    assert "--no-original-voices" in tts_argv
+
+    assert preparation(layout.game_bin, layout.game_dir, tmp_path, g.env) is None
+

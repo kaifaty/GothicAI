@@ -5,6 +5,9 @@
     gothic-launcher up --no-game        only the services, on their usual ports, until Ctrl-C
     gothic-launcher login               sign in to ChatGPT (once)
     gothic-launcher config show | set KEY [VALUE] | unset KEY | import-env [FILE]
+    gothic-launcher mods list [--json] | catalog [--url URL] [--json] | install-catalog ID [--url URL]
+                         enable ID | disable ID | install ARCHIVE_OR_URL [--sha256 HEX]
+                         export ID OUT | remove ID
     gothic-launcher setup [--game-dir DIR] [--change-key]    first run: game folder, remote-only
                                         profile, Inworld key (hidden input), ChatGPT sign-in
     gothic-launcher setup --check       what is still missing before `up`, in plain Russian
@@ -33,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from . import checks
+from .catalog import fetch_catalog, install_from_catalog
 from .checks import CHATGPT_TOKENS
 from .commands import (
     LaunchError,
@@ -42,7 +46,6 @@ from .commands import (
     default_game_bin,
     find_layout,
     game,
-    latest_save,
     load_config,
     new_log_dir,
     preparation,
@@ -51,6 +54,16 @@ from .commands import (
     services,
     storygraph_tool,
     tools,
+)
+from .mods import (
+    ModError,
+    effective_mods_dir,
+    export_mod,
+    inspect_mods,
+    install_archive,
+    install_from_url,
+    remove_mod,
+    toggle_mod,
 )
 from .settings import Config, Secrets, Settings, SettingsError
 from .state import AlreadyRunning, SessionFile
@@ -71,6 +84,8 @@ def up(args: argparse.Namespace) -> int:
 
 def _up(args: argparse.Namespace, session: SessionFile) -> int:
     config = _config()
+    if getattr(args, "game", None):
+        config.settings.game.profile = args.game
     if args.smoke:
         _smoke_settings(config)
     if args.no_voice:
@@ -81,10 +96,10 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
     ports = DEFAULT_PORTS if args.no_game else Ports.free()
     log_dir = new_log_dir()
     save = args.save
-    if args.continue_:
-        save = latest_save(layout.game_home)
+    if args.continue_ and (layout.stock_program or layout.standalone_game):
+        home, save = checks.game_saves(layout)
         if save is None:
-            print(f"no compatible saves in {layout.game_home}: starting with the menu")
+            print(f"no compatible saves in {home}: starting with the menu")
     _warn_login(config)
     print(f"logs: {log_dir}")
     if sys.platform == "linux":
@@ -102,6 +117,7 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
         preparation=(
             preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env) if game_proc else None
         ),
+        continue_after_prepare=args.continue_ and layout.standalone_game is None,
     )
     return asyncio.run(_run(sup))
 
@@ -283,7 +299,7 @@ def _choose_game(config: Config, given: str | None) -> Path | None:
         candidates = list(dict.fromkeys([*current, *checks.find_games()]))
         found = bool(candidates)
     for folder in candidates:
-        problems = [c for c in checks.game_folder(folder) if not c.ok]
+        problems = [c for c in checks.game_folder(folder) if c.ok is False]
         if not problems:
             return folder
         print(f"Папка {folder} не подходит:")
@@ -333,7 +349,7 @@ def _ask_inworld_key(config: Config) -> None:
 def _preflight(config: Config) -> int:
     """What is still missing before `up`: one plain line each, with what to run; 0 when nothing is."""
     s, hint, missing = config.settings, _setup_hint(config), []
-    if s.game.dir is None or not all(c.ok for c in checks.game_folder(s.game.dir)):
+    if s.game.dir is None or checks.game_status(checks.game_folder(s.game.dir)) is False:
         missing.append(f"Папка игры не выбрана или не подходит. Запустите {hint}.")
     try:
         repo, _ = tools(config)
@@ -401,6 +417,89 @@ def config_cmd(args: argparse.Namespace) -> int:
             path = Path(args.file) if args.file else tools(config)[0] / ".env"
             _import_env(config, path)
             config.save()
+    return 0
+
+
+def mods_cmd(args: argparse.Namespace) -> int:
+    config = _config()
+    mods_dir = effective_mods_dir(config.settings.mods.dir)
+    match args.action:
+        case "list":
+            inv = inspect_mods(
+                mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled
+            )
+            if args.json:
+                print(json.dumps(inv.plain(), ensure_ascii=False, indent=2))
+                return 0
+            status = "включены" if inv.enabled else "выключены"
+            print(f"Моды ({status}): {inv.dir}")
+            if not inv.mods:
+                print("  Установленных модов нет.")
+            for m in inv.mods:
+                mark = f"#{m.load_order + 1}" if m.enabled and m.load_order is not None else "off"
+                extras = []
+                if m.has_content:
+                    extras.append("content")
+                if m.dependencies:
+                    extras.append("deps: " + ", ".join(m.dependencies))
+                meta = f" [{'; '.join(extras)}]" if extras else ""
+                print(f"  [{mark:>3}] {m.id}@{m.version} — {m.title}{meta}")
+                for err in m.errors:
+                    print(f"        ! {err}")
+            for err in inv.errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1 if inv.errors else 0
+        case "enable" | "disable":
+            enabled = args.action == "enable"
+            toggle_mod(config, args.mod_id, enabled)
+            print(f"{args.mod_id}: {'enabled' if enabled else 'disabled'}")
+        case "install":
+            source = str(args.archive).strip()
+            if "://" in source:
+                installed, digest = install_from_url(source, mods_dir, expected_sha256=args.sha256)
+                print(f"Installed {installed.id}@{installed.version} -> {installed.path} (sha256={digest})")
+            else:
+                installed = install_archive(Path(source), mods_dir, expected_sha256=args.sha256)
+                print(f"Installed {installed.id}@{installed.version} -> {installed.path}")
+        case "export":
+            res = export_mod(args.mod_id, mods_dir, Path(args.out_zip))
+            print(
+                f"Exported {res.id}@{res.version} -> {res.path} "
+                f"(sha256={res.sha256}, {res.size_bytes} bytes)"
+            )
+        case "catalog":
+            source = args.url if args.url else config.settings.mods.catalog_url
+            view = fetch_catalog(source, mods_dir, config.settings.mods.disabled)
+            if args.json:
+                print(json.dumps(view.plain(), ensure_ascii=False, indent=2))
+                return 0
+            print(f"Каталог ({view.source}): {view.url}")
+            if not view.mods:
+                print("  В каталоге пока нет модов.")
+            for m in view.mods:
+                tag = (
+                    "installed"
+                    if m.status == "installed"
+                    else (
+                        f"update {m.installed_version}->{m.version}"
+                        if m.status == "update_available"
+                        else "new"
+                    )
+                )
+                deps = f" [deps: {', '.join(m.dependencies)}]" if m.dependencies else ""
+                print(f"  [{tag}] {m.id}@{m.version} — {m.title}{deps}")
+        case "install-catalog":
+            source = args.url if args.url else config.settings.mods.catalog_url
+            installed_list, _view = install_from_catalog(
+                source, args.mod_id, mods_dir, config.settings.mods.disabled
+            )
+            for item in installed_list:
+                print(f"Installed {item.id}@{item.version} -> {item.path}")
+        case "remove":
+            remove_mod(args.mod_id, mods_dir)
+            if args.mod_id in config.settings.mods.disabled:
+                toggle_mod(config, args.mod_id, True)
+            print(f"Removed {args.mod_id}")
     return 0
 
 
@@ -541,6 +640,13 @@ def main() -> None:
     p.add_argument("-v", "--verbose", action="store_true", help="show the output of every process")
     p.add_argument("--no-voice", action="store_true", help="disable microphone input for this run")
     p.add_argument(
+        "--game",
+        help=(
+            "standalone RPG id or directory (kind: 'game', e.g. ashvale_demo) "
+            "to launch instead of Gothic II"
+        ),
+    )
+    p.add_argument(
         "--smoke", action="store_true", help="test with fake LLM, without voice, TTS or remote models"
     )
 
@@ -579,6 +685,33 @@ def main() -> None:
     a = actions.add_parser("import-env", help="take the values of a .env (default: the repository's)")
     a.add_argument("file", nargs="?")
 
+    p = sub.add_parser("mods", help="manage installed Luau and visual content mods")
+    mod_actions = p.add_subparsers(dest="action", required=True)
+    m_list = mod_actions.add_parser("list", help="list mods in resolved load order")
+    m_list.add_argument("--json", action="store_true", help="emit JSON inventory")
+    m_en = mod_actions.add_parser("enable", help="enable a mod")
+    m_en.add_argument("mod_id")
+    m_dis = mod_actions.add_parser("disable", help="disable a mod")
+    m_dis.add_argument("mod_id")
+    m_inst = mod_actions.add_parser(
+        "install", help="install a .gmod/.zip archive from a local path or https:// URL"
+    )
+    m_inst.add_argument("archive", help="local .gmod/.zip file path or https:// URL")
+    m_inst.add_argument("--sha256", default=None, help="optional expected SHA-256 hex digest")
+    m_exp = mod_actions.add_parser("export", help="export an installed mod to a deterministic .gmod archive")
+    m_exp.add_argument("mod_id")
+    m_exp.add_argument("out_zip")
+    m_cat = mod_actions.add_parser("catalog", help="list mods from a GitHub/HTTPS catalog.json")
+    m_cat.add_argument("--url", default=None, help="override catalog URL or github:owner/repo")
+    m_cat.add_argument("--json", action="store_true", help="emit JSON catalog")
+    m_icat = mod_actions.add_parser(
+        "install-catalog", help="install a mod and its dependencies from catalog.json"
+    )
+    m_icat.add_argument("mod_id")
+    m_icat.add_argument("--url", default=None, help="override catalog URL or github:owner/repo")
+    m_rm = mod_actions.add_parser("remove", help="remove an installed mod")
+    m_rm.add_argument("mod_id")
+
     args = parser.parse_args()
     os.environ.update(base_cache_env())  # Windows: the base readers here and in every child agree
     interrupted = False
@@ -600,17 +733,19 @@ def main() -> None:
                 code = control.main()
             case "config":
                 code = config_cmd(args)
+            case "mods":
+                code = mods_cmd(args)
             case "setup":
                 code = setup(args)
             case "check":
-                from .checks import game_folder
+                from .checks import game_folder, game_status
 
                 items = game_folder(args.dir if args.dir is not None else _config().settings.game.dir)
                 print(json.dumps([item.plain() for item in items], ensure_ascii=False))
-                code = 0 if all(item.ok for item in items) else 1
+                code = 1 if game_status(items) is False else 0
             case _:
                 code = 2
-    except (SettingsError, LaunchError, AlreadyRunning) as err:
+    except (SettingsError, LaunchError, AlreadyRunning, ModError) as err:
         print(f"error: {err}", file=sys.stderr)
         code = 2
     except KeyboardInterrupt:

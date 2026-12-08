@@ -10,9 +10,16 @@
 #include "ikmath.h"
 #include "stopfoot.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
+
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 using namespace Tempest;
 
@@ -247,10 +254,13 @@ void Pose::load(SaveArchive &fin, const AnimationSolver& solver) {
     }
   fin.read(itemUseSt,itemUseDestSt);
   hasEvents = 0;
+  hasNonGroundEvents = 0;
   isFlyCombined = 0;
   hasTransitions = 0;
+  hasPfx = 0;
   for(auto& i:lay)
     onAddLayer(i);
+  updateLayerCache();
   fin.read(headRotX,headRotY);
   needToUpdate = true;
 
@@ -272,19 +282,55 @@ void Pose::setFlags(Pose::Flags f) {
   needToUpdate = true;
   }
 
-BodyState Pose::bodyState() const {
-  uint32_t b = BS_NONE;
-  for(auto& i:lay)
-    if(!(i.bs==BS_ITEMINTERACT && i.seq->layer==21))
-      b = std::max(b,uint32_t(i.bs&(BS_MAX | BS_FLAG_MASK)));
-  return BodyState(b);
-  }
-
-bool Pose::hasState(BodyState s) const {
+bool Pose::hasStateSlow(BodyState s) const {
   for(auto& i:lay)
     if(i.bs==s)
       return true;
   return false;
+  }
+
+void Pose::updateLayerCache() {
+  uint32_t bs = BS_NONE;
+  uint8_t  sfx = 0;
+  uint8_t  stateMask = 0;
+  bool     attack = false;
+  bool     idle = true;
+  bool     itemInHand = false;
+  const Animation::Sequence* standBase = nullptr;
+  bool     multiStandBase = false;
+  for(const auto& i:lay) {
+    const bool handItem = (i.bs==BS_ITEMINTERACT && i.seq->layer==21);
+    if(handItem) {
+      itemInHand = true;
+      } else {
+      bs = std::max(bs,uint32_t(i.bs&(BS_MAX | BS_FLAG_MASK)));
+      if(standBase!=nullptr)
+        multiStandBase = true;
+      else
+        standBase = i.seq;
+      }
+    if(i.seq->data!=nullptr && (!i.seq->data->sfx.empty() || !i.seq->data->gfx.empty()))
+      ++sfx;
+    if(i.seq->isAttackAnim())
+      attack = true;
+    if(!i.seq->isIdle())
+      idle = false;
+    switch(i.bs) {
+      case BS_MOBINTERACT: stateMask |= StateMobInteract; break;
+      case BS_CLIMB:       stateMask |= StateClimb;       break;
+      case BS_HIT:         stateMask |= StateHit;         break;
+      case BS_PARADE:      stateMask |= StateParade;      break;
+      default: break;
+      }
+    }
+  cachedBodyState  = BodyState(bs);
+  hasSfx           = sfx;
+  cachedStateMask  = stateMask;
+  cachedAttackAnim = attack;
+  cachedIdle       = idle;
+  cachedItemInHand = itemInHand;
+  cachedStanding   = !multiStandBase && standBase!=nullptr &&
+                     standBase->animCls!=Animation::Transition && standBase->standingAnim;
   }
 
 bool Pose::hasStateFlag(BodyState f) const {
@@ -330,6 +376,12 @@ void Pose::setSkeleton(const Skeleton* sk) {
   for(const auto& layer:lay)
     recordLogicalInput(LogicalInput::Kind::LayerRemove,&layer,lastUpdate);
   lay.clear();
+  hasEvents = 0;
+  hasNonGroundEvents = 0;
+  isFlyCombined = 0;
+  hasTransitions = 0;
+  hasPfx = 0;
+  updateLayerCache();
 
   if(skeleton!=nullptr)
     mkSkeleton(Matrix4x4::mkIdentity());
@@ -352,8 +404,10 @@ bool Pose::startAnim(const AnimationSolver& solver, const Animation::Sequence *s
       if(i.seq==sq && i.comb==comb && !finished) {
         const bool changed=i.bs!=bs;
         i.bs = bs;
-        if(changed)
+        if(changed) {
+          updateLayerCache();
           recordLogicalInput(LogicalInput::Kind::LayerSet,&i,tickCount);
+          }
         return true;
         }
       if(!interrupt && !finished)
@@ -388,6 +442,7 @@ bool Pose::startAnim(const AnimationSolver& solver, const Animation::Sequence *s
       i.comb     = comb;
       i.bs       = bs;
       onAddLayer(i,LogicalInput::Cause::Explicit,tickCount);
+      updateLayerCache();
       return true;
       }
   addLayer(sq,bs,comb,tickCount);
@@ -439,6 +494,8 @@ bool Pose::stopAnim(std::string_view name, bool atEase) {
       }
     }
   lay.resize(ret);
+  if(done)
+    updateLayerCache();
   return done;
   }
 
@@ -456,6 +513,8 @@ bool Pose::stopWalkAnim() {
       }
     }
   lay.resize(ret);
+  if(done)
+    updateLayerCache();
   return done;
   }
 
@@ -470,13 +529,19 @@ void Pose::interrupt() {
       ret++;
       }
     }
-  lay.resize(ret);
+  if(ret!=lay.size()) {
+    lay.resize(ret);
+    updateLayerCache();
+    }
   }
 
 void Pose::stopAllAnim() {
+  if(lay.empty())
+    return;
   for(auto& i:lay)
     onRemoveLayer(i);
   lay.clear();
+  updateLayerCache();
   }
 
 void Pose::processLayers(AnimationSolver& solver, uint64_t tickCount) {
@@ -523,6 +588,22 @@ void Pose::processLayers(AnimationSolver& solver, uint64_t tickCount) {
       return a.seq->layer<b.seq->layer;
       });
     }
+  updateLayerCache();
+  }
+
+void Pose::flushSkeleton() {
+  if(!skeletonDirty)
+    return;
+  skeletonDirty = false;
+  mkSkeleton(pos);
+  }
+
+void Pose::endSkeletonBatch() {
+  deferSkeleton = false;
+  if(!skeletonDirty)
+    return;
+  skeletonDirty = false;
+  mkSkeleton(pos);
   }
 
 bool Pose::update(uint64_t tickCount, bool force) {
@@ -530,11 +611,17 @@ bool Pose::update(uint64_t tickCount, bool force) {
     endHitStop();
   if(lay.size()==0) {
     const bool ret = needToUpdate || !physical.empty() || physicalReturning;
-    const bool make = ret || lastUpdate==0;
+    const bool make = ret || skeletonDirty || lastUpdate==0;
     if(physicalReturning)
       lastUpdate = tickCount;
-    if(make)
-      mkSkeleton(pos);
+    if(make) {
+      if(deferSkeleton && physical.empty() && !physicalReturning) {
+        skeletonDirty = true;
+        } else {
+        skeletonDirty = false;
+        mkSkeleton(pos);
+        }
+      }
     needToUpdate = false;
     pendingLayerPose = false;
     blendingLayerPose = false;
@@ -544,7 +631,14 @@ bool Pose::update(uint64_t tickCount, bool force) {
 
   bool needMkSkeleton = false;
   if(lastUpdate!=tickCount || force) {
+    bool hasDynamicFrame = false;
     rootNow = RootDriver();
+    const bool singleLayer = lay.size()==1 && !physicalReturning;
+    if(!singleLayer)
+      blend.clearSteadySingleLayer();
+    const Animation::Sequence* singleSeq    = nullptr;
+    uint64_t                   singleOrigin = 0;
+    bool                       singleSampled = false;
     for(auto& i:lay) {
       const Animation::Sequence* seq = i.seq;
       if(0<i.comb && i.comb<=i.seq->comb.size()) {
@@ -557,9 +651,19 @@ bool Pose::update(uint64_t tickCount, bool force) {
       if(numFrames==1 && !needToUpdate)
         continue; //mobsi
 
-      needMkSkeleton |= updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount));
+      const bool skipBlendDrive = singleLayer && blend.isSteadySingleLayer(seq,i.sOrigin,tickCount);
+      const bool frameChanged = updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount),skipBlendDrive);
+      needMkSkeleton |= frameChanged;
+      if(numFrames>1 && frameChanged)
+        hasDynamicFrame = true;
+      if(singleLayer && frameChanged) {
+        singleSeq     = seq;
+        singleOrigin  = i.sOrigin;
+        singleSampled = true;
+        }
       }
-    needMkSkeleton |= settleRootShift(tickCount);
+    const bool rootChanged = settleRootShift(tickCount);
+    needMkSkeleton |= rootChanged;
     // The physical return already owns the transition from the shown pose. A second ordinary
     // offset underneath it would change its target, and is not part of the legacy pose save.
     blendingLayerPose = false;
@@ -567,21 +671,30 @@ bool Pose::update(uint64_t tickCount, bool force) {
       std::copy_n(raw,numBones,base);
     else
       blendingLayerPose = blend.apply(raw,base,numBones,tickCount);
+    if(singleSampled && !blendingLayerPose)
+      blend.markSteadySingleLayer(singleSeq,singleOrigin);
     needMkSkeleton |= blendingLayerPose;
-    needMkSkeleton |= applyHalt(tickCount);
+    const bool haltChanged = applyHalt(tickCount);
+    needMkSkeleton |= haltChanged;
     lastUpdate   = tickCount;
-    needToUpdate = needMkSkeleton;
+    needToUpdate = hasDynamicFrame || rootChanged || blendingLayerPose || haltChanged;
     pendingLayerPose = false;
     }
 
-  if(needMkSkeleton || force || !physical.empty() || physicalReturning) {
+  if(needMkSkeleton || skeletonDirty || force || !physical.empty() || physicalReturning) {
+    if(deferSkeleton && physical.empty() && !physicalReturning) {
+      skeletonDirty = true;
+      return true;
+      }
+    skeletonDirty = false;
     mkSkeleton(pos);
     return true;
     }
   return false;
   }
 
-bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now) {
+bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now,
+                       bool skipBlendDrive) {
   auto&        d         = *s.data;
   const size_t idSize    = d.nodeIndex.size();
   const size_t numFrames = d.numFrames;
@@ -603,26 +716,22 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
   auto* after   = smooth && k.hasAfter  ? &d.samples[k.after *idSize] : nullptr;
 
   const size_t root = (skeleton!=nullptr && !skeleton->rootNodes.empty()) ? skeleton->rootNodes[0] : 0;
-  for(size_t i=0; i<idSize; ++i) {
-    size_t idx = d.nodeIndex[i];
-    if(idx>=numBones)
-      continue;
-    auto smp = smooth ? AnimSample::mix(before!=nullptr ? before+i : nullptr,sampleA[i],sampleB[i],
-                                        after!=nullptr ? after+i : nullptr,k.t)
-                      : mix(sampleA[i],sampleB[i],k.t);
+  const auto   w    = smooth ? AnimSample::Weights::make(k.t) : AnimSample::Weights{};
+
+  auto applyRoot = [&](size_t i, size_t idx, asset::AnimationSample& smp) {
     if(i==0) {
-      if(bs==BS_CLIMB)
-        smp.position.y = trY;
-      else if(bs==BS_SWIM || bs==BS_DIVE)
-        smp.position.y = trY;
-      else if(bs==BS_JUMP) //else if(s.isFly())
+      if(bs==BS_CLIMB || bs==BS_SWIM || bs==BS_DIVE || bs==BS_JUMP)
         smp.position.y = trY;
       }
     if(idx==root) {
       rootNow.seq    = &s;
       rootNow.origin = sOrigin;
       rootNow.shift  = Vec3();
-      if(smooth && i==0) {
+      if(s.reloadAnim && i==0) {
+        const float sway = 1.f-walk.blendWeight();
+        rootNow.shift = Vec3((smp.position.x-d.translate.x)*sway,0,(smp.position.z-d.translate.z)*sway);
+        }
+      else if(smooth && i==0) {
         // The body travels along the straight line between the root's keys (Animation::Sequence::translateXZ),
         // the legs are on the curve: the root of the pose is as far off the body as its curve is off that line,
         // or a planted foot would slide by it. A loop's keys of the next cycle are one travel further on
@@ -639,11 +748,88 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
         rootNow.shift = Vec3(off.x,0,off.z);
         }
       }
+    };
 
-    hasSamples[idx] = S_Valid;
-    raw       [idx] = smp;
-    blend.drive(idx,s,sOrigin,sampleA[i],sampleB[i],fpsRate,
-                before!=nullptr ? before+i : nullptr,after!=nullptr ? after+i : nullptr,k.t,smooth);
+  // Process bone 0 once (handles BS_* trY override and i==0 root shift).
+  {
+    const size_t idx0 = d.nodeIndex[0];
+    if(idx0 < numBones) {
+      auto smp = smooth ? AnimSample::mixWeighted(before,sampleA[0],sampleB[0],after,w)
+                        : mix(sampleA[0],sampleB[0],k.t);
+      applyRoot(0, idx0, smp);
+      hasSamples[idx0] = S_Valid;
+      raw       [idx0] = smp;
+      if(!skipBlendDrive)
+        blend.drive(idx0,s,sOrigin,sampleA[0],sampleB[0],fpsRate,before,after,k.t,smooth);
+      }
+  }
+
+  const auto* nodeIdx = d.nodeIndex.data();
+  auto storeTail = [&](auto&& sampleAt) {
+    if(skipBlendDrive) {
+      for(size_t i=1; i<idSize; ++i) {
+        const size_t idx = nodeIdx[i];
+        if(idx>=numBones)
+          continue;
+        auto smp = sampleAt(i);
+        if(idx==root) {
+          rootNow.seq    = &s;
+          rootNow.origin = sOrigin;
+          rootNow.shift  = Vec3();
+          }
+        hasSamples[idx] = S_Valid;
+        raw       [idx] = smp;
+        }
+      } else {
+      for(size_t i=1; i<idSize; ++i) {
+        const size_t idx = nodeIdx[i];
+        if(idx>=numBones)
+          continue;
+        auto smp = sampleAt(i);
+        if(idx==root) {
+          rootNow.seq    = &s;
+          rootNow.origin = sOrigin;
+          rootNow.shift  = Vec3();
+          }
+        hasSamples[idx] = S_Valid;
+        raw       [idx] = smp;
+        blend.drive(idx,s,sOrigin,sampleA[i],sampleB[i],fpsRate,
+                    before!=nullptr ? before+i : nullptr,after!=nullptr ? after+i : nullptr,k.t,smooth);
+        }
+      }
+    };
+
+  if(smooth) {
+    if(w.isZero) {
+      storeTail([&](size_t i) {
+        asset::AnimationSample r;
+        r.position = sampleA[i].position;
+        const auto& q = sampleA[i].rotation;
+        r.rotation = AnimSample::detail::normalizeQuat(q.w,q.x,q.y,q.z,q);
+        return r;
+        });
+      } else if(before!=nullptr && after!=nullptr) {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<true,true>(before+i,sampleA[i],sampleB[i],after+i,w);
+        });
+      } else if(before!=nullptr) {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<true,false>(before+i,sampleA[i],sampleB[i],nullptr,w);
+        });
+      } else if(after!=nullptr) {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<false,true>(nullptr,sampleA[i],sampleB[i],after+i,w);
+        });
+      } else {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<false,false>(nullptr,sampleA[i],sampleB[i],nullptr,w);
+        });
+      }
+    } else if(k.t==0.f) {
+    storeTail([&](size_t i) { return sampleA[i]; });
+    } else {
+    const float t = k.t;
+    storeTail([&](size_t i) { return mix(sampleA[i],sampleB[i],t); });
     }
   return true;
   }
@@ -683,24 +869,36 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
   if(skeleton->ordered)
     implMkSkeleton(m); else
     implMkSkeleton(m,size_t(-1));
-  walk.apply(tr,numBones,base,m);
-  lean.apply(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
-  ik.apply(tr,numBones,ikFloorY,aim.pelvisOffset(),&walk);
-  walk.captureFeet(tr,numBones);
-  bowDraw.hold(tr,numBones,mt);
-  aim.apply(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)),
-            Vec3(mt.at(2,0),0,mt.at(2,2)));
-  bowDraw.apply(tr,numBones);
-  qhand.apply(tr,numBones);
-  gaze.apply(tr,numBones);
-  flinch.apply(tr,numBones);
-  reach.apply(tr,numBones);
+  if(walk.needsApply())
+    walk.apply(tr,numBones,base,m);
+  if(lean.hasOffset())
+    lean.apply(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
+  if(ik.isValid())
+    ik.apply(tr,numBones,ikFloorY,aim.pelvisOffset(),&walk);
+  if(walk.needsApply())
+    walk.captureFeet(tr,numBones);
+  if(bowDraw.needsHold())
+    bowDraw.hold(tr,numBones,mt);
+  if(aim.needsApply())
+    aim.apply(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)),
+              Vec3(mt.at(2,0),0,mt.at(2,2)));
+  if(bowDraw.needsApply())
+    bowDraw.apply(tr,numBones);
+  if(qhand.weight()>0.f)
+    qhand.apply(tr,numBones);
+  if(!gaze.isIdle())
+    gaze.apply(tr,numBones);
+  if(flinch.isActive())
+    flinch.apply(tr,numBones);
+  if(reach.needsApply())
+    reach.apply(tr,numBones);
   if(!physical.empty())
     applyRagdollPose();
   else if(physicalReturning)
     applyRagdollReturn();
-  aim.finish(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)),
-             Vec3(mt.at(2,0),0,mt.at(2,2)),bowDraw.seenOnly());
+  if(aim.needsFinish())
+    aim.finish(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)),
+               Vec3(mt.at(2,0),0,mt.at(2,2)),bowDraw.seenOnly());
   }
 
 bool Pose::setRagdollPose(const Skeleton* expected, const std::vector<Matrix4x4>& worldBones,
@@ -886,6 +1084,7 @@ void Pose::applyRagdollReturn() {
     // Sample the same finished animation slightly ahead on a private value copy. This includes
     // root-motion cancellation and post-passes without advancing game state or firing events.
     Pose future=*this;
+    future.deferSkeleton = false;
     future.clearRagdollPose();
     future.blend.reset(numBones);
     future.update(lastUpdate+1,true);
@@ -942,23 +1141,193 @@ void Pose::applyRagdollReturn() {
     }
   }
 
+static bool isAffineMat(const Matrix4x4& m) {
+  const float* d = m.data();
+  return d[3]==0.f && d[7]==0.f && d[11]==0.f && d[15]==1.f;
+  }
+
+static inline void mulAffineDirect(Matrix4x4& dst, const Matrix4x4& a, const Matrix4x4& b) {
+  const float* ap = a.data();
+  const float* bp = b.data();
+#if defined(__SSE2__)
+  const __m128 a0 = _mm_loadu_ps(ap + 0);
+  const __m128 a1 = _mm_loadu_ps(ap + 4);
+  const __m128 a2 = _mm_loadu_ps(ap + 8);
+  const __m128 a3 = _mm_loadu_ps(ap + 12);
+  const __m128 maskXYZ = _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1));
+  auto mulCol = [&](float b0, float b1, float b2) -> __m128 {
+    __m128 r = _mm_add_ps(_mm_mul_ps(a0, _mm_set1_ps(b0)), _mm_mul_ps(a1, _mm_set1_ps(b1)));
+    r = _mm_add_ps(r, _mm_mul_ps(a2, _mm_set1_ps(b2)));
+    return _mm_and_ps(r, maskXYZ);
+    };
+  const __m128 c0 = mulCol(bp[0],  bp[1],  bp[2]);
+  const __m128 c1 = mulCol(bp[4],  bp[5],  bp[6]);
+  const __m128 c2 = mulCol(bp[8],  bp[9],  bp[10]);
+  const __m128 c3 = _mm_add_ps(mulCol(bp[12], bp[13], bp[14]), a3);
+  _mm_storeu_ps(dst[0], c0);
+  _mm_storeu_ps(dst[1], c1);
+  _mm_storeu_ps(dst[2], c2);
+  _mm_storeu_ps(dst[3], c3);
+#elif defined(__ARM_NEON)
+  const float32x4_t a0 = vld1q_f32(ap + 0);
+  const float32x4_t a1 = vld1q_f32(ap + 4);
+  const float32x4_t a2 = vld1q_f32(ap + 8);
+  const float32x4_t a3 = vld1q_f32(ap + 12);
+  const uint32x4_t  maskXYZ = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};
+  auto mulCol = [&](float b0, float b1, float b2) -> float32x4_t {
+    float32x4_t r = vaddq_f32(vmulq_f32(a0, vdupq_n_f32(b0)), vmulq_f32(a1, vdupq_n_f32(b1)));
+    r = vaddq_f32(r, vmulq_f32(a2, vdupq_n_f32(b2)));
+    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(r), maskXYZ));
+    };
+  const float32x4_t c0 = mulCol(bp[0],  bp[1],  bp[2]);
+  const float32x4_t c1 = mulCol(bp[4],  bp[5],  bp[6]);
+  const float32x4_t c2 = mulCol(bp[8],  bp[9],  bp[10]);
+  const float32x4_t c3 = vaddq_f32(mulCol(bp[12], bp[13], bp[14]), a3);
+  vst1q_f32(dst[0], c0);
+  vst1q_f32(dst[1], c1);
+  vst1q_f32(dst[2], c2);
+  vst1q_f32(dst[3], c3);
+#else
+  for(size_t col=0; col<3; ++col) {
+    float* out = dst[col];
+    const float b0 = bp[col*4+0], b1 = bp[col*4+1], b2 = bp[col*4+2];
+    out[0] = (ap[0]*b0 + ap[4]*b1) + ap[8]*b2;
+    out[1] = (ap[1]*b0 + ap[5]*b1) + ap[9]*b2;
+    out[2] = (ap[2]*b0 + ap[6]*b1) + ap[10]*b2;
+    out[3] = 0.f;
+    }
+  float* out3 = dst[3];
+  const float bx = bp[12], by = bp[13], bz = bp[14];
+  out3[0] = ((ap[0]*bx + ap[4]*by) + ap[8]*bz)  + ap[12];
+  out3[1] = ((ap[1]*bx + ap[5]*by) + ap[9]*bz)  + ap[13];
+  out3[2] = ((ap[2]*bx + ap[6]*by) + ap[10]*bz) + ap[14];
+  out3[3] = 1.f;
+#endif
+  }
+
+static inline void mulSampleDirect(Matrix4x4& dst, const Matrix4x4& parent, const asset::AnimationSample& s) {
+  const float x  = s.rotation.x, y = s.rotation.y, z = s.rotation.z, w = s.rotation.w;
+  const float xx = x*x, yy = y*y, zz = z*z, ww = w*w;
+  const float xy = x*y, xz = x*z, yz = y*z;
+  const float wx = w*x, wy = w*y, wz = w*z;
+
+  const float b00 = ww + xx - yy - zz;
+  const float b01 = 2.0f * (xy - wz);
+  const float b02 = 2.0f * (xz + wy);
+  const float b10 = 2.0f * (xy + wz);
+  const float b11 = ww - xx + yy - zz;
+  const float b12 = 2.0f * (yz - wx);
+  const float b20 = 2.0f * (xz - wy);
+  const float b21 = 2.0f * (yz + wx);
+  const float b22 = ww - xx - yy + zz;
+  const float bx  = s.position.x;
+  const float by  = s.position.y;
+  const float bz  = s.position.z;
+
+  const float* ap = parent.data();
+#if defined(__SSE2__)
+  const __m128 a0 = _mm_loadu_ps(ap + 0);
+  const __m128 a1 = _mm_loadu_ps(ap + 4);
+  const __m128 a2 = _mm_loadu_ps(ap + 8);
+  const __m128 a3 = _mm_loadu_ps(ap + 12);
+  const __m128 maskXYZ = _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1));
+  auto mulCol = [&](float b0, float b1, float b2) -> __m128 {
+    __m128 r = _mm_add_ps(_mm_mul_ps(a0, _mm_set1_ps(b0)), _mm_mul_ps(a1, _mm_set1_ps(b1)));
+    r = _mm_add_ps(r, _mm_mul_ps(a2, _mm_set1_ps(b2)));
+    return _mm_and_ps(r, maskXYZ);
+    };
+  _mm_storeu_ps(dst[0], mulCol(b00, b01, b02));
+  _mm_storeu_ps(dst[1], mulCol(b10, b11, b12));
+  _mm_storeu_ps(dst[2], mulCol(b20, b21, b22));
+  _mm_storeu_ps(dst[3], _mm_add_ps(mulCol(bx, by, bz), a3));
+#elif defined(__ARM_NEON)
+  const float32x4_t a0 = vld1q_f32(ap + 0);
+  const float32x4_t a1 = vld1q_f32(ap + 4);
+  const float32x4_t a2 = vld1q_f32(ap + 8);
+  const float32x4_t a3 = vld1q_f32(ap + 12);
+  const uint32x4_t  maskXYZ = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};
+  auto mulCol = [&](float b0, float b1, float b2) -> float32x4_t {
+    float32x4_t r = vaddq_f32(vmulq_f32(a0, vdupq_n_f32(b0)), vmulq_f32(a1, vdupq_n_f32(b1)));
+    r = vaddq_f32(r, vmulq_f32(a2, vdupq_n_f32(b2)));
+    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(r), maskXYZ));
+    };
+  vst1q_f32(dst[0], mulCol(b00, b01, b02));
+  vst1q_f32(dst[1], mulCol(b10, b11, b12));
+  vst1q_f32(dst[2], mulCol(b20, b21, b22));
+  vst1q_f32(dst[3], vaddq_f32(mulCol(bx, by, bz), a3));
+#else
+  float* c0 = dst[0];
+  c0[0] = (ap[0]*b00 + ap[4]*b01) + ap[8]*b02;
+  c0[1] = (ap[1]*b00 + ap[5]*b01) + ap[9]*b02;
+  c0[2] = (ap[2]*b00 + ap[6]*b01) + ap[10]*b02;
+  c0[3] = 0.f;
+  float* c1 = dst[1];
+  c1[0] = (ap[0]*b10 + ap[4]*b11) + ap[8]*b12;
+  c1[1] = (ap[1]*b10 + ap[5]*b11) + ap[9]*b12;
+  c1[2] = (ap[2]*b10 + ap[6]*b11) + ap[10]*b12;
+  c1[3] = 0.f;
+  float* c2 = dst[2];
+  c2[0] = (ap[0]*b20 + ap[4]*b21) + ap[8]*b22;
+  c2[1] = (ap[1]*b20 + ap[5]*b21) + ap[9]*b22;
+  c2[2] = (ap[2]*b20 + ap[6]*b21) + ap[10]*b22;
+  c2[3] = 0.f;
+  float* c3 = dst[3];
+  c3[0] = ((ap[0]*bx + ap[4]*by) + ap[8]*bz)  + ap[12];
+  c3[1] = ((ap[1]*bx + ap[5]*by) + ap[9]*bz)  + ap[13];
+  c3[2] = ((ap[2]*bx + ap[6]*by) + ap[10]*bz) + ap[14];
+  c3[3] = 1.f;
+#endif
+  }
+
+static void mulAffine(Matrix4x4& dst, const Matrix4x4& a, const Matrix4x4& b) {
+  if(!isAffineMat(a) || !isAffineMat(b)) {
+    dst = a*b;
+    return;
+    }
+  mulAffineDirect(dst,a,b);
+  }
+
+static void mulSample(Matrix4x4& dst, const Matrix4x4& parent, const asset::AnimationSample& s) {
+  if(!isAffineMat(parent)) {
+    dst = parent*mkMatrix(s);
+    return;
+    }
+  mulSampleDirect(dst,parent,s);
+  }
+
 void Pose::implMkSkeleton(const Matrix4x4 &mt) {
   if(skeleton==nullptr)
     return;
   auto& nodes      = skeleton->nodes;
   auto  BIP01_HEAD = skeleton->BIP01_HEAD;
-  for(size_t i=0; i<nodes.size(); ++i) {
-    size_t parent = nodes[i].parent;
-    auto   mat    = hasSamples[i] ? mkMatrix(base[i]) : nodes[i].tr;
-
-    if(parent<Resources::MAX_NUM_SKELETAL_NODES)
-      tr[i] = tr[parent]*mat; else
-      tr[i] = mt*mat;
-
-    if(i==BIP01_HEAD && (headRotX!=0 || headRotY!=0)) {
-      Matrix4x4& m = tr[i];
-      m.rotateOY(headRotY);
-      m.rotateOX(headRotX);
+  const bool hasHeadRot = (headRotX!=0 || headRotY!=0);
+  const bool affine     = skeleton->nodesAffine && isAffineMat(mt);
+  const size_t nNodes   = nodes.size();
+  if(affine) {
+    for(size_t i=0; i<nNodes; ++i) {
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : mt;
+      if(hasSamples[i])
+        mulSampleDirect(tr[i],parentMat,base[i]); else
+        mulAffineDirect(tr[i],parentMat,nodes[i].tr);
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& m = tr[i];
+        m.rotateOY(headRotY);
+        m.rotateOX(headRotX);
+        }
+      }
+    } else {
+    for(size_t i=0; i<nNodes; ++i) {
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : mt;
+      if(hasSamples[i])
+        mulSample(tr[i],parentMat,base[i]); else
+        mulAffine(tr[i],parentMat,nodes[i].tr);
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& m = tr[i];
+        m.rotateOY(headRotY);
+        m.rotateOX(headRotX);
+        }
       }
     }
   }
@@ -970,10 +1339,65 @@ void Pose::implMkSkeleton(const Tempest::Matrix4x4 &mt, size_t parent) {
   for(size_t i=0;i<nodes.size();++i){
     if(nodes[i].parent!=parent)
       continue;
-    auto mat = hasSamples[i] ? mkMatrix(base[i]) : nodes[i].tr;
-    tr[i] = mt*mat;
+    if(hasSamples[i])
+      mulSample(tr[i],mt,base[i]); else
+      mulAffine(tr[i],mt,nodes[i].tr);
     implMkSkeleton(tr[i],i);
     }
+  }
+
+void Pose::prepareFootIkCapture() {
+  if(!skeletonDirty || !ik.isValid() || skeleton==nullptr)
+    return;
+  const uint64_t mask = ik.legAncestorMask();
+  if(mask==0 || numBones>64 || !skeleton->ordered ||
+     walk.needsApply() || lean.hasOffset() || !physical.empty() || physicalReturning) {
+    flushSkeleton();
+    return;
+    }
+  Matrix4x4 m = pos;
+  m.translate(mkBaseTranslation());
+  const auto& nodes      = skeleton->nodes;
+  const auto  BIP01_HEAD = skeleton->BIP01_HEAD;
+  const bool  hasHeadRot = (headRotX!=0 || headRotY!=0);
+  const bool  affine     = skeleton->nodesAffine && isAffineMat(m);
+  uint64_t    bits       = mask;
+  if(affine) {
+    while(bits!=0) {
+      const size_t i = size_t(std::countr_zero(bits));
+      bits &= bits - 1;
+      if(i>=nodes.size())
+        break;
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : m;
+      if(hasSamples[i])
+        mulSampleDirect(tr[i],parentMat,base[i]); else
+        mulAffineDirect(tr[i],parentMat,nodes[i].tr);
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& hm = tr[i];
+        hm.rotateOY(headRotY);
+        hm.rotateOX(headRotX);
+        }
+      }
+    } else {
+    while(bits!=0) {
+      const size_t i = size_t(std::countr_zero(bits));
+      bits &= bits - 1;
+      if(i>=nodes.size())
+        break;
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : m;
+      if(hasSamples[i])
+        mulSample(tr[i],parentMat,base[i]); else
+        mulAffine(tr[i],parentMat,nodes[i].tr);
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& hm = tr[i];
+        hm.rotateOY(headRotY);
+        hm.rotateOX(headRotX);
+        }
+      }
+    }
+  ik.capture(tr, numBones);
   }
 
 const Animation::Sequence* Pose::solveNext(const AnimationSolver &solver, const Layer& lay) {
@@ -1028,6 +1452,7 @@ void Pose::addLayer(const Animation::Sequence *seq, BodyState bs, uint8_t comb, 
   std::sort(lay.begin(),lay.end(),[](const Layer& a,const Layer& b){
     return a.seq->layer<b.seq->layer;
     });
+  updateLayerCache();
   }
 
 void Pose::onAddLayer(Pose::Layer& l, LogicalInput::Cause cause, uint64_t at) {
@@ -1036,10 +1461,14 @@ void Pose::onAddLayer(Pose::Layer& l, LogicalInput::Cause cause, uint64_t at) {
   l.catchFrom = 0;
   if(hasLayerEvents(l))
     hasEvents++;
+  if(hasLayerNonGroundEvents(l))
+    hasNonGroundEvents++;
   if(l.seq->isFly())
     isFlyCombined++;
   if(l.seq->animCls==Animation::Transition)
     hasTransitions++;
+  if(l.seq->data!=nullptr && !l.seq->data->pfx.empty())
+    hasPfx++;
   needToUpdate = true;
   pendingLayerPose = true;
   recordLogicalInput(LogicalInput::Kind::LayerSet,&l,at==uint64_t(-1) ? l.sOrigin : at,cause);
@@ -1051,10 +1480,14 @@ void Pose::onRemoveLayer(const Pose::Layer &l, LogicalInput::Cause cause, uint64
     rotation=nullptr;
   if(hasLayerEvents(l))
     hasEvents--;
+  if(hasLayerNonGroundEvents(l))
+    hasNonGroundEvents--;
   if(l.seq->animCls==Animation::Transition)
     hasTransitions--;
   if(l.seq->isFly())
     isFlyCombined--;
+  if(l.seq->data!=nullptr && !l.seq->data->pfx.empty() && hasPfx>0)
+    hasPfx--;
   // the layers under it take the bones back (AnimBlend sees the switch): even a still one
   needToUpdate = true;
   pendingLayerPose = true;
@@ -1096,6 +1529,14 @@ bool Pose::hasLayerEvents(const Pose::Layer& l) {
       l.seq->data->gfx.size()>0;
   }
 
+bool Pose::hasLayerNonGroundEvents(const Pose::Layer& l) {
+  if(l.seq==nullptr)
+    return false;
+  return
+      l.seq->data->events.size()>0 ||
+      l.seq->data->mmStartAni.size()>0;
+  }
+
 void Pose::processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore) {
   const auto from = std::max(lastUpdate,std::min(notBefore,tickCount));
   for(auto& i:lay)
@@ -1108,6 +1549,8 @@ void Pose::processSfx(AnimationSound& mob, uint64_t tickCount) {
   }
 
 void Pose::processPfx(AnimationPfx& world, uint64_t tickCount) {
+  if(hasPfx==0)
+    return;
   for(auto& i:lay)
     i.seq->processPfx(layerTime(i,lastUpdate),i.sAnim,layerTime(i,tickCount),world);
   }
@@ -1133,7 +1576,7 @@ bool Pose::processEvents(uint64_t &barrier, uint64_t now, Animation::EvCount &ev
       }
     }
   barrier=now;
-  return hasEvents>0;
+  return ev.any();
   }
 
 void Pose::setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync) {
@@ -1147,12 +1590,14 @@ void Pose::setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync) {
 
 Tempest::Vec3 Pose::animMoveSpeed(uint64_t tickCount, uint64_t dt) const {
   // steps with the bow drawn: the legs' own
-  const Tempest::Vec3 steps = walk.move(dt);
+  const Tempest::Vec3 steps = walk.isActive() ? walk.move(dt) : Tempest::Vec3();
   for(size_t i=lay.size(); i>0; ) {
     --i;
     auto& lx = lay[i];
     if(!lx.seq->data->hasMoveTr)
       continue;
+    if(lx.seq->reloadAnim)
+      return steps;
     return lx.seq->speed(layerTime(lx,tickCount)-lx.sAnim,uint64_t(float(dt)*lx.speed)) + steps;
     }
   return steps;
@@ -1256,41 +1701,6 @@ bool Pose::isJumpAnim() const {
   return false;
   }
 
-bool Pose::isFlyAnim() const {
-  return isFlyCombined>0;
-  }
-
-bool Pose::isStanding() const {
-  const Animation::Sequence* base = nullptr;
-  for(const auto& i:lay) {
-    if(i.bs==BS_ITEMINTERACT && i.seq->layer==21)
-      continue;
-    if(base!=nullptr)
-      return false;
-    base = i.seq;
-    }
-  if(base==nullptr || base->animCls==Animation::Transition)
-    return false;
-  auto& s = *base;
-  if(s.isIdle())
-    return true;
-  // check common idle animations
-  return s.name=="S_FISTRUN"  || s.name=="S_MAGRUN"  ||
-         s.name=="S_1HRUN"    || s.name=="S_BOWRUN"  ||
-         s.name=="S_2HRUN"    || s.name=="S_CBOWRUN" ||
-         s.name=="S_RUN"      || s.name=="S_WALK"    ||
-         s.name=="S_FISTWALK" || s.name=="S_MAGWALK" ||
-         s.name=="S_1HWALK"   || s.name=="S_BOWWALK" ||
-         s.name=="S_2HWALK"   || s.name=="S_CBOWWALK";
-  }
-
-bool Pose::isUsingItemInHand() const {
-  for(const auto& i:lay)
-    if(i.bs==BS_ITEMINTERACT && i.seq->layer==21)
-      return true;
-  return false;
-  }
-
 bool Pose::isPrehit(uint64_t now) const {
   for(auto& i:lay)
     if(i.seq->isPrehit(i.sAnim,layerTime(i,now)))
@@ -1298,17 +1708,23 @@ bool Pose::isPrehit(uint64_t now) const {
   return false;
   }
 
-bool Pose::isAttackAnim() const {
-  for(auto& i:lay)
-    if(i.seq->isAttackAnim())
-      return true;
-  return false;
-  }
-
-bool Pose::isIdle() const {
-  for(auto& i:lay)
-    if(!i.seq->isIdle())
+bool Pose::isSettledStatic() const {
+  if(lastUpdate==0 || trRevision==0 || needToUpdate || pendingLayerPose || blendingLayerPose ||
+     !physical.empty() || physicalReturning || stopUntil!=0 || hasLayerTickWork() ||
+     haltSeq!=nullptr || rootCarry!=Vec3())
+    return false;
+  for(const auto& i:lay) {
+    const Animation::Sequence* seq = i.seq;
+    if(0<i.comb && i.comb<=i.seq->comb.size()) {
+      if(auto sx = i.seq->comb[size_t(i.comb-1)])
+        seq = sx;
+      }
+    if(seq==nullptr || seq->data==nullptr || seq->animCls==Animation::Transition)
       return false;
+    const auto& d = *seq->data;
+    if(d.numFrames>1 || !d.sfx.empty() || !d.gfx.empty() || !d.pfx.empty())
+      return false;
+    }
   return true;
   }
 
@@ -1466,14 +1882,17 @@ void Pose::setHeadRotation(float dx, float dz) {
   headRotY = dz;
   }
 
-Vec2 Pose::headRotation() const {
-  return Vec2(headRotX,headRotY);
-  }
-
 bool Pose::updateGaze(const Gaze::Input& in) {
+  if(gaze.isIdle()) {
+    if(skeletonDirty)
+      flushSkeleton();
+    gaze.syncFromSkeleton(tr,numBones);
+    }
   if(!gaze.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
@@ -1515,21 +1934,27 @@ bool Pose::applyHalt(uint64_t now) {
 bool Pose::updateReach(const Reach::Input& in) {
   if(!reach.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
 bool Pose::updateFlinch(const Flinch::Input& in) {
   if(!flinch.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
 bool Pose::updateAim(const Aim::Input& in) {
   if(!aim.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
@@ -1707,7 +2132,9 @@ float Pose::animProgress(std::string_view name, uint64_t tickCount) const {
 bool Pose::updateAimWalk(const AimWalk::Input& in) {
   if(!walk.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
@@ -1731,28 +2158,36 @@ bool Pose::updateBowDraw(const BowDraw::Input& input) {
                    animRelative(BowDraw::ReloadAnim,BowDraw::GrabAt,chest,elbow,in.grabElbow);
   if(!bowDraw.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
 bool Pose::updateQuiverHand(const QuiverHand::Input& in) {
   if(!qhand.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
 bool Pose::updateLean(const Lean::Input& in) {
   if(!lean.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
 bool Pose::updateFootIk(const FootIk::Input& in) {
   if(!ik.update(in))
     return false;
-  mkSkeleton(pos);
+  if(deferSkeleton)
+    skeletonDirty = true; else
+    mkSkeleton(pos);
   return true;
   }
 
@@ -1816,18 +2251,23 @@ bool Pose::stopItemStateAnim(const AnimationSolver& solver, uint64_t tickCount) 
       i.sOrigin = tickCount;
       onAddLayer(i,LogicalInput::Cause::Explicit,tickCount);
       }
+  updateLayerCache();
   return true;
   }
 
 void Pose::interruptItemUse() {
+  bool removed = false;
   for(size_t i=0;i<lay.size();) {
     if(lay[i].bs==BS_ITEMINTERACT) {
       onRemoveLayer(lay[i]);
       lay.erase(lay.begin()+std::ptrdiff_t(i));
+      removed = true;
       } else {
       ++i;
       }
     }
+  if(removed)
+    updateLayerCache();
   itemUseSt = itemUseDestSt = -1;
   }
 
@@ -1884,17 +2324,33 @@ Vec3 Pose::mkBaseTranslation() {
   if(numBones==0)
     return Vec3();
 
-  auto  b0 = rootNode();
+  size_t id = 0;
+  if(skeleton->rootNodes.size())
+    id = skeleton->rootNodes[0];
+
+  float bx = 0.f, by = 0.f, bz = 0.f;
+  const auto& nodes = skeleton->nodes;
+  if(id<nodes.size()) {
+    if(hasSamples[id]) {
+      bx = base[id].position.x;
+      by = base[id].position.y;
+      bz = base[id].position.z;
+      } else {
+      bx = nodes[id].tr.at(3,0);
+      by = nodes[id].tr.at(3,1);
+      bz = nodes[id].tr.at(3,2);
+      }
+    }
 
   // rootShift: the root of a clip on a curve is that far off the body, which travels on a straight line
   // (a body that stands pressed into a wall is not carried by the loop under the stand)
   const float carried = 1.f-haltWeight()*haltWeight()*(3.f-2.f*haltWeight());
-  float dx = b0.at(3,0)-rootShift.x*carried;
+  float dx = bx-rootShift.x*carried;
   float dy = 0;
-  float dz = b0.at(3,2)-rootShift.z*carried;
+  float dz = bz-rootShift.z*carried;
 
   if((flag&NoTranslation)==NoTranslation) {
-    dy = b0.at(3,1);
+    dy = by;
     // dy = b0.at(3,1) - translateY();
     }
 

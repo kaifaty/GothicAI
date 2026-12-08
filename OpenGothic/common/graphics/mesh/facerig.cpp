@@ -610,6 +610,110 @@ FaceProfile::Eyes parseEyes(const rapidjson::Value& v, const GltfHeadMesh& head)
   return ret;
   }
 
+void parseCorrectives(const rapidjson::Value& list, const GltfHeadMesh& head, FaceProfile& ret) {
+  if(!list.IsArray())
+    fail("correctives must be an array");
+  for(rapidjson::SizeType i=0; i<list.Size(); ++i) {
+    const auto  where = "correctives["+std::to_string(i)+"]";
+    const auto& v     = list[i];
+    if(!v.IsObject())
+      fail(where+": must be an object");
+    for(const auto& m:v.GetObject()) {
+      const auto key = str(m.name);
+      if(key!="target" && key!="drivers" && key!="mode" && key!="weight" && key!="threshold")
+        fail(where+": unknown field "+quoted(key));
+      }
+    if(!v.HasMember("target") || !v["target"].IsString())
+      fail(where+": target must be a string");
+    const auto   tName = str(v["target"]);
+    const size_t tId   = targetOf(head,tName);
+    if(tId==size_t(-1))
+      fail(where+": head has no target "+quoted(tName));
+
+    if(!v.HasMember("drivers") || !v["drivers"].IsArray() || v["drivers"].Size()<2)
+      fail(where+": drivers must be an array of at least 2 targets");
+
+    FaceProfile::Corrective c;
+    c.target = uint32_t(tId);
+    for(const auto& d:v["drivers"].GetArray()) {
+      if(!d.IsString())
+        fail(where+": drivers must be target name strings");
+      const auto   dName = str(d);
+      const size_t dId   = targetOf(head,dName);
+      if(dId==size_t(-1))
+        fail(where+": head has no driver target "+quoted(dName));
+      if(dId==tId)
+        fail(where+": target "+quoted(tName)+" cannot drive itself");
+      if(std::find(c.drivers.begin(),c.drivers.end(),uint32_t(dId))!=c.drivers.end())
+        fail(where+": duplicate driver "+quoted(dName));
+      c.drivers.push_back(uint32_t(dId));
+      }
+    if(v.HasMember("mode")) {
+      if(!v["mode"].IsString())
+        fail(where+": mode must be \"mul\" or \"min\"");
+      const auto m = str(v["mode"]);
+      if(m=="mul")
+        c.mode = FaceProfile::Corrective::Mode::Mul;
+      else if(m=="min")
+        c.mode = FaceProfile::Corrective::Mode::Min;
+      else
+        fail(where+": mode must be \"mul\" or \"min\"");
+      }
+    if(v.HasMember("weight")) {
+      const double w = number(v,"weight",where);
+      if(w<=0.0 || w>2.0)
+        fail(where+": weight must be in (0, 2]");
+      c.weight = float(w);
+      }
+    if(v.HasMember("threshold")) {
+      const double th = number(v,"threshold",where);
+      if(th<0.0 || th>=1.0)
+        fail(where+": threshold must be in [0, 1)");
+      c.threshold = float(th);
+      }
+    ret.correctives.push_back(std::move(c));
+    }
+  }
+
+void parseWrinkleZones(const rapidjson::Value& list, const GltfHeadMesh& head, FaceProfile& ret) {
+  if(!list.IsArray())
+    fail("wrinkle_zones must be an array");
+  if(list.Size()>FaceProfile::MaxWrinkleZones)
+    fail("wrinkle_zones: at most "+std::to_string(FaceProfile::MaxWrinkleZones)+" zones allowed");
+  for(rapidjson::SizeType i=0; i<list.Size(); ++i) {
+    const auto  where = "wrinkle_zones["+std::to_string(i)+"]";
+    const auto& v     = list[i];
+    if(!v.IsObject())
+      fail(where+": must be an object");
+    for(const auto& m:v.GetObject()) {
+      const auto key = str(m.name);
+      if(key!="name" && key!="drivers")
+        fail(where+": unknown field "+quoted(key));
+      }
+    if(!v.HasMember("name") || !v["name"].IsString() || v["name"].GetStringLength()==0)
+      fail(where+": name must be a non-empty string");
+    const auto zName = str(v["name"]);
+    for(const auto& prev:ret.wrinkleZones)
+      if(prev.name==zName)
+        fail(where+": duplicate zone "+quoted(zName));
+    if(!v.HasMember("drivers") || !v["drivers"].IsObject() || v["drivers"].MemberCount()==0)
+      fail(where+": drivers must be a non-empty object");
+
+    FaceProfile::WrinkleZone z;
+    z.name = std::string(zName);
+    for(const auto& d:v["drivers"].GetObject()) {
+      const auto   dName = str(d.name);
+      const size_t dId   = targetOf(head,dName);
+      if(dId==size_t(-1))
+        fail(where+": head has no driver target "+quoted(dName));
+      if(!d.value.IsNumber() || !std::isfinite(d.value.GetDouble()) || d.value.GetDouble()<=0.0)
+        fail(where+": driver "+quoted(dName)+" weight must be > 0");
+      z.drivers.emplace_back(uint32_t(dId),float(d.value.GetDouble()));
+      }
+    ret.wrinkleZones.push_back(std::move(z));
+    }
+  }
+
 }
 
 bool FaceProfile::isFelt(std::string_view felt) {
@@ -664,7 +768,8 @@ std::unique_ptr<FaceProfile> FaceProfile::parse(std::string_view json, const Glt
   for(const auto& m:doc.GetObject()) {
     const auto key = str(m.name);
     if(key!="version" && key!="about" && key!="mouth" && key!="anims" && key!="cues" && key!="leaks" &&
-       key!="eyes" && key!="speech_brows" && key!="listen_face" && key!="speech_face")
+       key!="eyes" && key!="speech_brows" && key!="listen_face" && key!="speech_face" &&
+       key!="correctives" && key!="wrinkle_zones")
       fail("unknown field "+quoted(key));
     }
   if(!doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt()!=1)
@@ -801,6 +906,10 @@ std::unique_ptr<FaceProfile> FaceProfile::parse(std::string_view json, const Glt
     ret->listen = parseListen(doc["listen_face"],*ret);
   if(doc.HasMember("speech_face"))
     ret->speech = SpeechFace::parseRules(doc["speech_face"],*ret);
+  if(doc.HasMember("correctives"))
+    parseCorrectives(doc["correctives"],head,*ret);
+  if(doc.HasMember("wrinkle_zones"))
+    parseWrinkleZones(doc["wrinkle_zones"],head,*ret);
   return ret;
   }
 
@@ -825,6 +934,7 @@ void FaceRig::setup(const GltfHeadMesh* h, const FaceProfile* p) {
   squint.clear();
   want.clear();
   applied.clear();
+  wrinkles = Vec4();
   pos.clear();
   nrm.clear();
   basePos.clear();
@@ -843,6 +953,7 @@ void FaceRig::setup(const GltfHeadMesh* h, const FaceProfile* p) {
     lidEdges[i] = LidShade();
     }
   lidShadeOn = eyeShaderEnabled();
+  skin.setup(head);
   if(!isActive())
     return;
   if(auto v = profile->find("VISEME"))
@@ -1350,11 +1461,73 @@ void FaceRig::mix(uint64_t now, std::vector<float>& out) const {
     }
   for(auto& w:out)
     w = std::clamp(w,0.f,1.f);
+  if(!profile->correctives.empty()) {
+    const std::vector<float> baseW = out;
+    for(const auto& c:profile->correctives) {
+      float v = (c.mode==FaceProfile::Corrective::Mode::Mul) ? 1.f : baseW[c.drivers[0]];
+      for(uint32_t d:c.drivers)
+        v = (c.mode==FaceProfile::Corrective::Mode::Mul) ? (v*baseW[d]) : std::min(v,baseW[d]);
+      if(c.threshold>0.f)
+        v = v<=c.threshold ? 0.f : (v-c.threshold)/(1.f-c.threshold);
+      if(v>0.f)
+        out[c.target] = std::clamp(out[c.target]+v*c.weight,0.f,1.f);
+      }
+    }
+  }
+
+Vec4 FaceRig::evalWrinkles(const std::vector<float>& w) const {
+  float ch[FaceProfile::MaxWrinkleZones] = {};
+  if(profile!=nullptr) {
+    const size_t n = std::min(profile->wrinkleZones.size(),FaceProfile::MaxWrinkleZones);
+    for(size_t i=0; i<n; ++i) {
+      float sum = 0.f;
+      for(const auto& [t,k]:profile->wrinkleZones[i].drivers)
+        if(t<w.size())
+          sum += w[t]*k;
+      ch[i] = std::clamp(sum,0.f,1.f);
+      }
+    }
+  return Vec4(ch[0],ch[1],ch[2],ch[3]);
+  }
+
+FaceRig::Result FaceRig::updateSkinOnly() {
+  if(head==nullptr || !skin.hasSkin())
+    return Result::Same;
+  const bool skinActive = skin.isActive();
+  const bool skinDirty  = skin.isDirty();
+  if(!skinActive && !isActive()) {
+    if(!deformed && !dirty)
+      return Result::Same;
+    skin.markShown();
+    deformed = false;
+    dirty    = false;
+    return Result::Rest;
+    }
+  const bool whole = dirty || !deformed;
+  if(!whole && !skinDirty)
+    return Result::Same;
+  if(whole && !skinActive && !hasLidShade())
+    return Result::Same;
+  changedFirst = uint32_t(-1);
+  changedEnd   = 0;
+  if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
+    prepare();
+    lidMargins();
+    }
+  writeSkin();
+  skin.markShown();
+  if(whole) {
+    changedFirst = 0;
+    changedEnd   = uint32_t(head->renderVertexIds.size());
+    }
+  deformed = true;
+  dirty    = false;
+  return Result::Deformed;
   }
 
 FaceRig::Result FaceRig::update(uint64_t now) {
   if(!isActive())
-    return Result::Same;
+    return skin.hasSkin() ? updateSkinOnly() : Result::Same;
   runs.erase(std::remove_if(runs.begin(),runs.end(),[&](const CueRun& r) {
     return now>r.start && float(now-r.start)>profile->cues[r.cue].span(r.hold);
     }),runs.end());
@@ -1385,12 +1558,16 @@ FaceRig::Result FaceRig::update(uint64_t now) {
       zero = false;
       break;
       }
-  // with the lids' shade the neutral face keeps its deformation: the shade is in it
-  if(zero && !hasLidShade()) {
+  const bool skinActive = skin.isActive();
+  const bool skinDirty  = skin.isDirty();
+  // with the lids' shade or active neck skinning the neutral face keeps its deformation
+  if(zero && !hasLidShade() && !skinActive) {
     if(!deformed && !dirty)
       return Result::Same;
     applied  = want;
+    wrinkles = Vec4();
     eyeShown[0] = eyeShown[1] = EyeTurn();
+    skin.markShown();
     deformed = false;
     dirty    = false;
     return Result::Rest;
@@ -1399,7 +1576,7 @@ FaceRig::Result FaceRig::update(uint64_t now) {
   bool changed = dirty || !deformed;
   for(size_t i=0; i<want.size() && !changed; ++i)
     changed = std::abs(want[i]-applied[i])>Changed;
-  if(!changed && !turned)
+  if(!changed && !turned && !skinDirty)
     return Result::Same;
   const bool whole = dirty || !deformed;  // the view has none of it: a rest or a new view
   if(hasEyes()) {
@@ -1418,11 +1595,24 @@ FaceRig::Result FaceRig::update(uint64_t now) {
       }
     }
   if(changed) {
-    applied = want;
+    applied  = want;
+    wrinkles = evalWrinkles(applied);
     blend();
+    if(skinDirty || (whole && skinActive))
+      writeSkin();
     } else {
-    turnEyes();
+    changedFirst = uint32_t(-1);
+    changedEnd   = 0;
+    if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
+      prepare();
+      lidMargins();
+      }
+    if(turned)
+      writeEyes();
+    if(skinDirty)
+      writeSkin();
     }
+  skin.markShown();
   if(whole) {
     changedFirst = 0;
     changedEnd   = uint32_t(head->renderVertexIds.size());
@@ -1514,6 +1704,8 @@ void FaceRig::write(uint32_t v) {
         w = 1.f + lidEdges[i].light(p-e.center,e.radius,ey->shade->params);
       break;
       }
+  if(skin.isActive() && skin.isSkinnedVertex(v))
+    skin.deformVertex(v,p,n);
   for(uint32_t i=drawnFirst[v]; i<drawnFirst[v+1]; ++i) {
     const uint32_t r = drawn[i];
     changedFirst = std::min(changedFirst,r);
@@ -1583,6 +1775,11 @@ void FaceRig::writeEyes() {
         write(v);
   }
 
+void FaceRig::writeSkin() {
+  for(uint32_t v:skin.skinnedVertices())
+    write(v);
+  }
+
 void FaceRig::lidMargins() {
   if(!hasLidShade())
     return;
@@ -1595,17 +1792,6 @@ float FaceRig::lidLight(uint32_t drawnVertex) const {
   if(size_t(drawnVertex)*2+1>=deform.size() || deform[size_t(drawnVertex)*2+1].w<0.5f)
     return -1;
   return deform[size_t(drawnVertex)*2+1].w-1.f;
-  }
-
-void FaceRig::turnEyes() {
-  // only the balls turned: their vertices, the rest of the head as it is
-  if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
-    prepare();
-    lidMargins();
-    }
-  changedFirst = uint32_t(-1);
-  changedEnd   = 0;
-  writeEyes();
   }
 
 void FaceRig::probe(Probe& p, uint64_t now) const {
@@ -1663,8 +1849,9 @@ void FaceRig::probe(Probe& p, uint64_t now) const {
   for(auto w:applied)
     if(w>0)
       ++p.targets;
-  p.weights = applied;
-  p.head    = head;
+  p.weights  = applied;
+  p.wrinkles = wrinkles;
+  p.head     = head;
   p.blendUs = blendUs;
   p.blends  = blends;
   }

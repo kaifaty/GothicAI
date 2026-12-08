@@ -363,7 +363,7 @@ async def test_the_quick_model_tells_the_tone_and_the_rules_stand_in(monkeypatch
     assert rules_tone("Я тебе ничего не сделаю, дружище.") == "other"
     assert await desk.tone("Я тебе ничего не сделаю, дружище.") == ("calm", "quick")
     instructions, messages, _ = desk.quick.calls[0]  # type: ignore[union-attr]
-    assert "волку" in instructions and messages[0].content == "Я тебе ничего не сделаю, дружище."
+    assert "wild wolf" in instructions and messages[0].content == "Я тебе ничего не сделаю, дружище."
     # a word not on the list, or no word in time: the rules decide
     desk.quick = FakeBackend("Не знаю.", delay=0)
     assert await desk.tone("Пошёл вон!") == ("threat", "rules")

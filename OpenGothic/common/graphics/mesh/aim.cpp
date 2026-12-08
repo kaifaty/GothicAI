@@ -402,6 +402,7 @@ bool Aim::update(const Input& in) {
     }
   const Vec3  d       = normalize(direction);
   const bool  on      = in.active && enabled && length(f)>0.5f && length(d)>0.5f;
+  aiming              = on;
   const float fast    = (in.manual ? HandRate : 1.f)*in.follow;
   if(manualMode!=in.manual)
     changed = true;
@@ -503,6 +504,10 @@ void Aim::apply(Matrix4x4* tr, size_t numBones, const Vec3& origin, const Vec3& 
   error = -1;
   if(!valid || spineTree.back()>=numBones || waistTree.back()>=numBones || chestTree.back()>=numBones || slot>=numBones || head>=numBones)
     return;
+  if(!trackMetrics && !aiming && weight<=0.f && !ready) {
+    measured = false;
+    return;
+    }
   const Vec3 f = normalize(Vec3(facing.x,0,facing.z));
   const Vec3 captureForward = length(f)>0.5f ? f : forward;
   const Vec3 baseline = origin + pelvisOffset();
@@ -589,6 +594,8 @@ void Aim::apply(Matrix4x4* tr, size_t numBones, const Vec3& origin, const Vec3& 
   }
 
 void Aim::finish(const Matrix4x4* tr, size_t numBones, const Vec3& origin, const Vec3& facing, const Vec3& seen) {
+  if(!trackMetrics && !aiming && weight<=0.f && !ready)
+    return;
   const size_t s = arrowSlot!=size_t(-1) ? arrowSlot : slot;
   if(!valid || head>=numBones || s>=numBones)
     return;

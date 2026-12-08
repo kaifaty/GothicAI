@@ -13,8 +13,9 @@
 #include "lighting/tonemapping.glsl"
 #include "scene.glsl"
 #include "common.glsl"
-#if defined(MATERIAL_MAPS)
 #include "lighting/material_brdf.glsl"
+#include "lighting/skin_brdf.glsl"
+#if defined(MATERIAL_MAPS)
 #include "lighting/hair_brdf.glsl"
 #include "lighting/eye_brdf.glsl"
 #include "lighting/crown_light.glsl"
@@ -550,15 +551,17 @@ void main() {
     discard;
 
   const vec3 normal = normalFetch(gbufNormal, ivec2(gl_FragCoord.xy));
+  const float hint  = texelFetch(gbufDiffuse, ivec2(gl_FragCoord.xy), 0).a;
+  const bool isSkin = (scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(hint);
+  const float noL   = -dot(normalize(ldir), normal);
 
 #if defined(MATERIAL_MAPS)
   // hair cards take the light by the shell term, not by the cosine of the hair's surface (hair_brdf.glsl)
-  const float hint   = texelFetch(gbufDiffuse, ivec2(gl_FragCoord.xy), 0).a;
   const vec4 ormG   = texelFetch(gbufOrm, ivec2(gl_FragCoord.xy), 0);
   const vec4 orm    = gbufOrmMaterial(ormG, hint);
   const bool isHair = orm.a>0.5 && isGBufHair(hint);
   const bool isEye  = orm.a>0.5 && isGBufEye(hint);
-  float lambert = isHair ? hairShell(-dot(normalize(ldir),normal)) : max(0.0,-dot(normalize(ldir),normal));
+  float lambert = isHair ? hairShell(noL) : (isSkin ? skinShadowTerm(noL) : max(0.0, noL));
   // the lid's soft shade over the eye, which the lamp's shadow is too coarse to see (eye_brdf.glsl)
   if(isEye)
     lambert *= eyeLidDirect(orm.b);
@@ -573,7 +576,7 @@ void main() {
       shadowNormal = -normal;
     }
 #else
-  float lambert = max(0.0,-dot(normalize(ldir),normal));
+  float lambert = isSkin ? skinShadowTerm(noL) : max(0.0, noL);
   const float through      = 0.0;
   const vec3  shadowNormal = normal;
 #endif
@@ -593,9 +596,7 @@ void main() {
   if(light<=0.0)
     discard;
 
-#if defined(MATERIAL_MAPS)
   const vec3 surfacePos = pos.xyz;
-#endif
 #if defined(VIRTUAL_SHADOW)
   {
     // the plane for the shadow's depth test: the geometric one, unless it disagrees much (a silhouette, a normal map)
@@ -611,8 +612,9 @@ void main() {
     if(facetL<OmniFacetMinCos && (scene.vsmStudy & VSM_STUDY_LAMP_FACET)==0u)
       planeN = shadowNormal;
     // too faint to show a soft edge: under ~1/500 of white before the tonemapper
-    const bool  faint  = max(color.r, max(color.g, color.b))*light*max(1.0, scene.exposure)*0.25 < 0.002;
-    const float shadow = omniShadow(pos.xyz - cenPosition.xyz, planeN, cenPosition.w, lights[lightId].sourceSize, faint);
+    const bool  faint   = max(color.r, max(color.g, color.b))*light*max(1.0, scene.exposure)*0.25 < 0.002;
+    const float shadowR = lights[lightId].shadowRange > 0.0 ? lights[lightId].shadowRange : cenPosition.w;
+    const float shadow  = omniShadow(pos.xyz - cenPosition.xyz, planeN, shadowR, lights[lightId].sourceSize, faint);
     if((scene.vsmStudy & VSM_STUDY_CLASS)!=0u) {
       // bench `vsm study 4`: by the facet's own cosine to the lamp (red turned away, yellow under OmniFacetMinCos,
       // blue-grey the rest) and by the shadow's answer (dark shadowed, bright lit)
@@ -692,17 +694,31 @@ void main() {
 #endif
   vec3 ret = linear * (color * light) * max(1.0, scene.exposure) * Fd_Lambert * 0.25;
 #if defined(MATERIAL_MAPS)
+  if(isSkin && lambert>1e-4) {
+    const vec3  view        = normalize(scene.camPos - surfacePos);
+    const float shadowAtten = light / lambert;
+    ret = skinDirectRadiance(linear, normal, view, -normalize(ldir), orm.g, orm.a>0.5 ? orm.r : 1.0, orm.a>0.5 ? orm.b : 0.0, orm.a>0.5) *
+          (color * shadowAtten) * max(1.0, scene.exposure) * 0.25;
+    } else
   if(orm.a>0.5) {
     const vec3 view = normalize(scene.camPos - surfacePos);
-    const vec3 brdf = isHair ? hairBrdf(linear, decodeHairDir(normal, orm.b), view, -normalize(ldir), orm.g, hairBacklit(-dot(normalize(ldir),normal)))
+    const vec3 brdf = isHair ? hairBrdf(linear, decodeHairDir(normal, orm.b), view, -normalize(ldir), orm.g, hairBacklit(-dot(normalize(ldir),normal)), hairDecodeRoughness(orm.a), orm.r)
                     : isEye  ? eyeBrdf(linear, normal, view, -normalize(ldir), orm.g)
-                             : materialBrdf(linear, normal, view, -normalize(ldir), orm.rgb);
-    ret = brdf * (color * light) * max(1.0, scene.exposure) * 0.25 * (isHair ? hairShade(orm.r) : 1.0);
+                    : isGBufCloth(hint) ? clothBrdf(linear, normal, view, -normalize(ldir), orm.rgb, clothDecodeSheen(orm.a))
+                             : materialBrdf(linear, normal, view, -normalize(ldir), isGBufSkin(hint) ? vec3(orm.r, orm.g, 0.0) : orm.rgb);
+    ret = brdf * (color * light) * max(1.0, scene.exposure) * 0.25;
     if(isHair && (scene.viewFlags & VF_HAIR_DEBUG)!=0u)
       ret = vec3(0);
     ret += linear * FoliageThroughTint * (color * lightThrough) * max(1.0, scene.exposure) * Fd_Lambert * 0.25;
     // the depth of a tree's crown gets its share of a lamp as of any light
     ret *= gbufCrownShade(ormG, hint);
+    }
+#else
+  if(isSkin && lambert>1e-4) {
+    const vec3  view        = normalize(scene.camPos - surfacePos);
+    const float shadowAtten = light / lambert;
+    ret = skinDirectRadiance(linear, normal, view, -normalize(ldir), 0.40, 1.0, 0.0, false) *
+          (color * shadowAtten) * max(1.0, scene.exposure) * 0.25;
     }
 #endif
 

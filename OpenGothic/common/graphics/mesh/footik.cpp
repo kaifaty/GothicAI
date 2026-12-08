@@ -182,11 +182,17 @@ bool FootIk::isProbing() {
   return probing;
   }
 
+bool FootIk::isDebugLogging() {
+  return logLevel>0;
+  }
+
 void FootIk::setSkeleton(const Skeleton* sk) {
   skeleton  = sk;
   valid     = false;
   quadruped = false;
   numLegs   = 0;
+  legMask   = {{0, 0}};
+  legMaskSingleWord = false;
   scale     = 1;
   spread    = MaxSpread;
   pelvis    = 0;
@@ -197,20 +203,14 @@ void FootIk::setSkeleton(const Skeleton* sk) {
   if(sk==nullptr)
     return;
 
-  static const std::string_view names[MaxLegs][4] = {
-    {"BIP01 L THIGH",    "BIP01 L CALF",    "BIP01 L FOOT", "BIP01 L TOE0"   },
-    {"BIP01 R THIGH",    "BIP01 R CALF",    "BIP01 R FOOT", "BIP01 R TOE0"   },
-    {"BIP01 L UPPERARM", "BIP01 L FOREARM", "BIP01 L HAND", "BIP01 L FINGER0"},
-    {"BIP01 R UPPERARM", "BIP01 R FOREARM", "BIP01 R HAND", "BIP01 R FINGER0"},
+  static constexpr BoneRole roles[MaxLegs][4] = {
+    {BoneRole::LeftThigh,       BoneRole::LeftCalf,       BoneRole::LeftFoot,     BoneRole::LeftToe      },
+    {BoneRole::RightThigh,      BoneRole::RightCalf,      BoneRole::RightFoot,    BoneRole::RightToe     },
+    {BoneRole::FrontLeftUpper,  BoneRole::FrontLeftLower, BoneRole::FrontLeftPaw, BoneRole::FrontLeftToe },
+    {BoneRole::FrontRightUpper, BoneRole::FrontRightLower,BoneRole::FrontRightPaw,BoneRole::FrontRightToe},
     };
 
   auto& nodes = sk->nodes;
-  auto  find  = [&](std::string_view name) {
-    for(size_t i=0; i<nodes.size(); ++i)
-      if(nodes[i].name==name)
-        return i;
-    return size_t(-1);
-    };
   auto  isUnder = [&](size_t id, size_t root) {
     for(size_t i=id; i<nodes.size(); i=nodes[i].parent)
       if(i==root)
@@ -222,10 +222,10 @@ void FootIk::setSkeleton(const Skeleton* sk) {
     Chain& c = legs[l];
     c.front    = l>=FrontLeft;
     c.bendSign = c.front ? -1.f : 1.f;
-    c.thigh    = find(names[l][0]);
-    c.calf     = find(names[l][1]);
-    c.foot     = find(names[l][2]);
-    c.toe      = find(names[l][3]);
+    c.thigh    = sk->findRole(roles[l][0]);
+    c.calf     = sk->findRole(roles[l][1]);
+    c.foot     = sk->findRole(roles[l][2]);
+    c.toe      = sk->findRole(roles[l][3]);
     if(c.thigh==size_t(-1) || c.calf==size_t(-1) || c.foot==size_t(-1))
       return false;
     if(!isUnder(c.calf,c.thigh) || !isUnder(c.foot,c.calf))
@@ -273,6 +273,29 @@ void FootIk::setSkeleton(const Skeleton* sk) {
       spread = std::max(spread, 2.f*std::sqrt(t.at(3,0)*t.at(3,0) + t.at(3,2)*t.at(3,2)));
       }
     }
+
+  if(nodes.size()<=128) {
+    std::array<uint64_t, 2> mask = {{0, 0}};
+    auto markAncestors = [&](size_t b) {
+      while(b<nodes.size()) {
+        const size_t word = b >> 6;
+        const uint64_t bit = uint64_t(1) << (b & 63);
+        if((mask[word] & bit)!=0)
+          break;
+        mask[word] |= bit;
+        b = nodes[b].parent;
+        }
+      };
+    for(size_t i=0; i<numLegs; ++i) {
+      markAncestors(legs[i].thigh);
+      markAncestors(legs[i].calf);
+      markAncestors(legs[i].foot);
+      if(legs[i].toe!=size_t(-1))
+        markAncestors(legs[i].toe);
+      }
+    legMask = mask;
+    legMaskSingleWord = (nodes.size()<=64);
+    }
   }
 
 FootIk::Input FootIk::mkGroundInput(Input in, const DynamicWorld& physics, const Matrix4x4& obj,
@@ -295,7 +318,10 @@ FootIk::Input FootIk::mkGroundInput(Input in, const DynamicWorld& physics, const
     in.ground[i].hasCol = r.hasCol && !isWall(r.n);
     in.ground[i].y      = r.v.y;
     in.ground[i].n      = r.n;
-    if(legs[i].toe!=size_t(-1)) {
+    // FootIk::update only blends toeY with weight (1 - plant[i]) when hasCol is true;
+    // when ankle.y <= partner.animAnkle.y, plant[i] == 1 so the toe ray has zero effect.
+    const bool needToe = probing || (in.ground[i].hasCol && ankle.y > legs[i^1].animAnkle.y);
+    if(legs[i].toe!=size_t(-1) && needToe) {
       const Vec3 toe = legs[i].animToe;
       auto t = physics.ray({toe.x, top, toe.z}, {toe.x, bottom, toe.z});
       in.ground[i].toeCol = t.hasCol && !isWall(t.n);
@@ -352,6 +378,10 @@ bool FootIk::update(const Input& in) {
   // of each pair, the lower animated ankle stands on the ground, a raised one swings
   float plant[MaxLegs] = {};
   for(size_t i=0; i<numLegs; ++i) {
+    if(in.ground[i].contactHint>=0.f) {
+      plant[i] = std::clamp(in.ground[i].contactHint, 0.f, 1.f);
+      continue;
+      }
     const float low = std::min(legs[i].animAnkle.y, legs[i^1].animAnkle.y);
     plant[i] = std::clamp(1.f - (legs[i].animAnkle.y-low)/(PlantLift*scale), 0.f, 1.f);
     }
@@ -556,7 +586,7 @@ bool FootIk::update(const Input& in) {
   return changed;
   }
 
-void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
+void FootIk::capture(const Matrix4x4* tr, size_t numBones) {
   if(!valid)
     return;
   for(size_t i=0; i<numLegs; ++i) {
@@ -610,6 +640,19 @@ void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& body
     legs[l+1].outDir = side*-1.f;
     pairWidth[l/2]   = length(Vec3(hips.x,0,hips.z));
     }
+  }
+
+void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
+  if(!valid)
+    return;
+  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !probing && logLevel<2)
+    return;
+  for(size_t i=0; i<numLegs; ++i) {
+    auto& c = legs[i];
+    if(c.thighTree.empty() || c.thighTree.back()>=numBones)
+      return;
+    }
+  capture(tr, numBones);
   const bool dbg = logLevel>=2 || probing;
   if(dbg) {
     for(size_t i=0; i<numLegs; ++i) {

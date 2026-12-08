@@ -6,6 +6,7 @@
 #include "asset/modeltypes.h"
 #include "ikmath.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -141,11 +142,11 @@ class RenderRig final {
 
     // where the arms put the wrists (render-rigs.json, arms), 0..1 each: the game's state, eased by the caller
     struct Hands final {
-      float hold  = 0;  // two hands on one thing: a 2H weapon, a bow, a crossbow, a spell
-      float world = 0;  // the hands on the world: a ladder, a workbench, a chest
+      float                hold  = 0;          // two hands on one thing: a 2H weapon, a bow, a crossbow, a spell
+      std::array<float, 2> world = {0.f, 0.f}; // left, right hand on the world: ladder, workbench, chest, reach, vault
       // a palm flat on something (graphics/mesh/reach): the fingers under that hand go from the fist the rig holds
       // them in to the rig's own bind pose, the open hand; the left arm's and the right one's (by source_hand)
-      float openLeft = 0, openRight = 0;
+      float                openLeft = 0, openRight = 0;
       };
 
     // what the legs keep between solves (render-rigs.json, root: heel): one per body, reset (valid = false) when the
@@ -182,10 +183,36 @@ class RenderRig final {
     // the socket of a source node (ZS_RIGHTHAND) over the solved palette: M_bone(t) * offset; false - none
     bool             socket(std::string_view sourceNode, const Tempest::Matrix4x4* palette, Tempest::Matrix4x4& out) const;
     bool             socket(size_t sourceNode, const Tempest::Matrix4x4* palette, Tempest::Matrix4x4& out) const;
+    // Bind-pose matrix of a source socket (M_bone_bind * offset); false - none
+    bool             socketBind(size_t sourceNode, Tempest::Matrix4x4& out) const;
 
     // the source node a rig bone belongs to (the skin's points for the hit zones): its source, else the nearest
     // ancestor's, else the source's root node; size_t(-1) - no such bone
     size_t           sourceOf(size_t bone) const;
+    // primary rig bone corresponding to a source node (earliest in topological order), or size_t(-1)
+    size_t           rigBoneForSource(size_t sourceNode) const;
+    size_t           rootRigBone() const { return rootBone; }
+    size_t           rootSourceNode() const { return rootSource; }
+    // compute only the analytical twist bones on an already-evaluated rig world palette
+    void             applyTwistsOnly(Tempest::Matrix4x4* rigPalette, size_t count) const;
+    // apply X-SOMA open-hand finger flattening without overriding full arm IK
+    void             applyOpenHandsOnly(Tempest::Matrix4x4* rigPalette, size_t count,
+                                          float openLeft, float openRight) const;
+    // project an X-SOMA rig world palette onto its HUMANS.MDH source shadow skeleton
+    bool             syncSourceFromRig(const Tempest::Matrix4x4& worldPos,
+                                       const Tempest::Matrix4x4* rigWorld, size_t rigCount,
+                                       const Skeleton& srcSkel,
+                                       Tempest::Matrix4x4* srcWorld, size_t srcCount) const;
+    // transfer LivePD bone deltas from source (HUMANS.MDH) world poses onto X-SOMA rig world poses
+    bool             transferSourceDeltaToRig(const Tempest::Matrix4x4* srcBefore,
+                                              const Tempest::Matrix4x4* srcAfter, size_t srcCount,
+                                              Tempest::Matrix4x4* rigWorld, size_t rigCount) const;
+
+    // Pack dual-quaternion skinning rotation deltas (2 * q_delta of R_world * R_bind^T) into the unused 4th row
+    // of each GPU palette matrix (shader/materials/skin_dqs.glsl). out[i] may alias pose[i].
+    void             encodeDqsPalette(const Tempest::Matrix4x4* pose, size_t count, Tempest::Matrix4x4* out) const;
+    // Runtime switch: enabled by default; set OPENGOTHIC_SKIN_DQS=0 to fall back to classic LBS.
+    static bool      dqsEnabled();
 
   private:
     RenderRig() = default;
@@ -199,6 +226,7 @@ class RenderRig final {
       size_t             source = None;  // source node of the turn; None - rigid behind the parent
       Tempest::Matrix4x4 local;          // bind pose under the parent's
       IkMath::Mat3       turn = {};      // R_source_bind^T * align * R_bind: R = R_source(t) * turn
+      IkMath::Mat3       bindRotT = {};  // R_bind^T for GPU dual-quaternion delta rotation
       Role               role = Role::Plain;
       size_t             part = 0;       // the leg, the fingers or the twist
       float              share = 0;      // of the finger's bend
@@ -244,6 +272,7 @@ class RenderRig final {
     struct Arm final {
       size_t        upper = None, lower = None, hand = None, sourceHand = None;
       size_t        holds = None;        // the arm whose hand this one holds on to
+      bool          left  = false;       // true for left arm (indexes Hands::world[0] vs [1])
       Tempest::Vec3 back;                // the elbow's way on a straight arm: the model's back in the upper's frame
       float         soft = 0, length = 0;
       };
@@ -290,6 +319,7 @@ class RenderRig final {
     std::vector<Arm>          arms;        // the held ones after the ones they hold
     std::vector<size_t>       afterArms;   // in order
     std::vector<Socket>       sockets;
+    std::vector<size_t>       rigForSource; // source node -> primary rig bone (earliest in topological order)
   };
 
 // models/render-rigs.json: read at once, each rig built on its first ask and kept by name.

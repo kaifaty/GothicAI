@@ -292,6 +292,39 @@ void checkRules() {
   expect("DAY just before its state's end and the delay",at(0),"ZS_WORK at B");
   Society::advance(sim,batch,hm(0,20,1));
   expect("DAY at 20:01",at(0),"ZS_GOTOBED moving");
+  // Same routine and speed share a clock; changing just the speed needs another clock.
+  std::string exportRows=RulesWorld;
+  const auto begin=exportRows.find("{\"id\":\"DAY\"");
+  const auto end=exportRows.find("}]}",begin)+3;
+  auto clone=exportRows.substr(begin,end-begin);
+  clone.replace(clone.find("DAY#0"),5,"DAY#1");
+  auto faster=clone;
+  faster.replace(faster.find("DAY#1"),5,"DAY#2");
+  faster.replace(faster.find("50.0"),4,"99.0");
+  exportRows.insert(end,","+clone+","+faster);
+  Society::DistrictResidents residents;
+  const auto shared=Society::parseRoutineDistrict(exportRows,residents);
+  const auto separate=Society::parseWorld(exportRows);
+  auto clocks=Society::makeSim(shared,config), individuals=Society::makeSim(separate,config);
+  need(residents.key==separate.npcs.key && residents.clock[0]==residents.clock[1] &&
+       residents.clock[0]!=residents.clock[2] && shared.npcs.size()+1==separate.npcs.size(),
+       "district lost a resident identity or merged different walk speeds");
+  for(const auto when:{hm(0,20,0)+19,hm(0,20,0)+20,hm(0,20,4),hm(0,21,0)}) {
+    Society::advance(clocks,batch,when);
+    Society::advance(individuals,batch,when);
+    for(uint32_t i=0;i<separate.npcs.size();++i) {
+      const auto k=residents.clock[i];
+      need(Society::position(clocks,k)==Society::position(individuals,i) &&
+           clocks.s.state[k]==individuals.s.state[i] && clocks.s.arrive[k]==individuals.s.arrive[i],
+           "district state differs from individual simulation across a routine change");
+      }
+    if(when==hm(0,20,4)) {
+      const auto whole=Society::location(clocks,residents.clock[0]);
+      const auto half=Society::location(clocks,residents.clock[0],500);
+      need(whole.from==half.from && whole.to==half.to && whole.at!=half.at &&
+           half.at==Society::location(individuals,1,500).at,"subsecond moving resident query");
+      }
+    }
   expect("DAY's walk to bed, game s after 20:00",std::to_string(sim.s.arrive[0]-hm(0,20,0)),
          std::to_string(Society::StartDelay+2900));
   Society::advance(sim,batch,hm(0,21,0));
@@ -445,7 +478,11 @@ Day dayWithMarks(const Society::World& w) {
   Day day;
   day.journal = Society::Journal::header(w,Seed);
   day.marks   = Society::Marks::header(w);
-  day.decay   = sim.s.needDecay;
+  const size_t nNeeds = Society::needCount(w);
+  day.decay.resize(w.npcs.size()*nNeeds);
+  for(uint32_t i=0; i<w.npcs.size(); ++i)
+    for(size_t k=0; k<nNeeds; ++k)
+      day.decay[size_t(i)*nNeeds+k] = Society::needDecay(sim,i,k);
   MarkStats st;
   const auto take = [&]() {
     const auto ev = Society::drainEvents(sim);
@@ -733,14 +770,13 @@ void checkNeedRules(const fs::path& root) {
   // Moving: no fill (ZS_GOTOBED fills social here, standing only); standing at the bed it fills; asleep the awake-only
   // sleep does not fall and its fill is all of the rate, food falls on.
   advanceTo(hm(0,20,1));
-  const auto& st = sim.s;
-  if(!close(st.needRate[0*n+2],-w.npcDecay[0*n+2]))
+  if(!close(Society::needRate(sim,0,2),-w.npcDecay[0*n+2]))
     fail("needs rules: on the way to bed DAY's social must only fall");
   advanceTo(hm(0,20,48,45));
-  if(!close(st.needRate[0*n+2],1.0/3600-w.npcDecay[0*n+2]))
+  if(!close(Society::needRate(sim,0,2),1.0/3600-w.npcDecay[0*n+2]))
     fail("needs rules: standing at the bed in ZS_GOTOBED DAY's social must rise by its fill minus its decay");
   advanceTo(hm(0,21,0));
-  if(!close(st.needRate[0*n+1],1.0/8/3600) || !close(st.needRate[0*n+0],-w.npcDecay[0*n+0]))
+  if(!close(Society::needRate(sim,0,1),1.0/8/3600) || !close(Society::needRate(sim,0,0),-w.npcDecay[0*n+0]))
     fail("needs rules: asleep DAY's sleep must rise by its fill only and its food fall on");
   advanceTo(hm(2,8,0));
   bool inRange = true;
@@ -797,12 +833,15 @@ void checkNeedRules(const fs::path& root) {
   const auto noisy = Society::parseWorld(RulesWorld,config("0.15"));
   auto a = Society::makeSim(noisy,Society::SimConfig{1});
   auto b = Society::makeSim(noisy,Society::SimConfig{2});
-  bool within = true;
-  for(size_t i=0; i<noisy.npcDecay.size(); ++i) {
-    const double base = noisy.npcDecay[i];
-    within = within && a.s.needDecay[i]>=base*0.85 && a.s.needDecay[i]<=base*1.15;
-    }
-  if(!within || a.s.needDecay==b.s.needDecay)
+  bool within = true, differs = false;
+  for(uint32_t i=0; i<noisy.npcs.size(); ++i)
+    for(size_t k=0; k<n; ++k) {
+      const double base = noisy.npcDecay[size_t(i)*n+k];
+      const double da = Society::needDecay(a,i,k), db = Society::needDecay(b,i,k);
+      within = within && da>=base*0.85 && da<=base*1.15;
+      differs = differs || da!=db;
+      }
+  if(!within || !differs)
     fail("needs rules: the noise must stay within ±15% and differ between seeds 1 and 2");
 
   // Bad configs are refused with the reason.
@@ -975,8 +1014,9 @@ void checkPlaces() {
       size_t n = 0;
       for(uint32_t i=0; i<w.npcs.size(); ++i) {
         n += held[i]==target ? 1 : 0;
-        n += sim.s.mode[i]==uint8_t(Society::Mode::Chosen) && Society::OptionType(sim.s.actType[i])==type &&
-             (type==Society::OptionType::Object ? sim.s.actObject[i] : sim.s.actPoint[i])==id ? 1 : 0;
+        const auto* act = sim.s.mode[i]==uint8_t(Society::Mode::Chosen) ? Society::chosenActivity(sim.s,i) : nullptr;
+        n += act!=nullptr && Society::OptionType(act->type)==type &&
+             (type==Society::OptionType::Object ? act->object : act->point)==id ? 1 : 0;
         }
       return n;
       };
@@ -1375,6 +1415,60 @@ void checkCheckpoint(const fs::path& root) {
     };
   const auto expected = continueRun(sim);
   sameBytes("checkpoint: a resumed world divergent from the uninterrupted run",expected,continueRun(restored));
+
+  // SharedCaches must match per-Sim Paths/Nearby byte for byte, and hot Pending stays compact.
+  static_assert(sizeof(Society::Pending)<=12,"Pending queue entry must stay <= 12 bytes");
+  Society::SharedCaches shared(w);
+  auto simLocal  = Society::makeSim(w,{Seed,true});
+  auto simShared = Society::makeSim(w,{Seed,true},&shared);
+  auto runFull = [&](Society::Sim& st) {
+    Society::DecisionBatch b;
+    std::vector<Society::Choice> ch;
+    std::string out;
+    while(Society::advanceToMenu(st,b,end)!=0) {
+      Society::teacher(st,b,ch);
+      Society::act(st,ch);
+      Society::Journal::append(out,Society::drainEvents(st));
+      }
+    Society::Journal::append(out,Society::drainEvents(st));
+    return std::pair{out,Society::serialize(st)};
+    };
+  const auto [jLocal,ckLocal]   = runFull(simLocal);
+  const auto [jShared,ckShared] = runFull(simShared);
+  sameBytes("shared caches: journal diverges from local caches",jLocal,jShared);
+  sameBytes("shared caches: checkpoint diverges from local caches",ckLocal,ckShared);
+
+  // syncActor: return a live actor to another point (releasing its reservation) and mark dead; both survive serialize.
+  auto synced = Society::makeSim(w,{Seed,true});
+  Society::DecisionBatch sb;
+  std::vector<Society::Choice> sc;
+  need(Society::advanceToMenu(synced,sb,at)==1,"syncActor: expected initial decision");
+  sc = {{sb.npc[0],1,Society::Chooser::External}};
+  Society::act(synced,sc);
+  Society::advanceToMenu(synced,sb,at);
+  Society::drainEvents(synced);
+  need(synced.s.objectUse[0]==1,"syncActor: chair must be held before sync");
+  Society::syncActor(synced,0,{0,false});
+  need(synced.s.objectUse[0]==0 && synced.s.place[0]==0,"syncActor: live sync must release reservation and place actor");
+  while(Society::advanceToMenu(synced,sb,at)!=0) {
+    Society::teacher(synced,sb,sc);
+    Society::act(synced,sc);
+    }
+  Society::drainEvents(synced);
+  const auto liveCk = Society::serialize(synced);
+  auto liveCopy = Society::makeSim(w,{Seed,true});
+  Society::deserialize(liveCopy,liveCk);
+  need(Society::serialize(liveCopy)==liveCk,"syncActor: live checkpoint round-trip mismatch");
+
+  Society::syncActor(synced,0,{0,true});
+  Society::drainEvents(synced);
+  need(synced.s.state[0]==Society::NoState && synced.s.stateEnd[0]==Society::NeverSimTime,
+       "syncActor: dead actor must be inactive");
+  const auto deadCk = Society::serialize(synced);
+  auto deadCopy = Society::makeSim(w,{Seed,true});
+  Society::deserialize(deadCopy,deadCk);
+  need(Society::serialize(deadCopy)==deadCk,"syncActor: dead checkpoint round-trip mismatch");
+  need(Society::advanceToMenu(deadCopy,sb,end)==0,"syncActor: dead actor must ask for no decisions");
   }
 
 void checkFeatureEncoding() {
@@ -1428,7 +1522,9 @@ void checkFeatureEncoding() {
      restored.mask!=first.mask || sim.s.rng.s!=pending.state.rng.s)
     fail("features: encoding a restored pending batch must reproduce its bytes without drawing RNG");
   Society::act(sim,choices);
-  need(Society::advance(sim,replayed,end)==1,"features: the next decision must occur again after restoring");
+  need(Society::advanceToMenu(sim,replayed,end)==1 && replayed.own.capacity()==0 && replayed.options.capacity()==0,
+       "features: replaying a menu alone must reach the decision without allocating observations");
+  Society::encode(sim,replayed);
   if(!bytesEqual(replayed.own,next.own) || !bytesEqual(replayed.options,next.options) ||
      replayed.npc!=next.npc || replayed.mask!=next.mask)
     fail("features: the next decision after restoring a pending batch must reproduce its bytes");
@@ -1468,7 +1564,7 @@ void checkWayBack() {
       now[k] = Society::needLevel(sim,0,k);
     const auto go = [&](std::vector<double>& x, uint16_t state, bool walking, Time dt) {
       for(size_t k=0; k<n; ++k)
-        x[k] = Society::needLevelAt(x[k],Society::needRate(w,k,sim.s.needDecay[k],state,walking),0,dt);
+        x[k] = Society::needLevelAt(x[k],Society::needRate(w,k,Society::needDecay(sim,0,k),state,walking),0,dt);
       };
     h = now;
     go(h,Society::NoState,true,2400);
@@ -2373,6 +2469,7 @@ void checkEncounterSchedule() {
     }
   }
 
+void checkInterRegionTravel();
 int main() {
   try {
     const auto* gothic = std::getenv("GOTHIC_DIR");
@@ -2380,8 +2477,7 @@ int main() {
     const fs::path root = fs::current_path()/("society-core-contract-"+std::to_string(getpid()));
     struct Cleanup { fs::path path; ~Cleanup() { std::error_code e; fs::remove_all(path,e); } } cleanup{root};
     fs::create_directories(root);
-
-    checkTravelTime();
+    checkTravelTime(); checkInterRegionTravel();
     checkRules();
     checkNeedRules(root);
     checkPlaces();

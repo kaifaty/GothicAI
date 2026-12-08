@@ -8,10 +8,11 @@
 #include <vector>
 
 #include "game/bodycontroller.h"
-#include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/gamehost.h"
+#include "game/rpgvocabulary.h"
+#include "game/storyscripthost.h"
+#include "gameservices.h"
 #include "camera.h"
-#include "gothic.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -19,7 +20,7 @@
 
 #include "jsonwriter.h"
 #include "npcfind.h"
-#include "textcodec.h"
+#include "npcfind.h"
 
 namespace {
 
@@ -48,23 +49,18 @@ void str(Writer& w, std::string_view k, std::string_view v) {
   w.String(v.data(),rapidjson::SizeType(v.size()));
   }
 
-void utf8(Writer& w, std::string_view k, std::string_view v) {
-  str(w,k,TextCodec::toUtf8(v));
-  }
-
 std::string itemSymbol(World& world, size_t cls) {
-  return std::string(world.script().storyItemName(uint32_t(cls)));
+  return AiNpc::itemSymbol(world,cls);
   }
 
 std::string npcId(World& world, Npc& npc) {
-  if(npc.isPlayer())
-    return "PLAYER";
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  return AiNpc::npcId(world,npc);
   }
 
 // what a mob is called in the game: its focus name is a script string (MOBNAME_BOOKSBOARD), shown by value
 std::string mobName(World& world, std::string_view focus) {
-  return std::string(world.script().stringSymbol(focus,focus));
+  auto* sh = world.rules().storyHost();
+  return sh!=nullptr ? std::string(sh->stringSymbol(focus,focus)) : std::string(focus);
   }
 
 std::string_view weapon(const Npc& npc) {
@@ -124,9 +120,10 @@ std::string_view attitude(Attitude a) {
 
 bool distantMonster(World& world, const Npc& self, const Npc& other) {
   const auto* pl = world.player();
-  return !other.isDown() && other.isMonster() && world.script().isPartyMember(self) &&
-         (world.script().personAttitude(other,self)==ATT_HOSTILE ||
-          (pl!=nullptr && world.script().personAttitude(other,*pl)==ATT_HOSTILE));
+  auto*       sh = world.rules().storyHost();
+  return !other.isDown() && other.isMonster() && sh!=nullptr && sh->isPartyMember(self) &&
+         (world.rules().personAttitude(other,self)==ATT_HOSTILE ||
+          (pl!=nullptr && world.rules().personAttitude(other,*pl)==ATT_HOSTILE));
   }
 
 bool monsterInSight(const Npc& self, const Npc& other) {
@@ -162,15 +159,16 @@ void writeItem(Writer& w, World& world, std::string_view k, const Item* it) {
   key(w,k);
   w.StartObject();
   str(w,"item",itemSymbol(world,it->clsId()));
-  utf8(w,"name",it->displayName());
+  str(w,"name",it->displayName());
   w.EndObject();
   }
 
 // what one can tell about a person or creature by looking at it
 void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist) {
   str(w,"id",npcId(world,other));
-  utf8(w,"name",other.displayName());
-  str(w,"kind",other.isDead() ? "body" : (other.guild()>=GIL_SEPERATOR_HUM ? "monster" : "human"));
+  str(w,"name",other.displayName());
+  const bool human = world.rules().isHumanGuild(other.guild());
+  str(w,"kind",other.isDead() ? "body" : (human ? "human" : "monster"));
   w.Key("guild");    w.Int(int(other.guild()));
   w.Key("distance"); w.Double(std::round(double(dist)));
   str(w,"state",AiNpc::stateName(world,other.currentState()));
@@ -180,14 +178,14 @@ void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist) {
   w.Key("faces_you"); w.Bool(faces(other,self));
   const int32_t hp = other.attribute(ATR_HITPOINTS), hpMax = other.attribute(ATR_HITPOINTSMAX);
   w.Key("hurt");     w.Bool(hpMax>0 && hp*2<hpMax);
-  if(other.guild()<GIL_SEPERATOR_HUM) {
+  if(human) {
     auto& inv = const_cast<Inventory&>(other.inventory());
     writeItem(w,world,"armor",inv.currentArmor());
     writeItem(w,world,"in_hands",inv.stateSlotItem());
     }
   if(auto partner = other.talkPartner())
     str(w,"talking_to",npcId(world,*partner));
-  if(other.guild()<GIL_SEPERATOR_HUM) {
+  if(human) {
     // where a person is: what the server remembers it was seen at (v12)
     if(auto wp = world.findWayPoint(other.position()))
       str(w,"waypoint",wp->name);
@@ -198,10 +196,10 @@ void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist) {
   if(auto* target = other.target(); target!=nullptr && target!=&other)
     str(w,"combat_target",npcId(world,*target));
   // v18: how it treats the viewer and the hero, and where it is from the hero
-  auto& vm = world.script();
-  str(w,"att",attitude(vm.personAttitude(other,self)));
+  auto& rules = world.rules();
+  str(w,"att",attitude(rules.personAttitude(other,self)));
   if(Npc* pl = world.player()) {
-    str(w,"att_hero",attitude(vm.personAttitude(other,*pl)));
+    str(w,"att_hero",attitude(rules.personAttitude(other,*pl)));
     w.Key("hero_cm"); w.Double(std::round(double(std::sqrt(other.qDistTo(*pl)))));
     str(w,"from_hero",fromHero(*pl,other));
     }
@@ -225,7 +223,7 @@ void writeItems(Writer& w, World& world, Npc& npc, float range) {
   for(auto& t:things) {
     w.StartObject();
     str(w,"item",itemSymbol(world,t.it->clsId()));
-    utf8(w,"name",t.it->displayName());
+    str(w,"name",t.it->displayName());
     w.Key("count");    w.Uint64(uint64_t(t.it->count()));
     w.Key("distance"); w.Double(std::round(double(t.dist)));
     if(pl!=nullptr) {
@@ -291,7 +289,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
   Npc* pl = world.player();
   w.StartObject();
   str(w,"npc",npcId(world,npc));
-  utf8(w,"name",npc.displayName());
+  str(w,"name",npc.displayName());
   if(auto wp = npc.currentWayPoint())
     str(w,"waypoint",wp->name);
   if(auto wp = world.findWayPoint(npc.position()))
@@ -306,10 +304,10 @@ void writeView(Writer& w, World& world, Npc& npc) {
   // native callback. Observing this never enables or dispatches a perception.
   const auto perceptionReady = [&](PercType perception) {
     return npc.isStateStarted() && npc.hasPerc(perception) &&
-           npc.processPolicy()==NpcProcessPolicy::AiNormal && npc.guild()<GIL_SEPERATOR_HUM &&
+           npc.processPolicy()==NpcProcessPolicy::AiNormal && world.rules().isHumanGuild(npc.guild()) &&
            !npc.isPlayer() && !npc.isDead() && !npc.isDown() &&
            !npc.isExternalControl() && !BodyController::owns(npc) && !npc.isTalk() && !npc.isAttack() &&
-           !Gothic::inst().isNpcInDialog(npc);
+           !GameHost::inst().isNpcInDialog(npc);
     };
   w.Key("theft_ready"); w.Bool(perceptionReady(PERC_ASSESSTHEFT));
   w.Key("senses_range"); w.Int(npc.handle().senses_range);
@@ -318,7 +316,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
   w.Key("others_damage_range"); w.Double(npc.perceptionRange(PERC_ASSESSOTHERSDAMAGE));
   str(w,"body",body(npc));
   if(auto mob = npc.interactive())
-    utf8(w,"mob",mobName(world,mob->focusName()));
+    str(w,"mob",mobName(world,mob->focusName()));
   str(w,"weapon",weapon(npc));
   writeItem(w,world,"in_hands",npc.inventory().stateSlotItem());
   w.Key("hp");     w.Int(npc.attribute(ATR_HITPOINTS));
@@ -343,7 +341,8 @@ void writeView(Writer& w, World& world, Npc& npc) {
   struct Seen { Npc* npc; float dist; bool noticed; };
   std::vector<Seen> seen;
   const float range = std::min(float(npc.handle().senses_range),SightMax);
-  const bool companion = world.script().isPartyMember(npc);
+  auto*      sh        = world.rules().storyHost();
+  const bool companion = sh!=nullptr && sh->isPartyMember(npc);
   world.detectNpc(npc.position(),companion ? std::max(range,MonsterSight) : range,[&](Npc& other) {
     if(&other==&npc || other.isPlayer())
       return;
@@ -397,7 +396,7 @@ void NpcView::tick(World& world) {
   struct Near { Npc* npc; float dist; };
   std::vector<Near> near;
   world.detectNpc(pl->position(),PushRadius,[&](Npc& npc) {
-    if(npc.isPlayer() || npc.isDead() || npc.guild()>=GIL_SEPERATOR_HUM)
+    if(npc.isPlayer() || npc.isDead() || !world.rules().isHumanGuild(npc.guild()))
       return;  // people: monsters keep their own AI
     near.push_back({&npc,std::sqrt(npc.qDistTo(*pl))});
     });
@@ -438,7 +437,7 @@ std::string NpcView::views(World& world, const rapidjson::Value& npcs) {
 HeroAxes heroAxes(const Npc& pl) {
   const float a  = pl.rotationRad();
   HeroAxes    ax = {std::cos(a),std::sin(a),std::sin(a),-std::cos(a)};  // left-handed, y up: the world's own
-  if(auto cam = Gothic::inst().camera()) {
+  if(auto cam = GameServices::inst().camera()) {
     // a point to that side of the player must come out to the right of him on the screen
     auto  vp   = cam->viewProj();
     auto  at   = pl.position()+Tempest::Vec3(0,100,0);

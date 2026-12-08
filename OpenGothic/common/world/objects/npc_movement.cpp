@@ -13,7 +13,7 @@
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "game/gamehost.h"
-#include "npcdayjournal.h"
+#include "world/simhooks.h"
 #include "world/benchhooks.h"
 
 using namespace Tempest;
@@ -26,9 +26,8 @@ bool Npc::simplifiedMovementEnabled() {
   return enabled;
   }
 
-bool Npc::usesSimplifiedMovement() const {
-  return simplifiedMovementEnabled() && !simpleMovement.nativeFallback &&
-         simTier()==NpcSimTier::Simplified && !isPlayer() &&
+bool Npc::implUsesSimplifiedMovement() const {
+  return simplifiedMovementEnabled() &&
          !nativeCombatMovement() && !nativeMobsiApproach() && !nativeMobsiTransition();
   }
 
@@ -42,11 +41,12 @@ bool Npc::nativeMobsiApproach() const {
   }
 
 bool Npc::nativeMobsiTransition() const {
+  if(interactive()!=nullptr)
+    return false;
   const auto& pose=visual.pose();
   // Match MoveAlgo's native ToStand ownership, including a loaded pose whose
   // transient virtual-mob flag was reset. Walking transitions stay graph-owned.
-  return interactive()==nullptr && !pose.isStanding() &&
-         (pose.hasState(BS_MOBINTERACT) || pose.hasState(BS_CLIMB));
+  return (pose.hasState(BS_MOBINTERACT) || pose.hasState(BS_CLIMB)) && !pose.isStanding();
   }
 
 bool Npc::nativeCombatMovement() const {
@@ -56,14 +56,9 @@ bool Npc::nativeCombatMovement() const {
   }
 
 bool Npc::hasNativeCombatActivity() const {
-  if(currentTarget!=nullptr || go2.nativeCombatTarget!=nullptr ||
-     fghAlgo.hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
-     meleeKnockdown || isMeleeStunned() || visual.pose().isAttackAnim())
-    return true;
-  const std::string_view state=aiState.hint;
-  return state=="ZS_ATTACK" || state=="ZS_MM_ATTACK" || state=="ZS_FLEE" ||
-         state=="ZS_FLEETOWP" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
-         state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY" || state=="ZS_WATCHFIGHT";
+  return aiState.hintCombat || currentTarget!=nullptr || go2.nativeCombatTarget!=nullptr ||
+         fghAlgo.hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
+         isLiveRagdollFall() || isMeleeStunned() || visual.pose().isAttackAnim();
   }
 
 bool Npc::canDeferIdleMonsterTick() const {
@@ -85,7 +80,7 @@ bool Npc::canDeferIdleMonsterBody() const {
   }
 
 auto Npc::simplifiedBodyState() const -> std::optional<BodyState> {
-  if(!usesSimplifiedMovement() || !simpleMovement.body || nativeBodyAction())
+  if(!simpleMovement.body || !usesSimplifiedMovement() || nativeBodyAction())
     return std::nullopt;
   const auto& pose=visual.pose();
   if(pose.logicalLayerCount()==0)
@@ -135,9 +130,12 @@ float Npc::simplifiedMoveSpeed(WalkBit mode) const {
   const auto displacement = sequence->speed(0,duration);
   float playback = 1.f;
   const auto& pose = visual.pose();
-  for(const auto& [name,speed]:pose.logicalDefaultSpeeds())
-    if(name==sequence->name)
-      playback = speed;
+  const auto& defaultSpeeds = pose.logicalDefaultSpeeds();
+  if(!defaultSpeeds.empty()) {
+    for(const auto& [name,speed]:defaultSpeeds)
+      if(name==sequence->name)
+        playback = speed;
+    }
   for(size_t i=0;i<pose.logicalLayerCount();++i) {
     const auto layer = pose.logicalLayer(i);
     if(layer.sequence==sequence)
@@ -313,7 +311,7 @@ void Npc::refreshSimpleGoTo() {
       terminal.pos=target;
       }
     if(terminal.isClose(*this,distance)) {
-      NpcDayJournal::arrived(*this);
+      SimHooks::dayJournalArrived(*this);
       aiQueue.pop();
       wayPath.clear();
       clearGoTo();
@@ -395,7 +393,7 @@ bool Npc::finishSimpleGoTo(uint64_t dt) {
     if(implTurnTo(go2.wp,AnimationSolver::TurnType::Std,dt))
       return true;
     }
-  NpcDayJournal::arrived(*this);
+  SimHooks::dayJournalArrived(*this);
   aiQueue.pop();
   wayPath.clear();
   clearGoTo();
@@ -405,6 +403,8 @@ bool Npc::finishSimpleGoTo(uint64_t dt) {
 
 bool Npc::implGoTo(uint64_t dt) {
   refreshSimpleGoTo();
+  if(go2.empty())
+    return false;
   float dist = 0;
   if(go2.npc) {
     dist = fghAlgo.prefferedAttackDistance(*this,*go2.npc,owner.rules());
@@ -490,7 +490,7 @@ bool Npc::implGoTo(uint64_t dt, float destDist) {
         return finishSimpleGoTo(dt);
       if(go2.flag==Npc::GT_NextFp && implTurnTo(go2.wp,AnimationSolver::TurnType::Std,dt))
         return true;
-      NpcDayJournal::arrived(*this);
+      SimHooks::dayJournalArrived(*this);
       clearGoTo();
       }
     }
@@ -582,7 +582,7 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
         return finishSimpleGoTo(dt);
       if(go2.flag==GT_NextFp && implTurnTo(go2.wp,AnimationSolver::TurnType::Std,dt))
         return true;
-      NpcDayJournal::arrived(*this);
+      SimHooks::dayJournalArrived(*this);
       clearGoTo();
       simpleMovement.body = BS_STAND;
       return false;
@@ -628,61 +628,57 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
       // Its ground endpoint also comes from the waynet, without a tick ray.
       target.y = near->groundPos.y;
       }
-    const auto& guild=owner.rules().guildVal();
-    const float step=guild.step_height[this->guild()]>0 ? float(guild.step_height[this->guild()]) : 50.f;
-    const float slope=std::clamp(std::sin((90.f-float(guild.slide_angle[this->guild()]))*(float(M_PI)/180.f)),0.f,1.f);
-    try {
-      if(go2.wp!=nullptr) {
-        // Bake once on segment admission. The profile follows the real support
-        // between these endpoints; its target-anchored grid survives save/load.
-        const float distance=std::hypot(target.x-x,target.z-z);
-        simpleMovement.ground=distance>0.f ? &owner.groundProfile(position(),target,step,slope) : nullptr;
-        }
-      else if(simpleMovement.ground==nullptr) {
-        simpleMovement.ground=&owner.groundProfile(position(),position(),step,slope);
+    std::string groundError;
+    bool groundOk = true;
+    if(go2.wp!=nullptr) {
+      // Bake once on segment admission. The profile follows the real support
+      // between these endpoints; its target-anchored grid survives save/load.
+      const float distance=std::hypot(target.x-x,target.z-z);
+      if(distance>0.f) {
+        simpleMovement.ground=owner.tryGroundProfile(position(),target,guild(),&groundError);
+        groundOk=simpleMovement.ground!=nullptr;
+        } else {
+        simpleMovement.ground=nullptr;
         }
       }
-    catch(const std::runtime_error& error) {
-      fallbackSimpleMovement(error.what(),true);
+    else if(simpleMovement.ground==nullptr) {
+      simpleMovement.ground=owner.tryGroundProfile(position(),position(),guild(),&groundError);
+      groundOk=simpleMovement.ground!=nullptr;
+      }
+    if(!groundOk) {
+      fallbackSimpleMovement(groundError,true);
       return implGoTo(dt,destDist);
       }
     }
 
+  return advanceSimpleEdge(dt,target);
+  }
+
+bool Npc::advanceSimpleEdge(uint64_t dt, const Vec3& target) {
   const auto direction = target-position();
-  if(go2.flag!=GT_Flee && implTurnTo(direction.x,direction.z,AnimationSolver::TurnType::Std,dt)) {
-    simpleMovement.body = BS_STAND;
-    visual.stopWalkAnim(*this);
-    if(!visual.pose().hasAnim())
-      setAnim(Anim::Idle);
-    return true;
+  if(go2.flag!=GT_Flee) {
+    if(direction.x==0.f && direction.z==0.f) {
+      setAnimRotate(0);
+      } else if(isRotationAllowed()) {
+      const float step        = float(owner.rules().guildVal().turn_speed[guild()])*(float(dt)/1000.f);
+      const float targetAngle = angleDir(direction.x,direction.z);
+      const float delta       = std::remainder(targetAngle-angle,360.f);
+      setAnimRotate(0);
+      if(std::abs(delta)<=step*2.f) {
+        if(angle!=targetAngle)
+          setDirection(targetAngle);
+        } else {
+        setDirection(angle+std::clamp(delta,-step,step));
+        simpleMovement.body = BS_STAND;
+        visual.stopWalkAnim(*this);
+        if(!visual.pose().hasAnim())
+          setAnim(Anim::Idle);
+        return true;
+        }
+      }
     }
   const float travel = simplifiedMoveSpeed()*float(dt);
-  const auto edge = target-simpleMovement.edgeFrom;
-  const float length2 = edge.x*edge.x+edge.z*edge.z;
-  if(length2>0.f && travel>0.f) {
-    const auto offset = position()-simpleMovement.edgeFrom;
-    const float progress = std::clamp((offset.x*edge.x+offset.z*edge.z)/length2,0.f,1.f);
-    const float nextProgress = std::min(1.f,progress+travel/std::sqrt(length2));
-    auto next = simpleMovement.edgeFrom+edge*nextProgress;
-    const auto correction = next-position();
-    const float horizontal = std::sqrt(correction.x*correction.x+correction.z*correction.z);
-    if(horizontal>travel) {
-      next.x = x+correction.x*travel/horizontal;
-      next.z = z+correction.z*travel/horizontal;
-      const auto along = next-simpleMovement.edgeFrom;
-      next.y = simpleMovement.edgeFrom.y+edge.y*std::clamp((along.x*edge.x+along.z*edge.z)/length2,0.f,1.f);
-      }
-    if(simpleMovement.ground!=nullptr) {
-      // A live NPC/item tail uses the last anchor's cached support plane as a
-      // local approximation. Its current X/Z still follows the moving target;
-      // a changed waynet anchor admits a new profile, never a per-tick ray.
-      next.y=go2.wp!=nullptr ? simpleMovement.ground->heightAt(next) : simpleMovement.ground->terminalHeightAt(next);
-      }
-    implSetPosition(next,true);
-    }
-  else if(length2==0.f && travel>0.f && target.y!=y) {
-    implSetPosition(Vec3(x,y+std::copysign(std::min(std::abs(target.y-y),travel),target.y-y),z),true);
-    }
+  implSetPosition(WayHeights::advanceEdge(position(),simpleMovement.edgeFrom,target,travel,simpleMovement.ground,go2.wp==nullptr),true);
   if(setAnim(AnimationSolver::Move))
     simpleMovement.body = bool(walkMode()&WalkBit::WM_Sneak) ? BS_SNEAK :
                           bool(walkMode()&WalkBit::WM_Walk) ? BS_WALK : BS_RUN;
@@ -822,6 +818,8 @@ void Npc::attachToPoint(const WayPoint *p) {
   }
 
 bool Npc::goToPosition(const Vec3& position) {
+  if(walkInterval)
+    wakeSociety();
   if(isInAir() || !setInteraction(nullptr))
     return false;
   attachToPoint(nullptr);
@@ -835,6 +833,8 @@ bool Npc::goToPosition(const Vec3& position) {
   }
 
 void Npc::clearGoTo() {
+  if(walkInterval)
+    wakeSociety();
   if(go2.activity)
     resumeBody();
   simpleMovement.ground=nullptr;

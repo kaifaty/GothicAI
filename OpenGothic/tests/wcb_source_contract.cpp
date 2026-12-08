@@ -275,13 +275,37 @@ void hierarchyRead(const fs::path& root) {
   const auto message=log.take();
   require(message.find("1_0.wcb")!=std::string::npos && message.find("the cell reads its GLB")!=std::string::npos &&
           message.find("vertex")!=std::string::npos,"the fallback log must name the .wcb and the bad vertex reference");
-  put32(bytes,4,wcb::OldHierarchyVersion);
-  writeBytes(path,bytes);
-  const auto previous=start().source;
-  const auto previousMesh=previous->readLandscape(cell);
-  require(previous->reads().cooked==1 && !previousMesh.clusterHierarchy && compareReads(cooked,previousMesh).empty(),
-          "a v3 chunk must keep its cooked level 0 without the obsolete hierarchy");
-  std::puts("Cluster hierarchy: catalogue matches a direct build, switches off, diagnoses bad references, and keeps v3 geometry");
+  const auto oldHierarchy=[&](uint32_t oldVer, size_t keepSections) {
+    auto v=bytes;
+    constexpr size_t currentSections=12;
+    const auto lastEntry=wcb::HeaderSize+(keepSections-1)*wcb::EntrySize;
+    const auto removedDir=(currentSections-keepSections)*wcb::EntrySize;
+    const auto lastEnd=size_t(wcb::le64(v.data()+lastEntry+16)+wcb::le64(v.data()+lastEntry+24));
+    v.resize(lastEnd);
+    v.erase(v.begin()+std::ptrdiff_t(wcb::HeaderSize+keepSections*wcb::EntrySize),
+            v.begin()+std::ptrdiff_t(wcb::HeaderSize+currentSections*wcb::EntrySize));
+    for(size_t i=0;i<keepSections;++i) {
+      const size_t at=wcb::HeaderSize+i*wcb::EntrySize+16;
+      const uint64_t off=wcb::le64(v.data()+at)-removedDir;
+      put32(v,at,uint32_t(off));
+      put32(v,at+4,uint32_t(off>>32));
+      }
+    put32(v,4,oldVer);
+    put32(v,124,uint32_t(keepSections));
+    put32(v,16,uint32_t(v.size()));
+    put32(v,20,uint32_t(uint64_t(v.size())>>32));
+    return v;
+    };
+  for(const auto& [oldVer,keepSections]:{std::pair{wcb::OldHierarchyVersion,size_t(10)},
+                                         std::pair{4u,size_t(10)},
+                                         std::pair{5u,size_t(11)}}) {
+    writeBytes(path,oldHierarchy(oldVer,keepSections));
+    const auto previous=start().source;
+    const auto previousMesh=previous->readLandscape(cell);
+    require(previous->reads().cooked==1 && !previousMesh.clusterHierarchy && compareReads(cooked,previousMesh).empty(),
+            "a v3/v4/v5 chunk must keep its cooked level 0 without the obsolete hierarchy");
+    }
+  std::puts("Cluster hierarchy: catalogue matches a direct build, switches off, diagnoses bad references, and keeps v3–v5 geometry");
   }
 
 struct Outcome {

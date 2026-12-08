@@ -8,6 +8,7 @@
 #   scripts/deploy-gpu.sh decider              the same for the npc decision service (all of decider-service/)
 #   scripts/deploy-gpu.sh embed                the same for NPC memory embeddings (all of embed-service/)
 #   scripts/deploy-gpu.sh laughter             the same for laughter detection (all of laughter-service/)
+#   scripts/deploy-gpu.sh likeness             the same for character likeness verification (all of likeness-service/)
 #   scripts/deploy-gpu.sh a2f                  the same for the face track from speech (all of a2f-service/)
 #   scripts/deploy-gpu.sh gemma                the same for the quick model of fights (server/deploy/gemma)
 #   scripts/deploy-gpu.sh aligner              copy asr-service/deploy/aligner and run its install.sh: the
@@ -21,6 +22,7 @@
 #   GOTHIC_DECIDER_URL   -> DECIDER_HOST, DECIDER_PORT: the same for the AI server's npc planner
 #   GOTHIC_EMBED_URL     -> EMBED_HOST, EMBED_PORT: the same for NPC memory embeddings
 #   GOTHIC_LAUGHTER_URL  -> LAUGHTER_HOST, LAUGHTER_PORT: the same for laughter detection
+#   GOTHIC_LIKENESS_URL  -> LIKENESS_HOST, LIKENESS_PORT: the same for character likeness verification
 #   GOTHIC_A2F_URL       -> A2F_HOST, A2F_PORT: the same for the face track from speech
 #   GOTHIC_QUICK_LLM_URL -> GEMMA_HOST, GEMMA_PORT: the same for the AI server's quick model of fights
 #   GPU_<NAME>=value     -> <NAME>=value, for anything else the server needs (e.g. GPU_HF_TOKEN)
@@ -67,6 +69,7 @@ render_env() {
   listen_lines DECIDER GOTHIC_DECIDER_URL
   listen_lines EMBED GOTHIC_EMBED_URL
   listen_lines LAUGHTER GOTHIC_LAUGHTER_URL
+  listen_lines LIKENESS GOTHIC_LIKENESS_URL
   listen_lines A2F GOTHIC_A2F_URL
   listen_lines GEMMA GOTHIC_QUICK_LLM_URL
   local name value
@@ -87,7 +90,7 @@ case "${1:-}" in
     render_env
     exit 0
     ;;
-  env | voxtral | voxcpm | decider | embed | laughter | a2f | gemma | aligner) ;;
+  env | voxtral | voxcpm | decider | embed | laughter | likeness | a2f | gemma | aligner) ;;
   *)
     sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
@@ -121,7 +124,7 @@ sync_env() {
 needs_restart() {
   local prefix="$1" changed="$2"
   printf '%s\n' "$changed" | grep -q -E "^$prefix" && return 0
-  printf '%s\n' "$changed" | grep -v -E '^(VOXTRAL|VOXCPM|DECIDER|EMBED|LAUGHTER|A2F|GEMMA)_' | grep -q .
+  printf '%s\n' "$changed" | grep -v -E '^(VOXTRAL|VOXCPM|DECIDER|EMBED|LAUGHTER|LIKENESS|A2F|GEMMA)_' | grep -q .
 }
 
 case "${1:-}" in
@@ -132,7 +135,7 @@ case "${1:-}" in
       echo "not restarting; running services pick the settings up on their next restart" >&2
       exit 0
     fi
-    for svc in voxtral voxcpm decider embed laughter a2f gemma; do
+    for svc in voxtral voxcpm decider embed laughter likeness a2f gemma; do
       prefix="$(echo "$svc" | tr '[:lower:]' '[:upper:]')_"
       if needs_restart "$prefix" "$changed" && remote "systemctl --user is-active --quiet gothic-$svc"; then
         echo "restarting gothic-$svc" >&2
@@ -181,6 +184,14 @@ case "${1:-}" in
     rsync -a --delete --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .ruff_cache \
       "$ROOT/laughter-service/" "$SSH_DEST:$REMOTE_DIR/laughter/"
     remote "set -a; . ~/$REMOTE_ENV; set +a; ~/$REMOTE_DIR/laughter/deploy/install.sh"
+    ;;
+  likeness)
+    sync_env >/dev/null
+    remote "mkdir -p ~/$REMOTE_DIR/likeness"
+    # the whole package; the server's own .venv stays
+    rsync -a --delete --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .ruff_cache \
+      "$ROOT/likeness-service/" "$SSH_DEST:$REMOTE_DIR/likeness/"
+    remote "set -a; . ~/$REMOTE_ENV; set +a; ~/$REMOTE_DIR/likeness/deploy/install.sh"
     ;;
   a2f)
     sync_env >/dev/null

@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,7 @@ from . import questbook
 from .characters import Card
 from .chronicle import Chronicle
 from .game import GameError, GameLink
+from .gamedata import speech_instruction
 from .gamedata.storygraph import StoryGraph
 from .journal import Journal
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
@@ -95,21 +97,14 @@ MAX_PLACES = 6
 XP_FALLBACK = 50  # when the game does not say XP_AMBIENT
 MAX_TITLE = 40
 
-INSTRUCTIONS = """\
-Ты — сценарист Gothic II. Придумай небольшое поручение, которое житель мира даёт герою: у него пропала вещь \
-— потерял, выронил, растащили звери или унёс ветер — и он просит её найти и принести. Вещь лежит в одном из \
-мест рядом, и он примерно знает, где. Пиши, как написал бы сценарист оригинальной игры: просто, грубовато, \
-в характере этого человека, без пафоса и современных слов.
-
-Выбери вещь и место из сводки и напиши:
-- title — тему в журнале героя, 2–4 слова;
-- give_description — что герой говорит в меню диалога, до 60 знаков (с этих слов он и начинает \
-разговор); give_lines — разговор, в котором NPC просит (2–6 реплик; hero — герой, npc — этот NPC) и говорит, \
-где искать, словами места из сводки;
-- done_description и done_lines — когда герой приносит вещь (1–4 реплики): NPC берёт её и платит;
-- gold и xp — награду, не больше пределов из сводки (можно меньше: это мелкое дело);
-- journal_given и journal_done — записи журнала от первого лица героя.
-Не выдумывай людей и мест, которых нет в сводке. Ответ — один вызов propose_quest."""
+INSTRUCTIONS = """Write a small retrieval quest for Gothic II. A resident lost an item, dropped it or had it
+carried away by animals or wind. They know roughly where it lies. Pick the item and nearby place from
+the brief. Keep speech plain, slightly rough and in character. Return one propose_quest call.
+title: journal topic, 2–4 words. give_description: the hero's menu line, up to 60 characters.
+give_lines: 2–6 lines between hero and NPC. The NPC asks for the item and explains where to search.
+done_description and done_lines: the handover and payment in 1–4 lines. gold and xp must stay within
+the supplied limits. journal_given and journal_done are in the hero's first person. Use only people
+and places in the brief."""
 
 _LINES = {
     "type": "array",
@@ -126,23 +121,22 @@ _LINES = {
 
 PROPOSE_TOOL = Tool(
     PROPOSE,
-    "Предложить поручение: что пропало, где лежит, разговоры, награда и журнал. Код проверит его и применит "
-    "или вернёт причины отказа.",
+    "Propose an errand with a lost item, location, dialogue, reward and journal entries.",
     {
         "type": "object",
         "properties": {
-            "title": {"type": "string", "description": "тема журнала, 2–4 слова"},
-            "item": {"type": "string", "description": "id вещи из сводки"},
-            "place": {"type": "string", "description": "id места из сводки"},
-            "give_description": {"type": "string", "description": "строка героя в меню, до 60 знаков"},
+            "title": {"type": "string", "description": "Journal topic, 2–4 words"},
+            "item": {"type": "string", "description": "Item ID from the brief"},
+            "place": {"type": "string", "description": "Place ID from the brief"},
+            "give_description": {"type": "string", "description": "Hero menu line, up to 60 characters"},
             "give_lines": _LINES,
-            "done_description": {"type": "string", "description": "строка героя в меню, до 60 знаков"},
+            "done_description": {"type": "string", "description": "Hero menu line, up to 60 characters"},
             "done_lines": _LINES,
             "gold": {"type": "integer"},
             "xp": {"type": "integer"},
             "journal_given": {"type": "string"},
             "journal_done": {"type": "string"},
-            "reason": {"type": "string", "description": "почему такое поручение, одной фразой"},
+            "reason": {"type": "string", "description": "Reason for the errand in one sentence"},
         },
         "required": [
             "title",
@@ -297,7 +291,8 @@ class AuthorModel:
         calls: list[ToolCall] = []
         try:
             async for ev in self.llm.stream(
-                instructions=INSTRUCTIONS, messages=messages, tools=[PROPOSE_TOOL], cache_key=CACHE_KEY
+                instructions=INSTRUCTIONS + "\n" + speech_instruction(),
+                messages=messages, tools=[PROPOSE_TOOL], cache_key=CACHE_KEY
             ):
                 if isinstance(ev, ToolCall) and ev.name == PROPOSE:
                     calls.append(ev)
@@ -325,6 +320,7 @@ class Author:
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
         book: QuestBook | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -339,9 +335,17 @@ class Author:
         self.dialogue = dialogue
         self.journal = journal or Journal()
         self.book = book or QuestBook(
-            link, graph, patches, chronicle, director, places=places, dialogue=dialogue, journal=self.journal
+            link,
+            graph,
+            patches,
+            chronicle,
+            director,
+            places=places,
+            dialogue=dialogue,
+            journal=self.journal,
+            plot_npcs=plot_npcs,
         )
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.old: dict[str, OldQuest] = {}  # made before the book, by id
         link.listeners.append(self._on_message)
         if dialogue is not None:

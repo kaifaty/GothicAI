@@ -247,11 +247,11 @@ async def test_a_character_is_a_person_to_whoever_reads_npcs():
         assert Traits(cards)["DIR_NPC_1"] == GARET.en
         # his persona: his card, past, knowledge and acquaintances; a voice of his own
         persona = personas.get("DIR_NPC_1", "Гарет")
-        for text in (GARET.ru, GARET.past, GARET.knows[0], GARET.ties[0].how):
+        for text in (GARET.en, GARET.past, GARET.knows[0], GARET.ties[0].how):
             assert text in persona.instructions
         assert persona.voice == GARET.voice and persona.traits == GARET.en
         assert persona.voice_id.startswith("DIR_NPC_1~") and persona.voice_id != "DIR_NPC_1"
-        assert "написана для него самого" in personas.brief("DIR_NPC_1", "Гарет")
+        assert "Character card for Гарет" in personas.brief("DIR_NPC_1", "Гарет")
         # one with another voice is another voice, though the same symbol (another branch)
         other = GARET.model_copy(
             update={"voice": "An old man with a thin, shaky male voice, speaking slowly"}

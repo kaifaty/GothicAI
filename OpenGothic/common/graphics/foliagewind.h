@@ -27,7 +27,8 @@ struct Params final {
   float   flutter       = 1.f;   // times the flutter, 0..4
   float   translucency  = 0.6f;  // the share of the sun a leaf lets through, 0..1
   uint8_t anchor        = 0;     // AnchorLine: the roots on the mesh's X axis; AnchorTree: a tree (foliagetree.h);
-                                 // AnchorField: a row of a field of corn; AnchorBush: a bush/shrub (foliagebush.h)
+                                 // AnchorField: a row of a field of corn; AnchorAuto: automatic foliage (foliageauto.h);
+                                 // AnchorBush: a bush/shrub (foliagebush.h)
   bool    rt            = true;  // false: excluded from the RT scene (no alpha-test ray loops for undergrowth)
   bool    castShadow    = true;  // false: casts no shadow map geometry (use screen-space contact shadows)
   float   shadowMaxDist = 0.f;   // cm: beyond this distance from the main camera, stops casting shadows (0: unlimited)
@@ -38,7 +39,7 @@ struct Params final {
   bool    operator==(const Params&) const = default;
   };
 
-enum : uint8_t { AnchorLine = 0, AnchorTree = 1, AnchorField = 2, AnchorBush = 3 };
+enum : uint8_t { AnchorLine = 0, AnchorTree = 1, AnchorField = 2, AnchorAuto = 3, AnchorBush = 4 };
 
 // the halves of the switch
 enum : uint8_t { Wind = 1, Light = 2, Both = 3 };

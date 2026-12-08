@@ -7,7 +7,7 @@
 #include <string_view>
 
 class Npc;
-class GameScript;
+class IStoryScriptHost;
 
 // What the director makes happen through game actions (docs/story-graph.md, stages 3–4):
 // in a dialog of its own, or as the consequence of a lie found out.
@@ -25,8 +25,8 @@ struct StoryEffect final {
   std::string target;   // routine: the npc whose routine changes (instance symbol), empty: this npc;
                         // give with to=npc (v39): the npc that gets it
   std::string routine;  // routine: its name in the scripts (Rtn_<name>_<id>), e.g. START
-  std::string topic;    // journal: topic, game codepage
-  std::string text;     // journal: entry, game codepage
+  std::string topic;    // journal: topic, UTF-8
+  std::string text;     // journal: entry, UTF-8
   std::string status;   // journal: LOG_RUNNING (default), LOG_SUCCESS, LOG_FAILED, LOG_OBSOLETE
   std::string reason;   // attack: AR_* constant (default AR_NONE: until the hero is down, not to death)
   std::string attitude; // calm: ATT_* constant, how it treats the hero from now on (default ATT_NEUTRAL; v20)
@@ -38,11 +38,11 @@ struct StoryEffect final {
   bool        toNpc  = false; // give (v39): the npc gives to another npc (`target`), far from the hero
 
   // Validate syntax before a session starts, and resolve game names when a session is available.
-  static std::string read(const rapidjson::Value& v, GameScript* script, StoryEffect& e);
-  static std::string read(const rapidjson::Value& v, GameScript& script, StoryEffect& e);
+  static std::string read(const rapidjson::Value& v, IStoryScriptHost* script, StoryEffect& e);
+  static std::string read(const rapidjson::Value& v, IStoryScriptHost& script, StoryEffect& e);
   // with the npc as self and the hero as other; failures are logged with `who`
-  void run(GameScript& script, Npc& npc, Npc& player, std::string_view who) const;
+  void run(IStoryScriptHost& script, Npc& npc, Npc& player, std::string_view who) const;
   // teach: the learning points it takes from the hero, as the scripts' teacher function counts them;
   // -1 and `error` if the scripts can't say
-  int32_t learnCost(GameScript& script, Npc& teacher, Npc& player, std::string& error) const;
+  int32_t learnCost(IStoryScriptHost& script, Npc& teacher, Npc& player, std::string& error) const;
   };

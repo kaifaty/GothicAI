@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -89,7 +90,7 @@ class FarPosition:
 
 
 class FarWorld:
-    def __init__(self, will: Any) -> None:
+    def __init__(self, will: Any, *, far_fight_data: Mapping[str, Any] | None = None) -> None:
         self.will = will
         self._key: tuple[int, int | None] | None = None
         self._runtime: dict[str, dict[str, Any]] = {}
@@ -98,9 +99,13 @@ class FarWorld:
         self._fight_lock = asyncio.Lock()
         self._fights: dict[str, _Fight] = {}
         self._fight_generation = will._generation
-        self._fight_coefficients = Coefficients.from_mapping(json.loads(
-            (Path(__file__).parent / "gamedata" / "far_fight.json").read_text(encoding="utf-8"),
-        ))
+        data = far_fight_data if far_fight_data is not None else getattr(will, "far_fight_data", None)
+        if data is None:
+            raw_path = Path(__file__).parent / "gamedata" / "far_fight.json"
+            raw = json.loads(raw_path.read_text(encoding="utf-8"))
+            self._fight_coefficients = Coefficients.from_mapping(raw)
+        else:
+            self._fight_coefficients = Coefficients.from_mapping(data) if data else None
 
     @property
     def social(self) -> Social | None:
@@ -337,6 +342,8 @@ class FarWorld:
                 return None
             if len(values) != len(exprs) or any(type(v) is not int for v in values):
                 raise GameError("Could not read distant combatants' melee stats")
+            if self._fight_coefficients is None:
+                raise GameError("Distant fight model not configured for this world pack")
             result = resolve(action, _combatant(fighter, values[:len(first)]),
                              _combatant(culprit, values[len(first):len(first) + len(second)]),
                              self._fight_coefficients)
@@ -419,6 +426,7 @@ class FarWorld:
             "reaction": "fight", "role": role, "act": action, "far": True,
             **({"blamed": crime["blamed"]} if crime.get("blamed") else {}),
         })
+        assert self._fight_coefficients is not None
         result = {
             "fact": "npc_crime_defense", "crime": cid, "culprit": culprit,
             "fighter": fighter, "act": action, "outcome": outcome,

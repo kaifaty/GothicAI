@@ -27,12 +27,7 @@ layout(push_constant, std430) uniform UboPush {
   int       meshletCount;
   float     znear;
   uint      ownMeshMask;
-  layout(offset = 16) float lodPx;
-  float     lodProjection;
-  float     lodHeight;
   uint      lodDebug;
-  vec4      lodCamera;
-  vec4      lodForwardAndGuard;
 #if defined(TREE_BOUGH_LOD)
   uint      boughToken;
 #endif
@@ -60,10 +55,15 @@ Instance pullInstance(uint i) {
   return ret;
   }
 
-const uint L_ClusterLevelIndex = 8;
-const uint L_ClusterLevel = 9;
+const uint L_ClusterCut = 8;
 #include "materials/cluster_lod.glsl"
 #include "materials/foliage_bush.glsl"
+
+#if !defined(MAIN_VIEW)
+const uint L_ClusterShadowIndex = 10;
+const uint L_ClusterShadow      = 11;
+#include "materials/cluster_shadow.glsl"
+#endif
 
 #if defined(TREE_BOUGH_LOD)
 #include "materials/tree_bough_visibility.glsl"
@@ -78,8 +78,9 @@ bool boughWholeBox;
 layout(binding = 11, std430) writeonly buffer HiZDecisions { uint hizDecisions[]; };
 #endif
 #if defined(HIZ_HISTORY)
-layout(binding = 11, std430) writeonly buffer HistoryStatus { uint historyStatus[]; };
-layout(binding = 12, std430) readonly buffer HistoryCommands { uvec4 historyCmd[]; };
+layout(binding = 11, std430) writeonly buffer HistoryStatus   { uint  historyStatus[];  };
+layout(binding = 12, std430) readonly  buffer HistoryCommands { uvec4 historyCmd[];     };
+layout(binding = 15, std430) readonly  buffer ClusterHistory  { uint  clusterHistory[]; };
 #endif
 
 float hiZFetch(in sampler2D hiZ, in ivec2 ibbox[2]) {
@@ -138,11 +139,13 @@ bool projectSphere(const vec4 sphere, out vec4 aabb, out float depthMin) {
   }
 
 bool projectInstance(const Cluster cluster, inout bool preciseBox, out vec4 aabb, out float depthMin) {
-  const uint  bId        = cluster.bucketId_commandId >> 16;
+  const uint  bId        = cluster.bucketId;
   const uint  instanceId = cluster.instanceId;
 
   vec3        b[2]       = {bucket[bId].bbox[0].xyz, bucket[bId].bbox[1].xyz};
   Instance    obj        = pullInstance(instanceId);
+  if((bucket[bId].flags & (BK_SKIN | BK_MORPH | BK_STRAND))==0u)
+    applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
   const float znear      = push.znear;
 
   // The shared authored box describes the flat rest mesh. A nearby soft body
@@ -279,26 +282,27 @@ void runCluster(const uint clusterId) {
   Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled or deleted
+  if(cluster.instanceId == 0xFFFFFFFF)
+    cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
   if(push.ownMeshMask != 0u) {
-    const uint bucketId = cluster.bucketId_commandId >> 16;
+    const uint bucketId = cluster.bucketId;
     if(cluster.instanceId == 0xFFFFFFFF || (bucket[bucketId].flags & BK_OWN_MESH) == 0u)
       return;
   }
 
   if(cluster.instanceId != 0xFFFFFFFF) {
-    const uint optBucket = cluster.bucketId_commandId >> 16;
-    const Bucket optBx   = bucket[optBucket];
+    const Bucket optBx = bucket[cluster.bucketId];
 #if defined(MAIN_VIEW)
-    if((optBx.flags & BK_BUSH_OPT)!=0u) {
+    if((optBx.extraFlags & BK2_BUSH_OPT)!=0u) {
       const float pxPerTan = 0.5 * abs(scene.project[1][1]) * float(scene.screenRes.y);
-      if(foliageOptMainCulled(optBx.flags, optBx.foliageOpt, cluster.sphere,
+      if(foliageOptMainCulled(optBx.extraFlags, optBx.dispFadePacked, cluster.sphere,
                               pullInstance(cluster.instanceId).mat[3], scene.camPos, pxPerTan))
         return;
       }
 #else
     if((scene.viewFlags & VF_SHADOW)!=0u &&
-       foliageOptShadowCulled(optBx.flags, optBx.foliageOpt, cluster.sphere, scene.camPos))
+       foliageOptShadowCulled(optBx.extraFlags, optBx.dispFadePacked, cluster.sphere, scene.camPos))
       return;
 #endif
     }
@@ -308,7 +312,7 @@ void runCluster(const uint clusterId) {
 
 #if defined(TREE_BOUGH_LOD)
   const uint tree = boughEntry(clusterId);
-  const uint command = cluster.bucketId_commandId & 0xffffu;
+  const uint command = cluster.commandId;
   const uint treeCommands = tree==0u ? 0xffffffffu : boughData[tree+1u];
   const bool useBough = tree!=0u && command==(treeCommands & 0xffffu) && pullInstance(cluster.instanceId).deformCount==0u;
   const uint bandWord = cluster.instanceId!=0xffffffffu ? boughBandWord(pullInstance(cluster.instanceId)) : 0u;
@@ -324,7 +328,7 @@ void runCluster(const uint clusterId) {
 #endif
 
   uint level;
-  if(!clusterLodVisible(clusterId, cluster.instanceId, level))
+  if(!clusterLodVisible(clusterId, level))
     return;
 
 #if defined(MAIN_VIEW)
@@ -388,11 +392,11 @@ void runCluster(const uint clusterId) {
 
 #if !defined(MAIN_VIEW)
   if((scene.viewFlags & VF_SHADOW)!=0u)
-    cluster = shadowCluster(cluster);
+    cluster = shadowCluster(clusterId, cluster);
 #endif
 
-  const uint commandId  = cluster.bucketId_commandId & 0xFFFF;
-  const uint bucketId   = cluster.bucketId_commandId >> 16;
+  const uint commandId  = cluster.commandId;
+  const uint bucketId   = cluster.bucketId;
   const uint instanceId = cluster.instanceId;
   const uint meshletId  = cluster.firstMeshlet;
 
@@ -419,14 +423,14 @@ void runCluster(const uint clusterId) {
   const uint debugLevel = historyDraw ? ((clusterId+1u) | (drawLevel<<24u)) : drawLevel;
 #if defined(TREE_BOUGH_LOD)
   if(historyDraw) {
-    uint status = 1u | ((cluster.historyGeneration & 0x80000000u)!=0u ? 32u : 0u);
+    uint status = 1u | ((clusterHistory[clusterId] & 0x80000000u)!=0u ? 32u : 0u);
     if(treeJoint)
       status |= 32u | 64u; // use the same late-only scheduling as the crown
     historyStatus[clusterId] = status;
     }
 #else
   if(historyDraw)
-    historyStatus[clusterId] = 1u | ((cluster.historyGeneration & 0x80000000u)!=0u ? 32u : 0u);
+    historyStatus[clusterId] = 1u | ((clusterHistory[clusterId] & 0x80000000u)!=0u ? 32u : 0u);
 #endif
 #elif defined(MAIN_VIEW) && !defined(LARGE)
   const uint debugLevel = push.lodDebug != 0u ? level : 0u;

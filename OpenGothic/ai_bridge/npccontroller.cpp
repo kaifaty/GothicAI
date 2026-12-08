@@ -4,12 +4,16 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
-#include "game/gamescript.h"
+#include "game/gamehost.h"
 #include "game/inventory.h"
+#include "game/storyscripthost.h"
+#include "modkit/contentregistry.h"
+#include "modkit/itemprops.h"
+#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "physics/dynamicworld.h"
@@ -18,14 +22,12 @@
 #include "world/waypoint.h"
 #include "world/world.h"
 #include "commandline.h"
-#include "gothic.h"
 
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "npcchests.h"
 #include "npcfind.h"
 #include "npcview.h"
-#include "textcodec.h"
 
 namespace {
 
@@ -53,7 +55,7 @@ constexpr uint64_t StateStartMs     = 3000;  // fight/flee: the script state mus
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -65,10 +67,8 @@ Npc* findNpc(World& world, std::string_view name, const Npc* near = nullptr) {
   }
 
 std::string npcId(World& world, Npc& npc) {
-  if(npc.isPlayer())
-    return "PLAYER";
-  const auto name = world.script().storyNpcName(npc.instanceSymbol());
-  return name.empty() ? "?" : std::string(name);
+  const auto name = AiNpc::npcId(world,npc);
+  return name.empty() ? "?" : name;
   }
 
 std::string_view percName(PercType p) {
@@ -88,8 +88,8 @@ std::string_view percName(PercType p) {
   }
 
 std::string itemSymbol(World& world, size_t cls) {
-  const auto name = world.script().storyItemName(uint32_t(cls));
-  return name.empty() ? "?" : std::string(name);
+  const auto name = AiNpc::itemSymbol(world,cls);
+  return name.empty() ? "?" : name;
   }
 
 std::string itemName(const Inventory& inv, size_t cls) {
@@ -100,7 +100,8 @@ std::string itemName(const Inventory& inv, size_t cls) {
   }
 
 std::string scriptString(World& world, std::string_view name, std::string_view fallback) {
-  return std::string(world.script().stringSymbol(name,fallback));
+  auto* sh = world.rules().storyHost();
+  return sh!=nullptr ? std::string(sh->stringSymbol(name,fallback)) : std::string(fallback);
   }
 
 // "pos": [x,y,z], "points": [names]: the waypoint nearest to pos, of these points if given (a place: its
@@ -177,8 +178,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
   if(find(symbol)!=nullptr)
     return true;
 
-  const auto id = world.script().storyNpcId(symbol);
-  Npc*       npc = id ? world.findNpcByInstance(*id) : nullptr;
+  Npc* npc = findNpc(world,symbol);
   if(npc==nullptr) {
     err = "npc not found in current world: " + symbol;
     return false;
@@ -196,7 +196,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
     err = "npc is down";
     return false;
     }
-  if(Gothic::inst().isNpcInDialog(*npc)) {
+  if(GameHost::inst().isNpcInDialog(*npc)) {
     err = "npc is in dialog";
     return false;
     }
@@ -213,7 +213,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
 
   emit(JsonWriter("attached")
          .str("npc",symbol)
-         .str("name",TextCodec::toUtf8(npc->displayName()))
+         .str("name",npc->displayName())
          .finish());
   emitSnapshot(world,npcs.back());
   return true;
@@ -313,7 +313,8 @@ void NpcController::action(World& world, const rapidjson::Value& msg) {
 
   if(type=="debug_add_item") {
     // test helper: put an item into the npc's inventory (only with -devmode)
-    const auto cls = world.script().findItemInstance(str(args,"item"));
+    auto* sh = world.rules().storyHost();
+    const auto cls = sh!=nullptr ? sh->findItemInstance(str(args,"item")) : std::nullopt;
     if(!CommandLine::inst().isDevMode() || !cls) {
       emitActionResult(id,symbol,"rejected",!cls ? "unknown item" : "needs -devmode",-1);
       return;
@@ -444,7 +445,7 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
 
   if(a.type=="give_item") {
     const auto   name = upper(str(args,"item"));
-    const auto   cls  = world.script().findItemInstance(name);
+    const auto   cls  = AiNpc::findItemInstance(world,name);
     const size_t have = cls ? npc.inventory().itemCount(*cls) : 0;
     if(have==0) {
       err = "npc has no item " + name;
@@ -472,7 +473,7 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
     // a thing lying about (v22): it walks up to the nearest of that kind and picks it up, as the scripts'
     // AI_GotoItem and AI_TakeItem do
     const auto   name = upper(str(args,"item"));
-    const auto   cls  = world.script().findItemInstance(name);
+    const auto   cls  = AiNpc::findItemInstance(world,name);
     Item*        it   = nullptr;
     float        best = TakeRange*TakeRange;
     if(cls) {
@@ -511,8 +512,8 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
       if(!args.HasMember(key.data()) || !args[key.data()].IsArray())
         return true;
       for(auto& m:args[key.data()].GetArray()) {
-        const auto   name = upper(str(m,"item"));
-        const auto   cls  = world.script().findItemInstance(name);
+        const auto name = upper(str(m,"item"));
+        const auto cls  = AiNpc::findItemInstance(world,name);
         if(!cls) {
           err = "unknown item " + name;
           return false;
@@ -860,9 +861,9 @@ bool NpcController::giveItem(World& world, Controlled& c, const Action& a, std::
 
   if(target->isPlayer()) {
     std::string msg = name + ": ";
-    msg += count==1 ? scriptString(world,"PRINT_ITEMERHALTEN","\xef\xf0\xe5\xe4\xec\xe5\xf2 \xef\xee\xeb\xf3\xf7\xe5\xed")
+    msg += count==1 ? scriptString(world,"PRINT_ITEMERHALTEN","предмет получен")
                     : std::to_string(count) + " " + scriptString(world,"PRINT_ITEMSERHALTEN","items");
-    Gothic::inst().onPrint(msg);
+    GameHost::inst().onPrint(msg);
     }
   return true;
   }
@@ -1046,6 +1047,15 @@ void NpcController::perception(World& world, Npc& self, Npc& other, Npc* victim,
   if(it==npcs.end())
     return;
 
+  if(perc==PERC_ASSESSTALK && other.isPlayer() && self.hasPerc(perc) &&
+     !self.haveOutput() && !self.isVoiceSounding() && !it->act && !it->follow && !it->scripted) {
+    // Let the native talk state start before the routine can take over again.
+    release(*it,false);
+    emitDetached(it->symbol,"native_dialog");
+    npcs.erase(it);
+    return;
+    }
+
   const uint64_t now = world.tickCount();
   const uint64_t key = (uint64_t(it->instance)<<40) ^ (uint64_t(other.instanceSymbol())<<8) ^ uint64_t(perc);
   auto& last = percThrottle[key];
@@ -1120,7 +1130,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
 
   j.object("npc")
      .str("id",symbol)
-     .str("name",TextCodec::toUtf8(npc.displayName()));
+     .str("name",npc.displayName());
   writePos(j,"pos",pos);
   j.num("rot",double(npc.rotation()))
    .integer("hp",npc.attribute(ATR_HITPOINTS))
@@ -1146,16 +1156,47 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   if(auto wp = world.findWayPoint(pos))
     j.str("nearest_waypoint",wp->name); else
     j.null("nearest_waypoint");
+  auto writeModMeta = [&](const Item& item) {
+    const auto* arch = (item.clsId() <= std::numeric_limits<uint32_t>::max())
+                       ? world.contentRegistry().findItemByRuntimeId(uint32_t(item.clsId()))
+                       : nullptr;
+    const bool isModItem = item.clsId() >= modkit::ContentRegistry::ModItemIdBase;
+    const auto* p = item.props();
+    if(!isModItem && p == nullptr)
+      return;
+    if(arch != nullptr)
+      j.str("canonical_id", arch->id);
+    if(item.uid().valid())
+      j.integer("uid", int64_t(item.uid().raw));
+    if(p != nullptr && !p->empty()) {
+      j.object("props");
+      if(p->quality.has_value())       j.num("quality", double(*p->quality));
+      if(p->durability.has_value())    j.num("durability", double(*p->durability));
+      if(p->maxDurability.has_value()) j.num("max_durability", double(*p->maxDurability));
+      if(p->temperature.has_value())   j.num("temperature", double(*p->temperature));
+      if(p->unique)                    j.boolean("unique", true);
+      j.end();
+      }
+    if(arch != nullptr && !arch->aiTags.empty()) {
+      j.array("ai_tags");
+      for(const auto& tag : arch->aiTags)
+        j.item(tag);
+      j.endArray();
+      }
+    };
+
   j.array("inventory");
   size_t n = 0;
   for(auto it = npc.inventory().iterator(Inventory::T_Inventory); it.isValid() && n<InventoryLimit; ++it, ++n) {
     j.object()
        .str("item",itemSymbol(world,it->clsId()))
-       .str("name",TextCodec::toUtf8(it->displayName()))
+       .str("name",it->displayName())
        .integer("count",int64_t(it.count()))
+       .integer("value",it->cost())
        .boolean("equipped",it.isEquipped());
     if(it->isMission())
       j.boolean("mission",true);  // v39: a mission item (ITEM_MISSION) never changes hands between npc's
+    writeModMeta(*it);
     j.end();
     }
   j.endArray();
@@ -1165,11 +1206,11 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     auto& inv = const_cast<Inventory&>(pl->inventory());
     auto  equipment = [&](std::string_view key, Item* it) {
       if(it!=nullptr)
-        j.str(key,TextCodec::toUtf8(it->displayName())); else
+        j.str(key,it->displayName()); else
         j.null(key);
       };
     j.object("player")
-       .str("name",TextCodec::toUtf8(pl->displayName()))
+       .str("name",pl->displayName())
        .str("animations",pl->animNames())
        .boolean("kneeling",pl->isPlayerKneeling());
     writePos(j,"pos",pl->position());
@@ -1184,6 +1225,31 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     equipment("armor", inv.currentArmor());
     equipment("melee", inv.currentMeleeWeapon());
     equipment("ranged",inv.currentRangedWeapon());
+    // v66: mod items & custom-property items carried by the hero so AI-NPCs know about crafted gear
+    bool hasModItems = false;
+    for(auto it = inv.iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+      if(it->clsId() >= modkit::ContentRegistry::ModItemIdBase || it->props() != nullptr) {
+        hasModItems = true;
+        break;
+        }
+      }
+    if(hasModItems) {
+      j.array("mod_items");
+      size_t mn = 0;
+      for(auto it = inv.iterator(Inventory::T_Inventory); it.isValid() && mn<24; ++it) {
+        if(it->clsId() < modkit::ContentRegistry::ModItemIdBase && it->props() == nullptr)
+          continue;
+        ++mn;
+        j.object()
+           .str("item",itemSymbol(world,it->clsId()))
+           .str("name",it->displayName())
+           .integer("count",int64_t(it.count()))
+           .boolean("equipped",it.isEquipped());
+        writeModMeta(*it);
+        j.end();
+        }
+      j.endArray();
+      }
     j.end();
     }
 
@@ -1200,7 +1266,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   for(auto& o:near) {
     j.object()
        .str("id",npcId(world,*o.npc))
-       .str("name",TextCodec::toUtf8(o.npc->displayName()))
+       .str("name",o.npc->displayName())
        .num("distance",double(o.dist))
        .integer("guild",int64_t(o.npc->guild()))
        .boolean("dead",o.npc->isDead())

@@ -112,7 +112,7 @@ async def test_state_and_settings(setup):
     c, window, tmp_path = setup
     state = await call(c, "state")
     assert state["configured"] and state["problems"] == [] and state["session"] is None
-    assert state["secrets"] == {"openai_api_key": False, "inworld_api_key": False}
+    assert state["secrets"] == {"openai_api_key": False, "inworld_api_key": False, "tripo_api_key": False}
 
     state = await call(c, "settings.set", key="secrets.inworld_api_key", value="iw-secret")
     assert state["secrets"]["inworld_api_key"] is True and "iw-secret" not in json.dumps(state)
@@ -132,7 +132,7 @@ async def test_state_and_settings(setup):
 async def test_game_folder_check(setup):
     c, window, tmp_path = setup
     items = {i["id"]: i for i in await call(c, "check.game")}
-    assert items["archives"]["ok"] and not items["addon"]["ok"] and not items["russian"]["ok"]
+    assert items["archives"]["ok"] and not items["addon"]["ok"] and not items["localization"]["ok"]
     items = await call(c, "check.game", dir=str(tmp_path / "nowhere"))
     assert items[0]["id"] == "folder" and not items[0]["ok"]
 
@@ -687,7 +687,17 @@ async def test_update_refuses_games_checks_and_missing_auto_service(update_setup
     assert not (root / "starts").exists()
 
 
-async def test_macos_preparation_progress_and_order_reach_the_window(setup, monkeypatch):
+@pytest.fixture
+def prepared_result(setup, monkeypatch):
+    from tests.test_checks import _ready_base
+
+    _, _, root = setup
+    _, result, _ = _ready_base(root / "prepared", monkeypatch, native=True)
+    (root / "native-catalog-version.txt").write_text("7\n")
+    return result
+
+
+async def test_macos_preparation_progress_and_order_reach_the_window(setup, prepared_result, monkeypatch):
     c, window, root = setup
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(control_module, "services", lambda *args, **kwargs: [])
@@ -700,7 +710,7 @@ async def test_macos_preparation_progress_and_order_reach_the_window(setup, monk
         "print('packing 1/2', file=sys.stderr, flush=True)\n"
         f"while not pathlib.Path({str(release)!r}).exists(): time.sleep(0.01)\n"
         "print('packing 2/2', file=sys.stderr, flush=True)\n"
-        "print('/ready/base')\n"
+        f"print({str(prepared_result)!r})\n"
     )
     try:
         await c.session_start()
@@ -717,7 +727,7 @@ async def test_macos_preparation_progress_and_order_reach_the_window(setup, monk
         ]
         log = Path(c.session["log_dir"]) / "prepare.log"
         assert "packing 1/2\npacking 2/2\n" in log.read_text()
-        assert "/ready/base" not in log.read_text()
+        assert str(prepared_result) not in log.read_text()
         assert c.session["code"] == 0 and c.session["failed"] is None
     finally:
         release.touch()
@@ -750,27 +760,91 @@ def test_prepare_cli_selects_installation_without_starting_services(setup, monke
     assert (c.config_dir / "settings.toml").read_text().find(str(root / "Gothic II")) >= 0
 
 
-def test_up_prepares_before_starting_the_game(setup, monkeypatch):
-    c, window, root = setup
-    monkeypatch.setattr(cli, "_config", c._config)
+@pytest.mark.parametrize("cached_russian", [False, True])
+def test_up_prepares_before_starting_the_game(setup, monkeypatch, cached_russian):
+    from gothic_launcher import checks
+    from tests.test_checks import _ready_base, _stock_installation
+
+    c, _, root = setup
+    old_cache = root / "previous"
+    if cached_russian:
+        source, previous, current = _ready_base(old_cache, monkeypatch, catalog={
+            "format": "gothic-native-base-catalog", "version": 9,
+        })
+        _stock_installation(source, monkeypatch, "gothic2-notr-pl")
+    else:
+        source = _stock_installation(root / "loose", monkeypatch)
+    config = c._config()
+    config.set("game.dir", str(source))
+    monkeypatch.setattr(cli, "_config", lambda: config)
     monkeypatch.setattr(cli, "SessionFile", lambda: SessionFile(root / "up-session.json"))
     monkeypatch.setattr(cli, "new_log_dir", lambda: root / "up-logs")
     monkeypatch.setattr(cli, "services", lambda *args, **kwargs: [])
     monkeypatch.setattr(sys, "platform", "darwin")
+    profile = checks.STOCK_LANGUAGES["gothic2-notr-pl"]
+    _, base, converted = _ready_base(root / "converted", monkeypatch, text="Cześć!", ou_version=2,
+                            source_sha=profile.ou, polish_media=True, catalog={
+        "format": "gothic-native-base-catalog", "version": 10, "language": -1, "profile": "gothic2-notr-pl",
+        "text_encoding": profile.encoding, "game_sha256": profile.game_record,
+        "menu_sha256": profile.menu_record, "output_units_sha256": profile.ou,
+    })
+    (root / "native-catalog-version.txt").write_text("10\n8\n")
+    game_home = root / "home"
+    polish_home = game_home / "saves" / "pl"
+    polish_home.mkdir(parents=True)
+    quicksave = game_home / "save_slot_0.sav"
+    with zipfile.ZipFile(quicksave, "w") as save:
+        save.writestr("header", commands.SAVE_TAG + (59).to_bytes(2, "little"))
+    original = quicksave.read_bytes()
+    with zipfile.ZipFile(polish_home / "save_slot_7.sav", "w") as save:
+        save.writestr("header", commands.SAVE_TAG + (59).to_bytes(2, "little"))
+        save.writestr("game/stock-program.sha256", profile.game_record)
+    if cached_russian:
+        monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(old_cache / "cache"))
+        assert commands.prepared_game_base(root / "Gothic2Notr", source)[1] == commands.LEGACY_STOCK_PROGRAM
+        with monkeypatch.context() as pinned:
+            pinned.setattr(commands, "content_converter", lambda _: root / "missing-converter")
+            with pytest.raises(LaunchError, match="cannot confirm the cached edition"):
+                commands.find_layout(config)
+            pinned.setenv("OPENGOTHIC_BASE", str(previous))
+            assert commands.find_layout(config).stock_program == commands.LEGACY_STOCK_PROGRAM
+            assert checks.game_folder(source)[-1].id == "russian"
+        language = checks.game_folder(source)[-1]
+        assert language.id == "polish" and language.ok is None
+    layout = commands.find_layout(config)
+    assert layout.stock_program is None
+    assert checks.game_saves(layout) == ((polish_home, "7") if cached_russian else (game_home, "0"))
+
     trace = root / "order"
+    publish = ""
+    if cached_russian:
+        pointer = json.loads(converted.read_bytes())
+        pointer["gothic"] = str(source.resolve())
+        publish = f"Path({str(current)!r}).write_text({json.dumps(pointer)!r})\n"
     (root / "content-convert").write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$1 $2\" >> '{trace}'\n"
+        f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\n{publish}"
+        f"Path({str(trace)!r}).write_text(' '.join(sys.argv[1:]) + '\\n')\nprint({str(base)!r})\n"
     )
-    (root / "Gothic2Notr").write_text(f"#!/bin/sh\necho game >> '{trace}'\n")
-    monkeypatch.setattr(sys, "argv", ["gothic-launcher", "up", "--smoke"])
+    (root / "Gothic2Notr").write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$OPENGOTHIC_BASE\" \"$@\" >> '{trace}'\n"
+        "printf 'Polish quicksave' > save_slot_0.sav\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["gothic-launcher", "up", "--continue", "--smoke"])
     with pytest.raises(SystemExit) as result:
         cli.main()
     assert result.value.code == 0
-    assert trace.read_text().splitlines() == [f"resolve {root / 'Gothic II'}", "game"]
+    assert trace.read_text().splitlines() == [f"resolve {source}", str(polish_home), str(base),
+                                              "-g", str(source), "-save", "7"]
+    assert (polish_home / "save_slot_0.sav").read_bytes() == b"Polish quicksave"
+    assert quicksave.read_bytes() == original
+    if cached_russian:
+        assert checks.game_folder(source)[-1] == profile.check
+        monkeypatch.setattr(commands, "content_converter", lambda _: root / "missing-converter")
+        assert commands.find_layout(config).stock_program == profile.game_record
 
 
 @pytest.fixture
-def linux_preparation(setup, monkeypatch):
+def linux_preparation(setup, prepared_result, monkeypatch):
     from gothic_launcher import linux_session as linux
 
     c, window, root = setup
@@ -791,6 +865,7 @@ def linux_preparation(setup, monkeypatch):
         "print('packing 1/2', file=sys.stderr, flush=True)\n"
         f"while not pathlib.Path({str(release)!r}).exists(): time.sleep(0.01)\n"
         "print('packing 2/2', file=sys.stderr, flush=True)\n"
+        f"print({str(prepared_result)!r})\n"
     )
 
     def fake_queue(runner):
@@ -818,8 +893,8 @@ def linux_preparation(setup, monkeypatch):
     return c, window, root
 
 
-@pytest.mark.parametrize("outcome", ["success", "stop", "failure"])
-async def test_linux_session_prepares_inside_admitted_worker(linux_preparation, outcome):
+@pytest.mark.parametrize("outcome,code", [("success", 0), ("stop", 0), ("failure", 17), ("missing_base", 1)])
+async def test_linux_session_prepares_inside_admitted_worker(linux_preparation, prepared_result, outcome, code):
     from gothic_launcher.linux_session import LinuxSession
 
     c, window, root = linux_preparation
@@ -828,6 +903,8 @@ async def test_linux_session_prepares_inside_admitted_worker(linux_preparation, 
         converter = root / "content-convert"
         with converter.open("a") as script:
             script.write("print('cannot import base', file=sys.stderr)\nsys.exit(17)\n")
+    if outcome == "missing_base":
+        prepared_result.rename(prepared_result.with_name("unavailable"))
     try:
         await c.session_start(mode="new", smoke=True)
         assert isinstance(c.supervisor, LinuxSession)
@@ -848,10 +925,11 @@ async def test_linux_session_prepares_inside_admitted_worker(linux_preparation, 
             ["game"] if outcome == "success" else []
         )
         assert "packing 1/2" in (Path(c.session["log_dir"]) / "prepare.log").read_text()
-        assert c.session["code"] == (17 if outcome == "failure" else 0)
-        if outcome == "failure":
+        assert c.session["code"] == code
+        if code:
             assert c.session["failed"]["proc"] == "prepare"
-            assert "cannot import base" in c.session["failed"]["detail"]
+            detail = "cannot import base" if outcome == "failure" else "did not return a prepared base path"
+            assert detail in c.session["failed"]["detail"]
     finally:
         release.touch()
         await asyncio.wait_for(c.shutdown(), 10)

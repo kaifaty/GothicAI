@@ -1,0 +1,972 @@
+#include "modtransaction.h"
+
+#include "contentregistry.h"
+
+#include <map>
+#include <set>
+#include <tuple>
+
+namespace modkit {
+
+void TxPlan::addConsumeItem(EntityId entity, std::string itemId, uint32_t count,
+                            std::optional<float> minQuality, std::optional<float> minTemperature) {
+  Op op;
+  op.kind           = OpKind::ConsumeItem;
+  op.entity         = entity;
+  op.strA           = std::move(itemId);
+  op.count          = count;
+  op.minQuality     = minQuality;
+  op.minTemperature = minTemperature;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addGiveItem(EntityId entity, std::string itemId, uint32_t count,
+                         std::optional<ItemInstanceProps> props) {
+  Op op;
+  op.kind   = OpKind::GiveItem;
+  op.entity = entity;
+  op.strA   = std::move(itemId);
+  op.count  = count;
+  op.props  = std::move(props);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetItemProps(EntityId entity, ItemUid uid, ItemInstanceProps props) {
+  Op op;
+  op.kind    = OpKind::SetItemProps;
+  op.entity  = entity;
+  op.itemUid = uid;
+  op.props   = std::move(props);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addModifyGold(EntityId entity, int64_t delta) {
+  Op op;
+  op.kind   = OpKind::ModifyGold;
+  op.entity = entity;
+  op.delta  = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addXp(EntityId entity, int32_t amount) {
+  Op op;
+  op.kind   = OpKind::AddXp;
+  op.entity = entity;
+  op.delta  = amount;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addModifyAttr(EntityId entity, std::string attrName, int32_t delta) {
+  Op op;
+  op.kind   = OpKind::ModifyAttr;
+  op.entity = entity;
+  op.strA   = std::move(attrName);
+  op.delta  = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetState(std::string key, ItemPropValue value) {
+  Op op;
+  op.kind     = OpKind::SetState;
+  op.strA     = std::move(key);
+  op.stateVal = std::move(value);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addOnceKey(std::string key) {
+  Op op;
+  op.kind = OpKind::MarkOnce;
+  op.strA = std::move(key);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addEmitEvent(std::string eventName, std::map<std::string, ItemPropValue> payload) {
+  Op op;
+  op.kind    = OpKind::EmitEvent;
+  op.strA    = std::move(eventName);
+  op.payload = std::move(payload);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addToast(std::string message) {
+  Op op;
+  op.kind = OpKind::Toast;
+  op.strA = std::move(message);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addQuestStart(std::string questId, std::string title, QuestSection section) {
+  Op op;
+  op.kind         = OpKind::QuestStart;
+  op.strA         = std::move(questId);
+  op.strB         = std::move(title);
+  op.questSection = section;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addQuestEntry(std::string questId, std::string entry) {
+  Op op;
+  op.kind = OpKind::QuestEntry;
+  op.strA = std::move(questId);
+  op.strB = std::move(entry);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addQuestStatus(std::string questId, QuestStatus status) {
+  Op op;
+  op.kind        = OpKind::QuestStatusOp;
+  op.strA        = std::move(questId);
+  op.questStatus = status;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addModifyReputation(std::string factionId, int32_t delta) {
+  Op op;
+  op.kind  = OpKind::ModifyReputation;
+  op.strA  = std::move(factionId);
+  op.delta = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetRoutine(EntityId entity, std::string routineName) {
+  Op op;
+  op.kind   = OpKind::SetRoutine;
+  op.entity = entity;
+  op.strA   = std::move(routineName);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addEmitFact(ModFact fact) {
+  Op op;
+  op.kind = OpKind::EmitFact;
+  op.fact = std::move(fact);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addShowPanel(PanelSpec spec) {
+  Op op;
+  op.kind  = OpKind::ShowPanel;
+  op.panel = std::move(spec);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addClosePanel() {
+  Op op;
+  op.kind = OpKind::ClosePanel;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetHud(HudWidgetSpec spec) {
+  Op op;
+  op.kind = OpKind::SetHud;
+  op.hud  = std::move(spec);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addRemoveHud(std::string hudId) {
+  Op op;
+  op.kind = OpKind::RemoveHud;
+  op.strA = std::move(hudId);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSpawnNpc(std::string archetypeId, std::optional<Vec3f> pos, std::string waypoint) {
+  Op op;
+  op.kind = OpKind::SpawnNpc;
+  op.strA = std::move(archetypeId);
+  op.pos  = pos;
+  op.strB = std::move(waypoint);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addDespawnNpc(EntityId entity) {
+  Op op;
+  op.kind   = OpKind::DespawnNpc;
+  op.entity = entity;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSpawnItem(std::string itemId, Vec3f pos, uint32_t count) {
+  Op op;
+  op.kind  = OpKind::SpawnItem;
+  op.strA  = std::move(itemId);
+  op.pos   = pos;
+  op.count = count;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addTeleport(EntityId entity, std::optional<Vec3f> pos, std::string waypoint, std::optional<float> yaw) {
+  Op op;
+  op.kind   = OpKind::Teleport;
+  op.entity = entity;
+  op.pos    = pos;
+  op.strA   = std::move(waypoint);
+  op.yaw    = yaw;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetTime(int32_t hour, int32_t minute) {
+  Op op;
+  op.kind = OpKind::SetTime;
+  op.intA = hour;
+  op.intB = minute;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetWeather(std::string weather) {
+  Op op;
+  op.kind = OpKind::SetWeather;
+  op.strA = std::move(weather);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetCameraMode(std::string mode) {
+  Op op;
+  op.kind = OpKind::SetCameraMode;
+  op.strA = std::move(mode);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlaySound(std::string soundName, std::optional<Vec3f> pos) {
+  Op op;
+  op.kind = OpKind::PlaySound;
+  op.strA = std::move(soundName);
+  op.pos  = pos;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addApplyStatus(EntityId target, std::string statusId, EntityId source,
+                            uint64_t durationMs, float magnitude) {
+  Op op;
+  op.kind         = OpKind::ApplyStatus;
+  op.entity       = target;
+  op.sourceEntity = source;
+  op.strA         = std::move(statusId);
+  op.uint64A      = durationMs;
+  op.floatA       = magnitude;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addRemoveStatus(EntityId target, std::string statusId) {
+  Op op;
+  op.kind   = OpKind::RemoveStatus;
+  op.entity = target;
+  op.strA   = std::move(statusId);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addDispelStatus(EntityId target, uint32_t tagMask) {
+  Op op;
+  op.kind    = OpKind::DispelStatus;
+  op.entity  = target;
+  op.tagMask = tagMask;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addModifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+  Op op;
+  op.kind   = OpKind::ModifyTalent;
+  op.entity = entity;
+  op.intA   = talentId;
+  op.delta  = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlayVfx(std::string fxName, EntityId origin, EntityId target,
+                        int32_t level, int32_t damage, int32_t damageType, bool isProjectile) {
+  Op op;
+  op.kind         = OpKind::PlayVfx;
+  op.strA         = std::move(fxName);
+  op.sourceEntity = origin;
+  op.entity       = target;
+  op.intA         = level;
+  op.intB         = damage;
+  op.intC         = damageType;
+  op.boolA        = isProjectile;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlayAnim(EntityId entity, std::string animName) {
+  Op op;
+  op.kind   = OpKind::PlayAnim;
+  op.entity = entity;
+  op.strA   = std::move(animName);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addStandup(EntityId entity, bool forceQuick) {
+  Op op;
+  op.kind   = OpKind::Standup;
+  op.entity = entity;
+  op.boolA  = forceQuick;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPrintScreen(std::string message, int32_t posX, int32_t posY,
+                            std::string font, int32_t timeSec) {
+  Op op;
+  op.kind  = OpKind::PrintScreen;
+  op.strA  = std::move(message);
+  op.strB  = std::move(font);
+  op.intA  = posX;
+  op.intB  = posY;
+  op.intC  = timeSec;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addShowDocument(DocumentOpenSpec spec) {
+  Op op;
+  op.kind     = OpKind::ShowDocument;
+  op.document = std::move(spec);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addTransformNpc(EntityId entity, std::string npcSymbol) {
+  Op op;
+  op.kind   = OpKind::TransformNpc;
+  op.entity = entity;
+  op.strA   = std::move(npcSymbol);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addTransformBack(EntityId entity) {
+  Op op;
+  op.kind   = OpKind::TransformBack;
+  op.entity = entity;
+  ops.push_back(std::move(op));
+  }
+
+bool TxPlan::hasPendingOnceKey(std::string_view key) const {
+  for(const auto& op : ops) {
+    if(op.kind == OpKind::MarkOnce && op.strA == key)
+      return true;
+    }
+  return false;
+  }
+
+std::vector<EntityId> TxPlan::xpTargets() const {
+  std::vector<EntityId> out;
+  for(const auto& op : ops) {
+    if(op.kind == OpKind::AddXp && op.delta > 0 && op.entity.valid())
+      out.push_back(op.entity);
+    }
+  return out;
+  }
+
+bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registry,
+                      const ModStateStore& state, std::string& error) const {
+  std::map<std::pair<uint64_t, std::string>, uint64_t> pendingConsumed;
+  std::map<uint64_t, int64_t> pendingGoldDelta;
+  std::set<std::string> pendingQuestsStarted;
+
+  for(const auto& op : ops) {
+    switch(op.kind) {
+      case OpKind::ConsumeItem: {
+        if(!world.entityExists(op.entity)) {
+          error = "consume_item: entity does not exist";
+          return false;
+          }
+        if(op.count == 0) {
+          error = "consume_item: count must be > 0";
+          return false;
+          }
+        const auto key = std::make_pair(op.entity.raw, op.strA);
+        pendingConsumed[key] += op.count;
+        const size_t avail = world.itemCount(op.entity, op.strA, op.minQuality, op.minTemperature);
+        if(avail < pendingConsumed[key]) {
+          error = "consume_item: insufficient '" + op.strA + "' (need " +
+                  std::to_string(pendingConsumed[key]) + ", have " + std::to_string(avail) + ")";
+          return false;
+          }
+        break;
+        }
+      case OpKind::GiveItem: {
+        if(!world.entityExists(op.entity)) {
+          error = "give_item: entity does not exist";
+          return false;
+          }
+        if(op.count == 0) {
+          error = "give_item: count must be > 0";
+          return false;
+          }
+        if(registry.findItem(op.strA) == nullptr) {
+          error = "give_item: unknown item '" + op.strA + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetItemProps: {
+        if(!world.entityExists(op.entity)) {
+          error = "set_item_props: entity does not exist";
+          return false;
+          }
+        if(!op.itemUid.valid() || world.canonicalItemIdOf(op.entity, op.itemUid).empty()) {
+          error = "set_item_props: item_uid not found on entity";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ModifyGold: {
+        if(!world.entityExists(op.entity)) {
+          error = "modify_gold: entity does not exist";
+          return false;
+          }
+        pendingGoldDelta[op.entity.raw] += op.delta;
+        const int64_t after = world.goldCount(op.entity) + pendingGoldDelta[op.entity.raw];
+        if(after < 0) {
+          error = "modify_gold: insufficient gold";
+          return false;
+          }
+        break;
+        }
+      case OpKind::AddXp: {
+        if(!world.entityExists(op.entity)) {
+          error = "add_xp: entity does not exist";
+          return false;
+          }
+        if(op.delta < 0) {
+          error = "add_xp: amount must be >= 0";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ModifyAttr: {
+        if(!world.entityExists(op.entity)) {
+          error = "modify_attr: entity does not exist";
+          return false;
+          }
+        if(op.strA != "hp" && op.strA != "hp_max" && op.strA != "mana" &&
+           op.strA != "mana_max" && op.strA != "str" && op.strA != "dex" && op.strA != "lp") {
+          error = "modify_attr: unsupported attribute '" + op.strA + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetState:
+      case OpKind::MarkOnce:
+      case OpKind::EmitEvent:
+      case OpKind::Toast:
+        break;
+      case OpKind::QuestStart: {
+        if(!ContentRegistry::isValidCanonicalId(op.strA)) {
+          error = "quest_start: invalid quest ID '" + op.strA + "'";
+          return false;
+          }
+        pendingQuestsStarted.insert(op.strA);
+        break;
+        }
+      case OpKind::QuestEntry: {
+        if(state.questState(op.strA) == nullptr && pendingQuestsStarted.find(op.strA) == pendingQuestsStarted.end()) {
+          error = "quest_entry: quest '" + op.strA + "' is not started";
+          return false;
+          }
+        if(op.strB.empty()) {
+          error = "quest_entry: entry text cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::QuestStatusOp: {
+        if(state.questState(op.strA) == nullptr && pendingQuestsStarted.find(op.strA) == pendingQuestsStarted.end()) {
+          error = "quest_status: quest '" + op.strA + "' is not started";
+          return false;
+          }
+        if(op.questStatus == QuestStatus::None) {
+          error = "quest_status: status must be running/success/failed/obsolete";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ModifyReputation: {
+        if(!ContentRegistry::isValidCanonicalId(op.strA)) {
+          error = "modify_reputation: invalid faction ID '" + op.strA + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetRoutine: {
+        if(!world.entityExists(op.entity)) {
+          error = "set_routine: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "set_routine: routine name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::EmitFact: {
+        if(!op.fact.has_value() || op.fact->factId.empty() || op.fact->text.empty()) {
+          error = "emit_fact: requires non-empty fact_id and text";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ShowPanel: {
+        if(!op.panel.has_value() || !ContentRegistry::isValidCanonicalId(op.panel->id)) {
+          error = "show_panel: requires canonical panel id ('mod:panel')";
+          return false;
+          }
+        if(op.panel->title.empty()) {
+          error = "show_panel: title cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ClosePanel:
+        break;
+      case OpKind::SetHud: {
+        if(!op.hud.has_value() || !ContentRegistry::isValidCanonicalId(op.hud->id)) {
+          error = "set_hud: requires canonical hud id ('mod:hud')";
+          return false;
+          }
+        const std::string prefix = ownerMod + ":";
+        if(op.hud->id.rfind(prefix, 0) != 0) {
+          error = "set_hud: hud id '" + op.hud->id + "' must belong to namespace '" + ownerMod + "'";
+          return false;
+          }
+        if(op.hud->visible && op.hud->title.empty() && op.hud->body.empty()) {
+          error = "set_hud: visible hud widget requires title or body nodes";
+          return false;
+          }
+        break;
+        }
+      case OpKind::RemoveHud: {
+        if(!ContentRegistry::isValidCanonicalId(op.strA)) {
+          error = "remove_hud: requires canonical hud id ('mod:hud')";
+          return false;
+          }
+        const std::string prefix = ownerMod + ":";
+        if(op.strA.rfind(prefix, 0) != 0) {
+          error = "remove_hud: hud id '" + op.strA + "' must belong to namespace '" + ownerMod + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SpawnNpc: {
+        if(op.strA.empty()) {
+          error = "spawn_npc: archetype id cannot be empty";
+          return false;
+          }
+        if(!op.pos.has_value() && op.strB.empty()) {
+          error = "spawn_npc: requires position or waypoint";
+          return false;
+          }
+        break;
+        }
+      case OpKind::DespawnNpc: {
+        if(!world.entityExists(op.entity)) {
+          error = "despawn_npc: entity does not exist";
+          return false;
+          }
+        if(op.entity == world.heroId()) {
+          error = "despawn_npc: cannot despawn hero";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SpawnItem: {
+        if(op.count == 0) {
+          error = "spawn_item: count must be > 0";
+          return false;
+          }
+        if(registry.findItem(op.strA) == nullptr) {
+          error = "spawn_item: unknown item '" + op.strA + "'";
+          return false;
+          }
+        if(!op.pos.has_value()) {
+          error = "spawn_item: position required";
+          return false;
+          }
+        break;
+        }
+      case OpKind::Teleport: {
+        if(!world.entityExists(op.entity)) {
+          error = "teleport: entity does not exist";
+          return false;
+          }
+        if(!op.pos.has_value() && op.strA.empty()) {
+          error = "teleport: requires position or waypoint";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetTime: {
+        if(op.intA < 0 || op.intA > 23 || op.intB < 0 || op.intB > 59) {
+          error = "set_time: hour must be 0..23 and minute 0..59";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetWeather: {
+        if(op.strA != "clear" && op.strA != "rain" && op.strA != "snow") {
+          error = "set_weather: expected 'clear', 'rain', or 'snow'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetCameraMode: {
+        if(op.strA != "normal" && op.strA != "first_person" && op.strA != "dialog" && op.strA != "free") {
+          error = "set_camera_mode: expected 'normal', 'first_person', 'dialog', or 'free'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlaySound: {
+        if(op.strA.empty()) {
+          error = "play_sound: sound name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ApplyStatus: {
+        if(!world.entityExists(op.entity)) {
+          error = "apply_status: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "apply_status: status id cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::RemoveStatus: {
+        if(!world.entityExists(op.entity)) {
+          error = "remove_status: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "remove_status: status id cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::DispelStatus: {
+        if(!world.entityExists(op.entity)) {
+          error = "dispel_status: entity does not exist";
+          return false;
+          }
+        if(op.tagMask == 0) {
+          error = "dispel_status: non-empty status tag mask required";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ModifyTalent: {
+        if(!world.entityExists(op.entity)) {
+          error = "modify_talent: entity does not exist";
+          return false;
+          }
+        if(op.intA < 0) {
+          error = "modify_talent: talent id must be >= 0";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlayVfx: {
+        if(op.strA.empty()) {
+          error = "play_vfx: fx name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlayAnim: {
+        if(!world.entityExists(op.entity)) {
+          error = "play_anim: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "play_anim: anim name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::Standup: {
+        if(!world.entityExists(op.entity)) {
+          error = "standup: entity does not exist";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PrintScreen:
+        break;
+      case OpKind::ShowDocument: {
+        if(!op.document.has_value()) {
+          error = "show_document: document spec missing";
+          return false;
+          }
+        break;
+        }
+      case OpKind::TransformNpc: {
+        if(!world.entityExists(op.entity)) {
+          error = "transform_npc: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "transform_npc: npc symbol cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::TransformBack: {
+        if(!world.entityExists(op.entity)) {
+          error = "transform_back: entity does not exist";
+          return false;
+          }
+        break;
+        }
+      }
+    }
+  return true;
+  }
+
+bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModStateStore& state,
+                    std::vector<ModEvent>& outEvents, std::vector<ItemUid>& outGivenUids,
+                    std::string& error) const {
+  if(!validate(world, registry, state, error))
+    return false;
+
+  for(const auto& op : ops) {
+    switch(op.kind) {
+      case OpKind::ConsumeItem:
+        if(!world.consumeItem(op.entity, op.strA, op.count, op.minQuality, op.minTemperature)) {
+          error = "commit failed during consume_item '" + op.strA + "'";
+          return false;
+          }
+        break;
+      case OpKind::GiveItem: {
+        const ItemUid uid = world.giveItem(op.entity, op.strA, op.count, op.props);
+        if(!uid.valid()) {
+          error = "commit failed during give_item '" + op.strA + "'";
+          return false;
+          }
+        outGivenUids.push_back(uid);
+        break;
+        }
+      case OpKind::SetItemProps:
+        if(op.props.has_value() && !world.setItemProps(op.entity, op.itemUid, *op.props)) {
+          error = "commit failed during set_item_props";
+          return false;
+          }
+        break;
+      case OpKind::ModifyGold:
+        if(!world.modifyGold(op.entity, op.delta)) {
+          error = "commit failed during modify_gold";
+          return false;
+          }
+        break;
+      case OpKind::AddXp:
+        if(!world.addXp(op.entity, int32_t(op.delta))) {
+          error = "commit failed during add_xp";
+          return false;
+          }
+        break;
+      case OpKind::ModifyAttr:
+        if(!world.modifyAttr(op.entity, op.strA, int32_t(op.delta))) {
+          error = "commit failed during modify_attr";
+          return false;
+          }
+        break;
+      case OpKind::SetState:
+        state.set(ownerMod, op.strA, op.stateVal);
+        break;
+      case OpKind::MarkOnce:
+        state.markOnceKey(ownerMod, op.strA);
+        break;
+      case OpKind::EmitEvent:
+        outEvents.push_back(ModEvent{op.strA, op.payload});
+        break;
+      case OpKind::Toast:
+        world.showToast(op.strA);
+        break;
+      case OpKind::QuestStart: {
+        std::string title   = op.strB;
+        QuestSection sec    = op.questSection;
+        std::string initEnt;
+        if(const auto* def = registry.findQuest(op.strA)) {
+          if(title.empty())
+            title = def->title;
+          sec     = def->section;
+          initEnt = def->initialEntry;
+          }
+        const uint64_t nowMs = world.gameTimeMs();
+        auto& q = state.startQuest(op.strA, title, sec, ownerMod, nowMs);
+        if(!initEnt.empty() && q.entries.empty())
+          q.entries.push_back(initEnt);
+        world.syncQuest(q, initEnt);
+        world.notifyCatalogChanged();
+        outEvents.push_back(ModEvent{"modkit:quest_changed", {
+          {"quest_id", op.strA},
+          {"status",   std::string(questStatusName(q.status))},
+          }});
+        break;
+        }
+      case OpKind::QuestEntry: {
+        const uint64_t nowMs = world.gameTimeMs();
+        state.addQuestEntry(op.strA, op.strB, nowMs);
+        if(const auto* q = state.questState(op.strA)) {
+          world.syncQuest(*q, op.strB);
+          world.notifyCatalogChanged();
+          }
+        break;
+        }
+      case OpKind::QuestStatusOp: {
+        const uint64_t nowMs = world.gameTimeMs();
+        state.setQuestStatus(op.strA, op.questStatus, nowMs);
+        if(const auto* q = state.questState(op.strA)) {
+          world.syncQuest(*q, "");
+          world.notifyCatalogChanged();
+          outEvents.push_back(ModEvent{"modkit:quest_changed", {
+            {"quest_id", op.strA},
+            {"status",   std::string(questStatusName(q->status))},
+            }});
+          }
+        break;
+        }
+      case OpKind::ModifyReputation: {
+        const int32_t after = state.modifyReputation(op.strA, int32_t(op.delta));
+        world.notifyCatalogChanged();
+        outEvents.push_back(ModEvent{"modkit:reputation_changed", {
+          {"faction_id", op.strA},
+          {"delta",      int64_t(op.delta)},
+          {"value",      int64_t(after)},
+          }});
+        break;
+        }
+      case OpKind::SetRoutine: {
+        if(!world.setRoutine(op.entity, op.strA)) {
+          error = "commit failed during set_routine '" + op.strA + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::EmitFact: {
+        ModFact fact = *op.fact;
+        fact.mod        = ownerMod;
+        fact.gameTimeMs = world.gameTimeMs();
+        if(fact.scope.empty())
+          fact.scope = "global";
+        state.recordFact(fact);
+        world.notifyModFact(fact);
+        outEvents.push_back(ModEvent{"modkit:fact_recorded", {
+          {"fact_id", fact.factId},
+          {"mod",     fact.mod},
+          {"scope",   fact.scope},
+          {"subject", fact.subject},
+          {"text",    fact.text},
+          }});
+        break;
+        }
+      case OpKind::ShowPanel: {
+        PanelSpec spec = *op.panel;
+        spec.ownerMod = ownerMod;
+        sanitizePanelSpec(spec);
+        world.showPanel(spec);
+        break;
+        }
+      case OpKind::ClosePanel:
+        world.closePanel();
+        break;
+      case OpKind::SetHud: {
+        HudWidgetSpec spec = *op.hud;
+        spec.ownerMod = ownerMod;
+        sanitizeHudSpec(spec);
+        world.setHudWidget(spec);
+        break;
+        }
+      case OpKind::RemoveHud:
+        world.removeHudWidget(op.strA);
+        break;
+      case OpKind::SpawnNpc: {
+        const EntityId spawned = world.spawnNpc(op.strA, op.pos, op.strB);
+        if(!spawned.valid()) {
+          error = "commit failed during spawn_npc '" + op.strA + "'";
+          return false;
+          }
+        outEvents.push_back(ModEvent{"modkit:npc_spawned", {
+          {"entity",    int64_t(spawned.raw)},
+          {"archetype", op.strA},
+          }});
+        break;
+        }
+      case OpKind::DespawnNpc:
+        if(!world.despawnNpc(op.entity)) {
+          error = "commit failed during despawn_npc";
+          return false;
+          }
+        break;
+      case OpKind::SpawnItem: {
+        const ItemUid uid = world.spawnItem(op.strA, *op.pos, op.count);
+        if(!uid.valid()) {
+          error = "commit failed during spawn_item '" + op.strA + "'";
+          return false;
+          }
+        outGivenUids.push_back(uid);
+        break;
+        }
+      case OpKind::Teleport:
+        if(!world.teleportEntity(op.entity, op.pos, op.strA, op.yaw)) {
+          error = "commit failed during teleport";
+          return false;
+          }
+        break;
+      case OpKind::SetTime:
+        if(!world.setTime(op.intA, op.intB)) {
+          error = "commit failed during set_time";
+          return false;
+          }
+        break;
+      case OpKind::SetWeather:
+        if(!world.setWeather(op.strA)) {
+          error = "commit failed during set_weather";
+          return false;
+          }
+        break;
+      case OpKind::SetCameraMode:
+        if(!world.setCameraMode(op.strA)) {
+          error = "commit failed during set_camera_mode";
+          return false;
+          }
+        break;
+      case OpKind::PlaySound:
+        world.playSound(op.strA, op.pos);
+        break;
+      case OpKind::ApplyStatus:
+        world.applyStatus(op.entity, op.strA, op.sourceEntity, op.uint64A, op.floatA);
+        break;
+      case OpKind::RemoveStatus:
+        world.removeStatus(op.entity, op.strA);
+        break;
+      case OpKind::DispelStatus:
+        world.dispelStatusByTag(op.entity, op.tagMask);
+        break;
+      case OpKind::ModifyTalent:
+        world.modifyTalent(op.entity, op.intA, int32_t(op.delta));
+        break;
+      case OpKind::PlayVfx:
+        world.playVfx(op.strA, op.sourceEntity, op.entity, op.intA, op.intB, op.intC, op.boolA);
+        break;
+      case OpKind::PlayAnim:
+        world.playAnim(op.entity, op.strA);
+        break;
+      case OpKind::Standup:
+        world.standup(op.entity, op.boolA);
+        break;
+      case OpKind::PrintScreen:
+        world.printScreen(op.strA, op.intA, op.intB, op.strB, op.intC);
+        break;
+      case OpKind::ShowDocument:
+        world.showDocument(*op.document);
+        break;
+      case OpKind::TransformNpc:
+        world.transformNpc(op.entity, op.strA);
+        break;
+      case OpKind::TransformBack:
+        world.transformBack(op.entity);
+        break;
+      }
+    }
+  return true;
+  }
+
+} // namespace modkit

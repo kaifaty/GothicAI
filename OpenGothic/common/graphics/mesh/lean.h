@@ -41,6 +41,12 @@ class Lean final {
 
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
+    bool           isActive() const { return moving || roll!=0.f || pitch!=0.f || speed!=0.f || turn!=0.f || slope!=0.f; }
+    bool           hasOffset() const { return valid && (roll!=0.f || pitch!=0.f); }
+    bool           isSettledAt(const Tempest::Vec3& pos) const {
+      return moving && prevPos==pos && roll==0.f && pitch==0.f && speed==0.f && turn==0.f && slope==0.f &&
+             accel.speed==0.f && accel.accel==0.f;
+      }
 
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt
     bool           update(const Input& in);

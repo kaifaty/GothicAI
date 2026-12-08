@@ -1,14 +1,18 @@
 #include "camera.h"
+#include "audiodata.h"
 #include "commandline.h"
 #include "dialoggraph.h"
 #include "npccontroller.h"
+#include "storyworld.h"
 #include "storygraph/exprjson.h"
+#include "asset/activitydefinitions.h"
+#include "world/activityevents.h"
+#include "world/mobreservations.h"
 #include "world/npcactivityprobe.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/menurecord.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/nativeworldplacement.h"
-#include "game/definitions/stockstoryprograms.h"
 #include "game/gamescript_programs.h"
 #include "game/gamesession.h"
 #include "game/savegameheader.h"
@@ -19,6 +23,8 @@
 #include "physics/physicsnoise.h"
 #include "physics/ragdoll.h"
 #include "resources.h"
+#include "sha256.h"
+#include "utils/utf8.h"
 #include "world/animationlod.h"
 #include "world/fplock.h"
 #include "world/objects/interactive.h"
@@ -49,6 +55,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -98,6 +105,7 @@ struct NpcDefinitionContract {
     }
   static int& outputOrder(GameScript& script) { return script.aiOutOrderId; }
   static AiQueue& queue(Npc& npc) { return npc.aiQueue; }
+  static bool walking(const Npc& npc) { return !npc.go2.empty(); }
   static const auto& transferVariables(const GameScript& script) { return script.inventoryTransferVariables; }
   static ScriptVars::Object& alias(GameScript& script, std::string_view name) { return script.storyActorSlot(name); }
   };
@@ -170,7 +178,6 @@ void runNativeWorldContract(const std::filesystem::path& caseDir, WorldContract 
   require(caseDir.is_absolute(),"native world contract case directory must be absolute");
   const auto* game=std::getenv("GOTHIC_DIR");
   require(game && *game,"GOTHIC_DIR must point to a game settings directory");
-  setenv("GOTHIC_AI","0",1);
   const char* args[]={"gothic-native-story-contract","-g",game};
   CommandLine commandLine(3,args);
   Resources resources;
@@ -198,17 +205,30 @@ class ActivityCalls final : public NpcActivityProbe {
       const auto it=phases.find({&npc,std::string(name)});
       return it!=phases.end() ? it->second : 0;
       }
+    size_t uses(const Npc& npc) const {
+      const auto it=useCount.find(&npc);
+      return it!=useCount.end() ? it->second : 0;
+      }
+    size_t mobLookups(const Npc& npc) const {
+      const auto it=lookups.find(&npc);
+      return it!=lookups.end() ? it->second : 0;
+      }
 
   private:
     void phaseBegin(const Npc* npc, std::string_view name) override { ++phases[{npc,std::string(name)}]; }
     void phaseEnd(int) override {}
     void random(const Npc*,uint32_t,uint32_t,bool) override {}
-    void queued(const Npc*,const AiQueue::AiAction&) override {}
+    void queued(const Npc* npc,const AiQueue::AiAction& action) override {
+      if(action.act==AI_UseMob) ++useCount[npc];
+      }
     void point(const Npc&,const WayPoint*,const WayPoint*) override {}
     void mob(const Npc&,const Interactive&,bool) override {}
+    void mobLookup(const Npc& npc,std::string_view) override { ++lookups[&npc]; }
 
     NpcActivityProbe* previous;
     std::map<std::pair<const Npc*,std::string>,size_t> phases;
+    std::map<const Npc*,size_t> useCount;
+    std::map<const Npc*,size_t> lookups;
   };
 
 void nativeNpcInventoryContract(Gothic& gothic, const std::filesystem::path& caseDir) {
@@ -571,6 +591,8 @@ auto savedBehaviorQueue(const World& world, Npc& npc) {
     }
   return result;
   }
+
+#include "native_activity_events_contract.h"
 
 void savedHumanRoutines(Gothic& gothic, const std::filesystem::path& savePath) {
   using Contract=NpcDefinitionContract;
@@ -1095,11 +1117,12 @@ void nativeNpcBehaviorContract(Gothic& gothic, const std::filesystem::path& case
   require(inside.has_value(),"quiet sound: the guest needs a line of sight and the same tagged floor");
   auto& script=gothic.world()->script();
   const auto stand=script.findFunction("ZS_STAND_WP");
+  const auto armsCrossed=script.findFunction("ZS_STAND_ARMSCROSSED");
   const auto observe=script.findFunction("ZS_OBSERVEPLAYER");
   const auto clear=script.findFunction("ZS_CLEARROOM");
   const auto portalCallback=script.findFunction("B_ASSESSPORTALCOLLISION");
-  require(stand.isValid() && observe.isValid() && clear.isValid() && portalCallback.isValid(),
-          "quiet sound: the stock stand, watch, clear and portal callback must exist");
+  require(stand.isValid() && armsCrossed.isValid() && observe.isValid() && clear.isValid() && portalCallback.isValid(),
+          "quiet sound: the stock routine states and perception callbacks must exist");
 
   const auto prepare=[&](bool sameRoom) {
     auto& world=*gothic.world();
@@ -1114,12 +1137,12 @@ void nativeNpcBehaviorContract(Gothic& gothic, const std::filesystem::path& case
     listener->setTarget(nullptr);
     listener->clearRoutine();
     listener->addRoutine(gtime(0,0),gtime(23,59),uint32_t(stand.ptr),postName);
+    listener->addRoutine(gtime(23,59),gtime(0,0),uint32_t(armsCrossed.ptr),postName);
     listener->setAttitude(ATT_NEUTRAL);
     world.assignRoomToGuild(farm,int32_t(GIL_PUBLIC));
     moveBehaviorHero(gothic,sameRoom ? *inside : separate);
     listener->setPosition(at);
     listener->updateTransform();
-    require(listener->startState(stand,postName),"quiet sound: listener must enter its normal activity");
     Contract::tickRoutine(*listener);
     for(size_t i=0;i<PERC_Count;++i)
       if(i!=PERC_ASSESSQUIETSOUND)
@@ -1219,6 +1242,43 @@ void nativeNpcBehaviorContract(Gothic& gothic, const std::filesystem::path& case
             "enter room: the collision callback keeps the original public and private policies");
     }
   std::puts("Native quiet sound: same room, separate room, height, private, friendly and portal branches");
+
+  {
+    auto& world=*gothic.world();
+    auto& session=*gothic.gameSession();
+    const auto savedTime=world.time();
+    auto& listener=*prepare(true);
+    auto& hero=*world.player();
+    ActivityCalls phases;
+    world.sendPassivePerc(hero,hero,hero,PERC_ASSESSQUIETSOUND);
+    stepBehaviorUntil(gothic,30,[&] { return phases.phase(listener,"B_ASSESSQUIETSOUND")!=0; },
+                      "routine interruption: a world tick must deliver the queued quiet sound");
+    const auto* queued=listener.aiQueueFront();
+    require(listener.isInState(stand) && queued && queued->act==AI_StartState &&
+            queued->func==observe && queued->target==&hero,
+            "routine interruption: the quiet-sound handler must queue observation");
+    // Leave before ObservePlayer enables the automatic dialogue perception.
+    const auto* outside=world.findWayPoint("NW_FARM1_OUT_01");
+    require(outside!=nullptr,"routine interruption: Lobart's farm needs an outdoor point beyond observation range");
+    moveBehaviorHero(gothic,outside->groundPos);
+    const auto observationRange=script.intConstant("PERC_DIST_INTERMEDIAT");
+    require(observationRange && listener.qDistTo(hero)>float(*observationRange)*float(*observationRange),
+            "routine interruption: the hero must be beyond observation range");
+    stepBehaviorUntil(gothic,120,[&] { return listener.isInState(observe) && listener.isStateStarted() && listener.stateOther()==&hero; },
+                      "routine interruption: the NPC tick must execute the queued observation");
+    stepBehaviorUntil(gothic,240,[&] { return listener.isInState(stand) && listener.isStateStarted(); },
+                      "routine interruption: the NPC must resume the first row when the source leaves");
+    require(phases.phase(listener,"ZS_OBSERVEPLAYER_END")==1 && listener.currentRoutineIndex()==0,
+            "routine interruption: observation must end once before the first row resumes");
+
+    session.setTime(gtime(savedTime.day(),23,59));
+    stepBehaviorUntil(gothic,120,[&] { return listener.isInState(armsCrossed) && listener.isStateStarted(); },
+                      "routine boundary: the NPC tick must start the next row when the clock reaches it");
+    require(listener.currentRoutineIndex()==1 && phases.phase(listener,"ZS_STAND_WP_END")==2,
+            "routine boundary: the NPC must end the resumed first row and select the second row");
+    session.setTime(savedTime);
+    std::puts("Native routine: quiet sound, queued observation, resumption and timed row transition");
+    }
 
   {
     auto* listener=prepare(true);
@@ -1361,6 +1421,7 @@ void nativeNpcBehaviorContract(Gothic& gothic, const std::filesystem::path& case
   savedHumanRoutines(gothic,caseDir/"routines.sav");
   farIdleMonster(gothic);
   distantRestBodies(gothic);
+  nativeActivityEventsContract(gothic,caseDir);
   }
 
 void bennetOreContract(const std::filesystem::path& caseDir) {
@@ -1381,7 +1442,6 @@ void bennetOreContract(const std::filesystem::path& caseDir) {
   require(caseDir.is_absolute(),"Bennet contract case directory must be absolute");
   const auto* game = std::getenv("GOTHIC_DIR");
   require(game && *game,"GOTHIC_DIR must point to prepared Gothic II settings");
-  setenv("GOTHIC_AI","0",1);
   const char* args[] = {"gothic-native-story-contract","-g",game};
   CommandLine commandLine(3,args);
   Resources resources;
@@ -2556,7 +2616,184 @@ void nativeSpellContract(Gothic& gothic, const std::filesystem::path& caseDir) {
   reactiveMagicNative(*gothic.world());
   }
 
+void storyProgramTextContract() {
+  rapidjson::Document steps;
+  steps.Parse(R"([{"do":"choice","id":"dir_след_鸟","text":"Łódź 🦊","steps":[
+    {"do":"say","speaker":"self","line":"dia_weiß"},
+    {"do":"say","speaker":"other","text":"旅人 e\u0301 👩🏽‍🚀"}]}])");
+  const auto check=[](const storygraph::Program& program) {
+    require(program.error.empty(),program.error.c_str());
+    require(program.steps.size()==1 && program.steps[0].then.size()==2,"expected a choice with two lines");
+    const auto& choice=program.steps[0];
+    require(choice.id=="DIR_след_鸟" && choice.text=="Łódź 🦊","choice ID and text must retain Unicode");
+    require(choice.then[0].line=="dia_wei\xdf","stock speech IDs must recover their original DAT bytes");
+    require(choice.then[1].text=="旅人 e\u0301 👩🏽‍🚀","spoken text must preserve the committed code points");
+    };
+  const auto program=storygraph::readProgram(steps,false);
+  check(program);
+  const auto wire=storygraph::toJson(program);
+  require(!steps.Parse<rapidjson::kParseValidateEncodingFlag>(wire.data(),wire.size()).HasParseError(),
+          "serialized dialog steps must be valid UTF-8 JSON");
+  require(steps[0]["steps"][0]["line"]=="dia_weiß","stock speech IDs must use U+00xx over the wire");
+  check(storygraph::readProgram(steps,false));
+  }
+
+bool isPolishStock() {
+  return baseNativeCatalog()->profile==&NativeBaseCatalog::polish;
+  }
+
+void stockSpeechKeyContract(GameScript& script, DialogGraph& graph, Npc& speaker, Npc& listener) {
+  const auto fn=script.storyScriptFunctionId("DIA_ADDON_SATURAS_HALLO_WEI\xdfTDU");
+  const auto* source=fn ? script.preparedStockProgram(*fn) : nullptr;
+  require(source && !source->steps.empty(),"expected Saturas's stock speech program");
+  auto firstLine=*source;
+  firstLine.steps.resize(1);
+  auto& queue=NpcDefinitionContract::queue(speaker);
+  const int previousOrder=NpcDefinitionContract::outputOrder(script);
+  const auto queuedKey=[&](const storygraph::Program& program) {
+    const auto result=script.runStoryProgram(program,&speaker,&listener);
+    require(result.ok && queue.size()==1,"AI_OUTPUT must queue a single line");
+    auto line=queue.pop();
+    require(line.act==AI_Output && line.target==&listener,"expected a speech action for the listener");
+    return line.s0;
+    };
+  const auto key=queuedKey(firstLine);
+  require(key=="DIA_Addon_Saturas_Hallo_wei\xdftdu_14_00",
+          "the queued speech ID must match the bytes of the original archive");
+  const auto voice=Resources::loadSoundBuffer(key+".WAV");
+  require(voice.timeLength()>0 && script.messageTime(key)==voice.timeLength() &&
+          script.messageByName(key)==(isPolishStock() ? "Wiesz, co uczyniłeś?" : "Ты хоть имеешь представление о том, что ты наделал?"),
+          "the original WAV and localized Saturas subtitle must resolve for the same speech ID");
+  rapidjson::Document patch;
+  const auto wire=storygraph::toJson(firstLine);
+  require(!patch.Parse<rapidjson::kParseValidateEncodingFlag>(wire.data(),wire.size()).HasParseError() &&
+          queuedKey(storygraph::readProgram(patch,false))==key,
+          "reapplying the exported stock step must select the same WAV");
+  patch[0].RemoveMember("line_encoding");
+  const auto legacy=storygraph::readProgram(patch,false);
+  require(queuedKey(legacy)==key,
+          "an earlier server's unmarked stock step must still select the original WAV");
+  auto& external=Gothic::inst().externalMessageFn;
+  auto previousExternal=std::move(external);
+  const auto utf8=GothicText::fromLegacy(baseNativeCatalog()->profile->textEncoding,key);
+  external=[&](std::string_view id,std::string_view& text,uint32_t& time) {
+    if(id!=utf8)
+      return false;
+    text="Runtime line";
+    time=1000;
+    return true;
+    };
+  const auto withExternal=queuedKey(legacy);
+  external=std::move(previousExternal);
+  require(withExternal==utf8,"an existing UTF-8 runtime line must take precedence over a legacy equivalent");
+  patch.Parse(R"([{"do":"say","speaker":"self","line":"DIA_ADDON_SATURAS_HALLO_WEIßTDU_14_00"}])");
+  require(queuedKey(storygraph::readProgram(patch,false))==key,
+          "an explicit stock line must accept the old uppercase spelling and recover the mixed-case archive key");
+  const auto xardas=script.messageByName("DIA_Xardas_TODO_14_01");
+  require(!xardas.empty() && script.messageByName("DIA_XARDAS_TODO_14_01")==xardas,
+          "an uppercase client key must select the subtitle that matches its WAV");
+  require(script.messageByName(key+"0").empty(),"a missing line must never select the next subtitle");
+  patch.Parse(R"({"op":"add_node","node":{"id":"DIR_SPEECH_KEY","npc":"BAU_4300_ADDON_CAVALORN",
+    "description":"Stock speech","lines":[{"speaker":"self","line":"DIA_Addon_Saturas_Hallo_weißtdu_14_00"}]}})");
+  const auto error=graph.applyOp(patch);
+  require(error.empty(),error.c_str());
+  GameScript::DlgChoice dialog;
+  dialog.external="DIR_SPEECH_KEY";
+  Gothic::inst().dialogExtraExecFn(dialog,listener,speaker);
+  require(queue.size()==1 && queue.pop().s0==key,"the dialog line must queue the same archive key");
+  graph.clear();
+  rapidjson::Document synthetic;
+  synthetic.Parse(R"([{"do":"call","call":["call","AI_OUTPUT",["inst","SELF"],["inst","OTHER"],["str","Test_я"]]}])");
+  const auto authored=storygraph::readProgram(synthetic,false);
+  const auto dat=storygraph::readProgram(synthetic,false,true);
+  require(queuedKey(dat)=="Test_\xff" && queuedKey(authored)=="Test_я",
+          "a DAT resource key must recover byte 0xff and the same authored UTF-8 argument must stay intact");
+  synthetic.Parse(R"([{"do":"call","line_encoding":"windows-1250","call":["call","AI_OUTPUT",["inst","SELF"],["inst","OTHER"],["str","Test_Łódź_ß"]]}])");
+  const auto polish=storygraph::readProgram(synthetic,false,true);
+  const auto polishWire=storygraph::toJson(polish);
+  require(!synthetic.Parse<rapidjson::kParseValidateEncodingFlag>(polishWire.data(),polishWire.size()).HasParseError() &&
+          synthetic[0]["line_encoding"]=="windows-1250" &&
+          queuedKey(storygraph::readProgram(synthetic,false))=="Test_\xa3\xf3" "d" "\x9f_\xdf",
+          "an exported Polish DAT line must select the same mixed-case CP1250 WAV after a patch");
+  NpcDefinitionContract::outputOrder(script)=previousOrder;
+  }
+
+const QuestLog::Quest& journalQuest(const GameScript& script, std::string_view name) {
+  const auto& log=script.questLog();
+  const QuestLog::Quest* found=nullptr;
+  for(size_t i=0;i<log.questCount();++i) {
+    if(log.quest(i).name!=name)
+      continue;
+    require(found==nullptr,"journal must not duplicate the topic");
+    found=&log.quest(i);
+    }
+  require(found!=nullptr,"journal is missing its topic");
+  return *found;
+  }
+
+QuestLog::Quest takeLobartQuest(World& world) {
+  auto& script=world.script();
+  auto* hero=world.player();
+  auto* lobart=liveNpc(world,"BAU_950_LOBART");
+  const auto offerFn=script.storyScriptFunctionId("DIA_LOBART_WORKNOW_INFO");
+  const auto acceptFn=script.storyScriptFunctionId("DIA_LOBART_WORKNOW_OK");
+  require(hero && lobart && offerFn && acceptFn,"Lobart, the hero and both stock dialog callbacks are required");
+  require(script.setGlobalIntSymbol("KAPITEL",1) && script.markNpcInfoKnown(*hero,"DIA_LOBART_KLEIDUNG") &&
+          script.globalIntSymbol("MIS_LOBART_RUEBEN")==0,"Lobart's original work offer must be available");
+
+  const auto menu=lobart->dialogChoices(*hero,{},false);
+  const auto offer=std::ranges::find(menu,*offerFn,&GameScript::DlgChoice::scriptFn);
+  require(offer!=menu.end(),"the dialog menu must offer Lobart's work");
+  const auto polish=isPolishStock();
+  const auto workText=polish ? "Szukam pracy." : "Я ищу работу.";
+  require(offer->title==workText,"the work offer must display the original menu text");
+  const auto audio=AudioData::readIndex(Resources::baseContentRoot()/"audio");
+  const auto checkLine=[&](std::string_view key, std::string_view text, std::string_view wavHash) {
+    const auto* first=hero->aiQueueFront();
+    require(first && first->act==AI_Output && first->target==lobart && first->s0==key,
+            "the dialog must queue the hero's original line to Lobart");
+    const auto wav=first->s0+".WAV";
+    const auto* record=audio.find(wav);
+    const auto voice=Resources::loadSoundBuffer(wav);
+    require(record && record->payload==wavHash && voice.timeLength()>0 && script.messageTime(key)==voice.timeLength(),
+            "the queued WAV must match the original dubbing and determine the speech duration");
+    require(script.messageByName(key)==text,"the queued speech ID must resolve to its original OU subtitle");
+    };
+  NpcDefinitionContract::queue(*hero).clear();
+  script.exec(*offer,*hero,*lobart);
+  checkLine("DIA_Lobart_WorkNOW_15_00",workText,polish ? "785860541d7f53f63c1ed45f06ca9c9bdf1fb69335f09e369a888fa5edd0614f" :
+                                                        "6539cc5ce3c4f331cac3045cd1e7a7bc5296e9e899b09d8b032240afe1ec61d4");
+
+  const auto choices=script.updateDialog(*offer,*hero,*lobart);
+  const auto accept=std::ranges::find(choices,*acceptFn,&GameScript::DlgChoice::scriptFn);
+  require(accept!=choices.end() && accept->title==(polish ? "W porządku..." : "Хорошо..."),
+          "Lobart's stock offer must lead to its localized acceptance choice");
+  NpcDefinitionContract::queue(*hero).clear();
+  script.exec(*accept,*hero,*lobart);
+  checkLine("DIA_Lobart_WorkNOW_Ok_15_00",polish ? "Dobrze..." : "Хорошо...",
+            polish ? "2cff5468dda76103652afa63230fe3e8d88b821d5125a24f5e70f541a63094e1" :
+                     "10ef555825483cf052e4e436bfe8aa73b659721f25413329dbf79e8db51e88c6");
+  const auto name=script.stringSymbol("TOPIC_RUEBEN");
+  const auto& quest=journalQuest(script,name);
+  const auto* source=script.preparedStockProgram(*acceptFn);
+  require(source && name==(polish ? "Zebrać rzepę z pola" : "Убрать поле репы") && script.globalIntSymbol("MIS_LOBART_RUEBEN")==1 &&
+          quest.section==QuestLog::Mission && quest.status==QuestLog::Status::Running,
+          "acceptance must start the stock turnip mission under TOPIC_RUEBEN");
+  const auto entry=std::ranges::find_if(source->steps,[](const storygraph::Step& step) {
+    return step.call && step.call->name=="B_LOGENTRY";
+    });
+  require(entry!=source->steps.end() && entry->call->args.size()==2 && entry->call->args[0]->text==name &&
+          !entry->call->args[1]->text.empty() && quest.entry==std::vector<std::string>{entry->call->args[1]->text},
+          "the journal must contain the original entry from Lobart's acceptance script");
+  // The complete stock DAT entry, decoded to UTF-8 independently from the runtime catalog.
+  require(Sha256::hash(quest.entry.front())==(polish ? "72c72a9c4d6464db4f29d577eb8a11cc07eba701fa75a03f77ccbffeb00b60c6" :
+                                                       "38062352420a0d80654c4a555a2db50c6fd785418121ec4fedefbea8c49f2ca1"),
+          "the complete localized journal entry must match the original DAT");
+  return quest;
+  }
+
 void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
+  storyProgramTextContract();
   using Contract = NpcDefinitionContract;
   constexpr auto stock = "DIA_ADDON_CAVALORN_LETSKILLBANDITS";
   constexpr auto actorName = "BAU_4300_ADDON_CAVALORN";
@@ -2569,7 +2806,6 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
   require(caseDir.is_absolute(),"native StoryGraph contract case directory must be absolute");
   const auto* game=std::getenv("GOTHIC_DIR");
   require(game && *game,"GOTHIC_DIR must point to prepared Gothic II settings");
-  setenv("GOTHIC_AI","0",1);
   const char* args[]={"gothic-native-story-contract","-g",game};
   CommandLine commandLine(3,args);
   Resources resources;
@@ -2579,6 +2815,7 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
   gothic.setupGlobalScripts();
   GameMusic music;
   gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN"));
+  const auto lobartQuest=takeLobartQuest(*gothic.world());
   const auto journalBefore = gothic.world()->script().questLog().questCount();
   const auto stockId = gothic.world()->script().storySymbolIndex(stock);
   const auto stateInit = gothic.world()->script().findFunction("ZS_SHORTZAPPED");
@@ -2626,6 +2863,7 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
     std::vector<std::string> chosen;
     StoryRuntime runtime(nullptr);
     DialogGraph graph([](std::string&&) {},nullptr,runtime);
+    stockSpeechKeyContract(script,graph,*actor,*hero);
     graph.chosen=[&](Npc& speaker,const std::string& node) {
       require(&speaker==actor,"the StoryGraph event must name Cavalorn");
       chosen.push_back(node);
@@ -2740,7 +2978,7 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
       script.exec(*teach,*hero,*actor);
       const auto lessons=script.updateDialog(*teach,*hero,*actor);
       const auto bow=std::ranges::find(lessons,*bowFn,&GameScript::DlgChoice::scriptFn);
-      require(bow!=lessons.end() && bow->title.ends_with("2 LP"),
+      require(bow!=lessons.end() && bow->title==(isPolishStock() ? "Łuki +1. Koszt:2 PN" : "Лук + 1. Цена:2 LP"),
               "Cavalorn's bow lesson must display the learner's two-point price");
       script.exec(*bow,*hero,*actor);
       require(hero->handle().lp==0 && hero->handle().hitchance[TALENT_BOW]==36 && hero->handle().aivar[86]==36,
@@ -2793,10 +3031,11 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
   {
     Tempest::MemReader reader(savedBytes.data(),savedBytes.size());
     Serialize in(reader);
-    SaveGameHeader header;
-    require(in.setEntry("header"),"the native StoryGraph save must have the normal save header");
-    in.read(header);
-    require(header.version==Serialize::Current,"the StoryGraph contract must reload a newly written current save");
+    const auto& profile=baseStockProfile();
+    const auto header=SaveGameHeader::load(in,&profile);
+    require(in.entrySize(SaveGameHeader::StockProgramEntry)==profile.gameSha256.size() &&
+            header.version==Serialize::Current && header.isCompatible(),
+            "the native StoryGraph save must identify its original stock program");
   }
   Tempest::MemReader reader(savedBytes.data(),savedBytes.size());
   Serialize in(reader);
@@ -2815,6 +3054,10 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
             return bandit!=nullptr && bandit->handle().aivar[61]==0;
             }),"ordinary reload must restore Cavalorn's changed waypoint and the ambush actors' flags");
   const auto& journal=script.questLog();
+  const auto& restoredQuest=journalQuest(script,lobartQuest.name);
+  require(script.globalIntSymbol("MIS_LOBART_RUEBEN")==1 && restoredQuest.section==lobartQuest.section &&
+          restoredQuest.status==lobartQuest.status && restoredQuest.entry==lobartQuest.entry,
+          "ordinary reload must preserve Lobart's active mission, original title and journal entries");
   const auto* directorEntry=script.ownSymbols().find(directorNpc);
   require(directorEntry && directorEntry->like==actorName && script.storyNpcId(directorNpc)==directorNpcId,
           "ordinary reload must restore the director NPC definition and its id");
@@ -2846,10 +3089,30 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
   require(!message.Parse(snapshot.c_str()).HasParseError() && message.HasMember("npc"),
           "the bridge must emit an NPC snapshot");
   const auto& actor=message["npc"];
+  const auto oreValue=script.itemValueForQuery(*ore);
+  require(oreValue.has_value(),"native item catalog must expose ITMI_NUGGET value");
   require(std::string_view(actor["id"].GetString())==banditNames.front() &&
-          std::ranges::any_of(actor["inventory"].GetArray(),[](const auto& item) {
-            return std::string_view(item["item"].GetString())=="ITMI_NUGGET" && item["count"].GetInt()==1;
-            }),"the snapshot must name the intended NPC and its ore stack");
+          std::ranges::any_of(actor["inventory"].GetArray(),[&](const auto& item) {
+            return std::string_view(item["item"].GetString())=="ITMI_NUGGET" &&
+                   item["count"].GetInt()==1 &&
+                   item.HasMember("value") && item["value"].GetInt()==*oreValue;
+            }),"the snapshot must name the intended NPC, its ore stack and unit value");
+
+  const auto swordId=script.findItemInstance("ITMW_1H_VLK_SWORD");
+  const auto swordValue=swordId ? script.itemValueForQuery(*swordId) : std::nullopt;
+  require(swordValue.has_value(),"native item catalog must expose ITMW_1H_VLK_SWORD value");
+  StoryWorld story({},{});
+  rapidjson::Document itemQuery,itemReply;
+  itemQuery.Parse(R"({"items":["itmi_nugget","ITMW_1H_VLK_SWORD","BDT_1013_BANDIT_L","UNKNOWN"]})");
+  itemReply.Parse(story.state(world,itemQuery).c_str());
+  require(itemReply.IsObject() && itemReply.HasMember("item_values") && itemReply["item_values"].IsObject(),
+          "story_state must return item_values");
+  const auto& prices=itemReply["item_values"];
+  require(prices.MemberCount()==2 &&
+          prices.HasMember("ITMI_NUGGET") && prices["ITMI_NUGGET"].GetInt()==*oreValue &&
+          prices.HasMember("ITMW_1H_VLK_SWORD") && prices["ITMW_1H_VLK_SWORD"].GetInt()==*swordValue &&
+          itemReply["items"].HasMember("ITMI_NUGGET") && itemReply["items"].HasMember("ITMW_1H_VLK_SWORD"),
+          "story_state.item_values must return native catalog unit values only for known items");
 
   std::puts("Cavalorn and authored StoryGraph effects survived save and reload");
   gothic.clearGame().reset();
@@ -2873,19 +3136,6 @@ const std::string& chapterText(std::string_view name) {
   if(strings==nullptr || strings->size()!=1)
     throw std::runtime_error("Missing stock text "+std::string(name));
   return strings->front();
-  }
-
-const QuestLog::Quest& chapterQuest(const GameScript& script, std::string_view name) {
-  const auto& log=script.questLog();
-  const QuestLog::Quest* found=nullptr;
-  for(size_t i=0;i<log.questCount();++i) {
-    if(log.quest(i).name!=name)
-      continue;
-    require(found==nullptr,"chapter journal must not duplicate the topic");
-    found=&log.quest(i);
-    }
-  require(found!=nullptr,"chapter journal is missing its topic");
-  return *found;
   }
 
 class ChapterShipEvents {
@@ -2978,7 +3228,7 @@ void nativeChapterEffects(Gothic& gothic, ChapterShipEvents& events, const std::
     const auto expectedFlags=chapter==2 ? NpcFlag::NONE : NpcFlag::IMMORTAL;
     require(hero->handle().flags==expectedFlags && pedro->handle().flags==expectedFlags,
             "only chapter two must clear the two story actors' flags");
-    require(chapterQuest(script,rescue).status==QuestLog::Status::Failed,
+    require(journalQuest(script,rescue).status==QuestLog::Status::Failed,
             "the native chapter switch must apply the live Bennet mission outcome to the journal");
     {
       auto host=script.makeStoryHost(pedro,hero,false);
@@ -3017,7 +3267,7 @@ void nativeChapterEffects(Gothic& gothic, ChapterShipEvents& events, const std::
   require(chapterValue(loadedScript,"KAPITEL")==7 && chapterValue(loadedScript,"XP_AMBIENT")==-1 &&
           chapterValue(loadedScript,"B_KAPITELWECHSEL.NEUES_KAPITEL")==7 &&
           chapterValue(loadedScript,"B_KAPITELWECHSEL.AKTUELLES_LEVEL_ZEN")==island &&
-          chapterQuest(loadedScript,rescue).status==QuestLog::Status::Failed,
+          journalQuest(loadedScript,rescue).status==QuestLog::Status::Failed,
           "v57 must preserve the chapter result and journal change");
   std::puts("Native chapter change: seven branches, exact contextual references, journal and UI, v57 reload");
   }
@@ -3043,7 +3293,8 @@ void nativeChapterShipContract(Gothic& gothic, const std::filesystem::path& case
     };
   constexpr auto pedroName="NOV_600_PEDRO_DI";
   const auto& title=chapterText("TOPIC_HALLENVONIRDORATH");
-  const auto placement=NativeWorldPlacement::Definitions::load(Resources::baseDir(),StockStoryPrograms::stockProgram,*baseNativeCatalog());
+  const auto* catalog=baseNativeCatalog();
+  const auto placement=NativeWorldPlacement::Definitions::load(Resources::baseDir(),catalog->profile->gameSha256,*catalog);
   ChapterShipEvents events(gothic);
   const auto baseline=caseDir/"ship-departure.sav";
   reloadNativeWorld(gothic,baseline);
@@ -3109,9 +3360,11 @@ void nativeChapterShipContract(Gothic& gothic, const std::filesystem::path& case
       require(chapterValue(script,"CURRENTLEVEL")==chapterValue(script,"DRAGONISLAND_ZEN") &&
               chapterValue(script,"KAPITEL")==6 && chapterValue(script,"XP_AMBIENT")==300,
               "ship arrival must advance the level, chapter and ambient XP");
-      const auto& quest=chapterQuest(script,title);
+      const auto& quest=journalQuest(script,title);
       require(quest.section==QuestLog::Mission && quest.status==QuestLog::Status::Running &&
-              quest.entry==std::vector<std::string>{placement.dragonArrival},
+              quest.entry==std::vector<std::string>{placement.dragonArrival} &&
+              Sha256::hash(quest.entry.front())==(isPolishStock() ? "457801be125a8f3d9bfa9b4a7d8721eabe9ccef36d5d77beb316ad3e12cbd4ec" :
+                                                                    "c8977b87fa899ecc40aba9821a1d6af81067c6fa8dd77a757dcc5b408d63b0fa"),
               "ship arrival must add the exact original journal entry once");
       uint32_t previous=world.npcId(player);
       for(const auto& passenger:passengers) {
@@ -3169,6 +3422,11 @@ void nativeChapterShipContract(Gothic& gothic, const std::filesystem::path& case
 
 int main(int argc, const char** argv) {
   try {
+#ifdef _WIN32
+    require(_putenv_s("GOTHIC_AI","0")==0,"cannot disable the AI bridge for the contract");
+#else
+    require(setenv("GOTHIC_AI","0",1)==0,"cannot disable the AI bridge for the contract");
+#endif
     if(argc==2 && !std::string_view(argv[1]).starts_with("--")) {
       bennetOreContract(argv[1]);
       return EXIT_SUCCESS;
@@ -3182,6 +3440,7 @@ int main(int argc, const char** argv) {
       constexpr std::pair<std::string_view,WorldContract> cases[]={
         {"--chapter-ship",nativeChapterShipContract},
         {"--npc-behavior",nativeNpcBehaviorContract},
+        {"--activity-events",nativeActivityEventsContract},
         {"--npc-inventory",nativeNpcInventoryContract},
         {"--spells",nativeSpellContract},
         };
@@ -3192,7 +3451,7 @@ int main(int argc, const char** argv) {
           }
         }
       }
-    std::fputs("Usage: gothic-native-story-contract [--cavalorn|--chapter-ship|--npc-behavior|--npc-inventory|--spells] /absolute/case-directory\n",stderr);
+    std::fputs("Usage: gothic-native-story-contract [--cavalorn|--chapter-ship|--npc-behavior|--activity-events|--npc-inventory|--spells] /absolute/case-directory\n",stderr);
     return EXIT_FAILURE;
     }
   catch(const std::exception& error) {
