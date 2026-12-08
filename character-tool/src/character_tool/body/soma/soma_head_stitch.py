@@ -174,6 +174,13 @@ def _gltf_to_gothic_points(pos_m: np.ndarray, m_sock_gothic: np.ndarray) -> np.n
     return (m_sock_gothic[:3, :3] @ p_loc.T).T + m_sock_gothic[:3, 3]
 
 
+def _gothic_to_gltf_points(pts_g: np.ndarray, m_sock_gothic: np.ndarray) -> np.ndarray:
+    """Exact inverse of `_gltf_to_gothic_points`: Gothic rig_bind space (cm) -> glTF head positions (meters)."""
+    m_inv = np.linalg.inv(m_sock_gothic)
+    p_loc = (m_inv[:3, :3] @ (pts_g - m_sock_gothic[:3, 3]).T).T
+    return np.column_stack([-p_loc[:, 0] * 0.01, p_loc[:, 1] * 0.01, p_loc[:, 2] * 0.01])
+
+
 def _gltf_to_gothic_normals(nrm: np.ndarray, m_sock_gothic: np.ndarray) -> np.ndarray:
     n_loc = np.column_stack([-nrm[:, 0], nrm[:, 1], nrm[:, 2]])
     out = (m_sock_gothic[:3, :3] @ n_loc.T).T
@@ -244,10 +251,62 @@ def _extract_head_neck_rim(
             parent[rb] = ra
     roots = np.array([find(i) for i in range(n_v)], dtype=np.int64)
 
-    # 1b. Open hidden underside skull-base floor triangles strictly inside the full anatomical neck cylinder
-    #     so the head rim matches the full anatomical neck width instead of a narrow 9 cm inner hole!
+    # Exact 0.05 mm weld root map (used both to check if head.glb ALREADY has a full-width --soma-neck open rim
+    # AND to extract the final 1-to-1 boundary loop without collapsing adjacent rim vertices!).
+    exact_rep = np.zeros(n_ex, dtype=np.int64)
+    for vi in range(n_v):
+        exact_rep[int(inv_exact[vi])] = vi
+    exact_roots = exact_rep[inv_exact]
+
+    def _find_boundary_loops(
+        faces_in: np.ndarray, weld_roots: np.ndarray
+    ) -> tuple[list[list[int]], dict[int, list[int]]]:
+        f_out_l = faces_in[outer_mask[faces_in[:, 0]]]
+        fw_l = weld_roots[f_out_l]
+        good_l = (fw_l[:, 0] != fw_l[:, 1]) & (fw_l[:, 1] != fw_l[:, 2]) & (fw_l[:, 2] != fw_l[:, 0])
+        fw_l = fw_l[good_l]
+        es_l = np.sort(np.vstack([fw_l[:, [0, 1]], fw_l[:, [1, 2]], fw_l[:, [2, 0]]]), axis=1)
+        u_e_l, cnt_l = np.unique(es_l, axis=0, return_counts=True)
+        be_l = u_e_l[cnt_l == 1]
+        adj_l: dict[int, list[int]] = defaultdict(list)
+        for a, b in be_l:
+            adj_l[int(a)].append(int(b))
+            adj_l[int(b)].append(int(a))
+        vis_l: set[int] = set()
+        lps_l: list[list[int]] = []
+        for bv in np.unique(be_l):
+            bv_i = int(bv)
+            if bv_i in vis_l:
+                continue
+            q = deque([bv_i])
+            vis_l.add(bv_i)
+            comp: list[int] = []
+            while q:
+                cur = q.popleft()
+                comp.append(cur)
+                for nb in adj_l[cur]:
+                    if nb not in vis_l:
+                        vis_l.add(nb)
+                        q.append(nb)
+            if len(comp) >= 12:
+                lps_l.append(comp)
+        return lps_l, adj_l
+
+    # 1b. If head.glb ALREADY carries a full anatomical open neck rim (e.g. exported with `ict_export --soma-neck`,
+    #     width >= 12.0 cm & depth >= 11.0 cm), preserve 100% of its triangles and its smooth planar rim (zero jaw/
+    #     beard clipping!). Otherwise (legacy tucked ~9 cm HUM_HEAD_PONY rim), open the hidden underside skull floor.
+    has_full_neck_rim = False
+    pre_loops, pre_adj = _find_boundary_loops(faces, exact_roots)
+    if pre_loops:
+        pre_lp = min(pre_loops, key=lambda lp: float(p_head_g[lp, 1].min()))
+        pre_pts = p_head_g[pre_lp]
+        pre_w = float(pre_pts[:, 0].max() - pre_pts[:, 0].min())
+        pre_d = float(pre_pts[:, 2].max() - pre_pts[:, 2].min())
+        if pre_w >= 12.0 and pre_d >= 11.0 and all(len(pre_adj[v]) == 2 for v in pre_lp):
+            has_full_neck_rim = True
+
     kept_faces = faces
-    if neck_ellipse is not None:
+    if neck_ellipse is not None and not has_full_neck_rim:
         ncx, ncz, nrx, nrz, y_n1_g = neck_ellipse
         outer_tri = outer_mask[faces[:, 0]]
         tri_c = p_head_g[faces].mean(axis=1)
@@ -290,48 +349,8 @@ def _extract_head_neck_rim(
             drop_tri[cand_idx[best_comp]] = True
             kept_faces = faces[~drop_tri]
 
-    # Extract the neck boundary loop at exact 0.05 mm weld (`inv_exact`) so EVERY boundary vertex on head.glb
-    # is matched 1-to-1 by the body bridge (eliminating 2-3 mm triangular slits caused by 0.28 cm rim merging!).
-    # Fall back to 0.28 cm `roots` only if exact weld does not form a single closed loop across face+nape shells.
-    exact_rep = np.zeros(n_ex, dtype=np.int64)
-    for vi in range(n_v):
-        exact_rep[int(inv_exact[vi])] = vi
-    exact_roots = exact_rep[inv_exact]
-
-    def _find_boundary_loops(weld_roots: np.ndarray) -> tuple[list[list[int]], dict[int, list[int]]]:
-        f_out_l = kept_faces[outer_mask[kept_faces[:, 0]]]
-        fw_l = weld_roots[f_out_l]
-        good_l = (fw_l[:, 0] != fw_l[:, 1]) & (fw_l[:, 1] != fw_l[:, 2]) & (fw_l[:, 2] != fw_l[:, 0])
-        fw_l = fw_l[good_l]
-        es_l = np.sort(np.vstack([fw_l[:, [0, 1]], fw_l[:, [1, 2]], fw_l[:, [2, 0]]]), axis=1)
-        u_e_l, cnt_l = np.unique(es_l, axis=0, return_counts=True)
-        be_l = u_e_l[cnt_l == 1]
-        adj_l: dict[int, list[int]] = defaultdict(list)
-        for a, b in be_l:
-            adj_l[int(a)].append(int(b))
-            adj_l[int(b)].append(int(a))
-        vis_l: set[int] = set()
-        lps_l: list[list[int]] = []
-        for bv in np.unique(be_l):
-            bv_i = int(bv)
-            if bv_i in vis_l:
-                continue
-            q = deque([bv_i])
-            vis_l.add(bv_i)
-            comp: list[int] = []
-            while q:
-                cur = q.popleft()
-                comp.append(cur)
-                for nb in adj_l[cur]:
-                    if nb not in vis_l:
-                        vis_l.add(nb)
-                        q.append(nb)
-            if len(comp) >= 12:
-                lps_l.append(comp)
-        return lps_l, adj_l
-
-    coarse_loops, coarse_adj = _find_boundary_loops(roots)
-    exact_loops, exact_adj = _find_boundary_loops(exact_roots)
+    coarse_loops, coarse_adj = _find_boundary_loops(kept_faces, roots)
+    exact_loops, exact_adj = _find_boundary_loops(kept_faces, exact_roots)
     use_exact = False
     if exact_loops and coarse_loops:
         ex_lp = min(exact_loops, key=lambda lp: float(p_head_g[lp, 1].min()))
@@ -527,7 +546,7 @@ def stitch_head_and_soma_body(
     rim_tree = cKDTree(pts_rim)
     d_rim, _ = rim_tree.query(p_head_g)
 
-    s_flex = np.where(outer_mask, 1.0 - _smoothstep(d_rim, 0.15, 2.8), 0.0)
+    s_flex = np.where(outer_mask, 1.0 - _smoothstep(d_rim, 0.15, 3.6), 0.0)
     # Guarantee exact s_flex = 1.0 on all welded rim vertices (zero slip on seam!)
     for grp in rim_groups:
         s_flex[grp] = 1.0
@@ -578,8 +597,13 @@ def stitch_head_and_soma_body(
     y_ext = np.concatenate([y_s_rim, y_s_rim, y_s_rim])
     v_az = np.arctan2(co_g[:, 0] - center_xz[0], co_g[:, 2] - center_xz[1])
     v_y_rim = np.interp(v_az, az_ext, y_ext)
-    in_neck_cyl = (np.abs(co_g[:, 0] - center_xz[0]) < 10.5) & (co_g[:, 1] > y_n1_g + 1.0)
-    above_cut = in_neck_cyl & (co_g[:, 1] > v_y_rim - 1.35)
+    trim_margin = 0.85 if (neck_ellipse is not None and head_tris_dropped == 0) else 1.35
+    trim_floor_y = min(y_n1_g + 1.0, float(pts_rim[:, 1].min()) - 2.2)
+    in_neck_cyl = (
+        (((co_g[:, 0] - center_xz[0]) / 9.2) ** 2 + ((co_g[:, 2] - center_xz[1]) / 10.5) ** 2 < 1.0)
+        & (co_g[:, 1] > trim_floor_y)
+    )
+    above_cut = in_neck_cyl & (co_g[:, 1] > v_y_rim - trim_margin)
 
     keep_tri = ~above_cut[tri_v].any(axis=1)
     tri_v = tri_v[keep_tri]
@@ -614,17 +638,47 @@ def stitch_head_and_soma_body(
             soma_loops.append(comp)
 
     # Top neck loop is the boundary loop with highest mean Y inside the neck cylinder
+    loop_min_y = min(y_n1_g, float(pts_rim[:, 1].min()) - 2.4)
     cand_loops = [
         lp for lp in soma_loops
-        if float(np.abs(co_g[lp, 0] - center_xz[0]).max()) < 11.5 and float(co_g[lp, 1].mean()) > y_n1_g
+        if float(np.abs(co_g[lp, 0] - center_xz[0]).max()) < 11.5 and float(co_g[lp, 1].mean()) > loop_min_y
     ]
     if not cand_loops:
-        raise ValueError("Could not find trimmed SOMA-X top neck boundary loop")
+        dbg = [
+            f"n={len(lp)} y=[{co_g[lp,1].min():.1f},{co_g[lp,1].max():.1f}] meanY={co_g[lp,1].mean():.1f} max|dX|={np.abs(co_g[lp,0]-center_xz[0]).max():.1f}"
+            for lp in sorted(soma_loops, key=lambda l: -float(co_g[l, 1].mean()))[:5]
+        ]
+        raise ValueError(
+            f"Could not find trimmed SOMA-X top neck boundary loop "
+            f"(rim_y=[{pts_rim[:,1].min():.1f},{pts_rim[:,1].max():.1f}], y_n1_g={y_n1_g:.1f}, loop_min_y={loop_min_y:.1f}, loops={dbg})"
+        )
     soma_loop = max(cand_loops, key=lambda lp: float(co_g[lp, 1].mean()))
-    pts_soma_loop = co_g[soma_loop]
-    az_s = np.arctan2(pts_soma_loop[:, 0] - center_xz[0], pts_soma_loop[:, 2] - center_xz[1])
-    s_ord = np.argsort(az_s)
-    soma_loop_ord = np.array([soma_loop[int(i)] for i in s_ord], dtype=np.int32)
+    # Walk soma_loop in EXACT topological edge order (`b_adj`) so non-convex neck folds never bow-tie!
+    soma_set = set(soma_loop)
+    start_s = min(soma_loop, key=lambda v: abs(np.arctan2(co_g[v, 0] - center_xz[0], co_g[v, 2] - center_xz[1])))
+    ord_s: list[int] = [start_s]
+    seen_s: set[int] = {start_s}
+    cur_s = start_s
+    while len(ord_s) < len(soma_loop):
+        nbs = [nb for nb in b_adj[cur_s] if nb in soma_set and nb not in seen_s]
+        if not nbs:
+            break
+        nxt_s = nbs[0]
+        ord_s.append(nxt_s)
+        seen_s.add(nxt_s)
+        cur_s = nxt_s
+    if len(ord_s) == len(soma_loop):
+        p_so = co_g[ord_s]
+        az_so = np.arctan2(p_so[:, 0] - center_xz[0], p_so[:, 2] - center_xz[1])
+        d_az_s = np.arctan2(np.sin(np.roll(az_so, -1) - az_so), np.cos(np.roll(az_so, -1) - az_so))
+        if float(d_az_s.sum()) < 0.0:
+            ord_s.reverse()
+        soma_loop_ord = np.array(ord_s, dtype=np.int32)
+    else:
+        pts_soma_loop = co_g[soma_loop]
+        az_s = np.arctan2(pts_soma_loop[:, 0] - center_xz[0], pts_soma_loop[:, 2] - center_xz[1])
+        s_ord = np.argsort(az_s)
+        soma_loop_ord = np.array([soma_loop[int(i)] for i in s_ord], dtype=np.int32)
     pts_soma_ord = co_g[soma_loop_ord]
 
     # Map each vertex in soma_loop_ord -> representative UV from its existing adjacent loop
@@ -635,12 +689,39 @@ def stitch_head_and_soma_body(
             if vi not in v_to_uv:
                 v_to_uv[vi] = uv[int(tri_l[ti, c])].copy()
 
-    # Gently relax soma_loop_ord radially 10% toward the head rim contour (keeps lower neck smooth without folding!)
+    # Gently meet SOMA-X neck & head rim tangentially so there is zero inward shelf/crease during 60-deg turns:
+    # - For full `--soma-neck` heads (head_tris_dropped == 0), smoothly flare the bottom 2.4 cm bare-neck skirt
+    #   of `head.glb` 55% radially toward SOMA-X's neck contour (0% above d_rim >= 2.4 cm -> jaw/beard untouched!)
+    #   and pull `soma_loop_ord` 45% toward the original rim, meeting cleanly along the true neck tangent!
     soma_tree = cKDTree(pts_soma_ord)
     _, rim_nn_soma = soma_tree.query(pts_rim)
     _, soma_nn_rim = rim_tree.query(pts_soma_ord)
-    co_g[soma_loop_ord, 0] = 0.90 * co_g[soma_loop_ord, 0] + 0.10 * pts_rim[soma_nn_rim, 0]
-    co_g[soma_loop_ord, 2] = 0.90 * co_g[soma_loop_ord, 2] + 0.10 * pts_rim[soma_nn_rim, 2]
+    pts_rim_orig = pts_rim.copy()
+    if neck_ellipse is not None and head_tris_dropped == 0:
+        # Target radial (X, Z) delta at each rim vertex to meet SOMA-X tangentially (clamped to <= 1.4 cm)
+        rim_dxz = pts_soma_ord[rim_nn_soma][:, [0, 2]] - pts_rim_orig[:, [0, 2]]
+        rim_dmag = np.linalg.norm(rim_dxz, axis=1, keepdims=True)
+        rim_dxz *= np.minimum(1.0, 1.4 / np.maximum(rim_dmag, 1e-6)) * 0.55
+        # Smooth the radial shift around the closed rim loop (3 passes of 0.25-0.5-0.25)
+        for _ in range(3):
+            rim_dxz = 0.25 * np.roll(rim_dxz, 1, axis=0) + 0.50 * rim_dxz + 0.25 * np.roll(rim_dxz, -1, axis=0)
+        # Apply smoothly to all outer head vertices strictly within 2.4 cm of the bare-neck rim
+        d_all, nn_all = rim_tree.query(p_head_g)
+        w_flare = np.where(outer_mask, 1.0 - _smoothstep(d_all, 0.0, 2.4), 0.0)
+        for ri, grp in enumerate(rim_groups):
+            w_flare[grp] = 1.0
+        p_head_g[:, 0] += w_flare * rim_dxz[nn_all, 0]
+        p_head_g[:, 2] += w_flare * rim_dxz[nn_all, 1]
+        # Write smoothly flared neck-skirt positions back into head.glb POSITION accessor (exact inverse!)
+        pos_m_new = _gothic_to_gltf_points(p_head_g, m_sock_gothic)
+        _write_accessor_inplace(gltf, bin_buf, pos_acc, pos_m_new.astype(np.float32))
+        pts_rim = p_head_g[rim_reps]
+        # Pull soma_loop_ord 45% toward original rim so both rings meet flush along the neck tangent
+        co_g[soma_loop_ord, 0] = 0.65 * co_g[soma_loop_ord, 0] + 0.35 * pts_rim_orig[soma_nn_rim, 0]
+        co_g[soma_loop_ord, 2] = 0.65 * co_g[soma_loop_ord, 2] + 0.35 * pts_rim_orig[soma_nn_rim, 2]
+    else:
+        co_g[soma_loop_ord, 0] = 0.90 * co_g[soma_loop_ord, 0] + 0.10 * pts_rim_orig[soma_nn_rim, 0]
+        co_g[soma_loop_ord, 2] = 0.90 * co_g[soma_loop_ord, 2] + 0.10 * pts_rim_orig[soma_nn_rim, 2]
     pts_soma_ord = co_g[soma_loop_ord]
 
     # Detect existing SOMA-X Gothic triangle winding sign so bridge matches seamlessly!

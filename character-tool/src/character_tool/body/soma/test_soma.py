@@ -662,6 +662,124 @@ def test_head_stitch_preserves_sub_3mm_rim_vertices_zero_slits(tmp_path) -> None
     assert rep["max_seam_gap_mm"] == 0.0
 
 
+def test_head_stitch_preserves_full_soma_neck_rim_without_dropping_tris(tmp_path) -> None:
+    from character_tool.body.soma.soma_head_stitch import stitch_head_and_soma_body, write_glb
+
+    # Synthetic --soma-neck head: open smooth bare-neck rim at radius 7.0 cm (W=14.0, D=14.0 >= 12x11 cm)
+    n_seg = 24
+    ang = np.linspace(0.0, 2.0 * np.pi, n_seg, endpoint=False)
+    rings = [
+        (0.03, 7.0),   # bottom bare-neck cut rim (up=-3 cm -> y_g=59 -> H=159 cm)
+        (-0.02, 7.8),  # jaw/beard zone (must NOT be dropped!)
+        (-0.12, 8.2),  # brow
+        (-0.22, 0.01), # crown
+    ]
+    h_pos, h_nrm, h_uv = [], [], []
+    for xg, r in rings:
+        for a in ang:
+            h_pos.append([xg, r * 0.01 * np.sin(a), r * 0.01 * np.cos(a)])
+            h_nrm.append([0.0, np.sin(a), np.cos(a)])
+            h_uv.append([a / (2.0 * np.pi), (0.03 - xg) / 0.25])
+    h_pos = np.array(h_pos, dtype=np.float32)
+    h_nrm = np.array(h_nrm, dtype=np.float32)
+    h_uv = np.array(h_uv, dtype=np.float32)
+    h_tris = []
+    for ri in range(len(rings) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0, a1 = ri * n_seg + si, ri * n_seg + s1
+            b0, b1 = (ri + 1) * n_seg + si, (ri + 1) * n_seg + s1
+            h_tris.append([a0, a1, b1])
+            h_tris.append([a0, b1, b0])
+    h_idx = np.array(h_tris, dtype=np.uint16).ravel()
+
+    bin_buf = bytearray()
+    bvs, accs = [], []
+
+    def add_arr(arr: np.ndarray, ctype: int, atype: str) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.append(0)
+        off = len(bin_buf)
+        raw = np.ascontiguousarray(arr).tobytes()
+        bin_buf.extend(raw)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw)})
+        accs.append({"bufferView": len(bvs) - 1, "componentType": ctype, "count": int(arr.shape[0]), "type": atype})
+        return len(accs) - 1
+
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "face", "mesh": 0}],
+        "materials": [{"name": "OWN_TEST_HEAD"}],
+        "meshes": [{
+            "name": "face",
+            "primitives": [{
+                "attributes": {
+                    "POSITION": add_arr(h_pos, 5126, "VEC3"),
+                    "NORMAL": add_arr(h_nrm, 5126, "VEC3"),
+                    "TEXCOORD_0": add_arr(h_uv, 5126, "VEC2"),
+                },
+                "indices": add_arr(h_idx, 5123, "SCALAR"),
+                "material": 0,
+            }],
+        }],
+        "buffers": [{"byteLength": len(bin_buf)}],
+        "bufferViews": bvs,
+        "accessors": accs,
+    }
+    in_glb = tmp_path / "soma_neck_head.glb"
+    out_glb = tmp_path / "soma_neck_head_out.glb"
+    write_glb(in_glb, gltf, bin_buf)
+
+    m_sock = np.array([
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 62.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    ys_neck = np.linspace(52.0, 65.0, 10)
+    s_pos, s_nrm = [], []
+    for y in ys_neck:
+        for a in ang:
+            s_pos.append([7.2 * np.sin(a), y, 7.2 * np.cos(a)])
+            s_nrm.append([np.sin(a), 0.0, np.cos(a)])
+    s_pos = np.array(s_pos, dtype=np.float64)
+    s_nrm = np.array(s_nrm, dtype=np.float64)
+    s_tris = []
+    for ri in range(len(ys_neck) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0, a1 = ri * n_seg + si, ri * n_seg + s1
+            b0, b1 = (ri + 1) * n_seg + si, (ri + 1) * n_seg + s1
+            s_tris.append([a0, b1, a1])
+            s_tris.append([a0, b0, b1])
+    s_tri_v = np.array(s_tris, dtype=np.int32)
+    s_tri_l = np.arange(len(s_tri_v) * 3, dtype=np.int32).reshape(-1, 3)
+    s_uv = np.full((len(s_tri_v) * 3, 2), 0.5, dtype=np.float32)
+    s_ln = s_nrm[s_tri_v.ravel()]
+    jnames = ["Hips", "Chest", "Neck1", "Neck2", "Head"]
+    s_j4 = np.zeros((len(s_pos), 4), dtype=np.int32)
+    s_j4[:, 0] = 2
+    s_w4 = np.zeros((len(s_pos), 4), dtype=np.float32)
+    s_w4[:, 0] = 1.0
+
+    _, _, _, _, _, _, _, rep = stitch_head_and_soma_body(
+        in_glb, out_glb, m_sock, s_pos, s_tri_v, s_tri_l, s_uv, s_ln, s_j4, s_w4,
+        jnames, y_n1_g=56.0, floor_y=-100.0,
+    )
+    # Full --soma-neck head MUST preserve 100% of head triangles (0 dropped!) with 0.0 mm seam gap
+    assert rep["head_tris_dropped"] == 0
+    assert rep["head_rim_verts"] == n_seg
+    assert rep["max_seam_gap_mm"] == 0.0
+    # Verify flared head.glb POSITION stays upright (brow/crown x_gltf < 0, NOT inverted!)
+    from character_tool.body.soma.soma_head_stitch import _read_accessor, read_glb
+    og, ob = read_glb(out_glb)
+    pos_out = _read_accessor(og, ob, og["meshes"][0]["primitives"][0]["attributes"]["POSITION"])
+    assert np.allclose(pos_out[2 * n_seg :], h_pos[2 * n_seg :], atol=1e-5)
+
+
+
 
 
 
