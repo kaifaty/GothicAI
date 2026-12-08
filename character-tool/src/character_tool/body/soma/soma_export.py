@@ -373,11 +373,16 @@ def export_hero(
     full_body_co = fitted["verts_outfit"]
     body_tris = fitted["triangles"] if "triangles" in fitted else None
     met_path = run_dir / "bake" / "outfit_metallic.png"
-    if arch.name != "none":
+    is_canonical_run = bool(meta.get("canonical_run"))
+    if arch.name != "none" or (garment_fit == "auto" and is_canonical_run):
         if garment_fit == "auto":
             pre_path = run_dir / "fitted_soma_pre_sculpt.npz"
             pre_body = np.load(pre_path, allow_pickle=True)["verts_outfit"] if pre_path.is_file() else None
-            co_in = outfit_d["co"] if pre_body is not None else apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)[0]
+            co_in = (
+                outfit_d["co"]
+                if (pre_body is not None or arch.name == "none")
+                else apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)[0]
+            )
             outfit_co_sculpted, fit_stats = fit_garment_to_body(
                 co_in,
                 outfit_d["tri_v"],
