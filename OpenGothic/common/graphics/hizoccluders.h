@@ -36,10 +36,10 @@ inline bool skipCrowns() {
   return v;
   }
 
-// BK_CANOPY of a material: the alpha-tested leaves of a tree. Its bark (solid), a tuft (the anchor of a line) and the
-// original's alpha-tested leaves (no `foliage`) are none
+// BK_CANOPY of a material: the alpha-tested leaves of a tree or bush. Solid bark/cores, a tuft (the anchor of a line)
+// and the original's alpha-tested leaves (no `foliage`) stay occluders
 inline bool canopy(const FoliageWind::Params& p, bool alphaTest) {
-  return alphaTest && p.on && p.anchor==FoliageWind::AnchorTree;
+  return alphaTest && p.on && (p.anchor==FoliageWind::AnchorTree || p.anchor==FoliageWind::AnchorBush);
   }
 
 }

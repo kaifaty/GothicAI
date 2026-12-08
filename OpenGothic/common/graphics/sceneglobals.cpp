@@ -244,6 +244,14 @@ void SceneGlobals::setHouses(const std::vector<HouseLights::House>& houses) {
     }
   }
 
+void SceneGlobals::setFoliageActors(const Tempest::Vec4* actors, uint32_t count) {
+  const uint32_t n = (actors!=nullptr && FoliageActors::enabled())
+                     ? std::min<uint32_t>(count, uint32_t(FoliageActors::MaxActors)) : 0u;
+  stagedFoliageActorCount = n;
+  for(uint32_t i=0; i<n; ++i)
+    stagedFoliageActors[i] = actors[i];
+  }
+
 void SceneGlobals::setVsmLampSides(uint32_t sides) {
   uboGlobalCpu.vsmLampSides = sides;
   }
@@ -281,6 +289,19 @@ void SceneGlobals::setTime(uint64_t time) {
                                              ran ? uboGlobalCpu.foliageFront.x : front.phase.x,
                                              ran ? uboGlobalCpu.foliageFront.y : front.phase.y);
   uboGlobalCpu.foliageFrontK = front.k;
+  static_assert(offsetof(UboGlobal, foliageActors)%16==0, "std140: vec4 array starts at 16 bytes");
+  if(next && time!=foliageTick) {
+    uboGlobalCpu.foliageActorPrevCount = uboGlobalCpu.foliageActorCount;
+    for(uint32_t i=0; i<uboGlobalCpu.foliageActorCount; ++i)
+      uboGlobalCpu.foliageActorsPrev[i] = uboGlobalCpu.foliageActors[i];
+    } else {
+    uboGlobalCpu.foliageActorPrevCount = stagedFoliageActorCount;
+    for(uint32_t i=0; i<stagedFoliageActorCount; ++i)
+      uboGlobalCpu.foliageActorsPrev[i] = stagedFoliageActors[i];
+    }
+  uboGlobalCpu.foliageActorCount = stagedFoliageActorCount;
+  for(uint32_t i=0; i<stagedFoliageActorCount; ++i)
+    uboGlobalCpu.foliageActors[i] = stagedFoliageActors[i];
   foliageTick                   = time;
   }
 

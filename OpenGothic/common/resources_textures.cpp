@@ -332,8 +332,10 @@ void Resources::indexMaterialMaps() {
         maps.fringe.tile = float(tile);
       }
     // Living foliage (reports/engine/2026-11-14-living-foliage): the wind moves the mesh's vertices about its X axis,
-    // or as a tree's with "anchor": "tree" (graphics/foliagetree.h), and the low sun shines through
-    // (graphics/foliagewind.h). {} takes the defaults; a wrong value drops the record
+    // as a tree with "anchor": "tree" (graphics/foliagetree.h), as a bush with "anchor": "bush" (graphics/foliagebush.h),
+    // or as a crop field with "anchor": "field", and the low sun shines through (graphics/foliagewind.h).
+    // Optional undergrowth performance fields: rt, cast_shadow, shadow_max_dist, cull_px, thin, camera_fade, tint.
+    // {} takes the defaults; a wrong value drops the record
     if(const auto foliage = entry.value.FindMember("foliage"); foliage!=entry.value.MemberEnd()) {
       const auto& value = foliage->value;
       FoliageWind::Params p;
@@ -350,15 +352,31 @@ void Resources::indexMaterialMaps() {
         out = float(v);
         return true;
         };
+      auto flag = [&](const char* field, bool& out) {
+        const auto it = value.FindMember(field);
+        if(it==value.MemberEnd())
+          return true;
+        if(!it->value.IsBool())
+          return false;
+        out = it->value.GetBool();
+        return true;
+        };
       bool ok = value.IsObject();
       if(ok)
         if(const auto it = value.FindMember("anchor"); it!=value.MemberEnd()) {
           const std::string_view anchor = it->value.IsString() ? it->value.GetString() : "";
-          p.anchor = anchor=="tree" ? FoliageWind::AnchorTree : (anchor=="field" ? FoliageWind::AnchorField : FoliageWind::AnchorLine);
-          ok       = anchor=="tree" || anchor=="line" || anchor=="field";
+          p.anchor = anchor=="tree" ? FoliageWind::AnchorTree :
+                     (anchor=="field" ? FoliageWind::AnchorField :
+                      (anchor=="bush" ? FoliageWind::AnchorBush : FoliageWind::AnchorLine));
+          ok       = anchor=="tree" || anchor=="line" || anchor=="field" || anchor=="bush";
           }
       if(!ok || !number("wind",p.wind,FoliageWind::MaxScale) || !number("flutter",p.flutter,FoliageWind::MaxScale) ||
-         !number("translucency",p.translucency,1.0))
+         !number("translucency",p.translucency,1.0) || !flag("rt",p.rt) || !flag("cast_shadow",p.castShadow) ||
+         !number("shadow_max_dist",p.shadowMaxDist,FoliageBush::MaxShadowDistCm) ||
+         !number("cull_px",p.cullPx,FoliageBush::MaxCullPx) ||
+         !number("thin",p.thin,FoliageBush::MaxThin) ||
+         !number("camera_fade",p.cameraFade,FoliageBush::MaxCameraFadeCm) ||
+         !number("tint",p.tint,FoliageBush::MaxTint))
         valid = false;
       else
         maps.foliage = p;

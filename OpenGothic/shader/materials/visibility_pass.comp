@@ -63,6 +63,7 @@ Instance pullInstance(uint i) {
 const uint L_ClusterLevelIndex = 8;
 const uint L_ClusterLevel = 9;
 #include "materials/cluster_lod.glsl"
+#include "materials/foliage_bush.glsl"
 
 #if defined(TREE_BOUGH_LOD)
 #include "materials/tree_bough_visibility.glsl"
@@ -284,6 +285,23 @@ void runCluster(const uint clusterId) {
     if(cluster.instanceId == 0xFFFFFFFF || (bucket[bucketId].flags & BK_OWN_MESH) == 0u)
       return;
   }
+
+  if(cluster.instanceId != 0xFFFFFFFF) {
+    const uint optBucket = cluster.bucketId_commandId >> 16;
+    const Bucket optBx   = bucket[optBucket];
+#if defined(MAIN_VIEW)
+    if((optBx.flags & BK_BUSH_OPT)!=0u) {
+      const float pxPerTan = 0.5 * abs(scene.project[1][1]) * float(scene.screenRes.y);
+      if(foliageOptMainCulled(optBx.flags, optBx.foliageOpt, cluster.sphere,
+                              pullInstance(cluster.instanceId).mat[3], scene.camPos, pxPerTan))
+        return;
+      }
+#else
+    if((scene.viewFlags & VF_SHADOW)!=0u &&
+       foliageOptShadowCulled(optBx.flags, optBx.foliageOpt, cluster.sphere, scene.camPos))
+      return;
+#endif
+    }
 
   if(!frustrumTest(cluster.sphere))
     return;

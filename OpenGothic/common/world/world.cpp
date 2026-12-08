@@ -1261,6 +1261,26 @@ LightGroup::Light World::addLight(std::string_view preset) {
 
 void World::updateAnimation(uint64_t dt) {
   wobj.updateAnimation(dt);
+  if(wview!=nullptr && FoliageActors::enabled()) {
+    std::array<Tempest::Vec4,FoliageActors::MaxActors> packed = {};
+    uint32_t count = 0;
+    if(npcPlayer!=nullptr) {
+      const auto p = npcPlayer->position();
+      const auto c = npcPlayer->navigationCapsule();
+      const auto hero = FoliageActors::packCapsule(p, c.x, c.y);
+      std::vector<FoliageActors::Candidate> near;
+      wobj.detectNpc(p.x, p.y, p.z, FoliageActors::MaxRangeCm, [&](Npc& n) {
+        if(&n==npcPlayer || n.isDead())
+          return;
+        const auto np = n.position();
+        const auto d  = np - p;
+        const auto nc = n.navigationCapsule();
+        near.push_back({FoliageActors::packCapsule(np, nc.x, nc.y), d.quadLength()});
+        });
+      count = FoliageActors::select(&hero, near.data(), near.size(), packed);
+      }
+    wview->setFoliageActors(packed.data(), count);
+    }
   }
 
 void World::catchUpAnimation() {

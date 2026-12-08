@@ -413,7 +413,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         // packs as zero; with both off the material is drawn as any other of our own
         if(i.mat.foliage.on && i.mat.hasMaterialMaps()) {
           const uint32_t bits = FoliageWind::pack(i.mat.foliage, FoliageWind::enabled());
-          if((bits & 0xFFFFFFu)!=0) {
+          if((bits & 0xFFFFFFu)!=0 || FoliageBush::isBush(i.mat.foliage)) {
             // the box the culling tests is the one the leaves stay in (visibility_pass.comp); the shader takes the
             // arm of the mesh at rest
             const float reach = FoliageTree::reach(i.mat.foliage,bbox[0],bbox[1]);
@@ -424,9 +424,15 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
             bx.bbox[1]     += Vec4(grow,grow,grow,0.f);
             bx.flags       |= BK_FOLIAGE;
             }
-          // a tree's crown (graphics/crownlight.h): with the foliage's light, whatever the material lets through
+          // a tree's or bush's crown (graphics/crownlight.h): with the foliage's light, whatever the material lets through
           if(CrownLight::lit(i.mat.foliage, FoliageWind::enabled(), CrownLight::enabled(), i.mat.emissive))
             bx.flags |= BK_CROWN;
+          // Undergrowth performance controls (graphics/foliagebush.h): shadow skip/cutoff, screen-size cull, camera fade, tint
+          if(!FoliageBush::castsShadow(i.mat.foliage))
+            bx.flags |= BK_NO_SHADOW;
+          bx.foliageOpt = FoliageBush::packOpt(i.mat.foliage);
+          if(bx.foliageOpt!=0u)
+            bx.flags |= BK_BUSH_OPT;
           }
         // A ground that grows grass (graphics/grass/grassfield.h): its look under the blades and beyond them, in
         // the landscape's G-buffer pass. The record excludes `foliage`, so the slot of its bits is free
@@ -539,7 +545,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;
     if(i.staticMesh!=nullptr && i.boughPage==nullptr && (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest) &&
-       (bx.flags & (BK_MORPH|BK_STRAND|BK_GRASS|BK_VERGE|BK_TRACK))==0 && FoliageTree::isTree(i.mat.foliage)) {
+       (bx.flags & (BK_MORPH|BK_STRAND|BK_GRASS|BK_VERGE|BK_TRACK))==0 && FoliageTree::isFading(i.mat.foliage)) {
       const auto bounds = i.staticMesh->treeHiZBounds();
       bx.treeHiZFirst = uint32_t(treeBounds.size());
       bx.treeHiZCount = uint32_t(bounds.size());

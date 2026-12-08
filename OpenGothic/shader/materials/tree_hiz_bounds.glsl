@@ -20,13 +20,17 @@ bool treeHiZBox(Cluster cluster, Bucket bx, mat4x3 mat, vec3 camPos, float pxPer
 
     float grow = 0.0;
     if((bx.flags & BK_FOLIAGE)!=0u && foliageMoves(bx.foliage)) {
-      // Match FoliageTree::travel with the same three fades as the vertex shader, in mesh units.
+      // Match FoliageTree::travel / FoliageBush::travel with the same three fades as the vertex shader, in mesh units.
       const vec3 fade = foliageTreeFade(bx.foliage, bx.foliageReach, mat, camPos, pxPerTan);
-      const float trunk = 2.0*(FoliageTreeLean + (FoliageTreeSwayCalm+FoliageTreeSwayWind)*(1.0+FoliageTreeAcross));
-      const float branch = FoliageTreeBranchReach*FoliageTreeBranchGive*FoliageTreeBranchTopK*(1.0+FoliageTreeBranchGust);
-      const float leaf = FoliageTreeLeafMax*(FoliageTreeLeafUp+FoliageTreeLeafSide);
-      grow = bx.foliageReach*foliagePackedWind(bx.foliage)*(trunk*fade.x + branch*fade.y) +
-             foliagePackedFlutter(bx.foliage)*leaf*fade.z;
+      if((bx.foliage >> 24)==FoliageAnchorBush) {
+        grow = foliageBushTravel(bx.foliage, bx.foliageReach, fade);
+        } else {
+        const float trunk = 2.0*(FoliageTreeLean + (FoliageTreeSwayCalm+FoliageTreeSwayWind)*(1.0+FoliageTreeAcross));
+        const float branch = FoliageTreeBranchReach*FoliageTreeBranchGive*FoliageTreeBranchTopK*(1.0+FoliageTreeBranchGust);
+        const float leaf = FoliageTreeLeafMax*(FoliageTreeLeafUp+FoliageTreeLeafSide);
+        grow = bx.foliageReach*foliagePackedWind(bx.foliage)*(trunk*fade.x + branch*fade.y) +
+               foliagePackedFlutter(bx.foliage)*leaf*fade.z;
+        }
       }
     // Both boxes enclose the moved vertices. Their intersection preserves containment and nesting at full wind.
     lo = max(box.min-vec3(grow), bx.bbox[0].xyz);

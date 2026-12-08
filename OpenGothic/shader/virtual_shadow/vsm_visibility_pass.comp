@@ -70,6 +70,7 @@ Instance pullInstance(uint i) {
 const uint L_ClusterLevelIndex = 10;
 const uint L_ClusterLevel = 11;
 #include "materials/cluster_lod.glsl"
+#include "materials/foliage_bush.glsl"
 
 bool frustrumTest(const vec4 sphere) {
   if(sphere.w<0.f)
@@ -245,6 +246,13 @@ void runCluster(const uint clusterId, const uint mip) {
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled or deleted
 
+  if(cluster.instanceId!=0xFFFFFFFF) {
+    const Bucket optBx = bucket[cluster.bucketId_commandId >> 16];
+    const vec3   cam   = push.lodHeight>0.0 ? push.lodCamera.xyz : scene.camPos;
+    if(foliageOptShadowCulled(optBx.flags, optBx.foliageOpt, cluster.sphere, cam))
+      return;
+    }
+
   uint level;
   if(!clusterLodVisible(clusterId, cluster.instanceId, level))
     return;
@@ -337,6 +345,13 @@ void runClusterOmni(const uint clusterId) {
   const Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled, deleted or hidden
+
+  if(cluster.instanceId!=0xFFFFFFFF) {
+    const Bucket optBx = bucket[cluster.bucketId_commandId >> 16];
+    const vec3   cam   = push.lodHeight>0.0 ? push.lodCamera.xyz : scene.camPos;
+    if(foliageOptShadowCulled(optBx.flags, optBx.foliageOpt, cluster.sphere, cam))
+      return;
+    }
 
   uint level;
   if(!clusterLodVisible(clusterId, cluster.instanceId, level))

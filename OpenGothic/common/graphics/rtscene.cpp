@@ -206,6 +206,8 @@ bool RtScene::isSupported(const Material& mat, Category cat) {
     return false; // not supported
   if(mat.alpha!=Material::Solid && mat.alpha!=Material::AlphaTest && mat.alpha!=Material::Water)
     return false; // not supported
+  if(!FoliageBush::rtAllowed(mat.foliage))
+    return false; // undergrowth excluded from RT TLAS (materials.json "foliage": {"rt": false})
   return true;
   }
 

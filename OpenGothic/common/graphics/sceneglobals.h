@@ -9,6 +9,7 @@
 #include "graphics/crownlight.h"
 #include "graphics/treewindfade.h"
 #include "graphics/foliagewind.h"
+#include "graphics/foliageactors.h"
 #include "graphics/houselights.h"
 
 class Sky;
@@ -75,6 +76,8 @@ class SceneGlobals final {
     void setLampNearKnee(float knee);
     // the houses whose windows fade with their lamps (graphics/houselights.h), once a world
     void setHouses(const std::vector<HouseLights::House>& houses);
+    // nearby hero & NPC capsules for interactive bush bending (graphics/foliageactors.h)
+    void setFoliageActors(const Tempest::Vec4* actors, uint32_t count);
     // VSM lamps: the sides of a surface a cube face keeps: 1 the far one, 2 both for the world mesh, 3 for objects too
     void setVsmLampSides(uint32_t sides);
     // bench `vsm study <bits>`: the shadow test on a mesh's facets, VSM_STUDY_* of scene.glsl (0: the game's)
@@ -221,7 +224,12 @@ class SceneGlobals final {
       Tempest::Vec4                   grassRing;
       // the houses whose windows fade with their lamps (HouseLights::pack): three vectors a house
       Tempest::Vec4                   house[3*HouseLights::MaxHouses];
-      alignas(16) uint32_t            grassGroundParts = 0;
+      alignas(16) uint32_t            grassGroundParts      = 0;
+      uint32_t                        foliageActorCount     = 0;
+      uint32_t                        foliageActorPrevCount = 0;
+      uint32_t                        foliageActorPad       = 0;
+      Tempest::Vec4                   foliageActors[FoliageActors::MaxActors];
+      Tempest::Vec4                   foliageActorsPrev[FoliageActors::MaxActors];
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];
@@ -241,6 +249,8 @@ class SceneGlobals final {
 
   private:
     UboGlobal                         uboGlobalCpu;
+    std::array<Tempest::Vec4,FoliageActors::MaxActors> stagedFoliageActors = {};
+    uint32_t                          stagedFoliageActorCount = 0;
     Tempest::Matrix4x4                jitter;
     bool                              jitterEnabled = false;
 

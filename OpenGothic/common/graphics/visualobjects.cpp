@@ -460,7 +460,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.clusterId = clusterId(*obj.bucketId, firstMeshlet, meshletCount, obj.bucketId.toInt(), obj.cmdId);
     clustersMem[obj.clusterId].instanceId = instanceId;
     }
-  if(type==DrawCommands::Static && FoliageTree::isTree(mat.foliage)) {
+  if(type==DrawCommands::Static && FoliageTree::isFading(mat.foliage)) {
     for(uint32_t i=0; i<obj.clusterCount; ++i)
       clustersMem[obj.clusterId+i].historyGeneration |= DrawClusters::HistoryStatic;
     }
@@ -486,7 +486,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.strandWider    = 1;
     objectsStrand.insert(id);
     }
-  if(FoliageTree::isTree(mat.foliage) && FoliageWind::moves(FoliageWind::pack(mat.foliage,FoliageWind::enabled()))) {
+  if(FoliageTree::isFading(mat.foliage) &&
+     (FoliageWind::moves(FoliageWind::pack(mat.foliage,FoliageWind::enabled())) || FoliageBush::isBush(mat.foliage))) {
     obj.tree     = true;
     obj.treeFade = FoliageTree::fadeCode(FoliageTree::Fade());
     objectsTree.insert(id);
@@ -943,31 +944,32 @@ void VisualObjects::preFrameUpdateTrees() {
     const StaticMesh* mesh = nullptr;
     Vec3              at, up;
     FoliageTree::Fade fade;
-    float             reach = 0.f;
-    uint16_t          code = 0;
+    float             reach  = 0.f;
+    uint16_t          code   = 0;
+    uint8_t           anchor = 0;
     };
   std::array<TreeFade,64> fades;
   const Vec3  camera = scene.camPos();
   const float px     = scene.foliageFade();
   const auto  wind   = FoliageWind::enabled();
-  constexpr uint32_t treeAnchor = uint32_t(FoliageWind::AnchorTree) << 24;
   for(auto id:objectsTree) {
     auto&       obj  = objects[id];
     const auto* mesh = obj.bucketId->staticMesh;
     if(mesh==nullptr || obj.deformCount>0)
       continue; // a deformed mesh sets its sphere by its points
     const auto& mat = obj.bucketId->mat;
-    assert(FoliageTree::isTree(mat.foliage));
+    assert(FoliageTree::isFading(mat.foliage));
     const Vec3 at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
     const Vec3 up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
     const auto x = std::bit_cast<uint32_t>(at.x);
     const auto z = std::bit_cast<uint32_t>(at.z);
     const auto hash = (x ^ (x >> 17)) ^ std::rotl(z ^ (z >> 11), 11);
     auto& entry = fades[hash % fades.size()];
-    if(entry.mesh!=mesh || entry.at!=at || entry.up!=up) {
-      const float reach = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
-      const auto  fade  = FoliageTree::fadeBound(treeAnchor, reach, up.length(), (at-camera).length(), px);
-      entry = {mesh, at, up, fade, reach, FoliageTree::fadeCode(fade)};
+    if(entry.mesh!=mesh || entry.at!=at || entry.up!=up || entry.anchor!=mat.foliage.anchor) {
+      const float    reach      = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
+      const uint32_t anchorBits = uint32_t(mat.foliage.anchor) << 24;
+      const auto     fade       = FoliageTree::fadeBound(anchorBits, reach, up.length(), (at-camera).length(), px);
+      entry = {mesh, at, up, fade, reach, FoliageTree::fadeCode(fade), mat.foliage.anchor};
       }
     if(entry.code==obj.treeFade)
       continue;

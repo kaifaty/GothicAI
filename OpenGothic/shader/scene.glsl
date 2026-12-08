@@ -4,6 +4,8 @@
 // std140, because uniform buffer
 // the houses the scene block carries (HouseLights::MaxHouses, common/graphics/houselights.h)
 const int HOUSE_MAX = 32;
+// nearby hero & NPC capsules for interactive bush bending (FoliageActors::MaxActors, common/graphics/foliageactors.h)
+const int FOLIAGE_ACTORS_MAX = 12;
 
 struct SceneDesc {
   mat4  viewProject;
@@ -79,6 +81,11 @@ struct SceneDesc {
   // xyz the box's centre and w the cosine of its yaw; xyz its half size and w the sine; x the bedtime
   vec4  house[3*HOUSE_MAX];
   uint  grassGroundParts; // `grass ground <mask>` of the bench
+  uint  foliageActorCount;
+  uint  foliageActorPrevCount;
+  uint  foliageActorPad;
+  vec4  foliageActors[FOLIAGE_ACTORS_MAX];     // xyz: waist world pos (cm), w: push radius (cm)
+  vec4  foliageActorsPrev[FOLIAGE_ACTORS_MAX]; // previous frame's capsules for TAA motion vectors
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -182,8 +189,10 @@ const uint BK_TRACK = 0x100000; // a road's own material: two layers by world po
 const uint BK_TWO_SIDED = 0x200000; // an object's mesh drawn from both sides: the shadow pages' mesh shader keeps both (main.vert)
 const uint BK_TWO_SIDED_FLIP = 0x400000; // the side away from the winding is lit by the normal turned to the eye (main.frag)
 const uint BK_CROWN = 0x800000; // a tree's crown: the openness of the vertex darkens it into the depth (lighting/crown_light.glsl)
-const uint BK_CANOPY = 0x1000000; // a tree's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
+const uint BK_CANOPY = 0x1000000; // a tree's or bush's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
 const uint BK_OWN_MESH = 0x2000000; // coverage capture uses the indexed static replacements
+const uint BK_NO_SHADOW = 0x4000000; // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
+const uint BK_BUSH_OPT = 0x8000000; // undergrowth opts packed in Bucket::foliageOpt (graphics/foliagebush.h)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -228,6 +237,7 @@ struct Bucket {
                         // +i; VSM_NO_SPHERES (0xFFFFFFFF) for none (vsm_cull_meshlets.comp)
   uint  treeHiZFirst;   // range of rest boxes for the tree's material and visual GLB (materials/tree_hiz_bounds.glsl)
   uint  treeHiZCount;
+  uint  foliageOpt;     // BK_BUSH_OPT: packed cull_px, shadow_max_dist, camera_fade, tint, thin (materials/foliage_bush.glsl)
   };
 
 #endif

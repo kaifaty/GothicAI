@@ -106,6 +106,8 @@ class DrawBuckets {
       BK_CROWN = 0x800000,
       BK_CANOPY = 0x1000000,
       BK_OWN_MESH = 0x2000000,
+      BK_NO_SHADOW = 0x4000000,
+      BK_BUSH_OPT = 0x8000000,
       };
 
     struct BucketGpu final {
@@ -141,7 +143,7 @@ class DrawBuckets {
       uint32_t       meshletSpheres   = MeshletSpheres::None; // its mesh's first sphere in meshletSpheres()
       uint32_t       treeHiZFirst     = 0;   // range of rest boxes in treeHiZBounds()
       uint32_t       treeHiZCount     = 0;
-      uint32_t       padding          = 0;   // the stride of the GPU's array rounds up to 16 bytes
+      uint32_t       foliageOpt       = 0;   // BK_BUSH_OPT: FoliageBush::packOpt (cull_px, shadow_max_dist, camera_fade, tint, thin)
       };
     static_assert(sizeof(BucketGpu)==144); // GPU array stride of Bucket in scene.glsl
 

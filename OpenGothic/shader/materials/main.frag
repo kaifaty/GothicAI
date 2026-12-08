@@ -9,6 +9,7 @@
 
 #include "materials_common.glsl"
 #include "foliage_wind.glsl"
+#include "foliage_bush.glsl"
 #include "window_glow.glsl"
 // FLAT_NORMAL: the landscape's variants (a fragment shader is not told MESH_TYPE)
 #if defined(GBUFFER) && defined(MATERIAL_MAPS) && defined(FLAT_NORMAL)
@@ -1193,6 +1194,36 @@ void main() {
 
 #if defined(ATEST) && defined(GBUFFER) && defined(MATERIAL_MAPS)
   const float alphaTest = t.a;
+#if (MESH_TYPE!=T_PFX)
+  // Foliage (BK_FOLIAGE) uses precomputed gradients in maps and never runs antitile/projection: discard
+  // transparent foliage texels before normal/ORM texture fetches in mainGBuffer.
+  if((bucket[bucketId].flags & BK_FOLIAGE)!=0u && alphaTest<alphaThreshold())
+    discard;
+#endif
+#endif
+#if defined(ATEST) && defined(GBUFFER) && defined(MAT_POSITION) && (MESH_TYPE!=T_PFX)
+  // Camera-proximity and cull-edge dither fade (graphics/foliagebush.h): kept under ATEST so opaque Solid
+  // pipelines never acquire a discard and keep full hardware Early-Z. Runs identically in GBuffer and HISTORY_DEPTH.
+  if((bucket[bucketId].flags & BK_BUSH_OPT)!=0u) {
+    const uint  opt     = bucket[bucketId].foliageOpt;
+    const float distCm  = distance(shInp.pos, scene.camPos);
+    float cov = 1.0;
+    const float camFade = foliageOptCameraFadeCm(opt);
+    if(camFade>0.0)
+      cov = min(cov, foliageOptCameraCoverage(distCm, camFade));
+    const float cullPx = foliageOptCullPx(opt);
+    if(cullPx>0.0 && foliageOptThin(opt)<=0.0) {
+      const float pxPerTan = 0.5 * abs(scene.project[1][1]) * float(scene.screenRes.y);
+      const float screenPx = (2.0 * bucket[bucketId].bboxRadius) * pxPerTan / max(distCm, 1.0);
+      cov = min(cov, smoothstep(cullPx, cullPx * 1.35, screenPx));
+      }
+    if(cov<1.0) {
+      const float step = (scene.viewFlags & VF_TAA)!=0u ? float(scene.taaFrame % 64u) * 0.61803399 : 0.0;
+      const float thr  = fract(interleavedGradientNoise(gl_FragCoord.xy) + step);
+      if(cov<=thr)
+        discard;
+      }
+    }
 #endif
 #if defined(MAT_COLOR)
   t *= shInp.color;
@@ -1208,6 +1239,13 @@ void main() {
               );
 #else
   mainGBuffer(t);
+#endif
+#if defined(MAT_POSITION) && (MESH_TYPE!=T_PFX)
+  if((bucket[bucketId].flags & BK_BUSH_OPT)!=0u) {
+    const float tint = foliageOptTint(bucket[bucketId].foliageOpt);
+    if(tint>0.0)
+      outDiffuse.rgb *= foliageOptTintFactor(shInp.pos, tint);
+    }
 #endif
   outMotion = motionResidual();
 #if defined(MATERIAL_MAPS) && defined(FLAT_NORMAL)
