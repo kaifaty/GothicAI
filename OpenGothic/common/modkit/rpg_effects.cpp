@@ -1,6 +1,6 @@
 #include "rpg_effects.h"
 
-#include "game/constants.h"
+#include "game/rpgvocabulary.h"
 #include "game/gamerules.h"
 #include "gameservices.h"
 #include "graphics/visualfx.h"
@@ -231,11 +231,24 @@ int32_t parseSpellType(std::string_view spellType) {
   return SPELL_BAD;
   }
 
+bool guildMatchesSymbol(const Npc& npc, const IScriptSymbolBridge* bridge,
+                        std::string_view sym, int32_t defaultId) {
+  const uint32_t g = npc.guild();
+  if(bridge != nullptr) {
+    if(auto v = bridge->getInt(sym))
+      return int32_t(g) == *v;
+    }
+  const int32_t resolved = npc.world().rules().intSymbol(sym, defaultId);
+  return resolved >= 0 && int32_t(g) == resolved;
+  }
+
 bool isUndeadNpc(const Npc& npc, const IScriptSymbolBridge* bridge) {
   const uint32_t g = npc.guild();
-  if(g == GIL_GOBBO_SKELETON || g == GIL_SUMMONED_GOBBO_SKELETON || g == GIL_SKELETON ||
-     g == GIL_SUMMONED_SKELETON || g == GIL_SKELETON_MAGE || g == GIL_SHADOWBEAST_SKELETON ||
-     g == GIL_ZOMBIE || g == GIL_UNDEADORC)
+  if(npc.world().rules().guildTraits().has(int64_t(g), GuildTraits::Undead) ||
+     guildMatchesSymbol(npc, bridge, "GIL_UNDEADORC", 61))
+    return true;
+  if(bridge == nullptr &&
+     (g == 20u || g == 21u || g == 31u || g == 32u || g == 33u || g == 34u || g == 37u))
     return true;
   if(bridge != nullptr) {
     const auto& h = npc.handlePtr();
@@ -251,8 +264,13 @@ bool isEvilNpc(const Npc& npc, const IScriptSymbolBridge* bridge) {
   if(isUndeadNpc(npc, bridge))
     return true;
   const uint32_t g = npc.guild();
-  if(g == GIL_SUMMONED_DEMON || g == GIL_DEMON || g == GIL_DRACONIAN ||
-     g == GIL_ORC || g == GIL_DRAGON || g == GIL_DMT)
+  if(npc.world().rules().guildTraits().has(int64_t(g), GuildTraits::Dragon) ||
+     guildMatchesSymbol(npc, bridge, "GIL_SUMMONED_DEMON", 44) ||
+     guildMatchesSymbol(npc, bridge, "GIL_DEMON", 43) ||
+     guildMatchesSymbol(npc, bridge, "GIL_DRACONIAN", 62) ||
+     guildMatchesSymbol(npc, bridge, "GIL_ORC", 59) ||
+     guildMatchesSymbol(npc, bridge, "GIL_DRAGON", 47) ||
+     guildMatchesSymbol(npc, bridge, "GIL_DMT", 11))
     return true;
   if(bridge != nullptr) {
     const auto& h = npc.handlePtr();
@@ -264,9 +282,15 @@ bool isEvilNpc(const Npc& npc, const IScriptSymbolBridge* bridge) {
   return false;
   }
 
-bool isSturdyGuild(uint32_t g) {
-  return g == GIL_DRAGON || g == GIL_TROLL || g == GIL_SUMMONED_DEMON || g == GIL_DEMON ||
-         g == GIL_SUMMONED_GOLEM || g == GIL_STONEGOLEM;
+bool isSturdyGuild(const Npc& npc, const IScriptSymbolBridge* bridge) {
+  const uint32_t g = npc.guild();
+  return npc.world().rules().guildTraits().has(int64_t(g), GuildTraits::Dragon) ||
+         guildMatchesSymbol(npc, bridge, "GIL_DRAGON", 47) ||
+         guildMatchesSymbol(npc, bridge, "GIL_TROLL", 45) ||
+         guildMatchesSymbol(npc, bridge, "GIL_SUMMONED_DEMON", 44) ||
+         guildMatchesSymbol(npc, bridge, "GIL_DEMON", 43) ||
+         guildMatchesSymbol(npc, bridge, "GIL_SUMMONED_GOLEM", 42) ||
+         guildMatchesSymbol(npc, bridge, "GIL_STONEGOLEM", 39);
   }
 
 bool isGateGuardNpc(const Npc& npc) {
@@ -1014,7 +1038,7 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
   if(coll.skipGateGuards && gateGuard)
     return COLL_DONOTHING;
 
-  const bool human = (guild < GIL_SEPERATOR_HUM) || npc.world().rules().isHumanGuild(guild);
+  const bool human = npc.world().rules().isHumanGuild(guild);
   if(coll.excludeNonHuman && !human)
     return COLL_DONOTHING;
   const bool undead = isUndeadNpc(npc, bridge);
@@ -1027,7 +1051,8 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
     return COLL_DONOTHING;
   if(coll.excludeEvil && evil)
     return COLL_DONOTHING;
-  if(coll.sturdyRejects && isSturdyGuild(guild))
+  const bool sturdy = isSturdyGuild(npc, bridge);
+  if(coll.sturdyRejects && sturdy)
     return COLL_DONOTHING;
 
   const std::string_view sym = npc.world().npcSymbolName(&npc);
@@ -1101,15 +1126,19 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
     mask = (mask & ~uint32_t(COLL_DOEVERYTHING | COLL_APPLYDAMAGE | COLL_APPLYHALVEDAMAGE)) | uint32_t(COLL_APPLYDOUBLEDAMAGE);
     };
 
+  const bool isDragon = npc.world().rules().guildTraits().has(int64_t(guild), GuildTraits::Dragon) ||
+                        guildMatchesSymbol(npc, bridge, "GIL_DRAGON", 47);
+  const bool isTroll  = guildMatchesSymbol(npc, bridge, "GIL_TROLL", 45);
   const bool isFireCreature =
-      guild == GIL_Gargoyle || guild == GIL_FIREGOLEM ||
+      guildMatchesSymbol(npc, bridge, "GIL_GARGOYLE", 52) ||
+      guildMatchesSymbol(npc, bridge, "GIL_FIREGOLEM", 40) ||
       realIdMatches("ID_FIREWARAN") ||
       (bridge == nullptr && (containsCi(sym, "firewaran") || containsCi(sym, "firegolem") || containsCi(sym, "gargoyle")));
   const bool isHeatTarget =
       isFireCreature || realIdMatches("ID_DRAGON_FIRE") ||
       (bridge == nullptr && containsCi(sym, "dragon_fire"));
   const bool isColdTarget =
-      guild == GIL_ICEGOLEM ||
+      guildMatchesSymbol(npc, bridge, "GIL_ICEGOLEM", 41) ||
       realIdMatches("ID_DRAGON_ICE") || realIdMatches("ID_ICEWOLF") ||
       (bridge == nullptr && (containsCi(sym, "dragon_ice") || containsCi(sym, "icewolf") || containsCi(sym, "icegolem")));
 
@@ -1134,7 +1163,7 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
       maskLocked = true;
       }
     }
-  else if(coll.elementalModifier == "sturdy" && isSturdyGuild(guild)) {
+  else if(coll.elementalModifier == "sturdy" && sturdy) {
     if(coll.sturdyRejects)
       return COLL_DONOTHING;
     if(coll.sturdyAppliesDamageOnly) {
@@ -1144,7 +1173,7 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
     }
 
   if(!maskLocked && coll.dragonHalfDamage && coll.trollHalfDamage && coll.fireDoubleDamage) {
-    if(guild == GIL_TROLL || guild == GIL_DRAGON)
+    if(isTroll || isDragon)
       applyHalfDamage();
     else if(isFireCreature)
       applyDoubleDamage();
@@ -1154,7 +1183,7 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
     }
 
   if(!maskLocked) {
-    if(coll.sturdyAppliesDamageOnly && isSturdyGuild(guild))
+    if(coll.sturdyAppliesDamageOnly && sturdy)
       forceDamageOnly();
 
     if(coll.gateGuardDamageOnly && gateGuard)
@@ -1164,9 +1193,9 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
 
     if(coll.undeadHalfDamage && undead)
       applyHalfDamage();
-    if(coll.dragonHalfDamage && guild == GIL_DRAGON)
+    if(coll.dragonHalfDamage && isDragon)
       applyHalfDamage();
-    if(coll.trollHalfDamage && guild == GIL_TROLL)
+    if(coll.trollHalfDamage && isTroll)
       applyHalfDamage();
     if(coll.nonHeroHalfDamage && !npc.isPlayer())
       applyHalfDamage();
