@@ -615,6 +615,28 @@ void GameSession::syncModRuleCallbacks() {
       } else {
       vm->setLevelUpCallback({});
       }
+    if(modRuntime.hasRoutineEnterHook()) {
+      vm->setRoutineEnterCallback([this](const modkit::RoutineLifecycleHookInput& in) {
+        if(!modRuntime.hasRoutineEnterHook() || wrld == nullptr)
+          return modkit::RoutineLifecycleHookResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateRoutineEnter(adapter, in);
+        });
+      } else {
+      vm->setRoutineEnterCallback({});
+      }
+    if(modRuntime.hasRoutineExitHook()) {
+      vm->setRoutineExitCallback([this](const modkit::RoutineLifecycleHookInput& in) {
+        if(!modRuntime.hasRoutineExitHook() || wrld == nullptr)
+          return modkit::RoutineLifecycleHookResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateRoutineExit(adapter, in);
+        });
+      } else {
+      vm->setRoutineExitCallback({});
+      }
     }
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     if(modRuntime.hasCombatFormulaHook()) {
@@ -627,6 +649,28 @@ void GameSession::syncModRuleCallbacks() {
         });
       } else {
       mr->setCombatFormulaCallback({});
+      }
+    if(modRuntime.hasRoutineEnterHook()) {
+      mr->setRoutineEnterCallback([this](const modkit::RoutineLifecycleHookInput& in) {
+        if(!modRuntime.hasRoutineEnterHook() || wrld == nullptr)
+          return modkit::RoutineLifecycleHookResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateRoutineEnter(adapter, in);
+        });
+      } else {
+      mr->setRoutineEnterCallback({});
+      }
+    if(modRuntime.hasRoutineExitHook()) {
+      mr->setRoutineExitCallback([this](const modkit::RoutineLifecycleHookInput& in) {
+        if(!modRuntime.hasRoutineExitHook() || wrld == nullptr)
+          return modkit::RoutineLifecycleHookResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateRoutineExit(adapter, in);
+        });
+      } else {
+      mr->setRoutineExitCallback({});
       }
     }
   }

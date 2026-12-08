@@ -2000,6 +2000,10 @@ bool applyActivityPath(ActivityDef& a, const std::vector<PathSeg>& segs, std::st
     if(k == "timer_seconds")     return expectInt32(val, a.timerSeconds, fullPath, error);
     if(k == "perceptions_hook")  return expectString(val, a.perceptionsHook, fullPath, error);
     if(k == "disabled")          return expectBool(val, a.disabled, fullPath, error);
+    if(detail::applyActivityExtendedField(a, k, op, &val, error))
+      return true;
+    if(!error.empty())
+      return false;
     }
   if(k == "gestures")
     return patchStringVectorPath(a.gestures, segs, 1, op, val, fullPath, error);

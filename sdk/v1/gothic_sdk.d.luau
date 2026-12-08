@@ -335,12 +335,26 @@ export type LevelUpCtx = {
   hp_gained: number,
 }
 
+export type RoutineLifecycleCtx = {
+  entity: EntityId,
+  npc_symbol: string,
+  state_id: string,
+  waypoint: string,
+  hour: number,
+  minute: number,
+}
+
+export type RoutineLifecycleResult = {
+  cancel: boolean?,
+  next_state: string?,
+}
+
 declare events: {
   on: (event_name: string, handler: (payload: { [string]: PropScalar }) -> ()) -> (),
 }
 
 declare hooks: {
-  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up", filter_id: string, fn: (...any) -> ...any) -> ()),
+  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", filter_id: string, fn: (...any) -> ...any) -> ()),
 }
 
 declare timers: {

@@ -1,5 +1,6 @@
 #include "import/basegothicexport.h"
 #include "import/basegothic_effects.h"
+#include "import/basegothic_routines.h"
 #include "import/basegothic_rules.h"
 
 #include "activitydefinitions.h"
@@ -802,100 +803,6 @@ void exportPlacements(const fs::path& out, const StockContext& ctx) {
   writeJsonCompact(out / "data" / "placements.json", doc);
   }
 
-void exportRoutines(const fs::path& out, const StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  const fs::path rtnPath = out / "definitions" / ctx.sha / "routines.json";
-  if(ctx.script && fs::is_regular_file(rtnPath)) {
-    const auto lib = RoutineDefinitions::read(out, ctx.sha);
-    std::unordered_set<std::string> seenIds;
-    for(const auto& [name, rows] : lib.routines) {
-      const std::string cid = makeUniqueCanonicalId(name, seenIds, "routine");
-      Json obj(rapidjson::kObjectType);
-      addStr(obj, "id", cid, a);
-      addStr(obj, "npc_id", cid, a);
-      Json rArr(rapidjson::kArrayType);
-      for(const auto& row : rows) {
-        Json rObj(rapidjson::kObjectType);
-        rObj.AddMember("start_hour", row.startHour, a);
-        rObj.AddMember("start_minute", row.startMinute, a);
-        rObj.AddMember("end_hour", row.endHour, a);
-        rObj.AddMember("end_minute", row.endMinute, a);
-        addStr(rObj, "state_id", row.state, a);
-        addStr(rObj, "waypoint", row.waypoint, a);
-        rArr.PushBack(std::move(rObj), a);
-        }
-      obj.AddMember("rows", std::move(rArr), a);
-      arr.PushBack(std::move(obj), a);
-      }
-    }
-
-  doc.AddMember("routines", std::move(arr), a);
-  writeJsonCompact(out / "data" / "routines.json", doc);
-  }
-
-void exportActivities(const fs::path& out, const StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  const fs::path actPath = out / "definitions" / ctx.sha / "activities.json";
-  if(ctx.script && fs::is_regular_file(actPath)) {
-    const auto lib = ActivityDefinitions::read(out, ctx.sha);
-    std::unordered_set<std::string> seenIds;
-    for(const auto& [name, mob] : lib.activities) {
-      const std::string cid = makeUniqueCanonicalId(name, seenIds, "activity");
-      Json obj(rapidjson::kObjectType);
-      addStr(obj, "id", cid, a);
-      addStr(obj, "kind", "mob", a);
-      addStr(obj, "scheme", mob.scheme, a);
-      addStr(obj, "approach", mob.approach == ActivityDefinitions::Approach::Distance ? "distance" : "nearest_waypoint", a);
-      obj.AddMember("approach_distance", mob.approachDistance, a);
-      obj.AddMember("walk_mode", mob.walkMode, a);
-      obj.AddMember("busy_body_state", mob.busyBodyState, a);
-      if(mob.timer) {
-        obj.AddMember("timer_seconds", mob.timer->timerSeconds, a);
-        if(!mob.timer->gestures.empty()) {
-          Json gArr(rapidjson::kArrayType);
-          for(const auto& g : mob.timer->gestures)
-            addStrRaw(gArr, g.animation, a);
-          obj.AddMember("gestures", std::move(gArr), a);
-          }
-        }
-      if(!mob.perceptions.empty())
-        addStr(obj, "perceptions_hook", mob.perceptions, a);
-      arr.PushBack(std::move(obj), a);
-      }
-    for(const auto& [name, pt] : lib.points) {
-      const std::string cid = makeUniqueCanonicalId(name, seenIds, "activity");
-      Json obj(rapidjson::kObjectType);
-      addStr(obj, "id", cid, a);
-      addStr(obj, "kind", "point", a);
-      addStr(obj, "scheme", pt.point, a);
-      addStr(obj, "approach", "distance", a);
-      obj.AddMember("approach_distance", pt.approachDistance, a);
-      obj.AddMember("walk_mode", pt.walkMode, a);
-      obj.AddMember("busy_body_state", pt.enterBodyState, a);
-      obj.AddMember("timer_seconds", pt.timerSeconds, a);
-      if(!pt.gestures.empty()) {
-        Json gArr(rapidjson::kArrayType);
-        for(const auto& g : pt.gestures)
-          if(!g.animation.empty())
-            addStrRaw(gArr, g.animation, a);
-        obj.AddMember("gestures", std::move(gArr), a);
-        }
-      if(!pt.perceptions.empty())
-        addStr(obj, "perceptions_hook", pt.perceptions, a);
-      arr.PushBack(std::move(obj), a);
-      }
-    }
-
-  doc.AddMember("activities", std::move(arr), a);
-  writeJsonCompact(out / "data" / "activities.json", doc);
-  }
-
 void exportStringsAndOuAndSvm(const fs::path& out, const StockContext& ctx) {
   // 1. data/strings.json (named string constants for UI / item / mob labels)
   {
@@ -1085,8 +992,13 @@ void write(const fs::path& out) {
   exportTrades(out, ctx);
   exportTrophies(out, ctx);
   exportPlacements(out, ctx);
-  exportRoutines(out, ctx);
-  exportActivities(out, ctx);
+  BaseGothicRoutines::ExportContext rtnCtx;
+  rtnCtx.outDir    = &out;
+  rtnCtx.script    = ctx.script.get();
+  rtnCtx.sha       = ctx.sha;
+  rtnCtx.itemByIdx = &ctx.itemByIdx;
+  BaseGothicRoutines::exportRoutines(rtnCtx);
+  BaseGothicRoutines::exportActivities(rtnCtx);
   exportStringsAndOuAndSvm(out, ctx);
   }
 

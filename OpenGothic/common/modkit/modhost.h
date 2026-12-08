@@ -106,6 +106,21 @@ struct SpellExecuteHookInput final {
   bool        isScroll     = false;
   };
 
+struct RoutineLifecycleHookInput final {
+  EntityId    entity{};
+  std::string npcSymbol;
+  std::string stateId;    // canonical "ns:zs_..." or uppercase "ZS_..."
+  std::string waypoint;
+  int32_t     hour   = 0;
+  int32_t     minute = 0;
+  };
+
+struct RoutineLifecycleHookResult final {
+  bool        handled = false;
+  bool        cancel  = false;
+  std::string nextState;
+  };
+
 // Sandboxed Luau mod runtime (1 isolated lua_State per mod, external watchdog CPU budget,
 // bounded allocator, atomic world.transaction, persistent ModState + schema migrations, hot reload).
 class ModHost final {
@@ -165,6 +180,12 @@ class ModHost final {
     bool hasSimDamageListener()    const noexcept { return (fastFlags & FlagSimDamageListener)    != 0; }
     bool hasNpcLifecycleListener() const noexcept { return (fastFlags & FlagNpcLifecycleListener) != 0; }
     bool hasTradeQuoteHook()       const noexcept { return (fastFlags & FlagTradeQuoteHook)       != 0; }
+    bool hasRoutineEnterHook()     const noexcept { return (fastFlags & FlagRoutineEnterHook)     != 0; }
+    bool hasRoutineExitHook()      const noexcept { return (fastFlags & FlagRoutineExitHook)      != 0; }
+    bool hasRoutineEnterHookFor(std::string_view stateId) const;
+    bool hasRoutineExitHookFor(std::string_view stateId) const;
+    RoutineLifecycleHookResult evaluateRoutineEnter(IWorldAdapter& world, const RoutineLifecycleHookInput& in);
+    RoutineLifecycleHookResult evaluateRoutineExit(IWorldAdapter& world, const RoutineLifecycleHookInput& in);
     uint64_t bindingsRevision()    const noexcept { return bindingsVersion; }
     bool hasHook(std::string_view hookName) const;
     bool hasEventListener(std::string_view eventName) const;
@@ -374,7 +395,9 @@ class ModHost final {
       FlagStatusChangedListener = 1u << 8,
       FlagSimDamageListener     = 1u << 9,
       FlagNpcLifecycleListener  = 1u << 10,
+      FlagRoutineEnterHook      = 1u << 11,
       FlagTradeQuoteHook        = 1u << 12,
+      FlagRoutineExitHook       = 1u << 13,
       };
 
     EffectsHookIndex                          effectsIndex;

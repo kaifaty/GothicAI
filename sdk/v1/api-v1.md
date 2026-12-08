@@ -87,6 +87,8 @@ Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `mod
 - `"spell.cast"` *(read-only, <=0.25 ms)*: `fn(ctx: SpellCastHookCtx) -> boolean | { cancel: boolean?, damage_scale: number?, bonus_damage: number? }?` — cancels or scales spell casts.
 - `"spell.execute"`: `fn(ctx: SpellExecuteCtx) -> boolean?` — transactional cast-time spell script handler (`<= 2.0 ms`; supports optional per-ID filter).
 - `"loot.roll"` *(read-only)*: `fn(ctx: LootRollCtx) -> { { item: string, count: number, props: ItemInstanceProps? } }?` — spawns bonus loot items on NPC death.
+- `"routine.enter"` *(discrete lifecycle, optional per-state filter)*: `fn(ctx: RoutineLifecycleCtx) -> boolean | { cancel: boolean?, next_state: string? }?` — invoked on state `Init` (never per-tick; zero overhead via `FastFlag` when unhooked).
+- `"routine.exit"` *(discrete lifecycle, optional per-state filter)*: `fn(ctx: RoutineLifecycleCtx) -> { next_state: string? }?` — invoked on state `End`.
 
 ### `state.get(key)` / `state.set(key, value)`
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in v58 saves.

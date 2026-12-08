@@ -338,6 +338,10 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagNpcLifecycleListener;
     if(mod->hookRefs.find("trade.quote") != mod->hookRefs.end())
       mask |= FlagTradeQuoteHook;
+    if(mod->hookRefs.find("routine.enter") != mod->hookRefs.end())
+      mask |= FlagRoutineEnterHook;
+    if(mod->hookRefs.find("routine.exit") != mod->hookRefs.end())
+      mask |= FlagRoutineExitHook;
     }
   if(hasActiveIndexedHook(effectsIndex, "damage.calculate"))
     mask |= FlagDamageHook;
@@ -353,6 +357,10 @@ void ModHost::rebuildFastFlags() {
     mask |= FlagLevelUpHook;
   if(hasActiveIndexedHook(effectsIndex, "trade.quote"))
     mask |= FlagTradeQuoteHook;
+  if(hasActiveIndexedHook(effectsIndex, "routine.enter"))
+    mask |= FlagRoutineEnterHook;
+  if(hasActiveIndexedHook(effectsIndex, "routine.exit"))
+    mask |= FlagRoutineExitHook;
   fastFlags = mask;
   ++bindingsVersion;
   }

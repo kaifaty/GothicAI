@@ -54,6 +54,8 @@ void GameScript::loadNativeAiStates() {
   }
 
 const AiState& GameScript::aiState(ScriptFn id) {
+  if(const auto* modSt = modRoutineRuntime.findAiState(id))
+    return *modSt;
   return aiStates.try_emplace(id.ptr,AiState{id.ptr,size_t(-1),size_t(-1),{}}).first->second;
   }
 

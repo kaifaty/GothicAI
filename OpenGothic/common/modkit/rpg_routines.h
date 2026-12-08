@@ -1,0 +1,194 @@
+#pragma once
+
+#include "asset/activitydefinitions.h"
+#include "engineconstants.h"
+#include "game/aistate.h"
+#include "game/gametime.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
+#include "game/scripttypes.h"
+#include "world/activityevents.h"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+class Npc;
+class World;
+
+namespace modkit {
+
+// Pure `rpg`-layer table-driven routine, state, and activity runtime (Phase M5c).
+// Zero `gothic`/`daedalus`/`import` dependencies; keeps 1M NPC / Society hot paths in native C++
+// while allowing mods to patch stock routines/activities, add new declarative states/routines,
+// and attach optional discrete `routine.enter` / `routine.exit` Luau lifecycle hooks.
+class RpgRoutineRuntime final {
+  public:
+    static constexpr uint32_t ModStateIdBase   = 0x40000000u; // stride 3: Init, Loop, End
+    static constexpr uint32_t ModRoutineIdBase = 0x50000000u; // stride 1: RTN_*
+
+    enum class WakeKind : uint8_t {
+      None,
+      Timer,
+      Sleep,
+      Smalltalk,
+      Herald,
+      Concert,
+      };
+
+    struct StockStateIds final {
+      uint32_t init = 0;
+      uint32_t loop = 0;
+      uint32_t end  = 0;
+      };
+
+    struct StateEntry final {
+      std::string canonicalId;
+      std::string upperName;
+      AiState     aiState;
+      ActivityDef def;
+      bool        isStock = false;
+      WakeKind    wakeKind = WakeKind::None;
+      int32_t     minStateTime = 0;
+      int32_t     windowStartAivar = -1;
+      int32_t     windowEndAivar   = -1;
+      int32_t     requiredItemRuntimeId = 0;
+      };
+
+    struct RoutineRowCompiled final {
+      gtime       start;
+      gtime       end;
+      ScriptFn    stateInit;
+      std::string waypoint;
+      };
+
+    struct RoutineEntry final {
+      std::string                     canonicalId;
+      std::string                     upperName;
+      std::string                     npcId;
+      ScriptFn                        routineId;
+      std::vector<RoutineRowCompiled> rows;
+      };
+
+    using StockStateResolverFn = std::function<std::optional<StockStateIds>(std::string_view upperName)>;
+    using PerceptionHelperFn   = std::function<void(std::string_view preset)>;
+    using ItemCreatorFn        = std::function<void(int32_t itemId)>;
+    using LifecycleHookFn      = std::function<RoutineLifecycleHookResult(const RoutineLifecycleHookInput&)>;
+    using RngFn                = std::function<uint32_t(uint32_t max, const Npc* actor)>;
+    using WakeQueryFn          = std::function<bool(const Npc&, WakeKind, int32_t minStateTime)>;
+
+    struct RunCallbacks final {
+      PerceptionHelperFn perceptionHelper;
+      ItemCreatorFn      createItem;
+      LifecycleHookFn    onEnter;
+      LifecycleHookFn    onExit;
+      };
+
+    struct GestureCallbacks final {
+      std::function<void(Npc&, std::string_view rollVar, int32_t roll)>               onMobRoll;
+      std::function<void(Npc&, ActivityDefinitions::PointActivity::Form, int32_t)>    onPointRoll;
+      std::function<void(Npc&, const ActivityDefinitions::PointActivity::PortalEvent&, int32_t)> onPortal;
+      };
+
+    RpgRoutineRuntime() = default;
+
+    void clear();
+
+    // Rebuilds all state, activity, routine, wake, and scheme tables from ContentRegistry.
+    // When `stockResolver` is provided (Gothic II mode), stock states keep their stock ScriptFn IDs
+    // and only mod-added states allocate new deterministic IDs >= ModStateIdBase.
+    void rebuild(const ContentRegistry* registry,
+                 const StockStateResolverFn& stockResolver = {},
+                 bool standaloneMode = true);
+
+    static WakeKind parseWakeKind(std::string_view s) noexcept;
+    static std::optional<ActivityDefinitions::PointActivity::Form> parsePointForm(std::string_view s) noexcept;
+
+    // Converts a declarative ActivityDef into platform ActivityDefinitions structs (lossless).
+    static ActivityDefinitions::MobActivity   toMobActivity(const ActivityDef& def, const ContentRegistry* reg);
+    static ActivityDefinitions::PointActivity toPointActivity(const ActivityDef& def);
+
+    // State & routine lookups (O(1) hash map lookups on hot paths).
+    bool            hasState(ScriptFn id) const noexcept;
+    bool            hasPhase(ScriptFn fn) const noexcept;
+    bool            hasRoutine(ScriptFn id) const noexcept;
+    const AiState*  findAiState(ScriptFn id) const noexcept;
+    ScriptFn        findStateInit(std::string_view nameOrCanonicalId) const;
+    ScriptFn        findPhaseFunction(std::string_view nameOrCanonicalId) const;
+    ScriptFn        findRoutineId(std::string_view nameOrCanonicalId) const;
+    const StateEntry* findStateByPhase(ScriptFn fn) const noexcept;
+    std::string_view  canonicalStateIdForInit(ScriptFn init) const noexcept;
+
+    // Hot-path 1M NPC / Society / ActivityEvents queries.
+    const ActivityEvents::Record* eventActivity(ScriptFn init) const noexcept;
+    std::vector<std::string_view> eventActivityNames() const;
+    bool                          hasWakeOverride(ScriptFn loop) const noexcept;
+    bool                          routineTimerDue(const Npc& npc, ScriptFn loop,
+                                                  const WakeQueryFn& wakeQuery = {}) const;
+    bool                          hasMonsterWindowOverride(ScriptFn loop) const noexcept;
+    std::optional<gtime>          monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const;
+    BodyState                     schemeToBodystate(std::string_view scheme) const noexcept;
+
+    // Built-in state classification for standalone ModGameRules.
+    bool isDeadState(ScriptFn fn) const noexcept;
+    bool isUnconsciousState(ScriptFn fn) const noexcept;
+    bool isTalkState(ScriptFn fn) const noexcept;
+    bool isAttackState(ScriptFn fn) const noexcept;
+
+    // Executes a compiled routine schedule (populates Npc::addRoutine rows).
+    bool applyRoutineToNpc(World& world, Npc& npc, ScriptFn routineId) const;
+    // Applies either matching ContentRegistry routines for npcCanonicalId or inline NpcRoutineStep rows.
+    bool applyNpcInitialRoutine(World& world, Npc& npc, std::string_view npcCanonicalId,
+                                const std::vector<NpcRoutineStep>& inlineSteps) const;
+
+    // Executes a state phase (Init / Loop / End) in pure C++ with optional discrete enter/exit hooks.
+    int  runPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb) const;
+    // Executes a timed activity gesture for event-driven mob or point activities.
+    void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity,
+                            const RngFn& randFn, const GestureCallbacks& cb = {}) const;
+
+  private:
+    struct PhaseSlot final {
+      std::string                stateKey; // key into statesByKey
+      ActivityDefinitions::Phase phase = ActivityDefinitions::Phase::Init;
+      ActivityEvents::Record     record{};
+      bool                       eventEligible = false;
+      };
+
+    static std::string toUpperAscii(std::string_view s);
+    static std::string toLowerAscii(std::string_view s);
+    static std::string upperSuffix(std::string_view canonicalOrSymbol);
+
+    void registerCompiledState(StateEntry entry, const ContentRegistry* reg);
+    void initDefaultSchemeBodystates();
+
+    bool standalone = true;
+    std::unordered_map<std::string, StateEntry>                         statesByKey;       // canonicalId -> StateEntry
+    std::unordered_map<std::string, std::string>                        upperToKey;        // "ZS_..." -> canonicalId
+    std::unordered_map<std::string, ActivityDefinitions::MobActivity>   mobActivities;     // canonicalId -> MobActivity
+    std::unordered_map<std::string, ActivityDefinitions::PointActivity> pointActivities;   // canonicalId -> PointActivity
+    std::unordered_map<uint32_t, PhaseSlot>                             phasesByFn;        // ScriptFn.ptr -> PhaseSlot
+    std::unordered_map<uint32_t, const AiState*>                        aiStateByInit;     // Init ptr -> AiState*
+    std::unordered_map<uint32_t, const StateEntry*>                     wakeOverrideByLoop;// Loop ptr -> StateEntry*
+    std::unordered_map<uint32_t, const StateEntry*>                     windowByLoop;      // Loop ptr -> StateEntry*
+    std::vector<const StateEntry*>                                      monsterWindowStates;
+
+    std::unordered_map<uint32_t, RoutineEntry>                          routinesById;      // Routine ScriptFn.ptr -> RoutineEntry
+    std::unordered_map<std::string, uint32_t>                           routineKeyToId;    // canonical or UPPER -> Routine ScriptFn.ptr
+    std::unordered_map<std::string, uint32_t>                           npcToRoutineId;    // npc canonicalId -> Routine ScriptFn.ptr
+
+    std::unordered_map<std::string, BodyState>                          schemeBodystates;  // UPPER scheme -> BodyState
+
+    uint32_t deadInitPtr              = 0;
+    uint32_t unconsciousInitPtr       = 0;
+    uint32_t talkInitPtr              = 0;
+    uint32_t attackInitPtr            = 0;
+    uint32_t monsterSchedulerInitPtr  = 0;
+  };
+
+} // namespace modkit

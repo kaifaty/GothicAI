@@ -56,6 +56,8 @@ struct PhysicsNoise;
 
 struct HeroDeed;
 
+namespace modkit { class RpgRoutineRuntime; }
+
 class Npc final : public AnimationGroundSound, public ParticleTarget, public CameraTarget {
   public:
     using JumpStatus = MoveAlgo::JumpStatus;
@@ -1754,6 +1756,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Anim                           kinematicAnim = Anim::Idle;
 
   friend class GameScript;
+  friend class modkit::RpgRoutineRuntime;
   friend class SocietyProjection;
   friend class World;
   friend class WorldObjects;

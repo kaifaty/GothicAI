@@ -3,6 +3,7 @@
 #include "contentregistry.h"
 #include "game/gamerules.h"
 #include "rpg_effects.h"
+#include "rpg_routines.h"
 #include "rpg_rules.h"
 
 #include <cstdint>
@@ -38,6 +39,12 @@ class ModGameRules final : public GameRules {
     void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
       combatFormulaFn = std::move(fn);
       }
+    void setRoutineEnterCallback(RpgRoutineRuntime::LifecycleHookFn fn) {
+      routineEnterFn = std::move(fn);
+      }
+    void setRoutineExitCallback(RpgRoutineRuntime::LifecycleHookFn fn) {
+      routineExitFn = std::move(fn);
+      }
     void setDialogChoicesCallback(std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)> fn) {
       dialogChoicesFn = std::move(fn);
       }
@@ -45,8 +52,9 @@ class ModGameRules final : public GameRules {
     void setMapSink(MapSink sink)                    { mapSink = std::move(sink); }
     void setPrintScreenHandler(PrintScreenHandler h) { printScreenHandler = std::move(h); }
     void setModHost(const ModHost* mh)               { modHostPtr = mh; }
-    ItemEffectRuntime& itemEffectRuntime() noexcept { return itemRuntime; }
+    ItemEffectRuntime& itemEffectRuntime() noexcept  { return itemRuntime; }
     SpellRuntime&      spellEffectRuntime() noexcept { return spellRuntime; }
+    const RpgRoutineRuntime& routineRuntime() const noexcept { return routineTable; }
 
     // Symbols and kinds.
     size_t           findSymbolIndex(std::string_view name) override;
@@ -81,6 +89,9 @@ class ModGameRules final : public GameRules {
     int  invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) override;
     const ActivityEvents::Record* eventActivity(ScriptFn init) override;
     void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) override;
+    bool routineTimerDue(const Npc& npc, ScriptFn loop) const override;
+    std::optional<gtime> monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const override;
+    bool exchangeNpcRoutine(Npc& npc, std::string_view routineName) override;
     void invokeItem(Npc* npc, ScriptFn fn) override;
     void onUseItem(Npc& npc, Item& item) override;
     void onEquipItem(Npc& npc, Item& item, bool equip) override;
@@ -190,8 +201,9 @@ class ModGameRules final : public GameRules {
     const ContentRegistry* registry   = nullptr;
     const ModHost*         modHostPtr = nullptr;
 
-    RpgGuildTable guildTable;
-    RulesDef      defaultRules{};
+    RpgGuildTable      guildTable;
+    RpgRoutineRuntime  routineTable;
+    RulesDef           defaultRules{};
     FocusRecord   fNorm{}, fMelee{}, fRange{}, fMage{};
     PerDist     perRanges{};
     AiState     emptyState{};
@@ -203,6 +215,8 @@ class ModGameRules final : public GameRules {
     PrintScreenHandler printScreenHandler;
     std::unique_ptr<AiOuputPipe> nullPipe;
     std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
+    RpgRoutineRuntime::LifecycleHookFn                            routineEnterFn;
+    RpgRoutineRuntime::LifecycleHookFn                            routineExitFn;
     std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;
 
     std::mt19937 rng;

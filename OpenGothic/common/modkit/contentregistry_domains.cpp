@@ -583,6 +583,65 @@ bool ContentRegistry::loadDomainsJson(const std::string& modId, std::string_view
         def.busyBodyState = it->value.GetInt();
       if(auto it = aVal.FindMember("timer_seconds"); it != aVal.MemberEnd() && it->value.IsInt())
         def.timerSeconds = it->value.GetInt();
+      if(auto it = aVal.FindMember("use_state"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.useState = it->value.GetInt();
+      if(auto it = aVal.FindMember("leave_state"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.leaveState = it->value.GetInt();
+      if(auto it = aVal.FindMember("loop_result"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.loopResult = it->value.GetInt();
+      if(auto it = aVal.FindMember("skip_approach_when_busy"); it != aVal.MemberEnd() && it->value.IsBool())
+        def.skipApproachWhenBusy = it->value.GetBool();
+      def.requiredItem  = strOf(aVal, "required_item");
+      if(auto it = aVal.FindMember("equip_item"); it != aVal.MemberEnd() && it->value.IsBool())
+        def.equipItem = it->value.GetBool();
+      def.itemEndAction = strOf(aVal, "item_end_action");
+      def.endItem       = strOf(aVal, "end_item");
+      if(auto it = aVal.FindMember("roll_range"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.rollRange = it->value.GetInt();
+      def.rollVariable = strOf(aVal, "roll_variable");
+      if(auto it = aVal.FindMember("gesture_thresholds"); it != aVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& x : it->value.GetArray())
+          if(x.IsInt())
+            def.gestureThresholds.push_back(x.GetInt());
+        }
+      def.pointForm      = strOf(aVal, "point_form");
+      def.enterAnimation = strOf(aVal, "enter_animation");
+      def.leaveAnimation = strOf(aVal, "leave_animation");
+      if(auto it = aVal.FindMember("leave_body_state"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.leaveBodyState = it->value.GetInt();
+      if(auto it = aVal.FindMember("initial_stage"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.initialStage = it->value.GetInt();
+      if(auto it = aVal.FindMember("walking_stage"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.walkingStage = it->value.GetInt();
+      if(auto it = aVal.FindMember("arrived_stage"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.arrivedStage = it->value.GetInt();
+      if(auto it = aVal.FindMember("pose_stage"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.poseStage = it->value.GetInt();
+      if(auto it = aVal.FindMember("gesture_reset_timers"); it != aVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& x : it->value.GetArray())
+          if(x.IsBool())
+            def.gestureResetTimers.push_back(x.GetBool());
+        }
+      def.portalEventFunction = strOf(aVal, "portal_event_function");
+      if(auto it = aVal.FindMember("portal_excluded_guild"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.portalExcludedGuild = it->value.GetInt();
+      if(auto it = aVal.FindMember("portal_trigger_roll"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.portalTriggerRoll = it->value.GetInt();
+      if(auto it = aVal.FindMember("portal_roll_range"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.portalRollRange = it->value.GetInt();
+      if(auto it = aVal.FindMember("portal_raven_dead"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.portalRavenDead = it->value.GetInt();
+      if(auto it = aVal.FindMember("portal_world"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.portalWorld = it->value.GetInt();
+      if(auto it = aVal.FindMember("min_state_time"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.minStateTime = std::max(0, it->value.GetInt());
+      def.wakeKind = strOf(aVal, "wake_kind");
+      if(auto it = aVal.FindMember("monster_window_start_aivar"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.monsterWindowStartAivar = it->value.GetInt();
+      if(auto it = aVal.FindMember("monster_window_end_aivar"); it != aVal.MemberEnd() && it->value.IsInt())
+        def.monsterWindowEndAivar = it->value.GetInt();
+      def.onEnterHook = strOf(aVal, "on_enter_hook");
+      def.onExitHook  = strOf(aVal, "on_exit_hook");
       if(auto it = aVal.FindMember("disabled"); it != aVal.MemberEnd() && it->value.IsBool())
         def.disabled = it->value.GetBool();
       if(auto gIt = aVal.FindMember("gestures"); gIt != aVal.MemberEnd()) {
@@ -597,6 +656,36 @@ bool ContentRegistry::loadDomainsJson(const std::string& modId, std::string_view
         }
       if(!registerActivity(std::move(def), error))
         return false;
+      }
+    }
+
+  // --- scheme_bodystates (optional MobSI scheme -> BodyState int map) ---
+  if(auto sbIt = doc.FindMember("scheme_bodystates"); sbIt != doc.MemberEnd()) {
+    if(!sbIt->value.IsObject()) {
+      error = "Field 'scheme_bodystates' must be an object";
+      return false;
+      }
+    for(auto m = sbIt->value.MemberBegin(); m != sbIt->value.MemberEnd(); ++m) {
+      if(m->value.IsInt()) {
+        std::string key(m->name.GetString(), m->name.GetStringLength());
+        for(char& c : key)
+          c = char(std::toupper(static_cast<unsigned char>(c)));
+        schemeBodystateMap[std::move(key)] = m->value.GetInt();
+        }
+      }
+    }
+
+  // --- perception_ranges (optional perception name -> range cm map) ---
+  if(auto prIt = doc.FindMember("perception_ranges"); prIt != doc.MemberEnd()) {
+    if(!prIt->value.IsObject()) {
+      error = "Field 'perception_ranges' must be an object";
+      return false;
+      }
+    for(auto m = prIt->value.MemberBegin(); m != prIt->value.MemberEnd(); ++m) {
+      if(m->value.IsInt()) {
+        std::string key(m->name.GetString(), m->name.GetStringLength());
+        perceptionRangeMap[std::move(key)] = std::max(0, m->value.GetInt());
+        }
       }
     }
 
@@ -693,6 +782,59 @@ bool ContentRegistry::validateDomainsFreeze(std::string& error) const {
       }
     }
 
+  for(const auto& [id, r] : routinesById) {
+    if(r.disabled)
+      continue;
+    for(const auto& row : r.rows) {
+      if(row.startHour < 0 || row.startHour > 24 || row.endHour < 0 || row.endHour > 24 ||
+         row.startMinute < 0 || row.startMinute > 59 || row.endMinute < 0 || row.endMinute > 59) {
+        error = "Routine '" + id + "' has out-of-range time window";
+        return false;
+        }
+      }
+    }
+
+  for(const auto& [id, a] : activitiesById) {
+    if(a.disabled)
+      continue;
+    const bool validKind =
+      a.kind == "mob" || a.kind == "point" || a.kind == "item" || a.kind == "sleep" ||
+      a.kind == "roam" || a.kind == "monster_scheduler" || a.kind == "movement" ||
+      a.kind == "social" || a.kind == "combat" || a.kind == "custom";
+    if(!validKind) {
+      error = "Activity '" + id + "' has unsupported kind '" + a.kind + "'";
+      return false;
+      }
+    if(!a.wakeKind.empty() &&
+       a.wakeKind != "none" && a.wakeKind != "timer" && a.wakeKind != "sleep" &&
+       a.wakeKind != "smalltalk" && a.wakeKind != "herald" && a.wakeKind != "concert") {
+      error = "Activity '" + id + "' has unsupported wake_kind '" + a.wakeKind + "'";
+      return false;
+      }
+    if(!a.pointForm.empty() &&
+       a.pointForm != "guard" && a.pointForm != "campfire" && a.pointForm != "arms_crossed" &&
+       a.pointForm != "waypoint" && a.pointForm != "pee") {
+      error = "Activity '" + id + "' has unsupported point_form '" + a.pointForm + "'";
+      return false;
+      }
+    if(a.minStateTime < 0) {
+      error = "Activity '" + id + "' min_state_time must be >= 0";
+      return false;
+      }
+    if(a.monsterWindowStartAivar != -1 &&
+       (a.monsterWindowStartAivar < 0 || a.monsterWindowStartAivar >= 100)) {
+      error = "Activity '" + id + "' monster_window_start_aivar out of range [0, 100): " +
+              std::to_string(a.monsterWindowStartAivar);
+      return false;
+      }
+    if(a.monsterWindowEndAivar != -1 &&
+       (a.monsterWindowEndAivar < 0 || a.monsterWindowEndAivar >= 100)) {
+      error = "Activity '" + id + "' monster_window_end_aivar out of range [0, 100): " +
+              std::to_string(a.monsterWindowEndAivar);
+      return false;
+      }
+    }
+
   return true;
   }
 
@@ -702,7 +844,88 @@ void ContentRegistry::clearDomains() {
   placementsById.clear();
   routinesById.clear();
   activitiesById.clear();
+  schemeBodystateMap.clear();
+  perceptionRangeMap.clear();
   stringsById.clear();
   }
+
+namespace detail {
+
+bool applyActivityExtendedField(ActivityDef& a, std::string_view k, std::string_view /*op*/,
+                                const void* jsonValPtr, std::string& error) {
+  const auto& val = *static_cast<const rapidjson::Value*>(jsonValPtr);
+  auto reqInt = [&](int32_t& dst) -> bool {
+    if(!val.IsInt()) { error = "Activity patch '" + std::string(k) + "' expects integer"; return false; }
+    dst = val.GetInt();
+    return true;
+    };
+  auto reqBool = [&](bool& dst) -> bool {
+    if(!val.IsBool()) { error = "Activity patch '" + std::string(k) + "' expects boolean"; return false; }
+    dst = val.GetBool();
+    return true;
+    };
+  auto reqStr = [&](std::string& dst) -> bool {
+    if(!val.IsString()) { error = "Activity patch '" + std::string(k) + "' expects string"; return false; }
+    dst.assign(val.GetString(), val.GetStringLength());
+    return true;
+    };
+
+  if(k == "use_state")                  return reqInt(a.useState);
+  if(k == "leave_state")                return reqInt(a.leaveState);
+  if(k == "loop_result")                return reqInt(a.loopResult);
+  if(k == "skip_approach_when_busy")    return reqBool(a.skipApproachWhenBusy);
+  if(k == "required_item")              return reqStr(a.requiredItem);
+  if(k == "equip_item")                 return reqBool(a.equipItem);
+  if(k == "item_end_action")            return reqStr(a.itemEndAction);
+  if(k == "end_item")                   return reqStr(a.endItem);
+  if(k == "roll_range")                 return reqInt(a.rollRange);
+  if(k == "roll_variable")              return reqStr(a.rollVariable);
+  if(k == "gesture_thresholds") {
+    if(!val.IsArray()) { error = "Activity patch 'gesture_thresholds' expects int array"; return false; }
+    a.gestureThresholds.clear();
+    for(const auto& x : val.GetArray()) {
+      if(!x.IsInt()) { error = "Activity patch 'gesture_thresholds' element must be int"; return false; }
+      a.gestureThresholds.push_back(x.GetInt());
+      }
+    return true;
+    }
+  if(k == "point_form")                 return reqStr(a.pointForm);
+  if(k == "enter_animation")            return reqStr(a.enterAnimation);
+  if(k == "leave_animation")            return reqStr(a.leaveAnimation);
+  if(k == "leave_body_state")           return reqInt(a.leaveBodyState);
+  if(k == "initial_stage")              return reqInt(a.initialStage);
+  if(k == "walking_stage")              return reqInt(a.walkingStage);
+  if(k == "arrived_stage")              return reqInt(a.arrivedStage);
+  if(k == "pose_stage")                 return reqInt(a.poseStage);
+  if(k == "gesture_reset_timers") {
+    if(!val.IsArray()) { error = "Activity patch 'gesture_reset_timers' expects bool array"; return false; }
+    a.gestureResetTimers.clear();
+    for(const auto& x : val.GetArray()) {
+      if(!x.IsBool()) { error = "Activity patch 'gesture_reset_timers' element must be bool"; return false; }
+      a.gestureResetTimers.push_back(x.GetBool());
+      }
+    return true;
+    }
+  if(k == "portal_event_function")      return reqStr(a.portalEventFunction);
+  if(k == "portal_excluded_guild")      return reqInt(a.portalExcludedGuild);
+  if(k == "portal_trigger_roll")        return reqInt(a.portalTriggerRoll);
+  if(k == "portal_roll_range")          return reqInt(a.portalRollRange);
+  if(k == "portal_raven_dead")          return reqInt(a.portalRavenDead);
+  if(k == "portal_world")               return reqInt(a.portalWorld);
+  if(k == "min_state_time") {
+    int32_t v = 0;
+    if(!reqInt(v)) return false;
+    a.minStateTime = std::max(0, v);
+    return true;
+    }
+  if(k == "wake_kind")                  return reqStr(a.wakeKind);
+  if(k == "monster_window_start_aivar") return reqInt(a.monsterWindowStartAivar);
+  if(k == "monster_window_end_aivar")   return reqInt(a.monsterWindowEndAivar);
+  if(k == "on_enter_hook")              return reqStr(a.onEnterHook);
+  if(k == "on_exit_hook")               return reqStr(a.onExitHook);
+  return false;
+  }
+
+} // namespace detail
 
 } // namespace modkit

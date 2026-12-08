@@ -68,6 +68,7 @@ class GameRules {
     virtual void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) = 0;
     virtual bool routineTimerDue(const Npc&, ScriptFn) const { return true; }
     virtual std::optional<gtime> monsterRoutineWindowEnd(const Npc&, ScriptFn, gtime) const { return {}; }
+    virtual bool exchangeNpcRoutine(Npc&, std::string_view) { return false; }
     virtual void invokeItem(Npc* npc, ScriptFn fn) = 0;
     virtual void onUseItem(Npc&, Item&) {}
     virtual void onEquipItem(Npc&, Item&, bool /*equip*/) {}

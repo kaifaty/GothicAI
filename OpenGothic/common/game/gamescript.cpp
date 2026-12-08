@@ -1126,6 +1126,23 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
     }
 
   const auto id = uint32_t(fn.ptr);
+  if(npc!=nullptr && modRoutineRuntime.hasRoutine(fn)) {
+    modRoutineRuntime.applyRoutineToNpc(world(),*npc,fn);
+    return 0;
+    }
+  if(npc!=nullptr && modRoutineRuntime.hasPhase(fn)) {
+    modkit::RpgRoutineRuntime::RunCallbacks cb;
+    cb.perceptionHelper = [this,npc](std::string_view) {
+      setPerceptionPreset(true,std::static_pointer_cast<daedalus::INpc>(npc->handlePtr()));
+      };
+    cb.createItem = [this,npc](int32_t item) {
+      if(item>0)
+        storeItem(npc->addItem(uint32_t(item),1));
+      };
+    cb.onEnter = routineEnterFn;
+    cb.onExit  = routineExitFn;
+    return modRoutineRuntime.runPhase(world(),*npc,fn,cb);
+    }
   if(const auto prepared = routineDefinitions.routines.find(id); prepared!=routineDefinitions.routines.end()) {
     NpcActivityProbe::Phase phase(npc,prepared->second.name);
     phase.fromRecord();
@@ -1137,6 +1154,61 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
   ScopeVar target(storyActorSlot("OTHER"),other!=nullptr ? other->handlePtr() : nullptr);
   ScopeVar witness(storyActorSlot("VICTIM"),victim!=nullptr ? victim->handlePtr() : nullptr);
   const auto name = storyProgramName(id);
+  ScriptFn exitNextFn;
+  if(npc!=nullptr && (bool(routineEnterFn) || bool(routineExitFn))) {
+    auto lowerCanonical = [](std::string_view upper) {
+      std::string s("base_gothic:");
+      s.reserve(s.size() + upper.size());
+      for(char c : upper)
+        s.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+      return s;
+      };
+    const bool isEndName  = name.starts_with("ZS_") && name.ends_with("_END") && name.size() > 4;
+    const bool isLoopName = name.starts_with("ZS_") && name.ends_with("_LOOP") && name.size() > 5;
+    std::string_view exitStateUpper;
+    if(const auto curIni = npc->currentState(); curIni.isValid()) {
+      if(const auto stIt = aiStates.find(uint32_t(curIni.ptr));
+         stIt != aiStates.end() && stIt->second.funcEnd == id && !stIt->second.mname.empty())
+        exitStateUpper = stIt->second.mname;
+      }
+    if(exitStateUpper.empty() && isEndName)
+      exitStateUpper = name.substr(0, name.size() - 4);
+
+    if(!exitStateUpper.empty()) {
+      if(bool(routineExitFn)) {
+        modkit::RoutineLifecycleHookInput in;
+        in.entity    = npc->entityId();
+        in.npcSymbol = std::string(world().npcSymbolName(npc));
+        in.stateId   = lowerCanonical(exitStateUpper);
+        in.waypoint  = npc->handle().wp;
+        const auto t = world().time();
+        in.hour      = int32_t(t.hour());
+        in.minute    = int32_t(t.minute());
+        const auto res = routineExitFn(in);
+        if(!res.nextState.empty())
+          exitNextFn = findFunction(res.nextState);
+        }
+      } else if(!isLoopName && bool(routineEnterFn) && name.starts_with("ZS_") && aiStates.contains(id)) {
+      modkit::RoutineLifecycleHookInput in;
+      in.entity    = npc->entityId();
+      in.npcSymbol = std::string(world().npcSymbolName(npc));
+      in.stateId   = lowerCanonical(name);
+      in.waypoint  = npc->handle().wp;
+      const auto t = world().time();
+      in.hour      = int32_t(t.hour());
+      in.minute    = int32_t(t.minute());
+      const auto res = routineEnterFn(in);
+      if(!res.nextState.empty()) {
+        const ScriptFn nextFn = findFunction(res.nextState);
+        if(nextFn.isValid() && nextFn != fn) {
+          npc->startState(nextFn, npc->handle().wp, npc->aiState.eTime, false);
+          return 0;
+          }
+        }
+      if(res.cancel)
+        return -1;
+      }
+    }
   NpcActivityProbe::Phase phase(npc,name);
   if(npc!=nullptr &&
      (invokeActivity(*npc,id,phase) || invokeNativeRoutine(*npc,id,name,phase))) {
@@ -1158,6 +1230,8 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
   if(npc!=nullptr && other!=nullptr)
     if(auto* updated = dynamic_cast<NpcInstance*>(storyActorSlot("OTHER").get()); updated!=nullptr && updated!=&other->handle())
       npc->setOther(findNpc(updated));
+  if(npc != nullptr && exitNextFn.isValid())
+    npc->aiPush(AiQueue::aiStartState(exitNextFn, 0, nullptr, nullptr, npc->handle().wp));
   return phase.result;
   }
 
@@ -1452,6 +1526,11 @@ BodyState GameScript::schemeToBodystate(std::string_view sc) {
     return BS_CLIMB;
   if(searchSchemeInList(sc,mobNotInterruptableSchemes))
     return BS_MOBINTERACT;
+  if(!owner.contentRegistry().schemeBodystates().empty()) {
+    const auto bs = modRoutineRuntime.schemeToBodystate(sc);
+    if(bs != BS_MOBINTERACT_INTERRUPT)
+      return bs;
+    }
   return BS_MOBINTERACT_INTERRUPT;
   }
 

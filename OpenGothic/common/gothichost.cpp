@@ -144,8 +144,8 @@ void Gothic::syncModQuest(GameSession& session, const modkit::QuestRuntimeState&
   }
 
 bool Gothic::setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) {
-  if(auto* sc = session.script())
-    return sc->exchangeNpcRoutine(npc, routineName);
+  if(auto* r = session.rules())
+    return r->exchangeNpcRoutine(npc, routineName);
   return false;
   }
 
