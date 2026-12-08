@@ -170,6 +170,8 @@ class ModGameRules final : public GameRules {
     void startupFloorBeforeKeep(Npc& npc) override;
     std::array<int32_t, 3> storyNpcTypes() override;
     size_t scriptStatePayloadSize() const override;
+    void saveEffectState(Serialize& fout) const;
+    void loadEffectState(Serialize& fin);
 
   private:
     static constexpr uint32_t kPlayerSymbolId = 1u;

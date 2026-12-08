@@ -782,8 +782,14 @@ const SpellRecord& GameScript::spellDesc(int32_t splId) {
   }
 
 const VisualFx* GameScript::spellVfx(int32_t splId) {
-  if(const auto* vfx = modkit::SpellRuntime::spellVfx(splId, activeSpellRegistry()))
-    return vfx;
+  if(const auto* def = owner.contentRegistry().findSpellByRuntimeId(splId)) {
+    if(const auto* vfx = modkit::SpellRuntime::spellVfx(splId, activeSpellRegistry()))
+      return vfx;
+    if(def->runtimeId >= modkit::ContentRegistry::ModSpellIdBase || def->ownerMod != "base_gothic")
+      return nullptr;
+    }
+  if(splId < 0 || size_t(splId) >= spellFxInstanceNames.size())
+    return nullptr;
   auto& tag = spellFxInstanceNames.at(uint16_t(splId));
   string_frm name("spellFX_",tag);
   return Gothic::inst().loadVisualFx(name);

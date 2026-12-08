@@ -925,6 +925,7 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       { "id": "rpg_game:rune_lantern",   "name": "Rune Lantern",   "category": "rune", "base_value": 50, "spell": 1006 },
       { "id": "rpg_game:rune_dread",     "name": "Rune Dread",     "category": "rune", "base_value": 50, "spell": 1007 },
       { "id": "rpg_game:rune_curse",     "name": "Rune Curse",     "category": "rune", "base_value": 50, "spell": 1008 },
+      { "id": "rpg_game:rune_curse_bolt","name": "Rune Curse Bolt","category": "rune", "base_value": 50, "spell": 1009 },
       { "id": "rpg_game:tx_frost_orb",   "name": "Frost Orb",      "category": "potion", "base_value": 10 }
     ]
   })JSON");
@@ -1014,6 +1015,14 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
         "effect_kind": "status",
         "victim_status": "rpg_game:frost_aura",
         "collision": { "exclude_guilds": [31], "dont_kill": true }
+      },
+      {
+        "id": "rpg_game:curse_bolt",
+        "name": "Curse Bolt",
+        "cost_mana": 15,
+        "target_collect_algo": 4,
+        "effect_kind": "status",
+        "victim_status": "rpg_game:frost_aura"
       }
     ]
   })JSON");
@@ -1287,14 +1296,44 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       }
   }
 
-  // charge_step
-  (void)prepRune("rpg_game:rune_charge", chargeDef->runtimeId);
+  // charge_step (Codex R1 #3: verify final step deducted on executeCast for both L1 and L2)
+  Item* chargeIt = prepRune("rpg_game:rune_charge", chargeDef->runtimeId);
   const int32_t manaBeforeCharge = player->attribute(ATR_MANA);
   CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_STATUS_CANINVEST_NO_MANADEC);
   CHECK(player->attribute(ATR_MANA) == manaBeforeCharge);
-  CHECK(rules->invokeMana(*player, targetNpc, 11) == SPL_NEXTLEVEL);
+  CHECK(rules->invokeManaRelease(*player, targetNpc, 1) == SPL_SENDCAST);
+  rules->invokeSpell(*player, targetNpc, *chargeIt);
   CHECK(player->attribute(ATR_MANA) == manaBeforeCharge - 10);
+
+  player->changeAttribute(ATR_MANA, 100, false);
+  const int32_t manaBeforeCharge2 = player->attribute(ATR_MANA);
+  CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_STATUS_CANINVEST_NO_MANADEC);
+  CHECK(player->attribute(ATR_MANA) == manaBeforeCharge2);
+  CHECK(rules->invokeMana(*player, targetNpc, 11) == SPL_NEXTLEVEL);
+  CHECK(player->attribute(ATR_MANA) == manaBeforeCharge2 - 10);
   CHECK(rules->invokeManaRelease(*player, targetNpc, 11) == SPL_SENDCAST);
+  rules->invokeSpell(*player, targetNpc, *chargeIt);
+  CHECK(player->attribute(ATR_MANA) == manaBeforeCharge2 - 20);
+
+  // Projectile effect_kind="status" must NOT apply victim_status on executeCast (Codex R1 #4: defer to collision)
+  const auto* curseBoltDef = reg.findSpell("rpg_game:curse_bolt");
+  CHECK(curseBoltDef != nullptr);
+  if(curseBoltDef != nullptr) {
+    targetNpc->handle().guild = 8; // non-immune
+    Item* curseBoltIt = prepRune("rpg_game:rune_curse_bolt", curseBoltDef->runtimeId);
+    CHECK(curseBoltIt != nullptr && curseBoltIt->isSpellShoot());
+    CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
+    rules->invokeSpell(*player, targetNpc, *curseBoltIt);
+    CHECK(!world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
+    }
+
+  // Equip armor + belt set before save to verify standalone intFlags persist across save/load (Codex R1 #2)
+  const int32_t edgeBeforeSetSave  = player->protection(PROT_EDGE);
+  const int32_t bluntBeforeSetSave = player->protection(PROT_BLUNT);
+  player->useItem(armId, Item::NSLOT, true);
+  player->useItem(beltId, Item::NSLOT, true);
+  CHECK(player->protection(PROT_EDGE)  == edgeBeforeSetSave + 12);
+  CHECK(player->protection(PROT_BLUNT) == bluntBeforeSetSave + 4);
 
   // Re-apply frost_aura & test standalone v59 save/load round-trip
   world->statuses().apply(player, "rpg_game:frost_aura", world->tickCount(), player);
@@ -1317,6 +1356,19 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     CHECK(reloaded->world() != nullptr && reloaded->player() != nullptr);
     CHECK(reloaded->world()->statuses().hasStatus(reloaded->player(), "rpg_game:frost_aura"));
     CHECK((reloaded->world()->statuses().controlFlags(reloaded->player()) & StatusControlFlag::Freeze) != 0u);
+
+    // Codex R1 #2: unequipping guard_belt after reload must remove both base blunt (+4) and set edge (+12)
+    const auto rBeltOpt = reloaded->contentRegistry().runtimeIdOfItem("rpg_game:guard_belt");
+    const auto rArmOpt  = reloaded->contentRegistry().runtimeIdOfItem("rpg_game:guard_armor");
+    CHECK(rBeltOpt && rArmOpt);
+    if(rBeltOpt && rArmOpt) {
+      CHECK(reloaded->player()->protection(PROT_EDGE)  == edgeBeforeSetSave + 12);
+      CHECK(reloaded->player()->protection(PROT_BLUNT) == bluntBeforeSetSave + 4);
+      reloaded->player()->unequipItem(*rBeltOpt);
+      CHECK(reloaded->player()->protection(PROT_EDGE)  == edgeBeforeSetSave);
+      CHECK(reloaded->player()->protection(PROT_BLUNT) == bluntBeforeSetSave);
+      reloaded->player()->unequipItem(*rArmOpt);
+      }
 
     // Regression: standalone GameSession::initMods() document wiring fires Gothic::inst().onShowDocument without manual setDocumentSink
     struct DocSignalSpy final {
@@ -1366,8 +1418,33 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
     "version": "1.0.0",
     "sdk_api": "^2.0",
     "dependencies": ["base_gothic"],
+    "data": ["data/spells.json", "data/items.json"],
     "patches": ["patches/m5a_overrides.json"],
     "scripts": ["scripts/items.luau", "scripts/spells.luau"]
+  })JSON");
+
+  writeTextFile(modDir / "data" / "spells.json", R"JSON({
+    "spells": [
+      {
+        "id": "m5a_user_mod:novfx_spell",
+        "name": "NoVfxSpell",
+        "cost_mana": 5,
+        "damage": 10,
+        "effect_kind": "damage"
+      }
+    ]
+  })JSON");
+
+  writeTextFile(modDir / "data" / "items.json", R"JSON({
+    "items": [
+      {
+        "id": "m5a_user_mod:itru_novfx",
+        "name": "No VFX Rune",
+        "category": "rune",
+        "base_value": 10,
+        "spell": 1000
+      }
+    ]
   })JSON");
 
   writeTextFile(modDir / "patches" / "m5a_overrides.json", R"JSON({
@@ -1469,6 +1546,13 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
       end
       return { status = "cast", mana_cost = 7 }
     end)
+
+    hooks.register("spell.execute", "base_gothic:spell_chargefireball", function(ctx)
+      world.transaction(function(tx)
+        tx:set_state("chargefb_exec_level", ctx.spell_level)
+      end)
+      return true
+    end)
   )LUAU");
 
   const std::string g2Str   = gothicDir.string();
@@ -1517,9 +1601,20 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
     CHECK(st.enabled);
     CHECK(st.faultCount == 0u);
     }
-  CHECK(reg.itemCount() == 897u);
-  CHECK(reg.spellCount() >= 89u);
+  CHECK(reg.itemCount() == 898u);
+  CHECK(reg.spellCount() >= 90u);
   CHECK(reg.statusEffectCount() >= 11u);
+
+  // Codex R1 #1 (P1): Mod spell without resolvable VFX must return nullptr (never throw out_of_range on stock array)
+  const auto* noVfxDef = reg.findSpell("m5a_user_mod:novfx_spell");
+  const auto  noVfxRuneOpt = reg.runtimeIdOfItem("m5a_user_mod:itru_novfx");
+  CHECK(noVfxDef != nullptr && noVfxDef->runtimeId >= modkit::ContentRegistry::ModSpellIdBase && noVfxRuneOpt.has_value());
+  if(noVfxDef != nullptr && noVfxRuneOpt.has_value()) {
+    CHECK(rules->spellVfx(noVfxDef->runtimeId) == nullptr);
+    player->addItem(*noVfxRuneOpt, 1u);
+    player->useItem(*noVfxRuneOpt, Item::NSLOT, true); // triggers Inventory::updateRuneView() -> spellVfx()
+    player->unequipItem(*noVfxRuneOpt);
+    }
 
   // 2. Stock item overrides (0 C++ edits) verified live on Npc + Inventory
   const auto hp01IdOpt   = reg.runtimeIdOfItem("base_gothic:itpo_health_01");
@@ -1699,6 +1794,38 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
       session->tick(50);
       }
     CHECK(std::hypot(player->position().x - xPos.x, player->position().z - xPos.z) < 250.f);
+    }
+
+  // Codex R1 #5: Charged spell emitted via tickCast (CS_Emit_*) must preserve spell_level >= 2 in spell.execute hook
+  const auto* cfbDef     = reg.findSpell("base_gothic:spell_chargefireball");
+  const auto  cfbRuneOpt = reg.runtimeIdOfItem("base_gothic:itru_chargefireball");
+  CHECK(cfbDef != nullptr && cfbRuneOpt.has_value());
+  if(cfbDef != nullptr && cfbRuneOpt.has_value()) {
+    player->changeAttribute(ATR_MANAMAX, 400, false);
+    player->changeAttribute(ATR_MANA, 400, false);
+    player->clearAiQueue();
+    player->closeWeapon(true);
+    player->setAnim(Npc::Anim::Idle);
+    player->addItem(*cfbRuneOpt, 1u);
+    CHECK(player->drawSpell(cfbDef->runtimeId));
+    for(int t = 0; t < 30; ++t) {
+      session->updateAnimation(50);
+      session->tick(50);
+      }
+    CHECK(player->beginCastSpell() == Npc::BC_Invest);
+    for(int t = 0; t < 160 && player->activeSpellLevel() < 2; ++t) {
+      session->updateAnimation(50);
+      session->tick(50);
+      }
+    CHECK(player->activeSpellLevel() >= 2);
+    const int32_t chargedLvl = player->activeSpellLevel();
+    player->endCastSpell(true);
+    for(int t = 0; t < 120 && !host.stateStore().get("m5a_user_mod", "chargefb_exec_level").has_value(); ++t) {
+      session->updateAnimation(50);
+      session->tick(50);
+      }
+    CHECK(host.stateStore().get("m5a_user_mod", "chargefb_exec_level") ==
+          std::optional<modkit::ItemPropValue>(int64_t(chargedLvl)));
     }
 
   // Live "item.use_effect" hook on unpatched stock itemUsePrograms item (base_gothic:itse_goldpocket25)

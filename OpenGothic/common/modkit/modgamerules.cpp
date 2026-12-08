@@ -791,5 +791,11 @@ void ModGameRules::startupFloorBeforeResetMove(Npc&, const Tempest::Vec3&) {}
 void ModGameRules::startupFloorBeforeKeep(Npc&) {}
 std::array<int32_t, 3> ModGameRules::storyNpcTypes() { return {0, 0, 0}; }
 size_t ModGameRules::scriptStatePayloadSize() const { return 0; }
+void ModGameRules::saveEffectState(Serialize& fout) const {
+  itemRuntime.save(fout);
+  }
+void ModGameRules::loadEffectState(Serialize& fin) {
+  itemRuntime.load(fin);
+  }
 
 } // namespace modkit

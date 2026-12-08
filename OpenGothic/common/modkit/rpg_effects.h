@@ -15,6 +15,7 @@
 
 class Item;
 class Npc;
+class Serialize;
 class VisualFx;
 class World;
 
@@ -27,12 +28,13 @@ using MapSink            = std::function<int32_t(Npc& player, const ItemArchetyp
 using PrintScreenHandler = std::function<bool(std::string_view, int32_t, int32_t, std::string_view, int32_t)>;
 
 struct RpgEffectEnv final {
-  const ContentRegistry* registry     = nullptr;
-  ModHost*               modHost      = nullptr;
-  IScriptSymbolBridge*   symbolBridge = nullptr;
+  const ContentRegistry* registry        = nullptr;
+  ModHost*               modHost         = nullptr;
+  IScriptSymbolBridge*   symbolBridge    = nullptr;
   DocumentSink           documentSink;
   MapSink                mapSink;
   PrintScreenHandler     printScreenHandler;
+  bool                   manaAlreadyPaid = false;
   };
 
 // Shared RPG execution runtime for item use, equipment changes, armor/artifact sets,
@@ -40,6 +42,8 @@ struct RpgEffectEnv final {
 class ItemEffectRuntime final {
   public:
     void reset();
+    void save(Serialize& fout) const;
+    void load(Serialize& fin);
 
     int32_t getFlag(const IScriptSymbolBridge* bridge, std::string_view key, int32_t fallback = 0) const;
     void    setFlag(IScriptSymbolBridge* bridge, std::string_view key, int32_t value);

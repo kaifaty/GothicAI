@@ -399,6 +399,11 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     vm->loadBennetProgress(fin);
     }
 
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(fin.setEntry("game/mod-effect-flags"))
+      mr->loadEffectState(fin);
+    }
+
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
 
@@ -485,6 +490,10 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
     vm->saveVar(fout);
     fout.setEntry("game/bennet");
     vm->saveBennetProgress(fout);
+    }
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    fout.setEntry("game/mod-effect-flags");
+    mr->saveEffectState(fout);
     }
   if(auto& fn = Gothic::inst().saveExtFn)
     fn(fout);

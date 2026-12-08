@@ -1,7 +1,8 @@
 #include "rpg_effects.h"
 
-#include "game/rpgvocabulary.h"
 #include "game/gamerules.h"
+#include "game/rpgvocabulary.h"
+#include "game/serialize.h"
 #include "gameservices.h"
 #include "graphics/visualfx.h"
 #include "modhost.h"
@@ -361,6 +362,28 @@ void wireEffectAdapter(RealWorldAdapter& adapter, Npc& actor, const RpgEffectEnv
 
 void ItemEffectRuntime::reset() {
   intFlags.clear();
+  }
+
+void ItemEffectRuntime::save(Serialize& fout) const {
+  std::vector<std::pair<std::string, int32_t>> entries(intFlags.begin(), intFlags.end());
+  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+    return a.first < b.first;
+    });
+  fout.write(uint32_t(entries.size()));
+  for(const auto& [k, v] : entries)
+    fout.write(k, v);
+  }
+
+void ItemEffectRuntime::load(Serialize& fin) {
+  intFlags.clear();
+  uint32_t count = 0;
+  fin.read(count);
+  for(uint32_t i = 0; i < count; ++i) {
+    std::string key;
+    int32_t     val = 0;
+    fin.read(key, val);
+    intFlags[normalizeKey(key)] = val;
+    }
   }
 
 std::string ItemEffectRuntime::normalizeKey(std::string_view key) {
@@ -1342,6 +1365,16 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
   const bool isScroll = item.isSpell();
   const int32_t castLvl = std::max<int32_t>(1, npc.activeSpellLevel());
 
+  // Charge-step spells defer the final step payment from evaluateMana/release to cast commit,
+  // matching G2 Spell_Cast_* accounting (including AI casters that bypass invokeManaRelease).
+  if(!env.manaAlreadyPaid && (def->isCharge || def->paymentMode == "charge_step") &&
+     !(env.modHost != nullptr && env.modHost->hasSpellManaHook(def->id))) {
+    const int32_t step = resolveSpellStepCost(*def);
+    const int32_t spend = std::min(step, std::max<int32_t>(0, npc.attribute(ATR_MANA)));
+    if(spend > 0)
+      npc.changeAttribute(ATR_MANA, -spend, false);
+    }
+
   // Optional spell.execute Luau hook (<= 2.0 ms).
   if(env.modHost != nullptr && env.modHost->hasSpellExecuteHook(def->id)) {
     RealWorldAdapter adapter(wrld);
@@ -1432,7 +1465,7 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       if(statusTarget != nullptr)
         applyStatusIfAllowed(statusTarget, &npc, def->applyStatus);
       }
-    if(!def->victimStatus.empty() && target != nullptr) {
+    if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr) {
       const bool prepayDown = (def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state") &&
                               target->isDown();
       if(!prepayDown)

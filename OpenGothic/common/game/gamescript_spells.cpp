@@ -672,7 +672,9 @@ void GameScript::executeG2SpellCast(Npc& npc, Npc* target, Item& item) {
           ++selection;
         }
       }
-    modkit::SpellRuntime::executeCast(npc, target, item, makeEffectEnv(false));
+    auto env = makeEffectEnv(false);
+    env.manaAlreadyPaid = isStockSpell;
+    modkit::SpellRuntime::executeCast(npc, target, item, env);
     return;
     }
 

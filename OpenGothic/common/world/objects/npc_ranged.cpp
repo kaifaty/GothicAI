@@ -339,6 +339,8 @@ void Npc::setActiveSpellInfo(int32_t info) {
   }
 
 int32_t Npc::activeSpellLevel() const {
+  if(CS_Emit_0<=castLevel && castLevel<=CS_Emit_Last)
+    return int(castLevel)-int(CS_Emit_0)+1;
   if(CS_Cast_0<=castLevel && castLevel<=CS_Cast_Last)
     return int(castLevel)-int(CS_Cast_0)+1;
   if(CS_Invest_0<=castLevel && castLevel<=CS_Invest_Last)
