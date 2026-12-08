@@ -7,23 +7,25 @@
 #include "common.glsl"
 #include "scene.glsl"
 
-// Permutation capability flags (Nanite Phase 5.2 + 5.4):
+// Permutation capability flags (Nanite Phase 5.2 + 5.4 + 6.1):
 //   - VIS_RESOLVE_LIGHT     (Bin 0): plain rigid objects & architectural landscape (no disp/tree/pom/antitile/proj/emissive/natural-landscape)
 //   - VIS_RESOLVE_HEAVY     (Bin 1): complex objects & architectural landscape (disp/tree/pom/antitile/proj/emissive/foliage/crown/SSS; no natural-landscape)
 //   - VIS_RESOLVE_LANDSCAPE (Bin 2): natural terrain landscape only (landscape_blend + grass_ground/track; no obj/disp/tree/pom/antitile/proj/motion)
+//   - VIS_RESOLVE_FOLIAGE   (Bin 3): rigged tree wind, foliage translucency, crown, SSS & AlphaTest (no disp/pom/antitile/proj/emissive/natural-landscape)
 //   - (none defined)        (fullscreen fallback when OPENGOTHIC_VIS_TILE_BINNING=0): all features enabled
 #if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE)
-#define VIS_HAS_OBJ_HEAVY 1
+#define VIS_HAS_TREE_DEFORM 1
 #endif
-#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_HEAVY)
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_FOLIAGE)
+#define VIS_HAS_OBJ_HEAVY 1
+#define VIS_HAS_SURFACE_MAPS 1
+#endif
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_HEAVY) && !defined(VIS_RESOLVE_FOLIAGE)
 #define VIS_HAS_LANDSCAPE_BLEND 1
 #define VIS_HAS_GRASS 1
 #endif
 #if !defined(VIS_RESOLVE_LANDSCAPE)
 #define VIS_HAS_OBJECTS 1
-#endif
-#if defined(VIS_HAS_OBJ_HEAVY)
-#define VIS_HAS_SURFACE_MAPS 1
 #endif
 
 // Bindings for Deferred Visibility Buffer Material Resolve (Step 2.1, 5.2, 5.4).
@@ -54,7 +56,7 @@ layout(binding = 12, std430) readonly buffer   VisSwId32Buf    { uint      visSw
 #else
 layout(binding = 10, std430) readonly buffer  VisBuf64Raw     { uvec2     visBuf64[];         };
 #endif
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
 layout(binding = 14, std430) readonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[];     };
 layout(binding = 15, std430) readonly buffer  TreePoseBuf     { vec4      treePosesRaw[];     };
 #endif
@@ -93,7 +95,7 @@ struct Vertex {
 #define T_OBJ 1
 #define BINDLESS 1
 #include "materials/cluster_page_decode.glsl"
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
 #define VIS_TREE_HAS_POSE_BUFFERS 1
 #include "materials/vis_tree_deform.glsl"
 #include "lighting/crown_light.glsl"
@@ -437,7 +439,7 @@ void main() {
 #endif
 
   const uvec4 cl = isDisplaced ? uvec4(0u) : visPayload[visClusterIdx];
-#if defined(VIS_RESOLVE_LANDSCAPE) || defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_HEAVY)
+#if defined(VIS_RESOLVE_LANDSCAPE) || defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_HEAVY) || defined(VIS_RESOLVE_FOLIAGE)
   bool isNaturalLandscape = false;
   if(!isDisplaced && cl.x == 0xFFFFFFFFu) {
     const Bucket bChk = bucket[cl.z];
@@ -449,6 +451,8 @@ void main() {
 #if defined(VIS_RESOLVE_LANDSCAPE)
   pixelActive = isNaturalLandscape;
 #elif defined(VIS_RESOLVE_LIGHT)
+  pixelActive = !isDisplaced && !isNaturalLandscape;
+#elif defined(VIS_RESOLVE_FOLIAGE)
   pixelActive = !isDisplaced && !isNaturalLandscape;
 #elif defined(VIS_RESOLVE_HEAVY)
   pixelActive = isDisplaced || !isNaturalLandscape;
@@ -465,11 +469,11 @@ void main() {
   clusterLevel              = (clAct.w & 0xFFu); // non-zero only when OPENGOTHIC_CLUSTER_LOD=levels
 
   const uvec3 tri = pagedProcessPrimitive(pagedMeshletId, primId);
-#if !defined(VIS_HAS_OBJ_HEAVY)
+#if !defined(VIS_HAS_TREE_DEFORM)
   Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
   Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
   Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
-#elif defined(MATERIAL_MAPS)
+#elif defined(MATERIAL_MAPS) && defined(VIS_HAS_OBJ_HEAVY)
   const uint rigPoseRef = (clAct.w >> 8u);
   uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
   const Bucket bMeta = bucket[bucketId];
@@ -510,7 +514,7 @@ void main() {
   const bool hasInst = false;
 #endif
 
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
   const vec3 restPos0 = v0.pos;
   const vec3 restPos1 = v1.pos;
   const vec3 restPos2 = v2.pos;
@@ -542,7 +546,7 @@ void main() {
   vec3 p2 = v2.pos;
 #endif
 
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
   if(hasInst && (bMeta.flags & BK_CROWN) != 0u) {
     float open0 = unpackUnorm4x8(v0.color).a;
     float open1 = unpackUnorm4x8(v1.color).a;
@@ -576,7 +580,7 @@ void main() {
   vec3 d1Prev = vec3(0.0);
   vec3 d2Prev = vec3(0.0);
   if(scene.motionVectors != 0u && hasInst) {
-#if !defined(VIS_HAS_OBJ_HEAVY)
+#if !defined(VIS_HAS_TREE_DEFORM)
     d0Prev = (prevMat - mat) * vec4(v0.pos, 1.0);
     d1Prev = (prevMat - mat) * vec4(v1.pos, 1.0);
     d2Prev = (prevMat - mat) * vec4(v2.pos, 1.0);
@@ -871,6 +875,26 @@ void main() {
       shadedNormal = decodeNormal(outNormal);
       applySpecAa = true;
       }
+#if defined(VIS_HAS_TREE_DEFORM)
+    if((bFlagsLight & BK_FOLIAGE) != 0u) {
+      const uint  fBits   = bucket[bucketId].foliage;
+      const bool  autoFol = (fBits >> 24u) == FoliageAnchorAuto;
+      const float through = (!autoFol || (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) ? foliageTranslucency(fBits) : 0.0;
+      if(through > 0.0) {
+        outOrm.b     = through;
+        outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
+        }
+      }
+    if((bFlagsLight & BK_CROWN) != 0u) {
+      const float openness = crownOpenness(normal);
+      if((scene.viewFlags & VF_CROWN_MASK) != 0u) {
+        outDiffuse.rgb = crownMask(openness, outOrm.b);
+        } else if(outOrm.a > 0.5) {
+        outOrm.a     = gbufCrownShadeCode(crownShade(openness));
+        outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufCrownBit) / 255.0;
+        }
+      }
+#endif
     }
 #if defined(VIS_HAS_GRASS)
   if(isLandscape) {
@@ -1033,7 +1057,7 @@ void main() {
   if(isLandscape)
     applyLandscapeBlend(bucketId, pos, normal, dpdx, dpdy, uv, duvdx, duvdy, outDiffuse, outNormal);
 #endif
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
   if((bucket[bucketId].flags & BK_FOLIAGE) != 0u && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) {
     if(foliageTranslucency(bucket[bucketId].foliage) > 0.0)
       outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
@@ -1041,7 +1065,7 @@ void main() {
 #endif
 #endif
 
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
   if((bucket[bucketId].flags & BK_SSS) != 0u)
     outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufSkinBits) / 255.0;
 #endif
