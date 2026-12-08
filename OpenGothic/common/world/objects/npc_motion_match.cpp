@@ -299,8 +299,10 @@ void Npc::deactivateMotionMatch(bool immediate) {
   motionMatch->wishMoving = false;
   motionMatch->wishYawRateRadS = 0.f;
   motionMatch->lastStep = {};
-  if(auto* xp = visual.xsomaPose())
-    xp->beginReturnToLayer2B(owner.tickCount(), immediate);
+  if(auto* xp = visual.xsomaPose()) {
+    if(immediate || !mvAlgo.isTraversalActive())
+      xp->beginReturnToLayer2B(owner.tickCount(), immediate);
+    }
   }
 
 void Npc::applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeInput,
@@ -381,6 +383,8 @@ void Npc::applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeI
 
 bool Npc::updateMotionMatchVisual(uint64_t dt, bool force) {
   (void)force;
+  if(updateTraversalXsomaVisual(owner.tickCount()))
+    return true;
   if(!isFreeLocomotionForMotionMatch()) {
     if(motionMatch && motionMatch->active)
       deactivateMotionMatch(ragdoll != nullptr || isDown());

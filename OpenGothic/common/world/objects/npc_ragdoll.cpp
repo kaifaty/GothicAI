@@ -55,6 +55,12 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
     bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
     return true;
     }
+  if(!isDown() && isHuman() && isInParkourTraversal()) {
+    if(interruptTraversalToRagdoll(culprit,nullptr,-1,nullptr,&impulseNs)) {
+      bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      return true;
+      }
+    }
   if(!isDown() && isPlayer() && isHuman() &&
      !mvAlgo.isTraversalActive() && bodyStateMasked() != BS_CLIMB &&
      !mvAlgo.isInAir() && !mvAlgo.isFalling() &&
@@ -145,8 +151,10 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
         velocity *= 3000.f/speed;
       }
     }
-  auto body = owner.physic()->createRagdoll(*skeleton,visual.hitZoneShape(),visual.pose().transform(),
-                                          visual.pose().boneCount(),visual.transform(),velocity);
+  size_t ragBoneCount = 0;
+  const auto* ragBones = visual.livingPose(ragBoneCount);
+  auto body = owner.physic()->createRagdoll(*skeleton,visual.hitZoneShape(),ragBones,
+                                          ragBoneCount,visual.transform(),velocity);
   if(!body || !body->valid())
     return false;
   if(hasRagdollDormant() && !body->restore(*ragdollState->dormant)) {

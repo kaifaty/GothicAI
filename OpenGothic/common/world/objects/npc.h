@@ -224,7 +224,18 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       bufferTraversalJump() { mvAlgo.bufferTraversalJump(); }
     bool       hasBufferedTraversalJump() const { return mvAlgo.hasBufferedTraversalJump(); }
     bool       tryStartTraversal(bool running) { return mvAlgo.tryStartTraversal(running); }
+    void       bufferTraversalRoll() { mvAlgo.bufferTraversalRoll(); }
+    bool       hasBufferedTraversalRoll() const { return mvAlgo.hasBufferedTraversalRoll(); }
+    bool       tryStartTraversalRoll(bool running) { return mvAlgo.tryStartTraversalRoll(running); }
     bool       isTraversalActive() const { return mvAlgo.isTraversalActive(); }
+    bool       isTraversalRoll() const { return mvAlgo.isTraversalRoll(); }
+    bool       isInParkourTraversal() const;
+    bool       startTraversalXsomaClip(const char* clipName);
+    void       stopTraversalXsomaClip(bool immediate = false);
+    bool       updateTraversalXsomaVisual(uint64_t nowTick);
+    bool       interruptTraversalToRagdoll(Npc* attacker, const Bullet* b, int32_t splId,
+                                           const Tempest::Vec3* contactVelCmS = nullptr,
+                                           const Tempest::Vec3* impulseNs = nullptr);
     TraversalSignal::HandTargets traversalHandTargets() const { return mvAlgo.traversalHandTargets(); }
 
     auto       world() -> World&;
@@ -1561,6 +1572,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     struct MotionMatchState;
     struct MotionMatchDeleter { void operator()(MotionMatchState* p) const; };
     std::unique_ptr<MotionMatchState, MotionMatchDeleter> motionMatch;
+    struct TraversalXsomaState;
+    struct TraversalXsomaDeleter { void operator()(TraversalXsomaState* p) const; };
+    std::unique_ptr<TraversalXsomaState, TraversalXsomaDeleter> traversalXsoma;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;
     uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;

@@ -509,6 +509,7 @@ def _convert_soma77_sequence(
     flags: int,
     mirror_x: bool = False,
     add_yaw_rad: float = 0.0,
+    fixed_heading: bool = False,
 ) -> dict:
     """Convert a somaskel77 motion sequence into a 60 fps HUM_RIG_SOMA locomatch.v1 clip record."""
     si = {n: i for i, n in enumerate(s77_names)}
@@ -651,9 +652,14 @@ def _convert_soma77_sequence(
         ltoe_w_src[t] = P_t[ni["LeftToeBase"]]
         rtoe_w_src[t] = P_t[ni["RightToeBase"]]
 
-    # Actor heading yaw from Hips local +Y axis (which points +Z forward in HUM_RIG_SOMA)
+    # Actor heading yaw from Hips local +Y axis (which points +Z forward in HUM_RIG_SOMA).
+    # Traversal / roll maneuvers keep the initial approach heading so 360 deg pitch rolls never flip yaw.
     hips_fwd = W_rot_src[:, ni["Hips"], :, 1]
-    yaw_src = np.unwrap(np.arctan2(hips_fwd[:, 0], hips_fwd[:, 2]))
+    if fixed_heading:
+        yaw0 = float(np.arctan2(hips_fwd[0, 0], hips_fwd[0, 2]))
+        yaw_src = np.full(T_src, yaw0, dtype=np.float64)
+    else:
+        yaw_src = np.unwrap(np.arctan2(hips_fwd[:, 0], hips_fwd[:, 2]))
 
     # Actor-local Hips pos & actor-local joint quaternions at source fps
     # Make Hips world XZ the actor root XZ:
@@ -1010,6 +1016,28 @@ LAFAN1_TO_SOMA30 = {
 }
 
 
+def _expand_soma30_to_soma77(pos30: np.ndarray, rot30: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Expand 30-joint SOMA (somaskel30) pose arrays to 77-joint SOMA layout."""
+    s30_idx = {n: i for i, n in enumerate(rs.SOMA30)}
+    s77 = rs.soma77_names()
+    T = pos30.shape[0]
+    pos77 = np.zeros((T, 77, 3), dtype=np.float64)
+    rot77 = np.zeros((T, 77, 3, 3), dtype=np.float64)
+    for j, name in enumerate(s77):
+        src_name = (
+            name if name in s30_idx
+            else ("LeftHand" if name.startswith("LeftHand")
+                  else ("RightHand" if name.startswith("RightHand")
+                        else ("Head" if name == "HeadEnd"
+                              else ("LeftToeBase" if name == "LeftToeEnd"
+                                    else ("RightToeBase" if name == "RightToeEnd" else "Hips")))))
+        )
+        k = s30_idx[src_name]
+        pos77[:, j] = pos30[:, k]
+        rot77[:, j] = rot30[:, k]
+    return pos77, rot77
+
+
 def _load_bvh_as_soma77(bvh_path: Path) -> Tuple[np.ndarray, np.ndarray, float]:
     """Load either 100STYLE Xsens BVH or LAFAN1 BVH and expand to 77-joint SOMA format."""
     bvh = bvh_mod.read_bvh(bvh_path)
@@ -1049,17 +1077,7 @@ def _load_bvh_as_soma77(bvh_path: Path) -> Tuple[np.ndarray, np.ndarray, float]:
             pos30[:, k] = P[:, j]
             rot30[:, k] = R[:, j]
 
-    # Expand 30-joint SOMA -> 77-joint SOMA layout
-    s30_idx = {n: i for i, n in enumerate(rs.SOMA30)}
-    s77 = rs.soma77_names()
-    T = pos30.shape[0]
-    pos77 = np.zeros((T, 77, 3), dtype=np.float64)
-    rot77 = np.zeros((T, 77, 3, 3), dtype=np.float64)
-    for j, name in enumerate(s77):
-        src_name = name if name in s30_idx else ("LeftHand" if name.startswith("LeftHand") else ("RightHand" if name.startswith("RightHand") else ("Head" if name == "HeadEnd" else ("LeftToeBase" if name == "LeftToeEnd" else ("RightToeBase" if name == "RightToeEnd" else "Hips")))))
-        k = s30_idx[src_name]
-        pos77[:, j] = pos30[:, k]
-        rot77[:, j] = rot30[:, k]
+    pos77, rot77 = _expand_soma30_to_soma77(pos30, rot30)
     return pos77, rot77, 1.0 / float(bvh["dt"])
 
 
@@ -1297,6 +1315,59 @@ def build_real_db(args: argparse.Namespace) -> Dict[str, object]:
     return _finalize_and_write_db(out_path, BONE_NAMES_65, records)
 
 
+def build_traversal_db(args: argparse.Namespace) -> Dict[str, object]:
+    """Build native X-SOMA Stage 4 traversal pack (zero BIP01 dependency)."""
+    soma_mdh = Path(args.rig).expanduser().resolve()
+    npz_dir = Path(args.npz_dir).expanduser().resolve()
+    out_path = Path(args.out).expanduser().resolve()
+
+    rig = XSomaRigInfo(soma_mdh)
+    s77_names = rs.soma77_names()
+
+    def load_npz_77(path: Path) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray], float]:
+        z = np.load(path)
+        pos = z["posed_joints"].astype(np.float64)
+        rot = z["global_rot_mats"].astype(np.float64)
+        contacts = z["foot_contacts"] if "foot_contacts" in z.files else None
+        fps = float(z["fps"]) if "fps" in z.files else 30.0
+        if pos.shape[1] == 30:
+            pos, rot = _expand_soma30_to_soma77(pos, rot)
+        elif pos.shape[1] != 77:
+            raise ValueError(f"Unsupported SOMA joint count {pos.shape[1]} in {path}")
+        return pos, rot, contacts, fps
+
+    specs = [
+        ("T_VAULT_R", args.vault_r, False),
+        ("T_VAULT_L", args.vault_r, True),
+        ("T_MANTLE_LOW", args.mantle_low, False),
+        ("T_MANTLE_MID", args.mantle_mid, False),
+        ("T_ROLL_FORWARD", args.roll_forward, False),
+    ]
+    records: List[dict] = []
+    for clip_name, rel_name, do_mirror in specs:
+        p = Path(rel_name)
+        if not p.is_absolute():
+            p = npz_dir / p
+        if not p.is_file():
+            raise FileNotFoundError(f"Missing SOMA traversal source for {clip_name}: {p}")
+        pos77, rot77, contacts, src_fps = load_npz_77(p)
+        records.append(
+            _convert_soma77_sequence(
+                rig,
+                pos77,
+                rot77,
+                contacts,
+                s77_names,
+                src_fps,
+                clip_name,
+                FLAG_TRAVERSAL,
+                mirror_x=do_mirror,
+                fixed_heading=True,
+            )
+        )
+    return _finalize_and_write_db(out_path, BONE_NAMES_65, records)
+
+
 # ---------------------------------------------------------------------------
 # Subcommand: inspect
 # ---------------------------------------------------------------------------
@@ -1371,6 +1442,15 @@ def main() -> None:
     p_bld.add_argument("--kimodo", type=Path, default=default_kimodo)
     p_bld.add_argument("--bvh", type=Path, action="append", default=[])
 
+    p_tr = sub.add_parser("build-traversal", help="build native X-SOMA Stage 4 traversal_xsoma.parkourclips")
+    p_tr.add_argument("--out", type=Path, default=Path.home() / ".local/share/gothic-ai/parkour/traversal_xsoma.parkourclips")
+    p_tr.add_argument("--rig", type=Path, default=default_hero / "HUM_RIG_SOMA.MDH.json")
+    p_tr.add_argument("--npz-dir", type=Path, default=Path.home() / ".local/share/gothic-ai/parkour/stage4_npz")
+    p_tr.add_argument("--vault-r", type=str, default="vault_r_b_out_03_none.npz")
+    p_tr.add_argument("--mantle-low", type=str, default="mantle_low_a_out_09_platform.npz")
+    p_tr.add_argument("--mantle-mid", type=str, default="mantle_mid_b_out_03_platform.npz")
+    p_tr.add_argument("--roll-forward", type=str, default="roll_forward_o00_k19_u4_t67.npz")
+
     p_ins = sub.add_parser("inspect", help="validate and inspect a locomatch.v1 file")
     p_ins.add_argument("path", type=Path)
 
@@ -1381,6 +1461,10 @@ def main() -> None:
     elif args.cmd == "build":
         res = build_real_db(args)
         print(f"Built real DB: {args.out} ({res})")
+        inspect_db(args.out)
+    elif args.cmd == "build-traversal":
+        res = build_traversal_db(args)
+        print(f"Built X-SOMA traversal DB: {args.out} ({res})")
         inspect_db(args.out)
     elif args.cmd == "inspect":
         inspect_db(args.path)

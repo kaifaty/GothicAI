@@ -668,11 +668,13 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
       in.free[i]   = trHands.has[i];
       in.target[i] = {trHands.has[i], true, trHands.point[i], trHands.normal[i]};
       }
-    const bool changed = rc.update(in);
+    const bool changed = xpActive ? xp->updateReach(in) : pose.updateReach(in);
     if(npc.isPlayer())
       rc.probe(Reach::playerProbe);
     if(&npc==Reach::probeNpc)
       rc.probe(Reach::subjectProbe);
+    if(changed)
+      pushBodyPose();
     return changed;
     }
 

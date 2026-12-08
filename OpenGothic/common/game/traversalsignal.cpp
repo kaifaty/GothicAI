@@ -39,13 +39,48 @@ bool isFiniteVec(const Vec3& v) {
 
 const char* TraversalSignal::kindName(Kind k) {
   switch(k) {
-    case Kind::None:      return "none";
-    case Kind::Vault:     return "vault";
-    case Kind::MantleLow: return "mantle_low";
-    case Kind::MantleMid: return "mantle_mid";
-    case Kind::ClimbHigh: return "climb_high";
+    case Kind::None:        return "none";
+    case Kind::Vault:       return "vault";
+    case Kind::MantleLow:   return "mantle_low";
+    case Kind::MantleMid:   return "mantle_mid";
+    case Kind::ClimbHigh:   return "climb_high";
+    case Kind::RollForward: return "roll_forward";
     }
   return "none";
+  }
+
+const char* TraversalSignal::clipName(const Plan& plan) {
+  switch(plan.kind) {
+    case Kind::Vault:       return (plan.handMask & 1u) != 0u ? "T_VAULT_L" : "T_VAULT_R";
+    case Kind::MantleLow:   return "T_MANTLE_LOW";
+    case Kind::MantleMid:   return "T_MANTLE_MID";
+    case Kind::RollForward: return "T_ROLL_FORWARD";
+    case Kind::ClimbHigh:
+    case Kind::None:        return nullptr;
+    }
+  return nullptr;
+  }
+
+TraversalSignal::Plan TraversalSignal::makeRollForward(const Vec3& origin, const Vec3& facing, bool running) {
+  Plan out;
+  if(!isFiniteVec(origin))
+    return out;
+  const Vec3 dir = flatUnit(facing);
+  out.kind             = Kind::RollForward;
+  out.startPos         = origin;
+  out.frontLedge       = origin;
+  out.frontLedgeNormal = {0.f, 1.f, 0.f};
+  out.approachDir      = dir;
+  out.endPos           = origin + dir * RollDistanceCm;
+  out.obstacleHeightCm = 0.f;
+  out.obstacleDepthCm  = 0.f;
+  out.durationSec      = RollDurationSec;
+  out.handIn           = 0.f;
+  out.handOut          = 0.f;
+  out.handMask         = 0u;
+  out.exitRunning      = running;
+  out.needsJumpUp      = false;
+  return out;
   }
 
 float TraversalSignal::maxReachableHeight(const GuildLimits& g) {
@@ -178,6 +213,14 @@ Vec3 TraversalSignal::warpPosition(const Plan& plan, float u) {
     return plan.startPos;
   if(u >= 1.f)
     return plan.endPos;
+
+  if(plan.kind == Kind::RollForward) {
+    // Desired horizontal roll travel; MoveAlgo::tickTraversal applies incremental swept collision + ground conformance.
+    const float t = smoothStep(u);
+    return Vec3(plan.startPos.x + (plan.endPos.x - plan.startPos.x) * t,
+                plan.startPos.y,
+                plan.startPos.z + (plan.endPos.z - plan.startPos.z) * t);
+    }
 
   if(plan.kind == Kind::Vault) {
     // Vault arc: smooth XZ glide across the obstacle while hips clear frontLedge + VaultClearanceCm at peak.
