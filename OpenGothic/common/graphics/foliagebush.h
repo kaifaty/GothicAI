@@ -72,7 +72,6 @@ constexpr float CameraFadeInner = 0.35f;   // fully faded out closer than 35% of
 constexpr float ActorPushStrength = 0.78f; // share of actor push radius at full contact and bush top
 constexpr float ActorVertReach    = 2.0f;  // vertical reach in multiples of actor radius around waist
 constexpr float ActorMaxPushShare = 0.85f; // cap total horizontal push as a share of bush height
-constexpr float ActorBoundMargin  = 65.f;  // cm: conservative culling bound margin when near actors (scaled by fade.whole)
 
 // Switches:
 // OPENGOTHIC_FOLIAGE_OPT=0 disables undergrowth performance opts (cull_px, shadow_max_dist, camera_fade, tint, thin).
@@ -192,7 +191,9 @@ inline Fade fade(uint32_t bits, float reach, float scale, float distance, float 
 inline float travel(uint32_t bits, float reach, const Fade& f = Fade()) {
   const float whole = 2.f*(BushLean + (BushSwayCalm + BushSwayWind)*(1.f + BushAcross));
   const float stem  = BushStemGive*(1.f + BushStemGust)*(1.f + BushStemLift);
-  const float actor = FoliageActors::enabled() ? std::min(reach*ActorMaxPushShare, ActorBoundMargin)*f.whole : 0.f;
+  // applyActorPush clamps |pushXZ| <= reach*ActorMaxPushShare*f.whole and preserves root distance, so by the
+  // triangle inequality |r' - r| <= |r' - (r+p)| + |p| = ||r+p| - |r|| + |p| <= 2*|p|.
+  const float actor = FoliageActors::enabled() ? 2.f*reach*ActorMaxPushShare*f.whole : 0.f;
   return reach*FoliageWind::packedWind(bits)*(whole*f.whole + stem*f.stem) +
          FoliageWind::packedFlutter(bits)*BushLeafMax*(BushLeafUp + BushLeafSide)*f.leaf + actor;
   }
@@ -323,13 +324,16 @@ inline Tempest::Vec2 actorPush(const Tempest::Vec3& wpos, float u, const Tempest
   }
 
 // Apply accumulated world-XZ actor push to bush vertex `r` in local axes, preserving distance from root.
+// `fadeWhole` scales both the push and the cap so interaction fades smoothly with distance and stays inside `travel`.
 inline Tempest::Vec3 applyActorPush(const Tempest::Vec3& r, float reach, const Tempest::Vec3 axis[3],
-                                    Tempest::Vec2 pushXZ) {
+                                    Tempest::Vec2 pushXZ, float fadeWhole = 1.f) {
+  pushXZ.x *= fadeWhole;
+  pushXZ.y *= fadeWhole;
   const float len = std::sqrt(pushXZ.x*pushXZ.x + pushXZ.y*pushXZ.y);
-  if(len<=1e-5f)
+  if(len<=1e-5f || fadeWhole<=0.f)
     return r;
-  const float height = std::max(reach, 1e-3f);
-  const float maxPush = height*ActorMaxPushShare;
+  const float height  = std::max(reach, 1e-3f);
+  const float maxPush = height*ActorMaxPushShare*fadeWhole;
   if(len>maxPush) {
     const float k = maxPush/len;
     pushXZ.x *= k;
@@ -348,8 +352,8 @@ inline Tempest::Vec3 applyActorPush(const Tempest::Vec3& r, float reach, const T
 // Convenience CPU helper matching the vertex shader's full actor-bending loop (for tests).
 inline Tempest::Vec3 bendByActors(const Tempest::Vec3& r, const Tempest::Vec3& restPos, float reach,
                                   const Tempest::Vec3 axis[3], const Tempest::Vec3& place,
-                                  const Tempest::Vec4* actors, uint32_t count) {
-  if(count==0u || actors==nullptr)
+                                  const Tempest::Vec4* actors, uint32_t count, float fadeWhole = 1.f) {
+  if(count==0u || actors==nullptr || fadeWhole<=0.f)
     return r;
   const float height = std::max(reach, 1e-3f);
   const float u      = std::clamp(r.y/height, 0.f, 1.f);
@@ -362,7 +366,7 @@ inline Tempest::Vec3 bendByActors(const Tempest::Vec3& r, const Tempest::Vec3& r
   Tempest::Vec2 sum(0.f, 0.f);
   for(uint32_t i=0; i<count; ++i)
     sum += actorPush(wpos, u, actors[i], restPos, h);
-  return applyActorPush(r, reach, axis, sum);
+  return applyActorPush(r, reach, axis, sum, fadeWhole);
   }
 
 }

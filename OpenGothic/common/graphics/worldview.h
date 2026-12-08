@@ -230,24 +230,6 @@ class WorldView {
         gActors[i].radiusCm = Grass::BendRadiusCm;
         }
       grassBend.setActors(gActors.data(), gn);
-      if(count > 0) {
-        const auto heroCap = FoliageActors::packCapsule(actors[0].pos, actors[0].radiusCm, 180.f);
-        std::array<FoliageActors::Candidate, RiverFlow::MaxActors> cands;
-        size_t cn = 0;
-        for(size_t i = 1; i < count && cn < cands.size(); ++i) {
-          const float dx = actors[i].pos.x - actors[0].pos.x;
-          const float dy = actors[i].pos.y - actors[0].pos.y;
-          const float dz = actors[i].pos.z - actors[0].pos.z;
-          const float d2 = dx*dx + dy*dy + dz*dz;
-          if(d2 <= FoliageActors::MaxRangeCm*FoliageActors::MaxRangeCm)
-            cands[cn++] = {FoliageActors::packCapsule(actors[i].pos, actors[i].radiusCm, 180.f), d2};
-          }
-        std::array<Tempest::Vec4, FoliageActors::MaxActors> fActors = {};
-        const uint32_t fn = FoliageActors::select(&heroCap, cands.data(), cn, fActors);
-        sGlobal.setFoliageActors(fActors.data(), fn);
-        } else {
-        sGlobal.setFoliageActors(nullptr, 0u);
-        }
       }
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;

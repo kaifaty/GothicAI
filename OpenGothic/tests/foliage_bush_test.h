@@ -173,6 +173,28 @@ void foliageBushMaths() {
     const Vec3 resB = bendByActors(tip, tip, bushH, axis, bushPos, pairB, 2u);
     require((resA - resB).length() < 1e-4f,
             "multi-actor bush push is symmetric and independent of actor slot order");
+
+    // Conservative travel bound holds even with zero wind/flutter under max-radius capsules and partial fade
+    Params stillBush;
+    stillBush.on = true;
+    stillBush.anchor = FoliageWind::AnchorBush;
+    stillBush.wind = 0.f;
+    stillBush.flutter = 0.f;
+    const uint32_t stillBits = FoliageWind::pack(stillBush, Both);
+    const Tempest::Vec4 giantActor(0.f, 160.f, 0.f, FoliageActors::MaxRadiusCm);
+    const Tempest::Vec4 sideActors[2] = {Tempest::Vec4(-100.f, 20.f, 0.f, FoliageActors::MaxRadiusCm),
+                                         Tempest::Vec4(-90.f, 20.f, 0.f, FoliageActors::MaxRadiusCm)};
+    for(const float fw : {1.f, 0.5f, 0.1f}) {
+      const float bound = travel(stillBits, bushH, Fade{fw, fw, fw});
+      const Vec3 topV(0.f, 160.f, 0.f);
+      const Vec3 topMoved = bendByActors(topV, topV, bushH, axis, bushPos, &giantActor, 1u, fw);
+      require((topMoved - topV).length() <= bound + 1e-3f,
+              "travel bounds max-radius actor push on zero-wind bush at full and partial fade");
+      const Vec3 oppV(-60.f, 20.f, 0.f);
+      const Vec3 oppMoved = bendByActors(oppV, oppV, bushH, axis, bushPos, sideActors, 2u, fw);
+      require((oppMoved - oppV).length() <= bound + 1e-3f,
+              "travel bounds opposing-side multi-actor arc flip");
+      }
     }
   }
 

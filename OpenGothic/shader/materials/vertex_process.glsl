@@ -294,7 +294,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
       const uint n = min(scene.foliageActorCount, uint(FOLIAGE_ACTORS_MAX));
       for(uint i=0u; i<n; ++i)
         pushXZ += foliageBushActorPush(wpos, u, scene.foliageActors[i], bushRestPos, h);
-      v.pos = foliageBushApplyPush(v.pos, bushH, obj.mat, pushXZ);
+      v.pos = foliageBushApplyPush(v.pos, bushH, obj.mat, pushXZ, treeFade.x);
       }
     }
 #endif
@@ -529,7 +529,7 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
         const uint n = min(scene.foliageActorPrevCount, uint(FOLIAGE_ACTORS_MAX));
         for(uint i=0u; i<n; ++i)
           pushXZ += foliageBushActorPush(wpos, u, scene.foliageActorsPrev[i], restPos, h);
-        local = foliageBushApplyPush(local, bushH, obj.mat, pushXZ);
+        local = foliageBushApplyPush(local, bushH, obj.mat, pushXZ, treeFade.x);
         }
       }
 #endif

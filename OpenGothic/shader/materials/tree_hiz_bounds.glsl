@@ -19,7 +19,7 @@ bool treeHiZBox(Cluster cluster, Bucket bx, mat4x3 mat, vec3 camPos, float pxPer
       continue;
 
     float grow = 0.0;
-    if((bx.flags & BK_FOLIAGE)!=0u && foliageMoves(bx.foliage)) {
+    if((bx.flags & BK_FOLIAGE)!=0u && (foliageMoves(bx.foliage) || (bx.foliage >> 24)==FoliageAnchorBush)) {
       // Match FoliageTree::travel / FoliageBush::travel with the same three fades as the vertex shader, in mesh units.
       const vec3 fade = foliageTreeFade(bx.foliage, bx.foliageReach, mat, camPos, pxPerTan);
       if((bx.foliage >> 24)==FoliageAnchorBush) {

@@ -34,17 +34,22 @@ vec3 treePoseMulNrm(const TreePose p, const vec3 n) {
 // Conservative runtime wind bound padding in world cm for culling passes (frustum / Hi-Z / VSM).
 // Matches tree_hiz_bounds.glsl and FoliageTree::travel scaled by current distance fade.
 float pagedFoliageWindPadWorld(const Bucket bx, const mat4x3 mat, const float objScale, const bool hasOfflineBounds) {
-  if(hasOfflineBounds || (bx.flags & BK_FOLIAGE) == 0u || !foliageMoves(bx.foliage) || scene.foliageWind.w <= 0.0)
+  if(hasOfflineBounds || (bx.flags & BK_FOLIAGE) == 0u)
     return 0.0;
-  const uint fBits = bx.foliage;
+  const uint fBits  = bx.foliage;
   const uint anchor = fBits >> 24u;
+  const bool isBush = (anchor == FoliageAnchorBush);
+  if(!isBush && (!foliageMoves(fBits) || scene.foliageWind.w <= 0.0))
+    return 0.0;
   if(anchor == FoliageAnchorAuto && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) == 0u)
     return 0.0;
   const vec3 fade = foliageTreeFade(fBits, bx.foliageReach, mat, scene.camPos, scene.foliageFade.x);
   if(fade.x <= 0.0)
     return 0.0;
   float localGrow = 0.0;
-  if(anchor == FoliageAnchorTree) {
+  if(isBush) {
+    localGrow = foliageBushTravel(fBits, bx.foliageReach, fade);
+    } else if(anchor == FoliageAnchorTree) {
     const float trunk  = 2.0 * (FoliageTreeLean + (FoliageTreeSwayCalm + FoliageTreeSwayWind) * (1.0 + FoliageTreeAcross));
     const float branch = FoliageTreeBranchReach * FoliageTreeBranchGive * FoliageTreeBranchTopK * (1.0 + FoliageTreeBranchGust);
     const float leaf   = FoliageTreeLeafMax * (FoliageTreeLeafUp + FoliageTreeLeafSide);
@@ -98,25 +103,47 @@ void visDeformTreeVertex(inout vec3 localPos,
     return;
   const uint rawFol  = bx.foliage;
   const uint foliage = ((rawFol >> 24u) == FoliageAnchorAuto && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) == 0u) ? 0u : rawFol;
-  if(!foliageMoves(foliage))
+  const bool isBush  = ((foliage >> 24u) == FoliageAnchorBush);
+  if(!foliageMoves(foliage) && !isBush)
     return;
   const vec3 treeFade = foliageTreeFade(foliage, bx.foliageReach, mat, scene.camPos, scene.foliageFade.x);
   if(treeFade.x <= 0.0)
     return;
-  if(!previous) {
-    const vec3 at = foliageFrontAt(mat[3].z, scene.foliageFront.xy, scene.foliageFrontK,
-                                   scene.foliageWind, scene.foliageSwing);
-    localPos = foliageMove(localPos, vColor, foliage, bx.foliageReach, mat,
-                           vec4(scene.foliageWind.xy, at.x, scene.foliageWind.w), scene.foliagePhase,
-                           vec4(scene.foliageSwing.x, at.y, at.z, 0.0),
-                           scene.foliageFront.xy, scene.foliageFrontK, treeFade);
-    } else {
-    const vec3 at = foliageFrontAt(mat[3].z, scene.foliageFront.zw, scene.foliageFrontK,
-                                   scene.foliageWindPrev, scene.foliageSwingPrev);
-    localPos = foliageMove(localPos, vColor, foliage, bx.foliageReach, mat,
-                           vec4(scene.foliageWindPrev.xy, at.x, scene.foliageWindPrev.w), scene.foliagePhasePrev,
-                           vec4(scene.foliageSwingPrev.x, at.y, at.z, 0.0),
-                           scene.foliageFront.zw, scene.foliageFrontK, treeFade);
+  const vec3 bushRestPos = localPos;
+  if(foliageMoves(foliage)) {
+    if(!previous) {
+      const vec3 at = foliageFrontAt(mat[3].z, scene.foliageFront.xy, scene.foliageFrontK,
+                                     scene.foliageWind, scene.foliageSwing);
+      localPos = foliageMove(localPos, vColor, foliage, bx.foliageReach, mat,
+                             vec4(scene.foliageWind.xy, at.x, scene.foliageWind.w), scene.foliagePhase,
+                             vec4(scene.foliageSwing.x, at.y, at.z, 0.0),
+                             scene.foliageFront.xy, scene.foliageFrontK, treeFade);
+      } else {
+      const vec3 at = foliageFrontAt(mat[3].z, scene.foliageFront.zw, scene.foliageFrontK,
+                                     scene.foliageWindPrev, scene.foliageSwingPrev);
+      localPos = foliageMove(localPos, vColor, foliage, bx.foliageReach, mat,
+                             vec4(scene.foliageWindPrev.xy, at.x, scene.foliageWindPrev.w), scene.foliagePhasePrev,
+                             vec4(scene.foliageSwingPrev.x, at.y, at.z, 0.0),
+                             scene.foliageFront.zw, scene.foliageFrontK, treeFade);
+      }
+    }
+  if(isBush) {
+    const uint actorCnt = previous ? scene.foliageActorPrevCount : scene.foliageActorCount;
+    if(actorCnt > 0u) {
+      const float bushH = max(bx.foliageReach, 1e-3);
+      const float u     = clamp(localPos.y / bushH, 0.0, 1.0);
+      if(u > 0.0) {
+        const vec3  wpos = mat * vec4(localPos, 1.0);
+        const float h    = foliagePlaceHash(mat[3]);
+        vec2 pushXZ = vec2(0.0);
+        const uint n = min(actorCnt, uint(FOLIAGE_ACTORS_MAX));
+        for(uint i = 0u; i < n; ++i) {
+          const vec4 actor = previous ? scene.foliageActorsPrev[i] : scene.foliageActors[i];
+          pushXZ += foliageBushActorPush(wpos, u, actor, bushRestPos, h);
+          }
+        localPos = foliageBushApplyPush(localPos, bushH, mat, pushXZ, treeFade.x);
+        }
+      }
     }
   }
 #endif

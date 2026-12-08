@@ -50,7 +50,6 @@ const float FoliageBushCameraFadeInner = 0.35;
 const float FoliageBushActorPushStrength = 0.78;
 const float FoliageBushActorVertReach    = 2.0;
 const float FoliageBushActorMaxPushShare = 0.85;
-const float FoliageBushActorBoundMargin  = 65.0;
 
 float foliageOptCullPx      (uint opt) { return float( opt        & 0xFFu); }
 float foliageOptShadowDistCm(uint opt) { return float((opt >>  8) & 0xFFu) * 100.0; }
@@ -122,7 +121,7 @@ float foliageBushTravel(uint bits, float reach, vec3 fade) {
   const float whole = 2.0 * (FoliageBushLean + (FoliageBushSwayCalm + FoliageBushSwayWind) * (1.0 + FoliageBushAcross));
   const float stem  = FoliageBushStemGive * (1.0 + FoliageBushStemGust) * (1.0 + FoliageBushStemLift);
   const float leaf  = FoliageBushLeafMax * (FoliageBushLeafUp + FoliageBushLeafSide);
-  const float actor = min(reach * FoliageBushActorMaxPushShare, FoliageBushActorBoundMargin) * fade.x;
+  const float actor = 2.0 * reach * FoliageBushActorMaxPushShare * fade.x;
   return reach * foliagePackedWind(bits) * (whole * fade.x + stem * fade.y) +
          foliagePackedFlutter(bits) * leaf * fade.z + actor;
   }
@@ -229,11 +228,12 @@ vec2 foliageBushActorPush(vec3 wpos, float u, vec4 actor, vec3 restPos, float pl
   return dir * (rad * FoliageBushActorPushStrength * s * sv * u);
   }
 
-vec3 foliageBushApplyPush(vec3 r, float reach, mat4x3 mat, vec2 pushXZ) {
+vec3 foliageBushApplyPush(vec3 r, float reach, mat4x3 mat, vec2 pushXZ, float fadeWhole) {
+  pushXZ *= fadeWhole;
   const float len = length(pushXZ);
-  if(len<=1e-5)
+  if(len<=1e-5 || fadeWhole<=0.0)
     return r;
-  const float maxPush = max(reach, 1e-3) * FoliageBushActorMaxPushShare;
+  const float maxPush = max(reach, 1e-3) * FoliageBushActorMaxPushShare * fadeWhole;
   if(len>maxPush)
     pushXZ *= maxPush / len;
   const float l0 = dot(mat[0], mat[0]);
