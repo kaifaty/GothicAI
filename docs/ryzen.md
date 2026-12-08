@@ -9,7 +9,7 @@
 - **Сборки и кэши.** `scripts/ryzen-build.sh` задаёт `RelWithDebInfo`, `-O2 -g1 -DNDEBUG`; готовые движок и `storygraph` общие по хешу исходников в `~/gothic-ai/engine-cache/`. При промахе сборка идёт в своём worktree; кэш компиляции выключает `RYZEN_CCACHE=0`, `scripts/ryzen.sh clean-cache` очищает его под замком. Проверки SDK, готовности окружений и правила удаления записей — в [описании очереди и кэшей](ryzen-queue.md).
 - **Хосты и режим игры.** Безэкранные бенчи с `BENCH_HOST=auto` пробуют dev-ubuntu → Ryzen → Mac, оконные — Ryzen → Mac; `BENCH_HOST=ryzen|dev-ubuntu|local` закрепляет хост. Профиль dev-ubuntu ограничивает сборку шестью потоками, не имеет NAS Ryzen и не принимает `RYZEN_BENCH_ARCHIVE`. На Ryzen игра использует существующий Xwayland и NVIDIA Vulkan, физический звук отключён. E2E ограничен 30 FPS, `E2E_MAX_FPS=0` снимает лимит. Команды и ограничения — в [описании прогонов](ryzen-runs.md).
 
-Остановка и уборка: свою заявку отменяют `scripts/gq cancel <id>`, статус смотрят `scripts/gq status`; очередь не обходят. `scripts/ryzen.sh clean` очищает свою завершённую работу. Неожиданный SIGKILL до начала проверок допускает до четырёх запусков, затем возвращается код 76; после начала проверок повтора нет. Если логи получить не удалось, удалённые данные сохраняются. Общие процессы и чужие папки не трогают.
+Остановка и уборка: свою заявку отменяют `scripts/gq cancel <id>`, статус смотрят `scripts/gq status`; очередь не обходят. `scripts/ryzen.sh clean` очищает свою завершённую работу; если Linux `ryzen` недоступен (или задан `RYZEN_HOST=ryzen-win`), `clean` и `du` автоматически переключаются на Windows `ryzen-win` (`scripts/ryzen_win.py`, корень `D:\gothic-ai\e2e\<worktree>` и `D:\gothic-ai\perf-stand\<checkout>`). Неожиданный SIGKILL до начала проверок допускает до четырёх запусков, затем возвращается код 76; после начала проверок повтора нет. Если логи получить не удалось, удалённые данные сохраняются. Общие процессы и чужие папки не трогают.
 
 Проверки: один нужный e2e, выбранные `pytest`, контрактные тесты скриптов очереди и хранения. Подробности `scripts/e2e.sh`, групп GIVEN, подготовки арены, лимитов и логов — в [описании прогонов](ryzen-runs.md) и [очереди](ryzen-queue.md); проверки NAS перечислены ниже.
 
@@ -22,6 +22,8 @@
 `scripts/nas_archive.py move` и `gq --archive DIR` переносят результаты в `/mnt/shared/gothic-ai/` со сверкой SHA-256 перед удалением источника. Проверяются CIFS-маунт и допустимый путь; `--dry-run` только показывает план, `--keep-local` сохраняет источник. Настройки корней, ошибки, отмена и проверки `test_nas_archive.py`, `test_gq.py`, `test_gq_job.py` — в [описании переноса](ryzen-storage.md#перенос-результатов-на-nas).
 
 ## План и журнал
+
+2026-12-08: `scripts/ryzen.sh clean` и `du` (как и `scripts/island.sh`) получили автоматический фолбэк на Windows `ryzen-win` через `scripts/ryzen_win.py`, когда Linux `ryzen` недоступен или задан `RYZEN_HOST=ryzen-win` (хранилище `D:\gothic-ai\e2e\<worktree>` под замком `<worktree>.lock`). Проверки: `scripts/tests/test_ryzen_win.py` и живой цикл `island.sh` → `du` → `clean` → `du` на `ryzen-win`. [Отчёт](../reports/compute/2026-12-08-windows-island/README.md).
 
 2026-11-11: явный `TEMPEST_OFFSCREEN=1` сохраняет `quiet` без окна; класс по-прежнему ждёт тихую машину. Проверка — `test_bench_offscreen_ignores_window_layout_settings`, замер — `hero-balance` OFF/ON.
 

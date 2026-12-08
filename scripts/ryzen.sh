@@ -725,12 +725,20 @@ remote() {
 }
 
 if [[ "$ACTION" == du ]]; then
+  if [[ "$RYZEN_HOST" == "${RYZEN_WIN_HOST:-ryzen-win}" ]]; then
+    exec python3 "$ROOT/scripts/ryzen_win.py" du --host "$RYZEN_HOST"
+  fi
   if [[ "$DEV_UBUNTU" == 1 ]]; then
     echo "Ryzen: $RYZEN_HOST has no shared store or Ryzen janitor; showing local worktrees"
     { declare -f disk_usage; echo 'set -euo pipefail; disk_usage'; } | remote bash -s
     exit
   fi
-  RYZEN_HOST="$RYZEN_HOST" exec "$ROOT/scripts/ryzen-janitor.sh" du
+  if RYZEN_HOST="$RYZEN_HOST" "$ROOT/scripts/ryzen-janitor.sh" du; then exit 0; fi
+  if [[ "$RYZEN_HOST" == ryzen ]] && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "${RYZEN_WIN_HOST:-ryzen-win}" >/dev/null 2>&1; then
+    echo "Ryzen: Linux host ryzen unreachable, falling back to ${RYZEN_WIN_HOST:-ryzen-win}" >&2
+    exec python3 "$ROOT/scripts/ryzen_win.py" du --host "${RYZEN_WIN_HOST:-ryzen-win}"
+  fi
+  exit 1
 fi
 
 if [[ "$ACTION" == clean-cache ]]; then
@@ -1210,8 +1218,17 @@ WORKTREE="$(basename "$ROOT")"
 if [[ "$ROOT" == */worktrees/*/* ]]; then WORKTREE="$(basename "$(dirname "$ROOT")")"; fi
 WORKTREE="${RYZEN_WORKTREE:-$WORKTREE}"
 [[ "$WORKTREE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo 'Unsafe worktree name' >&2; exit 2; }
+if [[ "$ACTION" == clean && "$RYZEN_HOST" == "${RYZEN_WIN_HOST:-ryzen-win}" ]]; then
+  exec python3 "$ROOT/scripts/ryzen_win.py" clean "$ROOT" "$WORKTREE" --host "$RYZEN_HOST"
+fi
 REMOTE="gothic-ai/e2e/$WORKTREE"
-REMOTE_HOME="$(remote printenv HOME)"
+if ! REMOTE_HOME="$(remote printenv HOME)"; then
+  if [[ "$ACTION" == clean && "$RYZEN_HOST" == ryzen ]] && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "${RYZEN_WIN_HOST:-ryzen-win}" >/dev/null 2>&1; then
+    echo "Ryzen: Linux host ryzen unreachable, falling back to ${RYZEN_WIN_HOST:-ryzen-win}" >&2
+    exec python3 "$ROOT/scripts/ryzen_win.py" clean "$ROOT" "$WORKTREE" --host "${RYZEN_WIN_HOST:-ryzen-win}"
+  fi
+  exit 1
+fi
 STATE="$REMOTE_HOME/$REMOTE"
 
 finish_run() {

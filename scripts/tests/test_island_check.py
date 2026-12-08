@@ -185,3 +185,107 @@ def test_remote_build_exit_codes(tmp_path, failure, expected):
                              'build', str(state), str(state / 'run')], env=environment,
                             capture_output=True, text=True, check=False)
     assert result.returncode == expected, result.stdout + result.stderr
+
+
+def windows_evidence(folder):
+    device_map = {
+        r'\Device\HarddiskVolume3': 'C:',
+        r'\Device\HarddiskVolume4': 'D:',
+    }
+    context = dict(
+        platform='windows',
+        trace_format='win-etw-v1',
+        run_root=r'D:\gothic-ai\e2e\wt\island\run-1',
+        binary_dir=r'D:\gothic-ai\e2e\wt\island\build\opengothic',
+        uid=0,
+        root_pid=4242,
+        program_exit=0,
+        device_map=device_map,
+    )
+    (folder / 'report.json').write_text(json.dumps(context))
+    events = evidence(folder)
+    # Re-write Windows report and Windows-style shot file paths, remove Linux strace.
+    (folder / 'report.json').write_text(json.dumps(context))
+    (folder / 'strace.log.gz').unlink()
+    for e in events:
+        if e['event'] == 'shot':
+            e['file'] = rf"D:\gothic-ai\e2e\wt\island\run-1\{e['name']}.png"
+        elif e['event'] == 'texture':
+            e['source'] = r'D:\gothic-ai\e2e\wt\island\run-1\data\sand.dds'
+    trace_lines = [
+        dict(kind='meta', format='win-etw-v1', root_pid=4242, pids=[4242], device_map=device_map),
+        dict(kind='process_start', pid=4242, ppid=100, image=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\opengothic\engine-island.exe'),
+        dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume3\Windows\System32\vulkan-1.dll'),
+        dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\run-1\data\sand.dds'),
+        dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\opengothic\Tempest.dll'),
+        dict(kind='process_exit', pid=4242, exit_code=0),
+    ]
+    with gzip.open(folder / 'etw-trace.jsonl.gz', 'wt', encoding='utf-8') as trace:
+        for row in trace_lines:
+            trace.write(json.dumps(row) + '\n')
+    return events
+
+
+def test_windows_etw_pass(tmp_path):
+    save(tmp_path, windows_evidence(tmp_path))
+    report = check.verify(tmp_path)
+    assert report['passed'], report
+    assert report['platform'] == 'windows'
+    assert report['forbidden_paths'] == []
+    assert report['traced_paths'] >= 4
+
+
+@pytest.mark.parametrize('bad_path', [
+    r'\Device\HarddiskVolume4\Games\Gothic II\system\Gothic.ini',
+    r'\Device\HarddiskVolume3\Users\andry\.config\gothic-ai\settings.toml',
+    r'\Device\HarddiskVolume3\Windows-private\evil.dll',
+    r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\run-1\..\..\..\..\Games\Gothic II\Gothic.ini',
+    r'\Device\HarddiskVolume9\unknown_volume\secret.vdf',
+])
+def test_windows_etw_rejects_private_paths(tmp_path, bad_path):
+    save(tmp_path, windows_evidence(tmp_path))
+    with gzip.open(tmp_path / 'etw-trace.jsonl.gz', 'at', encoding='utf-8') as trace:
+        trace.write(json.dumps(dict(kind='file', id=12, pid=4242, path=bad_path)) + '\n')
+    report = check.verify(tmp_path)
+    assert not report['passed'] and report['forbidden_paths'], report
+
+
+def test_windows_etw_rejects_missing_exit_and_malformed_lines():
+    device_map = {r'\Device\HarddiskVolume3': 'C:'}
+    _, errors_no_exit = check.trace_paths_win_etw(
+        json.dumps(dict(kind='meta', format='win-etw-v1', root_pid=10, device_map=device_map)) + '\n'
+        + json.dumps(dict(kind='file', id=12, pid=10, path=r'\Device\HarddiskVolume3\Windows\System32\ntdll.dll')) + '\n',
+        r'D:\run', device_map,
+    )
+    assert any('no process exit' in err for err in errors_no_exit)
+    _, errors_bad = check.trace_paths_win_etw('not-json\n', r'D:\run', device_map)
+    assert errors_bad
+
+
+def test_windows_etw_vulkan_implicit_manifest_rules(tmp_path):
+    save(tmp_path, windows_evidence(tmp_path))
+    report = json.loads((tmp_path / 'report.json').read_text())
+    report['vulkan_implicit_manifests'] = [
+        r'C:\Program Files (x86)\Steam\SteamOverlayVulkanLayer64.json',
+        r'D:\Games\Gothic II\evil.json',
+        r'C:\Program Files (x86)\Steam\SteamOverlayVulkanLayer64.dll',
+    ]
+    (tmp_path / 'report.json').write_text(json.dumps(report))
+    with gzip.open(tmp_path / 'etw-trace.jsonl.gz', 'at', encoding='utf-8') as trace:
+        trace.write(json.dumps(dict(
+            kind='file', id=12, pid=4242,
+            path=r'\Device\HarddiskVolume3\Program Files (x86)\Steam\SteamOverlayVulkanLayer64.json',
+        )) + '\n')
+    ok = check.verify(tmp_path)
+    assert ok['passed'], ok
+    # Re-running verify on the same folder must stay green (report.json keeps vulkan_implicit_manifests and device_map).
+    ok_again = check.verify(tmp_path)
+    assert ok_again['passed'], ok_again
+    # Neither a .dll nor a D:\ json may pass even if listed in vulkan_implicit_manifests.
+    with gzip.open(tmp_path / 'etw-trace.jsonl.gz', 'at', encoding='utf-8') as trace:
+        trace.write(json.dumps(dict(
+            kind='file', id=12, pid=4242,
+            path=r'\Device\HarddiskVolume4\Games\Gothic II\evil.json',
+        )) + '\n')
+    bad = check.verify(tmp_path)
+    assert not bad['passed'] and 'D:/Games/Gothic II/evil.json' in bad['forbidden_paths']
