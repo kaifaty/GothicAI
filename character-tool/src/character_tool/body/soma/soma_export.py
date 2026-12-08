@@ -169,6 +169,57 @@ def _sample_head_neck_linear(head_skin_path: Path) -> np.ndarray:
     return med
 
 
+def _validate_canonical_mdh(nodes: list[dict], canonical_mdh_path: Path, atol: float = 1e-3) -> None:
+    """Verify exported skeleton nodes match an already-installed canonical MDH bind pose."""
+    canon = json.loads(Path(canonical_mdh_path).read_text(encoding="utf-8"))
+    c_nodes = canon.get("data", {}).get("nodes", [])
+    if len(c_nodes) != len(nodes):
+        raise ValueError(
+            f"Canonical rig {canonical_mdh_path} has {len(c_nodes)} bones, "
+            f"but current export has {len(nodes)}; pass a distinct --rig-name instead."
+        )
+    max_diff = 0.0
+    worst_bone = ""
+    for n_cur, n_can in zip(nodes, c_nodes):
+        if n_cur["name"] != n_can["name"] or int(n_cur["parent_index"]) != int(n_can["parent_index"]):
+            raise ValueError(
+                f"Canonical rig hierarchy mismatch at {n_cur['name']!r} vs {n_can['name']!r}; "
+                f"pass a distinct --rig-name instead."
+            )
+        diff = float(np.max(np.abs(np.asarray(n_cur["transform"], dtype=np.float64) - np.asarray(n_can["transform"], dtype=np.float64))))
+        if diff > max_diff:
+            max_diff = diff
+            worst_bone = n_cur["name"]
+    if max_diff > atol:
+        raise ValueError(
+            f"Bind pose mismatch against canonical rig {canonical_mdh_path} "
+            f"(bone={worst_bone!r}, max_diff={max_diff:.4f} > {atol}); "
+            f"reuse the canonical fitted_soma.npz or omit --shared-rig-mdh to isolate this armor's rig."
+        )
+
+
+def _resolve_rig_name(
+    mesh_name: str,
+    *,
+    is_armor: bool,
+    rig_name: str | None = None,
+    shared_rig_mdh: Path | None = None,
+) -> str:
+    """Resolve output rig name, isolating independent armor exports from HUM_RIG_SOMA."""
+    if rig_name:
+        return rig_name
+    if shared_rig_mdh is not None:
+        name = Path(shared_rig_mdh).name
+        for suffix in (".MDH.json", ".mdh.json", ".MDH", ".mdh", ".json"):
+            if name.endswith(suffix):
+                name = name[:-len(suffix)]
+                break
+        return name or "HUM_RIG_SOMA"
+    if is_armor:
+        return f"HUM_RIG_SOMA_{Path(mesh_name).stem.upper()}"
+    return "HUM_RIG_SOMA"
+
+
 def export_hero(
     run_dir: Path,
     mdh_path: Path,
@@ -184,6 +235,15 @@ def export_hero(
     head_glb_out: Path | None = None,
     garment_fit: str = "auto",
     garment_layer: str = "leather",
+    mesh_name: str = "HUM_BODY_HERO.MDM",
+    outfit_mat: str = "OWN_HERO_OUTFIT_V9",
+    mat_folder: str = "own-hero-soma",
+    shared_skin: bool = False,
+    is_armor: bool = False,
+    sheen: float = 0.42,
+    detail_strength: float = 0.30,
+    rig_name: str | None = None,
+    shared_rig_mdh: Path | None = None,
 ) -> None:
     arch = get_archetype(archetype_name)
     if build_scale is None:
@@ -551,12 +611,13 @@ def export_hero(
         }
         return {"mesh": mesh_rec, "bboxes": bboxes, "weights": wref}, rep
 
-    MESH = "HUM_BODY_HERO.MDM"
-    RIGNAME = "HUM_RIG_SOMA"
+    MESH = mesh_name
+    RIGNAME = _resolve_rig_name(mesh_name, is_armor=is_armor, rig_name=rig_name, shared_rig_mdh=shared_rig_mdh)
+    outfit_tex = outfit_mat if outfit_mat.upper().endswith(".TGA") else (outfit_mat + ".TGA")
     parts, reports = [], []
     for d, co_arr, j_arr, w_arr, mat_name, tex_name, is_pg, lock_n in (
         (skin_d, skin_co_for_write, skin_j4, skin_w4, "OWN_HERO_BODY_SOMA", "OWN_HERO_BODY_SOMA.TGA", skin_pre_gothic, skin_locked_normals),
-        (outfit_d, outfit_co_sculpted, outfit_j4, outfit_w4, "OWN_HERO_OUTFIT_V9", "OWN_HERO_OUTFIT_V9.TGA", False, None),
+        (outfit_d, outfit_co_sculpted, outfit_j4, outfit_w4, outfit_mat, outfit_tex, False, None),
     ):
         p, r = write_part(d, co_arr, j_arr, w_arr, mat_name, tex_name, 4096, pre_gothic=is_pg, locked_normals=lock_n)
         parts.append(p)
@@ -600,8 +661,12 @@ def export_hero(
             "source_path": "character-tool/body/soma (NVIDIA SOMA-X 110-joint rig)",
         },
     }
-    (models_dir / (RIGNAME + ".MDH.bin")).write_bytes(b"")
-    (models_dir / (RIGNAME + ".MDH.json")).write_text(json.dumps(mdh_rec), encoding="utf-8")
+    if shared_rig_mdh is not None:
+        _validate_canonical_mdh(nodes, shared_rig_mdh)
+        print(f"[rig] Validated canonical bind pose against {shared_rig_mdh} -> reusing rig {RIGNAME}")
+    else:
+        (models_dir / (RIGNAME + ".MDH.bin")).write_bytes(b"")
+        (models_dir / (RIGNAME + ".MDH.json")).write_text(json.dumps(mdh_rec), encoding="utf-8")
 
     # --- Write render-rigs.json (SOMA-X 110-joint + 32 twists + shoulders + legs/arms IK + sockets) ---
     ANKLE = np.array([0.0, -5.0, 9.0], dtype=np.float64)
@@ -797,79 +862,88 @@ def export_hero(
             return {"bone": bone, "offset": off.T.reshape(-1).tolist()}
         return sock
 
-    rr_table = {
-        "format": "gothic-render-rigs",
-        "version": 1,
-        "rigs": {
-            RIGNAME: {
-                "skeleton": RIGNAME + ".MDH",
-                "source": "HUMANS.MDH",
-                "bones": bones_out,
-                "root": {"bone": "Hips", "source": "BIP01 PELVIS", "knees": True},
-                "legs": legs,
-                "twists": twists,
-                "shoulders": shoulders,
-                "arms": arms,
-                "sockets": {
-                    "BIP01 HEAD": make_socket("BIP01 HEAD", "Head", head_shift),
-                    "ZS_RIGHTHAND": make_hand_socket("ZS_RIGHTHAND", "Right"),
-                    "ZS_LEFTHAND": make_hand_socket("ZS_LEFTHAND", "Left"),
-                },
-            }
-        },
-        "meshes": {MESH: RIGNAME},
-        "bodies": {"HUM_BODY_NAKED0": {body_variant: MESH}},
-    }
+    if shared_rig_mdh is not None:
+        rr_table: dict = {
+            "format": "gothic-render-rigs",
+            "version": 1,
+            "meshes": {MESH: RIGNAME},
+        }
+        models_files = {MESH: MESH + ".json"}
+    else:
+        rr_table = {
+            "format": "gothic-render-rigs",
+            "version": 1,
+            "rigs": {
+                RIGNAME: {
+                    "skeleton": RIGNAME + ".MDH",
+                    "source": "HUMANS.MDH",
+                    "bones": bones_out,
+                    "root": {"bone": "Hips", "source": "BIP01 PELVIS", "knees": True},
+                    "legs": legs,
+                    "twists": twists,
+                    "shoulders": shoulders,
+                    "arms": arms,
+                    "sockets": {
+                        "BIP01 HEAD": make_socket("BIP01 HEAD", "Head", head_shift),
+                        "ZS_RIGHTHAND": make_hand_socket("ZS_RIGHTHAND", "Right"),
+                        "ZS_LEFTHAND": make_hand_socket("ZS_LEFTHAND", "Left"),
+                    },
+                }
+            },
+            "meshes": {MESH: RIGNAME},
+        }
+        models_files = {MESH: MESH + ".json", RIGNAME + ".MDH": RIGNAME + ".MDH.json"}
+    if not is_armor:
+        rr_table["bodies"] = {"HUM_BODY_NAKED0": {body_variant: MESH}}
     (models_dir / "render-rigs.json").write_text(json.dumps(rr_table, indent=1) + "\n", encoding="utf-8")
     (models_dir / "models.json").write_text(
-        json.dumps({"format": "gothic-models", "version": 1, "files": {MESH: MESH + ".json", RIGNAME + ".MDH": RIGNAME + ".MDH.json"}}, indent=1) + "\n",
+        json.dumps({"format": "gothic-models", "version": 1, "files": models_files}, indent=1) + "\n",
         encoding="utf-8",
     )
 
     # --- Pack 4K PBR DDS Maps + Detail Normals ---
     bake_dir = run_dir / "bake"
-    mat_dir = out_root / "materials" / "own-hero-soma"
+    mat_dir = out_root / "materials" / mat_folder
     mat_dir.mkdir(parents=True, exist_ok=True)
 
-    dds_files = [
-        mat_dir / n for n in (
-            "body_albedo.dds", "body_normal.dds", "body_orm.dds",
-            "outfit_albedo.dds", "outfit_normal.dds", "outfit_orm.dds",
-            "skin_detail_normal.dds", "cloth_detail_normal.dds",
-        )
-    ]
+    req_dds = ["outfit_albedo.dds", "outfit_normal.dds", "outfit_orm.dds", "cloth_detail_normal.dds"]
+    if not shared_skin:
+        req_dds += ["body_albedo.dds", "body_normal.dds", "body_orm.dds", "skin_detail_normal.dds"]
+    dds_files = [mat_dir / n for n in req_dds]
     if skip_dds and all(p.is_file() for p in dds_files):
         print("[dds] Reusing existing 4K DDS maps (--skip-dds)")
     else:
-        # 1. Skin maps: anatomically zoned 4K realistic skin (de-lit Tripo + exact head-rim color/roughness
-        #    match + concave pores/Langer normal + zoned ORM.b skin biology for OpenGothic skin_brdf.glsl)
-        skin_alb_raw = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float32) / 255.0
-        skin_nrm_raw = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
-        skin_rgh_raw = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
-        skin_ao_raw = np.asarray(Image.open(bake_dir / "skin_ao.png").convert("L"), dtype=np.float32) / 255.0
-        zones_512 = rasterize_skin_zones(
-            *skin_zone_mesh,
-            joint_names,
-            bt_soma_raw,
-            grid_size=512,
-        )
-        skin_alb, skin_nrm, skin_orm, skin_stats = build_realistic_body_skin(
-            skin_alb_raw,
-            skin_nrm_raw,
-            skin_rgh_raw,
-            skin_ao_raw,
-            zones_512=zones_512,
-            head_skin_path=head_skin_path,
-            head_glb_path=head_glb_path,
-        )
-        print(f"[skin-pbr] {json.dumps(skin_stats)}")
+        if not shared_skin:
+            # 1. Skin maps: anatomically zoned 4K realistic skin (de-lit Tripo + exact head-rim color/roughness
+            #    match + concave pores/Langer normal + zoned ORM.b skin biology for OpenGothic skin_brdf.glsl)
+            skin_alb_raw = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float32) / 255.0
+            skin_nrm_raw = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
+            skin_rgh_raw = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
+            skin_ao_raw = np.asarray(Image.open(bake_dir / "skin_ao.png").convert("L"), dtype=np.float32) / 255.0
+            zones_512 = rasterize_skin_zones(
+                *skin_zone_mesh,
+                joint_names,
+                bt_soma_raw,
+                grid_size=512,
+            )
+            skin_alb, skin_nrm, skin_orm, skin_stats = build_realistic_body_skin(
+                skin_alb_raw,
+                skin_nrm_raw,
+                skin_rgh_raw,
+                skin_ao_raw,
+                zones_512=zones_512,
+                head_skin_path=head_skin_path,
+                head_glb_path=head_glb_path,
+            )
+            print(f"[skin-pbr] {json.dumps(skin_stats)}")
 
-        print("[dds] Writing 4K skin DDS maps...")
-        dds.write_dds(mat_dir / "body_albedo.dds", np.clip(skin_alb, 0.0, 1.0))
-        dds.write_dds(mat_dir / "body_normal.dds", skin_nrm, normal=True)
-        dds.write_dds(mat_dir / "body_orm.dds", np.clip(skin_orm, 0.0, 1.0))
+            print("[dds] Writing 4K skin DDS maps...")
+            dds.write_dds(mat_dir / "body_albedo.dds", np.clip(skin_alb, 0.0, 1.0))
+            dds.write_dds(mat_dir / "body_normal.dds", skin_nrm, normal=True)
+            dds.write_dds(mat_dir / "body_orm.dds", np.clip(skin_orm, 0.0, 1.0))
+            dds.write_dds(mat_dir / "skin_detail_normal.dds", _make_detail_normal_skin(512), normal=True)
 
-        # 2. Outfit V9 maps (4K albedo + normal + ORM with Toksvig Specular AA & metallic mask for buckle/eyelets!)
+        # 2. Outfit/Armor maps (4K albedo + normal + ORM with Toksvig Specular AA & metallic mask for buckles/rivets!)
         out_alb = np.asarray(Image.open(bake_dir / "outfit_albedo.png").convert("RGB"), dtype=np.float64) / 255.0
         out_nrm = _process_normal_png(bake_dir / "outfit_normal.png", flip_y=True, strength=1.0)
         out_rgh = np.asarray(Image.open(bake_dir / "outfit_roughness.png").convert("L"), dtype=np.float32) / 255.0
@@ -880,45 +954,42 @@ def export_hero(
         out_rgh = _toksvig_roughness(out_nrm, out_rgh, sigma=1.1)
         out_orm = np.stack([out_ao, out_rgh, np.clip(out_met, 0.0, 1.0)], axis=-1)
 
-        print("[dds] Writing 4K V9 outfit DDS maps...")
+        print(f"[dds] Writing 4K {outfit_mat} DDS maps...")
         dds.write_dds(mat_dir / "outfit_albedo.dds", np.clip(out_alb, 0.0, 1.0))
         dds.write_dds(mat_dir / "outfit_normal.dds", out_nrm, normal=True)
         dds.write_dds(mat_dir / "outfit_orm.dds", np.clip(out_orm, 0.0, 1.0))
-
-        # 3. Tileable 512x512 detail_normal maps (exercising our brand-new BK2_DETAIL_NORMAL shader!)
-        dds.write_dds(mat_dir / "skin_detail_normal.dds", _make_detail_normal_skin(512), normal=True)
         dds.write_dds(mat_dir / "cloth_detail_normal.dds", _make_detail_normal_cloth(512), normal=True)
 
     # 4. materials.json (enabling BK_SSS + BK2_SHEEN + BK2_DETAIL_NORMAL + two_sided!)
-    materials_json = {
-        "OWN_HERO_BODY_SOMA.TGA": {
-            "albedo": "own-hero-soma/body_albedo.dds",
-            "normal": "own-hero-soma/body_normal.dds",
-            "orm": "own-hero-soma/body_orm.dds",
+    materials_json: dict = {}
+    if not shared_skin:
+        materials_json["OWN_HERO_BODY_SOMA.TGA"] = {
+            "albedo": f"{mat_folder}/body_albedo.dds",
+            "normal": f"{mat_folder}/body_normal.dds",
+            "orm": f"{mat_folder}/body_orm.dds",
             "scale": 1.0,
             "antitile": "off",
             "antitile_cell": 1.0,
             "skin": True,
             "detail_normal": {
-                "texture": "own-hero-soma/skin_detail_normal.dds",
+                "texture": f"{mat_folder}/skin_detail_normal.dds",
                 "scale": 16.0,
                 "strength": 0.24,
             },
-        },
-        "OWN_HERO_OUTFIT_V9.TGA": {
-            "albedo": "own-hero-soma/outfit_albedo.dds",
-            "normal": "own-hero-soma/outfit_normal.dds",
-            "orm": "own-hero-soma/outfit_orm.dds",
-            "scale": 1.0,
-            "antitile": "off",
-            "antitile_cell": 1.0,
-            "sheen": 0.42,
-            "two_sided": "flip",
-            "detail_normal": {
-                "texture": "own-hero-soma/cloth_detail_normal.dds",
-                "scale": 18.0,
-                "strength": 0.30,
-            },
+        }
+    materials_json[outfit_tex] = {
+        "albedo": f"{mat_folder}/outfit_albedo.dds",
+        "normal": f"{mat_folder}/outfit_normal.dds",
+        "orm": f"{mat_folder}/outfit_orm.dds",
+        "scale": 1.0,
+        "antitile": "off",
+        "antitile_cell": 1.0,
+        "sheen": float(sheen),
+        "two_sided": "flip",
+        "detail_normal": {
+            "texture": f"{mat_folder}/cloth_detail_normal.dds",
+            "scale": 18.0,
+            "strength": float(detail_strength),
         },
     }
     (out_root / "materials" / "materials.json").write_text(json.dumps(materials_json, indent=2) + "\n", encoding="utf-8")
@@ -948,6 +1019,22 @@ def main() -> None:
                     help="Garment fitting mode: auto (cage warp + SDF + rigid lock) or legacy heuristics")
     ap.add_argument("--garment-layer", choices=("cloth", "leather", "armor"), default="leather",
                     help="KCD2-style garment clearance profile for --garment-fit auto (default: leather)")
+    ap.add_argument("--mesh-name", default="HUM_BODY_HERO.MDM",
+                    help="Output MDM filename (e.g. ARMOR_LEATHER_L.MDM for ITAR_LEATHER_L)")
+    ap.add_argument("--outfit-mat", default="OWN_HERO_OUTFIT_V9",
+                    help="Outfit material name (e.g. OWN_ARMOR_LEATHER_L)")
+    ap.add_argument("--mat-folder", default="own-hero-soma",
+                    help="Material subfolder under <out>/materials/ (e.g. own-armor-leather-l)")
+    ap.add_argument("--shared-skin", action="store_true",
+                    help="Reuse already-installed OWN_HERO_BODY_SOMA.TGA skin DDS instead of duplicating 4K skin maps")
+    ap.add_argument("--is-armor", action="store_true",
+                    help="Export as an equipped ITAR_* armor MDM (omit HUM_BODY_NAKED0 bodies entry in render-rigs.json)")
+    ap.add_argument("--sheen", type=float, default=0.42, help="Charlie fabric sheen strength (default 0.42; ~0.22 for leather)")
+    ap.add_argument("--detail-strength", type=float, default=0.30, help="Tileable detail_normal strength (default 0.30)")
+    ap.add_argument("--rig-name", default=None,
+                    help="Explicit render rig name (default: HUM_RIG_SOMA for body, or isolated HUM_RIG_SOMA_<STEM> for --is-armor)")
+    ap.add_argument("--shared-rig-mdh", type=Path, default=None,
+                    help="Canonical installed <RIG>.MDH.json to validate against and reuse without overwriting in body_install")
     args = ap.parse_args()
     export_hero(
         args.run, args.mdh, args.orig_mdm, args.head_skin, args.out, args.variant,
@@ -959,6 +1046,15 @@ def main() -> None:
         head_glb_out=args.head_glb_out,
         garment_fit=args.garment_fit,
         garment_layer=args.garment_layer,
+        mesh_name=args.mesh_name,
+        outfit_mat=args.outfit_mat,
+        mat_folder=args.mat_folder,
+        shared_skin=args.shared_skin,
+        is_armor=args.is_armor,
+        sheen=args.sheen,
+        detail_strength=args.detail_strength,
+        rig_name=args.rig_name,
+        shared_rig_mdh=args.shared_rig_mdh,
     )
 
 

@@ -335,6 +335,8 @@ def extract_clean_v9_garment(
     soma_outfit: bpy.types.Object,
     fitted_npz: dict,
     target_tris: int = 40_000,
+    sleeves: str = "short",
+    collar_mode: str = "open",
 ) -> bpy.types.Object:
     """Duplicate Tripo outfit_v9, strip head & exposed peach skin (arms/hands/V-neck), decimate & UV-unwrap."""
     # Sample baseColorTexture pixels directly into numpy for fast per-face skin classification
@@ -406,19 +408,48 @@ def extract_clean_v9_garment(
     t_arm, r_arm = _forearm_coords(p_cen, fitted_npz)
     on_arm = (r_arm < 13.5) & (np.abs(sx) > 22.0)
 
-    # 1. Head & neck strictly above collar line: y > 147.2 cm at neck center, y > 151 cm overall.
-    in_head = (sy > 151.0) | ((sy > 147.2) & (np.abs(sx) < 9.5))
-    # 2. V-neck upper chest skin ONLY (strictly high-luma peach skin above the lacing; never touch brown chest leather!).
-    in_vneck_skin = (luma > 0.38) & (r > 0.44) & ((r - b) > 0.08) & (sy > 141.5) & (sy <= 151.0) & (np.abs(sx) < 7.5) & (sz > 1.5)
+    # 1. Head & neck strictly above collar line:
+    #    - "open": starter tunics with low open neckline (y > 147.2 at center, y > 151 overall)
+    #    - "high": collared/armored cuirasses & robes whose folded lapels/gorget rise to y ~ 153.5..154.5 cm;
+    #      strip only bare neck skin (neutral peach RGB, high blue vs chestnut leather) + inner throat core.
+    if collar_mode == "high":
+        is_neck_skin = (
+            (r > 0.32)
+            & (g > 0.255)
+            & (b > 0.20)
+            & (r < b * 1.95)
+            & (r > g + 0.015)
+        )
+        in_head = (
+            (sy > 154.5)
+            | ((sy > 152.8) & (np.abs(sx) < 6.2) & (sz > -8.5))
+            | ((sy > 147.0) & (np.abs(sx) < 8.5) & is_neck_skin)
+        )
+        in_vneck_skin = (
+            is_neck_skin
+            & (luma > 0.34)
+            & (sy > 142.5)
+            & (sy <= 147.5)
+            & (np.abs(sx) < 6.0)
+            & (sz > 0.5)
+        )
+    else:
+        in_head = (sy > 151.0) | ((sy > 147.2) & (np.abs(sx) < 9.5))
+        # 2. V-neck upper chest skin ONLY (strictly high-luma peach skin above the lacing; never touch brown chest leather!).
+        in_vneck_skin = (luma > 0.38) & (r > 0.44) & ((r - b) > 0.08) & (sy > 141.5) & (sy <= 151.0) & (np.abs(sx) < 7.5) & (sz > 1.5)
     # 3. Hands cleanly cut perpendicular to forearm axis right at the wrist bracer cuff (t_arm ~ 28.8 cm):
     #    ZERO axis-aligned staircases or L-shaped hand remnants!
     in_hands = on_arm & ((t_arm >= 29.0) | ((t_arm >= 27.2) & is_skin_color))
-    # 4. Bare forearm skin cleanly cut perpendicular to forearm axis between short sleeve (t<=1.5) & bracer (t>=17.5):
-    in_arm_skin = on_arm & (
-        ((t_arm >= 1.5) & (t_arm <= 17.5))
-        | ((t_arm >= -2.0) & (t_arm <= 21.5) & is_skin_color & (luma > 0.29))
-        | ((t_arm >= -0.5) & (t_arm <= 18.5) & is_shaded_arm_skin)
-    )
+    # 4. Bare forearm skin cleanly cut perpendicular to forearm axis between short sleeve (t<=1.5) & bracer (t>=17.5).
+    #    For long-sleeved armors/robes (--sleeves long), keep 100% of sleeves intact (cut only hands at wrist cuff).
+    if sleeves == "long":
+        in_arm_skin = np.zeros(n_polys, dtype=bool)
+    else:
+        in_arm_skin = on_arm & (
+            ((t_arm >= 1.5) & (t_arm <= 17.5))
+            | ((t_arm >= -2.0) & (t_arm <= 21.5) & is_skin_color & (luma > 0.29))
+            | ((t_arm >= -0.5) & (t_arm <= 18.5) & is_shaded_arm_skin)
+        )
 
     remove_face = in_head | in_vneck_skin | in_hands | in_arm_skin
     print(
@@ -520,7 +551,12 @@ def _transfer_raw_soma_weights(soma_outfit: bpy.types.Object, garment: bpy.types
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def cull_hidden_soma_skin(soma_outfit: bpy.types.Object, garment: bpy.types.Object, fitted_npz: dict) -> bpy.types.Object:
+def cull_hidden_soma_skin(
+    soma_outfit: bpy.types.Object,
+    garment: bpy.types.Object,
+    fitted_npz: dict,
+    sleeves: str = "short",
+) -> bpy.types.Object:
     """Create final exposed SOMA-X body skin object: drop head & deeply-covered garment interior with safe margin."""
     bpy.ops.object.select_all(action="DESELECT")
     soma_outfit.select_set(True)
@@ -573,6 +609,7 @@ def cull_hidden_soma_skin(soma_outfit: bpy.types.Object, garment: bpy.types.Obje
         jw_f = fitted_npz["joint_weights"]
         jaw_w = np.where(ji_f == jaw_idx, jw_f, 0.0).sum(axis=1)
 
+    v_t_arm, v_r_arm = _forearm_coords(v_soma, fitted_npz)
     keep_vert = np.zeros(n_v, dtype=bool)
     for vi in range(n_v):
         if vi in head_drop:
@@ -590,12 +627,17 @@ def cull_hidden_soma_skin(soma_outfit: bpy.types.Object, garment: bpy.types.Obje
         if sy >= 128.0 and abs(sx) <= 18.0:
             keep_vert[vi] = True
             continue
-        # Keep arms & full 5-finger hands from mid-biceps outward (|x| >= 27.0 cm, y >= 62 cm -> fingers reach ~72 cm!).
-        # Keeping |x| >= 27.0 drops hidden deltoid verts under the shoulder cap so zero shoulder poke occurs in idle/combat,
-        # while still leaving 5 cm of hidden biceps tucked cleanly inside the short sleeve!
-        if abs(sx) >= 27.0 and sy >= 62.0:
-            keep_vert[vi] = True
-            continue
+        if sleeves == "long":
+            # Long-sleeved armor/robe: keep ONLY wrists tucked inside bracer cuffs + full 5-finger hands
+            # so zero hidden biceps/elbow/forearm skin can ever poke through long sleeves!
+            if abs(sx) >= 32.0 and sy >= 62.0 and v_t_arm[vi] >= 22.0 and v_r_arm[vi] < 12.0:
+                keep_vert[vi] = True
+                continue
+        else:
+            # Short sleeves: keep arms & full 5-finger hands from mid-biceps outward (|x| >= 27.0 cm, y >= 62 cm)
+            if abs(sx) >= 27.0 and sy >= 62.0:
+                keep_vert[vi] = True
+                continue
 
     # Compute SOMA neck center (z_neck) around y=160..165 cm so the tucked neck top tapers cleanly inside hero-head-v2
     jnames = [str(x) for x in fitted_npz["joint_names"]]
@@ -604,7 +646,6 @@ def cull_hidden_soma_skin(soma_outfit: bpy.types.Object, garment: bpy.types.Obje
 
     # Push tucked-under-garment skin vertices gently inward where garment lies close/outside,
     # AND shrink SOMA-X wrist vertices cleanly inside the wrist bracers so wrists never clip through bracers!
-    v_t_arm, v_r_arm = _forearm_coords(v_soma, fitted_npz)
     nudged = 0
     for v in bm.verts:
         if not keep_vert[v.index]:
@@ -921,6 +962,10 @@ def main() -> None:
     ap.add_argument("--outfit-tris", type=int, default=40000)
     ap.add_argument("--skip-skin-bake", action="store_true")
     ap.add_argument("--reuse-outfit", action="store_true")
+    ap.add_argument("--sleeves", choices=("short", "long"), default="short",
+                    help="Sleeve length of outfit scan: short (exposed forearms) or long (covered arms, bare hands only)")
+    ap.add_argument("--collar-mode", choices=("open", "high"), default="open",
+                    help="Collar cutout height: open (low open neckline) or high (preserves armor lapels/collar up to y=154.5 cm)")
     args = ap.parse_args(argv)
 
     run_dir = args.run_dir
@@ -996,7 +1041,10 @@ def main() -> None:
         export_part_npz(garment, joint_names, outfit_npz, parent_indices=parent_indices)
     else:
         outfit_hi = import_aligned_glb(Path(meta["outfit_glb"]), np.array(meta["M_outfit_cm"]), "tripo_outfit_hi")
-        garment = extract_clean_v9_garment(outfit_hi, soma_outfit, fitted, target_tris=args.outfit_tris)
+        garment = extract_clean_v9_garment(
+            outfit_hi, soma_outfit, fitted,
+            target_tris=args.outfit_tris, sleeves=args.sleeves, collar_mode=args.collar_mode,
+        )
 
         _, outfit_tex = _ensure_bake_material(garment, "OutfitBakeMat", args.tex_size)
         _bake_channel(outfit_hi, garment, outfit_tex, "DIFFUSE", bake_dir / "outfit_albedo.png", args.tex_size, "sRGB",
@@ -1015,7 +1063,7 @@ def main() -> None:
         export_part_npz(garment, joint_names, outfit_npz, parent_indices=parent_indices)
 
     # --- STAGE 3: Cull Hidden Skin & Export Body Skin ---
-    skin_exposed = cull_hidden_soma_skin(soma_outfit, garment, fitted)
+    skin_exposed = cull_hidden_soma_skin(soma_outfit, garment, fitted, sleeves=args.sleeves)
     export_part_npz(skin_exposed, joint_names, run_dir / "body_skin.npz", parent_indices=parent_indices)
 
     if not args.reuse_outfit:
