@@ -519,9 +519,9 @@ def main():
 
     # Exact 2-point oblique plane:
     #  - Legacy mode (HUM_HEAD_PONY): rear anchor at HUM_HEAD_PONY nape, front 1.30 cm below chin + 9 cm tuck.
-    #  - SOMA-X mode (--soma-neck): clean planar cut 2.35 cm below chin (gentle -0.15 slope across bare mid-neck
-    #    column below the entire beard/stubble zone) and NO narrow legacy neck tuck, so soma_head_stitch joins
-    #    1-to-1 along a smooth ~3-4 deg bare-skin ring without ever deleting jaw/beard triangles!
+    #  - SOMA-X mode (--soma-neck): clean planar cut 3.20 cm below chin (-0.40 slope across bare mid-neck
+    #    column below the entire beard/stubble zone, strictly above SOMA-X trapezius) and NO narrow legacy neck tuck,
+    #    so soma_head_stitch joins 1-to-1 along a smooth bare-skin ring without ever deleting jaw/beard triangles!
     rear_pt = _pt[np.argmin(_pt[:, 0])]
     lm_all = np.asarray(ict['vi']['idx_to_landmark_verts'], dtype=np.int32)
     chin_exp = to_export(V_m[lm_all[8]])
