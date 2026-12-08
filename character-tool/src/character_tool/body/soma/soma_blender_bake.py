@@ -1041,8 +1041,12 @@ def main() -> None:
         export_part_npz(garment, joint_names, outfit_npz, parent_indices=parent_indices)
     else:
         outfit_hi = import_aligned_glb(Path(meta["outfit_glb"]), np.array(meta["M_outfit_cm"]), "tripo_outfit_hi")
+        # For --canonical-run armor exports, fitted_soma_pre_sculpt.npz holds the scan-matching arm/leg pose
+        # while fitted_soma.npz stays canonical; use the scan-pose skeleton for forearm/hand cutout coordinates!
+        pre_path = run_dir / "fitted_soma_pre_sculpt.npz"
+        extract_fitted = dict(np.load(pre_path, allow_pickle=True)) if (meta.get("canonical_run") and pre_path.is_file()) else fitted
         garment = extract_clean_v9_garment(
-            outfit_hi, soma_outfit, fitted,
+            outfit_hi, soma_outfit, extract_fitted,
             target_tris=args.outfit_tris, sleeves=args.sleeves, collar_mode=args.collar_mode,
         )
 
