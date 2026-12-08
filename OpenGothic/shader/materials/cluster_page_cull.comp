@@ -630,6 +630,22 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
                                     (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
         const Bucket bDisp = bucket[clBucketId];
+        if((bDisp.extraFlags & BK2_ALPHA_TEST) != 0u) {
+          if((bDisp.flags & BK_TWO_SIDED) != 0u) {
+            const uint at2Idx = atomicAdd(visDrawIndirect[41], 1u);
+            visIndexLists[visCap * 5u + at2Idx] = visSlot;
+            const uint at2Cnt = at2Idx + 1u;
+            atomicMax(visDrawIndirect[44], min(at2Cnt, 32768u));
+            atomicMax(visDrawIndirect[45], (at2Cnt + 32767u) >> 15u);
+            } else {
+            const uint at1Idx = atomicAdd(visDrawIndirect[33], 1u);
+            visIndexLists[visCap * 4u + at1Idx] = visSlot;
+            const uint at1Cnt = at1Idx + 1u;
+            atomicMax(visDrawIndirect[36], min(at1Cnt, 32768u));
+            atomicMax(visDrawIndirect[37], (at1Cnt + 32767u) >> 15u);
+            }
+          continue;
+          }
         bool routeDisp = false;
         if((push.flags & 2048u) != 0u && (bDisp.extraFlags & BK2_DISPLACEMENT) != 0u && bDisp.dispScaleCm > 0.0) {
           const float fadeEndCm = float((bDisp.dispFadePacked >> 16u) & 0xFFFFu);

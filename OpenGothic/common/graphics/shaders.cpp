@@ -1028,6 +1028,13 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     st2.setCullFaceMode(RenderState::CullMode::NoCull);
     visHwRasterTwoSided = device.pipeline(Triangles, st2, vs, fs);
 
+    auto shAtVs = GothicShader::get("vis_hw_raster_at.vert.sprv");
+    auto shAtFs = GothicShader::get(use64 ? "vis_hw_raster_at64.frag.sprv" : "vis_hw_raster_at_att.frag.sprv");
+    auto atVs   = device.shader(shAtVs.data, shAtVs.len);
+    auto atFs   = device.shader(shAtFs.data, shAtFs.len);
+    visHwRasterAt         = device.pipeline(Triangles, st,  atVs, atFs);
+    visHwRasterAtTwoSided = device.pipeline(Triangles, st2, atVs, atFs);
+
     if(opts.doMaterialMaps) {
       auto shDvs = GothicShader::get("vis_disp_hw_raster.vert.sprv");
       auto dvs   = device.shader(shDvs.data, shDvs.len);
@@ -1041,6 +1048,13 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto mfs   = device.shader(shMfs.data, shMfs.len);
       visHwRasterMesh         = device.pipeline(st,  Shader(), ms, mfs);
       visHwRasterMeshTwoSided = device.pipeline(st2, Shader(), ms, mfs);
+
+      auto shAtMs  = GothicShader::get("vis_hw_raster_at.mesh.sprv");
+      auto shAtMfs = GothicShader::get(use64 ? "vis_hw_raster_at64_mesh.frag.sprv" : "vis_hw_raster_at_att_mesh.frag.sprv");
+      auto atMs    = device.shader(shAtMs.data, shAtMs.len);
+      auto atMfs   = device.shader(shAtMfs.data, shAtMfs.len);
+      visHwRasterAtMesh         = device.pipeline(st,  Shader(), atMs, atMfs);
+      visHwRasterAtMeshTwoSided = device.pipeline(st2, Shader(), atMs, atMfs);
 
       if(opts.doMaterialMaps) {
         auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");

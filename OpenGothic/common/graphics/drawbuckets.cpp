@@ -862,6 +862,8 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       bx.extraFlags |= BK2_STREAM_BED;
     if(i.mat.aquaticFlora!=0u && i.mat.isSolid())
       bx.extraFlags |= AquaticFlora::packExtraFlags(static_cast<AquaticFlora::Class>(i.mat.aquaticFlora));
+    if(i.mat.alpha==Material::AlphaTest)
+      bx.extraFlags |= BK2_ALPHA_TEST;
     bucket.push_back(bx);
     }
 

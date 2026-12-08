@@ -1330,6 +1330,9 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
     visBuffer.rasterizeHw(cmd, view.sceneGlobals(), zbuffer,
                           view.visualObjects().instanceSsbo(), view.drawBuckets(),
                           ClusterPagePool::inst());
+    visBuffer.rasterizeAlphaTest(cmd, view.sceneGlobals(), zbuffer,
+                                 view.visualObjects().instanceSsbo(), view.drawBuckets(),
+                                 ClusterPagePool::inst());
     }
   if(visBuffer.activeThisFrame() && VisBuffer::tileBinningEnabled()) {
     visBuffer.classifyTiles(cmd, view.sceneGlobals(), view.drawBuckets(), ClusterPagePool::inst());

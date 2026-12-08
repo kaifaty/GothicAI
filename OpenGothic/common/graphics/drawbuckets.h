@@ -142,6 +142,7 @@ class DrawBuckets {
       BK2_DISPLACEMENT     = 0x40,  // Nanite geometric displacement active (dispScaleCm/dispMaxCm/dispParams/dispFadePacked)
       BK2_DISPLACEMENT_AO  = 0x80,  // displacement height sampled from ORM.r (AO) instead of ORM.a
       BK2_DISPLACEMENT_TEX = 0x100, // displacement height sampled from dedicated textureOrm[fringeTex].r
+      BK2_ALPHA_TEST       = 0x200, // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
       };
 
     struct BucketGpu final {

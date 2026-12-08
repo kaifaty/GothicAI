@@ -62,11 +62,15 @@ uint classifyPixel(const uvec2 px) {
     swDepthKey = visDepth32[pixIdx];
     if(swDepthKey != 0u) {
       visId = visSwId32[pixIdx];
-      const float zNdc  = uintBitsToFloat(0xFFFFFFFFu - swDepthKey);
-      const float denom = zNdc - scene.project[2][2];
-      if(abs(denom) > 1e-7) {
-        viewZ    = abs(scene.project[3][2] / denom);
-        hasDepth = true;
+      if(visId == 0u) {
+        swDepthKey = 0u;
+        } else {
+        const float zNdc  = uintBitsToFloat(0xFFFFFFFFu - swDepthKey);
+        const float denom = zNdc - scene.project[2][2];
+        if(abs(denom) > 1e-7) {
+          viewZ    = abs(scene.project[3][2] / denom);
+          hasDepth = true;
+          }
         }
       }
     }

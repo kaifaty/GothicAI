@@ -24,6 +24,7 @@ namespace {
 std::optional<bool>  gEnabledOverride;
 std::optional<bool>  gLandscapeVisBufferOverride;
 std::optional<bool>  gTreeVisBufferOverride;
+std::optional<bool>  gAlphaTestVisBufferOverride;
 std::optional<bool>  gTileBinningOverride;
 std::optional<float> gSwThresholdOverride;
 
@@ -75,6 +76,10 @@ void VisBuffer::setLandscapeVisBufferOverride(std::optional<bool> overrideValue)
 
 void VisBuffer::setTreeVisBufferOverride(std::optional<bool> overrideValue) {
   gTreeVisBufferOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestVisBufferOverride(std::optional<bool> overrideValue) {
+  gAlphaTestVisBufferOverride = overrideValue;
   }
 
 void VisBuffer::setTileBinningOverride(std::optional<bool> overrideValue) {
@@ -141,6 +146,15 @@ bool VisBuffer::treeVisBufferEnabled() {
   if(gTreeVisBufferOverride.has_value())
     return *gTreeVisBufferOverride;
   static const bool on = envOrIniEnabled("OPENGOTHIC_TREE_VISBUFFER", "treeVisBuffer", true);
+  return on;
+  }
+
+bool VisBuffer::alphaTestVisBufferEnabled() {
+  if(!enabled())
+    return false;
+  if(gAlphaTestVisBufferOverride.has_value())
+    return *gAlphaTestVisBufferOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER_ATEST", "visBufferAlphaTest", true);
   return on;
   }
 
@@ -331,7 +345,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     uint32_t screenW;
     uint32_t screenH;
     uint32_t clusterCount;
-    } push = { 0u, w, h, 0u };
+    } push = { 0u, w, h, 1u };
 
   // Phase 3.2: split close displaced clusters into watertight tessellated patches (SW + HW lists).
   if(dispActive) {
@@ -466,6 +480,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     if(!pso2.isEmpty()) {
       RasterPush push2 = push;
       push2.clusterOffset = pool.visPayloadCapacity() * 3u;
+      push2.clusterCount  = 25u;
       cmd.setPushData(push2);
       cmd.setPipeline(pso2);
       if(useMesh)
@@ -532,6 +547,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
   if(!pso2.isEmpty()) {
     RasterPush push2 = push;
     push2.clusterOffset = pool.visPayloadCapacity() * 3u;
+    push2.clusterCount  = 25u;
     cmd.setPushData(push2);
     cmd.setPipeline(pso2);
     if(useMesh)
@@ -647,6 +663,78 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     }
   }
 
+void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
+                                   const SceneGlobals& scene,
+                                   ZBuffer& zbuffer,
+                                   const StorageBuffer& instanceSsbo,
+                                   const DrawBuckets& buckets,
+                                   const ClusterPagePool& pool) {
+  if(!activeThisFrame_ || !pool.visQueueReady() || width_==0u || height_==0u)
+    return;
+
+  auto& shaders = Shaders::inst();
+  const bool use64   = uses64BitAtomics();
+  const bool useMesh = Shaders::options().doMeshShading && !shaders.visHwRasterAtMesh.isEmpty();
+  const auto& pso1   = useMesh ? shaders.visHwRasterAtMesh : shaders.visHwRasterAt;
+  const auto& pso2   = useMesh ? shaders.visHwRasterAtMeshTwoSided : shaders.visHwRasterAtTwoSided;
+  if(pso1.isEmpty())
+    return;
+
+  const auto& indBuf = pool.visDrawIndirectSsbo();
+  const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const uint32_t flagBits = (swActive32 ? 256u : 0u) | (Shaders::options().doMaterialMaps ? 512u : 0u);
+  struct RasterPush {
+    uint32_t clusterOffset;
+    uint32_t screenW;
+    uint32_t screenH;
+    uint32_t clusterCount;
+    } push1 = { pool.visPayloadCapacity() * 4u, width_, height_, 33u | flagBits };
+
+  cmd.setDebugMarker("VisBuffer-HW-AlphaTest");
+  if(use64) {
+    cmd.setFramebuffer({}, {zbuffer, Tempest::Readonly});
+    } else {
+    cmd.setFramebuffer({{visIdTex_, Tempest::Preserve, Tempest::Preserve}},
+                       {zbuffer, Tempest::Preserve, Tempest::Preserve});
+    }
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, pool.visPayloadSsbo());
+  cmd.setBinding(2, instanceSsbo);
+  cmd.setBinding(3, buckets.ssbo());
+  cmd.setBinding(4, pool.poolSsbo());
+  cmd.setBinding(5, use64 ? visBuf64_ : (swActive32 ? visDepth32_ : dummySsbo_));
+  cmd.setBinding(6, pool.visIndexListsSsbo());
+  cmd.setBinding(7, pool.treePoseMetaSsbo());
+  cmd.setBinding(8, pool.treePosesSsbo());
+  if(useMesh)
+    cmd.setBinding(9, indBuf);
+  cmd.setBinding(10, buckets.textures());
+  cmd.setBinding(11, Sampler::anisotrophy());
+  if(use64)
+    cmd.setBinding(12, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(12, swActive32 ? visSwId32_ : dummySsbo_);
+
+  cmd.setPushData(push1);
+  cmd.setPipeline(pso1);
+  if(useMesh)
+    cmd.dispatchMeshIndirect(indBuf, 144u);
+  else
+    cmd.drawIndirect(indBuf, 128u);
+
+  if(!pso2.isEmpty()) {
+    RasterPush push2 = push1;
+    push2.clusterOffset = pool.visPayloadCapacity() * 5u;
+    push2.clusterCount  = 41u | flagBits;
+    cmd.setPushData(push2);
+    cmd.setPipeline(pso2);
+    if(useMesh)
+      cmd.dispatchMeshIndirect(indBuf, 176u);
+    else
+      cmd.drawIndirect(indBuf, 160u);
+    }
+  }
+
 void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
                                 WorldView& view,
                                 ZBuffer& zbuffer,
@@ -686,11 +774,16 @@ void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
     }
 
   if(uses64BitAtomics()) {
-    // Capture final Pass 1 + Pass 2 + Landscape Hi-Z for next frame's Pass-1 reprojection.
+    // Capture final Pass 1 + Pass 2 + Landscape opaque Hi-Z for next frame's Pass-1 reprojection.
     auto& prevImg = ensurePrevHiZ(hiZW, hiZH);
     buildHiZFn(&prevImg);
     prevHiZValid_ = true;
     }
+
+  // Late AlphaTest (including BK_HASHED_ALPHA) raster runs strictly AFTER both current-frame hiz.hiZ
+  // and next-frame prevHiZ_ are built so stochastic TAA-dithered cards can never falsely occlude
+  // geometry behind them. Both Pass-1 and Pass-2 AlphaTest clusters coalesce into visDrawIndirect[32..47].
+  rasterizeAlphaTest(cmd, view.sceneGlobals(), zbuffer, instSsbo, buckets, pool);
   }
 
 void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,

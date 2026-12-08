@@ -526,6 +526,12 @@ void Renderer::setupSettings() {
     Log::i("render: visbuffer tile binning = ", tileOn ? "on" : "off",
            (envTile!=nullptr && *envTile!='\0') ? " by OPENGOTHIC_VIS_TILE_BINNING" : " by [INTERNAL] visTileBinning");
   }
+  {
+    const char* envAt = std::getenv("OPENGOTHIC_VISBUFFER_ATEST");
+    const bool  atOn  = VisBuffer::alphaTestVisBufferEnabled();
+    Log::i("render: visbuffer alpha test = ", atOn ? "on" : "off",
+           (envAt!=nullptr && *envAt!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST" : " by [INTERNAL] visBufferAlphaTest");
+  }
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
   settings.volumetricLightsEnabled = true;

@@ -206,3 +206,70 @@
 - **Детерминированный паритет (`landscape-det-p52v7.bench`, `2560×1440`, `TAA=0`):** `view-meadow-far` **`MAE = 0,169/255`**, `view-meadow` **`MAE = 0,397/255`**, `view-market` **`MAE = 0,521/255`** (нулевой цветовой сдвиг `signed_mean = −0,009`, мелкая рябь `±1/255` из-за фазы 0,6 мм целочисленной сетки `floor(pos.xz * 16.0)` в `grassValueNoise` при 16-битном квантовании координат чанка; 0 швов на стыках 64 м чанков и тайлов).
 
 ![Паритет ландшафта в VisBuffer: OFF, ON и ×8 diff](landscape-visbuf-parity.jpg)
+
+---
+
+## Шаг 5.3 — `AlphaTest` + `BK_HASHED_ALPHA` в `VisBuffer` и интеграция `.clod` v4 ↔ импостор D6.6
+
+### Что реализовано
+
+1. **Флаг `BK2_ALPHA_TEST` и маршрутизация в `VisBuffer`:**
+   - В `OpenGothic/common/graphics/drawbuckets.{h,cpp}` и `OpenGothic/shader/scene.glsl` добавлен бит `BK2_ALPHA_TEST = 0x200u` для материалов `Material::AlphaTest`.
+   - `isVisBufferEligible()` (`OpenGothic/common/graphics/visualobjects.cpp`) допускает статические (`DrawCommands::Static`) `AlphaTest`-материалы при включённом `OPENGOTHIC_VISBUFFER_ATEST` (`[INTERNAL] visBufferAlphaTest`, по умолчанию `1`, без `antitile`/`projection`/`parallax`, оставляя спецматериалы волос/кожи/воды и ландшафт на прежнем пути).
+   - В `ClusterPagePool` расширены `visDrawIndirect{,Pass2,Zero}Gpu_` (`32 → 48` uint: `[32..39]` = односторонние `AT1`, `[40..47]` = двухсторонние `AT2`) и `visIndexListsGpu_` (`4× → 6×` `visPayloadCap_`). В `cluster_bvh_eval.comp`, `cluster_page_cull.comp` и `vis_hiz_retest.comp` кластеры `BK2_ALPHA_TEST` направляются в HW-очереди `AT1`/`AT2` (минуя SW и дисплейсмент); `vis_hiz_retest.comp` дописывает Pass-2 disoccluded-кластеры прямо в Pass-1 очереди `AT1`/`AT2`, объединяя оба прохода в один поздний draw.
+2. **Поздний post-Hi-Z HW-растеризатор `VisBuffer-HW-AlphaTest` (Vulkan + Metal):**
+   - В `OpenGothic/shader/CMakeLists.txt` и `OpenGothic/common/graphics/shaders.{h,cpp}` добавлены 6 SPIR-V вариантов (`vis_hw_raster_at.{vert,mesh}`, `vis_hw_raster_at{64,_att}{,_mesh}.frag`) и 4 пайплайна (`visHwRasterAt{,Mesh}{,TwoSided}`).
+   - `vis_hw_raster.frag` (`-DATEST`) работает без `early_fragment_tests`, вычисляет `textureMain[tId]` с `texAnim`, условным `uvScale`, `scene.mipBias`, `alphaWeight` и `visAlphaThreshold()` (побитовый паритет `BK_HASHED_ALPHA` с `main_frag_common.glsl`). На Vulkan (`VISBUF_64`) используется `{zbuffer, Tempest::Readonly}` с отсечением `gl_FragCoord.z > texelFetch(zbuffer)` до `atomicMax(visBuf64)`; на Metal (`VISBUF_ATT`) читается `visDepth32` и при выигрыше ближнего HW `AlphaTest` поверх SW-пикселя обнуляется `visSwId32[pixIdx] = 0u` (без гонок; `vis_tile_classify.comp` и `vis_resolve.frag` трактуют `visSwId32 == 0u` как выбор `visIdTex`).
+   - В `vis_resolve.frag` для `BK2_ALPHA_TEST` выставляется бит подсказки `ATEST` (`4/255` в `outDiffuse.a`, паритет `encodeHintBits()`).
+   - `VisBuffer::rasterizeAlphaTest()` выполняется в самом конце `runEarlyTwoPass()` **строго после** обоих `buildHiZFn(nullptr)` и `buildHiZFn(&prevImg)` (либо после `rasterizeHw()` в fallback-пути `drawGBuffer()`), поэтому ни один полупрозрачный/дизерный `AlphaTest`-пиксель не загрязняет `hiz.hiZ` и `prevHiZ_`.
+3. **Интеграция `.clod` v4 ↔ терминальный импостор D6.6:**
+   - В `VisualObjects::get()` индекс подмеша берётся напрямую по `subIndex` (исключает коллизии при общих `iboOff`/`iboLen` у paged-подмешей) и не выделяется фиктивный `setImpostorShadow` для `obj.pagedInstanceId != INVALID`.
+   - В `VisualObjects::preFrameUpdateLevels()` и `setAsGhost()` для paged-статиков (включая `AlphaTest`-деревья: `Resources::implLoadMeshImpostor` проверяет `mat.isSolid()`, возвращающий `true` и для `AlphaTest`) включено пороговое переключение D6.6 через `ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor())` с сохранением теневых срезов в VSM.
+   - **Статус остальных 7 пород деревьев (`docs/trees-nanite-plan.md`):** исходные Blender-модели остальных 7 пород ещё не созданы на диске (в проекте готова только ель `fir-a.firg` / `OWN_TREE_FIR_A`), поэтому офлайн-конвертация и клипы приёмки остальных пород отложены до готовности их моделей; сам движковый путь `.clod` v4 ↔ D6.6 универсален для всех пород.
+
+### Проверки на Apple M1 Pro (Metal, `OPENGOTHIC_MS=1` и `OPENGOTHIC_MS=0`)
+
+- `gothic-mesh-impostor-test --gpu` (**`3 077` проверок**, оба режима `OPENGOTHIC_MS=1` и `OPENGOTHIC_MS=0` PASS):
+  - `GPU AlphaTest VisBuffer parity`: `1sHwMae = 0,000137/255 (max=1)`, `1sSwMae = 0,000137/255 (max=1)`, `2sFrontSwMae = 0,000137/255 (max=1)`, `2sBackSwMae = 0,000097/255 (max=1)`, `greenCardPix = 13 284`, `holeBgSignal = 37,54` (проверка сквозных дыр выреза, `BK_HASHED_ALPHA` и глубинного приоритета HW-AlphaTest над SW-геометрией).
+  - `GPU .clod v4 AlphaTest tree <-> impostor`: `nearVsForceMae = 78,30` (подтверждена подмена на импостор), `nearVsBackMae = 0,111/255` (возврат на 3D `.clod` v4), `farGreen = 1 024` (дальняя карточка D6.6).
+  - Сохранены регрессии: `landscape VisBuffer parity` (`hwVsLegacyMae = 0,037`, `hwVsSwMae = 0,023`), `tile binning parity` (`MAE = 0, max = 0`).
+- `gothic-cluster-lod-test`, `gothic-vsm-grid-test`, `gothic-island-content-test`, `gothic-island-program-test` (`835` пров.), `scripts/engine_layers.py check --base origin/main --strict` (`0` нарушений), `scripts/debt.py check --base origin/main`, `scripts/check.py run` (`15 passed`) — все зелёные.
+
+### Замеры на `ryzen-win` RTX 3080 (`2560×1440` натив, Vulkan, `scripts/bench/perf-trees.bench`, 1 024 елей `OWN_TREE_FIR_A`)
+
+На стенде `D:\gothic-ai\nanite-phase0\` проверены два набора:
+- **`content-forest-1024-45k-atest`**: 1 024 елей (`46,25M` треуг., `OWN_TREE_FIR_BOUGHS` переведён в `alphaMode: "MASK"` + `BK_HASHED_ALPHA`, `41,6 %` текселей `needles.dds` с `α < 128`, порог импостера D6.6 `px = 68` при `1440p` ≈ `51 px` при `1080p`, соответствует принятому `49 px @ 1080p`).
+- **`content-forest-1024-492m-imp`**: тяжёлый лес Фазы 4 (`480 289` треуг./ель × `1 024` = `492M` треуг.) с тем же импостером D6.6 (`px = 68`) против контроля Фазы 4 `p41-forest-on` без импостера.
+
+Артефакты: `ryzen-win:D:\gothic-ai\nanite-phase0\runs\p53-{atest-off,atest-on,atest-imp,492m-imp,det-off,det-on,det-imp}`.
+
+| Сценарий (`perf-trees.bench`, 1440p) | `view-1` (внутри) | `view-2` (`30 м`) | `view-3` (`100 м`) | `view-4` (`300 м`) | `view-5` (пробег) | VRAM пик |
+|---|---:|---:|---:|---:|---:|---:|
+| **`p53-atest-off`** (`ATEST=0`, `IMP=0`) — GPU P50 / `SumGeom` | `20,37` / `9,61 мс` | `16,57` / `7,73 мс` | `19,13` / `8,99 мс` | `16,08` / `9,25 мс` | `20,10` / `8,09 мс` (`P95 22,94`) | `7 971 МиБ` |
+| **`p53-atest-on`** (`ATEST=1`, `IMP=0`) — GPU P50 / `SumGeom` | `20,71` / **`9,09 мс`** | **`13,75`** / **`4,85 мс`** | **`17,50`** / **`7,09 мс`** | **`14,22`** / **`7,75 мс`** | **`18,53`** / **`6,29 мс`** (`P95 20,04`) | `7 978 МиБ` |
+| **Δ `ATEST ON vs OFF`** — GPU P50 / `SumGeom` | `+0,34` / **`−0,52 мс`** | **`−2,82` (`−17,0 %`)** / **`−2,89 мс`** | **`−1,63` (`−8,5 %`)** / **`−1,90 мс`** | **`−1,85` (`−11,5 %`)** / **`−1,49 мс`** | **`−1,57` (`−7,8 %`)** / **`−1,81 мс`** | `+7 МиБ` |
+| **`p53-atest-imp`** (`ATEST=1`, `IMP=1`) — GPU P50 / треуг. / имп. | `21,21 мс` / `27,3M` / `0` | `14,00 мс` / `19,1M` / `0` | **`17,05 мс`** / `28,1M` / `97` | **`7,57 мс`** / **`1,61M`** / **`1 024`** | `18,96 мс` / `13,5M` / `0` | `7 978 МиБ` |
+| **`p41-forest-on`** (`492M`, `IMP=0`) — GPU P50 / треуг. | `72,22 мс` / `253,0M` | `52,56 мс` / `163,3M` | `80,80 мс` / `305,3M` | `70,75 мс` / `308,3M` | `40,91 мс` / `93,8M` | — |
+| **`p53-492m-imp`** (`492M`, `IMP=1`) — GPU P50 / треуг. / имп. | `78,03 мс` / `254,1M` / `0` | `53,81 мс` / `161,8M` / `0` | `77,81 мс` / `271,1M` / `97` | **`9,07 мс`** / **`1,61M`** / **`1 024`** | `39,83 мс` / `88,4M` / `0` | `8 435 МиБ` |
+
+- **Разбор `AlphaTest` в `VisBuffer`:** суммарная геометрия (`SumGeom = Cull-P1 + HW + SW + HW-AlphaTest + Resolve + GBuffer`) ускорилась на **всех 5 камерах** (`−0,52 / −2,89 / −1,90 / −1,49 / −1,81 мс`); на `view-1/2/5` `GBuffer` упал с `7,98 / 7,08 / 6,74 мс` до **`0,51 / 1,38 / 0,30 мс`** (`main_canopy_clusters = 0`). Пустая очередь `VisBuffer-HW-AlphaTest` при отсутствии `AlphaTest`-кластеров стоит **`0,007 мс`** (`7 мкс`). На `view-1` небольшой `+0,34 мс` в `Total GPU` объясняется тепловым дрейфом частот RTX 3080 в негеометрических проходах (`VSM-rendering 1,32 → 1,45 мс`, `GI-Lighting 1,52 → 1,65 мс`) при фактическом ускорении самой геометрии на `−0,52 мс`. Флаг `OPENGOTHIC_VISBUFFER_ATEST=1` оставлен **включённым по умолчанию**.
+- **Разбор `.clod` v4 ↔ Impostor D6.6 (`view-4`, `300 м`):**
+  - `45k AlphaTest` лес: **`16,08 → 7,57 мс`** (**`2,12×` быстрее, `−8,51 мс`**), `SumGeom 9,25 → 1,86 мс` (`4,98×`), треугольники **`34,78M → 1,61M`** (`21,6×` меньше), все `1 024` ели перешли на импостер.
+  - `492M fir-a.firg` лес: **`70,75 → 9,07 мс`** (**`7,80×` быстрее, `−61,69 мс`**), `SumGeom 56,44 → 2,11 мс` (`26,7×`), треугольники **`308,28M → 1,61M`** (**`191×` меньше**).
+- **Детерминированный паритет (`TAA=0`, RTX 3080 1440p, `p53-det-{off,on,imp}`):**
+  - `AlphaTest ON vs OFF`: `far-300 MAE = 0,157/255`; на `inside` (`1,49/255`) и `near-30` (`0,80/255`) внутренность иголок, вырезы и тени побитово совпадают (`0` на ×8 diff), единственная разница — 1-кадровый сдвиг фазы ветра и анимации водопада из-за `wait 5000` при разном FPS.
+  - `.clod` v4 + Impostor D6.6 vs 3D (`far-300`, `1 024` ели): полный кадр **`MAE = 0,339/255`**, кроп ×2,7 по бассейну леса `MAE = 1,55/255`, чистые силуэты и тени без дыр и артефактов.
+
+![Паритет AlphaTest в VisBuffer и .clod v4 ↔ импостор D6.6](atest-impostor-parity.jpg)
+
+---
+
+## Сводный итог Фазы 5 (`docs/render-opt-next-plan.md`, этапы 5.1a + 5.1b + 5.4 + 5.2 + 5.3)
+
+| Этап / PR | Ключевая оптимизация | Подтверждённый выигрыш (RTX 3080 1440p Vulkan) | Статус флага |
+|---|---|---|---|
+| **5.1a** (PR #2122) | 4× Multi-patch packing (`N ≤ 4`) в `vis_disp_hw_raster.mesh` / `vsm_disp_raster.mesh` | `VisBuffer-Disp-HW` **`2,720 → 1,105 мс`** (`2,46×`, `−1,615 мс`), GPU Total **`−1,316 мс`** (`+14,1 %` FPS) | `OPENGOTHIC_DISP_MULTIPATCH=1` (default ON) |
+| **5.1b** (PR #2125) | Статический кэш omni-ламп VSM + персистентный `pageData` (`+0 МиБ` VRAM) | `VSM-rendering` **`2,05–7,59×`** быстрее, GPU Total **`−0,31…0,43 мс`** (`P95 −0,87 мс`), `MAE ≤ 0,004/255` | `OPENGOTHIC_VSM_OMNI_CACHE=1` (default ON) |
+| **5.4** (PR #2129) | Иерархический Tile-based Material Binning `64/32/16` для `vis_resolve` | `VisBuffer-Resolve` **`−58…61 %`** (`Classify+Resolve −43,5…44,6 %`), `MAE = 0,057/255` (Metal `0`) | `OPENGOTHIC_VIS_TILE_BINNING=1` (default ON) |
+| **5.2** (PR #2133) | `T_LANDSCAPE` `.wcb v7` в `VisBuffer` (`MatLut`, `TILE_LANDSCAPE`) + `pagedPullPosition()` | `VisBuffer-SW` **`−35,8 %`** (`−0,296 мс`) везде; на `base-g16` `GBuffer −1,25 мс`, `VSM-dyn −0,10 мс` | `pagedPullPosition` всегда ON; `OPENGOTHIC_LANDSCAPE_VISBUFFER=0` (opt-in `>15M`) |
+| **5.3** | `AlphaTest` + `BK_HASHED_ALPHA` в `VisBuffer` + `.clod` v4 ↔ импостор D6.6 | `AlphaTest` лес: **`−1,57…2,82 мс`** (`−17,0 %` на `view-2`, `SumGeom` быстрее везде); `view-4` (`300 м`) с импостером: **`16,08 → 7,57 мс`** (`2,12×`) и **`70,75 → 9,07 мс`** (`7,80×`, `308,3M → 1,61M` треуг.) | `OPENGOTHIC_VISBUFFER_ATEST=1` (default ON), `OPENGOTHIC_IMPOSTORS=1` (default ON) |

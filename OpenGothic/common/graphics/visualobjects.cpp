@@ -47,7 +47,11 @@ static RtScene::Category toRtCategory(DrawCommands::Type t) {
 static bool isVisBufferEligible(DrawCommands::Type type, const Material& mat, bool isGhost, uint32_t deformCount) {
   const bool typeOk = (type==DrawCommands::Static) ||
                       (type==DrawCommands::Landscape && VisBuffer::landscapeVisBufferEnabled());
-  if(!typeOk || mat.alpha!=Material::Solid || isGhost || deformCount!=0u)
+  const bool alphaOk = (mat.alpha==Material::Solid) ||
+                       (mat.alpha==Material::AlphaTest && type==DrawCommands::Static &&
+                        VisBuffer::alphaTestVisBufferEnabled() &&
+                        mat.antitile==Material::Antitile::Off && !mat.hasProjection() && !mat.parallax.enabled());
+  if(!typeOk || !alphaOk || isGhost || deformCount!=0u)
     return false;
   if(mat.hair || mat.strand || mat.eye || mat.skin || mat.hasWrinkle() || mat.hasDetailNormal() ||
      mat.sheen>0.f || mat.isStreamBed || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
@@ -684,16 +688,25 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   // or a standalone/cluster-LOD static mesh switches between its 3D geometry and its far impostor card
   const bool hasDiscreteLevels = !obj.clusterLod && !mesh.levels.empty() && type!=DrawCommands::Morph;
   const bool hasDirectImpostor = type==DrawCommands::Static && mesh.levels.empty() && mesh.impostor.px>0.f;
-  if(hasDiscreteLevels || hasDirectImpostor)
-    for(size_t i=0; i<mesh.sub.size() && i<NoLevels; ++i)
-      if(mesh.sub[i].iboOffset==iboOff && mesh.sub[i].iboLength==iboLen) {
-        obj.levelSub = uint8_t(i);
-        objectsLevels.insert(id);
-        levelsIdsDirty = true;
-        if(type==DrawCommands::Static && mesh.impostor.px>0.f)
-          setImpostorShadow(obj, true);
-        break;
-        }
+  if(hasDiscreteLevels || hasDirectImpostor) {
+    size_t matchedSub = size_t(-1);
+    if(subIndex < mesh.sub.size() && subIndex < NoLevels) {
+      matchedSub = subIndex;
+      } else {
+      for(size_t i=0; i<mesh.sub.size() && i<NoLevels; ++i)
+        if(mesh.sub[i].iboOffset==iboOff && mesh.sub[i].iboLength==iboLen) {
+          matchedSub = i;
+          break;
+          }
+      }
+    if(matchedSub!=size_t(-1)) {
+      obj.levelSub = uint8_t(matchedSub);
+      objectsLevels.insert(id);
+      levelsIdsDirty = true;
+      if(type==DrawCommands::Static && mesh.impostor.px>0.f && obj.pagedInstanceId==uint32_t(-1))
+        setImpostorShadow(obj, true);
+      }
+    }
 
   if(type==DrawCommands::Static && mesh.treeBough && !obj.clusterLod) {
     const auto& source = mesh.sub[mesh.treeBough->sourceSub];
@@ -1176,8 +1189,10 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
     ClusterPagePool::inst().updateInstanceBinding(obj.pagedInstanceId, obj.bucketId.toInt(), obj.pagedMainCmdId);
     const bool visEligible = isVisBufferEligible(obj.type, mat, g, obj.deformCount);
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
+    ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, false);
     }
-  if(!g && obj.type==DrawCommands::Static && obj.levelSub!=NoLevels && obj.bucketId->staticMesh->impostor.px>0.f)
+  if(!g && obj.type==DrawCommands::Static && obj.levelSub!=NoLevels &&
+     obj.bucketId->staticMesh->impostor.px>0.f && obj.pagedInstanceId==uint32_t(-1))
     setImpostorShadow(obj, true);
 
   for(size_t i=0; i<obj.clusterCount; ++i) {
@@ -1428,7 +1443,10 @@ void VisualObjects::preFrameUpdateLevels() {
     if(mesh==nullptr)
       continue;
     const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
-    const bool canImpostor = obj.impostorShadowCmd!=uint16_t(-1) && benchImpostors!=BenchImpostors::Off;
+    const bool pagedImpostor = obj.pagedInstanceId!=uint32_t(-1) && obj.type==DrawCommands::Static &&
+                               !obj.isGhost && mesh->impostor.px>0.f;
+    const bool canImpostor = (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) &&
+                             benchImpostors!=BenchImpostors::Off;
     const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
     const bool cacheable = staticInstance && obj.deformCount==0 && py!=0.f && resY>0 &&
                            benchImpostors!=BenchImpostors::Force && !probePx;
@@ -1569,6 +1587,15 @@ void VisualObjects::preFrameUpdateLevels() {
         }
       FrameProfile::add(FrameProfile::Amount::LevelsComputed,1);
     }
+    if(obj.pagedInstanceId!=uint32_t(-1)) {
+      if(level==obj.level && shadowLevel==obj.shadowLevel)
+        continue;
+      if(level.impostor()!=obj.level.impostor())
+        ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor());
+      obj.level = level;
+      obj.shadowLevel = shadowLevel;
+      continue;
+      }
     auto& c = clustersMem[obj.clusterId];
     const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
     if(obj.clusterLod) {
@@ -1597,13 +1624,6 @@ void VisualObjects::preFrameUpdateLevels() {
     if(level==obj.level && c.commandId==command && shadowLevel==obj.shadowLevel &&
        sc.commandId==shadowCommand)
       continue;
-    if(obj.pagedInstanceId!=uint32_t(-1)) {
-      if(level.impostor()!=obj.level.impostor())
-        ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor());
-      obj.level = level;
-      obj.shadowLevel = shadowLevel;
-      continue;
-      }
     obj.level = level;
     obj.shadowLevel = shadowLevel;
     const auto range = drawnMeshlets(obj);
