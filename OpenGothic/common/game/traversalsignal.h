@@ -19,13 +19,16 @@ class TraversalSignal final {
     static constexpr float    StandOffsetCm     = 55.f;  // landing offset onto ledge (matches MoveAlgo::climbMove)
     static constexpr float    BackFloorOffsetCm = 45.f;  // landing clearance past BackLedge for vault
     static constexpr float    CapsuleHeightCm   = 125.2f;// human capsule height for clearance checks
+    static constexpr float    RollDistanceCm    = 210.f; // target forward travel for out-of-combat T_ROLL_FORWARD
+    static constexpr float    RollDurationSec   = 0.62f; // nominal duration for T_ROLL_FORWARD
 
     enum class Kind : uint8_t {
       None = 0,
       Vault,
       MantleLow,
       MantleMid,
-      ClimbHigh
+      ClimbHigh,
+      RollForward
       };
 
     struct GuildLimits final {
@@ -118,12 +121,16 @@ class TraversalSignal final {
       };
 
     static const char* kindName(Kind k);
+    static const char* clipName(const Plan& plan);
 
     // Hard reachability cap: identical to vanilla GuildLimits (jumpUp + jumpLow).
     static float maxReachableHeight(const GuildLimits& g);
 
     // Pure classification from 3-point probe + guild thresholds + approach state.
     static Plan select(const Input& in);
+
+    // Pure plan for out-of-combat Action::Dodge forward roll (T_ROLL_FORWARD, stepped via swept collision).
+    static Plan makeRollForward(const Tempest::Vec3& origin, const Tempest::Vec3& facing, bool running);
 
     // C1-smooth Motion Warping root position at normalized phase u in [0, 1].
     // Guarantees warpPosition(plan, 0) == plan.startPos and warpPosition(plan, 1) == plan.endPos.

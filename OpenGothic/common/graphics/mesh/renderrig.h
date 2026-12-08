@@ -189,6 +189,24 @@ class RenderRig final {
     // the source node a rig bone belongs to (the skin's points for the hit zones): its source, else the nearest
     // ancestor's, else the source's root node; size_t(-1) - no such bone
     size_t           sourceOf(size_t bone) const;
+    // primary rig bone corresponding to a source node (earliest in topological order), or size_t(-1)
+    size_t           rigBoneForSource(size_t sourceNode) const;
+    size_t           rootRigBone() const { return rootBone; }
+    size_t           rootSourceNode() const { return rootSource; }
+    // compute only the analytical twist bones on an already-evaluated rig world palette
+    void             applyTwistsOnly(Tempest::Matrix4x4* rigPalette, size_t count) const;
+    // apply X-SOMA open-hand finger flattening without overriding full arm IK
+    void             applyOpenHandsOnly(Tempest::Matrix4x4* rigPalette, size_t count,
+                                          float openLeft, float openRight) const;
+    // project an X-SOMA rig world palette onto its HUMANS.MDH source shadow skeleton
+    bool             syncSourceFromRig(const Tempest::Matrix4x4& worldPos,
+                                       const Tempest::Matrix4x4* rigWorld, size_t rigCount,
+                                       const Skeleton& srcSkel,
+                                       Tempest::Matrix4x4* srcWorld, size_t srcCount) const;
+    // transfer LivePD bone deltas from source (HUMANS.MDH) world poses onto X-SOMA rig world poses
+    bool             transferSourceDeltaToRig(const Tempest::Matrix4x4* srcBefore,
+                                              const Tempest::Matrix4x4* srcAfter, size_t srcCount,
+                                              Tempest::Matrix4x4* rigWorld, size_t rigCount) const;
 
     // Pack dual-quaternion skinning rotation deltas (2 * q_delta of R_world * R_bind^T) into the unused 4th row
     // of each GPU palette matrix (shader/materials/skin_dqs.glsl). out[i] may alias pose[i].
@@ -301,6 +319,7 @@ class RenderRig final {
     std::vector<Arm>          arms;        // the held ones after the ones they hold
     std::vector<size_t>       afterArms;   // in order
     std::vector<Socket>       sockets;
+    std::vector<size_t>       rigForSource; // source node -> primary rig bone (earliest in topological order)
   };
 
 // models/render-rigs.json: read at once, each rig built on its first ask and kept by name.

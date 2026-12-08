@@ -28,6 +28,7 @@
 #include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/ragdoll.h"
+struct PhysicsHandoffState;
 #include "world/activityevents.h"
 #include "world/aiqueue.h"
 #include "world/npclogicalstate.h"
@@ -224,7 +225,18 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       bufferTraversalJump() { mvAlgo.bufferTraversalJump(); }
     bool       hasBufferedTraversalJump() const { return mvAlgo.hasBufferedTraversalJump(); }
     bool       tryStartTraversal(bool running) { return mvAlgo.tryStartTraversal(running); }
+    void       bufferTraversalRoll() { mvAlgo.bufferTraversalRoll(); }
+    bool       hasBufferedTraversalRoll() const { return mvAlgo.hasBufferedTraversalRoll(); }
+    bool       tryStartTraversalRoll(bool running) { return mvAlgo.tryStartTraversalRoll(running); }
     bool       isTraversalActive() const { return mvAlgo.isTraversalActive(); }
+    bool       isTraversalRoll() const { return mvAlgo.isTraversalRoll(); }
+    bool       isInParkourTraversal() const;
+    bool       startTraversalXsomaClip(const char* clipName);
+    void       stopTraversalXsomaClip(bool immediate = false);
+    bool       updateTraversalXsomaVisual(uint64_t nowTick);
+    bool       interruptTraversalToRagdoll(Npc* attacker, const Bullet* b, int32_t splId,
+                                           const Tempest::Vec3* contactVelCmS = nullptr,
+                                           const Tempest::Vec3* impulseNs = nullptr);
     TraversalSignal::HandTargets traversalHandTargets() const { return mvAlgo.traversalHandTargets(); }
 
     auto       world() -> World&;
@@ -597,6 +609,23 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isMeleeKnockedDown() const { return meleeKnockdown; }
     bool      isHighFallRagdoll() const { return highFallRagdoll; }
     bool      isLiveRagdollFall() const { return meleeKnockdown || highFallRagdoll; }
+    bool      isParkourSkillpacksActive() const;
+    void      setParkourControlInput(float forwardInput, float strafeInput, bool walkModeFlag, float facingRotRad);
+    void      setParkourSkillEnabled(uint8_t skillBit, bool enabled);
+    bool      isParkourSkillEnabled(uint8_t skillBit) const;
+    bool      triggerParkourPushRecovery(const Tempest::Vec3& impulseNs);
+    void      stopParkourSkillpacks(bool blend = true);
+    bool      isMotionMatchEnabled() const;
+    bool      isMotionMatchActive() const;
+    bool      isFreeLocomotionForMotionMatch() const;
+    void      applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeInput,
+                                      bool walkModeFlag, bool sneakModeFlag, bool sprintModeFlag,
+                                      float turnYawDeltaRad);
+    bool      updateMotionMatchVisual(uint64_t dt, bool force = false);
+    void      deactivateMotionMatch(bool immediate = false);
+    bool      canHandoffPhysicsToMotionMatch() const;
+    bool      handoffPhysicsToMotionMatch(const PhysicsHandoffState& handoff, float groundYCm);
+    Tempest::Vec3 motionMatchMoveDelta(uint64_t dt) const;
     struct BodyImpactWindow final {
       uint64_t until = 0;
       float speed = 0; // centimetres per millisecond, as damageFall expects
@@ -1204,6 +1233,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      takeFallDamage(const Tempest::Vec3& fallSpeed);
     bool      tryStartHighFallRagdoll(const Tempest::Vec3& fallSpeed, float heightCm);
     bool      tickHighFallRagdoll(uint64_t dt);
+    bool      tickParkourSkillpacks(uint64_t dt);
     void      takeDrownDamage();
 
     void      dropTorch(bool burnout = false);
@@ -1227,6 +1257,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void               releaseRagdoll(bool blend);
     bool               recoverRagdoll(bool force = false);
     bool               createRagdoll(const Tempest::Vec3* overrideVelocityCmS = nullptr);
+    bool               attachParkourSkillpacks(const Tempest::Vec3* overrideVelocityCmS = nullptr);
+    void               exitParkourToLocomotion(bool blend);
     void               updateRagdollQuestAnchor(bool checkedNotSimplified = false);
     void               prepareRagdollImpl();
     void               prepareLivingBodyImpl();
@@ -1534,6 +1566,19 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     std::unique_ptr<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
     bool                          meleeKnockdown = false;
     bool                          highFallRagdoll = false;
+    bool                          parkourActive = false;
+    uint64_t                      parkourEnabledSkills = 0x1ull; // Layer 5 Push-Recovery (Loco)
+    float                         parkourDesiredVelX = 0.f;
+    float                         parkourDesiredVelY = 0.f;
+    float                         parkourDesiredYaw  = 0.f;
+    bool                          parkourHasDesiredYaw = false;
+    uint64_t                      parkourLastInputTick = 0;
+    struct MotionMatchState;
+    struct MotionMatchDeleter { void operator()(MotionMatchState* p) const; };
+    std::unique_ptr<MotionMatchState, MotionMatchDeleter> motionMatch;
+    struct TraversalXsomaState;
+    struct TraversalXsomaDeleter { void operator()(TraversalXsomaState* p) const; };
+    std::unique_ptr<TraversalXsomaState, TraversalXsomaDeleter> traversalXsoma;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;
     uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;

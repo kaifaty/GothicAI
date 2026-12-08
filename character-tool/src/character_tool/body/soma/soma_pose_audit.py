@@ -390,11 +390,19 @@ def _identify_covered_skin_candidates(
     )
 
     sx, sy, sz = skin_co[:, 0], skin_co[:, 1], skin_co[:, 2]
-    in_upper_neck = (sy > 156.5) & (np.abs(sx) < 12.0)
-    in_open_vneck = (np.abs(sx) < 5.0) & (sz > 2.0) & (sy > 144.0)
+    # Protect the visible neck cylinder rising out of collars/lapels so auto-tuck never
+    # crushes bare throat/neck skin inward near the collar rim.
+    in_upper_neck = ((sy > 156.5) & (np.abs(sx) < 12.0)) | ((sy > 151.5) & (np.abs(sx) < 9.5))
+    # Only exempt bare V-neck chest skin (not already behind a high collar/lacing/gorget in rest pose).
+    in_open_vneck = (np.abs(sx) < 5.0) & (sz > 2.0) & (sy > 144.0) & (signed_rest > -0.15)
     # Torso/shoulder skin under the tunic (|x| < 26 cm) can start up to 1.8 cm above a tight collar/shoulder
-    # seam before auto-tuck; outer limbs keep a tighter 0.6 cm bound so bare forearms past cuffs stay untouched.
-    max_rest_poke = np.where(np.abs(sx) < 26.0, 1.80, 0.60)
+    # seam before auto-tuck; above y=150 cm near the collar opening require true coverage (signed_rest < 0.05)
+    # so exposed neck/trapezius skin beside a collar rim is never pulled inward.
+    max_rest_poke = np.where(
+        (sy > 150.0) & (np.abs(sx) < 13.0),
+        0.05,
+        np.where(np.abs(sx) < 26.0, 1.80, 0.60),
+    )
     covered = (
         has_match
         & (dist_g < 2.4)

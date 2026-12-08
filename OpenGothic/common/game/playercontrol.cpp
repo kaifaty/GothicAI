@@ -160,8 +160,11 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
                                          movement.turnRightLeft.value());
     return;
     }
-  if(a==Action::Dodge)
+  if(a==Action::Dodge) {
+    if(pl!=nullptr && Settings::physicsFlags().traversal)
+      pl->bufferTraversalRoll();
     return;
+    }
   if(pl!=nullptr && a==Action::Jump && Settings::physicsFlags().traversal)
     pl->bufferTraversalJump();
 
@@ -1113,6 +1116,14 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
+  if(pl.isParkourSkillpacksActive()) {
+    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
+    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
+    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    pl.setParkourControlInput(fwd, str, wlk, pl.rotationRad());
+    return;
+    }
+
   if(this->wantsToStrafeLeft()) {
     ani = Npc::Anim::MoveL;
     }
@@ -1144,6 +1155,15 @@ void PlayerControl::implMove(uint64_t dt) {
      !pl.isAttackAnim() && !pl.isCasting() && !(bs==BS_JUMP && pl.isFlyAnim())) {
     const bool running = this->wantsToMoveForward() && !pl.isStanding();
     if((running || ctrl[Action::Jump]) && pl.tryStartTraversal(running))
+      return;
+    }
+
+  if(Settings::physicsFlags().traversal && pl.hasBufferedTraversalRoll() &&
+     !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
+     !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
+     !pl.isAttackAnim() && !pl.isCasting() && pl.weaponState()==WeaponState::NoWeapon) {
+    const bool running = this->wantsToMoveForward() && !pl.isStanding();
+    if(pl.tryStartTraversalRoll(running))
       return;
     }
 
@@ -1210,6 +1230,22 @@ void PlayerControl::implMove(uint64_t dt) {
 
     if(ani!=Npc::Anim::NoAnim)
       pl.setAnim(ani);
+    }
+
+  if(pl.isFreeLocomotionForMotionMatch() && ani!=Npc::Anim::Jump && !pl.isJump() && !pl.isInAir() &&
+     !pl.navigationClimbing() && pl.bodyStateMasked()!=BS_CLIMB) {
+    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
+    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
+    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    const bool  snk = (pl.walkMode() & WalkBit::WM_Sneak) == WalkBit::WM_Sneak;
+    const bool  spr = (pl.bodyStateMasked() & BS_MAX) == BS_SPRINT;
+    float dYawDeg = rot - pl.rotation();
+    while(dYawDeg >  180.f) dYawDeg -= 360.f;
+    while(dYawDeg < -180.f) dYawDeg += 360.f;
+    const float dYawRad = -dYawDeg * (float(M_PI) / 180.f);
+    pl.applyMotionMatchControl(dt, fwd, str, wlk, snk, spr, dYawRad);
+    } else {
+    pl.deactivateMotionMatch(pl.isDown());
     }
 
   setAnimRotate(pl, rot, ani==Npc::Anim::Idle ? rotation : 0, movement.turnRightLeft.any(), dt);

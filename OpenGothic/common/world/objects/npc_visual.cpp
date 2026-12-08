@@ -151,6 +151,8 @@ Tempest::Vec3 Npc::animMoveSpeed(uint64_t dt) const {
     };
   if(visual.visualSkeleton()==nullptr)
     return kinematicSpeed();
+  if(isMotionMatchActive())
+    return motionMatchMoveDelta(dt);
   const auto speed = visual.pose().animMoveSpeed(owner.tickCount(),dt);
   if(speed==Tempest::Vec3{} && !owner.hasScript())
     return kinematicSpeed();
@@ -1046,9 +1048,12 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
       visual.pose().endSkeletonBatch(); }
     visual.endBodyPoseBatch(this);
-    if(living)
-      livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
+    if(living) {
+      size_t livingCount = 0;
+      const auto* livingBones = visual.livingPose(livingCount);
+      livingNeedsRebuild = !living->moveKinematic(livingBones,livingCount,visual.transform(),
                                                 float(std::max<uint64_t>(dt,1))*0.001f);
+      }
     if(syncAtt || force)
       visual.syncAttaches();
     return;
@@ -1078,9 +1083,12 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
     visual.pose().endSkeletonBatch(); }
   syncAtt |= updateLyingVisualHeight();
-  if(living)
-    livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
+  if(living) {
+    size_t livingCount = 0;
+    const auto* livingBones = visual.livingPose(livingCount);
+    livingNeedsRebuild = !living->moveKinematic(livingBones,livingCount,visual.transform(),
                                               float(std::max<uint64_t>(dt,1))*0.001f);
+    }
   updateMeleeBenchBlade();
   if(living && living->reactionWeight()>0.f) {
     auto& pose = ensureRagdollState().arrowPhysicalPose;
@@ -1138,7 +1146,8 @@ FootIk::Input mkFootIkInput(const FootIk& ik, const Npc& npc, World& world, cons
 
   const uint32_t bs = npc.bodyStateMasked() & BS_MAX;
   if(bs==(BS_JUMP & BS_MAX) || bs==(BS_FALL & BS_MAX) || bs==(BS_SWIM & BS_MAX) ||
-     bs==(BS_DIVE & BS_MAX) || bs==(BS_CLIMB & BS_MAX) || bs==(BS_LIE & BS_MAX)) {
+     bs==(BS_DIVE & BS_MAX) || bs==(BS_CLIMB & BS_MAX) || bs==(BS_LIE & BS_MAX) ||
+     npc.isTraversalRoll()) {
     in.hardOff = true;
     return in;
     }

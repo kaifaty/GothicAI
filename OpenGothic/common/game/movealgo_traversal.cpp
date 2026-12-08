@@ -43,13 +43,36 @@ bool MoveAlgo::hasBufferedTraversalJump() const {
   return traversal.jumpBuffer.active(npc.world().tickCount());
   }
 
+void MoveAlgo::bufferTraversalRoll() {
+  if(!Settings::physicsFlags().traversal || !npc.isPlayer())
+    return;
+  traversal.rollBuffer.press(npc.world().tickCount());
+  }
+
+bool MoveAlgo::hasBufferedTraversalRoll() const {
+  if(!Settings::physicsFlags().traversal || !npc.isPlayer())
+    return false;
+  return traversal.rollBuffer.active(npc.world().tickCount());
+  }
+
+float MoveAlgo::traversalPhase() const {
+  if(!traversal.active)
+    return 0.f;
+  const float durMs = std::max(traversal.plan.durationSec * 1000.f, 150.f);
+  return std::clamp(float(traversal.elapsedMs) / durMs, 0.f, 1.f);
+  }
+
 void MoveAlgo::cancelTraversal() {
+  const bool wasActive = traversal.active;
   traversal.active      = false;
   traversal.hangStarted = false;
   traversal.elapsedMs   = 0;
   traversal.plan        = {};
   traversal.hands       = {};
   traversal.jumpBuffer.consume();
+  traversal.rollBuffer.consume();
+  if(wasActive)
+    npc.stopTraversalXsomaClip(false);
   }
 
 TraversalSignal::HandTargets MoveAlgo::traversalHandTargets() const {
@@ -269,17 +292,12 @@ bool MoveAlgo::tryStartTraversal(bool running) {
   npc.setPosition(pos0);
   npc.visual.setAnimRotate(npc, 0);
 
-  // Stage 4 Kimodo clips (if present in content) with seamless vanilla fallback.
-  const char* customClip = nullptr;
-  if(plan.kind == TraversalSignal::Kind::Vault)
-    customClip = (plan.handMask & 1u) != 0u ? "T_VAULT_L" : "T_VAULT_R";
-  else if(plan.kind == TraversalSignal::Kind::MantleLow)
-    customClip = "T_MANTLE_LOW";
-  else if(plan.kind == TraversalSignal::Kind::MantleMid)
-    customClip = "T_MANTLE_MID";
+  // Stage 4 native X-SOMA clips (zero BIP01 dependency) with seamless AnimationSolver fallback.
+  const char* customClip = TraversalSignal::clipName(plan);
+  const bool xsomaClipOk = (customClip != nullptr) && npc.startTraversalXsomaClip(customClip);
 
   const Animation::Sequence* sq = nullptr;
-  if(customClip != nullptr)
+  if(!xsomaClipOk && customClip != nullptr)
     sq = npc.visual.startAnimAndGet(customClip, now, true);
   if(sq == nullptr) {
     Npc::Anim fallback = Npc::Anim::JumpUpLow;
@@ -289,7 +307,7 @@ bool MoveAlgo::tryStartTraversal(bool running) {
       fallback = Npc::Anim::JumpUp;
     sq = npc.setAnimAngGet(fallback);
     }
-  if(sq == nullptr) {
+  if(!xsomaClipOk && sq == nullptr) {
     cancelTraversal();
     return false;
     }
@@ -303,11 +321,80 @@ bool MoveAlgo::tryStartTraversal(bool running) {
     const auto who = Bench::who(&npc);
     char buf[256];
     std::snprintf(buf, sizeof(buf),
-                  "traversal_start %.*s: kind %s h_cm %.1f depth_cm %.1f spd %.0f rays %u handMask %u dur %.2f",
+                  "traversal_start %.*s: kind %s h_cm %.1f depth_cm %.1f spd %.0f rays %u handMask %u dur %.2f xsoma %d",
                   int(who.size()), who.data(), TraversalSignal::kindName(plan.kind),
                   double(plan.obstacleHeightCm), double(plan.obstacleDepthCm),
                   double(speedCmS), unsigned(rays), unsigned(plan.handMask),
-                  double(plan.durationSec));
+                  double(plan.durationSec), int(xsomaClipOk));
+    Bench::note(buf);
+    }
+  return true;
+  }
+
+bool MoveAlgo::tryStartTraversalRoll(bool running) {
+  if(!Settings::physicsFlags().traversal || !npc.isPlayer() || !npc.isHuman())
+    return false;
+  if(traversal.active || npc.isDown() || npc.isLiveRagdollFall() ||
+     npc.weaponState() != WeaponState::NoWeapon ||
+     npc.interactive() != nullptr || npc.usesSimplifiedMovement() ||
+     !npc.physic.isEnabled())
+    return false;
+  if(flags == ClimbUp || flags == JumpUp || flags == InAir || flags == Falling ||
+     flags == Slide || flags == InWater || flags == Swim || flags == Dive)
+    return false;
+
+  const uint64_t now = npc.world().tickCount();
+  if(!traversal.rollBuffer.active(now))
+    return false;
+
+  const Vec3  pos0 = npc.physic.position();
+  const float yaw  = npc.rotationRad();
+  const Vec3  fwd  = {std::cos(yaw), 0.f, std::sin(yaw)};
+  const auto  plan = TraversalSignal::makeRollForward(pos0, fwd, running);
+  if(!plan.active())
+    return false;
+
+  traversal.rollBuffer.consume();
+  traversal.plan        = plan;
+  traversal.hands       = {};
+  traversal.active      = true;
+  traversal.hangStarted = false;
+  traversal.elapsedMs   = 0;
+
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
+  virtualMovementActive = false;
+  virtualGroundVelocity = {};
+  clearSpeed();
+
+  npc.setPosition(pos0);
+  npc.visual.setAnimRotate(npc, 0);
+
+  const char* customClip = TraversalSignal::clipName(plan);
+  const bool xsomaClipOk = (customClip != nullptr) && npc.startTraversalXsomaClip(customClip);
+  if(!xsomaClipOk) {
+    const Animation::Sequence* sq = npc.visual.startAnimAndGet("T_ROLL_FORWARD", now, true);
+    if(sq == nullptr)
+      sq = npc.visual.startAnimAndGet("T_1HROLLF", now, true);
+    if(sq == nullptr)
+      npc.setAnim(Npc::Anim::Move);
+    }
+
+  climbStart  = now;
+  climbPos0   = pos0;
+  climbHeight = pos0.y;
+  setState(ClimbUp);
+
+  if(Bench::isActive()) {
+    const auto who = Bench::who(&npc);
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "traversal_start %.*s: kind %s h_cm 0.0 depth_cm 0.0 spd %.0f rays 0 handMask 0 dur %.2f xsoma %d",
+                  int(who.size()), who.data(), TraversalSignal::kindName(plan.kind),
+                  double(TraversalSignal::RollDistanceCm / std::max(plan.durationSec, 0.1f)),
+                  double(plan.durationSec), int(xsomaClipOk));
     Bench::note(buf);
     }
   return true;
@@ -324,8 +411,9 @@ void MoveAlgo::tickTraversal(uint64_t dt) {
     }
 
   const auto& plan = traversal.plan;
-  traversal.elapsedMs += dt;
   const float durMs = std::max(plan.durationSec * 1000.f, 150.f);
+  const float prevU = std::clamp(float(traversal.elapsedMs) / durMs, 0.f, 1.f);
+  traversal.elapsedMs += dt;
   const float u     = std::clamp(float(traversal.elapsedMs) / durMs, 0.f, 1.f);
 
   // ClimbHigh switches from JumpUp into JumpHang (T_HANG_2_STAND) once hands reach the ledge.
@@ -334,8 +422,8 @@ void MoveAlgo::tickTraversal(uint64_t dt) {
     npc.setAnim(Npc::Anim::JumpHang);
     }
 
-  // Gently align hero facing toward obstacle approach during early phase.
-  if(u < 0.35f) {
+  // Gently align hero facing toward obstacle approach during early phase (not needed for RollForward).
+  if(plan.kind != TraversalSignal::Kind::RollForward && u < 0.35f) {
     const float wantYawDeg = std::atan2(plan.approachDir.z, plan.approachDir.x) * (180.f / Pi);
     const float curYawDeg  = npc.rotation();
     const float diff       = angleDiffDeg(curYawDeg, wantYawDeg);
@@ -343,20 +431,52 @@ void MoveAlgo::tickTraversal(uint64_t dt) {
     npc.setDirection(curYawDeg + diff * k);
     }
 
-  // Smooth C1 Motion Warping of root position (zero final teleport!).
-  const Vec3 warped = TraversalSignal::warpPosition(plan, u);
-  npc.setPosition(warped);
+  if(plan.kind == TraversalSignal::Kind::RollForward) {
+    // Swept ground-conforming collision: never teleport through walls, stairs, or NPCs.
+    const Vec3 prevTarget = TraversalSignal::warpPosition(plan, prevU);
+    const Vec3 nextTarget = TraversalSignal::warpPosition(plan, u);
+    Vec3 stepDelta = nextTarget - prevTarget;
+    stepDelta.y = 0.f;
+    if(stepDelta.quadLength() > 1.e-6f) {
+      DynamicWorld::CollisionTest hitOut;
+      if(!tryMove(stepDelta, hitOut)) {
+        // Allow stepping smoothly up stairs/curbs within guild stepHeight.
+        const float maxStep = std::max(30.f, float(npc.world().rules().guildVal().step_height[npc.guild()]));
+        for(float lift = 12.f; lift <= maxStep; lift += 16.f) {
+          if(tryMove(Vec3(stepDelta.x, lift, stepDelta.z), hitOut))
+            break;
+          }
+        }
+      }
+    if(auto* phys = npc.world().physic()) {
+      const float stepH = std::max(30.f, float(npc.world().rules().guildVal().step_height[npc.guild()]));
+      const Vec3 cur = npc.physic.position();
+      const auto floor = phys->landRay(cur + Vec3(0.f, stepH, 0.f), stepH * 2.f + 40.f);
+      if(floor.hasCol && (floor.n.quadLength() < 1.e-4f || floor.n.y >= 0.5f)) {
+        const float dY = floor.v.y - cur.y;
+        if(dY <= stepH && dY >= -stepH * 1.5f)
+          npc.setPosition(Vec3(cur.x, floor.v.y, cur.z));
+        }
+      }
+    traversal.hands = {};
+    } else {
+    // Smooth C1 Motion Warping of root position (zero final teleport!).
+    const Vec3 warped = TraversalSignal::warpPosition(plan, u);
+    npc.setPosition(warped);
 
-  // Update external FrontLedge hand support targets for Reach v2.
-  const float yaw = npc.rotationRad();
-  const Vec3  rightDir(-std::sin(yaw), 0.f, std::cos(yaw));
-  traversal.hands = TraversalSignal::handTargets(plan, u, rightDir, 17.f);
+    // Update external FrontLedge hand support targets for Reach v2.
+    const float yaw = npc.rotationRad();
+    const Vec3  rightDir(-std::sin(yaw), 0.f, std::cos(yaw));
+    traversal.hands = TraversalSignal::handTargets(plan, u, rightDir, 17.f);
+    }
 
   if(u >= 1.f) {
-    const Vec3 finalPos = plan.endPos;
+    const bool isRoll   = (plan.kind == TraversalSignal::Kind::RollForward);
+    const Vec3 finalPos = isRoll ? npc.physic.position() : plan.endPos;
     const bool exitRun  = plan.exitRunning;
     const auto kind     = plan.kind;
-    npc.setPosition(finalPos);
+    if(!isRoll)
+      npc.setPosition(finalPos);
     cancelTraversal();
     setState(Run);
     if(exitRun)

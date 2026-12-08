@@ -1,0 +1,114 @@
+# Variant I End-to-End 6-Layer Architecture Bench on X-SOMA (Steps 0-3 in ONE continuous Khorinis run):
+# Run with: PARKOUR_SKILLPACKS=1 MOTION_MATCHING=1 TRAVERSAL=1 OPENGOTHIC_CONTENT=...hero-soma-v1
+# 1) Layers 1 + 2A + 3 + 4 + 6: free locomotion (walk, run, turn, strafe) on X-SOMA MotionMatcher
+# 2) Layer 2A -> Layer 5 Push-Recovery (220 N*s) -> direct 1-pass PhysicsHandoff back to Layer 2A
+# 3) Layer 2A -> Layer 2C Traversal (T_ROLL_FORWARD + T_MANTLE_LOW + T_VAULT_R with Reach v2) -> Layer 2A
+# 4) Layer 2C -> Layer 5 RagdollFall (mid-roll hit) -> Pre-Getup (0.18 s) -> direct 1-pass PhysicsHandoff to Layer 2A
+# 5) Layer 2A <-> Layer 2B: 1H weapon draw, combat run, sheath -> seamless return to Layer 2A
+# @world NEWWORLD.ZEN
+# @timeout 300
+seed 73503
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+walkmode run
+
+# Segment 1: Layer 2A Motion Matching -> Layer 5 Push-Recovery (130 N*s upright shove) -> 1-pass handoff -> Layer 2A run
+label layer5-push-to-2a
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+wait 400
+watch player
+cam follow 260 110 125
+wait 400
+rec layer5-push-to-2a
+walkmode run
+hold forward 900
+wait 350
+push player -1 0.05 0.35 130
+wait 2200
+hold forward 900
+wait 1100
+pos
+stop
+
+# Segment 2: Layer 2A -> Layer 2C RollForward -> Layer 2A -> Layer 2C mid-roll RagdollFall -> Pre-Getup -> 1-pass Layer 2A
+label layer2c-interrupt-pregetup-2a
+release all
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+face rel 20
+wait 400
+watch player
+cam follow 240 135 150
+wait 400
+rec layer2c-interrupt-pregetup-2a
+walkmode run
+hold forward 1000
+wait 300
+tap dodge
+wait 950
+hold forward 500
+wait 200
+tap dodge
+wait 180
+push player -1 0.25 -1 260
+wait 2400
+hold forward 900
+wait 1100
+pos
+stop
+
+# Segment 3: Layer 2A -> Layer 2C Table Mantle (T_MANTLE_LOW) & Farm Fence Vault (T_VAULT_R + Reach v2)
+label layer2c-mantle-vault
+release all
+character prop table
+clear 3000
+goto pos 8470 128 1130
+wait 400
+face 90
+walkmode run
+watch player
+cam at 8770 260 1280 8470 215 1360
+wait 400
+rec layer2c-mantle-vault
+hold forward 1200
+wait 480
+hold jump 250
+wait 1300
+pos
+stop
+character cleanup
+
+# Segment 4: Layer 2A <-> Layer 2B combat weapon draw & sheath inertialization
+label layer2a-2b-combat
+release all
+goto NW_CITY_MERCHANT_TRADE_04
+clear 3000
+face wp NW_CITY_MERCHANT_PATH_09
+wait 400
+give ItMw_1h_SLD_Sword
+equip ItMw_1h_SLD_Sword
+watch player
+cam follow 260 105 110
+wait 400
+rec layer2a-2b-combat
+walkmode run
+hold forward 650
+wait 700
+tap weapon
+wait 850
+hold forward 700
+wait 800
+tap weapon
+wait 850
+hold forward 700
+wait 1000
+pos
+stop
+release all

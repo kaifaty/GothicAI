@@ -1043,6 +1043,60 @@ endif()
   add_custom_target(check-traversal
     COMMAND $<TARGET_FILE:gothic-traversal-contract>
     DEPENDS gothic-traversal-contract USES_TERMINAL)
+  add_executable(gothic-parkour-contract EXCLUDE_FROM_ALL
+    tests/parkour_skillpacks_contract.cpp
+    common/nets/smallnet.cpp
+    common/nets/parkournet.cpp
+    common/physics/parkour_skill_router.cpp
+    common/graphics/mesh/skeletonprofile.cpp)
+  target_include_directories(gothic-parkour-contract PRIVATE common)
+  target_include_directories(gothic-parkour-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_link_libraries(gothic-parkour-contract PRIVATE Jolt)
+  if(NOT MSVC)
+    target_compile_options(gothic-parkour-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(check-parkour
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/parkour_net.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/parkour-fixture
+      COMMAND $<TARGET_FILE:gothic-parkour-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/parkour-fixture
+      DEPENDS gothic-parkour-contract USES_TERMINAL)
+  endif()
+  add_executable(gothic-motionmatch-contract EXCLUDE_FROM_ALL tests/motionmatch_contract.cpp)
+  target_link_libraries(gothic-motionmatch-contract PRIVATE engine-platform)
+  target_include_directories(gothic-motionmatch-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-motionmatch-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(check-motionmatch
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/locomatch_db.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      COMMAND $<TARGET_FILE:gothic-motionmatch-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      DEPENDS gothic-motionmatch-contract USES_TERMINAL)
+  endif()
+  add_executable(gothic-physics-handoff-contract EXCLUDE_FROM_ALL tests/physics_handoff_contract.cpp)
+  target_link_libraries(gothic-physics-handoff-contract PRIVATE engine-platform)
+  target_include_directories(gothic-physics-handoff-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-physics-handoff-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(check-physics-handoff
+      COMMAND ${CMAKE_COMMAND} -E env
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+        ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/locomatch_db.py
+        fixture ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      COMMAND $<TARGET_FILE:gothic-physics-handoff-contract>
+        ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
+      DEPENDS gothic-physics-handoff-contract USES_TERMINAL)
+  endif()
   add_executable(gothic-ragdoll-save-contract EXCLUDE_FROM_ALL tests/ragdoll_save_contract.cpp)
   target_link_libraries(gothic-ragdoll-save-contract PRIVATE OpenGothic AiBridge gothic-base-import)
   add_custom_target(check-ragdoll-save

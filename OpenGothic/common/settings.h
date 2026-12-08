@@ -67,6 +67,8 @@ class Settings final {
       bool wallStop = true;
       bool highFallRagdoll = true;
       bool traversal = true;
+      bool parkourSkillpacks = false;
+      bool motionMatching = false;
 
       bool allowsMonsterCharacterVirtual(bool down, bool flying) const {
         return monsterCharacterVirtual && !down && !flying;

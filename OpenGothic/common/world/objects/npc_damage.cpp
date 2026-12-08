@@ -742,7 +742,19 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     return;
     }
 
-  if(hitResult.hasHit && !benchStill && !isLiveRagdollFall()) {
+  bool traversalInterrupted = false;
+  const bool badSpellHit = !isSpell || splCat==SpellCategory::SPELL_BAD;
+  if(hitResult.hasHit && !benchStill && !isLiveRagdollFall() && badSpellHit && isInParkourTraversal()) {
+    if(hitResult.value>=attribute(ATR_HITPOINTS)) {
+      // Lethal hit mid-maneuver: cancel traversal so changeAttribute -> onNoHealth creates one death ragdoll.
+      mvAlgo.cancelTraversal();
+      stopTraversalXsomaClip(true);
+      } else if(interruptTraversalToRagdoll(&other,b,splId,contact!=nullptr ? &contact->velocityCmS : nullptr)) {
+      traversalInterrupted = true;
+      }
+    }
+
+  if(!traversalInterrupted && hitResult.hasHit && !benchStill && !isLiveRagdollFall()) {
     if(superArmor && hasMeleeBeastPoise() && Bench::bodyTracing())
       Bench::bodyEvent(*this,&other,"super_armor",owner.tickCount(),
                           "\"active\":true"+meleeBeastFields(physicsMass()));
@@ -768,7 +780,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   // throw enemy
   const bool physicalWind = isSpell && Settings::physicsFlags().spellPhysics &&
                             owner.rules().physicalSpell(splId)==::PhysicalSpell::WindFist;
-  if(hitResult.hasHit && (damageType & (1<<DamageType::FLY)) && !physicalWind &&
+  if(!traversalInterrupted && hitResult.hasHit && (damageType & (1<<DamageType::FLY)) && !physicalWind &&
      !(superArmor && (isMeleeCharging() || isMeleeChargeReleasing()))) {
     mvAlgo.accessDamFly(x-other.x, z-other.z, lastHitType);
     }

@@ -104,7 +104,13 @@ class MoveAlgo final {
     void    bufferTraversalJump();
     bool    hasBufferedTraversalJump() const;
     bool    tryStartTraversal(bool running);
+    void    bufferTraversalRoll();
+    bool    hasBufferedTraversalRoll() const;
+    bool    tryStartTraversalRoll(bool running);
     bool    isTraversalActive() const { return traversal.active; }
+    bool    isTraversalRoll() const { return traversal.active && traversal.plan.kind == TraversalSignal::Kind::RollForward; }
+    const TraversalSignal::Plan& traversalPlan() const { return traversal.plan; }
+    float   traversalPhase() const;
     TraversalSignal::HandTargets traversalHandTargets() const;
     void    cancelTraversal();
 
@@ -279,6 +285,7 @@ class MoveAlgo final {
 
     struct TraversalState final {
       TraversalSignal::JumpBuffer  jumpBuffer;
+      TraversalSignal::JumpBuffer  rollBuffer;
       TraversalSignal::Plan        plan;
       TraversalSignal::HandTargets hands;
       bool                         active      = false;

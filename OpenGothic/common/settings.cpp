@@ -104,6 +104,8 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("GAME", "wall_stop",           1); // the hero held nearly head on by a flat wall stands, he does not creep along it
   defaults->set("GAME", "high_fall_ragdoll",   1); // humans falling > falldown_height enter procedural RagdollFall with vanilla damageFall
   defaults->set("GAME", "traversal",           1); // hero running vault/mantle/climb with Motion Warping and Reach v2 ledge hands
+  defaults->set("GAME", "parkour_skillpacks",  0); // opt-in modular Active Ragdoll skill-pack router (~/.local/share/gothic-ai/parkour/)
+  defaults->set("GAME", "motion_matching",     0); // opt-in Layer 2A X-SOMA Motion Matching locomotion (locomatch.parkourclips)
   defaults->set("GAME", "furniture_parts",     1);
   defaults->set("GAME", "physics_noise",       1);
   defaults->set("GAME", "destruction",         1);
@@ -418,6 +420,8 @@ void Settings::refreshPhysicsFlags() {
     getI("GAME","wall_reach")!=0,
     getI("GAME","wall_stop")!=0,
     getI("GAME","high_fall_ragdoll")!=0,
-    getI("GAME","traversal")!=0
+    getI("GAME","traversal")!=0,
+    getI("GAME","parkour_skillpacks")!=0,
+    getI("GAME","motion_matching")!=0
     };
   }
