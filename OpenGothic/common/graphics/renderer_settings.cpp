@@ -16,6 +16,7 @@
 #include "graphics/clothgpu.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
+#include "graphics/phase7opt.h"
 #include "graphics/visbuffer.h"
 
 using namespace Tempest;
@@ -657,6 +658,7 @@ void Renderer::setupSettings() {
     Log::i("render: visbuffer foliage bin = ", folOn ? "on" : "off",
            (envFol!=nullptr && *envFol!='\0') ? " by OPENGOTHIC_VIS_FOLIAGE_BIN" : " by [INTERNAL] visFoliageBin");
   }
+  Phase7Opt::logSettings();
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
   settings.volumetricLightsEnabled = true;

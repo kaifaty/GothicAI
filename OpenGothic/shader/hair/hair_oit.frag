@@ -76,7 +76,8 @@ float sampleSunShadow(vec3 wPos, vec3 n) {
     if(dot(planeN, n) < 0.0)
       planeN = -planeN;
     return vsmSunShadow(sh0.xyz / sh0.w, sh1.xy / sh1.w, sh2.xy / sh2.w, m, planeN, 0.25,
-                        scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas);
+                        scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas,
+                        (scene.viewFlags2 & VF2_VSM_SUN_EARLY_OUT) != 0u);
     }
 #endif
   return calcShadow(vec4(wPos, 1.0), 0, scene, textureSm0, textureSm1);

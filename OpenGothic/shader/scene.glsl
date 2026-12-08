@@ -221,8 +221,10 @@ const uint VF2_WATERFALLS      = 0x20; // procedural PBR waterfalls, plunge-pool
 const uint VF2_FOLIAGE_AUTO    = 0x40; // world-wide automatic living foliage wind & backlit leaf translucency (foliageauto.h)
 const uint VF2_WINDOW_AUTO     = 0x80;  // world-wide automatic glowing night windows (windowauto.h)
 const uint VF2_HEARTH_FIRE     = 0x100; // world-wide automatic procedural HDR fire & breathing hearth embers (hearthfire.h)
-const uint VF2_RIVER_FLOW      = 0x200; // rivers, mountain streams & progressive 2.5D GPU flow solver (water/river_flow.glsl)
-const uint VF2_AQUATIC_FLORA   = 0x400; // modern aquatic & lakeside flora: duckweed, lily pads, blossoms & reeds (aquatic_flora.glsl)
+const uint VF2_RIVER_FLOW        = 0x200; // rivers, mountain streams & progressive 2.5D GPU flow solver (water/river_flow.glsl)
+const uint VF2_AQUATIC_FLORA     = 0x400; // modern aquatic & lakeside flora: duckweed, lily pads, blossoms & reeds (aquatic_flora.glsl)
+const uint VF2_VSM_SUN_EARLY_OUT = 0x800; // Phase 7.1c: VSM sun same-page fast-path + 5-tap penumbra early-out (vsm_sun_shadow.glsl)
+const uint VF2_GRASS_OPT         = 0x1000; // Phase 7.1b: Grass VS motion-vector & quadrature fast-paths (grass.vert, grass_mesh.vert)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;

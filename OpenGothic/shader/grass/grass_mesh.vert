@@ -120,9 +120,11 @@ vec2 floraWindVec(float height, float tuft, float rank, float still,
     v += dir    * (sw * 0.65 * sin(a1));
     v += across * (sw * 0.35 * cos(a1));
     }
-  const float amp = 1.2*still*push.wind*(FoliageFlutterCalm + FoliageFlutterWind*min(loc.z,FoliageFlutterMaxQ));
-  v += dir    * (amp*0.5*sin(6.2831853*(phase.z + tuft) + rank*6.0));
-  v += across * (amp*0.4*sin(6.2831853*(phase.w + fract(tuft*1.618034)) + rank*7.8 + 1.7));
+  if(((scene.viewFlags2 & VF2_GRASS_OPT) == 0u) || still > 0.0) {
+    const float amp = 1.2*still*push.wind*(FoliageFlutterCalm + FoliageFlutterWind*min(loc.z,FoliageFlutterMaxQ));
+    v += dir    * (amp*0.5*sin(6.2831853*(phase.z + tuft) + rank*6.0));
+    v += across * (amp*0.4*sin(6.2831853*(phase.w + fract(tuft*1.618034)) + rank*7.8 + 1.7));
+    }
   return v;
   }
 
@@ -264,19 +266,31 @@ void main() {
   gl_Position = clip;
 
   if(scene.motionVectors!=0u) {
-    const vec3  locP       = foliageFrontAt(root.z, scene.foliageFront.zw, scene.foliageFrontK, scene.foliageWindPrev, scene.foliageSwingPrev);
-    const vec4  windEP     = vec4(scene.foliageWindPrev.xy, scene.foliageWindPrev.z * (1.0 - 0.85 * env.b), scene.foliageWindPrev.w);
-    float       squashPrev = 0.0;
-    const vec2  bendPrev   = sampleGrassBendGrid(grassBendPrev, scene.grassBendGridPrev, root, scene.grassBenderPrev, squashPrev);
-    const float plantHPrev = baseHeight * (1.0 - 0.26 * squashPrev);
-    const vec3  locP3Prev  = mv.posFlex.xyz * plantHPrev;
-    const vec3  relPrev    = rightA * locP3Prev.x + upA * locP3Prev.y + fwdA * locP3Prev.z;
-    const vec2  wVecP      = floraWindVec(plantHPrev, tuft, rank, still, windEP, scene.foliagePhasePrev, scene.foliageSwingPrev, locP, root, bendPrev);
-    const vec2  dispXZP    = wVecP * (wf * wf * plantHPrev * 0.28);
-    const float dipYP      = -0.24 * dot(dispXZP, dispXZP) / max(plantHPrev, 8.0);
-    const vec3  prev       = root + relPrev + vec3(dispXZP.x, dipYP, dispXZP.y);
-    outPrevStatic = (scene.reprojectClip * clip).xyw;
-    outPrevDelta  = (scene.viewProjectPrev * vec4(prev - pos, 0.0)).xyw;
+    const bool grassOpt   = (scene.viewFlags2 & VF2_GRASS_OPT) != 0u;
+    outPrevStatic         = (scene.reprojectClip * clip).xyw;
+    float      squashPrev = 0.0;
+    const vec2 bendPrev   = sampleGrassBendGrid(grassBendPrev, scene.grassBendGridPrev, root, scene.grassBenderPrev, squashPrev);
+    const bool sameBend   = (bendPrev == bendCur) && (squashPrev == squashCur);
+    const bool sameWind   = (push.wind <= 0.0) ||
+                            (windE.w <= 0.0 && scene.foliageWindPrev.w <= 0.0) ||
+                            (scene.foliageWind == scene.foliageWindPrev &&
+                             scene.foliagePhase == scene.foliagePhasePrev &&
+                             scene.foliageSwing == scene.foliageSwingPrev &&
+                             scene.foliageFront.xy == scene.foliageFront.zw);
+    if(grassOpt && sameBend && (wf <= 0.001 || sameWind)) {
+      outPrevDelta = vec3(0.0);
+      } else {
+      const vec3  locP       = foliageFrontAt(root.z, scene.foliageFront.zw, scene.foliageFrontK, scene.foliageWindPrev, scene.foliageSwingPrev);
+      const vec4  windEP     = vec4(scene.foliageWindPrev.xy, scene.foliageWindPrev.z * (1.0 - 0.85 * env.b), scene.foliageWindPrev.w);
+      const float plantHPrev = baseHeight * (1.0 - 0.26 * squashPrev);
+      const vec3  locP3Prev  = mv.posFlex.xyz * plantHPrev;
+      const vec3  relPrev    = rightA * locP3Prev.x + upA * locP3Prev.y + fwdA * locP3Prev.z;
+      const vec2  wVecP      = floraWindVec(plantHPrev, tuft, rank, still, windEP, scene.foliagePhasePrev, scene.foliageSwingPrev, locP, root, bendPrev);
+      const vec2  dispXZP    = wVecP * (wf * wf * plantHPrev * 0.28);
+      const float dipYP      = -0.24 * dot(dispXZP, dispXZP) / max(plantHPrev, 8.0);
+      const vec3  prev       = root + relPrev + vec3(dispXZP.x, dipYP, dispXZP.y);
+      outPrevDelta           = (scene.viewProjectPrev * vec4(prev - pos, 0.0)).xyw;
+      }
     } else {
     outPrevStatic = vec3(0,0,1);
     outPrevDelta  = vec3(0);

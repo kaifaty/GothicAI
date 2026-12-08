@@ -20,7 +20,7 @@ layout(push_constant, std430) uniform Push {
   float rcasSharpness;
   float maxRadiusPx;
   int   tilePx;
-  int   pad0;
+  int   flags; // bit0: adaptive tapPairs (Phase 7.1d)
   int   pad1;
   int   pad2;
   } push;
@@ -116,9 +116,12 @@ void main() {
 
   const float jitter      = ign(gl_FragCoord.xy) - 0.5;
   const bool  useDualAxis = (speedCenter >= 0.75) && (length(vMax - vCenter) > 1.5);
+  const int   tapPairs    = ((push.flags & 1) != 0)
+                                ? clamp(int(ceil(maxSpeed * 0.5)), 2, TAP_PAIRS)
+                                : TAP_PAIRS;
 
-  for(int i = 0; i < TAP_PAIRS; ++i) {
-    const float t      = (float(i) + 0.5 + jitter) / float(TAP_PAIRS);
+  for(int i = 0; i < tapPairs; ++i) {
+    const float t      = (float(i) + 0.5 + jitter) / float(tapPairs);
     const vec2  axis   = (useDualAxis && (i & 1) == 1) ? vCenter : vMax;
     const vec2  stepPx = axis * t;
     const float distPx = length(stepPx);

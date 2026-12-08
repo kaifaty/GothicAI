@@ -80,7 +80,7 @@ struct GatherPush {
   float   rcasSharpness = 0.f;
   float   maxRadiusPx   = MaxRadiusBasePx;
   int32_t tilePx        = 20;
-  int32_t pad0          = 0;
+  int32_t flags         = 0; // bit0: adaptive tapPairs scaled by maxSpeed (Phase 7.1d)
   int32_t pad1          = 0;
   int32_t pad2          = 0;
   };

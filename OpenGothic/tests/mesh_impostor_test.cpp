@@ -33,6 +33,8 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshlevels.h"
+#include "graphics/motionblur.h"
+#include "graphics/phase7opt.h"
 #include "graphics/pfx/particlefx.h"
 #include "graphics/pfx/pfxobjects.h"
 #include "graphics/pfx/pfxslot.h"
@@ -1739,6 +1741,66 @@ void runCpuTests(const Fixture& fx) {
         runScanCompare(mixed, res);
         }
     }
+  }
+
+  // 12. Stage 7.1 Phase7Opt switches, Grass Gauss-Legendre quadrature & MotionBlur tapPairs contracts.
+  {
+    require(Phase7Opt::grassOptEnabled() &&
+            Phase7Opt::vsmSunEarlyOutEnabled() && Phase7Opt::motionBlurAdaptiveEnabled(),
+            "Stage 7.1 optimizations must default ON");
+    Phase7Opt::setGrassOptOverride(false);
+    Phase7Opt::setVsmSunEarlyOutOverride(false);
+    Phase7Opt::setMotionBlurAdaptiveOverride(false);
+    require(!Phase7Opt::grassOptEnabled() &&
+            !Phase7Opt::vsmSunEarlyOutEnabled() && !Phase7Opt::motionBlurAdaptiveEnabled(),
+            "Stage 7.1 overrides must disable each flag independently");
+    Phase7Opt::setGrassOptOverride(std::nullopt);
+    Phase7Opt::setVsmSunEarlyOutOverride(std::nullopt);
+    Phase7Opt::setMotionBlurAdaptiveOverride(std::nullopt);
+
+    // 7.1b Grass 3-point Gauss-Legendre quadrature vs 12-step midpoint Riemann sum for k=5..12 (height=30 cm).
+    auto bladeDirCpu = [](float ax, float bx, float cx, float droop, float u) -> Tempest::Vec3 {
+      const float vx = ax + (bx + cx * u) * u;
+      const float r  = std::abs(vx);
+      const float ang = std::min(std::atan(r) + droop * u * (0.45f + 0.55f * u), 1.66f);
+      const float hd  = (vx >= 0.f) ? 1.f : -1.f;
+      return {hd * std::sin(ang), std::cos(ang), 0.f};
+      };
+    float maxSmoothErrCm = 0.f, maxDroopErrCm = 0.f;
+    for(float droop : {0.15f, 0.55f, 0.93f}) {
+      for(int k = 5; k <= 12; ++k) {
+        const int n = 12;
+        const float h = 30.f;
+        Tempest::Vec3 ref(0.f, 0.f, 0.f);
+        const float step = 1.f / float(n);
+        for(int i = 0; i < k; ++i)
+          ref += bladeDirCpu(0.18f, 0.55f, 0.42f, droop, (float(i) + 0.5f) * step);
+        ref *= (h * step);
+
+        const float tEnd  = float(k) / float(n);
+        const float halfT = 0.5f * tEnd;
+        const float off   = halfT * 0.7745966692f;
+        const Tempest::Vec3 gl3 = (bladeDirCpu(0.18f, 0.55f, 0.42f, droop, halfT - off) * 5.f +
+                                   bladeDirCpu(0.18f, 0.55f, 0.42f, droop, halfT)       * 8.f +
+                                   bladeDirCpu(0.18f, 0.55f, 0.42f, droop, halfT + off) * 5.f) *
+                                  (h * tEnd * (1.f / 18.f));
+        const float err = (gl3 - ref).length();
+        if(droop <= 0.55f)
+          maxSmoothErrCm = std::max(maxSmoothErrCm, err);
+        maxDroopErrCm = std::max(maxDroopErrCm, err);
+        }
+      }
+    require(maxSmoothErrCm < 0.02f && maxDroopErrCm < 0.15f,
+            "Stage 7.1b 3-point Gauss-Legendre bladePoint error must be < 0.02 cm (smooth) and < 0.15 cm (max droop)");
+
+    // 7.1d Adaptive MotionBlur tapPairs scaling contract.
+    auto tapPairsOf = [](float spd) {
+      return std::clamp(int(std::ceil(spd * 0.5f)), 2, 8);
+      };
+    require(tapPairsOf(0.6f) == 2 && tapPairsOf(4.0f) == 2 &&
+            tapPairsOf(6.0f) == 3 && tapPairsOf(10.0f) == 5 &&
+            tapPairsOf(16.0f) == 8 && tapPairsOf(40.0f) == 8,
+            "Stage 7.1d adaptive MotionBlur tapPairs scaling must match Nyquist curve");
   }
   }
 
@@ -5973,6 +6035,197 @@ void runGpuTest(const Fixture& fx) {
                   "Stage 6.5b fused vsm_cache_reset.comp must match legacy visClear+copyBuf bit-for-bit");
           }
         std::cout << "GPU Stage 6.5b fused vsm_cache_reset.comp parity (conditional off/on): OK\n";
+      }
+
+      // Stage 7.1c: DirectSunLight-VSM same-page fast-path + 5-tap penumbra early-out parity on live Renderer.
+      {
+        services.game.time  = 12 * 3600 * 1000;
+        services.game.ticks = 5000u;
+        WorldView vsmView(std::pair{Tempest::Vec3{-5000, -500, -5000}, Tempest::Vec3{5000, 5000, 5000}}, "P71C_VSM.ZEN");
+        auto floorIt = vsmView.addStaticView("OWN_OCCLUDER_BOX.3DS");
+        Tempest::Matrix4x4 floorM = Tempest::Matrix4x4::mkIdentity();
+        floorM.translate(0.f, -120.f, 0.f);
+        floorM.scale(14.f, 0.3f, 14.f);
+        floorIt.setObjMatrix(floorM);
+        auto pillarIt = vsmView.addStaticView("OWN_OCCLUDER_BOX.3DS");
+        Tempest::Matrix4x4 pillarM = Tempest::Matrix4x4::mkIdentity();
+        pillarM.translate(-40.f, 40.f, 20.f);
+        pillarM.scale(0.8f, 3.0f, 0.8f);
+        pillarIt.setObjMatrix(pillarM);
+        auto treeIt = vsmView.addStaticView("OWN_ATEST_2S.3DS");
+        Tempest::Matrix4x4 treeM = Tempest::Matrix4x4::mkIdentity();
+        treeM.translate(60.f, 0.f, 0.f);
+        treeIt.setObjMatrix(treeM);
+
+        auto renderVsmSun = [&](bool earlyOut) -> Tempest::Pixmap {
+          Phase7Opt::setVsmSunEarlyOutOverride(earlyOut);
+          services.game.view = &vsmView;
+          camera.setPosition({0.f, 240.f, 520.f});
+          camera.setAngles({22.f, -90.f});
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          for(int i = 0; i < 6; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks = 5000u + uint64_t(i) * 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, vsmView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        const auto vsmOn  = renderVsmSun(true);
+        const auto vsmOff = renderVsmSun(false);
+        Phase7Opt::setVsmSunEarlyOutOverride(std::nullopt);
+        int maxVsmDiff = 0;
+        const double maeVsm = imageMae(vsmOn, vsmOff, 0, 0, 256, 256, maxVsmDiff);
+        std::cout << "GPU Stage 7.1c DirectSunLight-VSM early-out parity: mae=" << maeVsm
+                  << "/255 (max=" << maxVsmDiff << ")\n";
+        require(maeVsm <= 0.15, "Stage 7.1c DirectSunLight-VSM early-out must match full 16-tap VSM within 0.15/255 MAE");
+      }
+
+      // Stage 7.1d: MotionBlur-gather adaptive tapPairs parity (still=exact, slow=smooth, fast=exact).
+      {
+        const auto& shaders71 = Shaders::inst();
+        require(!shaders71.motionBlurGather.isEmpty(), "Stage 7.1d motion_blur_gather pipeline must compile");
+        constexpr uint32_t MW = 64u, MH = 64u;
+        Tempest::Pixmap hdrPm(MW, MH, Tempest::TextureFormat::RGBA16F);
+        Tempest::Pixmap velPm(MW, MH, Tempest::TextureFormat::RG16F);
+        Tempest::Pixmap tilePm(4u, 4u, Tempest::TextureFormat::RG16F);
+        Tempest::Pixmap depthPm(MW, MH, Tempest::TextureFormat::R32F);
+        auto f2h = [](float f) -> uint16_t {
+          uint32_t x = 0u;
+          std::memcpy(&x, &f, 4u);
+          const uint32_t s = (x >> 16u) & 0x8000u;
+          const int32_t  e = int32_t((x >> 23u) & 0xFFu) - 127 + 15;
+          const uint32_t m = x & 0x7FFFFFu;
+          if(e <= 0) return uint16_t(s);
+          if(e >= 31) return uint16_t(s | 0x7C00u);
+          return uint16_t(s | (uint32_t(e) << 10u) | (m >> 13u));
+          };
+        auto h2f = [](uint16_t h) -> float {
+          const uint32_t s = uint32_t(h & 0x8000u) << 16u;
+          const uint32_t e = (h >> 10u) & 0x1Fu;
+          const uint32_t m = h & 0x3FFu;
+          uint32_t x = 0u;
+          if(e == 0u) x = s;
+          else if(e == 31u) x = s | 0x7F800000u | (m << 13u);
+          else x = s | ((e + 112u) << 23u) | (m << 13u);
+          float f = 0.f;
+          std::memcpy(&f, &x, 4u);
+          return f;
+          };
+        auto* hd = static_cast<uint16_t*>(hdrPm.data());
+        auto* vd = static_cast<uint16_t*>(velPm.data());
+        auto* td = static_cast<uint16_t*>(tilePm.data());
+        auto* zd = static_cast<float*>(depthPm.data());
+        for(uint32_t y = 0u; y < MH; ++y) {
+          for(uint32_t x = 0u; x < MW; ++x) {
+            const size_t i = size_t(y) * MW + x;
+            // Smooth horizontal gradient + gentle vertical stripe (low-frequency bandlimited signal)
+            const float r = 0.2f + 0.6f * (float(x) / float(MW));
+            const float g = 0.3f + 0.4f * (float(y) / float(MH));
+            const float b = 0.4f + 0.2f * std::sin(float(x) * 0.25f);
+            hd[i * 4u + 0u] = f2h(r); hd[i * 4u + 1u] = f2h(g);
+            hd[i * 4u + 2u] = f2h(b); hd[i * 4u + 3u] = f2h(1.f);
+            // 3 bands by row: y<16 still (0 px), 16<=y<48 slow pan (2.0 px), y>=48 fast pan (16.0 px)
+            const float spd = (y < 16u) ? 0.f : ((y < 48u) ? 2.0f : 16.0f);
+            vd[i * 2u + 0u] = f2h(spd); vd[i * 2u + 1u] = f2h(0.f);
+            zd[i] = 0.5f;
+            }
+          }
+        for(uint32_t ty = 0u; ty < 4u; ++ty) {
+          const float spd = (ty == 0u) ? 0.f : ((ty < 3u) ? 2.0f : 16.0f);
+          for(uint32_t tx = 0u; tx < 4u; ++tx) {
+            const size_t ti = size_t(ty) * 4u + tx;
+            td[ti * 2u + 0u] = f2h(spd); td[ti * 2u + 1u] = f2h(0.f);
+            }
+          }
+        const auto hdrTex   = device.texture(hdrPm, false);
+        const auto velTex   = device.texture(velPm, false);
+        const auto tileTex  = device.texture(tilePm, false);
+        const auto depthTex = device.texture(depthPm, false);
+        auto mbOut = device.attachment(Tempest::TextureFormat::RGBA16F, MW, MH);
+
+        SceneGlobals mbScene;
+        mbScene.setResolution(MW, MH);
+        {
+          Tempest::Matrix4x4 sh[2] = {Tempest::Matrix4x4::mkIdentity(), Tempest::Matrix4x4::mkIdentity()};
+          mbScene.setViewProject(Tempest::Matrix4x4::mkIdentity(), camera.projective(), 10.f, 10000.f, sh);
+        }
+        mbScene.commitUbo(0u);
+        {
+          auto prepCmd = device.commandBuffer();
+          {
+            auto enc = prepCmd.startEncoding(device);
+            mbScene.prepareGlobals(enc, 0u);
+          }
+          device.submit(prepCmd).wait();
+        }
+
+        auto runMbGather = [&](bool adaptive) -> Tempest::Pixmap {
+          MotionBlur::GatherPush gp;
+          gp.invOutW       = 1.f / float(MW);
+          gp.invOutH       = 1.f / float(MH);
+          gp.rcasSharpness = 0.f;
+          gp.maxRadiusPx   = 20.f;
+          gp.tilePx        = 16;
+          gp.flags         = adaptive ? 1 : 0;
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({{mbOut, Tempest::Discard, Tempest::Preserve}});
+            enc.setBinding(0, mbScene.uboGlobal[SceneGlobals::V_Main]);
+            enc.setBinding(1, hdrTex,   Tempest::Sampler::bilinear(Tempest::ClampMode::ClampToEdge));
+            enc.setBinding(2, velTex,   Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge));
+            enc.setBinding(3, tileTex,  Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge));
+            enc.setBinding(4, depthTex, Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge));
+            enc.setPushData(gp);
+            enc.setPipeline(shaders71.motionBlurGather);
+            enc.draw(nullptr, 0u, 3u);
+          }
+          device.submit(cmd).wait();
+          return device.readPixels(mbOut);
+          };
+
+        const auto mbAdp = runMbGather(true);
+        const auto mbFix = runMbGather(false);
+        const auto* ad   = static_cast<const uint16_t*>(mbAdp.data());
+        const auto* fd   = static_cast<const uint16_t*>(mbFix.data());
+        double stillMax = 0.0, slowSum = 0.0, fastMax = 0.0;
+        size_t slowCnt  = 0u;
+        for(uint32_t y = 0u; y < MH; ++y) {
+          for(uint32_t x = 0u; x < MW; ++x) {
+            const size_t o = (size_t(y) * MW + x) * 4u;
+            for(size_t c = 0u; c < 3u; ++c) {
+              const float a = h2f(ad[o + c]);
+              const float f = h2f(fd[o + c]);
+              require(std::isfinite(a) && std::isfinite(f), "Stage 7.1d MotionBlur output must have zero NaN/Inf");
+              const double d = std::abs(double(a) - double(f));
+              if(y < 12u)
+                stillMax = std::max(stillMax, d);
+              else if(y >= 20u && y < 44u) {
+                slowSum += d;
+                ++slowCnt;
+                } else if(y >= 52u)
+                fastMax = std::max(fastMax, d);
+              }
+            }
+          }
+        const double slowMae = (slowCnt > 0u) ? (slowSum / double(slowCnt)) : 0.0;
+        std::cout << "GPU Stage 7.1d MotionBlur adaptive parity: stillMax=" << (stillMax * 255.0)
+                  << " slowMae=" << (slowMae * 255.0) << "/255 fastMax=" << (fastMax * 255.0) << "\n";
+        require(stillMax == 0.0 && fastMax == 0.0 && slowMae <= 0.5 / 255.0,
+                "Stage 7.1d MotionBlur adaptive must be exact on still/fast pixels and <= 0.5/255 MAE on slow pans");
       }
 
       services.game.time  = savedTime65b;
