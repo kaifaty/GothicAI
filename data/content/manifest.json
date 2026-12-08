@@ -6,7 +6,7 @@
   "staging_manifest_sha256": "afebb0be5af1d695289c5de6973a169e782629bda6db419279b97865a660fd4d",
   "installed_snapshot": {
     "feed": "play-content",
-    "feed_manifest_sha256": "ea5aa3893c1f8a3e01c0b46bccaff5c739b83f595b7671b5a588392807739039",
+    "feed_manifest_sha256": "060b91eefbfc0b0762a3c3a5b81e8be4eae15e2d64a8cfde86f2867b5b8a4817",
     "object_layout": "objects/<sha256>",
     "file_record": [
       "sha256",
@@ -44,7 +44,7 @@
       },
       "removed_hashed_payloads": 42
     },
-    "feed_published_at": "2026-12-08T16:16:10+03:00"
+    "feed_published_at": "2026-12-08T16:26:19+03:00"
   },
   "decisions": {
     "accepted": "Recorded user acceptance or inclusion of the identified asset.",
@@ -2824,8 +2824,8 @@
     "hero-soma-v1": {
       "decision": "accepted",
       "evidence": [
-        "reports/content/2026-12-07-body-pipeline-research/README.md:136",
-        "reports/content/2026-12-07-body-pipeline-research/README.md:155"
+        "reports/content/2026-12-07-body-pipeline-research/README.md",
+        "PR #2140, #2142, #2144, #2145, #2146 — v9 bundle: --soma-neck (0 clipped stubble tris), 4K realistic zoned body skin + ORM.b biology, automated SDF garment fit + verify_garment pass; user approval 2026-12-08"
       ],
       "note": "NVIDIA SOMA-X 110-joint hero body (33 twists) and Gothic 2 starter outfit V9 (4K PBR atlas, Toksvig roughness, detail normals, Charlie sheen, 2 draw calls) on HUM_RIG_SOMA, replacing hero-outfit-5 (HUM_RIG_MPFB, 14 procedural tile materials). Accepted by user on 2026-12-08 (v6 smooth cervical-thoracic spine contour, 0.0001 mm 360-degree head-body stitch). Reproducible staging copy at content-staging/hero-soma-v1.",
       "files": {
@@ -3089,8 +3089,9 @@
     "hero-head-v2": {
       "decision": "accepted",
       "evidence": [
-        "reports/content/2026-12-04-ict-hero-head/README.md:49",
-        "reports/content/2026-12-07-body-pipeline-research/README.md:146"
+        "reports/content/2026-12-04-ict-hero-head/README.md",
+        "reports/content/2026-12-07-body-pipeline-research/README.md",
+        "PR #2142 (--soma-neck clean bare-neck rim, 0 dropped beard tris, 0.0 mm seam gap stitched to hero-soma-v1 v9); user approval 2026-12-08"
       ],
       "note": "Concept B accepted for saving on 2026-12-07. Head payload checked against the individual staging part; updated on 2026-12-08 with 360-degree CPU-DQS neck skinning and exact 0.05 mm boundary stitching (109 rim vertices, 0.0001 mm max gap) to hero-soma-v1.",
       "files": {

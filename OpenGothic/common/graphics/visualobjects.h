@@ -140,7 +140,9 @@ class VisualObjects final {
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions);
     void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
                          const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
-                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All);
+                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All,
+                         const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t vsmClusterCount() const { return drawCmd.clusterCount(); }
 
     void drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd);

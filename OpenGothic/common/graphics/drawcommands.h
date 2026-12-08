@@ -85,7 +85,9 @@ class DrawCommands {
     void     writeTreeOcclusionDecisions(std::ostream& out);
     void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
                            const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
-                           VsmPassMode mode = VsmPassMode::All);
+                           VsmPassMode mode = VsmPassMode::All,
+                           const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t clusterCount() const;
 
     void     drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, SceneGlobals::VisCamera viewId, Material::AlphaFunc func,

@@ -13,6 +13,7 @@
 #include <Tempest/Log>
 
 #include "graphics/shaders.h"
+#include "graphics/globalsopt.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/volumetriclights.h"
 #include "utils/string_frm.h"
@@ -841,6 +842,8 @@ void LightGroup::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
     }
   patch.update(scratchPatchBytes.data(), 0, totalBytes);
 
+  if(GlobalsOpt::isProfileMarkersEnabled())
+    cmd.setDebugMarker("Globals-lights");
   cmd.setFramebuffer({});
   cmd.setBinding(0, lightSourceSsbo);
   cmd.setBinding(1, patch);

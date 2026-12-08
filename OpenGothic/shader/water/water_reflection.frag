@@ -1,7 +1,7 @@
 #version 460
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_GOOGLE_include_directive    : enable
-#if defined(RAY_QUERY)
+#if defined(RAY_QUERY) || defined(HALF_RES)
 #extension GL_EXT_control_flow_attributes : enable
 #endif
 
@@ -21,9 +21,9 @@
 // jitter across TAA frames. Outputs vec4(rawRadiance.rgb, rayT_cm), where rayT==0 marks non-water pixels.
 layout(location = 0) out vec4 outColor;
 
-#if defined(RAY_QUERY)
+#if defined(RAY_QUERY) || defined(HALF_RES)
 layout(push_constant, std140) uniform Push {
-  uint flags; // bit 0: use SSR before RT fallback
+  uint flags; // bit 0: use SSR before RT fallback, bits 8..9: half-res 2x2 phase
   } push;
 #endif
 
@@ -52,7 +52,9 @@ layout(binding = 17) uniform sampler2D            probesLighting;
 
 #include "lighting/rt/rt_reflection.glsl"
 
-const uint FlagUseSsr = 1u << 0;
+const uint FlagUseSsr            = 1u << 0;
+const uint FlagHalfResPhaseShift = 8u;
+const uint FlagHalfResPhaseMask  = 3u << 8u;
 
 float intersectPlane(const vec3 pos, const vec3 dir, const vec4 plane) {
   float dist = dot(vec4(pos,1.0), plane);
@@ -191,11 +193,43 @@ vec3 evalSky(vec3 refl, bool underWater) {
   }
 
 void main() {
+#if defined(HALF_RES)
+  const ivec2 fullRes   = textureSize(gbufDiffuse, 0);
+  const ivec2 halfCoord = ivec2(gl_FragCoord.xy);
+  const ivec2 qBase     = halfCoord * 2;
+  const uint  phase     = (push.flags & FlagHalfResPhaseMask) >> FlagHalfResPhaseShift;
+  const ivec2 p0        = ivec2(int(phase & 1u), int((phase >> 1u) & 1u));
+  const ivec2 offsets[4] = ivec2[4](
+    p0,
+    ivec2(p0.x ^ 1, p0.y),
+    ivec2(p0.x,     p0.y ^ 1),
+    ivec2(p0.x ^ 1, p0.y ^ 1)
+  );
+  ivec2 fragCoordPx = ivec2(0);
+  vec4  diff        = vec4(0.0);
+  bool  found       = false;
+  [[unroll]]
+  for(int i = 0; i < 4; ++i) {
+    const ivec2 cand = qBase + offsets[i];
+    if(cand.x < fullRes.x && cand.y < fullRes.y) {
+      const vec4 d = texelFetch(gbufDiffuse, cand, 0);
+      if(isGBufWater(d.a)) {
+        fragCoordPx = cand;
+        diff        = d;
+        found       = true;
+        break;
+        }
+      }
+    }
+  if(!found)
+    discard;
+#else
   const ivec2 fragCoordPx = ivec2(gl_FragCoord.xy);
   const vec4  diff        = texelFetch(gbufDiffuse, fragCoordPx, 0);
 
   if(!isGBufWater(diff.a))
     discard;
+#endif
 
   const bool  underWater = (scene.underWater!=0);
   const float depth      = texelFetch(gbufDepth,  fragCoordPx, 0).r;
@@ -213,7 +247,7 @@ void main() {
 #else
   const vec2 jitterPx = vec2(0.0);
 #endif
-  const vec2 ndc   = ((gl_FragCoord.xy + jitterPx) * scene.screenResInv) * 2.0 - vec2(1.0);
+  const vec2 ndc   = (((vec2(fragCoordPx) + vec2(0.5)) + jitterPx) * scene.screenResInv) * 2.0 - vec2(1.0);
   const vec4 start4 = scene.viewProjectInv * vec4(ndc.x, ndc.y, depth, 1.0);
   const vec3 start  = start4.xyz / start4.w;
 

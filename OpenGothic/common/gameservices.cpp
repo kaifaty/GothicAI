@@ -16,3 +16,7 @@ GameServices& GameServices::inst() {
   assert(instance!=nullptr);
   return *instance;
   }
+
+GameServices* GameServices::tryInst() noexcept {
+  return instance;
+  }

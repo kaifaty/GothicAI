@@ -27,6 +27,12 @@ StatusDef toStatusDef(const StatusSpec& spec) {
   def.modifiers.armorFlat           = spec.armorFlat;
   def.modifiers.hpTickDelta         = spec.hpTickDelta;
   def.modifiers.manaTickDelta       = spec.manaTickDelta;
+  def.vfx                           = spec.vfx;
+  def.sfx                           = spec.sfx;
+  def.aiStateHint                   = spec.aiStateHint;
+  def.controlFlag                   = spec.controlFlag;
+  def.controlFlagBit                = parseStatusControlFlag(spec.controlFlag);
+  def.immuneGuilds                  = spec.immuneGuilds;
   return def;
   }
 
@@ -165,8 +171,15 @@ uint8_t HeadlessWorldAdapter::applyStatus(EntityId target, std::string_view stat
                                           EntityId source, uint64_t durationOverrideMs,
                                           float magnitudeOverride) {
   auto* tgt = npcHandleFor(target);
-  if(tgt == nullptr)
+  const auto* actor = findActor(target);
+  if(tgt == nullptr || actor == nullptr)
     return static_cast<uint8_t>(StatusEffectSystem::ApplyResult::InvalidTarget);
+  if(const StatusDef* def = statusSystem.findDef(statusId);
+     def != nullptr && !def->immuneGuilds.empty() && actor->guild >= 0) {
+    const uint32_t g = static_cast<uint32_t>(actor->guild);
+    if(std::find(def->immuneGuilds.begin(), def->immuneGuilds.end(), g) != def->immuneGuilds.end())
+      return static_cast<uint8_t>(StatusEffectSystem::ApplyResult::Blocked);
+    }
   auto* src = source.valid() ? npcHandleFor(source) : nullptr;
   const auto res = statusSystem.apply(tgt, statusId, currentTimeMs, src,
                                       durationOverrideMs, magnitudeOverride);

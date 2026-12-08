@@ -332,6 +332,7 @@ class ClusterPagePool final {
 
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
     bool     hasVisBufferInstances(const void* ownerTag = nullptr, uint32_t hiddenTypes = 0u) const;
+    uint32_t vsmInstGroupCount(const void* ownerTag) const;
     Stats    stats() const;
 
     const Tempest::StorageBuffer& poolSsbo() const;
@@ -411,7 +412,8 @@ class ClusterPagePool final {
                  const Tempest::Vec4& lodCamera,
                  const Tempest::Vec4& lodForwardAndGuard,
                  uint32_t casterMask = 0u,
-                 uint32_t hiddenTypes = 0u);
+                 uint32_t hiddenTypes = 0u,
+                 const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
     void recordFeedbackReadback(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void resetDevice();
 
@@ -586,6 +588,7 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];
     uint32_t                     feedbackReadWords_[FramesInFlight] = {};
     bool                         feedbackWritten_[FramesInFlight]   = {};
+    std::vector<uint32_t>        feedbackScratch_;
 
     // Background disk streaming worker.
     std::mutex                   ioMutex_;

@@ -2,6 +2,7 @@
 
 #include "contentregistry.h"
 #include "game/gamerules.h"
+#include "rpg_effects.h"
 
 #include <cstdint>
 #include <functional>
@@ -39,6 +40,12 @@ class ModGameRules final : public GameRules {
     void setDialogChoicesCallback(std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)> fn) {
       dialogChoicesFn = std::move(fn);
       }
+    void setDocumentSink(DocumentSink sink)          { documentSink = std::move(sink); }
+    void setMapSink(MapSink sink)                    { mapSink = std::move(sink); }
+    void setPrintScreenHandler(PrintScreenHandler h) { printScreenHandler = std::move(h); }
+    void setModHost(const ModHost* mh)               { modHostPtr = mh; }
+    ItemEffectRuntime& itemEffectRuntime() noexcept { return itemRuntime; }
+    SpellRuntime&      spellEffectRuntime() noexcept { return spellRuntime; }
 
     // Symbols and kinds.
     size_t           findSymbolIndex(std::string_view name) override;
@@ -74,6 +81,8 @@ class ModGameRules final : public GameRules {
     const ActivityEvents::Record* eventActivity(ScriptFn init) override;
     void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) override;
     void invokeItem(Npc* npc, ScriptFn fn) override;
+    void onUseItem(Npc& npc, Item& item) override;
+    void onEquipItem(Npc& npc, Item& item, bool equip) override;
     int  invokeCond(Npc& npc, std::string_view func) override;
     void invokePickLock(Npc& npc, int success, int brokenOpen) override;
     void invokeRefreshAtInsert(Npc& npc) override;
@@ -162,16 +171,20 @@ class ModGameRules final : public GameRules {
     void startupFloorBeforeKeep(Npc& npc) override;
     std::array<int32_t, 3> storyNpcTypes() override;
     size_t scriptStatePayloadSize() const override;
+    void saveEffectState(Serialize& fout) const;
+    void loadEffectState(Serialize& fin);
 
   private:
     static constexpr uint32_t kPlayerSymbolId = 1u;
 
     void initDefaults();
+    RpgEffectEnv makeEffectEnv(World& wrld) const;
     std::shared_ptr<NpcRecord> makeDefaultNpcRecord(size_t instance) const;
     std::string normalizeSymbol(std::string_view name) const;
 
     Config                 config;
-    const ContentRegistry* registry = nullptr;
+    const ContentRegistry* registry   = nullptr;
+    const ModHost*         modHostPtr = nullptr;
 
     GuildTraits traits{};
     GuildRecord guilds{};
@@ -179,8 +192,11 @@ class ModGameRules final : public GameRules {
     PerDist     perRanges{};
     AiState     emptyState{};
     FightTactic defaultTactic{};
-    SpellRecord emptySpell{};
-    std::unordered_map<int32_t, SpellRecord> spellCache;
+    ItemEffectRuntime  itemRuntime;
+    SpellRuntime       spellRuntime;
+    DocumentSink       documentSink;
+    MapSink            mapSink;
+    PrintScreenHandler printScreenHandler;
     std::unique_ptr<AiOuputPipe> nullPipe;
     std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
     std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;

@@ -22,6 +22,10 @@ layout(push_constant, std430) uniform UboPush {
   uint frameNo;
   uint omniCacheOn;
   uint lightsTotal;
+  uint visGroupsX;
+  uint visGroupsY;
+  uint cullGroupsX;
+  uint pagedGroupsX;
   } push;
 
 layout(binding = 0, std430) buffer            PagesBuf      { VsmHeader header; uint pageList[]; } vsm;
@@ -31,7 +35,7 @@ layout(binding = 3, std430) buffer            FaceSlotBuf   { uint      omniFace
 layout(binding = 4, std430) buffer            OmniMetaBuf   { uvec4     omniCacheMeta[]; };    // [560]: (faceIdx+1, lightEp, worldEp, lastUsedFrame)
 layout(binding = 5, std430) buffer            FrameTileBuf  { uint      frameTileStatic[]; };  // [4096]: staticTile | VSM_TILE_UNCACHED | VSM_TILE_UNUSED
 layout(binding = 6, std430) buffer            StaticGenBuf  { uint      staticTileGen[]; };    // [4096]: monotonic content generation per static tile
-layout(binding = 7, std430) buffer            CacheDrawBuf  { uint      cacheDraw[]; };        // [0..3]=clearInd, [8]=dirty, [12]=omniHits, [13]=omniMisses
+layout(binding = 7, std430) buffer            CacheDrawBuf  { uint      cacheDraw[]; };        // [0..3]=clearInd, [4..7]=visInd, [8]=dirty, [9]=hasDirty, [10]=sunHits, [11]=sunMisses, [12]=omniHits, [13]=omniMisses, [16..19]=cullInd, [20..23]=pagedInd, [24..27]=pack0Ind
 layout(binding = 8, std430) writeonly buffer  DirtySlotBuf  { uint      dirtySlots[]; };
 
 const uint MISS_Q_CAP = 384u;
@@ -273,5 +277,28 @@ void main() {
         }
       }
     barrier();
+    }
+
+  memoryBarrierBuffer();
+  barrier();
+  if(lane == 0u) {
+    const bool hasDirty = (dirtyVsm.header.pageCount != 0u);
+    cacheDraw[9]  = hasDirty ? 1u : 0u;
+    cacheDraw[4]  = hasDirty ? push.visGroupsX : 0u;
+    cacheDraw[5]  = hasDirty ? push.visGroupsY : 1u;
+    cacheDraw[6]  = 1u;
+    cacheDraw[7]  = 0u;
+    cacheDraw[16] = hasDirty ? push.cullGroupsX : 0u;
+    cacheDraw[17] = 1u;
+    cacheDraw[18] = 1u;
+    cacheDraw[19] = 0u;
+    cacheDraw[20] = hasDirty ? push.pagedGroupsX : 0u;
+    cacheDraw[21] = 1u;
+    cacheDraw[22] = 1u;
+    cacheDraw[23] = 0u;
+    cacheDraw[24] = hasDirty ? 1u : 0u;
+    cacheDraw[25] = 1u;
+    cacheDraw[26] = 1u;
+    cacheDraw[27] = 0u;
     }
   }

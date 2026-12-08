@@ -1,6 +1,5 @@
 #include "contentregistry.h"
 #include "game/rpgvocabulary.h"
-#include "world/statuseffects.h"
 
 #include <rapidjson/document.h>
 
@@ -218,60 +217,6 @@ ItemFlag categoryItemFlags(std::string_view cat) noexcept {
   if(cat == "amulet")    return ItemFlag::AMULET;
   if(cat == "belt")      return ItemFlag::BELT;
   return ItemFlag(0);
-  }
-
-uint32_t parseStatusTag(std::string_view raw) {
-  const std::string tag = lowerAscii(raw);
-  if(tag == "buff")     return StatusTag::Buff;
-  if(tag == "debuff")   return StatusTag::Debuff;
-  if(tag == "fire")     return StatusTag::Fire;
-  if(tag == "frost")    return StatusTag::Frost;
-  if(tag == "poison")   return StatusTag::Poison;
-  if(tag == "bleed")    return StatusTag::Bleed;
-  if(tag == "wet")      return StatusTag::Wet;
-  if(tag == "electric") return StatusTag::Electric;
-  if(tag == "stun")     return StatusTag::Stun;
-  if(tag == "slow")     return StatusTag::Slow;
-  if(tag == "haste")    return StatusTag::Haste;
-  if(tag == "shield")   return StatusTag::Shield;
-  if(tag == "dot")      return StatusTag::DoT;
-  if(tag == "hot")      return StatusTag::HoT;
-  if(tag == "magic")    return StatusTag::Magic;
-  if(tag == "alchemy")  return StatusTag::Alchemy;
-  return StatusTag::None;
-  }
-
-bool parseTagMaskVal(const rapidjson::Value& val, uint32_t& out, std::string_view field, std::string& error) {
-  if(val.IsUint()) {
-    out = val.GetUint();
-    return true;
-    }
-  if(val.IsString()) {
-    out = parseStatusTag(std::string_view(val.GetString(), val.GetStringLength()));
-    return true;
-    }
-  if(val.IsArray()) {
-    uint32_t mask = 0u;
-    for(const auto& el : val.GetArray()) {
-      if(!el.IsString()) {
-        error = "Tag array element in '" + std::string(field) + "' must be string";
-        return false;
-        }
-      mask |= parseStatusTag(std::string_view(el.GetString(), el.GetStringLength()));
-      }
-    out = mask;
-    return true;
-    }
-  error = "Patch field '" + std::string(field) + "' must be tag mask uint, string, or string array";
-  return false;
-  }
-
-uint8_t parseStackPolicyName(std::string_view raw) {
-  const std::string p = lowerAscii(raw);
-  if(p == "stack")             return static_cast<uint8_t>(StatusStackPolicy::Stack);
-  if(p == "replace_strongest") return static_cast<uint8_t>(StatusStackPolicy::ReplaceStrongest);
-  if(p == "independent")       return static_cast<uint8_t>(StatusStackPolicy::Independent);
-  return static_cast<uint8_t>(StatusStackPolicy::Refresh);
   }
 
 std::string strOfAny(const rapidjson::Value& obj, const char* k1, const char* k2) {
@@ -643,11 +588,24 @@ bool applyItemPath(ItemArchetype& item, const std::vector<PathSeg>& segs, std::s
     if(k == "weight")       return expectInt32(val, item.record.weight, fullPath, error);
     if(k == "hp")           return expectInt32(val, item.record.hp, fullPath, error);
     if(k == "hp_max")       return expectInt32(val, item.record.hp_max, fullPath, error);
-    if(k == "main_flag")    return expectInt32(val, item.record.main_flag, fullPath, error);
-    if(k == "flags") {
-      uint32_t f = 0;
-      if(!expectUint32(val, f, fullPath, error)) return false;
-      item.record.flags = ItemFlag(f);
+    if(k == "main_flag") {
+      if(val.IsUint()) {
+        item.record.main_flag = static_cast<int32_t>(val.GetUint());
+        return true;
+        }
+      if(val.IsInt()) {
+        item.record.main_flag = val.GetInt();
+        return true;
+        }
+      error = "Patch field '" + std::string(fullPath) + "' must be int32/uint32";
+      return false;
+      }
+    if(k == "flags" && (val.IsUint() || val.IsInt())) {
+      if(val.IsUint()) {
+        item.record.flags = ItemFlag(val.GetUint());
+        return true;
+        }
+      item.record.flags = ItemFlag(static_cast<uint32_t>(val.GetInt()));
       return true;
       }
     if(k == "category") {
@@ -775,8 +733,7 @@ bool applyItemPath(ItemArchetype& item, const std::vector<PathSeg>& segs, std::s
       }
     }
 
-  error = "Unsupported item patch field '" + std::string(fullPath) + "'";
-  return false;
+  return detail::applyItemEffectField(item, fullPath, op, &val, error);
   }
 
 bool applyRecipePath(RecipeDef& rec, const std::vector<PathSeg>& segs, std::string_view op,
@@ -1223,87 +1180,6 @@ bool applyMobPath(MobDef& mob, const std::vector<PathSeg>& segs, std::string_vie
   return false;
   }
 
-bool applySpellPath(SpellDef& sp, const std::vector<PathSeg>& segs, std::string_view,
-                    const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
-  if(segs.size() == 1 && !segs[0].index.has_value()) {
-    const std::string& k = segs[0].key;
-    if(k == "name")             return expectString(val, sp.name, fullPath, error);
-    if(k == "description")      return expectString(val, sp.description, fullPath, error);
-    if(k == "cost_mana")        return expectInt32(val, sp.costMana, fullPath, error);
-    if(k == "cost_stamina")     return expectInt32(val, sp.costStamina, fullPath, error);
-    if(k == "cooldown_ms")      return expectUint32(val, sp.cooldownMs, fullPath, error);
-    if(k == "target_mode")      return expectString(val, sp.targetMode, fullPath, error);
-    if(k == "projectile_speed") return expectFloat(val, sp.projectileSpeed, fullPath, error);
-    if(k == "range")            return expectFloat(val, sp.range, fullPath, error);
-    if(k == "damage")           return expectInt32(val, sp.damage, fullPath, error);
-    if(k == "damage_type")      return expectString(val, sp.damageType, fullPath, error);
-    if(k == "vfx")              return expectString(val, sp.vfx, fullPath, error);
-    if(k == "sfx")              return expectString(val, sp.sfx, fullPath, error);
-    if(k == "on_cast_hook")     return expectString(val, sp.onCastHook, fullPath, error);
-    if(k == "apply_status")     return expectString(val, sp.applyStatus, fullPath, error);
-    if(k == "disabled")         return expectBool(val, sp.disabled, fullPath, error);
-    }
-  error = "Unsupported spell patch field '" + std::string(fullPath) + "'";
-  return false;
-  }
-
-bool applyStatusPath(StatusEffectDef& st, const std::vector<PathSeg>& segs, std::string_view,
-                     const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
-  const std::string& k = segs[0].key;
-  if(segs.size() == 1) {
-    if(k == "name")             return expectString(val, st.name, fullPath, error);
-    if(k == "description")      return expectString(val, st.description, fullPath, error);
-    if(k == "disabled")         return expectBool(val, st.disabled, fullPath, error);
-    if(k == "tags")             return parseTagMaskVal(val, st.spec.tags, fullPath, error);
-    if(k == "dispels_tags")     return parseTagMaskVal(val, st.spec.dispelsTags, fullPath, error);
-    if(k == "blocked_by_tags")  return parseTagMaskVal(val, st.spec.blockedByTags, fullPath, error);
-    if(k == "stack_policy") {
-      if(val.IsString()) {
-        st.spec.stackPolicy = parseStackPolicyName(std::string_view(val.GetString(), val.GetStringLength()));
-        return true;
-        }
-      if(val.IsUint()) {
-        st.spec.stackPolicy = static_cast<uint8_t>(std::min(val.GetUint(), 3u));
-        return true;
-        }
-      error = "Patch field 'stack_policy' must be string or uint";
-      return false;
-      }
-    if(k == "max_stacks") {
-      uint32_t ms = 1;
-      if(!expectUint32(val, ms, fullPath, error)) return false;
-      st.spec.maxStacks = static_cast<uint16_t>(std::clamp(ms, 1u, 1000u));
-      return true;
-      }
-    if(k == "duration_ms") {
-      if(!val.IsUint64()) { error = "Patch field 'duration_ms' must be uint64"; return false; }
-      st.spec.durationMs = val.GetUint64();
-      return true;
-      }
-    if(k == "tick_interval_ms") {
-      if(!val.IsUint64()) { error = "Patch field 'tick_interval_ms' must be uint64"; return false; }
-      st.spec.tickIntervalMs = val.GetUint64();
-      return true;
-      }
-    if(k == "magnitude") return expectFloat(val, st.spec.magnitude, fullPath, error);
-    }
-
-  const std::string& mk = (k == "modifiers" && segs.size() == 2 && !segs[1].index.has_value())
-      ? segs[1].key : (segs.size() == 1 ? k : std::string{});
-  if(!mk.empty()) {
-    if(mk == "damage_outgoing_scale") return expectFloat(val, st.spec.damageOutgoingScale, fullPath, error);
-    if(mk == "damage_incoming_scale") return expectFloat(val, st.spec.damageIncomingScale, fullPath, error);
-    if(mk == "move_speed_scale")      return expectFloat(val, st.spec.moveSpeedScale, fullPath, error);
-    if(mk == "stamina_regen_scale")   return expectFloat(val, st.spec.staminaRegenScale, fullPath, error);
-    if(mk == "armor_flat")            return expectInt32(val, st.spec.armorFlat, fullPath, error);
-    if(mk == "hp_tick_delta")         return expectInt32(val, st.spec.hpTickDelta, fullPath, error);
-    if(mk == "mana_tick_delta")       return expectInt32(val, st.spec.manaTickDelta, fullPath, error);
-    }
-
-  error = "Unsupported status patch field '" + std::string(fullPath) + "'";
-  return false;
-  }
-
 bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::string_view op,
                     const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
   const std::string& k = segs[0].key;
@@ -1612,7 +1488,9 @@ bool shouldExpandMergeSubObject(std::string_view topKey, const rapidjson::Value&
   return topKey == "damage" || topKey == "protection" || topKey == "attrs" ||
          topKey == "protections" || topKey == "start_attrs" || topKey == "max_attrs" ||
          topKey == "combat" || topKey == "modifiers" || topKey == "hooks" ||
-         topKey == "text" || topKey == "default_props" || topKey == "default_props.custom";
+         topKey == "text" || topKey == "default_props" || topKey == "default_props.custom" ||
+         topKey == "armor_set" || topKey == "item_set" || topKey == "document" ||
+         topKey == "map_preset" || topKey == "summon" || topKey == "collision";
   }
 
 std::string normalizeDomainName(std::string_view raw) {
@@ -1884,8 +1762,8 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       if(resolvedDomain == "worlds")          return applyWorldPath(worldIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "npcs")            return applyNpcPath(npcIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "mobs")            return applyMobPath(mobIt->second, segs, op, val, fieldPath, error);
-      if(resolvedDomain == "spells")          return applySpellPath(spellIt->second, segs, op, val, fieldPath, error);
-      if(resolvedDomain == "statuses")        return applyStatusPath(statusIt->second, segs, op, val, fieldPath, error);
+      if(resolvedDomain == "spells")          return detail::applySpellField(spellIt->second, fieldPath, op, &val, error);
+      if(resolvedDomain == "statuses")        return detail::applyStatusField(statusIt->second, fieldPath, op, &val, error);
       if(resolvedDomain == "rules")           return applyRulesPath(activeRulesDef, segs, op, val, fieldPath, error);
       if(resolvedDomain == "trades")          return applyTradePath(tradeIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "trophies")        return applyTrophyPath(trophyIt->second, segs, op, val, fieldPath, error);

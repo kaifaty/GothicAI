@@ -7,10 +7,12 @@
 #include "world/simscheduler.h"
 #include "world/statuseffects.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class World;
@@ -88,8 +90,40 @@ class RealWorldAdapter final : public IWorldAdapter {
     uint16_t         statusStacks(EntityId target, std::string_view statusId) const override;
     StatusModSummary statusModifiers(EntityId target) const override;
 
+    int32_t          guild(EntityId entity) const override;
+    bool             isPlayer(EntityId entity) const override;
+    bool             isDead(EntityId entity) const override;
+    bool             isUnconscious(EntityId entity) const override;
+    int32_t          talent(EntityId entity, int32_t talentId) const override;
+    int32_t          npcFlag(EntityId entity) const override;
+    bool             hasTransform(EntityId entity) const override;
+
+    bool             modifyTalent(EntityId entity, int32_t talentId, int32_t delta) override;
+    bool             playVfx(std::string_view fxName, EntityId origin, EntityId target,
+                             int32_t level, int32_t damage, int32_t damageType,
+                             bool isProjectile) override;
+    bool             playAnim(EntityId entity, std::string_view animName) override;
+    bool             standup(EntityId entity, bool forceQuick) override;
+    bool             printScreen(std::string_view msg, int32_t posX, int32_t posY,
+                                 std::string_view font, int32_t timeSec) override;
+    bool             showDocument(const DocumentOpenSpec& spec) override;
+    bool             transformNpc(EntityId entity, std::string_view npcSymbol) override;
+    bool             transformBack(EntityId entity) override;
+
+    IScriptSymbolBridge* symbolBridge() const override { return symBridge; }
+    void             setSymbolBridge(IScriptSymbolBridge* bridge) override { symBridge = bridge; }
+
+    using DocumentHandler    = std::function<bool(const DocumentOpenSpec&)>;
+    using PrintScreenHandler = std::function<bool(std::string_view, int32_t, int32_t, std::string_view, int32_t)>;
+    void             setDocumentHandler(DocumentHandler handler) { docHandler = std::move(handler); }
+    void             setPrintScreenHandler(PrintScreenHandler handler) { screenHandler = std::move(handler); }
+
   private:
-    World& wrld;
+    World&                        wrld;
+    IScriptSymbolBridge*          symBridge = nullptr;
+    DocumentHandler               docHandler;
+    PrintScreenHandler            screenHandler;
+    std::unordered_set<uint64_t>  transformedEntities;
   };
 
 // Lightweight headless in-memory world adapter for `gothic-mod-runner` and fast C++ contract tests.
@@ -110,6 +144,12 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
       int32_t                     xp    = 0;
       int32_t                     level = 1;
       int32_t                     lp    = 0;
+      int32_t                     guild = 0;
+      int32_t                     flags = 0;
+      bool                        dead        = false;
+      bool                        unconscious = false;
+      std::string                 transformedInto;
+      std::map<int32_t, int32_t>  talents;
       EntityPose                  pose{};
       std::map<std::string, int32_t> attrs{
         {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 30}, {"dex", 20}
@@ -148,6 +188,10 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     const std::string&                weather() const noexcept { return currentWeather; }
     const std::string&                cameraMode() const noexcept { return currentCameraMode; }
     const std::vector<std::string>&   soundLog() const noexcept { return playedSounds; }
+    const std::vector<std::string>&   vfxLog() const noexcept { return playedVfx; }
+    const std::vector<std::string>&   animLog() const noexcept { return playedAnims; }
+    const std::vector<std::string>&   screenPrintLog() const noexcept { return screenPrints; }
+    const std::vector<DocumentOpenSpec>& documentLog() const noexcept { return openedDocuments; }
 
     EntityId heroId() const override { return heroEnt; }
     bool     entityExists(EntityId id) const override;
@@ -214,6 +258,29 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     StatusModSummary statusModifiers(EntityId target) const override;
     void             advanceWorldSim(uint64_t dtMs) override;
 
+    int32_t          guild(EntityId entity) const override;
+    bool             isPlayer(EntityId entity) const override;
+    bool             isDead(EntityId entity) const override;
+    bool             isUnconscious(EntityId entity) const override;
+    int32_t          talent(EntityId entity, int32_t talentId) const override;
+    int32_t          npcFlag(EntityId entity) const override;
+    bool             hasTransform(EntityId entity) const override;
+
+    bool             modifyTalent(EntityId entity, int32_t talentId, int32_t delta) override;
+    bool             playVfx(std::string_view fxName, EntityId origin, EntityId target,
+                             int32_t level, int32_t damage, int32_t damageType,
+                             bool isProjectile) override;
+    bool             playAnim(EntityId entity, std::string_view animName) override;
+    bool             standup(EntityId entity, bool forceQuick) override;
+    bool             printScreen(std::string_view msg, int32_t posX, int32_t posY,
+                                 std::string_view font, int32_t timeSec) override;
+    bool             showDocument(const DocumentOpenSpec& spec) override;
+    bool             transformNpc(EntityId entity, std::string_view npcSymbol) override;
+    bool             transformBack(EntityId entity) override;
+
+    IScriptSymbolBridge* symbolBridge() const override { return symBridge; }
+    void             setSymbolBridge(IScriptSymbolBridge* bridge) override { symBridge = bridge; }
+
     SimEventBus&        simEventBus() noexcept { return simEvents; }
     WorldScheduler&     worldScheduler() noexcept { return simScheduler; }
     StatusEffectSystem& statusEffects() noexcept { return statusSystem; }
@@ -242,6 +309,11 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::vector<DialogLineDef>           spokenLines;
     std::vector<ModFact>                 factLog;
     std::vector<std::string>             playedSounds;
+    std::vector<std::string>             playedVfx;
+    std::vector<std::string>             playedAnims;
+    std::vector<std::string>             screenPrints;
+    std::vector<DocumentOpenSpec>        openedDocuments;
+    IScriptSymbolBridge*                 symBridge = nullptr;
     uint32_t                             catalogChanges = 0;
     std::optional<PanelSpec>             currentPanel;
     uint32_t                             panelCloses    = 0;

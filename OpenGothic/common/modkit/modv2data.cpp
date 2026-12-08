@@ -105,6 +105,165 @@ typename Map::const_iterator findWithAlias(const Map& map, std::string_view id) 
   return map.end();
   }
 
+std::string_view damageBitName(uint32_t bitIdx) noexcept {
+  switch(bitIdx) {
+    case 0: return "barrier";
+    case 1: return "blunt";
+    case 2: return "edge";
+    case 3: return "fire";
+    case 4: return "fly";
+    case 5: return "magic";
+    case 6: return "point";
+    case 7: return "fall";
+    default: return {};
+    }
+  }
+
+void syncDamageTypeFieldsFromMask(SpellDef& def, uint32_t mask, bool explicitZero) {
+  def.damageTypeMask = mask;
+  def.hasExplicitDamageTypeMask = true;
+  def.damageTypes.clear();
+  for(uint32_t i = 0; i < 8; ++i) {
+    if((mask & (1u << i)) != 0)
+      def.damageTypes.emplace_back(damageBitName(i));
+    }
+  if(!def.damageTypes.empty())
+    def.damageType = def.damageTypes.front();
+  else if(explicitZero)
+    def.damageType = "none";
+  }
+
+bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::string& error) {
+  if(val.IsString()) {
+    const std::string raw = lowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
+    const uint32_t bit = SpellDef::damageBitForName(raw);
+    def.damageType = raw.rfind("dam_", 0) == 0 ? raw.substr(4) : raw;
+    def.damageTypes.clear();
+    if(!def.damageType.empty() && def.damageType != "none")
+      def.damageTypes.push_back(def.damageType);
+    def.damageTypeMask = bit;
+    def.hasExplicitDamageTypeMask = true;
+    return true;
+    }
+  if(val.IsUint()) {
+    const uint32_t mask = val.GetUint();
+    syncDamageTypeFieldsFromMask(def, mask, mask == 0);
+    return true;
+    }
+  if(val.IsArray()) {
+    uint32_t mask = 0;
+    std::vector<std::string> names;
+    for(const auto& el : val.GetArray()) {
+      if(el.IsString()) {
+        std::string s = lowerAscii(std::string_view(el.GetString(), el.GetStringLength()));
+        if(s.rfind("dam_", 0) == 0)
+          s.erase(0, 4);
+        const uint32_t bit = SpellDef::damageBitForName(s);
+        mask |= bit;
+        if(!s.empty() && s != "none")
+          names.push_back(std::move(s));
+        } else if(el.IsUint()) {
+        mask |= el.GetUint();
+        } else {
+        error = "Spell 'damage_type' array elements must be strings or uints";
+        return false;
+        }
+      }
+    def.damageTypeMask = mask;
+    def.hasExplicitDamageTypeMask = true;
+    def.damageTypes = std::move(names);
+    if(def.damageTypes.empty() && mask != 0)
+      syncDamageTypeFieldsFromMask(def, mask, false);
+    else
+      def.damageType = def.damageTypes.empty() ? std::string("none") : def.damageTypes.front();
+    return true;
+    }
+  error = "Spell 'damage_type' must be string, string array, or uint bitmask";
+  return false;
+  }
+
+bool parseSpellCollisionObj(const rapidjson::Value& obj, SpellCollisionDef& c, std::string& error) {
+  if(!obj.IsObject()) {
+    error = "Spell 'collision' must be an object";
+    return false;
+    }
+  if(auto it = obj.FindMember("mode"); it != obj.MemberEnd() && it->value.IsString())
+    c.mode.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = obj.FindMember("base_mask"); it != obj.MemberEnd() && it->value.IsUint())
+    c.baseMask = it->value.GetUint();
+  if(auto it = obj.FindMember("dont_kill"); it != obj.MemberEnd() && it->value.IsBool())
+    c.dontKill = it->value.GetBool();
+  if(auto it = obj.FindMember("elemental_modifier"); it != obj.MemberEnd() && it->value.IsString())
+    c.elementalModifier.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = obj.FindMember("exclude_guilds"); it != obj.MemberEnd() && it->value.IsArray()) {
+    for(const auto& g : it->value.GetArray())
+      if(g.IsUint()) c.excludeGuilds.push_back(g.GetUint());
+    }
+  if(auto it = obj.FindMember("caster_exception_guilds"); it != obj.MemberEnd() && it->value.IsArray()) {
+    for(const auto& g : it->value.GetArray())
+      if(g.IsUint()) c.casterExceptionGuilds.push_back(g.GetUint());
+    }
+  if(auto it = obj.FindMember("max_target_hp_max"); it != obj.MemberEnd() && it->value.IsInt())
+    c.maxTargetHpMax = it->value.GetInt();
+  if(auto it = obj.FindMember("max_target_hp_max_symbol"); it != obj.MemberEnd() && it->value.IsString())
+    c.maxTargetHpMaxSymbol.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = obj.FindMember("max_distance_cm"); it != obj.MemberEnd() && it->value.IsNumber())
+    c.maxDistanceCm = float(it->value.GetDouble());
+  if(auto it = obj.FindMember("skip_gate_guards"); it != obj.MemberEnd() && it->value.IsBool())
+    c.skipGateGuards = it->value.GetBool();
+  if(auto it = obj.FindMember("wet_or_down_only"); it != obj.MemberEnd() && it->value.IsBool())
+    c.wetOrDownOnly = it->value.GetBool();
+  else if(auto it2 = obj.FindMember("reject_wet_or_down"); it2 != obj.MemberEnd() && it2->value.IsBool())
+    c.wetOrDownOnly = it2->value.GetBool();
+  if(auto it = obj.FindMember("lightning_wet_probe"); it != obj.MemberEnd() && it->value.IsBool())
+    c.lightningWetProbe = it->value.GetBool();
+  if(auto it = obj.FindMember("allow_dead"); it != obj.MemberEnd() && it->value.IsBool())
+    c.allowDead = it->value.GetBool();
+  if(auto it = obj.FindMember("allow_unconscious"); it != obj.MemberEnd() && it->value.IsBool())
+    c.allowUnconscious = it->value.GetBool();
+  if(auto it = obj.FindMember("exclude_caster"); it != obj.MemberEnd() && it->value.IsBool())
+    c.excludeCaster = it->value.GetBool();
+  if(auto it = obj.FindMember("require_evil"); it != obj.MemberEnd() && it->value.IsBool())
+    c.requireEvil = it->value.GetBool();
+  if(auto it = obj.FindMember("require_undead"); it != obj.MemberEnd() && it->value.IsBool())
+    c.requireUndead = it->value.GetBool();
+  if(auto it = obj.FindMember("exclude_undead"); it != obj.MemberEnd() && it->value.IsBool())
+    c.excludeUndead = it->value.GetBool();
+  if(auto it = obj.FindMember("exclude_evil"); it != obj.MemberEnd() && it->value.IsBool())
+    c.excludeEvil = it->value.GetBool();
+  if(auto it = obj.FindMember("exclude_immortal"); it != obj.MemberEnd() && it->value.IsBool())
+    c.excludeImmortal = it->value.GetBool();
+  if(auto it = obj.FindMember("exclude_non_human"); it != obj.MemberEnd() && it->value.IsBool())
+    c.excludeNonHuman = it->value.GetBool();
+  if(auto it = obj.FindMember("sturdy_applies_damage_only"); it != obj.MemberEnd() && it->value.IsBool())
+    c.sturdyAppliesDamageOnly = it->value.GetBool();
+  if(auto it = obj.FindMember("sturdy_rejects"); it != obj.MemberEnd() && it->value.IsBool())
+    c.sturdyRejects = it->value.GetBool();
+  if(auto it = obj.FindMember("undead_half_damage"); it != obj.MemberEnd() && it->value.IsBool())
+    c.undeadHalfDamage = it->value.GetBool();
+  if(auto it = obj.FindMember("dragon_half_damage"); it != obj.MemberEnd() && it->value.IsBool())
+    c.dragonHalfDamage = it->value.GetBool();
+  if(auto it = obj.FindMember("troll_half_damage"); it != obj.MemberEnd() && it->value.IsBool())
+    c.trollHalfDamage = it->value.GetBool();
+  if(auto it = obj.FindMember("non_hero_half_damage"); it != obj.MemberEnd() && it->value.IsBool())
+    c.nonHeroHalfDamage = it->value.GetBool();
+  if(auto it = obj.FindMember("over_hp_max_half_damage"); it != obj.MemberEnd() && it->value.IsBool())
+    c.overHpMaxHalfDamage = it->value.GetBool();
+  if(auto it = obj.FindMember("gate_guard_damage_only"); it != obj.MemberEnd() && it->value.IsBool())
+    c.gateGuardDamageOnly = it->value.GetBool();
+  if(auto it = obj.FindMember("non_human_damage_only"); it != obj.MemberEnd() && it->value.IsBool())
+    c.nonHumanDamageOnly = it->value.GetBool();
+  if(auto it = obj.FindMember("fire_double_damage"); it != obj.MemberEnd() && it->value.IsBool())
+    c.fireDoubleDamage = it->value.GetBool();
+  if(auto it = obj.FindMember("down_only_reject"); it != obj.MemberEnd() && it->value.IsBool())
+    c.downOnlyReject = it->value.GetBool();
+  if(auto it = obj.FindMember("exclude_monster_ids"); it != obj.MemberEnd() && it->value.IsArray()) {
+    for(const auto& m : it->value.GetArray())
+      if(m.IsString()) c.excludeMonsterIds.emplace_back(m.GetString(), m.GetStringLength());
+    }
+  return true;
+  }
+
 } // namespace
 
 bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
@@ -404,6 +563,26 @@ const SpellDef* ContentRegistry::findSpellByRuntimeId(int32_t runtimeId) const {
   return findSpell(it->second);
   }
 
+const SpellDef* ContentRegistry::findSpellBySymbolOrId(std::string_view idOrSymbol) const {
+  if(idOrSymbol.empty())
+    return nullptr;
+  if(const auto* direct = findSpell(idOrSymbol))
+    return direct;
+  std::string lower = lowerAscii(idOrSymbol);
+  if(lower.find(':') != std::string::npos)
+    return findSpell(lower);
+  if(lower.rfind("spl_", 0) == 0) {
+    const std::string suffix = lower.substr(4);
+    if(const auto* s = findSpell("base_gothic:spell_" + suffix))
+      return s;
+    if(const auto* s = findSpell("base_gothic:spl_" + suffix))
+      return s;
+    }
+  if(const auto* s = findSpell("base_gothic:" + lower))
+    return s;
+  return findSpell("base_gothic:spell_" + lower);
+  }
+
 const StatusEffectDef* ContentRegistry::findStatusEffect(std::string_view canonicalId) const {
   auto it = findWithAlias(statusesById, canonicalId);
   return it != statusesById.end() ? &it->second : nullptr;
@@ -698,7 +877,10 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       def.name        = strOf(sVal, "name", def.id);
       def.description = strOf(sVal, "description");
       def.targetMode  = strOf(sVal, "target_mode", "target");
-      def.damageType  = strOf(sVal, "damage_type", "magic");
+      if(auto it = sVal.FindMember("damage_type"); it != sVal.MemberEnd()) {
+        if(!parseSpellDamageType(it->value, def, error))
+          return false;
+        }
       def.vfx         = strOf(sVal, "vfx");
       def.sfx         = strOf(sVal, "sfx");
       def.onCastHook  = strOf(sVal, "on_cast_hook");
@@ -717,6 +899,80 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         def.damage = it->value.GetInt();
       if(auto it = sVal.FindMember("disabled"); it != sVal.MemberEnd() && it->value.IsBool())
         def.disabled = it->value.GetBool();
+      if(auto it = sVal.FindMember("spell_type"); it != sVal.MemberEnd()) {
+        if(it->value.IsString())
+          def.spellType = lowerAscii(std::string_view(it->value.GetString(), it->value.GetStringLength()));
+        else if(it->value.IsInt()) {
+          const int32_t st = it->value.GetInt();
+          def.spellType = (st == 0) ? "good" : (st == 1 ? "neutral" : "bad");
+          }
+        }
+      if(auto it = sVal.FindMember("target_collect_algo"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.targetCollectAlgo = it->value.GetInt();
+      if(auto it = sVal.FindMember("target_collect_type"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.targetCollectType = it->value.GetInt();
+      if(auto it = sVal.FindMember("target_collect_azi"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.targetCollectAzi = it->value.GetInt();
+      if(auto it = sVal.FindMember("target_collect_elev"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.targetCollectElev = it->value.GetInt();
+      if(auto it = sVal.FindMember("time_per_mana"); it != sVal.MemberEnd() && it->value.IsNumber())
+        def.timePerMana = float(it->value.GetDouble());
+      if(auto it = sVal.FindMember("is_multi_effect"); it != sVal.MemberEnd()) {
+        if(it->value.IsBool()) def.isMultiEffect = it->value.GetBool();
+        else if(it->value.IsInt()) def.isMultiEffect = (it->value.GetInt() != 0);
+        }
+      if(auto it = sVal.FindMember("can_turn_during_invest"); it != sVal.MemberEnd()) {
+        if(it->value.IsBool()) def.canTurnDuringInvest = it->value.GetBool();
+        else if(it->value.IsInt()) def.canTurnDuringInvest = (it->value.GetInt() != 0);
+        }
+      if(auto it = sVal.FindMember("can_change_target_during_invest"); it != sVal.MemberEnd()) {
+        if(it->value.IsBool()) def.canChangeTargetDuringInvest = it->value.GetBool();
+        else if(it->value.IsInt()) def.canChangeTargetDuringInvest = (it->value.GetInt() != 0);
+        }
+      if(auto it = sVal.FindMember("payment_mode"); it != sVal.MemberEnd() && it->value.IsString())
+        def.paymentMode.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = sVal.FindMember("pre_cast_mode"); it != sVal.MemberEnd() && it->value.IsString())
+        def.preCastMode.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = sVal.FindMember("is_charge"); it != sVal.MemberEnd() && it->value.IsBool())
+        def.isCharge = it->value.GetBool();
+      if(auto it = sVal.FindMember("mana_per_level"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.manaPerLevel = std::max(0, it->value.GetInt());
+      if(auto it = sVal.FindMember("scroll_mana_cost"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.scrollManaCost = std::max(0, it->value.GetInt());
+      def.castAnim         = strOf(sVal, "cast_anim");
+      if(auto it = sVal.FindMember("flags"); it != sVal.MemberEnd() && it->value.IsUint())
+        def.flags = it->value.GetUint();
+      def.effectKind       = strOf(sVal, "effect_kind", "damage");
+      if(auto it = sVal.FindMember("heal_amount"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.healAmount = it->value.GetInt();
+      if(auto it = sVal.FindMember("summon"); it != sVal.MemberEnd()) {
+        if(!it->value.IsObject()) {
+          error = "Spell '" + def.id + "' field 'summon' must be an object";
+          return false;
+          }
+        SpellSummonDef sm;
+        sm.heroNpc        = strOf(it->value, "hero_npc");
+        sm.npcNpc         = strOf(it->value, "npc_npc");
+        if(auto c = it->value.FindMember("count"); c != it->value.MemberEnd() && c->value.IsUint())
+          sm.count = std::max(1u, c->value.GetUint());
+        if(auto lt = it->value.FindMember("lifetime_ms"); lt != it->value.MemberEnd() && lt->value.IsUint())
+          sm.lifetimeMs = lt->value.GetUint();
+        if(auto r = it->value.FindMember("radius_cm"); r != it->value.MemberEnd() && r->value.IsNumber())
+          sm.radiusCm = float(r->value.GetDouble());
+        sm.selectionOrder = strOf(it->value, "selection_order", "after");
+        def.summon        = std::move(sm);
+        }
+      def.transformNpc     = strOf(sVal, "transform_npc");
+      def.teleportWaypoint = strOf(sVal, "teleport_waypoint");
+      def.worldId          = strOf(sVal, "world_id");
+      def.lightPreset      = strOf(sVal, "light_preset");
+      def.victimStatus     = strOf(sVal, "victim_status");
+      if(auto it = sVal.FindMember("collision"); it != sVal.MemberEnd()) {
+        if(!parseSpellCollisionObj(it->value, def.collision, error))
+          return false;
+        }
+      def.onManaScript     = strOf(sVal, "on_mana_script");
+      def.onExecuteScript  = strOf(sVal, "on_execute_script");
       if(auto rtIt = sVal.FindMember("runtime_id"); rtIt != sVal.MemberEnd()) {
         if(modId != "base_gothic") {
           error = "Only 'base_gothic' may specify explicit runtime_id for spell '" + def.id + "'";
@@ -787,6 +1043,17 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         }
       if(auto it = stVal.FindMember("disabled"); it != stVal.MemberEnd() && it->value.IsBool())
         def.disabled = it->value.GetBool();
+      def.spec.vfx         = strOf(stVal, "vfx");
+      def.spec.sfx         = strOf(stVal, "sfx");
+      def.spec.aiStateHint = strOf(stVal, "ai_state_hint");
+      def.spec.controlFlag = strOf(stVal, "control_flag", "none");
+      def.spec.damageType  = strOf(stVal, "damage_type");
+      if(auto it = stVal.FindMember("immune_guilds"); it != stVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& g : it->value.GetArray()) {
+          if(g.IsUint())
+            def.spec.immuneGuilds.push_back(g.GetUint());
+          }
+        }
       if(!registerStatusEffect(std::move(def), error))
         return false;
       }
@@ -928,6 +1195,10 @@ bool ContentRegistry::validateV2Freeze(std::string& error) const {
       continue;
     if(!sp.applyStatus.empty() && findStatusEffect(sp.applyStatus) == nullptr) {
       error = "Spell '" + id + "' references unknown apply_status '" + sp.applyStatus + "'";
+      return false;
+      }
+    if(!sp.victimStatus.empty() && findStatusEffect(sp.victimStatus) == nullptr) {
+      error = "Spell '" + id + "' references unknown victim_status '" + sp.victimStatus + "'";
       return false;
       }
     }

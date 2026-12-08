@@ -34,6 +34,8 @@ void giProbeHashRecords(Tempest::Device& device) {
   constexpr uint32_t EmptySlot = 0xFFFFFFFFu;
   constexpr uint32_t TracedBit = 0x2u;
   constexpr uint32_t ReuseBit  = 0x4u;
+  constexpr uint32_t NewBit    = 0x10u;
+  constexpr uint32_t SeenBit   = 0x20u;
   constexpr float    GridStep  = 25.f;
   constexpr uint32_t FrameId   = 7u;
 
@@ -132,7 +134,7 @@ void giProbeHashRecords(Tempest::Device& device) {
     std::memcpy(probeBytes.data(), &hdr, sizeof(hdr));
     auto* probes = reinterpret_cast<Probe*>(probeBytes.data() + sizeof(ProbesHeader));
     probes[0].pNext = EmptySlot;
-    probes[0].bits  = TracedBit;
+    probes[0].bits  = TracedBit | NewBit;
 
     std::vector<uint32_t> slotOfCell(cells.size(), 0);
     for(size_t ci=0; ci<cells.size(); ++ci) {
@@ -146,7 +148,7 @@ void giProbeHashRecords(Tempest::Device& device) {
       probes[slot].pos[2]  = float(c.gz)*GridStep;
       probes[slot].pNext   = EmptySlot;
       probes[slot].lastUse = 0;
-      probes[slot].bits    = TracedBit;
+      probes[slot].bits    = TracedBit | SeenBit;
       }
 
     // Populate L0 SH color for each probe slot (sky = (1, 1, 1) * baseScale; each cell = unique RGB * baseScale).
@@ -185,6 +187,12 @@ void giProbeHashRecords(Tempest::Device& device) {
     auto probeBuf = device.ssbo(probeBytes.data(), probeBytes.size());
 
     if(gpuBuild) {
+      std::vector<uint32_t> activeInit(12u + 2u * probeCount, 0u);
+      activeInit[1] = 1u;  activeInit[2] = 1u;
+      activeInit[5] = 1u;  activeInit[6] = 1u;
+      activeInit[9] = 1u;  activeInit[10] = 1u;
+      auto activeProbes = device.ssbo(activeInit);
+
       auto command = device.commandBuffer();
       {
         auto enc = command.startEncoding(device);
@@ -197,10 +205,27 @@ void giProbeHashRecords(Tempest::Device& device) {
         enc.setBinding(6, voteTiles);
         enc.setPipeline(clearHash);
         enc.dispatchThreads(HashLen);
+        enc.setBinding(8, activeProbes);
+        struct PushHash {
+          uint32_t frameId;
+          uint32_t offPeriod;
+          uint32_t perProbe;
+          uint32_t maxProbes;
+          } pushHash = {FrameId, 2u, 32u, probeCount};
+        enc.setPushData(pushHash);
         enc.setPipeline(makeHash);
         enc.dispatchThreads(probeCount);
       }
       device.submit(command).wait();
+
+      std::vector<uint32_t> activeOut(12u + 2u * probeCount, 0u);
+      device.readBytes(activeProbes, activeOut.data(), activeOut.size()*sizeof(uint32_t));
+      require(activeOut[0]==5u && activeOut[1]==1u && activeOut[2]==1u && activeOut[3]==10u,
+              "probe_make_hash must populate activeProbes.relightCmd for active seen probes");
+      require(activeOut[4]==0u && activeOut[5]==1u && activeOut[6]==1u && activeOut[7]==0u,
+              "probe_make_hash must keep activeProbes.relightNewCmd at {0,1,1,0} when newCount==0");
+      require(activeOut[8]==11u && activeOut[9]==1u && activeOut[10]==1u && activeOut[11]==11u,
+              "probe_make_hash must populate activeProbes.lightingCmd for sky + all active probes");
 
       // Verify probe_make_hash built a complete 9-element acyclic chain in bucket 0 and 1-element chain in singleBucket.
       std::vector<uint32_t> htPrefix(size_t(singleBucket) + 1u, EmptySlot);
@@ -282,6 +307,13 @@ void giProbeHashRecords(Tempest::Device& device) {
         enc.setBinding(7, freeList);
         enc.setBinding(8, newList);
         enc.setBinding(9, voteTiles);
+        struct PushAlloc {
+          uint32_t stride;
+          uint32_t jitterX;
+          uint32_t jitterY;
+          uint32_t pad;
+          } pushAlloc = {1u, 0u, 0u, 0u};
+        enc.setPushData(pushAlloc);
         enc.setPipeline(vote);
         enc.dispatchThreads(1, 1);
       }

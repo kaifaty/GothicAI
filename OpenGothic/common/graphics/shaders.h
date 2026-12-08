@@ -63,6 +63,7 @@ class Shaders {
     Tempest::RenderPipeline  lightVol, lightVolVsm, lightVolRt, lightVolApply;
 
     Tempest::ComputePipeline copyBuf;
+    Tempest::ComputePipeline copyGlobals;
     Tempest::ComputePipeline copyImg;
     Tempest::ComputePipeline patch;
     Tempest::ComputePipeline patchCopy; // InstanceStorage history: cur -> prev by a list in the patch buffer
@@ -115,8 +116,11 @@ class Shaders {
     Tempest::RenderPipeline  waterfallMist, waterfallParticles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
     Tempest::RenderPipeline  waterReflectionRT, waterReflectionRTNoGi;
+    Tempest::RenderPipeline  waterReflectionHalf, waterReflectionSSRHalf;
+    Tempest::RenderPipeline  waterReflectionRTHalf, waterReflectionRTNoGiHalf;
     Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;
     Tempest::RenderPipeline  surfaceReflectionRT, surfaceReflectionRTNoGi;
+    Tempest::RenderPipeline  surfaceReflectionRTHalf, surfaceReflectionRTNoGiHalf;
     Tempest::RenderPipeline  surfaceReflectionTaa, surfaceReflectionApply;
 
     Tempest::RenderPipeline  tonemapping, tonemappingUpscale;

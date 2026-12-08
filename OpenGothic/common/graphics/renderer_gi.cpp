@@ -409,6 +409,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   auto& requests           = usesSsbo(gi.requests,  (64 + giMaxRequests*4)*sizeof(uint32_t));
   // a flag per 16x8 tile of the screen (the allocation's workgroup): a missing probe was voted for there
   auto& voteTiles          = usesSsbo(gi.voteTiles, ((uint32_t(zbuffer.w())+15)/16)*((uint32_t(zbuffer.h())+7)/8)*sizeof(uint32_t));
+  auto& activeProbes       = usesSsbo(gi.activeProbes, (12u + 2u*gi.maxProbes)*sizeof(uint32_t));
   auto& probesGBuffDiff    = usesImage2d(gi.probesGBuffDiff,    TextureFormat::RGBA8, gi.atlasDim*16, gi.atlasDim*16); // 16x16 tile
   auto& probesGBuffNorm    = usesImage2d(gi.probesGBuffNorm,    TextureFormat::RGBA8, gi.atlasDim*16, gi.atlasDim*16);
   auto& probesGBuffRayT    = usesImage2d(gi.probesGBuffRayT,    TextureFormat::R16,   gi.atlasDim*16, gi.atlasDim*16);
@@ -496,6 +497,23 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   pushClear.reserve    = giReserve;
   pushClear.lightReset = lightReset ? 1 : 0;
 
+  const uint32_t cfgStride     = GiOpt::effectiveAllocStride(settings.giAllocStride);
+  const bool     warmupFullRes = restart || lightReset || !camHistory.continuous;
+  uint32_t       allocStride   = 1u;
+  GiOpt::Jitter2 allocJitter   = {0u, 0u};
+  if(!warmupFullRes && cfgStride==2u && !shaders.probeVote.isEmpty() && !shaders.probeAlocation.isEmpty()) {
+    allocStride = 2u;
+    allocJitter = GiOpt::allocJitter(gi.frame, 2u);
+    }
+  const auto          allocDims = GiOpt::allocDispatchSize(uint32_t(sceneDepth.w()), uint32_t(sceneDepth.h()), allocStride);
+  const Tempest::Size allocSize(int(allocDims.w), int(allocDims.h));
+  struct PushAlloc {
+    uint32_t stride;
+    uint32_t jitterX;
+    uint32_t jitterY;
+    uint32_t pad;
+    } pushAlloc = {allocStride, allocJitter.x, allocJitter.y, 0u};
+
   static bool alloc = true;
   cmd.setDebugMarker("GI-Alloc");
   cmd.setBinding(0, voteTable);
@@ -505,6 +523,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   cmd.setBinding(5, newList);
   cmd.setBinding(6, voteTiles);
   cmd.setBinding(7, requests);
+  cmd.setBinding(8, activeProbes);
   cmd.setPushData(pushClear);
   cmd.setPipeline(shaders.probeClear);
   cmd.dispatchThreads(std::max<size_t>(voteTiles.byteSize()/sizeof(uint32_t), 64));
@@ -520,8 +539,9 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
     cmd.setBinding(7, freeList);
     cmd.setBinding(8, newList);
     cmd.setBinding(9, voteTiles);
+    cmd.setPushData(pushAlloc);
     cmd.setPipeline(shaders.probeVote);
-    cmd.dispatchThreads(sceneDepth.size());
+    cmd.dispatchThreads(allocSize);
 
     cmd.setBinding(0, voteTable);
     cmd.setBinding(1, hashTable);
@@ -543,8 +563,9 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
     cmd.setBinding(7, freeList);
     cmd.setBinding(8, newList);
     cmd.setBinding(9, voteTiles);
+    cmd.setPushData(pushAlloc);
     cmd.setPipeline(shaders.probeAlocation);
-    cmd.dispatchThreads(sceneDepth.size());
+    cmd.dispatchThreads(allocSize);
 
     // the requests of probes at hits of the last frame's lighting, then the vote table is clean for this frame's
     cmd.setBinding(0, voteTable);
@@ -577,6 +598,43 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   cmd.setPipeline(shaders.probeTrace);
   cmd.dispatch(1024); // TODO: dispath indirect?
 
+  // the blend of the probes' cubes over time: 90 % of a change in 2.3*tau (step-2.md, «2а»), by the world's clock,
+  // so a slow frame or a recording at 30 frames per second responds in the same time
+  const bool  stableRelit       = GiOpt::isStableRelitEnabled(settings.giStableRelit);
+  const bool  useActiveDispatch = GiOpt::isActiveDispatchEnabled(settings.giActiveDispatch) && !activeProbes.isEmpty();
+  const float giTau             = 0.1f;
+  // an old probe's samples are relit in turns, all of them in about this time: so many per frame, by the frame time.
+  // A change of light goes through the chains of probes a relight at a time: noon to night without the reset of a jump
+  // left all cells of a hut within 10 % of the night in 1,9 s at 0,25 s, in 1,1 s at 0,125 s; twice the relights cost
+  // 0,07-0,10 ms on the stand at 1440p (step-2b.md, «2б-1: пересмотр»)
+  const float giRefresh         = 0.125f;
+
+  struct Push {
+    float    alpha;
+    uint32_t frameId;
+    uint32_t relitPeriod;
+    uint32_t offPeriod;
+    float    hitRadius;
+    uint32_t maxRequests;
+    uint32_t activeDispatch;
+    uint32_t maxProbes;
+    } push = {};
+  push.alpha          = GiOpt::computeBlendAlpha(dt, giTau);
+  push.frameId        = gi.frame++;
+  push.relitPeriod    = GiOpt::computeRelitPeriod(stableRelit ? frameTime : gi.frameTime, stableRelit, giRefresh);
+  push.offPeriod      = giOffPeriod;
+  push.hitRadius      = giHitRadius;
+  push.maxRequests    = giMaxRequests;
+  push.activeDispatch = useActiveDispatch ? 1u : 0u;
+  push.maxProbes      = gi.maxProbes;
+
+  struct PushHash {
+    uint32_t frameId;
+    uint32_t offPeriod;
+    uint32_t perProbe;
+    uint32_t maxProbes;
+    } pushHash = {push.frameId, push.offPeriod, 256u/push.relitPeriod, gi.maxProbes};
+
   cmd.setDebugMarker("GI-HashMap");
   cmd.setBinding(0, voteTable);
   cmd.setBinding(1, hashTable);
@@ -586,34 +644,10 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   cmd.setBinding(6, voteTiles);
   cmd.setPipeline(shaders.probeClearHash);
   cmd.dispatchThreads(maxHash);
+  cmd.setBinding(8, activeProbes);
+  cmd.setPushData(pushHash);
   cmd.setPipeline(ordered ? shaders.probeMakeHashOrdered : shaders.probeMakeHash);
   cmd.dispatchThreads(gi.maxProbes);
-
-  // the blend of the probes' cubes over time: 90 % of a change in 2.3*tau (step-2.md, «2а»), by the world's clock,
-  // so a slow frame or a recording at 30 frames per second responds in the same time
-  const float    giTau     = 0.1f;
-  // an old probe's samples are relit in turns, all of them in about this time: so many per frame, by the frame time.
-  // A change of light goes through the chains of probes a relight at a time: noon to night without the reset of a jump
-  // left all cells of a hut within 10 % of the night in 1,9 s at 0,25 s, in 1,1 s at 0,125 s; twice the relights cost
-  // 0,07-0,10 ms on the stand at 1440p (step-2b.md, «2б-1: пересмотр»)
-  const float    giRefresh = 0.125f;
-
-  struct Push {
-    float    alpha;
-    uint32_t frameId;
-    uint32_t relitPeriod;
-    uint32_t offPeriod;
-    float    hitRadius;
-    uint32_t maxRequests;
-    } push = {};
-  push.alpha       = 1.f - std::exp(-dt/giTau);
-  push.frameId     = gi.frame++;
-  push.relitPeriod = 4;
-  while(push.relitPeriod<32 && float(push.relitPeriod*2)*gi.frameTime<=giRefresh*1.5f)
-    push.relitPeriod *= 2;  // 30 fps: every 4th sample a frame, 60 fps: 8th, 120 fps: 16th, 250 fps: 32nd
-  push.offPeriod   = giOffPeriod;
-  push.hitRadius   = giHitRadius;
-  push.maxRequests = giMaxRequests;
 
   cmd.setDebugMarker("GI-Lighting");
   cmd.setPushData(push);
@@ -638,12 +672,19 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   cmd.setBinding(19,requests);
   if(ordered)
     cmd.setBinding(20,freeList);
+  cmd.setBinding(21,activeProbes);
   // a thread per relit sample of every slot: the rays keep all lanes busy
   cmd.setPipeline(ordered ? shaders.probeRelightOrdered : shaders.probeRelight);
-  cmd.dispatchThreads(gi.maxProbes*(256/push.relitPeriod));
+  if(useActiveDispatch)
+    cmd.dispatchIndirect(activeProbes, 0u);
+  else
+    cmd.dispatchThreads(gi.maxProbes*(256u/push.relitPeriod));
   // the new probes: all samples, a thread each
   cmd.setPipeline(ordered ? shaders.probeRelightNewOrdered : shaders.probeRelightNew);
-  cmd.dispatch(256);
+  if(useActiveDispatch)
+    cmd.dispatchIndirect(activeProbes, 16u);
+  else
+    cmd.dispatch(256);
   if(ordered) {
     cmd.setPipeline(shaders.probeOrderRequests);
     cmd.dispatch(1);
@@ -651,7 +692,10 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   // a workgroup per probe: the samples projected on the harmonics, in place
   cmd.setBinding(1, probesLighting);
   cmd.setPipeline(ordered ? shaders.probeLightingOrdered : shaders.probeLighting);
-  cmd.dispatch(1024);
+  if(useActiveDispatch)
+    cmd.dispatchIndirect(activeProbes, 32u);
+  else
+    cmd.dispatch(1024);
 
   if(FrameProfile::enabled()) {
     auto& stats = gi.stats[fId];

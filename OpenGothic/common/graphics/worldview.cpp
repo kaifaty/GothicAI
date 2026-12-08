@@ -1743,8 +1743,13 @@ void WorldView::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
   }
 
 void WorldView::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
-                              const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode) {
-  visuals.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode);
+                              const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode,
+                              const Tempest::StorageBuffer* vsmStaticDirtyInd) {
+  visuals.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode, vsmStaticDirtyInd);
+  }
+
+uint32_t WorldView::vsmClusterCount() const {
+  return visuals.vsmClusterCount();
   }
 
 void WorldView::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {

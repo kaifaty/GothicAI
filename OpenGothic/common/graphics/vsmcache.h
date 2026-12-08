@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/vsmgrid.h"
+#include "settings.h"
 
 #include <Tempest/Vec>
 
@@ -92,6 +93,72 @@ inline bool omniCacheEnabled() {
 
 inline void setOmniCacheEnabled(std::optional<bool> ov) {
   omniEnabledOverride() = ov;
+  }
+
+inline std::optional<bool>& emptySkipOverride() {
+  static std::optional<bool> ov;
+  return ov;
+  }
+
+inline void setEmptySkipOverride(std::optional<bool> ov) {
+  emptySkipOverride() = ov;
+  }
+
+inline bool resolveEmptySkip(bool iniEnabled, const char* envValue) {
+  if(const auto& ov = emptySkipOverride(); ov.has_value())
+    return *ov;
+  bool val = iniEnabled;
+  if(envValue!=nullptr && *envValue!='\0')
+    parseSwitch(envValue, val);
+  return val;
+  }
+
+inline bool envOrIniEmptySkip(bool& fromEnv) {
+  bool iniVal = true;
+  if(::Settings::exists()) {
+    const auto ini = ::Settings::getS("INTERNAL", "vsmEmptySkip");
+    if(!ini.empty())
+      parseSwitch(ini, iniVal);
+    }
+  const char* env = std::getenv("OPENGOTHIC_VSM_EMPTY_SKIP");
+  bool val = iniVal;
+  if(env!=nullptr && *env!='\0' && parseSwitch(env, val)) {
+    fromEnv = true;
+    return val;
+    }
+  fromEnv = false;
+  return iniVal;
+  }
+
+inline bool isEmptySkipEnabled(bool settingsValue) {
+  if(const auto& ov = emptySkipOverride(); ov.has_value())
+    return *ov;
+  return settingsValue;
+  }
+
+constexpr uint32_t CacheDrawWords          = 28u;
+constexpr uint32_t CacheDrawVisIndOffset   = 4u  * sizeof(uint32_t); // 16u
+constexpr uint32_t CacheDrawCullIndOffset  = 16u * sizeof(uint32_t); // 64u
+constexpr uint32_t CacheDrawPagedIndOffset = 20u * sizeof(uint32_t); // 80u
+constexpr uint32_t CacheDrawPack0IndOffset = 24u * sizeof(uint32_t); // 96u
+
+struct DirtyIndirectLayout {
+  uint32_t vis[4]   = {0u, 1u, 1u, 0u};
+  uint32_t cull[4]  = {0u, 1u, 1u, 0u};
+  uint32_t paged[4] = {0u, 1u, 1u, 0u};
+  uint32_t pack0[4] = {0u, 1u, 1u, 0u};
+  };
+
+constexpr DirtyIndirectLayout computeDirtyIndirect(bool hasDirty, uint32_t visGroupsX, uint32_t visGroupsY,
+                                                   uint32_t cullGroupsX, uint32_t pagedGroupsX) {
+  if(!hasDirty)
+    return {};
+  return {
+    {visGroupsX,   visGroupsY, 1u, 0u},
+    {cullGroupsX,  1u,         1u, 0u},
+    {pagedGroupsX, 1u,         1u, 0u},
+    {1u,           1u,         1u, 0u},
+    };
   }
 
 // Physical top-left tile coordinates in staticPageData (rows 32..63) for an omni cache slot [0..559].

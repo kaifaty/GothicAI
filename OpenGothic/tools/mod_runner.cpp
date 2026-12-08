@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,7 +69,79 @@ int exportSdk(const std::filesystem::path& outDir) {
   return 0;
   }
 
+int validatePackage(const std::filesystem::path& pkgDir) {
+  std::error_code ec;
+  const auto manifestPath = pkgDir / "mod.json";
+  if(!std::filesystem::is_regular_file(manifestPath, ec)) {
+    std::cerr << "Validation FAILED: missing " << manifestPath.string() << "\n";
+    return 1;
+    }
+
+  std::string manifestText;
+  {
+    std::ifstream in(manifestPath, std::ios::binary);
+    if(!in) {
+      std::cerr << "Validation FAILED: cannot open " << manifestPath.string() << "\n";
+      return 1;
+      }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    manifestText = ss.str();
+  }
+
+  modkit::ModManifest manifest;
+  std::string err;
+  if(!modkit::ContentRegistry::parseManifestJson(manifestText, manifest, err)) {
+    std::cerr << "Validation FAILED: " << err << "\n";
+    return 1;
+    }
+
+  modkit::ContentRegistry registry;
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  bool ok = false;
+  if(manifest.kind == modkit::ModKind::Game && manifest.game.has_value()) {
+    ok = host.loadGamePackage(pkgDir, {}, registry, /*registerGothicStockBaseFallback=*/false, warnings, err);
+    } else {
+    if(manifest.kind != modkit::ModKind::Game)
+      registerDefaultStockPlaceholders(registry);
+    ok = host.loadSinglePackage(pkgDir, registry, warnings, err);
+    }
+  if(!ok) {
+    std::cerr << "Validation FAILED: " << err << "\n";
+    return 1;
+    }
+
+  for(const auto& w : warnings)
+    std::cout << "[warn] " << w << "\n";
+
+  uint32_t totalFaults = 0;
+  for(const auto& s : host.statuses())
+    totalFaults += s.faultCount;
+
+  std::cout << "Validated " << host.manifests().size() << " mod(s) in " << pkgDir.string()
+            << " (items=" << registry.itemCount()
+            << ", recipes=" << registry.recipeCount()
+            << ", spells=" << registry.spellCount()
+            << ", faults=" << totalFaults << ")\n";
+  for(const auto& s : host.statuses()) {
+    std::cout << "  - " << s.id << "@" << s.version
+              << " schema=" << s.stateSchema
+              << " mem=" << (s.liveBytes / 1024u) << "KiB"
+              << " faults=" << s.faultCount << "\n";
+    }
+  if(totalFaults != 0) {
+    std::cerr << "Validation FAILED: " << totalFaults << " script fault(s)\n";
+    return 1;
+    }
+  return 0;
+  }
+
 int validateMods(const std::filesystem::path& modsDir) {
+  std::error_code ec;
+  if(std::filesystem::is_regular_file(modsDir / "mod.json", ec))
+    return validatePackage(modsDir);
+
   modkit::ContentRegistry registry;
   registerDefaultStockPlaceholders(registry);
 
@@ -300,6 +373,7 @@ void printUsage() {
   std::cout << "Usage:\n"
             << "  gothic-mod-runner --export-sdk <out_dir>\n"
             << "  gothic-mod-runner --validate <mods_dir>\n"
+            << "  gothic-mod-runner --validate-package <pkg_dir>\n"
             << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n"
             << "  gothic-mod-runner --build-world <scene.glb> --out <dir> [--world-name <name>] [--worlds-json <path> --mod-id <id>] [--no-navmesh]\n";
   }
@@ -317,6 +391,8 @@ int main(int argc, char** argv) {
     return exportSdk(target);
   if(cmd == "--validate")
     return validateMods(target);
+  if(cmd == "--validate-package")
+    return validatePackage(target);
   if(cmd == "--run-vertical-slice")
     return runVerticalSlice(target);
   if(cmd == "--build-world")
