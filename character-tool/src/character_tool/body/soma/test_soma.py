@@ -779,6 +779,118 @@ def test_head_stitch_preserves_full_soma_neck_rim_without_dropping_tris(tmp_path
     assert np.allclose(pos_out[2 * n_seg :], h_pos[2 * n_seg :], atol=1e-5)
 
 
+def test_detail_normal_skin_is_unit_and_nonflat() -> None:
+    from character_tool.body.soma.soma_skin_textures import make_detail_normal_skin
+
+    n = make_detail_normal_skin(128)
+    assert n.shape == (128, 128, 3)
+    norms = np.linalg.norm(n, axis=-1)
+    assert np.allclose(norms, 1.0, atol=1e-4)
+    assert float(n[..., 2].min()) > 0.2
+    xy_med = float(np.median(np.linalg.norm(n[..., :2], axis=-1)))
+    assert 0.03 < xy_med < 0.45
+
+
+def test_rasterize_skin_zones_maps_joints_with_gutter_dilation() -> None:
+    from character_tool.body.soma.soma_skin_textures import rasterize_skin_zones
+
+    jnames = ["Hips", "Chest", "Neck1", "LeftForeArm", "LeftHand", "LeftHandIndex2"]
+    bt = np.tile(np.eye(4, dtype=np.float64), (len(jnames), 1, 1))
+    bt[1, :3, 3] = [0.0, 135.0, 2.0]
+    bt[2, :3, 3] = [0.0, 152.0, 0.0]
+    bt[3, :3, 3] = [30.0, 125.0, 0.0]
+    bt[4, :3, 3] = [45.0, 105.0, 0.0]
+    bt[5, :3, 3] = [52.0, 98.0, 0.0]
+
+    # Two UV quads: left half = Neck1, right half = LeftHandIndex2 (thin finger!)
+    co = np.array(
+        [
+            [0.0, 154.0, 2.0], [3.0, 154.0, 2.0], [3.0, 157.0, 2.0], [0.0, 157.0, 2.0],
+            [52.0, 98.0, 0.0], [54.0, 98.0, 0.0], [54.0, 96.0, 0.0], [52.0, 96.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    tri_v = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]], dtype=np.int32)
+    tri_l = np.arange(12, dtype=np.int32).reshape(4, 3)
+    uv_v = np.array(
+        [
+            [0.10, 0.20], [0.40, 0.20], [0.40, 0.80], [0.10, 0.80],
+            [0.60, 0.20], [0.90, 0.20], [0.90, 0.80], [0.60, 0.80],
+        ],
+        dtype=np.float32,
+    )
+    uv = uv_v[tri_v.ravel()]
+    j4 = np.zeros((8, 4), dtype=np.int32)
+    w4 = np.zeros((8, 4), dtype=np.float32)
+    j4[:4, 0] = 2  # Neck1
+    j4[4:, 0] = 5  # LeftHandIndex2
+    w4[:, 0] = 1.0
+
+    zones = rasterize_skin_zones(co, tri_v, tri_l, uv, j4, w4, jnames, bt, grid_size=64)
+    assert zones["neck"][32, 16] > 0.85
+    assert zones["fingers_thin"][32, 48] > 0.85
+    assert zones["neck"][32, 48] < 0.05
+    # Gutter at u=0.02 should inherit nearby neck values via Voronoi dilation (not stay zero!)
+    assert zones["neck"][32, 1] > 0.50
+
+
+def test_realistic_skin_delight_normal_roughness_and_biology(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from character_tool.body.soma.soma_skin_textures import build_realistic_body_skin
+
+    h, w = 256, 256
+    # Synthetic Tripo albedo with dark baked shadow stripe on left half
+    alb = np.full((h, w, 3), [0.56, 0.42, 0.31], dtype=np.float32)
+    alb[:, : w // 4] = [0.26, 0.19, 0.14]  # harsh baked Tripo shadow
+    nrm = np.zeros((h, w, 3), dtype=np.float32)
+    nrm[..., 2] = 1.0  # completely flat base normal (|xy|=0)
+    rgh = np.full((h, w), 0.54, dtype=np.float32)
+    ao = np.ones((h, w), dtype=np.float32)
+    ao[:, : w // 4] = 0.50
+
+    # Synthetic zones: top-left=neck, top-right=clavicle, bottom-left=fingers_thin, bottom-right=elbow_knee
+    z_zeros = np.zeros((64, 64), dtype=np.float32)
+    zones = {
+        k: z_zeros.copy()
+        for k in ("neck", "nape", "clavicle", "forearm", "hand", "fingers_thin", "elbow_knee", "sun_exposed")
+    }
+    zones["neck"][:32, :32] = 1.0
+    zones["clavicle"][:32, 32:] = 1.0
+    zones["fingers_thin"][32:, :32] = 1.0
+    zones["elbow_knee"][32:, 32:] = 1.0
+
+    # Synthetic head skin reference (sRGB=[0.51, 0.39, 0.31]) + ORM (roughness=0.67)
+    head_alb_p = tmp_path / "skin.dds"
+    head_orm_p = tmp_path / "skin_orm.dds"
+    Image.fromarray(np.full((64, 64, 3), [130, 99, 79], dtype=np.uint8)).save(head_alb_p, format="PNG")
+    Image.fromarray(np.full((64, 64, 3), [255, 171, 0], dtype=np.uint8)).save(head_orm_p, format="PNG")
+
+    out_alb, out_nrm, out_orm, stats = build_realistic_body_skin(
+        alb, nrm, rgh, ao, zones_512=zones, head_skin_path=head_alb_p, seed=7
+    )
+    assert out_alb.shape == (h, w, 3)
+    assert out_nrm.shape == (h, w, 3)
+    assert out_orm.shape == (h, w, 3)
+    # 1. Baked shadow stripe lifted cleanly (delighted)
+    assert float(out_alb[:, : w // 4, 0].mean()) > 0.30
+    # 2. Flat normal gained realistic concave pore/Langer relief and stays unit length
+    assert np.allclose(np.linalg.norm(out_nrm, axis=-1), 1.0, atol=1e-4)
+    assert 0.025 < stats["normal_xy_med"] < 0.16
+    # 3. Roughness is anchored to head rim on neck, oilier on clavicles, drier on elbows
+    r_neck = float(np.median(out_orm[: h // 2, : w // 2, 1]))
+    r_clav = float(np.median(out_orm[: h // 2, w // 2 :, 1]))
+    r_elbow = float(np.median(out_orm[h // 2 :, w // 2 :, 1]))
+    assert r_clav < r_neck < r_elbow
+    # 4. ORM.b encodes skin biology (>= 0.08 everywhere; thin fingers > normal neck > dry elbows)
+    b_neck = float(np.median(out_orm[: h // 2, : w // 2, 2]))
+    b_fingers = float(np.median(out_orm[h // 2 :, : w // 2, 2]))
+    b_elbow = float(np.median(out_orm[h // 2 :, w // 2 :, 2]))
+    assert float(out_orm[..., 2].min()) >= 0.079
+    assert b_fingers > 0.80 > b_neck > b_elbow
+
+
+
 
 
 

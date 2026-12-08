@@ -31,6 +31,11 @@ from .soma_archetype import (
 )
 from .soma_head_stitch import stitch_head_and_soma_body
 from .soma_pose_audit import audit_and_tuck_poses, write_pose_audit
+from .soma_skin_textures import (
+    build_realistic_body_skin,
+    make_detail_normal_skin,
+    rasterize_skin_zones,
+)
 from .soma_skin_transfer import fold_top4_weights, refine_garment_weights, smooth_neck_twist_weights
 
 FLOOR = fit.FLOOR  # 99.95 cm
@@ -142,16 +147,8 @@ def _make_detail_normal_cloth(size: int = 512) -> np.ndarray:
 
 
 def _make_detail_normal_skin(size: int = 512) -> np.ndarray:
-    """Generate seamless tileable micro-pore & fine skin-grain detail normal map (Vulkan -Y)."""
-    rng = np.random.default_rng(1337)
-    n1 = gaussian_filter(rng.standard_normal((size, size)).astype(np.float32), sigma=1.1, mode="wrap")
-    n2 = gaussian_filter(rng.standard_normal((size, size)).astype(np.float32), sigma=2.8, mode="wrap")
-    h = 0.65 * n1 / max(float(n1.std()), 1e-5) + 0.35 * n2 / max(float(n2.std()), 1e-5)
-    gx = (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.28
-    gy = (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.28
-    n = np.stack([-gx, gy, np.ones_like(h)], axis=-1)
-    n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
-    return n.astype(np.float32)
+    """Backward-compatible wrapper returning concave-pore + Langer-line detail normal map (Vulkan -Y)."""
+    return make_detail_normal_skin(size=size)
 
 
 def _sample_head_neck_linear(head_skin_path: Path) -> np.ndarray:
@@ -347,6 +344,7 @@ def export_hero(
     m_head_sock_g = G("BIP01 HEAD").copy()
     m_head_sock_g[:3, 3] += head_shift
 
+    skin_zone_mesh = (skin_d["co"], skin_d["tri_v"], skin_d["tri_l"], skin_d["uv"], skin_j4, skin_w4)
     skin_pre_gothic = False
     skin_locked_normals: dict[int, np.ndarray] | None = None
     skin_co_for_write = skin_co_audited
@@ -800,27 +798,28 @@ def export_hero(
     if skip_dds and all(p.is_file() for p in dds_files):
         print("[dds] Reusing existing 4K DDS maps (--skip-dds)")
     else:
-        # 1. Skin maps (linear neck color matched to hero-head-v2!)
-        skin_alb = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float64) / 255.0
-        if head_skin_path is not None and head_skin_path.is_file():
-            target_lin = _sample_head_neck_linear(head_skin_path)
-            skin_lin = _to_lin(skin_alb)
-            sluma = 0.2126 * skin_alb[..., 0] + 0.7152 * skin_alb[..., 1] + 0.0722 * skin_alb[..., 2]
-            smask = (sluma > 0.25) & (skin_alb[..., 0] > skin_alb[..., 1] + 0.03) & (skin_alb[..., 1] > skin_alb[..., 2] + 0.02)
-            if smask.sum() > 500:
-                cur_lin = np.median(skin_lin[smask], axis=0)
-                gain = np.clip(target_lin / np.maximum(cur_lin, 1e-4), 0.55, 1.65)
-                eff_gain = 1.0 + 0.85 * (gain - 1.0)
-                skin_alb = _to_srgb(skin_lin * eff_gain)
-                print(f"[skin-match] Body skin gain (linear) = {eff_gain.round(3)}")
-
-        skin_nrm = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
-        skin_rgh = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
-        skin_rgh = np.clip(skin_rgh * 0.55 + 0.30, 0.38, 0.72)
-        skin_rgh = _toksvig_roughness(skin_nrm, skin_rgh, sigma=1.1)
-        skin_ao = np.asarray(Image.open(bake_dir / "skin_ao.png").convert("L"), dtype=np.float32) / 255.0
-        skin_ao = np.clip(1.0 - 0.55 * (1.0 - skin_ao), 0.35, 1.0)
-        skin_orm = np.stack([skin_ao, skin_rgh, np.zeros_like(skin_ao)], axis=-1)
+        # 1. Skin maps: anatomically zoned 4K realistic skin (de-lit Tripo + exact head-rim color/roughness
+        #    match + concave pores/Langer normal + zoned ORM.b skin biology for OpenGothic skin_brdf.glsl)
+        skin_alb_raw = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float32) / 255.0
+        skin_nrm_raw = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
+        skin_rgh_raw = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
+        skin_ao_raw = np.asarray(Image.open(bake_dir / "skin_ao.png").convert("L"), dtype=np.float32) / 255.0
+        zones_512 = rasterize_skin_zones(
+            *skin_zone_mesh,
+            joint_names,
+            bt_soma_raw,
+            grid_size=512,
+        )
+        skin_alb, skin_nrm, skin_orm, skin_stats = build_realistic_body_skin(
+            skin_alb_raw,
+            skin_nrm_raw,
+            skin_rgh_raw,
+            skin_ao_raw,
+            zones_512=zones_512,
+            head_skin_path=head_skin_path,
+            head_glb_path=head_glb_path,
+        )
+        print(f"[skin-pbr] {json.dumps(skin_stats)}")
 
         print("[dds] Writing 4K skin DDS maps...")
         dds.write_dds(mat_dir / "body_albedo.dds", np.clip(skin_alb, 0.0, 1.0))
@@ -860,7 +859,7 @@ def export_hero(
             "detail_normal": {
                 "texture": "own-hero-soma/skin_detail_normal.dds",
                 "scale": 16.0,
-                "strength": 0.20,
+                "strength": 0.24,
             },
         },
         "OWN_HERO_OUTFIT_V9.TGA": {
