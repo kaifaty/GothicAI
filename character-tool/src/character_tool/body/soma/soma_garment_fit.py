@@ -237,13 +237,24 @@ def _enforce_rigid_clusters(
     co_after: np.ndarray,
     clusters: list[np.ndarray],
 ) -> np.ndarray:
-    """Replace per-vertex deformation on each metallic cluster with its single mean rigid translation."""
+    """Replace per-vertex deformation on each metallic cluster with its best-fit Kabsch rigid transform (R, t)."""
     if not clusters:
         return co_after
     out = co_after.copy()
     for idx in clusters:
-        mean_delta = np.mean(out[idx] - co_before[idx], axis=0)
-        out[idx] = co_before[idx] + mean_delta[None, :]
+        p = co_before[idx]
+        q = out[idx]
+        p_ctr = np.mean(p, axis=0)
+        q_ctr = np.mean(q, axis=0)
+        if len(idx) >= 3:
+            P = p - p_ctr
+            Q = q - q_ctr
+            U, _, Vt = np.linalg.svd(P.T @ Q)
+            d = 1.0 if np.linalg.det(Vt.T @ U.T) >= 0.0 else -1.0
+            R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
+            out[idx] = (P @ R.T) + q_ctr
+        else:
+            out[idx] = p + (q_ctr - p_ctr)[None, :]
     return out
 
 
