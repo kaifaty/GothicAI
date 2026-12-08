@@ -6,41 +6,45 @@
   "staging_manifest_sha256": "afebb0be5af1d695289c5de6973a169e782629bda6db419279b97865a660fd4d",
   "installed_snapshot": {
     "feed": "play-content",
-    "feed_manifest_sha256": "430f0e9b295ef477ae781b08fabee5e86cbc5534071df382c60f84807167f310",
+    "feed_manifest_sha256": "ab23cec69f9c38d8186b559d41edd65c70fc15449e92343d10244b9b60c4f7d0",
     "object_layout": "objects/<sha256>",
     "file_record": [
       "sha256",
       "bytes"
     ],
-    "files": 865,
-    "bytes": 969304393,
-    "unique_objects": 814,
+    "files": 887,
+    "bytes": 1062694902,
+    "unique_objects": 852,
     "matches_feed": true,
     "working_set_audit": {
-      "unchanged_hashed_payloads": 613,
+      "unchanged_hashed_payloads": 571,
       "unchanged_index_entries": {
-        "materials": 129,
+        "materials": 115,
         "meshes": 241
       },
       "installed_index_entries": {
-        "materials": 153,
-        "meshes": 270
+        "materials": 149,
+        "meshes": 302
       },
       "different_live_indexes": [
         "materials/materials.json",
         "meshes/meshes.json"
       ],
-      "additional_installed_files_outside_staged_runtime_paths": 250,
+      "additional_installed_files_outside_staged_runtime_paths": 314,
       "staged_indexes_sha256": {
         "materials/materials.json": "be9a39447c57a03d208e7a45155389b99a583c41ad1df25afb3e277ba53c4a6a",
         "meshes/meshes.json": "f905de1467c7fdb19de5819f046d7e5977a4bfcb1b0bb25fae2ff2698803b855"
       },
       "added_index_entries": {
-        "materials": 24,
-        "meshes": 29
-      }
+        "materials": 34,
+        "meshes": 61
+      },
+      "removed_index_entries": {
+        "materials": 14
+      },
+      "removed_hashed_payloads": 42
     },
-    "feed_published_at": "2026-12-08T00:32:30+03:00"
+    "feed_published_at": "2026-12-08T12:22:31+03:00"
   },
   "decisions": {
     "accepted": "Recorded user acceptance or inclusion of the identified asset.",
@@ -1221,79 +1225,31 @@
         "particles.d/zz-smithy.json"
       ]
     },
-    "hero-outfit-5": {
-      "decision": "included_in_accepted_set",
+    "hero-soma-v1": {
+      "decision": "accepted",
       "evidence": [
-        "reports/content/2026-11-clothing/outfit-pilot.md:109",
-        "docs/own-content-characters.md:16",
-        "reports/content/2026-11-hero-locomotion/README.md:1372",
-        "reports/content/2026-12-07-body-pipeline-research/README.md:35"
+        "reports/content/2026-12-07-body-pipeline-research/README.md:136",
+        "reports/content/2026-12-07-body-pipeline-research/README.md:155"
       ],
-      "note": "The outfit, body and rig were accepted for the hero. Part 5 differs from part 4 only by skin=true in the body material. Installed body and skeleton payloads match part 5. The installed render-rigs.json uses the later accepted rest-pose alignment of both clavicles. Future body work does not supersede this installed outfit.",
+      "note": "NVIDIA SOMA-X 110-joint hero body (33 twists) and Gothic 2 starter outfit V9 (4K PBR atlas, Toksvig roughness, detail normals, Charlie sheen, 2 draw calls) on HUM_RIG_SOMA, replacing hero-outfit-5 (HUM_RIG_MPFB, 14 procedural tile materials). Accepted by user on 2026-12-08 (v6 smooth cervical-thoracic spine contour, 0.0001 mm 360-degree head-body stitch). Reproducible staging copy at content-staging/hero-soma-v1.",
       "files": {
-        "materials/own-hero-belt/albedo.dds": ["5eb2c6ea30332f93df45f8b163498d3c88dce5578eebaddd76e5370ef226cde0", 699192],
-        "materials/own-hero-belt/normal.dds": ["1accc8dbe3cfec166091dcf6015e5da005ca8e5fca9a969cc18fc84b4fb74852", 1398256],
-        "materials/own-hero-belt/orm.dds": ["1b54db3b94ec069c1e3d99debcdd3abb77fc2c12e7591c8521221a681046bb2e", 699192],
-        "materials/own-hero-body-mpfb/albedo.dds": ["b9a27ad0c6fdafe2fd6d9eff8ed9bcdb069175786088e9b0b92ab1e112320547", 2796344],
-        "materials/own-hero-body-mpfb/normal.dds": ["3cf6d1954019e8b5dff24c362cf304f4b73233b04981a92b4ce24d81c97a47a1", 5592560],
-        "materials/own-hero-body-mpfb/orm.dds": ["d93987ee9be2bf2fafd672e2e591f77e902a2368900d38f28ef2d3533d2f0a9e", 2796344],
-        "materials/own-hero-boots/albedo.dds": ["48dcebbc96fa09439981b3cf04c9cfb04d3522e2c0b7247cd07b3d64ad3a12c5", 699192],
-        "materials/own-hero-boots/normal.dds": ["1accc8dbe3cfec166091dcf6015e5da005ca8e5fca9a969cc18fc84b4fb74852", 1398256],
-        "materials/own-hero-boots/orm.dds": ["1b54db3b94ec069c1e3d99debcdd3abb77fc2c12e7591c8521221a681046bb2e", 699192],
-        "materials/own-hero-bracer/albedo.dds": ["1632bd733738521662223a3c7714d22680b3f733c7af4d85d5e8755a245496bd", 699192],
-        "materials/own-hero-bracer/normal.dds": ["1accc8dbe3cfec166091dcf6015e5da005ca8e5fca9a969cc18fc84b4fb74852", 1398256],
-        "materials/own-hero-bracer/orm.dds": ["1b54db3b94ec069c1e3d99debcdd3abb77fc2c12e7591c8521221a681046bb2e", 699192],
-        "materials/own-hero-bracer_trim/albedo.dds": ["2c5acd46ecedc5897b0a43b040571737225f1f34fdcbae67da1fdd789a2068cc", 699192],
-        "materials/own-hero-bracer_trim/normal.dds": ["294616df8dd8dcc5eb3e4a4916916d90c2f3266e8665a616d4009884a16c5b61", 1398256],
-        "materials/own-hero-bracer_trim/orm.dds": ["41b25a5848ece18b2604a35bf21f531a9f019c84226ce8dfe8cac3d0ff002920", 699192],
-        "materials/own-hero-buckle/albedo.dds": ["0afd671ec3204ab8448db59057dfe8f0737f5c3f36a932ae577885629b0cd2c8", 699192],
-        "materials/own-hero-buckle/normal.dds": ["107e47678aa65090fde55da6138d30e23ae0b39298dacfda5f6be7f6ed1f3716", 1398256],
-        "materials/own-hero-buckle/orm.dds": ["fe241ce394677639c6035eaefac94104539466546d786007202cbeee1d73fe2b", 699192],
-        "materials/own-hero-cuffs/albedo.dds": ["a87a44e67ee721c278d9f3f0da31b7e17bc988c6ae0e6433c72f8cce8c801d89", 699192],
-        "materials/own-hero-cuffs/normal.dds": ["66c1cf29376077f0c085541f025e91875755e3ce2293a3cd47f12d5013d1e6ef", 1398256],
-        "materials/own-hero-cuffs/orm.dds": ["875fd187bba888355d2323026cc1229f27d943241f149cb566e0185fecbb8ab7", 699192],
-        "materials/own-hero-flap/albedo.dds": ["9794ea71a18752e1abafce0888c6f82e7b5a0e759b6f88f2e485f24fd1f81543", 699192],
-        "materials/own-hero-flap/normal.dds": ["1accc8dbe3cfec166091dcf6015e5da005ca8e5fca9a969cc18fc84b4fb74852", 1398256],
-        "materials/own-hero-flap/orm.dds": ["1b54db3b94ec069c1e3d99debcdd3abb77fc2c12e7591c8521221a681046bb2e", 699192],
-        "materials/own-hero-guards/albedo.dds": ["91782bf32025b6aef76da90b3d04c696a9895ba61343ecbaab3988f1c2764b7f", 699192],
-        "materials/own-hero-guards/normal.dds": ["1accc8dbe3cfec166091dcf6015e5da005ca8e5fca9a969cc18fc84b4fb74852", 1398256],
-        "materials/own-hero-guards/orm.dds": ["1b54db3b94ec069c1e3d99debcdd3abb77fc2c12e7591c8521221a681046bb2e", 699192],
-        "materials/own-hero-laces/albedo.dds": ["2c5acd46ecedc5897b0a43b040571737225f1f34fdcbae67da1fdd789a2068cc", 699192],
-        "materials/own-hero-laces/normal.dds": ["294616df8dd8dcc5eb3e4a4916916d90c2f3266e8665a616d4009884a16c5b61", 1398256],
-        "materials/own-hero-laces/orm.dds": ["41b25a5848ece18b2604a35bf21f531a9f019c84226ce8dfe8cac3d0ff002920", 699192],
-        "materials/own-hero-straps/albedo.dds": ["5eb2c6ea30332f93df45f8b163498d3c88dce5578eebaddd76e5370ef226cde0", 699192],
-        "materials/own-hero-straps/normal.dds": ["1accc8dbe3cfec166091dcf6015e5da005ca8e5fca9a969cc18fc84b4fb74852", 1398256],
-        "materials/own-hero-straps/orm.dds": ["1b54db3b94ec069c1e3d99debcdd3abb77fc2c12e7591c8521221a681046bb2e", 699192],
-        "materials/own-hero-studs/albedo.dds": ["65d6405ed390485b04fd2ff66ad2be90422fd875d417a170b505a29e202a6d70", 699192],
-        "materials/own-hero-studs/normal.dds": ["107e47678aa65090fde55da6138d30e23ae0b39298dacfda5f6be7f6ed1f3716", 1398256],
-        "materials/own-hero-studs/orm.dds": ["fe241ce394677639c6035eaefac94104539466546d786007202cbeee1d73fe2b", 699192],
-        "materials/own-hero-trousers/albedo.dds": ["79e4f56026af0ad6cb22d22dfb3908d2d6b09cedc342887e8018f1bc2ae7bfee", 699192],
-        "materials/own-hero-trousers/normal.dds": ["9c79109db58385964d67f65385aad3606855f11d5b8eeb31af12a55e68ffaa5c", 1398256],
-        "materials/own-hero-trousers/orm.dds": ["0c00b40f2988e8255f603cd36e5bc52fa3eacfba6cee3aab123a11d6ea60bad6", 699192],
-        "materials/own-hero-vest/albedo.dds": ["f9c5c0706423008f1d5cb20796a8bcb33fe7823650165edc971831283f9c5261", 699192],
-        "materials/own-hero-vest/normal.dds": ["5394e76683afd96b97078bc209caa25a14faa45ef622461ae2ecf68f793fdd21", 1398256],
-        "materials/own-hero-vest/orm.dds": ["8fd9edbcc5d6f3f17a355a3e92b5c915cc91b9afd9d006ea204aa35edc88dae9", 699192],
-        "models/HUM_BODY_HERO.MDM.bin": ["237f8173aff0b5d9b0cb0b6a76ee422cbf19a1694cb15f5087b02a22489df435", 3189671],
-        "models/HUM_BODY_HERO.MDM.json": ["d055dc144a404a22234b8ac20f875450b57473db0ae8c06718ca509baf358e45", 65120],
-        "models/HUM_RIG_MPFB.MDH.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
-        "models/HUM_RIG_MPFB.MDH.json": ["8a6941a1e21b4fdb1e8934d94474e3b8ed57e6233beed2cefcdba13bcbf5504f", 21751],
-        "models/render-rigs.json": ["beb7998f2fcac6246f318ec3872c62bbc8970a2c5a90b62abdfd8b1856a720f3", 15375]
+        "materials/own-hero-soma/body_albedo.dds": ["14b4c83e19c3ef30d279b4335ada51b6e6f2e8f7e45d501aa9705e60e9e77b3e", 11184952],
+        "materials/own-hero-soma/body_normal.dds": ["b06804796182be8fe88181d93791e21eef7381c39c54f2521aedefd84fec5d3a", 22369776],
+        "materials/own-hero-soma/body_orm.dds": ["39b857bffa24436658462aee513e57cda17d0bd15faa21a9fbc15f96130b6cf5", 11184952],
+        "materials/own-hero-soma/cloth_detail_normal.dds": ["3f3f9fc857edc5fe7f0b7ea014b51d1d722fea27f931aac469bfc55f4326857f", 349680],
+        "materials/own-hero-soma/outfit_albedo.dds": ["932e49b37ca1dd281e19b5ed30bd078008743d0962848f12b22dedbc2ef6a679", 11184952],
+        "materials/own-hero-soma/outfit_normal.dds": ["8133b6e71523a861ec0ea2434707cec7e1152b5cdf6dda403e5af81e5e54eb10", 22369776],
+        "materials/own-hero-soma/outfit_orm.dds": ["95c600f68b22e260cbe869a30c16d56cdc2bf7faf9a33a35d256bdd52c05d3c8", 11184952],
+        "materials/own-hero-soma/skin_detail_normal.dds": ["c56cd2dc32ad7ba90fa92a56f940970c7851e349447d6297452785b8e1966ef4", 349680],
+        "models/HUM_BODY_HERO.MDM.bin": ["d5eb81f6d9d7e8f9abd7b7f660ef7821bba51f7eaa3690f68cc18c252b25de92", 3841062],
+        "models/HUM_BODY_HERO.MDM.json": ["7d7d3e575b9dee387b16f2742657c00ae4f1dced4f410f795516f2975749b1bd", 33267],
+        "models/HUM_RIG_SOMA.MDH.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
+        "models/HUM_RIG_SOMA.MDH.json": ["9fdd903930a01b6bf87d49935ca64cd52a053cc8f6cc0a275eb485210094ebd9", 36685],
+        "models/render-rigs.json": ["49308971425c60e512f8f8192a24d9cb45d09ac1e463ab77c187953d639c5194", 20475]
       },
       "entries": [
-        "OWN_HERO_BELT.TGA",
-        "OWN_HERO_BODY_MPFB.TGA",
-        "OWN_HERO_BOOTS.TGA",
-        "OWN_HERO_BRACER.TGA",
-        "OWN_HERO_BRACER_TRIM.TGA",
-        "OWN_HERO_BUCKLE.TGA",
-        "OWN_HERO_CUFFS.TGA",
-        "OWN_HERO_FLAP.TGA",
-        "OWN_HERO_GUARDS.TGA",
-        "OWN_HERO_LACES.TGA",
-        "OWN_HERO_STRAPS.TGA",
-        "OWN_HERO_STUDS.TGA",
-        "OWN_HERO_TROUSERS.TGA",
-        "OWN_HERO_VEST.TGA"
+        "OWN_HERO_BODY_SOMA.TGA",
+        "OWN_HERO_OUTFIT_V9.TGA"
       ]
     },
     "xardas-head-1": {
@@ -1381,14 +1337,15 @@
     "hero-head-v2": {
       "decision": "accepted",
       "evidence": [
-        "reports/content/2026-12-04-ict-hero-head/README.md:49"
+        "reports/content/2026-12-04-ict-hero-head/README.md:49",
+        "reports/content/2026-12-07-body-pipeline-research/README.md:146"
       ],
-      "note": "Concept B accepted for saving on 2026-12-07. Head payload checked against the individual staging part.",
+      "note": "Concept B accepted for saving on 2026-12-07. Head payload checked against the individual staging part; updated on 2026-12-08 with 360-degree CPU-DQS neck skinning and exact 0.05 mm boundary stitching (109 rim vertices, 0.0001 mm max gap) to hero-soma-v1.",
       "files": {
         "characters/hero/hair_ramp.png": ["20a4061618f440e44988fdbe9cc54c5d936253bf7a8fac8dff9e87237eef286f", 218],
         "characters/hero/head.face.json": ["9948461a63994a8e9332cdf517b3576ec3969e3b78f1dc474cad310c474e2b45", 20506],
         "characters/hero/head.frame.json": ["a7d53f9cbd18c8215cc693fbc2610b1ffb8e998f8a588b85abae5e06a3e0fbb5", 209],
-        "characters/hero/head.glb": ["5a42e89f7048fa6a802057ec6e3cce82ba33954bea9379cfc50d91a6f63c9a0e", 23650336],
+        "characters/hero/head.glb": ["a9880ecf9849a79e8b7e96bc837a1d141bf5327a059bd1ecf416a4d1c494f18c", 24040124],
         "characters/hero/head.groom": ["cf200d5a3c1bcfa066000fcfaddeeec78228927751b03ddbdd7d46bb3649e17d", 23162936],
         "materials/head/eye.dds": ["ed1fc8587d636ac5e67b60ddb6be1d085768bda21e6b6ec2782e7216979ee6a4", 699192],
         "materials/head/eye_orm.dds": ["600b49751424845251a63aaf8afed42faf61878e3ae42d63ce8b7544f33bcdf1", 699192],
@@ -1563,8 +1520,8 @@
       "files": {
         "characters/characters.json": ["f9bb607c55758e71da33891e4d6923d763d7c3228d870b9b1819303b49ae1798", 612],
         "enabled.json": ["e2a2ddecf4c253bee0c3b64c9a2071963e415d0d05bfe483490deda171fa6f52", 14758],
-        "materials/materials.json": ["a51a649aff22e87bf58ab4be88ae21edcf45af04679e0f791806dd6e8bd32b2b", 39461],
-        "meshes/meshes.json": ["4e2ba004bfec848580a36dc00491206f7a3fa22d164ae23f90c81d3d385945d3", 21683],
+        "materials/materials.json": ["3261c19173c88a2766c8007d238e34156d9b6ee3773521b55966b78cdba9ad7f", 39426],
+        "meshes/meshes.json": ["10b48d23bc106635b3a0057089f514409e9d6afffaa483bd139fe9598542e6ba", 24094],
         "models/HUMANS.MSB.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
         "models/HUMANS.MSB.json": ["a8160f9eb3ddf18135e16b7cb6b1e23cf0636fb76120d79897266372cb492cf2", 13307],
         "models/HUMANS_1HST1.MSB.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
@@ -1575,7 +1532,7 @@
         "models/HUMANS_BOWT1.MSB.json": ["873d6a5fd3726ddf37d5f7438896652fecd7a09bc6ffae279218bec190211f37", 1081],
         "models/HUMANS_BOWT2.MSB.bin": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0],
         "models/HUMANS_BOWT2.MSB.json": ["5c61129e613c441b130bc1e282afa506a613e9a29d79aa9b50e7dc8453d55b0b", 1081],
-        "models/models.json": ["fe59714290a79e23d2c13030fcab5bc000d1d6f2d680b669891aba1fb6bc1ae1", 3971]
+        "models/models.json": ["dfd34eebe64e373153415cb3ef953d8af788204b7e8e2b138b66f018005bd441", 3972]
       }
     },
     "grass-flora-pack-v6": {
@@ -1750,6 +1707,138 @@
         "OW_MUSHROOM_V1",
         "OW_MUSHROOM_V2"
       ]
+    },
+    "flora-ferns-and-meadow": {
+      "decision": "installed_under_review",
+      "evidence": [
+        "docs/flora-pipeline.md",
+        "reports/content/2026-12-07-flora-pipeline/README.md:72"
+      ],
+      "note": "Eight woodland fern, meadow grass-group, broad-plant and hanging-weed meshes (2,833 placements across worlds) with three 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
+      "files": {
+        "materials/flora-broad-plant/albedo.dds": ["48c5e8c4ae380c27646135de55722289ea2c7d1b81e2268141c932fda4ff9fd8", 699192],
+        "materials/flora-broad-plant/normal.dds": ["42ef1f86216b6eb4c48600c9cfdd77b4bfb4f52e0a28784d8f4956686dacd924", 1398256],
+        "materials/flora-broad-plant/orm.dds": ["346e976809606519f2dec5ef38f25a9a93798eb329a5adfb17c33b70b7f16ba1", 699192],
+        "materials/flora-grassgroup/albedo.dds": ["aa27b0cad910d6a27c3fa1a90cb86fff18b194c87a595c8e32aa3203163b877c", 699192],
+        "materials/flora-grassgroup/normal.dds": ["ab21efe7cb7ae4bd57976fb46f825409d5b1acc96afdf25536503797472d2012", 1398256],
+        "materials/flora-grassgroup/orm.dds": ["22425625789c1692c200f4907ebbf88b67783a540a8474a8df373d71d12a8c23", 699192],
+        "materials/flora-woodland-fern/albedo.dds": ["bc5a60a9bb5c7ab0ecd353b46b643850807d5a5961244ea20d8767cbcce4f08a", 699192],
+        "materials/flora-woodland-fern/normal.dds": ["ee33bc2c7b6b9ab5b69caaf3498aeb999481fbd0a486f6d2971110d198c565ef", 1398256],
+        "materials/flora-woodland-fern/orm.dds": ["a1f70be9ba8a752d6b30f6adcb26788f7f8dcaa59a2db12948dd04679055006e", 699192],
+        "meshes/flora-farn-102p/model.glb": ["a9af3e76eed97571a142c84e5b23293503957f20da5f8b0f2f2df7450e34c735", 524776],
+        "meshes/flora-farn-big-01/model.glb": ["b4b1e7f1315ee5585a412eb44791b5ac613b81bcfa71ca8a6eb3bf5e2387e443", 629476],
+        "meshes/flora-farn-small-102p/model.glb": ["31c1eec7ccebb663bc201b5a128c4ce5b737da3c92b6163e7b5b2400d1c6ead7", 420096],
+        "meshes/flora-farnteppich-306p/model.glb": ["c36cf159dec4869a6f02fa685e1a3b9c3554a6448bd8a80ceb6c4d20ed732a08", 861896],
+        "meshes/flora-farnteppich-612p/model.glb": ["e466a1f22a28f9f95d8e4a76d1f0bc3549da10b0599bc0add12c1974ec98eb88", 1032728],
+        "meshes/flora-grassgroup-01/model.glb": ["1f2b92c37f6df672efc06aa9dbb188aa00319ef4d500c966ac580ed27c8ad70d", 471740],
+        "meshes/flora-plant-02/model.glb": ["b5a733fb23b387f523527c58f91426fc261bf17e664af16e29e7b40b9c0a7a72", 90028],
+        "meshes/flora-smallweed-24p/model.glb": ["ccfb2201e674756f1c66e596c18ba01ceac0e7733da781c752afc7445a91d892", 77028]
+      },
+      "entries": [
+        "OWN_FLORA_BROAD_PLANT.TGA",
+        "OWN_FLORA_GRASSGROUP.TGA",
+        "OWN_FLORA_WOODLAND_FERN.TGA",
+        "NW_NATURE_FARNTEPPICH_306P",
+        "NW_NATURE_FARNTEPPICH_612P",
+        "NW_NATURE_FARN_102P",
+        "NW_NATURE_FARN_BIG_01",
+        "NW_NATURE_FARN_SMALL_102P",
+        "NW_NATURE_GRASSGROUP_01",
+        "NW_NATURE_PLANT_02",
+        "NW_NATURE_SMALLWEED_24P"
+      ]
+    },
+    "flora-aquatic-and-marsh": {
+      "decision": "installed_under_review",
+      "evidence": [
+        "docs/flora-pipeline.md",
+        "reports/content/2026-12-07-flora-pipeline/README.md:78"
+      ],
+      "note": "Nine lakeside reed, cattail, watergrass, duckweed and 3D red/white waterlily meshes (318 placements across worlds) with three 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
+      "files": {
+        "materials/flora-duckweed/albedo.dds": ["69def0cb73f22afb51df217cda3c2077734742ff82bc46ef7a92e039b8102350", 699192],
+        "materials/flora-duckweed/normal.dds": ["30405bf29692b60e6f9620723c34e7cc3279e49bf59165d76f42cae10419b3cf", 1398256],
+        "materials/flora-duckweed/orm.dds": ["f3c8376a719ef87f71da1dedbce1c2aeeb3b342262ac1c106554216e3d61d03c", 699192],
+        "materials/flora-marsh-reed/albedo.dds": ["9537bf767bdea056061fb60727de4f10037dae404b4d39ea70e813f4f4381f14", 699192],
+        "materials/flora-marsh-reed/normal.dds": ["738f2e6f582546e59fce6a1fb53e387716e43e9a43eaf3ed57491e5b51188acf", 1398256],
+        "materials/flora-marsh-reed/orm.dds": ["b74d7f2ac4f9e567a3a8bf938e17250ced16289f717a799b8b46d5d4a6ef2865", 699192],
+        "materials/flora-waterlily/albedo.dds": ["a2201dac1f6a97489f3780533090aebf31b27777910bd32f6e0fa0a7112d54ff", 699192],
+        "materials/flora-waterlily/normal.dds": ["8c56d89e74a62bba69da24edeb3b21806a7e3e93d45e71d7f0c3e6740fe19413", 1398256],
+        "materials/flora-waterlily/orm.dds": ["f7bef9deadbe25bc589b4e7da4c79f1c80e3e20e1e236c95940013c40dcc2587", 699192],
+        "meshes/flora-bush-water-v1/model.glb": ["d075c990af787b93ff20ce09724441cd4272e2eb689735f0fb958862ae70535f", 58776],
+        "meshes/flora-duckweed-144p/model.glb": ["eb89a15e10f63a81eaf46e462dd3cba47e69670a7e924265dbfb2310dc85fabc", 1226072],
+        "meshes/flora-duckweed-72p/model.glb": ["4e4057aea12c95af18d71dd21a0e377f1d948ed0859567707e9f142f2adaf345", 905304],
+        "meshes/flora-reed-v1/model.glb": ["d6bdd648b0f7384b851994e2776b165e0677ac24fec110bda415ceb226c0581f", 168104],
+        "meshes/flora-watergrass-02-100p/model.glb": ["ae030e2cc815d95ae11f5f401057dfb2bb3f19d955474176e830794834197d87", 183500],
+        "meshes/flora-watergrass-56p/model.glb": ["a56c4688b415a8478af31c721c6c801e8825758511781b539ac680f850151f41", 178740],
+        "meshes/flora-waterlily-red-32p/model.glb": ["1d9669945e746fe0f91d04fa1c53877a35096ea94bd3f9dee229c31baacd519c", 184464],
+        "meshes/flora-waterlily-white-32p/model.glb": ["4c5d8bbe8a55f306433c05162cc2c8d7469ad0614f838e663aca88219818ad46", 184464],
+        "meshes/flora-waterlily-white-64p/model.glb": ["6c02674c3ce032e9b870797b8d557bf1ae0e6bcd0ce4b0e07ddeea772d60d873", 357748]
+      },
+      "entries": [
+        "OWN_FLORA_DUCKWEED.TGA",
+        "OWN_FLORA_MARSH_REED.TGA",
+        "OWN_FLORA_WATERLILY.TGA",
+        "NW_NATURE_DUCKWEED_144P",
+        "NW_NATURE_DUCKWEED_72P",
+        "NW_NATURE_WATERGRASS_02_100P",
+        "NW_NATURE_WATERGRASS_56P",
+        "NW_NATURE_WATERLILI_RED_32P",
+        "NW_NATURE_WATERLILI_WHITE_32P",
+        "NW_NATURE_WATERLILI_WHITE_64P",
+        "OW_LOB_BUSH_REED_V1",
+        "OW_LOB_BUSH_WATER_V1"
+      ]
+    },
+    "flora-bushes-and-shrubs": {
+      "decision": "installed_under_review",
+      "evidence": [
+        "docs/flora-pipeline.md",
+        "reports/content/2026-12-07-flora-pipeline/README.md:84"
+      ],
+      "note": "Fifteen Khorinis leafy hedgerow/shrub and Valley of Mines dry-scrub/briar/deadwood/cycad/heather meshes (2,718 placements across worlds) with two 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
+      "files": {
+        "materials/flora-bush-leaf/albedo.dds": ["48526c56a17ede6ffdb0ea57bd7a5e099b85fb3c23a031f2316f85cc89aaf26d", 699192],
+        "materials/flora-bush-leaf/normal.dds": ["a1312f1d9d74623e79901d011b8308c453f59c8b9fcbf8241a3fa46af6e886ed", 1398256],
+        "materials/flora-bush-leaf/orm.dds": ["8df0f30eed7c331778a03aa5c6921e4f73eab0d2a876353a1faf84bcd58914ca", 699192],
+        "materials/flora-dry-scrub/albedo.dds": ["372b6cac82128fe1cd72443c1878a568966be67522fa97c2bec130e5bf197e3c", 699192],
+        "materials/flora-dry-scrub/normal.dds": ["a690b7ded9cbe1bb56ed79f3b02f2be0e6cf2294a3c06cbcd7e73d415de34525", 1398256],
+        "materials/flora-dry-scrub/orm.dds": ["2074e1e5906367abc992d017498fd422b891c0e9758e6ca23aa6475757693071", 699192],
+        "meshes/flora-bush-01/model.glb": ["5d349371a71ecb3bdd7fae81cd08a627425e1d7c4eb643d646fc1173133ac828", 2276924],
+        "meshes/flora-bush-120p/model.glb": ["f034da4ffd1147f475153e3d1845c884cdf7e6d83d8f350adb0da1c3921df79f", 2032460],
+        "meshes/flora-bush-25p/model.glb": ["b53aaf6324973ff63fc8f1694f22ffdb5c680e8cfab7658e3d07127645f0bfc0", 1281352],
+        "meshes/flora-bush-300p/model.glb": ["ec4481540d1714281fb125732b77aed20784516e3254f95aff016aff36b91d78", 1992476],
+        "meshes/flora-bush-56p/model.glb": ["1ea780f959e0ddd0d8ecd8d5d8215168fedc70923a141f1a4ec9d7685bb84e46", 1423580],
+        "meshes/flora-bush-60p/model.glb": ["20a6f90fde95b3b4330e9a2d7cf8b8ee2391797e383c56788fe44d4896842a07", 1139132],
+        "meshes/flora-lob-bush-v1/model.glb": ["bea5a0b8bbcd92b8204fb81f1175ef3b4e290800d29d88ed27ea9db02bdda0f8", 2276916],
+        "meshes/flora-lob-bush-v2/model.glb": ["d3be1b75de59b3b64adbf5a150ffe9ea8f3d1e0a7cd171fd81777e7cd6660459", 1992468],
+        "meshes/flora-lob-bush-v4/model.glb": ["e45cbc0488f247b50360b8801c966fc774db714a6f9ef911a43873a41df9ae36", 1423572],
+        "meshes/flora-lob-bush-v5/model.glb": ["524e058c3ffbba463588fd03289a596aa96f748699e6335e832cc2ed8e33ab6c", 123716],
+        "meshes/flora-lob-bush-v7/model.glb": ["00896c6415c4f22999b35d97124d5782b422d3634374f9dcc4cda35e86067af6", 146444],
+        "meshes/flora-lob-bush-v8/model.glb": ["22185eb2065c5a3f10feafdb34a6ae8c40ff6877be40c811b1cd34f3e17de7ff", 542760],
+        "meshes/flora-long-bush-360p/model.glb": ["90b53fb635e1586e57a7066a9be7146983bbd89d10a52779c03e2f82e8d42507", 2322628],
+        "meshes/flora-ow-bush-01/model.glb": ["17fc8984b68f14c33ec740fc02e9a7141cb6cc8438eb41da403a7d029e9d2ac5", 462992],
+        "meshes/flora-ow-bush-02/model.glb": ["eff09d1447d7651bb1fb6fe6d63d7578a2e983f9928c6d6554781b3330f3d983", 356140]
+      },
+      "entries": [
+        "OWN_FLORA_BUSH_LEAF.TGA",
+        "OWN_FLORA_DRY_SCRUB.TGA",
+        "NW_NATURE_BUSH_01",
+        "NW_NATURE_BUSH_120P",
+        "NW_NATURE_BUSH_25P",
+        "NW_NATURE_BUSH_300P",
+        "NW_NATURE_BUSH_56P",
+        "NW_NATURE_BUSH_60P",
+        "NW_NATURE_LONG_BUSH_360P",
+        "OW_LOB_BUSH_V1",
+        "OW_LOB_BUSH_V2",
+        "OW_LOB_BUSH_V4",
+        "OW_LOB_BUSH_V5",
+        "OW_LOB_BUSH_V7",
+        "OW_LOB_BUSH_V8",
+        "OW_NATURE_BUSH_01",
+        "OW_NATURE_BUSH_02"
+      ]
     }
   },
   "staging_only": {
@@ -1768,8 +1857,8 @@
       "model_index_sha256": "605bd01a2ff25124232769a61f33e56c1c4d8cb059323d92c3cedd8a810c3afe",
       "counts": {
         "static_mesh": {
-          "original": 1305,
-          "registered_mesh_override": 43,
+          "original": 1273,
+          "registered_mesh_override": 75,
           "placement_edits_only": 3
         },
         "morph_model": {
@@ -2744,33 +2833,16 @@
           "NW_NATURE_BAUMSTUMPF_154P",
           "NW_NATURE_BIGTREE_356P",
           "NW_NATURE_BIGTREE_SUNNY_356P",
-          "NW_NATURE_BUSH_01",
-          "NW_NATURE_BUSH_120P",
-          "NW_NATURE_BUSH_25P",
-          "NW_NATURE_BUSH_300P",
-          "NW_NATURE_BUSH_56P",
-          "NW_NATURE_BUSH_60P",
-          "NW_NATURE_DUCKWEED_144P",
-          "NW_NATURE_DUCKWEED_72P",
-          "NW_NATURE_FARNTEPPICH_306P",
-          "NW_NATURE_FARNTEPPICH_612P",
-          "NW_NATURE_FARN_102P",
-          "NW_NATURE_FARN_BIG_01",
-          "NW_NATURE_FARN_SMALL_102P",
           "NW_NATURE_FENCE_01",
-          "NW_NATURE_GRASSGROUP_01",
           "NW_NATURE_HOHETANNEN_01_531P",
           "NW_NATURE_HOHETANNEN_02_531P",
           "NW_NATURE_HOHETANNE_59P",
           "NW_NATURE_HOHETANNE_91P",
           "NW_NATURE_HOHETANNE_MIDDLE_59P",
           "NW_NATURE_HOHETANNE_VERYHIGH_59P",
-          "NW_NATURE_LONG_BUSH_360P",
           "NW_NATURE_PLANT_01",
-          "NW_NATURE_PLANT_02",
           "NW_NATURE_SMALLTREE_103P",
           "NW_NATURE_SMALLTREE_79P",
-          "NW_NATURE_SMALLWEED_24P",
           "NW_NATURE_STONE_BIGFLAT_01",
           "NW_NATURE_STONE_BIGFLAT_02",
           "NW_NATURE_STONE_BIGHIGH_01",
@@ -2787,11 +2859,6 @@
           "NW_NATURE_STONE_MANYSTONES_01",
           "NW_NATURE_TANNE_100P",
           "NW_NATURE_TANNE_75P",
-          "NW_NATURE_WATERGRASS_02_100P",
-          "NW_NATURE_WATERGRASS_56P",
-          "NW_NATURE_WATERLILI_RED_32P",
-          "NW_NATURE_WATERLILI_WHITE_32P",
-          "NW_NATURE_WATERLILI_WHITE_64P",
           "NW_NATURE_WOODPIECE_01",
           "NW_ORETRAIL_BETA",
           "NW_SHIP_STAIRS_AND_MASTS_01",
@@ -2964,14 +3031,6 @@
           "OW_FOREST_TREE_V3",
           "OW_FOREST_TREE_V4",
           "OW_FOREST_TREE_V5",
-          "OW_LOB_BUSH_REED_V1",
-          "OW_LOB_BUSH_V1",
-          "OW_LOB_BUSH_V2",
-          "OW_LOB_BUSH_V4",
-          "OW_LOB_BUSH_V5",
-          "OW_LOB_BUSH_V7",
-          "OW_LOB_BUSH_V8",
-          "OW_LOB_BUSH_WATER_V1",
           "OW_LOB_DEADTREE_04",
           "OW_LOB_DEADTREE_06",
           "OW_LOB_DEADTREE_07",
@@ -3014,8 +3073,6 @@
           "OW_MISC_BURNED_WALL_03",
           "OW_MISC_TENT_01",
           "OW_NATURE_BIG_TREE_02_380P",
-          "OW_NATURE_BUSH_01",
-          "OW_NATURE_BUSH_02",
           "OW_NATURE_DEADTREE_01",
           "OW_NATURE_OLDTREE_01",
           "OW_NATURE_OLDTREE_02",
@@ -3140,16 +3197,48 @@
           "NW_HARBOUR_IRONROPEHOLDER_01",
           "NW_HARBOUR_IRONROPEHOLDER_WROPE_01",
           "NW_HARBOUR_ROPE_01",
+          "NW_NATURE_BUSH_01",
+          "NW_NATURE_BUSH_120P",
+          "NW_NATURE_BUSH_25P",
+          "NW_NATURE_BUSH_300P",
+          "NW_NATURE_BUSH_56P",
+          "NW_NATURE_BUSH_60P",
+          "NW_NATURE_DUCKWEED_144P",
+          "NW_NATURE_DUCKWEED_72P",
+          "NW_NATURE_FARNTEPPICH_306P",
+          "NW_NATURE_FARNTEPPICH_612P",
+          "NW_NATURE_FARN_102P",
+          "NW_NATURE_FARN_BIG_01",
+          "NW_NATURE_FARN_SMALL_102P",
+          "NW_NATURE_GRASSGROUP_01",
           "NW_NATURE_HANGPLANTS_01",
           "NW_NATURE_HANGPLANTS_02",
           "NW_NATURE_LIANA_01_400P",
           "NW_NATURE_LIANA_01_87P",
+          "NW_NATURE_LONG_BUSH_360P",
+          "NW_NATURE_PLANT_02",
           "NW_NATURE_SIDEPLANT_01",
           "NW_NATURE_SIDEPLANT_BIG_01",
           "NW_NATURE_SIDEPLANT_CORNER_01",
+          "NW_NATURE_SMALLWEED_24P",
           "NW_NATURE_SMALL_ROOTS_30P",
+          "NW_NATURE_WATERGRASS_02_100P",
+          "NW_NATURE_WATERGRASS_56P",
+          "NW_NATURE_WATERLILI_RED_32P",
+          "NW_NATURE_WATERLILI_WHITE_32P",
+          "NW_NATURE_WATERLILI_WHITE_64P",
+          "OW_LOB_BUSH_REED_V1",
+          "OW_LOB_BUSH_V1",
+          "OW_LOB_BUSH_V2",
+          "OW_LOB_BUSH_V4",
+          "OW_LOB_BUSH_V5",
+          "OW_LOB_BUSH_V7",
+          "OW_LOB_BUSH_V8",
+          "OW_LOB_BUSH_WATER_V1",
           "OW_MUSHROOM_V1",
-          "OW_MUSHROOM_V2"
+          "OW_MUSHROOM_V2",
+          "OW_NATURE_BUSH_01",
+          "OW_NATURE_BUSH_02"
         ],
         "placement_edits_only": [
           "NW_NATURE_GREAT_WEED_XGROUP",
