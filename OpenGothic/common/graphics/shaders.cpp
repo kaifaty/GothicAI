@@ -596,6 +596,7 @@ void Shaders::compileShaders() noexcept {
     vsmFogPages        = computeShader("vsm_fog_mark_pages.comp.sprv");
     vsmFogShadow       = computeShader("vsm_fog_shadow.comp.sprv");
 
+    vsmCacheReset      = computeShader("vsm_cache_reset.comp.sprv");
     vsmCacheSync       = computeShader("vsm_cache_sync.comp.sprv");
     vsmOmniCacheSync   = computeShader("vsm_omni_cache_sync.comp.sprv");
     vsmPagePrepare     = computeShader("vsm_page_prepare.comp.sprv");

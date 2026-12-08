@@ -25,6 +25,7 @@
 #include "volumetricclouds.h"
 #include "reflections.h"
 #include "globalsopt.h"
+#include "encodebatch.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
 #include "rendergraph.h"
@@ -383,6 +384,8 @@ class Renderer final {
       bool           vsmEmptySkip          = true;  // [INTERNAL] vsmEmptySkip=0|1, OPENGOTHIC_VSM_EMPTY_SKIP wins
       bool           globalsBatch          = true;  // [INTERNAL] globalsBatch=0|1, OPENGOTHIC_GLOBALS_BATCH wins
       bool           globalsProfileMarkers = false; // [INTERNAL] globalsProfileMarkers=0|1, OPENGOTHIC_GLOBALS_PROFILE_MARKERS wins
+      bool           encodeBatch           = true;  // [INTERNAL] encodeBatch=0|1, OPENGOTHIC_ENCODE_BATCH wins
+      bool           encodeProfileMarkers  = false; // [INTERNAL] encodeProfileMarkers=0|1, OPENGOTHIC_ENCODE_PROFILE_MARKERS wins
 
       float          sunSize            = 0;
       float          moonSize           = 0;

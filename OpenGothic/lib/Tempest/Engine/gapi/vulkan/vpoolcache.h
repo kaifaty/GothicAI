@@ -62,11 +62,16 @@ class VPoolCache {
     void             resolveBindlessLayout(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding,
                                            BindlessLayoutCache* layoutCache,
                                            VkDescriptorSetLayout& outDLay, VkPipelineLayout& outPLay);
+    static uint64_t  hashBindless(VkDescriptorSetLayout dLay, const Bindings& binding, uint32_t active);
     Inst             allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
                                              const LayoutDesc& layout, const Bindings& binding);
+    Inst             allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                             const LayoutDesc& layout, const Bindings& binding, uint64_t hash);
     Inst             allocBindless(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding,
                                    BindlessLayoutCache* layoutCache = nullptr);
     SplitInst        allocSplit(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding);
+
+    std::atomic<uint64_t> epoch{1};
 
   private:
     static constexpr const size_t MaxCache = 2;

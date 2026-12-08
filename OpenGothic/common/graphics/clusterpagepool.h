@@ -330,6 +330,31 @@ class ClusterPagePool final {
     void     setInstanceDynamic(uint32_t pagedInstanceId, bool dynamic);
     void     removeInstance(uint32_t pagedInstanceId);
 
+    struct CullBindingsSnapshot {
+      const Tempest::StorageBuffer* pool                  = nullptr;
+      const Tempest::StorageBuffer* visDrawIndirect       = nullptr;
+      const Tempest::StorageBuffer* visDrawIndirectPass2  = nullptr;
+      const Tempest::StorageBuffer* visPayload            = nullptr;
+      const Tempest::StorageBuffer* visIndexLists         = nullptr;
+      const Tempest::StorageBuffer* treePoseInstMap       = nullptr;
+      const Tempest::StorageBuffer* treePoseMeta          = nullptr;
+      const Tempest::StorageBuffer* treePoses             = nullptr;
+      const Tempest::StorageBuffer* vsmDispClusters       = nullptr;
+      const Tempest::StorageBuffer* vsmDispInd            = nullptr;
+      const Tempest::StorageBuffer* dummy                 = nullptr;
+      uint32_t                      visPayloadCapacity    = 0u;
+      uint32_t                      vsmDispCapacity       = 0u;
+      uint32_t                      vsmInstGroupCount     = 0u;
+      bool                          visQueueReady         = false;
+      bool                          hasVsmDispQueue       = false;
+      bool                          hasRiggedTrees        = false;
+      bool                          hasActiveInstances    = false;
+      bool                          hasVisBufferInstances = false;
+      };
+
+    CullBindingsSnapshot cullBindingsSnapshot(const void* ownerTag = nullptr,
+                                              uint32_t hiddenTypes = 0u) const;
+
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
     bool     hasVisBufferInstances(const void* ownerTag = nullptr, uint32_t hiddenTypes = 0u) const;
     uint32_t vsmInstGroupCount(const void* ownerTag) const;
@@ -473,7 +498,24 @@ class ClusterPagePool final {
       };
     static_assert(sizeof(TreeRigJob) == 16);
 
+    struct AssetPageRange {
+      uint32_t globalEnd = 0; // pageTableOffset + pageCount
+      uint32_t assetId   = 0;
+      };
+
+    struct ScratchOwnerGroup {
+      const void*           tag           = nullptr;
+      uint64_t              totalLeaves   = 0;
+      uint32_t              maxInstLeaves = 0;
+      std::vector<uint32_t> instIds;
+      };
+
     void unregisterAsset(uint32_t assetId);
+    const AssetRecord* findAssetForGlobal(uint32_t gid, uint32_t& outLocal) const;
+    size_t groupActiveInstances(bool withLeafStats);
+    bool hasActiveInstancesLocked(const void* ownerTag) const;
+    bool hasVisBufferInstancesLocked(const void* ownerTag, uint32_t hiddenTypes) const;
+    uint32_t vsmInstGroupCountLocked(const void* ownerTag) const;
     void ensureDummyBuffers() const;
     void ensureBvhScratchBuffers(bool forVsm, uint32_t minLeaves = 0u, uint32_t minVsmCuts = 0u);
     void ensureVisBufferQueues();
@@ -489,6 +531,7 @@ class ClusterPagePool final {
     uint32_t                     lastTaskCount_     = 0;
 
     std::vector<AssetRecord>     assets_;
+    std::vector<AssetPageRange>  assetPageRanges_;
     std::vector<uint32_t>        pageTableCpu_;
     std::vector<uint32_t>        groupChildPageCpu_;
     std::vector<ClusterPages::BvhNode> bvhNodesCpu_;
@@ -586,9 +629,19 @@ class ClusterPagePool final {
     uint32_t                     visPayloadCap_ = 0;
     Tempest::StorageBuffer       pagePriorityGpu_;
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];
+    Tempest::StorageBuffer       uploadStaging_[FramesInFlight];
+    Tempest::StorageBuffer       uploadSlotStaging_[FramesInFlight];
     uint32_t                     feedbackReadWords_[FramesInFlight] = {};
     bool                         feedbackWritten_[FramesInFlight]   = {};
     std::vector<uint32_t>        feedbackScratch_;
+    std::vector<std::pair<uint32_t, uint32_t>> scratchRequests_;
+    std::vector<IoRequest>       scratchToQueue_;
+    std::vector<CompletedPage>   scratchReady_;
+    std::vector<uint8_t>         scratchUploadBytes_;
+    std::vector<uint32_t>        scratchUploadSlots_;
+    std::vector<CompletedPage>   scratchDeferred_;
+    std::vector<ScratchOwnerGroup> scratchOwnerGroups_;
+    std::unordered_map<const void*, uint32_t> scratchOwnerLookup_;
 
     // Background disk streaming worker.
     std::mutex                   ioMutex_;

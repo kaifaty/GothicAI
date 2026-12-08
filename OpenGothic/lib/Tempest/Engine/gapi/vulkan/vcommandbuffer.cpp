@@ -69,7 +69,8 @@ void VFrameProfileQueries::complete(bool success) {
     for(const auto& r:regions) {
       FrameProfile::GpuPass pass;
       pass.type          = r.drawCalls>0 ? "render" : "compute";
-      pass.labels        = r.label.empty() ? "unlabelled" : r.label;
+      const auto lbl     = r.labelView();
+      pass.labels        = lbl.empty() ? std::string("unlabelled") : std::string(lbl);
       pass.drawCalls     = r.drawCalls;
       pass.dispatchCalls = r.dispatchCalls;
       pass.valid         = timed && r.timed && span(ticks,r.first,pass.gpuNs);
@@ -113,6 +114,8 @@ void VCommandBuffer::profileBegin() {
       query->timestampMask  =device.profileTimestampBits>=64 ? ~uint64_t(0) : ((uint64_t(1)<<device.profileTimestampBits)-1);
       query->timestampPeriod=device.profileTimestampPeriod;
       }
+    if(vkEncodeBatchEnabled())
+      query->regions.reserve(128);
     profileQueries=std::move(query);
     }
   auto& query=*profileQueries;
@@ -151,16 +154,23 @@ void VCommandBuffer::profileRegion(std::string_view tag) {
     }
   if(tag.empty())
     return;
-  VFrameProfileQueries::Region r;
-  r.label=std::string(tag);
+  const size_t idx = query.regions.size();
+  auto& r = query.regions.emplace_back();
+  if(vkEncodeBatchEnabled() && tag.size()<sizeof(r.labelBuf)) {
+    std::memcpy(r.labelBuf, tag.data(), tag.size());
+    r.labelBuf[tag.size()] = '\0';
+    r.labelLen             = uint8_t(tag.size());
+    } else {
+    r.labelLen      = uint8_t(-1);
+    r.overflowLabel.assign(tag.data(), tag.size());
+    }
   r.first=query.timestampCount;
   r.timed=query.timestamps!=VK_NULL_HANDLE && query.timestampCount+2<=VFrameProfileQueries::MaxTimestamps;
   if(r.timed) {
     query.timestampCount+=2;
     profileTimestamp(r.first);
     }
-  query.region=query.regions.size();
-  query.regions.emplace_back(std::move(r));
+  query.region=idx;
   }
 
 void VCommandBuffer::profileDispatch() {
@@ -400,6 +410,8 @@ void VCommandBuffer::reset() {
   reuseDescriptorArrays = false;
   splitDescriptors      = false;
   pushDescriptors.reset();
+  if(vkEncodeBatchEnabled())
+    clearBindlessL1(device.descPool.epoch.load(std::memory_order_acquire));
   }
 
 void VCommandBuffer::begin(SyncHint hint) {
@@ -410,6 +422,8 @@ void VCommandBuffer::begin(SyncHint hint) {
   pushData.durty = true;
   if(chunks.size()>0)
     reset();
+  else if(vkEncodeBatchEnabled())
+    clearBindlessL1(device.descPool.epoch.load(std::memory_order_acquire));
 
   if(hint==Detail::SyncHint::NoPendingReads)
     resState.clearReaders();
@@ -744,6 +758,67 @@ void VCommandBuffer::handleSync(const ShaderReflection::LayoutDesc& lay, const S
     }
   }
 
+void VCommandBuffer::clearBindlessL1(uint64_t newEpoch) {
+  for(auto& set : bindlessL1)
+    for(auto& e : set)
+      e.set = VK_NULL_HANDLE;
+  bindlessL1Epoch = newEpoch;
+  }
+
+VkDescriptorSet VCommandBuffer::lookupBindlessL1(VkDescriptorSetLayout dLay, uint32_t active, uint64_t hash) const {
+  const size_t   setIdx  = size_t(hash) & (BindlessL1Sets - 1);
+  const uint32_t arrMask = bindings.array & active;
+  for(size_t w=0; w<BindlessL1Ways; ++w) {
+    const auto& e = bindlessL1[setIdx][w];
+    if(e.set==VK_NULL_HANDLE || e.hash!=hash || e.dLay!=dLay || e.active!=active || e.arrayMask!=arrMask)
+      continue;
+    bool match = true;
+    for(uint32_t mask=active; mask!=0; mask &= mask - 1u) {
+      const auto i = std::countr_zero(mask);
+      if(e.data[i]!=bindings.data[i]) {
+        match = false;
+        break;
+        }
+      if((arrMask & (1u << i))==0 &&
+         (e.offset[i]!=bindings.offset[i] || e.smp[i]!=bindings.smp[i] || e.map[i]!=bindings.map[i])) {
+        match = false;
+        break;
+        }
+      }
+    if(match)
+      return e.set;
+    }
+  return VK_NULL_HANDLE;
+  }
+
+void VCommandBuffer::storeBindlessL1(VkDescriptorSetLayout dLay, uint32_t active, uint64_t hash, VkDescriptorSet set) {
+  if(set==VK_NULL_HANDLE)
+    return;
+  const size_t setIdx = size_t(hash) & (BindlessL1Sets - 1);
+  size_t way = bindlessL1Next[setIdx] & 1u;
+  if(bindlessL1[setIdx][0].set==VK_NULL_HANDLE)
+    way = 0;
+  else if(bindlessL1[setIdx][1].set==VK_NULL_HANDLE)
+    way = 1;
+  bindlessL1Next[setIdx] = uint8_t(way ^ 1u);
+
+  auto& e = bindlessL1[setIdx][way];
+  e.hash      = hash;
+  e.dLay      = dLay;
+  e.set       = set;
+  e.active    = active;
+  e.arrayMask = bindings.array & active;
+  for(uint32_t mask=active; mask!=0; mask &= mask - 1u) {
+    const auto i = std::countr_zero(mask);
+    e.data[i] = bindings.data[i];
+    if((e.arrayMask & (1u << i))==0) {
+      e.offset[i] = bindings.offset[i];
+      e.smp[i]    = bindings.smp[i];
+      e.map[i]    = bindings.map[i];
+      }
+    }
+  }
+
 void VCommandBuffer::implSetUniforms(const PipelineStage st) {
   using PushBlock  = ShaderReflection::PushBlock;
   using LayoutDesc = ShaderReflection::LayoutDesc;
@@ -843,10 +918,29 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
     const bool reuseSet  = (boundSet!=VK_NULL_HANDLE && boundSetLayout==resolvedDLay &&
                             boundLay==resolvedPLay && (dirty & lay->active)==0);
     if(!reuseSet) {
-      auto dset = device.descPool.allocBindlessWithLayout(resolvedDLay, resolvedPLay, *lay, bindings);
-      if(boundSet!=dset.set || boundLay!=resolvedPLay)
-        vkCmdBindDescriptorSets(impl, bindPoint, resolvedPLay, 0, 1, &dset.set, 0, nullptr);
-      boundSet       = dset.set;
+      VkDescriptorSet targetSet = VK_NULL_HANDLE;
+      if(vkEncodeBatchEnabled()) {
+        const uint64_t curEpoch = device.descPool.epoch.load(std::memory_order_acquire);
+        if(bindlessL1Epoch!=curEpoch)
+          clearBindlessL1(curEpoch);
+        const uint32_t active = lay->active;
+        const uint64_t h      = VPoolCache::hashBindless(resolvedDLay, bindings, active);
+        targetSet = lookupBindlessL1(resolvedDLay, active, h);
+        if(targetSet==VK_NULL_HANDLE) {
+          auto dset = device.descPool.allocBindlessWithLayout(resolvedDLay, resolvedPLay, *lay, bindings, h);
+          targetSet = dset.set;
+          const uint64_t postEpoch = device.descPool.epoch.load(std::memory_order_acquire);
+          if(postEpoch!=bindlessL1Epoch)
+            clearBindlessL1(postEpoch);
+          storeBindlessL1(resolvedDLay, active, h, targetSet);
+          }
+        } else {
+        auto dset = device.descPool.allocBindlessWithLayout(resolvedDLay, resolvedPLay, *lay, bindings);
+        targetSet = dset.set;
+        }
+      if(boundSet!=targetSet || boundLay!=resolvedPLay)
+        vkCmdBindDescriptorSets(impl, bindPoint, resolvedPLay, 0, 1, &targetSet, 0, nullptr);
+      boundSet       = targetSet;
       boundSetLayout = resolvedDLay;
       }
     } else {

@@ -201,3 +201,44 @@
 - **Детерминированный паритет `TAA=0` (`highpoly-shots-det.bench`, `view-1-closeup`):** **`MAE = 0,114/255`** (`<= 0,5/255`), 99-й перцентиль `3/255`; на воде и листве `perf-trees/near-30` нулевой ореол на береговой линии и отсутствие мерцания зеркальных бликов.
 
 ![Паритет Stage 6.4](p64-stage64-parity.jpg)
+
+---
+
+## Этап 6.5 — Оптимизация CPU `encode_record` и Vulkan-записи команд
+
+Дата: 2026-12-08. Ветка: `feat/nanite-phase6-5`.
+
+### Область и отложенные элементы
+- По R2 этап 6.5 ограничен CPU-оптимизацией записи команд (`encode_record_ns`): проверка репозитория подтвердила наличие исходников Blender только для ели А (`scripts/content/mesh3d/blender/fir*`), поэтому 7 остальных пород деревьев отложены до готовности исходных моделей.
+
+### Реализация (6.5a + 6.5b)
+- **Переключатели (`override > env > ini`):**
+  - `OPENGOTHIC_ENCODE_BATCH=0|1` / `[INTERNAL] encodeBatch=1`
+  - `OPENGOTHIC_ENCODE_PROFILE_MARKERS=0|1` / `[INTERNAL] encodeProfileMarkers=0`
+  - `OPENGOTHIC_VK_ENCODE_BATCH=0|1` (env, default `1`, слой Vulkan в `Tempest`)
+- **6.5a — Батчинг `DrawCommands` / `PFX` и подзоны `Encode*`:** `encodebatch.h` с предзапечёнными таблицами `BakedDrawTable`/`historySlices[3][2]`, детерминированный `pipeSortKey` (порядок `Ghost`/`AdditiveLight`/`Transparent` строго сохранён), `PassBindState` (с корректными переходами `bindless ↔ !bindless` и `sharesImpl`) и `PfxObjects`/`PfxBucket` per-`fId` рабочие списки + `PfxBindState` без кэширования `L_Pfx`/`pushData`, пропуск пустых `"Grass"`-маркеров и 8 опциональных CPU-зон `FrameProfile::Zone::Encode*`.
+- **6.5b — Устранение реальных горячих точек `p65-hp-prof`:**
+  1. **`ClusterPagePool::prepareFrame`:** промотированы 6 постоянных scratch-векторов, добавлен 64-битный скан `feedbackScratch_` (с хвостовым скалярным циклом), `std::upper_bound` по `assetPageRanges_` (`O(log N)` с защитой от 0-страничных и выгруженных ассетов), персистентные буферы `uploadStaging_[fi]`/`uploadSlotStaging_[fi]`, однопроходная `groupActiveInstances` и единый `cullBindingsSnapshot()`.
+  2. **`VisBuffer`, `VSM` и `Reactive-clear`:** элизия 2 мёртвых compute-диспатчей `VisBuffer-Disp-SW` при `dispSwPx <= 0.f` (сохраняя сбросы `visDispIndirect_`/`visDispAlloc_` для `VisBuffer-Disp-HW`), слияние 4–5 мелких сбросов `VSM-cache-sync` в один `OpenGothic/shader/virtual_shadow/vsm_cache_reset.comp`, свёртка отдельного прохода `Reactive-clear` в `HairOIT-Resolve` / `Translucent`.
+  3. **`Tempest` Vulkan (`OPENGOTHIC_VK_ENCODE_BATCH=1`):** L1 кэш bindless-дескрипторов на `VCommandBuffer` (сохранён через `newChunk()`, проверка `VPoolCache::epoch` на каждом поиске), inline `labelBuf[48]` + `reserve(128)` в `VFrameProfileQueries::Region`, устранение обнуления стека в `VPushDescriptor::pushDirect`/`write()`, lock-free кэш `VTexture::mipViews` (только default `ComponentMapping` и `is3D == this->is3D`) и per-target маска стадий в `ResourceState::onUavUsage`.
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal и CPU-контракты (`OPENGOTHIC_MS=1` и `=0`)
+- `gothic-mesh-impostor-test` (`548` CPU проверок: матрица `EncodeBatchOpt`, `PipeSortKey`/`buildBakedDrawTable`, `DrawBindStateModel`, `PfxBindStateModel`, `assetPageRanges_` + 64-битный скан `feedbackScratch_`) — **PASS**.
+- `gothic-mesh-impostor-test --gpu` (`71 884` проверок — **PASS** при `MS=1` и `=0`): `EncodeBatch`, 5-проходный `PfxObjects`, `Reactive-clear` (`hasOitHair=false/true`, `MAE = 0/0`), `VisBuffer-Disp-SW` (`sw0/sw64 MAE = 0/0`), `vsm_cache_reset.comp` побитовое равенство.
+- `gothic-settings-test` (`29`), `gothic-cluster-lod-test`, `gothic-vsm-grid-test` (`79 159`), `gothic-island-content-test` (`42 588`), `gothic-island-program-test` (`835`), Challenger (`1M` оп. `ResourceState`, 12 матриц `vsm_cache_reset`, `ClusterPagePool`, `VFrameProfileQueries::Region`), `engine_layers.py --strict` (`0`), `debt.py check --base origin/main`, `check.py run` (`15 passed`) — **PASS**.
+
+#### 2. `ryzen-win` RTX 3080 Vulkan (`highpoly-nanite` TAAU `0.5` `1280×720 → 2560×1440` + охлаждённый `perf-trees`)
+- **Профилирование подзон `p65-hp-prof` (`ENCODE_PROFILE_MARKERS=1`, `encode_record_ns = 1,518 мс` med):** `EncodeVsm 0,219 мс` (`0,294` mean), `EncodeVisBuffer 0,210 мс`, `EncodeLightingInner 0,184 мс`, `EncodePost 0,167 мс`, `EncodeWater 0,131 мс`, `VisibilityCpu 0,113 мс` (`view-2 0,266 мс` mean), `SkyPrepare 0,066 мс`, `EncodeHiZ 0,052 мс`, `EncodeGBufferDraws 0,048 мс`, `EncodePreShadow 0,036 мс`, `EncodePfxDraw 0,012 мс`. (Показало, что 6.5a `DrawCommands`+`PFX` занимали всего `0,060 мс` и дали `−0,019 мс` `1,360 → 1,341 мс`, что и запустило 6.5b.)
+
+| Сцена / ракурс (`ryzen-win` Vulkan) | `encode_record` OFF (`0/0`) | `encode_record` ON (`1/1`) | Доп. метрика / GPU P50 |
+|---|---:|---:|---|
+| `highpoly-nanite` TAAU `0.5` `view-1-closeup` | `1,438 мс` (P95 `1,543`) | **`1,404 мс` (`−0,034 мс`)** | P95 `1,543 → 1,497 мс`, `dt = 8,0 мс` |
+| `highpoly-nanite` TAAU `0.5` `view-2-flythrough` | `1,354 мс` (P95 **`2,439`**) | **`1,329 мс` (`−0,025 мс`)** | **P95 `2,439 → 2,137 мс` (`−0,302 мс`)**, `vis_cpu` mean `0,213 → 0,176 мс` (`−17,4 %`) |
+| `highpoly-nanite` TAAU `0.5` `view-3-dense-city` | `1,325 мс` (P95 `1,421`) | **`1,284 мс` (`−0,041 мс`)** | `Reactive-clear` и `VisBuffer-Disp-SW` ×2 полностью элидированы |
+| `perf-trees` (`p64-trees-on → p65b-trees-11` охлажд.) | `1,252 / 1,494 / 1,521 / 0,966 / 1,565 мс` (`6.4`) | `1,305 / 1,569 / 1,562 / 1,026 / 1,620 мс` | **GPU P50 лучше во всех 5 видах:** `18,29→17,54`, `12,99→12,37`, `15,08→14,56`, `7,18→6,93`, `16,77→16,20 мс` (`−0,25…−0,75 мс`) |
+
+- За Фазы 6.4+6.5 `encode_record_ns` на `highpoly-nanite` снизился с **`1,902 мс`** (`p64-hp-off` натив) и `1,625 мс` (`p64-hp-on`) до **`1,284–1,404 мс`** (`dt = 8,0 мс` = `125 FPS`, GPU `4,82–4,92 мс`). Изолированный 6.5b A/B показывает, что при ~`180` проходах/диспатчах на Vulkan `bindless=1` на современном 8-ядерном CPU оставшиеся `~1,33 мс` обусловлены в основном самим драйверным вызовом `vkCmd*`, поэтому программное кэширование снимает пики стриминга (`−0,302 мс` P95 в `view-2`), но не даёт дальнейшего сокращения медианы на `−0,6…1,0 мс`.
+
+![Паритет Stage 6.5](p65-encode-batch-parity.jpg)

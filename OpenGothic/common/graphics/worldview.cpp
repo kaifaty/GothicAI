@@ -20,6 +20,7 @@
 #include "graphics/aquaticflora.h"
 #include "graphics/foliageauto.h"
 #include "graphics/grass/grassfield.h"
+#include "graphics/encodebatch.h"
 #include "camera.h"
 #include "shaders.h"
 #include "world/chunkresidency.h"
@@ -1848,9 +1849,10 @@ void WorldView::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, b
                             DrawCommands::HistoryDraw history) {
   // The blades go first: the ground under them then fails the depth test before its layers are shaded
   // (reports/engine/2026-11-17-grass-cost). Their own marker gives them a row of their own in the pass timings
-  if(grass && !landscapeOnly) {
+  if(grass && !landscapeOnly && (!EncodeBatchOpt::isBatchEnabled() || grass->hasDraws())) {
     cmd.setDebugMarker("Grass");
-    grass->draw(cmd,fId,history!=DrawCommands::HistoryDraw::Off);
+    { FrameProfile::Scope z(FrameProfile::Zone::EncodeGrassDraw, EncodeBatchOpt::isProfileMarkersEnabled());
+      grass->draw(cmd,fId,history!=DrawCommands::HistoryDraw::Off); }
     cmd.setDebugMarker("GBuffer");
     }
   visuals.drawGBuffer(cmd, fId, history);

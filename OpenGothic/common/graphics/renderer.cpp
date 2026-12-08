@@ -857,6 +857,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
 void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wview, const Camera& camera) {
   FrameProfile::Scope recTiming(FrameProfile::Zone::EncodeRecord);
+  const bool markersOn = EncodeBatchOpt::isProfileMarkersEnabled(settings.encodeProfileMarkers);
   using namespace RenderGraph;
   transientPool.beginFrame();
   frameGraph.beginFrame(ResNone);
@@ -924,9 +925,12 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   const auto hiddenTypes = DrawCommands::hiddenTypes;
   if(captureLandscapeDepth)
     DrawCommands::hiddenTypes = ~(1u << DrawCommands::Landscape);
+  { FrameProfile::Scope z(FrameProfile::Zone::EncodeHiZ, markersOn);
   drawHiZ (cmd, wview);
   buildHiZ(cmd);
+    }
   if(visTwoPass) {
+    FrameProfile::Scope z(FrameProfile::Zone::EncodeVisBuffer, markersOn);
     visBuffer.runEarlyTwoPass(cmd, wview, zbuffer, uint32_t(hiz.hiZ.w()), uint32_t(hiz.hiZ.h()),
                               camHistory.continuous && !taa.shot,
                               [&](StorageImage* dst){ buildHiZ(cmd, dst, false); });
@@ -989,6 +993,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     wview.postFrameupdate();
     return;
     }
+  FrameProfile::Scope preShadowTiming(FrameProfile::Zone::EncodePreShadow, markersOn);
   if(bloodReady)
     blood.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, Shaders::options().doMaterialMaps ? &gbufOrm : nullptr,
                gbufNormal, zbuffer);
@@ -1016,6 +1021,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
   prepareSSAO(cmd, wview);
   frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO);
+  preShadowTiming.finish();
 
   drawShadowMap(cmd, fId, wview);
   prepareEpipolar(cmd, wview);
@@ -1023,9 +1029,10 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   drawVsm(cmd, fId, wview);
   frameGraph.recordPass("Shadows", ResDepth | ResGBuffer, ResShadows);
 
-  { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain); prepareIrradiance(cmd, wview); }
+  { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain), inner(FrameProfile::Zone::EncodeLightingInner, markersOn); prepareIrradiance(cmd, wview); }
   prepareExposure(cmd, wview);
   FrameProfile::Scope lightingTiming(FrameProfile::Zone::EncodeMain);
+  FrameProfile::Scope lightingInnerTiming(FrameProfile::Zone::EncodeLightingInner, markersOn);
   { FrameProfile::Scope z(FrameProfile::Zone::LightingPrep);
   prepareFogSkyVis(cmd, wview);
   prepareFog (cmd, wview);
@@ -1067,6 +1074,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     drawSurfaceReflections(cmd, wview);
     frameGraph.recordPass("SurfaceRefl", ResSceneOpaque | ResGBuffer | ResDepth | ResSky, ResSurfaceRefl | ResSceneLinear);
     }
+  lightingInnerTiming.finish();
   lightingTiming.finish();
 
   const bool waterVisible = prepInWater || wview.hasVisibleWater(frustrum[SceneGlobals::V_Main]);
@@ -1109,9 +1117,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     }
   // Clear the TAA reactive mask before HairOIT and Translucent so both moving OIT hair and translucent particles
   // mark reactive pixels without walking all screen tiles in the translucent pass (mac-cost.md).
-  cmd.setFramebuffer({{taa.reactive, Tempest::Vec4(), Tempest::Preserve}});
-  cmd.setDebugMarker("Reactive-clear");
-  if(wview.hasOitHair()) {
+  const bool batchOpt   = EncodeBatchOpt::isBatchEnabled();
+  const bool hasOitHair = wview.hasOitHair();
+  if(!batchOpt) {
+    cmd.setFramebuffer({{taa.reactive, Tempest::Vec4(), Tempest::Preserve}});
+    cmd.setDebugMarker("Reactive-clear");
+    }
+  if(hasOitHair) {
     drawHairOit(cmd, wview, fId);
     frameGraph.recordPass("HairOit", ResSceneLinear | ResDepth, ResHairOit | ResSceneLinear);
     }
@@ -1126,8 +1138,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
 
   FrameProfile::Scope translucentTiming(FrameProfile::Zone::EncodeWater);
   wview.simulateGpuParticles(cmd, fId);
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}, {taa.reactive, Tempest::Preserve, Tempest::Preserve}},
-                     {zbuffer, Tempest::Preserve, Tempest::Preserve});
+  if(batchOpt && !hasOitHair) {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}, {taa.reactive, Tempest::Vec4(), Tempest::Preserve}},
+                       {zbuffer, Tempest::Preserve, Tempest::Preserve});
+    } else {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}, {taa.reactive, Tempest::Preserve, Tempest::Preserve}},
+                       {zbuffer, Tempest::Preserve, Tempest::Preserve});
+    }
   cmd.setDebugMarker("Translucent");
   wview.drawTranslucent(cmd, fId);
   drawWaterfallMist(cmd, wview);
@@ -1337,7 +1354,11 @@ void Renderer::buildHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::
 
 void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& view,
                             DrawCommands::HistoryDraw history, Attachment* winners) {
+  const bool markersOn = EncodeBatchOpt::isProfileMarkersEnabled(settings.encodeProfileMarkers);
+  VisBuffer::PoolSnapshotScope visPoolScope(visBuffer, ClusterPagePool::inst(),
+                                            visBuffer.activeThisFrame() && EncodeBatchOpt::isBatchEnabled());
   if(visBuffer.activeThisFrame() && !visBuffer.rasterizedEarlyThisFrame()) {
+    FrameProfile::Scope z(FrameProfile::Zone::EncodeVisBuffer, markersOn);
     visBuffer.rasterizeHw(cmd, view.sceneGlobals(), zbuffer,
                           view.visualObjects().instanceSsbo(), view.drawBuckets(),
                           ClusterPagePool::inst());
@@ -1346,6 +1367,7 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                                  ClusterPagePool::inst());
     }
   if(visBuffer.activeThisFrame() && VisBuffer::tileBinningEnabled()) {
+    FrameProfile::Scope z(FrameProfile::Zone::EncodeVisBuffer, markersOn);
     visBuffer.classifyTiles(cmd, view.sceneGlobals(), view.drawBuckets(), ClusterPagePool::inst());
     }
   cmd.setDebugMarker("GBuffer");
@@ -1370,11 +1392,13 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                        {zbuffer, Tempest::Preserve, Tempest::Preserve});
     }
   if(visBuffer.activeThisFrame()) {
+    FrameProfile::Scope z(FrameProfile::Zone::EncodeVisBuffer, markersOn);
     visBuffer.resolve(cmd, view.sceneGlobals(), view.drawBuckets(),
                       view.visualObjects().instanceSsbo(), view.visualObjects().instanceSsboPrev(),
                       ClusterPagePool::inst(), winners!=nullptr);
     }
-  view.drawGBuffer(cmd,fId,captureLandscapeDepth,history);
+  { FrameProfile::Scope z(FrameProfile::Zone::EncodeGBufferDraws, markersOn);
+    view.drawGBuffer(cmd,fId,captureLandscapeDepth,history); }
   }
 
 void Renderer::captureTreeOcclusion(Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify) {

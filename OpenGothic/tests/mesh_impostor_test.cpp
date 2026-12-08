@@ -22,13 +22,20 @@
 #include "graphics/clusterpagepool.h"
 #include "graphics/displacement.h"
 #include "graphics/drawbuckets.h"
+#include "graphics/encodebatch.h"
 #include "graphics/giambienthalfres.h"
 #include "graphics/giopt.h"
 #include "graphics/globalsopt.h"
+#include "graphics/hair/hairasset.h"
+#include "graphics/hair/hairformat.h"
+#include "graphics/hair/hairrenderer.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshlevels.h"
+#include "graphics/pfx/particlefx.h"
+#include "graphics/pfx/pfxobjects.h"
+#include "graphics/pfx/pfxslot.h"
 #include "graphics/reflections.h"
 #include "graphics/renderer.h"
 #include "graphics/rtscene.h"
@@ -784,7 +791,48 @@ struct Fixture {
              R"("OWN_TREE_ATEST_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip",)"
              R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
              R"("OWN_LS_GROUND.TGA":{"albedo":"ls-ground.dds","orm":"orm.dds"},)"
-             R"("OWN_LS_STONE.TGA":{"albedo":"ls-stone.dds","orm":"orm.dds"}})");
+             R"("OWN_LS_STONE.TGA":{"albedo":"ls-stone.dds","orm":"orm.dds"},)"
+             R"("OWN_HAIR_RAMP.TGA":{"albedo":"wood.dds","hair":true,"strand":true}})");
+
+    // Minimal GRM2 hair asset for Stage 6.5b Reactive-clear + HairOIT parity.
+    {
+      HairAssetCpu hairCpu;
+      hairCpu.sourceVersion = HairAssetCpu::Version2;
+      hairCpu.materialName  = "OWN_HAIR_RAMP.TGA";
+      hairCpu.bboxMin       = {-20.f, -20.f, -20.f};
+      hairCpu.bboxMax       = { 20.f,  20.f,  20.f};
+      hairCpu.bboxCenter    = {  0.f,   0.f,   0.f};
+      hairCpu.bboxRadius    = 35.f;
+      HairGroupDesc grp;
+      grp.kind            = HairGroupKind::HairCrown;
+      grp.attach          = HairAttachMode::Rigid;
+      grp.firstStrand     = 0u;
+      grp.strandCount     = 24u;
+      grp.firstPoint      = 0u;
+      grp.pointsPerStrand = 6u;
+      grp.meanWidthCm     = 0.35f;
+      grp.meanLengthCm    = 24.f;
+      HairAssetCpu::defaultFadeRange(grp.kind, grp.lodFadeStartM, grp.lodFadeEndM);
+      hairCpu.groups.push_back(grp);
+      for(uint32_t s = 0u; s < grp.strandCount; ++s) {
+        HairStrandMetaGpu meta;
+        meta.randId = uint8_t((s * 37u) & 0xFFu);
+        hairCpu.strands.push_back(meta);
+        const float xOff = (float(s) / float(grp.strandCount - 1u) - 0.5f) * 28.f;
+        for(uint32_t j = 0u; j < grp.pointsPerStrand; ++j) {
+          const float t = float(j) / float(grp.pointsPerStrand - 1u);
+          const float y = (0.5f - t) * grp.meanLengthCm;
+          HairPointGpu pt;
+          pt.posXY   = HairAssetCpu::packHalf2x16(xOff, y);
+          pt.posZW   = HairAssetCpu::packHalf2x16(0.f, 0.25f);
+          pt.tanVis  = uint32_t(HairAssetCpu::packOct16({0.f, -1.f, 0.f})) | (255u << 16u) | (uint32_t(t * 255.f) << 24u);
+          pt.nrmTint = uint32_t(HairAssetCpu::packOct16({0.f, 0.f, 1.f}))  | (200u << 16u);
+          hairCpu.points.push_back(pt);
+          }
+        }
+      std::filesystem::create_directories(content / "hair");
+      HairAssetCpu::saveGrm2(content / "hair/stage65b.groom", hairCpu);
+    }
     }
 
   ~Fixture() {
@@ -1189,6 +1237,508 @@ void runCpuTests(const Fixture& fx) {
             GlobalsOpt::alignedClearBytes(1u, 4u)  == 16u && GlobalsOpt::clearVec4Count(16u) == 1u &&
             GlobalsOpt::alignedClearBytes(0u, 4u)  == 0u  && GlobalsOpt::clearVec4Count(0u)  == 0u,
             "GlobalsOpt::alignedClearBytes/clearVec4Count must round up to 16-byte vec4 blocks");
+  }
+
+  // 10. Stage 6.5 EncodeBatchOpt switches, PipeSortKey/BakedDrawTable, DrawBindStateModel,
+  //     and PfxPassMask/PfxBindStateModel contracts.
+  {
+    bool sw = false;
+    require(EncodeBatchOpt::parseSwitch("1", sw) && sw &&
+            EncodeBatchOpt::parseSwitch("on", sw) && sw &&
+            EncodeBatchOpt::parseSwitch("true", sw) && sw &&
+            EncodeBatchOpt::parseSwitch("yes", sw) && sw,
+            "EncodeBatchOpt::parseSwitch must accept true values");
+    require(EncodeBatchOpt::parseSwitch("0", sw) && !sw &&
+            EncodeBatchOpt::parseSwitch("off", sw) && !sw &&
+            EncodeBatchOpt::parseSwitch("false", sw) && !sw &&
+            EncodeBatchOpt::parseSwitch("no", sw) && !sw,
+            "EncodeBatchOpt::parseSwitch must accept false values");
+    sw = true;
+    require(!EncodeBatchOpt::parseSwitch("", sw) && sw &&
+            !EncodeBatchOpt::parseSwitch("2", sw) && sw &&
+            !EncodeBatchOpt::parseSwitch("auto", sw) && sw &&
+            !EncodeBatchOpt::parseSwitch("invalid", sw) && sw,
+            "EncodeBatchOpt::parseSwitch must reject invalid strings without mutating out");
+
+    const std::array<const char*, 5> envCases = {nullptr, "", "0", "1", "invalid"};
+    const std::array<std::optional<bool>, 3> ovCases = {std::nullopt, false, true};
+    for(bool iniVal : {false, true}) {
+      for(const char* envVal : envCases) {
+        const bool expectedNoOv =
+          (envVal != nullptr && std::string_view(envVal) == "0") ? false :
+          (envVal != nullptr && std::string_view(envVal) == "1") ? true : iniVal;
+        for(const auto& ov : ovCases) {
+          EncodeBatchOpt::setBatchOverride(ov);
+          require(EncodeBatchOpt::resolveBatch(iniVal, envVal) == (ov.has_value() ? *ov : expectedNoOv),
+                  "EncodeBatchOpt::resolveBatch must enforce override > env > ini precedence");
+          EncodeBatchOpt::setProfileMarkersOverride(ov);
+          require(EncodeBatchOpt::resolveProfileMarkers(iniVal, envVal) == (ov.has_value() ? *ov : expectedNoOv),
+                  "EncodeBatchOpt::resolveProfileMarkers must enforce override > env > ini precedence");
+          }
+        }
+      }
+    EncodeBatchOpt::setBatchOverride(std::nullopt);
+    EncodeBatchOpt::setProfileMarkersOverride(std::nullopt);
+
+    EncodeBatchOpt::resetBatchEnabled();
+    EncodeBatchOpt::resetProfileMarkersEnabled();
+    require(EncodeBatchOpt::isBatchEnabled(true) && !EncodeBatchOpt::isBatchEnabled(false),
+            "isBatchEnabled(bool) must pass through settingsValue when override is nullopt");
+    require(EncodeBatchOpt::isProfileMarkersEnabled(true) && !EncodeBatchOpt::isProfileMarkersEnabled(false),
+            "isProfileMarkersEnabled(bool) must pass through settingsValue when override is nullopt");
+    EncodeBatchOpt::setBatchEnabled(false);
+    require(!EncodeBatchOpt::isBatchEnabled(), "isBatchEnabled() must return cached false");
+    EncodeBatchOpt::setBatchOverride(true);
+    require(EncodeBatchOpt::isBatchEnabled(false) && EncodeBatchOpt::isBatchEnabled(),
+            "setBatchOverride(true) must beat cached & settingsValue");
+    EncodeBatchOpt::setBatchOverride(std::nullopt);
+    EncodeBatchOpt::resetBatchEnabled();
+
+    EncodeBatchOpt::setProfileMarkersEnabled(true);
+    require(EncodeBatchOpt::isProfileMarkersEnabled(), "isProfileMarkersEnabled() must return cached true");
+    EncodeBatchOpt::setProfileMarkersOverride(false);
+    require(!EncodeBatchOpt::isProfileMarkersEnabled(true) && !EncodeBatchOpt::isProfileMarkersEnabled(),
+            "setProfileMarkersOverride(false) must beat cached & settingsValue");
+    EncodeBatchOpt::setProfileMarkersOverride(std::nullopt);
+    EncodeBatchOpt::resetProfileMarkersEnabled();
+
+    ::unsetenv("OPENGOTHIC_ENCODE_BATCH");
+    ::unsetenv("OPENGOTHIC_ENCODE_PROFILE_MARKERS");
+    {
+      platform::Options opt65(fx.root / "game");
+      bool fromEnv = true;
+      require(EncodeBatchOpt::envOrIniBatch(fromEnv) && !fromEnv, "encodeBatch default must be true");
+      require(!EncodeBatchOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv, "encodeProfileMarkers default must be false");
+
+      ::Settings::setS("INTERNAL", "encodeBatch", "0");
+      ::Settings::setS("INTERNAL", "encodeProfileMarkers", "1");
+      require(!EncodeBatchOpt::envOrIniBatch(fromEnv) && !fromEnv, "encodeBatch ini=0 must override default");
+      require(EncodeBatchOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv, "encodeProfileMarkers ini=1 must override default");
+
+      ::setenv("OPENGOTHIC_ENCODE_BATCH", "1", 1);
+      ::setenv("OPENGOTHIC_ENCODE_PROFILE_MARKERS", "0", 1);
+      require(EncodeBatchOpt::envOrIniBatch(fromEnv) && fromEnv, "OPENGOTHIC_ENCODE_BATCH env must override ini");
+      require(!EncodeBatchOpt::envOrIniProfileMarkers(fromEnv) && fromEnv,
+              "OPENGOTHIC_ENCODE_PROFILE_MARKERS env must override ini");
+
+      ::setenv("OPENGOTHIC_ENCODE_BATCH", "invalid", 1);
+      ::setenv("OPENGOTHIC_ENCODE_PROFILE_MARKERS", "invalid", 1);
+      require(!EncodeBatchOpt::envOrIniBatch(fromEnv) && !fromEnv,
+              "invalid OPENGOTHIC_ENCODE_BATCH env must fall back to ini");
+      require(EncodeBatchOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv,
+              "invalid OPENGOTHIC_ENCODE_PROFILE_MARKERS env must fall back to ini");
+
+      ::unsetenv("OPENGOTHIC_ENCODE_BATCH");
+      ::unsetenv("OPENGOTHIC_ENCODE_PROFILE_MARKERS");
+      ::Settings::setS("INTERNAL", "encodeBatch", "invalid");
+      ::Settings::setS("INTERNAL", "encodeProfileMarkers", "invalid");
+      require(EncodeBatchOpt::envOrIniBatch(fromEnv) && !fromEnv, "invalid encodeBatch ini must fall back to default true");
+      require(!EncodeBatchOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv,
+              "invalid encodeProfileMarkers ini must fall back to default false");
+    }
+
+    // PipeSortKey & effAlpha contracts.
+    require(EncodeBatchOpt::effAlpha(EncodeBatchOpt::AlphaSolid, true) == EncodeBatchOpt::AlphaGhost &&
+            EncodeBatchOpt::effAlpha(EncodeBatchOpt::AlphaTransparent, true) == EncodeBatchOpt::AlphaGhost &&
+            EncodeBatchOpt::effAlpha(EncodeBatchOpt::AlphaAlphaTest, false) == EncodeBatchOpt::AlphaAlphaTest,
+            "effAlpha must prioritize isGhost -> AlphaGhost");
+    require(EncodeBatchOpt::normalizeDrawType(EncodeBatchOpt::DrawTypeStatic) == EncodeBatchOpt::DrawTypeMovable &&
+            EncodeBatchOpt::normalizeDrawType(EncodeBatchOpt::DrawTypeLandscape) == EncodeBatchOpt::DrawTypeLandscape,
+            "normalizeDrawType must fold Static into Movable");
+
+    const uint32_t kStaticBl = EncodeBatchOpt::pipeSortKey(
+      EncodeBatchOpt::AlphaSolid, true, EncodeBatchOpt::normalizeDrawType(EncodeBatchOpt::DrawTypeStatic),
+      EncodeBatchOpt::BoughNone, false, false, false);
+    const uint32_t kMovableBl = EncodeBatchOpt::pipeSortKey(
+      EncodeBatchOpt::AlphaSolid, true, EncodeBatchOpt::normalizeDrawType(EncodeBatchOpt::DrawTypeMovable),
+      EncodeBatchOpt::BoughNone, false, false, false);
+    const uint32_t kMovableNonBl = EncodeBatchOpt::pipeSortKey(
+      EncodeBatchOpt::AlphaSolid, false, EncodeBatchOpt::normalizeDrawType(EncodeBatchOpt::DrawTypeMovable),
+      EncodeBatchOpt::BoughNone, false, false, false);
+    const uint32_t kGhostFromSolid = EncodeBatchOpt::pipeSortKey(
+      EncodeBatchOpt::effAlpha(EncodeBatchOpt::AlphaSolid, true), true, EncodeBatchOpt::DrawTypeMovable,
+      EncodeBatchOpt::BoughNone, false, false, false);
+    require(kStaticBl == kMovableBl, "Static and Movable with matching traits must share pipeSortKey");
+    require(kStaticBl < kMovableNonBl, "bindless pipeSortKey must sort before !bindless");
+    require((kGhostFromSolid >> 24u) == EncodeBatchOpt::AlphaGhost,
+            "pipeSortKey for ghosted Solid must carry AlphaGhost effective alpha");
+
+    // buildBakedDrawTable contract.
+    auto makeInput = [&](uint32_t cmdId, uint8_t alpha, uint8_t type, bool bindless, uint32_t bucketId,
+                         uint32_t key, uint32_t maxPayload, uintptr_t pMain, uintptr_t pShadow = 0,
+                         uintptr_t pVsm = 0, uintptr_t pHiZ = 0, uintptr_t pHistG = 0,
+                         uintptr_t pHistD = 0, uintptr_t pHistV = 0) {
+      EncodeBatchOpt::BakedDrawInput in {};
+      in.pMain           = pMain;
+      in.pShadow         = pShadow;
+      in.pVsm            = pVsm;
+      in.pHiZ            = pHiZ;
+      in.pHistoryGBuffer = pHistG;
+      in.pHistoryDepth   = pHistD;
+      in.pHistoryVerify  = pHistV;
+      in.cmdId           = cmdId;
+      in.firstPayload    = cmdId * 10u;
+      in.maxPayload      = maxPayload;
+      in.bucketId        = bindless ? 0xFFFFFFFFu : bucketId;
+      in.pipeSortKey     = key;
+      in.type            = type;
+      in.alpha           = alpha;
+      in.flags           = bindless ? EncodeBatchOpt::FlagBindless : 0u;
+      return in;
+      };
+
+    const std::vector<EncodeBatchOpt::BakedDrawInput> inputs = {
+      // Excluded everywhere because maxPayload == 0:
+      makeInput(0u, EncodeBatchOpt::AlphaSolid, EncodeBatchOpt::DrawTypeStatic, true, 0u, 100u, 0u,
+                0x1001u, 0x2001u, 0x3001u, 0x4001u, 0x5001u, 0x6001u, 0x7001u),
+      // Excluded from main/hiZ where pso == 0, included in shadow/vsm:
+      makeInput(1u, EncodeBatchOpt::AlphaSolid, EncodeBatchOpt::DrawTypeMovable, true, 0u, 110u, 4u,
+                0u, 0x2002u, 0x3002u, 0x4002u /*Movable excluded from HiZ!*/, 0x5002u, 0u, 0x7002u),
+      // !bindless Solid (bucket 5, then bucket 2) interleaved with bindless Solid:
+      makeInput(2u, EncodeBatchOpt::AlphaSolid, EncodeBatchOpt::DrawTypeStatic, false, 5u, 300u, 8u,
+                0x1003u, 0x2003u, 0x3003u, 0x4003u, 0x5003u, 0x6003u, 0x7003u),
+      makeInput(3u, EncodeBatchOpt::AlphaSolid, EncodeBatchOpt::DrawTypeLandscape, true, 0u, 200u, 6u,
+                0x1004u, 0x2004u, 0x3004u, 0x4004u, 0x5004u, 0x6004u, 0u),
+      makeInput(4u, EncodeBatchOpt::AlphaSolid, EncodeBatchOpt::DrawTypeStatic, false, 2u, 300u, 5u,
+                0x1005u, 0x2005u, 0x3005u, 0x4005u, 0x5005u, 0x6005u, 0x7005u),
+      makeInput(5u, EncodeBatchOpt::AlphaSolid, EncodeBatchOpt::DrawTypeStatic, true, 0u, 150u, 3u,
+                0x1006u, 0u, 0x3006u, 0x4006u, 0u, 0x6006u, 0x7006u),
+      // AlphaTest interleaved bindless + !bindless:
+      makeInput(6u, EncodeBatchOpt::AlphaAlphaTest, EncodeBatchOpt::DrawTypeStatic, false, 7u, 500u, 2u,
+                0x1007u, 0x2007u, 0x3007u, 0x4007u, 0x5007u, 0x6007u, 0x7007u),
+      makeInput(7u, EncodeBatchOpt::AlphaAlphaTest, EncodeBatchOpt::DrawTypeStatic, true, 0u, 400u, 9u,
+                0x1008u, 0x2008u, 0x3008u, 0x4008u, 0x5008u, 0x6008u, 0x7008u),
+      // Water, Multiply, Multiply2 (grouped by (!bindless, pipeSortKey, bucketId, cmdId)):
+      makeInput(8u,  EncodeBatchOpt::AlphaWater,     EncodeBatchOpt::DrawTypeStatic, false, 3u, 610u, 1u, 0x1009u, 0u, 0u, 0x4009u),
+      makeInput(9u,  EncodeBatchOpt::AlphaWater,     EncodeBatchOpt::DrawTypeStatic, true,  0u, 600u, 1u, 0x100Au),
+      makeInput(10u, EncodeBatchOpt::AlphaMultiply,  EncodeBatchOpt::DrawTypeStatic, false, 9u, 710u, 1u, 0x100Bu),
+      makeInput(11u, EncodeBatchOpt::AlphaMultiply,  EncodeBatchOpt::DrawTypeStatic, true,  0u, 700u, 1u, 0x100Cu),
+      makeInput(12u, EncodeBatchOpt::AlphaMultiply2, EncodeBatchOpt::DrawTypeStatic, false, 4u, 810u, 1u, 0x100Du),
+      makeInput(13u, EncodeBatchOpt::AlphaMultiply2, EncodeBatchOpt::DrawTypeStatic, true,  0u, 800u, 1u, 0x100Eu),
+      // Transparent, AdditiveLight, Ghost MUST strictly preserve relative cmdId order even when keys/bindless invert!
+      makeInput(14u, EncodeBatchOpt::AlphaTransparent,   EncodeBatchOpt::DrawTypeStatic, false, 9u, 999u, 1u, 0x100Fu),
+      makeInput(15u, EncodeBatchOpt::AlphaTransparent,   EncodeBatchOpt::DrawTypeStatic, true,  0u, 100u, 1u, 0x1010u),
+      makeInput(16u, EncodeBatchOpt::AlphaTransparent,   EncodeBatchOpt::DrawTypeStatic, false, 1u, 500u, 1u, 0x1011u),
+      makeInput(17u, EncodeBatchOpt::AlphaAdditiveLight, EncodeBatchOpt::DrawTypeStatic, false, 8u, 999u, 1u, 0x1012u),
+      makeInput(18u, EncodeBatchOpt::AlphaAdditiveLight, EncodeBatchOpt::DrawTypeStatic, true,  0u, 100u, 1u, 0x1013u),
+      makeInput(19u, EncodeBatchOpt::AlphaGhost,         EncodeBatchOpt::DrawTypeStatic, false, 6u, 999u, 1u, 0x1014u),
+      makeInput(20u, EncodeBatchOpt::AlphaGhost,         EncodeBatchOpt::DrawTypeStatic, true,  0u, 100u, 1u, 0x1015u),
+      };
+
+    const auto tblNoHist = EncodeBatchOpt::buildBakedDrawTable(inputs, false);
+    require(tblNoHist.historyDraws.empty(), "includeHistory=false must keep historyDraws empty");
+
+    const auto tbl = EncodeBatchOpt::buildBakedDrawTable(inputs, true);
+    for(const auto& e : tbl.vsmDraws)     require(e.maxPayload > 0u && e.psoId != 0, "vsmDraws excludes 0 payload/pso");
+    for(const auto& e : tbl.hiZDraws)     require(e.maxPayload > 0u && e.psoId != 0, "hiZDraws excludes 0 payload/pso");
+    for(const auto& e : tbl.shadowDraws)  require(e.maxPayload > 0u && e.psoId != 0, "shadowDraws excludes 0 payload/pso");
+    for(const auto& e : tbl.mainDraws)    require(e.maxPayload > 0u && e.psoId != 0, "mainDraws excludes 0 payload/pso");
+    for(const auto& e : tbl.historyDraws) require(e.maxPayload > 0u && e.psoId != 0, "historyDraws excludes 0 payload/pso");
+
+    auto checkSliceCmds = [&](const std::vector<EncodeBatchOpt::BakedDrawEntry>& vec, EncodeBatchOpt::BakedSlice sl,
+                              std::initializer_list<uint32_t> expected) {
+      std::vector<uint32_t> got;
+      for(uint32_t i = 0u; i < sl.count; ++i)
+        got.push_back(vec[sl.begin + i].cmdId);
+      require(got == std::vector<uint32_t>(expected), "BakedDrawTable slice cmdId ordering mismatch");
+      };
+    // Solid: bindless key 150 (5), bindless key 200 (3), !bindless key 300 bucket 2 (4), !bindless key 300 bucket 5 (2); cmd 0 & 1 excluded.
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaSolid],         {5u, 3u, 4u, 2u});
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaAlphaTest],     {7u, 6u});
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaWater],         {9u, 8u});
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaMultiply],      {11u, 10u});
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaMultiply2],     {13u, 12u});
+    // Order-preserving blended passes:
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaTransparent],   {14u, 15u, 16u});
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaAdditiveLight], {17u, 18u});
+    checkSliceCmds(tbl.mainDraws, tbl.mainSlices[EncodeBatchOpt::AlphaGhost],         {19u, 20u});
+
+    // HiZ: only Landscape/Static + Solid/AlphaTest (excludes cmd 0 maxPayload==0, cmd 1 Movable, cmd 8 Water).
+    {
+      std::vector<uint32_t> hiZCmds;
+      for(const auto& e : tbl.hiZDraws)
+        hiZCmds.push_back(e.cmdId);
+      require((hiZCmds == std::vector<uint32_t>{5u, 3u, 4u, 2u, 7u, 6u}),
+              "hiZDraws must filter to Landscape/Static Solid/AlphaTest and group cleanly");
+    }
+
+    // historySlices[3][2]: (HistoryGBuffer, HistoryDepth, HistoryDepthVerify) x (Solid, AlphaTest).
+    checkSliceCmds(tbl.historyDraws, tbl.historySlices[0][0], {1u, 3u, 4u, 2u}); // GBuffer Solid (cmd 5 has pHistG==0)
+    checkSliceCmds(tbl.historyDraws, tbl.historySlices[0][1], {7u, 6u});         // GBuffer AlphaTest
+    checkSliceCmds(tbl.historyDraws, tbl.historySlices[1][0], {5u, 3u, 4u, 2u}); // Depth Solid (cmd 1 has pHistD==0)
+    checkSliceCmds(tbl.historyDraws, tbl.historySlices[1][1], {7u, 6u});         // Depth AlphaTest
+    checkSliceCmds(tbl.historyDraws, tbl.historySlices[2][0], {1u, 5u, 4u, 2u}); // Verify Solid (cmd 3 has pHistV==0)
+    checkSliceCmds(tbl.historyDraws, tbl.historySlices[2][1], {7u, 6u});         // Verify AlphaTest
+
+    // DrawBindStateModel !bindless <-> bindless transition & pipeline dedup contract.
+    {
+      EncodeBatchOpt::DrawBindStateModel st;
+      require(st.bindPipeline(0x100u) && !st.bindPipeline(0x100u) && st.bindPipeline(0x200u) && st.bindPipeline(0u),
+              "DrawBindStateModel::bindPipeline must deduplicate non-zero pipelines only");
+
+      st.bindlessGeoBound = true;
+      st.bindlessTexBound = true;
+      st.bindlessMapsBound = true;
+      st.enterBindfull();
+      require(!st.bindlessGeoBound && !st.bindlessTexBound && !st.bindlessMapsBound,
+              "entering !bindless must reset all bindless bound flags");
+
+      require(st.bindBucketGeo(7u) && !st.bindBucketGeo(7u) && st.bindBucketGeo(8u),
+              "bindBucketGeo must deduplicate consecutive identical bucketId");
+      require(st.bindDiffuse(0xAAu) && !st.bindDiffuse(0xAAu) && st.bindDiffuse(0u) && st.bindDiffuse(0xAAu),
+              "bindDiffuse must deduplicate identical non-zero textures");
+      require(st.bindSampler(false) && !st.bindSampler(false) && st.bindSampler(true),
+              "bindSampler must deduplicate matching shadow/main sampler state");
+
+      st.enterBindless();
+      require(st.boundBucketId == 0xFFFFFFFFu && st.boundDiffuseId == 0u && st.boundSamplerIsShadow == -1,
+              "entering bindless must reset !bindless bucket/diffuse/sampler cache");
+      require(st.bindBucketGeo(8u) && st.bindDiffuse(0xAAu) && st.bindSampler(true),
+              "returning to !bindless after bindless must rebind bucket, diffuse, and sampler");
+
+      st.markWaterfallBound();
+      st.markTreePoseBound();
+      require(st.treePoseBound && !st.landscapeBound && !st.bindlessMorphBound,
+              "markTreePoseBound must clear aliased slots");
+      st.markLandscapeBound();
+      require(st.landscapeBound && !st.waterfallBound && !st.treePoseBound,
+              "markLandscapeBound must clear waterfallBound and treePoseBound");
+      st.bindlessMapsBound = true;
+      st.riverBound = true;
+      st.markBindfullMapsBound();
+      require(!st.bindlessMapsBound && !st.riverBound,
+              "markBindfullMapsBound must clear bindlessMapsBound and aliased riverBound");
+    }
+
+    // PfxPassMask & PfxBindStateModel / evaluatePfxBind contract.
+    {
+      using M = EncodeBatchOpt::PfxPassMask;
+      M mask = M::None;
+      require(!EncodeBatchOpt::hasPfxPass(mask, M::Gbuf) && !EncodeBatchOpt::hasPfxPass(mask, M::Translucent),
+              "empty PfxPassMask must report no active passes");
+      mask |= M::Gbuf;
+      mask |= M::Haze;
+      require(EncodeBatchOpt::hasPfxPass(mask, M::Gbuf) && EncodeBatchOpt::hasPfxPass(mask, M::Haze) &&
+              !EncodeBatchOpt::hasPfxPass(mask, M::Multiply),
+              "PfxPassMask bitwise flags must isolate active passes cleanly");
+
+      EncodeBatchOpt::PfxBindStateModel pst;
+      const auto s1 = EncodeBatchOpt::evaluatePfxBind(pst, 0x11u, EncodeBatchOpt::AlphaSolid, true, false, 1u, false);
+      require(s1.bindCommon && s1.bindDiffuse && s1.bindSampler && s1.bindPso && s1.bindPfx && !s1.pushData &&
+              !s1.bindShadow && !s1.bindSceneClr && !s1.bindGDepthMirror && !s1.bindGDepthClamp && !s1.bindFog,
+              "first PFX Solid draw must bind common/diffuse/sampler/pso/L_Pfx");
+
+      const auto s2 = EncodeBatchOpt::evaluatePfxBind(pst, 0x11u, EncodeBatchOpt::AlphaSolid, true, false, 1u, false);
+      require(!s2.bindCommon && !s2.bindDiffuse && !s2.bindSampler && !s2.bindPso && s2.bindPfx && !s2.pushData,
+              "second identical PFX Solid draw must skip common/diffuse/sampler/pso while ALWAYS binding L_Pfx");
+
+      const auto sSh = EncodeBatchOpt::evaluatePfxBind(pst, 0x22u, EncodeBatchOpt::AlphaAlphaTest, false, true, 1u, false);
+      require(!sSh.bindDiffuse && sSh.bindSampler && sSh.bindPso && sSh.bindPfx && !sSh.pushData,
+              "shadow AlphaTest draw must switch sampler while reusing identical diffuseId");
+
+      const auto sGh1 = EncodeBatchOpt::evaluatePfxBind(pst, 0x33u, EncodeBatchOpt::AlphaGhost, true, false, 2u, false);
+      require(sGh1.bindSceneClr && pst.sceneClrKind == 1u && sGh1.bindGDepthMirror && !sGh1.bindGDepthClamp &&
+              sGh1.bindFog && sGh1.bindDiffuse && sGh1.bindSampler && sGh1.bindPso && sGh1.bindPfx && sGh1.pushData,
+              "PFX Ghost non-haze must bind sceneColor (slot 12), GDepth MirroredRepeat, fog, L_Pfx, and pushData");
+
+      const auto sGh2 = EncodeBatchOpt::evaluatePfxBind(pst, 0x33u, EncodeBatchOpt::AlphaGhost, true, false, 2u, false);
+      require(!sGh2.bindSceneClr && !sGh2.bindGDepthMirror && !sGh2.bindFog && !sGh2.bindDiffuse && !sGh2.bindPso &&
+              sGh2.bindPfx && sGh2.pushData,
+              "repeated PFX Ghost must never cache L_Pfx or pushData");
+
+      const auto sHz = EncodeBatchOpt::evaluatePfxBind(pst, 0x34u, EncodeBatchOpt::AlphaGhost, true, false, 2u, true);
+      require(sHz.bindSceneClr && pst.sceneClrKind == 2u && !sHz.bindGDepthMirror && sHz.bindPso && sHz.bindPfx && sHz.pushData,
+              "PFX Haze must switch slot 12 from sceneColor (1) to sceneHaze (2)");
+
+      const auto sGh3 = EncodeBatchOpt::evaluatePfxBind(pst, 0x33u, EncodeBatchOpt::AlphaGhost, true, false, 2u, false);
+      require(sGh3.bindSceneClr && pst.sceneClrKind == 1u && sGh3.bindPfx && sGh3.pushData,
+              "returning from PFX Haze to Ghost must rebind sceneColor on slot 12");
+
+      const auto sTr = EncodeBatchOpt::evaluatePfxBind(pst, 0x44u, EncodeBatchOpt::AlphaTransparent, true, false, 3u, false);
+      require(sTr.bindShadow && sTr.bindGDepthClamp && !sTr.bindGDepthMirror && pst.gDepthClampKind == 2u &&
+              !sTr.bindFog && sTr.bindDiffuse && sTr.bindPso && sTr.bindPfx && sTr.pushData,
+              "PFX Transparent after Ghost must switch L_GDepth to ClampToEdge and bind shadow");
+
+      const auto sAdd = EncodeBatchOpt::evaluatePfxBind(pst, 0x55u, EncodeBatchOpt::AlphaAdditiveLight, true, false, 3u, false);
+      require(!sAdd.bindGDepthClamp && !sAdd.bindShadow && !sAdd.bindDiffuse && sAdd.bindPso && sAdd.bindPfx && sAdd.pushData,
+              "PFX AdditiveLight after Transparent reuses ClampToEdge GDepth and diffuseId while keeping L_Pfx + pushData");
+
+      const auto sGh4 = EncodeBatchOpt::evaluatePfxBind(pst, 0x33u, EncodeBatchOpt::AlphaGhost, true, false, 0u, false);
+      require(sGh4.bindGDepthMirror && pst.gDepthClampKind == 1u && sGh4.bindDiffuse && sGh4.bindPfx && sGh4.pushData,
+              "returning to Ghost after Transparent/AdditiveLight must rebind L_GDepth MirroredRepeat and zero diffuseId");
+    }
+  }
+
+  // 11. Stage 6.5b ClusterPagePool assetPageRanges_ upper_bound lookup & 64-bit feedback word scan contracts.
+  {
+    // 11a. assetPageRanges_ std::upper_bound lookup edge cases (0-page asset, unregistered hole, valid pages) vs linear scan.
+    struct MockAsset {
+      bool     alive           = false;
+      uint32_t pageTableOffset = 0u;
+      uint32_t pageCount       = 0u;
+      };
+    struct MockRange {
+      uint32_t globalEnd = 0u;
+      uint32_t assetId   = 0u;
+      };
+    std::vector<MockAsset> assets;
+    std::vector<MockRange> ranges;
+    uint32_t nextOffset = 0u;
+    auto regMock = [&](uint32_t pageCount) -> uint32_t {
+      const uint32_t id = uint32_t(assets.size());
+      assets.push_back({true, nextOffset, pageCount});
+      if(pageCount > 0u)
+        ranges.push_back({nextOffset + pageCount, id});
+      nextOffset += pageCount;
+      return id;
+      };
+    auto unregMock = [&](uint32_t id) {
+      if(id < assets.size())
+        assets[id].alive = false;
+      };
+
+    auto lookupLinear = [&](uint32_t gid, uint32_t& outLocal) -> const MockAsset* {
+      for(const auto& a : assets) {
+        if(!a.alive)
+          continue;
+        if(gid >= a.pageTableOffset && gid < a.pageTableOffset + a.pageCount) {
+          outLocal = gid - a.pageTableOffset;
+          return &a;
+          }
+        }
+      return nullptr;
+      };
+    auto lookupUpperBound = [&](uint32_t gid, uint32_t& outLocal) -> const MockAsset* {
+      const auto it = std::upper_bound(ranges.begin(), ranges.end(), gid,
+                                       [](uint32_t val, const MockRange& r) { return val < r.globalEnd; });
+      if(it == ranges.end())
+        return nullptr;
+      const auto& a = assets[it->assetId];
+      if(!a.alive || gid < a.pageTableOffset)
+        return nullptr;
+      outLocal = gid - a.pageTableOffset;
+      return &a;
+      };
+
+    // Empty ranges + 0-page-only registration must cleanly return nullptr.
+    {
+      uint32_t lLin = 0u, lUb = 0u;
+      require(lookupUpperBound(0u, lUb) == nullptr && lookupLinear(0u, lLin) == nullptr,
+              "empty assetPageRanges_ must return nullptr");
+      (void)regMock(0u); // 0-page asset only
+      require(ranges.empty() && lookupUpperBound(0u, lUb) == nullptr && lookupLinear(0u, lLin) == nullptr,
+              "0-page asset must be skipped from assetPageRanges_ and return nullptr");
+    }
+
+    const uint32_t a0 = regMock(3u); // [0..3)
+    const uint32_t a1 = regMock(0u); // 0-page at offset 3
+    const uint32_t a2 = regMock(4u); // [3..7) -> will unregister (hole)
+    const uint32_t a3 = regMock(2u); // [7..9)
+    const uint32_t a4 = regMock(0u); // 0-page at offset 9
+    const uint32_t a5 = regMock(1u); // [9..10)
+    const uint32_t a6 = regMock(3u); // [10..13) -> will unregister (trailing hole)
+    (void)a1; (void)a4;
+    unregMock(a2);
+    unregMock(a6);
+
+    for(uint32_t gid : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 64u, 0xFFFFFFFFu}) {
+      uint32_t locLin = 0xDEADu, locUb = 0xBEEFu;
+      const auto* rLin = lookupLinear(gid, locLin);
+      const auto* rUb  = lookupUpperBound(gid, locUb);
+      require(rUb == rLin, "assetPageRanges_ upper_bound must match linear scan across 0-page assets and unregistered holes");
+      if(rLin != nullptr)
+        require(locUb == locLin, "local page offset from upper_bound must match linear scan");
+      if(gid < 3u)
+        require(rUb == &assets[a0] && locUb == gid, "gid [0..2] must resolve to asset 0");
+      else if(gid < 7u)
+        require(rUb == nullptr, "unregistered hole [3..6] must return nullptr, never match asset 3");
+      else if(gid < 9u)
+        require(rUb == &assets[a3] && locUb == gid - 7u, "gid [7..8] must resolve to asset 3");
+      else if(gid == 9u)
+        require(rUb == &assets[a5] && locUb == 0u, "gid 9 after 0-page asset 4 must resolve to asset 5");
+      else
+        require(rUb == nullptr, "trailing unregistered hole / out-of-bounds gid must return nullptr");
+      }
+
+    // Real ClusterPagePool 0-page asset registration + release must keep stats clean.
+    {
+      auto& pool = ClusterPagePool::inst();
+      const auto before = pool.stats();
+      MeshClusterLod::PagedMetadata emptyMeta;
+      emptyMeta.clusterCount = 0u;
+      auto hZero = pool.registerAsset(std::move(emptyMeta), {});
+      require(hZero != nullptr && hZero->pageCount == 0u,
+              "ClusterPagePool::registerAsset must handle 0-page metadata cleanly");
+      const auto after = pool.stats();
+      require(after.residentPages == before.residentPages && after.rootPages == before.rootPages,
+              "0-page asset registration must not alter resident/root page counts");
+    }
+
+    // 11b. 64-bit word scan parity over feedback buffer with odd readCount tail.
+    {
+      auto runScanCompare = [&](const std::vector<uint32_t>& words, const std::vector<bool>& resident) {
+        std::vector<uint32_t> touchScalar, touchChunked;
+        std::vector<std::pair<uint32_t, uint32_t>> reqScalar, reqChunked;
+
+        auto proc = [&](uint32_t gid, uint32_t w,
+                        std::vector<uint32_t>& touches, std::vector<std::pair<uint32_t, uint32_t>>& reqs) {
+          if((w & 0x80000000u) != 0u)
+            touches.push_back(gid);
+          const uint32_t prio = w & 0x7FFFFFFFu;
+          if(prio > 0u && (gid >= resident.size() || !resident[gid]))
+            reqs.emplace_back(prio, gid);
+          };
+
+        const uint32_t readCount = uint32_t(words.size());
+        for(uint32_t gid = 0u; gid < readCount; ++gid) {
+          const uint32_t w = words[gid];
+          if(w != 0u)
+            proc(gid, w, touchScalar, reqScalar);
+          }
+
+        uint32_t gid = 0u;
+        for(; gid + 1u < readCount; gid += 2u) {
+          uint64_t w64 = 0u;
+          std::memcpy(&w64, &words[gid], sizeof(w64));
+          if(w64 == 0u)
+            continue;
+          if(words[gid] != 0u)
+            proc(gid, words[gid], touchChunked, reqChunked);
+          if(words[gid + 1u] != 0u)
+            proc(gid + 1u, words[gid + 1u], touchChunked, reqChunked);
+          }
+        for(; gid < readCount; ++gid) {
+          const uint32_t w = words[gid];
+          if(w != 0u)
+            proc(gid, w, touchChunked, reqChunked);
+          }
+
+        require(touchChunked == touchScalar && reqChunked == reqScalar,
+                "64-bit chunked feedback scan with odd tail must match scalar scan bit-for-bit");
+        };
+
+      for(uint32_t n : {0u, 1u, 2u, 3u, 4u, 7u, 8u, 13u, 15u}) {
+        // Case A: all zero
+        runScanCompare(std::vector<uint32_t>(n, 0u), std::vector<bool>(n, false));
+        // Case B: only odd tail non-zero (touch + prio)
+        if(n > 0u) {
+          std::vector<uint32_t> tailOnly(n, 0u);
+          tailOnly[n - 1u] = 0x8000002Au;
+          runScanCompare(tailOnly, std::vector<bool>(n, false));
+          }
+        // Case C: mixed low-only, high-only, both-words, touch-only, resident, and odd tail
+        std::vector<uint32_t> mixed(n, 0u);
+        std::vector<bool>     res(n, false);
+        for(uint32_t i = 0u; i < n; ++i) {
+          res[i] = (i % 5u == 0u);
+          if(i % 4u == 1u)
+            mixed[i] = 0x80000000u; // touch only (prio=0)
+          else if(i % 3u == 2u || i + 1u == n)
+            mixed[i] = ((i & 1u) ? 0x80000000u : 0u) | (100u + i);
+          }
+        runScanCompare(mixed, res);
+        }
+    }
   }
   }
 
@@ -4731,6 +5281,706 @@ void runGpuTest(const Fixture& fx) {
 
         std::cout << "GPU Stage 6.4c Update globals batching (5x UBO 0-bit parity + visClear n=13): OK\n";
       }
+    }
+
+    // Stage 6.5 GPU contract: OPENGOTHIC_ENCODE_BATCH=1 vs 0 exact pixel parity (MAE = 0, max = 0)
+    // across mixed DrawCommands (bindless + !bindless frameAni, Solid/AlphaTest/Water/Multiply/
+    // Transparent/AdditiveLight/Ghost, VisBuffer=0, VisBuffer=1, VSM) AND 5-pass PfxObjects.
+    {
+      struct Stage65Guard {
+        int savedTaa = 1;
+        ~Stage65Guard() {
+          EncodeBatchOpt::setBatchOverride(std::nullopt);
+          VisBuffer::setEnabledOverride(std::nullopt);
+          Displacement::setEnabled(false);
+          ::Settings::setI("INTERNAL", "taa", savedTaa);
+          }
+        } guard65{::Settings::getI("INTERNAL", "taa")};
+
+      const auto* texWood   = Resources::loadMaterialAlbedo("OWN_IMPOSTOR_WOOD.TGA");
+      const auto* texAtest  = Resources::loadMaterialAlbedo("OWN_ATEST_1S_MAT.TGA");
+      const auto* texNeedle = Resources::loadMaterialAlbedo("OWN_TREE_NEEDLES.TGA");
+      const auto* texStone  = Resources::loadMaterialAlbedo("OWN_DISP_STONE.TGA");
+      require(texWood != nullptr && texAtest != nullptr && texNeedle != nullptr && texStone != nullptr,
+              "Stage 6.5 fixture textures must load");
+
+      auto makeQuadMesh = [&](const Material& mat, float x0, float y0, float x1, float y1, float z,
+                              bool horizontal = false) -> std::unique_ptr<ProtoMesh> {
+        std::vector<Resources::Vertex> v(4);
+        if(!horizontal) {
+          v[0] = {{x0, y0, z}, {0.f, 0.f, 1.f}, {0.f, 1.f}, 0xFFFFFFFFu};
+          v[1] = {{x1, y0, z}, {0.f, 0.f, 1.f}, {1.f, 1.f}, 0xFFFFFFFFu};
+          v[2] = {{x1, y1, z}, {0.f, 0.f, 1.f}, {1.f, 0.f}, 0xFFFFFFFFu};
+          v[3] = {{x0, y1, z}, {0.f, 0.f, 1.f}, {0.f, 0.f}, 0xFFFFFFFFu};
+          } else {
+          v[0] = {{x0, y0, z - 45.f}, {0.f, 1.f, 0.f}, {0.f, 0.f}, 0xFFFFFFFFu};
+          v[1] = {{x1, y0, z - 45.f}, {0.f, 1.f, 0.f}, {1.f, 0.f}, 0xFFFFFFFFu};
+          v[2] = {{x1, y0, z + 45.f}, {0.f, 1.f, 0.f}, {1.f, 1.f}, 0xFFFFFFFFu};
+          v[3] = {{x0, y0, z + 45.f}, {0.f, 1.f, 0.f}, {0.f, 1.f}, 0xFFFFFFFFu};
+          }
+        std::vector<uint32_t> ind = horizontal
+          ? std::vector<uint32_t>{0u, 1u, 2u, 0u, 2u, 3u}
+          : std::vector<uint32_t>{0u, 2u, 1u, 0u, 3u, 2u};
+        return std::make_unique<ProtoMesh>(mat, std::move(v), std::move(ind));
+        };
+
+      std::vector<std::unique_ptr<ProtoMesh>> protoMeshes;
+      auto makeMat = [&](Material::AlphaFunc a, const Tempest::Texture2d* t, bool frameAni, bool ghost) {
+        Material m;
+        m.alpha   = a;
+        m.tex     = t;
+        m.isGhost = ghost;
+        if(frameAni) {
+          m.frames = {t, texNeedle};
+          m.texAniFPSInv = 250u;
+          }
+        return m;
+        };
+
+      // Build mixed bindless + !bindless ProtoMeshes spanning all alpha buckets & ordering cases.
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Solid, texWood, true, false),   -95.f,  40.f, -35.f, 125.f,  15.f)); // !bindless Solid
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::AlphaTest, texAtest, true, false), 35.f,  40.f,  95.f, 125.f,  15.f)); // !bindless AlphaTest
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Solid, texStone, false, false), -95.f, 130.f, -35.f, 185.f,  20.f)); // bindless Movable Solid
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Water, texWood, false, false),  -85.f,  25.f,  85.f,  25.f,  25.f, true)); // Water
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Multiply, texWood, false, false), -35.f, 55.f, 35.f, 120.f, 30.f)); // Multiply
+      // Overlapping Transparent quads (must preserve exact cmdId draw order, plus !bindless transition):
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Transparent, texAtest, false, false),  -30.f, 50.f, 30.f, 130.f, 35.f));
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Transparent, texNeedle, false, false), -15.f, 60.f, 45.f, 140.f, 45.f));
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Transparent, texAtest, true, false),   -45.f, 65.f, 15.f, 145.f, 55.f));
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::AdditiveLight, texNeedle, false, false), 30.f, 120.f, 85.f, 175.f, 60.f));
+      protoMeshes.push_back(makeQuadMesh(makeMat(Material::Solid, texWood, false, false),        -35.f, 125.f, 25.f, 180.f, 65.f)); // will call setAsGhost(true) -> AlphaGhost
+
+      WorldView batchView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "ENCODE_BATCH.ZEN");
+      std::vector<MeshObjects::Mesh> sceneItems;
+      sceneItems.push_back(batchView.addStaticView("OWN_PROP.3DS"));
+      sceneItems.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+      sceneItems.push_back(batchView.addStaticView("OWN_ATEST_1S.3DS"));
+      {
+        Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+        m.translate(-25.f, 0.f, -20.f);
+        sceneItems.back().setObjMatrix(m);
+      }
+      sceneItems.push_back(batchView.addStaticView("OWN_ATEST_2S.3DS"));
+      {
+        Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+        m.translate(25.f, 0.f, -20.f);
+        sceneItems.back().setObjMatrix(m);
+      }
+      sceneItems.push_back(batchView.addStaticView("OWN_STANDALONE.3DS"));
+      {
+        Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+        m.translate(0.f, 0.f, -40.f);
+        sceneItems.back().setObjMatrix(m);
+      }
+
+      for(size_t i = 0u; i < protoMeshes.size(); ++i) {
+        if(i == 2u)
+          sceneItems.push_back(batchView.addView(protoMeshes[i].get(), 0)); // Movable
+        else
+          sceneItems.push_back(batchView.addStaticView(protoMeshes[i].get(), true));
+        sceneItems.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        if(i == 9u)
+          sceneItems.back().setAsGhost(true);
+        }
+
+      services.game.view = &batchView;
+      const int64_t savedTime65  = services.game.time;
+      const uint64_t savedTicks65 = services.game.ticks;
+
+      auto captureEncodeScene = [&](bool batchOn, bool visOn, bool useVsm) -> Tempest::Pixmap {
+        EncodeBatchOpt::setBatchOverride(batchOn);
+        VisBuffer::setEnabledOverride(visOn);
+        Displacement::setEnabled(false);
+        const bool toggledVsm = useVsm && Shaders::isVsmSupported();
+        if(toggledVsm)
+          GameServices::inst().toggleVsm();
+        camera.setPosition({0.f, 110.f, 360.f});
+        camera.setAngles({0.f, -90.f});
+        services.game.time  = 12 * 3600 * 1000;
+        services.game.ticks = 42000u;
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 4; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = 42000u + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, batchView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        if(toggledVsm)
+          GameServices::inst().toggleVsm();
+        device.waitIdle();
+        return pix;
+        };
+
+      // Warm up .clod streaming pages so batch=1 and batch=0 compare the identical resident LOD cut.
+      (void)captureEncodeScene(false, true, false);
+      ::usleep(30000);
+
+      const auto visOffBatchOff = captureEncodeScene(false, false, false);
+      const auto visOffBatchOn  = captureEncodeScene(true,  false, false);
+      const auto visOnBatchOff  = captureEncodeScene(false, true,  false);
+      const auto visOnBatchOn   = captureEncodeScene(true,  true,  false);
+
+      int maxVisOff = 0, maxVisOn = 0, maxVsm = 0;
+      const double maeVisOff = imageMae(visOffBatchOn, visOffBatchOff, 0, 0, 256, 256, maxVisOff);
+      const double maeVisOn  = imageMae(visOnBatchOn,  visOnBatchOff,  0, 0, 256, 256, maxVisOn);
+      double maeVsm = 0.0;
+      if(Shaders::isVsmSupported()) {
+        const auto vsmBatchOn  = captureEncodeScene(true,  true, true);
+        const auto vsmBatchOff = captureEncodeScene(false, true, true);
+        maeVsm = imageMae(vsmBatchOn, vsmBatchOff, 0, 0, 256, 256, maxVsm);
+        }
+
+      auto woodPixCount65 = [](const Tempest::Pixmap& p, uint32_t lo, uint32_t hi) {
+        const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+        int count = 0;
+        for(uint32_t y = lo; y < hi; ++y)
+          for(uint32_t x = lo; x < hi; ++x) {
+            const size_t o = (size_t(y) * p.w() + x) * 4u;
+            if(int(d[o + 0]) > int(d[o + 2]) + 15)
+              ++count;
+            }
+        return count;
+        };
+      const int visOffWood = woodPixCount65(visOffBatchOn, 0, 256);
+      const int visOnGreen = greenExcess(visOnBatchOn, 0, 256);
+      std::cout << "GPU Stage 6.5 Renderer encodeBatch parity: wood=" << visOffWood << " green=" << visOnGreen
+                << " visOffMae=" << maeVisOff << " (max=" << maxVisOff << ")"
+                << " visOnMae=" << maeVisOn << " (max=" << maxVisOn << ")"
+                << " vsmMae=" << maeVsm << " (max=" << maxVsm << ")\n";
+      require(visOffWood > 500 && visOnGreen > 200,
+              "Stage 6.5 parity scene must visibly render opaque, alpha-tested, and blended geometry");
+      require(maeVisOff == 0.0 && maxVisOff == 0 &&
+              maeVisOn == 0.0  && maxVisOn == 0 &&
+              maeVsm == 0.0    && maxVsm == 0,
+              "OPENGOTHIC_ENCODE_BATCH=1 must match legacy =0 with exact MAE=0, max=0 across VisBuffer=0/1 and VSM");
+
+      // Part B: Direct 5-pass PfxObjects GPU parity (drawGBuffer, drawShadow, drawMultiply, drawTranslucent, drawHaze),
+      // exercising L_Diffuse dedup, slot 12 (sceneColor vs sceneHaze), L_GDepth wrap transitions, and L_Pfx/pushData.
+      {
+        constexpr uint32_t PW = 64u, PH = 64u;
+        Camera pfxCam;
+        pfxCam.setViewport(PW, PH);
+        pfxCam.setPosition({0.f, 50.f, 220.f});
+        pfxCam.setAngles({0.f, -90.f});
+
+        SceneGlobals pfxScene;
+        auto pfxZ   = device.zbuffer(Tempest::TextureFormat::Depth32F, PW, PH);
+        auto pfxSh0 = device.zbuffer(Tempest::TextureFormat::Depth16,  PW, PH);
+        auto pfxSh1 = device.zbuffer(Tempest::TextureFormat::Depth16,  PW, PH);
+        const Tempest::Texture2d* shPtrs[Resources::ShadowLayers] = {
+          &Tempest::textureCast<const Tempest::Texture2d&>(pfxSh0),
+          &Tempest::textureCast<const Tempest::Texture2d&>(pfxSh1),
+          };
+        pfxScene.setShadowMap(shPtrs);
+
+        Tempest::Pixmap clrPm(PW, PH, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap hazePm(PW, PH, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap depthPm(PW, PH, Tempest::TextureFormat::R32F);
+        {
+          auto* c = static_cast<uint8_t*>(clrPm.data());
+          auto* h = static_cast<uint8_t*>(hazePm.data());
+          auto* d = static_cast<float*>(depthPm.data());
+          for(size_t i = 0u; i < size_t(PW) * PH; ++i) {
+            c[i * 4u + 0] = 40u;  c[i * 4u + 1] = 120u; c[i * 4u + 2] = 160u; c[i * 4u + 3] = 255u;
+            h[i * 4u + 0] = 220u; h[i * 4u + 1] = 110u; h[i * 4u + 2] = 30u;  h[i * 4u + 3] = 255u;
+            d[i]          = 0.90f;
+            }
+        }
+        const auto clrTex   = device.texture(clrPm, false);
+        const auto hazeTex  = device.texture(hazePm, false);
+        const auto depthTex = device.texture(depthPm, false);
+        pfxScene.sceneColor = &clrTex;
+        pfxScene.sceneHaze  = &hazeTex;
+        pfxScene.sceneDepth = &depthTex;
+
+        std::array<Tempest::Matrix4x4, Resources::ShadowLayers> shMats;
+        for(auto& m : shMats)
+          m = pfxCam.viewProj();
+        pfxScene.setResolution(PW, PH);
+        pfxScene.setViewProject(pfxCam.view(), pfxCam.projective(), pfxCam.zNear(), pfxCam.zFar(), shMats.data());
+        pfxScene.setTime(45000u);
+        pfxScene.commitUbo(0u);
+
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            pfxScene.prepareGlobals(enc, 0u);
+          }
+          device.submit(cmd).wait();
+        }
+
+        VisualObjects pfxVis(pfxScene, {Tempest::Vec3{-500, -500, -500}, Tempest::Vec3{500, 500, 500}});
+        PfxObjects    pfx(batchView, pfxScene, pfxVis);
+
+        auto makeDecalFx = [&](const char* name, Material::AlphaFunc alpha, const Tempest::Texture2d* tex,
+                               float hazeShift = 0.f) {
+          asset::VirtualObject vob;
+          auto vis = std::make_shared<asset::VisualDecal>();
+          vis->name      = name;
+          vis->dimension = {45.f, 45.f};
+          vob.visual     = vis;
+          Material m;
+          m.alpha = alpha;
+          m.tex   = tex;
+          auto fxDecl = std::make_unique<ParticleFx>(m, vob);
+          fxDecl->hazeShift = hazeShift;
+          return fxDecl;
+          };
+
+        std::vector<std::unique_ptr<ParticleFx>> fxDecls;
+        fxDecls.push_back(makeDecalFx("PFX_AT_A",   Material::AlphaTest,     texAtest));
+        fxDecls.push_back(makeDecalFx("PFX_AT_B",   Material::AlphaTest,     texAtest)); // same tex -> L_Diffuse dedup
+        fxDecls.push_back(makeDecalFx("PFX_AT_C",   Material::AlphaTest,     texNeedle));
+        fxDecls.push_back(makeDecalFx("PFX_MUL_A",  Material::Multiply,      texWood));
+        fxDecls.push_back(makeDecalFx("PFX_TR_A",   Material::Transparent,   texAtest));
+        fxDecls.push_back(makeDecalFx("PFX_TR_B",   Material::Transparent,   texNeedle));
+        fxDecls.push_back(makeDecalFx("PFX_ADD_A",  Material::AdditiveLight, texNeedle));
+        fxDecls.push_back(makeDecalFx("PFX_GHOST",  Material::Ghost,         texWood));
+        fxDecls.push_back(makeDecalFx("PFX_HAZE",   Material::Ghost,         texWood, 0.05f));
+
+        const std::array<Tempest::Vec3, 9> positions = {{
+          {-28.f, 50.f, 0.f}, {0.f, 50.f, -5.f}, {28.f, 50.f, 0.f},
+          {-20.f, 35.f, 10.f}, {-10.f, 50.f, 20.f}, {10.f, 50.f, 25.f},
+          {22.f, 65.f, 30.f}, {-22.f, 65.f, 35.f}, {0.f, 50.f, 40.f},
+          }};
+        std::vector<PfxSlot> slots;
+        slots.reserve(fxDecls.size());
+        for(size_t i = 0u; i < fxDecls.size(); ++i) {
+          slots.emplace_back(pfx, fxDecls[i].get());
+          slots.back().setPosition(positions[i]);
+          slots.back().setLooped(true);
+          slots.back().setActive(true);
+          }
+
+        pfx.tick(50000u);
+        pfx.tick(50016u);
+        pfx.preFrameUpdate(0u);
+
+        EncodeBatchOpt::setBatchOverride(true);
+        require(pfx.hasHaze(0u), "Stage 6.5 PfxObjects must report active haze when batch=1");
+        EncodeBatchOpt::setBatchOverride(false);
+        require(pfx.hasHaze(0u), "Stage 6.5 PfxObjects must report active haze when batch=0");
+
+        auto gbufDiff  = device.attachment(Tempest::TextureFormat::RGBA8, PW, PH);
+        auto gbufNorm  = device.attachment(Tempest::TextureFormat::R32U,  PW, PH);
+        auto gbufOrm   = device.attachment(Tempest::TextureFormat::RGBA8, PW, PH);
+        const bool rg16f = device.properties().hasAttachFormat(Tempest::TextureFormat::RG16F);
+        auto gbufMot   = device.attachment(rg16f ? Tempest::TextureFormat::RG16F : Tempest::TextureFormat::RGBA16F, PW, PH);
+        auto sceneLin  = device.attachment(Tempest::TextureFormat::R11G11B10UF, PW, PH);
+        auto reactive  = device.attachment(Tempest::TextureFormat::R8, PW, PH);
+        auto sceneOut8 = device.attachment(Tempest::TextureFormat::RGBA8, PW, PH);
+
+        struct PfxCapture {
+          Tempest::Pixmap gbufDiff;
+          Tempest::Pixmap reactive;
+          Tempest::Pixmap sceneRgb;
+          };
+
+        auto runPfxMode = [&](bool batchOn) -> PfxCapture {
+          EncodeBatchOpt::setBatchOverride(batchOn);
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            if(Shaders::options().doMaterialMaps) {
+              enc.setFramebuffer({{gbufDiff, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                                  {gbufNorm, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                                  {gbufOrm,  Tempest::Vec4(1.f, 1.f, 0.f, 0.f), Tempest::Preserve},
+                                  {gbufMot,  Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}},
+                                 {pfxZ, 1.f, Tempest::Preserve});
+              } else {
+              enc.setFramebuffer({{gbufDiff, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                                  {gbufNorm, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                                  {gbufMot,  Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}},
+                                 {pfxZ, 1.f, Tempest::Preserve});
+              }
+            pfx.drawGBuffer(enc, 0u, false);
+
+            enc.setFramebuffer({}, {pfxSh0, 0.f, Tempest::Preserve});
+            pfx.drawShadow(enc, 0u, 0);
+
+            enc.setFramebuffer({{sceneLin, Tempest::Vec4(0.2f, 0.3f, 0.4f, 1.f), Tempest::Preserve}},
+                               {pfxZ, Tempest::Preserve, Tempest::Preserve});
+            pfx.drawMultiply(enc, 0u);
+
+            enc.setFramebuffer({{sceneLin, Tempest::Preserve, Tempest::Preserve},
+                                {reactive, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}},
+                               {pfxZ, Tempest::Preserve, Tempest::Preserve});
+            pfx.drawTranslucent(enc, 0u);
+
+            enc.setFramebuffer({{sceneLin, Tempest::Preserve, Tempest::Preserve}},
+                               {pfxZ, Tempest::Preserve, Tempest::Preserve});
+            pfx.drawHaze(enc, 0u);
+
+            enc.setFramebuffer({{sceneOut8, Tempest::Discard, Tempest::Preserve}});
+            enc.setBinding(0, sceneLin, Tempest::Sampler::nearest());
+            enc.setPipeline(Shaders::inst().copy);
+            enc.draw(nullptr, 0u, 3u);
+          }
+          device.submit(cmd).wait();
+          auto rPix = device.readPixels(reactive);
+          if(rPix.format() != Tempest::TextureFormat::RGBA8)
+            rPix = Tempest::Pixmap(rPix, Tempest::TextureFormat::RGBA8);
+          return {device.readPixels(gbufDiff), std::move(rPix), device.readPixels(sceneOut8)};
+          };
+
+        const auto pfxOn  = runPfxMode(true);
+        const auto pfxOff = runPfxMode(false);
+        int maxPfxGb = 0, maxPfxReact = 0, maxPfxScene = 0;
+        const double maePfxGb    = imageMae(pfxOn.gbufDiff, pfxOff.gbufDiff, 0, 0, PW, PH, maxPfxGb);
+        const double maePfxReact = imageMae(pfxOn.reactive, pfxOff.reactive, 0, 0, PW, PH, maxPfxReact);
+        const double maePfxScene = imageMae(pfxOn.sceneRgb, pfxOff.sceneRgb, 0, 0, PW, PH, maxPfxScene);
+        const int pfxGreen = greenExcess(pfxOn.gbufDiff, 0, PW);
+        std::cout << "GPU Stage 6.5 PfxObjects 5-pass parity: gbufGreen=" << pfxGreen
+                  << " gbufMae=" << maePfxGb << " (max=" << maxPfxGb << ")"
+                  << " reactMae=" << maePfxReact << " (max=" << maxPfxReact << ")"
+                  << " sceneMae=" << maePfxScene << " (max=" << maxPfxScene << ")\n";
+        require(pfxGreen > 50, "Stage 6.5 PfxObjects GBuffer must visibly render AlphaTest particle quads");
+        require(maePfxGb == 0.0    && maxPfxGb == 0 &&
+                maePfxReact == 0.0 && maxPfxReact == 0 &&
+                maePfxScene == 0.0 && maxPfxScene == 0,
+                "Stage 6.5 PfxObjects batch=1 must match legacy =0 with exact MAE=0, max=0");
+      }
+
+      services.game.time  = savedTime65;
+      services.game.ticks = savedTicks65;
+      services.game.view  = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+      device.waitIdle();
+    }
+
+    // Stage 6.5b GPU parity contracts (OPENGOTHIC_ENCODE_BATCH=1 vs 0, MAE = 0, max = 0):
+    //   6.5b-1: Reactive-clear elision parity (taa.reactive via OPENGOTHIC_TAA_REACTIVE_VIEW=1)
+    //           for both hasOitHair == false and hasOitHair == true (with moving OIT hair strands).
+    //   6.5b-2: VisBuffer-Disp-SW elision parity (dispActive=true with swThreshold=0 vs 64 px).
+    //   6.5b-3: Fused vsm_cache_reset.comp bit-exact parity vs legacy visClear + copyBuf.
+    {
+      const int64_t  savedTime65b  = services.game.time;
+      const uint64_t savedTicks65b = services.game.ticks;
+      struct Stage65bGuard {
+        int savedTaa      = 1;
+        int savedReactive = 1;
+        bool hadReactEnv  = false;
+        std::string savedReactEnv;
+        ~Stage65bGuard() {
+          EncodeBatchOpt::setBatchOverride(std::nullopt);
+          VisBuffer::setEnabledOverride(std::nullopt);
+          VisBuffer::setSwThresholdOverride(std::nullopt);
+          Displacement::setEnabled(false);
+          if(hadReactEnv)
+            ::setenv("OPENGOTHIC_TAA_REACTIVE_VIEW", savedReactEnv.c_str(), 1);
+          else
+            ::unsetenv("OPENGOTHIC_TAA_REACTIVE_VIEW");
+          ::Settings::setI("INTERNAL", "taaReactive", savedReactive);
+          ::Settings::setI("INTERNAL", "taa", savedTaa);
+          }
+        } guard65b{::Settings::getI("INTERNAL", "taa"), ::Settings::getI("INTERNAL", "taaReactive")};
+      if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_VIEW")) {
+        guard65b.hadReactEnv   = true;
+        guard65b.savedReactEnv = e;
+        }
+
+      const HairAsset* hairAsset = Resources::loadHairAsset(fx.content / "hair/stage65b.groom");
+      require(hairAsset != nullptr, "Stage 6.5b GRM2 hair asset must load");
+
+      const auto* texNeed = Resources::loadMaterialAlbedo("OWN_TREE_NEEDLES.TGA");
+      const auto* texAt   = Resources::loadMaterialAlbedo("OWN_ATEST_1S_MAT.TGA");
+      require(texNeed != nullptr && texAt != nullptr, "Stage 6.5b textures must load");
+
+      std::vector<Resources::Vertex> trV = {
+        {{-28.f, 75.f, 20.f}, {0.f, 0.f, 1.f}, {0.f, 1.f}, 0xFFFFFFFFu},
+        {{ 28.f, 75.f, 20.f}, {0.f, 0.f, 1.f}, {1.f, 1.f}, 0xFFFFFFFFu},
+        {{ 28.f, 130.f, 20.f},{0.f, 0.f, 1.f}, {1.f, 0.f}, 0xFFFFFFFFu},
+        {{-28.f, 130.f, 20.f},{0.f, 0.f, 1.f}, {0.f, 0.f}, 0xFFFFFFFFu},
+        };
+      std::vector<uint32_t> trI = {0u, 2u, 1u, 0u, 3u, 2u};
+      Material trMat;
+      trMat.alpha        = Material::Transparent;
+      trMat.tex          = texAt;
+      trMat.frames       = {texAt, texAt};
+      trMat.texAniFPSInv = 250u;
+      ProtoMesh trMesh(trMat, std::move(trV), std::move(trI));
+
+      auto runReactiveParity = [&](bool withHair, bool reactiveViewOn) -> std::pair<double, int> {
+        ::setenv("OPENGOTHIC_TAA_REACTIVE_VIEW", reactiveViewOn ? "1" : "0", 1);
+        ::Settings::setI("INTERNAL", "taaReactive", 1); // triggers Renderer::setupSettings()
+
+        WorldView rView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "REACTIVE65B.ZEN");
+        auto bgProp = rView.addStaticView("OWN_STANDALONE.3DS");
+        bgProp.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        auto trItem = rView.addStaticView(&trMesh, true);
+        trItem.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+        HairRenderer::Item hairItem;
+        if(withHair) {
+          hairItem = rView.addHair(hairAsset);
+          require(!hairItem.isEmpty(), "Stage 6.5b addHair must succeed");
+          }
+
+        auto renderSeq = [&](bool batchOn) -> Tempest::Pixmap {
+          EncodeBatchOpt::setBatchOverride(batchOn);
+          VisBuffer::setEnabledOverride(true);
+          Displacement::setEnabled(false);
+          services.game.view  = &rView;
+          services.game.time  = 12 * 3600 * 1000;
+          services.game.ticks = 60000u;
+          camera.setPosition({0.f, 100.f, 140.f});
+          camera.setAngles({0.f, -90.f});
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+
+          for(int f = 0; f < 4; ++f) {
+            if(withHair) {
+              Tempest::Matrix4x4 hm = Tempest::Matrix4x4::mkIdentity();
+              hm.translate(float(f) * 2.5f, 100.f, 35.f);
+              hairItem.setObjMatrix(hm);
+              }
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks = 60000u + uint64_t(f) * 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, rView, camera);
+            }
+            device.submit(cmd).wait();
+            if(withHair && f == 0)
+              require(rView.hasOitHair() == HairRenderer::oitEnabled(),
+                      "WorldView::hasOitHair must reflect active HairOIT draws");
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        const auto imgOn  = renderSeq(true);
+        const auto imgOff = renderSeq(false);
+        if(reactiveViewOn) {
+          // Reactive view writes bright non-zero mask pixels from Transparent / moving OIT hair.
+          const auto* px = reinterpret_cast<const uint8_t*>(imgOn.data());
+          int nonZero = 0;
+          for(size_t i = 0u; i < size_t(imgOn.w()) * imgOn.h(); ++i)
+            if(px[i * 4u] > 4u || px[i * 4u + 1u] > 4u || px[i * 4u + 2u] > 4u)
+              ++nonZero;
+          require(nonZero > 50, "Stage 6.5b reactive view must render non-zero reactive mask pixels");
+          }
+        int maxD = 0;
+        const double mae = imageMae(imgOn, imgOff, 0, 0, 256, 256, maxD);
+        return {mae, maxD};
+        };
+
+      const auto [noHairColorMae, noHairColorMax] = runReactiveParity(false, false);
+      const auto [noHairReactMae, noHairReactMax] = runReactiveParity(false, true);
+      const auto [hairColorMae,   hairColorMax]   = runReactiveParity(true,  false);
+      const auto [hairReactMae,   hairReactMax]   = runReactiveParity(true,  true);
+      std::cout << "GPU Stage 6.5b Reactive-clear elision parity: "
+                << "noHairColor=" << noHairColorMae << "/" << noHairColorMax
+                << " noHairReact=" << noHairReactMae << "/" << noHairReactMax
+                << " hairColor=" << hairColorMae << "/" << hairColorMax
+                << " hairReact=" << hairReactMae << "/" << hairReactMax << "\n";
+      require(noHairColorMae == 0.0 && noHairColorMax == 0 &&
+              noHairReactMae == 0.0 && noHairReactMax == 0 &&
+              hairColorMae   == 0.0 && hairColorMax   == 0 &&
+              hairReactMae   == 0.0 && hairReactMax   == 0,
+              "Stage 6.5b Reactive-clear elision (hasOitHair=false/true) must match legacy with MAE=0, max=0");
+
+      ::unsetenv("OPENGOTHIC_TAA_REACTIVE_VIEW");
+      ::Settings::setI("INTERNAL", "taaReactive", guard65b.savedReactive);
+
+      // 6.5b-2: VisBuffer-Disp-SW elision parity (dispActive=true with swThreshold=0 vs 64 px).
+      {
+        WorldView dispView65(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "DISP65B.ZEN");
+        auto dispItem = dispView65.addStaticView("OWN_DISP_BLOCK.3DS");
+        dispItem.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        services.game.view = &dispView65;
+
+        auto renderDispBatch = [&](bool batchOn, float swPx) -> Tempest::Pixmap {
+          EncodeBatchOpt::setBatchOverride(batchOn);
+          VisBuffer::setEnabledOverride(true);
+          VisBuffer::setSwThresholdOverride(swPx);
+          Displacement::setEnabled(true);
+          Displacement::setTargetPx(1.75f);
+          camera.setPosition({0.f, 100.f, 360.f});
+          camera.setAngles({0.f, -90.f});
+          services.game.time  = 12 * 3600 * 1000;
+          services.game.ticks = 42000u;
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          for(int f = 0; f < 4; ++f) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks = 42000u + uint64_t(f) * 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, dispView65, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        (void)renderDispBatch(true, 0.f);
+        ::usleep(30000);
+        const auto dHwOn  = renderDispBatch(true,  0.f);
+        const auto dHwOff = renderDispBatch(false, 0.f);
+        const auto dSwOn  = renderDispBatch(true,  64.f);
+        const auto dSwOff = renderDispBatch(false, 64.f);
+        int maxDispHw = 0, maxDispSw = 0;
+        const double maeDispHw = imageMae(dHwOn, dHwOff, 0, 0, 256, 256, maxDispHw);
+        const double maeDispSw = imageMae(dSwOn, dSwOff, 0, 0, 256, 256, maxDispSw);
+        std::cout << "GPU Stage 6.5b VisBuffer-Disp-SW parity: sw0Mae=" << maeDispHw << "/" << maxDispHw
+                  << " sw64Mae=" << maeDispSw << "/" << maxDispSw << "\n";
+        require(maeDispHw == 0.0 && maxDispHw == 0 && maeDispSw == 0.0 && maxDispSw == 0,
+                "Stage 6.5b VisBuffer-Disp-SW elision must match legacy with MAE=0, max=0");
+        Displacement::setEnabled(false);
+        VisBuffer::setSwThresholdOverride(std::nullopt);
+        VisBuffer::setEnabledOverride(std::nullopt);
+      }
+
+      // 6.5b-3: Fused vsm_cache_reset.comp bit-exact parity vs legacy visClear + copyBuf.
+      if(Shaders::isVsmSupported()) {
+        const auto& shaders65 = Shaders::inst();
+        require(!shaders65.vsmCacheReset.isEmpty(),
+                "Stage 6.5b vsm_cache_reset.comp pipeline must compile cleanly");
+
+        constexpr uint32_t PageCount    = 16u;
+        constexpr uint32_t PageVec4     = PageCount / 4u;
+        const size_t rawDirtyBytes      = shaders65.visClear.sizeofBuffer(0, VsmCache::MaxPhysicalPages);
+        const size_t alignedDirtyBytes  = (rawDirtyBytes + 15u) & ~size_t(15u);
+        const uint32_t dirtyVec4        = uint32_t(alignedDirtyBytes / 16u);
+        const size_t omniMetaBytes      = size_t(VsmCache::OmniTotalSlots) * 4u * sizeof(uint32_t);
+        const size_t cacheDrawBytes     = size_t(VsmCache::CacheDrawWords) * sizeof(uint32_t);
+        const size_t frameTileBytes     = size_t(PageCount) * sizeof(uint32_t);
+        const size_t cacheAllocBytes    = 2u * sizeof(uint32_t);
+
+        const uint32_t cacheDrawDefaults[VsmCache::CacheDrawWords] = {
+          6u, 0u, 0u, 0u,
+          0u, 1u, 1u, 0u,
+          0u, 0u, 0u, 0u,
+          0u, 0u, 0u, 0u,
+          0u, 1u, 1u, 0u,
+          0u, 1u, 1u, 0u,
+          0u, 1u, 1u, 0u,
+          };
+        const std::vector<uint32_t> frameTileDefaults(PageCount, 0xFFFFFFFFu);
+        const uint32_t cacheAllocZero[2] = {0u, 0u};
+
+        const auto cacheDrawZeroSrc = device.ssbo(cacheDrawDefaults, cacheDrawBytes);
+        const auto frameTileZeroSrc = device.ssbo(frameTileDefaults.data(), frameTileBytes);
+        const auto cacheAllocZeroSrc = device.ssbo(cacheAllocZero, cacheAllocBytes);
+
+        for(bool clearConditional : {false, true}) {
+          auto makePoisoned = [&](size_t bytes) {
+            std::vector<uint32_t> p(bytes / sizeof(uint32_t), 0xA55A5AA5u);
+            return device.ssbo(p.data(), bytes);
+            };
+          auto runReset = [&](bool fused) {
+            auto bDirty = makePoisoned(alignedDirtyBytes);
+            auto bOmni  = makePoisoned(omniMetaBytes);
+            auto bDraw  = makePoisoned(cacheDrawBytes);
+            auto bTile  = makePoisoned(frameTileBytes);
+            auto bAlloc = makePoisoned(cacheAllocBytes);
+
+            auto cmd = device.commandBuffer();
+            {
+              auto enc = cmd.startEncoding(device);
+              enc.setFramebuffer({});
+              if(fused) {
+                struct CacheResetPush {
+                  uint32_t dirtyVec4, pageVec4, omniMetaVec4, clearOmniMeta;
+                  uint32_t clearCacheAlloc, pad0, pad1, pad2;
+                  } push = {
+                  dirtyVec4, PageVec4, VsmCache::OmniTotalSlots,
+                  clearConditional ? 1u : 0u, clearConditional ? 1u : 0u, 0u, 0u, 0u,
+                  };
+                const uint32_t maxVec4 = std::max({dirtyVec4, PageVec4, clearConditional ? VsmCache::OmniTotalSlots : 0u, 1u});
+                const uint32_t groups  = (maxVec4 + 63u) / 64u;
+                enc.setBinding(0, bDirty);
+                enc.setBinding(1, bOmni);
+                enc.setBinding(2, bDraw);
+                enc.setBinding(3, bTile);
+                enc.setBinding(4, bAlloc);
+                enc.setPushData(push);
+                enc.setPipeline(shaders65.vsmCacheReset);
+                enc.dispatch(groups);
+                } else {
+                enc.setBinding(0, bDirty);
+                enc.setPushData(&dirtyVec4, sizeof(dirtyVec4));
+                enc.setPipeline(shaders65.visClear);
+                enc.dispatchThreads(dirtyVec4);
+                if(clearConditional) {
+                  const uint32_t metaVec4 = VsmCache::OmniTotalSlots;
+                  enc.setBinding(0, bOmni);
+                  enc.setPushData(&metaVec4, sizeof(metaVec4));
+                  enc.setPipeline(shaders65.visClear);
+                  enc.dispatchThreads(metaVec4);
+                  }
+                enc.setBinding(0, bDraw);
+                enc.setBinding(1, cacheDrawZeroSrc);
+                enc.setPipeline(shaders65.copyBuf);
+                enc.dispatchThreads(VsmCache::CacheDrawWords);
+                enc.setBinding(0, bTile);
+                enc.setBinding(1, frameTileZeroSrc);
+                enc.setPipeline(shaders65.copyBuf);
+                enc.dispatchThreads(PageCount);
+                if(clearConditional) {
+                  enc.setBinding(0, bAlloc);
+                  enc.setBinding(1, cacheAllocZeroSrc);
+                  enc.setPipeline(shaders65.copyBuf);
+                  enc.dispatchThreads(2u);
+                  }
+                }
+            }
+            device.submit(cmd).wait();
+
+            auto readVec = [&](const Tempest::StorageBuffer& s, size_t bytes) {
+              std::vector<uint32_t> out(bytes / sizeof(uint32_t), 0u);
+              device.readBytes(s, out.data(), bytes);
+              return out;
+              };
+            return std::tuple{
+              readVec(bDirty, alignedDirtyBytes),
+              readVec(bOmni,  omniMetaBytes),
+              readVec(bDraw,  cacheDrawBytes),
+              readVec(bTile,  frameTileBytes),
+              readVec(bAlloc, cacheAllocBytes),
+              };
+            };
+
+          const auto [fDirty, fOmni, fDraw, fTile, fAlloc] = runReset(true);
+          const auto [lDirty, lOmni, lDraw, lTile, lAlloc] = runReset(false);
+          require(fDirty == lDirty && fOmni == lOmni && fDraw == lDraw && fTile == lTile && fAlloc == lAlloc,
+                  "Stage 6.5b fused vsm_cache_reset.comp must match legacy visClear+copyBuf bit-for-bit");
+          }
+        std::cout << "GPU Stage 6.5b fused vsm_cache_reset.comp parity (conditional off/on): OK\n";
+      }
+
+      services.game.time  = savedTime65b;
+      services.game.ticks = savedTicks65b;
+      services.game.view  = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+      device.waitIdle();
     }
   }
 

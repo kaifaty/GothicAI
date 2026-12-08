@@ -47,6 +47,8 @@ enum class Zone : size_t {
   StoragePlanScan, StoragePlanCopy, StoragePlanHistory, ClustersCommit, HousesTick, LightsTick, GrassUpdate, CommitUbo,
   VisibilityCpu, LightingPrep, GBufferRecord, SkyPrepare,
   EncodeRecord, BucketPublish, PfxTick,
+  EncodeHiZ, EncodeVsm, EncodeVisBuffer, EncodeGBufferDraws, EncodeGrassDraw, EncodePfxDraw,
+  EncodePreShadow, EncodeLightingInner,
   Count
   };
 enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, IdenticalBytes,

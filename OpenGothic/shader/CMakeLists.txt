@@ -807,6 +807,7 @@ add_shader(vsm_pack_draws1_stats.comp   virtual_shadow/vsm_pack_draws.comp -DPAS
 add_shader(vsm_count_primitives.comp   virtual_shadow/vsm_count_primitives.comp)
 add_shader(vsm_visibility_pass.comp  virtual_shadow/vsm_visibility_pass.comp -DVIRTUAL_SHADOW)
 add_shader(vsm_cull_meshlets.comp    virtual_shadow/vsm_cull_meshlets.comp)
+add_shader(vsm_cache_reset.comp      virtual_shadow/vsm_cache_reset.comp)
 add_shader(vsm_cache_sync.comp       virtual_shadow/vsm_cache_sync.comp)
 add_shader(vsm_omni_cache_sync.comp  virtual_shadow/vsm_omni_cache_sync.comp)
 add_shader(vsm_page_prepare.comp     virtual_shadow/vsm_page_prepare.comp)

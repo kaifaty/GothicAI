@@ -11,6 +11,7 @@
 #include "graphics/clusterpagepool.h"
 #include "graphics/displacement.h"
 #include "graphics/drawcommands.h"
+#include "graphics/encodebatch.h"
 #include "frameprofile.h"
 
 using namespace Tempest;
@@ -107,6 +108,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
   if(!settings.vsmEnabled)
     return;
   FrameProfile::Scope timing(FrameProfile::Zone::EncodeShadows);
+  FrameProfile::Scope vsmTiming(FrameProfile::Zone::EncodeVsm,
+                                EncodeBatchOpt::isProfileMarkersEnabled(settings.encodeProfileMarkers));
   logVsmFrame(fId);
   ++vsm.frameNo;
 
@@ -286,11 +289,13 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     auto& omniCacheMeta = usesSsboInit(vsm.omniCacheMeta, VsmCache::OmniTotalSlots * sizeof(uint32_t) * 4u);
     const bool omniInvalidated = vsm.omniCtrl.update(staticRev, faceSlotGrow);
 
+    const bool useFusedReset = EncodeBatchOpt::isBatchEnabled() && !shaders.vsmCacheReset.isEmpty() &&
+                               (pageCount % 4u) == 0u;
     if(vsm.cacheAllocZero.isEmpty()) {
       const uint32_t z[2] = {0u, 0u};
       vsm.cacheAllocZero = device.ssbo(z, sizeof(z));
       }
-    if(vsm.cacheDrawZero.isEmpty()) {
+    if(!useFusedReset && vsm.cacheDrawZero.isEmpty()) {
       const uint32_t d[VsmCache::CacheDrawWords] = {
         6u, 0u, 0u, 0u, // [0..3]   staticPageData clear indirect (6 verts/quad, instanceCount=0)
         0u, 1u, 1u, 0u, // [4..7]   vsmVisibilityPass dispatchIndirect
@@ -310,7 +315,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
         };
       vsm.pagePrepDrawZero = device.ssbo(p, sizeof(p));
       }
-    if(vsm.frameTileUnused.byteSize() < size_t(pageCount) * sizeof(uint32_t)) {
+    if(!useFusedReset && vsm.frameTileUnused.byteSize() < size_t(pageCount) * sizeof(uint32_t)) {
       std::vector<uint32_t> unused(pageCount, 0xFFFFFFFFu);
       vsm.frameTileUnused = device.ssbo(unused.data(), unused.size() * sizeof(uint32_t));
       }
@@ -322,34 +327,67 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setDebugMarker("VSM-cache-sync");
     cmd.setFramebuffer({});
     const uint32_t dirtyVec4 = uint32_t(dirtyBytes / 16u);
-    cmd.setBinding(0, dirtyPageList);
-    cmd.setPushData(&dirtyVec4, sizeof(dirtyVec4));
-    cmd.setPipeline(shaders.visClear);
-    cmd.dispatchThreads(dirtyVec4);
-
-    if(faceSlotGrow) {
-      const uint32_t metaVec4 = VsmCache::OmniTotalSlots;
-      cmd.setBinding(0, omniCacheMeta);
-      cmd.setPushData(&metaVec4, sizeof(metaVec4));
+    if(useFusedReset) {
+      const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(device.properties().compute.maxGroups.x));
+      const uint32_t pageVec4   = pageCount / 4u;
+      const uint32_t maxVec4    = std::max({dirtyVec4, pageVec4, faceSlotGrow ? VsmCache::OmniTotalSlots : 0u, 1u});
+      const uint32_t groups     = std::min((maxVec4 + 63u) / 64u, maxGroupsX);
+      struct CacheResetPush {
+        uint32_t dirtyVec4;
+        uint32_t pageVec4;
+        uint32_t omniMetaVec4;
+        uint32_t clearOmniMeta;
+        uint32_t clearCacheAlloc;
+        uint32_t pad0;
+        uint32_t pad1;
+        uint32_t pad2;
+        } resetPush = {
+        dirtyVec4,
+        pageVec4,
+        VsmCache::OmniTotalSlots,
+        faceSlotGrow ? 1u : 0u,
+        sunInvalidated ? 1u : 0u,
+        0u, 0u, 0u,
+        };
+      static_assert(sizeof(CacheResetPush) == 32);
+      cmd.setBinding(0, dirtyPageList);
+      cmd.setBinding(1, omniCacheMeta);
+      cmd.setBinding(2, cacheDraw);
+      cmd.setBinding(3, frameTileStatic);
+      cmd.setBinding(4, cacheAlloc);
+      cmd.setPushData(resetPush);
+      cmd.setPipeline(shaders.vsmCacheReset);
+      cmd.dispatch(groups);
+      } else {
+      cmd.setBinding(0, dirtyPageList);
+      cmd.setPushData(&dirtyVec4, sizeof(dirtyVec4));
       cmd.setPipeline(shaders.visClear);
-      cmd.dispatchThreads(metaVec4);
-      }
+      cmd.dispatchThreads(dirtyVec4);
 
-    cmd.setBinding(0, cacheDraw);
-    cmd.setBinding(1, vsm.cacheDrawZero);
-    cmd.setPipeline(shaders.copyBuf);
-    cmd.dispatchThreads(VsmCache::CacheDrawWords);
+      if(faceSlotGrow) {
+        const uint32_t metaVec4 = VsmCache::OmniTotalSlots;
+        cmd.setBinding(0, omniCacheMeta);
+        cmd.setPushData(&metaVec4, sizeof(metaVec4));
+        cmd.setPipeline(shaders.visClear);
+        cmd.dispatchThreads(metaVec4);
+        }
 
-    cmd.setBinding(0, frameTileStatic);
-    cmd.setBinding(1, vsm.frameTileUnused);
-    cmd.setPipeline(shaders.copyBuf);
-    cmd.dispatchThreads(pageCount);
-
-    if(sunInvalidated) {
-      cmd.setBinding(0, cacheAlloc);
-      cmd.setBinding(1, vsm.cacheAllocZero);
+      cmd.setBinding(0, cacheDraw);
+      cmd.setBinding(1, vsm.cacheDrawZero);
       cmd.setPipeline(shaders.copyBuf);
-      cmd.dispatchThreads(2u);
+      cmd.dispatchThreads(VsmCache::CacheDrawWords);
+
+      cmd.setBinding(0, frameTileStatic);
+      cmd.setBinding(1, vsm.frameTileUnused);
+      cmd.setPipeline(shaders.copyBuf);
+      cmd.dispatchThreads(pageCount);
+
+      if(sunInvalidated) {
+        cmd.setBinding(0, cacheAlloc);
+        cmd.setBinding(1, vsm.cacheAllocZero);
+        cmd.setPipeline(shaders.copyBuf);
+        cmd.dispatchThreads(2u);
+        }
       }
 
     if(sunActive) {
@@ -368,12 +406,19 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
       cmd.dispatchThreads(size_t(pageTbl.w()), size_t(pageTbl.h()), size_t(pageTbl.d()));
       }
 
+    const bool batchOpt = EncodeBatchOpt::isBatchEnabled();
+    ClusterPagePool::CullBindingsSnapshot poolSnap;
+    if(batchOpt)
+      poolSnap = ClusterPagePool::inst().cullBindingsSnapshot(&wview.visualObjects());
+
     {
       const auto& lightEpochs = wview.lights().lightSpatialEpochs();
       const uint32_t visGroupsX   = (wview.vsmClusterCount() + 1023u) / 1024u;
       const uint32_t visGroupsY   = uint32_t(pageTbl.d() + 1);
       const uint32_t cullGroupsX  = DrawCommands::VsmCullGroups;
-      const uint32_t pagedGroupsX = ClusterPagePool::inst().vsmInstGroupCount(&wview.visualObjects());
+      const uint32_t pagedGroupsX = batchOpt
+                                      ? poolSnap.vsmInstGroupCount
+                                      : ClusterPagePool::inst().vsmInstGroupCount(&wview.visualObjects());
       struct OmniSyncPush {
         uint32_t omniWorldEpoch, frameNo, omniCacheOn, lightsTotal;
         uint32_t visGroupsX, visGroupsY, cullGroupsX, pagedGroupsX;
@@ -433,12 +478,32 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.dispatchThreads(12u);
 
     const bool fullResetPageData = !vsm.pageDataInit;
-    auto&      pool              = ClusterPagePool::inst();
-    const bool hasVsmDisp        = pool.hasVsmDispQueue() && Displacement::enabled();
+    bool hasVsmDisp = false;
+    uint32_t vsmDispCap = 0u;
+    const StorageBuffer* vsmDispCl  = &vsm.pagePrepDrawZero;
+    const StorageBuffer* vsmDispInd = &vsm.pagePrepDrawZero;
+    if(batchOpt) {
+      if(!poolSnap.hasVsmDispQueue && Displacement::enabled())
+        poolSnap = ClusterPagePool::inst().cullBindingsSnapshot(&wview.visualObjects());
+      hasVsmDisp = poolSnap.hasVsmDispQueue && Displacement::enabled();
+      if(hasVsmDisp) {
+        vsmDispCap = poolSnap.vsmDispCapacity;
+        vsmDispCl  = poolSnap.vsmDispClusters;
+        vsmDispInd = poolSnap.vsmDispInd;
+        }
+      } else {
+      auto& pool = ClusterPagePool::inst();
+      hasVsmDisp = pool.hasVsmDispQueue() && Displacement::enabled();
+      if(hasVsmDisp) {
+        vsmDispCap = pool.vsmDispCapacity();
+        vsmDispCl  = &pool.vsmDispClustersSsbo();
+        vsmDispInd = &pool.vsmDispIndSsbo();
+        }
+      }
     struct PrepPush { uint32_t fullReset, hasVsmDisp, dispCap, pad0; } pp = {
       fullResetPageData ? 1u : 0u,
       hasVsmDisp ? 1u : 0u,
-      hasVsmDisp ? pool.vsmDispCapacity() : 0u,
+      vsmDispCap,
       0u,
       };
     cmd.setBinding(0, pageList);
@@ -448,8 +513,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setBinding(4, pagePrepDraw);
     cmd.setBinding(5, pageClearSlots);
     cmd.setBinding(6, copyPairs);
-    cmd.setBinding(7, hasVsmDisp ? pool.vsmDispClustersSsbo() : vsm.pagePrepDrawZero);
-    cmd.setBinding(8, hasVsmDisp ? pool.vsmDispIndSsbo()      : vsm.pagePrepDrawZero);
+    cmd.setBinding(7, *vsmDispCl);
+    cmd.setBinding(8, *vsmDispInd);
     cmd.setPushData(pp);
     cmd.setPipeline(shaders.vsmPagePrepare);
     cmd.dispatch(1u);

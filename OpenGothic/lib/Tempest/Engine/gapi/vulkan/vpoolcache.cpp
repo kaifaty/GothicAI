@@ -150,9 +150,12 @@ void VPoolCache::notifyDestroy(const AbstractGraphicsApi::NoCopy* res) {
       }
     if(erased)
       rebuildHash(hashTable, keys);
+    return erased;
     };
-  eraseFrom(descriptors,      descriptorKeys,      descriptorHash);
-  eraseFrom(splitDescriptors, splitDescriptorKeys, splitDescriptorHash);
+  const bool erasedDesc  = eraseFrom(descriptors,      descriptorKeys,      descriptorHash);
+  const bool erasedSplit = eraseFrom(splitDescriptors, splitDescriptorKeys, splitDescriptorHash);
+  if(erasedDesc || erasedSplit)
+    epoch.fetch_add(1, std::memory_order_release);
   }
 
 void VPoolCache::notifyUpdate(const VDescriptorArray& arr, uint32_t element) {
@@ -436,14 +439,23 @@ void VPoolCache::resolveBindlessLayout(const PushBlock& pb, const LayoutDesc& la
   outPLay = dev.psoLayouts.findLayout(pb, outDLay);
   }
 
+uint64_t VPoolCache::hashBindless(VkDescriptorSetLayout dLay, const Bindings& binding, uint32_t active) {
+  return hashBindings(dLay, binding, active);
+  }
+
 VPoolCache::Inst VPoolCache::allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
                                                      const LayoutDesc& layout, const Bindings& binding) {
+  const uint64_t h = hashBindings(dLay, binding, layout.active);
+  return allocBindlessWithLayout(dLay, pLay, layout, binding, h);
+  }
+
+VPoolCache::Inst VPoolCache::allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                                     const LayoutDesc& layout, const Bindings& binding, uint64_t h) {
   Inst ret;
   ret.dLay = dLay;
   ret.pLay = pLay;
 
   const uint32_t active = layout.active;
-  const uint64_t h      = hashBindings(dLay, binding, active);
 
   std::lock_guard<std::mutex> guard(sync);
   if(!descriptorHash.empty()) {
