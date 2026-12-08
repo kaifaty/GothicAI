@@ -388,6 +388,36 @@ void Renderer::setupSettings() {
              fromEnv ? " by OPENGOTHIC_GI_AMBIENT_HALF_RES" : " by [INTERNAL] giAmbientHalfRes");
       }
   }
+  {
+    bool fromEnv = false;
+    settings.giAllocStride = GiOpt::envOrIniAllocStride(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giAllocStride)) {
+      logged = int(settings.giAllocStride);
+      Log::i("render: gi alloc stride = ", logged,
+             fromEnv ? " by OPENGOTHIC_GI_ALLOC_STRIDE" : " by [INTERNAL] giAllocStride");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giActiveDispatch = GiOpt::envOrIniActiveDispatch(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giActiveDispatch)) {
+      logged = int(settings.giActiveDispatch);
+      Log::i("render: gi active dispatch = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_ACTIVE_DISPATCH" : " by [INTERNAL] giActiveDispatch");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giStableRelit = GiOpt::envOrIniStableRelit(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giStableRelit)) {
+      logged = int(settings.giStableRelit);
+      Log::i("render: gi stable relit = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_STABLE_RELIT" : " by [INTERNAL] giStableRelit");
+      }
+  }
 
   // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
   settings.tonemapMode   = Tonemap::Mode::Agx;

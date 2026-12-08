@@ -23,11 +23,13 @@
 #include "graphics/displacement.h"
 #include "graphics/drawbuckets.h"
 #include "graphics/giambienthalfres.h"
+#include "graphics/giopt.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshlevels.h"
 #include "graphics/renderer.h"
+#include "graphics/rtscene.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
@@ -927,6 +929,150 @@ void runCpuTests(const Fixture& fx) {
     GiAmbientHalfRes::setEnabledOverride(false);
     require(!GiAmbientHalfRes::isEnabled(true), "GiAmbientHalfRes::isEnabled must respect override(false)");
     GiAmbientHalfRes::setEnabledOverride(std::nullopt);
+  }
+
+  // 8. Stage 6.3 GiOpt toggles, env > ini > default precedence, and CPU math contracts.
+  {
+    bool swOut = false;
+    require(GiOpt::parseSwitch("1", swOut) && swOut &&
+            GiOpt::parseSwitch("on", swOut) && swOut &&
+            GiOpt::parseSwitch("true", swOut) && swOut &&
+            GiOpt::parseSwitch("yes", swOut) && swOut,
+            "GiOpt::parseSwitch must accept true values");
+    require(GiOpt::parseSwitch("0", swOut) && !swOut &&
+            GiOpt::parseSwitch("off", swOut) && !swOut &&
+            GiOpt::parseSwitch("false", swOut) && !swOut &&
+            GiOpt::parseSwitch("no", swOut) && !swOut,
+            "GiOpt::parseSwitch must accept false values");
+    swOut = true;
+    require(!GiOpt::parseSwitch("", swOut) && swOut &&
+            !GiOpt::parseSwitch("2", swOut) && swOut &&
+            !GiOpt::parseSwitch("auto", swOut) && swOut,
+            "GiOpt::parseSwitch must reject invalid strings without mutating out");
+
+    uint32_t stOut = 0u;
+    require(GiOpt::parseStride("1", stOut) && stOut == 1u, "GiOpt::parseStride('1') must yield 1");
+    require(GiOpt::parseStride("2", stOut) && stOut == 2u, "GiOpt::parseStride('2') must yield 2");
+    stOut = 2u;
+    require(!GiOpt::parseStride("", stOut) && stOut == 2u &&
+            !GiOpt::parseStride("0", stOut) && stOut == 2u &&
+            !GiOpt::parseStride("3", stOut) && stOut == 2u &&
+            !GiOpt::parseStride("auto", stOut) && stOut == 2u,
+            "GiOpt::parseStride must reject invalid strings without mutating out");
+
+    // Precedence: env > [INTERNAL] ini > default (tested with real ::Settings instance).
+    ::unsetenv("OPENGOTHIC_GI_ALLOC_STRIDE");
+    ::unsetenv("OPENGOTHIC_GI_ACTIVE_DISPATCH");
+    ::unsetenv("OPENGOTHIC_GI_STABLE_RELIT");
+    {
+      platform::Options optScope(fx.root / "game");
+      bool fromEnv = true;
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 2u && !fromEnv, "giAllocStride default must be 2");
+      require(GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "giActiveDispatch default must be true");
+      require(GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "giStableRelit default must be true");
+
+      ::Settings::setS("INTERNAL", "giAllocStride",    "1");
+      ::Settings::setS("INTERNAL", "giActiveDispatch", "0");
+      ::Settings::setS("INTERNAL", "giStableRelit",    "0");
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 1u && !fromEnv, "giAllocStride ini=1 must override default");
+      require(!GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "giActiveDispatch ini=0 must override default");
+      require(!GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "giStableRelit ini=0 must override default");
+
+      ::setenv("OPENGOTHIC_GI_ALLOC_STRIDE",    "2", 1);
+      ::setenv("OPENGOTHIC_GI_ACTIVE_DISPATCH", "1", 1);
+      ::setenv("OPENGOTHIC_GI_STABLE_RELIT",    "1", 1);
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 2u && fromEnv, "OPENGOTHIC_GI_ALLOC_STRIDE env must override ini");
+      require(GiOpt::envOrIniActiveDispatch(fromEnv) && fromEnv, "OPENGOTHIC_GI_ACTIVE_DISPATCH env must override ini");
+      require(GiOpt::envOrIniStableRelit(fromEnv) && fromEnv, "OPENGOTHIC_GI_STABLE_RELIT env must override ini");
+
+      ::setenv("OPENGOTHIC_GI_ALLOC_STRIDE",    "invalid", 1);
+      ::setenv("OPENGOTHIC_GI_ACTIVE_DISPATCH", "invalid", 1);
+      ::setenv("OPENGOTHIC_GI_STABLE_RELIT",    "invalid", 1);
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 1u && !fromEnv, "invalid allocStride env must fall back to ini");
+      require(!GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "invalid activeDispatch env must fall back to ini");
+      require(!GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "invalid stableRelit env must fall back to ini");
+
+      ::unsetenv("OPENGOTHIC_GI_ALLOC_STRIDE");
+      ::unsetenv("OPENGOTHIC_GI_ACTIVE_DISPATCH");
+      ::unsetenv("OPENGOTHIC_GI_STABLE_RELIT");
+      ::Settings::setS("INTERNAL", "giAllocStride",    "9");
+      ::Settings::setS("INTERNAL", "giActiveDispatch", "9");
+      ::Settings::setS("INTERNAL", "giStableRelit",    "9");
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 2u && !fromEnv, "invalid allocStride ini must fall back to default 2");
+      require(GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "invalid activeDispatch ini must fall back to default true");
+      require(GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "invalid stableRelit ini must fall back to default true");
+    }
+
+    // Runtime overrides.
+    GiOpt::setAllocStrideOverride(std::nullopt);
+    GiOpt::setActiveDispatchOverride(std::nullopt);
+    GiOpt::setStableRelitOverride(std::nullopt);
+    require(GiOpt::effectiveAllocStride(1u) == 1u && GiOpt::effectiveAllocStride(2u) == 2u &&
+            GiOpt::effectiveAllocStride(99u) == 2u && GiOpt::effectiveAllocStride(0u) == 1u,
+            "effectiveAllocStride must normalize to 1 or 2");
+    GiOpt::setAllocStrideOverride(1u);
+    require(GiOpt::effectiveAllocStride(2u) == 1u, "setAllocStrideOverride(1) must override settings");
+    GiOpt::setAllocStrideOverride(2u);
+    require(GiOpt::effectiveAllocStride(1u) == 2u, "setAllocStrideOverride(2) must override settings");
+    GiOpt::setAllocStrideOverride(std::nullopt);
+
+    GiOpt::setActiveDispatchOverride(false);
+    require(!GiOpt::isActiveDispatchEnabled(true), "setActiveDispatchOverride(false) must override settings");
+    GiOpt::setActiveDispatchOverride(true);
+    require(GiOpt::isActiveDispatchEnabled(false), "setActiveDispatchOverride(true) must override settings");
+    GiOpt::setActiveDispatchOverride(std::nullopt);
+
+    GiOpt::setStableRelitOverride(false);
+    require(!GiOpt::isStableRelitEnabled(true), "setStableRelitOverride(false) must override settings");
+    GiOpt::setStableRelitOverride(true);
+    require(GiOpt::isStableRelitEnabled(false), "setStableRelitOverride(true) must override settings");
+    GiOpt::setStableRelitOverride(std::nullopt);
+
+    // allocDispatchSize even/odd & stride=1/2.
+    const auto d1440 = GiOpt::allocDispatchSize(2560u, 1440u, 2u);
+    const auto dOdd  = GiOpt::allocDispatchSize(255u,  127u,  2u);
+    const auto dOne  = GiOpt::allocDispatchSize(1u,    1u,    2u);
+    const auto dFull = GiOpt::allocDispatchSize(255u,  127u,  1u);
+    require(d1440.w == 1280u && d1440.h == 720u, "allocDispatchSize(2560,1440,2) must be 1280x720");
+    require(dOdd.w  == 128u  && dOdd.h  == 64u,  "allocDispatchSize(255,127,2) must ceil-divide to 128x64");
+    require(dOne.w  == 1u    && dOne.h  == 1u,   "allocDispatchSize(1,1,2) must be 1x1");
+    require(dFull.w == 255u  && dFull.h == 127u, "allocDispatchSize(...,1) must preserve resolution");
+
+    // allocJitter 4-frame cycle & stride=1.
+    const std::array<GiOpt::Jitter2, 4> expectedJitter = {{{0u,0u}, {1u,0u}, {0u,1u}, {1u,1u}}};
+    for(uint32_t f = 0u; f < 8u; ++f) {
+      const auto j2 = GiOpt::allocJitter(f, 2u);
+      const auto j1 = GiOpt::allocJitter(f, 1u);
+      require(j2.x == expectedJitter[f % 4u].x && j2.y == expectedJitter[f % 4u].y,
+              "allocJitter stride=2 must cycle (0,0)->(1,0)->(0,1)->(1,1)");
+      require(j1.x == 0u && j1.y == 0u, "allocJitter stride=1 must always be (0,0)");
+      }
+
+    // computeRelitPeriod across 250/120/60/45/30 FPS + frameTime=0.f.
+    require(GiOpt::computeRelitPeriod(1.f / 250.f, true)  == 32u &&
+            GiOpt::computeRelitPeriod(1.f / 250.f, false) == 32u, "250 FPS relitPeriod must be 32");
+    require(GiOpt::computeRelitPeriod(1.f / 120.f, true)  == 16u &&
+            GiOpt::computeRelitPeriod(1.f / 120.f, false) == 16u, "120 FPS relitPeriod must be 16");
+    require(GiOpt::computeRelitPeriod(1.f / 60.f,  true)  == 8u  &&
+            GiOpt::computeRelitPeriod(1.f / 60.f,  false) == 8u,  "60 FPS relitPeriod must be 8");
+    require(GiOpt::computeRelitPeriod(1.f / 45.f,  true)  == 8u  &&
+            GiOpt::computeRelitPeriod(1.f / 45.f,  false) == 8u,  "45 FPS relitPeriod must be 8");
+    require(GiOpt::computeRelitPeriod(1.f / 30.f,  true)  == 8u,  "30 FPS stableRelit=true must keep floor 8");
+    require(GiOpt::computeRelitPeriod(1.f / 30.f,  false) == 4u,  "30 FPS stableRelit=false must drop to 4");
+    require(GiOpt::computeRelitPeriod(0.f,         true)  == 8u  &&
+            GiOpt::computeRelitPeriod(0.f,         false) == 8u,  "frameTime=0 must default to 1/60s -> period 8");
+
+    // computeBlendAlpha & relightWorkgroups.
+    require(GiOpt::computeBlendAlpha(0.f) == 0.f, "computeBlendAlpha(0) must be 0");
+    require(std::abs(GiOpt::computeBlendAlpha(0.1f, 0.1f) - (1.f - std::exp(-1.f))) < 1e-6f,
+            "computeBlendAlpha(0.1,0.1) must equal 1-exp(-1)");
+    require(std::abs(GiOpt::computeBlendAlpha(1.f/60.f, 0.1f) - (1.f - std::exp(-1.f/6.f))) < 1e-6f,
+            "computeBlendAlpha(1/60,0.1) must match exponential decay");
+    require(GiOpt::relightWorkgroups(0u, 8u) == 0u, "relightWorkgroups(0) must be 0");
+    require(GiOpt::relightWorkgroups(1u, 8u) == 1u, "relightWorkgroups(1, 8) must be 1 (32 threads)");
+    require(GiOpt::relightWorkgroups(2u, 8u) == 1u, "relightWorkgroups(2, 8) must be 1 (64 threads)");
+    require(GiOpt::relightWorkgroups(3u, 8u) == 2u, "relightWorkgroups(3, 8) must be 2 (96 threads)");
+    require(GiOpt::relightWorkgroups(65536u, 4u) == 65535u, "relightWorkgroups must clamp at 65535");
   }
   }
 
@@ -2944,6 +3090,735 @@ void runGpuTest(const Fixture& fx) {
 
         GiAmbientHalfRes::setEnabledOverride(std::nullopt);
         setGiActive(giInitiallyActive);
+        ::Settings::setI("ENGINE",   "zCloudShadowScale", savedSsao);
+        ::Settings::setI("INTERNAL", "taa", savedTaa);
+        renderer.onWorldChanged();
+        device.waitIdle();
+        }
+    }
+
+    // Stage 6.3 contract: RT-GI 2x2 Jittered GI-Alloc, Active-Probe Indirect Compaction, Zero-Probe Dispatch & Renderer Parity.
+    if(Shaders::isGi1Supported()) {
+      auto& shaders63 = Shaders::inst();
+      require(!shaders63.probeInit.isEmpty() && !shaders63.probeClear.isEmpty() &&
+              !shaders63.probeVote.isEmpty() && !shaders63.probePrune.isEmpty() &&
+              !shaders63.probeAlocation.isEmpty() && !shaders63.probeClearVotes.isEmpty() &&
+              !shaders63.probeClearHash.isEmpty() && !shaders63.probeMakeHash.isEmpty() &&
+              !shaders63.probeRelight.isEmpty() && !shaders63.probeRelightNew.isEmpty() &&
+              !shaders63.probeLighting.isEmpty(),
+              "All Stage 6.3 GI compute pipelines must compile cleanly under isGi1Supported()");
+      shaders63.prepareOrderedProbes();
+      require(!shaders63.probeMakeHashOrdered.isEmpty(),
+              "probeMakeHashOrdered must compile cleanly via prepareOrderedProbes()");
+
+      struct ProbesHeader63 {
+        uint32_t count, iterator, iterator2, tracedCount;
+        uint32_t watch, newCount, iterator3, frame;
+        uint32_t evictAge, reqCount, hitCount, freedCount;
+        uint32_t expireAge, lightReset, padd1[2];
+        };
+      struct Probe63 {
+        float    pos[3];
+        uint32_t pNext;
+        uint32_t normal;
+        uint32_t lastUse;
+        uint32_t turn;
+        uint32_t bits;
+        };
+      static_assert(sizeof(ProbesHeader63) == 64 && sizeof(Probe63) == 32);
+
+      constexpr uint32_t HashLen   = 2'097'152u;
+      constexpr uint32_t EmptySlot = 0xFFFFFFFFu;
+      constexpr uint32_t MaxProbes = 1024u;
+      constexpr uint32_t UnusedBit = 0x1u;
+      constexpr uint32_t TracedBit = 0x2u;
+      constexpr uint32_t NewBit    = 0x10u;
+      constexpr uint32_t SeenBit   = 0x20u;
+
+      auto voteTable    = device.ssbo(Tempest::Uninitialized, size_t(HashLen) * sizeof(uint32_t));
+      auto hashTable    = device.ssbo(Tempest::Uninitialized, size_t(HashLen) * sizeof(uint32_t));
+      auto probesSsbo   = device.ssbo(Tempest::Uninitialized, sizeof(ProbesHeader63) + size_t(MaxProbes) * sizeof(Probe63));
+      auto freeList     = device.ssbo(Tempest::Uninitialized, sizeof(int32_t) + size_t(MaxProbes) * sizeof(uint32_t));
+      auto newList      = device.ssbo(Tempest::Uninitialized, size_t(MaxProbes) * sizeof(uint32_t));
+      auto voteTiles    = device.ssbo(Tempest::Uninitialized, 64u * sizeof(uint32_t));
+      auto requests     = device.ssbo(Tempest::Uninitialized, (64u + 64u * 4u) * sizeof(uint32_t));
+      auto activeProbes = device.ssbo(Tempest::Uninitialized, (12u + 2u * MaxProbes) * sizeof(uint32_t));
+
+      // 1. 4-frame stride=2 GI-Alloc loop on synthetic 64x64 GBuffer + depth + 1x1 edge case (tidSh == 0xFFFFFFFFu).
+      {
+        constexpr uint32_t W = 64u, H = 64u;
+        Camera cam63;
+        cam63.setViewport(W, H);
+        cam63.setPosition({0.f, 0.f, 0.f});
+        cam63.setAngles({0.f, -90.f});
+
+        SceneGlobals::UboGlobal uboCpu {};
+        uboCpu.view              = cam63.view();
+        uboCpu.project           = cam63.projective();
+        uboCpu.projectInv        = uboCpu.project;
+        uboCpu.projectInv.inverse();
+        uboCpu.viewProject       = cam63.viewProj();
+        uboCpu.viewProjectInv    = uboCpu.viewProject;
+        uboCpu.viewProjectInv.inverse();
+        uboCpu.viewProjectLwcInv = uboCpu.viewProjectInv;
+        uboCpu.camPos            = cam63.originLwc();
+        const float zN           = cam63.zNear();
+        const float zF           = cam63.zFar();
+        uboCpu.clipInfo          = {zN * zF, zN - zF, zF};
+        uboCpu.screenRes         = {int32_t(W), int32_t(H)};
+        uboCpu.screenResInv      = {1.f / float(W), 1.f / float(H)};
+        uboCpu.probeLodScale     = 0.f; // force lod = 0 (25 cm)
+        const auto uboScene = device.ssbo(&uboCpu, sizeof(uboCpu));
+
+        auto depthForDist = [&](float distCm) {
+          Tempest::Vec3 p{0.f, 0.f, -distCm};
+          cam63.viewProj().project(p);
+          return p.z;
+          };
+        const float tierDepth[2][2] = {
+          {depthForDist(50.f),  depthForDist(100.f)},
+          {depthForDist(150.f), depthForDist(200.f)},
+          };
+
+        Tempest::Pixmap diffPm(W, H, Tempest::TextureFormat::RGBA8);
+        std::memset(diffPm.data(), 255, diffPm.dataSize());
+        Tempest::Pixmap normPm(W, H, Tempest::TextureFormat::R32U);
+        std::memset(normPm.data(), 0, normPm.dataSize());
+        Tempest::Pixmap depthPm(W, H, Tempest::TextureFormat::R32F);
+        auto* dPx = reinterpret_cast<float*>(depthPm.data());
+        for(uint32_t y = 0u; y < H; ++y)
+          for(uint32_t x = 0u; x < W; ++x)
+            dPx[size_t(y) * W + x] = tierDepth[y & 1u][x & 1u];
+
+        const auto diffTex  = device.texture(diffPm, false);
+        const auto normTex  = device.texture(normPm, false);
+        const auto depthTex = device.texture(depthPm, false);
+
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setPipeline(shaders63.probeInit);
+            enc.dispatch(1);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setPipeline(shaders63.probeClearVotes);
+            enc.dispatchThreads(HashLen);
+          }
+          device.submit(cmd).wait();
+        }
+
+        uint32_t prevCount = 1u;
+        const auto allocDims = GiOpt::allocDispatchSize(W, H, 2u);
+        require(allocDims.w == 32u && allocDims.h == 32u, "64x64 stride=2 alloc dispatch must be 32x32");
+        for(uint32_t f = 0u; f < 4u; ++f) {
+          const auto jit = GiOpt::allocJitter(f, 2u);
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {f, 100u, 8u, 0u};
+          struct PushAlloc { uint32_t stride, jitterX, jitterY, pad; } pushAlloc = {2u, jit.x, jit.y, 0u};
+
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+
+            enc.setBinding(0, uboScene);
+            enc.setBinding(1, diffTex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, normTex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depthTex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(pushAlloc);
+            enc.setPipeline(shaders63.probeVote);
+            enc.dispatchThreads(allocDims.w, allocDims.h);
+
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setPipeline(shaders63.probePrune);
+            enc.dispatchThreads(MaxProbes);
+
+            enc.setBinding(0, uboScene);
+            enc.setBinding(1, diffTex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, normTex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depthTex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(pushAlloc);
+            enc.setPipeline(shaders63.probeAlocation);
+            enc.dispatchThreads(allocDims.w, allocDims.h);
+
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setPipeline(shaders63.probeClearVotes);
+            enc.dispatchThreads(HashLen);
+          }
+          device.submit(cmd).wait();
+
+          ProbesHeader63 hdrOut{};
+          device.readBytes(probesSsbo, &hdrOut, sizeof(hdrOut));
+          require(hdrOut.count > prevCount && hdrOut.count <= MaxProbes,
+                  "4-frame stride=2 GI-Alloc loop must allocate new probes on every jitter phase within bounds");
+          require(hdrOut.newCount > 0u, "stride=2 GI-Alloc jitter phase must emit new probes");
+          prevCount = hdrOut.count;
+          }
+
+        std::vector<uint32_t> vtSample(1024u, 0u);
+        device.readBytes(voteTable, vtSample.data(), vtSample.size() * sizeof(uint32_t));
+        for(uint32_t w : vtSample)
+          require(w == EmptySlot, "probeClearVotes must clear voteTable cleanly after stride=2 allocation");
+
+        // 1x1 edge case with stride=2, jitter=(1,1): all lanes have valid == false -> tidSh == 0xFFFFFFFFu early return.
+        Tempest::Pixmap diff1(1u, 1u, Tempest::TextureFormat::RGBA8);
+        std::memset(diff1.data(), 255, diff1.dataSize());
+        Tempest::Pixmap norm1(1u, 1u, Tempest::TextureFormat::R32U);
+        std::memset(norm1.data(), 0, norm1.dataSize());
+        Tempest::Pixmap depth1(1u, 1u, Tempest::TextureFormat::R32F);
+        *reinterpret_cast<float*>(depth1.data()) = tierDepth[0][0];
+        const auto diff1Tex  = device.texture(diff1, false);
+        const auto norm1Tex  = device.texture(norm1, false);
+        const auto depth1Tex = device.texture(depth1, false);
+
+        SceneGlobals::UboGlobal ubo1Cpu = uboCpu;
+        ubo1Cpu.screenRes    = {1, 1};
+        ubo1Cpu.screenResInv = {1.f, 1.f};
+        const auto ubo1Scene = device.ssbo(&ubo1Cpu, sizeof(ubo1Cpu));
+
+        const uint32_t zeroTile = 0u;
+        voteTiles.update(&zeroTile, 0, sizeof(zeroTile));
+        ProbesHeader63 hdrBefore{};
+        device.readBytes(probesSsbo, &hdrBefore, sizeof(hdrBefore));
+
+        struct PushAlloc1 { uint32_t stride, jitterX, jitterY, pad; } push1 = {2u, 1u, 1u, 0u};
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, ubo1Scene);
+            enc.setBinding(1, diff1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, norm1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depth1Tex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(push1);
+            enc.setPipeline(shaders63.probeVote);
+            enc.dispatchThreads(1u, 1u);
+          }
+          device.submit(cmd).wait();
+        }
+        uint32_t tileAfterVote = 99u;
+        device.readBytes(voteTiles, &tileAfterVote, sizeof(tileAfterVote));
+        require(tileAfterVote == 0u, "1x1 stride=2 jitter=(1,1) probeVote must not set voteTiles[0]");
+
+        // Force voteTiles[0]=1 so probeAlocation enters and specifically exercises `if(tidSh == 0xFFFFFFFFu) return;`.
+        const uint32_t oneTile = 1u;
+        voteTiles.update(&oneTile, 0, sizeof(oneTile));
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, ubo1Scene);
+            enc.setBinding(1, diff1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, norm1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depth1Tex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(push1);
+            enc.setPipeline(shaders63.probeAlocation);
+            enc.dispatchThreads(1u, 1u);
+          }
+          device.submit(cmd).wait();
+        }
+        ProbesHeader63 hdrAfter{};
+        device.readBytes(probesSsbo, &hdrAfter, sizeof(hdrAfter));
+        require(hdrAfter.count == hdrBefore.count && hdrAfter.newCount == hdrBefore.newCount,
+                "1x1 stride=2 jitter=(1,1) probeAlocation tidSh guard must exit cleanly without allocating");
+        std::cout << "GPU Stage 6.3a 4-frame stride=2 GI-Alloc + 1x1 edge guard: OK (probes=" << hdrAfter.count << ")\n";
+      }
+
+      // 2. Seeded probes compaction contract (probeClear + probeMakeHash + probeMakeHashOrdered) + hashTable invariant.
+      {
+        const auto hashBucket = [&](int32_t gx) -> uint32_t {
+          return uint32_t(gx * 18397) % HashLen;
+          };
+
+        auto uploadSeededProbes = [&]() {
+          std::vector<uint8_t> buf(sizeof(ProbesHeader63) + size_t(MaxProbes) * sizeof(Probe63), 0);
+          auto* hdr = reinterpret_cast<ProbesHeader63*>(buf.data());
+          hdr->count    = 8u;
+          hdr->newCount = 2u;
+          hdr->frame    = 5u;
+          auto* pr = reinterpret_cast<Probe63*>(buf.data() + sizeof(ProbesHeader63));
+          for(uint32_t i = 0u; i < 8u; ++i) {
+            pr[i].pos[0]  = float(i) * 25.f;
+            pr[i].pNext   = EmptySlot;
+            pr[i].lastUse = 100u + i;
+            }
+          pr[0].bits = TracedBit | NewBit;                  // sky, fresh -> lighting only
+          pr[1].bits = TracedBit | SeenBit;                 // active seen -> both
+          pr[2].bits = TracedBit | SeenBit;                 // active seen -> both
+          pr[3].bits = TracedBit;                           // offscreen, frame 5 + id 3 = 8 % 2 == 0 -> on-turn
+          pr[4].bits = TracedBit;                           // offscreen, frame 5 + id 4 = 9 % 2 == 1 -> off-turn (must still be in hashTable!)
+          pr[5].bits = TracedBit | NewBit;                  // fresh traced -> lighting + hashTable only
+          pr[6].bits = NewBit;                              // fresh untraced -> lighting only, NOT hashTable
+          pr[7].bits = UnusedBit | TracedBit | SeenBit;     // dead -> excluded everywhere
+          probesSsbo.update(buf.data(), 0, buf.size());
+          };
+
+        // Poison activeProbes first to prove probeClear resets all three headers to {0,1,1,0}.
+        std::vector<uint32_t> poison(12u + 2u * MaxProbes, 99u);
+        activeProbes.update(poison.data(), 0, poison.size() * sizeof(uint32_t));
+        {
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {5u, 100u, 8u, 0u};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> clearedHdr(12u, 0u);
+        device.readBytes(activeProbes, clearedHdr.data(), clearedHdr.size() * sizeof(uint32_t));
+        require(clearedHdr[0] == 0u && clearedHdr[1] == 1u && clearedHdr[2] == 1u && clearedHdr[3] == 0u &&
+                clearedHdr[4] == 0u && clearedHdr[5] == 1u && clearedHdr[6] == 1u && clearedHdr[7] == 0u &&
+                clearedHdr[8] == 0u && clearedHdr[9] == 1u && clearedHdr[10] == 1u && clearedHdr[11] == 0u,
+                "probeClear must reset all three activeProbes indirect command headers to {0,1,1,0}");
+
+        uploadSeededProbes();
+        {
+          struct PushHash { uint32_t frameId, offPeriod, perProbe, maxProbes; } pushHash = {5u, 2u, 32u, MaxProbes};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushHash);
+            enc.setPipeline(shaders63.probeMakeHash);
+            enc.dispatchThreads(MaxProbes);
+          }
+          device.submit(cmd).wait();
+        }
+
+        std::vector<uint32_t> act(12u + 2u * MaxProbes, 0u);
+        device.readBytes(activeProbes, act.data(), act.size() * sizeof(uint32_t));
+        require(act[0] == 2u && act[1] == 1u && act[2] == 1u && act[3] == 3u,
+                "probeMakeHash relightCmd must be {2,1,1,3} for seeded probes");
+        require(act[4] == 2u && act[5] == 1u && act[6] == 1u && act[7] == 2u,
+                "probeMakeHash relightNewCmd must be {2,1,1,2} when newCount==2");
+        require(act[8] == 6u && act[9] == 1u && act[10] == 1u && act[11] == 6u,
+                "probeMakeHash lightingCmd must be {6,1,1,6} for seeded probes");
+
+        std::vector<uint32_t> rIds(act.begin() + 12u, act.begin() + 15u);
+        std::vector<uint32_t> lIds(act.begin() + 12u + MaxProbes, act.begin() + 12u + MaxProbes + 6u);
+        std::sort(rIds.begin(), rIds.end());
+        std::sort(lIds.begin(), lIds.end());
+        require((rIds == std::vector<uint32_t>{1u, 2u, 3u}),
+                "relight ids[] must contain exactly {1,2,3} (zero dead, fresh, or off-turn probes)");
+        require((lIds == std::vector<uint32_t>{0u, 1u, 2u, 3u, 5u, 6u}),
+                "lighting ids[] must contain exactly {0,1,2,3,5,6} (zero dead or off-turn probes)");
+
+        std::vector<uint32_t> htOut(size_t(hashBucket(8)) + 1u, 0u);
+        device.readBytes(hashTable, htOut.data(), htOut.size() * sizeof(uint32_t));
+        for(uint32_t i = 1u; i <= 5u; ++i)
+          require(htOut[hashBucket(int32_t(i))] == i,
+                  "all live traced probes (including offscreen off-turn probe 4) must remain in hashTable");
+        require(htOut[hashBucket(6)] == EmptySlot && htOut[hashBucket(7)] == EmptySlot,
+                "untraced probe 6 and dead probe 7 must not be inserted into hashTable");
+
+        // Also test probeMakeHashOrdered on the exact same seeded probes.
+        uploadSeededProbes();
+        {
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {5u, 100u, 8u, 0u};
+          struct PushHash  { uint32_t frameId, offPeriod, perProbe, maxProbes; } pushHash = {5u, 2u, 32u, MaxProbes};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+          }
+          device.submit(cmd).wait();
+          uploadSeededProbes();
+          cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushHash);
+            enc.setPipeline(shaders63.probeMakeHashOrdered);
+            enc.dispatchThreads(MaxProbes);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> actOrd(12u + 2u * MaxProbes, 0u);
+        device.readBytes(activeProbes, actOrd.data(), actOrd.size() * sizeof(uint32_t));
+        require(actOrd[4] == 2u && actOrd[5] == 1u && actOrd[6] == 1u && actOrd[7] == 2u,
+                "probeMakeHashOrdered relightNewCmd must match {2,1,1,2}");
+        require(actOrd[3] >= 2u && actOrd[3] <= 4u && actOrd[11] == actOrd[3] + 3u,
+                "probeMakeHashOrdered active counts must include seen/fresh probes and subset of offscreen probes");
+        require(actOrd[0] == GiOpt::relightWorkgroups(actOrd[3], 8u) && actOrd[8] == actOrd[11],
+                "probeMakeHashOrdered workgroup counts must match compacted probe counts");
+        std::vector<int32_t> freeOut(1u + 8u, 0);
+        device.readBytes(freeList, freeOut.data(), freeOut.size() * sizeof(int32_t));
+        for(uint32_t i = 0u; i < 7u; ++i)
+          require(uint32_t(freeOut[1u + i]) == 100u + i,
+                  "probeMakeHashOrdered must snapshot lastUse for all live probes");
+
+        // 3. Zero-probe indirect dispatch on all three GI-Lighting pipelines (probeRelight, probeRelightNew, probeLighting).
+        std::vector<uint8_t> zeroBuf(sizeof(ProbesHeader63) + sizeof(Probe63), 0);
+        auto* zHdr = reinterpret_cast<ProbesHeader63*>(zeroBuf.data());
+        zHdr->count    = 1u;
+        zHdr->newCount = 0u;
+        zHdr->frame    = 1u;
+        auto* zPr = reinterpret_cast<Probe63*>(zeroBuf.data() + sizeof(ProbesHeader63));
+        zPr[0].pNext = EmptySlot;
+        zPr[0].bits  = TracedBit; // offscreen sky probe at frameId=1, offPeriod=2 -> (1+0)%2 != 0 -> zero active probes
+        {
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {1u, 100u, 8u, 0u};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+          }
+          device.submit(cmd).wait();
+        }
+        probesSsbo.update(zeroBuf.data(), 0, zeroBuf.size());
+        {
+          struct PushHash { uint32_t frameId, offPeriod, perProbe, maxProbes; } pushHash = {1u, 2u, 32u, MaxProbes};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushHash);
+            enc.setPipeline(shaders63.probeMakeHash);
+            enc.dispatchThreads(MaxProbes);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> zeroCmd(12u, 99u);
+        device.readBytes(activeProbes, zeroCmd.data(), zeroCmd.size() * sizeof(uint32_t));
+        for(uint32_t base : {0u, 4u, 8u})
+          require(zeroCmd[base + 0u] == 0u && zeroCmd[base + 1u] == 1u &&
+                  zeroCmd[base + 2u] == 1u && zeroCmd[base + 3u] == 0u,
+                  "zero-probe activeProbes header must be {0,1,1,0}");
+
+        // Execute dispatchIndirect(0 / 16 / 32) on probeRelight, probeRelightNew, probeLighting.
+        RtScene localRtScene;
+        SceneGlobals::UboGlobal uboZero {};
+        uboZero.exposure = 1.f;
+        const auto uboZeroSsbo = device.ssbo(&uboZero, sizeof(uboZero));
+        const std::vector<uint32_t> bvhDummy(64u, 0u);
+        const auto lightsBvh = device.ssbo(bvhDummy);
+
+        Tempest::Pixmap pDiff(16u, 16u, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap pNorm(16u, 16u, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap pRayT(16u, 16u, Tempest::TextureFormat::R16);
+        Tempest::Pixmap pSky (16u, 16u, Tempest::TextureFormat::RGBA16F);
+        std::memset(pDiff.data(), 0, pDiff.dataSize());
+        std::memset(pNorm.data(), 0, pNorm.dataSize());
+        std::memset(pRayT.data(), 0, pRayT.dataSize());
+        std::memset(pSky.data(),  0, pSky.dataSize());
+        const auto pDiffTex = device.texture(pDiff, false);
+        const auto pNormTex = device.texture(pNorm, false);
+        const auto pRayTTex = device.texture(pRayT, false);
+        const auto pSkyTex  = device.texture(pSky,  false);
+
+        auto pRadianceImg = device.image2d(Tempest::TextureFormat::R32U,    16u, 16u);
+        auto pLightingImg = device.image2d(Tempest::TextureFormat::RGBA16F, 64u, 2u);
+        const std::vector<uint16_t> sentinelIrr(64u * 2u * 4u, 0x3C00u); // 1.0f in FP16
+        Tempest::Pixmap sentinelIrrPm(64u, 2u, Tempest::TextureFormat::RGBA16F);
+        std::memcpy(sentinelIrrPm.data(), sentinelIrr.data(), sentinelIrr.size() * sizeof(uint16_t));
+        const auto sentinelIrrTex = device.texture(sentinelIrrPm, false);
+
+        struct PushLight63 {
+          float    alpha;
+          uint32_t frameId;
+          uint32_t relitPeriod;
+          uint32_t offPeriod;
+          float    hitRadius;
+          uint32_t maxRequests;
+          uint32_t activeDispatch;
+          uint32_t maxProbes;
+          } pushLight = {0.15f, 1u, 8u, 2u, 100.f, 64u, 1u, MaxProbes};
+
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            localRtScene.commit(enc, 0u);
+            enc.setBinding(0, pLightingImg);
+            enc.setBinding(1, sentinelIrrTex, Tempest::Sampler::nearest());
+            enc.setPipeline(shaders63.copyImg);
+            enc.dispatchThreads(64u, 2u);
+
+            enc.setPushData(pushLight);
+            enc.setBinding(0,  uboZeroSsbo);
+            enc.setBinding(2,  pDiffTex, Tempest::Sampler::nearest());
+            enc.setBinding(3,  pNormTex, Tempest::Sampler::nearest());
+            enc.setBinding(4,  pRayTTex, Tempest::Sampler::nearest());
+            enc.setBinding(5,  pSkyTex,  Tempest::Sampler::bilinear());
+            enc.setBinding(6,  localRtScene.tlas);
+            enc.setBinding(7,  Tempest::Sampler::bilinear());
+            enc.setBinding(8,  localRtScene.textures());
+            enc.setBinding(9,  localRtScene.vbo);
+            enc.setBinding(10, localRtScene.ibo);
+            enc.setBinding(11, localRtScene.rtDesc);
+            enc.setBinding(12, sentinelIrrTex, Tempest::Sampler::nearest());
+            enc.setBinding(13, hashTable);
+            enc.setBinding(14, probesSsbo);
+            enc.setBinding(15, lightsBvh);
+            enc.setBinding(16, pRadianceImg);
+            enc.setBinding(17, newList);
+            enc.setBinding(18, voteTable);
+            enc.setBinding(19, requests);
+            enc.setBinding(21, activeProbes);
+
+            enc.setPipeline(shaders63.probeRelight);
+            enc.dispatchIndirect(activeProbes, 0u);
+            enc.setPipeline(shaders63.probeRelightNew);
+            enc.dispatchIndirect(activeProbes, 16u);
+            enc.setBinding(1, pLightingImg);
+            enc.setPipeline(shaders63.probeLighting);
+            enc.dispatchIndirect(activeProbes, 32u);
+          }
+          device.submit(cmd).wait();
+        }
+        const auto irrAfterZero = device.readPixels(pLightingImg);
+        const auto* irrWords = reinterpret_cast<const uint16_t*>(irrAfterZero.data());
+        for(size_t i = 0u; i < 64u * 2u * 4u; ++i)
+          require(irrWords[i] == 0x3C00u,
+                  "zero-probe dispatchIndirect on probeRelight/New/Lighting must execute cleanly with zero writes");
+        std::cout << "GPU Stage 6.3b compaction + ordered + zero-probe indirect dispatch: OK\n";
+      }
+
+      // 4. Full Renderer::draw() RT-GI parity, teleport warmup, and 60 FPS day->night convergence when doRtScene is active.
+      if(Shaders::options().doRtScene && ::Settings::options().doGi != GiMethod::IrrC) {
+        const int savedTaa  = ::Settings::getI("INTERNAL", "taa");
+        const int savedSsao = ::Settings::getI("ENGINE",   "zCloudShadowScale");
+        const int64_t savedTime = services.game.time;
+        const bool giInitiallyActive =
+          (::Settings::options().doGi != GiMethod::None) &&
+          ((::Settings::options().doGi == GiMethod::Probes && Shaders::isGi1Supported()) ||
+           (::Settings::options().doGi == GiMethod::IrrC   && Shaders::isGi2Supported()));
+        bool giActive = giInitiallyActive;
+        auto setGiActive = [&](bool want) {
+          if(want != giActive) {
+            GameServices::inst().toggleGi();
+            giActive = want;
+            }
+          };
+
+        ::Settings::setI("INTERNAL", "taa", 0);
+        ::Settings::setI("ENGINE",   "zCloudShadowScale", 1);
+        setGiActive(true);
+
+        auto renderRtStep = [&](uint32_t dtMs) -> Tempest::Pixmap {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks += dtMs;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, view, camera);
+          }
+          device.submit(cmd).wait();
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          return pix;
+          };
+
+        auto meanLuma = [](const Tempest::Pixmap& p) -> double {
+          const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+          double sum = 0.0;
+          const size_t n = size_t(p.w()) * p.h();
+          for(size_t i = 0u; i < n; ++i)
+            sum += 0.2126 * double(d[i * 4u + 0u]) + 0.7152 * double(d[i * 4u + 1u]) + 0.0722 * double(d[i * 4u + 2u]);
+          return sum / double(std::max<size_t>(n, 1u));
+          };
+
+        // 4a. Steady-camera parity (Stage 6.3 ON vs legacy OFF, MAE <= 0.3/255).
+        auto runSteadyRt = [&](bool optOn) -> Tempest::Pixmap {
+          GiOpt::setAllocStrideOverride(optOn ? 2u : 1u);
+          GiOpt::setActiveDispatchOverride(optOn);
+          GiOpt::setStableRelitOverride(optOn);
+          camera.setPosition({0.f, 100.f, 400.f});
+          services.game.time = 12 * 3600 * 1000;
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          Tempest::Pixmap last;
+          for(int i = 0; i < 12; ++i)
+            last = renderRtStep(16u);
+          return last;
+          };
+        (void)runSteadyRt(true);
+        ::usleep(30000);
+        const auto rtOnImg  = runSteadyRt(true);
+        const auto rtOffImg = runSteadyRt(false);
+        int maxRtDiff = 0;
+        const double rtMae = imageMae(rtOnImg, rtOffImg, 0, 0, 256, 256, maxRtDiff);
+        std::cout << "GPU Stage 6.3 steady RT-GI parity: mae=" << rtMae << " (max=" << maxRtDiff << ")\n";
+        require(rtMae <= 0.3, "Stage 6.3 steady-camera RT-GI must match legacy within 0.3/255 MAE");
+
+        // 4b. Teleport warmup (>500 cm jump -> frame 1 matches stride=1).
+        (void)runSteadyRt(true);
+        camera.setPosition({0.f, 100.f, 950.f}); // +550 cm jump
+        const auto jumpOnImg = renderRtStep(16u);
+
+        GiOpt::setAllocStrideOverride(1u);
+        GiOpt::setActiveDispatchOverride(false);
+        GiOpt::setStableRelitOverride(false);
+        camera.setPosition({0.f, 100.f, 400.f});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 12; ++i)
+          (void)renderRtStep(16u);
+        camera.setPosition({0.f, 100.f, 950.f});
+        const auto jumpOffImg = renderRtStep(16u);
+        int maxJumpDiff = 0;
+        const double jumpMae = imageMae(jumpOnImg, jumpOffImg, 0, 0, 256, 256, maxJumpDiff);
+        std::cout << "GPU Stage 6.3 teleport warmup parity: mae=" << jumpMae << " (max=" << maxJumpDiff << ")\n";
+        require(jumpMae <= 0.3, "Stage 6.3 teleport warmup frame 1 must match full-res stride=1 within 0.3/255 MAE");
+
+        // 4c. 60 FPS (dt = 16.67 ms) sunset->night convergence without lightReset (step < 10 min, <= 1.1 s = 66 frames).
+        GiOpt::setAllocStrideOverride(2u);
+        GiOpt::setActiveDispatchOverride(true);
+        GiOpt::setStableRelitOverride(true);
+        camera.setPosition({0.f, 100.f, 400.f});
+        constexpr int64_t NightTimeMs = 20 * 3600 * 1000 + 10 * 60 * 1000;
+        services.game.time = NightTimeMs;
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 72; ++i)
+          (void)renderRtStep((i % 3 == 0) ? 16u : 17u);
+        const double steadyNightLuma = meanLuma(renderRtStep(17u));
+
+        services.game.time = 19 * 3600 * 1000 + 52 * 60 * 1000; // before sunset (18 min before NightTimeMs)
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 24; ++i)
+          (void)renderRtStep((i % 3 == 0) ? 16u : 17u);
+        // Step two gradual 9-minute increments (< giDayJump = 10 min) to reach NightTimeMs without lightReset,
+        // then step 66 frames (1.1 s at 60 FPS).
+        services.game.time += 9 * 60 * 1000;
+        (void)renderRtStep(17u);
+        services.game.time = NightTimeMs;
+        double convLuma = 0.0;
+        for(int i = 0; i < 66; ++i)
+          convLuma = meanLuma(renderRtStep((i % 3 == 0) ? 16u : 17u));
+        const double relErr = std::abs(convLuma - steadyNightLuma) / std::max(steadyNightLuma, 1.0);
+        std::cout << "GPU Stage 6.3 60 FPS night convergence: conv=" << convLuma
+                  << " steady=" << steadyNightLuma << " relErr=" << relErr << "\n";
+        require(relErr <= 0.10, "Stage 6.3 60 FPS convergence must settle within 10% of steady night by 1.1 s");
+
+        GiOpt::setAllocStrideOverride(std::nullopt);
+        GiOpt::setActiveDispatchOverride(std::nullopt);
+        GiOpt::setStableRelitOverride(std::nullopt);
+        setGiActive(giInitiallyActive);
+        services.game.time = savedTime;
         ::Settings::setI("ENGINE",   "zCloudShadowScale", savedSsao);
         ::Settings::setI("INTERNAL", "taa", savedTaa);
         renderer.onWorldChanged();

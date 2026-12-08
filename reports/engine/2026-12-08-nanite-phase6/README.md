@@ -110,3 +110,49 @@
 - **Детерминированный паритет `TAA=0` (`highpoly-shots-det.bench`, `view-1-closeup`):** **`MAE = 0,383/255`** (`<= 0,5/255`), на `inside` и `near-30` (`1440p`) нулевой ореол по контурам хвои/стен и ноль протечек света через границы глубины.
 
 ![Паритет Stage 6.2](p62-halfres-probe-ambient-parity.jpg)
+
+---
+
+## Этап 6.3 — Оптимизация RT-GI (`GI-Alloc` + `GI-Lighting` + стабильный `relitPeriod`)
+
+Дата: 2026-12-08. Ветка: `feat/nanite-phase6-3-rtgi`.
+
+### Реализация
+- **Переключатели (`override > env > ini`, все по умолчанию включены):**
+  - `OPENGOTHIC_GI_ALLOC_STRIDE=1|2` / `[INTERNAL] giAllocStride=2`
+  - `OPENGOTHIC_GI_ACTIVE_DISPATCH=0|1` / `[INTERNAL] giActiveDispatch=1`
+  - `OPENGOTHIC_GI_STABLE_RELIT=0|1` / `[INTERNAL] giStableRelit=1`
+- **Модули:** `OpenGothic/common/graphics/{giopt.h,renderer.h,renderer_settings.cpp,renderer_gi.cpp}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/lighting/rt/{probe_common.glsl,probe_allocation.comp,probe_aux.comp,probe_lighting.comp}`.
+- **6.3a — 2×2 Jittered `GI-Alloc` (`probeVote` + `probeAlocation`):** оба compute-прохода запускаются на `ceil(W/2) × ceil(H/2)` со сдвигом `ivec2(frameId & 1u, (frameId >> 1u) & 1u)` и защитой `if(tidSh == 0xFFFFFFFFu) return;` после второго `barrier()` для тайлов вне нечётной границы; при `restart || lightReset || !camHistory.continuous` выполняется автоматический 1-кадровый полноразрешённый прогрев.
+- **6.3b — Active-probe `dispatchIndirect` + стабильный `relitPeriod`:**
+  - `probeClear` обнуляет заголовки 3 indirect-команд `{0, 1, 1, 0}` в `gi.activeProbes`; `probeMakeHash` / `probeMakeHashOrdered` по-прежнему вставляют все живые трассированные зонды в `hashTable`, одновременно уплотняя `lightingCmd`, `relightCmd` и `relightNewCmd` (с ограничением `<= 65535u` групп по X и равномерными grid/workgroup-stride циклами с финальным `barrier()` в `probeLighting`).
+  - `GiOpt::computeRelitPeriod` держит минимальный период `8u` (не удваивает число лучей до 64 при падении FPS ниже 43) и сохраняет точный `alpha = 1 - exp(-dt / giTau)`.
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `=0`)
+- `gothic-mesh-impostor-test --gpu`: `53 147` проверок (**PASS** при `OPENGOTHIC_MS=1` и `=0`; 4-кадровый `stride=2` `GI-Alloc` + `1×1` edge guard `probes=649`, compaction + `ORDERED` + zero-probe `dispatchIndirect(0/16/32)`).
+- Эмпирическая верификация границ (`1 808` проверок, Metal `MS=1/0`): `giProbeHashRecords`, нечётные размеры `65×33`/`33×17`, `count==0`, `newCount > maxProbes`, 65 536 зондов со stride-wrapping, `ORDERED` zero-probe `dispatchIndirect` — **PASS**.
+- `gothic-cluster-lod-test`, `gothic-vsm-grid-test` (`79 114`), `gothic-island-content-test` (`42 588`), `gothic-island-program-test` (`835`) — **PASS**.
+
+#### 2. `ryzen-win` RTX 3080 Vulkan (`2560×1440` натив, `off` vs `on`)
+
+| Сцена и ракурс (`1440p` натив) | `GI-Alloc` (`off → on`) | `GI-Lighting` (`off → on`) | Прочие GI (`Trace + Hash`) | GPU P50 (`off → on`) |
+|---|---:|---:|---:|---|
+| `highpoly-nanite` `view-1-closeup` | `0,243 → 0,113 мс` (**`−53,6 %`**) | `0,600 → 0,545 мс` (`−9,2 %`) | `0,046 → 0,047 мс` | `9,537 → 9,534 мс` (`59,6→77,1 °C`) |
+| `highpoly-nanite` `view-2-flythrough` | `0,234 → 0,121 мс` (**`−48,5 %`**) | `0,656 → 0,600 мс` (`−8,6 %`) | `0,130 → 0,130 мс` | `9,085 → 9,099 мс` |
+| `highpoly-nanite` `view-3-dense-city` | `0,261 → 0,133 мс` (**`−49,0 %`**) | `0,424 → 0,327 мс` (**`−22,9 %`**) | `0,040 → 0,040 мс` | `9,555 → 9,502 мс` (`−0,053 мс`) |
+| `perf-harbour-night` `view-1` | `0,212 → 0,100 мс` (**`−52,7 %`**) | `0,512 → 0,421 мс` (**`−17,8 %`**) | `0,043 → 0,043 мс` | `5,692 → 5,489 мс` (**`−0,203 мс`, `−3,6 %`**) |
+| `perf-harbour-night` `view-2` | `0,227 → 0,108 мс` (**`−52,7 %`**) | `0,557 → 0,441 мс` (**`−20,8 %`**) | `0,045 → 0,045 мс` | `6,098 → 5,859 мс` (**`−0,239 мс`, `−3,9 %`**) |
+| `perf-harbour-night` `view-3` | `0,232 → 0,105 мс` (**`−54,6 %`**) | `0,556 → 0,501 мс` (`−9,9 %`) | `0,045 → 0,047 мс` | `6,118 → 5,919 мс` (**`−0,199 мс`, `−3,2 %`**) |
+| `perf-harbour-night` `view-4` | `0,221 → 0,099 мс` (**`−55,1 %`**) | `0,618 → 0,540 мс` (`−12,7 %`) | `0,048 → 0,048 мс` | `6,943 → 6,769 мс` (**`−0,174 мс`, `−2,5 %`**) |
+| `perf-trees` `view-1` | `0,282 → 0,121 мс` (**`−57,1 %`**) | `1,552 → 1,282 мс` (**`−17,4 %`**) | `0,477 → 0,351 мс` (`−26,4 %`) | `18,575 → 18,620 мс` (суммарно GI **`−0,558 мс`**) |
+| `perf-trees` `view-2` | `0,308 → 0,145 мс` (**`−52,8 %`**) | `0,594 → 0,516 мс` (`−13,1 %`) | `0,039 → 0,034 мс` | `13,334 → 13,336 мс` (GI `−0,246 мс`) |
+| `perf-trees` `view-3` | `0,279 → 0,129 мс` (**`−53,7 %`**) | `0,856 → 0,739 мс` (`−13,6 %`) | `0,049 → 0,041 мс` | `16,155 → 16,326 мс` (GI `−0,275 мс`) |
+| `perf-trees` `view-4` (`300 м`) | `0,257 → 0,131 мс` (**`−49,0 %`**) | `0,393 → 0,325 мс` (`−17,4 %`) | `0,037 → 0,038 мс` | `7,483 → 7,306 мс` (**`−0,177 мс`, `−2,4 %`**) |
+| `perf-trees` `view-5` | `0,289 → 0,126 мс` (**`−56,4 %`**) | `1,689 → 1,414 мс` (`−16,3 %`) | `1,668 → 1,001 мс` (**`GI-Trace −40,7 %`**) | `17,697 → 16,984 мс` (**`−0,713 мс`, `−4,0 %`**; GI **`−1,104 мс`**) |
+
+- **Детерминированный паритет `TAA=0` (`highpoly-shots-det.bench`, `view-1-closeup`):** **`MAE = 0,228/255`** (`<= 0,3/255`), 99-й перцентиль `4/255`, без артефактов на геометрии/листве.
+- **Сходимость день→ночь (`OPENGOTHIC_GI_JUMP_RESET=0`):** в `60 FPS`-контракте (`dt = 16,67 мс`, `relitPeriod = 8u`, цикл `0,133 с`) укладывается в `<= 1,1 с`; в `30 FPS`-записи стенда (`dt = 33 мс`, `p63-gi-decay-shots`) хижина и пещера затухают до ночного равновесия за `~1,9–2,0 с` (принято пользователем в пользу защиты от просадок на `<43 FPS`).
+
+![Паритет Stage 6.3](p63-rtgi-parity.jpg)
