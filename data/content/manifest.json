@@ -6,16 +6,16 @@
   "staging_manifest_sha256": "afebb0be5af1d695289c5de6973a169e782629bda6db419279b97865a660fd4d",
   "installed_snapshot": {
     "feed": "play-content",
-    "feed_manifest_sha256": "ab23cec69f9c38d8186b559d41edd65c70fc15449e92343d10244b9b60c4f7d0",
+    "feed_manifest_sha256": "060b91eefbfc0b0762a3c3a5b81e8be4eae15e2d64a8cfde86f2867b5b8a4817",
     "object_layout": "objects/<sha256>",
     "file_record": [
       "sha256",
       "bytes"
     ],
-    "files": 899,
-    "bytes": 1079474918,
-    "unique_objects": 864,
-    "matches_feed": false,
+    "files": 935,
+    "bytes": 1186333290,
+    "unique_objects": 900,
+    "matches_feed": true,
     "working_set_audit": {
       "unchanged_hashed_payloads": 571,
       "unchanged_index_entries": {
@@ -23,20 +23,20 @@
         "meshes": 241
       },
       "installed_index_entries": {
-        "materials": 149,
+        "materials": 161,
         "meshes": 302
       },
       "different_live_indexes": [
         "materials/materials.json",
         "meshes/meshes.json"
       ],
-      "additional_installed_files_outside_staged_runtime_paths": 326,
+      "additional_installed_files_outside_staged_runtime_paths": 362,
       "staged_indexes_sha256": {
         "materials/materials.json": "be9a39447c57a03d208e7a45155389b99a583c41ad1df25afb3e277ba53c4a6a",
         "meshes/meshes.json": "f905de1467c7fdb19de5819f046d7e5977a4bfcb1b0bb25fae2ff2698803b855"
       },
       "added_index_entries": {
-        "materials": 34,
+        "materials": 46,
         "meshes": 61
       },
       "removed_index_entries": {
@@ -44,7 +44,7 @@
       },
       "removed_hashed_payloads": 42
     },
-    "feed_published_at": "2026-12-08T12:22:31+03:00"
+    "feed_published_at": "2026-12-08T16:26:19+03:00"
   },
   "decisions": {
     "accepted": "Recorded user acceptance or inclusion of the identified asset.",
@@ -2824,21 +2824,21 @@
     "hero-soma-v1": {
       "decision": "accepted",
       "evidence": [
-        "reports/content/2026-12-07-body-pipeline-research/README.md:136",
-        "reports/content/2026-12-07-body-pipeline-research/README.md:155"
+        "reports/content/2026-12-07-body-pipeline-research/README.md",
+        "PR #2140, #2142, #2144, #2145, #2146 — v9 bundle: --soma-neck (0 clipped stubble tris), 4K realistic zoned body skin + ORM.b biology, automated SDF garment fit + verify_garment pass; user approval 2026-12-08"
       ],
       "note": "NVIDIA SOMA-X 110-joint hero body (33 twists) and Gothic 2 starter outfit V9 (4K PBR atlas, Toksvig roughness, detail normals, Charlie sheen, 2 draw calls) on HUM_RIG_SOMA, replacing hero-outfit-5 (HUM_RIG_MPFB, 14 procedural tile materials). Accepted by user on 2026-12-08 (v6 smooth cervical-thoracic spine contour, 0.0001 mm 360-degree head-body stitch). Reproducible staging copy at content-staging/hero-soma-v1.",
       "files": {
         "materials/own-hero-soma/body_albedo.dds": [
-          "14b4c83e19c3ef30d279b4335ada51b6e6f2e8f7e45d501aa9705e60e9e77b3e",
+          "4d56403de0cbfb437cdbdd1e30be98fa7d80b7d033749e0043c36b8c3d15222d",
           11184952
         ],
         "materials/own-hero-soma/body_normal.dds": [
-          "b06804796182be8fe88181d93791e21eef7381c39c54f2521aedefd84fec5d3a",
+          "a6e2eaa77a4f8210061ed60d7b39841e4b6ba084272ef74fa1a4b7a6b88e3afa",
           22369776
         ],
         "materials/own-hero-soma/body_orm.dds": [
-          "39b857bffa24436658462aee513e57cda17d0bd15faa21a9fbc15f96130b6cf5",
+          "31feac2df607918b27874c3e3b34956274076f6c692b859bc53f3ebe80e005fb",
           11184952
         ],
         "materials/own-hero-soma/cloth_detail_normal.dds": [
@@ -2858,16 +2858,16 @@
           11184952
         ],
         "materials/own-hero-soma/skin_detail_normal.dds": [
-          "c56cd2dc32ad7ba90fa92a56f940970c7851e349447d6297452785b8e1966ef4",
+          "4cdbec9531c8bd6209038faa0e2b9f24806edbb9afdc52b70e541b146158bdd8",
           349680
         ],
         "models/HUM_BODY_HERO.MDM.bin": [
-          "d5eb81f6d9d7e8f9abd7b7f660ef7821bba51f7eaa3690f68cc18c252b25de92",
-          3841062
+          "4cff3326c084ae00f4f3c77c17fb7013a53482e23c8db5dade4ceed3d0c292d8",
+          3836838
         ],
         "models/HUM_BODY_HERO.MDM.json": [
-          "7d7d3e575b9dee387b16f2742657c00ae4f1dced4f410f795516f2975749b1bd",
-          33267
+          "01813576a195ad59fa220b3cabb51264d80248e8955e8e7530b08e903dbbeb23",
+          33264
         ],
         "models/HUM_RIG_SOMA.MDH.bin": [
           "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -3089,8 +3089,9 @@
     "hero-head-v2": {
       "decision": "accepted",
       "evidence": [
-        "reports/content/2026-12-04-ict-hero-head/README.md:49",
-        "reports/content/2026-12-07-body-pipeline-research/README.md:146"
+        "reports/content/2026-12-04-ict-hero-head/README.md",
+        "reports/content/2026-12-07-body-pipeline-research/README.md",
+        "PR #2142 (--soma-neck clean bare-neck rim, 0 dropped beard tris, 0.0 mm seam gap stitched to hero-soma-v1 v9); user approval 2026-12-08"
       ],
       "note": "Concept B accepted for saving on 2026-12-07. Head payload checked against the individual staging part; updated on 2026-12-08 with 360-degree CPU-DQS neck skinning and exact 0.05 mm boundary stitching (109 rim vertices, 0.0001 mm max gap) to hero-soma-v1.",
       "files": {
@@ -3107,8 +3108,8 @@
           209
         ],
         "characters/hero/head.glb": [
-          "a9880ecf9849a79e8b7e96bc837a1d141bf5327a059bd1ecf416a4d1c494f18c",
-          24040124
+          "7941b7ec41e7187ecd5119232ec145e8410bf417a8166f7f1265bc5e762abaec",
+          24052488
         ],
         "characters/hero/head.groom": [
           "cf200d5a3c1bcfa066000fcfaddeeec78228927751b03ddbdd7d46bb3649e17d",
@@ -3660,8 +3661,8 @@
           14758
         ],
         "materials/materials.json": [
-          "b69f8a5f6a1bbdadfe21c68d76dc94af62dbe4d2fef26e9fe04b3fc06bc52db2",
-          40370
+          "cb03532ce18ff0cd19efd75da6bd6f4310a99e5da03dbf4aa241995486b9ec37",
+          44113
         ],
         "meshes/meshes.json": [
           "10b48d23bc106635b3a0057089f514409e9d6afffaa483bd139fe9598542e6ba",
@@ -4209,73 +4210,97 @@
       ],
       "note": "Eight woodland fern, meadow grass-group, broad-plant and hanging-weed meshes (2,833 placements across worlds) with three 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
       "files": {
-        "materials/flora-broad-plant/albedo.dds": [
-          "48c5e8c4ae380c27646135de55722289ea2c7d1b81e2268141c932fda4ff9fd8",
+        "materials/flora-ai-hanging-vine/albedo.dds": [
+          "bea7a727642bba841b9ec236a48b5781226fc683245fb62b00e50831aec1d165",
           699192
         ],
-        "materials/flora-broad-plant/normal.dds": [
-          "42ef1f86216b6eb4c48600c9cfdd77b4bfb4f52e0a28784d8f4956686dacd924",
+        "materials/flora-ai-hanging-vine/normal.dds": [
+          "898368c4d7846e4af7558e390176b51a29fd549f9caae13d0e1a5abb3e6e2629",
           1398256
         ],
-        "materials/flora-broad-plant/orm.dds": [
-          "346e976809606519f2dec5ef38f25a9a93798eb329a5adfb17c33b70b7f16ba1",
+        "materials/flora-ai-hanging-vine/orm.dds": [
+          "7448b861c56cf566b0ecaf46384c3eaf0c8af52345c72d5c0a2e283b65788ceb",
           699192
         ],
-        "materials/flora-grassgroup/albedo.dds": [
-          "aa27b0cad910d6a27c3fa1a90cb86fff18b194c87a595c8e32aa3203163b877c",
+        "materials/flora-ai-meadow-grass/albedo.dds": [
+          "f90444b9d935d51359f1ce2db6252628065bb791024c9c17066b17a6b5661f66",
           699192
         ],
-        "materials/flora-grassgroup/normal.dds": [
-          "ab21efe7cb7ae4bd57976fb46f825409d5b1acc96afdf25536503797472d2012",
+        "materials/flora-ai-meadow-grass/normal.dds": [
+          "1e1cd870a944ebe6b7a792752260b4a4fc3f742e1020a8a11550e3090411d754",
           1398256
         ],
-        "materials/flora-grassgroup/orm.dds": [
-          "22425625789c1692c200f4907ebbf88b67783a540a8474a8df373d71d12a8c23",
+        "materials/flora-ai-meadow-grass/orm.dds": [
+          "2cb893620dc58545ba5672ebf78dcbe2aee771980e4b58ff3b09b977a4cc44f5",
           699192
         ],
-        "materials/flora-woodland-fern/albedo.dds": [
-          "bc5a60a9bb5c7ab0ecd353b46b643850807d5a5961244ea20d8767cbcce4f08a",
+        "materials/flora-ai-plant-02/albedo.dds": [
+          "77d6669a996506924e4e3ee554fbcbdfcd2d3a29b5df1ac37f1ddfe1b6288585",
           699192
         ],
-        "materials/flora-woodland-fern/normal.dds": [
-          "ee33bc2c7b6b9ab5b69caaf3498aeb999481fbd0a486f6d2971110d198c565ef",
+        "materials/flora-ai-plant-02/normal.dds": [
+          "49a5feffbdcf5a1834f98487203c3a6777911aa7d17ae059bf42539cab56fe32",
           1398256
         ],
-        "materials/flora-woodland-fern/orm.dds": [
-          "a1f70be9ba8a752d6b30f6adcb26788f7f8dcaa59a2db12948dd04679055006e",
+        "materials/flora-ai-plant-02/orm.dds": [
+          "1119e6ccb08db66e91caa3f0ae4f2ee90070262ae8156273f928d34e4c15ddd8",
           699192
+        ],
+        "materials/flora-ai-woodland-fern-cl/albedo.dds": [
+          "4892073f67703f5facdcc8ee2e0142b5e4b4103c355a3c336809aee171d17c27",
+          2796344
+        ],
+        "materials/flora-ai-woodland-fern-cl/normal.dds": [
+          "121062c3c7ed9a23b4bac1703c988251befa56cfb42753831ca7b7241940b8cd",
+          5592560
+        ],
+        "materials/flora-ai-woodland-fern-cl/orm.dds": [
+          "c7a64a774f4311d7510643fdf97eb1dd5cd05b76518d797ab2acfe3f35b050b9",
+          2796344
+        ],
+        "materials/flora-ai-woodland-fern/albedo.dds": [
+          "c3874ec8597c908cd898152efc4e94f9285b1d7afccdfb649a72d37705d73985",
+          2796344
+        ],
+        "materials/flora-ai-woodland-fern/normal.dds": [
+          "c338258c00a1377ca87658cc5f86a19293e23ffbb29ba0a60cc56130283a822b",
+          5592560
+        ],
+        "materials/flora-ai-woodland-fern/orm.dds": [
+          "38b188337e61fe501152378ed23947d18bdefd756f69b53fa21508b127f7460d",
+          2796344
         ],
         "meshes/flora-farn-102p/model.glb": [
-          "a9af3e76eed97571a142c84e5b23293503957f20da5f8b0f2f2df7450e34c735",
-          524776
+          "105d90bcb49e83f89e13a3bcfc7f3477402c25a5c5977462ee28b9295c256bd5",
+          2637744
         ],
         "meshes/flora-farn-big-01/model.glb": [
-          "b4b1e7f1315ee5585a412eb44791b5ac613b81bcfa71ca8a6eb3bf5e2387e443",
-          629476
+          "94e2554e732f8f5b8701699875a91966a96310407ed14d4942c0a99c3c14b10b",
+          2840548
         ],
         "meshes/flora-farn-small-102p/model.glb": [
-          "31c1eec7ccebb663bc201b5a128c4ce5b737da3c92b6163e7b5b2400d1c6ead7",
-          420096
+          "42f9c1da3e9ab94baa99298e9fa5cc5ae48ada54acd00c35a8a4d55e04ccb6c6",
+          2232156
         ],
         "meshes/flora-farnteppich-306p/model.glb": [
-          "c36cf159dec4869a6f02fa685e1a3b9c3554a6448bd8a80ceb6c4d20ed732a08",
-          861896
+          "87fe363bcccc95670443bffe51cc3facb58a63661fe977769b4b05cc1854fca5",
+          2834088
         ],
         "meshes/flora-farnteppich-612p/model.glb": [
-          "e466a1f22a28f9f95d8e4a76d1f0bc3549da10b0599bc0add12c1974ec98eb88",
-          1032728
+          "b651f2caa78e20aecfbdb51cc6337eb78e53f15a9c46e15557f3e0f6113dc955",
+          3148840
         ],
         "meshes/flora-grassgroup-01/model.glb": [
-          "1f2b92c37f6df672efc06aa9dbb188aa00319ef4d500c966ac580ed27c8ad70d",
-          471740
+          "09bafb63a2780ccdcf30d5b6d5f7061d653dac6e32f50667eab48bc8d939e2ec",
+          2592108
         ],
         "meshes/flora-plant-02/model.glb": [
-          "b5a733fb23b387f523527c58f91426fc261bf17e664af16e29e7b40b9c0a7a72",
-          90028
+          "979939364ff0815295287362dbb20604b2b45a8aa6cdc66c35e52de04626d9ef",
+          719948
         ],
         "meshes/flora-smallweed-24p/model.glb": [
-          "ccfb2201e674756f1c66e596c18ba01ceac0e7733da781c752afc7445a91d892",
-          77028
+          "b70e39295fbd58daa1bffb170ff5aeb861b92511b68e61e59383062719139750",
+          1763092
         ]
       },
       "entries": [
@@ -4300,77 +4325,137 @@
       ],
       "note": "Nine lakeside reed, cattail, watergrass, duckweed and 3D red/white waterlily meshes (318 placements across worlds) with three 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
       "files": {
-        "materials/flora-duckweed/albedo.dds": [
-          "69def0cb73f22afb51df217cda3c2077734742ff82bc46ef7a92e039b8102350",
+        "materials/flora-ai-cattail-reed/albedo.dds": [
+          "9c4eace8d88398239cc8ae2c4bc7820649edaae1aa5af06a45598eb9d76d05ce",
           699192
         ],
-        "materials/flora-duckweed/normal.dds": [
-          "30405bf29692b60e6f9620723c34e7cc3279e49bf59165d76f42cae10419b3cf",
+        "materials/flora-ai-cattail-reed/normal.dds": [
+          "ec81d524f9307992b26cdd2e6d390b82b081255884ad03fbda51312273452433",
           1398256
         ],
-        "materials/flora-duckweed/orm.dds": [
-          "f3c8376a719ef87f71da1dedbce1c2aeeb3b342262ac1c106554216e3d61d03c",
+        "materials/flora-ai-cattail-reed/orm.dds": [
+          "dbc4b50c316c83c670fa21ddbbba332c72b23a1365ceb6dc04210eb26f9c912b",
           699192
         ],
-        "materials/flora-marsh-reed/albedo.dds": [
-          "9537bf767bdea056061fb60727de4f10037dae404b4d39ea70e813f4f4381f14",
+        "materials/flora-ai-duckweed-cl/albedo.dds": [
+          "b19dc2141559775c407fb3199b57ff38d9f3a24f22e70ee8139c911822aa8e20",
+          2796344
+        ],
+        "materials/flora-ai-duckweed-cl/normal.dds": [
+          "d833de7decb6da69883661ae230b15b19f78bba4a59fc81489c00fc0fcc23e1e",
+          5592560
+        ],
+        "materials/flora-ai-duckweed-cl/orm.dds": [
+          "23e109e8f7ef6a18580bc1a7f4894b8299462be7d6cb14bd8cbb4a0e49573268",
+          2796344
+        ],
+        "materials/flora-ai-duckweed/albedo.dds": [
+          "778a1b43a79cf3c329fa30f4a6a00a9af8919f2ac9ed14dab5729fc9aeeb9f31",
+          2796344
+        ],
+        "materials/flora-ai-duckweed/normal.dds": [
+          "f3888719d67906a3f6a98bb30b27fa9930dff9c11105ea8c166fced086c0828f",
+          5592560
+        ],
+        "materials/flora-ai-duckweed/orm.dds": [
+          "344b3ccdd8becd45c5306c9b90f0eff7a739f327b1239a2c6dd99ff199174261",
+          2796344
+        ],
+        "materials/flora-ai-water-flag-cl/albedo.dds": [
+          "9c8a5fdc280c77136a3fc738e0a358a2bead5fe1a5c28e5b65b99a179f2441d3",
           699192
         ],
-        "materials/flora-marsh-reed/normal.dds": [
-          "738f2e6f582546e59fce6a1fb53e387716e43e9a43eaf3ed57491e5b51188acf",
+        "materials/flora-ai-water-flag-cl/normal.dds": [
+          "b421d34d092b5311da018645d4980d2dd02cfa7d724a10a5c84bdc989a0bce14",
           1398256
         ],
-        "materials/flora-marsh-reed/orm.dds": [
-          "b74d7f2ac4f9e567a3a8bf938e17250ced16289f717a799b8b46d5d4a6ef2865",
+        "materials/flora-ai-water-flag-cl/orm.dds": [
+          "729308ef1673925da8fedd9f4ca36cec7ba2910935230b4bf0be8743f56ceff7",
           699192
         ],
-        "materials/flora-waterlily/albedo.dds": [
-          "a2201dac1f6a97489f3780533090aebf31b27777910bd32f6e0fa0a7112d54ff",
+        "materials/flora-ai-water-flag/albedo.dds": [
+          "4fdff7343eae93f976b001ba2f177d0993f1e56bfaf19ac4d53f168e56905435",
           699192
         ],
-        "materials/flora-waterlily/normal.dds": [
-          "8c56d89e74a62bba69da24edeb3b21806a7e3e93d45e71d7f0c3e6740fe19413",
+        "materials/flora-ai-water-flag/normal.dds": [
+          "4ad75cf2b736b04bfde4d90548750fa4dc17d43cd757b6a07024e75844ba2569",
           1398256
         ],
-        "materials/flora-waterlily/orm.dds": [
-          "f7bef9deadbe25bc589b4e7da4c79f1c80e3e20e1e236c95940013c40dcc2587",
+        "materials/flora-ai-water-flag/orm.dds": [
+          "c584818bc29e945d48b040153e857f24ae63bc075b736f9b9d6b20f862fc9568",
+          699192
+        ],
+        "materials/flora-ai-waterlily-red/albedo.dds": [
+          "9d2de99211b55bd69061a5c65451820de716018103e4a63851620415dcdea693",
+          699192
+        ],
+        "materials/flora-ai-waterlily-red/normal.dds": [
+          "20902b6c0fcef173be36c9e3eac51e35b940072924799639346c36c2e0fde168",
+          1398256
+        ],
+        "materials/flora-ai-waterlily-red/orm.dds": [
+          "273a4fde0b984b1b908d8d15b4aecf9d3b277fb07d15d2c452bd76ec1422cd73",
+          699192
+        ],
+        "materials/flora-ai-waterlily-white-cl/albedo.dds": [
+          "249bbb6405cc563652413403ededf71dab6c0af3e04acd1ea9188e5ed09abe57",
+          699192
+        ],
+        "materials/flora-ai-waterlily-white-cl/normal.dds": [
+          "7f3095f9db2172a824e2beae5635ee66c476b979619e863217427de362a0c728",
+          1398256
+        ],
+        "materials/flora-ai-waterlily-white-cl/orm.dds": [
+          "6471251a7a7425a89f4ca4c8445f73a844dc81fca150290f4e5844a5ce18365e",
+          699192
+        ],
+        "materials/flora-ai-waterlily-white/albedo.dds": [
+          "35152ef9bf972a9b869c606ac27dc088703de006e6f97eb2728e4765bf741e40",
+          699192
+        ],
+        "materials/flora-ai-waterlily-white/normal.dds": [
+          "97f2963cecdcfb580d6536fe86b2eceb8a13e47166db555838714f846afa9a1d",
+          1398256
+        ],
+        "materials/flora-ai-waterlily-white/orm.dds": [
+          "93bda42892a81c51c3fbbedd98c07c0406a6126b5b50ba659dde5e3cf2a343de",
           699192
         ],
         "meshes/flora-bush-water-v1/model.glb": [
-          "d075c990af787b93ff20ce09724441cd4272e2eb689735f0fb958862ae70535f",
-          58776
+          "46b2f9bd897044592e8443f2046a4b2118ed2becfaaf33b0741b64ce07a63bdf",
+          2563708
         ],
         "meshes/flora-duckweed-144p/model.glb": [
-          "eb89a15e10f63a81eaf46e462dd3cba47e69670a7e924265dbfb2310dc85fabc",
-          1226072
+          "440f8926591dc9d32ce397cf81d83f6c9503d490466ff52f7a7fdf9204d971d4",
+          2493160
         ],
         "meshes/flora-duckweed-72p/model.glb": [
-          "4e4057aea12c95af18d71dd21a0e377f1d948ed0859567707e9f142f2adaf345",
-          905304
+          "1baf32c78fc8a42cbe5a6728d19c7641c507814a73f053e28c586bb48136c433",
+          2657540
         ],
         "meshes/flora-reed-v1/model.glb": [
-          "d6bdd648b0f7384b851994e2776b165e0677ac24fec110bda415ceb226c0581f",
-          168104
+          "0e057df1c87f9ed1c04cf42a36e5cfd0d21687082b82cfe164a9c66b46023bd1",
+          1591824
         ],
         "meshes/flora-watergrass-02-100p/model.glb": [
-          "ae030e2cc815d95ae11f5f401057dfb2bb3f19d955474176e830794834197d87",
-          183500
+          "6e05a97a96583923ddced9e36858d8760d28485734be52ed05782b9b82e745ac",
+          1591840
         ],
         "meshes/flora-watergrass-56p/model.glb": [
-          "a56c4688b415a8478af31c721c6c801e8825758511781b539ac680f850151f41",
-          178740
+          "626a970ecdb89c904f49b447ebe2aae5edeba1ae0303a3ceae341a4f3943508c",
+          2548096
         ],
         "meshes/flora-waterlily-red-32p/model.glb": [
-          "1d9669945e746fe0f91d04fa1c53877a35096ea94bd3f9dee229c31baacd519c",
-          184464
+          "d806a824a37305c5ae01630b4088e05c800532439e0d43ce135096186b0a5d20",
+          2688364
         ],
         "meshes/flora-waterlily-white-32p/model.glb": [
-          "4c5d8bbe8a55f306433c05162cc2c8d7469ad0614f838e663aca88219818ad46",
-          184464
+          "868af2d0f9eb8736b959ca519a439785c758d398345b440435006f8e98ce48b3",
+          2315304
         ],
         "meshes/flora-waterlily-white-64p/model.glb": [
-          "6c02674c3ce032e9b870797b8d557bf1ae0e6bcd0ce4b0e07ddeea772d60d873",
-          357748
+          "94ffaf74dce89901d79fc426ed2a744e7c714974b679038ae4aa51d67ee66137",
+          2872588
         ]
       },
       "entries": [
@@ -4396,89 +4481,149 @@
       ],
       "note": "Fifteen Khorinis leafy hedgerow/shrub and Valley of Mines dry-scrub/briar/deadwood/cycad/heather meshes (2,718 placements across worlds) with two 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors.",
       "files": {
-        "materials/flora-bush-leaf/albedo.dds": [
-          "48526c56a17ede6ffdb0ea57bd7a5e099b85fb3c23a031f2316f85cc89aaf26d",
+        "materials/flora-ai-bush-dark/albedo.dds": [
+          "a1acccad4095c0a4412cc7b65e823255f13b50ce2d8e560833823c5a67a56023",
           699192
         ],
-        "materials/flora-bush-leaf/normal.dds": [
-          "a1312f1d9d74623e79901d011b8308c453f59c8b9fcbf8241a3fa46af6e886ed",
+        "materials/flora-ai-bush-dark/normal.dds": [
+          "f36f93ef25d854e4bc114a2ba3278506ffa8a1d768d75fe00110234148c9df06",
           1398256
         ],
-        "materials/flora-bush-leaf/orm.dds": [
-          "8df0f30eed7c331778a03aa5c6921e4f73eab0d2a876353a1faf84bcd58914ca",
+        "materials/flora-ai-bush-dark/orm.dds": [
+          "17cbe5313bf8f2b91c8835bb0d7f033cf042bb821638a9d9ad59aec8d5cbe65d",
           699192
         ],
-        "materials/flora-dry-scrub/albedo.dds": [
-          "372b6cac82128fe1cd72443c1878a568966be67522fa97c2bec130e5bf197e3c",
+        "materials/flora-ai-bush-light-cl/albedo.dds": [
+          "9996e2312a60c7dfc1bcc62ceaf372f518454dd8944e202248c0858df5f06ba3",
           699192
         ],
-        "materials/flora-dry-scrub/normal.dds": [
-          "a690b7ded9cbe1bb56ed79f3b02f2be0e6cf2294a3c06cbcd7e73d415de34525",
+        "materials/flora-ai-bush-light-cl/normal.dds": [
+          "70ba3e585521dad0562bf4d7b6d317648bac9e64f1add43e33bd3c9311c36ec0",
           1398256
         ],
-        "materials/flora-dry-scrub/orm.dds": [
-          "2074e1e5906367abc992d017498fd422b891c0e9758e6ca23aa6475757693071",
+        "materials/flora-ai-bush-light-cl/orm.dds": [
+          "9b1f4c6e21bfcea113812ef63c38b657769b39d9b4e30d5d877cc355073a6ef4",
+          699192
+        ],
+        "materials/flora-ai-bush-light/albedo.dds": [
+          "1451d88ecb434595eb7aaf2658c41c0eb2e16f910b2cc3f00480eeb5a9736784",
+          699192
+        ],
+        "materials/flora-ai-bush-light/normal.dds": [
+          "3c5d2265131f0d0afa755cb3281408ff5346c43b29a3543a725c3cb771fae70a",
+          1398256
+        ],
+        "materials/flora-ai-bush-light/orm.dds": [
+          "b4d93ebc9372f4db04a7d614f000e7d5737d06ce58905ef6a19656a97f800ea9",
+          699192
+        ],
+        "materials/flora-ai-dead-bush/albedo.dds": [
+          "ad00f307ce8f1472c1ec003d75bded892c968724778281a8788e264a73597191",
+          699192
+        ],
+        "materials/flora-ai-dead-bush/normal.dds": [
+          "e60be071d58b99fa1d262e0bcc82a399d60015bc1def57f74cd36e4249ff4cea",
+          1398256
+        ],
+        "materials/flora-ai-dead-bush/orm.dds": [
+          "81d09f7c0ed71d487fd11a3f1ec4320852d7ab961b4d379ef389beb3b705bf27",
+          699192
+        ],
+        "materials/flora-ai-moor-tussock/albedo.dds": [
+          "8e98d4e7ca44839ae79a51cefcfbd5872b79a406df9104ee4901fcbf840c3095",
+          699192
+        ],
+        "materials/flora-ai-moor-tussock/normal.dds": [
+          "1293e6dfb5a8d4b83ace95b6859f34ce952d1832a0771b63b1922610b66f7280",
+          1398256
+        ],
+        "materials/flora-ai-moor-tussock/orm.dds": [
+          "4658259206cbfaf057c9c4b3ecaa2ad75dfb0f4edcf469f80059f65790fb250a",
+          699192
+        ],
+        "materials/flora-ai-swamp-cycad/albedo.dds": [
+          "86b76e8a6348fd367fad45f5ff89ff39f3b799fabac20e7f8eb5f28ea3fe2c98",
+          699192
+        ],
+        "materials/flora-ai-swamp-cycad/normal.dds": [
+          "7c0b5a2cac5ef9660703ac853b56ac108523cec97053140bbdef56db238e3dda",
+          1398256
+        ],
+        "materials/flora-ai-swamp-cycad/orm.dds": [
+          "c0f974aa4149a82d7d8d2703d82096c861d05ea240a8fac088860e1fbe4bfe97",
+          699192
+        ],
+        "materials/flora-ai-thorny-briar/albedo.dds": [
+          "fd385bb99e690c6c1116bddbdc5e991b39afb27f04ed5d2b27678d0222e7eb96",
+          699192
+        ],
+        "materials/flora-ai-thorny-briar/normal.dds": [
+          "20b58742cc57f6c0c67fb7c351bf3c7b0c3314fb0d91e6694bcf920eb90a6d93",
+          1398256
+        ],
+        "materials/flora-ai-thorny-briar/orm.dds": [
+          "e1823bfe92fe005d9d4c131bfc08ec8da02ec70cb3985d3ebf8724f86540bf42",
           699192
         ],
         "meshes/flora-bush-01/model.glb": [
-          "5d349371a71ecb3bdd7fae81cd08a627425e1d7c4eb643d646fc1173133ac828",
-          2276924
+          "8a6029ce6c86f5cf18a68475787839881a407f3db7eae481906058062768d5c0",
+          2588832
         ],
         "meshes/flora-bush-120p/model.glb": [
-          "f034da4ffd1147f475153e3d1845c884cdf7e6d83d8f350adb0da1c3921df79f",
-          2032460
+          "ef6d0cc1be0f18a6a3583951c83d3f2d29a16c2e3b442520bac85f34d0dacaeb",
+          2213296
         ],
         "meshes/flora-bush-25p/model.glb": [
-          "b53aaf6324973ff63fc8f1694f22ffdb5c680e8cfab7658e3d07127645f0bfc0",
-          1281352
+          "d0bef506545d6a8ca3a9d25575a6dfa65ab050c8199ac9931eb73c5ea37dbb9a",
+          1660924
         ],
         "meshes/flora-bush-300p/model.glb": [
-          "ec4481540d1714281fb125732b77aed20784516e3254f95aff016aff36b91d78",
-          1992476
+          "8fafaa0edd27a3f42a6c0506ce834d7a33748ff494f27baf8901c981f77f54d8",
+          1475980
         ],
         "meshes/flora-bush-56p/model.glb": [
-          "1ea780f959e0ddd0d8ecd8d5d8215168fedc70923a141f1a4ec9d7685bb84e46",
-          1423580
+          "c1ce969d850d53426a61caefc92139b033275d62fa3d310e5ea3441557a74809",
+          1660920
         ],
         "meshes/flora-bush-60p/model.glb": [
-          "20a6f90fde95b3b4330e9a2d7cf8b8ee2391797e383c56788fe44d4896842a07",
-          1139132
+          "b5adf152a1c38a3b39b55a6cdcb4612f3a31a18beabc1bf7f2ce0ef8682131e4",
+          1660920
         ],
         "meshes/flora-lob-bush-v1/model.glb": [
-          "bea5a0b8bbcd92b8204fb81f1175ef3b4e290800d29d88ed27ea9db02bdda0f8",
-          2276916
+          "8cbe73f646868726bf16a71a463d5efa1b87c021a4969ac3400dc4eb776bb7d5",
+          2588824
         ],
         "meshes/flora-lob-bush-v2/model.glb": [
-          "d3be1b75de59b3b64adbf5a150ffe9ea8f3d1e0a7cd171fd81777e7cd6660459",
-          1992468
+          "06612996d7a019f9fa2abffd06f0b1b4ef6d913c7784f9394f5dbb9c4cf46fc0",
+          2588824
         ],
         "meshes/flora-lob-bush-v4/model.glb": [
-          "e45cbc0488f247b50360b8801c966fc774db714a6f9ef911a43873a41df9ae36",
-          1423572
+          "c7049fc857141153ec338c5ebd3deacb33684e2c402ce01cd37f629aaa302ac1",
+          1295080
         ],
         "meshes/flora-lob-bush-v5/model.glb": [
-          "524e058c3ffbba463588fd03289a596aa96f748699e6335e832cc2ed8e33ab6c",
-          123716
+          "86c9ca31c2fbda464f217d6a7d1df0059790b9c48e4f5b58e2c533c7938c4453",
+          803788
         ],
         "meshes/flora-lob-bush-v7/model.glb": [
-          "00896c6415c4f22999b35d97124d5782b422d3634374f9dcc4cda35e86067af6",
-          146444
+          "4572c6ee16be09a7d11a5cb1953c2d1320a80a4282003c7fdad92045cae9aad4",
+          1143368
         ],
         "meshes/flora-lob-bush-v8/model.glb": [
-          "22185eb2065c5a3f10feafdb34a6ae8c40ff6877be40c811b1cd34f3e17de7ff",
-          542760
+          "372d94e6bae6a4f887ade6989b86384e7365f39e2f3903a91bffade4896ad0a1",
+          1307060
         ],
         "meshes/flora-long-bush-360p/model.glb": [
-          "90b53fb635e1586e57a7066a9be7146983bbd89d10a52779c03e2f82e8d42507",
-          2322628
+          "0e2f8e8a61ac6c181af9cd82a901f054bdde5b313993705e1c61032a88786d52",
+          2950620
         ],
         "meshes/flora-ow-bush-01/model.glb": [
-          "17fc8984b68f14c33ec740fc02e9a7141cb6cc8438eb41da403a7d029e9d2ac5",
-          462992
+          "3e05f7d7c98210c5a8ae1b6dd2f14cba8082df75248b93ab5a4d80728865a0bf",
+          1091568
         ],
         "meshes/flora-ow-bush-02/model.glb": [
-          "eff09d1447d7651bb1fb6fe6d63d7578a2e983f9928c6d6554781b3330f3d983",
-          356140
+          "5373a4a2d3db68f47eb0444046abe32d2ffcd8a11d300efcb6a0ce93d708d975",
+          1959928
         ]
       },
       "entries": [
