@@ -1169,4 +1169,39 @@ def test_garment_fit_deflates_baggy_sleeves_and_waist() -> None:
     assert rl_after < rl_before - 0.8, f"Expected baggy leg deflation, got {rl_before:.2f} -> {rl_after:.2f}"
 
 
+def test_lbs_pose_arms_with_include_legs_rotates_legs_to_scan_stance() -> None:
+    """Verify lbs_pose_arms(..., include_legs=True) aligns LeftLeg/RightLeg toward shifted scan calves."""
+    from character_tool.body.soma.soma_fit import lbs_pose_arms
+
+    jnames = ["Hips", "LeftArm", "LeftHand", "RightArm", "RightHand", "LeftLeg", "LeftFoot", "RightLeg", "RightFoot"]
+    parents = [-1, 0, 1, 0, 3, 0, 5, 0, 7]
+    bt = np.tile(np.eye(4, dtype=np.float64), (len(jnames), 1, 1))
+    pos = {
+        "Hips": [0, 95, 0],
+        "LeftArm": [18, 145, 0], "LeftHand": [48, 115, 0],
+        "RightArm": [-18, 145, 0], "RightHand": [-48, 115, 0],
+        "LeftLeg": [10, 90, 0], "LeftFoot": [10, 10, -8],
+        "RightLeg": [-10, 90, 0], "RightFoot": [-10, 10, -8],
+    }
+    for i, n in enumerate(jnames):
+        bt[i, :3, 3] = pos[n]
+
+    verts = np.array([[10.0, 30.0, -6.0], [-10.0, 30.0, -6.0]], dtype=np.float32)
+    ji = np.array([[5, 0, 0, 0], [7, 0, 0, 0]], dtype=np.int32)
+    jw = np.array([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
+
+    rng = np.random.default_rng(11)
+    # Scan calves shifted forward to z=+4 (vs bind z=-6)
+    l_calf = np.column_stack([rng.uniform(8, 18, 80), rng.uniform(18, 40, 80), rng.uniform(2, 6, 80)])
+    r_calf = np.column_stack([rng.uniform(-18, -8, 80), rng.uniform(18, 40, 80), rng.uniform(2, 6, 80)])
+    scan_pts = np.vstack([l_calf, r_calf])
+
+    v_no_legs, _ = lbs_pose_arms(verts, bt, jnames, parents, ji, jw, scan_pts, include_legs=False)
+    v_with_legs, _ = lbs_pose_arms(verts, bt, jnames, parents, ji, jw, scan_pts, include_legs=True)
+    assert np.allclose(v_no_legs, verts)
+    assert float(v_with_legs[0, 2]) > float(verts[0, 2]) + 4.0
+    assert float(v_with_legs[1, 2]) > float(verts[1, 2]) + 4.0
+
+
+
 
