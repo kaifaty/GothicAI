@@ -1154,6 +1154,7 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
   ScopeVar target(storyActorSlot("OTHER"),other!=nullptr ? other->handlePtr() : nullptr);
   ScopeVar witness(storyActorSlot("VICTIM"),victim!=nullptr ? victim->handlePtr() : nullptr);
   const auto name = storyProgramName(id);
+  ScriptFn exitNextFn;
   if(npc!=nullptr && (bool(routineEnterFn) || bool(routineExitFn))) {
     auto lowerCanonical = [](std::string_view upper) {
       std::string s("base_gothic:");
@@ -1162,7 +1163,32 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
         s.push_back(char(std::tolower(static_cast<unsigned char>(c))));
       return s;
       };
-    if(bool(routineEnterFn) && aiStates.contains(id)) {
+    const bool isEndName  = name.starts_with("ZS_") && name.ends_with("_END") && name.size() > 4;
+    const bool isLoopName = name.starts_with("ZS_") && name.ends_with("_LOOP") && name.size() > 5;
+    std::string_view exitStateUpper;
+    if(const auto curIni = npc->currentState(); curIni.isValid()) {
+      if(const auto stIt = aiStates.find(uint32_t(curIni.ptr));
+         stIt != aiStates.end() && stIt->second.funcEnd == id && !stIt->second.mname.empty())
+        exitStateUpper = stIt->second.mname;
+      }
+    if(exitStateUpper.empty() && isEndName)
+      exitStateUpper = name.substr(0, name.size() - 4);
+
+    if(!exitStateUpper.empty()) {
+      if(bool(routineExitFn)) {
+        modkit::RoutineLifecycleHookInput in;
+        in.entity    = npc->entityId();
+        in.npcSymbol = std::string(world().npcSymbolName(npc));
+        in.stateId   = lowerCanonical(exitStateUpper);
+        in.waypoint  = npc->handle().wp;
+        const auto t = world().time();
+        in.hour      = int32_t(t.hour());
+        in.minute    = int32_t(t.minute());
+        const auto res = routineExitFn(in);
+        if(!res.nextState.empty())
+          exitNextFn = findFunction(res.nextState);
+        }
+      } else if(!isLoopName && bool(routineEnterFn) && name.starts_with("ZS_") && aiStates.contains(id)) {
       modkit::RoutineLifecycleHookInput in;
       in.entity    = npc->entityId();
       in.npcSymbol = std::string(world().npcSymbolName(npc));
@@ -1181,16 +1207,6 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
         }
       if(res.cancel)
         return 0;
-      } else if(bool(routineExitFn) && name.starts_with("ZS_") && name.ends_with("_END") && name.size() > 4) {
-      modkit::RoutineLifecycleHookInput in;
-      in.entity    = npc->entityId();
-      in.npcSymbol = std::string(world().npcSymbolName(npc));
-      in.stateId   = lowerCanonical(name.substr(0, name.size() - 4));
-      in.waypoint  = npc->handle().wp;
-      const auto t = world().time();
-      in.hour      = int32_t(t.hour());
-      in.minute    = int32_t(t.minute());
-      routineExitFn(in);
       }
     }
   NpcActivityProbe::Phase phase(npc,name);
@@ -1214,6 +1230,8 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
   if(npc!=nullptr && other!=nullptr)
     if(auto* updated = dynamic_cast<NpcInstance*>(storyActorSlot("OTHER").get()); updated!=nullptr && updated!=&other->handle())
       npc->setOther(findNpc(updated));
+  if(npc != nullptr && exitNextFn.isValid())
+    npc->aiPush(AiQueue::aiStartState(exitNextFn, 0, nullptr, nullptr, npc->handle().wp));
   return phase.result;
   }
 

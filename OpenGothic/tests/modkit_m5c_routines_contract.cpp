@@ -297,6 +297,37 @@ void testPartA1SchemasPatchesAndRuntimeTables() {
   CHECK(rt.schemeToBodystate("CUSTOM_BED") == BS_LIE);
   CHECK(rt.schemeToBodystate("BENCH") == BS_SIT);
 
+  // Verify hash-derived state/routine IDs stay identical when an alphabetically-earlier activity/routine is added
+  {
+    modkit::ContentRegistry reg2;
+    std::string err2;
+    CHECK(reg2.loadDataJson("aaa_pkg", R"JSON({
+      "activities": [{ "id": "aaa_pkg:zs_alpha", "kind": "custom" }],
+      "routines": [{
+        "id": "aaa_pkg:rtn_alpha",
+        "npc_id": "",
+        "rows": [{ "start_hour": 0, "start_minute": 0, "end_hour": 24, "end_minute": 0, "state_id": "aaa_pkg:zs_alpha", "waypoint": "WP_0" }]
+      }]
+    })JSON", err2));
+    CHECK(reg2.loadDataJson("m5c_pkg", R"JSON({
+      "activities": [
+        { "id": "m5c_pkg:zs_forge", "kind": "mob", "scheme": "BSANVIL" },
+        { "id": "m5c_pkg:zs_watch", "kind": "point", "point_form": "guard", "scheme": "FP_GUARD" }
+      ],
+      "routines": [{
+        "id": "m5c_pkg:rtn_smith",
+        "npc_id": "m5c_pkg:smith",
+        "rows": [{ "start_hour": 0, "start_minute": 0, "end_hour": 24, "end_minute": 0, "state_id": "m5c_pkg:zs_forge", "waypoint": "WP_FORGE" }]
+      }]
+    })JSON", err2));
+    CHECK(reg2.freeze(err2));
+    modkit::RpgRoutineRuntime rt2;
+    rt2.rebuild(&reg2, {}, true);
+    CHECK(rt2.findStateInit("m5c_pkg:zs_forge") == forgeInit);
+    CHECK(rt2.findStateInit("m5c_pkg:zs_watch") == watchInit);
+    CHECK(rt2.findRoutineId("m5c_pkg:rtn_smith") == rtnSmith);
+  }
+
   // Validation rejects invalid kind, wake_kind, point_form, and routine time ranges
   {
     modkit::ContentRegistry bad;
@@ -515,6 +546,28 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
         "walk_mode": 1,
         "min_state_time": 10,
         "wake_kind": "timer"
+      },
+      {
+        "id": "m5c_game:zs_sleep_test",
+        "kind": "sleep",
+        "scheme": "BED",
+        "wake_kind": "sleep"
+      },
+      {
+        "id": "m5c_game:zs_oneshot_mob",
+        "kind": "mob",
+        "scheme": "BENCH",
+        "loop_result": 1
+      },
+      {
+        "id": "m5c_game:zs_mm_sched",
+        "kind": "monster_scheduler"
+      },
+      {
+        "id": "m5c_game:zs_mm_rest",
+        "kind": "roam",
+        "monster_window_start_aivar": 20,
+        "monster_window_end_aivar": 21
       }
     ],
     "scheme_bodystates": {
@@ -611,6 +664,30 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
     // RealWorldAdapter::setRoutine works in standalone too
     modkit::RealWorldAdapter rwa(*world);
     CHECK(rwa.setRoutine(watchman->entityId(), "m5c_game:rtn_watchman_day"));
+
+    // WakeKind::Sleep uses body-state predicate (!BS_LIE), not aivar[19]
+    const ScriptFn sleepLoop = rules->findFunction("ZS_SLEEP_TEST_LOOP");
+    CHECK(sleepLoop.isValid());
+    watchman->handle().aivar[19] = 0;
+    CHECK(rules->routineTimerDue(*watchman, sleepLoop));
+
+    // Terminating mob activity (loop_result=1) is excluded from eventActivity but still executes Loop->1
+    const ScriptFn oneshotInit = rules->findFunction("m5c_game:zs_oneshot_mob");
+    const ScriptFn oneshotLoop = rules->findFunction("ZS_ONESHOT_MOB_LOOP");
+    CHECK(oneshotInit.isValid() && oneshotLoop.isValid());
+    CHECK(rules->eventActivity(oneshotInit) == nullptr);
+    CHECK(rules->invokeState(watchman, nullptr, nullptr, oneshotLoop) == 1);
+
+    // Monster scheduler queues transition via AiQueue and makes End a no-op (no infinite recursion)
+    const ScriptFn schedInit = rules->findFunction("m5c_game:zs_mm_sched");
+    const ScriptFn restInit  = rules->findFunction("m5c_game:zs_mm_rest");
+    CHECK(schedInit.isValid() && restInit.isValid());
+    watchman->handle().aivar[20] = 0;
+    watchman->handle().aivar[21] = 24;
+    CHECK(watchman->startState(schedInit, "WP_POST"));
+    for(int i = 0; i < 20 && watchman->currentState() != restInit; ++i)
+      session->tick(50);
+    CHECK(watchman->currentState() == restInit);
     }
 
   std::cout << "PASS: Part A.3 standalone ModGameRules routines, eventActivity, exchangeNpcRoutine & lifecycle hooks\n";
@@ -672,9 +749,13 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
 
   writeTextFile(modDir / "patches" / "m5c.json", R"JSON({
     "patches": [
-      { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "timer_seconds",  "value": 12 },
-      { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "min_state_time", "value": 15 },
-      { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "wake_kind",      "value": "timer" }
+      { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "timer_seconds",   "value": 12 },
+      { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "required_item",   "value": "base_gothic:itmi_hammer" },
+      { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "equip_item",      "value": true },
+      { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "item_end_action", "value": "remove" },
+      { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "end_item",        "value": "base_gothic:itmi_hammer" },
+      { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "min_state_time",  "value": 15 },
+      { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "wake_kind",       "value": "timer" }
     ]
   })JSON");
 
@@ -690,6 +771,16 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       world.transaction(function(tx)
         tx:set_state("g2_custom_watch_exited", 1)
       end)
+      return nil
+    end)
+
+    hooks.register("routine.exit", "base_gothic:zs_stand_wp", function(ctx)
+      world.transaction(function(tx)
+        tx:set_state("stand_wp_exit_fired", 1)
+      end)
+      if ctx.npc_symbol == "VLK_413_BOSPER" then
+        return { next_state = "m5c_overlay_mod:zs_custom_watch" }
+      end
       return nil
     end)
   )LUAU");
@@ -725,7 +816,17 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
 
     // Verify lossless base_gothic activities export + stock state catalog + scheme_bodystates
     const auto* smithAct = reg.findActivity("base_gothic:zs_smith_anvil");
-    CHECK(smithAct != nullptr && smithAct->timerSeconds == 12);
+    CHECK(smithAct != nullptr && smithAct->timerSeconds == 12 && smithAct->equipItem && smithAct->itemEndAction == "remove");
+    const ScriptFn smithInit = rules->findFunction("ZS_SMITH_ANVIL");
+    const auto* smithLive = rules->eventActivity(smithInit);
+    const auto hammerIdOpt = reg.runtimeIdOfItem("base_gothic:itmi_hammer");
+    CHECK(smithLive != nullptr && smithLive->mob != nullptr && smithLive->mob->item.has_value());
+    if(smithLive != nullptr && smithLive->mob != nullptr && smithLive->mob->item.has_value() && hammerIdOpt.has_value()) {
+      CHECK(smithLive->mob->item->required == int32_t(*hammerIdOpt));
+      CHECK(smithLive->mob->item->equip);
+      CHECK(smithLive->mob->item->endAction == ActivityDefinitions::MobActivity::Item::End::Remove);
+      CHECK(smithLive->mob->item->endItem == int32_t(*hammerIdOpt));
+      }
     const auto* guardPassAct = reg.findActivity("base_gothic:zs_guard_passage");
     CHECK(guardPassAct != nullptr && guardPassAct->minStateTime == 15 && guardPassAct->wakeKind == "timer");
     CHECK(reg.findActivity("base_gothic:zs_mm_allscheduler") != nullptr);
@@ -767,13 +868,25 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       session->save(fout, "m5c_test", thumb);
       CHECK(!savedBytes.empty());
 
-      // Transition out to verify routine.exit
+      // Transition out to verify routine.exit on mod state
       const ScriptFn standWp = rules->findFunction("ZS_STAND_WP");
       CHECK(standWp.isValid());
       CHECK(bosper->startState(standWp, "NW_CITY_MERCHANT_PATH_33"));
-      session->tick(50);
+      for(int i = 0; i < 40 && !bosper->isStateStarted(); ++i)
+        session->tick(50);
+      CHECK(bosper->isStateStarted());
       CHECK(host.stateStore().get("m5c_overlay_mod", "g2_custom_watch_exited") ==
             std::optional<modkit::ItemPropValue>(int64_t(1)));
+
+      // Verify stock-state routine.exit returning next_state queues transition after cleanup
+      const ScriptFn sitBench = rules->findFunction("ZS_SIT_BENCH");
+      CHECK(sitBench.isValid());
+      CHECK(bosper->startState(sitBench, "NW_CITY_MERCHANT_PATH_33"));
+      for(int i = 0; i < 40 && bosper->currentState() != customWatchInit; ++i)
+        session->tick(50);
+      CHECK(host.stateStore().get("m5c_overlay_mod", "stand_wp_exit_fired") ==
+            std::optional<modkit::ItemPropValue>(int64_t(1)));
+      CHECK(bosper->currentState() == customWatchInit);
       }
   }
 

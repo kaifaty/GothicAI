@@ -157,6 +157,7 @@ class RpgRoutineRuntime final {
       std::string                stateKey; // key into statesByKey
       ActivityDefinitions::Phase phase = ActivityDefinitions::Phase::Init;
       ActivityEvents::Record     record{};
+      bool                       eventEligible = false;
       };
 
     static std::string toUpperAscii(std::string_view s);

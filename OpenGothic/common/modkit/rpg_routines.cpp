@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <unordered_set>
 
 namespace modkit {
 
@@ -252,25 +253,26 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     return;
 
   ActivityEvents::Record rec{};
+  bool eventEligible = false;
   if(stored.def.kind == "mob" && !stored.def.scheme.empty()) {
     auto mob = toMobActivity(stored.def, reg);
     auto [mIt, mIns] = mobActivities.emplace(key, std::move(mob));
     if(!mIns)
       mIt->second = toMobActivity(stored.def, reg);
-    if(mIt->second.loopResult == kLoopContinue)
-      rec.mob = &mIt->second;
+    rec.mob       = &mIt->second;
+    eventEligible = (mIt->second.loopResult == kLoopContinue);
     } else if(stored.def.kind == "point" && parsePointForm(stored.def.pointForm).has_value()) {
     auto pt = toPointActivity(stored.def);
     auto [pIt, pIns] = pointActivities.emplace(key, std::move(pt));
     if(!pIns)
       pIt->second = toPointActivity(stored.def);
-    if(pIt->second.loopResult == kLoopContinue)
-      rec.point = &pIt->second;
+    rec.point     = &pIt->second;
+    eventEligible = (pIt->second.loopResult == kLoopContinue);
     }
 
-  phasesByFn[initPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Init, rec};
-  phasesByFn[loopPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Loop, rec};
-  phasesByFn[endPtr]  = PhaseSlot{key, ActivityDefinitions::Phase::End,  rec};
+  phasesByFn[initPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Init, rec, eventEligible};
+  phasesByFn[loopPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Loop, rec, eventEligible};
+  phasesByFn[endPtr]  = PhaseSlot{key, ActivityDefinitions::Phase::End,  rec, eventEligible};
   }
 
 void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
@@ -280,11 +282,38 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
   standalone = standaloneMode;
   initDefaultSchemeBodystates();
 
-  uint32_t nextStateIdx = 0;
-  auto allocModIds = [&]() -> StockStateIds {
-    const uint32_t base = ModStateIdBase + nextStateIdx * 3u;
-    ++nextStateIdx;
+  auto fnv1a64 = [](std::string_view s) noexcept -> uint64_t {
+    uint64_t h = 14695981039346656037ull;
+    for(char c : s) {
+      h ^= uint64_t(static_cast<unsigned char>(c));
+      h *= 1099511628211ull;
+      }
+    return h;
+    };
+
+  constexpr uint32_t kStateSlots   = (ModRoutineIdBase - ModStateIdBase) / 3u;
+  constexpr uint32_t kRoutineSlots = 0x10000000u;
+  std::unordered_set<uint32_t> usedStateBases;
+  std::unordered_set<uint32_t> usedRoutineIds;
+
+  auto allocModIds = [&](std::string_view canonicalId) -> StockStateIds {
+    uint32_t slot = uint32_t(fnv1a64(canonicalId) % uint64_t(kStateSlots));
+    uint32_t base = ModStateIdBase + slot * 3u;
+    while(!usedStateBases.insert(base).second) {
+      slot = (slot + 1u) % kStateSlots;
+      base = ModStateIdBase + slot * 3u;
+      }
     return StockStateIds{base, base + 1u, base + 2u};
+    };
+
+  auto allocRoutineId = [&](std::string_view canonicalId) -> uint32_t {
+    uint32_t slot = uint32_t(fnv1a64(canonicalId) % uint64_t(kRoutineSlots));
+    uint32_t id   = ModRoutineIdBase + slot;
+    while(!usedRoutineIds.insert(id).second) {
+      slot = (slot + 1u) % kRoutineSlots;
+      id   = ModRoutineIdBase + slot;
+      }
+    return id;
     };
 
   if(registry != nullptr) {
@@ -313,7 +342,7 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
           entry.requiredItemRuntimeId = int32_t(itemArch->runtimeId);
         }
 
-      const StockStateIds ids = stockIds ? *stockIds : allocModIds();
+      const StockStateIds ids = stockIds ? *stockIds : allocModIds(id);
       entry.aiState.funcIni   = ids.init;
       entry.aiState.funcLoop  = ids.loop;
       entry.aiState.funcEnd   = ids.end;
@@ -349,7 +378,7 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
       entry.upperName   = d.upper;
       entry.def         = makeBuiltinStateDef(d.id, d.kind, d.scheme, d.form);
       entry.isStock     = false;
-      const auto ids    = allocModIds();
+      const auto ids    = allocModIds(d.id);
       entry.aiState.funcIni  = ids.init;
       entry.aiState.funcLoop = ids.loop;
       entry.aiState.funcEnd  = ids.end;
@@ -358,14 +387,12 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
       }
     }
 
-  // Compile declarative routines (`data/routines.json`) into deterministic ScriptFn IDs >= ModRoutineIdBase.
+  // Compile declarative routines (`data/routines.json`) into stable hash-derived ScriptFn IDs >= ModRoutineIdBase.
   if(registry != nullptr) {
-    uint32_t nextRoutineIdx = 0;
     for(const auto& [id, rtn] : registry->routines()) {
       if(rtn.disabled)
         continue;
-      const uint32_t rtnPtr = ModRoutineIdBase + nextRoutineIdx;
-      ++nextRoutineIdx;
+      const uint32_t rtnPtr = allocRoutineId(id);
 
       RoutineEntry entry;
       entry.canonicalId = id;
@@ -513,7 +540,7 @@ const ActivityEvents::Record* RpgRoutineRuntime::eventActivity(ScriptFn init) co
   const auto pIt = phasesByFn.find(uint32_t(init.ptr));
   if(pIt == phasesByFn.end() || pIt->second.phase != ActivityDefinitions::Phase::Init)
     return nullptr;
-  if(!pIt->second.record.mob && !pIt->second.record.point)
+  if(!pIt->second.eventEligible || (!pIt->second.record.mob && !pIt->second.record.point))
     return nullptr;
   return &pIt->second.record;
   }
@@ -524,7 +551,7 @@ std::vector<std::string_view> RpgRoutineRuntime::eventActivityNames() const {
     (void)fn;
     if(slot.phase != ActivityDefinitions::Phase::Init)
       continue;
-    if(!slot.record.mob && !slot.record.point)
+    if(!slot.eventEligible || (!slot.record.mob && !slot.record.point))
       continue;
     if(const auto sIt = statesByKey.find(slot.stateKey); sIt != statesByKey.end())
       out.push_back(sIt->second.upperName);
@@ -549,10 +576,15 @@ bool RpgRoutineRuntime::routineTimerDue(const Npc& npc, ScriptFn loop, const Wak
     case WakeKind::None:
       return st.minStateTime <= 0 || npc.stateTime() >= uint64_t(st.minStateTime) * 1000u;
     case WakeKind::Timer:
-    case WakeKind::Smalltalk:
-    case WakeKind::Herald:
       return npc.stateTime() >= uint64_t(std::max<int32_t>(0, st.minStateTime)) * 1000u;
+    case WakeKind::Smalltalk:
+      return npc.stateTime() >= uint64_t(std::max<int32_t>(0, st.minStateTime)) * 1000u ||
+             !npc.isOnFreePoint("SMALLTALK");
+    case WakeKind::Herald:
+      return npc.stateTime() >= uint64_t(std::max<int32_t>(0, st.minStateTime)) * 1000u ||
+             (npc.handlePtr() && npc.handlePtr()->aivar[19] == 1);
     case WakeKind::Sleep:
+      return !ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), BS_LIE);
     case WakeKind::Concert:
       return npc.handlePtr() && npc.handlePtr()->aivar[19] == 1;
     }
@@ -698,12 +730,19 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       return 0;
     }
 
+  struct ExitNextGuard final {
+    Npc&     npc;
+    ScriptFn nextFn;
+    ~ExitNextGuard() {
+      if(nextFn.isValid())
+        npc.aiPush(AiQueue::aiStartState(nextFn, 0, nullptr, nullptr, npc.handle().wp));
+      }
+    } exitNextGuard{npc, ScriptFn{}};
+
   if(slot.phase == ActivityDefinitions::Phase::End && cb.onExit) {
     const auto res = cb.onExit(buildHookInput());
-    if(!res.nextState.empty()) {
-      if(const auto nextInit = findStateInit(res.nextState); nextInit.isValid())
-        npc.aiPush(AiQueue::aiStartState(nextInit, 0, nullptr, nullptr, npc.handle().wp));
-      }
+    if(!res.nextState.empty())
+      exitNextGuard.nextFn = findStateInit(res.nextState);
     }
 
   auto safeHelper = [&](std::string_view name) {
@@ -758,11 +797,13 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
   const std::string& kind = def.kind;
 
   if(kind == "monster_scheduler") {
+    if(slot.phase == ActivityDefinitions::Phase::End)
+      return 0;
     const auto now = world.time();
     const gtime cur(0, now.hour(), now.minute());
     if(!npc.handlePtr())
-    return {};
-  const auto& aivar = npc.handlePtr()->aivar;
+      return 0;
+    const auto& aivar = npc.handlePtr()->aivar;
     for(const StateEntry* win : monsterWindowStates) {
       if(win == nullptr || win->windowStartAivar < 0 || win->windowEndAivar < 0)
         continue;
@@ -771,11 +812,11 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       if(start < 0 || start > 24 || end < 0 || end > 24)
         continue;
       if(isTimeInWindow(cur, start, end)) {
-        npc.startState(ScriptFn(win->aiState.funcIni), npc.handle().wp);
-        return kLoopEnd;
+        npc.aiPush(AiQueue::aiStartState(ScriptFn(win->aiState.funcIni), 1, nullptr, nullptr, npc.handle().wp));
+        return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
         }
       }
-    return kLoopContinue;
+    return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopContinue : 0;
     }
 
   if(kind == "sleep") {

@@ -981,6 +981,33 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         mob.loopResult = act->loopResult;
       if(hasField("skip_approach_when_busy"))
         mob.skipApproachWhenBusy = act->skipApproachWhenBusy;
+      if(hasField("required_item") || hasField("equip_item") || hasField("item_end_action") || hasField("end_item")) {
+        auto resolveItemId = [&](std::string_view ref) -> int32_t {
+          if(ref.empty())
+            return 0;
+          if(const auto* itemArch = registry.findItemBySymbolOrId(ref))
+            return int32_t(itemArch->runtimeId);
+          const size_t sym = findSymbolIndex(ref);
+          return (sym != size_t(-1)) ? int32_t(sym) : 0;
+          };
+        if(!mob.item.has_value())
+          mob.item = ActivityDefinitions::MobActivity::Item{};
+        if(hasField("required_item"))
+          mob.item->required = resolveItemId(act->requiredItem);
+        if(hasField("equip_item"))
+          mob.item->equip = act->equipItem;
+        if(hasField("item_end_action")) {
+          using End = ActivityDefinitions::MobActivity::Item::End;
+          if(act->itemEndAction == "use")         mob.item->endAction = End::Use;
+          else if(act->itemEndAction == "remove") mob.item->endAction = End::Remove;
+          else                                    mob.item->endAction = End::None;
+          }
+        if(hasField("end_item"))
+          mob.item->endItem = resolveItemId(act->endItem);
+        if(mob.item->required == 0 && mob.item->endItem == 0 &&
+           mob.item->endAction == ActivityDefinitions::MobActivity::Item::End::None)
+          mob.item.reset();
+        }
       if(hasField("roll_range")) {
         if(!mob.timer.has_value())
           mob.timer = ActivityDefinitions::MobActivity::Timer{};
