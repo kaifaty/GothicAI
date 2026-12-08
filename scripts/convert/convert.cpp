@@ -1412,11 +1412,27 @@ int main(int argc, char** argv) {
       return 0;
       }
     if(!args.empty() && args[0]=="cook-tree-clod") {
-      if(args.size()!=4 && args.size()!=5) {
-        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json]\n";
+      bool enableVoxels = false;
+      float baseVoxelCm = 4.0f;
+      std::vector<std::filesystem::path> pos;
+      for(size_t i=1; i<args.size(); ++i) {
+        if(args[i]=="--voxels") {
+          enableVoxels = true;
+          } else if(args[i]=="--voxel-cm" && i+1<args.size()) {
+          baseVoxelCm = std::stof(std::string(args[++i]));
+          enableVoxels = true;
+          } else if(args[i].starts_with("--")) {
+          pos.clear();
+          break;
+          } else {
+          pos.push_back(path(i));
+          }
+        }
+      if(pos.size()!=3 && pos.size()!=4) {
+        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json] [--voxels] [--voxel-cm <cm>]\n";
         return 2;
         }
-      cookTreeClod(path(1),path(2),path(3),args.size()==5 ? path(4) : std::filesystem::path{});
+      cookTreeClod(pos[0],pos[1],pos[2],pos.size()==4 ? pos[3] : std::filesystem::path{},enableVoxels,baseVoxelCm);
       return 0;
       }
     if(!args.empty() && (args[0]=="cook-mesh-lod" || (args.size()>=2 && args[0]=="cluster-lod-census" && args[1]=="--meshes"))) {

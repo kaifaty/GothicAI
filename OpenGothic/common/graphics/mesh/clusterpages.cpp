@@ -1,4 +1,5 @@
 #include "clusterpages.h"
+#include "clustervoxels.h"
 
 #include <algorithm>
 #include <bit>
@@ -897,9 +898,9 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
 
   asset.positionStep = choosePositionStep(graph, options);
   const float uvStep = chooseUvStep(graph, options.minUvStep);
-  asset.clusterCount = uint32_t(graph.clusters.size());
-  asset.groups       = graph.groups;
-  asset.groupChildPage.assign(graph.groups.size(), InvalidIndex);
+  const std::span<const ClusterLod::Group> activeGroups(graph.groups);
+  asset.groups = graph.groups;
+  asset.groupChildPage.assign(activeGroups.size(), InvalidIndex);
 
   std::vector<ClusterLod::Point> computedSmooth;
   std::span<const ClusterLod::Point> smoothSpan = options.smoothNormals;
@@ -941,7 +942,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
 
   // 1. Encode every cluster deterministically on the global position & UV lattices.
   std::vector<EncodedCluster> encoded;
-  encoded.reserve(graph.clusters.size());
+  encoded.reserve(graph.clusters.size() + options.voxelClusters.size());
   ClusterLod::Point bmin = {Infinity, Infinity, Infinity};
   ClusterLod::Point bmax = {-Infinity, -Infinity, -Infinity};
   for(uint32_t i = 0; i < graph.clusters.size(); ++i) {
@@ -959,13 +960,35 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
       bmax[a] = std::max(bmax[a], encoded.back().header.bounds.center[a]);
       }
     }
+  for(size_t vi = 0; vi < options.voxelClusters.size(); ++vi) {
+    const auto& vc = options.voxelClusters[vi];
+    const float matWindPad = vc.material < options.materialWindPadCm.size()
+                               ? std::max(0.f, options.materialWindPadCm[vc.material])
+                               : 0.f;
+    EncodedCluster ec {};
+    ec.globalClusterIndex  = uint32_t(encoded.size());
+    ec.source.bounds       = vc.bounds;
+    ec.source.level        = vc.level;
+    ec.source.material     = vc.material;
+    ec.source.refinedGroup = vc.refinedGroup;
+    ec.source.parentGroup  = vc.parentGroup;
+    ClusterVoxels::encodeVoxelClusterToWords(vc, asset.positionStep, asset.rigBones, matWindPad,
+                                             ec.header, ec.vertexWords, ec.indexWords);
+    ec.source.bounds = ec.header.bounds;
+    for(size_t a = 0; a < 3; ++a) {
+      bmin[a] = std::min(bmin[a], ec.header.bounds.center[a]);
+      bmax[a] = std::max(bmax[a], ec.header.bounds.center[a]);
+      }
+    encoded.push_back(std::move(ec));
+    }
+  asset.clusterCount = uint32_t(encoded.size());
 
   // 2. Partition clusters into Root (terminal) vs Streaming (grouped atomically by parentGroup).
   std::vector<uint32_t> rootClusters;
-  std::vector<std::vector<uint32_t>> groupChildren(graph.groups.size());
+  std::vector<std::vector<uint32_t>> groupChildren(activeGroups.size());
   for(uint32_t i = 0; i < encoded.size(); ++i) {
     const uint32_t pg = encoded[i].source.parentGroup;
-    if(std::isinf(graph.groups[pg].errorCm))
+    if(std::isinf(activeGroups[pg].errorCm))
       rootClusters.push_back(i);
     else
       groupChildren[pg].push_back(i);
@@ -1012,14 +1035,14 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     std::vector<uint32_t> clusters;
     };
   std::vector<GroupPack> streamGroups;
-  streamGroups.reserve(graph.groups.size());
+  streamGroups.reserve(activeGroups.size());
   for(uint32_t g = 0; g < groupChildren.size(); ++g) {
     if(groupChildren[g].empty())
       continue;
     GroupPack gp;
     gp.groupId  = g;
-    gp.errorCm  = graph.groups[g].errorCm;
-    gp.morton   = morton3D(graph.groups[g].bounds.center, bmin, bmax);
+    gp.errorCm  = activeGroups[g].errorCm;
+    gp.morton   = morton3D(activeGroups[g].bounds.center, bmin, bmax);
     gp.clusters = std::move(groupChildren[g]);
     std::sort(gp.clusters.begin(), gp.clusters.end(), [&](uint32_t a, uint32_t b) {
       const uint32_t ma = morton3D(encoded[a].source.bounds.center, bmin, bmax);
@@ -1102,11 +1125,11 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
   // Record groupChildPage[] for every non-terminal group.
   // Also record which page holds each cluster whose refinedGroup == g (the coarser parent side of g)
   // so we can compute exact DAG page dependencies!
-  std::vector<std::vector<uint32_t>> refinedGroupParentPages(graph.groups.size());
+  std::vector<std::vector<uint32_t>> refinedGroupParentPages(activeGroups.size());
   for(uint32_t pageId = 0; pageId < drafts.size(); ++pageId) {
     for(uint32_t idx : drafts[pageId].encodedIndices) {
       const auto& c = encoded[idx].source;
-      if(!std::isinf(graph.groups[c.parentGroup].errorCm)) {
+      if(!std::isinf(activeGroups[c.parentGroup].errorCm)) {
         if(asset.groupChildPage[c.parentGroup] == InvalidIndex)
           asset.groupChildPage[c.parentGroup] = pageId;
         }
@@ -1161,6 +1184,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     ClusterLod::Sphere pageBounds {{0.f, 0.f, 0.f}, -1.f};
     bool pageHasSmoothNormals = false;
     bool pageHasTreeSkin      = false;
+    bool pageHasVoxels        = false;
 
     for(uint32_t localIdx = 0; localIdx < order.size(); ++localIdx) {
       const auto& e = encoded[order[localIdx]];
@@ -1169,6 +1193,8 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
         pageHasSmoothNormals = true;
       if((hdr.clusterFlags() & ClusterFlagTreeSkin) != 0u)
         pageHasTreeSkin = true;
+      if((hdr.clusterFlags() & ClusterFlagVoxel) != 0u)
+        pageHasVoxels = true;
       const uint32_t lRef = e.source.refinedGroup == ClusterLod::NoGroup
                               ? NoLocalGroup
                               : findLocalGroup(e.source.refinedGroup);
@@ -1195,7 +1221,8 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     const uint32_t pageFlags =
       (draft.isRoot ? PageFlagRoot : 0u) |
       (pageHasSmoothNormals ? PageFlagSmoothNormals : 0u) |
-      (pageHasTreeSkin ? PageFlagTreeSkin : 0u);
+      (pageHasTreeSkin ? PageFlagTreeSkin : 0u) |
+      (pageHasVoxels ? PageFlagVoxels : 0u);
 
     InPageHeader inHdr {};
     inHdr.clusterCount           = uint32_t(order.size());
@@ -1214,8 +1241,8 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     std::memcpy(dst, &inHdr, sizeof(inHdr));
     for(size_t g = 0; g < localGroups.size(); ++g) {
       InPageGroup ig {};
-      ig.bounds           = graph.groups[localGroups[g]].bounds;
-      ig.errorCm          = graph.groups[localGroups[g]].errorCm;
+      ig.bounds           = activeGroups[localGroups[g]].bounds;
+      ig.errorCm          = activeGroups[localGroups[g]].errorCm;
       ig.globalGroupIndex = localGroups[g];
       std::memcpy(dst + size_t(groupTableWordOffset) * 4u + g * sizeof(InPageGroup), &ig, sizeof(ig));
       }
@@ -1276,13 +1303,13 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
         const auto& encCluster = encoded[order[start + k]];
         const auto& c = encCluster.source;
         leaf.bounds = mergeSpheres(leaf.bounds, encCluster.header.bounds);
-        const auto& pg = graph.groups[c.parentGroup];
+        const auto& pg = activeGroups[c.parentGroup];
         leaf.lodBounds = mergeSpheres(leaf.lodBounds, pg.bounds);
         leaf.maxParentErrorCm = std::max(leaf.maxParentErrorCm, pg.errorCm);
         if(c.refinedGroup == ClusterLod::NoGroup) {
           leaf.minOwnErrorCm = 0.f;
           } else {
-          const auto& rg = graph.groups[c.refinedGroup];
+          const auto& rg = activeGroups[c.refinedGroup];
           leaf.lodBounds = mergeSpheres(leaf.lodBounds, rg.bounds);
           leaf.minOwnErrorCm = std::min(leaf.minOwnErrorCm, rg.errorCm);
           }
@@ -1317,6 +1344,7 @@ bool validatePageBytes(std::span<const uint8_t> pageBytes, uint32_t expectedPage
      size_t(hdr.clusterIdsWordOffset) + size_t(hdr.clusterCount) > words)
     return false;
   const uint8_t* pagePtr = pageBytes.data();
+  std::span<const uint32_t> pageWords(reinterpret_cast<const uint32_t*>(pagePtr), words);
   for(uint32_t g = 0; g < hdr.groupCount; ++g) {
     InPageGroup ig {};
     std::memcpy(&ig, pagePtr + size_t(hdr.groupTableWordOffset) * 4u + size_t(g) * sizeof(ig), sizeof(ig));
@@ -1326,7 +1354,10 @@ bool validatePageBytes(std::span<const uint8_t> pageBytes, uint32_t expectedPage
   for(uint32_t ci = 0; ci < hdr.clusterCount; ++ci) {
     InPageCluster cl {};
     std::memcpy(&cl, pagePtr + size_t(hdr.clusterTableWordOffset) * 4u + size_t(ci) * sizeof(cl), sizeof(cl));
-    if(!validInPageCluster(cl, hdr.groupCount, words))
+    const bool validCl = ((cl.clusterFlags() & ClusterFlagVoxel) != 0u)
+                           ? ClusterVoxels::validInPageVoxelCluster(cl, hdr.groupCount, words, pageWords)
+                           : validInPageCluster(cl, hdr.groupCount, words);
+    if(!validCl)
       return false;
     uint32_t globalIdx = 0;
     std::memcpy(&globalIdx, pagePtr + size_t(hdr.clusterIdsWordOffset + ci) * 4u, 4u);
@@ -1492,9 +1523,36 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
               sizeof(cl));
   uint32_t globalIdx = 0;
   std::memcpy(&globalIdx, pageBytes.data() + size_t(hdr.clusterIdsWordOffset + localClusterIndex) * 4u, 4u);
+  std::span<const uint32_t> words(reinterpret_cast<const uint32_t*>(pageBytes.data()), totalWords);
+
+  if((cl.clusterFlags() & ClusterFlagVoxel) != 0u) {
+    if(!ClusterVoxels::validInPageVoxelCluster(cl, hdr.groupCount, totalWords, words))
+      return false;
+    InPageGroup parGroup {};
+    std::memcpy(&parGroup, pageBytes.data() + size_t(hdr.groupTableWordOffset) * 4u + size_t(cl.localParent()) * sizeof(parGroup),
+                sizeof(parGroup));
+    uint32_t globalRefined = ClusterLod::NoGroup;
+    if(cl.localRefined() != NoLocalGroup) {
+      InPageGroup refGroup {};
+      std::memcpy(&refGroup, pageBytes.data() + size_t(hdr.groupTableWordOffset) * 4u + size_t(cl.localRefined()) * sizeof(refGroup),
+                  sizeof(refGroup));
+      globalRefined = refGroup.globalGroupIndex;
+      }
+    out = DecodedCluster {};
+    out.isVoxel            = true;
+    out.globalClusterIndex = globalIdx;
+    out.meta.bounds        = cl.bounds;
+    out.meta.level         = cl.level();
+    out.meta.material      = cl.material();
+    out.meta.refinedGroup  = globalRefined;
+    out.meta.parentGroup   = parGroup.globalGroupIndex;
+    out.meta.vertexCount   = cl.vertexCount();
+    return true;
+    }
 
   if(!validInPageCluster(cl, hdr.groupCount, totalWords))
     return false;
+  out.isVoxel = false;
 
   const uint32_t vCount = cl.vertexCount();
   const uint32_t tCount = cl.triangleCount();
@@ -1517,8 +1575,6 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
   const uint32_t vStride  = cl.vertexBitStride();
   const uint32_t idxDeltaBits = cl.indexDeltaBits();
   const uint32_t triBitStride = 6u + idxDeltaBits * 2u;
-
-  std::span<const uint32_t> words(reinterpret_cast<const uint32_t*>(pageBytes.data()), totalWords);
 
   const uint32_t pbX = cl.posBitsX(), pbY = cl.posBitsY(), pbZ = cl.posBitsZ();
   const uint32_t ubU = cl.uvBitsU(),  ubV = cl.uvBitsV();

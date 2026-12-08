@@ -1,4 +1,5 @@
 #include "clusterpagepool.h"
+#include "mesh/clustervoxels.h"
 #include "displacement.h"
 
 #include <Tempest/Device>
@@ -151,6 +152,13 @@ ClusterLod::Graph ClusterPagePool::decodeRootProxyGraph(const MeshClusterLod::Pa
       ClusterPages::DecodedCluster dc;
       if(!ClusterPages::decodeCluster(pageBytes, ci, dc) || dc.meta.material >= submeshCount)
         continue;
+      if(dc.isVoxel) {
+        ClusterVoxels::VoxelCluster vc;
+        uint32_t gIdx = 0u;
+        if(ClusterVoxels::decodeVoxelCluster(pageBytes, ci, vc, gIdx))
+          ClusterVoxels::appendVoxelProxyToGraph(vc, graph, 0u);
+        continue;
+        }
       ClusterLod::Cluster c = dc.meta;
       c.level        = 0u;
       c.refinedGroup = ClusterLod::NoGroup;

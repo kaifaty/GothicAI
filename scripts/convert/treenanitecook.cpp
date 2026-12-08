@@ -4,6 +4,7 @@
 #include "gltfmeshcolor.h"
 #include "gothicglb.h"
 #include "graphics/foliagetree.h"
+#include "graphics/mesh/clustervoxels.h"
 #include "meshclusterlod.h"
 #include "treenaniteasset.h"
 #include "worldchunkbinary.h"
@@ -679,7 +680,8 @@ void cookTreeNanite(const std::filesystem::path& geometry, const std::filesystem
   }
 
 void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::path& materials,
-                  const std::filesystem::path& targetGlb, const std::filesystem::path& rig) {
+                  const std::filesystem::path& targetGlb, const std::filesystem::path& rig,
+                  bool enableVoxels, float baseVoxelSizeCm) {
   const auto glbBytes = gothicglb::readFile(targetGlb);
   require(!glbBytes.empty(), "target GLB is empty");
   const uint32_t glbCrc = uint32_t(mz_crc32(0, glbBytes.data(), glbBytes.size()));
@@ -702,23 +704,56 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
       matWindPad.push_back(FoliageTree::travel(wBits, input.height));
     }
 
+  ClusterVoxels::BuildResult voxRes;
+  if(enableVoxels) {
+    uint32_t maxMat = 0u;
+    for(const auto& t : input.triangles)
+      maxMat = std::max(maxMat, t.material);
+    std::vector<uint8_t> isFoliage(size_t(maxMat) + 1u, 0u);
+    for(const auto& t : input.triangles)
+      if(!t.locked)
+        isFoliage[t.material] = 1u;
+
+    ClusterVoxels::BuildOptions vOpts;
+    vOpts.baseVoxelSizeCm   = baseVoxelSizeCm;
+    vOpts.levelCount        = ClusterVoxels::MaxVoxelLevels;
+    vOpts.positionStep      = ClusterPages::MinObjectPositionStep;
+    vOpts.materialIsFoliage = isFoliage;
+    vOpts.rigBones          = rigBones;
+    voxRes = ClusterVoxels::buildFoliageVoxels(graph, vOpts);
+    }
+
+  const auto& buildGraph = (enableVoxels && !voxRes.voxelClusters.empty()) ? voxRes.graph : graph;
   ClusterPages::BuildOptions opts;
   opts.minPositionStep   = ClusterPages::MinObjectPositionStep;
   opts.minUvStep         = ClusterPages::MinUvStep;
-  opts.vertexSkin        = graph.skin;
+  opts.vertexSkin        = buildGraph.skin;
   opts.materialWindPadCm = matWindPad;
   opts.rigBones          = rigBones;
   opts.rigHeightCm       = input.height;
+  if(enableVoxels && !voxRes.voxelClusters.empty())
+    opts.voxelClusters   = voxRes.voxelClusters;
 
-  const auto asset = ClusterPages::build(graph, opts);
-  const uint32_t flags = (!rigBones.empty() || !matWindPad.empty()) ? MeshClusterLod::PagedFlagOfflineWindBounds : 0u;
+  const auto asset = ClusterPages::build(buildGraph, opts);
+  uint32_t flags = (!rigBones.empty() || !matWindPad.empty()) ? MeshClusterLod::PagedFlagOfflineWindBounds : 0u;
+  if(asset.hasVoxels())
+    flags |= MeshClusterLod::PagedFlagVoxels;
   MeshClusterLod::writePagedAsset(targetGlb, glbBytes.size(), glbCrc, asset, flags);
 
   auto outPath = targetGlb;
   outPath.replace_extension(".clod");
   std::cout << "clod_path\t" << outPath.string() << '\n'
             << "pages\t" << asset.pages.size() << "\troot_pages\t" << asset.rootPageCount
-            << "\tclusters\t" << asset.clusterCount << "\tbvh_nodes\t" << asset.bvhNodes.size()
+            << "\tclusters\t" << asset.clusterCount << "\tvoxel_clusters\t" << voxRes.voxelClusters.size()
+            << "\tbvh_nodes\t" << asset.bvhNodes.size()
             << "\tbones\t" << asset.rigBones.size() << "\tmax_wind_cm\t" << asset.rigMaxWindTravelCm
             << "\tbytes\t" << std::filesystem::file_size(outPath) << '\n';
+  for(size_t lvl = 0; lvl < voxRes.levelMetrics.size(); ++lvl) {
+    const auto& m = voxRes.levelMetrics[lvl];
+    std::cout << "voxel_level\tV" << lvl << "\tvoxel_cm\t" << m.voxelSizeCm
+              << "\tclusters\t" << m.clusterCount << "\tbricks\t" << m.brickCount
+              << "\tvoxels\t" << m.occupiedVoxels
+              << "\tporosity_diff_pp\t" << m.porosityDiffPp
+              << "\ttone_diff_pct\t" << m.linearToneDiffPct << '\n';
+    }
   }

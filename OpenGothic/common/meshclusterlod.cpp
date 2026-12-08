@@ -183,20 +183,20 @@ std::optional<Graph> parseV2(std::span<const uint8_t> bytes, size_t glbSize, uin
   return graph;
   }
 
-std::optional<PagedFile> parseV3OrV4(std::span<const uint8_t> bytes, size_t glbSize, uint32_t glbCrc32) {
+std::optional<PagedFile> parseV3ToV5(std::span<const uint8_t> bytes, size_t glbSize, uint32_t glbCrc32) {
   if(bytes.size()<sizeof(HeaderV3))
     return std::nullopt;
   HeaderV3 h;
   std::memcpy(&h,bytes.data(),sizeof(h));
-  const bool isV4 = (h.version==SkinnedVersion);
-  if(h.magic!=std::array<char,4>{'G','C','L','D'} || (h.version!=CurrentVersion && !isV4) ||
+  const bool isV4Plus = (h.version==SkinnedVersion || h.version==VoxelVersion);
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || (h.version!=CurrentVersion && !isV4Plus) ||
      h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
      h.glbSize!=glbSize || h.glbCrc32!=glbCrc32 || h.pageSize!=ClusterPages::PageSizeBytes)
     return std::nullopt;
   uint32_t boneCount = 0;
   float rigHeightCm = 0.f, rigMaxWindTravelCm = 0.f;
   size_t headerSize = sizeof(HeaderV3);
-  if(isV4) {
+  if(isV4Plus) {
     if(bytes.size()<sizeof(HeaderV4))
       return std::nullopt;
     HeaderV4 h4 {};
@@ -323,10 +323,11 @@ void write(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32, 
 
 void writePagedAsset(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32,
                      const ClusterPages::Asset& asset, uint32_t headerFlags) {
-  const bool useV4 = !asset.rigBones.empty() || headerFlags != 0u;
+  const bool hasVoxels = asset.hasVoxels() || (headerFlags & PagedFlagVoxels) != 0u;
+  const bool useV4     = hasVoxels || !asset.rigBones.empty() || headerFlags != 0u;
   HeaderV4 h4 {};
   auto& header = h4.base;
-  header.version        = useV4 ? SkinnedVersion : CurrentVersion;
+  header.version        = hasVoxels ? VoxelVersion : (useV4 ? SkinnedVersion : CurrentVersion);
   header.glbSize        = narrow(glbSize);
   header.glbCrc32       = glbCrc32;
   header.rootPageCount  = asset.rootPageCount;
@@ -338,7 +339,9 @@ void writePagedAsset(const std::filesystem::path& glb, size_t glbSize, uint32_t 
   header.pageBlobBytes  = narrow(asset.pageBlob.size());
   header.positionStep   = asset.positionStep;
   h4.boneCount          = narrow(asset.rigBones.size());
-  h4.headerFlags        = headerFlags | (asset.rigBones.empty() ? 0u : PagedFlagOfflineWindBounds);
+  h4.headerFlags        = headerFlags |
+                          (asset.rigBones.empty() ? 0u : PagedFlagOfflineWindBounds) |
+                          (hasVoxels ? PagedFlagVoxels : 0u);
   h4.rigHeightCm        = asset.rigHeightCm;
   h4.rigMaxWindTravelCm = asset.rigMaxWindTravelCm;
 
@@ -365,8 +368,8 @@ std::optional<PagedFile> readPaged(const std::filesystem::path& glb, size_t glbS
     return std::nullopt;
   uint32_t version = 0;
   std::memcpy(&version,bytes->data()+4,4);
-  if(version==CurrentVersion || version==SkinnedVersion)
-    return parseV3OrV4(*bytes,glbSize,glbCrc32);
+  if(version==CurrentVersion || version==SkinnedVersion || version==VoxelVersion)
+    return parseV3ToV5(*bytes,glbSize,glbCrc32);
   if(version==LegacyVersion) {
     const auto graph = parseV2(*bytes,glbSize,glbCrc32);
     if(!graph)
@@ -393,8 +396,8 @@ std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb,
   HeaderV3 h {};
   if(!file.read(reinterpret_cast<char*>(&h),sizeof(h)))
     return std::nullopt;
-  const bool isV4 = (h.version==SkinnedVersion);
-  if(h.magic!=std::array<char,4>{'G','C','L','D'} || (h.version!=CurrentVersion && !isV4) ||
+  const bool isV4Plus = (h.version==SkinnedVersion || h.version==VoxelVersion);
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || (h.version!=CurrentVersion && !isV4Plus) ||
      h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
      h.glbSize!=glbSize || h.glbCrc32!=glbCrc32 || h.pageSize!=ClusterPages::PageSizeBytes)
     return std::nullopt;
@@ -402,7 +405,7 @@ std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb,
   uint32_t headerFlags = 0;
   float rigHeightCm = 0.f, rigMaxWindTravelCm = 0.f;
   size_t headerSize = sizeof(HeaderV3);
-  if(isV4) {
+  if(isV4Plus) {
     if(size<std::streamoff(sizeof(HeaderV4)))
       return std::nullopt;
     struct V4Ext { uint32_t boneCount, headerFlags; float rigHeightCm, rigMaxWindTravelCm; } ext {};
@@ -508,7 +511,7 @@ std::optional<Graph> read(const std::filesystem::path& glb, size_t glbSize, uint
   if(version==LegacyVersion) {
     graph = parseV2(*bytes,glbSize,glbCrc32);
     } else if(version==CurrentVersion || version==SkinnedVersion) {
-    const auto paged = parseV3OrV4(*bytes,glbSize,glbCrc32);
+    const auto paged = parseV3ToV5(*bytes,glbSize,glbCrc32);
     if(!paged)
       return std::nullopt;
     graph = ClusterPages::decodeToGraph(paged->asset);

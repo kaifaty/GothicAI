@@ -2,7 +2,8 @@ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../lib/meshoptimizer" meshoptimizer 
 
 add_library(gothic-cluster-lod STATIC
   "${CMAKE_CURRENT_LIST_DIR}/../common/graphics/mesh/clusterlod.cpp"
-  "${CMAKE_CURRENT_LIST_DIR}/../common/graphics/mesh/clusterpages.cpp")
+  "${CMAKE_CURRENT_LIST_DIR}/../common/graphics/mesh/clusterpages.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/../common/graphics/mesh/clustervoxels.cpp")
 target_include_directories(gothic-cluster-lod PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../common")
 target_compile_features(gothic-cluster-lod PUBLIC cxx_std_20)
 target_link_libraries(gothic-cluster-lod PRIVATE meshoptimizer)
