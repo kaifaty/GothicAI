@@ -92,8 +92,9 @@ void main() {
     crownThrough = true;
     throughDir   = -viewDir;
     }
+  const float metal = isGBufSkin(diff4.a) ? 0.0 : orm.b;
   if((ownMaterial || isSkin) && !isGBufEye(diff4.a) && !crown && !foliage &&
-     (isSkin || materialSpecularWeight(orm.g, orm.b) > 0.0) && (scene.viewFlags & VF_PROBE_SPECULAR) != 0u) {
+     (isSkin || materialSpecularWeight(orm.g, metal) > 0.0) && (scene.viewFlags & VF_PROBE_SPECULAR) != 0u) {
     probeSpecOn = true;
     reflDir     = reflect(-viewDir, norm);
     }

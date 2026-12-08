@@ -662,6 +662,236 @@ def test_head_stitch_preserves_sub_3mm_rim_vertices_zero_slits(tmp_path) -> None
     assert rep["max_seam_gap_mm"] == 0.0
 
 
+def test_head_stitch_preserves_full_soma_neck_rim_without_dropping_tris(tmp_path) -> None:
+    from character_tool.body.soma.soma_head_stitch import stitch_head_and_soma_body, write_glb
+
+    # Synthetic --soma-neck head: open smooth bare-neck rim at radius 7.0 cm (W=14.0, D=14.0 >= 12x11 cm)
+    n_seg = 24
+    ang = np.linspace(0.0, 2.0 * np.pi, n_seg, endpoint=False)
+    rings = [
+        (0.03, 7.0),   # bottom bare-neck cut rim (up=-3 cm -> y_g=59 -> H=159 cm)
+        (-0.02, 7.8),  # jaw/beard zone (must NOT be dropped!)
+        (-0.12, 8.2),  # brow
+        (-0.22, 0.01), # crown
+    ]
+    h_pos, h_nrm, h_uv = [], [], []
+    for xg, r in rings:
+        for a in ang:
+            h_pos.append([xg, r * 0.01 * np.sin(a), r * 0.01 * np.cos(a)])
+            h_nrm.append([0.0, np.sin(a), np.cos(a)])
+            h_uv.append([a / (2.0 * np.pi), (0.03 - xg) / 0.25])
+    h_pos = np.array(h_pos, dtype=np.float32)
+    h_nrm = np.array(h_nrm, dtype=np.float32)
+    h_uv = np.array(h_uv, dtype=np.float32)
+    h_tris = []
+    for ri in range(len(rings) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0, a1 = ri * n_seg + si, ri * n_seg + s1
+            b0, b1 = (ri + 1) * n_seg + si, (ri + 1) * n_seg + s1
+            h_tris.append([a0, a1, b1])
+            h_tris.append([a0, b1, b0])
+    h_idx = np.array(h_tris, dtype=np.uint16).ravel()
+
+    bin_buf = bytearray()
+    bvs, accs = [], []
+
+    def add_arr(arr: np.ndarray, ctype: int, atype: str) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.append(0)
+        off = len(bin_buf)
+        raw = np.ascontiguousarray(arr).tobytes()
+        bin_buf.extend(raw)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw)})
+        accs.append({"bufferView": len(bvs) - 1, "componentType": ctype, "count": int(arr.shape[0]), "type": atype})
+        return len(accs) - 1
+
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "face", "mesh": 0}],
+        "materials": [{"name": "OWN_TEST_HEAD"}],
+        "meshes": [{
+            "name": "face",
+            "primitives": [{
+                "attributes": {
+                    "POSITION": add_arr(h_pos, 5126, "VEC3"),
+                    "NORMAL": add_arr(h_nrm, 5126, "VEC3"),
+                    "TEXCOORD_0": add_arr(h_uv, 5126, "VEC2"),
+                },
+                "indices": add_arr(h_idx, 5123, "SCALAR"),
+                "material": 0,
+            }],
+        }],
+        "buffers": [{"byteLength": len(bin_buf)}],
+        "bufferViews": bvs,
+        "accessors": accs,
+    }
+    in_glb = tmp_path / "soma_neck_head.glb"
+    out_glb = tmp_path / "soma_neck_head_out.glb"
+    write_glb(in_glb, gltf, bin_buf)
+
+    m_sock = np.array([
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 62.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    ys_neck = np.linspace(52.0, 65.0, 10)
+    s_pos, s_nrm = [], []
+    for y in ys_neck:
+        for a in ang:
+            s_pos.append([7.2 * np.sin(a), y, 7.2 * np.cos(a)])
+            s_nrm.append([np.sin(a), 0.0, np.cos(a)])
+    s_pos = np.array(s_pos, dtype=np.float64)
+    s_nrm = np.array(s_nrm, dtype=np.float64)
+    s_tris = []
+    for ri in range(len(ys_neck) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0, a1 = ri * n_seg + si, ri * n_seg + s1
+            b0, b1 = (ri + 1) * n_seg + si, (ri + 1) * n_seg + s1
+            s_tris.append([a0, b1, a1])
+            s_tris.append([a0, b0, b1])
+    s_tri_v = np.array(s_tris, dtype=np.int32)
+    s_tri_l = np.arange(len(s_tri_v) * 3, dtype=np.int32).reshape(-1, 3)
+    s_uv = np.full((len(s_tri_v) * 3, 2), 0.5, dtype=np.float32)
+    s_ln = s_nrm[s_tri_v.ravel()]
+    jnames = ["Hips", "Chest", "Neck1", "Neck2", "Head"]
+    s_j4 = np.zeros((len(s_pos), 4), dtype=np.int32)
+    s_j4[:, 0] = 2
+    s_w4 = np.zeros((len(s_pos), 4), dtype=np.float32)
+    s_w4[:, 0] = 1.0
+
+    _, _, _, _, _, _, _, rep = stitch_head_and_soma_body(
+        in_glb, out_glb, m_sock, s_pos, s_tri_v, s_tri_l, s_uv, s_ln, s_j4, s_w4,
+        jnames, y_n1_g=56.0, floor_y=-100.0,
+    )
+    # Full --soma-neck head MUST preserve 100% of head triangles (0 dropped!) with 0.0 mm seam gap
+    assert rep["head_tris_dropped"] == 0
+    assert rep["head_rim_verts"] == n_seg
+    assert rep["max_seam_gap_mm"] == 0.0
+    # Verify flared head.glb POSITION stays upright (brow/crown x_gltf < 0, NOT inverted!)
+    from character_tool.body.soma.soma_head_stitch import _read_accessor, read_glb
+    og, ob = read_glb(out_glb)
+    pos_out = _read_accessor(og, ob, og["meshes"][0]["primitives"][0]["attributes"]["POSITION"])
+    assert np.allclose(pos_out[2 * n_seg :], h_pos[2 * n_seg :], atol=1e-5)
+
+
+def test_detail_normal_skin_is_unit_and_nonflat() -> None:
+    from character_tool.body.soma.soma_skin_textures import make_detail_normal_skin
+
+    n = make_detail_normal_skin(128)
+    assert n.shape == (128, 128, 3)
+    norms = np.linalg.norm(n, axis=-1)
+    assert np.allclose(norms, 1.0, atol=1e-4)
+    assert float(n[..., 2].min()) > 0.2
+    xy_med = float(np.median(np.linalg.norm(n[..., :2], axis=-1)))
+    assert 0.03 < xy_med < 0.45
+
+
+def test_rasterize_skin_zones_maps_joints_with_gutter_dilation() -> None:
+    from character_tool.body.soma.soma_skin_textures import rasterize_skin_zones
+
+    jnames = ["Hips", "Chest", "Neck1", "LeftForeArm", "LeftHand", "LeftHandIndex2"]
+    bt = np.tile(np.eye(4, dtype=np.float64), (len(jnames), 1, 1))
+    bt[1, :3, 3] = [0.0, 135.0, 2.0]
+    bt[2, :3, 3] = [0.0, 152.0, 0.0]
+    bt[3, :3, 3] = [30.0, 125.0, 0.0]
+    bt[4, :3, 3] = [45.0, 105.0, 0.0]
+    bt[5, :3, 3] = [52.0, 98.0, 0.0]
+
+    # Two UV quads: left half = Neck1, right half = LeftHandIndex2 (thin finger!)
+    co = np.array(
+        [
+            [0.0, 154.0, 2.0], [3.0, 154.0, 2.0], [3.0, 157.0, 2.0], [0.0, 157.0, 2.0],
+            [52.0, 98.0, 0.0], [54.0, 98.0, 0.0], [54.0, 96.0, 0.0], [52.0, 96.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    tri_v = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]], dtype=np.int32)
+    tri_l = np.arange(12, dtype=np.int32).reshape(4, 3)
+    uv_v = np.array(
+        [
+            [0.10, 0.20], [0.40, 0.20], [0.40, 0.80], [0.10, 0.80],
+            [0.60, 0.20], [0.90, 0.20], [0.90, 0.80], [0.60, 0.80],
+        ],
+        dtype=np.float32,
+    )
+    uv = uv_v[tri_v.ravel()]
+    j4 = np.zeros((8, 4), dtype=np.int32)
+    w4 = np.zeros((8, 4), dtype=np.float32)
+    j4[:4, 0] = 2  # Neck1
+    j4[4:, 0] = 5  # LeftHandIndex2
+    w4[:, 0] = 1.0
+
+    zones = rasterize_skin_zones(co, tri_v, tri_l, uv, j4, w4, jnames, bt, grid_size=64)
+    assert zones["neck"][32, 16] > 0.85
+    assert zones["fingers_thin"][32, 48] > 0.85
+    assert zones["neck"][32, 48] < 0.05
+    # Gutter at u=0.02 should inherit nearby neck values via Voronoi dilation (not stay zero!)
+    assert zones["neck"][32, 1] > 0.50
+
+
+def test_realistic_skin_delight_normal_roughness_and_biology(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from character_tool.body.soma.soma_skin_textures import build_realistic_body_skin
+
+    h, w = 256, 256
+    # Synthetic Tripo albedo with dark baked shadow stripe on left half
+    alb = np.full((h, w, 3), [0.56, 0.42, 0.31], dtype=np.float32)
+    alb[:, : w // 4] = [0.26, 0.19, 0.14]  # harsh baked Tripo shadow
+    nrm = np.zeros((h, w, 3), dtype=np.float32)
+    nrm[..., 2] = 1.0  # completely flat base normal (|xy|=0)
+    rgh = np.full((h, w), 0.54, dtype=np.float32)
+    ao = np.ones((h, w), dtype=np.float32)
+    ao[:, : w // 4] = 0.50
+
+    # Synthetic zones: top-left=neck, top-right=clavicle, bottom-left=fingers_thin, bottom-right=elbow_knee
+    z_zeros = np.zeros((64, 64), dtype=np.float32)
+    zones = {
+        k: z_zeros.copy()
+        for k in ("neck", "nape", "clavicle", "forearm", "hand", "fingers_thin", "elbow_knee", "sun_exposed")
+    }
+    zones["neck"][:32, :32] = 1.0
+    zones["clavicle"][:32, 32:] = 1.0
+    zones["fingers_thin"][32:, :32] = 1.0
+    zones["elbow_knee"][32:, 32:] = 1.0
+
+    # Synthetic head skin reference (sRGB=[0.51, 0.39, 0.31]) + ORM (roughness=0.67)
+    head_alb_p = tmp_path / "skin.dds"
+    head_orm_p = tmp_path / "skin_orm.dds"
+    Image.fromarray(np.full((64, 64, 3), [130, 99, 79], dtype=np.uint8)).save(head_alb_p, format="PNG")
+    Image.fromarray(np.full((64, 64, 3), [255, 171, 0], dtype=np.uint8)).save(head_orm_p, format="PNG")
+
+    out_alb, out_nrm, out_orm, stats = build_realistic_body_skin(
+        alb, nrm, rgh, ao, zones_512=zones, head_skin_path=head_alb_p, seed=7
+    )
+    assert out_alb.shape == (h, w, 3)
+    assert out_nrm.shape == (h, w, 3)
+    assert out_orm.shape == (h, w, 3)
+    # 1. Baked shadow stripe lifted cleanly (delighted)
+    assert float(out_alb[:, : w // 4, 0].mean()) > 0.30
+    # 2. Flat normal gained realistic concave pore/Langer relief and stays unit length
+    assert np.allclose(np.linalg.norm(out_nrm, axis=-1), 1.0, atol=1e-4)
+    assert 0.025 < stats["normal_xy_med"] < 0.16
+    # 3. Roughness is anchored to head rim on neck, oilier on clavicles, drier on elbows
+    r_neck = float(np.median(out_orm[: h // 2, : w // 2, 1]))
+    r_clav = float(np.median(out_orm[: h // 2, w // 2 :, 1]))
+    r_elbow = float(np.median(out_orm[h // 2 :, w // 2 :, 1]))
+    assert r_clav < r_neck < r_elbow
+    # 4. ORM.b encodes skin biology (>= 0.08 everywhere; thin fingers > normal neck > dry elbows)
+    b_neck = float(np.median(out_orm[: h // 2, : w // 2, 2]))
+    b_fingers = float(np.median(out_orm[h // 2 :, : w // 2, 2]))
+    b_elbow = float(np.median(out_orm[h // 2 :, w // 2 :, 2]))
+    assert float(out_orm[..., 2].min()) >= 0.079
+    assert b_fingers > 0.80 > b_neck > b_elbow
+
+
+
+
 
 
 
