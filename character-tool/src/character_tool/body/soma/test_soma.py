@@ -1007,9 +1007,97 @@ def test_garment_fit_cage_sdf_balloon_and_rigid_buckle() -> None:
     assert any("wedges" in f for f in wedge_fail["failures"])
 
 
+def test_soma_export_armor_flags_cli_and_render_rigs() -> None:
+    """Verify soma_export supports generic ARMOR_*.MDM flags (--is-armor, --shared-skin, --mesh-name)."""
+    import inspect
+
+    from character_tool.body.soma import soma_export
+
+    sig = inspect.signature(soma_export.export_hero)
+    for param in ("mesh_name", "outfit_mat", "mat_folder", "shared_skin", "is_armor", "sheen", "detail_strength"):
+        assert param in sig.parameters, f"Missing armor export parameter {param!r}"
+    assert sig.parameters["mesh_name"].default == "HUM_BODY_HERO.MDM"
+    assert sig.parameters["is_armor"].default is False
+    assert sig.parameters["shared_skin"].default is False
 
 
+def test_detect_rotation_to_soma_prefers_head_when_boots_disagree() -> None:
+    """When turnaround side-view boots point backwards, head/nose protrusion must win."""
+    from character_tool.body.soma.soma_fit import _detect_rotation_to_soma
+
+    rng = np.random.default_rng(7)
+    # Build synthetic Tripo-style figure: arms span Z ([-0.35, +0.35]), depth along X, height Y in [0, 1]
+    torso = np.column_stack([
+        rng.uniform(-0.08, 0.08, 400),
+        rng.uniform(0.20, 0.85, 400),
+        rng.uniform(-0.35, 0.35, 400),
+    ])
+    ankles = np.column_stack([
+        rng.uniform(-0.02, 0.02, 80),
+        rng.uniform(0.09, 0.13, 80),
+        rng.uniform(-0.10, 0.10, 80),
+    ])
+    # Head centered near x=0 (up to crown y=1.0) with nose protruding towards +X at y=0.90..0.93
+    head = np.column_stack([
+        rng.uniform(-0.05, 0.05, 160),
+        rng.uniform(0.87, 1.00, 160),
+        rng.uniform(-0.06, 0.06, 160),
+    ])
+    nose = np.column_stack([
+        rng.uniform(0.07, 0.09, 25),
+        rng.uniform(0.90, 0.93, 25),
+        rng.uniform(-0.015, 0.015, 25),
+    ])
+    # Case 1: Normal feet pointing +X
+    feet_fwd = np.column_stack([
+        rng.uniform(-0.02, 0.10, 80),
+        rng.uniform(0.0, 0.05, 80),
+        rng.uniform(-0.10, 0.10, 80),
+    ])
+    pts_ok = np.vstack([torso, ankles, head, nose, feet_fwd])
+    R_ok = _detect_rotation_to_soma(pts_ok)
+    assert np.allclose(R_ok @ np.array([1.0, 0.0, 0.0]), [0.0, 0.0, 1.0])
+
+    # Case 2: Flipped boots pointing -X while head/nose still points +X -> must still map +X to +Z!
+    feet_back = feet_fwd.copy()
+    feet_back[:, 0] = -feet_back[:, 0]
+    pts_bad = np.vstack([torso, ankles, head, nose, feet_back])
+    R_bad = _detect_rotation_to_soma(pts_bad)
+    assert np.allclose(R_bad @ np.array([1.0, 0.0, 0.0]), [0.0, 0.0, 1.0])
 
 
+def test_pose_audit_protects_bare_neck_cylinder_and_covers_high_collar() -> None:
+    """Auto-tuck must never crush exposed bare neck above collar rim (y>151.5, |x|<9.5),
+    while still covering upper chest skin genuinely behind a high armor collar (signed_rest < -0.15)."""
+    from character_tool.body.soma.soma_pose_audit import _identify_covered_skin_candidates
+
+    # Vertical front-facing collar panel at z=5.0, x in [-8, +8], y in [145, 155]
+    gx, gy = np.meshgrid(np.linspace(-8.0, 8.0, 5), np.linspace(145.0, 155.0, 5))
+    g_co = np.column_stack([gx.ravel(), gy.ravel(), np.full(gx.size, 5.0)])
+    g_tris = []
+    for r in range(4):
+        for c in range(4):
+            i0 = r * 5 + c
+            g_tris.append([i0, i0 + 1, i0 + 6])
+            g_tris.append([i0, i0 + 6, i0 + 5])
+    g_tri = np.array(g_tris, dtype=np.int32)
+
+    # Skin mesh behind the collar at z=4.5, extending up into bare neck at y=153..156
+    sx, sy = np.meshgrid(np.linspace(-6.0, 6.0, 5), np.linspace(146.0, 156.0, 6))
+    s_co = np.column_stack([sx.ravel(), sy.ravel(), np.full(sx.size, 4.5)])
+    s_tris = []
+    for r in range(5):
+        for c in range(4):
+            i0 = r * 5 + c
+            s_tris.append([i0, i0 + 1, i0 + 6])
+            s_tris.append([i0, i0 + 6, i0 + 5])
+    s_tri = np.array(s_tris, dtype=np.int32)
+
+    covered, _ = _identify_covered_skin_candidates(s_co, s_tri, g_co, g_tri)
+    # Bare neck cylinder (y > 151.5, |x| < 9.5) must NEVER be marked covered
+    assert not np.any(covered[s_co[:, 1] > 151.5])
+    # Chest skin strictly behind high collar lacing (y=146..148, |x|<=3, z=4.5 < 5.0) MUST be covered
+    high_collar_chest = (s_co[:, 1] >= 145.5) & (s_co[:, 1] <= 148.5) & (np.abs(s_co[:, 0]) <= 3.5)
+    assert np.all(covered[high_collar_chest])
 
 

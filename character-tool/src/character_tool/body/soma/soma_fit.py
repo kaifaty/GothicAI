@@ -40,23 +40,49 @@ def _sample_glb_points(glb_path: Path, n_samples: int = 220_000, seed: int = 42)
 
 
 def _detect_rotation_to_soma(pts: np.ndarray) -> np.ndarray:
-    """Return 3x3 Y-axis rotation mapping Tripo scan into SOMA (+Y up, +Z forward, +X character-left)."""
+    """Return 3x3 Y-axis rotation mapping Tripo scan into SOMA (+Y up, +Z forward, +X character-left).
+
+    Cross-checks both feet/ankle offset and head/nose protrusion so thick or flipped
+    boots in a turnaround side view cannot silently rotate the entire torso 180°.
+    """
     ext = pts.max(axis=0) - pts.min(axis=0)
     ymin, ymax = pts[:, 1].min(), pts[:, 1].max()
-    h = ymax - ymin
-    feet = pts[pts[:, 1] < ymin + 0.06 * h]
-    ankle = pts[(pts[:, 1] > ymin + 0.08 * h) & (pts[:, 1] < ymin + 0.14 * h)]
-    if ext[2] > ext[0]:
-        forward_x = float(feet[:, 0].mean() - ankle[:, 0].mean())
-        if forward_x >= 0.0:
+    h = max(float(ymax - ymin), 1e-6)
+    ax = 0 if ext[2] > ext[0] else 2
+
+    feet = pts[pts[:, 1] < ymin + 0.06 * h, ax]
+    ankle = pts[(pts[:, 1] > ymin + 0.08 * h) & (pts[:, 1] < ymin + 0.14 * h), ax]
+    feet_sig = float(feet.mean() - ankle.mean()) if (len(feet) >= 10 and len(ankle) >= 10) else 0.0
+
+    head = pts[(pts[:, 1] >= ymin + 0.87 * h) & (pts[:, 1] <= ymin + 0.96 * h), ax]
+    nose = pts[(pts[:, 1] >= ymin + 0.89 * h) & (pts[:, 1] <= ymin + 0.94 * h), ax]
+    if len(head) >= 20 and len(nose) >= 20:
+        nose_sig = float(np.percentile(nose, 99) + np.percentile(nose, 1) - 2.0 * np.median(head))
+    else:
+        nose_sig = 0.0
+
+    eps = 0.005 * h
+    if abs(feet_sig) > eps and abs(nose_sig) > eps and (feet_sig * nose_sig) < 0.0:
+        print(
+            f"[soma-fit] WARNING: scan feet ({feet_sig:+.4f}) and head/nose ({nose_sig:+.4f}) "
+            f"point in opposite directions along axis {ax}! Using head/nose orientation; "
+            f"check turnaround side-view boots."
+        )
+        forward = nose_sig
+    elif abs(feet_sig) > eps:
+        forward = feet_sig
+    else:
+        forward = nose_sig
+
+    if ax == 0:
+        if forward >= 0.0:
             return np.array([[0.0, 0.0, -1.0],
                              [0.0, 1.0,  0.0],
                              [1.0, 0.0,  0.0]], dtype=np.float64)
         return np.array([[ 0.0, 0.0, 1.0],
                          [ 0.0, 1.0, 0.0],
                          [-1.0, 0.0, 0.0]], dtype=np.float64)
-    forward_z = float(feet[:, 2].mean() - ankle[:, 2].mean())
-    if forward_z >= 0.0:
+    if forward >= 0.0:
         return np.eye(3, dtype=np.float64)
     return np.array([[-1.0, 0.0,  0.0],
                      [ 0.0, 1.0,  0.0],
