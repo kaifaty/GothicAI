@@ -1,0 +1,32 @@
+#version 460
+
+layout(local_size_x = 64) in;
+
+layout(push_constant, std430) uniform UboPush {
+  uint vec4Count;
+  } push;
+
+layout(binding = 0, std430) writeonly buffer Dst0 { uvec4 d[]; } dst0;
+layout(binding = 1, std430) writeonly buffer Dst1 { uvec4 d[]; } dst1;
+layout(binding = 2, std430) writeonly buffer Dst2 { uvec4 d[]; } dst2;
+layout(binding = 3, std430) writeonly buffer Dst3 { uvec4 d[]; } dst3;
+layout(binding = 4, std430) writeonly buffer Dst4 { uvec4 d[]; } dst4;
+
+layout(binding = 5, std430) readonly buffer Src0 { uvec4 s[]; } src0;
+layout(binding = 6, std430) readonly buffer Src1 { uvec4 s[]; } src1;
+layout(binding = 7, std430) readonly buffer Src2 { uvec4 s[]; } src2;
+layout(binding = 8, std430) readonly buffer Src3 { uvec4 s[]; } src3;
+layout(binding = 9, std430) readonly buffer Src4 { uvec4 s[]; } src4;
+
+void main() {
+  const uint idx = gl_GlobalInvocationID.x;
+  if(idx >= push.vec4Count)
+    return;
+
+  const uint lay = gl_WorkGroupID.y;
+  if(lay == 0u)      dst0.d[idx] = src0.s[idx];
+  else if(lay == 1u) dst1.d[idx] = src1.s[idx];
+  else if(lay == 2u) dst2.d[idx] = src2.s[idx];
+  else if(lay == 3u) dst3.d[idx] = src3.s[idx];
+  else if(lay == 4u) dst4.d[idx] = src4.s[idx];
+  }

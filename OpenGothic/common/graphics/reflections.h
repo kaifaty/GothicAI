@@ -4,8 +4,12 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
+
+#include "settings.h"
 
 namespace Reflections {
 
@@ -18,13 +22,82 @@ enum class Mode : uint32_t {
   };
 
 enum Flags : uint32_t {
-  FlagUseSsr = 1u << 0,
+  FlagUseSsr            = 1u << 0,
+  FlagHalfResPhaseShift = 8u,
+  FlagHalfResPhaseMask  = 3u << 8u,
   };
 
 struct Push {
   uint32_t flags = 0;
   };
 static_assert(sizeof(Push) == 4);
+
+inline bool parseSwitch(std::string_view s, bool& out) {
+  if(s=="0" || s=="off" || s=="false" || s=="no") {
+    out = false;
+    return true;
+    }
+  if(s=="1" || s=="on" || s=="true" || s=="yes") {
+    out = true;
+    return true;
+    }
+  return false;
+  }
+
+inline std::optional<bool>& halfResOverride() {
+  static std::optional<bool> ov;
+  return ov;
+  }
+
+inline void setHalfResOverride(std::optional<bool> ov) {
+  halfResOverride() = ov;
+  }
+
+inline bool resolveHalfRes(bool iniEnabled, const char* envValue) {
+  if(const auto& ov = halfResOverride(); ov.has_value())
+    return *ov;
+  bool val = iniEnabled;
+  if(envValue!=nullptr && *envValue!='\0')
+    parseSwitch(envValue, val);
+  return val;
+  }
+
+inline bool envOrIniHalfRes(bool& fromEnv) {
+  bool iniVal = true;
+  if(::Settings::exists()) {
+    const auto ini = ::Settings::getS("INTERNAL", "reflectionsHalfRes");
+    if(!ini.empty())
+      parseSwitch(ini, iniVal);
+    }
+  const char* env = std::getenv("OPENGOTHIC_REFL_HALF_RES");
+  bool val = iniVal;
+  if(env!=nullptr && *env!='\0' && parseSwitch(env, val)) {
+    fromEnv = true;
+    return val;
+    }
+  fromEnv = false;
+  return iniVal;
+  }
+
+inline bool isHalfResEnabled(bool settingsValue) {
+  if(const auto& ov = halfResOverride(); ov.has_value())
+    return *ov;
+  return settingsValue;
+  }
+
+struct HalfSize {
+  uint32_t w = 1;
+  uint32_t h = 1;
+  };
+
+inline HalfSize halfResolution(uint32_t w, uint32_t h) {
+  return { std::max((w + 1u) / 2u, 1u), std::max((h + 1u) / 2u, 1u) };
+  }
+
+inline void phaseOffset(uint32_t phase, uint32_t& ox, uint32_t& oy) {
+  ox = phase & 1u;
+  oy = (phase >> 1u) & 1u;
+  }
 
 inline const char* modeName(Mode m) {
   switch(m) {

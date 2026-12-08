@@ -12,6 +12,7 @@
 
 #include "graphics/mesh/submesh/animmesh.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/globalsopt.h"
 #include "graphics/visbuffer.h"
 #include "frameprofile.h"
 #include "graphics/foliagefadeinterval.h"
@@ -1206,11 +1207,16 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   }
 
 void VisualObjects::prepareGlobals(Encoder<CommandBuffer>& enc, uint8_t fId) {
+  const bool markers = GlobalsOpt::isProfileMarkersEnabled();
   // Commit small synchronous cluster patches before waking InstanceStorage's async
   // direct-mapped upload thread, avoiding concurrent PCIe WC write contention.
+  if(markers) enc.setDebugMarker("Globals-clusters");
   clustersMem.commit(enc, fId);
+  if(markers) enc.setDebugMarker("Globals-instances");
   instanceMem.commit(enc, fId);
+  if(markers) enc.setDebugMarker("Globals-drawcmd");
   drawCmd.commit(enc);
+  if(markers) enc.setDebugMarker("Globals-buckets");
   bucketsMem.commit(enc, fId);
   }
 
@@ -1881,8 +1887,9 @@ void VisualObjects::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cm
   }
 
 void VisualObjects::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
-                                  const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode) {
-  drawCmd.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode);
+                                  const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode,
+                                  const Tempest::StorageBuffer* vsmStaticDirtyInd) {
+  drawCmd.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode, vsmStaticDirtyInd);
   }
 
 void VisualObjects::drawMultiply(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {

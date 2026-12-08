@@ -23,6 +23,8 @@ layout(binding = 5) uniform sampler2D  waterReflRaw;// a: current frame rayT (cm
 layout(binding = 6) uniform sampler2D  reflMip1;    // half-res water-masked mip
 layout(binding = 7) uniform sampler2D  reflMip2;    // quarter-res water-masked mip
 
+const float SkyRayT = 25000.0;
+
 // Shoreline-safe sample of a water-masked mip: accepts bilinear only if all 4 gathered taps are valid
 // water pixels (a >= 0.5), otherwise snaps to nearest valid texel to prevent black shoreline bleed.
 bool sampleSafe(sampler2D tex, vec2 uv, out vec3 rgb) {
@@ -86,7 +88,12 @@ void main() {
   if(f <= 0.0001)
     discard;
 
-  const float rayT = texelFetch(waterReflRaw, fragCoord, 0).a;
+  const ivec2 rawSz    = textureSize(waterReflRaw, 0);
+  const ivec2 rawCoord = (rawSz == textureSize(gbufDiffuse, 0))
+      ? fragCoord
+      : clamp(fragCoord >> 1, ivec2(0), rawSz - ivec2(1));
+  const float rawRayT  = texelFetch(waterReflRaw, rawCoord, 0).a;
+  const float rayT     = rawRayT > 0.0 ? rawRayT : SkyRayT;
 
   // Physical virtual-image reprojection for Gerstner wave perturbation:
   // Smooth mirror reflection hits at rayT along reflect(view, smoothN); the wave-tilted reflection

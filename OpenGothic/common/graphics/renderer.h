@@ -24,6 +24,7 @@
 #include "volumetriclights.h"
 #include "volumetricclouds.h"
 #include "reflections.h"
+#include "globalsopt.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
 #include "rendergraph.h"
@@ -378,6 +379,10 @@ class Renderer final {
       bool           waterfallFlipbook       = true;
       bool           riverFlowEnabled        = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
+      bool           reflectionsHalfRes    = true;  // [INTERNAL] reflectionsHalfRes=0|1, OPENGOTHIC_REFL_HALF_RES wins
+      bool           vsmEmptySkip          = true;  // [INTERNAL] vsmEmptySkip=0|1, OPENGOTHIC_VSM_EMPTY_SKIP wins
+      bool           globalsBatch          = true;  // [INTERNAL] globalsBatch=0|1, OPENGOTHIC_GLOBALS_BATCH wins
+      bool           globalsProfileMarkers = false; // [INTERNAL] globalsProfileMarkers=0|1, OPENGOTHIC_GLOBALS_PROFILE_MARKERS wins
 
       float          sunSize            = 0;
       float          moonSize           = 0;
@@ -425,15 +430,19 @@ class Renderer final {
     Tempest::Attachment       sceneDepth;
     struct {
       Tempest::Attachment     history[2];  // Pass 2: virtual-motion temporally accumulated smooth reflection
-      uint8_t                 cur      = 0;
-      bool                    valid    = false;
-      int32_t                 lastMode = -1;
+      uint8_t                 cur         = 0;
+      bool                    valid       = false;
+      bool                    lastHalfRes = false;
+      uint32_t                frame       = 0;
+      int32_t                 lastMode    = -1;
       } waterRefl;
     struct {
       Tempest::Attachment     history[2];  // Pass 2: temporally accumulated PBR surface reflections
       uint8_t                 cur             = 0;
       bool                    valid           = false;
       bool                    activeThisFrame = false;
+      bool                    lastHalfRes     = false;
+      uint32_t                frame           = 0;
       int32_t                 lastMode        = -1;
       } surfaceRefl;
 

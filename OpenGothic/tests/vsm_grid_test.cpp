@@ -6,8 +6,10 @@
 
 #include <Tempest/Matrix4x4>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -420,6 +422,100 @@ void omniPageCacheContract() {
   for(uint32_t i = half4; i < VsmCache::OmniSlots4; ++i)
     require(!r9[i].hit && r9[i].cached, "new faces must evict unused slots without touching live faces");
   }
+
+void vsmEmptySkipContract() {
+  bool out = false;
+  require(VsmCache::parseSwitch("1", out) && out &&
+          VsmCache::parseSwitch("on", out) && out &&
+          VsmCache::parseSwitch("true", out) && out &&
+          VsmCache::parseSwitch("yes", out) && out,
+          "VsmCache::parseSwitch must accept true values");
+  require(VsmCache::parseSwitch("0", out) && !out &&
+          VsmCache::parseSwitch("off", out) && !out &&
+          VsmCache::parseSwitch("false", out) && !out &&
+          VsmCache::parseSwitch("no", out) && !out,
+          "VsmCache::parseSwitch must accept false values");
+  out = true;
+  require(!VsmCache::parseSwitch("", out) && out &&
+          !VsmCache::parseSwitch("2", out) && out &&
+          !VsmCache::parseSwitch("auto", out) && out,
+          "VsmCache::parseSwitch must reject invalid strings without mutating out");
+
+  VsmCache::setEmptySkipOverride(std::nullopt);
+  require(!VsmCache::emptySkipOverride().has_value(), "emptySkipOverride must clear to nullopt");
+
+  const std::array<const char*, 5> envCases = {nullptr, "", "0", "1", "invalid"};
+  const std::array<std::optional<bool>, 3> ovCases = {std::nullopt, false, true};
+  for(bool iniVal : {false, true}) {
+    for(const char* envVal : envCases) {
+      const bool expectedNoOv =
+        (envVal != nullptr && std::string_view(envVal) == "0") ? false :
+        (envVal != nullptr && std::string_view(envVal) == "1") ? true : iniVal;
+      for(const auto& ov : ovCases) {
+        VsmCache::setEmptySkipOverride(ov);
+        const bool got = VsmCache::resolveEmptySkip(iniVal, envVal);
+        const bool expected = ov.has_value() ? *ov : expectedNoOv;
+        require(got == expected, "VsmCache::resolveEmptySkip must enforce override > env > ini precedence");
+        }
+      }
+    }
+
+  VsmCache::setEmptySkipOverride(std::nullopt);
+  require(VsmCache::isEmptySkipEnabled(true) && !VsmCache::isEmptySkipEnabled(false),
+          "VsmCache::isEmptySkipEnabled must forward settingsValue when override is nullopt");
+  VsmCache::setEmptySkipOverride(false);
+  require(!VsmCache::isEmptySkipEnabled(true), "emptySkipOverride(false) must override settingsValue=true");
+  VsmCache::setEmptySkipOverride(true);
+  require(VsmCache::isEmptySkipEnabled(false), "emptySkipOverride(true) must override settingsValue=false");
+  VsmCache::setEmptySkipOverride(std::nullopt);
+
+  bool fromEnv = true;
+  ::unsetenv("OPENGOTHIC_VSM_EMPTY_SKIP");
+  require(VsmCache::envOrIniEmptySkip(fromEnv) && !fromEnv,
+          "VsmCache::envOrIniEmptySkip default must be true without env");
+  ::setenv("OPENGOTHIC_VSM_EMPTY_SKIP", "0", 1);
+  require(!VsmCache::envOrIniEmptySkip(fromEnv) && fromEnv,
+          "OPENGOTHIC_VSM_EMPTY_SKIP=0 must override default");
+  ::setenv("OPENGOTHIC_VSM_EMPTY_SKIP", "1", 1);
+  require(VsmCache::envOrIniEmptySkip(fromEnv) && fromEnv,
+          "OPENGOTHIC_VSM_EMPTY_SKIP=1 must enable");
+  ::setenv("OPENGOTHIC_VSM_EMPTY_SKIP", "invalid", 1);
+  require(VsmCache::envOrIniEmptySkip(fromEnv) && !fromEnv,
+          "invalid OPENGOTHIC_VSM_EMPTY_SKIP must fall back to default/ini");
+  ::unsetenv("OPENGOTHIC_VSM_EMPTY_SKIP");
+
+  require(VsmCache::CacheDrawWords == 28u &&
+          VsmCache::CacheDrawVisIndOffset == 16u &&
+          VsmCache::CacheDrawCullIndOffset == 64u &&
+          VsmCache::CacheDrawPagedIndOffset == 80u &&
+          VsmCache::CacheDrawPack0IndOffset == 96u,
+          "VsmCache indirect byte offsets must match vsm_omni_cache_sync.comp layout");
+
+  const auto eq4 = [](const uint32_t (&a)[4], std::array<uint32_t, 4> b) {
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
+    };
+
+  const auto emptyLayout = VsmCache::computeDirtyIndirect(false, 12u, 17u, 2048u, 33u);
+  require(eq4(emptyLayout.vis,   {0u, 1u, 1u, 0u}) &&
+          eq4(emptyLayout.cull,  {0u, 1u, 1u, 0u}) &&
+          eq4(emptyLayout.paged, {0u, 1u, 1u, 0u}) &&
+          eq4(emptyLayout.pack0, {0u, 1u, 1u, 0u}),
+          "computeDirtyIndirect(hasDirty=false) must zero all X group counts with Y=1,Z=1");
+
+  const auto dirtyLayout = VsmCache::computeDirtyIndirect(true, 12u, 17u, 2048u, 33u);
+  require(eq4(dirtyLayout.vis,   {12u, 17u, 1u, 0u}) &&
+          eq4(dirtyLayout.cull,  {2048u, 1u, 1u, 0u}) &&
+          eq4(dirtyLayout.paged, {33u, 1u, 1u, 0u}) &&
+          eq4(dirtyLayout.pack0, {1u, 1u, 1u, 0u}),
+          "computeDirtyIndirect(hasDirty=true) must preserve exact group counts");
+
+  const auto multiChunkFallback = VsmCache::computeDirtyIndirect(true, 5u, 17u, 2048u, 0u);
+  require(eq4(multiChunkFallback.vis,   {5u, 17u, 1u, 0u}) &&
+          eq4(multiChunkFallback.cull,  {2048u, 1u, 1u, 0u}) &&
+          eq4(multiChunkFallback.paged, {0u, 1u, 1u, 0u}) &&
+          eq4(multiChunkFallback.pack0, {1u, 1u, 1u, 0u}),
+          "computeDirtyIndirect(hasDirty=true, pagedGroupsX=0) must support multi-chunk paged fallback");
+  }
 }
 
 int main() {
@@ -430,6 +526,7 @@ int main() {
     mipBiasRangeAndAlignedBounds();
     staticPageCacheContract();
     omniPageCacheContract();
+    vsmEmptySkipContract();
     std::cout << "{\"test\":\"vsm_grid\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

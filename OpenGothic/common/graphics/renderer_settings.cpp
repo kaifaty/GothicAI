@@ -448,6 +448,16 @@ void Renderer::setupSettings() {
            " (requested ", Reflections::modeName(settings.reflectionsMode),
            fromEnv ? " by OPENGOTHIC_REFLECTIONS)" : " by [INTERNAL] reflections)");
   }
+  {
+    bool fromEnv = false;
+    settings.reflectionsHalfRes = Reflections::envOrIniHalfRes(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.reflectionsHalfRes)) {
+      logged = int(settings.reflectionsHalfRes);
+      Log::i("render: reflections half res = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_REFL_HALF_RES" : " by [INTERNAL] reflectionsHalfRes");
+      }
+  }
 
   // color grading (graphics/grading.h): [INTERNAL] grading=natural|gothic|vivid|off, OPENGOTHIC_GRADING wins
   settings.gradingMode = Grading::Mode::Natural;
@@ -554,6 +564,36 @@ void Renderer::setupSettings() {
     VsmCache::setOmniCacheEnabled(vsmOmniOn);
     Log::i("render: vsm omni cache = ", vsmOmniOn ? "on" : "off",
            omniEnv ? " by OPENGOTHIC_VSM_OMNI_CACHE" : " by [INTERNAL] vsmOmniCache");
+  }
+  {
+    bool fromEnv = false;
+    settings.vsmEmptySkip = VsmCache::envOrIniEmptySkip(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.vsmEmptySkip)) {
+      logged = int(settings.vsmEmptySkip);
+      Log::i("render: vsm empty skip = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_VSM_EMPTY_SKIP" : " by [INTERNAL] vsmEmptySkip");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.globalsBatch = GlobalsOpt::envOrIniBatch(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.globalsBatch)) {
+      logged = int(settings.globalsBatch);
+      Log::i("render: globals batch = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GLOBALS_BATCH" : " by [INTERNAL] globalsBatch");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.globalsProfileMarkers = GlobalsOpt::envOrIniProfileMarkers(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.globalsProfileMarkers)) {
+      logged = int(settings.globalsProfileMarkers);
+      Log::i("render: globals profile markers = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GLOBALS_PROFILE_MARKERS" : " by [INTERNAL] globalsProfileMarkers");
+      }
   }
   {
     const char* envLsVis = std::getenv("OPENGOTHIC_LANDSCAPE_VISBUFFER");

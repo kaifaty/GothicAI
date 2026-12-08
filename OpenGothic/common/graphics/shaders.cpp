@@ -120,7 +120,8 @@ void Shaders::compileShaders() noexcept {
   const char* materialMaps = opts.doMaterialMaps ? "_orm" : "";
   const bool historySupported = isHiZHistorySupported();
 
-  copyBuf   = computeShader("copy.comp.sprv");
+  copyBuf     = computeShader("copy.comp.sprv");
+  copyGlobals = computeShader("copy_globals.comp.sprv");
   copyImg   = computeShader("copy_img.comp.sprv");
   copy      = postEffect("copy");
 
@@ -260,18 +261,26 @@ void Shaders::compileShaders() noexcept {
   }
   waterReflection      = reflectionShader("water_reflection.frag.sprv",       opts.doMeshShading, false);
   waterReflectionSSR   = reflectionShader("water_reflection_ssr.frag.sprv",   opts.doMeshShading, false);
+  waterReflectionHalf    = reflectionShader("water_reflection_half.frag.sprv",     opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
+  waterReflectionSSRHalf = reflectionShader("water_reflection_ssr_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
   waterReflectionTaa   = reflectionShader("water_reflection_taa.frag.sprv",   opts.doMeshShading, false);
   waterReflectionDown  = postEffect("water_reflection_down");
   waterReflectionApply = reflectionShader("water_reflection_apply.frag.sprv", opts.doMeshShading, true);
   if(opts.doRayQuery) {
-    waterReflectionRTNoGi = reflectionShader("water_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false);
-    if(isGi1Supported())
-      waterReflectionRT   = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
-    surfaceReflectionRTNoGi = reflectionShader("surface_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    waterReflectionRTNoGi     = reflectionShader("water_reflection_rt_nogi.frag.sprv",      opts.doMeshShading, false);
+    waterReflectionRTNoGiHalf = reflectionShader("water_reflection_rt_nogi_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
+    if(isGi1Supported()) {
+      waterReflectionRT     = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
+      waterReflectionRTHalf = reflectionShader("water_reflection_rt_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
+      }
+    surfaceReflectionRTNoGi     = reflectionShader("surface_reflection_rt_nogi.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    surfaceReflectionRTNoGiHalf = reflectionShader("surface_reflection_rt_nogi_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
     surfaceReflectionTaa    = reflectionShader("surface_reflection_taa.frag.sprv",     opts.doMeshShading, false, "surface_reflection.mesh.sprv");
     surfaceReflectionApply  = reflectionShader("surface_reflection_apply.frag.sprv",   opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
-    if(isGi1Supported())
-      surfaceReflectionRT   = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    if(isGi1Supported()) {
+      surfaceReflectionRT     = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+      surfaceReflectionRTHalf = reflectionShader("surface_reflection_rt_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
+      }
     }
 
   {

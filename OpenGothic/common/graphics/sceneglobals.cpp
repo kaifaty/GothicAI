@@ -16,6 +16,7 @@
 #include <string_view>
 
 #include "graphics/shaders.h"
+#include "graphics/globalsopt.h"
 #include "graphics/sky/sky.h"
 #include "worldview.h"
 
@@ -488,10 +489,25 @@ Tempest::StorageBuffer SceneGlobals::treeHistoryReferenceUbo() const {
 
 void SceneGlobals::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   static_assert(sizeof(UboGlobal)%sizeof(uint32_t)==0);
+  static_assert(sizeof(UboGlobal)%16==0);
+  static_assert(V_Count==5);
 
-  cmd.setDebugMarker("Update globals");
+  cmd.setDebugMarker(GlobalsOpt::isProfileMarkersEnabled() ? "Globals-ubo" : "Update globals");
   cmd.setFramebuffer({});
-  auto& pso = Shaders::inst().copyBuf;
+  auto& shaders = Shaders::inst();
+  if(GlobalsOpt::isBatchEnabled() && !shaders.copyGlobals.isEmpty()) {
+    const uint32_t vec4Count = GlobalsOpt::uboVec4Count(sizeof(UboGlobal));
+    for(uint8_t lay=0; lay<V_Count; ++lay) {
+      cmd.setBinding(lay,           uboGlobal[lay]);
+      cmd.setBinding(V_Count + lay, uboGlobalPf[fId][lay]);
+      }
+    cmd.setPushData(vec4Count);
+    cmd.setPipeline(shaders.copyGlobals);
+    cmd.dispatch(GlobalsOpt::uboCopyGroupsX(sizeof(UboGlobal)), V_Count, 1);
+    return;
+    }
+
+  auto& pso = shaders.copyBuf;
   for(uint8_t lay=0; lay<V_Count; ++lay) {
     cmd.setBinding(0, uboGlobal[lay]);
     cmd.setBinding(1, uboGlobalPf[fId][lay]);

@@ -196,6 +196,10 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "specularAa", 1); // graphics/specularaa.h: normal-variance specular AA (0: off)
   defaults->set("INTERNAL",     "tonemap", "agx"); // graphics/tonemapping.h: agx|aces|agx-base|neutral
   defaults->set("INTERNAL",     "reflections", "auto"); // graphics/reflections.h: auto|rt|hybrid|ssr|sky
+  defaults->set("INTERNAL",     "reflectionsHalfRes", 1); // graphics/reflections.h: 2x2 rotating phase half-res reflection trace
+  defaults->set("INTERNAL",     "vsmEmptySkip", 1); // graphics/vsmcache.h: GPU-skip empty VSM-static-dirty dispatches
+  defaults->set("INTERNAL",     "globalsBatch", 1); // graphics/globalsopt.h: batched 5-view UBO copy + GPU visClear + shared staging
+  defaults->set("INTERNAL",     "globalsProfileMarkers", 0); // graphics/globalsopt.h: split Update globals sub-markers
   defaults->set("INTERNAL",     "volumetricClouds", 1); // graphics/volumetricclouds.h: 3D clouds, ground shadows & storm sky
   // [INTERNAL] rayTracing=0|1 has no default on purpose: without the key the device rule decides
   // (graphics/raytracingrule.h, Shaders::setupOptions); -rt and OPENGOTHIC_RT are stronger

@@ -200,7 +200,9 @@ void Renderer::resetViewHistory() {
   taa.valid  = false;
   ssao.valid = false;
   waterRefl.valid   = false;
+  waterRefl.frame   = 0;
   surfaceRefl.valid = false;
+  surfaceRefl.frame = 0;
   sky.cloudValid    = false;
   sky.cloudFrame    = 0;
   sky.cloudCur      = 0;
@@ -898,6 +900,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
     ClusterPagePool::inst().prepareFrame(cmd, fId);
     ClusterPagePool::inst().updateTreePoses(cmd, wview.sceneGlobals(), wview.visualObjects().instanceSsbo());
+    if(GlobalsOpt::isProfileMarkersEnabled())
+      cmd.setDebugMarker("Globals-visibility0");
     wview.visibilityPass(cmd, 0, false, false, visTwoPass);
     }
   if(!captureLandscapeDepth) {

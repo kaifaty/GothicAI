@@ -271,7 +271,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     auto& dirtyPageList   = usesSsbo(vsm.dirtyPageList, dirtyBytes);
     auto& cacheTags       = usesSsboInit(vsm.cacheTags, VsmCache::ToroidalCells * sizeof(int32_t) * 4u);
     auto& cacheAlloc      = usesSsboInit(vsm.cacheAlloc, 2u * sizeof(uint32_t));
-    auto& cacheDraw       = usesSsbo(vsm.cacheDraw, 16u * sizeof(uint32_t));
+    auto& cacheDraw       = usesSsbo(vsm.cacheDraw, VsmCache::CacheDrawWords * sizeof(uint32_t));
     auto& dirtySlots      = usesSsbo(vsm.dirtySlots, size_t(pageCount) * sizeof(uint32_t));
     auto& copyPairs       = usesSsbo(vsm.copyPairs,  size_t(pageCount) * sizeof(uint32_t) * 2u);
     auto& frameTileStatic = usesSsbo(vsm.frameTileStatic, size_t(pageCount) * sizeof(uint32_t));
@@ -291,11 +291,14 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
       vsm.cacheAllocZero = device.ssbo(z, sizeof(z));
       }
     if(vsm.cacheDrawZero.isEmpty()) {
-      const uint32_t d[16] = {
-        6u, 0u, 0u, 0u, // [0..3]  staticPageData clear indirect (6 verts/quad, instanceCount=0)
-        6u, 0u, 0u, 0u, // [4..7]  reserved
-        0u, 0u, 0u, 0u, // [8]=dirty, [9]=reserved, [10]=sunHits, [11]=sunMisses
+      const uint32_t d[VsmCache::CacheDrawWords] = {
+        6u, 0u, 0u, 0u, // [0..3]   staticPageData clear indirect (6 verts/quad, instanceCount=0)
+        0u, 1u, 1u, 0u, // [4..7]   vsmVisibilityPass dispatchIndirect
+        0u, 0u, 0u, 0u, // [8]=dirty, [9]=hasDirty, [10]=sunHits, [11]=sunMisses
         0u, 0u, 0u, 0u, // [12]=omniHits, [13]=omniMisses, [14..15]=pad
+        0u, 1u, 1u, 0u, // [16..19] vsmCullMeshlets dispatchIndirect
+        0u, 1u, 1u, 0u, // [20..23] ClusterPagePool::cullVsm dispatchIndirect
+        0u, 1u, 1u, 0u, // [24..27] reserved (vsmPackDraw0 gate)
         };
       vsm.cacheDrawZero = device.ssbo(d, sizeof(d));
       }
@@ -335,7 +338,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setBinding(0, cacheDraw);
     cmd.setBinding(1, vsm.cacheDrawZero);
     cmd.setPipeline(shaders.copyBuf);
-    cmd.dispatchThreads(16u);
+    cmd.dispatchThreads(VsmCache::CacheDrawWords);
 
     cmd.setBinding(0, frameTileStatic);
     cmd.setBinding(1, vsm.frameTileUnused);
@@ -367,12 +370,24 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
 
     {
       const auto& lightEpochs = wview.lights().lightSpatialEpochs();
-      struct OmniSyncPush { uint32_t omniWorldEpoch, frameNo, omniCacheOn, lightsTotal; } op = {
+      const uint32_t visGroupsX   = (wview.vsmClusterCount() + 1023u) / 1024u;
+      const uint32_t visGroupsY   = uint32_t(pageTbl.d() + 1);
+      const uint32_t cullGroupsX  = DrawCommands::VsmCullGroups;
+      const uint32_t pagedGroupsX = ClusterPagePool::inst().vsmInstGroupCount(&wview.visualObjects());
+      struct OmniSyncPush {
+        uint32_t omniWorldEpoch, frameNo, omniCacheOn, lightsTotal;
+        uint32_t visGroupsX, visGroupsY, cullGroupsX, pagedGroupsX;
+        } op = {
         vsm.omniCtrl.epoch(),
         vsm.omniCacheFrame,
         (omniCacheOn && !lightEpochs.isEmpty()) ? 1u : 0u,
         !lightEpochs.isEmpty() ? lightsTotal : 0u,
+        visGroupsX,
+        visGroupsY,
+        cullGroupsX,
+        pagedGroupsX,
         };
+      static_assert(sizeof(OmniSyncPush) == 32);
       cmd.setBinding(0, pageList);
       cmd.setBinding(1, dirtyPageList);
       cmd.setBinding(2, !lightEpochs.isEmpty() ? lightEpochs : vsm.cacheAllocZero);
@@ -389,7 +404,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     (void)omniInvalidated;
 
     cmd.setDebugMarker("VSM-static-dirty");
-    wview.visibilityVsm(cmd, nullptr, &dirtyPageList, DrawCommands::VsmPassMode::StaticDirty);
+    const auto* dirtyInd = VsmCache::isEmptySkipEnabled(settings.vsmEmptySkip) ? &cacheDraw : nullptr;
+    wview.visibilityVsm(cmd, nullptr, &dirtyPageList, DrawCommands::VsmPassMode::StaticDirty, dirtyInd);
     if(!vsm.staticPageInit) {
       cmd.setFramebuffer({}, {staticPageData, 0.f, Tempest::Preserve});
       vsm.staticPageInit = true;
@@ -404,7 +420,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setDebugMarker("VSM-dynamic-overlay");
     cmd.setFramebuffer({});
     wview.visibilityVsm(cmd, geometryStats, &pageList, DrawCommands::VsmPassMode::DynamicOverlay);
-    copyVsmFrame(cmd, fId);
+    if(settings.vsmStatsFrames)
+      copyVsmFrame(cmd, fId);
     if(settings.vsmStatsFrames)
       wview.logVsmShadowProbe(vsm.frameNo);
 
@@ -456,7 +473,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     vsm.pageDataInit = false;
     cmd.setDebugMarker("VSM-visibility");
     wview.visibilityVsm(cmd, geometryStats);
-    copyVsmFrame(cmd, fId);
+    if(settings.vsmStatsFrames)
+      copyVsmFrame(cmd, fId);
     if(settings.vsmStatsFrames)
       wview.logVsmShadowProbe(vsm.frameNo);
 
