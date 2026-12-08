@@ -139,9 +139,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void         setCombatFormulaCallback(std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)> fn) {
       combatFormulaFn = std::move(fn);
       }
-    void         setLevelUpCallback(std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)> fn) {
-      levelUpFn = std::move(fn);
-      }
+    void         setLevelUpCallback(std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)> fn);
     const modkit::RulesDef&      activeRules() const noexcept;
     const modkit::RpgGuildTable& guildTable() const noexcept { return rpgGuildTable; }
     const std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)>& combatFormulaCallback() const noexcept {

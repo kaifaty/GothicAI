@@ -491,6 +491,9 @@ struct DisguiseRulesDef final {
   std::vector<std::string>                        banditArmors;
   std::vector<std::string>                        pirateArmors;
   std::vector<std::string>                        rangerArmors;
+  bool                                            hasBanditArmors = false;
+  bool                                            hasPirateArmors = false;
+  bool                                            hasRangerArmors = false;
   std::map<std::string, std::vector<std::string>> guildArmors;
   };
 

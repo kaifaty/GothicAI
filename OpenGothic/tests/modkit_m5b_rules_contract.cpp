@@ -472,6 +472,145 @@ void testPartA1DeclarativeRulesFactionsGuildsAndPatches(const fs::path& tmpRoot)
     CHECK(sawGuildConflict);
   }
 
+  // 1c. Codex Round 1 regressions:
+  //   - P1: guild_count / table_size > 66 and guild id >= 66 rejected at load & patch; RpgGuildTable clamps to 66
+  //   - P2: xp_thresholds preserves leading 0 for G2 level-0 progression when loaded from JSON
+  //   - P2: crime.disguises.*_armors distinguishes explicitly empty [] / array_remove from absent
+  //   - P2: monster_attitudes op:"set" erases stale monster-table attitude overrides while keeping human overrides
+  {
+    // P1: reject guild_count > 66, table_size > 66, guild id >= 66 in loadFactionsJson & patch
+    {
+      modkit::ContentRegistry r1;
+      std::string err;
+      CHECK(!r1.loadDataJson("bad_gc", R"JSON({
+        "guild_config": { "guild_count": 67, "table_size": 16 }
+      })JSON", err));
+      CHECK(!err.empty());
+
+      modkit::ContentRegistry r2;
+      err.clear();
+      CHECK(!r2.loadDataJson("bad_ts", R"JSON({
+        "guild_config": { "guild_count": 66, "table_size": 67 }
+      })JSON", err));
+      CHECK(!err.empty());
+
+      modkit::ContentRegistry r3;
+      err.clear();
+      CHECK(!r3.loadDataJson("bad_gid", R"JSON({
+        "guild_config": { "guild_count": 66, "table_size": 16 },
+        "guilds": [{ "id": 66, "symbol": "GIL_EXTRA" }]
+      })JSON", err));
+      CHECK(!err.empty());
+
+      modkit::ContentRegistry r4;
+      err.clear();
+      std::vector<std::string> warns;
+      CHECK(r4.loadDataJson("ok_gc", R"JSON({
+        "guild_config": { "guild_count": 66, "table_size": 16 }
+      })JSON", err));
+      CHECK(!r4.applyPatchesJson("bad_patch", R"JSON({
+        "patches": [{ "domain": "guilds", "target": "guild_config", "op": "set", "field": "guild_count", "value": 70 }]
+      })JSON", warns, err));
+      CHECK(!err.empty());
+
+      modkit::GuildRulesConfig oversized;
+      oversized.config.guildCount = 90;
+      oversized.config.tableSize  = 90;
+      modkit::RpgGuildTable gt;
+      gt.rebuild(&oversized);
+      CHECK(gt.guildCount() == size_t(GuildRecord::count));
+      CHECK(gt.tableSize() == size_t(GuildRecord::count));
+    }
+
+    // P2: JSON xp_thresholds preserves leading 0 for G2 level-0 progression
+    {
+      modkit::ContentRegistry reg;
+      std::string err;
+      CHECK(reg.loadDataJson("g2_xp_json", R"JSON({
+        "rules": {
+          "progression": { "mode": "gothic2", "allow_level_zero": true, "xp_per_level_step": 500 },
+          "xp_thresholds": [0, 500, 900, 1400]
+        }
+      })JSON", err));
+      CHECK(err.empty());
+      CHECK(reg.rules().xpThresholds.size() == 4u);
+      if(reg.rules().xpThresholds.size() == 4u) {
+        CHECK(reg.rules().xpThresholds[0] == 0);
+        CHECK(reg.rules().xpThresholds[1] == 500);
+        CHECK(reg.rules().xpThresholds[2] == 900);
+        CHECK(reg.rules().xpThresholds[3] == 1400);
+        }
+      CHECK(modkit::RpgProgression::xpRequiredForLevel(reg.rules(), 1) == 500);
+      CHECK(modkit::RpgProgression::xpRequiredForLevel(reg.rules(), 2) == 900);
+    }
+
+    // P2: explicitly emptied crime.disguises.*_armors sets has*Armors flags
+    {
+      modkit::ContentRegistry reg;
+      std::vector<std::string> warns;
+      std::string err;
+      CHECK(reg.loadDataJson("empty_disguise_base", R"JSON({
+        "rules": {
+          "crime": {
+            "disguises": {
+              "bandit_armors": [],
+              "pirate_armors": ["ITAR_PIR_L_ADDON"],
+              "ranger_armors": []
+            }
+          }
+        }
+      })JSON", err));
+      CHECK(reg.rules().crime.disguises.hasBanditArmors && reg.rules().crime.disguises.banditArmors.empty());
+      CHECK(reg.rules().crime.disguises.hasPirateArmors && reg.rules().crime.disguises.pirateArmors.size() == 1u);
+      CHECK(reg.rules().crime.disguises.hasRangerArmors && reg.rules().crime.disguises.rangerArmors.empty());
+      CHECK(reg.applyPatchesJson("empty_disguise_patch", R"JSON({
+        "patches": [
+          { "domain": "rules", "target": "rules", "op": "array_remove", "field": "crime.disguises.pirate_armors", "value": "ITAR_PIR_L_ADDON" }
+        ]
+      })JSON", warns, err));
+      CHECK(reg.rules().crime.disguises.hasPirateArmors && reg.rules().crime.disguises.pirateArmors.empty());
+    }
+
+    // P2: monster_attitudes op:"set" removes stale monster overrides without dropping human attitude overrides
+    {
+      modkit::ContentRegistry reg;
+      std::vector<std::string> warns;
+      std::string err;
+      CHECK(reg.loadDataJson("base_att", R"JSON({
+        "guild_config": { "guild_count": 4, "table_size": 4, "default_attitude": "hostile" },
+        "guilds": [
+          { "id": 0, "symbol": "GIL_NONE" },
+          { "id": 1, "symbol": "GIL_PAL" },
+          { "id": 2, "symbol": "GIL_WOLF" },
+          { "id": 3, "symbol": "GIL_ORC" }
+        ],
+        "monster_attitudes": [{ "from": 2, "to": 1, "attitude": "friendly" }]
+      })JSON", err));
+      CHECK(reg.applyPatchesJson("mod_a", R"JSON({
+        "patches": [
+          { "domain": "guilds", "target": "attitudes",         "op": "set", "field": "GIL_PAL->GIL_ORC",  "value": "friendly" },
+          { "domain": "guilds", "target": "monster_attitudes", "op": "set", "field": "GIL_WOLF->GIL_PAL", "value": "neutral" }
+        ]
+      })JSON", warns, err));
+      CHECK(reg.applyPatchesJson("mod_b", R"JSON({
+        "patches": [
+          { "domain": "guilds", "target": "monster_attitudes", "op": "set", "field": "monster_attitudes", "value": [] }
+        ]
+      })JSON", warns, err));
+      CHECK(reg.guildRules().monsterAttitudes.empty());
+      bool hasStaleMonsterOv = false;
+      bool hasHumanOv        = false;
+      for(const auto& ov : reg.modAttitudeOverrides()) {
+        if(ov.monsterTable && ov.from == 2 && ov.to == 1)
+          hasStaleMonsterOv = true;
+        if(!ov.monsterTable && ov.from == 1 && ov.to == 3 && ov.attitude == "friendly")
+          hasHumanOv = true;
+        }
+      CHECK(!hasStaleMonsterOv);
+      CHECK(hasHumanOv);
+    }
+  }
+
   std::cout << "PASS: Part A.1 declarative rules.json, factions.json, RpgGuildTable & patch provenance\n";
   }
 
@@ -1229,6 +1368,50 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
     CHECK(player->attribute(ATR_HITPOINTSMAX) == hpMax0 + 33);
   }
 
+  // 3g. Codex Round 1 P2: reloadScripts() fires onScriptsReloaded and rewires combat.formula dynamically
+  {
+    const fs::path reloadModDir = tmpRoot / "a3_reload_mod";
+    fs::remove_all(reloadModDir);
+    writeTextFile(reloadModDir / "mod.json", R"JSON({
+      "id": "a3_reload_mod",
+      "kind": "game",
+      "version": "1.0.0",
+      "sdk_api": "^2.0",
+      "game": {
+        "title": "Reload Test",
+        "entry_world": "meadow.zen",
+        "start_waypoint": "START",
+        "player_archetype": "PC_HERO"
+      },
+      "scripts": ["scripts/main.luau"]
+    })JSON");
+    writeTextFile(reloadModDir / "scripts" / "main.luau", "-- initially no hooks\n");
+
+    modkit::ModHostConfig hcfg;
+    std::vector<std::string> rwarns;
+    std::string rerr;
+    modkit::ContentRegistry sreg;
+    modkit::ModHost shost(hcfg);
+    CHECK(shost.loadGamePackage(reloadModDir, tmpRoot / "a3_reload_empty_mods", sreg, false, rwarns, rerr));
+    CHECK(!shost.hasCombatFormulaHook());
+    bool callbackFired = false;
+    bool sawHookAfterReload = false;
+    shost.setOnScriptsReloaded([&]() {
+      callbackFired      = true;
+      sawHookAfterReload = shost.hasCombatFormulaHook();
+      });
+    writeTextFile(reloadModDir / "scripts" / "main.luau", R"LUAU(
+      hooks.register("combat.formula", function(ctx)
+        return { damage = 77, critical = false }
+      end)
+    )LUAU");
+    std::string report;
+    CHECK(shost.reloadScripts(report));
+    CHECK(callbackFired);
+    CHECK(sawHookAfterReload);
+    CHECK(shost.hasCombatFormulaHook());
+  }
+
   std::cout << "PASS: Part A.3 standalone damageValue/spell Bullet/trade/transfer/guilds/progression\n";
   }
 
@@ -1686,6 +1869,39 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
       CHECK(pal2 != nullptr && sheep2 != nullptr);
       if(pal2 != nullptr && sheep2 != nullptr)
         CHECK(eRules->guildAttitude(*pal2, *sheep2) != ATT_FRIENDLY);
+      }
+  }
+
+  // B.3c: Codex Round 1 P2 — data/factions.json guild traits activate without any guild patch
+  {
+    const fs::path dataTraitsModDir = modsRoot / "m5b_data_traits_mod";
+    writeTextFile(dataTraitsModDir / "mod.json", R"JSON({
+      "id": "m5b_data_traits_mod",
+      "version": "1.0.0",
+      "sdk_api": "^2.0",
+      "dependencies": ["base_gothic"],
+      "data": ["data/factions.json"]
+    })JSON");
+    writeTextFile(dataTraitsModDir / "data" / "factions.json", R"JSON({
+      "guilds": [
+        { "id": 18, "symbol": "GIL_SHEEP", "traits": ["human"] }
+      ]
+    })JSON");
+
+    setEnvVar("OPENGOTHIC_MODS_DISABLED", "m5b_data_mod,m5b_hooks_mod,m5b_empty_ma_mod");
+    auto dtSession = std::make_unique<GameSession>("NEWWORLD.ZEN");
+    auto* dtRules  = dtSession->rules();
+    const auto& dtReg = dtSession->contentRegistry();
+    CHECK(dtRules != nullptr);
+    bool anyGuildPatch = false;
+    for(const auto& rec : dtReg.patchHistory()) {
+      if(rec.domain == "guilds")
+        anyGuildPatch = true;
+      }
+    CHECK(!anyGuildPatch);
+    if(dtRules != nullptr) {
+      CHECK(dtRules->guildTraits().has(18, GuildTraits::Human));
+      CHECK(!dtRules->guildTraits().has(18, GuildTraits::Monster));
       }
   }
 

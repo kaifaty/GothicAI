@@ -736,7 +736,7 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
     }
 
   standaloneDefaults = false;
-  count              = size_t(std::max<int32_t>(1, cfg->config.guildCount));
+  count              = std::clamp<size_t>(size_t(std::max<int32_t>(1, cfg->config.guildCount)), 1, GuildRecord::count);
   tblSize            = std::min(count, size_t(std::max<int32_t>(1, cfg->config.tableSize)));
   humanSep           = cfg->config.humanSeparator;
   orcSep             = cfg->config.orcSeparator;

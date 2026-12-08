@@ -709,7 +709,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
 
   if(registry.hasGuildRules()) {
     const auto& gr = registry.guildRules();
-    guildsPatched = hasGuildPatch || (gr.config.guildCount > int32_t(GuildRecord::count));
+    guildsPatched = hasGuildPatch || !gr.guilds.empty();
     rpgGuildTable.rebuild(&gr);
     bool anyHasValues = false;
     for(const auto& g : gr.guilds) {
@@ -719,8 +719,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         }
       }
     *cGuildVal = anyHasValues ? rpgGuildTable.guildValues() : baselineGuildVal;
-    gilCount   = std::max<size_t>(1, size_t(gr.config.guildCount));
-    gilTblSize = std::min(gilCount, std::max<size_t>(1, size_t(gr.config.tableSize)));
+    gilCount   = rpgGuildTable.guildCount();
+    gilTblSize = rpgGuildTable.tableSize();
     gilAttitudes = rpgGuildTable.attitudes();
     if(gilAttitudes.size() != gilCount * gilCount)
       gilAttitudes.resize(gilCount * gilCount, ATT_HOSTILE);
@@ -1064,5 +1064,20 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       }
     if(hasField("range"))
       rec->target_collect_range = int32_t(std::lround(std::max(0.f, sp->range)));
+    }
+  }
+
+void GameScript::setLevelUpCallback(std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)> fn) {
+  levelUpFn = std::move(fn);
+  const auto& registry = owner.contentRegistry();
+  if(!registry.isFrozen())
+    return;
+  if(registry.rulesProgressionPatched() || bool(levelUpFn)) {
+    nativeExternals.insert_or_assign("B_GIVEPLAYERXP",
+      storygraph::makeNativeInternal(std::function<void(int32_t)>{[this](int32_t addXp) {
+        executeNativeGivePlayerXp(addXp);
+        }}));
+    } else {
+    nativeExternals.erase("B_GIVEPLAYERXP");
     }
   }

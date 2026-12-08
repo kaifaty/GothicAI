@@ -1,5 +1,6 @@
 #include "contentregistry.h"
 #include "game/rpgvocabulary.h"
+#include "world/records/guildrecord.h"
 
 #include <rapidjson/document.h>
 
@@ -1426,9 +1427,24 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
         if(fk == "monster_active_max") return expectFloat(val, rules.crime.perceptionDistances.monsterActiveMax, fullPath, error);
         }
       if(sub == "disguises") {
-        if(fk == "bandit_armors") return applyStringArrayField(rules.crime.disguises.banditArmors, op, val, fullPath, error);
-        if(fk == "pirate_armors") return applyStringArrayField(rules.crime.disguises.pirateArmors, op, val, fullPath, error);
-        if(fk == "ranger_armors") return applyStringArrayField(rules.crime.disguises.rangerArmors, op, val, fullPath, error);
+        if(fk == "bandit_armors") {
+          if(!applyStringArrayField(rules.crime.disguises.banditArmors, op, val, fullPath, error))
+            return false;
+          rules.crime.disguises.hasBanditArmors = true;
+          return true;
+          }
+        if(fk == "pirate_armors") {
+          if(!applyStringArrayField(rules.crime.disguises.pirateArmors, op, val, fullPath, error))
+            return false;
+          rules.crime.disguises.hasPirateArmors = true;
+          return true;
+          }
+        if(fk == "ranger_armors") {
+          if(!applyStringArrayField(rules.crime.disguises.rangerArmors, op, val, fullPath, error))
+            return false;
+          rules.crime.disguises.hasRangerArmors = true;
+          return true;
+          }
         }
       if(sub == "empty_loot_thresholds") {
         if(fk == "tier1_chance") return expectInt32(val, rules.crime.emptyLootThresholds.tier1Chance, fullPath, error);
@@ -1553,8 +1569,28 @@ bool applyGuildConfigPath(GuildConfigDef& gc, const std::vector<PathSeg>& segs,
     return false;
     }
   const std::string& fk = segs[idx].key;
-  if(fk == "guild_count")      return expectInt32(val, gc.guildCount, fullPath, error);
-  if(fk == "table_size")       return expectInt32(val, gc.tableSize, fullPath, error);
+  if(fk == "guild_count") {
+    int32_t next = 0;
+    if(!expectInt32(val, next, fullPath, error))
+      return false;
+    if(next < 1 || next > int32_t(GuildRecord::count)) {
+      error = "Patch '" + std::string(fullPath) + "' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+      return false;
+      }
+    gc.guildCount = next;
+    return true;
+    }
+  if(fk == "table_size") {
+    int32_t next = 0;
+    if(!expectInt32(val, next, fullPath, error))
+      return false;
+    if(next < 1 || next > int32_t(GuildRecord::count)) {
+      error = "Patch '" + std::string(fullPath) + "' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+      return false;
+      }
+    gc.tableSize = next;
+    return true;
+    }
   if(fk == "none_guild")       return expectInt32(val, gc.noneGuild, fullPath, error);
   if(fk == "public_guild")     return expectInt32(val, gc.publicGuild, fullPath, error);
   if(fk == "human_guild")      return expectInt32(val, gc.humanGuild, fullPath, error);
@@ -1665,13 +1701,13 @@ bool applyAttitudesPatchValue(GuildRulesConfig& cfg, std::vector<GuildAttitudeOv
                               const rapidjson::Value& val, std::string& error) {
   auto recordOverride = [&](int32_t from, int32_t to, const std::string& att) {
     for(auto& ov : overrides) {
-      if(ov.from == from && ov.to == to) {
+      if(ov.from == from && ov.to == to && ov.monsterTable == monsterTable) {
         ov.attitude = att;
         ov.ownerMod = modId;
         return;
         }
       }
-    overrides.push_back(GuildAttitudeOverride{from, to, att, modId});
+    overrides.push_back(GuildAttitudeOverride{from, to, att, modId, monsterTable});
     };
   auto applyPair = [&](int32_t from, int32_t to, const std::string& att) {
     if(monsterTable) {
@@ -1762,6 +1798,10 @@ bool applyAttitudesPatchValue(GuildRulesConfig& cfg, std::vector<GuildAttitudeOv
         cfg.monsterAttitudes.clear();
       else
         cfg.attitudes.clear();
+      overrides.erase(
+        std::remove_if(overrides.begin(), overrides.end(),
+                       [monsterTable](const GuildAttitudeOverride& ov) { return ov.monsterTable == monsterTable; }),
+        overrides.end());
       }
     for(const auto& item : val.GetArray()) {
       if(!applyOneObj(item))

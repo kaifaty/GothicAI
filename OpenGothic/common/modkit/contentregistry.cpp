@@ -1,6 +1,7 @@
 #include "contentregistry.h"
 
 #include "game/rpgvocabulary.h"
+#include "world/records/guildrecord.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
@@ -1458,8 +1459,22 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         return false;
         }
       const auto& gc = gcIt->value;
-      if(auto it = gc.FindMember("guild_count");      it != gc.MemberEnd() && it->value.IsInt())    cfg.config.guildCount      = std::max(1, it->value.GetInt());
-      if(auto it = gc.FindMember("table_size");       it != gc.MemberEnd() && it->value.IsInt())    cfg.config.tableSize       = std::max(1, it->value.GetInt());
+      if(auto it = gc.FindMember("guild_count"); it != gc.MemberEnd() && it->value.IsInt()) {
+        const int32_t v = it->value.GetInt();
+        if(v < 1 || v > int32_t(GuildRecord::count)) {
+          error = "Field 'guild_config.guild_count' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+          return false;
+          }
+        cfg.config.guildCount = v;
+        }
+      if(auto it = gc.FindMember("table_size"); it != gc.MemberEnd() && it->value.IsInt()) {
+        const int32_t v = it->value.GetInt();
+        if(v < 1 || v > int32_t(GuildRecord::count)) {
+          error = "Field 'guild_config.table_size' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+          return false;
+          }
+        cfg.config.tableSize = v;
+        }
       if(auto it = gc.FindMember("none_guild");       it != gc.MemberEnd() && it->value.IsInt())    cfg.config.noneGuild       = it->value.GetInt();
       if(auto it = gc.FindMember("public_guild");     it != gc.MemberEnd() && it->value.IsInt())    cfg.config.publicGuild     = it->value.GetInt();
       if(auto it = gc.FindMember("human_guild");      it != gc.MemberEnd() && it->value.IsInt())    cfg.config.humanGuild      = it->value.GetInt();
@@ -1501,6 +1516,10 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           return false;
           }
         const int32_t gid = gv["id"].GetInt();
+        if(gid < 0 || gid >= int32_t(GuildRecord::count)) {
+          error = "Guild entry 'id' must be in [0, " + std::to_string(GuildRecord::count - 1) + "]";
+          return false;
+          }
         GuildDef* target = nullptr;
         for(auto& existing : cfg.guilds) {
           if(existing.id == gid) {

@@ -1087,7 +1087,7 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
     if(auto it = rVal.FindMember("xp_thresholds"); it != rVal.MemberEnd() && it->value.IsArray()) {
       def.xpThresholds.clear();
       for(const auto& x : it->value.GetArray()) {
-        if(x.IsInt() && x.GetInt() > 0)
+        if(x.IsInt() && (x.GetInt() > 0 || (def.xpThresholds.empty() && x.GetInt() == 0)))
           def.xpThresholds.push_back(x.GetInt());
         }
       }
@@ -1260,9 +1260,18 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
               out.emplace_back(s.GetString(), s.GetStringLength());
             }
           };
-        if(auto x = dg.FindMember("bandit_armors"); x != dg.MemberEnd()) readStrArr(x->value, def.crime.disguises.banditArmors);
-        if(auto x = dg.FindMember("pirate_armors"); x != dg.MemberEnd()) readStrArr(x->value, def.crime.disguises.pirateArmors);
-        if(auto x = dg.FindMember("ranger_armors"); x != dg.MemberEnd()) readStrArr(x->value, def.crime.disguises.rangerArmors);
+        if(auto x = dg.FindMember("bandit_armors"); x != dg.MemberEnd() && x->value.IsArray()) {
+          def.crime.disguises.hasBanditArmors = true;
+          readStrArr(x->value, def.crime.disguises.banditArmors);
+          }
+        if(auto x = dg.FindMember("pirate_armors"); x != dg.MemberEnd() && x->value.IsArray()) {
+          def.crime.disguises.hasPirateArmors = true;
+          readStrArr(x->value, def.crime.disguises.pirateArmors);
+          }
+        if(auto x = dg.FindMember("ranger_armors"); x != dg.MemberEnd() && x->value.IsArray()) {
+          def.crime.disguises.hasRangerArmors = true;
+          readStrArr(x->value, def.crime.disguises.rangerArmors);
+          }
         if(auto x = dg.FindMember("guild_armors"); x != dg.MemberEnd() && x->value.IsObject()) {
           for(auto m = x->value.MemberBegin(); m != x->value.MemberEnd(); ++m) {
             std::vector<std::string> armors;

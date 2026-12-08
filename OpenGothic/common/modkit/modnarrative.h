@@ -163,10 +163,11 @@ struct MonsterAttitudeEntry final {
   };
 
 struct GuildAttitudeOverride final {
-  int32_t     from     = 0;
-  int32_t     to       = 0;
-  std::string attitude = "hostile";
+  int32_t     from         = 0;
+  int32_t     to           = 0;
+  std::string attitude     = "hostile";
   std::string ownerMod;
+  bool        monsterTable = false;
   };
 
 struct GuildRulesConfig final {

@@ -177,6 +177,7 @@ class ModHost final {
 
     bool setModEnabled(std::string_view modId, bool enabled);
     bool reloadScripts(std::string& report);
+    void setOnScriptsReloaded(std::function<void()> cb) { scriptsReloadedCb = std::move(cb); }
 
     // Runtime entry points.
     void        tick(IWorldAdapter& world, uint64_t dtMs);
@@ -411,6 +412,7 @@ class ModHost final {
     TxPlan*                                   currentTx      = nullptr;
     bool                                      inReadOnlyHook       = false;
     bool                                      savedNpcRemapPresent = false;
+    std::function<void()>                     scriptsReloadedCb;
   };
 
 } // namespace modkit

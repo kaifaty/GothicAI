@@ -1071,6 +1071,8 @@ bool ModHost::reloadScripts(std::string& report) {
     }
 
   rebuildFastFlags();
+  if(scriptsReloadedCb)
+    scriptsReloadedCb();
   oss << "Reloaded " << reloaded << " mod(s), " << failed << " failed (ModState preserved)";
   report = oss.str();
   return failed == 0;

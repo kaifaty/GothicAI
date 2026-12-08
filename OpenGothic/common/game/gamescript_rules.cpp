@@ -166,7 +166,7 @@ bool GameScript::isPlayerFakeBandit(const std::shared_ptr<daedalus::INpc>& self,
   if(npc_hasequippedarmor(other)) {
     const auto armor = npc_getequippedarmor(other);
     storyActorSlot("C_PLAYERISFAKEBANDIT.ITM") = armor;
-    if(useModDisguises && !activeRules().crime.disguises.banditArmors.empty())
+    if(useModDisguises && (activeRules().crime.disguises.hasBanditArmors || !activeRules().crime.disguises.banditArmors.empty()))
       return modkit::RpgCrimeRules::isFakeBanditArmor(activeRules(), armorIdOrSymbol(armor));
     const bool heavyBandit = hlp_isitem(armor,int(findSymbolIndex("ITAR_BDT_H")));
     const bool thorus = hlp_isitem(armor,int(findSymbolIndex("ITAR_THORUS_ADDON")));
@@ -191,7 +191,7 @@ bool GameScript::isPlayerFakePirate(const std::shared_ptr<daedalus::INpc>& self,
   const auto armor = npc_getequippedarmor(other);
   storyActorSlot("C_PLAYERISFAKEPIRATE.ITM") = armor;
   if(owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules() &&
-     !activeRules().crime.disguises.pirateArmors.empty()) {
+     (activeRules().crime.disguises.hasPirateArmors || !activeRules().crime.disguises.pirateArmors.empty())) {
     std::string_view armorSym = armor ? storySymbolName(armor->symbol_index()) : std::string_view{};
     if(armorSym.empty() && armor) {
       if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(armor->symbol_index()))
@@ -233,7 +233,7 @@ bool GameScript::hasFakeGuild(const std::shared_ptr<daedalus::INpc>& self, const
   const bool useModDisguises = owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules();
   const auto& rulesRef = activeRules();
 
-  if(useModDisguises && !rulesRef.crime.disguises.rangerArmors.empty()) {
+  if(useModDisguises && (rulesRef.crime.disguises.hasRangerArmors || !rulesRef.crime.disguises.rangerArmors.empty())) {
     if(modkit::RpgCrimeRules::isRangerArmor(rulesRef, armorSym))
       return npcRuleInt("C_PLAYERHASFAKEGUILD.NSC_COMMENTRANGERARMOR")==1;
     } else if(hlp_isitem(armor,int(findSymbolIndex("ITAR_RANGER_ADDON")))) {
