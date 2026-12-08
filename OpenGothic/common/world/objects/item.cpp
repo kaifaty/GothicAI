@@ -466,6 +466,10 @@ int32_t Item::cost() const {
   return hitem->value;
   }
 
+int32_t Item::buyCost() const {
+  return int32_t(std::ceil(world.rules().tradeBuyMultiplier()*float(cost())));
+  }
+
 int32_t Item::sellCost() const {
   return int32_t(std::ceil(world.rules().tradeValueMultiplier()*float(cost())));
   }

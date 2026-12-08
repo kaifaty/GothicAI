@@ -90,6 +90,106 @@ struct FactionDef final {
   std::string ownerMod;
   };
 
+struct GuildValuesDef final {
+  int32_t     waterDepthKnee    = 0;
+  int32_t     waterDepthChest   = 0;
+  int32_t     jumpupHeight      = 0;
+  int32_t     swimTime          = 0;
+  int32_t     diveTime          = 0;
+  int32_t     stepHeight        = 0;
+  int32_t     jumplowHeight     = 0;
+  int32_t     jumpmidHeight     = 0;
+  int32_t     slideAngle        = 0;
+  int32_t     slideAngle2       = 0;
+  int32_t     disableAutoroll   = 0;
+  int32_t     surfaceAlign      = 0;
+  int32_t     climbHeadingAngle = 0;
+  int32_t     climbHorizAngle   = 0;
+  int32_t     climbGroundAngle  = 0;
+  int32_t     fightRangeBase    = 0;
+  int32_t     fightRangeFist    = 0;
+  int32_t     fightRangeG       = 0;
+  int32_t     fightRange1hs     = 0;
+  int32_t     fightRange1ha     = 0;
+  int32_t     fightRange2hs     = 0;
+  int32_t     fightRange2ha     = 0;
+  int32_t     falldownHeight    = 0;
+  int32_t     falldownDamage    = 0;
+  int32_t     bloodDisabled     = 0;
+  int32_t     bloodMaxDistance  = 0;
+  int32_t     bloodAmount       = 0;
+  int32_t     bloodFlow         = 0;
+  std::string bloodEmitter;
+  std::string bloodTexture;
+  int32_t     turnSpeed         = 0;
+  };
+
+struct GuildConfigDef final {
+  int32_t     guildCount      = 66;
+  int32_t     tableSize       = 42;
+  int32_t     noneGuild       = 0;
+  int32_t     publicGuild     = 15;
+  int32_t     humanGuild      = 1;
+  int32_t     humanSeparator  = 16;
+  int32_t     orcSeparator    = 58;
+  int32_t     beyondFlags     = 0;
+  std::string defaultAttitude = "hostile";
+  };
+
+struct GuildDef final {
+  int32_t                  id               = 0;
+  std::string              symbol;
+  std::string              faction;
+  std::vector<std::string> traits;
+  bool                     isToughGuy       = false;
+  bool                     callsGuards      = false;
+  std::string              jurisdiction;
+  bool                     botheredByWeapon = true;
+  GuildValuesDef           values{};
+  bool                     hasValues        = false;
+  uint64_t                 valuesFieldMask  = 0;
+  };
+
+struct GuildAttitudeEntry final {
+  int32_t     from     = 0;
+  int32_t     to       = 0;
+  std::string attitude = "hostile";
+  };
+
+struct MonsterAttitudeEntry final {
+  int32_t     from     = 0;
+  int32_t     to       = 0;
+  std::string attitude = "hostile";
+  };
+
+struct GuildAttitudeOverride final {
+  int32_t     from     = 0;
+  int32_t     to       = 0;
+  std::string attitude = "hostile";
+  std::string ownerMod;
+  };
+
+struct GuildRulesConfig final {
+  GuildConfigDef                    config{};
+  std::vector<GuildDef>             guilds;
+  std::vector<GuildAttitudeEntry>   attitudes;
+  std::vector<MonsterAttitudeEntry> monsterAttitudes;
+
+  const GuildDef* findGuildById(int32_t id) const noexcept {
+    for(const auto& g : guilds)
+      if(g.id == id)
+        return &g;
+    return nullptr;
+    }
+
+  const GuildDef* findGuildBySymbol(std::string_view symbol) const noexcept {
+    for(const auto& g : guilds)
+      if(g.symbol == symbol)
+        return &g;
+    return nullptr;
+    }
+  };
+
 struct ModFact final {
   std::string              factId;
   std::string              mod;

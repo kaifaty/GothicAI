@@ -126,15 +126,28 @@ void Npc::sellItem(size_t id, Npc &to, size_t count) {
   if(id==owner.rules().goldItemId())
     return;
   int32_t price = invent.sellPriceOf(id);
-  Inventory::transfer(to.invent,invent,this,id,count,owner);
-  invent.addItem(owner.rules().goldItemId(),size_t(price)*count,owner);
+  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasTradeQuoteHook()) {
+    if(const auto* it = invent.getItem(id)) {
+      modkit::RealWorldAdapter adapter(owner);
+      price = mh->evaluateTradeQuote(adapter, to.entityId(), entityId(), it->uid(), price, false);
+      }
+    }
+  const size_t moved = Inventory::transfer(to.invent,invent,this,id,count,owner);
+  if(moved>0 && price>0)
+    invent.addItem(owner.rules().goldItemId(),size_t(price)*moved,owner);
   }
 
 void Npc::buyItem(size_t id, Npc &from, size_t count) {
   if(id==owner.rules().goldItemId())
     return;
 
-  int32_t price = from.invent.priceOf(id);
+  int32_t price = from.invent.buyPriceOf(id);
+  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasTradeQuoteHook()) {
+    if(const auto* it = from.invent.getItem(id)) {
+      modkit::RealWorldAdapter adapter(owner);
+      price = mh->evaluateTradeQuote(adapter, entityId(), from.entityId(), it->uid(), price, true);
+      }
+    }
   if(price>0 && size_t(price)*count>invent.goldCount()) {
     count = invent.goldCount()/size_t(price);
     }
@@ -143,10 +156,12 @@ void Npc::buyItem(size_t id, Npc &from, size_t count) {
     return;
     }
 
-  Inventory::transfer(invent,from.invent,nullptr,id,count,owner);
+  const size_t moved = Inventory::transfer(invent,from.invent,nullptr,id,count,owner);
+  if(moved==0)
+    return;
   if(price>=0)
-    invent.delItem(owner.rules().goldItemId(),size_t( price)*count,*this); else
-    invent.addItem(owner.rules().goldItemId(),size_t(-price)*count,owner);
+    invent.delItem(owner.rules().goldItemId(),size_t( price)*moved,*this); else
+    invent.addItem(owner.rules().goldItemId(),size_t(-price)*moved,owner);
   }
 
 void Npc::dropItem(size_t id, size_t count) {
@@ -213,7 +228,7 @@ void Npc::sellItemByUid(modkit::ItemUid uid, Npc& to, size_t count) {
   if(it==nullptr || it->isGold())
     return;
   int32_t price = it->sellCost();
-  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasMods()) {
+  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasTradeQuoteHook()) {
     modkit::RealWorldAdapter adapter(owner);
     price = mh->evaluateTradeQuote(adapter, to.entityId(), entityId(), uid, price, false);
     }
@@ -227,8 +242,8 @@ void Npc::buyItemByUid(modkit::ItemUid uid, Npc& from, size_t count) {
   if(it==nullptr || it->isGold())
     return;
 
-  int32_t price = it->cost();
-  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasMods()) {
+  int32_t price = it->buyCost();
+  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasTradeQuoteHook()) {
     modkit::RealWorldAdapter adapter(owner);
     price = mh->evaluateTradeQuote(adapter, entityId(), from.entityId(), uid, price, true);
     }

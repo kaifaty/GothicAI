@@ -25,42 +25,6 @@
 
 namespace {
 
-int32_t fixedTalentLearnCost(int32_t talent, int32_t skill) {
-  // Tables indexed by the verified NotR skill IDs.
-  static constexpr uint8_t smith[] = {2,4,4,6,6,8,8,10,10,4,6,8,10};
-  static constexpr uint8_t alchemy[] = {1,3,5,1,3,5,5,20,20,10,10,20,0,8,8};
-  static constexpr uint8_t trophies[] = {3,3,5,3,3,1,1,1,1,3,1,3,3,3};
-  static constexpr uint8_t languages[] = {5,10,15};
-  static constexpr uint8_t wisp[] = {0,1,2,3,4,5,5};
-  static constexpr uint8_t runes[] = {
-     1, 3, 3, 5, 5,10,10, 5, 5, 5, //  0–9
-     5, 5, 5, 5, 5, 5, 5, 5, 1, 5, // 10–19
-     5, 3, 3,10, 3, 5, 5, 5, 5, 5, // 20–29
-    10,10, 5,10,10,15,10,10,15,20, // 30–39
-    20,10,20,20,20,20,20, 5, 5, 5, // 40–49
-     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, // 50–59
-    15, 5, 5, 5, 5, 5, 5, 5, 5, 5, // 60–69
-     5, 5,10, 5, 5,10              // 70–75
-    };
-  const auto price = [index=size_t(skill)](std::span<const uint8_t> table, int32_t fallback = 0) {
-    return index<table.size() ? table[index] : fallback;
-    };
-  switch(talent) {
-    case TALENT_MAGE:             return 1<=skill && skill<=6 ? 5 : 0;
-    case TALENT_ACROBAT:
-    case TALENT_SNEAK:            return 5;
-    case TALENT_PICKPOCKET:
-    case TALENT_PICKLOCK:         return 10;
-    case TALENT_SMITH:            return price(smith);
-    case TALENT_ALCHEMY:          return price(alchemy);
-    case TALENT_TAKEANIMALTROPHY: return price(trophies);
-    case TALENT_FOREIGNLANGUAGE:  return price(languages);
-    case TALENT_WISPDETECTOR:     return price(wisp);
-    case TALENT_RUNES:            return price(runes,5);
-    default:                      return 0;
-    }
-  }
-
 void applyModNpcVisual(Npc& actor, const modkit::NpcArchetypeDef& arch) {
   const std::string& visSource = !arch.model.empty() ? arch.model : arch.skeleton;
   if(visSource.empty())
@@ -564,7 +528,7 @@ void GameScript::readDialogInfos() {
     setLessonInt("B_GETLEARNCOSTTALENT.TALENT",lesson.talent);
     storyActorSlot("B_GETLEARNCOSTTALENT.OTH") = storyActorSlot("OTHER");
 
-    const auto cost = fixedTalentLearnCost(lesson.talent,lesson.skill);
+    const auto cost = modkit::RpgProgression::talentLearnCost(activeRules(),lesson.talent,lesson.skill,0);
     setLessonInt("B_GETLEARNCOSTTALENT.KOSTEN",cost);
     setLessonInt("B_BUILDLEARNSTRING.KOSTEN",cost);
 
@@ -612,6 +576,41 @@ void GameScript::readDialogInfos() {
     }
   if(dialogsInfo.size()!=rows->size())
     throw BaseStore::Error("dialog infos: unexpected instance in stock records");
+  }
+
+void GameScript::refreshLessonCaptions(const std::unordered_set<uint32_t>& overriddenDescIds) {
+  const auto* catalog = baseNativeCatalog();
+  if(catalog==nullptr)
+    return;
+  const auto rows = DialogInfoData::load(Resources::baseDir(),catalog->profile->gameSha256);
+  if(!rows)
+    return;
+  const auto costText = itemRuntimeText("PRINT_KOSTEN");
+  const auto lp = itemRuntimeText("PRINT_LP");
+  if(costText.data()==nullptr || lp.data()==nullptr)
+    return;
+
+  const auto& rules = activeRules();
+  for(const auto& [id,fields] : *rows) {
+    if(overriddenDescIds.contains(id))
+      continue;
+    const DialogInfoData::Lesson* lesson = nullptr;
+    for(const auto& field : fields) {
+      if(const auto* l = std::get_if<DialogInfoData::Lesson>(&field.value)) {
+        lesson = l;
+        break;
+        }
+      }
+    if(lesson==nullptr)
+      continue;
+    auto* info = findInfo(id);
+    if(info==nullptr)
+      continue;
+    const int32_t cost = modkit::RpgProgression::talentLearnCost(rules,lesson->talent,lesson->skill,0);
+    std::string result = lesson->title;
+    result.append(costText).append(std::to_string(cost)).append(lp);
+    info->description = std::move(result);
+    }
   }
 
 void GameScript::setNpcInfoKnown(const NpcRecord& npc, const daedalus::IInfo& info) {

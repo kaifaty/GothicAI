@@ -49,7 +49,7 @@ CombatHitEval evaluateCombatHit(World& owner, Npc& attacker, Npc& victim, const 
                                 const Damage& dmg, bool applyScale, float damageScale, int critRoll) {
   CombatHitEval out;
   const bool useProvidedDamage = isSpell || (b == nullptr && isRanged);
-  out.result     = owner.rules().damageValue(attacker, victim, b, useProvidedDamage, dmg, bMask, critRoll);
+  out.result     = owner.rules().damageValueWithSpell(attacker, victim, b, useProvidedDamage, dmg, bMask, critRoll, isSpell ? splId : -1);
   out.baseDamage = out.result.value;
   if(applyScale && out.result.hasHit && !out.result.invincible)
     out.result.value = int32_t(std::lround(float(out.result.value) * damageScale));
@@ -89,7 +89,7 @@ CombatHitEval evaluateCombatHit(World& owner, Npc& attacker, Npc& victim, const 
           in.weaponProps = *p;
         }
       }
-    if(modHost->hasDamageHook()) {
+    if(modHost->hasDamageHook() && !out.result.invincible) {
       modkit::RealWorldAdapter adapter(owner);
       const auto modRes = modHost->evaluateDamageCalculate(adapter, in);
       if(modRes.modified) {
@@ -718,7 +718,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     }
   if(!isSpell && !isDown() && hitResult.hasHit)
     owner.addWeaponHitEffect(other,b,*this).play();
-  if(!isSpell && hitResult.hasHit && hitResult.value>0) {
+  if(!isSpell && hitResult.hasHit && !hitResult.invincible && hitResult.value>0) {
     // blood: at the blade's contact, the arrow's impact, or between the two
     Tempest::Vec3 wound, dir;
     if(contact!=nullptr) {
@@ -773,7 +773,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     mvAlgo.accessDamFly(x-other.x, z-other.z, lastHitType);
     }
 
-  if(hitResult.value>0) {
+  if(hitResult.hasHit && !hitResult.invincible && hitResult.value>0) {
     if(heroAttack!=nullptr && !other.isPlayer()) {
       other.consumeServerAttack();
       GameHost::inst().emitHeroDeed(*heroAttack);

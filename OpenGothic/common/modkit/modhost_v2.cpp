@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -176,6 +177,31 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
     lua_pushboolean(s, r.combat.backstab ? 1 : 0); lua_setfield(s, -2, "backstab");
     lua_pushboolean(s, r.combat.charge   ? 1 : 0); lua_setfield(s, -2, "charge");
     lua_setfield(s, -2, "combat");
+
+    lua_newtable(s);
+    lua_pushlstring(s, r.combatFormula.mode.data(), r.combatFormula.mode.size()); lua_setfield(s, -2, "mode");
+    lua_pushinteger(s, r.combatFormula.minDamage);       lua_setfield(s, -2, "min_damage");
+    lua_pushinteger(s, r.combatFormula.nonCritDivisor);  lua_setfield(s, -2, "non_crit_divisor");
+    lua_pushnumber(s, double(r.combatFormula.rangedChanceMinDist)); lua_setfield(s, -2, "ranged_chance_min_dist");
+    lua_pushnumber(s, double(r.combatFormula.rangedChanceMaxDist)); lua_setfield(s, -2, "ranged_chance_max_dist");
+    lua_pushnumber(s, double(r.combatFormula.maxMagicRange));       lua_setfield(s, -2, "max_magic_range");
+    lua_pushnumber(s, double(r.combatFormula.attackFinishDistance)); lua_setfield(s, -2, "attack_finish_distance");
+    lua_setfield(s, -2, "combat_formula");
+
+    lua_newtable(s);
+    lua_pushlstring(s, r.progression.mode.data(), r.progression.mode.size()); lua_setfield(s, -2, "mode");
+    lua_pushboolean(s, r.progression.allowLevelZero ? 1 : 0); lua_setfield(s, -2, "allow_level_zero");
+    lua_pushinteger(s, r.progression.xpPerVictory);    lua_setfield(s, -2, "xp_per_victory");
+    lua_pushinteger(s, r.progression.xpPerLevelStep);  lua_setfield(s, -2, "xp_per_level_step");
+    lua_pushinteger(s, r.progression.lpPerLevel);      lua_setfield(s, -2, "lp_per_level");
+    lua_pushinteger(s, r.progression.hpPerLevel);      lua_setfield(s, -2, "hp_per_level");
+    lua_setfield(s, -2, "progression");
+
+    lua_newtable(s);
+    lua_pushnumber(s, double(r.trade.buyMultiplier));  lua_setfield(s, -2, "buy_multiplier");
+    lua_pushnumber(s, double(r.trade.sellMultiplier)); lua_setfield(s, -2, "sell_multiplier");
+    lua_pushlstring(s, r.trade.currencyItem.data(), r.trade.currencyItem.size()); lua_setfield(s, -2, "currency_item");
+    lua_setfield(s, -2, "trade");
     return 1;
     });
 
@@ -504,7 +530,9 @@ void ModHost::checkLevelUp(IWorldAdapter& world, EntityId entity) {
     return;
   const RulesDef& rules = activeRegistry->rules();
   const int32_t totalXp = world.attribute(entity, "xp");
-  int32_t curLevel = std::max<int32_t>(1, world.levelOf(entity));
+  const bool g2Prog = rules.progression.allowLevelZero || rules.progression.mode == "gothic2";
+  int32_t curLevel = g2Prog ? std::max<int32_t>(0, world.levelOf(entity))
+                            : std::max<int32_t>(1, world.levelOf(entity));
 
   for(int guard = 0; guard < 10; ++guard) {
     const int32_t needed = rules.xpRequiredForLevel(curLevel + 1);
@@ -517,8 +545,8 @@ void ModHost::checkLevelUp(IWorldAdapter& world, EntityId entity) {
     in.oldLevel = oldLevel;
     in.newLevel = newLevel;
     in.totalXp  = totalXp;
-    in.lpGained = rules.lpPerLevel;
-    in.hpGained = rules.hpPerLevel;
+    in.lpGained = g2Prog ? rules.progression.lpPerLevel : rules.lpPerLevel;
+    in.hpGained = g2Prog ? rules.progression.hpPerLevel : rules.hpPerLevel;
     const auto hookRes = evaluateLevelUp(world, in);
     world.setLevel(entity, newLevel, hookRes.lpGained, hookRes.hpGained);
     curLevel = newLevel;
@@ -583,10 +611,14 @@ CombatFormulaResult ModHost::evaluateCombatFormula(IWorldAdapter& world, const C
         },
       [](lua_State* s, void* ud, int baseIdx) {
         auto* c = static_cast<CombatFormulaCtx*>(ud);
+        auto clampNonNegInt32 = [](double v) -> int32_t {
+          const double clamped = std::clamp(v, 0.0, double(std::numeric_limits<int32_t>::max()));
+          return int32_t(std::lround(clamped));
+          };
         if(lua_istable(s, baseIdx)) {
           double d = 0.0;
-          if(rawFieldNumber(s, baseIdx, "damage", d)) {
-            c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
+          if(rawFieldNumber(s, baseIdx, "damage", d) && std::isfinite(d)) {
+            c->outDamage = clampNonNegInt32(d);
             c->hasDamage = true;
             }
           bool crit = false;
@@ -598,7 +630,7 @@ CombatFormulaResult ModHost::evaluateCombatFormula(IWorldAdapter& world, const C
         else if(lua_type(s, baseIdx) == LUA_TNUMBER) {
           const double d = lua_tonumber(s, baseIdx);
           if(std::isfinite(d)) {
-            c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
+            c->outDamage = clampNonNegInt32(d);
             c->hasDamage = true;
             }
           }
@@ -668,14 +700,18 @@ LevelUpHookResult ModHost::evaluateLevelUp(IWorldAdapter& world, const LevelUpHo
         auto* c = static_cast<LevelUpCtx*>(ud);
         if(!lua_istable(s, baseIdx))
           return;
+        auto clampNonNegInt32 = [](double v) -> int32_t {
+          const double clamped = std::clamp(v, 0.0, double(std::numeric_limits<int32_t>::max()));
+          return int32_t(std::lround(clamped));
+          };
         double lp = 0.0;
-        if(rawFieldNumber(s, baseIdx, "lp_gained", lp)) {
-          c->outLp = std::max<int32_t>(0, int32_t(lp));
+        if(rawFieldNumber(s, baseIdx, "lp_gained", lp) && std::isfinite(lp)) {
+          c->outLp = clampNonNegInt32(lp);
           c->hasLp = true;
           }
         double hp = 0.0;
-        if(rawFieldNumber(s, baseIdx, "hp_gained", hp)) {
-          c->outHp = std::max<int32_t>(0, int32_t(hp));
+        if(rawFieldNumber(s, baseIdx, "hp_gained", hp) && std::isfinite(hp)) {
+          c->outHp = clampNonNegInt32(hp);
           c->hasHp = true;
           }
         },

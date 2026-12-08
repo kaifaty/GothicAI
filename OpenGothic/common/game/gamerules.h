@@ -101,6 +101,9 @@ class GameRules {
     // Damage and native combat tactics.
     // A scheduled exchange supplies its own melee roll; native damage draws from the script stream.
     virtual DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll=-1) = 0;
+    virtual DamageValue damageValueWithSpell(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll, int32_t /*spellId*/) {
+      return damageValue(src, other, bullet, isSpell, spellDamage, mask, critRoll);
+      }
     virtual float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) = 0;
     virtual DamageValue damageFall(Npc& npc, float speed) = 0;
     virtual int32_t vanillaChance(int32_t hitChance, float distance) = 0;
@@ -155,6 +158,7 @@ class GameRules {
     virtual void tick(uint64_t /*dt*/) {}
     virtual int  npcDamDiveTime() = 0;
     virtual float tradeValueMultiplier() const = 0;
+    virtual float tradeBuyMultiplier() const { return 1.0f; }
     virtual BodyState schemeToBodystate(std::string_view scheme) = 0;
     virtual int  playerHotKeyScreenMap(Npc& player) = 0;
     virtual void playerHotLamePotion(Npc& player) = 0;

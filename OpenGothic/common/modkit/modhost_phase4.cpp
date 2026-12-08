@@ -336,6 +336,8 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagSimDamageListener;
     if(mod->eventRefs.find("sim.npc_lifecycle") != mod->eventRefs.end())
       mask |= FlagNpcLifecycleListener;
+    if(mod->hookRefs.find("trade.quote") != mod->hookRefs.end())
+      mask |= FlagTradeQuoteHook;
     }
   if(hasActiveIndexedHook(effectsIndex, "damage.calculate"))
     mask |= FlagDamageHook;
@@ -349,6 +351,8 @@ void ModHost::rebuildFastFlags() {
     mask |= FlagCombatFormulaHook;
   if(hasActiveIndexedHook(effectsIndex, "level.up"))
     mask |= FlagLevelUpHook;
+  if(hasActiveIndexedHook(effectsIndex, "trade.quote"))
+    mask |= FlagTradeQuoteHook;
   fastFlags = mask;
   ++bindingsVersion;
   }

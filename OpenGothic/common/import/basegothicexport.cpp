@@ -1,5 +1,6 @@
 #include "import/basegothicexport.h"
 #include "import/basegothic_effects.h"
+#include "import/basegothic_rules.h"
 
 #include "activitydefinitions.h"
 #include "daedalus/classes.h"
@@ -260,14 +261,6 @@ void writeSimpleStubs(const fs::path& dataDir) {
   {
     rapidjson::Document doc(rapidjson::kObjectType);
     auto& a = doc.GetAllocator();
-    Json rules(rapidjson::kObjectType);
-    addStr(rules, "id", "base_gothic:rules", a);
-    doc.AddMember("rules", std::move(rules), a);
-    writeJsonCompact(dataDir / "rules.json", doc);
-  }
-  {
-    rapidjson::Document doc(rapidjson::kObjectType);
-    auto& a = doc.GetAllocator();
     Json worlds(rapidjson::kArrayType);
     struct StockWorld { const char* id; const char* zen; const char* dir; };
     for(const StockWorld& w : {
@@ -285,35 +278,6 @@ void writeSimpleStubs(const fs::path& dataDir) {
     doc.AddMember("worlds", std::move(worlds), a);
     writeJsonCompact(dataDir / "worlds.json", doc);
   }
-  }
-
-void exportFactions(const fs::path& out, StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  struct StockFaction { const char* id; const char* name; const char* desc; };
-  static constexpr StockFaction kBaseFactions[] = {
-    {"base_gothic:citizens",    "Citizens of Khorinis", "Artisans, merchants and townsfolk of Khorinis."},
-    {"base_gothic:blacksmiths", "Smiths Guild",         "Master blacksmiths and forge apprentices."},
-    {"base_gothic:militia",     "City Militia",         "Town watch and militia of Khorinis."},
-    {"base_gothic:paladins",    "Order of Paladins",    "The King's paladins stationed in Khorinis."},
-    {"base_gothic:mercenaries", "Onar's Mercenaries",   "Lee's mercenaries defending Onar's farm."},
-    {"base_gothic:fire_mages",  "Circle of Fire",       "Magicians of Innos at the Monastery."},
-    {"base_gothic:water_mages", "Circle of Water",      "Adanos mages researching the ancient ruins."},
-    {"base_gothic:bandits",     "Bandits",              "Outlaws roaming the wilds of Khorinis."},
-    };
-  for(const auto& f : kBaseFactions) {
-    Json obj(rapidjson::kObjectType);
-    addStr(obj, "id", f.id, a);
-    addStr(obj, "name", f.name, a);
-    addStr(obj, "description", f.desc, a);
-    arr.PushBack(std::move(obj), a);
-    ctx.exportedFactions.insert(f.id);
-    }
-
-  doc.AddMember("factions", std::move(arr), a);
-  writeJsonCompact(out / "data" / "factions.json", doc);
   }
 
 void exportNpcs(const fs::path& out, StockContext& ctx) {
@@ -1101,8 +1065,16 @@ void write(const fs::path& out) {
   effCtx.itemByIdx     = &ctx.itemByIdx;
   effCtx.exportedItems = &ctx.exportedItems;
 
+  BaseGothicRules::ExportContext rulesCtx;
+  rulesCtx.outDir           = &out;
+  rulesCtx.script           = ctx.script.get();
+  rulesCtx.textEncoding     = effCtx.textEncoding;
+  rulesCtx.sha              = ctx.sha;
+  rulesCtx.exportedFactions = &ctx.exportedFactions;
+
   BaseGothicEffects::exportItemsAndEffects(effCtx);
-  exportFactions(out, ctx);
+  BaseGothicRules::exportRules(rulesCtx);
+  BaseGothicRules::exportFactionsAndGuilds(rulesCtx);
   exportNpcs(out, ctx);
   BaseGothicEffects::exportSpellsAndEffects(effCtx);
   BaseGothicEffects::exportStatuses(effCtx);

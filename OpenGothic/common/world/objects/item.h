@@ -104,6 +104,7 @@ class Item : public Vob {
     std::string_view    uiText(size_t id) const;
     int32_t             uiValue(size_t id) const;
     int32_t             cost() const;
+    int32_t             buyCost() const;
     int32_t             sellCost() const;
 
     bool                checkCond    (const Npc& other) const;

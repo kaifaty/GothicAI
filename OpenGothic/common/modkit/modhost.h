@@ -164,6 +164,7 @@ class ModHost final {
     bool hasStatusChangedListener() const noexcept { return (fastFlags & FlagStatusChangedListener) != 0; }
     bool hasSimDamageListener()    const noexcept { return (fastFlags & FlagSimDamageListener)    != 0; }
     bool hasNpcLifecycleListener() const noexcept { return (fastFlags & FlagNpcLifecycleListener) != 0; }
+    bool hasTradeQuoteHook()       const noexcept { return (fastFlags & FlagTradeQuoteHook)       != 0; }
     uint64_t bindingsRevision()    const noexcept { return bindingsVersion; }
     bool hasHook(std::string_view hookName) const;
     bool hasEventListener(std::string_view eventName) const;
@@ -372,6 +373,7 @@ class ModHost final {
       FlagStatusChangedListener = 1u << 8,
       FlagSimDamageListener     = 1u << 9,
       FlagNpcLifecycleListener  = 1u << 10,
+      FlagTradeQuoteHook        = 1u << 12,
       };
 
     EffectsHookIndex                          effectsIndex;

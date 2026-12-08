@@ -38,6 +38,7 @@
 #include "game/npcdefinitionruntime.h"
 #include "game/activitydefinitionruntime.h"
 #include "modkit/rpg_effects.h"
+#include "modkit/rpg_rules.h"
 #include "world/npcactivityprobe.h"
 #include "asset/worldtypes.h"
 #include "storygraph/nativeexec.h"
@@ -98,6 +99,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     size_t           scriptStatePayloadSize() const override;
 
     DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll=-1) override;
+    DamageValue damageValueWithSpell(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll, int32_t spellId) override;
     float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) override;
     DamageValue damageFall(Npc& npc, float speed) override;
     int32_t vanillaChance(int32_t hitChance, float distance) override;
@@ -134,6 +136,17 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void         initDialogs();
     void         refreshPatchedContent(const modkit::ContentRegistry& registry);
     void         refreshPatchedDialogs(const modkit::ContentRegistry& registry);
+    void         setCombatFormulaCallback(std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)> fn) {
+      combatFormulaFn = std::move(fn);
+      }
+    void         setLevelUpCallback(std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)> fn) {
+      levelUpFn = std::move(fn);
+      }
+    const modkit::RulesDef&      activeRules() const noexcept;
+    const modkit::RpgGuildTable& guildTable() const noexcept { return rpgGuildTable; }
+    const std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)>& combatFormulaCallback() const noexcept {
+      return combatFormulaFn;
+      }
     bool         hasPatchedOutputUnit(std::string_view key) const override;
     bool         hasPatchedTradeFunction(std::string_view upperFn) const;
     void         saveQuests(Serialize& fout);
@@ -229,7 +242,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     const FocusRecord&           focusRange() const override { return cFocusRange; }
     const FocusRecord&           focusMage()  const override { return cFocusMage;  }
     const GuildRecord&           guildVal()   const override { return *cGuildVal;  }
-    const GuildTraits&           guildTraits() const override { return gothicGuildTraits(); }
+    const GuildTraits&           guildTraits() const override { return guildsPatched ? rpgGuildTable.guildTraits() : gothicGuildTraits(); }
 
     std::string_view            menuMain() const;
 
@@ -300,6 +313,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
 
     void     printNothingToGet() override;
     float    tradeValueMultiplier() const override { return tradeValMult; }
+    float    tradeBuyMultiplier() const override { return tradeBuyMult; }
     void     useInteractive(const std::shared_ptr<NpcRecord>& hnpc, std::string_view func) override;
     Attitude guildAttitude(const Npc& p0,const Npc& p1) const override;
     Attitude personAttitude(const Npc& p0,const Npc& p1) const override;
@@ -547,6 +561,12 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void  bindRuntimeVariable(std::string_view name, int32_t& value);
     void  bindRuntimeVariable(std::string_view name, std::string& value);
     void  readDialogInfos();
+    void  refreshLessonCaptions(const std::unordered_set<uint32_t>& overriddenDescIds);
+    void  initG2DefaultRules();
+    void  executeNativeGivePlayerXp(int32_t amount);
+    int32_t evalNativeLearnCostAttribute(const std::shared_ptr<daedalus::INpc>& oth, int32_t attribut);
+    int32_t evalNativeLearnCostTalent(const std::shared_ptr<daedalus::INpc>& oth, int32_t talent, int32_t skill);
+    int32_t crimePercDistInt(std::string_view name);
 
     Item* findItem(daedalus::IItem* handle);
     Item* findItemById(size_t id);
@@ -1092,6 +1112,13 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     uint32_t                                                    goldInstance = 0;
     uint32_t                                                    lockPickInstance = 0;
     float                                                       tradeValMult = 0.3f;
+    float                                                       tradeBuyMult = 1.0f;
+    bool                                                        guildsPatched = false;
+    modkit::RulesDef                                            g2DefaultRules{};
+    modkit::RpgGuildTable                                       rpgGuildTable;
+    GuildRecord                                                 baselineGuildVal{};
+    std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)> combatFormulaFn;
+    std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)>     levelUpFn;
     std::vector<std::string>                                    spellFxInstanceNames;
     std::vector<std::string>                                    spellFxAniLetters;
     std::string                                                 goldTxt;

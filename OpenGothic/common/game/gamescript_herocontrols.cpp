@@ -140,9 +140,10 @@ void GameScript::runStockHeroMissingLockpick() {
 void GameScript::runStockHeroEmptyLoot() {
   const auto roll = hlp_random(100);
   setItemRuntimeInt("PLAYER_PLUNDER_IS_EMPTY.RND",roll);
-  if(roll<=40)
+  const auto& lootThresholds = activeRules().crime.emptyLootThresholds;
+  if(roll<=lootThresholds.tier1Chance)
     runStockHeroFeedback("PRINT_NOTHINGTOGET","$NOTHINGTOGET");
-  else if(roll<=80)
+  else if(roll<=lootThresholds.tier2Chance)
     runStockHeroFeedback("PRINT_NOTHINGTOGET02","$NOTHINGTOGET02");
   else
     runStockHeroFeedback("PRINT_NOTHINGTOGET03","$NOTHINGTOGET03");
@@ -151,7 +152,9 @@ void GameScript::runStockHeroEmptyLoot() {
 void GameScript::runStockHeroWeaponPenalty() {
   const auto hero=std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
   const auto hp=hero->attribute[ATR_HITPOINTS];
-  const auto next=std::max(2,std::bit_cast<int32_t>(uint32_t(hp)*4u)/5);
+  const auto& penalty=activeRules().crime.beliarPenalty;
+  const int32_t den=std::max<int32_t>(1,penalty.hpDen);
+  const auto next=std::max(penalty.minHp,std::bit_cast<int32_t>(uint32_t(hp)*uint32_t(penalty.hpNum))/den);
   const auto lost=subtract(hp,next);
   setItemRuntimeInt("B_BLITZINARSCH.CURRENTHITPOINTS",hp);
   setItemRuntimeInt("B_BLITZINARSCH.BLITZINARSCH_HITPOINTS",next);
@@ -164,7 +167,8 @@ void GameScript::runStockHeroWeaponPenalty() {
   const auto message=std::to_string(lost)+suffix;
   setItemRuntimeText("B_BLITZINARSCH.CONCATTEXT2",message);
   ai_printscreen(message,-1,itemRuntimeInt("YPOS_GOLDTAKEN"),itemRuntimeText("FONT_SCREENSMALL"),2);
-  wld_playeffect("spellFX_BELIARSRAGE",hero,hero,0,0,0,itemRuntimeInt("FALSE"));
+  wld_playeffect(penalty.vfx.empty() ? std::string_view("spellFX_BELIARSRAGE") : std::string_view(penalty.vfx),
+                 hero,hero,0,0,0,itemRuntimeInt("FALSE"));
   hero->attribute[ATR_HITPOINTS]=next;
   }
 

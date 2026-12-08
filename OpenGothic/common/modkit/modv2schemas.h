@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -431,6 +432,100 @@ struct CombatRulesFlags final {
   bool charge   = true;
   };
 
+struct LearnBracket final {
+  int32_t upTo   = -1; // < 0 means unbounded upper limit
+  int32_t lpCost = 1;
+  };
+
+struct CombatFormulaRulesDef final {
+  std::string mode                = "action_rpg"; // "gothic2" | "action_rpg"
+  int32_t     minDamage           = 5;
+  int32_t     nonCritDivisor      = 10;
+  bool        monstersAlwaysCrit  = true;
+  bool        useTalentCritRoll   = true;
+  float       rangedChanceMinDist = 1500.f;
+  float       rangedChanceMaxDist = 4500.f;
+  float       maxMagicRange       = 3500.f;
+  float       meleeMultMin        = 0.5f;
+  float       meleeMultMax        = 1.5f;
+  float       meleeMultCleaveDecay = 0.6f;
+  float       attackFinishDistance = 160.f; // 180.f in base_gothic
+  float       defaultFallGravity  = 0.00098f;
+  };
+
+struct ProgressionRulesDef final {
+  std::string                                        mode             = "action_rpg"; // "gothic2" | "action_rpg"
+  bool                                               allowLevelZero   = false;
+  int32_t                                            xpPerVictory     = 10;
+  int32_t                                            xpPerLevelStep   = 500;
+  int32_t                                            lpPerLevel       = 10;
+  int32_t                                            hpPerLevel       = 12;
+  std::string                                        levelUpSfx       = "LEVELUP";
+  std::map<std::string, std::vector<LearnBracket>>   attrLearnBrackets;
+  std::vector<LearnBracket>                          combatTalentLearnBrackets;
+  std::map<std::string, std::vector<int32_t>>        fixedTalentCosts;
+  int32_t                                            fixedTalentFallbackCost = 5;
+  };
+
+struct TradeRulesDef final {
+  float       buyMultiplier  = 1.0f;
+  float       sellMultiplier = 0.3f;
+  std::string currencyItem   = "base_gothic:itmi_gold";
+  };
+
+struct CrimePerceptionDistancesDef final {
+  float dialog           = 1000.f;
+  float height           = 1000.f;
+  float indoorHeight     = 250.f;
+  float intermediate     = 2000.f;
+  float activeMax        = 4500.f;
+  float monsterActiveMax = 4500.f;
+  };
+
+struct JurisdictionRulesDef final {
+  std::vector<int32_t>     guilds;
+  std::vector<std::string> npcTypes;
+  };
+
+struct DisguiseRulesDef final {
+  std::vector<std::string>                        banditArmors;
+  std::vector<std::string>                        pirateArmors;
+  std::vector<std::string>                        rangerArmors;
+  std::map<std::string, std::vector<std::string>> guildArmors;
+  };
+
+struct EmptyLootThresholdsDef final {
+  int32_t tier1Chance = 40;
+  int32_t tier2Chance = 80;
+  };
+
+struct BeliarPenaltyDef final {
+  int32_t     hpNum = 4;
+  int32_t     hpDen = 5;
+  int32_t     minHp = 2;
+  std::string vfx   = "spellFX_BELIARSRAGE";
+  };
+
+struct CrimeRulesDef final {
+  CrimePerceptionDistancesDef               perceptionDistances{};
+  int32_t                                   crimeExpireDays = 2;
+  std::vector<int32_t>                      witnessExemptGuilds;
+  bool                                      botheredByWeaponIgnoreFriendly = true;
+  std::map<std::string, JurisdictionRulesDef> jurisdictions;
+  DisguiseRulesDef                          disguises{};
+  EmptyLootThresholdsDef                    emptyLootThresholds{};
+  BeliarPenaltyDef                          beliarPenalty{};
+  };
+
+struct TransferRulesDef final {
+  int32_t                            itemGivenY = 39;
+  int32_t                            itemTakenY = 42;
+  int32_t                            goldGivenY = 34;
+  int32_t                            goldTakenY = 36;
+  std::string                        defaultLockpickItem = "base_gothic:itke_lockpick";
+  std::map<std::string, std::string> noticeKeys;
+  };
+
 struct RulesDef final {
   std::string                    id;               // optional canonical "ns:rules"
   std::map<std::string, int32_t> startAttrs{
@@ -448,12 +543,31 @@ struct RulesDef final {
   float                          tradeMultiplier     = 0.3f;
   float                          fallDamageThreshold = 1000.f;
   std::string                    hudPreset           = "default"; // "default" | "minimal" | "custom"
+  CombatFormulaRulesDef          combatFormula{};
+  ProgressionRulesDef            progression{};
+  TradeRulesDef                  trade{};
+  CrimeRulesDef                  crime{};
+  TransferRulesDef               transfer{};
   std::string                    combatFormulaHook;
   std::string                    levelUpHook;
   bool                           disabled = false;
   std::string                    ownerMod;
 
+  void syncTradeSellMultiplier(float value) noexcept {
+    tradeMultiplier      = value;
+    trade.sellMultiplier = value;
+    }
+
   int32_t xpRequiredForLevel(int32_t targetLevel) const noexcept {
+    if(progression.allowLevelZero || progression.mode == "gothic2") {
+      if(targetLevel <= 0)
+        return 0;
+      if(!xpThresholds.empty() && size_t(targetLevel) < xpThresholds.size())
+        return xpThresholds[size_t(targetLevel)];
+      const int64_t step = std::max<int32_t>(1, progression.xpPerLevelStep);
+      const int64_t req  = (int64_t(targetLevel) * int64_t(targetLevel + 1) / 2) * step;
+      return int32_t(std::min<int64_t>(req, std::numeric_limits<int32_t>::max()));
+      }
     if(targetLevel <= 1)
       return 0;
     const size_t idx = size_t(targetLevel - 2);

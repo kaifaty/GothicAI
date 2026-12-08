@@ -1095,10 +1095,14 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       def.xpBase = std::max(1, it->value.GetInt());
     if(auto it = rVal.FindMember("xp_step"); it != rVal.MemberEnd() && it->value.IsInt())
       def.xpStep = std::max(0, it->value.GetInt());
-    if(auto it = rVal.FindMember("lp_per_level"); it != rVal.MemberEnd() && it->value.IsInt())
+    if(auto it = rVal.FindMember("lp_per_level"); it != rVal.MemberEnd() && it->value.IsInt()) {
       def.lpPerLevel = std::max(0, it->value.GetInt());
-    if(auto it = rVal.FindMember("hp_per_level"); it != rVal.MemberEnd() && it->value.IsInt())
+      def.progression.lpPerLevel = def.lpPerLevel;
+      }
+    if(auto it = rVal.FindMember("hp_per_level"); it != rVal.MemberEnd() && it->value.IsInt()) {
       def.hpPerLevel = std::max(0, it->value.GetInt());
+      def.progression.hpPerLevel = def.hpPerLevel;
+      }
     if(auto it = rVal.FindMember("combat"); it != rVal.MemberEnd() && it->value.IsObject()) {
       const auto& c = it->value;
       if(auto b = c.FindMember("stamina");  b != c.MemberEnd() && b->value.IsBool()) def.combat.stamina  = b->value.GetBool();
@@ -1109,11 +1113,189 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       if(auto b = c.FindMember("charge");   b != c.MemberEnd() && b->value.IsBool()) def.combat.charge   = b->value.GetBool();
       }
     if(auto it = rVal.FindMember("trade_multiplier"); it != rVal.MemberEnd() && it->value.IsNumber())
-      def.tradeMultiplier = std::clamp(float(it->value.GetDouble()), 0.01f, 10.f);
+      def.syncTradeSellMultiplier(std::clamp(float(it->value.GetDouble()), 0.01f, 10.f));
     if(auto it = rVal.FindMember("fall_damage_threshold"); it != rVal.MemberEnd() && it->value.IsNumber())
       def.fallDamageThreshold = std::max(100.f, float(it->value.GetDouble()));
     if(auto it = rVal.FindMember("hud_preset"); it != rVal.MemberEnd() && it->value.IsString())
       def.hudPreset.assign(it->value.GetString(), it->value.GetStringLength());
+    if(auto it = rVal.FindMember("combat_formula"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& cf = it->value;
+      if(auto v = cf.FindMember("mode");                   v != cf.MemberEnd() && v->value.IsString()) def.combatFormula.mode.assign(v->value.GetString(), v->value.GetStringLength());
+      if(auto v = cf.FindMember("min_damage");             v != cf.MemberEnd() && v->value.IsInt())    def.combatFormula.minDamage = std::max(0, v->value.GetInt());
+      if(auto v = cf.FindMember("non_crit_divisor");       v != cf.MemberEnd() && v->value.IsInt())    def.combatFormula.nonCritDivisor = std::max(1, v->value.GetInt());
+      if(auto v = cf.FindMember("monsters_always_crit");   v != cf.MemberEnd() && v->value.IsBool())   def.combatFormula.monstersAlwaysCrit = v->value.GetBool();
+      if(auto v = cf.FindMember("use_talent_crit_roll");   v != cf.MemberEnd() && v->value.IsBool())   def.combatFormula.useTalentCritRoll = v->value.GetBool();
+      if(auto v = cf.FindMember("ranged_chance_min_dist"); v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.rangedChanceMinDist = float(v->value.GetDouble());
+      if(auto v = cf.FindMember("ranged_chance_max_dist"); v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.rangedChanceMaxDist = float(v->value.GetDouble());
+      if(auto v = cf.FindMember("max_magic_range");        v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.maxMagicRange = float(v->value.GetDouble());
+      if(auto v = cf.FindMember("melee_mult_min");         v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.meleeMultMin = float(v->value.GetDouble());
+      if(auto v = cf.FindMember("melee_mult_max");         v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.meleeMultMax = float(v->value.GetDouble());
+      if(auto v = cf.FindMember("melee_mult_cleave_decay"); v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.meleeMultCleaveDecay = float(v->value.GetDouble());
+      if(auto v = cf.FindMember("attack_finish_distance"); v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.attackFinishDistance = std::max(0.f, float(v->value.GetDouble()));
+      if(auto v = cf.FindMember("default_fall_gravity");   v != cf.MemberEnd() && v->value.IsNumber()) def.combatFormula.defaultFallGravity = float(v->value.GetDouble());
+      }
+    if(auto it = rVal.FindMember("progression"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& pr = it->value;
+      if(auto v = pr.FindMember("mode");              v != pr.MemberEnd() && v->value.IsString()) def.progression.mode.assign(v->value.GetString(), v->value.GetStringLength());
+      if(auto v = pr.FindMember("allow_level_zero");  v != pr.MemberEnd() && v->value.IsBool())   def.progression.allowLevelZero = v->value.GetBool();
+      if(auto v = pr.FindMember("xp_per_victory");    v != pr.MemberEnd() && v->value.IsInt())    def.progression.xpPerVictory = std::max(0, v->value.GetInt());
+      if(auto v = pr.FindMember("xp_per_level_step"); v != pr.MemberEnd() && v->value.IsInt())    def.progression.xpPerLevelStep = std::max(1, v->value.GetInt());
+      if(auto v = pr.FindMember("lp_per_level");      v != pr.MemberEnd() && v->value.IsInt()) {
+        def.progression.lpPerLevel = std::max(0, v->value.GetInt());
+        def.lpPerLevel             = def.progression.lpPerLevel;
+        }
+      if(auto v = pr.FindMember("hp_per_level");      v != pr.MemberEnd() && v->value.IsInt()) {
+        def.progression.hpPerLevel = std::max(0, v->value.GetInt());
+        def.hpPerLevel             = def.progression.hpPerLevel;
+        }
+      if(auto v = pr.FindMember("level_up_sfx");      v != pr.MemberEnd() && v->value.IsString()) def.progression.levelUpSfx.assign(v->value.GetString(), v->value.GetStringLength());
+      if(auto v = pr.FindMember("fixed_talent_fallback_cost"); v != pr.MemberEnd() && v->value.IsInt())
+        def.progression.fixedTalentFallbackCost = std::max(0, v->value.GetInt());
+      auto parseBrackets = [](const rapidjson::Value& arr, std::vector<LearnBracket>& out) -> bool {
+        if(!arr.IsArray())
+          return false;
+        out.clear();
+        for(const auto& item : arr.GetArray()) {
+          if(!item.IsObject())
+            return false;
+          LearnBracket br;
+          if(auto u = item.FindMember("up_to"); u != item.MemberEnd() && u->value.IsInt())
+            br.upTo = u->value.GetInt();
+          if(auto c = item.FindMember("lp_cost"); c != item.MemberEnd() && c->value.IsInt())
+            br.lpCost = std::max(0, c->value.GetInt());
+          out.push_back(br);
+          }
+        return true;
+        };
+      if(auto v = pr.FindMember("attr_learn_brackets"); v != pr.MemberEnd() && v->value.IsObject()) {
+        for(auto m = v->value.MemberBegin(); m != v->value.MemberEnd(); ++m) {
+          std::vector<LearnBracket> brackets;
+          if(!parseBrackets(m->value, brackets)) {
+            error = "Field 'rules.progression.attr_learn_brackets' entries must be arrays of bracket objects";
+            return false;
+            }
+          def.progression.attrLearnBrackets[std::string(m->name.GetString(), m->name.GetStringLength())] = std::move(brackets);
+          }
+        }
+      if(auto v = pr.FindMember("combat_talent_learn_brackets"); v != pr.MemberEnd()) {
+        if(!parseBrackets(v->value, def.progression.combatTalentLearnBrackets)) {
+          error = "Field 'rules.progression.combat_talent_learn_brackets' must be an array of bracket objects";
+          return false;
+          }
+        }
+      if(auto v = pr.FindMember("fixed_talent_costs"); v != pr.MemberEnd() && v->value.IsObject()) {
+        for(auto m = v->value.MemberBegin(); m != v->value.MemberEnd(); ++m) {
+          if(!m->value.IsArray()) {
+            error = "Field 'rules.progression.fixed_talent_costs' entries must be int arrays";
+            return false;
+            }
+          std::vector<int32_t> costs;
+          for(const auto& c : m->value.GetArray()) {
+            if(c.IsInt())
+              costs.push_back(std::max(0, c.GetInt()));
+            }
+          def.progression.fixedTalentCosts[std::string(m->name.GetString(), m->name.GetStringLength())] = std::move(costs);
+          }
+        }
+      }
+    if(auto it = rVal.FindMember("trade"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& tr = it->value;
+      if(auto v = tr.FindMember("buy_multiplier");  v != tr.MemberEnd() && v->value.IsNumber())
+        def.trade.buyMultiplier = std::clamp(float(v->value.GetDouble()), 0.0f, 10.f);
+      if(auto v = tr.FindMember("sell_multiplier"); v != tr.MemberEnd() && v->value.IsNumber())
+        def.syncTradeSellMultiplier(std::clamp(float(v->value.GetDouble()), 0.01f, 10.f));
+      if(auto v = tr.FindMember("currency_item");   v != tr.MemberEnd() && v->value.IsString())
+        def.trade.currencyItem.assign(v->value.GetString(), v->value.GetStringLength());
+      }
+    if(auto it = rVal.FindMember("crime"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& cr = it->value;
+      if(auto v = cr.FindMember("perception_distances"); v != cr.MemberEnd() && v->value.IsObject()) {
+        const auto& pd = v->value;
+        if(auto x = pd.FindMember("dialog");             x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.dialog = float(x->value.GetDouble());
+        if(auto x = pd.FindMember("height");             x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.height = float(x->value.GetDouble());
+        if(auto x = pd.FindMember("indoor_height");      x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.indoorHeight = float(x->value.GetDouble());
+        if(auto x = pd.FindMember("intermediate");       x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.intermediate = float(x->value.GetDouble());
+        if(auto x = pd.FindMember("active_max");         x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.activeMax = float(x->value.GetDouble());
+        if(auto x = pd.FindMember("monster_active_max"); x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.monsterActiveMax = float(x->value.GetDouble());
+        }
+      if(auto v = cr.FindMember("crime_expire_days"); v != cr.MemberEnd() && v->value.IsInt())
+        def.crime.crimeExpireDays = std::max(0, v->value.GetInt());
+      if(auto v = cr.FindMember("bothered_by_weapon_ignore_friendly"); v != cr.MemberEnd() && v->value.IsBool())
+        def.crime.botheredByWeaponIgnoreFriendly = v->value.GetBool();
+      if(auto v = cr.FindMember("witness_exempt_guilds"); v != cr.MemberEnd() && v->value.IsArray()) {
+        def.crime.witnessExemptGuilds.clear();
+        for(const auto& g : v->value.GetArray()) {
+          if(g.IsInt())
+            def.crime.witnessExemptGuilds.push_back(g.GetInt());
+          }
+        }
+      if(auto v = cr.FindMember("jurisdictions"); v != cr.MemberEnd() && v->value.IsObject()) {
+        for(auto m = v->value.MemberBegin(); m != v->value.MemberEnd(); ++m) {
+          if(!m->value.IsObject())
+            continue;
+          JurisdictionRulesDef jr;
+          if(auto g = m->value.FindMember("guilds"); g != m->value.MemberEnd() && g->value.IsArray()) {
+            for(const auto& item : g->value.GetArray()) {
+              if(item.IsInt())
+                jr.guilds.push_back(item.GetInt());
+              }
+            }
+          if(auto nt = m->value.FindMember("npc_types"); nt != m->value.MemberEnd() && nt->value.IsArray()) {
+            for(const auto& item : nt->value.GetArray()) {
+              if(item.IsString())
+                jr.npcTypes.emplace_back(item.GetString(), item.GetStringLength());
+              }
+            }
+          def.crime.jurisdictions[std::string(m->name.GetString(), m->name.GetStringLength())] = std::move(jr);
+          }
+        }
+      if(auto v = cr.FindMember("disguises"); v != cr.MemberEnd() && v->value.IsObject()) {
+        const auto& dg = v->value;
+        auto readStrArr = [](const rapidjson::Value& val, std::vector<std::string>& out) {
+          if(!val.IsArray())
+            return;
+          out.clear();
+          for(const auto& s : val.GetArray()) {
+            if(s.IsString())
+              out.emplace_back(s.GetString(), s.GetStringLength());
+            }
+          };
+        if(auto x = dg.FindMember("bandit_armors"); x != dg.MemberEnd()) readStrArr(x->value, def.crime.disguises.banditArmors);
+        if(auto x = dg.FindMember("pirate_armors"); x != dg.MemberEnd()) readStrArr(x->value, def.crime.disguises.pirateArmors);
+        if(auto x = dg.FindMember("ranger_armors"); x != dg.MemberEnd()) readStrArr(x->value, def.crime.disguises.rangerArmors);
+        if(auto x = dg.FindMember("guild_armors"); x != dg.MemberEnd() && x->value.IsObject()) {
+          for(auto m = x->value.MemberBegin(); m != x->value.MemberEnd(); ++m) {
+            std::vector<std::string> armors;
+            readStrArr(m->value, armors);
+            def.crime.disguises.guildArmors[std::string(m->name.GetString(), m->name.GetStringLength())] = std::move(armors);
+            }
+          }
+        }
+      if(auto v = cr.FindMember("empty_loot_thresholds"); v != cr.MemberEnd() && v->value.IsObject()) {
+        if(auto x = v->value.FindMember("tier1_chance"); x != v->value.MemberEnd() && x->value.IsInt()) def.crime.emptyLootThresholds.tier1Chance = x->value.GetInt();
+        if(auto x = v->value.FindMember("tier2_chance"); x != v->value.MemberEnd() && x->value.IsInt()) def.crime.emptyLootThresholds.tier2Chance = x->value.GetInt();
+        }
+      if(auto v = cr.FindMember("beliar_penalty"); v != cr.MemberEnd() && v->value.IsObject()) {
+        if(auto x = v->value.FindMember("hp_num"); x != v->value.MemberEnd() && x->value.IsInt())    def.crime.beliarPenalty.hpNum = x->value.GetInt();
+        if(auto x = v->value.FindMember("hp_den"); x != v->value.MemberEnd() && x->value.IsInt())    def.crime.beliarPenalty.hpDen = std::max(1, x->value.GetInt());
+        if(auto x = v->value.FindMember("min_hp"); x != v->value.MemberEnd() && x->value.IsInt())    def.crime.beliarPenalty.minHp = x->value.GetInt();
+        if(auto x = v->value.FindMember("vfx");    x != v->value.MemberEnd() && x->value.IsString()) def.crime.beliarPenalty.vfx.assign(x->value.GetString(), x->value.GetStringLength());
+        }
+      }
+    if(auto it = rVal.FindMember("transfer"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& tf = it->value;
+      if(auto v = tf.FindMember("item_given_y");          v != tf.MemberEnd() && v->value.IsInt())    def.transfer.itemGivenY = v->value.GetInt();
+      if(auto v = tf.FindMember("item_taken_y");          v != tf.MemberEnd() && v->value.IsInt())    def.transfer.itemTakenY = v->value.GetInt();
+      if(auto v = tf.FindMember("gold_given_y");          v != tf.MemberEnd() && v->value.IsInt())    def.transfer.goldGivenY = v->value.GetInt();
+      if(auto v = tf.FindMember("gold_taken_y");          v != tf.MemberEnd() && v->value.IsInt())    def.transfer.goldTakenY = v->value.GetInt();
+      if(auto v = tf.FindMember("default_lockpick_item"); v != tf.MemberEnd() && v->value.IsString()) def.transfer.defaultLockpickItem.assign(v->value.GetString(), v->value.GetStringLength());
+      if(auto v = tf.FindMember("notice_keys");           v != tf.MemberEnd() && v->value.IsObject()) {
+        for(auto m = v->value.MemberBegin(); m != v->value.MemberEnd(); ++m) {
+          if(m->value.IsString())
+            def.transfer.noticeKeys[std::string(m->name.GetString(), m->name.GetStringLength())] = std::string(m->value.GetString(), m->value.GetStringLength());
+          }
+        }
+      }
     if(auto it = rVal.FindMember("combat_formula_hook"); it != rVal.MemberEnd() && it->value.IsString())
       def.combatFormulaHook.assign(it->value.GetString(), it->value.GetStringLength());
     if(auto it = rVal.FindMember("level_up_hook"); it != rVal.MemberEnd() && it->value.IsString())
@@ -1215,8 +1397,10 @@ void ContentRegistry::clearV2() {
   spellsById.clear();
   spellIdByRuntime.clear();
   statusesById.clear();
-  activeRulesDef = RulesDef{};
-  hasRulesDef    = false;
+  activeRulesDef      = RulesDef{};
+  hasRulesDef         = false;
+  rulesWasPatched     = false;
+  rulesProgWasPatched = false;
   }
 
 } // namespace modkit
