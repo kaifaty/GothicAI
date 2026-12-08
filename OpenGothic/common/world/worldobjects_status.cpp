@@ -48,8 +48,27 @@ void syncRegistryStatuses(const modkit::ContentRegistry& reg, StatusEffectSystem
     if(entry.disabled || entry.spec.id.empty())
       continue;
     const StatusDef* existing = statuses.findDef(entry.spec.id);
-    if(mergeExistingOnly && existing == nullptr)
+    if(mergeExistingOnly) {
+      if(existing == nullptr)
+        continue;
+      // Preserve scripted gameplay fields (duration, stacking, tags, modifiers, callbacks)
+      // and only merge missing visual/control/immunity metadata from ContentRegistry.
+      StatusDef merged = *existing;
+      if(merged.vfx.empty())
+        merged.vfx = entry.spec.vfx;
+      if(merged.sfx.empty())
+        merged.sfx = entry.spec.sfx;
+      if(merged.aiStateHint.empty())
+        merged.aiStateHint = entry.spec.aiStateHint;
+      if(merged.controlFlag.empty() && !entry.spec.controlFlag.empty()) {
+        merged.controlFlag    = entry.spec.controlFlag;
+        merged.controlFlagBit = parseStatusControlFlag(entry.spec.controlFlag);
+        }
+      if(merged.immuneGuilds.empty() && !entry.spec.immuneGuilds.empty())
+        merged.immuneGuilds = entry.spec.immuneGuilds;
+      statuses.registerDef(std::move(merged));
       continue;
+      }
     statuses.registerDef(statusDefFromSpec(entry.spec, existing));
     }
   }

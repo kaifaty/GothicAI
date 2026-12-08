@@ -841,12 +841,16 @@ SpellManaHookResult ModHost::evaluateSpellMana(IWorldAdapter& world, const Spell
           lua_rawgetfield(L, baseIdx, "status");
           if(lua_type(L, -1) == LUA_TNUMBER) {
             const double d = lua_tonumber(L, -1);
-            if(std::isfinite(d))
-              out->status = int32_t(std::llround(d));
+            if(std::isfinite(d)) {
+              out->status    = int32_t(std::llround(d));
+              out->hasStatus = true;
+              }
             } else if(lua_type(L, -1) == LUA_TSTRING) {
             int32_t parsed = 0;
-            if(parseSpellManaStatusString(checkedText(L, -1), parsed))
-              out->status = parsed;
+            if(parseSpellManaStatusString(checkedText(L, -1), parsed)) {
+              out->status    = parsed;
+              out->hasStatus = true;
+              }
             }
           lua_pop(L, 1);
           int64_t tmp = 0;
@@ -859,17 +863,20 @@ SpellManaHookResult ModHost::evaluateSpellMana(IWorldAdapter& world, const Spell
             out->fxName = std::string(checkedText(L, -1));
           lua_pop(L, 1);
           } else if(lua_type(L, baseIdx) == LUA_TNUMBER) {
-          out->handled = true;
-          out->status  = int32_t(lua_tointeger(L, baseIdx));
+          out->handled   = true;
+          out->hasStatus = true;
+          out->status    = int32_t(lua_tointeger(L, baseIdx));
           } else if(lua_type(L, baseIdx) == LUA_TSTRING) {
           int32_t parsed = 0;
-          if(parseSpellManaStatusString(checkedText(L, baseIdx), parsed)) {
-            out->handled = true;
-            out->status  = parsed;
+          if(parseSpellManaStatusString(checkedText(L, -1), parsed)) {
+            out->handled   = true;
+            out->hasStatus = true;
+            out->status    = parsed;
             }
           } else if(lua_isboolean(L, baseIdx) && lua_toboolean(L, baseIdx) != 0) {
-          out->handled = true;
-          out->status  = 2; // SPL_SENDCAST
+          out->handled   = true;
+          out->hasStatus = true;
+          out->status    = 2; // SPL_SENDCAST
           }
         },
       &pack);

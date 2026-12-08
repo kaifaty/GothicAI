@@ -87,8 +87,9 @@ struct SpellManaHookInput final {
   };
 
 struct SpellManaHookResult final {
-  bool                       handled = false;
-  int32_t                    status  = 0;
+  bool                       handled   = false;
+  bool                       hasStatus = false;
+  int32_t                    status    = 0;
   std::optional<int32_t>     manaCost;
   std::optional<int32_t>     nextLevel;
   std::optional<std::string> fxName;

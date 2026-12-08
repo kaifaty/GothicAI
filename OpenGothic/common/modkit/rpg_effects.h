@@ -75,7 +75,8 @@ class SpellRuntime final {
     const SpellRecord&      spellDesc(int32_t spellId, const ContentRegistry* registry);
     static const VisualFx*  spellVfx(int32_t spellId, const ContentRegistry* registry);
     static PhysicalSpell    physicalSpell(int32_t spellId, const ContentRegistry* registry);
-    static int32_t          directRuneManaCost(int32_t spellId, const ContentRegistry* registry);
+    static int32_t          directRuneManaCost(int32_t spellId, const ContentRegistry* registry,
+                                               const ModHost* modHost = nullptr);
     static std::string_view spellCastAnim(Npc& npc, Item& item, const ContentRegistry* registry);
     static CollideMask      canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t spellId,
                                                    const ContentRegistry* registry,

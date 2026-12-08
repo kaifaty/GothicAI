@@ -671,6 +671,17 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   })JSON");
 
   writeTextFile(gameDir / "scripts" / "tx_status.luau", R"LUAU(
+    local okOv = status.register({
+      id = "rpg_game:script_override_status",
+      duration_ms = 25000,
+      tags = { "burn" },
+      tick_interval_ms = 500,
+      modifiers = {
+        hp_tick_delta = -7,
+      },
+    })
+    assert(okOv == true, "register script_override_status failed")
+
     hooks.register("item.use_effect", "rpg_game:tx_frost_orb", function(ctx)
       world.transaction(function(tx)
         tx:apply_status(ctx.actor, "rpg_game:frost_aura")
@@ -739,6 +750,15 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
         "name": "Burn Tag",
         "tags": 4,
         "duration_ms": 10000,
+        "control_flag": "none",
+        "damage_type": "fire"
+      },
+      {
+        "id": "rpg_game:script_override_status",
+        "name": "Script Override Status",
+        "tags": 1,
+        "duration_ms": 10000,
+        "vfx": "spellFX_BurnVfx",
         "control_flag": "none",
         "damage_type": "fire"
       }
@@ -1283,7 +1303,16 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   CHECK(world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
   world->statuses().remove(targetNpc, "rpg_game:frost_aura", world->tickCount());
 
-  // Regression: DOC_SETBACK(doc, tex) 2-arg arity parsed cleanly by ItemEffectRuntime::buildDocumentSpec
+  // Regression: Codex R2 #4 — scripted status.register() gameplay values survive syncRegistryStatuses() while preserving JSON VFX
+  const auto* ovDef = world->statuses().findDef("rpg_game:script_override_status");
+  CHECK(ovDef != nullptr);
+  if(ovDef != nullptr) {
+    CHECK(ovDef->durationMs == 25000u);
+    CHECK(ovDef->modifiers.hpTickDelta == -7);
+    CHECK(ovDef->vfx == "spellFX_BurnVfx");
+    }
+
+  // Regression: DOC_SETBACK(doc, tex) 2-arg arity & Codex R2 #5 handle-free ItemDefinitions document format
   {
     modkit::ItemDocumentDef backDoc;
     backDoc.calls.push_back(modkit::ItemDocumentCallDef{"DOC_SETBACK", {std::string("doc"), std::string("BOOK_BACK.TGA")}});
@@ -1293,6 +1322,23 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     if(!spec.pages.empty()) {
       CHECK(spec.pages[0].texture == "BOOK_BACK.TGA");
       CHECK(spec.pages[0].lines.size() == 1u && spec.pages[0].lines[0] == "Back Page");
+      }
+
+    modkit::ItemDocumentDef exportedDoc;
+    exportedDoc.calls.push_back(modkit::ItemDocumentCallDef{"DOC_SETPAGES", {int32_t(2)}});
+    exportedDoc.calls.push_back(modkit::ItemDocumentCallDef{"DOC_SETPAGE", {int32_t(1), std::string("MAP.TGA"), int32_t(1)}});
+    exportedDoc.calls.push_back(modkit::ItemDocumentCallDef{"DOC_SETMARGINS", {int32_t(1), int32_t(10), int32_t(20), int32_t(30), int32_t(40), int32_t(1)}});
+    exportedDoc.calls.push_back(modkit::ItemDocumentCallDef{"DOC_SETFONT", {int32_t(1), std::string("FONT_OLD_10_WHITE.TGA")}});
+    exportedDoc.calls.push_back(modkit::ItemDocumentCallDef{"DOC_PRINTLINE", {int32_t(1), std::string("Exported Line")}});
+    const auto expSpec = modkit::ItemEffectRuntime::buildDocumentSpec(exportedDoc, nullptr);
+    CHECK(expSpec.pages.size() == 2u);
+    if(expSpec.pages.size() == 2u) {
+      CHECK(expSpec.pages[1].texture == "MAP.TGA");
+      CHECK(expSpec.pages[1].scale == 1);
+      CHECK(expSpec.pages[1].margins[0] == 10 && expSpec.pages[1].margins[1] == 20 &&
+            expSpec.pages[1].margins[2] == 30 && expSpec.pages[1].margins[3] == 40);
+      CHECK(expSpec.pages[1].font == "FONT_OLD_10_WHITE.TGA");
+      CHECK(expSpec.pages[1].lines.size() == 1u && expSpec.pages[1].lines[0] == "Exported Line");
       }
   }
 
@@ -1492,6 +1538,15 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
         "value": "XARDAS"
       },
       {
+        "domain": "items",
+        "target": "base_gothic:itri_prot_fire_01",
+        "op": "merge",
+        "set": {
+          "equip_effects": [],
+          "unequip_effects": []
+        }
+      },
+      {
         "domain": "spells",
         "target": "base_gothic:spell_sumwolf",
         "op": "merge",
@@ -1545,6 +1600,10 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
         return { status = "cast", mana_cost = 2 }
       end
       return { status = "cast", mana_cost = 7 }
+    end)
+
+    hooks.register("spell.mana", "base_gothic:spell_zap", function(ctx)
+      return { mana_cost = 3 }
     end)
 
     hooks.register("spell.execute", "base_gothic:spell_chargefireball", function(ctx)
@@ -1743,11 +1802,25 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
       }
   }
 
+  // Codex R2 #3: Explicitly emptied stock protection ring must grant 0 bonus (not fall back to raw stock DAT)
+  const auto fireRingOpt = reg.runtimeIdOfItem("base_gothic:itri_prot_fire_01");
+  CHECK(fireRingOpt.has_value());
+  if(fireRingOpt) {
+    const int32_t fireBefore = player->protection(PROT_FIRE);
+    player->addItem(*fireRingOpt, 1u);
+    player->useItem(*fireRingOpt, Item::NSLOT, true);
+    CHECK(player->protection(PROT_FIRE) == fireBefore);
+    player->unequipItem(*fireRingOpt);
+    CHECK(player->protection(PROT_FIRE) == fireBefore);
+    }
+
   // Live "spell.mana" user hook on stock G2 spell_icebolt verifying exact 1x mana deduction (no double-charge)
+  // + Codex R2 #1: hooked spell excluded from directRuneManaCost far-fight fast path
   const auto* iceboltDef = reg.findSpell("base_gothic:spell_icebolt");
   const auto iceRuneOpt  = reg.runtimeIdOfItem("base_gothic:itru_icebolt");
   CHECK(iceboltDef != nullptr && iceRuneOpt.has_value());
   if(iceboltDef != nullptr && iceRuneOpt.has_value()) {
+    CHECK(rules->directRuneManaCost(iceboltDef->runtimeId) == 0);
     Item* iceIt = player->addItem(*iceRuneOpt, 1u);
     CHECK(iceIt != nullptr);
     CHECK(player->drawSpell(iceboltDef->runtimeId));
@@ -1755,6 +1828,23 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
     CHECK(rules->invokeMana(*player, nullptr, 0) == SPL_SENDCAST);
     rules->invokeSpell(*player, nullptr, *iceIt);
     CHECK(player->attribute(ATR_MANA) == manaBeforeIce - 7);
+    }
+
+  // Codex R2 #2: Cost-only spell.mana hook ({ mana_cost = 3 }, no status) preserves default readiness
+  const auto* zapDef     = reg.findSpell("base_gothic:spell_zap");
+  const auto  zapRuneOpt = reg.runtimeIdOfItem("base_gothic:itru_zap");
+  CHECK(zapDef != nullptr && zapRuneOpt.has_value());
+  if(zapDef != nullptr && zapRuneOpt.has_value()) {
+    CHECK(rules->directRuneManaCost(zapDef->runtimeId) == 0);
+    Item* zapIt = player->addItem(*zapRuneOpt, 1u);
+    CHECK(zapIt != nullptr);
+    CHECK(player->drawSpell(zapDef->runtimeId));
+    const int32_t manaBeforeZap = player->attribute(ATR_MANA);
+    CHECK(rules->invokeMana(*player, nullptr, 0) == SPL_SENDCAST);
+    CHECK(player->attribute(ATR_MANA) == manaBeforeZap - 3);
+    player->changeAttribute(ATR_MANA, 2 - player->attribute(ATR_MANA), false);
+    CHECK(rules->invokeMana(*player, nullptr, 0) == SPL_SENDSTOP);
+    player->changeAttribute(ATR_MANA, 300 - player->attribute(ATR_MANA), false);
     }
 
   // Live spell_sumwolf (patched summon.count == 2) & spell_teleportseaport (patched teleport_waypoint == "XARDAS")

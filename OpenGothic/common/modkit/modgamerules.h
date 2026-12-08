@@ -43,6 +43,7 @@ class ModGameRules final : public GameRules {
     void setDocumentSink(DocumentSink sink)          { documentSink = std::move(sink); }
     void setMapSink(MapSink sink)                    { mapSink = std::move(sink); }
     void setPrintScreenHandler(PrintScreenHandler h) { printScreenHandler = std::move(h); }
+    void setModHost(const ModHost* mh)               { modHostPtr = mh; }
     ItemEffectRuntime& itemEffectRuntime() noexcept { return itemRuntime; }
     SpellRuntime&      spellEffectRuntime() noexcept { return spellRuntime; }
 
@@ -182,7 +183,8 @@ class ModGameRules final : public GameRules {
     std::string normalizeSymbol(std::string_view name) const;
 
     Config                 config;
-    const ContentRegistry* registry = nullptr;
+    const ContentRegistry* registry   = nullptr;
+    const ModHost*         modHostPtr = nullptr;
 
     GuildTraits traits{};
     GuildRecord guilds{};

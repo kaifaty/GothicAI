@@ -536,6 +536,7 @@ void GameSession::initMods() {
     }
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     mr->setContentRegistry(&modRegistry);
+    mr->setModHost(&modRuntime);
     mr->setRemapCallback([this](uint32_t savedId) { return remapSavedItemId(savedId); });
     mr->setNpcRemapCallback([this](uint32_t savedId) { return remapSavedNpcId(savedId); });
     mr->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {

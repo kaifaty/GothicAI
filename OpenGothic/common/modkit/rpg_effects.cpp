@@ -435,38 +435,65 @@ DocumentOpenSpec ItemEffectRuntime::buildDocumentSpec(const ItemDocumentDef& doc
         spec.pages.resize(size_t(nPages));
       }
     else if(fn == "DOC_SETMARGINS") {
-      // args: docId, page, left, top, right, bottom, [pixels]
-      const int32_t page = call.args.size() >= 2 ? resolveDocIntArg(call.args[1], bridge, 0) : activePage;
-      const auto parse4 = [&](size_t start) {
+      // Handle-free (ItemDefinitions): [page, l, t, r, b, (pixels)] (5 or 6 args, arg[0] is int page)
+      // Handle-prefixed (Daedalus):    [doc, page, l, t, r, b, (pixels)] (7 args, or 6 with string handle)
+      const bool hasHandle =
+          call.args.size() >= 7 ||
+          (call.args.size() >= 6 && std::holds_alternative<std::string>(call.args[0]));
+      if(hasHandle) {
+        const int32_t page = resolveDocIntArg(call.args[1], bridge, activePage);
         auto& pg = ensurePage(page);
-        for(size_t i = 0; i < 4 && start + i < call.args.size(); ++i)
-          pg.margins[i] = resolveDocIntArg(call.args[start + i], bridge, pg.margins[i]);
-        };
-      if(call.args.size() >= 6)
-        parse4(2);
-      else if(call.args.size() >= 4)
-        parse4(0);
+        for(size_t i = 0; i < 4 && 2 + i < call.args.size(); ++i)
+          pg.margins[i] = resolveDocIntArg(call.args[2 + i], bridge, pg.margins[i]);
+        }
+      else if(call.args.size() >= 5) {
+        const int32_t page = resolveDocIntArg(call.args[0], bridge, activePage);
+        auto& pg = ensurePage(page);
+        for(size_t i = 0; i < 4 && 1 + i < call.args.size(); ++i)
+          pg.margins[i] = resolveDocIntArg(call.args[1 + i], bridge, pg.margins[i]);
+        }
+      else if(call.args.size() >= 4) {
+        auto& pg = ensurePage(activePage);
+        for(size_t i = 0; i < 4; ++i)
+          pg.margins[i] = resolveDocIntArg(call.args[i], bridge, pg.margins[i]);
+        }
       }
     else if(fn == "DOC_SETFONT") {
-      const int32_t page = call.args.size() >= 3 ? resolveDocIntArg(call.args[1], bridge, 0) : activePage;
-      if(call.args.size() >= 3)
+      if(call.args.size() >= 3) {
+        const int32_t page = resolveDocIntArg(call.args[1], bridge, activePage);
         ensurePage(page).font = resolveDocTextArg(call.args[2], bridge);
-      else if(!call.args.empty())
-        ensurePage(page).font = resolveDocTextArg(call.args.back(), bridge);
+        }
+      else if(call.args.size() == 2) {
+        const int32_t page = resolveDocIntArg(call.args[0], bridge, activePage);
+        ensurePage(page).font = resolveDocTextArg(call.args[1], bridge);
+        }
+      else if(!call.args.empty()) {
+        ensurePage(activePage).font = resolveDocTextArg(call.args[0], bridge);
+        }
       }
     else if(fn == "DOC_SETPAGE" || fn == "DOC_SETBACK") {
-      if(fn == "DOC_SETBACK" && call.args.size() == 2) {
+      if(fn == "DOC_SETBACK") {
         auto& pg = ensurePage(activePage);
-        pg.texture = resolveDocTextArg(call.args[1], bridge);
+        if(call.args.size() >= 2)
+          pg.texture = resolveDocTextArg(call.args[1], bridge);
+        else if(!call.args.empty())
+          pg.texture = resolveDocTextArg(call.args[0], bridge);
         } else {
-        // DOC_SETPAGE(doc, page, tex, scale)
-        const int32_t page = call.args.size() >= 2 ? resolveDocIntArg(call.args[1], bridge, 0) : activePage;
+        // Handle-prefixed: [doc, page, tex, (scale)] (4 args, or 3 with arg[1] int page)
+        // Handle-free:     [page, tex, (scale)]      (3 args with arg[1] string tex, or 2 args)
+        const bool hasHandle =
+            call.args.size() >= 4 ||
+            (call.args.size() == 3 && !std::holds_alternative<std::string>(call.args[1]));
+        const size_t base = hasHandle ? 1u : 0u;
+        const int32_t page = (base < call.args.size())
+                               ? resolveDocIntArg(call.args[base], bridge, activePage)
+                               : activePage;
         activePage = std::max<int32_t>(0, page);
         auto& pg = ensurePage(activePage);
-        if(call.args.size() >= 3)
-          pg.texture = resolveDocTextArg(call.args[2], bridge);
-        if(call.args.size() >= 4)
-          pg.scale = resolveDocIntArg(call.args[3], bridge, pg.scale);
+        if(base + 1u < call.args.size())
+          pg.texture = resolveDocTextArg(call.args[base + 1u], bridge);
+        if(base + 2u < call.args.size())
+          pg.scale = resolveDocIntArg(call.args[base + 2u], bridge, pg.scale);
         }
       }
     else if(fn == "DOC_SETLEVEL") {
@@ -483,10 +510,19 @@ DocumentOpenSpec ItemEffectRuntime::buildDocumentSpec(const ItemDocumentDef& doc
         spec.levelCoords[i] = resolveDocIntArg(call.args[start + i], bridge, 0);
       }
     else if(fn == "DOC_PRINTLINE" || fn == "DOC_PRINTLINES") {
-      const int32_t page = call.args.size() >= 3 ? resolveDocIntArg(call.args[1], bridge, 0) : activePage;
-      const std::string text = call.args.size() >= 3
-                                 ? resolveDocTextArg(call.args[2], bridge)
-                                 : (!call.args.empty() ? resolveDocTextArg(call.args.back(), bridge) : std::string{});
+      int32_t     page = activePage;
+      std::string text;
+      if(call.args.size() >= 3) {
+        page = resolveDocIntArg(call.args[1], bridge, activePage);
+        text = resolveDocTextArg(call.args[2], bridge);
+        }
+      else if(call.args.size() == 2) {
+        page = resolveDocIntArg(call.args[0], bridge, activePage);
+        text = resolveDocTextArg(call.args[1], bridge);
+        }
+      else if(!call.args.empty()) {
+        text = resolveDocTextArg(call.args[0], bridge);
+        }
       auto& pg = ensurePage(page);
       if(fn == "DOC_PRINTLINES") {
         std::istringstream iss(text);
@@ -951,11 +987,14 @@ PhysicalSpell SpellRuntime::physicalSpell(int32_t spellId, const ContentRegistry
   return PhysicalSpell::None;
   }
 
-int32_t SpellRuntime::directRuneManaCost(int32_t spellId, const ContentRegistry* registry) {
+int32_t SpellRuntime::directRuneManaCost(int32_t spellId, const ContentRegistry* registry,
+                                         const ModHost* modHost) {
   if(registry == nullptr)
     return 0;
   const auto* def = registry->findSpellByRuntimeId(spellId);
   if(def == nullptr || def->disabled)
+    return 0;
+  if(modHost != nullptr && (modHost->hasSpellManaHook(def->id) || modHost->hasSpellExecuteHook(def->id)))
     return 0;
   if(parseSpellType(def->spellType) == SPELL_GOOD)
     return 0;
@@ -1252,6 +1291,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
   const bool isScroll = active->isSpell();
 
   // Optional Luau spell.mana hook (<= 0.25 ms read-only; zero overhead on unhooked spells).
+  std::optional<int32_t> hookCostOverride;
   if(env.modHost != nullptr && env.modHost->hasSpellManaHook(def->id)) {
     RealWorldAdapter adapter(npc.world());
     wireEffectAdapter(adapter, npc, env);
@@ -1272,10 +1312,14 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     if(res.handled) {
       if(res.nextLevel.has_value())
         npc.handle().aivar[kAivSpellLevel] = *res.nextLevel;
-      const int32_t hookCost = res.manaCost.value_or(in.manaCost);
-      if(hookCost > 0 && (res.status == SPL_SENDCAST || res.status == SPL_NEXTLEVEL || res.status == SPL_RECEIVEINVEST))
-        npc.changeAttribute(ATR_MANA, -hookCost, false);
-      return res.status;
+      if(res.hasStatus) {
+        const int32_t hookCost = res.manaCost.value_or(in.manaCost);
+        if(hookCost > 0 && (res.status == SPL_SENDCAST || res.status == SPL_NEXTLEVEL || res.status == SPL_RECEIVEINVEST))
+          npc.changeAttribute(ATR_MANA, -hookCost, false);
+        return res.status;
+        }
+      if(res.manaCost.has_value())
+        hookCostOverride = std::max<int32_t>(0, *res.manaCost);
       }
     }
 
@@ -1296,36 +1340,38 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
 
   // Charged multi-level spells (4 invest levels tracked in aivar[88]).
   if(def->isCharge || def->paymentMode == "charge_step") {
-    const int32_t step = resolveSpellStepCost(*def);
-    const int32_t available = npc.attribute(ATR_MANA);
-    if(available < step)
+    const int32_t stepThreshold = resolveSpellStepCost(*def);
+    const int32_t stepCost      = hookCostOverride.value_or(stepThreshold);
+    const int32_t available     = npc.attribute(ATR_MANA);
+    if(available < stepCost)
       return manaInvested == 0 ? SPL_SENDSTOP : SPL_DONTINVEST;
     auto& chargeLevel = npc.handle().aivar[kAivSpellLevel];
-    if(manaInvested <= step) {
+    if(manaInvested <= stepThreshold) {
       chargeLevel = 1;
       return SPL_STATUS_CANINVEST_NO_MANADEC;
       }
     for(int32_t level = 1; level <= 3; ++level) {
-      if(chargeLevel <= level && manaInvested > level * step) {
-        npc.changeAttribute(ATR_MANA, -step, false);
+      if(chargeLevel <= level && manaInvested > level * stepThreshold) {
+        if(stepCost > 0)
+          npc.changeAttribute(ATR_MANA, -stepCost, false);
         chargeLevel = level + 1;
         return SPL_NEXTLEVEL;
         }
       }
-    return (chargeLevel == 4 && manaInvested > 3 * step) ? SPL_DONTINVEST : SPL_STATUS_CANINVEST_NO_MANADEC;
+    return (chargeLevel == 4 && manaInvested > 3 * stepThreshold) ? SPL_DONTINVEST : SPL_STATUS_CANINVEST_NO_MANADEC;
     }
 
   // Continuous drain rune (or instant scroll).
   if(def->paymentMode == "scroll_or_drain" && !isScroll) {
     if(def->timePerMana <= 0.f) {
-      const int32_t cost = resolveManaCostForItem(*def, false);
+      const int32_t cost = hookCostOverride.value_or(resolveManaCostForItem(*def, false));
       if(npc.attribute(ATR_MANA) < cost)
         return SPL_SENDSTOP;
       if(cost > 0)
         npc.changeAttribute(ATR_MANA, -cost, false);
       return SPL_SENDCAST;
       }
-    const int32_t req = (manaInvested == 0) ? resolveManaCostForItem(*def, false) : 1;
+    const int32_t req = (manaInvested == 0) ? hookCostOverride.value_or(resolveManaCostForItem(*def, false)) : 1;
     if(npc.attribute(ATR_MANA) < req)
       return manaInvested == 0 ? SPL_SENDSTOP : SPL_SENDCAST;
     npc.changeAttribute(ATR_MANA, -1, false);
@@ -1338,7 +1384,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     }
 
   // Standard single-pay rune or scroll (`scroll_or_rune`, `teleport`, etc.).
-  const int32_t cost = resolveManaCostForItem(*def, isScroll);
+  const int32_t cost = hookCostOverride.value_or(resolveManaCostForItem(*def, isScroll));
   if(npc.attribute(ATR_MANA) < cost)
     return SPL_SENDSTOP;
   if(cost > 0)

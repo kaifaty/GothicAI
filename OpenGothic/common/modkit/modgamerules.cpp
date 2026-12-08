@@ -679,7 +679,7 @@ PhysicalSpell ModGameRules::physicalSpell(int32_t spellId) const {
   return SpellRuntime::physicalSpell(spellId, registry);
   }
 int32_t ModGameRules::directRuneManaCost(int32_t spellId) {
-  return SpellRuntime::directRuneManaCost(spellId, registry);
+  return SpellRuntime::directRuneManaCost(spellId, registry, modHostPtr);
   }
 int ModGameRules::invokeMana(Npc& npc, Npc* target, int mana) {
   return SpellRuntime::evaluateMana(npc, target, mana, false, makeEffectEnv(npc.world()));

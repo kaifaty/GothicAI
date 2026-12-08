@@ -723,8 +723,19 @@ const modkit::ItemArchetype* GameScript::resolveItemArchetype(uint32_t runtimeId
   const auto* regArch = owner.contentRegistry().findItemByRuntimeId(runtimeId);
   if(runtimeId >= modkit::ContentRegistry::ModItemIdBase)
     return regArch;
-  if(regArch != nullptr && !regArch->effects.empty())
-    return regArch;
+  if(regArch != nullptr) {
+    if(!regArch->effects.empty())
+      return regArch;
+    for(const auto& rec : owner.contentRegistry().patchHistory()) {
+      if(rec.domain == "items" && rec.targetId == regArch->id &&
+         (rec.field.empty() || rec.field == "*" ||
+          rec.field == "use_effects" || rec.field == "equip_effects" ||
+          rec.field == "unequip_effects" || rec.field == "armor_set" ||
+          rec.field == "document" || rec.field == "on_use_script" ||
+          rec.field == "on_equip_script" || rec.field == "on_unequip_script"))
+        return regArch;
+      }
+    }
   return fallbackStockItemArchetype(runtimeId);
   }
 

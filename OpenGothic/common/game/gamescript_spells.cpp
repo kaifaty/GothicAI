@@ -426,7 +426,7 @@ int32_t GameScript::directRuneManaCost(int32_t spellId) {
       if(vfx->emFXCollDyn != nullptr && vfx->emFXCollDyn->emFXCollDyn != nullptr)
         return 0;
       }
-    return modkit::SpellRuntime::directRuneManaCost(spellId, activeSpellRegistry());
+    return modkit::SpellRuntime::directRuneManaCost(spellId, activeSpellRegistry(), &owner.modHost());
     }
   const auto* def = fallbackStockSpellDef(spellId);
   if(def == nullptr || def->isCharge || !def->transformNpc.empty() || def->summon.has_value() ||
