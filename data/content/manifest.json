@@ -6,16 +6,16 @@
   "staging_manifest_sha256": "afebb0be5af1d695289c5de6973a169e782629bda6db419279b97865a660fd4d",
   "installed_snapshot": {
     "feed": "play-content",
-    "feed_manifest_sha256": "060b91eefbfc0b0762a3c3a5b81e8be4eae15e2d64a8cfde86f2867b5b8a4817",
+    "feed_manifest_sha256": "abb5d3c712ebcd20d434d648b46f37874acd890eb4c07f1638f0d626bf3a3662",
     "object_layout": "objects/<sha256>",
     "file_record": [
       "sha256",
       "bytes"
     ],
-    "files": 843,
-    "bytes": 1029756707,
-    "unique_objects": 808,
-    "matches_feed": false,
+    "files": 849,
+    "bytes": 1078583364,
+    "unique_objects": 813,
+    "matches_feed": true,
     "working_set_audit": {
       "unchanged_hashed_payloads": 571,
       "unchanged_index_entries": {
@@ -23,20 +23,20 @@
         "meshes": 241
       },
       "installed_index_entries": {
-        "materials": 141,
+        "materials": 142,
         "meshes": 270
       },
       "different_live_indexes": [
         "materials/materials.json",
         "meshes/meshes.json"
       ],
-      "additional_installed_files_outside_staged_runtime_paths": 270,
+      "additional_installed_files_outside_staged_runtime_paths": 276,
       "staged_indexes_sha256": {
         "materials/materials.json": "be9a39447c57a03d208e7a45155389b99a583c41ad1df25afb3e277ba53c4a6a",
         "meshes/meshes.json": "f905de1467c7fdb19de5819f046d7e5977a4bfcb1b0bb25fae2ff2698803b855"
       },
       "added_index_entries": {
-        "materials": 26,
+        "materials": 27,
         "meshes": 29
       },
       "removed_index_entries": {
@@ -44,7 +44,7 @@
       },
       "removed_hashed_payloads": 42
     },
-    "feed_published_at": "2026-12-08T16:26:19+03:00"
+    "feed_published_at": "2026-12-08T23:37:45+03:00"
   },
   "decisions": {
     "accepted": "Recorded user acceptance or inclusion of the identified asset.",
@@ -2876,16 +2876,50 @@
         "models/HUM_RIG_SOMA.MDH.json": [
           "9fdd903930a01b6bf87d49935ca64cd52a053cc8f6cc0a275eb485210094ebd9",
           36685
-        ],
-        "models/render-rigs.json": [
-          "49308971425c60e512f8f8192a24d9cb45d09ac1e463ab77c187953d639c5194",
-          20475
         ]
       },
       "entries": [
         "OWN_HERO_BODY_SOMA.TGA",
         "OWN_HERO_OUTFIT_V9.TGA"
       ]
+    },
+    "hero-armor-leather-l": {
+      "decision": "accepted",
+      "evidence": [
+        "reports/content/2026-12-07-body-pipeline-research/README.md",
+        "PR #2153, #2157 — ITAR_LEATHER_L (ARMOR_LEATHER_L.MDM) tailored v3 on canonical HUM_RIG_SOMA sharing OWN_HERO_BODY_SOMA.TGA skin; verify_garment passed=True (rest_penetration_pct=0.265%, max 6-pose=5.59 mm, head seam 0.0 mm); user approval 2026-12-08"
+      ],
+      "note": "Equipped Matteo's Leather Armor (ITAR_LEATHER_L -> ARMOR_LEATHER_L.MDM, 40k tris, 4K PBR atlas, 2 draw calls) on canonical 110-joint HUM_RIG_SOMA sharing OWN_HERO_BODY_SOMA.TGA skin. Tailored v3 silhouette (waist 34.4 cm, chest Z 25.8 cm) accepted by user on 2026-12-08. Reproducible staging copy at content-staging/hero-armor-leather-l.",
+      "entries": [
+        "ARMOR_LEATHER_L.MDM",
+        "OWN_ARMOR_LEATHER_L.TGA"
+      ],
+      "files": {
+        "materials/own-armor-leather-l/cloth_detail_normal.dds": [
+          "3f3f9fc857edc5fe7f0b7ea014b51d1d722fea27f931aac469bfc55f4326857f",
+          349680
+        ],
+        "materials/own-armor-leather-l/outfit_albedo.dds": [
+          "ec4d792ef44aa8d68cbc8fe6637899e59402cebeeeb3020a970e8c7096657f4f",
+          11184952
+        ],
+        "materials/own-armor-leather-l/outfit_normal.dds": [
+          "81c18aab2330c40ade928b75fd6d729fa8ab0bb63b42552e2142525081df065f",
+          22369776
+        ],
+        "materials/own-armor-leather-l/outfit_orm.dds": [
+          "55c513895902328f041b009eb0c5a89f074e82a444ba8e84e32cb7929ee5244c",
+          11184952
+        ],
+        "models/ARMOR_LEATHER_L.MDM.bin": [
+          "be269a1ba3395170a113f00dfe2ad1aca316ba50348e7c21465a23b92230f8e5",
+          3703975
+        ],
+        "models/ARMOR_LEATHER_L.MDM.json": [
+          "4400bb60c686568f587c5173836d36e281a284db6fbe181c916e5e91de7a03a2",
+          32785
+        ]
+      }
     },
     "xardas-head-1": {
       "decision": "accepted",
@@ -3661,8 +3695,8 @@
           14758
         ],
         "materials/materials.json": [
-          "398db84918b88e93d32197c0d9d9b6e667d98a2d0e815e348639048a06f50005",
-          38053
+          "d08a6f5f2fcfe90487417767c97b1d29f5eaf92171508b5fea3ea0158098ef77",
+          38496
         ],
         "meshes/meshes.json": [
           "88f5a3f6812531a5843e2667776f585072897c4bd48a5096f221b9d3208ad3b3",
@@ -3709,8 +3743,12 @@
           1081
         ],
         "models/models.json": [
-          "dfd34eebe64e373153415cb3ef953d8af788204b7e8e2b138b66f018005bd441",
-          3972
+          "33866af6ed7609686564545e5965028f5fe5493d2bdde2c9455efa1668cbfa30",
+          4025
+        ],
+        "models/render-rigs.json": [
+          "f060be91d87bd8d074925926ce4ba84c41ae15c97662278010f6196422afa6c5",
+          20516
         ]
       }
     },
@@ -4297,8 +4335,9 @@
           "npc_head_override": 3
         },
         "model_mesh": {
-          "original": 172,
-          "body_variant_override": 1
+          "original": 171,
+          "body_variant_override": 1,
+          "registered_model_override": 1
         },
         "model_with_hierarchy": {
           "original": 135,
@@ -4315,7 +4354,8 @@
       "placement_edits_only": "The original mesh remains in the base. One or more original placements have a different visual or have been removed by a layer.",
       "npc_head_override": "Only listed NPC instances use a new head; the shared original morph model stays in the base.",
       "body_variant_override": "Only listed body texture variants are remapped. Other variants and armour are original.",
-      "edited": "Installed world chunk contains edits to original world geometry."
+      "edited": "Installed world chunk contains edits to original world geometry.",
+      "registered_model_override": "Original skinned model mesh (MDM) has a matching installed override in models/models.json and models/render-rigs.json."
     },
     "geometry": {
       "static_mesh": {
@@ -5770,7 +5810,6 @@
           "ARMOR_KDF_L.MDM",
           "ARMOR_KDW_H.MDM",
           "ARMOR_KDW_L_ADDON.MDM",
-          "ARMOR_LEATHER_L.MDM",
           "ARMOR_LESTER.MDM",
           "ARMOR_MAYAZOMBIE_ADDON.MDM",
           "ARMOR_MIL_L.MDM",
@@ -5921,6 +5960,9 @@
         ],
         "body_variant_override": [
           "HUM_BODY_NAKED0.MDM"
+        ],
+        "registered_model_override": [
+          "ARMOR_LEATHER_L.MDM"
         ]
       },
       "model_with_hierarchy": {
