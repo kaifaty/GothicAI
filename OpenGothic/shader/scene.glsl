@@ -259,6 +259,7 @@ const uint BK2_DISPLACEMENT     = 0x40u;  // Nanite geometric displacement activ
 const uint BK2_DISPLACEMENT_AO  = 0x80u;  // displacement height sampled from ORM.r (AO) instead of ORM.a
 const uint BK2_DISPLACEMENT_TEX = 0x100u; // displacement height sampled from dedicated textureOrm[fringeTex].r
 const uint BK2_ALPHA_TEST       = 0x200u; // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
+const uint BK2_CARPET           = 0x400u; // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -310,7 +311,7 @@ struct Bucket {
   float sheen;          // BK2_SHEEN: Charlie fabric sheen strength [0..1]
   float dispScaleCm;    // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
   float dispMaxCm;      // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
-  uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16)
+  uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16); BK2_CARPET: Grass::packCarpet
   uint  dispFadePacked; // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); sizeof(Bucket) == 176
   };
 

@@ -81,13 +81,24 @@ void records() {
   Grass::Ground g;
   require(parsed(R"({"sward":{"albedo":"a.dds"},"earth":{}})",g) && g.on && g.swardTile==4.f && g.earthTile==2.f && g.far==5.3f,
           "a ground with its two layers takes the defaults");
-  require(parsed(R"({"sward":{"tile_m":6},"earth":{"tile_m":1.5},"far":0})",g) && g.swardTile==6.f && g.earthTile==1.5f && g.far==0.f,
+  require(parsed(R"({"sward":{"tile_m":6},"earth":{"tile_m":1.5},"far":0})",g) && g.swardTile==6.f && g.earthTile==1.5f && g.far==0.f && !g.carpet.on,
           "a ground carries the record's numbers");
+  require(parsed(R"({"sward":{},"earth":{},"carpet":{"tile_m":2.5,"depth_cm":6.5,"slices":[{},{},{},{},{},{}]}})",g) &&
+          g.carpet.on && g.carpet.tile==2.5f && g.carpet.depth==6.5f && g.carpet.count==6u,
+          "ground.carpet carries tile, depth and slice count");
+  const uint32_t packed = Grass::packCarpet(3u,g.carpet);
+  require((packed & 7u)==3u && (((packed >> 3) & 7u)+1u)==6u &&
+          std::abs(float((packed >> 6) & 1023u)*0.05f - 6.5f)<0.051f &&
+          std::abs(float((packed >> 16) & 65535u)*0.5f - 250.f)<0.51f,
+          "packCarpet round-trips offset, count, depth and tile");
   const Grass::Ground kept = g;
   for(const char* bad:{"1", "[]", "{}", R"({"sward":{}})", R"({"earth":{}})", R"({"sward":1,"earth":{}})",
                        R"({"sward":{"tile_m":0.1},"earth":{}})", R"({"sward":{},"earth":{"tile_m":65}})",
                        R"({"sward":{"tile_m":"4"},"earth":{}})", R"({"sward":{},"earth":{},"far":1})",
-                       R"({"sward":{},"earth":{},"far":17})", R"({"sward":{},"earth":{},"far":"5"})"}) {
+                       R"({"sward":{},"earth":{},"far":17})", R"({"sward":{},"earth":{},"far":"5"})",
+                       R"({"sward":{},"earth":{},"carpet":1})",
+                       R"({"sward":{},"earth":{},"carpet":{"slices":[{}]}})",
+                       R"({"sward":{},"earth":{},"carpet":{"depth_cm":40,"slices":[{},{}]}})"}) {
     Grass::Ground out = kept;
     require(!parsed(bad,out) && out==kept, std::string("a ground of a wrong shape is refused and leaves the numbers alone: ")+bad);
     }

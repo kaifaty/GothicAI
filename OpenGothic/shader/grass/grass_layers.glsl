@@ -27,6 +27,14 @@ const float GrassVergeRipple   = 5.0;    // cm: and by a quick noise
 const float GrassLiesFrom      = 0.50;   // the normal's y: steeper ground keeps its painted texture
 const float GrassLiesTo        = 0.65;
 
+// Near volumetric carpet (reports/engine/2026-12-07-grass-carpet): N horizontal height slabs raymarched
+// front-to-back inside the ground pixel shader within ~10 m of the camera, fading smoothly into flat sward.
+const float GrassCarpetFadeFrom   = 600.0;  // cm: full parallax depth up to here
+const float GrassCarpetFadeTo     = 1000.0; // cm: flattened into sward beyond
+const float GrassCarpetSlopeLimit = 0.28;   // offset limiting on grazing angles to avoid visible slicing
+const float GrassCarpetFloorAo    = 0.68;   // extra ambient darkening toward the bottom soil floor
+const float GrassCarpetSunShade   = 0.58;   // min direct brightness under overhanging upper slices
+
 // The loose earth of a road with its own material (grass/grass_track.glsl): of the road's strip, and of the
 // meadow's notches by it (`ground.border`). One lattice on both sides of the mesh's edge, turned from the world's
 // axes so that a stone does not come back along a straight road; one tone over both: slow by 8 m and 1.3 m, and
@@ -45,14 +53,112 @@ struct GrassLayer {
   float share;
   };
 
+// Raymarched virtual shells for the near lush carpet: front-to-back alpha composite of `count` horizontal slabs
+// (slice 0 opaque soil floor, slices 1..count-1 translucent moss/clover/tufts/thatch) with real-time sun
+// self-shadowing across upper slices. Uses explicit gradients (dpdx, dpdy) so it is safe in both G-buffer and VisBuffer.
+void grassCarpet(uint texBase, uint packed, vec3 pos, vec3 normal, vec3 gn, vec3 dpdx, vec3 dpdy,
+                 float d, float mip, inout vec3 albedo, inout vec3 nOut, inout vec3 orm) {
+  const uint  offset  = packed & 7u;
+  const uint  count   = ((packed >> 3) & 7u) + 1u;
+  const float depthCm = float((packed >> 6) & 1023u) * 0.05;
+  const float tileCm  = float((packed >> 16) & 65535u) * 0.5;
+  if(count<2u || depthCm<=0.0 || tileCm<=0.0)
+    return;
+
+  const float wDist = 1.0 - smoothstep(GrassCarpetFadeFrom, GrassCarpetFadeTo, d);
+  if(wDist<=0.0)
+    return;
+
+  const uint  carpetTex = texBase + offset;
+  const float carpetK   = 1.0 / tileCm;
+  const vec2  uvC = pos.xz * carpetK;
+  const vec2  dxC = dpdx.xz * (carpetK * mip);
+  const vec2  dyC = dpdy.xz * (carpetK * mip);
+
+  const vec3  V     = normalize(scene.camPos - pos);
+  const float NdotV = max(dot(gn, V), 0.0);
+  // Parallax depth shrinks smoothly with distance so the carpet collapses into flat sward without a seam
+  const float depthEff = depthCm * wDist;
+  const vec2  stepUv   = (-V.xz / (NdotV + GrassCarpetSlopeLimit)) * carpetK;
+
+  vec3  accRgb = vec3(0.0);
+  vec3  accN   = vec3(0.0);
+  float accA   = 0.0;
+  float accH   = 0.0;
+  float accNW  = 0.0;
+  const float invSpan = 1.0 / float(count - 1u);
+
+  for(int i = int(count) - 1; i >= 1; --i) {
+    const float layerFrac = float(i) * invSpan;
+    const float h         = (1.0 - layerFrac) * depthEff;
+    const vec2  uvI       = uvC + stepUv * h;
+    const vec4  c         = fringeTexture(0u, carpetTex + uint(i), uvI, dxC, dyC);
+    const float w         = (1.0 - accA) * c.a;
+    if(w > 0.002) {
+      accRgb += c.rgb * w;
+      accA   += w;
+      accH   += layerFrac * w;
+      if(w > 0.04) {
+        const vec4 nmI = fringeTexture(1u, carpetTex + uint(i), uvI, dxC, dyC);
+        const vec2 xy  = nmI.ag * 2.0 - 1.0;
+        accN  += vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))) * w;
+        accNW += w;
+        }
+      if(accA >= 0.96)
+        break;
+      }
+    }
+
+  const float rem = max(1.0 - accA, 0.0);
+  if(rem > 0.002) {
+    const vec2 uv0 = uvC + stepUv * depthEff;
+    const vec3 c0  = fringeTexture(0u, carpetTex, uv0, dxC, dyC).rgb;
+    accRgb += c0 * rem;
+    if(rem > 0.04 || accNW <= 0.0) {
+      const vec4 nm0 = fringeTexture(1u, carpetTex, uv0, dxC, dyC);
+      const vec2 xy  = nm0.ag * 2.0 - 1.0;
+      accN  += vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))) * rem;
+      accNW += rem;
+      }
+    }
+
+  const float hitFrac = clamp(accH, 0.0, 1.0);
+  // Real-time sun micro self-shadowing: upper slices cast soft shadows onto moss and soil below
+  const float sunUp = smoothstep(0.06, 0.28, scene.sunDir.y) * smoothstep(0.0, 0.25, dot(gn, scene.sunDir));
+  if(sunUp > 0.0 && hitFrac < 0.88) {
+    const float hitDepth  = (1.0 - hitFrac) * depthEff;
+    const vec2  uvHit     = uvC + stepUv * hitDepth;
+    const vec2  sunStepUv = (scene.sunDir.xz / (scene.sunDir.y + 0.20)) * carpetK;
+    const uint  sLow      = min(count - 1u, uint(floor(hitFrac * float(count - 1u) + 1.0)));
+    const uint  sHigh     = count - 1u;
+    const float dzLow     = max(float(sLow) * invSpan - hitFrac, 0.0) * depthEff;
+    float occ = fringeTexture(0u, carpetTex + sLow, uvHit + sunStepUv * dzLow, dxC, dyC).a;
+    if(sHigh > sLow) {
+      const float dzHigh = max(1.0 - hitFrac, 0.0) * depthEff;
+      occ = max(occ, fringeTexture(0u, carpetTex + sHigh, uvHit + sunStepUv * dzHigh, dxC, dyC).a * 0.85);
+      }
+    accRgb *= mix(1.0, GrassCarpetSunShade, occ * sunUp * wDist);
+    }
+
+  const vec3 carpetN  = accNW > 0.0
+                      ? mappedNormal(normal, dpdx, dpdy, dpdx.xz * carpetK, dpdy.xz * carpetK, normalize(accN))
+                      : gn;
+  const float carpetAo = mix(GrassCarpetFloorAo, 0.96, hitFrac);
+  const float blend    = smoothstep(0.0, 0.35, wDist);
+  albedo = mix(albedo, accRgb, blend);
+  nOut   = normalize(mix(nOut, carpetN, blend));
+  orm.r  = mix(orm.r, carpetAo, blend);
+  }
+
 // tex: the sward's maps in the bindless arrays, the earth's are the next; swardK, earthK: repeats per cm; farK: the
 // far repeat's tile of the sward's, 0 without. otherTex, otherK: the maps and the repeats per cm of a road's loose
 // earth, 0 without - on a meadow the earth of its notches by the road, on a verge the road's own material under
 // the sward: a pixel of the strip that is not sward is then left to grass_track.glsl, its share in `strip`.
+// carpetPacked: packed near volumetric carpet parameters (Grass::packCarpet), 0 without.
 // Returns 1 on a pixel of sward, 0 of earth; -1 where the pixel is not the layers'; -2 where the cover's paint
 // took it
 float grassLayers(uint flags, uint tex, float swardK, float earthK, float farK, uint otherTex, float otherK,
-                  vec3 pos, vec3 normal, vec3 dpdx, vec3 dpdy, out GrassLayer layer, out float strip) {
+                  uint carpetPacked, vec3 pos, vec3 normal, vec3 dpdx, vec3 dpdy, out GrassLayer layer, out float strip) {
   strip = 0.0;
   const vec4 ring = scene.grassRing;
   if(ring.w<=0.0)
@@ -181,6 +287,8 @@ float grassLayers(uint flags, uint tex, float swardK, float earthK, float farK, 
       }
     n = normalize(mix(n, gn, smoothstep(0.7*GrassLayerNormalTo, GrassLayerNormalTo, d)));
     }
+  if(sward && !mapsOff && carpetPacked!=0u && d<GrassCarpetFadeTo)
+    grassCarpet(tex, carpetPacked, pos, normal, gn, dpdx, dpdy, d, mip, albedo, n, o);
   // the blue was the height: neither layer has metal
   layer = GrassLayer(albedo, n, vec3(o.r, o.g, 0.0), share);
   return sward ? 1.0 : 0.0;
