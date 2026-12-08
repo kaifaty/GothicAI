@@ -29,6 +29,7 @@
 #include "rendergraph.h"
 #include "visbuffer.h"
 #include "vsmcache.h"
+#include "giambienthalfres.h"
 
 class Camera;
 
@@ -181,6 +182,8 @@ class Renderer final {
     void prepareFog       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareIrradiance(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareGi        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& wview);
+    bool canUseHalfResGiAmbient() const;
+    void prepareGiAmbientHalf(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void readGiStats      (uint8_t fId);
     void prepareExposure  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     bool eyeActive() const;
@@ -303,6 +306,7 @@ class Renderer final {
       uint64_t       windPeriod         = 6000;
 
       GiMethod       giMethod           = GiMethod::None;
+      bool           giAmbientHalfRes   = true; // [INTERNAL] giAmbientHalfRes=0|1, OPENGOTHIC_GI_AMBIENT_HALF_RES wins
       bool           aaEnabled          = false;
       bool           taaEnabled         = false;
       float          taaSharpness       = 0.75f; // RCAS after the resolve, 0..1
@@ -575,6 +579,11 @@ class Renderer final {
       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
       Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
       bool                      statsWritten[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+      Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+      Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+      Tempest::StorageImage     halfNormal;    // R32U half-res: selected representative pixel raw packed gbufNormal
+      bool                      halfPreparedThisFrame = false;
       } gi;
 
     EyeAdaptation             eye; // the eye's adaptation under GI (renderer_eye.cpp)

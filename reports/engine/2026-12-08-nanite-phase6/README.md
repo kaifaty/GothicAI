@@ -65,3 +65,48 @@
 - `inside` (`1,45/255`) и `near-30` (`1,16/255`): стволы и внутренняя хвоя имеют нулевое расхождение (`0`-diff), различия на краях крон, траве и водопаде связаны исключительно со сдвигом фазы ветра/водопада на 1 кадр при `wait 5000` (согласуется с базовой оценкой Фазы 5.3 `1,49/255`).
 
 ![Паритет Stage 6.1](p61-atest-foliage-parity.jpg)
+
+---
+
+## Этап 6.2 — Half-Res probe_ambient и совместный двусторонний апсемпл
+
+Дата: 2026-12-08. Ветка: `feat/nanite-phase6-2-halfres-probe-ambient`.
+
+### Отрицательный эксперимент `OpaqueLighting` (`DirectSunLight-VSM` + `AmbientLight`)
+- Изначальная гипотеза объединить `DirectSunLight-VSM` и `AmbientLight` в единый uber-шейдер `opaque_lighting_vsm_probes_orm` для устранения второго чтения G-буфера проверена на `ryzen-win` RTX 3080 (`2560×1440` натив).
+- Объединённый шейдер замедлил освещение во всех 8 ракурсах (**`+5,7…+13,2 %`**, `+0,043…+0,178 мс`; на `perf-trees/view-1` при равных `1710 MHz` — **`1,346 → 1,523 мс`**, `GPU Total 18,739 → 19,426 мс`) из-за роста VGPR-давления (SH-массивы `sh[7]` + VSM) и падения SM occupancy, тогда как второе чтение G-буфера в отдельном `AmbientLight` уже попадает в L2-кэш.
+- Эксперимент `OpaqueLighting` отброшен в пользу Half-Res `probe_ambient` + joint bilateral upsample.
+
+### Реализация Half-Res `probe_ambient` + Joint Bilateral Upsample
+- Переключатель с приоритетом `override > env > ini`: `OPENGOTHIC_GI_AMBIENT_HALF_RES=0|1` / `[INTERNAL] giAmbientHalfRes=0|1` (по умолчанию `1`; `=0` возвращает штатный полноразрешённый `probe_ambient.frag`).
+- **Модули:** `OpenGothic/common/graphics/giambienthalfres.h`, `OpenGothic/common/graphics/{renderer.h,renderer_settings.cpp,renderer_gi.cpp,renderer.cpp,shaders.{h,cpp}}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/lighting/rt/{probe_ambient_common.glsl,probe_ambient_half.comp,probe_ambient_apply.frag,probe_ambient.frag}`, `OpenGothic/shader/CMakeLists.txt`.
+- **`probe_ambient_half.comp` (`ceil(W/2) × ceil(H/2)`, маркер `GI-Ambient-Half`):** запускается в `LightingPrep` после `prepareGi` при `cmd.setFramebuffer({})` (без лишних переходов render pass), выбирает ближайший не-небесный пиксель (`bestZ < 1.0`) в `2×2`-кваде, хранит результат в единицах `probeStoreScale` (исключая переполнение FP16 при яркости `> 65504`), безусловно вычисляет `skyVisibilitySum` и записывает `halfDiffSky` (`RGBA16F`), `halfDepth` (`R32F`), `halfNormal` (`R32U`), `halfFolCrown` (`RGBA16F`).
+- **`probe_ambient_apply.frag` (`AmbientLight` внутри существующего `sceneLinear` `Tempest::Readonly` render pass):** выполняет 4-tap depth (`sigma = 6 %`) + normal (`ndot^8`) joint bilateral upsample с `bestTap`-фоллбеком, умножает на `1 / probeStoreScale` строго после апсемпла и оценивает полноразрешённые BRDF (`contactAo`, `hair`, `eye`, `skin`, `ownMaterial`, `wetCoat`, `cloth`, `crownThrough`, `emissive`).
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `=0`)
+- `gothic-mesh-impostor-test --gpu`: `51 510` проверок (`OPENGOTHIC_MS=1` и `=0` — **PASS**; синтетический `65×65` тест `MATERIAL_MAPS` и non-`MATERIAL_MAPS`: `flatMae = 0,000326`, `bgEdgeMaxErr = 0,000977`, `foliageEdgeMaxErr = 0,000977`, `maxHalfDiffSky = 1598`, `0` NaN/Inf; живой RT-GI тест при `OPENGOTHIC_RT=1`: `51 511` пров., `MAE = 0` с `OPENGOTHIC_RAIN_WETNESS=1`).
+- `gothic-cluster-lod-test` — **PASS**.
+- `gothic-vsm-grid-test` (`79 114` проверок) — **PASS**.
+- `gothic-island-content-test` (`42 588` проверок) — **PASS**.
+- `gothic-island-program-test` (`835` проверок) — **PASS**.
+
+#### 2. `ryzen-win` RTX 3080 Vulkan (`2560×1440` натив, `OPENGOTHIC_GI_AMBIENT_HALF_RES=0` vs `1`)
+
+| Сцена и ракурс (`1440p` натив) | `off` Ambient | `on` (`Half + Apply`) | Дельта Ambient | Ускорение Ambient | GPU P50 (`off → on`) |
+|---|---:|---:|---:|---:|---|
+| `highpoly-nanite` `view-1-closeup` (`DISP=1`) | `0,583 мс` | `0,154 + 0,247 = 0,400 мс` | **`−0,182 мс` (`−31,3 %`)** | **`1,46×`** | `9,669 → 9,755 мс` (тепловой дрейф `65 °C / 1905 MHz → 78 °C / 1860 MHz`) |
+| `highpoly-nanite` `view-2-flythrough` (`DISP=1`) | `0,385 мс` | `0,122 + 0,151 = 0,272 мс` | **`−0,113 мс` (`−29,3 %`)** | **`1,41×`** | `9,183 → 9,214 мс` |
+| `highpoly-nanite` `view-3-dense-city` (`DISP=1`) | `0,450 мс` | `0,135 + 0,173 = 0,308 мс` | **`−0,141 мс` (`−31,4 %`)** | **`1,46×`** | `9,674 → 9,707 мс` |
+| `perf-trees` `view-1` | `0,625 мс` | `0,162 + 0,227 = 0,389 мс` | **`−0,236 мс` (`−37,7 %`)** | **`1,61×`** | — |
+| `perf-trees` `view-2` | `0,593 мс` | `0,159 + 0,217 = 0,376 мс` | **`−0,217 мс` (`−36,6 %`)** | **`1,58×`** | — |
+| `perf-trees` `view-3` | `0,532 мс` | `0,147 + 0,205 = 0,352 мс` | **`−0,180 мс` (`−33,8 %`)** | **`1,51×`** | — |
+| `perf-trees` `view-4` (`300 м`) | `0,370 мс` | `0,118 + 0,135 = 0,253 мс` | **`−0,117 мс` (`−31,6 %`)** | **`1,46×`** | `7,563 → 7,504 мс` (`−0,059 мс`) |
+| `perf-trees` `view-5` | `0,645 мс` | `0,159 + 0,238 = 0,396 мс` | **`−0,249 мс` (`−38,6 %`)** | **`1,63×`** | — |
+
+- *Тепловой режим прогона:* `p62hr-trees-on` запускался вплотную после прогретого `p62hr-hp-on`, доходя до `87,1 °C` со снижением SM-частоты с `1710 → 1665 / 1509 MHz`, из-за чего тепловой сдвиг `+3,1 %` остальных проходов маскировал суммарный P50 на тяжёлых видах леса при чистом ускорении самого Ambient-прохода на **`−29,3…−38,6 %`** (`−0,113…−0,249 мс`) во всех 8 ракурсах.
+- **Пик VRAM:** `4 815 → 4 782 МиБ` (`highpoly-nanite`), `4 417 → 4 426 МиБ` (`perf-trees`).
+- **Детерминированный паритет `TAA=0` (`highpoly-shots-det.bench`, `view-1-closeup`):** **`MAE = 0,383/255`** (`<= 0,5/255`), на `inside` и `near-30` (`1440p`) нулевой ореол по контурам хвои/стен и ноль протечек света через границы глубины.
+
+![Паритет Stage 6.2](p62-halfres-probe-ambient-parity.jpg)

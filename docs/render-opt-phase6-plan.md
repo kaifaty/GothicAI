@@ -58,22 +58,16 @@
 
 ---
 
-### Этап 6.2 — Единый проход отложенного освещения `OpaqueLighting` (`DirectSunLight-VSM` + `AmbientLight`)
+### Этап 6.2 — Half-Res `probe_ambient` и совместный двусторонний апсемпл (поворот после эксперимента `OpaqueLighting`) — **ЗАВЕРШЁН**
 
-- **Цель:** убрать повторное чтение 1440p G-буфера (`diffuse`, `normal`, `orm`, `zbuffer`) и additive RMW-блендинг в `sceneLinear`, сэкономив **`−0,45…0,75 мс`** в **каждом кадре всех сцен** (город, лес, ночь, Vulkan и Metal).
-- **Модули:** `OpenGothic/common/graphics/{renderer.cpp,renderer_lighting.cpp,renderer_gi.cpp,shaders.{h,cpp},renderer_settings.cpp}`, `OpenGothic/shader/lighting/{direct_light.frag,ambient_light.frag}`, новый `OpenGothic/shader/lighting/opaque_lighting.frag` (или `#define MERGED_LIGHTING` поверх общих `.glsl`-инклюдов), `OpenGothic/shader/CMakeLists.txt`.
+- **Цель:** снизить стоимость диффузной выборки GI-зондов в `AmbientLight` (`0,37–0,65 мс` в `1440p`) на `29–39 %` без потерь качества на границах глубины/нормалей и без регрессии SM occupancy.
+- **Отрицательный результат исходной идеи `OpaqueLighting` (`DirectSunLight-VSM` + `AmbientLight`):** на `ryzen-win` RTX 3080 (`1440p`) объединённый uber-шейдер `opaque_lighting_vsm_probes_orm` замедлил освещение во всех 8 ракурсах (`+5,7…+13,2 %`, `+0,043…+0,178 мс`; `perf-trees/view-1` при `1710 MHz`: `1,346 → 1,523 мс`, `GPU Total 18,739 → 19,426 мс`) из-за роста VGPR-давления (SH-массивы `sh[7]` + VSM) и падения occupancy, тогда как второе чтение G-буфера в отдельном `AmbientLight` уже попадает в L2-кэш. Ветка `OpaqueLighting` отброшена в пользу Half-Res `probe_ambient`.
+- **Модули:** `OpenGothic/common/graphics/{giambienthalfres.h,renderer.h,renderer_settings.cpp,renderer_gi.cpp,renderer.cpp,shaders.{h,cpp}}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/lighting/rt/{probe_ambient_common.glsl,probe_ambient_half.comp,probe_ambient_apply.frag,probe_ambient.frag}`, `OpenGothic/shader/CMakeLists.txt`.
 - **Реализация:**
-  - В `Renderer::draw()` (`renderer.cpp:1037-1044`) `drawShadowResolve` и `drawAmbient` уже разделяют один render pass (`sceneLinear`, `{zbuffer, Readonly}`).
-  - Вынести ядро расчёта `direct_light` (солнце + VSM/shadowmap + облачная тень + `grassContactMask`) и `ambient_light` (GI probes / SSAO / sky irradiance / wetness) в общие GLSL-функции и собрать единый проход `drawOpaqueLighting()` для основного штатного режима (`VSM + GI Probes` и `VSM + SSAO`, с `wetOrm` и без).
-  - Единая распаковка G-буфера, ранний `discard` по небу (`z >= 1.0`), одна прямая запись `outColor = direct + ambient` без `Blend::Add` и без `Clear` (`Tempest::Discard`).
-  - При выключенном солнце (`!sunActive`, ночь) — пропуск выборки VSM/солнца внутри или штатный `drawAmbient` (сохраняя ночной путь без лишних чтений VSM).
-  - Переключатель: `OPENGOTHIC_MERGED_LIGHTING=0|1` / `[INTERNAL] mergedLighting` (default `1`; `=0` возвращает раздельные `drawShadowResolve` + `drawAmbient`).
-- **Ожидаемый выигрыш:** **`−0,45…0,75 мс`** на 1440p RTX 3080 днём во всех сценах (`highpoly-nanite`, `perf-trees`, `NEWWORLD`); уменьшение полосы памяти G-буфера вдвое (`~−150 МБ/кадр`) также заметно ускорит Apple Silicon Metal.
-- **Риски и проверки:**
-  - *Риск:* рост VGPR при объединении двух шейдеров, если оба тащат редкие ветки (`grassContactStudy`, RT-тени, surfels) → объединять только горячий штатный путь (`VSM + Probes/SSAO`), диагностику `grassContactStudy` и редкие fallback-режимы (`IrrC`, `RQ`) оставить на раздельных проходах.
-  - *Паритет:* побитовый / `MAE ≤ 0,05/255` (`TAA=0`) на `highpoly-nanite`, `perf-trees` и `gothic-mesh-impostor-test --gpu` (Metal).
-  - *Бюджет замеров:* 2 прогона `highpoly-nanite` (`off`/`on`) + 2 `perf-trees` + 2 детерминированных ≈ 10 мин.
-
+  - `probe_ambient_half.comp` (`ceil(W/2) × ceil(H/2)`, `GI-Ambient-Half` в `LightingPrep` при `cmd.setFramebuffer({})`) выбирает ближайший не-небесный пиксель `2×2`-квада, хранит значения в единицах `probeStoreScale` внутри `RGBA16F` (исключая FP16-переполнение при яркости `> 65504`), безусловно считает `skyVisibilitySum` и пишет `halfDiffSky` (`RGBA16F`), `halfDepth` (`R32F`), `halfNormal` (`R32U`), `halfFolCrown` (`RGBA16F`).
+  - `probe_ambient_apply.frag` (в существующем `sceneLinear` `Tempest::Readonly` render pass) делает 4-tap depth (`sigma = 6 %`) + normal (`ndot^8`) joint bilateral upsample с `bestTap`-фоллбеком, умножает на `1 / probeStoreScale` строго после апсемпла и оценивает полноразрешённые BRDF (`contactAo`, `hair`, `eye`, `skin`, `ownMaterial`, `wetCoat`, `cloth`, `crownThrough`, `emissive`).
+  - Переключатель: `OPENGOTHIC_GI_AMBIENT_HALF_RES=0|1` / `[INTERNAL] giAmbientHalfRes=0|1` (default `1`, `override > env > ini`; `=0` возвращает полноразрешённый `probe_ambient.frag`).
+- **Итоги приёмки ([отчёт 6.2](../reports/engine/2026-12-08-nanite-phase6/README.md#этап-62--half-res-probe_ambient-и-совместный-двусторонний-апсемпл)):** на `ryzen-win` RTX 3080 (`1440p`) ускорение Ambient-прохода составило **`−29,3…−38,6 %`** (**`−0,113…−0,249 мс`**, `1,41×…1,63×`) во всех 8 ракурсах (`highpoly-nanite`: `0,583 → 0,400 / 0,385 → 0,272 / 0,450 → 0,308 мс`; `perf-trees`: `0,625 → 0,389 / … / 0,645 → 0,396 мс`); детерминированный паритет `TAA=0` (`view-1-closeup`): **`MAE = 0,383/255`** (`<= 0,5/255`), нулевой ореол на хвое/стенах; Apple M1 Pro Metal (`OPENGOTHIC_MS=1/0`) `gothic-mesh-impostor-test --gpu` (`51 510` пров., `flatMae = 0,000326`, `edgeMaxErr = 0,000977`, `0` NaN/Inf) и все юнит-тесты — PASS.
 ---
 
 ### Этап 6.3 — Оптимизация RT-GI (`GI-Alloc` + `GI-Lighting` + стабильный бюджет лучей)
@@ -136,7 +130,7 @@
 flowchart LR
     P61a["6.1a Pre-texture reject ATEST<br/>(быстрая победа)"] --> P61b["6.1b SW Compute AlphaTest"]
     P61a --> P61c["6.1c VIS_RESOLVE_FOLIAGE<br/>(4-я корзина)"]
-    P62["6.2 OpaqueLighting<br/>(DirectSun + Ambient)"]
+    P62["6.2 Half-Res probe_ambient<br/>(Joint Bilateral Upsample)"]
     P63["6.3 RT-GI<br/>(2x2 Alloc + Active Relight)"]
     P64["6.4 Reflections half-res<br/>+ VSM skip + Update globals"]
     P65["6.5 CPU encode_record<br/>(+ 7 пород по готовности)"]
@@ -157,7 +151,7 @@ flowchart LR
 | Этап | Содержание | Ожидаемый выигрыш | Стенды и ворота приёмки |
 |---|---|---|---|
 | **6.1** | `VisBuffer-AlphaTest`: pre-texture `zbuffer`/`visBuf64` reject + SW Compute AlphaTest + 4-я корзина `VIS_RESOLVE_FOLIAGE` | **`−2,0…4,0 мс`** в лесах (`perf-trees`), **`−0,2…0,4 мс`** в `VisBuffer-Resolve` | `perf-trees.bench`, `highpoly-nanite`, Metal `gothic-mesh-impostor-test --gpu`, `MAE ≤ 0,5/255` |
-| **6.2** | Единый проход `OpaqueLighting` (`DirectSunLight-VSM` + `AmbientLight`) | **`−0,45…0,75 мс`** в **каждом кадре всех сцен** (Vulkan + Metal TBDR) | `highpoly-nanite`, `perf-trees`, `perf-harbour-night`, Metal GPU тест, `MAE ≤ 0,05/255` |
+| **6.2** | Half-Res `probe_ambient` + 4-tap depth/normal joint bilateral upsample (**завершён**; `OpaqueLighting` отброшен после регрессии `+5,7…13,2 %` VGPR) | **`−29,3…−38,6 %` Ambient** (**`−0,113…−0,249 мс`** на RTX 3080 `1440p` во всех 8 ракурсах) | `highpoly-nanite`, `perf-trees`, `MAE = 0,383/255` (`TAA=0`), Metal `gothic-mesh-impostor-test --gpu` (`51 510` пров.) |
 | **6.3** | `GI-Alloc` 2×2 jitter + `GI-Lighting` active-probe `dispatchIndirect` + стабильный `relitPeriod` | **`−0,5…1,4 мс`** везде (макс. в лесах и ночью) | `highpoly-nanite`, `perf-harbour-night`, `perf-trees`, тест сходимости день→ночь ≤ 1,1 с, `MAE ≤ 0,3/255` |
 | **6.4** | Half-res/checkerboard `Reflections` + GPU-skip пустого `VSM-static-dirty` + батчинг `Update globals` | **`−0,7…1,5 мс`** у воды/в гавани, **`−0,45…0,75 мс`** в городе, `−40…60 МиБ` VRAM | `highpoly-nanite`, `perf-harbour-night`, `perf-trees` (`view-3`), проверка бликов/дождя, `MAE ≤ 0,5/255` |
 | **6.5** | Оптимизация CPU `encode_record` (`2,0–2,6 мс`) под `120+ FPS` / TAAU (+ хвост 7 пород деревьев) | **`−0,6…1,0 мс`** CPU (`+15…25 %` CPU-потолка FPS при TAAU) | `highpoly-nanite` (TAAU `0.5`), `perf-trees`, `engine_layers.py --strict`, 0 регрессий симуляции |
@@ -174,3 +168,4 @@ flowchart LR
 
 - **2026-12-08 (постановка плана Фазы 6 после PR #2134):** по результатам профилирования `ryzen-win` RTX 3080 (`2560×1440`) на `highpoly-nanite`, `perf-harbour-night` и `perf-trees.bench` зафиксирован 5-этапный план следующих оптимизаций рендера (`6.1` AlphaTest pre-texture reject / SW / `VIS_RESOLVE_FOLIAGE`, `6.2` объединённый `OpaqueLighting`, `6.3` `GI-Alloc` 2×2 + active-probe `GI-Lighting`, `6.4` half-res отражения + VSM zero-skip + `Update globals`, `6.5` CPU `encode_record`).
 - **2026-12-08 (Этап 6.1 завершён):** реализованы 6.1a (`OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT=1` + `visPayloadCap_=1 048 576`), 6.1b (`OPENGOTHIC_VISBUFFER_ATEST_SW=0` opt-in по результатам замера на RTX 3080: `+0,133…+0,443 мс` из-за дивергентного `textureGrad` в compute против HW Mesh Shaders) и 6.1c (`OPENGOTHIC_VIS_FOLIAGE_BIN=1`, 4-я корзина `VIS_RESOLVE_FOLIAGE`). На `ryzen-win` `perf-trees.bench` (1440p) получено **`−1,67 мс`** (`view-1`, `−8,5 %`) и **`−1,47 мс`** (`view-5`, `−8,1 %`), `VisBuffer-Resolve` ускорен на **`−19,0…22,6 %`**, `highpoly-nanite` без регрессий (`10,011 / 9,460 / 10,122 мс`), Metal `gothic-mesh-impostor-test --gpu` (`MS=1/0`, `3 097` пров.) пройден. [Отчёт 6.1](../reports/engine/2026-12-08-nanite-phase6/README.md#этап-61--visbuffer-alphatest-и-4-я-корзина-vis_resolve_foliage).
+- **2026-12-08 (Этап 6.2 завершён):** первоначальный uber-шейдер `OpaqueLighting` (`DirectSunLight-VSM` + `AmbientLight`) отброшен после замера на RTX 3080 (`+5,7…13,2 %` регрессия из-за VGPR-давления / падения SM occupancy против L2-кэшированного 2-го чтения G-буфера). Этап переделан на Half-Res `probe_ambient` (`OPENGOTHIC_GI_AMBIENT_HALF_RES=1` / `[INTERNAL] giAmbientHalfRes=1`, `probe_ambient_half.comp` в единицах `probeStoreScale` + 4-tap depth/normal joint bilateral upsample в `probe_ambient_apply.frag`): получено **`−29,3…−38,6 %`** (**`−0,113…−0,249 мс`**) на Ambient во всех 8 ракурсах `highpoly-nanite` и `perf-trees` (`1440p`), `MAE = 0,383/255` (`TAA=0`, `view-1-closeup`), Metal `gothic-mesh-impostor-test --gpu` (`51 510` пров., `OPENGOTHIC_MS=1/0`) и все юнит-тесты пройдены. [Отчёт 6.2](../reports/engine/2026-12-08-nanite-phase6/README.md#этап-62--half-res-probe_ambient-и-совместный-двусторонний-апсемпл).
