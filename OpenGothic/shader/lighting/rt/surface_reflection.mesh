@@ -20,11 +20,7 @@ out gl_MeshPerVertexEXT {
 layout(binding = 2) uniform sampler2D gbufDiffuse;
 layout(binding = 3) uniform sampler2D gbufOrm;
 
-bool isReflectiveSurface() {
-  const ivec2 size = textureSize(gbufDiffuse, 0);
-  if(any(greaterThanEqual(ivec2(gl_GlobalInvocationID.xy), size)))
-    return false;
-  const ivec2 px   = ivec2(gl_GlobalInvocationID.xy);
+bool isReflectiveSurfaceAt(ivec2 px) {
   const float hint = texelFetch(gbufDiffuse, px, 0).a;
   if(isGBufWater(hint) || isGBufHair(hint) || isGBufEye(hint) || isGBufSkin(hint) || isGBufFoliage(hint) || isGBufCrown(hint) || isGBufCloth(hint))
     return false;
@@ -35,9 +31,29 @@ bool isReflectiveSurface() {
   }
 
 void main() {
-  const vec2 size = vec2(textureSize(gbufDiffuse, 0));
-  const bool refl = isReflectiveSurface();
-  const bool any  = workgroupAny(refl);
+  const ivec2 fullSz = textureSize(gbufDiffuse, 0);
+#if defined(HALF_RES)
+  const ivec2 halfSz = (fullSz + ivec2(1)) >> 1;
+  const vec2  size   = vec2(halfSz);
+  const ivec2 hpx    = ivec2(gl_GlobalInvocationID.xy);
+  bool refl = false;
+  if(all(lessThan(hpx, halfSz))) {
+    [[unroll]]
+    for(int oy = 0; oy < 2; ++oy) {
+      [[unroll]]
+      for(int ox = 0; ox < 2; ++ox) {
+        const ivec2 px = hpx * 2 + ivec2(ox, oy);
+        if(px.x < fullSz.x && px.y < fullSz.y && isReflectiveSurfaceAt(px))
+          refl = true;
+        }
+      }
+    }
+#else
+  const vec2  size = vec2(fullSz);
+  const ivec2 px   = ivec2(gl_GlobalInvocationID.xy);
+  const bool  refl = all(lessThan(px, fullSz)) && isReflectiveSurfaceAt(px);
+#endif
+  const bool any = workgroupAny(refl);
 
   SetMeshOutputsEXT(any ? 4 : 0,
                     any ? 2 : 0);

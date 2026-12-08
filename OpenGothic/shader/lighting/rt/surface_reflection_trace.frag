@@ -45,7 +45,32 @@ layout(binding = 18) uniform sampler2D sceneDepth;
 
 #include "lighting/rt/rt_reflection.glsl"
 
-const uint FlagUseSsr = 1u << 0;
+const uint FlagUseSsr            = 1u << 0;
+const uint FlagHalfResPhaseShift = 8u;
+const uint FlagHalfResPhaseMask  = 3u << 8u;
+
+bool isReflectiveSurfaceAt(ivec2 px, out float hintOut, out vec4 ormOut, out float depthOut) {
+  hintOut = texelFetch(gbufDiffuse, px, 0).a;
+  if(isGBufWater(hintOut) || isGBufHair(hintOut) || isGBufEye(hintOut) || isGBufSkin(hintOut) ||
+     isGBufFoliage(hintOut) || isGBufCrown(hintOut) || isGBufCloth(hintOut)) {
+    ormOut   = vec4(0.0);
+    depthOut = 1.0;
+    return false;
+    }
+  ormOut = gbufOrmMaterial(texelFetch(gbufOrm, px, 0), hintOut);
+  if(ormOut.a <= 0.5) {
+    depthOut = 1.0;
+    return false;
+    }
+  const float specW = materialSpecularWeight(ormOut.g, ormOut.b);
+  const float surfW = surfaceReflWeight(ormOut.g, ormOut.b);
+  if(specW * surfW <= 0.005) {
+    depthOut = 1.0;
+    return false;
+    }
+  depthOut = texelFetch(zbuffer, px, 0).r;
+  return depthOut < 0.999995;
+  }
 
 // Spatio-temporal R2 + IGN low-discrepancy 2D sequence in [0, 1) for 1-spp VNDF sampling.
 vec2 sampleXi(ivec2 px, uint frame) {
@@ -180,26 +205,44 @@ vec3 reconstructGeomNormal(ivec2 px, ivec2 res, vec3 pC, float linZ, vec3 viewV,
   }
 
 void main() {
+  const ivec2 res = textureSize(zbuffer, 0);
+#if defined(HALF_RES)
+  const ivec2 halfCoord = ivec2(gl_FragCoord.xy);
+  const ivec2 qBase     = halfCoord * 2;
+  const uint  phase     = (push.flags & FlagHalfResPhaseMask) >> FlagHalfResPhaseShift;
+  const ivec2 p0        = ivec2(int(phase & 1u), int((phase >> 1u) & 1u));
+  const ivec2 offsets[4] = ivec2[4](
+    p0,
+    ivec2(p0.x ^ 1, p0.y),
+    ivec2(p0.x,     p0.y ^ 1),
+    ivec2(p0.x ^ 1, p0.y ^ 1)
+  );
+  ivec2 fragCoord = ivec2(0);
+  float hint      = 0.0;
+  vec4  orm       = vec4(0.0);
+  float depth     = 1.0;
+  bool  found     = false;
+  [[unroll]]
+  for(int i = 0; i < 4; ++i) {
+    const ivec2 cand = qBase + offsets[i];
+    if(cand.x < res.x && cand.y < res.y && isReflectiveSurfaceAt(cand, hint, orm, depth)) {
+      fragCoord = cand;
+      found     = true;
+      break;
+      }
+    }
+  if(!found)
+    discard;
+#else
   const ivec2 fragCoord = ivec2(gl_FragCoord.xy);
-  const float hint      = texelFetch(gbufDiffuse, fragCoord, 0).a;
-  if(isGBufWater(hint) || isGBufHair(hint) || isGBufEye(hint) || isGBufSkin(hint) || isGBufFoliage(hint) || isGBufCrown(hint) || isGBufCloth(hint))
+  float hint  = 0.0;
+  vec4  orm   = vec4(0.0);
+  float depth = 1.0;
+  if(!isReflectiveSurfaceAt(fragCoord, hint, orm, depth))
     discard;
+#endif
 
-  const vec4 orm = gbufOrmMaterial(texelFetch(gbufOrm, fragCoord, 0), hint);
-  if(orm.a <= 0.5)
-    discard;
-
-  const float specW = materialSpecularWeight(orm.g, orm.b);
-  const float surfW = surfaceReflWeight(orm.g, orm.b);
-  if(specW * surfW <= 0.005)
-    discard;
-
-  const float depth = texelFetch(zbuffer, fragCoord, 0).r;
-  if(depth >= 0.999995)
-    discard;
-
-  const ivec2 res     = textureSize(zbuffer, 0);
-  const vec2  uv      = gl_FragCoord.xy * scene.screenResInv;
+  const vec2  uv      = (vec2(fragCoord) + vec2(0.5)) * scene.screenResInv;
   const vec2  ndc     = uv * 2.0 - vec2(1.0);
   const vec4  start4  = scene.viewProjectInv * vec4(ndc.x, ndc.y, depth, 1.0);
   const vec3  start   = start4.xyz / start4.w;

@@ -12,8 +12,10 @@
 #include <string_view>
 
 #include "graphics/drawcommands.h"
+#include "graphics/globalsopt.h"
 #include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
+#include "graphics/vsmcache.h"
 #include "resources.h"
 #include "settings.h"
 
@@ -1064,6 +1066,8 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   visQueueReady_ = false;
   if(pageTableCpu_.empty())
     return;
+  if(GlobalsOpt::isProfileMarkersEnabled())
+    cmd.setDebugMarker("Globals-clusterpool");
   ++frameIndex_;
   const uint32_t totalGlobalPages = uint32_t(pageTableCpu_.size());
 
@@ -1072,13 +1076,13 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   if(feedbackWritten_[fi] && !feedbackRead_[fi].isEmpty() && feedbackReadWords_[fi] > 0u) {
     feedbackWritten_[fi] = false;
     const uint32_t readCount = std::min(totalGlobalPages, feedbackReadWords_[fi]);
-    std::vector<uint32_t> fb(readCount, 0u);
-    Resources::device().readBytes(feedbackRead_[fi], fb.data(), size_t(readCount) * sizeof(uint32_t));
+    feedbackScratch_.resize(readCount);
+    Resources::device().readBytes(feedbackRead_[fi], feedbackScratch_.data(), size_t(readCount) * sizeof(uint32_t));
 
     // Build reverse map from globalPageId -> (assetId, localPageId) only when requests exist.
     std::vector<std::pair<uint32_t, uint32_t>> requests; // (priority, globalPageId)
     for(uint32_t gid=0; gid<readCount; ++gid) {
-      const uint32_t word = fb[gid];
+      const uint32_t word = feedbackScratch_[gid];
       if(word == 0u)
         continue;
       if((word & 0x80000000u) != 0u)
@@ -1351,9 +1355,27 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     }
 
   // Clear GPU feedback priority buffer for this frame.
-  std::vector<uint32_t> zeros(totalGlobalPages, 0u);
-  cmd.setFramebuffer({});
-  uploadBuffer(cmd, pagePriorityGpu_, zeros.data(), zeros.size() * sizeof(uint32_t));
+  const auto& shaders = Shaders::inst();
+  if(GlobalsOpt::isBatchEnabled() && !shaders.visClear.isEmpty()) {
+    const size_t   alignedBytes = GlobalsOpt::alignedClearBytes(totalGlobalPages, sizeof(uint32_t));
+    const uint32_t vec4Count    = GlobalsOpt::clearVec4Count(alignedBytes);
+    auto&          device       = Resources::device();
+    if(pagePriorityGpu_.isEmpty() || pagePriorityGpu_.byteSize() < alignedBytes) {
+      Resources::recycle(std::move(pagePriorityGpu_));
+      pagePriorityGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, alignedBytes);
+      }
+    const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(device.properties().compute.maxGroups.x));
+    const uint32_t groups     = std::min((vec4Count + 63u) / 64u, maxGroupsX);
+    cmd.setFramebuffer({});
+    cmd.setBinding(0, pagePriorityGpu_);
+    cmd.setPushData(vec4Count);
+    cmd.setPipeline(shaders.visClear);
+    cmd.dispatch(groups);
+    } else {
+    std::vector<uint32_t> zeros(totalGlobalPages, 0u);
+    cmd.setFramebuffer({});
+    uploadBuffer(cmd, pagePriorityGpu_, zeros.data(), zeros.size() * sizeof(uint32_t));
+    }
 
   if(frameIndex_ == 60u || (frameIndex_ > 60u && (frameIndex_ % 300u) == 0u)) {
     Log::i("[cluster-pool] frame ", frameIndex_, " (", useBvh ? "bvh" : "flat", "): cap=",
@@ -1828,6 +1850,33 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.dispatchIndirect(visDrawIndirectGpu_, 64u);
   }
 
+uint32_t ClusterPagePool::vsmInstGroupCount(const void* ownerTag) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
+    return 0u;
+  const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
+  const bool useBvh = bvhEnabled() && !bvhNodesGpu_.isEmpty() && !ownerInstIdsGpu_.isEmpty();
+  if(useBvh) {
+    const auto it = ownerInstRanges_.find(ownerTag);
+    if(it == ownerInstRanges_.end() || it->second.count == 0u)
+      return 0u;
+    const auto& range = it->second;
+    const uint64_t leafCap = std::max<uint64_t>(bvhLeavesGpu_.byteSize() / 16u, 2097152u);
+    if(range.count > maxGroupsX || range.maxLeaves > leafCap)
+      return 0u;
+    return range.count;
+    }
+  if(pageTasksGpu_.isEmpty())
+    return 0u;
+  const auto it = ownerTaskRanges_.find(ownerTag);
+  if(it == ownerTaskRanges_.end() || it->second.count == 0u)
+    return 0u;
+  const auto& range = it->second;
+  if(range.count > maxGroupsX)
+    return 0u;
+  return range.count;
+  }
+
 void ClusterPagePool::cullVsm(const void* ownerTag,
                               Encoder<CommandBuffer>& cmd,
                               const SceneGlobals& scene,
@@ -1845,7 +1894,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
                               const Vec4& lodCamera,
                               const Vec4& lodForwardAndGuard,
                               uint32_t casterMask,
-                              uint32_t hiddenTypes) {
+                              uint32_t hiddenTypes,
+                              const StorageBuffer* vsmStaticDirtyInd) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
@@ -1915,7 +1965,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         };
     static_assert(sizeof(BvhPush) == 80);
 
-    auto runVsmTraverse = [&](uint32_t batchFirst, uint32_t batchCount) {
+    auto runVsmTraverse = [&](uint32_t batchFirst, uint32_t batchCount, bool useIndirect) {
       cmd.setFramebuffer({});
       cmd.setBinding(0, bvhIndirectGpu_);
       cmd.setBinding(1, bvhIndirectZeroGpu_);
@@ -1936,12 +1986,19 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       cmd.setBinding(11, vsmInstSliceGpu_);
       cmd.setBinding(12, vsmInstPagesGpu_);
       cmd.setPipeline(Shaders::inst().clusterBvhTraverseVsm);
-      for(uint32_t off = 0u; off < batchCount; off += maxGroupsX) {
-        const uint32_t chunk = std::min(maxGroupsX, batchCount - off);
-        push.instCount  = chunk;
-        push.instOffset = batchFirst + off;
+      if(useIndirect) {
+        push.instCount  = batchCount;
+        push.instOffset = batchFirst;
         cmd.setPushData(push);
-        cmd.dispatch(chunk, 1u, 1u);
+        cmd.dispatchIndirect(*vsmStaticDirtyInd, VsmCache::CacheDrawPagedIndOffset);
+        } else {
+        for(uint32_t off = 0u; off < batchCount; off += maxGroupsX) {
+          const uint32_t chunk = std::min(maxGroupsX, batchCount - off);
+          push.instCount  = chunk;
+          push.instOffset = batchFirst + off;
+          cmd.setPushData(push);
+          cmd.dispatch(chunk, 1u, 1u);
+          }
         }
       };
 
@@ -1973,7 +2030,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
     if(range.maxLeaves <= leafCap) {
       cmd.setFramebuffer({});
       if(!emit) {
-        runVsmTraverse(range.first, range.count);
+        runVsmTraverse(range.first, range.count, vsmStaticDirtyInd != nullptr && range.count <= maxGroupsX);
         push.instCount  = range.count;
         push.instOffset = range.first;
         bindVsmEval();
@@ -1995,7 +2052,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       uint64_t batchLeaves = 0u;
       const uint32_t rangeEnd = range.first + range.count;
       auto flushVsmBatch = [&](uint32_t bf, uint32_t bc) {
-        runVsmTraverse(bf, bc);
+        runVsmTraverse(bf, bc, false);
         push.instCount  = bc;
         push.instOffset = bf;
         bindVsmEval();
@@ -2071,12 +2128,19 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   ensureDummyBuffers();
   cmd.setBinding(14, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
-  for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
-    const uint32_t chunk = std::min(maxGroupsX, range.count - off);
-    push.taskCount  = chunk;
-    push.taskOffset = range.first + off;
+  if(vsmStaticDirtyInd != nullptr && range.count <= maxGroupsX) {
+    push.taskCount  = range.count;
+    push.taskOffset = range.first;
     cmd.setPushData(push);
-    cmd.dispatch(chunk, 1u, 1u);
+    cmd.dispatchIndirect(*vsmStaticDirtyInd, VsmCache::CacheDrawPagedIndOffset);
+    } else {
+    for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
+      const uint32_t chunk = std::min(maxGroupsX, range.count - off);
+      push.taskCount  = chunk;
+      push.taskOffset = range.first + off;
+      cmd.setPushData(push);
+      cmd.dispatch(chunk, 1u, 1u);
+      }
     }
   }
 

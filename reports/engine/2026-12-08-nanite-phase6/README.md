@@ -156,3 +156,48 @@
 - **Сходимость день→ночь (`OPENGOTHIC_GI_JUMP_RESET=0`):** в `60 FPS`-контракте (`dt = 16,67 мс`, `relitPeriod = 8u`, цикл `0,133 с`) укладывается в `<= 1,1 с`; в `30 FPS`-записи стенда (`dt = 33 мс`, `p63-gi-decay-shots`) хижина и пещера затухают до ночного равновесия за `~1,9–2,0 с` (принято пользователем в пользу защиты от просадок на `<43 FPS`).
 
 ![Паритет Stage 6.3](p63-rtgi-parity.jpg)
+
+---
+
+## Этап 6.4 — Half-res отражения, GPU-skip VSM и батчинг `Update globals`
+
+Дата: 2026-12-08. Ветка: `feat/nanite-phase6-4`.
+
+### Реализация
+- **Переключатели (`override > env > ini`):**
+  - `OPENGOTHIC_REFL_HALF_RES=0|1` / `[INTERNAL] reflectionsHalfRes=1`
+  - `OPENGOTHIC_VSM_EMPTY_SKIP=0|1` / `[INTERNAL] vsmEmptySkip=1`
+  - `OPENGOTHIC_GLOBALS_BATCH=0|1` / `[INTERNAL] globalsBatch=1`
+  - `OPENGOTHIC_GLOBALS_PROFILE_MARKERS=0|1` / `[INTERNAL] globalsProfileMarkers=0`
+- **6.4a — Half-res 2×2 вращающиеся отражения:** `SurfaceRefl-trace` и `Reflections-trace` (`-DHALF_RES` для `OPENGOTHIC_MS=1` и `=0`) рендерятся в `ceil(W/2) × ceil(H/2)` со сдвигом фазы по пер-проходным счётчикам `frame` (`TAA=0`-безопасно); `Pass 2` (`*_taa.frag`) сохраняет полноразрешённый `history[0/1]`, выполняет 4-tap depth/normal билатеральное восстановление с `resolveRepPx` без утечек через края воды/материалов и мягким blend-клэмпом на статических зеркалах (`roughness < 0.10`), а `water_reflection_apply.frag` адаптирует выборку `rayT` по `rawSz != fullSz`. Экономия на полуразрешённых `RGBA16F` `raw`-буферах `1440p`: `−21,1 МиБ` на активный проход.
+- **6.4b — GPU-skip пустого `VSM-static-dirty` и условный `copyVsmFrame`:** `vsm_omni_cache_sync.comp` (после `memoryBarrierBuffer(); barrier();`) заполняет 28-словный `vsm.cacheDraw` indirect-буфер; при `dirty == 0` `vsmVisibilityPass`, `vsmCullMeshlets` и однобатчевый `ClusterPagePool::cullVsm` (BVH и flat `OPENGOTHIC_CLUSTER_BVH=0`) выполняются нулевыми группами, `vsmPackDraw0` безусловно сбрасывает `vsmIndirectCmd`, а оба вызова `copyVsmFrame` ограничены `settings.vsmStatsFrames`.
+- **6.4c — Батчинг и профилирование `Update globals`:** `copy_globals.comp` объединяет 5 `copyBuf`-диспатчей `uboGlobal[0..4]` в один 5-видовой compute; в `ClusterPagePool::prepareFrame` убран ежекадровый CPU zero-upload `pagePriorityGpu_` через PCIe в пользу GPU `visClear` (плюс переиспользование `feedbackScratch_`); в `DrawCommands::commit` выделяется один общий `staging`-буфер на все виды; добавлены опциональные маркеры `Globals-{ubo,lights,clusters,instances,drawcmd,buckets,clusterpool,visibility0}`.
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `=0`)
+- `gothic-mesh-impostor-test --gpu` (`71 616` проверок — **PASS** при `MS=1` и `=0`): вода `65×33 → 33×17` `mae = 0,022/255`, PBR `SurfaceRefl` (`r=0.05` & `0.25`) `mae = 0,275/255`, VSM `empty->0 / miss->non-zero / hit->0` + `0`-group `dispatchIndirect`, `copy_globals.comp` 0-bit parity × 5 UBO + `visClear` (`n=13`).
+- Эмпирические граничные пробы Challenger (`MS=1/0`, `1×1`, `65×33` 4-phase shoreline, mirror `r=0.05`, VSM `BVH=1/0` + multi-chunk, canary `visClear` на `1`/`13`/`65537`) — **PASS**.
+- `gothic-vsm-grid-test` (`79 159` пров.), `gothic-cluster-lod-test`, `gothic-island-content-test` (`42 588`), `gothic-island-program-test` (`835`) — **PASS**.
+
+#### 2. `ryzen-win` RTX 3080 Vulkan (`2560×1440` натив, `off` vs `on`)
+
+| Сцена и ракурс (`1440p` натив) | `SurfaceRefl` (trace+taa) | `Reflections` (trace+taa) | `VSM-static-dirty` | `Update globals` | GPU P50 (`off → on`) |
+|---|---:|---:|---:|---:|---|
+| `highpoly-nanite` `view-1-closeup` | `0,149 → 0,116 мс` (`trace −41,9 %`) | `0,141 → 0,093 мс` (`trace −69,0 %`) | `0,036 → 0,030 мс` (`−17,1 %`) | `0,141 → 0,125 мс` (`−11,6 %`) | `9,339 → 9,409 мс` (`62,4→75,9 °C`) |
+| `highpoly-nanite` `view-2-flythrough` | `0,189 → 0,165 мс` (`trace −31,2 %`) | `0,213 → 0,140 мс` (`trace −56,5 %`) | `0,171 → 0,176 мс` (движ.) | `0,281 → 0,287 мс` | `8,912 → 8,925 мс` |
+| `highpoly-nanite` `view-3-dense-city` | `0,149 → 0,115 мс` (`trace −43,2 %`) | `0,300 → 0,186 мс` (`trace −57,9 %`) | `0,217 → 0,222 мс` | `0,231 → 0,250 мс` | `9,342 → 9,315 мс` (`−0,027 мс`) |
+| `perf-harbour-night` `view-1` | `0,148 → 0,113 мс` (`trace −43,8 %`) | `0,141 → 0,091 мс` (`trace −70,4 %`) | `0,036 → 0,029 мс` (`−20,0 %`) | `0,051 → 0,044 мс` (`−14,0 %`) | `5,474 → 5,394 мс` (`−0,080 мс`) |
+| `perf-harbour-night` `view-2` | `0,148 → 0,113 мс` (`trace −45,9 %`) | `0,141 → 0,091 мс` (`trace −70,4 %`) | `0,036 → 0,029 мс` (`−20,0 %`) | `0,060 → 0,053 мс` (`−11,9 %`) | `5,820 → 5,822 мс` |
+| `perf-harbour-night` `view-3` | `0,149 → 0,114 мс` (`trace −44,6 %`) | `0,143 → 0,091 мс` (`trace −70,8 %`) | `0,036 → 0,030 мс` (`−17,1 %`) | `0,210 → 0,200 мс` (`−4,9 %`) | `5,917 → 5,839 мс` (`−0,078 мс`) |
+| `perf-harbour-night` `view-4` | `0,149 → 0,113 мс` (`trace −44,6 %`) | `0,143 → 0,091 мс` (`trace −70,8 %`) | `0,036 → 0,030 мс` (`−17,1 %`) | `0,110 → 0,099 мс` (`−9,3 %`) | `6,711 → 6,862 мс` |
+| `perf-trees` `view-1` | `0,159 → 0,112 мс` (`trace −58,2 %`) | `0,151 → 0,099 мс` (`trace −69,7 %`) | `0,161 → 0,168 мс` | `0,084 → 0,074 мс` (`−12,2 %`) | `18,006 → 18,289 мс` |
+| `perf-trees` `view-2` | `0,316 → 0,263 мс` (`trace −36,4 %`) | `0,451 → 0,264 мс` (`trace −55,4 %`) | `0,209 → 0,212 мс` | `0,089 → 0,077 мс` (`−13,8 %`) | `13,086 → 12,986 мс` (`−0,100 мс`) |
+| **`perf-trees` `view-3` (вода)** | `0,724 → 0,517 мс` (`trace −47,3 %`) | **`1,171 → 0,548 мс` (`trace −63,3 %`)** | `0,038 → 0,031 мс` (`−18,9 %`) | `0,103 → 0,098 мс` (`−5,0 %`) | **`15,858 → 15,084 мс` (`−0,773 мс`, `−4,9 %`)** |
+| `perf-trees` `view-4` (`300 м`) | `0,199 → 0,177 мс` (`trace −28,0 %`) | `0,229 → 0,171 мс` (`trace −37,7 %`) | `0,171 → 0,174 мс` | `0,139 → 0,133 мс` (`−4,4 %`) | `7,277 → 7,178 мс` (`−0,099 мс`) |
+| `perf-trees` `view-5` | `0,166 → 0,118 мс` (`trace −57,8 %`) | `0,159 → 0,104 мс` (`trace −71,2 %`) | `0,203 → 0,202 мс` | `0,133 → 0,126 мс` (`−5,4 %`) | `16,606 → 16,776 мс` |
+
+- **Профиль подмаркеров `Update globals` (`p64-det-on`, `OPENGOTHIC_GLOBALS_PROFILE_MARKERS=1`):** `Globals-ubo = 0,0031 мс` (`mean 0,0034 мс`), `Globals-clusters = 0,0051 мс`, `Globals-lights = 0,0215 мс`, `Globals-clusterpool = 0,0000 мс` med (`mean 0,0048 мс`), `Globals-drawcmd`/`buckets` `< 0,001 мс`, `Globals-instances = 0,0000 мс` med (`mean 0,0619 мс`).
+- **Детерминированный паритет `TAA=0` (`highpoly-shots-det.bench`, `view-1-closeup`):** **`MAE = 0,114/255`** (`<= 0,5/255`), 99-й перцентиль `3/255`; на воде и листве `perf-trees/near-30` нулевой ореол на береговой линии и отсутствие мерцания зеркальных бликов.
+
+![Паритет Stage 6.4](p64-stage64-parity.jpg)

@@ -18,25 +18,42 @@ out gl_MeshPerVertexEXT {
 
 layout(binding = 2) uniform sampler2D gbufDiffuse;
 
-bool isWater() {
-  const ivec2 size = textureSize(gbufDiffuse,0);
-  if(any(greaterThanEqual(gl_GlobalInvocationID.xy,size)))
-    return false;
-  const vec4 diff  = texelFetch(gbufDiffuse, ivec2(gl_GlobalInvocationID.xy), 0);
+bool isWaterAt(ivec2 px) {
+  const vec4 diff = texelFetch(gbufDiffuse, px, 0);
   return isGBufWater(diff.a);
   }
 
 void main() {
-  const vec2 size  = textureSize(gbufDiffuse,0);
-  const bool water = isWater();
-  const bool any   = workgroupAny(water);
+  const ivec2 fullSz = textureSize(gbufDiffuse, 0);
+#if defined(HALF_RES)
+  const ivec2 halfSz = (fullSz + ivec2(1)) >> 1;
+  const vec2  size   = vec2(halfSz);
+  const ivec2 hpx    = ivec2(gl_GlobalInvocationID.xy);
+  bool water = false;
+  if(all(lessThan(hpx, halfSz))) {
+    [[unroll]]
+    for(int oy = 0; oy < 2; ++oy) {
+      [[unroll]]
+      for(int ox = 0; ox < 2; ++ox) {
+        const ivec2 px = hpx * 2 + ivec2(ox, oy);
+        if(px.x < fullSz.x && px.y < fullSz.y && isWaterAt(px))
+          water = true;
+        }
+      }
+    }
+#else
+  const vec2  size  = vec2(fullSz);
+  const ivec2 px    = ivec2(gl_GlobalInvocationID.xy);
+  const bool  water = all(lessThan(px, fullSz)) && isWaterAt(px);
+#endif
+  const bool any = workgroupAny(water);
 
   SetMeshOutputsEXT(any ? 4 : 0,
                     any ? 2 : 0);
 
   if(any && gl_LocalInvocationID.xy==uvec2(0)) {
-    const vec2 tsize = 2.0*(gl_WorkGroupSize.xy)/size;
-    const vec2 at    = 2.0*(gl_GlobalInvocationID.xy/size) - vec2(1);
+    const vec2 tsize = 2.0*vec2(gl_WorkGroupSize.xy)/size;
+    const vec2 at    = 2.0*(vec2(gl_GlobalInvocationID.xy)/size) - vec2(1);
 
     gl_MeshVerticesEXT[0].gl_Position = vec4(vec2(      0,       0) + at, 0, 1);
     gl_MeshVerticesEXT[1].gl_Position = vec4(vec2(tsize.x,       0) + at, 0, 1);

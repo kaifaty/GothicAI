@@ -66,20 +66,32 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   if(!hasRt || !hasActiveOrm() ||
      (mode!=Reflections::Mode::Rt && mode!=Reflections::Mode::Hybrid)) {
     surfaceRefl.valid = false;
+    surfaceRefl.frame = 0;
     return;
     }
 
   const bool useGi = settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
                      !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
                      !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
-  const RenderPipeline& tracePso = useGi ? shaders.surfaceReflectionRT : shaders.surfaceReflectionRTNoGi;
+  const RenderPipeline& fullTracePso = useGi ? shaders.surfaceReflectionRT     : shaders.surfaceReflectionRTNoGi;
+  const RenderPipeline& halfTracePso = useGi ? shaders.surfaceReflectionRTHalf : shaders.surfaceReflectionRTNoGiHalf;
+  const bool            halfRes      = Reflections::isHalfResEnabled(settings.reflectionsHalfRes) && !halfTracePso.isEmpty();
+  const RenderPipeline& tracePso     = halfRes ? halfTracePso : fullTracePso;
 
   const auto& gDiff  = activeGbufDiffuse();
   const auto& gNorm  = activeGbufNormal();
   const auto& gOrm   = activeGbufOrm();
   const Size  sz     = gDiff.size();
-  const bool resized = surfaceRefl.history[0].size()!=sz || surfaceRefl.history[1].size()!=sz;
-  auto  rawSlot = transientPool.acquire(TextureFormat::RGBA16F, sz, "surfaceRefl.raw");
+  const auto  hs     = Reflections::halfResolution(uint32_t(sz.w), uint32_t(sz.h));
+  const Size  rawSz  = halfRes ? Size(int(hs.w), int(hs.h)) : sz;
+  const bool  resized = surfaceRefl.history[0].size()!=sz || surfaceRefl.history[1].size()!=sz;
+  const bool  resetHist = !surfaceRefl.valid || resized || !camHistory.continuous ||
+                          surfaceRefl.lastMode!=int32_t(mode) || surfaceRefl.lastHalfRes!=halfRes;
+  if(resetHist)
+    surfaceRefl.frame = 0;
+  const uint32_t phase = surfaceRefl.frame & 3u;
+
+  auto  rawSlot = transientPool.acquire(TextureFormat::RGBA16F, rawSz, "surfaceRefl.raw");
   auto& raw     = rawSlot.attachment();
   auto& hist0   = usesAttachment(surfaceRefl.history[0], TextureFormat::RGBA16F, sz);
   auto& hist1   = usesAttachment(surfaceRefl.history[1], TextureFormat::RGBA16F, sz);
@@ -87,7 +99,8 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
 
   // Pass 1: tiled 1-spp GGX VNDF reflection trace -> vec4(radiancePostExp, rayT_cm).
   Reflections::Push push = {};
-  push.flags = (mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u;
+  push.flags = ((mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u)
+             | (halfRes ? ((phase & 3u) << Reflections::FlagHalfResPhaseShift) : 0u);
   cmd.setFramebuffer({{raw, Vec4(0,0,0,0), Tempest::Preserve}});
   cmd.setDebugMarker("SurfaceRefl-trace");
   cmd.setPushData(push);
@@ -114,7 +127,7 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   cmd.setBinding(18, sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPipeline(tracePso);
   if(Shaders::options().doMeshShading)
-    cmd.dispatchMeshThreads(sz);
+    cmd.dispatchMeshThreads(rawSz);
   else
     cmd.draw(nullptr, 0, 3);
 
@@ -124,16 +137,17 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
     uint32_t  reset     = 0;
     float     maxWeight = 16.f;
     } taaPush;
-  const bool resetHist = !surfaceRefl.valid || resized || !camHistory.continuous || surfaceRefl.lastMode!=int32_t(mode);
   if(resetHist) {
     taaPush.reproject = Matrix4x4::mkIdentity();
-    taaPush.reset     = 1;
+    taaPush.reset     = 1u;
     } else {
     taaPush.reproject = taa.active
         ? (taa.valid ? taa.reproject : Matrix4x4::mkIdentity())
         : Taa::reprojection(camHistory.cur, camHistory.prev, Matrix4x4::mkIdentity());
     taaPush.reset     = (taa.active && !taa.valid) ? 1u : 0u;
     }
+  if(halfRes)
+    taaPush.reset |= 2u | ((phase & 3u) << 2u);
 
   auto& nextHist = surfaceRefl.history[surfaceRefl.cur];
   auto& prevHist = surfaceRefl.history[surfaceRefl.cur^1];
@@ -174,9 +188,11 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   else
     cmd.draw(nullptr, 0, 3);
 
-  surfaceRefl.cur     ^= 1;
-  surfaceRefl.valid    = true;
-  surfaceRefl.lastMode = int32_t(mode);
+  surfaceRefl.cur         ^= 1;
+  surfaceRefl.valid        = true;
+  surfaceRefl.lastMode     = int32_t(mode);
+  surfaceRefl.lastHalfRes  = halfRes;
+  surfaceRefl.frame++;
   }
 
 void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
@@ -194,17 +210,35 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
                           !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
   const bool  useRt     = wantRt && hasRt;
 
-  const RenderPipeline* pso = &shaders.waterReflection;
-  if(useGi)
-    pso = &shaders.waterReflectionRT;
-  else if(useRt)
-    pso = &shaders.waterReflectionRTNoGi;
-  else if(mode==Reflections::Mode::Ssr || wantRt)
-    pso = &shaders.waterReflectionSSR;
+  const RenderPipeline* fullPso = &shaders.waterReflection;
+  const RenderPipeline* halfPso = &shaders.waterReflectionHalf;
+  if(useGi) {
+    fullPso = &shaders.waterReflectionRT;
+    halfPso = &shaders.waterReflectionRTHalf;
+    }
+  else if(useRt) {
+    fullPso = &shaders.waterReflectionRTNoGi;
+    halfPso = &shaders.waterReflectionRTNoGiHalf;
+    }
+  else if(mode==Reflections::Mode::Ssr || wantRt) {
+    fullPso = &shaders.waterReflectionSSR;
+    halfPso = &shaders.waterReflectionSSRHalf;
+    }
 
-  const Size sz = gbufDiffuse.size();
+  const bool            halfRes = Reflections::isHalfResEnabled(settings.reflectionsHalfRes) && !halfPso->isEmpty();
+  const RenderPipeline* pso     = halfRes ? halfPso : fullPso;
+
+  const Size sz      = gbufDiffuse.size();
+  const auto hs      = Reflections::halfResolution(uint32_t(sz.w), uint32_t(sz.h));
+  const Size rawSz   = halfRes ? Size(int(hs.w), int(hs.h)) : sz;
   const bool resized = waterRefl.history[0].size()!=sz || waterRefl.history[1].size()!=sz;
-  auto  rawSlot  = transientPool.acquire(TextureFormat::RGBA16F, sz, "waterRefl.raw");
+  const bool resetHist = !waterRefl.valid || resized || !camHistory.continuous ||
+                         waterRefl.lastMode!=int32_t(mode) || waterRefl.lastHalfRes!=halfRes;
+  if(resetHist)
+    waterRefl.frame = 0;
+  const uint32_t phase = waterRefl.frame & 3u;
+
+  auto  rawSlot  = transientPool.acquire(TextureFormat::RGBA16F, rawSz, "waterRefl.raw");
   auto  mip1Slot = transientPool.acquire(TextureFormat::RGBA16F, Size(std::max(sz.w/2, 1), std::max(sz.h/2, 1)), "waterRefl.mip1");
   auto  mip2Slot = transientPool.acquire(TextureFormat::RGBA16F, Size(std::max(sz.w/4, 1), std::max(sz.h/4, 1)), "waterRefl.mip2");
   auto& raw   = rawSlot.attachment();
@@ -224,10 +258,13 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
   cmd.setBinding(4,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(5,  sceneDepth,  Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(12, sky.viewCldLut, sky.sampler);
-  if(useRt) {
+  if(useRt || halfRes) {
     Reflections::Push push = {};
-    push.flags = (mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u;
+    push.flags = ((useRt && mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u)
+               | (halfRes ? ((phase & 3u) << Reflections::FlagHalfResPhaseShift) : 0u);
     cmd.setPushData(push);
+    }
+  if(useRt) {
     cmd.setBinding(6,  scene.rtScene.tlas);
     cmd.setBinding(7,  Sampler::bilinear());
     cmd.setBinding(8,  scene.rtScene.textures());
@@ -244,7 +281,7 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
     }
   cmd.setPipeline(*pso);
   if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(sz);
+    cmd.dispatchMeshThreads(rawSz);
     } else {
     cmd.draw(nullptr, 0, 3);
     }
@@ -255,16 +292,17 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
     uint32_t  reset     = 0;
     float     maxWeight = 16.f;
     } taaPush;
-  const bool resetHist = !waterRefl.valid || resized || !camHistory.continuous || waterRefl.lastMode!=int32_t(mode);
   if(resetHist) {
     taaPush.reproject = Matrix4x4::mkIdentity();
-    taaPush.reset     = 1;
+    taaPush.reset     = 1u;
     } else {
     taaPush.reproject = taa.active
         ? (taa.valid ? taa.reproject : Matrix4x4::mkIdentity())
         : Taa::reprojection(camHistory.cur, camHistory.prev, Matrix4x4::mkIdentity());
     taaPush.reset     = (taa.active && !taa.valid) ? 1u : 0u;
     }
+  if(halfRes)
+    taaPush.reset |= 2u | ((phase & 3u) << 2u);
 
   auto& nextHist = waterRefl.history[waterRefl.cur];
   auto& prevHist = waterRefl.history[waterRefl.cur^1];
@@ -313,9 +351,11 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
     cmd.draw(nullptr, 0, 3);
     }
 
-  waterRefl.cur     ^= 1;
-  waterRefl.valid    = true;
-  waterRefl.lastMode = int32_t(mode);
+  waterRefl.cur         ^= 1;
+  waterRefl.valid        = true;
+  waterRefl.lastMode     = int32_t(mode);
+  waterRefl.lastHalfRes  = halfRes;
+  waterRefl.frame++;
   }
 
 void Renderer::drawUnderwater(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
