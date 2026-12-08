@@ -8,6 +8,8 @@
 #include <span>
 #include <vector>
 
+namespace ClusterVoxels { struct VoxelCluster; }
+
 namespace ClusterPages {
 
 constexpr uint32_t PageSizeBytes  = 65536u;
@@ -19,9 +21,11 @@ constexpr uint32_t BvhLeafBit     = 0x80000000u;
 constexpr uint32_t PageFlagRoot            = 1u;
 constexpr uint32_t PageFlagSmoothNormals   = 2u;
 constexpr uint32_t PageFlagTreeSkin        = 4u;
+constexpr uint32_t PageFlagVoxels          = 8u;
 constexpr uint32_t ClusterFlagGreyRgb      = 1u;
 constexpr uint32_t ClusterFlagSmoothNormal = 2u;
 constexpr uint32_t ClusterFlagTreeSkin     = 4u;
+constexpr uint32_t ClusterFlagVoxel        = 8u;
 constexpr uint32_t MaxLeafClusters         = 8u;
 constexpr uint32_t MaxTreeBones            = 4096u; // 12-bit bone indices in ClusterFlagTreeSkin
 
@@ -166,10 +170,12 @@ struct BuildOptions {
   std::span<const float>             vertexWindPadCm           = {};
   // Optional per-material conservative wind travel in cm (indexed by Cluster::material).
   std::span<const float>             materialWindPadCm         = {};
-  // Optional bone rig stored on the resulting Asset (for .clod v4 skinned wind trees).
+  // Optional bone rig stored on the resulting Asset (for .clod v4/v5 skinned wind trees).
   std::span<const TreeBone>          rigBones                  = {};
   float                              rigHeightCm               = 0.f;
   float                              rigMaxWindTravelCm        = 0.f;
+  // Optional Nanite Voxel clusters appended after triangle clusters (for .clod v5 trees).
+  std::span<const ClusterVoxels::VoxelCluster> voxelClusters = {};
   };
 
 // Self-contained paged cluster hierarchy + 4-way BVH for one mesh or world chunk.
@@ -189,6 +195,12 @@ struct Asset {
 
   bool empty() const { return pages.empty(); }
   bool hasTreeRig() const { return !rigBones.empty(); }
+  bool hasVoxels() const {
+    for(const auto& p : pages)
+      if((p.flags & PageFlagVoxels) != 0u)
+        return true;
+    return false;
+    }
   size_t pageByteSize() const { return pageBlob.size(); }
   size_t totalByteSize() const {
     return groups.size() * sizeof(ClusterLod::Group) +
@@ -262,6 +274,7 @@ struct DecodedCluster {
   std::vector<ClusterLod::Skin>   skin;          // populated when ClusterFlagTreeSkin is set
   std::vector<uint8_t>            indices;
   uint32_t                        globalClusterIndex = 0;
+  bool                            isVoxel            = false;
   };
 
 bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterIndex, DecodedCluster& out);

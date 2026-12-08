@@ -14,8 +14,10 @@ using Graph = ClusterLod::Graph;
 constexpr uint32_t LegacyVersion  = 2;
 constexpr uint32_t CurrentVersion = 3;
 constexpr uint32_t SkinnedVersion = 4; // v3 + optional tree wind bone rig & offline wind bounds
+constexpr uint32_t VoxelVersion   = 5; // v4 + ClusterFlagVoxel 4x4x4 Nanite Voxel brick clusters
 
 constexpr uint32_t PagedFlagOfflineWindBounds = 1u;
+constexpr uint32_t PagedFlagVoxels            = 2u;
 
 bool alphaTest(const asset::Material& material);
 bool locked(const asset::Material& material, bool twoSided);
@@ -60,6 +62,7 @@ struct PagedMetadata {
 
   bool hasTreeRig() const { return !rigBones.empty(); }
   bool hasOfflineWindBounds() const { return (headerFlags & PagedFlagOfflineWindBounds) != 0u || !rigBones.empty(); }
+  bool hasVoxels() const { return (headerFlags & PagedFlagVoxels) != 0u; }
   };
 
 // Reads a v3 .clod directly into ClusterPages::Asset (or upgrades a v2 .clod in memory).

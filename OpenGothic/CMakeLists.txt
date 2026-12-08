@@ -119,7 +119,8 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
 endforeach()
 list(REMOVE_ITEM OPENGOTHIC_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterlod.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterpages.cpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterpages.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clustervoxels.cpp")
 list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/npchelperdefinitions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/asset/npchelperdefinitions.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npchelperdefinitions.cpp")
 list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/fightdefinitiondata.cpp"
@@ -313,13 +314,21 @@ endif()
 add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL
   tests/cluster_lod_test.cpp
   common/graphics/mesh/clusterlod.cpp
-  common/graphics/mesh/clusterpages.cpp)
+  common/graphics/mesh/clusterpages.cpp
+  common/graphics/mesh/clustervoxels.cpp)
 target_include_directories(gothic-cluster-lod-test PRIVATE common)
 target_link_libraries(gothic-cluster-lod-test PRIVATE meshoptimizer)
 target_compile_definitions(gothic-cluster-lod-test PRIVATE
   meshopt_simplifyWithAbsoluteAttributes=clusterLodTestSimplifyWithAbsoluteAttributes)
 if(NOT MSVC)
   target_compile_options(gothic-cluster-lod-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+endif()
+add_executable(gothic-cluster-voxels-test EXCLUDE_FROM_ALL
+  tests/cluster_voxels_test.cpp)
+target_include_directories(gothic-cluster-voxels-test PRIVATE common)
+target_link_libraries(gothic-cluster-voxels-test PRIVATE gothic-cluster-lod gothic-base-runtime)
+if(NOT MSVC)
+  target_compile_options(gothic-cluster-voxels-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
 # Only import tools and explicit comparison contracts link Daedalus.
 add_subdirectory(common/daedalus EXCLUDE_FROM_ALL)
