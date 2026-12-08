@@ -59,7 +59,7 @@
 
 - Перегенерированы 5 ранее отмеченных трав (`ITPL_DEX_HERB_01`, `ITPL_FORESTBERRY`, `ITPL_MUSHROOM_01`, `ITPL_PLANEBERRY`, `ITPL_SWAMPHERB`) с градиентной вырезкой `cutout_ref.py`, очисткой висящих осколков (`clean_floating_shards`) и точной посадкой пивота `min_y_m` (PR #2127).
 - Все 19 трав перепечены через автономный GPU-пекарь `bake_vob_pbr.py` (1024×1024 PBR с реальным каналом `roughness`) и установлены в `~/.local/share/gothic-ai/content/`.
-- Проверены живым прогоном `NEWWORLD.ZEN` (`itpl_fix5_ingame`): 0 ошибок в `game.log`, статус в манифесте — `installed_under_review` до итоговой визуальной приёмки пользователем.
+- Проверены живым прогоном `NEWWORLD.ZEN` (`itpl_fix5_ingame`): 0 ошибок в `game.log`, приняты пользователем 2026-12-08 (`accepted`).
 
 ### 2. Архитектурная, свисающая и грибная растительность (`flora-vines-and-mushrooms`, 10 визуалов, 1 168 инстансов)
 
@@ -67,4 +67,4 @@
 - **Свисающий плющ (`OWN_FLORA_HANG_IVY.TGA`, 1024 PBR, `foliage.anchor = auto`):** `NW_NATURE_HANGPLANTS_01` (8 876 tris), `NW_NATURE_HANGPLANTS_02` (10 910 tris) — 3D-сплайны из оригинальных GLB с деревянистыми побегами и объёмными 5-лопастными листьями.
 - **Лианы и пещерные корни (`OWN_FLORA_LIANA_BARK.TGA`, 1024 PBR):** `NW_NATURE_LIANA_01_87P` (3 312 tris), `NW_NATURE_LIANA_01_400P` (3 664 tris), `NW_NATURE_SMALL_ROOTS_30P` (2 044 tris) — двухжильные плетёные лианы 1:1 по путям оригинала и трёхуровневые узловатые пещерные корни.
 - **Декоративные грибные кластеры (`OWN_FLORA_OW_MUSHROOM_V1.TGA`, `OWN_FLORA_OW_MUSHROOM_V2.TGA`, 1024 PBR):** `OW_MUSHROOM_V1` (16 лесных грибов, 21 664 tris / 26 064 verts — в пределах 16-битного лимита MRM 65 535 вершин) и `OW_MUSHROOM_V2` (14 конических пещерных грибов `TRELLIS.2 1024_cascade → Direct3D-V3 1024³ → bake_vob_pbr.py`, 14 826 tris / 14 098 verts) по точным 3D-позициям, высотам и наклонам оригинала.
-- Установлены в `~/.local/share/gothic-ai/content/` (25 файлов: 10 GLB + 15 DDS) и проверены живыми прогонами `NEWWORLD.ZEN` (`vines_mush_ingame_v2`, `vines_mush_ingame_v3`, 0 ошибок в `game.log`). Статус в манифесте — `installed_under_review` до приёмки пользователем.
+- Установлены в `~/.local/share/gothic-ai/content/` (25 файлов: 10 GLB + 15 DDS) и проверены живыми прогонами `NEWWORLD.ZEN` (`vines_mush_ingame_v2`, `vines_mush_ingame_v3`, 0 ошибок в `game.log`). Приняты пользователем 2026-12-08 (`accepted`).

@@ -1593,12 +1593,12 @@
       }
     },
     "pickable-herbs": {
-      "decision": "installed_under_review",
+      "decision": "accepted",
       "evidence": [
         "docs/flora-pipeline.md",
         "reports/content/2026-12-07-flora-pipeline/README.md:58"
       ],
-      "note": "Nineteen pickable items. Five previously flagged variants were rebuilt with gradient cutout, shard cleanup and exact ground pivot, and all nineteen were re-baked with real roughness via bake_vob_pbr.py (PR #2127) and verified live in NEWWORLD.ZEN. Kept as installed_under_review pending final user visual signoff.",
+      "note": "Nineteen pickable items. Five previously flagged variants were rebuilt with gradient cutout, shard cleanup and exact ground pivot, and all nineteen were re-baked with real roughness via bake_vob_pbr.py (PR #2127), verified live in NEWWORLD.ZEN and accepted by user on 2026-12-08.",
       "files": {
         "materials/flora-itpl-beet/albedo.dds": ["8fd38728c8777c8103467dd8f91ce5b07d587d7571e51658311b1217b3d01d9f", 699192],
         "materials/flora-itpl-beet/normal.dds": ["56b5adf4968a57eb9f44e02dafff1ca1a0244c97cf725f76f9b3767e96df9dcc", 1398256],
@@ -1697,40 +1697,15 @@
         "ITPL_SWAMPHERB",
         "ITPL_TEMP_HERB",
         "ITPL_WEED"
-      ],
-      "keep_despite_critic_flag": [
-        "ITPL_MANA_HERB_02",
-        "ITPL_MANA_HERB_03",
-        "ITPL_STRENGTH_HERB_01"
-      ],
-      "remaining_for_visual_signoff": [
-        "ITPL_BEET",
-        "ITPL_BLUEPLANT",
-        "ITPL_HEALTH_HERB_01",
-        "ITPL_HEALTH_HERB_02",
-        "ITPL_HEALTH_HERB_03",
-        "ITPL_MANA_HERB_01",
-        "ITPL_MUSHROOM_02",
-        "ITPL_PERM_HERB",
-        "ITPL_SPEED_HERB_01",
-        "ITPL_TEMP_HERB",
-        "ITPL_WEED"
-      ],
-      "reworked_installed_for_review": [
-        "ITPL_DEX_HERB_01",
-        "ITPL_FORESTBERRY",
-        "ITPL_MUSHROOM_01",
-        "ITPL_PLANEBERRY",
-        "ITPL_SWAMPHERB"
       ]
     },
     "flora-vines-and-mushrooms": {
-      "decision": "installed_under_review",
+      "decision": "accepted",
       "evidence": [
         "docs/flora-pipeline.md",
         "reports/content/2026-12-07-flora-pipeline/README.md:64"
       ],
-      "note": "Ten non-tree architectural, draping and mushroom-cluster meshes (1,168 placements across all four worlds) with five 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors. Recorded as installed_under_review pending user acceptance.",
+      "note": "Ten non-tree architectural, draping and mushroom-cluster meshes (1,168 placements across all four worlds) with five 1024x1024 PBR material sets, verified live in NEWWORLD.ZEN with zero game.log errors and accepted by user on 2026-12-08.",
       "files": {
         "materials/flora-hang-ivy/albedo.dds": ["bf0b49a3bbf5723858431727f76834a2f5243c93335c9b934aa512a73268a0f7", 699192],
         "materials/flora-hang-ivy/normal.dds": ["730fd15b1c6f507dd30d020515a07db9b5525e26698d7e556011733fd13c2633", 1398256],
@@ -9531,9 +9506,9 @@
   "selection_notes": {
     "crop_fields": "crop-fields-1 is installed and approved. The later working-38 / crop-fields-4 was a parallel candidate; it is outside the installed snapshot.",
     "release": "File pins describe the internal working installation. See docs/content-delivery.md for publication classes, required licences and world deltas.",
-    "herbs": "On 2026-12-07 the user requested generation and evaluation of the nineteen pickable herbs and approved rebuilding five problem variants while keeping three critic-flagged variants. The rebuilt five and roughness-refreshed nineteen are installed and verified live in NEWWORLD.ZEN; formal release signoff remains open. Track the ten grass-field species separately.",
+    "herbs": "On 2026-12-08 the user accepted all nineteen rebuilt/re-baked pickable herbs. Track the ten grass-field species separately.",
     "snapshot_update": "Preserve an installed candidate as such. On acceptance or replacement, update its decision evidence, file pins, shared indexes and affected geometry coverage in the same change. Content IDs shared by several NPCs identify one underlying geometry.",
     "world_coverage": "World chunks are counted separately from standalone models. Placement edits describe explicit visual substitutions and removals, not a pass over individual triangles, runtime spawns, or a guarantee that an asset is visible during a particular playthrough.",
-    "flora_vines_and_mushrooms": "On 2026-12-07/08 the user requested moving to the next non-tree vegetation batch (ten meshes: three sideplants, two hanging ivy plants, two lianas, small cave roots and two mushroom clusters). All ten are installed and verified live in NEWWORLD.ZEN; formal release signoff remains open."
+    "flora_vines_and_mushrooms": "On 2026-12-08 the user accepted all ten architectural, draping and mushroom-cluster meshes."
   }
 }
