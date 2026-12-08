@@ -236,4 +236,4 @@ async def test_a_deal_points_to_what_it_keeps_in_its_chest(tmp_path):
     finally:
         await cm.__aexit__(None, None, None)
     assert gives is None
-    assert "Короткий лук (ITRW_BOW_L_01) ×1 лежит у тебя в сундуке: сначала достань (инструмент chest)" in why
+    assert "Your chest holds Короткий лук (ITRW_BOW_L_01) ×1. Retrieve it with chest" in why

@@ -152,13 +152,26 @@ bool ModStateStore::setQuestStatus(std::string_view questId, QuestStatus status,
   return true;
   }
 
+std::string ModStateStore::normalizeFactionKey(std::string_view factionId) {
+  static constexpr std::string_view kLegacyPrefix = "gothic:";
+  if(factionId.size() > kLegacyPrefix.size() &&
+     factionId.compare(0, kLegacyPrefix.size(), kLegacyPrefix) == 0) {
+    return "base_gothic:" + std::string(factionId.substr(kLegacyPrefix.size()));
+    }
+  return std::string(factionId);
+  }
+
 int32_t ModStateStore::reputation(std::string_view factionId) const {
-  auto it = reputationByFaction.find(factionId);
+  const std::string key = normalizeFactionKey(factionId);
+  auto it = reputationByFaction.find(key);
+  if(it != reputationByFaction.end())
+    return it->second;
+  it = reputationByFaction.find(factionId);
   return it != reputationByFaction.end() ? it->second : 0;
   }
 
 int32_t ModStateStore::modifyReputation(const std::string& factionId, int32_t delta) {
-  auto& val = reputationByFaction[factionId];
+  auto& val = reputationByFaction[normalizeFactionKey(factionId)];
   val += delta;
   return val;
   }
@@ -357,8 +370,10 @@ bool ModStateStore::deserializeReputationJson(std::string_view jsonText, std::st
     }
   reputationByFaction.clear();
   for(auto m = doc.MemberBegin(); m != doc.MemberEnd(); ++m) {
-    if(m->value.IsInt())
-      reputationByFaction.emplace(std::string(m->name.GetString(), m->name.GetStringLength()), m->value.GetInt());
+    if(m->value.IsInt()) {
+      const std::string key = normalizeFactionKey(std::string_view(m->name.GetString(), m->name.GetStringLength()));
+      reputationByFaction[key] += m->value.GetInt();
+      }
     }
   return true;
   }

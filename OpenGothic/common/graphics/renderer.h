@@ -24,10 +24,14 @@
 #include "volumetriclights.h"
 #include "volumetricclouds.h"
 #include "reflections.h"
+#include "globalsopt.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
 #include "rendergraph.h"
 #include "visbuffer.h"
+#include "vsmcache.h"
+#include "giambienthalfres.h"
+#include "giopt.h"
 
 class Camera;
 
@@ -180,6 +184,8 @@ class Renderer final {
     void prepareFog       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareIrradiance(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareGi        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& wview);
+    bool canUseHalfResGiAmbient() const;
+    void prepareGiAmbientHalf(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void readGiStats      (uint8_t fId);
     void prepareExposure  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     bool eyeActive() const;
@@ -302,6 +308,10 @@ class Renderer final {
       uint64_t       windPeriod         = 6000;
 
       GiMethod       giMethod           = GiMethod::None;
+      bool           giAmbientHalfRes   = true; // [INTERNAL] giAmbientHalfRes=0|1, OPENGOTHIC_GI_AMBIENT_HALF_RES wins
+      uint32_t       giAllocStride      = 2;    // [INTERNAL] giAllocStride=1|2, OPENGOTHIC_GI_ALLOC_STRIDE wins
+      bool           giActiveDispatch   = true; // [INTERNAL] giActiveDispatch=0|1, OPENGOTHIC_GI_ACTIVE_DISPATCH wins
+      bool           giStableRelit      = true; // [INTERNAL] giStableRelit=0|1, OPENGOTHIC_GI_STABLE_RELIT wins
       bool           aaEnabled          = false;
       bool           taaEnabled         = false;
       float          taaSharpness       = 0.75f; // RCAS after the resolve, 0..1
@@ -369,6 +379,10 @@ class Renderer final {
       bool           waterfallFlipbook       = true;
       bool           riverFlowEnabled        = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
+      bool           reflectionsHalfRes    = true;  // [INTERNAL] reflectionsHalfRes=0|1, OPENGOTHIC_REFL_HALF_RES wins
+      bool           vsmEmptySkip          = true;  // [INTERNAL] vsmEmptySkip=0|1, OPENGOTHIC_VSM_EMPTY_SKIP wins
+      bool           globalsBatch          = true;  // [INTERNAL] globalsBatch=0|1, OPENGOTHIC_GLOBALS_BATCH wins
+      bool           globalsProfileMarkers = false; // [INTERNAL] globalsProfileMarkers=0|1, OPENGOTHIC_GLOBALS_PROFILE_MARKERS wins
 
       float          sunSize            = 0;
       float          moonSize           = 0;
@@ -416,15 +430,19 @@ class Renderer final {
     Tempest::Attachment       sceneDepth;
     struct {
       Tempest::Attachment     history[2];  // Pass 2: virtual-motion temporally accumulated smooth reflection
-      uint8_t                 cur      = 0;
-      bool                    valid    = false;
-      int32_t                 lastMode = -1;
+      uint8_t                 cur         = 0;
+      bool                    valid       = false;
+      bool                    lastHalfRes = false;
+      uint32_t                frame       = 0;
+      int32_t                 lastMode    = -1;
       } waterRefl;
     struct {
       Tempest::Attachment     history[2];  // Pass 2: temporally accumulated PBR surface reflections
       uint8_t                 cur             = 0;
       bool                    valid           = false;
       bool                    activeThisFrame = false;
+      bool                    lastHalfRes     = false;
+      uint32_t                frame           = 0;
       int32_t                 lastMode        = -1;
       } surfaceRefl;
 
@@ -558,6 +576,7 @@ class Renderer final {
       Tempest::StorageBuffer    voteTable, hashTable, freeList, newList, voteTiles;
       Tempest::StorageBuffer    requests;           // the age histogram and the requests of probes at hits
       Tempest::StorageBuffer    probes;
+      Tempest::StorageBuffer    activeProbes;       // indirect dispatch headers + compacted active probe IDs
       Tempest::StorageImage     probesGBuffDiff;
       Tempest::StorageImage     probesGBuffNorm;
       Tempest::StorageImage     probesGBuffRayT;
@@ -574,6 +593,11 @@ class Renderer final {
       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
       Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
       bool                      statsWritten[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+      Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+      Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+      Tempest::StorageImage     halfNormal;    // R32U half-res: selected representative pixel raw packed gbufNormal
+      bool                      halfPreparedThisFrame = false;
       } gi;
 
     EyeAdaptation             eye; // the eye's adaptation under GI (renderer_eye.cpp)
@@ -620,10 +644,33 @@ class Renderer final {
       Tempest::StorageImage     pageTbl;
       Tempest::StorageImage     pageHiZ;
       Tempest::ZBuffer          pageData;
+      Tempest::ZBuffer          staticPageData;
       Tempest::StorageBuffer    pageList;
       Tempest::StorageBuffer    pageListTmp;
+      Tempest::StorageBuffer    dirtyPageList;
+      Tempest::StorageBuffer    cacheTags;
+      Tempest::StorageBuffer    cacheAlloc;
+      Tempest::StorageBuffer    cacheAllocZero;
+      Tempest::StorageBuffer    cacheDraw;
+      Tempest::StorageBuffer    cacheDrawZero;
+      Tempest::StorageBuffer    dirtySlots;
+      Tempest::StorageBuffer    copyPairs;
+      Tempest::StorageBuffer    frameTileStatic;
+      Tempest::StorageBuffer    frameTileUnused;
+      Tempest::StorageBuffer    staticTileGen;
+      Tempest::StorageBuffer    omniFaceSlot;
+      Tempest::StorageBuffer    omniCacheMeta;
+      Tempest::StorageBuffer    pageDataOwner;
+      Tempest::StorageBuffer    pagePrepDraw;
+      Tempest::StorageBuffer    pagePrepDrawZero;
+      Tempest::StorageBuffer    pageClearSlots;
       Tempest::StorageBuffer    pageTblOmni;
       Tempest::StorageBuffer    visibleLights;
+      VsmCache::Controller      cacheCtrl;
+      VsmCache::OmniController  omniCtrl;
+      uint32_t                  omniCacheFrame = 0u;
+      bool                      staticPageInit = false;
+      bool                      pageDataInit   = false;
 
       Tempest::StorageImage     vsmDbg;
 

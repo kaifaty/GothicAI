@@ -1734,16 +1734,22 @@ void WorldView::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, in
   visuals.visibilityPass(cmd, pass, history, visBufferActive, skipVisEligible);
   }
 
-bool WorldView::hasPagedVisBufferInstances() const {
-  return ClusterPagePool::inst().hasVisBufferInstances(&visuals);
+bool WorldView::hasPagedVisBufferInstances(uint32_t hiddenTypes) const {
+  return ClusterPagePool::inst().hasVisBufferInstances(&visuals, hiddenTypes);
   }
 
 void WorldView::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   visuals.visibilityStats(cmd, fId);
   }
 
-void WorldView::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats) {
-  visuals.visibilityVsm(cmd, geometryStats);
+void WorldView::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                              const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode,
+                              const Tempest::StorageBuffer* vsmStaticDirtyInd) {
+  visuals.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode, vsmStaticDirtyInd);
+  }
+
+uint32_t WorldView::vsmClusterCount() const {
+  return visuals.vsmClusterCount();
   }
 
 void WorldView::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
@@ -1759,8 +1765,9 @@ void WorldView::drawShadow(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, ui
   pfxGroup.drawShadow(cmd,fId,layer);
   }
 
-void WorldView::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
-  visuals.drawVsm(cmd);
+void WorldView::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                        const Tempest::StorageBuffer* vsmPageListOverride) {
+  visuals.drawVsm(cmd, vsmPageListOverride);
   }
 
 void WorldView::prepareGrassCpu(uint8_t fId) {

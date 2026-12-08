@@ -7,11 +7,12 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <string_view>
 #include <vector>
 
 #include "utils/gthfont.h"
 #include "utils/utf8.h"
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "resources.h"
 
 using namespace Tempest;
@@ -367,7 +368,7 @@ void ChatOverlay::paintFeat(Painter& p) {
   const float    alpha = age<FeatFadeInMs ? float(age)/float(FeatFadeInMs) :
                          age+FeatFadeOutMs>total ? float(total-std::min(total,age))/float(FeatFadeOutMs) : 1.f;
 
-  const float scale = Gothic::interfaceScale(this)*chatScale();
+  const float scale = GameHost::inst().widgetInterfaceScale(this)*chatScale();
   auto&       title = Resources::font(DealBigFont,Resources::FontType::Normal,  scale);
   auto&       line  = Resources::font(DealFont,   Resources::FontType::Normal,  scale);
   const int   pad   = std::max(10,title.pixelSize()*2/3);
@@ -429,7 +430,7 @@ void ChatOverlay::paintDeal(Painter& p) {
   // a contract on the parchment of the game's letters, in their ink: what the npc gives on the left, what
   // the hero gives on the right; what changed is marked, what he lacks is red; the keys in frames
   const uint64_t now   = Application::tickCount();
-  const float    scale = Gothic::interfaceScale(this)*chatScale();
+  const float    scale = GameHost::inst().widgetInterfaceScale(this)*chatScale();
   auto&          big   = Resources::font(DealBigFont,Resources::FontType::Normal,  scale);
   auto&          ink   = Resources::font(DealBigFont,Resources::FontType::Normal,  scale);
   auto&          small = Resources::font(DealFont,   Resources::FontType::Disabled,scale);
@@ -445,14 +446,20 @@ void ChatOverlay::paintDeal(Painter& p) {
   const int      thin  = std::max(1,int(scale+0.5f));
   const Color    inkCl = Color(0.22f,0.13f,0.05f,0.9f);
 
-  static const std::string title   = "Сделка";
-  static const std::string gives   = " дает";
-  static const std::string youGive = "Ты даешь";
-  static const std::string nothing = "ничего";
-  static const std::string accept  = "Принять";
-  static const std::string decline = "Отказаться";
-  static const std::string lacking = "не хватает";
-  static const std::string waiting = "Ждем ответа...";
+  static const bool polish = [] {
+    auto lang = std::getenv("GAME_LANG");
+    if(lang==nullptr || *lang=='\0')
+      lang = std::getenv("GOTHIC_DUB_LANG");
+    return lang!=nullptr && std::string_view(lang)=="pl";
+    }();
+  static const std::string title   = polish ? "Umowa" : "Сделка";
+  static const std::string gives   = polish ? " daje" : " дает";
+  static const std::string youGive = polish ? "Ty dajesz" : "Ты даешь";
+  static const std::string nothing = polish ? "nic" : "ничего";
+  static const std::string accept  = polish ? "Przyjmij" : "Принять";
+  static const std::string decline = polish ? "Odrzuć" : "Отказаться";
+  static const std::string lacking = polish ? "brakuje" : "не хватает";
+  static const std::string waiting = polish ? "Czekam na odpowiedź..." : "Ждем ответа...";
 
   const bool  missing = std::any_of(deal.heroGives.begin(),deal.heroGives.end(),[](const DealLine& l){
     return l.missing;
@@ -552,7 +559,7 @@ void ChatOverlay::paintChat(Painter& p) {
   if(!active && !extra && rows.empty())
     return;
 
-  const float scale = Gothic::interfaceScale(this)*chatScale();
+  const float scale = GameHost::inst().widgetInterfaceScale(this)*chatScale();
   auto&       text  = Resources::font(FontName,Resources::FontType::Normal,  scale);
   auto&       name  = Resources::font(FontName,Resources::FontType::Yellow,  scale);
   auto&       hint  = Resources::font(FontName,Resources::FontType::Disabled,scale);

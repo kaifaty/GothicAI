@@ -126,14 +126,14 @@ def test_run_writes_and_counts(tmp_path):
         st.run(source, source / "inner", 2)
 
 
-def make_base(root: Path) -> Path:
+def make_base(root: Path, prefix: str = "") -> Path:
     base = root / "base"
     files = {
         "sources/sources.json": b'{"sources":[]}',
-        "textures/WOOD.dds": dds(b"DXT1", 8, 8, chain(random.Random(2), b"DXT1", 8, 8)),
-        "textures/FONT.dds": dds(b"DXT1", 8, 8, [bytes(32)]),
-        "textures/textures.json": b'{"textures":{"WOOD":"WOOD.dds"}}',
-        "audio/00/a.wav": b"RIFF" + bytes(40),
+        f"{prefix}textures/WOOD.dds": dds(b"DXT1", 8, 8, chain(random.Random(2), b"DXT1", 8, 8)),
+        f"{prefix}textures/FONT.dds": dds(b"DXT1", 8, 8, [bytes(32)]),
+        f"{prefix}textures/textures.json": b'{"textures":{"WOOD":"WOOD.dds"}}',
+        f"{prefix}audio/00/a.wav": b"RIFF" + bytes(40),
     }
     for name, data in files.items():
         (base / name).parent.mkdir(parents=True, exist_ok=True)
@@ -142,8 +142,9 @@ def make_base(root: Path) -> Path:
     manifest = '{"format":"gothic-base-files","version":1,"files":[\n' + ",\n".join(entries) + "\n]}\n"
     (base / "base-files.json").write_text(manifest)
     binding = st._entry("base-files.json", len(manifest), hashlib.sha256(manifest.encode()).hexdigest())
+    sources_entry = next(e for name, e in zip(sorted(files), entries) if name == "sources/sources.json")
     (base / "base.json").write_text('{\n  "fingerprint":"' + "ab" * 32 + '",\n  "archives":[\n  {"name":"A.VDF"}\n  ]\n,\n'
-                                    '  "sources":' + entries[1] + ',\n  "manifest":' + binding + "\n}\n")
+                                    '  "sources":' + sources_entry + ',\n  "manifest":' + binding + "\n}\n")
     return base
 
 
@@ -160,8 +161,9 @@ def check_ready_base(directory: Path) -> dict:
     return identity
 
 
-def test_base_copy_is_a_ready_base(tmp_path):
-    base = make_base(tmp_path)
+@pytest.mark.parametrize("prefix", ["", "content/"])
+def test_base_copy_is_a_ready_base(tmp_path, prefix):
+    base = make_base(tmp_path, prefix=prefix)
     before = check_ready_base(base)
     out = tmp_path / "stress"
 
@@ -170,9 +172,9 @@ def test_base_copy_is_a_ready_base(tmp_path):
     after = check_ready_base(out)
     assert {k: v for k, v in after.items() if k != "manifest"} == {k: v for k, v in before.items() if k != "manifest"}
     assert report["written"] == 1 and report["skipped"] == {"no mip chain": 1}
-    assert struct.unpack_from("<II", (out / "textures/WOOD.dds").read_bytes(), 12) == (16, 16)
-    assert (out / "audio/00/a.wav").stat().st_ino == (base / "audio/00/a.wav").stat().st_ino      # a hard link
-    assert (out / "textures/FONT.dds").read_bytes() == (base / "textures/FONT.dds").read_bytes()
+    assert struct.unpack_from("<II", (out / f"{prefix}textures/WOOD.dds").read_bytes(), 12) == (16, 16)
+    assert (out / f"{prefix}audio/00/a.wav").stat().st_ino == (base / f"{prefix}audio/00/a.wav").stat().st_ino
+    assert (out / f"{prefix}textures/FONT.dds").read_bytes() == (base / f"{prefix}textures/FONT.dds").read_bytes()
     assert json.loads((out / "stress-textures.json").read_text())["scale"] == 2
     check_ready_base(base)                                                                          # the source is untouched
     with pytest.raises(SystemExit, match="not empty"):

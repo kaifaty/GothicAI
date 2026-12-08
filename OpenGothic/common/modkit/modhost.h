@@ -12,6 +12,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -53,6 +56,56 @@ struct CraftResult final {
   std::vector<ItemUid> createdUids;
   };
 
+struct ItemUseHookInput final {
+  EntityId    actor{};
+  std::string itemId;
+  std::string scriptFn;
+  uint8_t     stateIndex = 0;
+  bool        isPlayer   = false;
+  };
+
+struct ItemEquipHookInput final {
+  EntityId    actor{};
+  std::string itemId;
+  std::string scriptFn;
+  bool        equip    = true;
+  bool        isPlayer = false;
+  };
+
+struct SpellManaHookInput final {
+  EntityId    caster{};
+  EntityId    target{};
+  int32_t     spellId = 0;
+  std::string spellCanonicalId;
+  std::string scriptFn;
+  int32_t     manaInvested   = 0;
+  int32_t     manaCost       = 0;
+  int32_t     spellLevel     = 0;
+  bool        isScroll       = false;
+  bool        targetSelected = false;
+  bool        release        = false;
+  };
+
+struct SpellManaHookResult final {
+  bool                       handled   = false;
+  bool                       hasStatus = false;
+  int32_t                    status    = 0;
+  std::optional<int32_t>     manaCost;
+  std::optional<int32_t>     nextLevel;
+  std::optional<std::string> fxName;
+  };
+
+struct SpellExecuteHookInput final {
+  EntityId    caster{};
+  EntityId    target{};
+  int32_t     spellId = 0;
+  std::string spellCanonicalId;
+  std::string scriptFn;
+  int32_t     manaInvested = 0;
+  int32_t     spellLevel   = 0;
+  bool        isScroll     = false;
+  };
+
 // Sandboxed Luau mod runtime (1 isolated lua_State per mod, external watchdog CPU budget,
 // bounded allocator, atomic world.transaction, persistent ModState + schema migrations, hot reload).
 class ModHost final {
@@ -71,6 +124,15 @@ class ModHost final {
                            std::vector<std::string>& warnings,
                            std::string& error);
 
+    // Loads a root game package (`base_gothic` or standalone `ashvale_demo`) at position 0
+    // followed by optional addon mods from `extraModsRoot`, tagging saves with `game_id`.
+    bool loadGamePackage(const std::filesystem::path& gameDir,
+                         const std::filesystem::path& extraModsRoot,
+                         ContentRegistry& registry,
+                         bool registerGothicStockBaseFallback,
+                         std::vector<std::string>& warnings,
+                         std::string& error);
+
     // Loads a standalone game package (`kind == "game"`) plus optional addon mods from `extraModsRoot`,
     // without calling `registerStockBase()`, and tags v58 saves with `game_id`.
     bool loadStandaloneGame(const std::filesystem::path& gameDir,
@@ -79,9 +141,18 @@ class ModHost final {
                             std::vector<std::string>& warnings,
                             std::string& error);
 
-    std::string_view activeGameId() const noexcept { return gameId; }
+    // Loads a single mod or game package directory (for `--validate-package`).
+    bool loadSinglePackage(const std::filesystem::path& pkgDir,
+                           ContentRegistry& registry,
+                           std::vector<std::string>& warnings,
+                           std::string& error);
+
+    std::string_view             activeGameId() const noexcept { return gameId; }
+    const std::filesystem::path& activeGameDir() const noexcept { return activeGamePath; }
+    std::filesystem::path        activeAiPackDir() const;
 
     bool hasMods() const noexcept { return !mods.empty(); }
+    bool hasSavedNpcRemap() const noexcept { return savedNpcRemapPresent; }
     bool hasDamageHook()        const noexcept { return (fastFlags & FlagDamageHook)        != 0; }
     bool hasSpellCastHook()     const noexcept { return (fastFlags & FlagSpellCastHook)     != 0; }
     bool hasLootRollHook()      const noexcept { return (fastFlags & FlagLootRollHook)      != 0; }
@@ -151,6 +222,19 @@ class ModHost final {
                                          std::string_view scheme, bool locked);
     void                checkLevelUp(IWorldAdapter& world, EntityId entity);
 
+    // M5a per-canonical-ID item & spell hooks (zero Watchdog wakeups on unhooked IDs).
+    bool                hasItemUseEffectHook(std::string_view canonicalItemId) const;
+    bool                hasExternalItemUseEffectHook(std::string_view canonicalItemId) const;
+    bool                hasItemEquipHook(std::string_view canonicalItemId) const;
+    bool                hasItemUnequipHook(std::string_view canonicalItemId) const;
+    bool                hasSpellManaHook(std::string_view canonicalSpellId) const;
+    bool                hasSpellExecuteHook(std::string_view canonicalSpellId) const;
+
+    bool                dispatchItemUseEffect(IWorldAdapter& world, const ItemUseHookInput& in);
+    bool                dispatchItemEquip(IWorldAdapter& world, const ItemEquipHookInput& in);
+    SpellManaHookResult evaluateSpellMana(IWorldAdapter& world, const SpellManaHookInput& in);
+    bool                dispatchSpellExecute(IWorldAdapter& world, const SpellExecuteHookInput& in);
+
     // StatusEffectSystem + SimEventBus bridge.
     void                syncStatusDefs(IWorldAdapter& world) const;
     void                dispatchStatusChanged(IWorldAdapter& world, EntityId target, EntityId source,
@@ -180,11 +264,24 @@ class ModHost final {
               std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
               std::vector<std::string>& outMissingArchetypes,
               std::string& error);
+    bool load(SaveArchive& fin,
+              std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
+              std::unordered_map<uint32_t, uint32_t>& outNpcSaveRemap,
+              std::vector<std::string>& outMissingArchetypes,
+              std::string& error);
 
     // Public helpers for C->Luau callbacks (accessed via lightuserdata upvalues).
     struct ModRuntime;
     struct CallScope;
     struct TimerRecord;
+    struct IndexedHookRef final {
+      ModRuntime* mod   = nullptr;
+      int         fnRef = -1;
+      };
+    struct EffectsHookIndex final {
+      std::map<std::string, std::map<std::string, std::vector<IndexedHookRef>, std::less<>>, std::less<>> byId;
+      std::map<std::string, std::vector<IndexedHookRef>, std::less<>> catchAll;
+      };
 
   private:
     struct AllocTracker final {
@@ -235,6 +332,17 @@ class ModHost final {
     void bindPhase4TxMethods(ModRuntime& mod, lua_State* L);
     void bindV2TxMethods(ModRuntime& mod, lua_State* L);
     void bindStatusTxMethods(ModRuntime& mod, lua_State* L);
+    void registerModHook(ModRuntime& mod, lua_State* L);
+    bool loadModScripts(ModRuntime& mod, const std::filesystem::path& modRoot, std::string& error);
+    void clearModEffectsHooks(ModRuntime& mod);
+    void collectHooksForKeys(std::string_view hookName,
+                             std::initializer_list<std::string_view> targetKeys,
+                             std::vector<IndexedHookRef>& out,
+                             bool filterCatchAllByOwner = false,
+                             std::string_view ownerMod = {}) const;
+    void bindEffectsQueryGlobals(ModRuntime& mod, lua_State* L);
+    void bindEffectsGlobals(ModRuntime& mod, lua_State* L);
+    void bindEffectsTxMethods(ModRuntime& mod, lua_State* L);
     void tickTimers(IWorldAdapter& world);
     void clearModTimers(ModRuntime& mod);
     void tickV2(IWorldAdapter& world, uint64_t dtMs);
@@ -266,9 +374,13 @@ class ModHost final {
       FlagNpcLifecycleListener  = 1u << 10,
       };
 
+    EffectsHookIndex                          effectsIndex;
+
     ModHostConfig                             config;
     ContentRegistry*                          activeRegistry = nullptr;
     std::string                               gameId;
+    std::filesystem::path                     activeGamePath;
+    std::string                               activeAiPackRel;
     std::vector<ModManifest>                  orderedManifests;
     std::vector<std::unique_ptr<ModRuntime>>  mods;
     ModStateStore                             state;
@@ -295,7 +407,8 @@ class ModHost final {
     IWorldAdapter*                            currentWorld   = nullptr;
     ModRuntime*                               currentMod     = nullptr;
     TxPlan*                                   currentTx      = nullptr;
-    bool                                      inReadOnlyHook = false;
+    bool                                      inReadOnlyHook       = false;
+    bool                                      savedNpcRemapPresent = false;
   };
 
 } // namespace modkit

@@ -46,6 +46,7 @@ struct SpellCastHookInput final {
   int32_t     castLevel      = 1;
   int32_t     manaCost       = 0;
   int32_t     damagePerLevel = 0;
+  std::string spellCanonicalId;
   };
 
 struct SpellCastHookResult final {

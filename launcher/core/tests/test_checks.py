@@ -47,11 +47,12 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
         font = "FONT_OLD_10_WHITE"
         fonts = {f"{font}.FNT": f"{font}.FNT.json"}
         textures = {font: f"{font}.dds"}
-        files["fonts/fonts.json"] = json.dumps({"fonts": fonts}).encode()
-        files["textures/textures.json"] = json.dumps({"textures": textures}).encode()
+        files["content/fonts/fonts.json"] = json.dumps({"fonts": fonts}).encode()
+        files["content/textures/textures.json"] = json.dumps({"textures": textures}).encode()
         for marker, path in (
-            ("POLISH_FONT", f"fonts/{font}.FNT.json"), ("POLISH_GLYPHS", f"fonts/{font}.FNT.bin"),
-            ("POLISH_ATLAS", f"textures/{font}.dds"),
+            ("POLISH_FONT", f"content/fonts/{font}.FNT.json"),
+            ("POLISH_GLYPHS", f"content/fonts/{font}.FNT.bin"),
+            ("POLISH_ATLAS", f"content/textures/{font}.dds"),
         ):
             content = marker.encode()
             monkeypatch.setattr(checks, marker, hashlib.sha256(content).hexdigest())
@@ -59,12 +60,12 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
         voice = hashlib.sha256(b"Polish voice").hexdigest()
         monkeypatch.setattr(checks, "POLISH_VOICE", voice)
         wav = f"{voice[:2]}/{voice}.wav"
-        files["audio/audio.json"] = json.dumps({
+        files["content/audio/audio.json"] = json.dumps({
             "sounds": {"DIA_LOBART_MOREWORK_05_01.WAV": {"payload": voice, "source_sha256": voice}},
             "payloads": {voice: {"file": wav, "size": len(b"Polish voice")}},
         }).encode()
         sample = b"foreign voice" if bad_media == "voice" else b"Polish voice"
-        files[f"audio/{wav}"] = sample
+        files[f"content/audio/{wav}"] = sample
     if program_pair:
         game_record, menu_record = program_pair
         files["programs/programs.json"] = json.dumps({
@@ -141,9 +142,9 @@ def test_launcher_profiles_match_the_native_converter():
     }
     store = header.parent.joinpath("basestore.cpp").read_text()
     assert dict(re.findall(r'check\("([^"]+)",\s*"([0-9a-f]{64})"\)', store)) == {
-        "fonts/FONT_OLD_10_WHITE.FNT.json": checks.POLISH_FONT,
-        "fonts/FONT_OLD_10_WHITE.FNT.bin": checks.POLISH_GLYPHS,
-        "textures/FONT_OLD_10_WHITE.dds": checks.POLISH_ATLAS,
+        "content/fonts/FONT_OLD_10_WHITE.FNT.json": checks.POLISH_FONT,
+        "content/fonts/FONT_OLD_10_WHITE.FNT.bin": checks.POLISH_GLYPHS,
+        "content/textures/FONT_OLD_10_WHITE.dds": checks.POLISH_ATLAS,
     }
     assert checks.POLISH_VOICE in store
 

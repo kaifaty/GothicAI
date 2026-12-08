@@ -198,6 +198,10 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "specularAa", 1); // graphics/specularaa.h: normal-variance specular AA (0: off)
   defaults->set("INTERNAL",     "tonemap", "agx"); // graphics/tonemapping.h: agx|aces|agx-base|neutral
   defaults->set("INTERNAL",     "reflections", "auto"); // graphics/reflections.h: auto|rt|hybrid|ssr|sky
+  defaults->set("INTERNAL",     "reflectionsHalfRes", 1); // graphics/reflections.h: 2x2 rotating phase half-res reflection trace
+  defaults->set("INTERNAL",     "vsmEmptySkip", 1); // graphics/vsmcache.h: GPU-skip empty VSM-static-dirty dispatches
+  defaults->set("INTERNAL",     "globalsBatch", 1); // graphics/globalsopt.h: batched 5-view UBO copy + GPU visClear + shared staging
+  defaults->set("INTERNAL",     "globalsProfileMarkers", 0); // graphics/globalsopt.h: split Update globals sub-markers
   defaults->set("INTERNAL",     "volumetricClouds", 1); // graphics/volumetricclouds.h: 3D clouds, ground shadows & storm sky
   // [INTERNAL] rayTracing=0|1 has no default on purpose: without the key the device rule decides
   // (graphics/raytracingrule.h, Shaders::setupOptions); -rt and OPENGOTHIC_RT are stronger
@@ -214,6 +218,10 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
 #endif
 
   defaults->set("INTERNAL",     "giContactAo", 1); // graphics/contactao.h
+  defaults->set("INTERNAL",     "giAmbientHalfRes", 1); // graphics/giambienthalfres.h: half-res GI probe gather + bilateral upsample
+  defaults->set("INTERNAL",     "giAllocStride", 2);    // graphics/giopt.h: 2x2 jittered GI-Alloc (1=full-res, 2=2x2)
+  defaults->set("INTERNAL",     "giActiveDispatch", 1); // graphics/giopt.h: indirect active-probe GI-Lighting dispatch
+  defaults->set("INTERNAL",     "giStableRelit", 1);    // graphics/giopt.h: stabilized relitPeriod floor (>=8)
   defaults->set("INTERNAL",     "crownLight", 1); // graphics/crownlight.h
   defaults->set("INTERNAL",     "hizSkipCrowns", 1); // graphics/hizoccluders.h
   defaults->set("INTERNAL",     "hizPrecise", 1);

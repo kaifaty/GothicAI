@@ -17,6 +17,7 @@
 #include "graphics/crownlight.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliagetree.h"
+#include "graphics/grass/grassdiag.h"
 #include "graphics/hizoccluders.h"
 #include "graphics/treeboughasset.h"
 
@@ -657,6 +658,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
            Grass::enabled().mode!=Grass::Off && i.mat.projectionUvScale()<=0) {
           const auto& l      = i.mat.layers;
           const bool  ground = l.present(), track = l.hasTrack() && !i.mat.grass.on;
+          const bool  carpet = ground && (l.verge.on || i.mat.grass.on) && l.hasCarpet() && !Grass::carpetOff();
           std::vector<std::array<const Tempest::Texture2d*,3>> run;
           if(ground) {
             run.push_back({l.sward[0],l.sward[1],l.sward[2]});
@@ -668,6 +670,12 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
             run.push_back(l.crust);
             run.push_back(l.loose);
             run.push_back(l.ribbon);
+            }
+          uint32_t carpetOffset = 0u;
+          if(carpet) {
+            carpetOffset = uint32_t(run.size());
+            for(uint8_t s=0; s<l.carpetCount; ++s)
+              run.push_back({l.carpetAlbedo[s], l.carpetNormal[s], l.sward[2]});
             }
           size_t at = 0;
           while(at+run.size()<=fringeMaps.size() && !std::equal(run.begin(),run.end(),fringeMaps.begin()+ptrdiff_t(at)))
@@ -689,6 +697,13 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
               bx.flags  |= BK_GROUND;
               if(l.hasBorder())
                 bx.fringeBottom0 = 1.f/(l.borderTile*100.f);
+              }
+            if(carpet) {
+              const uint32_t packed = Grass::packCarpet(carpetOffset, l.ground.carpet);
+              if(packed!=0u) {
+                bx.dispParams  = packed;
+                bx.extraFlags |= BK2_CARPET;
+                }
               }
             }
           if(track) {
@@ -770,6 +785,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.staticMesh!=nullptr && i.mat.displacement.enabled() && Displacement::enabled() &&
        (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
                     BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK | BK_MORPH))==0 &&
+       (bx.extraFlags & BK2_CARPET)==0 &&
        (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
       const auto& d = i.mat.displacement;
       const bool useHeightTex = d.params.source==Displacement::Source::HeightMap;
@@ -862,6 +878,8 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       bx.extraFlags |= BK2_STREAM_BED;
     if(i.mat.aquaticFlora!=0u && i.mat.isSolid())
       bx.extraFlags |= AquaticFlora::packExtraFlags(static_cast<AquaticFlora::Class>(i.mat.aquaticFlora));
+    if(i.mat.alpha==Material::AlphaTest)
+      bx.extraFlags |= BK2_ALPHA_TEST;
     bucket.push_back(bx);
     }
 

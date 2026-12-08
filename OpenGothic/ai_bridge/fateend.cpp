@@ -8,13 +8,14 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamesession.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
 #include "utils/gthfont.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
-#include "gothic.h"
 #include "resources.h"
 #include "world/benchhooks.h"
+#include "npcfind.h"
 
 using namespace Tempest;
 
@@ -224,8 +225,8 @@ void FateEnd::tick(World& world, bool busy) {
         return;
       std::string killer, name;
       if(Npc* by = hero->lastHitBy(); by!=nullptr && by!=hero) {
-        killer = world.script().storyNpcName(by->instanceSymbol());
-        name = std::string(by->displayName());
+        killer = AiNpc::npcSymbol(world,*by);
+        name   = std::string(by->displayName());
         }
       exits = false;
       request(world,"death",std::move(killer),std::move(name));
@@ -273,18 +274,17 @@ void FateEnd::request(World& world, std::string k, std::string killer, std::stri
     screen->onKey = [this]() {
       if(stage!=Stage::Card || Bench::isActive())
         return;
-      auto* w = Gothic::inst().world();
+      auto* w = GameHost::inst().activeWorld();
       if(w==nullptr || w->tickCount()-since < CardMs+KeyAfterMs)
         return;
       Log::i("[fate] the end: back to the main menu");
       clear();
-      if(auto s = Gothic::inst().gameSession())
-        s->exitSession();
+      GameHost::inst().exitGameSession();
       };
     SystemApi::addOverlay(screen.get());
     }
   screen->setWaiting();
-  Gothic::inst().setHudHidden(true);
+  GameHost::inst().setHudHidden(true);
   Log::i("[fate] ",kind,": asking the chronicler");
   const uint64_t g = ++gen;
   if(!ask) {
@@ -305,7 +305,7 @@ void FateEnd::answer(uint64_t g, const FateCard& c) {
     }
   card  = c;
   stage = Stage::Card;
-  if(auto* w = Gothic::inst().world())
+  if(auto* w = GameHost::inst().activeWorld())
     since = w->tickCount();
   screen->setCard(card);
   Log::i("[fate] ",kind,": the card, ",card.feats.size()," deeds");
@@ -316,18 +316,17 @@ void FateEnd::end() {
   stage = Stage::Done;
   if(screen!=nullptr && !exits) {
     screen->set(0.f,0.f,0.f,0.f);
-    Gothic::inst().setHudHidden(false);
+    GameHost::inst().setHudHidden(false);
     }
   if(exits) {
     clear();
-    if(auto s = Gothic::inst().gameSession())
-      s->exitSession();
+    GameHost::inst().exitGameSession();
     }
   }
 
 void FateEnd::clear() {
   if(stage!=Stage::Idle)
-    Gothic::inst().setHudHidden(false);
+    GameHost::inst().setHudHidden(false);
   stage = Stage::Idle;
   ++gen;
   if(screen!=nullptr)

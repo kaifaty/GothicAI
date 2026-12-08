@@ -39,7 +39,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -187,9 +187,9 @@ class Quest:
         return self.names.get(npc, npc)
 
     def reward(self) -> str:
-        parts = [f"{self.gold} золотых"] if self.gold else []
-        parts += [f"опыт +{self.xp}"] if self.xp else []
-        return ", ".join(parts) or "ничего"
+        parts = [f"{self.gold} gold"] if self.gold else []
+        parts += [f"experience +{self.xp}"] if self.xp else []
+        return ", ".join(parts) or "nothing"
 
     def turn_in(self) -> Goal | None:
         """The last stage's dialog: it ends the quest."""
@@ -703,6 +703,7 @@ class QuestBook:
         places: PlaceBook | None = None,
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -712,7 +713,7 @@ class QuestBook:
         self.places = places
         self.dialogue = dialogue
         self.journal = journal or Journal()
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.quests: dict[str, Quest] = {}  # by id, in the order they were made
         self._version = -1
         self._generation = 0
@@ -1209,19 +1210,19 @@ class QuestBook:
         match goal.kind:
             case "reach":
                 place = self.places.of(goal.point) if self.places and goal.point else None
-                return f"дойти до {place.ru if place else goal.point or q.name(goal.npc)}"
+                return f"reach {place.en or place.ru if place else goal.point or q.name(goal.npc)}"
             case "bring":
-                return f"принести {item} ({q.name(goal.npc)})"
+                return f"bring {item} to {q.name(goal.npc)}"
             case "have":
-                return f"добыть {item}"
+                return f"obtain {item}"
             case "talk":
-                return f"поговорить с {q.name(goal.npc)}: {goal.talk.description if goal.talk else ''}"
+                return f"speak to {q.name(goal.npc)}: {(goal.talk.description if goal.talk else '')}"
             case "kill":
-                return f"убить: {', '.join(q.name(npc) for npc in goal.npcs)}"
+                return f"kill: {', '.join(q.name(npc) for npc in goal.npcs)}"
             case "wait":
-                return f"подождать {goal.days} дн."
+                return f"wait {goal.days} day" if goal.days == 1 else f"wait {goal.days} days"
             case "blame":
-                return f"назвать виновного в деле {goal.crime}"
+                return f"identify the culprit in case {goal.crime}"
             case _:
                 raise ValueError(f"Goal cannot be amended: {goal.kind}")
 
@@ -1257,36 +1258,36 @@ class QuestBook:
                         if g.talk is not None and any(r["goal"] == goal_id(q, k, j) for r in inherited)
                     ]
                     line = (
-                        f"Ты принял поручение умершего ({dead}) «{q.title}» (id {q.id}): "
-                        f"{q.asked or q.stages[0].journal} Ждёшь героя: {'; '.join(pending)}."
+                        f"You took over the late {dead}'s quest “{q.title}” (ID {q.id}): "
+                        f"{q.asked or q.stages[0].journal}. You await the hero: {'; '.join(pending)}."
                     )
                 else:
-                    line = f"Ты дал герою поручение «{q.title}» (id {q.id}): {q.asked or q.stages[0].journal}"
+                    line = f"You gave the hero “{q.title}” (ID {q.id}): {q.asked or q.stages[0].journal}"
                 if q.turn_in() is not None and q.turn_in().npc == npc:
-                    line += f" Сделает — заплатишь: {q.reward()}."
+                    line += f" On completion you will pay: {q.reward()}."
                 if q.days:
-                    line += f" Срок — {q.days} дн."
+                    line += f" Time limit: {q.days} days."
                 out.append(line)
                 goals = self._goals(q)
                 for term in self._terms(q):
                     names = ", ".join(self._goal_name(q, goals[id]) for id in term["drop"])
-                    out.append(f"Снято тобой: {names} — «{term['why']}»")
+                    out.append(f"Requirement waived: {names} — “{term['why']}”")
                 removable = self._removable(q)
                 if removable:
                     out.append(
-                        "Можешь снять цели (amend_quest): "
+                        "You can waive these requirements (amend_quest): "
                         + "; ".join(f"{id} — {self._goal_name(q, goal)}" for id, goal in removable.items())
                     )
             elif p.state == "done":
-                line = f"Поручение «{q.title}» герой выполнил"
+                line = f"The hero completed “{q.title}”"
                 if q.turn_in() is not None and q.turn_in().npc == npc:
-                    line += f", ты заплатил: {q.reward()}"
+                    line += f" and you paid: {q.reward()}"
                 out.append(line + ".")
             elif p.state == "failed":
                 repaired = any(f.get("quest") == q.id for f in self.chronicle.facts("repair"))
-                out.append(f"Поручение «{q.title}» герой не выполнил{'' if repaired else ' в срок'}.")
+                out.append(f"The hero did not complete “{q.title}”{('' if repaired else ' in time')}.")
             elif p.state == "obsolete":
-                out.append(f"Поручение «{q.title}» потеряло смысл и закрыто.")
+                out.append(f"“{q.title}” is no longer relevant and has been closed.")
         return "\n".join(out) or None
 
     all_tools: tuple[Tool, ...] = (AMEND_TOOL, DROP_TOOL)
@@ -1311,11 +1312,11 @@ class QuestBook:
             return None
         q = self.all().get(str(call.arguments.get("quest", "")).upper())
         if q is None or (q.giver != conv.npc and not any(r["npc"] == conv.npc for r in q.repairs)):
-            return ToolOutcome("Отклонено: такого дела ты от героя не ждёшь.", "rejected")
+            return ToolOutcome("Rejected: you are not expecting the hero to complete that task.", "rejected")
         if self.progress(q.id).state != "given":
-            return ToolOutcome("Отклонено: ты не давал герою этого поручения.", "rejected")
+            return ToolOutcome("Rejected: you did not give that quest.", "rejected")
         if q.id in self.dropping:
-            return ToolOutcome("Отклонено: поручение уже отменяется.", "rejected")
+            return ToolOutcome("Rejected: the quest is already being cancelled.", "rejected")
         why = str(call.arguments.get("why", ""))
         if call.name == AMEND_TOOL.name:
             return await self._amend(q, conv, call.arguments.get("drop", []), why)
@@ -1325,24 +1326,28 @@ class QuestBook:
 
         self.dropping.add(q.id)
         dialogue.after_speech(conv, drop)
-        return ToolOutcome("Принято: поручение закроется без награды после реплики.", "accepted")
+        return ToolOutcome("Accepted: the quest will close without a reward after you speak.", "accepted")
 
     async def _amend(self, q: Quest, conv: Conversation, drop: Any, why: str) -> ToolOutcome:
         if not isinstance(drop, list) or not drop or not all(isinstance(d, str) for d in drop):
-            return ToolOutcome("Отклонено: укажи id снимаемых пунктов из обстановки.", "rejected")
+            return ToolOutcome("Rejected: supply requirement IDs from the situation.", "rejected")
         ids = list(dict.fromkeys(d.upper() for d in drop))
         goals, removable = self._goals(q), self._removable(q)
         done = self._done_goals(q)
         for id in ids:
             if id not in removable:
-                why_not = "этот пункт не снимается" if id in goals else "такого пункта нет в уговоре"
+                why_not = (
+                    "this requirement cannot be waived"
+                    if id in goals
+                    else ("this requirement is not part of the agreement")
+                )
                 if id in goals and id in done:
-                    why_not = "эта цель уже выполнена"
-                return ToolOutcome(f"Отклонено: {id} — {why_not}.", "rejected")
+                    why_not = "this objective is already complete"
+                return ToolOutcome(f"Rejected: {id} — {why_not}.", "rejected")
         try:
             await self.link.story_effect(conv.npc, [{"do": "set", "var": id, "value": 1} for id in ids])
         except (GameError, TimeoutError) as err:
-            return ToolOutcome(f"Отклонено: игра не приняла правку: {err}", "rejected")
+            return ToolOutcome(f"Rejected: the game refused the change: {err}", "rejected")
         fact = {
             "fact": "quest_terms", "quest": q.id, "npc": conv.npc,
             "name": conv.persona.name, "drop": ids, "why": why,
@@ -1350,7 +1355,7 @@ class QuestBook:
         self.chronicle.record(fact)
         self.journal.add("quest_amended", **{k: v for k, v in fact.items() if k != "fact"})
         return ToolOutcome(
-            "Принято: ты снял пункты: " + ", ".join(self._goal_name(q, goals[id]) for id in ids) + ".",
+            "Accepted. You waived: " + ", ".join(self._goal_name(q, goals[id]) for id in ids) + ".",
             "accepted",
         )
 
@@ -1363,9 +1368,9 @@ class QuestBook:
             await self.link.story_effect(conv.npc, effects)
         except (GameError, TimeoutError) as err:
             self.dropping.discard(q.id)
-            return f"Ты не смог отменить поручение «{q.title}»: {err}", False
+            return f"You could not cancel “{q.title}”: {err}", False
         self._outcome(q, conv.npc, "dropped", "none", why)
         self.journal.add(
             "quest_dropped", npc=conv.npc, name=conv.persona.name, quest=q.id, title=q.title, why=why
         )
-        return f"Ты отменил поручение «{q.title}»: оно закрыто без награды.", True
+        return f"You cancelled “{q.title}”. It closed without a reward.", True

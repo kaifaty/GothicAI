@@ -122,9 +122,9 @@ async def lead_scenario(
             calls=[ToolCall("propose_deal", {"npc_gives": [], "hero_gives": [], "lead": to})],
         )
         off.silent("дано: Малет молчит (предложение проводить показано)", who=npc, when="отведи меня")
-        off.silent("дано: Малет молчит (старт провожатого)", who=npc, when="ты ведёшь его")
-        off.silent("дано: Малет молчит (герой отстал)", who=npc, when="Герой отстал", times=2)
-        off.silent("дано: Малет молчит (пришли к мельнице)", who=npc, when="Вы пришли")
+        off.silent("дано: Малет молчит (старт провожатого)", who=npc, when="You are guiding the hero")
+        off.silent("дано: Малет молчит (герой отстал)", who=npc, when="The hero fell", times=2)
+        off.silent("дано: Малет молчит (пришли к мельнице)", who=npc, when="You have arrived")
     book = guide.book
     mill = book.get(to) if book is not None else None
     if mill is None or mill.center is None:
@@ -282,9 +282,9 @@ async def meet_scenario(
             calls=[ToolCall("propose_deal", {"meet": dawn})],
         )
         off.silent("дано: Малет молчит (встреча предложена)", who=npc, when="встретимся")
-        off.silent("дано: Малет молчит (сделка о встрече состоялась)", who=npc, when="сделка состоялась")
+        off.silent("дано: Малет молчит (сделка о встрече состоялась)", who=npc, when="the deal is complete")
         if not missed:
-            off.silent("дано: Малет молчит (герой пришёл на встречу)", who=npc, when="пришёл на встречу")
+            off.silent("дано: Малет молчит (герой пришёл на встречу)", who=npc, when="came to your meeting")
 
     request = (
         "Малет, давай встретимся завтра на рассвете у поля перед городскими воротами. Мне нужно с тобой "
@@ -374,7 +374,9 @@ async def meet_scenario(
         check("kept", kept and bool(facts), m.state)
         def greeting_sent() -> bool:
             conv = dialogue.conversations.get(npc)
-            return conv is not None and any("Герой пришёл на встречу" in m.content for m in conv.history)
+            return conv is not None and any(
+                "The hero came to your meeting" in m.content for m in conv.history
+            )
 
         sent = await _until(greeting_sent, 60)
         check("first", sent and talk.partner is not None and talk.partner.npc == npc,
@@ -396,7 +398,7 @@ async def meet_scenario(
     await link.debug("teleport", near=npc, distance=300)
     await _until(lambda: npc in talk.people and talk.people[npc].distance <= 600, 20)
     situation = await dialogue.situation(npc, "Малет")
-    shown_to_it = "не пришёл на встречу" in situation
+    shown_to_it = "missed your meeting" in situation
     check("reproach", shown_to_it, f"missed meeting in situation: {shown_to_it}")
     return _logged(results)
 
@@ -679,7 +681,7 @@ async def initiative_scenario(
 
     if live is None:
         off = model_off(dialogue)
-        off.silent("дано: Лобарт молчит (подошёл потребовать долг)", who=lender, when="подошёл к герою")
+        off.silent("дано: Лобарт молчит (подошёл потребовать долг)", who=lender, when="approached the hero")
         off.given(
             "дано: Лобарт предлагает погасить долг",
             who=lender,
@@ -687,7 +689,7 @@ async def initiative_scenario(
             calls=[ToolCall("propose_deal", {"npc_gives": [], "hero_gives": [], "repay": [INITIATIVE_DEBT]})],
         )
         off.silent("дано: Лобарт молчит (предложил погасить долг)", who=lender, when="Отдам")
-        off.silent("дано: Лобарт молчит (сделка состоялась)", who=lender, when="сделка состоялась")
+        off.silent("дано: Лобарт молчит (сделка состоялась)", who=lender, when="the deal is complete")
         log.info("given: дано: Лобарт подходит к герою (react=approach_talk)")
     elif desk is None:
         raise GameError("live initiative requires the behavioral model's initiative desk")
@@ -871,7 +873,7 @@ async def initiative_scenario(
             if conv is None:
                 return ""
             return next(
-                (e.content for e in conv.memory.entries if e.content.startswith("[Ты сам подошёл к герою")),
+                (e.content for e in conv.memory.entries if e.content.startswith("[You approached the hero")),
                 "",
             )
 
@@ -2058,7 +2060,7 @@ async def errand_give_scenario(
             and row.get("trigger", {}).get("text") == text
             for step in row.get("steps", []) for call in step.get("calls", [])
             if call.get("name") == "plan" and call.get("outcome") == "rejected"
-            and "вещь для задания" in call.get("result", "")
+            and "is a quest item" in call.get("result", "")
         ]
 
     refused = await _until(lambda: bool(rejected()), 60)

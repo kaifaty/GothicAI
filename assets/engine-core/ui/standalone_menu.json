@@ -1,0 +1,84 @@
+{
+  "ui_screens": [
+    {
+      "id": "engine:standalone_menu",
+      "theme_id": "gothic:default",
+      "title": "Standalone RPG",
+      "back_tex": "STARTSCREEN.TGA",
+      "bounds": { "x": 0, "y": 0, "w": 460, "h": 540, "coord_mode": "logical_px" },
+      "flags": ["EXCLUSIVE"],
+      "pause_game": true,
+      "exclusive": true,
+      "root": [
+        {
+          "id": "standalone_actions",
+          "kind": "vstack",
+          "gap": 8,
+          "children": [
+            {
+              "id": "engine:resume",
+              "kind": "button",
+              "label": "Resume Game",
+              "tone": "accent",
+              "visible_when": "only_ingame",
+              "flags": ["SELECTABLE", "ONLY_INGAME"],
+              "on_select_actions": [
+                { "type": "CLOSE", "arg": "engine:standalone_menu" }
+              ]
+            },
+            {
+              "id": "engine:new_game",
+              "kind": "button",
+              "label": "New Game",
+              "tone": "accent",
+              "flags": ["SELECTABLE"],
+              "on_select_actions": [
+                { "type": "NEW_GAME", "arg": "" }
+              ]
+            },
+            {
+              "id": "engine:save_0",
+              "kind": "button",
+              "label": "Quick Save",
+              "visible_when": "only_ingame",
+              "flags": ["SELECTABLE", "ONLY_INGAME"],
+              "on_select_actions": [
+                { "type": "SAVEGAME_SAVE", "arg": "0" }
+              ]
+            },
+            {
+              "id": "engine:load_0",
+              "kind": "button",
+              "label": "Load Quick Save",
+              "flags": ["SELECTABLE"],
+              "on_select_actions": [
+                { "type": "SAVEGAME_LOAD", "arg": "0" }
+              ]
+            },
+            {
+              "id": "engine:mod_hub",
+              "kind": "button",
+              "label": "Mod Hub (F11)",
+              "visible_when": "only_ingame",
+              "flags": ["SELECTABLE", "ONLY_INGAME"]
+            },
+            {
+              "id": "standalone_divider",
+              "kind": "divider"
+            },
+            {
+              "id": "engine:quit",
+              "kind": "button",
+              "label": "Quit",
+              "tone": "warn",
+              "flags": ["SELECTABLE"],
+              "on_select_actions": [
+                { "type": "LEAVE_GAME", "arg": "" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

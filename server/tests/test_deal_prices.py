@@ -42,9 +42,9 @@ async def test_npc_sees_prices_before_barter_and_in_the_open_offer():
         )
         assert "×3 (80 gold each)" in situation and SWORD not in situation
         quote = next(m.output for m in llm.calls[1][1] if isinstance(m, ToolResult) and m.call_id == "quote")
-        assert "Эликсир лечения ×2 по 80 зол. = 160 зол." in quote
-        assert "Меч ×1 по 3000 зол. = 3000 зол." in quote
-        assert "Итого — 160 золотых" in quote and "Итого — 3020 золотых" in quote
+        assert "Эликсир лечения ×2 at 80 gold = 160 gold" in quote
+        assert "Меч ×1 at 3000 gold = 3000 gold" in quote
+        assert "Total: 160 gold" in quote and "Total: 3020 gold" in quote
         queries = [m for m in fake.received if m["type"] == "story_state" and m.get("items")]
         assert [m["items"] for m in queries] == [sorted([POTION, SWORD])]
         assert not any(m["type"] == "story_eval" for m in fake.received)
@@ -55,9 +55,10 @@ async def test_npc_sees_prices_before_barter_and_in_the_open_offer():
         assert not fake.hero_items
         await dialogue.say_as_player(XARDAS, "Напомни, о чём договорились.")
         situation = next(
-            m.content for m in llm.calls[-1][1] if isinstance(m, Message) and "Твоё предложение" in m.content
+            m.content for m in llm.calls[-1][1]
+            if isinstance(m, Message) and "The hero has yet to accept" in m.content
         )
-        assert "Итого — 160 золотых" in situation and "Итого — 3000 золотых" in situation
+        assert "Total: 160 gold" in situation and "Total: 3000 gold" in situation
         assert "3020" not in situation
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -73,8 +74,8 @@ async def test_offer_includes_items_paid_now_towards_a_debt():
         snap = await dialogue.link.snapshot(XARDAS)
         args = {"hero_gives": [_item(SWORD)], "repay": ["owed"]}
         result = await deals.propose(XARDAS, "Ксардас", args, snap)
-        assert result.status == "accepted" and "Меч ×2 по 3000 зол. = 6000 зол." in result.output
-        assert "Итого — 6000 золотых" in deals.situation(XARDAS)
+        assert result.status == "accepted" and "Меч ×2 at 3000 gold = 6000 gold" in result.output
+        assert "Total: 6000 gold" in deals.situation(XARDAS)
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -94,17 +95,17 @@ async def test_unknown_prices_and_known_zero_stay_distinct(protocol):
         assert result.status == "read"
         assert "Пустая бутылка ×3" in npc
         if protocol == 67:
-            assert "по 0 зол. = 0 зол." in npc and "Итого — 0 золотых" in npc
+            assert "at 0 gold = 0 gold" in npc and "Total: 0 gold" in npc
         else:
-            assert "цена неизвестна" in npc and "сумма неизвестна" in npc
-        assert "UNKNOWN ×1 (цена неизвестна)" in hero and "сумма неизвестна" in hero
-        assert "30 золотых" in hero and "Итого — 30" not in hero
+            assert "unknown price" in npc and "Total: unknown" in npc
+        assert "UNKNOWN ×1 (unknown price)" in hero and "Total: unknown" in hero
+        assert "30 gold" in hero and "Total: 30" not in hero
 
 
 async def test_gold_is_currency_and_invalid_or_empty_quotes_do_not_query_the_game():
     link = AsyncMock(spec=GameLink)
     result = await appraise_deal(link, {"hero_gives": [_item(GOLD, 21)]})
-    assert result.status == "read" and "Итого — 21 золотой" in result.output
+    assert result.status == "read" and "Total: 21 gold" in result.output
     for terms in ({}, {"npc_gives": [_item(POTION, 0)]}, {"hero_gives": [_item(POTION, 100_001)]}):
         assert (await appraise_deal(link, terms)).status == "rejected"
     link.story_state.assert_not_awaited()

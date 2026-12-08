@@ -48,6 +48,7 @@ struct QuestDef final {
   std::string              summary;       // short summary for UI / AI
   std::string              initialEntry;  // optional initial journal entry
   std::vector<std::string> aiTags;
+  bool                     disabled = false;
   std::string              ownerMod;
   };
 
@@ -77,13 +78,15 @@ struct DialogDef final {
   QuestStatus                requiresQuestStatus = QuestStatus::None;
   std::string                conditionHook; // optional Luau hook / tag
   std::vector<DialogLineDef> lines;
+  bool                       disabled = false;
   std::string                ownerMod;
   };
 
 struct FactionDef final {
-  std::string id;           // canonical "gothic:citizens" or "mod:faction"
+  std::string id;           // canonical "base_gothic:citizens" / "gothic:citizens" or "mod:faction"
   std::string name;
   std::string description;
+  bool        disabled = false;
   std::string ownerMod;
   };
 

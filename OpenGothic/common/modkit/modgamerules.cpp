@@ -2,9 +2,12 @@
 
 #include "game/gamehost.h"
 #include "game/serialize.h"
+#include "graphics/mesh/lipsync.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/world.h"
+#include "world/worldsound.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,14 +18,72 @@ namespace modkit {
 
 namespace {
 
-class NullAiOutputPipe final : public AiOuputPipe {
+bool endsWithCi(std::string_view text, std::string_view ext) {
+  if(text.size() < ext.size())
+    return false;
+  const size_t off = text.size() - ext.size();
+  for(size_t i = 0; i < ext.size(); ++i) {
+    if(std::tolower(static_cast<unsigned char>(text[off + i])) != ext[i])
+      return false;
+    }
+  return true;
+  }
+
+std::string resolveModAudioCue(std::string_view text) {
+  if(text.empty())
+    return {};
+  if(endsWithCi(text, ".wav") || endsWithCi(text, ".ogg"))
+    return std::string(text);
+  return std::string(text) + ".WAV";
+  }
+
+class ModAiOutputPipe final : public AiOuputPipe {
   public:
-    bool output(Npc&, std::string_view) override { return true; }
-    bool outputSvm(Npc&, std::string_view, std::string_view, Npc*) override { return true; }
-    bool outputOv(Npc&, std::string_view, std::string_view, Npc*) override { return true; }
-    bool printScr(Npc&, int, std::string_view, int, int, std::string_view) override { return true; }
+    explicit ModAiOutputPipe(ModGameRules& rules) : rules(rules) {}
+
+    bool output(Npc& npc, std::string_view text) override {
+      return emitLine(npc, text, false);
+      }
+
+    bool outputSvm(Npc& npc, std::string_view text, std::string_view svm, Npc* target) override {
+      return emitSvm(npc, text, svm, target, false);
+      }
+
+    bool outputOv(Npc& npc, std::string_view text, std::string_view svm, Npc* target) override {
+      return emitSvm(npc, text, svm, target, true);
+      }
+
+    bool printScr(Npc&, int, std::string_view msg, int, int, std::string_view) override {
+      GameHost::inst().emitPrint(msg);
+      return true;
+      }
+
     bool isFinished() override { return true; }
     bool close() override { return true; }
+
+  private:
+    bool emitLine(Npc& npc, std::string_view text, bool overlay) {
+      const std::string audioCue = resolveModAudioCue(text);
+      uint64_t dt = 0;
+      std::shared_ptr<LipSync::Track> voice;
+      npc.world().addDlgSound(audioCue, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
+      npc.startSpeech(std::move(voice));
+      npc.setAiOutputBarrier(rules.messageTime(text), overlay);
+      return true;
+      }
+
+    bool emitSvm(Npc& npc, std::string_view text, std::string_view svm, Npc* target, bool overlay) {
+      if(!text.empty()) {
+        if(auto& fn = GameHost::inst().interceptSvm; fn && fn(npc, svm, text, target, overlay)) {
+          npc.setAiOutputBarrier(rules.messageTime(text), overlay);
+          return true;
+          }
+        return emitLine(npc, text, overlay);
+        }
+      return true;
+      }
+
+    ModGameRules& rules;
   };
 
 FocusRecord makeFocus(float npcR2, float itemR2, float mobR2, float azi) {
@@ -56,7 +117,7 @@ ModGameRules::ModGameRules()
   }
 
 ModGameRules::ModGameRules(Config cfg)
-  : config(std::move(cfg)), nullPipe(std::make_unique<NullAiOutputPipe>()), rng(config.rngSeed) {
+  : config(std::move(cfg)), nullPipe(std::make_unique<ModAiOutputPipe>(*this)), rng(config.rngSeed) {
   initDefaults();
   }
 
@@ -167,7 +228,7 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
     if(instance == kPlayerSymbolId && registry->hasCustomRules()) {
       applyAttrs(registry->rules().startAttrs);
       }
-    else if(instance >= ContentRegistry::ModNpcIdBase) {
+    else if(instance != kPlayerSymbolId && instance != size_t(-1)) {
       if(const auto* arch = registry->findNpcByRuntimeId(uint32_t(instance))) {
         rec->name[0]      = arch->name.empty() ? arch->id : arch->name;
         rec->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
@@ -206,7 +267,7 @@ size_t ModGameRules::findSymbolIndex(std::string_view name) {
   }
 
 std::string_view ModGameRules::symbolName(size_t id) {
-  if(registry != nullptr) {
+  if(registry != nullptr && id != size_t(-1)) {
     if(id >= ContentRegistry::ModNpcIdBase) {
       if(const auto* npc = registry->findNpcByRuntimeId(uint32_t(id)))
         return npc->id;
@@ -215,6 +276,10 @@ std::string_view ModGameRules::symbolName(size_t id) {
       if(const auto* item = registry->findItemByRuntimeId(uint32_t(id)))
         return item->id;
       }
+    if(const auto* npc = registry->findNpcByRuntimeId(uint32_t(id)))
+      return npc->id;
+    if(const auto* item = registry->findItemByRuntimeId(uint32_t(id)))
+      return item->id;
     }
   if(auto it = idToSymbol.find(id); it != idToSymbol.end())
     return it->second;
@@ -236,7 +301,7 @@ std::string_view ModGameRules::stringSymbol(std::string_view) {
 bool ModGameRules::isNpcInstance(size_t id) {
   if(id == kPlayerSymbolId)
     return true;
-  return registry != nullptr && id >= ContentRegistry::ModNpcIdBase &&
+  return registry != nullptr && id != size_t(-1) &&
          registry->findNpcByRuntimeId(uint32_t(id)) != nullptr;
   }
 
@@ -248,7 +313,7 @@ auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
 
 size_t ModGameRules::goldItemId() const {
   if(registry != nullptr) {
-    if(auto id = registry->runtimeIdOfItem("gothic:itmi_gold"))
+    if(auto id = registry->runtimeIdOfItem("base_gothic:itmi_gold"))
       return size_t(*id);
     }
   return size_t(-1);
@@ -279,7 +344,7 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
   const NpcArchetypeDef* arch = nullptr;
   if(instance == kPlayerSymbolId)
     arch = registry->findNpc(config.playerArchetype);
-  else if(instance >= ContentRegistry::ModNpcIdBase)
+  else if(instance != size_t(-1))
     arch = registry->findNpcByRuntimeId(uint32_t(instance));
   if(arch == nullptr)
     return kind;
@@ -330,8 +395,12 @@ auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::s
   auto rec = std::make_shared<NpcRecord>();
   uint32_t symbol = 0;
   fin.read(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModNpc = (originalSymbol >= ContentRegistry::ModNpcIdBase);
+  if(config.remapSavedNpcId)
+    symbol = config.remapSavedNpcId(originalSymbol);
   kind = symbol;
-  fin.readNpc(*rec,Serialize::RecordSource::Mod);
+  fin.readNpc(*rec, savedAsModNpc ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
   if(owner != nullptr)
     npcOwners[rec.get()] = owner;
   return rec;
@@ -389,11 +458,13 @@ auto ModGameRules::createItem(size_t instance) -> std::shared_ptr<ItemRecord> {
 auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
   uint32_t symbol = 0;
   fin.read(symbol);
-  if(symbol >= ContentRegistry::ModItemIdBase && config.remapSavedItemId)
-    symbol = config.remapSavedItemId(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModItem = (originalSymbol >= ContentRegistry::ModItemIdBase);
+  if(config.remapSavedItemId)
+    symbol = config.remapSavedItemId(originalSymbol);
   kind = symbol;
   auto rec = createItem(symbol);
-  fin.readItem(*rec,Serialize::RecordSource::Mod);
+  fin.readItem(*rec, savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
   return rec;
   }
 
@@ -411,6 +482,34 @@ int  ModGameRules::invokeState(Npc*, Npc*, Npc*, ScriptFn) { return 0; }
 const ActivityEvents::Record* ModGameRules::eventActivity(ScriptFn) { return nullptr; }
 void ModGameRules::runActivityGesture(Npc&, const ActivityEvents::Record&) {}
 void ModGameRules::invokeItem(Npc*, ScriptFn) {}
+
+RpgEffectEnv ModGameRules::makeEffectEnv(World& wrld) const {
+  RpgEffectEnv env;
+  env.registry           = registry;
+  env.modHost            = wrld.modHost();
+  env.documentSink       = documentSink;
+  env.mapSink            = mapSink;
+  env.printScreenHandler = printScreenHandler;
+  return env;
+  }
+
+void ModGameRules::onUseItem(Npc& npc, Item& item) {
+  if(registry == nullptr)
+    return;
+  const auto* arch = registry->findItemByRuntimeId(uint32_t(item.clsId()));
+  if(arch == nullptr)
+    return;
+  itemRuntime.executeUse(npc, item, *arch, makeEffectEnv(npc.world()));
+  }
+
+void ModGameRules::onEquipItem(Npc& npc, Item& item, bool equip) {
+  if(registry == nullptr)
+    return;
+  const auto* arch = registry->findItemByRuntimeId(uint32_t(item.clsId()));
+  if(arch == nullptr)
+    return;
+  itemRuntime.executeEquipChange(npc, item, *arch, equip, makeEffectEnv(npc.world()));
+  }
 int  ModGameRules::invokeCond(Npc&, std::string_view) { return 1; }
 void ModGameRules::invokePickLock(Npc&, int, int) {}
 void ModGameRules::invokeRefreshAtInsert(Npc&) {}
@@ -437,7 +536,74 @@ Attitude ModGameRules::personAttitude(const Npc& a, const Npc& b) const {
   return ATT_NEUTRAL;
   }
 
+Attitude ModGameRules::guildAttitude(const Npc& a, const Npc& b) const {
+  return personAttitude(a, b);
+  }
+
 bool ModGameRules::isFriendlyFire(const Npc&, const Npc&) const { return false; }
+
+static bool asciiContainsLower(std::string_view haystack, std::string_view needle) {
+  if(needle.empty() || haystack.size() < needle.size())
+    return false;
+  for(size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+    bool match = true;
+    for(size_t j = 0; j < needle.size(); ++j) {
+      const char a = char(std::tolower(static_cast<unsigned char>(haystack[i + j])));
+      const char b = char(std::tolower(static_cast<unsigned char>(needle[j])));
+      if(a != b) {
+        match = false;
+        break;
+        }
+      }
+    if(match)
+      return true;
+    }
+  return false;
+  }
+
+bool ModGameRules::isGuildWolf(uint32_t guild) const {
+  if(registry == nullptr)
+    return false;
+  for(const auto& [id, arch] : registry->npcs()) {
+    if(arch.disabled || arch.guild != guild)
+      continue;
+    if(asciiContainsLower(arch.id, "wolf") || asciiContainsLower(arch.faction, "wolf"))
+      return true;
+    }
+  return false;
+  }
+
+bool ModGameRules::isHumanGuild(uint32_t guild) const {
+  return traits.has(int64_t(guild), GuildTraits::Human);
+  }
+
+bool ModGameRules::isBanditGuild(uint32_t guild) const {
+  if(registry == nullptr)
+    return false;
+  for(const auto& [id, arch] : registry->npcs()) {
+    if(arch.disabled || arch.guild != guild)
+      continue;
+    if(asciiContainsLower(arch.faction, "bandit") || asciiContainsLower(arch.faction, "raider") ||
+       asciiContainsLower(arch.id, "bandit") || asciiContainsLower(arch.id, "raider"))
+      return true;
+    }
+  return false;
+  }
+
+std::string_view ModGameRules::guildName(uint32_t guild) const {
+  if(registry != nullptr) {
+    for(const auto& [id, arch] : registry->npcs()) {
+      if(arch.disabled || arch.guild != guild || arch.faction.empty())
+        continue;
+      if(const auto* fac = registry->findFaction(arch.faction)) {
+        if(!fac->name.empty())
+          return fac->name;
+        }
+      return arch.faction;
+      }
+    }
+  return {};
+  }
 
 DamageValue ModGameRules::damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell,
                                       const Damage& spellDamage, CollideMask, int) {
@@ -504,41 +670,32 @@ const FightTactic& ModGameRules::fightAi(size_t tactic) {
 float ModGameRules::attackFinishDistance() { return 160.f; }
 
 const SpellRecord& ModGameRules::spellDesc(int32_t spellId) {
-  if(auto it = spellCache.find(spellId); it != spellCache.end())
-    return it->second;
-  if(registry != nullptr) {
-    if(const auto* def = registry->findSpellByRuntimeId(spellId)) {
-      SpellRecord rec{};
-      rec.time_per_mana        = 0.f;
-      rec.damage_per_level     = def->damage;
-      rec.damage_type          = (def->damageType == "fire")  ? (1 << PROT_FIRE)
-                               : (def->damageType == "edge")  ? (1 << PROT_EDGE)
-                               : (def->damageType == "blunt") ? (1 << PROT_BLUNT)
-                               : (def->damageType == "point") ? (1 << PROT_POINT)
-                                                              : (1 << PROT_MAGIC);
-      rec.target_collect_range = int32_t(std::max(100.f, def->range));
-      rec.target_collect_azi   = 60;
-      rec.target_collect_elev  = 60;
-      auto [inserted, _] = spellCache.emplace(spellId, rec);
-      return inserted->second;
-      }
-    }
-  return emptySpell;
+  return spellRuntime.spellDesc(spellId, registry);
   }
-const VisualFx* ModGameRules::spellVfx(int32_t) { return nullptr; }
-PhysicalSpell ModGameRules::physicalSpell(int32_t) const { return PhysicalSpell{}; }
+const VisualFx* ModGameRules::spellVfx(int32_t spellId) {
+  return SpellRuntime::spellVfx(spellId, registry);
+  }
+PhysicalSpell ModGameRules::physicalSpell(int32_t spellId) const {
+  return SpellRuntime::physicalSpell(spellId, registry);
+  }
 int32_t ModGameRules::directRuneManaCost(int32_t spellId) {
-  if(registry != nullptr) {
-    if(const auto* def = registry->findSpellByRuntimeId(spellId))
-      return def->costMana;
-    }
-  return 0;
+  return SpellRuntime::directRuneManaCost(spellId, registry, modHostPtr);
   }
-int  ModGameRules::invokeMana(Npc&, Npc*, int) { return 0; }
-int  ModGameRules::invokeManaRelease(Npc&, Npc*, int) { return 0; }
-void ModGameRules::invokeSpell(Npc&, Npc*, Item&) {}
-CollideMask ModGameRules::canNpcCollideWithSpell(Npc&, Npc*, int32_t) { return COLL_APPLYDAMAGE; }
-std::string_view ModGameRules::spellCastAnim(Npc&, Item&) { return {}; }
+int ModGameRules::invokeMana(Npc& npc, Npc* target, int mana) {
+  return SpellRuntime::evaluateMana(npc, target, mana, false, makeEffectEnv(npc.world()));
+  }
+int ModGameRules::invokeManaRelease(Npc& npc, Npc* target, int mana) {
+  return SpellRuntime::evaluateMana(npc, target, mana, true, makeEffectEnv(npc.world()));
+  }
+void ModGameRules::invokeSpell(Npc& npc, Npc* target, Item& item) {
+  SpellRuntime::executeCast(npc, target, item, makeEffectEnv(npc.world()));
+  }
+CollideMask ModGameRules::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t spellId) {
+  return SpellRuntime::canNpcCollideWithSpell(npc, shooter, spellId, registry);
+  }
+std::string_view ModGameRules::spellCastAnim(Npc& npc, Item& item) {
+  return SpellRuntime::spellCastAnim(npc, item, registry);
+  }
 int ModGameRules::whirlwindDuration() { return 0; }
 
 AiOuputPipe* ModGameRules::openAiOuput() { return nullPipe.get(); }
@@ -570,7 +727,20 @@ auto ModGameRules::dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_pt
   }
 
 std::string_view ModGameRules::messageFromSvm(std::string_view, int) const { return {}; }
-uint32_t ModGameRules::messageTime(std::string_view) const { return 1500; }
+std::string_view ModGameRules::messageByName(std::string_view id) const {
+  std::string_view msg;
+  uint32_t         time = 0;
+  if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, time))
+    return msg;
+  return {};
+  }
+uint32_t ModGameRules::messageTime(std::string_view id) const {
+  std::string_view msg;
+  uint32_t         time = 0;
+  if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, time))
+    return time > 0 ? time : 1500u;
+  return 1500u;
+  }
 
 void ModGameRules::printCannotUseError(Npc&, int32_t, int32_t) { GameHost::inst().emitPrint("Cannot equip item"); }
 void ModGameRules::printCannotCastError(Npc&, int32_t, int32_t) { GameHost::inst().emitPrint("Not enough mana"); }
@@ -601,9 +771,19 @@ float ModGameRules::tradeValueMultiplier() const {
   return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().tradeMultiplier : 0.3f;
   }
 BodyState ModGameRules::schemeToBodystate(std::string_view) { return BS_MOBINTERACT; }
-int  ModGameRules::playerHotKeyScreenMap(Npc&) { return 0; }
-void ModGameRules::playerHotLamePotion(Npc&) {}
-void ModGameRules::playerHotLameHeal(Npc&) {}
+int ModGameRules::playerHotKeyScreenMap(Npc& player) {
+  if(registry == nullptr)
+    return 0;
+  return ItemEffectRuntime::openMap(player, *registry, mapSink);
+  }
+void ModGameRules::playerHotLamePotion(Npc& player) {
+  if(registry != nullptr)
+    ItemEffectRuntime::pickHotkeyPotion(player, "mana", *registry);
+  }
+void ModGameRules::playerHotLameHeal(Npc& player) {
+  if(registry != nullptr)
+    ItemEffectRuntime::pickHotkeyPotion(player, "hp", *registry);
+  }
 void ModGameRules::onWldItemRemoved(const Item&) {}
 void ModGameRules::fixNpcPosition(Npc&, float, float) {}
 void ModGameRules::startupFloorForget(Npc&) {}
@@ -611,5 +791,11 @@ void ModGameRules::startupFloorBeforeResetMove(Npc&, const Tempest::Vec3&) {}
 void ModGameRules::startupFloorBeforeKeep(Npc&) {}
 std::array<int32_t, 3> ModGameRules::storyNpcTypes() { return {0, 0, 0}; }
 size_t ModGameRules::scriptStatePayloadSize() const { return 0; }
+void ModGameRules::saveEffectState(Serialize& fout) const {
+  itemRuntime.save(fout);
+  }
+void ModGameRules::loadEffectState(Serialize& fin) {
+  itemRuntime.load(fin);
+  }
 
 } // namespace modkit

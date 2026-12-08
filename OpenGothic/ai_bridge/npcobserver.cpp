@@ -10,10 +10,10 @@
 #include <unordered_map>
 #include <utility>
 
-#include "game/gamescript.h"
+#include "game/gamehost.h"
 #include "game/herodeed.h"
 #include "game/inventory.h"
-#include "gothic.h"
+#include "game/storyscripthost.h"
 #include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "utils/ascii.h"
@@ -67,9 +67,7 @@ std::string upper(std::string_view s) {
   }
 
 std::string npcId(World& world, Npc& npc) {
-  if(npc.isPlayer())
-    return "PLAYER";
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  return AiNpc::npcId(world,npc);
   }
 
 bool inView(Npc& player, Npc& npc, float dist) {
@@ -163,14 +161,14 @@ Seen classify(World& world, Npc& self, Npc& other, Npc* victim, PercType perc, b
                 (perc==PERC_ASSESSPLAYER && other.isPlayer() &&
                  HeroDeed::aivar(self,"AIV_EnemyOverride")==0)) &&
      !other.isDead() && !other.isDown() &&
-     world.script().personAttitude(self,other)==ATT_HOSTILE) {
+     world.rules().personAttitude(self,other)==ATT_HOSTILE) {
     // Without EnemyOverride, B_AssessPlayer can attack through B_AssessEnemy.
-    if(self.guild()==GIL_BDT && (other.isPlayer() || HeroDeed::aivar(other,"AIV_PARTYMEMBER")!=0))
+    if(world.rules().isBanditGuild(self.guild()) && (other.isPlayer() || HeroDeed::aivar(other,"AIV_PARTYMEMBER")!=0))
       return Seen{"bandit_enemy"};
-    if(perc==PERC_ASSESSENEMY && HeroDeed::aivar(self,"AIV_PARTYMEMBER")!=0 && other.guild()==GIL_BDT)
+    if(perc==PERC_ASSESSENEMY && HeroDeed::aivar(self,"AIV_PARTYMEMBER")!=0 && world.rules().isBanditGuild(other.guild()))
       return Seen{"party_enemy"};
     }
-  if(victim!=nullptr && victim->isMonster() && world.script().guildAttitude(*victim,self)==ATT_HOSTILE) {
+  if(victim!=nullptr && victim->isMonster() && world.rules().guildAttitude(*victim,self)==ATT_HOSTILE) {
     // a dangerous monster killed by a person (the hero, someone else, the npc itself): the danger is over.
     // Hits on it are no news (the hero fighting a wolf is not an attack on someone), nor is a kill by another
     // monster. Animals the npc does not fear (a sheep) are not dangers: their attackers are
@@ -315,7 +313,7 @@ void NpcObserver::emitRoster(World& world) {
     return around(world,way,head,at,AroundMax);
     };
   world.detectNpc(pl->position(),RosterRadius,[&](Npc& npc) {
-    if(npc.isPlayer() || npc.guild()>=GIL_SEPERATOR_HUM)
+    if(npc.isPlayer() || !world.rules().isHumanGuild(npc.guild()))
       return;  // people only: monsters keep their own AI
     const auto symbol = npcId(world,npc);
     if(symbol.empty())
@@ -356,7 +354,7 @@ void NpcObserver::armedApproach(World& world, Npc& self, std::string_view symbol
        other.weaponState()==WeaponState::NoWeapon || other.weaponState()==WeaponState::Fist ||
        !AiNpc::isMoving(other))
       return;
-    if(!(other.isAttack() && other.target()==&self) && world.script().personAttitude(other,self)!=ATT_HOSTILE)
+    if(!(other.isAttack() && other.target()==&self) && world.rules().personAttitude(other,self)!=ATT_HOSTILE)
       return;
     const auto previous = previousPositions.find(&other);
     const float dist = std::sqrt(self.qDistTo(other));
@@ -385,7 +383,7 @@ bool NpcObserver::trackProximity(World& world, Npc& npc, std::string_view symbol
   }
 
 void NpcObserver::perception(World& world, Npc& self, Npc& other, Npc* victim, PercType perc) {
-  if(self.isPlayer() || self.isDead() || self.isDown() || self.guild()>=GIL_SEPERATOR_HUM)
+  if(self.isPlayer() || self.isDead() || self.isDown() || !world.rules().isHumanGuild(self.guild()))
     return;
   const Seen seen = classify(world,self,other,victim,perc);
   if(seen.kind.empty() || (&other==&self && seen.kind!="monster_killed"))
@@ -415,7 +413,7 @@ void NpcObserver::perception(World& world, Npc& self, Npc& other, Npc* victim, P
 
 void NpcObserver::physicsNoise(World& world, Npc& self, const PhysicsNoise& noise) {
   if(noise.volume<NoiseMinVolume || self.isPlayer() || self.isDead() || self.isDown() ||
-     self.guild()>=GIL_SEPERATOR_HUM || self.weaponState()!=WeaponState::NoWeapon ||
+     !world.rules().isHumanGuild(self.guild()) || self.weaponState()!=WeaponState::NoWeapon ||
      !self.canHearPhysicsNoise() || self.isPhysicsInvestigating())
     return;
   Npc* pl = world.player();
@@ -448,7 +446,7 @@ void NpcObserver::physicsNoise(World& world, Npc& self, const PhysicsNoise& nois
 bool NpcObserver::intercept(World& world, Npc& self, Npc& other, Npc* victim, PercType perc,
                             const HeroDeed* deed, std::string_view deedId) {
   if(&other==&self || self.isPlayer() || self.isDead() || self.isDown() ||
-     self.guild()>=GIL_SEPERATOR_HUM || self.isTalk() || self.isAttack())
+     !world.rules().isHumanGuild(self.guild()) || self.isTalk() || self.isAttack())
     return false;
   const bool hero = other.isPlayer();
   const bool room = hero && perc==PERC_ASSESSENTERROOM;
@@ -639,8 +637,8 @@ void NpcObserver::releaseHeld(World& world, Held& h) {
                  BodyController::owns(*self)))
     return;  // an explicit fight or a newer owner takes precedence over a late sight signal
   if(!h.item.empty())
-    if(const auto item = world.script().findItemInstance(h.item))
-      world.script().setInstanceItem(*other,*item);
+    if(const auto item = AiNpc::findItemInstance(world,h.item))
+      world.rules().setInstanceItem(*other,*item);
   self->passPerception(*other,h.victim!=nullptr ? victim : nullptr,h.perc);
   }
 
@@ -691,7 +689,7 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
       return;
       }
     if(JsonRead::boolean(args,"catalog_only",false)) {
-      if(world.script().eventActivity(state)==nullptr) {
+      if(world.rules().eventActivity(state)==nullptr) {
         result("rejected","activity is not in the event catalog: " + name);
         return;
         }
@@ -798,7 +796,8 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
         }
       const auto reasonName = run.nonlethal ? std::string("AR_NONE") : upper(JsonRead::str(args,"reason"));
       if(!reasonName.empty()) {
-        const auto reason = world.script().intConstant(reasonName);
+        auto* sh = world.rules().storyHost();
+        const auto reason = sh!=nullptr ? sh->intConstant(reasonName) : std::nullopt;
         const auto attack = HeroDeed::constant(*npc,"AIV_ATTACKREASON");
         const auto last = HeroDeed::constant(*npc,"AIV_LASTPLAYERAR");
         const auto fight = HeroDeed::constant(*npc,"AIV_LASTFIGHTAGAINSTPLAYER");
@@ -846,19 +845,19 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
       // Explicit combat shouts belong to each defender. Ambient SVM overlays share one global
       // barrier and silently discard the second npc's shout; play this npc's own resolved voice
       // through the same sound/lip-sync path, without that ambient barrier or a movement wait.
-      const auto line = world.script().messageFromSvm(svm,npc->handle().voice);
+      const auto line = world.rules().messageFromSvm(svm,npc->handle().voice);
       if(!line.empty()) {
         uint64_t audioMs = 0;
         std::shared_ptr<LipSync::Track> voice;
-        auto& fn = Gothic::inst().interceptSvm;
+        auto& fn = GameHost::inst().interceptSvm;
         const bool replaced = fn && fn(*npc,svm,line,target,true);
         if(replaced)
-          audioMs = world.script().messageTime(line); else
+          audioMs = world.rules().messageTime(line); else
           world.addDlgSound(std::string(line)+".WAV",npc->mapHeadBone(),WorldSound::talkRange,audioMs,&voice);
         if(replaced || audioMs>0) {
           if(!replaced)
             npc->startSpeech(std::move(voice));
-          npc->setAiOutputBarrier(world.script().messageTime(line),true);
+          npc->setAiOutputBarrier(world.rules().messageTime(line),true);
           Bench::npcOutput(*npc,svm,target,audioMs);
           Tempest::Log::i("[ai] ",symbol," combat shout ",svm," audio_ms=",audioMs,
                          " replaced=",replaced," game_ms=",world.tickCount());
@@ -885,7 +884,7 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
       npc->clearAiQueue();
       npc->setPosition (activityPoint->position());
       npc->setDirection(activityPoint->direction());
-      world.script().fixNpcPosition(*npc,0,100);
+      world.rules().fixNpcPosition(*npc,0,100);
       }
     npc->startState(state,activityPoint->name,until,false);
     // `arrive` (v15): npc_idle "arrived" once it is there doing it, not only when it leaves it
@@ -897,7 +896,8 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
   else if(action=="set_routine") {
     // Npc_ExchangeRoutine: another set of routine entries (Rtn_<name>_<id>), effective at once
     const auto   name = upper(JsonRead::str(args,"name"));
-    if(name.empty() || !world.script().exchangeNpcRoutine(*npc,name)) {
+    auto*        sh   = world.rules().storyHost();
+    if(name.empty() || sh==nullptr || !sh->exchangeNpcRoutine(*npc,name)) {
       result("rejected","unknown routine: " + name);
       return;
       }
@@ -911,7 +911,7 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
       return;
       }
     const auto   name = upper(JsonRead::str(args,"item"));
-    const auto   cls  = world.script().findItemInstance(name);
+    const auto   cls  = AiNpc::findItemInstance(world,name);
     const size_t have = cls ? npc->inventory().itemCount(*cls) : 0;
     if(have==0) {
       result("rejected","npc has no item " + name);
@@ -979,11 +979,14 @@ void NpcObserver::routine(World& world, const rapidjson::Value& msg) {
      .end();
     });
   j.endArray().array("routines");
-  for(auto name : world.script().storyRoutineVariants(npc->handle().id))
-    j.item(name);
+  auto* sh = world.rules().storyHost();
+  if(sh!=nullptr)
+    for(auto name : sh->storyRoutineVariants(npc->handle().id))
+      j.item(name);
   j.endArray().array("event_activities");
-  for(auto name:world.script().eventActivityNames())
-    j.item(name);
+  if(sh!=nullptr)
+    for(auto name : sh->eventActivityNames())
+      j.item(name);
   emit(j.endArray().finish());
   }
 
@@ -1057,7 +1060,7 @@ void NpcObserver::checkRunning(World& world, uint64_t now) {
       if(!otherRun && !fightTarget->isDown() && !fightTarget->isLie() &&
          !BodyController::owns(*fightTarget) && !fightTarget->isExternalControl() &&
          owner(npcId(world,*fightTarget)).empty() && !fightTarget->isTalk() &&
-         !Gothic::inst().isNpcInDialog(*fightTarget) && fightTarget->isInState(r.state) &&
+         !GameHost::inst().isNpcInDialog(*fightTarget) && fightTarget->isInState(r.state) &&
          fightTarget->target()==npc) {
         fightTarget->clearAiQueue();
         fightTarget->clearState(true);

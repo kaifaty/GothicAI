@@ -11,12 +11,15 @@
 
 #include "graphics/clusterlodrender.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/displacement.h"
+#include "graphics/globalsopt.h"
 #include "graphics/visbuffer.h"
 #include "graphics/mesh/submesh/animmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/treeboughrender.h"
 #include "graphics/visualobjects.h"
+#include "graphics/vsmcache.h"
 #include "shaders.h"
 
 #include "benchprobe.h"
@@ -185,7 +188,7 @@ bool DrawCommands::isViewEnabled(SceneGlobals::VisCamera viewport) const {
 
 void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawCmd& cx,
                                SceneGlobals::VisCamera v, const Tempest::StorageBuffer& payload,
-                               PassBindState& st) {
+                               PassBindState& st, const Tempest::StorageBuffer* vsmPageListOverride) {
   static const DrawBuckets::BucketPub nullBk;
 
   const auto  bId      = cx.bucketId;
@@ -202,7 +205,7 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_InstancePrev, owner.instanceSsboPrev()); // read by the G-buffer variants of objects only
     if(v==SceneGlobals::V_Vsm) {
       cmd.setBinding(L_CmdOffsets, views[v].indirectCmd);
-      cmd.setBinding(L_VsmPages,   *scene.vsmPageList);
+      cmd.setBinding(L_VsmPages,   vsmPageListOverride ? *vsmPageListOverride : *scene.vsmPageList);
       cmd.setBinding(L_Lights,     *scene.lights);
       }
     st.commonBound = true;
@@ -257,6 +260,7 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
         cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
         st.landscapeBound = true;
         st.waterfallBound = false; // shares slot 26 (L_EnvField)
+        st.treePoseBound  = false; // shares slot 27 (L_TreePoses)
         }
       } else {
       cmd.setBinding(L_Normal, !bx.normal.isEmpty() ? bx.normal : Resources::fallbackTexture());
@@ -273,6 +277,7 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
           (cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest) && !st.landscapeBound) {
     cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
     st.landscapeBound = true;
+    st.treePoseBound  = false; // shares slot 27 (L_TreePoses)
     }
 
   if(v==SceneGlobals::V_Main && cx.isShadowmapRequired() && !st.shadowBound) {
@@ -287,12 +292,23 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_MorphId,  buckets.morphId());
       cmd.setBinding(L_Morph,    buckets.morph());
       st.bindlessMorphBound = true;
+      st.treePoseBound      = false; // shares slots 10/11
       }
     }
   else if(cx.type==Morph && !bx.morphId.isEmpty()) {
     cmd.setBinding(L_MorphId,  bx.morphId);
     cmd.setBinding(L_Morph,    bx.morph);
     st.bindlessMorphBound = false;
+    st.treePoseBound      = false; // shares slots 10/11
+    }
+  else if((cx.type==Static || cx.type==Movable) && !st.treePoseBound) {
+    auto& pool = ClusterPagePool::inst();
+    cmd.setBinding(L_TreePoseInstMap, pool.treePoseInstMapSsbo());
+    cmd.setBinding(L_TreePoseMeta,    pool.treePoseMetaSsbo());
+    cmd.setBinding(L_TreePoses,       pool.treePosesSsbo());
+    st.treePoseBound      = true;
+    st.bindlessMorphBound = false; // shares slots 10/11
+    st.landscapeBound     = false; // shares slot 27
     }
 
   if(v==SceneGlobals::V_Main && (cx.isSceneInfoRequired() || cx.alpha==Material::Transparent) && !st.sceneInfoBound) {
@@ -460,6 +476,8 @@ void DrawCommands::commit(Encoder<CommandBuffer>& enc) {
     cx[i].firstInstance = mesh ? 1 : 0;
     }
 
+  Tempest::StorageBuffer staging;
+  const bool batchStaging = GlobalsOpt::isBatchEnabled();
   for(auto& v:views) {
     if(!isViewEnabled(v.viewport))
       continue;
@@ -469,16 +487,28 @@ void DrawCommands::commit(Encoder<CommandBuffer>& enc) {
       v.indirectCmd.updateAsync(cx.data(),0,sizeof(IndirectCmd)*cx.size());
       }
     else if(layChg) {
-      auto staging = device.ssbo(BufferHeap::Upload, cx.data(), sizeof(IndirectCmd)*cx.size());
+      if(batchStaging) {
+        if(staging.isEmpty())
+          staging = device.ssbo(BufferHeap::Upload, cx.data(), sizeof(IndirectCmd)*cx.size());
 
-      enc.setBinding(0, v.indirectCmd);
-      enc.setBinding(1, staging);
-      enc.setPipeline(Shaders::inst().copyBuf);
-      enc.dispatchThreads(staging.byteSize()/sizeof(uint32_t));
+        enc.setBinding(0, v.indirectCmd);
+        enc.setBinding(1, staging);
+        enc.setPipeline(Shaders::inst().copyBuf);
+        enc.dispatchThreads(staging.byteSize()/sizeof(uint32_t));
+        } else {
+        auto viewStaging = device.ssbo(BufferHeap::Upload, cx.data(), sizeof(IndirectCmd)*cx.size());
 
-      Resources::recycle(std::move(staging));
+        enc.setBinding(0, v.indirectCmd);
+        enc.setBinding(1, viewStaging);
+        enc.setPipeline(Shaders::inst().copyBuf);
+        enc.dispatchThreads(viewStaging.byteSize()/sizeof(uint32_t));
+
+        Resources::recycle(std::move(viewStaging));
+        }
       }
     }
+  if(!staging.isEmpty())
+    Resources::recycle(std::move(staging));
   publish();
   }
 
@@ -668,14 +698,14 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
                                        routeVis,
                                        (routeVis && VisBuffer::swRasterEnabled())
                                            ? VisBuffer::effectiveSwThresholdPx() : 0.f,
-                                       skipVis, false, nullptr);
+                                       skipVis, false, nullptr, hiddenTypes);
       }
     }
   }
 
 void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture2d* prevHiZ) {
   if(!isViewEnabled(SceneGlobals::V_Main) || cmdCapsGpu.isEmpty() ||
-     !ClusterPagePool::inst().hasVisBufferInstances(&owner))
+     !ClusterPagePool::inst().hasVisBufferInstances(&owner, hiddenTypes))
     return;
   auto& view = views[SceneGlobals::V_Main];
   usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
@@ -687,7 +717,7 @@ void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture
                                    lod.thresholdPx, lod.projection, lod.height,
                                    lod.camera, lod.forwardAndGuard, clusterLodDebug(true), ordered,
                                    true, VisBuffer::effectiveSwThresholdPx(),
-                                   false, true, prevHiZ);
+                                   false, true, prevHiZ, hiddenTypes);
   }
 
 void DrawCommands::cullVisBufferPass2(Encoder<CommandBuffer>& cmd) {
@@ -803,10 +833,18 @@ void DrawCommands::prepareOrderedClusters() {
     }
   }
 
-void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffer* geometryStats) {
+uint32_t DrawCommands::clusterCount() const {
+  return cur ? uint32_t(cur->clusterCount) : 0u;
+  }
+
+void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffer* geometryStats,
+                                 const StorageBuffer* vsmPageListOverride, VsmPassMode mode,
+                                 const StorageBuffer* vsmStaticDirtyInd) {
   auto& shaders = Shaders::inst();
 
   auto& view = views[SceneGlobals::V_Vsm];
+  const StorageBuffer& activePageList = vsmPageListOverride ? *vsmPageListOverride : *scene.vsmPageList;
+  const StorageBuffer* staticDirtyInd = (mode == VsmPassMode::StaticDirty) ? vsmStaticDirtyInd : nullptr;
   const uint32_t cap = vsmPairCap();
   const size_t pairsSz = size_t(cap)*sizeof(uint32_t)*4;
 
@@ -814,12 +852,28 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
   usesSsbo(view.vsmClusters, pairsSz); // the pairs of meshlet and entry, as the meshlets' pass writes them...
   usesSsbo(view.visClusters, pairsSz); // ...and by draw
 
+  cmd.setFramebuffer({});
+  if(!cur->cmd.empty() && !view.indirectCmd.isEmpty()) {
+    const uint32_t isMeshShader = (Shaders::options().doMeshShading ? 1u : 0u);
+    cmd.setBinding(T_Indirect, view.indirectCmd);
+    cmd.setPushData(&isMeshShader, sizeof(isMeshShader));
+    cmd.setPipeline(shaders.clusterInit);
+    cmd.dispatchThreads(cur->cmd.size());
+    }
+
+  const bool hasPagedVsm = ClusterPagePool::inst().hasActiveInstances(&owner);
+  const bool doVsmDisp   = hasPagedVsm && Displacement::enabled() && Shaders::options().doMaterialMaps &&
+                           !shaders.vsmDispSplit.isEmpty();
+  if(doVsmDisp)
+    ClusterPagePool::inst().resetVsmDispQueue(cmd);
+
   struct Push {
-    uint32_t meshletCount, candidateCap;
+    uint32_t meshletCount, candidateCap, casterMask, pad0;
     } push = {};
-  static_assert(sizeof(Push)==8);
+  static_assert(sizeof(Push)==16);
   push.meshletCount = uint32_t(cur->clusterCount);
   push.candidateCap = cap;
+  push.casterMask   = uint32_t(mode);
 
   cmd.setBinding(T_Scene,    scene.uboGlobal[SceneGlobals::V_Vsm]);
   cmd.setBinding(T_Payload,  vsmCandidates);
@@ -829,24 +883,25 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
   cmd.setBinding(T_Clusters, clusters.ssbo());
   cmd.setBinding(T_Lights,   *scene.lights);
   cmd.setBinding(T_HiZ,      *scene.vsmPageHiZ);
-  cmd.setBinding(T_VsmPages, *scene.vsmPageList);
+  cmd.setBinding(T_VsmPages, activePageList);
   cmd.setBinding(9,          scene.vsmDbg);
   cmd.setBinding(10,         activeClusterCut());
   cmd.setBinding(12,         clusters.shadowIndicesSsbo());
   cmd.setBinding(13,         clusters.shadowsSsbo());
   cmd.setPushData(&push, sizeof(push));
   cmd.setPipeline(shaders.vsmVisibilityPass);
-  cmd.dispatchThreads(push.meshletCount, size_t(scene.vsmPageTbl->d() + 1));
+  if(staticDirtyInd != nullptr)
+    cmd.dispatchIndirect(*staticDirtyInd, VsmCache::CacheDrawVisIndOffset); else
+    cmd.dispatchThreads(push.meshletCount, size_t(scene.vsmPageTbl->d() + 1));
 
   // the candidates' meshlets (vsm_cull_meshlets.comp): an object's by their spheres; the first pass counts them by
   // classes, the second writes the classes that fit under the cap. Scene, candidates, instances, buckets, draws,
   // clusters, lights and shadow side tables (12, 13) keep their slots
   struct CullPush { uint32_t pairCap; uint32_t emit; } cull = {cap, 0};
   cmd.setBinding(7, buckets.meshletSpheres());
-  cmd.setBinding(8, *scene.vsmPageList);
+  cmd.setBinding(8, activePageList);
   cmd.setBinding(9, view.vsmClusters);
   cmd.setPipeline(geometryStats!=nullptr ? shaders.vsmCullMeshletsStats : shaders.vsmCullMeshlets);
-  const bool hasPagedVsm = ClusterPagePool::inst().hasActiveInstances(&owner);
   const LodPush pagedVsmLod = hasPagedVsm ? clusterLodView(true, scene) : LodPush{};
   for(cull.emit=0; cull.emit<2; ++cull.emit) {
     if(cull.emit==1 && hasPagedVsm) {
@@ -859,27 +914,30 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
       cmd.setBinding(T_Clusters, clusters.ssbo());
       cmd.setBinding(T_Lights,   *scene.lights);
       cmd.setBinding(7, buckets.meshletSpheres());
-      cmd.setBinding(8, *scene.vsmPageList);
+      cmd.setBinding(8, activePageList);
       cmd.setBinding(9, view.vsmClusters);
       cmd.setBinding(12, clusters.shadowIndicesSsbo());
       cmd.setBinding(13, clusters.shadowsSsbo());
       cmd.setPipeline(geometryStats!=nullptr ? shaders.vsmCullMeshletsStats : shaders.vsmCullMeshlets);
       }
     cmd.setPushData(cull);
-    cmd.dispatch(VsmCullGroups);
+    if(staticDirtyInd != nullptr)
+      cmd.dispatchIndirect(*staticDirtyInd, VsmCache::CacheDrawCullIndOffset); else
+      cmd.dispatch(VsmCullGroups);
     if(hasPagedVsm) {
       ClusterPagePool::inst().cullVsm(&owner, cmd, scene, view.vsmClusters, view.indirectCmd,
                                       owner.instanceSsbo(), buckets.ssbo(),
-                                      *scene.vsmPageList, *scene.lights, cap, cull.emit!=0u,
+                                      activePageList, *scene.lights, cap, cull.emit!=0u,
                                       pagedVsmLod.thresholdPx, pagedVsmLod.projection, pagedVsmLod.height,
-                                      pagedVsmLod.camera, pagedVsmLod.forwardAndGuard);
+                                      pagedVsmLod.camera, pagedVsmLod.forwardAndGuard, uint32_t(mode), hiddenTypes,
+                                      staticDirtyInd);
       }
     }
 
   cmd.setBinding(1, view.vsmClusters);
   cmd.setBinding(2, view.visClusters);
   cmd.setBinding(3, view.indirectCmd);
-  cmd.setBinding(4, *scene.vsmPageList);
+  cmd.setBinding(4, activePageList);
   cmd.setBinding(5, vsmIndirectCmd);
   if(geometryStats!=nullptr)
     cmd.setBinding(6, *geometryStats);
@@ -889,7 +947,7 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
   cmd.setBinding(1, view.vsmClusters);
   cmd.setBinding(2, view.visClusters);
   cmd.setBinding(3, view.indirectCmd);
-  cmd.setBinding(4, *scene.vsmPageList);
+  cmd.setBinding(4, activePageList);
   cmd.setPushData(&cap, sizeof(cap));
   if(geometryStats!=nullptr) {
     cmd.setBinding(6, *geometryStats);
@@ -898,19 +956,62 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
     cmd.setBinding(9, ClusterPagePool::inst().poolSsbo());
     }
   cmd.setPipeline(geometryStats!=nullptr ? shaders.vsmPackDraw1Stats : shaders.vsmPackDraw1);
-  cmd.dispatch((cap+127)/128); // vsm_pack_draws.comp: 128 threads; TODO: indirect
-  // cmd.dispatchIndirect(vsmIndirectCmd, 0);
+  cmd.dispatchIndirect(vsmIndirectCmd, 0u);
+
+  if(doVsmDisp && ClusterPagePool::inst().hasVsmDispQueue()) {
+    auto& pool   = ClusterPagePool::inst();
+    auto& device = Resources::device();
+    if(vsmDispPatches.isEmpty()) {
+      constexpr uint32_t PatchCap = 524288u;
+      const uint32_t initPatchInd[12] = {
+        192u, 0u, 0u, 0u, // [0..3]  VkDrawIndirectCommand (64 micro-tris * 3 verts)
+        0u,   1u, 1u, 0u, // [4..6]  VkDrawMeshTasksIndirectCommandEXT (single/whole), [7] singleCount
+        0u,   1u, 1u, 0u, // [8..10] VkDrawMeshTasksIndirectCommandEXT (mp4), [11] mp4Count
+        };
+      vsmDispPatchCap     = PatchCap;
+      vsmDispPatches      = device.ssbo(Tempest::BufferHeap::Device, Tempest::Uninitialized, size_t(PatchCap) * 8u);
+      vsmDispPatchInd     = device.ssbo(Tempest::BufferHeap::Device, Tempest::Uninitialized, sizeof(initPatchInd));
+      vsmDispPatchIndZero = device.ssbo(initPatchInd, sizeof(initPatchInd));
+      }
+    cmd.setBinding(0, vsmDispPatchInd);
+    cmd.setBinding(1, vsmDispPatchIndZero);
+    cmd.setPipeline(shaders.copyBuf);
+    cmd.dispatchThreads(12u);
+
+    const bool useVsmMp4 = Shaders::options().doMeshShading && Displacement::multiPatchEnabled() &&
+                           !shaders.vsmDispRasterMeshMp4.isEmpty();
+    const uint32_t maxMeshX = Shaders::options().doMeshShading
+                                ? std::min<uint32_t>(std::max<uint32_t>(1u, uint32_t(device.properties().meshlets.maxGroups.x)), 32768u)
+                                : vsmDispPatchCap;
+    struct SplitPush { uint32_t patchCap; float targetPx; uint32_t maxGroupsX; uint32_t flags; } sp = {
+      vsmDispPatchCap, Displacement::targetPx(), maxMeshX, useVsmMp4 ? 1u : 0u
+      };
+    cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Vsm]);
+    cmd.setBinding(1, pool.vsmDispClustersSsbo());
+    cmd.setBinding(2, pool.vsmDispIndSsbo());
+    cmd.setBinding(3, owner.instanceSsbo());
+    cmd.setBinding(4, buckets.ssbo());
+    cmd.setBinding(5, pool.poolSsbo());
+    cmd.setBinding(6, activePageList);
+    cmd.setBinding(7, vsmDispPatchInd);
+    cmd.setBinding(8, vsmDispPatches);
+    cmd.setPushData(sp);
+    cmd.setPipeline(shaders.vsmDispSplit);
+    cmd.dispatchIndirect(pool.vsmDispIndSsbo(), 0u);
+    }
   }
 
 uint32_t DrawCommands::hiddenTypes = 0;
 bool     DrawCommands::hidePfxObjects = false;
 
-void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
+void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                           const Tempest::StorageBuffer* vsmPageListOverride) {
   // return;
   struct Push { uint32_t commandId; } push = {};
 
   auto  viewId = SceneGlobals::V_Vsm;
   auto& view   = views[viewId];
+  const StorageBuffer& activePageList = vsmPageListOverride ? *vsmPageListOverride : *scene.vsmPageList;
   PassBindState bindState;
 
   for(size_t i=0; i<cur->ord.size(); ++i) {
@@ -928,12 +1029,40 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     push.commandId = uint32_t(id);
 
     // cmd.setUniforms(*cx.pVsm, desc[viewId], &push, sizeof(push));
-    setBindings(cmd, cx, viewId, view.visClusters, bindState);
+    setBindings(cmd, cx, viewId, view.visClusters, bindState, &activePageList);
     cmd.setPushData(push);
     cmd.setPipeline(*cx.pVsm);
     if(cx.isMeshShader())
       cmd.dispatchMeshIndirect(view.indirectCmd, sizeof(IndirectCmd)*id + sizeof(uint32_t)); else
       cmd.drawIndirect(view.indirectCmd, sizeof(IndirectCmd)*id);
+    }
+
+  auto& shaders = Shaders::inst();
+  auto& pool    = ClusterPagePool::inst();
+  if(Displacement::enabled() && Shaders::options().doMaterialMaps &&
+     !vsmDispPatches.isEmpty() && !vsmDispPatchInd.isEmpty() && pool.hasVsmDispQueue() &&
+     !shaders.vsmDispRaster.isEmpty()) {
+    cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Vsm]);
+    cmd.setBinding(1, pool.vsmDispClustersSsbo());
+    cmd.setBinding(2, owner.instanceSsbo());
+    cmd.setBinding(3, buckets.ssbo());
+    cmd.setBinding(4, pool.poolSsbo());
+    cmd.setBinding(5, activePageList);
+    cmd.setBinding(6, vsmDispPatches);
+    cmd.setBinding(7, buckets.orm());
+    cmd.setBinding(8, Sampler::trillinear());
+    if(Shaders::options().doMeshShading && !shaders.vsmDispRasterMesh.isEmpty()) {
+      cmd.setBinding(9, vsmDispPatchInd);
+      cmd.setPipeline(shaders.vsmDispRasterMesh);
+      cmd.dispatchMeshIndirect(vsmDispPatchInd, 16u);
+      if(Displacement::multiPatchEnabled() && !shaders.vsmDispRasterMeshMp4.isEmpty()) {
+        cmd.setPipeline(shaders.vsmDispRasterMeshMp4);
+        cmd.dispatchMeshIndirect(vsmDispPatchInd, 32u);
+        }
+      } else {
+      cmd.setPipeline(shaders.vsmDispRaster);
+      cmd.drawIndirect(vsmDispPatchInd, 0u);
+      }
     }
 
   if(false) {

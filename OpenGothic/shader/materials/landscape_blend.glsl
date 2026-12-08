@@ -25,8 +25,10 @@ const float LsProjDiagonal  = 0.57735027;
 const float LsProjLimitSin  = 0.34202014; // sin(20 deg)
 const float LsProjLimitCos  = 0.93969262; // cos(20 deg)
 
-#if defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(BINDLESS)
+#if (defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(BINDLESS)) || defined(VIS_RESOLVE)
+#ifndef L_LandscapeSeam
 const uint L_LandscapeSeam = 27u;
+#endif
 layout(binding = L_LandscapeSeam, std430) readonly buffer LandscapeSeamBuf { uint landscapeSeams[]; };
 #endif
 
@@ -351,7 +353,7 @@ LsSample lsSampleMaterial(uint bId, uint cls, float tileCm, vec3 pos, vec3 n, ve
   return s;
   }
 
-#if defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(BINDLESS)
+#if (defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(BINDLESS)) || defined(VIS_RESOLVE)
 bool lsNearestSeam(vec3 pos, uint myMatKey, uint myCls, bool myOwnGround, bool cliffOn, float limitCm,
                    out float outDist, out uint outOtherBucket, out uint outOtherCls, out bool outSymmetric) {
   outDist        = limitCm;
@@ -484,7 +486,7 @@ void applyLandscapeBlendImpl(uint bId, bool afterGrassOwn, vec3 pos, vec3 n, vec
   float finalHasOrm = a.hasOrm;
   bool  blendedSeam = false;
 
-#if defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(BINDLESS)
+#if (defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(BINDLESS)) || defined(VIS_RESOLVE)
   if(seamOn) {
     float seamDist = 0.0;
     uint  otherBucket = 0u;

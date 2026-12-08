@@ -113,7 +113,7 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender
+               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
@@ -1291,7 +1291,49 @@ add_custom_target(check-modkit-assets
   COMMAND $<TARGET_FILE:gothic-modkit-assets-contract>
   DEPENDS gothic-modkit-assets-contract USES_TERMINAL)
 
+# Phase M2 universal patches/*.json, base_gothic root package & v57-v59 save compatibility contract.
+add_executable(gothic-modkit-patches-contract EXCLUDE_FROM_ALL tests/modkit_patches_contract.cpp tests/modkit_patches_relocation_contract.cpp)
+target_link_libraries(gothic-modkit-patches-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-modkit-patches-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-patches-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-patches-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-patches-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-patches
+  COMMAND $<TARGET_FILE:gothic-modkit-patches-contract>
+  DEPENDS gothic-modkit-patches-contract USES_TERMINAL)
+
+# Phase M3 declarative UI, theming & MENU.DAT removal contract.
+add_executable(gothic-modkit-ui-contract EXCLUDE_FROM_ALL tests/modkit_ui_contract.cpp)
+target_link_libraries(gothic-modkit-ui-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-modkit-ui-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(gothic-modkit-ui-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-ui-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-ui
+  COMMAND $<TARGET_FILE:gothic-modkit-ui-contract>
+  DEPENDS gothic-modkit-ui-contract USES_TERMINAL)
+
+# Phase M4 decoupled ai_bridge <-> rpg contract (bridge -> gothic = 0, ModBridge, IStoryScriptHost, AiBridge lifecycle).
+add_executable(gothic-ai-bridge-contract EXCLUDE_FROM_ALL tests/ai_bridge_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-ai-bridge-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-ai-bridge-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-ai-bridge-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-ai-bridge-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-ai-bridge-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-ai-bridge
+  COMMAND $<TARGET_FILE:gothic-ai-bridge-contract>
+  DEPENDS gothic-ai-bridge-contract USES_TERMINAL)
+
 # installation
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM5aTests.cmake")
+  include(cmake/ModkitM5aTests.cmake)
+endif()
+
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/OpenGothic/ptserif)
 install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/OpenGothic/unicode)

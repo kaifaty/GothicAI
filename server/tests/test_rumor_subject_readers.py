@@ -103,9 +103,9 @@ async def test_broken_gate_vouch_breaks_only_vouchers_trust_and_keeps_crime_dist
     })
     record = systems.trust.of(LOBART)
     assert record.broken and len(record.crimes) == len(existing) + 1
-    assert "«theft»" in record.crimes[0] and record.crimes[1:] == existing
+    assert "crime: theft" in record.crimes[0] and record.crimes[1:] == existing
     assert "Лобарт поручился за преступника" not in record.crimes[0]
-    assert "ты поручился за него" in systems.trust.situation(LOBART)
+    assert "you vouched for him" in systems.trust.situation(LOBART)
     assert not systems.trust.of(VINO).broken
     systems.chronicle.record(rumor(
         kind="gate_vouch_broken", subject=LOBART, subject_name="Лобарт", to=VINO,

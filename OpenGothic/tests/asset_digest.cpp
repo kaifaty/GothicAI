@@ -244,7 +244,7 @@ struct AssetDigest {
         if(useBase) {
           WorldData::Data loaded;
           asset::WorldMesh mesh;
-          const auto result=tryWorldData(loaded,mesh,key,base/"worlds"/name,{},resources.baseArchives);
+          const auto result=tryWorldData(loaded,mesh,key,base/"content/worlds"/name,{},resources.baseArchives);
           if(!result.replaced) throw std::runtime_error(key+": "+result.error);
           world(std::move(mesh),key,path);
           } else {
@@ -256,12 +256,12 @@ struct AssetDigest {
         }
       // Use the converted index on both paths; require the archive loader to contain every entry.
       Resources::BaseIndex index;
-      index.load(base,"meshes"); index.validate(resources.baseArchives);
+      index.load(base/"content","meshes"); index.validate(resources.baseArchives);
       if(!index.enabled || index.files.empty()) throw std::runtime_error("Mesh base index is unavailable");
       const std::map<std::string,std::string> files(index.files.begin(),index.files.end());
       for(const auto& [key,file]:files) {
         if(useBase) {
-          mesh(readBaseMesh(base/"meshes"/file),key+".MRM",path);
+          mesh(readBaseMesh(base/"content/meshes"/file),key+".MRM",path);
           } else {
           auto input=sourceVfs.find(key+".MRM")->open_read();
           zenkit::MultiResolutionMesh loaded;

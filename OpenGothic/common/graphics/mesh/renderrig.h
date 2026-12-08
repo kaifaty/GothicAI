@@ -183,6 +183,8 @@ class RenderRig final {
     // the socket of a source node (ZS_RIGHTHAND) over the solved palette: M_bone(t) * offset; false - none
     bool             socket(std::string_view sourceNode, const Tempest::Matrix4x4* palette, Tempest::Matrix4x4& out) const;
     bool             socket(size_t sourceNode, const Tempest::Matrix4x4* palette, Tempest::Matrix4x4& out) const;
+    // Bind-pose matrix of a source socket (M_bone_bind * offset); false - none
+    bool             socketBind(size_t sourceNode, Tempest::Matrix4x4& out) const;
 
     // the source node a rig bone belongs to (the skin's points for the hit zones): its source, else the nearest
     // ancestor's, else the source's root node; size_t(-1) - no such bone
@@ -206,6 +208,12 @@ class RenderRig final {
                                               const Tempest::Matrix4x4* srcAfter, size_t srcCount,
                                               Tempest::Matrix4x4* rigWorld, size_t rigCount) const;
 
+    // Pack dual-quaternion skinning rotation deltas (2 * q_delta of R_world * R_bind^T) into the unused 4th row
+    // of each GPU palette matrix (shader/materials/skin_dqs.glsl). out[i] may alias pose[i].
+    void             encodeDqsPalette(const Tempest::Matrix4x4* pose, size_t count, Tempest::Matrix4x4* out) const;
+    // Runtime switch: enabled by default; set OPENGOTHIC_SKIN_DQS=0 to fall back to classic LBS.
+    static bool      dqsEnabled();
+
   private:
     RenderRig() = default;
 
@@ -218,6 +226,7 @@ class RenderRig final {
       size_t             source = None;  // source node of the turn; None - rigid behind the parent
       Tempest::Matrix4x4 local;          // bind pose under the parent's
       IkMath::Mat3       turn = {};      // R_source_bind^T * align * R_bind: R = R_source(t) * turn
+      IkMath::Mat3       bindRotT = {};  // R_bind^T for GPU dual-quaternion delta rotation
       Role               role = Role::Plain;
       size_t             part = 0;       // the leg, the fingers or the twist
       float              share = 0;      // of the finger's bend

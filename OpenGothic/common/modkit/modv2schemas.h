@@ -3,10 +3,13 @@
 #include "entityid.h"
 
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 namespace modkit {
@@ -82,6 +85,7 @@ struct WorldDef final {
   std::vector<WorldZoneDef>         zones;
   std::vector<WorldSpawnDef>        spawns;
   std::vector<WorldMobPlacementDef> mobs;
+  bool                              disabled = false;
   std::string                       ownerMod;
   };
 
@@ -126,6 +130,7 @@ struct NpcArchetypeDef final {
   std::string                    aiPersona;
   bool                           isMonster = false;
   bool                           isBoss    = false;
+  bool                           disabled  = false;
   std::string                    ownerMod;
   };
 
@@ -141,10 +146,154 @@ struct MobDef final {
   std::string                    pickLockCombo;
   std::vector<NpcInventoryEntry> loot;
   std::string                    onUseEvent; // custom event emitted on interaction
+  bool                           disabled = false;
   std::string                    ownerMod;
   };
 
+// --- data/items.json declarative effects & presets ---
+
+struct ItemUseEffectDef final {
+  std::string type;           // "restore" | "full_restore" | "permanent_attr" | "apply_status" | "remove_status" | "dispel_tag" | "script"
+  std::string stat;           // "hp" | "hp_max" | "mana" | "mana_max" | "str" | "dex"
+  int32_t     amount = 0;
+  std::string refillStat;     // optional e.g. "hp" | "mana"
+  std::string statusId;       // optional canonical StatusEffectDef ID
+  std::string tag;            // optional status tag for "dispel_tag"
+  std::string script;         // optional script hook/function override
+  std::string hotkeyGroup;    // optional "" | "hp" | "mana"
+  int32_t     hotkeyPriority = 0;
+  };
+
+struct ItemEquipEffectDef final {
+  std::string            type;        // "stat_delta" | "protection_delta" | "talent_delta" | "set_flag" | "script"
+  std::string            stat;        // stat, protection, or talent key
+  int32_t                amount      = 0;
+  bool                   playerOnly  = false;
+  bool                   directWrite = false; // direct attribute write vs npc_changeattribute
+  std::optional<int32_t> minValue;            // optional floor clamp on unequip
+  std::string            flagName;
+  int32_t                flagValue   = 0;
+  };
+
+struct ItemSetDef final {
+  std::string                     role;       // "armor" | "belt" | "artifact_piece"
+  std::string                     setId;      // canonical or symbolic set identifier
+  std::string                     armorFlag;
+  std::string                     beltFlag;
+  bool                            applyBaseBeforePlayerCheck = false;
+  int32_t                         equipBonus   = 0;
+  int32_t                         unequipBonus = 0;
+  std::string                     equipBonusSymbol;
+  std::string                     unequipBonusSymbol;
+  std::vector<std::string>        requiresItems;
+  std::string                     pieceRole;       // optional "amulet" | "ring_1" | "ring_2"
+  std::string                     pieceFlag;
+  std::string                     amuletFlag;
+  std::string                     ring1Flag;
+  std::string                     ring2Flag;
+  std::string                     onceEffectFlag;
+  std::string                     vfx;
+  std::string                     sfx;
+  std::string                     valueSymbol;
+  std::string                     oldValueSymbol;
+  std::string                     newValueSymbol;
+  std::string                     bonusStat;
+  int32_t                         ringSoloBonus     = 0;
+  int32_t                         ringDoubleBonus   = 0;
+  int32_t                         amuletSoloBonus   = 0;
+  int32_t                         amuletSingleBonus = 0;
+  int32_t                         amuletSetBonus    = 0;
+  std::vector<ItemEquipEffectDef> baseEffects;
+  std::vector<ItemEquipEffectDef> bonusEffects;
+  };
+
+using ItemDocumentArg = std::variant<int32_t, std::string>;
+
+struct ItemDocumentCallDef final {
+  std::string                  function;
+  std::vector<ItemDocumentArg> args;
+  };
+
+struct ItemDocumentDef final {
+  bool                             isMap = false;
+  std::string                      handleSymbol;
+  std::vector<ItemDocumentCallDef> calls;
+  };
+
+struct ItemMapPresetDef final {
+  std::string levelName;
+  std::string worldId;
+  std::string playerVar = "PLAYERMAPINSTANCE";
+  int32_t     priority  = 0;
+  };
+
+struct ItemEffectsDef final {
+  std::vector<ItemUseEffectDef>   useEffects;
+  std::vector<ItemEquipEffectDef> equipEffects;
+  std::vector<ItemEquipEffectDef> unequipEffects;
+  std::optional<ItemSetDef>       armorSet;
+  std::optional<ItemDocumentDef>  document;
+  std::optional<ItemMapPresetDef> mapPreset;
+  std::string                     onUseScript;
+  std::string                     onEquipScript;
+  std::string                     onUnequipScript;
+  std::string                     hotkeyGroup;
+  int32_t                         hotkeyPriority = 0;
+
+  bool empty() const noexcept {
+    return useEffects.empty() && equipEffects.empty() && unequipEffects.empty() &&
+           !armorSet.has_value() && !document.has_value() && !mapPreset.has_value() &&
+           onUseScript.empty() && onEquipScript.empty() && onUnequipScript.empty() &&
+           hotkeyGroup.empty() && hotkeyPriority == 0;
+    }
+  };
+
 // --- data/spells.json ---
+
+struct SpellSummonDef final {
+  std::string heroNpc;
+  std::string npcNpc;
+  uint32_t    count          = 1;
+  uint32_t    lifetimeMs     = 500000;
+  float       radiusCm       = 500.f;
+  std::string selectionOrder = "after"; // "before" | "both" | "after"
+  };
+
+struct SpellCollisionDef final {
+  std::string              mode              = "default"; // "default" | "all_npcs" | "humans_only" | "undead_only" | "enemies_only" | "custom"
+  uint32_t                 baseMask          = 1;         // COLL_DOEVERYTHING (1) | COLL_APPLYDAMAGE (2)
+  bool                     dontKill          = false;
+  std::string              elementalModifier = "none";    // "none" | "heat" | "cold" | "sturdy"
+  std::vector<uint32_t>    excludeGuilds;
+  std::vector<uint32_t>    casterExceptionGuilds;
+  std::optional<int32_t>   maxTargetHpMax;
+  std::string              maxTargetHpMaxSymbol;
+  std::optional<float>     maxDistanceCm;
+  bool                     skipGateGuards          = false;
+  bool                     wetOrDownOnly           = false;
+  bool                     lightningWetProbe       = false;
+  bool                     allowDead               = false;
+  bool                     allowUnconscious        = false;
+  bool                     excludeCaster           = true;
+  bool                     requireEvil             = false;
+  bool                     requireUndead           = false;
+  bool                     excludeUndead           = false;
+  bool                     excludeEvil             = false;
+  bool                     excludeImmortal         = false;
+  bool                     excludeNonHuman         = false;
+  bool                     sturdyAppliesDamageOnly = false;
+  bool                     sturdyRejects           = false;
+  bool                     undeadHalfDamage        = false;
+  bool                     dragonHalfDamage        = false;
+  bool                     trollHalfDamage         = false;
+  bool                     nonHeroHalfDamage       = false;
+  bool                     overHpMaxHalfDamage     = false;
+  bool                     gateGuardDamageOnly     = false;
+  bool                     nonHumanDamageOnly      = false;
+  bool                     fireDoubleDamage        = false;
+  bool                     downOnlyReject          = false;
+  std::vector<std::string> excludeMonsterIds;
+  };
 
 struct SpellDef final {
   std::string id;                      // canonical "ns:name"
@@ -158,12 +307,70 @@ struct SpellDef final {
   float       projectileSpeed = 1200.f;
   float       range          = 1500.f;
   int32_t     damage         = 25;
-  std::string damageType     = "magic"; // "magic" | "fire" | "edge" | "blunt" | "point"
+  std::string damageType     = "magic"; // "magic" | "fire" | "edge" | "blunt" | "point" | "fly" | ...
   std::string vfx;
   std::string sfx;
   std::string onCastHook;
   std::string applyStatus;             // optional canonical StatusEffectDef ID applied on successful cast
+  bool        disabled = false;
   std::string ownerMod;
+
+  // M5a extended SpellRecord + declarative cast/payment/effect/collision fields
+  std::string                 spellType                   = "bad"; // "bad" | "good" | "neutral"
+  int32_t                     targetCollectAlgo           = 0;
+  int32_t                     targetCollectType           = 0;
+  int32_t                     targetCollectAzi            = 60;
+  int32_t                     targetCollectElev           = 60;
+  float                       timePerMana                 = 0.f;
+  bool                        isMultiEffect               = false;
+  bool                        canTurnDuringInvest         = true;
+  bool                        canChangeTargetDuringInvest = true;
+  uint32_t                    damageTypeMask              = 0;
+  bool                        hasExplicitDamageTypeMask   = false;
+  std::vector<std::string>    damageTypes;
+  std::string                 paymentMode                 = "scroll_or_rune"; // "scroll_or_rune" | "charge_step" | "scroll_or_drain" | "custom"
+  std::string                 preCastMode                 = "none";           // "none" | "swarm_scroll_pay_rune" | "charm_clear_aggro" | "sleep_prepay_state" | "inflate_prepay_state" | "suck_energy"
+  bool                        isCharge                    = false;
+  int32_t                     manaPerLevel                = 0;
+  int32_t                     scrollManaCost              = 5;
+  std::string                 castAnim;
+  uint32_t                    flags                       = 0;
+  std::string                 effectKind                  = "damage"; // "damage" | "heal" | "summon" | "transform" | "teleport" | "light" | "fear" | "status" | "custom"
+  int32_t                     healAmount                  = 0;
+  std::optional<SpellSummonDef> summon;
+  std::string                 transformNpc;
+  std::string                 teleportWaypoint;
+  std::string                 worldId;
+  std::string                 lightPreset;
+  std::string                 victimStatus;
+  SpellCollisionDef           collision{};
+  std::string                 onManaScript;
+  std::string                 onExecuteScript;
+
+  static uint32_t damageBitForName(std::string_view raw) noexcept {
+    std::string k;
+    k.reserve(raw.size());
+    for(char c : raw)
+      k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    if(k.rfind("dam_", 0) == 0)
+      k.erase(0, 4);
+    if(k == "barrier" || k == "0") return 1u << 0;
+    if(k == "blunt"   || k == "1") return 1u << 1;
+    if(k == "edge"    || k == "2") return 1u << 2;
+    if(k == "fire"    || k == "3") return 1u << 3;
+    if(k == "fly"     || k == "4") return 1u << 4;
+    if(k == "magic"   || k == "5") return 1u << 5;
+    if(k == "point"   || k == "6") return 1u << 6;
+    if(k == "fall"    || k == "7") return 1u << 7;
+    return 0u;
+    }
+
+  uint32_t effectiveDamageTypeMask() const noexcept {
+    if(hasExplicitDamageTypeMask || damageTypeMask != 0)
+      return damageTypeMask;
+    const uint32_t bit = damageBitForName(damageType);
+    return bit != 0 ? bit : (1u << 5); // PROT_MAGIC
+    }
   };
 
 // --- data/statuses.json ---
@@ -187,6 +394,14 @@ struct StatusSpec final {
   int32_t     armorFlat           = 0;
   int32_t     hpTickDelta         = 0;
   int32_t     manaTickDelta       = 0;
+
+  // M5a extensions
+  std::string           vfx;
+  std::string           sfx;
+  std::string           aiStateHint;
+  std::string           controlFlag = "none"; // "none" | "freeze" | "sleep" | "flee" | "whirlwind" | "shrink" | "inflate" | "root"
+  std::string           damageType;
+  std::vector<uint32_t> immuneGuilds;
   };
 
 struct StatusModSummary final {
@@ -201,6 +416,7 @@ struct StatusEffectDef final {
   StatusSpec  spec{};
   std::string name;
   std::string description;
+  bool        disabled = false;
   std::string ownerMod;
   };
 
@@ -234,6 +450,7 @@ struct RulesDef final {
   std::string                    hudPreset           = "default"; // "default" | "minimal" | "custom"
   std::string                    combatFormulaHook;
   std::string                    levelUpHook;
+  bool                           disabled = false;
   std::string                    ownerMod;
 
   int32_t xpRequiredForLevel(int32_t targetLevel) const noexcept {

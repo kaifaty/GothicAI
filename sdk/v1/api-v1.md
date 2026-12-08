@@ -6,9 +6,11 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
 ```text
 <mod_id>/
-  mod.json                # manifest: id, version, kind ("mod"|"game"), game?, sdk_api, state_schema, dependencies, load_after, conflicts, data, patches
-  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions + SDK v2.0 worlds, npcs, mobs, spells, rules
-  patches/*.json          # Data Stage Pass 2: merge/add_ingredient/remove_ingredient patches
+  mod.json                # manifest: id, version, kind ("mod"|"game"), game?, sdk_api, state_schema, dependencies, load_after, conflicts, data, patches, scripts
+  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions + SDK v2.0 worlds, npcs, mobs, spells, statuses, rules
+  patches/*.json          # Data Stage Pass 2: merge/set/remove/array_add/array_remove/add_ingredient/remove_ingredient patches
+  scripts/items.luau      # Optional item use_effect/equip/unequip handlers (loaded before main.luau unless overridden by "scripts")
+  scripts/spells.luau     # Optional spell mana/cast/execute handlers (loaded before main.luau unless overridden by "scripts")
   scripts/main.luau       # Runtime hooks, event listeners, timers (sandboxed Luau)
   scripts/migrations.luau # Optional: migrate(from_schema, to_schema, state) -> state
 ```
@@ -17,7 +19,7 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
 - **Isolation:** Each mod runs in its own sandboxed `lua_State` (`luaL_sandbox` + `luaL_sandboxthread`). File I/O, OS, `package`, `debug`, `loadfile`, and `dofile` are removed.
 - **Memory limit:** Bounded custom allocator (`8 MiB` default per mod). OOM aborts only the offending mod.
-- **CPU budget:** External watchdog (`2.0 ms` default per callback; `0.25 ms` strict budget for synchronous read-only hooks `damage.calculate`, `spell.cast`, `item.tooltip`). Infinite loops are interrupted and rolled back without affecting neighboring mods or the frame.
+- **CPU budget:** External watchdog (`2.0 ms` default per callback; `0.25 ms` strict budget for synchronous read-only hooks `damage.calculate`, `spell.cast`, `spell.mana`, `item.tooltip`). Infinite loops are interrupted and rolled back without affecting neighboring mods or the frame.
 - **Fault isolation:** Exceptions, budget aborts, or attempting `world.transaction`/`state.set` inside a read-only synchronous hook roll back any active plan and increment the mod's fault counter.
 
 ## Global API
@@ -53,13 +55,27 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 - `tx:set_weather(weather) -> boolean` — sets weather preset (`"clear"`, `"rain"`, `"snow"`)
 - `tx:set_camera_mode(mode) -> boolean` — sets camera mode (`"normal"`, `"first_person"`, `"dialog"`, `"free"`)
 - `tx:play_sound(sound_name [, pos]) -> boolean` — plays a global or positional sound effect
+- `tx:apply_status(entity, status_id [, source_entity]) -> boolean` — applies a declarative status effect to `entity`
+- `tx:remove_status(entity, status_id) -> boolean` — removes a status effect from `entity`
+- `tx:show_document(doc_spec_or_item_id) -> boolean` — opens a native document/map view from a canonical item ID or inline document spec
+- `tx:modify_talent(entity, talent_name, delta) -> boolean` — adjusts an actor's combat/skill talent (`"1h"`, `"2h"`, `"bow"`, `"crossbow"`, `"mage"`, etc.)
+- `tx:play_vfx(vfx_name [, origin [, target [, level [, damage [, damage_type [, is_projectile]]]]]]) -> boolean` — plays a visual FX from `origin` to `target`
+- `tx:play_ani(entity, ani_name) -> boolean` — plays an animation on `entity` (alias: `tx:play_anim`)
+- `tx:standup(entity [, force_quick]) -> boolean` — returns `entity` to standing state
+- `tx:print_screen(msg [, pos_x [, pos_y [, font [, time_sec]]]]) -> boolean` — displays on-screen text
+- `tx:print_notice(text) -> boolean` — displays a standard game notice message
+- `tx:transform_npc(entity, npc_symbol) -> boolean` — transforms `entity` into `npc_symbol`
+- `tx:transform_back(entity) -> boolean` — reverts a transformed entity back to its original form
 
 ### `events.on(event_name, handler)`
 Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:tick`) or custom mod events (`<mod_id>:<event>`). Interactive v1.2 controls emit `modkit:panel_change` with `{ panel_id, control_id, kind, value, player }`.
 
-### `hooks.register(hook_name, fn)`
+### `hooks.register(hook_name, [filter_id,] fn)`
 - `"trade.quote"`: `fn(ctx: TradeQuoteCtx) -> number?` — returns an adjusted price or `nil` to keep `ctx.current_price`.
-- `"item.use"`: `fn(ctx: ItemUseCtx) -> boolean?` — return `true` if handled (suppresses default stock use).
+- `"item.use"`: `fn(ctx: ItemUseCtx) -> boolean?` — pre-animation intercept; return `true` if handled (suppresses default stock use).
+- `"item.use_effect"`: `fn(ctx: ItemUseCtx) -> boolean?` — post-animation item effect hook executed inside `onUseItem` (preserves animation, food pool, and auto-consume; supports optional per-ID filter).
+- `"item.equip"`: `fn(ctx: ItemEquipCtx) -> boolean?` — invoked when equipping an item (supports optional per-ID filter).
+- `"item.unequip"`: `fn(ctx: ItemEquipCtx) -> boolean?` — invoked when unequipping an item (supports optional per-ID filter).
 - `"item.tooltip"` *(read-only, <=0.25 ms)*: `fn(ctx: TooltipHookCtx) -> { { label: string, value: string? } }?` — appends dynamic rows to `InventoryMenu` item tooltips.
 - `"recipe.can_craft"`: `fn(ctx: CraftHookCtx) -> (boolean, string?)` — return `false, reason` to block crafting.
 - `"recipe.compute_props"`: `fn(ctx: CraftHookCtx) -> ItemInstanceProps?` — returns per-instance properties for crafted output.
@@ -67,14 +83,19 @@ Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `mod
 - `"damage.calculate"` *(read-only, <=0.25 ms)*: `fn(ctx: DamageHookCtx) -> number | { damage: number?, critical: boolean? }?` — adjusts synchronous combat hit damage (clamped `>= 0`).
 - `"combat.formula"` *(read-only, <=0.25 ms)*: `fn(ctx: CombatFormulaCtx) -> number | { damage: number?, critical: boolean? }?` — alternative Action-RPG combat damage formula used by `ModGameRules`.
 - `"level.up"` *(read-only, <=0.25 ms)*: `fn(ctx: LevelUpCtx) -> { lp_gained: number?, hp_gained: number? }?` — customizes level-up bonuses when XP crosses a `data/rules.json` threshold.
+- `"spell.mana"` *(read-only, <=0.25 ms)*: `fn(ctx: SpellManaHookCtx) -> { status: ("continue" | "cast" | "stop" | "next_level" | number)?, mana_cost: number?, next_level: number?, fx_name: string?, handled: boolean? }?` — overrides spell mana cost or cast readiness without mutating world state (`ctx.release` indicates key release; `status` also accepts `"dont_invest"` and `"no_manadec"`).
 - `"spell.cast"` *(read-only, <=0.25 ms)*: `fn(ctx: SpellCastHookCtx) -> boolean | { cancel: boolean?, damage_scale: number?, bonus_damage: number? }?` — cancels or scales spell casts.
+- `"spell.execute"`: `fn(ctx: SpellExecuteCtx) -> boolean?` — transactional cast-time spell script handler (`<= 2.0 ms`; supports optional per-ID filter).
 - `"loot.roll"` *(read-only)*: `fn(ctx: LootRollCtx) -> { { item: string, count: number, props: ItemInstanceProps? } }?` — spawns bonus loot items on NPC death.
 
 ### `state.get(key)` / `state.set(key, value)`
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in v58 saves.
 
 ### `query.*`
-Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`.
+Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`, `query.guild(entity)`, `query.is_player(entity)`, `query.is_dead(entity)`, `query.is_unconscious(entity)`, `query.talent(entity, talent_name)`, `query.npc_flag(entity [, flag_name])` (`boolean` for named flag, integer bitmask if omitted), `query.has_transform(entity)`.
+
+### `bridge.*` (Optional G2 Coexistence Bridge)
+`bridge.get_int(symbol)`, `bridge.set_int(symbol, value)`, and `bridge.get_text(symbol)` read/write G2 legacy symbol state when running with `base_gothic` (no-op / `nil` in standalone games).
 
 ### `timers.after(delay_ms, fn)`
 Schedules a one-shot callback after `delay_ms` of game time.

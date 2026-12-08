@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .chronicle import Fact
 from .crime_law import CrimeLaw, game_minutes
 from .crime_law_graph import (
     AMBIENT,
-    LAWFUL,
     absolution_program,
     ambient_ops,
     city_entry_nodes,
@@ -23,7 +23,7 @@ from .crime_law_graph import (
     validate_ops,
 )
 from .crime_memory import memory_value
-from .crimes import COMMUNITIES, Crimes
+from .crimes import Crimes
 from .game import GameError, GameLink
 from .gamedata.storygraph import StoryGraph
 from .people_knowledge import rumor_subject
@@ -36,8 +36,19 @@ POLL_SECONDS = 1.0
 
 
 class CrimeLawRuntime:
-    def __init__(self, link: GameLink, crimes: Crimes, graph: StoryGraph, patches: StoryPatches) -> None:
+    def __init__(
+        self,
+        link: GameLink,
+        crimes: Crimes,
+        graph: StoryGraph,
+        patches: StoryPatches,
+        *,
+        gates_config: Mapping[str, Any] | None = None,
+        plot_npcs: Iterable[str] | None = None,
+    ) -> None:
         self.link, self.crimes, self.graph, self.patches = link, crimes, graph, patches
+        self.gates_config = gates_config
+        self.plot_npcs = plot_npcs
         self.chronicle = crimes.chronicle
         self.law = CrimeLaw(crimes)
         self._lock = asyncio.Lock()
@@ -51,7 +62,9 @@ class CrimeLawRuntime:
         self._events: list[tuple[DialogChosen, list[str]]] = []
         self._paynow = {
             f"{node}_PAYNOW": community
-            for node, community in gate_nodes(graph).items()
+            for node, community in gate_nodes(
+                graph, law_rules=self.crimes.law_rules, gates_config=self.gates_config
+            ).items()
             if node.endswith("_PETZMASTER")
         }
         self.chronicle.on_fact.append(self._on_fact)
@@ -105,9 +118,10 @@ class CrimeLawRuntime:
         if self.patches._background:
             await asyncio.gather(*tuple(self.patches._background))
         if self._programs is None:
-            entries = city_entry_nodes(self.graph)
-            keys = [(node, "condition") for node in sorted(set(gate_nodes(self.graph)) | entries)]
-            keys += [(node, "information") for node in gate_nodes(self.graph) if node.endswith("_PETZMASTER")]
+            entries = city_entry_nodes(self.graph, gates_config=self.gates_config)
+            gated = gate_nodes(self.graph, law_rules=self.crimes.law_rules, gates_config=self.gates_config)
+            keys = [(node, "condition") for node in sorted(set(gated) | entries)]
+            keys += [(node, "information") for node in gated if node.endswith("_PETZMASTER")]
             keys += [(node, "information") for node in sorted(entries)]
             keys += [(node, "information") for node in self._paynow]
             if "DIA_PARLAN_WELCOME" in self.graph.nodes:
@@ -118,7 +132,7 @@ class CrimeLawRuntime:
                 *(self.link.story_program(node, part, own=True) for node, part in keys)
             )
             ops = []
-            communities = gate_nodes(self.graph)
+            communities = gated
             for (node, part), program in zip(keys, own, strict=True):
                 steps = program.get("steps")
                 if not isinstance(steps, list) or not steps:
@@ -127,16 +141,24 @@ class CrimeLawRuntime:
                     self._ambient = steps
                     continue
                 if node in self._paynow or node == "DIA_PARLAN_WELCOME":
-                    steps = absolution_program(steps)
+                    steps = absolution_program(steps, law_rules=self.crimes.law_rules)
                 elif node in entries:
-                    steps = city_entry_program(node, part, steps)
+                    steps = city_entry_program(
+                        node, part, steps, gates_config=self.gates_config, law_rules=self.crimes.law_rules
+                    )
                 else:
-                    steps = project_program(communities[node], steps)
+                    steps = project_program(communities[node], steps, law_rules=self.crimes.law_rules)
                 ops.append({"op": "program", "node": node, "part": part, "steps": steps})
             ops += ambient_ops(self.graph, self._ambient, {})
             state = await self.link.story_state(symbols=names_in(ops))
             story = Story(self.graph, WorldState.from_game(state)).then(self.patches.static)
-            errors = validate_ops(ops, story)
+            errors = validate_ops(
+                ops,
+                story,
+                law_rules=self.crimes.law_rules,
+                gates_config=self.gates_config,
+                plot_npcs=self.plot_npcs,
+            )
             if errors:
                 raise GameError("crime law patches: " + "; ".join(errors))
             self._programs = ops
@@ -207,7 +229,10 @@ class CrimeLawRuntime:
             await self._people()
             debt_vars = [
                 f"{node.removeprefix('DIA_').removesuffix('_PETZMASTER')}_SCHULDEN"
-                for node in gate_nodes(self.graph) if node.endswith("_PETZMASTER")
+                for node in gate_nodes(
+                    self.graph, law_rules=self.crimes.law_rules, gates_config=self.gates_config
+                )
+                if node.endswith("_PETZMASTER")
             ]
             state = await self.link.story_state(vars=debt_vars)
             if generation != self._generation or branch != self.chronicle.branch:
@@ -226,16 +251,16 @@ class CrimeLawRuntime:
                     prefix = message.node.removeprefix("DIA_").removesuffix("_PETZMASTER_PAYNOW")
                     if state.get("vars", {}).get(f"{prefix}_SCHULDEN") == 0:
                         self.law.absolve(self._paynow[message.node], crimes=cases)
-            for community in LAWFUL:
+            for community in self.crimes.law_rules.law_communities:
                 unpaid = self.law.unpaid(community)
                 cases = tuple(sorted(f["id"] for f in unpaid))
-                values = projection_values(community, unpaid)
+                values = projection_values(community, unpaid, law_rules=self.crimes.law_rules)
                 # Native perceptions may still fill PETZ behind a closed lock. Before opening it,
                 # restore known cases; programs repeat that store whenever an open law is read.
                 if cases and self._projection.get(community) != cases:
-                    values.update(counter_values(community, unpaid))
+                    values.update(counter_values(community, unpaid, law_rules=self.crimes.law_rules))
                 if not self._projection.get(community) and cases:
-                    for npc in COMMUNITIES[community].lawkeepers:
+                    for npc in self.crimes.law_rules.communities[community].lawkeepers:
                         prefix = npc.split("_", 2)[-1]
                         if not state.get("vars", {}).get(f"{prefix}_SCHULDEN", 0):
                             values.update({f"{prefix}_LASTPETZCOUNTER": 0, f"{prefix}_LASTPETZCRIME": 0})

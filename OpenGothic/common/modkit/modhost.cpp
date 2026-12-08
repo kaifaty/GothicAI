@@ -2,6 +2,7 @@
 #include "modcontent.h"
 #include "modhost_internal.h"
 
+#include "commandline.h"
 #include "savearchive.h"
 
 #include <lua.h>
@@ -141,6 +142,7 @@ ModHost::~ModHost() {
 
 void ModHost::closeModLua(ModRuntime& mod) {
   clearModTimers(mod);
+  clearModEffectsHooks(mod);
   if(mod.L != nullptr) {
     lua_close(mod.L);
     mod.L = nullptr;
@@ -237,17 +239,11 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_setfield(L, -2, "on");
   lua_setglobal(L, "events");
 
-  // hooks.register(name, fn)
+  // hooks.register(name, fn) or hooks.register(name, canonicalTargetId, fn)
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
-    size_t len = 0;
-    const char* name = luaL_checklstring(s, 1, &len);
-    luaL_checktype(s, 2, LUA_TFUNCTION);
-    lua_pushvalue(s, 2);
-    const int ref = lua_ref(s, -1);
-    lua_pop(s, 1);
-    rt->hookRefs[std::string(name, len)].push_back(ref);
+    rt->host->registerModHook(*rt, s);
     return 0;
     }, "hooks.register");
   lua_setfield(L, -2, "register");
@@ -755,6 +751,8 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   mods.clear();
   orderedManifests.clear();
   gameId.clear();
+  activeGamePath.clear();
+  activeAiPackRel.clear();
   activeRegistry = &registry;
 
   std::map<std::string, std::filesystem::path> dirByMod;
@@ -767,16 +765,19 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/true, warnings, error);
   }
 
-bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
-                                 const std::filesystem::path& extraModsRoot,
-                                 ContentRegistry& registry,
-                                 std::vector<std::string>& warnings,
-                                 std::string& error) {
+bool ModHost::loadGamePackage(const std::filesystem::path& gameDir,
+                              const std::filesystem::path& extraModsRoot,
+                              ContentRegistry& registry,
+                              bool registerGothicStockBaseFallback,
+                              std::vector<std::string>& warnings,
+                              std::string& error) {
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
   orderedManifests.clear();
   gameId.clear();
+  activeGamePath.clear();
+  activeAiPackRel.clear();
   activeRegistry = &registry;
 
   ModManifest gameManifest;
@@ -784,29 +785,60 @@ bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
   if(!resolveStandaloneGame(gameDir.string(), {}, gameManifest, resolvedGameDir, error))
     return false;
 
-  std::vector<ModManifest> combined;
   std::map<std::string, std::filesystem::path> dirByMod;
-  dirByMod[gameManifest.id] = resolvedGameDir;
-  combined.push_back(gameManifest);
-
-  if(!extraModsRoot.empty()) {
-    std::vector<ModManifest> addons;
-    std::map<std::string, std::filesystem::path> addonDirs;
-    const auto disabledIds = disabledModIdsFromEnv();
-    if(!discoverMods(extraModsRoot, disabledIds, addons, addonDirs, error, /*includeGames=*/false))
-      return false;
-    for(auto& m : addons) {
-      if(m.id == gameManifest.id)
-        continue;
-      dirByMod[m.id] = addonDirs.at(m.id);
-      combined.push_back(std::move(m));
-      }
-    }
-
-  if(!ContentRegistry::resolveLoadOrder(combined, orderedManifests, error))
+  const auto disabledIds = disabledModIdsFromEnv();
+  if(!discoverMods(extraModsRoot, disabledIds, orderedManifests, dirByMod, error,
+                   /*includeGames=*/false, resolvedGameDir))
     return false;
+  if(orderedManifests.empty()) {
+    dirByMod[gameManifest.id] = resolvedGameDir;
+    orderedManifests.push_back(gameManifest);
+    }
   gameId = gameManifest.id;
-  return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/false, warnings, error);
+  activeGamePath = resolvedGameDir;
+  if(gameManifest.game && !gameManifest.game->aiPack.empty())
+    activeAiPackRel = gameManifest.game->aiPack;
+  return loadResolvedMods(dirByMod, registry, registerGothicStockBaseFallback, warnings, error);
+  }
+
+bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
+                                 const std::filesystem::path& extraModsRoot,
+                                 ContentRegistry& registry,
+                                 std::vector<std::string>& warnings,
+                                 std::string& error) {
+  return loadGamePackage(gameDir, extraModsRoot, registry, /*registerGothicStockBaseFallback=*/false, warnings, error);
+  }
+
+bool ModHost::loadSinglePackage(const std::filesystem::path& pkgDir,
+                                ContentRegistry& registry,
+                                std::vector<std::string>& warnings,
+                                std::string& error) {
+  for(auto& m : mods)
+    closeModLua(*m);
+  mods.clear();
+  orderedManifests.clear();
+  gameId.clear();
+  activeGamePath.clear();
+  activeAiPackRel.clear();
+  activeRegistry = &registry;
+
+  std::map<std::string, std::filesystem::path> dirByMod;
+  const auto disabledIds = disabledModIdsFromEnv();
+  if(!discoverMods({}, disabledIds, orderedManifests, dirByMod, error,
+                   /*includeGames=*/true, pkgDir))
+    return false;
+  if(orderedManifests.empty()) {
+    error = "No mod.json found in '" + pkgDir.string() + "'";
+    return false;
+    }
+  const bool isGame = orderedManifests.front().kind == ModKind::Game;
+  if(isGame) {
+    gameId = orderedManifests.front().id;
+    activeGamePath = pkgDir;
+    if(orderedManifests.front().game && !orderedManifests.front().game->aiPack.empty())
+      activeAiPackRel = orderedManifests.front().game->aiPack;
+    }
+  return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/!isGame, warnings, error);
   }
 
 bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path>& dirByMod,
@@ -817,7 +849,55 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
   if(registerGothicStockBase)
     registry.registerStockBase();
 
-  // Data Stage Pass 1: items, recipes, quests, dialogs & factions in deterministic load order.
+  // Layer 0: open assets/engine-core UI defaults before game/mod Pass 1 definitions.
+  const std::string_view cliCoreDir = CommandLine::hasInstance()
+      ? CommandLine::inst().engineCoreDir()
+      : std::string_view{};
+  if(const auto coreDir = findEngineCoreDir(cliCoreDir); !coreDir.empty()) {
+    std::error_code ec;
+    const auto coreManifestPath = coreDir / "mod.json";
+    bool loadedCoreUi = false;
+    if(std::filesystem::is_regular_file(coreManifestPath, ec)) {
+      std::string mText;
+      if(!readTextFile(coreManifestPath, mText, error))
+        return false;
+      ModManifest coreManifest;
+      if(!ContentRegistry::parseManifestJson(mText, coreManifest, error))
+        return false;
+      if(dirByMod.find(coreManifest.id) != dirByMod.end()) {
+        loadedCoreUi = true;
+        } else if(!coreManifest.uiFiles.empty()) {
+        for(const auto& rel : coreManifest.uiFiles) {
+          std::string text;
+          if(!readTextFile(coreDir / rel, text, error))
+            return false;
+          if(!registry.loadUiJson(coreManifest.id, text, error, /*allowOverride=*/true))
+            return false;
+          }
+        loadedCoreUi = true;
+        }
+      }
+    if(!loadedCoreUi) {
+      const auto coreUiDir = coreDir / "ui";
+      if(std::filesystem::is_directory(coreUiDir, ec)) {
+        std::vector<std::filesystem::path> uiPaths;
+        for(const auto& entry : std::filesystem::directory_iterator(coreUiDir, ec)) {
+          if(entry.is_regular_file() && entry.path().extension() == ".json")
+            uiPaths.push_back(entry.path());
+          }
+        std::sort(uiPaths.begin(), uiPaths.end());
+        for(const auto& p : uiPaths) {
+          std::string text;
+          if(!readTextFile(p, text, error))
+            return false;
+          if(!registry.loadUiJson("engine", text, error, /*allowOverride=*/true))
+            return false;
+          }
+        }
+      }
+    }
+
+  // Data Stage Pass 1: items, recipes, quests, dialogs, factions & UI screens/themes in deterministic load order.
   for(const auto& m : orderedManifests) {
     const auto& dir = dirByMod.at(m.id);
     for(const auto& rel : m.dataFiles) {
@@ -833,6 +913,14 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
       if(!readTextFile(dir / m.game->rulesFile, text, error))
         return false;
       if(!registry.loadDataJson(m.id, text, error))
+        return false;
+      }
+    const bool allowUiOverride = (m.kind == ModKind::Game || m.id == "base_gothic");
+    for(const auto& rel : m.uiFiles) {
+      std::string text;
+      if(!readTextFile(dir / rel, text, error))
+        return false;
+      if(!registry.loadUiJson(m.id, text, error, allowUiOverride))
         return false;
       }
     }
@@ -861,48 +949,9 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
     rt->host             = this;
     state.setSchema(m.id, m.stateSchema);
 
-    const auto scriptPath = rt->rootDir / "scripts" / "main.luau";
-    if(std::filesystem::is_regular_file(scriptPath)) {
-      std::string source;
-      if(!readTextFile(scriptPath, source, error))
-        return false;
-      Luau::CompileOptions opts;
-      opts.optimizationLevel = 2;
-      opts.debugLevel        = 1;
-      const std::string bytecode = Luau::compile(source, opts);
-
-      rt->L = lua_newstate(&ModHost::boundedAlloc, &rt->alloc);
-      if(rt->L == nullptr) {
-        error = "Failed to allocate lua_State for mod '" + m.id + "'";
-        return false;
-        }
-      luaL_openlibs(rt->L);
-      lua_pushnil(rt->L); lua_setglobal(rt->L, "require");
-      lua_pushnil(rt->L); lua_setglobal(rt->L, "loadstring");
-      luaL_sandbox(rt->L);
-      luaL_sandboxthread(rt->L);
-      bindSdkGlobals(*rt, rt->L);
-
-      const std::string chunkName = "@" + m.id + "/scripts/main.luau";
-      if(luau_load(rt->L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) != 0) {
-        error = "Failed to load " + chunkName + ": " + popLuaError(rt->L);
-        closeModLua(*rt);
-        return false;
-        }
-
-      currentMod = rt.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, rt->L, config.initBudgetUs);
-        status = lua_pcall(rt->L, 0, 0, 0);
-      }
-      currentMod = nullptr;
-
-      if(status != LUA_OK) {
-        error = "Init error in " + chunkName + ": " + popLuaError(rt->L, status);
-        closeModLua(*rt);
-        return false;
-        }
+    if(!loadModScripts(*rt, rt->rootDir, error)) {
+      closeModLua(*rt);
+      return false;
       }
     mods.push_back(std::move(rt));
     }
@@ -911,16 +960,40 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
   return true;
   }
 
+static bool hasAiJsonFiles(const std::filesystem::path& dir) {
+  std::error_code ec;
+  if(!std::filesystem::is_directory(dir, ec) || ec)
+    return false;
+  for(const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if(ec)
+      return false;
+    std::error_code fileEc;
+    if(entry.is_regular_file(fileEc) && !fileEc && entry.path().extension() == ".json")
+      return true;
+    }
+  return false;
+  }
+
+std::filesystem::path ModHost::activeAiPackDir() const {
+  if(activeGamePath.empty())
+    return {};
+  const std::string rel = activeAiPackRel.empty() ? std::string("ai") : activeAiPackRel;
+  std::filesystem::path candidate(rel);
+  if(candidate.is_relative())
+    candidate = activeGamePath / candidate;
+  if(hasAiJsonFiles(candidate))
+    return candidate.lexically_normal();
+  return {};
+  }
+
 std::vector<std::filesystem::path> ModHost::aiOverlayDirs() const {
   std::vector<std::filesystem::path> out;
-  std::error_code ec;
   for(const auto& m : mods) {
     if(!m->enabled || m->manifest.kind == ModKind::Game || m->rootDir.empty())
       continue;
     const auto aiDir = m->rootDir / "ai";
-    if(std::filesystem::is_directory(aiDir, ec) && !ec)
+    if(hasAiJsonFiles(aiDir))
       out.push_back(aiDir);
-    ec.clear();
     }
   return out;
   }
@@ -962,22 +1035,15 @@ bool ModHost::reloadScripts(std::string& report) {
   std::ostringstream oss;
 
   for(auto& slot : mods) {
-    const auto scriptPath = slot->rootDir / "scripts" / "main.luau";
-    if(!std::filesystem::is_regular_file(scriptPath))
-      continue;
-
-    std::string source;
+    std::vector<std::filesystem::path> scripts;
     std::string err;
-    if(!readTextFile(scriptPath, source, err)) {
+    if(!resolveModScriptPaths(slot->rootDir, slot->manifest, scripts, err)) {
       ++failed;
       oss << slot->manifest.id << ": " << err << "\n";
       continue;
       }
-
-    Luau::CompileOptions opts;
-    opts.optimizationLevel = 2;
-    opts.debugLevel        = 1;
-    const std::string bytecode = Luau::compile(source, opts);
+    if(scripts.empty())
+      continue;
 
     auto fresh = std::make_unique<ModRuntime>();
     fresh->manifest         = slot->manifest;
@@ -986,38 +1052,10 @@ bool ModHost::reloadScripts(std::string& report) {
     fresh->enabled          = slot->enabled;
     fresh->faultCount       = slot->faultCount;
     fresh->host             = this;
-    fresh->L                = lua_newstate(&ModHost::boundedAlloc, &fresh->alloc);
-    if(fresh->L == nullptr) {
-      ++failed;
-      oss << slot->manifest.id << ": OOM creating lua_State\n";
-      continue;
-      }
-    luaL_openlibs(fresh->L);
-    lua_pushnil(fresh->L); lua_setglobal(fresh->L, "require");
-    lua_pushnil(fresh->L); lua_setglobal(fresh->L, "loadstring");
-    luaL_sandbox(fresh->L);
-    luaL_sandboxthread(fresh->L);
-    bindSdkGlobals(*fresh, fresh->L);
 
-    const std::string chunkName = "@" + fresh->manifest.id + "/scripts/main.luau";
-    if(luau_load(fresh->L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) != 0) {
+    if(!loadModScripts(*fresh, fresh->rootDir, err)) {
       ++failed;
-      oss << fresh->manifest.id << ": " << popLuaError(fresh->L) << "\n";
-      closeModLua(*fresh);
-      continue;
-      }
-
-    currentMod = fresh.get();
-    int status = LUA_OK;
-    {
-      WatchdogGuard guard(watchdog, fresh->L, config.initBudgetUs);
-      status = lua_pcall(fresh->L, 0, 0, 0);
-    }
-    currentMod = nullptr;
-
-    if(status != LUA_OK) {
-      ++failed;
-      oss << fresh->manifest.id << ": " << popLuaError(fresh->L, status) << "\n";
+      oss << fresh->manifest.id << ": " << err << "\n";
       closeModLua(*fresh);
       continue;
       }
@@ -1106,46 +1144,40 @@ bool ModHost::canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId st
     std::string      reason;
     };
 
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+  std::vector<IndexedHookRef> targets;
+  collectHooksForKeys("recipe.can_craft", {rec->id, rec->stationScheme}, targets,
+                      !rec->canCraftHook.empty(), rec->ownerMod);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
-    if(!rec->canCraftHook.empty() && mod->manifest.id != rec->ownerMod)
-      continue;
-    auto it = mod->hookRefs.find("recipe.can_craft");
-    if(it == mod->hookRefs.end())
-      continue;
-    for(int fnRef : it->second) {
-      if(!mod->enabled)
-        break;
-      CanCraftCtx ctx{crafter, station, rec, true, {}};
-      const bool ok = invokeProtected(
-        *mod, fnRef, 2, config.cpuBudgetUs,
-        [](lua_State* s, void* ud) -> int {
-          auto* c = static_cast<CanCraftCtx*>(ud);
-          lua_newtable(s);
-          lua_pushnumber(s, double(c->crafter.raw));                      lua_rawsetfield(s, -2, "actor");
-          lua_pushnumber(s, double(c->station.raw));                      lua_rawsetfield(s, -2, "station");
-          lua_pushlstring(s, c->rec->id.data(), c->rec->id.size());       lua_rawsetfield(s, -2, "recipe_id");
-          lua_pushlstring(s, c->rec->stationScheme.data(), c->rec->stationScheme.size());
-          lua_rawsetfield(s, -2, "station_scheme");
-          return 1;
-          },
-        [](lua_State* s, void* ud, int baseIdx) {
-          auto* c = static_cast<CanCraftCtx*>(ud);
-          c->allowed = lua_isnil(s, baseIdx) ? true : (lua_toboolean(s, baseIdx) != 0);
-          if(!c->allowed) {
-            if(lua_type(s, baseIdx + 1) == LUA_TSTRING) {
-              c->reason.assign(detail::checkedText(s, baseIdx + 1));
-              } else {
-              c->reason = "Blocked by recipe.can_craft";
-              }
+    CanCraftCtx ctx{crafter, station, rec, true, {}};
+    const bool ok = invokeProtected(
+      *entry.mod, entry.fnRef, 2, config.cpuBudgetUs,
+      [](lua_State* s, void* ud) -> int {
+        auto* c = static_cast<CanCraftCtx*>(ud);
+        lua_newtable(s);
+        lua_pushnumber(s, double(c->crafter.raw));                      lua_rawsetfield(s, -2, "actor");
+        lua_pushnumber(s, double(c->station.raw));                      lua_rawsetfield(s, -2, "station");
+        lua_pushlstring(s, c->rec->id.data(), c->rec->id.size());       lua_rawsetfield(s, -2, "recipe_id");
+        lua_pushlstring(s, c->rec->stationScheme.data(), c->rec->stationScheme.size());
+        lua_rawsetfield(s, -2, "station_scheme");
+        return 1;
+        },
+      [](lua_State* s, void* ud, int baseIdx) {
+        auto* c = static_cast<CanCraftCtx*>(ud);
+        c->allowed = lua_isnil(s, baseIdx) ? true : (lua_toboolean(s, baseIdx) != 0);
+        if(!c->allowed) {
+          if(lua_type(s, baseIdx + 1) == LUA_TSTRING) {
+            c->reason.assign(detail::checkedText(s, baseIdx + 1));
+            } else {
+            c->reason = "Blocked by recipe.can_craft";
             }
-          },
-        &ctx);
-      if(ok && !ctx.allowed) {
-        reason = std::move(ctx.reason);
-        return false;
-        }
+          }
+        },
+      &ctx);
+    if(ok && !ctx.allowed) {
+      reason = std::move(ctx.reason);
+      return false;
       }
     }
   return true;
@@ -1171,44 +1203,38 @@ CraftResult ModHost::craftRecipe(IWorldAdapter& world, EntityId crafter, EntityI
       ItemInstanceProps props;
       };
 
-    for(auto& mod : mods) {
-      if(!mod->enabled || mod->L == nullptr)
+    std::vector<IndexedHookRef> targets;
+    collectHooksForKeys("recipe.compute_props", {rec->id, rec->stationScheme}, targets,
+                        true, rec->ownerMod);
+    for(const auto& entry : targets) {
+      if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
         continue;
-      if(mod->manifest.id != rec->ownerMod)
-        continue;
-      auto it = mod->hookRefs.find("recipe.compute_props");
-      if(it == mod->hookRefs.end())
-        continue;
-      for(int fnRef : it->second) {
-        if(!mod->enabled)
-          break;
-        ComputePropsCtx ctx{crafter, station, rec, false, {}};
-        const bool ok = invokeProtected(
-          *mod, fnRef, 1, config.cpuBudgetUs,
-          [](lua_State* s, void* ud) -> int {
-            auto* c = static_cast<ComputePropsCtx*>(ud);
-            lua_newtable(s);
-            lua_pushnumber(s, double(c->crafter.raw));                      lua_rawsetfield(s, -2, "actor");
-            lua_pushnumber(s, double(c->station.raw));                      lua_rawsetfield(s, -2, "station");
-            lua_pushlstring(s, c->rec->id.data(), c->rec->id.size());       lua_rawsetfield(s, -2, "recipe_id");
-            lua_pushlstring(s, c->rec->stationScheme.data(), c->rec->stationScheme.size());
-            lua_rawsetfield(s, -2, "station_scheme");
-            return 1;
-            },
-          [](lua_State* s, void* ud, int baseIdx) {
-            auto* c = static_cast<ComputePropsCtx*>(ud);
-            if(lua_istable(s, baseIdx)) {
-              ItemInstanceProps p;
-              if(readLuaItemProps(s, baseIdx, p)) {
-                c->props    = std::move(p);
-                c->hasProps = true;
-                }
+      ComputePropsCtx ctx{crafter, station, rec, false, {}};
+      const bool ok = invokeProtected(
+        *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<ComputePropsCtx*>(ud);
+          lua_newtable(s);
+          lua_pushnumber(s, double(c->crafter.raw));                      lua_rawsetfield(s, -2, "actor");
+          lua_pushnumber(s, double(c->station.raw));                      lua_rawsetfield(s, -2, "station");
+          lua_pushlstring(s, c->rec->id.data(), c->rec->id.size());       lua_rawsetfield(s, -2, "recipe_id");
+          lua_pushlstring(s, c->rec->stationScheme.data(), c->rec->stationScheme.size());
+          lua_rawsetfield(s, -2, "station_scheme");
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<ComputePropsCtx*>(ud);
+          if(lua_istable(s, baseIdx)) {
+            ItemInstanceProps p;
+            if(readLuaItemProps(s, baseIdx, p)) {
+              c->props    = std::move(p);
+              c->hasProps = true;
               }
-            },
-          &ctx);
-        if(ok && ctx.hasProps)
-          computedProps = std::move(ctx.props);
-        }
+            }
+          },
+        &ctx);
+      if(ok && ctx.hasProps)
+        computedProps = std::move(ctx.props);
       }
   }
 
@@ -1290,48 +1316,43 @@ int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, Entity
     int32_t                                 quotedPrice  = 0;
     };
 
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+  std::vector<IndexedHookRef> targets;
+  collectHooksForKeys("trade.quote", {itemId}, targets);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
-    auto it = mod->hookRefs.find("trade.quote");
-    if(it == mod->hookRefs.end())
-      continue;
-    for(int fnRef : it->second) {
-      if(!mod->enabled)
-        break;
-      TradeQuoteCtx ctx{buyer, seller, itemUid, &itemId, basePrice, currentPrice, isBuying, &props, false, 0};
-      const bool ok = invokeProtected(
-        *mod, fnRef, 1, config.cpuBudgetUs,
-        [](lua_State* s, void* ud) -> int {
-          auto* c = static_cast<TradeQuoteCtx*>(ud);
-          lua_newtable(s);
-          lua_pushnumber(s, double(c->buyer.raw));                   lua_rawsetfield(s, -2, "buyer");
-          lua_pushnumber(s, double(c->seller.raw));                  lua_rawsetfield(s, -2, "seller");
-          lua_pushnumber(s, double(c->itemUid.raw));                 lua_rawsetfield(s, -2, "item_uid");
-          lua_pushlstring(s, c->itemId->data(), c->itemId->size());  lua_rawsetfield(s, -2, "item_id");
-          lua_pushnumber(s, double(c->basePrice));                   lua_rawsetfield(s, -2, "base_price");
-          lua_pushnumber(s, double(c->currentPrice));                lua_rawsetfield(s, -2, "current_price");
-          lua_pushboolean(s, c->isBuying ? 1 : 0);                   lua_rawsetfield(s, -2, "is_buying");
-          if(c->props->has_value()) {
-            pushItemProps(s, **c->props);
-            lua_rawsetfield(s, -2, "props");
+    TradeQuoteCtx ctx{buyer, seller, itemUid, &itemId, basePrice, currentPrice, isBuying, &props, false, 0};
+    const bool ok = invokeProtected(
+      *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+      [](lua_State* s, void* ud) -> int {
+        auto* c = static_cast<TradeQuoteCtx*>(ud);
+        lua_newtable(s);
+        lua_pushnumber(s, double(c->buyer.raw));                   lua_rawsetfield(s, -2, "buyer");
+        lua_pushnumber(s, double(c->seller.raw));                  lua_rawsetfield(s, -2, "seller");
+        lua_pushnumber(s, double(c->itemUid.raw));                 lua_rawsetfield(s, -2, "item_uid");
+        lua_pushlstring(s, c->itemId->data(), c->itemId->size());  lua_rawsetfield(s, -2, "item_id");
+        lua_pushnumber(s, double(c->basePrice));                   lua_rawsetfield(s, -2, "base_price");
+        lua_pushnumber(s, double(c->currentPrice));                lua_rawsetfield(s, -2, "current_price");
+        lua_pushboolean(s, c->isBuying ? 1 : 0);                   lua_rawsetfield(s, -2, "is_buying");
+        if(c->props->has_value()) {
+          pushItemProps(s, **c->props);
+          lua_rawsetfield(s, -2, "props");
+          }
+        return 1;
+        },
+      [](lua_State* s, void* ud, int baseIdx) {
+        auto* c = static_cast<TradeQuoteCtx*>(ud);
+        if(lua_type(s, baseIdx) == LUA_TNUMBER) {
+          const double quoted = lua_tonumber(s, baseIdx);
+          if(std::isfinite(quoted)) {
+            c->quotedPrice = std::max<int32_t>(1, int32_t(std::lround(quoted)));
+            c->hasQuoted   = true;
             }
-          return 1;
-          },
-        [](lua_State* s, void* ud, int baseIdx) {
-          auto* c = static_cast<TradeQuoteCtx*>(ud);
-          if(lua_type(s, baseIdx) == LUA_TNUMBER) {
-            const double quoted = lua_tonumber(s, baseIdx);
-            if(std::isfinite(quoted)) {
-              c->quotedPrice = std::max<int32_t>(1, int32_t(std::lround(quoted)));
-              c->hasQuoted   = true;
-              }
-            }
-          },
-        &ctx);
-      if(ok && ctx.hasQuoted)
-        currentPrice = ctx.quotedPrice;
-      }
+          }
+        },
+      &ctx);
+    if(ok && ctx.hasQuoted)
+      currentPrice = ctx.quotedPrice;
     }
 
   return currentPrice;
@@ -1354,39 +1375,34 @@ bool ModHost::dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid item
     bool                                    handled = false;
     };
 
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+  std::vector<IndexedHookRef> targets;
+  collectHooksForKeys("item.use", {itemId}, targets);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
-    auto it = mod->hookRefs.find("item.use");
-    if(it == mod->hookRefs.end())
-      continue;
-    for(int fnRef : it->second) {
-      if(!mod->enabled)
-        break;
-      ItemUseCtx ctx{actor, itemUid, &itemId, &props, false};
-      const bool ok = invokeProtected(
-        *mod, fnRef, 1, config.cpuBudgetUs,
-        [](lua_State* s, void* ud) -> int {
-          auto* c = static_cast<ItemUseCtx*>(ud);
-          lua_newtable(s);
-          lua_pushnumber(s, double(c->actor.raw));                  lua_rawsetfield(s, -2, "actor");
-          lua_pushnumber(s, double(c->itemUid.raw));                lua_rawsetfield(s, -2, "item_uid");
-          lua_pushlstring(s, c->itemId->data(), c->itemId->size()); lua_rawsetfield(s, -2, "item_id");
-          if(c->props->has_value()) {
-            pushItemProps(s, **c->props);
-            lua_rawsetfield(s, -2, "props");
-            }
-          return 1;
-          },
-        [](lua_State* s, void* ud, int baseIdx) {
-          auto* c = static_cast<ItemUseCtx*>(ud);
-          if(lua_toboolean(s, baseIdx) != 0)
-            c->handled = true;
-          },
-        &ctx);
-      if(ok && ctx.handled)
-        handled = true;
-      }
+    ItemUseCtx ctx{actor, itemUid, &itemId, &props, false};
+    const bool ok = invokeProtected(
+      *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+      [](lua_State* s, void* ud) -> int {
+        auto* c = static_cast<ItemUseCtx*>(ud);
+        lua_newtable(s);
+        lua_pushnumber(s, double(c->actor.raw));                  lua_rawsetfield(s, -2, "actor");
+        lua_pushnumber(s, double(c->itemUid.raw));                lua_rawsetfield(s, -2, "item_uid");
+        lua_pushlstring(s, c->itemId->data(), c->itemId->size()); lua_rawsetfield(s, -2, "item_id");
+        if(c->props->has_value()) {
+          pushItemProps(s, **c->props);
+          lua_rawsetfield(s, -2, "props");
+          }
+        return 1;
+        },
+      [](lua_State* s, void* ud, int baseIdx) {
+        auto* c = static_cast<ItemUseCtx*>(ud);
+        if(lua_toboolean(s, baseIdx) != 0)
+          c->handled = true;
+        },
+      &ctx);
+    if(ok && ctx.handled)
+      handled = true;
     }
 
   return handled;
@@ -1415,7 +1431,10 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
     bool               hide     = false;
     };
 
+  std::vector<IndexedHookRef> targets;
   for(const auto* dlg : dialogs) {
+    if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
+      continue;
     if(dlg->important != important)
       continue;
     if(!dlg->permanent && state.hasOnceKey(dlg->ownerMod, "dialog:" + dlg->id))
@@ -1424,36 +1443,32 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
       continue;
 
     bool visible = true;
-    for(auto& mod : mods) {
-      if(!mod->enabled || mod->L == nullptr)
+    collectHooksForKeys("dialog.can_show", {dlg->id, npcSymbol}, targets);
+    for(const auto& entry : targets) {
+      if(!visible)
+        break;
+      if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
         continue;
-      auto it = mod->hookRefs.find("dialog.can_show");
-      if(it == mod->hookRefs.end())
-        continue;
-      for(int fnRef : it->second) {
-        if(!mod->enabled || !visible)
-          break;
-        DialogShowCtx ctx{&dlg->id, npc, npcSymbol, playerId, false};
-        const bool ok = invokeProtected(
-          *mod, fnRef, 1, config.cpuBudgetUs,
-          [](lua_State* s, void* ud) -> int {
-            auto* c = static_cast<DialogShowCtx*>(ud);
-            lua_newtable(s);
-            lua_pushlstring(s, c->dialogId->data(), c->dialogId->size()); lua_rawsetfield(s, -2, "dialog_id");
-            lua_pushnumber(s, double(c->npc.raw));                        lua_rawsetfield(s, -2, "npc");
-            lua_pushlstring(s, c->npcSymbol.data(), c->npcSymbol.size()); lua_rawsetfield(s, -2, "npc_symbol");
-            lua_pushnumber(s, double(c->playerId.raw));                   lua_rawsetfield(s, -2, "player");
-            return 1;
-            },
-          [](lua_State* s, void* ud, int baseIdx) {
-            auto* c = static_cast<DialogShowCtx*>(ud);
-            if(lua_type(s, baseIdx) == LUA_TBOOLEAN && lua_toboolean(s, baseIdx) == 0)
-              c->hide = true;
-            },
-          &ctx);
-        if(ok && ctx.hide)
-          visible = false;
-        }
+      DialogShowCtx ctx{&dlg->id, npc, npcSymbol, playerId, false};
+      const bool ok = invokeProtected(
+        *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<DialogShowCtx*>(ud);
+          lua_newtable(s);
+          lua_pushlstring(s, c->dialogId->data(), c->dialogId->size()); lua_rawsetfield(s, -2, "dialog_id");
+          lua_pushnumber(s, double(c->npc.raw));                        lua_rawsetfield(s, -2, "npc");
+          lua_pushlstring(s, c->npcSymbol.data(), c->npcSymbol.size()); lua_rawsetfield(s, -2, "npc_symbol");
+          lua_pushnumber(s, double(c->playerId.raw));                   lua_rawsetfield(s, -2, "player");
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<DialogShowCtx*>(ud);
+          if(lua_type(s, baseIdx) == LUA_TBOOLEAN && lua_toboolean(s, baseIdx) == 0)
+            c->hide = true;
+          },
+        &ctx);
+      if(ok && ctx.hide)
+        visible = false;
       }
 
     if(visible) {
@@ -1621,8 +1636,19 @@ bool ModHost::load(SaveArchive& fin,
                    std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
                    std::vector<std::string>& outMissingArchetypes,
                    std::string& error) {
+  std::unordered_map<uint32_t, uint32_t> unusedNpcRemap;
+  return load(fin, outSaveRemap, unusedNpcRemap, outMissingArchetypes, error);
+  }
+
+bool ModHost::load(SaveArchive& fin,
+                   std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
+                   std::unordered_map<uint32_t, uint32_t>& outNpcSaveRemap,
+                   std::vector<std::string>& outMissingArchetypes,
+                   std::string& error) {
   outSaveRemap.clear();
+  outNpcSaveRemap.clear();
   outMissingArchetypes.clear();
+  savedNpcRemapPresent = false;
 
   if(activeRegistry != nullptr && fin.setEntry("mods/manifest.json")) {
     std::string manifestJson;
@@ -1634,7 +1660,8 @@ bool ModHost::load(SaveArchive& fin,
       manifestJson.clear();
       }
     if(!manifestJson.empty()) {
-      if(!activeRegistry->buildSaveRemap(manifestJson, outSaveRemap, outMissingArchetypes, error))
+      savedNpcRemapPresent = ContentRegistry::manifestHasNpcRegistryMap(manifestJson);
+      if(!activeRegistry->buildSaveRemap(manifestJson, outSaveRemap, outNpcSaveRemap, outMissingArchetypes, error))
         return false;
       }
     }

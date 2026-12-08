@@ -753,7 +753,9 @@ CookedChunk CookedChunk::read(const std::filesystem::path& path, bool readHierar
   if(version==wcb::LegacyVersion || (version>=wcb::MinHierarchyVersion && readHierarchy)) {
     extend(fileSize,"sections");
     const std::span<const uint8_t> view(*bytes);
-    return openRecords(view,name,std::move(bytes),chunkDirectory(view,fileSize,name),readHierarchy);
+    auto out = openRecords(view,name,std::move(bytes),chunkDirectory(view,fileSize,name),readHierarchy);
+    out.sourcePath = path;
+    return out;
     }
 
   const uint32_t sectionCount = sectionCountForVersion(version);
@@ -763,7 +765,9 @@ CookedChunk CookedChunk::read(const std::filesystem::path& path, bool readHierar
   const auto& strings = sections[Strings-1];
   extend(size_t(strings.offset)+strings.count,"base sections");
   const std::span<const uint8_t> view(bytes->data(),bytes->size());
-  return openRecords(view,name,std::move(bytes),sections,false);
+  auto out = openRecords(view,name,std::move(bytes),sections,false);
+  out.sourcePath = path;
+  return out;
   }
 
 std::string_view CookedChunk::string(const wcb::StringRef& ref) const {

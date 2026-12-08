@@ -338,7 +338,8 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
       setDirection(act.point->direction());
       if(isPlayer()) {
         updateTransform();
-        GameServices::inst().camera()->reset(this);
+        if(auto* cam = GameServices::inst().camera())
+          cam->reset(this);
         }
       }
       break;

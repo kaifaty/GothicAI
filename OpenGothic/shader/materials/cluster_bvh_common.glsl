@@ -19,8 +19,8 @@ struct PagedInstance {
   uint groupOffset;
   uint pageCount;
   uint rootPageCount;
-  uint flags;      // bit0=active, bit1=landscape, bit2=shadowOnly
-  uint reserved;
+  uint flags;      // bit0=active, bit1=landscape, bit2=shadowOnly, bit3=visBufferEligible, bit4=vsmDynamic, bit5=offlineWindBounds
+  uint rigPoseRef; // 0=none, 1+jobIdx -> treePoseMeta[jobIdx]
   };
 
 struct BvhChild {
@@ -57,7 +57,7 @@ layout(push_constant, std430) uniform UboPush {
   vec4  lodForwardAndGuard;
   uint  maxGroupsX;
   float swThresholdPx;
-  uint  pad1;
+  float atSwThresholdPx;
   uint  pad2;
   } push;
 

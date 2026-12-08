@@ -120,7 +120,8 @@ void Shaders::compileShaders() noexcept {
   const char* materialMaps = opts.doMaterialMaps ? "_orm" : "";
   const bool historySupported = isHiZHistorySupported();
 
-  copyBuf   = computeShader("copy.comp.sprv");
+  copyBuf     = computeShader("copy.comp.sprv");
+  copyGlobals = computeShader("copy_globals.comp.sprv");
   copyImg   = computeShader("copy_img.comp.sprv");
   copy      = postEffect("copy");
 
@@ -133,6 +134,7 @@ void Shaders::compileShaders() noexcept {
   clusterPatch        = computeShader("cluster_patch.comp.sprv");
   clusterLodCut       = computeShader("cluster_lod_cut.comp.sprv");
   clusterPageUpload   = computeShader("cluster_page_upload.comp.sprv");
+  treePose            = computeShader("tree_pose.comp.sprv");
   clusterPageCull     = computeShader("cluster_page_cull.comp.sprv");
   clusterPageCullHiZ  = computeShader("cluster_page_cull_hiz.comp.sprv");
   clusterPageCullHiZ2 = computeShader("cluster_page_cull_hiz2.comp.sprv");
@@ -259,18 +261,26 @@ void Shaders::compileShaders() noexcept {
   }
   waterReflection      = reflectionShader("water_reflection.frag.sprv",       opts.doMeshShading, false);
   waterReflectionSSR   = reflectionShader("water_reflection_ssr.frag.sprv",   opts.doMeshShading, false);
+  waterReflectionHalf    = reflectionShader("water_reflection_half.frag.sprv",     opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
+  waterReflectionSSRHalf = reflectionShader("water_reflection_ssr_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
   waterReflectionTaa   = reflectionShader("water_reflection_taa.frag.sprv",   opts.doMeshShading, false);
   waterReflectionDown  = postEffect("water_reflection_down");
   waterReflectionApply = reflectionShader("water_reflection_apply.frag.sprv", opts.doMeshShading, true);
   if(opts.doRayQuery) {
-    waterReflectionRTNoGi = reflectionShader("water_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false);
-    if(isGi1Supported())
-      waterReflectionRT   = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
-    surfaceReflectionRTNoGi = reflectionShader("surface_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    waterReflectionRTNoGi     = reflectionShader("water_reflection_rt_nogi.frag.sprv",      opts.doMeshShading, false);
+    waterReflectionRTNoGiHalf = reflectionShader("water_reflection_rt_nogi_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
+    if(isGi1Supported()) {
+      waterReflectionRT     = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
+      waterReflectionRTHalf = reflectionShader("water_reflection_rt_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
+      }
+    surfaceReflectionRTNoGi     = reflectionShader("surface_reflection_rt_nogi.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    surfaceReflectionRTNoGiHalf = reflectionShader("surface_reflection_rt_nogi_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
     surfaceReflectionTaa    = reflectionShader("surface_reflection_taa.frag.sprv",     opts.doMeshShading, false, "surface_reflection.mesh.sprv");
     surfaceReflectionApply  = reflectionShader("surface_reflection_apply.frag.sprv",   opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
-    if(isGi1Supported())
-      surfaceReflectionRT   = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    if(isGi1Supported()) {
+      surfaceReflectionRT     = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+      surfaceReflectionRTHalf = reflectionShader("surface_reflection_rt_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
+      }
     }
 
   {
@@ -504,6 +514,12 @@ void Shaders::compileShaders() noexcept {
       fs = device.shader(sh.data,sh.len);
       probeAmbientWet = device.pipeline(Triangles,state,vs,fs);
       }
+    probeAmbientHalf  = computeShader(string_frm("probe_ambient_half",  materialMaps, ".comp.sprv"));
+    probeAmbientApply = ambientLightShader(string_frm("probe_ambient_apply", materialMaps));
+    if(!opts.doMaterialMaps) {
+      probeAmbientHalfWet  = computeShader("probe_ambient_half_orm.comp.sprv");
+      probeAmbientApplyWet = ambientLightShader("probe_ambient_apply_orm");
+      }
     }
 
   if(isGi2Supported()) {
@@ -579,6 +595,48 @@ void Shaders::compileShaders() noexcept {
       }
     vsmFogPages        = computeShader("vsm_fog_mark_pages.comp.sprv");
     vsmFogShadow       = computeShader("vsm_fog_shadow.comp.sprv");
+
+    vsmCacheSync       = computeShader("vsm_cache_sync.comp.sprv");
+    vsmOmniCacheSync   = computeShader("vsm_omni_cache_sync.comp.sprv");
+    vsmPagePrepare     = computeShader("vsm_page_prepare.comp.sprv");
+    vsmDispSplit       = computeShader("vsm_disp_split.comp.sprv");
+    {
+      RenderState cstate;
+      cstate.setCullFaceMode(RenderState::CullMode::NoCull);
+      cstate.setZTestMode(RenderState::ZTestMode::Always);
+      cstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_cache_clear.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_cache_clear.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      vsmCacheClear = device.pipeline(Triangles, cstate, vs, fs);
+
+      sh = GothicShader::get("vsm_cache_copy.vert.sprv");
+      vs = device.shader(sh.data, sh.len);
+      sh = GothicShader::get("vsm_cache_copy.frag.sprv");
+      fs = device.shader(sh.data, sh.len);
+      vsmCacheCopy = device.pipeline(Triangles, cstate, vs, fs);
+    }
+    {
+      RenderState dstate;
+      dstate.setCullFaceMode(RenderState::CullMode::Front);
+      dstate.setZTestMode(RenderState::ZTestMode::Greater);
+      dstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_disp_raster.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_disp_raster.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      vsmDispRaster = device.pipeline(Triangles, dstate, vs, fs);
+      if(opts.doMeshShading) {
+        sh      = GothicShader::get("vsm_disp_raster.mesh.sprv");
+        auto ms = device.shader(sh.data, sh.len);
+        vsmDispRasterMesh = device.pipeline(dstate, Shader(), ms, fs);
+
+        sh        = GothicShader::get("vsm_disp_raster_mp4.mesh.sprv");
+        auto mp4s = device.shader(sh.data, sh.len);
+        vsmDispRasterMeshMp4 = device.pipeline(dstate, Shader(), mp4s, fs);
+        }
+    }
 
     vsmDirectLight     = postEffect(string_frm("direct_light_vsm", materialMaps), RenderState::ZTestMode::NoEqual);
     if(!opts.doMaterialMaps)
@@ -955,10 +1013,13 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
   if(historySupported)
     hizHistoryPotVis = computeShader(use64 ? "hiz_history_pot_vis64.comp.sprv" : "hiz_history_pot_vis32.comp.sprv");
   if(use64) {
-    visSwRaster = computeShader("vis_sw_raster64.comp.sprv");
+    visSwRaster   = computeShader("vis_sw_raster64.comp.sprv");
+    visSwRasterAt = computeShader("vis_sw_raster_at64.comp.sprv");
     } else {
-    visSwRaster32Depth = computeShader("vis_sw_raster32_depth.comp.sprv");
-    visSwRaster32Id    = computeShader("vis_sw_raster32_id.comp.sprv");
+    visSwRaster32Depth   = computeShader("vis_sw_raster32_depth.comp.sprv");
+    visSwRaster32Id      = computeShader("vis_sw_raster32_id.comp.sprv");
+    visSwRasterAt32Depth = computeShader("vis_sw_raster_at32_depth.comp.sprv");
+    visSwRasterAt32Id    = computeShader("vis_sw_raster_at32_id.comp.sprv");
     }
   if(opts.doMaterialMaps) {
     visDispSplit = computeShader("vis_disp_split.comp.sprv");
@@ -981,6 +1042,16 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto vs   = device.shader(shVs.data, shVs.len);
     auto fs   = device.shader(shFs.data, shFs.len);
     visHwRaster = device.pipeline(Triangles, st, vs, fs);
+    RenderState st2 = st;
+    st2.setCullFaceMode(RenderState::CullMode::NoCull);
+    visHwRasterTwoSided = device.pipeline(Triangles, st2, vs, fs);
+
+    auto shAtVs = GothicShader::get("vis_hw_raster_at.vert.sprv");
+    auto shAtFs = GothicShader::get(use64 ? "vis_hw_raster_at64.frag.sprv" : "vis_hw_raster_at_att.frag.sprv");
+    auto atVs   = device.shader(shAtVs.data, shAtVs.len);
+    auto atFs   = device.shader(shAtFs.data, shAtFs.len);
+    visHwRasterAt         = device.pipeline(Triangles, st,  atVs, atFs);
+    visHwRasterAtTwoSided = device.pipeline(Triangles, st2, atVs, atFs);
 
     if(opts.doMaterialMaps) {
       auto shDvs = GothicShader::get("vis_disp_hw_raster.vert.sprv");
@@ -993,12 +1064,24 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto shMfs = GothicShader::get(use64 ? "vis_hw_raster64_mesh.frag.sprv" : "vis_hw_raster_att_mesh.frag.sprv");
       auto ms    = device.shader(shMs.data, shMs.len);
       auto mfs   = device.shader(shMfs.data, shMfs.len);
-      visHwRasterMesh = device.pipeline(st, Shader(), ms, mfs);
+      visHwRasterMesh         = device.pipeline(st,  Shader(), ms, mfs);
+      visHwRasterMeshTwoSided = device.pipeline(st2, Shader(), ms, mfs);
+
+      auto shAtMs  = GothicShader::get("vis_hw_raster_at.mesh.sprv");
+      auto shAtMfs = GothicShader::get(use64 ? "vis_hw_raster_at64_mesh.frag.sprv" : "vis_hw_raster_at_att_mesh.frag.sprv");
+      auto atMs    = device.shader(shAtMs.data, shAtMs.len);
+      auto atMfs   = device.shader(shAtMfs.data, shAtMfs.len);
+      visHwRasterAtMesh         = device.pipeline(st,  Shader(), atMs, atMfs);
+      visHwRasterAtMeshTwoSided = device.pipeline(st2, Shader(), atMs, atMfs);
 
       if(opts.doMaterialMaps) {
         auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");
         auto dms   = device.shader(shDms.data, shDms.len);
         visDispHwRasterMesh = device.pipeline(st, Shader(), dms, mfs);
+
+        auto shDmp4 = GothicShader::get("vis_disp_hw_raster_mp4.mesh.sprv");
+        auto dmp4   = device.shader(shDmp4.data, shDmp4.len);
+        visDispHwRasterMeshMp4 = device.pipeline(st, Shader(), dmp4, mfs);
         }
       }
   }
@@ -1018,10 +1101,40 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto fs   = device.shader(shFs.data, shFs.len);
     visResolve = device.pipeline(Triangles, st, vs, fs);
 
+    // Phase 5.2 + 5.4 + 6.1: hierarchical 64/32/16 tile-based material binning (LIGHT / HEAVY / LANDSCAPE / FOLIAGE).
+    visTileClassify = computeShader(use64 ? "vis_tile_classify64.comp.sprv" : "vis_tile_classify32.comp.sprv");
+    auto shTileVs   = GothicShader::get("vis_tile_quad.vert.sprv");
+    auto tileVs     = device.shader(shTileVs.data, shTileVs.len);
+    auto shLightFs  = GothicShader::get(string_frm("vis_resolve_light", modeTok, ormTok, ".frag.sprv"));
+    auto lightFs    = device.shader(shLightFs.data, shLightFs.len);
+    auto shHeavyFs  = GothicShader::get(string_frm("vis_resolve_heavy", modeTok, ormTok, ".frag.sprv"));
+    auto heavyFs    = device.shader(shHeavyFs.data, shHeavyFs.len);
+    auto shFolFs    = GothicShader::get(string_frm("vis_resolve_foliage", modeTok, ormTok, ".frag.sprv"));
+    auto folFs      = device.shader(shFolFs.data, shFolFs.len);
+    auto shLndFs    = GothicShader::get(string_frm("vis_resolve_lnd", modeTok, ormTok, ".frag.sprv"));
+    auto lndFs      = device.shader(shLndFs.data, shLndFs.len);
+    visResolveTileLight     = device.pipeline(Triangles, st, tileVs, lightFs);
+    visResolveTileHeavy     = device.pipeline(Triangles, st, tileVs, heavyFs);
+    visResolveTileFoliage   = device.pipeline(Triangles, st, tileVs, folFs);
+    visResolveTileLandscape = device.pipeline(Triangles, st, tileVs, lndFs);
+
     if(historySupported) {
       auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
       auto hfs   = device.shader(shHfs.data, shHfs.len);
       visResolveHist = device.pipeline(Triangles, st, vs, hfs);
+
+      auto shLightHfs = GothicShader::get(string_frm("vis_resolve_light", modeTok, ormTok, "_hist.frag.sprv"));
+      auto lightHfs   = device.shader(shLightHfs.data, shLightHfs.len);
+      auto shHeavyHfs = GothicShader::get(string_frm("vis_resolve_heavy", modeTok, ormTok, "_hist.frag.sprv"));
+      auto heavyHfs   = device.shader(shHeavyHfs.data, shHeavyHfs.len);
+      auto shFolHfs   = GothicShader::get(string_frm("vis_resolve_foliage", modeTok, ormTok, "_hist.frag.sprv"));
+      auto folHfs     = device.shader(shFolHfs.data, shFolHfs.len);
+      auto shLndHfs   = GothicShader::get(string_frm("vis_resolve_lnd", modeTok, ormTok, "_hist.frag.sprv"));
+      auto lndHfs     = device.shader(shLndHfs.data, shLndHfs.len);
+      visResolveTileLightHist     = device.pipeline(Triangles, st, tileVs, lightHfs);
+      visResolveTileHeavyHist     = device.pipeline(Triangles, st, tileVs, heavyHfs);
+      visResolveTileFoliageHist   = device.pipeline(Triangles, st, tileVs, folHfs);
+      visResolveTileLandscapeHist = device.pipeline(Triangles, st, tileVs, lndHfs);
       }
   }
   }

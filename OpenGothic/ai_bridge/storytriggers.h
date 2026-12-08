@@ -13,7 +13,7 @@
 #include "expr.h"
 #include "program.h"
 
-class GameScript;
+class IStoryScriptHost;
 class Npc;
 class StoryRuntime;
 class World;
@@ -64,13 +64,13 @@ class StoryTriggers final {
       storygraph::Program program;
       bool                repeat = false;
       std::optional<bool> was;      // repeat: the condition as last computed, none yet
-      GameScript*         checkedFor = nullptr;
+      IStoryScriptHost*   checkedFor = nullptr;
       std::string         broken;   // why it can't run in checkedFor
       };
 
     // Validate names in the current game session, logging any error once.
-    bool        ready(Trigger& t, GameScript& script);
-    std::string check(const Trigger& t, GameScript& script) const;
+    bool        ready(Trigger& t, IStoryScriptHost& script);
+    std::string check(const Trigger& t, IStoryScriptHost& script) const;
     bool        inWorld(const Trigger& t, World& world) const;
     // a trigger that fires once and fired: it does not any more
     bool        spent(const Trigger& t);

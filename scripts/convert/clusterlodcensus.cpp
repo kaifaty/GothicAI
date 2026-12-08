@@ -546,6 +546,13 @@ std::string upperKey(std::string name) {
   return name;
   }
 
+fs::path baseCatalogFile(const fs::path& base, std::string_view dir, std::string_view file) {
+  const auto underContent = base/"content"/dir/file;
+  if(fs::is_regular_file(underContent))
+    return underContent;
+  return base/dir/file;
+  }
+
 fs::path meshCatalogBase() {
   if(const auto* base = std::getenv("OPENGOTHIC_BASE"); base!=nullptr && *base!='\0')
     return base;
@@ -555,7 +562,7 @@ fs::path meshCatalogBase() {
     if(key.size()!=64 || key.find_first_not_of("0123456789abcdef")!=std::string_view::npos)
       throw std::runtime_error("invalid OPENGOTHIC_BASE_FINGERPRINT");
     const auto local = cache/fingerprint;
-    if(fs::is_regular_file(local/"models"/"models.json"))
+    if(fs::is_regular_file(baseCatalogFile(local,"models","models.json")))
       return local;
     if(const auto* store = std::getenv("OPENGOTHIC_BASE_STORE"); store!=nullptr && *store!='\0')
       return fs::path(store)/"base"/fingerprint;
@@ -568,8 +575,8 @@ fs::path meshCatalogBase() {
   for(const auto& entry:fs::directory_iterator(cache)) {
     const auto& candidate = entry.path();
     if(candidate.filename().string().size()!=64 || !fs::is_regular_file(candidate/"base.json") ||
-       !fs::is_regular_file(candidate/"models"/"models.json") ||
-       !fs::is_regular_file(candidate/"meshes"/"meshes.json"))
+       !fs::is_regular_file(baseCatalogFile(candidate,"models","models.json")) ||
+       !fs::is_regular_file(baseCatalogFile(candidate,"meshes","meshes.json")))
       continue;
     const auto time = fs::last_write_time(candidate/"base.json");
     if(time>newestTime || (time==newestTime && candidate<newest)) {
@@ -582,8 +589,8 @@ fs::path meshCatalogBase() {
 
 std::set<std::string> modelOnlyMeshes() {
   const auto base = meshCatalogBase();
-  const auto modelIndex = base/"models"/"models.json";
-  const auto meshIndex = base/"meshes"/"meshes.json";
+  const auto modelIndex = baseCatalogFile(base,"models","models.json");
+  const auto meshIndex = baseCatalogFile(base,"meshes","meshes.json");
   if(base.empty() || !fs::is_regular_file(modelIndex) || !fs::is_regular_file(meshIndex))
     throw std::runtime_error("cook-mesh-lod needs a ready base with model and static mesh catalogs; set OPENGOTHIC_BASE");
   const auto models = readIndex(modelIndex);

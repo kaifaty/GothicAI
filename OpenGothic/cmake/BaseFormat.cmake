@@ -29,7 +29,8 @@ set(BASE_SOURCES
   common/import/tradeinventorydata.cpp common/game/definitions/tradeinventorydata.cpp
   common/import/stockstoryprograms.cpp common/game/definitions/symbolcatalog.cpp
   common/import/deathtrophydefinitions.cpp common/game/definitions/deathtrophydefinitions.cpp
-  common/dmusic/directmusic.cpp common/dmusic/directmusicimport.cpp common/dmusic/dlsruntime.cpp common/dmusic/mixer.cpp common/dmusic/music.cpp common/dmusic/patternlist.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp common/import/musicrender.cpp)
+  common/dmusic/directmusic.cpp common/dmusic/directmusicimport.cpp common/dmusic/dlsruntime.cpp common/dmusic/mixer.cpp common/dmusic/music.cpp common/dmusic/patternlist.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp common/import/musicrender.cpp
+  common/import/basegothicexport.cpp common/import/basegothic_ui.cpp common/import/basegothic_effects.cpp)
 set(BASE_NATIVE_IO
   lib/Tempest/Engine/io/rfile.cpp lib/Tempest/Engine/io/idevice.cpp lib/Tempest/Engine/utility/dir.cpp
   lib/Tempest/Engine/utility/textcodec.cpp lib/Tempest/Engine/exceptions/exception.cpp
@@ -75,7 +76,8 @@ list(APPEND BASE_FORMAT_INPUTS common/npchelperdefinitions.h common/import/npche
   common/game/definitions/cameradefinitiondata.h common/game/definitions/sfxdefinitiondata.h
   common/game/definitions/musicdefinitiondata.h common/game/definitions/effectdefinitiondata.h)
 list(APPEND BASE_FORMAT_INPUTS common/game/definitions/symbolcatalog.h common/game/definitions/stockstoryprograms.h common/game/definitions/stockstoryprograms.cpp
-  common/game/definitions/deathtrophydefinitions.h
+  common/game/definitions/deathtrophydefinitions.h common/import/basegothicexport.h common/import/basegothic_ui.h
+  common/import/basegothic_effects.h
   ai_bridge/storygraph/bytecode.h ai_bridge/storygraph/bytecode.cpp
   ai_bridge/storygraph/program.h ai_bridge/storygraph/program.cpp ai_bridge/storygraph/vocab.h
   ai_bridge/storygraph/expr.h ai_bridge/storygraph/expr.cpp ai_bridge/storygraph/exprjson.h ai_bridge/storygraph/exprjson.cpp ai_bridge/storygraph/exprjsonwrite.h

@@ -92,15 +92,15 @@ async def test_where_and_when_a_meeting_may_be():
     assert (term.start, term.end) == (3 * DAY + 5 * 60, 3 * DAY + 7 * 60)
     assert await meetings.term(MALETH, {**DAWN, "where": ""}, snap) == (None, "")  # no meeting
     past = (await meetings.term(MALETH, {**DAWN, "day": 3, "hour": 18}, snap))[1]
-    assert past == "это время уже прошло или вот-вот наступит: сейчас день 3, 19:05"
-    assert (await meetings.term(MALETH, {**DAWN, "day": 9}, snap))[1].startswith("так далеко вперёд")
-    assert (await meetings.term(MALETH, {**DAWN, "hours": 6}, snap))[1] == "ждать можно от 1 до 4 часов"
+    assert past == "that time has passed or is too close. It is day 3 at 19:05"
+    assert (await meetings.term(MALETH, {**DAWN, "day": 9}, snap))[1].startswith("choose a time within")
+    assert (await meetings.term(MALETH, {**DAWN, "hours": 6}, snap))[1] == "you can wait for 1 to 4 hours"
     plot = (await meetings.term("NONE_100_XARDAS", DAWN, snap))[1]
-    assert plot == "тебе нельзя уходить отсюда (сюжетный: только слова)"
+    assert plot == "you must stay here (plot character: dialogue only)"
     assert term is not None
     meetings.add(MALETH, "Малет", term, "D1")
     taken = (await meetings.term(MALETH, {**DAWN, "hour": 6}, snap))[1]
-    assert taken == "в это время у тебя уже встреча: у мельницы фермы Лобарта, день 4, 05:00–07:00"
+    assert taken == "you already have a meeting then: at Lobart's mill, day 4, 05:00–07:00"
 
 
 async def test_it_is_there_by_the_hour_and_speaks_first_when_he_comes():
@@ -114,7 +114,7 @@ async def test_it_is_there_by_the_hour_and_speaks_first_when_he_comes():
                           "text": "Малет будет ждать меня у мельницы фермы Лобарта, день 4, 05:00–07:00.",
                           "status": "LOG_RUNNING"}  # fmt: skip
     assert meetings.situation(MALETH) == (
-        "Ты договорился с героем о встрече: у мельницы фермы Лобарта, день 4, 05:00–07:00."
+        "You arranged a meeting with the hero: at Lobart's mill, day 4, 05:00–07:00."
     )
 
     meetings.tick(term.start - 50)  # not yet
@@ -124,19 +124,18 @@ async def test_it_is_there_by_the_hour_and_speaks_first_when_he_comes():
     action, args = bodies.acts[0]
     assert action == "start_activity" and args["state"] == "ZS_STAND_ARMSCROSSED"
     assert args["waypoint"] == "NW_FARM1_MILL_01" and args["minutes"] == 165 and args["arrive"]
-    assert meetings.allow(SimpleNamespace(id=MALETH), "plan_2") == "на встрече с героем"  # type: ignore[arg-type]
+    assert meetings.allow(SimpleNamespace(id=MALETH), "plan_2") == "at a meeting with the hero"  # type: ignore[arg-type]
     assert bodies.walk is not None
     bodies.walk.set_result("arrived")
     await _until(lambda: m.state == "there")
-    assert "Ты ждёшь героя на встрече: у мельницы фермы Лобарта, до 07:00." == meetings.situation(MALETH)
+    assert "You are waiting for the hero at Lobart's mill until 07:00." == meetings.situation(MALETH)
 
     talk.people[MALETH] = RosterEntry(id=MALETH, name="Малет", distance=600)
     meetings.tick(term.start + 40)  # 05:40, he comes
     assert m.state == "kept" and chronicle.facts("meet_kept")[0]["meet"] == m.id
     await _until(lambda: talk.begun == [MALETH])
     assert dialogue.cues[-1] == (
-        "[Герой пришёл на встречу, как вы договорились: у мельницы фермы Лобарта, день 4, 05:00–07:00. "
-        "Заговори с ним первым.]"
+        "[The hero came to your meeting as agreed: at Lobart's mill, day 4, 05:00–07:00. Speak first.]"
     )
     await _until(lambda: len(effects) == 2)
     assert effects[1]["status"] == "LOG_SUCCESS"
@@ -156,14 +155,14 @@ async def test_he_does_not_come_his_word_is_broken_and_it_tells_him_so_once():
     assert m.state == "missed"
     broken = chronicle.facts("broken")[0]
     assert broken["promise"] == "meet" and broken["meet"] == m.id and broken["day"] == 3
-    assert dialogue.memory[-1].startswith("Герой не пришёл на встречу, о которой вы договорились")
+    assert dialogue.memory[-1].startswith("The hero missed your meeting")
     assert Trust(chronicle).of(MALETH).broke == [  # type: ignore[arg-type]
-        "обещал прийти на встречу (у мельницы фермы Лобарта, день 4, 05:00–07:00), а не пришёл"
+        "promised to attend a meeting (at Lobart's mill, day 4, 05:00–07:00) but did not come"
     ]
     assert [c.key for c in meetings.concerns(MALETH)] == [f"meet_missed:{m.id}"]
-    assert "не пришёл на встречу" in (meetings.situation(MALETH) or "")  # nobody talks to it: not told yet
+    assert "missed your meeting" in (meetings.situation(MALETH) or "")  # nobody talks to it: not told yet
     talk.partner = SimpleNamespace(npc=MALETH)
-    assert "Он не сдержал слово" in (meetings.situation(MALETH) or "")  # told now
+    assert "The hero broke his word" in (meetings.situation(MALETH) or "")  # told now
     assert meetings.situation(MALETH) is None and meetings.concerns(MALETH) == []
     assert chronicle.facts("meet_raised") == [{"fact": "meet_raised", "meet": m.id, "npc": MALETH}]
 
@@ -342,7 +341,7 @@ async def test_a_meeting_is_a_term_of_a_deal_in_its_window():
         ]
         terms = deals.open[XARDAS].terms()
         assert terms.endswith(
-            "герой обещает прийти на встречу — у мельницы фермы Лобарта, день 4, 05:00–07:00"
+            "Meeting: at Lobart's mill, day 4, 05:00–07:00"
         )
         await fake.send(type="deal_accept", deal=shown["deal"], version=1)
         await _until(lambda: added != [])

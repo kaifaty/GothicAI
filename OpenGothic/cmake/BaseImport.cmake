@@ -24,7 +24,7 @@ set(BASE_RUNTIME_SOURCES
   common/fontdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp
   common/itemdefinitions.cpp common/routinedefinitions.cpp common/npcdefinitions.cpp common/placementdefinitions.cpp common/activitydefinitions.cpp
   common/npchelperdefinitions.cpp common/asset/npchelperdefinitions.cpp
-  common/game/definitions/fightdefinitiondata.cpp common/game/definitions/menudefinitions.cpp
+  common/game/definitions/fightdefinitiondata.cpp
   common/game/definitions/cameradefinitiondata.cpp common/game/definitions/sfxdefinitiondata.cpp
   common/game/definitions/musicdefinitiondata.cpp
   common/game/definitions/questclosuredata.cpp
@@ -41,6 +41,7 @@ list(TRANSFORM BASE_RUNTIME_SOURCES PREPEND "${BASE_ROOT}/")
 add_library(gothic-base-runtime STATIC ${BASE_RUNTIME_SOURCES})
 target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/worldchunksruntime.cpp")
 add_library(gothic-base-import STATIC ${BASE_IMPORT_SOURCES})
+target_sources(gothic-base-import PRIVATE "${BASE_ROOT}/common/import/basegothic_ai.cpp")
 target_include_directories(gothic-base-runtime PUBLIC "${BASE_ROOT}/common" "${BASE_ROOT}/lib/Tempest/Engine/include")
 target_include_directories(gothic-base-runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated")
 target_include_directories(gothic-base-runtime SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include" "${BASE_ROOT}/lib/miniz")

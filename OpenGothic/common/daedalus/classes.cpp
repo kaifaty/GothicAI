@@ -16,11 +16,11 @@
 namespace daedalus {
 	void register_all_script_classes(DaedalusScript& s) {
 		IF_SYM_EXIST("C_GILVALUES", IGuildValues::register_(s));
-		IF_SYM_EXIST("C_NPC", INpc::register_(s));
+		IF_SYM_EXIST("C_NPC", registerNpcInstance(s));
 		IF_SYM_EXIST("C_MISSION", IMission::register_(s));
-		IF_SYM_EXIST("C_ITEM", IItem::register_(s));
+		IF_SYM_EXIST("C_ITEM", registerItemInstance(s));
 		IF_SYM_EXIST("C_FOCUS", IFocus::register_(s));
-		IF_SYM_EXIST("C_INFO", IInfo::register_(s));
+		IF_SYM_EXIST("C_INFO", registerDialogInstance(s));
 		IF_SYM_EXIST("C_ITEMREACT", IItemReact::register_(s));
 		IF_SYM_EXIST("C_SPELL", ISpell::register_(s));
 		IF_SYM_EXIST("C_SVM", ISvm::register_(s));
@@ -117,7 +117,7 @@ void daedalus::IParticleEffectEmitKey::register_(DaedalusScript& s) {
 	s.register_member("C_PARTICLEFXEMITKEY.EMFXLIFESPAN", &IParticleEffectEmitKey::em_fx_lifespan);
 }
 
-void NpcInstance::register_(daedalus::DaedalusScript& s) {
+void daedalus::registerNpcInstance(DaedalusScript& s) {
 	using daedalus::INpc;
 	ZKLOG_CLASS("C_NPC", "INpc");
 	s.register_member<INpc>("C_NPC.ID", &INpc::id);
@@ -179,7 +179,7 @@ void daedalus::IMission::register_(DaedalusScript& s) {
 	s.register_member("C_MISSION.RUNNING", &IMission::running);
 }
 
-void ItemInstance::register_(daedalus::DaedalusScript& s) {
+void daedalus::registerItemInstance(DaedalusScript& s) {
 	using daedalus::IItem;
 	ZKLOG_CLASS("C_ITEM", "IItem");
 	s.register_member<IItem>("C_ITEM.ID", &IItem::id);
@@ -243,7 +243,7 @@ void daedalus::IFocus::register_(DaedalusScript& s) {
 	});
 }
 
-void DialogInstance::register_(daedalus::DaedalusScript& s) {
+void daedalus::registerDialogInstance(DaedalusScript& s) {
 	using daedalus::IInfo;
 	ZKLOG_CLASS("C_INFO", "IInfo");
 	s.register_member("C_INFO.NPC", &IInfo::npc);

@@ -91,6 +91,8 @@ int32_t RealWorldAdapter::attribute(EntityId entity, std::string_view attrName) 
     return 0;
   if(attrName == "xp")
     return npc->handle().exp;
+  if(attrName == "lp")
+    return npc->handle().lp;
   if(const auto attr = parseAttribute(attrName))
     return npc->attribute(*attr);
   return 0;
@@ -156,6 +158,8 @@ ItemUid RealWorldAdapter::giveItem(EntityId entity, std::string_view canonicalIt
   if(!rtId.has_value())
     return ItemUid{};
   const auto* arch = wrld.contentRegistry().findItemByRuntimeId(*rtId);
+  if(arch != nullptr && arch->disabled)
+    return ItemUid{};
 
   if(!props.has_value() || props->empty()) {
     Item* added = npc->addItem(size_t(*rtId), count);
@@ -212,6 +216,10 @@ bool RealWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName, in
   auto* npc = wrld.findNpcByEntityId(entity);
   if(npc == nullptr)
     return false;
+  if(attrName == "lp") {
+    npc->handle().lp = std::max<int32_t>(0, npc->handle().lp + delta);
+    return true;
+    }
   const auto attr = parseAttribute(attrName);
   if(!attr.has_value())
     return false;
@@ -373,6 +381,9 @@ bool RealWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDel
   }
 
 EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+  const auto* npcArch = wrld.contentRegistry().findNpc(archetypeId);
+  if(npcArch != nullptr && npcArch->disabled)
+    return EntityId{};
   const size_t sym = wrld.rules().findSymbolIndex(archetypeId);
   if(sym == size_t(-1))
     return EntityId{};
@@ -384,17 +395,18 @@ EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<
   if(spawned == nullptr)
     return EntityId{};
 
-  // Populate declarative equipment & inventory for SDK v2.0 NPC archetypes.
-  if(const auto* arch = wrld.contentRegistry().findNpc(archetypeId)) {
-    for(const auto& itemId : arch->equipment) {
-      if(auto rtId = wrld.contentRegistry().runtimeIdOfItem(itemId)) {
-        if(auto* it = spawned->addItem(*rtId, 1))
+  // GameScript::initializeInstanceNpc and ModGameRules::initializeInstanceNpc already
+  // populate equipment & inventory for SDK v2.0 NPCs (>= ModNpcIdBase) during World::addNpc.
+  if(npcArch != nullptr && !wrld.hasScript() && sym < ContentRegistry::ModNpcIdBase) {
+    for(const auto& itemId : npcArch->equipment) {
+      if(const auto* itemArch = wrld.contentRegistry().findItem(itemId); itemArch != nullptr && !itemArch->disabled) {
+        if(auto* it = spawned->addItem(itemArch->runtimeId, 1))
           spawned->useItem(it->clsId(), Item::NSLOT, true);
         }
       }
-    for(const auto& inv : arch->inventory) {
-      if(auto rtId = wrld.contentRegistry().runtimeIdOfItem(inv.itemId))
-        spawned->addItem(*rtId, inv.count);
+    for(const auto& inv : npcArch->inventory) {
+      if(const auto* itemArch = wrld.contentRegistry().findItem(inv.itemId); itemArch != nullptr && !itemArch->disabled)
+        spawned->addItem(itemArch->runtimeId, inv.count);
       }
     }
   return spawned->entityId();
@@ -409,10 +421,10 @@ bool RealWorldAdapter::despawnNpc(EntityId entity) {
   }
 
 ItemUid RealWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
-  const auto rtId = wrld.contentRegistry().runtimeIdOfItem(canonicalItemId);
-  if(!rtId.has_value() || count == 0)
+  const auto* arch = wrld.contentRegistry().findItem(canonicalItemId);
+  if(arch == nullptr || arch->disabled || count == 0)
     return ItemUid{};
-  auto* item = wrld.addItem(size_t(*rtId), Tempest::Vec3{pos.x, pos.y, pos.z});
+  auto* item = wrld.addItem(size_t(arch->runtimeId), Tempest::Vec3{pos.x, pos.y, pos.z});
   if(item == nullptr)
     return ItemUid{};
   if(count > 1)
@@ -492,6 +504,134 @@ bool RealWorldAdapter::playSound(std::string_view soundName, std::optional<Vec3f
   return true;
   }
 
+int32_t RealWorldAdapter::guild(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr ? int32_t(npc->guild()) : 0;
+  }
+
+bool RealWorldAdapter::isPlayer(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr && npc->isPlayer();
+  }
+
+bool RealWorldAdapter::isDead(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr && npc->isDead();
+  }
+
+bool RealWorldAdapter::isUnconscious(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr && npc->isUnconscious();
+  }
+
+int32_t RealWorldAdapter::talent(EntityId entity, int32_t talentId) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || talentId < 0 || talentId >= TALENT_MAX_G2)
+    return 0;
+  const auto t = static_cast<Talent>(talentId);
+  if(t == TALENT_1H || t == TALENT_2H || t == TALENT_BOW || t == TALENT_CROSSBOW)
+    return npc->hitChance(t);
+  return npc->talentSkill(t);
+  }
+
+int32_t RealWorldAdapter::npcFlag(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return (npc != nullptr && npc->handlePtr() != nullptr) ? int32_t(npc->handlePtr()->flags) : 0;
+  }
+
+bool RealWorldAdapter::hasTransform(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  return transformedEntities.find(entity.raw) != transformedEntities.end() ||
+         npc->hasStateFlag(BS_MOD_TRANSFORMED) || npc->isTransformed();
+  }
+
+bool RealWorldAdapter::modifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || talentId < 0 || talentId >= TALENT_MAX_G2)
+    return false;
+  const auto t = static_cast<Talent>(talentId);
+  if((t == TALENT_1H || t == TALENT_2H || t == TALENT_BOW || t == TALENT_CROSSBOW) &&
+     npc->handlePtr() != nullptr && size_t(t) < NpcRecord::hitchance_count) {
+    auto& hc = npc->handle().hitchance[t];
+    hc = std::max<int32_t>(0, hc + delta);
+    const int32_t skill = (hc >= 60) ? 2 : (hc >= 30 ? 1 : 0);
+    npc->setTalentSkill(t, skill);
+    return true;
+    }
+  const int32_t next = std::max<int32_t>(0, npc->talentSkill(t) + delta);
+  npc->setTalentSkill(t, next);
+  return true;
+  }
+
+bool RealWorldAdapter::playVfx(std::string_view fxName, EntityId origin, EntityId target,
+                               int32_t /*level*/, int32_t /*damage*/, int32_t /*damageType*/,
+                               bool /*isProjectile*/) {
+  if(fxName.empty())
+    return false;
+  const VisualFx* vfx = GameServices::inst().loadVisualFx(fxName);
+  if(vfx == nullptr)
+    return false;
+  auto* src = wrld.findNpcByEntityId(origin.valid() ? origin : heroId());
+  auto* dst = wrld.findNpcByEntityId(target.valid() ? target : (origin.valid() ? origin : heroId()));
+  if(src == nullptr || dst == nullptr)
+    return false;
+  src->startEffect(*dst, *vfx);
+  return true;
+  }
+
+bool RealWorldAdapter::playAnim(EntityId entity, std::string_view animName) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || animName.empty())
+    return false;
+  npc->playAnimByName(animName, BS_NONE, false);
+  return true;
+  }
+
+bool RealWorldAdapter::standup(EntityId entity, bool forceQuick) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  npc->aiPush(forceQuick ? AiQueue::aiStandupQuick() : AiQueue::aiStandup());
+  return true;
+  }
+
+bool RealWorldAdapter::printScreen(std::string_view msg, int32_t posX, int32_t posY,
+                                   std::string_view font, int32_t timeSec) {
+  if(screenHandler && screenHandler(msg, posX, posY, font, timeSec))
+    return true;
+  GameHost::inst().emitPrint(msg);
+  return true;
+  }
+
+bool RealWorldAdapter::showDocument(const DocumentOpenSpec& spec) {
+  return docHandler ? docHandler(spec) : false;
+  }
+
+bool RealWorldAdapter::transformNpc(EntityId entity, std::string_view npcSymbol) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || npcSymbol.empty())
+    return false;
+  const size_t sym = wrld.rules().findSymbolIndex(npcSymbol);
+  if(sym == size_t(-1))
+    return false;
+  if(npc->transformInto(sym)) {
+    transformedEntities.insert(entity.raw);
+    return true;
+    }
+  return false;
+  }
+
+bool RealWorldAdapter::transformBack(EntityId entity) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  npc->transformBack();
+  transformedEntities.erase(entity.raw);
+  return true;
+  }
+
 // --- HeadlessWorldAdapter ---
 
 HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {
@@ -560,6 +700,8 @@ int32_t HeadlessWorldAdapter::attribute(EntityId entity, std::string_view attrNa
     return 0;
   if(attrName == "xp")
     return a->xp;
+  if(attrName == "lp")
+    return a->lp;
   auto it = a->attrs.find(std::string(attrName));
   return it == a->attrs.end() ? 0 : it->second;
   }
@@ -618,6 +760,8 @@ ItemUid HeadlessWorldAdapter::giveItem(EntityId entity, std::string_view canonic
   if(!a || count == 0)
     return ItemUid{};
   const auto* arch = registry.findItem(canonicalItemId);
+  if(arch != nullptr && arch->disabled)
+    return ItemUid{};
 
   std::optional<ItemInstanceProps> finalProps = props;
   if(!finalProps.has_value() && arch != nullptr && arch->defaultProps.has_value())
@@ -684,6 +828,10 @@ bool HeadlessWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName
   auto* a = findActor(entity);
   if(!a)
     return false;
+  if(attrName == "lp") {
+    a->lp = std::max<int32_t>(0, a->lp + delta);
+    return true;
+    }
   a->attrs[std::string(attrName)] += delta;
   return true;
   }
@@ -863,6 +1011,9 @@ bool HeadlessWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t l
   }
 
 EntityId HeadlessWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+  const auto* arch = registry.findNpc(archetypeId);
+  if(arch != nullptr && arch->disabled)
+    return EntityId{};
   Vec3f p{};
   if(pos.has_value()) {
     p = *pos;
@@ -874,7 +1025,7 @@ EntityId HeadlessWorldAdapter::spawnNpc(std::string_view archetypeId, std::optio
   const EntityId id = addActor(std::string(archetypeId), false);
   auto* a = findActor(id);
   a->pose = EntityPose{p.x, p.y, p.z, 0.f};
-  if(const auto* arch = registry.findNpc(archetypeId)) {
+  if(arch != nullptr) {
     a->level = arch->level;
     for(const auto& [k, v] : arch->attrs)
       a->attrs[k] = v;
@@ -905,7 +1056,8 @@ bool HeadlessWorldAdapter::despawnNpc(EntityId entity) {
   }
 
 ItemUid HeadlessWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
-  if(registry.findItem(canonicalItemId) == nullptr || count == 0)
+  const auto* arch = registry.findItem(canonicalItemId);
+  if(arch == nullptr || arch->disabled || count == 0)
     return ItemUid{};
   const ItemUid uid = ids.allocItem();
   spawnedItems.push_back(GroundItem{uid, std::string(canonicalItemId), pos, count});
@@ -957,6 +1109,101 @@ bool HeadlessWorldAdapter::playSound(std::string_view soundName, std::optional<V
   return true;
   }
 
+int32_t HeadlessWorldAdapter::guild(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr ? a->guild : 0;
+  }
+
+bool HeadlessWorldAdapter::isPlayer(EntityId entity) const {
+  return entity.valid() && entity == heroEnt;
+  }
+
+bool HeadlessWorldAdapter::isDead(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr && a->dead;
+  }
+
+bool HeadlessWorldAdapter::isUnconscious(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr && a->unconscious;
+  }
+
+int32_t HeadlessWorldAdapter::talent(EntityId entity, int32_t talentId) const {
+  const auto* a = findActor(entity);
+  if(a == nullptr)
+    return 0;
+  if(const auto it = a->talents.find(talentId); it != a->talents.end())
+    return it->second;
+  return 0;
+  }
+
+int32_t HeadlessWorldAdapter::npcFlag(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr ? a->flags : 0;
+  }
+
+bool HeadlessWorldAdapter::hasTransform(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr && !a->transformedInto.empty();
+  }
+
+bool HeadlessWorldAdapter::modifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+  const auto it = actors.find(entity.raw);
+  if(it == actors.end() || talentId < 0)
+    return false;
+  int32_t& val = it->second.talents[talentId];
+  val = std::max<int32_t>(0, val + delta);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::playVfx(std::string_view fxName, EntityId /*origin*/, EntityId /*target*/,
+                                   int32_t /*level*/, int32_t /*damage*/, int32_t /*damageType*/,
+                                   bool /*isProjectile*/) {
+  if(fxName.empty())
+    return false;
+  playedVfx.emplace_back(fxName);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::playAnim(EntityId entity, std::string_view animName) {
+  if(!entityExists(entity) || animName.empty())
+    return false;
+  playedAnims.emplace_back(animName);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::standup(EntityId entity, bool /*forceQuick*/) {
+  return entityExists(entity);
+  }
+
+bool HeadlessWorldAdapter::printScreen(std::string_view msg, int32_t /*posX*/, int32_t /*posY*/,
+                                       std::string_view /*font*/, int32_t /*timeSec*/) {
+  screenPrints.emplace_back(msg);
+  toastLog.emplace_back(msg);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::showDocument(const DocumentOpenSpec& spec) {
+  openedDocuments.push_back(spec);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::transformNpc(EntityId entity, std::string_view npcSymbol) {
+  const auto it = actors.find(entity.raw);
+  if(it == actors.end() || npcSymbol.empty())
+    return false;
+  it->second.transformedInto = std::string(npcSymbol);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::transformBack(EntityId entity) {
+  const auto it = actors.find(entity.raw);
+  if(it == actors.end())
+    return false;
+  it->second.transformedInto.clear();
+  return true;
+  }
+
 size_t spawnStandaloneWorldMobs(World& world, bool startup) {
   const auto& reg = world.contentRegistry();
   const auto* wdef = reg.findWorldByFile(world.name());
@@ -977,7 +1224,7 @@ size_t spawnStandaloneWorldMobs(World& world, bool startup) {
   uint32_t nextVobId = 0x72000000u;
   for(const auto& mp : wdef->mobs) {
     const auto* mdef = reg.findMob(mp.mobId);
-    if(mdef == nullptr)
+    if(mdef == nullptr || mdef->disabled)
       continue;
 
     const bool isChest = (mdef->scheme == "CHEST" || !mdef->loot.empty());
@@ -991,6 +1238,8 @@ size_t spawnStandaloneWorldMobs(World& world, bool startup) {
       std::string contents;
       for(const auto& l : mdef->loot) {
         if(l.itemId.empty() || l.count == 0)
+          continue;
+        if(const auto* itArch = reg.findItem(l.itemId); itArch != nullptr && itArch->disabled)
           continue;
         if(!contents.empty())
           contents.push_back(',');

@@ -22,6 +22,14 @@ using namespace Tempest;
 namespace {
 
 std::optional<bool>  gEnabledOverride;
+std::optional<bool>  gLandscapeVisBufferOverride;
+std::optional<bool>  gTreeVisBufferOverride;
+std::optional<bool>  gAlphaTestVisBufferOverride;
+std::optional<bool>  gAlphaTestEarlyRejectOverride;
+std::optional<bool>  gAlphaTestSwOverride;
+std::optional<float> gAlphaTestSwThresholdOverride;
+std::optional<bool>  gTileBinningOverride;
+std::optional<bool>  gFoliageBinOverride;
 std::optional<float> gSwThresholdOverride;
 
 float envOrIniFloat(const char* env, const char* setting, float defVal) {
@@ -66,6 +74,38 @@ void VisBuffer::setEnabledOverride(std::optional<bool> overrideValue) {
   gEnabledOverride = overrideValue;
   }
 
+void VisBuffer::setLandscapeVisBufferOverride(std::optional<bool> overrideValue) {
+  gLandscapeVisBufferOverride = overrideValue;
+  }
+
+void VisBuffer::setTreeVisBufferOverride(std::optional<bool> overrideValue) {
+  gTreeVisBufferOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestVisBufferOverride(std::optional<bool> overrideValue) {
+  gAlphaTestVisBufferOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestEarlyRejectOverride(std::optional<bool> overrideValue) {
+  gAlphaTestEarlyRejectOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestSwOverride(std::optional<bool> overrideValue) {
+  gAlphaTestSwOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestSwThresholdOverride(std::optional<float> overridePx) {
+  gAlphaTestSwThresholdOverride = overridePx;
+  }
+
+void VisBuffer::setTileBinningOverride(std::optional<bool> overrideValue) {
+  gTileBinningOverride = overrideValue;
+  }
+
+void VisBuffer::setFoliageBinOverride(std::optional<bool> overrideValue) {
+  gFoliageBinOverride = overrideValue;
+  }
+
 void VisBuffer::setSwThresholdOverride(std::optional<float> overridePx) {
   gSwThresholdOverride = overridePx;
   }
@@ -104,6 +144,91 @@ bool VisBuffer::enabled() {
   if(gEnabledOverride.has_value())
     return *gEnabledOverride;
   static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER", "visBuffer", true);
+  return on;
+  }
+
+bool VisBuffer::landscapeVisBufferEnabled() {
+  if(!enabled())
+    return false;
+  if(gLandscapeVisBufferOverride.has_value())
+    return *gLandscapeVisBufferOverride;
+  // Default off until remaster terrain density exceeds ~15M tris: on RTX 3080 1440p,
+  // base-x1 (473K tris) is +0.16..+0.50 ms and base-g16 (7.58M tris) is +0.17..+0.39 ms
+  // (GBuffer -1.25 ms, VSM-dynamic-overlay -0.10 ms vs VisBuffer-Resolve +0.88 ms).
+  // Enable via OPENGOTHIC_LANDSCAPE_VISBUFFER=1 or [INTERNAL] landscapeVisBuffer=1.
+  static const bool on = envOrIniEnabled("OPENGOTHIC_LANDSCAPE_VISBUFFER", "landscapeVisBuffer", false);
+  return on;
+  }
+
+bool VisBuffer::treeVisBufferEnabled() {
+  if(!enabled())
+    return false;
+  if(gTreeVisBufferOverride.has_value())
+    return *gTreeVisBufferOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_TREE_VISBUFFER", "treeVisBuffer", true);
+  return on;
+  }
+
+bool VisBuffer::alphaTestVisBufferEnabled() {
+  if(!enabled())
+    return false;
+  if(gAlphaTestVisBufferOverride.has_value())
+    return *gAlphaTestVisBufferOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER_ATEST", "visBufferAlphaTest", true);
+  return on;
+  }
+
+bool VisBuffer::alphaTestEarlyRejectEnabled() {
+  if(!enabled() || !alphaTestVisBufferEnabled())
+    return false;
+  if(gAlphaTestEarlyRejectOverride.has_value())
+    return *gAlphaTestEarlyRejectOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT", "visBufferAlphaTestEarlyReject", true);
+  return on;
+  }
+
+bool VisBuffer::alphaTestSwEnabled() {
+  if(!enabled() || !alphaTestVisBufferEnabled())
+    return false;
+  if(gAlphaTestSwOverride.has_value())
+    return *gAlphaTestSwOverride;
+  // Opt-in by default: HW AlphaTest with 6.1a pre-texture reject outperforms compute SW AlphaTest
+  // on RTX 3080; enable via OPENGOTHIC_VISBUFFER_ATEST_SW=1 or [INTERNAL] visBufferAlphaTestSw=1.
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER_ATEST_SW", "visBufferAlphaTestSw", false);
+  return on;
+  }
+
+float VisBuffer::alphaTestSwThresholdPx() {
+  if(gAlphaTestSwThresholdOverride.has_value())
+    return std::max(0.f, *gAlphaTestSwThresholdOverride);
+  static const float px = envOrIniFloat("OPENGOTHIC_VISBUFFER_ATEST_SW_PX", "visBufferAlphaTestSwPx", 16.f);
+  return px;
+  }
+
+float VisBuffer::effectiveAlphaTestSwThresholdPx() {
+  if(!enabled() || !alphaTestVisBufferEnabled() || !alphaTestSwEnabled() || !swRasterEnabled())
+    return 0.f;
+  const float px = alphaTestSwThresholdPx();
+  if(px <= 0.f)
+    return 0.f;
+  return std::min(px, uses64BitAtomics() ? 3072.f : 64.f);
+  }
+
+bool VisBuffer::tileBinningEnabled() {
+  if(!enabled())
+    return false;
+  if(gTileBinningOverride.has_value())
+    return *gTileBinningOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_TILE_BINNING", "visTileBinning", true);
+  return on;
+  }
+
+bool VisBuffer::foliageBinEnabled() {
+  if(!enabled() || !tileBinningEnabled())
+    return false;
+  if(gFoliageBinOverride.has_value())
+    return *gFoliageBinOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_FOLIAGE_BIN", "visFoliageBin", true);
   return on;
   }
 
@@ -169,9 +294,11 @@ void VisBuffer::resize(uint32_t w, uint32_t h) {
 void VisBuffer::reset() {
   width_                    = 0;
   height_                   = 0;
+  tileMaxCount_             = 0;
   dispPatchCap_             = 0;
   activeThisFrame_          = false;
   rasterizedEarlyThisFrame_ = false;
+  tilesClassifiedThisFrame_ = false;
   prevHiZValid_             = false;
   Resources::recycle(std::move(visBuf64_));
   Resources::recycle(std::move(visIdTex_));
@@ -183,27 +310,46 @@ void VisBuffer::reset() {
   Resources::recycle(std::move(visDispIndirectZero_));
   Resources::recycle(std::move(visDispAlloc_));
   Resources::recycle(std::move(visDispAllocZero_));
+  Resources::recycle(std::move(tileCoords_));
+  Resources::recycle(std::move(tileIndirect_));
+  Resources::recycle(std::move(tileIndirectZero_));
   Resources::recycle(std::move(dummySsbo_));
   Resources::recycle(std::move(prevHiZ_));
+  }
+
+void VisBuffer::ensureTileBinningBuffers() {
+  const uint32_t tilesX   = (width_  + 15u) / 16u;
+  const uint32_t tilesY   = (height_ + 15u) / 16u;
+  const uint32_t maxTiles = std::max(1u, tilesX * tilesY);
+  auto& device = Resources::device();
+  if(tileIndirectZero_.isEmpty()) {
+    uint32_t initInd[MaxTileBins * 4u] = {};
+    for(uint32_t b = 0u; b < MaxTileBins; ++b)
+      initInd[b * 4u + 0u] = 6u; // vertexCount = 6 (2 triangles per 16/32/64 tile quad), instanceCount = 0
+    tileIndirectZero_ = device.ssbo(initInd, sizeof(initInd));
+    tileIndirect_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
+    }
+  if(tileCoords_.isEmpty() || tileMaxCount_ < maxTiles) {
+    tileMaxCount_ = maxTiles;
+    Resources::recycle(std::move(tileCoords_));
+    tileCoords_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(MaxTileBins) * size_t(maxTiles) * sizeof(uint32_t));
+    }
   }
 
 void VisBuffer::ensureDispQueues() {
   if(!visDispPatches_.isEmpty())
     return;
   auto& device = Resources::device();
-  constexpr uint32_t DefaultPatchCap = 262144u; // 2 MiB patches + 2 MiB HW/SW lists
-  uint32_t cap = DefaultPatchCap;
-  if(Shaders::options().doMeshShading) {
-    const uint32_t maxMeshX = std::max<uint32_t>(1u, uint32_t(device.properties().meshlets.maxGroups.x));
-    cap = std::min(cap, maxMeshX);
-    }
-  dispPatchCap_ = cap;
-  // [0..3]  VkDrawIndirectCommand {192, dispHwPatchCount, 0, 0}
-  // [4..7]  VkDrawMeshTasksIndirectCommandEXT {dispHwPatchCount, 1, 1, overflowCount}
-  // [8..10] VkDispatchIndirectCommand {dispSwPatchGroupsX, 1, 1}
-  // [11]    dispSwPatchCount
-  const uint32_t initInd[12] = {
+  constexpr uint32_t DefaultPatchCap = 524288u; // 4 MiB patches + 4 MiB HW/SW lists (allocated lazily when displacement=1)
+  dispPatchCap_ = DefaultPatchCap;
+  // [0..3]   VkDrawIndirectCommand {192, dispHwPatchCount, 0, 0}
+  // [4..7]   VkDrawMeshTasksIndirectCommandEXT {dispHwGx, dispHwGy, 1, overflowCount}
+  // [8..10]  VkDispatchIndirectCommand {dispSwPatchGroupsX, 1, 1}
+  // [11]     dispSwPatchCount
+  // [12..15] VkDrawMeshTasksIndirectCommandEXT {dispMp4Gx, dispMp4Gy, 1, dispMp4PatchCount}
+  const uint32_t initInd[16] = {
     192u, 0u, 0u, 0u,
+    0u,   1u, 1u, 0u,
     0u,   1u, 1u, 0u,
     0u,   1u, 1u, 0u,
     };
@@ -212,8 +358,8 @@ void VisBuffer::ensureDispQueues() {
   visDispIndirect_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
   visDispAllocZero_    = device.ssbo(initAlloc, sizeof(initAlloc));
   visDispAlloc_        = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initAlloc));
-  visDispPatches_      = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 8u);
-  visDispIndexLists_   = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 2u * sizeof(uint32_t));
+  visDispPatches_      = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 8u);
+  visDispIndexLists_   = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 3u * sizeof(uint32_t));
   }
 
 void VisBuffer::clearBuffer(Encoder<CommandBuffer>& cmd, const StorageBuffer& buf) {
@@ -264,7 +410,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     uint32_t screenW;
     uint32_t screenH;
     uint32_t clusterCount;
-    } push = { 0u, w, h, 0u };
+    } push = { 0u, w, h, 1u };
 
   // Phase 3.2: split close displaced clusters into watertight tessellated patches (SW + HW lists).
   if(dispActive) {
@@ -274,7 +420,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(0, visDispIndirect_);
     cmd.setBinding(1, visDispIndirectZero_);
     cmd.setPipeline(shaders.copyBuf);
-    cmd.dispatchThreads(12u);
+    cmd.dispatchThreads(16u);
     if(!isPass2) {
       cmd.setBinding(0, visDispAlloc_);
       cmd.setBinding(1, visDispAllocZero_);
@@ -282,8 +428,19 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.dispatchThreads(4u);
       }
 
-    const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
-    const float swPx = effectiveSwThresholdPx();
+    const auto& devProps        = Resources::device().properties();
+    const uint32_t maxGroupsX   = std::max<uint32_t>(1u, uint32_t(devProps.compute.maxGroups.x));
+    const uint32_t maxMeshX     = Shaders::options().doMeshShading
+                                    ? std::min<uint32_t>(std::max<uint32_t>(1u, uint32_t(devProps.meshlets.maxGroups.x)), 32768u)
+                                    : dispPatchCap_;
+    const float swPx            = effectiveSwThresholdPx();
+    // On Mesh-Shader GPUs (Vulkan), HW Mesh + hardware rasterizer/Early-Z runs displaced micro-patches
+    // ~6-10x faster than 1-patch-per-WG compute SW; keep SW active when explicitly forced (> 48 px,
+    // e.g. GPU HW-vs-SW parity tests) or on non-mesh backends (Metal) for tiny micro-triangles.
+    const float dispSwPx        = (swPx <= 0.f) ? 0.f
+                                : (swPx > 48.f) ? swPx
+                                : (Shaders::options().doMeshShading ? 0.f : std::min(swPx * 0.125f, 1.5f));
+    const bool useDispMp4 = useMesh && Displacement::multiPatchEnabled() && !shaders.visDispHwRasterMeshMp4.isEmpty();
     struct DispSplitPush {
       uint32_t screenW;
       uint32_t screenH;
@@ -294,10 +451,11 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       float    znear;
       uint32_t flags;
       uint32_t maxGroupsX;
+      uint32_t maxMeshGroupsX;
       } splitPush = {
         w, h, pool.visPayloadCapacity(), dispPatchCap_,
-        swPx, Displacement::targetPx(), scene.znear,
-        swRasterEnabled() ? 1u : 0u, maxGroupsX,
+        dispSwPx, Displacement::targetPx(), scene.znear,
+        (swRasterEnabled() ? 1u : 0u) | (useDispMp4 ? 2u : 0u), maxGroupsX, maxMeshX,
         };
     cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
     cmd.setBinding(1,  pool.visPayloadSsbo());
@@ -335,6 +493,9 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.setBinding(5, pool.visIndexListsSsbo());
       cmd.setBinding(6, visBuf64_);
       cmd.setBinding(7, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(9, bucketSsbo);
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
       cmd.setPushData(swPush);
       cmd.setPipeline(shaders.visSwRaster);
       cmd.dispatchIndirect(indBuf, 32u);
@@ -369,12 +530,29 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(4, pool.poolSsbo());
     cmd.setBinding(5, visBuf64_);
     cmd.setBinding(6, pool.visIndexListsSsbo());
+    cmd.setBinding(7, pool.treePoseMetaSsbo());
+    cmd.setBinding(8, pool.treePosesSsbo());
+    if(useMesh)
+      cmd.setBinding(9, indBuf);
     cmd.setPushData(push);
     cmd.setPipeline(useMesh ? shaders.visHwRasterMesh : shaders.visHwRaster);
     if(useMesh)
       cmd.dispatchMeshIndirect(indBuf, 16u);
     else
       cmd.drawIndirect(indBuf, 0u);
+
+    const auto& pso2 = useMesh ? shaders.visHwRasterMeshTwoSided : shaders.visHwRasterTwoSided;
+    if(!pso2.isEmpty()) {
+      RasterPush push2 = push;
+      push2.clusterOffset = pool.visPayloadCapacity() * 3u;
+      push2.clusterCount  = 25u;
+      cmd.setPushData(push2);
+      cmd.setPipeline(pso2);
+      if(useMesh)
+        cmd.dispatchMeshIndirect(indBuf, 112u);
+      else
+        cmd.drawIndirect(indBuf, 96u);
+      }
 
     if(dispActive && !(useMesh ? shaders.visDispHwRasterMesh : shaders.visDispHwRaster).isEmpty()) {
       cmd.setDebugMarker(isPass2 ? "VisBuffer-Disp-HW-P2" : "VisBuffer-Disp-HW");
@@ -388,12 +566,21 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.setBinding(7, visDispPatches_);
       cmd.setBinding(8, buckets.orm());
       cmd.setBinding(9, Sampler::trillinear());
+      if(useMesh)
+        cmd.setBinding(10, visDispIndirect_);
       cmd.setPushData(push);
       cmd.setPipeline(useMesh ? shaders.visDispHwRasterMesh : shaders.visDispHwRaster);
       if(useMesh)
         cmd.dispatchMeshIndirect(visDispIndirect_, 16u);
       else
         cmd.drawIndirect(visDispIndirect_, 0u);
+      if(useMesh && Displacement::multiPatchEnabled() && !shaders.visDispHwRasterMeshMp4.isEmpty()) {
+        RasterPush pushMp4 = push;
+        pushMp4.clusterOffset = dispPatchCap_ * 2u;
+        cmd.setPushData(pushMp4);
+        cmd.setPipeline(shaders.visDispHwRasterMeshMp4);
+        cmd.dispatchMeshIndirect(visDispIndirect_, 48u);
+        }
       }
     return;
     }
@@ -410,12 +597,29 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(3, bucketSsbo);
   cmd.setBinding(4, pool.poolSsbo());
   cmd.setBinding(6, pool.visIndexListsSsbo());
+  cmd.setBinding(7, pool.treePoseMetaSsbo());
+  cmd.setBinding(8, pool.treePosesSsbo());
+  if(useMesh)
+    cmd.setBinding(9, indBuf);
   cmd.setPushData(push);
   cmd.setPipeline(useMesh ? shaders.visHwRasterMesh : shaders.visHwRaster);
   if(useMesh)
     cmd.dispatchMeshIndirect(indBuf, 16u);
   else
     cmd.drawIndirect(indBuf, 0u);
+
+  const auto& pso2 = useMesh ? shaders.visHwRasterMeshTwoSided : shaders.visHwRasterTwoSided;
+  if(!pso2.isEmpty()) {
+    RasterPush push2 = push;
+    push2.clusterOffset = pool.visPayloadCapacity() * 3u;
+    push2.clusterCount  = 25u;
+    cmd.setPushData(push2);
+    cmd.setPipeline(pso2);
+    if(useMesh)
+      cmd.dispatchMeshIndirect(indBuf, 112u);
+    else
+      cmd.drawIndirect(indBuf, 96u);
+    }
 
   if(dispActive && !(useMesh ? shaders.visDispHwRasterMesh : shaders.visDispHwRaster).isEmpty()) {
     cmd.setDebugMarker("VisBuffer-Disp-HW");
@@ -428,12 +632,21 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(7, visDispPatches_);
     cmd.setBinding(8, buckets.orm());
     cmd.setBinding(9, Sampler::trillinear());
+    if(useMesh)
+      cmd.setBinding(10, visDispIndirect_);
     cmd.setPushData(push);
     cmd.setPipeline(useMesh ? shaders.visDispHwRasterMesh : shaders.visDispHwRaster);
     if(useMesh)
       cmd.dispatchMeshIndirect(visDispIndirect_, 16u);
     else
       cmd.drawIndirect(visDispIndirect_, 0u);
+    if(useMesh && Displacement::multiPatchEnabled() && !shaders.visDispHwRasterMeshMp4.isEmpty()) {
+      RasterPush pushMp4 = push;
+      pushMp4.clusterOffset = dispPatchCap_ * 2u;
+      cmd.setPushData(pushMp4);
+      cmd.setPipeline(shaders.visDispHwRasterMeshMp4);
+      cmd.dispatchMeshIndirect(visDispIndirect_, 48u);
+      }
     }
 
   if(swRasterEnabled() && !shaders.visSwRaster32Depth.isEmpty() && !shaders.visSwRaster32Id.isEmpty()) {
@@ -451,6 +664,9 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(5, pool.visIndexListsSsbo());
     cmd.setBinding(6, visDepth32_);
     cmd.setBinding(7, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setBinding(9, bucketSsbo);
+    cmd.setBinding(10, pool.treePoseMetaSsbo());
+    cmd.setBinding(11, pool.treePosesSsbo());
     cmd.setPushData(swPush);
     cmd.setPipeline(shaders.visSwRaster32Depth);
     cmd.dispatchIndirect(indBuf, 32u);
@@ -484,6 +700,9 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(6, visDepth32_);
     cmd.setBinding(7, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
     cmd.setBinding(8, visSwId32_);
+    cmd.setBinding(9, bucketSsbo);
+    cmd.setBinding(10, pool.treePoseMetaSsbo());
+    cmd.setBinding(11, pool.treePosesSsbo());
     cmd.setPushData(swPush);
     cmd.setPipeline(shaders.visSwRaster32Id);
     cmd.dispatchIndirect(indBuf, 32u);
@@ -509,6 +728,150 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     }
   }
 
+void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
+                                   const SceneGlobals& scene,
+                                   ZBuffer& zbuffer,
+                                   const StorageBuffer& instanceSsbo,
+                                   const DrawBuckets& buckets,
+                                   const ClusterPagePool& pool) {
+  if(!activeThisFrame_ || !pool.visQueueReady() || width_==0u || height_==0u)
+    return;
+
+  auto& shaders = Shaders::inst();
+  const bool use64   = uses64BitAtomics();
+  const bool useMesh = Shaders::options().doMeshShading && !shaders.visHwRasterAtMesh.isEmpty();
+  const auto& pso1   = useMesh ? shaders.visHwRasterAtMesh : shaders.visHwRasterAt;
+  const auto& pso2   = useMesh ? shaders.visHwRasterAtMeshTwoSided : shaders.visHwRasterAtTwoSided;
+  if(pso1.isEmpty())
+    return;
+
+  const auto& indBuf = pool.visDrawIndirectSsbo();
+  const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const uint32_t flagBits = (swActive32 ? 256u : 0u) |
+                            (Shaders::options().doMaterialMaps ? 512u : 0u) |
+                            (alphaTestEarlyRejectEnabled() ? 1024u : 0u);
+  struct RasterPush {
+    uint32_t clusterOffset;
+    uint32_t screenW;
+    uint32_t screenH;
+    uint32_t clusterCount;
+    } push1 = { pool.visPayloadCapacity() * 4u, width_, height_, 33u | flagBits };
+
+  cmd.setDebugMarker("VisBuffer-HW-AlphaTest");
+  if(use64) {
+    cmd.setFramebuffer({}, {zbuffer, Tempest::Readonly});
+    } else {
+    cmd.setFramebuffer({{visIdTex_, Tempest::Preserve, Tempest::Preserve}},
+                       {zbuffer, Tempest::Preserve, Tempest::Preserve});
+    }
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, pool.visPayloadSsbo());
+  cmd.setBinding(2, instanceSsbo);
+  cmd.setBinding(3, buckets.ssbo());
+  cmd.setBinding(4, pool.poolSsbo());
+  cmd.setBinding(5, use64 ? visBuf64_ : (swActive32 ? visDepth32_ : dummySsbo_));
+  cmd.setBinding(6, pool.visIndexListsSsbo());
+  cmd.setBinding(7, pool.treePoseMetaSsbo());
+  cmd.setBinding(8, pool.treePosesSsbo());
+  if(useMesh)
+    cmd.setBinding(9, indBuf);
+  cmd.setBinding(10, buckets.textures());
+  cmd.setBinding(11, Sampler::anisotrophy());
+  if(use64)
+    cmd.setBinding(12, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(12, swActive32 ? visSwId32_ : dummySsbo_);
+
+  cmd.setPushData(push1);
+  cmd.setPipeline(pso1);
+  if(useMesh)
+    cmd.dispatchMeshIndirect(indBuf, 144u);
+  else
+    cmd.drawIndirect(indBuf, 128u);
+
+  if(!pso2.isEmpty()) {
+    RasterPush push2 = push1;
+    push2.clusterOffset = pool.visPayloadCapacity() * 5u;
+    push2.clusterCount  = 41u | flagBits;
+    cmd.setPushData(push2);
+    cmd.setPipeline(pso2);
+    if(useMesh)
+      cmd.dispatchMeshIndirect(indBuf, 176u);
+    else
+      cmd.drawIndirect(indBuf, 160u);
+    }
+
+  cmd.setFramebuffer({});
+
+  const bool swAtReady = use64
+                           ? !shaders.visSwRasterAt.isEmpty()
+                           : (swActive32 && !shaders.visSwRasterAt32Depth.isEmpty() && !shaders.visSwRasterAt32Id.isEmpty());
+  if(effectiveAlphaTestSwThresholdPx() > 0.f && swAtReady) {
+    struct SwPush {
+      uint32_t screenW;
+      uint32_t screenH;
+      uint32_t visCap;
+      uint32_t flags;
+      } swPush = { width_, height_, pool.visPayloadCapacity(), Shaders::options().doMaterialMaps ? 1u : 0u };
+
+    cmd.setDebugMarker("VisBuffer-SW-AlphaTest");
+    if(use64) {
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  pool.visPayloadSsbo());
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  pool.poolSsbo());
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  pool.visIndexListsSsbo());
+      cmd.setBinding(6,  visBuf64_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(9,  buckets.ssbo());
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
+      cmd.setBinding(12, buckets.textures());
+      cmd.setBinding(13, Sampler::anisotrophy());
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRasterAt);
+      cmd.dispatchIndirect(indBuf, 192u);
+      } else {
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  pool.visPayloadSsbo());
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  pool.poolSsbo());
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  pool.visIndexListsSsbo());
+      cmd.setBinding(6,  visDepth32_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(8,  visSwId32_);
+      cmd.setBinding(9,  buckets.ssbo());
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
+      cmd.setBinding(12, buckets.textures());
+      cmd.setBinding(13, Sampler::anisotrophy());
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRasterAt32Depth);
+      cmd.dispatchIndirect(indBuf, 192u);
+
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  pool.visPayloadSsbo());
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  pool.poolSsbo());
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  pool.visIndexListsSsbo());
+      cmd.setBinding(6,  visDepth32_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(8,  visSwId32_);
+      cmd.setBinding(9,  buckets.ssbo());
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
+      cmd.setBinding(12, buckets.textures());
+      cmd.setBinding(13, Sampler::anisotrophy());
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRasterAt32Id);
+      cmd.dispatchIndirect(indBuf, 192u);
+      }
+    }
+  }
+
 void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
                                 WorldView& view,
                                 ZBuffer& zbuffer,
@@ -529,6 +892,7 @@ void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
                        uint32_t(prevHiZ_.w())==hiZW && uint32_t(prevHiZ_.h())==hiZH;
   const Texture2d* prevTex = usePrev ? &textureCast<const Texture2d&>(prevHiZ_) : nullptr;
 
+  cmd.setDebugMarker("VisBuffer-Cull-P1");
   cmds.cullVisBufferPass1(cmd, prevTex);
   if(!pool.visQueueReady()) {
     prevHiZValid_ = false;
@@ -547,11 +911,70 @@ void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
     }
 
   if(uses64BitAtomics()) {
-    // Capture final Pass 1 + Pass 2 + Landscape Hi-Z for next frame's Pass-1 reprojection.
+    // Capture final Pass 1 + Pass 2 + Landscape opaque Hi-Z for next frame's Pass-1 reprojection.
     auto& prevImg = ensurePrevHiZ(hiZW, hiZH);
     buildHiZFn(&prevImg);
     prevHiZValid_ = true;
     }
+
+  // Late AlphaTest (including BK_HASHED_ALPHA) raster runs strictly AFTER both current-frame hiz.hiZ
+  // and next-frame prevHiZ_ are built so stochastic TAA-dithered cards can never falsely occlude
+  // geometry behind them. Both Pass-1 and Pass-2 AlphaTest clusters coalesce into visDrawIndirect[32..47].
+  rasterizeAlphaTest(cmd, view.sceneGlobals(), zbuffer, instSsbo, buckets, pool);
+  }
+
+void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
+                              const SceneGlobals& scene,
+                              const DrawBuckets& buckets,
+                              const ClusterPagePool& pool) {
+  tilesClassifiedThisFrame_ = false;
+  if(!activeThisFrame_ || !tileBinningEnabled() || !pool.visQueueReady() || width_==0u || height_==0u)
+    return;
+  auto& shaders = Shaders::inst();
+  if(shaders.visTileClassify.isEmpty() || shaders.visResolveTileLight.isEmpty() ||
+     shaders.visResolveTileHeavy.isEmpty() || shaders.visResolveTileLandscape.isEmpty())
+    return;
+
+  ensureTileBinningBuffers();
+  const bool     use64           = uses64BitAtomics();
+  const bool     swActive32      = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const bool     foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty();
+  const uint32_t flags           = (swActive32 ? 1u : 0u) |
+                                   (Displacement::enabled() ? 2u : 0u) |
+                                   (foliageBinActive ? 4u : 0u);
+  const uint32_t groupsX    = (width_  + 63u) / 64u;
+  const uint32_t groupsY    = (height_ + 63u) / 64u;
+
+  cmd.setDebugMarker("VisBuffer-TileClassify");
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, tileIndirect_);
+  cmd.setBinding(1, tileIndirectZero_);
+  cmd.setPipeline(shaders.copyBuf);
+  cmd.dispatchThreads(MaxTileBins * 4u);
+
+  struct ClassifyPush {
+    uint32_t screenW;
+    uint32_t screenH;
+    uint32_t flags;
+    uint32_t maxTiles;
+    } push = { width_, height_, flags, tileMaxCount_ };
+
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, pool.visPayloadSsbo());
+  cmd.setBinding(2, buckets.ssbo());
+  if(use64) {
+    cmd.setBinding(3, visBuf64_);
+    } else {
+    cmd.setBinding(3, visIdTex_, Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setBinding(4, swActive32 ? visDepth32_ : dummySsbo_);
+    cmd.setBinding(5, swActive32 ? visSwId32_  : dummySsbo_);
+    }
+  cmd.setBinding(6, tileCoords_);
+  cmd.setBinding(7, tileIndirect_);
+  cmd.setPushData(push);
+  cmd.setPipeline(shaders.visTileClassify);
+  cmd.dispatch(size_t(groupsX), size_t(groupsY), 1u);
+  tilesClassifiedThisFrame_ = true;
   }
 
 void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
@@ -565,20 +988,19 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     return;
 
   auto& shaders = Shaders::inst();
-  const auto& pso = (withHistoryOwner && !shaders.visResolveHist.isEmpty())
-                        ? shaders.visResolveHist
-                        : shaders.visResolve;
-  if(pso.isEmpty())
-    return;
+  const bool useBinned = tilesClassifiedThisFrame_ && tileBinningEnabled() &&
+                         !shaders.visResolveTileLight.isEmpty() && !shaders.visResolveTileHeavy.isEmpty() &&
+                         !shaders.visResolveTileLandscape.isEmpty();
 
-  const bool use64     = uses64BitAtomics();
+  const bool use64      = uses64BitAtomics();
   const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const uint32_t resolveFlags = (swActive32 ? 1u : 0u) | (Displacement::enabled() ? 2u : 0u);
   struct ResolvePush {
     uint32_t screenW;
     uint32_t screenH;
-    uint32_t swEnabled;
-    uint32_t pad1;
-    } push = { width_, height_, swActive32 ? 1u : 0u, 0u };
+    uint32_t flags;
+    uint32_t tileOffset;
+    } push = { width_, height_, resolveFlags, 0u };
 
   cmd.setDebugMarker("VisBuffer-Resolve");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
@@ -590,9 +1012,8 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(6, buckets.textures());
   cmd.setBinding(7, Sampler::anisotrophy());
   if(Shaders::options().doMaterialMaps) {
-    cmd.setBinding(8,  buckets.normals());
-    cmd.setBinding(9,  buckets.orm());
-    cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
+    cmd.setBinding(8, buckets.normals());
+    cmd.setBinding(9, buckets.orm());
     }
   if(use64) {
     cmd.setBinding(10, visBuf64_);
@@ -601,6 +1022,70 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(11, swActive32 ? visDepth32_ : dummySsbo_);
     cmd.setBinding(12, swActive32 ? visSwId32_  : dummySsbo_);
     }
+
+  if(useBinned) {
+    const auto& psoLight = (withHistoryOwner && !shaders.visResolveTileLightHist.isEmpty())
+                               ? shaders.visResolveTileLightHist
+                               : shaders.visResolveTileLight;
+    const auto& psoHeavy = (withHistoryOwner && !shaders.visResolveTileHeavyHist.isEmpty())
+                               ? shaders.visResolveTileHeavyHist
+                               : shaders.visResolveTileHeavy;
+    const auto& psoFol   = (withHistoryOwner && !shaders.visResolveTileFoliageHist.isEmpty())
+                               ? shaders.visResolveTileFoliageHist
+                               : shaders.visResolveTileFoliage;
+    const auto& psoLnd   = (withHistoryOwner && !shaders.visResolveTileLandscapeHist.isEmpty())
+                               ? shaders.visResolveTileLandscapeHist
+                               : shaders.visResolveTileLandscape;
+    const bool foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty() && !psoFol.isEmpty();
+    cmd.setBinding(18, tileCoords_);
+
+    // Bin 0: TILE_LIGHT (low-VGPR rigid/static objects & plain architectural landscape + SpecularAA + motion).
+    push.tileOffset = 0u;
+    cmd.setPushData(push);
+    cmd.setPipeline(psoLight);
+    cmd.drawIndirect(tileIndirect_, 0u);
+
+    // Bin 1: TILE_HEAVY (displacement, near POM, antitile, projection, emissive).
+    if(Shaders::options().doMaterialMaps)
+      cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
+    cmd.setBinding(14, pool.treePoseMetaSsbo());
+    cmd.setBinding(15, pool.treePosesSsbo());
+    push.tileOffset = tileMaxCount_;
+    cmd.setPushData(push);
+    cmd.setPipeline(psoHeavy);
+    cmd.drawIndirect(tileIndirect_, 16u);
+
+    // Bin 3: TILE_FOLIAGE (rigged tree wind, foliage translucency, crown, SSS, AlphaTest; reuses bindings 14 & 15).
+    if(foliageBinActive) {
+      push.tileOffset = tileMaxCount_ * 3u;
+      cmd.setPushData(push);
+      cmd.setPipeline(psoFol);
+      cmd.drawIndirect(tileIndirect_, 48u);
+      }
+
+    // Bin 2: TILE_LANDSCAPE (natural terrain height-blend & grass/track; zero object/disp/tree/pom/antitile/proj VGPRs).
+    cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+    if(Shaders::options().doMaterialMaps)
+      cmd.setBinding(17, scene.grassBorder != nullptr ? *scene.grassBorder : scene.grassBorderNone);
+    push.tileOffset = tileMaxCount_ * 2u;
+    cmd.setPushData(push);
+    cmd.setPipeline(psoLnd);
+    cmd.drawIndirect(tileIndirect_, 32u);
+    return;
+    }
+
+  const auto& pso = (withHistoryOwner && !shaders.visResolveHist.isEmpty())
+                        ? shaders.visResolveHist
+                        : shaders.visResolve;
+  if(pso.isEmpty())
+    return;
+  if(Shaders::options().doMaterialMaps)
+    cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
+  cmd.setBinding(14, pool.treePoseMetaSsbo());
+  cmd.setBinding(15, pool.treePosesSsbo());
+  cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+  if(Shaders::options().doMaterialMaps)
+    cmd.setBinding(17, scene.grassBorder != nullptr ? *scene.grassBorder : scene.grassBorderNone);
   cmd.setPushData(push);
   cmd.setPipeline(pso);
   cmd.draw(nullptr, 0, 3);

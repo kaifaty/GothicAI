@@ -250,7 +250,7 @@ async def crime_director(
         off.given(
             "дано: Хильда продаёт молчание за 25 золотых",
             who=HILDA,
-            when="Ты сам подошёл к герою",
+            when="You approached the hero uninvited",
             calls=[
                 ToolCall(
                     "propose_deal",
@@ -265,12 +265,12 @@ async def crime_director(
         off.silent(
             "дано: Хильда молчит (предложение молчания сделано)",
             who=HILDA,
-            when="Ты сам подошёл к герою",
+            when="You approached the hero uninvited",
         )
         off.silent(
             "дано: Хильда молчит (сделка молчания состоялась)",
             who=HILDA,
-            when="сделка состоялась",
+            when="the deal is complete",
         )
         log.info("given: дано: Хильда подходит к герою (FixedDecider react=approach_talk)")
         own = initiative is None
@@ -472,7 +472,7 @@ async def crime_director(
         finally:
             if held:
                 dialogue.return_body(conv, "scenario-crime-chest")
-        if not check("missing_noticed", opened.status == "done" and "пропало" in note, note):
+        if not check("missing_noticed", opened.status == "done" and "Missing:" in note, note):
             return _logged(results)
         occasion = await deed(cid)
         if occasion is None:

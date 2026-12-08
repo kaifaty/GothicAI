@@ -194,9 +194,10 @@ vec4 processVertexVsm(out Varyings var, const Vertex vert, const uint bucketId, 
   vec4  pos4;
   float fixture = 1.0;
   if(vsmPageIsOmni(data)) {
-    const uvec2       page = unpackLightId(data);
-    const LightSource lx   = lights[page.x];
-    const vec3        pos  = vsmMapDirToFace((wpos - lx.pos)/lx.range, page.y);
+    const uvec2       page   = unpackLightId(data);
+    const LightSource lx     = lights[page.x];
+    const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+    const vec3        pos    = vsmMapDirToFace((wpos - lx.pos)/sRange, page.y);
 
     pos4 = vsmApplyProjective(pos);
     // a lamp's own fixture (a brazier's basket, a lantern's frame, a candle holder) casts no shadow of its light:
@@ -204,7 +205,7 @@ vec4 processVertexVsm(out Varyings var, const Vertex vert, const uint bucketId, 
     // face keeps what stands behind it. Left out at the lookup instead, it took the wall behind it out of the map
     // too, and the light passed the planks of a hut (reports/render-features/2026-11-10-lamp-wall-leak). The world
     // mesh is never a fixture: it keeps the projection's near plane alone
-    fixture = pos.z - scene.vsmLampNear/lx.range;
+    fixture = pos.z - scene.vsmLampNear/sRange;
     } else {
     pos4 = scene.viewProject*vec4(wpos,1.0);
     }
@@ -319,7 +320,12 @@ vec4  processVertex(out Varyings var, uint instanceOffset, const uint meshletId,
 #endif
 #if (MESH_TYPE==T_PFX)
   const Vertex vert = pullVertex(instanceOffset);
-#elif ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+#elif (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS)
+  uint skinTmp = 0xFFFFFFFFu;
+  const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertexSkinned(meshletId, laneID, skinTmp)
+                                                : pullVertex(bucketId, vboOffset);
+  pagedTreeSkin = skinTmp;
+#elif (MESH_TYPE==T_LANDSCAPE) && !defined(TREE_BOUGH_CARDS)
   const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertex(meshletId, laneID) : pullVertex(bucketId, vboOffset);
 #else
   const Vertex vert = pullVertex(bucketId, vboOffset);

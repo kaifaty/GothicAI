@@ -234,7 +234,9 @@ void capturePrograms(Catalog& catalog, DaedalusVm& vm, const storygraph::Bytecod
       if(child!=nullptr)
         visit(visit,*child);
     };
-  for(const auto& dir : std::filesystem::directory_iterator(base/"worlds")) {
+  const auto worldsDir = std::filesystem::is_directory(base/"content"/"worlds")
+                           ? (base/"content"/"worlds") : (base/"worlds");
+  for(const auto& dir : std::filesystem::directory_iterator(worldsDir)) {
     if(!dir.is_directory())
       continue;
     const auto world = WorldData::read(dir.path());

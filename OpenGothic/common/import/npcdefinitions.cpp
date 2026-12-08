@@ -125,8 +125,8 @@ class Runner {
     Capture capture(uint32_t id,const std::set<uint32_t>& deferred) const {
       Capture result;
       auto script=DaedalusScript::from_program(program.data);
-      INpc::register_(script);
-      if(script.find_symbol_by_name("C_ITEM")) IItem::register_(script);
+      daedalus::registerNpcInstance(script);
+      if(script.find_symbol_by_name("C_ITEM")) daedalus::registerItemInstance(script);
       DaedalusVm vm(std::move(script));
       vm.register_exception_handler([](DaedalusVm&,const DaedalusScriptError& error,const DaedalusInstruction&)
                                       -> DaedalusVmExceptionStrategy {

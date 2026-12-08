@@ -156,6 +156,10 @@ uint probeGridPosHash(ivec3 gridPos) {
   return (gridPos.x * 18397) + (gridPos.y * 20483) + (gridPos.z * 29303);
   }
 
+uint probePositionKey(vec3 pos) {
+  return probeGridPosHash(ivec3(round(pos / probeGridStep)));
+  }
+
 // fetch the 7 packed RGBA16F L2 SH texels of a probe once so callers can evaluate multiple directions
 void probeFetchSh(in sampler2D irradiance, uint id, out vec4 t[7]) {
   for(int i=0; i<7; ++i)

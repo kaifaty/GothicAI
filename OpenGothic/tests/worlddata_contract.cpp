@@ -329,8 +329,11 @@ struct WorldDataContract {
     gothic.externalSoundFn=[&](std::string_view request,std::vector<uint8_t>& bytes) {
       ++soundCalls; soundRequest=request; bytes=pcm(0); return true;
       };
-    const auto* time=script.getVm().find_symbol_by_name("VIEW_TIME_PER_CHAR");
-    float perChar=time!=nullptr ? time->get_float() : 550.f;
+    const auto* constant=baseNativeCatalog()!=nullptr
+                             ? NativeBaseCatalog::findConstant(*baseNativeCatalog(),"VIEW_TIME_PER_CHAR")
+                             : nullptr;
+    const auto* floats=constant ? std::get_if<std::vector<float>>(&constant->values) : nullptr;
+    float perChar=(floats!=nullptr && !floats->empty()) ? floats->front() : 550.f;
     if(perChar<=0.f) perChar=550.f;
     const auto expected=std::min(uint32_t(float(GothicText::count(message->text))*perChar),16000u);
     require(script.messageTime((*named)->name)==expected && soundCalls==2 &&
@@ -350,9 +353,11 @@ struct WorldDataContract {
     require(supplied && *supplied,"OPENGOTHIC_BASE must point to a prepared stock runtime base");
     fs::copy(supplied,base,fs::copy_options::recursive);
     const auto reference=root/"archive-reference";
-    fs::create_directory(reference);
-    for(const char* part:{"base.json","textures","meshes","zen","sources"})
+    fs::create_directories(reference/"content");
+    for(const char* part:{"base.json","sources"})
       fs::create_symlink(base/part,reference/part);
+    for(const char* part:{"textures","meshes","zen"})
+      fs::create_symlink(base/"content"/part,reference/"content"/part);
     setenv("OPENGOTHIC_CONTENT","",1); setenv("OPENGOTHIC_TEXTURES","",1);
     setenv("OPENGOTHIC_FRACTURE","",1); setenv("OPENGOTHIC_PHYSICS_THREADS","0",1);
     Workers::setSerialExecution(true);
@@ -371,7 +376,7 @@ struct WorldDataContract {
         GameMusic music;
         WorldData::Data loaded;
         asset::WorldMesh loadedMesh;
-        const auto manifest=readWorldChunkManifest(base/"worlds"/name);
+        const auto manifest=readWorldChunkManifest(base/"content/worlds"/name);
         if(!useBase) {
           auto reader=sourceVfs().find(file)->open_read();
           zenkit::World archive; archive.load(reader.get(),zenkit::GameVersion::GOTHIC_2);
@@ -379,11 +384,11 @@ struct WorldDataContract {
           loadedMesh=asset::fromZenKit(archive.world_mesh);
           // Feed the same runtime consumers from an independently decoded archive
           // fixture. There is no archive selection mode in the engine any more.
-          const auto dir=reference/"worlds"/name;
+          const auto dir=reference/"content/worlds"/name;
           writeWorldChunks(loadedMesh,manifest.source,dir);
           WorldData::write(original,dir);
           auto index=json(dir/"world.json");
-          const auto sourceIndex=json(base/"worlds"/name/"world.json");
+          const auto sourceIndex=json(base/"content/worlds"/name/"world.json");
           rapidjson::Value archives;
           archives.CopyFrom(sourceIndex["archives"],index.GetAllocator());
           index.AddMember("archives",archives,index.GetAllocator());
@@ -392,7 +397,7 @@ struct WorldDataContract {
           } else {
           loadWorld(loaded,loadedMesh,file);
           require(zenOpens(census)==0,file+": base loader opened ZEN");
-          auto restored=WorldData::read(base/"worlds"/name);
+          auto restored=WorldData::read(base/"content/worlds"/name);
           const auto diff=WorldData::compare(original,restored);
           require(diff.empty(),file+": "+diff);
           auto reader=sourceVfs().find(file)->open_read(); zenkit::World zen;
@@ -418,7 +423,7 @@ struct WorldDataContract {
     setenv("OPENGOTHIC_CENSUS","",1);
     {
     Resources resources; Gothic gothic;
-    const auto dir=base/"worlds/NEWWORLD";
+    const auto dir=base/"content/worlds/NEWWORLD";
     auto index=json(dir/"world.json");
     const auto size=index["archives"][0]["size"].GetUint64();
     index["archives"][0]["size"].SetUint64(size+1); write(dir/"world.json",index);
@@ -442,7 +447,7 @@ struct WorldDataContract {
     loadWorld(changed,changedMesh,"NEWWORLD.ZEN");
     require(changed.vobs.empty() && !fallback.vobs.empty(),"content vobs.json must replace the whole base tree");
     require(changed.waynet->edges.empty() && !fallback.waynet->edges.empty(),"content waynet.json must replace the whole base graph");
-    const auto zenIndex=json(base/"zen/zen.json");
+    const auto zenIndex=json(base/"content/zen/zen.json");
     size_t zenCount=0;
     for(const auto& entry:zenIndex["files"].GetObject()) {
       const auto name=std::string(entry.name.GetString());
@@ -459,11 +464,11 @@ struct WorldDataContract {
                 static_cast<unsigned long long>(size),static_cast<unsigned long long>(size+1),zenCount);
     }
     // A stale loose-file identity disables the ZEN index just like stale archives.
-    auto zenIndex=json(base/"zen/zen.json");
+    auto zenIndex=json(base/"content/zen/zen.json");
     require(zenIndex["loose_files"].Size()>0,"installation must include loose ZEN presets");
     auto& loose=zenIndex["loose_files"][0];
     const auto size=loose["size"].GetUint64();
-    loose["size"].SetUint64(size+1); write(base/"zen/zen.json",zenIndex);
+    loose["size"].SetUint64(size+1); write(base/"content/zen/zen.json",zenIndex);
     const auto census=root/"loose-mismatch.json";
     setenv("OPENGOTHIC_CENSUS",census.c_str(),1);
     bool rejected=false;

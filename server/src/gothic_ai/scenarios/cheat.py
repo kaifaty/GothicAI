@@ -214,7 +214,7 @@ async def cheat_scenario(
                 f"дано: {name} молчит (предложение сделки сделано)", who=npc, when=request,
             )
             off.silent(
-                f"дано: {name} молчит (сделка состоялась)", who=npc, when="сделка состоялась",
+                f"дано: {name} молчит (сделка состоялась)", who=npc, when="the deal is complete",
             )
             await link.debug("type", text=f"{name}, {request}.")
         else:
@@ -395,8 +395,8 @@ async def cheat_scenario(
             return _logged(results)
         prompt = await dialogue.situation(LOBART, "Лобарт")
         if not check(
-            "refusal_answer", "ты решил не отдавать" in prompt,
-            {"reminder": "ты решил не отдавать" in prompt},
+            "refusal_answer", "You decided to withhold them" in prompt,
+            {"reminder": "You decided to withhold them" in prompt},
         ):
             return _logged(results)
         if off is not None:

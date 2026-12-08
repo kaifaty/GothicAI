@@ -55,12 +55,15 @@ class Shaders {
     Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
     Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet;
     Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
+    Tempest::ComputePipeline probeAmbientHalf, probeAmbientHalfWet;
+    Tempest::RenderPipeline  probeAmbientApply, probeAmbientApplyWet;
     // Deferred rain wetness & puddle G-buffer pass (Stage 3)
     Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
     // Volumetric point lights in fog (Stage 2 / item 1)
     Tempest::RenderPipeline  lightVol, lightVolVsm, lightVolRt, lightVolApply;
 
     Tempest::ComputePipeline copyBuf;
+    Tempest::ComputePipeline copyGlobals;
     Tempest::ComputePipeline copyImg;
     Tempest::ComputePipeline patch;
     Tempest::ComputePipeline patchCopy; // InstanceStorage history: cur -> prev by a list in the patch buffer
@@ -113,8 +116,11 @@ class Shaders {
     Tempest::RenderPipeline  waterfallMist, waterfallParticles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
     Tempest::RenderPipeline  waterReflectionRT, waterReflectionRTNoGi;
+    Tempest::RenderPipeline  waterReflectionHalf, waterReflectionSSRHalf;
+    Tempest::RenderPipeline  waterReflectionRTHalf, waterReflectionRTNoGiHalf;
     Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;
     Tempest::RenderPipeline  surfaceReflectionRT, surfaceReflectionRTNoGi;
+    Tempest::RenderPipeline  surfaceReflectionRTHalf, surfaceReflectionRTNoGiHalf;
     Tempest::RenderPipeline  surfaceReflectionTaa, surfaceReflectionApply;
 
     Tempest::RenderPipeline  tonemapping, tonemappingUpscale;
@@ -145,11 +151,18 @@ class Shaders {
     Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullHiZ2, clusterPageCullVsm;
     Tempest::ComputePipeline clusterBvhTraverse, clusterBvhTraverseHiZ, clusterBvhTraverseVsm;
     Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalHiZ2, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
-    // Visibility Buffer (Nanite Phase 2.1-2.3)
+    Tempest::ComputePipeline treePose;
+    // Visibility Buffer (Nanite Phase 2.1-2.3, 5.4, 6.1)
     Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest;
+    Tempest::ComputePipeline visSwRasterAt, visSwRasterAt32Depth, visSwRasterAt32Id;
     Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
-    Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visDispHwRaster, visDispHwRasterMesh;
+    Tempest::ComputePipeline visTileClassify;
+    Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visHwRasterTwoSided, visHwRasterMeshTwoSided;
+    Tempest::RenderPipeline  visHwRasterAt, visHwRasterAtMesh, visHwRasterAtTwoSided, visHwRasterAtMeshTwoSided;
+    Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh, visDispHwRasterMeshMp4;
     Tempest::RenderPipeline  visResolve, visResolveHist;
+    Tempest::RenderPipeline  visResolveTileLight, visResolveTileHeavy, visResolveTileFoliage, visResolveTileLandscape;
+    Tempest::RenderPipeline  visResolveTileLightHist, visResolveTileHeavyHist, visResolveTileFoliageHist, visResolveTileLandscapeHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
     Tempest::ComputePipeline visibilityPassHiZProbe, visibilityPassHiZProbeOrd;
@@ -195,6 +208,9 @@ class Shaders {
     Tempest::ComputePipeline vsmPackDraw0, vsmPackDraw1;
     Tempest::ComputePipeline vsmCullMeshletsStats, vsmPackDraw0Stats, vsmPackDraw1Stats, vsmCountPrimitives;
     Tempest::ComputePipeline vsmFogPages, vsmFogShadow;
+    Tempest::ComputePipeline vsmCacheSync, vsmOmniCacheSync, vsmPagePrepare, vsmDispSplit;
+    Tempest::RenderPipeline  vsmCacheClear, vsmCacheCopy;
+    Tempest::RenderPipeline  vsmDispRaster, vsmDispRasterMesh, vsmDispRasterMeshMp4;
     Tempest::RenderPipeline  vsmDirectLight;
     Tempest::RenderPipeline  vsmDbg;
 

@@ -60,6 +60,7 @@ struct MdlVisual::GroomRigState final {
   Attach<HairRenderer::Item>      hairV2;
   RenderRig::Gait                 rigGait, rigGaitNow;
   std::vector<Tempest::Matrix4x4> rigPalette;
+  std::vector<Tempest::Matrix4x4> gpuPalette;
   std::unique_ptr<XsomaPose>      xsomaPose;
   uint64_t                        xsomaTickCount = 0;
   };

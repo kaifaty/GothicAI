@@ -128,8 +128,20 @@ void Resources::indexHdTextures() {
     };
   if(const char* dir = std::getenv("OPENGOTHIC_TEXTURES"); dir!=nullptr && dir[0]!='\0')
     scanDir(dir, false);
-  for(const auto& extra : extraContentDirs())
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  std::error_code baseEc;
+  const auto baseCanon = baseContent.empty() ? std::filesystem::path()
+                                             : std::filesystem::weakly_canonical(baseContent, baseEc);
+  const auto baseLex   = baseContent.lexically_normal();
+  for(const auto& extra : extraContentDirs()) {
+    if(!baseContent.empty()) {
+      std::error_code ec;
+      const auto canon = std::filesystem::weakly_canonical(extra, ec);
+      if((!baseCanon.empty() && !ec && canon == baseCanon) || extra.lexically_normal() == baseLex)
+        continue;
+      }
     scanDir(extra/"textures", true);
+    }
   }
 
 void Resources::indexMaterialMaps() {
@@ -452,6 +464,21 @@ void Resources::indexMaterialMaps() {
         if(!Grass::parseTile(border->value,maps.borderTile) ||
            !layer("border",maps.border[0],maps.border[1],maps.border[2]))
           valid = false;
+        }
+      // near volumetric carpet slices (reports/engine/2026-12-07-grass-carpet): array of {albedo, normal}
+      if(const auto carpet = value.FindMember("carpet"); valid && carpet!=value.MemberEnd() && maps.ground.carpet.on) {
+        const auto& slices = carpet->value["slices"];
+        maps.carpetSlices.reserve(slices.Size());
+        for(rapidjson::SizeType i=0; i<slices.Size(); ++i) {
+          const auto& s = slices[i];
+          std::string a, n;
+          if(!s.IsObject() || !s.HasMember("albedo") || !s.HasMember("normal") ||
+             !pathIn(s,"albedo",a) || !pathIn(s,"normal",n)) {
+            valid = false;
+            break;
+            }
+          maps.carpetSlices.push_back({std::move(a),std::move(n)});
+          }
         }
       }
     if(const auto verge = entry.value.FindMember("verge"); verge!=entry.value.MemberEnd()) {
@@ -1106,7 +1133,8 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
   // the fringe's maps are asked at the density of its material: finer than the layer's own tile needs, never coarser.
   // The maps of the ground's two layers (Material::layers) as well: of the meadow and of the road with its verge
   const auto& ground=material.layers;
-  std::array<const Texture2d*,28> maps={material.tex,material.normal,material.orm,
+  std::array<const Texture2d*,28+2*Grass::MaxCarpetSlices> maps={
+                                        material.tex,material.normal,material.orm,
                                         material.fringe.albedo,material.fringe.normal,material.fringe.orm,
                                         material.wrinkle.mask,material.wrinkle.normal,material.wrinkle.orm,
                                         material.detailNormal.normal,
@@ -1116,6 +1144,10 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
                                         ground.crust[0],ground.crust[1],ground.crust[2],
                                         ground.loose[0],ground.loose[1],ground.loose[2],
                                         ground.ribbon[0],ground.ribbon[1],ground.ribbon[2]};
+  for(size_t i=0; i<Grass::MaxCarpetSlices; ++i) {
+    maps[28+2*i]   = ground.carpetAlbedo[i];
+    maps[28+2*i+1] = ground.carpetNormal[i];
+    }
   const auto unique=[&](const Texture2d* texture, size_t index) {
     for(size_t i=0;i<index && i<maps.size();++i)
       if(maps[i]==texture)
@@ -1662,6 +1694,21 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
     l.ground    = of->ground;
     l.verge     = files.verge;
     l.grassBits = Grass::pack(of->grass);
+    if(of->ground.carpet.on && !of->carpetSlices.empty()) {
+      const size_t n = std::min(of->carpetSlices.size(), Grass::MaxCarpetSlices);
+      l.carpetCount = uint8_t(n);
+      for(size_t i=0; i<n; ++i) {
+        l.carpetAlbedo[i] = inst->implLoadMaterialTexture(of->carpetSlices[i][0],TextureKind::Color);
+        l.carpetNormal[i] = inst->implLoadMaterialTexture(of->carpetSlices[i][1],TextureKind::Normal);
+        }
+      if(!l.hasCarpet()) {
+        Log::e("materials: \"",name,"\": a map of ground.carpet does not load, drawn without carpet");
+        l.carpetAlbedo = {};
+        l.carpetNormal = {};
+        l.carpetCount  = 0;
+        l.ground.carpet.on = false;
+        }
+      }
     if(files.borderTile>0) {
       l.border     = {inst->implLoadMaterialTexture(files.border[0],TextureKind::Color),
                       inst->implLoadMaterialTexture(files.border[1],TextureKind::Normal),

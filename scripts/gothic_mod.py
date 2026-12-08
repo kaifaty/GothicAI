@@ -60,6 +60,15 @@ def find_runner() -> Path | None:
     return None
 
 
+def _is_safe_script_rel(rel: str) -> bool:
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or "\\" in rel or ":" in rel:
+        return False
+    if not rel.endswith(".luau"):
+        return False
+    parts = PurePosixPath(rel).parts
+    return bool(parts) and all(p not in ("", ".", "..") for p in parts)
+
+
 def validate_mod_dir_python(mod_dir: Path) -> list[str]:
     errors: list[str] = []
     manifest_path = mod_dir / "mod.json"
@@ -102,7 +111,7 @@ def validate_mod_dir_python(mod_dir: Path) -> list[str]:
                 errors.append(f"{target}: invalid JSON ({exc})")
                 continue
             if field == "data" and isinstance(payload, dict) and isinstance(mod_id, str):
-                for section in ("items", "recipes", "quests", "dialogs", "factions", "worlds", "npcs", "mobs", "spells"):
+                for section in ("items", "recipes", "quests", "dialogs", "factions", "worlds", "npcs", "mobs", "spells", "statuses"):
                     for entry in payload.get(section, []):
                         eid = entry.get("id") if isinstance(entry, dict) else None
                         if not isinstance(eid, str) or not CANONICAL_ID_RE.match(eid):
@@ -113,6 +122,44 @@ def validate_mod_dir_python(mod_dir: Path) -> list[str]:
                             )
                 if "rules" in payload and not isinstance(payload["rules"], dict):
                     errors.append(f"{target}: 'rules' must be an object")
+
+    mod_root_resolved = mod_dir.resolve()
+    scripts_field = manifest.get("scripts")
+    if scripts_field is not None:
+        if not isinstance(scripts_field, list):
+            errors.append(f"{manifest_path}: 'scripts' must be a list")
+        else:
+            for rel in scripts_field:
+                if not _is_safe_script_rel(rel):
+                    errors.append(f"{manifest_path}: unsafe script path {rel!r}")
+                    continue
+                target = mod_dir / rel
+                try:
+                    resolved = target.resolve()
+                    resolved.relative_to(mod_root_resolved)
+                except Exception:
+                    errors.append(f"{manifest_path}: script path escapes mod root: {rel!r}")
+                    continue
+                if not target.is_file():
+                    errors.append(f"{manifest_path}: missing script file '{rel}'")
+                else:
+                    try:
+                        target.read_text(encoding="utf-8")
+                    except Exception as exc:
+                        errors.append(f"{target}: invalid UTF-8 script ({exc})")
+    else:
+        for default_rel in ("scripts/items.luau", "scripts/spells.luau", "scripts/main.luau"):
+            target = mod_dir / default_rel
+            if target.exists():
+                if not target.is_file():
+                    errors.append(f"{manifest_path}: expected script file '{default_rel}'")
+                    continue
+                try:
+                    resolved = target.resolve()
+                    resolved.relative_to(mod_root_resolved)
+                    target.read_text(encoding="utf-8")
+                except Exception as exc:
+                    errors.append(f"{target}: invalid script '{default_rel}' ({exc})")
 
     content_dir = mod_dir / "content"
     if content_dir.is_dir():
@@ -203,9 +250,31 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     runner = find_runner()
     if runner is not None and not args.python_only:
-        parent = target.parent if (target / "mod.json").is_file() else target
-        proc = subprocess.run([str(runner), "--validate", str(parent)], check=False)
-        return proc.returncode
+        is_single_mod = (target / "mod.json").is_file()
+        if is_single_mod:
+            manifest = json.loads((target / "mod.json").read_text(encoding="utf-8"))
+            if manifest.get("kind") == "game":
+                proc = subprocess.run([str(runner), "--validate-package", str(target)], check=False)
+                return proc.returncode
+            proc = subprocess.run([str(runner), "--validate", str(target.parent)], check=False)
+            return proc.returncode
+        game_dirs: list[Path] = []
+        non_game = False
+        for d in mod_dirs:
+            manifest = json.loads((d / "mod.json").read_text(encoding="utf-8"))
+            if manifest.get("kind") == "game":
+                game_dirs.append(d)
+            else:
+                non_game = True
+        if non_game:
+            proc = subprocess.run([str(runner), "--validate", str(target)], check=False)
+            if proc.returncode != 0:
+                return proc.returncode
+        for gd in game_dirs:
+            proc = subprocess.run([str(runner), "--validate-package", str(gd)], check=False)
+            if proc.returncode != 0:
+                return proc.returncode
+        return 0
 
     print(f"Validated {len(mod_dirs)} mod(s) (static manifest/data check)")
     return 0

@@ -89,6 +89,33 @@ struct Params final {
     }
   };
 
+struct HandoffWeights final {
+  float disp = 0.f; // geometric displacement weight [0..1]
+  float pom  = 0.f; // parallax occlusion mapping weight [0..1]
+  };
+
+// Coordinated relief handoff curve (Step 3.3):
+//   0..fadeStartCm (0..8 m):         100% geometric displacement, 0% POM (no double relief)
+//   fadeStartCm..fadeEndCm (8..16m): smooth crossfade from geometric displacement into POM
+//   fadeEndCm..1.25*fadeEnd (16..20m): POM fades smoothly into normal map (C1 continuous at fadeEndCm)
+inline HandoffWeights handoffWeights(float distCm, const Params& p) {
+  if(!p.enabled())
+    return {0.f, 1.f};
+  const float dispW = p.fadeWeight(distCm);
+  const float pomRamp = std::clamp(1.f - dispW, 0.f, 1.f);
+  const float pomStart = p.fadeEndCm * 0.75f;
+  const float pomEnd   = p.fadeEndCm * 1.25f;
+  const float span     = pomEnd - pomStart;
+  float pomOuter = 0.f;
+  if(span > 0.f) {
+    const float t = std::clamp((distCm - pomStart) / span, 0.f, 1.f);
+    pomOuter = 1.f - (t * t * (3.f - 2.f * t));
+    } else {
+    pomOuter = (distCm < pomStart) ? 1.f : 0.f;
+    }
+  return {dispW, pomRamp * pomOuter};
+  }
+
 inline bool parseSwitch(std::string_view s, bool& out) {
   if(s=="0" || s=="off" || s=="false" || s=="no") {
     out = false;
@@ -148,6 +175,24 @@ inline float targetPx() {
 
 inline void setTargetPx(std::optional<float> ov) {
   targetPxOverride() = ov.has_value() ? std::optional<float>(clampTargetPx(*ov)) : std::nullopt;
+  }
+
+inline std::optional<bool>& multiPatchOverride() {
+  static std::optional<bool> ov;
+  return ov;
+  }
+
+inline bool multiPatchEnabled() {
+  if(const auto& ov = multiPatchOverride(); ov.has_value())
+    return *ov;
+  bool on = true;
+  if(const char* env = std::getenv("OPENGOTHIC_DISP_MULTIPATCH"); env!=nullptr && *env!='\0')
+    parseSwitch(env, on);
+  return on;
+  }
+
+inline void setMultiPatchEnabled(std::optional<bool> ov) {
+  multiPatchOverride() = ov;
   }
 
 // Watertight micro-tessellation math matching OpenGothic/shader/materials/vis_displacement.glsl 1-to-1.

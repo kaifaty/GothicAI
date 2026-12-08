@@ -180,8 +180,8 @@ class Runner {
       Capture c;
       auto script=DaedalusScript::from_program(program.data);
       // Only these two classes execute in D1; other classes need no binding.
-      if(script.find_symbol_by_name("C_NPC")) INpc::register_(script);
-      if(script.find_symbol_by_name("C_ITEM")) IItem::register_(script);
+      if(script.find_symbol_by_name("C_NPC")) daedalus::registerNpcInstance(script);
+      if(script.find_symbol_by_name("C_ITEM")) daedalus::registerItemInstance(script);
       c.vm=std::make_unique<DaedalusVm>(std::move(script));
       auto& vm=*c.vm;
       auto* root=vm.find_symbol_by_index(id);

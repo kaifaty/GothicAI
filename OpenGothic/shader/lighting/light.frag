@@ -612,8 +612,9 @@ void main() {
     if(facetL<OmniFacetMinCos && (scene.vsmStudy & VSM_STUDY_LAMP_FACET)==0u)
       planeN = shadowNormal;
     // too faint to show a soft edge: under ~1/500 of white before the tonemapper
-    const bool  faint  = max(color.r, max(color.g, color.b))*light*max(1.0, scene.exposure)*0.25 < 0.002;
-    const float shadow = omniShadow(pos.xyz - cenPosition.xyz, planeN, cenPosition.w, lights[lightId].sourceSize, faint);
+    const bool  faint   = max(color.r, max(color.g, color.b))*light*max(1.0, scene.exposure)*0.25 < 0.002;
+    const float shadowR = lights[lightId].shadowRange > 0.0 ? lights[lightId].shadowRange : cenPosition.w;
+    const float shadow  = omniShadow(pos.xyz - cenPosition.xyz, planeN, shadowR, lights[lightId].sourceSize, faint);
     if((scene.vsmStudy & VSM_STUDY_CLASS)!=0u) {
       // bench `vsm study 4`: by the facet's own cosine to the lamp (red turned away, yellow under OmniFacetMinCos,
       // blue-grey the rest) and by the shadow's answer (dark shadowed, bright lit)
@@ -696,7 +697,7 @@ void main() {
   if(isSkin && lambert>1e-4) {
     const vec3  view        = normalize(scene.camPos - surfacePos);
     const float shadowAtten = light / lambert;
-    ret = skinDirectRadiance(linear, normal, view, -normalize(ldir), orm.g, orm.a>0.5) *
+    ret = skinDirectRadiance(linear, normal, view, -normalize(ldir), orm.g, orm.a>0.5 ? orm.r : 1.0, orm.a>0.5 ? orm.b : 0.0, orm.a>0.5) *
           (color * shadowAtten) * max(1.0, scene.exposure) * 0.25;
     } else
   if(orm.a>0.5) {
@@ -704,7 +705,7 @@ void main() {
     const vec3 brdf = isHair ? hairBrdf(linear, decodeHairDir(normal, orm.b), view, -normalize(ldir), orm.g, hairBacklit(-dot(normalize(ldir),normal)), hairDecodeRoughness(orm.a), orm.r)
                     : isEye  ? eyeBrdf(linear, normal, view, -normalize(ldir), orm.g)
                     : isGBufCloth(hint) ? clothBrdf(linear, normal, view, -normalize(ldir), orm.rgb, clothDecodeSheen(orm.a))
-                             : materialBrdf(linear, normal, view, -normalize(ldir), orm.rgb);
+                             : materialBrdf(linear, normal, view, -normalize(ldir), isGBufSkin(hint) ? vec3(orm.r, orm.g, 0.0) : orm.rgb);
     ret = brdf * (color * light) * max(1.0, scene.exposure) * 0.25;
     if(isHair && (scene.viewFlags & VF_HAIR_DEBUG)!=0u)
       ret = vec3(0);
@@ -716,7 +717,7 @@ void main() {
   if(isSkin && lambert>1e-4) {
     const vec3  view        = normalize(scene.camPos - surfacePos);
     const float shadowAtten = light / lambert;
-    ret = skinDirectRadiance(linear, normal, view, -normalize(ldir), 0.40, false) *
+    ret = skinDirectRadiance(linear, normal, view, -normalize(ldir), 0.40, 1.0, 0.0, false) *
           (color * shadowAtten) * max(1.0, scene.exposure) * 0.25;
     }
 #endif

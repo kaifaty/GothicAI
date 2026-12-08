@@ -17,18 +17,28 @@
 #include "gltfmesh.h"
 #include "meshclusterlod.h"
 #include "resources.h"
+#include "worldchunkbinary.h"
+#include "worldchunksruntime.h"
 #include "graphics/clusterpagepool.h"
 #include "graphics/displacement.h"
 #include "graphics/drawbuckets.h"
+#include "graphics/giambienthalfres.h"
+#include "graphics/giopt.h"
+#include "graphics/globalsopt.h"
 #include "graphics/mesh/protomesh.h"
+#include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshlevels.h"
+#include "graphics/reflections.h"
 #include "graphics/renderer.h"
+#include "graphics/rtscene.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
 #include "graphics/visualobjects.h"
+#include "graphics/vsmcache.h"
 #include "graphics/worldview.h"
+#include "shader.h"
 
 #include <Tempest/CommandBuffer>
 #include <Tempest/Device>
@@ -133,6 +143,38 @@ void writeDxt5Dds(const std::filesystem::path& path, uint32_t width, uint32_t he
   require(bool(out), "unable to write DDS " + path.string());
   }
 
+void writeDxt1Dds(const std::filesystem::path& path, uint32_t width, uint32_t height,
+                  uint8_t r, uint8_t g, uint8_t b) {
+  std::filesystem::create_directories(path.parent_path());
+  const uint16_t c0 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+  const uint16_t c1 = c0 > 0 ? uint16_t(c0 - 1u) : uint16_t(1u); // c0 > c1 => 4-color opaque DXT1
+  std::array<uint8_t, 8> blk {};
+  blk[0] = uint8_t(c0 & 0xFFu); blk[1] = uint8_t(c0 >> 8u);
+  blk[2] = uint8_t(c1 & 0xFFu); blk[3] = uint8_t(c1 >> 8u);
+  const size_t payloadBytes = size_t((width + 3u) / 4u) * size_t((height + 3u) / 4u) * 8u;
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0x81007u);
+  putWord(3,  height);
+  putWord(4,  width);
+  putWord(5,  uint32_t(payloadBytes));
+  putWord(7,  1u);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x31545844u); // "DXT1"
+  putWord(27, 0x1000u);
+  for(size_t off = 128; off < bytes.size(); off += 8)
+    std::memcpy(bytes.data() + off, blk.data(), 8);
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write DXT1 DDS " + path.string());
+  }
+
 // Patterned DXT5 ORM DDS with high-contrast cobblestone height in alpha (4x4 blocks: 255 ridges, 20 grout)
 // and full mip chain so trilinear height sampling + mip selection are exercised on real GPU hardware.
 void writePatternedHeightOrmDds(const std::filesystem::path& path, uint32_t size) {
@@ -203,6 +245,128 @@ void writePatternedHeightOrmDds(const std::filesystem::path& path, uint32_t size
   std::ofstream out(path, std::ios::binary);
   out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
   require(bool(out), "unable to write patterned DDS " + path.string());
+  }
+
+// Patterned DXT5 albedo+alpha DDS for Phase 5.3 AlphaTest / BK_HASHED_ALPHA parity:
+//   - left half (bx < blocks/2):      opaque green (alpha=255)
+//   - third quarter (bx < 3*blocks/4): transparent hole (alpha=0) revealing geometry behind
+//   - right quarter:                  semi-transparent (alpha=90) for BK_HASHED_ALPHA dither
+void writePatternedAlphaDds(const std::filesystem::path& path, uint32_t size) {
+  std::filesystem::create_directories(path.parent_path());
+  auto makeBlock = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    std::array<uint8_t, 16> blk {};
+    blk[0] = a;
+    blk[1] = a;
+    const uint16_t c565 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    blk[8]  = uint8_t(c565 & 0xFFu);
+    blk[9]  = uint8_t(c565 >> 8u);
+    blk[10] = blk[8];
+    blk[11] = blk[9];
+    return blk;
+    };
+  const uint32_t bw = std::max(1u, (size + 3u) / 4u);
+  const size_t payloadBytes = size_t(bw) * size_t(bw) * 16u;
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);
+  putWord(3,  size);
+  putWord(4,  size);
+  putWord(5,  uint32_t(payloadBytes));
+  putWord(7,  1u);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x35545844u); // "DXT5"
+  putWord(27, 0x1000u);
+  size_t off = 128;
+  for(uint32_t by = 0; by < bw; ++by) {
+    for(uint32_t bx = 0; bx < bw; ++bx) {
+      const auto blk = (bx * 2u < bw)       ? makeBlock(45, 195, 65, 255)
+                     : (bx * 4u < bw * 3u)  ? makeBlock(255, 0, 255, 0)
+                                            : makeBlock(220, 200, 50, 90);
+      std::memcpy(bytes.data() + off, blk.data(), 16);
+      off += 16;
+      }
+    }
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write patterned alpha DDS " + path.string());
+  }
+
+// Multi-mip DXT5 AlphaTest DDS (64x64 with full mip chain) where mip 0..1 is opaque green (alpha=255)
+// on the left/right checkerboard and mip 2..6 transitions to alpha=0 on one quadrant so oblique/foreshortened
+// triangles strongly exercise textureGrad() mip selection parity vs HW texture(..., mipBias).
+void writeMultiMipAlphaDds(const std::filesystem::path& path, uint32_t size) {
+  std::filesystem::create_directories(path.parent_path());
+  uint32_t mipCount = 1u;
+  for(uint32_t s = size; s > 1u; s >>= 1u)
+    ++mipCount;
+
+  auto makeBlock = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    std::array<uint8_t, 16> blk {};
+    blk[0] = a;
+    blk[1] = a;
+    const uint16_t c565 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    blk[8]  = uint8_t(c565 & 0xFFu);
+    blk[9]  = uint8_t(c565 >> 8u);
+    blk[10] = blk[8];
+    blk[11] = blk[9];
+    return blk;
+    };
+
+  size_t payloadBytes = 0;
+  uint32_t mw = size, mh = size;
+  for(uint32_t m = 0; m < mipCount; ++m) {
+    payloadBytes += size_t((mw + 3u) / 4u) * size_t((mh + 3u) / 4u) * 16u;
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);
+  putWord(3,  size);
+  putWord(4,  size);
+  putWord(5,  ((size + 3u) / 4u) * ((size + 3u) / 4u) * 16u);
+  putWord(7,  mipCount);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x35545844u); // "DXT5"
+  putWord(27, 0x401008u);
+
+  size_t off = 128;
+  mw = size;
+  mh = size;
+  for(uint32_t m = 0; m < mipCount; ++m) {
+    const uint32_t bxCount = (mw + 3u) / 4u;
+    const uint32_t byCount = (mh + 3u) / 4u;
+    for(uint32_t by = 0; by < byCount; ++by) {
+      for(uint32_t bx = 0; bx < bxCount; ++bx) {
+        const bool leftHalf = (bx * 2u < bxCount);
+        const uint8_t alpha = (m <= 1u) ? (leftHalf ? 255u : 0u)
+                            : (m == 2u) ? (leftHalf ? 180u : 60u)
+                                        : 0u;
+        const auto blk = (alpha >= 128u) ? makeBlock(45, 195, 65, alpha) : makeBlock(255, 0, 255, alpha);
+        std::memcpy(bytes.data() + off, blk.data(), 16);
+        off += 16;
+        }
+      }
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write multi-mip alpha DDS " + path.string());
   }
 
 // Builds a hard-edge 90-degree subdivided stone cube GLB (6 faces x side x side) in metres
@@ -393,9 +557,19 @@ struct Fixture {
   std::filesystem::path winGlb;
   std::filesystem::path blendGlb;
   std::filesystem::path dispBlockGlb;
+  std::filesystem::path treeRigGlb;
+  std::filesystem::path atest1sGlb;
+  std::filesystem::path atest2sGlb;
+  std::filesystem::path atestMipGlb;
+  std::filesystem::path treeAtestImpGlb;
   std::filesystem::path clod;
   std::filesystem::path winClod;
   std::filesystem::path dispBlockClod;
+  std::filesystem::path treeRigClod;
+  std::filesystem::path atest1sClod;
+  std::filesystem::path atest2sClod;
+  std::filesystem::path atestMipClod;
+  std::filesystem::path treeAtestImpClod;
   std::filesystem::path lodGlb;
   std::filesystem::path atlasAlbedo;
   std::filesystem::path atlasSurface;
@@ -411,9 +585,19 @@ struct Fixture {
     winGlb = content / "meshes/prop/grid-win.glb";
     blendGlb = content / "meshes/prop/grid-blend.glb";
     dispBlockGlb = content / "meshes/prop/disp-block.glb";
+    treeRigGlb = content / "meshes/prop/tree-rig.glb";
+    atest1sGlb = content / "meshes/prop/atest-1s.glb";
+    atest2sGlb = content / "meshes/prop/atest-2s.glb";
+    atestMipGlb = content / "meshes/prop/atest-mip.glb";
+    treeAtestImpGlb = content / "meshes/prop/tree-atest-imp.glb";
     clod = content / "meshes/prop/grid.clod";
     winClod = content / "meshes/prop/grid-win.clod";
     dispBlockClod = content / "meshes/prop/disp-block.clod";
+    treeRigClod = content / "meshes/prop/tree-rig.clod";
+    atest1sClod = content / "meshes/prop/atest-1s.clod";
+    atest2sClod = content / "meshes/prop/atest-2s.clod";
+    atestMipClod = content / "meshes/prop/atest-mip.clod";
+    treeAtestImpClod = content / "meshes/prop/tree-atest-imp.clod";
     lodGlb = content / "meshes/prop/lod1.glb";
     atlasAlbedo = content / "meshes/prop/atlas-albedo.dds";
     atlasSurface = content / "meshes/prop/atlas-surface.dds";
@@ -424,6 +608,11 @@ struct Fixture {
     writeDxt5Dds(content / "materials/wood.dds", 8, 8, 1, 180, 120, 70, 255);
     writeDxt5Dds(content / "materials/orm.dds", 8, 8, 1, 255, 190, 0, 255);
     writeDxt5Dds(content / "materials/disp-stone.dds", 16, 16, 1, 205, 130, 65, 255);
+    writeDxt5Dds(content / "materials/tree-needles.dds", 16, 16, 1, 52, 132, 56, 255);
+    writePatternedAlphaDds(content / "materials/atest-card.dds", 16);
+    writeMultiMipAlphaDds(content / "materials/atest-mip.dds", 64);
+    writeDxt1Dds(content / "materials/ls-ground.dds", 16, 16, 92, 138, 66);
+    writeDxt1Dds(content / "materials/ls-stone.dds", 16, 16, 148, 136, 122);
     writePatternedHeightOrmDds(content / "materials/disp-orm.dds", 64);
     writeDxt5Dds(atlasAlbedo, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
                  MeshLevels::ImpostorMipCount, 40, 210, 80, 255);
@@ -441,6 +630,11 @@ struct Fixture {
     writeGridGlb(blendGlb, "OWN_IMPOSTOR_WOOD", 6, "BLEND");
     writeGridGlb(lodGlb, "OWN_IMPOSTOR_WOOD", 4);
     writeHardCubeGlb(dispBlockGlb, "OWN_DISP_STONE", 8);
+    writeGridGlb(treeRigGlb, "OWN_TREE_NEEDLES", 21);
+    writeGridGlb(atest1sGlb, "OWN_ATEST_1S_MAT", 21, "MASK");
+    writeGridGlb(atest2sGlb, "OWN_ATEST_2S_MAT", 21, "MASK");
+    writeGridGlb(atestMipGlb, "OWN_ATEST_MIP_MAT", 21, "MASK");
+    writeGridGlb(treeAtestImpGlb, "OWN_TREE_ATEST_MAT", 21, "MASK");
 
     // Build real .clod cluster hierarchies beside grid.glb and grid-win.glb.
     auto buildClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
@@ -472,12 +666,125 @@ struct Fixture {
     buildClod(glb, clod);
     buildClod(winGlb, winClod);
     buildClod(dispBlockGlb, dispBlockClod);
+    // Build multi-level paged .clod v3 for AlphaTest (MASK) meshes using ClusterLod::build
+    // (mirrors cook-tree-clod / foliage simplification without collapsing card bounds).
+    auto buildAtestClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
+      std::vector<uint8_t> bytes;
+      const auto mesh = loadGltfMesh(src, &bytes);
+      const auto crc = uint32_t(mz_crc32(0, bytes.data(), bytes.size()));
+      const auto& sub = mesh.sub_meshes[0];
+      std::vector<ClusterLod::Vertex> verts;
+      std::vector<ClusterLod::Triangle> tris;
+      verts.reserve(sub.wedges.size());
+      for(const auto& w : sub.wedges) {
+        const auto& p = mesh.positions[w.index];
+        ClusterLod::Vertex v {};
+        v.position = {p.x, p.y, p.z};
+        v.normal   = {w.normal.x, w.normal.y, w.normal.z};
+        v.uv       = {w.texture.x, w.texture.y};
+        v.color    = 0xFFFFFFFFu;
+        verts.push_back(v);
+        }
+      for(const auto& tri : sub.triangles)
+        tris.push_back({{tri.wedges[0], tri.wedges[1], tri.wedges[2]}, 0u, false});
+      std::vector<uint8_t> locks(verts.size(), 0u);
+      const auto graph = ClusterLod::build(verts, tris, locks);
+      require(std::ranges::any_of(graph.clusters, [](const auto& c) { return c.level > 0; }),
+              "AlphaTest parity mesh must simplify into >= 2 cluster LOD levels");
+      MeshClusterLod::write(src, bytes.size(), crc, graph, MeshClusterLod::CurrentVersion);
+      require(std::filesystem::is_regular_file(dst), "AlphaTest .clod sidecar must be written");
+      };
+    buildAtestClod(atest1sGlb, atest1sClod);
+    buildAtestClod(atest2sGlb, atest2sClod);
+    buildAtestClod(atestMipGlb, atestMipClod);
+
+    // Phase 4.1: build a rigged wind tree .clod v4 sidecar and verify full v4 roundtrip.
+    {
+      std::vector<uint8_t> bytes;
+      const auto mesh = loadGltfMesh(treeRigGlb, &bytes);
+      const auto crc  = uint32_t(mz_crc32(0, bytes.data(), bytes.size()));
+      std::vector<ClusterLod::Vertex> verts;
+      std::vector<ClusterLod::Triangle> tris;
+      std::vector<ClusterLod::Skin> skin;
+      std::vector<ClusterPages::TreeBone> rig = {
+        {{0.f,   0.f, 0.f}, ClusterPages::InvalidIndex, {0.f, 1.f, 0.f}, 0u}, // root
+        {{0.f,  40.f, 0.f}, 0u,                         {0.f, 1.f, 0.f}, 1u}, // trunk
+        {{0.f, 110.f, 0.f}, 1u,                         {1.f, 0.f, 0.f}, 2u}, // whorl
+        {{0.f, 160.f, 0.f}, 2u,                         {0.f, 0.f, 1.f}, 3u}, // shoot
+        };
+      require(ClusterPages::validateTreeRig(rig), "GPU tree rig fixture must be valid");
+      const auto& sub = mesh.sub_meshes[0];
+      verts.reserve(sub.wedges.size());
+      skin.reserve(sub.wedges.size());
+      for(size_t i = 0; i < sub.wedges.size(); ++i) {
+        const auto& w = sub.wedges[i];
+        const auto& p = mesh.positions[w.index];
+        ClusterLod::Vertex v {};
+        v.position = {p.x, p.y, p.z};
+        v.normal   = {w.normal.x, w.normal.y, w.normal.z};
+        v.uv       = {w.texture.x, w.texture.y};
+        v.color    = 0xFFFFFFFFu;
+        verts.push_back(v);
+        const float h = std::clamp(p.y / 200.f, 0.f, 1.f);
+        if(h < 0.35f)
+          skin.push_back({0u, 1u, uint8_t(std::lround((h / 0.35f) * 255.f))});
+        else if(h < 0.70f)
+          skin.push_back({1u, 2u, uint8_t(std::lround(((h - 0.35f) / 0.35f) * 255.f))});
+        else
+          skin.push_back({2u, 3u, uint8_t(std::lround(((h - 0.70f) / 0.30f) * 255.f))});
+        }
+      for(const auto& tri : sub.triangles)
+        tris.push_back({{tri.wedges[0], tri.wedges[1], tri.wedges[2]}, 0u, false});
+      std::vector<uint8_t> locks(verts.size(), 0u);
+      ClusterLod::BuildStats bStats;
+      const auto graph = ClusterLod::buildFoliage(verts, tris, locks, bStats, false, skin);
+      std::vector<float> windPad(graph.vertices.size(), 0.f);
+      float maxTravel = 0.f;
+      for(size_t i = 0; i < graph.vertices.size(); ++i) {
+        windPad[i] = ClusterPages::computeTreeWindTravel(rig, graph.vertices[i].position, graph.skin[i]);
+        maxTravel  = std::max(maxTravel, windPad[i]);
+        }
+      ClusterPages::BuildOptions opts {};
+      opts.vertexSkin         = graph.skin;
+      opts.vertexWindPadCm    = windPad;
+      opts.rigBones           = rig;
+      opts.rigHeightCm        = 200.f;
+      opts.rigMaxWindTravelCm = maxTravel;
+      const auto built = ClusterPages::build(graph, opts);
+      require(ClusterPages::validate(built), "built rigged tree ClusterPages::Asset must validate");
+      MeshClusterLod::writePagedAsset(treeRigGlb, bytes.size(), crc, built, MeshClusterLod::PagedFlagOfflineWindBounds);
+      auto rPaged = MeshClusterLod::readPaged(treeRigGlb, bytes.size(), crc);
+      auto rMeta  = MeshClusterLod::readPagedMetadata(treeRigGlb, bytes.size(), crc);
+      require(rPaged && rPaged->version == MeshClusterLod::SkinnedVersion &&
+              ClusterPages::digest64(rPaged->asset) == ClusterPages::digest64(built),
+              ".clod v4 readPaged must roundtrip digest bit-for-bit");
+      require(rMeta && rMeta->hasTreeRig() && rMeta->hasOfflineWindBounds() &&
+              rMeta->rigBones.size() == rig.size() && rMeta->rigHeightCm == 200.f,
+              ".clod v4 readPagedMetadata must preserve rig bones and wind bounds");
+      // Also write .clod v4 for the AlphaTest rigged tree + impostor fixture (Phase 5.3).
+      {
+        std::vector<uint8_t> atBytes;
+        (void)loadGltfMesh(treeAtestImpGlb, &atBytes);
+        const auto atCrc = uint32_t(mz_crc32(0, atBytes.data(), atBytes.size()));
+        MeshClusterLod::writePagedAsset(treeAtestImpGlb, atBytes.size(), atCrc, built, MeshClusterLod::PagedFlagOfflineWindBounds);
+      }
+    }
 
     textFile(content / "materials/materials.json",
              R"({"OWN_IMPOSTOR_WOOD.TGA":{"albedo":"wood.dds","orm":"orm.dds"},)"
              R"("OWN_IMPOSTOR_WIN.TGA":{"albedo":"wood.dds","orm":"orm.dds","emissive":0.5,"window":{}},)"
              R"("OWN_DISP_STONE.TGA":{"albedo":"disp-stone.dds","orm":"disp-orm.dds",)"
-             R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}}})");
+             R"("parallax":{"scale":0.04,"source":"alpha"},)"
+             R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}},)"
+             R"("OWN_TREE_NEEDLES.TGA":{"albedo":"tree-needles.dds","orm":"orm.dds","two_sided":"flip",)"
+             R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
+             R"("OWN_ATEST_1S_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds"},)"
+             R"("OWN_ATEST_2S_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip"},)"
+             R"("OWN_ATEST_MIP_MAT.TGA":{"albedo":"atest-mip.dds","orm":"orm.dds","two_sided":"flip"},)"
+             R"("OWN_TREE_ATEST_MAT.TGA":{"albedo":"atest-card.dds","orm":"orm.dds","two_sided":"flip",)"
+             R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
+             R"("OWN_LS_GROUND.TGA":{"albedo":"ls-ground.dds","orm":"orm.dds"},)"
+             R"("OWN_LS_STONE.TGA":{"albedo":"ls-stone.dds","orm":"orm.dds"}})");
     }
 
   ~Fixture() {
@@ -581,6 +888,308 @@ void runCpuTests(const Fixture& fx) {
     require(!clustered && levels==0 && px==48.f, "disabling cluster LOD must keep top-level impostor");
   }
   ::unsetenv("OPENGOTHIC_CLUSTER_LOD");
+
+  // 7. Stage 6.2 GiAmbientHalfRes toggle parsing & override > env > ini precedence contract.
+  {
+    bool out = false;
+    require(GiAmbientHalfRes::parseSwitch("1",    out) &&  out, "parseSwitch('1') must yield true");
+    require(GiAmbientHalfRes::parseSwitch("on",   out) &&  out, "parseSwitch('on') must yield true");
+    require(GiAmbientHalfRes::parseSwitch("true", out) &&  out, "parseSwitch('true') must yield true");
+    require(GiAmbientHalfRes::parseSwitch("yes",  out) &&  out, "parseSwitch('yes') must yield true");
+    require(GiAmbientHalfRes::parseSwitch("0",    out) && !out, "parseSwitch('0') must yield false");
+    require(GiAmbientHalfRes::parseSwitch("off",  out) && !out, "parseSwitch('off') must yield false");
+    require(GiAmbientHalfRes::parseSwitch("false",out) && !out, "parseSwitch('false') must yield false");
+    require(GiAmbientHalfRes::parseSwitch("no",   out) && !out, "parseSwitch('no') must yield false");
+
+    out = true;
+    require(!GiAmbientHalfRes::parseSwitch("",     out) &&  out, "parseSwitch('') must reject without mutating out");
+    require(!GiAmbientHalfRes::parseSwitch("2",    out) &&  out, "parseSwitch('2') must reject without mutating out");
+    require(!GiAmbientHalfRes::parseSwitch("auto", out) &&  out, "parseSwitch('auto') must reject without mutating out");
+    out = false;
+    require(!GiAmbientHalfRes::parseSwitch("invalid", out) && !out, "parseSwitch('invalid') must reject without mutating out");
+
+    const std::array<const char*, 5> envCases = {nullptr, "", "0", "1", "invalid"};
+    const std::array<std::optional<bool>, 3> ovCases = {std::nullopt, false, true};
+    for(bool iniVal : {false, true}) {
+      for(const char* envVal : envCases) {
+        const bool expectedNoOv =
+          (envVal != nullptr && std::string_view(envVal) == "0") ? false :
+          (envVal != nullptr && std::string_view(envVal) == "1") ? true : iniVal;
+        for(const auto& ov : ovCases) {
+          GiAmbientHalfRes::setEnabledOverride(ov);
+          const bool got = GiAmbientHalfRes::resolve(iniVal, envVal);
+          const bool expected = ov.has_value() ? *ov : expectedNoOv;
+          require(got == expected,
+                  "GiAmbientHalfRes::resolve must enforce override > env > ini precedence");
+          }
+        }
+      }
+    GiAmbientHalfRes::setEnabledOverride(std::nullopt);
+    require(GiAmbientHalfRes::isEnabled(true) && !GiAmbientHalfRes::isEnabled(false),
+            "GiAmbientHalfRes::isEnabled must pass through settingsValue when override is nullopt");
+    GiAmbientHalfRes::setEnabledOverride(true);
+    require(GiAmbientHalfRes::isEnabled(false), "GiAmbientHalfRes::isEnabled must respect override(true)");
+    GiAmbientHalfRes::setEnabledOverride(false);
+    require(!GiAmbientHalfRes::isEnabled(true), "GiAmbientHalfRes::isEnabled must respect override(false)");
+    GiAmbientHalfRes::setEnabledOverride(std::nullopt);
+  }
+
+  // 8. Stage 6.3 GiOpt toggles, env > ini > default precedence, and CPU math contracts.
+  {
+    bool swOut = false;
+    require(GiOpt::parseSwitch("1", swOut) && swOut &&
+            GiOpt::parseSwitch("on", swOut) && swOut &&
+            GiOpt::parseSwitch("true", swOut) && swOut &&
+            GiOpt::parseSwitch("yes", swOut) && swOut,
+            "GiOpt::parseSwitch must accept true values");
+    require(GiOpt::parseSwitch("0", swOut) && !swOut &&
+            GiOpt::parseSwitch("off", swOut) && !swOut &&
+            GiOpt::parseSwitch("false", swOut) && !swOut &&
+            GiOpt::parseSwitch("no", swOut) && !swOut,
+            "GiOpt::parseSwitch must accept false values");
+    swOut = true;
+    require(!GiOpt::parseSwitch("", swOut) && swOut &&
+            !GiOpt::parseSwitch("2", swOut) && swOut &&
+            !GiOpt::parseSwitch("auto", swOut) && swOut,
+            "GiOpt::parseSwitch must reject invalid strings without mutating out");
+
+    uint32_t stOut = 0u;
+    require(GiOpt::parseStride("1", stOut) && stOut == 1u, "GiOpt::parseStride('1') must yield 1");
+    require(GiOpt::parseStride("2", stOut) && stOut == 2u, "GiOpt::parseStride('2') must yield 2");
+    stOut = 2u;
+    require(!GiOpt::parseStride("", stOut) && stOut == 2u &&
+            !GiOpt::parseStride("0", stOut) && stOut == 2u &&
+            !GiOpt::parseStride("3", stOut) && stOut == 2u &&
+            !GiOpt::parseStride("auto", stOut) && stOut == 2u,
+            "GiOpt::parseStride must reject invalid strings without mutating out");
+
+    // Precedence: env > [INTERNAL] ini > default (tested with real ::Settings instance).
+    ::unsetenv("OPENGOTHIC_GI_ALLOC_STRIDE");
+    ::unsetenv("OPENGOTHIC_GI_ACTIVE_DISPATCH");
+    ::unsetenv("OPENGOTHIC_GI_STABLE_RELIT");
+    {
+      platform::Options optScope(fx.root / "game");
+      bool fromEnv = true;
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 2u && !fromEnv, "giAllocStride default must be 2");
+      require(GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "giActiveDispatch default must be true");
+      require(GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "giStableRelit default must be true");
+
+      ::Settings::setS("INTERNAL", "giAllocStride",    "1");
+      ::Settings::setS("INTERNAL", "giActiveDispatch", "0");
+      ::Settings::setS("INTERNAL", "giStableRelit",    "0");
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 1u && !fromEnv, "giAllocStride ini=1 must override default");
+      require(!GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "giActiveDispatch ini=0 must override default");
+      require(!GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "giStableRelit ini=0 must override default");
+
+      ::setenv("OPENGOTHIC_GI_ALLOC_STRIDE",    "2", 1);
+      ::setenv("OPENGOTHIC_GI_ACTIVE_DISPATCH", "1", 1);
+      ::setenv("OPENGOTHIC_GI_STABLE_RELIT",    "1", 1);
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 2u && fromEnv, "OPENGOTHIC_GI_ALLOC_STRIDE env must override ini");
+      require(GiOpt::envOrIniActiveDispatch(fromEnv) && fromEnv, "OPENGOTHIC_GI_ACTIVE_DISPATCH env must override ini");
+      require(GiOpt::envOrIniStableRelit(fromEnv) && fromEnv, "OPENGOTHIC_GI_STABLE_RELIT env must override ini");
+
+      ::setenv("OPENGOTHIC_GI_ALLOC_STRIDE",    "invalid", 1);
+      ::setenv("OPENGOTHIC_GI_ACTIVE_DISPATCH", "invalid", 1);
+      ::setenv("OPENGOTHIC_GI_STABLE_RELIT",    "invalid", 1);
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 1u && !fromEnv, "invalid allocStride env must fall back to ini");
+      require(!GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "invalid activeDispatch env must fall back to ini");
+      require(!GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "invalid stableRelit env must fall back to ini");
+
+      ::unsetenv("OPENGOTHIC_GI_ALLOC_STRIDE");
+      ::unsetenv("OPENGOTHIC_GI_ACTIVE_DISPATCH");
+      ::unsetenv("OPENGOTHIC_GI_STABLE_RELIT");
+      ::Settings::setS("INTERNAL", "giAllocStride",    "9");
+      ::Settings::setS("INTERNAL", "giActiveDispatch", "9");
+      ::Settings::setS("INTERNAL", "giStableRelit",    "9");
+      require(GiOpt::envOrIniAllocStride(fromEnv) == 2u && !fromEnv, "invalid allocStride ini must fall back to default 2");
+      require(GiOpt::envOrIniActiveDispatch(fromEnv) && !fromEnv, "invalid activeDispatch ini must fall back to default true");
+      require(GiOpt::envOrIniStableRelit(fromEnv) && !fromEnv, "invalid stableRelit ini must fall back to default true");
+    }
+
+    // Runtime overrides.
+    GiOpt::setAllocStrideOverride(std::nullopt);
+    GiOpt::setActiveDispatchOverride(std::nullopt);
+    GiOpt::setStableRelitOverride(std::nullopt);
+    require(GiOpt::effectiveAllocStride(1u) == 1u && GiOpt::effectiveAllocStride(2u) == 2u &&
+            GiOpt::effectiveAllocStride(99u) == 2u && GiOpt::effectiveAllocStride(0u) == 1u,
+            "effectiveAllocStride must normalize to 1 or 2");
+    GiOpt::setAllocStrideOverride(1u);
+    require(GiOpt::effectiveAllocStride(2u) == 1u, "setAllocStrideOverride(1) must override settings");
+    GiOpt::setAllocStrideOverride(2u);
+    require(GiOpt::effectiveAllocStride(1u) == 2u, "setAllocStrideOverride(2) must override settings");
+    GiOpt::setAllocStrideOverride(std::nullopt);
+
+    GiOpt::setActiveDispatchOverride(false);
+    require(!GiOpt::isActiveDispatchEnabled(true), "setActiveDispatchOverride(false) must override settings");
+    GiOpt::setActiveDispatchOverride(true);
+    require(GiOpt::isActiveDispatchEnabled(false), "setActiveDispatchOverride(true) must override settings");
+    GiOpt::setActiveDispatchOverride(std::nullopt);
+
+    GiOpt::setStableRelitOverride(false);
+    require(!GiOpt::isStableRelitEnabled(true), "setStableRelitOverride(false) must override settings");
+    GiOpt::setStableRelitOverride(true);
+    require(GiOpt::isStableRelitEnabled(false), "setStableRelitOverride(true) must override settings");
+    GiOpt::setStableRelitOverride(std::nullopt);
+
+    // allocDispatchSize even/odd & stride=1/2.
+    const auto d1440 = GiOpt::allocDispatchSize(2560u, 1440u, 2u);
+    const auto dOdd  = GiOpt::allocDispatchSize(255u,  127u,  2u);
+    const auto dOne  = GiOpt::allocDispatchSize(1u,    1u,    2u);
+    const auto dFull = GiOpt::allocDispatchSize(255u,  127u,  1u);
+    require(d1440.w == 1280u && d1440.h == 720u, "allocDispatchSize(2560,1440,2) must be 1280x720");
+    require(dOdd.w  == 128u  && dOdd.h  == 64u,  "allocDispatchSize(255,127,2) must ceil-divide to 128x64");
+    require(dOne.w  == 1u    && dOne.h  == 1u,   "allocDispatchSize(1,1,2) must be 1x1");
+    require(dFull.w == 255u  && dFull.h == 127u, "allocDispatchSize(...,1) must preserve resolution");
+
+    // allocJitter 4-frame cycle & stride=1.
+    const std::array<GiOpt::Jitter2, 4> expectedJitter = {{{0u,0u}, {1u,0u}, {0u,1u}, {1u,1u}}};
+    for(uint32_t f = 0u; f < 8u; ++f) {
+      const auto j2 = GiOpt::allocJitter(f, 2u);
+      const auto j1 = GiOpt::allocJitter(f, 1u);
+      require(j2.x == expectedJitter[f % 4u].x && j2.y == expectedJitter[f % 4u].y,
+              "allocJitter stride=2 must cycle (0,0)->(1,0)->(0,1)->(1,1)");
+      require(j1.x == 0u && j1.y == 0u, "allocJitter stride=1 must always be (0,0)");
+      }
+
+    // computeRelitPeriod across 250/120/60/45/30 FPS + frameTime=0.f.
+    require(GiOpt::computeRelitPeriod(1.f / 250.f, true)  == 32u &&
+            GiOpt::computeRelitPeriod(1.f / 250.f, false) == 32u, "250 FPS relitPeriod must be 32");
+    require(GiOpt::computeRelitPeriod(1.f / 120.f, true)  == 16u &&
+            GiOpt::computeRelitPeriod(1.f / 120.f, false) == 16u, "120 FPS relitPeriod must be 16");
+    require(GiOpt::computeRelitPeriod(1.f / 60.f,  true)  == 8u  &&
+            GiOpt::computeRelitPeriod(1.f / 60.f,  false) == 8u,  "60 FPS relitPeriod must be 8");
+    require(GiOpt::computeRelitPeriod(1.f / 45.f,  true)  == 8u  &&
+            GiOpt::computeRelitPeriod(1.f / 45.f,  false) == 8u,  "45 FPS relitPeriod must be 8");
+    require(GiOpt::computeRelitPeriod(1.f / 30.f,  true)  == 8u,  "30 FPS stableRelit=true must keep floor 8");
+    require(GiOpt::computeRelitPeriod(1.f / 30.f,  false) == 4u,  "30 FPS stableRelit=false must drop to 4");
+    require(GiOpt::computeRelitPeriod(0.f,         true)  == 8u  &&
+            GiOpt::computeRelitPeriod(0.f,         false) == 8u,  "frameTime=0 must default to 1/60s -> period 8");
+
+    // computeBlendAlpha & relightWorkgroups.
+    require(GiOpt::computeBlendAlpha(0.f) == 0.f, "computeBlendAlpha(0) must be 0");
+    require(std::abs(GiOpt::computeBlendAlpha(0.1f, 0.1f) - (1.f - std::exp(-1.f))) < 1e-6f,
+            "computeBlendAlpha(0.1,0.1) must equal 1-exp(-1)");
+    require(std::abs(GiOpt::computeBlendAlpha(1.f/60.f, 0.1f) - (1.f - std::exp(-1.f/6.f))) < 1e-6f,
+            "computeBlendAlpha(1/60,0.1) must match exponential decay");
+    require(GiOpt::relightWorkgroups(0u, 8u) == 0u, "relightWorkgroups(0) must be 0");
+    require(GiOpt::relightWorkgroups(1u, 8u) == 1u, "relightWorkgroups(1, 8) must be 1 (32 threads)");
+    require(GiOpt::relightWorkgroups(2u, 8u) == 1u, "relightWorkgroups(2, 8) must be 1 (64 threads)");
+    require(GiOpt::relightWorkgroups(3u, 8u) == 2u, "relightWorkgroups(3, 8) must be 2 (96 threads)");
+    require(GiOpt::relightWorkgroups(65536u, 4u) == 65535u, "relightWorkgroups must clamp at 65535");
+  }
+
+  // 9. Stage 6.4a Reflections half-res + Stage 6.4c GlobalsOpt toggles & math contracts.
+  {
+    bool sw = false;
+    require(Reflections::parseSwitch("1", sw) && sw &&
+            Reflections::parseSwitch("on", sw) && sw &&
+            Reflections::parseSwitch("true", sw) && sw &&
+            Reflections::parseSwitch("yes", sw) && sw,
+            "Reflections::parseSwitch must accept true values");
+    require(Reflections::parseSwitch("0", sw) && !sw &&
+            Reflections::parseSwitch("off", sw) && !sw &&
+            Reflections::parseSwitch("false", sw) && !sw &&
+            Reflections::parseSwitch("no", sw) && !sw,
+            "Reflections::parseSwitch must accept false values");
+    sw = true;
+    require(!Reflections::parseSwitch("", sw) && sw &&
+            !Reflections::parseSwitch("2", sw) && sw &&
+            !Reflections::parseSwitch("auto", sw) && sw,
+            "Reflections::parseSwitch must reject invalid inputs without mutating out");
+
+    const auto hr1440 = Reflections::halfResolution(2560u, 1440u);
+    const auto hrOdd  = Reflections::halfResolution(65u, 33u);
+    const auto hrOne  = Reflections::halfResolution(1u, 1u);
+    const auto hrZero = Reflections::halfResolution(0u, 0u);
+    require(hr1440.w == 1280u && hr1440.h == 720u, "halfResolution(2560,1440) must be 1280x720");
+    require(hrOdd.w  == 33u   && hrOdd.h  == 17u,  "halfResolution(65,33) must ceil-divide to 33x17");
+    require(hrOne.w  == 1u    && hrOne.h  == 1u,   "halfResolution(1,1) must be 1x1");
+    require(hrZero.w == 1u    && hrZero.h == 1u,   "halfResolution(0,0) must clamp to 1x1");
+
+    const std::array<std::array<uint32_t, 2>, 4> expectedPh = {{{0u,0u}, {1u,0u}, {0u,1u}, {1u,1u}}};
+    for(uint32_t ph = 0u; ph < 4u; ++ph) {
+      uint32_t ox = 99u, oy = 99u;
+      Reflections::phaseOffset(ph, ox, oy);
+      require(ox == expectedPh[ph][0] && oy == expectedPh[ph][1],
+              "Reflections::phaseOffset must map 0..3 to 2x2 offsets");
+      }
+
+    const std::array<const char*, 5> envCases = {nullptr, "", "0", "1", "invalid"};
+    const std::array<std::optional<bool>, 3> ovCases = {std::nullopt, false, true};
+    for(bool iniVal : {false, true}) {
+      for(const char* envVal : envCases) {
+        const bool expectedNoOv =
+          (envVal != nullptr && std::string_view(envVal) == "0") ? false :
+          (envVal != nullptr && std::string_view(envVal) == "1") ? true : iniVal;
+        for(const auto& ov : ovCases) {
+          Reflections::setHalfResOverride(ov);
+          require(Reflections::resolveHalfRes(iniVal, envVal) == (ov.has_value() ? *ov : expectedNoOv),
+                  "Reflections::resolveHalfRes must enforce override > env > ini precedence");
+
+          GlobalsOpt::setBatchOverride(ov);
+          require(GlobalsOpt::resolveBatch(iniVal, envVal) == (ov.has_value() ? *ov : expectedNoOv),
+                  "GlobalsOpt::resolveBatch must enforce override > env > ini precedence");
+
+          GlobalsOpt::setProfileMarkersOverride(ov);
+          require(GlobalsOpt::resolveProfileMarkers(iniVal, envVal) == (ov.has_value() ? *ov : expectedNoOv),
+                  "GlobalsOpt::resolveProfileMarkers must enforce override > env > ini precedence");
+          }
+        }
+      }
+    Reflections::setHalfResOverride(std::nullopt);
+    GlobalsOpt::setBatchOverride(std::nullopt);
+    GlobalsOpt::setProfileMarkersOverride(std::nullopt);
+
+    ::unsetenv("OPENGOTHIC_REFL_HALF_RES");
+    ::unsetenv("OPENGOTHIC_GLOBALS_BATCH");
+    ::unsetenv("OPENGOTHIC_GLOBALS_PROFILE_MARKERS");
+    {
+      platform::Options opt64(fx.root / "game");
+      bool fromEnv = true;
+      require(Reflections::envOrIniHalfRes(fromEnv) && !fromEnv, "reflectionsHalfRes default must be true");
+      require(GlobalsOpt::envOrIniBatch(fromEnv) && !fromEnv, "globalsBatch default must be true");
+      require(!GlobalsOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv, "globalsProfileMarkers default must be false");
+
+      ::Settings::setS("INTERNAL", "reflectionsHalfRes", "0");
+      ::Settings::setS("INTERNAL", "globalsBatch", "0");
+      ::Settings::setS("INTERNAL", "globalsProfileMarkers", "1");
+      require(!Reflections::envOrIniHalfRes(fromEnv) && !fromEnv, "reflectionsHalfRes ini=0 must override default");
+      require(!GlobalsOpt::envOrIniBatch(fromEnv) && !fromEnv, "globalsBatch ini=0 must override default");
+      require(GlobalsOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv, "globalsProfileMarkers ini=1 must override default");
+
+      ::setenv("OPENGOTHIC_REFL_HALF_RES", "1", 1);
+      ::setenv("OPENGOTHIC_GLOBALS_BATCH", "1", 1);
+      ::setenv("OPENGOTHIC_GLOBALS_PROFILE_MARKERS", "0", 1);
+      require(Reflections::envOrIniHalfRes(fromEnv) && fromEnv, "OPENGOTHIC_REFL_HALF_RES env must override ini");
+      require(GlobalsOpt::envOrIniBatch(fromEnv) && fromEnv, "OPENGOTHIC_GLOBALS_BATCH env must override ini");
+      require(!GlobalsOpt::envOrIniProfileMarkers(fromEnv) && fromEnv,
+              "OPENGOTHIC_GLOBALS_PROFILE_MARKERS env must override ini");
+
+      ::setenv("OPENGOTHIC_REFL_HALF_RES", "invalid", 1);
+      ::setenv("OPENGOTHIC_GLOBALS_BATCH", "invalid", 1);
+      ::setenv("OPENGOTHIC_GLOBALS_PROFILE_MARKERS", "invalid", 1);
+      require(!Reflections::envOrIniHalfRes(fromEnv) && !fromEnv, "invalid reflectionsHalfRes env must fall back to ini");
+      require(!GlobalsOpt::envOrIniBatch(fromEnv) && !fromEnv, "invalid globalsBatch env must fall back to ini");
+      require(GlobalsOpt::envOrIniProfileMarkers(fromEnv) && !fromEnv,
+              "invalid globalsProfileMarkers env must fall back to ini");
+
+      ::unsetenv("OPENGOTHIC_REFL_HALF_RES");
+      ::unsetenv("OPENGOTHIC_GLOBALS_BATCH");
+      ::unsetenv("OPENGOTHIC_GLOBALS_PROFILE_MARKERS");
+    }
+
+    require(sizeof(SceneGlobals::UboGlobal) % 16u == 0u, "SceneGlobals::UboGlobal must be 16-byte aligned");
+    require(GlobalsOpt::uboVec4Count(sizeof(SceneGlobals::UboGlobal)) == sizeof(SceneGlobals::UboGlobal) / 16u,
+            "GlobalsOpt::uboVec4Count must divide by 16");
+    require(GlobalsOpt::uboCopyGroupsX(16u) == 1u &&
+            GlobalsOpt::uboCopyGroupsX(1024u) == 1u &&
+            GlobalsOpt::uboCopyGroupsX(1040u) == 2u,
+            "GlobalsOpt::uboCopyGroupsX must ceil-divide vec4Count by 64");
+    require(GlobalsOpt::alignedClearBytes(13u, 4u) == 64u && GlobalsOpt::clearVec4Count(64u) == 4u &&
+            GlobalsOpt::alignedClearBytes(1u, 4u)  == 16u && GlobalsOpt::clearVec4Count(16u) == 1u &&
+            GlobalsOpt::alignedClearBytes(0u, 4u)  == 0u  && GlobalsOpt::clearVec4Count(0u)  == 0u,
+            "GlobalsOpt::alignedClearBytes/clearVec4Count must round up to 16-byte vec4 blocks");
+  }
   }
 
 void runSwitchCheck(const Fixture& fx, std::string_view mode) {
@@ -618,7 +1227,13 @@ void runGpuTest(const Fixture& fx) {
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
                R"("OWN_WIN_PROP":{"glb":"prop/grid-win.glb","impostor":{)"
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
-               R"("OWN_DISP_BLOCK":{"glb":"prop/disp-block.glb"}})");
+               R"("OWN_DISP_BLOCK":{"glb":"prop/disp-block.glb"},)"
+               R"("OWN_TREE_RIG":{"glb":"prop/tree-rig.glb"},)"
+               R"("OWN_ATEST_1S":{"glb":"prop/atest-1s.glb"},)"
+               R"("OWN_ATEST_2S":{"glb":"prop/atest-2s.glb"},)"
+               R"("OWN_ATEST_MIP":{"glb":"prop/atest-mip.glb"},)"
+               R"("OWN_TREE_ATEST_IMP":{"glb":"prop/tree-atest-imp.glb","impostor":{)"
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
 
 #if defined(__APPLE__)
   Tempest::MetalApi api;
@@ -805,10 +1420,11 @@ void runGpuTest(const Fixture& fx) {
       dispItem.setObjMatrix(rot);
 
       services.game.view = &dispView;
-      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f) {
+      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f, bool resetWorld = true) {
         camera.setPosition(camPos);
         camera.setAngles({0.f, yawDeg});
-        renderer.onWorldChanged();
+        if(resetWorld)
+          renderer.onWorldChanged();
         renderer.resetTemporal();
         for(int i = 0; i < 4; ++i) {
           const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
@@ -882,9 +1498,20 @@ void runGpuTest(const Fixture& fx) {
       VisBuffer::setEnabledOverride(true);
       // 1. Displaced HW first so DrawBuckets::commit() sees Displacement::enabled() == true and sets BK2_DISPLACEMENT.
       Displacement::setEnabled(true);
+      Displacement::setMultiPatchEnabled(true);
       VisBuffer::setSwThresholdOverride(0.f);
       services.game.ticks = savedTicks;
       const auto imgDispHw = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgDispHwMidMp4 = drawDispFrames({0.f, 100.f, 650.f});
+
+      // 1b. Phase 5.1 Multi-Patch 4x parity: mp4=1 vs mp4=0 on both 3.6 m (mixed N) and 6.5 m (N <= 4).
+      Displacement::setMultiPatchEnabled(false);
+      services.game.ticks = savedTicks;
+      const auto imgDispHwSingle = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgDispHwMidSingle = drawDispFrames({0.f, 100.f, 650.f});
+      Displacement::setMultiPatchEnabled(true);
 
       // 2. Displaced SW (DISPLACEMENT=1, SW_PX=64 -> 100% vis_disp_sw_raster)
       VisBuffer::setSwThresholdOverride(64.f);
@@ -898,6 +1525,53 @@ void runGpuTest(const Fixture& fx) {
       // 4. Distance fade past fade_end_cm (2000 cm > 1600 cm): displaced must match flat baseline
       services.game.ticks = savedTicks;
       const auto imgDispFar = drawDispFrames({0.f, 100.f, 2000.f});
+
+      // 4b. Phase 3.3 GPU handoff contract: at 360 cm (< 8 m fade_start_cm), POM must be strictly 0
+      //     (benchParallax=1 vs benchParallax=0 must be bit-identical -> zero double-relief).
+      Renderer::benchParallax = 1;
+      services.game.ticks = savedTicks;
+      const auto imgDispNearPomOn = drawDispFrames({0.f, 100.f, 360.f});
+      Renderer::benchParallax = 0;
+      services.game.ticks = savedTicks;
+      const auto imgDispNearPomOff = drawDispFrames({0.f, 100.f, 360.f});
+      Renderer::benchParallax = 1;
+      // 4c. Phase 3.3 GPU camera-zoom sweep across 3.6 m -> 22 m (0 interior cracks at every distance).
+      int sweepMaxHoles = 0;
+      for(float distCm : {600.f, 800.f, 1000.f, 1200.f, 1400.f, 1600.f, 1800.f}) {
+        services.game.ticks = savedTicks;
+        const auto sweepImg = drawDispFrames({0.f, 100.f, distCm});
+        int sp = 0, sh = 0;
+        double sv = 0.0;
+        analyzeStone(sweepImg, sp, sh, sv);
+        sweepMaxHoles = std::max(sweepMaxHoles, sh);
+        }
+
+      // 4d. Phase 3.3 GPU VSM Static Page Cache parity (VsmCache=1 warm frames vs VsmCache=0 uncached)
+      //     with real VSM enabled (`render: vsm = 1`) and displaced near VSM shadows active!
+      if(Shaders::isVsmSupported())
+        GameServices::inst().toggleVsm();
+      // toggleVsm() calls setupSettings(), so re-enable displacement explicitly for the VSM displacement path.
+      Displacement::setEnabled(true);
+      VsmCache::setEnabled(true);
+      services.game.ticks = savedTicks;
+      const auto imgVsmCached = drawDispFrames({0.f, 100.f, 360.f});
+      // Camera walk while sun stays stationary (no onWorldChanged -> exercises warm cache + border-dirty clear).
+      services.game.ticks = savedTicks;
+      const auto imgVsmCachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      VsmCache::setEnabled(false);
+      Displacement::setMultiPatchEnabled(true);
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncached = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      Displacement::setMultiPatchEnabled(false);
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncachedSingle = drawDispFrames({0.f, 100.f, 360.f});
+      Displacement::setMultiPatchEnabled(std::nullopt);
+      VsmCache::setEnabled(std::nullopt);
+      if(Shaders::isVsmSupported())
+        GameServices::inst().toggleVsm();
+      Renderer::benchParallax = -1;
 
       // 5. Flat baseline (DISPLACEMENT=0 runtime toggle on the same committed bucket)
       Displacement::setEnabled(false);
@@ -922,26 +1596,3141 @@ void runGpuTest(const Fixture& fx) {
       analyzeStone(imgDispSw, pixSw,   holesSw,   varSw);
       analyzeStone(imgDispRot, pixRot, holesRot,  varRot);
 
-      int maxHwSw = 0, maxFar = 0;
-      const double maeHwSw = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
-      const double maeFar  = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      int maxHwSw = 0, maxFar = 0, maxNearPom = 0, maxVsmCache = 0, maxVsmMoved = 0;
+      int maxMp4Near = 0, maxMp4Mid = 0, maxVsmMp4 = 0;
+      const double maeHwSw     = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
+      const double maeFar      = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      const double maeNearPom  = imageMae(imgDispNearPomOn, imgDispNearPomOff, 0, 0, imgDispHw.w(), imgDispHw.h(), maxNearPom);
+      const double maeVsmCache = imageMae(imgVsmCached, imgVsmUncached, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmCache);
+      const double maeVsmMoved = imageMae(imgVsmCachedMoved, imgVsmUncachedMoved, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmMoved);
+      const double maeMp4Near  = imageMae(imgDispHw, imgDispHwSingle, 0, 0, imgDispHw.w(), imgDispHw.h(), maxMp4Near);
+      const double maeMp4Mid   = imageMae(imgDispHwMidMp4, imgDispHwMidSingle, 0, 0, imgDispHw.w(), imgDispHw.h(), maxMp4Mid);
+      const double maeVsmMp4   = imageMae(imgVsmUncached, imgVsmUncachedSingle, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmMp4);
       std::cout << "GPU displacement micro-tess (90-deg cube, scale=18 cm): flatPix=" << pixFlat
                 << " hwPix=" << pixHw << " (holes=" << holesHw << ", lumaVar=" << varHw
                 << ") swPix=" << pixSw << " (holes=" << holesSw << ", lumaVar=" << varSw
                 << ") rotHoles=" << holesRot
                 << " hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw
-                << ") farFadeMae=" << maeFar << " (max=" << maxFar << ")\n";
+                << ") mp4NearMae=" << maeMp4Near << " (max=" << maxMp4Near
+                << ") mp4MidMae=" << maeMp4Mid << " (max=" << maxMp4Mid
+                << ") vsmMp4Mae=" << maeVsmMp4 << " (max=" << maxVsmMp4
+                << ") farFadeMae=" << maeFar << " (max=" << maxFar
+                << ") nearPomHandoffMae=" << maeNearPom << " (max=" << maxNearPom
+                << ") sweepMaxHoles=" << sweepMaxHoles
+                << " vsmCacheMae=" << maeVsmCache << " (max=" << maxVsmCache
+                << ") vsmCacheMovedMae=" << maeVsmMoved << " (max=" << maxVsmMoved << ")\n";
       require(pixFlat > 4000, "flat baseline cube must cover central viewport");
       require(pixHw > pixFlat + 400 && pixSw > pixFlat + 400,
               "18 cm outward displacement must visibly expand 3D silhouette on both HW and SW");
-      require(holesHw == 0 && holesSw == 0 && holesRot == 0,
-              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, and motion");
+      require(holesHw == 0 && holesSw == 0 && holesRot == 0 && sweepMaxHoles == 0,
+              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, motion, and zoom sweep");
       require(maeHwSw <= 0.5,
               "displaced micro-tessellation HW vs SW must match within 0.5/255 MAE");
+      require(maeMp4Near <= 0.001 && maeMp4Mid <= 0.001 && maeVsmMp4 <= 0.001,
+              "4x multi-patch displacement (VisBuffer near/mid + VSM) must match single-patch within 0.001/255 MAE");
       require(varHw > varFlat + 2.0 && varSw > varFlat + 2.0,
               "displaced height-only surface must exhibit real micro-triangle relief shading");
       require(maeFar <= 0.1,
               "displacement past fade_end_cm (20 m > 16 m) must fade cleanly to undisplaced baseline");
+      require(maeNearPom <= 0.05,
+              "in 0..8 m near zone POM must be suppressed to 0 (no double-relief)");
+      require(maeVsmCache <= 0.5 && maeVsmMoved <= 0.5,
+              "VSM static page cache (vsmCache=1, stationary + walk) with displaced shadows must match uncached VSM within 0.5/255 MAE");
+    }
+
+    // Phase 4.1 contract: rigged wind tree (.clod v4 + two_sided="flip" + foliage) on VisBuffer
+    // (HW + SW + vis_resolve + tree_pose.comp) vs direct DrawCommands (treeVisBuffer=0), front & back views,
+    // plus active wind animation and VSM static page cache parity.
+    {
+      const auto* treeProto = Resources::loadMesh("own_tree_rig.3ds");
+      require(treeProto != nullptr && !treeProto->attach.empty(), "own_tree_rig.3ds must load");
+      const auto& treeMesh = treeProto->attach[0];
+      require(treeMesh.pagedAsset != nullptr && treeMesh.pagedAsset->hasTreeRig &&
+              treeMesh.pagedAsset->offlineWindBounds && treeMesh.pagedAsset->rigBoneCount == 4u,
+              "own_tree_rig.3ds must register a rigged .clod v4 ClusterPageAsset");
+
+      auto renderRigTree = [&](bool treeVisOn, float swPx, Tempest::Vec3 camPos, float yawDeg, uint64_t ticksBase,
+                               bool withVsm = false, bool vsmCacheOn = true) {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setTreeVisBufferOverride(treeVisOn);
+        VisBuffer::setSwThresholdOverride(swPx);
+        WorldView treeView(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "TREE_RIG.ZEN");
+        auto treeItem = treeView.addStaticView("OWN_TREE_RIG.3DS");
+        treeItem.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        services.game.view = &treeView;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        const bool toggledVsm = withVsm && Shaders::isVsmSupported();
+        if(toggledVsm)
+          GameServices::inst().toggleVsm();
+        VsmCache::setEnabled(vsmCacheOn);
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        services.game.ticks = ticksBase;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, treeView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        VsmCache::setEnabled(std::nullopt);
+        if(toggledVsm)
+          GameServices::inst().toggleVsm();
+        device.waitIdle();
+        return pix;
+        };
+
+      const uint64_t tWind0 = 12000u;
+      const uint64_t tWind1 = 13800u;
+      // Warm up streaming pages once so all comparisons evaluate the identical resident cut.
+      (void)renderRigTree(true, 0.f, {0.f, 100.f, 400.f}, -90.f, tWind0);
+      ::usleep(50000);
+      (void)renderRigTree(true, 0.f, {0.f, 100.f, 400.f}, -90.f, tWind0);
+      const auto frontVisHw = renderRigTree(true,  0.f,  {0.f, 100.f,  400.f}, -90.f, tWind0);
+      const auto frontVisSw = renderRigTree(true,  64.f, {0.f, 100.f,  400.f}, -90.f, tWind0);
+      const auto frontDir   = renderRigTree(false, 0.f,  {0.f, 100.f,  400.f}, -90.f, tWind0);
+      const auto backVisHw  = renderRigTree(true,  0.f,  {0.f, 100.f, -400.f},  90.f, tWind0);
+      const auto backVisSw  = renderRigTree(true,  64.f, {0.f, 100.f, -400.f},  90.f, tWind0);
+      const auto backDir    = renderRigTree(false, 0.f,  {0.f, 100.f, -400.f},  90.f, tWind0);
+      const auto frontWind1 = renderRigTree(true,  0.f,  {0.f, 100.f,  400.f}, -90.f, tWind1);
+
+      int maxF = 0, maxFSw = 0, maxB = 0, maxBSw = 0, maxWind = 0;
+      const double maeFront   = imageMae(frontVisHw, frontDir,   0, 0, 256, 256, maxF);
+      const double maeFrontSw = imageMae(frontVisHw, frontVisSw, 0, 0, 256, 256, maxFSw);
+      const double maeBack    = imageMae(backVisHw,  backDir,    0, 0, 256, 256, maxB);
+      const double maeBackSw  = imageMae(backVisHw,  backVisSw,  0, 0, 256, 256, maxBSw);
+      const double maeWind    = imageMae(frontVisHw, frontWind1, 0, 0, 256, 256, maxWind);
+      const int gFront = greenExcess(frontVisHw, 64, 192);
+      const int gBack  = greenExcess(backVisHw,  64, 192);
+
+      double maeVsmTree = 0.0;
+      int maxVsmTree = 0;
+      if(Shaders::isVsmSupported()) {
+        const auto vsmOn  = renderRigTree(true, 32.f, {0.f, 100.f, 400.f}, -90.f, tWind0, true, true);
+        const auto vsmOff = renderRigTree(true, 32.f, {0.f, 100.f, 400.f}, -90.f, tWind0, true, false);
+        maeVsmTree = imageMae(vsmOn, vsmOff, 0, 0, 256, 256, maxVsmTree);
+        }
+
+      VisBuffer::setTreeVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      std::cout << "GPU rigged tree VisBuffer parity: frontPix=" << gFront << " backPix=" << gBack
+                << " frontMae=" << maeFront << " (max=" << maxF << ")"
+                << " frontHwSwMae=" << maeFrontSw << " (max=" << maxFSw << ")"
+                << " backMae=" << maeBack << " (max=" << maxB << ")"
+                << " backHwSwMae=" << maeBackSw << " (max=" << maxBSw << ")"
+                << " windDeltaMae=" << maeWind << " (max=" << maxWind << ")"
+                << " vsmCacheMae=" << maeVsmTree << " (max=" << maxVsmTree << ")\n";
+      require(gFront > 3000 && gBack > 3000,
+              "two-sided rigged foliage tree must render visibly from both front and back views");
+      require(maeFront <= 0.5 && maeBack <= 0.5,
+              "rigged tree VisBuffer (front & two-sided back) must match direct DrawCommands within 0.5/255 MAE");
+      require(maeFrontSw <= 0.5 && maeBackSw <= 0.5,
+              "rigged tree VisBuffer HW vs SW must match within 0.5/255 MAE on both front and back faces");
+      require(maeWind > 0.15 && maxWind > 5,
+              "tree_pose.comp wind deformation must visibly animate the rigged tree over time");
+      require(maeVsmTree <= 0.5,
+              "rigged wind tree VsmCache=1 must match VsmCache=0 within 0.5/255 MAE");
+    }
+
+    // Phase 5.1b contract: VSM static omni-lamp cache + persistent pageData copy/clear skip.
+    // Exercises: stationary + color-flickering omni lamp (100% cache hit), moving lamp invalidation,
+    // dynamic blocker entering and leaving the lamp's shadow cone (clean static restore, 0 ghost shadows).
+    if(Shaders::isVsmSupported()) {
+      struct OmniSeq {
+        Tempest::Pixmap flicker;
+        Tempest::Pixmap moved;
+        Tempest::Pixmap dynIn;
+        Tempest::Pixmap dynOut;
+        };
+
+      auto renderOmniSeq = [&](bool vsmCacheOn, bool omniCacheOn) -> OmniSeq {
+        VisBuffer::setEnabledOverride(true);
+        Displacement::setEnabled(false);
+        WorldView oView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "OMNI_VSM.ZEN");
+
+        // Large receiver wall at z = -80 cm, static blocker pillar at z = +20 cm, dynamic blocker initially parked off-screen.
+        auto wall = oView.addStaticView("OWN_DISP_BLOCK.3DS");
+        Tempest::Matrix4x4 mWall = Tempest::Matrix4x4::mkIdentity();
+        mWall.translate(0.f, 0.f, -80.f);
+        mWall.scale(4.5f, 3.0f, 0.35f);
+        wall.setObjMatrix(mWall);
+
+        auto pillar = oView.addStaticView("OWN_DISP_BLOCK.3DS");
+        Tempest::Matrix4x4 mPillar = Tempest::Matrix4x4::mkIdentity();
+        mPillar.translate(-55.f, 45.f, 20.f);
+        mPillar.scale(0.45f, 0.9f, 0.45f);
+        pillar.setObjMatrix(mPillar);
+
+        auto dynBox = oView.addView(Resources::loadMesh("own_disp_block.3ds"), 0);
+        Tempest::Matrix4x4 mParked = Tempest::Matrix4x4::mkIdentity();
+        mParked.translate(0.f, -500.f, 0.f);
+        mParked.scale(0.45f, 0.9f, 0.45f);
+        dynBox.setObjMatrix(mParked);
+
+        asset::LightPreset lp{};
+        lp.range = 900.f;
+        lp.color = {255, 220, 175, 255};
+        auto lamp = oView.addLight(lp, 0u);
+        lamp.setPosition(-15.f, 95.f, 140.f);
+        lamp.setColor({3.5f, 2.8f, 1.9f});
+
+        services.game.view = &oView;
+        camera.setPosition({0.f, 105.f, 340.f});
+        camera.setAngles({0.f, -90.f});
+        GameServices::inst().toggleVsm();
+        VsmCache::setEnabled(vsmCacheOn);
+        VsmCache::setOmniCacheEnabled(omniCacheOn);
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t savedTicks = services.game.ticks;
+        const int64_t  savedTime  = services.game.time;
+        services.game.ticks = 50000u;
+        services.game.time  = 0; // midnight (sunActive == false -> exercises night omni-only static cache path)
+
+        auto drawN = [&](int count) -> Tempest::Pixmap {
+          for(int i = 0; i < count; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks += 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, oView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          return pix;
+          };
+
+        OmniSeq seq;
+        // 1. Warm up + color flicker (spatialEpoch unchanged -> 100% omni cache hit + persistent pageData skip).
+        (void)drawN(3);
+        lamp.setColor({2.4f, 1.8f, 1.2f});
+        (void)drawN(2);
+        lamp.setColor({3.5f, 2.8f, 1.9f});
+        seq.flicker = drawN(2);
+
+        // 2. Move lamp laterally -> invalidates only this lamp's faces and refreshes shadow cleanly.
+        lamp.setPosition(95.f, 100.f, 140.f);
+        seq.moved = drawN(2);
+
+        // 3. Dynamic blocker enters lamp cone -> dynamic shadow overlaid onto cached static face.
+        Tempest::Matrix4x4 mIn = Tempest::Matrix4x4::mkIdentity();
+        mIn.translate(55.f, 55.f, 35.f);
+        mIn.scale(0.55f, 0.9f, 0.55f);
+        dynBox.setObjMatrix(mIn);
+        seq.dynIn = drawN(2);
+
+        // 4. Dynamic blocker leaves -> pageData restores clean static face with zero ghost shadow.
+        dynBox.setObjMatrix(mParked);
+        seq.dynOut = drawN(2);
+
+        services.game.ticks = savedTicks;
+        services.game.time  = savedTime;
+        VsmCache::setOmniCacheEnabled(std::nullopt);
+        VsmCache::setEnabled(std::nullopt);
+        GameServices::inst().toggleVsm();
+        device.waitIdle();
+        return seq;
+        };
+
+      const auto omniCached   = renderOmniSeq(true,  true);
+      const auto omniUncached = renderOmniSeq(false, false);
+
+      int maxFlicker = 0, maxMoved = 0, maxDynIn = 0, maxDynOut = 0, maxDynSignal = 0, maxMoveSignal = 0;
+      const double maeFlicker    = imageMae(omniCached.flicker, omniUncached.flicker, 0, 0, 256, 256, maxFlicker);
+      const double maeMoved      = imageMae(omniCached.moved,   omniUncached.moved,   0, 0, 256, 256, maxMoved);
+      const double maeDynIn      = imageMae(omniCached.dynIn,   omniUncached.dynIn,   0, 0, 256, 256, maxDynIn);
+      const double maeDynOut     = imageMae(omniCached.dynOut,  omniUncached.dynOut,  0, 0, 256, 256, maxDynOut);
+      const double maeDynSignal  = imageMae(omniCached.dynIn,   omniCached.dynOut,    0, 0, 256, 256, maxDynSignal);
+      const double maeMoveSignal = imageMae(omniCached.flicker, omniCached.moved,     0, 0, 256, 256, maxMoveSignal);
+
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      std::cout << "GPU VSM omni cache parity: flickerMae=" << maeFlicker << " (max=" << maxFlicker
+                << ") movedMae=" << maeMoved << " (max=" << maxMoved
+                << ") dynInMae=" << maeDynIn << " (max=" << maxDynIn
+                << ") dynOutMae=" << maeDynOut << " (max=" << maxDynOut
+                << ") moveSignal=" << maeMoveSignal << " dynSignal=" << maeDynSignal << "\n";
+      require(maeMoveSignal > 1.0 && maeDynSignal > 1.0,
+              "omni lamp shadow test scene must produce visible moving-lamp and dynamic-blocker shadow deltas");
+      require(maeFlicker <= 0.5 && maeMoved <= 0.5 && maeDynIn <= 0.5 && maeDynOut <= 0.5,
+              "VSM static omni cache + persistent pageData must match uncached VSM within 0.5/255 MAE across flicker, move, and dynamic overlay");
+    }
+
+    // Phase 5.2 contract: T_LANDSCAPE (.wcb v7 ClusterPages) rendered through VisBuffer
+    // (zero legacy DrawClusters, zero-RAM disk streaming from .wcb, dedicated TILE_LANDSCAPE bin,
+    // Per-Chunk Material LUT, analytical flatBit & derivatives).
+    {
+      constexpr uint32_t GN = 24u;
+      CookedChunkData cdata {};
+      std::vector<ClusterLod::Vertex> clVerts;
+      std::vector<ClusterLod::Triangle> clTris;
+      cdata.positions.reserve((GN + 1u) * (GN + 1u));
+      cdata.features.reserve((GN + 1u) * (GN + 1u));
+      clVerts.reserve((GN + 1u) * (GN + 1u));
+      for(uint32_t iz = 0; iz <= GN; ++iz) {
+        for(uint32_t ix = 0; ix <= GN; ++ix) {
+          const float u = float(ix) / float(GN);
+          const float v = float(iz) / float(GN);
+          const float wx = (u - 0.5f) * 900.f;
+          const float wz = (v - 0.5f) * 900.f;
+          const float wy = 45.f * std::sin(u * 4.5f) * std::cos(v * 3.5f) + 18.f * u;
+          const float dwdx = (45.f * 4.5f * std::cos(u * 4.5f) * std::cos(v * 3.5f) + 18.f) / 900.f;
+          const float dwdz = (-45.f * 3.5f * std::sin(u * 4.5f) * std::sin(v * 3.5f)) / 900.f;
+          Tempest::Vec3 n = Tempest::Vec3(-dwdx, 1.f, -dwdz);
+          n = Tempest::Vec3::normalize(n);
+          cdata.positions.push_back({wx, wy, wz, 0u});
+          cdata.features.push_back({u * 3.f, v * 3.f, 0xFFFFFFFFu, n.x, n.y, n.z, 0u});
+          ClusterLod::Vertex cv {};
+          cv.position = {wx, wy, wz};
+          cv.normal   = {n.x, n.y, n.z};
+          cv.uv       = {u * 3.f, v * 3.f};
+          cv.color    = 0xFFFFFFFFu;
+          clVerts.push_back(cv);
+          }
+        }
+      for(uint32_t iz = 0; iz < GN; ++iz) {
+        for(uint32_t ix = 0; ix < GN; ++ix) {
+          const uint32_t i00 = iz * (GN + 1u) + ix;
+          const uint32_t i10 = i00 + 1u;
+          const uint32_t i01 = i00 + (GN + 1u);
+          const uint32_t i11 = i01 + 1u;
+          const uint32_t matId = (ix < GN / 2u) ? 0u : 1u;
+          auto addTri = [&](uint32_t a, uint32_t b, uint32_t c) {
+            wcb::Triangle t {};
+            t.vertex[0] = a; t.vertex[1] = b; t.vertex[2] = c;
+            t.feature[0] = a; t.feature[1] = b; t.feature[2] = c;
+            t.material = matId;
+            t.order = uint32_t(cdata.triangles.size());
+            t.lightmap = -1;
+            cdata.triangles.push_back(t);
+            clTris.push_back({{a, b, c}, matId, false});
+            };
+          addTri(i00, i01, i10);
+          addTri(i10, i01, i11);
+          }
+        }
+
+      asset::Material mat0 {};
+      mat0.name = "LS_GROUND";
+      mat0.texture = "OWN_LS_GROUND.TGA";
+      mat0.color = {255, 255, 255, 255};
+      mat0.alpha_func = asset::AlphaFunction::NONE;
+      asset::Material mat1 {};
+      mat1.name = "LS_STONE";
+      mat1.texture = "OWN_LS_STONE.TGA";
+      mat1.color = {255, 255, 255, 255};
+      mat1.alpha_func = asset::AlphaFunction::NONE;
+      cdata.materials.push_back({0u, mat0});
+      cdata.materials.push_back({1u, mat1});
+      cdata.textureInput.materialCount = 2u;
+
+      std::vector<uint8_t> boundary(clVerts.size(), 0u);
+      const auto clGraph = ClusterLod::build(clVerts, clTris, boundary);
+      require(clGraph.clusters.size() >= 16u, "landscape parity mesh must build cluster hierarchy");
+
+      std::vector<wcb::VertexRef> wRefs;
+      wRefs.reserve(clGraph.vertices.size());
+      for(uint32_t vi = 0; vi < uint32_t(clGraph.vertices.size()); ++vi) {
+        if(vi < cdata.positions.size()) {
+          wRefs.push_back({vi, vi});
+          } else {
+          const auto& gv = clGraph.vertices[vi];
+          const uint32_t pIdx = uint32_t(cdata.positions.size());
+          const uint32_t fIdx = uint32_t(cdata.features.size());
+          cdata.positions.push_back({gv.position[0], gv.position[1], gv.position[2], wcb::None});
+          cdata.features.push_back({gv.uv[0], gv.uv[1], gv.color, gv.normal[0], gv.normal[1], gv.normal[2], wcb::None});
+          wRefs.push_back({pIdx, fIdx});
+          }
+        }
+      cdata.hierarchy.vertices      = wRefs;
+      cdata.hierarchy.clusters      = clGraph.clusters;
+      cdata.hierarchy.groups        = clGraph.groups;
+      cdata.hierarchy.vertexIndices = clGraph.vertexIndices;
+      cdata.hierarchy.indices       = clGraph.indices;
+
+      const auto wcbBytes = encodeCookedChunk(cdata, wcb::Version);
+      const auto wcbPath = fx.root / "landscape_visbuf_parity.wcb";
+      {
+        std::ofstream out(wcbPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(wcbBytes.data()), std::streamsize(wcbBytes.size()));
+      }
+      auto cooked = std::make_shared<CookedChunk>(CookedChunk::read(wcbPath, /*readHierarchy=*/true));
+      require(cooked->hasClusterPages() && !cooked->filePath().empty() && cooked->pageBlobFileOffset() > 0u,
+              "landscape parity .wcb v7 must roundtrip with ClusterPages and disk offset");
+
+      WorldChunkMesh chunkMesh {};
+      chunkMesh.mesh.vertices.reserve(cooked->positions().size());
+      for(const auto& p : cooked->positions())
+        chunkMesh.mesh.vertices.push_back({p.x, p.y, p.z});
+      chunkMesh.mesh.features.reserve(cooked->features().size());
+      for(const auto& f : cooked->features())
+        chunkMesh.mesh.features.push_back({{f.u, f.v}, f.light, {f.nx, f.ny, f.nz}});
+      chunkMesh.mesh.materials = {mat0, mat1};
+      chunkMesh.mesh.polygons.material_indices.reserve(cooked->triangles().size());
+      for(const auto& t : cooked->triangles())
+        chunkMesh.mesh.polygons.material_indices.push_back(t.material);
+      chunkMesh.clusterHierarchy = cooked;
+      chunkMesh.clusterMaterialIds = {0u, 1u};
+      const std::vector<uint32_t> matMap = {0u, 1u};
+
+      PackedMesh packed(chunkMesh, matMap);
+      require(packed.cookedChunk != nullptr && packed.subMeshes.size() == 2u &&
+              packed.subMeshes[0].pagedMaterial != uint32_t(-1) &&
+              packed.subMeshes[1].pagedMaterial != uint32_t(-1),
+              "PackedMesh(WorldChunkMesh) must expose cookedChunk and pagedMaterial per submesh");
+
+      auto renderLandscape = [&](bool lsVisOn, float swPx) -> Tempest::Pixmap {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setLandscapeVisBufferOverride(lsVisOn);
+        VisBuffer::setSwThresholdOverride(swPx);
+        Displacement::setEnabled(false);
+
+        WorldView lsView(packed, "LANDSCAPE_VISBUF.ZEN");
+        require(lsView.hasPagedVisBufferInstances() == lsVisOn,
+                "WorldView::hasPagedVisBufferInstances must reflect landscapeVisBufferEnabled for landscape-only worlds");
+        require(!lsView.hasPagedVisBufferInstances(1u << DrawCommands::Landscape),
+                "hiding DrawCommands::Landscape must filter out paged landscape VisBuffer instances");
+
+        services.game.view = &lsView;
+        camera.setPosition({0.f, 220.f, 520.f});
+        camera.setAngles({22.f, -90.f});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks += 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, lsView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        device.waitIdle();
+        return pix;
+        };
+
+      const auto lsVisHw = renderLandscape(true,  0.f);
+      const auto lsVisSw = renderLandscape(true,  64.f);
+      const auto lsLeg   = renderLandscape(false, 0.f);
+      VisBuffer::setLandscapeVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      int maxHwLeg = 0, maxHwSw = 0;
+      const double maeHwLeg = imageMae(lsVisHw, lsLeg,   0, 0, 256, 256, maxHwLeg);
+      const double maeHwSw  = imageMae(lsVisHw, lsVisSw, 0, 0, 256, 256, maxHwSw);
+      std::cout << "GPU landscape VisBuffer parity: hwVsLegacyMae=" << maeHwLeg << " (max=" << maxHwLeg
+                << ") hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw << ")\n";
+      require(maeHwLeg <= 0.5,
+              "landscape VisBuffer (HW) must match legacy T_LANDSCAPE DrawCommands within 0.5/255 MAE");
+      require(maeHwSw <= 0.5,
+              "landscape VisBuffer HW vs SW must match within 0.5/255 MAE");
+    }
+
+    // Phase 5.4 contract: hierarchical tile-based material binning for VisBuffer resolve (LIGHT / HEAVY / LANDSCAPE / EMPTY).
+    // Exercises pure-LIGHT (heavyCount==0), pure-HEAVY (lightCount==0), and mixed LIGHT+HEAVY scenes
+    // (including Metal drawIndirect with instanceCount==0 and 2x2 SpecularAA quad boundary invariance).
+    {
+      auto renderBinnedPair = [&](bool withLight, bool withHeavy, float swPx) -> std::pair<double, int> {
+        const uint64_t ticksBase = services.game.ticks;
+        auto captureOne = [&](bool binningOn) -> Tempest::Pixmap {
+          VisBuffer::setEnabledOverride(true);
+          VisBuffer::setTileBinningOverride(binningOn);
+          VisBuffer::setSwThresholdOverride(swPx);
+          Displacement::setEnabled(withHeavy);
+
+          WorldView bView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "TILE_BIN.ZEN");
+          MeshObjects::Mesh lightObj, heavyObj;
+          if(withLight) {
+            lightObj = bView.addStaticView("OWN_PROP.3DS");
+            Tempest::Matrix4x4 mL = Tempest::Matrix4x4::mkIdentity();
+            mL.translate(withHeavy ? -95.f : 0.f, 20.f, 0.f);
+            lightObj.setObjMatrix(mL);
+            }
+          if(withHeavy) {
+            heavyObj = bView.addStaticView("OWN_DISP_BLOCK.3DS");
+            Tempest::Matrix4x4 mH = Tempest::Matrix4x4::mkIdentity();
+            mH.translate(withLight ? 95.f : 0.f, 0.f, 0.f);
+            heavyObj.setObjMatrix(mH);
+            }
+
+          services.game.view = &bView;
+          camera.setPosition({0.f, 110.f, 360.f});
+          camera.setAngles({0.f, -90.f});
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          services.game.ticks = ticksBase;
+          for(int i = 0; i < 6; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks += 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, bView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        const auto binned   = captureOne(true);
+        const auto unbinned = captureOne(false);
+        int maxDiff = 0;
+        const double mae = imageMae(binned, unbinned, 0, 0, 256, 256, maxDiff);
+        return {mae, maxDiff};
+        };
+
+      const auto [lightMae, lightMax] = renderBinnedPair(true,  false, 0.f);
+      const auto [heavyMae, heavyMax] = renderBinnedPair(false, true,  0.f);
+      const auto [mixedMae, mixedMax] = renderBinnedPair(true,  true,  64.f);
+
+      VisBuffer::setTileBinningOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      Displacement::setEnabled(false);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      std::cout << "GPU VisBuffer tile binning parity: pureLightMae=" << lightMae << " (max=" << lightMax
+                << ") pureHeavyMae=" << heavyMae << " (max=" << heavyMax
+                << ") mixedSwMae=" << mixedMae << " (max=" << mixedMax << ")\n";
+      require(lightMae <= 0.05 && heavyMae <= 0.05 && mixedMae <= 0.05,
+              "8x8 tile-binned vis_resolve must match fullscreen resolve within 0.05/255 MAE across pure-LIGHT, pure-HEAVY, and mixed HW+SW scenes");
+    }
+
+    // Phase 5.3 contract: AlphaTest + BK_HASHED_ALPHA in VisBuffer (1-sided + 2-sided, opaque SW behind AT,
+    // Hi-Z non-occlusion through alpha holes) + .clod v4 rigged AlphaTest tree <-> Impostor D6.6 handoff.
+    {
+      auto renderAtestScene = [&](const char* atMesh, bool atVisOn, float swPx,
+                                  Tempest::Vec3 camPos, float yawDeg, float propZ, bool withBg = true) -> Tempest::Pixmap {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setAlphaTestVisBufferOverride(atVisOn);
+        VisBuffer::setSwThresholdOverride(swPx);
+        Displacement::setEnabled(false);
+
+        WorldView aView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "ATEST_VIS.ZEN");
+        MeshObjects::Mesh bg;
+        if(withBg) {
+          bg = aView.addStaticView("OWN_PROP.3DS");
+          Tempest::Matrix4x4 mBg = Tempest::Matrix4x4::mkIdentity();
+          mBg.translate(0.f, 0.f, propZ);
+          bg.setObjMatrix(mBg);
+          }
+        auto card = aView.addStaticView(atMesh);
+        card.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+        services.game.view = &aView;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t ticksBase = 5000u;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, aView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        device.waitIdle();
+        return pix;
+        };
+
+      // Warm up paged assets so both ON and OFF evaluate the identical resident cut.
+      (void)renderAtestScene("OWN_ATEST_1S.3DS", true, 0.f, {0.f, 100.f, 380.f}, -90.f, -80.f);
+      (void)renderAtestScene("OWN_ATEST_2S.3DS", true, 0.f, {0.f, 100.f, 380.f}, -90.f, -80.f);
+      ::usleep(40000);
+
+      const auto at1HwOn  = renderAtestScene("OWN_ATEST_1S.3DS", true,  0.f,  {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1HwOff = renderAtestScene("OWN_ATEST_1S.3DS", false, 0.f,  {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1SwOn  = renderAtestScene("OWN_ATEST_1S.3DS", true,  64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1SwOff = renderAtestScene("OWN_ATEST_1S.3DS", false, 64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at1NoBg  = renderAtestScene("OWN_ATEST_1S.3DS", true,  64.f, {0.f, 100.f,  380.f}, -90.f, -80.f, false);
+      const auto at2FrOn  = renderAtestScene("OWN_ATEST_2S.3DS", true,  64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at2FrOff = renderAtestScene("OWN_ATEST_2S.3DS", false, 64.f, {0.f, 100.f,  380.f}, -90.f, -80.f);
+      const auto at2BkOn  = renderAtestScene("OWN_ATEST_2S.3DS", true,  64.f, {0.f, 100.f, -380.f},  90.f,  80.f);
+      const auto at2BkOff = renderAtestScene("OWN_ATEST_2S.3DS", false, 64.f, {0.f, 100.f, -380.f},  90.f,  80.f);
+
+      int max1Hw = 0, max1Sw = 0, max2Fr = 0, max2Bk = 0, maxHoleSig = 0;
+      const double mae1Hw   = imageMae(at1HwOn, at1HwOff, 0, 0, 256, 256, max1Hw);
+      const double mae1Sw   = imageMae(at1SwOn, at1SwOff, 0, 0, 256, 256, max1Sw);
+      const double mae2Fr   = imageMae(at2FrOn, at2FrOff, 0, 0, 256, 256, max2Fr);
+      const double mae2Bk   = imageMae(at2BkOn, at2BkOff, 0, 0, 256, 256, max2Bk);
+      const double holeSig  = imageMae(at1SwOn, at1NoBg,  64, 64, 192, 192, maxHoleSig);
+
+      int greenCardPix = 0;
+      const auto* atPx = reinterpret_cast<const uint8_t*>(at1SwOn.data());
+      for(int y = 64; y < 192; ++y) {
+        for(int x = 64; x < 192; ++x) {
+          const uint8_t* p = atPx + (size_t(y) * 256u + size_t(x)) * 4u;
+          if(int(p[1]) > int(p[0]) + 25 && int(p[1]) > int(p[2]) + 25)
+            ++greenCardPix;
+          }
+        }
+      std::cout << "GPU AlphaTest VisBuffer parity: 1sHwMae=" << mae1Hw << " (max=" << max1Hw
+                << ") 1sSwMae=" << mae1Sw << " (max=" << max1Sw
+                << ") 2sFrontSwMae=" << mae2Fr << " (max=" << max2Fr
+                << ") 2sBackSwMae=" << mae2Bk << " (max=" << max2Bk
+                << ") greenCardPix=" << greenCardPix << " holeBgSignal=" << holeSig << " (max=" << maxHoleSig << ")\n";
+      require(greenCardPix > 1500 && holeSig > 3.0,
+              "AlphaTest card must draw opaque green strip and expose opaque SW wood block through alpha-discarded hole");
+      require(mae1Hw <= 0.5 && mae1Sw <= 0.5 && mae2Fr <= 0.5 && mae2Bk <= 0.5,
+              "AlphaTest VisBuffer (1-sided + 2-sided front/back, HW & SW background) must match legacy GBuffer within 0.5/255 MAE");
+
+      // Part B: .clod v4 rigged AlphaTest tree + top-level D6.6 octahedral impostor handoff.
+      const auto* tImpProto = Resources::loadMesh("own_tree_atest_imp.3ds");
+      require(tImpProto != nullptr && !tImpProto->attach.empty(), "own_tree_atest_imp.3ds must load");
+      const auto& tImpMesh = tImpProto->attach[0];
+      require(tImpMesh.pagedAsset != nullptr && tImpMesh.pagedAsset->hasTreeRig &&
+              tImpMesh.impostor.px == 48.f && !tImpMesh.sub.empty() &&
+              tImpMesh.sub[0].material.alpha == Material::AlphaTest,
+              ".clod v4 AlphaTest rigged tree must load with top-level impostor px=48");
+
+      VisBuffer::setAlphaTestVisBufferOverride(true);
+      VisBuffer::setSwThresholdOverride(0.f);
+      WorldView tImpView(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "TREE_IMP.ZEN");
+      auto tImpItem = tImpView.addStaticView("OWN_TREE_ATEST_IMP.3DS");
+      tImpItem.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+      services.game.view = &tImpView;
+
+      auto drawTreeImp = [&](VisualObjects::BenchImpostors mode, Tempest::Vec3 camPos) {
+        VisualObjects::benchImpostors = mode;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, -90.f});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t impTicksBase = 9000u;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = impTicksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, tImpView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        return pix;
+        };
+
+      (void)drawTreeImp(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
+      ::usleep(40000);
+      const auto t3d    = drawTreeImp(VisualObjects::BenchImpostors::Off,   {0.f, 100.f, 400.f});
+      const auto tForce = drawTreeImp(VisualObjects::BenchImpostors::Force, {0.f, 100.f, 400.f});
+      const auto tFar   = drawTreeImp(VisualObjects::BenchImpostors::Auto,  {0.f, 100.f, 1600.f});
+      const auto tBack  = drawTreeImp(VisualObjects::BenchImpostors::Auto,  {0.f, 100.f, 400.f});
+      // Compare 3D near vs forced impostor (impostor atlas is uniform solid green without the alpha hole!).
+      int maxImpDiff = 0;
+      const double maeNearVsForce = imageMae(t3d, tForce, 64, 64, 192, 192, maxImpDiff);
+      const double maeNearVsBack  = imageMae(t3d, tBack,  64, 64, 192, 192, maxImpDiff);
+      const int farGreen = greenExcess(tFar, 112, 144);
+      std::cout << "GPU .clod v4 AlphaTest tree <-> impostor: nearVsForceMae=" << maeNearVsForce
+                << " nearVsBackMae=" << maeNearVsBack << " farGreen=" << farGreen << "\n";
+      require(maeNearVsForce > 5.0 && farGreen > 100 && maeNearVsBack <= 1.0,
+              ".clod v4 AlphaTest tree must switch to impostor far away and return cleanly to 3D near");
+
+      VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+      VisBuffer::setAlphaTestVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+      device.waitIdle();
+    }
+
+    // Phase 6.1 contract:
+    //   6.1a: Pre-texture occluder reject parity (earlyReject=1 vs 0) with opaque occluder in front + bg through alpha-0 hole.
+    //   6.1b: SW Compute AlphaTest parity (vis_sw_raster_at* vs HW-AT and legacy GBuffer) + visPayloadCapacity >= 1048576.
+    //   6.1c: VIS_RESOLVE_FOLIAGE 4th tile bin parity (foliageBin=1 vs unbinned and vs 3-bin fallback).
+    {
+      // 6.1a + 6.1b: AlphaTest early reject & SW Compute AlphaTest.
+      auto renderStage61At = [&](const char* atMesh, bool atVisOn, bool earlyRejectOn, bool atSwOn,
+                                 float swPx, float atSwPx, bool withFrontOcc,
+                                 Tempest::Vec3 camPos, float yawDeg, float bgZ, float occZ) -> Tempest::Pixmap {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setAlphaTestVisBufferOverride(atVisOn);
+        VisBuffer::setAlphaTestEarlyRejectOverride(earlyRejectOn);
+        VisBuffer::setAlphaTestSwOverride(atSwOn);
+        VisBuffer::setAlphaTestSwThresholdOverride(atSwPx);
+        VisBuffer::setSwThresholdOverride(swPx);
+        Displacement::setEnabled(false);
+        VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Off;
+
+        WorldView sView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "ATEST_61.ZEN");
+        auto bg = sView.addStaticView("OWN_PROP.3DS");
+        Tempest::Matrix4x4 mBg = Tempest::Matrix4x4::mkIdentity();
+        mBg.translate(0.f, 0.f, bgZ);
+        bg.setObjMatrix(mBg);
+
+        MeshObjects::Mesh occ;
+        if(withFrontOcc) {
+          occ = sView.addStaticView("OWN_PROP.3DS");
+          Tempest::Matrix4x4 mOcc = Tempest::Matrix4x4::mkIdentity();
+          mOcc.translate(-40.f, -50.f, occZ);
+          occ.setObjMatrix(mOcc);
+          }
+
+        auto card = sView.addStaticView(atMesh);
+        card.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+        services.game.view = &sView;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t ticksBase = 5000u;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, sView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        device.waitIdle();
+        return pix;
+        };
+
+      // Warm up paged assets so all comparisons evaluate the identical resident cut.
+      (void)renderStage61At("OWN_ATEST_1S.3DS", true, true, true, 64.f, 64.f, true, {0.f, 100.f,  420.f}, -90.f, -80.f, 60.f);
+      (void)renderStage61At("OWN_ATEST_2S.3DS", true, true, true, 64.f, 64.f, true, {0.f, 100.f,  420.f}, -90.f, -80.f, 60.f);
+      (void)renderStage61At("OWN_TREE_ATEST_IMP.3DS", true, true, true, 64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      ::usleep(40000);
+
+      // 6.1a: Pre-texture occluder reject parity (earlyReject=true vs false) under both swPx=0 and swPx=64.
+      const auto er1HwOn  = renderStage61At("OWN_ATEST_1S.3DS", true, true,  false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er1HwOff = renderStage61At("OWN_ATEST_1S.3DS", true, false, false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er1SwOn  = renderStage61At("OWN_ATEST_1S.3DS", true, true,  false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er1SwOff = renderStage61At("OWN_ATEST_1S.3DS", true, false, false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2HwOn  = renderStage61At("OWN_ATEST_2S.3DS", true, true,  false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2HwOff = renderStage61At("OWN_ATEST_2S.3DS", true, false, false,  0.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2SwOn  = renderStage61At("OWN_ATEST_2S.3DS", true, true,  false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto er2SwOff = renderStage61At("OWN_ATEST_2S.3DS", true, false, false, 64.f, 0.f, true, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+
+      int maxEr1Hw = 0, maxEr1Sw = 0, maxEr2Hw = 0, maxEr2Sw = 0;
+      const double maeEr1Hw = imageMae(er1HwOn, er1HwOff, 0, 0, 256, 256, maxEr1Hw);
+      const double maeEr1Sw = imageMae(er1SwOn, er1SwOff, 0, 0, 256, 256, maxEr1Sw);
+      const double maeEr2Hw = imageMae(er2HwOn, er2HwOff, 0, 0, 256, 256, maxEr2Hw);
+      const double maeEr2Sw = imageMae(er2SwOn, er2SwOff, 0, 0, 256, 256, maxEr2Sw);
+
+      std::cout << "GPU Stage 6.1a early-reject parity: 1sHwMae=" << maeEr1Hw << " (max=" << maxEr1Hw
+                << ") 1sSwMae=" << maeEr1Sw << " (max=" << maxEr1Sw
+                << ") 2sHwMae=" << maeEr2Hw << " (max=" << maxEr2Hw
+                << ") 2sSwMae=" << maeEr2Sw << " (max=" << maxEr2Sw << ")\n";
+      require(maeEr1Hw <= 0.01 && maxEr1Hw == 0 &&
+              maeEr1Sw <= 0.01 && maxEr1Sw == 0 &&
+              maeEr2Hw <= 0.01 && maxEr2Hw == 0 &&
+              maeEr2Sw <= 0.01 && maxEr2Sw == 0,
+              "Stage 6.1a earlyReject=1 must match earlyReject=0 bit-for-bit across 1S/2S and HW/SW occluders");
+
+      // 6.1b: SW Compute AlphaTest parity vs HW-AT and legacy GBuffer, plus visPayloadCapacity >= 1048576.
+      if(ClusterPagePool::poolBudgetMb() >= 256u) {
+        require(ClusterPagePool::inst().visPayloadCapacity() >= 1048576u,
+                "Stage 6.1a ClusterPagePool::visPayloadCapacity must be >= 1048576 when poolBudgetMb >= 256");
+        }
+
+      const auto sw1AtSw  = renderStage61At("OWN_ATEST_1S.3DS", true,  true, true,  64.f, 64.f, true,  {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw1AtHw  = renderStage61At("OWN_ATEST_1S.3DS", true,  true, false, 64.f, 64.f, true,  {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw1Leg   = renderStage61At("OWN_ATEST_1S.3DS", false, true, false, 64.f, 64.f, true,  {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+
+      const auto sw2FrSw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, true,  64.f, 64.f, false, {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw2FrHw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, false, 64.f, 64.f, false, {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+      const auto sw2FrLeg = renderStage61At("OWN_ATEST_2S.3DS", false, true, false, 64.f, 64.f, false, {0.f, 100.f,  420.f}, -90.f, -80.f,  60.f);
+
+      const auto sw2BkSw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, true,  64.f, 64.f, false, {0.f, 100.f, -420.f},  90.f,  80.f, -60.f);
+      const auto sw2BkHw  = renderStage61At("OWN_ATEST_2S.3DS", true,  true, false, 64.f, 64.f, false, {0.f, 100.f, -420.f},  90.f,  80.f, -60.f);
+      const auto sw2BkLeg = renderStage61At("OWN_ATEST_2S.3DS", false, true, false, 64.f, 64.f, false, {0.f, 100.f, -420.f},  90.f,  80.f, -60.f);
+
+      const auto swTrSw   = renderStage61At("OWN_TREE_ATEST_IMP.3DS", true,  true, true,  64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto swTrHw   = renderStage61At("OWN_TREE_ATEST_IMP.3DS", true,  true, false, 64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+      const auto swTrLeg  = renderStage61At("OWN_TREE_ATEST_IMP.3DS", false, true, false, 64.f, 64.f, false, {0.f, 100.f, 420.f}, -90.f, -80.f, 60.f);
+
+      int maxSw1Hw = 0, maxSw1Leg = 0, maxSw2FrHw = 0, maxSw2FrLeg = 0, maxSw2BkHw = 0, maxSw2BkLeg = 0, maxSwTrHw = 0, maxSwTrLeg = 0;
+      const double maeSw1Hw    = imageMae(sw1AtSw, sw1AtHw,  0, 0, 256, 256, maxSw1Hw);
+      const double maeSw1Leg   = imageMae(sw1AtSw, sw1Leg,   0, 0, 256, 256, maxSw1Leg);
+      const double maeSw2FrHw  = imageMae(sw2FrSw, sw2FrHw,  0, 0, 256, 256, maxSw2FrHw);
+      const double maeSw2FrLeg = imageMae(sw2FrSw, sw2FrLeg, 0, 0, 256, 256, maxSw2FrLeg);
+      const double maeSw2BkHw  = imageMae(sw2BkSw, sw2BkHw,  0, 0, 256, 256, maxSw2BkHw);
+      const double maeSw2BkLeg = imageMae(sw2BkSw, sw2BkLeg, 0, 0, 256, 256, maxSw2BkLeg);
+      const double maeSwTrHw   = imageMae(swTrSw,  swTrHw,   0, 0, 256, 256, maxSwTrHw);
+      const double maeSwTrLeg  = imageMae(swTrSw,  swTrLeg,  0, 0, 256, 256, maxSwTrLeg);
+
+      auto woodPixCount = [](const Tempest::Pixmap& p, uint32_t lo, uint32_t hi) {
+        const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+        int count = 0;
+        for(uint32_t y = lo; y < hi; ++y)
+          for(uint32_t x = lo; x < hi; ++x) {
+            const size_t o = (size_t(y) * p.w() + x) * 4u;
+            if(int(d[o + 0]) > int(d[o + 2]) + 15)
+              ++count;
+            }
+        return count;
+        };
+      const int sw1Green = greenExcess(sw1AtSw, 64, 192);
+      const int sw1Wood  = woodPixCount(sw1AtSw, 64, 192);
+      const int swTrGreen = greenExcess(swTrSw, 64, 192);
+      require(sw1Green > 400 && sw1Wood > 1500 && swTrGreen > 500,
+              "Stage 6.1a/6.1b scene must visibly render green AlphaTest strips, brown wood occluder/bg, and rigged AT tree");
+
+      std::cout << "GPU Stage 6.1b SW-AlphaTest parity (cap=" << ClusterPagePool::inst().visPayloadCapacity()
+                << ", green=" << sw1Green << ", wood=" << sw1Wood << ", treeGreen=" << swTrGreen
+                << "): 1sVsHw=" << maeSw1Hw << " (max=" << maxSw1Hw << ") 1sVsLeg=" << maeSw1Leg << " (max=" << maxSw1Leg
+                << ") 2sFrVsHw=" << maeSw2FrHw << " (max=" << maxSw2FrHw << ") 2sFrVsLeg=" << maeSw2FrLeg << " (max=" << maxSw2FrLeg
+                << ") 2sBkVsHw=" << maeSw2BkHw << " (max=" << maxSw2BkHw << ") 2sBkVsLeg=" << maeSw2BkLeg << " (max=" << maxSw2BkLeg
+                << ") treeVsHw=" << maeSwTrHw << " (max=" << maxSwTrHw << ") treeVsLeg=" << maeSwTrLeg << " (max=" << maxSwTrLeg << ")\n";
+      require(maeSw1Hw <= 0.5 && maeSw1Leg <= 0.5 &&
+              maeSw2FrHw <= 0.5 && maeSw2FrLeg <= 0.5 &&
+              maeSw2BkHw <= 0.5 && maeSw2BkLeg <= 0.5 &&
+              maeSwTrHw <= 0.5 && maeSwTrLeg <= 0.5,
+              "Stage 6.1b SW Compute AlphaTest must match both HW-AT and legacy GBuffer within 0.5/255 MAE");
+
+      // 6.1c: VIS_RESOLVE_FOLIAGE 4th bin parity & fallback (mixed LIGHT + HEAVY + FOLIAGE under swPx=0 and swPx=64).
+      auto renderFoliageBinCase = [&](const char* foliageMesh, float swPx) {
+        auto captureMixed = [&](bool binningOn, bool foliageBinOn) -> Tempest::Pixmap {
+          VisBuffer::setEnabledOverride(true);
+          VisBuffer::setAlphaTestVisBufferOverride(true);
+          VisBuffer::setAlphaTestEarlyRejectOverride(true);
+          VisBuffer::setAlphaTestSwOverride(true);
+          VisBuffer::setAlphaTestSwThresholdOverride(swPx);
+          VisBuffer::setSwThresholdOverride(swPx);
+          VisBuffer::setTileBinningOverride(binningOn);
+          VisBuffer::setFoliageBinOverride(foliageBinOn);
+          Displacement::setEnabled(true);
+          VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Off;
+
+          WorldView mView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "FOL_BIN_61.ZEN");
+          auto lightObj = mView.addStaticView("OWN_PROP.3DS");
+          Tempest::Matrix4x4 mL = Tempest::Matrix4x4::mkIdentity();
+          mL.translate(-95.f, 20.f, 0.f);
+          lightObj.setObjMatrix(mL);
+
+          auto heavyObj = mView.addStaticView("OWN_DISP_BLOCK.3DS");
+          Tempest::Matrix4x4 mH = Tempest::Matrix4x4::mkIdentity();
+          mH.translate(95.f, 0.f, 0.f);
+          heavyObj.setObjMatrix(mH);
+
+          auto folObj = mView.addStaticView(foliageMesh);
+          Tempest::Matrix4x4 mF = Tempest::Matrix4x4::mkIdentity();
+          mF.translate(0.f, 10.f, 20.f);
+          folObj.setObjMatrix(mF);
+
+          services.game.view = &mView;
+          camera.setPosition({0.f, 110.f, 380.f});
+          camera.setAngles({0.f, -90.f});
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          const uint64_t ticksBase = 7000u;
+          for(int i = 0; i < 6; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks = ticksBase + uint64_t(i) * 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, mView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        // Warm up once so all 3 captures use identical resident LOD pages.
+        (void)captureMixed(true, true);
+        ::usleep(30000);
+        const auto bin4     = captureMixed(true,  true);
+        const auto bin3     = captureMixed(true,  false);
+        const auto unbinned = captureMixed(false, true);
+
+        int maxVsUnb = 0, maxVs3 = 0;
+        const double maeVsUnb = imageMae(bin4, unbinned, 0, 0, 256, 256, maxVsUnb);
+        const double maeVs3   = imageMae(bin4, bin3,     0, 0, 256, 256, maxVs3);
+        const int folGreen = greenExcess(bin4, 0, 256);
+        const int folWarm  = woodPixCount(bin4, 0, 256);
+        require(folGreen > 400 && folWarm > 2000,
+                "Stage 6.1c mixed scene must visibly render both green foliage and warm LIGHT/HEAVY geometry");
+        return std::tuple{maeVsUnb, maxVsUnb, maeVs3, maxVs3};
+        };
+
+      const auto [rigHwUnbMae, rigHwUnbMax, rigHw3Mae, rigHw3Max] = renderFoliageBinCase("OWN_TREE_RIG.3DS", 0.f);
+      const auto [rigSwUnbMae, rigSwUnbMax, rigSw3Mae, rigSw3Max] = renderFoliageBinCase("OWN_TREE_RIG.3DS", 64.f);
+      const auto [atHwUnbMae,  atHwUnbMax,  atHw3Mae,  atHw3Max]  = renderFoliageBinCase("OWN_TREE_ATEST_IMP.3DS", 0.f);
+      const auto [atSwUnbMae,  atSwUnbMax,  atSw3Mae,  atSw3Max]  = renderFoliageBinCase("OWN_TREE_ATEST_IMP.3DS", 64.f);
+
+      std::cout << "GPU Stage 6.1c VIS_RESOLVE_FOLIAGE parity: "
+                << "rigHw(unb=" << rigHwUnbMae << "/" << rigHwUnbMax << ",3bin=" << rigHw3Mae << "/" << rigHw3Max << ") "
+                << "rigSw(unb=" << rigSwUnbMae << "/" << rigSwUnbMax << ",3bin=" << rigSw3Mae << "/" << rigSw3Max << ") "
+                << "atImpHw(unb=" << atHwUnbMae << "/" << atHwUnbMax << ",3bin=" << atHw3Mae << "/" << atHw3Max << ") "
+                << "atImpSw(unb=" << atSwUnbMae << "/" << atSwUnbMax << ",3bin=" << atSw3Mae << "/" << atSw3Max << ")\n";
+      require(rigHwUnbMae <= 0.05 && rigHwUnbMax <= 1 && rigHw3Mae <= 0.05 && rigHw3Max <= 1 &&
+              rigSwUnbMae <= 0.05 && rigSwUnbMax <= 1 && rigSw3Mae <= 0.05 && rigSw3Max <= 1 &&
+              atHwUnbMae  <= 0.05 && atHwUnbMax  <= 1 && atHw3Mae  <= 0.05 && atHw3Max  <= 1 &&
+              atSwUnbMae  <= 0.05 && atSwUnbMax  <= 1 && atSw3Mae  <= 0.05 && atSw3Max  <= 1,
+              "Stage 6.1c VIS_RESOLVE_FOLIAGE 4th bin must match both unbinned and 3-bin fallback within MAE <= 0.05/255 (maxDiff <= 1)");
+
+      // Stage 6.1 adversarial regression checks:
+      //   1. Toggle/clamp contracts (Metal <= 64 px cap, 0 when SW or AT-VisBuffer disabled, foliageBin gated by tileBinning).
+      VisBuffer::setEnabledOverride(true);
+      VisBuffer::setAlphaTestVisBufferOverride(true);
+      VisBuffer::setAlphaTestSwOverride(true);
+      VisBuffer::setSwThresholdOverride(128.f);
+      VisBuffer::setAlphaTestSwThresholdOverride(128.f);
+      const float expectedAtCap = VisBuffer::uses64BitAtomics() ? 128.f : 64.f;
+      require(VisBuffer::effectiveAlphaTestSwThresholdPx() == expectedAtCap,
+              "effectiveAlphaTestSwThresholdPx must clamp >64 px to 64 px on 32-bit Metal");
+      VisBuffer::setAlphaTestSwOverride(false);
+      require(VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
+              "alphaTestSwOverride(false) must zero effectiveAlphaTestSwThresholdPx");
+      VisBuffer::setAlphaTestSwOverride(true);
+      VisBuffer::setSwThresholdOverride(0.f);
+      require(VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
+              "swThresholdOverride(0) must zero effectiveAlphaTestSwThresholdPx");
+      VisBuffer::setSwThresholdOverride(64.f);
+      VisBuffer::setAlphaTestVisBufferOverride(false);
+      require(!VisBuffer::alphaTestEarlyRejectEnabled() && VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
+              "alphaTestVisBufferOverride(false) must gate both earlyReject and SW AlphaTest");
+      VisBuffer::setTileBinningOverride(false);
+      require(!VisBuffer::foliageBinEnabled(),
+              "tileBinningOverride(false) must gate foliageBinEnabled");
+      VisBuffer::setTileBinningOverride(true);
+
+      //   2. Multi-mip perspective-foreshortened / oblique AlphaTest SW vs HW parity (front + twoSided back-face).
+      (void)renderStage61At("OWN_ATEST_MIP.3DS", true, true, true, 64.f, 64.f, false, {240.f, 100.f,  260.f}, -132.f, -120.f, 60.f);
+      ::usleep(30000);
+      const auto mipFrSw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, true,  64.f, 64.f, false, {240.f, 100.f,  260.f}, -132.f, -120.f, 60.f);
+      const auto mipFrHw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, false, 64.f, 64.f, false, {240.f, 100.f,  260.f}, -132.f, -120.f, 60.f);
+      const auto mipBkSw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, true,  64.f, 64.f, false, {240.f, 100.f, -260.f},  132.f,  120.f, -60.f);
+      const auto mipBkHw = renderStage61At("OWN_ATEST_MIP.3DS", true, true, false, 64.f, 64.f, false, {240.f, 100.f, -260.f},  132.f,  120.f, -60.f);
+      int maxMipFr = 0, maxMipBk = 0;
+      const double maeMipFr = imageMae(mipFrSw, mipFrHw, 0, 0, 256, 256, maxMipFr);
+      const double maeMipBk = imageMae(mipBkSw, mipBkHw, 0, 0, 256, 256, maxMipBk);
+      const int mipFrGreen = greenExcess(mipFrSw, 0, 256);
+      const int mipBkGreen = greenExcess(mipBkSw, 0, 256);
+      std::cout << "GPU Stage 6.1b oblique multi-mip SW-AlphaTest parity (green=" << mipFrGreen << "/" << mipBkGreen
+                << "): frontMae=" << maeMipFr << " (max=" << maxMipFr << ") backMae=" << maeMipBk << " (max=" << maxMipBk << ")\n";
+      require(mipFrGreen > 500 && mipBkGreen > 500,
+              "oblique multi-mip AlphaTest card must visibly render green texels on front and back views");
+      require(maeMipFr <= 0.5 && maeMipBk <= 0.5,
+              "oblique multi-mip SW-AlphaTest (front & twoSided back) must match HW-AT within 0.5/255 MAE");
+
+      // Cleanup all Stage 6.1 overrides cleanly.
+      VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+      Displacement::setEnabled(false);
+      VisBuffer::setFoliageBinOverride(std::nullopt);
+      VisBuffer::setTileBinningOverride(std::nullopt);
+      VisBuffer::setAlphaTestSwThresholdOverride(std::nullopt);
+      VisBuffer::setAlphaTestSwOverride(std::nullopt);
+      VisBuffer::setAlphaTestEarlyRejectOverride(std::nullopt);
+      VisBuffer::setAlphaTestVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+      device.waitIdle();
+    }
+
+    // Stage 6.2 contract: Half-Res probe_ambient + Depth/Normal Joint Bilateral Upsample.
+    if(Shaders::isGi1Supported() && device.properties().hasStorageFormat(Tempest::TextureFormat::R32F)) {
+      auto& shaders62 = Shaders::inst();
+      require(!shaders62.probeAmbientHalf.isEmpty() && !shaders62.probeAmbientApply.isEmpty(),
+              "Shaders::probeAmbientHalf and probeAmbientApply must compile cleanly");
+
+      auto fp16FromFloat = [](float v) -> uint16_t {
+        uint32_t f = 0;
+        std::memcpy(&f, &v, sizeof(f));
+        const uint32_t sign = (f >> 16u) & 0x8000u;
+        const int32_t  exp  = int32_t((f >> 23u) & 0xFFu) - 127 + 15;
+        const uint32_t mant = f & 0x7FFFFFu;
+        if((f & 0x7FFFFFFFu) == 0u)
+          return uint16_t(sign);
+        if(exp >= 31)
+          return uint16_t(sign | 0x7C00u);
+        if(exp <= 0) {
+          if(exp < -10)
+            return uint16_t(sign);
+          const uint32_t m = (mant | 0x800000u) >> uint32_t(14 - exp);
+          return uint16_t(sign | (m & 0x3FFu));
+          }
+        return uint16_t(sign | (uint32_t(exp) << 10u) | (mant >> 13u));
+        };
+      auto fp16ToFloat = [](uint16_t h) -> float {
+        const uint32_t sign = (uint32_t(h & 0x8000u)) << 16u;
+        const uint32_t exp  = (h >> 10u) & 0x1Fu;
+        const uint32_t mant = h & 0x3FFu;
+        uint32_t f = 0;
+        if(exp == 0u) {
+          if(mant == 0u) {
+            f = sign;
+            } else {
+            uint32_t e = 127u - 14u;
+            uint32_t m = mant;
+            while((m & 0x400u) == 0u) {
+              m <<= 1u;
+              --e;
+              }
+            m &= 0x3FFu;
+            f = sign | (e << 23u) | (m << 13u);
+            }
+          } else if(exp == 31u) {
+          f = sign | 0x7F800000u | (mant << 13u);
+          } else {
+          f = sign | ((exp + 127u - 15u) << 23u) | (mant << 13u);
+          }
+        float out = 0.f;
+        std::memcpy(&out, &f, sizeof(out));
+        return out;
+        };
+      auto fp16IsFinite = [](uint16_t h) -> bool {
+        return (h & 0x7C00u) != 0x7C00u;
+        };
+
+      // Exact octahedral_32 normal encoder matching shader/common.glsl:431.
+      auto encodeOctaNormal = [](Tempest::Vec3 n) -> uint32_t {
+        const float l1 = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
+        if(l1 > 0.f) {
+          n.x /= l1;
+          n.y /= l1;
+          n.z /= l1;
+          }
+        if(n.z < 0.f) {
+          const float ox = (1.f - std::abs(n.y)) * (n.x >= 0.f ? 1.f : -1.f);
+          const float oy = (1.f - std::abs(n.x)) * (n.y >= 0.f ? 1.f : -1.f);
+          n.x = ox;
+          n.y = oy;
+          }
+        auto packSnorm16 = [](float v) -> uint32_t {
+          const float c = std::clamp(v, -1.f, 1.f);
+          const int32_t iv = int32_t(std::lround(c * 32767.f));
+          return uint32_t(int16_t(iv)) & 0xFFFFu;
+          };
+        return packSnorm16(n.x) | (packSnorm16(n.y) << 16u);
+        };
+
+      auto packSkyVisBits = [](uint32_t baseBits, float negVis, float posVis) -> uint32_t {
+        uint32_t ret = baseBits & 0xFFu;
+        const uint32_t neg = uint32_t(std::clamp(negVis, 0.f, 1.f) * 15.f + 0.5f);
+        const uint32_t pos = uint32_t(std::clamp(posVis, 0.f, 1.f) * 15.f + 0.5f);
+        for(uint32_t axis = 0u; axis < 3u; ++axis) {
+          ret |= neg << (8u + 8u * axis);
+          ret |= pos << (12u + 8u * axis);
+          }
+        return ret;
+        };
+
+      constexpr uint32_t W = 65u, H = 65u;
+      constexpr uint32_t HW = (W + 1u) / 2u, HH = (H + 1u) / 2u; // 33x33 odd-viewport check
+
+      Camera cam62;
+      cam62.setViewport(W, H);
+      cam62.setPosition({0.f, 0.f, 0.f});
+      cam62.setAngles({0.f, -90.f});
+
+      SceneGlobals::UboGlobal uboCpu {};
+      uboCpu.view              = cam62.view();
+      uboCpu.project           = cam62.projective();
+      uboCpu.projectInv        = uboCpu.project;
+      uboCpu.projectInv.inverse();
+      uboCpu.viewProject       = cam62.viewProj();
+      uboCpu.viewProjectInv    = uboCpu.viewProject;
+      uboCpu.viewProjectInv.inverse();
+      uboCpu.viewProjectLwcInv = uboCpu.viewProjectInv;
+      uboCpu.camPos            = cam62.originLwc();
+      const float zN           = cam62.zNear();
+      const float zF           = cam62.zFar();
+      uboCpu.clipInfo          = {zN * zF, zN - zF, zF};
+      uboCpu.screenRes         = {int32_t(W), int32_t(H)};
+      uboCpu.screenResInv      = {1.f / float(W), 1.f / float(H)};
+      uboCpu.probeLodScale     = 0.002f;
+      uboCpu.exposure          = 1e-5f;
+      uboCpu.GSunIntensity     = 1.f;
+      uboCpu.sunDir            = {0.f, 0.8f, 0.6f};
+      uboCpu.viewFlags         = SceneGlobals::VF_CONTACT_AO | SceneGlobals::VF_PROBE_SPECULAR | SceneGlobals::VF_CROWN_MASK;
+      uboCpu.viewFlags2        = SceneGlobals::VF2_SKIN_SSS;
+      const auto uboScene = device.ssbo(&uboCpu, sizeof(uboCpu));
+
+      // Depth population UBO (viewProject = Identity so mesh vertices specify exact NDC coords and depths).
+      SceneGlobals::UboGlobal uboDepthCpu = uboCpu;
+      uboDepthCpu.viewProject = Tempest::Matrix4x4::mkIdentity();
+      const auto uboDepth = device.ssbo(&uboDepthCpu, sizeof(uboDepthCpu));
+
+      // Populate Temp ZBuffer (65x65 Depth32F) via main_obj_d_slot on 5 non-overlapping NDC quads:
+      //   1. Top-left  [0..32)  x [0..32): z=0.90 (flat lit wall + spec/skin/hair)
+      //   2a.Top-right [32..47) x [0..32): z=0.50 (foreground occluder)
+      //   2b.Top-right [47..65) x [0..32): z=0.95 (background wall behind discontinuity at odd x=47)
+      //   3a.Bot-left  [0..15)  x [32..65): z=1.0 (sky, untouched after clear)
+      //   3b.Bot-left  [15..32) x [32..65): z=0.80 (BK_CROWN | BK_FOLIAGE leaf next to sky at odd x=15)
+      //   4. Bot-right [32..65) x [32..65): z=0.85 (bright daytime probe > 65504.0 unscaled)
+      auto zbuf = device.zbuffer(Tempest::TextureFormat::Depth32F, W, H);
+      {
+        std::vector<Resources::Vertex> verts;
+        std::vector<uint32_t> inds;
+        auto addQuad = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, float zVal) {
+          const float nx0 = (float(x0) / float(W)) * 2.f - 1.f;
+          const float nx1 = (float(x1) / float(W)) * 2.f - 1.f;
+          const float ny0 = (float(y0) / float(H)) * 2.f - 1.f;
+          const float ny1 = (float(y1) / float(H)) * 2.f - 1.f;
+          const uint32_t base = uint32_t(verts.size());
+          verts.push_back({{nx0, ny0, zVal}, {0.f, 0.f, 1.f}, {0.f, 0.f}, 0xFFFFFFFFu});
+          verts.push_back({{nx1, ny0, zVal}, {0.f, 0.f, 1.f}, {1.f, 0.f}, 0xFFFFFFFFu});
+          verts.push_back({{nx1, ny1, zVal}, {0.f, 0.f, 1.f}, {1.f, 1.f}, 0xFFFFFFFFu});
+          verts.push_back({{nx0, ny1, zVal}, {0.f, 0.f, 1.f}, {0.f, 1.f}, 0xFFFFFFFFu});
+          inds.push_back(base + 0u); inds.push_back(base + 1u); inds.push_back(base + 2u);
+          inds.push_back(base + 0u); inds.push_back(base + 2u); inds.push_back(base + 3u);
+          };
+        addQuad( 0u,  0u, 32u, 32u, 0.92f);
+        addQuad(32u,  0u, 47u, 32u, 0.50f);
+        addQuad(47u,  0u, 65u, 32u, 0.96f);
+        addQuad(15u, 32u, 32u, 65u, 0.78f);
+        addQuad(32u, 32u, 65u, 65u, 0.875f);
+
+        Material dMat;
+        dMat.alpha = Material::Solid;
+        StaticMesh dMesh(dMat, std::move(verts), std::move(inds));
+        DrawBuckets dBuckets;
+        auto dBkt = dBuckets.alloc(dMat, dMesh);
+        const uint32_t task[4] = {0u, 0u, dBkt.toInt(), 0u};
+        const auto payloadBuf = device.ssbo(task, sizeof(task));
+        const float identity[16] = {1.f,0.f,0.f, 0.f,1.f,0.f, 0.f,0.f,1.f, 0.f,0.f,0.f, 0.f,0.f,0.f,0.f};
+        const auto instBuf = device.ssbo(identity, sizeof(identity));
+
+        Tempest::RenderState dState;
+        dState.setCullFaceMode(Tempest::RenderState::CullMode::NoCull);
+        dState.setZTestMode(Tempest::RenderState::ZTestMode::Always);
+        dState.setZWriteEnabled(true);
+        const auto psoDepth = device.pipeline(
+          Tempest::Topology::Triangles, dState,
+          device.shader(GothicShader::main_obj_d_slot_vert_sprv.data, GothicShader::main_obj_d_slot_vert_sprv.len),
+          device.shader(GothicShader::main_obj_d_slot_frag_sprv.data, GothicShader::main_obj_d_slot_frag_sprv.len));
+
+        auto cmd = device.commandBuffer();
+        {
+          auto enc = cmd.startEncoding(device);
+          dBuckets.commit(enc, 0u);
+          enc.setFramebuffer({}, {zbuf, 1.f, Tempest::Preserve});
+          enc.setBinding(0, uboDepth);
+          enc.setBinding(1, payloadBuf);
+          enc.setBinding(2, instBuf);
+          enc.setBinding(3, dBuckets.ssbo());
+          enc.setBinding(4, dBkt->iboBuffer());
+          enc.setBinding(5, dBkt->vboBuffer());
+          const uint32_t push[2] = {0u, 1u};
+          enc.setPushData(push);
+          enc.setPipeline(psoDepth);
+          enc.draw(nullptr, 0u, uint32_t(dMesh.ibo.size()));
+        }
+        device.submit(cmd).wait();
+      }
+
+      // Build synthetic 65x65 G-buffer textures (gbufDiffuse, gbufNormal, gbufOrm, contactAo, skyViewLut).
+      Tempest::Pixmap diffPm(W, H, Tempest::TextureFormat::RGBA8);
+      Tempest::Pixmap normPm(W, H, Tempest::TextureFormat::R32U);
+      Tempest::Pixmap ormPm (W, H, Tempest::TextureFormat::RGBA8);
+      Tempest::Pixmap aoPm  (W, H, Tempest::TextureFormat::RGBA8);
+      Tempest::Pixmap skyPm (16u, 16u, Tempest::TextureFormat::RGBA16F);
+
+      const uint32_t normFront = encodeOctaNormal({0.f, 0.f, 1.f});
+      const uint32_t normTilt  = encodeOctaNormal(Tempest::Vec3::normalize({0.25f, 0.25f, 0.93f}));
+      auto* diffPx = static_cast<uint8_t*>(diffPm.data());
+      auto* normPx = static_cast<uint32_t*>(normPm.data());
+      auto* ormPx  = static_cast<uint8_t*>(ormPm.data());
+      auto* aoPx   = static_cast<uint8_t*>(aoPm.data());
+
+      for(uint32_t y = 0u; y < H; ++y) {
+        for(uint32_t x = 0u; x < W; ++x) {
+          const size_t idx = size_t(y) * W + x;
+          const size_t o4  = idx * 4u;
+          // Defaults: neutral grey albedo, front normal, matte ownMaterial ORM, ao=1.
+          diffPx[o4 + 0] = 190u; diffPx[o4 + 1] = 190u; diffPx[o4 + 2] = 190u; diffPx[o4 + 3] = 0u;
+          normPx[idx]    = normFront;
+          ormPx[o4 + 0]  = 255u; ormPx[o4 + 1]  = 220u; ormPx[o4 + 2]  = 0u;   ormPx[o4 + 3]  = 255u;
+          aoPx[o4 + 0]   = 255u; aoPx[o4 + 1]   = 255u; aoPx[o4 + 2]   = 255u; aoPx[o4 + 3]   = 255u;
+
+          if(x < 32u && y < 32u) {
+            // Region 1: flat lit wall; inner patch [20..28) exercises specular, skin, hair.
+            if(x >= 20u && x < 24u && y >= 20u && y < 24u) {
+              // Specular surface (probeSpecOn == true)
+              diffPx[o4 + 0] = 210u; diffPx[o4 + 1] = 200u; diffPx[o4 + 2] = 180u; diffPx[o4 + 3] = 0u;
+              ormPx[o4 + 1]  = 45u;  ormPx[o4 + 2]  = 230u; ormPx[o4 + 3]  = 255u;
+              normPx[idx]    = normTilt;
+              } else if(x >= 24u && x < 28u && y >= 20u && y < 24u) {
+              // Skin (VF2_SKIN_SSS + GBufSkinBits = 0x30)
+              diffPx[o4 + 0] = 220u; diffPx[o4 + 1] = 170u; diffPx[o4 + 2] = 145u; diffPx[o4 + 3] = 0x30u;
+              ormPx[o4 + 1]  = 110u; ormPx[o4 + 2]  = 0u;   ormPx[o4 + 3]  = 255u;
+              normPx[idx]    = normTilt;
+              } else if(x >= 20u && x < 28u && y >= 24u && y < 28u) {
+              // Hair (GBufHairBit = 0x10)
+              diffPx[o4 + 0] = 110u; diffPx[o4 + 1] = 80u;  diffPx[o4 + 2] = 55u;  diffPx[o4 + 3] = 0x10u;
+              ormPx[o4 + 1]  = 100u; ormPx[o4 + 2]  = 64u;  ormPx[o4 + 3]  = 255u;
+              }
+            } else if(x >= 32u && y < 32u) {
+            // Region 2: sharp depth discontinuity at odd x=47 (fg z=0.50 vs bg z=0.95)
+            diffPx[o4 + 0] = 200u; diffPx[o4 + 1] = 200u; diffPx[o4 + 2] = 200u; diffPx[o4 + 3] = 0u;
+            } else if(x < 32u && y >= 32u) {
+            if(x < 15u) {
+              // Region 3a: Sky (z=1.0)
+              diffPx[o4 + 0] = 255u; diffPx[o4 + 1] = 0u; diffPx[o4 + 2] = 255u; diffPx[o4 + 3] = 0u;
+              normPx[idx]    = 0u;
+              } else {
+              // Region 3b: Foliage (BK_CROWN | BK_FOLIAGE -> hint = 0x41)
+              diffPx[o4 + 0] = 65u;  diffPx[o4 + 1] = 185u; diffPx[o4 + 2] = 75u; diffPx[o4 + 3] = 0x41u;
+              ormPx[o4 + 0]  = 230u; ormPx[o4 + 1]  = 200u; ormPx[o4 + 2] = 140u; ormPx[o4 + 3] = 255u;
+              }
+            } else {
+            // Region 4: Bright daytime probe (> 65504.0 unscaled)
+            diffPx[o4 + 0] = 220u; diffPx[o4 + 1] = 215u; diffPx[o4 + 2] = 210u; diffPx[o4 + 3] = 0u;
+            }
+          }
+        }
+      {
+        auto* skyPx = static_cast<uint16_t*>(skyPm.data());
+        for(size_t i = 0u; i < 16u * 16u; ++i) {
+          skyPx[i * 4u + 0] = fp16FromFloat(0.4f);
+          skyPx[i * 4u + 1] = fp16FromFloat(0.6f);
+          skyPx[i * 4u + 2] = fp16FromFloat(1.0f);
+          skyPx[i * 4u + 3] = fp16FromFloat(1.0f);
+          }
+      }
+
+      const auto gbufDiffuseTex = device.texture(diffPm, false);
+      const auto gbufNormalTex  = device.texture(normPm, false);
+      const auto gbufOrmTex     = device.texture(ormPm,  false);
+      const auto contactAoTex   = device.texture(aoPm,   false);
+      const auto skyViewLutTex  = device.texture(skyPm,  false);
+
+      // Build synthetic probe grid covering [-7..7] x [-7..7] x [-10..1] (25 cm step, lod=0).
+      constexpr uint32_t HashLen = 65536u;
+      std::vector<uint32_t> hashTableCpu(HashLen, 0xFFFFFFFFu);
+
+      struct ProbeCpu {
+        float    pos[3];
+        uint32_t pNext;
+        uint32_t normal;
+        uint32_t lastUse;
+        uint32_t turn;
+        uint32_t bits;
+        };
+      static_assert(sizeof(ProbeCpu) == 32);
+
+      std::vector<ProbeCpu> probesCpu;
+      std::vector<std::array<float, 3>> probeDc;
+      probesCpu.reserve(4096);
+      probeDc.reserve(4096);
+
+      const uint32_t tracedVisBits = packSkyVisBits(0x2u /*TRACED_BIT*/, 0.75f, 0.75f);
+      for(int32_t gz = -11; gz <= 1; ++gz) {
+        for(int32_t gy = -8; gy <= 8; ++gy) {
+          for(int32_t gx = -8; gx <= 8; ++gx) {
+            const uint32_t pid = uint32_t(probesCpu.size());
+            const uint32_t h = (uint32_t(gx) * 18397u + uint32_t(gy) * 20483u + uint32_t(gz) * 29303u) % HashLen;
+            ProbeCpu p {};
+            p.pos[0] = float(gx) * 25.f;
+            p.pos[1] = float(gy) * 25.f;
+            p.pos[2] = float(gz) * 25.f;
+            p.pNext  = hashTableCpu[h];
+            p.bits   = tracedVisBits;
+            hashTableCpu[h] = pid;
+            probesCpu.push_back(p);
+
+            // Partition probe radiance into 5 disjoint Z-shells (in probeStoreScale = 1/256 units):
+            //   - Region 2a (fg z=0.50, linZ=20 cm,  gz==0):      warm orange-red (600, 120, 40)
+            //   - Region 3b (fol z=0.78, linZ=45 cm, gz==-1):     emerald foliage (120, 400, 140)
+            //   - Region 4  (bright z=0.875, linZ=80 cm, gz in [-3,-2]): >65504 unscaled (1600, 1400, 1200)
+            //   - Region 1  (wall z=0.92, linZ=125 cm, gz in [-5,-4]): green-gold (240, 320, 160)
+            //   - Region 2b (bg z=0.96, linZ=250 cm, gz <= -6):   cool blue-cyan (40, 200, 700)
+            std::array<float, 3> dc = {240.f, 320.f, 160.f};
+            if(gz >= 0)
+              dc = {600.f, 120.f, 40.f};
+            else if(gz == -1)
+              dc = {120.f, 400.f, 140.f};
+            else if(gz >= -3)
+              dc = {1600.f, 1400.f, 1200.f};
+            else if(gz >= -5)
+              dc = {240.f, 320.f, 160.f};
+            else
+              dc = {40.f, 200.f, 700.f};
+            probeDc.push_back(dc);
+            }
+          }
+        }
+
+      // ProbesBuffer: 64-byte ProbesHeader + Probe[count]
+      std::vector<uint8_t> probesBufCpu(64u + probesCpu.size() * sizeof(ProbeCpu), 0u);
+      const uint32_t probeCount = uint32_t(probesCpu.size());
+      std::memcpy(probesBufCpu.data(), &probeCount, sizeof(probeCount));
+      std::memcpy(probesBufCpu.data() + 64u, probesCpu.data(), probesCpu.size() * sizeof(ProbeCpu));
+
+      const auto hashSsbo   = device.ssbo(hashTableCpu.data(), hashTableCpu.size() * sizeof(uint32_t));
+      const auto probesSsbo = device.ssbo(probesBufCpu.data(), probesBufCpu.size());
+
+      Tempest::Pixmap probesLightPm(1024u, 512u, Tempest::TextureFormat::RGBA16F);
+      std::memset(probesLightPm.data(), 0, probesLightPm.dataSize());
+      {
+        auto* pl = static_cast<uint16_t*>(probesLightPm.data());
+        constexpr float invY0 = 1.f / 0.282095f;
+        for(uint32_t pid = 0u; pid < probeCount; ++pid) {
+          const uint32_t tx = (pid & 0xFFu) * 4u;
+          const uint32_t ty = ((pid >> 8u) & 0xFFu) * 2u;
+          const size_t off0 = (size_t(ty) * 1024u + tx) * 4u;
+          pl[off0 + 0] = fp16FromFloat(probeDc[pid][0] * invY0);
+          pl[off0 + 1] = fp16FromFloat(probeDc[pid][1] * invY0);
+          pl[off0 + 2] = fp16FromFloat(probeDc[pid][2] * invY0);
+          pl[off0 + 3] = fp16FromFloat(probeDc[pid][0] * 0.05f); // mild directional Y1 term
+          }
+      }
+      const auto probesLightingTex = device.texture(probesLightPm, false);
+
+      // Build explicit pipelines for BOTH MATERIAL_MAPS (_orm) and non-MATERIAL_MAPS.
+      Tempest::RenderState ambState;
+      ambState.setBlendSource  (Tempest::RenderState::BlendMode::One);
+      ambState.setBlendDest    (Tempest::RenderState::BlendMode::SrcAlpha);
+      ambState.setZTestMode    (Tempest::RenderState::ZTestMode::NoEqual);
+      ambState.setZWriteEnabled(false);
+
+      const auto psoHalfOrm = device.pipeline(device.shader(GothicShader::probe_ambient_half_orm_comp_sprv.data,
+                                                            GothicShader::probe_ambient_half_orm_comp_sprv.len));
+      const auto psoHalfPlain = device.pipeline(device.shader(GothicShader::probe_ambient_half_comp_sprv.data,
+                                                              GothicShader::probe_ambient_half_comp_sprv.len));
+      const auto psoApplyOrm = device.pipeline(
+        Tempest::Topology::Triangles, ambState,
+        device.shader(GothicShader::triangle_vert_sprv.data, GothicShader::triangle_vert_sprv.len),
+        device.shader(GothicShader::probe_ambient_apply_orm_frag_sprv.data, GothicShader::probe_ambient_apply_orm_frag_sprv.len));
+      const auto psoApplyPlain = device.pipeline(
+        Tempest::Topology::Triangles, ambState,
+        device.shader(GothicShader::triangle_vert_sprv.data, GothicShader::triangle_vert_sprv.len),
+        device.shader(GothicShader::probe_ambient_apply_frag_sprv.data, GothicShader::probe_ambient_apply_frag_sprv.len));
+      const auto psoLegacyOrm = device.pipeline(
+        Tempest::Topology::Triangles, ambState,
+        device.shader(GothicShader::probe_ambient_vert_sprv.data, GothicShader::probe_ambient_vert_sprv.len),
+        device.shader(GothicShader::probe_ambient_orm_frag_sprv.data, GothicShader::probe_ambient_orm_frag_sprv.len));
+      const auto psoLegacyPlain = device.pipeline(
+        Tempest::Topology::Triangles, ambState,
+        device.shader(GothicShader::probe_ambient_vert_sprv.data, GothicShader::probe_ambient_vert_sprv.len),
+        device.shader(GothicShader::probe_ambient_frag_sprv.data, GothicShader::probe_ambient_frag_sprv.len));
+
+      require(!psoHalfOrm.isEmpty() && !psoApplyOrm.isEmpty() && !psoLegacyOrm.isEmpty() &&
+              !psoHalfPlain.isEmpty() && !psoApplyPlain.isEmpty() && !psoLegacyPlain.isEmpty(),
+              "All Stage 6.2 _orm and non-MATERIAL_MAPS pipelines must load cleanly");
+
+      auto halfDiffSky  = device.image2d(Tempest::TextureFormat::RGBA16F, HW, HH);
+      auto halfFolCrown = device.image2d(Tempest::TextureFormat::RGBA16F, HW, HH);
+      auto halfDepth    = device.image2d(Tempest::TextureFormat::R32F,    HW, HH);
+      auto halfNormal   = device.image2d(Tempest::TextureFormat::R32U,    HW, HH);
+      auto outRef       = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+      auto outHalf      = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+
+      const Tempest::Vec4 sentinelClear(0.25f, 0.5f, 0.75f, 0.5f);
+      const auto nearestClamp = Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge);
+
+      auto runSyntheticMode = [&](bool withOrm, const char* label) {
+        const auto& psoHalf   = withOrm ? psoHalfOrm   : psoHalfPlain;
+        const auto& psoApply  = withOrm ? psoApplyOrm  : psoApplyPlain;
+        const auto& psoLegacy = withOrm ? psoLegacyOrm : psoLegacyPlain;
+
+        auto cmd = device.commandBuffer();
+        {
+          auto enc = cmd.startEncoding(device);
+          // 1. Legacy full-res reference pass into outRef.
+          enc.setFramebuffer({{outRef, sentinelClear, Tempest::Preserve}}, {zbuf, Tempest::Readonly});
+          enc.setBinding(0, uboScene);
+          enc.setBinding(1, gbufDiffuseTex, Tempest::Sampler::nearest());
+          enc.setBinding(2, gbufNormalTex,  Tempest::Sampler::nearest());
+          enc.setBinding(3, contactAoTex,   nearestClamp);
+          enc.setBinding(4, zbuf,           Tempest::Sampler::nearest());
+          enc.setBinding(5, hashSsbo);
+          enc.setBinding(6, probesSsbo);
+          enc.setBinding(7, probesLightingTex, Tempest::Sampler::nearest());
+          if(withOrm) {
+            enc.setBinding(12, gbufOrmTex,    Tempest::Sampler::nearest());
+            enc.setBinding(13, skyViewLutTex, Tempest::Sampler::bilinear());
+            }
+          enc.setPipeline(psoLegacy);
+          enc.draw(nullptr, 0u, 3u);
+
+          // 2. Half-res compute gather into halfDiffSky / halfDepth / halfNormal / halfFolCrown.
+          enc.setFramebuffer({});
+          enc.setBinding(0, uboScene);
+          enc.setBinding(1, gbufDiffuseTex, Tempest::Sampler::nearest());
+          enc.setBinding(2, gbufNormalTex,  Tempest::Sampler::nearest());
+          enc.setBinding(3, zbuf,           Tempest::Sampler::nearest());
+          enc.setBinding(4, hashSsbo);
+          enc.setBinding(5, probesSsbo);
+          enc.setBinding(6, probesLightingTex, Tempest::Sampler::nearest());
+          enc.setBinding(7, halfDiffSky);
+          enc.setBinding(8, halfDepth);
+          enc.setBinding(9, halfNormal);
+          if(withOrm) {
+            enc.setBinding(10, gbufOrmTex, Tempest::Sampler::nearest());
+            enc.setBinding(11, halfFolCrown);
+            }
+          enc.setPipeline(psoHalf);
+          enc.dispatchThreads(HW, HH);
+
+          // 3. Full-res joint bilateral upsample + apply into outHalf.
+          enc.setFramebuffer({{outHalf, sentinelClear, Tempest::Preserve}}, {zbuf, Tempest::Readonly});
+          enc.setBinding(0, uboScene);
+          enc.setBinding(1, gbufDiffuseTex, Tempest::Sampler::nearest());
+          enc.setBinding(2, gbufNormalTex,  Tempest::Sampler::nearest());
+          enc.setBinding(3, contactAoTex,   nearestClamp);
+          enc.setBinding(4, zbuf,           Tempest::Sampler::nearest());
+          enc.setBinding(5, halfDiffSky,    nearestClamp);
+          enc.setBinding(6, halfDepth,      nearestClamp);
+          enc.setBinding(7, halfNormal,     nearestClamp);
+          if(withOrm) {
+            enc.setBinding(8,  halfFolCrown,      nearestClamp);
+            enc.setBinding(9,  probesLightingTex, Tempest::Sampler::nearest());
+            enc.setBinding(12, gbufOrmTex,        Tempest::Sampler::nearest());
+            enc.setBinding(13, skyViewLutTex,     Tempest::Sampler::bilinear());
+            }
+          enc.setPipeline(psoApply);
+          enc.draw(nullptr, 0u, 3u);
+        }
+        device.submit(cmd).wait();
+
+        const auto pmHalfDiff = device.readPixels(halfDiffSky);
+        const auto pmHalfFol  = device.readPixels(halfFolCrown);
+        const auto pmHalfDep  = device.readPixels(halfDepth);
+        const auto pmRef      = device.readPixels(outRef);
+        const auto pmHalf     = device.readPixels(outHalf);
+
+        const auto* hDiffData = static_cast<const uint16_t*>(pmHalfDiff.data());
+        const auto* hFolData  = static_cast<const uint16_t*>(pmHalfFol.data());
+        const auto* hDepData  = static_cast<const float*>(pmHalfDep.data());
+        const auto* refData   = static_cast<const uint16_t*>(pmRef.data());
+        const auto* halfData  = static_cast<const uint16_t*>(pmHalf.data());
+
+        // Check zero NaNs/Inf in half-res intermediates (including >65504 unscaled bright probe).
+        float maxHalfDiffVal = 0.f;
+        for(uint32_t i = 0u; i < HW * HH * 4u; ++i) {
+          require(fp16IsFinite(hDiffData[i]), std::string(label) + ": halfDiffSky must not overflow FP16 to Inf/NaN");
+          maxHalfDiffVal = std::max(maxHalfDiffVal, fp16ToFloat(hDiffData[i]));
+          if(withOrm)
+            require(fp16IsFinite(hFolData[i]), std::string(label) + ": halfFolCrown must not overflow FP16 to Inf/NaN");
+          }
+        require(maxHalfDiffVal > 260.f,
+                std::string(label) + ": bright probe must store > 256 in probeStoreScale units (>65504 unscaled) without FP16 overflow");
+        require(std::abs(hDepData[0] - 0.92f) < 1e-4f &&
+                std::abs(hDepData[2u * HW + 20u] - 0.50f) < 1e-4f &&
+                std::abs(hDepData[2u * HW + 26u] - 0.96f) < 1e-4f &&
+                std::abs(hDepData[20u * HW + 2u] - 1.00f) < 1e-4f &&
+                std::abs(hDepData[20u * HW + 10u] - 0.78f) < 1e-4f,
+                std::string(label) + ": halfDepth must match expected 2x2 min-depth regions");
+
+        // Verify zero NaNs/Inf, zero sky-pixel writes, flat interior parity, and zero edge bleeding.
+        double flatMaeSum = 0.0;
+        size_t flatCount  = 0u;
+        double maxFlatErr = 0.0;
+        double maxBgBleed = 0.0;
+        double maxFolErr  = 0.0;
+
+        for(uint32_t y = 0u; y < H; ++y) {
+          for(uint32_t x = 0u; x < W; ++x) {
+            const size_t o = (size_t(y) * W + x) * 4u;
+            float r4[4] = {}, h4[4] = {};
+            for(size_t c = 0u; c < 4u; ++c) {
+              require(fp16IsFinite(refData[o + c]) && fp16IsFinite(halfData[o + c]),
+                      std::string(label) + ": final RGBA16F output must contain zero NaNs/Inf");
+              r4[c] = fp16ToFloat(refData[o + c]);
+              h4[c] = fp16ToFloat(halfData[o + c]);
+              }
+
+            // Sky pixels (x < 15, y >= 32, z == 1.0): must stay untouched at sentinelClear!
+            if(x < 15u && y >= 32u) {
+              require(std::abs(h4[0] - sentinelClear.x) < 1e-3f &&
+                      std::abs(h4[1] - sentinelClear.y) < 1e-3f &&
+                      std::abs(h4[2] - sentinelClear.z) < 1e-3f &&
+                      std::abs(h4[3] - sentinelClear.w) < 1e-3f,
+                      std::string(label) + ": sky pixels (z==1.0) must not be written by probe_ambient_apply");
+              continue;
+              }
+
+            // Flat interior region (4..18, 4..18): must match legacy full-res within MAE <= 1e-3 HDR.
+            if(x >= 4u && x < 18u && y >= 4u && y < 18u) {
+              for(size_t c = 0u; c < 3u; ++c) {
+                const double e = std::abs(double(h4[c]) - double(r4[c]));
+                flatMaeSum += e;
+                maxFlatErr = std::max(maxFlatErr, e);
+                ++flatCount;
+                }
+              }
+
+            // Sharp depth discontinuity edge (background side x in [47..51], y in [4..28]): zero fg warm-red bleed!
+            if(x >= 47u && x <= 51u && y >= 4u && y < 28u) {
+              for(size_t c = 0u; c < 3u; ++c)
+                maxBgBleed = std::max(maxBgBleed, std::abs(double(h4[c]) - double(r4[c])));
+              require(h4[2] > h4[0] * 2.0f && h4[0] > 0.f,
+                      std::string(label) + ": background edge next to foreground discontinuity must stay cool-blue (zero warm fg bleed)");
+              }
+
+            // Foliage edge adjacent to sky (x in [15..19], y in [34..60]): zero sky contamination!
+            if(x >= 15u && x <= 19u && y >= 34u && y < 60u) {
+              for(size_t c = 0u; c < 3u; ++c)
+                maxFolErr = std::max(maxFolErr, std::abs(double(h4[c]) - double(r4[c])));
+              require(h4[1] > h4[0] * 1.5f && h4[1] > h4[2] * 1.5f,
+                      std::string(label) + ": foliage edge adjacent to sky must remain green (zero sky contamination)");
+              }
+            }
+          }
+
+        const double flatMae = flatCount > 0u ? (flatMaeSum / double(flatCount)) : 0.0;
+        std::cout << "GPU Stage 6.2 synthetic 65x65 parity (" << label << "): flatMae=" << flatMae
+                  << " (max=" << maxFlatErr << "), bgEdgeMaxErr=" << maxBgBleed
+                  << ", foliageEdgeMaxErr=" << maxFolErr
+                  << ", maxHalfDiffSky=" << maxHalfDiffVal << "\n";
+        require(flatMae <= 1e-3,
+                std::string(label) + ": flat interior region must match full-res probe_ambient within MAE <= 1e-3 HDR");
+        require(maxBgBleed <= 5e-3 && maxFolErr <= 5e-3,
+                std::string(label) + ": sharp depth and sky/foliage edges must match full-res without bleeding");
+        };
+
+      runSyntheticMode(true,  "MATERIAL_MAPS_orm");
+      runSyntheticMode(false, "non_MATERIAL_MAPS");
+
+      // If RT scene is supported, also run live Renderer parity (GiAmbientHalfRes=1 vs 0, MAE <= 0.5/255).
+      if(Shaders::options().doRtScene && ::Settings::options().doGi != GiMethod::IrrC) {
+        const int savedTaa  = ::Settings::getI("INTERNAL", "taa");
+        const int savedSsao = ::Settings::getI("ENGINE",   "zCloudShadowScale");
+        const bool giInitiallyActive =
+          (::Settings::options().doGi != GiMethod::None) &&
+          ((::Settings::options().doGi == GiMethod::Probes && Shaders::isGi1Supported()) ||
+           (::Settings::options().doGi == GiMethod::IrrC   && Shaders::isGi2Supported()));
+        bool giActive = giInitiallyActive;
+        auto setGiActive = [&](bool want) {
+          if(want != giActive) {
+            GameServices::inst().toggleGi();
+            giActive = want;
+            }
+          };
+
+        ::Settings::setI("INTERNAL", "taa", 0);
+        ::Settings::setI("ENGINE",   "zCloudShadowScale", 1);
+        setGiActive(true);
+
+        auto renderLiveGi = [&](bool halfOn) -> Tempest::Pixmap {
+          GiAmbientHalfRes::setEnabledOverride(halfOn);
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          services.game.ticks = 45000u;
+          for(int i = 0; i < 8; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks = 45000u + uint64_t(i) * 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, view, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        (void)renderLiveGi(true);
+        ::usleep(40000);
+        const auto liveHalfOn  = renderLiveGi(true);
+        const auto liveHalfOff = renderLiveGi(false);
+        int maxLiveDiff = 0;
+        const double liveMae = imageMae(liveHalfOn, liveHalfOff, 0, 0, 256, 256, maxLiveDiff);
+        std::cout << "GPU Stage 6.2 live Renderer GI half-res parity: mae=" << liveMae << " (max=" << maxLiveDiff << ")\n";
+        require(liveMae <= 0.5,
+                "Stage 6.2 live Renderer GiAmbientHalfRes=1 must match full-res within 0.5/255 MAE");
+
+        GiAmbientHalfRes::setEnabledOverride(std::nullopt);
+        setGiActive(giInitiallyActive);
+        ::Settings::setI("ENGINE",   "zCloudShadowScale", savedSsao);
+        ::Settings::setI("INTERNAL", "taa", savedTaa);
+        renderer.onWorldChanged();
+        device.waitIdle();
+        }
+    }
+
+    // Stage 6.3 contract: RT-GI 2x2 Jittered GI-Alloc, Active-Probe Indirect Compaction, Zero-Probe Dispatch & Renderer Parity.
+    if(Shaders::isGi1Supported()) {
+      auto& shaders63 = Shaders::inst();
+      require(!shaders63.probeInit.isEmpty() && !shaders63.probeClear.isEmpty() &&
+              !shaders63.probeVote.isEmpty() && !shaders63.probePrune.isEmpty() &&
+              !shaders63.probeAlocation.isEmpty() && !shaders63.probeClearVotes.isEmpty() &&
+              !shaders63.probeClearHash.isEmpty() && !shaders63.probeMakeHash.isEmpty() &&
+              !shaders63.probeRelight.isEmpty() && !shaders63.probeRelightNew.isEmpty() &&
+              !shaders63.probeLighting.isEmpty(),
+              "All Stage 6.3 GI compute pipelines must compile cleanly under isGi1Supported()");
+      shaders63.prepareOrderedProbes();
+      require(!shaders63.probeMakeHashOrdered.isEmpty(),
+              "probeMakeHashOrdered must compile cleanly via prepareOrderedProbes()");
+
+      struct ProbesHeader63 {
+        uint32_t count, iterator, iterator2, tracedCount;
+        uint32_t watch, newCount, iterator3, frame;
+        uint32_t evictAge, reqCount, hitCount, freedCount;
+        uint32_t expireAge, lightReset, padd1[2];
+        };
+      struct Probe63 {
+        float    pos[3];
+        uint32_t pNext;
+        uint32_t normal;
+        uint32_t lastUse;
+        uint32_t turn;
+        uint32_t bits;
+        };
+      static_assert(sizeof(ProbesHeader63) == 64 && sizeof(Probe63) == 32);
+
+      constexpr uint32_t HashLen   = 2'097'152u;
+      constexpr uint32_t EmptySlot = 0xFFFFFFFFu;
+      constexpr uint32_t MaxProbes = 1024u;
+      constexpr uint32_t UnusedBit = 0x1u;
+      constexpr uint32_t TracedBit = 0x2u;
+      constexpr uint32_t NewBit    = 0x10u;
+      constexpr uint32_t SeenBit   = 0x20u;
+
+      auto voteTable    = device.ssbo(Tempest::Uninitialized, size_t(HashLen) * sizeof(uint32_t));
+      auto hashTable    = device.ssbo(Tempest::Uninitialized, size_t(HashLen) * sizeof(uint32_t));
+      auto probesSsbo   = device.ssbo(Tempest::Uninitialized, sizeof(ProbesHeader63) + size_t(MaxProbes) * sizeof(Probe63));
+      auto freeList     = device.ssbo(Tempest::Uninitialized, sizeof(int32_t) + size_t(MaxProbes) * sizeof(uint32_t));
+      auto newList      = device.ssbo(Tempest::Uninitialized, size_t(MaxProbes) * sizeof(uint32_t));
+      auto voteTiles    = device.ssbo(Tempest::Uninitialized, 64u * sizeof(uint32_t));
+      auto requests     = device.ssbo(Tempest::Uninitialized, (64u + 64u * 4u) * sizeof(uint32_t));
+      auto activeProbes = device.ssbo(Tempest::Uninitialized, (12u + 2u * MaxProbes) * sizeof(uint32_t));
+
+      // 1. 4-frame stride=2 GI-Alloc loop on synthetic 64x64 GBuffer + depth + 1x1 edge case (tidSh == 0xFFFFFFFFu).
+      {
+        constexpr uint32_t W = 64u, H = 64u;
+        Camera cam63;
+        cam63.setViewport(W, H);
+        cam63.setPosition({0.f, 0.f, 0.f});
+        cam63.setAngles({0.f, -90.f});
+
+        SceneGlobals::UboGlobal uboCpu {};
+        uboCpu.view              = cam63.view();
+        uboCpu.project           = cam63.projective();
+        uboCpu.projectInv        = uboCpu.project;
+        uboCpu.projectInv.inverse();
+        uboCpu.viewProject       = cam63.viewProj();
+        uboCpu.viewProjectInv    = uboCpu.viewProject;
+        uboCpu.viewProjectInv.inverse();
+        uboCpu.viewProjectLwcInv = uboCpu.viewProjectInv;
+        uboCpu.camPos            = cam63.originLwc();
+        const float zN           = cam63.zNear();
+        const float zF           = cam63.zFar();
+        uboCpu.clipInfo          = {zN * zF, zN - zF, zF};
+        uboCpu.screenRes         = {int32_t(W), int32_t(H)};
+        uboCpu.screenResInv      = {1.f / float(W), 1.f / float(H)};
+        uboCpu.probeLodScale     = 0.f; // force lod = 0 (25 cm)
+        const auto uboScene = device.ssbo(&uboCpu, sizeof(uboCpu));
+
+        auto depthForDist = [&](float distCm) {
+          Tempest::Vec3 p{0.f, 0.f, -distCm};
+          cam63.viewProj().project(p);
+          return p.z;
+          };
+        const float tierDepth[2][2] = {
+          {depthForDist(50.f),  depthForDist(100.f)},
+          {depthForDist(150.f), depthForDist(200.f)},
+          };
+
+        Tempest::Pixmap diffPm(W, H, Tempest::TextureFormat::RGBA8);
+        std::memset(diffPm.data(), 255, diffPm.dataSize());
+        Tempest::Pixmap normPm(W, H, Tempest::TextureFormat::R32U);
+        std::memset(normPm.data(), 0, normPm.dataSize());
+        Tempest::Pixmap depthPm(W, H, Tempest::TextureFormat::R32F);
+        auto* dPx = reinterpret_cast<float*>(depthPm.data());
+        for(uint32_t y = 0u; y < H; ++y)
+          for(uint32_t x = 0u; x < W; ++x)
+            dPx[size_t(y) * W + x] = tierDepth[y & 1u][x & 1u];
+
+        const auto diffTex  = device.texture(diffPm, false);
+        const auto normTex  = device.texture(normPm, false);
+        const auto depthTex = device.texture(depthPm, false);
+
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setPipeline(shaders63.probeInit);
+            enc.dispatch(1);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setPipeline(shaders63.probeClearVotes);
+            enc.dispatchThreads(HashLen);
+          }
+          device.submit(cmd).wait();
+        }
+
+        uint32_t prevCount = 1u;
+        const auto allocDims = GiOpt::allocDispatchSize(W, H, 2u);
+        require(allocDims.w == 32u && allocDims.h == 32u, "64x64 stride=2 alloc dispatch must be 32x32");
+        for(uint32_t f = 0u; f < 4u; ++f) {
+          const auto jit = GiOpt::allocJitter(f, 2u);
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {f, 100u, 8u, 0u};
+          struct PushAlloc { uint32_t stride, jitterX, jitterY, pad; } pushAlloc = {2u, jit.x, jit.y, 0u};
+
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+
+            enc.setBinding(0, uboScene);
+            enc.setBinding(1, diffTex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, normTex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depthTex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(pushAlloc);
+            enc.setPipeline(shaders63.probeVote);
+            enc.dispatchThreads(allocDims.w, allocDims.h);
+
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setPipeline(shaders63.probePrune);
+            enc.dispatchThreads(MaxProbes);
+
+            enc.setBinding(0, uboScene);
+            enc.setBinding(1, diffTex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, normTex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depthTex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(pushAlloc);
+            enc.setPipeline(shaders63.probeAlocation);
+            enc.dispatchThreads(allocDims.w, allocDims.h);
+
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setPipeline(shaders63.probeClearVotes);
+            enc.dispatchThreads(HashLen);
+          }
+          device.submit(cmd).wait();
+
+          ProbesHeader63 hdrOut{};
+          device.readBytes(probesSsbo, &hdrOut, sizeof(hdrOut));
+          require(hdrOut.count > prevCount && hdrOut.count <= MaxProbes,
+                  "4-frame stride=2 GI-Alloc loop must allocate new probes on every jitter phase within bounds");
+          require(hdrOut.newCount > 0u, "stride=2 GI-Alloc jitter phase must emit new probes");
+          prevCount = hdrOut.count;
+          }
+
+        std::vector<uint32_t> vtSample(1024u, 0u);
+        device.readBytes(voteTable, vtSample.data(), vtSample.size() * sizeof(uint32_t));
+        for(uint32_t w : vtSample)
+          require(w == EmptySlot, "probeClearVotes must clear voteTable cleanly after stride=2 allocation");
+
+        // 1x1 edge case with stride=2, jitter=(1,1): all lanes have valid == false -> tidSh == 0xFFFFFFFFu early return.
+        Tempest::Pixmap diff1(1u, 1u, Tempest::TextureFormat::RGBA8);
+        std::memset(diff1.data(), 255, diff1.dataSize());
+        Tempest::Pixmap norm1(1u, 1u, Tempest::TextureFormat::R32U);
+        std::memset(norm1.data(), 0, norm1.dataSize());
+        Tempest::Pixmap depth1(1u, 1u, Tempest::TextureFormat::R32F);
+        *reinterpret_cast<float*>(depth1.data()) = tierDepth[0][0];
+        const auto diff1Tex  = device.texture(diff1, false);
+        const auto norm1Tex  = device.texture(norm1, false);
+        const auto depth1Tex = device.texture(depth1, false);
+
+        SceneGlobals::UboGlobal ubo1Cpu = uboCpu;
+        ubo1Cpu.screenRes    = {1, 1};
+        ubo1Cpu.screenResInv = {1.f, 1.f};
+        const auto ubo1Scene = device.ssbo(&ubo1Cpu, sizeof(ubo1Cpu));
+
+        const uint32_t zeroTile = 0u;
+        voteTiles.update(&zeroTile, 0, sizeof(zeroTile));
+        ProbesHeader63 hdrBefore{};
+        device.readBytes(probesSsbo, &hdrBefore, sizeof(hdrBefore));
+
+        struct PushAlloc1 { uint32_t stride, jitterX, jitterY, pad; } push1 = {2u, 1u, 1u, 0u};
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, ubo1Scene);
+            enc.setBinding(1, diff1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, norm1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depth1Tex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(push1);
+            enc.setPipeline(shaders63.probeVote);
+            enc.dispatchThreads(1u, 1u);
+          }
+          device.submit(cmd).wait();
+        }
+        uint32_t tileAfterVote = 99u;
+        device.readBytes(voteTiles, &tileAfterVote, sizeof(tileAfterVote));
+        require(tileAfterVote == 0u, "1x1 stride=2 jitter=(1,1) probeVote must not set voteTiles[0]");
+
+        // Force voteTiles[0]=1 so probeAlocation enters and specifically exercises `if(tidSh == 0xFFFFFFFFu) return;`.
+        const uint32_t oneTile = 1u;
+        voteTiles.update(&oneTile, 0, sizeof(oneTile));
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, ubo1Scene);
+            enc.setBinding(1, diff1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(2, norm1Tex,  Tempest::Sampler::nearest());
+            enc.setBinding(3, depth1Tex, Tempest::Sampler::nearest());
+            enc.setBinding(4, voteTable);
+            enc.setBinding(5, hashTable);
+            enc.setBinding(6, probesSsbo);
+            enc.setBinding(7, freeList);
+            enc.setBinding(8, newList);
+            enc.setBinding(9, voteTiles);
+            enc.setPushData(push1);
+            enc.setPipeline(shaders63.probeAlocation);
+            enc.dispatchThreads(1u, 1u);
+          }
+          device.submit(cmd).wait();
+        }
+        ProbesHeader63 hdrAfter{};
+        device.readBytes(probesSsbo, &hdrAfter, sizeof(hdrAfter));
+        require(hdrAfter.count == hdrBefore.count && hdrAfter.newCount == hdrBefore.newCount,
+                "1x1 stride=2 jitter=(1,1) probeAlocation tidSh guard must exit cleanly without allocating");
+        std::cout << "GPU Stage 6.3a 4-frame stride=2 GI-Alloc + 1x1 edge guard: OK (probes=" << hdrAfter.count << ")\n";
+      }
+
+      // 2. Seeded probes compaction contract (probeClear + probeMakeHash + probeMakeHashOrdered) + hashTable invariant.
+      {
+        const auto hashBucket = [&](int32_t gx) -> uint32_t {
+          return uint32_t(gx * 18397) % HashLen;
+          };
+
+        auto uploadSeededProbes = [&]() {
+          std::vector<uint8_t> buf(sizeof(ProbesHeader63) + size_t(MaxProbes) * sizeof(Probe63), 0);
+          auto* hdr = reinterpret_cast<ProbesHeader63*>(buf.data());
+          hdr->count    = 8u;
+          hdr->newCount = 2u;
+          hdr->frame    = 5u;
+          auto* pr = reinterpret_cast<Probe63*>(buf.data() + sizeof(ProbesHeader63));
+          for(uint32_t i = 0u; i < 8u; ++i) {
+            pr[i].pos[0]  = float(i) * 25.f;
+            pr[i].pNext   = EmptySlot;
+            pr[i].lastUse = 100u + i;
+            }
+          pr[0].bits = TracedBit | NewBit;                  // sky, fresh -> lighting only
+          pr[1].bits = TracedBit | SeenBit;                 // active seen -> both
+          pr[2].bits = TracedBit | SeenBit;                 // active seen -> both
+          pr[3].bits = TracedBit;                           // offscreen, frame 5 + id 3 = 8 % 2 == 0 -> on-turn
+          pr[4].bits = TracedBit;                           // offscreen, frame 5 + id 4 = 9 % 2 == 1 -> off-turn (must still be in hashTable!)
+          pr[5].bits = TracedBit | NewBit;                  // fresh traced -> lighting + hashTable only
+          pr[6].bits = NewBit;                              // fresh untraced -> lighting only, NOT hashTable
+          pr[7].bits = UnusedBit | TracedBit | SeenBit;     // dead -> excluded everywhere
+          probesSsbo.update(buf.data(), 0, buf.size());
+          };
+
+        // Poison activeProbes first to prove probeClear resets all three headers to {0,1,1,0}.
+        std::vector<uint32_t> poison(12u + 2u * MaxProbes, 99u);
+        activeProbes.update(poison.data(), 0, poison.size() * sizeof(uint32_t));
+        {
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {5u, 100u, 8u, 0u};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> clearedHdr(12u, 0u);
+        device.readBytes(activeProbes, clearedHdr.data(), clearedHdr.size() * sizeof(uint32_t));
+        require(clearedHdr[0] == 0u && clearedHdr[1] == 1u && clearedHdr[2] == 1u && clearedHdr[3] == 0u &&
+                clearedHdr[4] == 0u && clearedHdr[5] == 1u && clearedHdr[6] == 1u && clearedHdr[7] == 0u &&
+                clearedHdr[8] == 0u && clearedHdr[9] == 1u && clearedHdr[10] == 1u && clearedHdr[11] == 0u,
+                "probeClear must reset all three activeProbes indirect command headers to {0,1,1,0}");
+
+        uploadSeededProbes();
+        {
+          struct PushHash { uint32_t frameId, offPeriod, perProbe, maxProbes; } pushHash = {5u, 2u, 32u, MaxProbes};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushHash);
+            enc.setPipeline(shaders63.probeMakeHash);
+            enc.dispatchThreads(MaxProbes);
+          }
+          device.submit(cmd).wait();
+        }
+
+        std::vector<uint32_t> act(12u + 2u * MaxProbes, 0u);
+        device.readBytes(activeProbes, act.data(), act.size() * sizeof(uint32_t));
+        require(act[0] == 2u && act[1] == 1u && act[2] == 1u && act[3] == 3u,
+                "probeMakeHash relightCmd must be {2,1,1,3} for seeded probes");
+        require(act[4] == 2u && act[5] == 1u && act[6] == 1u && act[7] == 2u,
+                "probeMakeHash relightNewCmd must be {2,1,1,2} when newCount==2");
+        require(act[8] == 6u && act[9] == 1u && act[10] == 1u && act[11] == 6u,
+                "probeMakeHash lightingCmd must be {6,1,1,6} for seeded probes");
+
+        std::vector<uint32_t> rIds(act.begin() + 12u, act.begin() + 15u);
+        std::vector<uint32_t> lIds(act.begin() + 12u + MaxProbes, act.begin() + 12u + MaxProbes + 6u);
+        std::sort(rIds.begin(), rIds.end());
+        std::sort(lIds.begin(), lIds.end());
+        require((rIds == std::vector<uint32_t>{1u, 2u, 3u}),
+                "relight ids[] must contain exactly {1,2,3} (zero dead, fresh, or off-turn probes)");
+        require((lIds == std::vector<uint32_t>{0u, 1u, 2u, 3u, 5u, 6u}),
+                "lighting ids[] must contain exactly {0,1,2,3,5,6} (zero dead or off-turn probes)");
+
+        std::vector<uint32_t> htOut(size_t(hashBucket(8)) + 1u, 0u);
+        device.readBytes(hashTable, htOut.data(), htOut.size() * sizeof(uint32_t));
+        for(uint32_t i = 1u; i <= 5u; ++i)
+          require(htOut[hashBucket(int32_t(i))] == i,
+                  "all live traced probes (including offscreen off-turn probe 4) must remain in hashTable");
+        require(htOut[hashBucket(6)] == EmptySlot && htOut[hashBucket(7)] == EmptySlot,
+                "untraced probe 6 and dead probe 7 must not be inserted into hashTable");
+
+        // Also test probeMakeHashOrdered on the exact same seeded probes.
+        uploadSeededProbes();
+        {
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {5u, 100u, 8u, 0u};
+          struct PushHash  { uint32_t frameId, offPeriod, perProbe, maxProbes; } pushHash = {5u, 2u, 32u, MaxProbes};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+          }
+          device.submit(cmd).wait();
+          uploadSeededProbes();
+          cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushHash);
+            enc.setPipeline(shaders63.probeMakeHashOrdered);
+            enc.dispatchThreads(MaxProbes);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> actOrd(12u + 2u * MaxProbes, 0u);
+        device.readBytes(activeProbes, actOrd.data(), actOrd.size() * sizeof(uint32_t));
+        require(actOrd[4] == 2u && actOrd[5] == 1u && actOrd[6] == 1u && actOrd[7] == 2u,
+                "probeMakeHashOrdered relightNewCmd must match {2,1,1,2}");
+        require(actOrd[3] >= 2u && actOrd[3] <= 4u && actOrd[11] == actOrd[3] + 3u,
+                "probeMakeHashOrdered active counts must include seen/fresh probes and subset of offscreen probes");
+        require(actOrd[0] == GiOpt::relightWorkgroups(actOrd[3], 8u) && actOrd[8] == actOrd[11],
+                "probeMakeHashOrdered workgroup counts must match compacted probe counts");
+        std::vector<int32_t> freeOut(1u + 8u, 0);
+        device.readBytes(freeList, freeOut.data(), freeOut.size() * sizeof(int32_t));
+        for(uint32_t i = 0u; i < 7u; ++i)
+          require(uint32_t(freeOut[1u + i]) == 100u + i,
+                  "probeMakeHashOrdered must snapshot lastUse for all live probes");
+
+        // 3. Zero-probe indirect dispatch on all three GI-Lighting pipelines (probeRelight, probeRelightNew, probeLighting).
+        std::vector<uint8_t> zeroBuf(sizeof(ProbesHeader63) + sizeof(Probe63), 0);
+        auto* zHdr = reinterpret_cast<ProbesHeader63*>(zeroBuf.data());
+        zHdr->count    = 1u;
+        zHdr->newCount = 0u;
+        zHdr->frame    = 1u;
+        auto* zPr = reinterpret_cast<Probe63*>(zeroBuf.data() + sizeof(ProbesHeader63));
+        zPr[0].pNext = EmptySlot;
+        zPr[0].bits  = TracedBit; // offscreen sky probe at frameId=1, offPeriod=2 -> (1+0)%2 != 0 -> zero active probes
+        {
+          struct PushClear { uint32_t frame, expireAge, reserve, lightReset; } pushClear = {1u, 100u, 8u, 0u};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setBinding(7, requests);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushClear);
+            enc.setPipeline(shaders63.probeClear);
+            enc.dispatchThreads(64u);
+          }
+          device.submit(cmd).wait();
+        }
+        probesSsbo.update(zeroBuf.data(), 0, zeroBuf.size());
+        {
+          struct PushHash { uint32_t frameId, offPeriod, perProbe, maxProbes; } pushHash = {1u, 2u, 32u, MaxProbes};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, voteTable);
+            enc.setBinding(1, hashTable);
+            enc.setBinding(2, probesSsbo);
+            enc.setBinding(3, freeList);
+            enc.setBinding(5, newList);
+            enc.setBinding(6, voteTiles);
+            enc.setPipeline(shaders63.probeClearHash);
+            enc.dispatchThreads(HashLen);
+            enc.setBinding(8, activeProbes);
+            enc.setPushData(pushHash);
+            enc.setPipeline(shaders63.probeMakeHash);
+            enc.dispatchThreads(MaxProbes);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> zeroCmd(12u, 99u);
+        device.readBytes(activeProbes, zeroCmd.data(), zeroCmd.size() * sizeof(uint32_t));
+        for(uint32_t base : {0u, 4u, 8u})
+          require(zeroCmd[base + 0u] == 0u && zeroCmd[base + 1u] == 1u &&
+                  zeroCmd[base + 2u] == 1u && zeroCmd[base + 3u] == 0u,
+                  "zero-probe activeProbes header must be {0,1,1,0}");
+
+        // Execute dispatchIndirect(0 / 16 / 32) on probeRelight, probeRelightNew, probeLighting.
+        RtScene localRtScene;
+        SceneGlobals::UboGlobal uboZero {};
+        uboZero.exposure = 1.f;
+        const auto uboZeroSsbo = device.ssbo(&uboZero, sizeof(uboZero));
+        const std::vector<uint32_t> bvhDummy(64u, 0u);
+        const auto lightsBvh = device.ssbo(bvhDummy);
+
+        Tempest::Pixmap pDiff(16u, 16u, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap pNorm(16u, 16u, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap pRayT(16u, 16u, Tempest::TextureFormat::R16);
+        Tempest::Pixmap pSky (16u, 16u, Tempest::TextureFormat::RGBA16F);
+        std::memset(pDiff.data(), 0, pDiff.dataSize());
+        std::memset(pNorm.data(), 0, pNorm.dataSize());
+        std::memset(pRayT.data(), 0, pRayT.dataSize());
+        std::memset(pSky.data(),  0, pSky.dataSize());
+        const auto pDiffTex = device.texture(pDiff, false);
+        const auto pNormTex = device.texture(pNorm, false);
+        const auto pRayTTex = device.texture(pRayT, false);
+        const auto pSkyTex  = device.texture(pSky,  false);
+
+        auto pRadianceImg = device.image2d(Tempest::TextureFormat::R32U,    16u, 16u);
+        auto pLightingImg = device.image2d(Tempest::TextureFormat::RGBA16F, 64u, 2u);
+        const std::vector<uint16_t> sentinelIrr(64u * 2u * 4u, 0x3C00u); // 1.0f in FP16
+        Tempest::Pixmap sentinelIrrPm(64u, 2u, Tempest::TextureFormat::RGBA16F);
+        std::memcpy(sentinelIrrPm.data(), sentinelIrr.data(), sentinelIrr.size() * sizeof(uint16_t));
+        const auto sentinelIrrTex = device.texture(sentinelIrrPm, false);
+
+        struct PushLight63 {
+          float    alpha;
+          uint32_t frameId;
+          uint32_t relitPeriod;
+          uint32_t offPeriod;
+          float    hitRadius;
+          uint32_t maxRequests;
+          uint32_t activeDispatch;
+          uint32_t maxProbes;
+          } pushLight = {0.15f, 1u, 8u, 2u, 100.f, 64u, 1u, MaxProbes};
+
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            localRtScene.commit(enc, 0u);
+            enc.setBinding(0, pLightingImg);
+            enc.setBinding(1, sentinelIrrTex, Tempest::Sampler::nearest());
+            enc.setPipeline(shaders63.copyImg);
+            enc.dispatchThreads(64u, 2u);
+
+            enc.setPushData(pushLight);
+            enc.setBinding(0,  uboZeroSsbo);
+            enc.setBinding(2,  pDiffTex, Tempest::Sampler::nearest());
+            enc.setBinding(3,  pNormTex, Tempest::Sampler::nearest());
+            enc.setBinding(4,  pRayTTex, Tempest::Sampler::nearest());
+            enc.setBinding(5,  pSkyTex,  Tempest::Sampler::bilinear());
+            enc.setBinding(6,  localRtScene.tlas);
+            enc.setBinding(7,  Tempest::Sampler::bilinear());
+            enc.setBinding(8,  localRtScene.textures());
+            enc.setBinding(9,  localRtScene.vbo);
+            enc.setBinding(10, localRtScene.ibo);
+            enc.setBinding(11, localRtScene.rtDesc);
+            enc.setBinding(12, sentinelIrrTex, Tempest::Sampler::nearest());
+            enc.setBinding(13, hashTable);
+            enc.setBinding(14, probesSsbo);
+            enc.setBinding(15, lightsBvh);
+            enc.setBinding(16, pRadianceImg);
+            enc.setBinding(17, newList);
+            enc.setBinding(18, voteTable);
+            enc.setBinding(19, requests);
+            enc.setBinding(21, activeProbes);
+
+            enc.setPipeline(shaders63.probeRelight);
+            enc.dispatchIndirect(activeProbes, 0u);
+            enc.setPipeline(shaders63.probeRelightNew);
+            enc.dispatchIndirect(activeProbes, 16u);
+            enc.setBinding(1, pLightingImg);
+            enc.setPipeline(shaders63.probeLighting);
+            enc.dispatchIndirect(activeProbes, 32u);
+          }
+          device.submit(cmd).wait();
+        }
+        const auto irrAfterZero = device.readPixels(pLightingImg);
+        const auto* irrWords = reinterpret_cast<const uint16_t*>(irrAfterZero.data());
+        for(size_t i = 0u; i < 64u * 2u * 4u; ++i)
+          require(irrWords[i] == 0x3C00u,
+                  "zero-probe dispatchIndirect on probeRelight/New/Lighting must execute cleanly with zero writes");
+        std::cout << "GPU Stage 6.3b compaction + ordered + zero-probe indirect dispatch: OK\n";
+      }
+
+      // 4. Full Renderer::draw() RT-GI parity, teleport warmup, and 60 FPS day->night convergence when doRtScene is active.
+      if(Shaders::options().doRtScene && ::Settings::options().doGi != GiMethod::IrrC) {
+        const int savedTaa  = ::Settings::getI("INTERNAL", "taa");
+        const int savedSsao = ::Settings::getI("ENGINE",   "zCloudShadowScale");
+        const int64_t savedTime = services.game.time;
+        const bool giInitiallyActive =
+          (::Settings::options().doGi != GiMethod::None) &&
+          ((::Settings::options().doGi == GiMethod::Probes && Shaders::isGi1Supported()) ||
+           (::Settings::options().doGi == GiMethod::IrrC   && Shaders::isGi2Supported()));
+        bool giActive = giInitiallyActive;
+        auto setGiActive = [&](bool want) {
+          if(want != giActive) {
+            GameServices::inst().toggleGi();
+            giActive = want;
+            }
+          };
+
+        ::Settings::setI("INTERNAL", "taa", 0);
+        ::Settings::setI("ENGINE",   "zCloudShadowScale", 1);
+        setGiActive(true);
+
+        auto renderRtStep = [&](uint32_t dtMs) -> Tempest::Pixmap {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks += dtMs;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, view, camera);
+          }
+          device.submit(cmd).wait();
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          return pix;
+          };
+
+        auto meanLuma = [](const Tempest::Pixmap& p) -> double {
+          const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+          double sum = 0.0;
+          const size_t n = size_t(p.w()) * p.h();
+          for(size_t i = 0u; i < n; ++i)
+            sum += 0.2126 * double(d[i * 4u + 0u]) + 0.7152 * double(d[i * 4u + 1u]) + 0.0722 * double(d[i * 4u + 2u]);
+          return sum / double(std::max<size_t>(n, 1u));
+          };
+
+        // 4a. Steady-camera parity (Stage 6.3 ON vs legacy OFF, MAE <= 0.3/255).
+        auto runSteadyRt = [&](bool optOn) -> Tempest::Pixmap {
+          GiOpt::setAllocStrideOverride(optOn ? 2u : 1u);
+          GiOpt::setActiveDispatchOverride(optOn);
+          GiOpt::setStableRelitOverride(optOn);
+          camera.setPosition({0.f, 100.f, 400.f});
+          services.game.time = 12 * 3600 * 1000;
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          Tempest::Pixmap last;
+          for(int i = 0; i < 12; ++i)
+            last = renderRtStep(16u);
+          return last;
+          };
+        (void)runSteadyRt(true);
+        ::usleep(30000);
+        const auto rtOnImg  = runSteadyRt(true);
+        const auto rtOffImg = runSteadyRt(false);
+        int maxRtDiff = 0;
+        const double rtMae = imageMae(rtOnImg, rtOffImg, 0, 0, 256, 256, maxRtDiff);
+        std::cout << "GPU Stage 6.3 steady RT-GI parity: mae=" << rtMae << " (max=" << maxRtDiff << ")\n";
+        require(rtMae <= 0.3, "Stage 6.3 steady-camera RT-GI must match legacy within 0.3/255 MAE");
+
+        // 4b. Teleport warmup (>500 cm jump -> frame 1 matches stride=1).
+        (void)runSteadyRt(true);
+        camera.setPosition({0.f, 100.f, 950.f}); // +550 cm jump
+        const auto jumpOnImg = renderRtStep(16u);
+
+        GiOpt::setAllocStrideOverride(1u);
+        GiOpt::setActiveDispatchOverride(false);
+        GiOpt::setStableRelitOverride(false);
+        camera.setPosition({0.f, 100.f, 400.f});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 12; ++i)
+          (void)renderRtStep(16u);
+        camera.setPosition({0.f, 100.f, 950.f});
+        const auto jumpOffImg = renderRtStep(16u);
+        int maxJumpDiff = 0;
+        const double jumpMae = imageMae(jumpOnImg, jumpOffImg, 0, 0, 256, 256, maxJumpDiff);
+        std::cout << "GPU Stage 6.3 teleport warmup parity: mae=" << jumpMae << " (max=" << maxJumpDiff << ")\n";
+        require(jumpMae <= 0.3, "Stage 6.3 teleport warmup frame 1 must match full-res stride=1 within 0.3/255 MAE");
+
+        // 4c. 60 FPS (dt = 16.67 ms) sunset->night convergence without lightReset (step < 10 min, <= 1.1 s = 66 frames).
+        GiOpt::setAllocStrideOverride(2u);
+        GiOpt::setActiveDispatchOverride(true);
+        GiOpt::setStableRelitOverride(true);
+        camera.setPosition({0.f, 100.f, 400.f});
+        constexpr int64_t NightTimeMs = 20 * 3600 * 1000 + 10 * 60 * 1000;
+        services.game.time = NightTimeMs;
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 72; ++i)
+          (void)renderRtStep((i % 3 == 0) ? 16u : 17u);
+        const double steadyNightLuma = meanLuma(renderRtStep(17u));
+
+        services.game.time = 19 * 3600 * 1000 + 52 * 60 * 1000; // before sunset (18 min before NightTimeMs)
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 24; ++i)
+          (void)renderRtStep((i % 3 == 0) ? 16u : 17u);
+        // Step two gradual 9-minute increments (< giDayJump = 10 min) to reach NightTimeMs without lightReset,
+        // then step 66 frames (1.1 s at 60 FPS).
+        services.game.time += 9 * 60 * 1000;
+        (void)renderRtStep(17u);
+        services.game.time = NightTimeMs;
+        double convLuma = 0.0;
+        for(int i = 0; i < 66; ++i)
+          convLuma = meanLuma(renderRtStep((i % 3 == 0) ? 16u : 17u));
+        const double relErr = std::abs(convLuma - steadyNightLuma) / std::max(steadyNightLuma, 1.0);
+        std::cout << "GPU Stage 6.3 60 FPS night convergence: conv=" << convLuma
+                  << " steady=" << steadyNightLuma << " relErr=" << relErr << "\n";
+        require(relErr <= 0.10, "Stage 6.3 60 FPS convergence must settle within 10% of steady night by 1.1 s");
+
+        GiOpt::setAllocStrideOverride(std::nullopt);
+        GiOpt::setActiveDispatchOverride(std::nullopt);
+        GiOpt::setStableRelitOverride(std::nullopt);
+        setGiActive(giInitiallyActive);
+        services.game.time = savedTime;
+        ::Settings::setI("ENGINE",   "zCloudShadowScale", savedSsao);
+        ::Settings::setI("INTERNAL", "taa", savedTaa);
+        renderer.onWorldChanged();
+        device.waitIdle();
+        }
+    }
+
+    // Stage 6.4 GPU contracts:
+    //   6.4a Half-res water & PBR reflections parity (0 NaN/Inf, 0 shoreline/non-reflective bleed, MAE <= 0.5/255)
+    //   6.4b VSM empty skip (dirty==0 -> indirect X==0 + 0-group dispatchIndirect on Metal/Vulkan, dirty>0 -> non-zero)
+    //   6.4c Update globals batching (copy_globals.comp vs 5x copyBuf + visClear odd count -> 0-bit bitwise parity)
+    {
+      auto& shaders64 = Shaders::inst();
+      auto fp16ToFloat64 = [](uint16_t h) -> float {
+        const uint32_t sign = (uint32_t(h & 0x8000u)) << 16u;
+        const uint32_t exp  = (h >> 10u) & 0x1Fu;
+        const uint32_t mant = h & 0x3FFu;
+        uint32_t f = 0;
+        if(exp == 0u) {
+          if(mant == 0u) {
+            f = sign;
+            } else {
+            uint32_t e = 127u - 14u;
+            uint32_t m = mant;
+            while((m & 0x400u) == 0u) {
+              m <<= 1u;
+              --e;
+              }
+            m &= 0x3FFu;
+            f = sign | (e << 23u) | (m << 13u);
+            }
+          } else if(exp == 31u) {
+          f = sign | 0x7F800000u | (mant << 13u);
+          } else {
+          f = sign | ((exp + 127u - 15u) << 23u) | (mant << 13u);
+          }
+        float out = 0.f;
+        std::memcpy(&out, &f, sizeof(out));
+        return out;
+        };
+      auto fp16FromFloat64 = [](float v) -> uint16_t {
+        uint32_t f = 0;
+        std::memcpy(&f, &v, sizeof(f));
+        const uint32_t sign = (f >> 16u) & 0x8000u;
+        const int32_t  exp  = int32_t((f >> 23u) & 0xFFu) - 127 + 15;
+        const uint32_t mant = f & 0x7FFFFFu;
+        if((f & 0x7FFFFFFFu) == 0u)
+          return uint16_t(sign);
+        if(exp >= 31)
+          return uint16_t(sign | 0x7C00u);
+        if(exp <= 0) {
+          if(exp < -10)
+            return uint16_t(sign);
+          const uint32_t m = (mant | 0x800000u) >> uint32_t(14 - exp);
+          return uint16_t(sign | (m & 0x3FFu));
+          }
+        return uint16_t(sign | (uint32_t(exp) << 10u) | (mant >> 13u));
+        };
+      auto fp16IsFinite64 = [](uint16_t h) -> bool {
+        return (h & 0x7C00u) != 0x7C00u;
+        };
+      auto encodeOctaNormal64 = [](Tempest::Vec3 n) -> uint32_t {
+        const float l1 = std::abs(n.x) + std::abs(n.y) + std::abs(n.z);
+        if(l1 > 0.f) {
+          n.x /= l1;
+          n.y /= l1;
+          n.z /= l1;
+          }
+        if(n.z < 0.f) {
+          const float ox = (1.f - std::abs(n.y)) * (n.x >= 0.f ? 1.f : -1.f);
+          const float oy = (1.f - std::abs(n.x)) * (n.y >= 0.f ? 1.f : -1.f);
+          n.x = ox;
+          n.y = oy;
+          }
+        auto packSnorm16 = [](float v) -> uint32_t {
+          const float c = std::clamp(v, -1.f, 1.f);
+          const int32_t iv = int32_t(std::lround(c * 32767.f));
+          return uint32_t(int16_t(iv)) & 0xFFFFu;
+          };
+        return packSnorm16(n.x) | (packSnorm16(n.y) << 16u);
+        };
+
+      // 6.4a Half-res water & PBR surface reflections parity (odd 65x33 -> 33x17, TAA=0).
+      {
+        require(!shaders64.waterReflectionHalf.isEmpty() && !shaders64.waterReflection.isEmpty() &&
+                !shaders64.waterReflectionSSRHalf.isEmpty() && !shaders64.waterReflectionTaa.isEmpty() &&
+                !shaders64.waterReflectionDown.isEmpty() && !shaders64.waterReflectionApply.isEmpty(),
+                "Stage 6.4a water reflection half-res shaders must compile under both MS=1 and MS=0");
+
+        constexpr uint32_t W = 65u, H = 33u;
+        const auto hs = Reflections::halfResolution(W, H);
+        require(hs.w == 33u && hs.h == 17u, "65x33 half-res reflection buffer must be 33x17");
+
+        Camera cam64;
+        cam64.setViewport(W, H);
+        cam64.setPosition({0.f, 200.f, 0.f});
+        cam64.setAngles({25.f, -90.f});
+
+        SceneGlobals::UboGlobal uboCpu {};
+        uboCpu.view              = cam64.view();
+        uboCpu.project           = cam64.projective();
+        uboCpu.projectInv        = uboCpu.project;
+        uboCpu.projectInv.inverse();
+        uboCpu.viewProject       = cam64.viewProj();
+        uboCpu.viewProjectInv    = uboCpu.viewProject;
+        uboCpu.viewProjectInv.inverse();
+        uboCpu.viewProjectLwcInv = uboCpu.viewProjectInv;
+        uboCpu.camPos            = cam64.originLwc();
+        const float zN           = cam64.zNear();
+        const float zF           = cam64.zFar();
+        uboCpu.clipInfo          = {zN * zF, zN - zF, zF};
+        uboCpu.screenRes         = {int32_t(W), int32_t(H)};
+        uboCpu.screenResInv      = {1.f / float(W), 1.f / float(H)};
+        uboCpu.sunDir            = {0.f, 0.6f, 0.8f};
+        uboCpu.GSunIntensity     = 1.f;
+        uboCpu.exposure          = 1.f;
+        uboCpu.taaFrame          = 0u; // deterministic TAA=0
+        const auto uboScene      = device.ssbo(&uboCpu, sizeof(uboCpu));
+
+        // Synthetic 65x33 G-buffer with odd shoreline edges (x=39, y=17) inside 2x2 blocks:
+        //   Water: x < 40 || y >= 17 (gbufDiffuse.a = 8/255 = WaterBit, norm = (0,1,0))
+        //   Land:  x >= 40 && y < 17 (gbufDiffuse.a = 0, norm = (0,1,0))
+        Tempest::Pixmap diffWaterPm(W, H, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap normPm(W, H, Tempest::TextureFormat::R32U);
+        Tempest::Pixmap depthPm(W, H, Tempest::TextureFormat::R32F);
+        Tempest::Pixmap sceneOpqPm(W, H, Tempest::TextureFormat::RGBA16F);
+        Tempest::Pixmap motionPm(W, H, Tempest::TextureFormat::RG16F);
+        Tempest::Pixmap aoPm(W, H, Tempest::TextureFormat::RGBA8);
+        Tempest::Pixmap skyPm(16u, 16u, Tempest::TextureFormat::RGBA16F);
+        Tempest::Pixmap irrPm(16u, 16u, Tempest::TextureFormat::RGBA16F);
+
+        auto* dwPx   = static_cast<uint8_t*>(diffWaterPm.data());
+        auto* nPx    = static_cast<uint32_t*>(normPm.data());
+        auto* zPx    = static_cast<float*>(depthPm.data());
+        auto* opqPx  = static_cast<uint16_t*>(sceneOpqPm.data());
+        auto* motPx  = static_cast<uint16_t*>(motionPm.data());
+        auto* skyPx  = static_cast<uint16_t*>(skyPm.data());
+        auto* irrPx  = static_cast<uint16_t*>(irrPm.data());
+        std::memset(aoPm.data(), 255, aoPm.dataSize());
+
+        const uint32_t normUp = encodeOctaNormal64({0.f, 1.f, 0.f});
+        auto isWaterPx = [](uint32_t x, uint32_t y) { return x < 40u || y >= 17u; };
+        for(uint32_t y = 0u; y < H; ++y) {
+          for(uint32_t x = 0u; x < W; ++x) {
+            const size_t i  = size_t(y) * W + x;
+            const size_t o4 = i * 4u;
+            const bool water = isWaterPx(x, y);
+            dwPx[o4 + 0] = water ? 70u : 190u;
+            dwPx[o4 + 1] = water ? 95u : 110u;
+            dwPx[o4 + 2] = water ? 120u : 75u;
+            dwPx[o4 + 3] = water ? 8u : 0u; // bit 3 = isGBufWater
+            nPx[i]       = normUp;
+            zPx[i]       = water ? 0.85f : 0.70f;
+            opqPx[o4 + 0] = fp16FromFloat64(0.15f);
+            opqPx[o4 + 1] = fp16FromFloat64(0.20f);
+            opqPx[o4 + 2] = fp16FromFloat64(0.25f);
+            opqPx[o4 + 3] = fp16FromFloat64(1.0f);
+            motPx[i * 2u + 0] = 0u;
+            motPx[i * 2u + 1] = 0u;
+            }
+          }
+        for(uint32_t y = 0u; y < 16u; ++y) {
+          for(uint32_t x = 0u; x < 16u; ++x) {
+            const size_t o4 = (size_t(y) * 16u + x) * 4u;
+            skyPx[o4 + 0] = fp16FromFloat64(0.22f + 0.08f * (float(x) / 15.f));
+            skyPx[o4 + 1] = fp16FromFloat64(0.42f + 0.12f * (float(y) / 15.f));
+            skyPx[o4 + 2] = fp16FromFloat64(0.80f);
+            skyPx[o4 + 3] = fp16FromFloat64(1.0f);
+            irrPx[o4 + 0] = fp16FromFloat64(0.20f);
+            irrPx[o4 + 1] = fp16FromFloat64(0.30f);
+            irrPx[o4 + 2] = fp16FromFloat64(0.50f);
+            irrPx[o4 + 3] = fp16FromFloat64(1.0f);
+            }
+          }
+
+        const auto gDiffWaterTex = device.texture(diffWaterPm, false);
+        const auto gNormTex      = device.texture(normPm,      false);
+        const auto gDepthTex     = device.texture(depthPm,     false);
+        const auto sceneOpqTex   = device.texture(sceneOpqPm,  false);
+        const auto gMotionTex    = device.texture(motionPm,    false);
+        const auto aoTex         = device.texture(aoPm,        false);
+        const auto skyTex        = device.texture(skyPm,       false);
+        const auto irrTex        = device.texture(irrPm,       false);
+        const auto nearestClamp  = Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge);
+        const auto bilinearClamp = Tempest::Sampler::bilinear(Tempest::ClampMode::ClampToEdge);
+
+        struct TaaPush64 {
+          Tempest::Matrix4x4 reproject;
+          uint32_t           reset     = 0;
+          float              maxWeight = 16.f;
+          } taaPush;
+
+        const Tempest::Vec4 sentinel(0.125f, 0.25f, 0.375f, 1.0f);
+
+        auto runWaterMode = [&](bool halfOn) -> Tempest::Pixmap {
+          auto rawAtt  = device.attachment(Tempest::TextureFormat::RGBA16F, halfOn ? hs.w : W, halfOn ? hs.h : H);
+          auto hist0   = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+          auto hist1   = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+          auto mip1    = device.attachment(Tempest::TextureFormat::RGBA16F, std::max(W / 2u, 1u), std::max(H / 2u, 1u));
+          auto mip2    = device.attachment(Tempest::TextureFormat::RGBA16F, std::max(W / 4u, 1u), std::max(H / 4u, 1u));
+          auto outAtt  = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+
+          uint32_t cur = 0u;
+          const Tempest::Size rawSz(int(halfOn ? hs.w : W), int(halfOn ? hs.h : H));
+          const Tempest::Size fullSz{int(W), int(H)};
+          for(uint32_t f = 0u; f < 8u; ++f) {
+            const uint32_t phase = f & 3u;
+            Reflections::Push rPush{};
+            rPush.flags = halfOn ? ((phase & 3u) << Reflections::FlagHalfResPhaseShift) : 0u;
+
+            taaPush.reproject = Tempest::Matrix4x4::mkIdentity();
+            taaPush.reset     = (f == 0u ? 1u : 0u) | (halfOn ? (2u | ((phase & 3u) << 2u)) : 0u);
+
+            auto& nextHist = (cur == 0u) ? hist0 : hist1;
+            auto& prevHist = (cur == 0u) ? hist1 : hist0;
+
+            auto cmd = device.commandBuffer();
+            {
+              auto enc = cmd.startEncoding(device);
+              enc.setFramebuffer({{rawAtt, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+              enc.setBinding(0,  uboScene);
+              enc.setBinding(1,  sceneOpqTex,   bilinearClamp);
+              enc.setBinding(2,  gDiffWaterTex, nearestClamp);
+              enc.setBinding(3,  gNormTex,      nearestClamp);
+              enc.setBinding(4,  gDepthTex,     nearestClamp);
+              enc.setBinding(5,  gDepthTex,     nearestClamp);
+              enc.setBinding(12, skyTex,        bilinearClamp);
+              if(halfOn)
+                enc.setPushData(rPush);
+              enc.setPipeline(halfOn ? shaders64.waterReflectionHalf : shaders64.waterReflection);
+              if(Shaders::options().doMeshShading)
+                enc.dispatchMeshThreads(rawSz);
+              else
+                enc.draw(nullptr, 0u, 3u);
+
+              enc.setFramebuffer({{nextHist, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+              enc.setPushData(taaPush);
+              enc.setBinding(0, uboScene);
+              enc.setBinding(1, rawAtt,        nearestClamp);
+              enc.setBinding(2, gDiffWaterTex, nearestClamp);
+              enc.setBinding(3, prevHist,      bilinearClamp);
+              enc.setBinding(4, gDepthTex,     nearestClamp);
+              enc.setPipeline(shaders64.waterReflectionTaa);
+              if(Shaders::options().doMeshShading)
+                enc.dispatchMeshThreads(fullSz);
+              else
+                enc.draw(nullptr, 0u, 3u);
+
+              if(f == 7u) {
+                enc.setFramebuffer({{mip1, Tempest::Discard, Tempest::Preserve}});
+                enc.setBinding(0, nextHist, nearestClamp);
+                enc.setPipeline(shaders64.waterReflectionDown);
+                enc.draw(nullptr, 0u, 3u);
+
+                enc.setFramebuffer({{mip2, Tempest::Discard, Tempest::Preserve}});
+                enc.setBinding(0, mip1, nearestClamp);
+                enc.setPipeline(shaders64.waterReflectionDown);
+                enc.draw(nullptr, 0u, 3u);
+
+                enc.setFramebuffer({{outAtt, sentinel, Tempest::Preserve}});
+                enc.setBinding(0, uboScene);
+                enc.setBinding(1, nextHist,      bilinearClamp);
+                enc.setBinding(2, gDiffWaterTex, nearestClamp);
+                enc.setBinding(3, gNormTex,      nearestClamp);
+                enc.setBinding(4, gDepthTex,     nearestClamp);
+                enc.setBinding(5, rawAtt,        nearestClamp);
+                enc.setBinding(6, mip1,          bilinearClamp);
+                enc.setBinding(7, mip2,          bilinearClamp);
+                enc.setPipeline(shaders64.waterReflectionApply);
+                if(Shaders::options().doMeshShading)
+                  enc.dispatchMeshThreads(fullSz);
+                else
+                  enc.draw(nullptr, 0u, 3u);
+                }
+            }
+            device.submit(cmd).wait();
+            cur ^= 1u;
+            }
+          return device.readPixels(outAtt);
+          };
+
+        const auto wHalf = runWaterMode(true);
+        const auto wFull = runWaterMode(false);
+        const auto* whd  = static_cast<const uint16_t*>(wHalf.data());
+        const auto* wfd  = static_cast<const uint16_t*>(wFull.data());
+        double wMaeSum = 0.0, wMaxErr = 0.0;
+        size_t wCnt = 0u;
+        for(uint32_t y = 0u; y < H; ++y) {
+          for(uint32_t x = 0u; x < W; ++x) {
+            const size_t o = (size_t(y) * W + x) * 4u;
+            float hf[4] = {}, ff[4] = {};
+            for(size_t c = 0u; c < 4u; ++c) {
+              require(fp16IsFinite64(whd[o + c]) && fp16IsFinite64(wfd[o + c]),
+                      "Stage 6.4a water reflections must contain zero NaN/Inf");
+              hf[c] = fp16ToFloat64(whd[o + c]);
+              ff[c] = fp16ToFloat64(wfd[o + c]);
+              }
+            if(!isWaterPx(x, y)) {
+              require(std::abs(hf[0] - sentinel.x) < 1e-3f &&
+                      std::abs(hf[1] - sentinel.y) < 1e-3f &&
+                      std::abs(hf[2] - sentinel.z) < 1e-3f,
+                      "Stage 6.4a half-res water reflections must not bleed onto non-water shoreline pixels");
+              } else {
+              for(size_t c = 0u; c < 3u; ++c) {
+                const double e = std::abs(double(hf[c]) - double(ff[c]));
+                wMaeSum += e;
+                wMaxErr = std::max(wMaxErr, e);
+                ++wCnt;
+                }
+              }
+            }
+          }
+        const double wMae = wCnt > 0u ? (wMaeSum / double(wCnt)) : 0.0;
+        std::cout << "GPU Stage 6.4a water reflections half-res parity (65x33 -> 33x17): mae="
+                  << (wMae * 255.0) << "/255 (max=" << (wMaxErr * 255.0) << "/255)\n";
+        require(wMae <= 0.5 / 255.0,
+                "Stage 6.4a half-res water reflections must converge within 0.5/255 MAE of full-res");
+
+        // Also verify PBR SurfaceRefl half-res (roughness=0.05 mirror & roughness=0.25 glossy + non-reflective mask).
+        const auto& devProps = device.properties();
+        if(!shaders64.surfaceReflectionRTNoGiHalf.isEmpty() ||
+           (devProps.raytracing.rayQuery && devProps.descriptors.nonUniformIndexing)) {
+          auto makeReflPso = [&](const char* fsName, const char* msName, bool additive) {
+            Tempest::RenderState st;
+            st.setZTestMode(Tempest::RenderState::ZTestMode::LEqual);
+            st.setZWriteEnabled(false);
+            if(additive) {
+              st.setBlendSource(Tempest::RenderState::BlendMode::One);
+              st.setBlendDest  (Tempest::RenderState::BlendMode::One);
+              }
+            auto fsh = GothicShader::get(fsName);
+            require(fsh.data != nullptr && fsh.len > 0, fsName);
+            auto fs = device.shader(fsh.data, fsh.len);
+            if(Shaders::options().doMeshShading) {
+              auto msh = GothicShader::get(msName);
+              require(msh.data != nullptr && msh.len > 0, msName);
+              return device.pipeline(st, Tempest::Shader(), device.shader(msh.data, msh.len), fs);
+              }
+            auto vsh = GothicShader::get("triangle.vert.sprv");
+            require(vsh.data != nullptr && vsh.len > 0, "triangle.vert.sprv");
+            return device.pipeline(Tempest::Triangles, st, device.shader(vsh.data, vsh.len), fs);
+            };
+          Tempest::RenderPipeline ownHalf, ownFull, ownTaa, ownApply;
+          const Tempest::RenderPipeline* pHalf  = &shaders64.surfaceReflectionRTNoGiHalf;
+          const Tempest::RenderPipeline* pFull  = &shaders64.surfaceReflectionRTNoGi;
+          const Tempest::RenderPipeline* pTaa   = &shaders64.surfaceReflectionTaa;
+          const Tempest::RenderPipeline* pApply = &shaders64.surfaceReflectionApply;
+          if(pHalf->isEmpty()) {
+            ownHalf  = makeReflPso("surface_reflection_rt_nogi_half.frag.sprv", "surface_reflection_half.mesh.sprv", false);
+            ownFull  = makeReflPso("surface_reflection_rt_nogi.frag.sprv",      "surface_reflection.mesh.sprv",      false);
+            ownTaa   = makeReflPso("surface_reflection_taa.frag.sprv",          "surface_reflection.mesh.sprv",      false);
+            ownApply = makeReflPso("surface_reflection_apply.frag.sprv",        "surface_reflection.mesh.sprv",      true);
+            pHalf  = &ownHalf;
+            pFull  = &ownFull;
+            pTaa   = &ownTaa;
+            pApply = &ownApply;
+            }
+
+          Tempest::Pixmap diffSurfPm(W, H, Tempest::TextureFormat::RGBA8);
+          Tempest::Pixmap ormSurfPm(W, H, Tempest::TextureFormat::RGBA8);
+          Tempest::Pixmap depthSurfPm(W, H, Tempest::TextureFormat::R32F);
+          auto* dsPx = static_cast<uint8_t*>(diffSurfPm.data());
+          auto* osPx = static_cast<uint8_t*>(ormSurfPm.data());
+          auto* zsPx = static_cast<float*>(depthSurfPm.data());
+          auto surfClass = [](uint32_t x) -> int {
+            if(x < 21u) return 0; // mirror (r = 0.05)
+            if(x < 43u) return 1; // glossy (r = 0.25)
+            return 2;             // non-reflective matte / sky
+            };
+          for(uint32_t y = 0u; y < H; ++y) {
+            for(uint32_t x = 0u; x < W; ++x) {
+              const size_t i  = size_t(y) * W + x;
+              const size_t o4 = i * 4u;
+              const int cls   = surfClass(x);
+              dsPx[o4 + 0] = 200u; dsPx[o4 + 1] = 200u; dsPx[o4 + 2] = 200u; dsPx[o4 + 3] = 0u;
+              osPx[o4 + 0] = 255u;
+              osPx[o4 + 1] = (cls == 0) ? 13u : ((cls == 1) ? 64u : 242u); // r=0.05, 0.25, 0.95
+              osPx[o4 + 2] = (cls < 2) ? 255u : 0u;                         // metallic=1 vs 0
+              osPx[o4 + 3] = 255u;                                          // own material
+              zsPx[i]      = (x >= 55u) ? 1.0f : 0.85f;
+              }
+            }
+          const auto gDiffSurfTex  = device.texture(diffSurfPm,  false);
+          const auto gOrmSurfTex   = device.texture(ormSurfPm,   false);
+          const auto gDepthSurfTex = device.texture(depthSurfPm, false);
+
+          RtScene localRtScene;
+          {
+            auto initCmd = device.commandBuffer();
+            {
+              auto enc = initCmd.startEncoding(device);
+              enc.setFramebuffer({});
+              localRtScene.commit(enc, 0u);
+            }
+            device.submit(initCmd).wait();
+          }
+
+          auto runSurfMode = [&](bool halfOn) -> Tempest::Pixmap {
+            auto rawAtt = device.attachment(Tempest::TextureFormat::RGBA16F, halfOn ? hs.w : W, halfOn ? hs.h : H);
+            auto hist0  = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+            auto hist1  = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+            auto outAtt = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+
+            uint32_t cur = 0u;
+            const Tempest::Size rawSz(int(halfOn ? hs.w : W), int(halfOn ? hs.h : H));
+            const Tempest::Size fullSz{int(W), int(H)};
+            for(uint32_t f = 0u; f < 8u; ++f) {
+              const uint32_t phase = f & 3u;
+              Reflections::Push rPush{};
+              rPush.flags = halfOn ? ((phase & 3u) << Reflections::FlagHalfResPhaseShift) : 0u;
+              taaPush.reproject = Tempest::Matrix4x4::mkIdentity();
+              taaPush.reset     = (f == 0u ? 1u : 0u) | (halfOn ? (2u | ((phase & 3u) << 2u)) : 0u);
+
+              auto& nextHist = (cur == 0u) ? hist0 : hist1;
+              auto& prevHist = (cur == 0u) ? hist1 : hist0;
+
+              auto cmd = device.commandBuffer();
+              {
+                auto enc = cmd.startEncoding(device);
+                enc.setFramebuffer({{rawAtt, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+                enc.setPushData(rPush);
+                enc.setBinding(0,  uboScene);
+                enc.setBinding(1,  sceneOpqTex,   bilinearClamp);
+                enc.setBinding(2,  gDiffSurfTex,  nearestClamp);
+                enc.setBinding(3,  gOrmSurfTex,   nearestClamp);
+                enc.setBinding(4,  gNormTex,      nearestClamp);
+                enc.setBinding(5,  gDepthSurfTex, nearestClamp);
+                enc.setBinding(6,  localRtScene.tlas);
+                enc.setBinding(7,  Tempest::Sampler::bilinear());
+                enc.setBinding(8,  localRtScene.textures());
+                enc.setBinding(9,  localRtScene.vbo);
+                enc.setBinding(10, localRtScene.ibo);
+                enc.setBinding(11, localRtScene.rtDesc);
+                enc.setBinding(12, skyTex,        bilinearClamp);
+                enc.setBinding(13, irrTex);
+                enc.setBinding(18, gDepthSurfTex, nearestClamp);
+                enc.setPipeline(*(halfOn ? pHalf : pFull));
+                if(Shaders::options().doMeshShading)
+                  enc.dispatchMeshThreads(rawSz);
+                else
+                  enc.draw(nullptr, 0u, 3u);
+
+                enc.setFramebuffer({{nextHist, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+                enc.setPushData(taaPush);
+                enc.setBinding(0, uboScene);
+                enc.setBinding(1, rawAtt,        nearestClamp);
+                enc.setBinding(2, gDiffSurfTex,  nearestClamp);
+                enc.setBinding(3, gOrmSurfTex,   nearestClamp);
+                enc.setBinding(4, gNormTex,      nearestClamp);
+                enc.setBinding(5, gDepthSurfTex, nearestClamp);
+                enc.setBinding(6, prevHist,      bilinearClamp);
+                enc.setBinding(7, gMotionTex,    nearestClamp);
+                enc.setPipeline(*pTaa);
+                if(Shaders::options().doMeshShading)
+                  enc.dispatchMeshThreads(fullSz);
+                else
+                  enc.draw(nullptr, 0u, 3u);
+
+                if(f == 7u) {
+                  enc.setFramebuffer({{outAtt, sentinel, Tempest::Preserve}});
+                  enc.setBinding(0, uboScene);
+                  enc.setBinding(1, nextHist,      nearestClamp);
+                  enc.setBinding(2, gDiffSurfTex,  nearestClamp);
+                  enc.setBinding(3, gOrmSurfTex,   nearestClamp);
+                  enc.setBinding(4, gNormTex,      nearestClamp);
+                  enc.setBinding(5, gDepthSurfTex, nearestClamp);
+                  enc.setBinding(6, aoTex,         nearestClamp);
+                  enc.setPipeline(*pApply);
+                  if(Shaders::options().doMeshShading)
+                    enc.dispatchMeshThreads(fullSz);
+                  else
+                    enc.draw(nullptr, 0u, 3u);
+                  }
+              }
+              device.submit(cmd).wait();
+              cur ^= 1u;
+              }
+            return device.readPixels(outAtt);
+            };
+
+          const auto sHalf = runSurfMode(true);
+          const auto sFull = runSurfMode(false);
+          const auto* shd  = static_cast<const uint16_t*>(sHalf.data());
+          const auto* sfd  = static_cast<const uint16_t*>(sFull.data());
+          double sMaeSum = 0.0, sMaxErr = 0.0;
+          size_t sCnt = 0u;
+          for(uint32_t y = 0u; y < H; ++y) {
+            for(uint32_t x = 0u; x < W; ++x) {
+              const size_t o = (size_t(y) * W + x) * 4u;
+              float hf[4] = {}, ff[4] = {};
+              for(size_t c = 0u; c < 4u; ++c) {
+                require(fp16IsFinite64(shd[o + c]) && fp16IsFinite64(sfd[o + c]),
+                        "Stage 6.4a surface reflections must contain zero NaN/Inf");
+                hf[c] = fp16ToFloat64(shd[o + c]);
+                ff[c] = fp16ToFloat64(sfd[o + c]);
+                }
+              if(surfClass(x) == 2) {
+                require(std::abs(hf[0] - sentinel.x) < 1e-3f &&
+                        std::abs(hf[1] - sentinel.y) < 1e-3f &&
+                        std::abs(hf[2] - sentinel.z) < 1e-3f,
+                        "Stage 6.4a half-res surface reflections must not bleed onto non-reflective/sky pixels");
+                } else {
+                for(size_t c = 0u; c < 3u; ++c) {
+                  const double e = std::abs(double(hf[c]) - double(ff[c]));
+                  sMaeSum += e;
+                  sMaxErr = std::max(sMaxErr, e);
+                  ++sCnt;
+                  }
+                }
+              }
+            }
+          const double sMae = sCnt > 0u ? (sMaeSum / double(sCnt)) : 0.0;
+          std::cout << "GPU Stage 6.4a PBR surface reflections half-res parity (r=0.05 & r=0.25): mae="
+                    << (sMae * 255.0) << "/255 (max=" << (sMaxErr * 255.0) << "/255)\n";
+          require(sMae <= 0.5 / 255.0,
+                  "Stage 6.4a half-res PBR surface reflections must converge within 0.5/255 MAE of full-res");
+          }
+      }
+
+      // 6.4b VSM Empty Skip GPU Contract (vsmClear -> vsmCacheSync -> vsmOmniCacheSync + 0-group dispatchIndirect).
+      if(Shaders::isVsmSupported()) {
+        require(!shaders64.vsmClear.isEmpty() && !shaders64.vsmCacheSync.isEmpty() &&
+                !shaders64.vsmOmniCacheSync.isEmpty() && !shaders64.vsmVisibilityPass.isEmpty() &&
+                !shaders64.vsmCullMeshlets.isEmpty() && !shaders64.clusterPageCullVsm.isEmpty(),
+                "Stage 6.4b VSM compute pipelines must compile cleanly");
+
+        const size_t rawVsmBytes     = shaders64.vsmClear.sizeofBuffer(0, VsmCache::MaxPhysicalPages);
+        const size_t alignedVsmBytes = (rawVsmBytes + 15u) & ~size_t(15u);
+        const uint32_t dirtyVec4     = uint32_t(alignedVsmBytes / 16u);
+
+        auto pageTbl       = device.image3d(Tempest::TextureFormat::R32U, VsmCache::TableDim, VsmCache::TableDim, VsmCache::TableMips);
+        auto pageTblDepth  = device.image3d(Tempest::TextureFormat::R32U, VsmCache::TableDim, VsmCache::TableDim, VsmCache::TableMips);
+        auto dbgImg        = device.image2d(Tempest::TextureFormat::R32U, 1u, 1u);
+        auto pageList      = device.ssbo(Tempest::Uninitialized, alignedVsmBytes);
+        auto dirtyPageList = device.ssbo(Tempest::Uninitialized, alignedVsmBytes);
+
+        const std::vector<uint32_t> tagZeros(size_t(VsmCache::ToroidalCells) * 4u, 0u);
+        auto cacheTags     = device.ssbo(tagZeros);
+        const std::array<uint32_t, 2> allocZeros = {0u, 0u};
+        auto cacheAlloc    = device.ssbo(allocZeros.data(), sizeof(allocZeros));
+
+        const uint32_t cacheZeroData[VsmCache::CacheDrawWords] = {
+          6u, 0u, 0u, 0u,
+          0u, 1u, 1u, 0u,
+          0u, 0u, 0u, 0u,
+          0u, 0u, 0u, 0u,
+          0u, 1u, 1u, 0u,
+          0u, 1u, 1u, 0u,
+          0u, 1u, 1u, 0u,
+          };
+        auto cacheDrawZero = device.ssbo(cacheZeroData, sizeof(cacheZeroData));
+        auto cacheDraw     = device.ssbo(Tempest::Uninitialized, sizeof(cacheZeroData));
+
+        auto dirtySlots      = device.ssbo(Tempest::Uninitialized, size_t(VsmCache::MaxPhysicalPages) * sizeof(uint32_t));
+        const std::vector<uint32_t> tileUnused(VsmCache::MaxPhysicalPages, 0xFFFFFFFFu);
+        auto frameTileStatic = device.ssbo(tileUnused);
+        const std::vector<uint32_t> genZeros(VsmCache::MaxPhysicalPages, 0u);
+        auto staticTileGen   = device.ssbo(genZeros);
+
+        const std::vector<uint32_t> omniFaceInit(6u, 0xFFFFFFFFu);
+        auto omniFaceSlot    = device.ssbo(omniFaceInit);
+        const std::vector<uint32_t> omniMetaInit(size_t(VsmCache::OmniTotalSlots) * 4u, 0u);
+        auto omniCacheMeta   = device.ssbo(omniMetaInit);
+        std::vector<uint32_t> lightEpochsCpu(4u, 0u);
+        auto lightEpochs     = device.ssbo(lightEpochsCpu);
+
+        SceneGlobals::UboGlobal uboVsmCpu {};
+        const auto uboVsm    = device.ssbo(&uboVsmCpu, sizeof(uboVsmCpu));
+        const std::vector<uint32_t> dummyData(1024u, 0u);
+        const auto dummySsbo = device.ssbo(dummyData);
+
+        struct OmniSyncPush64 {
+          uint32_t omniWorldEpoch, frameNo, omniCacheOn, lightsTotal;
+          uint32_t visGroupsX, visGroupsY, cullGroupsX, pagedGroupsX;
+          };
+
+        auto runVsmSync = [&](uint32_t sunEpoch, OmniSyncPush64 op, bool runClear) {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            if(runClear) {
+              enc.setBinding(0, pageList);
+              enc.setBinding(1, pageTbl);
+              enc.setBinding(2, pageTblDepth);
+              enc.setPipeline(shaders64.vsmClear);
+              enc.dispatchThreads(VsmCache::TableDim, VsmCache::TableDim, VsmCache::TableMips);
+              }
+            enc.setBinding(0, dirtyPageList);
+            enc.setPushData(&dirtyVec4, sizeof(dirtyVec4));
+            enc.setPipeline(shaders64.visClear);
+            enc.dispatchThreads(dirtyVec4);
+
+            enc.setBinding(0, cacheDraw);
+            enc.setBinding(1, cacheDrawZero);
+            enc.setPipeline(shaders64.copyBuf);
+            enc.dispatchThreads(VsmCache::CacheDrawWords);
+
+            struct SyncPush { uint32_t epoch, pad0, pad1, pad2; } sp = {sunEpoch, 0u, 0u, 0u};
+            enc.setBinding(0, uboVsm);
+            enc.setBinding(1, pageTbl);
+            enc.setBinding(2, cacheTags);
+            enc.setBinding(3, cacheAlloc);
+            enc.setBinding(4, cacheDraw);
+            enc.setBinding(5, dirtyPageList);
+            enc.setBinding(6, dirtySlots);
+            enc.setBinding(7, frameTileStatic);
+            enc.setBinding(8, staticTileGen);
+            enc.setPushData(sp);
+            enc.setPipeline(shaders64.vsmCacheSync);
+            enc.dispatchThreads(VsmCache::TableDim, VsmCache::TableDim, VsmCache::TableMips);
+
+            enc.setBinding(0, pageList);
+            enc.setBinding(1, dirtyPageList);
+            enc.setBinding(2, lightEpochs);
+            enc.setBinding(3, omniFaceSlot);
+            enc.setBinding(4, omniCacheMeta);
+            enc.setBinding(5, frameTileStatic);
+            enc.setBinding(6, staticTileGen);
+            enc.setBinding(7, cacheDraw);
+            enc.setBinding(8, dirtySlots);
+            enc.setPushData(op);
+            enc.setPipeline(shaders64.vsmOmniCacheSync);
+            enc.dispatch(1u);
+          }
+          device.submit(cmd).wait();
+          std::vector<uint32_t> out(VsmCache::CacheDrawWords, 99u);
+          device.readBytes(cacheDraw, out.data(), out.size() * sizeof(uint32_t));
+          return out;
+          };
+
+        // Case 1: Empty page table (dirty == 0) -> all indirect X counts == 0, Y=1, Z=1, plus 0-group dispatchIndirect!
+        const auto cdEmpty = runVsmSync(1u, {1u, 1u, 1u, 1u, 4u, 17u, 2048u, 9u}, true);
+        require(cdEmpty[8] == 0u && cdEmpty[9] == 0u,
+                "Stage 6.4b empty VSM sync must report dirty=0 and hasDirty=0");
+        require(cdEmpty[4]  == 0u && cdEmpty[5]  == 1u && cdEmpty[6]  == 1u && cdEmpty[7]  == 0u &&
+                cdEmpty[16] == 0u && cdEmpty[17] == 1u && cdEmpty[18] == 1u && cdEmpty[19] == 0u &&
+                cdEmpty[20] == 0u && cdEmpty[21] == 1u && cdEmpty[22] == 1u && cdEmpty[23] == 0u &&
+                cdEmpty[24] == 0u && cdEmpty[25] == 1u && cdEmpty[26] == 1u && cdEmpty[27] == 0u,
+                "Stage 6.4b empty VSM sync must zero all indirect X counts while keeping Y=1,Z=1");
+
+        // Execute 0-group dispatchIndirect on vsmVisibilityPass, vsmCullMeshlets, and clusterPageCullVsm cleanly!
+        {
+          DrawBuckets db64;
+          struct VisPush  { uint32_t a, b, c, d; } vp = {0u, 1024u, 1u, 0u};
+          struct CullPush { uint32_t a, b;       } cp = {1024u, 0u};
+          uint8_t pagedPush[80] = {};
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            db64.commit(enc, 0u);
+            enc.setFramebuffer({});
+            enc.setBinding(0,  uboVsm);
+            enc.setBinding(1,  dummySsbo);
+            enc.setBinding(2,  dummySsbo);
+            enc.setBinding(3,  db64.ssbo());
+            enc.setBinding(4,  dummySsbo);
+            enc.setBinding(5,  dummySsbo);
+            enc.setBinding(6,  dummySsbo);
+            enc.setBinding(7,  pageTblDepth);
+            enc.setBinding(8,  dirtyPageList);
+            enc.setBinding(9,  dbgImg);
+            enc.setBinding(10, dummySsbo);
+            enc.setBinding(12, dummySsbo);
+            enc.setBinding(13, dummySsbo);
+            enc.setPushData(vp);
+            enc.setPipeline(shaders64.vsmVisibilityPass);
+            enc.dispatchIndirect(cacheDraw, VsmCache::CacheDrawVisIndOffset);
+
+            enc.setBinding(7, dummySsbo);
+            enc.setBinding(8, dirtyPageList);
+            enc.setBinding(9, dummySsbo);
+            enc.setPushData(cp);
+            enc.setPipeline(shaders64.vsmCullMeshlets);
+            enc.dispatchIndirect(cacheDraw, VsmCache::CacheDrawCullIndOffset);
+
+            for(uint32_t b = 0u; b <= 14u; ++b)
+              enc.setBinding(b, (b == 0u) ? uboVsm : ((b == 3u) ? db64.ssbo() : ((b == 10u) ? dirtyPageList : dummySsbo)));
+            enc.setPushData(pagedPush, sizeof(pagedPush));
+            enc.setPipeline(shaders64.clusterPageCullVsm);
+            enc.dispatchIndirect(cacheDraw, VsmCache::CacheDrawPagedIndOffset);
+          }
+          device.submit(cmd).wait();
+        }
+
+        // Case 2: Nudge omni light epoch (1x1 omni face miss) -> dirty > 0 -> cacheDraw[9] == 1 and exact group counts!
+        std::vector<uint32_t> pageListCpu(alignedVsmBytes / sizeof(uint32_t), 0u);
+        pageListCpu[0] = 1u; // VsmHeader::pageCount = 1
+        // offset of pageList[0] = sizeof(VsmHeader) = alignedVsmBytes - MaxPhysicalPages * 4
+        const size_t hdrWords = (rawVsmBytes / sizeof(uint32_t)) - VsmCache::MaxPhysicalPages;
+        pageListCpu[hdrWords + 0u] = 0x11000001u; // lightId=0, face=0, 1x1 omni face
+        pageList.update(pageListCpu.data(), 0, pageListCpu.size() * sizeof(uint32_t));
+        lightEpochsCpu[0] = 7u;
+        lightEpochs.update(lightEpochsCpu.data(), 0, lightEpochsCpu.size() * sizeof(uint32_t));
+
+        const auto cdMiss = runVsmSync(1u, {2u, 2u, 1u, 1u, 4u, 17u, 2048u, 9u}, false);
+        require(cdMiss[8] >= 1u && cdMiss[9] == 1u && cdMiss[13] == 1u,
+                "Stage 6.4b omni cache miss must set dirty>=1, hasDirty=1, omniMisses=1");
+        require(cdMiss[4]  == 4u    && cdMiss[5]  == 17u && cdMiss[6] == 1u &&
+                cdMiss[16] == 2048u && cdMiss[17] == 1u  &&
+                cdMiss[20] == 9u    && cdMiss[21] == 1u  &&
+                cdMiss[24] == 1u    && cdMiss[25] == 1u,
+                "Stage 6.4b dirty VSM sync must populate exact vis/cull/paged/pack0 indirect group counts");
+
+        // Case 3: Subsequent stationary frame with same epoch -> 100% omni hit -> dirty == 0 again!
+        const auto cdHit = runVsmSync(1u, {2u, 3u, 1u, 1u, 4u, 17u, 2048u, 9u}, false);
+        require(cdHit[8] == 0u && cdHit[9] == 0u && cdHit[12] == 1u &&
+                cdHit[4] == 0u && cdHit[16] == 0u && cdHit[20] == 0u && cdHit[24] == 0u,
+                "Stage 6.4b stationary omni cache hit must re-zero indirect counts");
+        std::cout << "GPU Stage 6.4b VSM empty skip (empty->0, miss->non-zero, hit->0 + 0-group indirect): OK\n";
+      }
+
+      // 6.4c Update globals batching GPU Contract: copy_globals.comp vs 5x copyBuf + visClear odd count (13).
+      {
+        require(!shaders64.copyGlobals.isEmpty(), "Stage 6.4c copy_globals.comp pipeline must compile");
+
+        auto& sg = view.sceneGlobals();
+        sg.setResolution(256u, 256u);
+        std::array<Tempest::Matrix4x4, Resources::ShadowLayers> shInit;
+        for(auto& m : shInit)
+          m.identity();
+        sg.setViewProject(camera.view(), camera.projective(), camera.zNear(), camera.zFar(), shInit.data());
+        sg.setTime(45000u);
+        sg.commitUbo(0u);
+
+        constexpr size_t UboBytes = sizeof(SceneGlobals::UboGlobal);
+        std::array<std::vector<uint32_t>, SceneGlobals::V_Count> legacyRead;
+        std::array<std::vector<uint32_t>, SceneGlobals::V_Count> batchRead;
+
+        auto captureGlobals = [&](bool batchOn, std::array<std::vector<uint32_t>, SceneGlobals::V_Count>& dstOut) {
+          GlobalsOpt::setBatchOverride(batchOn);
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            sg.prepareGlobals(enc, 0u);
+          }
+          device.submit(cmd).wait();
+          for(size_t v = 0u; v < SceneGlobals::V_Count; ++v) {
+            dstOut[v].assign(UboBytes / sizeof(uint32_t), 0u);
+            device.readBytes(sg.uboGlobal[v], dstOut[v].data(), UboBytes);
+            }
+          };
+
+        captureGlobals(false, legacyRead);
+        // Poison uboGlobal[0..4] on GPU via copyBuf so copyGlobals is proven to overwrite every byte.
+        const std::vector<uint32_t> uboPoison(UboBytes / sizeof(uint32_t), 0xA55A5AA5u);
+        const auto poisonSsbo = device.ssbo(uboPoison);
+        {
+          auto pCmd = device.commandBuffer();
+          {
+            auto enc = pCmd.startEncoding(device);
+            enc.setFramebuffer({});
+            for(size_t v = 0u; v < SceneGlobals::V_Count; ++v) {
+              enc.setBinding(0, sg.uboGlobal[v]);
+              enc.setBinding(1, poisonSsbo);
+              enc.setPipeline(shaders64.copyBuf);
+              enc.dispatchThreads(UboBytes / sizeof(uint32_t));
+              }
+          }
+          device.submit(pCmd).wait();
+        }
+        captureGlobals(true, batchRead);
+        GlobalsOpt::setBatchOverride(std::nullopt);
+
+        for(size_t v = 0u; v < SceneGlobals::V_Count; ++v)
+          require(batchRead[v] == legacyRead[v],
+                  "Stage 6.4c copy_globals.comp must match 5x copyBuf bit-for-bit across all 5 UBO views");
+
+        // Also verify visClear with odd totalGlobalPages = 13 -> alignedClearBytes(13, 4) = 64 B, vec4Count = 4.
+        constexpr size_t OddPages = 13u;
+        const size_t alignedBytes = GlobalsOpt::alignedClearBytes(OddPages, sizeof(uint32_t));
+        const uint32_t vec4Count  = GlobalsOpt::clearVec4Count(alignedBytes);
+        require(alignedBytes == 64u && vec4Count == 4u, "alignedClearBytes(13, 4) must be 64 B (4 vec4s)");
+
+        const std::vector<uint32_t> dirtyWords(alignedBytes / sizeof(uint32_t), 0xDEADBEEFu);
+        auto pagePriSsbo = device.ssbo(dirtyWords);
+        {
+          auto cmd = device.commandBuffer();
+          {
+            auto enc = cmd.startEncoding(device);
+            enc.setFramebuffer({});
+            enc.setBinding(0, pagePriSsbo);
+            enc.setPushData(&vec4Count, sizeof(vec4Count));
+            enc.setPipeline(shaders64.visClear);
+            enc.dispatchThreads(vec4Count);
+          }
+          device.submit(cmd).wait();
+        }
+        std::vector<uint32_t> clearedWords(alignedBytes / sizeof(uint32_t), 1u);
+        device.readBytes(pagePriSsbo, clearedWords.data(), alignedBytes);
+        for(size_t i = 0u; i < clearedWords.size(); ++i)
+          require(clearedWords[i] == 0u,
+                  "Stage 6.4c visClear must zero all 13 active uint32s + alignment tail cleanly");
+
+        std::cout << "GPU Stage 6.4c Update globals batching (5x UBO 0-bit parity + visClear n=13): OK\n";
+      }
     }
   }
 

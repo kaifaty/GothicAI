@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle, Fact
 from .crime_sides import CrimeSides
+from .deal_text import term
 from .game import GameError, GameLink
 from .gamedata.storygraph import StoryGraph
 from .mercy import fresh_surrender, fresh_yield
@@ -198,13 +199,13 @@ class Crimes:
         by = excuse.get("excuse_by_name") or self.names(excuse.get("excuse_by", ""))
         victim = self.names(crime.get("victim", ""))
         reasons = {
-            "fought": f"{victim} дрался с ним",
-            "companion": f"{victim} напал на героя и его спутников",
-            "hostile": f"{victim} был его врагом",
-            "quest": f"сам хотел, чтобы {victim} умер",
+            "fought": f"{victim} fought him",
+            "companion": f"{victim} attacked the hero and his companions",
+            "hostile": f"{victim} was his enemy",
+            "quest": f"wanted {victim} dead",
         }
         reason = reasons.get(excuse.get("excuse", ""))
-        return f"{by} говорит: {reason}" if reason else ""
+        return f"{by} says: {reason}" if reason else ""
 
     def does_not_blame(self, npc: str, crime: Fact) -> bool:
         """A personal side, or an unrelated listener accepting a justified account."""
@@ -308,35 +309,42 @@ class Crimes:
                     )
         return list(out.values())
 
-    def describe(self, crime: Fact) -> str:
+    def describe(self, crime: Fact, lang: str = "en") -> str:
         """Describe a real deed; callers decide whether it is known or merely suspected."""
         victim = self.names(crime.get("victim") or crime.get("owner") or "")
-        item = crime.get("item_name") or crime.get("item") or "чужую вещь"
-        count = int(crime.get("count", 0))
-        amount = f" ×{count}" if count > 1 else ""
         match crime.get("kind"):
             case "theft":
-                action = f"взял {item}{amount}"
+                item = crime.get("item_name") or crime.get("item") or term("property", lang)
+                count = int(crime.get("count", 0))
+                goods = f"{item} ×{count}" if count > 1 else item
                 if crime.get("outcome") == "failure":
-                    action = "пытался обчистить карман"
+                    action = term("pickpocket_attempt", lang)
                 elif crime.get("method") == "pickpocket":
-                    action += " из кармана"
+                    action = term("stole_pocket", lang, goods)
                 elif crime.get("chest"):
-                    action += " из сундука"
+                    action = term("stole_chest", lang, goods)
+                else:
+                    action = term("stole", lang, goods)
                 if victim:
-                    action += f" (пострадавший: {victim})"
+                    action += " " + term("crime_victim", lang, victim)
             case "attack":
-                action = (f"сдался в бою {victim}, был отпущен и ударил его"
-                          if crime.get("yield_broken") else f"напал на {victim}")
+                action = term("betrayed" if crime.get("yield_broken") else "attacked", lang, victim)
             case "murder":
-                action = (f"убил того, кто сдался: {victim}" if crime.get("surrendered")
-                          else f"убил человека: {victim}")
+                action = term("killed_surrendered" if crime.get("surrendered") else "killed", lang, victim)
             case _:
-                action = "убил чужую овцу"
+                action = term("killed_sheep", lang)
         place = self.places.of(crime.get("waypoint")) if self.places is not None else None
-        where = f" {place.where_ru}" if place is not None else ""
-        when = f"день {crime.get('day', 0)}, {int(crime.get('hour', 0)):02}:{int(crime.get('minute', 0)):02}"
-        return f"герой {action}{where} ({when})"
+        where = ""
+        if place is not None:
+            if lang == "ru":
+                where = f" {place.where_ru}"
+            elif lang == "pl":
+                where = f" ({place.en or place.ru})"
+            else:
+                where = f" {place.where_en or place.en or place.ru}"
+        day = term("day", lang, crime.get("day", 0))
+        time = f"{int(crime.get('hour', 0)):02}:{int(crime.get('minute', 0)):02}"
+        return f"{term('hero_deed', lang, action)}{where} ({day}, {time})"
 
     def situation(self, npc: str) -> str | None:
         lines = []
@@ -346,26 +354,26 @@ class Crimes:
             what = self.describe(k.crime)
             if k.degree == "seen":
                 if k.crime.get("surrendered"):
-                    what = "он " + what.removeprefix("герой ")
-                line = f"Ты видел сам: {what}."
+                    what = "he " + what.removeprefix("the hero ")
+                line = f"You saw this yourself: {what}."
             elif k.degree == "heard":
-                line = f"Ты слышал (со слов: {self.names(k.source)}): {what}; переходов: {k.hops}."
+                line = f"You heard from {self.names(k.source)}: {what} (retellings: {k.hops})."
                 if k.excuse:
                     line += " " + self.excuse_text(k.crime, {
                         "excuse": k.excuse, "excuse_by": k.excuse_by, "excuse_by_name": k.excuse_by_name,
                     }) + "."
             else:
-                line = f"Ты подозреваешь: {what}. Ты видел героя рядом, самого дела не видел; это догадка."
+                line = f"You suspect this: {what}. You saw the hero nearby but did not witness the deed."
             if self.side(npc, k.crime["id"]) is not None:
-                line += " Жертва была твоим врагом: ты не винишь героя."
+                line += " The victim was your enemy. You do not blame the hero."
             elif self.does_not_blame(npc, k.crime):
-                line += " Ты не винишь героя."
+                line += " You do not blame the hero."
             if k.forgiven:
-                line += " Ты простил это дело."
+                line += " You forgave this deed."
             if k.silenced:
-                line += " Ты обещал молчать об этом деле."
+                line += " You promised to keep this deed secret."
             lines.append(line)
-        return "Что ты знаешь о делах героя:\n" + "\n".join(lines) if lines else None
+        return "What you know about the hero's deeds:\n" + "\n".join(lines) if lines else None
 
     def distrust(self, npc: str) -> list[str]:
         """Only direct proof, or a victim's learned grievance, breaks its reliance on his word."""
@@ -610,7 +618,7 @@ class Crimes:
                 npc.upper(),
                 1,
                 "ask the hero about missing property; you suspect him, without proof",
-                f"из твоего сундука пропало; подозреваешь героя: {self.describe(k.crime)}",
+                f"something went missing from your chest and you suspect the hero: {self.describe(k.crime)}",
             )
             for k in self.known(npc)
             if k.degree == "suspects"

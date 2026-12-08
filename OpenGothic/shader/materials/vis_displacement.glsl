@@ -13,7 +13,8 @@
 //   3. Distance-driven trilinear height mip depends only on vertex world position, camera, and
 //      material parameters (never on triangle edge lengths), guaranteeing 0 corner/seam cracks.
 
-const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
+const uint VIS_ID_DISPLACED_BIT     = 0x80000000u;
+const uint DISP_PATCH_WHOLE_CLUSTER = 0xFFFFFFFFu;
 
 bool dispLessPos(const vec3 a, const vec3 b) {
   if(a.x != b.x)

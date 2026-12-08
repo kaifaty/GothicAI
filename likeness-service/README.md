@@ -12,6 +12,7 @@
 
 - `GET /health` → `200 {"status": "ok", "device": ..., "ort_provider": ..., "models": ...}` (или `503` во время загрузки и прогрева).
 - `POST /compare` → JSON `{"concept_b64": "...", "render_b64": "...", "return_overlays": false}` → `identity_cosine`, `landmarks_geom`, `parsing`, `dinov2`, `aligned_lm106`, опционально `overlays`.
+- `POST /compare-dino` → JSON `{"concept_b64": "...", "render_b64": "..."}` → универсальное сравнение без детектора лица (для флоры и пропсов, использует уже загруженную `dinov2-small`, `0 МБ` лишней VRAM): `dinov2` (`global_cls_cosine`, `patch_fg_cosine`, `band_cosines`), `silhouette` (`iou`, `aspect_ratio_dev`, `fill_ratio_diff`), `color_lab`.
 - `POST /analyze` → JSON `{"image_b64": "..."}` → `det_score`, `bbox`, `kps5`, `aligned_lm106`, `seg_classes_present`.
 
 ## Установка на GPU-сервер

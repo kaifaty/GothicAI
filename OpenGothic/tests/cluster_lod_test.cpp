@@ -2124,10 +2124,316 @@ void checkDisplacementSmoothNormalsAndBounds() {
               << ", maxMicroTris=" << maxTris << ")\n";
   }
 
+  // Phase 3.3: Displacement (0..8 m) -> POM (8..16 m) -> Normal Map (16..20 m) seamless handoff contract.
+  {
+    Displacement::Params hp {};
+    hp.scaleCm     = 6.f;
+    hp.fadeStartCm = 800.f;
+    hp.fadeEndCm   = 1600.f;
+    // 1) Near zone 0..8 m: 100% displacement, 0% POM (strictly zero double-relief).
+    for(float d = 0.f; d <= 800.f; d += 50.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(std::abs(w.disp - 1.f) < 1e-6f && w.pom == 0.f,
+              "0..8 m near zone must run 100% geometric displacement and 0% POM");
+      }
+    // 2) Crossfade zone 8..12 m: disp decreases monotonically 1 -> 0.5, pom ramps 0 -> 0.5, exact unity disp + pom == 1.
+    float prevDisp = 1.f, prevPom = 0.f;
+    for(float d = 800.f; d <= 1200.f; d += 10.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(w.disp <= prevDisp + 1e-6f && w.pom >= prevPom - 1e-6f,
+              "8..12 m crossfade must be strictly monotonic");
+      require(std::abs((w.disp + w.pom) - 1.f) < 1e-5f,
+              "8..12 m crossfade must preserve exact unity relief budget (disp + pom == 1)");
+      require(std::abs(w.disp - prevDisp) < 0.03f && std::abs(w.pom - prevPom) < 0.03f,
+              "8..12 m handoff must have no abrupt discontinuity");
+      prevDisp = w.disp;
+      prevPom  = w.pom;
+      }
+    // 3) Mid-to-outer zone 12..16 m: disp reaches 0 smoothly, POM stays positive and C1-continuous across 16 m.
+    for(float d = 1210.f; d <= 1600.f; d += 10.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(w.disp <= prevDisp + 1e-6f && w.pom > 0.f && std::abs(w.pom - prevPom) < 0.03f,
+              "12..16 m handoff must transition smoothly without jump");
+      prevDisp = w.disp;
+      prevPom  = w.pom;
+      }
+    const auto wAt16 = Displacement::handoffWeights(1600.f, hp);
+    require(wAt16.disp == 0.f && std::abs(wAt16.pom - 0.5f) < 1e-5f,
+            "at 16 m displacement must reach 0 while POM carries C1-continuous mid weight 0.5");
+    // 4) Outer zone 16..20 m: disp == 0, POM smoothly fades 0.5 -> 0 into normal map.
+    prevPom = wAt16.pom;
+    for(float d = 1610.f; d <= 2000.f; d += 10.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(w.disp == 0.f && w.pom <= prevPom + 1e-6f && std::abs(w.pom - prevPom) < 0.03f,
+              "16..20 m outer zone must smoothly fade POM into normal map");
+      prevPom = w.pom;
+      }
+    // 5) Far zone >= 20 m: both 0 (pure normal map).
+    const auto wAt22 = Displacement::handoffWeights(2200.f, hp);
+    require(wAt22.disp == 0.f && wAt22.pom == 0.f, "past 20 m both displacement and POM must be 0");
+    // 6) Disabled displacement params -> POM runs full near range unchanged.
+    Displacement::Params hpOff {};
+    const auto wOffNear = Displacement::handoffWeights(300.f, hpOff);
+    require(wOffNear.disp == 0.f && std::abs(wOffNear.pom - 1.f) < 1e-5f,
+            "with displacement disabled, POM must remain full strength at 3 m");
+    std::cout << "displacement-pom-handoff: OK (0..8m disp, 8..16m crossfade, 16..20m POM->normal)\n";
+  }
+
   std::cout << "displacement-smooth-normals: OK (smoothClusters=" << smoothFlagClusters
             << ", zeroOverheadClusters=" << zeroOverheadClusters
             << ", corners=" << cornersChecked
             << ", maxSeamGap=" << maxSeamGap << " cm)\n";
+  }
+
+void checkTreeRigClusterPages() {
+  using namespace ClusterPages;
+
+  // 1. validateTreeRig() acceptance & rejection contracts.
+  {
+    std::vector<TreeBone> empty;
+    require(!validateTreeRig(empty), "empty tree rig must be rejected");
+
+    std::vector<TreeBone> valid = {
+      {{0.f,   0.f, 0.f}, InvalidIndex, {0.f, 1.f, 0.f}, 0u}, // root
+      {{0.f,  60.f, 0.f}, 0u,           {0.f, 1.f, 0.f}, 1u}, // trunk
+      {{0.f, 200.f, 0.f}, 1u,           {1.f, 0.f, 0.f}, 2u}, // whorl
+      {{80.f, 220.f, 0.f}, 2u,          {0.f, 0.f, 1.f}, 3u}, // shoot
+      };
+    require(validateTreeRig(valid), "valid 4-level tree rig must pass validation");
+
+    auto badParent = valid;
+    badParent[2].parent = 2u;
+    require(!validateTreeRig(badParent), "self-parent bone must be rejected");
+
+    auto badOrder = valid;
+    badOrder[1].parent = 2u;
+    require(!validateTreeRig(badOrder), "non-topological parent index must be rejected");
+
+    auto badAxis = valid;
+    badAxis[2].axis = {0.f, 0.f, 0.f};
+    require(!validateTreeRig(badAxis), "zero-length bone axis must be rejected");
+
+    auto badKind = valid;
+    badKind[3].kind = 4u;
+    require(!validateTreeRig(badKind), "bone kind >= 4 must be rejected");
+  }
+
+  // 2. Build a 2-material spruce-like mesh (trunk + 4 whorls of boughs) with a 4-level rig
+  //    and per-vertex 2-bone skinning, then prove bit-exact skin roundtrip + conservative wind spheres.
+  std::vector<TreeBone> rig;
+  rig.push_back({{0.f,   0.f, 0.f}, InvalidIndex, {0.f, 1.f, 0.f}, 0u}); // 0: root
+  rig.push_back({{0.f,  50.f, 0.f}, 0u,           {0.f, 1.f, 0.f}, 1u}); // 1: lower trunk
+  rig.push_back({{0.f, 200.f, 0.f}, 1u,           {0.f, 1.f, 0.f}, 1u}); // 2: upper trunk
+  for(uint32_t w = 0; w < 4u; ++w) {
+    const float ang = float(w) * (std::numbers::pi_v<float> * 0.5f);
+    const float cx = std::cos(ang), cz = std::sin(ang);
+    const uint32_t trunkIdx = (w < 2u) ? 1u : 2u;
+    const float wy = (w < 2u) ? 160.f : 300.f;
+    const uint32_t whorlIdx = uint32_t(rig.size());
+    rig.push_back({{cx * 15.f, wy, cz * 15.f}, trunkIdx, {cx, 0.1f, cz}, 2u});
+    rig.push_back({{cx * 95.f, wy + 10.f, cz * 95.f}, whorlIdx, {-cz, 0.2f, cx}, 3u});
+    }
+  require(validateTreeRig(rig), "spruce fixture rig must be valid");
+
+  std::vector<Vertex> verts;
+  std::vector<Triangle> tris;
+  std::vector<Skin> skin;
+
+  // Trunk cylinder (material 0, bark)
+  constexpr uint32_t TrunkSeg = 8u, TrunkRings = 6u;
+  for(uint32_t r = 0; r <= TrunkRings; ++r) {
+    const float y = float(r) * 70.f;
+    const float rad = 22.f * (1.f - 0.65f * float(r) / float(TrunkRings));
+    const uint16_t b0 = (r < 2u) ? 0u : (r < 4u ? 1u : 2u);
+    const uint16_t b1 = (r < 4u) ? 1u : 2u;
+    const uint8_t  w  = uint8_t((r * 40u) % 255u);
+    for(uint32_t s = 0; s < TrunkSeg; ++s) {
+      const float a = 2.f * std::numbers::pi_v<float> * float(s) / float(TrunkSeg);
+      const float nx = std::cos(a), nz = std::sin(a);
+      verts.push_back({{nx * rad, y, nz * rad}, {nx, 0.f, nz}, {float(s) / float(TrunkSeg), y / 420.f}, 0xFFFFFFFFu});
+      skin.push_back({b0, b1, w});
+      }
+    }
+  for(uint32_t r = 0; r < TrunkRings; ++r) {
+    for(uint32_t s = 0; s < TrunkSeg; ++s) {
+      const uint32_t s1 = (s + 1u) % TrunkSeg;
+      const uint32_t i0 = r * TrunkSeg + s;
+      const uint32_t i1 = r * TrunkSeg + s1;
+      const uint32_t i2 = (r + 1u) * TrunkSeg + s;
+      const uint32_t i3 = (r + 1u) * TrunkSeg + s1;
+      tris.push_back({{i0, i1, i2}, 0u, true});
+      tris.push_back({{i1, i3, i2}, 0u, true});
+      }
+    }
+
+  // Bough foliage grids (material 1, two-sided foliage)
+  for(uint32_t w = 0; w < 4u; ++w) {
+    const uint32_t whorlBone = 3u + w * 2u;
+    const uint32_t shootBone = whorlBone + 1u;
+    const float ang = float(w) * (std::numbers::pi_v<float> * 0.5f);
+    const float cx = std::cos(ang), cz = std::sin(ang);
+    const float sx = -cz, sz = cx;
+    const float wy = (w < 2u) ? 160.f : 300.f;
+    const uint32_t baseV = uint32_t(verts.size());
+    constexpr uint32_t U = 6u, V = 4u;
+    for(uint32_t iu = 0; iu <= U; ++iu) {
+      const float fu = float(iu) / float(U);
+      const float along = 18.f + fu * 150.f;
+      for(uint32_t iv = 0; iv <= V; ++iv) {
+        const float fv = float(iv) / float(V) - 0.5f;
+        const float side = fv * 70.f;
+        const float px = cx * along + sx * side;
+        const float py = wy + 18.f * fu - 6.f * std::abs(fv);
+        const float pz = cz * along + sz * side;
+        verts.push_back({{px, py, pz}, {0.f, 1.f, 0.f}, {fu, fv + 0.5f}, 0xFF80C040u});
+        skin.push_back({uint16_t(whorlBone), uint16_t(shootBone), uint8_t(std::lround(fu * 255.f))});
+        }
+      }
+    for(uint32_t iu = 0; iu < U; ++iu) {
+      for(uint32_t iv = 0; iv < V; ++iv) {
+        const uint32_t i0 = baseV + iu * (V + 1u) + iv;
+        const uint32_t i1 = i0 + 1u;
+        const uint32_t i2 = i0 + (V + 1u);
+        const uint32_t i3 = i2 + 1u;
+        tris.push_back({{i0, i1, i2}, 1u, false});
+        tris.push_back({{i1, i3, i2}, 1u, false});
+        }
+      }
+    }
+
+  std::vector<uint8_t> locks(verts.size(), 0u);
+  BuildStats stats;
+  const auto graph = buildFoliage(verts, tris, locks, stats, false, skin);
+  require(!graph.clusters.empty() && graph.skin.size() == graph.vertices.size(),
+          "buildFoliage(logical128=false) must emit 64/64 clusters and preserve skin");
+  for(const auto& cl : graph.clusters)
+    require(cl.triangleCount <= 64u && cl.vertexCount <= 64u, "tree paged cluster must fit 64/64 hardware limits");
+
+  std::vector<float> vertWindPad(graph.vertices.size(), 0.f);
+  float maxRigTravel = 0.f;
+  for(size_t vi = 0; vi < graph.vertices.size(); ++vi) {
+    const float pad = computeTreeWindTravel(rig, graph.vertices[vi].position, graph.skin[vi]);
+    vertWindPad[vi] = pad;
+    maxRigTravel = std::max(maxRigTravel, pad);
+    }
+  require(maxRigTravel > 15.f, "spruce shoot tips must have non-trivial conservative wind travel");
+
+  BuildOptions opts {};
+  opts.vertexSkin         = graph.skin;
+  opts.vertexWindPadCm    = vertWindPad;
+  opts.rigBones           = rig;
+  opts.rigHeightCm        = 420.f;
+  opts.rigMaxWindTravelCm = maxRigTravel;
+
+  const auto asset = build(graph, opts);
+  require(validate(asset), "skinned tree ClusterPages::Asset must pass validate()");
+  require(asset.rigBones.size() == rig.size() && asset.rigHeightCm == 420.f,
+          "ClusterPages::Asset must store tree rig bones and height");
+
+  // Verify bit-exact skin roundtrip via decodeCluster() and decodeToGraph().
+  uint32_t skinnedClusters = 0u;
+  for(uint32_t pid = 0; pid < asset.pages.size(); ++pid) {
+    const auto& ph = asset.pages[pid];
+    std::span<const uint8_t> pageBytes(asset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+    for(uint32_t ci = 0; ci < ph.clusterCount; ++ci) {
+      DecodedCluster dc;
+      require(decodeCluster(pageBytes, ci, dc), "decodeCluster must succeed for skinned tree cluster");
+      require(dc.skin.size() == dc.vertices.size(),
+              "skinned tree cluster must decode full skin array");
+      ++skinnedClusters;
+      const auto& srcCl = graph.clusters[dc.globalClusterIndex];
+      for(uint32_t v = 0; v < dc.skin.size(); ++v) {
+        bool matched = false;
+        for(uint32_t sv = 0; sv < srcCl.vertexCount; ++sv) {
+          const uint32_t srcVi = graph.vertexIndices[srcCl.vertexOffset + sv];
+          const auto& sp = graph.vertices[srcVi].position;
+          const auto& dp = dc.vertices[v].position;
+          const float d = std::abs(sp[0] - dp[0]) + std::abs(sp[1] - dp[1]) + std::abs(sp[2] - dp[2]);
+          if(d <= asset.positionStep * 4.f && dc.skin[v] == graph.skin[srcVi]) {
+            matched = true;
+            break;
+            }
+          }
+        require(matched, "decoded tree skin must match source Skin bit-for-bit");
+        }
+      }
+    }
+  require(skinnedClusters == graph.clusters.size(), "every skinned cluster must decode with skin");
+
+  const auto decodedGraph = decodeToGraph(asset);
+  require(decodedGraph.skin.size() == decodedGraph.vertices.size(),
+          "decodeToGraph must restore per-vertex skin");
+
+  // 3. Conservative wind bounding sphere proof under extreme ±TreeWindAngleLimit poses.
+  auto rotatePointAround = [](const Point& p, const Point& pivot, const Point& axis, float angle) -> Point {
+    const float len = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if(len <= 1e-6f)
+      return p;
+    const float ax = axis[0] / len, ay = axis[1] / len, az = axis[2] / len;
+    const float vx = p[0] - pivot[0], vy = p[1] - pivot[1], vz = p[2] - pivot[2];
+    const float c = std::cos(angle), s = std::sin(angle);
+    const float d = ax * vx + ay * vy + az * vz;
+    const float cx = ay * vz - az * vy;
+    const float cy = az * vx - ax * vz;
+    const float cz = ax * vy - ay * vx;
+    return {
+      pivot[0] + vx * c + cx * s + ax * d * (1.f - c),
+      pivot[1] + vy * c + cy * s + ay * d * (1.f - c),
+      pivot[2] + vz * c + cz * s + az * d * (1.f - c),
+      };
+    };
+
+  auto applyBoneChain = [&](Point p, uint32_t boneIdx, float signScale) -> Point {
+    uint32_t chain[8];
+    uint32_t n = 0u;
+    for(uint32_t cur = boneIdx; cur != InvalidIndex && cur < rig.size() && n < 8u; cur = rig[cur].parent)
+      chain[n++] = cur;
+    for(uint32_t i = 0; i < n; ++i) {
+      const auto& b = rig[chain[i]];
+      const float ang = signScale * TreeWindAngleLimit[b.kind];
+      if(ang != 0.f)
+        p = rotatePointAround(p, b.pivot, b.axis, ang);
+      }
+    return p;
+    };
+
+  for(float signScale : {-1.f, 1.f}) {
+    for(uint32_t pid = 0; pid < asset.pages.size(); ++pid) {
+      const auto& ph = asset.pages[pid];
+      std::span<const uint8_t> pageBytes(asset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+      for(uint32_t ci = 0; ci < ph.clusterCount; ++ci) {
+        DecodedCluster dc;
+        require(decodeCluster(pageBytes, ci, dc), "decodeCluster failed during wind sphere proof");
+        for(size_t v = 0; v < dc.vertices.size(); ++v) {
+          const Point p0 = applyBoneChain(dc.vertices[v].position, dc.skin[v].first, signScale);
+          const Point p1 = applyBoneChain(dc.vertices[v].position, dc.skin[v].second, signScale);
+          const float t  = float(dc.skin[v].weight) / 255.f;
+          const Point dp = {
+            p0[0] * t + p1[0] * (1.f - t),
+            p0[1] * t + p1[1] * (1.f - t),
+            p0[2] * t + p1[2] * (1.f - t),
+            };
+          const float distCl = std::sqrt(
+            (dp[0] - dc.meta.bounds.center[0]) * (dp[0] - dc.meta.bounds.center[0]) +
+            (dp[1] - dc.meta.bounds.center[1]) * (dp[1] - dc.meta.bounds.center[1]) +
+            (dp[2] - dc.meta.bounds.center[2]) * (dp[2] - dc.meta.bounds.center[2]));
+          require(distCl <= dc.meta.bounds.radius + 1e-2f,
+                  "extreme wind-deformed vertex escaped cluster conservative wind sphere");
+          const float distPg = std::sqrt(
+            (dp[0] - ph.bounds.center[0]) * (dp[0] - ph.bounds.center[0]) +
+            (dp[1] - ph.bounds.center[1]) * (dp[1] - ph.bounds.center[1]) +
+            (dp[2] - ph.bounds.center[2]) * (dp[2] - ph.bounds.center[2]));
+          require(distPg <= ph.bounds.radius + 1e-2f,
+                  "extreme wind-deformed vertex escaped page conservative wind sphere");
+          }
+        }
+      }
+    }
+
+  std::cout << "tree-rig-cluster-pages: OK (bones=" << rig.size()
+            << ", clusters=" << skinnedClusters
+            << ", pages=" << asset.pages.size()
+            << ", maxWindTravel=" << maxRigTravel << " cm, extreme-pose bounds 100% enclosed)\n";
   }
 
 }
@@ -2162,6 +2468,7 @@ int main() {
     checkClusterPages();
     checkClusterPageLru();
     checkDisplacementSmoothNormalsAndBounds();
+    checkTreeRigClusterPages();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");

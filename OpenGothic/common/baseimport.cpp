@@ -1,4 +1,7 @@
 #include "baseimport.h"
+#include "import/basegothicexport.h"
+#include "import/basegothic_ai.h"
+#include "import/basegothic_ui.h"
 #include "asset/fromzenkit.h"
 #include "basemesh.h"
 #include "fontdata.h"
@@ -761,22 +764,29 @@ void build(const fs::path& gothic, const fs::path& out, const Progress& progress
   const auto identity=identify(gothic);
   fs::remove(out/"base.json");
   fs::remove(out/"base-files.json");
+  fs::remove(out/"mod.json");
+  fs::remove_all(out/"content");
+  fs::remove_all(out/"data");
+  fs::remove_all(out/"ui");
+  fs::remove_all(out/"ai");
+  for(const char* kind:{"worlds","zen","textures","meshes","models","fonts","programs","definitions","outputunits","audio","music","sources"})
+    fs::remove_all(out/kind);
+  const fs::path contentOut = out/"content";
+  fs::create_directories(contentOut);
   for(const char* world:{"NEWWORLD","OLDWORLD","ADDONWORLD","DRAGONISLAND"}) {
-    fs::remove_all(out/"worlds"/world);
     if(progress) progress(std::string("base import: ")+world);
-    require(convertWorld(gothic,std::string(world)+".ZEN",out/"worlds"/world)==0,"world import failed");
+    require(convertWorld(gothic,std::string(world)+".ZEN",contentOut/"worlds"/world)==0,"world import failed");
     }
-  for(const char* kind:{"zen","textures","meshes","models","fonts","programs","definitions","outputunits","audio","music","sources"}) fs::remove_all(out/kind);
   if(progress) progress("base import: ZEN files");
-  require(convertZen(gothic,out/"zen",false)==0,"ZEN import failed");
+  require(convertZen(gothic,contentOut/"zen",false)==0,"ZEN import failed");
   if(progress) progress("base import: textures");
-  require(convertTextures(gothic,out/"textures",false)==0,"texture import failed");
+  require(convertTextures(gothic,contentOut/"textures",false)==0,"texture import failed");
   if(progress) progress("base import: meshes");
-  require(convertMeshes(gothic,out/"meshes",false)==0,"mesh import failed");
+  require(convertMeshes(gothic,contentOut/"meshes",false)==0,"mesh import failed");
   if(progress) progress("base import: models and animations");
-  require(convertModels(gothic,out/"models",false)==0,"model import failed");
+  require(convertModels(gothic,contentOut/"models",false)==0,"model import failed");
   if(progress) progress("base import: fonts");
-  require(convertFonts(gothic,out/"fonts",false)==0,"font import failed");
+  require(convertFonts(gothic,contentOut/"fonts",false)==0,"font import failed");
   if(progress) progress("base import: programs");
   require(convertPrograms(gothic,out/"programs",false)==0,"program import failed");
   if(progress) progress("base import: dialog line library");
@@ -822,11 +832,15 @@ void build(const fs::path& gothic, const fs::path& out, const Progress& progress
   if(progress) progress("base import: server story graph");
   convertStoryGraph(out);
   if(progress) progress("base import: sounds and speech");
-  require(convertAudio(gothic,out/"audio",false)==0,"sound import failed");
+  require(convertAudio(gothic,contentOut/"audio",false)==0,"sound import failed");
   if(progress) progress("base import: music");
-  require(convertMusic(gothic,out/"music",false)==0,"music import failed");
+  require(convertMusic(gothic,contentOut/"music",false)==0,"music import failed");
   if(progress) progress("base import: source manifest");
   require(convertSources(gothic,out/"sources",false)==0,"source manifest failed");
+  if(progress) progress("base import: base_gothic package");
+  BaseGothicExport::write(out);
+  BaseGothicUi::exportUi(out);
+  BaseGothicAi::exportAi(out);
   require(identify(gothic).json==identity.json,"installation changed during base import");
   writeBaseMetadata(out,identity);
   }

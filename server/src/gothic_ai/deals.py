@@ -44,7 +44,7 @@ import logging
 import uuid
 from collections.abc import Callable, Collection, Coroutine, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle, Fact
@@ -66,7 +66,9 @@ from .contracts import (
     split,
 )
 from .deal_items import APPRAISE_TOOL, ITEM_LIST, DealItemLookup, appraise_deal, format_appraisal, parse_items
+from .deal_text import term
 from .game import GameError, GameLink
+from .gamedata import session_language
 from .gates import GateResultUnknown
 from .journal import Journal
 from .llm import Tool, ToolCall
@@ -86,6 +88,7 @@ from .protocol import (
     Snapshot,
 )
 from .purse import Purse, meeting_words
+from .talk_text import notice
 from .turn import ToolOutcome
 
 if TYPE_CHECKING:
@@ -157,7 +160,7 @@ _SECRET_DESCRIPTION = (
     "client_place for the hideout. Ask for gold now in hero_gives, at or above the price in your "
     "bounty information. Once the hero accepts, reveal the purchased secret with tell_secret. "
 )
-_SECRETS = {"client_name": "имя заказчика", "client_place": "логово заказчика"}
+_SECRETS = ("client_name", "client_place")
 
 PROPOSE_TOOL = Tool(
     PROPOSE_DEAL,
@@ -393,10 +396,10 @@ WITHDRAW_TOOL = Tool(
 
 # how the conversation ended, for the npc's memory of an offer not taken
 ENDED = {
-    "npc": "Ты закончил разговор, а герой так и не согласился",
-    "switched": "Герой отвернулся к другому, не приняв его",
-    "gone": "Разговор оборвался, герой не согласился",
-    "walked_away": "Герой ушёл, не приняв его",
+    "npc": "You ended the conversation before the hero accepted",
+    "switched": "The hero turned to someone else without accepting",
+    "gone": "The conversation ended before the hero accepted",
+    "walked_away": "The hero walked away without accepting",
 }
 
 
@@ -412,12 +415,12 @@ class LieRef:
 
     def words(self, npc: str) -> str:
         """What the hero did, to the npc's face."""
-        whom = "тебя" if self.about == npc else f"человека по имени {self.about_name}"
+        whom = "you" if self.about == npc else self.about_name
         if self.key.startswith("found_out:"):
-            return f"обманул {whom}: взял награду за «{self.title}», а дела не сделал"
+            return f"deceived {whom} by taking the reward for “{self.title}” without doing the work"
         if self.said:
-            return f"обманул {whom}: сказал «{self.title}», а это неправда"
-        return f"обманул {whom}: уверял, что сделал «{self.title}», а это неправда"
+            return f"lied to {whom} by saying “{self.title}”"
+        return f"lied to {whom} about completing “{self.title}”"
 
 
 @dataclass(frozen=True)
@@ -431,19 +434,21 @@ class CrimeRef:
     degree: str
     items: tuple[tuple[str, int], ...] = ()
 
+    window_title: str = ""
+
+    def display_title(self, lang: str) -> str:
+        return self.title if lang == "en" else self.window_title or self.title
+
     @property
     def crime(self) -> str:
         return self.key.removeprefix("crime:")
 
 
-def _amends(ref: LieRef | CrimeRef, *, silence: bool = False, window: bool = False) -> str:
-    if isinstance(ref, CrimeRef):
-        what = f"{'деле' if silence else 'дело'} «{ref.title}»"
-    else:
-        what = f"{'лжи' if silence else 'ложь'} про «{ref.title}»"
-    if silence:
-        return f"Молчит о {what}" if window else f"обещаешь молчать о {what}"
-    return f"Прощает {what}" if window else f"прощаешь ему {what}"
+def _amends(ref: LieRef | CrimeRef, lang: str, *, silence: bool = False) -> str:
+    action = "silence" if silence else "forgive"
+    kind = "crime" if isinstance(ref, CrimeRef) else "lie"
+    title = ref.display_title(lang) if isinstance(ref, CrimeRef) else ref.title
+    return term(f"{action}_{kind}", lang, title)
 
 
 @dataclass(frozen=True)
@@ -452,13 +457,13 @@ class Cover:
     day: int | None = None  # internal game day, 0-based
     vouch: str | None = None
 
-    def text(self) -> str:
+    def text(self, lang: str = "en") -> str:
         parts = []
         if self.crime is not None:
-            parts.append(f"дело «{self.crime.title}»")
+            parts.append(term("deed", lang, self.crime.display_title(lang)))
         if self.day is not None:
-            parts.append(f"день {self.day + 1}")
-        parts.append(f"скажет «{self.vouch}»" if self.vouch else "скажет, что не видел")
+            parts.append(term("day", lang, self.day + 1))
+        parts.append(term("vouch", lang, self.vouch) if self.vouch else term("saw_nothing", lang))
         return "; ".join(parts)
 
     def fact(self) -> dict[str, Any]:
@@ -476,8 +481,8 @@ class Later:
     give: Give
     due: int
 
-    def text(self) -> str:
-        return f"{self.give.text()} — до конца дня {self.due + 1}"
+    def text(self, lang: str = "en", labels: Mapping[str, str] | None = None) -> str:
+        return f"{self.give.text(lang, labels)} — {term('due', lang, self.due + 1)}"
 
 
 @dataclass
@@ -490,8 +495,8 @@ class NpcLater:
     paid: bool = False
     missing: str = ""
 
-    def text(self) -> str:
-        return f"{_list(self.gives)}, с дня {self.day + 1}"
+    def text(self, lang: str = "en", labels: Mapping[str, str] | None = None) -> str:
+        return f"{_list(self.gives, lang, labels)}, {term('from_day', lang, self.day + 1)}"
 
     def fact(self) -> dict[str, Any]:
         return {"items": [g.fact() for g in self.gives], "day": self.day}
@@ -508,7 +513,7 @@ class Debt:
     broken: bool = False
 
     def what(self) -> str:
-        return f"{self.give.text()} до конца дня {self.due + 1}"
+        return f"{self.give.text()} by the end of day {self.due + 1}"
 
 
 DealState = Literal["open", "accepting", "unknown", "done", "withdrawn", "declined", "expired"]
@@ -541,8 +546,10 @@ class Deal:
     secret: str = ""
     appraisal: str = ""  # base prices of the items changing hands now, for the NPC
 
+    item_labels: Mapping[str, str] = field(default_factory=dict, repr=False)
+
     def same(self, other: Deal) -> bool:
-        return self.terms() == other.terms()
+        return replace(self, id=other.id, version=other.version, appraisal=other.appraisal) == other
 
     def gold(self) -> int:
         """What the hero pays in gold now."""
@@ -550,69 +557,46 @@ class Deal:
 
     def terms(self) -> str:
         """In the npc's words: what it gives and what the hero gives."""
-        mine = [_amends(ref) for ref in self.forgive]
-        mine += [_amends(ref, silence=True) for ref in self.silence]
-        if self.cover:
-            mine.append(f"обещаешь прикрыть его: {self.cover.text()}")
-        if self.npc_later:
-            mine.append(f"отдашь потом: {self.npc_later.text()}")
-        if self.let_pass:
-            mine.append("пропускаешь через ворота")
-        mine += [f"прощаешь дело «{ref.title}» после возмещения" for ref in self.crime_repay]
-        if self.xp:
-            mine.append(f"даёшь ему опыт +{self.xp}")
-        mine += [f"учишь его: {t.text()}" for t in self.teach]
-        if self.task:
-            mine.append(f"когда он исполнит поручение, отдашь: {self.reward.text()}")
-        if self.lead:
-            mine.append(f"ведёшь его — {self.lead.title()}")
-        if self.truce is not None:
-            mine.append(f"перемирие с твоей шайкой на {self.truce} ч.")
-        if self.secret:
-            mine.append(f"раскроешь {_SECRETS[self.secret]}")
-        his = [f"возвращает долг — {d.give.text()}" for d in self.repay]
-        his += [f"отдаст позже {x.give.text()} до конца дня {x.due + 1}" for x in self.later]
-        if self.task:
-            his.append(f"берётся за поручение — {self.task.text()}")
-        if self.meet:
-            his.append(f"обещает прийти на встречу — {self.meet.text()}")
-        return f"ты {_side('отдаёшь', self.npc_gives, mine)}; герой {_side('отдаёт', self.hero_gives, his)}"
+        offer = self.show("en")
+        mine = ", ".join(row.text for row in offer.npc_gives) or "nothing"
+        his = ", ".join(row.text for row in offer.hero_gives) or "nothing"
+        return f"From you: {mine}. From the hero: {his}"
 
-    def show(self) -> DealShowCmd:
-        mine = [g.term() for g in self.npc_gives]
-        mine += [DealTerm(item="", count=0, text=_amends(ref, window=True)) for ref in self.forgive]
-        mine += [
-            DealTerm(item="", count=0, text=_amends(ref, silence=True, window=True)) for ref in self.silence
-        ]
+    def show(self, lang: str | None = None) -> DealShowCmd:
+        lang = lang or session_language()
+        mine = [g.term(g.text(lang, self.item_labels)) for g in self.npc_gives]
+        his = [g.term(g.text(lang, self.item_labels)) for g in self.hero_gives]
+
+        def row(key: str, value: object = "") -> DealTerm:
+            return DealTerm(item="", count=0, text=term(key, lang, value))
+
+        for refs, silence in ((self.forgive, False), (self.silence, True)):
+            mine.extend(DealTerm(item="", count=0, text=_amends(ref, lang, silence=silence)) for ref in refs)
         if self.cover:
-            mine.append(DealTerm(item="", count=0, text=f"прикрыть тебя: {self.cover.text()}"))
+            mine.append(row("cover", self.cover.text(lang)))
         if self.npc_later:
-            mine.append(DealTerm(item="", count=0, text=f"отдаст потом: {self.npc_later.text()}"))
+            mine.append(row("later", self.npc_later.text(lang, self.item_labels)))
         if self.let_pass:
-            mine.append(DealTerm(item="", count=0, text="Пропускает через ворота"))
-        mine += [
-            DealTerm(item="", count=0, text=f"Прощает дело после возмещения: {ref.title}")
-            for ref in self.crime_repay
-        ]
+            mine.append(row("passage"))
+        mine.extend(row("amends", ref.display_title(lang)) for ref in self.crime_repay)
         if self.xp:
-            mine.append(DealTerm(item="", count=0, text=f"Опыт +{self.xp}"))
-        mine += [DealTerm(item="", count=0, text=f"Учит: {t.text()}") for t in self.teach]
+            mine.append(row("xp", self.xp))
+        mine.extend(row("teach", t.text(lang)) for t in self.teach)
         if self.task:
-            mine += [DealTerm(item="", count=0, text=f"За поручение: {x}") for x in self.reward.parts()]
+            mine.extend(row("reward", part) for part in self.reward.parts(lang, self.item_labels))
         if self.lead:
-            mine.append(DealTerm(item="", count=0, text=f"Проводит: {self.lead.title()}"))
+            mine.append(row("lead", self.lead.title(lang)))
         if self.truce is not None:
-            mine.append(DealTerm(item="", count=0, text=f"Перемирие с шайкой на {self.truce} ч."))
+            mine.append(row("truce", self.truce))
         if self.secret:
-            mine.append(DealTerm(item="", count=0, text=f"Раскроет: {_SECRETS[self.secret]}"))
-        his = [g.term() for g in self.hero_gives]
-        his += [d.give.term(f"Долг: {d.give.text()}") for d in self.repay]
-        his += [DealTerm(item="", count=0, text=f"Позже: {x.text()}") for x in self.later]
+            mine.append(row("secret", term(self.secret, lang)))
+        his.extend(d.give.term(term("debt", lang, d.give.text(lang, self.item_labels))) for d in self.repay)
+        his.extend(row("deferred", x.text(lang, self.item_labels)) for x in self.later)
         if self.task:
-            his += [DealTerm(item="", count=0, text=f"Поручение: {x}") for x in self.task.parts()]
-            his.append(DealTerm(item="", count=0, text=f"Срок: {self.task.when()}"))
+            his.extend(row("task", part) for part in self.task.parts(lang, self.item_labels))
+            his.append(row("deadline", self.task.when(lang)))
         if self.meet:
-            his.append(DealTerm(item="", count=0, text=f"Встреча: {self.meet.text()}"))
+            his.append(row("meet", self.meet.text(lang)))
         return DealShowCmd(deal=self.id, version=self.version, npc=self.npc, npc_gives=mine, hero_gives=his)
 
     def effects(self) -> list[dict[str, Any]]:
@@ -639,6 +623,7 @@ class Deals:
         *,
         journal: Journal | None = None,
         names: Callable[[str], str | None] | None = None,
+        item_labels: Mapping[str, str] | None = None,
         things: Callable[[str], Collection[str]] | None = None,
         crimes: Crimes | None = None,
         cover: bool = True,
@@ -647,12 +632,14 @@ class Deals:
         parley: Parley | None = None,
         gates: Gates | None = None,
         bounty: Bounty | None = None,
+        world_pack: Any = None,
     ) -> None:
         self.link = link
         self.dialogue = dialogue
         self.chronicle = chronicle
         self.journal = journal or dialogue.journal
         self.names = names  # an npc's name -> its symbol, for whom a task is to kill (the character cards)
+        self.item_labels = item_labels or {}
         self.things = things  # an npc -> the item ids of its story (StoryGraph.things_of), for a guessed id
         self.crimes = crimes
         self.cover = cover
@@ -661,10 +648,21 @@ class Deals:
         self.parley = parley
         self.gates = gates
         self.bounty = bounty
+        pack = (
+            world_pack
+            or getattr(getattr(dialogue, "personas", None), "world_pack", None)
+            or getattr(dialogue, "world_pack", None)
+        )
+        self._killer_guilds = (
+            frozenset(pack.meta.killer_guilds)
+            if pack is not None
+            else frozenset(getattr(dialogue, "killer_guilds", (9,)))
+        )
+        stash_data = pack.stash if pack is not None else None
         self.chronicle.npc_cheat_enabled = cheat
         self.roster: Callable[[], Mapping[str, RosterEntry]] = dict
-        self.stash = Stash(chronicle)
-        self.purse = Purse(chronicle)
+        self.stash = Stash(chronicle, labels=self.item_labels, data=stash_data)
+        self.purse = Purse(chronicle, data=stash_data)
         # what the npc knows it keeps in its chests (chests.py): a thing it offers may be there
         self.in_chests: Callable[[str], dict[str, tuple[int, str]]] = lambda npc: {}
         # the tasks of the deals and their rewards: a TurnExtension of its own (cli.py)
@@ -733,7 +731,7 @@ class Deals:
             for intent in self.chronicle.facts("npc_intent"):
                 if intent.get("npc") == npc and not intent.get("keeps", True):
                     terms = ", ".join(INTENT_LABELS.get(h, h) for h in intent.get("how", ()))
-                    lines.append(f"По сделке {intent['deal']} ты не собираешься выполнять: {terms}.")
+                    lines.append(f"You do not intend to honor these terms of deal {intent['deal']}: {terms}.")
         for later in self.npc_later.values():
             if later.npc != npc or later.paid:
                 continue
@@ -741,50 +739,51 @@ class Deals:
                 f.get("deal") == later.deal and f.get("how") == "unpaid"
                 for f in self.chronicle.facts("npc_broken")
             ):
-                lines.append("[Герой ждёт обещанные вещи или деньги; ты решил не отдавать]")
+                lines.append("[The hero expects the promised goods or money. You decided to withhold them.]")
             else:
                 missing = f"; {later.missing}" if later.missing else ""
-                lines.append(f"Ты обещал герою отдать потом: {later.text()} ({later.deal}){missing}.")
+                lines.append(
+                    f"You promised the hero a later payment: {later.text()} ({later.deal}){missing}."
+                )
         if (deal := self.open.get(npc)) is not None:
             if deal.state == "unknown":
-                lines.append("Исход принятой сделки за проход неизвестен. Повторно брать плату нельзя.")
+                lines.append("The outcome of the gate deal is unknown. Do not collect payment again.")
             else:
-                lines.append(f"Твоё предложение герою ждёт его согласия: {deal.terms()}.")
+                lines.append(f"The hero has yet to accept your offer: {deal.terms()}.")
                 if deal.appraisal:
                     lines.append(deal.appraisal)
         known, forgiven, silent = self.lies_of(npc)
         open_lies = {k: lie for k, lie in known.items() if k not in forgiven}
         if open_lies:
             lines.append(
-                "Ложь героя, о которой ты знаешь (в сделке её можно простить — forgive, "
-                "или пообещать молчать — silence, по id):"
+                "Known lies: use forgive or silence with a listed ID."
             )
             for k, lie in open_lies.items():
-                hushed = "; ты уже обещал о ней молчать" if k in silent else ""
-                lines.append(f"- {k}: он {lie.words(npc)}{hushed}")
+                hushed = " (you already promised silence)" if k in silent else ""
+                lines.append(f"- {k}: the hero {lie.words(npc)}{hushed}")
         crimes, forgiven_crimes, silent_crimes = self.crimes_of(npc)
         open_crimes = {k: ref for k, ref in crimes.items() if k not in forgiven_crimes}
         if open_crimes:
-            lines.append("Дела героя для сделки (используй только эти id):")
+            lines.append("Known deeds for a deal (use only these IDs):")
             for key, ref in open_crimes.items():
                 terms = []
                 if ref.victim == npc:
-                    terms.append("простить — forgive")
+                    terms.append("forgive")
                     if ref.kind == "theft" and ref.items:
-                        terms.append("возместить — repay; вещи или оговорённая цена — в hero_gives")
+                        terms.append("repay: put the goods or agreed gold price in hero_gives")
                 if ref.degree == "seen" and key not in silent_crimes:
-                    terms.append("молчать — silence")
+                    terms.append("silence")
                 if ref.degree == "seen" and self.cover and self.crimes is not None:
-                    terms.append("прикрыть — cover")
+                    terms.append("cover")
                 if key in silent_crimes:
-                    terms.append("ты уже обещал молчать")
+                    terms.append("you already promised silence")
                 if terms:
                     lines.append(f"- {key}: {ref.title}; {'; '.join(terms)}")
         debts = [d for d in self.debts.values() if d.npc == npc and not d.paid]
         if debts:
-            lines.append("Долги героя тебе (вернуть — repay в сделке, по id):")
+            lines.append("The hero's debts to you (use repay with the ID):")
             for d in debts:
-                state = " — срок прошёл, он не сдержал слово" if d.broken else ""
+                state = " — overdue, the hero broke his word" if d.broken else ""
                 lines.append(f"- {d.id}: {d.what()}{state}")
         return "\n".join(lines) or None
 
@@ -817,7 +816,7 @@ class Deals:
         self, dialogue: DialogueManager, conv: Conversation, call: ToolCall, snap: Snapshot | None
     ) -> ToolOutcome | None:
         if call.name == APPRAISE_TOOL.name:
-            return await appraise_deal(self.link, call.arguments)
+            return await appraise_deal(self.link, call.arguments, self.item_labels)
         if call.name == PROPOSE_DEAL:
             return await self.propose(
                 conv.npc, conv.persona.name, call.arguments, snap, hero_words=meeting_words(conv)
@@ -825,13 +824,13 @@ class Deals:
         if call.name == WITHDRAW_DEAL:
             deal = self.open.get(conv.npc)
             if deal is None:
-                return ToolOutcome("Отклонено: ты ничего не предлагал.", "rejected")
+                return ToolOutcome("Rejected: you have no outstanding offer.", "rejected")
             if deal.state in ("accepting", "unknown"):
                 return ToolOutcome(
-                    "Отклонено: герой уже согласился, вещи переходят из рук в руки.", "rejected"
+                    "Rejected: the hero has accepted and the exchange is in progress.", "rejected"
                 )
             await self._close(deal, "withdrawn")
-            return ToolOutcome("Предложение снято.", "accepted")
+            return ToolOutcome("Offer withdrawn.", "accepted")
         return None
 
     async def propose(
@@ -846,97 +845,100 @@ class Deals:
         npc = npc.upper()
         current = self.open.get(npc)
         if current is not None and current.state in ("accepting", "unknown"):
-            return ToolOutcome("Отклонено: герой уже согласился на прежние условия.", "rejected")
+            return ToolOutcome("Rejected: the hero has already accepted the previous terms.", "rejected")
         truce, why = self._truce(npc, args.get("truce"))
         if why:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         let_pass = args.get("let_pass", False)
         if type(let_pass) is not bool:
-            return ToolOutcome("Отклонено: let_pass — true или false.", "rejected")
+            return ToolOutcome("Rejected: let_pass must be true or false.", "rejected")
         if let_pass and self.gates is None:
-            return ToolOutcome("Отклонено: пропуск через ворота выключен.", "rejected")
+            return ToolOutcome("Rejected: gate passage is disabled.", "rejected")
         secret = args.get("secret", "")
         if not isinstance(secret, str) or (secret and secret not in _SECRETS):
-            return ToolOutcome("Отклонено: secret — client_name, client_place или пустая строка.", "rejected")
+            return ToolOutcome(
+                ("Rejected: secret must be client_name, client_place or an empty string."), "rejected"
+            )
         if secret and self.bounty is None:
-            return ToolOutcome("Отклонено: продажа тайн выключена.", "rejected")
+            return ToolOutcome("Rejected: selling secrets is disabled.", "rejected")
         npc_gives, why = self._npc_gives(npc, args.get("npc_gives"), snap)
         if npc_gives is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         xp, why = _parse_xp(args.get("npc_xp"))
         if xp is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         teach, why = await parse_teach(self.link, args.get("npc_teach"))
         if teach is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         task_raw = args.get("task") if isinstance(args.get("task"), dict) else {}
         reward_raw = args.get("reward") if isinstance(args.get("reward"), dict) else {}
         kills, why = await parse_kills(self.link, task_raw.get("kill"), self.names)
         if kills is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         bring, why = parse_items(task_raw.get("bring"))
         if bring is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         days, why = _parse_days(task_raw.get("days"))
         if days is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         paid, why = self._npc_gives(npc, reward_raw.get("npc_gives"), snap)
         if paid is None:
-            return ToolOutcome(f"Отклонено: награда — {why}", "rejected")
+            return ToolOutcome(f"Rejected: reward: {why}", "rejected")
         paid_xp, why = _parse_xp(reward_raw.get("xp"))
         if paid_xp is None:
-            return ToolOutcome(f"Отклонено: награда — {why}", "rejected")
+            return ToolOutcome(f"Rejected: reward: {why}", "rejected")
         paid_teach, why = await parse_teach(self.link, reward_raw.get("teach"))
         if paid_teach is None:
-            return ToolOutcome(f"Отклонено: награда — {why}", "rejected")
+            return ToolOutcome(f"Rejected: reward: {why}", "rejected")
         # what it pays with is decided when it pays: what it carries then, the rest from its stash
         reward = Reward(tuple(Give(g.item, g.count, g.name) for g in paid), paid_xp, paid_teach)
         if reward and not (kills or bring):
             return ToolOutcome(
-                "Отклонено: награда бывает только за поручение (task). Без поручения отдавай сразу — "
-                "npc_gives, npc_xp, npc_teach.",
+                "Rejected: a reward requires a task. For an immediate gift use npc_gives, npc_xp or "
+                "npc_teach.",
                 "rejected",
             )
         forgive, silence, why = self._lies(npc, args.get("forgive"), args.get("silence"))
         if forgive is None or silence is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         repay, crime_repay, why = self._repay(npc, args.get("repay"))
         if repay is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         later_raw, why = _parse_later(args.get("hero_later"))
         if later_raw is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         npc_later_raw, why = _parse_npc_later(args.get("npc_later"))
         if why:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         wanted, why = parse_items(args.get("hero_gives"))
         if wanted is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         later_ids = {i for i, _, _ in later_raw}
         asked = {*wanted, *bring, *later_ids, *(npc_later_raw[0] if npc_later_raw else ())}
         wares = {g.item: g.count for g in npc_gives}
         price_items = set(wares) | {d.give.item for d in repay}
         lookup, why = await self._items(npc, asked, set(wanted) - set(bring) - later_ids, price_items)
         if lookup is None:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         things, swaps, day = lookup.names, lookup.swaps, lookup.day
         npc_later = None
         if npc_later_raw:
             items, due = npc_later_raw
             if not day <= due <= day + MAX_DAYS:
                 return ToolOutcome(
-                    f"Отклонено: npc_later — день от {day + 1} до {day + MAX_DAYS + 1}.", "rejected"
+                    (f"Rejected: npc_later must be on a day from {day + 1} to {day + MAX_DAYS + 1}."),
+                    "rejected",
                 )
             npc_later = NpcLater(tuple(Give(i, c, things[i]) for i, c in items.items()), due)
         cover, why = self._cover(npc, args.get("cover"), day)
         if why:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         wanted = _swapped(wanted, swaps)
         hero_gives = tuple(Give(i, c, things[i]) for i, c in wanted.items())
         if secret and (why := self.bounty.validate_sale(npc, secret, hero_gives, npc_gives)):
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         if why := self._crime_payment(crime_repay, hero_gives):
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         later = tuple(Later(Give(i, c, things[i]), day + d) for i, c, d in later_raw)
         task = None
         if kills or bring:
@@ -944,10 +946,10 @@ class Deals:
             task = Task(kills, brought, day + days if days else None)
         lead, why = await self._lead(npc, args.get("lead"), snap)
         if why:
-            return ToolOutcome(f"Отклонено: {why}", "rejected")
+            return ToolOutcome(f"Rejected: {why}", "rejected")
         meet, why = await self._meet(npc, args.get("meet"), snap)
         if why:
-            return ToolOutcome(f"Отклонено: встреча — {why}", "rejected")
+            return ToolOutcome(f"Rejected: meeting: {why}", "rejected")
         given = (
             npc_gives,
             hero_gives,
@@ -969,22 +971,22 @@ class Deals:
         if let_pass:
             if any(given[:1] + given[2:]):
                 return ToolOutcome(
-                    "Отклонено: пропуск через ворота — только за золото сейчас, без других условий.",
+                    "Rejected: gate passage can only be sold for gold now, with no other terms.",
                     "rejected",
                 )
             if not hero_gives or any(g.item != GOLD for g in hero_gives):
-                return ToolOutcome("Отклонено: за проход герой платит золотом сейчас.", "rejected")
+                return ToolOutcome("Rejected: the hero must pay gold now for passage.", "rejected")
             try:
                 why = await self.gates.bribe_error(npc, sum(g.count for g in hero_gives))
             except (GameError, TimeoutError) as err:
-                why = f"не выходит проверить разрешение прохода: {err}"
+                why = f"could not check gate permission: {err}"
             if why:
-                return ToolOutcome(f"Отклонено: {why}", "rejected")
+                return ToolOutcome(f"Rejected: {why}", "rejected")
         if not any(given):
-            return ToolOutcome("Отклонено: в сделке ничего нет.", "rejected")
+            return ToolOutcome("Rejected: the deal contains no terms.", "rejected")
         current = self.open.get(npc)  # he may have accepted the shown terms meanwhile
         if current is not None and current.state in ("accepting", "unknown"):
-            return ToolOutcome("Отклонено: герой уже согласился на прежние условия.", "rejected")
+            return ToolOutcome("Rejected: the hero has already accepted the previous terms.", "rejected")
         deal_id, version = (current.id, current.version + 1) if current else (f"D{next(self._ids)}", 1)
         deal = Deal(
             deal_id,
@@ -1009,30 +1011,32 @@ class Deals:
             truce=truce,
             let_pass=let_pass,
             secret=secret,
+            item_labels=self.item_labels,
         )
         if (price_items | wanted.keys()) - {GOLD}:
             payment = wanted.copy()
             for debt in repay:
                 give = debt.give
                 payment[give.item] = payment.get(give.item, 0) + give.count
-            deal.appraisal = format_appraisal(wares, payment, things, lookup.values)
+            deal.appraisal = format_appraisal(wares, payment, things, lookup.values, self.item_labels)
         if why := self.purse.error(deal, self.debts.values(), hero_words):
             return ToolOutcome(why, "rejected")
         if current is not None and current.same(deal):
-            return ToolOutcome(f"Эти условия герой уже видит: {current.terms()}.", "accepted")
+            return ToolOutcome(f"The hero already sees these terms: {current.terms()}.", "accepted")
         try:
             await self.link.send(deal.show())
         except GameError as err:
-            return ToolOutcome(f"Отклонено: {err}", "rejected")
+            return ToolOutcome(f"Rejected: {err}", "rejected")
         self.open[npc] = deal
         log.info("deal %s v%d with %s: %s", deal.id, deal.version, npc, deal.terms())
         terms = deal.terms()
         self.journal.add("deal_offer", npc=npc, name=name, deal=deal.id, version=deal.version, terms=terms)
-        changed = "Условия изменились" if current is not None else "Герой видит твоё предложение"
-        after = "Он примет его сам, если согласен; пока не принял, можно торговаться."
+        changed = "Terms updated" if current is not None else "The hero sees your offer"
+        after = "The hero can accept it. Until then you can keep bargaining."
         if swaps:
             after += " " + " ".join(
-                f"Предмета {guess} нет: вписано то, что герой держит из твоих дел, — {things[i]} ({i})."
+                f"Unknown item {guess}. Substituted the quest item the hero carries: "
+                f"{self.stash.model_name(i, things[i])} ({i})."
                 for guess, i in swaps.items()
             )
         twice = [g for g in hero_gives if any(d.give.item == g.item for d in repay)]
@@ -1043,7 +1047,7 @@ class Deals:
                 ).text()
                 for g in twice
             )
-            after += f" Учти: долг уже включает своё, с hero_gives герой отдаёт всего {total}."
+            after += f" The debt is included automatically. With hero_gives, the hero pays {total} in total."
         if deal.appraisal:
             after += "\n" + deal.appraisal
         return ToolOutcome(f"{changed}: {deal.terms()}. {after}", "accepted")
@@ -1107,6 +1111,7 @@ class Deals:
                 tuple(
                     (entry["item"], entry["count"]) for entry in items if entry["item"] and entry["count"] > 0
                 ),
+                window_title=self.crimes.describe(crime, session_language()),
             )
             known[key] = ref
             if knowledge.forgiven:
@@ -1126,24 +1131,28 @@ class Deals:
             return (), ""
         kept = self.stash.left(npc)
         if snap is None and not kept:
-            return None, "не видно, что у тебя есть."
+            return None, "your inventory is unavailable."
         have = carried(snap)
         out = []
         for item, count in wanted.items():
             n, name = have.get(item, (0, ""))
             got = split(item, count, name or self.stash.names.get(item, item), n, kept.get(item, 0))
             if got is None:
-                listed = "; ".join(f"{nm} ({i}) ×{c}" for i, (c, nm) in have.items()) or "пусто"
-                hidden = f" Твой тайник: {self.stash.text(npc)}." if kept else ""
+                listed = "; ".join(
+                    f"{self.stash.model_name(i, nm)} ({i}) ×{c}" for i, (c, nm) in have.items()
+                ) or "empty"
+                hidden = f" Your stash: {self.stash.text(npc)}." if kept else ""
                 stored = self.in_chests(npc).get(item)
                 if stored is not None:
                     hidden += (
-                        f" {stored[1]} ({item}) ×{stored[0]} лежит у тебя в сундуке: сначала достань "
-                        "(инструмент chest), потом предлагай."
+                        f" Your chest holds {self.stash.model_name(item, stored[1])} ({item}) ×{stored[0]}. "
+                        "Retrieve it with chest "
+                        "before offering it."
                     )
                 if n or kept.get(item):
-                    return None, f"у тебя только {n + kept.get(item, 0)} — {name or item} ({item}).{hidden}"
-                return None, f"у тебя нет {item}. Твой инвентарь: {listed}.{hidden}"
+                    label = self.stash.model_name(item, name)
+                    return None, f"you have only {n + kept.get(item, 0)} of {label} ({item}).{hidden}"
+                return None, f"you have no {item}. Your inventory: {listed}.{hidden}"
             out.append(got)
         return tuple(out), ""
 
@@ -1151,16 +1160,14 @@ class Deals:
         if raw is None:
             return None, ""
         if self.parley is None:
-            return None, "truce выключено."
-        from .dialogue import KILLERS
-
-        if self.dialogue.guild_of(npc) not in KILLERS:
-            return None, "только бандит может предложить перемирие со своей шайкой."
+            return None, "truces are disabled."
+        if self.dialogue.guild_of(npc) not in self._killer_guilds:
+            return None, "only a bandit can offer a truce with their gang."
         if not isinstance(raw, dict) or set(raw) != {"hours"}:
-            return None, "truce — объект {hours}, от 1 до 24 игровых часов."
+            return None, "truce must contain hours, from 1 to 24 game hours."
         hours = raw["hours"]
         if type(hours) is not int or not 1 <= hours <= 24:
-            return None, "truce.hours — целое число от 1 до 24 игровых часов."
+            return None, "truce.hours must be a whole number from 1 to 24."
         return hours, ""
 
     def _lies(
@@ -1172,24 +1179,24 @@ class Deals:
         forgiven.update(crime_forgiven)
         silent.update(crime_silent)
         out: list[tuple[LieRef | CrimeRef, ...]] = []
-        for raw, done, what in ((forgive, forgiven, "простил"), (silence, silent, "обещал молчать о")):
+        for raw, done, what in ((forgive, forgiven, "forgiven"), (silence, silent, "promised silence about")):
             keys = [str(k).strip() for k in (raw or [])]
             unknown = [k for k in keys if k not in refs]
             if unknown:
-                listed = ", ".join(refs) or "никакой"
-                why = f"ты не знаешь такой лжи или дела героя: {', '.join(unknown)}. Ты знаешь: {listed}."
+                listed = ", ".join(refs) or "none"
+                why = f"unknown lie or deed: {', '.join(unknown)}. Known IDs: {listed}."
                 return None, None, why
             again = [k for k in keys if k in done]
             if again:
-                return None, None, f"ты уже {what} этой лжи: {', '.join(again)}."
+                return None, None, f"you have already {what} these lies: {', '.join(again)}."
             for key in keys:
                 if key not in crimes:
                     continue
                 ref = crimes[key]
-                if what == "простил" and ref.victim != npc:
-                    return None, None, f"простить дело {key} может только пострадавший."
-                if what != "простил" and ref.degree != "seen":
-                    return None, None, f"обещать молчать о деле {key} может только видевший его свидетель."
+                if what == "forgiven" and ref.victim != npc:
+                    return None, None, f"only the victim can forgive deed {key}."
+                if what != "forgiven" and ref.degree != "seen":
+                    return None, None, f"only a witness can promise silence about deed {key}."
             out.append(tuple(refs[k] for k in dict.fromkeys(keys)))
         return out[0], out[1], ""
 
@@ -1197,29 +1204,29 @@ class Deals:
         if raw is None:
             return None, ""
         if not self.cover or self.crimes is None:
-            return None, "прикрытие (cover) выключено."
+            return None, "cover is disabled."
         if not isinstance(raw, dict):
-            return None, "cover — условие с crime, day или vouch."
+            return None, "cover must contain crime, day or vouch."
         if set(raw) - {"crime", "day", "vouch"}:
-            return None, "в cover допустимы только crime, day и vouch."
+            return None, "only crime, day and vouch are valid in cover."
         crime, day, vouch = raw.get("crime"), raw.get("day"), raw.get("vouch")
         if crime is None and day is None and vouch is None:
-            return None, "в cover нужно хотя бы одно из полей crime, day, vouch."
+            return None, "supply at least one of crime, day or vouch."
         ref = None
         if crime is not None:
             if not isinstance(crime, str) or not crime.strip():
-                return None, "crime в cover — id дела, которое ты видел сам."
+                return None, "cover.crime must be the ID of a deed you witnessed."
             key = f"crime:{crime.strip().removeprefix('crime:')}"
             ref = self.crimes_of(npc)[0].get(key)
             if ref is None or ref.degree != "seen":
-                return None, f"прикрыть дело {key} может только видевший его свидетель."
+                return None, f"only a witness can cover for deed {key}."
         if day is not None:
             if type(day) is not int or day < 1 or day - 1 not in {today, today - 1}:
-                return None, f"cover.day — сегодня (день {today + 1}) или вчера (день {today})."
+                return None, f"cover.day must be today (day {today + 1}) or yesterday (day {today})."
             day -= 1
         if vouch is not None:
             if not isinstance(vouch, str) or len(vouch) > MAX_VOUCH:
-                return None, f"cover.vouch — слова до {MAX_VOUCH} знаков."
+                return None, f"cover.vouch must be at most {MAX_VOUCH} characters."
             vouch = vouch.strip()
         if ref is None and day is None:
             day = today
@@ -1231,7 +1238,7 @@ class Deals:
         if not what:
             return None, ""
         if self.guide is None:
-            return None, "вести героя ты не можешь"
+            return None, "you cannot guide the hero"
         way, why = await self.guide.way(npc, what, snap)
         return way, "" if way is not None else why
 
@@ -1241,7 +1248,7 @@ class Deals:
         if not where:
             return None, ""
         if self.meetings is None:
-            return None, "назначать встречи ты не можешь"
+            return None, "you cannot arrange a meeting"
         return await self.meetings.term(npc, raw, snap)
 
     def _repay(self, npc: str, raw: Any) -> tuple[tuple[Debt, ...] | None, tuple[CrimeRef, ...], str]:
@@ -1256,8 +1263,12 @@ class Deals:
         unknown = [i for i in ids if i not in mine and i not in claims]
         if unknown:
             options = [f"{d.id} ({d.what()})" for d in mine.values()] + list(claims)
-            listed = ", ".join(options) or "никаких"
-            return None, (), f"у героя нет такого долга тебе: {', '.join(unknown)}. Его долги тебе: {listed}."
+            listed = ", ".join(options) or "none"
+            return (
+                None,
+                (),
+                (f"the hero owes you no such debt: {', '.join(unknown)}. Outstanding debt IDs: {listed}."),
+            )
         ids = list(dict.fromkeys(ids))
         return tuple(mine[i] for i in ids if i in mine), tuple(claims[i] for i in ids if i in claims), ""
 
@@ -1273,7 +1284,9 @@ class Deals:
             for item, count in ref.items:
                 wanted[item] = wanted.get(item, 0) + count
         if any(paid.get(item, 0) < count for item, count in wanted.items()):
-            return "для возмещения кражи впиши в hero_gives все украденные вещи или оговорённую цену золотом."
+            return (
+                "to make amends for theft, include all stolen goods or the agreed gold price in hero_gives."
+            )
         return ""
 
     async def _items(
@@ -1286,7 +1299,7 @@ class Deals:
         try:
             state = await self.link.story_state(symbols=[*items, *story], items=catalogue)
         except (GameError, TimeoutError) as err:
-            return None, f"не выходит проверить предметы: {err}"
+            return None, f"could not check items: {err}"
         kinds, names = state.get("symbols", {}), state.get("items", {})
         story = [i for i in story if kinds.get(i) == "item"]
         unknown = sorted(i for i in items if kinds.get(i) != "item")
@@ -1304,12 +1317,14 @@ class Deals:
                 swaps[guess] = held[0]
         unknown = [i for i in unknown if i not in swaps]
         if unknown:
-            why = f"нет таких предметов: {', '.join(unknown)}."
+            why = f"unknown items: {', '.join(unknown)}."
             if story:
                 kinds_asked = {_kind(i) for i in unknown}
                 story.sort(key=lambda i: (_kind(i) not in kinds_asked, i))
-                listed = "; ".join(f"{names.get(i) or i} ({i})" for i in story[:STORY_ITEMS])
-                why += f" Вещи из твоих дел: {listed}."
+                listed = "; ".join(
+                    f"{self.stash.model_name(i, names.get(i))} ({i})" for i in story[:STORY_ITEMS]
+                )
+                why += f" Items from your quests: {listed}."
             return None, why
         known = ((items | price_items) - swaps.keys()) | set(swaps.values())
         return DealItemLookup(
@@ -1329,7 +1344,7 @@ class Deals:
         if version != deal.version:
             # the terms changed as he pressed: he takes only what he saw
             log.info("deal %s: v%d accepted, v%d is shown", deal_id, version, deal.version)
-            await self._notice("Условия изменились — посмотри ещё раз")
+            await self._notice(notice("deal_changed"))
             await self._send(deal.show())
             return
         truce_now = self.parley.now() if self.parley is not None else None
@@ -1345,7 +1360,7 @@ class Deals:
                 why = (
                     await self.gates.bribe_error(deal.npc, deal.gold())
                     if self.gates is not None
-                    else "пропуск через ворота выключен."
+                    else "gate passage is disabled."
                 )
                 if why:
                     await self._failed(deal, why)
@@ -1356,10 +1371,10 @@ class Deals:
         except GateResultUnknown as err:
             deal.state = "unknown"
             await self._send(DealHideCmd(deal=deal.id))
-            await self._notice("Исход сделки за проход неизвестен")
+            await self._notice(notice("gate_unknown"))
             self.dialogue.note(
                 deal.npc,
-                f"Исход принятой сделки за проход неизвестен: {err}. Повторно брать плату нельзя.",
+                f"The outcome of the accepted gate deal is unknown: {err}. Do not charge again.",
             )
             return
         except (GameError, TimeoutError) as err:
@@ -1367,7 +1382,7 @@ class Deals:
             return
         debts = [Debt(uuid.uuid4().hex[:6], deal.npc, deal.name, x.give, x.due) for x in deal.later]
         how = []
-        for term, present in (
+        for obligation, present in (
             ("silence", deal.silence),
             ("cover", deal.cover),
             ("contract", deal.task),
@@ -1375,7 +1390,7 @@ class Deals:
             ("meet", deal.meet),
         ):
             if present:
-                how.append(term)
+                how.append(obligation)
         decide(
             self.chronicle,
             deal.npc,
@@ -1417,7 +1432,7 @@ class Deals:
         if self.open.get(deal.npc) is deal:
             del self.open[deal.npc]
         await self._send(DealHideCmd(deal=deal.id))
-        await self._notice("Сделка заключена")
+        await self._notice(notice("deal_done"))
         repaid = {ref.key for ref in deal.crime_repay}
         forgiven = {ref.key: ref for ref in (*deal.forgive, *deal.crime_repay) if isinstance(ref, CrimeRef)}
         for ref in forgiven.values():
@@ -1476,14 +1491,16 @@ class Deals:
             self.chronicle.record({"fact": "debt_paid", "id": d.id, "npc": d.npc, **day})
         self.journal.add("deal", npc=deal.npc, name=deal.name, deal=deal.id, version=deal.version)
         log.info("deal %s v%d with %s done: %s", deal.id, deal.version, deal.npc, deal.terms())
-        self.dialogue.note(deal.npc, f"Герой принял твою сделку, она состоялась: {deal.terms()}")
+        self.dialogue.note(
+            deal.npc, (f"The hero accepted your deal and the exchange is complete: {deal.terms()}")
+        )
         if deal.lead is not None and self.guide is not None:
             self.guide.start(deal.npc, deal.name, deal.lead, deal.id)  # it tells him to come along, and goes
             return
         self.dialogue.event_turn(
             deal.npc,
-            "[Герой согласился, сделка состоялась. Отзовись коротко. Если ты хотел от него именно этого, "
-            "твоё желание исполнено — обнови его (set_intent).]",
+            "[The hero accepted and the deal is complete. Respond briefly. If this fulfills your intent, "
+            "update it with set_intent.]",
             tools=("set_intent",),
         )
 
@@ -1494,10 +1511,10 @@ class Deals:
             log.info("deal %s v%d declined, but it is not open", deal_id, version)
             return
         await self._close(deal, "declined")
-        self.dialogue.note(deal.npc, f"Герой отказался от твоего предложения: {deal.terms()}")
+        self.dialogue.note(deal.npc, f"The hero declined your offer: {deal.terms()}")
         self.dialogue.event_turn(
             deal.npc,
-            "[Герой отказался от сделки. Отзовись коротко; захочешь — предложи иначе.]",
+            "[The hero declined the deal. Respond briefly. You may offer different terms.]",
             tools=(PROPOSE_DEAL,),
         )
 
@@ -1507,39 +1524,41 @@ class Deals:
         log.info("deal %s v%d with %s failed: %s", deal.id, deal.version, deal.npc, error)
         if deal.let_pass and "missing:" not in error:
             await self._close(deal, "withdrawn")
-            await self._notice("Проход не открыт")
-            self.dialogue.note(deal.npc, f"Сделка за проход не состоялась: {error}")
+            await self._notice(notice("gate_closed"))
+            self.dialogue.note(deal.npc, f"The gate deal failed: {error}")
             self.dialogue.event_turn(
                 deal.npc,
-                f"[Сделка за проход не состоялась: {error}. Объясни герою.]",
+                f"[The gate deal failed: {error}. Explain this to the hero.]",
                 tools=(PROPOSE_DEAL,),
             )
             return
         if "missing: hero LP" in error:
             # he can't find learning points in his pocket: the offer goes, the npc may offer otherwise
             await self._close(deal, "withdrawn")
-            await self._notice("Не хватает очков обучения")
-            need = error.removeprefix("missing: hero LP ").replace("(has", "(у него")
+            await self._notice(notice("need_lp"))
+            need = error.removeprefix("missing: hero LP ").replace("(has", "(available")
             self.dialogue.note(
-                deal.npc, f"Сделка сорвалась: у героя не хватает очков обучения — нужно {need}"
+                deal.npc, f"The deal failed because the hero lacks learning points. Required: {need}"
             )
             self.dialogue.event_turn(
                 deal.npc,
-                f"[Сделка не состоялась: у героя не хватает очков обучения — нужно {need}. Скажи ему; "
-                "захочешь — предложи иначе.]",
+                f"[The deal failed because the hero lacks learning points. Required: {need}. Tell the "
+                "hero. You may offer different terms.]",
                 tools=(PROPOSE_DEAL,),
             )
             return
         if "missing: npc" in error:
             await self._close(deal, "withdrawn")
-            await self._notice("Сделка не состоялась")
-            self.dialogue.note(deal.npc, "Сделка сорвалась: у тебя уже нет того, что ты обещал отдать")
+            await self._notice(notice("deal_failed"))
+            self.dialogue.note(deal.npc, "The deal failed because you no longer have the promised goods")
             self.dialogue.event_turn(
-                deal.npc, "[Сделка сорвалась: у тебя нет того, что ты предлагал. Объясни герою.]", tools=()
+                deal.npc,
+                ("[The deal failed because you no longer have the offered goods. Explain this to the hero.]"),
+                tools=(),
             )
             return
         deal.state = "open"
-        await self._notice("Не хватает того, что ты отдаёшь")
+        await self._notice(notice("need_goods"))
         await self._send(deal.show())  # the same version: the window lets Y be pressed again
 
     async def _close(self, deal: Deal, state: DealState, how: str = "") -> None:
@@ -1550,7 +1569,7 @@ class Deals:
         log.info("deal %s with %s: %s", deal.id, deal.npc, state)
         self.journal.add(f"deal_{state}", npc=deal.npc, name=deal.name, deal=deal.id, version=deal.version)
         if state == "expired":
-            self.dialogue.note(deal.npc, f"{how}, твоё предложение снято: {deal.terms()}")
+            self.dialogue.note(deal.npc, f"{how}. Your offer was withdrawn: {deal.terms()}")
 
     # --- the debts --------------------------------------------------------------------------------
 
@@ -1580,7 +1599,7 @@ class Deals:
             count, name = have.get(give.item, (0, give.name))
             got = split(give.item, give.count, name or give.name, count, kept.get(give.item, 0))
             if got is None:
-                later.missing = f"тебе нечем заплатить: нет {give.text()}"
+                later.missing = f"you cannot pay because you lack {give.text()}"
                 return False
             gives.append(got)
         effects = [effect for give in gives for effect in give.effects("hero")]
@@ -1590,7 +1609,7 @@ class Deals:
             if generation != self._world_generation:
                 return False
             if "missing: npc" in str(err):
-                later.missing = "тебе нечем заплатить: у тебя уже нет того, что ты обещал"
+                later.missing = "you can no longer supply what you promised"
             else:
                 log.info("npc_later %s: %s", later.deal, err)
             return False
@@ -1607,9 +1626,9 @@ class Deals:
             }
         )
         self.dialogue.note(
-            later.npc, f"Ты отдал герою обещанное по сделке {later.deal}: {_list(later.gives)}"
+            later.npc, f"You paid the hero what you promised in deal {later.deal}: {_list(later.gives)}"
         )
-        await self._notice("Обещанное получено")
+        await self._notice(notice("payment"))
         return True
 
     async def run(self) -> None:
@@ -1650,7 +1669,7 @@ class Deals:
             )
             self.journal.add("debt_broken", npc=d.npc, name=d.name, what=d.what())
             log.info("debt %s to %s broken: %s", d.id, d.npc, d.what())
-            broke = f"Герой не вернул тебе долг в срок: {d.what()}. Он не сдержал слово"
+            broke = f"The hero missed the debt deadline: {d.what()}. He broke his word"
             self.dialogue.remember(d.npc, d.name, broke)
         return out
 
@@ -1742,9 +1761,9 @@ def _parse_xp(raw: Any) -> tuple[int | None, str]:
     try:
         xp = int(raw or 0)
     except (TypeError, ValueError):
-        return None, f"опыт — число: {raw}."
+        return None, f"experience must be a number: {raw}."
     if not 0 <= xp <= MAX_COUNT:
-        return None, f"опыт — от 0 до {MAX_COUNT}."
+        return None, f"experience must be from 0 to {MAX_COUNT}."
     return xp, ""
 
 
@@ -1752,9 +1771,9 @@ def _parse_days(raw: Any) -> tuple[int | None, str]:
     try:
         days = int(raw or 0)
     except (TypeError, ValueError):
-        return None, f"срок — число дней: {raw}."
+        return None, f"deadline must be a number of days: {raw}."
     if not 0 <= days <= MAX_TASK_DAYS:
-        return None, f"срок поручения — от 1 до {MAX_TASK_DAYS} дней, 0 — без срока."
+        return None, f"task deadline must be from 1 to {MAX_TASK_DAYS} days, or 0 for none."
     return days, ""
 
 
@@ -1763,7 +1782,7 @@ def _parse_later(raw: Any) -> tuple[list[tuple[str, int, int]] | None, str]:
     out = []
     for x in raw or []:
         if not isinstance(x, dict):
-            return None, "каждый долг — {item, count, days}."
+            return None, "each debt must contain {item, count, days}."
         got, why = parse_items([{"item": x.get("item"), "count": x.get("count")}])
         if got is None:
             return None, why
@@ -1772,11 +1791,11 @@ def _parse_later(raw: Any) -> tuple[list[tuple[str, int, int]] | None, str]:
         except (TypeError, ValueError):
             days = 0
         if not 1 <= days <= MAX_DAYS:
-            return None, f"срок долга — от 1 до {MAX_DAYS} дней."
+            return None, f"debt is due in 1 to {MAX_DAYS} days."
         ((item, count),) = got.items()
         out.append((item, count, days))
     if len(out) > MAX_TERMS:
-        return None, f"не больше {MAX_TERMS} долгов."
+        return None, f"at most {MAX_TERMS} debts are allowed."
     return out, ""
 
 
@@ -1784,29 +1803,23 @@ def _parse_npc_later(raw: Any) -> tuple[tuple[dict[str, int], int] | None, str]:
     if raw is None:
         return None, ""
     if not isinstance(raw, dict) or set(raw) - {"items", "day"}:
-        return None, "npc_later — условие {items, day}."
+        return None, "npc_later must contain {items, day}."
     items, why = parse_items(raw.get("items"))
     if items is None:
         return None, f"npc_later — {why}"
     if not items:
-        return None, "npc_later — нужен хотя бы один предмет."
+        return None, "npc_later requires at least one item."
     try:
         day = int(raw.get("day") or 0)
     except (TypeError, ValueError):
         day = 0
     if day < 1:
-        return None, "npc_later — день игры от 1."
+        return None, "npc_later.day must be at least 1."
     return (items, day - 1), ""
 
 
-def _side(verb: str, gives: tuple[Give, ...], more: list[str]) -> str:
-    """One side of the terms: the things it gives, then the rest ("отдаёшь — ничего" if nothing at all)."""
-    parts = [f"{verb} — {_list(gives)}"] if gives else []
-    return ", ".join(parts + more) or f"{verb} — ничего"
-
-
-def _list(gives: tuple[Give, ...]) -> str:
-    return ", ".join(g.text() for g in gives) or "ничего"
+def _list(gives: tuple[Give, ...], lang: str = "en", labels: Mapping[str, str] | None = None) -> str:
+    return ", ".join(g.text(lang, labels) for g in gives) or term("nothing", lang)
 
 
 def _title(f: Fact) -> str:

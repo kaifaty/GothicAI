@@ -33,7 +33,7 @@ NpcSteal::Target NpcSteal::resolve(World& world, Npc& npc, const rapidjson::Valu
   const auto chest = JsonRead::str(args,"chest");
   auto name = AiNpc::upper(JsonRead::str(args,"what"));
   if(name.empty()) name = AiNpc::upper(JsonRead::str(args,"item"));
-  const auto instance = world.script().findItemInstance(name);
+  const auto instance = AiNpc::findItemInstance(world,name);
   if(!instance) {
     error = "unknown theft item: " + name;
     return target;
@@ -76,8 +76,7 @@ std::string NpcSteal::preview(World& world, const rapidjson::Value& args) {
   std::string ownerState;
   if(auto* owner = AiNpc::findNpc(world,target.owner))
     ownerState = AiNpc::stateName(world,owner->currentState());
-  const auto item = target.instance!=size_t(-1) ? world.script().storyItemName(uint32_t(target.instance))
-                                                : std::string_view();
+  const auto item = target.instance!=size_t(-1) ? AiNpc::itemSymbol(world,target.instance) : std::string();
   j.str("owner",target.owner).str("item",item).integer("count",int64_t(target.count))
    .boolean("mission",target.mission).str("owner_state",ownerState);
   if(!error.empty()) j.str("error",error);
@@ -96,7 +95,7 @@ bool NpcSteal::begin(World& world, Npc& npc, const rapidjson::Value& args, Activ
     return false;
     }
   const auto expectedItem = AiNpc::upper(JsonRead::str(args,"expected_item"));
-  if(!expectedItem.empty() && world.script().findItemInstance(expectedItem)!=active.target.instance) {
+  if(!expectedItem.empty() && AiNpc::findItemInstance(world,expectedItem)!=active.target.instance) {
     error = "theft item changed since preflight";
     return false;
     }

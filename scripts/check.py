@@ -67,6 +67,10 @@ GROUPS = tuple(Group(p, p, ("uv", "run", "--locked", "--with", "pytest-timeout",
         "--with", "pillow", "--with", "scipy", "--with", "shapely",
         "--with", "ijson", "--with", "httpx", *PYTEST,
     )),
+    Group("character-tool", "character-tool", (
+        "uv", "run", "--no-project", "--with", ".[authoring]", "--with", "scipy",
+        "--with", "pytest", "--with", "pytest-timeout", *PYTEST,
+    )),
     Group("meshes", "scripts/meshes", (
         "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest", *PYTEST,
     )),
@@ -77,6 +81,10 @@ GROUPS = tuple(Group(p, p, ("uv", "run", "--locked", "--with", "pytest-timeout",
     Group("convex-parts", "scripts/convex-parts", (
         "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest",
         "--with", "numpy", "--with", "scipy", *PYTEST,
+    )),
+    Group("character-tool", "character-tool", (
+        "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest",
+        "--with", "numpy", "--with", "pillow", "--with", "scipy", "--with-editable", ".", *PYTEST,
     )),
 )
 

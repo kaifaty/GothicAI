@@ -12,6 +12,8 @@
 
 #include "graphics/mesh/submesh/animmesh.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/globalsopt.h"
+#include "graphics/visbuffer.h"
 #include "frameprofile.h"
 #include "graphics/foliagefadeinterval.h"
 #include "graphics/meshlevels.h"
@@ -41,6 +43,23 @@ static RtScene::Category toRtCategory(DrawCommands::Type t) {
     case DrawCommands::Morph:     return RtScene::None;
     }
   return RtScene::None;
+  }
+
+static bool isVisBufferEligible(DrawCommands::Type type, const Material& mat, bool isGhost, uint32_t deformCount) {
+  const bool typeOk = (type==DrawCommands::Static) ||
+                      (type==DrawCommands::Landscape && VisBuffer::landscapeVisBufferEnabled());
+  const bool alphaOk = (mat.alpha==Material::Solid) ||
+                       (mat.alpha==Material::AlphaTest && type==DrawCommands::Static &&
+                        VisBuffer::alphaTestVisBufferEnabled() &&
+                        mat.antitile==Material::Antitile::Off && !mat.hasProjection() && !mat.parallax.enabled());
+  if(!typeOk || !alphaOk || isGhost || deformCount!=0u)
+    return false;
+  if(mat.hair || mat.strand || mat.eye || mat.skin || mat.hasWrinkle() || mat.hasDetailNormal() ||
+     mat.sheen>0.f || mat.isStreamBed || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
+    return false;
+  if(mat.foliage.on || mat.twoSided!=Material::TwoSided::Off)
+    return VisBuffer::treeVisBufferEnabled();
+  return true;
   }
 
 
@@ -82,6 +101,21 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
       }
     owner->updateRtAs(id);
     ++obj.posStamp; // the level cache's selection inputs moved
+    if(obj.type==DrawCommands::Static) {
+      if(obj.posStamp==1u) {
+        owner->bumpVsmStaticRev();
+        }
+      else if(!obj.vsmDynamic) {
+        obj.vsmDynamic = true;
+        for(uint32_t i=0; i<obj.clusterCount; ++i)
+          owner->clustersMem[obj.clusterId+i].pad[0] |= 1u;
+        if(obj.clusterCount>0)
+          owner->clustersMem.markClusters(obj.clusterId, obj.clusterCount);
+        if(obj.pagedInstanceId!=uint32_t(-1))
+          ClusterPagePool::inst().setInstanceDynamic(obj.pagedInstanceId, true);
+        owner->bumpVsmStaticRev();
+        }
+      }
     if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
       owner->windEntriesDirty = true;
     obj.pos = pos;
@@ -150,6 +184,9 @@ void VisualObjects::Item::setVisible(bool visible) {
     ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, visible);
     ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, obj.level.impostor());
     }
+  if(!obj.vsmDynamic &&
+     (obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable))
+    owner->bumpVsmStaticRev();
   owner->updateRtAs(id);
   }
 
@@ -191,13 +228,7 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     if(obj.wind!=asset::AnimationType::NONE)
       owner->syncWindState(id);
     if(obj.pagedInstanceId!=uint32_t(-1)) {
-      const auto& mat = obj.bucketId->mat;
-      const bool visEligible = obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
-                               !obj.isGhost && mat.twoSided==Material::TwoSided::Off &&
-                               !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
-                               !mat.hasWrinkle() && !mat.hasDetailNormal() && mat.sheen<=0.f && !mat.foliage.on &&
-                               !mat.isStreamBed && mat.aquaticFlora==0 &&
-                               mat.waterfallKind==Waterfalls::Kind::None;
+      const bool visEligible = isVisBufferEligible(obj.type, obj.bucketId->mat, obj.isGhost, 0u);
       ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
       }
     owner->updateInstance(id);
@@ -596,12 +627,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.pagedMainCmdId      = obj.cmdId;
     obj.pagedPayloadReserve = mesh.pagedAsset->submeshMaxClusters[pagedSubIndex];
     drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
-    const bool visEligible = obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
-                             !mat.isGhost && mat.twoSided==Material::TwoSided::Off &&
-                             !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
-                             !mat.hasWrinkle() && !mat.hasDetailNormal() && mat.sheen<=0.f && !mat.foliage.on &&
-                             !mat.isStreamBed && mat.aquaticFlora==0 &&
-                             mat.waterfallKind==Waterfalls::Kind::None;
+    const bool visEligible = isVisBufferEligible(obj.type, mat, mat.isGhost, 0u);
     obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
         this, *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false,
         visEligible);
@@ -623,7 +649,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
       clustersMem.markClusters(obj.clusterId);
       }
     }
-  if(type==DrawCommands::Static && FoliageTree::isTree(mat.foliage)) {
+  if(type==DrawCommands::Static && FoliageTree::isTree(mat.foliage) &&
+     (!usePaged || !isVisBufferEligible(obj.type, mat, mat.isGhost, 0u))) {
     for(uint32_t i=0; i<obj.clusterCount; ++i)
       clustersMem.setHistoryStatic(obj.clusterId+i);
     }
@@ -662,16 +689,25 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   // or a standalone/cluster-LOD static mesh switches between its 3D geometry and its far impostor card
   const bool hasDiscreteLevels = !obj.clusterLod && !mesh.levels.empty() && type!=DrawCommands::Morph;
   const bool hasDirectImpostor = type==DrawCommands::Static && mesh.levels.empty() && mesh.impostor.px>0.f;
-  if(hasDiscreteLevels || hasDirectImpostor)
-    for(size_t i=0; i<mesh.sub.size() && i<NoLevels; ++i)
-      if(mesh.sub[i].iboOffset==iboOff && mesh.sub[i].iboLength==iboLen) {
-        obj.levelSub = uint8_t(i);
-        objectsLevels.insert(id);
-        levelsIdsDirty = true;
-        if(type==DrawCommands::Static && mesh.impostor.px>0.f)
-          setImpostorShadow(obj, true);
-        break;
-        }
+  if(hasDiscreteLevels || hasDirectImpostor) {
+    size_t matchedSub = size_t(-1);
+    if(subIndex < mesh.sub.size() && subIndex < NoLevels) {
+      matchedSub = subIndex;
+      } else {
+      for(size_t i=0; i<mesh.sub.size() && i<NoLevels; ++i)
+        if(mesh.sub[i].iboOffset==iboOff && mesh.sub[i].iboLength==iboLen) {
+          matchedSub = i;
+          break;
+          }
+      }
+    if(matchedSub!=size_t(-1)) {
+      obj.levelSub = uint8_t(matchedSub);
+      objectsLevels.insert(id);
+      levelsIdsDirty = true;
+      if(type==DrawCommands::Static && mesh.impostor.px>0.f && obj.pagedInstanceId==uint32_t(-1))
+        setImpostorShadow(obj, true);
+      }
+    }
 
   if(type==DrawCommands::Static && mesh.treeBough && !obj.clusterLod) {
     const auto& source = mesh.sub[mesh.treeBough->sourceSub];
@@ -694,6 +730,20 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   updateInstance(id);
   updateRtAs(id);
+  if(type==DrawCommands::Movable) {
+    // Movable objects (NPC items, weapons, mugs, loot, doors) always render in DynamicOverlay so
+    // frequent NPC routine item attach/detach never invalidates the static VSM sun/omni caches.
+    obj.vsmDynamic = true;
+    for(uint32_t i=0; i<obj.clusterCount; ++i)
+      clustersMem[obj.clusterId+i].pad[0] |= 1u;
+    if(obj.clusterCount>0)
+      clustersMem.markClusters(obj.clusterId, obj.clusterCount);
+    if(obj.pagedInstanceId!=uint32_t(-1))
+      ClusterPagePool::inst().setInstanceDynamic(obj.pagedInstanceId, true);
+    }
+  else if(type==DrawCommands::Static) {
+    bumpVsmStaticRev();
+    }
   return Item(*this, id);
   }
 
@@ -752,7 +802,7 @@ VisualObjects::Item VisualObjects::get(const AnimMesh& mesh, const Material& mat
 VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& mat,
                                        size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster,
                                        DrawCommands::Type type, const Vec3* texturePosition, const TexelDensity* texel,
-                                       std::span<const PackedMesh::ClusterLevel> levels) {
+                                       std::span<const PackedMesh::ClusterLevel> levels, uint32_t pagedMaterial) {
   LoadProbe::Vobs::Scope probe("draw_instance");
   std::lock_guard<std::recursive_mutex> guard(textureSync);
   // return Item();
@@ -769,9 +819,30 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   obj.iboLen    = uint32_t(iboLen);
   obj.bucketId  = bucketsMem.alloc(mat, mesh);
   obj.cmdId     = drawCmd.commandId(mat, type, obj.bucketId.toInt());
-  obj.clusterCount = uint32_t(iboLen/PackedMesh::MaxInd);
-  obj.clusterId = clusterId(cluster, mesh.firstMeshlet()+iboOff/PackedMesh::MaxInd, obj.clusterCount,
-                           obj.bucketId.toInt(), obj.cmdId, levels);
+  const bool usePagedLandscape = (type==DrawCommands::Landscape && mesh.pagedAsset!=nullptr &&
+                                  pagedMaterial!=uint32_t(-1) && obj.cmdId!=uint16_t(-1) &&
+                                  isVisBufferEligible(type, mat, mat.isGhost, 0u) &&
+                                  ClusterPagePool::enabled());
+  if(usePagedLandscape) {
+    const uint32_t meshletCount = uint32_t(iboLen/PackedMesh::MaxInd);
+    drawCmd.addClusters(obj.cmdId, meshletCount);
+    const uint32_t maxPaged = pagedMaterial < mesh.pagedAsset->submeshMaxClusters.size()
+                                  ? mesh.pagedAsset->submeshMaxClusters[pagedMaterial] : 0u;
+    if(maxPaged > meshletCount) {
+      obj.pagedMainCmdId      = obj.cmdId;
+      obj.pagedPayloadReserve = maxPaged - meshletCount;
+      drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
+      }
+    obj.clusterCount    = 0u;
+    obj.clusterId       = uint32_t(-1);
+    obj.pagedInstanceId = ClusterPagePool::inst().addInstance(
+        this, *mesh.pagedAsset, ClusterPages::InvalidIndex, obj.bucketId.toInt(), obj.cmdId, pagedMaterial,
+        /*isLandscape=*/true, /*visBufferEligible=*/true);
+    } else {
+    obj.clusterCount = uint32_t(iboLen/PackedMesh::MaxInd);
+    obj.clusterId = clusterId(cluster, mesh.firstMeshlet()+iboOff/PackedMesh::MaxInd, obj.clusterCount,
+                             obj.bucketId.toInt(), obj.cmdId, levels);
+    }
   obj.alpha     = mat.alpha;
   obj.timeShift = -scene.tickCount;
 
@@ -794,6 +865,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   { FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand); updateTextureDemand(id); }
   updateRtAs(id);
+  if(type==DrawCommands::Landscape || type==DrawCommands::Static || type==DrawCommands::Movable)
+    bumpVsmStaticRev();
   return Item(*this, id);
   }
 
@@ -825,6 +898,9 @@ void VisualObjects::free(size_t id) {
 
   const uint32_t meshletCount = (obj.iboLen/PackedMesh::MaxInd);
 
+  if(!obj.vsmDynamic &&
+     (obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable))
+    bumpVsmStaticRev();
   drawCmd.addClusters(obj.cmdId, -meshletCount);
   if(obj.pagedInstanceId!=uint32_t(-1))
     ClusterPagePool::inst().removeInstance(obj.pagedInstanceId);
@@ -832,9 +908,11 @@ void VisualObjects::free(size_t id) {
     drawCmd.addClusters(obj.pagedMainCmdId, -obj.pagedPayloadReserve);
   if(obj.impostorShadowCmd!=uint16_t(-1))
     setImpostorShadow(obj, false);
-  drawCmd.removeBough(obj.clusterId);
-  freeLevelBand(obj);
-  clustersMem.free(obj.clusterId, obj.clusterCount);
+  if(obj.clusterCount>0 && obj.clusterId!=uint32_t(-1)) {
+    drawCmd.removeBough(obj.clusterId);
+    freeLevelBand(obj);
+    clustersMem.free(obj.clusterId, obj.clusterCount);
+    }
   if(Shaders::options().doRtScene) {
     // the slot goes at the next frame; a reused id is marked again by its new object
     std::lock_guard<std::mutex> guard(rtSync);
@@ -1083,6 +1161,9 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   auto  mat = bx.mat;
 
   const uint32_t meshletCount = (obj.iboLen/PackedMesh::MaxInd);
+  if(!obj.vsmDynamic &&
+     (obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable))
+    bumpVsmStaticRev();
   drawCmd.addClusters(obj.cmdId, -meshletCount);
   if(obj.impostorShadowCmd!=uint16_t(-1))
     setImpostorShadow(obj, false);
@@ -1107,15 +1188,12 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
     if(obj.pagedMainCmdId!=uint16_t(-1) && obj.pagedPayloadReserve>0)
       drawCmd.addClusters(obj.pagedMainCmdId, +obj.pagedPayloadReserve);
     ClusterPagePool::inst().updateInstanceBinding(obj.pagedInstanceId, obj.bucketId.toInt(), obj.pagedMainCmdId);
-    const bool visEligible = !g && obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
-                             obj.deformCount==0 && mat.twoSided==Material::TwoSided::Off &&
-                             !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
-                             !mat.hasWrinkle() && !mat.hasDetailNormal() && mat.sheen<=0.f && !mat.foliage.on &&
-                             !mat.isStreamBed && mat.aquaticFlora==0 &&
-                             mat.waterfallKind==Waterfalls::Kind::None;
+    const bool visEligible = isVisBufferEligible(obj.type, mat, g, obj.deformCount);
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
+    ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, false);
     }
-  if(!g && obj.type==DrawCommands::Static && obj.levelSub!=NoLevels && obj.bucketId->staticMesh->impostor.px>0.f)
+  if(!g && obj.type==DrawCommands::Static && obj.levelSub!=NoLevels &&
+     obj.bucketId->staticMesh->impostor.px>0.f && obj.pagedInstanceId==uint32_t(-1))
     setImpostorShadow(obj, true);
 
   for(size_t i=0; i<obj.clusterCount; ++i) {
@@ -1129,11 +1207,16 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   }
 
 void VisualObjects::prepareGlobals(Encoder<CommandBuffer>& enc, uint8_t fId) {
+  const bool markers = GlobalsOpt::isProfileMarkersEnabled();
   // Commit small synchronous cluster patches before waking InstanceStorage's async
   // direct-mapped upload thread, avoiding concurrent PCIe WC write contention.
+  if(markers) enc.setDebugMarker("Globals-clusters");
   clustersMem.commit(enc, fId);
+  if(markers) enc.setDebugMarker("Globals-instances");
   instanceMem.commit(enc, fId);
+  if(markers) enc.setDebugMarker("Globals-drawcmd");
   drawCmd.commit(enc);
+  if(markers) enc.setDebugMarker("Globals-buckets");
   bucketsMem.commit(enc, fId);
   }
 
@@ -1366,7 +1449,10 @@ void VisualObjects::preFrameUpdateLevels() {
     if(mesh==nullptr)
       continue;
     const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
-    const bool canImpostor = obj.impostorShadowCmd!=uint16_t(-1) && benchImpostors!=BenchImpostors::Off;
+    const bool pagedImpostor = obj.pagedInstanceId!=uint32_t(-1) && obj.type==DrawCommands::Static &&
+                               !obj.isGhost && mesh->impostor.px>0.f;
+    const bool canImpostor = (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) &&
+                             benchImpostors!=BenchImpostors::Off;
     const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
     const bool cacheable = staticInstance && obj.deformCount==0 && py!=0.f && resY>0 &&
                            benchImpostors!=BenchImpostors::Force && !probePx;
@@ -1507,6 +1593,15 @@ void VisualObjects::preFrameUpdateLevels() {
         }
       FrameProfile::add(FrameProfile::Amount::LevelsComputed,1);
     }
+    if(obj.pagedInstanceId!=uint32_t(-1)) {
+      if(level==obj.level && shadowLevel==obj.shadowLevel)
+        continue;
+      if(level.impostor()!=obj.level.impostor())
+        ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor());
+      obj.level = level;
+      obj.shadowLevel = shadowLevel;
+      continue;
+      }
     auto& c = clustersMem[obj.clusterId];
     const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
     if(obj.clusterLod) {
@@ -1535,13 +1630,6 @@ void VisualObjects::preFrameUpdateLevels() {
     if(level==obj.level && c.commandId==command && shadowLevel==obj.shadowLevel &&
        sc.commandId==shadowCommand)
       continue;
-    if(obj.pagedInstanceId!=uint32_t(-1)) {
-      if(level.impostor()!=obj.level.impostor())
-        ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor());
-      obj.level = level;
-      obj.shadowLevel = shadowLevel;
-      continue;
-      }
     obj.level = level;
     obj.shadowLevel = shadowLevel;
     const auto range = drawnMeshlets(obj);
@@ -1798,8 +1886,10 @@ void VisualObjects::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cm
   drawCmd.visibilityStats(cmd, fId);
   }
 
-void VisualObjects::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats) {
-  drawCmd.visibilityVsm(cmd, geometryStats);
+void VisualObjects::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                                  const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode,
+                                  const Tempest::StorageBuffer* vsmStaticDirtyInd) {
+  drawCmd.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode, vsmStaticDirtyInd);
   }
 
 void VisualObjects::drawMultiply(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
@@ -1923,8 +2013,9 @@ void VisualObjects::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, in
   drawCmd.drawCommon(cmd, view, Material::AlphaTest);
   }
 
-void VisualObjects::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
-  drawCmd.drawVsm(cmd);
+void VisualObjects::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                            const Tempest::StorageBuffer* vsmPageListOverride) {
+  drawCmd.drawVsm(cmd, vsmPageListOverride);
   }
 
 void VisualObjects::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {

@@ -133,8 +133,9 @@ bool validInPageCluster(const InPageCluster& cl, uint32_t groupCount, uint32_t t
   if(cbR > 8u || cbG > 8u || cbB > 8u || cbA > 8u)
     return false;
   const uint32_t smoothNormalBits = (cl.clusterFlags() & ClusterFlagSmoothNormal) != 0u ? (OctBits * 2u) : 0u;
+  const uint32_t treeSkinBits     = (cl.clusterFlags() & ClusterFlagTreeSkin) != 0u ? 32u : 0u;
   const uint32_t expectedStride =
-    pbX + pbY + pbZ + (OctBits * 2u) + ubU + ubV + cbR + cbG + cbB + cbA + smoothNormalBits;
+    pbX + pbY + pbZ + (OctBits * 2u) + ubU + ubV + cbR + cbG + cbB + cbA + smoothNormalBits + treeSkinBits;
   const uint32_t vStride = cl.vertexBitStride();
   if(vStride < expectedStride)
     return false;
@@ -216,7 +217,10 @@ struct EncodedCluster {
 EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t clusterIdx,
                                 float posStep, float uvStep,
                                 std::span<const ClusterLod::Point> smoothNormals,
-                                float dispPadCm) {
+                                std::span<const ClusterLod::Skin> vertexSkin,
+                                std::span<const float> vertexWindPadCm,
+                                float dispPadCm,
+                                float matWindPadCm) {
   const auto& c = graph.clusters[clusterIdx];
   if(c.vertexCount == 0u || c.vertexCount > ClusterLod::MaxVertices ||
      c.triangleCount == 0u || c.triangleCount > ClusterLod::MaxTriangles ||
@@ -227,15 +231,28 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   // so every triangle's vertex index span stays narrow (~8-14 -> 4-bit deltas instead of 6-bit).
   std::vector<ClusterLod::Vertex> rawVerts(c.vertexCount);
   std::vector<ClusterLod::Point>  rawSmooth(c.vertexCount);
+  std::vector<ClusterLod::Skin>   rawSkin(c.vertexCount);
+  std::vector<float>              rawWindPad(c.vertexCount, 0.f);
   std::vector<std::array<int32_t, 3>> rawQPos(c.vertexCount);
   int32_t rawMinQ[3] = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max(),
                         std::numeric_limits<int32_t>::max()};
   int32_t rawMaxQ[3] = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min(),
                         std::numeric_limits<int32_t>::min()};
+  bool clusterHasSkin = false;
   for(uint32_t i = 0; i < c.vertexCount; ++i) {
     const uint32_t gIdx = graph.vertexIndices[c.vertexOffset + i];
     rawVerts[i] = graph.vertices[gIdx];
     rawSmooth[i] = gIdx < smoothNormals.size() ? smoothNormals[gIdx] : rawVerts[i].normal;
+    if(!vertexSkin.empty()) {
+      const auto& sk = vertexSkin[gIdx];
+      if(sk.first >= MaxTreeBones || sk.second >= MaxTreeBones)
+        throw std::runtime_error("ClusterPages::build: bone index exceeds 12-bit MaxTreeBones limit");
+      rawSkin[i] = sk;
+      if(sk.first != 0u || sk.second != 0u)
+        clusterHasSkin = true;
+      }
+    if(!vertexWindPadCm.empty())
+      rawWindPad[i] = std::max(0.f, vertexWindPadCm[gIdx]);
     for(size_t a = 0; a < 3; ++a) {
       const int32_t q = quantizeCoord(rawVerts[i].position[a], posStep);
       rawQPos[i][a] = q;
@@ -264,10 +281,14 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   std::array<uint8_t, ClusterLod::MaxVertices> oldToNew {};
   std::vector<ClusterLod::Vertex> verts(c.vertexCount);
   std::vector<ClusterLod::Point>  smoothVerts(c.vertexCount);
+  std::vector<ClusterLod::Skin>   skinVerts(c.vertexCount);
+  std::vector<float>              windPadVerts(c.vertexCount, 0.f);
   for(uint32_t newIdx = 0; newIdx < c.vertexCount; ++newIdx) {
     oldToNew[perm[newIdx]] = uint8_t(newIdx);
-    verts[newIdx] = rawVerts[perm[newIdx]];
-    smoothVerts[newIdx] = rawSmooth[perm[newIdx]];
+    verts[newIdx]        = rawVerts[perm[newIdx]];
+    smoothVerts[newIdx]  = rawSmooth[perm[newIdx]];
+    skinVerts[newIdx]    = rawSkin[perm[newIdx]];
+    windPadVerts[newIdx] = rawWindPad[perm[newIdx]];
     }
 
   std::vector<std::array<uint8_t, 3>> tris(c.triangleCount);
@@ -366,12 +387,14 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
 
   const uint32_t clusterFlags =
     (greyRgb ? ClusterFlagGreyRgb : 0u) |
-    (hasSmoothNormal ? ClusterFlagSmoothNormal : 0u);
+    (hasSmoothNormal ? ClusterFlagSmoothNormal : 0u) |
+    (clusterHasSkin ? ClusterFlagTreeSkin : 0u);
 
   const uint32_t vertexBitStride =
     posBits[0] + posBits[1] + posBits[2] + (OctBits * 2u) +
     uvBits[0] + uvBits[1] + colBits[0] + colBits[1] + colBits[2] + colBits[3] +
-    (hasSmoothNormal ? (OctBits * 2u) : 0u);
+    (hasSmoothNormal ? (OctBits * 2u) : 0u) +
+    (clusterHasSkin ? 32u : 0u);
   if(vertexBitStride > 255u)
     throw std::runtime_error("ClusterPages::build: vertex bit stride overflow");
 
@@ -379,14 +402,15 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   enc.globalClusterIndex = clusterIdx;
   enc.source = c;
   // Expand the cluster's bounding sphere to strictly enclose all decoded quantized vertices
-  // and any offline displacement padding so frustum/Hi-Z/VSM culling never rejects a displaced vertex.
+  // plus any offline displacement or wind travel envelope so frustum/Hi-Z/VSM culling never clips.
   ClusterLod::Sphere quantBounds = c.bounds;
   double maxQuantDist = double(c.bounds.radius);
   for(uint32_t i = 0; i < c.vertexCount; ++i) {
     const double qx = double(dequantizeCoord(qPos[i][0], posStep)) - double(quantBounds.center[0]);
     const double qy = double(dequantizeCoord(qPos[i][1], posStep)) - double(quantBounds.center[1]);
     const double qz = double(dequantizeCoord(qPos[i][2], posStep)) - double(quantBounds.center[2]);
-    maxQuantDist = std::max(maxQuantDist, std::sqrt(qx * qx + qy * qy + qz * qz));
+    const double vPad = double(std::max(windPadVerts[i], matWindPadCm));
+    maxQuantDist = std::max(maxQuantDist, std::sqrt(qx * qx + qy * qy + qz * qz) + vPad);
     }
   if(maxQuantDist > double(quantBounds.radius))
     quantBounds.radius = std::nextafter(float(maxQuantDist), Infinity);
@@ -427,6 +451,13 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
         }
       if(hasSmoothNormal)
         vw.write(octSmooth[i], OctBits * 2u);
+      if(clusterHasSkin) {
+        const uint32_t packedSkin =
+          (uint32_t(skinVerts[i].first) & 0xFFFu) |
+          ((uint32_t(skinVerts[i].second) & 0xFFFu) << 12u) |
+          (uint32_t(skinVerts[i].weight) << 24u);
+        vw.write(packedSkin, 32u);
+        }
       }
     vw.alignWord();
   }
@@ -879,6 +910,35 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     throw std::invalid_argument("ClusterPages::build: smoothNormals size mismatch");
     }
 
+  std::span<const ClusterLod::Skin> skinSpan = options.vertexSkin.empty()
+                                                 ? std::span<const ClusterLod::Skin>(graph.skin)
+                                                 : options.vertexSkin;
+  if(!skinSpan.empty() && skinSpan.size() != graph.vertices.size())
+    throw std::invalid_argument("ClusterPages::build: vertexSkin size mismatch");
+  if(!options.vertexWindPadCm.empty() && options.vertexWindPadCm.size() != graph.vertices.size())
+    throw std::invalid_argument("ClusterPages::build: vertexWindPadCm size mismatch");
+  if(!options.rigBones.empty()) {
+    if(!validateTreeRig(options.rigBones))
+      throw std::invalid_argument("ClusterPages::build: invalid tree wind rig");
+    asset.rigBones.assign(options.rigBones.begin(), options.rigBones.end());
+    asset.rigHeightCm        = options.rigHeightCm;
+    asset.rigMaxWindTravelCm = options.rigMaxWindTravelCm;
+    }
+
+  std::vector<float> autoWindPad;
+  std::span<const float> windPadSpan = options.vertexWindPadCm;
+  if(windPadSpan.empty() && !asset.rigBones.empty() && !skinSpan.empty()) {
+    autoWindPad.resize(graph.vertices.size(), 0.f);
+    float maxT = 0.f;
+    for(size_t vi = 0; vi < graph.vertices.size(); ++vi) {
+      autoWindPad[vi] = computeTreeWindTravel(asset.rigBones, graph.vertices[vi].position, skinSpan[vi]);
+      maxT = std::max(maxT, autoWindPad[vi]);
+      }
+    if(asset.rigMaxWindTravelCm < maxT)
+      asset.rigMaxWindTravelCm = maxT;
+    windPadSpan = autoWindPad;
+    }
+
   // 1. Encode every cluster deterministically on the global position & UV lattices.
   std::vector<EncodedCluster> encoded;
   encoded.reserve(graph.clusters.size());
@@ -889,7 +949,11 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     const float dispPad = matIdx < options.materialMaxDisplacementCm.size()
                             ? std::max(0.f, options.materialMaxDisplacementCm[matIdx])
                             : 0.f;
-    encoded.push_back(encodeOneCluster(graph, i, asset.positionStep, uvStep, smoothSpan, dispPad));
+    const float matWindPad = matIdx < options.materialWindPadCm.size()
+                               ? std::max(0.f, options.materialWindPadCm[matIdx])
+                               : 0.f;
+    encoded.push_back(encodeOneCluster(graph, i, asset.positionStep, uvStep, smoothSpan,
+                                       skinSpan, windPadSpan, dispPad, matWindPad));
     for(size_t a = 0; a < 3; ++a) {
       bmin[a] = std::min(bmin[a], encoded.back().header.bounds.center[a]);
       bmax[a] = std::max(bmax[a], encoded.back().header.bounds.center[a]);
@@ -1096,12 +1160,15 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     std::vector<uint32_t> pageClusterIds(order.size());
     ClusterLod::Sphere pageBounds {{0.f, 0.f, 0.f}, -1.f};
     bool pageHasSmoothNormals = false;
+    bool pageHasTreeSkin      = false;
 
     for(uint32_t localIdx = 0; localIdx < order.size(); ++localIdx) {
       const auto& e = encoded[order[localIdx]];
       InPageCluster hdr = e.header;
       if((hdr.clusterFlags() & ClusterFlagSmoothNormal) != 0u)
         pageHasSmoothNormals = true;
+      if((hdr.clusterFlags() & ClusterFlagTreeSkin) != 0u)
+        pageHasTreeSkin = true;
       const uint32_t lRef = e.source.refinedGroup == ClusterLod::NoGroup
                               ? NoLocalGroup
                               : findLocalGroup(e.source.refinedGroup);
@@ -1127,7 +1194,8 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
 
     const uint32_t pageFlags =
       (draft.isRoot ? PageFlagRoot : 0u) |
-      (pageHasSmoothNormals ? PageFlagSmoothNormals : 0u);
+      (pageHasSmoothNormals ? PageFlagSmoothNormals : 0u) |
+      (pageHasTreeSkin ? PageFlagTreeSkin : 0u);
 
     InPageHeader inHdr {};
     inHdr.clusterCount           = uint32_t(order.size());
@@ -1352,7 +1420,58 @@ bool validate(const Asset& asset) {
     }
   if(totalClusters != asset.clusterCount)
     return false;
+  if(!asset.rigBones.empty() && !validateTreeRig(asset.rigBones))
+    return false;
   return validateBvh(asset.bvhNodes, asset.pages);
+  }
+
+bool validateTreeRig(std::span<const TreeBone> bones) {
+  if(bones.empty() || bones.size() > MaxTreeBones)
+    return false;
+  for(size_t i = 0; i < bones.size(); ++i) {
+    const auto& b = bones[i];
+    const auto finite3 = [](const ClusterLod::Point& p) {
+      return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+      };
+    const float axisLen2 = b.axis[0] * b.axis[0] + b.axis[1] * b.axis[1] + b.axis[2] * b.axis[2];
+    if(!finite3(b.pivot) || !finite3(b.axis) || b.kind > 3u)
+      return false;
+    if(i == 0u && (b.parent != InvalidIndex || b.kind != 0u))
+      return false;
+    if(i > 0u && (b.parent >= i || b.kind == 0u || axisLen2 < 1e-6f))
+      return false;
+    }
+  return true;
+  }
+
+float computeTreeWindTravel(std::span<const TreeBone> bones,
+                            const ClusterLod::Point& pos,
+                            const ClusterLod::Skin& skin) {
+  if(bones.empty())
+    return 0.f;
+  const auto chain = [&](uint32_t boneIdx) -> double {
+    if(boneIdx >= bones.size())
+      return 0.0;
+    double travel = 0.0;
+    for(uint32_t b = boneIdx; b != 0u && b < bones.size(); b = bones[b].parent) {
+      const auto& bone = bones[b];
+      const double dx = double(pos[0]) - double(bone.pivot[0]);
+      const double dy = double(pos[1]) - double(bone.pivot[1]);
+      const double dz = double(pos[2]) - double(bone.pivot[2]);
+      const double radius = std::sqrt(dx * dx + dy * dy + dz * dz) + travel;
+      const double limit = bone.kind < TreeWindAngleLimit.size() ? double(TreeWindAngleLimit[bone.kind]) : 0.0;
+      travel += 2.0 * radius * std::sin(0.5 * limit);
+      if(bone.parent == InvalidIndex || bone.parent >= b)
+        break;
+      }
+    return travel;
+    };
+  double best = 0.0;
+  if(skin.weight > 0u)
+    best = std::max(best, chain(skin.first));
+  if(skin.weight < 255u)
+    best = std::max(best, chain(skin.second));
+  return float(best);
   }
 
 bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterIndex, DecodedCluster& out) {
@@ -1423,6 +1542,8 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
   out.vertices.resize(vCount);
   out.smoothNormals.resize(vCount);
   const bool hasSmoothNormal = (cl.clusterFlags() & ClusterFlagSmoothNormal) != 0u;
+  const bool hasTreeSkin     = (cl.clusterFlags() & ClusterFlagTreeSkin) != 0u;
+  out.skin.resize(hasTreeSkin ? vCount : 0u);
   for(uint32_t v = 0; v < vCount; ++v) {
     uint32_t bit = v * vStride;
     const uint32_t dx = readBits(words, vWordOff, bit, pbX); bit += pbX;
@@ -1435,7 +1556,20 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
     const uint32_t dg = readBits(words, vWordOff, bit, cbG); bit += cbG;
     const uint32_t db = readBits(words, vWordOff, bit, cbB); bit += cbB;
     const uint32_t da = readBits(words, vWordOff, bit, cbA); bit += cbA;
-    const uint32_t smoothOct = hasSmoothNormal ? readBits(words, vWordOff, bit, OctBits * 2u) : oct;
+    uint32_t smoothOct = oct;
+    if(hasSmoothNormal) {
+      smoothOct = readBits(words, vWordOff, bit, OctBits * 2u);
+      bit += OctBits * 2u;
+      }
+    if(hasTreeSkin) {
+      const uint32_t packedSkin = readBits(words, vWordOff, bit, 32u);
+      bit += 32u;
+      out.skin[v] = ClusterLod::Skin{
+        uint16_t(packedSkin & 0xFFFu),
+        uint16_t((packedSkin >> 12u) & 0xFFFu),
+        uint8_t((packedSkin >> 24u) & 0xFFu),
+        };
+      }
     const bool greyRgb = (cl.clusterFlags() & ClusterFlagGreyRgb) != 0u;
     const uint32_t rr = (baseR + dr) & 0xFFu;
     const uint32_t gg = greyRgb ? rr : ((baseG + dg) & 0xFFu);
@@ -1488,6 +1622,7 @@ ClusterLod::Graph decodeToGraph(const Asset& asset) {
       }
     }
 
+  const bool anySkin = std::ranges::any_of(decoded, [](const DecodedCluster& dc) { return !dc.skin.empty(); });
   graph.clusters.reserve(asset.clusterCount);
   for(uint32_t i = 0; i < asset.clusterCount; ++i) {
     if(!seen[i])
@@ -1496,9 +1631,11 @@ ClusterLod::Graph decodeToGraph(const Asset& asset) {
     ClusterLod::Cluster c = dc.meta;
     c.vertexOffset = uint32_t(graph.vertexIndices.size());
     c.indexOffset  = uint32_t(graph.indices.size());
-    for(const auto& v : dc.vertices) {
+    for(size_t vi = 0; vi < dc.vertices.size(); ++vi) {
       graph.vertexIndices.push_back(uint32_t(graph.vertices.size()));
-      graph.vertices.push_back(v);
+      graph.vertices.push_back(dc.vertices[vi]);
+      if(anySkin)
+        graph.skin.push_back(vi < dc.skin.size() ? dc.skin[vi] : ClusterLod::Skin{0u, 0u, 255u});
       }
     graph.indices.insert(graph.indices.end(), dc.indices.begin(), dc.indices.end());
     graph.clusters.push_back(c);
@@ -1698,6 +1835,11 @@ uint64_t digest64(const Asset& asset) {
     fnvMix(h, asset.pages.data(), asset.pages.size() * sizeof(PageHeader));
   if(!asset.pageDeps.empty())
     fnvMix(h, asset.pageDeps.data(), asset.pageDeps.size() * sizeof(uint32_t));
+  if(!asset.rigBones.empty()) {
+    fnvMix(h, asset.rigBones.data(), asset.rigBones.size() * sizeof(TreeBone));
+    fnvMix(h, &asset.rigHeightCm, sizeof(asset.rigHeightCm));
+    fnvMix(h, &asset.rigMaxWindTravelCm, sizeof(asset.rigMaxWindTravelCm));
+    }
   if(!asset.pageBlob.empty())
     fnvMix(h, asset.pageBlob.data(), asset.pageBlob.size());
   return h;

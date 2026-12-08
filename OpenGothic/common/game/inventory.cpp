@@ -300,12 +300,18 @@ Item* Inventory::addItem(std::string_view name, size_t count, World &owner) {
 Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
   if(count<=0)
     return nullptr;
-  sorted=false;
-  ++changeVersion;
 
   const modkit::ItemArchetype* arch = nullptr;
-  if(itemSymbol <= std::numeric_limits<uint32_t>::max())
-    arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(itemSymbol));
+  if(itemSymbol <= std::numeric_limits<uint32_t>::max()) {
+    const uint32_t rtId = uint32_t(itemSymbol);
+    arch = owner.contentRegistry().findItemByRuntimeId(rtId);
+    if((arch != nullptr && arch->disabled) ||
+       owner.contentRegistry().isItemDisabled(owner.rules().symbolName(itemSymbol)))
+      return nullptr;
+    }
+
+  sorted=false;
+  ++changeVersion;
 
   const bool stackable = (arch==nullptr) ? true : arch->stackable;
   const modkit::ItemInstanceProps* defProps =
@@ -559,15 +565,16 @@ bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
     }
 
   if(slot!=nullptr) {
-    auto& itData   = slot->handle();
+    Item* prev     = slot;
+    auto& itData   = prev->handle();
     auto  mainFlag = ItmFlags(itData.main_flag);
     auto  flag     = ItmFlags(itData.flags);
 
-    applyArmor(*slot,owner,-1);
-    if(slot->isEquipped())
-      slot->setAsEquipped(false);
+    applyArmor(*prev,owner,-1);
+    if(prev->isEquipped())
+      prev->setAsEquipped(false);
     if(&slot==active)
-      applyWeaponStats(owner,*slot,-1);
+      applyWeaponStats(owner,*prev,-1);
     slot=nullptr;
 
     if(flag & ITM_SHIELD){
@@ -583,6 +590,7 @@ bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
       owner.setRangedWeapon(ItemView());
       }
     vm.invokeItem(&owner,uint32_t(itData.on_unequip));
+    vm.onEquipItem(owner,*prev,false);
     }
 
   if(next==nullptr)
@@ -603,6 +611,7 @@ bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
     applyWeaponStats(owner,*slot,1);
     }
   vm.invokeItem(&owner,uint32_t(itData.on_equip));
+  vm.onEquipItem(owner,*slot,true);
   return true;
   }
 
@@ -701,7 +710,10 @@ void Inventory::updateRuneView(Npc &owner) {
     return;
 
   const VisualFx* vfx = owner.world().rules().spellVfx(sp->spellId());
-  owner.setMagicWeapon(Effect(*vfx,owner.world(),owner,SpellFxKey::Init));
+  if(vfx != nullptr)
+    owner.setMagicWeapon(Effect(*vfx,owner.world(),owner,SpellFxKey::Init));
+  else
+    owner.setMagicWeapon(Effect());
   }
 
 void Inventory::equipBestMeleeWeapon(Npc &owner) {

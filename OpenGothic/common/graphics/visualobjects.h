@@ -9,6 +9,7 @@
 #include "meshlevels.h"
 #include "texturescreendemand.h"
 
+#include <atomic>
 #include <filesystem>
 #include <unordered_set>
 #include <map>
@@ -99,7 +100,7 @@ class VisualObjects final {
     // texturePosition: a landscape package's chunk; texel: its triangles' UV density and world bounds
     Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster, DrawCommands::Type type,
                const Tempest::Vec3* texturePosition = nullptr, const TexelDensity* texel = nullptr,
-               std::span<const PackedMesh::ClusterLevel> levels = {});
+               std::span<const PackedMesh::ClusterLevel> levels = {}, uint32_t pagedMaterial = uint32_t(-1));
     // All Items referencing the mesh must have been released first.
     void   invalidate(const StaticMesh& mesh);
     void   setTextureResidency(ChunkResidency* residency);
@@ -126,6 +127,7 @@ class VisualObjects final {
     const DrawClusters& clusters()     const { return clustersMem; }
     const DrawCommands& drawCommands() const { return drawCmd; }
     const DrawBuckets&  drawBuckets()  const { return bucketsMem; };
+    uint64_t            vsmStaticRev() const { return vsmStaticRev_.load(std::memory_order_relaxed); }
 
     void preFrameUpdate (uint8_t fId);
     void prepareGlobals (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
@@ -136,7 +138,11 @@ class VisualObjects final {
     DrawCommands& treeHistoryCommands() { return drawCmd; }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions);
-    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All,
+                         const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t vsmClusterCount() const { return drawCmd.clusterCount(); }
 
     void drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
@@ -150,7 +156,8 @@ class VisualObjects final {
     static std::optional<float> benchShadowNearPx;
     void logVsmShadowProbe(uint64_t frameNo) const;
     void drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int layer);
-    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void drawHiZ        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
 
     // The objects marked since the last frame into their slots of `out`, then the frame's upload and TLAS build
@@ -261,6 +268,7 @@ class VisualObjects final {
       bool                clusterLod     = false;
       bool                isGhost       = false;
       bool                visible       = true;
+      bool                vsmDynamic    = false;
       Resources::TextureCategory textureCategory = Resources::TextureCategory::Dynamic;
       bool                textureDemand = false;
       bool                textureChunkRegistered = false;
@@ -350,11 +358,13 @@ class VisualObjects final {
     // Marks the object for the ray scene: its slot takes the object's state when the frame is built
     void     updateRtAs(size_t id);
     void     updateRtSlot(RtScene& out, Object& obj);
+    void     bumpVsmStaticRev() { vsmStaticRev_.fetch_add(1u, std::memory_order_relaxed); }
 
     void     dbgDraw(Tempest::Painter& p, Tempest::Vec2 wsz, const Camera& cam, const DrawClusters::Cluster& cx);
     void     dbgDrawBBox(Tempest::Painter& p, Tempest::Vec2 wsz, const Camera& cam, const DrawClusters::Cluster& c);
 
     const SceneGlobals&        scene;
+    std::atomic<uint64_t>      vsmStaticRev_{1u};
 
     InstanceStorage            instanceMem;
     DrawBuckets                bucketsMem;

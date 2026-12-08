@@ -98,11 +98,19 @@ rapidjson::Document parseJson(const fs::path& file) {
   return doc;
   }
 
+fs::path contentPrefix(const fs::path& base) {
+  if(fs::is_directory(base/"content"/"worlds") ||
+     (!fs::is_directory(base/"worlds") && fs::is_directory(base/"content")))
+    return "content";
+  return {};
+  }
+
 // World directories of a base, sorted by name.
 std::vector<std::string> worldNames(const fs::path& base) {
   std::vector<std::string> names;
-  if(fs::is_directory(base/"worlds"))
-    for(const auto& entry:fs::directory_iterator(base/"worlds"))
+  const auto worldsDir = base/contentPrefix(base)/"worlds";
+  if(fs::is_directory(worldsDir))
+    for(const auto& entry:fs::directory_iterator(worldsDir))
       if(entry.is_directory() && fs::is_regular_file(entry.path()/"world.json"))
         names.push_back(entry.path().filename().string());
   std::sort(names.begin(),names.end());
@@ -110,8 +118,13 @@ std::vector<std::string> worldNames(const fs::path& base) {
   }
 
 // Files of a world the chunk writer and the cook produce; everything else of the base is linked.
-bool writtenWorldFile(const fs::path& relative, const std::set<std::string>& worlds) {
+bool writtenWorldFile(const fs::path& relative, const fs::path& prefix, const std::set<std::string>& worlds) {
   auto it = relative.begin();
+  if(!prefix.empty()) {
+    if(it==relative.end() || *it!=prefix)
+      return false;
+    ++it;
+    }
   if(it==relative.end() || *it!="worlds" || ++it==relative.end() || worlds.count(it->string())==0 ||
      ++it==relative.end())
     return false;
@@ -183,13 +196,16 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
   if(existed)
     require(fs::is_directory(out) && fs::is_empty(out),"output exists and is not empty: "+out.string());
 
+  const auto prefix = contentPrefix(base);
+  const auto srcWorlds = base/prefix/"worlds";
+  const auto dstWorlds = out/prefix/"worlds";
   const auto names = worldNames(base);
   require(!names.empty(),"the source base has no worlds: "+base.string());
   const uint64_t factor = uint64_t(1)<<(2*subdivide);
   std::vector<WorldCount> counts;
   std::string over;
   for(const auto& name:names) {
-    const auto manifest = readWorldChunkManifest(base/"worlds"/name);
+    const auto manifest = readWorldChunkManifest(srcWorlds/name);
     counts.push_back({name,manifest.triangles,manifest.triangles*factor,manifest.chunks.size(),0});
     if(counts.back().after>=formatLimit)
       over += " "+name+" ("+std::to_string(counts.back().after)+")";
@@ -201,15 +217,15 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
   size_t linked = 0, copied = 0;
   try {
     for(auto& c:counts) {
-      const auto source = base/"worlds"/c.name;
+      const auto source = srcWorlds/c.name;
       const auto manifest = readWorldChunkManifest(source);
       auto mesh = readWorldChunks(source);
       require(mesh.polygons.material_indices.size()==c.before,"world "+c.name+": triangle count differs from world.json");
       for(int level=0; level<subdivide; ++level)
         mesh = StressBase::subdivide(mesh);
       // The importer's writer: the same contract for ids, order, flags and lightmaps.
-      const auto written = writeWorldChunks(mesh,manifest.source,out/"worlds"/c.name,manifest.chunkSize);
-      keepArchives(source,out/"worlds"/c.name);
+      const auto written = writeWorldChunks(mesh,manifest.source,dstWorlds/c.name,manifest.chunkSize);
+      keepArchives(source,dstWorlds/c.name);
       require(written.triangles==c.after,"world "+c.name+": written triangle count differs");
       c.chunksAfter = written.chunks.size();
       }
@@ -228,7 +244,7 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
       require(!it->is_symlink(),"the source base contains a symbolic link: "+it->path().string());
       if(name=="base.json" || name=="base-files.json" || meshes.written.count(name)!=0)
         continue;
-      if(writtenWorldFile(relative,worlds)) {
+      if(writtenWorldFile(relative,prefix,worlds)) {
         if(it->is_directory())
           it.disable_recursion_pending();
         continue;
@@ -256,7 +272,7 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
 
     // Bake beside the GLBs now that their texture index and DDS files are in the copy.
     for(const auto& c:counts) {
-      const auto cooked = cookWorldChunks(out/"worlds"/c.name);
+      const auto cooked = cookWorldChunks(dstWorlds/c.name);
       std::cout << c.name << ": " << c.before << " -> " << c.after << " triangles (x" << factor << "), "
                 << c.chunksBefore << " -> " << c.chunksAfter << " chunks; cooked: GLB " << cooked.glbBytes
                 << " bytes, .wcb " << cooked.wcbBytes << " bytes, index " << cooked.indexBytes << " bytes, cloth "
@@ -265,7 +281,7 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
         CollisionBuildOptions copts;
         copts.simplify      = true;
         copts.targetErrorCm = 5.0f;
-        const auto col = cookCollisionBundle(out/"worlds"/c.name,{},{},copts);
+        const auto col = cookCollisionBundle(dstWorlds/c.name,{},{},copts);
         std::cout << c.name << " collision.wcol: " << col.inputTriangles << " -> " << col.outputTriangles
                   << " triangles, " << col.inputVertices << " -> " << col.outputVertices
                   << " vertices, max_err " << std::fixed << std::setprecision(3) << col.maxErrorCm
@@ -273,7 +289,7 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
         }
       if(buildFarTiles) {
         FarTileBuildOptions fopts;
-        const auto ft = cookFarTileBundle(out/"worlds"/c.name,{},{},fopts);
+        const auto ft = cookFarTileBundle(dstWorlds/c.name,{},{},fopts);
         std::cout << c.name << " fartiles.wft: " << ft.tileCount << " tiles (" << ft.cellCount << " cells), "
                   << ft.inputTriangles << " -> " << ft.outputTriangles << " triangles, "
                   << ft.inputVertices << " -> " << ft.outputVertices << " vertices, max_err "
@@ -610,6 +626,8 @@ int verify(const fs::path& baseArg, const fs::path& copyArg) {
     recorded[w["name"].GetString()] = {w["triangles_before"].GetUint64(),w["triangles_after"].GetUint64(),
                                        w["chunks_before"].GetUint64(),w["chunks_after"].GetUint64()};
 
+  const auto prefix = contentPrefix(base);
+  require(prefix==contentPrefix(copy),"the copy has another layout than the source");
   const auto names = worldNames(base);
   require(names==worldNames(copy),"the copy has other worlds than the source");
   const std::set<std::string> worlds(names.begin(),names.end());
@@ -620,7 +638,7 @@ int verify(const fs::path& baseArg, const fs::path& copyArg) {
   for(const auto& [path,sum]:filesC) {
     const fs::path relative(path);
     const bool rewritten = path==stressName || meshes.written.count(path)!=0 ||
-                           (writtenWorldFile(relative,worlds) && relative.filename()!="unreferenced.bin");
+                           (writtenWorldFile(relative,prefix,worlds) && relative.filename()!="unreferenced.bin");
     if(rewritten)
       continue;
     const auto found = filesS.find(path);
@@ -629,7 +647,7 @@ int verify(const fs::path& baseArg, const fs::path& copyArg) {
     }
   for(const auto& [path,sum]:filesS) {
     const fs::path relative(path);
-    require(filesC.count(path)!=0 || (writtenWorldFile(relative,worlds) && relative.filename()!="unreferenced.bin"),
+    require(filesC.count(path)!=0 || (writtenWorldFile(relative,prefix,worlds) && relative.filename()!="unreferenced.bin"),
             "file missing from the copy: "+path);
     }
   for(const auto& path:meshes.written)
@@ -640,7 +658,7 @@ int verify(const fs::path& baseArg, const fs::path& copyArg) {
   for(const auto& name:names) {
     const auto r = recorded.find(name);
     require(r!=recorded.end(),"stress.json does not list world "+name);
-    verifyWorld(base/"worlds"/name,copy/"worlds"/name,name,subdivide,r->second);
+    verifyWorld(base/prefix/"worlds"/name,copy/prefix/"worlds"/name,name,subdivide,r->second);
     }
   Meshes::verify(base,copy,meshes);
   const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
@@ -835,7 +853,7 @@ void selfTest(const fs::path& dir) {
   const auto src = dir/"stress-base-src", copy = dir/"stress-base-copy";
   fs::create_directories(src/"sources");
   gothicglb::writeFile(src/"sources"/"sources.json","{}",2);
-  const auto world = src/"worlds"/"STRESS";
+  const auto world = src/"content"/"worlds"/"STRESS";
   writeWorldChunks(m,{"STRESS.ZEN",1,2},world);
   const auto wj = gothicglb::readFile(world/"world.json");
   std::string text(wj.begin(),wj.end());
@@ -850,23 +868,26 @@ void selfTest(const fs::path& dir) {
   sm.triangles = {{{0,1,2}}};
   mesh.sub_meshes = {sm};
   mesh.materials = {stone};
-  fs::create_directories(src/"meshes");
-  writeBaseMesh(mesh,"STRESS_MESH",src/"meshes"/"STRESS_MESH.glb");
+  fs::create_directories(src/"content"/"meshes");
+  writeBaseMesh(mesh,"STRESS_MESH",src/"content"/"meshes"/"STRESS_MESH.glb");
   const std::string index = R"({"format": "gothic-meshes", "version": 1, "archives": [], "meshes": {"STRESS_MESH": "STRESS_MESH.glb"}})";
-  gothicglb::writeFile(src/"meshes"/"meshes.json",index.data(),index.size());
+  gothicglb::writeFile(src/"content"/"meshes"/"meshes.json",index.data(),index.size());
   BaseImport::Identity identity;
   identity.fingerprint = std::string(64,'5');
   identity.json = "{\"fingerprint\":\""+identity.fingerprint+"\",\"format\":\"gothic-base\",\"version\":2,"
                   "\"format_sha256\":\""+std::string(BaseFormatSha256)+"\",\"archives\":[],\"loose_files\":[]}";
   BaseImport::writeBaseMetadata(src,identity);
-  const std::vector<std::string> extra = {"._audio","meshes/._STRESS_MESH.glb","worlds/STRESS/chunks/._chunk.glb"};
+  const std::vector<std::string> extra = {
+    "._audio", "content/meshes/._STRESS_MESH.glb", "content/worlds/STRESS/chunks/._chunk.glb"
+    };
   for(const auto& e:extra)
     gothicglb::writeFile(src/e,"junk",4);
   require(build(src,copy,1,1)==0 && verify(src,copy)==0,"stress base of a base with unlisted files");
   const auto files = manifestFiles(copy);
   for(const auto& e:extra)
     require(!fs::exists(copy/e) && files.count(e)==0,"stress base: "+e+" is not in the source's manifest but reached the copy");
-  require(files.count("meshes/STRESS_MESH.glb")!=0 && files.count("meshes/meshes.json")!=0,"stress base: listed files missing");
+  require(files.count("content/meshes/STRESS_MESH.glb")!=0 && files.count("content/meshes/meshes.json")!=0,
+          "stress base: listed files missing");
   fs::remove_all(src);
   fs::remove_all(copy);
   }

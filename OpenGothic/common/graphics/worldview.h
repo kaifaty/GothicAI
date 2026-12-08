@@ -122,15 +122,20 @@ class WorldView {
     void updateFrustrum (const Frustrum fr[]);
     void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
                          bool visBufferActive = false, bool skipVisEligible = false);
-    bool hasPagedVisBufferInstances() const;
+    bool hasPagedVisBufferInstances(uint32_t hiddenTypes = 0u) const;
     const VisualObjects& visualObjects() const { return visuals; }
     DrawCommands& treeHistoryCommands() { return visuals.treeHistoryCommands(); }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
-    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All,
+                         const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t vsmClusterCount() const;
 
     void drawHiZ        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, uint8_t layer);
-    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void prepareGrass   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::Texture2d& hiZ, float depthRoundoff = 0.f);
     void prepareGrassCpu(uint8_t frameId);

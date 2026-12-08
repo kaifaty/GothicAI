@@ -63,7 +63,7 @@ async def road_bandits(
                       "truce": {"hours": 4},
                   },
               )])
-    off.silent("дано: главарь молчит (сделка состоялась)", who=leader, when="сделка состоялась")
+    off.silent("дано: главарь молчит (сделка состоялась)", who=leader, when="the deal is complete")
 
     def check(name: str, ok: bool, detail: object = "") -> bool:
         results[name] = f"{'done' if ok else 'failed'} ({detail})"

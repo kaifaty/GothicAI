@@ -116,12 +116,14 @@ class NpcWill:
         blame: Blame | None = None,
         memory: MemoryStore | None = None, busy: Callable[[str], bool] = lambda _: False,
         clock: Callable[[], float] = time.monotonic,
+        far_fight_data: Mapping[str, Any] | None = None,
     ) -> None:
         self.link, self.chronicle, self.npc_crimes = link, chronicle, npc_crimes
         self.cards = cards if cards is not None else npc_crimes.cards
         self.guard, self.people = guard or npc_crimes.guard, people or PeopleKnowledge(chronicle)
         self.rumors, self.memory, self.busy, self.clock = rumors, memory, busy, clock
         self.blame = blame
+        self.far_fight_data = far_fight_data
         self.roster = npc_crimes.roster
         self.views: dict[str, NpcView] = {}
         self._view_at: dict[str, float] = {}
@@ -135,7 +137,7 @@ class NpcWill:
         self._tasks: set[asyncio.Task[Any]] = set()
         self.loop_guard = LoopGuard(clock)
         self._scheduled: asyncio.Task[Any] | None = None
-        self.far_world = FarWorld(self)
+        self.far_world = FarWorld(self, far_fight_data=far_fight_data)
         link.listeners.append(self._on_message)
         chronicle.on_fact.append(self._on_fact)
 

@@ -86,12 +86,18 @@ Instance pullInstance(uint i) {
   return ret;
   }
 
-shared vec4   sClip[48];
+shared vec4   sClip[64];
 shared vec3   sP[3];
 shared vec3   sN[3];
 shared vec3   sSN[3];
 shared vec2   sUv[3];
 shared vec2   sTexAnim;
+shared mat4x3 sMat;
+shared float  sFatness;
+shared uint   sHasInst;
+shared uint   sWholeCluster;
+shared uint   sVisClusterIdx;
+shared uint   sMeshletId;
 shared uint   sPatchIdx;
 shared uint   sBucketId;
 shared uint   sE01;
@@ -288,73 +294,111 @@ void main() {
       const uint  patchIdx = visDispIndexLists[push.patchCap + swIdx];
       const uvec2 patchRec = visDispPatches[patchIdx];
       const uvec4 cl       = visPayload[patchRec.x];
-      const uint  primId   = patchRec.y & 0x3Fu;
-      const uint  e01      = ((patchRec.y >> 6u) & 7u) + 1u;
-      const uint  e12      = ((patchRec.y >> 9u) & 7u) + 1u;
-      const uint  e20      = ((patchRec.y >> 12u) & 7u) + 1u;
-      const uint  N        = max(e01, max(e12, e20));
+      sPatchIdx      = patchIdx;
+      sVisClusterIdx = patchRec.x;
+      sMeshletId     = cl.y;
+      sBucketId      = cl.z;
+      sTexAnim       = dispTexAnim(bucket[cl.z], scene.tickCount32);
 
-      sPatchIdx   = patchIdx;
-      sBucketId   = cl.z;
-      sE01        = e01;
-      sE12        = e12;
-      sE20        = e20;
-      sNMax       = N;
-      sVertCount  = dispVertCount(N);
-      sMicroCount = N * N;
-      sTexAnim    = dispTexAnim(bucket[cl.z], scene.tickCount32);
-
-      const uvec3 tri = pagedProcessPrimitive(cl.y, primId);
-      vec3 sn0, sn1, sn2;
-      const Vertex v0 = pagedPullVertexSmooth(cl.y, tri.x, sn0);
-      const Vertex v1 = pagedPullVertexSmooth(cl.y, tri.y, sn1);
-      const Vertex v2 = pagedPullVertexSmooth(cl.y, tri.z, sn2);
-
-      if(cl.x != 0xFFFFFFFFu) {
-        Instance obj = pullInstance(cl.x);
-        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-        const vec3 wn0 = obj.mat * vec4(v0.normal, 0.0);
-        const vec3 wn1 = obj.mat * vec4(v1.normal, 0.0);
-        const vec3 wn2 = obj.mat * vec4(v2.normal, 0.0);
-        sP[0]  = obj.mat * vec4(v0.pos, 1.0) + wn0 * obj.fatness;
-        sP[1]  = obj.mat * vec4(v1.pos, 1.0) + wn1 * obj.fatness;
-        sP[2]  = obj.mat * vec4(v2.pos, 1.0) + wn2 * obj.fatness;
-        sN[0]  = wn0;
-        sN[1]  = wn1;
-        sN[2]  = wn2;
-        sSN[0] = normalize(obj.mat * vec4(sn0, 0.0));
-        sSN[1] = normalize(obj.mat * vec4(sn1, 0.0));
-        sSN[2] = normalize(obj.mat * vec4(sn2, 0.0));
+      if(patchRec.y == DISP_PATCH_WHOLE_CLUSTER) {
+        const uvec2 counts = pagedProcessMeshlet(cl.y);
+        sWholeCluster = 1u;
+        sVertCount    = min(counts.x, 64u);
+        sMicroCount   = min(counts.y, 64u);
+        if(cl.x != 0xFFFFFFFFu) {
+          Instance obj = pullInstance(cl.x);
+          applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+          sMat     = obj.mat;
+          sFatness = obj.fatness;
+          sHasInst = 1u;
+          } else {
+          sMat     = mat4x3(1.0);
+          sFatness = 0.0;
+          sHasInst = 0u;
+          }
         } else {
-        sP[0]  = v0.pos;    sP[1]  = v1.pos;    sP[2]  = v2.pos;
-        sN[0]  = v0.normal; sN[1]  = v1.normal; sN[2]  = v2.normal;
-        sSN[0] = sn0;       sSN[1] = sn1;       sSN[2] = sn2;
+        const uint primId = patchRec.y & 0x3Fu;
+        const uint e01    = ((patchRec.y >> 6u) & 7u) + 1u;
+        const uint e12    = ((patchRec.y >> 9u) & 7u) + 1u;
+        const uint e20    = ((patchRec.y >> 12u) & 7u) + 1u;
+        const uint N      = max(e01, max(e12, e20));
+
+        sWholeCluster = 0u;
+        sE01          = e01;
+        sE12          = e12;
+        sE20          = e20;
+        sNMax         = N;
+        sVertCount    = dispVertCount(N);
+        sMicroCount   = N * N;
+
+        const uvec3 tri = pagedProcessPrimitive(cl.y, primId);
+        vec3 sn0, sn1, sn2;
+        const Vertex v0 = pagedPullVertexSmooth(cl.y, tri.x, sn0);
+        const Vertex v1 = pagedPullVertexSmooth(cl.y, tri.y, sn1);
+        const Vertex v2 = pagedPullVertexSmooth(cl.y, tri.z, sn2);
+
+        if(cl.x != 0xFFFFFFFFu) {
+          Instance obj = pullInstance(cl.x);
+          applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+          const vec3 wn0 = obj.mat * vec4(v0.normal, 0.0);
+          const vec3 wn1 = obj.mat * vec4(v1.normal, 0.0);
+          const vec3 wn2 = obj.mat * vec4(v2.normal, 0.0);
+          sP[0]  = obj.mat * vec4(v0.pos, 1.0) + wn0 * obj.fatness;
+          sP[1]  = obj.mat * vec4(v1.pos, 1.0) + wn1 * obj.fatness;
+          sP[2]  = obj.mat * vec4(v2.pos, 1.0) + wn2 * obj.fatness;
+          sN[0]  = wn0;
+          sN[1]  = wn1;
+          sN[2]  = wn2;
+          sSN[0] = normalize(obj.mat * vec4(sn0, 0.0));
+          sSN[1] = normalize(obj.mat * vec4(sn1, 0.0));
+          sSN[2] = normalize(obj.mat * vec4(sn2, 0.0));
+          } else {
+          sP[0]  = v0.pos;    sP[1]  = v1.pos;    sP[2]  = v2.pos;
+          sN[0]  = v0.normal; sN[1]  = v1.normal; sN[2]  = v2.normal;
+          sSN[0] = sn0;       sSN[1] = sn1;       sSN[2] = sn2;
+          }
+        sUv[0] = v0.uv;
+        sUv[1] = v1.uv;
+        sUv[2] = v2.uv;
         }
-      sUv[0] = v0.uv;
-      sUv[1] = v1.uv;
-      sUv[2] = v2.uv;
       }
     barrier();
 
+    const uint whole      = sWholeCluster;
     const uint N          = sNMax;
     const uint vertCount  = sVertCount;
     const uint microCount = sMicroCount;
     if(lane < vertCount) {
-      const uvec2 ij = dispVertToGrid(lane, N);
-      vec3 wPos, wNorm, wSmooth;
-      vec2 wUv;
-      dispEvalGridAttr(ij, N, sE01, sE12, sE20,
-                       sP[0], sP[1], sP[2], sN[0], sN[1], sN[2],
-                       sSN[0], sSN[1], sSN[2], sUv[0], sUv[1], sUv[2],
-                       wPos, wNorm, wSmooth, wUv);
-      const Bucket b = bucket[sBucketId];
-      const float dispCm = dispSampleOffsetCm(wPos, wUv, sTexAnim, sBucketId, b, viewport.y);
-      sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+      if(whole != 0u) {
+        vec3 sn;
+        const Vertex v = pagedPullVertexSmooth(sMeshletId, lane, sn);
+        vec3 wPos = v.pos;
+        vec3 wSmooth = sn;
+        if(sHasInst != 0u) {
+          const vec3 wn = sMat * vec4(v.normal, 0.0);
+          wPos    = sMat * vec4(v.pos, 1.0) + wn * sFatness;
+          wSmooth = normalize(sMat * vec4(sn, 0.0));
+          }
+        const Bucket b = bucket[sBucketId];
+        const float dispCm = dispSampleOffsetCm(wPos, v.uv, sTexAnim, sBucketId, b, viewport.y);
+        sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+        } else {
+        const uvec2 ij = dispVertToGrid(lane, N);
+        vec3 wPos, wNorm, wSmooth;
+        vec2 wUv;
+        dispEvalGridAttr(ij, N, sE01, sE12, sE20,
+                         sP[0], sP[1], sP[2], sN[0], sN[1], sN[2],
+                         sSN[0], sSN[1], sSN[2], sUv[0], sUv[1], sUv[2],
+                         wPos, wNorm, wSmooth, wUv);
+        const Bucket b = bucket[sBucketId];
+        const float dispCm = dispSampleOffsetCm(wPos, wUv, sTexAnim, sBucketId, b, viewport.y);
+        sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+        }
       }
     barrier();
 
     if(lane < microCount) {
-      const uvec3 mt = dispMicroTriVerts(lane, N);
+      const uvec3 mt = (whole != 0u) ? pagedProcessPrimitive(sMeshletId, lane) : dispMicroTriVerts(lane, N);
       const vec4 c0 = sClip[mt.x];
       const vec4 c1 = sClip[mt.y];
       const vec4 c2 = sClip[mt.z];
@@ -380,7 +424,9 @@ void main() {
           const ivec2 q0 = ivec2(round(p0 * 256.0));
           const ivec2 q1 = ivec2(round(p1 * 256.0));
           const ivec2 q2 = ivec2(round(p2 * 256.0));
-          const uint payload = VIS_ID_DISPLACED_BIT | ((sPatchIdx + 1u) << 7u) | (lane & 0x3Fu);
+          const uint payload = (whole != 0u)
+                                 ? (((sVisClusterIdx + 1u) << 7u) | (lane & 0x3Fu))
+                                 : (VIS_ID_DISPLACED_BIT | ((sPatchIdx + 1u) << 7u) | (lane & 0x3Fu));
           if(span <= 64.0)
             rasterizeTriangleSmall(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
 #if defined(VISBUF_64)

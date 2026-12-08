@@ -1,0 +1,93 @@
+#version 450
+
+#extension GL_GOOGLE_include_directive    : enable
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_EXT_samplerless_texture_functions : enable
+
+#include "virtual_shadow/vsm_common.glsl"
+#include "scene.glsl"
+
+// Nanite Phase 3.3 + 5.1b — VSM Static Sun Page Cache Sync.
+// Inspects every active sun page in this frame's 32x32x16 pageTbl, looks up its exact world-grid
+// coordinate (wx, wy, mip) in the 32x32x16 toroidal cache table (rows 0..31 = 2048 tiles of staticPageData),
+// and emits:
+//   - frameTileStatic[dstSlot]: physical static tile index (or VSM_TILE_UNCACHED on overflow)
+//   - staticTileGen[staticSlot]: incremented on every cache miss so vsm_page_prepare invalidates stale pageData
+//   - dirtyVsm.pageList: compact page entries ONLY for cache misses (0 on stationary sun)
+//   - dirtySlots[]:      physical slots in staticPageData that must be cleared before static draw
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, std430) uniform UboPush {
+  uint epoch;
+  uint pad0;
+  uint pad1;
+  uint pad2;
+  } push;
+
+layout(binding = 0, std140) uniform           UboScene       { SceneDesc scene; };
+layout(binding = 1, r32ui)  uniform readonly  uimage3D       pageTbl;
+layout(binding = 2, std430) buffer            CacheTagBuf    { ivec4     cacheTags[]; };
+layout(binding = 3, std430) buffer            CacheAllocBuf  { uint      cacheAlloc[]; };      // [0]=cursor, [1]=overflow
+layout(binding = 4, std430) buffer            CacheDrawBuf   { uint      cacheDraw[]; };       // [0..3]=clearInd, [4..7]=unused, [8]=dirty, [9]=unused, [10]=sunHits, [11]=sunMisses, [12]=omniHits, [13]=omniMisses
+layout(binding = 5, std430) buffer            DirtyPages     { VsmHeader header; uint pageList[]; } dirtyVsm;
+layout(binding = 6, std430) writeonly buffer  DirtySlotBuf   { uint      dirtySlots[]; };
+layout(binding = 7, std430) writeonly buffer  FrameTileBuf   { uint      frameTileStatic[]; };
+layout(binding = 8, std430) buffer            StaticGenBuf   { uint      staticTileGen[]; };
+
+void main() {
+  const ivec3 at = ivec3(gl_GlobalInvocationID);
+  if(at.x >= VSM_PAGE_TBL_SIZE || at.y >= VSM_PAGE_TBL_SIZE || at.z >= VSM_PAGE_MIPS)
+    return;
+
+  const uint pageD = imageLoad(pageTbl, at).r;
+  if(pageD == 0u || (pageD & 0xFFFEu) != 0u)
+    return;
+
+  const uint dstSlot = pageD >> 16u;
+  if(dstSlot >= uint(VSM_MAX_PAGES))
+    return;
+  const ivec2 worldOrig = vsmMipWorldOrigin(at.z, scene.vsmPageOrigin);
+  const int   wx        = worldOrig.x + at.x - (VSM_PAGE_TBL_SIZE / 2);
+  const int   wy        = worldOrig.y + at.y - (VSM_PAGE_TBL_SIZE / 2);
+  const uint  tx        = uint(wx & (VSM_PAGE_TBL_SIZE - 1));
+  const uint  ty        = uint(wy & (VSM_PAGE_TBL_SIZE - 1));
+  const uint  tIdx      = uint(at.z) * uint(VSM_PAGE_TBL_SIZE * VSM_PAGE_TBL_SIZE) + ty * uint(VSM_PAGE_TBL_SIZE) + tx;
+
+  const ivec4 tag      = cacheTags[tIdx];
+  const int   curEpoch = int(push.epoch);
+
+  uint staticSlot = 0xFFFFFFFFu;
+  if(tag.w == curEpoch && tag.x == wx && tag.y == wy && tag.z >= 0 && uint(tag.z) < VSM_MAX_SUN_STATIC_PAGES) {
+    staticSlot = uint(tag.z);
+    atomicAdd(cacheDraw[10], 1u);
+    } else {
+    if(tag.w == curEpoch && tag.z >= 0 && uint(tag.z) < VSM_MAX_SUN_STATIC_PAGES) {
+      // Reuse the scrolled-out toroidal cell's physical slot in-place (zero slot leaks).
+      staticSlot = uint(tag.z);
+      } else {
+      staticSlot = atomicAdd(cacheAlloc[0], 1u);
+      }
+    if(staticSlot >= VSM_MAX_SUN_STATIC_PAGES) {
+      atomicMin(cacheAlloc[0], VSM_MAX_SUN_STATIC_PAGES);
+      atomicOr(cacheAlloc[1], 1u);
+      frameTileStatic[dstSlot] = VSM_TILE_UNCACHED;
+      return;
+      }
+    cacheTags[tIdx] = ivec4(wx, wy, int(staticSlot), curEpoch);
+    dirtyVsm.pageList[staticSlot] = packVsmPageInfo(at, ivec2(1, 1));
+    atomicOr(dirtyVsm.header.cachedBits[staticSlot >> 5u], 1u << (staticSlot & 31u));
+    atomicMax(dirtyVsm.header.pageCount, staticSlot + 1u);
+    atomicAdd(dirtyVsm.header.pagePlaced, 1u);
+    const uint prevGen = atomicAdd(staticTileGen[staticSlot], 1u);
+    if(prevGen == 0xFFFFFFFFu)
+      staticTileGen[staticSlot] = 1u;
+    const uint dIdx = atomicAdd(cacheDraw[8], 1u);
+    if(dIdx < uint(VSM_MAX_PAGES)) {
+      dirtySlots[dIdx] = staticSlot;
+      atomicMax(cacheDraw[1], dIdx + 1u); // VkDrawIndirectCommand::instanceCount for vsm_cache_clear
+      }
+    atomicAdd(cacheDraw[11], 1u);
+    }
+
+  frameTileStatic[dstSlot] = staticSlot;
+  }

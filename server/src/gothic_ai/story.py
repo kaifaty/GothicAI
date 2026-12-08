@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterable
 from typing import Any
 
 from .game import GameError, GameLink
@@ -60,9 +60,14 @@ FREED = (
 )
 
 
-def freed(known: Callable[[str], bool] = lambda node: True) -> list[Op]:
+def freed(
+    known: Callable[[str], bool] = lambda node: True,
+    *,
+    dialogs: Iterable[str] | None = None,
+) -> list[Op]:
     """The ops that switch the freed npc's scripted dialogs off; only dialogs the game has (`known`)."""
-    return [{"op": "disable", "node": node} for node in FREED if known(node)]
+    source = FREED if dialogs is None else dialogs
+    return [{"op": "disable", "node": node} for node in source if known(node)]
 
 
 class StoryPatches:

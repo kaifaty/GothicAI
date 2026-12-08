@@ -75,7 +75,7 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
                                     std::span<const PackedMesh::ClusterLevel>();
     Block b;
     b.mesh = visual.get(mesh,material,sub.iboOffset,sub.iboLength,&packed.meshletBounds[id],DrawCommands::Landscape,texturePosition,
-                        &sub.texel,levels);
+                        &sub.texel,levels,sub.pagedMaterial);
     b.mesh.setObjMatrix(Matrix4x4::mkIdentity());
     if(!b.mesh.isEmpty())
       levelRecords += levels.size();

@@ -591,12 +591,33 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
   for(const auto& f:chunk.features())
     geometry.features.push_back({{f.u,f.v},f.light,{f.nx,f.ny,f.nz}});
 
+  std::vector<uint8_t> localMatBlocked;
+  if(chunk.hasClusterPages()) {
+    localMatBlocked.assign(chunk.materials().size(), 0u);
+    for(size_t i=0; i<hierarchy.clusters.size(); ++i) {
+      const auto& c = hierarchy.clusters[i];
+      if(c.material >= localMatBlocked.size())
+        continue;
+      if((!excluded.empty() && excluded[i]!=0u) ||
+         blocked[c.parentGroup]!=0u ||
+         (c.level!=0 && blocked[c.refinedGroup]!=0u))
+        localMatBlocked[c.material] = 1u;
+      }
+    }
+
   std::map<uint32_t,std::vector<size_t>> byMaterial;
+  std::map<uint32_t,uint32_t>            byMaterialLocal; // unique local material id or 0xFFFFFFFEu if multiple
   for(size_t i=0; i<hierarchy.clusters.size(); ++i) {
     const auto& c = hierarchy.clusters[i];
     if(c.level!=0 && blocked[c.refinedGroup])
       continue;
-    byMaterial[materialMap[source.clusterMaterialIds[c.material]]].push_back(i);
+    const uint32_t worldMat = materialMap[source.clusterMaterialIds[c.material]];
+    byMaterial[worldMat].push_back(i);
+    if(!localMatBlocked.empty()) {
+      auto [it, ins] = byMaterialLocal.emplace(worldMat, uint32_t(c.material));
+      if(!ins && it->second != uint32_t(c.material))
+        it->second = 0xFFFFFFFEu;
+      }
     }
   const auto toVec = [](const ClusterLod::Sphere& s) {
     return Vec4(s.center[0],s.center[1],s.center[2],s.radius);
@@ -662,6 +683,14 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
       continue;
     sub.material = source.mesh.materials[material];
     sub.texel = TexelDensity::measure(vertices.data(),vertices.size(),indices.data(),sub.iboOffset,sub.clusterL0Length);
+    if(!localMatBlocked.empty()) {
+      const auto it = byMaterialLocal.find(material);
+      if(it!=byMaterialLocal.end() && it->second < localMatBlocked.size() && localMatBlocked[it->second]==0u) {
+        sub.pagedMaterial = it->second;
+        if(!cookedChunk)
+          cookedChunk = source.clusterHierarchy;
+        }
+      }
     subMeshes.push_back(std::move(sub));
     }
   computeBbox();

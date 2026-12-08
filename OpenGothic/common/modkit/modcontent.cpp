@@ -130,45 +130,68 @@ bool discoverMods(const std::filesystem::path& modsRoot,
                   std::vector<ModManifest>& outOrdered,
                   std::map<std::string, std::filesystem::path>& outDirByMod,
                   std::string& error,
-                  bool includeGames) {
+                  bool includeGames,
+                  const std::filesystem::path& rootGameDir) {
   outOrdered.clear();
   outDirByMod.clear();
-  if(modsRoot.empty())
-    return true;
   std::error_code ec;
-  if(!std::filesystem::exists(modsRoot, ec) || !std::filesystem::is_directory(modsRoot, ec))
-    return true;
-
-  std::vector<std::filesystem::path> entries;
-  for(const auto& entry : std::filesystem::directory_iterator(modsRoot, ec)) {
-    if(entry.is_directory())
-      entries.push_back(entry.path());
-    }
-  if(ec) {
-    error = "Failed to scan mods directory '" + FileUtil::pathToUtf8(modsRoot) + "': " + ec.message();
-    return false;
-    }
-  std::sort(entries.begin(), entries.end());
-
   std::vector<ModManifest> discovered;
-  for(const auto& dir : entries) {
-    const auto manifestPath = dir / "mod.json";
-    if(!std::filesystem::is_regular_file(manifestPath, ec))
-      continue;
-    std::string text;
-    if(!readTextFile(manifestPath, text, error))
-      return false;
-    ModManifest m;
-    if(!ContentRegistry::parseManifestJson(text, m, error))
-      return false;
-    if(!includeGames && m.kind == ModKind::Game)
-      continue;
-    if(disabledIds.count(m.id) != 0)
-      continue;
-    outDirByMod[m.id] = dir;
-    discovered.push_back(std::move(m));
+  std::string rootGameId;
+
+  if(!rootGameDir.empty()) {
+    const auto rootManifestPath = rootGameDir / "mod.json";
+    if(std::filesystem::is_regular_file(rootManifestPath, ec)) {
+      std::string text;
+      if(!readTextFile(rootManifestPath, text, error))
+        return false;
+      ModManifest rootManifest;
+      if(!ContentRegistry::parseManifestJson(text, rootManifest, error))
+        return false;
+      if(disabledIds.count(rootManifest.id) != 0) {
+        error = "Root game package '" + rootManifest.id + "' cannot be disabled";
+        return false;
+        }
+      rootGameId = rootManifest.id;
+      outDirByMod[rootManifest.id] = rootGameDir;
+      discovered.push_back(std::move(rootManifest));
+      }
     }
 
+  if(!modsRoot.empty() && std::filesystem::exists(modsRoot, ec) && std::filesystem::is_directory(modsRoot, ec)) {
+    std::vector<std::filesystem::path> entries;
+    for(const auto& entry : std::filesystem::directory_iterator(modsRoot, ec)) {
+      if(entry.is_directory())
+        entries.push_back(entry.path());
+      }
+    if(ec) {
+      error = "Failed to scan mods directory '" + FileUtil::pathToUtf8(modsRoot) + "': " + ec.message();
+      return false;
+      }
+    std::sort(entries.begin(), entries.end());
+
+    for(const auto& dir : entries) {
+      const auto manifestPath = dir / "mod.json";
+      if(!std::filesystem::is_regular_file(manifestPath, ec))
+        continue;
+      std::string text;
+      if(!readTextFile(manifestPath, text, error))
+        return false;
+      ModManifest m;
+      if(!ContentRegistry::parseManifestJson(text, m, error))
+        return false;
+      if(!rootGameId.empty() && m.id == rootGameId)
+        continue;
+      if(!includeGames && m.kind == ModKind::Game)
+        continue;
+      if(disabledIds.count(m.id) != 0)
+        continue;
+      outDirByMod[m.id] = dir;
+      discovered.push_back(std::move(m));
+      }
+    }
+
+  if(discovered.empty())
+    return true;
   if(!ContentRegistry::resolveLoadOrder(discovered, outOrdered, error))
     return false;
   return true;
@@ -313,15 +336,18 @@ std::vector<ModManifest> activeModManifests(std::string_view cliModsDir, std::st
 
 std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::path& modsRoot,
                                                          const std::set<std::string>& disabledIds,
-                                                         std::string& error) {
+                                                         std::string& error,
+                                                         const std::filesystem::path& rootGameDir) {
   std::vector<ModManifest> ordered;
   std::map<std::string, std::filesystem::path> dirByMod;
-  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error))
+  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error, /*includeGames=*/false, rootGameDir))
     return {};
 
   std::vector<std::filesystem::path> out;
   std::error_code ec;
   for(const auto& m : ordered) {
+    if(m.kind == ModKind::Game)
+      continue;
     const auto contentRoot = dirByMod.at(m.id) / "content";
     if(std::filesystem::is_directory(contentRoot, ec))
       out.push_back(contentRoot);
@@ -331,15 +357,18 @@ std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::
 
 std::vector<std::filesystem::path> resolveModDataDirs(const std::filesystem::path& modsRoot,
                                                       const std::set<std::string>& disabledIds,
-                                                      std::string& error) {
+                                                      std::string& error,
+                                                      const std::filesystem::path& rootGameDir) {
   std::vector<ModManifest> ordered;
   std::map<std::string, std::filesystem::path> dirByMod;
-  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error))
+  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error, /*includeGames=*/false, rootGameDir))
     return {};
 
   std::vector<std::filesystem::path> out;
   std::error_code ec;
   for(const auto& m : ordered) {
+    if(m.kind == ModKind::Game)
+      continue;
     const auto dataRoot = dirByMod.at(m.id) / "data";
     if(std::filesystem::is_directory(dataRoot, ec))
       out.push_back(dataRoot);
@@ -349,15 +378,18 @@ std::vector<std::filesystem::path> resolveModDataDirs(const std::filesystem::pat
 
 std::vector<std::filesystem::path> resolveModPackageDirs(const std::filesystem::path& modsRoot,
                                                          const std::set<std::string>& disabledIds,
-                                                         std::string& error) {
+                                                         std::string& error,
+                                                         const std::filesystem::path& rootGameDir) {
   std::vector<ModManifest> ordered;
   std::map<std::string, std::filesystem::path> dirByMod;
-  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error))
+  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error, /*includeGames=*/false, rootGameDir))
     return {};
 
   std::vector<std::filesystem::path> out;
   std::error_code ec;
   for(const auto& m : ordered) {
+    if(m.kind == ModKind::Game)
+      continue;
     const auto& modRoot = dirByMod.at(m.id);
     if(std::filesystem::is_directory(modRoot, ec))
       out.push_back(modRoot);
@@ -408,13 +440,21 @@ SaveModDiff compareSaveMods(const std::vector<SavedModEntry>& savedMods,
   SaveModDiff diff;
   diff.savedMods = savedMods;
 
+  auto isRootGothicGame = [](std::string_view id) noexcept {
+    return id == "base_gothic" || id == "gothic";
+    };
+
   std::unordered_map<std::string_view, const ModManifest*> activeById;
   activeById.reserve(activeMods.size());
-  for(const auto& m : activeMods)
-    activeById.emplace(m.id, &m);
+  for(const auto& m : activeMods) {
+    if(!isRootGothicGame(m.id))
+      activeById.emplace(m.id, &m);
+    }
 
   std::set<std::string_view> savedIds;
   for(const auto& sm : savedMods) {
+    if(isRootGothicGame(sm.id))
+      continue;
     savedIds.insert(sm.id);
     const auto it = activeById.find(sm.id);
     if(it == activeById.end()) {
@@ -434,7 +474,7 @@ SaveModDiff compareSaveMods(const std::vector<SavedModEntry>& savedMods,
     }
 
   for(const auto& am : activeMods) {
-    if(savedIds.count(am.id) == 0)
+    if(!isRootGothicGame(am.id) && savedIds.count(am.id) == 0)
       diff.addedMods.push_back(SavedModEntry{am.id, am.version, am.stateSchema});
     }
   return diff;
@@ -569,6 +609,100 @@ uint32_t maxCraftableBatches(const RecipeDef& rec,
   if(batches == std::numeric_limits<uint64_t>::max())
     return 1;
   return uint32_t(std::min<uint64_t>(batches, uint64_t(std::numeric_limits<uint32_t>::max())));
+  }
+
+bool isSafeModScriptPath(std::string_view relPath) {
+  if(relPath.empty() || relPath.front() == '/' || relPath.find('\\') != std::string_view::npos)
+    return false;
+  if(relPath.find(':') != std::string_view::npos)
+    return false;
+  if(relPath.size() <= 5 || relPath.substr(relPath.size() - 5) != ".luau")
+    return false;
+  size_t pos = 0;
+  while(pos <= relPath.size()) {
+    const size_t slash = relPath.find('/', pos);
+    const std::string_view seg = (slash == std::string_view::npos)
+      ? relPath.substr(pos)
+      : relPath.substr(pos, slash - pos);
+    if(seg.empty() || seg == "." || seg == "..")
+      return false;
+    if(slash == std::string_view::npos)
+      break;
+    pos = slash + 1;
+    }
+  return true;
+  }
+
+bool resolveModScriptPaths(const std::filesystem::path& modRoot,
+                           const ModManifest& manifest,
+                           std::vector<std::filesystem::path>& outScripts,
+                           std::string& error) {
+  outScripts.clear();
+  std::error_code ec;
+  const std::filesystem::path canonicalRoot = std::filesystem::weakly_canonical(modRoot, ec);
+  if(ec || canonicalRoot.empty()) {
+    error = "failed to canonicalize mod root '" + modRoot.string() + "'";
+    return false;
+    }
+
+  auto isContained = [&](const std::filesystem::path& candidate) -> bool {
+    std::error_code cec;
+    const std::filesystem::path canon = std::filesystem::weakly_canonical(candidate, cec);
+    if(cec || canon.empty())
+      return false;
+    auto itRoot = canonicalRoot.begin();
+    auto itCand = canon.begin();
+    for(; itRoot != canonicalRoot.end(); ++itRoot, ++itCand) {
+      if(itCand == canon.end() || *itRoot != *itCand)
+        return false;
+      }
+    return itCand != canon.end();
+    };
+
+  auto appendUnique = [&](const std::filesystem::path& path) {
+    for(const auto& existing : outScripts) {
+      if(existing == path)
+        return;
+      }
+    outScripts.push_back(path);
+    };
+
+  if(!manifest.scripts.empty()) {
+    for(const auto& rel : manifest.scripts) {
+      if(!isSafeModScriptPath(rel)) {
+        error = "mod '" + manifest.id + "' declares unsafe script path '" + rel + "'";
+        return false;
+        }
+      const std::filesystem::path full = modRoot / std::filesystem::path(rel);
+      if(!isContained(full)) {
+        error = "mod '" + manifest.id + "' script path escapes mod root: '" + rel + "'";
+        return false;
+        }
+      if(!std::filesystem::is_regular_file(full, ec) || ec) {
+        error = "mod '" + manifest.id + "' declared script missing: '" + rel + "'";
+        return false;
+        }
+      appendUnique(full);
+      }
+    return true;
+    }
+
+  static constexpr const char* kDefaultScripts[] = {
+    "scripts/items.luau",
+    "scripts/spells.luau",
+    "scripts/main.luau",
+    };
+  for(const char* rel : kDefaultScripts) {
+    const std::filesystem::path full = modRoot / rel;
+    if(std::filesystem::is_regular_file(full, ec) && !ec) {
+      if(!isContained(full)) {
+        error = "mod '" + manifest.id + "' script path escapes mod root: '" + std::string(rel) + "'";
+        return false;
+        }
+      appendUnique(full);
+      }
+    }
+  return true;
   }
 
 } // namespace modkit

@@ -110,10 +110,12 @@ struct LightSource {
   float range;
   vec3  color;
   float cookie; // 0: none; else the light mask's slot (integer part) and the light's yaw in turns (fraction)
-  float sourceSize; // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
-  float nearLimit;  // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
-  float volScale;   // volumetric fog weight (0 skips static 2002 ambient-fill lights, 1 real fire/lamp/magic)
-  float volOffsetY; // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on base FIRETREE_LAMP)
+  float sourceSize;  // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
+  float nearLimit;   // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
+  float volScale;    // volumetric fog weight (0 skips static 2002 ambient-fill lights, 1 real fire/lamp/magic)
+  float volOffsetY;  // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on base FIRETREE_LAMP)
+  float shadowRange; // stable maxRange for VSM shadow projection so range_animation_scale keeps VSM faces 100% cached
+  float pad0, pad1, pad2;
   };
 
 struct MorphDesc {
@@ -256,6 +258,8 @@ const uint BK2_SHEEN         = 0x20u; // Charlie fabric sheen (sheen strength in
 const uint BK2_DISPLACEMENT     = 0x40u;  // Nanite geometric displacement active (dispScaleCm/dispMaxCm/dispParams/dispFadePacked)
 const uint BK2_DISPLACEMENT_AO  = 0x80u;  // displacement height sampled from ORM.r (AO) instead of ORM.a
 const uint BK2_DISPLACEMENT_TEX = 0x100u; // displacement height sampled from dedicated textureOrm[fringeTex].r
+const uint BK2_ALPHA_TEST       = 0x200u; // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
+const uint BK2_CARPET           = 0x400u; // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -307,7 +311,7 @@ struct Bucket {
   float sheen;          // BK2_SHEEN: Charlie fabric sheen strength [0..1]
   float dispScaleCm;    // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
   float dispMaxCm;      // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
-  uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16)
+  uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16); BK2_CARPET: Grass::packCarpet
   uint  dispFadePacked; // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); sizeof(Bucket) == 176
   };
 

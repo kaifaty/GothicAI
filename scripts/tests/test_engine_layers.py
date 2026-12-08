@@ -157,3 +157,55 @@ def test_check_counts_new_foreign_overloads_without_line_shift_warnings(repo, mo
     assert all("common/graphics/foo.h" in warning for warning in warnings)
     assert sum("Foo::m" in warning for warning in warnings) == 1
     assert sum("Foo::n" in warning for warning in warnings) == 1
+
+
+def test_bridge_cannot_include_gothic(repo):
+    write(repo, "ai_bridge/bridge.cpp", '#include "game/gamescript.h"\n')
+    c = layers.census(repo / "OpenGothic")
+    assert ["ai_bridge/bridge.cpp", "common/game/gamescript.h"] in c["violation_edges"]
+
+
+def test_bridge_storygraph_program_h_vs_program_cpp_and_stock(repo):
+    write(repo, "ai_bridge/storygraph/program.h", "#pragma once\n")
+    write(repo, "ai_bridge/storygraph/program.cpp", '#include "program.h"\n')
+    write(repo, "common/game/definitions/stockstoryprograms.h", "#pragma once\n")
+    write(repo, "ai_bridge/bridge_ok.cpp", '#include "storygraph/program.h"\n')
+    assert layers.layer_of("ai_bridge/storygraph/program.h") == "rpg"
+    assert layers.layer_of("ai_bridge/storygraph/program.cpp") == "gothic"
+    assert layers.layer_of("common/game/definitions/stockstoryprograms.h") == "gothic"
+    c_ok = layers.census(repo / "OpenGothic")
+    assert all(edge[0] != "ai_bridge/bridge_ok.cpp" for edge in c_ok["violation_edges"])
+
+    write(repo, "ai_bridge/bridge_bad.cpp", '#include "game/definitions/stockstoryprograms.h"\n')
+    c_bad = layers.census(repo / "OpenGothic")
+    assert ["ai_bridge/bridge_bad.cpp", "common/game/definitions/stockstoryprograms.h"] in c_bad["violation_edges"]
+
+
+def test_check_strict_fails_on_violations_and_foreign_definitions(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    # Remove the pre-existing fixture violation so base is clean.
+    write(repo, "common/world/world.h", '#pragma once\n#include "graphics/mesh.h"\n')
+    write(repo, "ai_bridge/bridge.cpp", '#include "graphics/mesh.h"\n')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "clean base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+
+    assert layers.check(repo, base, strict=True) == 0
+    assert layers.main(["check", "--base", base, "--strict"]) == 0
+
+    git(repo, "checkout", "-qb", "bad-bridge")
+    write(repo, "ai_bridge/bridge.cpp", '#include "game/gamescript.h"\n')
+    git(repo, "commit", "-qam", "bridge includes gothic")
+    assert layers.check(repo, base, strict=False) == 0
+    assert layers.check(repo, base, strict=True) == 1
+    assert layers.main(["check", "--base", base, "--strict"]) == 1
+
+    git(repo, "checkout", "-qb", "bad-foreign", base)
+    write(repo, "common/graphics/foo.h", "class Foo { public: void m(); };\n")
+    write(repo, "common/game/foo.cpp", '#include "graphics/foo.h"\nvoid Foo::m() {}\n')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "foreign member definition")
+    assert layers.check(repo, base, strict=False) == 0
+    assert layers.check(repo, base, strict=True) == 1
+    assert layers.main(["check", "--base", base, "--strict"]) == 1

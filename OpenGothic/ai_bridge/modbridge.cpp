@@ -1,6 +1,6 @@
 #include "modbridge.h"
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "jsonwriter.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
@@ -12,34 +12,56 @@
 
 namespace ModBridge {
 
+namespace {
+
+bool hasAiPackJsonFile(const std::filesystem::path& dir) {
+  std::error_code ec;
+  if(!std::filesystem::is_directory(dir, ec) || ec)
+    return false;
+  for(std::filesystem::directory_iterator it(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+    std::error_code entryEc;
+    if(it->is_regular_file(entryEc) && !entryEc && it->path().extension() == ".json")
+      return true;
+    }
+  return false;
+  }
+
+} // namespace
+
 void appendHelloWorldPack(JsonWriter& writer, const World* world) {
+  const auto& host = GameHost::inst();
+  const modkit::ModHost* mh = (world != nullptr) ? world->modHost() : nullptr;
+  if(mh == nullptr)
+    mh = host.activeModHost();
+
   std::string gameId;
   std::string aiPack;
   std::error_code ec;
 
-  if(const auto* manifest = Gothic::inst().standaloneGameManifest()) {
-    gameId = manifest->id;
-    const auto& gameDir = Gothic::inst().standaloneGameDir();
-    if(!gameDir.empty()) {
-      const std::string rel = (manifest->game && !manifest->game->aiPack.empty())
-                                ? manifest->game->aiPack
-                                : std::string("ai");
-      std::filesystem::path candidate(rel);
-      if(candidate.is_relative())
-        candidate = gameDir / candidate;
-      if(std::filesystem::is_directory(candidate, ec) && !ec)
-        aiPack = candidate.lexically_normal().string();
-      ec.clear();
-      }
+  if(mh != nullptr) {
+    if(!mh->activeGameId().empty())
+      gameId = std::string(mh->activeGameId());
+    if(const auto dir = mh->activeAiPackDir(); !dir.empty())
+      aiPack = dir.string();
     }
 
-  const modkit::ModHost* mh = (world != nullptr) ? world->modHost() : nullptr;
-  if(mh == nullptr) {
-    if(const auto* session = Gothic::inst().gameSession())
-      mh = &session->modHost();
+  if(const auto* manifest = host.standaloneGameManifest()) {
+    if(gameId.empty())
+      gameId = manifest->id;
+    if(aiPack.empty()) {
+      const auto& gameDir = host.standaloneGameDir();
+      if(!gameDir.empty()) {
+        const std::string rel = (manifest->game && !manifest->game->aiPack.empty())
+                                  ? manifest->game->aiPack
+                                  : std::string("ai");
+        std::filesystem::path candidate(rel);
+        if(candidate.is_relative())
+          candidate = gameDir / candidate;
+        if(hasAiPackJsonFile(candidate))
+          aiPack = candidate.lexically_normal().string();
+        }
+      }
     }
-  if(gameId.empty() && mh != nullptr && !mh->activeGameId().empty())
-    gameId = std::string(mh->activeGameId());
 
   writer.str("game_id", gameId)
         .str("ai_pack", aiPack)

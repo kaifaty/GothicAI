@@ -47,8 +47,8 @@ ALLOWED = {
     "platform": {"platform"},
     "rpg": {"platform", "rpg"},
     "gothic": {"platform", "rpg", "gothic"},
-    "import": {"platform", "gothic", "import"},
-    "bridge": {"platform", "rpg", "gothic", "bridge"},
+    "import": {"platform", "rpg", "gothic", "import"},
+    "bridge": {"platform", "rpg", "bridge"},
     "island": {"platform", "island"},
     "tools": set(LAYERS),
 }
@@ -79,6 +79,14 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("ai_bridge/storygraph/effects", "tools"),
     ("ai_bridge/storygraph/execcheck", "tools"),
     ("ai_bridge/storygraph/snapshot", "tools"),
+    ("ai_bridge/storygraph/program.h", "rpg"),
+    ("ai_bridge/storygraph/expr", "rpg"),
+    ("ai_bridge/storygraph/exprjson", "rpg"),
+    ("ai_bridge/storygraph/exprjsonwrite", "rpg"),
+    ("ai_bridge/storygraph/predicates", "rpg"),
+    ("ai_bridge/storygraph/nativeexec", "rpg"),
+    ("ai_bridge/storygraph/execcore", "rpg"),
+    ("ai_bridge/storygraph/vocab", "rpg"),
     ("ai_bridge/storygraph/*", "gothic"),
     # Benches, training tools and side executables.
     ("common/testbench*", "tools"),
@@ -117,6 +125,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/game/activitydefinitionruntime", "gothic"),
     ("common/game/routinedefinitionruntime", "gothic"),
     ("common/game/gamesession", "gothic"),
+    ("common/game/definitions/menudefinitions", "import"),
     ("common/game/definitions/*", "gothic"),
     # Pure mesh packing over our asset types, independent of Gothic.
     ("common/game/compatibility/phoenix", "platform"),
@@ -128,10 +137,10 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/game/damagecalculator", "gothic"),
     ("common/game/aistate", "rpg"),
     ("common/game/aiouputpipe", "rpg"),
-    ("common/game/questlog", "gothic"),
+    ("common/game/questlog", "rpg"),
     ("common/game/globaleffects", "rpg"),
     ("common/game/savegameheader", "rpg"),
-    ("common/game/chronicle", "gothic"),
+    ("common/game/chronicle", "rpg"),
     ("common/world/triggers/*", "rpg"),
     ("common/ui/*", "gothic"),
     ("common/gothic", "gothic"),
@@ -145,8 +154,6 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/programdatajson", "gothic"),
     ("common/itemdefinitions", "rpg"),
     ("common/placementdefinitions", "rpg"),
-    ("common/activitydefinitions", "rpg"),
-    ("common/routinedefinitions", "rpg"),
     ("common/itemloadprobe", "platform"),
     ("common/npcloadprobe", "platform"),
     ("common/outputunits", "gothic"),
@@ -175,8 +182,10 @@ LAYER_RULES: list[tuple[str, str]] = [
     # The platform: resources of our formats, render, animation, physics, sound, nets.
     # Installation identity and ready-base validation use file I/O only.
     ("common/baseidentity", "platform"),
-    # The NPC definitions reader is a codec over asset types and file I/O only.
+    # The NPC, activity and routine definition readers are codecs over asset types and file I/O only.
     ("common/npcdefinitions", "platform"),
+    ("common/activitydefinitions", "platform"),
+    ("common/routinedefinitions", "platform"),
     ("common/asset/*", "platform"),
     ("common/graphics/*", "platform"),
     ("common/physics/*", "platform"),
@@ -457,7 +466,7 @@ def escape(text: str, *, prop: bool = False) -> str:
     return text.replace(":", "%3A").replace(",", "%2C") if prop else text
 
 
-def check(root: Path, base: str) -> int:
+def check(root: Path, base: str, *, strict: bool = False) -> int:
     merge_base = subprocess.run(["git", "-C", str(root), "merge-base", base, "HEAD"],
                                 capture_output=True, text=True, check=True).stdout.strip()
     with tempfile.TemporaryDirectory() as tmp:
@@ -507,6 +516,8 @@ def check(root: Path, base: str) -> int:
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a", encoding="utf-8") as stream:
             stream.write(summary + "\n")
+    if strict and (after["violations"] > 0 or after["foreign_definitions"] > 0 or added or sum(added_members.values()) > 0):
+        return 1
     return 0
 
 
@@ -518,10 +529,11 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--top", type=int, default=15, help="rows per hub/offender table")
     chk = sub.add_parser("check", help="warn about forbidden includes and foreign definitions HEAD adds over its merge-base")
     chk.add_argument("--base", required=True, help="compare with the merge-base of this revision and HEAD")
+    chk.add_argument("--strict", action="store_true", help="exit non-zero on any violations or foreign definitions")
     args = ap.parse_args(argv)
     root = repo_root()
     if args.command == "check":
-        return check(root, args.base)
+        return check(root, args.base, strict=args.strict)
     c = census(root / "OpenGothic")
     if getattr(args, "json", False):
         json.dump({k: v for k, v in c.items() if k not in ("layer_of", "violation_edges")},

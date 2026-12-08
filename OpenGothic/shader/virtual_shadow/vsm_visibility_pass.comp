@@ -17,6 +17,8 @@ const uint NumThreads = gl_WorkGroupSize.x*gl_WorkGroupSize.y*gl_WorkGroupSize.z
 layout(push_constant, std430) uniform UboPush {
   int  meshletCount;
   uint candidateCap;  // DrawCommands::vsmPairCap
+  uint casterMask;    // 0=All, 1=StaticDirty (sun cache miss), 2=DynamicOverlay (dynamic sun + all omni)
+  uint pad0;
   } push;
 layout(binding = 0, std140) uniform UboScene    { SceneDesc   scene;         };
 // a cluster and the page entry its sphere touches (vsm_cull_meshlets.comp takes its meshlets): the cluster's id, the
@@ -160,7 +162,31 @@ void pullPages(uint mip) {
   pageListSize = 0;
   barrier();
 
-  const uint lane      = gl_LocalInvocationIndex;
+  const uint lane = gl_LocalInvocationIndex;
+  if(push.casterMask == 1u) {
+    if(vsm.header.pagePlaced <= vsm.header.pageOmniCount)
+      return;
+    if(lane < 64u) {
+      uint mask = vsm.header.cachedBits[lane];
+      while(mask != 0u) {
+        const uint bit  = uint(findLSB(mask));
+        mask           &= (mask - 1u);
+        const uint i    = (lane << 5u) | bit;
+        const uint data = vsm.pageList[i];
+        if(data==0 || vsmPageIsOmni(data))
+          continue;
+        const ivec3 page = unpackVsmPageInfo(data);
+        const ivec2 sz   = unpackVsmPageSize(data);
+        if(page.z!=mip || sz==ivec2(0))
+          continue;
+        const uint id = atomicAdd(pageListSize, 1);
+        pageList[id] = i | (vsmFogCasterMip(mip) && fogCasterEntry(page,sz) ? FogCasterEntry : 0u);
+        }
+      }
+    barrier();
+    return;
+    }
+
   const uint pageCount = vsm.header.pageCount;
 
   for(uint i=lane; i<pageCount; i+=NumThreads) {
@@ -184,7 +210,31 @@ void pullPagesOmni() {
   pageListSize = 0;
   barrier();
 
-  const uint lane      = gl_LocalInvocationIndex;
+  const uint lane = gl_LocalInvocationIndex;
+  if(push.casterMask == 1u) {
+    if(vsm.header.pageOmniCount == 0u)
+      return;
+    if(lane < 64u) {
+      const uint w = 64u + lane;
+      uint mask = vsm.header.cachedBits[w];
+      while(mask != 0u) {
+        const uint bit  = uint(findLSB(mask));
+        mask           &= (mask - 1u);
+        const uint i    = (w << 5u) | bit;
+        const uint data = vsm.pageList[i];
+        if(data==0 || !vsmPageIsOmni(data))
+          continue;
+        const ivec2 sz = unpackVsmPageSize(data);
+        if(sz==ivec2(0))
+          continue;
+        const uint id = atomicAdd(pageListSize, 1);
+        pageList[id] = i;
+        }
+      }
+    barrier();
+    return;
+    }
+
   const uint pageCount = vsm.header.pageCount;
 
   for(uint i=lane; i<pageCount; i+=NumThreads) {
@@ -235,10 +285,57 @@ bool pageHiZTest(ivec4 iaabb, float depthMax, const ivec3 at, const ivec2 sz) {
   return false;
   }
 
+bool isAlwaysDynamicCluster(const Cluster cluster) {
+  if(cluster.instanceId == 0xFFFFFFFFu)
+    return false;
+  const uint bFlags = bucket[cluster.bucketId].flags;
+  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+    return true;
+  if(cluster.pad0 != 0u)
+    return true;
+  const uint base   = cluster.instanceId * 16u;
+  const uint defCnt = instanceMem[base + 15u];
+  return defCnt != 0u;
+  }
+
+bool isWindDynamicCluster(const Cluster cluster) {
+  if(cluster.instanceId == 0xFFFFFFFFu)
+    return false;
+  const uint bFlags = bucket[cluster.bucketId].flags;
+  if((bFlags & BK_FOLIAGE) != 0u)
+    return true;
+  const uint base   = cluster.instanceId * 16u;
+  const uint defPtr = instanceMem[base + 14u];
+  const uint defCnt = instanceMem[base + 15u];
+  if(defCnt == 0u && (defPtr & GpuWindMask) == GpuWindTag && scene.worldWind.w > 0.5)
+    return true;
+  return false;
+  }
+
+bool isDynamicCluster(const Cluster cluster, const uint mip) {
+  if(isAlwaysDynamicCluster(cluster))
+    return true;
+  // Wind-swaying trees/foliage stay dynamic on near mips (0..1, ~16 m around camera) where leaf
+  // shadow motion is visible, and bake into staticPageData on mid/far mips (>= 2, sub-texel sway).
+  if(mip <= 1u && isWindDynamicCluster(cluster))
+    return true;
+  return false;
+  }
+
+bool vsmEntryIsCached(const uint entry) {
+  return entry < uint(VSM_MAX_PAGES) &&
+         (vsm.header.cachedBits[entry >> 5u] & (1u << (entry & 31u))) != 0u;
+  }
+
 void runCluster(const uint clusterId, const uint mip) {
   Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled or deleted
+  const bool isDyn = (push.casterMask != 0u) ? isDynamicCluster(cluster, mip) : false;
+  if(push.casterMask == 1u && isDyn)
+    return;
+  if(push.casterMask == 2u && !isDyn && vsm.header.uncachedSunCount == 0u)
+    return;
   if(cluster.instanceId == 0xFFFFFFFF)
     cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
@@ -296,6 +393,8 @@ void runCluster(const uint clusterId, const uint mip) {
   for(uint ix=0; ix<pageListSize; ++ix) {
     const uint  entry = pageList[ix];
     const uint  i    = entry & ~FogCasterEntry;
+    if(push.casterMask == 2u && !isDyn && vsmEntryIsCached(i))
+      continue;
     const uint  data = vsm.pageList[i];
 
     const ivec3 page = unpackVsmPageInfo(data);
@@ -305,7 +404,7 @@ void runCluster(const uint clusterId, const uint mip) {
 
     if(!pageBoundsTest(aabb, page, sz))
       continue;
-    if(!pageHiZTest(iaabb, depthMax, page, sz))
+    if(push.casterMask != 1u && !pageHiZTest(iaabb, depthMax, page, sz))
       continue;
     // atomicAdd(vsm.header.counterV, cluster.meshletCount);
 
@@ -336,6 +435,12 @@ void runClusterOmni(const uint clusterId) {
   Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled, deleted or hidden
+  const bool isAlwaysDyn = (push.casterMask != 0u) ? isAlwaysDynamicCluster(cluster) : false;
+  const bool isWindDyn   = (push.casterMask != 0u && !isAlwaysDyn) ? isWindDynamicCluster(cluster) : false;
+  if(push.casterMask == 1u && isAlwaysDyn)
+    return;
+  if(push.casterMask == 2u && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedOmniCount == 0u)
+    return;
   if(cluster.instanceId == 0xFFFFFFFF)
     cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
@@ -346,10 +451,18 @@ void runClusterOmni(const uint clusterId) {
   for(uint ix=0; ix<pageListSize; ++ix) {
     const uint  i    = pageList[ix];
     const uint  data = vsm.pageList[i];
+    if(push.casterMask != 0u) {
+      const int dim = unpackVsmPageSize(data).x;
+      if(push.casterMask == 1u && isWindDyn && dim > 2)
+        continue;
+      if(push.casterMask == 2u && !isAlwaysDyn && !(isWindDyn && dim > 2) && vsmEntryIsCached(i))
+        continue;
+      }
 
-    const uvec2       page = unpackLightId(data);
-    const LightSource lx   = lights[page.x];
-    if(!vsmOmniFaceTest(cluster.sphere, lx.pos, lx.range, page.y))
+    const uvec2       page   = unpackLightId(data);
+    const LightSource lx     = lights[page.x];
+    const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+    if(!vsmOmniFaceTest(cluster.sphere, lx.pos, sRange, page.y))
       continue;
 
     // imageAtomicAdd(dbg, ivec2(0,1), cluster.meshletCount);
@@ -379,6 +492,8 @@ void mainOmniLights() {
   }
 
 void main() {
+  if(vsm.header.pageCount == 0u)
+    return;
   if(gl_GlobalInvocationID.y==VSM_PAGE_MIPS) {
     mainOmniLights();
     return;

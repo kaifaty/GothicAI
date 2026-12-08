@@ -89,8 +89,12 @@ def test_services_get_their_settings_and_find_each_other(config, tmp_path):
     ]
     assert tts.env["INWORLD_API_KEY"] == "iw-secret"
     assert server.env["GOTHIC_DUB_LANG"] == "ru"
-    config.set("game.language", "ru")
     polish = replace(LAYOUT, stock_program=commands.POLISH_STOCK_PROGRAM)
+    automatic = game(config, polish, PORTS)
+    assert automatic.env["GOTHIC_DUB_LANG"] == "pl" and "GAME_LANG" not in automatic.env
+    config.set("game.language", "ru")
+    engine = game(config, polish, PORTS)
+    assert engine.env["GOTHIC_DUB_LANG"] == "pl" and engine.env["GAME_LANG"] == "ru"
     for service in services(config, polish, PORTS, tmp_path):
         assert service.env["GOTHIC_DUB_LANG"] == "pl"
         assert service.env["GAME_LANG"] == "ru"
@@ -191,7 +195,11 @@ def test_the_game_runs_in_its_home_and_finds_the_server(config):
     g = game(config, LAYOUT, PORTS)
     assert g.argv == ["/repo/Gothic2Notr", "-g", "/games/G2"]
     assert g.cwd == Path("/home/game") and not g.restart and g.health is None
-    assert g.env == {"GOTHIC_AI_URL": "ws://127.0.0.1:50001", "GOTHIC_AI_CHAT_SCALE": "1.5"}
+    assert g.env == {
+        "GOTHIC_AI_URL": "ws://127.0.0.1:50001",
+        "GOTHIC_AI_CHAT_SCALE": "1.5",
+        "GOTHIC_DUB_LANG": "ru",
+    }
     assert game(config, LAYOUT, PORTS, save="3").argv[-2:] == ["-save", "3"]
     assert game(config, LAYOUT, PORTS, new=True).argv[-1] == "-nomenu"
     config.set("game.dev_mode", "true")

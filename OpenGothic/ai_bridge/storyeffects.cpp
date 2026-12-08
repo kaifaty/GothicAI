@@ -6,8 +6,8 @@
 #include <utility>
 #include <vector>
 
-#include "game/gamescript.h"
 #include "game/inventory.h"
+#include "game/storyscripthost.h"
 #include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/npc.h"
@@ -61,8 +61,8 @@ const Teaching* teaching(std::string_view kind) {
 
 }
 
-std::string StoryEffect::read(const rapidjson::Value& x, GameScript* script, StoryEffect& e) {
-  using SymbolKind = GameScript::SymbolKind;
+std::string StoryEffect::read(const rapidjson::Value& x, IStoryScriptHost* script, StoryEffect& e) {
+  using SymbolKind = IStoryScriptHost::SymbolKind;
   e.kind   = std::string(JsonRead::str(x,"do"));
   e.item   = upper(JsonRead::str(x,"item"));
   e.chest  = upper(JsonRead::str(x,"chest"));
@@ -187,11 +187,11 @@ std::string StoryEffect::read(const rapidjson::Value& x, GameScript* script, Sto
   return "unknown effect " + e.kind;
   }
 
-std::string StoryEffect::read(const rapidjson::Value& x, GameScript& script, StoryEffect& e) {
+std::string StoryEffect::read(const rapidjson::Value& x, IStoryScriptHost& script, StoryEffect& e) {
   return read(x,&script,e);
   }
 
-void StoryEffect::run(GameScript& script, Npc& npc, Npc& player, std::string_view who) const {
+void StoryEffect::run(IStoryScriptHost& script, Npc& npc, Npc& player, std::string_view who) const {
   auto call = [&](std::string_view name, const std::vector<StoryArgument>& args) {
     auto result = script.callStoryFunction(name,&npc,&player,args);
     if(!result.ok)
@@ -309,7 +309,7 @@ void StoryEffect::run(GameScript& script, Npc& npc, Npc& player, std::string_vie
     }
   }
 
-int32_t StoryEffect::learnCost(GameScript& script, Npc& teacher, Npc& player, std::string& error) const {
+int32_t StoryEffect::learnCost(IStoryScriptHost& script, Npc& teacher, Npc& player, std::string& error) const {
   auto* lesson = teaching(teach);
   if(lesson==nullptr) {
     error = "teach: unknown teaching " + teach;

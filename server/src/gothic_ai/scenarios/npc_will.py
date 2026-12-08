@@ -576,7 +576,7 @@ async def npc_will(
             f for f in facts("npc_crime_suspected") if f.get("crime") == cid and f.get("suspect") == VINO
         ]
         if not check(
-            "suspect_discovery", opened.status == "done" and "пропало" in note and len(suspected) == 1,
+            "suspect_discovery", opened.status == "done" and "Missing:" in note and len(suspected) == 1,
             {"note": note, "facts": suspected},
         ):
             return _logged(results)

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Collection, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
@@ -84,11 +84,15 @@ class Parley:
         graph: StoryGraph | None = None,
         patches: StoryPatches | None = None,
         hail: bool = True,
+        killer_guilds: Collection[int] | None = None,
     ) -> None:
         self.link, self.dialogue, self.chronicle = link, dialogue, chronicle
         self.perception, self.companion, self.places, self.lead = perception, companion, places, lead
         self.bodies, self.talk, self.graph, self.patches = bodies, talk, graph, patches
         self.hail = hail
+        self._killers = frozenset(
+            killer_guilds if killer_guilds is not None else getattr(dialogue, "killer_guilds", KILLERS)
+        )
         self.offer_pending: Callable[[str], bool] = lambda npc: False
         self._ticks = max((s.t for s in link.snapshots.values()), default=0)
         self._minute: int | None = None
@@ -324,7 +328,7 @@ class Parley:
         if guild is not None:
             self._guilds[npc] = guild
         if npc in self._guilds:
-            return self._guilds[npc] in KILLERS
+            return self._guilds[npc] in self._killers
         # Only bandits can create these facts; they identify them before the roster arrives.
         return any(
             (f.get("fact") == "truce" and npc in f.get("members", ()))
@@ -353,14 +357,14 @@ class Parley:
             members.update(
                 o.id.upper()
                 for o in snap.nearby_npcs
-                if o.guild in KILLERS and not o.dead and o.distance <= NEAR_CM
+                if o.guild in self._killers and not o.dead and o.distance <= NEAR_CM
             )
         view = self.perception.view(npc) if self.perception else None
         if view:
             members.update(
                 o.id.upper()
                 for o in view.sees
-                if o.guild in KILLERS and o.body != "dead" and o.distance <= NEAR_CM
+                if o.guild in self._killers and o.body != "dead" and o.distance <= NEAR_CM
             )
         if place := self._place(npc):
             known = set(self.link.snapshots) | set(self._roster)
@@ -623,7 +627,7 @@ class Parley:
             guild = self._guilds.get(npc)
         if guild is None:
             return self._last_balance.get(npc)
-        if guild not in KILLERS:
+        if guild not in self._killers:
             return None
         return self._balance(npc) or self._last_balance.get(npc)
 
@@ -633,7 +637,7 @@ class Parley:
             return None
         view = self.perception.view(npc) if self.perception else None
         guild = self.dialogue.guild_of(npc) or self._guilds.get(npc)
-        allies = {guild} if combat and guild not in KILLERS else KILLERS
+        allies = {guild} if combat and guild not in self._killers else self._killers
         band = {
             npc,
             *(o.id for o in snap.nearby_npcs if o.guild in allies and (not combat or not self.companion(o.id))
@@ -767,10 +771,10 @@ class Parley:
             band = set(self.members(npc))
             snap = self.link.snapshots.get(npc)
             if snap:
-                band.update(o.id.upper() for o in snap.nearby_npcs if o.guild in KILLERS)
+                band.update(o.id.upper() for o in snap.nearby_npcs if o.guild in self._killers)
             view = self.perception.view(npc) if self.perception else None
             if view:
-                band.update(o.id.upper() for o in view.sees if o.guild in KILLERS)
+                band.update(o.id.upper() for o in view.sees if o.guild in self._killers)
             if victim not in band:
                 return
         self.chronicle.record(

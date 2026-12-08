@@ -1,0 +1,101 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:inventory",
+      "theme_id": "gothic:default",
+      "title": "Inventory",
+      "back_tex": "INV_BACK.TGA",
+      "bounds": { "x": 0, "y": 0, "w": 1920, "h": 1080, "coord_mode": "logical_px" },
+      "flags": ["OVERTOP"],
+      "exclusive": true,
+      "root": [
+        {
+          "id": "inv_other_panel",
+          "kind": "image",
+          "texture": "INV_BACK.TGA",
+          "visible_when": "inv.has_other",
+          "rect": { "x": 24, "y": 24, "w": 476, "h": 740, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_other_grid",
+          "kind": "item_grid",
+          "texture": "INV_SLOT.TGA",
+          "bind": "inv.other",
+          "visible_when": "inv.has_other",
+          "grid_source": "other_inv",
+          "columns": 5,
+          "slot_size": 70,
+          "drag_drop": true,
+          "show_3d_preview": true,
+          "user_strings": ["INV_SLOT.TGA", "INV_SLOT_HIGHLIGHTED.TGA", "INV_SLOT_EQUIPPED.TGA", ""],
+          "rect": { "x": 44, "y": 44, "w": 436, "h": 656, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_other_header",
+          "kind": "text",
+          "texture": "INV_SLOT.TGA",
+          "bind": "inv.other_title",
+          "visible_when": "inv.has_other",
+          "font": "engine_font.json",
+          "align": "center",
+          "rect": { "x": 44, "y": 712, "w": 436, "h": 32, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_panel",
+          "kind": "image",
+          "texture": "INV_BACK.TGA",
+          "bind": "inventory.panel",
+          "visible_when": "inv.show_player",
+          "rect": { "x": 1420, "y": 24, "w": 476, "h": 740, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_slots",
+          "kind": "item_grid",
+          "texture": "INV_SLOT.TGA",
+          "bind": "inv.player",
+          "visible_when": "inv.show_player",
+          "grid_source": "player_inv",
+          "columns": 5,
+          "slot_size": 70,
+          "drag_drop": true,
+          "show_3d_preview": true,
+          "user_strings": ["INV_SLOT.TGA", "INV_SLOT_HIGHLIGHTED.TGA", "INV_SLOT_EQUIPPED.TGA", ""],
+          "rect": { "x": 1440, "y": 44, "w": 436, "h": 656, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_gold",
+          "kind": "text",
+          "texture": "INV_SLOT.TGA",
+          "bind": "inv.gold",
+          "visible_when": "inv.show_player",
+          "font": "engine_font.json",
+          "align": "center",
+          "rect": { "x": 1440, "y": 712, "w": 436, "h": 32, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_info_back",
+          "kind": "image",
+          "texture": "INV_BACK.TGA",
+          "bind": "inventory.info_panel",
+          "rect": { "x": 420, "y": 780, "w": 1080, "h": 270, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_info_title",
+          "kind": "text",
+          "bind": "inventory.info_title",
+          "font": "engine_font.json",
+          "rect": { "x": 444, "y": 798, "w": 1032, "h": 32, "coord_mode": "logical_px" }
+        },
+        {
+          "id": "inv_info_stats",
+          "kind": "text",
+          "bind": "inventory.info_stats",
+          "font": "engine_font.json",
+          "wrap": true,
+          "flags": ["MULTILINE"],
+          "rect": { "x": 444, "y": 838, "w": 1032, "h": 190, "coord_mode": "logical_px" }
+        }
+      ]
+    }
+  ]
+}

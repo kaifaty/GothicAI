@@ -171,7 +171,12 @@ void Renderer::onWorldChanged() {
   camHistory.hasCur    = false;
   treeHistory.valid   = false;
   boughHiZDiag.valid  = false;
-  gi.resetHistory      = true;
+  gi.resetHistory          = true;
+  gi.halfPreparedThisFrame = false;
+  vsm.cacheCtrl.invalidate();
+  vsm.omniCtrl.invalidate();
+  vsm.staticPageInit   = false;
+  vsm.pageDataInit     = false;
   wet.state            = Wetness::State{};
   wet.lastTick         = 0;
   motionBlur.lastTick  = 0;
@@ -195,7 +200,9 @@ void Renderer::resetViewHistory() {
   taa.valid  = false;
   ssao.valid = false;
   waterRefl.valid   = false;
+  waterRefl.frame   = 0;
   surfaceRefl.valid = false;
+  surfaceRefl.frame = 0;
   sky.cloudValid    = false;
   sky.cloudFrame    = 0;
   sky.cloudCur      = 0;
@@ -478,6 +485,11 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   ssao     = decltype(ssao)();
   epipolar = decltype(epipolar)();
   vsm      = decltype(vsm)();
+  gi.halfPreparedThisFrame = false;
+  Resources::recycle(std::move(gi.halfDiffSky));
+  Resources::recycle(std::move(gi.halfFolCrown));
+  Resources::recycle(std::move(gi.halfDepth));
+  Resources::recycle(std::move(gi.halfNormal));
 
   // volumetric sky
   sky.occlusionLut = StorageImage();
@@ -875,9 +887,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     return;
     }
 
+  const bool visAnyVisible = (((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u ||
+                              ((DrawCommands::hiddenTypes >> DrawCommands::Landscape) & 1u)==0u);
   const bool visActive = VisBuffer::enabled() && !captureLandscapeDepth && treeProbe==nullptr &&
-                         !settings.pathTraceEnabled && ((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u &&
-                         wview.hasPagedVisBufferInstances();
+                         !settings.pathTraceEnabled && visAnyVisible &&
+                         wview.hasPagedVisBufferInstances(DrawCommands::hiddenTypes);
   const bool visTwoPass = visActive && VisBuffer::twoPassHiZEnabled() && !bool(treeHistory.request);
   visBuffer.setActiveThisFrame(visActive);
   if(!visTwoPass)
@@ -885,6 +899,9 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
 
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
     ClusterPagePool::inst().prepareFrame(cmd, fId);
+    ClusterPagePool::inst().updateTreePoses(cmd, wview.sceneGlobals(), wview.visualObjects().instanceSsbo());
+    if(GlobalsOpt::isProfileMarkersEnabled())
+      cmd.setDebugMarker("Globals-visibility0");
     wview.visibilityPass(cmd, 0, false, false, visTwoPass);
     }
   if(!captureLandscapeDepth) {
@@ -1014,9 +1031,10 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   prepareFog (cmd, wview);
   prepareClouds(cmd, wview);
   prepareGi  (cmd, fId, wview);
+  prepareGiAmbientHalf(cmd, wview);
   prepareSurfels(cmd, wview);
     }
-  frameGraph.recordPass("LightingPrep", ResSky | ResDepth | ResShadows, ResClouds | ResGI);
+  frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds | ResGI);
 
   if(grassStudy!=GrassContact::None) {
     // Capture the shader's classes directly, before any exposure, fog or antialiasing.
@@ -1323,6 +1341,12 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
     visBuffer.rasterizeHw(cmd, view.sceneGlobals(), zbuffer,
                           view.visualObjects().instanceSsbo(), view.drawBuckets(),
                           ClusterPagePool::inst());
+    visBuffer.rasterizeAlphaTest(cmd, view.sceneGlobals(), zbuffer,
+                                 view.visualObjects().instanceSsbo(), view.drawBuckets(),
+                                 ClusterPagePool::inst());
+    }
+  if(visBuffer.activeThisFrame() && VisBuffer::tileBinningEnabled()) {
+    visBuffer.classifyTiles(cmd, view.sceneGlobals(), view.drawBuckets(), ClusterPagePool::inst());
     }
   cmd.setDebugMarker("GBuffer");
   if(winners!=nullptr && Shaders::options().doMaterialMaps) {

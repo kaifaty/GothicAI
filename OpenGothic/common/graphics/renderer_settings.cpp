@@ -16,6 +16,7 @@
 #include "graphics/clothgpu.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
+#include "graphics/visbuffer.h"
 
 using namespace Tempest;
 
@@ -377,6 +378,47 @@ void Renderer::setupSettings() {
     settings.giMethod = GiMethod::None;
     }
 
+  {
+    bool fromEnv = false;
+    settings.giAmbientHalfRes = GiAmbientHalfRes::envOrIniEnabled(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giAmbientHalfRes)) {
+      logged = int(settings.giAmbientHalfRes);
+      Log::i("render: gi ambient half res = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_AMBIENT_HALF_RES" : " by [INTERNAL] giAmbientHalfRes");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giAllocStride = GiOpt::envOrIniAllocStride(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giAllocStride)) {
+      logged = int(settings.giAllocStride);
+      Log::i("render: gi alloc stride = ", logged,
+             fromEnv ? " by OPENGOTHIC_GI_ALLOC_STRIDE" : " by [INTERNAL] giAllocStride");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giActiveDispatch = GiOpt::envOrIniActiveDispatch(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giActiveDispatch)) {
+      logged = int(settings.giActiveDispatch);
+      Log::i("render: gi active dispatch = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_ACTIVE_DISPATCH" : " by [INTERNAL] giActiveDispatch");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giStableRelit = GiOpt::envOrIniStableRelit(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giStableRelit)) {
+      logged = int(settings.giStableRelit);
+      Log::i("render: gi stable relit = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_STABLE_RELIT" : " by [INTERNAL] giStableRelit");
+      }
+  }
+
   // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
   settings.tonemapMode   = Tonemap::Mode::Agx;
   settings.agxLookCustom = false;
@@ -405,6 +447,16 @@ void Renderer::setupSettings() {
     Log::i("render: reflections = ", Reflections::modeName(resolved),
            " (requested ", Reflections::modeName(settings.reflectionsMode),
            fromEnv ? " by OPENGOTHIC_REFLECTIONS)" : " by [INTERNAL] reflections)");
+  }
+  {
+    bool fromEnv = false;
+    settings.reflectionsHalfRes = Reflections::envOrIniHalfRes(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.reflectionsHalfRes)) {
+      logged = int(settings.reflectionsHalfRes);
+      Log::i("render: reflections half res = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_REFL_HALF_RES" : " by [INTERNAL] reflectionsHalfRes");
+      }
   }
 
   // color grading (graphics/grading.h): [INTERNAL] grading=natural|gothic|vivid|off, OPENGOTHIC_GRADING wins
@@ -487,6 +539,101 @@ void Renderer::setupSettings() {
     Log::i("render: displacement = ", dispOn ? "on" : "off",
            fromEnv ? " by OPENGOTHIC_DISPLACEMENT" : " by [INTERNAL] displacement",
            " (targetPx=", Displacement::targetPx(), ")");
+  }
+
+  // VSM static sun & omni page cache (Nanite Phase 3.3 + 5.1b, graphics/vsmcache.h): on by default,
+  // [INTERNAL] vsmCache=0|1, OPENGOTHIC_VSM_CACHE=0|1 wins; OPENGOTHIC_VSM_CACHE_SUN_DEG overrides angle threshold.
+  // [INTERNAL] vsmOmniCache=0|1, OPENGOTHIC_VSM_OMNI_CACHE=0|1 toggles static omni-lamp face caching.
+  {
+    bool vsmCacheOn = true;
+    const auto iniCache = ::Settings::getS("INTERNAL", "vsmCache");
+    if(!iniCache.empty())
+      VsmCache::parseSwitch(iniCache, vsmCacheOn);
+    const char* envCache = std::getenv("OPENGOTHIC_VSM_CACHE");
+    const bool  fromEnv  = envCache!=nullptr && *envCache!='\0' && VsmCache::parseSwitch(envCache, vsmCacheOn);
+    VsmCache::setEnabled(vsmCacheOn);
+    Log::i("render: vsm cache = ", vsmCacheOn ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_VSM_CACHE" : " by [INTERNAL] vsmCache");
+
+    bool vsmOmniOn = true;
+    const auto iniOmni = ::Settings::getS("INTERNAL", "vsmOmniCache");
+    if(!iniOmni.empty())
+      VsmCache::parseSwitch(iniOmni, vsmOmniOn);
+    const char* envOmni = std::getenv("OPENGOTHIC_VSM_OMNI_CACHE");
+    const bool  omniEnv = envOmni!=nullptr && *envOmni!='\0' && VsmCache::parseSwitch(envOmni, vsmOmniOn);
+    VsmCache::setOmniCacheEnabled(vsmOmniOn);
+    Log::i("render: vsm omni cache = ", vsmOmniOn ? "on" : "off",
+           omniEnv ? " by OPENGOTHIC_VSM_OMNI_CACHE" : " by [INTERNAL] vsmOmniCache");
+  }
+  {
+    bool fromEnv = false;
+    settings.vsmEmptySkip = VsmCache::envOrIniEmptySkip(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.vsmEmptySkip)) {
+      logged = int(settings.vsmEmptySkip);
+      Log::i("render: vsm empty skip = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_VSM_EMPTY_SKIP" : " by [INTERNAL] vsmEmptySkip");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.globalsBatch = GlobalsOpt::envOrIniBatch(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.globalsBatch)) {
+      logged = int(settings.globalsBatch);
+      Log::i("render: globals batch = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GLOBALS_BATCH" : " by [INTERNAL] globalsBatch");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.globalsProfileMarkers = GlobalsOpt::envOrIniProfileMarkers(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.globalsProfileMarkers)) {
+      logged = int(settings.globalsProfileMarkers);
+      Log::i("render: globals profile markers = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GLOBALS_PROFILE_MARKERS" : " by [INTERNAL] globalsProfileMarkers");
+      }
+  }
+  {
+    const char* envLsVis = std::getenv("OPENGOTHIC_LANDSCAPE_VISBUFFER");
+    const bool  lsVisOn  = VisBuffer::landscapeVisBufferEnabled();
+    Log::i("render: landscape visbuffer = ", lsVisOn ? "on" : "off",
+           (envLsVis!=nullptr && *envLsVis!='\0') ? " by OPENGOTHIC_LANDSCAPE_VISBUFFER" : " by [INTERNAL] landscapeVisBuffer");
+  }
+  {
+    const char* envTile = std::getenv("OPENGOTHIC_VIS_TILE_BINNING");
+    const bool  tileOn  = VisBuffer::tileBinningEnabled();
+    Log::i("render: visbuffer tile binning = ", tileOn ? "on" : "off",
+           (envTile!=nullptr && *envTile!='\0') ? " by OPENGOTHIC_VIS_TILE_BINNING" : " by [INTERNAL] visTileBinning");
+  }
+  {
+    const char* envAt = std::getenv("OPENGOTHIC_VISBUFFER_ATEST");
+    const bool  atOn  = VisBuffer::alphaTestVisBufferEnabled();
+    Log::i("render: visbuffer alpha test = ", atOn ? "on" : "off",
+           (envAt!=nullptr && *envAt!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST" : " by [INTERNAL] visBufferAlphaTest");
+  }
+  {
+    const char* envEr = std::getenv("OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT");
+    const bool  erOn  = VisBuffer::alphaTestEarlyRejectEnabled();
+    Log::i("render: visbuffer alpha test early reject = ", erOn ? "on" : "off",
+           (envEr!=nullptr && *envEr!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT" : " by [INTERNAL] visBufferAlphaTestEarlyReject");
+  }
+  {
+    const char* envSw   = std::getenv("OPENGOTHIC_VISBUFFER_ATEST_SW");
+    const char* envSwPx = std::getenv("OPENGOTHIC_VISBUFFER_ATEST_SW_PX");
+    const bool  swOn    = VisBuffer::alphaTestSwEnabled();
+    const float swPx    = VisBuffer::effectiveAlphaTestSwThresholdPx();
+    Log::i("render: visbuffer alpha test sw = ", swOn ? "on" : "off",
+           (envSw!=nullptr && *envSw!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST_SW" : " by [INTERNAL] visBufferAlphaTestSw",
+           " (thresholdPx=", swPx,
+           (envSwPx!=nullptr && *envSwPx!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST_SW_PX)" : " by [INTERNAL] visBufferAlphaTestSwPx)");
+  }
+  {
+    const char* envFol = std::getenv("OPENGOTHIC_VIS_FOLIAGE_BIN");
+    const bool  folOn  = VisBuffer::foliageBinEnabled();
+    Log::i("render: visbuffer foliage bin = ", folOn ? "on" : "off",
+           (envFol!=nullptr && *envFol!='\0') ? " by OPENGOTHIC_VIS_FOLIAGE_BIN" : " by [INTERNAL] visFoliageBin");
   }
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from . import commands
-from .dialogue_constants import REACTION_WORDS_MAX, SVM_EVENTS, SVM_HINT
+from .dialogue_constants import REACTION_WORDS_MAX, SVM_HINT, default_svm_events
 from .protocol import MOODS, Cue, Mood, Snapshot
 
 _MARKDOWN = re.compile(r"[*_#`~]+")
@@ -102,9 +103,10 @@ def svm_text(text: str) -> str:
 
 def svm_hint(
     svm: str, text: str, *, target_name: str | None = None, self_target: bool = False,
-    hint: str = SVM_HINT,
+    hint: str = SVM_HINT, events: Mapping[str, Any] | None = None,
 ) -> str:
-    event = SVM_EVENTS.get(svm.upper(), {}).get("event", "").format(
+    source = default_svm_events() if events is None else events
+    event = source.get(svm.upper(), {}).get("event", "").format(
         target=f" — {target_name}" if target_name else "",
     )
     if not event:

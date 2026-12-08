@@ -36,6 +36,7 @@ class DrawCommands {
     static bool     hidePfxObjects; // debug (test bench), `view hide pfx` only: the particles of PfxObjects too
 
     enum class HistoryDraw : uint8_t { Off, Unfiltered, Early, EarlyVerify, Filtered };
+    enum class VsmPassMode : uint32_t { All = 0, StaticDirty = 1, DynamicOverlay = 2 };
     static bool treeHistoryEnabled();
 
     struct DrawCmd {
@@ -82,7 +83,11 @@ class DrawCommands {
     void     cullVisBufferPass2(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void     writeTreeOcclusionDecisions(std::ostream& out);
-    void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                           const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                           VsmPassMode mode = VsmPassMode::All,
+                           const Tempest::StorageBuffer* vsmStaticDirtyInd = nullptr);
+    uint32_t clusterCount() const;
 
     void     drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, SceneGlobals::VisCamera viewId, Material::AlphaFunc func,
@@ -101,7 +106,8 @@ class DrawCommands {
     const Tempest::StorageBuffer& historyStatus() const { return history.status; }
     uint32_t historyClusterCount() const;
 
-    void     drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void     drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                     const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
 
   private:
     enum TaskLinkpackage : uint8_t {
@@ -154,8 +160,11 @@ class DrawCommands {
       L_EnvField       = 26, // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
       L_RiverFlow      = 23, // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
       L_RiverSim       = 24, // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
-      L_VsmPages   = L_Shadow0,
-      L_Lights     = L_Shadow1,
+      L_VsmPages        = L_Shadow0,
+      L_Lights          = L_Shadow1,
+      L_TreePoseInstMap = L_MorphId,       // T_OBJ non-bough-cards only (disjoint with Morph)
+      L_TreePoseMeta    = L_Morph,         // T_OBJ non-bough-cards only (disjoint with Morph)
+      L_TreePoses       = L_LandscapeSeam, // T_OBJ non-bough-cards only (disjoint with Landscape)
       };
 
     struct IndirectCmd {
@@ -189,11 +198,13 @@ class DrawCommands {
       bool riverBound         = false;
       bool fogBound           = false;
       bool landscapeBound     = false;
+      bool treePoseBound      = false;
       };
 
     void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx,
                                          SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
-                                         PassBindState& st);
+                                         PassBindState& st,
+                                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void                     sampleHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& owners, uint32_t phase);
 
     VisualObjects&           owner;
@@ -247,6 +258,10 @@ class DrawCommands {
     Tempest::StorageBuffer   treeOcclusionDecisions;
     Tempest::StorageBuffer   vsmIndirectCmd;
     Tempest::StorageBuffer   vsmCandidates; // vsm_visibility_pass.comp: a cluster and a page entry, for the meshlets' pass
+    Tempest::StorageBuffer   vsmDispPatches;
+    Tempest::StorageBuffer   vsmDispPatchInd;
+    Tempest::StorageBuffer   vsmDispPatchIndZero;
+    uint32_t                 vsmDispPatchCap = 0;
     // Shared per-frame cluster LOD cut (cluster_lod_cut.comp), read by HiZ, main, shadow and VSM visibility passes.
     Tempest::StorageBuffer   clusterCut, noClusterCut;
     Tempest::StorageBuffer   cmdCapsGpu;

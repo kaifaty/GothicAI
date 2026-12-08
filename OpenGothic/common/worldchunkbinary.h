@@ -337,6 +337,7 @@ class CookedChunk {
     std::span<const wcb::ContactPin> contacts() const { return contactSpan; }
     bool                           hasClusterPages() const { return hasClusterPagesData; }
     const wcb::PageDataHeader&     pageDataHeader() const { return pageDataHead; }
+    const std::filesystem::path&   filePath() const { return sourcePath; }
     uint64_t                       pageBlobFileOffset() const { return pageBlobOffsetInFile; }
     std::span<const ClusterPages::BvhNode>    bvhNodes() const { return bvhNodeSpan; }
     std::span<const ClusterPages::PageHeader> pageHeaders() const { return pageHeaderSpan; }
@@ -369,6 +370,7 @@ class CookedChunk {
     bool                           hasTextureInputRecord = false;
     bool                           hasClusterPagesData = false;
     wcb::PageDataHeader            pageDataHead {};
+    std::filesystem::path          sourcePath;
     uint64_t                       pageBlobOffsetInFile = 0;
     std::span<const ClusterPages::BvhNode>    bvhNodeSpan;
     std::span<const ClusterPages::PageHeader> pageHeaderSpan;

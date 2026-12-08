@@ -52,9 +52,6 @@ void regenerateDragon(daedalus::INpc& actor) {
     }
   }
 constexpr size_t shrinkStage = 42; // AIV_MM_SHRINKSTATE
-constexpr int32_t shrinkSpell = 46; // SPL_SHRINK
-constexpr int32_t shrinkScrollCost = 5;
-constexpr int32_t shrinkRuneCost = 300;
 }
 
 bool GameScript::runMonsterRoutine(Npc& npc, std::string_view name, int& result) {
@@ -1205,25 +1202,6 @@ bool GameScript::runShrinkState(Npc& npc, std::string_view name, int& result) {
   return true;
   }
 
-bool GameScript::usesNativeShrinkSpell(const Item* item) const {
-  return item!=nullptr && item->isSpellOrRune() && item->spellId()==shrinkSpell;
-  }
-
-int GameScript::runShrinkMana(Npc& caster, int mana, bool release) {
-  const auto self=std::static_pointer_cast<daedalus::INpc>(caster.handlePtr());
-  if(release) {
-    setItemRuntimeInt("SPELL_PROCESSMANA_RELEASE.MANAINVESTED",mana);
-    setItemRuntimeInt("SPELL_PROCESSMANA_RELEASE.ACTIVESPELL",npc_getactivespell(self));
-    return SPL_SENDSTOP;
-    }
-  setItemRuntimeInt("SPELL_PROCESSMANA.MANAINVESTED",mana);
-  setItemRuntimeInt("SPELL_PROCESSMANA.ACTIVESPELL",npc_getactivespell(self));
-  setItemRuntimeInt("SPELL_LOGIC_SHRINK.MANAINVESTED",mana);
-  const auto available=self->attribute[ATR_MANA];
-  const auto scroll=npc_getactivespellisscroll(self);
-  return (scroll && available>=shrinkScrollCost) || available>=shrinkRuneCost ? SPL_SENDCAST : SPL_SENDSTOP;
-  }
-
 bool GameScript::isUndeadNpc(const std::shared_ptr<daedalus::INpc>& npc) {
   storyActorSlot("C_NPCISUNDEAD.SLF")=npc;
   if(!npc)
@@ -1243,22 +1221,6 @@ bool GameScript::isEvilNpc(const std::shared_ptr<daedalus::INpc>& npc) {
   return undead || npc->aivar[realId]==itemRuntimeInt("ID_TROLL_BLACK") ||
          guild==GIL_SUMMONED_DEMON || guild==GIL_DEMON || guild==GIL_DRACONIAN ||
          guild==GIL_ORC || guild==GIL_DRAGON || guild==GIL_DMT;
-  }
-
-void GameScript::castShrink(Npc& caster, Npc* target) {
-  const auto self=std::static_pointer_cast<daedalus::INpc>(caster.handlePtr());
-  self->attribute[ATR_MANA]-=npc_getactivespellisscroll(self) ? shrinkScrollCost : shrinkRuneCost;
-
-  const auto victim=target ? std::static_pointer_cast<daedalus::INpc>(target->handlePtr()) : nullptr;
-  // The stock predicate evaluates the undead check even for ineligible targets.
-  const auto undead = isUndeadNpc(victim);
-  if(victim && victim->aivar[shrinkStage]==0 && victim->guild>int32_t(GIL_SEPERATOR_HUM) &&
-     !undead && victim->flags!=NpcFlag::IMMORTAL) {
-    npc_clearaiqueue(victim);
-    clearPerceptions(victim);
-    ai_startstate(victim,int(findFunction("ZS_MAGICSHRINK").ptr),0,"");
-    }
-  ++self->aivar[20]; // AIV_SELECTSPELL
   }
 
 bool GameScript::runMagicHurtState(Npc& npc, std::string_view name, int& result) {

@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "gothic.h"
+#include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "resources.h"
@@ -114,6 +115,7 @@ void ModPanelMenu::close() {
   rowScroll       = 0;
   bodyScrollPx    = 0;
   maxBodyScroll   = 0;
+  themeIdOverride.clear();
   previewRenderer.reset(true);
   update();
   }
@@ -126,7 +128,7 @@ void ModPanelMenu::onWorldChanged() {
 void ModPanelMenu::tick(uint64_t dt) {
   if(!active)
     return;
-  if(Gothic::inst().world() == nullptr) {
+  if(Gothic::inst().world() == nullptr && currentSpec.id != "engine:standalone_menu") {
     close();
     return;
     }
@@ -208,6 +210,10 @@ bool ModPanelMenu::benchSetControl(std::string_view controlId, std::string_view 
       std::string txt(rawValue);
       modkit::detail::truncateUtf8(txt, size_t(std::clamp(node->maxLength, 1, modkit::UiLimits::MaxInputLength)));
       emitControlChange(node->id, node->kind, txt);
+      return true;
+      }
+    case modkit::UiNodeKind::ChoiceBox: {
+      emitControlChange(node->id, node->kind, std::string(rawValue));
       return true;
       }
     default:
@@ -395,7 +401,11 @@ void ModPanelMenu::activateFocusedControl() {
         return;
         }
       case modkit::UiNodeKind::Slider:
+      case modkit::UiNodeKind::ChoiceBox:
         stepFocusedHorizontal(1);
+        return;
+      case modkit::UiNodeKind::KeyBind:
+        triggerActionById(node->id, node->enabled);
         return;
       default:
         break;
@@ -432,6 +442,20 @@ bool ModPanelMenu::stepFocusedHorizontal(int delta) {
       emitControlChange(node->id, modkit::UiNodeKind::Tabs, node->options[next].id);
       }
     return true;
+    }
+  if(node->kind == modkit::UiNodeKind::ChoiceBox) {
+    std::string lbl;
+    std::vector<modkit::UiOptionItem> opts = node->options;
+    if(opts.empty())
+      ModUiRenderer::parseChoiceBox(!node->choiceText.empty() ? node->choiceText : node->text, lbl, opts);
+    if(!opts.empty()) {
+      const int cur = std::clamp(int(std::lround(node->numValue)), 0, int(opts.size()) - 1);
+      const int n = int(opts.size());
+      const int next = (delta < 0) ? ((cur == 0) ? (n - 1) : (cur - 1)) : ((cur + 1) % n);
+      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      emitControlChange(node->id, modkit::UiNodeKind::ChoiceBox, int64_t(next));
+      return true;
+      }
     }
   return false;
   }
@@ -629,16 +653,18 @@ void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
         break;
       case modkit::UiNodeKind::Input:
         if(editingInputId != hit.id) {
-          editingInputId = hit.id;
-          draftInputText = hit.textVal;
-          draftMaxLength = hit.maxLength;
-          caretClockMs   = 0;
-          Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
-          update();
+          editingInputId = hit.id; draftInputText = hit.textVal; draftMaxLength = hit.maxLength; caretClockMs = 0;
+          Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE")); update();
           }
         break;
-      default:
+      case modkit::UiNodeKind::ChoiceBox: {
+        const int next = (int(std::lround(hit.numVal)) + 1) % std::max(1, int(hit.maxVal) + 1);
+        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        emitControlChange(hit.id, modkit::UiNodeKind::ChoiceBox, int64_t(next));
         break;
+        }
+      case modkit::UiNodeKind::KeyBind: triggerActionById(hit.id, hit.enabled); break;
+      default: break;
       }
     }
   e.accept();
@@ -707,10 +733,17 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
     return;
 
   Painter p(e);
-  const float scale   = Gothic::interfaceScale(this);
-  const auto& fntNorm = Resources::font(Resources::FontType::Normal, scale);
-  const auto& fntHi   = Resources::font(Resources::FontType::Hi,     scale);
-  const auto& fntRed  = Resources::font(Resources::FontType::Red,    scale);
+  const float scale = Gothic::interfaceScale(this);
+  auto* world = Gothic::inst().world();
+  const modkit::ContentRegistry* reg = (world != nullptr)
+      ? &world->contentRegistry()
+      : &Gothic::inst().uiRegistry();
+  const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(reg, currentSpec.ownerMod, "panel", themeIdOverride);
+  const std::string_view locale = ModUiRenderer::defaultLocale();
+
+  const auto& fntNorm = (theme && !theme->fontNormal.empty()) ? Resources::font(theme->fontNormal, Resources::FontType::Normal, scale) : Resources::font(Resources::FontType::Normal, scale);
+  const auto& fntHi   = (theme && !theme->fontHighlight.empty()) ? Resources::font(theme->fontHighlight, Resources::FontType::Hi, scale) : Resources::font(Resources::FontType::Hi, scale);
+  const auto& fntRed  = (theme && !theme->fontRed.empty()) ? Resources::font(theme->fontRed, Resources::FontType::Red, scale) : Resources::font(Resources::FontType::Red, scale);
 
   const bool hasBody = !currentSpec.body.empty();
   const int defW = currentSpec.width  > 0 ? currentSpec.width  : (hasBody ? 760 : 700);
@@ -719,25 +752,31 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
   const int panelH = std::min(h() - int(40 * scale), int(float(defH) * scale));
   const int px     = (w() - panelW) / 2;
   const int py     = (h() - panelH) / 2;
-  const int pad    = int(22 * scale);
+  const int pad    = (theme != nullptr) ? std::max(int(8 * scale), int(float(theme->padding) * scale)) + int(10 * scale) : int(22 * scale);
   const int lineH  = std::max(int(fntNorm.pixelSize()) + int(10 * scale), int(26 * scale));
   const int ruleH  = std::max(1, int(scale));
   const Brush ruleBrush(Color(0.72f, 0.58f, 0.36f, 0.42f), Painter::Alpha);
 
-  if(backTex != nullptr) {
+  const Texture2d* effBackTex = (theme && !theme->panelBackTex.empty()) ? Resources::loadTexture(theme->panelBackTex) : nullptr;
+  effBackTex = effBackTex ? effBackTex : backTex;
+  const Texture2d* effSlotTex = (theme && !theme->slotTex.empty()) ? Resources::loadTexture(theme->slotTex) : nullptr;
+  effSlotTex = effSlotTex ? effSlotTex : slotTex;
+
+  if(effBackTex != nullptr) {
     p.setBrush(Brush(Color(0.03f, 0.02f, 0.015f, 0.55f), Painter::Alpha));
     p.drawRect(px, py, panelW, panelH);
-    p.setBrush(*backTex);
-    p.drawRect(px, py, panelW, panelH, 0, 0, backTex->w(), backTex->h());
+    p.setBrush(*effBackTex);
+    p.drawRect(px, py, panelW, panelH, 0, 0, effBackTex->w(), effBackTex->h());
     } else {
     p.setBrush(Brush(Color(0.06f, 0.05f, 0.04f, 0.94f), Painter::Alpha));
     p.drawRect(px, py, panelW, panelH);
     }
 
   // Header: title + optional subtitle + owner mod label
-  const int titleW = fntHi.textSize(currentSpec.title).w;
+  const std::string titleTxt = ModUiRenderer::resolveLocalizedText(currentSpec.title, reg, locale);
+  const int titleW = fntHi.textSize(titleTxt).w;
   int cursorY = py + pad + int(fntHi.pixelSize());
-  fntHi.drawText(p, px + (panelW - titleW) / 2, cursorY, currentSpec.title);
+  fntHi.drawText(p, px + (panelW - titleW) / 2, cursorY, titleTxt);
 
   if(!currentSpec.ownerMod.empty()) {
     const int modW = fntNorm.textSize(currentSpec.ownerMod).w;
@@ -747,8 +786,9 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
 
   if(!currentSpec.subtitle.empty()) {
     cursorY += lineH - int(4 * scale);
-    const int subW = fntNorm.textSize(currentSpec.subtitle).w;
-    fntNorm.drawText(p, px + (panelW - subW) / 2, cursorY, currentSpec.subtitle);
+    const std::string subTxt = ModUiRenderer::resolveLocalizedText(currentSpec.subtitle, reg, locale);
+    const int subW = fntNorm.textSize(subTxt).w;
+    fntNorm.drawText(p, px + (panelW - subW) / 2, cursorY, subTxt);
     }
 
   const int headerRuleY = cursorY + int(10 * scale);
@@ -771,26 +811,15 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
       : std::string_view{};
 
   if(hasBody) {
-    const int bodyH = ModUiRenderer::measureList(currentSpec.body, innerW, scale, false);
+    const int bodyH = ModUiRenderer::measureList(currentSpec.body, innerW, scale, false, -1, theme, reg, locale);
     maxBodyScroll = std::max(0, bodyH - contentH);
     bodyScrollPx  = std::clamp(bodyScrollPx, 0, maxBodyScroll);
 
     const bool caretOn = !editingInputId.empty() && (((caretClockMs / 500u) % 2u) == 0u);
     ModUiRenderer::PaintContext ctx{
-      p, scale, slotTex,
-      hasItemPreview ? &previewRenderer : nullptr,
-      previewSpinDeg,
-      &previewDraws,
-      &paintedHits,
-      &paintedLists,
-      &listScrolls,
-      selId,
-      hoveredControlId,
-      hoveredSubId,
-      editingInputId,
-      draftInputText,
-      caretOn,
-      false
+      p, scale, effSlotTex, hasItemPreview ? &previewRenderer : nullptr, previewSpinDeg, &previewDraws,
+      &paintedHits, &paintedLists, &listScrolls, selId, hoveredControlId, hoveredSubId,
+      editingInputId, draftInputText, caretOn, false, theme, reg, locale
       };
     ModUiRenderer::paintList(ctx, currentSpec.body, px + pad, contentTop - bodyScrollPx,
                              innerW, contentTop, contentBot);
@@ -848,8 +877,9 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
         p.drawRect(bx, actY, btnW, lineH);
         }
       const auto& bf = !act.enabled ? fntRed : ((sel || hov) ? fntHi : fntNorm);
-      const int lw = bf.textSize(act.label).w;
-      bf.drawText(p, bx + (btnW - lw) / 2, actY + rowTextBaseOff, act.label);
+      const std::string actLbl = ModUiRenderer::resolveLocalizedText(act.label, reg, locale);
+      const int lw = bf.textSize(actLbl).w;
+      bf.drawText(p, bx + (btnW - lw) / 2, actY + rowTextBaseOff, actLbl);
       ModUiRenderer::ControlHit hit;
       hit.kind    = modkit::UiNodeKind::Button;
       hit.id      = act.id;

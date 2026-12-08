@@ -47,6 +47,8 @@ class ModStateStore final {
     bool                         setQuestStatus(std::string_view questId, QuestStatus status, uint64_t timeMs);
     const std::map<std::string, QuestRuntimeState, std::less<>>& quests() const noexcept { return questsById; }
 
+    static std::string           normalizeFactionKey(std::string_view factionId);
+
     int32_t                      reputation(std::string_view factionId) const;
     int32_t                      modifyReputation(const std::string& factionId, int32_t delta);
     const std::map<std::string, int32_t, std::less<>>& reputations() const noexcept { return reputationByFaction; }

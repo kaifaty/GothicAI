@@ -170,12 +170,21 @@ void MdlVisual::pushBodyPose() {
     return;
     }
   auto& gr = *groomRig;
+  auto submitRigPalette = [&] {
+    const Matrix4x4* animBones = gr.rigPalette.data();
+    if(RenderRig::dqsEnabled()) {
+      gr.gpuPalette.resize(gr.rigPalette.size());
+      bodyRig->encodeDqsPalette(gr.rigPalette.data(),gr.rigPalette.size(),gr.gpuPalette.data());
+      animBones = gr.gpuPalette.data();
+      }
+    view.setPose(pos,gr.rigPalette.data(),animBones);
+    };
   if(gr.xsomaPose && gr.xsomaPose->isActive()) {
     gr.xsomaPose->flushSkeleton();
     const auto rigHands = gr.xsomaPose->reachHands(rigHold,rigWorld);
     if(gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands)) {
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
-      view.setPose(pos,gr.rigPalette.data());
+      submitRigPalette();
       return;
       }
     }
@@ -200,7 +209,7 @@ void MdlVisual::pushBodyPose() {
     }
   if(gr.xsomaPose && gr.xsomaPose->isReturning())
     gr.xsomaPose->blendReturnPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
-  view.setPose(pos,gr.rigPalette.data());
+  submitRigPalette();
   }
 
 bool MdlVisual::updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedToGround) {

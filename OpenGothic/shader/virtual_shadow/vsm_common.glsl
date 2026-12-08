@@ -20,8 +20,21 @@ bool vsmFogCasterMip(uint mip) {
 //const int VSM_PAGE_PER_ROW  = 4096/VSM_PAGE_SIZE;
 const int VSM_FOG_MIP       = 5;
 const int VSM_PAGE_PER_ROW  = 8192/VSM_PAGE_SIZE;
-const int VSM_MAX_PAGES     = VSM_PAGE_PER_ROW * VSM_PAGE_PER_ROW; // 1024;
+const int VSM_MAX_PAGES     = VSM_PAGE_PER_ROW * VSM_PAGE_PER_ROW; // 4096
 const int VSM_CLIPMAP_SIZE  = VSM_PAGE_SIZE * VSM_PAGE_TBL_SIZE;
+// Shared 8192x8192 staticPageData atlas layout (VsmCache, common/graphics/vsmcache.h):
+//   rows  0..31 (2048 tiles): sun static pages (1x1)
+//   rows 32..51 (1280 tiles): 80 omni 4x4 face slots [0..79]
+//   rows 52..57 ( 384 tiles): 96 omni 2x2 face slots [80..175]
+//   rows 58..63 ( 384 tiles): 384 omni 1x1 face slots [176..559]
+const uint VSM_MAX_SUN_STATIC_PAGES = 32u * uint(VSM_PAGE_PER_ROW); // 2048
+const uint VSM_OMNI_SLOTS_4         = 80u;
+const uint VSM_OMNI_SLOTS_2         = 96u;
+const uint VSM_OMNI_SLOTS_1         = 384u;
+const uint VSM_OMNI_TOTAL_SLOTS     = VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2 + VSM_OMNI_SLOTS_1; // 560
+const uint VSM_PAGE_WORDS           = uint((VSM_MAX_PAGES + 31) / 32); // 128
+const uint VSM_TILE_UNCACHED        = 0xFFFFFFFEu;
+const uint VSM_TILE_UNUSED          = 0xFFFFFFFFu;
 // Meshlet-page pairs the shadow pages may draw a frame (peak 18.6k at 1280x720 on Ryzen, 2026-11-04); the buffers of
 // pairs and of candidates are sized to it (DrawCommands::VsmMaxMeshlets; OPENGOTHIC_VSM_PAIRS sets another cap for a
 // study, DrawCommands::vsmPairCap). The visibility pass lists a cluster for each page entry its sphere touches; the
@@ -83,7 +96,35 @@ struct VsmHeader {
   uint  admitBits[VSM_BIN_WORDS];     // the bins drawn this frame, a bit each (vsm_cull_meshlets.comp)...
   uint  admitPrevBits[VSM_BIN_WORDS]; // ...and the frame before: vsm_clear.comp moves the one into the other
   uint  pairDemand[VSM_PAIR_BINS];    // pairs of each bin after the meshlets' test
+  uint  uncachedOmniCount;            // omni entries not backed by staticPageData this frame (volatile/overflow/off)
+  uint  uncachedSunCount;             // sun entries not backed by staticPageData this frame (overflow)
+  uint  cachedBits[VSM_PAGE_WORDS];   // bit[entry] = 1 when vsm.pageList[entry] is backed by staticPageData
+  uint  dynEntryBits[VSM_PAGE_WORDS]; // bit[entry] = 1 when DynamicOverlay emitted >= 1 meshlet to entry
   };
+
+uint vsmOmniSlotSize(uint slot) {
+  if(slot < VSM_OMNI_SLOTS_4)
+    return 4u;
+  if(slot < VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2)
+    return 2u;
+  return 1u;
+  }
+
+ivec2 vsmOmniSlotTile(uint slot) {
+  if(slot < VSM_OMNI_SLOTS_4)
+    return ivec2(int((slot % 16u) * 4u), int(32u + (slot / 16u) * 4u));
+  if(slot < VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2) {
+    const uint i = slot - VSM_OMNI_SLOTS_4;
+    return ivec2(int((i % 32u) * 2u), int(52u + (i / 32u) * 2u));
+    }
+  const uint i = slot - (VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2);
+  return ivec2(int(i % 64u), int(58u + (i / 64u)));
+  }
+
+uint vsmOmniSlotPhysBase(uint slot) {
+  const ivec2 t = vsmOmniSlotTile(slot);
+  return uint(t.y * VSM_PAGE_PER_ROW + t.x);
+  }
 
 // The final word of a packed meshlet's 8-bit index list encodes both counts when its first two indices are equal.
 uvec2 vsmMeshletCounts(uint lastIndexWord, uint maxVertices, uint maxPrimitives) {
@@ -199,6 +240,17 @@ vec2 vsmMipPageBias(int mip, ivec2 pageOrigin) {
   const int   halfSpan = 1 << (mip - 1);
   const ivec2 rem      = ((pageOrigin + halfSpan) & mask) - halfSpan;
   return vec2(rem) / float(1 << mip);
+  }
+
+// Integer world-page index at the centre of mip's virtual page table (table cell 16),
+// mirrored in VsmSunGrid::mipWorldOrigin.
+ivec2 vsmMipWorldOrigin(int mip, ivec2 pageOrigin) {
+  if(mip<=0 || mip>=VSM_PAGE_MIPS)
+    return pageOrigin;
+  const int   mask     = (1 << mip) - 1;
+  const int   halfSpan = 1 << (mip - 1);
+  const ivec2 rem      = ((pageOrigin + halfSpan) & mask) - halfSpan;
+  return (pageOrigin - rem) >> mip;
   }
 
 vec2 vsmSunPagePos(vec2 shPos, int mip, ivec2 pageOrigin) {

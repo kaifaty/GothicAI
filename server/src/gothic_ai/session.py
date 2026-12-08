@@ -327,17 +327,21 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         quick=quick,
         svm_lines=not args.no_svm_lines,
         face=None if env.face is None else FaceVoice(env.face, emotion_table(args.a2f_emotion)),
+        world_pack=pack,
     )
     state.dialogue.debug_leak = getattr(args, "debug_leak", None)
     if not args.no_combat_barks or not args.no_mercy:
         state.combat_barks = CombatBarks(state.dialogue, hits=not args.no_combat_barks)
     # the bandits below Xardas's tower are freed of their scripted ambush: our models decide (story.py)
-    if pack.is_gothic_default and args.free_bandits:
-        static = freed(graph.nodes.__contains__) if graph is not None else freed()
+    if pack.meta.freed_dialogs and args.free_bandits:
+        static = freed(
+            graph.nodes.__contains__ if graph is not None else (lambda _: True),
+            dialogs=pack.meta.freed_dialogs,
+        )
     else:
         static = []
-    if graph is not None and not args.no_crimes and pack.is_gothic_default:
-        static += crime_law_ops(graph)
+    if graph is not None and not args.no_crimes and pack.law.law_communities:
+        static += crime_law_ops(graph, law_rules=pack.law, gates_config=pack.gates)
     state.story = StoryPatches(link, memory, static=static)
     # npc's we control: the body's instant reactions (behavioral model) and words for incidents
     reflexes = Reflexes(decider, apply_threats=args.apply_threats) if decider is not None else None
@@ -475,8 +479,15 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             law_rules=pack.law,
         )
         state.dialogue.extensions.append(state.crimes)
-        if graph is not None and pack.is_gothic_default:
-            state.crime_law = CrimeLawRuntime(link, state.crimes, graph, state.story)
+        if graph is not None and pack.law.law_communities:
+            state.crime_law = CrimeLawRuntime(
+                link,
+                state.crimes,
+                graph,
+                state.story,
+                gates_config=pack.gates,
+                plot_npcs=pack.meta.plot_npcs,
+            )
         state.crime_memory = CrimeMemoryRuntime(link, state.crimes)
         state.crime_react = CrimeReact(
             link,
@@ -533,11 +544,14 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             hail=args.llm != "off" or args.scenario is None or args.scenario in {
                 "bandit_parley", "bandit_bounty", "road_bandits", "companion",
             },
+            killer_guilds=pack.meta.killer_guilds,
         )
         orders.parley_quiet = state.parley.quiet
         state.dialogue.extensions.append(state.parley)
-    if not args.no_bounty:
-        state.bounty = Bounty(link, state.dialogue, state.chronicle, perception=perception)
+    if not args.no_bounty and pack.bounty:
+        state.bounty = Bounty(
+            link, state.dialogue, state.chronicle, perception=perception, data=pack.bounty,
+        )
         state.dialogue.extensions.append(state.bounty)
     if not args.no_mercy:
         state.mercy = Mercy(
@@ -549,20 +563,25 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         if state.combat_barks is not None:
             state.combat_barks.silenced = state.mercy.silent
     # deals the npc's offer the hero in conversation: a window, the player accepts (docs/npc-tools.md)
-    if graph is not None and not args.no_gates:
-        state.gates = Gates(link, state.dialogue, state.chronicle, graph, crimes=state.crimes)
+    if graph is not None and not args.no_gates and pack.gates:
+        state.gates = Gates(
+            link, state.dialogue, state.chronicle, graph, crimes=state.crimes, config=pack.gates,
+        )
+    item_labels = english_item_labels() if pack.is_gothic_default else None
     state.deals = Deals(
         link,
         state.dialogue,
         state.chronicle,
         journal=journal,
         names=lambda name: symbol_by_name(personas.cards, name),
+        item_labels=item_labels,
         things=graph.things_of if graph is not None else None,
         crimes=state.crimes,
         cover=not args.no_cover and not args.no_crimes,
         cheat=not args.no_npc_cheat and not args.no_crimes,
         cards=personas.cards,
         gates=state.gates,
+        world_pack=pack,
     )
     state.deals.roster = lambda: talk.people
     state.deals.parley = state.parley
@@ -577,7 +596,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         # what lies in its chest, as it knows, and it goes to take it out (docs/npc-tools.md «Сундуки»)
         state.chests = ChestDesk(
             link, memory, places=place_book, journal=journal, crimes=state.crimes,
-            item_labels=english_item_labels() if pack.is_gothic_default else None,
+            item_labels=item_labels,
         )
         state.dialogue.extensions.append(state.chests)
         state.deals.in_chests = state.chests.in_chests
@@ -592,7 +611,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     state.concerns = Concerns(link, state.chronicle, state.deals)
     if state.crimes is not None:
         state.concerns.extra.append(state.crimes.concerns)
-    state.guard = StoryGuard(graph)
+    state.guard = StoryGuard(graph, plot_npcs=pack.meta.plot_npcs)
     state.npc_crimes = NpcCrimes(
         link, state.chronicle, crimes=state.crimes, cards=personas.cards, guard=state.guard,
         enabled=not args.no_crimes and not args.no_npc_crimes,
@@ -623,6 +642,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             whereabouts=state.whereabouts,
             companion=state.talk.orders.companion,
             journal=journal,
+            special_guides=pack.meta.special_guides,
         )
         state.deals.guide = state.guide
         state.dialogue.extensions.append(state.guide)
@@ -731,6 +751,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             dialogue=state.dialogue,
             journal=journal,
             book=state.book,
+            plot_npcs=pack.meta.plot_npcs,
         )
         # the scripts' quests in their givers' conversations, and the hero's lies about them
         state.vanilla = VanillaQuests(
@@ -741,6 +762,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             hero_distance=lambda npc: talk.people[npc].distance if npc in talk.people else None,
             journal=journal,
             trust=trust,
+            quest_rewards=pack.quest_rewards,
         )
         # those who learn of a lie of the hero's ask him to make amends: the director's storylets
         state.amends = Amends(
@@ -753,6 +775,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             dialogue=state.dialogue,
             journal=journal,
             crimes=state.crimes,
+            plot_npcs=pack.meta.plot_npcs,
         )
         # the director's own characters (docs/director.md, stage 2): the branch keeps them, and whoever
         # reads npc's by id reads them as the scripts' own: their cards, persona and voice
@@ -775,6 +798,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             places=place_book,
             dialogue=state.dialogue,
             journal=journal,
+            plot_npcs=pack.meta.plot_npcs,
         )
         state.director.book = state.book
         state.author = Author(
@@ -789,6 +813,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             dialogue=state.dialogue,
             journal=journal,
             book=state.book,
+            plot_npcs=pack.meta.plot_npcs,
         )
         if state.casting is not None:
             state.chains = ChainAuthor(
@@ -817,6 +842,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             state.director,
             dialogue=state.dialogue,
             journal=journal,
+            plot_npcs=pack.meta.plot_npcs,
         )
         # Off scenarios own model calls, except those exercising these queues themselves.
         if args.scenario not in {"live_npc", "live_director"} and (
@@ -833,10 +859,13 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     elif graph is not None and state.crimes is not None:
         # A victim's rule-driven demand remains available without background story authoring.
         # Neither repair nor optional Amends queues run in this mode; CrimeMeet calls demand.
-        amends_director = Director(link, graph, state.story, state.chronicle, llm)
+        amends_director = Director(
+            link, graph, state.story, state.chronicle, llm, plot_npcs=pack.meta.plot_npcs,
+        )
         state.amends = Amends(
             link, graph, state.story, state.chronicle, amends_director, llm,
             dialogue=state.dialogue, journal=journal, crimes=state.crimes,
+            plot_npcs=pack.meta.plot_npcs,
         )
     # rumors of the hero's lies go round the people that know each other (story graph, stage 5)
     state.rumors = Rumors(
@@ -869,6 +898,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         state.bodies,
         trace=trace,
         journal=journal,
+        world_pack=pack,
     )
     # what each npc does in its next hour: trips from its everyday concerns (wave 2 step 6); always
     # there, so the deaths the npc's see are written down without the planner too
@@ -888,6 +918,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         people=state.people_knowledge, rumors=state.rumors, memory=memory,
         blame=state.blame,
         busy=lambda npc: npc in talk.attached or state.dialogue.speaking(npc),
+        far_fight_data=pack.far_fight,
     )
     state.npc_crime_law = NpcCrimeLaw(
         link, state.chronicle, state.npc_crimes, will=state.npc_will,

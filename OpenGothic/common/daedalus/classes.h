@@ -725,6 +725,9 @@ namespace daedalus {
 		static void register_(DaedalusScript& s);
 	};
 
+	void registerNpcInstance(DaedalusScript& s);
+	void registerItemInstance(DaedalusScript& s);
+	void registerDialogInstance(DaedalusScript& s);
 	void register_all_script_classes(DaedalusScript& s);
 } // namespace daedalus
 

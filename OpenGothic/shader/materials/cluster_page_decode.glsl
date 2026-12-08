@@ -15,6 +15,7 @@ const uint CLUSTER_OCT_BITS           = 8u;
 const uint CLUSTER_OCT_MAX            = 255u;
 const uint CLUSTER_FLAG_GREY_RGB      = 1u;
 const uint CLUSTER_FLAG_SMOOTH_NORMAL = 2u;
+const uint CLUSTER_FLAG_TREE_SKIN     = 4u;
 
 bool isPagedMeshlet(const uint meshletId) {
   return (meshletId & CLUSTER_PAGE_FLAG_BIT) != 0u;
@@ -83,7 +84,7 @@ uvec3 pagedProcessPrimitive(const uint meshletId, const uint primId) {
   }
 
 #if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
-Vertex pagedPullVertexSmooth(const uint meshletId, const uint vertId, out vec3 smoothNormal) {
+Vertex pagedPullVertexAll(const uint meshletId, const uint vertId, out vec3 smoothNormal, out uint packedSkin) {
   uint pageBaseWord;
   const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
 
@@ -125,7 +126,13 @@ Vertex pagedPullVertexSmooth(const uint meshletId, const uint vertId, out vec3 s
   const uint da  = pagedReadBits(vWordOff, bit, cbA); bit += cbA;
 
   const bool hasSmooth = (cFlags & CLUSTER_FLAG_SMOOTH_NORMAL) != 0u;
-  const uint smoothOct = hasSmooth ? pagedReadBits(vWordOff, bit, CLUSTER_OCT_BITS * 2u) : oct;
+  uint smoothOct = oct;
+  if(hasSmooth) {
+    smoothOct = pagedReadBits(vWordOff, bit, CLUSTER_OCT_BITS * 2u);
+    bit += CLUSTER_OCT_BITS * 2u;
+    }
+  const bool hasTreeSkin = (cFlags & CLUSTER_FLAG_TREE_SKIN) != 0u;
+  packedSkin = hasTreeSkin ? pagedReadBits(vWordOff, bit, 32u) : 0xFFFFFFFFu;
 
   const uint baseR = baseColor & 0xFFu;
   const uint baseG = (baseColor >> 8u) & 0xFFu;
@@ -147,9 +154,42 @@ Vertex pagedPullVertexSmooth(const uint meshletId, const uint vertId, out vec3 s
   return ret;
   }
 
+Vertex pagedPullVertexSmooth(const uint meshletId, const uint vertId, out vec3 smoothNormal) {
+  uint unusedSkin;
+  return pagedPullVertexAll(meshletId, vertId, smoothNormal, unusedSkin);
+  }
+
+Vertex pagedPullVertexSkinned(const uint meshletId, const uint vertId, out uint packedSkin) {
+  vec3 unusedSmooth;
+  return pagedPullVertexAll(meshletId, vertId, unusedSmooth, packedSkin);
+  }
+
 Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
   vec3 unusedSmooth;
-  return pagedPullVertexSmooth(meshletId, vertId, unusedSmooth);
+  uint unusedSkin;
+  return pagedPullVertexAll(meshletId, vertId, unusedSmooth, unusedSkin);
+  }
+
+// Position-only fast decode for HW/SW VisBuffer rasterization (skips octahedral normal, UV, color, skin).
+vec3 pagedPullPosition(const uint meshletId, const uint vertId) {
+  uint pageBaseWord;
+  const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
+  const float posStep = uintBitsToFloat(clusterPageWords[pageBaseWord + 4u]);
+  const ivec3 qOrigin = ivec3(int(clusterPageWords[clWord + 4u]),
+                              int(clusterPageWords[clWord + 5u]),
+                              int(clusterPageWords[clWord + 6u]));
+  const uint bitCounts          = clusterPageWords[clWord + 9u];
+  const uint colorBitsAndStride = clusterPageWords[clWord + 10u];
+  const uint vWordOff           = pageBaseWord + (clusterPageWords[clWord + 15u] & 0xFFFFu);
+  const uint pbX     = bitCounts & 0x1Fu;
+  const uint pbY     = (bitCounts >> 5u) & 0x1Fu;
+  const uint pbZ     = (bitCounts >> 10u) & 0x1Fu;
+  const uint vStride = (colorBitsAndStride >> 16u) & 0xFFu;
+  uint bit = vertId * vStride;
+  const uint dx = pagedReadBits(vWordOff, bit, pbX); bit += pbX;
+  const uint dy = pagedReadBits(vWordOff, bit, pbY); bit += pbY;
+  const uint dz = pagedReadBits(vWordOff, bit, pbZ);
+  return vec3(qOrigin + ivec3(int(dx), int(dy), int(dz))) * posStep;
   }
 #endif
 
