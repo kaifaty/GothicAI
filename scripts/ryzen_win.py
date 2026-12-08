@@ -35,6 +35,7 @@ SYNC_EXCLUDE_DIRS = {
 }
 SYNC_EXCLUDE_ROOT_DIRS = {
     ".bench",
+    ".bench-out",
     ".shorts",
     ".ryzen",
     "game",
@@ -288,14 +289,22 @@ foreach ($rel in $delList) {{
         raise RuntimeError(f"Failed to prepare remote source dir: {prep.stderr.strip()}")
 
     if to_upload or not remote_manifest:
+        sync_mtime = int(time.time())
+
+        def stamp_mtime(info: tarfile.TarInfo) -> tarfile.TarInfo:
+            # Stamp changed files with the sync time (like rsync --no-times on Linux) so Ninja
+            # rebuilds sources edited before the previous build while unchanged files keep old mtimes.
+            info.mtime = sync_mtime
+            return info
+
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=3) as tf:
             for rel in to_upload:
-                tf.add(root / rel, arcname="source/" + rel, recursive=False)
+                tf.add(root / rel, arcname="source/" + rel, recursive=False, filter=stamp_mtime)
             manifest_bytes = (json.dumps(local_manifest, sort_keys=True) + "\n").encode("utf-8")
             info = tarfile.TarInfo(name=".sync-manifest.json")
             info.size = len(manifest_bytes)
-            info.mtime = int(time.time())
+            info.mtime = sync_mtime
             tf.addfile(info, io.BytesIO(manifest_bytes))
         payload = buf.getvalue()
         tar_cmd = ssh_base(host) + [f'tar -xzf - -C "{state_dir}"']
@@ -353,6 +362,8 @@ def cmd_island(args: argparse.Namespace) -> int:
             print(f"island: failed to acquire lock on {host}", file=sys.stderr)
         return lock_rc
 
+    run_started = False
+    downloaded = False
     try:
         t0 = time.monotonic()
         uploaded, deleted = sync_source(host, root, state_dir)
@@ -371,6 +382,7 @@ exit $LASTEXITCODE
         print(f"island ({host}): build + contract ok in {time.monotonic() - t1:.1f}s", flush=True)
 
         t2 = time.monotonic()
+        run_started = True
         run_script = f"""
 $ErrorActionPreference = 'Continue'
 & powershell -NoProfile -ExecutionPolicy Bypass -File {ps_quote(remote_ps)} -Action run -StateDir {ps_quote(state_dir)} -RunDir {ps_quote(run_dir)}
@@ -382,6 +394,7 @@ exit $LASTEXITCODE
         print(f"island ({host}): run finished (exit {r_res.returncode}) in {time.monotonic() - t2:.1f}s", flush=True)
 
         download_dir(host, rf"{run_dir}\output", out)
+        downloaded = True
 
         report_path = out / "report.json"
         if report_path.is_file():
@@ -396,9 +409,21 @@ exit $LASTEXITCODE
         print(f"island ({host}): {exc}", file=sys.stderr)
         return 76
     finally:
-        cleanup_script = f"""
+        if downloaded or not run_started:
+            cleanup_script = f"""
 if (Test-Path -LiteralPath {ps_quote(run_dir)}) {{
     Remove-Item -LiteralPath {ps_quote(run_dir)} -Recurse -Force -ErrorAction SilentlyContinue
+}}
+"""
+        else:
+            # Preserve run_dir\output when download fails so evidence is not lost.
+            print(f"island ({host}): preserving remote output at {run_dir}\\output", file=sys.stderr)
+            cleanup_script = f"""
+foreach ($sub in 'frames', 'home', 'data') {{
+    $p = Join-Path {ps_quote(run_dir)} $sub
+    if (Test-Path -LiteralPath $p) {{
+        Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+    }}
 }}
 """
         try:

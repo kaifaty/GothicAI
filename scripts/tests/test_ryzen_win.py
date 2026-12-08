@@ -54,6 +54,7 @@ def test_collect_local_manifest_excludes_build_and_private_dirs(tmp_path):
         "game/Gothic.ini",
         "data/foo.bin",
         ".bench/clip.mp4",
+        ".bench-out/heavy.glb",
         ".claude/worktrees/w1/a.txt",
         "site/_build/index.html",
         ".DS_Store",
@@ -130,3 +131,81 @@ def test_island_remote_ps1_is_ascii_for_powershell_51():
     ps1 = Path(__file__).resolve().parents[2] / "scripts/windows/island-remote.ps1"
     raw = ps1.read_bytes()
     assert all(b < 128 for b in raw), "scripts/windows/island-remote.ps1 must stay ASCII for PowerShell 5.1"
+
+
+def test_sync_source_stamps_uploaded_files_with_current_time(tmp_path):
+    """Changed files with old mtimes must be stamped with sync time so Ninja rebuilds them."""
+    import io
+    import os
+    import subprocess
+    import tarfile
+    import time
+
+    src = tmp_path / "src.cpp"
+    src.write_text("int v = 2;\n")
+    old_mtime = 1577836800  # 2020-01-01
+    os.utime(src, (old_mtime, old_mtime))
+
+    captured_payloads: list[bytes] = []
+
+    def fake_run_ps(host, script, **kwargs):
+        if ".sync-manifest.json" in script:
+            return subprocess.CompletedProcess([], 0, stdout='{"src.cpp":"oldhash"}\n', stderr="")
+        return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+    def fake_subproc_run(cmd, **kwargs):
+        captured_payloads.append(kwargs["input"])
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    before = int(time.time())
+    with (
+        mock.patch.object(ryzen_win, "run_ps", side_effect=fake_run_ps),
+        mock.patch.object(ryzen_win.subprocess, "run", side_effect=fake_subproc_run),
+    ):
+        uploaded, deleted = ryzen_win.sync_source("ryzen-win", tmp_path, r"D:\gothic-ai\e2e\wt\island")
+    assert (uploaded, deleted) == (1, 0)
+    assert len(captured_payloads) == 1
+    with tarfile.open(fileobj=io.BytesIO(captured_payloads[0]), mode="r:gz") as tf:
+        member = tf.getmember("source/src.cpp")
+        assert member.mtime >= before, f"expected stamped mtime >= {before}, got {member.mtime}"
+
+
+def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys):
+    """If download_dir fails, cleanup removes only frames/home/data and preserves output."""
+    import argparse
+    import subprocess
+
+    out = tmp_path / "out"
+    cleanup_scripts: list[str] = []
+
+    class FakeLock:
+        def __init__(self, host, path):
+            pass
+
+        def acquire(self):
+            return 0
+
+        def release(self):
+            return 0
+
+    def fake_run_ps(host, script, **kwargs):
+        if "Remove-Item" in script:
+            cleanup_scripts.append(script)
+        return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+    args = argparse.Namespace(
+        root=str(tmp_path), worktree="wt", out=str(out),
+        host="ryzen-win", win_root=r"D:\gothic-ai",
+    )
+    with (
+        mock.patch.object(ryzen_win, "RemoteWinLock", FakeLock),
+        mock.patch.object(ryzen_win, "sync_source", return_value=(1, 0)),
+        mock.patch.object(ryzen_win, "run_ps", side_effect=fake_run_ps),
+        mock.patch.object(ryzen_win, "download_dir", side_effect=RuntimeError("network drop")),
+    ):
+        rc = ryzen_win.cmd_island(args)
+    assert rc == 76
+    err = capsys.readouterr().err
+    assert "preserving remote output" in err
+    assert cleanup_scripts and "'frames', 'home', 'data'" in cleanup_scripts[-1]
+    assert "Remove-Item -LiteralPath 'D:\\gothic-ai\\e2e\\wt\\island\\run-" not in cleanup_scripts[-1]

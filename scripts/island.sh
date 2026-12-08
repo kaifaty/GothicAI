@@ -34,7 +34,7 @@ locked=0
 lockdir=$(mktemp -d)
 cleanup() {
   if [[ -n "${lockpid:-}" ]]; then
-    if [[ "$locked" == 1 ]]; then ssh -T ryzen "rm -rf -- '$run'" || true; fi
+    if [[ "$locked" == 1 ]]; then ssh -T "$RYZEN_HOST" "rm -rf -- '$run'" || true; fi
     exec 8>&-
     wait "$lockpid" || true
   fi
@@ -43,7 +43,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 76' INT TERM HUP
 mkfifo "$lockdir/input"
-ssh -T -o BatchMode=yes -o ConnectTimeout=10 ryzen "command -v flock >/dev/null || exit 76; exec 9>'$worktree_state.lock' || exit 76; flock -n 9 || exit 75; mkdir -p '$state/source' || exit 76; echo locked; cat >/dev/null" \
+ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$RYZEN_HOST" "command -v flock >/dev/null || exit 76; exec 9>'$worktree_state.lock' || exit 76; flock -n 9 || exit 75; mkdir -p '$state/source' || exit 76; echo locked; cat >/dev/null" \
   <"$lockdir/input" >"$lockdir/lock.log" 2>&1 &
 lockpid=$!
 exec 8>"$lockdir/input"
@@ -64,10 +64,10 @@ locked=1
 rsync -a --checksum --no-times --delete \
   --exclude=.git --exclude=build/ --exclude='build-*/' --exclude='cmake-build-*/' \
   --exclude=.venv/ --exclude=venv/ --exclude=__pycache__/ --exclude=.pytest_cache/ \
-  --exclude=/.claude/worktrees/ --exclude=/.bench/ --exclude=/.shorts/ --exclude=/.ryzen/ \
+  --exclude=/.claude/worktrees/ --exclude=/.bench/ --exclude=/.bench-out/ --exclude=/.shorts/ --exclude=/.ryzen/ \
   --exclude=/game/ --exclude=/data/ --exclude=/tts-samples/ --exclude=/site/_build/ \
-  "$ROOT/" "ryzen:$state/source/" || exit 76
-queue=(--class quick --wait-max "${RYZEN_LOCK_WAIT:-900}" --max 30m)
+  "$ROOT/" "$RYZEN_HOST:$state/source/" || exit 76
+queue=(--host "$RYZEN_HOST" --class quick --wait-max "${RYZEN_LOCK_WAIT:-900}" --max 30m)
 export GQ_OWNER="$WORKTREE"
 rc=0
 "$ROOT/scripts/gq" run "${queue[@]}" --threads 12 --mem 10G --name island-build -- \
@@ -85,10 +85,10 @@ rc=0
 [[ "$rc" != 75 ]] || exit 75
 # gq archives only output; the large PNG sequence and the temporary HOME are removed by cleanup.
 remote_output="$run/output"
-if ! ssh -T ryzen "test -d '$remote_output'"; then
+if ! ssh -T "$RYZEN_HOST" "test -d '$remote_output'"; then
   remote_output="/mnt/shared/$REMOTE/island/${run##*/}/output"
 fi
-rsync -a "ryzen:$remote_output/" "$OUT/" || exit 76
+rsync -a "$RYZEN_HOST:$remote_output/" "$OUT/" || exit 76
 [[ "$rc" == 0 || "$rc" == 1 ]] || exit 76
 python3 - "$OUT/report.json" "$((SECONDS-started))" <<'PY'
 import json, sys
