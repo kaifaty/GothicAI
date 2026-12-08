@@ -292,8 +292,8 @@ bool isAlwaysDynamicCluster(const Cluster cluster) {
   const Bucket bx = bucket[cluster.bucketId];
   if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
     return true;
-  // Camera-distance shadow_max_dist depends on scene.camPos: keep out of static VSM cache so crossing the cutoff updates immediately.
-  if(foliageOptHasDynamicShadowCutoff(bx.extraFlags, bx.dispFadePacked))
+  // Distance-gated shadow_max_dist and actor-bent bushes depend on live camera/actor state: keep out of static VSM cache.
+  if(foliageOptHasDynamicShadow(bx.flags, bx.extraFlags, bx.foliage, bx.dispFadePacked))
     return true;
   if(cluster.pad0 != 0u)
     return true;

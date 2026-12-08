@@ -269,7 +269,7 @@ bool isAlwaysDynamicPagedInst(const PagedInstance inst) {
     const Bucket bx = bucket[inst.bucketId];
     if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
       return true;
-    if(foliageOptHasDynamicShadowCutoff(bx.extraFlags, bx.dispFadePacked))
+    if(foliageOptHasDynamicShadow(bx.flags, bx.extraFlags, bx.foliage, bx.dispFadePacked))
       return true;
     } else {
     for(uint m = 0u; m < inst.commandId; ++m) {
@@ -278,7 +278,7 @@ bool isAlwaysDynamicPagedInst(const PagedInstance inst) {
         continue;
       const Bucket bx = bucket[bId];
       if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u ||
-         foliageOptHasDynamicShadowCutoff(bx.extraFlags, bx.dispFadePacked))
+         foliageOptHasDynamicShadow(bx.flags, bx.extraFlags, bx.foliage, bx.dispFadePacked))
         return true;
       }
     }
