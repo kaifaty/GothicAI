@@ -15,6 +15,34 @@ MIN_CROSSINGS = 3
 CHUNK_METRES = 64
 SHOTS = {"beach", "rocks", "hill"}
 SYSTEM_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/proc", "/sys", "/dev", "/tmp/.X11-unix", "/selinux", "/var/cache/libx11")
+WINDOWS_SYSTEM_ROOTS = (
+    "C:/Windows",
+    "C:/ProgramData/NVIDIA Corporation",
+    "C:/Program Files/NVIDIA Corporation",
+    "C:/Program Files/Common Files",
+)
+# Windows 11 stores OS language .mui packs under WindowsApps/Microsoft.LanguageExperiencePack*
+WINDOWS_SYSTEM_PREFIXES = (
+    "C:/Program Files/WindowsApps/Microsoft.LanguageExperiencePack",
+)
+# Machine-wide HKLM Vulkan implicit layer JSON manifests (read by vulkan-1.dll before layer disable filtering).
+WINDOWS_VULKAN_MANIFEST_ROOTS = (
+    "C:/Windows",
+    "C:/ProgramData",
+    "C:/Program Files",
+    "C:/Program Files (x86)",
+)
+WINDOWS_DEVICE_ROOTS = (
+    "/Device/Null",
+    "/Device/ConDrv",
+    "/Device/NamedPipe",
+    "/Device/MountPointManager",
+    "/Device/CNG",
+    "/Device/KsecDD",
+    "/Device/DeviceApi",
+    "/Device/Afd",
+    "/Device/DxgKrnl",
+)
 # Path operand indices, counting all syscall arguments. execve's argv/env strings are not file operands.
 PATH_ARGS = {
     "open": (0,), "creat": (0,), "openat": (1,), "openat2": (1,),
@@ -34,6 +62,108 @@ AT_CALLS = {name for name in PATH_ARGS if name.endswith('at') or name.endswith('
 
 def inside(path, root):
     return path == root or path.startswith(root.rstrip('/') + '/')
+
+
+def path_basename(raw):
+    return raw.replace('\\', '/').rsplit('/', 1)[-1]
+
+
+def normalize_win_path(raw, device_map):
+    """Map NT device paths (\\Device\\HarddiskVolumeN\\...) to normalized C:/... form."""
+    text = raw.strip()
+    for prefix in ('\\??\\', '\\\\?\\'):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+            break
+    if text.startswith(('\\Device\\', '/Device/')):
+        slashed = text.replace('/', '\\')
+        low = slashed.lower()
+        for dev in sorted(device_map or (), key=len, reverse=True):
+            dev_bs = dev.replace('/', '\\').rstrip('\\')
+            dlow = dev_bs.lower()
+            if low == dlow or low.startswith(dlow + '\\'):
+                drive = device_map[dev].rstrip('\\/')
+                text = drive + slashed[len(dev_bs):]
+                break
+    text = text.replace('\\', '/')
+    if re.match(r'^[a-zA-Z]:', text):
+        drive = text[:2].upper()
+        rest = text[2:] or '/'
+        norm = posixpath.normpath('/' + rest.lstrip('/'))
+        return drive + norm
+    if text.startswith('/'):
+        return posixpath.normpath(text)
+    return posixpath.normpath('/' + text)
+
+
+def inside_win(path, root):
+    p = path.lower().rstrip('/')
+    r = root.lower().rstrip('/')
+    return p == r or p.startswith(r + '/')
+
+
+def win_ancestors(roots):
+    """Exact parent directories leading to allowed roots (e.g. D:/gothic-ai for D:/gothic-ai/e2e/...)."""
+    ancestors = set()
+    for root in roots:
+        cur = root.rstrip('/')
+        while '/' in cur:
+            cur = cur.rsplit('/', 1)[0]
+            if re.fullmatch(r'[A-Za-z]:', cur) or not cur:
+                break
+            ancestors.add(cur.lower())
+    return ancestors
+
+
+def trace_paths_win_etw(text, run_root, device_map):
+    """Parse win-etw-v1 JSONL trace exported by scripts/windows/island-remote.ps1."""
+    paths, errors = set(), []
+    dev_map = dict(device_map or {})
+    root_pid = None
+    saw_meta = False
+    exited = False
+    file_calls = 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            errors.append('unrecognized etw trace line: ' + line[:160])
+            continue
+        if not isinstance(rec, dict) or 'kind' not in rec:
+            errors.append('malformed etw trace record: ' + line[:160])
+            continue
+        kind = rec['kind']
+        if kind == 'meta':
+            if rec.get('format') != 'win-etw-v1':
+                errors.append(f"unsupported etw trace format: {rec.get('format')}")
+                continue
+            saw_meta = True
+            root_pid = rec.get('root_pid')
+            if isinstance(rec.get('device_map'), dict):
+                dev_map.update(rec['device_map'])
+        elif kind == 'process_exit':
+            if root_pid is None or rec.get('pid') == root_pid:
+                exited = True
+        elif kind == 'process_start':
+            img = rec.get('image')
+            if isinstance(img, str) and img:
+                paths.add(normalize_win_path(img, dev_map))
+        elif kind == 'file':
+            raw = rec.get('path')
+            if not isinstance(raw, str) or not raw:
+                errors.append('missing file path in etw record: ' + line[:160])
+                continue
+            file_calls += 1
+            paths.add(normalize_win_path(raw, dev_map))
+        else:
+            errors.append(f'unsupported etw record kind: {kind}')
+    if not saw_meta:
+        errors.append('etw trace missing meta header')
+    if not file_calls or not exited:
+        errors.append('trace is empty or has no process exit')
+    return paths, errors
 
 
 def arguments(text):
@@ -136,8 +266,10 @@ def trace_paths(text, run_root):
 def verify(folder):
     report = json.loads((folder / 'report.json').read_text())
     context = {k: report[k] for k in ('run_root', 'binary_dir', 'uid', 'program_exit')}
-    if 'total_seconds' in report:
-        context['total_seconds'] = report['total_seconds']
+    for extra in ('platform', 'trace_format', 'root_pid', 'device_map', 'vulkan_implicit_manifests', 'total_seconds'):
+        if extra in report:
+            context[extra] = report[extra]
+    is_windows = report.get('platform') == 'windows' or report.get('trace_format') == 'win-etw-v1'
     if context['program_exit'] != 0:
         # A crash before the first event is a program regression, with a persisted verdict even without a clip.
         result = dict(context, passed=False, failures=[f"program exited with code {context['program_exit']}"])
@@ -188,16 +320,44 @@ def verify(folder):
     samples = [e['ms'] for e in events if e['event'] == 'position']
     require(bool(samples) and max(b-a for a, b in zip([0]+samples, samples+[end.get('ms', 0)])) <= 117,
             'position samples missing or more than 117 ms apart')
-    shots = {e['name'] for e in events if e['event'] == 'shot' and Path(e['file']).name == e['name']+'.png'
+    shots = {e['name'] for e in events if e['event'] == 'shot' and path_basename(e['file']) == e['name']+'.png'
              and (folder / (e['name']+'.png')).is_file()}
     require(SHOTS <= shots, 'missing shots: ' + ', '.join(sorted(SHOTS-shots)))
     require((folder / 'clip.mp4').is_file(), 'missing clip.mp4')
     texture_loads = sum(e['event'] == 'texture' and e['ms'] > 0 for e in events)
     require(texture_loads > 0, 'missing texture loads after startup')
-    with gzip.open(folder / 'strace.log.gz', 'rt') as trace:
-        paths, errors = trace_paths(trace.read(), context['run_root'])
-    allowed = SYSTEM_ROOTS + (context['run_root'], context['binary_dir'], f"/run/user/{context['uid']}")
-    forbidden = sorted(p for p in paths if p != '/' and not any(inside(p, root) for root in allowed))
+    if is_windows:
+        dev_map = report.get('device_map') or {}
+        with gzip.open(folder / 'etw-trace.jsonl.gz', 'rt', encoding='utf-8') as trace:
+            paths, errors = trace_paths_win_etw(trace.read(), context['run_root'], dev_map)
+        win_run = normalize_win_path(context['run_root'], dev_map)
+        win_bin = normalize_win_path(context['binary_dir'], dev_map)
+        allowed = WINDOWS_SYSTEM_ROOTS + WINDOWS_DEVICE_ROOTS + (win_run, win_bin)
+        exact_allowed = win_ancestors(allowed)
+        # Windows 11 MUI loader probes <parent>/SystemResources/engine-island.exe.mun beside the executable.
+        bin_parent = win_bin.rstrip('/').rsplit('/', 1)[0] if '/' in win_bin else ''
+        if bin_parent:
+            exact_allowed.add(f'{bin_parent}/SystemResources/engine-island.exe.mun'.lower())
+        # Machine-wide HKLM implicit Vulkan layer manifests (strictly .json under C:/Program Files*, ProgramData or Windows).
+        for raw_manifest in report.get('vulkan_implicit_manifests') or ():
+            if not isinstance(raw_manifest, str):
+                continue
+            norm_m = normalize_win_path(raw_manifest, dev_map)
+            if norm_m.lower().endswith('.json') and any(inside_win(norm_m, root) for root in WINDOWS_VULKAN_MANIFEST_ROOTS):
+                exact_allowed.add(norm_m.lower())
+        win_prefixes = tuple(p.lower() for p in WINDOWS_SYSTEM_PREFIXES)
+        forbidden = sorted(
+            p for p in paths
+            if not re.fullmatch(r'[A-Z]:/', p) and p != '/'
+            and p.lower().rstrip('/') not in exact_allowed
+            and not any(inside_win(p, root) for root in allowed)
+            and not any(p.lower().startswith(pref) for pref in win_prefixes)
+        )
+    else:
+        with gzip.open(folder / 'strace.log.gz', 'rt') as trace:
+            paths, errors = trace_paths(trace.read(), context['run_root'])
+        allowed = SYSTEM_ROOTS + (context['run_root'], context['binary_dir'], f"/run/user/{context['uid']}")
+        forbidden = sorted(p for p in paths if p != '/' and not any(inside(p, root) for root in allowed))
     require(not forbidden, f'{len(forbidden)} paths outside allowed roots (including failed attempts)')
     failures.extend(errors)
     result = dict(context, passed=not failures, crossings=crossings, loads=loads, unloads=unloads, jumps=jumps,

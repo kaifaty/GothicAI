@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One Linux acceptance run, including build, clean launch, evidence and verification.
+# One acceptance run on Ryzen (Linux, with automatic fallback to Windows ryzen-win), including build, clean launch, evidence and verification.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 OUT="${1:?usage: scripts/island.sh RESULT_DIRECTORY}"
@@ -12,8 +12,19 @@ WORKTREE="$(basename "$ROOT")"
 if [[ "$ROOT" == */worktrees/*/* ]]; then WORKTREE="$(basename "$(dirname "$ROOT")")"; fi
 WORKTREE="${RYZEN_WORKTREE:-$WORKTREE}"
 [[ "$WORKTREE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo 'Unsafe worktree name' >&2; exit 76; }
+RYZEN_HOST="${RYZEN_HOST:-ryzen}"
+RYZEN_WIN_HOST="${RYZEN_WIN_HOST:-ryzen-win}"
+if [[ "$RYZEN_HOST" == "$RYZEN_WIN_HOST" ]]; then
+  exec python3 "$ROOT/scripts/ryzen_win.py" island "$ROOT" "$WORKTREE" "$OUT" --host "$RYZEN_HOST"
+fi
 REMOTE="gothic-ai/e2e/$WORKTREE"
-remote_parent="$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 ryzen 'set -e; mkdir -p ~/gothic-ai/e2e; cd ~/gothic-ai/e2e; pwd -P')" || exit 76
+if ! remote_parent="$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$RYZEN_HOST" 'set -e; mkdir -p ~/gothic-ai/e2e; cd ~/gothic-ai/e2e; pwd -P')"; then
+  if [[ "$RYZEN_HOST" == ryzen ]] && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "$RYZEN_WIN_HOST" --win-host "$RYZEN_WIN_HOST" >/dev/null 2>&1; then
+    echo "island: Linux host ryzen unreachable, falling back to $RYZEN_WIN_HOST" >&2
+    exec python3 "$ROOT/scripts/ryzen_win.py" island "$ROOT" "$WORKTREE" "$OUT" --host "$RYZEN_WIN_HOST"
+  fi
+  exit 76
+fi
 worktree_state="$remote_parent/$WORKTREE"
 state="$worktree_state/island"
 run="$state/run-$(date -u +%Y%m%dT%H%M%S)-$$"
