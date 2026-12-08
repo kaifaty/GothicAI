@@ -38,6 +38,7 @@
 #include "game/npcdefinitionruntime.h"
 #include "game/activitydefinitionruntime.h"
 #include "modkit/rpg_effects.h"
+#include "modkit/rpg_routines.h"
 #include "modkit/rpg_rules.h"
 #include "world/npcactivityprobe.h"
 #include "asset/worldtypes.h"
@@ -140,6 +141,13 @@ class GameScript final : public GameRules, public IStoryScriptHost {
       combatFormulaFn = std::move(fn);
       }
     void         setLevelUpCallback(std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)> fn);
+    void         setRoutineEnterCallback(modkit::RpgRoutineRuntime::LifecycleHookFn fn) {
+      routineEnterFn = std::move(fn);
+      }
+    void         setRoutineExitCallback(modkit::RpgRoutineRuntime::LifecycleHookFn fn) {
+      routineExitFn = std::move(fn);
+      }
+    const modkit::RpgRoutineRuntime& modRoutines() const noexcept { return modRoutineRuntime; }
     const modkit::RulesDef&      activeRules() const noexcept;
     const modkit::RpgGuildTable& guildTable() const noexcept { return rpgGuildTable; }
     const std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)>& combatFormulaCallback() const noexcept {
@@ -1114,9 +1122,14 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     bool                                                        guildsPatched = false;
     modkit::RulesDef                                            g2DefaultRules{};
     modkit::RpgGuildTable                                       rpgGuildTable;
+    modkit::RpgRoutineRuntime                                   modRoutineRuntime;
+    std::unordered_set<uint32_t>                                patchedActivityLoopIds;
+    std::unordered_set<uint32_t>                                patchedMonsterWindowLoopIds;
     GuildRecord                                                 baselineGuildVal{};
     std::function<modkit::CombatFormulaResult(const modkit::CombatFormulaInput&)> combatFormulaFn;
     std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)>     levelUpFn;
+    modkit::RpgRoutineRuntime::LifecycleHookFn                  routineEnterFn;
+    modkit::RpgRoutineRuntime::LifecycleHookFn                  routineExitFn;
     std::vector<std::string>                                    spellFxInstanceNames;
     std::vector<std::string>                                    spellFxAniLetters;
     std::string                                                 goldTxt;

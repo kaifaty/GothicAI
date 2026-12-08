@@ -934,4 +934,127 @@ bool ModHost::dispatchSpellExecute(IWorldAdapter& world, const SpellExecuteHookI
   return handled;
   }
 
+bool ModHost::hasRoutineEnterHookFor(std::string_view stateId) const {
+  if(!hasRoutineEnterHook())
+    return false;
+  std::vector<IndexedHookRef> targets;
+  collectMatchingHooks(effectsIndex, "routine.enter", stateId, targets);
+  return !targets.empty();
+  }
+
+bool ModHost::hasRoutineExitHookFor(std::string_view stateId) const {
+  if(!hasRoutineExitHook())
+    return false;
+  std::vector<IndexedHookRef> targets;
+  collectMatchingHooks(effectsIndex, "routine.exit", stateId, targets);
+  return !targets.empty();
+  }
+
+RoutineLifecycleHookResult ModHost::evaluateRoutineEnter(IWorldAdapter& world,
+                                                         const RoutineLifecycleHookInput& in) {
+  RoutineLifecycleHookResult res;
+  if(!hasRoutineEnterHook())
+    return res;
+
+  std::vector<IndexedHookRef> targets;
+  collectMatchingHooks(effectsIndex, "routine.enter", in.stateId, targets);
+  if(targets.empty())
+    return res;
+
+  ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
+      continue;
+    struct ArgPack { const RoutineLifecycleHookInput* in; RoutineLifecycleHookResult* out; } pack{&in, &res};
+    invokeProtected(
+      *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+      [](lua_State* L, void* ud) -> int {
+        const auto* p = static_cast<ArgPack*>(ud)->in;
+        lua_newtable(L);
+        lua_pushnumber(L, double(p->entity.raw));
+        lua_setfield(L, -2, "entity");
+        lua_pushlstring(L, p->npcSymbol.data(), p->npcSymbol.size());
+        lua_setfield(L, -2, "npc_symbol");
+        lua_pushlstring(L, p->stateId.data(), p->stateId.size());
+        lua_setfield(L, -2, "state_id");
+        lua_pushlstring(L, p->waypoint.data(), p->waypoint.size());
+        lua_setfield(L, -2, "waypoint");
+        lua_pushinteger(L, p->hour);
+        lua_setfield(L, -2, "hour");
+        lua_pushinteger(L, p->minute);
+        lua_setfield(L, -2, "minute");
+        return 1;
+        },
+      [](lua_State* L, void* ud, int baseIdx) {
+        auto* out = static_cast<ArgPack*>(ud)->out;
+        if(lua_istable(L, baseIdx)) {
+          out->handled = true;
+          lua_getfield(L, baseIdx, "cancel");
+          if(lua_isboolean(L, -1) && lua_toboolean(L, -1) != 0)
+            out->cancel = true;
+          lua_pop(L, 1);
+          lua_getfield(L, baseIdx, "next_state");
+          if(lua_isstring(L, -1))
+            out->nextState = std::string(checkedText(L, -1));
+          lua_pop(L, 1);
+          } else if(lua_isboolean(L, baseIdx) && lua_toboolean(L, baseIdx) == 0) {
+          out->handled = true;
+          out->cancel  = true;
+          }
+        },
+      &pack);
+    }
+  return res;
+  }
+
+RoutineLifecycleHookResult ModHost::evaluateRoutineExit(IWorldAdapter& world,
+                                                        const RoutineLifecycleHookInput& in) {
+  RoutineLifecycleHookResult res;
+  if(!hasRoutineExitHook())
+    return res;
+
+  std::vector<IndexedHookRef> targets;
+  collectMatchingHooks(effectsIndex, "routine.exit", in.stateId, targets);
+  if(targets.empty())
+    return res;
+
+  ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
+      continue;
+    struct ArgPack { const RoutineLifecycleHookInput* in; RoutineLifecycleHookResult* out; } pack{&in, &res};
+    invokeProtected(
+      *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+      [](lua_State* L, void* ud) -> int {
+        const auto* p = static_cast<ArgPack*>(ud)->in;
+        lua_newtable(L);
+        lua_pushnumber(L, double(p->entity.raw));
+        lua_setfield(L, -2, "entity");
+        lua_pushlstring(L, p->npcSymbol.data(), p->npcSymbol.size());
+        lua_setfield(L, -2, "npc_symbol");
+        lua_pushlstring(L, p->stateId.data(), p->stateId.size());
+        lua_setfield(L, -2, "state_id");
+        lua_pushlstring(L, p->waypoint.data(), p->waypoint.size());
+        lua_setfield(L, -2, "waypoint");
+        lua_pushinteger(L, p->hour);
+        lua_setfield(L, -2, "hour");
+        lua_pushinteger(L, p->minute);
+        lua_setfield(L, -2, "minute");
+        return 1;
+        },
+      [](lua_State* L, void* ud, int baseIdx) {
+        auto* out = static_cast<ArgPack*>(ud)->out;
+        if(lua_istable(L, baseIdx)) {
+          out->handled = true;
+          lua_getfield(L, baseIdx, "next_state");
+          if(lua_isstring(L, -1))
+            out->nextState = std::string(checkedText(L, -1));
+          lua_pop(L, 1);
+          }
+        },
+      &pack);
+    }
+  return res;
+  }
+
 } // namespace modkit

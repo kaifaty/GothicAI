@@ -640,6 +640,28 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       clearStockRoutine(id, &rtn);
     }
 
+  // Rebuild declarative M5c routine/activity runtime (mod-added states/routines + patched wake/window overrides)
+  patchedActivityLoopIds.clear();
+  patchedMonsterWindowLoopIds.clear();
+  if(const auto* catalog = baseNativeCatalog()) {
+    auto stockStateResolver = [catalog](std::string_view upperName)
+        -> std::optional<modkit::RpgRoutineRuntime::StockStateIds> {
+      for(const auto& st : catalog->states) {
+        if(st.name == upperName) {
+          modkit::RpgRoutineRuntime::StockStateIds ids;
+          ids.init = st.id;
+          ids.loop = st.loop.value_or(0);
+          ids.end  = st.end.value_or(0);
+          return ids;
+          }
+        }
+      return std::nullopt;
+      };
+    modRoutineRuntime.rebuild(&registry, stockStateResolver, false);
+    } else {
+    modRoutineRuntime.rebuild(&registry, {}, false);
+    }
+
   if(const auto* catalog = baseNativeCatalog()) {
     for(const auto& id : patchedRoutineIds) {
       const auto* rtn = registry.findRoutine(id);
@@ -659,6 +681,10 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
             resolvedState = st.id;
             break;
             }
+          }
+        if(!resolvedState.has_value()) {
+          if(const ScriptFn modSt = modRoutineRuntime.findStateInit(srcRow.stateId); modSt.isValid())
+            resolvedState = uint32_t(modSt.ptr);
           }
         if(!resolvedState.has_value())
           continue;
@@ -947,12 +973,30 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         mob.busyBodyState = act->busyBodyState;
       if(hasField("perceptions_hook"))
         mob.perceptions = act->perceptionsHook;
+      if(hasField("use_state"))
+        mob.useState = act->useState;
+      if(hasField("leave_state"))
+        mob.leaveState = act->leaveState;
+      if(hasField("loop_result"))
+        mob.loopResult = act->loopResult;
+      if(hasField("skip_approach_when_busy"))
+        mob.skipApproachWhenBusy = act->skipApproachWhenBusy;
+      if(hasField("roll_range")) {
+        if(!mob.timer.has_value())
+          mob.timer = ActivityDefinitions::MobActivity::Timer{};
+        mob.timer->rollRange = act->rollRange;
+        }
+      if(hasField("roll_variable")) {
+        if(!mob.timer.has_value())
+          mob.timer = ActivityDefinitions::MobActivity::Timer{};
+        mob.timer->rollVariable = act->rollVariable;
+        }
       if(hasField("timer_seconds")) {
         if(!mob.timer.has_value())
           mob.timer = ActivityDefinitions::MobActivity::Timer{};
         mob.timer->timerSeconds = act->timerSeconds;
         }
-      if(hasGestures()) {
+      if(hasGestures() || hasField("gesture_thresholds")) {
         if(!mob.timer.has_value())
           mob.timer = ActivityDefinitions::MobActivity::Timer{};
         const auto prevGestures = std::move(mob.timer->gestures);
@@ -960,8 +1004,11 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         mob.timer->gestures.reserve(act->gestures.size());
         for(size_t i = 0; i < act->gestures.size(); ++i) {
           ActivityDefinitions::MobActivity::Timer::Gesture g;
-          g.animation   = act->gestures[i];
-          g.throughRoll = (i < prevGestures.size()) ? prevGestures[i].throughRoll : int32_t(i);
+          g.animation = act->gestures[i];
+          if(i < act->gestureThresholds.size())
+            g.throughRoll = act->gestureThresholds[i];
+          else
+            g.throughRoll = (i < prevGestures.size()) ? prevGestures[i].throughRoll : int32_t(i);
           mob.timer->gestures.push_back(std::move(g));
           }
         }
@@ -976,16 +1023,38 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         pt.walkMode = act->walkMode;
       if(hasField("busy_body_state"))
         pt.enterBodyState = act->busyBodyState;
+      if(hasField("leave_body_state"))
+        pt.leaveBodyState = act->leaveBodyState;
+      if(hasField("enter_animation"))
+        pt.enterAnimation = act->enterAnimation;
+      if(hasField("leave_animation"))
+        pt.leaveAnimation = act->leaveAnimation;
+      if(hasField("point_form")) {
+        if(const auto f = modkit::RpgRoutineRuntime::parsePointForm(act->pointForm))
+          pt.form = *f;
+        }
       if(hasField("timer_seconds"))
         pt.timerSeconds = act->timerSeconds;
+      if(hasField("roll_range"))
+        pt.rollRange = act->rollRange;
       if(hasField("perceptions_hook"))
         pt.perceptions = act->perceptionsHook;
-      if(hasGestures()) {
+      if(hasGestures() || hasField("gesture_reset_timers")) {
         pt.gestures.clear();
         pt.gestures.reserve(act->gestures.size());
-        for(const auto& anim : act->gestures)
-          pt.gestures.push_back(ActivityDefinitions::PointActivity::Gesture{anim, pt.timed()});
+        for(size_t i = 0; i < act->gestures.size(); ++i) {
+          const bool reset = (i < act->gestureResetTimers.size()) ? act->gestureResetTimers[i] : pt.timed();
+          pt.gestures.push_back(ActivityDefinitions::PointActivity::Gesture{act->gestures[i], reset});
+          }
         }
+      }
+    if(hasField("min_state_time") || hasField("wake_kind")) {
+      if(const ScriptFn lp = modRoutineRuntime.findPhaseFunction(upperName + "_LOOP"); lp.isValid())
+        patchedActivityLoopIds.insert(uint32_t(lp.ptr));
+      }
+    if(hasField("monster_window_start_aivar") || hasField("monster_window_end_aivar")) {
+      if(const ScriptFn lp = modRoutineRuntime.findPhaseFunction(upperName + "_LOOP"); lp.isValid())
+        patchedMonsterWindowLoopIds.insert(uint32_t(lp.ptr));
       }
     }
 

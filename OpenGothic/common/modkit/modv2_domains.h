@@ -104,7 +104,7 @@ struct RoutineDef final {
 
 struct ActivityDef final {
   std::string              id;                           // canonical "ns:activity"
-  std::string              kind             = "mob";     // "mob" | "point"
+  std::string              kind             = "mob";     // "mob" | "point" | "item" | "sleep" | "roam" | "monster_scheduler" | "movement" | "social" | "combat" | "custom"
   std::string              scheme;
   std::string              approach         = "nearest_waypoint"; // "nearest_waypoint" | "distance"
   int32_t                  approachDistance = 0;
@@ -113,6 +113,45 @@ struct ActivityDef final {
   int32_t                  timerSeconds     = 0;
   std::vector<std::string> gestures;
   std::string              perceptionsHook;
+
+  // Phase M5c lossless MobActivity fields
+  int32_t                  useState             = 1;
+  int32_t                  leaveState           = -1;
+  int32_t                  loopResult           = 0;     // 0 = LOOP_CONTINUE, 1 = LOOP_END
+  bool                     skipApproachWhenBusy = false;
+  std::string              requiredItem;
+  bool                     equipItem            = false;
+  std::string              itemEndAction;                // "" | "none" | "remove" | "drop"
+  std::string              endItem;
+  int32_t                  rollRange            = 0;
+  std::string              rollVariable;
+  std::vector<int32_t>     gestureThresholds;            // parallel to gestures: throughRoll
+
+  // Phase M5c lossless PointActivity fields
+  std::string              pointForm;                    // "" | "guard" | "campfire" | "arms_crossed" | "waypoint" | "pee"
+  std::string              enterAnimation;
+  std::string              leaveAnimation;
+  int32_t                  leaveBodyState       = 0;
+  int32_t                  initialStage         = 0;
+  int32_t                  walkingStage         = 0;
+  int32_t                  arrivedStage         = 1;
+  int32_t                  poseStage            = 2;
+  std::vector<bool>        gestureResetTimers;           // parallel to gestures: PointActivity::Gesture::resetTimer
+  std::string              portalEventFunction;
+  int32_t                  portalExcludedGuild  = -1;
+  int32_t                  portalTriggerRoll    = 0;
+  int32_t                  portalRollRange      = 0;
+  int32_t                  portalRavenDead      = 0;
+  int32_t                  portalWorld          = 0;
+
+  // Phase M5c wake / timer / monster window / lifecycle hook metadata (1M NPC zero-poll fast path)
+  int32_t                  minStateTime            = 0;
+  std::string              wakeKind;                     // "" | "none" | "timer" | "sleep" | "smalltalk" | "herald" | "concert"
+  int32_t                  monsterWindowStartAivar = -1;
+  int32_t                  monsterWindowEndAivar   = -1;
+  std::string              onEnterHook;
+  std::string              onExitHook;
+
   bool                     disabled         = false;
   std::string              ownerMod;
   };

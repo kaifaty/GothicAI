@@ -133,8 +133,9 @@ void ModGameRules::initDefaults() {
   idToSymbol[kPlayerSymbolId] = heroSym;
   symbolToId["PC_HERO"]       = kPlayerSymbolId;
 
-  // Baseline Action-RPG guild traits, physics values & attitudes.
+  // Baseline Action-RPG guild traits, physics values, attitudes, and standalone state machine.
   guildTable.rebuild(nullptr);
+  routineTable.rebuild(nullptr, {}, true);
 
   fNorm  = makeFocus(800.f,  300.f, 350.f, 60.f);
   fMelee = makeFocus(1000.f, 200.f, 250.f, 65.f);
@@ -149,6 +150,15 @@ void ModGameRules::initDefaults() {
 void ModGameRules::setContentRegistry(const ContentRegistry* reg) {
   registry = reg;
   guildTable.rebuild((registry != nullptr && registry->hasGuildRules()) ? &registry->guildRules() : nullptr);
+  routineTable.rebuild(registry, {}, true);
+  if(registry != nullptr && !registry->perceptionRanges().empty()) {
+    for(const auto& [k, v] : registry->perceptionRanges()) {
+      if(k == "default" || k == "*") {
+        for(auto& r : perRanges.range)
+          r = v;
+        }
+      }
+    }
   }
 
 std::string ModGameRules::normalizeSymbol(std::string_view name) const {
@@ -251,8 +261,8 @@ std::string_view ModGameRules::symbolName(size_t id) {
   return {};
   }
 
-ScriptFn ModGameRules::findFunction(std::string_view) {
-  return ScriptFn{};
+ScriptFn ModGameRules::findFunction(std::string_view name) {
+  return routineTable.findPhaseFunction(name);
   }
 
 int32_t ModGameRules::intSymbol(std::string_view, int32_t fallback) {
@@ -361,6 +371,8 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
     if(auto rtId = registry->runtimeIdOfItem(entry.itemId))
       npc->addItem(*rtId, entry.count);
     }
+  if(instance != kPlayerSymbolId)
+    routineTable.applyNpcInitialRoutine(npc->world(), *npc, arch->id, arch->routine);
   return kind;
   }
 
@@ -449,11 +461,70 @@ void ModGameRules::setInstanceNPC(std::string_view name, Npc& npc) {
 
 void ModGameRules::setInstanceItem(Npc&, size_t) {}
 
-const AiState& ModGameRules::aiState(ScriptFn) { return emptyState; }
-void ModGameRules::invokeState(const std::shared_ptr<NpcRecord>&, const std::shared_ptr<NpcRecord>&, const char*) {}
-int  ModGameRules::invokeState(Npc*, Npc*, Npc*, ScriptFn) { return 0; }
-const ActivityEvents::Record* ModGameRules::eventActivity(ScriptFn) { return nullptr; }
-void ModGameRules::runActivityGesture(Npc&, const ActivityEvents::Record&) {}
+const AiState& ModGameRules::aiState(ScriptFn id) {
+  if(const auto* st = routineTable.findAiState(id))
+    return *st;
+  return emptyState;
+  }
+
+void ModGameRules::invokeState(const std::shared_ptr<NpcRecord>& actor, const std::shared_ptr<NpcRecord>& other,
+                               const char* name) {
+  if(name == nullptr || *name == '\0')
+    return;
+  const ScriptFn fn = routineTable.findPhaseFunction(name);
+  if(fn.isValid())
+    invokeState(findNpc(actor.get()), findNpc(other.get()), nullptr, fn);
+  }
+
+int ModGameRules::invokeState(Npc* npc, Npc* /*other*/, Npc* /*victim*/, ScriptFn fn) {
+  if(npc == nullptr || !fn.isValid())
+    return 0;
+  if(routineTable.hasRoutine(fn)) {
+    routineTable.applyRoutineToNpc(npc->world(), *npc, fn);
+    return 0;
+    }
+  if(routineTable.hasPhase(fn)) {
+    RpgRoutineRuntime::RunCallbacks cb;
+    cb.createItem = [npc](int32_t itemId) {
+      if(itemId > 0)
+        npc->addItem(uint32_t(itemId), 1);
+      };
+    cb.onEnter = routineEnterFn;
+    cb.onExit  = routineExitFn;
+    return routineTable.runPhase(npc->world(), *npc, fn, cb);
+    }
+  return 0;
+  }
+
+const ActivityEvents::Record* ModGameRules::eventActivity(ScriptFn init) {
+  return routineTable.eventActivity(init);
+  }
+
+void ModGameRules::runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) {
+  auto randFn = [this](uint32_t max, const Npc* actor) { return rand(max, actor); };
+  routineTable.runActivityGesture(npc, activity, randFn);
+  }
+
+bool ModGameRules::routineTimerDue(const Npc& npc, ScriptFn loop) const {
+  return routineTable.routineTimerDue(npc, loop);
+  }
+
+std::optional<gtime> ModGameRules::monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const {
+  return routineTable.monsterRoutineWindowEnd(npc, loop, now);
+  }
+
+bool ModGameRules::exchangeNpcRoutine(Npc& npc, std::string_view routineName) {
+  if(const ScriptFn rtnId = routineTable.findRoutineId(routineName); rtnId.isValid()) {
+    npc.clearRoutine();
+    routineTable.applyRoutineToNpc(npc.world(), npc, rtnId);
+    return true;
+    }
+  if(const ScriptFn stInit = routineTable.findStateInit(routineName); stInit.isValid()) {
+    npc.startState(stInit, npc.handle().wp);
+    return true;
+    }
+  return false;
+  }
 void ModGameRules::invokeItem(Npc*, ScriptFn) {}
 
 RpgEffectEnv ModGameRules::makeEffectEnv(World& wrld) const {
@@ -490,12 +561,20 @@ void ModGameRules::invokeWorldTrigger(std::string_view) {}
 void ModGameRules::useInteractive(const std::shared_ptr<NpcRecord>&, std::string_view) {}
 
 bool ModGameRules::isDead(const Npc& npc) {
-  return npc.attribute(ATR_HITPOINTS) <= 0;
+  return npc.attribute(ATR_HITPOINTS) <= 0 || routineTable.isDeadState(npc.currentState());
   }
 
-bool ModGameRules::isUnconscious(const Npc&) { return false; }
-bool ModGameRules::isTalk(const Npc&) { return false; }
-bool ModGameRules::isAttack(const Npc&) const { return false; }
+bool ModGameRules::isUnconscious(const Npc& npc) {
+  return routineTable.isUnconsciousState(npc.currentState());
+  }
+
+bool ModGameRules::isTalk(const Npc& npc) {
+  return routineTable.isTalkState(npc.currentState());
+  }
+
+bool ModGameRules::isAttack(const Npc& npc) const {
+  return routineTable.isAttackState(npc.currentState());
+  }
 ScriptFn ModGameRules::playerPercAssessMagic() { return ScriptFn{}; }
 const PerDist& ModGameRules::percRanges() const { return perRanges; }
 
@@ -745,7 +824,9 @@ float ModGameRules::tradeValueMultiplier() const {
 float ModGameRules::tradeBuyMultiplier() const {
   return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().trade.buyMultiplier : 1.0f;
   }
-BodyState ModGameRules::schemeToBodystate(std::string_view) { return BS_MOBINTERACT; }
+BodyState ModGameRules::schemeToBodystate(std::string_view scheme) {
+  return routineTable.schemeToBodystate(scheme);
+  }
 int ModGameRules::playerHotKeyScreenMap(Npc& player) {
   if(registry == nullptr)
     return 0;

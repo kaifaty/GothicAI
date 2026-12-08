@@ -37,8 +37,9 @@ std::string_view GameScript::symbolName(size_t id) {
   }
 
 ScriptFn GameScript::findFunction(std::string_view name) {
-  const auto id = storyScriptFunctionId(name);
-  return id ? ScriptFn(*id) : ScriptFn{};
+  if(const auto id = storyScriptFunctionId(name))
+    return ScriptFn(*id);
+  return modRoutineRuntime.findPhaseFunction(name);
   }
 
 bool GameScript::usesNativeQuietSound(ScriptFn callback) const {

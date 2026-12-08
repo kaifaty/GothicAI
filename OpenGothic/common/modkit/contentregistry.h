@@ -235,6 +235,8 @@ class ContentRegistry final {
     const std::map<std::string, PlacementDef,    std::less<>>& placements() const noexcept { return placementsById; }
     const std::map<std::string, RoutineDef,      std::less<>>& routines()   const noexcept { return routinesById; }
     const std::map<std::string, ActivityDef,     std::less<>>& activities() const noexcept { return activitiesById; }
+    const std::map<std::string, int32_t,         std::less<>>& schemeBodystates() const noexcept { return schemeBodystateMap; }
+    const std::map<std::string, int32_t,         std::less<>>& perceptionRanges() const noexcept { return perceptionRangeMap; }
     const std::map<std::string, StringEntryDef,  std::less<>>& strings()    const noexcept { return stringsById; }
     const std::map<std::string, UiScreenDef,     std::less<>>& uiScreens()  const noexcept { return uiScreensById; }
     const std::map<std::string, UiThemeDef,      std::less<>>& uiThemes()   const noexcept { return uiThemesById; }
@@ -331,6 +333,8 @@ class ContentRegistry final {
     std::map<std::string, PlacementDef,   std::less<>>  placementsById;
     std::map<std::string, RoutineDef,     std::less<>>  routinesById;
     std::map<std::string, ActivityDef,    std::less<>>  activitiesById;
+    std::map<std::string, int32_t,        std::less<>>  schemeBodystateMap;
+    std::map<std::string, int32_t,        std::less<>>  perceptionRangeMap;
     std::map<std::string, StringEntryDef, std::less<>>  stringsById;
     std::map<std::string, UiScreenDef,    std::less<>>  uiScreensById;
     std::map<std::string, UiThemeDef,     std::less<>>  uiThemesById;
@@ -346,6 +350,8 @@ bool applySpellField(SpellDef& sp, std::string_view fieldPath, std::string_view 
                      const void* jsonValPtr, std::string& error);
 bool applyStatusField(StatusEffectDef& st, std::string_view fieldPath, std::string_view op,
                       const void* jsonValPtr, std::string& error);
+bool applyActivityExtendedField(ActivityDef& a, std::string_view fieldPath, std::string_view op,
+                                const void* jsonValPtr, std::string& error);
 } // namespace detail
 
 } // namespace modkit

@@ -64,12 +64,20 @@ bool GameScript::exchangeNpcRoutine(Npc& npc, std::string_view name) {
   string_frm key("RTN_",name,'_',npc.handle().id);
   std::transform(key.begin(),key.end(),key.begin(),[](unsigned char ch) { return char(std::toupper(ch)); });
   const auto found = routineDefinitions.names.find(std::string_view(key));
-  if(found==routineDefinitions.names.end())
-    return false;
-
-  npc.clearRoutine();
-  addPreparedRoutine(&npc,routineDefinitions.routines.at(found->second));
-  return true;
+  if(found!=routineDefinitions.names.end()) {
+    npc.clearRoutine();
+    addPreparedRoutine(&npc,routineDefinitions.routines.at(found->second));
+    return true;
+    }
+  if(const ScriptFn modRtn = modRoutineRuntime.findRoutineId(name); modRtn.isValid()) {
+    npc.clearRoutine();
+    return modRoutineRuntime.applyRoutineToNpc(world(),npc,modRtn);
+    }
+  if(const ScriptFn modState = modRoutineRuntime.findStateInit(name); modState.isValid()) {
+    npc.startState(modState,npc.handle().wp);
+    return true;
+    }
+  return false;
   }
 
 bool GameScript::npc_isdead(std::shared_ptr<daedalus::INpc> npcRef) {
