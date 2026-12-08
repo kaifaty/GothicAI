@@ -75,6 +75,9 @@ class Material final {
       const Tempest::Texture2d* earth[3] = {};
       Maps                      border = {};
       Maps                      crust  = {}, loose = {}, ribbon = {};
+      std::array<const Tempest::Texture2d*,Grass::MaxCarpetSlices> carpetAlbedo = {};
+      std::array<const Tempest::Texture2d*,Grass::MaxCarpetSlices> carpetNormal = {};
+      uint8_t                   carpetCount = 0;
       Grass::Ground             ground;
       Grass::Verge              verge;
       Grass::Track              track;
@@ -87,6 +90,14 @@ class Material final {
         }
       bool  hasBorder() const { return borderTile>0.f && all(border); }
       bool  hasTrack() const { return track.on && all(crust) && all(loose) && all(ribbon); }
+      bool  hasCarpet() const {
+        if(!ground.carpet.on || carpetCount<2 || carpetCount>Grass::MaxCarpetSlices)
+          return false;
+        for(uint8_t i=0; i<carpetCount; ++i)
+          if(carpetAlbedo[i]==nullptr || carpetNormal[i]==nullptr)
+            return false;
+        return true;
+        }
       static bool all(const Maps& m) { return m[0]!=nullptr && m[1]!=nullptr && m[2]!=nullptr; }
       };
 

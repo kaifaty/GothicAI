@@ -143,6 +143,7 @@ class DrawBuckets {
       BK2_DISPLACEMENT_AO  = 0x80,  // displacement height sampled from ORM.r (AO) instead of ORM.a
       BK2_DISPLACEMENT_TEX = 0x100, // displacement height sampled from dedicated textureOrm[fringeTex].r
       BK2_ALPHA_TEST       = 0x200, // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
+      BK2_CARPET           = 0x400, // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
       };
 
     struct BucketGpu final {

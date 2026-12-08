@@ -784,6 +784,7 @@ class Resources final {
       std::array<std::string,3> crust, loose, ribbon; // albedo, normal, orm; the ribbon's tint, normal, mask
       float       borderTile = 0.f; // `ground.border`: the earth of the notches by a road, its three maps
       std::array<std::string,3> border;
+      std::vector<std::array<std::string,2>> carpetSlices; // `ground.carpet.slices`: (albedo, normal) per height slab
       };
     std::unordered_map<std::string,MaterialMapFiles>                  materialMaps;
     // the record of a grass with `ground` by its upper-case name, or none

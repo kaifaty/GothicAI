@@ -171,6 +171,15 @@ inline bool vBladeOff() {
   return value;
   }
 
+// OPENGOTHIC_GRASS_CARPET=0: disable the near volumetric carpet slices under the meadow's grass (grass_layers.glsl)
+inline bool carpetOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_CARPET");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
 // OPENGOTHIC_GRASS_FINE=0: the short sward keeps its broad blades where the record asks for fine ones
 inline bool fineOff() {
   static const bool value = [] {
