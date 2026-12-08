@@ -15,9 +15,10 @@ using namespace FoliageTree;
 namespace {
 
 constexpr uint32_t treeAnchor = uint32_t(FoliageWind::AnchorTree) << 24;
+constexpr uint32_t bushAnchor = uint32_t(FoliageWind::AnchorBush) << 24;
 
-uint16_t codeAt(float reach, float scale, float px, float d) {
-  return fadeCode(fadeBound(treeAnchor, reach, scale, d, px));
+uint16_t codeAt(float reach, float scale, float px, float d, uint32_t anchor = treeAnchor) {
+  return fadeCode(fadeBound(anchor, reach, scale, d, px));
   }
 
 int failures = 0;
@@ -121,6 +122,25 @@ void testDegenerate() {
   if(codeAt(reach, scale, px, dFar)==0) {
     const auto iv = FoliageFadeInterval::of(treeAnchor, reach, scale, px, dFar);
     check(iv.hi>=1e30f, "fade 0 to the horizon", reach, scale, px, dFar);
+    }
+  // bushes (AnchorBush) also keep constant quantized fade codes across their intervals
+  std::mt19937 brng(8122026);
+  std::uniform_real_distribution<float> reachD(40.f, 450.f);
+  std::uniform_real_distribution<float> scaleD(0.5f, 2.5f);
+  std::uniform_real_distribution<float> pxD(0.2f, 40.f);
+  std::uniform_real_distribution<float> distD(0.5f, 50000.f);
+  for(int i=0; i<1000; ++i) {
+    const float r = reachD(brng), s = scaleD(brng), p = pxD(brng), d0 = distD(brng);
+    const auto iv = FoliageFadeInterval::of(bushAnchor, r, s, p, d0);
+    const uint16_t c0 = codeAt(r, s, p, d0, bushAnchor);
+    check(iv.lo<=d0 && d0<iv.hi, "bush anchor inside", r, s, p, d0);
+    for(int k=0; k<=16; ++k) {
+      const float t = float(k)/16.f;
+      const float d = iv.hi>=1e30f ? (iv.lo + t*std::max(d0*4.f, 1000.f)) : (iv.lo + t*(iv.hi-iv.lo)*(1.f-1e-6f));
+      if(d<iv.lo || d>=iv.hi)
+        continue;
+      check(codeAt(r, s, p, d, bushAnchor)==c0, "bush code inside", r, s, p, d);
+      }
     }
   }
 

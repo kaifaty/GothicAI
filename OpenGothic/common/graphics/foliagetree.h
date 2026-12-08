@@ -1,5 +1,6 @@
 #pragma once
 
+#include "foliagebush.h"
 #include "foliagefront.h"
 #include "foliagewind.h"
 
@@ -90,10 +91,12 @@ inline bool isTree(const FoliageWind::Params& p) { return p.on && p.anchor==Foli
 inline bool isTree(uint32_t bits)                { return (bits >> 24)==FoliageWind::AnchorTree; }
 inline bool isAuto(const FoliageWind::Params& p) { return p.on && p.anchor==FoliageWind::AnchorAuto; }
 inline bool isAuto(uint32_t bits)                { return (bits >> 24)==FoliageWind::AnchorAuto; }
+inline bool isFading(const FoliageWind::Params& p) { return isTree(p) || FoliageBush::isBush(p); }
+inline bool isFading(uint32_t bits)                { return isTree(bits) || FoliageBush::isBush(bits); }
 
-// Bucket::foliageReach: the tree's height over its root, the auto-foliage mesh span, or the tuft's largest arm
+// Bucket::foliageReach: the tree's or bush's height over its root, the auto-foliage mesh span, or the tuft's largest arm
 inline float reach(const FoliageWind::Params& p, const Tempest::Vec3& boxMin, const Tempest::Vec3& boxMax) {
-  if(isTree(p))
+  if(isFading(p))
     return std::max(boxMax.y, 1e-3f);
   if(isAuto(p))
     return std::max({boxMax.y - boxMin.y, boxMax.x - boxMin.x, boxMax.z - boxMin.z, 50.f});
@@ -102,6 +105,8 @@ inline float reach(const FoliageWind::Params& p, const Tempest::Vec3& boxMin, co
 
 // how far a vertex can go from its place at rest, in any wind: the bounds the culling tests grow by it
 inline float travel(uint32_t bits, float reach) {
+  if(FoliageBush::isBush(bits))
+    return FoliageBush::travel(bits,reach);
   if(isAuto(bits))
     return std::min(reach * 0.08f, 22.f) * FoliageWind::packedWind(bits) +
            4.5f * FoliageWind::packedFlutter(bits);
@@ -134,6 +139,10 @@ inline float fadeScale(float projY, int screenH) {
 // at a wind and a flutter of one, so the bark and the leaves of a tree fade as one body. scale: of the object's
 // matrix up the trunk; pxPerTan: fadeScale, 0 without the fade. Not a tree: no fade
 inline Fade fade(uint32_t bits, float reach, float scale, float distance, float pxPerTan) {
+  if(FoliageBush::isBush(bits)) {
+    const auto bf = FoliageBush::fade(bits, reach, scale, distance, pxPerTan);
+    return Fade{bf.whole, bf.stem, bf.leaf};
+    }
   Fade f;
   if(!isTree(bits) || pxPerTan<=0.f)
     return f;
@@ -166,8 +175,10 @@ inline uint16_t fadeCode(const Fade& f) {
   return uint16_t(step(f.trunk) | (step(f.branch) << 4) | (step(f.leaf) << 8));
   }
 
-// travel of a tree whose wind has faded: each motion's part by what is left of it; all of it at Fade()
+// travel of a tree or bush whose wind has faded: each motion's part by what is left of it; all of it at Fade()
 inline float travel(uint32_t bits, float reach, const Fade& f) {
+  if(FoliageBush::isBush(bits))
+    return FoliageBush::travel(bits,reach,FoliageBush::Fade{f.trunk, f.branch, f.leaf});
   if(!isTree(bits))
     return FoliageWind::travel(bits,reach);
   const float trunk  = 2.f*(TreeLean + (TreeSwayCalm+TreeSwayWind)*(1.f+TreeAcross));
@@ -303,6 +314,8 @@ inline Tempest::Vec3 move(const Tempest::Vec3& p, uint32_t color, uint32_t bits,
                           const Tempest::Vec3 axis[3], const Tempest::Vec3& place, const FoliageWind::Scene& sc,
                           const FoliageFront::Front& front = FoliageFront::Front(), bool previous = false,
                           const Fade& fd = Fade()) {
+  if(FoliageBush::isBush(bits))
+    return FoliageBush::bend(p,color,bits,reach,axis,place,sc,front,previous,FoliageBush::Fade{fd.trunk, fd.branch, fd.leaf});
   return isTree(bits) ? bend(p,color,bits,reach,axis,place,sc,front,previous,fd) : FoliageWind::bend(p,bits,reach,axis,place,sc);
   }
 

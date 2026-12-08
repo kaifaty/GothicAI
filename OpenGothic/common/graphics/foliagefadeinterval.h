@@ -29,21 +29,32 @@ struct Interval {
 // The distance range [lo,hi) on which fadeBound(bits,reach,scale,d,px) keeps the code it has at d0.
 // Conservative: an boundary the fade's distance clamp (max(d,1) inside fade) makes moot still splits the interval.
 inline Interval of(uint32_t bits, float reach, float scale, float px, float d0) {
-  if(!FoliageTree::isTree(bits) || px<=0.f)
+  if(!FoliageTree::isFading(bits) || px<=0.f)
     return {0.f, FLT_MAX};
 
   const float height = std::max(reach, 1e-3f);
-  const float arm    = height*FoliageTree::BranchReach;
-  const float bough  = arm*FoliageTree::BranchGive*
-                       std::min(std::sqrt(scale*arm/FoliageTree::BranchLong), FoliageTree::BranchTopK);
-  // the K of each component: its smoothstep argument is K/(d*FadeBoundNear)
-  const float K[3] = {
-    FoliageTree::LeafMax*scale*px,
-    bough*scale*px,
-    FoliageTree::TreeLean*height*scale*px,
-    };
-  const float from[3] = {FoliageTree::FadeLeafNone, FoliageTree::FadeBranchNone, FoliageTree::FadeTrunkNone};
-  const float full[3] = {FoliageTree::FadeLeafFull, FoliageTree::FadeBranchFull, FoliageTree::FadeTrunkFull};
+  float K[3]    = {};
+  float from[3] = {};
+  float full[3] = {};
+  if(FoliageBush::isBush(bits)) {
+    K[0]    = FoliageBush::BushLeafMax*scale*px;
+    K[1]    = FoliageBush::BushStemGive*height*scale*px;
+    K[2]    = FoliageBush::BushLean*height*scale*px;
+    from[0] = FoliageBush::FadeLeafNone;  full[0] = FoliageBush::FadeLeafFull;
+    from[1] = FoliageBush::FadeStemNone;  full[1] = FoliageBush::FadeStemFull;
+    from[2] = FoliageBush::FadeWholeNone; full[2] = FoliageBush::FadeWholeFull;
+    } else {
+    const float arm   = height*FoliageTree::BranchReach;
+    const float bough = arm*FoliageTree::BranchGive*
+                        std::min(std::sqrt(scale*arm/FoliageTree::BranchLong), FoliageTree::BranchTopK);
+    // the K of each component: its smoothstep argument is K/(d*FadeBoundNear)
+    K[0]    = FoliageTree::LeafMax*scale*px;
+    K[1]    = bough*scale*px;
+    K[2]    = FoliageTree::TreeLean*height*scale*px;
+    from[0] = FoliageTree::FadeLeafNone;   full[0] = FoliageTree::FadeLeafFull;
+    from[1] = FoliageTree::FadeBranchNone; full[1] = FoliageTree::FadeBranchFull;
+    from[2] = FoliageTree::FadeTrunkNone;  full[2] = FoliageTree::FadeTrunkFull;
+    }
 
   float bounds[3*9];
   size_t n = 0;

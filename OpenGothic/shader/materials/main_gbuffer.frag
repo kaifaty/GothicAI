@@ -6,12 +6,10 @@
 #include "materials_common.glsl"
 #if (MESH_TYPE!=T_PFX)
 #include "aquatic_flora.glsl"
+#include "foliage_bush.glsl"
 #endif
 
 #if !defined(HISTORY_DEPTH)
-#if (MESH_TYPE!=T_PFX)
-#include "foliage_wind.glsl"
-#endif
 #if defined(MATERIAL_MAPS) && (MESH_TYPE!=T_PFX)
 #include "specular_aa.glsl"
 #include "window_glow.glsl"
@@ -414,6 +412,13 @@ void mainGBuffer(vec4 t) {
   if((bucket[bucketId].flags & BK_SSS)!=0u && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufSkinBits)/255.0;
     }
+#if defined(MAT_POSITION)
+  if((bucket[bucketId].extraFlags & BK2_BUSH_OPT)!=0u) {
+    const float tint = foliageOptTint(bucket[bucketId].dispFadePacked);
+    if(tint>0.0)
+      outDiffuse.rgb *= foliageOptTintFactor(shInp.pos, tint);
+    }
+#endif
 #endif
 #if DEBUG_DRAW
   outDiffuse.rgb *= debugColors[debugId%debugColors.length()];
@@ -526,6 +531,22 @@ void main() {
 #endif
 #endif
 
+#if defined(ATEST) && defined(MAT_POSITION) && (MESH_TYPE!=T_PFX)
+  if((bucket[bucketId].extraFlags & BK2_BUSH_OPT)!=0u) {
+    const float camFade = foliageOptCameraFadeCm(bucket[bucketId].dispFadePacked);
+    if(camFade>0.0) {
+      const float cov = foliageOptCameraCoverage(distance(shInp.pos, scene.camPos), camFade);
+      if(cov<=0.0)
+        discard;
+      if(cov<1.0) {
+        const float step = (scene.viewFlags & VF_TAA)!=0u ? float(scene.taaFrame % 64u) * 0.61803399 : 0.0;
+        if(fract(interleavedGradientNoise(gl_FragCoord.xy) + step) >= cov)
+          discard;
+        }
+      }
+    }
+#endif
+
 #if defined(ATEST) && defined(MATERIAL_MAPS)
   float alphaTest = t.a;
 #if defined(MAT_POSITION) && defined(MAT_UV) && (MESH_TYPE!=T_PFX)
@@ -534,6 +555,11 @@ void main() {
     if(aqCls != AquaticNone)
       alphaTest = refineAquaticAlpha(aqCls, shInp.pos, shInp.uv, t, alphaTest);
     }
+#endif
+#if (MESH_TYPE!=T_PFX)
+  // Skip G-buffer normal/ORM/crown work for transparent foliage pixels (derivatives already computed in maps).
+  if((bucket[bucketId].flags & BK_FOLIAGE)!=0u && alphaTest<alphaThreshold())
+    discard;
 #endif
 #endif
 #if defined(MAT_COLOR)

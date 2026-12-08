@@ -2,6 +2,7 @@
 #define FOLIAGE_TREE_GLSL
 
 #include "foliage_wind.glsl"
+#include "foliage_bush.glsl"
 
 // The tree's wind (reports/engine/2026-11-16-modern-trees/tree-wind.md): the vertices of a material with
 // `"foliage": {"anchor": "tree"}` move as a tree does. The numbers and the same rule on the processor, for the
@@ -72,6 +73,8 @@ const float FoliageTreeFadeTrunkNone  = 2.5;
 // leaves of a tree fade as one body. camPos: the main camera's, in every view, so the shadow fades with its tree;
 // pxPerTan: the pixels a unit of the tangent is there (SceneDesc::foliageFade.x), 0 without the fade
 vec3 foliageTreeFade(uint bits, float reach, mat4x3 mat, vec3 camPos, float pxPerTan) {
+  if((bits >> 24)==FoliageAnchorBush)
+    return foliageBushFade(bits, reach, mat, camPos, pxPerTan);
   if((bits >> 24)==FoliageAnchorAuto) {
     const float dist = distance(mat[3], camPos);
     const float f    = 1.0 - smoothstep(7500.0, 12000.0, dist);
@@ -235,6 +238,8 @@ vec3 foliageAutoBend(vec3 p, uint bits, float reach, mat4x3 mat, vec4 wind, vec4
 // a vertex of a BK_FOLIAGE bucket, by the anchor of its material: a tree, auto foliage or a tuft.
 vec3 foliageMove(vec3 p, uint color, uint bits, float reach, mat4x3 mat, vec4 wind, vec4 phase, vec4 swingOf,
                  vec2 frontPh, vec4 frontK, vec3 fade) {
+  if((bits >> 24)==FoliageAnchorBush)
+    return foliageBushBend(p, color, bits, reach, mat, wind, phase, swingOf, frontPh, frontK, fade);
   if((bits >> 24)==FoliageAnchorTree)
     return foliageTreeBend(p, color, bits, reach, mat, wind, phase, swingOf, frontPh, frontK, fade);
   if((bits >> 24)==FoliageAnchorAuto)

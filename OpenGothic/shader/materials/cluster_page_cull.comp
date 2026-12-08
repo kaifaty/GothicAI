@@ -265,9 +265,23 @@ bool isAlwaysDynamicPagedInst(const PagedInstance inst) {
     return false;
   if((inst.flags & 16u) != 0u)
     return true;
-  const uint bFlags = bucket[inst.bucketId].flags;
-  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
-    return true;
+  if((inst.flags & 64u) == 0u) {
+    const Bucket bx = bucket[inst.bucketId];
+    if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+      return true;
+    if(foliageOptHasDynamicShadow(bx.flags, bx.extraFlags, bx.foliage, bx.dispFadePacked))
+      return true;
+    } else {
+    for(uint m = 0u; m < inst.commandId; ++m) {
+      const uint bId = matLut[inst.bucketId + m].x;
+      if(bId == INVALID_INDEX)
+        continue;
+      const Bucket bx = bucket[bId];
+      if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u ||
+         foliageOptHasDynamicShadow(bx.flags, bx.extraFlags, bx.foliage, bx.dispFadePacked))
+        return true;
+      }
+    }
   const uint base   = inst.instanceId * 16u;
   const uint defCnt = instanceMem[base + 15u];
   return defCnt != 0u;
@@ -513,7 +527,26 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       bounds = vec4(mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + fatnessPad);
     else
       bounds.w += fatnessPad;
-#if !defined(VSM)
+#if defined(VSM)
+    if(hasTransform) {
+      const Bucket optBx = bucket[clBucketId];
+      if(foliageOptShadowCulled(optBx.extraFlags, optBx.dispFadePacked, bounds, scene.camPos))
+        continue;
+      }
+#else
+    if(hasTransform) {
+      const Bucket optBx = bucket[clBucketId];
+      if((scene.viewFlags & VF_SHADOW) != 0u) {
+        if(foliageOptShadowCulled(optBx.extraFlags, optBx.dispFadePacked, bounds, scene.camPos))
+          continue;
+        } else if((optBx.extraFlags & BK2_BUSH_OPT) != 0u) {
+        const float pxPerTan = 0.5 * abs(scene.project[1][1]) * float(scene.screenRes.y);
+        const vec3  bMid     = 0.5 * (optBx.bbox[0].xyz + optBx.bbox[1].xyz);
+        const vec4  instSph  = vec4(mat * vec4(bMid, 1.0), optBx.bboxRadius * objScale);
+        if(foliageOptMainCulled(optBx.extraFlags, optBx.dispFadePacked, instSph, mat[3], scene.camPos, pxPerTan))
+          continue;
+        }
+      }
     if(!frustumSphereTest(bounds))
       continue;
     vec4 aabb = vec4(0.0, 0.0, 1.0, 1.0);

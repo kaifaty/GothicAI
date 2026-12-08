@@ -4,6 +4,8 @@
 // std140, because uniform buffer
 // the houses the scene block carries (HouseLights::MaxHouses, common/graphics/houselights.h)
 const int HOUSE_MAX = 32;
+// nearby hero & NPC capsules for interactive bush bending (FoliageActors::MaxActors, common/graphics/foliageactors.h)
+const int FOLIAGE_ACTORS_MAX = 12;
 
 struct SceneDesc {
   mat4  viewProject;
@@ -95,6 +97,12 @@ struct SceneDesc {
   vec4  riverSim;              // xy: LOD0 2.5D sim origin XZ (cm), z: 1/3200, w: active (0 or 1)
   vec4  grassBendGrid;         // xy: elastic bend grid origin XZ (cm), z: 1/3200, w: active (0 or 1)
   vec4  grassBendGridPrev;     // previous frame bend grid for TAA motion vectors
+  uint  foliageActorCount;
+  uint  foliageActorPrevCount;
+  uint  foliageActorPad0;
+  uint  foliageActorPad1;
+  vec4  foliageActors[FOLIAGE_ACTORS_MAX];     // xyz: waist world pos (cm), w: push radius (cm)
+  vec4  foliageActorsPrev[FOLIAGE_ACTORS_MAX]; // previous frame's capsules for TAA motion vectors
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -240,7 +248,7 @@ const uint BK_TRACK = 0x100000; // a road's own material: two layers by world po
 const uint BK_TWO_SIDED = 0x200000; // an object's mesh drawn from both sides: the shadow pages' mesh shader keeps both (main.vert)
 const uint BK_TWO_SIDED_FLIP = 0x400000; // the side away from the winding is lit by the normal turned to the eye (main.frag)
 const uint BK_CROWN = 0x800000; // a tree's crown: the openness of the vertex darkens it into the depth (lighting/crown_light.glsl)
-const uint BK_CANOPY = 0x1000000; // a tree's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
+const uint BK_CANOPY = 0x1000000; // a tree's or bush's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
 const uint BK_OWN_MESH = 0x2000000; // coverage capture uses the indexed static replacements
 const uint BK_SSS = 0x4000000; // human skin: subsurface scattering bit into G-buffer (common.glsl, GBufSkinBits)
 const uint BK_PARALLAX = 0x8000000; // height-map POM enabled for this material (materials/parallax.glsl)
@@ -249,7 +257,7 @@ const uint BK_WRINKLE = 0x20000000; // dynamic facial wrinkle maps (materials/sk
 const uint BK_WATERFALL = 0x40000000; // falling waterfall curtain (water/waterfall.glsl, mainForward)
 const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & rock splash decals (water/waterfall.glsl)
 
-// Bucket::extraFlags (second 32-bit flag word, occupies former landscapePad1 slot -> sizeof(Bucket) unchanged at 160 B)
+// Bucket::extraFlags (second 32-bit flag word, occupies former landscapePad1 slot -> sizeof(Bucket) unchanged at 176 B)
 const uint BK2_STREAM_BED    = 0x1; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
 const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckweed, 2=LilyPad, 3=LilyFlower, 4=WaterReed)
 const uint BK2_AQUATIC_MASK  = 0xEu;
@@ -260,6 +268,8 @@ const uint BK2_DISPLACEMENT_AO  = 0x80u;  // displacement height sampled from OR
 const uint BK2_DISPLACEMENT_TEX = 0x100u; // displacement height sampled from dedicated textureOrm[fringeTex].r
 const uint BK2_ALPHA_TEST       = 0x200u; // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
 const uint BK2_CARPET           = 0x400u; // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
+const uint BK2_NO_SHADOW        = 0x800u; // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
+const uint BK2_BUSH_OPT         = 0x1000u;// undergrowth opts packed in Bucket::dispFadePacked (graphics/foliagebush.h)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -312,7 +322,7 @@ struct Bucket {
   float dispScaleCm;    // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
   float dispMaxCm;      // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
   uint  dispParams;     // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16); BK2_CARPET: Grass::packCarpet
-  uint  dispFadePacked; // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); sizeof(Bucket) == 176
+  uint  dispFadePacked; // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); BK2_BUSH_OPT: FoliageBush::packOpt; sizeof(Bucket) == 176
   };
 
 #endif

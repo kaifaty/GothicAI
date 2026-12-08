@@ -266,20 +266,36 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #else
   const bool hasTreeRigSkin = false;
 #endif
-  // Living foliage (foliage_wind.glsl, foliage_tree.glsl): the leaves of a material with `foliage` move in the
-  // world's wind, as a tuft or as a tree, in every pass alike, so the shadow moves with them. The normal stays
+  // Living foliage (foliage_wind.glsl, foliage_tree.glsl, foliage_bush.glsl): wind and interactive bush bending
+  // run in every pass alike, so shadows and TAA motion vectors follow the moved leaves.
   const uint rawFol  = (!hasTreeRigSkin && (bucket[bucketId].flags & BK_FOLIAGE)!=0u) ? bucket[bucketId].foliage : 0u;
   const uint foliage = ((rawFol >> 24)==FoliageAnchorAuto && (scene.viewFlags2 & VF2_FOLIAGE_AUTO)==0u) ? 0u : rawFol;
-  // far off a tree's wind fades, and past that its vertices are not moved at all (foliageTreeFade): by the main
-  // camera, whose place every view's scene keeps, so the tree and its shadow fade as one
-  const vec3 treeFade = foliageMoves(foliage) ? foliageTreeFade(foliage, bucket[bucketId].foliageReach, obj.mat,
-                                                                scene.camPos, scene.foliageFade.x) : vec3(0.0);
-  if(treeFade.x>0.0) {
-    // the gust comes to the tuft's place when the front does (foliageFrontAt); a tree reads it at every vertex
+  const bool isBush  = !hasTreeRigSkin && (bucket[bucketId].flags & BK_FOLIAGE)!=0u && (foliage >> 24)==FoliageAnchorBush;
+  const vec3 bushRestPos = v.pos;
+  // far off a tree's or bush's wind fades, and past that its vertices are not moved at all (foliageTreeFade): by the
+  // main camera, whose place every view's scene keeps, so the plant and its shadow fade as one
+  const vec3 treeFade = (foliageMoves(foliage) || isBush)
+                        ? foliageTreeFade(foliage, bucket[bucketId].foliageReach, obj.mat, scene.camPos, scene.foliageFade.x)
+                        : vec3(0.0);
+  if(foliageMoves(foliage) && treeFade.x>0.0) {
+    // the gust comes to the tuft's place when the front does (foliageFrontAt); a tree/bush reads it at every vertex
     const vec3 at = foliageFrontAt(obj.mat[3].z, scene.foliageFront.xy, scene.foliageFrontK, scene.foliageWind, scene.foliageSwing);
     v.pos = foliageMove(v.pos, v.color, foliage, bucket[bucketId].foliageReach, obj.mat,
                         vec4(scene.foliageWind.xy, at.x, scene.foliageWind.w), scene.foliagePhase, vec4(scene.foliageSwing.x, at.y, at.z, 0.0),
                         scene.foliageFront.xy, scene.foliageFrontK, treeFade);
+    }
+  if(isBush && treeFade.x>0.0 && scene.foliageActorCount>0u) {
+    const float bushH = max(bucket[bucketId].foliageReach, 1e-3);
+    const float u     = clamp(v.pos.y / bushH, 0.0, 1.0);
+    if(u>0.0) {
+      const vec3  wpos = obj.mat * vec4(v.pos, 1.0);
+      const float h    = foliagePlaceHash(obj.mat[3]);
+      vec2 pushXZ = vec2(0.0);
+      const uint n = min(scene.foliageActorCount, uint(FOLIAGE_ACTORS_MAX));
+      for(uint i=0u; i<n; ++i)
+        pushXZ += foliageBushActorPush(wpos, u, scene.foliageActors[i], bushRestPos, h);
+      v.pos = foliageBushApplyPush(v.pos, bushH, obj.mat, pushXZ, treeFade.x);
+      }
     }
 #endif
 
@@ -494,14 +510,27 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
       visDeformTreeVertex(local, prevNrm, v.color, pagedTreeSkin, bucket[bucketId], obj.mat, treeRigPoseRef, true);
       }
 #endif
-    // the leaf where the previous frame's wind had it; the same wind (a pause) gives the same place and no motion.
-    // The fade is this frame's: the vector is the wind's alone
-    if(treeFade.x>0.0) {
+    // the leaf where the previous frame's wind and actors had it; a pause gives the same place and no motion.
+    // The fade is this frame's: the vector is the wind's and actors' alone
+    if(foliageMoves(foliage) && treeFade.x>0.0) {
       const vec3 at = foliageFrontAt(obj.mat[3].z, scene.foliageFront.zw, scene.foliageFrontK, scene.foliageWindPrev,
                                      scene.foliageSwingPrev);
       local = foliageMove(local, v.color, foliage, bucket[bucketId].foliageReach, obj.mat,
                           vec4(scene.foliageWindPrev.xy, at.x, scene.foliageWindPrev.w), scene.foliagePhasePrev,
                           vec4(scene.foliageSwingPrev.x, at.y, at.z, 0.0), scene.foliageFront.zw, scene.foliageFrontK, treeFade);
+      }
+    if(isBush && treeFade.x>0.0 && scene.foliageActorPrevCount>0u) {
+      const float bushH = max(bucket[bucketId].foliageReach, 1e-3);
+      const float u     = clamp(local.y / bushH, 0.0, 1.0);
+      if(u>0.0) {
+        const vec3  wpos = obj.mat * vec4(local, 1.0);
+        const float h    = foliagePlaceHash(obj.mat[3]);
+        vec2 pushXZ = vec2(0.0);
+        const uint n = min(scene.foliageActorPrevCount, uint(FOLIAGE_ACTORS_MAX));
+        for(uint i=0u; i<n; ++i)
+          pushXZ += foliageBushActorPush(wpos, u, scene.foliageActorsPrev[i], restPos, h);
+        local = foliageBushApplyPush(local, bushH, obj.mat, pushXZ, treeFade.x);
+        }
       }
 #endif
     // prev.mat*local' - mat*local = (prev.mat - mat)*local' + mat*(local' - local); v.pos is this frame's local

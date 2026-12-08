@@ -85,11 +85,12 @@ inline float skyThrough(float translucency, float facing) {
   return SkyLobe * translucency * std::clamp(1.f + 1.5f*facing, 0.f, 1.f);
   }
 
-// BK_CROWN of a material: a tree's or a field of corn's (its rows carry the depth of the field in the same colour),
+// BK_CROWN of a material: a tree's, a bush's or a field of corn's (their vertices carry depth openness in COLOR_0 A),
 // while the light of the foliage is on (FoliageWind::enabled). A glowing material
 // is none: the glow's share and the crown's shade ride in the same alpha of the G-buffer
 inline bool lit(const FoliageWind::Params& p, uint8_t halves, bool on, float emissive = 0.f) {
-  return on && emissive<=0.f && p.on && (p.anchor==FoliageWind::AnchorTree || p.anchor==FoliageWind::AnchorField) &&
+  return on && emissive<=0.f && p.on &&
+         (p.anchor==FoliageWind::AnchorTree || p.anchor==FoliageWind::AnchorField || p.anchor==FoliageWind::AnchorBush) &&
          (halves & FoliageWind::Light)!=0;
   }
 

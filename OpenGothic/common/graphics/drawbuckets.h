@@ -144,6 +144,8 @@ class DrawBuckets {
       BK2_DISPLACEMENT_TEX = 0x100, // displacement height sampled from dedicated textureOrm[fringeTex].r
       BK2_ALPHA_TEST       = 0x200, // masked Material::AlphaTest (VisBuffer ATEST HW queue + GBuf hint bit 2)
       BK2_CARPET           = 0x400, // near volumetric carpet slices under grass (grass_layers.glsl; packed in dispParams)
+      BK2_NO_SHADOW        = 0x800, // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
+      BK2_BUSH_OPT         = 0x1000,// undergrowth opts packed in BucketGpu::dispFadePacked (graphics/foliagebush.h)
       };
 
     struct BucketGpu final {
@@ -186,8 +188,8 @@ class DrawBuckets {
       float          sheen            = 0.f; // BK2_SHEEN: Charlie fabric sheen strength [0..1]
       float          dispScaleCm      = 0.f; // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
       float          dispMaxCm        = 0.f; // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation
-      uint32_t       dispParams       = 0;   // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16)
-      uint32_t       dispFadePacked   = 0;   // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16)
+      uint32_t       dispParams       = 0;   // BK2_DISPLACEMENT: center16 | (maxSubdiv << 16); BK2_CARPET: Grass::packCarpet
+      uint32_t       dispFadePacked   = 0;   // BK2_DISPLACEMENT: fadeStartCm16 | (fadeEndCm16 << 16); BK2_BUSH_OPT: FoliageBush::packOpt
       };
     static_assert(sizeof(BucketGpu)==176); // GPU array stride of Bucket in scene.glsl
 

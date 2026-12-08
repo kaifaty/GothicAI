@@ -1,5 +1,7 @@
 #pragma once
 
+#include "foliage_bush_test.h"
+
 // A part of material_texture_test.cpp, included inside its unnamed namespace after `require`, `textFile`, `source`
 // and `Fixture`.
 // graphics/foliagetree.h: the processor's copy of the rule of shader/materials/foliage_tree.glsl, the tree's wind
@@ -218,6 +220,7 @@ void foliageTreeFadeMaths() {
 void foliageTreeMaths() {
   crownLightMaths();
   hizOccluderRule();
+  foliageBushMaths();
   using namespace FoliageTree;
   using FoliageWind::Both;
   using FoliageWind::Params;
@@ -636,6 +639,7 @@ void twoSidedRecords(Tempest::Device& device, const Fixture& fixture, const char
   }
 
 void foliageTreeRecords(Tempest::Device& device, const Fixture& fixture) {
+  foliageBushRecords(device,fixture);
   twoSidedRecords(device,fixture);
   const auto record = [](std::string_view name, std::string_view foliage) {
     return "\"" + std::string(name) + R"(":{"albedo":"solid.dds","normal":"alpha.dds","orm":"alpha.dds","foliage":)" +

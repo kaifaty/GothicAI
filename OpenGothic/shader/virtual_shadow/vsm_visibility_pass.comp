@@ -65,6 +65,7 @@ Instance pullInstance(uint i) {
 
 const uint L_ClusterCut = 10;
 #include "materials/cluster_lod.glsl"
+#include "materials/foliage_bush.glsl"
 
 const uint L_ClusterShadowIndex = 12;
 const uint L_ClusterShadow      = 13;
@@ -288,8 +289,11 @@ bool pageHiZTest(ivec4 iaabb, float depthMax, const ivec3 at, const ivec2 sz) {
 bool isAlwaysDynamicCluster(const Cluster cluster) {
   if(cluster.instanceId == 0xFFFFFFFFu)
     return false;
-  const uint bFlags = bucket[cluster.bucketId].flags;
-  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+  const Bucket bx = bucket[cluster.bucketId];
+  if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+    return true;
+  // Distance-gated shadow_max_dist and actor-bent bushes depend on live camera/actor state: keep out of static VSM cache.
+  if(foliageOptHasDynamicShadow(bx.flags, bx.extraFlags, bx.foliage, bx.dispFadePacked))
     return true;
   if(cluster.pad0 != 0u)
     return true;
@@ -338,6 +342,12 @@ void runCluster(const uint clusterId, const uint mip) {
     return;
   if(cluster.instanceId == 0xFFFFFFFF)
     cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
+
+  if(cluster.instanceId!=0xFFFFFFFF) {
+    const Bucket optBx = bucket[cluster.bucketId];
+    if(foliageOptShadowCulled(optBx.extraFlags, optBx.dispFadePacked, cluster.sphere, scene.camPos))
+      return;
+    }
 
   uint level;
   if(!clusterLodVisible(clusterId, level))
@@ -443,6 +453,12 @@ void runClusterOmni(const uint clusterId) {
     return;
   if(cluster.instanceId == 0xFFFFFFFF)
     cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
+
+  if(cluster.instanceId!=0xFFFFFFFF) {
+    const Bucket optBx = bucket[cluster.bucketId];
+    if(foliageOptShadowCulled(optBx.extraFlags, optBx.dispFadePacked, cluster.sphere, scene.camPos))
+      return;
+    }
 
   uint level;
   if(!clusterLodVisible(clusterId, level))

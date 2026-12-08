@@ -649,7 +649,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
       clustersMem.markClusters(obj.clusterId);
       }
     }
-  if(type==DrawCommands::Static && FoliageTree::isTree(mat.foliage) &&
+  if(type==DrawCommands::Static && FoliageTree::isFading(mat.foliage) &&
      (!usePaged || !isVisBufferEligible(obj.type, mat, mat.isGhost, 0u))) {
     for(uint32_t i=0; i<obj.clusterCount; ++i)
       clustersMem.setHistoryStatic(obj.clusterId+i);
@@ -679,7 +679,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.strandWider    = 1;
     objectsStrand.insert(id);
     }
-  if(FoliageTree::isTree(mat.foliage) && FoliageWind::moves(FoliageWind::pack(mat.foliage,FoliageWind::enabled()))) {
+  if(FoliageTree::isFading(mat.foliage) &&
+     (FoliageWind::moves(FoliageWind::pack(mat.foliage,FoliageWind::enabled())) || FoliageBush::isBush(mat.foliage))) {
     obj.tree     = true;
     obj.treeFade = FoliageTree::fadeCode(FoliageTree::Fade());
     objectsTree.insert(id);
@@ -1253,7 +1254,6 @@ void VisualObjects::preFrameUpdateTrees() {
   const float px     = scene.foliageFade();
   const auto  wind   = FoliageWind::enabled();
   const bool  profiled = FrameProfile::enabled();
-  constexpr uint32_t treeAnchor = uint32_t(FoliageWind::AnchorTree) << 24;
 
   auto processRange = [&](size_t begin, size_t end, uint64_t& outSkipped, uint64_t& outComputed, uint64_t& outMismatch) {
     uint64_t skipped = 0, computed = 0, mismatch = 0;
@@ -1264,25 +1264,26 @@ void VisualObjects::preFrameUpdateTrees() {
       if(mesh==nullptr || obj.deformCount>0)
         continue; // a deformed mesh sets its sphere by its points
       const auto& mat = obj.bucketId->mat;
-      assert(FoliageTree::isTree(mat.foliage));
+      assert(FoliageTree::isFading(mat.foliage));
       const Vec3 at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
       const Vec3 up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
-      const float scale    = up.length();
-      const float distance = (at-camera).length();
-      const float reach    = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
+      const float    scale      = up.length();
+      const float    distance   = (at-camera).length();
+      const float    reach      = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
+      const uint32_t anchorBits = uint32_t(mat.foliage.anchor) << 24;
       if(obj.fadeReach==reach && obj.fadeScale==scale && obj.fadePx==px &&
          distance>=obj.fadeLo && distance<obj.fadeHi) {
         if(verify) {
-          const auto fade = FoliageTree::fadeBound(treeAnchor, reach, scale, distance, px);
+          const auto fade = FoliageTree::fadeBound(anchorBits, reach, scale, distance, px);
           if(FoliageTree::fadeCode(fade)!=obj.treeFade)
             ++mismatch;
           }
         ++skipped;
         continue;
         }
-      const auto fade = FoliageTree::fadeBound(treeAnchor, reach, scale, distance, px);
+      const auto fade = FoliageTree::fadeBound(anchorBits, reach, scale, distance, px);
       const auto code = FoliageTree::fadeCode(fade);
-      const auto iv   = FoliageFadeInterval::of(treeAnchor, reach, scale, px, distance);
+      const auto iv   = FoliageFadeInterval::of(anchorBits, reach, scale, px, distance);
       obj.fadeReach = reach;
       obj.fadeScale = scale;
       obj.fadePx    = px;

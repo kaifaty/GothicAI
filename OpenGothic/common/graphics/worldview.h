@@ -102,6 +102,7 @@ class WorldView {
     void setLampNearKnee(float knee) { sGlobal.setLampNearKnee(knee); }
     void setVsmLampSides(uint32_t sides) { sGlobal.setVsmLampSides(sides); }
     void setVsmStudy(uint32_t bits) { sGlobal.setVsmStudy(bits); }
+    void setFoliageActors(const Tempest::Vec4* actors, uint32_t count) { sGlobal.setFoliageActors(actors, count); }
     void setReflectionsFlags(bool probeSpecular, bool surfaceRefl) { sGlobal.setReflectionsFlags(probeSpecular, surfaceRefl); }
     void setSkinSss(bool enabled) { sGlobal.setSkinSss(enabled); }
     void setParallax(bool enabled, float scaleMul = 1.f) { sGlobal.setParallax(enabled, scaleMul); }
