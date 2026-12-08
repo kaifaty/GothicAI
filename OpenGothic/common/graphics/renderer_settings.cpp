@@ -378,6 +378,47 @@ void Renderer::setupSettings() {
     settings.giMethod = GiMethod::None;
     }
 
+  {
+    bool fromEnv = false;
+    settings.giAmbientHalfRes = GiAmbientHalfRes::envOrIniEnabled(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giAmbientHalfRes)) {
+      logged = int(settings.giAmbientHalfRes);
+      Log::i("render: gi ambient half res = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_AMBIENT_HALF_RES" : " by [INTERNAL] giAmbientHalfRes");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giAllocStride = GiOpt::envOrIniAllocStride(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giAllocStride)) {
+      logged = int(settings.giAllocStride);
+      Log::i("render: gi alloc stride = ", logged,
+             fromEnv ? " by OPENGOTHIC_GI_ALLOC_STRIDE" : " by [INTERNAL] giAllocStride");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giActiveDispatch = GiOpt::envOrIniActiveDispatch(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giActiveDispatch)) {
+      logged = int(settings.giActiveDispatch);
+      Log::i("render: gi active dispatch = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_ACTIVE_DISPATCH" : " by [INTERNAL] giActiveDispatch");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.giStableRelit = GiOpt::envOrIniStableRelit(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.giStableRelit)) {
+      logged = int(settings.giStableRelit);
+      Log::i("render: gi stable relit = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_GI_STABLE_RELIT" : " by [INTERNAL] giStableRelit");
+      }
+  }
+
   // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
   settings.tonemapMode   = Tonemap::Mode::Agx;
   settings.agxLookCustom = false;
@@ -531,6 +572,28 @@ void Renderer::setupSettings() {
     const bool  atOn  = VisBuffer::alphaTestVisBufferEnabled();
     Log::i("render: visbuffer alpha test = ", atOn ? "on" : "off",
            (envAt!=nullptr && *envAt!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST" : " by [INTERNAL] visBufferAlphaTest");
+  }
+  {
+    const char* envEr = std::getenv("OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT");
+    const bool  erOn  = VisBuffer::alphaTestEarlyRejectEnabled();
+    Log::i("render: visbuffer alpha test early reject = ", erOn ? "on" : "off",
+           (envEr!=nullptr && *envEr!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT" : " by [INTERNAL] visBufferAlphaTestEarlyReject");
+  }
+  {
+    const char* envSw   = std::getenv("OPENGOTHIC_VISBUFFER_ATEST_SW");
+    const char* envSwPx = std::getenv("OPENGOTHIC_VISBUFFER_ATEST_SW_PX");
+    const bool  swOn    = VisBuffer::alphaTestSwEnabled();
+    const float swPx    = VisBuffer::effectiveAlphaTestSwThresholdPx();
+    Log::i("render: visbuffer alpha test sw = ", swOn ? "on" : "off",
+           (envSw!=nullptr && *envSw!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST_SW" : " by [INTERNAL] visBufferAlphaTestSw",
+           " (thresholdPx=", swPx,
+           (envSwPx!=nullptr && *envSwPx!='\0') ? " by OPENGOTHIC_VISBUFFER_ATEST_SW_PX)" : " by [INTERNAL] visBufferAlphaTestSwPx)");
+  }
+  {
+    const char* envFol = std::getenv("OPENGOTHIC_VIS_FOLIAGE_BIN");
+    const bool  folOn  = VisBuffer::foliageBinEnabled();
+    Log::i("render: visbuffer foliage bin = ", folOn ? "on" : "off",
+           (envFol!=nullptr && *envFol!='\0') ? " by OPENGOTHIC_VIS_FOLIAGE_BIN" : " by [INTERNAL] visFoliageBin");
   }
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins

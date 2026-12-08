@@ -29,6 +29,8 @@
 #include "rendergraph.h"
 #include "visbuffer.h"
 #include "vsmcache.h"
+#include "giambienthalfres.h"
+#include "giopt.h"
 
 class Camera;
 
@@ -181,6 +183,8 @@ class Renderer final {
     void prepareFog       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareIrradiance(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareGi        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& wview);
+    bool canUseHalfResGiAmbient() const;
+    void prepareGiAmbientHalf(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void readGiStats      (uint8_t fId);
     void prepareExposure  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     bool eyeActive() const;
@@ -303,6 +307,10 @@ class Renderer final {
       uint64_t       windPeriod         = 6000;
 
       GiMethod       giMethod           = GiMethod::None;
+      bool           giAmbientHalfRes   = true; // [INTERNAL] giAmbientHalfRes=0|1, OPENGOTHIC_GI_AMBIENT_HALF_RES wins
+      uint32_t       giAllocStride      = 2;    // [INTERNAL] giAllocStride=1|2, OPENGOTHIC_GI_ALLOC_STRIDE wins
+      bool           giActiveDispatch   = true; // [INTERNAL] giActiveDispatch=0|1, OPENGOTHIC_GI_ACTIVE_DISPATCH wins
+      bool           giStableRelit      = true; // [INTERNAL] giStableRelit=0|1, OPENGOTHIC_GI_STABLE_RELIT wins
       bool           aaEnabled          = false;
       bool           taaEnabled         = false;
       float          taaSharpness       = 0.75f; // RCAS after the resolve, 0..1
@@ -559,6 +567,7 @@ class Renderer final {
       Tempest::StorageBuffer    voteTable, hashTable, freeList, newList, voteTiles;
       Tempest::StorageBuffer    requests;           // the age histogram and the requests of probes at hits
       Tempest::StorageBuffer    probes;
+      Tempest::StorageBuffer    activeProbes;       // indirect dispatch headers + compacted active probe IDs
       Tempest::StorageImage     probesGBuffDiff;
       Tempest::StorageImage     probesGBuffNorm;
       Tempest::StorageImage     probesGBuffRayT;
@@ -575,6 +584,11 @@ class Renderer final {
       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
       Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
       bool                      statsWritten[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+      Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+      Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+      Tempest::StorageImage     halfNormal;    // R32U half-res: selected representative pixel raw packed gbufNormal
+      bool                      halfPreparedThisFrame = false;
       } gi;
 
     EyeAdaptation             eye; // the eye's adaptation under GI (renderer_eye.cpp)

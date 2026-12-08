@@ -35,6 +35,8 @@ class ArchetypeSpec:
     neck_depth_gain: float                   # +Z neck depth
     trapezius_lift_cm: float                 # monotonic diagonal trapezius crest peaking at neck base
     supraclavicular_fill_cm: float           # subtle forward fill behind collarbone
+    nape_back_cm: float = 0.0                # backward (-Z) nape fill to meet occiput cleanly without rear hollow
+    upper_back_flatten_cm: float = 0.0       # forward (+Z) kyphosis correction on upper thoracic back / C7 hump
 
 
 ARCHETYPES: dict[str, ArchetypeSpec] = {
@@ -49,10 +51,12 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
         thigh_gain=0.11,
         calf_gain=0.09,
         chest_depth_gain=0.0,
-        neck_width_gain=0.0,
-        neck_depth_gain=0.04,
-        trapezius_lift_cm=0.25,
-        supraclavicular_fill_cm=0.20,
+        neck_width_gain=0.14,
+        neck_depth_gain=0.16,
+        trapezius_lift_cm=0.45,
+        supraclavicular_fill_cm=0.45,
+        nape_back_cm=1.0,
+        upper_back_flatten_cm=3.2,
     ),
     "gothic_male_standard": ArchetypeSpec(
         name="gothic_male_standard",
@@ -266,19 +270,41 @@ def apply_archetype_sculpt(
         wx = 1.0 - _smoothstep(x, 15.0, 22.0)
         disp[m_chest, 2] += (co0[m_chest, 2] - chest_z0) * (spec.chest_depth_gain * wy * wx)
 
-    # 3. Masculine Neck Thickness
+    # 2b. Upper-back / C7 kyphosis flattening (fades smoothly 146 -> 158.5 so spine-to-nape curve stays monotonic)
+    if spec.upper_back_flatten_cm > 0.0:
+        m_uback = (co0[:, 1] >= 120.0) & (co0[:, 1] <= 159.0) & (np.abs(co0[:, 0]) <= 22.0)
+        if np.any(m_uback):
+            yb = co0[m_uback, 1]
+            xb = np.abs(co0[m_uback, 0])
+            zb = co0[m_uback, 2]
+            wy_b = _smoothstep(yb, 120.0, 136.0) * (1.0 - _smoothstep(yb, 146.0, 158.5))
+            wx_b = 1.0 - _smoothstep(xb, 11.0, 22.0)
+            # Only pull back-facing upper thoracic / scapula surface (behind Chest joint Z) forward (+Z)
+            wz_b = _smoothstep(chest_z0 - zb, 2.0, 8.0)
+            disp[m_uback, 2] += spec.upper_back_flatten_cm * wy_b * wx_b * wz_b
+
+    # 3. Masculine Neck Thickness & Upper-Nape Occiput Transition (strictly non-overlapping with upper_back_flatten)
     p_n1, p_n2 = J("Neck1"), J("Neck2")
-    m_neck = (co0[:, 1] >= 146.5) & (co0[:, 1] <= 164.0) & (np.abs(co0[:, 0]) <= 9.5)
+    m_neck = (co0[:, 1] >= 146.0) & (co0[:, 1] <= 167.5) & (np.abs(co0[:, 0]) <= 10.2)
     if np.any(m_neck):
         y = co0[m_neck, 1]
         x = co0[m_neck, 0]
-        alpha_n = np.clip((y - p_n1[1]) / max(p_n2[1] - p_n1[1], 1e-6), 0.0, 1.4)
+        z = co0[m_neck, 2]
+        alpha_n = np.clip((y - p_n1[1]) / max(p_n2[1] - p_n1[1], 1e-6), 0.0, 1.5)
         zc = p_n1[2] + alpha_n * (p_n2[2] - p_n1[2])
-        wy = _smoothstep(y, 146.5, 151.5) * (1.0 - _smoothstep(y, 160.5, 164.0))
-        wx = 1.0 - _smoothstep(np.abs(x), 6.5, 9.5)
+        wy = _smoothstep(y, 146.0, 151.0) * (1.0 - _smoothstep(y, 163.5, 167.5))
+        wx = 1.0 - _smoothstep(np.abs(x), 7.2, 10.2)
         w = wy * wx
+        dz_rel = z - zc
         disp[m_neck, 0] += x * (spec.neck_width_gain * w)
-        disp[m_neck, 2] += (co0[m_neck, 2] - zc) * (spec.neck_depth_gain * w)
+        # Apply neck_depth_gain to front/throat (+Z) only; rear nape (-Z) gets a gentle flare ONLY at Y >= 158.5
+        # under the occiput so it never collides with upper_back_flatten or forms a mid-neck lump!
+        w_front_depth = np.where(dz_rel < 0.0, 0.0, w)
+        disp[m_neck, 2] += dz_rel * (spec.neck_depth_gain * w_front_depth)
+        if spec.nape_back_cm > 0.0:
+            wy_rear = _smoothstep(y, 158.5, 163.5) * (1.0 - _smoothstep(y, 165.5, 168.5))
+            w_back = _smoothstep(-dz_rel, 0.0, 3.0) * (1.0 - _smoothstep(-dz_rel, 6.0, 8.5))
+            disp[m_neck, 2] -= spec.nape_back_cm * (wy_rear * wx) * w_back
 
     # 4. Monotonic Diagonal Trapezius & Supraclavicular Slope (peaks at neck base |x|=5.8..7.2 cm -> 0 at acromion)
     m_trap = (co0[:, 1] >= 142.0) & (co0[:, 1] <= 158.0) & (np.abs(co0[:, 0]) >= 3.0) & (np.abs(co0[:, 0]) <= 18.0)
@@ -394,6 +420,74 @@ def fit_garment_torso_depth(
         "adjusted": float(mask.sum()),
         "chest_depth_before_cm": round(depth_before, 2),
         "chest_depth_after_cm": round(depth_after, 2),
+    }
+
+
+def fit_garment_shoulder_drape(
+    outfit_co: np.ndarray,
+    body_co: np.ndarray,
+    clearance_cm: float = 0.90,
+) -> tuple[np.ndarray, dict[str, float]]:
+    """Lift flat-clipped upper shoulder/collar fabric cleanly over the diagonal trapezius ridge.
+
+    When a Tripo tunic neckline is clipped horizontally near Y ~ 151 cm, the bare trapezius ridge
+    (|X| = 9..17 cm, Y = 152..156 cm) pokes above the shoulder seam like bony fins. Smoothly lifting
+    the upper shoulder band onto `body_top_Y(|X|) + clearance_cm` restores a natural draped neckline
+    while keeping the front chest V-lacing (|X| < 8.5 cm) and sleeves untouched.
+    """
+    out = np.asarray(outfit_co, dtype=np.float64).copy()
+    body = np.asarray(body_co, dtype=np.float64)
+    if len(out) < 100 or len(body) < 100:
+        return out.astype(np.float32), {"lifted": 0.0}
+
+    x_grid = np.linspace(0.0, 19.5, 40)
+    b_top = np.full(len(x_grid), np.nan)
+    g_top = np.full(len(x_grid), np.nan)
+    for i, xc in enumerate(x_grid):
+        mb = (np.abs(np.abs(body[:, 0]) - xc) <= 0.8) & (body[:, 1] >= 138.0) & (body[:, 1] <= 156.5)
+        mg = (np.abs(np.abs(out[:, 0]) - xc) <= 0.8) & (out[:, 1] >= 138.0) & (out[:, 1] <= 160.0)
+        if mb.sum() >= 6 and mg.sum() >= 6:
+            b_top[i] = float(np.percentile(body[mb, 1], 99.0))
+            g_top[i] = float(np.percentile(out[mg, 1], 99.0))
+
+    valid = (~np.isnan(b_top)) & (~np.isnan(g_top))
+    if valid.sum() < 4:
+        return out.astype(np.float32), {"lifted": 0.0}
+
+    b_s = np.interp(x_grid, x_grid[valid], b_top[valid])
+    g_s = np.interp(x_grid, x_grid[valid], g_top[valid])
+    # Smooth the shoulder profile so collar transitions continuously from center back to outer deltoid
+    kern = np.array([0.1, 0.2, 0.4, 0.2, 0.1], dtype=np.float64)
+    b_s = np.convolve(np.pad(b_s, 2, mode="edge"), kern, mode="valid")
+    g_s = np.convolve(np.pad(g_s, 2, mode="edge"), kern, mode="valid")
+    # Cap back-center collar height to the trapezius shoulder height at |X|=9.5 so it forms a clean crew-back neckline
+    back_cap = float(np.interp(9.5, x_grid, b_s)) + clearance_cm
+    target_y = np.minimum(b_s + clearance_cm, back_cap)
+    deficit_g = np.clip(target_y - g_s, 0.0, 7.5)
+    if float(deficit_g.max()) < 0.15:
+        return out.astype(np.float32), {"lifted": 0.0, "max_lift_cm": 0.0}
+
+    ax_all = np.abs(out[:, 0])
+    y_all = out[:, 1]
+    z_all = out[:, 2]
+    # Front (Z > 0): keep the V-neck chest opening (|X| < 8.6) untouched;
+    # Back (Z <= 0): lift continuously across |X| = 0..19 so there is no square cutout on the nape!
+    w_outer = 1.0 - _smoothstep(ax_all, 17.5, 20.5)
+    w_front_x = _smoothstep(ax_all, 8.4, 11.2)
+    is_back = 1.0 - _smoothstep(z_all, -2.5, 2.0)
+    w_x = np.maximum(w_front_x, is_back) * w_outer
+    w_y = _smoothstep(y_all, 139.0, 149.5)
+    w_z = 1.0 - 0.35 * _smoothstep(z_all, 4.0, 10.0)
+    w = w_x * w_y * w_z
+    mask = w > 1e-4
+    if not np.any(mask):
+        return out.astype(np.float32), {"lifted": 0.0, "max_lift_cm": 0.0}
+
+    lift = np.interp(ax_all[mask], x_grid, deficit_g) * w[mask]
+    out[mask, 1] += lift
+    return out.astype(np.float32), {
+        "lifted": float(mask.sum()),
+        "max_lift_cm": round(float(lift.max()), 2),
     }
 
 
