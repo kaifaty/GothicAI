@@ -52,38 +52,71 @@ float skinFeatureMask(vec3 albedo, bool ownMaterial) {
   return bright * warm * peach;
   }
 
-// Dual-lobe sebum/micro-skin GGX specular (F0 = 0.028).
+// Multi-scatter dermal occlusion (Jimenez 2016 / UE5 Skin): red wavelengths bounce deeper inside skin
+// folds (clavicles, neck creases, fingers, eyelids) than blue, preventing muddy grey ambient shadows.
+vec3 skinMultiScatterAo(float ao) {
+  const float a = clamp(ao, 0.0, 1.0);
+  return vec3(pow(a, 0.78), pow(a, 1.08), pow(a, 1.42));
+  }
+
+// Per-pixel skin biology encoding in unused `gbufOrm.b` (backwards-compatible with legacy `orm.b == 0`):
+//   orm.b <  0.02 -> default neutral skin (sssMask = 1.0, backscatter = 1.0)
+//   orm.b >= 0.02 -> explicit per-pixel biology:
+//                    0.04 = dense beard/stubble/dirt (suppresses red wrap & glossy sebum)
+//                    0.50 = normal thick body/cheek skin (full SSS, restrained backscatter)
+//                    1.00 = thin translucent features (ears, nostrils, finger webs -> stronger backlit glow)
+float skinSssMask(vec3 albedo, float ormB, bool ownMaterial) {
+  const float baseMask = skinFeatureMask(albedo, ownMaterial);
+  if(!ownMaterial || ormB < 0.02)
+    return baseMask;
+  return baseMask * smoothstep(0.04, 0.35, ormB);
+  }
+
+float skinBackscatterScale(float ormB, bool ownMaterial) {
+  if(!ownMaterial || ormB < 0.02)
+    return 1.0;
+  return mix(0.25, 1.35, smoothstep(0.35, 0.95, ormB));
+  }
+
+// Dual-lobe sebum/micro-skin GGX specular (F0 = 0.028) + cavity occlusion & subtle vellus peach-fuzz rim.
 // Keep the primary lobe satin-matte on weathered custom skin so angled sun never flashes white ridges on creases,
 // and broad/gentle on 156-vertex legacy heads without normal/ORM maps.
-vec3 skinSpecular(vec3 albedo, vec3 normal, vec3 view, vec3 lightDir, float ormRoughness, bool ownMaterial) {
+vec3 skinSpecular(vec3 albedo, vec3 normal, vec3 view, vec3 lightDir, float ormRoughness, float ormAo, float ormB, bool ownMaterial) {
   const float r1    = ownMaterial ? clamp(ormRoughness, 0.34, 0.82) : 0.56;
   const float r2    = clamp(r1 * 1.65, 0.60, 0.94);
-  const float scale = (ownMaterial ? 0.72 : 0.24) * skinFeatureMask(albedo, ownMaterial);
+  const float mask  = skinSssMask(albedo, ormB, ownMaterial);
+  const float cav   = ownMaterial ? mix(0.35, 1.0, clamp(ormAo, 0.0, 1.0)) : 1.0;
+  const float scale = (ownMaterial ? 0.72 : 0.24) * mask * cav;
   if(scale<=0.0)
     return vec3(0.0);
-  const vec3 s1 = materialSpecular(normal, view, lightDir, vec3(SkinF0), r1);
-  const vec3 s2 = materialSpecular(normal, view, lightDir, vec3(SkinF0), r2);
-  return (0.55 * s1 + 0.45 * s2) * scale;
+  const vec3  s1     = materialSpecular(normal, view, lightDir, vec3(SkinF0), r1);
+  const vec3  s2     = materialSpecular(normal, view, lightDir, vec3(SkinF0), r2);
+  const float noV    = max(dot(normal, view), 0.0);
+  const float vellus = ownMaterial ? pow(1.0 - noV, 4.0) * 0.055 * mask * cav : 0.0;
+  return (0.55 * s1 + 0.45 * s2) * scale + vec3(1.0, 0.94, 0.88) * (vellus * Fd_Lambert);
   }
 
 // Complete direct-light skin response per unit of shadowed irradiance (`lightColor * shadowOnly`).
-vec3 skinDirectRadiance(vec3 albedo, vec3 normal, vec3 view, vec3 lightDir, float ormRoughness, bool ownMaterial) {
+vec3 skinDirectRadiance(vec3 albedo, vec3 normal, vec3 view, vec3 lightDir, float ormRoughness, float ormAo, float ormB, bool ownMaterial) {
   const float noL   = dot(normal, lightDir);
-  const float mask  = skinFeatureMask(albedo, ownMaterial);
-  const vec3  wrap  = mix(vec3(max(noL, 0.0)), skinDiffuseWrap(noL) + skinBackscatter(normal, view, lightDir, noL), mask);
+  const float mask  = skinSssMask(albedo, ormB, ownMaterial);
+  const float bsMul = skinBackscatterScale(ormB, ownMaterial);
+  const vec3  wrap  = mix(vec3(max(noL, 0.0)), skinDiffuseWrap(noL) + skinBackscatter(normal, view, lightDir, noL) * bsMul, mask);
   const vec3  diff  = albedo * Fd_Lambert * wrap;
-  const vec3  spec  = skinSpecular(albedo, normal, view, lightDir, ormRoughness, ownMaterial) * max(noL, 0.0);
+  const vec3  spec  = skinSpecular(albedo, normal, view, lightDir, ormRoughness, ormAo, ormB, ownMaterial) * max(noL, 0.0);
   return diff + spec;
   }
 
-// Environment Fresnel satin sheen for skin in ambient/GI probe passes (never runs mirror RT SurfaceRefl).
-vec3 skinEnvSpecular(vec3 albedo, vec3 envLight, vec3 normal, vec3 view, float ormRoughness, bool ownMaterial) {
+// Environment Fresnel satin sheen + subtle vellus rim for skin in ambient/GI passes (never runs mirror RT SurfaceRefl).
+vec3 skinEnvSpecular(vec3 albedo, vec3 envLight, vec3 normal, vec3 view, float ormRoughness, float ormB, bool ownMaterial) {
   const float r     = ownMaterial ? clamp(ormRoughness, 0.38, 0.82) : 0.62;
-  const float scale = (ownMaterial ? 0.46 : 0.16) * skinFeatureMask(albedo, ownMaterial);
+  const float mask  = skinSssMask(albedo, ormB, ownMaterial);
+  const float scale = (ownMaterial ? 0.46 : 0.16) * mask;
   if(scale<=0.0)
     return vec3(0.0);
-  const float noV = max(dot(normal, view), 0.0);
-  return envLight * materialEnvBrdf(vec3(SkinF0), r, noV) * scale;
+  const float noV    = max(dot(normal, view), 0.0);
+  const float vellus = ownMaterial ? pow(1.0 - noV, 4.0) * 0.045 * mask : 0.0;
+  return envLight * (materialEnvBrdf(vec3(SkinF0), r, noV) * scale + vec3(1.0, 0.94, 0.88) * vellus);
   }
 
 #endif
