@@ -212,6 +212,7 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
 #endif
 
   defaults->set("INTERNAL",     "giContactAo", 1); // graphics/contactao.h
+  defaults->set("INTERNAL",     "giAmbientHalfRes", 1); // graphics/giambienthalfres.h: half-res GI probe gather + bilateral upsample
   defaults->set("INTERNAL",     "crownLight", 1); // graphics/crownlight.h
   defaults->set("INTERNAL",     "hizSkipCrowns", 1); // graphics/hizoccluders.h
   defaults->set("INTERNAL",     "hizPrecise", 1);

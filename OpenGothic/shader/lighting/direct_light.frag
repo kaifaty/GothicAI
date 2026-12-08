@@ -398,7 +398,7 @@ void main(void) {
     const vec4  pos        = worldPos(d);
     const vec3  view       = normalize(scene.camPos - pos.xyz/pos.w);
     const float shadowOnly = light / skinTerm;
-    luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, orm.g, orm.a>0.5) * (scene.sunColor * shadowOnly);
+    luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, orm.g, orm.a>0.5 ? orm.r : 1.0, orm.a>0.5 ? orm.b : 0.0, orm.a>0.5) * (scene.sunColor * shadowOnly);
     } else
   if(orm.a>0.5 && light>0.0) {
     const vec4 pos = worldPos(d);
@@ -409,7 +409,7 @@ void main(void) {
       luminance = eyeBrdf(linear, normal, view, scene.sunDir, orm.g) * illuminance; else
     if(isGBufCloth(diff.a))
       luminance = clothBrdf(linear, normal, view, scene.sunDir, orm.rgb, clothDecodeSheen(orm.a)) * illuminance; else
-      luminance = materialBrdf(linear, normal, view, scene.sunDir, orm.rgb) * illuminance;
+      luminance = materialBrdf(linear, normal, view, scene.sunDir, isGBufSkin(diff.a) ? vec3(orm.r, orm.g, 0.0) : orm.rgb) * illuminance;
     }
   if(isHair && (scene.viewFlags & VF_HAIR_DEBUG)!=0u)
     luminance = vec3(0);
@@ -421,7 +421,7 @@ void main(void) {
     const vec4  pos        = worldPos(d);
     const vec3  view       = normalize(scene.camPos - pos.xyz/pos.w);
     const float shadowOnly = light / skinTerm;
-    luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, 0.40, false) * (scene.sunColor * shadowOnly);
+    luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, 0.40, 1.0, 0.0, false) * (scene.sunColor * shadowOnly);
     }
   luminance += linear * scene.sunColor * (lightThrough*Fd_Lambert) * FoliageThroughTint;
 #endif

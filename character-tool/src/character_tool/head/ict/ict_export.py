@@ -314,6 +314,9 @@ def main():
     rest_skin_only = '--rest-skin-only' in argv
     if rest_skin_only:
         argv.remove('--rest-skin-only')
+    soma_neck = '--soma-neck' in argv
+    if soma_neck:
+        argv.remove('--soma-neck')
     fit_dir, bake_dir, content_root = [os.path.abspath(os.path.expanduser(x)) for x in argv[:3]]
 
     ict = ict_io.load_ict_mesh(ict_dir)
@@ -515,45 +518,53 @@ def main():
     _pt = _pt[_pt[:, 1] < g_min[0] + 5.0]
 
     # Exact 2-point oblique plane:
-    #  - Rear anchor = HUM_HEAD_PONY's actual rear nape corner (fwd ~ -5.68, up ~ +2.29) -> ZERO rear neck shelf!
-    #  - Front anchor = 0.85 cm below this character's fitted chin -> 100% intact chin & jawline!
+    #  - Legacy mode (HUM_HEAD_PONY): rear anchor at HUM_HEAD_PONY nape, front 1.30 cm below chin + 9 cm tuck.
+    #  - SOMA-X mode (--soma-neck): clean planar cut 3.20 cm below chin (-0.40 slope across bare mid-neck
+    #    column below the entire beard/stubble zone, strictly above SOMA-X trapezius) and NO narrow legacy neck tuck,
+    #    so soma_head_stitch joins 1-to-1 along a smooth bare-skin ring without ever deleting jaw/beard triangles!
     rear_pt = _pt[np.argmin(_pt[:, 0])]
     lm_all = np.asarray(ict['vi']['idx_to_landmark_verts'], dtype=np.int32)
     chin_exp = to_export(V_m[lm_all[8]])
     chin_up = float(-chin_exp[0] * 100.0)
     chin_fwd = float(-chin_exp[1] * 100.0)
-    front_up = min(float(_pt[:, 1].min()) - 0.2, chin_up - 1.30)
-    CUT_B = (front_up - float(rear_pt[1])) / max(chin_fwd - float(rear_pt[0]), 4.0)
-    CUT_B = float(np.clip(CUT_B, -0.44, -0.22))
-    CUT_A = float(rear_pt[1]) - CUT_B * float(rear_pt[0])
+    if soma_neck:
+        front_up = chin_up - 3.20
+        CUT_B = -0.40
+        CUT_A = front_up - CUT_B * chin_fwd
+    else:
+        front_up = min(float(_pt[:, 1].min()) - 0.2, chin_up - 1.30)
+        CUT_B = (front_up - float(rear_pt[1])) / max(chin_fwd - float(rear_pt[0]), 4.0)
+        CUT_B = float(np.clip(CUT_B, -0.44, -0.22))
+        CUT_A = float(rear_pt[1]) - CUT_B * float(rear_pt[0])
 
     # Smoothly tuck the bottom 3.5 cm rim above the oblique cut plane slightly inward into Gothic's
-    # body neck cylinder (exclude HUM_HEAD_PONY's rear ponytail vertices z < -5 cm!) so profile has ZERO ledge!
-    g_neck = G[(G[:, 0] < g_min[0] + 4.0) & (G[:, 2] > -5.0)]
-    g_neck_fwd_ctr = float(0.5 * (g_neck[:, 2].min() + g_neck[:, 2].max())) - 1.2
-    g_neck_rad_x = min(float(0.5 * (g_neck[:, 1].max() - g_neck[:, 1].min())) * 0.88, 4.7)
-    g_neck_rad_y = min(float(0.5 * (g_neck[:, 2].max() - g_neck[:, 2].min())) * 0.85, 5.2)
-    up_cm = -V_exp[:skin_end, 0] * 100.0
-    fwd_cm = -V_exp[:skin_end, 1] * 100.0
-    acr_cm = V_exp[:skin_end, 2] * 100.0
-    # Height above the oblique cut plane (cm)
-    h_above_cut = up_cm - (CUT_A + CUT_B * fwd_cm)
-    t_neck = np.clip((3.6 - h_above_cut) / 3.6, 0.0, 1.0) ** 1.6
-    # Never pull the front chin/jaw (fwd > chin_fwd - 2.5 cm) inward — only neck sides & rear nape!
-    jaw_guard = np.clip((chin_fwd - 2.2 - fwd_cm) / 3.2, 0.0, 1.0)
-    t_tuck = t_neck * jaw_guard
-    if t_tuck.max() > 0:
-        dfwd = fwd_cm - g_neck_fwd_ctr
-        dacr = acr_cm - 0.5 * (g_min[1] + g_max[1])
-        r_ell = np.hypot(dacr / max(g_neck_rad_x, 3.5), dfwd / max(g_neck_rad_y, 3.8))
-        shrink = np.where(r_ell > 1.0, 1.0 / np.maximum(r_ell, 1e-6), 1.0)
-        f_pull = 1.0 - t_tuck * (1.0 - shrink)
-        fwd_new = g_neck_fwd_ctr + dfwd * f_pull
-        acr_new = 0.5 * (g_min[1] + g_max[1]) + dacr * f_pull
-        V_exp[:skin_end, 1] = -fwd_new / 100.0
-        V_exp[:skin_end, 2] = acr_new / 100.0
+    # legacy body neck cylinder ONLY in legacy mode (skipped under --soma-neck to preserve full neck width!).
+    if not soma_neck:
+        g_neck = G[(G[:, 0] < g_min[0] + 4.0) & (G[:, 2] > -5.0)]
+        g_neck_fwd_ctr = float(0.5 * (g_neck[:, 2].min() + g_neck[:, 2].max())) - 1.2
+        g_neck_rad_x = min(float(0.5 * (g_neck[:, 1].max() - g_neck[:, 1].min())) * 0.88, 4.7)
+        g_neck_rad_y = min(float(0.5 * (g_neck[:, 2].max() - g_neck[:, 2].min())) * 0.85, 5.2)
+        up_cm = -V_exp[:skin_end, 0] * 100.0
+        fwd_cm = -V_exp[:skin_end, 1] * 100.0
+        acr_cm = V_exp[:skin_end, 2] * 100.0
+        # Height above the oblique cut plane (cm)
+        h_above_cut = up_cm - (CUT_A + CUT_B * fwd_cm)
+        t_neck = np.clip((3.6 - h_above_cut) / 3.6, 0.0, 1.0) ** 1.6
+        # Never pull the front chin/jaw (fwd > chin_fwd - 2.5 cm) inward — only neck sides & rear nape!
+        jaw_guard = np.clip((chin_fwd - 2.2 - fwd_cm) / 3.2, 0.0, 1.0)
+        t_tuck = t_neck * jaw_guard
+        if t_tuck.max() > 0:
+            dfwd = fwd_cm - g_neck_fwd_ctr
+            dacr = acr_cm - 0.5 * (g_min[1] + g_max[1])
+            r_ell = np.hypot(dacr / max(g_neck_rad_x, 3.5), dfwd / max(g_neck_rad_y, 3.8))
+            shrink = np.where(r_ell > 1.0, 1.0 / np.maximum(r_ell, 1e-6), 1.0)
+            f_pull = 1.0 - t_tuck * (1.0 - shrink)
+            fwd_new = g_neck_fwd_ctr + dfwd * f_pull
+            acr_new = 0.5 * (g_min[1] + g_max[1]) + dacr * f_pull
+            V_exp[:skin_end, 1] = -fwd_new / 100.0
+            V_exp[:skin_end, 2] = acr_new / 100.0
     CUT_C = top + CUT_B * nose + (CUT_A + CUT_B * g_max[2] - (g_max[0] - top_offset)) / (100.0 * S)
-    print(f'ICT_EXPORT CUT: up = {CUT_A:.2f} {CUT_B:+.3f}*fwd cm (rear={rear_pt[0]:.1f},{rear_pt[1]:.1f} chin={chin_fwd:.1f},{chin_up:.1f})', flush=True)
+    print(f'ICT_EXPORT CUT ({"soma-neck" if soma_neck else "legacy"}): up = {CUT_A:.2f} {CUT_B:+.3f}*fwd cm (rear={rear_pt[0]:.1f},{rear_pt[1]:.1f} chin={chin_fwd:.1f},{chin_up:.1f})', flush=True)
 
     # Save exact final head.glb rest-pose skin vertices (after rest_eye, eyelid guard, AND t_tuck!) back in
     # canonical metres so ALL hair, nape, and facial-hair grooms grow strictly on the final exported head mesh

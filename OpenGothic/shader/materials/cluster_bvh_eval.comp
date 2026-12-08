@@ -605,7 +605,15 @@ void evalOneCluster(const uint pagedInstIdx,
                                   (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
       const Bucket bDisp = bucket[clBucketId];
       if((bDisp.extraFlags & BK2_ALPHA_TEST) != 0u) {
-        if((bDisp.flags & BK_TWO_SIDED) != 0u) {
+        const vec2 atPxSize = abs(clAabb.zw - clAabb.xy) * scene.screenRes;
+        const bool useSwAt = ((push.flags & 128u) != 0u) && (push.atSwThresholdPx > 0.0) &&
+                             (clDepthMin > 0.0) &&
+                             (max(atPxSize.x, atPxSize.y) <= min(push.atSwThresholdPx, 3072.0));
+        if(useSwAt) {
+          const uint swAtIdx = atomicAdd(visDrawIndirect[51], 1u);
+          visIndexLists[visCap * 6u + swAtIdx] = visSlot;
+          atomicMax(visDrawIndirect[48], min(swAtIdx + 1u, push.maxGroupsX));
+          } else if((bDisp.flags & BK_TWO_SIDED) != 0u) {
           const uint at2Idx = atomicAdd(visDrawIndirect[41], 1u);
           visIndexLists[visCap * 5u + at2Idx] = visSlot;
           const uint at2Cnt = at2Idx + 1u;

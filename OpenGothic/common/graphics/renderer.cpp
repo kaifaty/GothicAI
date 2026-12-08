@@ -171,7 +171,8 @@ void Renderer::onWorldChanged() {
   camHistory.hasCur    = false;
   treeHistory.valid   = false;
   boughHiZDiag.valid  = false;
-  gi.resetHistory      = true;
+  gi.resetHistory          = true;
+  gi.halfPreparedThisFrame = false;
   vsm.cacheCtrl.invalidate();
   vsm.omniCtrl.invalidate();
   vsm.staticPageInit   = false;
@@ -482,6 +483,11 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   ssao     = decltype(ssao)();
   epipolar = decltype(epipolar)();
   vsm      = decltype(vsm)();
+  gi.halfPreparedThisFrame = false;
+  Resources::recycle(std::move(gi.halfDiffSky));
+  Resources::recycle(std::move(gi.halfFolCrown));
+  Resources::recycle(std::move(gi.halfDepth));
+  Resources::recycle(std::move(gi.halfNormal));
 
   // volumetric sky
   sky.occlusionLut = StorageImage();
@@ -1021,9 +1027,10 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   prepareFog (cmd, wview);
   prepareClouds(cmd, wview);
   prepareGi  (cmd, fId, wview);
+  prepareGiAmbientHalf(cmd, wview);
   prepareSurfels(cmd, wview);
     }
-  frameGraph.recordPass("LightingPrep", ResSky | ResDepth | ResShadows, ResClouds | ResGI);
+  frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds | ResGI);
 
   if(grassStudy!=GrassContact::None) {
     // Capture the shader's classes directly, before any exposure, fog or antialiasing.

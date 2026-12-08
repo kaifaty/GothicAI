@@ -23,14 +23,22 @@ from .. import dds, fit
 from .soma_archetype import (
     apply_archetype_sculpt,
     build_arm_anchors,
+    fit_garment_shoulder_drape,
     fit_garment_torso_depth,
     get_archetype,
     normalize_arm_points,
     reparent_neck2_twist,
 )
+from .soma_garment_fit import fit_garment_to_body
 from .soma_head_stitch import stitch_head_and_soma_body
 from .soma_pose_audit import audit_and_tuck_poses, write_pose_audit
+from .soma_skin_textures import (
+    build_realistic_body_skin,
+    make_detail_normal_skin,
+    rasterize_skin_zones,
+)
 from .soma_skin_transfer import fold_top4_weights, refine_garment_weights, smooth_neck_twist_weights
+from .verify_garment import verify_garment, write_garment_verify
 
 FLOOR = fit.FLOOR  # 99.95 cm
 F_MIRROR = np.diag([-1.0, 1.0, 1.0])
@@ -141,16 +149,8 @@ def _make_detail_normal_cloth(size: int = 512) -> np.ndarray:
 
 
 def _make_detail_normal_skin(size: int = 512) -> np.ndarray:
-    """Generate seamless tileable micro-pore & fine skin-grain detail normal map (Vulkan -Y)."""
-    rng = np.random.default_rng(1337)
-    n1 = gaussian_filter(rng.standard_normal((size, size)).astype(np.float32), sigma=1.1, mode="wrap")
-    n2 = gaussian_filter(rng.standard_normal((size, size)).astype(np.float32), sigma=2.8, mode="wrap")
-    h = 0.65 * n1 / max(float(n1.std()), 1e-5) + 0.35 * n2 / max(float(n2.std()), 1e-5)
-    gx = (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.28
-    gy = (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.28
-    n = np.stack([-gx, gy, np.ones_like(h)], axis=-1)
-    n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
-    return n.astype(np.float32)
+    """Backward-compatible wrapper returning concave-pore + Langer-line detail normal map (Vulkan -Y)."""
+    return make_detail_normal_skin(size=size)
 
 
 def _sample_head_neck_linear(head_skin_path: Path) -> np.ndarray:
@@ -182,6 +182,8 @@ def export_hero(
     auto_tuck: bool = True,
     head_glb_path: Path | None = None,
     head_glb_out: Path | None = None,
+    garment_fit: str = "auto",
+    garment_layer: str = "leather",
 ) -> None:
     arch = get_archetype(archetype_name)
     if build_scale is None:
@@ -283,11 +285,31 @@ def export_hero(
 
     outfit_ji_src = outfit_d.get("joint_indices_raw", outfit_d["joint_indices"])
     outfit_jw_src = outfit_d.get("joint_weights_raw", outfit_d["joint_weights"])
+    full_body_co = fitted["verts_outfit"]
+    body_tris = fitted["triangles"] if "triangles" in fitted else None
+    met_path = run_dir / "bake" / "outfit_metallic.png"
     if arch.name != "none":
-        outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
-        full_body_co = fitted["verts_outfit"]
-        outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)
-        print(f"[garment-tailor] {json.dumps(tailor_stats)}")
+        if garment_fit == "auto":
+            pre_path = run_dir / "fitted_soma_pre_sculpt.npz"
+            pre_body = np.load(pre_path, allow_pickle=True)["verts_outfit"] if pre_path.is_file() else None
+            co_in = outfit_d["co"] if pre_body is not None else apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)[0]
+            outfit_co_sculpted, fit_stats = fit_garment_to_body(
+                co_in,
+                outfit_d["tri_v"],
+                full_body_co,
+                body_tris=body_tris,
+                body_src_co=pre_body,
+                layer=garment_layer,
+                tri_l=outfit_d["tri_l"],
+                uv=outfit_d["uv"],
+                metallic_path=met_path if met_path.is_file() else None,
+            )
+            print(f"[garment-fit] {json.dumps(fit_stats)}")
+        else:
+            outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
+            outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)
+            outfit_co_sculpted, drape_stats = fit_garment_shoulder_drape(outfit_co_sculpted, full_body_co)
+            print(f"[garment-tailor] {json.dumps({**tailor_stats, **drape_stats})}")
     else:
         outfit_co_sculpted = outfit_d["co"].copy()
     outfit_j4, outfit_w4, garment_stats = refine_garment_weights(
@@ -328,6 +350,26 @@ def export_hero(
         auto_tuck=auto_tuck,
     )
     write_pose_audit(pose_audit, run_dir / "pose_audit.json")
+    np.savez_compressed(
+        run_dir / "outfit_fitted.npz",
+        co=outfit_co_sculpted.astype(np.float32),
+        garment_fit=np.array(garment_fit),
+        garment_layer=np.array(garment_layer),
+        archetype=np.array(arch.name),
+    )
+    garment_verdict = verify_garment(
+        outfit_d["co"],
+        outfit_co_sculpted,
+        outfit_d["tri_v"],
+        full_body_co,
+        body_tris=body_tris,
+        pose_audit=pose_audit,
+        tri_l=outfit_d["tri_l"],
+        uv=outfit_d["uv"],
+        metallic_path=met_path if met_path.is_file() else None,
+    )
+    write_garment_verify(garment_verdict, run_dir / "garment_verify.json")
+    print(f"[garment-verify] passed={garment_verdict['passed']} {json.dumps(garment_verdict['metrics'])}")
     print(
         f"[pose-audit] tucked={pose_audit['tucked_verts']} verts (max {pose_audit['max_tuck_mm']} mm) | "
         + ", ".join(
@@ -339,12 +381,13 @@ def export_hero(
     # Compute head socket frame early so AAA head-to-body neck stitching shares the exact same bind matrix
     soma_head_pos = rig_bind[sidx["Head"]][:3, 3]
     gothic_head_pos = G("BIP01 HEAD")[:3, 3]
-    # Center hero-head-v2's anatomical neck opening cleanly over SOMA-X's upper neck axis (no forward thrust)
-    head_dy = float(159.6 * sc[1] - 161.2 - 1.5)
-    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 1.6)], dtype=np.float64)
+    # Seat hero-head-v2 at natural MPFB height (~185.7 cm total, chin ~158.4 cm) centered over SOMA-X neck
+    head_dy = float(159.6 * sc[1] - 161.2 - 3.4)
+    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 1.0)], dtype=np.float64)
     m_head_sock_g = G("BIP01 HEAD").copy()
     m_head_sock_g[:3, 3] += head_shift
 
+    skin_zone_mesh = (skin_d["co"], skin_d["tri_v"], skin_d["tri_l"], skin_d["uv"], skin_j4, skin_w4)
     skin_pre_gothic = False
     skin_locked_normals: dict[int, np.ndarray] | None = None
     skin_co_for_write = skin_co_audited
@@ -798,27 +841,28 @@ def export_hero(
     if skip_dds and all(p.is_file() for p in dds_files):
         print("[dds] Reusing existing 4K DDS maps (--skip-dds)")
     else:
-        # 1. Skin maps (linear neck color matched to hero-head-v2!)
-        skin_alb = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float64) / 255.0
-        if head_skin_path is not None and head_skin_path.is_file():
-            target_lin = _sample_head_neck_linear(head_skin_path)
-            skin_lin = _to_lin(skin_alb)
-            sluma = 0.2126 * skin_alb[..., 0] + 0.7152 * skin_alb[..., 1] + 0.0722 * skin_alb[..., 2]
-            smask = (sluma > 0.25) & (skin_alb[..., 0] > skin_alb[..., 1] + 0.03) & (skin_alb[..., 1] > skin_alb[..., 2] + 0.02)
-            if smask.sum() > 500:
-                cur_lin = np.median(skin_lin[smask], axis=0)
-                gain = np.clip(target_lin / np.maximum(cur_lin, 1e-4), 0.55, 1.65)
-                eff_gain = 1.0 + 0.85 * (gain - 1.0)
-                skin_alb = _to_srgb(skin_lin * eff_gain)
-                print(f"[skin-match] Body skin gain (linear) = {eff_gain.round(3)}")
-
-        skin_nrm = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
-        skin_rgh = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
-        skin_rgh = np.clip(skin_rgh * 0.55 + 0.30, 0.38, 0.72)
-        skin_rgh = _toksvig_roughness(skin_nrm, skin_rgh, sigma=1.1)
-        skin_ao = np.asarray(Image.open(bake_dir / "skin_ao.png").convert("L"), dtype=np.float32) / 255.0
-        skin_ao = np.clip(1.0 - 0.55 * (1.0 - skin_ao), 0.35, 1.0)
-        skin_orm = np.stack([skin_ao, skin_rgh, np.zeros_like(skin_ao)], axis=-1)
+        # 1. Skin maps: anatomically zoned 4K realistic skin (de-lit Tripo + exact head-rim color/roughness
+        #    match + concave pores/Langer normal + zoned ORM.b skin biology for OpenGothic skin_brdf.glsl)
+        skin_alb_raw = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float32) / 255.0
+        skin_nrm_raw = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
+        skin_rgh_raw = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
+        skin_ao_raw = np.asarray(Image.open(bake_dir / "skin_ao.png").convert("L"), dtype=np.float32) / 255.0
+        zones_512 = rasterize_skin_zones(
+            *skin_zone_mesh,
+            joint_names,
+            bt_soma_raw,
+            grid_size=512,
+        )
+        skin_alb, skin_nrm, skin_orm, skin_stats = build_realistic_body_skin(
+            skin_alb_raw,
+            skin_nrm_raw,
+            skin_rgh_raw,
+            skin_ao_raw,
+            zones_512=zones_512,
+            head_skin_path=head_skin_path,
+            head_glb_path=head_glb_path,
+        )
+        print(f"[skin-pbr] {json.dumps(skin_stats)}")
 
         print("[dds] Writing 4K skin DDS maps...")
         dds.write_dds(mat_dir / "body_albedo.dds", np.clip(skin_alb, 0.0, 1.0))
@@ -858,7 +902,7 @@ def export_hero(
             "detail_normal": {
                 "texture": "own-hero-soma/skin_detail_normal.dds",
                 "scale": 16.0,
-                "strength": 0.20,
+                "strength": 0.24,
             },
         },
         "OWN_HERO_OUTFIT_V9.TGA": {
@@ -900,6 +944,10 @@ def main() -> None:
                     help="Optional head.glb to stitch 1-to-1 onto SOMA-X neck with shared normals & DQS skinning")
     ap.add_argument("--head-glb-out", type=Path, default=None,
                     help="Destination path for the skinned/normal-matched head.glb (default: <out>/characters/hero/head.glb)")
+    ap.add_argument("--garment-fit", choices=("auto", "legacy"), default="auto",
+                    help="Garment fitting mode: auto (cage warp + SDF + rigid lock) or legacy heuristics")
+    ap.add_argument("--garment-layer", choices=("cloth", "leather", "armor"), default="leather",
+                    help="KCD2-style garment clearance profile for --garment-fit auto (default: leather)")
     args = ap.parse_args()
     export_hero(
         args.run, args.mdh, args.orig_mdm, args.head_skin, args.out, args.variant,
@@ -909,6 +957,8 @@ def main() -> None:
         auto_tuck=not args.no_auto_tuck,
         head_glb_path=args.head_glb,
         head_glb_out=args.head_glb_out,
+        garment_fit=args.garment_fit,
+        garment_layer=args.garment_layer,
     )
 
 

@@ -672,6 +672,67 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
     }
   }
 
+bool Renderer::canUseHalfResGiAmbient() const {
+  if(!GiAmbientHalfRes::isEnabled(settings.giAmbientHalfRes))
+    return false;
+  if(settings.giMethod!=GiMethod::Probes || !settings.zCloudShadowScale || settings.pathTraceEnabled)
+    return false;
+  if(zbuffer.isEmpty() || zbuffer.w()<2 || zbuffer.h()<2)
+    return false;
+  if(activeGbufDiffuse().isEmpty() || activeGbufNormal().isEmpty())
+    return false;
+  if(hasActiveOrm() && activeGbufOrm().isEmpty())
+    return false;
+  if(gi.hashTable.isEmpty() || gi.probes.isEmpty() || gi.probesLighting.isEmpty())
+    return false;
+  if(!Resources::device().properties().hasStorageFormat(Tempest::TextureFormat::R32F))
+    return false;
+  const bool wetOrm = hasSynthesizedOrm();
+  const auto& halfPso  = wetOrm ? shaders.probeAmbientHalfWet  : shaders.probeAmbientHalf;
+  const auto& applyPso = wetOrm ? shaders.probeAmbientApplyWet : shaders.probeAmbientApply;
+  return !halfPso.isEmpty() && !applyPso.isEmpty();
+  }
+
+void Renderer::prepareGiAmbientHalf(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+  gi.halfPreparedThisFrame = false;
+  if(!canUseHalfResGiAmbient())
+    return;
+
+  const Size halfSize((zbuffer.w()+1)/2, (zbuffer.h()+1)/2);
+  const bool useOrm = hasActiveOrm();
+  const bool wetOrm = hasSynthesizedOrm();
+
+  auto& halfDiffSky = usesImage2d(gi.halfDiffSky, TextureFormat::RGBA16F, halfSize);
+  auto& halfDepth   = usesImage2d(gi.halfDepth,   TextureFormat::R32F,    halfSize);
+  auto& halfNormal  = usesImage2d(gi.halfNormal,  TextureFormat::R32U,    halfSize);
+  if(useOrm) {
+    usesImage2d(gi.halfFolCrown, TextureFormat::RGBA16F, halfSize);
+    } else if(!gi.halfFolCrown.isEmpty()) {
+    Resources::recycle(std::move(gi.halfFolCrown));
+    }
+
+  const auto& scene = wview.sceneGlobals();
+  cmd.setFramebuffer({});
+  cmd.setDebugMarker("GI-Ambient-Half");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
+  cmd.setBinding(2, activeGbufNormal(),  Sampler::nearest());
+  cmd.setBinding(3, zbuffer,             Sampler::nearest());
+  cmd.setBinding(4, gi.hashTable);
+  cmd.setBinding(5, gi.probes);
+  cmd.setBinding(6, gi.probesLighting,   Sampler::nearest());
+  cmd.setBinding(7, halfDiffSky);
+  cmd.setBinding(8, halfDepth);
+  cmd.setBinding(9, halfNormal);
+  if(useOrm) {
+    cmd.setBinding(10, activeGbufOrm(),  Sampler::nearest());
+    cmd.setBinding(11, gi.halfFolCrown);
+    }
+  cmd.setPipeline(wetOrm ? shaders.probeAmbientHalfWet : shaders.probeAmbientHalf);
+  cmd.dispatchThreads(halfSize);
+  gi.halfPreparedThisFrame = true;
+  }
+
 void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint8_t fId) {
   if(wview.sceneGlobals().rtScene.tlas.isEmpty())
     return;
@@ -873,10 +934,24 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
       cmd.setBinding(3, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge)); else
       cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest());
     cmd.setBinding(4, zbuffer,       Sampler::nearest());
-    cmd.setBinding(5, gi.hashTable);
-    cmd.setBinding(6, gi.probes);
-    cmd.setBinding(7, gi.probesLighting, Sampler::nearest());
-    cmd.setPipeline(wetOrm ? shaders.probeAmbientWet : shaders.probeAmbient);
+    const Size halfSize((zbuffer.w()+1)/2, (zbuffer.h()+1)/2);
+    const bool useHalf = gi.halfPreparedThisFrame && canUseHalfResGiAmbient() &&
+                         gi.halfDiffSky.size()==halfSize;
+    if(useHalf) {
+      cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+      if(useOrm) {
+        cmd.setBinding(8, gi.halfFolCrown,   Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(9, gi.probesLighting, Sampler::nearest());
+        }
+      cmd.setPipeline(wetOrm ? shaders.probeAmbientApplyWet : shaders.probeAmbientApply);
+      } else {
+      cmd.setBinding(5, gi.hashTable);
+      cmd.setBinding(6, gi.probes);
+      cmd.setBinding(7, gi.probesLighting, Sampler::nearest());
+      cmd.setPipeline(wetOrm ? shaders.probeAmbientWet : shaders.probeAmbient);
+      }
     }
   else if(settings.zCloudShadowScale) {
     cmd.setBinding(3, sky.irradianceLut);

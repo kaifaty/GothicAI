@@ -207,8 +207,9 @@ float grassOwnLayers(Bucket material, vec3 pos, vec3 normal, vec3 dpdx, vec3 dpd
   const bool trackOff = (grassPartsOff(scene.grassRing.w) & GrassPartTrack)!=0u;
   const bool track = (material.flags & BK_TRACK)!=0u && !trackOff;
   const float otherK = verge ? (track ? material.fringeBottom1 : 0.0) : (trackOff ? 0.0 : material.fringeBottom0);
+  const uint  carpetPacked = (material.extraFlags & BK2_CARPET)!=0u ? material.dispParams : 0u;
   return grassLayers(material.flags, material.fringeTex, material.fringeScale, material.fringeTop0, material.fringeTop1,
-                     material.fringeTex + (verge ? 3u : 2u), otherK, pos, normal, dpdx, dpdy, layer, strip);
+                     material.fringeTex + (verge ? 3u : 2u), otherK, carpetPacked, pos, normal, dpdx, dpdy, layer, strip);
   }
 
 void grassOwnGround(Bucket material, float sward, GrassLayer layer, float strip, vec2 uv, vec2 duvdx, vec2 duvdy,
