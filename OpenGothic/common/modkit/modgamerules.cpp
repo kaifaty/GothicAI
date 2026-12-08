@@ -4,6 +4,7 @@
 #include "game/serialize.h"
 #include "graphics/mesh/lipsync.h"
 #include "resources.h"
+#include "world/benchhooks.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -132,49 +133,8 @@ void ModGameRules::initDefaults() {
   idToSymbol[kPlayerSymbolId] = heroSym;
   symbolToId["PC_HERO"]       = kPlayerSymbolId;
 
-  // Baseline Action-RPG guild traits (0 = None, 1..7 = Humanoid factions, 8..15 = Monsters).
-  traits = GuildTraits{};
-  traits.none        = GuildNone;
-  traits.publicGuild = GuildNone;
-  traits.flags.assign(GuildRecord::count, 0);
-  for(size_t i = 0; i < 8; ++i)
-    traits.flags[i] = GuildTraits::Human | GuildTraits::SinkingBody;
-  for(size_t i = 8; i < GuildRecord::count; ++i)
-    traits.flags[i] = GuildTraits::Monster;
-
-  // Sensible humanoid locomotion & combat reach defaults for all guild slots.
-  guilds = GuildRecord{};
-  for(uint32_t i = 0; i < GuildRecord::count; ++i) {
-    guilds.water_depth_knee[i]    = 70;
-    guilds.water_depth_chest[i]   = 120;
-    guilds.jumpup_height[i]       = 200;
-    guilds.swim_time[i]           = 10000;
-    guilds.dive_time[i]           = 30000;
-    guilds.step_height[i]         = 60;
-    guilds.jumplow_height[i]      = 110;
-    guilds.jumpmid_height[i]      = 170;
-    guilds.slide_angle[i]         = 60;
-    guilds.slide_angle2[i]        = 5;
-    guilds.disable_autoroll[i]    = 0;
-    guilds.surface_align[i]       = 0;
-    guilds.climb_heading_angle[i] = 50;
-    guilds.climb_horiz_angle[i]   = 50;
-    guilds.climb_ground_angle[i]  = 50;
-    guilds.fight_range_base[i]    = 60;
-    guilds.fight_range_fist[i]    = 50;
-    guilds.fight_range_g[i]       = 100;
-    guilds.fight_range_1hs[i]     = 70;
-    guilds.fight_range_1ha[i]     = 70;
-    guilds.fight_range_2hs[i]     = 100;
-    guilds.fight_range_2ha[i]     = 100;
-    guilds.falldown_height[i]     = 500;
-    guilds.falldown_damage[i]     = 10;
-    guilds.blood_disabled[i]      = 0;
-    guilds.blood_max_distance[i]  = 500;
-    guilds.blood_amount[i]        = 10;
-    guilds.blood_flow[i]          = 0;
-    guilds.turn_speed[i]          = 150;
-    }
+  // Baseline Action-RPG guild traits, physics values & attitudes.
+  guildTable.rebuild(nullptr);
 
   fNorm  = makeFocus(800.f,  300.f, 350.f, 60.f);
   fMelee = makeFocus(1000.f, 200.f, 250.f, 65.f);
@@ -184,6 +144,11 @@ void ModGameRules::initDefaults() {
   perRanges = PerDist{};
   for(auto& r : perRanges.range)
     r = 1500;
+  }
+
+void ModGameRules::setContentRegistry(const ContentRegistry* reg) {
+  registry = reg;
+  guildTable.rebuild((registry != nullptr && registry->hasGuildRules()) ? &registry->guildRules() : nullptr);
   }
 
 std::string ModGameRules::normalizeSymbol(std::string_view name) const {
@@ -198,7 +163,7 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
   rec->id                           = int32_t(instance);
   rec->name[0]                      = (instance == kPlayerSymbolId) ? "Hero" : "Adventurer";
   rec->guild                        = 1;
-  rec->level                        = 1;
+  rec->level                        = (instance == kPlayerSymbolId && registry != nullptr && registry->rules().progression.allowLevelZero) ? 0 : 1;
   rec->attribute[ATR_HITPOINTS]     = 100;
   rec->attribute[ATR_HITPOINTSMAX]  = 100;
   rec->attribute[ATR_MANA]          = 50;
@@ -313,6 +278,10 @@ auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
 
 size_t ModGameRules::goldItemId() const {
   if(registry != nullptr) {
+    if(!registry->rules().trade.currencyItem.empty()) {
+      if(auto id = registry->runtimeIdOfItem(registry->rules().trade.currencyItem))
+        return size_t(*id);
+      }
     if(auto id = registry->runtimeIdOfItem("base_gothic:itmi_gold"))
       return size_t(*id);
     }
@@ -320,6 +289,10 @@ size_t ModGameRules::goldItemId() const {
   }
 
 uint32_t ModGameRules::lockPickId() const {
+  if(registry != nullptr && !registry->rules().transfer.defaultLockpickItem.empty()) {
+    if(auto id = registry->runtimeIdOfItem(registry->rules().transfer.defaultLockpickItem))
+      return *id;
+    }
   return 0;
   }
 
@@ -527,20 +500,16 @@ ScriptFn ModGameRules::playerPercAssessMagic() { return ScriptFn{}; }
 const PerDist& ModGameRules::percRanges() const { return perRanges; }
 
 Attitude ModGameRules::personAttitude(const Npc& a, const Npc& b) const {
-  if(&a == &b)
-    return ATT_FRIENDLY;
-  const bool aMonster = traits.has(int32_t(a.guild()), GuildTraits::Monster);
-  const bool bMonster = traits.has(int32_t(b.guild()), GuildTraits::Monster);
-  if(aMonster != bMonster)
-    return ATT_HOSTILE;
-  return ATT_NEUTRAL;
+  return guildTable.personAttitude(a, b);
   }
 
 Attitude ModGameRules::guildAttitude(const Npc& a, const Npc& b) const {
-  return personAttitude(a, b);
+  return guildTable.guildAttitude(a, b);
   }
 
-bool ModGameRules::isFriendlyFire(const Npc&, const Npc&) const { return false; }
+bool ModGameRules::isFriendlyFire(const Npc& src, const Npc& dst) const {
+  return guildTable.isFriendlyFire(src, dst);
+  }
 
 static bool asciiContainsLower(std::string_view haystack, std::string_view needle) {
   if(needle.empty() || haystack.size() < needle.size())
@@ -574,7 +543,7 @@ bool ModGameRules::isGuildWolf(uint32_t guild) const {
   }
 
 bool ModGameRules::isHumanGuild(uint32_t guild) const {
-  return traits.has(int64_t(guild), GuildTraits::Human);
+  return guildTraits().has(int64_t(guild), GuildTraits::Human);
   }
 
 bool ModGameRules::isBanditGuild(uint32_t guild) const {
@@ -592,6 +561,14 @@ bool ModGameRules::isBanditGuild(uint32_t guild) const {
 
 std::string_view ModGameRules::guildName(uint32_t guild) const {
   if(registry != nullptr) {
+    const std::string_view facId = guildTable.guildFaction(guild);
+    if(!facId.empty()) {
+      if(const auto* fac = registry->findFaction(facId)) {
+        if(!fac->name.empty())
+          return fac->name;
+        }
+      return facId;
+      }
     for(const auto& [id, arch] : registry->npcs()) {
       if(arch.disabled || arch.guild != guild || arch.faction.empty())
         continue;
@@ -606,68 +583,63 @@ std::string_view ModGameRules::guildName(uint32_t guild) const {
   }
 
 DamageValue ModGameRules::damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell,
-                                      const Damage& spellDamage, CollideMask, int) {
-  int32_t raw = 0;
-  int32_t prot = 0;
-  if(isSpell) {
-    for(size_t i = 0; i < PROT_MAX; ++i)
-      raw += std::max(0, spellDamage.val[i] - other.protection(Protection(i)));
-    prot = other.protection(PROT_MAGIC);
-    } else if(bullet != nullptr) {
-    const int32_t atk = std::max(5, src.attribute(ATR_DEXTERITY));
-    prot = std::max(0, other.protection(PROT_POINT));
-    raw = std::max(5, atk - prot);
-    } else {
-    const int32_t atk = std::max(5, src.attribute(ATR_STRENGTH));
-    prot = std::max(0, other.protection(PROT_EDGE));
-    raw = std::max(5, atk - prot);
-    }
-  if(combatFormulaFn) {
-    CombatFormulaInput in;
-    in.attacker          = src.entityId();
-    in.attackerSymbol    = std::string(symbolName(src.instanceSymbol()));
-    in.victim            = other.entityId();
-    in.victimSymbol      = std::string(symbolName(other.instanceSymbol()));
-    in.kind              = isSpell ? "spell" : (bullet != nullptr ? "ranged" : "melee");
-    in.attackerStrength  = src.attribute(ATR_STRENGTH);
-    in.attackerDexterity = src.attribute(ATR_DEXTERITY);
-    in.victimProtection  = prot;
-    in.defaultDamage     = raw;
-    const auto res = combatFormulaFn(in);
-    if(res.handled)
-      return DamageValue(std::max(0, res.damage), res.critical);
-    }
-  return DamageValue(raw, false);
+                                      const Damage& spellDamage, CollideMask mask, int critRoll) {
+  return damageValueWithSpell(src, other, bullet, isSpell, spellDamage, mask, critRoll, -1);
   }
 
-float ModGameRules::meleeMultiplier(float, float, float, float, size_t) { return 1.f; }
+DamageValue ModGameRules::damageValueWithSpell(Npc& src, Npc& other, const Bullet* bullet, bool isSpell,
+                                               const Damage& spellDamage, CollideMask mask, int critRoll, int32_t spellId) {
+  const RulesDef& activeRules = (registry != nullptr) ? registry->rules() : defaultRules;
+  auto randFn = [this](uint32_t max, const Npc* actor) {
+    return const_cast<ModGameRules*>(this)->rand(max, actor);
+    };
+  const std::string_view srcSym = symbolName(src.instanceSymbol());
+  const std::string_view dstSym = symbolName(other.instanceSymbol());
+  return RpgDamageCalculator::damageValue(
+    activeRules, guildTraits(), randFn, src, other, bullet, isSpell, spellDamage,
+    mask, critRoll, spellId, combatFormulaFn, srcSym, dstSym,
+    Bench::isActive(), [](const char* msg) { Bench::note(msg); });
+  }
+
+float ModGameRules::meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) {
+  const RulesDef& activeRules = (registry != nullptr) ? registry->rules() : defaultRules;
+  return RpgDamageCalculator::meleeMultiplier(activeRules, speedCmS, typicalCmS, bladeFraction, surfaceAngleDeg, targetIndex);
+  }
 
 DamageValue ModGameRules::damageFall(Npc& npc, float speed) {
-  const float threshold = (registry != nullptr && registry->hasCustomRules())
-                            ? registry->rules().fallDamageThreshold
-                            : 1000.f;
-  if(speed <= threshold)
-    return DamageValue(0, false);
-  const int32_t dmg = std::max(0, int32_t((speed - threshold) * 0.08f) - npc.protection(PROT_FALL));
-  return DamageValue(dmg, false);
+  const RulesDef& activeRules = (registry != nullptr) ? registry->rules() : defaultRules;
+  return RpgDamageCalculator::damageFall(activeRules, guildTable.guildValuesPtr().get(), DynamicWorld::gravity, npc, speed);
   }
 
-int32_t ModGameRules::vanillaChance(int32_t hitChance, float) {
-  return std::clamp(hitChance, 0, 100);
+int32_t ModGameRules::vanillaChance(int32_t hitChance, float distance) {
+  const RulesDef& activeRules = (registry != nullptr) ? registry->rules() : defaultRules;
+  return RpgDamageCalculator::vanillaChance(activeRules, hitChance, distance);
   }
 
 Damage ModGameRules::rangeDamageValue(Npc& npc) {
-  Damage d{};
-  d[PROT_POINT] = std::max(5, npc.attribute(ATR_DEXTERITY));
-  return d;
+  const RulesDef& activeRules = (registry != nullptr) ? registry->rules() : defaultRules;
+  return RpgDamageCalculator::rangeDamageValue(activeRules, npc);
   }
 
-int32_t ModGameRules::damageTypeMask(Npc&) { return 1 << PROT_EDGE; }
+int32_t ModGameRules::damageTypeMask(Npc& npc) {
+  const RulesDef& activeRules = (registry != nullptr) ? registry->rules() : defaultRules;
+  if(activeRules.combatFormula.mode == "gothic2")
+    return RpgDamageCalculator::damageTypeMask(npc);
+  if(auto w = npc.inventory().activeWeapon())
+    return w->handle().damage_type;
+  return 1 << PROT_EDGE;
+  }
+
 const FightTactic& ModGameRules::fightAi(size_t tactic) {
   (void)defaultTactic;
   return GameHost::inst().fightAi(tactic);
   }
-float ModGameRules::attackFinishDistance() { return 160.f; }
+
+float ModGameRules::attackFinishDistance() {
+  return (registry != nullptr && registry->hasCustomRules())
+           ? registry->rules().combatFormula.attackFinishDistance
+           : 160.f;
+  }
 
 const SpellRecord& ModGameRules::spellDesc(int32_t spellId) {
   return spellRuntime.spellDesc(spellId, registry);
@@ -768,7 +740,10 @@ std::string ModGameRules::randomState(const Npc*) const {
 void ModGameRules::tick(uint64_t) {}
 int  ModGameRules::npcDamDiveTime() { return 30000; }
 float ModGameRules::tradeValueMultiplier() const {
-  return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().tradeMultiplier : 0.3f;
+  return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().trade.sellMultiplier : 0.3f;
+  }
+float ModGameRules::tradeBuyMultiplier() const {
+  return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().trade.buyMultiplier : 1.0f;
   }
 BodyState ModGameRules::schemeToBodystate(std::string_view) { return BS_MOBINTERACT; }
 int ModGameRules::playerHotKeyScreenMap(Npc& player) {

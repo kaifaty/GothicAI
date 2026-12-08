@@ -1,5 +1,6 @@
 #include "contentregistry.h"
 #include "game/rpgvocabulary.h"
+#include "world/records/guildrecord.h"
 
 #include <rapidjson/document.h>
 
@@ -1180,6 +1181,80 @@ bool applyMobPath(MobDef& mob, const std::vector<PathSeg>& segs, std::string_vie
   return false;
   }
 
+bool applyStringArrayField(std::vector<std::string>& vec, std::string_view op, const rapidjson::Value& val,
+                           std::string_view fullPath, std::string& error) {
+  return patchStringVectorPath(vec, {}, 0, op, val, fullPath, error);
+  }
+
+bool parseBracketArray(const rapidjson::Value& val, std::vector<LearnBracket>& out,
+                       std::string_view fullPath, std::string& error) {
+  if(!val.IsArray()) {
+    error = "Patch '" + std::string(fullPath) + "' must be an array";
+    return false;
+    }
+  std::vector<LearnBracket> next;
+  for(const auto& el : val.GetArray()) {
+    if(!el.IsObject()) {
+      error = "Learn bracket entry in '" + std::string(fullPath) + "' must be an object";
+      return false;
+      }
+    LearnBracket b;
+    if(auto u = el.FindMember("up_to"); u != el.MemberEnd() && !u->value.IsNull()) {
+      if(!u->value.IsInt()) {
+        error = "Learn bracket 'up_to' in '" + std::string(fullPath) + "' must be an integer";
+        return false;
+        }
+      b.upTo = u->value.GetInt();
+      }
+    if(auto c = el.FindMember("lp_cost"); c != el.MemberEnd()) {
+      if(!c->value.IsInt()) {
+        error = "Learn bracket 'lp_cost' in '" + std::string(fullPath) + "' must be an integer";
+        return false;
+        }
+      b.lpCost = std::max(0, c->value.GetInt());
+      }
+    next.push_back(b);
+    }
+  out = std::move(next);
+  return true;
+  }
+
+bool applyIntArrayField(std::vector<int32_t>& vec, std::string_view op, const rapidjson::Value& val,
+                        std::string_view fullPath, std::string& error) {
+  if(op == "array_add") {
+    int32_t v = 0;
+    if(!expectInt32(val, v, fullPath, error))
+      return false;
+    vec.push_back(v);
+    return true;
+    }
+  if(op == "array_remove") {
+    int32_t v = 0;
+    if(!expectInt32(val, v, fullPath, error))
+      return false;
+    vec.erase(std::remove(vec.begin(), vec.end(), v), vec.end());
+    return true;
+    }
+  if(op == "set" || op == "merge") {
+    if(!val.IsArray()) {
+      error = "Patch '" + std::string(fullPath) + "' must be an array";
+      return false;
+      }
+    std::vector<int32_t> next;
+    for(const auto& el : val.GetArray()) {
+      if(!el.IsInt()) {
+        error = "Array element in '" + std::string(fullPath) + "' must be int";
+        return false;
+        }
+      next.push_back(el.GetInt());
+      }
+    vec = std::move(next);
+    return true;
+    }
+  error = "Unsupported array op for '" + std::string(fullPath) + "'";
+  return false;
+  }
+
 bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::string_view op,
                     const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
   const std::string& k = segs[0].key;
@@ -1188,9 +1263,26 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
     if(k == "max_attrs")             return parseIntMap(val, rules.maxAttrs, op == "set", fullPath, error);
     if(k == "xp_base")               return expectInt32(val, rules.xpBase, fullPath, error);
     if(k == "xp_step")               return expectInt32(val, rules.xpStep, fullPath, error);
-    if(k == "lp_per_level")          return expectInt32(val, rules.lpPerLevel, fullPath, error);
-    if(k == "hp_per_level")          return expectInt32(val, rules.hpPerLevel, fullPath, error);
-    if(k == "trade_multiplier")      return expectFloat(val, rules.tradeMultiplier, fullPath, error);
+    if(k == "lp_per_level") {
+      int32_t v = 0;
+      if(!expectInt32(val, v, fullPath, error)) return false;
+      rules.lpPerLevel             = std::max(0, v);
+      rules.progression.lpPerLevel = rules.lpPerLevel;
+      return true;
+      }
+    if(k == "hp_per_level") {
+      int32_t v = 0;
+      if(!expectInt32(val, v, fullPath, error)) return false;
+      rules.hpPerLevel             = std::max(0, v);
+      rules.progression.hpPerLevel = rules.hpPerLevel;
+      return true;
+      }
+    if(k == "trade_multiplier") {
+      float v = 0.f;
+      if(!expectFloat(val, v, fullPath, error)) return false;
+      rules.syncTradeSellMultiplier(std::clamp(v, 0.01f, 10.f));
+      return true;
+      }
     if(k == "fall_damage_threshold") return expectFloat(val, rules.fallDamageThreshold, fullPath, error);
     if(k == "hud_preset")            return expectString(val, rules.hudPreset, fullPath, error);
     if(k == "combat_formula_hook")   return expectString(val, rules.combatFormulaHook, fullPath, error);
@@ -1245,7 +1337,487 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
     if(fk == "backstab") return expectBool(val, rules.combat.backstab, fullPath, error);
     if(fk == "charge")   return expectBool(val, rules.combat.charge, fullPath, error);
     }
+  if(k == "combat_formula" && segs.size() == 2 && !segs[1].index.has_value()) {
+    const std::string& fk = segs[1].key;
+    if(fk == "mode")                   return expectString(val, rules.combatFormula.mode, fullPath, error);
+    if(fk == "min_damage")             return expectInt32(val, rules.combatFormula.minDamage, fullPath, error);
+    if(fk == "non_crit_divisor") {
+      int32_t v = 1;
+      if(!expectInt32(val, v, fullPath, error)) return false;
+      rules.combatFormula.nonCritDivisor = std::max(1, v);
+      return true;
+      }
+    if(fk == "monsters_always_crit")   return expectBool(val, rules.combatFormula.monstersAlwaysCrit, fullPath, error);
+    if(fk == "use_talent_crit_roll")   return expectBool(val, rules.combatFormula.useTalentCritRoll, fullPath, error);
+    if(fk == "ranged_chance_min_dist") return expectFloat(val, rules.combatFormula.rangedChanceMinDist, fullPath, error);
+    if(fk == "ranged_chance_max_dist") return expectFloat(val, rules.combatFormula.rangedChanceMaxDist, fullPath, error);
+    if(fk == "max_magic_range")        return expectFloat(val, rules.combatFormula.maxMagicRange, fullPath, error);
+    if(fk == "melee_mult_min")         return expectFloat(val, rules.combatFormula.meleeMultMin, fullPath, error);
+    if(fk == "melee_mult_max")         return expectFloat(val, rules.combatFormula.meleeMultMax, fullPath, error);
+    if(fk == "melee_mult_cleave_decay")return expectFloat(val, rules.combatFormula.meleeMultCleaveDecay, fullPath, error);
+    if(fk == "attack_finish_distance") return expectFloat(val, rules.combatFormula.attackFinishDistance, fullPath, error);
+    if(fk == "default_fall_gravity")   return expectFloat(val, rules.combatFormula.defaultFallGravity, fullPath, error);
+    }
+  if(k == "progression") {
+    if(segs.size() == 2 && !segs[1].index.has_value()) {
+      const std::string& fk = segs[1].key;
+      if(fk == "mode")             return expectString(val, rules.progression.mode, fullPath, error);
+      if(fk == "allow_level_zero") return expectBool(val, rules.progression.allowLevelZero, fullPath, error);
+      if(fk == "xp_per_victory")   return expectInt32(val, rules.progression.xpPerVictory, fullPath, error);
+      if(fk == "xp_per_level_step")return expectInt32(val, rules.progression.xpPerLevelStep, fullPath, error);
+      if(fk == "lp_per_level") {
+        int32_t v = 0;
+        if(!expectInt32(val, v, fullPath, error)) return false;
+        rules.progression.lpPerLevel = std::max(0, v);
+        rules.lpPerLevel             = rules.progression.lpPerLevel;
+        return true;
+        }
+      if(fk == "hp_per_level") {
+        int32_t v = 0;
+        if(!expectInt32(val, v, fullPath, error)) return false;
+        rules.progression.hpPerLevel = std::max(0, v);
+        rules.hpPerLevel             = rules.progression.hpPerLevel;
+        return true;
+        }
+      if(fk == "level_up_sfx")               return expectString(val, rules.progression.levelUpSfx, fullPath, error);
+      if(fk == "fixed_talent_fallback_cost") return expectInt32(val, rules.progression.fixedTalentFallbackCost, fullPath, error);
+      if(fk == "combat_talent_learn_brackets")
+        return parseBracketArray(val, rules.progression.combatTalentLearnBrackets, fullPath, error);
+      }
+    if(segs.size() == 3 && !segs[1].index.has_value() && !segs[2].index.has_value()) {
+      if(segs[1].key == "attr_learn_brackets")
+        return parseBracketArray(val, rules.progression.attrLearnBrackets[segs[2].key], fullPath, error);
+      if(segs[1].key == "fixed_talent_costs")
+        return applyIntArrayField(rules.progression.fixedTalentCosts[segs[2].key], op, val, fullPath, error);
+      }
+    }
+  if(k == "trade" && segs.size() == 2 && !segs[1].index.has_value()) {
+    const std::string& fk = segs[1].key;
+    if(fk == "buy_multiplier") {
+      float v = 1.f;
+      if(!expectFloat(val, v, fullPath, error)) return false;
+      rules.trade.buyMultiplier = std::clamp(v, 0.0f, 10.f);
+      return true;
+      }
+    if(fk == "sell_multiplier") {
+      float v = 0.3f;
+      if(!expectFloat(val, v, fullPath, error)) return false;
+      rules.syncTradeSellMultiplier(std::clamp(v, 0.01f, 10.f));
+      return true;
+      }
+    if(fk == "currency_item")
+      return expectString(val, rules.trade.currencyItem, fullPath, error);
+    }
+  if(k == "crime") {
+    if(segs.size() == 2 && !segs[1].index.has_value()) {
+      const std::string& fk = segs[1].key;
+      if(fk == "crime_expire_days")                  return expectInt32(val, rules.crime.crimeExpireDays, fullPath, error);
+      if(fk == "bothered_by_weapon_ignore_friendly") return expectBool(val, rules.crime.botheredByWeaponIgnoreFriendly, fullPath, error);
+      if(fk == "witness_exempt_guilds") {
+        if(!applyIntArrayField(rules.crime.witnessExemptGuilds, op, val, fullPath, error))
+          return false;
+        rules.crime.hasWitnessExemptGuilds = true;
+        return true;
+        }
+      }
+    if(segs.size() == 3 && !segs[1].index.has_value() && !segs[2].index.has_value()) {
+      const std::string& sub = segs[1].key;
+      const std::string& fk  = segs[2].key;
+      if(sub == "perception_distances") {
+        if(fk == "dialog")             return expectFloat(val, rules.crime.perceptionDistances.dialog, fullPath, error);
+        if(fk == "height")             return expectFloat(val, rules.crime.perceptionDistances.height, fullPath, error);
+        if(fk == "indoor_height")      return expectFloat(val, rules.crime.perceptionDistances.indoorHeight, fullPath, error);
+        if(fk == "intermediate")       return expectFloat(val, rules.crime.perceptionDistances.intermediate, fullPath, error);
+        if(fk == "active_max")         return expectFloat(val, rules.crime.perceptionDistances.activeMax, fullPath, error);
+        if(fk == "monster_active_max") return expectFloat(val, rules.crime.perceptionDistances.monsterActiveMax, fullPath, error);
+        }
+      if(sub == "disguises") {
+        if(fk == "bandit_armors") {
+          if(!applyStringArrayField(rules.crime.disguises.banditArmors, op, val, fullPath, error))
+            return false;
+          rules.crime.disguises.hasBanditArmors = true;
+          return true;
+          }
+        if(fk == "pirate_armors") {
+          if(!applyStringArrayField(rules.crime.disguises.pirateArmors, op, val, fullPath, error))
+            return false;
+          rules.crime.disguises.hasPirateArmors = true;
+          return true;
+          }
+        if(fk == "ranger_armors") {
+          if(!applyStringArrayField(rules.crime.disguises.rangerArmors, op, val, fullPath, error))
+            return false;
+          rules.crime.disguises.hasRangerArmors = true;
+          return true;
+          }
+        }
+      if(sub == "empty_loot_thresholds") {
+        if(fk == "tier1_chance") return expectInt32(val, rules.crime.emptyLootThresholds.tier1Chance, fullPath, error);
+        if(fk == "tier2_chance") return expectInt32(val, rules.crime.emptyLootThresholds.tier2Chance, fullPath, error);
+        }
+      if(sub == "beliar_penalty") {
+        if(fk == "hp_num") return expectInt32(val, rules.crime.beliarPenalty.hpNum, fullPath, error);
+        if(fk == "hp_den") {
+          int32_t v = 5;
+          if(!expectInt32(val, v, fullPath, error)) return false;
+          rules.crime.beliarPenalty.hpDen = std::max(1, v);
+          return true;
+          }
+        if(fk == "min_hp") return expectInt32(val, rules.crime.beliarPenalty.minHp, fullPath, error);
+        if(fk == "vfx")    return expectString(val, rules.crime.beliarPenalty.vfx, fullPath, error);
+        }
+      }
+    if(segs.size() == 4 && !segs[1].index.has_value() && !segs[2].index.has_value() && !segs[3].index.has_value()) {
+      if(segs[1].key == "disguises" && segs[2].key == "guild_armors")
+        return applyStringArrayField(rules.crime.disguises.guildArmors[segs[3].key], op, val, fullPath, error);
+      if(segs[1].key == "jurisdictions") {
+        auto& jr = rules.crime.jurisdictions[segs[2].key];
+        if(segs[3].key == "guilds")    return applyIntArrayField(jr.guilds, op, val, fullPath, error);
+        if(segs[3].key == "npc_types") return applyStringArrayField(jr.npcTypes, op, val, fullPath, error);
+        }
+      }
+    }
+  if(k == "transfer") {
+    if(segs.size() == 2 && !segs[1].index.has_value()) {
+      const std::string& fk = segs[1].key;
+      if(fk == "item_given_y")          return expectInt32(val, rules.transfer.itemGivenY, fullPath, error);
+      if(fk == "item_taken_y")          return expectInt32(val, rules.transfer.itemTakenY, fullPath, error);
+      if(fk == "gold_given_y")          return expectInt32(val, rules.transfer.goldGivenY, fullPath, error);
+      if(fk == "gold_taken_y")          return expectInt32(val, rules.transfer.goldTakenY, fullPath, error);
+      if(fk == "default_lockpick_item") return expectString(val, rules.transfer.defaultLockpickItem, fullPath, error);
+      if(fk == "notice_keys" && val.IsObject()) {
+        if(op == "set")
+          rules.transfer.noticeKeys.clear();
+        for(auto m = val.MemberBegin(); m != val.MemberEnd(); ++m) {
+          if(!m->value.IsString()) {
+            error = "transfer.notice_keys entries must be strings";
+            return false;
+            }
+          rules.transfer.noticeKeys[std::string(m->name.GetString(), m->name.GetStringLength())] =
+            std::string(m->value.GetString(), m->value.GetStringLength());
+          }
+        return true;
+        }
+      }
+    if(segs.size() == 3 && !segs[1].index.has_value() && !segs[2].index.has_value() && segs[1].key == "notice_keys")
+      return expectString(val, rules.transfer.noticeKeys[segs[2].key], fullPath, error);
+    }
   error = "Unsupported rules patch field '" + std::string(fullPath) + "'";
+  return false;
+  }
+
+GuildDef* findMutableGuildByTarget(GuildRulesConfig& cfg, std::string_view target) {
+  if(target.empty())
+    return nullptr;
+  std::string_view local = target;
+  if(local.starts_with("base_gothic:"))
+    local.remove_prefix(std::string_view("base_gothic:").size());
+  else if(local.starts_with("gothic:"))
+    local.remove_prefix(std::string_view("gothic:").size());
+  bool allDigits = !local.empty();
+  for(char c : local) {
+    if(c < '0' || c > '9') {
+      allDigits = false;
+      break;
+      }
+    }
+  if(allDigits) {
+    int32_t gid = 0;
+    for(char c : local)
+      gid = gid * 10 + (c - '0');
+    for(auto& g : cfg.guilds) {
+      if(g.id == gid)
+        return &g;
+      }
+    return nullptr;
+    }
+  auto eqIgnoreCase = [](std::string_view a, std::string_view b) noexcept {
+    if(a.size() != b.size())
+      return false;
+    for(size_t i = 0; i < a.size(); ++i) {
+      if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+        return false;
+      }
+    return true;
+    };
+  for(auto& g : cfg.guilds) {
+    if(!g.symbol.empty() && eqIgnoreCase(g.symbol, local))
+      return &g;
+    }
+  return nullptr;
+  }
+
+bool resolveGuildIdArg(const GuildRulesConfig& cfg, const rapidjson::Value& val, int32_t& outId,
+                       std::string_view ctxLabel, std::string& error) {
+  if(val.IsInt()) {
+    outId = val.GetInt();
+    return true;
+    }
+  if(val.IsString()) {
+    const std::string_view s(val.GetString(), val.GetStringLength());
+    if(const auto* g = findMutableGuildByTarget(const_cast<GuildRulesConfig&>(cfg), s)) {
+      outId = g->id;
+      return true;
+      }
+    }
+  error = "Invalid guild id/symbol in '" + std::string(ctxLabel) + "'";
+  return false;
+  }
+
+bool applyGuildConfigPath(GuildConfigDef& gc, const std::vector<PathSeg>& segs,
+                          const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
+  size_t idx = 0;
+  if(segs.size() >= 2 && segs[0].key == "guild_config")
+    idx = 1;
+  if(idx + 1 != segs.size() || segs[idx].index.has_value()) {
+    error = "Unsupported guild_config patch field '" + std::string(fullPath) + "'";
+    return false;
+    }
+  const std::string& fk = segs[idx].key;
+  if(fk == "guild_count") {
+    int32_t next = 0;
+    if(!expectInt32(val, next, fullPath, error))
+      return false;
+    if(next < 1 || next > int32_t(GuildRecord::count)) {
+      error = "Patch '" + std::string(fullPath) + "' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+      return false;
+      }
+    gc.guildCount = next;
+    return true;
+    }
+  if(fk == "table_size") {
+    int32_t next = 0;
+    if(!expectInt32(val, next, fullPath, error))
+      return false;
+    if(next < 1 || next > int32_t(GuildRecord::count)) {
+      error = "Patch '" + std::string(fullPath) + "' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+      return false;
+      }
+    gc.tableSize = next;
+    return true;
+    }
+  if(fk == "none_guild")       return expectInt32(val, gc.noneGuild, fullPath, error);
+  if(fk == "public_guild")     return expectInt32(val, gc.publicGuild, fullPath, error);
+  if(fk == "human_guild")      return expectInt32(val, gc.humanGuild, fullPath, error);
+  if(fk == "human_separator")  return expectInt32(val, gc.humanSeparator, fullPath, error);
+  if(fk == "orc_separator")    return expectInt32(val, gc.orcSeparator, fullPath, error);
+  if(fk == "beyond_flags") {
+    if(val.IsInt()) {
+      gc.beyondFlags = val.GetInt();
+      return true;
+      }
+    if(val.IsArray()) {
+      int32_t mask = 0;
+      for(const auto& el : val.GetArray()) {
+        if(!el.IsString()) {
+          error = "Patch '" + std::string(fullPath) + "' array elements must be trait strings";
+          return false;
+          }
+        const std::string_view s(el.GetString(), el.GetStringLength());
+        if(s == "human")             mask |= (1 << 0);
+        else if(s == "orc")          mask |= (1 << 1);
+        else if(s == "monster")      mask |= (1 << 2);
+        else if(s == "undead")       mask |= (1 << 3);
+        else if(s == "sinking_body") mask |= (1 << 4);
+        else if(s == "dragon")       mask |= (1 << 5);
+        else {
+          error = "Unknown trait '" + std::string(s) + "' in '" + std::string(fullPath) + "'";
+          return false;
+          }
+        }
+      gc.beyondFlags = mask;
+      return true;
+      }
+    error = "Patch '" + std::string(fullPath) + "' must be int bitmask or array of trait strings";
+    return false;
+    }
+  if(fk == "default_attitude") return expectString(val, gc.defaultAttitude, fullPath, error);
+  error = "Unsupported guild_config patch field '" + std::string(fullPath) + "'";
+  return false;
+  }
+
+bool applyGuildDefPath(GuildDef& g, const std::vector<PathSeg>& segs, std::string_view op,
+                       const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
+  if(segs.size() == 1 && !segs[0].index.has_value()) {
+    const std::string& fk = segs[0].key;
+    if(fk == "symbol")             return expectString(val, g.symbol, fullPath, error);
+    if(fk == "faction")            return expectString(val, g.faction, fullPath, error);
+    if(fk == "jurisdiction")       return expectString(val, g.jurisdiction, fullPath, error);
+    if(fk == "is_tough_guy")       return expectBool(val, g.isToughGuy, fullPath, error);
+    if(fk == "calls_guards")       return expectBool(val, g.callsGuards, fullPath, error);
+    if(fk == "bothered_by_weapon") return expectBool(val, g.botheredByWeapon, fullPath, error);
+    if(fk == "traits")             return applyStringArrayField(g.traits, op, val, fullPath, error);
+    }
+  if(segs.size() == 2 && !segs[0].index.has_value() && !segs[1].index.has_value() && segs[0].key == "values") {
+    const std::string& fk = segs[1].key;
+    auto setInt = [&](int32_t& dst, uint32_t bit) -> bool {
+      if(!expectInt32(val, dst, fullPath, error))
+        return false;
+      g.hasValues = true;
+      g.valuesFieldMask |= (uint64_t(1) << bit);
+      return true;
+      };
+    auto setStr = [&](std::string& dst, uint32_t bit) -> bool {
+      if(!expectString(val, dst, fullPath, error))
+        return false;
+      g.hasValues = true;
+      g.valuesFieldMask |= (uint64_t(1) << bit);
+      return true;
+      };
+    if(fk == "water_depth_knee")    return setInt(g.values.waterDepthKnee,    0);
+    if(fk == "water_depth_chest")   return setInt(g.values.waterDepthChest,   1);
+    if(fk == "jumpup_height")       return setInt(g.values.jumpupHeight,      2);
+    if(fk == "swim_time")           return setInt(g.values.swimTime,          3);
+    if(fk == "dive_time")           return setInt(g.values.diveTime,          4);
+    if(fk == "step_height")         return setInt(g.values.stepHeight,        5);
+    if(fk == "jumplow_height")      return setInt(g.values.jumplowHeight,     6);
+    if(fk == "jumpmid_height")      return setInt(g.values.jumpmidHeight,     7);
+    if(fk == "slide_angle")         return setInt(g.values.slideAngle,        8);
+    if(fk == "slide_angle2")        return setInt(g.values.slideAngle2,       9);
+    if(fk == "disable_autoroll")    return setInt(g.values.disableAutoroll,   10);
+    if(fk == "surface_align")       return setInt(g.values.surfaceAlign,      11);
+    if(fk == "climb_heading_angle") return setInt(g.values.climbHeadingAngle, 12);
+    if(fk == "climb_horiz_angle")   return setInt(g.values.climbHorizAngle,   13);
+    if(fk == "climb_ground_angle")  return setInt(g.values.climbGroundAngle,  14);
+    if(fk == "fight_range_base")    return setInt(g.values.fightRangeBase,    15);
+    if(fk == "fight_range_fist")    return setInt(g.values.fightRangeFist,    16);
+    if(fk == "fight_range_g")       return setInt(g.values.fightRangeG,       17);
+    if(fk == "fight_range_1hs")     return setInt(g.values.fightRange1hs,     18);
+    if(fk == "fight_range_1ha")     return setInt(g.values.fightRange1ha,     19);
+    if(fk == "fight_range_2hs")     return setInt(g.values.fightRange2hs,     20);
+    if(fk == "fight_range_2ha")     return setInt(g.values.fightRange2ha,     21);
+    if(fk == "falldown_height")     return setInt(g.values.falldownHeight,    22);
+    if(fk == "falldown_damage")     return setInt(g.values.falldownDamage,    23);
+    if(fk == "blood_disabled")      return setInt(g.values.bloodDisabled,     24);
+    if(fk == "blood_max_distance")  return setInt(g.values.bloodMaxDistance,  25);
+    if(fk == "blood_amount")        return setInt(g.values.bloodAmount,       26);
+    if(fk == "blood_flow")          return setInt(g.values.bloodFlow,         27);
+    if(fk == "blood_emitter")       return setStr(g.values.bloodEmitter,      28);
+    if(fk == "blood_texture")       return setStr(g.values.bloodTexture,      29);
+    if(fk == "turn_speed")          return setInt(g.values.turnSpeed,         30);
+    }
+  error = "Unsupported guild patch field '" + std::string(fullPath) + "'";
+  return false;
+  }
+
+bool applyAttitudesPatchValue(GuildRulesConfig& cfg, std::vector<GuildAttitudeOverride>& overrides,
+                              const std::string& modId, bool monsterTable,
+                              const std::string& fieldPath, std::string_view op,
+                              const rapidjson::Value& val, std::string& error) {
+  auto recordOverride = [&](int32_t from, int32_t to, const std::string& att) {
+    for(auto& ov : overrides) {
+      if(ov.from == from && ov.to == to && ov.monsterTable == monsterTable) {
+        ov.attitude = att;
+        ov.ownerMod = modId;
+        return;
+        }
+      }
+    overrides.push_back(GuildAttitudeOverride{from, to, att, modId, monsterTable});
+    };
+  auto applyPair = [&](int32_t from, int32_t to, const std::string& att) {
+    if(monsterTable) {
+      bool updated = false;
+      for(auto& e : cfg.monsterAttitudes) {
+        if(e.from == from && e.to == to) {
+          e.attitude = att;
+          updated    = true;
+          break;
+          }
+        }
+      if(!updated)
+        cfg.monsterAttitudes.push_back(MonsterAttitudeEntry{from, to, att});
+      } else {
+      bool updated = false;
+      for(auto& e : cfg.attitudes) {
+        if(e.from == from && e.to == to) {
+          e.attitude = att;
+          updated    = true;
+          break;
+          }
+        }
+      if(!updated)
+        cfg.attitudes.push_back(GuildAttitudeEntry{from, to, att});
+      }
+    recordOverride(from, to, att);
+    };
+
+  if(auto arrow = fieldPath.find("->"); arrow != std::string::npos) {
+    const std::string fromStr = fieldPath.substr(0, arrow);
+    const std::string toStr   = fieldPath.substr(arrow + 2);
+    int32_t fromId = 0, toId = 0;
+    auto parseKey = [&](std::string_view s, int32_t& out) -> bool {
+      if(s.empty())
+        return false;
+      bool digits = true;
+      for(char c : s) {
+        if(c < '0' || c > '9') { digits = false; break; }
+        }
+      if(digits) {
+        out = 0;
+        for(char c : s) out = out * 10 + (c - '0');
+        return true;
+        }
+      if(const auto* g = findMutableGuildByTarget(cfg, s)) {
+        out = g->id;
+        return true;
+        }
+      return false;
+      };
+    if(!parseKey(fromStr, fromId) || !parseKey(toStr, toId)) {
+      error = "Invalid guild pair '" + fieldPath + "' in attitudes patch";
+      return false;
+      }
+    std::string att;
+    if(!expectString(val, att, fieldPath, error))
+      return false;
+    applyPair(fromId, toId, att);
+    return true;
+    }
+
+  auto applyOneObj = [&](const rapidjson::Value& item) -> bool {
+    if(!item.IsObject()) {
+      error = "Attitude entry in '" + fieldPath + "' must be an object";
+      return false;
+      }
+    auto fIt = item.FindMember("from");
+    auto tIt = item.FindMember("to");
+    auto aIt = item.FindMember("attitude");
+    if(fIt == item.MemberEnd() || tIt == item.MemberEnd() || aIt == item.MemberEnd() || !aIt->value.IsString()) {
+      error = "Attitude entry requires 'from', 'to', and 'attitude'";
+      return false;
+      }
+    int32_t fromId = 0, toId = 0;
+    if(!resolveGuildIdArg(cfg, fIt->value, fromId, fieldPath, error) ||
+       !resolveGuildIdArg(cfg, tIt->value, toId, fieldPath, error))
+      return false;
+    std::string att(aIt->value.GetString(), aIt->value.GetStringLength());
+    applyPair(fromId, toId, att);
+    return true;
+    };
+
+  if(op == "array_add" && val.IsObject())
+    return applyOneObj(val);
+  if(val.IsArray()) {
+    if(op == "set" && (fieldPath == "attitudes" || fieldPath == "monster_attitudes")) {
+      if(monsterTable)
+        cfg.monsterAttitudes.clear();
+      else
+        cfg.attitudes.clear();
+      overrides.erase(
+        std::remove_if(overrides.begin(), overrides.end(),
+                       [monsterTable](const GuildAttitudeOverride& ov) { return ov.monsterTable == monsterTable; }),
+        overrides.end());
+      }
+    for(const auto& item : val.GetArray()) {
+      if(!applyOneObj(item))
+        return false;
+      }
+    return true;
+    }
+  if(val.IsObject() && val.HasMember("from") && val.HasMember("to") && val.HasMember("attitude"))
+    return applyOneObj(val);
+
+  error = "Unsupported attitudes patch field '" + fieldPath + "'";
   return false;
   }
 
@@ -1485,9 +2057,22 @@ bool shouldExpandMergeSubObject(std::string_view topKey, const rapidjson::Value&
   if(topKey == "pos" || topKey == "start_point") {
     return !(val.HasMember("x") && val.HasMember("y") && val.HasMember("z"));
     }
+  if(topKey == "crime.disguises.guild_armors" ||
+     topKey == "progression.attr_learn_brackets" ||
+     topKey == "progression.fixed_talent_costs" ||
+     topKey == "transfer.notice_keys")
+    return true;
+  if(topKey.starts_with("crime.jurisdictions.") &&
+     std::count(topKey.begin(), topKey.end(), '.') == 2)
+    return true;
   return topKey == "damage" || topKey == "protection" || topKey == "attrs" ||
          topKey == "protections" || topKey == "start_attrs" || topKey == "max_attrs" ||
-         topKey == "combat" || topKey == "modifiers" || topKey == "hooks" ||
+         topKey == "combat" || topKey == "combat_formula" || topKey == "progression" ||
+         topKey == "trade" || topKey == "crime" || topKey == "crime.perception_distances" ||
+         topKey == "crime.jurisdictions" || topKey == "crime.disguises" ||
+         topKey == "crime.empty_loot_thresholds" || topKey == "crime.beliar_penalty" ||
+         topKey == "transfer" || topKey == "guild_config" || topKey == "values" ||
+         topKey == "modifiers" || topKey == "hooks" ||
          topKey == "text" || topKey == "default_props" || topKey == "default_props.custom" ||
          topKey == "armor_set" || topKey == "item_set" || topKey == "document" ||
          topKey == "map_preset" || topKey == "summon" || topKey == "collision";
@@ -1501,7 +2086,7 @@ std::string normalizeDomainName(std::string_view raw) {
 
 bool isValidDomainName(std::string_view d) {
   return d == "items" || d == "recipes" || d == "quests" || d == "dialogs" ||
-         d == "factions" || d == "worlds" || d == "npcs" || d == "mobs" ||
+         d == "factions" || d == "guilds" || d == "worlds" || d == "npcs" || d == "mobs" ||
          d == "spells" || d == "statuses" || d == "rules" || d == "trades" ||
          d == "trophies" || d == "placements" || d == "routines" ||
          d == "activities" || d == "strings" ||
@@ -1659,6 +2244,21 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
        (hasRulesDef && !activeRulesDef.id.empty() &&
         (target == activeRulesDef.id || canonicalAliasId(target) == activeRulesDef.id)));
 
+    GuildDef* guildTargetPtr = nullptr;
+    bool      isGuildConfigTarget = false;
+    bool      isGuildAttitudesTarget = false;
+    bool      isMonsterAttitudesTarget = false;
+    if(allowDomain("guilds") && (hasGuildRulesConfig || domainHint == "guilds")) {
+      if(target == "guild_config" || target == "base_gothic:guild_config")
+        isGuildConfigTarget = true;
+      else if(target == "attitudes" || target == "base_gothic:attitudes")
+        isGuildAttitudesTarget = true;
+      else if(target == "monster_attitudes" || target == "base_gothic:monster_attitudes")
+        isMonsterAttitudesTarget = true;
+      else
+        guildTargetPtr = findMutableGuildByTarget(activeGuildRules, target);
+      }
+
     if(itemIt != itemsById.end())           { resolvedDomain = "items";      resolvedTargetId = itemIt->first; }
     else if(recipeIt != recipesById.end())  { resolvedDomain = "recipes";    resolvedTargetId = recipeIt->first; }
     else if(questIt != questsById.end())    { resolvedDomain = "quests";     resolvedTargetId = questIt->first; }
@@ -1687,6 +2287,22 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
         }
       resolvedDomain   = "rules";
       resolvedTargetId = activeRulesDef.id.empty() ? std::string("base_gothic:rules") : activeRulesDef.id;
+      }
+    else if(isGuildConfigTarget || isGuildAttitudesTarget || isMonsterAttitudesTarget || guildTargetPtr != nullptr) {
+      if(op == "remove" || op == "disable") {
+        error = "Patch op '" + op + "' is not supported for domain 'guilds'";
+        return false;
+        }
+      hasGuildRulesConfig = true;
+      resolvedDomain      = "guilds";
+      if(isGuildConfigTarget)
+        resolvedTargetId = "guild_config";
+      else if(isGuildAttitudesTarget)
+        resolvedTargetId = "attitudes";
+      else if(isMonsterAttitudesTarget)
+        resolvedTargetId = "monster_attitudes";
+      else
+        resolvedTargetId = !guildTargetPtr->symbol.empty() ? guildTargetPtr->symbol : std::to_string(guildTargetPtr->id);
       }
     else {
       error = "Patch target '" + target + "' not found in registry";
@@ -1744,7 +2360,10 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       else if(resolvedDomain == "routines")   routineIt->second.disabled   = true;
       else if(resolvedDomain == "activities") activityIt->second.disabled  = true;
       else if(resolvedDomain == "strings")    stringIt->second.disabled    = true;
-      else if(resolvedDomain == "rules")      activeRulesDef.disabled      = true;
+      else if(resolvedDomain == "rules") {
+        activeRulesDef.disabled = true;
+        rulesWasPatched         = true;
+        }
       recordField(resolvedDomain, resolvedTargetId, "disabled", "disable");
       continue;
       }
@@ -1764,7 +2383,32 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       if(resolvedDomain == "mobs")            return applyMobPath(mobIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "spells")          return detail::applySpellField(spellIt->second, fieldPath, op, &val, error);
       if(resolvedDomain == "statuses")        return detail::applyStatusField(statusIt->second, fieldPath, op, &val, error);
-      if(resolvedDomain == "rules")           return applyRulesPath(activeRulesDef, segs, op, val, fieldPath, error);
+      if(resolvedDomain == "rules") {
+        if(!applyRulesPath(activeRulesDef, segs, op, val, fieldPath, error))
+          return false;
+        rulesWasPatched = true;
+        if(fieldPath == "progression" || fieldPath.starts_with("progression.") ||
+           fieldPath == "lp_per_level" || fieldPath == "hp_per_level" ||
+           fieldPath == "xp_base" || fieldPath == "xp_step" ||
+           fieldPath == "xp_thresholds" || fieldPath.rfind("xp_thresholds[", 0) == 0)
+          rulesProgWasPatched = true;
+        return true;
+        }
+      if(resolvedDomain == "guilds") {
+        if(isGuildConfigTarget)
+          return applyGuildConfigPath(activeGuildRules.config, segs, val, fieldPath, error);
+        if(isGuildAttitudesTarget || isMonsterAttitudesTarget) {
+          if(!applyAttitudesPatchValue(activeGuildRules, modAttitudeOverrideList, modId,
+                                       isMonsterAttitudesTarget, fieldPath, op, val, error))
+            return false;
+          if(isMonsterAttitudesTarget)
+            monsterAttitudesWerePatched = true;
+          return true;
+          }
+        if(guildTargetPtr != nullptr)
+          return applyGuildDefPath(*guildTargetPtr, segs, op, val, fieldPath, error);
+        return false;
+        }
       if(resolvedDomain == "trades")          return applyTradePath(tradeIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "trophies")        return applyTrophyPath(trophyIt->second, segs, op, val, fieldPath, error);
       if(resolvedDomain == "placements")      return applyPlacementPath(placementIt->second, segs, op, val, fieldPath, error);
@@ -1832,6 +2476,17 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
     auto setIt = pVal.FindMember("set");
     if(setIt == pVal.MemberEnd() && op == "set")
       setIt = pVal.FindMember("value");
+    if(resolvedDomain == "guilds" && (isGuildAttitudesTarget || isMonsterAttitudesTarget) &&
+       setIt != pVal.MemberEnd() && setIt->value.IsArray()) {
+      const std::string fp = isMonsterAttitudesTarget ? "monster_attitudes" : "attitudes";
+      if(!applyAttitudesPatchValue(activeGuildRules, modAttitudeOverrideList, modId,
+                                   isMonsterAttitudesTarget, fp, op, setIt->value, error))
+        return false;
+      if(isMonsterAttitudesTarget)
+        monsterAttitudesWerePatched = true;
+      recordField(resolvedDomain, resolvedTargetId, fp, op);
+      continue;
+      }
     if(setIt == pVal.MemberEnd() || !setIt->value.IsObject()) {
       error = "Patch for '" + target + "' requires object 'set' or 'field'+'value'";
       return false;

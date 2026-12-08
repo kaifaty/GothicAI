@@ -539,13 +539,6 @@ void GameSession::initMods() {
     mr->setModHost(&modRuntime);
     mr->setRemapCallback([this](uint32_t savedId) { return remapSavedItemId(savedId); });
     mr->setNpcRemapCallback([this](uint32_t savedId) { return remapSavedNpcId(savedId); });
-    mr->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {
-      if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
-        return modkit::CombatFormulaResult{};
-      modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, vm, wrld.get());
-      return modRuntime.evaluateCombatFormula(adapter, in);
-      });
     mr->setDialogChoicesCallback([this](Npc&, Npc& npc, bool important) {
       std::vector<DlgChoice> out;
       if(!modRuntime.hasMods() || wrld == nullptr)
@@ -590,10 +583,52 @@ void GameSession::initMods() {
       return true;
       });
     }
+  syncModRuleCallbacks();
+  modRuntime.setOnScriptsReloaded([this]() { syncModRuleCallbacks(); });
   for(const auto& w : warnings)
     Log::i("[modkit] warning: ", w);
   if(modRuntime.hasMods())
     Log::i("[modkit] loaded ", modRuntime.manifests().size(), " mod(s)");
+  }
+
+void GameSession::syncModRuleCallbacks() {
+  if(vm != nullptr) {
+    if(modRuntime.hasCombatFormulaHook()) {
+      vm->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {
+        if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
+          return modkit::CombatFormulaResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateCombatFormula(adapter, in);
+        });
+      } else {
+      vm->setCombatFormulaCallback({});
+      }
+    if(modRuntime.hasLevelUpHook()) {
+      vm->setLevelUpCallback([this](const modkit::LevelUpHookInput& in) {
+        if(!modRuntime.hasLevelUpHook() || wrld == nullptr)
+          return modkit::LevelUpHookResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateLevelUp(adapter, in);
+        });
+      } else {
+      vm->setLevelUpCallback({});
+      }
+    }
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(modRuntime.hasCombatFormulaHook()) {
+      mr->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {
+        if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
+          return modkit::CombatFormulaResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateCombatFormula(adapter, in);
+        });
+      } else {
+      mr->setCombatFormulaCallback({});
+      }
+    }
   }
 
 uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {

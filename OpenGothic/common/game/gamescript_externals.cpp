@@ -94,12 +94,16 @@ int GameScript::wld_getformerplayerportalguild() {
   }
 
 void GameScript::wld_setguildattitude(int gil1, int att, int gil2) {
+  if(!rpgGuildTable.isStandaloneDefaults())
+    rpgGuildTable.setGuildAttitude(gil1, att, gil2);
   if(gil1<0 || gil2<0 || gil1>=int(gilCount) || gil2>=int(gilCount))
     return;
   gilAttitudes[size_t(gil1)*gilCount+size_t(gil2)] = att;
   }
 
 int GameScript::wld_getguildattitude(int gil1, int gil2) {
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return rpgGuildTable.getGuildAttitude(gil1, gil2);
   if(gil1<0 || gil2<0 || gil1>=int(gilCount) || gil2>=int(gilCount))
     return ATT_HOSTILE; // error
   return gilAttitudes[size_t(gil1)*gilCount+size_t(gil2)];
@@ -112,6 +116,8 @@ void GameScript::wld_exchangeguildattitudes(std::string_view name) {
     throw BaseStore::Error("invalid native guild attitude table " + std::string(name));
   for(size_t i=0;i<gilTblSize;++i)
     std::copy_n(values->data()+i*gilTblSize,gilTblSize,gilAttitudes.data()+i*gilCount);
+  if(!rpgGuildTable.isStandaloneDefaults())
+    rpgGuildTable.exchangeAttitudes(values->data(), gilTblSize);
   }
 
 bool GameScript::wld_istime(int hour0, int min0, int hour1, int min1) {

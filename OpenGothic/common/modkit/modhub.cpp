@@ -116,6 +116,8 @@ void ModHost::bindUiGlobals(ModRuntime& mod, lua_State* L) {
   // ui.register_panel(spec) -> boolean
   bindFn("register_panel", "ui.register_panel", [](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "ui.register_panel is forbidden inside a read-only synchronous hook");
     luaL_checktype(s, 1, LUA_TTABLE);
     std::string rawId = readLuaStr(s, 1, "id");
     std::string title = readLuaStr(s, 1, "title");
@@ -162,6 +164,8 @@ void ModHost::bindUiGlobals(ModRuntime& mod, lua_State* L) {
   // ui.register_setting(spec) -> boolean
   bindFn("register_setting", "ui.register_setting", [](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "ui.register_setting is forbidden inside a read-only synchronous hook");
     luaL_checktype(s, 1, LUA_TTABLE);
     std::string rawId   = readLuaStr(s, 1, "id");
     std::string label   = readLuaStr(s, 1, "label");
@@ -293,6 +297,8 @@ void ModHost::bindUiGlobals(ModRuntime& mod, lua_State* L) {
   // ui.register_hotkey(spec) -> boolean
   bindFn("register_hotkey", "ui.register_hotkey", [](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "ui.register_hotkey is forbidden inside a read-only synchronous hook");
     luaL_checktype(s, 1, LUA_TTABLE);
     std::string rawId   = readLuaStr(s, 1, "id");
     std::string label   = readLuaStr(s, 1, "label");

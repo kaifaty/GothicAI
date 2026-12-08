@@ -202,6 +202,13 @@ int32_t Inventory::priceOf(size_t cls) const {
   return 0;
   }
 
+int32_t Inventory::buyPriceOf(size_t cls) const {
+  for(auto& i:items)
+    if(i->clsId()==cls)
+      return i->buyCost();
+  return 0;
+  }
+
 int32_t Inventory::sellPriceOf(size_t cls) const {
   for(auto& i:items)
     if(i->clsId()==cls)
@@ -212,6 +219,12 @@ int32_t Inventory::sellPriceOf(size_t cls) const {
 int32_t Inventory::priceOfUid(modkit::ItemUid uid) const {
   if(const auto* it = findByUid(uid))
     return it->cost();
+  return 0;
+  }
+
+int32_t Inventory::buyPriceOfUid(modkit::ItemUid uid) const {
+  if(const auto* it = findByUid(uid))
+    return it->buyCost();
   return 0;
   }
 
@@ -405,7 +418,7 @@ void Inventory::delItem(Item *it, size_t count, Npc& owner) {
       }
   }
 
-void Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t itemSymbol, size_t count, World &wrld) {
+size_t Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t itemSymbol, size_t count, World &wrld) {
   size_t remaining = count;
   for(size_t i=0; i<from.items.size() && remaining>0; ) {
     auto& it = *from.items[i];
@@ -424,7 +437,7 @@ void Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t it
       if(it.isEquipped()) {
         if(fromNpc==nullptr){
           Log::e("Inventory: invalid transfer call");
-          return; // error
+          return count - remaining; // error
           }
         from.unequip(&it,*fromNpc);
         }
@@ -441,6 +454,7 @@ void Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t it
       }
     remaining -= take;
     }
+  return count - remaining;
   }
 
 size_t Inventory::transferByUid(Inventory& to, Inventory& from, Npc* fromNpc,

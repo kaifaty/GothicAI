@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "game/definitions/npcworlddata.h"
+#include "game/gamesession.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
 #include "world/objects/npc.h"
 
@@ -517,6 +519,28 @@ void GameScript::loadNativeNpcGlobals() {
   nativeExternals.insert_or_assign("B_INITNPCGLOBALS",storygraph::makeNativeInternal(initialize));
   }
 
+namespace {
+int32_t parseMonsterAttitude(std::string_view raw) noexcept {
+  auto eqI = [](std::string_view a, std::string_view b) noexcept {
+    if(a.size()!=b.size())
+      return false;
+    for(size_t i=0;i<a.size();++i) {
+      char ca = a[i];
+      if(ca>='A' && ca<='Z')
+        ca = char(ca-'A'+'a');
+      if(ca!=b[i])
+        return false;
+      }
+    return true;
+    };
+  if(eqI(raw,"friendly") || eqI(raw,"att_friendly")) return ATT_FRIENDLY;
+  if(eqI(raw,"neutral")  || eqI(raw,"att_neutral"))  return ATT_NEUTRAL;
+  if(eqI(raw,"angry")    || eqI(raw,"att_angry"))    return ATT_ANGRY;
+  if(eqI(raw,"hostile")  || eqI(raw,"att_hostile"))  return ATT_HOSTILE;
+  return ATT_HOSTILE;
+  }
+}
+
 void GameScript::loadNativeMonsterAttitudes() {
   if(!nativeRoutineProgram)
     return;
@@ -529,21 +553,64 @@ void GameScript::loadNativeMonsterAttitudes() {
     static constexpr int32_t humanGuilds[] = {
       GIL_NONE,GIL_PAL,GIL_MIL,GIL_VLK,GIL_KDF,GIL_NOV,GIL_DJG,GIL_SLD,GIL_BAU,GIL_BDT,GIL_STRF,GIL_OUT,GIL_PIR,GIL_KDW,
       };
-    constexpr int32_t humanSeparator = int32_t(GIL_SEPERATOR_HUM);
-    for(const auto& rule : rules) {
-      setNpcRuleInt("B_SETMONSTERATTITUDE.TOGUILD",rule.to);
-      setNpcRuleInt("B_SETMONSTERATTITUDE.ATTITUDE",rule.attitude);
-      setNpcRuleInt("B_SETMONSTERATTITUDE.FROMGUILD",rule.from);
-      if(rule.to==humanSeparator) {
+    const auto applyEntry = [this](int32_t from, int32_t attitude, int32_t to, int32_t humanSeparator) {
+      setNpcRuleInt("B_SETMONSTERATTITUDE.TOGUILD",to);
+      setNpcRuleInt("B_SETMONSTERATTITUDE.ATTITUDE",attitude);
+      setNpcRuleInt("B_SETMONSTERATTITUDE.FROMGUILD",from);
+      if(to==humanSeparator) {
         for(const auto guild : humanGuilds)
-          wld_setguildattitude(rule.from,rule.attitude,guild);
+          wld_setguildattitude(from,attitude,guild);
         }
-      else if(rule.from==humanSeparator) {
+      else if(from==humanSeparator) {
         for(const auto guild : humanGuilds)
-          wld_setguildattitude(guild,rule.attitude,rule.to);
+          wld_setguildattitude(guild,attitude,to);
         }
       else {
-        wld_setguildattitude(rule.from,rule.attitude,rule.to);
+        wld_setguildattitude(from,attitude,to);
+        }
+      };
+
+    const auto& reg = owner.contentRegistry();
+    bool monsterAttitudesPatched = false;
+    if(reg.isFrozen()) {
+      for(const auto& rec : reg.patchHistory()) {
+        if(rec.domain=="guilds" &&
+           (rec.field=="monster_attitudes" || rec.targetId=="monster_attitudes" || rec.targetId=="base_gothic:monster_attitudes")) {
+          monsterAttitudesPatched = true;
+          break;
+          }
+        }
+      }
+    const int32_t humanSeparator = (reg.isFrozen() && reg.hasGuildRules() && reg.guildRules().config.humanSeparator>=0)
+                                     ? reg.guildRules().config.humanSeparator
+                                     : int32_t(GIL_SEPERATOR_HUM);
+    if(reg.isFrozen() && reg.hasGuildRules() && (!reg.guildRules().monsterAttitudes.empty() || monsterAttitudesPatched)) {
+      for(const auto& entry : reg.guildRules().monsterAttitudes)
+        applyEntry(entry.from,parseMonsterAttitude(entry.attitude),entry.to,humanSeparator);
+      } else {
+      for(const auto& rule : rules)
+        applyEntry(rule.from,rule.attitude,rule.to,humanSeparator);
+      }
+
+    if(reg.isFrozen()) {
+      for(const auto& ov : reg.modAttitudeOverrides()) {
+        const int32_t att = parseMonsterAttitude(ov.attitude);
+        if(ov.to==humanSeparator && ov.from==humanSeparator) {
+          for(const auto gFrom : humanGuilds)
+            for(const auto gTo : humanGuilds)
+              wld_setguildattitude(gFrom,att,gTo);
+          }
+        else if(ov.to==humanSeparator) {
+          for(const auto guild : humanGuilds)
+            wld_setguildattitude(ov.from,att,guild);
+          }
+        else if(ov.from==humanSeparator) {
+          for(const auto guild : humanGuilds)
+            wld_setguildattitude(guild,att,ov.to);
+          }
+        else {
+          wld_setguildattitude(ov.from,att,ov.to);
+          }
         }
       }
     }};

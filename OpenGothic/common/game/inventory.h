@@ -66,14 +66,16 @@ class Inventory final {
     Iterator     iterator(IteratorType t) const;
 
     int32_t      priceOf(size_t item) const;
+    int32_t      buyPriceOf(size_t item) const;
     int32_t      sellPriceOf(size_t item) const;
     int32_t      priceOfUid(modkit::ItemUid uid) const;
+    int32_t      buyPriceOfUid(modkit::ItemUid uid) const;
     int32_t      sellPriceOfUid(modkit::ItemUid uid) const;
     size_t       goldCount() const;
     size_t       itemCount(const size_t id) const;
     size_t       countByUid(modkit::ItemUid uid) const;
 
-    static void   transfer(Inventory& to, Inventory& from, Npc *fromNpc, size_t cls, size_t count, World &wrld);
+    static size_t transfer(Inventory& to, Inventory& from, Npc *fromNpc, size_t cls, size_t count, World &wrld);
     static size_t transferByUid(Inventory& to, Inventory& from, Npc* fromNpc,
                                 modkit::ItemUid uid, size_t count, World& wrld);
 

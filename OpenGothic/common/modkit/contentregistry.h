@@ -134,6 +134,7 @@ class ContentRegistry final {
     bool registerSpell(SpellDef def, std::string& error);
     bool registerStatusEffect(StatusEffectDef def, std::string& error);
     bool mergeRules(const RulesDef& def, std::string& error);
+    bool mergeGuildRules(const GuildRulesConfig& cfg, std::string& error);
 
     // Phase M2 unified Data Stage Pass 1: trades, trophies, placements, routines, activities, strings.
     bool registerTrade(TradeDef def, std::string& error);
@@ -196,6 +197,12 @@ class ContentRegistry final {
     const StatusEffectDef* findStatusEffect(std::string_view canonicalId) const;
     const RulesDef&        rules() const noexcept { return activeRulesDef; }
     bool                   hasCustomRules() const noexcept { return hasRulesDef; }
+    bool                   rulesPatched() const noexcept { return rulesWasPatched; }
+    bool                   rulesProgressionPatched() const noexcept { return rulesProgWasPatched; }
+    const GuildRulesConfig& guildRules() const noexcept { return activeGuildRules; }
+    bool                   hasGuildRules() const noexcept { return hasGuildRulesConfig; }
+    bool                   monsterAttitudesPatched() const noexcept { return monsterAttitudesWerePatched; }
+    const std::vector<GuildAttitudeOverride>& modAttitudeOverrides() const noexcept { return modAttitudeOverrideList; }
 
     // Phase M2 unified domain read-only lookups.
     const TradeDef*                  findTrade(std::string_view canonicalId) const;
@@ -290,6 +297,7 @@ class ContentRegistry final {
                               std::vector<std::string>& warnings, std::string& error, bool& handled);
     bool validateUiFreeze(std::string& error) const;
     void clearUi();
+    void normalizeGuildRules();
 
     bool frozen = false;
     uint32_t nextModItemId  = ModItemIdBase;
@@ -312,6 +320,12 @@ class ContentRegistry final {
     std::map<std::string, StatusEffectDef, std::less<>> statusesById;
     RulesDef                                            activeRulesDef{};
     bool                                                hasRulesDef = false;
+    bool                                                rulesWasPatched = false;
+    bool                                                rulesProgWasPatched = false;
+    GuildRulesConfig                                    activeGuildRules{};
+    bool                                                hasGuildRulesConfig = false;
+    bool                                                monsterAttitudesWerePatched = false;
+    std::vector<GuildAttitudeOverride>                  modAttitudeOverrideList;
     std::map<std::string, TradeDef,       std::less<>>  tradesById;
     std::map<std::string, TrophyDef,      std::less<>>  trophiesById;
     std::map<std::string, PlacementDef,   std::less<>>  placementsById;

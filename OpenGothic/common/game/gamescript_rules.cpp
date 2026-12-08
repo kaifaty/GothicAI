@@ -1,16 +1,24 @@
 #include "gamescript.h"
 
+#include <Tempest/Log>
+
 #include "basestore.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "game/gamesession.h"
 
 #include "damagecalculator.h"
 #include "definitions/fightaidefinitions.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "npcactivityhost.h"
 #include "gothic.h"
+#include "physics/dynamicworld.h"
+#include "world/benchhooks.h"
 
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/world.h"
 
 #include <algorithm>
 #include <bit>
@@ -74,7 +82,7 @@ void GameScript::setPerceptionPreset(bool normal,const std::shared_ptr<daedalus:
   if(self==nullptr)
     return;
   self->senses = int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR);
-  self->senses_range = intConstant("PERC_DIST_ACTIVE_MAX").value();
+  self->senses_range = crimePercDistInt("PERC_DIST_ACTIVE_MAX");
   if(normal) {
     const bool gateGuard = isGateGuard(self);
     const bool knowsInfo = npc_knowsinfo(self,1);
@@ -143,9 +151,23 @@ bool GameScript::isPlayerFakeBandit(const std::shared_ptr<daedalus::INpc>& self,
   if(self && (self->aivar[ignoresArmor]==1 || self->aivar[ignoresFakeGuild]==1 || guild==GIL_PIR))
     return false;
 
+  auto armorIdOrSymbol = [&](const std::shared_ptr<daedalus::IItem>& item) -> std::string_view {
+    if(!item)
+      return {};
+    const auto sym = storySymbolName(item->symbol_index());
+    if(!sym.empty())
+      return sym;
+    if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(item->symbol_index()))
+      return arch->id;
+    return {};
+    };
+  const bool useModDisguises = owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules();
+
   if(npc_hasequippedarmor(other)) {
     const auto armor = npc_getequippedarmor(other);
     storyActorSlot("C_PLAYERISFAKEBANDIT.ITM") = armor;
+    if(useModDisguises && (activeRules().crime.disguises.hasBanditArmors || !activeRules().crime.disguises.banditArmors.empty()))
+      return modkit::RpgCrimeRules::isFakeBanditArmor(activeRules(), armorIdOrSymbol(armor));
     const bool heavyBandit = hlp_isitem(armor,int(findSymbolIndex("ITAR_BDT_H")));
     const bool thorus = hlp_isitem(armor,int(findSymbolIndex("ITAR_THORUS_ADDON")));
     const bool mediumBandit = hlp_isitem(armor,int(findSymbolIndex("ITAR_BDT_M")));
@@ -168,6 +190,15 @@ bool GameScript::isPlayerFakePirate(const std::shared_ptr<daedalus::INpc>& self,
     return false;
   const auto armor = npc_getequippedarmor(other);
   storyActorSlot("C_PLAYERISFAKEPIRATE.ITM") = armor;
+  if(owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules() &&
+     (activeRules().crime.disguises.hasPirateArmors || !activeRules().crime.disguises.pirateArmors.empty())) {
+    std::string_view armorSym = armor ? storySymbolName(armor->symbol_index()) : std::string_view{};
+    if(armorSym.empty() && armor) {
+      if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(armor->symbol_index()))
+        armorSym = arch->id;
+      }
+    return modkit::RpgCrimeRules::isFakePirateArmor(activeRules(), armorSym);
+    }
   return hlp_isitem(armor,int(findSymbolIndex("ITAR_PIR_H_ADDON"))) ||
          hlp_isitem(armor,int(findSymbolIndex("ITAR_PIR_M_ADDON"))) ||
          hlp_isitem(armor,int(findSymbolIndex("ITAR_PIR_L_ADDON")));
@@ -193,8 +224,24 @@ bool GameScript::hasFakeGuild(const std::shared_ptr<daedalus::INpc>& self, const
     return !hasArmor;
   if(!hasArmor || other->guild!=listenerGuild)
     return false;
-  if(hlp_isitem(armor,int(findSymbolIndex("ITAR_RANGER_ADDON"))))
+
+  std::string_view armorSym = armor ? storySymbolName(armor->symbol_index()) : std::string_view{};
+  if(armorSym.empty() && armor) {
+    if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(armor->symbol_index()))
+      armorSym = arch->id;
+    }
+  const bool useModDisguises = owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules();
+  const auto& rulesRef = activeRules();
+
+  if(useModDisguises && (rulesRef.crime.disguises.hasRangerArmors || !rulesRef.crime.disguises.rangerArmors.empty())) {
+    if(modkit::RpgCrimeRules::isRangerArmor(rulesRef, armorSym))
+      return npcRuleInt("C_PLAYERHASFAKEGUILD.NSC_COMMENTRANGERARMOR")==1;
+    } else if(hlp_isitem(armor,int(findSymbolIndex("ITAR_RANGER_ADDON")))) {
     return npcRuleInt("C_PLAYERHASFAKEGUILD.NSC_COMMENTRANGERARMOR")==1;
+    }
+
+  if(useModDisguises && rulesRef.crime.disguises.guildArmors.contains(std::to_string(listenerGuild)))
+    return !modkit::RpgCrimeRules::matchesGuildArmor(rulesRef, uint32_t(listenerGuild), armorSym);
 
   const auto wears = [&](std::initializer_list<std::string_view> items) {
     return std::ranges::any_of(items,[&](std::string_view item) {
@@ -685,12 +732,15 @@ int32_t GameScript::botheredByWeapon(const std::shared_ptr<daedalus::INpc>& self
   const bool toughGuy = isToughGuy(self);
   if(melee && toughGuy)
     return 0;
-  if(npc_getattitude(self,other)==ATT_FRIENDLY || isGateGuard(self) ||
-     npc_isinfightmode(other,int(FightMode::FMODE_FIST)))
+  if((activeRules().crime.botheredByWeaponIgnoreFriendly && npc_getattitude(self,other)==ATT_FRIENDLY) ||
+     isGateGuard(self) || npc_isinfightmode(other,int(FightMode::FMODE_FIST)))
     return 0;
   const auto spellCategory = npc_getactivespellcat(other);
   if(npc_isinfightmode(other,int(FightMode::FMODE_MAGIC)) && spellCategory!=SPELL_BAD)
     return 0;
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return modkit::RpgCrimeRules::isBotheredByWeapon(activeRules(),rpgGuildTable,
+                                                     Attitude(npc_getattitude(self,other)),uint32_t(self->guild));
   return self->guild!=GIL_ORC && self->guild!=GIL_DMT;
   }
 
@@ -698,7 +748,7 @@ int32_t GameScript::runDrawWeaponReaction() {
   const auto self = nativeNpc("SELF");
   const auto other = [&] { return nativeNpc("OTHER"); };
   if(npc_isinfightmode(other(),int(FightMode::FMODE_NONE)) ||
-     npc_getdisttonpc(self,other())>npcRuleInt("PERC_DIST_DIALOG") || botheredByWeapon(self,other())==0)
+     npc_getdisttonpc(self,other())>crimePercDistInt("PERC_DIST_DIALOG") || botheredByWeapon(self,other())==0)
     return 0;
   const auto react = findFunction("ZS_REACTTOWEAPON");
   if(npc_isinstate(self,int(react.ptr)))
@@ -721,7 +771,7 @@ void GameScript::startHumanWarning(const std::shared_ptr<daedalus::INpc>& self, 
 void GameScript::runThreatReaction() {
   const auto self = nativeNpc("SELF");
   const auto other = nativeNpc("OTHER");
-  if(npc_getdisttonpc(self,other)>npcRuleInt("PERC_DIST_INTERMEDIAT") ||
+  if(npc_getdisttonpc(self,other)>crimePercDistInt("PERC_DIST_INTERMEDIAT") ||
      !npc_canseenpc(self,other) || botheredByWeapon(self,other)==0)
     return;
   startHumanWarning(self,findFunction("ZS_REACTTOWEAPON"));
@@ -823,7 +873,7 @@ void GameScript::runFightSoundReaction() {
   const auto witnessGuild = guild(self);
   const auto sourceGuild = guild(source);
   const auto victimGuild = guild(victim);
-  const auto range = value("PERC_DIST_INTERMEDIAT");
+  const auto range = crimePercDistInt("PERC_DIST_INTERMEDIAT");
   const bool outOfRange = npc_getdisttonpc(self,source)>range && npc_getdisttonpc(self,victim)>range;
   if(outOfRange && !((witnessGuild==GIL_BDT || witnessGuild==GIL_OUT) &&
                     (witnessGuild==sourceGuild || witnessGuild==victimGuild)))
@@ -841,7 +891,7 @@ void GameScript::runFightSoundReaction() {
     return;
   const auto sourceHeight = npc_getheighttonpc(self,source);
   const auto victimHeight = npc_getheighttonpc(self,victim);
-  const auto heightLimit = value("PERC_DIST_HEIGHT");
+  const auto heightLimit = crimePercDistInt("PERC_DIST_HEIGHT");
   if((sourceHeight>heightLimit && victimHeight>heightLimit) ||
      (npc_getdisttowp(self,"NW_MONASTERY_PLACE_04")<=3000 && sourceHeight>500))
     return;
@@ -1051,7 +1101,7 @@ int32_t GameScript::runEnemyReaction() {
   const bool diving = npcBodyStateContains(other,int32_t(BS_DIVE));
   const bool swimming = npcBodyStateContains(other,int32_t(BS_SWIM));
   if((self->aivar[followInWater]==0 && (diving || swimming)) ||
-     npc_getheighttonpc(self,other)>npcRuleInt("PERC_DIST_HEIGHT"))
+     npc_getheighttonpc(self,other)>crimePercDistInt("PERC_DIST_HEIGHT"))
     return 0;
   if(self->aivar[partyMember]==1 && (npc_getdisttonpc(self,other)>1500 || !npc_canseenpc(self,other)))
     return 0;
@@ -1074,7 +1124,7 @@ int32_t GameScript::runEnemyReaction() {
     startNpcAttack(self,other,npcRuleInt("AR_GUILDENEMY"),0);
     return 1;
     }
-  const bool near = npc_getdisttonpc(self,other)<=npcRuleInt("PERC_DIST_INTERMEDIAT");
+  const bool near = npc_getdisttonpc(self,other)<=crimePercDistInt("PERC_DIST_INTERMEDIAT");
   const bool observing = npc_isinstate(self,int(findFunction("ZS_OBSERVEPLAYER").ptr));
   const bool waited = npc_getstatetime(self)>2;
   if(near && (observing || waited) && npc_getattitude(self,other)==ATT_HOSTILE) {
@@ -1195,7 +1245,7 @@ void GameScript::runPropertyCrime(bool usingMob) {
   if(!npc_isplayer(culprit) || self==nullptr)
     return;
   const bool indoors = wld_getplayerportalguild()>=int32_t(GIL_NONE);
-  if(indoors && npc_getheighttonpc(self,culprit)>npcRuleInt("PERC_DIST_INDOOR_HEIGHT"))
+  if(indoors && npc_getheighttonpc(self,culprit)>crimePercDistInt("PERC_DIST_INDOOR_HEIGHT"))
     return;
   if(wld_getguildattitude(int32_t(self->guild),int32_t(culprit->guild))==ATT_FRIENDLY) {
     const bool personallyOwned = usingMob ? npc_isdetectedmobownedbynpc(culprit,self)
@@ -1241,8 +1291,8 @@ void GameScript::runMurderReaction() {
   const auto killer = other();
   if(self==nullptr || hlp_getinstanceid(killer)==hlp_getinstanceid(self))
     return;
-  const auto range = constant("PERC_DIST_INTERMEDIAT");
-  const auto height = constant("PERC_DIST_HEIGHT");
+  const auto range = crimePercDistInt("PERC_DIST_INTERMEDIAT");
+  const auto height = crimePercDistInt("PERC_DIST_HEIGHT");
   if((npc_getdisttonpc(self,victim)>range && npc_getdisttonpc(self,killer)>range) ||
      (npc_getheighttonpc(self,victim)>height && npc_getheighttonpc(self,killer)>height) ||
      (!npc_canseenpcfreelos(self,victim) && !npc_canseenpcfreelos(self,killer)))
@@ -1371,7 +1421,7 @@ void GameScript::runPlayerAssessment() {
   if(self->guild!=GIL_BDT && fakeBandit)
     startNpcAttack(self,other(),constant("AR_GUILDENEMY"),0);
 
-  const bool near = distance()<=constant("PERC_DIST_INTERMEDIAT");
+  const bool near = distance()<=crimePercDistInt("PERC_DIST_INTERMEDIAT");
   const bool pursueMurderer = wantsToAttackMurderer(self,other());
   const bool murdered = playerCrime(self)==constant("CRIME_MURDER");
   if(near && pursueMurderer && murdered) {
@@ -1399,7 +1449,7 @@ void GameScript::runPlayerAssessment() {
     setNpcRuleInt("PLAYER_GETOUTOFMYBEDCOMMENT",0);
 
   assignDementorTalk(self);
-  const auto talkDistance = constant("PERC_DIST_DIALOG");
+  const auto talkDistance = crimePercDistInt("PERC_DIST_DIALOG");
   if(npc_checkinfo(self,1) && distance()<=talkDistance) {
     if(isGateGuard(self)) {
       assessTalk();
@@ -1514,27 +1564,50 @@ size_t GameScript::scriptStatePayloadSize() const {
   }
 
 DamageValue GameScript::damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll) {
-  return DamageCalculator::damageValue(src,other,bullet,isSpell,spellDamage,mask,critRoll);
+  return damageValueWithSpell(src,other,bullet,isSpell,spellDamage,mask,critRoll,-1);
+  }
+
+DamageValue GameScript::damageValueWithSpell(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll, int32_t spellId) {
+  auto randFn = [this](uint32_t max, const Npc* actor) {
+    return rand(max,actor);
+    };
+  return modkit::RpgDamageCalculator::damageValue(
+    activeRules(),
+    guildTraits(),
+    randFn,
+    src,
+    other,
+    bullet,
+    isSpell,
+    spellDamage,
+    mask,
+    critRoll,
+    spellId,
+    combatFormulaFn,
+    symbolName(src.instanceSymbol()),
+    symbolName(other.instanceSymbol()),
+    Bench::isActive(),
+    [](const char* msg) { Bench::note(msg); });
   }
 
 float GameScript::meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) {
-  return DamageCalculator::meleeMultiplier(speedCmS,typicalCmS,bladeFraction,surfaceAngleDeg,targetIndex);
+  return DamageCalculator::meleeMultiplier(*this,speedCmS,typicalCmS,bladeFraction,surfaceAngleDeg,targetIndex);
   }
 
 DamageValue GameScript::damageFall(Npc& npc, float speed) {
-  return DamageCalculator::damageFall(npc,speed);
+  return modkit::RpgDamageCalculator::damageFall(activeRules(),cGuildVal.get(),DynamicWorld::gravity,npc,speed);
   }
 
 int32_t GameScript::vanillaChance(int32_t hitChance, float distance) {
-  return DamageCalculator::vanillaChance(*this,hitChance,distance);
+  return modkit::RpgDamageCalculator::vanillaChance(activeRules(),hitChance,distance);
   }
 
 Damage GameScript::rangeDamageValue(Npc& npc) {
-  return DamageCalculator::rangeDamageValue(npc);
+  return modkit::RpgDamageCalculator::rangeDamageValue(activeRules(),npc);
   }
 
 int32_t GameScript::damageTypeMask(Npc& npc) {
-  return DamageCalculator::damageTypeMask(npc);
+  return modkit::RpgDamageCalculator::damageTypeMask(npc);
   }
 
 const FightTactic& GameScript::fightAi(size_t tactic) {
@@ -1542,6 +1615,8 @@ const FightTactic& GameScript::fightAi(size_t tactic) {
   }
 
 float GameScript::attackFinishDistance() {
+  if(owner.contentRegistry().isFrozen() && owner.contentRegistry().rulesPatched())
+    return activeRules().combatFormula.attackFinishDistance;
   constexpr std::string_view distance = "NPC_ATTACK_FINISH_DISTANCE";
   if(const auto value = globalIntSymbol(distance))
     return float(*value);
@@ -1551,4 +1626,145 @@ float GameScript::attackFinishDistance() {
     if(const auto* values = std::get_if<std::vector<float>>(&constant->values))
       return values->front();
   return 180.f;
+  }
+
+void GameScript::initG2DefaultRules() {
+  g2DefaultRules = modkit::RulesDef{};
+  g2DefaultRules.combatFormula.mode                 = "gothic2";
+  g2DefaultRules.combatFormula.minDamage            = 5;
+  g2DefaultRules.combatFormula.nonCritDivisor       = 10;
+  g2DefaultRules.combatFormula.monstersAlwaysCrit   = true;
+  g2DefaultRules.combatFormula.useTalentCritRoll    = true;
+  g2DefaultRules.combatFormula.rangedChanceMinDist  = rangedChanceMin;
+  g2DefaultRules.combatFormula.rangedChanceMaxDist  = rangedChanceMax;
+  g2DefaultRules.combatFormula.maxMagicRange        = 3500.f;
+  g2DefaultRules.combatFormula.meleeMultMin         = 0.5f;
+  g2DefaultRules.combatFormula.meleeMultMax         = 1.5f;
+  g2DefaultRules.combatFormula.meleeMultCleaveDecay = 0.6f;
+  g2DefaultRules.combatFormula.attackFinishDistance = 180.f;
+  g2DefaultRules.combatFormula.defaultFallGravity   = 0.00098f;
+  g2DefaultRules.progression.mode                   = "gothic2";
+  g2DefaultRules.progression.allowLevelZero         = true;
+  g2DefaultRules.progression.xpPerVictory           = 10;
+  g2DefaultRules.progression.xpPerLevelStep         = 500;
+  g2DefaultRules.progression.lpPerLevel             = 10;
+  g2DefaultRules.progression.hpPerLevel             = 12;
+  g2DefaultRules.progression.levelUpSfx             = "LEVELUP";
+  g2DefaultRules.trade.sellMultiplier               = tradeValMult;
+  g2DefaultRules.trade.buyMultiplier                = tradeBuyMult;
+  g2DefaultRules.tradeMultiplier                    = tradeValMult;
+  g2DefaultRules.fallDamageThreshold                = 1000.f;
+  }
+
+const modkit::RulesDef& GameScript::activeRules() const noexcept {
+  const auto& reg = owner.contentRegistry();
+  if(reg.isFrozen() && reg.hasCustomRules())
+    return reg.rules();
+  return g2DefaultRules;
+  }
+
+int32_t GameScript::crimePercDistInt(std::string_view name) {
+  const auto& reg = owner.contentRegistry();
+  if(!reg.isFrozen() || !reg.hasCustomRules())
+    return npcRuleInt(name);
+  const auto& pd = reg.rules().crime.perceptionDistances;
+  if(name=="PERC_DIST_DIALOG")
+    return int32_t(pd.dialog);
+  if(name=="PERC_DIST_HEIGHT")
+    return int32_t(pd.height);
+  if(name=="PERC_DIST_INDOOR_HEIGHT")
+    return int32_t(pd.indoorHeight);
+  if(name=="PERC_DIST_INTERMEDIAT")
+    return int32_t(pd.intermediate);
+  if(name=="PERC_DIST_ACTIVE_MAX")
+    return int32_t(pd.activeMax);
+  if(name=="PERC_DIST_MONSTER_ACTIVE_MAX")
+    return int32_t(pd.monsterActiveMax);
+  return npcRuleInt(name);
+  }
+
+void GameScript::executeNativeGivePlayerXp(int32_t addXp) {
+  setNpcRuleInt("B_GIVEPLAYERXP.ADD_XP",addXp);
+  const auto concat = std::string(itemRuntimeText("PRINT_XPGAINED"))+std::to_string(addXp);
+  setNpcRuleString("B_GIVEPLAYERXP.CONCATTEXT",concat);
+  ai_printscreen(concat,-1,itemRuntimeInt("YPOS_XPGAINED"),itemRuntimeText("FONT_SCREENSMALL"),2);
+
+  if(auto* hero = findNpc(dynamic_cast<NpcInstance*>(storyActorSlot("HERO").get()))) {
+    const auto outcome = modkit::RpgProgression::applyLevelUpG2(activeRules(),*hero,addXp,levelUpFn);
+    if(outcome.leveledUp) {
+      ai_printscreen(itemRuntimeText("PRINT_LEVELUP"),-1,itemRuntimeInt("YPOS_LEVELUP"),
+                     itemRuntimeText("FONT_SCREEN"),2);
+      const auto& sfx = activeRules().progression.levelUpSfx;
+      snd_play(sfx.empty() ? std::string_view("LevelUp") : std::string_view(sfx));
+      if(owner.modHost().hasMods() && owner.world()!=nullptr) {
+        modkit::RealWorldAdapter adapter(*owner.world());
+        modkit::ModEvent ev;
+        ev.name = "modkit:level_up";
+        ev.payload.emplace("entity",    int64_t(hero->entityId().raw));
+        ev.payload.emplace("old_level", int64_t(outcome.oldLevel));
+        ev.payload.emplace("new_level", int64_t(outcome.newLevel));
+        ev.payload.emplace("lp_gained", int64_t(outcome.lpGained));
+        ev.payload.emplace("hp_gained", int64_t(outcome.hpGained));
+        owner.modHost().emitEvent(adapter,ev,0);
+        }
+      }
+    }
+
+  const auto savedSelf  = storyActorSlot("SELF");
+  const auto savedOther = storyActorSlot("OTHER");
+  const auto [selfNpc, otherNpc] = storyActors();
+  const auto result = callStoryFunction("B_CHECKLOG",selfNpc,otherNpc,{});
+  storyActorSlot("SELF")  = savedSelf;
+  storyActorSlot("OTHER") = savedOther;
+  if(!result.ok)
+    Tempest::Log::e("B_CHECKLOG failed in native B_GIVEPLAYERXP: ",result.error);
+  }
+
+int32_t GameScript::evalNativeLearnCostAttribute(const std::shared_ptr<daedalus::INpc>& oth, int32_t attribut) {
+  storyActorSlot("B_GETLEARNCOSTATTRIBUTE.OTH") = oth;
+  setNpcRuleInt("B_GETLEARNCOSTATTRIBUTE.ATTRIBUT",attribut);
+  int32_t cost = 0;
+  if(oth!=nullptr) {
+    std::string_view attrKey;
+    int32_t trainedVal = 0;
+    switch(attribut) {
+      case ATR_STRENGTH:
+        attrKey    = "str";
+        trainedVal = oth->aivar[81];
+        break;
+      case ATR_DEXTERITY:
+        attrKey    = "dex";
+        trainedVal = oth->aivar[82];
+        break;
+      case ATR_MANAMAX:
+        attrKey    = "mana_max";
+        trainedVal = oth->aivar[83];
+        break;
+      default:
+        break;
+      }
+    if(!attrKey.empty())
+      cost = modkit::RpgProgression::attributeLearnCost(activeRules(),attrKey,trainedVal);
+    }
+  setNpcRuleInt("B_GETLEARNCOSTATTRIBUTE.KOSTEN",cost);
+  return cost;
+  }
+
+int32_t GameScript::evalNativeLearnCostTalent(const std::shared_ptr<daedalus::INpc>& oth, int32_t talent, int32_t skill) {
+  storyActorSlot("B_GETLEARNCOSTTALENT.OTH") = oth;
+  setNpcRuleInt("B_GETLEARNCOSTTALENT.TALENT",talent);
+  setNpcRuleInt("B_GETLEARNCOSTTALENT.SKILL",skill);
+  int32_t trainedPercent = 0;
+  if(oth!=nullptr) {
+    switch(talent) {
+      case TALENT_1H:       trainedPercent = oth->aivar[84]; break;
+      case TALENT_2H:       trainedPercent = oth->aivar[85]; break;
+      case TALENT_BOW:      trainedPercent = oth->aivar[86]; break;
+      case TALENT_CROSSBOW: trainedPercent = oth->aivar[87]; break;
+      default: break;
+      }
+    }
+  const int32_t cost = modkit::RpgProgression::talentLearnCost(activeRules(),talent,skill,trainedPercent);
+  setNpcRuleInt("B_GETLEARNCOSTTALENT.KOSTEN",cost);
+  return cost;
   }

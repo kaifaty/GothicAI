@@ -3,6 +3,7 @@
 #include "contentregistry.h"
 #include "game/gamerules.h"
 #include "rpg_effects.h"
+#include "rpg_rules.h"
 
 #include <cstdint>
 #include <functional>
@@ -31,7 +32,7 @@ class ModGameRules final : public GameRules {
     explicit ModGameRules(Config cfg);
     ~ModGameRules() override;
 
-    void setContentRegistry(const ContentRegistry* reg) noexcept { registry = reg; }
+    void setContentRegistry(const ContentRegistry* reg);
     void setRemapCallback(std::function<uint32_t(uint32_t)> fn)    { config.remapSavedItemId = std::move(fn); }
     void setNpcRemapCallback(std::function<uint32_t(uint32_t)> fn) { config.remapSavedNpcId = std::move(fn); }
     void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
@@ -96,8 +97,9 @@ class ModGameRules final : public GameRules {
     const PerDist& percRanges() const override;
 
     // Guilds and attitudes.
-    const GuildTraits& guildTraits() const override { return traits; }
-    const GuildRecord& guildVal() const override    { return guilds; }
+    const GuildTraits& guildTraits() const override { return guildTable.guildTraits(); }
+    const GuildRecord& guildVal() const override    { return guildTable.guildValues(); }
+    const RpgGuildTable& guildTableRef() const noexcept { return guildTable; }
     Attitude personAttitude(const Npc& a, const Npc& b) const override;
     Attitude guildAttitude(const Npc& a, const Npc& b) const override;
     bool isFriendlyFire(const Npc& src, const Npc& dst) const override;
@@ -108,6 +110,7 @@ class ModGameRules final : public GameRules {
 
     // Damage and native combat tactics.
     DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll = -1) override;
+    DamageValue damageValueWithSpell(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll, int32_t spellId) override;
     float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) override;
     DamageValue damageFall(Npc& npc, float speed) override;
     int32_t vanillaChance(int32_t hitChance, float distance) override;
@@ -160,6 +163,7 @@ class ModGameRules final : public GameRules {
     void tick(uint64_t dt) override;
     int  npcDamDiveTime() override;
     float tradeValueMultiplier() const override;
+    float tradeBuyMultiplier() const override;
     BodyState schemeToBodystate(std::string_view scheme) override;
     int  playerHotKeyScreenMap(Npc& player) override;
     void playerHotLamePotion(Npc& player) override;
@@ -186,9 +190,9 @@ class ModGameRules final : public GameRules {
     const ContentRegistry* registry   = nullptr;
     const ModHost*         modHostPtr = nullptr;
 
-    GuildTraits traits{};
-    GuildRecord guilds{};
-    FocusRecord fNorm{}, fMelee{}, fRange{}, fMage{};
+    RpgGuildTable guildTable;
+    RulesDef      defaultRules{};
+    FocusRecord   fNorm{}, fMelee{}, fRange{}, fMage{};
     PerDist     perRanges{};
     AiState     emptyState{};
     FightTactic defaultTactic{};

@@ -192,6 +192,7 @@ export type TxContext = {
   transform_back: (self: TxContext, entity: EntityId) -> boolean,
 }
 
+-- Read-only synchronous hook (<= 0.25 ms CPU budget; world.transaction / state.set forbidden).
 export type TradeQuoteCtx = {
   buyer: EntityId,
   seller: EntityId,

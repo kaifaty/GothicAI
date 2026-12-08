@@ -474,6 +474,8 @@ void ModHost::bindTimerGlobals(ModRuntime& mod, lua_State* L) {
   // timers.after(delay_ms, fn) -> timer_id
   addFn("after", [](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "timers.after is forbidden inside a read-only synchronous hook");
     const double delay = luaL_checknumber(s, 1);
     luaL_checktype(s, 2, LUA_TFUNCTION);
     const uint64_t delayMs = (std::isfinite(delay) && delay > 0.0) ? static_cast<uint64_t>(delay) : 0u;
@@ -491,6 +493,8 @@ void ModHost::bindTimerGlobals(ModRuntime& mod, lua_State* L) {
   // timers.every(interval_ms, fn) -> timer_id
   addFn("every", [](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "timers.every is forbidden inside a read-only synchronous hook");
     const double interval = luaL_checknumber(s, 1);
     luaL_checktype(s, 2, LUA_TFUNCTION);
     const uint64_t intervalMs = (std::isfinite(interval) && interval >= 1.0)
@@ -510,6 +514,8 @@ void ModHost::bindTimerGlobals(ModRuntime& mod, lua_State* L) {
   // timers.cancel(timer_id) -> boolean
   addFn("cancel", [](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "timers.cancel is forbidden inside a read-only synchronous hook");
     const double rawId = luaL_checknumber(s, 1);
     if(!std::isfinite(rawId) || rawId < 1.0) {
       lua_pushboolean(s, 0);

@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 #if defined(__APPLE__)
@@ -226,6 +227,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "events.on is forbidden inside a read-only synchronous hook");
     const auto name = detail::checkedText(s, 1);
     luaL_checktype(s, 2, LUA_TFUNCTION);
     lua_pushvalue(s, 2);
@@ -243,6 +246,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "hooks.register is forbidden inside a read-only synchronous hook");
     rt->host->registerModHook(*rt, s);
     return 0;
     }, "hooks.register");
@@ -1066,6 +1071,8 @@ bool ModHost::reloadScripts(std::string& report) {
     }
 
   rebuildFastFlags();
+  if(scriptsReloadedCb)
+    scriptsReloadedCb();
   oss << "Reloaded " << reloaded << " mod(s), " << failed << " failed (ModState preserved)";
   report = oss.str();
   return failed == 0;
@@ -1294,8 +1301,8 @@ CraftResult ModHost::craftRecipe(IWorldAdapter& world, EntityId crafter, EntityI
 
 int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, EntityId seller,
                                     ItemUid itemUid, int32_t basePrice, bool isBuying) {
-  if(mods.empty() || basePrice <= 0)
-    return basePrice;
+  if(!hasTradeQuoteHook() || basePrice < 0)
+    return std::max<int32_t>(0, basePrice);
 
   const EntityId holder  = seller;
   const std::string itemId = world.canonicalItemIdOf(holder, itemUid);
@@ -1303,6 +1310,7 @@ int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, Entity
 
   int32_t currentPrice = basePrice;
   detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  detail::ScopeValue<bool>           roScope(inReadOnlyHook, true);
   struct TradeQuoteCtx final {
     EntityId                                buyer;
     EntityId                                seller;
@@ -1323,7 +1331,7 @@ int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, Entity
       continue;
     TradeQuoteCtx ctx{buyer, seller, itemUid, &itemId, basePrice, currentPrice, isBuying, &props, false, 0};
     const bool ok = invokeProtected(
-      *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
+      *entry.mod, entry.fnRef, 1, config.syncHookBudgetUs,
       [](lua_State* s, void* ud) -> int {
         auto* c = static_cast<TradeQuoteCtx*>(ud);
         lua_newtable(s);
@@ -1345,7 +1353,8 @@ int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, Entity
         if(lua_type(s, baseIdx) == LUA_TNUMBER) {
           const double quoted = lua_tonumber(s, baseIdx);
           if(std::isfinite(quoted)) {
-            c->quotedPrice = std::max<int32_t>(1, int32_t(std::lround(quoted)));
+            const double clamped = std::clamp(quoted, 0.0, double(std::numeric_limits<int32_t>::max()));
+            c->quotedPrice = int32_t(std::lround(clamped));
             c->hasQuoted   = true;
             }
           }

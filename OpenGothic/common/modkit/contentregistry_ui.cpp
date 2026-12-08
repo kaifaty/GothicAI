@@ -1155,7 +1155,7 @@ std::string normalizeUiPatchDomain(std::string_view raw) {
 
 bool isKnownPatchDomain(std::string_view d) {
   return d == "items" || d == "recipes" || d == "quests" || d == "dialogs" ||
-         d == "factions" || d == "worlds" || d == "npcs" || d == "mobs" ||
+         d == "factions" || d == "guilds" || d == "worlds" || d == "npcs" || d == "mobs" ||
          d == "spells" || d == "statuses" || d == "rules" || d == "trades" ||
          d == "trophies" || d == "placements" || d == "routines" ||
          d == "activities" || d == "strings" ||

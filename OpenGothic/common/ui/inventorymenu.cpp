@@ -999,26 +999,28 @@ void InventoryMenu::drawInfoAt(Painter &p, int x, int y, int dw, int dh,
     auto    txt = r.uiText(i);
     int32_t val = r.uiValue(i);
 
-    if(txt.empty())
-      continue;
-    rowUsed[i] = true;
-
     if(i+1==Item::MAX_UI_ROWS && state==State::Trade && player!=nullptr && trader!=nullptr) {
       const bool selling = pg.is(&player->inventory());
-      val = selling ? r.sellCost() : r.cost();
-      if(auto* mh = player->world().modHost(); mh!=nullptr && mh->hasMods()) {
+      val = selling ? r.sellCost() : r.buyCost();
+      if(auto* mh = player->world().modHost(); mh!=nullptr && mh->hasTradeQuoteHook()) {
         modkit::RealWorldAdapter adapter(player->world());
         val = mh->evaluateTradeQuote(adapter,
                                      selling ? trader->entityId() : player->entityId(),
                                      selling ? player->entityId() : trader->entityId(),
                                      r.uid(), val, !selling);
         }
+      if(txt.empty() && val==0)
+        continue;
+      } else if(txt.empty()) {
+      continue;
       }
+    rowUsed[i] = true;
 
     string_frm vint(val);
     int tw = fnt.textSize(vint).w;
 
-    fnt.drawText(p, x+20,  y+int(i+2)*fnt.pixelSize(), txt);
+    if(!txt.empty())
+      fnt.drawText(p, x+20,  y+int(i+2)*fnt.pixelSize(), txt);
     if(val!=0)
       fnt.drawText(p,x+dw-tw-20,y+int(i+2)*fnt.pixelSize(),vint);
     }

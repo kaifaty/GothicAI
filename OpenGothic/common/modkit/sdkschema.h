@@ -206,6 +206,7 @@ export type TxContext = {
   transform_back: (self: TxContext, entity: EntityId) -> boolean,
 }
 
+-- Read-only synchronous hook (<= 0.25 ms CPU budget; world.transaction / state.set forbidden).
 export type TradeQuoteCtx = {
   buyer: EntityId,
   seller: EntityId,
@@ -429,8 +430,8 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 ```text
 <mod_id>/
   mod.json                # manifest: id, version, kind ("mod"|"game"), game?, sdk_api, state_schema, dependencies, load_after, conflicts, data, patches, scripts
-  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions + SDK v2.0 worlds, npcs, mobs, spells, statuses, rules
-  patches/*.json          # Data Stage Pass 2: merge/set/remove/array_add/array_remove/add_ingredient/remove_ingredient patches
+  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions (+ guild_config, guilds, attitudes, monster_attitudes) + SDK v2.0 worlds, npcs, mobs, spells, statuses, rules (combat_formula, progression, trade, crime, transfer)
+  patches/*.json          # Data Stage Pass 2: merge/set/remove/array_add/array_remove/add_ingredient/remove_ingredient patches (domains include rules, factions, guilds, etc.)
   scripts/items.luau      # Optional item use_effect/equip/unequip handlers (loaded before main.luau unless overridden by "scripts")
   scripts/spells.luau     # Optional spell mana/cast/execute handlers (loaded before main.luau unless overridden by "scripts")
   scripts/main.luau       # Runtime hooks, event listeners, timers (sandboxed Luau)
@@ -441,7 +442,7 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
 - **Isolation:** Each mod runs in its own sandboxed `lua_State` (`luaL_sandbox` + `luaL_sandboxthread`). File I/O, OS, `package`, `debug`, `loadfile`, and `dofile` are removed.
 - **Memory limit:** Bounded custom allocator (`8 MiB` default per mod). OOM aborts only the offending mod.
-- **CPU budget:** External watchdog (`2.0 ms` default per callback; `0.25 ms` strict budget for synchronous read-only hooks `damage.calculate`, `spell.cast`, `spell.mana`, `item.tooltip`). Infinite loops are interrupted and rolled back without affecting neighboring mods or the frame.
+- **CPU budget:** External watchdog (`2.0 ms` default per callback; `0.25 ms` strict budget for synchronous read-only hooks `trade.quote`, `damage.calculate`, `combat.formula`, `level.up`, `spell.cast`, `spell.mana`, `item.tooltip`). Infinite loops are interrupted and rolled back without affecting neighboring mods or the frame.
 - **Fault isolation:** Exceptions, budget aborts, or attempting `world.transaction`/`state.set` inside a read-only synchronous hook roll back any active plan and increment the mod's fault counter.
 
 ## Global API
@@ -493,7 +494,7 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:tick`) or custom mod events (`<mod_id>:<event>`). Interactive v1.2 controls emit `modkit:panel_change` with `{ panel_id, control_id, kind, value, player }`.
 
 ### `hooks.register(hook_name, [filter_id,] fn)`
-- `"trade.quote"`: `fn(ctx: TradeQuoteCtx) -> number?` — returns an adjusted price or `nil` to keep `ctx.current_price`.
+- `"trade.quote"` *(read-only, <=0.25 ms)*: `fn(ctx: TradeQuoteCtx) -> number?` — returns a non-negative adjusted price (`>= 0`, invoked for `base_price >= 0`) or `nil` to keep `ctx.current_price` (read-only; `world.transaction` / `state.set` forbidden).
 - `"item.use"`: `fn(ctx: ItemUseCtx) -> boolean?` — pre-animation intercept; return `true` if handled (suppresses default stock use).
 - `"item.use_effect"`: `fn(ctx: ItemUseCtx) -> boolean?` — post-animation item effect hook executed inside `onUseItem` (preserves animation, food pool, and auto-consume; supports optional per-ID filter).
 - `"item.equip"`: `fn(ctx: ItemEquipCtx) -> boolean?` — invoked when equipping an item (supports optional per-ID filter).

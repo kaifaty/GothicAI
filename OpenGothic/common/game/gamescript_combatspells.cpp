@@ -13,7 +13,8 @@ int32_t GameScript::playerCrime(const std::shared_ptr<daedalus::INpc>& self) {
   constexpr size_t crimeType = 1, crimeDay = 2, crimeAbsolution = 46;
   const auto none = npcRuleInt("CRIME_NONE");
   const auto crime = self ? self->aivar[crimeType] : 0;
-  if(crime<=npcRuleInt("CRIME_ATTACK") && (self ? self->aivar[crimeDay] : 0)<wld_getday()-2)
+  const auto day   = self ? self->aivar[crimeDay] : 0;
+  if(modkit::RpgCrimeRules::isCrimeExpired(activeRules(),crime,day,wld_getday(),npcRuleInt("CRIME_ATTACK")))
     return none;
   const auto recordedLevel = self ? self->aivar[crimeAbsolution] : 0;
   return recordedLevel<currentAbsolutionLevel(self) ? none : crime;
@@ -24,7 +25,12 @@ void GameScript::memorizePlayerCrime(const std::shared_ptr<daedalus::INpc>& witn
   setNpcRuleInt("B_MEMORIZEPLAYERCRIME.CRIME",crime);
   storyActorSlot("B_MEMORIZEPLAYERCRIME.TAETER") = offender;
   storyActorSlot("B_MEMORIZEPLAYERCRIME.SLF") = witness;
-  if(!npc_isplayer(offender) || witness==nullptr || witness->guild==GIL_DMT)
+  const auto& rules = activeRules();
+  const bool useConfiguredExempt = rules.crime.hasWitnessExemptGuilds || !rules.crime.witnessExemptGuilds.empty();
+  const bool exempt = useConfiguredExempt
+                        ? modkit::RpgCrimeRules::isWitnessExempt(rules, witness ? int32_t(witness->guild) : -1)
+                        : (witness!=nullptr && witness->guild==GIL_DMT);
+  if(!npc_isplayer(offender) || witness==nullptr || exempt)
     return;
 
   if(crime>playerCrime(witness)) {
@@ -62,13 +68,14 @@ constexpr struct {
    {"PETZCOUNTER_BL_MURDER",        "PETZCOUNTER_BL_THEFT",        "PETZCOUNTER_BL_ATTACK",        {}}},
   };
 
-std::array<bool,std::size(crimeJurisdictions)> crimeJurisdictionMembership(const daedalus::INpc* witness) {
-  const auto guild = witness ? uint32_t(witness->guild) : GIL_NONE;
-  const auto type = witness ? witness->type : NpcType::G2_AMBIENT;
-  const bool city = guild==GIL_PAL || guild==GIL_MIL || guild==GIL_VLK;
-  const bool oldCamp = city && (type==NpcType::G2_OC_AMBIENT || type==NpcType::G2_OC_MAIN);
-  return {oldCamp,city && !oldCamp,guild==GIL_NOV || guild==GIL_KDF,guild==GIL_SLD || guild==GIL_BAU,
-          type==NpcType::G2_BL_MAIN || type==NpcType::G2_BL_AMBIENT};
+std::array<bool,std::size(crimeJurisdictions)> crimeJurisdictionMembership(const modkit::RulesDef& rules, const daedalus::INpc* witness) {
+  std::array<bool,std::size(crimeJurisdictions)> out{};
+  const auto guild = witness ? int32_t(witness->guild) : int32_t(GIL_NONE);
+  const auto type  = witness ? int32_t(witness->type) : int32_t(NpcType::G2_AMBIENT);
+  const int32_t idx = modkit::RpgCrimeRules::jurisdictionIndex(rules,guild,type);
+  if(idx>=0 && size_t(idx)<out.size())
+    out[size_t(idx)] = true;
+  return out;
   }
 
 }
@@ -88,7 +95,7 @@ void GameScript::loadNativeCrimeReports() {
   for(const auto& report:reports) {
     auto callback = std::function<int32_t(Actor)>{[this,report](const Actor& witness) {
       storyActorSlot(report.witnessSlot) = witness;
-      const auto membership=crimeJurisdictionMembership(witness.get());
+      const auto membership=crimeJurisdictionMembership(activeRules(),witness.get());
       for(size_t i=0;i<std::size(crimeJurisdictions);++i) {
         const auto& jurisdiction=crimeJurisdictions[i];
         storyActorSlot(jurisdiction.witnessSlot) = witness;
@@ -125,7 +132,7 @@ void GameScript::bindCrimeGlobals() {
 
 int32_t GameScript::currentAbsolutionLevel(const std::shared_ptr<daedalus::INpc>& witness) {
   storyActorSlot("B_GETCURRENTABSOLUTIONLEVEL.SLF") = witness;
-  const auto membership = crimeJurisdictionMembership(witness.get());
+  const auto membership = crimeJurisdictionMembership(activeRules(),witness.get());
   for(size_t i=0; i<std::size(crimeJurisdictions); ++i) {
     const auto& jurisdiction = crimeJurisdictions[i];
     storyActorSlot(jurisdiction.witnessSlot) = witness;
@@ -142,7 +149,7 @@ void GameScript::adjustPetzCrime(const std::shared_ptr<daedalus::INpc>& witness,
     } else {
     storyActorSlot("B_DELETEPETZCRIME.SLF") = witness;
     }
-  const auto membership = crimeJurisdictionMembership(witness.get());
+  const auto membership = crimeJurisdictionMembership(activeRules(),witness.get());
   for(size_t i=0; i<std::size(crimeJurisdictions); ++i) {
     const auto& jurisdiction = crimeJurisdictions[i];
     storyActorSlot(jurisdiction.witnessSlot) = witness;
@@ -162,14 +169,17 @@ bool GameScript::belongsToCity(const std::shared_ptr<daedalus::INpc>& npc) {
   constexpr size_t city = 1; // crimeJurisdictions index
   storyActorSlot("C_NPCBELONGSTOCITY.SLF") = npc;
   storyActorSlot("C_NPCBELONGSTOOLDCAMP.SLF") = npc;
-  return crimeJurisdictionMembership(npc.get())[city];
+  return crimeJurisdictionMembership(activeRules(),npc.get())[city];
   }
 
 bool GameScript::isToughGuy(const std::shared_ptr<daedalus::INpc>& self) {
   storyActorSlot("C_NPCISTOUGHGUY.SLF") = self;
   constexpr size_t tough = 57;
   const auto guild = self ? uint32_t(self->guild) : GIL_NONE;
-  return (self && self->aivar[tough]==1) || guild==GIL_PIR || guild==GIL_BDT || guild==GIL_DJG || guild==GIL_SLD;
+  const int32_t aivarTough = self ? self->aivar[tough] : 0;
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return modkit::RpgCrimeRules::isToughGuy(rpgGuildTable,guild,aivarTough);
+  return aivarTough==1 || guild==GIL_PIR || guild==GIL_BDT || guild==GIL_DJG || guild==GIL_SLD;
   }
 
 bool GameScript::wantsToCallGuards(const std::shared_ptr<daedalus::INpc>& npc) {
@@ -178,6 +188,8 @@ bool GameScript::wantsToCallGuards(const std::shared_ptr<daedalus::INpc>& npc) {
   constexpr size_t partyMember = 15; // AIV_PARTYMEMBER
   if(self==nullptr || self->aivar[partyMember]!=0 || npc==nullptr)
     return false;
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return modkit::RpgCrimeRules::wantsToCallGuards(rpgGuildTable,uint32_t(npc->guild),self->aivar[partyMember]);
   const auto guild = npc->guild;
   return guild==GIL_BAU || guild==GIL_SLD || guild==GIL_VLK || guild==GIL_MIL || guild==GIL_PAL;
   }
@@ -649,7 +661,10 @@ bool GameScript::runDeadState(Npc& npc, std::string_view functionName, int& resu
 
   const auto winner = other();
   if(self->aivar[victoryXpGiven]==0 && (npc_isplayer(winner) || (winner && winner->aivar[partyMember]==1))) {
-    givePlayerXp(self->level*number("XP_PER_VICTORY"));
+    const int32_t xpPerVictory = (owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules())
+                                   ? activeRules().progression.xpPerVictory
+                                   : number("XP_PER_VICTORY");
+    givePlayerXp(self->level*xpPerVictory);
     self->aivar[victoryXpGiven] = 1;
     }
 
@@ -772,7 +787,10 @@ bool GameScript::runUnconsciousState(Npc& npc, std::string_view functionName, in
     settleNpcInventory(npc,false);
     const auto winner = other();
     if(self->aivar[victoryXpGiven]==0 && ((winner && winner->aivar[partyMember]==1) || npc_isplayer(winner))) {
-      givePlayerXp(self->level*number("XP_PER_VICTORY"));
+      const int32_t xpPerVictory = (owner.contentRegistry().isFrozen() && owner.contentRegistry().hasCustomRules())
+                                     ? activeRules().progression.xpPerVictory
+                                     : number("XP_PER_VICTORY");
+      givePlayerXp(self->level*xpPerVictory);
       self->aivar[victoryXpGiven] = 1;
       }
     ai_unequipweapons(self);
@@ -795,7 +813,7 @@ bool GameScript::runUnconsciousState(Npc& npc, std::string_view functionName, in
 
   const auto distance = npc_getdisttonpc(self,other());
   const auto canSee = npc_canseenpcfreelos(self,other());
-  if(distance<number("PERC_DIST_INTERMEDIAT") && canSee) {
+  if(distance<crimePercDistInt("PERC_DIST_INTERMEDIAT") && canSee) {
     turnToNpc(self,other());
     const auto attitude = npc_getpermattitude(self,other());
     const auto toughGuy = isToughGuy(self);
@@ -822,7 +840,7 @@ bool GameScript::runHealSelf(Npc& npc, std::string_view functionName, int& resul
   if(functionName=="ZS_HEALSELF") {
     // The stock minimal perception setup only enables these entries.
     npc.handle().senses = int32_t(SensesBit::SENSE_SEE|SensesBit::SENSE_HEAR);
-    npc.handle().senses_range = npcRuleInt("PERC_DIST_ACTIVE_MAX");
+    npc.handle().senses_range = crimePercDistInt("PERC_DIST_ACTIVE_MAX");
     npc.setPerceptionEnable(PERC_ASSESSMAGIC,findFunction("B_ASSESSMAGIC").ptr);
     npc.setPerceptionEnable(PERC_ASSESSDAMAGE,findFunction("B_ASSESSDAMAGE").ptr);
     npc.setPerceptionEnable(PERC_ASSESSMURDER,findFunction("B_ASSESSMURDER").ptr);

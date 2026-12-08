@@ -484,6 +484,8 @@ void GameScript::initCommon() {
       }
     }
 
+  baselineGuildVal = *cGuildVal;
+  initG2DefaultRules();
   }
 
 void GameScript::initSettings() {
@@ -552,7 +554,21 @@ void GameScript::loadQuests(Serialize& fin) {
     dlgKnownInfos.insert(std::make_pair(f,s));
     }
 
-  fin.read(gilAttitudes);
+  std::vector<int32_t> savedAtts;
+  fin.read(savedAtts);
+  if(!rpgGuildTable.isStandaloneDefaults()) {
+    rpgGuildTable.reconcileLoadedAttitudes(savedAtts);
+    gilAttitudes = rpgGuildTable.attitudes();
+    } else if(savedAtts.size()==gilCount*gilCount) {
+    gilAttitudes = std::move(savedAtts);
+    } else if(!savedAtts.empty()) {
+    const size_t savedSide = size_t(std::lround(std::sqrt(double(savedAtts.size()))));
+    if(savedSide>0 && savedSide*savedSide==savedAtts.size()) {
+      const size_t rows = std::min(savedSide, gilCount);
+      for(size_t r=0; r<rows; ++r)
+        std::copy_n(savedAtts.data()+r*savedSide, rows, gilAttitudes.data()+r*gilCount);
+      }
+    }
   }
 
 void GameScript::saveVar(Serialize &fout) {
@@ -1375,6 +1391,8 @@ Attitude GameScript::guildAttitude(const Npc &p0, const Npc &p1) const {
   // encounter. Preserve its real guild, including all locomotion parameters.
   if(SimHooks::navDemosNonhostileTarget(p0) || SimHooks::navDemosNonhostileTarget(p1))
     return ATT_NEUTRAL;
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return rpgGuildTable.guildAttitude(p0, p1);
   auto selfG = std::min<size_t>(gilCount-1,p0.guild());
   auto npcG  = std::min<size_t>(gilCount-1,p1.guild());
   auto ret   = gilAttitudes[selfG*gilCount+npcG];
@@ -1384,6 +1402,8 @@ Attitude GameScript::guildAttitude(const Npc &p0, const Npc &p1) const {
 Attitude GameScript::personAttitude(const Npc &p0, const Npc &p1) const {
   if(SimHooks::navDemosNonhostileTarget(p0) || SimHooks::navDemosNonhostileTarget(p1))
     return ATT_NEUTRAL;
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return rpgGuildTable.personAttitude(p0, p1);
   if(!p0.isPlayer() && !p1.isPlayer())
     return guildAttitude(p0,p1);
 
@@ -1397,6 +1417,8 @@ Attitude GameScript::personAttitude(const Npc &p0, const Npc &p1) const {
   }
 
 bool GameScript::isFriendlyFire(const Npc& src, const Npc& dst) const {
+  if(!rpgGuildTable.isStandaloneDefaults())
+    return rpgGuildTable.isFriendlyFire(src, dst, 15);
   const int AIV_PARTYMEMBER = 15;
   if(src.isPlayer())
     return false;

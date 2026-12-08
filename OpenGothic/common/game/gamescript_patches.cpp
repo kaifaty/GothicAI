@@ -324,6 +324,7 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
     return out;
     };
 
+  std::unordered_set<uint32_t> overriddenDescIds;
   if(catalog != nullptr) {
     for(const auto& id : removedDialogIds) {
       if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.dialogs, toUpperSuffix(id)))
@@ -342,8 +343,10 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
         }
       if(auto* info = findInfo(ident->id)) {
         const bool allFields = fields.contains("");
-        if(allFields || fields.contains("title") || fields.contains("description"))
+        if(allFields || fields.contains("title") || fields.contains("description")) {
           info->description = dlg->title;
+          overriddenDescIds.insert(ident->id);
+          }
         if(allFields || fields.contains("nr"))
           info->nr = dlg->nr;
         if(allFields || fields.contains("important"))
@@ -384,14 +387,34 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
       }
     }
 
-  if(!patchedUiStringKeys.empty() || !removedUiStringKeys.empty()) {
+  if(!patchedUiStringKeys.empty() || !removedUiStringKeys.empty() || registry.rulesPatched()) {
+    const auto& tr = registry.rules().transfer;
+    const auto resolveNoticeText = [&](std::string_view mapKey, std::string_view fallbackSym) -> std::string_view {
+      if(registry.rulesPatched()) {
+        if(const auto it = tr.noticeKeys.find(std::string(mapKey)); it != tr.noticeKeys.end() && !it->second.empty()) {
+          if(const auto* entry = registry.findString(it->second); entry != nullptr && !entry->disabled)
+            return resolvePatchedStringText(*entry);
+          if(const auto txt = tryItemRuntimeText(it->second))
+            return *txt;
+          }
+        }
+      return itemRuntimeText(fallbackSym);
+      };
+    const uint32_t goldRt = (goldInstance != 0 && goldInstance != uint32_t(-1))
+                              ? goldInstance
+                              : findItemInstance("ITMI_GOLD").value();
     inventoryTransferText = {
-      findItemInstance("ITMI_GOLD").value(),
-      itemRuntimeText("PRINT_GOLDGEGEBEN"),itemRuntimeText("PRINT_GOLDERHALTEN"),
-      itemRuntimeText("PRINT_ADDON_GEGEBEN"),itemRuntimeText("PRINT_ADDON_ERHALTEN"),
-      itemRuntimeText("PRINT_ITEMSGEGEBEN"),itemRuntimeText("PRINT_ITEMSERHALTEN"),
-      itemRuntimeInt("YPOS_GOLDGIVEN"),itemRuntimeInt("YPOS_GOLDTAKEN"),
-      itemRuntimeInt("YPOS_ITEMGIVEN"),itemRuntimeInt("YPOS_ITEMTAKEN")
+      goldRt,
+      resolveNoticeText("gold_given",  "PRINT_GOLDGEGEBEN"),
+      resolveNoticeText("gold_taken",  "PRINT_GOLDERHALTEN"),
+      resolveNoticeText("item_given",  "PRINT_ADDON_GEGEBEN"),
+      resolveNoticeText("item_taken",  "PRINT_ADDON_ERHALTEN"),
+      resolveNoticeText("items_given", "PRINT_ITEMSGEGEBEN"),
+      resolveNoticeText("items_taken", "PRINT_ITEMSERHALTEN"),
+      registry.rulesPatched() ? tr.goldGivenY : itemRuntimeInt("YPOS_GOLDGIVEN"),
+      registry.rulesPatched() ? tr.goldTakenY : itemRuntimeInt("YPOS_GOLDTAKEN"),
+      registry.rulesPatched() ? tr.itemGivenY : itemRuntimeInt("YPOS_ITEMGIVEN"),
+      registry.rulesPatched() ? tr.itemTakenY : itemRuntimeInt("YPOS_ITEMTAKEN")
       };
     inventoryTransferFont = itemRuntimeText("FONT_SCREENSMALL");
     if(bennetOre != nullptr) {
@@ -399,6 +422,9 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
       bennetOre->font    = inventoryTransferFont;
       }
     }
+
+  if(registry.rulesProgressionPatched() && !dialogsInfo.empty())
+    refreshLessonCaptions(overriddenDescIds);
   }
 
 void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) {
@@ -456,6 +482,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   spawnedStockPlacementIds.clear();
   removedPlacementIds.clear();
   hasModAddedPlacements = false;
+  guildsPatched = false;
 
   if(svm)
     svm->setContentRegistry(&registry, activeLocaleCode());
@@ -480,6 +507,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   std::unordered_map<std::string, std::unordered_set<std::string>> patchedSpellFields;
   std::unordered_set<std::string> removedSpellIds;
   bool rulesPatched = false;
+  bool hasGuildPatch = false;
 
   for(const auto& rec : registry.patchHistory()) {
     if(rec.domain == "items") {
@@ -535,6 +563,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         patchedSpellFields[rec.targetId].insert(rec.field);
       } else if(rec.domain == "rules") {
       rulesPatched = true;
+      } else if(rec.domain == "guilds") {
+      hasGuildPatch = true;
       }
     }
 
@@ -677,8 +707,82 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       }
     }
 
-  if(rulesPatched)
-    tradeValMult = registry.rules().tradeMultiplier;
+  if(registry.hasGuildRules()) {
+    const auto& gr = registry.guildRules();
+    guildsPatched = hasGuildPatch || !gr.guilds.empty();
+    rpgGuildTable.rebuild(&gr);
+    bool anyHasValues = false;
+    for(const auto& g : gr.guilds) {
+      if(g.hasValues) {
+        anyHasValues = true;
+        break;
+        }
+      }
+    *cGuildVal = anyHasValues ? rpgGuildTable.guildValues() : baselineGuildVal;
+    gilCount   = rpgGuildTable.guildCount();
+    gilTblSize = rpgGuildTable.tableSize();
+    gilAttitudes = rpgGuildTable.attitudes();
+    if(gilAttitudes.size() != gilCount * gilCount)
+      gilAttitudes.resize(gilCount * gilCount, ATT_HOSTILE);
+    } else {
+    guildsPatched = false;
+    rpgGuildTable.rebuild(nullptr);
+    *cGuildVal = baselineGuildVal;
+    }
+
+  if(rulesPatched || registry.hasCustomRules()) {
+    const auto& r = registry.rules();
+    tradeValMult    = r.trade.sellMultiplier;
+    tradeBuyMult    = r.trade.buyMultiplier;
+    rangedChanceMin = r.combatFormula.rangedChanceMinDist;
+    rangedChanceMax = r.combatFormula.rangedChanceMaxDist;
+    if(!r.transfer.defaultLockpickItem.empty()) {
+      if(const auto* arch = registry.findItem(r.transfer.defaultLockpickItem); arch != nullptr && arch->runtimeId != 0)
+        lockPickInstance = arch->runtimeId;
+      }
+    if(!r.trade.currencyItem.empty()) {
+      if(const auto* arch = registry.findItem(r.trade.currencyItem); arch != nullptr && arch->runtimeId != 0) {
+        goldInstance = arch->runtimeId;
+        if(auto defIt = itemDefinitions.items.find(goldInstance); defIt != itemDefinitions.items.end())
+          goldTxt = defIt->second.name;
+        else
+          goldTxt = arch->record.name;
+        }
+      }
+    } else {
+    tradeValMult    = g2DefaultRules.trade.sellMultiplier;
+    tradeBuyMult    = g2DefaultRules.trade.buyMultiplier;
+    rangedChanceMin = g2DefaultRules.combatFormula.rangedChanceMinDist;
+    rangedChanceMax = g2DefaultRules.combatFormula.rangedChanceMaxDist;
+    if(const auto lockOpt = findItemInstance("ITKE_LOCKPICK"))
+      lockPickInstance = *lockOpt;
+    }
+
+  if(registry.rulesProgressionPatched() || bool(levelUpFn)) {
+    nativeExternals.insert_or_assign("B_GIVEPLAYERXP",
+      storygraph::makeNativeInternal(std::function<void(int32_t)>{[this](int32_t addXp) {
+        executeNativeGivePlayerXp(addXp);
+        }}));
+    } else {
+    nativeExternals.erase("B_GIVEPLAYERXP");
+    }
+
+  if(registry.rulesProgressionPatched()) {
+    using Actor = std::shared_ptr<daedalus::INpc>;
+    nativeExternals.insert_or_assign("B_GETLEARNCOSTATTRIBUTE",
+      storygraph::makeNativeInternal(std::function<int32_t(Actor, int32_t)>{
+        [this](Actor oth, int32_t attribut) {
+          return evalNativeLearnCostAttribute(oth, attribut);
+          }}));
+    nativeExternals.insert_or_assign("B_GETLEARNCOSTTALENT",
+      storygraph::makeNativeInternal(std::function<int32_t(Actor, int32_t, int32_t)>{
+        [this](Actor oth, int32_t talent, int32_t skill) {
+          return evalNativeLearnCostTalent(oth, talent, skill);
+          }}));
+    } else {
+    nativeExternals.erase("B_GETLEARNCOSTATTRIBUTE");
+    nativeExternals.erase("B_GETLEARNCOSTTALENT");
+    }
 
   refreshPatchedDialogs(registry);
 
@@ -960,5 +1064,20 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       }
     if(hasField("range"))
       rec->target_collect_range = int32_t(std::lround(std::max(0.f, sp->range)));
+    }
+  }
+
+void GameScript::setLevelUpCallback(std::function<modkit::LevelUpHookResult(const modkit::LevelUpHookInput&)> fn) {
+  levelUpFn = std::move(fn);
+  const auto& registry = owner.contentRegistry();
+  if(!registry.isFrozen())
+    return;
+  if(registry.rulesProgressionPatched() || bool(levelUpFn)) {
+    nativeExternals.insert_or_assign("B_GIVEPLAYERXP",
+      storygraph::makeNativeInternal(std::function<void(int32_t)>{[this](int32_t addXp) {
+        executeNativeGivePlayerXp(addXp);
+        }}));
+    } else {
+    nativeExternals.erase("B_GIVEPLAYERXP");
     }
   }

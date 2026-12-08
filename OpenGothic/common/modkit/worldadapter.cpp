@@ -362,14 +362,16 @@ std::string RealWorldAdapter::worldId() const {
   }
 
 int32_t RealWorldAdapter::levelOf(EntityId entity) const {
+  const bool allowZero = wrld.contentRegistry().rules().progression.allowLevelZero;
   if(const auto* npc = wrld.findNpcByEntityId(entity))
-    return std::max<int32_t>(1, npc->level());
-  return 1;
+    return allowZero ? npc->level() : std::max<int32_t>(1, npc->level());
+  return allowZero ? 0 : 1;
   }
 
 bool RealWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
   auto* npc = wrld.findNpcByEntityId(entity);
-  if(npc == nullptr || newLevel < 1)
+  const int32_t minLevel = wrld.contentRegistry().rules().progression.allowLevelZero ? 0 : 1;
+  if(npc == nullptr || newLevel < minLevel)
     return false;
   npc->handle().level = newLevel;
   npc->handle().lp   += lpDelta;
@@ -992,14 +994,16 @@ std::vector<EntityId> HeadlessWorldAdapter::entitiesInRadius(Vec3f center, float
   }
 
 int32_t HeadlessWorldAdapter::levelOf(EntityId entity) const {
+  const bool allowZero = registry.rules().progression.allowLevelZero;
   if(const auto* a = findActor(entity))
-    return a->level;
-  return 1;
+    return allowZero ? a->level : std::max<int32_t>(1, a->level);
+  return allowZero ? 0 : 1;
   }
 
 bool HeadlessWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
   auto* a = findActor(entity);
-  if(a == nullptr || newLevel < 1)
+  const int32_t minLevel = registry.rules().progression.allowLevelZero ? 0 : 1;
+  if(a == nullptr || newLevel < minLevel)
     return false;
   a->level = newLevel;
   a->lp   += lpDelta;

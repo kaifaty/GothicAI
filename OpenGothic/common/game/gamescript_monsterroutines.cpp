@@ -334,7 +334,7 @@ bool GameScript::runMonsterAttack(Npc& npc, std::string_view functionName, int& 
   npc_perceiveall(self);
   npc_getnexttarget(self);
   const auto next = other();
-  const bool closeOrPlayer = npc_isplayer(next) || distanceToTarget()<npcRuleInt("PERC_DIST_INTERMEDIAT");
+  const bool closeOrPlayer = npc_isplayer(next) || distanceToTarget()<crimePercDistInt("PERC_DIST_INTERMEDIAT");
   const bool down = isNpcDownInScript(next);
   if(next!=nullptr && next->aivar[invincible]==0 && closeOrPlayer && !down && hlp_isvalidnpc(next)) {
     ai[lastTarget] = hlp_getinstanceid(next);
@@ -373,7 +373,7 @@ bool GameScript::runMonsterThreat(Npc& npc, std::string_view functionName, int& 
     return false;
 
   const auto distance = npc_getdisttonpc(self,other);
-  if(distance>npcRuleInt("PERC_DIST_MONSTER_ACTIVE_MAX")) {
+  if(distance>crimePercDistInt("PERC_DIST_MONSTER_ACTIVE_MAX")) {
     npc_clearaiqueue(self);
     result = LOOP_END;
     return true;
@@ -786,7 +786,7 @@ bool GameScript::monsterWantsToEat(const std::shared_ptr<daedalus::INpc>& monste
 void GameScript::runMonsterAssessBody() {
   const auto self = nativeNpc("SELF");
   const auto other = nativeNpc("OTHER");
-  if(self->guild>orcGuildSeparator || npc_getheighttonpc(self,other)>npcRuleInt("PERC_DIST_HEIGHT") ||
+  if(self->guild>orcGuildSeparator || npc_getheighttonpc(self,other)>crimePercDistInt("PERC_DIST_HEIGHT") ||
      self->aivar[monsterPriority]==npcRuleInt("PRIO_ATTACK") || !monsterWantsToEat(self,other))
     return;
   if(npc_isinstate(self,int(findFunction("ZS_MM_ATTACK").ptr))) {
@@ -859,7 +859,7 @@ void GameScript::runMonsterAssessOthersDamage() {
   const auto self = nativeNpc("SELF");
   const auto other = nativeNpc("OTHER");
   const auto victim = nativeNpc("VICTIM");
-  const auto range = npcRuleInt("PERC_DIST_INTERMEDIAT");
+  const auto range = crimePercDistInt("PERC_DIST_INTERMEDIAT");
   if((npc_getdisttonpc(self,other)>range && npc_getdisttonpc(self,victim)>range) || !npc_canseenpcfreelos(self,victim))
     return;
 
@@ -943,7 +943,7 @@ void GameScript::runMonsterAssessPlayer() {
   assignDragonTalk(self);
   const bool importantInfo = npc_checkinfo(self,1);
   const auto distance = npc_getdisttonpc(self,other());
-  if(importantInfo && distance<=700 && (self->guild==GIL_DRAGON || distance<=npcRuleInt("PERC_DIST_DIALOG"))) {
+  if(importantInfo && distance<=700 && (self->guild==GIL_DRAGON || distance<=crimePercDistInt("PERC_DIST_DIALOG"))) {
     const bool diving = npcBodyStateContains(other(),BS_DIVE);
     const bool swimming = npcBodyStateContains(other(),BS_SWIM);
     const bool falling = npcBodyStateContains(other(),BS_FALL);
@@ -981,7 +981,7 @@ void GameScript::runMonsterAssessWarn() {
       attackVictim();
     return;
     }
-  if(other->guild<humanGuildSeparator || npc_getheighttonpc(self,other)>npcRuleInt("PERC_DIST_HEIGHT"))
+  if(other->guild<humanGuildSeparator || npc_getheighttonpc(self,other)>crimePercDistInt("PERC_DIST_HEIGHT"))
     return;
   if(npc_isinstate(self,attackState)) {
     const bool predator = monsterPredatorFoundPrey(self,other);
@@ -1072,13 +1072,13 @@ void GameScript::runMonsterAssessEnemy() {
   const bool swimming = npcBodyStateContains(other,BS_SWIM);
   if(self->aivar[followInWater]==0 && (diving || swimming))
     return;
-  if(npc_getheighttonpc(self,other)>npcRuleInt("PERC_DIST_HEIGHT"))
+  if(npc_getheighttonpc(self,other)>crimePercDistInt("PERC_DIST_HEIGHT"))
     return;
   if(other->guild>humanGuildSeparator && npc_isplayer(other) && wld_getguildattitude(self->guild,other->guild)!=ATT_HOSTILE)
     return;
 
   const auto distance = npc_getdisttonpc(self,other);
-  const auto activeRange = npcRuleInt("PERC_DIST_MONSTER_ACTIVE_MAX");
+  const auto activeRange = crimePercDistInt("PERC_DIST_MONSTER_ACTIVE_MAX");
   if(self->senses_range>activeRange && distance>activeRange && !npc_canseenpc(self,other))
     return;
   if(self->guild==GIL_ORC || self->guild==GIL_FRIENDLY_ORC) {

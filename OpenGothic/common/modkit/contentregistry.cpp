@@ -1,6 +1,7 @@
 #include "contentregistry.h"
 
 #include "game/rpgvocabulary.h"
+#include "world/records/guildrecord.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
@@ -1448,6 +1449,212 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         return false;
       }
     }
+  if(auto gcIt = doc.FindMember("guild_config");
+     gcIt != doc.MemberEnd() || doc.HasMember("guilds") ||
+     doc.HasMember("attitudes") || doc.HasMember("monster_attitudes")) {
+    GuildRulesConfig cfg = hasGuildRulesConfig ? activeGuildRules : GuildRulesConfig{};
+    if(gcIt != doc.MemberEnd()) {
+      if(!gcIt->value.IsObject()) {
+        error = "Field 'guild_config' must be an object";
+        return false;
+        }
+      const auto& gc = gcIt->value;
+      if(auto it = gc.FindMember("guild_count"); it != gc.MemberEnd() && it->value.IsInt()) {
+        const int32_t v = it->value.GetInt();
+        if(v < 1 || v > int32_t(GuildRecord::count)) {
+          error = "Field 'guild_config.guild_count' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+          return false;
+          }
+        cfg.config.guildCount = v;
+        }
+      if(auto it = gc.FindMember("table_size"); it != gc.MemberEnd() && it->value.IsInt()) {
+        const int32_t v = it->value.GetInt();
+        if(v < 1 || v > int32_t(GuildRecord::count)) {
+          error = "Field 'guild_config.table_size' must be in [1, " + std::to_string(GuildRecord::count) + "]";
+          return false;
+          }
+        cfg.config.tableSize = v;
+        }
+      if(auto it = gc.FindMember("none_guild");       it != gc.MemberEnd() && it->value.IsInt())    cfg.config.noneGuild       = it->value.GetInt();
+      if(auto it = gc.FindMember("public_guild");     it != gc.MemberEnd() && it->value.IsInt())    cfg.config.publicGuild     = it->value.GetInt();
+      if(auto it = gc.FindMember("human_guild");      it != gc.MemberEnd() && it->value.IsInt())    cfg.config.humanGuild      = it->value.GetInt();
+      if(auto it = gc.FindMember("human_separator");  it != gc.MemberEnd() && it->value.IsInt())    cfg.config.humanSeparator  = it->value.GetInt();
+      if(auto it = gc.FindMember("orc_separator");    it != gc.MemberEnd() && it->value.IsInt())    cfg.config.orcSeparator    = it->value.GetInt();
+      if(auto it = gc.FindMember("beyond_flags"); it != gc.MemberEnd()) {
+        if(it->value.IsInt()) {
+          cfg.config.beyondFlags = it->value.GetInt();
+          } else if(it->value.IsArray()) {
+          int32_t mask = 0;
+          for(const auto& f : it->value.GetArray()) {
+            if(!f.IsString())
+              continue;
+            const std::string_view s(f.GetString(), f.GetStringLength());
+            if(s == "human")             mask |= (1 << 0);
+            else if(s == "orc")          mask |= (1 << 1);
+            else if(s == "monster")      mask |= (1 << 2);
+            else if(s == "undead")       mask |= (1 << 3);
+            else if(s == "sinking_body") mask |= (1 << 4);
+            else if(s == "dragon")       mask |= (1 << 5);
+            }
+          cfg.config.beyondFlags = mask;
+          }
+        }
+      if(auto it = gc.FindMember("default_attitude"); it != gc.MemberEnd() && it->value.IsString()) cfg.config.defaultAttitude.assign(it->value.GetString(), it->value.GetStringLength());
+      }
+    if(auto gIt = doc.FindMember("guilds"); gIt != doc.MemberEnd()) {
+      if(!gIt->value.IsArray()) {
+        error = "Field 'guilds' must be an array";
+        return false;
+        }
+      for(const auto& gv : gIt->value.GetArray()) {
+        if(!gv.IsObject()) {
+          error = "Guild entry must be an object";
+          return false;
+          }
+        if(auto idIt = gv.FindMember("id"); idIt == gv.MemberEnd() || !idIt->value.IsInt()) {
+          error = "Guild entry missing integer 'id'";
+          return false;
+          }
+        const int32_t gid = gv["id"].GetInt();
+        if(gid < 0 || gid >= int32_t(GuildRecord::count)) {
+          error = "Guild entry 'id' must be in [0, " + std::to_string(GuildRecord::count - 1) + "]";
+          return false;
+          }
+        GuildDef* target = nullptr;
+        for(auto& existing : cfg.guilds) {
+          if(existing.id == gid) {
+            target = &existing;
+            break;
+            }
+          }
+        if(target == nullptr) {
+          cfg.guilds.emplace_back();
+          target = &cfg.guilds.back();
+          target->id = gid;
+          }
+        if(auto it = gv.FindMember("symbol");             it != gv.MemberEnd() && it->value.IsString()) target->symbol.assign(it->value.GetString(), it->value.GetStringLength());
+        if(auto it = gv.FindMember("faction");            it != gv.MemberEnd() && it->value.IsString()) target->faction.assign(it->value.GetString(), it->value.GetStringLength());
+        if(auto it = gv.FindMember("jurisdiction");       it != gv.MemberEnd() && it->value.IsString()) target->jurisdiction.assign(it->value.GetString(), it->value.GetStringLength());
+        if(auto it = gv.FindMember("is_tough_guy");       it != gv.MemberEnd() && it->value.IsBool())   target->isToughGuy       = it->value.GetBool();
+        if(auto it = gv.FindMember("calls_guards");       it != gv.MemberEnd() && it->value.IsBool())   target->callsGuards      = it->value.GetBool();
+        if(auto it = gv.FindMember("bothered_by_weapon"); it != gv.MemberEnd() && it->value.IsBool())   target->botheredByWeapon = it->value.GetBool();
+        if(auto it = gv.FindMember("traits");             it != gv.MemberEnd() && it->value.IsArray()) {
+          target->traits.clear();
+          for(const auto& tr : it->value.GetArray()) {
+            if(tr.IsString())
+              target->traits.emplace_back(tr.GetString(), tr.GetStringLength());
+            }
+          }
+        if(auto it = gv.FindMember("values"); it != gv.MemberEnd() && it->value.IsObject()) {
+          const auto& vo = it->value;
+          target->hasValues = true;
+          auto readIntVal = [&](const char* key, int32_t& dst, uint32_t bit) {
+            if(auto m = vo.FindMember(key); m != vo.MemberEnd() && m->value.IsInt()) {
+              dst = m->value.GetInt();
+              target->valuesFieldMask |= (uint64_t(1) << bit);
+              }
+            };
+          auto readStrVal = [&](const char* key, std::string& dst, uint32_t bit) {
+            if(auto m = vo.FindMember(key); m != vo.MemberEnd() && m->value.IsString()) {
+              dst.assign(m->value.GetString(), m->value.GetStringLength());
+              target->valuesFieldMask |= (uint64_t(1) << bit);
+              }
+            };
+          readIntVal("water_depth_knee",    target->values.waterDepthKnee,    0);
+          readIntVal("water_depth_chest",   target->values.waterDepthChest,   1);
+          readIntVal("jumpup_height",       target->values.jumpupHeight,      2);
+          readIntVal("swim_time",           target->values.swimTime,          3);
+          readIntVal("dive_time",           target->values.diveTime,          4);
+          readIntVal("step_height",         target->values.stepHeight,        5);
+          readIntVal("jumplow_height",      target->values.jumplowHeight,     6);
+          readIntVal("jumpmid_height",      target->values.jumpmidHeight,     7);
+          readIntVal("slide_angle",         target->values.slideAngle,        8);
+          readIntVal("slide_angle2",        target->values.slideAngle2,       9);
+          readIntVal("disable_autoroll",    target->values.disableAutoroll,   10);
+          readIntVal("surface_align",       target->values.surfaceAlign,      11);
+          readIntVal("climb_heading_angle", target->values.climbHeadingAngle, 12);
+          readIntVal("climb_horiz_angle",   target->values.climbHorizAngle,   13);
+          readIntVal("climb_ground_angle",  target->values.climbGroundAngle,  14);
+          readIntVal("fight_range_base",    target->values.fightRangeBase,    15);
+          readIntVal("fight_range_fist",    target->values.fightRangeFist,    16);
+          readIntVal("fight_range_g",       target->values.fightRangeG,       17);
+          readIntVal("fight_range_1hs",     target->values.fightRange1hs,     18);
+          readIntVal("fight_range_1ha",     target->values.fightRange1ha,     19);
+          readIntVal("fight_range_2hs",     target->values.fightRange2hs,     20);
+          readIntVal("fight_range_2ha",     target->values.fightRange2ha,     21);
+          readIntVal("falldown_height",     target->values.falldownHeight,    22);
+          readIntVal("falldown_damage",     target->values.falldownDamage,    23);
+          readIntVal("blood_disabled",      target->values.bloodDisabled,     24);
+          readIntVal("blood_max_distance",  target->values.bloodMaxDistance,  25);
+          readIntVal("blood_amount",        target->values.bloodAmount,       26);
+          readIntVal("blood_flow",          target->values.bloodFlow,         27);
+          readStrVal("blood_emitter",       target->values.bloodEmitter,      28);
+          readStrVal("blood_texture",       target->values.bloodTexture,      29);
+          readIntVal("turn_speed",          target->values.turnSpeed,         30);
+          }
+        }
+      }
+    if(auto aIt = doc.FindMember("attitudes"); aIt != doc.MemberEnd()) {
+      if(!aIt->value.IsArray()) {
+        error = "Field 'attitudes' must be an array";
+        return false;
+        }
+      for(const auto& av : aIt->value.GetArray()) {
+        if(!av.IsObject()) continue;
+        auto fr = av.FindMember("from");
+        auto to = av.FindMember("to");
+        auto at = av.FindMember("attitude");
+        if(fr == av.MemberEnd() || !fr->value.IsInt() ||
+           to == av.MemberEnd() || !to->value.IsInt() ||
+           at == av.MemberEnd() || !at->value.IsString())
+          continue;
+        const int32_t f = fr->value.GetInt();
+        const int32_t t = to->value.GetInt();
+        std::string   att(at->value.GetString(), at->value.GetStringLength());
+        bool updated = false;
+        for(auto& e : cfg.attitudes) {
+          if(e.from == f && e.to == t) {
+            e.attitude = att;
+            updated    = true;
+            break;
+            }
+          }
+        if(!updated)
+          cfg.attitudes.push_back(GuildAttitudeEntry{f, t, std::move(att)});
+        }
+      }
+    if(auto maIt = doc.FindMember("monster_attitudes"); maIt != doc.MemberEnd()) {
+      if(!maIt->value.IsArray()) {
+        error = "Field 'monster_attitudes' must be an array";
+        return false;
+        }
+      for(const auto& av : maIt->value.GetArray()) {
+        if(!av.IsObject()) continue;
+        auto fr = av.FindMember("from");
+        auto to = av.FindMember("to");
+        auto at = av.FindMember("attitude");
+        if(fr == av.MemberEnd() || !fr->value.IsInt() ||
+           to == av.MemberEnd() || !to->value.IsInt() ||
+           at == av.MemberEnd() || !at->value.IsString())
+          continue;
+        const int32_t f = fr->value.GetInt();
+        const int32_t t = to->value.GetInt();
+        std::string   att(at->value.GetString(), at->value.GetStringLength());
+        bool updated = false;
+        for(auto& e : cfg.monsterAttitudes) {
+          if(e.from == f && e.to == t) {
+            e.attitude = att;
+            updated    = true;
+            break;
+            }
+          }
+        if(!updated)
+          cfg.monsterAttitudes.push_back(MonsterAttitudeEntry{f, t, std::move(att)});
+        }
+      }
+    if(!mergeGuildRules(cfg, error))
+      return false;
+    }
   if(!loadV2DataJson(modId, jsonText, error))
     return false;
   return loadDomainsJson(modId, jsonText, error);
@@ -1510,6 +1717,7 @@ bool ContentRegistry::freeze(std::string& error) {
     return false;
   if(!validateUiFreeze(error))
     return false;
+  normalizeGuildRules();
   removedItemIds.clear();
   for(const auto& rec : patchHistoryLog) {
     if(rec.domain == "items" && rec.op == "remove") {
@@ -1535,8 +1743,78 @@ void ContentRegistry::clear() {
   questsById.clear();
   dialogsById.clear();
   factionsById.clear();
+  activeGuildRules = GuildRulesConfig{};
+  hasGuildRulesConfig = false;
+  monsterAttitudesWerePatched = false;
+  modAttitudeOverrideList.clear();
   patchProvenance.clear();
   patchHistoryLog.clear();
+  }
+
+bool ContentRegistry::mergeGuildRules(const GuildRulesConfig& cfg, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  activeGuildRules    = cfg;
+  hasGuildRulesConfig = true;
+  return true;
+  }
+
+void ContentRegistry::normalizeGuildRules() {
+  if(!hasGuildRulesConfig)
+    return;
+  const GuildDef* human = activeGuildRules.findGuildById(activeGuildRules.config.humanGuild);
+  if(human == nullptr)
+    return;
+  const GuildValuesDef humanValues = human->values;
+  const bool humanHasValues = human->hasValues;
+  for(auto& g : activeGuildRules.guilds) {
+    if(g.id < 0 || g.id >= activeGuildRules.config.publicGuild || g.id == activeGuildRules.config.humanGuild)
+      continue;
+    const uint64_t mask = g.valuesFieldMask;
+    auto inheritInt = [&](int32_t& dst, int32_t src, uint32_t bit) {
+      if((mask & (uint64_t(1) << bit)) == 0)
+        dst = src;
+      };
+    auto inheritStr = [&](std::string& dst, const std::string& src, uint32_t bit) {
+      if((mask & (uint64_t(1) << bit)) == 0)
+        dst = src;
+      };
+    inheritInt(g.values.waterDepthKnee,    humanValues.waterDepthKnee,    0);
+    inheritInt(g.values.waterDepthChest,   humanValues.waterDepthChest,   1);
+    inheritInt(g.values.jumpupHeight,      humanValues.jumpupHeight,      2);
+    inheritInt(g.values.swimTime,          humanValues.swimTime,          3);
+    inheritInt(g.values.diveTime,          humanValues.diveTime,          4);
+    inheritInt(g.values.stepHeight,        humanValues.stepHeight,        5);
+    inheritInt(g.values.jumplowHeight,     humanValues.jumplowHeight,     6);
+    inheritInt(g.values.jumpmidHeight,     humanValues.jumpmidHeight,     7);
+    inheritInt(g.values.slideAngle,        humanValues.slideAngle,        8);
+    inheritInt(g.values.slideAngle2,       humanValues.slideAngle2,       9);
+    inheritInt(g.values.disableAutoroll,   humanValues.disableAutoroll,   10);
+    inheritInt(g.values.surfaceAlign,      humanValues.surfaceAlign,      11);
+    inheritInt(g.values.climbHeadingAngle, humanValues.climbHeadingAngle, 12);
+    inheritInt(g.values.climbHorizAngle,   humanValues.climbHorizAngle,   13);
+    inheritInt(g.values.climbGroundAngle,  humanValues.climbGroundAngle,  14);
+    inheritInt(g.values.fightRangeBase,    humanValues.fightRangeBase,    15);
+    inheritInt(g.values.fightRangeFist,    humanValues.fightRangeFist,    16);
+    inheritInt(g.values.fightRangeG,       humanValues.fightRangeG,       17);
+    inheritInt(g.values.fightRange1hs,     humanValues.fightRange1hs,     18);
+    inheritInt(g.values.fightRange1ha,     humanValues.fightRange1ha,     19);
+    inheritInt(g.values.fightRange2hs,     humanValues.fightRange2hs,     20);
+    inheritInt(g.values.fightRange2ha,     humanValues.fightRange2ha,     21);
+    inheritInt(g.values.falldownHeight,    humanValues.falldownHeight,    22);
+    inheritInt(g.values.falldownDamage,    humanValues.falldownDamage,    23);
+    inheritInt(g.values.bloodDisabled,     humanValues.bloodDisabled,     24);
+    inheritInt(g.values.bloodMaxDistance,  humanValues.bloodMaxDistance,  25);
+    inheritInt(g.values.bloodAmount,       humanValues.bloodAmount,       26);
+    inheritInt(g.values.bloodFlow,         humanValues.bloodFlow,         27);
+    inheritStr(g.values.bloodEmitter,      humanValues.bloodEmitter,      28);
+    inheritStr(g.values.bloodTexture,      humanValues.bloodTexture,      29);
+    inheritInt(g.values.turnSpeed,         humanValues.turnSpeed,         30);
+    if(!g.hasValues && humanHasValues)
+      g.hasValues = true;
+    }
   }
 
 const ItemArchetype* ContentRegistry::findItem(std::string_view canonicalId) const {
