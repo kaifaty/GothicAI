@@ -411,6 +411,17 @@ void SceneGlobals::setAquaticFlora(bool enabled) {
     uboGlobalCpu.viewFlags2 &= ~VF2_AQUATIC_FLORA;
   }
 
+void SceneGlobals::setPhase7OptFlags(bool vsmSunEarlyOut, bool grassOpt) {
+  if(vsmSunEarlyOut)
+    uboGlobalCpu.viewFlags2 |=  VF2_VSM_SUN_EARLY_OUT;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_VSM_SUN_EARLY_OUT;
+  if(grassOpt)
+    uboGlobalCpu.viewFlags2 |=  VF2_GRASS_OPT;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_GRASS_OPT;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

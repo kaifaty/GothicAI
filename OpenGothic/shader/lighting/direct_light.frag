@@ -180,7 +180,8 @@ float sunShadowVsm(const float depth, const vec3 normal) {
   const vec2 shPos2 = vsmShadowPos(wpos, scene.vsmDdy).xy;
   const vec3 planeN = (geomNormal!=vec3(0)) ? geomNormal : normal;
   return vsmSunShadow(shPos0, shPos1, shPos2, scene.viewVirtualShadowLwc, planeN, push.vsmMipBias,
-                      scene.vsmPageOrigin, pageTbl, pageData);
+                      scene.vsmPageOrigin, pageTbl, pageData,
+                      (scene.viewFlags2 & VF2_VSM_SUN_EARLY_OUT) != 0u);
   }
 #endif
 

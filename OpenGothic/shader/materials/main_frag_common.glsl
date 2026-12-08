@@ -108,7 +108,8 @@ float sunShadow(const vec3 pos, const vec3 normal) {
     if(dot(planeN, normal)<0)
       planeN = -planeN;
     return vsmSunShadow(sh0.xyz/sh0.w, sh1.xy/sh1.w, sh2.xy/sh2.w, m, planeN, 0.25,
-                        scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas);
+                        scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas,
+                        (scene.viewFlags2 & VF2_VSM_SUN_EARLY_OUT) != 0u);
     }
   return calcShadow(vec4(pos,1), 0, scene, textureSm0, textureSm1);
   }

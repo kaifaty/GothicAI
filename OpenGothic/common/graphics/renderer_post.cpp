@@ -11,6 +11,7 @@
 #include "graphics/foliageauto.h"
 #include "graphics/grass/grassflora.h"
 #include "graphics/hearthfire.h"
+#include "graphics/phase7opt.h"
 #include "graphics/windowauto.h"
 
 using namespace Tempest;
@@ -113,6 +114,7 @@ void Renderer::prepareLandscapeBlend(WorldView& wview) {
   wview.sceneGlobals().setWindowAuto(allow && WindowAuto::enabled());
   wview.sceneGlobals().setHearthFire(allow && HearthFire::enabled());
   wview.sceneGlobals().setAquaticFlora(allow && AquaticFlora::enabled());
+  wview.sceneGlobals().setPhase7OptFlags(Phase7Opt::vsmSunEarlyOutEnabled(), Phase7Opt::grassOptEnabled());
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {
@@ -689,6 +691,7 @@ void Renderer::drawMotionBlur(Tempest::Encoder<Tempest::CommandBuffer>& cmd, con
     gp.rcasSharpness = std::max(rcasSharpness, 0.f);
     gp.maxRadiusPx   = maxRad;
     gp.tilePx        = int32_t(tilePx);
+    gp.flags         = Phase7Opt::motionBlurAdaptiveEnabled() ? 1 : 0;
     cmd.setDebugMarker("MotionBlur-gather");
     cmd.setFramebuffer({{motionBlur.output.attachment(), Tempest::Discard, Tempest::Preserve}});
     cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);

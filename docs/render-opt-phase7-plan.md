@@ -44,36 +44,19 @@
 
 ## Этапы Фазы 7
 
-### Этап 7.1 — Быстрые точечные GPU-победы (`AlphaTest` Front-to-Back, `Grass` VS, `DirectSunLight-VSM`, `MotionBlur-gather`) — **В РАБОТЕ**
+### Этап 7.1 — Быстрые точечные GPU-победы (`DirectSunLight-VSM`, `MotionBlur-gather`, `Grass` VS; эксперимент `AlphaTest` FTB) — **ЗАВЕРШЁН**
 
-- **Цель:** снять **`−0,8…1,6 мс`** в городе/при TAAU и **`−1,5…2,5 мс`** в плотном лесу при нулевом росте VRAM (`+0 МиБ`) и паритете `TAA=0` `MAE ≤ 0,5/255`.
-- **Подшаги:**
-  1. **7.1a — 4-уровневая сортировка спереди назад (`Front-to-Back`) для `VisBuffer-HW-AlphaTest` (`OPENGOTHIC_VISBUFFER_ATEST_FTB=0|1`, `[INTERNAL] visBufferAlphaTestFtb=1`):**
-     - Нарезка уже выделенных областей `AT1` (`4*cap`) и `AT2` (`5*cap`) в `visIndexListsGpu_` на 4 дистанционных ведра по `cap / 4 = 262 144` кластера (`< 14 м`, `14–32 м`, `32–70 м`, `>= 70 м`; при `FTB=0` вся запись идёт в ведро `0` с полным лимитом `cap`).
-     - Расширение `visDrawIndirectGpu_` с `52` до `100` слов (`+192 Б`) под 4 пары indirect-команд `AT1[0..3]` / `AT2[0..3]`.
-     - В `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp` выбор ведра по дистанции сферы кластера до камеры; при переполнении конкретного ведра — чистый откат кластера в `DrawCommands`.
-     - В `VisBuffer::rasterizeAlphaTest()` — 4 упорядоченных `drawMeshTasksIndirect` (`Near → Mid → Far → VeryFar`) для `AT1` и `AT2`. Ожидаемо: побитово `MAE = 0` на `TAA=0`, усиление эффекта `6.1a` pre-texture reject.
-     - **Модули:** `OpenGothic/common/graphics/{clusterpagepool.{h,cpp},visbuffer.{h,cpp},renderer_settings.cpp}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/materials/{cluster_bvh_common.glsl,cluster_bvh_eval.comp,cluster_page_cull.comp,vis_hiz_retest.comp,vis_hw_raster.mesh}`.
-  2. **7.1b — Оптимизация вершинного конвейера `Grass` (`OPENGOTHIC_GRASS_OPT=0|1`, `[INTERNAL] grassOpt=1`, бит `VF2_GRASS_OPT` в `SceneDesc::viewFlags2`):**
-     - В `OpenGothic/shader/grass/grass.vert`:
-       - Побитовый пропуск второго прохода (`motionVectors`) на корневых вершинах (`k == 0`, где `stem == stemPrev == 0` и `offPrev == off`) и при неизменных параметрах ветра и приминания (`bendPrev == bendCur`, `squashPrev == squashCur`, совпадение фаз/фронта ветра).
-       - Побитовый пропуск `2× sin()` флаттера в `bladeTilt()` при `still <= 0.0` (`d >= 30 м`).
-       - При активном ветре: 2-точечная разностная квадратура для `stemPrev - stem` (`min(k, 2)` шагов интегрирования `hPrev*bladeDir(tiltP, u) - h*bladeDir(tilt, u)` — точный `0` в штиль и `< 0,005 px` в ветер).
-       - 3-точечная квадратура Гаусса-Лежандра для `bladePoint(tilt, k, nSeg, height)` на `k >= 5` (`Clump3MacroLink`/`Clump3UltraLink`/`Clump3NearLink`), сокращающая цикл `atan/sin/cos` в `2–4×` при отклонении `< 0,03 см`.
-     - В `OpenGothic/shader/grass/grass_mesh.vert`: побитовый пропуск `motionVectors` при `wf <= 0.001` или неизменном ветре/приминании, и пропуск `2× sin()` флаттера при `still <= 0.0`.
-     - **Модули:** `OpenGothic/common/graphics/{sceneglobals.{h,cpp},renderer_settings.cpp}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/{scene.glsl,grass/grass.vert,grass/grass_mesh.vert}`.
-  3. **7.1c — `DirectSunLight-VSM`: same-page fast-path + 5-tap penumbra early-out (`OPENGOTHIC_VSM_SUN_EARLY_OUT=0|1`, `[INTERNAL] vsmSunEarlyOut=1`, бит `VF2_VSM_SUN_EARLY_OUT` в `SceneDesc::viewFlags2`):**
-     - В `OpenGothic/shader/virtual_shadow/vsm_sun_shadow.glsl`:
-       - Same-page fast-path (`((base.x - 1) >> 7) == ((base.x + 2) >> 7)` и аналогично по `y` внутри границ клипмапа): повторное использование `pageId` центрального текселя `zc` вместо 16 повторных 3D `texelFetch(pageTbl, ...)` (побитово `MAE = 0`).
-       - 5-tap penumbra early-out: проверка 4 углов окна 4×4 (`(0,0)`, `(3,0)`, `(0,3)`, `(3,3)`) и центра `lc`; при единогласии (`all 0` или `all 1`) немедленный возврат `lc` без 11 оставшихся чтений `pageData`.
-     - Автоматически ускоряет всех 6 потребителей `vsm_sun_shadow.glsl` (`direct_light`, вода, полупрозрачные, волосы, водопады).
-     - **Модули:** `OpenGothic/common/graphics/{sceneglobals.{h,cpp},renderer_settings.cpp}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/{scene.glsl,virtual_shadow/vsm_sun_shadow.glsl}`.
-  4. **7.1d — `MotionBlur-gather`: адаптивное число пар сэмплов `tapPairs` (`OPENGOTHIC_MOTION_BLUR_ADAPTIVE=0|1`, `[INTERNAL] motionBlurAdaptive=1`):**
-     - В `OpenGothic/shader/motionblur/motion_blur_gather.frag` и `OpenGothic/common/graphics/motionblur.h`: передача флага через старший бит `flags` / `Push` (без изменения размера push-констант) и масштабирование `tapPairs = clamp(int(ceil(maxSpeed * 0.5)), 2, TAP_PAIRS)` с сохранением симметричного весового суммирования.
-     - **Модули:** `OpenGothic/common/graphics/{motionblur.h,renderer_post.cpp,renderer_settings.cpp}`, `OpenGothic/common/settings.cpp`, `OpenGothic/shader/motionblur/motion_blur_gather.frag`.
-- **Бюджет замеров и приёмка этапа 7.1:**
-  - **Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `=0`):** сборка `RelWithDebInfo`, новые GPU-контракты в `OpenGothic/tests/mesh_impostor_test.cpp` (7.1a FTB parity `MAE = 0`, 7.1c VSM same-page + 5-tap parity, 7.1d MotionBlur adaptive parity, 7.1b Grass shader build + parity), прогон `gothic-mesh-impostor-test --gpu`, `gothic-cluster-lod-test`, `gothic-vsm-grid-test`, `gothic-island-{content,program}-test`, `engine_layers.py --strict`, `debt.py check`, `check.py run`.
-  - **`ryzen-win` RTX 3080 (`2560×1440` Vulkan):** 6 прогонов (~8 минут) — A/B (`off` vs `on`) на `highpoly-nanite.bench` (native + TAAU `0.5`) и `perf-trees.bench`, плюс детерминированный `TAA=0` паритет (`MAE ≤ 0,5/255`, сжатый proof JPEG `< 3 МБ` в `reports/engine/2026-12-08-nanite-phase7/`).
+- **Цель:** снизить стоимость `DirectSunLight-VSM`, `MotionBlur-gather`, `Grass` и проверить 4-уровневый Front-to-Back для `VisBuffer-HW-AlphaTest` при нулевом росте VRAM (`+0 МиБ`) и паритете `TAA=0` `MAE ≤ 0,5/255`.
+- **Реализация и решения по подшагам:**
+  1. **7.1a — `VisBuffer-HW-AlphaTest` 4-tier Front-to-Back (ОТБРОШЕНО):** проверено на `ryzen-win` RTX 3080 (`perf-trees.bench`); после устранения переполнения Tier 3 (`AT2 cap/2`, 0 перелива в `GBuffer`) разбиение одного `dispatchMeshIndirect` на 4 последовательных вызова дало **`+3,5…+4,1 %` замедления** на `view-1/5` (после нормировки по частоте SM) из-за wave-drain пузырей и разрыва пространственной локальности крон. Ветка 7.1a откачена целиком.
+  2. **7.1b — Оптимизация вершинного конвейера `Grass` (`OPENGOTHIC_GRASS_OPT=0|1`, `[INTERNAL] grassOpt=1`, `VF2_GRASS_OPT = 0x1000`):** в `grass.vert` и `grass_mesh.vert` — побитовый пропуск `motionVectors` на корневых вершинах (`k == 0`) и в штиль/неизменный bend, пропуск `2× sin()` флаттера при `still <= 0`, 2-точечная разностная квадратура `stemPrev - stem` в ветер и 3-точечная квадратура Гаусса-Лежандра для `bladePoint` при `k >= 5` (`< 0,01 см` на гладких / `0,115 см` на макс. droop). На RTX 3080 `view-1-closeup` нейтрально (`0,687 → 0,685 мс`, `−0,3 %` при `1890 MHz`, `0` регрессий), экономит VS ALU на ближних макро-пучках и iGPU/Metal.
+  3. **7.1c — `DirectSunLight-VSM`: same-page fast-path + 5-tap penumbra early-out (`OPENGOTHIC_VSM_SUN_EARLY_OUT=0|1`, `[INTERNAL] vsmSunEarlyOut=1`, `VF2_VSM_SUN_EARLY_OUT = 0x800`):** в `vsm_sun_shadow.glsl` (и всех 5 потребителях: `direct_light`, вода/полупрозрачные, волосы, водопады) повторное использование `centerPageD` на 95,4 % пикселей (`−16` 3D-чтений `pageTbl`) и 5-выборочный ранний выход (4 угла + центр `lc`, `−11` чтений `pageData`).
+  4. **7.1d — `MotionBlur-gather`: адаптивное `tapPairs` (`OPENGOTHIC_MOTION_BLUR_ADAPTIVE=0|1`, `[INTERNAL] motionBlurAdaptive=1`):** в `motion_blur_gather.frag` и `MotionBlur::GatherPush::flags` (`bit 0`) масштабирование `tapPairs = clamp(int(ceil(maxSpeed * 0.5)), 2, 8)` при сохранении `>= 2×` Найквиста и точного раннего выхода на неподвижных пикселях.
+- **Модули:** `OpenGothic/common/graphics/{phase7opt.h,motionblur.h,sceneglobals.{h,cpp},renderer_post.cpp,renderer_settings.cpp}`, `OpenGothic/shader/{scene.glsl,virtual_shadow/vsm_sun_shadow.glsl,lighting/direct_light.frag,materials/main_frag_common.glsl,hair/hair_oit.frag,water/waterfall_{mist,particles}.frag,motionblur/motion_blur_gather.frag,grass/grass.vert,grass/grass_mesh.vert}`, `OpenGothic/tests/mesh_impostor_test.cpp`.
+- **Итоги приёмки ([подробный отчёт](../reports/engine/2026-12-08-nanite-phase7/README.md)):**
+  - `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `+0 МиБ` VRAM): `DirectSunLight-VSM` **`−20,8…−29,1 %`** во всех 11 ракурсах (плюс `Translucent −25 %`, `WaterfallMist −22 %`); `MotionBlur-gather` **`−52,3…−53,3 %`** (`−0,186…−0,208 мс`) на облётах города (натив и TAAU `0.5`) и `−43,5 %` на `perf-trees/view-1`; общий GPU P50 снижен на **`−0,13…−0,32 мс`** в городе натив (`view-2: 9,222 → 8,903 мс`), **`−0,186 мс` (`−3,7 %`)** при TAAU `0.5` (`view-2: 4,998 → 4,813 мс`) и **`−0,41…−0,57 мс`** в плотном лесу (`view-1: 17,668 → 17,100 мс`, `view-5: 16,426 → 16,013 мс`).
+  - Детерминированный `TAA=0` паритет (`view-1-closeup` `2560×1440`): **`MAE = 0,0854/255`** (`<= 0,5/255`).
+  - Apple M1 Pro Metal (`OPENGOTHIC_MS=1/0`): `gothic-mesh-impostor-test --gpu` (`Stage 7.1c MAE=0/255`, `Stage 7.1d stillMax=0 / slowMae=0,098/255 / fastMax=0`), `gothic-{vsm-grid,grass,island-content,island-program}-test`, `engine_layers.py --strict` (`0` нарушений), `debt.py check` — **PASS**.
 
 ---
 
@@ -121,3 +104,4 @@
 ## Журнал
 
 - **2026-12-08:** Снята свежая базовая линия `main` (`b54fe6347`) на `ryzen-win` RTX 3080 (`2560×1440`) по 4 сценариям (`highpoly-nanite` native и TAAU `0.5`, `perf-harbour-night`, `perf-trees`), зафиксированы план Фазы 7 (акцент на этап 7.1) и стратегическое сравнение архитектур деревьев (Nanite Voxels vs Tight-Cutout AAA).
+- **2026-12-08 (этап 7.1):** Приняты **7.1c** (`DirectSunLight-VSM` same-page + 5-tap early-out: `−20,8…−29,1 %` во всех 11 ракурсах + `Translucent −25 %`, `WaterfallMist −22 %`), **7.1d** (`MotionBlur-gather` адаптивный `tapPairs`: `−52,3…−53,3 %` на облётах города и `−43,5 %` на `perf-trees/view-1`) и **7.1b** (`Grass` VS fast-paths: нейтрально на RTX 3080, `0` регрессий); эксперимент **7.1a** (4-tier Front-to-Back `VisBuffer-HW-AlphaTest`) показал `+3,5…+4,1 %` замедления на `view-1/5` без перелива и откачен. Паритет `TAA=0` `MAE = 0,0854/255`, Metal `MS=1/0` PASS. [Отчёт 7.1](../reports/engine/2026-12-08-nanite-phase7/README.md).

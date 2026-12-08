@@ -62,8 +62,10 @@ class SceneGlobals final {
       VF2_FOLIAGE_AUTO    = 0x40,
       VF2_WINDOW_AUTO     = 0x80,
       VF2_HEARTH_FIRE     = 0x100,
-      VF2_RIVER_FLOW      = 0x200,
-      VF2_AQUATIC_FLORA   = 0x400,
+      VF2_RIVER_FLOW        = 0x200,
+      VF2_AQUATIC_FLORA     = 0x400,
+      VF2_VSM_SUN_EARLY_OUT = 0x800,
+      VF2_GRASS_OPT         = 0x1000,
       };
 
     static bool isShadowView(VisCamera v);
@@ -133,6 +135,7 @@ class SceneGlobals final {
     void setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
                           const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex);
     void setAquaticFlora(bool enabled);
+    void setPhase7OptFlags(bool vsmSunEarlyOut, bool grassOpt);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);

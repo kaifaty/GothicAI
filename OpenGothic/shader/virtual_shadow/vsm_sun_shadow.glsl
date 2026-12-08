@@ -38,18 +38,27 @@ vec2 vsmSunTexelPos(vec2 shPos, int mip, ivec2 pageOrigin) {
 // shPos0: the receiver in the shadow space of shadowMat; shPosDx, shPosDy: its neighbours one pixel aside;
 // planeN: the receiver plane's normal in shadowMat's world space. 1 lit, 0 in shadow.
 float vsmSunShadow(const vec3 shPos0, const vec2 shPosDx, const vec2 shPosDy, const mat4 shadowMat, const vec3 planeN,
-                   const float mipBias, const ivec2 pageOrigin, in utexture3D pageTbl, in texture2D pageData) {
+                   const float mipBias, const ivec2 pageOrigin, in utexture3D pageTbl, in texture2D pageData,
+                   const bool earlyOut) {
   int mip = vsmSunLod((shPosDx - shPos0.xy)*VSM_CLIPMAP_SIZE, (shPosDy - shPos0.xy)*VSM_CLIPMAP_SIZE, mipBias);
   mip = vsmCalcMipIndexAligned(shPos0.xy, mip, pageOrigin);
 
-  float zc = -1;
+  ivec2 centerTx    = ivec2(0);
+  uint  centerPageD = 0u;
+  float zc          = -1.0;
   [[unroll]]
   for(int i=0; i<5; ++i) {
     if(mip>=VSM_PAGE_MIPS)
       return 1.0;
-    zc = vsmSunTexel(ivec2(floor(vsmSunTexelPos(shPos0.xy, mip, pageOrigin) + 0.5)), mip, pageTbl, pageData);
-    if(zc>=0)
-      break;
+    centerTx = ivec2(floor(vsmSunTexelPos(shPos0.xy, mip, pageOrigin) + 0.5));
+    if(all(greaterThanEqual(centerTx, ivec2(0))) && all(lessThan(centerTx, ivec2(VSM_CLIPMAP_SIZE)))) {
+      centerPageD = texelFetch(pageTbl, ivec3(centerTx/VSM_PAGE_SIZE, mip), 0).x;
+      if(centerPageD!=0u) {
+        const ivec2 at = unpackVsmPageId(centerPageD >> 16u)*VSM_PAGE_SIZE + (centerTx%VSM_PAGE_SIZE);
+        zc = texelFetch(pageData, at, 0).x;
+        break;
+        }
+      }
     mip++;
     }
   if(zc<0)
@@ -76,6 +85,48 @@ float vsmSunShadow(const vec3 shPos0, const vec2 shPosDx, const vec2 shPosDy, co
   const vec4 wx = vec4(1.0-f.x, 1.0, 1.0, f.x);
   const vec4 wy = vec4(1.0-f.y, 1.0, 1.0, f.y);
 
+  // Phase 7.1c: Same-page fast-path (95.4% of pixels) skips 16 redundant 3D pageTbl fetches +
+  // 5-tap corner+center penumbra early-out skips 11 pageData fetches on uniform lit/shadow interiors.
+  if(earlyOut) {
+    const ivec2 txMin      = base - ivec2(1);
+    const ivec2 txMax      = base + ivec2(2);
+    const ivec2 centerPage = centerTx / VSM_PAGE_SIZE;
+    if(all(greaterThanEqual(txMin, ivec2(0))) && all(lessThan(txMax, ivec2(VSM_CLIPMAP_SIZE))) &&
+       ((txMin / VSM_PAGE_SIZE) == centerPage) && ((txMax / VSM_PAGE_SIZE) == centerPage)) {
+      const ivec2 physBase = unpackVsmPageId(centerPageD >> 16u)*VSM_PAGE_SIZE - centerPage*VSM_PAGE_SIZE;
+      const ivec2 tx00 = base + ivec2(-1, -1);
+      const ivec2 tx30 = base + ivec2( 2, -1);
+      const ivec2 tx03 = base + ivec2(-1,  2);
+      const ivec2 tx33 = base + ivec2( 2,  2);
+      const float z00  = texelFetch(pageData, physBase + tx00, 0).x;
+      const float z30  = texelFetch(pageData, physBase + tx30, 0).x;
+      const float z03  = texelFetch(pageData, physBase + tx03, 0).x;
+      const float z33  = texelFetch(pageData, physBase + tx33, 0).x;
+      const float l00  = (z00==0 || z00 < refZ + dot(dz, vec2(tx00) - t)) ? 1.0 : 0.0;
+      const float l30  = (z30==0 || z30 < refZ + dot(dz, vec2(tx30) - t)) ? 1.0 : 0.0;
+      const float l03  = (z03==0 || z03 < refZ + dot(dz, vec2(tx03) - t)) ? 1.0 : 0.0;
+      const float l33  = (z33==0 || z33 < refZ + dot(dz, vec2(tx33) - t)) ? 1.0 : 0.0;
+      const float cSum = l00 + l30 + l03 + l33 + lc;
+      if(cSum == 0.0 || cSum == 5.0)
+        return lc;
+
+      float sum = l00*wx[0]*wy[0] + l30*wx[3]*wy[0] + l03*wx[0]*wy[3] + l33*wx[3]*wy[3];
+      [[unroll]]
+      for(int y=0; y<4; ++y) {
+        [[unroll]]
+        for(int x=0; x<4; ++x) {
+          if((x==0 || x==3) && (y==0 || y==3))
+            continue;
+          const ivec2 tx  = base + ivec2(x-1, y-1);
+          const float z   = (tx == centerTx) ? zc : texelFetch(pageData, physBase + tx, 0).x;
+          const float lit = (z==0 || z < refZ + dot(dz, vec2(tx) - t)) ? 1.0 : 0.0;
+          sum += lit*wx[x]*wy[y];
+          }
+        }
+      return sum/9.0;
+      }
+    }
+
   float sum = 0;
   [[unroll]]
   for(int y=0; y<4; ++y) {
@@ -90,6 +141,11 @@ float vsmSunShadow(const vec3 shPos0, const vec2 shPosDx, const vec2 shPosDy, co
       }
     }
   return sum/9.0;
+  }
+
+float vsmSunShadow(const vec3 shPos0, const vec2 shPosDx, const vec2 shPosDy, const mat4 shadowMat, const vec3 planeN,
+                   const float mipBias, const ivec2 pageOrigin, in utexture3D pageTbl, in texture2D pageData) {
+  return vsmSunShadow(shPos0, shPosDx, shPosDy, shadowMat, planeN, mipBias, pageOrigin, pageTbl, pageData, true);
   }
 
 #endif

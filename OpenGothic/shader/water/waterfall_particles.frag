@@ -60,7 +60,8 @@ float wpSunShadow(vec3 pos) {
     const vec4 sh1 = m * vec4(pos + vec3(32.0, 0.0, 0.0), 1.0);
     const vec4 sh2 = m * vec4(pos + vec3(0.0, 0.0, 32.0), 1.0);
     return vsmSunShadow(sh0.xyz / sh0.w, sh1.xy / sh1.w, sh2.xy / sh2.w, m, vec3(0.0, 1.0, 0.0),
-                        0.32, scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas);
+                        0.32, scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas,
+                        (scene.viewFlags2 & VF2_VSM_SUN_EARLY_OUT) != 0u);
     }
   return calcShadow(vec4(pos, 1.0), 0, scene, textureSm0, textureSm1);
   }
