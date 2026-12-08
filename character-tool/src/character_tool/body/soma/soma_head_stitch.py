@@ -240,8 +240,8 @@ def _extract_head_neck_rim(
         out_fn = fn * sign_out
         ell = ((tri_c[:, 0] - ncx) / max(nrx, 1.0)) ** 2 + ((tri_c[:, 2] - ncz) / max(nrz, 1.0)) ** 2
         # Slanted anatomical ceiling: low under chin (front), rising smoothly to nape/occiput below hairline (back)
-        y_ceil = (y_n1_g + 9.2) - 0.35 * (tri_c[:, 2] - ncz)
-        drop_tri = outer_tri & (ell < 1.0) & (tri_c[:, 1] < y_ceil) & (out_fn[:, 1] < 0.25)
+        y_ceil = (y_n1_g + 9.8) - 0.40 * (tri_c[:, 2] - ncz)
+        drop_tri = outer_tri & (ell < 1.0) & (tri_c[:, 1] < y_ceil) & (out_fn[:, 1] < 0.28)
         if int(drop_tri.sum()) > 0 and int(drop_tri.sum()) < int(outer_tri.sum()) // 4:
             kept_faces = faces[~drop_tri]
 
@@ -429,8 +429,8 @@ def stitch_head_and_soma_body(
         nk_pts = co_in_g[m_nk_ref]
         ncx = float(0.5 * (nk_pts[:, 0].min() + nk_pts[:, 0].max()))
         ncz = float(0.5 * (nk_pts[:, 2].min() + nk_pts[:, 2].max()))
-        nrx = float(np.clip(0.5 * (nk_pts[:, 0].max() - nk_pts[:, 0].min()), 5.8, 7.6))
-        nrz = float(np.clip(0.5 * (nk_pts[:, 2].max() - nk_pts[:, 2].min()), 5.8, 7.6))
+        nrx = float(np.clip(0.5 * (nk_pts[:, 0].max() - nk_pts[:, 0].min()), 6.0, 8.4))
+        nrz = float(np.clip(0.5 * (nk_pts[:, 2].max() - nk_pts[:, 2].min()), 6.0, 8.4))
         neck_ellipse = (ncx, ncz, nrx, nrz, y_n1_g)
 
     rim_reps, rim_groups, outer_mask, center_xz, kept_head_faces = _extract_head_neck_rim(
@@ -450,7 +450,7 @@ def stitch_head_and_soma_body(
 
     # --- 1. Compute unified Bernstein DQS weights on head.glb (`face` outer shell near neck rim) ---
     y_lo_g = y_n1_g - 1.5
-    y_hi_g = max(y_n1_g + 12.5, floor_y + 168.5)
+    y_hi_g = max(y_n1_g + 12.0, floor_y + 167.5)
     rim_tree = cKDTree(pts_rim)
     d_rim, _ = rim_tree.query(p_head_g)
 

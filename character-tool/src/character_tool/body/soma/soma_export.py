@@ -23,6 +23,7 @@ from .. import dds, fit
 from .soma_archetype import (
     apply_archetype_sculpt,
     build_arm_anchors,
+    fit_garment_shoulder_drape,
     fit_garment_torso_depth,
     get_archetype,
     normalize_arm_points,
@@ -287,7 +288,8 @@ def export_hero(
         outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
         full_body_co = fitted["verts_outfit"]
         outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)
-        print(f"[garment-tailor] {json.dumps(tailor_stats)}")
+        outfit_co_sculpted, drape_stats = fit_garment_shoulder_drape(outfit_co_sculpted, full_body_co)
+        print(f"[garment-tailor] {json.dumps({**tailor_stats, **drape_stats})}")
     else:
         outfit_co_sculpted = outfit_d["co"].copy()
     outfit_j4, outfit_w4, garment_stats = refine_garment_weights(
@@ -339,9 +341,9 @@ def export_hero(
     # Compute head socket frame early so AAA head-to-body neck stitching shares the exact same bind matrix
     soma_head_pos = rig_bind[sidx["Head"]][:3, 3]
     gothic_head_pos = G("BIP01 HEAD")[:3, 3]
-    # Center hero-head-v2's anatomical neck opening cleanly over SOMA-X's upper neck axis (no forward thrust)
-    head_dy = float(159.6 * sc[1] - 161.2 - 1.5)
-    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 1.6)], dtype=np.float64)
+    # Seat hero-head-v2 at natural MPFB height (~185.7 cm total, chin ~158.4 cm) centered over SOMA-X neck
+    head_dy = float(159.6 * sc[1] - 161.2 - 3.4)
+    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 1.0)], dtype=np.float64)
     m_head_sock_g = G("BIP01 HEAD").copy()
     m_head_sock_g[:3, 3] += head_shift
 

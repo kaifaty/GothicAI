@@ -483,4 +483,34 @@ def test_soma_head_stitch_zero_seam_gap_and_glb_skin(tmp_path) -> None:
     assert np.min(np.abs(mdp_out[2 * n_seg : 3 * n_seg, 0])) > 0.009
 
 
+def test_fit_garment_shoulder_drape_covers_trapezius_without_moving_vneck() -> None:
+    from character_tool.body.soma.soma_archetype import fit_garment_shoulder_drape
+
+    # Synthetic diagonal trapezius body: Y_top slopes from 156 cm at |X|=9 down to 151 cm at |X|=19
+    xs = np.linspace(-20.0, 20.0, 41)
+    zs = np.linspace(-6.0, 6.0, 9)
+    b_pts, g_pts = [], []
+    for x in xs:
+        for z in zs:
+            y_body = 156.0 - 0.5 * max(abs(x) - 9.0, 0.0)
+            b_pts.append([x, y_body, z])
+            b_pts.append([x, 140.0, z])
+            # Flat-clipped garment top at Y = 151.0 everywhere (exposes trapezius at |X|=9..17!)
+            y_gar = 148.0 if abs(x) < 8.0 and z > 2.0 else 151.0
+            g_pts.append([x, y_gar, z])
+            g_pts.append([x, 140.0, z])
+    body_co = np.array(b_pts, dtype=np.float32)
+    gar_co = np.array(g_pts, dtype=np.float32)
+
+    out, st = fit_garment_shoulder_drape(gar_co, body_co, clearance_cm=0.55)
+    assert st["max_lift_cm"] > 2.5
+    # At |X|=12, top of garment must now sit above the trapezius (154.5 cm)!
+    m_mid = (np.abs(np.abs(out[:, 0]) - 12.0) < 0.6) & (gar_co[:, 1] > 150.0) & (out[:, 2] < 2.0)
+    assert float(out[m_mid, 1].max()) >= 154.8
+    # Front V-neck center (|X| < 7, Z > 2) must remain completely untouched!
+    m_vneck = (np.abs(out[:, 0]) < 7.0) & (out[:, 2] > 2.0)
+    assert np.allclose(out[m_vneck], gar_co[m_vneck], atol=1e-5)
+
+
+
 
