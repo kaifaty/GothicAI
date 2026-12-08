@@ -235,6 +235,8 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
     lua_pushboolean(s, npc->isBoss ? 1 : 0);                      lua_setfield(s, -2, "is_boss");
     return 1;
     });
+  bindEffectsQueryGlobals(mod, L);
+  bindEffectsGlobals(mod, L);
   }
 
 // Expects the `tx` table on top of the Luau stack inside `world.transaction(...)`.
@@ -379,6 +381,7 @@ void ModHost::bindV2TxMethods(ModRuntime& mod, lua_State* L) {
     lua_pushboolean(ls, 1);
     return 1;
     });
+  bindEffectsTxMethods(mod, L);
   }
 
 void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
@@ -552,68 +555,63 @@ CombatFormulaResult ModHost::evaluateCombatFormula(IWorldAdapter& world, const C
     bool                      outCritical = false;
     };
 
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+  std::vector<IndexedHookRef> targets;
+  collectHooksForKeys("combat.formula", {in.kind, in.attackerSymbol, in.victimSymbol}, targets);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
-    auto it = mod->hookRefs.find("combat.formula");
-    if(it == mod->hookRefs.end())
-      continue;
-    for(int fnRef : it->second) {
-      if(!mod->enabled)
-        break;
-      CombatFormulaCtx ctx{&in, res.damage, res.critical, false, 0, false, false};
-      const bool ok = invokeProtected(
-        *mod, fnRef, 1, config.syncHookBudgetUs,
-        [](lua_State* s, void* ud) -> int {
-          auto* c = static_cast<CombatFormulaCtx*>(ud);
-          const auto& d = *c->in;
-          lua_newtable(s);
-          lua_pushnumber(s, double(d.attacker.raw));                           lua_rawsetfield(s, -2, "attacker");
-          lua_pushlstring(s, d.attackerSymbol.data(), d.attackerSymbol.size()); lua_rawsetfield(s, -2, "attacker_symbol");
-          lua_pushnumber(s, double(d.victim.raw));                             lua_rawsetfield(s, -2, "victim");
-          lua_pushlstring(s, d.victimSymbol.data(), d.victimSymbol.size());     lua_rawsetfield(s, -2, "victim_symbol");
-          lua_pushlstring(s, d.kind.data(), d.kind.size());                     lua_rawsetfield(s, -2, "kind");
-          lua_pushinteger(s, d.attackerStrength);                               lua_rawsetfield(s, -2, "attacker_str");
-          lua_pushinteger(s, d.attackerDexterity);                              lua_rawsetfield(s, -2, "attacker_dex");
-          lua_pushinteger(s, d.weaponDamage);                                   lua_rawsetfield(s, -2, "weapon_damage");
-          lua_pushinteger(s, d.victimProtection);                               lua_rawsetfield(s, -2, "victim_protection");
-          lua_pushinteger(s, d.spellId);                                        lua_rawsetfield(s, -2, "spell_id");
-          lua_pushinteger(s, c->curDamage);                                     lua_rawsetfield(s, -2, "damage");
-          lua_pushboolean(s, c->curCritical ? 1 : 0);                           lua_rawsetfield(s, -2, "critical");
-          return 1;
-          },
-        [](lua_State* s, void* ud, int baseIdx) {
-          auto* c = static_cast<CombatFormulaCtx*>(ud);
-          if(lua_istable(s, baseIdx)) {
-            double d = 0.0;
-            if(rawFieldNumber(s, baseIdx, "damage", d)) {
-              c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
-              c->hasDamage = true;
-              }
-            bool crit = false;
-            if(rawFieldBool(s, baseIdx, "critical", crit)) {
-              c->outCritical = crit;
-              c->hasCritical = true;
-              }
+    CombatFormulaCtx ctx{&in, res.damage, res.critical, false, 0, false, false};
+    const bool ok = invokeProtected(
+      *entry.mod, entry.fnRef, 1, config.syncHookBudgetUs,
+      [](lua_State* s, void* ud) -> int {
+        auto* c = static_cast<CombatFormulaCtx*>(ud);
+        const auto& d = *c->in;
+        lua_newtable(s);
+        lua_pushnumber(s, double(d.attacker.raw));                           lua_rawsetfield(s, -2, "attacker");
+        lua_pushlstring(s, d.attackerSymbol.data(), d.attackerSymbol.size()); lua_rawsetfield(s, -2, "attacker_symbol");
+        lua_pushnumber(s, double(d.victim.raw));                             lua_rawsetfield(s, -2, "victim");
+        lua_pushlstring(s, d.victimSymbol.data(), d.victimSymbol.size());     lua_rawsetfield(s, -2, "victim_symbol");
+        lua_pushlstring(s, d.kind.data(), d.kind.size());                     lua_rawsetfield(s, -2, "kind");
+        lua_pushinteger(s, d.attackerStrength);                               lua_rawsetfield(s, -2, "attacker_str");
+        lua_pushinteger(s, d.attackerDexterity);                              lua_rawsetfield(s, -2, "attacker_dex");
+        lua_pushinteger(s, d.weaponDamage);                                   lua_rawsetfield(s, -2, "weapon_damage");
+        lua_pushinteger(s, d.victimProtection);                               lua_rawsetfield(s, -2, "victim_protection");
+        lua_pushinteger(s, d.spellId);                                        lua_rawsetfield(s, -2, "spell_id");
+        lua_pushinteger(s, c->curDamage);                                     lua_rawsetfield(s, -2, "damage");
+        lua_pushboolean(s, c->curCritical ? 1 : 0);                           lua_rawsetfield(s, -2, "critical");
+        return 1;
+        },
+      [](lua_State* s, void* ud, int baseIdx) {
+        auto* c = static_cast<CombatFormulaCtx*>(ud);
+        if(lua_istable(s, baseIdx)) {
+          double d = 0.0;
+          if(rawFieldNumber(s, baseIdx, "damage", d)) {
+            c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
+            c->hasDamage = true;
             }
-          else if(lua_type(s, baseIdx) == LUA_TNUMBER) {
-            const double d = lua_tonumber(s, baseIdx);
-            if(std::isfinite(d)) {
-              c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
-              c->hasDamage = true;
-              }
+          bool crit = false;
+          if(rawFieldBool(s, baseIdx, "critical", crit)) {
+            c->outCritical = crit;
+            c->hasCritical = true;
             }
-          },
-        &ctx);
-      if(ok) {
-        if(ctx.hasDamage) {
-          res.damage  = ctx.outDamage;
-          res.handled = true;
           }
-        if(ctx.hasCritical) {
-          res.critical = ctx.outCritical;
-          res.handled  = true;
+        else if(lua_type(s, baseIdx) == LUA_TNUMBER) {
+          const double d = lua_tonumber(s, baseIdx);
+          if(std::isfinite(d)) {
+            c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
+            c->hasDamage = true;
+            }
           }
+        },
+      &ctx);
+    if(ok) {
+      if(ctx.hasDamage) {
+        res.damage  = ctx.outDamage;
+        res.handled = true;
+        }
+      if(ctx.hasCritical) {
+        res.critical = ctx.outCritical;
+        res.handled  = true;
         }
       }
     }
@@ -642,55 +640,54 @@ LevelUpHookResult ModHost::evaluateLevelUp(IWorldAdapter& world, const LevelUpHo
     int32_t                 outHp  = 0;
     };
 
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
+  std::string npcSym;
+  if(effectsIndex.byId.find("level.up") != effectsIndex.byId.end())
+    npcSym = world.npcSymbol(in.entity);
+
+  std::vector<IndexedHookRef> targets;
+  collectHooksForKeys("level.up", {npcSym}, targets);
+  for(const auto& entry : targets) {
+    if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
       continue;
-    auto it = mod->hookRefs.find("level.up");
-    if(it == mod->hookRefs.end())
-      continue;
-    for(int fnRef : it->second) {
-      if(!mod->enabled)
-        break;
-      LevelUpCtx ctx{&in, res.lpGained, res.hpGained, false, 0, false, 0};
-      const bool ok = invokeProtected(
-        *mod, fnRef, 1, config.syncHookBudgetUs,
-        [](lua_State* s, void* ud) -> int {
-          auto* c = static_cast<LevelUpCtx*>(ud);
-          const auto& d = *c->in;
-          lua_newtable(s);
-          lua_pushnumber(s, double(d.entity.raw)); lua_rawsetfield(s, -2, "entity");
-          lua_pushinteger(s, d.oldLevel);          lua_rawsetfield(s, -2, "old_level");
-          lua_pushinteger(s, d.newLevel);          lua_rawsetfield(s, -2, "new_level");
-          lua_pushinteger(s, d.totalXp);           lua_rawsetfield(s, -2, "total_xp");
-          lua_pushinteger(s, c->curLp);            lua_rawsetfield(s, -2, "lp_gained");
-          lua_pushinteger(s, c->curHp);            lua_rawsetfield(s, -2, "hp_gained");
-          return 1;
-          },
-        [](lua_State* s, void* ud, int baseIdx) {
-          auto* c = static_cast<LevelUpCtx*>(ud);
-          if(!lua_istable(s, baseIdx))
-            return;
-          double lp = 0.0;
-          if(rawFieldNumber(s, baseIdx, "lp_gained", lp)) {
-            c->outLp = std::max<int32_t>(0, int32_t(lp));
-            c->hasLp = true;
-            }
-          double hp = 0.0;
-          if(rawFieldNumber(s, baseIdx, "hp_gained", hp)) {
-            c->outHp = std::max<int32_t>(0, int32_t(hp));
-            c->hasHp = true;
-            }
-          },
-        &ctx);
-      if(ok) {
-        if(ctx.hasLp) {
-          res.lpGained = ctx.outLp;
-          res.modified = true;
+    LevelUpCtx ctx{&in, res.lpGained, res.hpGained, false, 0, false, 0};
+    const bool ok = invokeProtected(
+      *entry.mod, entry.fnRef, 1, config.syncHookBudgetUs,
+      [](lua_State* s, void* ud) -> int {
+        auto* c = static_cast<LevelUpCtx*>(ud);
+        const auto& d = *c->in;
+        lua_newtable(s);
+        lua_pushnumber(s, double(d.entity.raw)); lua_rawsetfield(s, -2, "entity");
+        lua_pushinteger(s, d.oldLevel);          lua_rawsetfield(s, -2, "old_level");
+        lua_pushinteger(s, d.newLevel);          lua_rawsetfield(s, -2, "new_level");
+        lua_pushinteger(s, d.totalXp);           lua_rawsetfield(s, -2, "total_xp");
+        lua_pushinteger(s, c->curLp);            lua_rawsetfield(s, -2, "lp_gained");
+        lua_pushinteger(s, c->curHp);            lua_rawsetfield(s, -2, "hp_gained");
+        return 1;
+        },
+      [](lua_State* s, void* ud, int baseIdx) {
+        auto* c = static_cast<LevelUpCtx*>(ud);
+        if(!lua_istable(s, baseIdx))
+          return;
+        double lp = 0.0;
+        if(rawFieldNumber(s, baseIdx, "lp_gained", lp)) {
+          c->outLp = std::max<int32_t>(0, int32_t(lp));
+          c->hasLp = true;
           }
-        if(ctx.hasHp) {
-          res.hpGained = ctx.outHp;
-          res.modified = true;
+        double hp = 0.0;
+        if(rawFieldNumber(s, baseIdx, "hp_gained", hp)) {
+          c->outHp = std::max<int32_t>(0, int32_t(hp));
+          c->hasHp = true;
           }
+        },
+      &ctx);
+    if(ok) {
+      if(ctx.hasLp) {
+        res.lpGained = ctx.outLp;
+        res.modified = true;
+        }
+      if(ctx.hasHp) {
+        res.hpGained = ctx.outHp;
+        res.modified = true;
         }
       }
     }

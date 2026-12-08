@@ -1,9 +1,60 @@
 #include "worldobjects.h"
 #include "world.h"
 #include "game/serialize.h"
+#include "gameservices.h"
+#include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "world/objects/npc.h"
+
+#include <algorithm>
+
+namespace {
+
+StatusDef statusDefFromSpec(const modkit::StatusSpec& spec, const StatusDef* existing = nullptr) {
+  StatusDef def;
+  def.id             = spec.id;
+  def.tags           = spec.tags;
+  def.dispelsTags    = spec.dispelsTags;
+  def.blockedByTags  = spec.blockedByTags;
+  def.stackPolicy    = static_cast<StatusStackPolicy>(std::min<uint8_t>(spec.stackPolicy, 3u));
+  def.maxStacks      = std::max<uint16_t>(1u, spec.maxStacks);
+  def.durationMs     = spec.durationMs;
+  def.tickIntervalMs = spec.tickIntervalMs;
+  def.magnitude      = spec.magnitude;
+  def.modifiers.damageOutgoingScale = spec.damageOutgoingScale;
+  def.modifiers.damageIncomingScale = spec.damageIncomingScale;
+  def.modifiers.moveSpeedScale      = spec.moveSpeedScale;
+  def.modifiers.staminaRegenScale   = spec.staminaRegenScale;
+  def.modifiers.armorFlat           = spec.armorFlat;
+  def.modifiers.hpTickDelta         = spec.hpTickDelta;
+  def.modifiers.manaTickDelta       = spec.manaTickDelta;
+  def.vfx            = spec.vfx;
+  def.sfx            = spec.sfx;
+  def.aiStateHint    = spec.aiStateHint;
+  def.controlFlag    = spec.controlFlag;
+  def.controlFlagBit = parseStatusControlFlag(spec.controlFlag);
+  def.immuneGuilds   = spec.immuneGuilds;
+  if(existing != nullptr) {
+    def.onApply  = existing->onApply;
+    def.onTick   = existing->onTick;
+    def.onExpire = existing->onExpire;
+    }
+  return def;
+  }
+
+void syncRegistryStatuses(const modkit::ContentRegistry& reg, StatusEffectSystem& statuses, bool mergeExistingOnly) {
+  for(const auto& [id, entry] : reg.statusEffects()) {
+    if(entry.disabled || entry.spec.id.empty())
+      continue;
+    const StatusDef* existing = statuses.findDef(entry.spec.id);
+    if(mergeExistingOnly && existing == nullptr)
+      continue;
+    statuses.registerDef(statusDefFromSpec(entry.spec, existing));
+    }
+  }
+
+} // namespace
 
 void WorldObjects::syncModBindings() {
   if(modStatusSub) {
@@ -19,6 +70,30 @@ void WorldObjects::syncModBindings() {
     modLifecycleSub = {};
     }
 
+  statusEffects.setVisualSink([](Npc* target, Npc* source, const StatusDef& def, bool apply) {
+    if(target == nullptr)
+      return;
+    if(apply) {
+      if(!def.vfx.empty()) {
+        if(auto* gs = GameServices::tryInst()) {
+          if(const VisualFx* vfx = gs->loadVisualFx(def.vfx))
+            target->startEffect(source != nullptr ? *source : *target, *vfx);
+          }
+        }
+      if(!def.sfx.empty())
+        target->emitSoundEffect(def.sfx, 2500.f, true);
+      } else {
+      if(!def.vfx.empty()) {
+        if(auto* gs = GameServices::tryInst()) {
+          if(const VisualFx* vfx = gs->loadVisualFx(def.vfx))
+            target->stopEffect(*vfx);
+          }
+        }
+      }
+    });
+
+  syncRegistryStatuses(owner.contentRegistry(), statusEffects, false);
+
   auto* mh = owner.modHost();
   if(mh == nullptr || !mh->hasMods()) {
     syncedModBindingsVersion = 0;
@@ -29,6 +104,8 @@ void WorldObjects::syncModBindings() {
     modkit::RealWorldAdapter adapter(owner);
     mh->syncStatusDefs(adapter);
   }
+  // Re-apply ContentRegistry visual/control metadata while keeping any Luau lifecycle callbacks.
+  syncRegistryStatuses(owner.contentRegistry(), statusEffects, true);
 
   if(mh->hasStatusChangedListener()) {
     modStatusSub = eventBus.subscribeStatus([this](const SimEventBus::StatusChangedEvent& ev) {
@@ -71,8 +148,17 @@ void WorldObjects::syncModBindings() {
 void WorldObjects::syncModBindingsIfNeeded() {
   const auto* mh = owner.modHost();
   if(mh == nullptr || !mh->hasMods()) {
-    if(syncedModBindingsVersion != 0)
+    if(syncedModBindingsVersion != 0) {
       syncModBindings();
+      return;
+      }
+    for(const auto& [id, entry] : owner.contentRegistry().statusEffects()) {
+      if(!entry.disabled && !entry.spec.id.empty()) {
+        if(statusEffects.findDef(entry.spec.id) == nullptr)
+          syncModBindings();
+        break;
+        }
+      }
     return;
     }
   if(syncedModBindingsVersion != mh->bindingsRevision())

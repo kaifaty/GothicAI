@@ -1,4 +1,5 @@
 #include "import/basegothicexport.h"
+#include "import/basegothic_effects.h"
 
 #include "activitydefinitions.h"
 #include "daedalus/classes.h"
@@ -177,49 +178,6 @@ void addStrRaw(Json& arr, std::string_view val, Allocator& a) {
   arr.PushBack(Json(clean.data(), rapidjson::SizeType(clean.size()), a), a);
   }
 
-std::string itemCategoryFromFlags(uint32_t mainFlag, uint32_t flags) {
-  // Exact ITM_CAT_* bitmasks matching OpenGothic/common/game/rpgvocabulary.h (ItmFlags)
-  // and daedalus::ItemFlag bitmasks matching OpenGothic/common/world/records/itemrecord.h.
-  constexpr uint32_t kCatNf     = 1u << 1u;
-  constexpr uint32_t kCatFf     = 1u << 2u;
-  constexpr uint32_t kCatArmor  = 1u << 4u;
-  constexpr uint32_t kCatFood   = 1u << 5u;
-  constexpr uint32_t kCatDocs   = 1u << 6u;
-  constexpr uint32_t kCatPotion = 1u << 7u;
-  constexpr uint32_t kCatRune   = 1u << 9u;
-  constexpr uint32_t kCatMagic  = 1u << 31u;
-
-  if((mainFlag & kCatNf) != 0) {
-    constexpr uint32_t kTwoHand = uint32_t(daedalus::ItemFlag::TWO_HANDED_SWORD) |
-                                  uint32_t(daedalus::ItemFlag::TWO_HANDED_AXE);
-    if((flags & kTwoHand) != 0)
-      return "weapon_2h";
-    return "weapon_1h";
-    }
-  if((mainFlag & kCatFf) != 0) {
-    if((flags & uint32_t(daedalus::ItemFlag::CROSSBOW)) != 0)
-      return "crossbow";
-    return "bow";
-    }
-  if((mainFlag & kCatArmor) != 0)
-    return "armor";
-  if((mainFlag & kCatFood) != 0)
-    return "food";
-  if((mainFlag & kCatPotion) != 0)
-    return "potion";
-  if((mainFlag & kCatRune) != 0)
-    return "rune";
-  if((mainFlag & kCatDocs) != 0)
-    return "document";
-  if((mainFlag & kCatMagic) != 0) {
-    if((flags & uint32_t(daedalus::ItemFlag::RING)) != 0)   return "ring";
-    if((flags & uint32_t(daedalus::ItemFlag::AMULET)) != 0) return "amulet";
-    if((flags & uint32_t(daedalus::ItemFlag::BELT)) != 0)   return "belt";
-    return "magic";
-    }
-  return "misc";
-  }
-
 struct StockContext {
   const NativeBaseCatalog::Profile*            profile = nullptr;
   const ProgramData::Source*                   game = nullptr;
@@ -244,7 +202,7 @@ std::string canonicalNpcOf(const StockContext& ctx, std::string_view sym) {
   return sanitizeLocalId(sym, "npc");
   }
 
-void writeManifest(const fs::path& out) {
+void writeManifest(const fs::path& out, bool includeEffectScripts) {
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& a = doc.GetAllocator();
   addStr(doc, "id", "base_gothic", a);
@@ -276,6 +234,12 @@ void writeManifest(const fs::path& out) {
     data.PushBack(Json(file, a), a);
     }
   doc.AddMember("data", std::move(data), a);
+  if(includeEffectScripts) {
+    Json scripts(rapidjson::kArrayType);
+    scripts.PushBack(Json("scripts/items.luau", a), a);
+    scripts.PushBack(Json("scripts/spells.luau", a), a);
+    doc.AddMember("scripts", std::move(scripts), a);
+    }
   doc.AddMember("patches", Json(rapidjson::kArrayType), a);
   writeJsonCompact(out / "mod.json", doc);
   }
@@ -286,12 +250,6 @@ void writeSimpleStubs(const fs::path& dataDir) {
     auto& a = doc.GetAllocator();
     doc.AddMember("recipes", Json(rapidjson::kArrayType), a);
     writeJsonCompact(dataDir / "recipes.json", doc);
-  }
-  {
-    rapidjson::Document doc(rapidjson::kObjectType);
-    auto& a = doc.GetAllocator();
-    doc.AddMember("statuses", Json(rapidjson::kArrayType), a);
-    writeJsonCompact(dataDir / "statuses.json", doc);
   }
   {
     rapidjson::Document doc(rapidjson::kObjectType);
@@ -327,144 +285,6 @@ void writeSimpleStubs(const fs::path& dataDir) {
     doc.AddMember("worlds", std::move(worlds), a);
     writeJsonCompact(dataDir / "worlds.json", doc);
   }
-  }
-
-void exportItems(const fs::path& out, StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  std::unordered_map<std::string, const rapidjson::Value*> fieldsBySymbol;
-  rapidjson::Document itemsDoc;
-  bool legacy = false;
-  const fs::path itemsPath = out / "definitions" / ctx.sha / "items.json";
-  if(ctx.script && fs::is_regular_file(itemsPath)) {
-    itemsDoc = DefinitionJson::read(itemsPath);
-    if(itemsDoc.HasMember("version") && itemsDoc["version"].IsInt() && itemsDoc["version"].GetInt() == 1)
-      legacy = true;
-    if(itemsDoc.HasMember("records") && itemsDoc["records"].IsArray()) {
-      for(const auto& rec : itemsDoc["records"].GetArray()) {
-        if(!rec.IsObject() || !rec.HasMember("symbol") || !rec["symbol"].IsString())
-          continue;
-        if(rec.HasMember("fields") && rec["fields"].IsObject())
-          fieldsBySymbol.emplace(rec["symbol"].GetString(), &rec["fields"]);
-        }
-      }
-    }
-
-  if(ctx.script) {
-    std::unordered_set<std::string> seenIds;
-    std::vector<std::pair<uint32_t, std::string>> sortedItems(ctx.itemByIdx.begin(), ctx.itemByIdx.end());
-    std::sort(sortedItems.begin(), sortedItems.end());
-
-    for(const auto& [symId, symName] : sortedItems) {
-      const std::string cid = sanitizeLocalId(symName, "item");
-      if(!seenIds.insert(cid).second)
-        continue;
-      ctx.exportedItems.insert(cid);
-
-      Json obj(rapidjson::kObjectType);
-      addStr(obj, "id", cid, a);
-      obj.AddMember("runtime_id", symId, a);
-
-      auto fIt = fieldsBySymbol.find(symName);
-      if(fIt != fieldsBySymbol.end()) {
-        const auto& f = *fIt->second;
-        auto readDisp = [&](const char* key) -> std::string {
-          auto it = f.FindMember(key);
-          if(it == f.MemberEnd() || !it->value.IsString())
-            return {};
-          return legacy ? GothicText::fromWindows1251(DefinitionJson::bytes(it->value))
-                        : DefinitionJson::string(it->value);
-          };
-        auto readInt = [&](const char* key, int32_t def = 0) -> int32_t {
-          auto it = f.FindMember(key);
-          return (it != f.MemberEnd() && it->value.IsInt()) ? it->value.GetInt() : def;
-          };
-        auto readU32 = [&](const char* key, uint32_t def = 0) -> uint32_t {
-          auto it = f.FindMember(key);
-          if(it == f.MemberEnd())
-            return def;
-          if(it->value.IsUint())
-            return it->value.GetUint();
-          if(it->value.IsInt())
-            return uint32_t(it->value.GetInt());
-          if(it->value.IsInt64())
-            return uint32_t(it->value.GetInt64());
-          return def;
-          };
-
-        std::string name = readDisp("name");
-        if(name.empty())
-          name = symName;
-        std::string desc = readDisp("description");
-        if(desc.empty())
-          desc = name;
-        std::string visual = readDisp("visual");
-
-        const uint32_t mainFlag = readU32("main_flag");
-        const uint32_t flags    = readU32("flags");
-        const int32_t value     = readInt("value");
-        const int32_t range     = readInt("range");
-        const std::string cat   = itemCategoryFromFlags(mainFlag, flags);
-
-        addStr(obj, "name", name, a);
-        addStr(obj, "description", desc, a);
-        if(!visual.empty())
-          addStr(obj, "visual", visual, a);
-        obj.AddMember("base_value", value, a);
-        addStr(obj, "category", cat, a);
-        if(range > 0)
-          obj.AddMember("range", range, a);
-
-        Json dmg(rapidjson::kObjectType);
-        static constexpr std::pair<uint32_t, const char*> kDmgTypes[6] = {
-          {daedalus::DamageType::BLUNT, "blunt"},
-          {daedalus::DamageType::EDGE,  "edge"},
-          {daedalus::DamageType::FIRE,  "fire"},
-          {daedalus::DamageType::FLY,   "fly"},
-          {daedalus::DamageType::MAGIC, "magic"},
-          {daedalus::DamageType::POINT, "point"},
-          };
-        if(auto dIt = f.FindMember("damage"); dIt != f.MemberEnd() && dIt->value.IsArray()) {
-          for(const auto& [idx, label] : kDmgTypes) {
-            if(idx < dIt->value.Size() && dIt->value[idx].IsInt()) {
-              const int32_t v = dIt->value[idx].GetInt();
-              if(v > 0)
-                dmg.AddMember(Json(label, a), Json(v), a);
-              }
-            }
-          }
-        if(dmg.MemberCount() == 0) {
-          const int32_t damageTotal = readInt("damage_total");
-          const uint32_t damageType = readU32("damage_type");
-          if(damageTotal > 0 && damageType != 0) {
-            for(const auto& [idx, label] : kDmgTypes) {
-              if((damageType & (1u << idx)) != 0)
-                dmg.AddMember(Json(label, a), Json(damageTotal), a);
-              }
-            }
-          }
-        if(dmg.MemberCount() > 0)
-          obj.AddMember("damage", std::move(dmg), a);
-
-        const bool nonStackable = (cat == "weapon_1h" || cat == "weapon_2h" || cat == "bow" ||
-                                   cat == "crossbow" || cat == "armor" || cat == "ring" ||
-                                   cat == "amulet" || cat == "belt");
-        obj.AddMember("stackable", !nonStackable, a);
-        } else {
-        addStr(obj, "name", symName, a);
-        addStr(obj, "description", symName, a);
-        addStr(obj, "category", symName == "ITMI_INNOSEYE_BROKEN_MIS" ? "magic" : "misc", a);
-        obj.AddMember("stackable", symName != "ITMI_INNOSEYE_BROKEN_MIS", a);
-        }
-
-      arr.PushBack(std::move(obj), a);
-      }
-    }
-
-  doc.AddMember("items", std::move(arr), a);
-  writeJsonCompact(out / "data" / "items.json", doc);
   }
 
 void exportFactions(const fs::path& out, StockContext& ctx) {
@@ -627,77 +447,6 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
 
   doc.AddMember("npcs", std::move(arr), a);
   writeJsonCompact(out / "data" / "npcs.json", doc);
-  }
-
-void exportSpells(const fs::path& out, StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  const fs::path gameplayPath = out / "definitions" / ctx.sha / "gameplay.json";
-  if(ctx.script && fs::is_regular_file(gameplayPath)) {
-    const auto gameplay = DefinitionJson::read(gameplayPath);
-    if(gameplay.HasMember("instances") && gameplay["instances"].IsObject()) {
-      std::unordered_set<std::string> seenIds;
-      std::set<int32_t> usedRuntimeIds;
-      int32_t nextFallbackId = -1;
-
-      std::vector<std::string> spellNames;
-      for(auto it = gameplay["instances"].MemberBegin(); it != gameplay["instances"].MemberEnd(); ++it) {
-        const std::string name(it->name.GetString(), it->name.GetStringLength());
-        if(name.starts_with("SPELL_"))
-          spellNames.push_back(name);
-        }
-      std::sort(spellNames.begin(), spellNames.end());
-
-      for(const auto& name : spellNames) {
-        const auto& row = gameplay["instances"][name.c_str()];
-        if(!row.IsObject())
-          continue;
-        const std::string cid = sanitizeLocalId(name, "spell");
-        if(!seenIds.insert(cid).second)
-          continue;
-
-        int32_t runtimeId = 0;
-        bool hasUniqueId = false;
-        const std::string splConstName = "SPL_" + name.substr(6);
-        if(const auto* sym = ctx.script->find_symbol_by_name(splConstName);
-           sym != nullptr && sym->is_const() && sym->type() == daedalus::DaedalusDataType::INT && sym->count() >= 1) {
-          const int32_t val = sym->get_int(0);
-          if(usedRuntimeIds.insert(val).second) {
-            runtimeId = val;
-            hasUniqueId = true;
-            }
-          }
-        if(!hasUniqueId) {
-          while(!usedRuntimeIds.insert(nextFallbackId).second)
-            --nextFallbackId;
-          runtimeId = nextFallbackId--;
-          }
-
-        auto intField = [&](const char* key, int32_t def = 0) -> int32_t {
-          auto it = row.FindMember(key);
-          if(it != row.MemberEnd() && it->value.IsArray() && !it->value.Empty() && it->value[0].IsInt())
-            return it->value[0].GetInt();
-          return def;
-          };
-
-        Json obj(rapidjson::kObjectType);
-        addStr(obj, "id", cid, a);
-        obj.AddMember("runtime_id", runtimeId, a);
-        addStr(obj, "name", name.substr(6), a);
-        obj.AddMember("damage", intField("C_SPELL.DAMAGE_PER_LEVEL", 25), a);
-        addStr(obj, "damage_type", "magic", a);
-        const int32_t range = intField("C_SPELL.TARGETCOLLECTRANGE", 1500);
-        if(range > 0)
-          obj.AddMember("range", double(range), a);
-        arr.PushBack(std::move(obj), a);
-        }
-      }
-    }
-
-  doc.AddMember("spells", std::move(arr), a);
-  writeJsonCompact(out / "data" / "spells.json", doc);
   }
 
 void exportQuests(const fs::path& out, StockContext& ctx) {
@@ -1308,14 +1057,15 @@ void exportStringsAndOuAndSvm(const fs::path& out, const StockContext& ctx) {
 void write(const fs::path& out) {
   const fs::path dataDir = out / "data";
   fs::create_directories(dataDir);
-  writeManifest(out);
   writeSimpleStubs(dataDir);
 
   StockContext ctx;
+  ProgramData::Index programs;
+  OutputUnits::Index units;
   if(fs::is_regular_file(out / "programs" / "programs.json") &&
      fs::is_regular_file(out / "outputunits" / "outputunits.json")) {
-    const auto programs = ProgramData::readIndex(out / "programs");
-    const auto units    = OutputUnits::readIndex(out / "outputunits");
+    programs = ProgramData::readIndex(out / "programs");
+    units    = OutputUnits::readIndex(out / "outputunits");
     if(const auto stock = ProgramData::stockSelection(programs, units)) {
       ctx.profile  = stock->profile;
       ctx.game     = stock->game;
@@ -1343,10 +1093,21 @@ void write(const fs::path& out) {
       }
     }
 
-  exportItems(out, ctx);
+  BaseGothicEffects::ExportContext effCtx;
+  effCtx.outDir        = &out;
+  effCtx.script        = ctx.script.get();
+  effCtx.textEncoding  = ctx.profile ? ctx.profile->textEncoding : GothicText::Codepage::Windows1251;
+  effCtx.sha           = ctx.sha;
+  effCtx.itemByIdx     = &ctx.itemByIdx;
+  effCtx.exportedItems = &ctx.exportedItems;
+
+  BaseGothicEffects::exportItemsAndEffects(effCtx);
   exportFactions(out, ctx);
   exportNpcs(out, ctx);
-  exportSpells(out, ctx);
+  BaseGothicEffects::exportSpellsAndEffects(effCtx);
+  BaseGothicEffects::exportStatuses(effCtx);
+  const bool hasEffectScripts = BaseGothicEffects::exportEffectScripts(effCtx);
+  writeManifest(out, hasEffectScripts);
   exportQuests(out, ctx);
   exportDialogs(out, ctx);
   exportTrades(out, ctx);

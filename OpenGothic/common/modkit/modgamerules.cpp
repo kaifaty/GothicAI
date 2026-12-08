@@ -228,7 +228,7 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
     if(instance == kPlayerSymbolId && registry->hasCustomRules()) {
       applyAttrs(registry->rules().startAttrs);
       }
-    else if(instance >= ContentRegistry::ModNpcIdBase) {
+    else if(instance != kPlayerSymbolId && instance != size_t(-1)) {
       if(const auto* arch = registry->findNpcByRuntimeId(uint32_t(instance))) {
         rec->name[0]      = arch->name.empty() ? arch->id : arch->name;
         rec->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
@@ -267,7 +267,7 @@ size_t ModGameRules::findSymbolIndex(std::string_view name) {
   }
 
 std::string_view ModGameRules::symbolName(size_t id) {
-  if(registry != nullptr) {
+  if(registry != nullptr && id != size_t(-1)) {
     if(id >= ContentRegistry::ModNpcIdBase) {
       if(const auto* npc = registry->findNpcByRuntimeId(uint32_t(id)))
         return npc->id;
@@ -276,6 +276,10 @@ std::string_view ModGameRules::symbolName(size_t id) {
       if(const auto* item = registry->findItemByRuntimeId(uint32_t(id)))
         return item->id;
       }
+    if(const auto* npc = registry->findNpcByRuntimeId(uint32_t(id)))
+      return npc->id;
+    if(const auto* item = registry->findItemByRuntimeId(uint32_t(id)))
+      return item->id;
     }
   if(auto it = idToSymbol.find(id); it != idToSymbol.end())
     return it->second;
@@ -297,7 +301,7 @@ std::string_view ModGameRules::stringSymbol(std::string_view) {
 bool ModGameRules::isNpcInstance(size_t id) {
   if(id == kPlayerSymbolId)
     return true;
-  return registry != nullptr && id >= ContentRegistry::ModNpcIdBase &&
+  return registry != nullptr && id != size_t(-1) &&
          registry->findNpcByRuntimeId(uint32_t(id)) != nullptr;
   }
 
@@ -340,7 +344,7 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
   const NpcArchetypeDef* arch = nullptr;
   if(instance == kPlayerSymbolId)
     arch = registry->findNpc(config.playerArchetype);
-  else if(instance >= ContentRegistry::ModNpcIdBase)
+  else if(instance != size_t(-1))
     arch = registry->findNpcByRuntimeId(uint32_t(instance));
   if(arch == nullptr)
     return kind;
@@ -478,6 +482,34 @@ int  ModGameRules::invokeState(Npc*, Npc*, Npc*, ScriptFn) { return 0; }
 const ActivityEvents::Record* ModGameRules::eventActivity(ScriptFn) { return nullptr; }
 void ModGameRules::runActivityGesture(Npc&, const ActivityEvents::Record&) {}
 void ModGameRules::invokeItem(Npc*, ScriptFn) {}
+
+RpgEffectEnv ModGameRules::makeEffectEnv(World& wrld) const {
+  RpgEffectEnv env;
+  env.registry           = registry;
+  env.modHost            = wrld.modHost();
+  env.documentSink       = documentSink;
+  env.mapSink            = mapSink;
+  env.printScreenHandler = printScreenHandler;
+  return env;
+  }
+
+void ModGameRules::onUseItem(Npc& npc, Item& item) {
+  if(registry == nullptr)
+    return;
+  const auto* arch = registry->findItemByRuntimeId(uint32_t(item.clsId()));
+  if(arch == nullptr)
+    return;
+  itemRuntime.executeUse(npc, item, *arch, makeEffectEnv(npc.world()));
+  }
+
+void ModGameRules::onEquipItem(Npc& npc, Item& item, bool equip) {
+  if(registry == nullptr)
+    return;
+  const auto* arch = registry->findItemByRuntimeId(uint32_t(item.clsId()));
+  if(arch == nullptr)
+    return;
+  itemRuntime.executeEquipChange(npc, item, *arch, equip, makeEffectEnv(npc.world()));
+  }
 int  ModGameRules::invokeCond(Npc&, std::string_view) { return 1; }
 void ModGameRules::invokePickLock(Npc&, int, int) {}
 void ModGameRules::invokeRefreshAtInsert(Npc&) {}
@@ -638,41 +670,32 @@ const FightTactic& ModGameRules::fightAi(size_t tactic) {
 float ModGameRules::attackFinishDistance() { return 160.f; }
 
 const SpellRecord& ModGameRules::spellDesc(int32_t spellId) {
-  if(auto it = spellCache.find(spellId); it != spellCache.end())
-    return it->second;
-  if(registry != nullptr) {
-    if(const auto* def = registry->findSpellByRuntimeId(spellId)) {
-      SpellRecord rec{};
-      rec.time_per_mana        = 0.f;
-      rec.damage_per_level     = def->damage;
-      rec.damage_type          = (def->damageType == "fire")  ? (1 << PROT_FIRE)
-                               : (def->damageType == "edge")  ? (1 << PROT_EDGE)
-                               : (def->damageType == "blunt") ? (1 << PROT_BLUNT)
-                               : (def->damageType == "point") ? (1 << PROT_POINT)
-                                                              : (1 << PROT_MAGIC);
-      rec.target_collect_range = int32_t(std::max(100.f, def->range));
-      rec.target_collect_azi   = 60;
-      rec.target_collect_elev  = 60;
-      auto [inserted, _] = spellCache.emplace(spellId, rec);
-      return inserted->second;
-      }
-    }
-  return emptySpell;
+  return spellRuntime.spellDesc(spellId, registry);
   }
-const VisualFx* ModGameRules::spellVfx(int32_t) { return nullptr; }
-PhysicalSpell ModGameRules::physicalSpell(int32_t) const { return PhysicalSpell{}; }
+const VisualFx* ModGameRules::spellVfx(int32_t spellId) {
+  return SpellRuntime::spellVfx(spellId, registry);
+  }
+PhysicalSpell ModGameRules::physicalSpell(int32_t spellId) const {
+  return SpellRuntime::physicalSpell(spellId, registry);
+  }
 int32_t ModGameRules::directRuneManaCost(int32_t spellId) {
-  if(registry != nullptr) {
-    if(const auto* def = registry->findSpellByRuntimeId(spellId))
-      return def->costMana;
-    }
-  return 0;
+  return SpellRuntime::directRuneManaCost(spellId, registry);
   }
-int  ModGameRules::invokeMana(Npc&, Npc*, int) { return 0; }
-int  ModGameRules::invokeManaRelease(Npc&, Npc*, int) { return 0; }
-void ModGameRules::invokeSpell(Npc&, Npc*, Item&) {}
-CollideMask ModGameRules::canNpcCollideWithSpell(Npc&, Npc*, int32_t) { return COLL_APPLYDAMAGE; }
-std::string_view ModGameRules::spellCastAnim(Npc&, Item&) { return {}; }
+int ModGameRules::invokeMana(Npc& npc, Npc* target, int mana) {
+  return SpellRuntime::evaluateMana(npc, target, mana, false, makeEffectEnv(npc.world()));
+  }
+int ModGameRules::invokeManaRelease(Npc& npc, Npc* target, int mana) {
+  return SpellRuntime::evaluateMana(npc, target, mana, true, makeEffectEnv(npc.world()));
+  }
+void ModGameRules::invokeSpell(Npc& npc, Npc* target, Item& item) {
+  SpellRuntime::executeCast(npc, target, item, makeEffectEnv(npc.world()));
+  }
+CollideMask ModGameRules::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t spellId) {
+  return SpellRuntime::canNpcCollideWithSpell(npc, shooter, spellId, registry);
+  }
+std::string_view ModGameRules::spellCastAnim(Npc& npc, Item& item) {
+  return SpellRuntime::spellCastAnim(npc, item, registry);
+  }
 int ModGameRules::whirlwindDuration() { return 0; }
 
 AiOuputPipe* ModGameRules::openAiOuput() { return nullPipe.get(); }
@@ -748,9 +771,19 @@ float ModGameRules::tradeValueMultiplier() const {
   return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().tradeMultiplier : 0.3f;
   }
 BodyState ModGameRules::schemeToBodystate(std::string_view) { return BS_MOBINTERACT; }
-int  ModGameRules::playerHotKeyScreenMap(Npc&) { return 0; }
-void ModGameRules::playerHotLamePotion(Npc&) {}
-void ModGameRules::playerHotLameHeal(Npc&) {}
+int ModGameRules::playerHotKeyScreenMap(Npc& player) {
+  if(registry == nullptr)
+    return 0;
+  return ItemEffectRuntime::openMap(player, *registry, mapSink);
+  }
+void ModGameRules::playerHotLamePotion(Npc& player) {
+  if(registry != nullptr)
+    ItemEffectRuntime::pickHotkeyPotion(player, "mana", *registry);
+  }
+void ModGameRules::playerHotLameHeal(Npc& player) {
+  if(registry != nullptr)
+    ItemEffectRuntime::pickHotkeyPotion(player, "hp", *registry);
+  }
 void ModGameRules::onWldItemRemoved(const Item&) {}
 void ModGameRules::fixNpcPosition(Npc&, float, float) {}
 void ModGameRules::startupFloorForget(Npc&) {}

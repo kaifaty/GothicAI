@@ -39,6 +39,8 @@ modkit::SpellCastHookInput makeSpellCastInput(World& owner, Npc& caster, Npc* ta
     if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(active.clsId())))
       in.spellItemId = arch->id;
     }
+  if(const auto* spell = owner.contentRegistry().findSpellByRuntimeId(splId))
+    in.spellCanonicalId = spell->id;
   in.isScroll       = active.isSpell();
   in.castLevel      = castLevel;
   in.manaCost       = manaCost;

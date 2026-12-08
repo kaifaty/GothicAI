@@ -54,6 +54,350 @@ ItemFlag categoryItemFlags(std::string_view cat) noexcept {
   return ItemFlag(0);
   }
 
+std::string lowerAsciiStr(std::string_view s) {
+  std::string out(s.size(), '\0');
+  for(size_t i = 0; i < s.size(); ++i)
+    out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
+  return out;
+  }
+
+std::string strField(const rapidjson::Value& obj, const char* key, std::string_view fallback = {}) {
+  if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
+    return std::string(it->value.GetString(), it->value.GetStringLength());
+  return std::string(fallback);
+  }
+
+bool parseAttrCode(const rapidjson::Value& v, int32_t& out) {
+  if(v.IsInt()) {
+    out = v.GetInt();
+    return true;
+    }
+  if(!v.IsString())
+    return false;
+  const std::string k = lowerAsciiStr(std::string_view(v.GetString(), v.GetStringLength()));
+  if(k == "hp" || k == "hitpoints")                 { out = int32_t(NpcAttribute::HITPOINTS); return true; }
+  if(k == "hp_max" || k == "hitpoints_max")         { out = int32_t(NpcAttribute::HITPOINTS_MAX); return true; }
+  if(k == "mana")                                   { out = int32_t(NpcAttribute::MANA); return true; }
+  if(k == "mana_max")                               { out = int32_t(NpcAttribute::MANA_MAX); return true; }
+  if(k == "str" || k == "strength")                 { out = int32_t(NpcAttribute::STRENGTH); return true; }
+  if(k == "dex" || k == "dexterity")                { out = int32_t(NpcAttribute::DEXTERITY); return true; }
+  if(k == "regen_hp" || k == "regenerate_hp")       { out = int32_t(NpcAttribute::REGENERATE_HP); return true; }
+  if(k == "regen_mana" || k == "regenerate_mana")   { out = int32_t(NpcAttribute::REGENERATE_MANA); return true; }
+  return false;
+  }
+
+bool parseDamageIdx(std::string_view raw, uint32_t& outIdx) {
+  const std::string k = lowerAsciiStr(raw);
+  if(k == "barrier" || k == "0") { outIdx = DamageType::BARRIER; return true; }
+  if(k == "blunt"   || k == "1") { outIdx = DamageType::BLUNT;   return true; }
+  if(k == "edge"    || k == "2") { outIdx = DamageType::EDGE;    return true; }
+  if(k == "fire"    || k == "3") { outIdx = DamageType::FIRE;    return true; }
+  if(k == "fly"     || k == "4") { outIdx = DamageType::FLY;     return true; }
+  if(k == "magic"   || k == "5") { outIdx = DamageType::MAGIC;   return true; }
+  if(k == "point"   || k == "6") { outIdx = DamageType::POINT;   return true; }
+  if(k == "fall"    || k == "7") { outIdx = DamageType::FALL;    return true; }
+  return false;
+  }
+
+uint32_t parseItemFlagMask(const rapidjson::Value& val, bool& ok) {
+  ok = true;
+  if(val.IsUint())
+    return val.GetUint();
+  if(val.IsInt() && val.GetInt() >= 0)
+    return static_cast<uint32_t>(val.GetInt());
+  auto bitFor = [](std::string_view raw) -> uint32_t {
+    std::string k = lowerAsciiStr(raw);
+    if(k.rfind("itm_", 0) == 0)
+      k.erase(0, 4);
+    if(k == "dagger" || k == "dag")                        return uint32_t(ITM_DAG);
+    if(k == "sword" || k == "swd")                         return uint32_t(ITM_SWD);
+    if(k == "axe")                                         return uint32_t(ITM_AXE);
+    if(k == "two_handed_sword" || k == "2hd_swd")          return uint32_t(ITM_2HD_SWD);
+    if(k == "two_handed_axe" || k == "2hd_axe")            return uint32_t(ITM_2HD_AXE);
+    if(k == "shield")                                      return uint32_t(ITM_SHIELD);
+    if(k == "bow")                                         return uint32_t(ITM_BOW);
+    if(k == "crossbow")                                    return uint32_t(ITM_CROSSBOW);
+    if(k == "multi")                                       return uint32_t(ITM_MULTI);
+    if(k == "amulet")                                      return uint32_t(ITM_AMULET);
+    if(k == "ring")                                        return uint32_t(ITM_RING);
+    if(k == "belt")                                        return uint32_t(ITM_BELT);
+    if(k == "mission")                                     return uint32_t(ITM_MISSION);
+    if(k == "torch")                                       return uint32_t(ITM_TORCH);
+    return 0u;
+    };
+  if(val.IsString())
+    return bitFor(std::string_view(val.GetString(), val.GetStringLength()));
+  if(val.IsArray()) {
+    uint32_t mask = 0u;
+    for(const auto& el : val.GetArray()) {
+      if(el.IsString())
+        mask |= bitFor(std::string_view(el.GetString(), el.GetStringLength()));
+      else if(el.IsUint())
+        mask |= el.GetUint();
+      else {
+        ok = false;
+        return 0u;
+        }
+      }
+    return mask;
+    }
+  ok = false;
+  return 0u;
+  }
+
+bool parseUseEffectObj(const rapidjson::Value& obj, ItemUseEffectDef& out, std::string& error) {
+  if(!obj.IsObject()) {
+    error = "Item use_effect entry must be an object";
+    return false;
+    }
+  out.type       = strField(obj, "type");
+  out.stat       = strField(obj, "stat");
+  out.refillStat = strField(obj, "refill_stat");
+  out.statusId   = strField(obj, "status_id");
+  out.tag        = strField(obj, "tag");
+  out.script     = strField(obj, "script");
+  out.hotkeyGroup = strField(obj, "hotkey_group");
+  if(auto it = obj.FindMember("amount"); it != obj.MemberEnd() && it->value.IsInt())
+    out.amount = it->value.GetInt();
+  if(auto it = obj.FindMember("hotkey_priority"); it != obj.MemberEnd() && it->value.IsInt())
+    out.hotkeyPriority = it->value.GetInt();
+  return true;
+  }
+
+bool parseEquipEffectObj(const rapidjson::Value& obj, ItemEquipEffectDef& out, std::string& error) {
+  if(!obj.IsObject()) {
+    error = "Item equip_effect entry must be an object";
+    return false;
+    }
+  out.type = strField(obj, "type");
+  out.stat = strField(obj, "stat");
+  if(out.stat.empty())
+    out.stat = strField(obj, "protection");
+  if(out.stat.empty())
+    out.stat = strField(obj, "talent");
+  if(auto it = obj.FindMember("amount"); it != obj.MemberEnd() && it->value.IsInt())
+    out.amount = it->value.GetInt();
+  if(auto it = obj.FindMember("player_only"); it != obj.MemberEnd() && it->value.IsBool())
+    out.playerOnly = it->value.GetBool();
+  if(auto it = obj.FindMember("direct_write"); it != obj.MemberEnd() && it->value.IsBool())
+    out.directWrite = it->value.GetBool();
+  if(auto it = obj.FindMember("min_value"); it != obj.MemberEnd() && it->value.IsInt())
+    out.minValue = it->value.GetInt();
+  else if(auto it2 = obj.FindMember("minimum"); it2 != obj.MemberEnd() && it2->value.IsInt())
+    out.minValue = it2->value.GetInt();
+  out.flagName = strField(obj, "flag_name");
+  if(auto it = obj.FindMember("flag_value"); it != obj.MemberEnd() && it->value.IsInt())
+    out.flagValue = it->value.GetInt();
+  return true;
+  }
+
+bool parseArmorSetObj(const rapidjson::Value& obj, ItemSetDef& out, std::string& error) {
+  if(!obj.IsObject()) {
+    error = "Item armor_set/item_set must be an object";
+    return false;
+    }
+  out.role             = strField(obj, "role");
+  out.setId            = strField(obj, "set_id");
+  out.armorFlag        = strField(obj, "armor_flag");
+  out.beltFlag         = strField(obj, "belt_flag");
+  out.pieceRole        = strField(obj, "piece_role");
+  out.pieceFlag        = strField(obj, "piece_flag");
+  out.amuletFlag       = strField(obj, "amulet_flag");
+  out.ring1Flag        = strField(obj, "ring1_flag");
+  out.ring2Flag        = strField(obj, "ring2_flag");
+  out.onceEffectFlag   = strField(obj, "once_effect_flag");
+  out.vfx              = strField(obj, "vfx");
+  out.sfx              = strField(obj, "sfx");
+  out.valueSymbol      = strField(obj, "value_symbol");
+  out.oldValueSymbol   = strField(obj, "old_value_symbol");
+  out.newValueSymbol   = strField(obj, "new_value_symbol");
+  out.bonusStat        = strField(obj, "bonus_stat");
+  if(auto it = obj.FindMember("apply_base_before_player_check"); it != obj.MemberEnd() && it->value.IsBool())
+    out.applyBaseBeforePlayerCheck = it->value.GetBool();
+  if(auto it = obj.FindMember("equip_bonus"); it != obj.MemberEnd()) {
+    if(it->value.IsInt())
+      out.equipBonus = it->value.GetInt();
+    else if(it->value.IsString())
+      out.equipBonusSymbol.assign(it->value.GetString(), it->value.GetStringLength());
+    }
+  if(auto it = obj.FindMember("unequip_bonus"); it != obj.MemberEnd()) {
+    if(it->value.IsInt())
+      out.unequipBonus = it->value.GetInt();
+    else if(it->value.IsString())
+      out.unequipBonusSymbol.assign(it->value.GetString(), it->value.GetStringLength());
+    }
+  if(auto it = obj.FindMember("equip_bonus_symbol"); it != obj.MemberEnd() && it->value.IsString())
+    out.equipBonusSymbol.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = obj.FindMember("unequip_bonus_symbol"); it != obj.MemberEnd() && it->value.IsString())
+    out.unequipBonusSymbol.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = obj.FindMember("ring_solo_bonus"); it != obj.MemberEnd() && it->value.IsInt())
+    out.ringSoloBonus = it->value.GetInt();
+  if(auto it = obj.FindMember("ring_double_bonus"); it != obj.MemberEnd() && it->value.IsInt())
+    out.ringDoubleBonus = it->value.GetInt();
+  if(auto it = obj.FindMember("amulet_solo_bonus"); it != obj.MemberEnd() && it->value.IsInt())
+    out.amuletSoloBonus = it->value.GetInt();
+  if(auto it = obj.FindMember("amulet_single_bonus"); it != obj.MemberEnd() && it->value.IsInt())
+    out.amuletSingleBonus = it->value.GetInt();
+  if(auto it = obj.FindMember("amulet_set_bonus"); it != obj.MemberEnd() && it->value.IsInt())
+    out.amuletSetBonus = it->value.GetInt();
+  if(auto it = obj.FindMember("requires_items"); it != obj.MemberEnd() && it->value.IsArray()) {
+    for(const auto& el : it->value.GetArray()) {
+      if(el.IsString())
+        out.requiresItems.emplace_back(el.GetString(), el.GetStringLength());
+      }
+    }
+  if(auto it = obj.FindMember("base_effects"); it != obj.MemberEnd() && it->value.IsArray()) {
+    for(const auto& el : it->value.GetArray()) {
+      ItemEquipEffectDef ef;
+      if(!parseEquipEffectObj(el, ef, error))
+        return false;
+      out.baseEffects.push_back(std::move(ef));
+      }
+    }
+  if(auto it = obj.FindMember("bonus_effects"); it != obj.MemberEnd() && it->value.IsArray()) {
+    for(const auto& el : it->value.GetArray()) {
+      ItemEquipEffectDef ef;
+      if(!parseEquipEffectObj(el, ef, error))
+        return false;
+      out.bonusEffects.push_back(std::move(ef));
+      }
+    }
+  return true;
+  }
+
+bool parseDocumentObj(const rapidjson::Value& obj, ItemDocumentDef& out, std::string& error) {
+  if(!obj.IsObject()) {
+    error = "Item document must be an object";
+    return false;
+    }
+  if(auto it = obj.FindMember("is_map"); it != obj.MemberEnd() && it->value.IsBool())
+    out.isMap = it->value.GetBool();
+  else if(auto it2 = obj.FindMember("map"); it2 != obj.MemberEnd() && it2->value.IsBool())
+    out.isMap = it2->value.GetBool();
+  out.handleSymbol = strField(obj, "handle_symbol");
+  if(out.handleSymbol.empty())
+    out.handleSymbol = strField(obj, "handle");
+  if(auto it = obj.FindMember("calls"); it != obj.MemberEnd()) {
+    if(!it->value.IsArray()) {
+      error = "Item document 'calls' must be an array";
+      return false;
+      }
+    for(const auto& cVal : it->value.GetArray()) {
+      if(!cVal.IsObject()) {
+        error = "Item document call must be an object";
+        return false;
+        }
+      ItemDocumentCallDef call;
+      call.function = strField(cVal, "function");
+      auto argsIt = cVal.FindMember("args");
+      if(argsIt == cVal.MemberEnd())
+        argsIt = cVal.FindMember("arguments");
+      if(argsIt != cVal.MemberEnd()) {
+        if(!argsIt->value.IsArray()) {
+          error = "Item document call 'args' must be an array";
+          return false;
+          }
+        for(const auto& aVal : argsIt->value.GetArray()) {
+          if(aVal.IsInt())
+            call.args.emplace_back(aVal.GetInt());
+          else if(aVal.IsString())
+            call.args.emplace_back(std::string(aVal.GetString(), aVal.GetStringLength()));
+          else {
+            error = "Item document call arg must be int32 or string";
+            return false;
+            }
+          }
+        }
+      out.calls.push_back(std::move(call));
+      }
+    }
+  return true;
+  }
+
+bool parseMapPresetObj(const rapidjson::Value& obj, ItemMapPresetDef& out, std::string& error) {
+  if(!obj.IsObject()) {
+    error = "Item map_preset must be an object";
+    return false;
+    }
+  out.levelName = strField(obj, "level_name");
+  out.worldId   = strField(obj, "world_id");
+  if(auto it = obj.FindMember("player_var"); it != obj.MemberEnd() && it->value.IsString())
+    out.playerVar.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = obj.FindMember("priority"); it != obj.MemberEnd() && it->value.IsInt())
+    out.priority = it->value.GetInt();
+  return true;
+  }
+
+bool parseItemEffectsSection(const rapidjson::Value& src, ItemEffectsDef& effects, std::string& error) {
+  if(auto it = src.FindMember("use_effects"); it != src.MemberEnd()) {
+    if(!it->value.IsArray()) {
+      error = "Field 'use_effects' must be an array";
+      return false;
+      }
+    for(const auto& el : it->value.GetArray()) {
+      ItemUseEffectDef ue;
+      if(!parseUseEffectObj(el, ue, error))
+        return false;
+      if(effects.hotkeyGroup.empty() && !ue.hotkeyGroup.empty()) {
+        effects.hotkeyGroup    = ue.hotkeyGroup;
+        effects.hotkeyPriority = ue.hotkeyPriority;
+        }
+      effects.useEffects.push_back(std::move(ue));
+      }
+    }
+  auto parseEquipArr = [&](const char* key, std::vector<ItemEquipEffectDef>& dst) -> bool {
+    if(auto it = src.FindMember(key); it != src.MemberEnd()) {
+      if(!it->value.IsArray()) {
+        error = std::string("Field '") + key + "' must be an array";
+        return false;
+        }
+      for(const auto& el : it->value.GetArray()) {
+        ItemEquipEffectDef ef;
+        if(!parseEquipEffectObj(el, ef, error))
+          return false;
+        dst.push_back(std::move(ef));
+        }
+      }
+    return true;
+    };
+  if(!parseEquipArr("equip_effects", effects.equipEffects))
+    return false;
+  if(!parseEquipArr("unequip_effects", effects.unequipEffects))
+    return false;
+  auto setIt = src.FindMember("armor_set");
+  if(setIt == src.MemberEnd())
+    setIt = src.FindMember("item_set");
+  if(setIt != src.MemberEnd()) {
+    ItemSetDef s;
+    if(!parseArmorSetObj(setIt->value, s, error))
+      return false;
+    effects.armorSet = std::move(s);
+    }
+  if(auto it = src.FindMember("document"); it != src.MemberEnd()) {
+    ItemDocumentDef d;
+    if(!parseDocumentObj(it->value, d, error))
+      return false;
+    effects.document = std::move(d);
+    }
+  if(auto it = src.FindMember("map_preset"); it != src.MemberEnd()) {
+    ItemMapPresetDef mp;
+    if(!parseMapPresetObj(it->value, mp, error))
+      return false;
+    effects.mapPreset = std::move(mp);
+    }
+  if(auto it = src.FindMember("on_use_script"); it != src.MemberEnd() && it->value.IsString())
+    effects.onUseScript.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = src.FindMember("on_equip_script"); it != src.MemberEnd() && it->value.IsString())
+    effects.onEquipScript.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = src.FindMember("on_unequip_script"); it != src.MemberEnd() && it->value.IsString())
+    effects.onUnequipScript.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = src.FindMember("hotkey_group"); it != src.MemberEnd() && it->value.IsString())
+    effects.hotkeyGroup.assign(it->value.GetString(), it->value.GetStringLength());
+  if(auto it = src.FindMember("hotkey_priority"); it != src.MemberEnd() && it->value.IsInt())
+    effects.hotkeyPriority = it->value.GetInt();
+  return true;
+  }
+
 bool parsePropsObject(const rapidjson::Value& v, ItemInstanceProps& out, std::string& error) {
   if(!v.IsObject()) {
     error = "default_props must be an object";
@@ -351,6 +695,8 @@ bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& 
   if(!readSafePathArray(doc, "ui", out.uiFiles, error))
     return false;
   if(!readSafePathArray(doc, "patches", out.patchFiles, error))
+    return false;
+  if(!readSafePathArray(doc, "scripts", out.scripts, error))
     return false;
   return true;
   }
@@ -702,14 +1048,24 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
       def.ownerMod = modId;
       if(auto it = itVal.FindMember("name"); it != itVal.MemberEnd() && it->value.IsString())
         def.record.name.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = itVal.FindMember("name_id"); it != itVal.MemberEnd() && it->value.IsString())
+        def.record.name_id.assign(it->value.GetString(), it->value.GetStringLength());
       if(auto it = itVal.FindMember("description"); it != itVal.MemberEnd() && it->value.IsString())
         def.record.description.assign(it->value.GetString(), it->value.GetStringLength());
       else
         def.record.description = def.record.name;
       if(auto it = itVal.FindMember("visual"); it != itVal.MemberEnd() && it->value.IsString())
         def.record.visual.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = itVal.FindMember("visual_change"); it != itVal.MemberEnd() && it->value.IsString())
+        def.record.visual_change.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = itVal.FindMember("effect"); it != itVal.MemberEnd() && it->value.IsString())
+        def.record.effect.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = itVal.FindMember("scheme_name"); it != itVal.MemberEnd() && it->value.IsString())
+        def.record.scheme_name.assign(it->value.GetString(), it->value.GetStringLength());
       if(auto it = itVal.FindMember("base_value"); it != itVal.MemberEnd() && it->value.IsInt())
         def.record.value = it->value.GetInt();
+      else if(auto it2 = itVal.FindMember("value"); it2 != itVal.MemberEnd() && it2->value.IsInt())
+        def.record.value = it2->value.GetInt();
       if(auto it = itVal.FindMember("category"); it != itVal.MemberEnd() && it->value.IsString()) {
         const std::string_view cat(it->value.GetString(), it->value.GetStringLength());
         def.record.main_flag = categoryMainFlag(cat);
@@ -724,8 +1080,72 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           def.record.material = 2; // MAT_METAL
           }
         }
+      if(auto it = itVal.FindMember("main_flag"); it != itVal.MemberEnd()) {
+        if(it->value.IsInt())
+          def.record.main_flag = it->value.GetInt();
+        else if(it->value.IsUint())
+          def.record.main_flag = static_cast<int32_t>(it->value.GetUint());
+        }
+      if(auto it = itVal.FindMember("flags"); it != itVal.MemberEnd()) {
+        bool flagOk = true;
+        const uint32_t parsedFlags = parseItemFlagMask(it->value, flagOk);
+        if(!flagOk) {
+          error = "Item '" + def.id + "' field 'flags' must be uint, string, or array";
+          return false;
+          }
+        def.record.flags = ItemFlag(parsedFlags);
+        }
       if(auto it = itVal.FindMember("range"); it != itVal.MemberEnd() && it->value.IsInt())
         def.record.range = it->value.GetInt();
+      if(auto it = itVal.FindMember("material"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.material = it->value.GetInt();
+      if(auto it = itVal.FindMember("weight"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.weight = it->value.GetInt();
+      if(auto it = itVal.FindMember("hp"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.hp = it->value.GetInt();
+      if(auto it = itVal.FindMember("hp_max"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.hp_max = it->value.GetInt();
+      if(auto it = itVal.FindMember("wear"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.wear = it->value.GetInt();
+      if(auto it = itVal.FindMember("nutrition"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.nutrition = it->value.GetInt();
+      if(auto it = itVal.FindMember("munition"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.munition = it->value.GetInt();
+      if(auto it = itVal.FindMember("spell"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.spell = it->value.GetInt();
+      if(auto it = itVal.FindMember("mag_circle"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.mag_circle = it->value.GetInt();
+      if(auto it = itVal.FindMember("visual_skin"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.visual_skin = it->value.GetInt();
+      if(auto it = itVal.FindMember("owner"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.owner = it->value.GetInt();
+      if(auto it = itVal.FindMember("owner_guild"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.owner_guild = it->value.GetInt();
+      if(auto it = itVal.FindMember("disguise_guild"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.disguise_guild = it->value.GetInt();
+      if(auto it = itVal.FindMember("magic"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.magic = it->value.GetInt();
+      if(auto it = itVal.FindMember("on_equip"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.on_equip = it->value.GetInt();
+      if(auto it = itVal.FindMember("on_unequip"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.on_unequip = it->value.GetInt();
+      if(auto it = itVal.FindMember("inv_zbias"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.inv_zbias = it->value.GetInt();
+      if(auto it = itVal.FindMember("inv_rot_x"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.inv_rot_x = it->value.GetInt();
+      if(auto it = itVal.FindMember("inv_rot_y"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.inv_rot_y = it->value.GetInt();
+      if(auto it = itVal.FindMember("inv_rot_z"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.inv_rot_z = it->value.GetInt();
+      if(auto it = itVal.FindMember("inv_animate"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.inv_animate = it->value.GetInt();
+      if(auto it = itVal.FindMember("on_state"); it != itVal.MemberEnd() && it->value.IsArray()) {
+        const auto arr = it->value.GetArray();
+        for(rapidjson::SizeType i = 0; i < arr.Size() && i < ItemRecord::state_count; ++i) {
+          if(arr[i].IsInt())
+            def.record.on_state[i] = arr[i].GetInt();
+          }
+        }
       if(auto it = itVal.FindMember("damage"); it != itVal.MemberEnd() && it->value.IsObject()) {
         int32_t total = 0;
         int32_t mask  = 0;
@@ -739,14 +1159,78 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
               }
             }
           };
-        addDmg("blunt",  DamageType::BLUNT);
-        addDmg("edge",   DamageType::EDGE);
-        addDmg("fire",   DamageType::FIRE);
-        addDmg("fly",    DamageType::FLY);
-        addDmg("magic",  DamageType::MAGIC);
-        addDmg("point",  DamageType::POINT);
+        addDmg("barrier", DamageType::BARRIER);
+        addDmg("blunt",   DamageType::BLUNT);
+        addDmg("edge",    DamageType::EDGE);
+        addDmg("fire",    DamageType::FIRE);
+        addDmg("fly",     DamageType::FLY);
+        addDmg("magic",   DamageType::MAGIC);
+        addDmg("point",   DamageType::POINT);
+        addDmg("fall",    DamageType::FALL);
         def.record.damage_total = total;
         def.record.damage_type  = mask;
+        }
+      if(auto it = itVal.FindMember("damage_total"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.damage_total = it->value.GetInt();
+      if(auto it = itVal.FindMember("damage_type"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.damage_type = it->value.GetInt();
+      if(auto it = itVal.FindMember("protection"); it != itVal.MemberEnd()) {
+        if(it->value.IsObject()) {
+          for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+            uint32_t pIdx = 0;
+            if(parseDamageIdx(std::string_view(m->name.GetString(), m->name.GetStringLength()), pIdx) &&
+               m->value.IsInt())
+              def.record.protection[pIdx] = m->value.GetInt();
+            }
+          } else if(it->value.IsArray()) {
+          const auto arr = it->value.GetArray();
+          for(rapidjson::SizeType i = 0; i < arr.Size() && i < DamageType::NUM; ++i) {
+            if(arr[i].IsInt())
+              def.record.protection[i] = arr[i].GetInt();
+            }
+          }
+        }
+      auto readCondAtr = [&](const char* key, int32_t (&dst)[ItemRecord::condition_count]) {
+        if(auto it = itVal.FindMember(key); it != itVal.MemberEnd() && it->value.IsArray()) {
+          const auto arr = it->value.GetArray();
+          for(rapidjson::SizeType i = 0; i < arr.Size() && i < ItemRecord::condition_count; ++i)
+            parseAttrCode(arr[i], dst[i]);
+          }
+        };
+      auto readCondVal = [&](const char* key, int32_t (&dst)[ItemRecord::condition_count]) {
+        if(auto it = itVal.FindMember(key); it != itVal.MemberEnd() && it->value.IsArray()) {
+          const auto arr = it->value.GetArray();
+          for(rapidjson::SizeType i = 0; i < arr.Size() && i < ItemRecord::condition_count; ++i) {
+            if(arr[i].IsInt())
+              dst[i] = arr[i].GetInt();
+            }
+          }
+        };
+      readCondAtr("cond_atr", def.record.cond_atr);
+      readCondVal("cond_value", def.record.cond_value);
+      readCondAtr("change_atr", def.record.change_atr);
+      readCondVal("change_value", def.record.change_value);
+      if(auto it = itVal.FindMember("text"); it != itVal.MemberEnd()) {
+        if(it->value.IsArray()) {
+          const auto arr = it->value.GetArray();
+          for(rapidjson::SizeType i = 0; i < arr.Size() && i < ItemRecord::text_count; ++i) {
+            if(arr[i].IsString())
+              def.record.text[i].assign(arr[i].GetString(), arr[i].GetStringLength());
+            }
+          } else if(it->value.IsObject()) {
+          for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+            const std::string_view mk(m->name.GetString(), m->name.GetStringLength());
+            if(mk.size() == 1 && mk[0] >= '0' && mk[0] < char('0' + ItemRecord::text_count) && m->value.IsString())
+              def.record.text[size_t(mk[0] - '0')].assign(m->value.GetString(), m->value.GetStringLength());
+            }
+          }
+        }
+      if(auto it = itVal.FindMember("count"); it != itVal.MemberEnd() && it->value.IsArray()) {
+        const auto arr = it->value.GetArray();
+        for(rapidjson::SizeType i = 0; i < arr.Size() && i < ItemRecord::text_count; ++i) {
+          if(arr[i].IsInt())
+            def.record.count[i] = arr[i].GetInt();
+          }
         }
       if(auto it = itVal.FindMember("stackable"); it != itVal.MemberEnd() && it->value.IsBool())
         def.stackable = it->value.GetBool();
@@ -759,6 +1243,16 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           return false;
         def.defaultProps = std::move(p);
         }
+      if(auto it = itVal.FindMember("effects"); it != itVal.MemberEnd()) {
+        if(!it->value.IsObject()) {
+          error = "Item '" + def.id + "' field 'effects' must be an object";
+          return false;
+          }
+        if(!parseItemEffectsSection(it->value, def.effects, error))
+          return false;
+        }
+      if(!parseItemEffectsSection(itVal, def.effects, error))
+        return false;
       if(auto rtIt = itVal.FindMember("runtime_id"); rtIt != itVal.MemberEnd()) {
         if(modId != "base_gothic") {
           error = "Only 'base_gothic' may specify explicit runtime_id for item '" + def.id + "'";
@@ -776,6 +1270,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           insIt->second.stackable    = def.stackable;
           insIt->second.defaultProps = std::move(def.defaultProps);
           insIt->second.aiTags       = std::move(def.aiTags);
+          insIt->second.effects      = std::move(def.effects);
           insIt->second.disabled     = def.disabled;
           }
         } else if(!registerItem(std::move(def), error)) {
@@ -990,6 +1485,14 @@ bool ContentRegistry::freeze(std::string& error) {
       }
     }
   for(auto& [id, arch] : itemsById) {
+    if(!arch.disabled) {
+      for(const auto& ue : arch.effects.useEffects) {
+        if(!ue.statusId.empty() && findStatusEffect(ue.statusId) == nullptr) {
+          error = "Item '" + id + "' use_effect references unknown status '" + ue.statusId + "'";
+          return false;
+          }
+        }
+      }
     if(arch.runtimeId < ModItemIdBase)
       continue;
     if(arch.record.damage_total > 0 && arch.record.text[0].empty()) {
@@ -1052,6 +1555,45 @@ std::optional<uint32_t> ContentRegistry::runtimeIdOfItem(std::string_view canoni
   if(const auto* item = findItem(canonicalId))
     return item->runtimeId;
   return std::nullopt;
+  }
+
+const ItemArchetype* ContentRegistry::findItemBySymbolOrId(std::string_view idOrSymbol) const {
+  if(idOrSymbol.empty())
+    return nullptr;
+  if(const auto* direct = findItem(idOrSymbol))
+    return direct;
+  const std::string lower = lowerAsciiStr(idOrSymbol);
+  if(lower.find(':') != std::string::npos)
+    return findItem(lower);
+  return findItem("base_gothic:" + lower);
+  }
+
+std::vector<const ItemArchetype*> ContentRegistry::hotkeyItems(std::string_view group) const {
+  std::vector<const ItemArchetype*> out;
+  for(const auto& [id, arch] : itemsById) {
+    if(!arch.disabled && arch.effects.hotkeyGroup == group)
+      out.push_back(&arch);
+    }
+  std::sort(out.begin(), out.end(), [](const ItemArchetype* a, const ItemArchetype* b) {
+    if(a->effects.hotkeyPriority != b->effects.hotkeyPriority)
+      return a->effects.hotkeyPriority > b->effects.hotkeyPriority;
+    return a->id < b->id;
+    });
+  return out;
+  }
+
+std::vector<const ItemArchetype*> ContentRegistry::mapPresetItems() const {
+  std::vector<const ItemArchetype*> out;
+  for(const auto& [id, arch] : itemsById) {
+    if(!arch.disabled && arch.effects.mapPreset.has_value())
+      out.push_back(&arch);
+    }
+  std::sort(out.begin(), out.end(), [](const ItemArchetype* a, const ItemArchetype* b) {
+    if(a->effects.mapPreset->priority != b->effects.mapPreset->priority)
+      return a->effects.mapPreset->priority > b->effects.mapPreset->priority;
+    return a->id < b->id;
+    });
+  return out;
   }
 
 bool ContentRegistry::isItemDisabled(uint32_t runtimeId) const {

@@ -91,6 +91,8 @@ int32_t RealWorldAdapter::attribute(EntityId entity, std::string_view attrName) 
     return 0;
   if(attrName == "xp")
     return npc->handle().exp;
+  if(attrName == "lp")
+    return npc->handle().lp;
   if(const auto attr = parseAttribute(attrName))
     return npc->attribute(*attr);
   return 0;
@@ -214,6 +216,10 @@ bool RealWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName, in
   auto* npc = wrld.findNpcByEntityId(entity);
   if(npc == nullptr)
     return false;
+  if(attrName == "lp") {
+    npc->handle().lp = std::max<int32_t>(0, npc->handle().lp + delta);
+    return true;
+    }
   const auto attr = parseAttribute(attrName);
   if(!attr.has_value())
     return false;
@@ -498,6 +504,134 @@ bool RealWorldAdapter::playSound(std::string_view soundName, std::optional<Vec3f
   return true;
   }
 
+int32_t RealWorldAdapter::guild(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr ? int32_t(npc->guild()) : 0;
+  }
+
+bool RealWorldAdapter::isPlayer(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr && npc->isPlayer();
+  }
+
+bool RealWorldAdapter::isDead(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr && npc->isDead();
+  }
+
+bool RealWorldAdapter::isUnconscious(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc != nullptr && npc->isUnconscious();
+  }
+
+int32_t RealWorldAdapter::talent(EntityId entity, int32_t talentId) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || talentId < 0 || talentId >= TALENT_MAX_G2)
+    return 0;
+  const auto t = static_cast<Talent>(talentId);
+  if(t == TALENT_1H || t == TALENT_2H || t == TALENT_BOW || t == TALENT_CROSSBOW)
+    return npc->hitChance(t);
+  return npc->talentSkill(t);
+  }
+
+int32_t RealWorldAdapter::npcFlag(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return (npc != nullptr && npc->handlePtr() != nullptr) ? int32_t(npc->handlePtr()->flags) : 0;
+  }
+
+bool RealWorldAdapter::hasTransform(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  return transformedEntities.find(entity.raw) != transformedEntities.end() ||
+         npc->hasStateFlag(BS_MOD_TRANSFORMED) || npc->isTransformed();
+  }
+
+bool RealWorldAdapter::modifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || talentId < 0 || talentId >= TALENT_MAX_G2)
+    return false;
+  const auto t = static_cast<Talent>(talentId);
+  if((t == TALENT_1H || t == TALENT_2H || t == TALENT_BOW || t == TALENT_CROSSBOW) &&
+     npc->handlePtr() != nullptr && size_t(t) < NpcRecord::hitchance_count) {
+    auto& hc = npc->handle().hitchance[t];
+    hc = std::max<int32_t>(0, hc + delta);
+    const int32_t skill = (hc >= 60) ? 2 : (hc >= 30 ? 1 : 0);
+    npc->setTalentSkill(t, skill);
+    return true;
+    }
+  const int32_t next = std::max<int32_t>(0, npc->talentSkill(t) + delta);
+  npc->setTalentSkill(t, next);
+  return true;
+  }
+
+bool RealWorldAdapter::playVfx(std::string_view fxName, EntityId origin, EntityId target,
+                               int32_t /*level*/, int32_t /*damage*/, int32_t /*damageType*/,
+                               bool /*isProjectile*/) {
+  if(fxName.empty())
+    return false;
+  const VisualFx* vfx = GameServices::inst().loadVisualFx(fxName);
+  if(vfx == nullptr)
+    return false;
+  auto* src = wrld.findNpcByEntityId(origin.valid() ? origin : heroId());
+  auto* dst = wrld.findNpcByEntityId(target.valid() ? target : (origin.valid() ? origin : heroId()));
+  if(src == nullptr || dst == nullptr)
+    return false;
+  src->startEffect(*dst, *vfx);
+  return true;
+  }
+
+bool RealWorldAdapter::playAnim(EntityId entity, std::string_view animName) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || animName.empty())
+    return false;
+  npc->playAnimByName(animName, BS_NONE, false);
+  return true;
+  }
+
+bool RealWorldAdapter::standup(EntityId entity, bool forceQuick) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  npc->aiPush(forceQuick ? AiQueue::aiStandupQuick() : AiQueue::aiStandup());
+  return true;
+  }
+
+bool RealWorldAdapter::printScreen(std::string_view msg, int32_t posX, int32_t posY,
+                                   std::string_view font, int32_t timeSec) {
+  if(screenHandler && screenHandler(msg, posX, posY, font, timeSec))
+    return true;
+  GameHost::inst().emitPrint(msg);
+  return true;
+  }
+
+bool RealWorldAdapter::showDocument(const DocumentOpenSpec& spec) {
+  return docHandler ? docHandler(spec) : false;
+  }
+
+bool RealWorldAdapter::transformNpc(EntityId entity, std::string_view npcSymbol) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || npcSymbol.empty())
+    return false;
+  const size_t sym = wrld.rules().findSymbolIndex(npcSymbol);
+  if(sym == size_t(-1))
+    return false;
+  if(npc->transformInto(sym)) {
+    transformedEntities.insert(entity.raw);
+    return true;
+    }
+  return false;
+  }
+
+bool RealWorldAdapter::transformBack(EntityId entity) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  npc->transformBack();
+  transformedEntities.erase(entity.raw);
+  return true;
+  }
+
 // --- HeadlessWorldAdapter ---
 
 HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {
@@ -566,6 +700,8 @@ int32_t HeadlessWorldAdapter::attribute(EntityId entity, std::string_view attrNa
     return 0;
   if(attrName == "xp")
     return a->xp;
+  if(attrName == "lp")
+    return a->lp;
   auto it = a->attrs.find(std::string(attrName));
   return it == a->attrs.end() ? 0 : it->second;
   }
@@ -692,6 +828,10 @@ bool HeadlessWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName
   auto* a = findActor(entity);
   if(!a)
     return false;
+  if(attrName == "lp") {
+    a->lp = std::max<int32_t>(0, a->lp + delta);
+    return true;
+    }
   a->attrs[std::string(attrName)] += delta;
   return true;
   }
@@ -966,6 +1106,101 @@ bool HeadlessWorldAdapter::setCameraMode(std::string_view mode) {
 
 bool HeadlessWorldAdapter::playSound(std::string_view soundName, std::optional<Vec3f> /*pos*/) {
   playedSounds.emplace_back(soundName);
+  return true;
+  }
+
+int32_t HeadlessWorldAdapter::guild(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr ? a->guild : 0;
+  }
+
+bool HeadlessWorldAdapter::isPlayer(EntityId entity) const {
+  return entity.valid() && entity == heroEnt;
+  }
+
+bool HeadlessWorldAdapter::isDead(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr && a->dead;
+  }
+
+bool HeadlessWorldAdapter::isUnconscious(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr && a->unconscious;
+  }
+
+int32_t HeadlessWorldAdapter::talent(EntityId entity, int32_t talentId) const {
+  const auto* a = findActor(entity);
+  if(a == nullptr)
+    return 0;
+  if(const auto it = a->talents.find(talentId); it != a->talents.end())
+    return it->second;
+  return 0;
+  }
+
+int32_t HeadlessWorldAdapter::npcFlag(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr ? a->flags : 0;
+  }
+
+bool HeadlessWorldAdapter::hasTransform(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a != nullptr && !a->transformedInto.empty();
+  }
+
+bool HeadlessWorldAdapter::modifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+  const auto it = actors.find(entity.raw);
+  if(it == actors.end() || talentId < 0)
+    return false;
+  int32_t& val = it->second.talents[talentId];
+  val = std::max<int32_t>(0, val + delta);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::playVfx(std::string_view fxName, EntityId /*origin*/, EntityId /*target*/,
+                                   int32_t /*level*/, int32_t /*damage*/, int32_t /*damageType*/,
+                                   bool /*isProjectile*/) {
+  if(fxName.empty())
+    return false;
+  playedVfx.emplace_back(fxName);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::playAnim(EntityId entity, std::string_view animName) {
+  if(!entityExists(entity) || animName.empty())
+    return false;
+  playedAnims.emplace_back(animName);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::standup(EntityId entity, bool /*forceQuick*/) {
+  return entityExists(entity);
+  }
+
+bool HeadlessWorldAdapter::printScreen(std::string_view msg, int32_t /*posX*/, int32_t /*posY*/,
+                                       std::string_view /*font*/, int32_t /*timeSec*/) {
+  screenPrints.emplace_back(msg);
+  toastLog.emplace_back(msg);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::showDocument(const DocumentOpenSpec& spec) {
+  openedDocuments.push_back(spec);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::transformNpc(EntityId entity, std::string_view npcSymbol) {
+  const auto it = actors.find(entity.raw);
+  if(it == actors.end() || npcSymbol.empty())
+    return false;
+  it->second.transformedInto = std::string(npcSymbol);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::transformBack(EntityId entity) {
+  const auto it = actors.find(entity.raw);
+  if(it == actors.end())
+    return false;
+  it->second.transformedInto.clear();
   return true;
   }
 

@@ -69,6 +69,8 @@ class GameRules {
     virtual bool routineTimerDue(const Npc&, ScriptFn) const { return true; }
     virtual std::optional<gtime> monsterRoutineWindowEnd(const Npc&, ScriptFn, gtime) const { return {}; }
     virtual void invokeItem(Npc* npc, ScriptFn fn) = 0;
+    virtual void onUseItem(Npc&, Item&) {}
+    virtual void onEquipItem(Npc&, Item&, bool /*equip*/) {}
     virtual int  invokeCond(Npc& npc, std::string_view func) = 0;
     virtual void invokePickLock(Npc& npc, int success, int brokenOpen) = 0;
     virtual void invokeRefreshAtInsert(Npc& npc) = 0;

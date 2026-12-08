@@ -23,6 +23,7 @@ class GameServices {
     virtual ~GameServices();
 
     static GameServices& inst();
+    static GameServices* tryInst() noexcept;
 
     virtual World* world() = 0;
     virtual WorldView* worldView() const = 0;

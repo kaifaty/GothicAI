@@ -37,6 +37,7 @@
 #include "game/routinedefinitionruntime.h"
 #include "game/npcdefinitionruntime.h"
 #include "game/activitydefinitionruntime.h"
+#include "modkit/rpg_effects.h"
 #include "world/npcactivityprobe.h"
 #include "asset/worldtypes.h"
 #include "storygraph/nativeexec.h"
@@ -122,6 +123,8 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     auto         createItem(size_t instance) -> std::shared_ptr<ItemRecord> override;
     auto         createItemForQuery(size_t instance) -> std::shared_ptr<ItemRecord> override;
     void         registerStockItems(modkit::ContentRegistry& registry) const;
+    void         registerStockSpells(modkit::ContentRegistry& registry) const;
+    void         registerStockStatuses(modkit::ContentRegistry& registry) const;
     auto         loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
     void         attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override;
     void         initializeInstanceItem(const std::shared_ptr<daedalus::IItem>& item, size_t instance);
@@ -185,6 +188,8 @@ class GameScript final : public GameRules, public IStoryScriptHost {
 
     auto         questLog() const -> const QuestLog& override;
     void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
+    modkit::IScriptSymbolBridge& scriptBridge() { return symbolBridge; }
+    bool         openModDocument(const modkit::DocumentOpenSpec& spec);
 
     const World& world() const;
     World&       world();
@@ -261,6 +266,8 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void invokeState(const std::shared_ptr<NpcRecord>& hnpc, const std::shared_ptr<NpcRecord>& hother, const char* name) override;
     int  invokeState(Npc* npc, Npc* other, Npc *victim, ScriptFn fn) override;
     void invokeItem (Npc* npc, ScriptFn fn) override;
+    void onUseItem  (Npc& npc, Item& it) override;
+    void onEquipItem(Npc& npc, Item& it, bool equip) override;
     int  invokeMana (Npc& npc, Npc* target, int mana) override;
     int  invokeManaRelease (Npc& npc, Npc* target, int mana) override;
     void invokeSpell(Npc& npc, Npc *target, Item&  fn) override;
@@ -438,14 +445,6 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void beliarWeaponSpecialDamage(const std::shared_ptr<daedalus::INpc>& attacker, const std::shared_ptr<daedalus::INpc>& defender);
     bool hasReadiedBeliarWeapon();
     bool isBeliarWeaponItem(const std::shared_ptr<daedalus::IItem>& weapon);
-    bool usesNativeShrinkSpell(const Item* item) const;
-    int runShrinkMana(Npc& caster, int mana, bool release);
-    void castShrink(Npc& caster, Npc* target);
-    CollideMask runStockSpellCollision(Npc& target, Npc& caster, int32_t spellId);
-    std::optional<int> runStockSpellMana(Npc& caster, int mana);
-    std::optional<int> runSpecialSpellMana(Npc& caster, int spell, int mana);
-    bool runStockSpellCast(Npc& caster, std::string_view function, int32_t level, int32_t spellId = -1);
-    bool runStockTeleportCast(const std::shared_ptr<daedalus::INpc>& actor, std::string_view function);
     void assessMagic(Npc& npc);
     static bool hasScriptedMagicState(int32_t spellId) noexcept;
     void givePlayerXp(int32_t amount);
@@ -508,6 +507,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     bool invokeNpcHelper(const std::shared_ptr<daedalus::INpc>& npc,uint32_t function,
                          std::span<const NpcHelperDefinitions::Value> args);
     bool startHotkeyPotion(Npc& pl, bool mana);
+    bool useInstantHotkeyPotion(Npc& pl, bool mana, std::string_view emptyMsg, std::string_view fullMsg);
 
     struct GlobalOutput : AiOuputPipe {
       explicit GlobalOutput(GameScript& owner):owner(owner){}
@@ -566,8 +566,6 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void runStockHeroEquipDenial(bool player, int32_t attribute, int32_t required);
     void runStockHeroCastDenial(bool player, int32_t requiredCircle, int32_t actualCircle);
     void runStockHeroWeaponPenalty();
-    auto stockHeroMap() -> int32_t;
-    void runStockPotionHotkey(bool mana);
 
     bool aiOutput   (Npc &from, std::string_view name, bool overlay);
     bool aiOutputSvm(Npc &from, std::string_view name, std::string_view svm, Npc* target, bool overlay);
@@ -627,17 +625,13 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void startHumanWarning(const std::shared_ptr<daedalus::INpc>& self, ScriptFn state);
     int32_t botheredByWeapon(const std::shared_ptr<daedalus::INpc>& self, const std::shared_ptr<daedalus::INpc>& other);
     void loadNativeEquipment();
-    bool applyArmorSetEffect(Npc& npc, uint32_t callback);
-    bool applyFightSkillItemEffect(Npc& npc, uint32_t callback);
-    bool applyEquipmentStatEffect(Npc& npc, uint32_t callback);
-    bool applyStatefulEquipmentEffect(Npc& npc, std::string_view callback);
     bool invokeStockItemProgram(uint32_t function);
     int32_t itemRuntimeInt(std::string_view name) const;
     void setItemRuntimeInt(std::string_view name, int32_t value);
     std::string_view itemRuntimeText(std::string_view name) const;
+    std::optional<std::string_view> tryItemRuntimeText(std::string_view name) const;
     void setItemRuntimeText(std::string_view name, std::string_view value);
     void applyWispEquipmentEffect(bool equip);
-    bool applyQuestEquipmentEffect(std::string_view item, bool equip);
     void createAmmo(const std::shared_ptr<daedalus::INpc>& self);
     void selectWeapon(const std::shared_ptr<daedalus::INpc>& self, const std::shared_ptr<daedalus::INpc>& other);
     bool chooseCombatSpell(const std::shared_ptr<daedalus::INpc>& self, const std::shared_ptr<daedalus::INpc>& other);
@@ -933,6 +927,42 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     std::string_view resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept;
     std::optional<std::string_view> patchedUiStringText(std::string_view name) const;
     int32_t stockSpellManaCost(int32_t spellId, std::string_view fallbackCostSymbol) const;
+    struct ScriptSymbolBridge final : modkit::IScriptSymbolBridge {
+      explicit ScriptSymbolBridge(GameScript& owner) : owner(owner) {}
+      std::optional<int32_t>     getInt(std::string_view symbol) const override;
+      bool                       setInt(std::string_view symbol, int32_t value) override;
+      std::optional<std::string> getText(std::string_view symbol) const override;
+      GameScript& owner;
+      };
+    modkit::RpgEffectEnv makeEffectEnv(bool withDocumentSink = true);
+    struct ActorScope final {
+      ActorScope(ScriptVars::Object& slot, const std::shared_ptr<daedalus::INpc>& actor)
+        : slot(slot), previous(std::exchange(slot, actor)) {}
+      ActorScope(ScriptVars::Object& slot, Npc* actor);
+      ActorScope(const ActorScope&) = delete;
+      ~ActorScope() { slot = std::move(previous); }
+      ScriptVars::Object& slot;
+      ScriptVars::Object previous;
+      };
+    const modkit::ItemArchetype* resolveItemArchetype(uint32_t runtimeId);
+    const modkit::ItemArchetype* fallbackStockItemArchetype(uint32_t runtimeId);
+    const modkit::SpellDef*      fallbackStockSpellDef(int32_t spellId);
+    const modkit::ContentRegistry* activeSpellRegistry() const;
+    std::optional<uint32_t>      uniqueStockItemByUseFn(uint32_t fnId) const;
+    bool                         executeItemUseEffects(Npc& npc, Item& it, const modkit::ItemArchetype& arch);
+    void                         applyArmorSetParity(const modkit::ItemArchetype& arch, modkit::ItemArchetype& effective, bool equip) const;
+    bool                         applyTalentEquipParity(Npc& npc, modkit::ItemArchetype& effective, bool equip);
+    int32_t                      evaluateG2SpellMana(Npc& npc, Npc* target, int32_t manaInvested, bool release);
+    void                         executeG2SpellCast(Npc& npc, Npc* target, Item& item);
+    CollideMask                  checkG2SpellCollide(Npc& npc, Npc* shooter, int32_t spellId);
+    ScriptSymbolBridge                                          symbolBridge{*this};
+    modkit::ItemEffectRuntime                                   itemEffectRuntime;
+    mutable modkit::SpellRuntime                                spellRuntime;
+    mutable std::unordered_map<uint32_t, modkit::ItemArchetype> fallbackItemArchetypes;
+    mutable std::unordered_map<int32_t, modkit::SpellDef>       fallbackSpellDefs;
+    mutable std::unordered_map<int32_t, SpellRecord>            patchedSpellRecords;
+    std::pair<const Npc*, uint32_t>                             handledUseInvoke{nullptr, 0};
+    std::unordered_set<const Npc*>                              manaPaidInEvalForNpc;
     bool isNpcDisabledRuntime(uint32_t id) const;
     bool applyPatchedTradesForTrader(const std::shared_ptr<daedalus::INpc>& actor, std::string_view functionName);
     bool applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor, const modkit::TradeDef& tradeDef);

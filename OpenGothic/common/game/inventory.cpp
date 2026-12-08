@@ -565,15 +565,16 @@ bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
     }
 
   if(slot!=nullptr) {
-    auto& itData   = slot->handle();
+    Item* prev     = slot;
+    auto& itData   = prev->handle();
     auto  mainFlag = ItmFlags(itData.main_flag);
     auto  flag     = ItmFlags(itData.flags);
 
-    applyArmor(*slot,owner,-1);
-    if(slot->isEquipped())
-      slot->setAsEquipped(false);
+    applyArmor(*prev,owner,-1);
+    if(prev->isEquipped())
+      prev->setAsEquipped(false);
     if(&slot==active)
-      applyWeaponStats(owner,*slot,-1);
+      applyWeaponStats(owner,*prev,-1);
     slot=nullptr;
 
     if(flag & ITM_SHIELD){
@@ -589,6 +590,7 @@ bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
       owner.setRangedWeapon(ItemView());
       }
     vm.invokeItem(&owner,uint32_t(itData.on_unequip));
+    vm.onEquipItem(owner,*prev,false);
     }
 
   if(next==nullptr)
@@ -609,6 +611,7 @@ bool Inventory::setSlot(Item *&slot, Item* next, Npc& owner, bool force) {
     applyWeaponStats(owner,*slot,1);
     }
   vm.invokeItem(&owner,uint32_t(itData.on_equip));
+  vm.onEquipItem(owner,*slot,true);
   return true;
   }
 
@@ -707,7 +710,10 @@ void Inventory::updateRuneView(Npc &owner) {
     return;
 
   const VisualFx* vfx = owner.world().rules().spellVfx(sp->spellId());
-  owner.setMagicWeapon(Effect(*vfx,owner.world(),owner,SpellFxKey::Init));
+  if(vfx != nullptr)
+    owner.setMagicWeapon(Effect(*vfx,owner.world(),owner,SpellFxKey::Init));
+  else
+    owner.setMagicWeapon(Effect());
   }
 
 void Inventory::equipBestMeleeWeapon(Npc &owner) {

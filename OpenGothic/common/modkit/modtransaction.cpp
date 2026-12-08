@@ -263,6 +263,79 @@ void TxPlan::addDispelStatus(EntityId target, uint32_t tagMask) {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addModifyTalent(EntityId entity, int32_t talentId, int32_t delta) {
+  Op op;
+  op.kind   = OpKind::ModifyTalent;
+  op.entity = entity;
+  op.intA   = talentId;
+  op.delta  = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlayVfx(std::string fxName, EntityId origin, EntityId target,
+                        int32_t level, int32_t damage, int32_t damageType, bool isProjectile) {
+  Op op;
+  op.kind         = OpKind::PlayVfx;
+  op.strA         = std::move(fxName);
+  op.sourceEntity = origin;
+  op.entity       = target;
+  op.intA         = level;
+  op.intB         = damage;
+  op.intC         = damageType;
+  op.boolA        = isProjectile;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlayAnim(EntityId entity, std::string animName) {
+  Op op;
+  op.kind   = OpKind::PlayAnim;
+  op.entity = entity;
+  op.strA   = std::move(animName);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addStandup(EntityId entity, bool forceQuick) {
+  Op op;
+  op.kind   = OpKind::Standup;
+  op.entity = entity;
+  op.boolA  = forceQuick;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPrintScreen(std::string message, int32_t posX, int32_t posY,
+                            std::string font, int32_t timeSec) {
+  Op op;
+  op.kind  = OpKind::PrintScreen;
+  op.strA  = std::move(message);
+  op.strB  = std::move(font);
+  op.intA  = posX;
+  op.intB  = posY;
+  op.intC  = timeSec;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addShowDocument(DocumentOpenSpec spec) {
+  Op op;
+  op.kind     = OpKind::ShowDocument;
+  op.document = std::move(spec);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addTransformNpc(EntityId entity, std::string npcSymbol) {
+  Op op;
+  op.kind   = OpKind::TransformNpc;
+  op.entity = entity;
+  op.strA   = std::move(npcSymbol);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addTransformBack(EntityId entity) {
+  Op op;
+  op.kind   = OpKind::TransformBack;
+  op.entity = entity;
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
@@ -363,7 +436,7 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           return false;
           }
         if(op.strA != "hp" && op.strA != "hp_max" && op.strA != "mana" &&
-           op.strA != "mana_max" && op.strA != "str" && op.strA != "dex") {
+           op.strA != "mana_max" && op.strA != "str" && op.strA != "dex" && op.strA != "lp") {
           error = "modify_attr: unsupported attribute '" + op.strA + "'";
           return false;
           }
@@ -575,6 +648,69 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         if(op.tagMask == 0) {
           error = "dispel_status: non-empty status tag mask required";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ModifyTalent: {
+        if(!world.entityExists(op.entity)) {
+          error = "modify_talent: entity does not exist";
+          return false;
+          }
+        if(op.intA < 0) {
+          error = "modify_talent: talent id must be >= 0";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlayVfx: {
+        if(op.strA.empty()) {
+          error = "play_vfx: fx name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlayAnim: {
+        if(!world.entityExists(op.entity)) {
+          error = "play_anim: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "play_anim: anim name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::Standup: {
+        if(!world.entityExists(op.entity)) {
+          error = "standup: entity does not exist";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PrintScreen:
+        break;
+      case OpKind::ShowDocument: {
+        if(!op.document.has_value()) {
+          error = "show_document: document spec missing";
+          return false;
+          }
+        break;
+        }
+      case OpKind::TransformNpc: {
+        if(!world.entityExists(op.entity)) {
+          error = "transform_npc: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "transform_npc: npc symbol cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::TransformBack: {
+        if(!world.entityExists(op.entity)) {
+          error = "transform_back: entity does not exist";
           return false;
           }
         break;
@@ -803,6 +939,30 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         break;
       case OpKind::DispelStatus:
         world.dispelStatusByTag(op.entity, op.tagMask);
+        break;
+      case OpKind::ModifyTalent:
+        world.modifyTalent(op.entity, op.intA, int32_t(op.delta));
+        break;
+      case OpKind::PlayVfx:
+        world.playVfx(op.strA, op.sourceEntity, op.entity, op.intA, op.intB, op.intC, op.boolA);
+        break;
+      case OpKind::PlayAnim:
+        world.playAnim(op.entity, op.strA);
+        break;
+      case OpKind::Standup:
+        world.standup(op.entity, op.boolA);
+        break;
+      case OpKind::PrintScreen:
+        world.printScreen(op.strA, op.intA, op.intB, op.strB, op.intC);
+        break;
+      case OpKind::ShowDocument:
+        world.showDocument(*op.document);
+        break;
+      case OpKind::TransformNpc:
+        world.transformNpc(op.entity, op.strA);
+        break;
+      case OpKind::TransformBack:
+        world.transformBack(op.entity);
         break;
       }
     }

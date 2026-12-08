@@ -34,6 +34,23 @@ namespace StatusTag {
   static constexpr uint32_t Alchemy  = 1u << 15;
   }
 
+// Control-state bitmask derived from StatusDef::controlFlag for O(1) runtime checks.
+namespace StatusControlFlag {
+  static constexpr uint32_t None      = 0u;
+  static constexpr uint32_t Freeze    = 1u << 0;
+  static constexpr uint32_t Sleep     = 1u << 1;
+  static constexpr uint32_t Flee      = 1u << 2;
+  static constexpr uint32_t Whirlwind = 1u << 3;
+  static constexpr uint32_t Shrink    = 1u << 4;
+  static constexpr uint32_t Inflate   = 1u << 5;
+  static constexpr uint32_t Root      = 1u << 6;
+  static constexpr uint32_t Stun      = 1u << 7;
+  static constexpr uint32_t Charm     = 1u << 8;
+  static constexpr uint32_t Silence   = 1u << 9;
+  }
+
+uint32_t parseStatusControlFlag(std::string_view name) noexcept;
+
 enum class StatusStackPolicy : uint8_t {
   Refresh          = 0, // Reset expiration timer, keep 1 stack.
   Stack            = 1, // Increment stack count up to maxStacks and refresh duration.
@@ -63,6 +80,14 @@ struct StatusDef final {
   float             magnitude     = 1.f;
   StatusModifiers   modifiers{};
 
+  // Optional visual/audio/AI/control extensions (inert when empty/"none").
+  std::string           vfx;
+  std::string           sfx;
+  std::string           aiStateHint;
+  std::string           controlFlag    = "none";
+  uint32_t              controlFlagBit = 0u;
+  std::vector<uint32_t> immuneGuilds;
+
   std::function<void(Npc*, uint16_t stacks, Npc* source)> onApply;
   std::function<void(Npc*, uint16_t stacks, Npc* source)> onTick;
   std::function<void(Npc*, uint16_t stacks)>              onExpire;
@@ -82,13 +107,15 @@ class StatusEffectSystem final {
       InvalidTarget,
       };
 
-    using FlagSink = std::function<void(Npc*, bool hasAny)>;
-    using TickSink = std::function<void(Npc*, int32_t hpDelta, int32_t manaDelta, Npc* source)>;
+    using FlagSink   = std::function<void(Npc*, bool hasAny)>;
+    using TickSink   = std::function<void(Npc*, int32_t hpDelta, int32_t manaDelta, Npc* source)>;
+    using VisualSink = std::function<void(Npc* target, Npc* source, const StatusDef& def, bool apply)>;
 
     StatusEffectSystem(WorldScheduler& scheduler, SimEventBus& events);
 
-    void setFlagSink(FlagSink sink) { flagSink = std::move(sink); }
-    void setTickSink(TickSink sink) { tickSink = std::move(sink); }
+    void setFlagSink(FlagSink sink)     { flagSink   = std::move(sink); }
+    void setTickSink(TickSink sink)     { tickSink   = std::move(sink); }
+    void setVisualSink(VisualSink sink) { visualSink = std::move(sink); }
 
     bool             registerDef(StatusDef def);
     const StatusDef* findDef(std::string_view id) const;
@@ -103,6 +130,8 @@ class StatusEffectSystem final {
 
     bool     hasStatus(const Npc* target, std::string_view id) const;
     bool     hasTag(const Npc* target, uint32_t tagMask) const;
+    uint32_t controlFlags(const Npc* target) const noexcept;
+    bool     hasControlFlag(const Npc* target, uint32_t mask) const noexcept;
     uint16_t stacks(const Npc* target, std::string_view id) const;
     const StatusModifiers& modifiers(const Npc* target) const noexcept;
 
@@ -148,6 +177,7 @@ class StatusEffectSystem final {
       std::vector<ActiveInstance> instances;
       StatusModifiers             cached{};
       uint32_t                    combinedTags = 0;
+      uint32_t                    controlFlags = 0;
       };
 
     void scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs,
@@ -164,6 +194,7 @@ class StatusEffectSystem final {
     SimEventBus&    events;
     FlagSink        flagSink;
     TickSink        tickSink;
+    VisualSink      visualSink;
 
     // Stable pointer storage for registered defs via std::unordered_map<std::string, StatusDef>.
     std::unordered_map<std::string, StatusDef> defs;
