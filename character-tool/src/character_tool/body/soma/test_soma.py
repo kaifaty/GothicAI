@@ -1007,18 +1007,43 @@ def test_garment_fit_cage_sdf_balloon_and_rigid_buckle() -> None:
     assert any("wedges" in f for f in wedge_fail["failures"])
 
 
-def test_soma_export_armor_flags_cli_and_render_rigs() -> None:
-    """Verify soma_export supports generic ARMOR_*.MDM flags (--is-armor, --shared-skin, --mesh-name)."""
+def test_soma_export_armor_flags_cli_and_render_rigs(tmp_path: Path) -> None:
+    """Verify soma_export armor flags, isolated rig naming, and canonical bind-pose validation."""
     import inspect
+    import json
+    import pytest
 
     from character_tool.body.soma import soma_export
 
     sig = inspect.signature(soma_export.export_hero)
-    for param in ("mesh_name", "outfit_mat", "mat_folder", "shared_skin", "is_armor", "sheen", "detail_strength"):
+    for param in (
+        "mesh_name", "outfit_mat", "mat_folder", "shared_skin",
+        "is_armor", "sheen", "detail_strength", "rig_name", "shared_rig_mdh",
+    ):
         assert param in sig.parameters, f"Missing armor export parameter {param!r}"
     assert sig.parameters["mesh_name"].default == "HUM_BODY_HERO.MDM"
     assert sig.parameters["is_armor"].default is False
     assert sig.parameters["shared_skin"].default is False
+
+    # Independent armor export without --shared-rig-mdh must isolate its rig name (never overwrite HUM_RIG_SOMA)
+    assert soma_export._resolve_rig_name("HUM_BODY_HERO.MDM", is_armor=False) == "HUM_RIG_SOMA"
+    assert soma_export._resolve_rig_name("ARMOR_LEATHER_L.MDM", is_armor=True) == "HUM_RIG_SOMA_ARMOR_LEATHER_L"
+    assert soma_export._resolve_rig_name(
+        "ARMOR_LEATHER_L.MDM", is_armor=True, shared_rig_mdh=tmp_path / "HUM_RIG_SOMA.MDH.json",
+    ) == "HUM_RIG_SOMA"
+
+    # Canonical MDH validation passes on identical bind pose and fails loudly on drifted bone transform
+    nodes = [
+        {"name": "Root", "parent_index": -1, "transform": np.eye(4).reshape(-1).tolist()},
+        {"name": "LeftArm", "parent_index": 0, "transform": np.eye(4).reshape(-1).tolist()},
+    ]
+    canon = tmp_path / "HUM_RIG_SOMA.MDH.json"
+    canon.write_text(json.dumps({"data": {"nodes": nodes}}), encoding="utf-8")
+    soma_export._validate_canonical_mdh(nodes, canon)
+
+    drifted = [nodes[0], {"name": "LeftArm", "parent_index": 0, "transform": (np.eye(4) + 0.05).reshape(-1).tolist()}]
+    with pytest.raises(ValueError, match="Bind pose mismatch"):
+        soma_export._validate_canonical_mdh(drifted, canon)
 
 
 def test_detect_rotation_to_soma_prefers_head_when_boots_disagree() -> None:

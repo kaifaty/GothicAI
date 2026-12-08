@@ -169,6 +169,57 @@ def _sample_head_neck_linear(head_skin_path: Path) -> np.ndarray:
     return med
 
 
+def _validate_canonical_mdh(nodes: list[dict], canonical_mdh_path: Path, atol: float = 1e-3) -> None:
+    """Verify exported skeleton nodes match an already-installed canonical MDH bind pose."""
+    canon = json.loads(Path(canonical_mdh_path).read_text(encoding="utf-8"))
+    c_nodes = canon.get("data", {}).get("nodes", [])
+    if len(c_nodes) != len(nodes):
+        raise ValueError(
+            f"Canonical rig {canonical_mdh_path} has {len(c_nodes)} bones, "
+            f"but current export has {len(nodes)}; pass a distinct --rig-name instead."
+        )
+    max_diff = 0.0
+    worst_bone = ""
+    for n_cur, n_can in zip(nodes, c_nodes):
+        if n_cur["name"] != n_can["name"] or int(n_cur["parent_index"]) != int(n_can["parent_index"]):
+            raise ValueError(
+                f"Canonical rig hierarchy mismatch at {n_cur['name']!r} vs {n_can['name']!r}; "
+                f"pass a distinct --rig-name instead."
+            )
+        diff = float(np.max(np.abs(np.asarray(n_cur["transform"], dtype=np.float64) - np.asarray(n_can["transform"], dtype=np.float64))))
+        if diff > max_diff:
+            max_diff = diff
+            worst_bone = n_cur["name"]
+    if max_diff > atol:
+        raise ValueError(
+            f"Bind pose mismatch against canonical rig {canonical_mdh_path} "
+            f"(bone={worst_bone!r}, max_diff={max_diff:.4f} > {atol}); "
+            f"reuse the canonical fitted_soma.npz or omit --shared-rig-mdh to isolate this armor's rig."
+        )
+
+
+def _resolve_rig_name(
+    mesh_name: str,
+    *,
+    is_armor: bool,
+    rig_name: str | None = None,
+    shared_rig_mdh: Path | None = None,
+) -> str:
+    """Resolve output rig name, isolating independent armor exports from HUM_RIG_SOMA."""
+    if rig_name:
+        return rig_name
+    if shared_rig_mdh is not None:
+        name = Path(shared_rig_mdh).name
+        for suffix in (".MDH.json", ".mdh.json", ".MDH", ".mdh", ".json"):
+            if name.endswith(suffix):
+                name = name[:-len(suffix)]
+                break
+        return name or "HUM_RIG_SOMA"
+    if is_armor:
+        return f"HUM_RIG_SOMA_{Path(mesh_name).stem.upper()}"
+    return "HUM_RIG_SOMA"
+
+
 def export_hero(
     run_dir: Path,
     mdh_path: Path,
@@ -191,6 +242,8 @@ def export_hero(
     is_armor: bool = False,
     sheen: float = 0.42,
     detail_strength: float = 0.30,
+    rig_name: str | None = None,
+    shared_rig_mdh: Path | None = None,
 ) -> None:
     arch = get_archetype(archetype_name)
     if build_scale is None:
@@ -559,7 +612,7 @@ def export_hero(
         return {"mesh": mesh_rec, "bboxes": bboxes, "weights": wref}, rep
 
     MESH = mesh_name
-    RIGNAME = "HUM_RIG_SOMA"
+    RIGNAME = _resolve_rig_name(mesh_name, is_armor=is_armor, rig_name=rig_name, shared_rig_mdh=shared_rig_mdh)
     outfit_tex = outfit_mat if outfit_mat.upper().endswith(".TGA") else (outfit_mat + ".TGA")
     parts, reports = [], []
     for d, co_arr, j_arr, w_arr, mat_name, tex_name, is_pg, lock_n in (
@@ -608,8 +661,12 @@ def export_hero(
             "source_path": "character-tool/body/soma (NVIDIA SOMA-X 110-joint rig)",
         },
     }
-    (models_dir / (RIGNAME + ".MDH.bin")).write_bytes(b"")
-    (models_dir / (RIGNAME + ".MDH.json")).write_text(json.dumps(mdh_rec), encoding="utf-8")
+    if shared_rig_mdh is not None:
+        _validate_canonical_mdh(nodes, shared_rig_mdh)
+        print(f"[rig] Validated canonical bind pose against {shared_rig_mdh} -> reusing rig {RIGNAME}")
+    else:
+        (models_dir / (RIGNAME + ".MDH.bin")).write_bytes(b"")
+        (models_dir / (RIGNAME + ".MDH.json")).write_text(json.dumps(mdh_rec), encoding="utf-8")
 
     # --- Write render-rigs.json (SOMA-X 110-joint + 32 twists + shoulders + legs/arms IK + sockets) ---
     ANKLE = np.array([0.0, -5.0, 9.0], dtype=np.float64)
@@ -805,33 +862,42 @@ def export_hero(
             return {"bone": bone, "offset": off.T.reshape(-1).tolist()}
         return sock
 
-    rr_table = {
-        "format": "gothic-render-rigs",
-        "version": 1,
-        "rigs": {
-            RIGNAME: {
-                "skeleton": RIGNAME + ".MDH",
-                "source": "HUMANS.MDH",
-                "bones": bones_out,
-                "root": {"bone": "Hips", "source": "BIP01 PELVIS", "knees": True},
-                "legs": legs,
-                "twists": twists,
-                "shoulders": shoulders,
-                "arms": arms,
-                "sockets": {
-                    "BIP01 HEAD": make_socket("BIP01 HEAD", "Head", head_shift),
-                    "ZS_RIGHTHAND": make_hand_socket("ZS_RIGHTHAND", "Right"),
-                    "ZS_LEFTHAND": make_hand_socket("ZS_LEFTHAND", "Left"),
-                },
-            }
-        },
-        "meshes": {MESH: RIGNAME},
-    }
+    if shared_rig_mdh is not None:
+        rr_table: dict = {
+            "format": "gothic-render-rigs",
+            "version": 1,
+            "meshes": {MESH: RIGNAME},
+        }
+        models_files = {MESH: MESH + ".json"}
+    else:
+        rr_table = {
+            "format": "gothic-render-rigs",
+            "version": 1,
+            "rigs": {
+                RIGNAME: {
+                    "skeleton": RIGNAME + ".MDH",
+                    "source": "HUMANS.MDH",
+                    "bones": bones_out,
+                    "root": {"bone": "Hips", "source": "BIP01 PELVIS", "knees": True},
+                    "legs": legs,
+                    "twists": twists,
+                    "shoulders": shoulders,
+                    "arms": arms,
+                    "sockets": {
+                        "BIP01 HEAD": make_socket("BIP01 HEAD", "Head", head_shift),
+                        "ZS_RIGHTHAND": make_hand_socket("ZS_RIGHTHAND", "Right"),
+                        "ZS_LEFTHAND": make_hand_socket("ZS_LEFTHAND", "Left"),
+                    },
+                }
+            },
+            "meshes": {MESH: RIGNAME},
+        }
+        models_files = {MESH: MESH + ".json", RIGNAME + ".MDH": RIGNAME + ".MDH.json"}
     if not is_armor:
         rr_table["bodies"] = {"HUM_BODY_NAKED0": {body_variant: MESH}}
     (models_dir / "render-rigs.json").write_text(json.dumps(rr_table, indent=1) + "\n", encoding="utf-8")
     (models_dir / "models.json").write_text(
-        json.dumps({"format": "gothic-models", "version": 1, "files": {MESH: MESH + ".json", RIGNAME + ".MDH": RIGNAME + ".MDH.json"}}, indent=1) + "\n",
+        json.dumps({"format": "gothic-models", "version": 1, "files": models_files}, indent=1) + "\n",
         encoding="utf-8",
     )
 
@@ -965,6 +1031,10 @@ def main() -> None:
                     help="Export as an equipped ITAR_* armor MDM (omit HUM_BODY_NAKED0 bodies entry in render-rigs.json)")
     ap.add_argument("--sheen", type=float, default=0.42, help="Charlie fabric sheen strength (default 0.42; ~0.22 for leather)")
     ap.add_argument("--detail-strength", type=float, default=0.30, help="Tileable detail_normal strength (default 0.30)")
+    ap.add_argument("--rig-name", default=None,
+                    help="Explicit render rig name (default: HUM_RIG_SOMA for body, or isolated HUM_RIG_SOMA_<STEM> for --is-armor)")
+    ap.add_argument("--shared-rig-mdh", type=Path, default=None,
+                    help="Canonical installed <RIG>.MDH.json to validate against and reuse without overwriting in body_install")
     args = ap.parse_args()
     export_hero(
         args.run, args.mdh, args.orig_mdm, args.head_skin, args.out, args.variant,
@@ -983,6 +1053,8 @@ def main() -> None:
         is_armor=args.is_armor,
         sheen=args.sheen,
         detail_strength=args.detail_strength,
+        rig_name=args.rig_name,
+        shared_rig_mdh=args.shared_rig_mdh,
     )
 
 
