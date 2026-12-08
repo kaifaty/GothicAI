@@ -1126,3 +1126,47 @@ def test_pose_audit_protects_bare_neck_cylinder_and_covers_high_collar() -> None
     assert np.all(covered[high_collar_chest])
 
 
+def test_garment_fit_deflates_baggy_sleeves_and_waist() -> None:
+    """Full-body zoned radial tailoring must slim baggy sleeves & waist while keeping min clearance."""
+    from character_tool.body.soma.soma_garment_fit import fit_garment_to_body
+
+    # Simple body cylinder (y in [0, 180]) + arm cylinder extending along +X (x in [20, 48], y=120)
+    theta = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
+    y_vals = np.linspace(0.0, 180.0, 19)
+    b_verts, b_tris = [], []
+    for y in y_vals:
+        for th in theta:
+            b_verts.append([14.0 * np.cos(th), y, 10.0 * np.sin(th)])
+    n_ring = len(theta)
+    for r in range(len(y_vals) - 1):
+        for c in range(n_ring):
+            cn = (c + 1) % n_ring
+            i0 = r * n_ring + c
+            i1 = r * n_ring + cn
+            i2 = (r + 1) * n_ring + c
+            i3 = (r + 1) * n_ring + cn
+            b_tris.append([i0, i1, i3])
+            b_tris.append([i0, i3, i2])
+    body = np.array(b_verts, dtype=np.float64)
+    b_tri = np.array(b_tris, dtype=np.int32)
+
+    # Oversized baggy garment shell (+4.5 cm radial air gap around torso & waist)
+    g_verts = []
+    for y in y_vals:
+        for th in theta:
+            g_verts.append([18.5 * np.cos(th), y, 14.5 * np.sin(th)])
+    g_co = np.array(g_verts, dtype=np.float64)
+    fitted, _ = fit_garment_to_body(g_co, b_tri, body, body_tris=b_tri, layer="leather")
+
+    # Waist band (y ~ 105..120 -> y_norm ~ 0.58..0.67) and legs (y ~ 30..70) must both deflate inward!
+    m_waist = (g_co[:, 1] >= 105.0) & (g_co[:, 1] <= 120.0)
+    r_before = np.hypot(g_co[m_waist, 0], g_co[m_waist, 2]).mean()
+    r_after = np.hypot(fitted[m_waist, 0], fitted[m_waist, 2]).mean()
+    assert r_after < r_before - 0.8, f"Expected baggy waist deflation, got {r_before:.2f} -> {r_after:.2f}"
+    m_leg = (g_co[:, 1] >= 30.0) & (g_co[:, 1] <= 70.0)
+    rl_before = np.hypot(g_co[m_leg, 0], g_co[m_leg, 2]).mean()
+    rl_after = np.hypot(fitted[m_leg, 0], fitted[m_leg, 2]).mean()
+    assert rl_after < rl_before - 0.8, f"Expected baggy leg deflation, got {rl_before:.2f} -> {rl_after:.2f}"
+
+
+

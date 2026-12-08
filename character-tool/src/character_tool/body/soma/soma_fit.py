@@ -165,6 +165,18 @@ def _estimate_scan_arm_dir(scan_pts: np.ndarray, shoulder_pos: np.ndarray, side:
     return vec / max(np.linalg.norm(vec), 1e-12)
 
 
+def _estimate_scan_leg_dir(scan_pts: np.ndarray, hip_pos: np.ndarray, side: int) -> np.ndarray:
+    """Estimate unit leg direction (hip -> ankle/calf) in aligned scan (side=+1 left/+X, -1 right/-X)."""
+    x = scan_pts[:, 0] * side
+    y = scan_pts[:, 1]
+    # Mid-calf / ankle band (y in [16..42] cm, strictly on this side of midline)
+    calf_pts = scan_pts[(x >= 3.0) & (x <= 32.0) & (y >= 16.0) & (y <= 42.0)]
+    if len(calf_pts) < 50:
+        return np.array([0.0, -1.0, 0.0], dtype=np.float64)
+    vec = calf_pts.mean(axis=0) - hip_pos
+    return vec / max(np.linalg.norm(vec), 1e-12)
+
+
 def lbs_pose_arms(
     verts: np.ndarray,
     bind_transforms: np.ndarray,
@@ -173,8 +185,10 @@ def lbs_pose_arms(
     joint_indices: np.ndarray,
     joint_weights: np.ndarray,
     scan_pts: np.ndarray,
+    *,
+    include_legs: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Rotate LeftArm / RightArm subtrees cleanly via SOMA's own LBS skinning to match scan arm angle."""
+    """Rotate LeftArm / RightArm (and optionally LeftLeg / RightLeg) subtrees via SOMA LBS to match scan pose."""
     n_j = len(joint_names)
     idx = {n: i for i, n in enumerate(joint_names)}
 
@@ -194,6 +208,15 @@ def lbs_pose_arms(
         # Keep rotation clean in the XY/Z plane (no wild roll!)
         R_delta = _rot_between(soma_dir, scan_dir)
         world_delta[ja] = R_delta
+
+    if include_legs:
+        for side, leg_name, foot_name in ((+1, "LeftLeg", "LeftFoot"), (-1, "RightLeg", "RightFoot")):
+            if leg_name in idx and foot_name in idx:
+                jl, jf = idx[leg_name], idx[foot_name]
+                hip_pos = bind_transforms[jl, :3, 3]
+                soma_dir = bind_transforms[jf, :3, 3] - hip_pos
+                scan_dir = _estimate_scan_leg_dir(scan_pts, hip_pos, side)
+                world_delta[jl] = _rot_between(soma_dir, scan_dir)
 
     # Forward kinematics with applied shoulder deltas
     posed_bt = np.zeros_like(bind_transforms)
