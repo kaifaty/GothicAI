@@ -25,7 +25,11 @@ std::optional<bool>  gEnabledOverride;
 std::optional<bool>  gLandscapeVisBufferOverride;
 std::optional<bool>  gTreeVisBufferOverride;
 std::optional<bool>  gAlphaTestVisBufferOverride;
+std::optional<bool>  gAlphaTestEarlyRejectOverride;
+std::optional<bool>  gAlphaTestSwOverride;
+std::optional<float> gAlphaTestSwThresholdOverride;
 std::optional<bool>  gTileBinningOverride;
+std::optional<bool>  gFoliageBinOverride;
 std::optional<float> gSwThresholdOverride;
 
 float envOrIniFloat(const char* env, const char* setting, float defVal) {
@@ -82,8 +86,24 @@ void VisBuffer::setAlphaTestVisBufferOverride(std::optional<bool> overrideValue)
   gAlphaTestVisBufferOverride = overrideValue;
   }
 
+void VisBuffer::setAlphaTestEarlyRejectOverride(std::optional<bool> overrideValue) {
+  gAlphaTestEarlyRejectOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestSwOverride(std::optional<bool> overrideValue) {
+  gAlphaTestSwOverride = overrideValue;
+  }
+
+void VisBuffer::setAlphaTestSwThresholdOverride(std::optional<float> overridePx) {
+  gAlphaTestSwThresholdOverride = overridePx;
+  }
+
 void VisBuffer::setTileBinningOverride(std::optional<bool> overrideValue) {
   gTileBinningOverride = overrideValue;
+  }
+
+void VisBuffer::setFoliageBinOverride(std::optional<bool> overrideValue) {
+  gFoliageBinOverride = overrideValue;
   }
 
 void VisBuffer::setSwThresholdOverride(std::optional<float> overridePx) {
@@ -158,12 +178,57 @@ bool VisBuffer::alphaTestVisBufferEnabled() {
   return on;
   }
 
+bool VisBuffer::alphaTestEarlyRejectEnabled() {
+  if(!enabled() || !alphaTestVisBufferEnabled())
+    return false;
+  if(gAlphaTestEarlyRejectOverride.has_value())
+    return *gAlphaTestEarlyRejectOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT", "visBufferAlphaTestEarlyReject", true);
+  return on;
+  }
+
+bool VisBuffer::alphaTestSwEnabled() {
+  if(!enabled() || !alphaTestVisBufferEnabled())
+    return false;
+  if(gAlphaTestSwOverride.has_value())
+    return *gAlphaTestSwOverride;
+  // Opt-in by default: HW AlphaTest with 6.1a pre-texture reject outperforms compute SW AlphaTest
+  // on RTX 3080; enable via OPENGOTHIC_VISBUFFER_ATEST_SW=1 or [INTERNAL] visBufferAlphaTestSw=1.
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VISBUFFER_ATEST_SW", "visBufferAlphaTestSw", false);
+  return on;
+  }
+
+float VisBuffer::alphaTestSwThresholdPx() {
+  if(gAlphaTestSwThresholdOverride.has_value())
+    return std::max(0.f, *gAlphaTestSwThresholdOverride);
+  static const float px = envOrIniFloat("OPENGOTHIC_VISBUFFER_ATEST_SW_PX", "visBufferAlphaTestSwPx", 16.f);
+  return px;
+  }
+
+float VisBuffer::effectiveAlphaTestSwThresholdPx() {
+  if(!enabled() || !alphaTestVisBufferEnabled() || !alphaTestSwEnabled() || !swRasterEnabled())
+    return 0.f;
+  const float px = alphaTestSwThresholdPx();
+  if(px <= 0.f)
+    return 0.f;
+  return std::min(px, uses64BitAtomics() ? 3072.f : 64.f);
+  }
+
 bool VisBuffer::tileBinningEnabled() {
   if(!enabled())
     return false;
   if(gTileBinningOverride.has_value())
     return *gTileBinningOverride;
   static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_TILE_BINNING", "visTileBinning", true);
+  return on;
+  }
+
+bool VisBuffer::foliageBinEnabled() {
+  if(!enabled() || !tileBinningEnabled())
+    return false;
+  if(gFoliageBinOverride.has_value())
+    return *gFoliageBinOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_FOLIAGE_BIN", "visFoliageBin", true);
   return on;
   }
 
@@ -682,7 +747,9 @@ void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
 
   const auto& indBuf = pool.visDrawIndirectSsbo();
   const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
-  const uint32_t flagBits = (swActive32 ? 256u : 0u) | (Shaders::options().doMaterialMaps ? 512u : 0u);
+  const uint32_t flagBits = (swActive32 ? 256u : 0u) |
+                            (Shaders::options().doMaterialMaps ? 512u : 0u) |
+                            (alphaTestEarlyRejectEnabled() ? 1024u : 0u);
   struct RasterPush {
     uint32_t clusterOffset;
     uint32_t screenW;
@@ -732,6 +799,76 @@ void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
       cmd.dispatchMeshIndirect(indBuf, 176u);
     else
       cmd.drawIndirect(indBuf, 160u);
+    }
+
+  cmd.setFramebuffer({});
+
+  const bool swAtReady = use64
+                           ? !shaders.visSwRasterAt.isEmpty()
+                           : (swActive32 && !shaders.visSwRasterAt32Depth.isEmpty() && !shaders.visSwRasterAt32Id.isEmpty());
+  if(effectiveAlphaTestSwThresholdPx() > 0.f && swAtReady) {
+    struct SwPush {
+      uint32_t screenW;
+      uint32_t screenH;
+      uint32_t visCap;
+      uint32_t flags;
+      } swPush = { width_, height_, pool.visPayloadCapacity(), Shaders::options().doMaterialMaps ? 1u : 0u };
+
+    cmd.setDebugMarker("VisBuffer-SW-AlphaTest");
+    if(use64) {
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  pool.visPayloadSsbo());
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  pool.poolSsbo());
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  pool.visIndexListsSsbo());
+      cmd.setBinding(6,  visBuf64_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(9,  buckets.ssbo());
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
+      cmd.setBinding(12, buckets.textures());
+      cmd.setBinding(13, Sampler::anisotrophy());
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRasterAt);
+      cmd.dispatchIndirect(indBuf, 192u);
+      } else {
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  pool.visPayloadSsbo());
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  pool.poolSsbo());
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  pool.visIndexListsSsbo());
+      cmd.setBinding(6,  visDepth32_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(8,  visSwId32_);
+      cmd.setBinding(9,  buckets.ssbo());
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
+      cmd.setBinding(12, buckets.textures());
+      cmd.setBinding(13, Sampler::anisotrophy());
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRasterAt32Depth);
+      cmd.dispatchIndirect(indBuf, 192u);
+
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  pool.visPayloadSsbo());
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  pool.poolSsbo());
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  pool.visIndexListsSsbo());
+      cmd.setBinding(6,  visDepth32_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(8,  visSwId32_);
+      cmd.setBinding(9,  buckets.ssbo());
+      cmd.setBinding(10, pool.treePoseMetaSsbo());
+      cmd.setBinding(11, pool.treePosesSsbo());
+      cmd.setBinding(12, buckets.textures());
+      cmd.setBinding(13, Sampler::anisotrophy());
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visSwRasterAt32Id);
+      cmd.dispatchIndirect(indBuf, 192u);
+      }
     }
   }
 
@@ -799,9 +936,12 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
     return;
 
   ensureTileBinningBuffers();
-  const bool     use64      = uses64BitAtomics();
-  const bool     swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
-  const uint32_t flags      = (swActive32 ? 1u : 0u) | (Displacement::enabled() ? 2u : 0u);
+  const bool     use64           = uses64BitAtomics();
+  const bool     swActive32      = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const bool     foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty();
+  const uint32_t flags           = (swActive32 ? 1u : 0u) |
+                                   (Displacement::enabled() ? 2u : 0u) |
+                                   (foliageBinActive ? 4u : 0u);
   const uint32_t groupsX    = (width_  + 63u) / 64u;
   const uint32_t groupsY    = (height_ + 63u) / 64u;
 
@@ -890,9 +1030,13 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     const auto& psoHeavy = (withHistoryOwner && !shaders.visResolveTileHeavyHist.isEmpty())
                                ? shaders.visResolveTileHeavyHist
                                : shaders.visResolveTileHeavy;
+    const auto& psoFol   = (withHistoryOwner && !shaders.visResolveTileFoliageHist.isEmpty())
+                               ? shaders.visResolveTileFoliageHist
+                               : shaders.visResolveTileFoliage;
     const auto& psoLnd   = (withHistoryOwner && !shaders.visResolveTileLandscapeHist.isEmpty())
                                ? shaders.visResolveTileLandscapeHist
                                : shaders.visResolveTileLandscape;
+    const bool foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty() && !psoFol.isEmpty();
     cmd.setBinding(18, tileCoords_);
 
     // Bin 0: TILE_LIGHT (low-VGPR rigid/static objects & plain architectural landscape + SpecularAA + motion).
@@ -901,7 +1045,7 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     cmd.setPipeline(psoLight);
     cmd.drawIndirect(tileIndirect_, 0u);
 
-    // Bin 1: TILE_HEAVY (displacement, near POM, rigged tree wind, antitile, projection, emissive, foliage, SSS).
+    // Bin 1: TILE_HEAVY (displacement, near POM, antitile, projection, emissive).
     if(Shaders::options().doMaterialMaps)
       cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
     cmd.setBinding(14, pool.treePoseMetaSsbo());
@@ -910,6 +1054,14 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     cmd.setPushData(push);
     cmd.setPipeline(psoHeavy);
     cmd.drawIndirect(tileIndirect_, 16u);
+
+    // Bin 3: TILE_FOLIAGE (rigged tree wind, foliage translucency, crown, SSS, AlphaTest; reuses bindings 14 & 15).
+    if(foliageBinActive) {
+      push.tileOffset = tileMaxCount_ * 3u;
+      cmd.setPushData(push);
+      cmd.setPipeline(psoFol);
+      cmd.drawIndirect(tileIndirect_, 48u);
+      }
 
     // Bin 2: TILE_LANDSCAPE (natural terrain height-blend & grass/track; zero object/disp/tree/pom/antitile/proj VGPRs).
     cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
