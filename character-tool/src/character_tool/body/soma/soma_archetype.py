@@ -36,6 +36,7 @@ class ArchetypeSpec:
     trapezius_lift_cm: float                 # monotonic diagonal trapezius crest peaking at neck base
     supraclavicular_fill_cm: float           # subtle forward fill behind collarbone
     nape_back_cm: float = 0.0                # backward (-Z) nape fill to meet occiput cleanly without rear hollow
+    upper_back_flatten_cm: float = 0.0       # forward (+Z) kyphosis correction on upper thoracic back / C7 hump
 
 
 ARCHETYPES: dict[str, ArchetypeSpec] = {
@@ -54,7 +55,8 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
         neck_depth_gain=0.16,
         trapezius_lift_cm=0.45,
         supraclavicular_fill_cm=0.45,
-        nape_back_cm=1.6,
+        nape_back_cm=1.0,
+        upper_back_flatten_cm=3.4,
     ),
     "gothic_male_standard": ArchetypeSpec(
         name="gothic_male_standard",
@@ -268,6 +270,19 @@ def apply_archetype_sculpt(
         wx = 1.0 - _smoothstep(x, 15.0, 22.0)
         disp[m_chest, 2] += (co0[m_chest, 2] - chest_z0) * (spec.chest_depth_gain * wy * wx)
 
+    # 2b. Upper-back / C7 kyphosis flattening (removes rounded Tripo upper-back hump visible in combat hunch)
+    if spec.upper_back_flatten_cm > 0.0:
+        m_uback = (co0[:, 1] >= 122.0) & (co0[:, 1] <= 161.0) & (np.abs(co0[:, 0]) <= 22.0)
+        if np.any(m_uback):
+            yb = co0[m_uback, 1]
+            xb = np.abs(co0[m_uback, 0])
+            zb = co0[m_uback, 2]
+            wy_b = _smoothstep(yb, 122.0, 138.0) * (1.0 - _smoothstep(yb, 152.0, 161.0))
+            wx_b = 1.0 - _smoothstep(xb, 11.0, 22.0)
+            # Only pull back-facing upper thoracic / scapula surface (behind Chest joint Z) forward (+Z)
+            wz_b = _smoothstep(chest_z0 - zb, 2.0, 8.0)
+            disp[m_uback, 2] += spec.upper_back_flatten_cm * wy_b * wx_b * wz_b
+
     # 3. Masculine Neck Thickness & Rear Nape Fill (proportional to heroic 19.8 cm head without bodybuilder traps)
     p_n1, p_n2 = J("Neck1"), J("Neck2")
     m_neck = (co0[:, 1] >= 146.0) & (co0[:, 1] <= 167.5) & (np.abs(co0[:, 0]) <= 10.2)
@@ -410,7 +425,7 @@ def fit_garment_torso_depth(
 def fit_garment_shoulder_drape(
     outfit_co: np.ndarray,
     body_co: np.ndarray,
-    clearance_cm: float = 0.55,
+    clearance_cm: float = 0.90,
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Lift flat-clipped upper shoulder/collar fabric cleanly over the diagonal trapezius ridge.
 
