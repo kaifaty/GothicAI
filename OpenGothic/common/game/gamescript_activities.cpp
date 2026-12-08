@@ -386,7 +386,9 @@ void GameScript::runActivityGesture(Npc& npc, const ActivityEvents::Record& acti
     return;
     }
   const auto& point = *activity.point;
-  const auto gestureRoll = int32_t(rollRandom(uint32_t(point.rollRange),&npc,true));
+  const int32_t gestureRoll = (point.rollRange > 0)
+                                ? int32_t(rollRandom(uint32_t(point.rollRange),&npc,true))
+                                : 0;
   using Form = ActivityDefinitions::PointActivity::Form;
   switch(point.form) {
     case Form::Guard:       pointGestureRolls.guard = gestureRoll; break;
@@ -394,10 +396,14 @@ void GameScript::runActivityGesture(Npc& npc, const ActivityEvents::Record& acti
     case Form::Waypoint:    pointGestureRolls.waypoint = gestureRoll; break;
     default: break;
     }
-  const auto& gesture = point.gestures[size_t(gestureRoll)];
-  if(!gesture.animation.empty())
-    npc.pushActivityCommand(AiQueue::aiPlayAnim(gesture.animation));
-  if(point.portal) {
+  bool resetTimer = point.timed();
+  if(gestureRoll >= 0 && size_t(gestureRoll) < point.gestures.size()) {
+    const auto& gesture = point.gestures[size_t(gestureRoll)];
+    if(!gesture.animation.empty())
+      npc.pushActivityCommand(AiQueue::aiPlayAnim(gesture.animation));
+    resetTimer = gesture.resetTimer;
+    }
+  if(point.portal && point.portal->rollRange > 0) {
     const auto& portal = *point.portal;
     const auto roll = int32_t(rollRandom(uint32_t(portal.rollRange),&npc,true));
     pointGestureRolls.portal = roll;
@@ -406,7 +412,7 @@ void GameScript::runActivityGesture(Npc& npc, const ActivityEvents::Record& acti
        currentStoryWorld==portal.world)
       npc.invokeRoutine(findFunction(portal.function));
     }
-  if(gesture.resetTimer)
+  if(resetTimer)
     npc.setStateTime(0);
   }
 

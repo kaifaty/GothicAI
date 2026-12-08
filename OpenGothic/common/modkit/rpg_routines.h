@@ -184,10 +184,11 @@ class RpgRoutineRuntime final {
 
     std::unordered_map<std::string, BodyState>                          schemeBodystates;  // UPPER scheme -> BodyState
 
-    uint32_t deadInitPtr        = 0;
-    uint32_t unconsciousInitPtr = 0;
-    uint32_t talkInitPtr        = 0;
-    uint32_t attackInitPtr      = 0;
+    uint32_t deadInitPtr              = 0;
+    uint32_t unconsciousInitPtr       = 0;
+    uint32_t talkInitPtr              = 0;
+    uint32_t attackInitPtr            = 0;
+    uint32_t monsterSchedulerInitPtr  = 0;
   };
 
 } // namespace modkit

@@ -163,9 +163,11 @@ void Npc::runStateInit() {
   const auto* activity = owner.rules().eventActivity(aiState.funcIni);
   stopActivityEvents(0);
   activityCommands = activity!=nullptr;
-  invokeRoutine(aiState.funcIni);
+  const ScriptFn startedInit = aiState.funcIni;
+  const int initResult = invokeRoutine(aiState.funcIni);
   activityCommands = false;
-  startActivityEvents(activity);
+  if(initResult >= 0 && aiState.funcIni == startedInit)
+    startActivityEvents(activity);
   }
 
 bool Npc::supportsSocietyActivity(const ActivityEvents::Record& activity) {

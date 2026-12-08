@@ -1063,9 +1063,40 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       if(hasField("timer_seconds"))
         pt.timerSeconds = act->timerSeconds;
       if(hasField("roll_range"))
-        pt.rollRange = act->rollRange;
+        pt.rollRange = std::max<int32_t>(0, act->rollRange);
       if(hasField("perceptions_hook"))
         pt.perceptions = act->perceptionsHook;
+      if(hasField("initial_stage"))
+        pt.initialStage = act->initialStage;
+      if(hasField("walking_stage"))
+        pt.walkingStage = act->walkingStage;
+      if(hasField("arrived_stage"))
+        pt.arrivedStage = act->arrivedStage;
+      if(hasField("pose_stage"))
+        pt.poseStage = act->poseStage;
+      if(hasField("portal_event_function") || hasField("portal_roll_range") || hasField("portal_trigger_roll") ||
+         hasField("portal_world") || hasField("portal_raven_dead") || hasField("portal_excluded_guild")) {
+        if(hasField("portal_event_function") && act->portalEventFunction.empty()) {
+          pt.portal.reset();
+          } else {
+          if(!pt.portal.has_value())
+            pt.portal = ActivityDefinitions::PointActivity::PortalEvent{};
+          if(hasField("portal_event_function"))
+            pt.portal->function = act->portalEventFunction;
+          if(hasField("portal_roll_range"))
+            pt.portal->rollRange = std::max<int32_t>(0, act->portalRollRange);
+          if(hasField("portal_trigger_roll"))
+            pt.portal->triggerRoll = act->portalTriggerRoll;
+          if(hasField("portal_world"))
+            pt.portal->world = act->portalWorld;
+          if(hasField("portal_raven_dead"))
+            pt.portal->ravenDead = act->portalRavenDead;
+          if(hasField("portal_excluded_guild"))
+            pt.portal->excludedGuild = act->portalExcludedGuild;
+          if(pt.portal->function.empty() || pt.portal->rollRange <= 0)
+            pt.portal.reset();
+          }
+        }
       if(hasGestures() || hasField("gesture_reset_timers")) {
         pt.gestures.clear();
         pt.gestures.reserve(act->gestures.size());
@@ -1074,6 +1105,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
           pt.gestures.push_back(ActivityDefinitions::PointActivity::Gesture{act->gestures[i], reset});
           }
         }
+      if(!pt.gestures.empty() && pt.rollRange > int32_t(pt.gestures.size()))
+        pt.rollRange = int32_t(pt.gestures.size());
       }
     if(hasField("min_state_time") || hasField("wake_kind")) {
       if(const ScriptFn lp = modRoutineRuntime.findPhaseFunction(upperName + "_LOOP"); lp.isValid())

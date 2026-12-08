@@ -1201,12 +1201,12 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
       if(!res.nextState.empty()) {
         const ScriptFn nextFn = findFunction(res.nextState);
         if(nextFn.isValid() && nextFn != fn) {
-          npc->startState(nextFn, npc->handle().wp);
+          npc->startState(nextFn, npc->handle().wp, npc->aiState.eTime, false);
           return 0;
           }
         }
       if(res.cancel)
-        return 0;
+        return -1;
       }
     }
   NpcActivityProbe::Phase phase(npc,name);

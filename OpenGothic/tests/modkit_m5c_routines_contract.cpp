@@ -344,6 +344,40 @@ void testPartA1SchemasPatchesAndRuntimeTables() {
   {
     modkit::ContentRegistry bad;
     std::string berr;
+    CHECK(bad.loadDataJson("bad_aivar", R"JSON({ "activities": [{ "id": "bad_aivar:a", "kind": "roam", "monster_window_start_aivar": 100 }] })JSON", berr));
+    CHECK(!bad.freeze(berr) && !berr.empty());
+  }
+  {
+    modkit::ContentRegistry bad;
+    std::string berr;
+    CHECK(bad.loadDataJson("bad_aivar2", R"JSON({ "activities": [{ "id": "bad_aivar2:a", "kind": "roam", "monster_window_end_aivar": 2147483647 }] })JSON", berr));
+    CHECK(!bad.freeze(berr) && !berr.empty());
+  }
+  // Verify non-base_gothic activity sharing a stock suffix gets an independent ID and never shadows stock
+  {
+    modkit::ContentRegistry nsReg;
+    std::string nerr;
+    CHECK(nsReg.loadDataJson("base_gothic", R"JSON({ "activities": [{ "id": "base_gothic:zs_sleep", "kind": "sleep", "wake_kind": "sleep" }] })JSON", nerr));
+    CHECK(nsReg.loadDataJson("other_mod", R"JSON({ "activities": [{ "id": "other_mod:zs_sleep", "kind": "custom", "min_state_time": 42, "wake_kind": "timer" }] })JSON", nerr));
+    CHECK(nsReg.freeze(nerr));
+    modkit::RpgRoutineRuntime nsRt;
+    auto resolver = [](std::string_view upper) -> std::optional<modkit::RpgRoutineRuntime::StockStateIds> {
+      if(upper == "ZS_SLEEP")
+        return modkit::RpgRoutineRuntime::StockStateIds{100u, 101u, 102u};
+      return std::nullopt;
+      };
+    nsRt.rebuild(&nsReg, resolver, false);
+    const ScriptFn stockSleep = nsRt.findStateInit("base_gothic:zs_sleep");
+    const ScriptFn modSleep   = nsRt.findStateInit("other_mod:zs_sleep");
+    CHECK(stockSleep.ptr == 100u);
+    CHECK(modSleep.isValid() && modSleep.ptr >= modkit::RpgRoutineRuntime::ModStateIdBase);
+    CHECK(nsRt.hasPhase(modSleep));
+    CHECK(!nsRt.hasPhase(stockSleep));
+    CHECK(nsRt.findStateInit("ZS_SLEEP") == stockSleep);
+  }
+  {
+    modkit::ContentRegistry bad;
+    std::string berr;
     CHECK(bad.loadDataJson("bad_form", R"JSON({ "activities": [{ "id": "bad_form:a", "kind": "point", "point_form": "fly" }] })JSON", berr));
     CHECK(!bad.freeze(berr) && !berr.empty());
   }
@@ -688,6 +722,19 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
     for(int i = 0; i < 20 && watchman->currentState() != restInit; ++i)
       session->tick(50);
     CHECK(watchman->currentState() == restInit);
+
+    // Window expiry on roam returns kLoopEnd and queues return to monster_scheduler
+    const ScriptFn restLoop = rules->findFunction("ZS_MM_REST_LOOP");
+    CHECK(restLoop.isValid());
+    const int32_t curHour = int32_t(world->time().hour());
+    const int32_t closedStart = (curHour + 4) % 24;
+    const int32_t closedEnd   = (curHour + 5) % 24;
+    watchman->handle().aivar[20] = closedStart;
+    watchman->handle().aivar[21] = closedEnd;
+    CHECK(rules->invokeState(watchman, nullptr, nullptr, restLoop) == 1);
+    for(int i = 0; i < 20 && watchman->currentState() != schedInit; ++i)
+      session->tick(50);
+    CHECK(watchman->currentState() == schedInit);
     }
 
   std::cout << "PASS: Part A.3 standalone ModGameRules routines, eventActivity, exchangeNpcRoutine & lifecycle hooks\n";
@@ -755,7 +802,10 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "item_end_action", "value": "remove" },
       { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "end_item",        "value": "base_gothic:itmi_hammer" },
       { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "min_state_time",  "value": 15 },
-      { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "wake_kind",       "value": "timer" }
+      { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "wake_kind",       "value": "timer" },
+      { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "pose_stage",        "value": 3 },
+      { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "roll_range",        "value": 999 },
+      { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "portal_roll_range", "value": 7 }
     ]
   })JSON");
 
@@ -829,6 +879,15 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       }
     const auto* guardPassAct = reg.findActivity("base_gothic:zs_guard_passage");
     CHECK(guardPassAct != nullptr && guardPassAct->minStateTime == 15 && guardPassAct->wakeKind == "timer");
+    const ScriptFn armsInit = rules->findFunction("ZS_STAND_ARMSCROSSED");
+    const auto* armsLive = rules->eventActivity(armsInit);
+    CHECK(armsLive != nullptr && armsLive->point != nullptr);
+    if(armsLive != nullptr && armsLive->point != nullptr) {
+      CHECK(armsLive->point->poseStage == 3);
+      CHECK(armsLive->point->rollRange <= int32_t(armsLive->point->gestures.size()));
+      if(armsLive->point->portal.has_value())
+        CHECK(armsLive->point->portal->rollRange == 7);
+      }
     CHECK(reg.findActivity("base_gothic:zs_mm_allscheduler") != nullptr);
     CHECK(reg.findActivity("base_gothic:zs_mm_rtn_sleep") != nullptr);
     CHECK(!reg.schemeBodystates().empty());

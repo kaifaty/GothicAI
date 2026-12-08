@@ -821,6 +821,18 @@ bool ContentRegistry::validateDomainsFreeze(std::string& error) const {
       error = "Activity '" + id + "' min_state_time must be >= 0";
       return false;
       }
+    if(a.monsterWindowStartAivar != -1 &&
+       (a.monsterWindowStartAivar < 0 || a.monsterWindowStartAivar >= 100)) {
+      error = "Activity '" + id + "' monster_window_start_aivar out of range [0, 100): " +
+              std::to_string(a.monsterWindowStartAivar);
+      return false;
+      }
+    if(a.monsterWindowEndAivar != -1 &&
+       (a.monsterWindowEndAivar < 0 || a.monsterWindowEndAivar >= 100)) {
+      error = "Activity '" + id + "' monster_window_end_aivar out of range [0, 100): " +
+              std::to_string(a.monsterWindowEndAivar);
+      return false;
+      }
     }
 
   return true;

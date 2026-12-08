@@ -192,10 +192,11 @@ void RpgRoutineRuntime::clear() {
   routineKeyToId.clear();
   npcToRoutineId.clear();
   schemeBodystates.clear();
-  deadInitPtr        = 0;
-  unconsciousInitPtr = 0;
-  talkInitPtr        = 0;
-  attackInitPtr      = 0;
+  deadInitPtr             = 0;
+  unconsciousInitPtr      = 0;
+  talkInitPtr             = 0;
+  attackInitPtr           = 0;
+  monsterSchedulerInitPtr = 0;
   }
 
 void RpgRoutineRuntime::initDefaultSchemeBodystates() {
@@ -225,7 +226,8 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     it->second = std::move(entry);
   StateEntry& stored = it->second;
 
-  upperToKey[upper] = key;
+  if(stored.isStock || !upperToKey.contains(upper))
+    upperToKey[upper] = key;
   if(!stored.isStock || standalone)
     aiStateByInit[initPtr] = &stored.aiState;
 
@@ -239,11 +241,16 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     if(attackInitPtr == 0 || upper == "ZS_ATTACK")
       attackInitPtr = initPtr;
     }
+  if(stored.def.kind == "monster_scheduler") {
+    if(monsterSchedulerInitPtr == 0 || stored.isStock)
+      monsterSchedulerInitPtr = initPtr;
+    }
 
   // Wake & monster window indices (both stock overrides and standalone/mod states)
   if(stored.wakeKind != WakeKind::None || stored.minStateTime > 0)
     wakeOverrideByLoop[loopPtr] = &stored;
-  if(stored.windowStartAivar >= 0 && stored.windowEndAivar >= 0) {
+  if(stored.windowStartAivar >= 0 && stored.windowStartAivar < 100 &&
+     stored.windowEndAivar >= 0 && stored.windowEndAivar < 100) {
     windowByLoop[loopPtr] = &stored;
     monsterWindowStates.push_back(&stored);
     }
@@ -324,8 +331,10 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
       if(act.disabled)
         continue;
       const std::string upper = upperSuffix(id);
+      const bool isBaseNamespace = (act.ownerMod == "base_gothic" || act.ownerMod == "gothic" ||
+                                    id.starts_with("base_gothic:") || id.starts_with("gothic:"));
       std::optional<StockStateIds> stockIds;
-      if(stockResolver)
+      if(stockResolver && isBaseNamespace)
         stockIds = stockResolver(upper);
 
       StateEntry entry;
@@ -722,12 +731,12 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
     const auto res = cb.onEnter(buildHookInput());
     if(!res.nextState.empty()) {
       if(const auto nextInit = findStateInit(res.nextState); nextInit.isValid() && nextInit != ScriptFn(st.aiState.funcIni)) {
-        npc.startState(nextInit, npc.handle().wp);
+        npc.startState(nextInit, npc.handle().wp, npc.aiState.eTime, false);
         return 0;
         }
       }
     if(res.cancel)
-      return 0;
+      return -1;
     }
 
   struct ExitNextGuard final {
@@ -805,19 +814,44 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       return 0;
     const auto& aivar = npc.handlePtr()->aivar;
     for(const StateEntry* win : monsterWindowStates) {
-      if(win == nullptr || win->windowStartAivar < 0 || win->windowEndAivar < 0)
+      if(win == nullptr ||
+         win->windowStartAivar < 0 || win->windowStartAivar >= 100 ||
+         win->windowEndAivar < 0 || win->windowEndAivar >= 100)
         continue;
       const int32_t start = aivar[size_t(win->windowStartAivar)];
       const int32_t end   = aivar[size_t(win->windowEndAivar)];
-      if(start < 0 || start > 24 || end < 0 || end > 24)
+      if(start != -1 && (start < 0 || start > 24 || end < 0 || end > 24))
         continue;
-      if(isTimeInWindow(cur, start, end)) {
+      if(start == -1 || isTimeInWindow(cur, start, end)) {
         npc.aiPush(AiQueue::aiStartState(ScriptFn(win->aiState.funcIni), 1, nullptr, nullptr, npc.handle().wp));
         return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
         }
       }
     return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopContinue : 0;
     }
+
+  auto checkMonsterWindowExpiry = [&]() -> bool {
+    if(slot.phase != ActivityDefinitions::Phase::Loop || monsterSchedulerInitPtr == 0)
+      return false;
+    if(st.windowStartAivar < 0 || st.windowStartAivar >= 100 ||
+       st.windowEndAivar < 0 || st.windowEndAivar >= 100)
+      return false;
+    if(!npc.handlePtr())
+      return false;
+    const auto& aivar = npc.handlePtr()->aivar;
+    const int32_t start = aivar[size_t(st.windowStartAivar)];
+    const int32_t end   = aivar[size_t(st.windowEndAivar)];
+    if(start == -1)
+      return false;
+    if(start < 0 || start > 24 || end < 0 || end > 24)
+      return false;
+    const auto now = world.time();
+    const gtime cur(0, now.hour(), now.minute());
+    if(isTimeInWindow(cur, start, end))
+      return false;
+    npc.aiPush(AiQueue::aiStartState(ScriptFn(monsterSchedulerInitPtr), 1, nullptr, nullptr, npc.handle().wp));
+    return true;
+    };
 
   if(kind == "sleep") {
     const std::string_view mobScheme = def.scheme.empty() ? std::string_view("BED") : std::string_view(def.scheme);
@@ -834,6 +868,8 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       npc.aiPush(AiQueue::aiUseMob(mobScheme, -1));
       return 0;
       }
+    if(checkMonsterWindowExpiry())
+      return kLoopEnd;
     return kLoopContinue;
     }
 
@@ -848,6 +884,8 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       return 0;
       }
     if(slot.phase == ActivityDefinitions::Phase::Loop) {
+      if(checkMonsterWindowExpiry())
+        return kLoopEnd;
       const uint64_t waitMs = uint64_t(std::max<int32_t>(3, def.timerSeconds > 0 ? def.timerSeconds : 5)) * 1000u;
       if(npc.stateTime() >= waitMs) {
         npc.aiPush(AiQueue::aiGoToNextFp(fp));
