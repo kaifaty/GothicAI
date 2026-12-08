@@ -556,6 +556,7 @@ def cull_hidden_soma_skin(
     garment: bpy.types.Object,
     fitted_npz: dict,
     sleeves: str = "short",
+    defer_wrist_nudge: bool = False,
 ) -> bpy.types.Object:
     """Create final exposed SOMA-X body skin object: drop head & deeply-covered garment interior with safe margin."""
     bpy.ops.object.select_all(action="DESELECT")
@@ -664,7 +665,9 @@ def cull_hidden_soma_skin(
             continue
         # Inside wrist bracer cuff ONLY along forearm axis (never touch palm/fingers at t > 29.0!);
         # torso/collar/sleeve tucking is handled smoothly across all 6 poses by soma_pose_audit (no hard sy cliff!).
-        in_bracer_zone = (abs(sx) > 30.0) and (v_r_arm[v.index] < 9.5) and (17.5 <= v_t_arm[v.index] <= 29.0)
+        # When defer_wrist_nudge=True (--canonical-run where garment is still in scan pose until soma_export cage-warps it),
+        # defer wrist tucking to soma_pose_audit after cage warp so canonical wrists are never snapped to a displaced cuff.
+        in_bracer_zone = (not defer_wrist_nudge) and (abs(sx) > 30.0) and (v_r_arm[v.index] < 9.5) and (17.5 <= v_t_arm[v.index] <= 29.0)
         if in_bracer_zone:
             loc, gnorm, _idx, dist = bvh.find_nearest(v.co)
             if loc is not None and dist < 0.025:
@@ -1041,8 +1044,12 @@ def main() -> None:
         export_part_npz(garment, joint_names, outfit_npz, parent_indices=parent_indices)
     else:
         outfit_hi = import_aligned_glb(Path(meta["outfit_glb"]), np.array(meta["M_outfit_cm"]), "tripo_outfit_hi")
+        # For --canonical-run armor exports, fitted_soma_pre_sculpt.npz holds the scan-matching arm/leg pose
+        # while fitted_soma.npz stays canonical; use the scan-pose skeleton for forearm/hand cutout coordinates!
+        pre_path = run_dir / "fitted_soma_pre_sculpt.npz"
+        extract_fitted = dict(np.load(pre_path, allow_pickle=True)) if (meta.get("canonical_run") and pre_path.is_file()) else fitted
         garment = extract_clean_v9_garment(
-            outfit_hi, soma_outfit, fitted,
+            outfit_hi, soma_outfit, extract_fitted,
             target_tris=args.outfit_tris, sleeves=args.sleeves, collar_mode=args.collar_mode,
         )
 
@@ -1063,7 +1070,9 @@ def main() -> None:
         export_part_npz(garment, joint_names, outfit_npz, parent_indices=parent_indices)
 
     # --- STAGE 3: Cull Hidden Skin & Export Body Skin ---
-    skin_exposed = cull_hidden_soma_skin(soma_outfit, garment, fitted, sleeves=args.sleeves)
+    skin_exposed = cull_hidden_soma_skin(
+        soma_outfit, garment, fitted, sleeves=args.sleeves, defer_wrist_nudge=bool(meta.get("canonical_run")),
+    )
     export_part_npz(skin_exposed, joint_names, run_dir / "body_skin.npz", parent_indices=parent_indices)
 
     if not args.reuse_outfit:

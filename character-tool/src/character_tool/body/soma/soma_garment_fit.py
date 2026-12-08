@@ -42,9 +42,13 @@ class LayerProfile:
 
     name: str
     min_clearance_cm: float     # minimum skin-to-garment outward clearance
-    max_clearance_cm: float     # target upper envelope on torso/waist (deflates Tripo balloons)
+    max_clearance_cm: float     # target upper envelope on chest/hips (deflates Tripo balloons)
+    waist_clearance_cm: float   # snugger waist envelope preserving athletic V-taper
+    limb_clearance_cm: float    # fitted sleeve/bracer envelope around upper arm & forearm
+    leg_clearance_cm: float     # fitted trouser/boot-shaft envelope around thigh & calf
     collar_clearance_cm: float  # snug collar/trapezius drape clearance
-    balloon_pull: float         # [0..1] strength of over-inflated torso deflation
+    balloon_pull: float         # [0..1] strength of over-inflated torso/waist deflation
+    limb_pull: float            # [0..1] strength of over-inflated sleeve/leg deflation
     smooth_iters: int           # Laplacian relaxation iterations on correction field
     detail_iters: int           # Laplacian iterations used to separate high-frequency sculpted folds
 
@@ -53,27 +57,39 @@ GARMENT_LAYERS: dict[str, LayerProfile] = {
     "cloth": LayerProfile(
         name="cloth",
         min_clearance_cm=0.35,
-        max_clearance_cm=2.20,
+        max_clearance_cm=1.75,
+        waist_clearance_cm=1.15,
+        limb_clearance_cm=1.20,
+        leg_clearance_cm=1.25,
         collar_clearance_cm=0.75,
-        balloon_pull=0.75,
+        balloon_pull=0.80,
+        limb_pull=0.75,
         smooth_iters=6,
         detail_iters=5,
     ),
     "leather": LayerProfile(
         name="leather",
-        min_clearance_cm=0.50,
-        max_clearance_cm=2.55,
-        collar_clearance_cm=0.90,
-        balloon_pull=0.68,
+        min_clearance_cm=0.55,
+        max_clearance_cm=1.60,
+        waist_clearance_cm=1.00,
+        limb_clearance_cm=1.20,
+        leg_clearance_cm=1.30,
+        collar_clearance_cm=0.85,
+        balloon_pull=0.82,
+        limb_pull=0.80,
         smooth_iters=6,
         detail_iters=5,
     ),
     "armor": LayerProfile(
         name="armor",
         min_clearance_cm=0.85,
-        max_clearance_cm=3.60,
+        max_clearance_cm=2.70,
+        waist_clearance_cm=2.20,
+        limb_clearance_cm=2.20,
+        leg_clearance_cm=2.30,
         collar_clearance_cm=1.15,
-        balloon_pull=0.45,
+        balloon_pull=0.55,
+        limb_pull=0.50,
         smooth_iters=4,
         detail_iters=4,
     ),
@@ -221,13 +237,24 @@ def _enforce_rigid_clusters(
     co_after: np.ndarray,
     clusters: list[np.ndarray],
 ) -> np.ndarray:
-    """Replace per-vertex deformation on each metallic cluster with its single mean rigid translation."""
+    """Replace per-vertex deformation on each metallic cluster with its best-fit Kabsch rigid transform (R, t)."""
     if not clusters:
         return co_after
     out = co_after.copy()
     for idx in clusters:
-        mean_delta = np.mean(out[idx] - co_before[idx], axis=0)
-        out[idx] = co_before[idx] + mean_delta[None, :]
+        p = co_before[idx]
+        q = out[idx]
+        p_ctr = np.mean(p, axis=0)
+        q_ctr = np.mean(q, axis=0)
+        if len(idx) >= 3:
+            P = p - p_ctr
+            Q = q - q_ctr
+            U, _, Vt = np.linalg.svd(P.T @ Q)
+            d = 1.0 if np.linalg.det(Vt.T @ U.T) >= 0.0 else -1.0
+            R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
+            out[idx] = (P @ R.T) + q_ctr
+        else:
+            out[idx] = p + (q_ctr - p_ctr)[None, :]
     return out
 
 
@@ -330,14 +357,43 @@ def fit_garment_to_body(
         push_amt = np.clip(prof.min_clearance_cm - d_before[push_mask], 0.0, 3.5)
         delta[push_mask] += n_near[push_mask] * push_amt[:, None]
 
-    # 4b. Torso balloon deflation: pull Tripo-inflated torso pockets gently back toward max_clearance_cm
-    # Strictly scoped to torso/ribs/waist (y_norm in 0.50..0.85, |x| < 22 cm) so sleeves & skirts keep drape!
-    w_torso_y = _smoothstep(y_norm, 0.49, 0.56) * (1.0 - _smoothstep(y_norm, 0.81, 0.87))
-    w_torso_x = 1.0 - _smoothstep(ax, 15.5, 22.5)
-    w_torso = w_torso_y * w_torso_x
-    balloon_excess = np.maximum(0.0, d_before - prof.max_clearance_cm)
-    balloon_pull = np.minimum(balloon_excess * prof.balloon_pull, 4.2) * w_torso
-    # Only pull vertices that actually have outward clearance > max_clearance_cm
+    # 4b. Full-body zoned radial tailoring: deflate Tripo-inflated pockets across chest, V-tapered waist,
+    # hips/tassets, sleeves/bracers, trousers, and boot shafts while keeping boot soles (y_norm < 0.06) untouched
+    # and preserving 100% of high-frequency sculpted folds/rivets/lacing in hf_detail.
+    w_arm = _smoothstep(ax, 19.0, 24.0) * _smoothstep(y_norm, 0.44, 0.50)
+    w_leg = (1.0 - _smoothstep(y_norm, 0.44, 0.50)) * _smoothstep(y_norm, 0.055, 0.095)
+    w_torso_y = _smoothstep(y_norm, 0.47, 0.53) * (1.0 - _smoothstep(y_norm, 0.83, 0.89))
+    w_torso = w_torso_y * (1.0 - w_arm)
+    # Waist band (y_norm ~ 0.55..0.69) gets a snugger athletic V-taper clearance than chest/hips
+    w_waist = _smoothstep(y_norm, 0.53, 0.59) * (1.0 - _smoothstep(y_norm, 0.66, 0.72)) * (1.0 - w_arm)
+    # Hips/tassets (y_norm ~ 0.47..0.56) keep slightly more room for layered hip leather plates
+    w_hips = _smoothstep(y_norm, 0.46, 0.51) * (1.0 - _smoothstep(y_norm, 0.55, 0.60)) * (1.0 - w_arm)
+    # Armpit mobility gusset (|x| ~ 13..21 cm, y_norm ~ 0.71..0.78) prevents deep-crouch arm binding
+    w_armpit = (
+        _smoothstep(ax, 12.5, 15.0)
+        * (1.0 - _smoothstep(ax, 18.5, 22.0))
+        * _smoothstep(y_norm, 0.70, 0.73)
+        * (1.0 - _smoothstep(y_norm, 0.77, 0.80))
+    )
+
+    zone_max = (
+        prof.max_clearance_cm
+        + (prof.waist_clearance_cm - prof.max_clearance_cm) * w_waist
+        + 0.25 * w_hips
+        + 0.45 * w_armpit
+    )
+    zone_max = zone_max * (1.0 - w_arm) + prof.limb_clearance_cm * w_arm
+    zone_max = zone_max * (1.0 - w_leg) + prof.leg_clearance_cm * w_leg
+
+    # Combine zone pull weights smoothly (torso/waist + sleeves + legs, zero on boot soles & neck opening)
+    pull_weight = np.maximum(
+        w_torso * prof.balloon_pull,
+        np.maximum(w_arm * prof.limb_pull, w_leg * prof.limb_pull),
+    )
+    # Only deflate vertices genuinely associated with the body shell (avoid yanking dangling hem corners > 7 cm away)
+    tailor_near = np.linalg.norm(co_base - p_near, axis=1) < 7.5
+    balloon_excess = np.maximum(0.0, d_before - zone_max)
+    balloon_pull = np.minimum(balloon_excess * pull_weight, 4.2) * tailor_near
     pull_mask = balloon_pull > 1e-4
     if np.any(pull_mask):
         delta[pull_mask] -= n_near[pull_mask] * balloon_pull[pull_mask, None]

@@ -169,6 +169,31 @@ def _sample_head_neck_linear(head_skin_path: Path) -> np.ndarray:
     return med
 
 
+def _resample_weights_from_body(
+    garment_co: np.ndarray,
+    body_co: np.ndarray,
+    body_ji: np.ndarray,
+    body_jw: np.ndarray,
+    k: int = 4,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Transfer raw skinning weights from canonical body_co onto aligned garment_co with L/R side separation."""
+    from scipy.spatial import cKDTree
+
+    g = np.asarray(garment_co, dtype=np.float64)
+    b = np.asarray(body_co, dtype=np.float64)
+    # 4th coordinate separates left (+X) vs right (-X) below torso crotch/arms so inner thighs never cross-bleed
+    g_tag = np.where(np.abs(g[:, 0]) > 1.5, np.sign(g[:, 0]) * 12.0, 0.0)
+    b_tag = np.where(np.abs(b[:, 0]) > 1.5, np.sign(b[:, 0]) * 12.0, 0.0)
+    tree = cKDTree(np.column_stack([b, b_tag]))
+    dists, idxs = tree.query(np.column_stack([g, g_tag]), k=k)
+    inv_d = 1.0 / np.maximum(dists, 0.25)
+    inv_d /= inv_d.sum(axis=1, keepdims=True)
+    m = body_ji.shape[1]
+    out_ji = body_ji[idxs].reshape(len(g), k * m).astype(np.int32)
+    out_jw = (body_jw[idxs].astype(np.float64) * inv_d[:, :, None]).reshape(len(g), k * m).astype(np.float32)
+    return out_ji, out_jw
+
+
 def _validate_canonical_mdh(nodes: list[dict], canonical_mdh_path: Path, atol: float = 1e-3) -> None:
     """Verify exported skeleton nodes match an already-installed canonical MDH bind pose."""
     canon = json.loads(Path(canonical_mdh_path).read_text(encoding="utf-8"))
@@ -348,11 +373,16 @@ def export_hero(
     full_body_co = fitted["verts_outfit"]
     body_tris = fitted["triangles"] if "triangles" in fitted else None
     met_path = run_dir / "bake" / "outfit_metallic.png"
-    if arch.name != "none":
+    is_canonical_run = bool(meta.get("canonical_run"))
+    if arch.name != "none" or (garment_fit == "auto" and is_canonical_run):
         if garment_fit == "auto":
             pre_path = run_dir / "fitted_soma_pre_sculpt.npz"
             pre_body = np.load(pre_path, allow_pickle=True)["verts_outfit"] if pre_path.is_file() else None
-            co_in = outfit_d["co"] if pre_body is not None else apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)[0]
+            co_in = (
+                outfit_d["co"]
+                if (pre_body is not None or arch.name == "none")
+                else apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)[0]
+            )
             outfit_co_sculpted, fit_stats = fit_garment_to_body(
                 co_in,
                 outfit_d["tri_v"],
@@ -365,6 +395,10 @@ def export_hero(
                 metallic_path=met_path if met_path.is_file() else None,
             )
             print(f"[garment-fit] {json.dumps(fit_stats)}")
+            if pre_body is not None and fit_stats.get("max_disp_cm", 0.0) > 2.0:
+                outfit_ji_src, outfit_jw_src = _resample_weights_from_body(
+                    outfit_co_sculpted, full_body_co, fitted["joint_indices"], fitted["joint_weights"],
+                )
         else:
             outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
             outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)

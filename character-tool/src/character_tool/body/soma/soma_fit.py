@@ -165,6 +165,18 @@ def _estimate_scan_arm_dir(scan_pts: np.ndarray, shoulder_pos: np.ndarray, side:
     return vec / max(np.linalg.norm(vec), 1e-12)
 
 
+def _estimate_scan_leg_dir(scan_pts: np.ndarray, hip_pos: np.ndarray, side: int) -> np.ndarray:
+    """Estimate unit leg direction (hip -> ankle/calf) in aligned scan (side=+1 left/+X, -1 right/-X)."""
+    x = scan_pts[:, 0] * side
+    y = scan_pts[:, 1]
+    # Mid-calf / ankle band (y in [16..42] cm, strictly on this side of midline)
+    calf_pts = scan_pts[(x >= 3.0) & (x <= 32.0) & (y >= 16.0) & (y <= 42.0)]
+    if len(calf_pts) < 50:
+        return np.array([0.0, -1.0, 0.0], dtype=np.float64)
+    vec = calf_pts.mean(axis=0) - hip_pos
+    return vec / max(np.linalg.norm(vec), 1e-12)
+
+
 def lbs_pose_arms(
     verts: np.ndarray,
     bind_transforms: np.ndarray,
@@ -173,8 +185,10 @@ def lbs_pose_arms(
     joint_indices: np.ndarray,
     joint_weights: np.ndarray,
     scan_pts: np.ndarray,
+    *,
+    include_legs: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Rotate LeftArm / RightArm subtrees cleanly via SOMA's own LBS skinning to match scan arm angle."""
+    """Rotate LeftArm / RightArm (and optionally LeftLeg / RightLeg) subtrees via SOMA LBS to match scan pose."""
     n_j = len(joint_names)
     idx = {n: i for i, n in enumerate(joint_names)}
 
@@ -194,6 +208,15 @@ def lbs_pose_arms(
         # Keep rotation clean in the XY/Z plane (no wild roll!)
         R_delta = _rot_between(soma_dir, scan_dir)
         world_delta[ja] = R_delta
+
+    if include_legs:
+        for side, leg_name, foot_name in ((+1, "LeftLeg", "LeftFoot"), (-1, "RightLeg", "RightFoot")):
+            if leg_name in idx and foot_name in idx:
+                jl, jf = idx[leg_name], idx[foot_name]
+                hip_pos = bind_transforms[jl, :3, 3]
+                soma_dir = bind_transforms[jf, :3, 3] - hip_pos
+                scan_dir = _estimate_scan_leg_dir(scan_pts, hip_pos, side)
+                world_delta[jl] = _rot_between(soma_dir, scan_dir)
 
     # Forward kinematics with applied shoulder deltas
     posed_bt = np.zeros_like(bind_transforms)
@@ -331,6 +354,7 @@ def run_fit(
     soma_dir: Path = DEFAULT_SOMA_DIR,
     target_height_cm: float = 183.0,
     archetype_name: str = "gothic_male_hero",
+    include_legs: bool = False,
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     soma = load_soma(soma_dir)
@@ -372,6 +396,7 @@ def run_fit(
     verts_outfit_pose, bt_outfit = lbs_pose_arms(
         fitted_v, fitted_bt, soma.joint_names, soma.parent_indices,
         soma.joint_indices, soma.joint_weights, aligned_outfit,
+        include_legs=include_legs,
     )
 
     # Measure final naked-pose surface accuracy across whole body (including forearms!)
@@ -440,17 +465,89 @@ def run_fit(
     return out_npz
 
 
+def fit_armor_to_canonical(
+    canonical_run: Path,
+    outfit_glb: Path,
+    out_dir: Path,
+    *,
+    include_legs: bool = True,
+) -> Path:
+    """Align a new armor GLB against an installed canonical SOMA-X run without changing its rig.
+
+    Copies canonical ``fitted_soma.npz`` (preserving ``HUM_RIG_SOMA.MDH``) and generates a
+    scan-posed ``fitted_soma_pre_sculpt.npz`` (arms + legs matched to ``outfit_glb``) so
+    ``soma_garment_fit.fit_garment_to_body`` warps sleeves, trousers, and boots dead-center
+    onto the canonical skeleton.
+    """
+    import shutil
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    canon_fit_path = canonical_run / "fitted_soma.npz"
+    canon_pre_path = canonical_run / "fitted_soma_pre_sculpt.npz"
+    canon_meta_path = canonical_run / "alignment.json"
+    if not canon_pre_path.is_file():
+        canon_pre_path = canon_fit_path
+
+    canon_pre = np.load(canon_pre_path, allow_pickle=True)
+    pre_verts = canon_pre["verts_outfit"].astype(np.float64)
+    target_h = float(pre_verts[:, 1].max() - pre_verts[:, 1].min())
+
+    outfit_pts = _sample_glb_points(outfit_glb, n_samples=220_000, seed=43)
+    M_outfit = compute_rigid_alignment(outfit_pts, pre_verts, target_h)
+    aligned_outfit = (outfit_pts @ M_outfit[:3, :3].T) + M_outfit[:3, 3]
+
+    verts_scan, bt_scan = lbs_pose_arms(
+        canon_pre["verts_outfit"],
+        canon_pre["bind_transforms"],
+        [str(x) for x in canon_pre["joint_names"]],
+        canon_pre["parent_indices"].astype(int).tolist(),
+        canon_pre["joint_indices"],
+        canon_pre["joint_weights"],
+        aligned_outfit,
+        include_legs=include_legs,
+    )
+
+    out_fit = out_dir / "fitted_soma.npz"
+    if canon_fit_path.resolve() != out_fit.resolve():
+        shutil.copy2(canon_fit_path, out_fit)
+    pre_dict = {k: canon_pre[k] for k in canon_pre.files}
+    pre_dict["verts_outfit"] = verts_scan
+    pre_dict["bind_transforms"] = bt_scan
+    np.savez_compressed(out_dir / "fitted_soma_pre_sculpt.npz", **pre_dict)
+
+    meta = json.loads(canon_meta_path.read_text(encoding="utf-8")) if canon_meta_path.is_file() else {}
+    meta["outfit_glb"] = str(outfit_glb)
+    meta["M_outfit_cm"] = M_outfit.tolist()
+    meta["outfit_bbox_cm"] = [aligned_outfit.min(axis=0).round(2).tolist(), aligned_outfit.max(axis=0).round(2).tolist()]
+    meta["canonical_run"] = str(canonical_run)
+    meta["include_legs"] = bool(include_legs)
+    (out_dir / "alignment.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return out_fit
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Fit SOMA-X PCA + arm LBS to Tripo 3.5 Hero scans.")
-    ap.add_argument("--naked", type=Path, required=True)
+    ap = argparse.ArgumentParser(description="Fit SOMA-X PCA + arm/leg LBS to Tripo 3.5 Hero scans.")
+    ap.add_argument("--naked", type=Path, default=None, help="Naked body GLB (required unless --canonical-run is given)")
     ap.add_argument("--outfit", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--canonical-run", type=Path, default=None,
+                    help="Reuse canonical fitted_soma.npz from this run and pose only the scan-matching pre-sculpt cage")
     ap.add_argument("--soma-dir", type=Path, default=DEFAULT_SOMA_DIR)
     ap.add_argument("--height-cm", type=float, default=183.0)
     ap.add_argument("--archetype", default="gothic_male_hero",
                     help="Gothic SOMA-X archetype preset applied after fitting (or 'none' to skip)")
+    ap.add_argument("--include-legs", action="store_true",
+                    help="Also rotate LeftLeg/RightLeg subtrees to match scan stance (default True for --canonical-run)")
     args = ap.parse_args()
-    run_fit(args.naked, args.outfit, args.out, args.soma_dir, args.height_cm, archetype_name=args.archetype)
+    if args.canonical_run is not None:
+        fit_armor_to_canonical(args.canonical_run, args.outfit, args.out, include_legs=True)
+    else:
+        if args.naked is None:
+            ap.error("--naked is required unless --canonical-run is specified")
+        run_fit(
+            args.naked, args.outfit, args.out, args.soma_dir, args.height_cm,
+            archetype_name=args.archetype, include_legs=args.include_legs,
+        )
 
 
 if __name__ == "__main__":
