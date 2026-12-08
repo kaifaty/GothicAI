@@ -603,6 +603,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isParkourSkillEnabled(uint8_t skillBit) const;
     bool      triggerParkourPushRecovery(const Tempest::Vec3& impulseNs);
     void      stopParkourSkillpacks(bool blend = true);
+    bool      isMotionMatchEnabled() const;
+    bool      isMotionMatchActive() const;
+    bool      isFreeLocomotionForMotionMatch() const;
+    void      applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeInput,
+                                      bool walkModeFlag, bool sneakModeFlag, bool sprintModeFlag,
+                                      float turnYawDeltaRad);
+    bool      updateMotionMatchVisual(uint64_t dt, bool force = false);
+    void      deactivateMotionMatch(bool immediate = false);
+    Tempest::Vec3 motionMatchMoveDelta(uint64_t dt) const;
     struct BodyImpactWindow final {
       uint64_t until = 0;
       float speed = 0; // centimetres per millisecond, as damageFall expects
@@ -1549,6 +1558,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float                         parkourDesiredYaw  = 0.f;
     bool                          parkourHasDesiredYaw = false;
     uint64_t                      parkourLastInputTick = 0;
+    struct MotionMatchState;
+    struct MotionMatchDeleter { void operator()(MotionMatchState* p) const; };
+    std::unique_ptr<MotionMatchState, MotionMatchDeleter> motionMatch;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;
     uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;

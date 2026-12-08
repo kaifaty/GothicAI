@@ -191,7 +191,8 @@ void FootIk::setSkeleton(const Skeleton* sk) {
   valid     = false;
   quadruped = false;
   numLegs   = 0;
-  legMask   = 0;
+  legMask   = {{0, 0}};
+  legMaskSingleWord = false;
   scale     = 1;
   spread    = MaxSpread;
   pelvis    = 0;
@@ -273,14 +274,15 @@ void FootIk::setSkeleton(const Skeleton* sk) {
       }
     }
 
-  if(nodes.size()<=64) {
-    uint64_t mask = 0;
+  if(nodes.size()<=128) {
+    std::array<uint64_t, 2> mask = {{0, 0}};
     auto markAncestors = [&](size_t b) {
       while(b<nodes.size()) {
-        const uint64_t bit = uint64_t(1) << b;
-        if((mask & bit)!=0)
+        const size_t word = b >> 6;
+        const uint64_t bit = uint64_t(1) << (b & 63);
+        if((mask[word] & bit)!=0)
           break;
-        mask |= bit;
+        mask[word] |= bit;
         b = nodes[b].parent;
         }
       };
@@ -292,6 +294,7 @@ void FootIk::setSkeleton(const Skeleton* sk) {
         markAncestors(legs[i].toe);
       }
     legMask = mask;
+    legMaskSingleWord = (nodes.size()<=64);
     }
   }
 
@@ -375,6 +378,10 @@ bool FootIk::update(const Input& in) {
   // of each pair, the lower animated ankle stands on the ground, a raised one swings
   float plant[MaxLegs] = {};
   for(size_t i=0; i<numLegs; ++i) {
+    if(in.ground[i].contactHint>=0.f) {
+      plant[i] = std::clamp(in.ground[i].contactHint, 0.f, 1.f);
+      continue;
+      }
     const float low = std::min(legs[i].animAnkle.y, legs[i^1].animAnkle.y);
     plant[i] = std::clamp(1.f - (legs[i].animAnkle.y-low)/(PlantLift*scale), 0.f, 1.f);
     }

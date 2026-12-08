@@ -44,6 +44,7 @@
 #      HIGH_FALL_RAGDOLL optional initial GAME high_fall_ragdoll setting (0 or 1): >5 m human fall into RagdollFall
 #      TRAVERSAL    optional initial GAME traversal setting (0 or 1): hero vault/mantle/climb with Motion Warping
 #      PARKOUR_SKILLPACKS optional initial GAME parkour_skillpacks setting (0 or 1): Layer 5 Push-Recovery (90..450 N*s)
+#      MOTION_MATCHING optional initial GAME motion_matching setting (0 or 1): Layer 2A X-SOMA Motion Matching locomotion
 #      FURNITURE_PARTS optional initial GAME furniture_parts setting (0 or 1)
 #      ARROW_STICKING optional initial GAME arrow_sticking setting (0 or 1), before world loading
 #      PHYSICS_NOISE optional initial GAME physics_noise setting (0 or 1), before world loading
@@ -317,7 +318,7 @@ musicVolume=${MUSIC:-0}
 musicEnabled=$([[ "${MUSIC:-0}" == 0 || "${MUSIC:-0}" == 0.0 ]] && echo 0 || echo 1)
 worldSounds=${WORLD_SOUNDS:-1}
 EOF
-if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIRTH_GUARD:-}${RAGDOLL_BRACE:-}${HIGH_FALL_RAGDOLL:-}${TRAVERSAL:-}${PARKOUR_SKILLPACKS:-}${BUMP_REACTIONS:-}${WALL_REACH:-}${WALL_STOP:-}${FURNITURE_PARTS:-}${ARROW_STICKING:-}${PHYSICS_NOISE:-}${DESTRUCTION:-}${BUOYANCY:-}${CLOTH:-}${ITEM_WAKE:-}${PLACED_ITEMS:-}${BODY_IMPACT_DAMAGE:-}${BODY_TRACES:-}${BLOOD:-}${STATIC_COLLISION_SPLIT:-}${CHARACTER_VIRTUAL:-}${NPC_CHARACTER_VIRTUAL:-}${MONSTER_CHARACTER_VIRTUAL:-}${MELEE_BLADE_SHADOW:-}${MELEE_PHYSICS_HITS:-}${MELEE_POSTURE:-}${MELEE_REACTIONS:-}${MELEE_DOWN_TACTICS:-}${MELEE_HITSTOP:-}${MELEE_STAMINA:-}${MELEE_PARRY:-}${MELEE_PARRY_AI:-}${MELEE_AI_DODGE:-}${MELEE_AI_CHARGE:-}${MELEE_STAGGER:-}${MELEE_BEAST_POISE:-}${MELEE_BACKSTAB:-}${MELEE_DODGE:-}${MELEE_CHARGE:-}${MELEE_HEAL_INTERRUPT:-}${MELEE_USE_IN_HAND:-}${FOOD_OVER_TIME:-}" ]]; then
+if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIRTH_GUARD:-}${RAGDOLL_BRACE:-}${HIGH_FALL_RAGDOLL:-}${TRAVERSAL:-}${PARKOUR_SKILLPACKS:-}${MOTION_MATCHING:-}${BUMP_REACTIONS:-}${WALL_REACH:-}${WALL_STOP:-}${FURNITURE_PARTS:-}${ARROW_STICKING:-}${PHYSICS_NOISE:-}${DESTRUCTION:-}${BUOYANCY:-}${CLOTH:-}${ITEM_WAKE:-}${PLACED_ITEMS:-}${BODY_IMPACT_DAMAGE:-}${BODY_TRACES:-}${BLOOD:-}${STATIC_COLLISION_SPLIT:-}${CHARACTER_VIRTUAL:-}${NPC_CHARACTER_VIRTUAL:-}${MONSTER_CHARACTER_VIRTUAL:-}${MELEE_BLADE_SHADOW:-}${MELEE_PHYSICS_HITS:-}${MELEE_POSTURE:-}${MELEE_REACTIONS:-}${MELEE_DOWN_TACTICS:-}${MELEE_HITSTOP:-}${MELEE_STAMINA:-}${MELEE_PARRY:-}${MELEE_PARRY_AI:-}${MELEE_AI_DODGE:-}${MELEE_AI_CHARGE:-}${MELEE_STAGGER:-}${MELEE_BEAST_POISE:-}${MELEE_BACKSTAB:-}${MELEE_DODGE:-}${MELEE_CHARGE:-}${MELEE_HEAL_INTERRUPT:-}${MELEE_USE_IN_HAND:-}${FOOD_OVER_TIME:-}" ]]; then
   printf '\n[GAME]\n' >>"$RUN/Gothic.ini"
   if [[ -n "${MOVABLE_VOBS:-}" ]]; then
     [[ "$MOVABLE_VOBS" == 0 || "$MOVABLE_VOBS" == 1 ]] || { echo "MOVABLE_VOBS must be 0 or 1" >&2; exit 2; }
@@ -350,6 +351,10 @@ if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIR
   if [[ -n "${PARKOUR_SKILLPACKS:-}" ]]; then
     [[ "$PARKOUR_SKILLPACKS" == 0 || "$PARKOUR_SKILLPACKS" == 1 ]] || { echo "PARKOUR_SKILLPACKS must be 0 or 1" >&2; exit 2; }
     printf 'parkour_skillpacks=%s\n' "$PARKOUR_SKILLPACKS" >>"$RUN/Gothic.ini"
+  fi
+  if [[ -n "${MOTION_MATCHING:-}" ]]; then
+    [[ "$MOTION_MATCHING" == 0 || "$MOTION_MATCHING" == 1 ]] || { echo "MOTION_MATCHING must be 0 or 1" >&2; exit 2; }
+    printf 'motion_matching=%s\n' "$MOTION_MATCHING" >>"$RUN/Gothic.ini"
   fi
   if [[ -n "${BUMP_REACTIONS:-}" ]]; then
     [[ "$BUMP_REACTIONS" == 0 || "$BUMP_REACTIONS" == 1 ]] || { echo "BUMP_REACTIONS must be 0 or 1" >&2; exit 2; }

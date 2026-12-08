@@ -200,6 +200,7 @@ Marvin::Marvin() {
     {"toggle high_fall_ragdoll",  C_ToggleHighFallRagdoll},
     {"toggle traversal",          C_ToggleTraversal},
     {"toggle parkour_skillpacks", C_ToggleParkourSkillpacks},
+    {"toggle motion_matching",    C_ToggleMotionMatching},
     {"toggle furniture_parts",    C_ToggleFurnitureParts},
     {"toggle physics_noise",      C_TogglePhysicsNoise},
     {"toggle destruction",        C_ToggleDestruction},
@@ -808,6 +809,9 @@ bool Marvin::exec(std::string_view v) {
       return true;
     case C_ToggleParkourSkillpacks:
       Settings::setI("GAME","parkour_skillpacks",Settings::getI("GAME","parkour_skillpacks")==0 ? 1 : 0);
+      return true;
+    case C_ToggleMotionMatching:
+      Settings::setI("GAME","motion_matching",Settings::getI("GAME","motion_matching")==0 ? 1 : 0);
       return true;
     case C_ToggleFurnitureParts:
       Settings::setI("GAME","furniture_parts",Settings::getI("GAME","furniture_parts")==0 ? 1 : 0);
