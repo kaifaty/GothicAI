@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
@@ -12,7 +13,9 @@
 
 #include "graphics/mesh/motionmatch.h"
 #include "graphics/mesh/xsoma_pose.h"
+#include "physics/physics_handoff.h"
 #include "settings.h"
+#include "world/benchhooks.h"
 #include "world/world.h"
 
 using namespace Tempest;
@@ -447,4 +450,119 @@ Tempest::Vec3 Npc::motionMatchMoveDelta(uint64_t dt) const {
     return {};
   const float sec = float(dt) * 0.001f;
   return motionMatch->currentLocalVelCmS * sec;
+  }
+
+bool Npc::canHandoffPhysicsToMotionMatch() const {
+  if(!isPlayer() || !isMotionMatchFlagEnabled())
+    return false;
+  if(motionMatch && motionMatch->bankUnavailable)
+    return false;
+  const auto* xp = visual.xsomaPose();
+  if(xp == nullptr || !xp->isBound())
+    return false;
+  return acquireLocoMatchBank() != nullptr;
+  }
+
+bool Npc::handoffPhysicsToMotionMatch(const PhysicsHandoffState& handoff, float groundYCm) {
+  if(!handoff.valid || !canHandoffPhysicsToMotionMatch())
+    return false;
+  auto* xp = visual.xsomaPose();
+  if(xp == nullptr || !xp->isBound())
+    return false;
+
+  if(!motionMatch)
+    motionMatch.reset(new MotionMatchState());
+  if(!motionMatch->matcher.isBound()) {
+    const auto* bank = acquireLocoMatchBank();
+    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xp->skeleton())) {
+      motionMatch->bankUnavailable = true;
+      return false;
+      }
+    }
+
+  const uint64_t nowTick = owner.tickCount();
+  size_t palCount = 0;
+  const Matrix4x4* pal = visual.skinPalette(palCount);
+  xp->beginFromWorldPalette(visual.transform(), pal, palCount, nowTick);
+
+  const auto loc = handoff.toActorLocal(groundYCm);
+  const float pSpeed = std::hypot(loc.pelvisVelXZCmS.x, loc.pelvisVelXZCmS.y);
+
+  MotionMatchQuery q;
+  q.hasHandoffOverride  = true;
+  q.handoffPelvisVelCmS = loc.pelvisVelXZCmS;
+  q.handoffYawRateRadS  = 0.f;
+  q.handoffFootPosCm[0] = loc.leftFootPosCm;
+  q.handoffFootPosCm[1] = loc.rightFootPosCm;
+  q.handoffFootVelCmS[0] = loc.leftFootVelCmS;
+  q.handoffFootVelCmS[1] = loc.rightFootVelCmS;
+  q.desiredVelCmS       = loc.pelvisVelXZCmS;
+  q.desiredYawRateRadS  = 0.f;
+  q.searchIntervalS     = 0.10f;
+  q.sameClipBonus       = 0.f;
+  q.trajPosWeight       = handoff.fromLying ? 1.0f : 2.0f;
+  q.trajDirWeight       = 1.2f;
+  q.velWeight           = 1.6f;
+  q.footPosWeight       = 1.25f;
+  q.footVelWeight       = 0.90f;
+  q.forbiddenFlags      = MotionMatchBank::Traversal;
+
+  static constexpr float kHorizons[3] = {0.20f, 0.40f, 0.60f};
+  for(size_t i = 0; i < 3; ++i) {
+    q.futurePosCm[i] = loc.pelvisVelXZCmS * kHorizons[i];
+    q.futureDir[i]   = Vec2(0.f, 1.f);
+    }
+
+  if(handoff.fromLying) {
+    q.requiredAnyFlags = MotionMatchBank::Recover | MotionMatchBank::Idle;
+    xp->setPelvisFloorClamp(groundYCm + 42.f, groundYCm + 78.f, 0.18f, nowTick);
+    } else {
+    q.forbiddenFlags |= MotionMatchBank::Recover;
+    if(pSpeed < 35.f)
+      q.requiredAnyFlags = MotionMatchBank::Idle | MotionMatchBank::Stop;
+    else
+      q.forbiddenFlags |= MotionMatchBank::Idle;
+    xp->clearPelvisFloorClamp();
+    }
+
+  motionMatch->matcher.reset();
+  motionMatch->active            = true;
+  motionMatch->smoothVelXCmS     = loc.pelvisVelXZCmS.x;
+  motionMatch->smoothVelZCmS     = loc.pelvisVelXZCmS.y;
+  motionMatch->smoothYawRateRadS = 0.f;
+  motionMatch->lastStep          = motionMatch->matcher.step(1.f / 60.f, q, true);
+  motionMatch->lastStepTick      = nowTick;
+
+  if(!motionMatch->lastStep.valid) {
+    deactivateMotionMatch(true);
+    return false;
+    }
+
+  if(motionMatch->lastStep.lastQueryUs > 0.0)
+    motionMatch->recordStats(motionMatch->lastStep.lastQueryUs, nowTick, motionMatch->currentClipName());
+
+  motionMatch->currentLocalVelCmS = Vec3(loc.pelvisVelXZCmS.x, 0.f, loc.pelvisVelXZCmS.y);
+  xp->evaluateMotionMatch(motionMatch->matcher, motionMatch->lastStep, nowTick, visual.transform());
+  xp->flushSkeleton();
+
+  const char* clipName = motionMatch->currentClipName();
+  Log::i("[motionmatch] physics_handoff src=", (handoff.fromLying ? "pre_getup" : "push_recovery"),
+         " vel_cm_s=", int(std::round(pSpeed)),
+         " feet_grounded=", int(handoff.leftFootGrounded), "/", int(handoff.rightFootGrounded),
+         " clip=", (clipName != nullptr ? clipName : "none"),
+         " query_us=", int(std::round(motionMatch->lastStep.lastQueryUs)));
+  if(Bench::isActive()) {
+    const auto who = Bench::who(this);
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "physics_handoff %.*s: src %s vel_cm_s %.1f clip %s query_us %.1f clamp %d",
+                  int(who.size()), who.data(),
+                  handoff.fromLying ? "pre_getup" : "push_recovery",
+                  double(pSpeed),
+                  clipName != nullptr ? clipName : "none",
+                  motionMatch->lastStep.lastQueryUs,
+                  int(xp->isPelvisFloorClampActive()));
+    Bench::note(buf);
+    }
+  return true;
   }

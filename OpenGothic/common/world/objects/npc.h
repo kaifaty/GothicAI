@@ -28,6 +28,7 @@
 #include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/ragdoll.h"
+struct PhysicsHandoffState;
 #include "world/activityevents.h"
 #include "world/aiqueue.h"
 #include "world/npclogicalstate.h"
@@ -622,6 +623,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
                                       float turnYawDeltaRad);
     bool      updateMotionMatchVisual(uint64_t dt, bool force = false);
     void      deactivateMotionMatch(bool immediate = false);
+    bool      canHandoffPhysicsToMotionMatch() const;
+    bool      handoffPhysicsToMotionMatch(const PhysicsHandoffState& handoff, float groundYCm);
     Tempest::Vec3 motionMatchMoveDelta(uint64_t dt) const;
     struct BodyImpactWindow final {
       uint64_t until = 0;

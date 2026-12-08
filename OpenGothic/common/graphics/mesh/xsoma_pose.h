@@ -63,6 +63,12 @@ class XsomaPose final {
                              const Tempest::Matrix4x4& worldPos,
                              const MotionMatchBank::FootContacts& contacts = {});
 
+    // Temporary minimum pelvis-above-floor clamp (Step 3 Pre-Getup -> Layer 2A handoff).
+    void setPelvisFloorClamp(float minHipsWorldYCm, float nominalHipsWorldYCm,
+                             float durationSec, uint64_t startTick);
+    void clearPelvisFloorClamp();
+    bool isPelvisFloorClampActive() const { return pelvisClampActive; }
+
     // Layer 3 post-pass state bound to HUM_RIG_SOMA.
     FootIk&       footIk() { return ik; }
     const FootIk& footIk() const { return ik; }
@@ -135,6 +141,12 @@ class XsomaPose final {
     bool             hasShownFrame       = false;
     bool             hasPrevShownFrame   = false;
     bool             physicalDeltaActive = false;
+    bool             pelvisClampActive   = false;
+    size_t           hipsBoneIdx         = size_t(-1);
+    float            pelvisClampMinY     = 0.f;
+    float            pelvisClampNomY     = 0.f;
+    float            pelvisClampDurMs    = 0.f;
+    uint64_t         pelvisClampStart    = 0;
 
     Tempest::Matrix4x4 pos = Tempest::Matrix4x4::mkIdentity();
     float              floorY = 0.f;

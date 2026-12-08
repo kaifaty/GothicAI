@@ -8,6 +8,7 @@
 #include "game/parkourruntime.h"
 #include "physics/dynamicworld.h"
 #include "physics/parkour_skill_router.h"
+#include "physics/physics_handoff.h"
 #include "world/world.h"
 
 using namespace Tempest;
@@ -152,6 +153,16 @@ void Npc::exitParkourToLocomotion(bool blend) {
 
   const auto* pk = ragdoll->parkourController();
   const int activeMs = pk != nullptr ? int(pk->activeSeconds() * 1000.f) : 0;
+
+  // Capture Layer 5 foot/pelvis kinematics BEFORE releasing ragdoll so Layer 2A MotionMatcher
+  // can pick up the exact stride phase in a single pass (Step 3).
+  PhysicsHandoffState handoff;
+  const bool directToLayer2A = canHandoffPhysicsToMotionMatch();
+  if(directToLayer2A) {
+    if(const auto* skel = visual.visualSkeleton())
+      handoff = PhysicsHandoffState::captureFromRagdoll(*ragdoll, *skel, at.y, rotationRad(), false);
+    }
+
   setViewPosition(at);
   physic.setPosition(at);
   auto& objMat = ensureRagdollState().objectMatrix;
@@ -163,13 +174,18 @@ void Npc::exitParkourToLocomotion(bool blend) {
   visual.pose().gazeIk().clear();
   visual.pose().stopAllAnim();
   visual.startAnimAndGet("S_RUN", owner.tickCount(), true);
-  stopParkourSkillpacks(blend);
+  if(handoff.valid && handoffPhysicsToMotionMatch(handoff, at.y)) {
+    stopParkourSkillpacks(false);
+    } else {
+    stopParkourSkillpacks(blend);
+    }
   ragdollHasLastPosition = false;
   ragdollLastVelocity    = {};
   mvAlgo.clearSpeed();
   durtyTranform = TR_Pos | TR_Rot | TR_Scale;
   Log::i("[parkour] hybrid exit to locomotion at pos=(",
-         int(at.x), ",", int(at.y), ",", int(at.z), ") yaw=", int(angle), " active_ms=", activeMs);
+         int(at.x), ",", int(at.y), ",", int(at.z), ") yaw=", int(angle),
+         " active_ms=", activeMs, " layer2a=", int(handoff.valid && isMotionMatchActive()));
   }
 
 bool Npc::triggerParkourPushRecovery(const Vec3& impulseNs) {

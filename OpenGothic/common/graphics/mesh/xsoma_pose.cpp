@@ -75,6 +75,13 @@ void XsomaPose::bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton)
   hasShownFrame       = false;
   hasPrevShownFrame   = false;
   physicalDeltaActive = false;
+  pelvisClampActive   = false;
+  hipsBoneIdx         = size_t(-1);
+  if(skel != nullptr && numBones > 0) {
+    hipsBoneIdx = skel->findNode("Hips");
+    if(hipsBoneIdx >= numBones)
+      hipsBoneIdx = skel->findRole(BoneRole::Pelvis);
+    }
   lastTick            = 0;
   prevShownTick       = 0;
   returnStartTick     = 0;
@@ -374,10 +381,44 @@ void XsomaPose::flushSkeleton() {
   syncShadowBasePose();
   }
 
+void XsomaPose::setPelvisFloorClamp(float minHipsWorldYCm, float nominalHipsWorldYCm,
+                                    float durationSec, uint64_t startTick) {
+  if(!std::isfinite(minHipsWorldYCm) || !std::isfinite(nominalHipsWorldYCm) || !(durationSec > 0.f)) {
+    pelvisClampActive = false;
+    return;
+    }
+  pelvisClampMinY   = minHipsWorldYCm;
+  pelvisClampNomY   = std::max(minHipsWorldYCm, nominalHipsWorldYCm);
+  pelvisClampDurMs  = durationSec * 1000.f;
+  pelvisClampStart  = std::max<uint64_t>(startTick, 1);
+  pelvisClampActive = true;
+  skeletonDirty     = true;
+  preIkBuilt        = false;
+  }
+
+void XsomaPose::clearPelvisFloorClamp() {
+  pelvisClampActive = false;
+  }
+
 void XsomaPose::rebuildPreIk(const Matrix4x4& worldPos) {
   if(!isBound())
     return;
   evalFk(*skel, numBones, worldPos, base.data(), tr.data());
+  if(pelvisClampActive && hipsBoneIdx < numBones) {
+    const float elapsedMs = (lastTick >= pelvisClampStart) ? float(lastTick - pelvisClampStart) : 0.f;
+    if(elapsedMs >= pelvisClampDurMs) {
+      pelvisClampActive = false;
+      } else {
+      const float u = std::clamp(elapsedMs / std::max(pelvisClampDurMs, 1.f), 0.f, 1.f);
+      const float minY = pelvisClampMinY + (pelvisClampNomY - pelvisClampMinY) * u;
+      const float curY = tr[hipsBoneIdx].at(3, 1);
+      if(std::isfinite(curY) && curY < minY) {
+        const float lift = minY - curY;
+        for(size_t i = 0; i < numBones; ++i)
+          tr[i].set(3, 1, tr[i].at(3, 1) + lift);
+        }
+      }
+    }
   if(lean.hasOffset())
     lean.apply(tr.data(), numBones, Vec3(worldPos.at(3, 0), worldPos.at(3, 1), worldPos.at(3, 2)));
   preIkBuilt = true;
