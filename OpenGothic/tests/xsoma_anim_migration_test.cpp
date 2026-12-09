@@ -2092,6 +2092,29 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           CHECK(xpNoCancelY.bone(rigRootIdx).at(3, 1) > 100.f);
           CHECK(std::fabs(xpCancelY.bone(rigRootIdx).at(3, 1)) < 1e-2f);
           CHECK(xpNoCancelY.shadowBone(humRoot).at(3, 1) - xpCancelY.shadowBone(humRoot).at(3, 1) > 100.f);
+
+          // Codex round 6 P2 regression: hips-only clip with timing.translate=(0,0,0) (e.g. .parkourclips bank)
+          // preserves frame-0 hips height (~100 cm) instead of shifting the body downward by 100 cm!
+          Animation::XsomaClipData bankClimbClip = *atkSeq->xsoma;
+          bankClimbClip.timing.translate = Tempest::Vec3(0.f, 0.f, 0.f);
+          const size_t rigHipsIdx = somaRig->skeleton().findNode("Hips");
+          size_t hipsCol = size_t(-1);
+          for(size_t c = 0; c < bankClimbClip.xsomaNodeIndex.size(); ++c)
+            if(bankClimbClip.xsomaNodeIndex[c] == rigHipsIdx)
+              hipsCol = c;
+          CHECK(hipsCol != size_t(-1));
+          for(uint32_t f = 0; f < bankClimbClip.timing.numFrames; ++f) {
+            const float u = float(f) / float(std::max<uint32_t>(bankClimbClip.timing.numFrames - 1, 1));
+            bankClimbClip.xsomaSamples[size_t(f) * stride + rootCol].position = {0.f, 0.f, 0.f};
+            bankClimbClip.xsomaSamples[size_t(f) * stride + hipsCol].position = {0.f, 100.f + 80.f * u, 0.f};
+            }
+          XsomaPose xpBankClimb;
+          xpBankClimb.bind(somaRig, humSkel);
+          xpBankClimb.evaluateXsomaClip(*atkSeq, bankClimbClip, 800, true, 100, makeIdentityMat(), 200, nullptr, 0.f, true);
+          xpBankClimb.evaluateXsomaClip(*atkSeq, bankClimbClip, 800, false, 400, makeIdentityMat(), 200, nullptr, 0.f, true);
+          xpBankClimb.flushSkeleton();
+          // Hips world Y stays at frame-0 baseline (100 cm), NOT 0 cm and NOT 180 cm!
+          CHECK(nearF(xpBankClimb.bone(rigHipsIdx).at(3, 1), 100.f, 0.5f));
         }
       }
 

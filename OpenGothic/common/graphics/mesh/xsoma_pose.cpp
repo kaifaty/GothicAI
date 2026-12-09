@@ -541,10 +541,20 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
       clipRootCancelY      = cancelVerticalRootMotion;
       clipRootCancelActive = clipRootCancelXZ || clipRootCancelY;
       } else if(hipsBoneIdx < numBones && keyed[hipsBoneIdx]) {
+      size_t hipsCol = size_t(-1);
+      for(size_t i = 0; i < idSize; ++i) {
+        if(clip.xsomaNodeIndex[i] == hipsBoneIdx) {
+          hipsCol = i;
+          break;
+          }
+        }
+      const auto& p0 = (hipsCol != size_t(-1))
+          ? clip.xsomaSamples[hipsCol].position
+          : bindSamples[hipsBoneIdx].position;
       clipMotionBoneIdx    = hipsBoneIdx;
-      clipMotionOrigX      = d.translate.x;
-      clipMotionOrigY      = d.translate.y;
-      clipMotionOrigZ      = d.translate.z;
+      clipMotionOrigX      = p0.x;
+      clipMotionOrigY      = p0.y;
+      clipMotionOrigZ      = p0.z;
       clipRootCancelXZ     = d.hasMoveTr;
       clipRootCancelY      = cancelVerticalRootMotion;
       clipRootCancelActive = clipRootCancelXZ || clipRootCancelY;
