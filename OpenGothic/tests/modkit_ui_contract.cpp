@@ -2220,6 +2220,14 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
     CHECK(std::fabs(Settings::getF("MOD_DEBT", "rangeVal") - 10.f) < 0.01f);
     SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Left, KeyCodec::Escape, nullptr);
     CHECK(std::fabs(Settings::getF("MOD_DEBT", "rangeVal") - 10.f) < 0.01f);
+    // Preserve exact slider endpoints when range is not evenly divisible by step (e.g. [0, 1] with step 0.03).
+    CHECK(selectById("r2_slider"));
+    st.items[st.curItem].node.step = 0.03f;
+    Settings::setF("SOUND", "soundVolume", 0.99f);
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
+    CHECK(std::fabs(Settings::getF("SOUND", "soundVolume") - 1.0f) < 0.0001f);
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
+    CHECK(std::fabs(Settings::getF("SOUND", "soundVolume") - 1.0f) < 0.0001f);
 
     // #2124 item 2: Options-only ChoiceBox (no '#'/'|' in text) via keyboard Left/Right.
     CHECK(selectById("debt_choice_opts"));

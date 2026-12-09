@@ -1315,6 +1315,24 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     session->tick(50);
   CHECK(!world->statuses().hasStatus(targetNpc, "rpg_game:fear_panic"));
   CHECK(!targetNpc->isFleeing());
+  // Silent flee status (empty vfx/sfx) still assigns flee target from its non-player source NPC
+  {
+    StatusDef silentFlee;
+    silentFlee.id             = "rpg_game:silent_flee";
+    silentFlee.durationMs     = 200;
+    silentFlee.controlFlag    = "flee";
+    silentFlee.controlFlagBit = StatusControlFlag::Flee;
+    world->statuses().registerDef(std::move(silentFlee));
+    Npc* fearSource = world->addNpc(wolfSym, Tempest::Vec3{250.f, 20.f, 50.f});
+    CHECK(fearSource != nullptr);
+    targetNpc->setTarget(player);
+    CHECK(world->statuses().apply(targetNpc, "rpg_game:silent_flee", world->tickCount(), fearSource) ==
+          StatusEffectSystem::ApplyResult::Applied);
+    CHECK(targetNpc->target() == fearSource);
+    world->statuses().remove(targetNpc, "rpg_game:silent_flee", world->tickCount());
+    session->tick(50);
+    CHECK(!targetNpc->isFleeing());
+  }
 
   // #2151 item 2: tx:show_document from item.use hook opens document + TxPlan::commit fails when handler missing
   {

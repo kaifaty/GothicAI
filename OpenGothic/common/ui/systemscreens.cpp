@@ -838,7 +838,13 @@ void execChgOption(State& st, Item& item, int slideDx) {
                            ? item.node.step
                            : (0.03f * (hi - lo));
     float v = Settings::getF(sec, opt);
-    v = modkit::quantizeSliderValue(lo, hi, step, v + float(slideDx) * step);
+    const float next = v + float(slideDx) * step;
+    if(next <= lo)
+      v = lo;
+    else if(next >= hi)
+      v = hi;
+    else
+      v = modkit::quantizeSliderValue(lo, hi, step, next);
     Settings::setF(sec, opt, v);
     } else if(item.node.kind == modkit::UiNodeKind::ChoiceBox) {
     updateItem(item);
