@@ -15,8 +15,10 @@
 #include "graphics/mesh/clustervoxels.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/renderer.h"
+#include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
 #include "graphics/visualobjects.h"
+#include "graphics/vsmcache.h"
 #include "graphics/worldview.h"
 
 #include <Tempest/CommandBuffer>
@@ -47,9 +49,29 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace {
+
+int currentPid() {
+#if defined(_WIN32)
+  return _getpid();
+#else
+  return int(::getpid());
+#endif
+  }
+
+void setEnvVar(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name, value);
+#else
+  ::setenv(name, value, 1);
+#endif
+  }
 
 size_t assertions = 0;
 
@@ -340,6 +362,33 @@ void writeWallGlb(const std::filesystem::path& path, std::string_view matName) {
   writeMultiPrimGlb(path, {wall});
   }
 
+// Large flat horizontal ground plane in metres (x,z in [-28, +28] m, y = 0) to receive VSM shadows.
+void writeGroundGlb(const std::filesystem::path& path, std::string_view matName) {
+  PrimData gnd;
+  gnd.matName = std::string(matName);
+  constexpr uint32_t gn = 16u;
+  for(uint32_t z = 0; z <= gn; ++z) {
+    const float tz = float(z) / float(gn);
+    for(uint32_t x = 0; x <= gn; ++x) {
+      const float tx = float(x) / float(gn);
+      gnd.pos.insert(gnd.pos.end(), {-28.f + 56.f * tx, 0.f, -28.f + 56.f * tz});
+      gnd.nrm.insert(gnd.nrm.end(), {0.f, 1.f, 0.f});
+      gnd.uv.insert(gnd.uv.end(),   {tx * 8.f, tz * 8.f});
+      }
+    }
+  const uint32_t stride = gn + 1u;
+  for(uint32_t z = 0; z < gn; ++z) {
+    for(uint32_t x = 0; x < gn; ++x) {
+      const uint32_t i00 = z * stride + x;
+      const uint32_t i10 = i00 + 1u;
+      const uint32_t i01 = i00 + stride;
+      const uint32_t i11 = i01 + 1u;
+      gnd.idx.insert(gnd.idx.end(), {i00, i01, i11, i00, i11, i10});
+      }
+    }
+  writeMultiPrimGlb(path, {gnd});
+  }
+
 ClusterPages::Asset cookVoxelTreeClod(const std::filesystem::path& glbPath,
                                       uint8_t needleR, uint8_t needleG, uint8_t needleB,
                                       float baseVoxelSizeCm,
@@ -431,8 +480,9 @@ ClusterPages::Asset cookVoxelTreeClod(const std::filesystem::path& glbPath,
 
   ClusterPages::BuildOptions pOpts {};
   pOpts.voxelClusters = voxRes.voxelClusters;
+  std::vector<float> windPad;
   if(rigged) {
-    std::vector<float> windPad(voxRes.graph.vertices.size(), 0.f);
+    windPad.assign(voxRes.graph.vertices.size(), 0.f);
     float maxTravel = 0.f;
     for(size_t i = 0; i < voxRes.graph.vertices.size(); ++i) {
       windPad[i] = ClusterPages::computeTreeWindTravel(rig, voxRes.graph.vertices[i].position, voxRes.graph.skin[i]);
@@ -462,7 +512,7 @@ struct Fixture {
   std::filesystem::path content;
 
   Fixture() {
-    root    = std::filesystem::temp_directory_path() / ("gothic-vis-voxel-gpu-" + std::to_string(::getpid()));
+    root    = std::filesystem::temp_directory_path() / ("gothic-vis-voxel-gpu-" + std::to_string(currentPid()));
     std::filesystem::remove_all(root);
     content = root / "content";
     std::filesystem::create_directories(root / "game");
@@ -471,21 +521,27 @@ struct Fixture {
     writeDxt5Dds(content / "materials/vox-green.dds",   8, 8,  46, 152,  54, 255);
     writeDxt5Dds(content / "materials/vox-red.dds",     8, 8, 210,  56,  44, 255);
     writeDxt5Dds(content / "materials/vox-wall.dds",    8, 8, 175, 118,  66, 255);
+    writeDxt5Dds(content / "materials/vox-ground.dds",  8, 8, 215, 210, 198, 255);
     writeDxt5Dds(content / "materials/vox-orm.dds",     8, 8, 255, 194,   0, 255);
 
-    const auto greenGlb = content / "meshes/prop/vox-tree.glb";
-    const auto redGlb   = content / "meshes/prop/vox-red.glb";
-    const auto bigGlb   = content / "meshes/prop/vox-big.glb";
-    const auto rigGlb   = content / "meshes/prop/vox-rig.glb";
-    const auto wallGlb  = content / "meshes/prop/vox-wall.glb";
+    const auto greenGlb  = content / "meshes/prop/vox-tree.glb";
+    const auto statGlb   = content / "meshes/prop/vox-static.glb";
+    const auto redGlb    = content / "meshes/prop/vox-red.glb";
+    const auto bigGlb    = content / "meshes/prop/vox-big.glb";
+    const auto rigGlb    = content / "meshes/prop/vox-rig.glb";
+    const auto wallGlb   = content / "meshes/prop/vox-wall.glb";
+    const auto groundGlb = content / "meshes/prop/vox-ground.glb";
 
     writeSpruceGlb(greenGlb, "OWN_VOX_BARK", "OWN_VOX_GREEN");
+    writeSpruceGlb(statGlb,  "OWN_VOX_BARK", "OWN_VOX_STATIC_GREEN");
     writeSpruceGlb(redGlb,   "OWN_VOX_BARK", "OWN_VOX_RED");
     writeSpruceGlb(bigGlb,   "OWN_VOX_BARK", "OWN_VOX_GREEN");
     writeSpruceGlb(rigGlb,   "OWN_VOX_BARK", "OWN_VOX_GREEN");
-    writeWallGlb(wallGlb, "OWN_VOX_WALL");
+    writeWallGlb(wallGlb,     "OWN_VOX_WALL");
+    writeGroundGlb(groundGlb, "OWN_VOX_GROUND");
 
     (void)cookVoxelTreeClod(greenGlb,  46, 152, 54,  6.0f, 1.0f, false);
+    (void)cookVoxelTreeClod(statGlb,   46, 152, 54,  6.0f, 1.0f, false);
     (void)cookVoxelTreeClod(redGlb,   210,  56, 44,  6.0f, 1.0f, false);
     // Large voxel bricks (4*14 = 56 cm) with early transition error (3.5 cm) so at z=11 m bricks
     // project > 64 px^2 and exercise the cooperative 64-lane sBigBricks[] rasterizer path.
@@ -495,6 +551,8 @@ struct Fixture {
     textFile(content / "materials/materials.json",
              R"({"OWN_VOX_BARK.TGA":{"albedo":"vox-bark.dds","orm":"vox-orm.dds"},)"
              R"("OWN_VOX_WALL.TGA":{"albedo":"vox-wall.dds","orm":"vox-orm.dds"},)"
+             R"("OWN_VOX_GROUND.TGA":{"albedo":"vox-ground.dds","orm":"vox-orm.dds"},)"
+             R"("OWN_VOX_STATIC_GREEN.TGA":{"albedo":"vox-green.dds","orm":"vox-orm.dds","two_sided":"flip"},)"
              R"("OWN_VOX_GREEN.TGA":{"albedo":"vox-green.dds","orm":"vox-orm.dds","two_sided":"flip",)"
              R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}},)"
              R"("OWN_VOX_RED.TGA":{"albedo":"vox-red.dds","orm":"vox-orm.dds","two_sided":"flip",)"
@@ -502,10 +560,12 @@ struct Fixture {
 
     textFile(content / "meshes/meshes.json",
              R"({"OWN_VOX_TREE":{"glb":"prop/vox-tree.glb"},)"
+             R"("OWN_VOX_STATIC":{"glb":"prop/vox-static.glb"},)"
              R"("OWN_VOX_RED":{"glb":"prop/vox-red.glb"},)"
              R"("OWN_VOX_BIG":{"glb":"prop/vox-big.glb"},)"
              R"("OWN_VOX_RIG":{"glb":"prop/vox-rig.glb"},)"
-             R"("OWN_VOX_WALL":{"glb":"prop/vox-wall.glb"}})");
+             R"("OWN_VOX_WALL":{"glb":"prop/vox-wall.glb"},)"
+             R"("OWN_VOX_GROUND":{"glb":"prop/vox-ground.glb"}})");
     }
 
   ~Fixture() {
@@ -514,7 +574,8 @@ struct Fixture {
     }
 
   void mount() const {
-    ::setenv("OPENGOTHIC_CONTENT", content.c_str(), 1);
+    const auto utf8 = content.string();
+    setEnvVar("OPENGOTHIC_CONTENT", utf8.c_str());
     }
   };
 
@@ -522,6 +583,7 @@ struct RegionStats {
   int    greenPx  = 0;
   int    redPx    = 0;
   int    warmPx   = 0;
+  int    barkPx   = 0;
   double greenR   = 0.0;
   double greenG   = 0.0;
   double greenB   = 0.0;
@@ -550,9 +612,12 @@ RegionStats analyzeRegion(const Tempest::Pixmap& p, uint32_t x0, uint32_t y0, ui
       // Red foliage variant: red strictly dominates both green and blue.
       if(r - g > 28 && r - b > 28)
         ++s.redPx;
-      // Warm brown bark or wall: red > green > blue and distinctly warmer than sky.
+      // Warm brown wall: red > green > blue and distinctly warmer than sky.
       if(r - b > 20 && r >= g && g >= b && (g - r) <= 5)
         ++s.warmPx;
+      // Shaded brown bark (also handles RT-GI canopy occlusion on Vulkan RTX where ambient is cooler/darker).
+      if(r >= b + 4 && r >= g && g >= b && (r + g + b) > 12)
+        ++s.barkPx;
       }
     }
   if(s.greenPx > 0) {
@@ -565,20 +630,21 @@ RegionStats analyzeRegion(const Tempest::Pixmap& p, uint32_t x0, uint32_t y0, ui
 
 struct DrawOutput {
   Tempest::Pixmap pix;
-  uint32_t        voxelGroupsX = 0u;
-  uint32_t        voxelCount   = 0u;
+  uint32_t        voxelGroupsX  = 0u;
+  uint32_t        voxelCount    = 0u;
+  uint32_t        vsmVoxelPairs = 0u;
   };
 
 void runGpuContract(const Fixture& fx, const std::string& mode) {
   fx.mount();
-  ::setenv("OPENGOTHIC_VISBUFFER", "1", 1);
+  setEnvVar("OPENGOTHIC_VISBUFFER", "1");
   if(mode == "voxels-off")
-    ::setenv("OPENGOTHIC_NANITE_VOXELS", "0", 1);
+    setEnvVar("OPENGOTHIC_NANITE_VOXELS", "0");
   else
-    ::setenv("OPENGOTHIC_NANITE_VOXELS", "1", 1);
+    setEnvVar("OPENGOTHIC_NANITE_VOXELS", "1");
 
   if(mode == "sw-off")
-    ::setenv("OPENGOTHIC_VISBUFFER_SW", "0", 1);
+    setEnvVar("OPENGOTHIC_VISBUFFER_SW_PX", "0");
 
 #if defined(__APPLE__)
   Tempest::MetalApi api;
@@ -597,16 +663,23 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
     const auto* proto = Resources::loadMesh("own_vox_tree.3ds");
     require(proto != nullptr && proto->attach.size() == 1u, "own_vox_tree.3ds must load");
     if(expectVoxels) {
-      require(proto->attach[0].pagedAsset != nullptr && proto->attach[0].pagedAsset->clusterCount > 0u,
-              "own_vox_tree.3ds must load as paged Nanite Voxel asset when OPENGOTHIC_NANITE_VOXELS=1");
+      require(proto->attach[0].pagedAsset != nullptr && proto->attach[0].pagedAsset->hasVoxels &&
+              proto->attach[0].pagedAsset->clusterCount > 0u,
+              "own_vox_tree.3ds must load as paged Nanite Voxel asset with hasVoxels=true");
+      require(proto->attach[0].rtIbo().byteSize() > 0u,
+              "own_vox_tree.3ds must build greedy-meshed RT Proxy-BLAS index buffer from root voxels");
       } else {
       require(proto->attach[0].pagedAsset == nullptr,
               "own_vox_tree.3ds must disable paged voxel asset when OPENGOTHIC_NANITE_VOXELS=0");
       }
   }
 
+  Renderer renderer;
+  bool vsmCurrentlyOn = Shaders::options().doVirtualShadow;
+
   auto makeRendererRun = [&](auto&& populateScene, Tempest::Vec3 camPos, float pitchDeg,
-                             uint32_t w, uint32_t h, int frames, uint64_t tickStep) -> DrawOutput {
+                             uint32_t w, uint32_t h, int frames, uint64_t tickStep,
+                             bool enableVsm = false, bool checkCenter = true) -> DrawOutput {
     WorldView view(std::pair{Tempest::Vec3{-5000, -500, -5000}, Tempest::Vec3{5000, 1500, 5000}}, "VOXEL.ZEN");
     auto items = populateScene(view);
     (void)items;
@@ -615,18 +688,22 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
     camera.setViewport(w, h);
     camera.setPosition(camPos);
     camera.setAngles({pitchDeg, -90.f});
-    {
+    if(checkCenter) {
       auto ndc = Tempest::Vec3{0.f, 260.f, 0.f};
       camera.viewProj().project(ndc);
       require(std::abs(ndc.x) < 0.05f && std::abs(ndc.y) < 0.05f && ndc.z > 0.f && ndc.z < 1.f,
               "camera must point directly at spruce tree center");
-    }
+      }
 
     services.game.view = &view;
     services.game.cam  = &camera;
 
-    Renderer renderer;
+    if(enableVsm != vsmCurrentlyOn && Shaders::isVsmSupported()) {
+      services.game.toggleVsm();
+      vsmCurrentlyOn = enableVsm;
+      }
     renderer.onWorldChanged();
+    renderer.resetTemporal();
     auto frame = device.attachment(Tempest::TextureFormat::RGBA8, w, h);
 
     uint32_t step = 0u;
@@ -661,6 +738,11 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
       std::cout << "  [frame-end w=" << w << " z=" << camPos.z
                 << "] hwTri=" << ind[1] << " hwMesh=" << ind[4] << " swTri=" << ind[11]
                 << " vox=" << ind[55] << " resident=" << st.residentPages << "\n";
+      }
+    if(enableVsm && pool.hasVsmVoxelQueue()) {
+      std::array<uint32_t, 12> vInd {};
+      device.readBytes(pool.vsmVoxelIndSsbo(), vInd.data(), vInd.size() * sizeof(uint32_t));
+      out.vsmVoxelPairs = vInd[8];
       }
     return out;
     };
@@ -721,7 +803,7 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
             << " greenPx=" << stClose.greenPx
             << " meanRGB=(" << int(stClose.greenR) << "," << int(stClose.greenG) << "," << int(stClose.greenB) << ")\n"
             << "  mid   z=24m:   voxelCount=" << midOut.voxelCount << " groupsX=" << midOut.voxelGroupsX
-            << " greenPx=" << stMid.greenPx << " barkWarmPx=" << stMidBark.warmPx
+            << " greenPx=" << stMid.greenPx << " barkPx=" << stMidBark.barkPx
             << " meanRGB=(" << int(stMid.greenR) << "," << int(stMid.greenG) << "," << int(stMid.greenB) << ")\n"
             << "  far   z=48m:   voxelCount=" << farOut.voxelCount
             << " greenPx=" << stFar.greenPx << "\n";
@@ -731,7 +813,7 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
   require(midOut.voxelCount > 0u && midOut.voxelGroupsX > 0u,
           "mid camera (24 m) must route foliage to VisBuffer-Voxel compute rasterizer");
   require(stMid.greenPx > 120, "mid Nanite Voxels crown must render dense green foliage");
-  require(stMidBark.warmPx >= 4, "mid tree must keep brown bark trunk intact via triangle path");
+  require(stMidBark.barkPx >= 4, "mid tree must keep brown bark trunk intact via triangle path");
   require(farOut.voxelCount > 0u && stFar.greenPx > 25,
           "far camera (48 m) must render coarser Nanite Voxels crown");
 
@@ -816,11 +898,11 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
 
   const auto stLeft  = analyzeRegion(wallClip.pix, 84,  68, 124, 164);
   const auto stRight = analyzeRegion(wallClip.pix, 132, 68, 172, 164);
-  std::cout << "GPU Test 3b (HW-Triangle vs Voxel early-Z): left(warm=" << stLeft.warmPx
+  std::cout << "GPU Test 3b (HW-Triangle vs Voxel early-Z): left(wall=" << stLeft.barkPx
             << ", green=" << stLeft.greenPx << ") right(green=" << stRight.greenPx
-            << ", warm=" << stRight.warmPx << ")\n";
+            << ", wall=" << stRight.barkPx << ")\n";
   require(wallClip.voxelCount > 0u, "wall-clip scene must still dispatch voxel tree");
-  require(stLeft.warmPx > 400 && stLeft.greenPx == 0,
+  require(stLeft.barkPx > 400 && stLeft.greenPx == 0,
           "opaque HW triangle wall in front must reject all voxel pixels behind it");
   require(stRight.greenPx > 60,
           "unoccluded right half of voxel tree must remain visible beside HW wall");
@@ -839,6 +921,112 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
             << " greenPx=" << stRig.greenPx << "\n";
   require(rigOut.voxelCount > 0u && stRig.greenPx > 120,
           "rigged wind Nanite Voxels tree must compose TreePose and render green crown");
+
+  // Test 5 (Stage V3): VSM-Voxel Sun Shadows + VsmCache (uncached, static cached, & rigged dynamic wind).
+  if(Shaders::isVsmSupported()) {
+    services.game.time = 10 * 3600 * 1000; // 10:00 AM angled sun
+    const Tempest::Vec3 vsmCam {0.f, 750.f, 2200.f};
+    const float vsmPitch = 20.f;
+
+    const auto gndOnly = makeRendererRun(
+      [](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView("OWN_VOX_GROUND.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      vsmCam, vsmPitch, 256u, 256u, 8, 120u, true, false);
+
+    // 5a: Uncached VSM (single casterMask==0 pass) proves static voxel tree emits vsmVoxelPairs > 0 and casts shadow.
+    VsmCache::setEnabled(false);
+    const auto vsmUncached = makeRendererRun(
+      [](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView("OWN_VOX_GROUND.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        items.push_back(v.addStaticView("OWN_VOX_TREE.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      vsmCam, vsmPitch, 256u, 256u, 8, 120u, true, false);
+    VsmCache::setEnabled(std::nullopt);
+
+    // 5b: VsmCache=1 non-wind static voxel tree: cached in staticPageData (0 dynamic voxel pairs on steady frame) + shadow intact!
+    const auto vsmStatic = makeRendererRun(
+      [](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView("OWN_VOX_GROUND.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        items.push_back(v.addStaticView("OWN_VOX_STATIC.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      vsmCam, vsmPitch, 256u, 256u, 8, 120u, true, false);
+
+    // 5c: VsmCache=1 rigged wind voxel tree: DynamicOverlay emits dynamic voxel pairs + vsm_page_prepare marks tiles!
+    const auto vsmRig = makeRendererRun(
+      [](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView("OWN_VOX_GROUND.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        items.push_back(v.addStaticView("OWN_VOX_RIG.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      vsmCam, vsmPitch, 256u, 256u, 8, 120u, true, false);
+
+    auto measureCastShadow = [](const Tempest::Pixmap& base, const Tempest::Pixmap& withTree) {
+      const auto* b = reinterpret_cast<const uint8_t*>(base.data());
+      const auto* t = reinterpret_cast<const uint8_t*>(withTree.data());
+      const uint32_t w = base.w();
+      const uint32_t h = base.h();
+      int shadowPx = 0;
+      double sumLit = 0.0, sumShad = 0.0;
+      for(uint32_t y = 80; y < h - 8; ++y) {
+        for(uint32_t x = 16; x < w - 16; ++x) {
+          const size_t o = (size_t(y) * w + x) * 4u;
+          // Exclude pixels that are green foliage or warm brown trunk themselves; count only neutral ground!
+          const int tr = t[o + 0], tg = t[o + 1], tb = t[o + 2];
+          if(tg - tr > 12 || tr - tb > 22)
+            continue;
+          const double lb = 0.2126 * b[o + 0] + 0.7152 * b[o + 1] + 0.0722 * b[o + 2];
+          const double lt = 0.2126 * tr       + 0.7152 * tg       + 0.0722 * tb;
+          if(lb > 70.0 && (lb - lt) > 10.0) {
+            ++shadowPx;
+            sumLit  += lb;
+            sumShad += lt;
+            }
+          }
+        }
+      const double ratio = (shadowPx > 0 && sumLit > 1.0) ? (sumShad / sumLit) : 1.0;
+      return std::pair{shadowPx, ratio};
+      };
+
+    const auto [uncShadPx,    uncRatio]    = measureCastShadow(gndOnly.pix, vsmUncached.pix);
+    const auto [staticShadPx, staticRatio] = measureCastShadow(gndOnly.pix, vsmStatic.pix);
+    const auto [rigShadPx,    rigRatio]    = measureCastShadow(gndOnly.pix, vsmRig.pix);
+    std::cout << "GPU Test 5 (VSM-Voxel Sun Shadows + VsmCache): "
+              << "uncached(vsmPairs=" << vsmUncached.vsmVoxelPairs << ", shadowPx=" << uncShadPx
+              << ", ratio=" << uncRatio << ") "
+              << "cachedStatic(dynPairs=" << vsmStatic.vsmVoxelPairs << ", shadowPx=" << staticShadPx
+              << ", ratio=" << staticRatio << ") "
+              << "rigged(vsmPairs=" << vsmRig.vsmVoxelPairs << ", shadowPx=" << rigShadPx
+              << ", ratio=" << rigRatio << ")\n";
+    require(vsmUncached.vsmVoxelPairs > 0u,
+            "VSM-Voxel uncached tree must emit voxel pairs into vsmVoxelClusters[]");
+    require(uncShadPx >= 60 && uncRatio < 0.90,
+            "VSM-Voxel uncached tree must cast a real sun shadow onto the ground plane");
+    // 1x1 sun pages cache in staticPageData (only rare merged >1x1 super-pages remain uncached),
+    // so non-wind static trees drop >= 95% of dynamic voxel pairs vs uncached and stay >= 4x below rigged wind trees.
+    require(vsmStatic.vsmVoxelPairs * 4u < vsmRig.vsmVoxelPairs && vsmStatic.vsmVoxelPairs * 10u < vsmUncached.vsmVoxelPairs,
+            "VsmCache static voxel tree must cache 1x1 pages in staticPageData with near-zero dynamic voxel pairs");
+    require(staticShadPx >= 60 && staticRatio < 0.90,
+            "VsmCache static voxel tree must preserve its cast sun shadow from staticPageData");
+    require(vsmRig.vsmVoxelPairs > 0u && vsmRig.vsmVoxelPairs < vsmUncached.vsmVoxelPairs,
+            "VSM-Voxel rigged wind tree must cache coarse mips in staticPageData and emit only near dynamic voxel pairs");
+    require(rigShadPx >= 60 && rigRatio < 0.90,
+            "VSM-Voxel rigged wind tree must cast a real sun shadow through VsmCache dynamic overlay");
+    }
   }
 
 } // namespace

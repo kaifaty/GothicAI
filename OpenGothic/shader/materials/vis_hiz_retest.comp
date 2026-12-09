@@ -183,7 +183,7 @@ void main() {
                                 (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
     const uint cFlags = (pageWords[clWord + 10u] >> 28u) & 0xFu;
     if((cFlags & 8u) != 0u) {
-      if((push.flags & 4096u) != 0u) {
+      if((push.flags & 65536u) != 0u) {
         const uint voxIdx = atomicAdd(visDrawIndirectP2[55], 1u);
         visIndexLists[visCap * 7u + voxIdx] = visSlot;
         atomicMax(visDrawIndirectP2[52], min(voxIdx + 1u, push.maxGroupsX));

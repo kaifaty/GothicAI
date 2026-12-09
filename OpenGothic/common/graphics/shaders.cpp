@@ -638,6 +638,22 @@ void Shaders::compileShaders() noexcept {
         vsmDispRasterMeshMp4 = device.pipeline(dstate, Shader(), mp4s, fs);
         }
     }
+    {
+      RenderState vstate;
+      vstate.setCullFaceMode(RenderState::CullMode::NoCull);
+      vstate.setZTestMode(RenderState::ZTestMode::Greater);
+      vstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_voxel_raster.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_voxel_raster.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      vsmVoxelRaster = device.pipeline(Triangles, vstate, vs, fs);
+      if(opts.doMeshShading) {
+        sh      = GothicShader::get("vsm_voxel_raster.mesh.sprv");
+        auto ms = device.shader(sh.data, sh.len);
+        vsmVoxelRasterMesh = device.pipeline(vstate, Shader(), ms, fs);
+        }
+    }
 
     vsmDirectLight     = postEffect(string_frm("direct_light_vsm", materialMaps), RenderState::ZTestMode::NoEqual);
     if(!opts.doMaterialMaps)

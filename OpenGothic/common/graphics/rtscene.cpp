@@ -1,5 +1,7 @@
 #include "rtscene.h"
 
+#include "clusterpagepool.h"
+
 #include <Tempest/Log>
 
 #include <algorithm>
@@ -339,24 +341,28 @@ void RtScene::writeSlot(uint32_t slot, RtInstance ix, Material::AlphaFunc alpha,
 
 void RtScene::setSlot(uint32_t slot, const Matrix4x4& pos, const AccelerationStructure& blas,
                       const Material& mat, const StaticMesh& mesh, size_t firstIndex, size_t iboLength, bool visible) {
+  const bool opaqueVoxelProxy = (mat.alpha == Material::AlphaTest) &&
+                                (mesh.pagedAsset != nullptr && mesh.pagedAsset->hasVoxels);
+  const auto rtAlpha = opaqueVoxelProxy ? Material::Solid : mat.alpha;
+
   RtInstance ix;
   ix.mat   = pos;
   ix.blas  = &blas;
-  ix.flags = instanceFlags(mat.isWaterfallBody() ? Material::Solid : mat.alpha, mat.twoSided);
+  ix.flags = instanceFlags(mat.isWaterfallBody() ? Material::Solid : rtAlpha, mat.twoSided);
 
   if(!visible)
     ix.mask = 0;
-  else if(mat.alpha==Material::Solid)
+  else if(rtAlpha==Material::Solid)
     ix.mask = CullMask::CM_Opaque;
-  else if(mat.alpha==Material::AlphaTest || mat.isWaterfallBody())
+  else if(rtAlpha==Material::AlphaTest || mat.isWaterfallBody())
     ix.mask = CullMask::CM_Transparent;
-  else if(mat.alpha==Material::Water)
+  else if(rtAlpha==Material::Water)
     ix.mask = CullMask::CM_Water;
   else
     ix.mask = CullMask::CM_Unknown;
 
   const Geometry geom = {mat.tex, &mesh.vboBuffer(), &mesh.rtIbo(), mesh.rtFirstIndex(firstIndex), iboLength};
-  writeSlot(slot, ix, mat.alpha, mat.twoSided, &geom, 1);
+  writeSlot(slot, ix, rtAlpha, mat.twoSided, &geom, 1);
   }
 
 void RtScene::setLandscapeSlot(uint32_t slot, const AccelerationStructure& blas, Material::AlphaFunc alpha,

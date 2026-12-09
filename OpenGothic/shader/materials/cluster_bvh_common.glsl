@@ -50,7 +50,7 @@ layout(push_constant, std430) uniform UboPush {
   float lodPx;
   float lodProjection;
   float lodHeight;
-  uint  flags;       // bit0=emitFeedback (VSM: emit), bit1=lodDebug, bit2=useHistory, bit3=mainOrHiZ, bit4=ordered, bit6=routeVis, bit7=routeSw
+  uint  flags;       // bit0=emitFeedback (VSM: emit), bit1=lodDebug, bit2=useHistory, bit3=mainOrHiZ, bit4=ordered, bit5=vsmDirectEmit, bit6=routeVis, bit7=routeSw, bit8=skipVis, bit9=visOnly, bit10=prevHiZ, bit11=disp, bits12..13=vsmCasterMask, bit14=hideStatic, bit15=hideLandscape, bit16=routeVoxels
   uint  instOffset;  // first index in ownerInstIds[] for this owner/chunk
   uint  pairCap;     // VSM pair cap (unused outside VSM)
   vec4  lodCamera;
