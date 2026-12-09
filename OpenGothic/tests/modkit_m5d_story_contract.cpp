@@ -1038,7 +1038,17 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         "op": "set",
         "field": "actions",
         "value": [
-          { "kind": "set_flag", "target": "stock_exit_action_ran", "value": 1 }
+          { "kind": "set_flag", "target": "stock_exit_action_ran", "value": 1 },
+          { "kind": "give_xp",  "value": 600 }
+        ]
+      },
+      {
+        "domain": "dialogs",
+        "target": "base_gothic:dia_bennet_wannasmithore",
+        "op": "set",
+        "field": "actions",
+        "value": [
+          { "kind": "set_flag", "target": "bennet_ore_action_ran", "value": 1 }
         ]
       }
     ]
@@ -1233,13 +1243,47 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_final_status_success") == 1);
 
         // #2173 item 1: Pass 2 top-level actions patched onto stock dialog base_gothic:dia_bosper_exit execute in GameScript::exec
+        // AND declarative give_xp=600 syncs exp_next=1500 so subsequent stock B_GIVEPLAYERXP(100) does not double level-up
         auto stockExitIt = std::find_if(normAfter.begin(), normAfter.end(), [&](const DlgChoice& c) {
           return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
           });
         CHECK(stockExitIt != normAfter.end());
         if(stockExitIt != normAfter.end()) {
+          hero->handle().level    = 0;
+          hero->handle().exp      = 0;
+          hero->handle().exp_next = 500;
           session->dialogExec(*stockExitIt, *hero, *bosper);
           CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_exit_action_ran") == 1);
+          CHECK(hero->level() == 1);
+          CHECK(hero->handle().exp == 600);
+          CHECK(hero->handle().exp_next == 1500);
+          CHECK(gs->callStoryFunction("B_GIVEPLAYERXP", hero, hero, {int32_t(100)}).ok);
+          CHECK(hero->level() == 1);
+          CHECK(hero->handle().exp == 700);
+          CHECK(hero->handle().exp_next == 1500);
+          }
+
+        // #2173 Bennet native dialog path also runs Pass 2 patched top-level actions
+        const auto bennetOpt = reg.runtimeIdOfNpc("base_gothic:sld_809_bennet");
+        Npc* bennet = bennetOpt ? world->findNpcByInstance(*bennetOpt, 0) : nullptr;
+        CHECK(bennet != nullptr);
+        if(bennet != nullptr) {
+          const auto savedGuild = hero->handle().guild;
+          hero->handle().guild = GIL_DJG;
+          gs->setGlobalIntSymbol("KAPITEL", 3);
+          gs->setGlobalIntSymbol("PLAYER_TALENT_SMITH", 1);
+          gs->setGlobalIntSymbol("MIS_RESCUEBENNET", 2);
+          auto bennetChoices = rules->dialogChoices(hero->handlePtr(), bennet->handlePtr(), {}, false);
+          auto smithOreIt = std::find_if(bennetChoices.begin(), bennetChoices.end(), [&](const DlgChoice& c) {
+            return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BENNET_WANNASMITHORE";
+            });
+          CHECK(smithOreIt != bennetChoices.end());
+          if(smithOreIt != bennetChoices.end()) {
+            session->dialogExec(*smithOreIt, *hero, *bennet);
+            CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bennet_ore_action_ran") == 1);
+            }
+          hero->handle().guild = savedGuild;
+          gs->setGlobalIntSymbol("KAPITEL", 2);
           }
         }
 

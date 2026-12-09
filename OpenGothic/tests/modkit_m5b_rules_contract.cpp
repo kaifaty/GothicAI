@@ -691,6 +691,21 @@ void testPartA1DeclarativeRulesFactionsGuildsAndPatches(const fs::path& tmpRoot)
       CHECK(gt.attitudes()[20 * gc + 2] == ATT_HOSTILE);
       CHECK(gt.attitudes()[1  * gc + 2] == ATT_FRIENDLY);
 
+      // Mod attitudes patch targeting 20->1 overrides base monster_attitudes (20->humanSep=hostile) when replayed
+      CHECK(reg.applyPatchesJson("att_mod_override", R"JSON({
+        "patches": [
+          { "domain": "guilds", "target": "attitudes", "op": "set", "field": "20->1", "value": "friendly" }
+        ]
+      })JSON", warns, err));
+      gt.rebuild(&reg.guildRules(), &reg.modAttitudeOverrides());
+      CHECK(gt.attitudes()[20 * gc + 1] == ATT_FRIENDLY);
+      CHECK(gt.attitudes()[20 * gc + 2] == ATT_HOSTILE);
+      CHECK(reg.applyPatchesJson("att_mod_override_rm", R"JSON({
+        "patches": [
+          { "domain": "guilds", "target": "attitudes", "op": "array_remove", "field": "20->1", "value": "friendly" }
+        ]
+      })JSON", warns, err));
+
       // #2163 item 3: array_remove deletes matching pair from attitudes/monster_attitudes and modAttitudeOverrides
       CHECK(reg.applyPatchesJson("att_mod_add", R"JSON({
         "patches": [

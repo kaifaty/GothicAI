@@ -735,7 +735,8 @@ void RpgGuildTable::initStandaloneDefaults() {
   factions.assign(count, {});
   }
 
-void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
+void RpgGuildTable::rebuild(const GuildRulesConfig* cfg,
+                            const std::vector<GuildAttitudeOverride>* modOverrides) {
   if(cfg == nullptr ||
      (cfg->config.guildCount <= 0 && cfg->guilds.empty() && cfg->attitudes.empty() && cfg->monsterAttitudes.empty())) {
     initStandaloneDefaults();
@@ -846,6 +847,19 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
     };
   for(const auto& e : cfg->monsterAttitudes)
     applyMonsterAtt(e.from, e.to, parseAttitudeName(e.attitude, defaultAttitudeVal));
+
+  // Replay explicit mod attitude patches last so mod overrides to `attitudes` win over
+  // base `monster_attitudes` (matching GameScript::initNpc precedence).
+  if(modOverrides != nullptr) {
+    for(const auto& ov : *modOverrides) {
+      const int32_t att = parseAttitudeName(ov.attitude, defaultAttitudeVal);
+      if(ov.monsterTable) {
+        applyMonsterAtt(ov.from, ov.to, att);
+        } else if(ov.from >= 0 && ov.to >= 0 && size_t(ov.from) < count && size_t(ov.to) < count) {
+        attitudeMatrix[size_t(ov.from) * count + size_t(ov.to)] = att;
+        }
+      }
+    }
   }
 
 Attitude RpgGuildTable::guildAttitude(const Npc& p0, const Npc& p1, bool nonHostile) const {

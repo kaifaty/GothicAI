@@ -150,7 +150,9 @@ void ModGameRules::initDefaults() {
 
 void ModGameRules::setContentRegistry(const ContentRegistry* reg) {
   registry = reg;
-  guildTable.rebuild((registry != nullptr && registry->hasGuildRules()) ? &registry->guildRules() : nullptr);
+  guildTable.rebuild(
+      (registry != nullptr && registry->hasGuildRules()) ? &registry->guildRules() : nullptr,
+      registry != nullptr ? &registry->modAttitudeOverrides() : nullptr);
   routineTable.rebuild(registry, {}, true);
   storyRuntime.setRegistry(registry);
   if(registry != nullptr && !registry->perceptionRanges().empty()) {

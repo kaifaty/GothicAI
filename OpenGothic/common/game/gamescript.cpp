@@ -1120,6 +1120,33 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
     }
   auto& pl = player.handle();
 
+  auto runPatchedStockActions = [&]() {
+    if(info.information != int(dlg.scriptFn))
+      return;
+    if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
+      const auto symName = storyDialogName(info.symbol_index());
+      std::string canonId = "base_gothic:";
+      canonId.reserve(canonId.size() + symName.size());
+      for(char c : symName)
+        canonId.push_back(GothicText::asciiLower(c));
+      const auto& reg = owner.contentRegistry();
+      if(const auto* dlgDef = reg.findDialog(canonId); dlgDef != nullptr && !dlgDef->actions.empty()) {
+        modkit::RealWorldAdapter adapter(world());
+        configureAdapter(adapter);
+        const auto ar = modkit::RpgStoryRuntime::executeActions(
+          dlgDef->actions, &reg, mh->stateStore(), adapter, player.entityId(), npc.entityId(), dlgDef->ownerMod,
+          [mh, &adapter](int32_t nextCh) { mh->advanceStoryChapter(adapter, nextCh); },
+          [&adapter](std::string_view trigFn) { adapter.fireTrigger(trigFn); },
+          [mh, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
+            mh->dispatchQuestChanged(adapter, q, entry);
+            },
+          [mh, &adapter](modkit::EntityId ent, int32_t) { mh->checkLevelUp(adapter, ent); });
+        execOut.openTrade |= ar.openTrade;
+        execOut.endDialog |= ar.endDialog;
+        }
+      }
+    };
+
   if(const auto* bennet = bennetOreDialog(info); bennet!=nullptr && dlg.scriptFn==uint32_t(info.information)) {
     if(npc.instanceSymbol()!=size_t(info.npc) || &player==&npc)
       return execOut;
@@ -1139,6 +1166,7 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
         return execOut;
         }
       }
+    runPatchedStockActions();
     Gothic::inst().onDialogChosen(dlg,player,npc);
     return execOut;
     }
@@ -1163,30 +1191,7 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
       }
     }
   dialogFunction(dlg.scriptFn);
-  if(info.information == int(dlg.scriptFn)) {
-    if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
-      const auto symName = storyDialogName(info.symbol_index());
-      std::string canonId = "base_gothic:";
-      canonId.reserve(canonId.size() + symName.size());
-      for(char c : symName)
-        canonId.push_back(GothicText::asciiLower(c));
-      const auto& reg = owner.contentRegistry();
-      if(const auto* dlgDef = reg.findDialog(canonId); dlgDef != nullptr && !dlgDef->actions.empty()) {
-        modkit::RealWorldAdapter adapter(world());
-        configureAdapter(adapter);
-        const auto ar = modkit::RpgStoryRuntime::executeActions(
-          dlgDef->actions, &reg, mh->stateStore(), adapter, player.entityId(), npc.entityId(), dlgDef->ownerMod,
-          [mh, &adapter](int32_t nextCh) { mh->advanceStoryChapter(adapter, nextCh); },
-          [&adapter](std::string_view trigFn) { adapter.fireTrigger(trigFn); },
-          [mh, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
-            mh->dispatchQuestChanged(adapter, q, entry);
-            },
-          [mh, &adapter](modkit::EntityId ent, int32_t) { mh->checkLevelUp(adapter, ent); });
-        execOut.openTrade |= ar.openTrade;
-        execOut.endDialog |= ar.endDialog;
-        }
-      }
-    }
+  runPatchedStockActions();
   Gothic::inst().onDialogChosen(dlg,player,npc);
   if(pickpocket!=nullptr) {
     pickpocket->inventoryAfter = HeroDeed::inventory(player);
