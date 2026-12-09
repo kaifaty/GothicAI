@@ -1032,11 +1032,14 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
                                     : ClusterPagePool::inst().hasActiveInstances(&owner);
   const bool doVsmDisp   = hasPagedVsm && Displacement::enabled() && Shaders::options().doMaterialMaps &&
                            !shaders.vsmDispSplit.isEmpty();
-  if(doVsmDisp) {
+  const bool doVsmVoxel  = hasPagedVsm && VisBuffer::naniteVoxelsEnabled() &&
+                           !shaders.vsmVoxelRaster.isEmpty();
+  if(doVsmDisp)
     ClusterPagePool::inst().resetVsmDispQueue(cmd);
-    if(batchOpt && !poolSnap.hasVsmDispQueue)
-      poolSnap = ClusterPagePool::inst().cullBindingsSnapshot(&owner, hiddenTypes);
-    }
+  if(doVsmVoxel)
+    ClusterPagePool::inst().resetVsmVoxelQueue(cmd);
+  if(batchOpt && ((doVsmDisp && !poolSnap.hasVsmDispQueue) || (doVsmVoxel && !poolSnap.hasVsmVoxelQueue)))
+    poolSnap = ClusterPagePool::inst().cullBindingsSnapshot(&owner, hiddenTypes);
 
   struct Push {
     uint32_t meshletCount, candidateCap, casterMask, pad0;
@@ -1276,6 +1279,54 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
         } else {
         cmd.setPipeline(shaders.vsmDispRaster);
         cmd.drawIndirect(vsmDispPatchInd, 0u);
+        }
+      }
+    }
+
+  if(VisBuffer::naniteVoxelsEnabled() && !shaders.vsmVoxelRaster.isEmpty() && scene.lights != nullptr) {
+    const bool batchOpt = EncodeBatchOpt::isBatchEnabled();
+    bool hasVoxQueue = false;
+    const StorageBuffer* voxClusters  = nullptr;
+    const StorageBuffer* voxInd       = nullptr;
+    const StorageBuffer* poolBuf      = nullptr;
+    const StorageBuffer* treePoseMeta = nullptr;
+    const StorageBuffer* treePoses    = nullptr;
+    if(batchOpt) {
+      const auto poolSnap = ClusterPagePool::inst().cullBindingsSnapshot();
+      hasVoxQueue  = poolSnap.hasVsmVoxelQueue;
+      voxClusters  = poolSnap.vsmVoxelClusters;
+      voxInd       = poolSnap.vsmVoxelInd;
+      poolBuf      = poolSnap.pool;
+      treePoseMeta = poolSnap.treePoseMeta;
+      treePoses    = poolSnap.treePoses;
+      } else {
+      auto& pool   = ClusterPagePool::inst();
+      hasVoxQueue  = pool.hasVsmVoxelQueue();
+      if(hasVoxQueue) {
+        voxClusters  = &pool.vsmVoxelClustersSsbo();
+        voxInd       = &pool.vsmVoxelIndSsbo();
+        poolBuf      = &pool.poolSsbo();
+        treePoseMeta = &pool.treePoseMetaSsbo();
+        treePoses    = &pool.treePosesSsbo();
+        }
+      }
+    if(hasVoxQueue) {
+      cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Vsm]);
+      cmd.setBinding(1, *voxClusters);
+      cmd.setBinding(2, owner.instanceSsbo());
+      cmd.setBinding(3, buckets.ssbo());
+      cmd.setBinding(4, *poolBuf);
+      cmd.setBinding(5, activePageList);
+      cmd.setBinding(6, *scene.lights);
+      cmd.setBinding(7, *treePoseMeta);
+      cmd.setBinding(8, *treePoses);
+      if(Shaders::options().doMeshShading && !shaders.vsmVoxelRasterMesh.isEmpty()) {
+        cmd.setBinding(9, *voxInd);
+        cmd.setPipeline(shaders.vsmVoxelRasterMesh);
+        cmd.dispatchMeshIndirect(*voxInd, 16u);
+        } else {
+        cmd.setPipeline(shaders.vsmVoxelRaster);
+        cmd.drawIndirect(*voxInd, 0u);
         }
       }
     }

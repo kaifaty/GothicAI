@@ -237,6 +237,10 @@ void ClusterPagePool::resetDevice() {
   vsmDispIndGpu_     = {};
   vsmDispIndZeroGpu_ = {};
   vsmDispCap_        = 0u;
+  vsmVoxelClustersGpu_ = {};
+  vsmVoxelIndGpu_      = {};
+  vsmVoxelIndZeroGpu_  = {};
+  vsmVoxelCap_         = 0u;
   visDrawIndirectGpu_      = {};
   visDrawIndirectPass2Gpu_ = {};
   visDrawIndirectZeroGpu_  = {};
@@ -545,6 +549,7 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   handle->rigBoneCount       = rigBoneCount;
   handle->rigHeightCm        = rigHeightCm;
   handle->rigMaxWindTravelCm = rigMaxWindTravel;
+  handle->hasVoxels          = meta.hasVoxels();
   handle->submeshMaxClusters = std::move(submeshMaxClusters);
   return handle;
   }
@@ -882,6 +887,27 @@ void ClusterPagePool::resetVsmDispQueue(Encoder<CommandBuffer>& cmd) {
   cmd.dispatchThreads(4u);
   }
 
+void ClusterPagePool::resetVsmVoxelQueue(Encoder<CommandBuffer>& cmd) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  auto& device = Resources::device();
+  if(vsmVoxelClustersGpu_.isEmpty()) {
+    constexpr uint32_t Cap = 65536u;
+    // [0..3] VkDrawIndirectCommand {384 verts (64 bricks x 6), instanceCount=0, 0, 0}
+    // [4..7] VkDrawMeshTasksIndirectCommandEXT {groupsX=0, groupsY=1, groupsZ=1, 0}
+    // [8..11] {pairCount=0, 0, 0, 0}
+    const uint32_t initInd[12] = {384u, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 0u, 0u, 0u, 0u};
+    vsmVoxelCap_         = Cap;
+    vsmVoxelClustersGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(Cap) * 16u);
+    vsmVoxelIndGpu_      = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
+    vsmVoxelIndZeroGpu_  = device.ssbo(initInd, sizeof(initInd));
+    }
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, vsmVoxelIndGpu_);
+  cmd.setBinding(1, vsmVoxelIndZeroGpu_);
+  cmd.setPipeline(Shaders::inst().copyBuf);
+  cmd.dispatchThreads(12u);
+  }
+
 void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
   std::lock_guard<std::mutex> lk(mutex_);
   if((pagedInstanceId & MatLutHandleBit) != 0u) {
@@ -1017,12 +1043,16 @@ ClusterPagePool::CullBindingsSnapshot ClusterPagePool::cullBindingsSnapshot(cons
   snap.treePoses             = !treePosesGpu_.isEmpty() ? &treePosesGpu_ : &dummySsbo_;
   snap.vsmDispClusters       = !vsmDispClustersGpu_.isEmpty() ? &vsmDispClustersGpu_ : &dummySsbo_;
   snap.vsmDispInd            = !vsmDispIndGpu_.isEmpty() ? &vsmDispIndGpu_ : &dummySsbo_;
+  snap.vsmVoxelClusters      = !vsmVoxelClustersGpu_.isEmpty() ? &vsmVoxelClustersGpu_ : &dummySsbo_;
+  snap.vsmVoxelInd           = !vsmVoxelIndGpu_.isEmpty() ? &vsmVoxelIndGpu_ : &dummySsbo_;
   snap.dummy                 = &dummySsbo_;
   snap.visPayloadCapacity    = visPayloadCap_;
   snap.vsmDispCapacity       = vsmDispCap_;
+  snap.vsmVoxelCapacity      = vsmVoxelCap_;
   snap.vsmInstGroupCount     = (ownerTag != nullptr) ? vsmInstGroupCountLocked(ownerTag) : 0u;
   snap.visQueueReady         = visQueueReady_;
   snap.hasVsmDispQueue       = !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  snap.hasVsmVoxelQueue      = !vsmVoxelClustersGpu_.isEmpty() && !vsmVoxelIndGpu_.isEmpty();
   snap.hasRiggedTrees        = !rigJobsCpu_.empty() && !rigBonesCpu_.empty();
   snap.hasActiveInstances    = hasActiveInstancesLocked(ownerTag);
   snap.hasVisBufferInstances = hasVisBufferInstancesLocked(ownerTag, hiddenTypes);
@@ -1693,7 +1723,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
                          (visOnly ? 512u : 0u) |
                          (usePrevHiZ ? 1024u : 0u) |
                          (routeDisp ? 2048u : 0u) |
-                         (routeVoxels ? 4096u : 0u) |
+                         (routeVoxels ? 65536u : 0u) |
                          (hideStatic ? 16384u : 0u) |
                          (hideLandscape ? 32768u : 0u);
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
@@ -1968,7 +1998,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
       0.f,
       0.f,
       0.f,
-      (routeSw ? 128u : 0u) | (routeDisp ? 2048u : 0u) | (routeVoxels ? 4096u : 0u),
+      (routeSw ? 128u : 0u) | (routeDisp ? 2048u : 0u) | (routeVoxels ? 65536u : 0u),
       0u,
       0u,
       Vec4(),
@@ -2058,12 +2088,17 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   ensureDummyBuffers();
   const bool vsmDispOn     = Displacement::enabled() && Shaders::options().doMaterialMaps &&
                              !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  const bool vsmVoxelOn    = VisBuffer::naniteVoxelsEnabled() &&
+                             !vsmVoxelClustersGpu_.isEmpty() && !vsmVoxelIndGpu_.isEmpty();
   const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
   const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
-  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u) |
+  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | (vsmVoxelOn ? 65536u : 0u) |
+                             ((casterMask & 3u) << 12u) |
                              (hideStatic ? 16384u : 0u) | (hideLandscape ? 32768u : 0u);
-  const StorageBuffer& dispClBuf  = vsmDispOn ? vsmDispClustersGpu_ : dummySsbo_;
-  const StorageBuffer& dispIndBuf = vsmDispOn ? vsmDispIndGpu_      : dummySsbo_;
+  const StorageBuffer& dispClBuf  = vsmDispOn  ? vsmDispClustersGpu_  : dummySsbo_;
+  const StorageBuffer& dispIndBuf = vsmDispOn  ? vsmDispIndGpu_       : dummySsbo_;
+  const StorageBuffer& voxClBuf   = vsmVoxelOn ? vsmVoxelClustersGpu_ : dummySsbo_;
+  const StorageBuffer& voxIndBuf  = vsmVoxelOn ? vsmVoxelIndGpu_      : dummySsbo_;
 
   const bool useBvh = bvhEnabled() && !bvhNodesGpu_.isEmpty() && !ownerInstIdsGpu_.isEmpty();
   OwnerTaskRange range {};
@@ -2081,7 +2116,11 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
     range = it->second;
     }
 
-  const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
+  const auto& devProps      = Resources::device().properties();
+  const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(devProps.compute.maxGroups.x));
+  const uint32_t maxMeshX   = Shaders::options().doMeshShading
+                                ? std::min<uint32_t>(std::max<uint32_t>(1u, uint32_t(devProps.meshlets.maxGroups.x)), 32768u)
+                                : 32768u;
 
   if(useBvh) {
     const uint32_t targetLeaves = uint32_t(std::min<uint64_t>(std::max<uint64_t>(range.maxLeaves, range.maxInstLeaves), 2097152u));
@@ -2116,7 +2155,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         maxGroupsX,
         0u,
         0u,
-        0u,
+        maxMeshX,
         };
     static_assert(sizeof(BvhPush) == 80);
 
@@ -2177,6 +2216,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       if(emit) {
         cmd.setBinding(16, dispClBuf);
         cmd.setBinding(17, dispIndBuf);
+        cmd.setBinding(19, voxClBuf);
+        cmd.setBinding(20, voxIndBuf);
         }
       ensureDummyBuffers();
       cmd.setBinding(18, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
@@ -2261,7 +2302,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       maxGroupsX,
       0.f,
       0u,
-      0u,
+      maxMeshX,
       };
   static_assert(sizeof(Push) == 80);
 
@@ -2282,6 +2323,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   cmd.setBinding(13, dispIndBuf);
   ensureDummyBuffers();
   cmd.setBinding(14, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
+  cmd.setBinding(15, voxClBuf);
+  cmd.setBinding(16, voxIndBuf);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
   if(vsmStaticDirtyInd != nullptr && range.count <= maxGroupsX) {
     push.taskCount  = range.count;

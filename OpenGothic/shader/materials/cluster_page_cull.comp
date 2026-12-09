@@ -75,9 +75,11 @@ layout(binding = 9, std430) readonly  buffer  GroupChildBuf   { uint          gr
 #if defined(VSM)
 layout(binding = 10, std430) buffer           PagesBuf        { VsmHeader header; uint pageList[]; } vsm;
 layout(binding = 11, std430) readonly buffer  LightsBuf       { LightSource   lights[];         };
-layout(binding = 12, std430) buffer           VsmDispClBuf    { uvec4         vsmDispClusters[]; };
-layout(binding = 13, std430) buffer           VsmDispIndBuf   { uint          vsmDispInd[];      };
-layout(binding = 14, std430) readonly buffer  MatLutBuf       { uvec2         matLut[];          };
+layout(binding = 12, std430) buffer           VsmDispClBuf    { uvec4         vsmDispClusters[];  };
+layout(binding = 13, std430) buffer           VsmDispIndBuf   { uint          vsmDispInd[];       };
+layout(binding = 14, std430) readonly buffer  MatLutBuf       { uvec2         matLut[];           };
+layout(binding = 15, std430) buffer           VsmVoxelClBuf   { uvec4         vsmVoxelClusters[]; };
+layout(binding = 16, std430) buffer           VsmVoxelIndBuf  { uint          vsmVoxelInd[];      };
 #else
 layout(binding = 10, std430) buffer           FeedbackBuf     { uint          pagePriority[];   };
 #if defined(HIZ)
@@ -567,8 +569,9 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     // Match the exact V_Main LOD cut in VSM pages and participate in the shared bin admission budget:
     // flags bit0 == 0 -> count demand into vsm.header.pairDemand[bin] before admission;
     // flags bit0 == 1 -> emit pairs only for admitted bins (vsm.header.admitBits).
-    if(((pageWords[clWord + 10u] >> 28u) & 8u) != 0u)
-      continue; // VSM-Voxel queue arrives in Stage V3; never feed voxel clusters to triangle VSM shaders.
+    const bool isVoxel = ((pageWords[clWord + 10u] >> 28u) & 8u) != 0u;
+    if(isVoxel && (push.flags & 65536u) == 0u)
+      continue;
     const bool vsmEmit = (push.flags & 1u) != 0u;
     vec4 sunAabb = vec4(0.0);
     float sunDepthMax = 0.0;
@@ -624,6 +627,24 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         }
       if((vsm.header.admitBits[bin / 32u] & (1u << (bin % 32u))) == 0u)
         continue;
+      if(isVoxel) {
+        const uint vSlot = atomicAdd(vsmVoxelInd[8], 1u);
+        if(vSlot < vsmVoxelClusters.length()) {
+          vsmVoxelClusters[vSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
+                                          (inst.rigPoseRef << 16u) | (entry & 0x1FFFu));
+          const uint n  = vSlot + 1u;
+          const uint mx = max(push.pad1, 1u);
+          const uint tg = n * 4u;
+          const uint gx = min(tg, mx);
+          const uint gy = (tg + gx - 1u) / gx;
+          atomicMax(vsmVoxelInd[1], n);
+          atomicMax(vsmVoxelInd[4], gx);
+          atomicMax(vsmVoxelInd[5], gy);
+          } else {
+          atomicMin(vsmVoxelInd[8], vsmVoxelClusters.length());
+          }
+        continue;
+        }
       if(canDispNear && sunMip <= 2) {
         const uint dSlot = atomicAdd(vsmDispInd[3], 1u);
         if(dSlot < vsmDispClusters.length()) {
@@ -666,7 +687,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
                                     (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
         const uint cFlags = (pageWords[clWord + 10u] >> 28u) & 0xFu;
         if((cFlags & 8u) != 0u) {
-          if((push.flags & 4096u) != 0u) {
+          if((push.flags & 65536u) != 0u) {
             const uint voxIdx = atomicAdd(visDrawIndirect[55], 1u);
             visIndexLists[visCap * 7u + voxIdx] = visSlot;
             atomicMax(visDrawIndirect[52], min(voxIdx + 1u, push.maxGroupsX));

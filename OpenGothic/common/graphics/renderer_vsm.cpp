@@ -482,14 +482,25 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     uint32_t vsmDispCap = 0u;
     const StorageBuffer* vsmDispCl  = &vsm.pagePrepDrawZero;
     const StorageBuffer* vsmDispInd = &vsm.pagePrepDrawZero;
+    bool hasVsmVoxel = false;
+    uint32_t vsmVoxCap = 0u;
+    const StorageBuffer* vsmVoxCl  = &vsm.pagePrepDrawZero;
+    const StorageBuffer* vsmVoxInd = &vsm.pagePrepDrawZero;
     if(batchOpt) {
-      if(!poolSnap.hasVsmDispQueue && Displacement::enabled())
+      if((!poolSnap.hasVsmDispQueue && Displacement::enabled()) ||
+         (!poolSnap.hasVsmVoxelQueue && VisBuffer::naniteVoxelsEnabled()))
         poolSnap = ClusterPagePool::inst().cullBindingsSnapshot(&wview.visualObjects());
       hasVsmDisp = poolSnap.hasVsmDispQueue && Displacement::enabled();
       if(hasVsmDisp) {
         vsmDispCap = poolSnap.vsmDispCapacity;
         vsmDispCl  = poolSnap.vsmDispClusters;
         vsmDispInd = poolSnap.vsmDispInd;
+        }
+      hasVsmVoxel = poolSnap.hasVsmVoxelQueue && VisBuffer::naniteVoxelsEnabled();
+      if(hasVsmVoxel) {
+        vsmVoxCap = poolSnap.vsmVoxelCapacity;
+        vsmVoxCl  = poolSnap.vsmVoxelClusters;
+        vsmVoxInd = poolSnap.vsmVoxelInd;
         }
       } else {
       auto& pool = ClusterPagePool::inst();
@@ -499,12 +510,20 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
         vsmDispCl  = &pool.vsmDispClustersSsbo();
         vsmDispInd = &pool.vsmDispIndSsbo();
         }
+      hasVsmVoxel = pool.hasVsmVoxelQueue() && VisBuffer::naniteVoxelsEnabled();
+      if(hasVsmVoxel) {
+        vsmVoxCap = pool.vsmVoxelCapacity();
+        vsmVoxCl  = &pool.vsmVoxelClustersSsbo();
+        vsmVoxInd = &pool.vsmVoxelIndSsbo();
+        }
       }
-    struct PrepPush { uint32_t fullReset, hasVsmDisp, dispCap, pad0; } pp = {
+    struct PrepPush { uint32_t fullReset, hasVsmDisp, dispCap, hasVsmVoxel, voxCap, pad0, pad1, pad2; } pp = {
       fullResetPageData ? 1u : 0u,
       hasVsmDisp ? 1u : 0u,
       vsmDispCap,
-      0u,
+      hasVsmVoxel ? 1u : 0u,
+      vsmVoxCap,
+      0u, 0u, 0u,
       };
     cmd.setBinding(0, pageList);
     cmd.setBinding(1, frameTileStatic);
@@ -515,6 +534,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setBinding(6, copyPairs);
     cmd.setBinding(7, *vsmDispCl);
     cmd.setBinding(8, *vsmDispInd);
+    cmd.setBinding(9, *vsmVoxCl);
+    cmd.setBinding(10, *vsmVoxInd);
     cmd.setPushData(pp);
     cmd.setPipeline(shaders.vsmPagePrepare);
     cmd.dispatch(1u);

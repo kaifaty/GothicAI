@@ -254,6 +254,7 @@ struct ClusterPageAsset {
   uint32_t              rootPageCount      = 0;
   uint32_t              clusterCount       = 0;
   bool                  hasTreeRig         = false;
+  bool                  hasVoxels          = false;
   bool                  offlineWindBounds  = false;
   uint32_t              rigBoneOffset      = 0;
   uint32_t              rigBoneCount       = 0;
@@ -341,12 +342,16 @@ class ClusterPagePool final {
       const Tempest::StorageBuffer* treePoses             = nullptr;
       const Tempest::StorageBuffer* vsmDispClusters       = nullptr;
       const Tempest::StorageBuffer* vsmDispInd            = nullptr;
+      const Tempest::StorageBuffer* vsmVoxelClusters      = nullptr;
+      const Tempest::StorageBuffer* vsmVoxelInd           = nullptr;
       const Tempest::StorageBuffer* dummy                 = nullptr;
       uint32_t                      visPayloadCapacity    = 0u;
       uint32_t                      vsmDispCapacity       = 0u;
+      uint32_t                      vsmVoxelCapacity      = 0u;
       uint32_t                      vsmInstGroupCount     = 0u;
       bool                          visQueueReady         = false;
       bool                          hasVsmDispQueue       = false;
+      bool                          hasVsmVoxelQueue      = false;
       bool                          hasRiggedTrees        = false;
       bool                          hasActiveInstances    = false;
       bool                          hasVisBufferInstances = false;
@@ -380,6 +385,11 @@ class ClusterPagePool final {
     uint32_t                      vsmDispCapacity() const { return vsmDispCap_; }
     bool                          hasVsmDispQueue() const { return !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty(); }
     void                          resetVsmDispQueue(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    const Tempest::StorageBuffer& vsmVoxelClustersSsbo() const { return vsmVoxelClustersGpu_; }
+    const Tempest::StorageBuffer& vsmVoxelIndSsbo() const { return vsmVoxelIndGpu_; }
+    uint32_t                      vsmVoxelCapacity() const { return vsmVoxelCap_; }
+    bool                          hasVsmVoxelQueue() const { return !vsmVoxelClustersGpu_.isEmpty() && !vsmVoxelIndGpu_.isEmpty(); }
+    void                          resetVsmVoxelQueue(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
 
     // Frame lifecycle (called from Renderer / DrawCommands).
     void prepareFrame(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
@@ -620,6 +630,10 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       vsmDispIndGpu_;
     Tempest::StorageBuffer       vsmDispIndZeroGpu_;
     uint32_t                     vsmDispCap_ = 0u;
+    Tempest::StorageBuffer       vsmVoxelClustersGpu_;
+    Tempest::StorageBuffer       vsmVoxelIndGpu_;
+    Tempest::StorageBuffer       vsmVoxelIndZeroGpu_;
+    uint32_t                     vsmVoxelCap_ = 0u;
     Tempest::StorageBuffer       visDrawIndirectGpu_;
     Tempest::StorageBuffer       visDrawIndirectPass2Gpu_;
     Tempest::StorageBuffer       visDrawIndirectZeroGpu_;

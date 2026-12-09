@@ -22,7 +22,11 @@ layout(push_constant, std430) uniform UboPush {
   uint fullReset;
   uint hasVsmDisp;
   uint dispCap;
+  uint hasVsmVoxel;
+  uint voxCap;
   uint pad0;
+  uint pad1;
+  uint pad2;
   } push;
 
 layout(binding = 0, std430) readonly  buffer PagesBuf       { VsmHeader header; uint pageList[]; } vsm;
@@ -34,6 +38,8 @@ layout(binding = 5, std430) writeonly buffer ClearSlotBuf   { uint      pageClea
 layout(binding = 6, std430) writeonly buffer CopyPairBuf    { uvec2     copyPairs[]; };
 layout(binding = 7, std430) readonly  buffer VsmDispClBuf   { uvec4     vsmDispClusters[]; };
 layout(binding = 8, std430) readonly  buffer VsmDispIndBuf  { uint      vsmDispInd[]; };
+layout(binding = 9, std430) readonly  buffer VsmVoxelClBuf  { uvec4     vsmVoxelClusters[]; };
+layout(binding = 10, std430) readonly buffer VsmVoxelIndBuf { uint      vsmVoxelInd[]; };
 
 shared uint sTileDyn[VSM_PAGE_WORDS];
 
@@ -71,11 +77,16 @@ void main() {
       }
     }
 
-  // 2. Also mark tiles touched by any dynamic VSM displacement clusters.
+  // 2. Also mark tiles touched by any dynamic VSM displacement or Nanite Voxel clusters.
   if(push.hasVsmDisp != 0u) {
     const uint dispCnt = min(vsmDispInd[3], push.dispCap);
     for(uint i = lane; i < dispCnt; i += 256u)
       markEntryTilesDynamic(vsmDispClusters[i].w & 0x1FFFu);
+    }
+  if(push.hasVsmVoxel != 0u) {
+    const uint voxCnt = min(vsmVoxelInd[8], push.voxCap);
+    for(uint i = lane; i < voxCnt; i += 256u)
+      markEntryTilesDynamic(vsmVoxelClusters[i].w & 0x1FFFu);
     }
 
   barrier();

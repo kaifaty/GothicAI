@@ -452,6 +452,19 @@ add_custom_target(gothic-engine-commit
 add_dependencies(${PROJECT_NAME} gothic-engine-commit)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/engine-commit)
 
+# Nanite Voxels GPU VisBuffer + VSM-Voxel + RT Proxy-BLAS contract (Metal / Vulkan, cross-platform, no Gothic base).
+add_executable(gothic-vis-voxel-gpu-test EXCLUDE_FROM_ALL tests/vis_voxel_gpu_test.cpp)
+target_link_libraries(gothic-vis-voxel-gpu-test PRIVATE OpenGothic)
+target_include_directories(gothic-vis-voxel-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+if(NOT MSVC)
+  target_compile_options(gothic-vis-voxel-gpu-test PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-vis-voxel-gpu
+  COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test>
+  COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch voxels-off
+  COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch sw-off
+  DEPENDS gothic-vis-voxel-gpu-test USES_TERMINAL)
+
 # Uses the shared engine/CPU simulation without constructing a window or graphics/audio device.
 if(UNIX)
   add_executable(gothic-body-runner game/bodyrunner.cpp)
@@ -589,16 +602,6 @@ if(UNIX)
     COMMAND $<TARGET_FILE:gothic-mesh-impostor-test> --check-switch impostors-off
     COMMAND $<TARGET_FILE:gothic-mesh-impostor-test> --check-switch levels-off
     DEPENDS gothic-mesh-impostor-test USES_TERMINAL)
-  # Nanite Voxels GPU VisBuffer compute raster + tile classify + resolve contract (Metal / Vulkan, no Gothic base).
-  add_executable(gothic-vis-voxel-gpu-test EXCLUDE_FROM_ALL tests/vis_voxel_gpu_test.cpp)
-  target_link_libraries(gothic-vis-voxel-gpu-test PRIVATE OpenGothic)
-  target_include_directories(gothic-vis-voxel-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
-  target_compile_options(gothic-vis-voxel-gpu-test PRIVATE -Wall -Wconversion -Werror)
-  add_custom_target(check-vis-voxel-gpu
-    COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test>
-    COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch voxels-off
-    COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch sw-off
-    DEPENDS gothic-vis-voxel-gpu-test USES_TERMINAL)
   # Next-gen GRM2 hair CPU format/LOD/skin/physics contract and live GPU contracts (Metal / Vulkan, no Gothic base).
   add_executable(gothic-groom-test EXCLUDE_FROM_ALL
     tests/groom_test.cpp
