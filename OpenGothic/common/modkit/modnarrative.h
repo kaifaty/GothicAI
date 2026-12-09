@@ -48,6 +48,12 @@ struct QuestDef final {
   std::string              summary;       // short summary for UI / AI
   std::string              initialEntry;  // optional initial journal entry
   std::vector<std::string> aiTags;
+  std::string              topicSymbol;   // optional stock TOPIC_* symbol
+  int32_t                  closeOnChapter = 0; // 0 = no auto-closure; 2..6 = close when chapter >= N
+  QuestStatus              closeStatus    = QuestStatus::Obsolete;
+  std::vector<int32_t>     closeExcludeGuilds; // guilds exempt from auto-closure
+  std::string              onStartHook;
+  std::string              onCompleteHook;
   bool                     disabled = false;
   std::string              ownerMod;
   };
@@ -65,21 +71,83 @@ struct QuestRuntimeState final {
 struct DialogLineDef final {
   bool        hero = false;  // true = spoken by hero, false = spoken by NPC
   std::string text;          // UTF-8
+  std::string audio;         // optional OU audio cue / WAV key
+  std::string anim;          // optional gesture/animation name
+  };
+
+// Declarative narrative action executed by RpgStoryRuntime (dialogs, sub-choices, triggers, chapters).
+struct DialogActionDef final {
+  // "quest_start" | "quest_entry" | "quest_status" | "set_flag" | "add_flag" |
+  // "give_item" | "take_item" | "give_xp" | "set_chapter" | "trigger" |
+  // "set_routine" | "open_trade" | "end_dialog" | "emit_fact"
+  std::string kind;
+  std::string target;      // quest id, flag name, item id, routine id, trigger id, etc.
+  std::string text;        // journal entry text, quest title, or fact text
+  int32_t     intValue = 0; // item count, XP amount, flag value/delta, chapter number
+  QuestStatus status   = QuestStatus::Running;
+  };
+
+struct DialogChoiceDef final {
+  std::string                  id;            // unique choice id within dialog
+  std::string                  title;         // UTF-8 label shown in DialogMenu
+  int32_t                      nr        = 10;
+  std::vector<std::string>     requiresFlags; // all listed story flags must be non-zero
+  std::vector<DialogLineDef>   lines;
+  std::vector<DialogActionDef> actions;
+  bool                         endDialog = false;
   };
 
 struct DialogDef final {
-  std::string                id;            // canonical "mod:dialog"
-  std::string                npc;           // uppercase NPC script symbol (e.g. "VLK_412_HARAD")
-  std::string                title;         // UTF-8 choice label
-  int32_t                    nr        = 10;
-  bool                       important = false;
-  bool                       permanent = false;
-  std::string                requiresQuest;
-  QuestStatus                requiresQuestStatus = QuestStatus::None;
-  std::string                conditionHook; // optional Luau hook / tag
-  std::vector<DialogLineDef> lines;
-  bool                       disabled = false;
-  std::string                ownerMod;
+  std::string                  id;            // canonical "mod:dialog"
+  std::string                  npc;           // uppercase NPC script symbol (e.g. "VLK_412_HARAD")
+  std::string                  title;         // UTF-8 choice label
+  int32_t                      nr        = 10;
+  bool                         important = false;
+  bool                         permanent = false;
+  bool                         trade     = false;
+  std::string                  requiresQuest;
+  QuestStatus                  requiresQuestStatus = QuestStatus::None;
+  int32_t                      requiresChapterMin  = 0; // 0 = no min
+  int32_t                      requiresChapterMax  = 0; // 0 = no max
+  std::vector<std::string>     requiresFlags;
+  std::vector<std::string>     requiresKnownDialogs;
+  std::string                  conditionHook; // optional Luau hook / tag
+  std::string                  execHook;      // optional Luau hook / tag
+  std::string                  choicesHook;   // optional Luau hook / tag
+  std::string                  conditionSymbol; // stock C_INFO.CONDITION symbol (metadata)
+  std::string                  infoSymbol;      // stock C_INFO.INFORMATION symbol (metadata)
+  std::vector<DialogLineDef>   lines;
+  std::vector<DialogChoiceDef> choices;
+  std::vector<DialogActionDef> actions;
+  bool                         disabled = false;
+  std::string                  ownerMod;
+  };
+
+struct ChapterDef final {
+  std::string              id;          // canonical "mod:chapter_2"
+  int32_t                  chapter = 1; // >= 1
+  std::string              title;       // UTF-8 banner title
+  std::string              subtitle;    // UTF-8 banner subtitle
+  std::string              image;       // chapter screen background texture
+  std::string              sound;       // chapter intro sound/music cue
+  int32_t                  durationMs = 6000;
+  std::vector<std::string> closeQuests; // canonical quest IDs to auto-close on entry
+  std::string              onEnterHook;
+  bool                     disabled = false;
+  std::string              ownerMod;
+  };
+
+struct TriggerDef final {
+  std::string                  id;          // canonical "mod:trigger"
+  std::string                  vobFunction; // ZEN oCTriggerScript function name (case-insensitive)
+  std::string                  world;       // optional world filter (e.g. "NEWWORLD.ZEN")
+  bool                         once = false;
+  int32_t                      requiresChapterMin = 0;
+  std::vector<std::string>     requiresFlags;
+  std::vector<DialogActionDef> actions;
+  std::string                  onTriggerHook;
+  bool                         disabled = false;
+  std::string                  ownerMod;
   };
 
 struct FactionDef final {
@@ -203,9 +271,11 @@ struct ModFact final {
 
 struct ModDialogChoice final {
   std::string dialogId;
-  std::string title; // UTF-8
+  std::string choiceId; // non-empty for nested sub-choices (`updateDialog`)
+  std::string title;    // UTF-8
   int32_t     nr        = 10;
   bool        important = false;
+  bool        isTrade   = false;
   };
 
 } // namespace modkit

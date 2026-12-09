@@ -206,7 +206,9 @@ class GameScript final : public GameRules, public IStoryScriptHost {
                                    std::span<const std::pair<uint32_t,int32_t>> items) override;
 
     auto         questLog() const -> const QuestLog& override;
-    void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
+    const QuestLog* rulesQuestLog() const override { return &quests; }
+    void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry) override;
+    int32_t      storyChapterValue() const override { return storyChapter > 0 ? storyChapter : 1; }
     modkit::IScriptSymbolBridge& scriptBridge() { return symbolBridge; }
     bool         openModDocument(const modkit::DocumentOpenSpec& spec);
 

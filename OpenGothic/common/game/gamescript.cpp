@@ -903,6 +903,26 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
           };
         GameHost::inst().dialogFilterFn(ref, valid);
         }
+      if(valid) {
+        if(auto* mh = world().modHost(); mh != nullptr && mh->hasDialogCanShowHook()) {
+          if(Npc* npcObj = findNpc(hnpc.get())) {
+            modkit::RealWorldAdapter adapter(world());
+            adapter.setSymbolBridge(&symbolBridge);
+            modkit::DialogCanShowHookInput in;
+            in.player    = adapter.heroId();
+            in.npc       = npcObj->entityId();
+            in.npcSymbol = std::string(world().npcSymbolName(npcObj));
+            in.important = (important != 0);
+            const auto symName = storyDialogName(info.symbol_index());
+            in.dialogId  = "base_gothic:";
+            for(char c : symName)
+              in.dialogId.push_back(GothicText::asciiLower(c));
+            const auto hr = mh->evaluateDialogCanShow(adapter, in);
+            if(hr.decided && !hr.visible)
+              valid = false;
+            }
+          }
+        }
       if(!valid)
         continue;
 
@@ -929,6 +949,7 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
           DlgChoice ch;
           ch.title    = std::move(mc.title);
           ch.sort     = mc.nr;
+          ch.isTrade  = mc.isTrade;
           ch.external = "modkit:" + mc.dialogId;
           choice.emplace_back(std::move(ch));
           }
@@ -946,6 +967,23 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
 std::vector<GameScript::DlgChoice> GameScript::updateDialog(const GameScript::DlgChoice &dlg, Npc& player,Npc& npc) {
   std::vector<GameScript::DlgChoice> ret;
   if(dlg.handle==nullptr) {
+    if(dlg.external.rfind("modkit:", 0) == 0) {
+      if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
+        modkit::RealWorldAdapter adapter(world());
+        adapter.setSymbolBridge(&symbolBridge);
+        std::vector<modkit::ModDialogChoice> sub;
+        mh->collectDialogSubChoices(adapter, std::string_view(dlg.external).substr(7),
+                                    player.entityId(), npc.entityId(), world().npcSymbolName(&npc), sub);
+        for(auto& mc : sub) {
+          GameScript::DlgChoice ch;
+          ch.title    = std::move(mc.title);
+          ch.sort     = mc.nr;
+          ch.isTrade  = mc.isTrade;
+          ch.external = "modkit:" + mc.dialogId + "#" + mc.choiceId;
+          ret.emplace_back(std::move(ch));
+          }
+        }
+      }
     // made at runtime (ai_bridge): its choices, if it has any
     if(!dlg.external.empty() && Gothic::inst().dialogExtraChoicesFn)
       Gothic::inst().dialogExtraChoicesFn(dlg,ret);
@@ -980,6 +1018,27 @@ std::vector<GameScript::DlgChoice> GameScript::updateDialog(const GameScript::Dl
     ret.push_back(ch);
     }
 
+  if(auto* mh = world().modHost(); mh != nullptr && mh->hasDialogChoicesHook()) {
+    modkit::RealWorldAdapter adapter(world());
+    adapter.setSymbolBridge(&symbolBridge);
+    modkit::DialogChoicesHookInput in;
+    in.player    = player.entityId();
+    in.npc       = npc.entityId();
+    in.npcSymbol = std::string(world().npcSymbolName(&npc));
+    const auto symName = storyDialogName(info.symbol_index());
+    in.dialogId  = "base_gothic:";
+    for(char c : symName)
+      in.dialogId.push_back(GothicText::asciiLower(c));
+    for(auto& mc : mh->evaluateDialogChoices(adapter, in)) {
+      GameScript::DlgChoice ch;
+      ch.title    = std::move(mc.title);
+      ch.sort     = mc.nr;
+      ch.isTrade  = mc.isTrade;
+      ch.external = "modkit:" + mc.dialogId + "#" + mc.choiceId;
+      ret.emplace_back(std::move(ch));
+      }
+    }
+
   sort(ret);
   return ret;
   }
@@ -1010,6 +1069,24 @@ void GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
 
   if(&player!=&npc)
     player.stopAnim("");
+  if(auto* mh = world().modHost(); mh != nullptr && mh->hasDialogExecHook()) {
+    modkit::RealWorldAdapter adapter(world());
+    adapter.setSymbolBridge(&symbolBridge);
+    adapter.setDocumentHandler([this](const modkit::DocumentOpenSpec& spec) { return openModDocument(spec); });
+    modkit::DialogExecHookInput in;
+    in.player    = player.entityId();
+    in.npc       = npc.entityId();
+    in.npcSymbol = std::string(world().npcSymbolName(&npc));
+    const auto symName = storyDialogName(info.symbol_index());
+    in.dialogId  = "base_gothic:";
+    for(char c : symName)
+      in.dialogId.push_back(GothicText::asciiLower(c));
+    const auto hr = mh->evaluateDialogExec(adapter, in);
+    if(hr.handled) {
+      Gothic::inst().onDialogChosen(dlg, player, npc);
+      return;
+      }
+    }
   auto& pl = player.handle();
 
   if(const auto* bennet = bennetOreDialog(info); bennet!=nullptr && dlg.scriptFn==uint32_t(info.information)) {

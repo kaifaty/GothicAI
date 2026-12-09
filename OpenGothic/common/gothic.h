@@ -218,6 +218,10 @@ class Gothic final : public GameServices, public GameHost {
     Tempest::Signal<void()>                                             onBenchmarkFinished;
 
     bool printscreen(std::string_view msg, int posx, int posy, std::string_view font, int timesec);
+    void showChapterBanner(std::string_view title, std::string_view subtitle,
+                           std::string_view img, std::string_view sound, int time) {
+      introducechapter(title, subtitle, img, sound, time);
+      }
 
     std::string_view                      messageFromSvm(std::string_view id, int voice) const;
     std::string_view                      messageByName (std::string_view id) const override;

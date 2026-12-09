@@ -353,6 +353,8 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
           info->important = dlg->important ? 1 : 0;
         if(allFields || fields.contains("permanent"))
           info->permanent = dlg->permanent ? 1 : 0;
+        if(allFields || fields.contains("trade"))
+          info->trade = dlg->trade ? 1 : 0;
         if((allFields || fields.contains("npc")) && !dlg->npc.empty()) {
           if(const auto npcRtId = storyNpcId(dlg->npc))
             info->npc = int32_t(*npcRtId);

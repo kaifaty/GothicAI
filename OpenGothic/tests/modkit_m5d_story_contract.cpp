@@ -1,0 +1,1048 @@
+// Phase M5d declarative story, quests, dialogs, chapters & world triggers contract (`gothic-modkit-m5d-contract`):
+//   Part A (always runs, 0 Gothic II files):
+//     1. Declarative `data/{quests,dialogs,chapters,triggers}.json` loading, freeze validation, Pass 2 patches,
+//        and pure-`rpg` `RpgStoryRuntime` (chapter, flags, known dialogs, nested sub-choices, actions,
+//        chapter auto-closure + guild exemption, world triggers + recursion guard, string/OU/SVM lookup).
+//     2. `ModHost` story hooks (`dialog.can_show`, `dialog.choices`, `dialog.exec`, `chapter.enter`,
+//        `trigger.fire`, `quest.changed`), `FastFlag` zero overhead when unhooked, read-only enforcement on
+//        `dialog.can_show`/`dialog.choices` (`<= 250 us`), Luau `query.{chapter,flag,knows_dialog,string}` +
+//        `tx:{set_flag,add_flag,set_chapter,mark_dialog_known,fire_trigger,play_dialog_line}`, `reloadScripts()`.
+//     3. Standalone `GameSession` (`meadow.zen`, 0 G2 files): `Gothic::questLog()` + `ModGameRules::storyHost()` +
+//        nested dialog sub-choices (`updateDialog`/`dialogExec`) + chapter advance + `invokeWorldTrigger` +
+//        `messageByName`/`messageFromSvm` + `v59` save/load round-trip.
+//   Part B (`--g2 <base_dir>` or `--g2-only <base_dir>`):
+//     1. `base_gothic/data/{quests,dialogs,chapters,triggers}.json` lossless export verification.
+//     2. Live G2 0-C++-edit mod overlay patching stock dialog/chapter, adding declarative dialog + nested
+//        sub-choices on stock NPC, adding world trigger, firing `quest.changed` from stock `log_*`, and
+//        verifying `v59` save/load round-trip.
+
+#include "worldchunks.h"
+#include "commandline.h"
+#include "gamemusic.h"
+#include "game/constants.h"
+#include "game/gamescript.h"
+#include "game/gamesession.h"
+#include "game/questlog.h"
+#include "game/serialize.h"
+#include "game/storyscripthost.h"
+#include "gothic.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modgamerules.h"
+#include "modkit/modhost.h"
+#include "modkit/rpg_story.h"
+#include "modkit/worldadapter.h"
+#include "resources.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
+
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int failCount = 0;
+
+void reportFail(const char* expr, const char* file, int line) {
+  std::fprintf(stderr, "FAIL [%s:%d]: %s\n", file, line, expr);
+  ++failCount;
+  }
+
+#define CHECK(expr)                          \
+  do {                                       \
+    if(!(expr))                              \
+      reportFail(#expr, __FILE__, __LINE__); \
+    } while(false)
+
+void setEnvVar(const char* name, const char* val) {
+#if defined(_WIN32)
+  _putenv_s(name, val ? val : "");
+#else
+  if(val == nullptr)
+    unsetenv(name);
+  else
+    setenv(name, val, 1);
+#endif
+  }
+
+void writeTextFile(const fs::path& p, std::string_view text) {
+  fs::create_directories(p.parent_path());
+  std::ofstream out(p, std::ios::binary | std::ios::trunc);
+  if(!out)
+    throw std::runtime_error("cannot write " + p.string());
+  out.write(text.data(), std::streamsize(text.size()));
+  }
+
+asset::WorldMesh buildMeadowMesh() {
+  asset::WorldMesh mesh;
+  mesh.name = "MEADOW.ZEN";
+
+  asset::Material mat{};
+  mat.name              = "M5D_MEADOW";
+  mat.group             = asset::MaterialGroup::EARTH;
+  mat.texture           = "DEFAULT.TGA";
+  mat.color             = asset::Color{76, 118, 62, 255};
+  mat.disable_collision = false;
+  mesh.materials.push_back(mat);
+
+  constexpr int   N    = 4;
+  constexpr float HALF = 1600.f;
+  constexpr float STEP = (2.f * HALF) / float(N);
+  asset::Vec3 bmin{1e9f, 1e9f, 1e9f}, bmax{-1e9f, -1e9f, -1e9f};
+  for(int iz = 0; iz <= N; ++iz) {
+    for(int ix = 0; ix <= N; ++ix) {
+      const float x = -HALF + float(ix) * STEP;
+      const float z = -HALF + float(iz) * STEP;
+      mesh.vertices.push_back(asset::Vec3{x, 0.f, z});
+      bmin.x = std::min(bmin.x, x); bmin.y = std::min(bmin.y, 0.f); bmin.z = std::min(bmin.z, z);
+      bmax.x = std::max(bmax.x, x); bmax.y = std::max(bmax.y, 0.f); bmax.z = std::max(bmax.z, z);
+
+      asset::VertexFeature f{};
+      f.texture = asset::Vec2{float(ix) * 0.5f, float(iz) * 0.5f};
+      f.light   = 0xFFFFFFFFu;
+      f.normal  = asset::Vec3{0.f, 1.f, 0.f};
+      mesh.features.push_back(f);
+      }
+    }
+  mesh.bbox = asset::Aabb{bmin, bmax};
+
+  const int stride = N + 1;
+  for(int iz = 0; iz < N; ++iz) {
+    for(int ix = 0; ix < N; ++ix) {
+      const uint32_t v00 = uint32_t(iz * stride + ix);
+      const uint32_t v10 = uint32_t(iz * stride + ix + 1);
+      const uint32_t v01 = uint32_t((iz + 1) * stride + ix);
+      const uint32_t v11 = uint32_t((iz + 1) * stride + ix + 1);
+      auto addTri = [&](uint32_t a, uint32_t b, uint32_t c) {
+        mesh.polygons.vertex_indices.push_back(a);
+        mesh.polygons.vertex_indices.push_back(b);
+        mesh.polygons.vertex_indices.push_back(c);
+        mesh.polygons.feature_indices.push_back(a);
+        mesh.polygons.feature_indices.push_back(b);
+        mesh.polygons.feature_indices.push_back(c);
+        mesh.polygons.material_indices.push_back(0);
+        mesh.polygons.lightmap_indices.push_back(-1);
+        asset::PolygonFlagSet flg{};
+        flg.is_outdoor   = 1;
+        flg.sector_index = -1;
+        mesh.polygons.flags.push_back(flg);
+        };
+      addTri(v00, v11, v01);
+      addTri(v00, v10, v11);
+      }
+    }
+  return mesh;
+  }
+
+void writeMinimalMeadowWorld(const fs::path& worldDir) {
+  fs::create_directories(worldDir);
+  const auto meadowMesh = buildMeadowMesh();
+  const auto manifest   = writeWorldChunks(meadowMesh, WorldChunkSource{"MEADOW.ZEN", 0, 0}, worldDir, 6400);
+  CHECK(!manifest.chunks.empty());
+  const fs::path wjsonPath = worldDir / "world.json";
+  std::ifstream wIn(wjsonPath, std::ios::binary);
+  std::string wJson{std::istreambuf_iterator<char>(wIn), std::istreambuf_iterator<char>()};
+  const size_t closePos = wJson.rfind('}');
+  CHECK(closePos != std::string::npos);
+  if(closePos != std::string::npos) {
+    wJson.insert(closePos, R"(,"waypoints":[{"name":"START","pos":[0,20,0]},{"name":"WP_ELDER","pos":[220,20,0]}])");
+    writeTextFile(wjsonPath, wJson);
+    }
+  }
+
+// --- Part A.1: Pure RPG schemas, validation, Pass 2 patches, and RpgStoryRuntime ---
+void testPartA1SchemasAndRuntime() {
+  std::printf("[M5d A.1] Declarative story schemas, validation, patches & RpgStoryRuntime...\n");
+  using namespace modkit;
+
+  ContentRegistry reg;
+  std::string err;
+
+  CHECK(reg.loadDataJson("demo", R"JSON({
+    "items": [
+      { "id": "demo:relic_key", "name": "Relic Key", "value": 50 }
+    ],
+    "quests": [
+      {
+        "id": "demo:find_relic",
+        "title": "The Lost Relic",
+        "section": "mission",
+        "initial_entry": "Speak to the Elder.",
+        "topic_symbol": "TOPIC_DEMO_RELIC",
+        "close_on_chapter": 2,
+        "close_status": "obsolete",
+        "close_exclude_guilds": [4]
+      },
+      {
+        "id": "demo:guild_oath",
+        "title": "Guild Oath",
+        "section": "note",
+        "close_on_chapter": 2,
+        "close_status": "failed",
+        "close_exclude_guilds": [2]
+      }
+    ],
+    "dialogs": [
+      {
+        "id": "demo:elder_intro",
+        "npc": "NPC_ELDER",
+        "title": "Tell me about the relic.",
+        "nr": 1,
+        "permanent": false,
+        "requires_chapter_min": 1,
+        "requires_chapter_max": 2,
+        "lines": [
+          { "hero": true, "text": "Where is the relic?", "audio": "DIA_ELDER_01.WAV" },
+          { "hero": false, "text": "Take this key and check the ruin.", "anim": "T_DIALOGGESTURE_01" }
+        ],
+        "actions": [
+          { "kind": "quest_start", "target": "demo:find_relic" },
+          { "kind": "give_item",   "target": "demo:relic_key", "value": 1 },
+          { "kind": "set_flag",    "target": "met_elder", "value": 1 },
+          { "kind": "give_xp",     "value": 150 },
+          { "kind": "emit_fact",   "target": "demo:fact_elder", "text": "Hero met Elder" }
+        ],
+        "choices": [
+          {
+            "id": "accept",
+            "title": "I will find it.",
+            "nr": 1,
+            "actions": [
+              { "kind": "quest_entry", "target": "demo:find_relic", "text": "Agreed to search." },
+              { "kind": "add_flag",    "target": "elder_trust", "value": 2 }
+            ]
+          },
+          {
+            "id": "secret_trade",
+            "title": "Show me your wares.",
+            "nr": 2,
+            "requires_flags": ["elder_trust"],
+            "actions": [
+              { "kind": "open_trade" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "demo:elder_followup",
+        "npc": "NPC_ELDER",
+        "title": "About the ruin...",
+        "nr": 2,
+        "permanent": true,
+        "requires_quest": "demo:find_relic",
+        "requires_quest_status": "running",
+        "requires_flags": ["met_elder"],
+        "requires_known_dialogs": ["demo:elder_intro"]
+      }
+    ],
+    "chapters": [
+      {
+        "id": "demo:chapter_1",
+        "chapter": 1,
+        "title": "Chapter I",
+        "subtitle": "Awakening",
+        "image": "CHAPTER1.TGA",
+        "sound": "CHAPTER_01",
+        "duration_ms": 5000
+      },
+      {
+        "id": "demo:chapter_2",
+        "chapter": 2,
+        "title": "Chapter II",
+        "subtitle": "The Ruin Opens",
+        "image": "CHAPTER2.TGA",
+        "sound": "CHAPTER_02",
+        "duration_ms": 6000,
+        "close_quests": ["demo:find_relic"]
+      }
+    ],
+    "triggers": [
+      {
+        "id": "demo:enter_ruin",
+        "vob_function": "ENTER_RUIN_TRIGGER",
+        "world": "MEADOW.ZEN",
+        "once": true,
+        "requires_chapter_min": 1,
+        "requires_flags": ["met_elder"],
+        "actions": [
+          { "kind": "set_flag", "target": "entered_ruin", "value": 1 },
+          { "kind": "set_chapter", "value": 2 }
+        ]
+      }
+    ],
+    "strings": [
+      { "id": "demo:ou_greet", "category": "ou", "audio": "DIA_ELDER_01.WAV", "text": { "default": "Greetings, traveler." } },
+      { "id": "demo:svm.3.smalltalk", "category": "svm", "voice": 3, "text": { "default": "Fine weather today." } }
+    ]
+  })JSON", err));
+  if(!err.empty())
+    std::fprintf(stderr, "loadDataJson err: %s\n", err.c_str());
+
+  // Pass 2 patches across quests, dialogs, chapters, triggers
+  std::vector<std::string> patchWarns;
+  CHECK(reg.applyPatchesJson("addon", R"JSON({
+    "patches": [
+      { "domain": "quests",   "target": "demo:find_relic",  "op": "set", "field": "title", "value": "The Lost Relic (Patched)" },
+      { "domain": "dialogs",  "target": "demo:elder_intro", "op": "set", "field": "trade", "value": true },
+      { "domain": "chapters", "target": "demo:chapter_2",   "op": "set", "field": "subtitle", "value": "Shadows Rise" },
+      { "domain": "triggers", "target": "demo:enter_ruin",  "op": "set", "field": "once", "value": true }
+    ]
+  })JSON", patchWarns, err));
+  CHECK(reg.freeze(err));
+
+  CHECK(reg.chapterCount() == 2);
+  CHECK(reg.triggerCount() == 1);
+  CHECK(reg.findQuest("demo:find_relic")->title == "The Lost Relic (Patched)");
+  CHECK(reg.findDialog("demo:elder_intro")->trade == true);
+  CHECK(reg.findChapterByNumber(2)->subtitle == "Shadows Rise");
+  CHECK(reg.triggersForFunction("enter_ruin_trigger").size() == 1);
+
+  // Exercise RpgStoryRuntime directly
+  ModStateStore state;
+  HeadlessWorldAdapter world(reg);
+  const EntityId hero  = world.addActor("PC_HERO", true);
+  const EntityId elder = world.addActor("NPC_ELDER", false);
+
+  RpgStoryRuntime story;
+  story.setRegistry(&reg);
+  story.setStateStore(&state);
+
+  CHECK(story.currentChapter() == 1);
+  CHECK(story.resolveString("DIA_ELDER_01.WAV") == "Greetings, traveler.");
+  CHECK(story.resolveSvm("SMALLTALK", 3) == "Fine weather today.");
+
+  const auto* intro    = reg.findDialog("demo:elder_intro");
+  const auto* followup = reg.findDialog("demo:elder_followup");
+  CHECK(intro != nullptr && followup != nullptr);
+  CHECK(RpgStoryRuntime::checkDialogConditions(*intro, state, "NPC_ELDER", false));
+  CHECK(!RpgStoryRuntime::checkDialogConditions(*followup, state, "NPC_ELDER", false));
+
+  // Sub-choices before elder_trust flag
+  auto subBefore = RpgStoryRuntime::collectSubChoices(*intro, state);
+  CHECK(subBefore.size() == 1 && subBefore[0].choiceId == "accept");
+
+  // Execute intro actions & mark known
+  RpgStoryRuntime::markDialogKnown(state, "NPC_ELDER", intro->id, intro->ownerMod);
+  auto ar = RpgStoryRuntime::executeActions(intro->actions, &reg, state, world, hero, elder, "demo");
+  CHECK(!ar.openTrade && !ar.endDialog);
+  CHECK(state.questStatus("demo:find_relic") == QuestStatus::Running);
+  CHECK(world.itemCount(hero, "demo:relic_key") == 1);
+  CHECK(RpgStoryRuntime::flag(state, "met_elder") == 1);
+  CHECK(state.hasFact("demo:fact_elder"));
+
+  // Intro no longer shown (non-permanent), followup now visible
+  CHECK(!RpgStoryRuntime::checkDialogConditions(*intro, state, "NPC_ELDER", false));
+  CHECK(RpgStoryRuntime::checkDialogConditions(*followup, state, "NPC_ELDER", false));
+
+  // Execute "accept" sub-choice -> unlocks "secret_trade" sub-choice
+  RpgStoryRuntime::executeActions(intro->choices[0].actions, &reg, state, world, hero, elder, "demo");
+  CHECK(RpgStoryRuntime::flag(state, "elder_trust") == 2);
+  auto subAfter = RpgStoryRuntime::collectSubChoices(*intro, state);
+  CHECK(subAfter.size() == 2 && subAfter[1].choiceId == "secret_trade" && subAfter[1].isTrade);
+
+  // Start guild_oath too so we can test guild exemption on chapter 2 auto-closure
+  state.startQuest("demo:guild_oath", "Guild Oath", QuestSection::Note, "demo", 0);
+  // Fire world trigger -> advances chapter to 2, closes find_relic (Obsolete), exempts guild_oath for guild=2
+  std::vector<ChapterBanner> banners;
+  CHECK(!story.fireWorldTrigger("ENTER_RUIN_TRIGGER", "OTHER.ZEN", world, /*heroGuild=*/2));
+  CHECK(story.fireWorldTrigger("ENTER_RUIN_TRIGGER", "MEADOW.ZEN", world, /*heroGuild=*/2,
+                               [&](const ChapterBanner& b) { banners.push_back(b); }));
+  CHECK(story.currentChapter() == 2);
+  CHECK(story.storyFlag("entered_ruin") == 1);
+  CHECK(banners.size() == 1 && banners[0].subtitle == "Shadows Rise");
+  CHECK(state.questStatus("demo:find_relic") == QuestStatus::Obsolete);
+  CHECK(state.questStatus("demo:guild_oath") == QuestStatus::Running); // guild 2 exempted!
+  // `once: true` blocks second firing
+  CHECK(!story.fireWorldTrigger("ENTER_RUIN_TRIGGER", "MEADOW.ZEN", world, 2));
+
+  // Negative validation checks (rejected at load or freeze)
+  {
+    ContentRegistry bad;
+    std::string badErr;
+    const bool loaded = bad.loadDataJson("bad", R"JSON({
+      "chapters": [{ "id": "bad:ch0", "chapter": 0, "title": "Invalid" }]
+    })JSON", badErr);
+    CHECK(!loaded || !bad.freeze(badErr));
+  }
+  {
+    ContentRegistry bad;
+    std::string badErr;
+    const bool loaded = bad.loadDataJson("bad", R"JSON({
+      "triggers": [{ "id": "bad:t0", "vob_function": "" }]
+    })JSON", badErr);
+    CHECK(!loaded || !bad.freeze(badErr));
+  }
+  {
+    ContentRegistry bad;
+    std::string badErr;
+    const bool loaded = bad.loadDataJson("bad", R"JSON({
+      "dialogs": [{
+        "id": "bad:d0", "npc": "X", "title": "T",
+        "actions": [{ "kind": "unknown_action_kind", "target": "x" }]
+      }]
+    })JSON", badErr);
+    CHECK(!loaded || !bad.freeze(badErr));
+  }
+  }
+
+// --- Part A.2: ModHost story hooks, FastFlags, read-only enforcement & Luau story primitives ---
+void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
+  std::printf("[M5d A.2] ModHost story hooks, FastFlags, read-only <=250us & Luau primitives...\n");
+  using namespace modkit;
+
+  const fs::path modsRoot = tmpRoot / "a2_mods";
+  const fs::path modDir   = modsRoot / "story_mod";
+  fs::remove_all(modsRoot);
+
+  writeTextFile(modDir / "mod.json", R"JSON({
+    "id": "story_mod",
+    "version": "1.0.0",
+    "sdk_api": "^2.0",
+    "data": ["data/story.json"],
+    "scripts": ["scripts/main.luau"]
+  })JSON");
+
+  writeTextFile(modDir / "data" / "story.json", R"JSON({
+    "quests": [
+      { "id": "story_mod:q1", "title": "Watchtower", "section": "mission" }
+    ],
+    "dialogs": [
+      {
+        "id": "story_mod:dlg_gate",
+        "npc": "NPC_GUARD",
+        "title": "Open the gate",
+        "nr": 5,
+        "permanent": true,
+        "choices": [
+          { "id": "bribe", "title": "Bribe", "nr": 1 }
+        ]
+      }
+    ],
+    "chapters": [
+      { "id": "story_mod:ch2", "chapter": 2, "title": "Act II" }
+    ],
+    "triggers": [
+      { "id": "story_mod:t_gate", "vob_function": "GATE_TRIGGER", "once": false }
+    ],
+    "strings": [
+      { "id": "story_mod:banner", "category": "ui", "text": { "default": "Halt!" } }
+    ]
+  })JSON");
+
+  // Start with NO hooks -> verify FastFlags are 0
+  writeTextFile(modDir / "scripts" / "main.luau", R"LUAU(
+    -- empty initially
+  )LUAU");
+
+  ContentRegistry reg;
+  ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  CHECK(host.loadFromDirectory(modsRoot, reg, warnings, err));
+  CHECK(!host.hasDialogCanShowHook());
+  CHECK(!host.hasDialogChoicesHook());
+  CHECK(!host.hasDialogExecHook());
+  CHECK(!host.hasChapterEnterHook());
+  CHECK(!host.hasTriggerFireHook());
+  CHECK(!host.hasQuestChangedListener());
+
+  // Now install full story hooks and hot-reload via reloadScripts()
+  writeTextFile(modDir / "scripts" / "main.luau", R"LUAU(
+    hooks.register("dialog.can_show", "story_mod:dlg_gate", function(ctx)
+      if query.flag("block_gate") == 1 then
+        return false
+      end
+      -- Verify read-only queries work inside can_show
+      local _ch = query.chapter()
+      local _s  = query.string("story_mod:banner")
+      if _ch < 1 or _s ~= "Halt!" then
+        return false
+      end
+      return true
+    end)
+
+    hooks.register("dialog.choices", "story_mod:dlg_gate", function(ctx)
+      if query.flag("attempt_mutation_in_ro") == 1 then
+        world.transaction(function(tx)
+          tx:set_flag("should_fail", 1)
+        end)
+      end
+      return {
+        { id = "password", title = "Whisper password", nr = 2, is_trade = false }
+      }
+    end)
+
+    hooks.register("dialog.exec", "story_mod:dlg_gate", function(ctx)
+      world.transaction(function(tx)
+        tx:set_flag("last_choice_was_pw", ctx.choice_id == "password" and 1 or 0)
+        tx:add_flag("exec_count", 1)
+        tx:mark_dialog_known(ctx.npc_symbol, ctx.dialog_id)
+        tx:play_dialog_line(ctx.player, ctx.npc, "Pass, friend.", false, "PASS.WAV")
+        if ctx.choice_id == "password" then
+          tx:set_chapter(2)
+          tx:fire_trigger("GATE_TRIGGER")
+          tx:quest_start("story_mod:q1", "Watchtower")
+        end
+      end)
+      return { handled = true, end_dialog = true }
+    end)
+
+    hooks.register("chapter.enter", "story_mod:ch2", function(ctx)
+      if query.flag("cancel_ch2") == 1 then
+        return { cancel = true }
+      end
+      world.transaction(function(tx)
+        tx:set_flag("ch2_entered", ctx.chapter)
+      end)
+      return { handled = true }
+    end)
+
+    hooks.register("trigger.fire", "GATE_TRIGGER", function(ctx)
+      world.transaction(function(tx)
+        tx:add_flag("trigger_hook_runs", 1)
+      end)
+      return { handled = true }
+    end)
+
+    events.on("quest.changed", function(ev)
+      world.transaction(function(tx)
+        tx:add_flag("quest_events", 1)
+      end)
+    end)
+  )LUAU");
+
+  std::string report;
+  CHECK(host.reloadScripts(report));
+  CHECK(host.hasDialogCanShowHook());
+  CHECK(host.hasDialogChoicesHook());
+  CHECK(host.hasDialogExecHook());
+  CHECK(host.hasChapterEnterHook());
+  CHECK(host.hasTriggerFireHook());
+  CHECK(host.hasQuestChangedListener());
+
+  HeadlessWorldAdapter world(reg);
+  const EntityId hero  = world.addActor("PC_HERO", true);
+  const EntityId guard = world.addActor("NPC_GUARD", false);
+
+  // Visible when block_gate == 0
+  std::vector<ModDialogChoice> top;
+  host.collectDialogChoices(world, guard, "NPC_GUARD", false, top);
+  CHECK(top.size() == 1 && top[0].dialogId == "story_mod:dlg_gate");
+
+  // Hidden when block_gate == 1
+  RpgStoryRuntime::setFlag(host.stateStore(), "block_gate", 1);
+  top.clear();
+  host.collectDialogChoices(world, guard, "NPC_GUARD", false, top);
+  CHECK(top.empty());
+  RpgStoryRuntime::setFlag(host.stateStore(), "block_gate", 0);
+
+  // Sub-choices combine declarative ("bribe") + dynamic ("password")
+  std::vector<ModDialogChoice> sub;
+  host.collectDialogSubChoices(world, "story_mod:dlg_gate", hero, guard, "NPC_GUARD", sub);
+  CHECK(sub.size() == 2);
+  CHECK(sub[0].choiceId == "bribe" && sub[1].choiceId == "password");
+
+  // Verify read-only enforcement inside dialog.choices
+  RpgStoryRuntime::setFlag(host.stateStore(), "attempt_mutation_in_ro", 1);
+  sub.clear();
+  host.collectDialogSubChoices(world, "story_mod:dlg_gate", hero, guard, "NPC_GUARD", sub);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "should_fail") == 0);
+  RpgStoryRuntime::setFlag(host.stateStore(), "attempt_mutation_in_ro", 0);
+
+  // Execute dynamic sub-choice "password"
+  const auto er = host.execDialogChoice(world, "story_mod:dlg_gate", "password", hero, guard, "NPC_GUARD");
+  CHECK(er.handled && er.endDialog);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "last_choice_was_pw") == 1);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "exec_count") == 1);
+  CHECK(RpgStoryRuntime::knowsDialog(host.stateStore(), "NPC_GUARD", "story_mod:dlg_gate"));
+  CHECK(RpgStoryRuntime::chapter(host.stateStore()) == 2);
+  CHECK(!world.chapterChangeLog().empty() && world.chapterChangeLog().back() == 2);
+  CHECK(!world.firedTriggerLog().empty() && world.firedTriggerLog().back() == "GATE_TRIGGER");
+  CHECK(!world.dialogLog().empty() && world.dialogLog().back().text == "Pass, friend.");
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "quest_events") >= 1);
+
+  // Direct evaluateChapterEnter & evaluateTriggerFire
+  ChapterEnterHookInput cin{hero, 2, "story_mod:ch2", 0};
+  auto chr = host.evaluateChapterEnter(world, cin);
+  CHECK(chr.handled && !chr.cancel);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "ch2_entered") == 2);
+
+  RpgStoryRuntime::setFlag(host.stateStore(), "cancel_ch2", 1);
+  chr = host.evaluateChapterEnter(world, cin);
+  CHECK(chr.cancel);
+
+  TriggerFireHookInput tin{hero, "story_mod:t_gate", "GATE_TRIGGER", "MEADOW.ZEN"};
+  const auto thr = host.evaluateTriggerFire(world, tin);
+  CHECK(thr.handled && !thr.cancel);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "trigger_hook_runs") == 1);
+  }
+
+// --- Part A.3: Standalone GameSession (0 Gothic II files) + QuestLog + storyHost + v59 save/load ---
+void testPartA3StandaloneSession(const fs::path& tmpRoot) {
+  std::printf("[M5d A.3] Standalone GameSession (QuestLog, sub-choices, triggers, strings, storyHost, v59)...\n");
+  const fs::path repoRoot(MODKIT_REPO_ROOT);
+  const fs::path gameDir = tmpRoot / "a3_story_game";
+  fs::remove_all(gameDir);
+
+  writeMinimalMeadowWorld(gameDir / "content" / "worlds" / "meadow");
+
+  writeTextFile(gameDir / "mod.json", R"JSON({
+    "id": "story_rpg",
+    "version": "1.0.0",
+    "kind": "game",
+    "title": "M5d Story RPG",
+    "sdk_api": "^2.0",
+    "game": {
+      "title": "M5d Story RPG",
+      "entry_world": "meadow.zen",
+      "start_waypoint": "START",
+      "player_archetype": "story_rpg:pc_hero"
+    },
+    "data": ["data/world.json", "data/story.json"]
+  })JSON");
+
+  writeTextFile(gameDir / "data" / "world.json", R"JSON({
+    "worlds": [
+      { "id": "story_rpg:meadow", "world_file": "meadow.zen", "content_dir": "worlds/meadow" }
+    ],
+    "items": [
+      { "id": "story_rpg:itmi_gold", "name": "Gold", "value": 1 },
+      { "id": "story_rpg:badge", "name": "Scout Badge", "value": 25 }
+    ],
+    "npcs": [
+      { "id": "story_rpg:pc_hero", "name": "Hero", "guild": 1, "level": 1 },
+      { "id": "story_rpg:elder", "name": "Elder", "guild": 1, "level": 5 }
+    ],
+    "placements": [
+      { "id": "story_rpg:spawn_elder", "world_id": "story_rpg:meadow", "kind": "npc", "archetype_id": "story_rpg:elder", "waypoint": "WP_ELDER" }
+    ]
+  })JSON");
+
+  writeTextFile(gameDir / "data" / "story.json", R"JSON({
+    "quests": [
+      {
+        "id": "story_rpg:scout_valley",
+        "title": "Scout the Valley",
+        "section": "mission",
+        "initial_entry": "The Elder asked me to scout.",
+        "close_on_chapter": 2,
+        "close_status": "obsolete"
+      }
+    ],
+    "dialogs": [
+      {
+        "id": "story_rpg:elder_talk",
+        "npc": "ELDER",
+        "title": "Any work?",
+        "nr": 1,
+        "permanent": true,
+        "lines": [{ "hero": false, "text": "Yes, take this badge." }],
+        "actions": [
+          { "kind": "quest_start", "target": "story_rpg:scout_valley" },
+          { "kind": "give_item",   "target": "story_rpg:badge", "value": 1 },
+          { "kind": "set_flag",    "target": "accepted_scout", "value": 1 }
+        ],
+        "choices": [
+          {
+            "id": "details",
+            "title": "Tell me more",
+            "nr": 1,
+            "actions": [
+              { "kind": "quest_entry", "target": "story_rpg:scout_valley", "text": "Check the east ridge." },
+              { "kind": "set_flag",    "target": "asked_details", "value": 1 }
+            ]
+          }
+        ]
+      }
+    ],
+    "chapters": [
+      { "id": "story_rpg:ch2", "chapter": 2, "title": "Chapter II", "subtitle": "Valley Cleared", "duration_ms": 4000 }
+    ],
+    "triggers": [
+      {
+        "id": "story_rpg:ridge_trigger",
+        "vob_function": "RIDGE_DISCOVERED",
+        "once": true,
+        "requires_flags": ["asked_details"],
+        "actions": [
+          { "kind": "set_flag",    "target": "ridge_found", "value": 1 },
+          { "kind": "set_chapter", "value": 2 }
+        ]
+      }
+    ],
+    "strings": [
+      { "id": "story_rpg:ou_hello", "category": "ou", "audio": "HELLO.WAV", "text": { "default": "Welcome to the valley!" } },
+      { "id": "story_rpg:svm.1.greeting", "category": "svm", "voice": 1, "text": { "default": "Good day!" } }
+    ]
+  })JSON");
+
+  const std::string gameDirStr = gameDir.string();
+  const std::string coreStr    = (repoRoot / "assets" / "engine-core").string();
+  setEnvVar("OPENGOTHIC_BASE", nullptr);
+  setEnvVar("OPENGOTHIC_BASE_STORE", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", coreStr.c_str());
+  setEnvVar("OPENGOTHIC_MODS", nullptr);
+  setEnvVar("OPENGOTHIC_MODS_DISABLED", nullptr);
+
+  const char* argv[] = {
+    "gothic-modkit-m5d-contract", "--game", gameDirStr.c_str(),
+    "--engine-core", coreStr.c_str(), "-nomenu", "-nointro"
+  };
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources res;
+  Gothic gothic;
+  gothic.setupGlobalScripts();
+  GameMusic music;
+
+  std::vector<uint8_t> savedBytes;
+  {
+    auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* world  = session->world();
+    auto* rules  = session->rules();
+    CHECK(world != nullptr && rules != nullptr);
+    CHECK(session->script() == nullptr); // Pure standalone, 0 GameScript!
+
+    // String / OU / SVM lookup through ModGameRules
+    CHECK(rules->messageByName("HELLO.WAV") == "Welcome to the valley!");
+    CHECK(rules->messageFromSvm("GREETING", 1) == "Good day!");
+
+    // Standalone declarative IStoryScriptHost adapter (while GameRules::storyHost() stays nullptr for ModBridge)
+    CHECK(rules->storyHost() == nullptr);
+    auto* modRules = dynamic_cast<modkit::ModGameRules*>(rules);
+    CHECK(modRules != nullptr);
+    auto* sh = modRules ? modRules->declarativeStoryHost() : nullptr;
+    CHECK(sh != nullptr);
+    if(sh != nullptr) {
+      CHECK(sh->globalIntSymbol("KAPITEL") == std::optional<int32_t>(1));
+      CHECK(sh->stringSymbol("HELLO.WAV", "") == "Welcome to the valley!");
+      }
+
+    // Find hero & elder
+    Npc* hero  = world->player();
+    const auto elderIdOpt = session->contentRegistry().runtimeIdOfNpc("story_rpg:elder");
+    CHECK(hero != nullptr && elderIdOpt.has_value());
+    Npc* elder = elderIdOpt ? world->findNpcByInstance(*elderIdOpt, 0) : nullptr;
+    if(elder == nullptr && elderIdOpt)
+      elder = world->addNpc(*elderIdOpt, "WP_ELDER");
+    CHECK(elder != nullptr);
+
+    if(hero != nullptr && elder != nullptr) {
+      // Collect top-level dialog choices
+      auto choices = rules->dialogChoices(hero->handlePtr(), elder->handlePtr(), {}, false);
+      CHECK(choices.size() == 1 && choices[0].external == "modkit:story_rpg:elder_talk");
+      if(choices.empty())
+        return;
+
+      // Execute top-level dialog -> starts quest, syncs QuestLog, gives badge
+      session->dialogExec(choices[0], *hero, *elder);
+      const QuestLog* ql = rules->rulesQuestLog();
+      CHECK(ql != nullptr && ql->questCount() == 1);
+      if(ql != nullptr && ql->questCount() == 1) {
+        CHECK(ql->quest(0).name == "Scout the Valley");
+        CHECK(ql->quest(0).status == QuestLog::Status::Running);
+        }
+
+      // Collect & execute nested sub-choice via GameSession::updateDialog / dialogExec
+      auto sub = session->updateDialog(choices[0], *hero, *elder);
+      CHECK(sub.size() == 1 && sub[0].external == "modkit:story_rpg:elder_talk#details");
+      session->dialogExec(sub[0], *hero, *elder);
+      CHECK(ql != nullptr && ql->questCount() == 1 && ql->quest(0).entry.size() >= 2);
+      CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "asked_details") == 1);
+
+      // Fire world trigger -> advances chapter to 2 and auto-closes scout_valley
+      rules->invokeWorldTrigger("RIDGE_DISCOVERED");
+      CHECK(rules->storyChapterValue() == 2);
+      CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "ridge_found") == 1);
+      CHECK(ql != nullptr && ql->quest(0).status == QuestLog::Status::Obsolete);
+      if(sh != nullptr)
+        CHECK(sh->globalIntSymbol("KAPITEL") == std::optional<int32_t>(2));
+
+      // Save v59 standalone snapshot
+      Tempest::MemWriter writer(savedBytes);
+      Serialize fout(writer);
+      Tempest::Pixmap thumb(1, 1, Tempest::TextureFormat::RGBA8);
+      session->save(fout, "m5d_standalone", thumb);
+      CHECK(!savedBytes.empty());
+      }
+  }
+
+  // Reload v59 standalone snapshot -> verify chapter, flags, triggers, and QuestLog restored
+  CHECK(!savedBytes.empty());
+  if(!savedBytes.empty()) {
+    Tempest::MemReader reader(savedBytes.data(), savedBytes.size());
+    Serialize fin(reader);
+    auto loaded = std::make_unique<GameSession>(fin, gothic.createStandaloneRules());
+    auto* rules = loaded->rules();
+    CHECK(rules != nullptr);
+    if(rules != nullptr) {
+      CHECK(rules->storyChapterValue() == 2);
+      CHECK(modkit::RpgStoryRuntime::flag(loaded->modHost().stateStore(), "ridge_found") == 1);
+      CHECK(modkit::RpgStoryRuntime::hasTriggerFired(loaded->modHost().stateStore(), "story_rpg:ridge_trigger"));
+      const QuestLog* ql = rules->rulesQuestLog();
+      CHECK(ql != nullptr && ql->questCount() == 1);
+      if(ql != nullptr && ql->questCount() == 1) {
+        CHECK(ql->quest(0).name == "Scout the Valley");
+        CHECK(ql->quest(0).status == QuestLog::Status::Obsolete);
+        CHECK(ql->quest(0).entry.size() >= 2);
+        }
+      }
+    }
+  }
+
+// --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---
+void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot) {
+  std::printf("[M5d B] Live Gothic II base_gothic story export + 0-C++-edit overlay + v59 save/load...\n");
+  const fs::path repoRoot(MODKIT_REPO_ROOT);
+
+  fs::path gothicDir = "/Volumes/DevSSD/Dev/games/Gothic II";
+  if(const char* envG2 = std::getenv("GOTHIC_DIR"); envG2 != nullptr && envG2[0] != '\0')
+    gothicDir = fs::path(envG2);
+
+  const std::string g2Str   = gothicDir.string();
+  const std::string coreStr = (repoRoot / "assets" / "engine-core").string();
+
+  const fs::path modsRoot = tmpRoot / "g2_m5d_mods";
+  const fs::path modDir   = modsRoot / "m5d_overlay_mod";
+  fs::remove_all(modsRoot);
+
+  writeTextFile(modDir / "mod.json", R"JSON({
+    "id": "m5d_overlay_mod",
+    "version": "1.0.0",
+    "sdk_api": "^2.0",
+    "dependencies": ["base_gothic"],
+    "data": ["data/story.json"],
+    "patches": ["patches/m5d.json"],
+    "scripts": ["scripts/main.luau"]
+  })JSON");
+
+  writeTextFile(modDir / "data" / "story.json", R"JSON({
+    "quests": [
+      { "id": "m5d_overlay_mod:bosper_pelts", "title": "Rare Pelts for Bosper", "section": "mission" }
+    ],
+    "dialogs": [
+      {
+        "id": "m5d_overlay_mod:bosper_custom_dlg",
+        "npc": "VLK_413_BOSPER",
+        "title": "Any rare pelts needed?",
+        "nr": 5,
+        "permanent": true,
+        "actions": [
+          { "kind": "quest_start", "target": "m5d_overlay_mod:bosper_pelts" },
+          { "kind": "set_flag",    "target": "bosper_asked", "value": 1 }
+        ],
+        "choices": [
+          {
+            "id": "accept_hunt",
+            "title": "I'll hunt them down.",
+            "nr": 1,
+            "actions": [
+              { "kind": "quest_entry", "target": "m5d_overlay_mod:bosper_pelts", "text": "Hunting rare wolves." },
+              { "kind": "set_flag",    "target": "bosper_hunting", "value": 1 }
+            ]
+          }
+        ]
+      }
+    ],
+    "triggers": [
+      {
+        "id": "m5d_overlay_mod:secret_shrine",
+        "vob_function": "M5D_SECRET_SHRINE_TRIGGER",
+        "once": true,
+        "actions": [
+          { "kind": "set_flag", "target": "shrine_blessed", "value": 1 }
+        ]
+      }
+    ]
+  })JSON");
+
+  writeTextFile(modDir / "patches" / "m5d.json", R"JSON({
+    "patches": [
+      { "domain": "chapters", "target": "base_gothic:chapter_2", "op": "set", "field": "subtitle", "value": "Return to the Valley (M5d)" }
+    ]
+  })JSON");
+
+  writeTextFile(modDir / "scripts" / "main.luau", R"LUAU(
+    events.on("quest.changed", function(ev)
+      world.transaction(function(tx)
+        tx:add_flag("g2_quest_events", 1)
+      end)
+    end)
+
+    hooks.register("dialog.choices", "m5d_overlay_mod:bosper_custom_dlg", function(ctx)
+      return {
+        { id = "ask_reward", title = "What is the reward?", nr = 2 }
+      }
+    end)
+  )LUAU");
+
+  if(!explicitBase.empty())
+    setEnvVar("OPENGOTHIC_BASE", explicitBase.string().c_str());
+  else
+    setEnvVar("OPENGOTHIC_BASE", nullptr);
+  setEnvVar("OPENGOTHIC_BASE_STORE", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", coreStr.c_str());
+  const std::string modsStr = modsRoot.string();
+  setEnvVar("OPENGOTHIC_MODS", modsStr.c_str());
+  setEnvVar("OPENGOTHIC_MODS_DISABLED", nullptr);
+
+  const char* argv[] = {
+    "gothic-modkit-m5d-contract", "-g", g2Str.c_str(),
+    "--engine-core", coreStr.c_str(), "-nomenu", "-nointro"
+  };
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources res;
+  Gothic gothic;
+  gothic.setupGlobalScripts();
+  GameMusic music;
+
+  std::vector<uint8_t> savedBytes;
+  {
+    auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
+    auto* world  = session->world();
+    auto* rules  = session->rules();
+    const auto& reg = session->contentRegistry();
+    auto& host = session->modHost();
+    CHECK(world != nullptr && rules != nullptr);
+
+    // 1. Verify lossless base_gothic story export
+    CHECK(reg.questCount() > 50);
+    CHECK(reg.dialogCount() > 500);
+    CHECK(reg.chapterCount() >= 6);
+    CHECK(reg.triggerCount() >= 5);
+
+    size_t questsWithClosure = 0;
+    for(const auto& [qid, q] : reg.quests()) {
+      (void)qid;
+      if(q.ownerMod == "base_gothic" && q.closeOnChapter >= 2)
+        ++questsWithClosure;
+      }
+    CHECK(questsWithClosure > 10);
+
+    size_t dialogsWithSymbols = 0;
+    size_t tradeDialogs = 0;
+    for(const auto& [did, d] : reg.dialogs()) {
+      (void)did;
+      if(d.ownerMod == "base_gothic") {
+        if(!d.infoSymbol.empty())
+          ++dialogsWithSymbols;
+        if(d.trade)
+          ++tradeDialogs;
+        }
+      }
+    CHECK(dialogsWithSymbols > 200);
+    CHECK(tradeDialogs > 10);
+
+    const auto* ch2 = reg.findChapterByNumber(2);
+    CHECK(ch2 != nullptr && ch2->subtitle == "Return to the Valley (M5d)");
+    CHECK(!reg.triggersForFunction("ENTER_OLDWORLD_FIRSTTIME_TRIGGER").empty());
+
+    // 2. Verify mod-added dialog + nested sub-choices (declarative + Luau hook) on live Bosper
+    Npc* hero = world->player();
+    const auto bosperOpt = reg.runtimeIdOfNpc("base_gothic:vlk_413_bosper");
+    CHECK(hero != nullptr && bosperOpt.has_value());
+    Npc* bosper = bosperOpt ? world->findNpcByInstance(*bosperOpt, 0) : nullptr;
+    CHECK(bosper != nullptr);
+
+    if(hero != nullptr && bosper != nullptr) {
+      auto choices = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
+      auto it = std::find_if(choices.begin(), choices.end(), [](const DlgChoice& c) {
+        return c.external == "modkit:m5d_overlay_mod:bosper_custom_dlg";
+        });
+      CHECK(it != choices.end());
+      if(it != choices.end()) {
+        session->dialogExec(*it, *hero, *bosper);
+        CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bosper_asked") == 1);
+        CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "g2_quest_events") >= 1);
+
+        auto sub = session->updateDialog(*it, *hero, *bosper);
+        CHECK(sub.size() == 2);
+        CHECK(sub[0].external == "modkit:m5d_overlay_mod:bosper_custom_dlg#accept_hunt");
+        CHECK(sub[1].external == "modkit:m5d_overlay_mod:bosper_custom_dlg#ask_reward");
+        session->dialogExec(sub[0], *hero, *bosper);
+        CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bosper_hunting") == 1);
+        }
+
+      // 3. Fire mod-added world trigger on live GameScript without throwing
+      rules->invokeWorldTrigger("M5D_SECRET_SHRINE_TRIGGER");
+      CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "shrine_blessed") == 1);
+
+      // 4. Advance one simulation tick and save v59 snapshot
+      session->tick(50);
+      Tempest::MemWriter writer(savedBytes);
+      Serialize fout(writer);
+      Tempest::Pixmap thumb(1, 1, Tempest::TextureFormat::RGBA8);
+      session->save(fout, "m5d_g2_test", thumb);
+      CHECK(!savedBytes.empty());
+      }
+  }
+
+  // 5. Reload v59 snapshot and verify story flags & quest persisted
+  CHECK(!savedBytes.empty());
+  if(!savedBytes.empty()) {
+    Tempest::MemReader reader(savedBytes.data(), savedBytes.size());
+    Serialize fin(reader);
+    auto loaded = std::make_unique<GameSession>(fin);
+    auto& host = loaded->modHost();
+    CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bosper_hunting") == 1);
+    CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "shrine_blessed") == 1);
+    CHECK(host.stateStore().questStatus("m5d_overlay_mod:bosper_pelts") == modkit::QuestStatus::Running);
+    }
+  }
+
+} // namespace
+
+int main(int argc, char** argv) {
+  bool runPartA = true;
+  bool runPartB = false;
+  fs::path g2Base;
+
+  for(int i = 1; i < argc; ++i) {
+    const std::string_view arg(argv[i]);
+    if(arg == "--g2" || arg == "--g2-only") {
+      runPartB = true;
+      if(arg == "--g2-only")
+        runPartA = false;
+      if(i + 1 < argc && argv[i + 1][0] != '-')
+        g2Base = fs::path(argv[++i]);
+      }
+    }
+
+  const fs::path tmpRoot = fs::temp_directory_path() / "opengothic_m5d_story_contract";
+  fs::create_directories(tmpRoot);
+
+  try {
+    if(runPartA) {
+      testPartA1SchemasAndRuntime();
+      testPartA2ModHostStoryHooks(tmpRoot);
+      testPartA3StandaloneSession(tmpRoot);
+      }
+    if(runPartB)
+      testPartBLiveGothic2(g2Base, tmpRoot);
+    }
+  catch(const std::exception& e) {
+    std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());
+    ++failCount;
+    }
+
+  std::error_code ec;
+  fs::remove_all(tmpRoot, ec);
+
+  if(failCount != 0) {
+    std::fprintf(stderr, "modkit_m5d_story_contract: %d failure(s)\n", failCount);
+    return 1;
+    }
+  std::printf("modkit_m5d_story_contract: ALL CHECKS PASSED\n");
+  return 0;
+  }

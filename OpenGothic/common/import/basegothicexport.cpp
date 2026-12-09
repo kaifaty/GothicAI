@@ -2,15 +2,14 @@
 #include "import/basegothic_effects.h"
 #include "import/basegothic_routines.h"
 #include "import/basegothic_rules.h"
+#include "import/basegothic_story.h"
 
 #include "activitydefinitions.h"
 #include "daedalus/classes.h"
 #include "daedalus/script.h"
 #include "definitionjson.h"
 #include "game/definitions/deathtrophydefinitions.h"
-#include "game/definitions/dialoginfodata.h"
 #include "game/definitions/nativebasecatalog.h"
-#include "game/definitions/questclosuredata.h"
 #include "game/definitions/tradeinventorydata.h"
 #include "import/npcsnapshot.h"
 #include "npcdefinitions.h"
@@ -227,6 +226,7 @@ void writeManifest(const fs::path& out, bool includeEffectScripts) {
   for(const char* file : {
         "data/items.json", "data/npcs.json", "data/factions.json",
         "data/spells.json", "data/quests.json", "data/dialogs.json",
+        "data/chapters.json", "data/triggers.json",
         "data/recipes.json", "data/statuses.json", "data/rules.json",
         "data/worlds.json", "data/mobs.json",
         "data/trades.json", "data/trophies.json", "data/placements.json",
@@ -412,120 +412,6 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
 
   doc.AddMember("npcs", std::move(arr), a);
   writeJsonCompact(out / "data" / "npcs.json", doc);
-  }
-
-void exportQuests(const fs::path& out, StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  if(ctx.script && ctx.profile != nullptr) {
-    std::unordered_set<std::string> seenIds;
-    std::set<std::string> topicSymbols;
-
-    if(fs::is_regular_file(QuestClosureData::section(out, ctx.sha))) {
-      const auto groups = QuestClosureData::read(out, ctx.sha);
-      for(const auto& grp : groups) {
-        for(const auto& row : grp.rows) {
-          if(const auto* sym = ctx.script->find_symbol_by_index(row.topic))
-            topicSymbols.insert(sym->name());
-          }
-        if(grp.guildRule) {
-          if(const auto* sym = ctx.script->find_symbol_by_index(grp.guildRule->topic))
-            topicSymbols.insert(sym->name());
-          }
-        }
-      }
-
-    for(const auto& sym : ctx.script->symbols()) {
-      if(!sym.is_member() && !sym.is_generated() && sym.count() == 1 &&
-         sym.type() == daedalus::DaedalusDataType::STRING && sym.name().starts_with("TOPIC_")) {
-        topicSymbols.insert(sym.name());
-        }
-      }
-
-    for(const auto& symName : topicSymbols) {
-      const std::string cid = sanitizeLocalId(symName, "quest");
-      if(!seenIds.insert(cid).second)
-        continue;
-      std::string title = symName;
-      if(const auto* sym = ctx.script->find_symbol_by_name(symName);
-         sym != nullptr && sym->type() == daedalus::DaedalusDataType::STRING && sym->count() >= 1) {
-        const std::string decoded = GothicText::fromLegacy(ctx.profile->textEncoding, sym->get_string(0));
-        if(!decoded.empty())
-          title = decoded;
-        }
-      Json obj(rapidjson::kObjectType);
-      addStr(obj, "id", cid, a);
-      addStr(obj, "title", title, a);
-      addStr(obj, "section", "mission", a);
-      arr.PushBack(std::move(obj), a);
-      }
-    }
-
-  doc.AddMember("quests", std::move(arr), a);
-  writeJsonCompact(out / "data" / "quests.json", doc);
-  }
-
-void exportDialogs(const fs::path& out, StockContext& ctx) {
-  rapidjson::Document doc(rapidjson::kObjectType);
-  auto& a = doc.GetAllocator();
-  Json arr(rapidjson::kArrayType);
-
-  if(ctx.script) {
-    if(const auto rows = DialogInfoData::load(out, ctx.sha)) {
-      std::unordered_set<std::string> seenIds;
-      for(const auto& [dlgIdx, writes] : *rows) {
-        auto dlgIt = ctx.dialogByIdx.find(dlgIdx);
-        const std::string dlgSym = (dlgIt != ctx.dialogByIdx.end()) ? dlgIt->second : ("C_INFO_" + std::to_string(dlgIdx));
-        const std::string cid = makeUniqueCanonicalId(dlgSym, seenIds, "dialog");
-
-        std::string npcSym = "AMBIENT";
-        std::string title = dlgSym;
-        int32_t nr = 0;
-        bool important = false;
-        bool permanent = false;
-
-        for(const auto& w : writes) {
-          if(w.member >= DialogInfoData::memberNames.size())
-            continue;
-          const auto member = DialogInfoData::memberNames[w.member];
-          if(member == "C_INFO.NPC") {
-            if(const auto* iv = std::get_if<int32_t>(&w.value); iv != nullptr && *iv >= 0) {
-              if(auto nIt = ctx.npcByIdx.find(uint32_t(*iv)); nIt != ctx.npcByIdx.end())
-                npcSym = upperAscii(nIt->second);
-              }
-            } else if(member == "C_INFO.NR") {
-            if(const auto* iv = std::get_if<int32_t>(&w.value))
-              nr = *iv;
-            } else if(member == "C_INFO.IMPORTANT") {
-            if(const auto* iv = std::get_if<int32_t>(&w.value))
-              important = (*iv != 0);
-            } else if(member == "C_INFO.PERMANENT") {
-            if(const auto* iv = std::get_if<int32_t>(&w.value))
-              permanent = (*iv != 0);
-            } else if(member == "C_INFO.DESCRIPTION") {
-            if(const auto* sv = std::get_if<std::string>(&w.value); sv != nullptr && !sv->empty())
-              title = *sv;
-            else if(const auto* lv = std::get_if<DialogInfoData::Lesson>(&w.value); lv != nullptr && !lv->title.empty())
-              title = lv->title;
-            }
-          }
-
-        Json obj(rapidjson::kObjectType);
-        addStr(obj, "id", cid, a);
-        addStr(obj, "npc", npcSym, a);
-        addStr(obj, "title", title, a);
-        obj.AddMember("nr", nr, a);
-        obj.AddMember("important", important, a);
-        obj.AddMember("permanent", permanent, a);
-        arr.PushBack(std::move(obj), a);
-        }
-      }
-    }
-
-  doc.AddMember("dialogs", std::move(arr), a);
-  writeJsonCompact(out / "data" / "dialogs.json", doc);
   }
 
 void exportTrades(const fs::path& out, const StockContext& ctx) {
@@ -987,8 +873,19 @@ void write(const fs::path& out) {
   BaseGothicEffects::exportStatuses(effCtx);
   const bool hasEffectScripts = BaseGothicEffects::exportEffectScripts(effCtx);
   writeManifest(out, hasEffectScripts);
-  exportQuests(out, ctx);
-  exportDialogs(out, ctx);
+
+  BaseGothicStory::ExportContext storyCtx;
+  storyCtx.outDir      = &out;
+  storyCtx.script      = ctx.script.get();
+  storyCtx.profile     = ctx.profile;
+  storyCtx.sha         = ctx.sha;
+  storyCtx.npcByIdx    = &ctx.npcByIdx;
+  storyCtx.dialogByIdx = &ctx.dialogByIdx;
+  BaseGothicStory::exportQuests(storyCtx);
+  BaseGothicStory::exportDialogs(storyCtx);
+  BaseGothicStory::exportChapters(storyCtx);
+  BaseGothicStory::exportTriggers(storyCtx);
+
   exportTrades(out, ctx);
   exportTrophies(out, ctx);
   exportPlacements(out, ctx);

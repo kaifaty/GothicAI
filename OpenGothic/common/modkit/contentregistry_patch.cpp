@@ -805,6 +805,12 @@ bool applyQuestPath(QuestDef& q, const std::vector<PathSeg>& segs, std::string_v
     }
   if(k == "ai_tags")
     return patchStringVectorPath(q.aiTags, segs, 1, op, val, fullPath, error);
+  if(segs.size() == 1 && !segs[0].index.has_value()) {
+    std::string extErr;
+    if(detail::applyQuestExtendedField(q, k, op, &val, extErr))
+      return true;
+    if(!extErr.empty()) { error = std::move(extErr); return false; }
+    }
   error = "Unsupported quest patch field '" + std::string(fullPath) + "'";
   return false;
   }
@@ -865,6 +871,12 @@ bool applyDialogPath(DialogDef& d, const std::vector<PathSeg>& segs, std::string
         err = "Unsupported dialog line field '" + fk + "'";
         return false;
         });
+    }
+  if(segs.size() == 1 && !segs[0].index.has_value()) {
+    std::string extErr;
+    if(detail::applyDialogExtendedField(d, k, op, &val, extErr))
+      return true;
+    if(!extErr.empty()) { error = std::move(extErr); return false; }
     }
   error = "Unsupported dialog patch field '" + std::string(fullPath) + "'";
   return false;
@@ -2094,6 +2106,7 @@ bool isValidDomainName(std::string_view d) {
          d == "spells" || d == "statuses" || d == "rules" || d == "trades" ||
          d == "trophies" || d == "placements" || d == "routines" ||
          d == "activities" || d == "strings" ||
+         d == "chapters" || d == "triggers" ||
          d == "ui_screens" || d == "ui_themes";
   }
 
@@ -2220,6 +2233,11 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
     if(!tryApplyUiPatchEntry(modId, domainHint, target, op, &pVal, false, warnings, error, uiHandled))
       return false;
     if(uiHandled)
+      continue;
+    bool storyHandled = false;
+    if(!tryApplyStoryPatchEntry(modId, domainHint, target, op, &pVal, warnings, error, storyHandled))
+      return false;
+    if(storyHandled)
       continue;
 
     // Resolve target across all 17 domains (16 map-keyed + singleton rules).

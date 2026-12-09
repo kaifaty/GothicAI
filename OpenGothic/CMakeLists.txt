@@ -113,7 +113,7 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects import/basegothic_rules import/basegothic_routines
+               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects import/basegothic_rules import/basegothic_routines import/basegothic_story
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
@@ -1347,6 +1347,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM5bTests.cmake")
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM5cTests.cmake")
   include(cmake/ModkitM5cTests.cmake)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM5dTests.cmake")
+  include(cmake/ModkitM5dTests.cmake)
 endif()
 
 install(TARGETS Gothic2Notr DESTINATION bin)

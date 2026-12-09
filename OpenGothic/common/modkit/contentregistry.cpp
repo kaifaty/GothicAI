@@ -1370,6 +1370,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         }
       if(auto it = qVal.FindMember("disabled"); it != qVal.MemberEnd() && it->value.IsBool())
         def.disabled = it->value.GetBool();
+      if(!detail::parseQuestExtendedFields(def, &qVal, error))
+        return false;
       if(!registerQuest(std::move(def), error))
         return false;
       }
@@ -1424,6 +1426,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         }
       if(auto it = dVal.FindMember("disabled"); it != dVal.MemberEnd() && it->value.IsBool())
         def.disabled = it->value.GetBool();
+      if(!detail::parseDialogExtendedFields(def, &dVal, error))
+        return false;
       if(!registerDialog(std::move(def), error))
         return false;
       }
@@ -1657,7 +1661,9 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
     }
   if(!loadV2DataJson(modId, jsonText, error))
     return false;
-  return loadDomainsJson(modId, jsonText, error);
+  if(!loadDomainsJson(modId, jsonText, error))
+    return false;
+  return loadStoryJson(modId, jsonText, error);
   }
 
 bool ContentRegistry::freeze(std::string& error) {
@@ -1715,6 +1721,8 @@ bool ContentRegistry::freeze(std::string& error) {
     return false;
   if(!validateDomainsFreeze(error))
     return false;
+  if(!validateStoryFreeze(error))
+    return false;
   if(!validateUiFreeze(error))
     return false;
   normalizeGuildRules();
@@ -1734,6 +1742,7 @@ void ContentRegistry::clear() {
   frozen        = false;
   clearV2();
   clearDomains();
+  clearStory();
   clearUi();
   nextModItemId = ModItemIdBase;
   itemsById.clear();

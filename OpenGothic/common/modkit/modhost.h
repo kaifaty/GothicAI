@@ -121,6 +121,64 @@ struct RoutineLifecycleHookResult final {
   std::string nextState;
   };
 
+struct DialogCanShowHookInput final {
+  EntityId    player{};
+  EntityId    npc{};
+  std::string dialogId;
+  std::string npcSymbol;
+  bool        important = false;
+  };
+
+struct DialogCanShowHookResult final {
+  bool decided = false;
+  bool visible = true;
+  };
+
+struct DialogChoicesHookInput final {
+  EntityId    player{};
+  EntityId    npc{};
+  std::string dialogId;
+  std::string npcSymbol;
+  };
+
+struct DialogExecHookInput final {
+  EntityId    player{};
+  EntityId    npc{};
+  std::string dialogId;
+  std::string choiceId;
+  std::string npcSymbol;
+  };
+
+struct DialogExecHookResult final {
+  bool handled   = false;
+  bool openTrade = false;
+  bool endDialog = false;
+  };
+
+struct ChapterEnterHookInput final {
+  EntityId    hero{};
+  int32_t     chapter   = 1;
+  std::string chapterId;
+  int32_t     heroGuild = 0;
+  };
+
+struct ChapterEnterHookResult final {
+  bool handled = false;
+  bool cancel  = false;
+  };
+
+struct TriggerFireHookInput final {
+  EntityId    hero{};
+  std::string triggerId;
+  std::string vobFunction;
+  std::string world;
+  };
+
+struct TriggerFireHookResult final {
+  bool handled = false;
+  bool cancel  = false;
+  };
+
 // Sandboxed Luau mod runtime (1 isolated lua_State per mod, external watchdog CPU budget,
 // bounded allocator, atomic world.transaction, persistent ModState + schema migrations, hot reload).
 class ModHost final {
@@ -182,10 +240,25 @@ class ModHost final {
     bool hasTradeQuoteHook()       const noexcept { return (fastFlags & FlagTradeQuoteHook)       != 0; }
     bool hasRoutineEnterHook()     const noexcept { return (fastFlags & FlagRoutineEnterHook)     != 0; }
     bool hasRoutineExitHook()      const noexcept { return (fastFlags & FlagRoutineExitHook)      != 0; }
+    bool hasDialogCanShowHook()    const noexcept { return (fastFlags & FlagDialogCanShowHook)    != 0; }
+    bool hasDialogExecHook()       const noexcept { return (fastFlags & FlagDialogExecHook)       != 0; }
+    bool hasDialogChoicesHook()    const noexcept { return (fastFlags & FlagDialogChoicesHook)    != 0; }
+    bool hasChapterEnterHook()     const noexcept { return (fastFlags & FlagChapterEnterHook)     != 0; }
+    bool hasTriggerFireHook()      const noexcept { return (fastFlags & FlagTriggerFireHook)      != 0; }
+    bool hasQuestChangedListener() const noexcept { return (fastFlags & FlagQuestChangedListener) != 0; }
     bool hasRoutineEnterHookFor(std::string_view stateId) const;
     bool hasRoutineExitHookFor(std::string_view stateId) const;
     RoutineLifecycleHookResult evaluateRoutineEnter(IWorldAdapter& world, const RoutineLifecycleHookInput& in);
     RoutineLifecycleHookResult evaluateRoutineExit(IWorldAdapter& world, const RoutineLifecycleHookInput& in);
+
+    // M5d story hooks (read-only <= 0.25 ms for can_show/choices; full budget for exec/chapter/trigger).
+    DialogCanShowHookResult      evaluateDialogCanShow(IWorldAdapter& world, const DialogCanShowHookInput& in);
+    std::vector<ModDialogChoice> evaluateDialogChoices(IWorldAdapter& world, const DialogChoicesHookInput& in);
+    DialogExecHookResult         evaluateDialogExec(IWorldAdapter& world, const DialogExecHookInput& in);
+    ChapterEnterHookResult       evaluateChapterEnter(IWorldAdapter& world, const ChapterEnterHookInput& in);
+    TriggerFireHookResult        evaluateTriggerFire(IWorldAdapter& world, const TriggerFireHookInput& in);
+    void                         dispatchQuestChanged(IWorldAdapter& world, const QuestRuntimeState& quest,
+                                                      std::string_view newEntry = {});
     uint64_t bindingsRevision()    const noexcept { return bindingsVersion; }
     bool hasHook(std::string_view hookName) const;
     bool hasEventListener(std::string_view eventName) const;
@@ -213,11 +286,17 @@ class ModHost final {
                                    ItemUid itemUid, int32_t basePrice, bool isBuying);
     bool        dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid itemUid);
 
-    // Phase 3: native mod dialogs (work with or without ai_bridge / GOTHIC_AI=0).
-    void        collectDialogChoices(IWorldAdapter& world, EntityId npc, std::string_view npcSymbol,
-                                     bool important, std::vector<ModDialogChoice>& out);
-    bool        execDialog(IWorldAdapter& world, std::string_view dialogId,
-                           EntityId player, EntityId npc, std::string_view npcSymbol);
+    // Phase 3 / M5d: native mod dialogs & nested sub-choices (work with or without ai_bridge / GOTHIC_AI=0).
+    void                 collectDialogChoices(IWorldAdapter& world, EntityId npc, std::string_view npcSymbol,
+                                              bool important, std::vector<ModDialogChoice>& out);
+    void                 collectDialogSubChoices(IWorldAdapter& world, std::string_view dialogId,
+                                                 EntityId player, EntityId npc, std::string_view npcSymbol,
+                                                 std::vector<ModDialogChoice>& out);
+    bool                 execDialog(IWorldAdapter& world, std::string_view dialogId,
+                                    EntityId player, EntityId npc, std::string_view npcSymbol);
+    DialogExecHookResult execDialogChoice(IWorldAdapter& world, std::string_view dialogId,
+                                          std::string_view choiceId, EntityId player, EntityId npc,
+                                          std::string_view npcSymbol);
 
     // Phase 4: synchronous combat/spell/loot/tooltip hooks (<= 0.25 ms read-only) & declarative panels.
     DamageHookResult           evaluateDamageCalculate(IWorldAdapter& world, const DamageHookInput& in);
@@ -366,6 +445,8 @@ class ModHost final {
     void bindEffectsQueryGlobals(ModRuntime& mod, lua_State* L);
     void bindEffectsGlobals(ModRuntime& mod, lua_State* L);
     void bindEffectsTxMethods(ModRuntime& mod, lua_State* L);
+    void bindStoryQueryGlobals(ModRuntime& mod, lua_State* L);
+    void bindStoryTxMethods(ModRuntime& mod, lua_State* L);
     void tickTimers(IWorldAdapter& world);
     void clearModTimers(ModRuntime& mod);
     void tickV2(IWorldAdapter& world, uint64_t dtMs);
@@ -398,6 +479,12 @@ class ModHost final {
       FlagRoutineEnterHook      = 1u << 11,
       FlagTradeQuoteHook        = 1u << 12,
       FlagRoutineExitHook       = 1u << 13,
+      FlagDialogCanShowHook     = 1u << 14,
+      FlagDialogExecHook        = 1u << 15,
+      FlagDialogChoicesHook     = 1u << 16,
+      FlagChapterEnterHook      = 1u << 17,
+      FlagTriggerFireHook       = 1u << 18,
+      FlagQuestChangedListener  = 1u << 19,
       };
 
     EffectsHookIndex                          effectsIndex;

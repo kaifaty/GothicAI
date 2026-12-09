@@ -24,9 +24,11 @@ class Bullet;
 class IStoryScriptHost;
 class Item;
 class Npc;
+class QuestLog;
 class Serialize;
 class VisualFx;
 namespace ActivityEvents { struct Record; }
+namespace modkit { struct QuestRuntimeState; }
 
 class GameRules {
   public:
@@ -173,4 +175,7 @@ class GameRules {
     virtual size_t scriptStatePayloadSize() const = 0;
     virtual IStoryScriptHost* storyHost() { return nullptr; }
     virtual const IStoryScriptHost* storyHost() const { return nullptr; }
+    virtual const QuestLog* rulesQuestLog() const { return nullptr; }
+    virtual void syncModQuest(const modkit::QuestRuntimeState& /*quest*/, std::string_view /*newEntry*/) {}
+    virtual int32_t storyChapterValue() const { return 1; }
   };

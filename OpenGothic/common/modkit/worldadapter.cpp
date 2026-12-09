@@ -634,6 +634,30 @@ bool RealWorldAdapter::transformBack(EntityId entity) {
   return true;
   }
 
+void RealWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* def) {
+  if(chapterHandler)
+    chapterHandler(chapter, def);
+  }
+
+bool RealWorldAdapter::fireTrigger(std::string_view triggerFn) {
+  if(triggerFn.empty())
+    return false;
+  if(triggerHandler)
+    return triggerHandler(triggerFn);
+  wrld.rules().invokeWorldTrigger(triggerFn);
+  return true;
+  }
+
+std::string_view RealWorldAdapter::resolveString(std::string_view id) const {
+  if(id.empty())
+    return {};
+  if(auto msg = wrld.rules().messageByName(id); !msg.empty())
+    return msg;
+  if(auto sym = wrld.rules().stringSymbol(id); !sym.empty())
+    return sym;
+  return {};
+  }
+
 // --- HeadlessWorldAdapter ---
 
 HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {
@@ -1206,6 +1230,29 @@ bool HeadlessWorldAdapter::transformBack(EntityId entity) {
     return false;
   it->second.transformedInto.clear();
   return true;
+  }
+
+void HeadlessWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* /*def*/) {
+  chapterChanges.push_back(chapter);
+  }
+
+bool HeadlessWorldAdapter::fireTrigger(std::string_view triggerFn) {
+  if(triggerFn.empty())
+    return false;
+  firedTriggers.emplace_back(triggerFn);
+  return true;
+  }
+
+std::string_view HeadlessWorldAdapter::resolveString(std::string_view id) const {
+  if(id.empty())
+    return {};
+  if(const auto* s = registry.findString(id)) {
+    if(auto it = s->text.find("default"); it != s->text.end())
+      return it->second;
+    if(!s->text.empty())
+      return s->text.begin()->second;
+    }
+  return {};
   }
 
 size_t spawnStandaloneWorldMobs(World& world, bool startup) {
