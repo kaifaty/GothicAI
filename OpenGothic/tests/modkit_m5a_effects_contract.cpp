@@ -688,6 +688,20 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       end)
       return true
     end)
+
+    hooks.register("item.use", function(ctx)
+      if ctx.item_id == "rpg_game:use_doc_scroll" then
+        local ok, _err = world.transaction(function(tx)
+          tx:show_document({
+            is_map = false,
+            pages = { { lines = { "Opened from item.use" } } },
+          })
+        end)
+        assert(ok == true, "tx:show_document from item.use must succeed")
+        return { cancel = true }
+      end
+      return nil
+    end)
   )LUAU");
 
   writeTextFile(gameDir / "data" / "worlds.json", R"JSON({
@@ -761,6 +775,14 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
         "vfx": "spellFX_BurnVfx",
         "control_flag": "none",
         "damage_type": "fire"
+      },
+      {
+        "id": "rpg_game:fear_panic",
+        "name": "Fear Panic",
+        "tags": 2,
+        "duration_ms": 300,
+        "control_flag": "flee",
+        "damage_type": "magic"
       }
     ]
   })JSON");
@@ -946,7 +968,8 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       { "id": "rpg_game:rune_dread",     "name": "Rune Dread",     "category": "rune", "base_value": 50, "spell": 1007 },
       { "id": "rpg_game:rune_curse",     "name": "Rune Curse",     "category": "rune", "base_value": 50, "spell": 1008 },
       { "id": "rpg_game:rune_curse_bolt","name": "Rune Curse Bolt","category": "rune", "base_value": 50, "spell": 1009 },
-      { "id": "rpg_game:tx_frost_orb",   "name": "Frost Orb",      "category": "potion", "base_value": 10 }
+      { "id": "rpg_game:tx_frost_orb",   "name": "Frost Orb",      "category": "potion", "base_value": 10 },
+      { "id": "rpg_game:use_doc_scroll", "name": "Use Doc Scroll", "category": "doc",    "base_value": 15 }
     ]
   })JSON");
 
@@ -1026,7 +1049,7 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
         "name": "Dread",
         "cost_mana": 15,
         "effect_kind": "fear",
-        "victim_status": "rpg_game:frost_aura"
+        "victim_status": "rpg_game:fear_panic"
       },
       {
         "id": "rpg_game:curse",
@@ -1278,13 +1301,77 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   CHECK(rules->invokeMana(*player, nullptr, 0) == SPL_SENDCAST);
   rules->invokeSpell(*player, nullptr, *lanternIt);
 
-  // fear & status + immune_guilds
+  // #2151 item 1: declarative fear status (control_flag="flee") makes NPC flee and exit flee on expiration
   targetNpc->handle().guild = 8;
+  CHECK(!targetNpc->isFleeing());
   Item* dreadIt = prepRune("rpg_game:rune_dread", dreadDef->runtimeId);
   CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
   rules->invokeSpell(*player, targetNpc, *dreadIt);
-  CHECK(world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
-  world->statuses().remove(targetNpc, "rpg_game:frost_aura", world->tickCount());
+  CHECK(world->statuses().hasStatus(targetNpc, "rpg_game:fear_panic"));
+  CHECK((world->statuses().controlFlags(targetNpc) & StatusControlFlag::Flee) != 0u);
+  session->tick(50);
+  CHECK(targetNpc->isFleeing());
+  for(int i = 0; i < 8; ++i)
+    session->tick(50);
+  CHECK(!world->statuses().hasStatus(targetNpc, "rpg_game:fear_panic"));
+  CHECK(!targetNpc->isFleeing());
+  // Silent flee status (empty vfx/sfx) still assigns flee target from its non-player source NPC
+  {
+    StatusDef silentFlee;
+    silentFlee.id             = "rpg_game:silent_flee";
+    silentFlee.durationMs     = 200;
+    silentFlee.controlFlag    = "flee";
+    silentFlee.controlFlagBit = StatusControlFlag::Flee;
+    world->statuses().registerDef(std::move(silentFlee));
+    Npc* fearSource = world->addNpc(wolfSym, Tempest::Vec3{250.f, 20.f, 50.f});
+    CHECK(fearSource != nullptr);
+    targetNpc->setTarget(player);
+    targetNpc->aiPush(AiQueue::aiWait(2000));
+    session->tick(50);
+    CHECK(world->statuses().apply(targetNpc, "rpg_game:silent_flee", world->tickCount(), fearSource) ==
+          StatusEffectSystem::ApplyResult::Applied);
+    CHECK(targetNpc->target() == fearSource);
+    session->tick(50);
+    CHECK(targetNpc->isFleeing());
+    world->statuses().remove(targetNpc, "rpg_game:silent_flee", world->tickCount());
+    session->tick(50);
+    CHECK(!targetNpc->isFleeing());
+  }
+
+  // #2151 item 2: tx:show_document from item.use hook opens document + TxPlan::commit fails when handler missing
+  {
+    const int docCallsBefore = docSinkCalls;
+    const size_t useDocId = idOf("rpg_game:use_doc_scroll");
+    player->addItem(useDocId, 1u);
+    player->useItem(useDocId, Item::NSLOT, false);
+    CHECK(docSinkCalls == docCallsBefore + 1);
+    CHECK(docFirstLine == "Opened from item.use");
+
+    struct NoDocWorldAdapter final : modkit::IWorldAdapter {
+      modkit::EntityId heroId() const override { return {}; }
+      bool entityExists(modkit::EntityId) const override { return false; }
+      size_t itemCount(modkit::EntityId, std::string_view, std::optional<float>, std::optional<float>) const override { return 0; }
+      int64_t goldCount(modkit::EntityId) const override { return 0; }
+      int32_t attribute(modkit::EntityId, std::string_view) const override { return 0; }
+      std::optional<modkit::ItemInstanceProps> itemProps(modkit::EntityId, modkit::ItemUid) const override { return std::nullopt; }
+      std::string canonicalItemIdOf(modkit::EntityId, modkit::ItemUid) const override { return {}; }
+      bool consumeItem(modkit::EntityId, std::string_view, uint32_t, std::optional<float>, std::optional<float>) override { return false; }
+      modkit::ItemUid giveItem(modkit::EntityId, std::string_view, uint32_t, const std::optional<modkit::ItemInstanceProps>&) override { return {}; }
+      bool setItemProps(modkit::EntityId, modkit::ItemUid, const modkit::ItemInstanceProps&) override { return false; }
+      bool modifyGold(modkit::EntityId, int64_t) override { return false; }
+      bool addXp(modkit::EntityId, int32_t) override { return false; }
+      bool modifyAttr(modkit::EntityId, std::string_view, int32_t) override { return false; }
+      void showToast(std::string_view) override {}
+      } noDocWorld;
+    modkit::TxPlan failPlan("rpg_game");
+    modkit::DocumentOpenSpec dspec;
+    failPlan.addShowDocument(dspec);
+    std::vector<modkit::ModEvent> failEvs;
+    std::vector<modkit::ItemUid>  failUids;
+    std::string failErr;
+    CHECK(!failPlan.commit(noDocWorld, reg, session->modHost().stateStore(), failEvs, failUids, failErr));
+    CHECK(!failErr.empty());
+  }
 
   targetNpc->handle().guild = 31; // immune to frost_aura
   Item* curseIt = prepRune("rpg_game:rune_curse", curseDef->runtimeId);

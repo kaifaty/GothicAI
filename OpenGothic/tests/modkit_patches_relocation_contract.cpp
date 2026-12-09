@@ -267,7 +267,10 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
        << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"cost_mana","value":42},)"
        << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_matteo","op":"merge","field":"trader_id","value":"base_gothic:vlk_440_bartok"},)"
        << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_matteo","op":"array_add","field":"batches[0].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":17}},)"
-       << R"({"domain":"npcs","target":"base_gothic:summoned_skeleton","op":"disable"})"
+       << R"({"domain":"npcs","target":"base_gothic:summoned_skeleton","op":"disable"},)"
+       << R"({"domain":"npcs","target":"base_gothic:vlk_425_regis","op":"merge","set":{"protections.fly":33,"protections.barrier":44}},)"
+       << R"({"domain":"ou","target":"base_gothic:svm_1_milgreetings","op":"disable"},)"
+       << R"({"domain":"ou","target":"base_gothic:svm_1_palgreetings","op":"remove"})"
        << R"(]})";
     writeFileText(modDir / "patches" / "r5.json", js.str());
   }
@@ -349,6 +352,9 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       const Npc* regisNpc = world->findNpcByInstance(*regisOpt, 0);
       RCHECK(regisNpc != nullptr);
       if(regisNpc != nullptr) {
+        // #2113 item 2: protections.fly & protections.barrier patched onto stock NPC overlay
+        RCHECK(regisNpc->protection(PROT_FLY) == 33);
+        RCHECK(regisNpc->protection(PROT_BARRIER) == 44);
         size_t routineCount = 0;
         regisNpc->forEachRoutine([&](const Npc::RoutineInfo& r) {
           ++routineCount;
@@ -538,6 +544,40 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       RCHECK(vm->storyNpcName(*bridgeModOpt) == "reloc_mod:bridge_scout");
       RCHECK(world->findNpcByInstance(*bridgeModOpt, 0) != nullptr);
       }
+
+    // #2113 item 3: Disabled & removed OU strings return empty text, empty audio cue, and 0 ms duration (control remains live)
+    RCHECK(!vm->messageByName("SVM_1_WEATHER").empty());
+    RCHECK(!vm->resolveOutputAudioCue("SVM_1_WEATHER").empty());
+    RCHECK(vm->messageTime("SVM_1_WEATHER") > 0u);
+    RCHECK(vm->messageByName("SVM_1_MILGREETINGS").empty());
+    RCHECK(vm->resolveOutputAudioCue("SVM_1_MILGREETINGS").empty());
+    RCHECK(vm->messageTime("SVM_1_MILGREETINGS") == 0u);
+    RCHECK(vm->messageByName("SVM_1_PALGREETINGS").empty());
+    RCHECK(vm->resolveOutputAudioCue("SVM_1_PALGREETINGS").empty());
+    RCHECK(vm->messageTime("SVM_1_PALGREETINGS") == 0u);
+
+    // #2113 item 4: array_remove on string vectors (equipment) normalizes gothic:* <-> base_gothic:* aliases
+    {
+      modkit::ContentRegistry aliasReg;
+      std::string aerr;
+      std::vector<std::string> awarns;
+      RCHECK(aliasReg.loadDataJson("base_gothic", R"({
+        "npcs": [{
+          "id": "base_gothic:alias_guard",
+          "name": "Alias Guard",
+          "equipment": ["base_gothic:itmw_1h_sld_sword", "gothic:itar_mil_l", "example_mod:custom_helm"]
+        }]
+      })", aerr));
+      RCHECK(aliasReg.applyPatchesJson("addon", R"({
+        "patches": [
+          {"domain":"npcs","target":"base_gothic:alias_guard","op":"array_remove","field":"equipment","value":""},
+          {"domain":"npcs","target":"base_gothic:alias_guard","op":"array_remove","field":"equipment","value":"gothic:itmw_1h_sld_sword"},
+          {"domain":"npcs","target":"base_gothic:alias_guard","op":"array_remove","field":"equipment","value":"base_gothic:itar_mil_l"}
+        ]
+      })", awarns, aerr));
+      const auto* ag = aliasReg.findNpc("base_gothic:alias_guard");
+      RCHECK(ag != nullptr && ag->equipment.size() == 1u && ag->equipment[0] == "example_mod:custom_helm");
+    }
 
     // 4824945949: Patched stock trade trader_id skips old owner Matteo and grants to new owner Bartok
     const auto matteoOpt = reg.runtimeIdOfNpc("base_gothic:vlk_416_matteo");

@@ -86,6 +86,10 @@ void applyNpcProtKey(NpcRecord& rec, std::string_view key, int32_t value) noexce
     rec.protection[PROT_MAGIC] = value;
   else if(key == "fall")
     rec.protection[PROT_FALL] = value;
+  else if(key == "fly")
+    rec.protection[PROT_FLY] = value;
+  else if(key == "barrier")
+    rec.protection[PROT_BARRIER] = value;
   }
 
 } // namespace
@@ -154,8 +158,10 @@ void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, 
     setProt("blunt", PROT_BLUNT);
     setProt("point", PROT_POINT);
     setProt("fire",  PROT_FIRE);
-    setProt("magic", PROT_MAGIC);
-    setProt("fall",  PROT_FALL);
+    setProt("magic",   PROT_MAGIC);
+    setProt("fall",    PROT_FALL);
+    setProt("fly",     PROT_FLY);
+    setProt("barrier", PROT_BARRIER);
 
     if(npc->user_ptr != nullptr) {
       if(Npc* actor = findNpc(npc)) {

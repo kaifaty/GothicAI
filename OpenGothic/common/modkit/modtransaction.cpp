@@ -1037,7 +1037,10 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         world.printScreen(op.strA, op.intA, op.intB, op.strB, op.intC);
         break;
       case OpKind::ShowDocument:
-        world.showDocument(*op.document);
+        if(!world.showDocument(*op.document)) {
+          error = "commit failed during show_document";
+          return false;
+          }
         break;
       case OpKind::TransformNpc:
         world.transformNpc(op.entity, op.strA);

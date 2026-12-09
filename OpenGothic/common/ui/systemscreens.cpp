@@ -579,6 +579,10 @@ std::string itemDisplayText(State& st, const Item& it, const modkit::ContentRegi
         ? it.choiceOverride
         : (!it.node.choiceText.empty() ? it.node.choiceText : raw);
     const std::string loc = ModUiRenderer::resolveLocalizedText(choiceSrc, &reg, locale);
+    if(strEnumSize(loc) == 0 && !it.node.options.empty()) {
+      const int idx = std::clamp(it.value, 0, int(it.node.options.size()) - 1);
+      return ModUiRenderer::resolveLocalizedText(it.node.options[size_t(idx)].label, &reg, locale);
+      }
     return std::string(strEnum(loc, it.value, st.textBuf));
     }
   return ModUiRenderer::resolveLocalizedText(raw, &reg, locale);
@@ -719,8 +723,11 @@ void drawSlider(Painter& p, const State& st, const Item& it, int x, int y, int s
   if(sec.empty() || opt.empty())
     return;
 
-  const float v  = Settings::exists() ? Settings::getF(sec, opt) : 0.f;
-  const int   dx = int(float(std::max(0, sw - w)) * std::clamp(v, 0.f, 1.f));
+  const float lo = std::isfinite(it.node.minVal) ? it.node.minVal : 0.f;
+  const float hi = (std::isfinite(it.node.maxVal) && it.node.maxVal > lo) ? it.node.maxVal : (lo + 1.f);
+  const float v  = Settings::exists() ? Settings::getF(sec, opt) : lo;
+  const float norm = std::clamp((v - lo) / (hi - lo), 0.f, 1.f);
+  const int   dx = int(float(std::max(0, sw - w)) * norm);
   p.drawRect(x + dx, y + (sh - h) / 2, w, h, 0, 0, p.brush().w(), p.brush().h());
   }
 
@@ -825,8 +832,19 @@ void execChgOption(State& st, Item& item, int slideDx) {
 
   if(item.node.kind == modkit::UiNodeKind::Slider && slideDx != 0) {
     updateItem(item);
+    const float lo   = std::isfinite(item.node.minVal) ? item.node.minVal : 0.f;
+    const float hi   = (std::isfinite(item.node.maxVal) && item.node.maxVal > lo) ? item.node.maxVal : (lo + 1.f);
+    const float step = (std::isfinite(item.node.step) && item.node.step > 0.f)
+                           ? item.node.step
+                           : (0.03f * (hi - lo));
     float v = Settings::getF(sec, opt);
-    v = std::clamp(v + float(slideDx) * 0.03f, 0.f, 1.f);
+    const float next = v + float(slideDx) * step;
+    if(next <= lo)
+      v = lo;
+    else if(next >= hi)
+      v = hi;
+    else
+      v = modkit::quantizeSliderValue(lo, hi, step, next);
     Settings::setF(sec, opt, v);
     } else if(item.node.kind == modkit::UiNodeKind::ChoiceBox) {
     updateItem(item);
@@ -835,7 +853,9 @@ void execChgOption(State& st, Item& item, int slideDx) {
         : (!item.node.choiceText.empty() ? item.node.choiceText : item.node.text);
     const auto& reg = Gothic::inst().uiRegistry();
     const std::string loc = ModUiRenderer::resolveLocalizedText(choiceSrc, &reg, ModUiRenderer::defaultLocale());
-    const int cnt = int(strEnumSize(loc));
+    int cnt = int(strEnumSize(loc));
+    if(cnt == 0 && !item.node.options.empty())
+      cnt = int(item.node.options.size());
     if(slideDx == 0 && cnt == 2) {
       item.value = (item.value + 1) % 2;
       } else {
@@ -1535,24 +1555,45 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
   const int clipTop = -widget.y();
   const int clipBot = owner.h() - widget.y();
 
+  const int autoPad = (theme != nullptr) ? int(std::lround(float(theme->padding) * scale)) : int(12 * scale);
+  const int autoGap = (theme != nullptr && theme->gap >= 0) ? int(std::lround(float(theme->gap) * scale)) : int(8 * scale);
+  int autoCursorY = autoPad;
+  std::vector<modkit::UiNode> autoBatch;
+  const auto flushAutoBatch = [&]() {
+    if(autoBatch.empty())
+      return;
+    const int innerW = std::max(1, w - autoPad * 2);
+    ModUiRenderer::paintList(ctx, autoBatch, autoPad, autoCursorY, innerW, clipTop, clipBot, autoGap);
+    const int batchH = ModUiRenderer::measureList(autoBatch, innerW, scale, false, autoGap, theme, &reg, locale);
+    autoCursorY += batchH + autoGap;
+    autoBatch.clear();
+    };
+
   for(auto& it : st.items) {
     if(it.isNestedChild || !it.visible || it.parentHidden || it.name.empty() || isHidden(it.node))
       continue;
     if(!it.node.visibleWhen.empty() && !ModUiRenderer::evaluateVisibleWhen(ctx, it.node))
       continue;
 
+    if(isStandaloneSystemNode(it.node)) {
+      modkit::UiNode renderNode = it.node;
+      syncNodeFromItems(renderNode, st.items);
+      if(!renderNode.rect.hasRect && renderNode.rect.coordMode == modkit::UiCoordMode::Auto) {
+        autoBatch.push_back(std::move(renderNode));
+        continue;
+        }
+      flushAutoBatch();
+      const Rect nr = ModUiRenderer::resolveNodeRect(it.node, 0, 0, w, h, scale);
+      ModUiRenderer::paintNode(ctx, renderNode, nr.x, nr.y, nr.w, nr.h, clipTop, clipBot);
+      continue;
+      }
+
+    flushAutoBatch();
     const Rect nr = ModUiRenderer::resolveNodeRect(it.node, 0, 0, w, h, scale);
     const int  x  = nr.x;
     const int  y  = nr.y;
     const int  szX = nr.w;
     const int  szY = nr.h;
-
-    if(isStandaloneSystemNode(it.node)) {
-      modkit::UiNode renderNode = it.node;
-      syncNodeFromItems(renderNode, st.items);
-      ModUiRenderer::paintNode(ctx, renderNode, x, y, szX, szY, clipTop, clipBot);
-      continue;
-      }
 
     if(isSelectable(it.node) && isEnabled(it.node)) {
       ModUiRenderer::ControlHit hit;
@@ -1631,6 +1672,7 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
       fnt.drawText(p, x, y + int(fnt.pixelSize()), szX, std::max(szY, int(fnt.pixelSize())), buf, txtAlign);
       }
     }
+  flushAutoBatch();
 
   if((scr->flags & modkit::UiNodeFlag::ShowInfo) != 0) {
     if(auto* sel = selectedItem(st)) {

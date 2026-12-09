@@ -1056,6 +1056,9 @@ bool Inventory::useItem(Item* it, Npc& owner, uint8_t slotHint, bool force) {
     if(auto* mh = owner.world().modHost(); mh!=nullptr && mh->hasMods()) {
       const auto uid = it->uid();
       modkit::RealWorldAdapter adapter(owner.world());
+      adapter.setDocumentHandler([&owner](const modkit::DocumentOpenSpec& spec) {
+        return owner.world().rules().openModDocument(owner, spec);
+        });
       if(mh->dispatchItemUse(adapter, owner.entityId(), uid))
         return true;
       it = findByUid(uid);

@@ -202,6 +202,9 @@ class ModGameRules final : public GameRules {
       storyRuntime.syncQuest(quest, newEntry);
       }
     int32_t storyChapterValue() const override { return storyRuntime.currentChapter(); }
+    bool openModDocument(Npc& actor, const DocumentOpenSpec& spec) override {
+      return documentSink ? documentSink(actor, spec) : false;
+      }
     void saveEffectState(Serialize& fout) const;
     void loadEffectState(Serialize& fin);
 

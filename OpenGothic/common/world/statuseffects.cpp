@@ -30,6 +30,13 @@ bool isGuildImmune(const StatusDef& def, const Npc* target, bool hasRealNpc) {
   const uint32_t g = target->guild();
   return std::find(def.immuneGuilds.begin(), def.immuneGuilds.end(), g) != def.immuneGuilds.end();
   }
+
+void assignFleeSource(const StatusDef& def, Npc* target, Npc* source, bool hasRealNpc) {
+  if(!hasRealNpc || target==nullptr || source==nullptr || source==target)
+    return;
+  if((def.controlFlagBit & StatusControlFlag::Flee) != 0u && !target->isPlayer() && !target->isDead())
+    target->setTarget(source);
+  }
 }
 
 StatusEffectSystem::StatusEffectSystem(WorldScheduler& scheduler, SimEventBus& events)
@@ -188,6 +195,7 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
         inst.source    = source;
         scheduleInstanceTimers(target,inst,nowSimMs,duration);
         recomputeActor(target,state);
+        assignFleeSource(*def,target,source,bool(flagSink));
         if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
           visualSink(target,source,*def,true);
         emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Replaced,nowSimMs);
@@ -201,6 +209,7 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
         inst.magnitude = std::max(inst.magnitude,magnitude);
         scheduleInstanceTimers(target,inst,nowSimMs,duration);
         recomputeActor(target,state);
+        assignFleeSource(*def,target,source,bool(flagSink));
         emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Stacked,nowSimMs);
         if(def->onApply)
           def->onApply(target,inst.stacks,source);
@@ -211,6 +220,7 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
       inst.magnitude = std::max(inst.magnitude,magnitude);
       scheduleInstanceTimers(target,inst,nowSimMs,duration);
       recomputeActor(target,state);
+      assignFleeSource(*def,target,source,bool(flagSink));
       emitStatus(target,source,*def,inst.stacks,SimEventBus::StatusChangeKind::Refreshed,nowSimMs);
       if(def->onApply)
         def->onApply(target,inst.stacks,source);
@@ -228,6 +238,7 @@ StatusEffectSystem::ApplyResult StatusEffectSystem::apply(Npc* target, std::stri
   ++totalInstances;
   scheduleInstanceTimers(target,state.instances.back(),nowSimMs,duration);
   recomputeActor(target,state);
+  assignFleeSource(*def,target,source,bool(flagSink));
   if(visualSink && (!def->vfx.empty() || !def->sfx.empty()))
     visualSink(target,source,*def,true);
   emitStatus(target,source,*def,1,SimEventBus::StatusChangeKind::Applied,nowSimMs);

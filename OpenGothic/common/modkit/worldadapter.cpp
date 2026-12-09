@@ -627,7 +627,11 @@ bool RealWorldAdapter::printScreen(std::string_view msg, int32_t posX, int32_t p
   }
 
 bool RealWorldAdapter::showDocument(const DocumentOpenSpec& spec) {
-  return docHandler ? docHandler(spec) : false;
+  if(docHandler)
+    return docHandler(spec);
+  if(Npc* pl = wrld.player())
+    return wrld.rules().openModDocument(*pl, spec);
+  return false;
   }
 
 bool RealWorldAdapter::transformNpc(EntityId entity, std::string_view npcSymbol) {

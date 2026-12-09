@@ -437,10 +437,8 @@ void Gothic::initFrontendUi() {
         }
       };
     tryLoadStrings(dir / "data" / "strings.json");
-    for(const auto& rel : dataFiles) {
-      if(std::filesystem::path(rel).filename() == "strings.json")
-        tryLoadStrings(dir / rel);
-      }
+    for(const auto& rel : dataFiles)
+      tryLoadStrings(dir / rel);
     };
 
   // Layer 0: assets/engine-core defaults.

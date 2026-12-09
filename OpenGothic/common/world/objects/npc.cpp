@@ -1302,7 +1302,10 @@ void Npc::tick(uint64_t dt) {
 
   if(aniWaitTime<owner.tickCount() && aniWaitTime==logicalBody.nativeWaitEnd)
     logicalBody.waitReleased(owner.tickCount());
-  if(waitTime>=owner.tickCount() || aniWaitTime>=owner.tickCount() || outWaitTime>owner.tickCount()) {
+  const bool fearActive = hasStatusEffectsFlag && !isPlayer() && !isDead() && !isDown() &&
+                          owner.statuses().hasControlFlag(this, StatusControlFlag::Flee);
+  if((waitTime>=owner.tickCount() && !fearActive && !statusFleeActive) ||
+     aniWaitTime>=owner.tickCount() || outWaitTime>owner.tickCount()) {
     traceCombatGate("tick_wait_or_animation_lock");
     if(physicalMovement)
       return;
@@ -1333,6 +1336,34 @@ void Npc::tick(uint64_t dt) {
         implLookAtNpc(dt);
       if(currentLookAt!=nullptr)
         implLookAtWp(dt);
+      }
+
+    if(hasStatusEffectsFlag || statusFleeActive) {
+      if(fearActive) {
+        statusFleeActive = true;
+        waitTime = 0;
+        if(currentTarget == nullptr) {
+          if(Npc* pl = owner.player(); pl != nullptr && pl != this)
+            setTarget(pl);
+          }
+        if(currentTarget != nullptr) {
+          if(currentInteract != nullptr && !setInteraction(nullptr)) {
+            if(!bodySuspended())
+              mvAlgo.tick(dt);
+            return;
+            }
+          attachToPoint(nullptr);
+          implAiFlee(dt);
+          if(!bodySuspended())
+            mvAlgo.tick(dt);
+          return;
+          }
+        } else if(statusFleeActive) {
+        statusFleeActive = false;
+        if(go2.flag == GT_Flee)
+          clearGoTo();
+        setAnim(Anim::Idle);
+        }
       }
 
     if((currentTarget!=nullptr || meleeParadeTiming || meleeAiDodgeTiming) && implAttack(dt))

@@ -221,17 +221,32 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
       return true;
       };
 
+    ModUiRenderer::PaintContext ctx{p};
+    ctx.scale    = scale;
+    ctx.theme    = theme;
+    ctx.registry = &reg;
+    ctx.locale   = ModUiRenderer::defaultLocale();
+    ctx.resolver = &resolver;
+
     bool hasDocView = false;
+    bool showLegacyPages = false;
     const Texture2d* docCursorOverride = nullptr;
     std::vector<modkit::UiNode> filteredRoot;
     filteredRoot.reserve(renderScreen.root.size());
     for(const auto& node : renderScreen.root) {
       if(node.kind == modkit::UiNodeKind::DocumentView) {
         hasDocView = true;
+        const bool docVisible = node.enabled &&
+                                (node.flags & modkit::UiNodeFlag::Disabled) == 0 &&
+                                (node.visibleWhen.empty() || ModUiRenderer::evaluateVisibleWhen(ctx, node));
+        if(!docVisible)
+          continue;
         if(!node.texture.empty() && node.texture != "MENU_INGAME.TGA")
           docCursorOverride = Resources::loadTexture(node.texture);
-        if(hasAnyPageTex)
+        if(hasAnyPageTex) {
+          showLegacyPages = true;
           continue;
+          }
         }
       if(node.bind == "document.text" && hasDocView)
         continue;
@@ -239,18 +254,11 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
       }
     renderScreen.root = std::move(filteredRoot);
 
-    if(hasAnyPageTex)
+    if(hasAnyPageTex && (!hasDocView || showLegacyPages))
       paintLegacyPages(0, 0, w(), h(), docCursorOverride);
 
-    if(!renderScreen.root.empty()) {
-      ModUiRenderer::PaintContext ctx{p};
-      ctx.scale    = scale;
-      ctx.theme    = theme;
-      ctx.registry = &reg;
-      ctx.locale   = ModUiRenderer::defaultLocale();
-      ctx.resolver = &resolver;
+    if(!renderScreen.root.empty())
       ModUiRenderer::paintScreen(ctx, renderScreen, 0, 0, w(), h());
-      }
     return;
     }
 
