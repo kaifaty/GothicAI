@@ -263,6 +263,7 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
     });
   bindEffectsQueryGlobals(mod, L);
   bindEffectsGlobals(mod, L);
+  bindStoryQueryGlobals(mod, L);
   }
 
 // Expects the `tx` table on top of the Luau stack inside `world.transaction(...)`.
@@ -408,6 +409,7 @@ void ModHost::bindV2TxMethods(ModRuntime& mod, lua_State* L) {
     return 1;
     });
   bindEffectsTxMethods(mod, L);
+  bindStoryTxMethods(mod, L);
   }
 
 void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {

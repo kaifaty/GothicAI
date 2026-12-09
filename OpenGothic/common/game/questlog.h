@@ -38,8 +38,9 @@ class QuestLog final {
     void   save(Serialize &fout);
     void   load(Serialize &fin, const modkit::ModStateStore& mods);
 
-    size_t questCount() const { return quests.size(); }
-    auto   quest(size_t i) const -> const Quest& { return quests[i]; }
+    size_t       questCount() const { return quests.size(); }
+    auto         quest(size_t i) const -> const Quest& { return quests[i]; }
+    const Quest* findQuest(std::string_view name) const;
 
 
   private:

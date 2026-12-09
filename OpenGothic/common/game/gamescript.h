@@ -206,7 +206,13 @@ class GameScript final : public GameRules, public IStoryScriptHost {
                                    std::span<const std::pair<uint32_t,int32_t>> items) override;
 
     auto         questLog() const -> const QuestLog& override;
-    void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
+    const QuestLog* rulesQuestLog() const override { return &quests; }
+    void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry) override;
+    void         log_createtopic   (std::string_view topicName, int section);
+    void         log_settopicstatus(std::string_view topicName, int status);
+    void         log_addentry      (std::string_view topicName, std::string_view entry);
+    int32_t      storyChapterValue() const override { return storyChapter > 0 ? storyChapter : 1; }
+    bool         hasKnownDialog(std::string_view dialogId) const override;
     modkit::IScriptSymbolBridge& scriptBridge() { return symbolBridge; }
     bool         openModDocument(const modkit::DocumentOpenSpec& spec);
 
@@ -269,8 +275,8 @@ class GameScript final : public GameRules, public IStoryScriptHost {
 
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<DlgChoice> override;
     auto updateDialog (const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice> override;
-    void exec(const DlgChoice &dlg, Npc &player, Npc &npc);
-    void execDialog(const DlgChoice &dlg, Npc &player, Npc &npc) override { exec(dlg, player, npc); }
+    DlgExecResult exec(const DlgChoice &dlg, Npc &player, Npc &npc);
+    void execDialog(const DlgChoice &dlg, Npc &player, Npc &npc) override { (void)exec(dlg, player, npc); }
 
     void  printCannotUseError         (Npc &npc, int32_t atr, int32_t nValue) override;
     void  printCannotCastError        (Npc &npc, int32_t plM, int32_t itM) override;
@@ -909,10 +915,6 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     int  mob_hasitems        (std::string_view tag, int item);
 
     void ta_min              (std::shared_ptr<daedalus::INpc> npcRef, int start_h, int start_m, int stop_h, int stop_m, int action, std::string_view waypoint);
-
-    void log_createtopic     (std::string_view topicName, int section);
-    void log_settopicstatus  (std::string_view topicName, int status);
-    void log_addentry        (std::string_view topicName, std::string_view entry);
 
     void equipitem           (std::shared_ptr<daedalus::INpc> npcRef, int cls);
     void createinvitem       (std::shared_ptr<daedalus::INpc> npcRef, int itemInstance);

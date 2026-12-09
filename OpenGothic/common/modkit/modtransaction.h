@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -197,6 +198,23 @@ class IWorldAdapter {
 
     virtual IScriptSymbolBridge* symbolBridge() const { return nullptr; }
     virtual void                 setSymbolBridge(IScriptSymbolBridge* bridge) { (void)bridge; }
+
+    // M5d story/chapter/trigger/string callbacks.
+    virtual std::optional<int32_t> currentChapter() const {
+      return std::nullopt;
+      }
+    virtual bool                 knowsStockDialog(std::string_view dialogId) const {
+      (void)dialogId; return false;
+      }
+    virtual void                 onChapterChanged(int32_t chapter, const ChapterDef* def) {
+      (void)chapter; (void)def;
+      }
+    virtual bool                 fireTrigger(std::string_view triggerFn) {
+      (void)triggerFn; return false;
+      }
+    virtual std::string_view     resolveString(std::string_view id) const {
+      (void)id; return {};
+      }
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -263,6 +281,14 @@ class TxPlan final {
     void addTransformNpc(EntityId entity, std::string npcSymbol);
     void addTransformBack(EntityId entity);
 
+    // M5d story transactional operations.
+    void addSetStoryFlag(std::string flagName, int32_t value);
+    void addAddStoryFlag(std::string flagName, int32_t delta);
+    void addSetChapter(int32_t chapter);
+    void addMarkDialogKnown(std::string npcSymbol, std::string dialogId);
+    void addFireTrigger(std::string triggerFn);
+    void addPlayDialogLine(EntityId player, EntityId npc, DialogLineDef line);
+
     bool hasPendingOnceKey(std::string_view key) const;
     std::vector<EntityId> xpTargets() const;
     const std::string& modId() const noexcept { return ownerMod; }
@@ -270,9 +296,13 @@ class TxPlan final {
     bool validate(const IWorldAdapter& world, const ContentRegistry& registry,
                   const ModStateStore& state, std::string& error) const;
 
+    struct StoryHooks final {
+      std::function<bool(int32_t)> advanceChapter;
+      };
+
     bool commit(IWorldAdapter& world, const ContentRegistry& registry, ModStateStore& state,
                 std::vector<ModEvent>& outEvents, std::vector<ItemUid>& outGivenUids,
-                std::string& error) const;
+                std::string& error, const StoryHooks& storyHooks = {}) const;
 
   private:
     enum class OpKind : uint8_t {
@@ -315,6 +345,12 @@ class TxPlan final {
       ShowDocument,
       TransformNpc,
       TransformBack,
+      SetStoryFlag,
+      AddStoryFlag,
+      SetChapter,
+      MarkDialogKnown,
+      FireTrigger,
+      PlayDialogLine,
       };
 
     struct Op final {
@@ -344,6 +380,7 @@ class TxPlan final {
       std::optional<PanelSpec>         panel;
       std::optional<HudWidgetSpec>     hud;
       std::optional<DocumentOpenSpec>  document;
+      std::optional<DialogLineDef>     dialogLine;
       ItemPropValue                    stateVal;
       std::map<std::string, ItemPropValue> payload;
       };

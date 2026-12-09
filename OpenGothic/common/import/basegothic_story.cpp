@@ -1,0 +1,369 @@
+#include "basegothic_story.h"
+
+#include "daedalus/script.h"
+#include "game/definitions/dialoginfodata.h"
+#include "game/definitions/nativebasecatalog.h"
+#include "game/definitions/questclosuredata.h"
+#include "game/definitions/stockstoryprograms.h"
+#include "stocklanguage.h"
+#include "utils/ascii.h"
+#include "utils/codepage.h"
+#include "utils/utf8.h"
+
+#include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace fs = std::filesystem;
+
+namespace BaseGothicStory {
+
+namespace {
+
+using Json = rapidjson::Value;
+
+void addStr(Json& obj, const char* key, std::string_view val, rapidjson::Document::AllocatorType& a) {
+  obj.AddMember(Json(key, a), Json(val.data(), rapidjson::SizeType(val.size()), a), a);
+  }
+
+void writeJsonCompact(const fs::path& path, const rapidjson::Document& doc) {
+  fs::create_directories(path.parent_path());
+  rapidjson::StringBuffer buf;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
+  doc.Accept(writer);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if(!out)
+    throw std::runtime_error("base_gothic story export: cannot write " + path.string());
+  out.write(buf.GetString(), std::streamsize(buf.GetSize()));
+  }
+
+std::string upperAscii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for(char c : s)
+    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  return out;
+  }
+
+std::string sanitizeLocalId(std::string_view raw, std::string_view fallback) {
+  std::string out;
+  out.reserve(raw.size() + 12);
+  for(char c : raw) {
+    const unsigned char uc = static_cast<unsigned char>(c);
+    if(std::isalnum(uc) || c == '_' || c == '-' || c == '.')
+      out.push_back(char(std::tolower(uc)));
+    else if(c == ' ' || c == ':' || c == '/' || c == '\\')
+      out.push_back('_');
+    }
+  while(!out.empty() && !std::isalnum(static_cast<unsigned char>(out.front())))
+    out.erase(out.begin());
+  if(out.empty())
+    out = std::string(fallback);
+  return "base_gothic:" + out;
+  }
+
+std::string makeUniqueCanonicalId(std::string_view raw, std::unordered_set<std::string>& seen,
+                                  std::string_view fallback) {
+  std::string base = sanitizeLocalId(raw, fallback);
+  if(seen.insert(base).second)
+    return base;
+  for(uint32_t i = 2; ; ++i) {
+    std::string cand = base + "_" + std::to_string(i);
+    if(seen.insert(cand).second)
+      return cand;
+    }
+  }
+
+int32_t readClosureNumber(const daedalus::DaedalusScript& script, const QuestClosureData::Number& n) {
+  if(const auto* iv = std::get_if<int32_t>(&n))
+    return *iv;
+  if(const auto* sv = std::get_if<uint32_t>(&n)) {
+    if(const auto* sym = script.find_symbol_by_index(*sv);
+       sym != nullptr && sym->type() == daedalus::DaedalusDataType::INT && sym->count() >= 1)
+      return sym->get_int(0);
+    }
+  return 0;
+  }
+
+std::string decodeStringSymbol(const daedalus::DaedalusScript& script, const NativeBaseCatalog::Profile& profile,
+                               std::string_view symName, std::string_view fallback) {
+  if(const auto* sym = script.find_symbol_by_name(std::string(symName));
+     sym != nullptr && sym->type() == daedalus::DaedalusDataType::STRING && sym->count() >= 1) {
+    const std::string decoded = GothicText::fromLegacy(profile.textEncoding, sym->get_string(0));
+    if(!decoded.empty())
+      return decoded;
+    }
+  return std::string(fallback);
+  }
+
+} // namespace
+
+void exportQuests(const ExportContext& ctx) {
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& a = doc.GetAllocator();
+  Json arr(rapidjson::kArrayType);
+
+  if(ctx.outDir != nullptr && ctx.script != nullptr && ctx.profile != nullptr) {
+    const fs::path& out = *ctx.outDir;
+    std::unordered_set<std::string> seenIds;
+    std::set<std::string> topicSymbols;
+
+    struct ClosureMeta {
+      int32_t              closeOnChapter = 0;
+      std::string          closeStatus    = "obsolete";
+      std::vector<int32_t> excludeGuilds;
+      };
+    std::unordered_map<std::string, ClosureMeta> closureByTopic;
+
+    if(fs::is_regular_file(QuestClosureData::section(out, ctx.sha))) {
+      const auto groups = QuestClosureData::read(out, ctx.sha);
+      for(const auto& grp : groups) {
+        for(const auto& row : grp.rows) {
+          if(const auto* sym = ctx.script->find_symbol_by_index(row.topic)) {
+            topicSymbols.insert(sym->name());
+            // values[2] in B_CloseTopic(topic, status, chapter, logStatus) holds chapter threshold when >0
+            const int32_t v0 = readClosureNumber(*ctx.script, row.values[0]);
+            const int32_t v1 = readClosureNumber(*ctx.script, row.values[1]);
+            const int32_t v2 = readClosureNumber(*ctx.script, row.values[2]);
+            ClosureMeta& m = closureByTopic[sym->name()];
+            if(v1 >= 2 && v1 <= 6)
+              m.closeOnChapter = (m.closeOnChapter == 0) ? v1 : std::min(m.closeOnChapter, v1);
+            else if(v2 >= 2 && v2 <= 6)
+              m.closeOnChapter = (m.closeOnChapter == 0) ? v2 : std::min(m.closeOnChapter, v2);
+            if(v0 == 3)
+              m.closeStatus = "failed";
+            else if(v0 == 4)
+              m.closeStatus = "obsolete";
+            }
+          }
+        if(grp.guildRule) {
+          if(const auto* sym = ctx.script->find_symbol_by_index(grp.guildRule->topic)) {
+            topicSymbols.insert(sym->name());
+            ClosureMeta& m = closureByTopic[sym->name()];
+            if(m.closeOnChapter == 0)
+              m.closeOnChapter = 2;
+            for(uint32_t gSymIdx : grp.guildRule->excluded) {
+              if(const auto* gSym = ctx.script->find_symbol_by_index(gSymIdx);
+                 gSym != nullptr && gSym->type() == daedalus::DaedalusDataType::INT && gSym->count() >= 1)
+                m.excludeGuilds.push_back(gSym->get_int(0));
+              }
+            }
+          }
+        }
+      }
+
+    for(const auto& sym : ctx.script->symbols()) {
+      if(!sym.is_member() && !sym.is_generated() && sym.count() == 1 &&
+         sym.type() == daedalus::DaedalusDataType::STRING && sym.name().starts_with("TOPIC_")) {
+        topicSymbols.insert(sym.name());
+        }
+      }
+
+    for(const auto& symName : topicSymbols) {
+      const std::string cid = sanitizeLocalId(symName, "quest");
+      if(!seenIds.insert(cid).second)
+        continue;
+      const std::string title = decodeStringSymbol(*ctx.script, *ctx.profile, symName, symName);
+      Json obj(rapidjson::kObjectType);
+      addStr(obj, "id", cid, a);
+      addStr(obj, "title", title, a);
+      addStr(obj, "section", "mission", a);
+      addStr(obj, "topic_symbol", symName, a);
+      if(auto cIt = closureByTopic.find(symName); cIt != closureByTopic.end() && cIt->second.closeOnChapter > 0) {
+        obj.AddMember("close_on_chapter", cIt->second.closeOnChapter, a);
+        addStr(obj, "close_status", cIt->second.closeStatus, a);
+        if(!cIt->second.excludeGuilds.empty()) {
+          Json gArr(rapidjson::kArrayType);
+          for(int32_t g : cIt->second.excludeGuilds)
+            gArr.PushBack(g, a);
+          obj.AddMember("close_exclude_guilds", std::move(gArr), a);
+          }
+        }
+      arr.PushBack(std::move(obj), a);
+      }
+    }
+
+  doc.AddMember("quests", std::move(arr), a);
+  if(ctx.outDir != nullptr)
+    writeJsonCompact(*ctx.outDir / "data" / "quests.json", doc);
+  }
+
+void exportDialogs(const ExportContext& ctx) {
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& a = doc.GetAllocator();
+  Json arr(rapidjson::kArrayType);
+
+  if(ctx.outDir != nullptr && ctx.script != nullptr && ctx.npcByIdx != nullptr && ctx.dialogByIdx != nullptr) {
+    if(const auto rows = DialogInfoData::load(*ctx.outDir, ctx.sha)) {
+      std::unordered_set<std::string> seenIds;
+      for(const auto& [dlgIdx, writes] : *rows) {
+        auto dlgIt = ctx.dialogByIdx->find(dlgIdx);
+        const std::string dlgSym = (dlgIt != ctx.dialogByIdx->end()) ? dlgIt->second : ("C_INFO_" + std::to_string(dlgIdx));
+        const std::string cid = makeUniqueCanonicalId(dlgSym, seenIds, "dialog");
+
+        std::string npcSym = "AMBIENT";
+        std::string title = dlgSym;
+        std::string condSym;
+        std::string infoSym;
+        int32_t nr = 0;
+        bool important = false;
+        bool permanent = false;
+        bool trade = false;
+
+        for(const auto& w : writes) {
+          if(w.member >= DialogInfoData::memberNames.size())
+            continue;
+          const auto member = DialogInfoData::memberNames[w.member];
+          if(member == "C_INFO.NPC") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value); iv != nullptr && *iv >= 0) {
+              if(auto nIt = ctx.npcByIdx->find(uint32_t(*iv)); nIt != ctx.npcByIdx->end())
+                npcSym = upperAscii(nIt->second);
+              }
+            } else if(member == "C_INFO.NR") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value))
+              nr = *iv;
+            } else if(member == "C_INFO.IMPORTANT") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value))
+              important = (*iv != 0);
+            } else if(member == "C_INFO.PERMANENT") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value))
+              permanent = (*iv != 0);
+            } else if(member == "C_INFO.TRADE") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value))
+              trade = (*iv != 0);
+            } else if(member == "C_INFO.CONDITION") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value); iv != nullptr && *iv > 0) {
+              if(const auto* sym = ctx.script->find_symbol_by_index(uint32_t(*iv)))
+                condSym = sym->name();
+              }
+            } else if(member == "C_INFO.INFORMATION") {
+            if(const auto* iv = std::get_if<int32_t>(&w.value); iv != nullptr && *iv > 0) {
+              if(const auto* sym = ctx.script->find_symbol_by_index(uint32_t(*iv)))
+                infoSym = sym->name();
+              }
+            } else if(member == "C_INFO.DESCRIPTION") {
+            if(const auto* sv = std::get_if<std::string>(&w.value); sv != nullptr && !sv->empty())
+              title = *sv;
+            else if(const auto* lv = std::get_if<DialogInfoData::Lesson>(&w.value); lv != nullptr && !lv->title.empty())
+              title = lv->title;
+            }
+          }
+
+        Json obj(rapidjson::kObjectType);
+        addStr(obj, "id", cid, a);
+        addStr(obj, "npc", npcSym, a);
+        addStr(obj, "title", title, a);
+        obj.AddMember("nr", nr, a);
+        obj.AddMember("important", important, a);
+        obj.AddMember("permanent", permanent, a);
+        if(trade)
+          obj.AddMember("trade", true, a);
+        if(!condSym.empty())
+          addStr(obj, "condition_symbol", condSym, a);
+        if(!infoSym.empty())
+          addStr(obj, "info_symbol", infoSym, a);
+        arr.PushBack(std::move(obj), a);
+        }
+      }
+    }
+
+  doc.AddMember("dialogs", std::move(arr), a);
+  if(ctx.outDir != nullptr)
+    writeJsonCompact(*ctx.outDir / "data" / "dialogs.json", doc);
+  }
+
+void exportChapters(const ExportContext& ctx) {
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& a = doc.GetAllocator();
+  Json arr(rapidjson::kArrayType);
+
+  static constexpr struct {
+    int32_t     num;
+    const char* id;
+    const char* titleSym;
+    const char* subtitleSym;
+    const char* image;
+    const char* sound;
+    } kG2Chapters[] = {
+    {1, "base_gothic:chapter_1", "KAPITELWECHSEL_1", "KAPITELWECHSEL_1_TEXT", "Chapter_1.tga", "chapter_01.wav"},
+    {2, "base_gothic:chapter_2", "KAPITELWECHSEL_2", "KAPITELWECHSEL_2_TEXT", "Chapter_2.tga", "chapter_01.wav"},
+    {3, "base_gothic:chapter_3", "KAPITELWECHSEL_3", "KAPITELWECHSEL_3_TEXT", "Chapter_3.tga", "chapter_01.wav"},
+    {4, "base_gothic:chapter_4", "KAPITELWECHSEL_4", "KAPITELWECHSEL_4_TEXT", "Chapter_4.tga", "chapter_01.wav"},
+    {5, "base_gothic:chapter_5", "KAPITELWECHSEL_5", "KAPITELWECHSEL_5_TEXT", "Chapter_5.tga", "chapter_01.wav"},
+    {6, "base_gothic:chapter_6", "KAPITELWECHSEL_6", "KAPITELWECHSEL_6_TEXT", "Chapter_6.tga", "chapter_01.wav"},
+    };
+
+  for(const auto& ch : kG2Chapters) {
+    Json obj(rapidjson::kObjectType);
+    addStr(obj, "id", ch.id, a);
+    obj.AddMember("chapter", ch.num, a);
+    std::string title = "Chapter " + std::to_string(ch.num);
+    std::string subtitle;
+    if(ctx.script != nullptr && ctx.profile != nullptr) {
+      title    = decodeStringSymbol(*ctx.script, *ctx.profile, ch.titleSym, title);
+      subtitle = decodeStringSymbol(*ctx.script, *ctx.profile, ch.subtitleSym, "");
+      }
+    addStr(obj, "title", title, a);
+    addStr(obj, "subtitle", subtitle, a);
+    addStr(obj, "image", ch.image, a);
+    addStr(obj, "sound", ch.sound, a);
+    obj.AddMember("duration_ms", 6000, a);
+    arr.PushBack(std::move(obj), a);
+    }
+
+  doc.AddMember("chapters", std::move(arr), a);
+  if(ctx.outDir != nullptr)
+    writeJsonCompact(*ctx.outDir / "data" / "chapters.json", doc);
+  }
+
+void exportTriggers(const ExportContext& ctx) {
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& a = doc.GetAllocator();
+  Json arr(rapidjson::kArrayType);
+
+  if(ctx.outDir != nullptr) {
+    std::set<std::string> triggerFns = {
+      "ENTER_OLDWORLD_FIRSTTIME_TRIGGER",
+      "ENTER_ADDONWORLD_FIRSTTIME_TRIGGER_FUNC",
+      };
+    const fs::path spPath = StockStoryPrograms::section(*ctx.outDir, ctx.sha);
+    if(fs::is_regular_file(spPath)) {
+      try {
+        const auto catalog = StockStoryPrograms::read(*ctx.outDir, ctx.sha);
+        for(const auto& [id, entry] : catalog.programs) {
+          (void)id;
+          const std::string up = upperAscii(entry.name);
+          if(up.starts_with("EVT_") || up.find("TRIGGER") != std::string::npos ||
+             up.starts_with("TRG_") || up.starts_with("S1_"))
+            triggerFns.insert(up);
+          }
+        }
+      catch(...) {}
+      }
+
+    std::unordered_set<std::string> seenIds;
+    for(const auto& fn : triggerFns) {
+      const std::string cid = makeUniqueCanonicalId(fn, seenIds, "trigger");
+      Json obj(rapidjson::kObjectType);
+      addStr(obj, "id", cid, a);
+      addStr(obj, "vob_function", fn, a);
+      obj.AddMember("once", false, a);
+      arr.PushBack(std::move(obj), a);
+      }
+    }
+
+  doc.AddMember("triggers", std::move(arr), a);
+  if(ctx.outDir != nullptr)
+    writeJsonCompact(*ctx.outDir / "data" / "triggers.json", doc);
+  }
+
+} // namespace BaseGothicStory

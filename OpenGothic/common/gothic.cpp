@@ -357,6 +357,8 @@ bool Gothic::cameraShake(Tempest::Vec3& shake) {
 const QuestLog* Gothic::questLog() const {
   if(game && game->script())
     return &game->script()->questLog();
+  if(game && game->rules())
+    return game->rules()->rulesQuestLog();
   return nullptr;
   }
 
@@ -918,9 +920,10 @@ std::vector<GameScript::DlgChoice> Gothic::updateDialog(const GameScript::DlgCho
   return game->updateDialog(dlg,player,npc);
   }
 
-void Gothic::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+DlgExecResult Gothic::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
   if(game)
-    game->dialogExec(dlg,player,npc);
+    return game->dialogExec(dlg,player,npc);
+  return {};
   }
 
 void Gothic::openDialogPipe(Npc &player, Npc &npc, AiOuputPipe *&pipe) {
@@ -1151,13 +1154,44 @@ bool Gothic::hlp_strcmp(std::string_view a, std::string_view b) {
   }
 
 void Gothic::introducechapter(std::string_view title, std::string_view subtitle, std::string_view img, std::string_view sound, int time) {
+  std::string effTitle(title);
+  std::string effSubtitle(subtitle);
+  std::string effImg(img);
+  std::string effSound(sound);
+  int effTime = time;
+  if(game != nullptr && game->rules() != nullptr) {
+    const int32_t curChapter = game->rules()->storyChapterValue();
+    if(game->script() != nullptr && game->modHost().hasMods())
+      modkit::RpgStoryRuntime::setChapter(game->modHost().stateStore(), curChapter);
+    const auto& reg = game->contentRegistry();
+    bool patchedChapter = false;
+    if(const auto* cd = reg.findChapterByNumber(curChapter); cd != nullptr && !cd->disabled) {
+      if(cd->ownerMod != "base_gothic" && cd->ownerMod != "gothic")
+        patchedChapter = true;
+      else {
+        for(const auto& rec : reg.patchHistory()) {
+          if(rec.domain == "chapters" && rec.targetId == cd->id) {
+            patchedChapter = true;
+            break;
+            }
+          }
+        }
+      if(patchedChapter) {
+        if(!cd->title.empty())    effTitle    = cd->title;
+        if(!cd->subtitle.empty()) effSubtitle = cd->subtitle;
+        if(!cd->image.empty())    effImg      = cd->image;
+        if(!cd->sound.empty())    effSound    = cd->sound;
+        if(cd->durationMs > 0)    effTime     = cd->durationMs;
+        }
+      }
+    }
   pendingChapter = true;
   ChapterScreen::Show& s = chapter;
-  s.time     = time;
-  s.sound    = sound;
-  s.img      = img;
-  s.subtitle = subtitle;
-  s.title    = title;
+  s.time     = effTime;
+  s.sound    = effSound;
+  s.img      = effImg;
+  s.subtitle = effSubtitle;
+  s.title    = effTitle;
   }
 
 bool Gothic::playvideo(std::string_view name) {

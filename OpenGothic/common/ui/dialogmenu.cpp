@@ -432,7 +432,18 @@ void DialogMenu::onEntry(const GameScript::DlgChoice &e) {
     depth    = 1;
     dlgTrade = e.isTrade;
     except.push_back(e.scriptFn);
-    Gothic::inst().dialogExec(e,*pl,*other);
+    const auto res = Gothic::inst().dialogExec(e,*pl,*other);
+    if(res.openTrade)
+      dlgTrade = true;
+    if(res.endDialog) {
+      if(dlgTrade || haveToWaitOutput() || current.time > 0) {
+        choice.clear();
+        depth = 0;
+        return;
+        }
+      close();
+      return;
+      }
 
     onDoneText();
     }

@@ -718,8 +718,12 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     auto* savedWorld = host->currentWorld;
     auto* savedMod   = host->currentMod;
     host->watchdog.disarm(s);
+    TxPlan::StoryHooks storyHooks;
+    storyHooks.advanceChapter = [host, savedWorld](int32_t nextCh) {
+      return host->advanceStoryChapter(*savedWorld, nextCh);
+      };
     const bool ok = plan.commit(*savedWorld, *host->activeRegistry, host->state,
-                                queuedEvents, givenUids, txErr);
+                                queuedEvents, givenUids, txErr, storyHooks);
     if(ok) {
       const auto xpEnts = plan.xpTargets();
       for(const auto& ev : queuedEvents)
@@ -1415,102 +1419,6 @@ bool ModHost::dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid item
     }
 
   return handled;
-  }
-
-void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::string_view npcSymbol,
-                                   bool important, std::vector<ModDialogChoice>& out) {
-  if(activeRegistry == nullptr || npcSymbol.empty())
-    return;
-  auto dialogs = activeRegistry->dialogsForNpc(npcSymbol);
-  if(const auto* arch = activeRegistry->findNpc(npcSymbol);
-     arch != nullptr && !arch->aiPersona.empty() && arch->aiPersona != npcSymbol) {
-    auto byPersona = activeRegistry->dialogsForNpc(arch->aiPersona);
-    dialogs.insert(dialogs.end(), byPersona.begin(), byPersona.end());
-    }
-  if(dialogs.empty())
-    return;
-
-  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
-  const EntityId playerId = world.heroId();
-  struct DialogShowCtx final {
-    const std::string* dialogId = nullptr;
-    EntityId           npc;
-    std::string_view   npcSymbol;
-    EntityId           playerId;
-    bool               hide     = false;
-    };
-
-  std::vector<IndexedHookRef> targets;
-  for(const auto* dlg : dialogs) {
-    if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
-      continue;
-    if(dlg->important != important)
-      continue;
-    if(!dlg->permanent && state.hasOnceKey(dlg->ownerMod, "dialog:" + dlg->id))
-      continue;
-    if(!dlg->requiresQuest.empty() && state.questStatus(dlg->requiresQuest) != dlg->requiresQuestStatus)
-      continue;
-
-    bool visible = true;
-    collectHooksForKeys("dialog.can_show", {dlg->id, npcSymbol}, targets);
-    for(const auto& entry : targets) {
-      if(!visible)
-        break;
-      if(entry.mod == nullptr || !entry.mod->enabled || entry.mod->L == nullptr)
-        continue;
-      DialogShowCtx ctx{&dlg->id, npc, npcSymbol, playerId, false};
-      const bool ok = invokeProtected(
-        *entry.mod, entry.fnRef, 1, config.cpuBudgetUs,
-        [](lua_State* s, void* ud) -> int {
-          auto* c = static_cast<DialogShowCtx*>(ud);
-          lua_newtable(s);
-          lua_pushlstring(s, c->dialogId->data(), c->dialogId->size()); lua_rawsetfield(s, -2, "dialog_id");
-          lua_pushnumber(s, double(c->npc.raw));                        lua_rawsetfield(s, -2, "npc");
-          lua_pushlstring(s, c->npcSymbol.data(), c->npcSymbol.size()); lua_rawsetfield(s, -2, "npc_symbol");
-          lua_pushnumber(s, double(c->playerId.raw));                   lua_rawsetfield(s, -2, "player");
-          return 1;
-          },
-        [](lua_State* s, void* ud, int baseIdx) {
-          auto* c = static_cast<DialogShowCtx*>(ud);
-          if(lua_type(s, baseIdx) == LUA_TBOOLEAN && lua_toboolean(s, baseIdx) == 0)
-            c->hide = true;
-          },
-        &ctx);
-      if(ok && ctx.hide)
-        visible = false;
-      }
-
-    if(visible) {
-      ModDialogChoice ch;
-      ch.dialogId  = dlg->id;
-      ch.title     = dlg->title;
-      ch.nr        = dlg->nr;
-      ch.important = dlg->important;
-      out.push_back(std::move(ch));
-      }
-    }
-  }
-
-bool ModHost::execDialog(IWorldAdapter& world, std::string_view dialogId,
-                         EntityId player, EntityId npc, std::string_view npcSymbol) {
-  if(activeRegistry == nullptr)
-    return false;
-  const auto* dlg = activeRegistry->findDialog(dialogId);
-  if(dlg == nullptr)
-    return false;
-  if(!dlg->permanent)
-    state.markOnceKey(dlg->ownerMod, "dialog:" + dlg->id);
-  if(!dlg->lines.empty())
-    world.playDialogLines(player, npc, dlg->lines);
-
-  ModEvent ev;
-  ev.name = "modkit:dialog_chosen";
-  ev.payload.emplace("dialog_id",  dlg->id);
-  ev.payload.emplace("npc",        int64_t(npc.raw));
-  ev.payload.emplace("npc_symbol", std::string(npcSymbol));
-  ev.payload.emplace("player",     int64_t(player.raw));
-  emitEvent(world, ev, 0);
-  return true;
   }
 
 bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::string& error) {

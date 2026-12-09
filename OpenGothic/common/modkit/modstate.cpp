@@ -490,13 +490,22 @@ bool ModStateStore::load(SaveArchive& fin, const std::vector<std::string>& modId
     if(!deserializeFactsJson(factsJson, error))
       return false;
     }
+  bool loadedStory = false;
   for(const auto& modId : modIds) {
+    if(modId == "__story")
+      loadedStory = true;
     if(fin.setEntry("mods/state/", modId, ".json")) {
       std::string stateJson;
       fin.read(stateJson);
       if(!deserializeModJson(modId, stateJson, error))
         return false;
       }
+    }
+  if(!loadedStory && fin.setEntry("mods/state/__story.json")) {
+    std::string stateJson;
+    fin.read(stateJson);
+    if(!deserializeModJson("__story", stateJson, error))
+      return false;
     }
   return true;
   }

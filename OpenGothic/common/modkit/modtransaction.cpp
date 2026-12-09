@@ -1,6 +1,7 @@
 #include "modtransaction.h"
 
 #include "contentregistry.h"
+#include "rpg_story.h"
 
 #include <map>
 #include <set>
@@ -333,6 +334,53 @@ void TxPlan::addTransformBack(EntityId entity) {
   Op op;
   op.kind   = OpKind::TransformBack;
   op.entity = entity;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetStoryFlag(std::string flagName, int32_t value) {
+  Op op;
+  op.kind = OpKind::SetStoryFlag;
+  op.strA = std::move(flagName);
+  op.intA = value;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addAddStoryFlag(std::string flagName, int32_t delta) {
+  Op op;
+  op.kind = OpKind::AddStoryFlag;
+  op.strA = std::move(flagName);
+  op.intA = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetChapter(int32_t chapter) {
+  Op op;
+  op.kind = OpKind::SetChapter;
+  op.intA = chapter;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addMarkDialogKnown(std::string npcSymbol, std::string dialogId) {
+  Op op;
+  op.kind = OpKind::MarkDialogKnown;
+  op.strA = std::move(npcSymbol);
+  op.strB = std::move(dialogId);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addFireTrigger(std::string triggerFn) {
+  Op op;
+  op.kind = OpKind::FireTrigger;
+  op.strA = std::move(triggerFn);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlayDialogLine(EntityId player, EntityId npc, DialogLineDef line) {
+  Op op;
+  op.kind         = OpKind::PlayDialogLine;
+  op.sourceEntity = player;
+  op.entity       = npc;
+  op.dialogLine   = std::move(line);
   ops.push_back(std::move(op));
   }
 
@@ -715,6 +763,42 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         break;
         }
+      case OpKind::SetStoryFlag:
+      case OpKind::AddStoryFlag: {
+        if(op.strA.empty()) {
+          error = "story flag name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetChapter: {
+        if(op.intA < 1) {
+          error = "set_chapter: chapter must be >= 1";
+          return false;
+          }
+        break;
+        }
+      case OpKind::MarkDialogKnown: {
+        if(op.strB.empty()) {
+          error = "mark_dialog_known: dialog id cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::FireTrigger: {
+        if(op.strA.empty()) {
+          error = "fire_trigger: trigger function/id cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlayDialogLine: {
+        if(!op.dialogLine.has_value() || op.dialogLine->text.empty()) {
+          error = "play_dialog_line: line text cannot be empty";
+          return false;
+          }
+        break;
+        }
       }
     }
   return true;
@@ -722,7 +806,7 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
 
 bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModStateStore& state,
                     std::vector<ModEvent>& outEvents, std::vector<ItemUid>& outGivenUids,
-                    std::string& error) const {
+                    std::string& error, const StoryHooks& storyHooks) const {
   if(!validate(world, registry, state, error))
     return false;
 
@@ -795,10 +879,8 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
           q.entries.push_back(initEnt);
         world.syncQuest(q, initEnt);
         world.notifyCatalogChanged();
-        outEvents.push_back(ModEvent{"modkit:quest_changed", {
-          {"quest_id", op.strA},
-          {"status",   std::string(questStatusName(q.status))},
-          }});
+        outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(q, initEnt, "modkit:quest_changed"));
+        outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(q, initEnt, "quest.changed"));
         break;
         }
       case OpKind::QuestEntry: {
@@ -807,6 +889,7 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         if(const auto* q = state.questState(op.strA)) {
           world.syncQuest(*q, op.strB);
           world.notifyCatalogChanged();
+          outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(*q, op.strB, "quest.changed"));
           }
         break;
         }
@@ -816,10 +899,8 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         if(const auto* q = state.questState(op.strA)) {
           world.syncQuest(*q, "");
           world.notifyCatalogChanged();
-          outEvents.push_back(ModEvent{"modkit:quest_changed", {
-            {"quest_id", op.strA},
-            {"status",   std::string(questStatusName(q->status))},
-            }});
+          outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(*q, {}, "modkit:quest_changed"));
+          outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(*q, {}, "quest.changed"));
           }
         break;
         }
@@ -964,6 +1045,42 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
       case OpKind::TransformBack:
         world.transformBack(op.entity);
         break;
+      case OpKind::SetStoryFlag:
+        RpgStoryRuntime::setFlag(state, op.strA, op.intA);
+        break;
+      case OpKind::AddStoryFlag:
+        RpgStoryRuntime::addFlag(state, op.strA, op.intA);
+        break;
+      case OpKind::SetChapter: {
+        bool advanced = false;
+        if(storyHooks.advanceChapter) {
+          advanced = storyHooks.advanceChapter(op.intA);
+          } else {
+          const int32_t heroGuild = world.guild(world.heroId());
+          advanced = RpgStoryRuntime::advanceChapterInStore(
+            &registry, state, op.intA, heroGuild, world,
+            [&](const ChapterBanner& b) {
+              world.onChapterChanged(b.chapter, registry.findChapterByNumber(b.chapter));
+              });
+          }
+        if(advanced) {
+          outEvents.push_back(ModEvent{"modkit:chapter_changed", {
+            {"chapter", int64_t(op.intA)},
+            }});
+          }
+        break;
+        }
+      case OpKind::MarkDialogKnown:
+        RpgStoryRuntime::markDialogKnown(state, op.strA, op.strB, ownerMod);
+        break;
+      case OpKind::FireTrigger:
+        world.fireTrigger(op.strA);
+        break;
+      case OpKind::PlayDialogLine: {
+        std::vector<DialogLineDef> one{*op.dialogLine};
+        world.playDialogLines(op.sourceEntity, op.entity, one);
+        break;
+        }
       }
     }
   return true;

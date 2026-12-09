@@ -39,6 +39,13 @@ QuestLog::Quest *QuestLog::find(std::string_view name) {
   return nullptr;
   }
 
+const QuestLog::Quest *QuestLog::findQuest(std::string_view name) const {
+  for(const auto& i:quests)
+    if(i.name==name)
+      return &i;
+  return nullptr;
+  }
+
 void QuestLog::save(Serialize &fout) {
   uint32_t sz=uint32_t(quests.size());
   fout.write(sz);

@@ -126,6 +126,8 @@ class ContentRegistry final {
     bool registerQuest(QuestDef def, std::string& error);
     bool registerDialog(DialogDef def, std::string& error);
     bool registerFaction(FactionDef def, std::string& error);
+    bool registerChapter(ChapterDef def, std::string& error);
+    bool registerTrigger(TriggerDef def, std::string& error);
 
     // SDK v2.0 Data Stage Pass 1: worlds, NPCs, interactive mobs, spells, and RPG rules.
     bool registerWorld(WorldDef def, std::string& error);
@@ -182,6 +184,11 @@ class ContentRegistry final {
     const QuestDef*   findQuest(std::string_view canonicalId) const;
     const DialogDef*  findDialog(std::string_view canonicalId) const;
     const FactionDef* findFaction(std::string_view canonicalId) const;
+    const ChapterDef* findChapter(std::string_view canonicalId) const;
+    const ChapterDef* findChapterByNumber(int32_t chapter) const;
+    const TriggerDef* findTrigger(std::string_view canonicalId) const;
+    std::vector<const TriggerDef*> triggersForFunction(std::string_view vobFunction) const;
+    bool              hasTriggerForFunction(std::string_view vobFunction) const;
     std::vector<const DialogDef*> dialogsForNpc(std::string_view npcSymbol) const;
 
     // SDK v2.0 read-only lookups.
@@ -240,6 +247,8 @@ class ContentRegistry final {
     const std::map<std::string, StringEntryDef,  std::less<>>& strings()    const noexcept { return stringsById; }
     const std::map<std::string, UiScreenDef,     std::less<>>& uiScreens()  const noexcept { return uiScreensById; }
     const std::map<std::string, UiThemeDef,      std::less<>>& uiThemes()   const noexcept { return uiThemesById; }
+    const std::map<std::string, ChapterDef,      std::less<>>& chapters()   const noexcept { return chaptersById; }
+    const std::map<std::string, TriggerDef,      std::less<>>& triggers()   const noexcept { return triggersById; }
 
     size_t itemCount()    const noexcept { return itemsById.size(); }
     size_t recipeCount()  const noexcept { return recipesById.size(); }
@@ -259,6 +268,8 @@ class ContentRegistry final {
     size_t stringCount()       const noexcept { return stringsById.size(); }
     size_t uiScreenCount()     const noexcept { return uiScreensById.size(); }
     size_t uiThemeCount()      const noexcept { return uiThemesById.size(); }
+    size_t chapterCount()      const noexcept { return chaptersById.size(); }
+    size_t triggerCount()      const noexcept { return triggersById.size(); }
 
     const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
     std::vector<PatchProvenanceRecord>        patchConflicts() const;
@@ -290,6 +301,14 @@ class ContentRegistry final {
     bool loadDomainsJson(const std::string& modId, std::string_view jsonText, std::string& error);
     bool validateDomainsFreeze(std::string& error) const;
     void clearDomains();
+
+    bool loadStoryJson(const std::string& modId, std::string_view jsonText, std::string& error);
+    bool validateStoryFreeze(std::string& error) const;
+    void clearStory();
+    bool tryApplyStoryPatchEntry(const std::string& modId, std::string_view domainHint,
+                                 std::string_view target, std::string_view op,
+                                 const void* patchObjPtr,
+                                 std::vector<std::string>& warnings, std::string& error, bool& handled);
 
     void recordPatchField(const std::string& modId, std::string_view domain, const std::string& targetId,
                           const std::string& field, std::string_view op, std::vector<std::string>& warnings);
@@ -338,6 +357,8 @@ class ContentRegistry final {
     std::map<std::string, StringEntryDef, std::less<>>  stringsById;
     std::map<std::string, UiScreenDef,    std::less<>>  uiScreensById;
     std::map<std::string, UiThemeDef,     std::less<>>  uiThemesById;
+    std::map<std::string, ChapterDef,     std::less<>>  chaptersById;
+    std::map<std::string, TriggerDef,     std::less<>>  triggersById;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
     std::vector<PatchProvenanceRecord>                         patchHistoryLog;
@@ -352,6 +373,12 @@ bool applyStatusField(StatusEffectDef& st, std::string_view fieldPath, std::stri
                       const void* jsonValPtr, std::string& error);
 bool applyActivityExtendedField(ActivityDef& a, std::string_view fieldPath, std::string_view op,
                                 const void* jsonValPtr, std::string& error);
+bool parseQuestExtendedFields(QuestDef& q, const void* jsonObjPtr, std::string& error);
+bool parseDialogExtendedFields(DialogDef& d, const void* jsonObjPtr, std::string& error);
+bool applyQuestExtendedField(QuestDef& q, std::string_view fieldPath, std::string_view op,
+                             const void* jsonValPtr, std::string& error);
+bool applyDialogExtendedField(DialogDef& d, std::string_view fieldPath, std::string_view op,
+                              const void* jsonValPtr, std::string& error);
 } // namespace detail
 
 } // namespace modkit

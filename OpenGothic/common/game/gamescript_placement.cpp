@@ -3,7 +3,11 @@
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
+#include "gothic.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
+#include "modkit/rpg_story.h"
+#include "modkit/worldadapter.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -311,6 +315,90 @@ void GameScript::applyStartupPlacementOverrides(World& wrld) {
   }
 
 void GameScript::invokeWorldTrigger(std::string_view name) {
+  modkit::RpgStoryRuntime::TriggerDepthGuard depthGuard;
+  if(depthGuard.exceeded())
+    return;
+  if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
+    modkit::RealWorldAdapter adapter(world());
+    adapter.setSymbolBridge(&symbolBridge);
+    adapter.setDocumentHandler([this](const modkit::DocumentOpenSpec& spec) { return openModDocument(spec); });
+    adapter.setChapterHandler([this](int32_t ch, const modkit::ChapterDef* def) {
+      setGlobalIntSymbol("KAPITEL", ch);
+      if(def != nullptr)
+        Gothic::inst().showChapterBanner(def->title, def->subtitle, def->image, def->sound, def->durationMs);
+      else
+        Gothic::inst().showChapterBanner("Chapter " + std::to_string(ch), "", "", "", 6000);
+      });
+    const auto& reg = owner.contentRegistry();
+    const modkit::EntityId heroId = adapter.heroId();
+    if(mh->hasTriggerFireHook()) {
+      modkit::TriggerFireHookInput in;
+      in.hero        = heroId;
+      in.vobFunction = std::string(name);
+      in.world       = std::string(world().name());
+      if(const auto* t = reg.findTrigger(name))
+        in.triggerId = t->id;
+      else if(auto matches = reg.triggersForFunction(name); !matches.empty())
+        in.triggerId = matches.front()->id;
+      const auto hr = mh->evaluateTriggerFire(adapter, in);
+      if(hr.cancel || hr.handled)
+        return;
+      }
+    auto matches = reg.triggersForFunction(name);
+    if(matches.empty()) {
+      if(const auto* byId = reg.findTrigger(name))
+        matches.push_back(byId);
+      }
+    bool hasModOrPatched = false;
+    for(const auto* trig : matches) {
+      if(trig == nullptr)
+        continue;
+      if(trig->ownerMod != "base_gothic" && trig->ownerMod != "gothic") {
+        hasModOrPatched = true;
+        break;
+        }
+      if(!trig->actions.empty()) {
+        hasModOrPatched = true;
+        break;
+        }
+      }
+    if(hasModOrPatched) {
+      modkit::RpgStoryRuntime storyRt;
+      storyRt.setRegistry(&reg);
+      storyRt.setStateStore(&mh->stateStore());
+      const int32_t heroGuild = world().player() ? int32_t(world().player()->guild()) : 0;
+      modkit::RpgStoryRuntime::ChapterEnterGuard beforeEnter;
+      if(mh->hasChapterEnterHook()) {
+        beforeEnter = [mh, &adapter, heroId](int32_t nextCh, int32_t guildId, const modkit::ChapterDef* cd) {
+          modkit::ChapterEnterHookInput cin;
+          cin.hero      = heroId;
+          cin.chapter   = nextCh;
+          cin.heroGuild = guildId;
+          if(cd != nullptr)
+            cin.chapterId = cd->id;
+          return !mh->evaluateChapterEnter(adapter, cin).cancel;
+          };
+        }
+      (void)storyRt.fireWorldTrigger(
+        name, world().name(), adapter, heroGuild,
+        [this](const modkit::ChapterBanner& b) {
+          setGlobalIntSymbol("KAPITEL", b.chapter);
+          Gothic::inst().showChapterBanner(b.title, b.subtitle, b.image, b.sound, b.durationMs);
+          },
+        [mh, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
+          mh->dispatchQuestChanged(adapter, q, entry);
+          },
+        0, beforeEnter,
+        [&adapter](std::string_view nestedFn) {
+          adapter.fireTrigger(nestedFn);
+          });
+      if(!storyScriptFunctionId(name).has_value())
+        return;
+      }
+    else if(reg.hasTriggerForFunction(name) && !storyScriptFunctionId(name).has_value()) {
+      return;
+      }
+    }
   const auto function = storyScriptFunctionId(name);
   int32_t result = 0;
   bool failed = false;

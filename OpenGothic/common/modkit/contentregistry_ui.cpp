@@ -1150,11 +1150,16 @@ bool shouldExpandUiMergeSubObject(std::string_view topKey, const rapidjson::Valu
 std::string normalizeUiPatchDomain(std::string_view raw) {
   if(raw == "ou" || raw == "svm")
     return "strings";
+  if(raw == "chapter")
+    return "chapters";
+  if(raw == "trigger")
+    return "triggers";
   return std::string(raw);
   }
 
 bool isKnownPatchDomain(std::string_view d) {
   return d == "items" || d == "recipes" || d == "quests" || d == "dialogs" ||
+         d == "chapters" || d == "triggers" ||
          d == "factions" || d == "guilds" || d == "worlds" || d == "npcs" || d == "mobs" ||
          d == "spells" || d == "statuses" || d == "rules" || d == "trades" ||
          d == "trophies" || d == "placements" || d == "routines" ||

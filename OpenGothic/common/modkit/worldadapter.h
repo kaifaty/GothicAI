@@ -113,16 +113,28 @@ class RealWorldAdapter final : public IWorldAdapter {
     IScriptSymbolBridge* symbolBridge() const override { return symBridge; }
     void             setSymbolBridge(IScriptSymbolBridge* bridge) override { symBridge = bridge; }
 
+    std::optional<int32_t> currentChapter() const override;
+    bool             knowsStockDialog(std::string_view dialogId) const override;
+    void             onChapterChanged(int32_t chapter, const ChapterDef* def) override;
+    bool             fireTrigger(std::string_view triggerFn) override;
+    std::string_view resolveString(std::string_view id) const override;
+
     using DocumentHandler    = std::function<bool(const DocumentOpenSpec&)>;
     using PrintScreenHandler = std::function<bool(std::string_view, int32_t, int32_t, std::string_view, int32_t)>;
+    using ChapterHandler     = std::function<void(int32_t, const ChapterDef*)>;
+    using TriggerHandler     = std::function<bool(std::string_view)>;
     void             setDocumentHandler(DocumentHandler handler) { docHandler = std::move(handler); }
     void             setPrintScreenHandler(PrintScreenHandler handler) { screenHandler = std::move(handler); }
+    void             setChapterHandler(ChapterHandler handler) { chapterHandler = std::move(handler); }
+    void             setTriggerHandler(TriggerHandler handler) { triggerHandler = std::move(handler); }
 
   private:
     World&                        wrld;
     IScriptSymbolBridge*          symBridge = nullptr;
     DocumentHandler               docHandler;
     PrintScreenHandler            screenHandler;
+    ChapterHandler                chapterHandler;
+    TriggerHandler                triggerHandler;
     std::unordered_set<uint64_t>  transformedEntities;
   };
 
@@ -192,6 +204,8 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     const std::vector<std::string>&   animLog() const noexcept { return playedAnims; }
     const std::vector<std::string>&   screenPrintLog() const noexcept { return screenPrints; }
     const std::vector<DocumentOpenSpec>& documentLog() const noexcept { return openedDocuments; }
+    const std::vector<int32_t>&       chapterChangeLog() const noexcept { return chapterChanges; }
+    const std::vector<std::string>&   firedTriggerLog() const noexcept { return firedTriggers; }
 
     EntityId heroId() const override { return heroEnt; }
     bool     entityExists(EntityId id) const override;
@@ -281,6 +295,10 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     IScriptSymbolBridge* symbolBridge() const override { return symBridge; }
     void             setSymbolBridge(IScriptSymbolBridge* bridge) override { symBridge = bridge; }
 
+    void             onChapterChanged(int32_t chapter, const ChapterDef* def) override;
+    bool             fireTrigger(std::string_view triggerFn) override;
+    std::string_view resolveString(std::string_view id) const override;
+
     SimEventBus&        simEventBus() noexcept { return simEvents; }
     WorldScheduler&     worldScheduler() noexcept { return simScheduler; }
     StatusEffectSystem& statusEffects() noexcept { return statusSystem; }
@@ -313,6 +331,9 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::vector<std::string>             playedAnims;
     std::vector<std::string>             screenPrints;
     std::vector<DocumentOpenSpec>        openedDocuments;
+    std::vector<int32_t>                 chapterChanges;
+    std::vector<std::string>             firedTriggers;
+    mutable std::string                  lastResolvedString;
     IScriptSymbolBridge*                 symBridge = nullptr;
     uint32_t                             catalogChanges = 0;
     std::optional<PanelSpec>             currentPanel;

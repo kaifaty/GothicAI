@@ -286,15 +286,34 @@ bool RealWorldAdapter::setRoutine(EntityId entity, std::string_view routineName)
   return wrld.setModNpcRoutine(*npc, routineName);
   }
 
-void RealWorldAdapter::playDialogLines(EntityId /*player*/, EntityId npc, const std::vector<DialogLineDef>& lines) {
-  std::string speakerName = "NPC";
-  if(const auto* n = wrld.findNpcByEntityId(npc))
-    speakerName = std::string(n->displayName());
+void RealWorldAdapter::playDialogLines(EntityId player, EntityId npc, const std::vector<DialogLineDef>& lines) {
+  Npc* plObj  = wrld.findNpcByEntityId(player);
+  Npc* npcObj = wrld.findNpcByEntityId(npc);
+  const std::string speakerName = npcObj ? std::string(npcObj->displayName()) : "NPC";
+
+  static int s_dialogOrder = 0;
+  if((plObj == nullptr || !plObj->haveOutput()) && (npcObj == nullptr || !npcObj->haveOutput()))
+    s_dialogOrder = 0;
+
   for(const auto& line : lines) {
-    if(line.text.empty())
-      continue;
-    const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
-    GameHost::inst().emitPrint(prefix + line.text);
+    Npc* speaker  = line.hero ? plObj : npcObj;
+    Npc* listener = line.hero ? npcObj : plObj;
+    if(!line.anim.empty() && speaker != nullptr)
+      speaker->aiPush(AiQueue::aiPlayAnim(line.anim));
+    if(!line.audio.empty() && speaker != nullptr && listener != nullptr) {
+      speaker->aiPush(AiQueue::aiOutput(*listener, line.audio, s_dialogOrder++));
+      if(wrld.rules().messageByName(line.audio).empty() && !line.text.empty()) {
+        const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
+        GameHost::inst().emitPrint(prefix + line.text);
+        }
+      } else {
+      if(!line.audio.empty())
+        playSound(line.audio, speaker ? std::optional<Vec3f>(Vec3f{speaker->position().x, speaker->position().y, speaker->position().z}) : std::nullopt);
+      if(!line.text.empty()) {
+        const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
+        GameHost::inst().emitPrint(prefix + line.text);
+        }
+      }
     }
   }
 
@@ -632,6 +651,38 @@ bool RealWorldAdapter::transformBack(EntityId entity) {
   npc->transformBack();
   transformedEntities.erase(entity.raw);
   return true;
+  }
+
+std::optional<int32_t> RealWorldAdapter::currentChapter() const {
+  return wrld.rules().storyChapterValue();
+  }
+
+bool RealWorldAdapter::knowsStockDialog(std::string_view dialogId) const {
+  return wrld.rules().hasKnownDialog(dialogId);
+  }
+
+void RealWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* def) {
+  if(chapterHandler)
+    chapterHandler(chapter, def);
+  }
+
+bool RealWorldAdapter::fireTrigger(std::string_view triggerFn) {
+  if(triggerFn.empty())
+    return false;
+  if(triggerHandler)
+    return triggerHandler(triggerFn);
+  wrld.rules().invokeWorldTrigger(triggerFn);
+  return true;
+  }
+
+std::string_view RealWorldAdapter::resolveString(std::string_view id) const {
+  if(id.empty())
+    return {};
+  if(auto msg = wrld.rules().messageByName(id); !msg.empty())
+    return msg;
+  if(auto sym = wrld.rules().stringSymbol(id); !sym.empty())
+    return sym;
+  return {};
   }
 
 // --- HeadlessWorldAdapter ---
@@ -1206,6 +1257,29 @@ bool HeadlessWorldAdapter::transformBack(EntityId entity) {
     return false;
   it->second.transformedInto.clear();
   return true;
+  }
+
+void HeadlessWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* /*def*/) {
+  chapterChanges.push_back(chapter);
+  }
+
+bool HeadlessWorldAdapter::fireTrigger(std::string_view triggerFn) {
+  if(triggerFn.empty())
+    return false;
+  firedTriggers.emplace_back(triggerFn);
+  return true;
+  }
+
+std::string_view HeadlessWorldAdapter::resolveString(std::string_view id) const {
+  if(id.empty())
+    return {};
+  if(const auto* s = registry.findString(id)) {
+    if(auto it = s->text.find("default"); it != s->text.end())
+      return it->second;
+    if(!s->text.empty())
+      return s->text.begin()->second;
+    }
+  return {};
   }
 
 size_t spawnStandaloneWorldMobs(World& world, bool startup) {

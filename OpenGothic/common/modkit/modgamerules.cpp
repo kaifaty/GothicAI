@@ -2,6 +2,7 @@
 
 #include "game/gamehost.h"
 #include "game/serialize.h"
+#include "game/storyscripthost.h"
 #include "graphics/mesh/lipsync.h"
 #include "resources.h"
 #include "world/benchhooks.h"
@@ -151,6 +152,7 @@ void ModGameRules::setContentRegistry(const ContentRegistry* reg) {
   registry = reg;
   guildTable.rebuild((registry != nullptr && registry->hasGuildRules()) ? &registry->guildRules() : nullptr);
   routineTable.rebuild(registry, {}, true);
+  storyRuntime.setRegistry(registry);
   if(registry != nullptr && !registry->perceptionRanges().empty()) {
     for(const auto& [k, v] : registry->perceptionRanges()) {
       if(k == "default" || k == "*") {
@@ -557,7 +559,10 @@ void ModGameRules::onEquipItem(Npc& npc, Item& item, bool equip) {
 int  ModGameRules::invokeCond(Npc&, std::string_view) { return 1; }
 void ModGameRules::invokePickLock(Npc&, int, int) {}
 void ModGameRules::invokeRefreshAtInsert(Npc&) {}
-void ModGameRules::invokeWorldTrigger(std::string_view) {}
+void ModGameRules::invokeWorldTrigger(std::string_view fn) {
+  if(worldTriggerFn)
+    worldTriggerFn(fn);
+  }
 void ModGameRules::useInteractive(const std::shared_ptr<NpcRecord>&, std::string_view) {}
 
 bool ModGameRules::isDead(const Npc& npc) {
@@ -777,13 +782,15 @@ auto ModGameRules::dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_pt
   return {};
   }
 
-std::string_view ModGameRules::messageFromSvm(std::string_view, int) const { return {}; }
+std::string_view ModGameRules::messageFromSvm(std::string_view id, int voice) const {
+  return storyRuntime.resolveSvm(id, voice);
+  }
 std::string_view ModGameRules::messageByName(std::string_view id) const {
   std::string_view msg;
   uint32_t         time = 0;
   if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, time))
     return msg;
-  return {};
+  return storyRuntime.resolveString(id);
   }
 uint32_t ModGameRules::messageTime(std::string_view id) const {
   std::string_view msg;
@@ -847,6 +854,18 @@ void ModGameRules::startupFloorBeforeResetMove(Npc&, const Tempest::Vec3&) {}
 void ModGameRules::startupFloorBeforeKeep(Npc&) {}
 std::array<int32_t, 3> ModGameRules::storyNpcTypes() { return {0, 0, 0}; }
 size_t ModGameRules::scriptStatePayloadSize() const { return 0; }
+
+IStoryScriptHost* ModGameRules::declarativeStoryHost() {
+  if(!standaloneStoryHost)
+    standaloneStoryHost = makeStandaloneStoryHost(*this);
+  return standaloneStoryHost.get();
+  }
+
+const IStoryScriptHost* ModGameRules::declarativeStoryHost() const {
+  if(!standaloneStoryHost)
+    standaloneStoryHost = makeStandaloneStoryHost(const_cast<ModGameRules&>(*this));
+  return standaloneStoryHost.get();
+  }
 void ModGameRules::saveEffectState(Serialize& fout) const {
   itemRuntime.save(fout);
   }

@@ -5,6 +5,7 @@
 #include "rpg_effects.h"
 #include "rpg_routines.h"
 #include "rpg_rules.h"
+#include "rpg_story.h"
 
 #include <cstdint>
 #include <functional>
@@ -48,6 +49,12 @@ class ModGameRules final : public GameRules {
     void setDialogChoicesCallback(std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)> fn) {
       dialogChoicesFn = std::move(fn);
       }
+    void setWorldTriggerCallback(std::function<void(std::string_view)> fn) {
+      worldTriggerFn = std::move(fn);
+      }
+    void setModStateStore(ModStateStore* store)      { stateStorePtr = store; storyRuntime.setStateStore(store); }
+    ModStateStore*         modStateStore() const noexcept { return stateStorePtr; }
+    const ContentRegistry* contentRegistry() const noexcept { return registry; }
     void setDocumentSink(DocumentSink sink)          { documentSink = std::move(sink); }
     void setMapSink(MapSink sink)                    { mapSink = std::move(sink); }
     void setPrintScreenHandler(PrintScreenHandler h) { printScreenHandler = std::move(h); }
@@ -55,6 +62,8 @@ class ModGameRules final : public GameRules {
     ItemEffectRuntime& itemEffectRuntime() noexcept  { return itemRuntime; }
     SpellRuntime&      spellEffectRuntime() noexcept { return spellRuntime; }
     const RpgRoutineRuntime& routineRuntime() const noexcept { return routineTable; }
+    RpgStoryRuntime&         story() noexcept        { return storyRuntime; }
+    const RpgStoryRuntime&   story() const noexcept  { return storyRuntime; }
 
     // Symbols and kinds.
     size_t           findSymbolIndex(std::string_view name) override;
@@ -186,6 +195,13 @@ class ModGameRules final : public GameRules {
     void startupFloorBeforeKeep(Npc& npc) override;
     std::array<int32_t, 3> storyNpcTypes() override;
     size_t scriptStatePayloadSize() const override;
+    IStoryScriptHost* declarativeStoryHost();
+    const IStoryScriptHost* declarativeStoryHost() const;
+    const QuestLog* rulesQuestLog() const override { return &storyRuntime.questLog(); }
+    void syncModQuest(const QuestRuntimeState& quest, std::string_view newEntry) override {
+      storyRuntime.syncQuest(quest, newEntry);
+      }
+    int32_t storyChapterValue() const override { return storyRuntime.currentChapter(); }
     void saveEffectState(Serialize& fout) const;
     void loadEffectState(Serialize& fin);
 
@@ -198,11 +214,14 @@ class ModGameRules final : public GameRules {
     std::string normalizeSymbol(std::string_view name) const;
 
     Config                 config;
-    const ContentRegistry* registry   = nullptr;
-    const ModHost*         modHostPtr = nullptr;
+    const ContentRegistry* registry      = nullptr;
+    const ModHost*         modHostPtr    = nullptr;
+    ModStateStore*         stateStorePtr = nullptr;
 
     RpgGuildTable      guildTable;
     RpgRoutineRuntime  routineTable;
+    RpgStoryRuntime    storyRuntime;
+    mutable std::unique_ptr<IStoryScriptHost> standaloneStoryHost;
     RulesDef           defaultRules{};
     FocusRecord   fNorm{}, fMelee{}, fRange{}, fMage{};
     PerDist     perRanges{};
@@ -218,6 +237,7 @@ class ModGameRules final : public GameRules {
     RpgRoutineRuntime::LifecycleHookFn                            routineEnterFn;
     RpgRoutineRuntime::LifecycleHookFn                            routineExitFn;
     std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;
+    std::function<void(std::string_view)>                         worldTriggerFn;
 
     std::mt19937 rng;
     std::unordered_map<std::string, size_t>     symbolToId;
@@ -225,5 +245,7 @@ class ModGameRules final : public GameRules {
     std::unordered_map<const NpcRecord*, Npc*>  npcOwners;
     std::unordered_map<std::string, Npc*>       namedNpcs;
   };
+
+std::unique_ptr<IStoryScriptHost> makeStandaloneStoryHost(ModGameRules& rules);
 
 } // namespace modkit

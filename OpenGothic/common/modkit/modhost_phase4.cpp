@@ -342,6 +342,18 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagRoutineEnterHook;
     if(mod->hookRefs.find("routine.exit") != mod->hookRefs.end())
       mask |= FlagRoutineExitHook;
+    if(mod->hookRefs.find("dialog.can_show") != mod->hookRefs.end())
+      mask |= FlagDialogCanShowHook;
+    if(mod->hookRefs.find("dialog.exec") != mod->hookRefs.end())
+      mask |= FlagDialogExecHook;
+    if(mod->hookRefs.find("dialog.choices") != mod->hookRefs.end())
+      mask |= FlagDialogChoicesHook;
+    if(mod->hookRefs.find("chapter.enter") != mod->hookRefs.end())
+      mask |= FlagChapterEnterHook;
+    if(mod->hookRefs.find("trigger.fire") != mod->hookRefs.end())
+      mask |= FlagTriggerFireHook;
+    if(mod->eventRefs.find("quest.changed") != mod->eventRefs.end())
+      mask |= FlagQuestChangedListener;
     }
   if(hasActiveIndexedHook(effectsIndex, "damage.calculate"))
     mask |= FlagDamageHook;
@@ -361,6 +373,16 @@ void ModHost::rebuildFastFlags() {
     mask |= FlagRoutineEnterHook;
   if(hasActiveIndexedHook(effectsIndex, "routine.exit"))
     mask |= FlagRoutineExitHook;
+  if(hasActiveIndexedHook(effectsIndex, "dialog.can_show"))
+    mask |= FlagDialogCanShowHook;
+  if(hasActiveIndexedHook(effectsIndex, "dialog.exec"))
+    mask |= FlagDialogExecHook;
+  if(hasActiveIndexedHook(effectsIndex, "dialog.choices"))
+    mask |= FlagDialogChoicesHook;
+  if(hasActiveIndexedHook(effectsIndex, "chapter.enter"))
+    mask |= FlagChapterEnterHook;
+  if(hasActiveIndexedHook(effectsIndex, "trigger.fire"))
+    mask |= FlagTriggerFireHook;
   fastFlags = mask;
   ++bindingsVersion;
   }

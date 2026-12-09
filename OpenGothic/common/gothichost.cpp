@@ -141,6 +141,8 @@ void Gothic::notifyBenchmarkFinished() {
 void Gothic::syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
   if(auto* sc = session.script())
     sc->syncModQuest(quest, newEntry);
+  else if(auto* r = session.rules())
+    r->syncModQuest(quest, newEntry);
   }
 
 bool Gothic::setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) {

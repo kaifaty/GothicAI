@@ -190,6 +190,12 @@ export type TxContext = {
   print_notice: (self: TxContext, text: string) -> boolean,
   transform_npc: (self: TxContext, entity: EntityId, npc_symbol: string) -> boolean,
   transform_back: (self: TxContext, entity: EntityId) -> boolean,
+  set_flag: (self: TxContext, flag_name: string, value: number | boolean) -> boolean,
+  add_flag: (self: TxContext, flag_name: string, delta: number) -> boolean,
+  set_chapter: (self: TxContext, chapter: number) -> boolean,
+  mark_dialog_known: (self: TxContext, npc_symbol: string, dialog_id: string) -> boolean,
+  fire_trigger: (self: TxContext, trigger_fn: string) -> boolean,
+  play_dialog_line: (self: TxContext, player: EntityId, npc: EntityId, text: string, hero: boolean?, audio: string?, anim: string?) -> boolean,
 }
 
 -- Read-only synchronous hook (<= 0.25 ms CPU budget; world.transaction / state.set forbidden).
@@ -349,12 +355,62 @@ export type RoutineLifecycleResult = {
   next_state: string?,
 }
 
+export type DialogCanShowCtx = {
+  dialog_id: string,
+  npc: EntityId,
+  npc_symbol: string,
+  player: EntityId,
+  important: boolean,
+}
+
+export type DialogChoicesCtx = {
+  dialog_id: string,
+  npc: EntityId,
+  npc_symbol: string,
+  player: EntityId,
+}
+
+export type DialogSubChoiceItem = {
+  id: string,
+  title: string,
+  nr: number?,
+  is_trade: boolean?,
+}
+
+export type DialogExecCtx = {
+  dialog_id: string,
+  choice_id: string,
+  npc: EntityId,
+  npc_symbol: string,
+  player: EntityId,
+}
+
+export type DialogExecResult = {
+  handled: boolean?,
+  open_trade: boolean?,
+  end_dialog: boolean?,
+}
+
+export type ChapterEnterCtx = {
+  hero: EntityId,
+  chapter: number,
+  chapter_id: string,
+  hero_guild: number,
+}
+
+export type TriggerFireCtx = {
+  hero: EntityId,
+  trigger_id: string,
+  vob_function: string,
+  world: string,
+}
+
 declare events: {
   on: (event_name: string, handler: (payload: { [string]: PropScalar }) -> ()) -> (),
 }
 
 declare hooks: {
-  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", filter_id: string, fn: (...any) -> ...any) -> ()),
+  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "dialog.choices" | "dialog.exec" | "chapter.enter" | "trigger.fire" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "dialog.choices" | "dialog.exec" | "chapter.enter" | "trigger.fire" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", filter_id: string, fn: (...any) -> ...any) -> ()),
 }
 
 declare timers: {
@@ -398,6 +454,10 @@ declare query: {
   talent: (entity: EntityId, talent_name: string) -> number,
   npc_flag: ((entity: EntityId) -> number) & ((entity: EntityId, flag_name: string | number) -> boolean),
   has_transform: (entity: EntityId) -> boolean,
+  chapter: () -> number,
+  flag: (flag_name: string) -> number,
+  knows_dialog: ((dialog_id: string) -> boolean) & ((npc_symbol: string, dialog_id: string) -> boolean),
+  string: (id: string) -> string,
 }
 
 declare bridge: {
