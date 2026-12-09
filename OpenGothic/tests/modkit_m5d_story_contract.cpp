@@ -670,8 +670,18 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
       "start_waypoint": "START",
       "player_archetype": "story_rpg:pc_hero"
     },
-    "data": ["data/world.json", "data/story.json"]
+    "data": ["data/world.json", "data/story.json"],
+    "scripts": ["scripts/main.luau"]
   })JSON");
+
+  writeTextFile(gameDir / "scripts" / "main.luau", R"LUAU(
+    hooks.register("trigger.fire", "story_rpg:multi_b", function(ctx)
+      world.transaction(function(tx)
+        tx:set_flag("multi_b_hooked", 1)
+      end)
+      return { cancel = true }
+    end)
+  )LUAU");
 
   writeTextFile(gameDir / "data" / "world.json", R"JSON({
     "worlds": [
@@ -738,7 +748,24 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
         "requires_flags": ["asked_details"],
         "actions": [
           { "kind": "set_flag",    "target": "ridge_found", "value": 1 },
-          { "kind": "set_chapter", "value": 2 }
+          { "kind": "set_chapter", "value": 2 },
+          { "kind": "give_xp",     "value": 600 }
+        ]
+      },
+      {
+        "id": "story_rpg:multi_a",
+        "vob_function": "STORY_MULTI_TRIG",
+        "once": true,
+        "actions": [
+          { "kind": "set_flag", "target": "multi_a_ran", "value": 1 }
+        ]
+      },
+      {
+        "id": "story_rpg:multi_b",
+        "vob_function": "STORY_MULTI_TRIG",
+        "once": true,
+        "actions": [
+          { "kind": "set_flag", "target": "multi_b_ran", "value": 1 }
         ]
       }
     ],
@@ -821,13 +848,24 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
       CHECK(ql != nullptr && ql->questCount() == 1 && ql->quest(0).entry.size() >= 2);
       CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "asked_details") == 1);
 
-      // Fire world trigger -> advances chapter to 2 and auto-closes scout_valley
+      // Fire world trigger -> advances chapter to 2, auto-closes scout_valley,
+      // and #2173 item 3: declarative give_xp=600 immediately triggers checkLevelUp (level 1 -> 2)
+      const int32_t lvlBefore = hero->level();
       rules->invokeWorldTrigger("RIDGE_DISCOVERED");
       CHECK(rules->storyChapterValue() == 2);
       CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "ridge_found") == 1);
+      CHECK(hero->level() > lvlBefore);
       CHECK(ql != nullptr && ql->quest(0).status == QuestLog::Status::Obsolete);
       if(sh != nullptr)
         CHECK(sh->globalIntSymbol("KAPITEL") == std::optional<int32_t>(2));
+
+      // #2173 item 4 (standalone): multiple TriggerDefs sharing STORY_MULTI_TRIG dispatch ID-filtered
+      // trigger.fire hook for the 2nd trigger (multi_b) and cancel only multi_b while multi_a runs
+      rules->invokeWorldTrigger("STORY_MULTI_TRIG");
+      CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "multi_a_ran") == 1);
+      CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "multi_b_hooked") == 1);
+      CHECK(modkit::RpgStoryRuntime::flag(session->modHost().stateStore(), "multi_b_ran") == 0);
+      CHECK(!modkit::RpgStoryRuntime::hasTriggerFired(session->modHost().stateStore(), "story_rpg:multi_b"));
 
       // Save v59 standalone snapshot
       Tempest::MemWriter writer(savedBytes);
@@ -955,6 +993,22 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         "actions": [
           { "kind": "set_flag", "target": "nested_default_ran", "value": 1 }
         ]
+      },
+      {
+        "id": "m5d_overlay_mod:g2_multi_1",
+        "vob_function": "M5D_G2_MULTI_TRIG",
+        "once": true,
+        "actions": [
+          { "kind": "set_flag", "target": "g2_multi_1_ran", "value": 1 }
+        ]
+      },
+      {
+        "id": "m5d_overlay_mod:g2_multi_2",
+        "vob_function": "M5D_G2_MULTI_TRIG",
+        "once": true,
+        "actions": [
+          { "kind": "set_flag", "target": "g2_multi_2_ran", "value": 1 }
+        ]
       }
     ]
   })JSON");
@@ -977,6 +1031,15 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         "op": "set",
         "field": "requires_flags",
         "value": ["allow_bosper_exit"]
+      },
+      {
+        "domain": "dialogs",
+        "target": "base_gothic:dia_bosper_exit",
+        "op": "set",
+        "field": "actions",
+        "value": [
+          { "kind": "set_flag", "target": "stock_exit_action_ran", "value": 1 }
+        ]
       }
     ]
   })JSON");
@@ -1002,6 +1065,23 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         tx:set_flag("nested_hook_intercepted", 1)
       end)
       return { handled = true }
+    end)
+
+    hooks.register("trigger.fire", "m5d_overlay_mod:g2_multi_2", function(ctx)
+      world.transaction(function(tx)
+        tx:set_flag("g2_multi_2_hooked", 1)
+      end)
+      return { cancel = true }
+    end)
+
+    hooks.register("chapter.enter", function(ctx)
+      world.transaction(function(tx)
+        tx:set_flag("stock_ch_enter_seen", ctx.chapter)
+      end)
+      if query.flag("block_stock_ch") == 1 then
+        return { cancel = true }
+      end
+      return nil
     end)
   )LUAU");
 
@@ -1151,6 +1231,16 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         gs->log_settopicstatus("M5D_STOCK_TOPIC", int(QuestLog::Status::Success));
         gs->log_addentry("M5D_STOCK_TOPIC", "Final entry");
         CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_final_status_success") == 1);
+
+        // #2173 item 1: Pass 2 top-level actions patched onto stock dialog base_gothic:dia_bosper_exit execute in GameScript::exec
+        auto stockExitIt = std::find_if(normAfter.begin(), normAfter.end(), [&](const DlgChoice& c) {
+          return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
+          });
+        CHECK(stockExitIt != normAfter.end());
+        if(stockExitIt != normAfter.end()) {
+          session->dialogExec(*stockExitIt, *hero, *bosper);
+          CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_exit_action_ran") == 1);
+          }
         }
 
       // 3. Fire mod-added once world trigger twice on live GameScript:
@@ -1161,6 +1251,36 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
       CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "nested_hook_intercepted") == 1);
       CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "nested_default_ran") == 0);
       rules->invokeWorldTrigger("M5D_SECRET_SHRINE_TRIGGER");
+
+      // #2173 item 4 (G2): multiple TriggerDefs sharing M5D_G2_MULTI_TRIG invoke ID-filtered trigger.fire hook for 2nd trigger
+      rules->invokeWorldTrigger("M5D_G2_MULTI_TRIG");
+      CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "g2_multi_1_ran") == 1);
+      CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "g2_multi_2_hooked") == 1);
+      CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "g2_multi_2_ran") == 0);
+
+      // #2173 item 2: stock Gothic::introducechapter invokes chapter.enter hook (both cancel & allow)
+      if(auto* gs = session->script()) {
+        gothic.setGame(std::move(session));
+        auto* liveSession = gothic.gameSession();
+        CHECK(liveSession != nullptr);
+        auto& liveHost = liveSession->modHost();
+        modkit::RpgStoryRuntime::setChapter(liveHost.stateStore(), 2);
+        modkit::RpgStoryRuntime::setFlag(liveHost.stateStore(), "block_stock_ch", 1);
+        gs->setGlobalIntSymbol("KAPITEL", 3);
+        CHECK(gs->callStoryFunction("INTRODUCECHAPTER", hero, hero,
+              {std::string("Chapter 3"), std::string("Blocked"), std::string(""), std::string(""), int32_t(5000)}).ok);
+        CHECK(modkit::RpgStoryRuntime::flag(liveHost.stateStore(), "stock_ch_enter_seen") == 3);
+        CHECK(gs->storyChapterValue() == 2);
+        CHECK(modkit::RpgStoryRuntime::chapter(liveHost.stateStore()) == 2);
+
+        modkit::RpgStoryRuntime::setFlag(liveHost.stateStore(), "block_stock_ch", 0);
+        gs->setGlobalIntSymbol("KAPITEL", 3);
+        CHECK(gs->callStoryFunction("INTRODUCECHAPTER", hero, hero,
+              {std::string("Chapter 3"), std::string("Allowed"), std::string(""), std::string(""), int32_t(5000)}).ok);
+        CHECK(gs->storyChapterValue() == 3);
+        CHECK(modkit::RpgStoryRuntime::chapter(liveHost.stateStore()) == 3);
+        session = gothic.clearGame();
+        }
 
       // 4. Advance one simulation tick and save v59 snapshot
       session->tick(50);

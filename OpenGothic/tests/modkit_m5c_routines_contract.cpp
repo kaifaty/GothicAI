@@ -735,6 +735,41 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
     for(int i = 0; i < 20 && watchman->currentState() != schedInit; ++i)
       session->tick(50);
     CHECK(watchman->currentState() == schedInit);
+
+    // #2168 item 4: qualified npcCanonicalId (pkg_b:watchman) does NOT fall back to pkg_a:watchman's
+    // external routine via suffix match; it applies its own inlineSteps instead
+    {
+      modkit::ContentRegistry isoReg;
+      std::string isoErr;
+      CHECK(isoReg.loadDataJson("pkg_a", R"JSON({
+        "activities": [
+          { "id": "pkg_a:zs_stand_wp", "kind": "point", "point_form": "waypoint" }
+        ],
+        "routines": [
+          {
+            "id": "pkg_a:rtn_guard",
+            "npc_id": "pkg_a:guard",
+            "rows": [
+              { "start_hour": 0, "start_minute": 0, "end_hour": 24, "end_minute": 0, "state_id": "pkg_a:zs_stand_wp", "waypoint": "WP_A" }
+            ]
+          }
+        ]
+      })JSON", isoErr));
+      modkit::RpgRoutineRuntime isoRt;
+      isoRt.rebuild(&isoReg, {}, true);
+      Npc* isoNpc = world->addNpc(*watchmanOpt, "WP_POST");
+      CHECK(isoNpc != nullptr);
+      if(isoNpc != nullptr) {
+        isoNpc->clearRoutine();
+        std::vector<modkit::NpcRoutineStep> bInline = {
+          modkit::NpcRoutineStep{0, 0, "WP_B", "pkg_a:zs_stand_wp"}
+        };
+        CHECK(isoRt.applyNpcInitialRoutine(*world, *isoNpc, "pkg_b:guard", bInline));
+        std::string assignedWp;
+        isoNpc->forEachRoutine([&](const Npc::RoutineInfo& ri) { assignedWp = ri.point; });
+        CHECK(assignedWp == "WP_B");
+        }
+    }
     }
 
   std::cout << "PASS: Part A.3 standalone ModGameRules routines, eventActivity, exchangeNpcRoutine & lifecycle hooks\n";
@@ -778,6 +813,33 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
         "walk_mode": 1,
         "timer_seconds": 7,
         "gestures": ["T_LGUARD_SCRATCH"]
+      },
+      {
+        "id": "m5c_overlay_mod:zs_mod_monster_perc",
+        "kind": "point",
+        "point_form": "guard",
+        "perceptions_hook": "PERCEPTION_SET_MONSTER_RTN",
+        "walk_mode": 1
+      },
+      {
+        "id": "m5c_overlay_mod:zs_mod_minimal_perc",
+        "kind": "point",
+        "point_form": "guard",
+        "perceptions_hook": "PERCEPTION_SET_MINIMAL",
+        "walk_mode": 1
+      },
+      {
+        "id": "m5c_overlay_mod:zs_mod_portal_watch",
+        "kind": "point",
+        "point_form": "guard",
+        "timer_seconds": 1,
+        "gestures": ["T_LGUARD_SCRATCH"],
+        "portal_event_function": "m5c_overlay_mod:rtn_custom_watch",
+        "portal_roll_range": 1,
+        "portal_trigger_roll": 0,
+        "portal_excluded_guild": 99,
+        "portal_raven_dead": 0,
+        "portal_world": 1
       }
     ]
   })JSON");
@@ -805,7 +867,11 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       { "domain": "activities", "target": "base_gothic:zs_guard_passage", "op": "set", "field": "wake_kind",       "value": "timer" },
       { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "pose_stage",        "value": 3 },
       { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "roll_range",        "value": 999 },
-      { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "portal_roll_range", "value": 7 }
+      { "domain": "activities", "target": "base_gothic:zs_stand_armscrossed", "op": "set", "field": "portal_roll_range", "value": 7 },
+      { "domain": "activities", "target": "base_gothic:zs_sleep", "op": "set", "field": "wake_kind",      "value": "none" },
+      { "domain": "activities", "target": "base_gothic:zs_sleep", "op": "set", "field": "min_state_time", "value": 0 },
+      { "domain": "activities", "target": "base_gothic:zs_mm_rtn_sleep", "op": "set", "field": "monster_window_start_aivar", "value": 40 },
+      { "domain": "activities", "target": "base_gothic:zs_mm_rtn_sleep", "op": "set", "field": "monster_window_end_aivar",   "value": 41 }
     ]
   })JSON");
 
@@ -946,6 +1012,62 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       CHECK(host.stateStore().get("m5c_overlay_mod", "stand_wp_exit_fired") ==
             std::optional<modkit::ItemPropValue>(int64_t(1)));
       CHECK(bosper->currentState() == customWatchInit);
+
+      // #2168 item 1: perceptions_hook dispatches PERCEPTION_SET_MONSTER_RTN and PERCEPTION_SET_MINIMAL in live G2
+      const ScriptFn monPercInit = rules->findFunction("m5c_overlay_mod:zs_mod_monster_perc");
+      const ScriptFn minPercInit = rules->findFunction("m5c_overlay_mod:zs_mod_minimal_perc");
+      CHECK(monPercInit.isValid() && minPercInit.isValid());
+      rules->invokeState(bosper, nullptr, nullptr, monPercInit);
+      CHECK(bosper->hasPerc(PERC_ASSESSENEMY));
+      CHECK(bosper->hasPerc(PERC_ASSESSBODY));
+      CHECK(!bosper->hasPerc(PERC_ASSESSTALK));
+      CHECK(!bosper->hasPerc(PERC_ASSESSTHEFT));
+      rules->invokeState(bosper, nullptr, nullptr, minPercInit);
+      CHECK(!bosper->hasPerc(PERC_ASSESSPLAYER));
+      CHECK(!bosper->hasPerc(PERC_ASSESSTALK));
+      CHECK(bosper->hasPerc(PERC_ASSESSTHEFT));
+
+      // #2168 item 2: patched base_gothic:zs_sleep with wake_kind="none", min_state_time=0 returns routineTimerDue=true
+      const ScriptFn sleepLoop = rules->findFunction("ZS_SLEEP_LOOP");
+      CHECK(sleepLoop.isValid());
+      bosper->setStateTime(0);
+      CHECK(rules->routineTimerDue(*bosper, sleepLoop));
+
+      // #2168 item 3: patched monster_window_start_aivar=40, monster_window_end_aivar=41 on ZS_MM_RTN_SLEEP
+      // keeps monsterRoutineWindowEnd and runMonsterScheduler consistent
+      const ScriptFn mmSleepLoop = rules->findFunction("ZS_MM_RTN_SLEEP_LOOP");
+      const ScriptFn mmSchedInit = rules->findFunction("ZS_MM_ALLSCHEDULER");
+      const ScriptFn mmSleepInit = rules->findFunction("ZS_MM_RTN_SLEEP");
+      CHECK(mmSleepLoop.isValid() && mmSchedInit.isValid() && mmSleepInit.isValid());
+      const auto wolfOpt = reg.runtimeIdOfNpc("base_gothic:wolf");
+      Npc* wolf = wolfOpt ? world->addNpc(*wolfOpt, "NW_CITY_MERCHANT_PATH_33") : nullptr;
+      CHECK(wolf != nullptr);
+      if(wolf != nullptr) {
+        for(auto& v : wolf->handle().aivar)
+          v = 0;
+        wolf->handle().aivar[40] = -1; // ONLYROUTINE via patched aivar[40]/aivar[41]
+        wolf->handle().aivar[41] = 0;
+        CHECK(rules->monsterRoutineWindowEnd(*wolf, mmSleepLoop, world->time()).has_value());
+        rules->invokeState(wolf, nullptr, nullptr, mmSchedInit);
+        for(int i = 0; i < 20 && wolf->currentState() != mmSleepInit; ++i)
+          session->tick(50);
+        CHECK(wolf->currentState() == mmSleepInit);
+        }
+
+      // #2168 item 5: mod point activity portal_event_function fires via onPortal callback in live G2
+      const ScriptFn portalWatchInit = rules->findFunction("m5c_overlay_mod:zs_mod_portal_watch");
+      CHECK(portalWatchInit.isValid());
+      const auto* portalAct = rules->eventActivity(portalWatchInit);
+      CHECK(portalAct != nullptr && portalAct->point != nullptr && portalAct->point->portal.has_value());
+      if(portalAct != nullptr) {
+        CHECK(bosper->startState(portalWatchInit, "NW_CITY_MERCHANT_PATH_33"));
+        session->tick(50);
+        bosper->clearRoutine();
+        rules->runActivityGesture(*bosper, *portalAct);
+        size_t portalRows = 0;
+        bosper->forEachRoutine([&](const Npc::RoutineInfo&) { ++portalRows; });
+        CHECK(portalRows == 1u);
+        }
       }
   }
 

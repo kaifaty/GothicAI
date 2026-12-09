@@ -64,40 +64,78 @@ uint8_t parseGuildTraitName(std::string_view raw) noexcept {
   return 0;
   }
 
-void copyGuildValues(GuildRecord& dst, uint32_t idx, const GuildValuesDef& src) {
+void seedStandaloneGuildValues(GuildRecord& values) {
+  values = GuildRecord{};
+  for(uint32_t i = 0; i < GuildRecord::count; ++i) {
+    values.water_depth_knee[i]    = 70;
+    values.water_depth_chest[i]   = 120;
+    values.jumpup_height[i]       = 200;
+    values.swim_time[i]           = 10000;
+    values.dive_time[i]           = 30000;
+    values.step_height[i]         = 60;
+    values.jumplow_height[i]      = 110;
+    values.jumpmid_height[i]      = 170;
+    values.slide_angle[i]         = 60;
+    values.slide_angle2[i]        = 5;
+    values.disable_autoroll[i]    = 0;
+    values.surface_align[i]       = 0;
+    values.climb_heading_angle[i] = 50;
+    values.climb_horiz_angle[i]   = 50;
+    values.climb_ground_angle[i]  = 50;
+    values.fight_range_base[i]    = 60;
+    values.fight_range_fist[i]    = 50;
+    values.fight_range_g[i]       = 100;
+    values.fight_range_1hs[i]     = 70;
+    values.fight_range_1ha[i]     = 70;
+    values.fight_range_2hs[i]     = 100;
+    values.fight_range_2ha[i]     = 100;
+    values.falldown_height[i]     = 500;
+    values.falldown_damage[i]     = 10;
+    values.blood_disabled[i]      = 0;
+    values.blood_max_distance[i]  = 500;
+    values.blood_amount[i]        = 10;
+    values.blood_flow[i]          = 0;
+    values.turn_speed[i]          = 150;
+    }
+  }
+
+void copyGuildValues(GuildRecord& dst, uint32_t idx, const GuildValuesDef& src, uint64_t mask) {
   if(idx >= GuildRecord::count)
     return;
-  dst.water_depth_knee[idx]    = src.waterDepthKnee;
-  dst.water_depth_chest[idx]   = src.waterDepthChest;
-  dst.jumpup_height[idx]       = src.jumpupHeight;
-  dst.swim_time[idx]           = src.swimTime;
-  dst.dive_time[idx]           = src.diveTime;
-  dst.step_height[idx]         = src.stepHeight;
-  dst.jumplow_height[idx]      = src.jumplowHeight;
-  dst.jumpmid_height[idx]      = src.jumpmidHeight;
-  dst.slide_angle[idx]         = src.slideAngle;
-  dst.slide_angle2[idx]        = src.slideAngle2;
-  dst.disable_autoroll[idx]    = src.disableAutoroll;
-  dst.surface_align[idx]       = src.surfaceAlign;
-  dst.climb_heading_angle[idx] = src.climbHeadingAngle;
-  dst.climb_horiz_angle[idx]   = src.climbHorizAngle;
-  dst.climb_ground_angle[idx]  = src.climbGroundAngle;
-  dst.fight_range_base[idx]    = src.fightRangeBase;
-  dst.fight_range_fist[idx]    = src.fightRangeFist;
-  dst.fight_range_g[idx]       = src.fightRangeG;
-  dst.fight_range_1hs[idx]     = src.fightRange1hs;
-  dst.fight_range_1ha[idx]     = src.fightRange1ha;
-  dst.fight_range_2hs[idx]     = src.fightRange2hs;
-  dst.fight_range_2ha[idx]     = src.fightRange2ha;
-  dst.falldown_height[idx]     = src.falldownHeight;
-  dst.falldown_damage[idx]     = src.falldownDamage;
-  dst.blood_disabled[idx]      = src.bloodDisabled;
-  dst.blood_max_distance[idx]  = src.bloodMaxDistance;
-  dst.blood_amount[idx]        = src.bloodAmount;
-  dst.blood_flow[idx]          = src.bloodFlow;
-  dst.blood_emitter[idx]       = src.bloodEmitter;
-  dst.blood_texture[idx]       = src.bloodTexture;
-  dst.turn_speed[idx]          = src.turnSpeed;
+  const auto hasBit = [mask](uint32_t bit) noexcept {
+    return mask == 0 || (mask & (uint64_t(1) << bit)) != 0;
+    };
+  if(hasBit(0))  dst.water_depth_knee[idx]    = src.waterDepthKnee;
+  if(hasBit(1))  dst.water_depth_chest[idx]   = src.waterDepthChest;
+  if(hasBit(2))  dst.jumpup_height[idx]       = src.jumpupHeight;
+  if(hasBit(3))  dst.swim_time[idx]           = src.swimTime;
+  if(hasBit(4))  dst.dive_time[idx]           = src.diveTime;
+  if(hasBit(5))  dst.step_height[idx]         = src.stepHeight;
+  if(hasBit(6))  dst.jumplow_height[idx]      = src.jumplowHeight;
+  if(hasBit(7))  dst.jumpmid_height[idx]      = src.jumpmidHeight;
+  if(hasBit(8))  dst.slide_angle[idx]         = src.slideAngle;
+  if(hasBit(9))  dst.slide_angle2[idx]        = src.slideAngle2;
+  if(hasBit(10)) dst.disable_autoroll[idx]    = src.disableAutoroll;
+  if(hasBit(11)) dst.surface_align[idx]       = src.surfaceAlign;
+  if(hasBit(12)) dst.climb_heading_angle[idx] = src.climbHeadingAngle;
+  if(hasBit(13)) dst.climb_horiz_angle[idx]   = src.climbHorizAngle;
+  if(hasBit(14)) dst.climb_ground_angle[idx]  = src.climbGroundAngle;
+  if(hasBit(15)) dst.fight_range_base[idx]    = src.fightRangeBase;
+  if(hasBit(16)) dst.fight_range_fist[idx]    = src.fightRangeFist;
+  if(hasBit(17)) dst.fight_range_g[idx]       = src.fightRangeG;
+  if(hasBit(18)) dst.fight_range_1hs[idx]     = src.fightRange1hs;
+  if(hasBit(19)) dst.fight_range_1ha[idx]     = src.fightRange1ha;
+  if(hasBit(20)) dst.fight_range_2hs[idx]     = src.fightRange2hs;
+  if(hasBit(21)) dst.fight_range_2ha[idx]     = src.fightRange2ha;
+  if(hasBit(22)) dst.falldown_height[idx]     = src.falldownHeight;
+  if(hasBit(23)) dst.falldown_damage[idx]     = src.falldownDamage;
+  if(hasBit(24)) dst.blood_disabled[idx]      = src.bloodDisabled;
+  if(hasBit(25)) dst.blood_max_distance[idx]  = src.bloodMaxDistance;
+  if(hasBit(26)) dst.blood_amount[idx]        = src.bloodAmount;
+  if(hasBit(27)) dst.blood_flow[idx]          = src.bloodFlow;
+  if(hasBit(28)) dst.blood_emitter[idx]       = src.bloodEmitter;
+  if(hasBit(29)) dst.blood_texture[idx]       = src.bloodTexture;
+  if(hasBit(30)) dst.turn_speed[idx]          = src.turnSpeed;
   }
 
 void copyGuildSlot(GuildRecord& dst, uint32_t dstIdx, uint32_t srcIdx) {
@@ -678,38 +716,7 @@ void RpgGuildTable::initStandaloneDefaults() {
   for(size_t i = 8; i < GuildRecord::count; ++i)
     traits.flags[i] = GuildTraits::Monster;
 
-  *values = GuildRecord{};
-  for(uint32_t i = 0; i < GuildRecord::count; ++i) {
-    values->water_depth_knee[i]    = 70;
-    values->water_depth_chest[i]   = 120;
-    values->jumpup_height[i]       = 200;
-    values->swim_time[i]           = 10000;
-    values->dive_time[i]           = 30000;
-    values->step_height[i]         = 60;
-    values->jumplow_height[i]      = 110;
-    values->jumpmid_height[i]      = 170;
-    values->slide_angle[i]         = 60;
-    values->slide_angle2[i]        = 5;
-    values->disable_autoroll[i]    = 0;
-    values->surface_align[i]       = 0;
-    values->climb_heading_angle[i] = 50;
-    values->climb_horiz_angle[i]   = 50;
-    values->climb_ground_angle[i]  = 50;
-    values->fight_range_base[i]    = 60;
-    values->fight_range_fist[i]    = 50;
-    values->fight_range_g[i]       = 100;
-    values->fight_range_1hs[i]     = 70;
-    values->fight_range_1ha[i]     = 70;
-    values->fight_range_2hs[i]     = 100;
-    values->fight_range_2ha[i]     = 100;
-    values->falldown_height[i]     = 500;
-    values->falldown_damage[i]     = 10;
-    values->blood_disabled[i]      = 0;
-    values->blood_max_distance[i]  = 500;
-    values->blood_amount[i]        = 10;
-    values->blood_flow[i]          = 0;
-    values->turn_speed[i]          = 150;
-    }
+  seedStandaloneGuildValues(*values);
 
   attitudeMatrix.assign(count * count, ATT_NEUTRAL);
   for(size_t i = 0; i < count; ++i) {
@@ -748,7 +755,7 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
   traits.beyondFlags = uint8_t(std::max<int32_t>(0, cfg->config.beyondFlags));
   traits.flags.assign(count, 0);
 
-  *values = GuildRecord{};
+  seedStandaloneGuildValues(*values);
   toughGuyFlags.assign(count, false);
   callsGuardsFlags.assign(count, false);
   botheredByWeaponFlags.assign(count, true);
@@ -756,7 +763,9 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
   symbols.assign(count, {});
   factions.assign(count, {});
 
-  std::vector<bool> explicitValues(GuildRecord::count, false);
+  const bool hasHumanGuild = cfg->config.humanGuild >= 0 && uint32_t(cfg->config.humanGuild) < GuildRecord::count;
+  const uint32_t humanIdx  = hasHumanGuild ? uint32_t(cfg->config.humanGuild) : 0u;
+  bool humanHadExplicitValues = false;
   for(const auto& g : cfg->guilds) {
     if(g.id < 0 || size_t(g.id) >= count)
       continue;
@@ -771,20 +780,28 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
     jurisdictions[idx]         = g.jurisdiction;
     symbols[idx]               = g.symbol;
     factions[idx]              = g.faction;
-    if(g.hasValues && idx < GuildRecord::count) {
-      copyGuildValues(*values, uint32_t(idx), g.values);
-      explicitValues[idx] = true;
+    if(hasHumanGuild && idx == humanIdx && g.hasValues) {
+      copyGuildValues(*values, humanIdx, g.values, g.valuesFieldMask);
+      humanHadExplicitValues = true;
       }
     }
 
-  // GIL_PUBLIC fallback inheritance: guilds [0 .. publicGuild) without explicit values inherit from humanGuild.
-  if(cfg->config.humanGuild >= 0 && uint32_t(cfg->config.humanGuild) < GuildRecord::count) {
-    const uint32_t humanIdx = uint32_t(cfg->config.humanGuild);
-    const uint32_t pubLim   = std::min<uint32_t>(GuildRecord::count, uint32_t(std::max<int32_t>(0, cfg->config.publicGuild)));
+  // GIL_PUBLIC fallback inheritance: guilds [0 .. publicGuild) inherit base values from humanGuild
+  // before each guild overlays its own explicitly specified fields.
+  if(humanHadExplicitValues) {
+    const uint32_t pubLim = std::min<uint32_t>(GuildRecord::count, uint32_t(std::max<int32_t>(0, cfg->config.publicGuild)));
     for(uint32_t i = 0; i < pubLim; ++i) {
-      if(i != humanIdx && !explicitValues[i])
+      if(i != humanIdx)
         copyGuildSlot(*values, i, humanIdx);
       }
+    }
+
+  for(const auto& g : cfg->guilds) {
+    if(g.id < 0 || size_t(g.id) >= count)
+      continue;
+    const size_t idx = size_t(g.id);
+    if(g.hasValues && idx < GuildRecord::count && (!humanHadExplicitValues || idx != humanIdx))
+      copyGuildValues(*values, uint32_t(idx), g.values, g.valuesFieldMask);
     }
 
   attitudeMatrix.assign(count * count, defaultAttitudeVal);
@@ -796,6 +813,39 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg) {
     if(fr < count && to < count)
       attitudeMatrix[fr * count + to] = parseAttitudeName(e.attitude, defaultAttitudeVal);
     }
+
+  auto applyMonsterAtt = [&](int32_t from, int32_t to, int32_t att) {
+    auto setCell = [&](int32_t r, int32_t c) {
+      if(r >= 0 && c >= 0 && size_t(r) < count && size_t(c) < count)
+        attitudeMatrix[size_t(r) * count + size_t(c)] = att;
+      };
+    const bool fromSep = (humanSep >= 0 && from == humanSep);
+    const bool toSep   = (humanSep >= 0 && to   == humanSep);
+    if(fromSep && toSep) {
+      for(size_t i = 0; i < count; ++i) {
+        if(!traits.has(int64_t(i), GuildTraits::Human))
+          continue;
+        for(size_t j = 0; j < count; ++j) {
+          if(traits.has(int64_t(j), GuildTraits::Human))
+            setCell(int32_t(i), int32_t(j));
+          }
+        }
+      } else if(toSep) {
+      for(size_t g = 0; g < count; ++g) {
+        if(traits.has(int64_t(g), GuildTraits::Human))
+          setCell(from, int32_t(g));
+        }
+      } else if(fromSep) {
+      for(size_t g = 0; g < count; ++g) {
+        if(traits.has(int64_t(g), GuildTraits::Human))
+          setCell(int32_t(g), to);
+        }
+      } else {
+      setCell(from, to);
+      }
+    };
+  for(const auto& e : cfg->monsterAttitudes)
+    applyMonsterAtt(e.from, e.to, parseAttitudeName(e.attitude, defaultAttitudeVal));
   }
 
 Attitude RpgGuildTable::guildAttitude(const Npc& p0, const Npc& p1, bool nonHostile) const {
@@ -1009,7 +1059,7 @@ LevelUpOutcome RpgProgression::applyLevelUpG2(const RulesDef& rules, Npc& hero, 
   if(h.level == 0) {
     if(rules.xpThresholds.size() > 1)
       h.exp_next = std::max<int32_t>(1, rules.xpThresholds[1]);
-    else if(h.exp_next <= 0)
+    else
       h.exp_next = std::max<int32_t>(1, rules.progression.xpPerLevelStep);
     }
   out.newExpNext = h.exp_next;

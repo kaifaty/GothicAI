@@ -651,6 +651,9 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
     auto onQuestChanged = [&](const QuestRuntimeState& q, std::string_view entry) {
       dispatchQuestChanged(world, q, entry);
       };
+    auto onXpAdded = [&](EntityId ent, int32_t) {
+      checkLevelUp(world, ent);
+      };
 
     if(choiceId.empty()) {
       if(!dlg->permanent)
@@ -660,7 +663,7 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
       if(!dlg->actions.empty()) {
         const auto ar = RpgStoryRuntime::executeActions(
           dlg->actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
-          onChapterAdvance, onTriggerFire, onQuestChanged);
+          onChapterAdvance, onTriggerFire, onQuestChanged, onXpAdded);
         out.openTrade |= ar.openTrade;
         out.endDialog |= ar.endDialog;
         }
@@ -675,7 +678,7 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
         if(!ch.actions.empty()) {
           const auto ar = RpgStoryRuntime::executeActions(
             ch.actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
-            onChapterAdvance, onTriggerFire, onQuestChanged);
+            onChapterAdvance, onTriggerFire, onQuestChanged, onXpAdded);
           out.openTrade |= ar.openTrade;
           out.endDialog |= ar.endDialog;
           }

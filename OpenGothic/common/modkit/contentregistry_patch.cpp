@@ -1791,6 +1791,49 @@ bool applyAttitudesPatchValue(GuildRulesConfig& cfg, std::vector<GuildAttitudeOv
       error = "Invalid guild pair '" + fieldPath + "' in attitudes patch";
       return false;
       }
+    if(op == "array_remove") {
+      std::optional<std::string_view> attFilter;
+      if(val.IsString() && val.GetStringLength() > 0)
+        attFilter = std::string_view(val.GetString(), val.GetStringLength());
+      else if(!val.IsNull() && !val.IsString()) {
+        error = "Attitudes arrow array_remove value must be string or null";
+        return false;
+        }
+      auto attMatches = [&](std::string_view existing) -> bool {
+        if(!attFilter.has_value())
+          return true;
+        if(existing.size() != attFilter->size())
+          return false;
+        for(size_t i = 0; i < existing.size(); ++i) {
+          if(GothicText::asciiLower(existing[i]) != GothicText::asciiLower((*attFilter)[i]))
+            return false;
+          }
+        return true;
+        };
+      if(monsterTable) {
+        cfg.monsterAttitudes.erase(
+          std::remove_if(cfg.monsterAttitudes.begin(), cfg.monsterAttitudes.end(),
+                         [&](const MonsterAttitudeEntry& e) {
+                           return e.from == fromId && e.to == toId && attMatches(e.attitude);
+                           }),
+          cfg.monsterAttitudes.end());
+        } else {
+        cfg.attitudes.erase(
+          std::remove_if(cfg.attitudes.begin(), cfg.attitudes.end(),
+                         [&](const GuildAttitudeEntry& e) {
+                           return e.from == fromId && e.to == toId && attMatches(e.attitude);
+                           }),
+          cfg.attitudes.end());
+        }
+      overrides.erase(
+        std::remove_if(overrides.begin(), overrides.end(),
+                       [&](const GuildAttitudeOverride& ov) {
+                         return ov.monsterTable == monsterTable && ov.from == fromId && ov.to == toId &&
+                                attMatches(ov.attitude);
+                         }),
+        overrides.end());
+      return true;
+      }
     std::string att;
     if(!expectString(val, att, fieldPath, error))
       return false;
@@ -1819,6 +1862,82 @@ bool applyAttitudesPatchValue(GuildRulesConfig& cfg, std::vector<GuildAttitudeOv
     return true;
     };
 
+  auto removePair = [&](int32_t from, int32_t to, std::optional<std::string_view> attFilter) {
+    auto attMatches = [&](std::string_view existing) -> bool {
+      if(!attFilter.has_value())
+        return true;
+      if(existing.size() != attFilter->size())
+        return false;
+      for(size_t i = 0; i < existing.size(); ++i) {
+        if(GothicText::asciiLower(existing[i]) != GothicText::asciiLower((*attFilter)[i]))
+          return false;
+        }
+      return true;
+      };
+    if(monsterTable) {
+      cfg.monsterAttitudes.erase(
+        std::remove_if(cfg.monsterAttitudes.begin(), cfg.monsterAttitudes.end(),
+                       [&](const MonsterAttitudeEntry& e) {
+                         return e.from == from && e.to == to && attMatches(e.attitude);
+                         }),
+        cfg.monsterAttitudes.end());
+      } else {
+      cfg.attitudes.erase(
+        std::remove_if(cfg.attitudes.begin(), cfg.attitudes.end(),
+                       [&](const GuildAttitudeEntry& e) {
+                         return e.from == from && e.to == to && attMatches(e.attitude);
+                         }),
+        cfg.attitudes.end());
+      }
+    overrides.erase(
+      std::remove_if(overrides.begin(), overrides.end(),
+                     [&](const GuildAttitudeOverride& ov) {
+                       return ov.monsterTable == monsterTable && ov.from == from && ov.to == to &&
+                              attMatches(ov.attitude);
+                       }),
+      overrides.end());
+    };
+
+  auto removeOneObj = [&](const rapidjson::Value& item) -> bool {
+    if(!item.IsObject()) {
+      error = "Attitude entry in '" + fieldPath + "' must be an object";
+      return false;
+      }
+    auto fIt = item.FindMember("from");
+    auto tIt = item.FindMember("to");
+    if(fIt == item.MemberEnd() || tIt == item.MemberEnd()) {
+      error = "Attitude array_remove entry requires 'from' and 'to'";
+      return false;
+      }
+    int32_t fromId = 0, toId = 0;
+    if(!resolveGuildIdArg(cfg, fIt->value, fromId, fieldPath, error) ||
+       !resolveGuildIdArg(cfg, tIt->value, toId, fieldPath, error))
+      return false;
+    std::optional<std::string_view> attFilter;
+    if(auto aIt = item.FindMember("attitude"); aIt != item.MemberEnd()) {
+      if(!aIt->value.IsString()) {
+        error = "Attitude entry 'attitude' must be a string";
+        return false;
+        }
+      attFilter = std::string_view(aIt->value.GetString(), aIt->value.GetStringLength());
+      }
+    removePair(fromId, toId, attFilter);
+    return true;
+    };
+
+  if(op == "array_remove") {
+    if(val.IsObject())
+      return removeOneObj(val);
+    if(val.IsArray()) {
+      for(const auto& item : val.GetArray()) {
+        if(!removeOneObj(item))
+          return false;
+        }
+      return true;
+      }
+    error = "Attitudes array_remove requires an object or array of objects";
+    return false;
+    }
   if(op == "array_add" && val.IsObject())
     return applyOneObj(val);
   if(val.IsArray()) {

@@ -649,6 +649,69 @@ void testPartA1DeclarativeRulesFactionsGuildsAndPatches(const fs::path& tmpRoot)
       CHECK(!hasStaleMonsterOv);
       CHECK(hasHumanOv);
     }
+
+    // #2163 items 2, 3, 4: standalone monster_attitudes (with human_separator expansion),
+    // array_remove on attitudes/monster_attitudes, and partial/traits-only guild value defaults
+    {
+      modkit::ContentRegistry reg;
+      std::vector<std::string> warns;
+      std::string err;
+      CHECK(reg.loadDataJson("standalone_factions", R"JSON({
+        "guild_config": {
+          "guild_count": 24,
+          "table_size": 24,
+          "human_guild": 1,
+          "public_guild": 4,
+          "human_separator": 16,
+          "default_attitude": "neutral"
+        },
+        "guilds": [
+          { "id": 1,  "symbol": "GIL_CITIZEN", "traits": ["human"] },
+          { "id": 2,  "symbol": "GIL_STATUE",  "traits": ["human"],   "values": { "turn_speed": 0 } },
+          { "id": 20, "symbol": "GIL_WOLF",    "traits": ["monster"], "values": { "fight_range_base": 95 } }
+        ],
+        "attitudes": [
+          { "from": 1, "to": 2, "attitude": "friendly" }
+        ],
+        "monster_attitudes": [
+          { "from": 20, "to": 16, "attitude": "hostile" }
+        ]
+      })JSON", err));
+
+      modkit::RpgGuildTable gt;
+      gt.rebuild(&reg.guildRules());
+      // #2163 item 4: traits-only & partial guilds preserve turn_speed=150; explicit turn_speed=0 stays 0
+      CHECK(gt.guildValues().turn_speed[1]  == 150);
+      CHECK(gt.guildValues().turn_speed[2]  == 0);
+      CHECK(gt.guildValues().turn_speed[20] == 150);
+      CHECK(gt.guildValues().fight_range_base[20] == 95);
+      // #2163 item 2: monster_attitudes applied in standalone with human_separator=16 expanded over Human guilds
+      const size_t gc = gt.guildCount();
+      CHECK(gt.attitudes()[20 * gc + 1] == ATT_HOSTILE);
+      CHECK(gt.attitudes()[20 * gc + 2] == ATT_HOSTILE);
+      CHECK(gt.attitudes()[1  * gc + 2] == ATT_FRIENDLY);
+
+      // #2163 item 3: array_remove deletes matching pair from attitudes/monster_attitudes and modAttitudeOverrides
+      CHECK(reg.applyPatchesJson("att_mod_add", R"JSON({
+        "patches": [
+          { "domain": "guilds", "target": "attitudes", "op": "array_add", "field": "attitudes", "value": { "from": 1, "to": 2, "attitude": "friendly" } },
+          { "domain": "guilds", "target": "monster_attitudes", "op": "array_add", "field": "monster_attitudes", "value": { "from": 20, "to": 16, "attitude": "hostile" } }
+        ]
+      })JSON", warns, err));
+      CHECK(!reg.modAttitudeOverrides().empty());
+      CHECK(reg.applyPatchesJson("att_mod_rm", R"JSON({
+        "patches": [
+          { "domain": "guilds", "target": "attitudes", "op": "array_remove", "field": "attitudes", "value": { "from": 1, "to": 2, "attitude": "friendly" } },
+          { "domain": "guilds", "target": "monster_attitudes", "op": "array_remove", "field": "monster_attitudes", "value": { "from": 20, "to": 16, "attitude": "hostile" } }
+        ]
+      })JSON", warns, err));
+      CHECK(reg.guildRules().attitudes.empty());
+      CHECK(reg.guildRules().monsterAttitudes.empty());
+      CHECK(reg.modAttitudeOverrides().empty());
+      gt.rebuild(&reg.guildRules());
+      CHECK(gt.attitudes()[20 * gc + 1] == ATT_NEUTRAL);
+      CHECK(gt.attitudes()[1  * gc + 2] == ATT_NEUTRAL);
+    }
   }
 
   std::cout << "PASS: Part A.1 declarative rules.json, factions.json, RpgGuildTable & patch provenance\n";
@@ -1343,6 +1406,33 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
     // Player attacks are never blocked by isFriendlyFire; NPC-to-friendly and party-member-to-player ARE blocked
     CHECK(!gt.isFriendlyFire(*player, *trader, 15));
     CHECK(gt.isFriendlyFire(*trader, *player, 15));
+
+    // #2163 item 1: level 0 hero with stock exp_next=500 and modified xp_per_level_step=1000 (empty xpThresholds)
+    // requires 1000 XP for level 1 and 3000 XP for level 2
+    {
+      modkit::RulesDef customProg;
+      customProg.progression.xpPerLevelStep = 1000;
+      customProg.progression.lpPerLevel     = 10;
+      customProg.progression.hpPerLevel     = 12;
+      customProg.xpThresholds.clear();
+
+      auto& hh = player->handle();
+      const int32_t savedLvl = hh.level, savedExp = hh.exp, savedNext = hh.exp_next, savedLp = hh.lp;
+      const int32_t savedHp  = hh.attribute[ATR_HITPOINTS], savedHpMax = hh.attribute[ATR_HITPOINTSMAX];
+      hh.level    = 0;
+      hh.exp      = 0;
+      hh.exp_next = 500;
+      const auto r1 = modkit::RpgProgression::applyLevelUpG2(customProg, *player, 999, {});
+      CHECK(!r1.leveledUp && hh.level == 0 && hh.exp_next == 1000);
+      const auto r2 = modkit::RpgProgression::applyLevelUpG2(customProg, *player, 1, {});
+      CHECK(r2.leveledUp && hh.level == 1 && hh.exp == 1000 && hh.exp_next == 3000);
+      const auto r3 = modkit::RpgProgression::applyLevelUpG2(customProg, *player, 1999, {});
+      CHECK(!r3.leveledUp && hh.level == 1);
+      const auto r4 = modkit::RpgProgression::applyLevelUpG2(customProg, *player, 1, {});
+      CHECK(r4.leveledUp && hh.level == 2 && hh.exp == 3000);
+      hh.level = savedLvl; hh.exp = savedExp; hh.exp_next = savedNext; hh.lp = savedLp;
+      hh.attribute[ATR_HITPOINTS] = savedHp; hh.attribute[ATR_HITPOINTSMAX] = savedHpMax;
+    }
     CHECK(!gt.isFriendlyFire(*target, *player, 15));
     target->handle().aivar[15] = 1; // AIV_PARTYMEMBER -> blocks friendly fire toward player even across hostile guilds
     CHECK(gt.isFriendlyFire(*target, *player, 15));

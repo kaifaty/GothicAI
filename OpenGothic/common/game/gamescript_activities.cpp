@@ -177,9 +177,22 @@ bool GameScript::runMonsterScheduler(Npc& npc, std::string_view, int& result) {
   }
 
 bool GameScript::monsterRoutineWindowActive(const Npc& npc, const MonsterRoutineWindow& window) {
+  size_t startIdx = window.stockStart;
+  size_t endIdx   = window.stockEnd;
+  if(!patchedMonsterWindowLoopIds.empty()) {
+    std::string loopName(window.state);
+    loopName += "_LOOP";
+    if(const ScriptFn lp = modRoutineRuntime.findPhaseFunction(loopName);
+       lp.isValid() && patchedMonsterWindowLoopIds.contains(uint32_t(lp.ptr))) {
+      if(const auto ov = modRoutineRuntime.monsterWindowAivars(lp)) {
+        startIdx = size_t(ov->first);
+        endIdx   = size_t(ov->second);
+        }
+      }
+    }
   const auto& aivar = npc.handlePtr()->aivar;
-  const auto start = aivar[window.stockStart];
-  const auto end = aivar[window.stockEnd];
+  const auto start = aivar[startIdx];
+  const auto end = aivar[endIdx];
   return start==-1 || wld_istime(start,0,end,0); // ONLYROUTINE
   }
 
@@ -366,7 +379,15 @@ void GameScript::runActivityGesture(Npc& npc, const ActivityEvents::Record& acti
     auto randFn = [this](uint32_t max, const Npc* actor) {
       return rollRandom(max, actor, true);
       };
-    modRoutineRuntime.runActivityGesture(npc, activity, randFn);
+    modkit::RpgRoutineRuntime::GestureCallbacks cb;
+    cb.onPortal = [this](Npc& actor, const ActivityDefinitions::PointActivity::PortalEvent& portal, int32_t roll) {
+      pointGestureRolls.portal = roll;
+      const auto guild = actor.handle().guild;
+      if(roll == portal.triggerRoll && guild != portal.excludedGuild &&
+         deathProgress.ravenDead == portal.ravenDead && currentStoryWorld == portal.world)
+        actor.invokeRoutine(findFunction(portal.function));
+      };
+    modRoutineRuntime.runActivityGesture(npc, activity, randFn, cb);
     return;
     }
   const auto storeLoopRoll = [&](std::string_view variable, int32_t roll) {

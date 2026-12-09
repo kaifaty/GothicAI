@@ -130,8 +130,9 @@ class RpgRoutineRuntime final {
     bool                          hasWakeOverride(ScriptFn loop) const noexcept;
     bool                          routineTimerDue(const Npc& npc, ScriptFn loop,
                                                   const WakeQueryFn& wakeQuery = {}) const;
-    bool                          hasMonsterWindowOverride(ScriptFn loop) const noexcept;
-    std::optional<gtime>          monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const;
+    bool                                       hasMonsterWindowOverride(ScriptFn loop) const noexcept;
+    std::optional<std::pair<int32_t, int32_t>> monsterWindowAivars(ScriptFn loop) const noexcept;
+    std::optional<gtime>                       monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const;
     BodyState                     schemeToBodystate(std::string_view scheme) const noexcept;
 
     // Built-in state classification for standalone ModGameRules.

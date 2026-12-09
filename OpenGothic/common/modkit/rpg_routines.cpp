@@ -247,7 +247,7 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     }
 
   // Wake & monster window indices (both stock overrides and standalone/mod states)
-  if(stored.wakeKind != WakeKind::None || stored.minStateTime > 0)
+  if(loopPtr != 0)
     wakeOverrideByLoop[loopPtr] = &stored;
   if(stored.windowStartAivar >= 0 && stored.windowStartAivar < 100 &&
      stored.windowEndAivar >= 0 && stored.windowEndAivar < 100) {
@@ -604,6 +604,19 @@ bool RpgRoutineRuntime::hasMonsterWindowOverride(ScriptFn loop) const noexcept {
   return loop.isValid() && windowByLoop.contains(uint32_t(loop.ptr));
   }
 
+std::optional<std::pair<int32_t, int32_t>> RpgRoutineRuntime::monsterWindowAivars(ScriptFn loop) const noexcept {
+  if(!loop.isValid())
+    return std::nullopt;
+  const auto it = windowByLoop.find(uint32_t(loop.ptr));
+  if(it == windowByLoop.end() || it->second == nullptr)
+    return std::nullopt;
+  const StateEntry& st = *it->second;
+  if(st.windowStartAivar < 0 || st.windowStartAivar >= 100 ||
+     st.windowEndAivar < 0   || st.windowEndAivar >= 100)
+    return std::nullopt;
+  return std::pair<int32_t, int32_t>{st.windowStartAivar, st.windowEndAivar};
+  }
+
 std::optional<gtime> RpgRoutineRuntime::monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const {
   if(!loop.isValid())
     return {};
@@ -677,8 +690,10 @@ bool RpgRoutineRuntime::applyNpcInitialRoutine(World& world, Npc& npc, std::stri
       return applyRoutineToNpc(world, npc, ScriptFn(it->second));
     if(const auto it = npcToRoutineId.find(toLowerAscii(npcCanonicalId)); it != npcToRoutineId.end())
       return applyRoutineToNpc(world, npc, ScriptFn(it->second));
-    if(const auto it = npcToRoutineId.find(upperSuffix(npcCanonicalId)); it != npcToRoutineId.end())
-      return applyRoutineToNpc(world, npc, ScriptFn(it->second));
+    if(npcCanonicalId.find(':') == std::string_view::npos) {
+      if(const auto it = npcToRoutineId.find(upperSuffix(npcCanonicalId)); it != npcToRoutineId.end())
+        return applyRoutineToNpc(world, npc, ScriptFn(it->second));
+      }
     }
   if(inlineSteps.empty())
     return false;
@@ -988,24 +1003,24 @@ void RpgRoutineRuntime::runActivityGesture(Npc& npc, const ActivityEvents::Recor
     }
 
   if(const auto* point = activity.point) {
-    if(point->gestures.empty()) {
-      npc.setStateTime(0);
-      return;
+    bool resetTimer = point->timed();
+    if(!point->gestures.empty()) {
+      const int32_t range = point->rollRange > 0 ? point->rollRange : int32_t(point->gestures.size());
+      const int32_t roll  = draw(range);
+      if(cb.onPointRoll)
+        cb.onPointRoll(npc, point->form, roll);
+      const size_t idx = size_t(std::clamp<int32_t>(roll, 0, int32_t(point->gestures.size()) - 1));
+      const auto& gesture = point->gestures[idx];
+      if(!gesture.animation.empty())
+        npc.pushActivityCommand(AiQueue::aiPlayAnim(gesture.animation));
+      resetTimer = gesture.resetTimer;
       }
-    const int32_t range = point->rollRange > 0 ? point->rollRange : int32_t(point->gestures.size());
-    const int32_t roll  = draw(range);
-    if(cb.onPointRoll)
-      cb.onPointRoll(npc, point->form, roll);
-    const size_t idx = size_t(std::clamp<int32_t>(roll, 0, int32_t(point->gestures.size()) - 1));
-    const auto& gesture = point->gestures[idx];
-    if(!gesture.animation.empty())
-      npc.pushActivityCommand(AiQueue::aiPlayAnim(gesture.animation));
     if(point->portal && point->portal->rollRange > 0) {
       const int32_t pRoll = draw(point->portal->rollRange);
       if(cb.onPortal)
         cb.onPortal(npc, *point->portal, pRoll);
       }
-    if(gesture.resetTimer)
+    if(resetTimer || point->gestures.empty())
       npc.setStateTime(0);
     }
   }

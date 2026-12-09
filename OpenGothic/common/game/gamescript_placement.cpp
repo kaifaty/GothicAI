@@ -331,23 +331,25 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
       });
     const auto& reg = owner.contentRegistry();
     const modkit::EntityId heroId = adapter.heroId();
-    if(mh->hasTriggerFireHook()) {
-      modkit::TriggerFireHookInput in;
-      in.hero        = heroId;
-      in.vobFunction = std::string(name);
-      in.world       = std::string(world().name());
-      if(const auto* t = reg.findTrigger(name))
-        in.triggerId = t->id;
-      else if(auto matches = reg.triggersForFunction(name); !matches.empty())
-        in.triggerId = matches.front()->id;
-      const auto hr = mh->evaluateTriggerFire(adapter, in);
-      if(hr.cancel || hr.handled)
-        return;
-      }
     auto matches = reg.triggersForFunction(name);
     if(matches.empty()) {
       if(const auto* byId = reg.findTrigger(name))
         matches.push_back(byId);
+      }
+    auto evalHookForTrigger = [&](std::string_view trigId) -> bool {
+      if(!mh->hasTriggerFireHook())
+        return true;
+      modkit::TriggerFireHookInput in;
+      in.hero        = heroId;
+      in.vobFunction = std::string(name);
+      in.world       = std::string(world().name());
+      in.triggerId   = std::string(trigId);
+      const auto hr  = mh->evaluateTriggerFire(adapter, in);
+      return !(hr.cancel || hr.handled);
+      };
+    if(matches.empty()) {
+      if(!evalHookForTrigger({}))
+        return;
       }
     bool hasModOrPatched = false;
     for(const auto* trig : matches) {
@@ -379,6 +381,16 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
           return !mh->evaluateChapterEnter(adapter, cin).cancel;
           };
         }
+      bool stockCancelled = false;
+      modkit::RpgStoryRuntime::TriggerEnterGuard beforeTrigger;
+      if(mh->hasTriggerFireHook()) {
+        beforeTrigger = [&](const modkit::TriggerDef& trig) {
+          const bool allowed = evalHookForTrigger(trig.id);
+          if(!allowed && (trig.ownerMod == "base_gothic" || trig.ownerMod == "gothic"))
+            stockCancelled = true;
+          return allowed;
+          };
+        }
       (void)storyRt.fireWorldTrigger(
         name, world().name(), adapter, heroGuild,
         [this](const modkit::ChapterBanner& b) {
@@ -391,12 +403,35 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
         0, beforeEnter,
         [&adapter](std::string_view nestedFn) {
           adapter.fireTrigger(nestedFn);
-          });
-      if(!storyScriptFunctionId(name).has_value())
+          },
+        [mh, &adapter](modkit::EntityId ent, int32_t) {
+          mh->checkLevelUp(adapter, ent);
+          },
+        beforeTrigger);
+      if(!storyScriptFunctionId(name).has_value() || stockCancelled)
         return;
       }
-    else if(reg.hasTriggerForFunction(name) && !storyScriptFunctionId(name).has_value()) {
-      return;
+    else if(!matches.empty()) {
+      if(mh->hasTriggerFireHook()) {
+        std::string curWorldUpper(world().name());
+        for(char& ch : curWorldUpper)
+          ch = GothicText::asciiUpper(ch);
+        for(const auto* trig : matches) {
+          if(trig == nullptr || trig->disabled)
+            continue;
+          if(!trig->world.empty() && !curWorldUpper.empty()) {
+            std::string tw(trig->world);
+            for(char& ch : tw)
+              ch = GothicText::asciiUpper(ch);
+            if(tw != curWorldUpper)
+              continue;
+            }
+          if(!evalHookForTrigger(trig->id))
+            return;
+          }
+        }
+      if(reg.hasTriggerForFunction(name) && !storyScriptFunctionId(name).has_value())
+        return;
       }
     }
   const auto function = storyScriptFunctionId(name);
