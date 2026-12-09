@@ -1658,9 +1658,11 @@ void testV1V2V3WithoutCommandLine(const fs::path& tmpRoot) {
     CHECK(sawOpt47 && sawHit24);
   }
 
-  // V1: Precedence: extraHigh > extraLow > baseRoot, AND setExtraContentDirs invalidates/reloads sidecars!
+  // V1: Precedence (lowest-to-highest content stack, matching Resources::contentDirs() / indexMeshOverrides()):
+  // {baseRoot, extraLow, extraHigh} -> extraHigh wins over extraLow over baseRoot;
+  // AND setExtraContentDirs invalidates/reloads sidecars!
   {
-    Resources::setExtraContentDirs({extraHigh, extraLow, baseRoot});
+    Resources::setExtraContentDirs({baseRoot, extraLow, extraHigh});
     const Animation* reloaded = Resources::loadAnimation("TESTHUM.MDS");
     CHECK(reloaded != nullptr);
     const auto* ov = reloaded->sequence("T_OVERRIDE");
@@ -1671,17 +1673,17 @@ void testV1V2V3WithoutCommandLine(const fs::path& tmpRoot) {
       CHECK(nearF(ov->totalTime(true), 36.f * 1000.f / 45.f, 1.f));
       }
 
-    // Also verify OPENGOTHIC_CONTENT lowest priority vs extraContentDirs() via scanManifests
+    // Also verify lowest-to-highest merge via scanManifests (later layer overwrites earlier layer)
     XsomaSidecar::ManifestIndex precIdx;
-    XsomaSidecar::scanManifests({extraHigh, extraLow, baseRoot}, {}, precIdx);
+    XsomaSidecar::scanManifests({baseRoot, extraLow, extraHigh}, {}, precIdx);
     const auto* e = precIdx.find("TESTHUM:T_OVERRIDE");
     CHECK(e != nullptr && e->fps.has_value() && nearF(*e->fps, 45.f));
-    // And non-standalone Resources::contentDirs() returns extraContentDirs() before OPENGOTHIC_CONTENT
+    // And non-standalone Resources::contentDirs() puts OPENGOTHIC_CONTENT at back (highest priority)
     Resources::setStandaloneMode(false);
     const auto dirs = Resources::contentDirs();
     CHECK(dirs.size() >= 4);
-    CHECK(dirs.front() == extraHigh);
-    CHECK(dirs.back() == baseRoot);
+    CHECK(dirs.front() == baseRoot);
+    CHECK(dirs.back() == baseRoot); // OPENGOTHIC_CONTENT=baseRoot appended last (highest priority)
     Resources::setStandaloneMode(true);
   }
 
@@ -2059,6 +2061,37 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           xpMid.evaluateXsomaClip(*atkSeq, *atkSeq->xsoma, midMs, false, 400, makeIdentityMat(), 200);
           xpMid.flushSkeleton();
           CHECK(maxMatrixDiff(xpMid.shadowBone(zsRight), midRel) < 1e-2f);
+        }
+
+        // Codex round 5 P2 regression: BS_CLIMB vertical root travel cancellation prevents double-rising
+        {
+          Animation::XsomaClipData climbClip = *atkSeq->xsoma;
+          const size_t rigRootIdx = somaRig->skeleton().findNode("Root");
+          size_t rootCol = size_t(-1);
+          for(size_t c = 0; c < climbClip.xsomaNodeIndex.size(); ++c)
+            if(climbClip.xsomaNodeIndex[c] == rigRootIdx)
+              rootCol = c;
+          CHECK(rootCol != size_t(-1));
+          const size_t stride = climbClip.xsomaNodeIndex.size();
+          for(uint32_t f = 0; f < climbClip.timing.numFrames; ++f) {
+            const float u = float(f) / float(std::max<uint32_t>(climbClip.timing.numFrames - 1, 1));
+            climbClip.xsomaSamples[size_t(f) * stride + rootCol].position.y = 120.f * u;
+            }
+
+          XsomaPose xpNoCancelY, xpCancelY;
+          xpNoCancelY.bind(somaRig, humSkel);
+          xpCancelY.bind(somaRig, humSkel);
+          xpNoCancelY.evaluateXsomaClip(*atkSeq, climbClip, 800, true, 100, makeIdentityMat(), 200, nullptr, 0.f, false);
+          xpNoCancelY.evaluateXsomaClip(*atkSeq, climbClip, 800, false, 400, makeIdentityMat(), 200, nullptr, 0.f, false);
+          xpNoCancelY.flushSkeleton();
+
+          xpCancelY.evaluateXsomaClip(*atkSeq, climbClip, 800, true, 100, makeIdentityMat(), 200, nullptr, 0.f, true);
+          xpCancelY.evaluateXsomaClip(*atkSeq, climbClip, 800, false, 400, makeIdentityMat(), 200, nullptr, 0.f, true);
+          xpCancelY.flushSkeleton();
+
+          CHECK(xpNoCancelY.bone(rigRootIdx).at(3, 1) > 100.f);
+          CHECK(std::fabs(xpCancelY.bone(rigRootIdx).at(3, 1)) < 1e-2f);
+          CHECK(xpNoCancelY.shadowBone(humRoot).at(3, 1) - xpCancelY.shadowBone(humRoot).at(3, 1) > 100.f);
         }
       }
 
@@ -2578,6 +2611,50 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           xpZero.evaluateOverlays(nullptr, 0, 116);
           CHECK(!xpZero.hasActiveOverlays());
           CHECK(sampleRotAngleDeg(xpZero.composedSamples()[rArmIdx], baseArm0) < 0.1f);
+        }
+
+        // Codex round 5 P2 regression: reusing an active overlay slot refreshes blendInMs for the incoming clip
+        {
+          Animation::XsomaClipData fastOv = *gestSeq->xsoma;
+          fastOv.blendInMs  = 100;
+          fastOv.blendOutMs = 100;
+
+          Animation::XsomaClipData slowIncoming = *gestSeq->xsoma;
+          slowIncoming.blendInMs  = 400;
+          slowIncoming.blendOutMs = 100;
+          // Make slowIncoming target identity RightArm so we can measure blend duration from settled fastOv
+          const size_t stride = slowIncoming.xsomaNodeIndex.size();
+          for(size_t f = 0; f < slowIncoming.timing.numFrames; ++f)
+            for(size_t c = 0; c < stride; ++c)
+              slowIncoming.xsomaSamples[f * stride + c].rotation = {1.f, 0.f, 0.f, 0.f};
+
+          XsomaPose xpReuse;
+          xpReuse.bind(somaRig, humSkel);
+          for(int step = 0; step < 12; ++step) {
+            const uint64_t tick = 100 + uint64_t(step) * 20;
+            xpReuse.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, step == 0, tick, makeIdentityMat(), 100);
+            const XsomaPose::OverlayInput ovA{gestSeq, &fastOv, 100, 700, 1.f};
+            xpReuse.evaluateOverlays(&ovA, 1, tick);
+            }
+          const auto preReuseArm = xpReuse.composedSamples()[rArmIdx];
+
+          // Replace in-place on the same layer (origin 500) with slowIncoming (blendInMs=400 vs previous 100)
+          xpReuse.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 500, makeIdentityMat(), 100);
+          const XsomaPose::OverlayInput ovB0{gestSeq, &slowIncoming, 500, 0, 1.f};
+          xpReuse.evaluateOverlays(&ovB0, 1, 500);
+          // At +180 ms (past old 100 ms, before new 400 ms): must STILL be blending!
+          xpReuse.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 680, makeIdentityMat(), 100);
+          const XsomaPose::OverlayInput ovB180{gestSeq, &slowIncoming, 500, 180, 1.f};
+          xpReuse.evaluateOverlays(&ovB180, 1, 680);
+          const auto midArm = xpReuse.composedSamples()[rArmIdx];
+          // At +460 ms: settled
+          xpReuse.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 960, makeIdentityMat(), 100);
+          const XsomaPose::OverlayInput ovB460{gestSeq, &slowIncoming, 500, 460, 1.f};
+          xpReuse.evaluateOverlays(&ovB460, 1, 960);
+          const auto settledArm = xpReuse.composedSamples()[rArmIdx];
+          CHECK(sampleRotAngleDeg(preReuseArm, settledArm) > 40.f);
+          CHECK(sampleRotAngleDeg(midArm, settledArm) > 10.f);
+          CHECK(sampleRotAngleDeg(midArm, preReuseArm) > 10.f);
         }
       }
 

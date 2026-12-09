@@ -215,6 +215,7 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       target->origin      = in.origin;
       target->localTimeMs = in.localTimeMs;
       target->extWeight   = in.weight;
+      target->blendInMs   = in.clip->blendInMs;
       target->blendOutMs  = in.clip->blendOutMs;
       } else {
       for(auto& s : overlaySlots) {

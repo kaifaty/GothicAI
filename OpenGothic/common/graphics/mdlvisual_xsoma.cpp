@@ -325,8 +325,11 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
 
     const Animation::Sequence* haltSeq = skInst->haltSequence();
     const float haltWeight = skInst->haltWeight();
+    const BodyState baseBs = BodyState(baseLayer->state & (BS_MAX | BS_FLAG_MASK));
+    const bool cancelVerticalRoot = (baseBs == BS_CLIMB || baseBs == BS_SWIM ||
+                                     baseBs == BS_DIVE  || baseBs == BS_JUMP);
     xp->evaluateXsomaClip(*baseSeq, *baseSeq->xsoma, baseLocalMs, switched, tickCount, pos,
-                          baseLayer->origin, haltSeq, haltWeight);
+                          baseLayer->origin, haltSeq, haltWeight, cancelVerticalRoot);
 
     gr.lastXsomaBaseSeq    = baseSeq;
     gr.lastXsomaBaseOrigin = baseLayer->origin;

@@ -667,9 +667,9 @@ void scanManifests(const std::vector<std::filesystem::path>& contentRoots,
                              : std::filesystem::weakly_canonical(baseContentRoot, baseEc);
   const auto baseLex   = normalizeDir(baseContentRoot);
 
-  // Process lowest priority (rbegin) to highest priority (rend) so higher-priority roots overwrite deterministically.
-  for(auto it = contentRoots.rbegin(); it != contentRoots.rend(); ++it) {
-    const auto& root = *it;
+  // Process content layers lowest-to-highest (matching Resources::contentDirs() and indexMeshOverrides())
+  // so higher-priority mods and OPENGOTHIC_CONTENT overwrite lower-priority layers deterministically.
+  for(const auto& root : contentRoots) {
     if(root.empty())
       continue;
     if(!baseContentRoot.empty()) {

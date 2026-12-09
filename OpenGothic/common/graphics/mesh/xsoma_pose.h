@@ -87,7 +87,8 @@ class XsomaPose final {
                            const Tempest::Matrix4x4& worldPos,
                            uint64_t seqOrigin = 0,
                            const Animation::Sequence* haltSeq = nullptr,
-                           float haltWeight = 0.f);
+                           float haltWeight = 0.f,
+                           bool cancelVerticalRootMotion = false);
 
     // Imports an already-solved Layer 2B HUM_RIG_SOMA world palette into base (hybrid overlay mode).
     void importWorldPalette(const Tempest::Matrix4x4& worldPos,
@@ -235,12 +236,15 @@ class XsomaPose final {
     bool             hasWeaponBody       = false;
     bool             activeClipDriven    = false;
     bool             clipRootCancelActive = false;
+    bool             clipRootCancelXZ     = false;
+    bool             clipRootCancelY      = false;
     bool             physicalDeltaActive = false;
     bool             pelvisClampActive   = false;
     size_t           rootBoneIdx         = size_t(-1);
     size_t           hipsBoneIdx         = size_t(-1);
     size_t           clipMotionBoneIdx   = size_t(-1);
     float            clipMotionOrigX     = 0.f;
+    float            clipMotionOrigY     = 0.f;
     float            clipMotionOrigZ     = 0.f;
     float            pelvisClampMinY     = 0.f;
     float            pelvisClampNomY     = 0.f;

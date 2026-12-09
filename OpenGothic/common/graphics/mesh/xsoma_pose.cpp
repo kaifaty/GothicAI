@@ -399,7 +399,8 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
                                   const Matrix4x4& worldPos,
                                   uint64_t seqOrigin,
                                   const Animation::Sequence* haltSeq,
-                                  float haltWeight) {
+                                  float haltWeight,
+                                  bool cancelVerticalRootMotion) {
   if(!isBound())
     return;
   const auto&  d         = clip.timing;
@@ -507,8 +508,10 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
     }
 
   clipRootCancelActive = false;
+  clipRootCancelXZ     = false;
+  clipRootCancelY      = false;
   clipMotionBoneIdx    = size_t(-1);
-  if(d.hasMoveTr) {
+  if(d.hasMoveTr || cancelVerticalRootMotion) {
     bool rootMoves = false;
     if(rootBoneIdx < numBones && keyed[rootBoneIdx]) {
       size_t rootCol = size_t(-1);
@@ -532,13 +535,19 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
     if(rootMoves) {
       clipMotionBoneIdx    = rootBoneIdx;
       clipMotionOrigX      = bindSamples[rootBoneIdx].position.x;
+      clipMotionOrigY      = bindSamples[rootBoneIdx].position.y;
       clipMotionOrigZ      = bindSamples[rootBoneIdx].position.z;
-      clipRootCancelActive = true;
+      clipRootCancelXZ     = d.hasMoveTr;
+      clipRootCancelY      = cancelVerticalRootMotion;
+      clipRootCancelActive = clipRootCancelXZ || clipRootCancelY;
       } else if(hipsBoneIdx < numBones && keyed[hipsBoneIdx]) {
       clipMotionBoneIdx    = hipsBoneIdx;
       clipMotionOrigX      = d.translate.x;
+      clipMotionOrigY      = d.translate.y;
       clipMotionOrigZ      = d.translate.z;
-      clipRootCancelActive = true;
+      clipRootCancelXZ     = d.hasMoveTr;
+      clipRootCancelY      = cancelVerticalRootMotion;
+      clipRootCancelActive = clipRootCancelXZ || clipRootCancelY;
       }
     }
 
@@ -676,10 +685,12 @@ void XsomaPose::rebuildPreIk(const Matrix4x4& worldPos) {
     return;
   Matrix4x4 fkWorld = worldPos;
   if(clipRootCancelActive && clipMotionBoneIdx < numBones) {
-    const float cx = composedLocal[clipMotionBoneIdx].position.x - clipMotionOrigX;
-    const float cz = composedLocal[clipMotionBoneIdx].position.z - clipMotionOrigZ;
-    if(std::isfinite(cx) && std::isfinite(cz) && (std::abs(cx) > 1e-5f || std::abs(cz) > 1e-5f))
-      fkWorld.translate(Vec3(-cx, 0.f, -cz));
+    const float cx = clipRootCancelXZ ? (composedLocal[clipMotionBoneIdx].position.x - clipMotionOrigX) : 0.f;
+    const float cy = clipRootCancelY  ? (composedLocal[clipMotionBoneIdx].position.y - clipMotionOrigY) : 0.f;
+    const float cz = clipRootCancelXZ ? (composedLocal[clipMotionBoneIdx].position.z - clipMotionOrigZ) : 0.f;
+    if(std::isfinite(cx) && std::isfinite(cy) && std::isfinite(cz) &&
+       (std::abs(cx) > 1e-5f || std::abs(cy) > 1e-5f || std::abs(cz) > 1e-5f))
+      fkWorld.translate(Vec3(-cx, -cy, -cz));
     }
   evalFk(*skel, numBones, fkWorld, composedLocal.data(), tr.data());
   if(pelvisClampActive && hipsBoneIdx < numBones) {
