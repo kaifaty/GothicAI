@@ -1014,13 +1014,16 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
   if(historySupported)
     hizHistoryPotVis = computeShader(use64 ? "hiz_history_pot_vis64.comp.sprv" : "hiz_history_pot_vis32.comp.sprv");
   if(use64) {
-    visSwRaster   = computeShader("vis_sw_raster64.comp.sprv");
-    visSwRasterAt = computeShader("vis_sw_raster_at64.comp.sprv");
+    visSwRaster    = computeShader("vis_sw_raster64.comp.sprv");
+    visSwRasterAt  = computeShader("vis_sw_raster_at64.comp.sprv");
+    visVoxelRaster = computeShader("vis_voxel_raster64.comp.sprv");
     } else {
-    visSwRaster32Depth   = computeShader("vis_sw_raster32_depth.comp.sprv");
-    visSwRaster32Id      = computeShader("vis_sw_raster32_id.comp.sprv");
-    visSwRasterAt32Depth = computeShader("vis_sw_raster_at32_depth.comp.sprv");
-    visSwRasterAt32Id    = computeShader("vis_sw_raster_at32_id.comp.sprv");
+    visSwRaster32Depth    = computeShader("vis_sw_raster32_depth.comp.sprv");
+    visSwRaster32Id       = computeShader("vis_sw_raster32_id.comp.sprv");
+    visSwRasterAt32Depth  = computeShader("vis_sw_raster_at32_depth.comp.sprv");
+    visSwRasterAt32Id     = computeShader("vis_sw_raster_at32_id.comp.sprv");
+    visVoxelRaster32Depth = computeShader("vis_voxel_raster32_depth.comp.sprv");
+    visVoxelRaster32Id    = computeShader("vis_voxel_raster32_id.comp.sprv");
     }
   if(opts.doMaterialMaps) {
     visDispSplit = computeShader("vis_disp_split.comp.sprv");

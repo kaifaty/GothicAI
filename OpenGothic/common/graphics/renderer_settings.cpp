@@ -658,6 +658,12 @@ void Renderer::setupSettings() {
     Log::i("render: visbuffer foliage bin = ", folOn ? "on" : "off",
            (envFol!=nullptr && *envFol!='\0') ? " by OPENGOTHIC_VIS_FOLIAGE_BIN" : " by [INTERNAL] visFoliageBin");
   }
+  {
+    const char* envVox = std::getenv("OPENGOTHIC_NANITE_VOXELS");
+    const bool  voxOn  = VisBuffer::naniteVoxelsEnabled();
+    Log::i("render: nanite voxels = ", voxOn ? "on" : "off",
+           (envVox!=nullptr && *envVox!='\0') ? " by OPENGOTHIC_NANITE_VOXELS" : " by [INTERNAL] naniteVoxels");
+  }
   Phase7Opt::logSettings();
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins

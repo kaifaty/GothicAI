@@ -155,6 +155,7 @@ class Shaders {
     // Visibility Buffer (Nanite Phase 2.1-2.3, 5.4, 6.1)
     Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest;
     Tempest::ComputePipeline visSwRasterAt, visSwRasterAt32Depth, visSwRasterAt32Id;
+    Tempest::ComputePipeline visVoxelRaster, visVoxelRaster32Depth, visVoxelRaster32Id;
     Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
     Tempest::ComputePipeline visTileClassify;
     Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visHwRasterTwoSided, visHwRasterMeshTwoSided;

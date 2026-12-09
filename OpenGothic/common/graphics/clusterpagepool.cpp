@@ -336,7 +336,9 @@ void ClusterPagePool::ensureVisBufferQueues() {
     // [44..47] VkDrawMeshTasksIndirectCommandEXT {hwAt2SidedCount, 1, 1, 0}
     // [48..50] VkDispatchIndirectCommand {swAtGroupsX, 1, 1}
     // [51]     swAtCount
-    const uint32_t initVis[52] = {
+    // [52..54] VkDispatchIndirectCommand {voxelGroupsX, 1, 1}
+    // [55]     voxelCount
+    const uint32_t initVis[56] = {
       192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
@@ -348,6 +350,7 @@ void ClusterPagePool::ensureVisBufferQueues() {
       192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       192u, 0u, 0u, 0u,
+      0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
       };
@@ -373,7 +376,7 @@ void ClusterPagePool::ensureVisBufferQueues() {
     cap                = std::clamp<uint32_t>(cap, 65536u, 2097152u);
     visPayloadCap_     = cap;
     visPayloadGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
-    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 7u * sizeof(uint32_t));
+    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 8u * sizeof(uint32_t));
     visDisoccludedGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
     }
   }
@@ -1656,10 +1659,11 @@ void ClusterPagePool::cullView(const void* ownerTag,
     range = it->second;
     }
 
-  const bool routeVis   = visBufferActive && (viewId == SceneGlobals::V_Main) && !skipVisEligible;
-  const bool routeSw    = routeVis && (visSwThresholdPx > 0.f);
-  const bool routeDisp  = routeVis && Displacement::enabled() && Shaders::options().doMaterialMaps;
-  const bool usePrevHiZ = routeVis && withHiZ && (hiZ != nullptr) && (prevHiZ != nullptr);
+  const bool routeVis    = visBufferActive && (viewId == SceneGlobals::V_Main) && !skipVisEligible;
+  const bool routeSw     = routeVis && (visSwThresholdPx > 0.f);
+  const bool routeDisp   = routeVis && Displacement::enabled() && Shaders::options().doMaterialMaps;
+  const bool routeVoxels = routeVis && VisBuffer::naniteVoxelsEnabled();
+  const bool usePrevHiZ  = routeVis && withHiZ && (hiZ != nullptr) && (prevHiZ != nullptr);
   ensureDummyBuffers();
   if(routeVis) {
     ensureVisBufferQueues();
@@ -1667,7 +1671,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(0, visDrawIndirectGpu_);
     cmd.setBinding(1, visDrawIndirectZeroGpu_);
     cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(52u);
+    cmd.dispatchThreads(56u);
     visQueueReady_ = true;
     }
   const auto& visIndBuf   = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
@@ -1689,6 +1693,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
                          (visOnly ? 512u : 0u) |
                          (usePrevHiZ ? 1024u : 0u) |
                          (routeDisp ? 2048u : 0u) |
+                         (routeVoxels ? 4096u : 0u) |
                          (hideStatic ? 16384u : 0u) |
                          (hideLandscape ? 32768u : 0u);
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
@@ -1929,11 +1934,12 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(0, visDrawIndirectPass2Gpu_);
   cmd.setBinding(1, visDrawIndirectZeroGpu_);
   cmd.setPipeline(Shaders::inst().copyBuf);
-  cmd.dispatchThreads(52u);
+  cmd.dispatchThreads(56u);
 
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
-  const bool routeSw   = (visSwThresholdPx > 0.f);
-  const bool routeDisp = Displacement::enabled() && Shaders::options().doMaterialMaps;
+  const bool routeSw     = (visSwThresholdPx > 0.f);
+  const bool routeDisp   = Displacement::enabled() && Shaders::options().doMaterialMaps;
+  const bool routeVoxels = VisBuffer::naniteVoxelsEnabled();
   const auto& shaders  = Shaders::inst();
   const bool swAtShadersReady = VisBuffer::uses64BitAtomics()
                                   ? !shaders.visSwRasterAt.isEmpty()
@@ -1962,7 +1968,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
       0.f,
       0.f,
       0.f,
-      (routeSw ? 128u : 0u) | (routeDisp ? 2048u : 0u),
+      (routeSw ? 128u : 0u) | (routeDisp ? 2048u : 0u) | (routeVoxels ? 4096u : 0u),
       0u,
       0u,
       Vec4(),

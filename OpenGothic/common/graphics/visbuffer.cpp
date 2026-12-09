@@ -25,6 +25,7 @@ namespace {
 std::optional<bool>  gEnabledOverride;
 std::optional<bool>  gLandscapeVisBufferOverride;
 std::optional<bool>  gTreeVisBufferOverride;
+std::optional<bool>  gNaniteVoxelsOverride;
 std::optional<bool>  gAlphaTestVisBufferOverride;
 std::optional<bool>  gAlphaTestEarlyRejectOverride;
 std::optional<bool>  gAlphaTestSwOverride;
@@ -81,6 +82,10 @@ void VisBuffer::setLandscapeVisBufferOverride(std::optional<bool> overrideValue)
 
 void VisBuffer::setTreeVisBufferOverride(std::optional<bool> overrideValue) {
   gTreeVisBufferOverride = overrideValue;
+  }
+
+void VisBuffer::setNaniteVoxelsOverride(std::optional<bool> overrideValue) {
+  gNaniteVoxelsOverride = overrideValue;
   }
 
 void VisBuffer::setAlphaTestVisBufferOverride(std::optional<bool> overrideValue) {
@@ -170,6 +175,15 @@ bool VisBuffer::treeVisBufferEnabled() {
   return on;
   }
 
+bool VisBuffer::naniteVoxelsEnabled() {
+  if(!enabled())
+    return false;
+  if(gNaniteVoxelsOverride.has_value())
+    return *gNaniteVoxelsOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_NANITE_VOXELS", "naniteVoxels", true);
+  return on;
+  }
+
 bool VisBuffer::alphaTestVisBufferEnabled() {
   if(!enabled())
     return false;
@@ -239,7 +253,7 @@ bool VisBuffer::hasDepthForHiZ() const {
     return false;
   if(uses64BitAtomics())
     return !visBuf64_.isEmpty();
-  return swRasterEnabled() && !visDepth32_.isEmpty();
+  return (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty();
   }
 
 const StorageBuffer& VisBuffer::depthSsbo() const {
@@ -260,7 +274,7 @@ StorageImage& VisBuffer::ensurePrevHiZ(uint32_t hw, uint32_t hh) {
 void VisBuffer::resize(uint32_t w, uint32_t h) {
   if(w==0u || h==0u)
     return;
-  const bool needSw32 = !uses64BitAtomics() && swRasterEnabled();
+  const bool needSw32 = !uses64BitAtomics() && (swRasterEnabled() || naniteVoxelsEnabled());
   if(width_==w && height_==h) {
     if(uses64BitAtomics() ? !visBuf64_.isEmpty()
                           : (!visIdTex_.isEmpty() && (!needSw32 || (!visDepth32_.isEmpty() && !visSwId32_.isEmpty()))))
@@ -578,6 +592,26 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
         }
       }
 
+    // Nanite Voxels 4x4x4 Compute Rasterizer (shares visBuf64_ via 64-bit atomicMax).
+    if(naniteVoxelsEnabled() && !shaders.visVoxelRaster.isEmpty()) {
+      cmd.setDebugMarker(isPass2 ? "VisBuffer-Voxel-P2" : "VisBuffer-Voxel");
+      cmd.setFramebuffer({});
+      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(1,  *pb.visPayload);
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  *pb.pool);
+      cmd.setBinding(4,  indBuf);
+      cmd.setBinding(5,  *pb.visIndexLists);
+      cmd.setBinding(6,  visBuf64_);
+      cmd.setBinding(7,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(9,  bucketSsbo);
+      cmd.setBinding(10, *pb.treePoseMeta);
+      cmd.setBinding(11, *pb.treePoses);
+      cmd.setPushData(swPush);
+      cmd.setPipeline(shaders.visVoxelRaster);
+      cmd.dispatchIndirect(indBuf, 208u);
+      }
+
     // Depth-only framebuffer (early-Z against zbuffer, ZWrite=false; vis_resolve writes gl_FragDepth).
     cmd.setDebugMarker(isPass2 ? "VisBuffer-HW-P2" : "VisBuffer-HW");
     cmd.setFramebuffer({}, {zbuffer, Preserve, Preserve});
@@ -707,12 +741,14 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       }
     }
 
-  if(swRasterEnabled() && !shaders.visSwRaster32Depth.isEmpty() && !shaders.visSwRaster32Id.isEmpty()) {
+  const bool runSw32    = swRasterEnabled() && !shaders.visSwRaster32Depth.isEmpty() && !shaders.visSwRaster32Id.isEmpty();
+  const bool runVoxel32 = naniteVoxelsEnabled() && !shaders.visVoxelRaster32Depth.isEmpty() && !shaders.visVoxelRaster32Id.isEmpty();
+  if(runSw32 || runVoxel32) {
     cmd.setDebugMarker("VisBuffer-SW");
     clearBuffer(cmd, visDepth32_);
     clearBuffer(cmd, visSwId32_);
 
-    // Pass 1: 32-bit atomicMax depth into visDepth32_ (regular + displaced SW patches)
+    // Pass 1: 32-bit atomicMax depth into visDepth32_ (regular + displaced SW patches + Nanite Voxels)
     cmd.setFramebuffer({});
     cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
     cmd.setBinding(1, *pb.visPayload);
@@ -726,10 +762,16 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(10, *pb.treePoseMeta);
     cmd.setBinding(11, *pb.treePoses);
     cmd.setPushData(swPush);
-    cmd.setPipeline(shaders.visSwRaster32Depth);
-    cmd.dispatchIndirect(indBuf, 32u);
+    if(runSw32) {
+      cmd.setPipeline(shaders.visSwRaster32Depth);
+      cmd.dispatchIndirect(indBuf, 32u);
+      }
+    if(runVoxel32) {
+      cmd.setPipeline(shaders.visVoxelRaster32Depth);
+      cmd.dispatchIndirect(indBuf, 208u);
+      }
 
-    const bool dispSw32 = runDispSw && !shaders.visDispSwRaster32Depth.isEmpty() && !shaders.visDispSwRaster32Id.isEmpty();
+    const bool dispSw32 = runSw32 && runDispSw && !shaders.visDispSwRaster32Depth.isEmpty() && !shaders.visDispSwRaster32Id.isEmpty();
     if(dispSw32) {
       cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
       cmd.setBinding(1,  *pb.visPayload);
@@ -764,8 +806,14 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       }
     cmd.setBinding(8, visSwId32_);
     cmd.setPushData(swPush);
-    cmd.setPipeline(shaders.visSwRaster32Id);
-    cmd.dispatchIndirect(indBuf, 32u);
+    if(runSw32) {
+      cmd.setPipeline(shaders.visSwRaster32Id);
+      cmd.dispatchIndirect(indBuf, 32u);
+      }
+    if(runVoxel32) {
+      cmd.setPipeline(shaders.visVoxelRaster32Id);
+      cmd.dispatchIndirect(indBuf, 208u);
+      }
 
     if(dispSw32) {
       cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
@@ -808,7 +856,7 @@ void VisBuffer::rasterizeAlphaTest(Encoder<CommandBuffer>& cmd,
     return;
 
   const auto& indBuf = *pb.visDrawIndirect;
-  const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const bool swActive32 = !use64 && (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
   const uint32_t flagBits = (swActive32 ? 256u : 0u) |
                             (Shaders::options().doMaterialMaps ? 512u : 0u) |
                             (alphaTestEarlyRejectEnabled() ? 1024u : 0u);
@@ -1003,7 +1051,7 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
 
   ensureTileBinningBuffers();
   const bool     use64           = uses64BitAtomics();
-  const bool     swActive32      = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const bool     swActive32      = !use64 && (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
   const bool     foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty();
   const uint32_t flags           = (swActive32 ? 1u : 0u) |
                                    (Displacement::enabled() ? 2u : 0u) |
@@ -1060,7 +1108,7 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
                          !shaders.visResolveTileLandscape.isEmpty();
 
   const bool use64      = uses64BitAtomics();
-  const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const bool swActive32 = !use64 && (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
   const uint32_t resolveFlags = (swActive32 ? 1u : 0u) | (Displacement::enabled() ? 2u : 0u);
   struct ResolvePush {
     uint32_t screenW;

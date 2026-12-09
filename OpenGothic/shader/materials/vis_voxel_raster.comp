@@ -1,0 +1,398 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_control_flow_attributes : enable
+#if defined(VISBUF_64)
+#extension GL_ARB_gpu_shader_int64 : require
+#extension GL_EXT_shader_atomic_int64 : require
+#endif
+
+#include "common.glsl"
+#include "scene.glsl"
+
+// Compute Software Rasterizer for Nanite Voxel Bricks (4x4x4, .clod v5):
+//   - 1 workgroup (64 lanes) per voxel cluster (<= 64 bricks):
+//     1) Lane bi decodes brick bi (uvec2 occMask, offsetVox, boneId), composes instMat * TreePose,
+//        projects its 8 OBB corners to screen space [minX..maxX] x [minY..maxY], and performs frustum cull.
+//     2) Small/normal bricks (area <= 64 px^2): lane bi runs early-Z + branchless 12-step Amanatides-Woo 3D DDA
+//        in registers against the 64-bit occMask (zero texture fetches, zero global memory reads inside DDA).
+//     3) Large bricks (area > 64 px^2 or near-clipped): queued into shared sBigBricks[] and rasterized
+//        cooperatively across all 64 lanes to avoid warp divergence.
+//   - Dual-compiled for Vulkan 64-bit atomicMax (VISBUF_64) and Apple Metal 2-pass 32-bit (VISBUF_32_DEPTH / _ID).
+layout(local_size_x = 64) in;
+
+layout(binding = 0, std140) uniform           UboScene        { SceneDesc scene;              };
+layout(binding = 1, std430) readonly  buffer  VisPayBuf       { uvec4     visPayload[];       };
+layout(binding = 2, std430) readonly  buffer  Mem             { uint      instanceMem[];      };
+layout(binding = 3, std430) readonly  buffer  PoolWordsBuf    { uint      clusterPageWords[]; };
+layout(binding = 4, std430) readonly  buffer  VisIndBuf       { uint      visDrawIndirect[];  };
+layout(binding = 5, std430) readonly  buffer  VisIdxBuf       { uint      visIndexLists[];    };
+#if defined(VISBUF_64)
+layout(binding = 6, std430) buffer            VisBuf64        { uint64_t  visBuf64[];         };
+#elif defined(VISBUF_32_DEPTH)
+layout(binding = 6, std430) buffer            VisDepth32      { uint      visDepth32[];       };
+#elif defined(VISBUF_32_ID)
+layout(binding = 6, std430) readonly  buffer  VisDepth32      { uint      visDepth32[];       };
+layout(binding = 8, std430) buffer            VisSwId32       { uint      visSwId32[];        };
+#endif
+layout(binding = 7)         uniform sampler2D zbufferTex;
+layout(binding = 9,  std140) readonly buffer  Bbo             { Bucket    bucket[];           };
+layout(binding = 10, std430) readonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[];     };
+layout(binding = 11, std430) readonly buffer  TreePoseBuf     { vec4      treePosesRaw[];     };
+
+layout(push_constant, std430) uniform UboPush {
+  uint screenW;
+  uint screenH;
+  uint visCap;
+  uint flags;
+  } push;
+
+struct Vertex {
+  vec3 pos;
+  vec3 normal;
+  vec2 uv;
+  uint color;
+  };
+
+#define MESH_TYPE 1
+#define T_LANDSCAPE 0
+#define T_OBJ 1
+#include "materials/cluster_page_decode.glsl"
+#define VIS_TREE_HAS_POSE_BUFFERS 1
+#include "materials/vis_tree_deform.glsl"
+#include "materials/cluster_voxel_decode.glsl"
+
+Instance pullInstance(uint i) {
+  i *= 16u;
+  Instance ret;
+  ret.mat[0][0]   = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1]   = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2]   = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0]   = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1]   = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2]   = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0]   = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1]   = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2]   = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0]   = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1]   = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2]   = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness     = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr     = instanceMem[i + 13u];
+  ret.deformPtr   = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
+  }
+
+shared mat4x3 sInstMat;
+shared uint   sHasInst;
+shared uint   sVisClusterIdx;
+shared uint   sMeshletId;
+shared uint   sRigPoseRef;
+shared vec3   sClusterOriginCm;
+shared float  sVoxelSizeCm;
+shared uint   sBrickCount;
+shared uint   sBrickWordOff;
+shared uint   sAttrWordOff;
+shared uint   sBigCount;
+shared uint   sBigIndices[64];
+
+// Cooperative brick cache for large bricks (> 64 px^2) so all 64 lanes share the brick transform.
+shared uvec2  sCurMask;
+shared vec3   sCurOriginW;
+shared mat3   sCurInvBasis;
+shared ivec4  sCurBox; // minX, minY, maxX, maxY
+shared float  sCurMinZ;
+shared uint   sCurPayload;
+
+void writeVoxelPixel(const int px, const int py, const uint rowBase, const float z, const uint payload) {
+  if(z < 0.0 || z > 1.0)
+    return;
+  const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
+  const float zLimit    = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+  if(z > zLimit)
+    return;
+  const float zOut     = min(z, existingZ);
+  const uint  depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
+  const uint  pixIdx   = rowBase + uint(px);
+#if defined(VISBUF_64)
+  const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
+  atomicMax(visBuf64[pixIdx], packed);
+#elif defined(VISBUF_32_DEPTH)
+  atomicMax(visDepth32[pixIdx], depthKey);
+#elif defined(VISBUF_32_ID)
+  if(depthKey == visDepth32[pixIdx])
+    atomicMax(visSwId32[pixIdx], payload);
+#endif
+  }
+
+bool earlyRejectPixel(const int px, const int py, const uint rowBase, const float brickMinZ) {
+  const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
+  const float zLimit    = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+  if(brickMinZ > zLimit)
+    return true;
+  const uint pixIdx      = rowBase + uint(px);
+  const uint maxDepthKey = 0xFFFFFFFFu - floatBitsToUint(max(brickMinZ, 0.0));
+#if defined(VISBUF_64)
+  if(maxDepthKey <= uint(visBuf64[pixIdx] >> 32ul))
+    return true;
+#elif defined(VISBUF_32_DEPTH)
+  if(maxDepthKey <= visDepth32[pixIdx])
+    return true;
+#elif defined(VISBUF_32_ID)
+  const uint curKey = visDepth32[pixIdx];
+  if(curKey == 0u || maxDepthKey < curKey)
+    return true;
+#endif
+  return false;
+  }
+
+void traceBrickPixel(const int px, const int py, const uvec2 occMask,
+                     const vec3 brickOriginW, const mat3 invBasis,
+                     const float brickMinZ, const uint payload, const vec2 invViewport) {
+  const uint rowBase = uint(py) * push.screenW;
+  if(earlyRejectPixel(px, py, rowBase, brickMinZ))
+    return;
+
+  const vec2 ndc     = (vec2(float(px) + 0.5, float(py) + 0.5) * invViewport) * 2.0 - 1.0;
+  const vec4 nearW4  = scene.viewProjectInv * vec4(ndc, 0.0, 1.0);
+  const vec4 farW4   = scene.viewProjectInv * vec4(ndc, 1.0, 1.0);
+  const vec3 rayStartW = nearW4.xyz / nearW4.w;
+  const vec3 rayEndW   = farW4.xyz / farW4.w;
+  const vec3 rayDirW   = rayEndW - rayStartW;
+
+  const vec3 rayOrigB  = invBasis * (rayStartW - brickOriginW);
+  const vec3 rayDirB   = invBasis * rayDirW;
+  const bvec3 nearZero = lessThan(abs(rayDirB), vec3(1e-7));
+  const vec3 safeDir   = vec3(
+    nearZero.x ? (rayDirB.x < 0.0 ? -1e-7 : 1e-7) : rayDirB.x,
+    nearZero.y ? (rayDirB.y < 0.0 ? -1e-7 : 1e-7) : rayDirB.y,
+    nearZero.z ? (rayDirB.z < 0.0 ? -1e-7 : 1e-7) : rayDirB.z);
+  const vec3 invDir    = 1.0 / safeDir;
+
+  const vec3 t0    = (vec3(0.0) - rayOrigB) * invDir;
+  const vec3 t1    = (vec3(4.0) - rayOrigB) * invDir;
+  const vec3 tLo   = min(t0, t1);
+  const vec3 tHi   = max(t0, t1);
+  const float tEnter = max(max(tLo.x, tLo.y), max(tLo.z, 0.0));
+  const float tExit  = min(min(tHi.x, tHi.y), min(tHi.z, 1.0));
+  if(tExit < tEnter)
+    return;
+
+  // Amanatides-Woo 3D DDA through the 4x4x4 bitmask (max 10 cells visited along any ray).
+  const float eps = max((tExit - tEnter) * 1e-4, 1e-6);
+  const vec3  p0  = clamp(rayOrigB + rayDirB * (tEnter + eps), vec3(0.0), vec3(3.9999));
+  ivec3 cell      = ivec3(floor(p0));
+  const ivec3 stp = ivec3(safeDir.x >= 0.0 ? 1 : -1,
+                          safeDir.y >= 0.0 ? 1 : -1,
+                          safeDir.z >= 0.0 ? 1 : -1);
+  const vec3 nextBound = vec3(cell) + vec3(greaterThan(stp, ivec3(0)));
+  vec3       tMax      = mix((nextBound - rayOrigB) * invDir, vec3(1e30), nearZero);
+  const vec3 tDelta    = mix(abs(invDir), vec3(1e30), nearZero);
+  float      tCur      = tEnter;
+
+  for(int iter = 0; iter < 12; ++iter) {
+    if(any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(4))))
+      break;
+    const uint vIdx = uint(cell.x) | (uint(cell.y) << 2u) | (uint(cell.z) << 4u);
+    if(voxelBitOccupied(occMask, vIdx)) {
+      const vec3 hitW    = rayStartW + rayDirW * tCur;
+      const vec4 hitClip = scene.viewProject * vec4(hitW, 1.0);
+      if(hitClip.w > 0.0)
+        writeVoxelPixel(px, py, rowBase, hitClip.z / hitClip.w, payload);
+      return;
+      }
+    if(tMax.x <= tMax.y && tMax.x <= tMax.z) {
+      tCur = tMax.x;
+      tMax.x += tDelta.x;
+      cell.x += stp.x;
+      } else if(tMax.y <= tMax.z) {
+      tCur = tMax.y;
+      tMax.y += tDelta.y;
+      cell.y += stp.y;
+      } else {
+      tCur = tMax.z;
+      tMax.z += tDelta.z;
+      cell.z += stp.z;
+      }
+    }
+  }
+
+void prepareBrick(const uint bi,
+                  out bool valid, out uvec2 occMask, out vec3 brickOriginW,
+                  out mat3 invBasis, out ivec4 box, out float minZ) {
+  valid        = false;
+  occMask      = uvec2(0u);
+  brickOriginW = vec3(0.0);
+  invBasis     = mat3(1.0);
+  box          = ivec4(0);
+  minZ         = 1.0;
+
+  VoxelClusterHeader hdr;
+  hdr.originCm     = sClusterOriginCm;
+  hdr.voxelSizeCm  = sVoxelSizeCm;
+  hdr.brickCount   = sBrickCount;
+  hdr.brickWordOff = sBrickWordOff;
+  hdr.attrWordOff  = sAttrWordOff;
+  hdr.cFlags       = CLUSTER_FLAG_VOXEL;
+
+  const VoxelBrick b = pagedPullVoxelBrick(hdr, bi);
+  if(b.occMask == uvec2(0u))
+    return;
+
+  const mat4x3 wMat = voxelComposeWorldMat(sInstMat, sHasInst != 0u, sRigPoseRef, b.boneId, false);
+  const vec3   localCorner = sClusterOriginCm + b.offsetVox * sVoxelSizeCm;
+  brickOriginW = wMat * vec4(localCorner, 1.0);
+  const vec3 ax = wMat[0] * sVoxelSizeCm;
+  const vec3 ay = wMat[1] * sVoxelSizeCm;
+  const vec3 az = wMat[2] * sVoxelSizeCm;
+  const mat3 basis = mat3(ax, ay, az);
+  if(abs(determinant(basis)) < 1e-18)
+    return;
+  invBasis = inverse(basis);
+  occMask  = b.occMask;
+
+  // Project 8 OBB corners of [0..4]^3 to screen space.
+  const vec3 eX = ax * 4.0;
+  const vec3 eY = ay * 4.0;
+  const vec3 eZ = az * 4.0;
+  vec2 mn = vec2(1e30);
+  vec2 mx = vec2(-1e30);
+  float zLo = 1.0;
+  uint behindCount = 0u;
+  const vec2 vp = vec2(float(push.screenW), float(push.screenH));
+  for(uint cm = 0u; cm < 8u; ++cm) {
+    vec3 wp = brickOriginW;
+    if((cm & 1u) != 0u) wp += eX;
+    if((cm & 2u) != 0u) wp += eY;
+    if((cm & 4u) != 0u) wp += eZ;
+    const vec4 clip = scene.viewProject * vec4(wp, 1.0);
+    if(clip.w <= 1e-5) {
+      ++behindCount;
+      zLo = 0.0;
+      continue;
+      }
+    const vec3 ndc = clip.xyz / clip.w;
+    const vec2 scr = (ndc.xy * 0.5 + 0.5) * vp;
+    mn  = min(mn, scr);
+    mx  = max(mx, scr);
+    zLo = min(zLo, ndc.z);
+    }
+  if(behindCount == 8u)
+    return;
+  if(behindCount > 0u) {
+    mn  = vec2(0.0);
+    mx  = vp - vec2(1.0);
+    zLo = 0.0;
+    }
+  if(zLo > 1.0)
+    return;
+
+  const int maxW = int(push.screenW) - 1;
+  const int maxH = int(push.screenH) - 1;
+  const int minX = clamp(int(floor(mn.x)), 0, maxW);
+  const int minY = clamp(int(floor(mn.y)), 0, maxH);
+  const int maxX = clamp(int(ceil(mx.x)),  0, maxW);
+  const int maxY = clamp(int(ceil(mx.y)),  0, maxH);
+  if(mx.x < 0.0 || mx.y < 0.0 || mn.x >= vp.x || mn.y >= vp.y || minX > maxX || minY > maxY)
+    return;
+
+  box   = ivec4(minX, minY, maxX, maxY);
+  minZ  = max(zLo, 0.0);
+  valid = true;
+  }
+
+void main() {
+  const uint voxCount = visDrawIndirect[55];
+  const uint lane     = gl_LocalInvocationID.x;
+  const uint stride   = gl_NumWorkGroups.x;
+  const vec2 invVp    = 1.0 / vec2(float(push.screenW), float(push.screenH));
+
+  for(uint workIdx = gl_WorkGroupID.x; workIdx < voxCount; workIdx += stride) {
+    if(lane == 0u) {
+      const uint  visIdx = visIndexLists[push.visCap * 7u + workIdx];
+      const uvec4 cl     = visPayload[visIdx];
+      sVisClusterIdx = visIdx;
+      sMeshletId     = cl.y;
+      sRigPoseRef    = cl.w >> 8u;
+      sHasInst       = (cl.x != 0xFFFFFFFFu) ? 1u : 0u;
+      sInstMat       = mat4x3(1.0);
+      if(sHasInst != 0u) {
+        Instance obj = pullInstance(cl.x);
+        if((bucket[cl.z].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+          applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+        sInstMat = obj.mat;
+        }
+      const VoxelClusterHeader hdr = pagedPullVoxelCluster(cl.y);
+      sClusterOriginCm = hdr.originCm;
+      sVoxelSizeCm     = hdr.voxelSizeCm;
+      sBrickCount      = min(hdr.brickCount, 64u);
+      sBrickWordOff    = hdr.brickWordOff;
+      sAttrWordOff     = hdr.attrWordOff;
+      sBigCount        = 0u;
+      }
+    barrier();
+
+    if(lane < sBrickCount) {
+      bool  valid;
+      uvec2 occMask;
+      vec3  brickOriginW;
+      mat3  invBasis;
+      ivec4 box;
+      float minZ;
+      prepareBrick(lane, valid, occMask, brickOriginW, invBasis, box, minZ);
+      if(valid) {
+        const uint bw   = uint(box.z - box.x + 1);
+        const uint bh   = uint(box.w - box.y + 1);
+        const uint area = bw * bh;
+        if(area <= 64u) {
+          const uint payload = VIS_ID_VOXEL_BIT | ((sVisClusterIdx + 1u) << 7u) | (1u << 6u) | (lane & 0x3Fu);
+          for(int py = box.y; py <= box.w; ++py) {
+            for(int px = box.x; px <= box.z; ++px)
+              traceBrickPixel(px, py, occMask, brickOriginW, invBasis, minZ, payload, invVp);
+            }
+          } else {
+          const uint slot = atomicAdd(sBigCount, 1u);
+          if(slot < 64u)
+            sBigIndices[slot] = lane;
+          }
+        }
+      }
+    barrier();
+
+    // Cooperative pass for large bricks (> 64 px^2) across all 64 workgroup lanes.
+    const uint bigN = min(sBigCount, 64u);
+    for(uint k = 0u; k < bigN; ++k) {
+      if(lane == 0u) {
+        const uint bi = sBigIndices[k];
+        bool  valid;
+        uvec2 occMask;
+        vec3  brickOriginW;
+        mat3  invBasis;
+        ivec4 box;
+        float minZ;
+        prepareBrick(bi, valid, occMask, brickOriginW, invBasis, box, minZ);
+        sCurMask     = valid ? occMask : uvec2(0u);
+        sCurOriginW  = brickOriginW;
+        sCurInvBasis = invBasis;
+        sCurBox      = box;
+        sCurMinZ     = minZ;
+        sCurPayload  = VIS_ID_VOXEL_BIT | ((sVisClusterIdx + 1u) << 7u) | (1u << 6u) | (bi & 0x3Fu);
+        }
+      barrier();
+
+      if(sCurMask != uvec2(0u)) {
+        const uint bw   = uint(sCurBox.z - sCurBox.x + 1);
+        const uint bh   = uint(sCurBox.w - sCurBox.y + 1);
+        const uint area = bw * bh;
+        for(uint p = lane; p < area; p += 64u) {
+          const int py = sCurBox.y + int(p / bw);
+          const int px = sCurBox.x + int(p % bw);
+          traceBrickPixel(px, py, sCurMask, sCurOriginW, sCurInvBasis, sCurMinZ, sCurPayload, invVp);
+          }
+        }
+      barrier();
+      }
+    }
+  }
