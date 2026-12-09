@@ -1326,9 +1326,13 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     Npc* fearSource = world->addNpc(wolfSym, Tempest::Vec3{250.f, 20.f, 50.f});
     CHECK(fearSource != nullptr);
     targetNpc->setTarget(player);
+    targetNpc->aiPush(AiQueue::aiWait(2000));
+    session->tick(50);
     CHECK(world->statuses().apply(targetNpc, "rpg_game:silent_flee", world->tickCount(), fearSource) ==
           StatusEffectSystem::ApplyResult::Applied);
     CHECK(targetNpc->target() == fearSource);
+    session->tick(50);
+    CHECK(targetNpc->isFleeing());
     world->statuses().remove(targetNpc, "rpg_game:silent_flee", world->tickCount());
     session->tick(50);
     CHECK(!targetNpc->isFleeing());

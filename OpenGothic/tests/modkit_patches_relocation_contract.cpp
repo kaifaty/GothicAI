@@ -565,17 +565,18 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
         "npcs": [{
           "id": "base_gothic:alias_guard",
           "name": "Alias Guard",
-          "equipment": ["base_gothic:itmw_1h_sld_sword", "gothic:itar_mil_l"]
+          "equipment": ["base_gothic:itmw_1h_sld_sword", "gothic:itar_mil_l", "example_mod:custom_helm"]
         }]
       })", aerr));
       RCHECK(aliasReg.applyPatchesJson("addon", R"({
         "patches": [
+          {"domain":"npcs","target":"base_gothic:alias_guard","op":"array_remove","field":"equipment","value":""},
           {"domain":"npcs","target":"base_gothic:alias_guard","op":"array_remove","field":"equipment","value":"gothic:itmw_1h_sld_sword"},
           {"domain":"npcs","target":"base_gothic:alias_guard","op":"array_remove","field":"equipment","value":"base_gothic:itar_mil_l"}
         ]
       })", awarns, aerr));
       const auto* ag = aliasReg.findNpc("base_gothic:alias_guard");
-      RCHECK(ag != nullptr && ag->equipment.empty());
+      RCHECK(ag != nullptr && ag->equipment.size() == 1u && ag->equipment[0] == "example_mod:custom_helm");
     }
 
     // 4824945949: Patched stock trade trader_id skips old owner Matteo and grants to new owner Bartok

@@ -2096,7 +2096,9 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
          "on_change": "MOD_DEBT", "on_chg_action": "choiceVal",
          "rect": {"x": 100, "y": 350, "w": 400, "h": 40, "coord_mode": "logical_px"}},
         {"id": "debt_auto_btn1", "kind": "button", "label": "Auto First", "action": "BACK"},
-        {"id": "debt_auto_btn2", "kind": "button", "label": "Auto Second", "action": "BACK"}
+        {"id": "debt_auto_btn2", "kind": "button", "label": "Auto Second", "action": "BACK"},
+        {"id": "debt_inferred_rect", "kind": "button", "label": "Inferred Rect", "action": "BACK",
+         "rect": {"x": 600, "y": 420, "w": 220, "h": 44}}
       ]
     }
   },
@@ -2156,7 +2158,7 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
     SystemScreens::State st;
     st.screenId = "MENU_PAUSE";
     SystemScreens::initItems(st);
-    CHECK(st.items.size() == 7u);
+    CHECK(st.items.size() == 8u);
 
     auto setRootValue = [&](std::string_view id, int32_t val) {
       for(auto& it : st.items) {
@@ -2238,11 +2240,14 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
     SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
     CHECK(Settings::getI("MOD_DEBT", "choiceVal") == 2);
 
-    // #2124 item 4: Consecutive CoordMode::Auto root nodes stack vertically without overlapping.
-    ModUiRenderer::ControlHit auto1{}, auto2{};
+    // #2124 item 4: Consecutive CoordMode::Auto root nodes stack vertically without overlapping,
+    // while explicit rects with omitted coord_mode preserve their inferred position/size.
+    ModUiRenderer::ControlHit auto1{}, auto2{}, inferred{};
     CHECK(repaintAndFind("debt_auto_btn1", auto1));
     CHECK(repaintAndFind("debt_auto_btn2", auto2));
     CHECK(auto2.y >= auto1.y + auto1.h);
+    CHECK(repaintAndFind("debt_inferred_rect", inferred));
+    CHECK(inferred.x >= 550 && inferred.w <= 300);
 
     // #2124 item 3: DocumentMenu suppresses legacy page rendering when DocumentView has visible_when="false".
     {

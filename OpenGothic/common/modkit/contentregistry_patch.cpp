@@ -277,8 +277,11 @@ bool patchStringVectorPath(std::vector<std::string>& vec, const std::vector<Path
           return true;
         if(!alias.empty() && elem == alias)
           return true;
-        if(!elem.empty() && ContentRegistry::canonicalAliasId(elem) == target)
-          return true;
+        if(!target.empty() && !elem.empty()) {
+          const std::string elemAlias = ContentRegistry::canonicalAliasId(elem);
+          if(!elemAlias.empty() && elemAlias == target)
+            return true;
+          }
         return false;
         }), vec.end());
       return true;

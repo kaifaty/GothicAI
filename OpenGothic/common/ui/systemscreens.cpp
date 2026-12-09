@@ -1578,7 +1578,7 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
     if(isStandaloneSystemNode(it.node)) {
       modkit::UiNode renderNode = it.node;
       syncNodeFromItems(renderNode, st.items);
-      if(!renderNode.rect.hasRect || renderNode.rect.coordMode == modkit::UiCoordMode::Auto) {
+      if(!renderNode.rect.hasRect && renderNode.rect.coordMode == modkit::UiCoordMode::Auto) {
         autoBatch.push_back(std::move(renderNode));
         continue;
         }
