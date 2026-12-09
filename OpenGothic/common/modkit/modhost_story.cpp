@@ -63,9 +63,10 @@ void ModHost::bindStoryQueryGlobals(ModRuntime& mod, lua_State* L) {
     auto* r = runtimeFromUpvalue(ls);
     const int argc = lua_gettop(ls);
     bool known = false;
+    std::string_view dlgId;
     if(argc >= 2 && lua_type(ls, 2) == LUA_TSTRING) {
       const auto npcSym = checkedText(ls, 1);
-      const auto dlgId  = checkedText(ls, 2);
+      dlgId = checkedText(ls, 2);
       std::string_view owner;
       if(r->host->activeRegistry != nullptr) {
         if(const auto* d = r->host->activeRegistry->findDialog(dlgId))
@@ -73,7 +74,7 @@ void ModHost::bindStoryQueryGlobals(ModRuntime& mod, lua_State* L) {
         }
       known = RpgStoryRuntime::knowsDialog(r->host->state, npcSym, dlgId, owner);
       } else {
-      const auto dlgId = checkedText(ls, 1);
+      dlgId = checkedText(ls, 1);
       std::string_view owner;
       if(r->host->activeRegistry != nullptr) {
         if(const auto* d = r->host->activeRegistry->findDialog(dlgId))
@@ -81,6 +82,8 @@ void ModHost::bindStoryQueryGlobals(ModRuntime& mod, lua_State* L) {
         }
       known = RpgStoryRuntime::knowsDialogAny(r->host->state, dlgId, owner);
       }
+    if(!known && r->host->currentWorld != nullptr)
+      known = r->host->currentWorld->knowsStockDialog(dlgId);
     lua_pushboolean(ls, known ? 1 : 0);
     return 1;
     });
@@ -479,15 +482,7 @@ TriggerFireHookResult ModHost::evaluateTriggerFire(IWorldAdapter& world, const T
 void ModHost::dispatchQuestChanged(IWorldAdapter& world, const QuestRuntimeState& quest, std::string_view newEntry) {
   if(!hasQuestChangedListener())
     return;
-  ModEvent ev;
-  ev.name = "quest.changed";
-  ev.payload.emplace("quest_id",  quest.id);
-  ev.payload.emplace("title",     quest.title);
-  ev.payload.emplace("status",    std::string(questStatusName(quest.status)));
-  ev.payload.emplace("section",   std::string(quest.section == QuestSection::Note ? "note" : "mission"));
-  ev.payload.emplace("entry",     std::string(newEntry));
-  ev.payload.emplace("owner_mod", quest.ownerMod);
-  emitEvent(world, ev, 0);
+  emitEvent(world, RpgStoryRuntime::makeQuestChangedEvent(quest, newEntry, "quest.changed"), 0);
   }
 
 void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::string_view npcSymbol,
@@ -514,13 +509,14 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
 
   const EntityId playerId = world.heroId();
   const int32_t curChapter = world.currentChapter().value_or(RpgStoryRuntime::chapter(state));
+  const auto stockKnown = [&world](std::string_view reqDlg) { return world.knowsStockDialog(reqDlg); };
   std::unordered_set<std::string_view> seen;
   for(const auto* dlg : dialogs) {
     if(dlg == nullptr || !seen.insert(dlg->id).second)
       continue;
     if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
       continue;
-    if(!RpgStoryRuntime::checkDialogConditions(*dlg, state, npcSymbol, important, curChapter))
+    if(!RpgStoryRuntime::checkDialogConditions(*dlg, state, npcSymbol, important, curChapter, stockKnown))
       continue;
 
     if(hasDialogCanShowHook()) {

@@ -315,6 +315,9 @@ void GameScript::applyStartupPlacementOverrides(World& wrld) {
   }
 
 void GameScript::invokeWorldTrigger(std::string_view name) {
+  modkit::RpgStoryRuntime::TriggerDepthGuard depthGuard;
+  if(depthGuard.exceeded())
+    return;
   if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
     modkit::RealWorldAdapter adapter(world());
     adapter.setSymbolBridge(&symbolBridge);
@@ -385,7 +388,10 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
         [mh, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
           mh->dispatchQuestChanged(adapter, q, entry);
           },
-        0, beforeEnter);
+        0, beforeEnter,
+        [&adapter](std::string_view nestedFn) {
+          adapter.fireTrigger(nestedFn);
+          });
       if(!storyScriptFunctionId(name).has_value())
         return;
       }

@@ -286,15 +286,34 @@ bool RealWorldAdapter::setRoutine(EntityId entity, std::string_view routineName)
   return wrld.setModNpcRoutine(*npc, routineName);
   }
 
-void RealWorldAdapter::playDialogLines(EntityId /*player*/, EntityId npc, const std::vector<DialogLineDef>& lines) {
-  std::string speakerName = "NPC";
-  if(const auto* n = wrld.findNpcByEntityId(npc))
-    speakerName = std::string(n->displayName());
+void RealWorldAdapter::playDialogLines(EntityId player, EntityId npc, const std::vector<DialogLineDef>& lines) {
+  Npc* plObj  = wrld.findNpcByEntityId(player);
+  Npc* npcObj = wrld.findNpcByEntityId(npc);
+  const std::string speakerName = npcObj ? std::string(npcObj->displayName()) : "NPC";
+
+  static int s_dialogOrder = 0;
+  if((plObj == nullptr || !plObj->haveOutput()) && (npcObj == nullptr || !npcObj->haveOutput()))
+    s_dialogOrder = 0;
+
   for(const auto& line : lines) {
-    if(line.text.empty())
-      continue;
-    const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
-    GameHost::inst().emitPrint(prefix + line.text);
+    Npc* speaker  = line.hero ? plObj : npcObj;
+    Npc* listener = line.hero ? npcObj : plObj;
+    if(!line.anim.empty() && speaker != nullptr)
+      speaker->aiPush(AiQueue::aiPlayAnim(line.anim));
+    if(!line.audio.empty() && speaker != nullptr && listener != nullptr) {
+      speaker->aiPush(AiQueue::aiOutput(*listener, line.audio, s_dialogOrder++));
+      if(wrld.rules().messageByName(line.audio).empty() && !line.text.empty()) {
+        const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
+        GameHost::inst().emitPrint(prefix + line.text);
+        }
+      } else {
+      if(!line.audio.empty())
+        playSound(line.audio, speaker ? std::optional<Vec3f>(Vec3f{speaker->position().x, speaker->position().y, speaker->position().z}) : std::nullopt);
+      if(!line.text.empty()) {
+        const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
+        GameHost::inst().emitPrint(prefix + line.text);
+        }
+      }
     }
   }
 
@@ -636,6 +655,10 @@ bool RealWorldAdapter::transformBack(EntityId entity) {
 
 std::optional<int32_t> RealWorldAdapter::currentChapter() const {
   return wrld.rules().storyChapterValue();
+  }
+
+bool RealWorldAdapter::knowsStockDialog(std::string_view dialogId) const {
+  return wrld.rules().hasKnownDialog(dialogId);
   }
 
 void RealWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* def) {

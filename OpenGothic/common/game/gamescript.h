@@ -212,6 +212,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     void         log_settopicstatus(std::string_view topicName, int status);
     void         log_addentry      (std::string_view topicName, std::string_view entry);
     int32_t      storyChapterValue() const override { return storyChapter > 0 ? storyChapter : 1; }
+    bool         hasKnownDialog(std::string_view dialogId) const override;
     modkit::IScriptSymbolBridge& scriptBridge() { return symbolBridge; }
     bool         openModDocument(const modkit::DocumentOpenSpec& spec);
 

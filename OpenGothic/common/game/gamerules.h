@@ -178,4 +178,5 @@ class GameRules {
     virtual const QuestLog* rulesQuestLog() const { return nullptr; }
     virtual void syncModQuest(const modkit::QuestRuntimeState& /*quest*/, std::string_view /*newEntry*/) {}
     virtual int32_t storyChapterValue() const { return 1; }
+    virtual bool hasKnownDialog(std::string_view /*dialogId*/) const { return false; }
   };

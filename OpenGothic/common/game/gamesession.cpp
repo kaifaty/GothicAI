@@ -577,6 +577,9 @@ void GameSession::initMods() {
     mr->setWorldTriggerCallback([this, mr](std::string_view fnName) {
       if(wrld == nullptr || fnName.empty())
         return;
+      modkit::RpgStoryRuntime::TriggerDepthGuard depthGuard;
+      if(depthGuard.exceeded())
+        return;
       modkit::RealWorldAdapter adapter(*wrld);
       wireModAdapter(adapter, vm, wrld.get());
       const modkit::EntityId heroId = adapter.heroId();
@@ -614,7 +617,10 @@ void GameSession::initMods() {
         [this, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
           modRuntime.dispatchQuestChanged(adapter, q, entry);
           },
-        0, beforeEnter);
+        0, beforeEnter,
+        [&adapter](std::string_view nestedFn) {
+          adapter.fireTrigger(nestedFn);
+          });
       });
     mr->setDocumentSink([this](Npc&, const modkit::DocumentOpenSpec& spec) {
       if(vm != nullptr)

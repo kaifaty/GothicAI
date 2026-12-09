@@ -22,6 +22,7 @@
 #include "game/definitions/scriptvars.h"
 #include "game/herodeed.h"
 #include "modkit/modhost.h"
+#include "modkit/rpg_story.h"
 #include "modkit/worldadapter.h"
 #include "utils/string_frm.h"
 #include "utils/utf8.h"
@@ -904,22 +905,37 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
         GameHost::inst().dialogFilterFn(ref, valid);
         }
       if(valid) {
-        if(auto* mh = world().modHost(); mh != nullptr && mh->hasDialogCanShowHook()) {
+        if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
           if(Npc* npcObj = findNpc(hnpc.get())) {
-            modkit::RealWorldAdapter adapter(world());
-            adapter.setSymbolBridge(&symbolBridge);
-            modkit::DialogCanShowHookInput in;
-            in.player    = adapter.heroId();
-            in.npc       = npcObj->entityId();
-            in.npcSymbol = std::string(world().npcSymbolName(npcObj));
-            in.important = (important != 0);
             const auto symName = storyDialogName(info.symbol_index());
-            in.dialogId  = "base_gothic:";
+            std::string canonicalId = "base_gothic:";
+            canonicalId.reserve(canonicalId.size() + symName.size());
             for(char c : symName)
-              in.dialogId.push_back(GothicText::asciiLower(c));
-            const auto hr = mh->evaluateDialogCanShow(adapter, in);
-            if(hr.decided && !hr.visible)
-              valid = false;
+              canonicalId.push_back(GothicText::asciiLower(c));
+            const std::string_view npcSym = world().npcSymbolName(npcObj);
+            if(const auto* dlg = owner.contentRegistry().findDialog(canonicalId)) {
+              if(dlg->disabled) {
+                valid = false;
+                } else {
+                const auto stockKnown = [this](std::string_view reqDlg) { return hasKnownDialog(reqDlg); };
+                if(!modkit::RpgStoryRuntime::checkDeclarativePrerequisites(
+                      *dlg, mh->stateStore(), npcSym, storyChapterValue(), stockKnown))
+                  valid = false;
+                }
+              }
+            if(valid && mh->hasDialogCanShowHook()) {
+              modkit::RealWorldAdapter adapter(world());
+              adapter.setSymbolBridge(&symbolBridge);
+              modkit::DialogCanShowHookInput in;
+              in.player    = adapter.heroId();
+              in.npc       = npcObj->entityId();
+              in.npcSymbol = std::string(npcSym);
+              in.important = (important != 0);
+              in.dialogId  = std::move(canonicalId);
+              const auto hr = mh->evaluateDialogCanShow(adapter, in);
+              if(hr.decided && !hr.visible)
+                valid = false;
+              }
             }
           }
         }
@@ -1157,6 +1173,30 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
     Gothic::inst().onHeroDeed(*pickpocket);
     }
   return execOut;
+  }
+
+bool GameScript::hasKnownDialog(std::string_view dialogId) const {
+  if(dialogId.empty())
+    return false;
+  std::string_view sym = dialogId;
+  if(const size_t colon = sym.find(':'); colon != std::string_view::npos) {
+    const std::string_view ns = sym.substr(0, colon);
+    if(ns != "base_gothic" && ns != "gothic")
+      return false;
+    sym = sym.substr(colon + 1);
+    }
+  if(sym.empty())
+    return false;
+  std::string upper(sym);
+  for(char& c : upper)
+    c = GothicText::asciiUpper(c);
+  const auto* info = storyDialog(upper);
+  if(info == nullptr)
+    return false;
+  const Npc* hero = world().player();
+  if(hero == nullptr || hero->handlePtr() == nullptr)
+    return false;
+  return doesNpcKnowInfo(*hero->handlePtr(), info->symbol_index());
   }
 
 void GameScript::printCannotUseError(Npc& npc, int32_t atr, int32_t nValue) {

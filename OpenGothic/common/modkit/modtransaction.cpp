@@ -879,18 +879,8 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
           q.entries.push_back(initEnt);
         world.syncQuest(q, initEnt);
         world.notifyCatalogChanged();
-        outEvents.push_back(ModEvent{"modkit:quest_changed", {
-          {"quest_id", op.strA},
-          {"title",    q.title},
-          {"status",   std::string(questStatusName(q.status))},
-          {"entry",    initEnt},
-          }});
-        outEvents.push_back(ModEvent{"quest.changed", {
-          {"quest_id", op.strA},
-          {"title",    q.title},
-          {"status",   std::string(questStatusName(q.status))},
-          {"entry",    initEnt},
-          }});
+        outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(q, initEnt, "modkit:quest_changed"));
+        outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(q, initEnt, "quest.changed"));
         break;
         }
       case OpKind::QuestEntry: {
@@ -899,12 +889,7 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         if(const auto* q = state.questState(op.strA)) {
           world.syncQuest(*q, op.strB);
           world.notifyCatalogChanged();
-          outEvents.push_back(ModEvent{"quest.changed", {
-            {"quest_id", op.strA},
-            {"title",    q->title},
-            {"status",   std::string(questStatusName(q->status))},
-            {"entry",    op.strB},
-            }});
+          outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(*q, op.strB, "quest.changed"));
           }
         break;
         }
@@ -914,16 +899,8 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         if(const auto* q = state.questState(op.strA)) {
           world.syncQuest(*q, "");
           world.notifyCatalogChanged();
-          outEvents.push_back(ModEvent{"modkit:quest_changed", {
-            {"quest_id", op.strA},
-            {"title",    q->title},
-            {"status",   std::string(questStatusName(q->status))},
-            }});
-          outEvents.push_back(ModEvent{"quest.changed", {
-            {"quest_id", op.strA},
-            {"title",    q->title},
-            {"status",   std::string(questStatusName(q->status))},
-            }});
+          outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(*q, {}, "modkit:quest_changed"));
+          outEvents.push_back(RpgStoryRuntime::makeQuestChangedEvent(*q, {}, "quest.changed"));
           }
         break;
         }

@@ -8,6 +8,8 @@
 namespace modkit {
 namespace {
 
+thread_local uint32_t tlsTriggerDepth = 0;
+
 std::string upperAscii(std::string_view s) {
   std::string out(s);
   for(char& c : out)
@@ -74,6 +76,37 @@ std::string stripAudioExtLower(std::string_view s) {
   }
 
 } // namespace
+
+RpgStoryRuntime::TriggerDepthGuard::TriggerDepthGuard() noexcept {
+  if(tlsTriggerDepth >= RpgStoryRuntime::MaxTriggerDepth) {
+    overLimit = true;
+    return;
+    }
+  ++tlsTriggerDepth;
+  }
+
+RpgStoryRuntime::TriggerDepthGuard::~TriggerDepthGuard() {
+  if(!overLimit && tlsTriggerDepth > 0)
+    --tlsTriggerDepth;
+  }
+
+uint32_t RpgStoryRuntime::activeTriggerDepth() noexcept {
+  return tlsTriggerDepth;
+  }
+
+ModEvent RpgStoryRuntime::makeQuestChangedEvent(const QuestRuntimeState& quest,
+                                                std::string_view newEntry,
+                                                std::string_view eventName) {
+  ModEvent ev;
+  ev.name = std::string(eventName);
+  ev.payload.emplace("quest_id",  quest.id);
+  ev.payload.emplace("title",     quest.title);
+  ev.payload.emplace("status",    std::string(questStatusName(quest.status)));
+  ev.payload.emplace("section",   std::string(quest.section == QuestSection::Note ? "note" : "mission"));
+  ev.payload.emplace("entry",     std::string(newEntry));
+  ev.payload.emplace("owner_mod", quest.ownerMod);
+  return ev;
+  }
 
 void RpgStoryRuntime::setRegistry(const ContentRegistry* reg) {
   registry = reg;
@@ -237,17 +270,11 @@ void RpgStoryRuntime::markDialogKnown(std::string_view npcSymbol, std::string_vi
   markDialogKnown(activeStore(), npcSymbol, dialogId, owner);
   }
 
-bool RpgStoryRuntime::checkDialogConditions(const DialogDef& dlg,
-                                            const ModStateStore& state,
-                                            std::string_view npcSymbol,
-                                            bool includeImportant,
-                                            int32_t chapterOverride) {
-  if(dlg.disabled)
-    return false;
-  if(dlg.important != includeImportant)
-    return false;
-  if(!dlg.permanent && knowsDialog(state, npcSymbol, dlg.id, dlg.ownerMod))
-    return false;
+bool RpgStoryRuntime::checkDeclarativePrerequisites(const DialogDef& dlg,
+                                                    const ModStateStore& state,
+                                                    std::string_view npcSymbol,
+                                                    int32_t chapterOverride,
+                                                    const StockDialogKnownFn& stockKnown) {
   if(!dlg.requiresQuest.empty() && state.questStatus(dlg.requiresQuest) != dlg.requiresQuestStatus)
     return false;
   const int32_t curChapter = (chapterOverride > 0) ? chapterOverride : chapter(state);
@@ -260,10 +287,27 @@ bool RpgStoryRuntime::checkDialogConditions(const DialogDef& dlg,
       return false;
     }
   for(const auto& reqDlg : dlg.requiresKnownDialogs) {
-    if(!knowsDialog(state, npcSymbol, reqDlg) && !knowsDialogAny(state, reqDlg))
+    if(!knowsDialog(state, npcSymbol, reqDlg) &&
+       !knowsDialogAny(state, reqDlg) &&
+       !(stockKnown && stockKnown(reqDlg)))
       return false;
     }
   return true;
+  }
+
+bool RpgStoryRuntime::checkDialogConditions(const DialogDef& dlg,
+                                            const ModStateStore& state,
+                                            std::string_view npcSymbol,
+                                            bool includeImportant,
+                                            int32_t chapterOverride,
+                                            const StockDialogKnownFn& stockKnown) {
+  if(dlg.disabled)
+    return false;
+  if(dlg.important != includeImportant)
+    return false;
+  if(!dlg.permanent && knowsDialog(state, npcSymbol, dlg.id, dlg.ownerMod))
+    return false;
+  return checkDeclarativePrerequisites(dlg, state, npcSymbol, chapterOverride, stockKnown);
   }
 
 std::vector<ModDialogChoice> RpgStoryRuntime::collectSubChoices(const DialogDef& dlg,
@@ -536,9 +580,17 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
                                        const ChapterBannerSink& bannerSink,
                                        const QuestChangedSink& onQuestChanged,
                                        uint32_t depth,
-                                       const ChapterEnterGuard& beforeEnter) {
+                                       const ChapterEnterGuard& beforeEnter,
+                                       const TriggerFireHook& nestedTriggerDispatch) {
   if(registry == nullptr || fnName.empty() || depth >= MaxTriggerDepth)
     return false;
+  std::optional<TriggerDepthGuard> localGuard;
+  if(tlsTriggerDepth == 0) {
+    localGuard.emplace();
+    if(localGuard->exceeded())
+      return false;
+    }
+  const uint32_t effectiveDepth = std::max(depth + 1u, tlsTriggerDepth);
 
   std::vector<const TriggerDef*> matches = registry->triggersForFunction(fnName);
   if(matches.empty()) {
@@ -584,7 +636,12 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
           advanceChapter(nextCh, heroGuild, world, bannerSink, onQuestChanged, beforeEnter);
           },
         [&](std::string_view nestedFn) {
-          fireWorldTrigger(nestedFn, currentWorld, world, heroGuild, bannerSink, onQuestChanged, depth + 1, beforeEnter);
+          if(nestedTriggerDispatch) {
+            nestedTriggerDispatch(nestedFn);
+            } else if(!world.fireTrigger(nestedFn)) {
+            fireWorldTrigger(nestedFn, currentWorld, world, heroGuild, bannerSink, onQuestChanged,
+                             effectiveDepth, beforeEnter, nestedTriggerDispatch);
+            }
           },
         onQuestChanged);
       }

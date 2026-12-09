@@ -47,6 +47,23 @@ class RpgStoryRuntime final {
     using QuestChangedSink   = std::function<void(const QuestRuntimeState&, std::string_view)>;
     using ChapterAdvanceHook = std::function<void(int32_t)>;
     using TriggerFireHook    = std::function<void(std::string_view)>;
+    using StockDialogKnownFn = std::function<bool(std::string_view)>;
+
+    class TriggerDepthGuard final {
+      public:
+        TriggerDepthGuard() noexcept;
+        ~TriggerDepthGuard();
+        TriggerDepthGuard(const TriggerDepthGuard&) = delete;
+        TriggerDepthGuard& operator=(const TriggerDepthGuard&) = delete;
+        bool exceeded() const noexcept { return overLimit; }
+      private:
+        bool overLimit = false;
+      };
+    static uint32_t activeTriggerDepth() noexcept;
+
+    static ModEvent makeQuestChangedEvent(const QuestRuntimeState& quest,
+                                          std::string_view newEntry = {},
+                                          std::string_view eventName = "quest.changed");
 
     void setRegistry(const ContentRegistry* reg);
     void setStateStore(ModStateStore* store) noexcept { stateStore = store; }
@@ -86,11 +103,17 @@ class RpgStoryRuntime final {
     void    markDialogKnown(std::string_view npcSymbol, std::string_view dialogId);
 
     // Declarative dialog conditions, sub-choices, and action execution.
+    static bool checkDeclarativePrerequisites(const DialogDef& dlg,
+                                              const ModStateStore& state,
+                                              std::string_view npcSymbol,
+                                              int32_t chapterOverride = 0,
+                                              const StockDialogKnownFn& stockKnown = {});
     static bool checkDialogConditions(const DialogDef& dlg,
                                       const ModStateStore& state,
                                       std::string_view npcSymbol,
                                       bool includeImportant,
-                                      int32_t chapterOverride = 0);
+                                      int32_t chapterOverride = 0,
+                                      const StockDialogKnownFn& stockKnown = {});
     static std::vector<ModDialogChoice> collectSubChoices(const DialogDef& dlg,
                                                           const ModStateStore& state);
     static std::pair<std::string_view, std::string_view> splitDialogAndChoice(std::string_view externalTail);
@@ -130,7 +153,8 @@ class RpgStoryRuntime final {
                           const ChapterBannerSink& bannerSink = {},
                           const QuestChangedSink& onQuestChanged = {},
                           uint32_t depth = 0,
-                          const ChapterEnterGuard& beforeEnter = {});
+                          const ChapterEnterGuard& beforeEnter = {},
+                          const TriggerFireHook& nestedTriggerDispatch = {});
 
     // Localized string & SVM/OU lookups backed by ContentRegistry::strings().
     std::string_view resolveString(std::string_view id) const;

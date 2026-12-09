@@ -561,6 +561,9 @@ void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
     events.on("quest.changed", function(ev)
       world.transaction(function(tx)
         tx:add_flag("quest_events", 1)
+        if ev.quest_id == "story_mod:q1" and ev.section == "mission" and ev.owner_mod == "story_mod" and ev.entry ~= nil then
+          tx:set_flag("tx_quest_payload_complete", 1)
+        end
       end)
     end)
   )LUAU");
@@ -623,6 +626,7 @@ void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
   CHECK(!world.firedTriggerLog().empty() && world.firedTriggerLog().back() == "GATE_TRIGGER");
   CHECK(!world.dialogLog().empty() && world.dialogLog().back().text == "Pass, friend.");
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "quest_events") >= 1);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "tx_quest_payload_complete") == 1);
 
   // Verify dialog.exec returning handled=true suppresses declarative actions on "bribe"
   const auto erBribe = host.execDialogChoice(world, "story_mod:dlg_gate", "bribe", hero, guard, "NPC_GUARD");
@@ -918,9 +922,20 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         "nr": 6,
         "permanent": true,
         "requires_chapter_min": 2,
+        "lines": [
+          { "speaker": "npc", "text": "Fine pelts in Chapter 2.", "audio": "DIA_BOSPER_TRADE_11_00", "anim": "T_DIALOGGESTURE_01" }
+        ],
         "actions": [
           { "kind": "open_trade" }
         ]
+      },
+      {
+        "id": "m5d_overlay_mod:bosper_after_stock",
+        "npc": "VLK_413_BOSPER",
+        "title": "After stock intro",
+        "nr": 7,
+        "permanent": true,
+        "requires_known_dialogs": ["base_gothic:dia_bosper_hallo"]
       }
     ],
     "triggers": [
@@ -929,7 +944,16 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         "vob_function": "M5D_SECRET_SHRINE_TRIGGER",
         "once": true,
         "actions": [
-          { "kind": "set_flag", "target": "shrine_blessed", "value": 1 }
+          { "kind": "set_flag", "target": "shrine_blessed", "value": 1 },
+          { "kind": "trigger",  "target": "M5D_NESTED_TRIGGER" }
+        ]
+      },
+      {
+        "id": "m5d_overlay_mod:nested_shrine",
+        "vob_function": "M5D_NESTED_TRIGGER",
+        "once": false,
+        "actions": [
+          { "kind": "set_flag", "target": "nested_default_ran", "value": 1 }
         ]
       }
     ]
@@ -946,6 +970,13 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         "value": [
           { "id": "patched_sub", "title": "Patched stock sub-choice", "nr": 7 }
         ]
+      },
+      {
+        "domain": "dialogs",
+        "target": "base_gothic:dia_bosper_exit",
+        "op": "set",
+        "field": "requires_flags",
+        "value": ["allow_bosper_exit"]
       }
     ]
   })JSON");
@@ -964,6 +995,13 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
       return {
         { id = "ask_reward", title = "What is the reward?", nr = 2 }
       }
+    end)
+
+    hooks.register("trigger.fire", "M5D_NESTED_TRIGGER", function(ctx)
+      world.transaction(function(tx)
+        tx:set_flag("nested_hook_intercepted", 1)
+      end)
+      return { handled = true }
     end)
   )LUAU");
 
@@ -1063,6 +1101,29 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         };
       CHECK(hasCh2Choice(choices) == choices.end());
       if(auto* gs = session->script()) {
+        // Verify Pass 2 requires_flags on stock dialog base_gothic:dia_bosper_exit gates availability
+        auto hasStockExit = [&](const std::vector<DlgChoice>& list) {
+          return std::find_if(list.begin(), list.end(), [&](const DlgChoice& c) {
+            return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
+            }) != list.end();
+          };
+        CHECK(!hasStockExit(choices));
+        modkit::RpgStoryRuntime::setFlag(host.stateStore(), "allow_bosper_exit", 1);
+        auto normAfter = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
+        CHECK(hasStockExit(normAfter));
+
+        // Verify stock dialog knowledge (dlgKnownInfos) unlocks mod dialog requiring base_gothic:dia_bosper_hallo
+        auto hasAfterStock = [&](const std::vector<DlgChoice>& list) {
+          return std::find_if(list.begin(), list.end(), [](const DlgChoice& c) {
+            return c.external == "modkit:m5d_overlay_mod:bosper_after_stock";
+            }) != list.end();
+          };
+        CHECK(!hasAfterStock(normAfter));
+        CHECK(gs->markNpcInfoKnown(*hero, "DIA_BOSPER_HALLO"));
+        CHECK(gs->hasKnownDialog("base_gothic:dia_bosper_hallo"));
+        auto afterKnownChoices = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
+        CHECK(hasAfterStock(afterKnownChoices));
+
         gs->setGlobalIntSymbol("KAPITEL", 2);
         auto ch2Choices = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
         auto ch2It = hasCh2Choice(ch2Choices);
@@ -1070,6 +1131,7 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         if(ch2It != ch2Choices.end()) {
           const auto trRes = session->dialogExec(*ch2It, *hero, *bosper);
           CHECK(trRes.openTrade);
+          CHECK(bosper->haveOutput()); // audio & anim queued on speaker AI queue
           }
 
         // 2c. Verify Pass 2 declarative sub-choices patched onto a stock dialog are collected by updateDialog
@@ -1091,9 +1153,13 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_final_status_success") == 1);
         }
 
-      // 3. Fire mod-added once world trigger twice on live GameScript: 2nd ineligible call must be a no-op (no throw)
+      // 3. Fire mod-added once world trigger twice on live GameScript:
+      //    1st call fires nested M5D_NESTED_TRIGGER through trigger.fire hook boundary (suppressing default);
+      //    2nd ineligible call must be a no-op (no throw)
       rules->invokeWorldTrigger("M5D_SECRET_SHRINE_TRIGGER");
       CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "shrine_blessed") == 1);
+      CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "nested_hook_intercepted") == 1);
+      CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "nested_default_ran") == 0);
       rules->invokeWorldTrigger("M5D_SECRET_SHRINE_TRIGGER");
 
       // 4. Advance one simulation tick and save v59 snapshot

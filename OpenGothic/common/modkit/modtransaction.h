@@ -203,6 +203,9 @@ class IWorldAdapter {
     virtual std::optional<int32_t> currentChapter() const {
       return std::nullopt;
       }
+    virtual bool                 knowsStockDialog(std::string_view dialogId) const {
+      (void)dialogId; return false;
+      }
     virtual void                 onChapterChanged(int32_t chapter, const ChapterDef* def) {
       (void)chapter; (void)def;
       }
