@@ -215,6 +215,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     bool         hasKnownDialog(std::string_view dialogId) const override;
     modkit::IScriptSymbolBridge& scriptBridge() { return symbolBridge; }
     bool         openModDocument(const modkit::DocumentOpenSpec& spec);
+    bool         openModDocument(Npc&, const modkit::DocumentOpenSpec& spec) override { return openModDocument(spec); }
 
     const World& world() const;
     World&       world();

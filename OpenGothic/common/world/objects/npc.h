@@ -193,6 +193,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool       hasStatusEffects() const noexcept { return hasStatusEffectsFlag; }
     void       setHasStatusEffects(bool hasAny) noexcept { hasStatusEffectsFlag = hasAny; }
+    bool       isFleeing() const noexcept { return go2.flag == GT_Flee || statusFleeActive; }
     bool       isPlayer() const;
     void       setWalkMode(WalkBit m);
     WalkBit    walkMode() const;
@@ -1345,6 +1346,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           inActiveRagdolls = false;
     bool                           inActiveMeleeWindows = false;
     bool                           hasStatusEffectsFlag = false;
+    bool                           statusFleeActive     = false;
     int32_t                        npcCellKeyX = 0, npcCellKeyZ = 0;
     Tempest::Vec3                  npcCellPosition{};
     std::optional<NpcSimTier>      npcCellTierOverride;

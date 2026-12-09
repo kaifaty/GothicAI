@@ -236,16 +236,22 @@ bool GameScript::hasPatchedTradeFunction(std::string_view upperFn) const {
   }
 
 std::string GameScript::resolveOutputAudioCue(std::string_view outputname) const {
-  if(!patchedOuKeys.empty()) {
+  if(!patchedOuKeys.empty() || !removedOuKeys.empty()) {
     std::string upper;
     upper.reserve(outputname.size());
     for(char c : outputname)
       upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(removedOuKeys.contains(upper))
+      return {};
     if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
-      if(const auto* entry = owner.contentRegistry().findString(it->second); entry != nullptr && !entry->audio.empty()) {
-        if(entry->audio.find('.') != std::string::npos)
-          return entry->audio;
-        return entry->audio + ".WAV";
+      if(const auto* entry = owner.contentRegistry().findString(it->second)) {
+        if(entry->disabled)
+          return {};
+        if(!entry->audio.empty()) {
+          if(entry->audio.find('.') != std::string::npos)
+            return entry->audio;
+          return entry->audio + ".WAV";
+          }
         }
       }
     }

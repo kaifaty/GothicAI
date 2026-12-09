@@ -101,6 +101,10 @@ void WorldObjects::syncModBindings() {
         }
       if(!def.sfx.empty())
         target->emitSoundEffect(def.sfx, 2500.f, true);
+      if((def.controlFlagBit & StatusControlFlag::Flee) != 0u &&
+         !target->isPlayer() && !target->isDead() && source != nullptr && source != target) {
+        target->setTarget(source);
+        }
       } else {
       if(!def.vfx.empty()) {
         if(auto* gs = GameServices::tryInst()) {

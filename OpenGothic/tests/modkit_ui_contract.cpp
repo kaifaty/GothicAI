@@ -2060,7 +2060,13 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
   "id": "codex_r2_mod",
   "version": "1.0.0",
   "sdk_api": "^2.0",
+  "data": ["data/localization.json"],
   "patches": ["patches/r2_root_controls.json"]
+})");
+    writeTextFile(modsDir / "codex_r2_mod" / "data" / "localization.json", R"({
+  "strings": [
+    {"id": "codex_r2_mod:custom_loc_title", "category": "ui", "text": {"default": "Custom Loc Title"}}
+  ]
 })");
     writeTextFile(modsDir / "codex_r2_mod" / "patches" / "r2_root_controls.json", R"({
   "patches": [{
@@ -2080,7 +2086,27 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
         {"id": "r2_choice", "kind": "choicebox", "label": "Root Mode",
          "options": ["OptA", "OptB", "OptC"], "choice_text": "OptA|OptB|OptC",
          "on_change": "GAME", "on_chg_action": "animatedWindows",
-         "rect": {"x": 100, "y": 230, "w": 400, "h": 40, "coord_mode": "logical_px"}}
+         "rect": {"x": 100, "y": 230, "w": 400, "h": 40, "coord_mode": "logical_px"}},
+        {"id": "debt_slider_range", "kind": "slider", "label": "Range Slider",
+         "min_val": 10.0, "max_val": 100.0, "step": 15.0,
+         "on_change": "MOD_DEBT", "on_chg_action": "rangeVal",
+         "rect": {"x": 100, "y": 290, "w": 400, "h": 48, "coord_mode": "logical_px"}},
+        {"id": "debt_choice_opts", "kind": "choicebox", "label": "Opts Only",
+         "options": [{"id": "a", "label": "Alpha"}, {"id": "b", "label": "Beta"}, {"id": "c", "label": "Gamma"}],
+         "on_change": "MOD_DEBT", "on_chg_action": "choiceVal",
+         "rect": {"x": 100, "y": 350, "w": 400, "h": 40, "coord_mode": "logical_px"}},
+        {"id": "debt_auto_btn1", "kind": "button", "label": "Auto First", "action": "BACK"},
+        {"id": "debt_auto_btn2", "kind": "button", "label": "Auto Second", "action": "BACK"}
+      ]
+    }
+  },
+  {
+    "domain": "ui_screens",
+    "target": "gothic:document",
+    "op": "merge",
+    "set": {
+      "root": [
+        {"id": "doc_view", "kind": "document_view", "visible_when": "false"}
       ]
     }
   }]
@@ -2120,12 +2146,17 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
       CHECK(snd != nullptr && snd->onChange == "SOUND" && snd->onChgAction == "soundVolume");
       }
 
+    // #2124 item 5: initFrontendUi() loads strings from non-strings.json data files (data/localization.json).
+    CHECK(gothic.uiRegistry().findStringText("codex_r2_mod:custom_loc_title", "default") == "Custom Loc Title");
+
     // Root-level LogicalPx Slider / Toggle / ChoiceBox must sync live Settings / Item::value before painting.
     Settings::setF("SOUND", "soundVolume", 0.25f);
+    Settings::setF("MOD_DEBT", "rangeVal", 10.f);
+    Settings::setI("MOD_DEBT", "choiceVal", 0);
     SystemScreens::State st;
     st.screenId = "MENU_PAUSE";
     SystemScreens::initItems(st);
-    CHECK(st.items.size() == 3u);
+    CHECK(st.items.size() == 7u);
 
     auto setRootValue = [&](std::string_view id, int32_t val) {
       for(auto& it : st.items) {
@@ -2172,7 +2203,63 @@ void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
     CHECK(repaintAndFind("r2_toggle", hit) && !hit.checked);
     CHECK(repaintAndFind("r2_choice", hit) && hit.numVal == 1.f && hit.textVal == "OptB");
 
-    std::cout << "PASS (j-standalone): options.json soundVolume & root-level LogicalPx Slider/Toggle/ChoiceBox sync\n";
+    // #2124 item 1: Custom range slider [10..100] step 15 via keyboard Left/Right.
+    auto selectById = [&](std::string_view id) {
+      for(size_t i = 0; i < st.items.size(); ++i) {
+        if(st.items[i].name == id) {
+          st.curItem = uint32_t(i);
+          return true;
+          }
+        }
+      return false;
+      };
+    CHECK(selectById("debt_slider_range"));
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
+    CHECK(std::fabs(Settings::getF("MOD_DEBT", "rangeVal") - 25.f) < 0.01f);
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Left, KeyCodec::Escape, nullptr);
+    CHECK(std::fabs(Settings::getF("MOD_DEBT", "rangeVal") - 10.f) < 0.01f);
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Left, KeyCodec::Escape, nullptr);
+    CHECK(std::fabs(Settings::getF("MOD_DEBT", "rangeVal") - 10.f) < 0.01f);
+
+    // #2124 item 2: Options-only ChoiceBox (no '#'/'|' in text) via keyboard Left/Right.
+    CHECK(selectById("debt_choice_opts"));
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
+    CHECK(Settings::getI("MOD_DEBT", "choiceVal") == 1);
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
+    CHECK(Settings::getI("MOD_DEBT", "choiceVal") == 2);
+    SystemScreens::onKeyboard(st, root, keyCodec, KeyCodec::Right, KeyCodec::Escape, nullptr);
+    CHECK(Settings::getI("MOD_DEBT", "choiceVal") == 2);
+
+    // #2124 item 4: Consecutive CoordMode::Auto root nodes stack vertically without overlapping.
+    ModUiRenderer::ControlHit auto1{}, auto2{};
+    CHECK(repaintAndFind("debt_auto_btn1", auto1));
+    CHECK(repaintAndFind("debt_auto_btn2", auto2));
+    CHECK(auto2.y >= auto1.y + auto1.h);
+
+    // #2124 item 3: DocumentMenu suppresses legacy page rendering when DocumentView has visible_when="false".
+    {
+      struct PaintableDocMenu final : DocumentMenu {
+        explicit PaintableDocMenu(const KeyCodec& k) : DocumentMenu(k) {}
+        void paintNow(Tempest::PaintEvent& e) { paintEvent(e); }
+        };
+      PaintableDocMenu docMenu(keyCodec);
+      docMenu.resize(1280, 720);
+      DocumentMenu::Show docShow;
+      docShow.img = "BAR_MISC.TGA";
+      DocumentMenu::Page pg;
+      pg.img = "BAR_MISC.TGA";
+      pg.text = "Hidden legacy page";
+      docShow.pages.push_back(std::move(pg));
+      docMenu.show(docShow);
+      CountingPaintDevice docCpd;
+      {
+        Tempest::PaintEvent pe(docCpd, ta, 1280, 720);
+        docMenu.paintNow(pe);
+      }
+      CHECK(docCpd.pointsAdded == 0u);
+    }
+
+    std::cout << "PASS (j-standalone): options.json soundVolume, root-level controls, and #2124 UI debt regressions\n";
     return;
     }
 

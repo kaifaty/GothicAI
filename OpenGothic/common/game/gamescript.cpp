@@ -1560,6 +1560,12 @@ uint32_t GameScript::messageTime(std::string_view id) const {
   if(auto& fn = Gothic::inst().externalMessageFn; fn && fn(id,ext,extTime))
     return extTime;
 
+  if(hasPatchedOutputUnit(id)) {
+    const std::string patchedCue = resolveOutputAudioCue(id);
+    if(patchedCue.empty())
+      return 0;
+    }
+
   static std::string tmp;
   tmp.assign(id);
 
@@ -1568,6 +1574,10 @@ uint32_t GameScript::messageTime(std::string_view id) const {
     return time;
 
   const std::string audioCue = resolveOutputAudioCue(id);
+  if(audioCue.empty()) {
+    time = 0;
+    return 0;
+    }
   auto s = Resources::loadSoundBuffer(audioCue);
   if(s.timeLength()>0) {
     time = uint32_t(s.timeLength());

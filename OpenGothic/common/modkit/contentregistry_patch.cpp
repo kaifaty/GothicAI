@@ -271,7 +271,16 @@ bool patchStringVectorPath(std::vector<std::string>& vec, const std::vector<Path
       std::string target;
       if(!expectString(val, target, fullPath, error))
         return false;
-      vec.erase(std::remove(vec.begin(), vec.end(), target), vec.end());
+      const std::string alias = ContentRegistry::canonicalAliasId(target);
+      vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const std::string& elem) {
+        if(elem == target)
+          return true;
+        if(!alias.empty() && elem == alias)
+          return true;
+        if(!elem.empty() && ContentRegistry::canonicalAliasId(elem) == target)
+          return true;
+        return false;
+        }), vec.end());
       return true;
       }
     return parseStringVector(val, vec, fullPath, error);
