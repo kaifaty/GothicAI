@@ -806,7 +806,7 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
 
 bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModStateStore& state,
                     std::vector<ModEvent>& outEvents, std::vector<ItemUid>& outGivenUids,
-                    std::string& error) const {
+                    std::string& error, const StoryHooks& storyHooks) const {
   if(!validate(world, registry, state, error))
     return false;
 
@@ -1075,11 +1075,22 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         RpgStoryRuntime::addFlag(state, op.strA, op.intA);
         break;
       case OpKind::SetChapter: {
-        RpgStoryRuntime::setChapter(state, op.intA);
-        world.onChapterChanged(op.intA, registry.findChapterByNumber(op.intA));
-        outEvents.push_back(ModEvent{"modkit:chapter_changed", {
-          {"chapter", int64_t(op.intA)},
-          }});
+        bool advanced = false;
+        if(storyHooks.advanceChapter) {
+          advanced = storyHooks.advanceChapter(op.intA);
+          } else {
+          const int32_t heroGuild = world.guild(world.heroId());
+          advanced = RpgStoryRuntime::advanceChapterInStore(
+            &registry, state, op.intA, heroGuild, world,
+            [&](const ChapterBanner& b) {
+              world.onChapterChanged(b.chapter, registry.findChapterByNumber(b.chapter));
+              });
+          }
+        if(advanced) {
+          outEvents.push_back(ModEvent{"modkit:chapter_changed", {
+            {"chapter", int64_t(op.intA)},
+            }});
+          }
         break;
         }
       case OpKind::MarkDialogKnown:

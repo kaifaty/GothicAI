@@ -319,10 +319,18 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
     modkit::RealWorldAdapter adapter(world());
     adapter.setSymbolBridge(&symbolBridge);
     adapter.setDocumentHandler([this](const modkit::DocumentOpenSpec& spec) { return openModDocument(spec); });
+    adapter.setChapterHandler([this](int32_t ch, const modkit::ChapterDef* def) {
+      setGlobalIntSymbol("KAPITEL", ch);
+      if(def != nullptr)
+        Gothic::inst().showChapterBanner(def->title, def->subtitle, def->image, def->sound, def->durationMs);
+      else
+        Gothic::inst().showChapterBanner("Chapter " + std::to_string(ch), "", "", "", 6000);
+      });
     const auto& reg = owner.contentRegistry();
+    const modkit::EntityId heroId = adapter.heroId();
     if(mh->hasTriggerFireHook()) {
       modkit::TriggerFireHookInput in;
-      in.hero        = adapter.heroId();
+      in.hero        = heroId;
       in.vobFunction = std::string(name);
       in.world       = std::string(world().name());
       if(const auto* t = reg.findTrigger(name))
@@ -356,7 +364,19 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
       storyRt.setRegistry(&reg);
       storyRt.setStateStore(&mh->stateStore());
       const int32_t heroGuild = world().player() ? int32_t(world().player()->guild()) : 0;
-      const bool fired = storyRt.fireWorldTrigger(
+      modkit::RpgStoryRuntime::ChapterEnterGuard beforeEnter;
+      if(mh->hasChapterEnterHook()) {
+        beforeEnter = [mh, &adapter, heroId](int32_t nextCh, int32_t guildId, const modkit::ChapterDef* cd) {
+          modkit::ChapterEnterHookInput cin;
+          cin.hero      = heroId;
+          cin.chapter   = nextCh;
+          cin.heroGuild = guildId;
+          if(cd != nullptr)
+            cin.chapterId = cd->id;
+          return !mh->evaluateChapterEnter(adapter, cin).cancel;
+          };
+        }
+      (void)storyRt.fireWorldTrigger(
         name, world().name(), adapter, heroGuild,
         [this](const modkit::ChapterBanner& b) {
           setGlobalIntSymbol("KAPITEL", b.chapter);
@@ -364,9 +384,13 @@ void GameScript::invokeWorldTrigger(std::string_view name) {
           },
         [mh, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
           mh->dispatchQuestChanged(adapter, q, entry);
-          });
-      if(fired && !storyScriptFunctionId(name).has_value())
+          },
+        0, beforeEnter);
+      if(!storyScriptFunctionId(name).has_value())
         return;
+      }
+    else if(reg.hasTriggerForFunction(name) && !storyScriptFunctionId(name).has_value()) {
+      return;
       }
     }
   const auto function = storyScriptFunctionId(name);

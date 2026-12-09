@@ -292,8 +292,11 @@ class ModHost final {
     void                 collectDialogSubChoices(IWorldAdapter& world, std::string_view dialogId,
                                                  EntityId player, EntityId npc, std::string_view npcSymbol,
                                                  std::vector<ModDialogChoice>& out);
+    bool                 advanceStoryChapter(IWorldAdapter& world, int32_t newChapter);
     bool                 execDialog(IWorldAdapter& world, std::string_view dialogId,
                                     EntityId player, EntityId npc, std::string_view npcSymbol);
+    DialogExecHookResult execDialogResult(IWorldAdapter& world, std::string_view dialogId,
+                                          EntityId player, EntityId npc, std::string_view npcSymbol);
     DialogExecHookResult execDialogChoice(IWorldAdapter& world, std::string_view dialogId,
                                           std::string_view choiceId, EntityId player, EntityId npc,
                                           std::string_view npcSymbol);
@@ -521,6 +524,7 @@ class ModHost final {
     ModRuntime*                               currentMod     = nullptr;
     TxPlan*                                   currentTx      = nullptr;
     bool                                      inReadOnlyHook       = false;
+    bool                                      inChapterEnterHook   = false;
     bool                                      savedNpcRemapPresent = false;
     std::function<void()>                     scriptsReloadedCb;
   };

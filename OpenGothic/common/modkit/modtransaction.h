@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -199,6 +200,9 @@ class IWorldAdapter {
     virtual void                 setSymbolBridge(IScriptSymbolBridge* bridge) { (void)bridge; }
 
     // M5d story/chapter/trigger/string callbacks.
+    virtual std::optional<int32_t> currentChapter() const {
+      return std::nullopt;
+      }
     virtual void                 onChapterChanged(int32_t chapter, const ChapterDef* def) {
       (void)chapter; (void)def;
       }
@@ -289,9 +293,13 @@ class TxPlan final {
     bool validate(const IWorldAdapter& world, const ContentRegistry& registry,
                   const ModStateStore& state, std::string& error) const;
 
+    struct StoryHooks final {
+      std::function<bool(int32_t)> advanceChapter;
+      };
+
     bool commit(IWorldAdapter& world, const ContentRegistry& registry, ModStateStore& state,
                 std::vector<ModEvent>& outEvents, std::vector<ItemUid>& outGivenUids,
-                std::string& error) const;
+                std::string& error, const StoryHooks& storyHooks = {}) const;
 
   private:
     enum class OpKind : uint8_t {

@@ -290,6 +290,34 @@ void testPartA1SchemasAndRuntime() {
   if(!err.empty())
     std::fprintf(stderr, "loadDataJson err: %s\n", err.c_str());
 
+  // Pass 1 ownership & duplicate checks for chapters and triggers
+  {
+    std::string badErr;
+    ChapterDef foreignCh;
+    foreignCh.id       = "demo:chapter_9";
+    foreignCh.ownerMod = "intruder";
+    foreignCh.chapter  = 9;
+    CHECK(!reg.registerChapter(foreignCh, badErr));
+
+    ChapterDef dupCh;
+    dupCh.id       = "demo:chapter_2";
+    dupCh.ownerMod = "demo";
+    dupCh.chapter  = 2;
+    CHECK(!reg.registerChapter(dupCh, badErr));
+
+    TriggerDef foreignTr;
+    foreignTr.id          = "demo:foreign_trig";
+    foreignTr.ownerMod    = "intruder";
+    foreignTr.vobFunction = "FOREIGN_FN";
+    CHECK(!reg.registerTrigger(foreignTr, badErr));
+
+    TriggerDef dupTr;
+    dupTr.id          = "demo:enter_ruin";
+    dupTr.ownerMod    = "demo";
+    dupTr.vobFunction = "ENTER_RUIN_TRIGGER";
+    CHECK(!reg.registerTrigger(dupTr, badErr));
+  }
+
   // Pass 2 patches across quests, dialogs, chapters, triggers
   std::vector<std::string> patchWarns;
   CHECK(reg.applyPatchesJson("addon", R"JSON({
@@ -322,6 +350,20 @@ void testPartA1SchemasAndRuntime() {
   CHECK(story.currentChapter() == 1);
   CHECK(story.resolveString("DIA_ELDER_01.WAV") == "Greetings, traveler.");
   CHECK(story.resolveSvm("SMALLTALK", 3) == "Fine weather today.");
+  CHECK(story.resolveSvm("$SMALLTALK", 3) == "Fine weather today.");
+
+  // Verify pre-commit chapter.enter cancellation leaves state & quests untouched
+  state.startQuest("demo:find_relic", "The Lost Relic (Patched)", QuestSection::Mission, "demo", 1);
+  bool cancelledBannerCalled = false;
+  CHECK(!story.advanceChapter(
+    2, 0, world,
+    [&](const ChapterBanner&) { cancelledBannerCalled = true; },
+    {},
+    [](int32_t, int32_t, const ChapterDef*) { return false; }));
+  CHECK(!cancelledBannerCalled);
+  CHECK(story.currentChapter() == 1);
+  CHECK(state.questStatus("demo:find_relic") == QuestStatus::Running);
+  state = ModStateStore{};
 
   const auto* intro    = reg.findDialog("demo:elder_intro");
   const auto* followup = reg.findDialog("demo:elder_followup");
@@ -431,7 +473,7 @@ void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
       }
     ],
     "chapters": [
-      { "id": "story_mod:ch2", "chapter": 2, "title": "Act II" }
+      { "id": "story_mod:ch2", "chapter": 2, "title": "Act II", "close_quests": ["story_mod:q1"] }
     ],
     "triggers": [
       { "id": "story_mod:t_gate", "vob_function": "GATE_TRIGGER", "once": false }
@@ -561,17 +603,31 @@ void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "should_fail") == 0);
   RpgStoryRuntime::setFlag(host.stateStore(), "attempt_mutation_in_ro", 0);
 
-  // Execute dynamic sub-choice "password"
+  // Verify tx:set_chapter respects chapter.enter cancellation BEFORE mutating state or closing quests
+  host.stateStore().startQuest("story_mod:q1", "Watchtower", QuestSection::Mission, "story_mod", 1);
+  RpgStoryRuntime::setFlag(host.stateStore(), "cancel_ch2", 1);
+  CHECK(!host.advanceStoryChapter(world, 2));
+  CHECK(RpgStoryRuntime::chapter(host.stateStore()) == 1);
+  CHECK(host.stateStore().questStatus("story_mod:q1") == QuestStatus::Running);
+  RpgStoryRuntime::setFlag(host.stateStore(), "cancel_ch2", 0);
+
+  // Execute dynamic sub-choice "password": tx:set_chapter(2) closes q1 via advanceChapter + runs chapter.enter
   const auto er = host.execDialogChoice(world, "story_mod:dlg_gate", "password", hero, guard, "NPC_GUARD");
   CHECK(er.handled && er.endDialog);
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "last_choice_was_pw") == 1);
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "exec_count") == 1);
   CHECK(RpgStoryRuntime::knowsDialog(host.stateStore(), "NPC_GUARD", "story_mod:dlg_gate"));
   CHECK(RpgStoryRuntime::chapter(host.stateStore()) == 2);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "ch2_entered") == 2);
   CHECK(!world.chapterChangeLog().empty() && world.chapterChangeLog().back() == 2);
   CHECK(!world.firedTriggerLog().empty() && world.firedTriggerLog().back() == "GATE_TRIGGER");
   CHECK(!world.dialogLog().empty() && world.dialogLog().back().text == "Pass, friend.");
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "quest_events") >= 1);
+
+  // Verify dialog.exec returning handled=true suppresses declarative actions on "bribe"
+  const auto erBribe = host.execDialogChoice(world, "story_mod:dlg_gate", "bribe", hero, guard, "NPC_GUARD");
+  CHECK(erBribe.handled && erBribe.endDialog);
+  CHECK(RpgStoryRuntime::flag(host.stateStore(), "bribed") == 0);
 
   // Direct evaluateChapterEnter & evaluateTriggerFire
   ChapterEnterHookInput cin{hero, 2, "story_mod:ch2", 0};
@@ -847,11 +903,23 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
             "id": "accept_hunt",
             "title": "I'll hunt them down.",
             "nr": 1,
+            "end_dialog": true,
             "actions": [
               { "kind": "quest_entry", "target": "m5d_overlay_mod:bosper_pelts", "text": "Hunting rare wolves." },
               { "kind": "set_flag",    "target": "bosper_hunting", "value": 1 }
             ]
           }
+        ]
+      },
+      {
+        "id": "m5d_overlay_mod:bosper_ch2_only",
+        "npc": "VLK_413_BOSPER",
+        "title": "Chapter 2 pelts?",
+        "nr": 6,
+        "permanent": true,
+        "requires_chapter_min": 2,
+        "actions": [
+          { "kind": "open_trade" }
         ]
       }
     ],
@@ -869,7 +937,16 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
 
   writeTextFile(modDir / "patches" / "m5d.json", R"JSON({
     "patches": [
-      { "domain": "chapters", "target": "base_gothic:chapter_2", "op": "set", "field": "subtitle", "value": "Return to the Valley (M5d)" }
+      { "domain": "chapters", "target": "base_gothic:chapter_2", "op": "set", "field": "subtitle", "value": "Return to the Valley (M5d)" },
+      {
+        "domain": "dialogs",
+        "target": "base_gothic:dia_bosper_trade",
+        "op": "set",
+        "field": "choices",
+        "value": [
+          { "id": "patched_sub", "title": "Patched stock sub-choice", "nr": 7 }
+        ]
+      }
     ]
   })JSON");
 
@@ -877,6 +954,9 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
     events.on("quest.changed", function(ev)
       world.transaction(function(tx)
         tx:add_flag("g2_quest_events", 1)
+        if ev.quest_id == "M5D_STOCK_TOPIC" and ev.entry == "Final entry" then
+          tx:set_flag("stock_final_status_success", ev.status == "success" and 1 or 0)
+        end
       end)
     end)
 
@@ -970,13 +1050,51 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         CHECK(sub.size() == 2);
         CHECK(sub[0].external == "modkit:m5d_overlay_mod:bosper_custom_dlg#accept_hunt");
         CHECK(sub[1].external == "modkit:m5d_overlay_mod:bosper_custom_dlg#ask_reward");
-        session->dialogExec(sub[0], *hero, *bosper);
+        const auto subRes = session->dialogExec(sub[0], *hero, *bosper);
+        CHECK(subRes.endDialog);
         CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bosper_hunting") == 1);
         }
 
-      // 3. Fire mod-added world trigger on live GameScript without throwing
+      // 2b. Verify G2 KAPITEL change immediately unlocks chapter-gated mod dialogs & returns openTrade
+      auto hasCh2Choice = [&](const std::vector<DlgChoice>& list) {
+        return std::find_if(list.begin(), list.end(), [](const DlgChoice& c) {
+          return c.external == "modkit:m5d_overlay_mod:bosper_ch2_only";
+          });
+        };
+      CHECK(hasCh2Choice(choices) == choices.end());
+      if(auto* gs = session->script()) {
+        gs->setGlobalIntSymbol("KAPITEL", 2);
+        auto ch2Choices = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
+        auto ch2It = hasCh2Choice(ch2Choices);
+        CHECK(ch2It != ch2Choices.end());
+        if(ch2It != ch2Choices.end()) {
+          const auto trRes = session->dialogExec(*ch2It, *hero, *bosper);
+          CHECK(trRes.openTrade);
+          }
+
+        // 2c. Verify Pass 2 declarative sub-choices patched onto a stock dialog are collected by updateDialog
+        auto stockTradeIt = std::find_if(ch2Choices.begin(), ch2Choices.end(), [&](const DlgChoice& c) {
+          return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_TRADE";
+          });
+        if(stockTradeIt != ch2Choices.end()) {
+          auto stockSub = session->updateDialog(*stockTradeIt, *hero, *bosper);
+          auto patchedIt = std::find_if(stockSub.begin(), stockSub.end(), [](const DlgChoice& c) {
+            return c.external == "modkit:base_gothic:dia_bosper_trade#patched_sub";
+            });
+          CHECK(patchedIt != stockSub.end());
+          }
+
+        // 2d. Verify log_addentry after terminal status preserves status="success" in quest.changed
+        gs->log_createtopic("M5D_STOCK_TOPIC", QuestLog::Mission);
+        gs->log_settopicstatus("M5D_STOCK_TOPIC", int(QuestLog::Status::Success));
+        gs->log_addentry("M5D_STOCK_TOPIC", "Final entry");
+        CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_final_status_success") == 1);
+        }
+
+      // 3. Fire mod-added once world trigger twice on live GameScript: 2nd ineligible call must be a no-op (no throw)
       rules->invokeWorldTrigger("M5D_SECRET_SHRINE_TRIGGER");
       CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "shrine_blessed") == 1);
+      rules->invokeWorldTrigger("M5D_SECRET_SHRINE_TRIGGER");
 
       // 4. Advance one simulation tick and save v59 snapshot
       session->tick(50);

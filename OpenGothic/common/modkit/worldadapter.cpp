@@ -634,6 +634,10 @@ bool RealWorldAdapter::transformBack(EntityId entity) {
   return true;
   }
 
+std::optional<int32_t> RealWorldAdapter::currentChapter() const {
+  return wrld.rules().storyChapterValue();
+  }
+
 void RealWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* def) {
   if(chapterHandler)
     chapterHandler(chapter, def);

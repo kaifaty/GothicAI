@@ -920,9 +920,10 @@ std::vector<GameScript::DlgChoice> Gothic::updateDialog(const GameScript::DlgCho
   return game->updateDialog(dlg,player,npc);
   }
 
-void Gothic::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+DlgExecResult Gothic::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
   if(game)
-    game->dialogExec(dlg,player,npc);
+    return game->dialogExec(dlg,player,npc);
+  return {};
   }
 
 void Gothic::openDialogPipe(Npc &player, Npc &npc, AiOuputPipe *&pipe) {
@@ -1160,6 +1161,8 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
   int effTime = time;
   if(game != nullptr && game->rules() != nullptr) {
     const int32_t curChapter = game->rules()->storyChapterValue();
+    if(game->script() != nullptr && game->modHost().hasMods())
+      modkit::RpgStoryRuntime::setChapter(game->modHost().stateStore(), curChapter);
     const auto& reg = game->contentRegistry();
     bool patchedChapter = false;
     if(const auto* cd = reg.findChapterByNumber(curChapter); cd != nullptr && !cd->disabled) {

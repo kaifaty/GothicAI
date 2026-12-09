@@ -113,6 +113,7 @@ class RealWorldAdapter final : public IWorldAdapter {
     IScriptSymbolBridge* symbolBridge() const override { return symBridge; }
     void             setSymbolBridge(IScriptSymbolBridge* bridge) override { symBridge = bridge; }
 
+    std::optional<int32_t> currentChapter() const override;
     void             onChapterChanged(int32_t chapter, const ChapterDef* def) override;
     bool             fireTrigger(std::string_view triggerFn) override;
     std::string_view resolveString(std::string_view id) const override;

@@ -188,6 +188,7 @@ class ContentRegistry final {
     const ChapterDef* findChapterByNumber(int32_t chapter) const;
     const TriggerDef* findTrigger(std::string_view canonicalId) const;
     std::vector<const TriggerDef*> triggersForFunction(std::string_view vobFunction) const;
+    bool              hasTriggerForFunction(std::string_view vobFunction) const;
     std::vector<const DialogDef*> dialogsForNpc(std::string_view npcSymbol) const;
 
     // SDK v2.0 read-only lookups.

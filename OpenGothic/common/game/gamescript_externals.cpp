@@ -843,7 +843,12 @@ void GameScript::log_settopicstatus(std::string_view topicName, int status) {
       modkit::QuestRuntimeState qs;
       qs.id     = std::string(topicName);
       qs.title  = std::string(topicName);
-      qs.status = modkit::QuestStatus(status);
+      if(const auto* q = quests.findQuest(topicName)) {
+        qs.section = (q->section == QuestLog::Note) ? modkit::QuestSection::Note : modkit::QuestSection::Mission;
+        qs.status  = modkit::QuestStatus(uint8_t(q->status));
+        } else {
+        qs.status = modkit::QuestStatus(status);
+        }
       mh->dispatchQuestChanged(adapter, qs, {});
       }
     }
@@ -857,7 +862,12 @@ void GameScript::log_addentry(std::string_view topicName, std::string_view entry
     modkit::QuestRuntimeState qs;
     qs.id     = std::string(topicName);
     qs.title  = std::string(topicName);
-    qs.status = modkit::QuestStatus::Running;
+    if(const auto* q = quests.findQuest(topicName)) {
+      qs.section = (q->section == QuestLog::Note) ? modkit::QuestSection::Note : modkit::QuestSection::Mission;
+      qs.status  = modkit::QuestStatus(uint8_t(q->status));
+      } else {
+      qs.status = modkit::QuestStatus::Running;
+      }
     mh->dispatchQuestChanged(adapter, qs, entry);
     }
   }

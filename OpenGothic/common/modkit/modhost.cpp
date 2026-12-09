@@ -718,8 +718,12 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     auto* savedWorld = host->currentWorld;
     auto* savedMod   = host->currentMod;
     host->watchdog.disarm(s);
+    TxPlan::StoryHooks storyHooks;
+    storyHooks.advanceChapter = [host, savedWorld](int32_t nextCh) {
+      return host->advanceStoryChapter(*savedWorld, nextCh);
+      };
     const bool ok = plan.commit(*savedWorld, *host->activeRegistry, host->state,
-                                queuedEvents, givenUids, txErr);
+                                queuedEvents, givenUids, txErr, storyHooks);
     if(ok) {
       const auto xpEnts = plan.xpTargets();
       for(const auto& ev : queuedEvents)

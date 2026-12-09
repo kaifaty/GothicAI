@@ -136,13 +136,24 @@ bool ContentRegistry::registerChapter(ChapterDef def, std::string& error) {
     error = "Invalid canonical chapter ID '" + def.id + "'";
     return false;
     }
+  const auto ns = namespaceOf(def.id);
+  if(!def.ownerMod.empty() && ns != def.ownerMod) {
+    error = "Mod '" + def.ownerMod + "' cannot declare chapter '" + def.id + "' in foreign namespace";
+    return false;
+    }
+  const auto alias = canonicalAliasId(def.id);
+  if(chaptersById.find(def.id) != chaptersById.end() ||
+     (!alias.empty() && chaptersById.find(alias) != chaptersById.end())) {
+    error = "Duplicate chapter ID: " + def.id;
+    return false;
+    }
   if(def.chapter < 1) {
     error = "Chapter '" + def.id + "' must have chapter >= 1";
     return false;
     }
   if(def.ownerMod.empty())
-    def.ownerMod = std::string(namespaceOf(def.id));
-  chaptersById[def.id] = std::move(def);
+    def.ownerMod = std::string(ns);
+  chaptersById.emplace(def.id, std::move(def));
   return true;
   }
 
@@ -155,13 +166,24 @@ bool ContentRegistry::registerTrigger(TriggerDef def, std::string& error) {
     error = "Invalid canonical trigger ID '" + def.id + "'";
     return false;
     }
+  const auto ns = namespaceOf(def.id);
+  if(!def.ownerMod.empty() && ns != def.ownerMod) {
+    error = "Mod '" + def.ownerMod + "' cannot declare trigger '" + def.id + "' in foreign namespace";
+    return false;
+    }
+  const auto alias = canonicalAliasId(def.id);
+  if(triggersById.find(def.id) != triggersById.end() ||
+     (!alias.empty() && triggersById.find(alias) != triggersById.end())) {
+    error = "Duplicate trigger ID: " + def.id;
+    return false;
+    }
   if(def.ownerMod.empty())
-    def.ownerMod = std::string(namespaceOf(def.id));
+    def.ownerMod = std::string(ns);
   if(!def.vobFunction.empty())
     def.vobFunction = upperAscii(def.vobFunction);
   if(!def.world.empty())
     def.world = upperAscii(def.world);
-  triggersById[def.id] = std::move(def);
+  triggersById.emplace(def.id, std::move(def));
   return true;
   }
 
@@ -208,6 +230,17 @@ std::vector<const TriggerDef*> ContentRegistry::triggersForFunction(std::string_
       out.push_back(&trig);
     }
   return out;
+  }
+
+bool ContentRegistry::hasTriggerForFunction(std::string_view vobFunction) const {
+  if(vobFunction.empty())
+    return false;
+  const std::string upper = upperAscii(vobFunction);
+  for(const auto& [id, trig] : triggersById) {
+    if(trig.vobFunction == upper || id == vobFunction || canonicalAliasId(id) == vobFunction)
+      return true;
+    }
+  return false;
   }
 
 bool ContentRegistry::loadStoryJson(const std::string& modId, std::string_view jsonText, std::string& error) {

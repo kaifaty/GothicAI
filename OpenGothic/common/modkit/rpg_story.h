@@ -43,6 +43,7 @@ class RpgStoryRuntime final {
     static constexpr uint32_t         MaxTriggerDepth  = 8u;
 
     using ChapterBannerSink  = std::function<void(const ChapterBanner&)>;
+    using ChapterEnterGuard  = std::function<bool(int32_t, int32_t, const ChapterDef*)>;
     using QuestChangedSink   = std::function<void(const QuestRuntimeState&, std::string_view)>;
     using ChapterAdvanceHook = std::function<void(int32_t)>;
     using TriggerFireHook    = std::function<void(std::string_view)>;
@@ -88,7 +89,8 @@ class RpgStoryRuntime final {
     static bool checkDialogConditions(const DialogDef& dlg,
                                       const ModStateStore& state,
                                       std::string_view npcSymbol,
-                                      bool includeImportant);
+                                      bool includeImportant,
+                                      int32_t chapterOverride = 0);
     static std::vector<ModDialogChoice> collectSubChoices(const DialogDef& dlg,
                                                           const ModStateStore& state);
     static std::pair<std::string_view, std::string_view> splitDialogAndChoice(std::string_view externalTail);
@@ -104,11 +106,22 @@ class RpgStoryRuntime final {
                                             const TriggerFireHook& onTriggerFire = {},
                                             const QuestChangedSink& onQuestChanged = {});
 
+    static bool advanceChapterInStore(const ContentRegistry* registry,
+                                      ModStateStore& state,
+                                      int32_t newChapter,
+                                      int32_t heroGuild,
+                                      IWorldAdapter& world,
+                                      const ChapterBannerSink& bannerSink = {},
+                                      const QuestChangedSink& onQuestChanged = {},
+                                      const ChapterEnterGuard& beforeEnter = {},
+                                      const std::function<void(const QuestRuntimeState&)>& localQuestSync = {});
+
     bool advanceChapter(int32_t newChapter,
                         int32_t heroGuild,
                         IWorldAdapter& world,
                         const ChapterBannerSink& bannerSink = {},
-                        const QuestChangedSink& onQuestChanged = {});
+                        const QuestChangedSink& onQuestChanged = {},
+                        const ChapterEnterGuard& beforeEnter = {});
 
     bool fireWorldTrigger(std::string_view fnName,
                           std::string_view currentWorld,
@@ -116,7 +129,8 @@ class RpgStoryRuntime final {
                           int32_t heroGuild = 0,
                           const ChapterBannerSink& bannerSink = {},
                           const QuestChangedSink& onQuestChanged = {},
-                          uint32_t depth = 0);
+                          uint32_t depth = 0,
+                          const ChapterEnterGuard& beforeEnter = {});
 
     // Localized string & SVM/OU lookups backed by ContentRegistry::strings().
     std::string_view resolveString(std::string_view id) const;

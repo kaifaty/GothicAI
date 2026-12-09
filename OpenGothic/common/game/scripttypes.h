@@ -52,6 +52,11 @@ struct DlgChoice final {
   std::string      external;  // a dialog made at runtime (ai_bridge): its id; handle and scriptFn are empty
   };
 
+struct DlgExecResult final {
+  bool             openTrade  = false;
+  bool             endDialog  = false;
+  };
+
 struct PerDist {
   PerDist() {
     for(auto& i:range)

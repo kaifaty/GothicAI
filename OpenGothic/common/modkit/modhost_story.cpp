@@ -43,7 +43,12 @@ void ModHost::bindStoryQueryGlobals(ModRuntime& mod, lua_State* L) {
 
   addQueryFn("chapter", [](lua_State* ls) -> int {
     auto* r = runtimeFromUpvalue(ls);
-    lua_pushinteger(ls, RpgStoryRuntime::chapter(r->host->state));
+    int32_t ch = RpgStoryRuntime::chapter(r->host->state);
+    if(r->host->currentWorld != nullptr) {
+      if(const auto liveCh = r->host->currentWorld->currentChapter(); liveCh.has_value())
+        ch = *liveCh;
+      }
+    lua_pushinteger(ls, ch);
     return 1;
     });
 
@@ -508,13 +513,14 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
     return;
 
   const EntityId playerId = world.heroId();
+  const int32_t curChapter = world.currentChapter().value_or(RpgStoryRuntime::chapter(state));
   std::unordered_set<std::string_view> seen;
   for(const auto* dlg : dialogs) {
     if(dlg == nullptr || !seen.insert(dlg->id).second)
       continue;
     if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
       continue;
-    if(!RpgStoryRuntime::checkDialogConditions(*dlg, state, npcSymbol, important))
+    if(!RpgStoryRuntime::checkDialogConditions(*dlg, state, npcSymbol, important, curChapter))
       continue;
 
     if(hasDialogCanShowHook()) {
@@ -570,11 +576,47 @@ void ModHost::collectDialogSubChoices(IWorldAdapter& world, std::string_view dia
     });
   }
 
+bool ModHost::advanceStoryChapter(IWorldAdapter& world, int32_t newChapter) {
+  if(newChapter < 1)
+    return false;
+  const EntityId heroId = world.heroId();
+  const int32_t heroGuild = world.guild(heroId);
+
+  RpgStoryRuntime::ChapterEnterGuard beforeEnter;
+  if(hasChapterEnterHook() && !inChapterEnterHook) {
+    beforeEnter = [this, &world, heroId](int32_t nextCh, int32_t guildId, const ChapterDef* cd) {
+      ScopeValue<bool> reentrancyGuard(inChapterEnterHook, true);
+      ChapterEnterHookInput cin;
+      cin.hero      = heroId;
+      cin.chapter   = nextCh;
+      cin.heroGuild = guildId;
+      if(cd != nullptr)
+        cin.chapterId = cd->id;
+      const auto chr = evaluateChapterEnter(world, cin);
+      return !chr.cancel;
+      };
+    }
+
+  auto bannerSink = [this, &world](const ChapterBanner& b) {
+    world.onChapterChanged(b.chapter, activeRegistry ? activeRegistry->findChapterByNumber(b.chapter) : nullptr);
+    };
+  auto onQuestChanged = [this, &world](const QuestRuntimeState& q, std::string_view entry) {
+    dispatchQuestChanged(world, q, entry);
+    };
+
+  return RpgStoryRuntime::advanceChapterInStore(
+    activeRegistry, state, newChapter, heroGuild, world, bannerSink, onQuestChanged, beforeEnter);
+  }
+
 bool ModHost::execDialog(IWorldAdapter& world, std::string_view dialogId,
                          EntityId player, EntityId npc, std::string_view npcSymbol) {
+  return execDialogResult(world, dialogId, player, npc, npcSymbol).handled;
+  }
+
+DialogExecHookResult ModHost::execDialogResult(IWorldAdapter& world, std::string_view dialogId,
+                                               EntityId player, EntityId npc, std::string_view npcSymbol) {
   const auto [baseId, choiceId] = RpgStoryRuntime::splitDialogAndChoice(dialogId);
-  const auto res = execDialogChoice(world, baseId, choiceId, player, npc, npcSymbol);
-  return res.handled;
+  return execDialogChoice(world, baseId, choiceId, player, npc, npcSymbol);
   }
 
 DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string_view dialogId,
@@ -588,50 +630,8 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
     return out;
 
   out.handled = true;
-  auto onChapterAdvance = [&](int32_t nextCh) {
-    RpgStoryRuntime::setChapter(state, nextCh);
-    world.onChapterChanged(nextCh, activeRegistry->findChapterByNumber(nextCh));
-    };
-  auto onTriggerFire = [&](std::string_view trigFn) {
-    world.fireTrigger(trigFn);
-    };
-  auto onQuestChanged = [&](const QuestRuntimeState& q, std::string_view entry) {
-    dispatchQuestChanged(world, q, entry);
-    };
 
-  if(choiceId.empty()) {
-    if(!dlg->permanent)
-      RpgStoryRuntime::markDialogKnown(state, npcSymbol, dlg->id, dlg->ownerMod);
-    if(!dlg->lines.empty())
-      world.playDialogLines(player, npc, dlg->lines);
-    if(!dlg->actions.empty()) {
-      const auto ar = RpgStoryRuntime::executeActions(
-        dlg->actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
-        onChapterAdvance, onTriggerFire, onQuestChanged);
-      out.openTrade |= ar.openTrade;
-      out.endDialog |= ar.endDialog;
-      }
-    if(dlg->trade)
-      out.openTrade = true;
-    } else {
-    for(const auto& ch : dlg->choices) {
-      if(ch.id != choiceId)
-        continue;
-      if(!ch.lines.empty())
-        world.playDialogLines(player, npc, ch.lines);
-      if(!ch.actions.empty()) {
-        const auto ar = RpgStoryRuntime::executeActions(
-          ch.actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
-          onChapterAdvance, onTriggerFire, onQuestChanged);
-        out.openTrade |= ar.openTrade;
-        out.endDialog |= ar.endDialog;
-        }
-      if(ch.endDialog)
-        out.endDialog = true;
-      break;
-      }
-    }
-
+  bool hookHandled = false;
   if(hasDialogExecHook()) {
     DialogExecHookInput in;
     in.player    = player;
@@ -642,6 +642,52 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
     const auto hr = evaluateDialogExec(world, in);
     out.openTrade |= hr.openTrade;
     out.endDialog |= hr.endDialog;
+    hookHandled    = hr.handled;
+    }
+
+  if(!hookHandled) {
+    auto onChapterAdvance = [&](int32_t nextCh) {
+      advanceStoryChapter(world, nextCh);
+      };
+    auto onTriggerFire = [&](std::string_view trigFn) {
+      world.fireTrigger(trigFn);
+      };
+    auto onQuestChanged = [&](const QuestRuntimeState& q, std::string_view entry) {
+      dispatchQuestChanged(world, q, entry);
+      };
+
+    if(choiceId.empty()) {
+      if(!dlg->permanent)
+        RpgStoryRuntime::markDialogKnown(state, npcSymbol, dlg->id, dlg->ownerMod);
+      if(!dlg->lines.empty())
+        world.playDialogLines(player, npc, dlg->lines);
+      if(!dlg->actions.empty()) {
+        const auto ar = RpgStoryRuntime::executeActions(
+          dlg->actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
+          onChapterAdvance, onTriggerFire, onQuestChanged);
+        out.openTrade |= ar.openTrade;
+        out.endDialog |= ar.endDialog;
+        }
+      if(dlg->trade)
+        out.openTrade = true;
+      } else {
+      for(const auto& ch : dlg->choices) {
+        if(ch.id != choiceId)
+          continue;
+        if(!ch.lines.empty())
+          world.playDialogLines(player, npc, ch.lines);
+        if(!ch.actions.empty()) {
+          const auto ar = RpgStoryRuntime::executeActions(
+            ch.actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
+            onChapterAdvance, onTriggerFire, onQuestChanged);
+          out.openTrade |= ar.openTrade;
+          out.endDialog |= ar.endDialog;
+          }
+        if(ch.endDialog)
+          out.endDialog = true;
+        break;
+        }
+      }
     }
 
   ModEvent ev;

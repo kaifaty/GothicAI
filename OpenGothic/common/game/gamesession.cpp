@@ -408,6 +408,8 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     if(!fin.setEntry("game/bennet"))
       throw std::runtime_error("Missing Bennet progression in save");
     vm->loadBennetProgress(fin);
+    if(modRuntime.hasMods())
+      modkit::RpgStoryRuntime::setChapter(modRuntime.stateStore(), vm->storyChapterValue());
     }
 
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
@@ -592,25 +594,27 @@ void GameSession::initMods() {
           return;
         }
       const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
+      modkit::RpgStoryRuntime::ChapterEnterGuard beforeEnter;
+      if(modRuntime.hasChapterEnterHook()) {
+        beforeEnter = [this, &adapter, heroId](int32_t nextCh, int32_t guildId, const modkit::ChapterDef* cd) {
+          modkit::ChapterEnterHookInput cin;
+          cin.hero      = heroId;
+          cin.chapter   = nextCh;
+          cin.heroGuild = guildId;
+          if(cd != nullptr)
+            cin.chapterId = cd->id;
+          return !modRuntime.evaluateChapterEnter(adapter, cin).cancel;
+          };
+        }
       mr->story().fireWorldTrigger(
         fnName, wrld->name(), adapter, heroGuild,
-        [this, &adapter, heroId, heroGuild](const modkit::ChapterBanner& b) {
-          if(modRuntime.hasChapterEnterHook()) {
-            modkit::ChapterEnterHookInput cin;
-            cin.hero      = heroId;
-            cin.chapter   = b.chapter;
-            cin.heroGuild = heroGuild;
-            if(const auto* cd = modRegistry.findChapterByNumber(b.chapter))
-              cin.chapterId = cd->id;
-            const auto chr = modRuntime.evaluateChapterEnter(adapter, cin);
-            if(chr.cancel)
-              return;
-            }
+        [](const modkit::ChapterBanner& b) {
           Gothic::inst().showChapterBanner(b.title, b.subtitle, b.image, b.sound, b.durationMs);
           },
         [this, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
           modRuntime.dispatchQuestChanged(adapter, q, entry);
-          });
+          },
+        0, beforeEnter);
       });
     mr->setDocumentSink([this](Npc&, const modkit::DocumentOpenSpec& spec) {
       if(vm != nullptr)
@@ -1033,23 +1037,26 @@ std::vector<GameScript::DlgChoice> GameSession::updateDialog(const GameScript::D
   return vm->updateDialog(dlg,player,npc);
   }
 
-void GameSession::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+DlgExecResult GameSession::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
   if(!vm) {
+    DlgExecResult out;
     if(wrld != nullptr && dlg.handle == nullptr) {
       if(&player != &npc)
         player.stopAnim("");
       if(dlg.external.rfind("modkit:", 0) == 0) {
         modkit::RealWorldAdapter adapter(*wrld);
         wireModAdapter(adapter, vm, wrld.get());
-        modRuntime.execDialog(adapter, std::string_view(dlg.external).substr(7),
-                              player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
+        const auto hr = modRuntime.execDialogResult(adapter, std::string_view(dlg.external).substr(7),
+                                                    player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
+        out.openTrade = hr.openTrade;
+        out.endDialog = hr.endDialog;
         }
       else if(Gothic::inst().dialogExtraExecFn) {
         Gothic::inst().dialogExtraExecFn(dlg, player, npc);
         }
       Gothic::inst().onDialogChosen(dlg, player, npc);
       }
-    return;
+    return out;
     }
   return vm->exec(dlg,player,npc);
   }

@@ -240,7 +240,8 @@ void RpgStoryRuntime::markDialogKnown(std::string_view npcSymbol, std::string_vi
 bool RpgStoryRuntime::checkDialogConditions(const DialogDef& dlg,
                                             const ModStateStore& state,
                                             std::string_view npcSymbol,
-                                            bool includeImportant) {
+                                            bool includeImportant,
+                                            int32_t chapterOverride) {
   if(dlg.disabled)
     return false;
   if(dlg.important != includeImportant)
@@ -249,7 +250,7 @@ bool RpgStoryRuntime::checkDialogConditions(const DialogDef& dlg,
     return false;
   if(!dlg.requiresQuest.empty() && state.questStatus(dlg.requiresQuest) != dlg.requiresQuestStatus)
     return false;
-  const int32_t curChapter = chapter(state);
+  const int32_t curChapter = (chapterOverride > 0) ? chapterOverride : chapter(state);
   if(dlg.requiresChapterMin > 0 && curChapter < dlg.requiresChapterMin)
     return false;
   if(dlg.requiresChapterMax > 0 && curChapter > dlg.requiresChapterMax)
@@ -447,18 +448,24 @@ StoryActionResult RpgStoryRuntime::executeActions(const std::vector<DialogAction
   return res;
   }
 
-bool RpgStoryRuntime::advanceChapter(int32_t newChapter,
-                                     int32_t heroGuild,
-                                     IWorldAdapter& world,
-                                     const ChapterBannerSink& bannerSink,
-                                     const QuestChangedSink& onQuestChanged) {
+bool RpgStoryRuntime::advanceChapterInStore(const ContentRegistry* registry,
+                                            ModStateStore& store,
+                                            int32_t newChapter,
+                                            int32_t heroGuild,
+                                            IWorldAdapter& world,
+                                            const ChapterBannerSink& bannerSink,
+                                            const QuestChangedSink& onQuestChanged,
+                                            const ChapterEnterGuard& beforeEnter,
+                                            const std::function<void(const QuestRuntimeState&)>& localQuestSync) {
   if(newChapter < 1)
     return false;
-  auto& store = activeStore();
+  const ChapterDef* chDef = registry ? registry->findChapterByNumber(newChapter) : nullptr;
+  if(beforeEnter && !beforeEnter(newChapter, heroGuild, chDef))
+    return false;
+
   setChapter(store, newChapter);
 
   const uint64_t nowMs = world.gameTimeMs();
-  const ChapterDef* chDef = registry ? registry->findChapterByNumber(newChapter) : nullptr;
 
   auto closeQuestIfRunning = [&](std::string_view questId, QuestStatus closeStatus) {
     const auto* existing = store.questState(questId);
@@ -467,7 +474,8 @@ bool RpgStoryRuntime::advanceChapter(int32_t newChapter,
     const QuestStatus st = (closeStatus == QuestStatus::None) ? QuestStatus::Obsolete : closeStatus;
     if(store.setQuestStatus(questId, st, nowMs)) {
       if(const auto* updated = store.questState(questId)) {
-        syncQuest(*updated);
+        if(localQuestSync)
+          localQuestSync(*updated);
         world.syncQuest(*updated, {});
         if(onQuestChanged)
           onQuestChanged(*updated, {});
@@ -510,13 +518,25 @@ bool RpgStoryRuntime::advanceChapter(int32_t newChapter,
   return true;
   }
 
+bool RpgStoryRuntime::advanceChapter(int32_t newChapter,
+                                     int32_t heroGuild,
+                                     IWorldAdapter& world,
+                                     const ChapterBannerSink& bannerSink,
+                                     const QuestChangedSink& onQuestChanged,
+                                     const ChapterEnterGuard& beforeEnter) {
+  return advanceChapterInStore(
+    registry, activeStore(), newChapter, heroGuild, world, bannerSink, onQuestChanged, beforeEnter,
+    [this](const QuestRuntimeState& q) { syncQuest(q); });
+  }
+
 bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
                                        std::string_view currentWorld,
                                        IWorldAdapter& world,
                                        int32_t heroGuild,
                                        const ChapterBannerSink& bannerSink,
                                        const QuestChangedSink& onQuestChanged,
-                                       uint32_t depth) {
+                                       uint32_t depth,
+                                       const ChapterEnterGuard& beforeEnter) {
   if(registry == nullptr || fnName.empty() || depth >= MaxTriggerDepth)
     return false;
 
@@ -530,7 +550,7 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
 
   auto& store = activeStore();
   const std::string curWorldUpper = upperAscii(currentWorld);
-  const int32_t curChapter = chapter(store);
+  const int32_t curChapter = world.currentChapter().value_or(chapter(store));
   const EntityId hero = world.heroId();
   bool firedAny = false;
 
@@ -561,10 +581,10 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
       executeActions(
         trig->actions, registry, store, world, hero, EntityId{}, trig->ownerMod,
         [&](int32_t nextCh) {
-          advanceChapter(nextCh, heroGuild, world, bannerSink, onQuestChanged);
+          advanceChapter(nextCh, heroGuild, world, bannerSink, onQuestChanged, beforeEnter);
           },
         [&](std::string_view nestedFn) {
-          fireWorldTrigger(nestedFn, currentWorld, world, heroGuild, bannerSink, onQuestChanged, depth + 1);
+          fireWorldTrigger(nestedFn, currentWorld, world, heroGuild, bannerSink, onQuestChanged, depth + 1, beforeEnter);
           },
         onQuestChanged);
       }
@@ -648,7 +668,12 @@ std::string_view RpgStoryRuntime::resolveString(std::string_view id) const {
 std::string_view RpgStoryRuntime::resolveSvm(std::string_view id, int voice) const {
   if(id.empty() || voice < 0)
     return {};
-  std::string member = lowerAscii(id);
+  std::string_view raw = id;
+  if(!raw.empty() && raw.front() == '$')
+    raw.remove_prefix(1);
+  if(raw.empty())
+    return {};
+  std::string member = lowerAscii(raw);
   if(member.starts_with("svm_")) {
     // Strip "svm_<num>_" if a full symbol was passed.
     const size_t second = member.find('_', 4);
@@ -658,7 +683,7 @@ std::string_view RpgStoryRuntime::resolveSvm(std::string_view id, int voice) con
   const std::string key = std::to_string(voice) + ":" + member;
   if(auto it = svmByVoiceKey.find(key); it != svmByVoiceKey.end())
     return it->second;
-  return resolveString(id);
+  return resolveString(raw);
   }
 
 } // namespace modkit
