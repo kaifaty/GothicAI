@@ -2043,6 +2043,91 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
                                         1.0f, size_t(-1), zsRight, relCancel, true));
         CHECK(relRaw.at(3, 2) - relCancel.at(3, 2) > 100.f);
         CHECK(maxMatrixDiff(relCancel, shadowCancel[zsRight]) < 1e-2f);
+
+        // Codex round 3 P2 regression: (numFrames - 1) / fps normalization matches evaluateXsomaClip mid-swing
+        {
+          const uint64_t midMs = 400;
+          const auto& xsT = atkSeq->xsoma->timing;
+          const float intervalMs = float(xsT.numFrames - 1) * 1000.f / xsT.fpsRate;
+          const float midAt = std::clamp(float(midMs) / intervalMs, 0.f, 1.f);
+          Tempest::Matrix4x4 midRel{};
+          CHECK(XsomaPose::sampleRelative(*somaRig, *vis.xsomaSkeleton(), *humSkel, *atkSeq->xsoma,
+                                          midAt, size_t(-1), zsRight, midRel, true));
+          XsomaPose xpMid;
+          xpMid.bind(somaRig, humSkel);
+          xpMid.evaluateXsomaClip(*atkSeq, *atkSeq->xsoma, midMs, true, 100, makeIdentityMat(), 200);
+          xpMid.evaluateXsomaClip(*atkSeq, *atkSeq->xsoma, midMs, false, 400, makeIdentityMat(), 200);
+          xpMid.flushSkeleton();
+          CHECK(maxMatrixDiff(xpMid.shadowBone(zsRight), midRel) < 1e-2f);
+        }
+      }
+
+      // Codex round 3 P2 regression: Pose honors sidecar loop override in hasTransitions & processLayers
+      {
+        const auto* runSeq = humSkel->sequence("S_RUN");
+        CHECK(runSeq != nullptr && runSeq->xsoma != nullptr && runSeq->animCls == Animation::Loop);
+        CHECK(atkSeq != nullptr && atkSeq->xsoma != nullptr && atkSeq->animCls == Animation::Transition);
+
+        AnimationSolver loopSolver;
+        loopSolver.setSkeleton(humSkel);
+
+        // 1) Legacy Transition with sidecar loop=true: stays active past duration & hasAnimTransitions() == false
+        Animation::Sequence loopOverrideSeq = *atkSeq;
+        auto loopTrueClip = std::make_shared<Animation::XsomaClipData>(*atkSeq->xsoma);
+        loopTrueClip->loop = true;
+        loopOverrideSeq.xsoma = loopTrueClip;
+        Pose pLoop;
+        pLoop.setSkeleton(humSkel);
+        pLoop.setUseXsomaSidecars(true);
+        CHECK(pLoop.startAnim(loopSolver, &loopOverrideSeq, 0, BS_NONE, Pose::Force, 100));
+        CHECK(!pLoop.hasAnimTransitions());
+        pLoop.processLayers(loopSolver, 5000);
+        CHECK(pLoop.isInAnim(&loopOverrideSeq));
+
+        // 2) Legacy Loop with sidecar loop=false: counted in hasAnimTransitions() & finishes past duration
+        Animation::Sequence transOverrideSeq = *runSeq;
+        transOverrideSeq.next.clear();
+        transOverrideSeq.nextPtr = nullptr;
+        auto loopFalseClip = std::make_shared<Animation::XsomaClipData>(*runSeq->xsoma);
+        loopFalseClip->loop = false;
+        transOverrideSeq.xsoma = loopFalseClip;
+        Pose pTrans;
+        pTrans.setSkeleton(humSkel);
+        pTrans.setUseXsomaSidecars(true);
+        CHECK(pTrans.startAnim(loopSolver, &transOverrideSeq, 0, BS_NONE, Pose::Force, 100));
+        CHECK(pTrans.hasAnimTransitions());
+        pTrans.processLayers(loopSolver, 5000);
+        CHECK(!pTrans.isInAnim(&transOverrideSeq));
+      }
+
+      // Codex round 3 P2 regression: wall-halt with unmigrated stand clip falls back to legacy BIP01
+      {
+        const auto* legacyIdleSeq = humSkel->sequence("S_LEGACY_IDLE");
+        const auto* runSeq        = humSkel->sequence("S_RUN");
+        CHECK(legacyIdleSeq != nullptr && legacyIdleSeq->xsoma == nullptr);
+        CHECK(runSeq != nullptr && runSeq->xsoma != nullptr);
+
+        MeshObjects ownerHalt;
+        MdlVisual visHalt;
+        visHalt.setVisual(humSkel);
+        visHalt.setVisualBody(*world, MeshObjects::Mesh(ownerHalt, *bodyProto, 0, 0, 0, false));
+        visHalt.startAnimAndGet("S_RUN", world->tickCount(), true);
+        visHalt.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+        CHECK(visHalt.xsomaPose()->isActive());
+        CHECK(visHalt.pose().usesXsomaSidecars());
+
+        visHalt.pose().setHalt(legacyIdleSeq, 0.8f);
+        session->tick(16);
+        visHalt.updateAnimation(nullptr, nullptr, *world, 16, false, false);
+        CHECK(!visHalt.xsomaPose()->isActive());
+        CHECK(!visHalt.pose().usesXsomaSidecars());
+        CHECK(!visHalt.usesXsomaTimingFor(runSeq));
+
+        visHalt.pose().setHalt(nullptr, 0.f);
+        session->tick(16);
+        visHalt.updateAnimation(nullptr, nullptr, *world, 16, false, false);
+        CHECK(visHalt.xsomaPose()->isActive());
+        CHECK(visHalt.pose().usesXsomaSidecars());
       }
 
       // OPENGOTHIC_XSOMA_SIDECAR=0 fallback to legacy BIP01 -> RenderRig
@@ -2585,6 +2670,46 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           CHECK(posDistance(palAfter[rigRHand], handBeforePhys) > 10.f);
           CHECK(visHybrid.clearPhysicalPose());
           CHECK(!visHybrid.xsomaPose()->hasPhysicalDelta());
+        }
+
+        // Codex round 3 P1 regression: native->legacy switch with upper-body overlay away from origin
+        // inside beginBodyPoseBatch() + syncXsomaShadowPose() keeps actor at world pos (no jump to origin!)
+        {
+          MeshObjects ownerOff;
+          MdlVisual visOff;
+          visOff.setVisual(humSkel);
+          visOff.setVisualBody(*world, MeshObjects::Mesh(ownerOff, *bodyProto, 0, 0, 0, false));
+          Tempest::Matrix4x4 farPos = makeIdentityMat();
+          farPos.translate(Tempest::Vec3(500.f, 0.f, -300.f));
+          visOff.setObjMatrix(farPos, true);
+          visOff.startAnimAndGet("S_RUN", world->tickCount(), true);
+          visOff.startAnimAndGet("T_DIALOGGESTURE_01", world->tickCount(), true);
+          for(int i = 0; i < 10; ++i) {
+            session->tick(20);
+            visOff.updateAnimation(nullptr, nullptr, *world, 20, i == 0, false);
+            }
+          CHECK(visOff.xsomaPose()->isActive());
+
+          const size_t humRoot = humSkel->findNode("BIP01");
+          const size_t rigRoot = somaRig->skeleton().findNode("Root");
+          CHECK(humRoot < humSkel->nodes.size() && rigRoot < somaRig->bones());
+
+          visOff.beginBodyPoseBatch();
+          visOff.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
+          session->tick(16);
+          visOff.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+          visOff.syncXsomaShadowPose();
+          visOff.endBodyPoseBatch(nullptr);
+
+          CHECK(visOff.isHybridOverlayActive());
+          CHECK(visOff.xsomaPose()->isReturning());
+          CHECK(std::fabs(visOff.pose().bone(humRoot).at(3, 0) - 500.f) < 5.f);
+          CHECK(std::fabs(visOff.pose().bone(humRoot).at(3, 2) - (-300.f)) < 5.f);
+          size_t offPalCnt = 0;
+          const auto* offPal = visOff.skinPalette(offPalCnt);
+          CHECK(offPal != nullptr && rigRoot < offPalCnt);
+          CHECK(std::fabs(offPal[rigRoot].at(3, 0) - 500.f) < 5.f);
+          CHECK(std::fabs(offPal[rigRoot].at(3, 2) - (-300.f)) < 5.f);
         }
 
         // Bug 5: Hybrid sparse BIP01 base + X-SOMA UpperBody overlay preserves sparse rootNow.shift (BIP01 L FOOT matches)

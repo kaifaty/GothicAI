@@ -387,9 +387,18 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
         return position()+rootMotion+Vec3(turnCos*offset.x-turnSin*offset.z,offset.y,
                                          turnSin*offset.x+turnCos*offset.z);
         };
-      const float totalMs = std::max(1.f,attack.sequence->totalTime(sampleXsomaAttack));
       const float playedMs = float(tick>=attack.start ? tick-attack.start : 0)*attack.speed;
-      const float atProgress = std::clamp(playedMs/totalMs,0.f,1.f);
+      float atProgress = 0.f;
+      if(sampleXsomaAttack) {
+        const auto& xsTiming = attack.sequence->xsoma->timing;
+        const float intervalMs = xsTiming.fpsRate>0.f && xsTiming.numFrames>1
+            ? float(xsTiming.numFrames-1)*1000.f/xsTiming.fpsRate
+            : std::max(1.f,attack.sequence->totalTime(true));
+        atProgress = std::clamp(playedMs/std::max(1.f,intervalMs),0.f,1.f);
+        } else {
+        const float totalMs = std::max(1.f,attack.sequence->totalTime(false));
+        atProgress = std::clamp(playedMs/totalMs,0.f,1.f);
+        }
       const float sampleAt = attack.sequence->reverse ? 1.f-atProgress : atProgress;
       if(sampleXsomaAttack) {
         std::array<Matrix4x4, XsomaPose::MaxShadowBones> shadowTr{};

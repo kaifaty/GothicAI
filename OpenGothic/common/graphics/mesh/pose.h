@@ -293,6 +293,8 @@ class Pose final {
     static bool     rebaseLayer(Layer& l, float k, uint64_t at);
     void            endHitStop();
     float           speedOf(const Animation::Sequence* seq) const;
+    bool            isLoopSeq(const Animation::Sequence* seq) const;
+    bool            isTransitionSeq(const Animation::Sequence* seq) const;
 
     struct ComboState {
       uint16_t bits = 0;

@@ -1041,12 +1041,12 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   if(solver.hasAnyOverlay())
     solver.update(tickCount);
   pose.setObjectMatrix(pos,false);
-  {
+  if(npc!=nullptr) {
     // pressed into an obstacle the body stands, the run under the stand plays on (reports/physics/2026-11-15-reach-wall)
-    const float halt = npc!=nullptr ? npc->wallReach().press : 0.f;
+    const float halt = npc->wallReach().press;
     if(halt>0.f || pose.hasHalt())
       pose.setHalt(halt>0.f ? solver.solveAnim(AnimationSolver::Idle,npc->weaponState(),npc->walkMode(),pose) : nullptr,halt);
-  }
+    }
   if(npc!=nullptr) {
     pose.bowDrawIk().setTrackMetrics(npc->isPlayer());
     pose.aimIk().setTrackMetrics(npc->isPlayer() || npc==Aim::probeNpc);

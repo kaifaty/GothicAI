@@ -54,6 +54,15 @@ std::string_view coverageClipKey(const Animation::Sequence* seq) {
   return seq->name;
   }
 
+bool hasUnmigratedHalt(const Pose& pose, const Skeleton* xsomaSkel, bool isDefaultSomaRig) {
+  if(pose.haltWeight() <= 0.f)
+    return false;
+  const Animation::Sequence* haltSeq = pose.haltSequence();
+  if(haltSeq == nullptr)
+    return false;
+  return haltSeq->xsoma == nullptr || !clipMatchesBoundSkeleton(*haltSeq->xsoma, xsomaSkel, isDefaultSomaRig);
+  }
+
 } // namespace
 
 bool MdlVisual::isXsomaRig() const {
@@ -105,7 +114,8 @@ bool MdlVisual::usesXsomaTimingFor(const Animation::Sequence* sq) const {
     return false;
   if(skInst->aimIk().isActive() || skInst->aimWalk().isActive() ||
      skInst->bowDrawIk().isActive() || skInst->quiverHandIk().weight() > 0.f ||
-     skInst->hasRagdollPose() || skInst->isRagdollBlending())
+     skInst->hasRagdollPose() || skInst->isRagdollBlending() ||
+     hasUnmigratedHalt(*skInst, xsomaSkel, defaultSoma))
     return false;
   const size_t layerCount = skInst->logicalLayerCount();
   for(size_t i = 0; i < layerCount; ++i) {
@@ -176,11 +186,12 @@ void MdlVisual::prepareXsomaPose(Npc* npc, bool pausePose) {
       }
     }
 
-  // Evaluates Pose on X-SOMA sidecars unless any layer > 1 lacks a valid UpperBody sidecar
-  // or a base sidecar targets an incompatible skeleton while MotionMatcher is inactive.
+  // Evaluates Pose on X-SOMA sidecars unless any layer > 1 lacks a valid UpperBody sidecar,
+  // a base sidecar targets an incompatible skeleton, or an active wall-halt stand clip is unmigrated.
   const bool mmActive = (npc != nullptr && npc->isMotionMatchActive());
+  const bool unmigratedHalt = hasUnmigratedHalt(*skInst, xsomaSkel, defaultSoma);
   (void)hasBaseXsoma;
-  skInst->setUseXsomaSidecars(mmActive || (!hasUnmigratedOverlay && !hasIncompatibleBaseXsoma));
+  skInst->setUseXsomaSidecars(mmActive || (!hasUnmigratedOverlay && !hasIncompatibleBaseXsoma && !unmigratedHalt));
   }
 
 bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pausePose, uint64_t tickCount) {
@@ -275,9 +286,10 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
 
   const bool baseHasXsoma = baseSeq != nullptr && baseSeq->xsoma != nullptr &&
                             clipMatchesBoundSkeleton(*baseSeq->xsoma, xp->skeleton(), defaultSoma);
+  const bool unmigratedHalt = hasUnmigratedHalt(*skInst, xp->skeleton(), defaultSoma);
 
   // Path B Native: AnimationSolver base (with X-SOMA sidecar) + zero or more X-SOMA upper_body overlays
-  if(canEvaluateXsoma && baseHasXsoma && allOverlaysXsomaUpperBody) {
+  if(canEvaluateXsoma && baseHasXsoma && allOverlaysXsomaUpperBody && !unmigratedHalt) {
     gr.hybridOverlayActive = false;
     lastAnimPath           = AnimBackendPath::XsomaNative;
 
@@ -381,6 +393,7 @@ bool MdlVisual::syncXsomaShadowPose() {
     auto& gr = *groomRig;
     if(gr.hybridLegacyBaseTr.empty() && skInst->boneCount() > 0 && skInst->transform() != nullptr) {
       gr.hybridLegacyBaseTr.assign(skInst->transform(), skInst->transform() + skInst->boneCount());
+      gr.hybridLegacyBasePos = pos;
       gr.rigPalette.resize(bodyRig->bones());
       RenderRig::Gait gait = gr.rigGait;
       const auto& rc = skInst->reachIk();
