@@ -2555,6 +2555,30 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           }
         CHECK(sampleRotAngleDeg(xpSw.composedSamples()[rArmIdx], baseRightArm) < 0.2f);
         CHECK(sampleRotAngleDeg(xpSw.composedSamples()[lArmIdx], baseLeftArm) > 15.f);
+
+        // Codex round 4 P2 regression: explicit zero blendInMs / blendOutMs enters and stops immediately
+        {
+          Animation::XsomaClipData zeroBlendGest = *gestSeq->xsoma;
+          zeroBlendGest.blendInMs  = 0;
+          zeroBlendGest.blendOutMs = 0;
+
+          XsomaPose xpZero;
+          xpZero.bind(somaRig, humSkel);
+          xpZero.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, true, 100, makeIdentityMat(), 100);
+          const auto baseArm0 = xpZero.composedSamples()[rArmIdx];
+
+          // Enter at localTimeMs=700 (rotated RightArm) with blendInMs=0 -> applied immediately on frame 0!
+          const XsomaPose::OverlayInput ovZero{gestSeq, &zeroBlendGest, 100, 700, 1.f};
+          xpZero.evaluateOverlays(&ovZero, 1, 100);
+          CHECK(xpZero.hasActiveOverlays());
+          CHECK(sampleRotAngleDeg(xpZero.composedSamples()[rArmIdx], baseArm0) > 40.f);
+
+          // Stop with blendOutMs=0 -> cleared immediately on stop tick!
+          xpZero.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 116, makeIdentityMat(), 100);
+          xpZero.evaluateOverlays(nullptr, 0, 116);
+          CHECK(!xpZero.hasActiveOverlays());
+          CHECK(sampleRotAngleDeg(xpZero.composedSamples()[rArmIdx], baseArm0) < 0.1f);
+        }
       }
 
       // 6b. Real Npc (Path A MotionMatcher + upper_body overlay + Parkour 2C isolation + Hybrid mode)

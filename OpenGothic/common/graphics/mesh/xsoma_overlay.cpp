@@ -164,9 +164,9 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       s.stopping       = true;
       s.stopStartTick  = now;
       s.stopFromWeight = s.fadeWeight;
-      s.blendOutMs     = (s.clip != nullptr && s.clip->blendOutMs > 0)
+      s.blendOutMs     = (s.clip != nullptr)
                              ? s.clip->blendOutMs
-                             : (s.seq != nullptr && s.seq->blendOut > 0 ? s.seq->blendOut : 250);
+                             : (s.seq != nullptr ? s.seq->blendOut : 250);
       }
     }
 
@@ -185,15 +185,14 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
         target->stopping       = false;
         target->startTick      = now;
         target->fadeFromWeight = target->fadeWeight;
-        target->blendInMs      = (in.clip->blendInMs > 0) ? in.clip->blendInMs
-                                                          : (in.seq->blendIn > 0 ? in.seq->blendIn : 150);
+        target->blendInMs      = in.clip->blendInMs;
         }
       if(switched) {
         const float curW = std::clamp(target->fadeWeight * target->extWeight, 0.f, 1.f);
-        if(curW > 1e-5f) {
+        if(curW > 1e-5f && target->blendOutMs > 0) {
           // Preserve outgoing keyed bones so tracks dropped by the incoming partial clip fade
           // smoothly back to the underlying pose instead of snapping on frame 0.
-          const uint64_t outDur = (target->blendOutMs > 0) ? target->blendOutMs : 250;
+          const uint64_t outDur = target->blendOutMs;
           for(size_t b = 0; b < numBones; ++b) {
             if(target->lastKeyed[b]) {
               target->outgoingMask[b] = 1;
@@ -203,6 +202,11 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
           target->outgoingStartTick  = now;
           target->outgoingDurationMs = outDur;
           target->outgoingFromWeight = curW;
+          } else {
+          target->outgoingMask.fill(0);
+          target->outgoingStartTick  = 0;
+          target->outgoingDurationMs = 0;
+          target->outgoingFromWeight = 0.f;
           }
         ++target->driveGen;
         }
@@ -211,8 +215,7 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       target->origin      = in.origin;
       target->localTimeMs = in.localTimeMs;
       target->extWeight   = in.weight;
-      target->blendOutMs  = (in.clip->blendOutMs > 0) ? in.clip->blendOutMs
-                                                      : (in.seq->blendOut > 0 ? in.seq->blendOut : 250);
+      target->blendOutMs  = in.clip->blendOutMs;
       } else {
       for(auto& s : overlaySlots) {
         if(!s.active) {
@@ -240,10 +243,8 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       target->startTick      = now;
       target->stopStartTick  = 0;
       target->lastTick       = now;
-      target->blendInMs      = (in.clip->blendInMs > 0) ? in.clip->blendInMs
-                                                        : (in.seq->blendIn > 0 ? in.seq->blendIn : 150);
-      target->blendOutMs     = (in.clip->blendOutMs > 0) ? in.clip->blendOutMs
-                                                         : (in.seq->blendOut > 0 ? in.seq->blendOut : 250);
+      target->blendInMs      = in.clip->blendInMs;
+      target->blendOutMs     = in.clip->blendOutMs;
       target->fadeFromWeight = 0.f;
       target->fadeWeight     = 0.f;
       target->stopFromWeight = 0.f;
@@ -257,7 +258,8 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       target->blend.setWeaponBody(hasWeaponBody);
       target->raw   = bindSamples;
       target->shown = bindSamples;
-      target->blend.transitionFrom(bindSamples.data(), numBones, now);
+      if(target->blendInMs > 0)
+        target->blend.transitionFrom(bindSamples.data(), numBones, now);
       }
     }
 
