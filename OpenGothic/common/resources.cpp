@@ -51,6 +51,7 @@
 #include "graphics/mesh/attachbinder.h"
 #include "graphics/mesh/bowdraw.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/visbuffer.h"
 #include "graphics/rtproxyblas.h"
 #include "graphics/material.h"
 #include "utils/fileext.h"
@@ -848,10 +849,14 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
                 }
               if(!hasStrand && ClusterPagePool::enabled() && RtProxyBlas::enabled()) {
                 if(auto meta = MeshClusterLod::readPagedMetadata(source->file,source->sourceSize,source->sourceCrc32)) {
-                  const bool multiLevel = meta->pages.size() > meta->rootPageCount ||
-                                          meta->hasTreeRig() ||
-                                          std::ranges::any_of(meta->pages,[](const auto& p){ return p.maxLevel > 0; });
+                  const bool voxelsAllowed = !meta->hasVoxels() || VisBuffer::naniteVoxelsEnabled();
+                  const bool multiLevel = voxelsAllowed &&
+                                          (meta->pages.size() > meta->rootPageCount ||
+                                           meta->hasTreeRig() ||
+                                           meta->hasVoxels() ||
+                                           std::ranges::any_of(meta->pages,[](const auto& p){ return p.maxLevel > 0; }));
                   if(multiLevel) {
+                    const bool metaHasVoxels = meta->hasVoxels();
                     std::vector<uint32_t> submeshMaxClusters;
                     const auto rootGraph = ClusterPagePool::decodeRootProxyGraph(*meta, zmsh.sub_meshes.size(), submeshMaxClusters);
                     if(!rootGraph.clusters.empty()) {
@@ -869,7 +874,8 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
                         Log::i("[cluster-pool] paged mesh ",key,": ",uint64_t(pagedAsset->pageCount),
                                " pages (root=",uint64_t(pagedAsset->rootPageCount),", clusters=",
                                uint64_t(pagedAsset->clusterCount),
-                               pagedAsset->hasTreeRig ? ", treeRig=1)" : ")");
+                               pagedAsset->hasTreeRig ? ", treeRig=1" : "",
+                               metaHasVoxels ? ", voxels=1)" : ")");
                         }
                       }
                     }

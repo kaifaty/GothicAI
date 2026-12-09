@@ -567,6 +567,8 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     // Match the exact V_Main LOD cut in VSM pages and participate in the shared bin admission budget:
     // flags bit0 == 0 -> count demand into vsm.header.pairDemand[bin] before admission;
     // flags bit0 == 1 -> emit pairs only for admitted bins (vsm.header.admitBits).
+    if(((pageWords[clWord + 10u] >> 28u) & 8u) != 0u)
+      continue; // VSM-Voxel queue arrives in Stage V3; never feed voxel clusters to triangle VSM shaders.
     const bool vsmEmit = (push.flags & 1u) != 0u;
     vec4 sunAabb = vec4(0.0);
     float sunDepthMax = 0.0;
@@ -662,6 +664,15 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       if(visSlot < visCap) {
         visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
                                     (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
+        const uint cFlags = (pageWords[clWord + 10u] >> 28u) & 0xFu;
+        if((cFlags & 8u) != 0u) {
+          if((push.flags & 4096u) != 0u) {
+            const uint voxIdx = atomicAdd(visDrawIndirect[55], 1u);
+            visIndexLists[visCap * 7u + voxIdx] = visSlot;
+            atomicMax(visDrawIndirect[52], min(voxIdx + 1u, push.maxGroupsX));
+            }
+          continue;
+          }
         const Bucket bDisp = bucket[clBucketId];
         if((bDisp.extraFlags & BK2_ALPHA_TEST) != 0u) {
           const vec2 atPxSize = abs(aabb.zw - aabb.xy) * scene.screenRes;
@@ -728,6 +739,8 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       atomicAdd(visDrawIndirect[7], 1u);
       }
 
+    if(((pageWords[clWord + 10u] >> 28u) & 8u) != 0u)
+      continue; // Voxel clusters never feed legacy triangle DrawCommands.
     const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
     const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);
     if(slot >= cap) {

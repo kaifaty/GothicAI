@@ -513,6 +513,8 @@ void evalOneCluster(const uint pagedInstIdx,
   const uvec2 slice = vsmInstSlice[pagedInstIdx];
   const bool useSlice = (slice.x != INVALID_INDEX);
   const uint count = useSlice ? slice.y : vsm.header.pageCount;
+  if(((pageWords[clWord + 10u] >> 28u) & 8u) != 0u)
+    return; // VSM-Voxel queue arrives in Stage V3; skip voxel clusters in triangle VSM path.
   const uint casterMask = (push.flags >> 12u) & 3u;
   const bool isAlwaysDyn = (casterMask != 0u) ? isAlwaysDynamicPagedInst(inst) : false;
   const bool isWindDyn   = (casterMask != 0u) ? isWindDynamicPagedInst(inst) : false;
@@ -603,6 +605,15 @@ void evalOneCluster(const uint pagedInstIdx,
     if(visSlot < visCap) {
       visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
                                   (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
+      const uint cFlags = (pageWords[clWord + 10u] >> 28u) & 0xFu;
+      if((cFlags & 8u) != 0u) {
+        if((push.flags & 4096u) != 0u) {
+          const uint voxIdx = atomicAdd(visDrawIndirect[55], 1u);
+          visIndexLists[visCap * 7u + voxIdx] = visSlot;
+          atomicMax(visDrawIndirect[52], min(voxIdx + 1u, push.maxGroupsX));
+          }
+        return;
+        }
       const Bucket bDisp = bucket[clBucketId];
       if((bDisp.extraFlags & BK2_ALPHA_TEST) != 0u) {
         const vec2 atPxSize = abs(clAabb.zw - clAabb.xy) * scene.screenRes;
@@ -670,6 +681,9 @@ void evalOneCluster(const uint pagedInstIdx,
     atomicAdd(visDrawIndirect[7], 1u);
     }
 
+  const uint cFlagsGuard = (pageWords[clWord + 10u] >> 28u) & 0xFu;
+  if((cFlagsGuard & 8u) != 0u)
+    return; // Voxel clusters are handled by VisBuffer-Voxel / VSM-Voxel, never legacy triangle DrawCommands.
   const uint commandId = clCommandId;
   const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
   const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);

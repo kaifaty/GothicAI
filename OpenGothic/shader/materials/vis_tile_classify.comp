@@ -40,6 +40,7 @@ layout(push_constant, std430) uniform UboPush {
   } push;
 
 const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
+const uint VIS_ID_VOXEL_BIT     = 0x40000000u;
 const uint TILE_OBJ_LIGHT_BIT   = 1u;
 const uint TILE_OBJ_HEAVY_BIT   = 2u;
 const uint TILE_LANDSCAPE_BIT   = 4u;
@@ -95,6 +96,8 @@ uint classifyPixel(const uvec2 px) {
 
   if((visId & VIS_ID_DISPLACED_BIT) != 0u)
     return TILE_OBJ_HEAVY_BIT;
+  if((visId & VIS_ID_VOXEL_BIT) != 0u)
+    return ((push.flags & 4u) != 0u) ? TILE_FOLIAGE_BIT : TILE_OBJ_HEAVY_BIT;
 
   const uint   visClusterIdx = (visId >> 7u) - 1u;
   const uvec4  cl            = visPayload[visClusterIdx];
