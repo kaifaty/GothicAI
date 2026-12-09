@@ -389,11 +389,13 @@ int32_t RealWorldAdapter::levelOf(EntityId entity) const {
 
 bool RealWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
   auto* npc = wrld.findNpcByEntityId(entity);
-  const int32_t minLevel = wrld.contentRegistry().rules().progression.allowLevelZero ? 0 : 1;
+  const auto& rules = wrld.contentRegistry().rules();
+  const int32_t minLevel = rules.progression.allowLevelZero ? 0 : 1;
   if(npc == nullptr || newLevel < minLevel)
     return false;
-  npc->handle().level = newLevel;
-  npc->handle().lp   += lpDelta;
+  npc->handle().level    = newLevel;
+  npc->handle().exp_next = std::max<int32_t>(1, rules.xpRequiredForLevel(newLevel + 1));
+  npc->handle().lp      += lpDelta;
   if(hpDelta != 0) {
     npc->changeAttribute(ATR_HITPOINTSMAX, hpDelta, false);
     npc->changeAttribute(ATR_HITPOINTS, hpDelta, false);

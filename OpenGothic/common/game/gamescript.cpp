@@ -1120,6 +1120,33 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
     }
   auto& pl = player.handle();
 
+  auto runPatchedStockActions = [&]() {
+    if(info.information != int(dlg.scriptFn))
+      return;
+    if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
+      const auto symName = storyDialogName(info.symbol_index());
+      std::string canonId = "base_gothic:";
+      canonId.reserve(canonId.size() + symName.size());
+      for(char c : symName)
+        canonId.push_back(GothicText::asciiLower(c));
+      const auto& reg = owner.contentRegistry();
+      if(const auto* dlgDef = reg.findDialog(canonId); dlgDef != nullptr && !dlgDef->actions.empty()) {
+        modkit::RealWorldAdapter adapter(world());
+        configureAdapter(adapter);
+        const auto ar = modkit::RpgStoryRuntime::executeActions(
+          dlgDef->actions, &reg, mh->stateStore(), adapter, player.entityId(), npc.entityId(), dlgDef->ownerMod,
+          [mh, &adapter](int32_t nextCh) { mh->advanceStoryChapter(adapter, nextCh); },
+          [&adapter](std::string_view trigFn) { adapter.fireTrigger(trigFn); },
+          [mh, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
+            mh->dispatchQuestChanged(adapter, q, entry);
+            },
+          [mh, &adapter](modkit::EntityId ent, int32_t) { mh->checkLevelUp(adapter, ent); });
+        execOut.openTrade |= ar.openTrade;
+        execOut.endDialog |= ar.endDialog;
+        }
+      }
+    };
+
   if(const auto* bennet = bennetOreDialog(info); bennet!=nullptr && dlg.scriptFn==uint32_t(info.information)) {
     if(npc.instanceSymbol()!=size_t(info.npc) || &player==&npc)
       return execOut;
@@ -1139,6 +1166,7 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
         return execOut;
         }
       }
+    runPatchedStockActions();
     Gothic::inst().onDialogChosen(dlg,player,npc);
     return execOut;
     }
@@ -1163,6 +1191,7 @@ DlgExecResult GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Np
       }
     }
   dialogFunction(dlg.scriptFn);
+  runPatchedStockActions();
   Gothic::inst().onDialogChosen(dlg,player,npc);
   if(pickpocket!=nullptr) {
     pickpocket->inventoryAfter = HeroDeed::inventory(player);
@@ -1265,8 +1294,19 @@ int GameScript::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
     }
   if(npc!=nullptr && modRoutineRuntime.hasPhase(fn)) {
     modkit::RpgRoutineRuntime::RunCallbacks cb;
-    cb.perceptionHelper = [this,npc](std::string_view) {
-      setPerceptionPreset(true,std::static_pointer_cast<daedalus::INpc>(npc->handlePtr()));
+    cb.perceptionHelper = [this,npc](std::string_view preset) {
+      std::string upper;
+      upper.reserve(preset.size());
+      for(char ch : preset)
+        upper.push_back(GothicText::asciiUpper(ch));
+      const auto self = std::static_pointer_cast<daedalus::INpc>(npc->handlePtr());
+      clearPerceptions(self);
+      if(upper == "PERCEPTION_SET_MONSTER_RTN")
+        enableMonsterRoutinePerceptions(*npc);
+      else if(upper == "PERCEPTION_SET_MINIMAL")
+        setPerceptionPreset(false,self);
+      else
+        setPerceptionPreset(true,self);
       };
     cb.createItem = [this,npc](int32_t item) {
       if(item>0)

@@ -48,6 +48,8 @@ class RpgStoryRuntime final {
     using ChapterAdvanceHook = std::function<void(int32_t)>;
     using TriggerFireHook    = std::function<void(std::string_view)>;
     using StockDialogKnownFn = std::function<bool(std::string_view)>;
+    using XpAddedSink        = std::function<void(EntityId, int32_t)>;
+    using TriggerEnterGuard  = std::function<bool(const TriggerDef&)>;
 
     class TriggerDepthGuard final {
       public:
@@ -127,7 +129,8 @@ class RpgStoryRuntime final {
                                             std::string_view ownerMod,
                                             const ChapterAdvanceHook& onChapterAdvance = {},
                                             const TriggerFireHook& onTriggerFire = {},
-                                            const QuestChangedSink& onQuestChanged = {});
+                                            const QuestChangedSink& onQuestChanged = {},
+                                            const XpAddedSink& onXpAdded = {});
 
     static bool advanceChapterInStore(const ContentRegistry* registry,
                                       ModStateStore& state,
@@ -154,7 +157,9 @@ class RpgStoryRuntime final {
                           const QuestChangedSink& onQuestChanged = {},
                           uint32_t depth = 0,
                           const ChapterEnterGuard& beforeEnter = {},
-                          const TriggerFireHook& nestedTriggerDispatch = {});
+                          const TriggerFireHook& nestedTriggerDispatch = {},
+                          const XpAddedSink& onXpAdded = {},
+                          const TriggerEnterGuard& beforeTrigger = {});
 
     // Localized string & SVM/OU lookups backed by ContentRegistry::strings().
     std::string_view resolveString(std::string_view id) const;

@@ -583,18 +583,20 @@ void GameSession::initMods() {
       modkit::RealWorldAdapter adapter(*wrld);
       wireModAdapter(adapter, vm, wrld.get());
       const modkit::EntityId heroId = adapter.heroId();
-      if(modRuntime.hasTriggerFireHook()) {
-        modkit::TriggerFireHookInput in;
-        in.hero        = heroId;
-        in.vobFunction = std::string(fnName);
-        in.world       = std::string(wrld->name());
-        if(const auto* t = modRegistry.findTrigger(fnName))
-          in.triggerId = t->id;
-        else if(auto matches = modRegistry.triggersForFunction(fnName); !matches.empty())
-          in.triggerId = matches.front()->id;
-        const auto hr = modRuntime.evaluateTriggerFire(adapter, in);
-        if(hr.cancel || hr.handled)
-          return;
+      auto matches = modRegistry.triggersForFunction(fnName);
+      if(matches.empty()) {
+        if(const auto* byId = modRegistry.findTrigger(fnName))
+          matches.push_back(byId);
+        }
+      if(matches.empty()) {
+        if(modRuntime.hasTriggerFireHook()) {
+          modkit::TriggerFireHookInput in;
+          in.hero        = heroId;
+          in.vobFunction = std::string(fnName);
+          in.world       = std::string(wrld->name());
+          (void)modRuntime.evaluateTriggerFire(adapter, in);
+          }
+        return;
         }
       const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
       modkit::RpgStoryRuntime::ChapterEnterGuard beforeEnter;
@@ -609,6 +611,18 @@ void GameSession::initMods() {
           return !modRuntime.evaluateChapterEnter(adapter, cin).cancel;
           };
         }
+      modkit::RpgStoryRuntime::TriggerEnterGuard beforeTrigger;
+      if(modRuntime.hasTriggerFireHook()) {
+        beforeTrigger = [this, &adapter, heroId, fnName](const modkit::TriggerDef& trig) {
+          modkit::TriggerFireHookInput in;
+          in.hero        = heroId;
+          in.triggerId   = trig.id;
+          in.vobFunction = std::string(fnName);
+          in.world       = std::string(wrld->name());
+          const auto hr  = modRuntime.evaluateTriggerFire(adapter, in);
+          return !(hr.cancel || hr.handled);
+          };
+        }
       mr->story().fireWorldTrigger(
         fnName, wrld->name(), adapter, heroGuild,
         [](const modkit::ChapterBanner& b) {
@@ -620,7 +634,11 @@ void GameSession::initMods() {
         0, beforeEnter,
         [&adapter](std::string_view nestedFn) {
           adapter.fireTrigger(nestedFn);
-          });
+          },
+        [this, &adapter](modkit::EntityId ent, int32_t) {
+          modRuntime.checkLevelUp(adapter, ent);
+          },
+        beforeTrigger);
       });
     mr->setDocumentSink([this](Npc&, const modkit::DocumentOpenSpec& spec) {
       if(vm != nullptr)

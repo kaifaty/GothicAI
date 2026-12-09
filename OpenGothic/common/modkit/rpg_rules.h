@@ -79,7 +79,8 @@ class RpgGuildTable final {
   public:
     RpgGuildTable();
 
-    void rebuild(const GuildRulesConfig* cfg);
+    void rebuild(const GuildRulesConfig* cfg,
+                 const std::vector<GuildAttitudeOverride>* modOverrides = nullptr);
 
     const GuildTraits&                guildTraits() const noexcept { return traits; }
     const GuildRecord&                guildValues() const noexcept { return *values; }

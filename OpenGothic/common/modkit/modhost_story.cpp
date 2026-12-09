@@ -366,7 +366,7 @@ DialogExecHookResult ModHost::evaluateDialogExec(IWorldAdapter& world, const Dia
 
 ChapterEnterHookResult ModHost::evaluateChapterEnter(IWorldAdapter& world, const ChapterEnterHookInput& in) {
   ChapterEnterHookResult res;
-  if(!hasChapterEnterHook())
+  if(!hasChapterEnterHook() || inChapterEnterHook)
     return res;
 
   const std::string chapterNumKey = std::to_string(in.chapter);
@@ -375,6 +375,7 @@ ChapterEnterHookResult ModHost::evaluateChapterEnter(IWorldAdapter& world, const
   if(targets.empty())
     return res;
 
+  ScopeValue<bool>           reentrancyGuard(inChapterEnterHook, true);
   ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
 
   struct Ctx final {
@@ -581,7 +582,6 @@ bool ModHost::advanceStoryChapter(IWorldAdapter& world, int32_t newChapter) {
   RpgStoryRuntime::ChapterEnterGuard beforeEnter;
   if(hasChapterEnterHook() && !inChapterEnterHook) {
     beforeEnter = [this, &world, heroId](int32_t nextCh, int32_t guildId, const ChapterDef* cd) {
-      ScopeValue<bool> reentrancyGuard(inChapterEnterHook, true);
       ChapterEnterHookInput cin;
       cin.hero      = heroId;
       cin.chapter   = nextCh;
@@ -651,6 +651,9 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
     auto onQuestChanged = [&](const QuestRuntimeState& q, std::string_view entry) {
       dispatchQuestChanged(world, q, entry);
       };
+    auto onXpAdded = [&](EntityId ent, int32_t) {
+      checkLevelUp(world, ent);
+      };
 
     if(choiceId.empty()) {
       if(!dlg->permanent)
@@ -660,7 +663,7 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
       if(!dlg->actions.empty()) {
         const auto ar = RpgStoryRuntime::executeActions(
           dlg->actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
-          onChapterAdvance, onTriggerFire, onQuestChanged);
+          onChapterAdvance, onTriggerFire, onQuestChanged, onXpAdded);
         out.openTrade |= ar.openTrade;
         out.endDialog |= ar.endDialog;
         }
@@ -675,7 +678,7 @@ DialogExecHookResult ModHost::execDialogChoice(IWorldAdapter& world, std::string
         if(!ch.actions.empty()) {
           const auto ar = RpgStoryRuntime::executeActions(
             ch.actions, activeRegistry, state, world, player, npc, dlg->ownerMod,
-            onChapterAdvance, onTriggerFire, onQuestChanged);
+            onChapterAdvance, onTriggerFire, onQuestChanged, onXpAdded);
           out.openTrade |= ar.openTrade;
           out.endDialog |= ar.endDialog;
           }

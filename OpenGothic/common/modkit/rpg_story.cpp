@@ -359,7 +359,8 @@ StoryActionResult RpgStoryRuntime::executeActions(const std::vector<DialogAction
                                                   std::string_view ownerMod,
                                                   const ChapterAdvanceHook& onChapterAdvance,
                                                   const TriggerFireHook& onTriggerFire,
-                                                  const QuestChangedSink& onQuestChanged) {
+                                                  const QuestChangedSink& onQuestChanged,
+                                                  const XpAddedSink& onXpAdded) {
   StoryActionResult res;
   const uint64_t nowMs = world.gameTimeMs();
 
@@ -450,8 +451,10 @@ StoryActionResult RpgStoryRuntime::executeActions(const std::vector<DialogAction
         }
       }
     else if(a.kind == "give_xp") {
-      if(a.intValue > 0 && player.valid())
-        world.addXp(player, a.intValue);
+      if(a.intValue > 0 && player.valid() && world.addXp(player, a.intValue)) {
+        if(onXpAdded)
+          onXpAdded(player, a.intValue);
+        }
       }
     else if(a.kind == "set_chapter") {
       if(a.intValue >= 1) {
@@ -581,7 +584,9 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
                                        const QuestChangedSink& onQuestChanged,
                                        uint32_t depth,
                                        const ChapterEnterGuard& beforeEnter,
-                                       const TriggerFireHook& nestedTriggerDispatch) {
+                                       const TriggerFireHook& nestedTriggerDispatch,
+                                       const XpAddedSink& onXpAdded,
+                                       const TriggerEnterGuard& beforeTrigger) {
   if(registry == nullptr || fnName.empty() || depth >= MaxTriggerDepth)
     return false;
   std::optional<TriggerDepthGuard> localGuard;
@@ -624,6 +629,8 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
       }
     if(!flagsOk)
       continue;
+    if(beforeTrigger && !beforeTrigger(*trig))
+      continue;
 
     if(trig->once)
       markTriggerFired(store, trig->id);
@@ -640,10 +647,10 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
             nestedTriggerDispatch(nestedFn);
             } else if(!world.fireTrigger(nestedFn)) {
             fireWorldTrigger(nestedFn, currentWorld, world, heroGuild, bannerSink, onQuestChanged,
-                             effectiveDepth, beforeEnter, nestedTriggerDispatch);
+                             effectiveDepth, beforeEnter, nestedTriggerDispatch, onXpAdded, beforeTrigger);
             }
           },
-        onQuestChanged);
+        onQuestChanged, onXpAdded);
       }
     }
   return firedAny;
