@@ -4,13 +4,18 @@
 
 #include <Tempest/Vec>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
 class AnimationGroundSound;
 class AnimationSound;
 class AnimationPfx;
+class Resources;
 
 class Animation final {
   public:
+    struct XsomaClipData;
     size_t probeCpuBytes() const;
 
     enum AnimClass : uint8_t {
@@ -118,29 +123,32 @@ class Animation final {
       bool                                   isFly()    const { return bool(flags & asset::AnimationFlags::FLY);    }
       bool                                   isIdle()   const { return bool(flags & asset::AnimationFlags::IDLE);   }
       bool                                   isSettle() const { return bool(flags & asset::AnimationFlags::SETTLE); }
-      bool                                   isFinished(uint64_t now, uint64_t sTime, uint16_t comboLen) const;
-      float                                  atkTotalTime(uint16_t comboLen) const;
-      bool                                   canInterrupt(uint64_t now, uint64_t sTime, uint16_t comboLen) const;
-      bool                                   isInComboWindow(uint64_t t, uint16_t comboLen) const;
-      bool                                   isDefParWindow(uint64_t t) const;
-      bool                                   isDefWindow(uint64_t t) const;
-      float                                  totalTime() const;
+      bool                                   isFinished(uint64_t now, uint64_t sTime, uint16_t comboLen, bool preferXsoma = false) const;
+      float                                  atkTotalTime(uint16_t comboLen, bool preferXsoma = false) const;
+      bool                                   canInterrupt(uint64_t now, uint64_t sTime, uint16_t comboLen, bool preferXsoma = false) const;
+      bool                                   isInComboWindow(uint64_t t, uint16_t comboLen, bool preferXsoma = false) const;
+      bool                                   isDefParWindow(uint64_t t, bool preferXsoma = false) const;
+      bool                                   isDefWindow(uint64_t t, bool preferXsoma = false) const;
+      float                                  totalTime(bool preferXsoma = false) const;
 
       bool                                   isAttackAnim() const { return attackAnim>=0 ? attackAnim!=0 : computeAttackAnim(); }
-      bool                                   isPrehit(uint64_t sTime, uint64_t now) const;
+      bool                                   isPrehit(uint64_t sTime, uint64_t now, bool preferXsoma = false) const;
       void                                   processEvents(uint64_t barrier, uint64_t sTime, uint64_t now, EvCount& ev,
-                                                           const LogicEventObserver* observer = nullptr) const;
-      void                                   logicEvents(std::vector<LogicEvent>& out) const;
-      LogicEvent                             logicTag(size_t index) const;
-      void                                   processSfx   (uint64_t barrier, uint64_t sTime, uint64_t now, AnimationGroundSound* npc, AnimationSound* mob) const;
-      void                                   processPfx   (uint64_t barrier, uint64_t sTime, uint64_t now, AnimationPfx& world) const;
+                                                           const LogicEventObserver* observer = nullptr, bool preferXsoma = false) const;
+      void                                   logicEvents(std::vector<LogicEvent>& out, bool preferXsoma = false) const;
+      LogicEvent                             logicTag(size_t index, bool preferXsoma = false) const;
+      void                                   processSfx   (uint64_t barrier, uint64_t sTime, uint64_t now, AnimationGroundSound* npc, AnimationSound* mob, bool preferXsoma = false) const;
+      void                                   processPfx   (uint64_t barrier, uint64_t sTime, uint64_t now, AnimationPfx& world, bool preferXsoma = false) const;
       void                                   processPfx   (const MdsParticleEffect& p, AnimationPfx& world) const;
 
-      Tempest::Vec3                          speed(uint64_t at, uint64_t dt) const;
-      Tempest::Vec3                          translateXZ(uint64_t at) const;
+      Tempest::Vec3                          speed(uint64_t at, uint64_t dt, bool preferXsoma = false) const;
+      Tempest::Vec3                          translateXZ(uint64_t at, bool preferXsoma = false) const;
       void                                   schemeName(char buf[64]) const;
 
+      const AnimData&                        timingData(bool preferXsoma = false) const;
+
       std::string                            name, askName;
+      std::string                            stemKey;
       const char*                            shortName = nullptr;
       uint32_t                               layer     = 0;
       asset::AnimationFlags                 flags     = asset::AnimationFlags::NONE;
@@ -159,11 +167,12 @@ class Animation final {
 
       std::vector<const Sequence*>           comb;
       std::shared_ptr<AnimData>              data;
+      std::shared_ptr<const XsomaClipData>   xsoma;
 
       private:
-        LogicEvent                           logicEvent(LogicEvent::Kind kind, size_t index, uint64_t frame) const;
+        LogicEvent                           logicEvent(LogicEvent::Kind kind, size_t index, uint64_t frame, bool preferXsoma = false) const;
         static void                          processEvent(const asset::MdsEventTag& e, EvCount& ev, uint64_t time);
-        bool                                 extractFrames(uint64_t &frameA, uint64_t &frameB, bool &invert, uint64_t barrier, uint64_t sTime, uint64_t now) const;
+        bool                                 extractFrames(uint64_t &frameA, uint64_t &frameB, bool &invert, uint64_t barrier, uint64_t sTime, uint64_t now, bool preferXsoma = false) const;
         bool                                 computeAttackAnim() const;
       };
 
@@ -175,16 +184,20 @@ class Animation final {
 
     const Sequence*    sequence(std::string_view name) const;
     const Sequence*    sequenceAsc(std::string_view name) const;
+    std::string_view   aliasTarget(std::string_view aliasName) const;
+    std::vector<Sequence>& mutableSequences() { return sequences; }
     void               debug() const;
     std::string_view   defaultMesh() const;
 
   private:
+    friend class Resources;
     Sequence&          loadMAN(const asset::MdsAnimation& hdr, std::string_view name);
     void               setupIndex();
 
     mutable const Sequence*                  sqHot = nullptr;
     std::vector<Sequence>                    sequences;
     std::vector<asset::MdsAnimationAlias>   ref;
+    std::unordered_map<std::string, std::string> aliasTargets;
     std::vector<std::string>                 mesh;
     asset::MdsSkeleton                      meshDef;
   };

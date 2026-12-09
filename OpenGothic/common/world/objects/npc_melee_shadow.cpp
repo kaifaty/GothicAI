@@ -1,6 +1,7 @@
 #include "npc_melee_shadow.h"
 #include <Tempest/Matrix4x4>
 #include "graphics/mesh/skeleton.h"
+#include "graphics/mesh/xsoma_pose.h"
 #include "graphics/effect.h"
 #include "game/gamerules.h"
 #include "game/bodyobservations.h"
@@ -168,17 +169,21 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
   if(!meleeShadow)
     meleeShadow = std::make_unique<MeleeShadow>();
   auto& shadow = *meleeShadow;
+  const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
   if(std::any_of(shadow.windows.begin(),shadow.windows.end(),[&](const MeleeShadow::Window& w) {
-       return w.sequence==seq && w.length==length && w.normalY==normalY;
+       return w.sequence==seq && w.length==length && w.normalY==normalY && w.xsomaBackend==effectiveXsoma;
        }))
     return;
   const auto mode = weaponState();
   const auto* skeleton = visual.visualSkeleton();
-  const auto& data = *seq->data;
   // A scratch pose samples the selected MAN without changing the actor's
   // animation clocks, events or RNG.
   Pose sampled;
   sampled.setSkeleton(skeleton);
+  sampled.setUseXsomaSidecars(effectiveXsoma);
+  sampled.setXsomaShadowRig(effectiveXsoma ? visual.xsomaRig() : nullptr,
+                            effectiveXsoma ? visual.xsomaSkeleton() : nullptr);
+  const auto& data = sampled.seqData(seq);
   AnimationSolver solver;
   solver.setSkeleton(skeleton);
   sampled.startAnim(solver,seq,0,BS_HIT,Pose::Force,0);
@@ -268,7 +273,8 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
     shadow.windows.push_back({seq,length,index,first,opt,last,float(first)*1000.f/data.fpsRate,
                               float(opt)*1000.f/data.fpsRate,float(end)*1000.f/data.fpsRate,
                               peak,threshold,useLeft,normalY,float(opt+(seq->reverse ? 1u : 0u))*1000.f/data.fpsRate,
-                              *std::max_element((useLeft ? leftReach : rightReach).begin()+first,(useLeft ? leftReach : rightReach).begin()+last+1)});
+                              *std::max_element((useLeft ? leftReach : rightReach).begin()+first,(useLeft ? leftReach : rightReach).begin()+last+1),
+                              effectiveXsoma});
     }
   }
 
@@ -287,10 +293,12 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
     normalY = extent.y<=extent.z;
     }
   cacheMeleeShadowWindows(attack.sequence,length,normalY);
+  const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
   const MeleeShadow::Window* selected = nullptr;
   const auto combo = uint32_t(sampled.comboLength());
   for(const auto& window:meleeShadow->windows)
     if(window.sequence==attack.sequence && window.length==length && window.normalY==normalY &&
+       window.xsomaBackend==effectiveXsoma &&
        (selected==nullptr || (window.index<=combo && window.index>selected->index)))
       selected = &window;
   if(selected==nullptr)
@@ -312,11 +320,23 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
   Pose targetPose = target.visual.pose();
   targetPose.setBlendLog(false);
   const auto targetMatrix = target.mkPositionMatrix();
-  targetPose.setObjectMatrix(targetMatrix,false);
-  targetPose.update(owner.tickCount(),true);
+  const bool targetXsomaActive = (target.visual.xsomaPose()!=nullptr && target.visual.xsomaPose()->isActive()) ||
+                                 target.visual.isHybridOverlayActive();
+  if(!targetXsomaActive) {
+    targetPose.setObjectMatrix(targetMatrix,false);
+    targetPose.update(owner.tickCount(),true);
+    }
   std::vector<HitZones::Posed> zones;
   const float scale = Vec3(targetMatrix.at(0,0),targetMatrix.at(0,1),targetMatrix.at(0,2)).length();
   target.visual.hitZoneShape().posed(targetPose.transform(),targetPose.boneCount(),scale,zones);
+  if(targetXsomaActive && targetMatrix!=target.visual.transform()) {
+    auto inv = target.visual.transform();
+    inv.inverse();
+    for(auto& z:zones) {
+      inv.project(z.a); targetMatrix.project(z.a);
+      inv.project(z.b); targetMatrix.project(z.b);
+      }
+    }
   std::vector<MeleeBodyCapsule> body;
   for(const auto& zone:zones)
     body.push_back({zone.a,zone.b,zone.r,zone.bone,uint8_t(zone.zone)});
@@ -326,11 +346,16 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
     return result;
   // Half-MAN-frame samples preserve the native blend, height and lateral lane.
   // No events, actor clocks or RNG are advanced by Pose::update on these copies.
-  const auto interval = std::max<uint64_t>(1,uint64_t(500.f/(attack.sequence->data->fpsRate*attack.speed)));
+  const auto& attackData = visual.pose().seqData(attack.sequence);
+  const auto interval = std::max<uint64_t>(1,uint64_t(500.f/(attackData.fpsRate*attack.speed)));
   const auto last = uint64_t(std::ceil(activeEnd))-1;
   const auto hand = sampled.findNode(mode==WeaponState::Fist ? (window.left ? "BIP01 L HAND" : "BIP01 R HAND") : "ZS_RIGHTHAND");
   const auto forearm = sampled.findNode(window.left ? "BIP01 L FOREARM" : "BIP01 R FOREARM");
   const auto finger = sampled.findNode(window.left ? "BIP01 L FINGER0" : "BIP01 R FINGER0");
+  const bool sampleXsomaAttack = effectiveXsoma && attack.sequence->xsoma!=nullptr &&
+                                 visual.xsomaRig()!=nullptr && visual.xsomaSkeleton()!=nullptr &&
+                                 visual.visualSkeleton()!=nullptr;
+  const auto baseWorldMatrix = mkPositionMatrix();
   std::vector<MeleeBladeSegment> blades;
   std::vector<std::pair<float,Vec3>> rootSteps;
   auto previous = owner.tickCount();
@@ -362,7 +387,43 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
         return position()+rootMotion+Vec3(turnCos*offset.x-turnSin*offset.z,offset.y,
                                          turnSin*offset.x+turnCos*offset.z);
         };
-      const auto at = [&](size_t bone,Vec3 point) { sampled.bone(bone).project(point); return rotate(point); };
+      const float playedMs = float(tick>=attack.start ? tick-attack.start : 0)*attack.speed;
+      float atProgress = 0.f;
+      if(sampleXsomaAttack) {
+        const auto& xsTiming = attack.sequence->xsoma->timing;
+        const float intervalMs = xsTiming.fpsRate>0.f && xsTiming.numFrames>1
+            ? float(xsTiming.numFrames-1)*1000.f/xsTiming.fpsRate
+            : std::max(1.f,attack.sequence->totalTime(true));
+        atProgress = std::clamp(playedMs/std::max(1.f,intervalMs),0.f,1.f);
+        } else {
+        const float totalMs = std::max(1.f,attack.sequence->totalTime(false));
+        atProgress = std::clamp(playedMs/totalMs,0.f,1.f);
+        }
+      const float sampleAt = attack.sequence->reverse ? 1.f-atProgress : atProgress;
+      if(sampleXsomaAttack) {
+        std::array<Matrix4x4, XsomaPose::MaxShadowBones> shadowTr{};
+        const size_t srcCount = sampled.boneCount();
+        if(srcCount<=shadowTr.size() &&
+           XsomaPose::sampleShadowPose(*visual.xsomaRig(),*visual.xsomaSkeleton(),*visual.visualSkeleton(),
+                                       *attack.sequence->xsoma,sampleAt,true,shadowTr.data(),srcCount)) {
+          for(size_t b=0; b<srcCount; ++b)
+            shadowTr[b] = baseWorldMatrix * shadowTr[b];
+          sampled.applyShadowTransforms(shadowTr.data(), srcCount);
+          }
+        }
+      const auto at = [&](size_t bone,Vec3 point) {
+        Matrix4x4 rel;
+        if(sampleXsomaAttack &&
+           XsomaPose::sampleRelative(*visual.xsomaRig(),*visual.xsomaSkeleton(),*visual.visualSkeleton(),
+                                     *attack.sequence->xsoma,sampleAt,
+                                     size_t(-1),bone,rel,true)) {
+          const auto worldBone = baseWorldMatrix*rel;
+          worldBone.project(point);
+          return rotate(point);
+          }
+        sampled.bone(bone).project(point);
+        return rotate(point);
+        };
       const auto grip = at(hand,{});
       blades.clear();
       if(mode==WeaponState::Fist) {
@@ -493,8 +554,9 @@ void Npc::syncMeleeShadowSwing() {
   auto& shadow = *meleeShadow;
   const auto* seq = attack->sequence;
   const auto combo = uint32_t(pose.comboLength());
+  const bool effectiveXsoma = pose.usesXsomaSidecars();
   const auto cached = [&](const MeleeShadow::Window& w) {
-    return w.sequence==seq && w.length==length && w.normalY==normalY;
+    return w.sequence==seq && w.length==length && w.normalY==normalY && w.xsomaBackend==effectiveXsoma;
     };
   cacheMeleeShadowWindows(seq,length,normalY);
   const MeleeShadow::Window* window = nullptr;
@@ -504,7 +566,8 @@ void Npc::syncMeleeShadowSwing() {
   if(window==nullptr)
     throw std::runtime_error("Melee shadow requires an optimal-frame attack window");
   if(shadow.window && shadow.window->sequence==seq && shadow.window->index==window->index &&
-     shadow.origin==attack->origin && shadow.window->length==length && shadow.window->normalY==normalY) {
+     shadow.origin==attack->origin && shadow.window->length==length && shadow.window->normalY==normalY &&
+     shadow.window->xsomaBackend==effectiveXsoma) {
     // the same swing: a hit stop moves its clock, the windows follow it
     shadow.start = attack->start;
     shadow.speed = attack->speed;

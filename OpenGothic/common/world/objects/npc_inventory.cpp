@@ -57,7 +57,7 @@ Item* Npc::takeItem(Item& item) {
       return nullptr;
     item.setCount(item.count()-serverDeedCount);
     GameHost::inst().emitHeroDeed(*deed);
-    implAniWait(uint64_t(sq->totalTime()));
+    implAniWait(uint64_t(animTime(sq)));
     return taken;
     }
   std::unique_ptr<Item> ptr = owner.takeItem(item);
@@ -83,7 +83,7 @@ Item* Npc::takeItem(Item& item) {
   else if(it!=nullptr && deed!=nullptr)
     GameHost::inst().emitHeroDeed(*deed);
 
-  implAniWait(uint64_t(sq->totalTime()));
+  implAniWait(uint64_t(animTime(sq)));
   return it;
   }
 
@@ -410,7 +410,7 @@ bool Npc::startItemUse(const Item& item, bool allowMissing) {
     if(sq==nullptr)
       return false;
     if(!isPlayer())
-      implAniWait(uint64_t(sq->totalTime()));
+      implAniWait(uint64_t(animTime(sq)));
     if(Bench::isActive()) {
       const auto symbol = owner.rules().symbolName(item.clsId());
       Bench::note(("item use "+std::string(Bench::who(this))+": "+

@@ -9,6 +9,8 @@
 #include "animsample.h"
 #include "ikmath.h"
 #include "stopfoot.h"
+#include "xsoma_pose.h"
+#include "xsoma_sidecar.h"
 
 #include <bit>
 #include <cmath>
@@ -309,8 +311,11 @@ void Pose::updateLayerCache() {
       else
         standBase = i.seq;
       }
-    if(i.seq->data!=nullptr && (!i.seq->data->sfx.empty() || !i.seq->data->gfx.empty()))
-      ++sfx;
+    if(i.seq!=nullptr && (i.seq->data!=nullptr || (useXsomaSidecars && i.seq->xsoma!=nullptr))) {
+      const auto& d = seqData(i.seq);
+      if(!d.sfx.empty() || !d.gfx.empty())
+        ++sfx;
+      }
     if(i.seq->isAttackAnim())
       attack = true;
     if(!i.seq->isIdle())
@@ -330,7 +335,7 @@ void Pose::updateLayerCache() {
   cachedIdle       = idle;
   cachedItemInHand = itemInHand;
   cachedStanding   = !multiStandBase && standBase!=nullptr &&
-                     standBase->animCls!=Animation::Transition && standBase->standingAnim;
+                     !isTransitionSeq(standBase) && standBase->standingAnim;
   }
 
 bool Pose::hasStateFlag(BodyState f) const {
@@ -338,6 +343,46 @@ bool Pose::hasStateFlag(BodyState f) const {
     if((i.bs & (BS_FLAG_MASK | BS_MOD_MASK))==f)
       return true;
   return false;
+  }
+
+bool Pose::isLoopSeq(const Animation::Sequence* seq) const {
+  if(seq==nullptr)
+    return false;
+  return (useXsomaSidecars && seq->xsoma!=nullptr) ? seq->xsoma->loop : (seq->animCls==Animation::Loop);
+  }
+
+bool Pose::isTransitionSeq(const Animation::Sequence* seq) const {
+  if(seq==nullptr)
+    return false;
+  return (useXsomaSidecars && seq->xsoma!=nullptr) ? !seq->xsoma->loop : (seq->animCls==Animation::Transition);
+  }
+
+void Pose::setUseXsomaSidecars(bool enable) {
+  if(useXsomaSidecars==enable)
+    return;
+  useXsomaSidecars = enable;
+  needToUpdate = true;
+  hasEvents = hasNonGroundEvents = hasTransitions = hasPfx = 0;
+  for(const auto& l:lay) {
+    if(hasLayerEvents(l))          ++hasEvents;
+    if(hasLayerNonGroundEvents(l)) ++hasNonGroundEvents;
+    if(isTransitionSeq(l.seq))     ++hasTransitions;
+    if(l.seq!=nullptr && (l.seq->data!=nullptr || (useXsomaSidecars && l.seq->xsoma!=nullptr)) && !seqData(l.seq).pfx.empty()) ++hasPfx;
+    }
+  updateLayerCache();
+  }
+
+void Pose::setXsomaShadowRig(const RenderRig* rig, const Skeleton* xsomaSkel) {
+  xsomaShadowRig  = rig;
+  xsomaShadowSkel = xsomaSkel;
+  }
+
+void Pose::applyShadowTransforms(const Tempest::Matrix4x4* shadowTr, size_t count) {
+  if(skeleton==nullptr || shadowTr==nullptr || count<numBones || numBones==0)
+    return;
+  std::copy_n(shadowTr,numBones,tr);
+  ++trRevision;
+  skeletonDirty = false;
   }
 
 void Pose::setSkeleton(const Skeleton* sk) {
@@ -399,8 +444,8 @@ bool Pose::startAnim(const AnimationSolver& solver, const Animation::Sequence *s
   for(auto& i:lay)
     if(i.seq->layer==sq->layer) {
       const bool hasNext   = !i.seq->next.empty();
-      const bool finished  = i.seq->isFinished(layerTime(i,tickCount),i.sAnim,combo.len()) && !hasNext && (i.seq->animCls!=Animation::Loop);
-      const bool interrupt = force || i.seq->canInterrupt(layerTime(i,tickCount),i.sAnim,combo.len());
+      const bool finished  = i.seq->isFinished(layerTime(i,tickCount),i.sAnim,combo.len(),useXsomaSidecars) && !hasNext && !isLoopSeq(i.seq);
+      const bool interrupt = force || i.seq->canInterrupt(layerTime(i,tickCount),i.sAnim,combo.len(),useXsomaSidecars);
       if(i.seq==sq && i.comb==comb && !finished) {
         const bool changed=i.bs!=bs;
         i.bs = bs;
@@ -453,13 +498,14 @@ const Animation::Sequence* Pose::footTransition(const AnimationSolver& solver, c
                                                 const Animation::Sequence& to, uint64_t tickCount) const {
   // out of a moving loop that is nearer to its half than to its start: the transition from the right foot, if any
   auto& from = *l.seq;
-  if(!StopFoot::enabled() || from.animCls!=Animation::Loop || from.data==nullptr || from.reverse)
+  if(!StopFoot::enabled() || !isLoopSeq(&from) || (from.data==nullptr && !(useXsomaSidecars && from.xsoma!=nullptr)) || from.reverse)
     return nullptr;
-  const uint32_t frames = from.data->loopFrames();
-  if(frames==from.data->numFrames)
+  const auto&    fd     = seqData(&from);
+  const uint32_t frames = fd.loopFrames();
+  if(frames==fd.numFrames)
     return nullptr; // stands in place
   const uint64_t now = layerTime(l,tickCount);
-  if(now<l.sAnim || !StopFoot::isRight(StopFoot::phase(now-l.sAnim,from.data->fpsRate,frames)))
+  if(now<l.sAnim || !StopFoot::isRight(StopFoot::phase(now-l.sAnim,fd.fpsRate,frames)))
     return nullptr;
   const std::string right = StopFoot::rightName(from.shortName);
   if(right.empty())
@@ -552,7 +598,7 @@ void Pose::processLayers(AnimationSolver& solver, uint64_t tickCount) {
   bool   doSort = false;
   for(size_t i=0; i<lay.size(); ++i) {
     auto& l = lay[i];
-    if(l.seq->animCls==Animation::Transition && l.seq->isFinished(layerTime(l,tickCount),l.sAnim,combo.len())) {
+    if(isTransitionSeq(l.seq) && l.seq->isFinished(layerTime(l,tickCount),l.sAnim,combo.len(),useXsomaSidecars)) {
       auto next = solveNext(solver,l);
       if(next!=l.seq) {
         needToUpdate = true;
@@ -646,17 +692,18 @@ bool Pose::update(uint64_t tickCount, bool force) {
           seq = sx;
         }
 
-      auto&        d         = *seq->data;
+      auto&        d         = seqData(seq);
       const size_t numFrames = d.numFrames;
       if(numFrames==1 && !needToUpdate)
         continue; //mobsi
 
-      const bool skipBlendDrive = singleLayer && blend.isSteadySingleLayer(seq,i.sOrigin,tickCount);
+      const bool isXsoma = useXsomaSidecars && seq->xsoma!=nullptr;
+      const bool skipBlendDrive = singleLayer && !isXsoma && blend.isSteadySingleLayer(seq,i.sOrigin,tickCount);
       const bool frameChanged = updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount),skipBlendDrive);
       needMkSkeleton |= frameChanged;
       if(numFrames>1 && frameChanged)
         hasDynamicFrame = true;
-      if(singleLayer && frameChanged) {
+      if(singleLayer && frameChanged && !isXsoma) {
         singleSeq     = seq;
         singleOrigin  = i.sOrigin;
         singleSampled = true;
@@ -695,6 +742,32 @@ bool Pose::update(uint64_t tickCount, bool force) {
 
 bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now,
                        bool skipBlendDrive) {
+  if(useXsomaSidecars && s.xsoma!=nullptr) {
+    const auto& d = s.xsoma->timing;
+    if(d.numFrames==0)
+      return false;
+    if(s.xsoma->layerMask==Animation::XsomaClipData::LayerMask::FullBody && s.layer<=1) {
+      const uint64_t localMs = now-sTime;
+      const bool     loop    = s.xsoma->loop;
+      const auto     k       = AnimSample::keys(localMs,d.fpsRate,loop ? d.loopFrames() : d.numFrames,loop,s.reverse);
+      rootNow.seq    = &s;
+      rootNow.origin = sOrigin;
+      rootNow.shift  = Vec3();
+      if(d.sparse && AnimSample::enabled() && !d.tr.empty()) {
+        auto key = [&](size_t frame, int cycles) {
+          const auto p = frame<d.tr.size() ? d.tr[frame] : d.moveTr;
+          return asset::Vec3(d.translate.x+p.x+d.moveTr.x*float(cycles),
+                             d.translate.y+p.y,
+                             d.translate.z+p.z+d.moveTr.z*float(cycles));
+          };
+        const auto p0 = key(k.before,k.cycBefore), p3 = key(k.after,k.cycAfter);
+        const auto off = AnimSample::offLine(k.hasBefore ? &p0 : nullptr,key(k.a,0),key(k.b,k.cycB),
+                                             k.hasAfter ? &p3 : nullptr,k.t);
+        rootNow.shift = Vec3(off.x,0,off.z);
+        }
+      }
+    return true;
+    }
   auto&        d         = *s.data;
   const size_t idSize    = d.nodeIndex.size();
   const size_t numFrames = d.numFrames;
@@ -1465,9 +1538,9 @@ void Pose::onAddLayer(Pose::Layer& l, LogicalInput::Cause cause, uint64_t at) {
     hasNonGroundEvents++;
   if(l.seq->isFly())
     isFlyCombined++;
-  if(l.seq->animCls==Animation::Transition)
+  if(isTransitionSeq(l.seq))
     hasTransitions++;
-  if(l.seq->data!=nullptr && !l.seq->data->pfx.empty())
+  if(l.seq!=nullptr && (l.seq->data!=nullptr || (useXsomaSidecars && l.seq->xsoma!=nullptr)) && !seqData(l.seq).pfx.empty())
     hasPfx++;
   needToUpdate = true;
   pendingLayerPose = true;
@@ -1482,11 +1555,11 @@ void Pose::onRemoveLayer(const Pose::Layer &l, LogicalInput::Cause cause, uint64
     hasEvents--;
   if(hasLayerNonGroundEvents(l))
     hasNonGroundEvents--;
-  if(l.seq->animCls==Animation::Transition)
+  if(isTransitionSeq(l.seq) && hasTransitions>0)
     hasTransitions--;
   if(l.seq->isFly())
     isFlyCombined--;
-  if(l.seq->data!=nullptr && !l.seq->data->pfx.empty() && hasPfx>0)
+  if(l.seq!=nullptr && (l.seq->data!=nullptr || (useXsomaSidecars && l.seq->xsoma!=nullptr)) && !seqData(l.seq).pfx.empty() && hasPfx>0)
     hasPfx--;
   // the layers under it take the bones back (AnimBlend sees the switch): even a still one
   needToUpdate = true;
@@ -1520,39 +1593,36 @@ void Pose::recordLogicalWeapon(WeaponState weapon, bool natural) {
     logicalInputQueue.back().weapon=weapon;
   }
 
-bool Pose::hasLayerEvents(const Pose::Layer& l) {
-  if(l.seq==nullptr)
+bool Pose::hasLayerEvents(const Pose::Layer& l) const {
+  if(l.seq==nullptr || (l.seq->data==nullptr && !(useXsomaSidecars && l.seq->xsoma!=nullptr)))
     return false;
-  return
-      l.seq->data->events.size()>0 ||
-      l.seq->data->mmStartAni.size()>0 ||
-      l.seq->data->gfx.size()>0;
+  const auto& d = seqData(l.seq);
+  return !d.events.empty() || !d.mmStartAni.empty() || !d.gfx.empty();
   }
 
-bool Pose::hasLayerNonGroundEvents(const Pose::Layer& l) {
-  if(l.seq==nullptr)
+bool Pose::hasLayerNonGroundEvents(const Pose::Layer& l) const {
+  if(l.seq==nullptr || (l.seq->data==nullptr && !(useXsomaSidecars && l.seq->xsoma!=nullptr)))
     return false;
-  return
-      l.seq->data->events.size()>0 ||
-      l.seq->data->mmStartAni.size()>0;
+  const auto& d = seqData(l.seq);
+  return !d.events.empty() || !d.mmStartAni.empty();
   }
 
 void Pose::processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore) {
   const auto from = std::max(lastUpdate,std::min(notBefore,tickCount));
   for(auto& i:lay)
-    i.seq->processSfx(layerTime(i,from),i.sAnim,layerTime(i,tickCount),&npc,nullptr);
+    i.seq->processSfx(layerTime(i,from),i.sAnim,layerTime(i,tickCount),&npc,nullptr,useXsomaSidecars);
   }
 
 void Pose::processSfx(AnimationSound& mob, uint64_t tickCount) {
   for(auto& i:lay)
-    i.seq->processSfx(layerTime(i,lastUpdate),i.sAnim,layerTime(i,tickCount),nullptr,&mob);
+    i.seq->processSfx(layerTime(i,lastUpdate),i.sAnim,layerTime(i,tickCount),nullptr,&mob,useXsomaSidecars);
   }
 
 void Pose::processPfx(AnimationPfx& world, uint64_t tickCount) {
   if(hasPfx==0)
     return;
   for(auto& i:lay)
-    i.seq->processPfx(layerTime(i,lastUpdate),i.sAnim,layerTime(i,tickCount),world);
+    i.seq->processPfx(layerTime(i,lastUpdate),i.sAnim,layerTime(i,tickCount),world,useXsomaSidecars);
   }
 
 bool Pose::processEvents(uint64_t &barrier, uint64_t now, Animation::EvCount &ev, const LogicEventObserver* logic) const {
@@ -1570,9 +1640,9 @@ bool Pose::processEvents(uint64_t &barrier, uint64_t now, Animation::EvCount &ev
         const auto& ctx=*static_cast<Context*>(opaque);
         ctx.logic->fired(ctx.logic->context,ctx.layer->seq,ctx.layer->sOrigin,event,ctx.now);
         };
-      i.seq->processEvents(layerTime(i,barrier),i.sAnim,layerTime(i,now),ev,&observer);
+      i.seq->processEvents(layerTime(i,barrier),i.sAnim,layerTime(i,now),ev,&observer,useXsomaSidecars);
       } else {
-      i.seq->processEvents(layerTime(i,barrier),i.sAnim,layerTime(i,now),ev);
+      i.seq->processEvents(layerTime(i,barrier),i.sAnim,layerTime(i,now),ev,nullptr,useXsomaSidecars);
       }
     }
   barrier=now;
@@ -1594,32 +1664,32 @@ Tempest::Vec3 Pose::animMoveSpeed(uint64_t tickCount, uint64_t dt) const {
   for(size_t i=lay.size(); i>0; ) {
     --i;
     auto& lx = lay[i];
-    if(!lx.seq->data->hasMoveTr)
+    if(!seqData(lx.seq).hasMoveTr)
       continue;
     if(lx.seq->reloadAnim)
       return steps;
-    return lx.seq->speed(layerTime(lx,tickCount)-lx.sAnim,uint64_t(float(dt)*lx.speed)) + steps;
+    return lx.seq->speed(layerTime(lx,tickCount)-lx.sAnim,uint64_t(float(dt)*lx.speed),useXsomaSidecars) + steps;
     }
   return steps;
   }
 
 bool Pose::isDefParWindow(uint64_t tickCount) const {
   for(auto& i:lay)
-    if(i.seq->isDefParWindow(layerTime(i,tickCount)-i.sAnim))
+    if(i.seq->isDefParWindow(layerTime(i,tickCount)-i.sAnim,useXsomaSidecars))
       return true;
   return false;
   }
 
 bool Pose::isDefWindow(uint64_t tickCount) const {
   for(auto& i:lay)
-    if(i.seq->isDefWindow(layerTime(i,tickCount)-i.sAnim))
+    if(i.seq->isDefWindow(layerTime(i,tickCount)-i.sAnim,useXsomaSidecars))
       return true;
   return false;
   }
 
 bool Pose::isDefence(uint64_t tickCount) const {
   for(auto& i:lay) {
-    if(i.bs==BS_PARADE && i.seq->isDefWindow(layerTime(i,tickCount)-i.sAnim))
+    if(i.bs==BS_PARADE && i.seq->isDefWindow(layerTime(i,tickCount)-i.sAnim,useXsomaSidecars))
       return true;
     }
   return false;
@@ -1643,10 +1713,10 @@ auto Pose::nextMeleeContact(uint64_t tickCount) const -> std::optional<MeleeCont
   for(const auto& layer:lay) {
     if(!layer.seq->isAttackAnim())
       continue;
-    const auto& data = *layer.seq->data;
+    const auto& data = seqData(layer.seq);
     const auto played = layerTime(layer,tickCount)-layer.sAnim;
     const uint64_t segmentStart = combo.len()>0 && combo.len()<=data.defHitEnd.size() ? data.defHitEnd[combo.len()-1] : 0;
-    const auto segmentEnd = uint64_t(layer.seq->atkTotalTime(combo.len()));
+    const auto segmentEnd = uint64_t(layer.seq->atkTotalTime(combo.len(),useXsomaSidecars));
     for(const auto& event:data.events) {
       if(event.type!=asset::MdsEventType::OPTIMAL_FRAME)
         continue;
@@ -1661,10 +1731,10 @@ auto Pose::nextMeleeContact(uint64_t tickCount) const -> std::optional<MeleeCont
           const auto resume = std::max(tickCount,stopUntil);
           const float base = projected.stopFrom;
           float speed = base;
-          if(projected.seq->animCls!=Animation::Loop) {
+          if(!isLoopSeq(projected.seq)) {
             const double held = double(layerTime(projected,resume)-projected.sAnim);
             const double due = double(resume>projected.dueStart ? resume-projected.dueStart : 0)*double(base);
-            const double end = double(projected.seq->atkTotalTime(combo.len()));
+            const double end = double(projected.seq->atkTotalTime(combo.len(),useXsomaSidecars));
             if(due>held && end>held) {
               const double left = std::max((end-due)/double(base),(end-held)/(1.5*double(base)));
               speed = float((end-held)/left);
@@ -1684,9 +1754,9 @@ auto Pose::nextMeleeContact(uint64_t tickCount) const -> std::optional<MeleeCont
 
 bool Pose::isJumpBack(uint64_t tickCount) const {
   for(auto& i:lay) {
-    if(i.bs==BS_PARADE && i.seq->data->defWindow.empty())
+    if(i.bs==BS_PARADE && seqData(i.seq).defWindow.empty())
       return true;
-    if(i.bs==BS_PARADE && i.seq->isDefWindow(layerTime(i,tickCount)-i.sAnim))
+    if(i.bs==BS_PARADE && i.seq->isDefWindow(layerTime(i,tickCount)-i.sAnim,useXsomaSidecars))
       return true;
     }
   return false;
@@ -1694,7 +1764,7 @@ bool Pose::isJumpBack(uint64_t tickCount) const {
 
 bool Pose::isJumpAnim() const {
   for(auto& i:lay) {
-    if(i.bs!=BS_JUMP || i.seq->animCls!=Animation::Transition)
+    if(i.bs!=BS_JUMP || !isTransitionSeq(i.seq))
       continue;
     return true;
     }
@@ -1703,7 +1773,7 @@ bool Pose::isJumpAnim() const {
 
 bool Pose::isPrehit(uint64_t now) const {
   for(auto& i:lay)
-    if(i.seq->isPrehit(i.sAnim,layerTime(i,now)))
+    if(i.seq->isPrehit(i.sAnim,layerTime(i,now),useXsomaSidecars))
       return true;
   return false;
   }
@@ -1719,9 +1789,9 @@ bool Pose::isSettledStatic() const {
       if(auto sx = i.seq->comb[size_t(i.comb-1)])
         seq = sx;
       }
-    if(seq==nullptr || seq->data==nullptr || seq->animCls==Animation::Transition)
+    if(seq==nullptr || (seq->data==nullptr && !(useXsomaSidecars && seq->xsoma!=nullptr)) || isTransitionSeq(seq))
       return false;
-    const auto& d = *seq->data;
+    const auto& d = seqData(seq);
     if(d.numFrames>1 || !d.sfx.empty() || !d.gfx.empty() || !d.pfx.empty())
       return false;
     }
@@ -1749,7 +1819,7 @@ bool Pose::hasAnim() const {
 uint64_t Pose::animationTotalTime() const {
   uint64_t ret=0;
   for(auto& i:lay)
-    ret = std::max(ret,uint64_t(i.seq->totalTime()/i.speed));
+    ret = std::max(ret,uint64_t(i.seq->totalTime(useXsomaSidecars)/i.speed));
   return ret;
   }
 
@@ -1757,7 +1827,7 @@ uint64_t Pose::atkTotalTime() const {
   uint16_t comboLen = combo.len();
   uint64_t ret=0;
   for(auto& i:lay)
-    ret = std::max(ret,uint64_t(float(i.seq->atkTotalTime(comboLen))/i.speed));
+    ret = std::max(ret,uint64_t(float(i.seq->atkTotalTime(comboLen,useXsomaSidecars))/i.speed));
   return ret;
   }
 
@@ -1779,7 +1849,7 @@ const Animation::Sequence* Pose::continueCombo(const AnimationSolver &solver, co
     return nullptr;
     }
 
-  auto&    d     = *prev->seq->data;
+  auto&    d     = seqData(prev->seq);
   uint64_t t     = layerTime(*prev,tickCount)-prev->sAnim;
   size_t   id    = combo.len()*2;
 
@@ -1791,7 +1861,7 @@ const Animation::Sequence* Pose::continueCombo(const AnimationSolver &solver, co
     return sq;
     }
 
-  if(sq->data->defHitEnd.size()==0) {
+  if(seqData(sq).defHitEnd.size()==0) {
     // hit -> block
     startAnim(solver,sq,prev->comb,bs,Pose::Force,tickCount);
     combo = ComboState();
@@ -1806,7 +1876,7 @@ const Animation::Sequence* Pose::continueCombo(const AnimationSolver &solver, co
     }
 
   if(!(d.defWindow[id+0]<t && t<=d.defWindow[id+1])) {
-    if(prev->seq->name==sq->name && sq->data->defHitEnd.size()>0) {
+    if(prev->seq->name==sq->name && seqData(sq).defHitEnd.size()>0) {
       combo.setBreak();
       recordLogicalInput(LogicalInput::Kind::Combo,nullptr,tickCount);
       }
@@ -1910,7 +1980,7 @@ void Pose::setHalt(const Animation::Sequence* stand, float weight) {
   }
 
 bool Pose::applyHalt(uint64_t now) {
-  if(haltSeq==nullptr || haltSeq->data==nullptr || !(haltK>0.f))
+  if(haltSeq==nullptr || (useXsomaSidecars && haltSeq->xsoma!=nullptr) || haltSeq->data==nullptr || !(haltK>0.f))
     return false;
   auto&        d      = *haltSeq->data;
   const size_t idSize = d.nodeIndex.size();
@@ -2051,10 +2121,10 @@ void Pose::endHitStop() {
       // attacker otherwise struck its next blow ~0.2 s late, after the struck one had raised its guard
       const float base = l.stopFrom;
       float       k    = base;
-      if(l.seq->animCls!=Animation::Loop) {
+      if(!isLoopSeq(l.seq)) {
         const double played = double(layerTime(l,lastUpdate))-double(l.sAnim);
         const double due    = double(lastUpdate>l.dueStart ? lastUpdate-l.dueStart : 0)*double(base);
-        const double end    = double(l.seq->atkTotalTime(combo.len()));
+        const double end    = double(l.seq->atkTotalTime(combo.len(),useXsomaSidecars));
         if(due>played && end>played) {
           const double left = std::max((end-due)/double(base),(end-played)/(1.5*double(base)));
           k = float((end-played)/left);
@@ -2077,7 +2147,11 @@ bool Pose::animRelative(std::string_view name, float at, size_t from, size_t to,
   for(auto& i:lay)
     if(i.seq->name==name)
       seq = i.seq;
-  if(seq==nullptr || seq->data==nullptr)
+  if(seq==nullptr)
+    return false;
+  if(useXsomaSidecars && seq->xsoma!=nullptr && xsomaShadowRig!=nullptr && xsomaShadowSkel!=nullptr)
+    return XsomaPose::sampleRelative(*xsomaShadowRig,*xsomaShadowSkel,*skeleton,*seq->xsoma,at,from,to,out);
+  if(seq->data==nullptr)
     return false;
   auto&        d      = *seq->data;
   const size_t idSize = d.nodeIndex.size();
@@ -2114,14 +2188,14 @@ bool Pose::isOwnReload() const {
 float Pose::animDuration(std::string_view name) const {
   for(auto& i:lay)
     if(i.seq->name==name)
-      return i.seq->totalTime()/1000.f/i.speed;
+      return i.seq->totalTime(useXsomaSidecars)/1000.f/i.speed;
   return 0;
   }
 
 float Pose::animProgress(std::string_view name, uint64_t tickCount) const {
   for(auto& i:lay)
     if(i.seq->name==name) {
-      const float total = i.seq->totalTime();
+      const float total = i.seq->totalTime(useXsomaSidecars);
       if(total<=0.f)
         return 1;
       return std::clamp(float(layerTime(i,tickCount)-i.sAnim)/total, 0.f, 1.f);

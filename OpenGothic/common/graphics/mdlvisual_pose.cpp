@@ -81,6 +81,13 @@ const XsomaPose* MdlVisual::xsomaPose() const {
 const Matrix4x4* MdlVisual::livingPose(size_t& count) {
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive()) {
     xp->flushSkeleton();
+    skInst->applyShadowTransforms(xp->shadowTransform(),xp->shadowBoneCount());
+    count = xp->shadowBoneCount();
+    return xp->shadowTransform();
+    }
+  if(isHybridOverlayActive()) {
+    syncXsomaShadowPose();
+    const auto* xp = xsomaPose();
     count = xp->shadowBoneCount();
     return xp->shadowTransform();
     }
@@ -91,8 +98,9 @@ const Matrix4x4* MdlVisual::livingPose(size_t& count) {
 bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
                                 const std::vector<size_t>& bones, float weight) {
   auto* xp = xsomaPose();
-  const bool xpActive = (xp!=nullptr && xp->isActive());
-  const size_t count = xpActive ? xp->shadowBoneCount() : skInst->boneCount();
+  const bool xpActive     = (xp!=nullptr && xp->isActive());
+  const bool hybridActive = !xpActive && isHybridOverlayActive();
+  const size_t count = (xpActive || hybridActive) ? xp->shadowBoneCount() : skInst->boneCount();
   if(skeleton==nullptr || skeleton->nodes.size()!=count || physical.size()!=count || bones.empty() ||
      !std::isfinite(weight) || weight<=0.f)
     return clearPhysicalPose();
@@ -102,7 +110,9 @@ bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
 
   if(xpActive)
     xp->flushSkeleton();
-  const auto* animated = xpActive ? xp->shadowTransform() : skInst->transform();
+  else if(hybridActive)
+    syncXsomaShadowPose();
+  const auto* animated = (xpActive || hybridActive) ? xp->shadowTransform() : skInst->transform();
   renderedPose.assign(animated,animated+count);
   renderedMask.assign(count,0);
   constexpr uint8_t Selected=1, Finished=2, Affected=4, Visiting=8;
@@ -134,7 +144,7 @@ bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
   for(size_t i=0; i<count; ++i)
     if(!bone(bone,i))
       return clearPhysicalPose();
-  if(xpActive)
+  if(xpActive || hybridActive)
     xp->applyPhysicalDelta(renderedPose.data(),renderedPose.size());
   pushBodyPose();
   return true;
@@ -154,7 +164,7 @@ bool MdlVisual::clearPhysicalPose() {
 const Matrix4x4& MdlVisual::renderedBone(size_t bone) const {
   if(bone<renderedPose.size())
     return renderedPose[bone];
-  if(const auto* xp = xsomaPose(); xp!=nullptr && xp->isActive() && bone<xp->shadowBoneCount())
+  if(const auto* xp = xsomaPose(); xp!=nullptr && (xp->isActive() || isHybridOverlayActive()) && bone<xp->shadowBoneCount())
     return xp->shadowBone(bone);
   return skInst->bone(bone);
   }
@@ -181,9 +191,48 @@ void MdlVisual::pushBodyPose() {
     };
   if(gr.xsomaPose && gr.xsomaPose->isActive()) {
     gr.xsomaPose->flushSkeleton();
+    skInst->applyShadowTransforms(gr.xsomaPose->shadowTransform(),gr.xsomaPose->shadowBoneCount());
     const auto rigHands = gr.xsomaPose->reachHands(rigHold,rigWorld);
     if(gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands)) {
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+      gr.rigPaletteValid = true;
+      submitRigPalette();
+      return;
+      }
+    }
+  if(gr.hybridOverlayActive && gr.xsomaPose && !gr.xsomaPose->isActive() && gr.xsomaPose->isBound()) {
+    const auto& rc = skInst->reachIk();
+    const RenderRig::Hands rigHands{
+      rigHold,
+      {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
+      rc.openHandWeight(0),
+      rc.openHandWeight(1)
+      };
+    if(gr.xsomaPose->hasPhysicalDelta()) {
+      if(gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands)) {
+        gr.rigPaletteValid = true;
+        submitRigPalette();
+        return;
+        }
+      }
+    if(gr.hybridLegacyBaseTr.empty() && skInst->boneCount()>0 && skInst->transform()!=nullptr) {
+      gr.hybridLegacyBaseTr.assign(skInst->transform(),skInst->transform()+skInst->boneCount());
+      gr.hybridLegacyBasePos = pos;
+      }
+    const Matrix4x4* baseSrc = !gr.hybridLegacyBaseTr.empty() ? gr.hybridLegacyBaseTr.data() : source;
+    const size_t baseCount   = !gr.hybridLegacyBaseTr.empty() ? gr.hybridLegacyBaseTr.size() : skInst->boneCount();
+    const Matrix4x4& basePos = !gr.hybridLegacyBaseTr.empty() ? gr.hybridLegacyBasePos : pos;
+    RenderRig::Gait gait = gr.rigGait;
+    const bool solved = bodyRig->solve(baseSrc,baseCount,gr.rigPalette.data(),rigHands,&gait,rigStep);
+    if(solved) {
+      gr.rigGaitNow = gait;
+      if(gr.xsomaPose->isReturning())
+        gr.xsomaPose->blendReturnPalette(basePos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+      gr.xsomaPose->importWorldPalette(basePos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+      gr.xsomaPose->syncShadowBasePose();
+      skInst->applyShadowTransforms(gr.xsomaPose->shadowTransform(),gr.xsomaPose->shadowBoneCount());
+      gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands);
+      gr.rigPaletteValid = true;
       submitRigPalette();
       return;
       }
@@ -209,6 +258,7 @@ void MdlVisual::pushBodyPose() {
     }
   if(gr.xsomaPose && gr.xsomaPose->isReturning())
     gr.xsomaPose->blendReturnPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+  gr.rigPaletteValid = true;
   submitRigPalette();
   }
 
@@ -330,6 +380,8 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   }
 
 bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
+  if(groomRig)
+    groomRig->hasCachedLeanInput = false;
   auto* xp = xsomaPose();
   const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
@@ -351,6 +403,14 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
                       npc.interactive()==nullptr && !quad;
   in.active   = (bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX)) && ground;
   in.grounded = in.active || (bs==(BS_STAND & BS_MAX) && ground);
+  if(!xpActive && groomRig && xp!=nullptr && xp->isBound() && xp->leanIk().isValid() &&
+     (in.active || xp->leanIk().isActive())) {
+    const float a = npc.rotationRad();
+    in.position = npc.position();
+    in.forward  = {std::cos(a), 0, std::sin(a)};
+    groomRig->cachedLeanInput    = in;
+    groomRig->hasCachedLeanInput = true;
+    }
   if(!in.active && !in.grounded && !lean.isActive() && !npc.isPlayer() && &npc!=Lean::probeNpc)
     return false;
   const float a  = npc.rotationRad();

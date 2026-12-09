@@ -599,6 +599,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     std::string bladePath(std::string_view name, float length) const { return visual.bladePath(name,length); }
     // ms the animation of that name takes as this one plays it (its overlays: the trained archers' reload)
     float       animTime(std::string_view name) const { return visual.animTime(name); }
+    float       animTime(const Animation::Sequence* sq) const { return visual.animTime(sq); }
     // the test bench: hit, it neither stumbles nor flinches (a target that keeps its pose)
     void        setBenchStill(bool s) { benchStill = s; }
     bool        isBenchStill() const { return benchStill; }

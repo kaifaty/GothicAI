@@ -1300,6 +1300,18 @@ add_custom_target(check-gltf-skin
   COMMAND $<TARGET_FILE:gothic-gltf-skin-test>
   DEPENDS gothic-gltf-skin-test USES_TERMINAL)
 
+# Native X-SOMA animation sidecar migration contract (M0: V1-V7, synthetic assets only, no Gothic base).
+add_executable(gothic-xsoma-anim-migration-test EXCLUDE_FROM_ALL tests/xsoma_anim_migration_test.cpp)
+target_link_libraries(gothic-xsoma-anim-migration-test PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-xsoma-anim-migration-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-xsoma-anim-migration-test PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-xsoma-anim-migration-test PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-xsoma-anim-migration
+  COMMAND $<TARGET_FILE:gothic-xsoma-anim-migration-test>
+  DEPENDS gothic-xsoma-anim-migration-test USES_TERMINAL)
+
 # Phase M1 modkit asset independence contract (sounds, music, VFX, particles, cameras, FightAi, fonts, video, anim overrides).
 add_executable(gothic-modkit-assets-contract EXCLUDE_FROM_ALL tests/modkit_assets_contract.cpp)
 target_link_libraries(gothic-modkit-assets-contract PRIVATE OpenGothic)

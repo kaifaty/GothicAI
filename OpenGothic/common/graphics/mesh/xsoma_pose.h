@@ -6,7 +6,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
+#include "animation.h"
 #include "animblend.h"
 #include "asset/modeltypes.h"
 #include "flinch.h"
@@ -16,6 +20,7 @@
 #include "motionmatch.h"
 #include "reach.h"
 #include "renderrig.h"
+#include "xsoma_sidecar.h"
 
 class Skeleton;
 
@@ -26,8 +31,17 @@ class Skeleton;
 // Layer 2A <-> Layer 2B quintic inertialization.
 class XsomaPose final {
   public:
-    static constexpr size_t MaxBones       = 128;
-    static constexpr size_t MaxShadowBones = 128;
+    static constexpr size_t MaxBones        = 128;
+    static constexpr size_t MaxShadowBones  = 128;
+    static constexpr size_t MaxOverlaySlots = 4;
+
+    struct OverlayInput final {
+      const Animation::Sequence*      seq         = nullptr;
+      const Animation::XsomaClipData* clip        = nullptr; // optional; defaults to seq->xsoma.get()
+      uint64_t                        origin      = 0;
+      uint64_t                        localTimeMs = 0;
+      float                           weight      = 1.f;
+      };
 
     void bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton);
 
@@ -48,8 +62,9 @@ class XsomaPose final {
                                const Tempest::Matrix4x4* prevPalette, size_t count,
                                uint64_t tickCount);
 
-    // Leaves Layer 2A either smoothly (quintic return into Layer 2B) or immediately (ragdoll).
-    void beginReturnToLayer2B(uint64_t tickCount, bool immediate = false);
+    // Leaves Layer 2A/Path B either smoothly (quintic return into Layer 2B) or immediately (ragdoll).
+    void beginReturnToLayer2B(uint64_t tickCount, bool immediate = false, uint64_t blendInMs = 180,
+                              bool keepOverlays = false);
 
     // Evaluates Layer 2A MotionMatcher state into xsomaPose.
     void evaluateMotionMatch(const MotionMatcher& matcher,
@@ -62,6 +77,31 @@ class XsomaPose final {
                              bool switched, uint64_t tickCount,
                              const Tempest::Matrix4x4& worldPos,
                              const MotionMatchBank::FootContacts& contacts = {});
+
+    // Direct native X-SOMA AnimationSolver clip evaluation with AnimBlend::drive & blowTime.
+    void evaluateXsomaClip(const Animation::Sequence& seq,
+                           const Animation::XsomaClipData& clip,
+                           uint64_t localTimeMs,
+                           bool switched,
+                           uint64_t tickCount,
+                           const Tempest::Matrix4x4& worldPos,
+                           uint64_t seqOrigin = 0,
+                           const Animation::Sequence* haltSeq = nullptr,
+                           float haltWeight = 0.f,
+                           bool cancelVerticalRootMotion = false);
+
+    // Imports an already-solved Layer 2B HUM_RIG_SOMA world palette into base (hybrid overlay mode).
+    void importWorldPalette(const Tempest::Matrix4x4& worldPos,
+                            const Tempest::Matrix4x4* rigPalette, size_t count,
+                            uint64_t tickCount = 0);
+
+    // Evaluates layer > 1 upper-body/masked X-SOMA overlays into composedLocal without mutating base.
+    void evaluateOverlays(const OverlayInput* overlays, size_t count, uint64_t tickCount);
+    void clearOverlays(bool immediate = false, uint64_t tickCount = 0);
+    bool hasActiveOverlays() const;
+    bool isUpperBodyBone(size_t bone) const { return bone < numBones && upperBodyMask[bone] != 0; }
+    const asset::AnimationSample* baseSamples() const { return base.data(); }
+    const asset::AnimationSample* composedSamples() const { return composedLocal.data(); }
 
     // Temporary minimum pelvis-above-floor clamp (Step 3 Pre-Getup -> Layer 2A handoff).
     void setPelvisFloorClamp(float minHipsWorldYCm, float nominalHipsWorldYCm,
@@ -123,9 +163,61 @@ class XsomaPose final {
                                       const Tempest::Matrix4x4* worldTr, size_t count,
                                       asset::AnimationSample* outSamples);
 
+    static bool sampleShadowPose(const RenderRig& rig,
+                                 const Skeleton& xsomaSkel,
+                                 const Skeleton& shadowSkel,
+                                 const Animation::XsomaClipData& clip,
+                                 float at, bool cancelRootMotion,
+                                 Tempest::Matrix4x4* outShadowTr, size_t outCount);
+
+    static bool sampleRelative(const RenderRig& rig,
+                               const Skeleton& xsomaSkel,
+                               const Skeleton& shadowSkel,
+                               const Animation::XsomaClipData& clip,
+                               float at, size_t from, size_t to,
+                               Tempest::Matrix4x4& out,
+                               bool cancelRootMotion = false);
+
   private:
+    struct OverlaySlot final {
+      bool                            active         = false;
+      bool                            stopping       = false;
+      uint32_t                        layer          = 0;
+      const Animation::Sequence*      seq            = nullptr;
+      const Animation::XsomaClipData* clip           = nullptr;
+      uint64_t                        origin         = 0;
+      uint64_t                        driveGen       = 1;
+      uint64_t                        localTimeMs    = 0;
+      uint64_t                        startTick      = 0;
+      uint64_t                        stopStartTick  = 0;
+      uint64_t                        lastTick       = 0;
+      uint64_t                        blendInMs      = 150;
+      uint64_t                        blendOutMs     = 250;
+      float                           fadeFromWeight = 0.f;
+      float                           fadeWeight     = 0.f;
+      float                           stopFromWeight = 0.f;
+      float                           extWeight      = 1.f;
+      AnimBlend                       blend;
+      std::array<asset::AnimationSample, MaxBones> raw{};
+      std::array<asset::AnimationSample, MaxBones> shown{};
+      std::array<uint8_t, MaxBones>                lastKeyed{};
+      std::array<uint8_t, MaxBones>                outgoingMask{};
+      std::array<asset::AnimationSample, MaxBones> outgoingPose{};
+      uint64_t                                     outgoingStartTick  = 0;
+      uint64_t                                     outgoingDurationMs = 0;
+      float                                        outgoingFromWeight = 0.f;
+      };
+
     void rebuildSkeleton(const Tempest::Matrix4x4& worldPos, float ikFloorY);
     void rebuildPreIk(const Tempest::Matrix4x4& worldPos);
+    static void evalFk(const Skeleton& sk, size_t numBones,
+                       const Tempest::Matrix4x4& worldPos,
+                       const asset::AnimationSample* samples,
+                       Tempest::Matrix4x4* outTr);
+    void capturePrevFrame(uint64_t now);
+    void initUpperBodyMask();
+    void composeOverlays(uint64_t now);
+    const std::array<uint8_t, MaxBones>& boneMaskFor(std::string_view maskRootBone);
 
     const RenderRig* rig     = nullptr;
     const Skeleton*  skel    = nullptr;
@@ -140,9 +232,20 @@ class XsomaPose final {
     bool             hasContacts         = false;
     bool             hasShownFrame       = false;
     bool             hasPrevShownFrame   = false;
+    bool             hasPrevPostIkFrame  = false;
+    bool             hasWeaponBody       = false;
+    bool             activeClipDriven    = false;
+    bool             clipRootCancelActive = false;
+    bool             clipRootCancelXZ     = false;
+    bool             clipRootCancelY      = false;
     bool             physicalDeltaActive = false;
     bool             pelvisClampActive   = false;
+    size_t           rootBoneIdx         = size_t(-1);
     size_t           hipsBoneIdx         = size_t(-1);
+    size_t           clipMotionBoneIdx   = size_t(-1);
+    float            clipMotionOrigX     = 0.f;
+    float            clipMotionOrigY     = 0.f;
+    float            clipMotionOrigZ     = 0.f;
     float            pelvisClampMinY     = 0.f;
     float            pelvisClampNomY     = 0.f;
     float            pelvisClampDurMs    = 0.f;
@@ -152,15 +255,27 @@ class XsomaPose final {
     float              floorY = 0.f;
     uint64_t           lastTick = 0;
     uint64_t           prevShownTick = 0;
+    uint64_t           prevPostIkTick = 0;
     uint64_t           returnStartTick = 0;
+    uint64_t           returnDurationMs = 180;
+    uint64_t           activeClipDriveGen = 1;
+    uint64_t           activeClipOrigin = 0;
+    const Animation::Sequence* activeClipSeq = nullptr;
+    Animation::Sequence        returnSeq;
 
     AnimBlend blend;
     AnimBlend returnBlend;
 
+    std::array<uint8_t, MaxBones>                upperBodyMask{};
+    std::unordered_map<std::string, std::array<uint8_t, MaxBones>> customMasks;
+    std::array<OverlaySlot, MaxOverlaySlots>     overlaySlots{};
+
     std::array<asset::AnimationSample, MaxBones> bindSamples{};
     std::array<asset::AnimationSample, MaxBones> raw{};
     std::array<asset::AnimationSample, MaxBones> base{};
+    std::array<asset::AnimationSample, MaxBones> composedLocal{};
     std::array<asset::AnimationSample, MaxBones> prevShown{};
+    std::array<asset::AnimationSample, MaxBones> prevPostIk{};
     std::array<asset::AnimationSample, MaxBones> returnRaw{};
     std::array<asset::AnimationSample, MaxBones> returnShown{};
     std::array<Tempest::Matrix4x4, MaxBones>     tr{};

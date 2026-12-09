@@ -4,6 +4,7 @@
 #include "asset/modeltypes.h"
 
 #include <cstdint>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -97,13 +98,16 @@ class AnimBlend final {
       }
     void           clearSteadySingleLayer() { steadySeq = nullptr; }
 
+    static constexpr uint64_t UseSeqBlend = std::numeric_limits<uint64_t>::max();
+
     // What drives a bone this frame: the animation and when it started (a switch is a change of
     // either), and the key frames around the time, a then b (the velocity of the animation). smooth: the
     // animation is sampled on the curve through its keys (animsample.h), t of the way from a to b, with the
     // keys before a and after b (null where the clip has none): its velocity is the curve's there
     void           drive(size_t bone, const Animation::Sequence& seq, uint64_t sAnim,
                          const Sample& a, const Sample& b, float fpsRate,
-                         const Sample* before=nullptr, const Sample* after=nullptr, float t=0, bool smooth=false) {
+                         const Sample* before=nullptr, const Sample* after=nullptr, float t=0, bool smooth=false,
+                         uint64_t blendInOverrideMs=UseSeqBlend, uint64_t blendOutOverrideMs=UseSeqBlend) {
       auto& d = cur[bone];
       const auto& p = drv[bone];
       if(d.seq==&seq && d.sAnim==sAnim && p.seq==&seq && p.sAnim==sAnim && !externalDriven)
@@ -118,8 +122,8 @@ class AnimBlend final {
       steadySeq = nullptr;
       d.seq    = &seq;
       d.sAnim  = sAnim;
-      d.in     = seq.blendIn;
-      d.out    = seq.blendOut;
+      d.in     = (blendInOverrideMs  != UseSeqBlend) ? blendInOverrideMs  : seq.blendIn;
+      d.out    = (blendOutOverrideMs != UseSeqBlend) ? blendOutOverrideMs : seq.blendOut;
       d.a      = &a;
       d.b      = &b;
       d.rate   = fpsRate;

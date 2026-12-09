@@ -205,8 +205,10 @@ bool MdlVisual::bindBodyRig() {
     }
   if(rig!=nullptr) {
     auto& gr = ensureGroomRig();
-    if(bodyRig!=rig)
+    if(bodyRig!=rig) {
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+      gr.rigPaletteValid = false;
+      }
     gr.rigPalette.resize(rig->bones());
     gr.gpuPalette.resize(rig->bones());
     if(!gr.xsomaPose || bodyRig!=rig || gr.xsomaPose->sourceSkeleton()!=skeleton) {
@@ -223,6 +225,7 @@ bool MdlVisual::bindBodyRig() {
     groomRig->xsomaPose.reset();
     }
   bodyRig = rig;
+  syncXsomaBinding();
   view.setSkeleton(rig!=nullptr ? &rig->skeleton() : skeleton);
   if(faceState && faceState->face.hasSkin())
     faceState->face.bindSkin(skinSkeleton(),bodyRig,head.boneId);
@@ -834,6 +837,8 @@ void MdlVisual::setObjMatrix(const Tempest::Matrix4x4 &m, bool syncAttach) {
   FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::actorContext());
   pos = m;
   skInst->setObjectMatrix(m,syncAttach);
+  if(syncAttach && groomRig)
+    groomRig->hybridLegacyBaseTr.clear();
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
     xp->setObjectMatrix(m,syncAttach);
   pushBodyPose();
@@ -965,7 +970,7 @@ bool MdlVisual::canPauseAnimation() const {
   // Let active transitions and particle events keep their ordinary pose samples.
   for(size_t i=0; i<skInst->logicalLayerCount(); ++i) {
     const auto* sequence = skInst->logicalLayer(i).sequence;
-    if(sequence->animCls==Animation::Transition || !sequence->data->pfx.empty())
+    if(sequence->animCls==Animation::Transition || !skInst->seqData(sequence).pfx.empty())
       return false;
     }
   return true;
@@ -1036,12 +1041,12 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   if(solver.hasAnyOverlay())
     solver.update(tickCount);
   pose.setObjectMatrix(pos,false);
-  {
+  if(npc!=nullptr) {
     // pressed into an obstacle the body stands, the run under the stand plays on (reports/physics/2026-11-15-reach-wall)
-    const float halt = npc!=nullptr ? npc->wallReach().press : 0.f;
+    const float halt = npc->wallReach().press;
     if(halt>0.f || pose.hasHalt())
       pose.setHalt(halt>0.f ? solver.solveAnim(AnimationSolver::Idle,npc->weaponState(),npc->walkMode(),pose) : nullptr,halt);
-  }
+    }
   if(npc!=nullptr) {
     pose.bowDrawIk().setTrackMetrics(npc->isPlayer());
     pose.aimIk().setTrackMetrics(npc->isPlayer() || npc==Aim::probeNpc);
@@ -1049,17 +1054,10 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     if(groomRig && !groomRig->hairV2.view.isEmpty())
       groomRig->hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
     }
+  prepareXsomaPose(npc, pausePose);
   bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force); }();
-  if(npc!=nullptr && !pausePose) {
-    if(npc->updateMotionMatchVisual(dt,force))
-      changed = true;
-    }
-  if(groomRig) {
-    groomRig->xsomaTickCount = tickCount;
-    if(groomRig->xsomaPose && groomRig->xsomaPose->isReturning())
-      changed = true;
-    }
+  changed |= updateXsomaAnimation(npc, dt, force, pausePose, tickCount);
   if(npc!=nullptr && npc->isPlayer()) {
     static const bool log = std::getenv("OPENGOTHIC_ANIBLEND_LOG")!=nullptr;
     pose.setBlendLog(log);
@@ -1176,8 +1174,7 @@ bool MdlVisual::hitZoneCenter(HitZones::Zone z, Vec3& at) const {
   }
 
 float MdlVisual::animTime(std::string_view name) const {
-  const Animation::Sequence* sq = solver.solveFrm(name);
-  return sq!=nullptr ? sq->totalTime() : 0.f;
+  return animTime(solver.solveFrm(name));
   }
 
 Vec3 MdlVisual::mapHeadBone() const {
@@ -1731,7 +1728,7 @@ void MdlVisual::setupGestures() {
     if(sq==nullptr || sq->data==nullptr || std::find(seen.begin(),seen.end(),sq->data.get())!=seen.end())
       continue;
     seen.push_back(sq->data.get());
-    time[i] = uint32_t(sq->totalTime());
+    time[i] = uint32_t(animTime(sq));
     }
   ensureTalk().gestures.setGestures(std::move(time));
   }

@@ -46,8 +46,9 @@ bool Npc::societyWalkReady() const {
     return false;
   for(size_t i=0; i<pose.logicalLayerCount(); ++i) {
     const auto layer = pose.logicalLayer(i);
+    const auto& data = pose.seqData(layer.sequence);
     if(layer.sequence->animCls!=Animation::Loop ||
-       !layer.sequence->data->events.empty() || !layer.sequence->data->mmStartAni.empty())
+       !data.events.empty() || !data.mmStartAni.empty())
       return false;
     }
 

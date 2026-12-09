@@ -1325,7 +1325,7 @@ bool Interactive::setAnim(Npc* npc, Anim dir) {
   if(sqMob==nullptr && sqNpc==nullptr && dir!=Anim::Out)
     return false;
 
-  uint64_t aniT = sqNpc==nullptr ? 0 : uint64_t(sqNpc->totalTime());
+  uint64_t aniT = (sqNpc==nullptr || npc==nullptr) ? 0 : uint64_t(npc->animTime(sqNpc));
   if(aniT==0) {
     /* Note: testing shows that in vanilla only npc animation matters.
      * testcase: chest animation

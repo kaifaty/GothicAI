@@ -42,7 +42,7 @@ namespace NpcMelee {
 std::optional<Pose::CombatLayer> meleeParadeLayer(const Pose& pose, uint64_t now) {
   // A dodge plays in BS_PARADE, as the jump back does, but it is no parade even with a defence window
   for(const auto& layer:pose.combatLayers(now))
-    if(layer.state==BS_PARADE && !layer.sequence->data->defWindow.empty() &&
+    if(layer.state==BS_PARADE && !pose.seqData(layer.sequence).defWindow.empty() &&
        !MeleeDodge::parseAnimation(layer.sequence->name))
       return layer;
   return std::nullopt;
@@ -118,9 +118,12 @@ bool Npc::hasMeleeSuperArmor() const {
   if(isMeleeCharging())
     return MeleeCharge::superArmor(true,false,0,0);
   if(isMeleeChargeReleasing()) {
-    for(const auto& layer:visual.pose().combatLayers(owner.tickCount()))
-      if(layer.sequence->name=="T_1HCHARGEHIT" && !layer.sequence->data->defHitEnd.empty())
-        return MeleeCharge::superArmor(false,true,layer.time-layer.start,layer.sequence->data->defHitEnd.back());
+    const auto& pose = visual.pose();
+    for(const auto& layer:pose.combatLayers(owner.tickCount())) {
+      const auto& defHitEnd = pose.seqData(layer.sequence).defHitEnd;
+      if(layer.sequence->name=="T_1HCHARGEHIT" && !defHitEnd.empty())
+        return MeleeCharge::superArmor(false,true,layer.time-layer.start,defHitEnd.back());
+      }
     }
   if(hasMeleeBeastPoise())
     return !isDown() && !isLiveRagdollFall() && !isMeleeStunned() &&
@@ -142,10 +145,12 @@ bool Npc::hasMeleeSuperArmor() const {
     if(!layer.sequence->isAttackAnim() && !(meleeDownStrike && isFinishSequence(*layer.sequence)))
       continue;
     cacheMeleeShadowWindows(layer.sequence,length,normalY);
+    const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
     const MeleeShadow::Window* selected = nullptr;
     const auto combo = uint32_t(visual.pose().comboLength());
     for(const auto& window:meleeShadow->windows)
       if(window.sequence==layer.sequence && window.length==length && window.normalY==normalY &&
+         window.xsomaBackend==effectiveXsoma &&
          (selected==nullptr || (window.index<=combo && window.index>selected->index)))
         selected = &window;
     if(selected && double(layer.time-layer.start)<=selected->endMs)
@@ -314,10 +319,13 @@ void Npc::tickMeleeParry() {
   // Interrupted parades do not pay a whiff; only a completed defence window does.
   if(!same)
     meleeParadeOrigin.reset();
-  if(layer && !meleeParadeOrigin && layer->time-layer->start<layer->sequence->data->defWindow.back()) {
-    meleeParadeOrigin = layer->origin;
-    meleeParadeEnd = layer->sequence->data->defWindow.back();
-    meleeParadeContact = false;
+  if(layer) {
+    const auto& defWindow = visual.pose().seqData(layer->sequence).defWindow;
+    if(!defWindow.empty() && !meleeParadeOrigin && layer->time-layer->start<defWindow.back()) {
+      meleeParadeOrigin = layer->origin;
+      meleeParadeEnd = defWindow.back();
+      meleeParadeContact = false;
+      }
     }
   }
 
@@ -330,7 +338,8 @@ void Npc::applyMeleeParry(Npc& attacker, const MeleeBladeContact* contact) {
   meleeParadeContact = true;
   const auto elapsed = now-layer->origin;
   const auto talent = hitChance(weaponState()==WeaponState::W2H ? TALENT_2H : TALENT_1H);
-  const auto result = MeleeParry::classify(elapsed,talent,layer->sequence->data->defWindow.back());
+  const auto& defWindow = visual.pose().seqData(layer->sequence).defWindow;
+  const auto result = MeleeParry::classify(elapsed,talent,defWindow.back());
   const bool parry = result==MeleeParry::Result::Parry;
   tickMeleeStamina();
   const float cost = !hasStamina() ? 0.f : parry ? MeleeParry::ParryCost :
@@ -586,9 +595,12 @@ void Npc::tickMeleeAiSpecial() {
       if(isMeleeChargeReleasing()) {
         meleeAiChargeTurn += std::abs(std::remainder(angle-meleeAiChargeYaw,360.f));
         meleeAiChargeYaw = angle;
-        for(const auto& layer:visual.pose().combatLayers(owner.tickCount()))
-          if(layer.sequence->name=="T_1HCHARGEHIT" && !layer.sequence->data->defHitEnd.empty())
-            active |= layer.time-layer.start<=layer.sequence->data->defHitEnd.back();
+        const auto& pose = visual.pose();
+        for(const auto& layer:pose.combatLayers(owner.tickCount())) {
+          const auto& defHitEnd = pose.seqData(layer.sequence).defHitEnd;
+          if(layer.sequence->name=="T_1HCHARGEHIT" && !defHitEnd.empty())
+            active |= layer.time-layer.start<=defHitEnd.back();
+          }
         }
       break;
     }
@@ -914,8 +926,9 @@ bool Npc::meleeDodge(MeleeDodge::Direction direction) {
   // backs carry a defence window too (T_1HPARADEJUMPB, frames 1-12), but they are not cut (MeleeDodge::cutsParade):
   // a dodge pressed in a jump back, a blow's swing or a stumble is refused as by any transition that holds.
   bool fromParade = false;
-  for(const auto& layer:visual.pose().combatLayers(now))
-    if(layer.state==BS_PARADE && MeleeDodge::cutsParade(layer.sequence->name,!layer.sequence->data->defWindow.empty()))
+  const auto& pose = visual.pose();
+  for(const auto& layer:pose.combatLayers(now))
+    if(layer.state==BS_PARADE && MeleeDodge::cutsParade(layer.sequence->name,!pose.seqData(layer.sequence).defWindow.empty()))
       fromParade = true;
   const auto* sq     = visual.startAnimAndGet(*this,chosen->name,0,BS_PARADE,fromParade || isMeleeCharging());
   if(sq==nullptr || before==meleeStaminaIdentity(visual.pose(),now)) {

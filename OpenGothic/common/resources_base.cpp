@@ -10,6 +10,8 @@
 #include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/renderrig.h"
+#include "graphics/mesh/xsoma_sidecar.h"
+#include "graphics/mesh/anim_coverage.h"
 #include "utils/fileext.h"
 #include "utils/gthfont.h"
 #include "utils/utf8path.h"
@@ -254,7 +256,15 @@ bool Resources::loadBaseZen(std::string_view name, std::string_view kind, WorldD
   }
 
 bool Resources::writeCensus() {
+  writeAnimCoverage();
   return inst==nullptr || inst->census==nullptr || inst->census->write();
+  }
+
+bool Resources::writeAnimCoverage() {
+  const char* path = std::getenv("OPENGOTHIC_ANIM_COVERAGE");
+  if(path==nullptr || path[0]=='\0')
+    return true;
+  return AnimCoverage::writeToFile(FileUtil::pathFromUtf8(path));
   }
 
 bool Resources::hasWorld(std::string_view name) {
@@ -502,8 +512,14 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
     inst->meshOverrides.clear();
     inst->characterHeads.clear();
     inst->animLibCache.clear();
+    inst->xsomaBankCache.clear();
+    inst->xsomaSkeletonCache.clear();
+    inst->animCache.clear();
+    inst->xsomaSidecars.reset();
     inst->indexMeshOverrides();
     inst->indexCharacterHeads();
+    if(XsomaSidecar::enabled())
+      inst->indexXsomaSidecars();
     if(inst->dev!=nullptr) {
       inst->hdTextures.clear();
       inst->materialMaps.clear();

@@ -6,7 +6,10 @@
 #include "graphics/meshlevels.h"
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/animretarget.h"
+#include "graphics/mesh/motionmatch.h"
 #include "graphics/mesh/renderrig.h"
+#include "graphics/mesh/skeleton.h"
+#include "graphics/mesh/xsoma_sidecar.h"
 #include "utils/fileext.h"
 #include "utils/utf8path.h"
 
@@ -271,8 +274,11 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
                        return a.order < b.order;
                        });
 
-    if(matchingSpecs.empty() || !AnimRetarget::enabled())
-      return std::unique_ptr<Animation>{new Animation(own,stem,false)};
+    if(matchingSpecs.empty() || !AnimRetarget::enabled()) {
+      auto anim = std::unique_ptr<Animation>{new Animation(own,stem,false)};
+      attachXsomaSidecars(name, *anim);
+      return anim;
+      }
 
     // Address resources.cpp:1058-1074 ordering: loadAnimation runs before loadHierarchyData,
     // so resolve the target .MDH/.MDL hierarchy here before retargeting override clips.
@@ -313,7 +319,9 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
 
     if(!hasHierarchy) {
       Log::e("animations: unable to resolve target hierarchy for \"", name, "\"; preserving base clips");
-      return std::unique_ptr<Animation>{new Animation(own,stem,false)};
+      auto anim = std::unique_ptr<Animation>{new Animation(own,stem,false)};
+      attachXsomaSidecars(name, *anim);
+      return anim;
       }
 
     const auto dstProfile = AnimRetarget::detectProfileForHierarchy(dstHierarchy);
@@ -441,7 +449,9 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
     for(auto& [_, clip] : resolvedClips)
       preloadedOverrides.push_back(std::move(clip));
 
-    return std::unique_ptr<Animation>{new Animation(own, stem, false, preloadedOverrides)};
+    auto anim = std::unique_ptr<Animation>{new Animation(own, stem, false, preloadedOverrides)};
+    attachXsomaSidecars(name, *anim);
+    return anim;
     }
 
   return nullptr;
@@ -997,6 +1007,90 @@ const GltfAnimationLibrary* Resources::implLoadAnimationLibrary(const std::files
     animLibCache.emplace(key, nullptr);
     return nullptr;
     }
+  }
+
+std::shared_ptr<const MotionMatchBank> Resources::implLoadXsomaBank(const std::filesystem::path& path) {
+  std::lock_guard<std::recursive_mutex> guard(sync);
+  std::error_code ec;
+  const auto canon = std::filesystem::weakly_canonical(path, ec);
+  const std::string key = (!ec && !canon.empty() ? canon : path.lexically_normal()).generic_string();
+  if(auto it = xsomaBankCache.find(key); it != xsomaBankCache.end())
+    return it->second;
+  auto bank = std::make_shared<MotionMatchBank>();
+  if(!bank->load(path)) {
+    Log::e("xsoma: unable to load motion bank \"", FileUtil::pathToUtf8(path), "\"");
+    xsomaBankCache.emplace(key, nullptr);
+    return nullptr;
+    }
+  xsomaBankCache.emplace(key, bank);
+  Log::i("xsoma: loaded motion bank ", bank->clipCount(), " clips from \"", FileUtil::pathToUtf8(path), "\"");
+  return bank;
+  }
+
+const Skeleton* Resources::implLoadXsomaSkeleton(std::string_view name) {
+  std::lock_guard<std::recursive_mutex> guard(sync);
+  const std::string key = toUpperAscii(name);
+  if(key.empty())
+    return nullptr;
+  if(auto it = xsomaSkeletonCache.find(key); it != xsomaSkeletonCache.end())
+    return it->second.get();
+
+  asset::ModelHierarchy hierarchy{};
+  bool loaded = loadHierarchyData(key, hierarchy) && !hierarchy.nodes.empty();
+  if(!loaded) {
+    std::string mdhName = key;
+    FileExt::assignExt(mdhName, "MDH");
+    loaded = loadHierarchyData(mdhName, hierarchy) && !hierarchy.nodes.empty();
+    }
+  if(!loaded) {
+    std::string mdlName = key;
+    FileExt::assignExt(mdlName, "MDL");
+    asset::Model mdl{};
+    if(loadModelData(mdlName, mdl) && !mdl.hierarchy.nodes.empty()) {
+      hierarchy = std::move(mdl.hierarchy);
+      loaded = true;
+      }
+    }
+  if(loaded) {
+    auto skel = std::make_shared<Skeleton>(hierarchy, nullptr, key);
+    const Skeleton* ptr = skel.get();
+    xsomaSkeletonCache.emplace(key, std::move(skel));
+    return ptr;
+    }
+  if(const Skeleton* fallback = loadSkeleton(key))
+    return fallback;
+
+  xsomaSkeletonCache.emplace(key, nullptr);
+  return nullptr;
+  }
+
+void Resources::indexXsomaSidecars() {
+  std::lock_guard<std::recursive_mutex> guard(sync);
+  if(!xsomaSidecars)
+    xsomaSidecars = std::make_shared<XsomaSidecar::ManifestIndex>();
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  XsomaSidecar::scanManifests(contentDirs(), baseContent, *xsomaSidecars);
+  }
+
+void Resources::attachXsomaSidecars(std::string_view animName, Animation& anim) {
+  std::lock_guard<std::recursive_mutex> guard(sync);
+  if(XsomaSidecar::enabled() && (!xsomaSidecars || !xsomaSidecars->indexed))
+    indexXsomaSidecars();
+  static const XsomaSidecar::ManifestIndex kEmptyIndex{};
+  const XsomaSidecar::ManifestIndex& index = xsomaSidecars ? *xsomaSidecars : kEmptyIndex;
+  XsomaSidecar::LoadCallbacks callbacks;
+  if(XsomaSidecar::enabled()) {
+    callbacks.loadAnimLibrary = [this](const std::filesystem::path& p) {
+      return implLoadAnimationLibrary(p);
+      };
+    callbacks.loadMotionBank = [this](const std::filesystem::path& p) {
+      return implLoadXsomaBank(p);
+      };
+    callbacks.loadTargetSkeleton = [this](std::string_view skelName) {
+      return implLoadXsomaSkeleton(skelName);
+      };
+    }
+  XsomaSidecar::attachToAnimation(animName, anim, index, callbacks);
   }
 
 void ResourcesInternal::applyGltfMeshAnimations(
