@@ -1374,7 +1374,7 @@ bool MoveAlgo::startClimb(JumpStatus jump) {
   const float dHeight = (jump.height-climbPos0.y);
 
   fallSpeed.x = 0.f;
-  fallSpeed.y = dHeight/sq->totalTime();
+  fallSpeed.y = dHeight/npc.animTime(sq);
   fallSpeed.z = 0.f;
   fallCount   = 0.f;
   virtualJumpVelocity = {};

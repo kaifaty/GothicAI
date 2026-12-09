@@ -508,7 +508,7 @@ bool Npc::setAnimItem(std::string_view scheme, int state, bool allowMissing) {
   if(allowMissing && !visual.hasAnim(string_frm("T_",scheme,"_STAND_2_S0")))
     return true;
   if(auto sq = visual.startAnimItem(*this,scheme,state)) {
-    implAniWait(uint64_t(sq->totalTime(visual.useXsomaSidecars())));
+    implAniWait(uint64_t(animTime(sq)));
     return true;
     }
   return false;

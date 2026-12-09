@@ -848,7 +848,7 @@ std::shared_ptr<const Animation::XsomaClipData> buildClipData(
       for(size_t col = 0; col < xsomaNodeIndex.size(); ++col)
         xsomaSamples[rowBase + col] = frameBuf[xsomaNodeIndex[col]];
       if(f > 0) {
-        const auto rd = bank->rootDelta(size_t(bankClip.startFrame) + size_t(f));
+        const auto rd = bank->rootDelta(size_t(bankClip.startFrame) + size_t(f - 1));
         const float c = std::cos(accYaw);
         const float s = std::sin(accYaw);
         accX   += c * rd.dxCm + s * rd.dzCm;

@@ -96,6 +96,39 @@ bool MdlVisual::isHybridOverlayActive() const {
   return groomRig && groomRig->hybridOverlayActive && xsomaPose() != nullptr && xsomaPose()->isBound();
   }
 
+bool MdlVisual::usesXsomaTimingFor(const Animation::Sequence* sq) const {
+  if(sq == nullptr || sq->xsoma == nullptr || !useXsomaSidecars())
+    return false;
+  const Skeleton* xsomaSkel   = xsomaSkeleton();
+  const bool      defaultSoma = isXsomaRig();
+  if(!clipMatchesBoundSkeleton(*sq->xsoma, xsomaSkel, defaultSoma))
+    return false;
+  if(skInst->aimIk().isActive() || skInst->aimWalk().isActive() ||
+     skInst->bowDrawIk().isActive() || skInst->quiverHandIk().weight() > 0.f ||
+     skInst->hasRagdollPose() || skInst->isRagdollBlending())
+    return false;
+  const size_t layerCount = skInst->logicalLayerCount();
+  for(size_t i = 0; i < layerCount; ++i) {
+    const auto* layerSeq = resolveEffectiveSeq(skInst->logicalLayer(i));
+    if(layerSeq == nullptr)
+      continue;
+    const bool hasValid = layerSeq->xsoma != nullptr &&
+                          clipMatchesBoundSkeleton(*layerSeq->xsoma, xsomaSkel, defaultSoma);
+    if(layerSeq->layer <= 1) {
+      if(layerSeq->xsoma != nullptr && !hasValid)
+        return false;
+      } else {
+      if(!hasValid || layerSeq->xsoma->layerMask != Animation::XsomaClipData::LayerMask::UpperBody)
+        return false;
+      }
+    }
+  return true;
+  }
+
+float MdlVisual::animTime(const Animation::Sequence* sq) const {
+  return sq != nullptr ? sq->totalTime(usesXsomaTimingFor(sq)) : 0.f;
+  }
+
 void MdlVisual::prepareXsomaPose(Npc* npc, bool pausePose) {
   if(groomRig)
     groomRig->hybridLegacyBaseTr.clear();

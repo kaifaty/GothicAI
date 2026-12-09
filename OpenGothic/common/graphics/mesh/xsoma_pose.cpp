@@ -738,11 +738,11 @@ bool XsomaPose::syncShadowBasePose() {
   }
 
 bool XsomaPose::applyPhysicalDelta(const Matrix4x4* srcAfter, size_t srcCount) {
-  if(!isActive() || srcAfter == nullptr || srcCount < shadowCount) {
+  if((!isActive() && !hasActiveOverlays()) || !isBound() || srcAfter == nullptr || srcCount < shadowCount) {
     physicalDeltaActive = false;
     return false;
     }
-  if(skeletonDirty)
+  if(isActive() && skeletonDirty)
     rebuildSkeleton(pos, floorY);
   syncShadowBasePose();
   std::copy_n(tr.data(), numBones, physicalTr.data());

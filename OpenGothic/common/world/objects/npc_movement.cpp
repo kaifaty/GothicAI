@@ -124,10 +124,11 @@ float Npc::simplifiedMoveSpeed() const {
 
 float Npc::simplifiedMoveSpeed(WalkBit mode) const {
   const auto* sequence = visual.movementSequence(mode,weaponState(),*this);
-  if(sequence==nullptr || sequence->totalTime()<=0.f)
+  const bool preferXsoma = visual.usesXsomaTimingFor(sequence);
+  if(sequence==nullptr || sequence->totalTime(preferXsoma)<=0.f)
     return 0.f;
-  const auto duration = uint64_t(sequence->totalTime());
-  const auto displacement = sequence->speed(0,duration);
+  const auto duration = uint64_t(sequence->totalTime(preferXsoma));
+  const auto displacement = sequence->speed(0,duration,preferXsoma);
   float playback = 1.f;
   const auto& pose = visual.pose();
   const auto& defaultSpeeds = pose.logicalDefaultSpeeds();

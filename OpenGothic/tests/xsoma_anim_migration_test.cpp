@@ -699,7 +699,8 @@ void writeXsomaAnimGlb(const fs::path& outPath,
 
 // Writes a valid locomatch.v1 .parkourclips bank with 65 X-SOMA joints and two clips.
 void writeSyntheticParkourBank(const fs::path& outPath, size_t framesPerClip = 48,
-                               bool useBip01Names = false, const char* secondClipName = "T_1HATTACKL") {
+                               bool useBip01Names = false, const char* secondClipName = "T_1HATTACKL",
+                               bool variableRootDelta = false) {
   constexpr size_t J = 65;
   constexpr size_t D = MotionMatchBank::FeatDim;
   const size_t numClips  = 2;
@@ -742,8 +743,20 @@ void writeSyntheticParkourBank(const fs::path& outPath, size_t framesPerClip = 4
 
   for(size_t f = 0; f < numFrames; ++f) {
     const bool isWalk = f >= framesPerClip;
-    const float phase = float(f % framesPerClip) / float(std::max<size_t>(framesPerClip - 1, 1));
-    rd[f * 4 + 2] = isWalk ? 2.5f : 0.f;
+    const size_t localF = f % framesPerClip;
+    const float phase = float(localF) / float(std::max<size_t>(framesPerClip - 1, 1));
+    if(isWalk && variableRootDelta) {
+      if(localF == 0) {
+        rd[f * 4 + 2] = 10.f;
+        rd[f * 4 + 3] = 0.5f;
+        } else if(localF + 1 == framesPerClip) {
+        rd[f * 4 + 2] = 999.f; // terminal extrapolated interval: must NOT be consumed for sample f-1
+        } else {
+        rd[f * 4 + 2] = 2.f;
+        }
+      } else {
+      rd[f * 4 + 2] = isWalk ? 2.5f : 0.f;
+      }
     hips[f * 3 + 1] = 100.f;
     for(size_t j = 0; j < J; ++j)
       quats[(f * J + j) * 4 + 0] = 1.f;
@@ -1295,6 +1308,7 @@ void testV1V2V3WithoutCommandLine(const fs::path& tmpRoot) {
   writeXsomaAnimGlb(outsideDir / "evil.glb", "T_BAD_SYMLINK", 24, 30.f, qGlb);
   (void)tryCreateSymlink(outsideDir / "evil.glb", baseRoot / "animations" / "xsoma" / "sym_evil.glb");
   writeSyntheticParkourBank(baseRoot / "animations" / "xsoma" / "loco.parkourclips", 48, false);
+  writeSyntheticParkourBank(baseRoot / "animations" / "xsoma" / "loco_var.parkourclips", 8, false, "T_1HATTACKL", true);
 
   // BIP01-named track masquerading as X-SOMA
   writeTextFile(baseRoot / "animations" / "xsoma" / "bad_bip.json", R"({
@@ -1512,6 +1526,45 @@ void testV1V2V3WithoutCommandLine(const fs::path& tmpRoot) {
   CHECK(parkSeq->xsoma->timing.tr.size() == 47u);
   CHECK(nearF(parkSeq->xsoma->timing.moveTr.z, 2.5f * 47.f, 0.5f));
   CHECK(parkSeq->speed(200, 100, true).z > 10.f);
+
+  // Codex #2 follow-up regression: bank root_delta[f-1] is integrated into sample f (excludes terminal f=N-1 delta)
+  {
+    XsomaSidecar::ManifestClipEntry varEntry{};
+    varEntry.key = "TESTHUM:T_VAR_BANK";
+    varEntry.file = fs::weakly_canonical(baseRoot / "animations" / "xsoma" / "loco_var.parkourclips");
+    varEntry.xsomaRootDir = fs::weakly_canonical(baseRoot / "animations" / "xsoma");
+    varEntry.clip = "T_1HATTACKL";
+    varEntry.skeletonName = "HUM_RIG_SOMA.MDH";
+    varEntry.layerMask = Animation::XsomaClipData::LayerMask::FullBody;
+    varEntry.fps = 60.f;
+    const Skeleton varXsomaSkel(xsomaHier, nullptr, "HUM_RIG_SOMA.MDH");
+    XsomaSidecar::LoadCallbacks cbs{};
+    cbs.loadTargetSkeleton = [&](std::string_view) { return &varXsomaSkel; };
+    cbs.loadMotionBank = [](const fs::path& p) {
+      auto b = std::make_shared<MotionMatchBank>();
+      return b->load(p) ? b : nullptr;
+      };
+    const auto varClip = XsomaSidecar::buildClipData(varEntry, "TESTHUM", "T_VAR_BANK", *parkSeq, cbs);
+    CHECK(varClip != nullptr);
+    if(varClip != nullptr) {
+      CHECK(varClip->timing.hasMoveTr);
+      CHECK(varClip->timing.tr.size() == 7u);
+      // tr[r] is cumulative position at frame r (r=0..N-2):
+      // frame 0: (0,0,0); frame 1 consumes delta[0] = (0,0,10) at accYaw=0 -> tr[1] == (0,0,10)
+      CHECK(nearF(varClip->timing.tr[0].x, 0.f, 1e-3f));
+      CHECK(nearF(varClip->timing.tr[0].z, 0.f, 1e-3f));
+      CHECK(nearF(varClip->timing.tr[1].x, 0.f, 1e-3f));
+      CHECK(nearF(varClip->timing.tr[1].z, 10.f, 1e-3f));
+      // frame 2 consumes delta[1] = (0,0,2) rotated by accYaw=0.5 -> tr[2] == tr[1] + (sin(0.5)*2, 0, cos(0.5)*2)
+      CHECK(nearF(varClip->timing.tr[2].x, std::sin(0.5f) * 2.f, 1e-3f));
+      CHECK(nearF(varClip->timing.tr[2].z, 10.f + std::cos(0.5f) * 2.f, 1e-3f));
+      // Terminal delta[7] = 999 MUST NOT be included in total moveTr!
+      const float expectedX = std::sin(0.5f) * 2.f * 6.f;
+      const float expectedZ = 10.f + std::cos(0.5f) * 2.f * 6.f;
+      CHECK(nearF(varClip->timing.moveTr.x, expectedX, 1e-2f));
+      CHECK(nearF(varClip->timing.moveTr.z, expectedZ, 1e-2f));
+      }
+  }
 
   // V2: Zero BIP01 retargeting — seq->data->samples & nodeIndex bit-identical; xsomaNodeIndex strictly HUM_RIG_SOMA
   CHECK(combatSeq->data->nodeIndex == baselineNodeIdx);
@@ -1941,6 +1994,19 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
         CHECK(visMelee.useXsomaSidecars());
         CHECK(!visMelee.pose().usesXsomaSidecars());
         CHECK(&visMelee.pose().seqData(meleeSeq) == meleeSeq->data.get());
+
+        // Codex #3 follow-up regression: MdlVisual::animTime(sq) & usesXsomaTimingFor(sq) track effective backend
+        CHECK(!visMelee.usesXsomaTimingFor(meleeSeq));
+        Animation::Sequence shortSeq = *meleeSeq;
+        auto shortClip = std::make_shared<Animation::XsomaClipData>(*meleeSeq->xsoma);
+        shortClip->timing.numFrames = 24u; // 24 @ 60 fps = 400 ms (vs legacy 20 @ 25 fps = 800 ms)
+        shortSeq.xsoma = shortClip;
+        CHECK(nearF(visMelee.animTime(&shortSeq), 800.f, 1.f)); // unmigrated overlay active -> legacy 800 ms!
+
+        visMelee.pose().stopAnim("T_UNMIGRATED_OV");
+        visMelee.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+        CHECK(visMelee.usesXsomaTimingFor(&shortSeq));
+        CHECK(nearF(visMelee.animTime(&shortSeq), 400.f, 1.f)); // native X-SOMA active -> 400 ms!
       }
 
       // Bug 6: Root-motion cancellation in XsomaPose::sampleShadowPose & sampleRelative(..., cancelRootMotion=true)
@@ -2499,6 +2565,26 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           visHybrid.setObjMatrix(moved, true);
           CHECK(std::fabs((visHybrid.pose().bone(zsRight).at(3, 0) - oldX) - 100.f) < 0.2f);
           visHybrid.setObjMatrix(makeIdentityMat(), true);
+
+          // Codex #1 follow-up regression: Living physical delta applies cleanly to hybrid overlay render palette
+          const size_t rArmBip = humSkel->findNode("BIP01 R UPPERARM");
+          const size_t rigRHand = somaRig->skeleton().findNode("RightHand");
+          CHECK(rArmBip < humSkel->nodes.size() && rigRHand < somaRig->bones());
+          size_t palBeforeCnt = 0;
+          const auto* palBefore = visHybrid.skinPalette(palBeforeCnt);
+          CHECK(palBefore != nullptr && rigRHand < palBeforeCnt);
+          const Tempest::Matrix4x4 handBeforePhys = palBefore[rigRHand];
+
+          std::vector<Tempest::Matrix4x4> physPose(livBones, livBones + livCount);
+          physPose[rArmBip].rotateOZ(45.f);
+          CHECK(visHybrid.setPhysicalPose(physPose, {rArmBip}, 1.f));
+          CHECK(visHybrid.xsomaPose()->hasPhysicalDelta());
+          size_t palAfterCnt = 0;
+          const auto* palAfter = visHybrid.skinPalette(palAfterCnt);
+          CHECK(palAfter != nullptr && rigRHand < palAfterCnt);
+          CHECK(posDistance(palAfter[rigRHand], handBeforePhys) > 10.f);
+          CHECK(visHybrid.clearPhysicalPose());
+          CHECK(!visHybrid.xsomaPose()->hasPhysicalDelta());
         }
 
         // Bug 5: Hybrid sparse BIP01 base + X-SOMA UpperBody overlay preserves sparse rootNow.shift (BIP01 L FOOT matches)

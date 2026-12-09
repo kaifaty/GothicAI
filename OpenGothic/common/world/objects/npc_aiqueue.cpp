@@ -183,8 +183,9 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
     case AI_PlayAnim:{
       if(auto sq = playAnimByName(act.s0,BS_NONE)) {
         logicalAdmission.sequence=sq;
-        implAniWait(uint64_t(sq->totalTime()));
-        implFaiWait(uint64_t(sq->totalTime()));
+        const uint64_t animMs = uint64_t(animTime(sq));
+        implAniWait(animMs);
+        implFaiWait(animMs);
         } else {
         if(visual.hasAnim(act.s0))
           queue.pushFront(std::move(act));
@@ -195,8 +196,9 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
       BodyState bs = BodyState(act.i0);
       if(auto sq = playAnimByName(act.s0,bs)) {
         logicalAdmission.sequence=sq;
-        implAniWait(uint64_t(sq->totalTime()));
-        implFaiWait(uint64_t(sq->totalTime()));
+        const uint64_t animMs = uint64_t(animTime(sq));
+        implAniWait(animMs);
+        implFaiWait(animMs);
         } else {
         if(visual.hasAnim(act.s0)) {
           queue.pushFront(std::move(act));
@@ -386,7 +388,7 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
     case AI_Dodge:
       if(auto sq = setAnimAngGet(Anim::MoveBack)) {
         visual.setAnimRotate(*this,0);
-        implAniWait(uint64_t(sq->totalTime()));
+        implAniWait(uint64_t(animTime(sq)));
         } else {
         queue.pushFront(std::move(act));
         }

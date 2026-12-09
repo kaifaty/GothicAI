@@ -1174,8 +1174,7 @@ bool MdlVisual::hitZoneCenter(HitZones::Zone z, Vec3& at) const {
   }
 
 float MdlVisual::animTime(std::string_view name) const {
-  const Animation::Sequence* sq = solver.solveFrm(name);
-  return sq!=nullptr ? sq->totalTime(useXsomaSidecars()) : 0.f;
+  return animTime(solver.solveFrm(name));
   }
 
 Vec3 MdlVisual::mapHeadBone() const {
@@ -1729,7 +1728,7 @@ void MdlVisual::setupGestures() {
     if(sq==nullptr || sq->data==nullptr || std::find(seen.begin(),seen.end(),sq->data.get())!=seen.end())
       continue;
     seen.push_back(sq->data.get());
-    time[i] = uint32_t(sq->totalTime(useXsomaSidecars()));
+    time[i] = uint32_t(animTime(sq));
     }
   ensureTalk().gestures.setGestures(std::move(time));
   }
