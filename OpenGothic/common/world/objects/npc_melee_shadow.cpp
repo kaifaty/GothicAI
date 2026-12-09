@@ -169,8 +169,9 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
   if(!meleeShadow)
     meleeShadow = std::make_unique<MeleeShadow>();
   auto& shadow = *meleeShadow;
+  const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
   if(std::any_of(shadow.windows.begin(),shadow.windows.end(),[&](const MeleeShadow::Window& w) {
-       return w.sequence==seq && w.length==length && w.normalY==normalY;
+       return w.sequence==seq && w.length==length && w.normalY==normalY && w.xsomaBackend==effectiveXsoma;
        }))
     return;
   const auto mode = weaponState();
@@ -179,8 +180,9 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
   // animation clocks, events or RNG.
   Pose sampled;
   sampled.setSkeleton(skeleton);
-  sampled.setUseXsomaSidecars(visual.useXsomaSidecars());
-  sampled.setXsomaShadowRig(visual.xsomaRig(),visual.xsomaSkeleton());
+  sampled.setUseXsomaSidecars(effectiveXsoma);
+  sampled.setXsomaShadowRig(effectiveXsoma ? visual.xsomaRig() : nullptr,
+                            effectiveXsoma ? visual.xsomaSkeleton() : nullptr);
   const auto& data = sampled.seqData(seq);
   AnimationSolver solver;
   solver.setSkeleton(skeleton);
@@ -271,7 +273,8 @@ void Npc::cacheMeleeShadowWindows(const Animation::Sequence* seq, float length, 
     shadow.windows.push_back({seq,length,index,first,opt,last,float(first)*1000.f/data.fpsRate,
                               float(opt)*1000.f/data.fpsRate,float(end)*1000.f/data.fpsRate,
                               peak,threshold,useLeft,normalY,float(opt+(seq->reverse ? 1u : 0u))*1000.f/data.fpsRate,
-                              *std::max_element((useLeft ? leftReach : rightReach).begin()+first,(useLeft ? leftReach : rightReach).begin()+last+1)});
+                              *std::max_element((useLeft ? leftReach : rightReach).begin()+first,(useLeft ? leftReach : rightReach).begin()+last+1),
+                              effectiveXsoma});
     }
   }
 
@@ -290,10 +293,12 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
     normalY = extent.y<=extent.z;
     }
   cacheMeleeShadowWindows(attack.sequence,length,normalY);
+  const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
   const MeleeShadow::Window* selected = nullptr;
   const auto combo = uint32_t(sampled.comboLength());
   for(const auto& window:meleeShadow->windows)
     if(window.sequence==attack.sequence && window.length==length && window.normalY==normalY &&
+       window.xsomaBackend==effectiveXsoma &&
        (selected==nullptr || (window.index<=combo && window.index>selected->index)))
       selected = &window;
   if(selected==nullptr)
@@ -315,7 +320,8 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
   Pose targetPose = target.visual.pose();
   targetPose.setBlendLog(false);
   const auto targetMatrix = target.mkPositionMatrix();
-  const bool targetXsomaActive = target.visual.xsomaPose()!=nullptr && target.visual.xsomaPose()->isActive();
+  const bool targetXsomaActive = (target.visual.xsomaPose()!=nullptr && target.visual.xsomaPose()->isActive()) ||
+                                 target.visual.isHybridOverlayActive();
   if(!targetXsomaActive) {
     targetPose.setObjectMatrix(targetMatrix,false);
     targetPose.update(owner.tickCount(),true);
@@ -346,7 +352,7 @@ Npc::MeleeReach Npc::sampleMeleeReach(const Npc& target, Pose& sampled, const Po
   const auto hand = sampled.findNode(mode==WeaponState::Fist ? (window.left ? "BIP01 L HAND" : "BIP01 R HAND") : "ZS_RIGHTHAND");
   const auto forearm = sampled.findNode(window.left ? "BIP01 L FOREARM" : "BIP01 R FOREARM");
   const auto finger = sampled.findNode(window.left ? "BIP01 L FINGER0" : "BIP01 R FINGER0");
-  const bool sampleXsomaAttack = visual.useXsomaSidecars() && attack.sequence->xsoma!=nullptr &&
+  const bool sampleXsomaAttack = effectiveXsoma && attack.sequence->xsoma!=nullptr &&
                                  visual.xsomaRig()!=nullptr && visual.xsomaSkeleton()!=nullptr &&
                                  visual.visualSkeleton()!=nullptr;
   const auto baseWorldMatrix = mkPositionMatrix();
@@ -539,8 +545,9 @@ void Npc::syncMeleeShadowSwing() {
   auto& shadow = *meleeShadow;
   const auto* seq = attack->sequence;
   const auto combo = uint32_t(pose.comboLength());
+  const bool effectiveXsoma = pose.usesXsomaSidecars();
   const auto cached = [&](const MeleeShadow::Window& w) {
-    return w.sequence==seq && w.length==length && w.normalY==normalY;
+    return w.sequence==seq && w.length==length && w.normalY==normalY && w.xsomaBackend==effectiveXsoma;
     };
   cacheMeleeShadowWindows(seq,length,normalY);
   const MeleeShadow::Window* window = nullptr;
@@ -550,7 +557,8 @@ void Npc::syncMeleeShadowSwing() {
   if(window==nullptr)
     throw std::runtime_error("Melee shadow requires an optimal-frame attack window");
   if(shadow.window && shadow.window->sequence==seq && shadow.window->index==window->index &&
-     shadow.origin==attack->origin && shadow.window->length==length && shadow.window->normalY==normalY) {
+     shadow.origin==attack->origin && shadow.window->length==length && shadow.window->normalY==normalY &&
+     shadow.window->xsomaBackend==effectiveXsoma) {
     // the same swing: a hit stop moves its clock, the windows follow it
     shadow.start = attack->start;
     shadow.speed = attack->speed;

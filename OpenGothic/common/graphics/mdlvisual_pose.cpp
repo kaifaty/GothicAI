@@ -85,6 +85,12 @@ const Matrix4x4* MdlVisual::livingPose(size_t& count) {
     count = xp->shadowBoneCount();
     return xp->shadowTransform();
     }
+  if(isHybridOverlayActive()) {
+    syncXsomaShadowPose();
+    const auto* xp = xsomaPose();
+    count = xp->shadowBoneCount();
+    return xp->shadowTransform();
+    }
   count = skInst->boneCount();
   return skInst->transform();
   }
@@ -92,8 +98,9 @@ const Matrix4x4* MdlVisual::livingPose(size_t& count) {
 bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
                                 const std::vector<size_t>& bones, float weight) {
   auto* xp = xsomaPose();
-  const bool xpActive = (xp!=nullptr && xp->isActive());
-  const size_t count = xpActive ? xp->shadowBoneCount() : skInst->boneCount();
+  const bool xpActive     = (xp!=nullptr && xp->isActive());
+  const bool hybridActive = !xpActive && isHybridOverlayActive();
+  const size_t count = (xpActive || hybridActive) ? xp->shadowBoneCount() : skInst->boneCount();
   if(skeleton==nullptr || skeleton->nodes.size()!=count || physical.size()!=count || bones.empty() ||
      !std::isfinite(weight) || weight<=0.f)
     return clearPhysicalPose();
@@ -103,7 +110,9 @@ bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
 
   if(xpActive)
     xp->flushSkeleton();
-  const auto* animated = xpActive ? xp->shadowTransform() : skInst->transform();
+  else if(hybridActive)
+    syncXsomaShadowPose();
+  const auto* animated = (xpActive || hybridActive) ? xp->shadowTransform() : skInst->transform();
   renderedPose.assign(animated,animated+count);
   renderedMask.assign(count,0);
   constexpr uint8_t Selected=1, Finished=2, Affected=4, Visiting=8;
@@ -135,7 +144,7 @@ bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
   for(size_t i=0; i<count; ++i)
     if(!bone(bone,i))
       return clearPhysicalPose();
-  if(xpActive)
+  if(xpActive || hybridActive)
     xp->applyPhysicalDelta(renderedPose.data(),renderedPose.size());
   pushBodyPose();
   return true;
@@ -155,7 +164,7 @@ bool MdlVisual::clearPhysicalPose() {
 const Matrix4x4& MdlVisual::renderedBone(size_t bone) const {
   if(bone<renderedPose.size())
     return renderedPose[bone];
-  if(const auto* xp = xsomaPose(); xp!=nullptr && xp->isActive() && bone<xp->shadowBoneCount())
+  if(const auto* xp = xsomaPose(); xp!=nullptr && (xp->isActive() || isHybridOverlayActive()) && bone<xp->shadowBoneCount())
     return xp->shadowBone(bone);
   return skInst->bone(bone);
   }
@@ -191,6 +200,43 @@ void MdlVisual::pushBodyPose() {
       return;
       }
     }
+  if(gr.hybridOverlayActive && gr.xsomaPose && !gr.xsomaPose->isActive() && gr.xsomaPose->isBound()) {
+    const auto& rc = skInst->reachIk();
+    const RenderRig::Hands rigHands{
+      rigHold,
+      {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
+      rc.openHandWeight(0),
+      rc.openHandWeight(1)
+      };
+    if(gr.xsomaPose->hasPhysicalDelta()) {
+      if(gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands)) {
+        gr.rigPaletteValid = true;
+        submitRigPalette();
+        return;
+        }
+      }
+    if(gr.hybridLegacyBaseTr.empty() && skInst->boneCount()>0 && skInst->transform()!=nullptr) {
+      gr.hybridLegacyBaseTr.assign(skInst->transform(),skInst->transform()+skInst->boneCount());
+      gr.hybridLegacyBasePos = pos;
+      }
+    const Matrix4x4* baseSrc = !gr.hybridLegacyBaseTr.empty() ? gr.hybridLegacyBaseTr.data() : source;
+    const size_t baseCount   = !gr.hybridLegacyBaseTr.empty() ? gr.hybridLegacyBaseTr.size() : skInst->boneCount();
+    const Matrix4x4& basePos = !gr.hybridLegacyBaseTr.empty() ? gr.hybridLegacyBasePos : pos;
+    RenderRig::Gait gait = gr.rigGait;
+    const bool solved = bodyRig->solve(baseSrc,baseCount,gr.rigPalette.data(),rigHands,&gait,rigStep);
+    if(solved) {
+      gr.rigGaitNow = gait;
+      if(gr.xsomaPose->isReturning())
+        gr.xsomaPose->blendReturnPalette(basePos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+      gr.xsomaPose->importWorldPalette(basePos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
+      gr.xsomaPose->syncShadowBasePose();
+      skInst->applyShadowTransforms(gr.xsomaPose->shadowTransform(),gr.xsomaPose->shadowBoneCount());
+      gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands);
+      gr.rigPaletteValid = true;
+      submitRigPalette();
+      return;
+      }
+    }
   // the legs' memory: every push of a frame is one step from what the last frame left (rigGait), so pushing twice
   // in a frame - the place first, the pose after - does not step twice
   RenderRig::Gait gait = gr.rigGait;
@@ -212,10 +258,6 @@ void MdlVisual::pushBodyPose() {
     }
   if(gr.xsomaPose && gr.xsomaPose->isReturning())
     gr.xsomaPose->blendReturnPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
-  if(gr.hybridOverlayActive && gr.xsomaPose && !gr.xsomaPose->isActive() && gr.xsomaPose->isBound() && solved) {
-    gr.xsomaPose->importWorldPalette(pos,gr.rigPalette.data(),gr.rigPalette.size(),gr.xsomaTickCount);
-    gr.xsomaPose->fillRenderPalette(gr.rigPalette.data(),gr.rigPalette.size(),rigHands);
-    }
   gr.rigPaletteValid = true;
   submitRigPalette();
   }

@@ -837,6 +837,8 @@ void MdlVisual::setObjMatrix(const Tempest::Matrix4x4 &m, bool syncAttach) {
   FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::actorContext());
   pos = m;
   skInst->setObjectMatrix(m,syncAttach);
+  if(syncAttach && groomRig)
+    groomRig->hybridLegacyBaseTr.clear();
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
     xp->setObjectMatrix(m,syncAttach);
   pushBodyPose();

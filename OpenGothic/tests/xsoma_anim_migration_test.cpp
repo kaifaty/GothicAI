@@ -918,6 +918,7 @@ PilotFixtures preparePilotFixtures(const fs::path& repoRoot, const fs::path& roo
   writeManClip(modelsDir / "HUMANS-S_JUMPUPMID.MAN.json", fx.humansHier, "S_JUMPUPMID", 1, 20, 25.f, 2, qBipClimb);
   writeManClip(modelsDir / "HUMANS-T_UNMIGRATED_OV.MAN.json", fx.humansHier, "T_UNMIGRATED_OV", 2, 20, 25.f, 15, qBipGest, 0.f, 0.f, true);
   writeManClip(modelsDir / "HUMANS-T_FULLBODY_OV_L2.MAN.json", fx.humansHier, "T_FULLBODY_OV_L2", 2, 20, 25.f, 8, qBipTorch, 0.f, 0.f, true);
+  writeManClip(modelsDir / "HUMANS-T_INCOMPAT_SKEL.MAN.json", fx.humansHier, "T_INCOMPAT_SKEL", 1, 20, 25.f, 15, qBipGest);
   writeManClip(modelsDir / "HUMANS_1HST2-T_1HATTACKL.MAN.json", fx.humansHier, "T_1HATTACKL", 1, 20, 25.f, 15, qBipAtk, 60.f);
   writeManClip(modelsDir / "HUMANS_TORCH-S_TORCH.MAN.json", fx.humansHier, "S_TORCH", 3, 20, 25.f, 8, qBipTorch, 0.f, 0.f, true);
 
@@ -953,6 +954,7 @@ PilotFixtures preparePilotFixtures(const fs::path& repoRoot, const fs::path& roo
     ms.animations.push_back(makeMdsAnim("S_JUMPUPMID", 1, asset::AnimationFlags::FLY, false, 20, 25.f, 150, 150));
     ms.animations.push_back(makeMdsAnim("T_UNMIGRATED_OV", 2, asset::AnimationFlags::NONE, false, 20, 25.f, 150, 150));
     ms.animations.push_back(makeMdsAnim("T_FULLBODY_OV_L2", 2, asset::AnimationFlags::NONE, false, 20, 25.f, 150, 150));
+    ms.animations.push_back(makeMdsAnim("T_INCOMPAT_SKEL", 1, asset::AnimationFlags::IDLE, true, 20, 25.f, 120, 120));
     ModelData::writeScript(ms, modelsDir / "HUMANS.MSB.json");
   }
 
@@ -1016,6 +1018,7 @@ PilotFixtures preparePilotFixtures(const fs::path& repoRoot, const fs::path& roo
   "version": 1,
   "files": {
     "HUM_RIG_SOMA.MDH": "HUM_RIG_SOMA.MDH.json",
+    "ORC_RIG_SOMA.MDH": "HUM_RIG_SOMA.MDH.json",
     "HUMANS.MDH": "HUMANS.MDH.json",
     "HUM_BODY_TEST.MDM": "HUM_BODY_TEST.MDM.json",
     "HUMANS.MSB": "HUMANS.MSB.json",
@@ -1031,6 +1034,7 @@ PilotFixtures preparePilotFixtures(const fs::path& repoRoot, const fs::path& roo
     "HUMANS-S_JUMPUPMID.MAN": "HUMANS-S_JUMPUPMID.MAN.json",
     "HUMANS-T_UNMIGRATED_OV.MAN": "HUMANS-T_UNMIGRATED_OV.MAN.json",
     "HUMANS-T_FULLBODY_OV_L2.MAN": "HUMANS-T_FULLBODY_OV_L2.MAN.json",
+    "HUMANS-T_INCOMPAT_SKEL.MAN": "HUMANS-T_INCOMPAT_SKEL.MAN.json",
     "HUMANS_1HST2-T_1HATTACKL.MAN": "HUMANS_1HST2-T_1HATTACKL.MAN.json",
     "HUMANS_TORCH-S_TORCH.MAN": "HUMANS_TORCH-S_TORCH.MAN.json"
   }
@@ -1101,6 +1105,20 @@ PilotFixtures preparePilotFixtures(const fs::path& repoRoot, const fs::path& roo
       "layer_mask": "upper_body",
       "mask_root": "Spine1",
       "fps": 30.0
+    }
+  }
+})");
+
+  writeTextFile(xsomaDir / "incompat_sub.json", R"({
+  "format": "gothic-xsoma-animations",
+  "version": 1,
+  "skeleton": "ORC_RIG_SOMA.MDH",
+  "clips": {
+    "HUMANS:T_INCOMPAT_SKEL": {
+      "file": "pilot_run.json",
+      "clip": "S_RUN",
+      "layer_mask": "full_body",
+      "fps": 60.0
     }
   }
 })");
@@ -1236,6 +1254,7 @@ void testV1V2V3WithoutCommandLine(const fs::path& tmpRoot) {
   "version": 1,
   "files": {
     "HUM_RIG_SOMA.MDH": "HUM_RIG_SOMA.MDH.json",
+    "ORC_RIG_SOMA.MDH": "HUM_RIG_SOMA.MDH.json",
     "HUMANS.MDH": "HUMANS.MDH.json",
     "TESTHUM.MDH": "TESTHUM.MDH.json",
     "OVERHUM.MDH": "OVERHUM.MDH.json",
@@ -1488,6 +1507,11 @@ void testV1V2V3WithoutCommandLine(const fs::path& tmpRoot) {
   CHECK(parkSeq != nullptr && parkSeq->xsoma != nullptr);
   CHECK(parkSeq->xsoma->timing.numFrames == 48u);
   CHECK(nearF(parkSeq->xsoma->timing.fpsRate, 60.f));
+  // Codex #4 regression: .parkourclips bank root_delta displacement is preserved in timing.moveTr / tr / speed
+  CHECK(parkSeq->xsoma->timing.hasMoveTr);
+  CHECK(parkSeq->xsoma->timing.tr.size() == 47u);
+  CHECK(nearF(parkSeq->xsoma->timing.moveTr.z, 2.5f * 47.f, 0.5f));
+  CHECK(parkSeq->speed(200, 100, true).z > 10.f);
 
   // V2: Zero BIP01 retargeting — seq->data->samples & nodeIndex bit-identical; xsomaNodeIndex strictly HUM_RIG_SOMA
   CHECK(combatSeq->data->nodeIndex == baselineNodeIdx);
@@ -1820,6 +1844,103 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
         const auto nonAtkSettled = xpDirect.composedSamples()[rArmIdx];
         CHECK(sampleRotAngleDeg(nonAtk85, nonAtkSettled) > 5.f);
         CHECK(sampleRotAngleDeg(nonAtk85, armSettled) > 5.f);
+
+        // Codex #5 regression: sidecar blendInMs / blendOutMs overrides are honored without mutating seq->blendIn/Out
+        {
+          const uint64_t origRunBlendIn  = runSeq->blendIn;
+          const uint64_t origRunBlendOut = runSeq->blendOut;
+
+          Animation::XsomaClipData slowRun = *runSeq->xsoma;
+          slowRun.blendInMs  = 400;
+          slowRun.blendOutMs = 400;
+
+          XsomaPose xpOvr;
+          xpOvr.bind(somaRig, humSkel);
+          xpOvr.evaluateXsomaClip(*atkSeq, *atkSeq->xsoma, 780, true, 100, makeIdentityMat(), 200);
+          xpOvr.evaluateXsomaClip(*atkSeq, *atkSeq->xsoma, 780, false, 400, makeIdentityMat(), 200);
+          const auto preSlowArm = xpOvr.composedSamples()[rArmIdx];
+
+          // Switch to slowRun (blendInMs=400 vs legacy runSeq->blendIn=120): at +180ms it MUST still be blending!
+          xpOvr.evaluateXsomaClip(*runSeq, slowRun, 0, true, 500, makeIdentityMat(), 500);
+          xpOvr.evaluateXsomaClip(*runSeq, slowRun, 0, false, 680, makeIdentityMat(), 500); // +180 ms
+          const auto slowAt180 = xpOvr.composedSamples()[rArmIdx];
+          xpOvr.evaluateXsomaClip(*runSeq, slowRun, 0, false, 950, makeIdentityMat(), 500); // +450 ms (settled)
+          const auto slowSettled = xpOvr.composedSamples()[rArmIdx];
+          CHECK(sampleRotAngleDeg(preSlowArm, slowSettled) > 60.f);
+          CHECK(sampleRotAngleDeg(slowAt180, slowSettled) > 10.f);
+          CHECK(sampleRotAngleDeg(slowAt180, preSlowArm) > 10.f);
+
+          // Outgoing blendOutMs override (350ms vs legacy atkSeq->blendOut=100ms, incoming runSeq->blendIn=120ms):
+          // at +180ms it MUST still be blending because std::max(in=120, out=350) == 350ms!
+          Animation::XsomaClipData slowOutAtk = *atkSeq->xsoma;
+          slowOutAtk.blendOutMs = 350;
+          xpOvr.evaluateXsomaClip(*atkSeq, slowOutAtk, 780, true, 1000, makeIdentityMat(), 1000);
+          xpOvr.evaluateXsomaClip(*atkSeq, slowOutAtk, 780, false, 1300, makeIdentityMat(), 1000);
+          xpOvr.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, true, 1400, makeIdentityMat(), 1400);
+          xpOvr.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 1580, makeIdentityMat(), 1400); // +180 ms
+          const auto outAt180 = xpOvr.composedSamples()[rArmIdx];
+          CHECK(sampleRotAngleDeg(outAt180, slowSettled) > 10.f);
+          CHECK(sampleRotAngleDeg(outAt180, preSlowArm) > 10.f);
+          xpOvr.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 1850, makeIdentityMat(), 1400); // +450 ms (settled)
+          CHECK(sampleRotAngleDeg(xpOvr.composedSamples()[rArmIdx], slowSettled) < 0.1f);
+
+          // Shared Sequence blendIn / blendOut untouched
+          CHECK(runSeq->blendIn == origRunBlendIn);
+          CHECK(runSeq->blendOut == origRunBlendOut);
+        }
+      }
+
+      // Codex #3 regression: incompatible base sidecar (ORC_RIG_SOMA.MDH on HUM_RIG_SOMA.MDH visual)
+      // disables Pose sidecar skip so legacy BIP01 evaluates instead of freezing in bind pose.
+      {
+        const auto* incompatSeq = humSkel->sequence("T_INCOMPAT_SKEL");
+        CHECK(incompatSeq != nullptr && incompatSeq->xsoma != nullptr);
+        CHECK(incompatSeq->xsoma->skeletonName == "ORC_RIG_SOMA.MDH");
+
+        MeshObjects ownerIncomp, ownerIdle;
+        MdlVisual visIncomp, visIdle;
+        visIncomp.setVisual(humSkel);
+        visIncomp.setVisualBody(*world, MeshObjects::Mesh(ownerIncomp, *bodyProto, 0, 0, 0, false));
+        visIdle.setVisual(humSkel);
+        visIdle.setVisualBody(*world, MeshObjects::Mesh(ownerIdle, *bodyProto, 0, 0, 0, false));
+
+        visIncomp.startAnimAndGet("T_INCOMPAT_SKEL", world->tickCount(), true);
+        visIdle.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
+        for(int step = 0; step < 12; ++step) {
+          session->tick(25);
+          visIncomp.updateAnimation(nullptr, nullptr, *world, 25, step == 0, false);
+          visIdle.updateAnimation(nullptr, nullptr, *world, 25, step == 0, false);
+          }
+        CHECK(visIncomp.useXsomaSidecars());
+        CHECK(!visIncomp.pose().usesXsomaSidecars());
+        CHECK(!visIncomp.xsomaPose()->isActive());
+        const size_t rHandIdx = humSkel->findNode("BIP01 R HAND");
+        CHECK(rHandIdx < humSkel->nodes.size());
+        CHECK(posDistance(visIncomp.pose().bone(rHandIdx), visIdle.pose().bone(rHandIdx)) > 5.f);
+      }
+
+      // Codex #2 regression: effective animation backend (pose().usesXsomaSidecars()) tracks fallback
+      // separately from visual.useXsomaSidecars() when an unmigrated overlay forces legacy evaluation.
+      {
+        MeshObjects ownerMelee;
+        MdlVisual visMelee;
+        visMelee.setVisual(humSkel);
+        visMelee.setVisualBody(*world, MeshObjects::Mesh(ownerMelee, *bodyProto, 0, 0, 0, false));
+        visMelee.addOverlay(sk1hSt2, 0);
+
+        const auto* meleeSeq = visMelee.startAnimAndGet("T_1HATTACKL", world->tickCount(), true);
+        CHECK(meleeSeq != nullptr && meleeSeq->xsoma != nullptr);
+        visMelee.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+        CHECK(visMelee.useXsomaSidecars());
+        CHECK(visMelee.pose().usesXsomaSidecars());
+        CHECK(&visMelee.pose().seqData(meleeSeq) == &meleeSeq->xsoma->timing);
+
+        // Start unmigrated BIP01 overlay on layer 2 -> Pose falls back to legacy BIP01 timing & bones
+        CHECK(visMelee.startAnimAndGet("T_UNMIGRATED_OV", world->tickCount(), true) != nullptr);
+        visMelee.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+        CHECK(visMelee.useXsomaSidecars());
+        CHECK(!visMelee.pose().usesXsomaSidecars());
+        CHECK(&visMelee.pose().seqData(meleeSeq) == meleeSeq->data.get());
       }
 
       // Bug 6: Root-motion cancellation in XsomaPose::sampleShadowPose & sampleRelative(..., cancelRootMotion=true)
@@ -2231,6 +2352,60 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
       CHECK(sampleRotAngleDeg(xpWithOv.composedSamples()[rArmIdx], xpBaseOnly.composedSamples()[rArmIdx]) < 0.1f);
       CHECK(sampleRotAngleDeg(xpWithOv.composedSamples()[lArmIdx], xpBaseOnly.composedSamples()[lArmIdx]) < 0.1f);
 
+      // Codex #6 regression: switching a partial overlay on the same layer to a clip that keys a different
+      // bone set (RightArm -> LeftArm) smoothly fades out the outgoing RightArm track instead of snapping!
+      {
+        Animation::Sequence torchLayer2 = *torchSeq;
+        torchLayer2.layer = gestSeq->layer; // same overlay slot (layer 2)
+        Animation::XsomaClipData torchClip2 = *torchSeq->xsoma;
+        torchClip2.blendInMs  = 120;
+        torchClip2.blendOutMs = 200;
+
+        XsomaPose xpSw, xpRef;
+        xpSw.bind(somaRig, humSkel);
+        xpRef.bind(somaRig, humSkel);
+
+        // Settle RightArm overlay (gestSeq) on layer 2
+        for(int step = 0; step < 15; ++step) {
+          const uint64_t tick = 100 + uint64_t(step) * 20;
+          xpRef.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, step == 0, tick, makeIdentityMat(), 100);
+          xpSw.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, step == 0, tick, makeIdentityMat(), 100);
+          const XsomaPose::OverlayInput ov{gestSeq, gestSeq->xsoma.get(), 100, uint64_t(step) * 20, 1.f};
+          xpSw.evaluateOverlays(&ov, 1, tick);
+          }
+        const auto baseRightArm = xpRef.composedSamples()[rArmIdx];
+        const auto baseLeftArm  = xpRef.composedSamples()[lArmIdx];
+        const auto preSwitchRightArm = xpSw.composedSamples()[rArmIdx];
+        CHECK(sampleRotAngleDeg(preSwitchRightArm, baseRightArm) > 25.f);
+
+        // Switch same slot (layer 2) from RightArm-only gestSeq to LeftArm-only torchLayer2 at tick=400
+        xpRef.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 400, makeIdentityMat(), 100);
+        xpSw.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 400, makeIdentityMat(), 100);
+        const XsomaPose::OverlayInput ovIn0{&torchLayer2, &torchClip2, 400, 0, 1.f};
+        xpSw.evaluateOverlays(&ovIn0, 1, 400);
+        const auto rightAtSwitch0 = xpSw.composedSamples()[rArmIdx];
+        CHECK(sampleRotAngleDeg(rightAtSwitch0, preSwitchRightArm) < 1.0f); // zero snap on switch frame!
+        CHECK(sampleRotAngleDeg(rightAtSwitch0, baseRightArm) > 20.f);
+
+        // Mid-fade (+100 ms of 200 ms blendOutMs): RightArm strictly intermediate between preSwitch and base
+        xpSw.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, 500, makeIdentityMat(), 100);
+        const XsomaPose::OverlayInput ovIn100{&torchLayer2, &torchClip2, 400, 100, 1.f};
+        xpSw.evaluateOverlays(&ovIn100, 1, 500);
+        const auto rightAt100 = xpSw.composedSamples()[rArmIdx];
+        CHECK(sampleRotAngleDeg(rightAt100, preSwitchRightArm) > 5.f);
+        CHECK(sampleRotAngleDeg(rightAt100, baseRightArm) > 5.f);
+
+        // Post-fade (+220 ms..+400 ms): RightArm smoothly returns to base while LeftArm tracks incoming overlay
+        for(int step = 1; step <= 10; ++step) {
+          const uint64_t tick = 520 + uint64_t(step) * 20;
+          xpSw.evaluateXsomaClip(*runSeq, *runSeq->xsoma, 0, false, tick, makeIdentityMat(), 100);
+          const XsomaPose::OverlayInput ovIn{&torchLayer2, &torchClip2, 400, tick - 400, 1.f};
+          xpSw.evaluateOverlays(&ovIn, 1, tick);
+          }
+        CHECK(sampleRotAngleDeg(xpSw.composedSamples()[rArmIdx], baseRightArm) < 0.2f);
+        CHECK(sampleRotAngleDeg(xpSw.composedSamples()[lArmIdx], baseLeftArm) > 15.f);
+      }
+
       // 6b. Real Npc (Path A MotionMatcher + upper_body overlay + Parkour 2C isolation + Hybrid mode)
       auto* player = session->player();
       CHECK(player != nullptr);
@@ -2286,19 +2461,45 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
 
       // Hybrid mode (Legacy BIP01 base + X-SOMA upper_body overlay) on standalone MdlVisual
       {
-        MeshObjects cpuOwner;
-        MdlVisual visHybrid;
+        MeshObjects cpuOwner, idleOwner;
+        MdlVisual visHybrid, visIdleOnly;
         visHybrid.setVisual(humSkel);
         visHybrid.setVisualBody(*world, MeshObjects::Mesh(cpuOwner, *bodyProto, 0, 0, 0, false));
+        visIdleOnly.setVisual(humSkel);
+        visIdleOnly.setVisualBody(*world, MeshObjects::Mesh(idleOwner, *bodyProto, 0, 0, 0, false));
         visHybrid.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
         visHybrid.startAnimAndGet("T_DIALOGGESTURE_01", world->tickCount(), true);
-        for(int i = 0; i < 10; ++i) {
-          session->tick(16);
-          visHybrid.updateAnimation(nullptr, nullptr, *world, 16, false, false);
+        visIdleOnly.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
+        for(int i = 0; i < 15; ++i) {
+          session->tick(20);
+          visHybrid.updateAnimation(nullptr, nullptr, *world, 20, false, false);
+          visIdleOnly.updateAnimation(nullptr, nullptr, *world, 20, false, false);
           }
-        // In hybrid mode, xsomaPose->isActive() is false (base is BIP01), but overlay is active and applied to palette!
+        // In hybrid mode, xsomaPose->isActive() is false (base is BIP01), but overlay is active and published
+        // to both the render palette and the gameplay BIP01 shadow pose (Codex #1 regression).
         CHECK(!visHybrid.xsomaPose()->isActive());
         CHECK(visHybrid.xsomaPose()->hasActiveOverlays());
+        CHECK(visHybrid.isHybridOverlayActive());
+        {
+          const size_t zsRight = humSkel->findNode("ZS_RIGHTHAND");
+          CHECK(zsRight < humSkel->nodes.size());
+          CHECK(posDistance(visHybrid.pose().bone(zsRight), visIdleOnly.pose().bone(zsRight)) > 5.f);
+          CHECK(maxMatrixDiff(visHybrid.renderedBone(zsRight), visHybrid.pose().bone(zsRight)) < 1e-2f);
+          Tempest::Matrix4x4 rigSock{};
+          CHECK(somaRig->socket("ZS_RIGHTHAND", visHybrid.xsomaPose()->transform(), rigSock));
+          size_t livCount = 0;
+          const auto* livBones = visHybrid.livingPose(livCount);
+          CHECK(livBones != nullptr && livCount == humSkel->nodes.size());
+          CHECK(maxMatrixDiff(livBones[zsRight], rigSock) < 1e-2f);
+
+          // Moving the actor in hybrid mode (syncAttach=true) updates shadow pose cleanly without losing overlay
+          const float oldX = visHybrid.pose().bone(zsRight).at(3, 0);
+          Tempest::Matrix4x4 moved = makeIdentityMat();
+          moved.translate(Tempest::Vec3(100.f, 0.f, 0.f));
+          visHybrid.setObjMatrix(moved, true);
+          CHECK(std::fabs((visHybrid.pose().bone(zsRight).at(3, 0) - oldX) - 100.f) < 0.2f);
+          visHybrid.setObjMatrix(makeIdentityMat(), true);
+        }
 
         // Bug 5: Hybrid sparse BIP01 base + X-SOMA UpperBody overlay preserves sparse rootNow.shift (BIP01 L FOOT matches)
         {

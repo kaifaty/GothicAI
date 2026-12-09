@@ -55,9 +55,14 @@ bool buildSubtreeMask(const Skeleton& sk, size_t numBones, std::string_view root
 void XsomaPose::initUpperBodyMask() {
   customMasks.clear();
   for(auto& slot : overlaySlots) {
-    slot.active     = false;
-    slot.stopping   = false;
-    slot.fadeWeight = 0.f;
+    slot.active             = false;
+    slot.stopping           = false;
+    slot.fadeWeight         = 0.f;
+    slot.outgoingStartTick  = 0;
+    slot.outgoingDurationMs = 0;
+    slot.outgoingFromWeight = 0.f;
+    slot.lastKeyed.fill(0);
+    slot.outgoingMask.fill(0);
     slot.blend.reset(0);
     }
   if(skel != nullptr && numBones > 0)
@@ -91,9 +96,14 @@ bool XsomaPose::hasActiveOverlays() const {
 void XsomaPose::clearOverlays(bool immediate, uint64_t tickCount) {
   if(immediate) {
     for(auto& s : overlaySlots) {
-      s.active     = false;
-      s.stopping   = false;
-      s.fadeWeight = 0.f;
+      s.active             = false;
+      s.stopping           = false;
+      s.fadeWeight         = 0.f;
+      s.outgoingStartTick  = 0;
+      s.outgoingDurationMs = 0;
+      s.outgoingFromWeight = 0.f;
+      s.lastKeyed.fill(0);
+      s.outgoingMask.fill(0);
       s.blend.reset(0);
       }
     if(isBound())
@@ -178,8 +188,24 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
         target->blendInMs      = (in.clip->blendInMs > 0) ? in.clip->blendInMs
                                                           : (in.seq->blendIn > 0 ? in.seq->blendIn : 150);
         }
-      if(switched)
+      if(switched) {
+        const float curW = std::clamp(target->fadeWeight * target->extWeight, 0.f, 1.f);
+        if(curW > 1e-5f) {
+          // Preserve outgoing keyed bones so tracks dropped by the incoming partial clip fade
+          // smoothly back to the underlying pose instead of snapping on frame 0.
+          const uint64_t outDur = (target->blendOutMs > 0) ? target->blendOutMs : 250;
+          for(size_t b = 0; b < numBones; ++b) {
+            if(target->lastKeyed[b]) {
+              target->outgoingMask[b] = 1;
+              target->outgoingPose[b] = target->shown[b];
+              }
+            }
+          target->outgoingStartTick  = now;
+          target->outgoingDurationMs = outDur;
+          target->outgoingFromWeight = curW;
+          }
         ++target->driveGen;
+        }
       target->seq         = in.seq;
       target->clip        = in.clip;
       target->origin      = in.origin;
@@ -221,7 +247,12 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       target->fadeFromWeight = 0.f;
       target->fadeWeight     = 0.f;
       target->stopFromWeight = 0.f;
-      target->extWeight      = in.weight;
+      target->extWeight          = in.weight;
+      target->outgoingStartTick  = 0;
+      target->outgoingDurationMs = 0;
+      target->outgoingFromWeight = 0.f;
+      target->lastKeyed.fill(0);
+      target->outgoingMask.fill(0);
       target->blend.reset(numBones);
       target->blend.setWeaponBody(hasWeaponBody);
       target->raw   = bindSamples;
@@ -277,9 +308,14 @@ void XsomaPose::composeOverlays(uint64_t now) {
                           : 1.f;
       s.fadeWeight = s.stopFromWeight * (1.f - overlayQuintic(u));
       if(u >= 1.f || s.fadeWeight <= 1e-5f) {
-        s.active     = false;
-        s.stopping   = false;
-        s.fadeWeight = 0.f;
+        s.active             = false;
+        s.stopping           = false;
+        s.fadeWeight         = 0.f;
+        s.outgoingStartTick  = 0;
+        s.outgoingDurationMs = 0;
+        s.outgoingFromWeight = 0.f;
+        s.lastKeyed.fill(0);
+        s.outgoingMask.fill(0);
         s.blend.reset(0);
         continue;
         }
@@ -328,20 +364,43 @@ void XsomaPose::composeOverlays(uint64_t now) {
       s.blend.drive(idx, *s.seq, driveOrigin, sampleA[i], sampleB[i], fpsRate,
                     before != nullptr ? before + i : nullptr,
                     after != nullptr ? after + i : nullptr,
-                    k.t, smooth);
+                    k.t, smooth, s.blendInMs, s.blendOutMs);
       }
     for(size_t b = 0; b < numBones; ++b) {
       if(!maskedKeyed[b])
-        s.blend.drive(b, *s.seq, driveOrigin, bindSamples[b], bindSamples[b], fpsRate);
+        s.blend.drive(b, *s.seq, driveOrigin, bindSamples[b], bindSamples[b], fpsRate,
+                      nullptr, nullptr, 0.f, false, s.blendInMs, s.blendOutMs);
       }
     s.blend.apply(s.raw.data(), s.shown.data(), numBones, now);
 
-    const float w = std::clamp(s.fadeWeight * s.extWeight, 0.f, 1.f);
-    if(w <= 0.f)
-      continue;
+    // Clear outgoing fade for bones that the incoming clip now keys (handled by s.blend).
     for(size_t b = 0; b < numBones; ++b) {
       if(maskedKeyed[b])
+        s.outgoingMask[b] = 0;
+      }
+
+    float outW = 0.f;
+    if(s.outgoingDurationMs > 0 && s.outgoingFromWeight > 1e-5f) {
+      const float uOut = std::clamp(float(now - s.outgoingStartTick) / float(s.outgoingDurationMs), 0.f, 1.f);
+      outW = s.outgoingFromWeight * (1.f - overlayQuintic(uOut));
+      if(uOut >= 1.f || outW <= 1e-5f) {
+        s.outgoingMask.fill(0);
+        s.outgoingDurationMs = 0;
+        s.outgoingFromWeight = 0.f;
+        outW = 0.f;
+        }
+      }
+
+    s.lastKeyed = maskedKeyed;
+
+    const float w = std::clamp(s.fadeWeight * s.extWeight, 0.f, 1.f);
+    if(w <= 0.f && outW <= 0.f)
+      continue;
+    for(size_t b = 0; b < numBones; ++b) {
+      if(maskedKeyed[b] && w > 0.f)
         composedLocal[b] = (w >= 1.f - 1e-5f) ? s.shown[b] : mix(composedLocal[b], s.shown[b], w);
+      else if(s.outgoingMask[b] && outW > 0.f)
+        composedLocal[b] = (outW >= 1.f - 1e-5f) ? s.outgoingPose[b] : mix(composedLocal[b], s.outgoingPose[b], outW);
       }
     }
   }

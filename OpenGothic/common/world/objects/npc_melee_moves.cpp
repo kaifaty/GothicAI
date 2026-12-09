@@ -145,10 +145,12 @@ bool Npc::hasMeleeSuperArmor() const {
     if(!layer.sequence->isAttackAnim() && !(meleeDownStrike && isFinishSequence(*layer.sequence)))
       continue;
     cacheMeleeShadowWindows(layer.sequence,length,normalY);
+    const bool effectiveXsoma = visual.pose().usesXsomaSidecars();
     const MeleeShadow::Window* selected = nullptr;
     const auto combo = uint32_t(visual.pose().comboLength());
     for(const auto& window:meleeShadow->windows)
       if(window.sequence==layer.sequence && window.length==length && window.normalY==normalY &&
+         window.xsomaBackend==effectiveXsoma &&
          (selected==nullptr || (window.index<=combo && window.index>selected->index)))
         selected = &window;
     if(selected && double(layer.time-layer.start)<=selected->endMs)

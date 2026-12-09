@@ -36,6 +36,7 @@ struct Npc::MeleeShadow final {
     float beginMs = 0, optimalMs = 0, endMs = 0, peakCmS = 0, thresholdCmS = 0;
     bool left = false, normalY = true;
     float eventBoundaryMs = 0, reachCm = 0;
+    bool xsomaBackend = false;
     };
   struct Contact final {
     MeleeBladeContact hit;

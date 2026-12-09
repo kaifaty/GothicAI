@@ -474,12 +474,13 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
     blend.drive(idx, seq, effectiveOrigin, sampleA[i], sampleB[i], fpsRate,
                 before != nullptr ? before + i : nullptr,
                 after != nullptr ? after + i : nullptr,
-                k.t, smooth);
+                k.t, smooth, clip.blendInMs, clip.blendOutMs);
     }
 
   for(size_t b = 0; b < numBones; ++b) {
     if(!keyed[b])
-      blend.drive(b, seq, effectiveOrigin, bindSamples[b], bindSamples[b], fpsRate);
+      blend.drive(b, seq, effectiveOrigin, bindSamples[b], bindSamples[b], fpsRate,
+                  nullptr, nullptr, 0.f, false, clip.blendInMs, clip.blendOutMs);
     }
 
   blend.apply(raw.data(), base.data(), numBones, now);

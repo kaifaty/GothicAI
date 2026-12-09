@@ -92,7 +92,13 @@ void MdlVisual::syncXsomaBinding() {
   skInst->setXsomaShadowRig(enabled ? bodyRig : nullptr, enabled ? xsomaSkeleton() : nullptr);
   }
 
+bool MdlVisual::isHybridOverlayActive() const {
+  return groomRig && groomRig->hybridOverlayActive && xsomaPose() != nullptr && xsomaPose()->isBound();
+  }
+
 void MdlVisual::prepareXsomaPose(Npc* npc, bool pausePose) {
+  if(groomRig)
+    groomRig->hybridLegacyBaseTr.clear();
   const bool sidecars = useXsomaSidecars();
   if(!sidecars) {
     skInst->setUseXsomaSidecars(false);
@@ -115,6 +121,7 @@ void MdlVisual::prepareXsomaPose(Npc* npc, bool pausePose) {
   const Skeleton* xsomaSkel = xsomaSkeleton();
   const bool      defaultSoma = isXsomaRig();
   bool hasBaseXsoma = false;
+  bool hasIncompatibleBaseXsoma = false;
   bool hasUnmigratedOverlay = false;
   const size_t layerCount = skInst->logicalLayerCount();
   for(size_t i = 0; i < layerCount; ++i) {
@@ -124,18 +131,23 @@ void MdlVisual::prepareXsomaPose(Npc* npc, bool pausePose) {
     const bool hasValidXsoma = seq->xsoma != nullptr &&
                                clipMatchesBoundSkeleton(*seq->xsoma, xsomaSkel, defaultSoma);
     if(seq->layer <= 1) {
-      if(hasValidXsoma)
-        hasBaseXsoma = true;
+      if(seq->xsoma != nullptr) {
+        if(hasValidXsoma)
+          hasBaseXsoma = true;
+        else
+          hasIncompatibleBaseXsoma = true;
+        }
       } else {
       if(!hasValidXsoma || seq->xsoma->layerMask != Animation::XsomaClipData::LayerMask::UpperBody)
         hasUnmigratedOverlay = true;
       }
     }
 
-  // Evaluates Pose on X-SOMA sidecars unless any layer > 1 lacks a valid UpperBody sidecar while MotionMatcher is inactive.
+  // Evaluates Pose on X-SOMA sidecars unless any layer > 1 lacks a valid UpperBody sidecar
+  // or a base sidecar targets an incompatible skeleton while MotionMatcher is inactive.
   const bool mmActive = (npc != nullptr && npc->isMotionMatchActive());
   (void)hasBaseXsoma;
-  skInst->setUseXsomaSidecars(mmActive || !hasUnmigratedOverlay);
+  skInst->setUseXsomaSidecars(mmActive || (!hasUnmigratedOverlay && !hasIncompatibleBaseXsoma));
   }
 
 bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pausePose, uint64_t tickCount) {
@@ -143,8 +155,10 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
   lastPathAParkour = false;
   lastAnimTick     = tickCount;
 
-  if(groomRig)
+  if(groomRig) {
     groomRig->xsomaTickCount = tickCount;
+    groomRig->hybridLegacyBaseTr.clear();
+    }
 
   auto* xp = xsomaPose();
   if(xp == nullptr || !xp->isBound()) {
@@ -323,11 +337,36 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
 
 bool MdlVisual::syncXsomaShadowPose() {
   auto* xp = xsomaPose();
-  if(xp == nullptr || !xp->isActive())
+  if(xp == nullptr)
     return false;
-  xp->flushSkeleton();
-  skInst->applyShadowTransforms(xp->shadowTransform(), xp->shadowBoneCount());
-  return true;
+  if(xp->isActive()) {
+    xp->flushSkeleton();
+    skInst->applyShadowTransforms(xp->shadowTransform(), xp->shadowBoneCount());
+    return true;
+    }
+  if(isHybridOverlayActive()) {
+    auto& gr = *groomRig;
+    if(gr.hybridLegacyBaseTr.empty() && skInst->boneCount() > 0 && skInst->transform() != nullptr) {
+      gr.hybridLegacyBaseTr.assign(skInst->transform(), skInst->transform() + skInst->boneCount());
+      gr.rigPalette.resize(bodyRig->bones());
+      RenderRig::Gait gait = gr.rigGait;
+      const auto& rc = skInst->reachIk();
+      const RenderRig::Hands rigHands{
+        rigHold,
+        {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
+        rc.openHandWeight(0),
+        rc.openHandWeight(1)
+        };
+      if(bodyRig->solve(gr.hybridLegacyBaseTr.data(), gr.hybridLegacyBaseTr.size(),
+                        gr.rigPalette.data(), rigHands, &gait, rigStep)) {
+        xp->importWorldPalette(pos, gr.rigPalette.data(), gr.rigPalette.size(), gr.xsomaTickCount);
+        }
+      }
+    xp->syncShadowBasePose();
+    skInst->applyShadowTransforms(xp->shadowTransform(), xp->shadowBoneCount());
+    return true;
+    }
+  return false;
   }
 
 void MdlVisual::recordAnimCoverage(uint64_t dtMs, bool visibleOnScreen, std::string_view parkourKind) const {

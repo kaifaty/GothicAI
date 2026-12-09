@@ -764,6 +764,7 @@ std::shared_ptr<const Animation::XsomaClipData> buildClipData(
   std::vector<asset::AnimationSample> xsomaSamples;
   uint32_t                            newNumFrames = 0;
   float                               sourceFps    = 0.f;
+  std::vector<Tempest::Vec3>          bankRootTrack;
 
   if(ext == ".PARKOURCLIPS") {
     if(!callbacks.loadMotionBank) {
@@ -839,11 +840,23 @@ std::shared_ptr<const Animation::XsomaClipData> buildClipData(
 
     std::vector<asset::AnimationSample> frameBuf(dstNumBones);
     xsomaSamples.resize(size_t(newNumFrames) * xsomaNodeIndex.size());
+    bankRootTrack.resize(newNumFrames);
+    float accX = 0.f, accY = 0.f, accZ = 0.f, accYaw = 0.f;
     for(uint32_t f = 0; f < newNumFrames; ++f) {
       bank->sampleFramePair(skelMap, size_t(clipIdx), f, f, 0.f, frameBuf.data(), dstNumBones);
       const size_t rowBase = size_t(f) * xsomaNodeIndex.size();
       for(size_t col = 0; col < xsomaNodeIndex.size(); ++col)
         xsomaSamples[rowBase + col] = frameBuf[xsomaNodeIndex[col]];
+      if(f > 0) {
+        const auto rd = bank->rootDelta(size_t(bankClip.startFrame) + size_t(f));
+        const float c = std::cos(accYaw);
+        const float s = std::sin(accYaw);
+        accX   += c * rd.dxCm + s * rd.dzCm;
+        accY   += rd.dyCm;
+        accZ   += -s * rd.dxCm + c * rd.dzCm;
+        accYaw += rd.dyawRad;
+        }
+      bankRootTrack[f] = Tempest::Vec3(accX, accY, accZ);
       }
     } else {
     if(!callbacks.loadAnimLibrary) {
@@ -1151,7 +1164,33 @@ std::shared_ptr<const Animation::XsomaClipData> buildClipData(
     if(motionCol == size_t(-1))
       motionCol = hipsCol;
 
-    if(motionCol != size_t(-1) && stride > 0) {
+    if(!bankRootTrack.empty()) {
+      const float scale = entry.rootMotionScale;
+      const auto& a = bankRootTrack.front();
+      const auto& b = bankRootTrack.back();
+      out->timing.translate = a;
+      out->timing.moveTr    = Tempest::Vec3((b.x - a.x) * scale, (b.y - a.y) * scale, (b.z - a.z) * scale);
+
+      if(newNumFrames > 1) {
+        out->timing.tr.resize(size_t(newNumFrames - 1));
+        for(size_t r = 0; r < out->timing.tr.size(); ++r) {
+          const auto& bi    = bankRootTrack[r];
+          out->timing.tr[r] = Tempest::Vec3((bi.x - a.x) * scale, (bi.y - a.y) * scale, (bi.z - a.z) * scale);
+          }
+        std::vector<std::array<float, 2>> way(out->timing.tr.size());
+        for(size_t i = 0; i < out->timing.tr.size(); ++i)
+          way[i] = {out->timing.tr[i].x, out->timing.tr[i].z};
+        out->timing.restFrame = StopFoot::restFrame(way, out->timing.moveTr.x, out->timing.moveTr.z, out->timing.fpsRate);
+
+        static constexpr float eps = 0.4f;
+        for(const auto& p : out->timing.tr) {
+          if(std::fabs(p.x) < eps && std::fabs(p.y) < eps && std::fabs(p.z) < eps)
+            continue;
+          out->timing.hasMoveTr = true;
+          break;
+          }
+        }
+      } else if(motionCol != size_t(-1) && stride > 0) {
       const auto& a     = out->xsomaSamples[motionCol].position;
       const auto& b     = out->xsomaSamples[size_t(newNumFrames - 1) * stride + motionCol].position;
       const float scale = entry.rootMotionScale;

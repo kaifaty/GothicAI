@@ -199,6 +199,12 @@ class XsomaPose final {
       AnimBlend                       blend;
       std::array<asset::AnimationSample, MaxBones> raw{};
       std::array<asset::AnimationSample, MaxBones> shown{};
+      std::array<uint8_t, MaxBones>                lastKeyed{};
+      std::array<uint8_t, MaxBones>                outgoingMask{};
+      std::array<asset::AnimationSample, MaxBones> outgoingPose{};
+      uint64_t                                     outgoingStartTick  = 0;
+      uint64_t                                     outgoingDurationMs = 0;
+      float                                        outgoingFromWeight = 0.f;
       };
 
     void rebuildSkeleton(const Tempest::Matrix4x4& worldPos, float ikFloorY);

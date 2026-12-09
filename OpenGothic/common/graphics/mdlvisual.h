@@ -149,6 +149,7 @@ class MdlVisual final {
     XsomaPose*                     xsomaPose();
     const XsomaPose*               xsomaPose() const;
     bool                           useXsomaSidecars() const;
+    bool                           isHybridOverlayActive() const;
     const RenderRig*               xsomaRig() const { return bodyRig; }
     const Skeleton*                xsomaSkeleton() const;
     bool                           syncXsomaShadowPose();
