@@ -1347,6 +1347,12 @@ void Npc::tick(uint64_t dt) {
             setTarget(pl);
           }
         if(currentTarget != nullptr) {
+          if(currentInteract != nullptr && !setInteraction(nullptr)) {
+            if(!bodySuspended())
+              mvAlgo.tick(dt);
+            return;
+            }
+          attachToPoint(nullptr);
           implAiFlee(dt);
           if(!bodySuspended())
             mvAlgo.tick(dt);
