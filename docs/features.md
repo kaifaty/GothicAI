@@ -27,7 +27,8 @@ PR, который добавляет фичу или выключатель, д
 | Движок: память | [engine-memory.md](features/engine-memory.md) | 11 | Память мира, восприятие и навигация. |
 | Движок: физика Jolt | [engine-physics.md](features/engine-physics.md) | 66 | Физика Jolt, тела, предметы и ближний бой. |
 | Движок: анимация | [engine-animation.md](features/engine-animation.md) | 14 | Анимация и движение персонажей. |
-| Движок: рендер, свет и сглаживание | [engine-render.md](features/engine-render.md) | 23 | Свет, тени VSM, рейтрейсинг, GI-пробы, TAA/TAAU, апскейл, тонмаппинг и постобработка. |
+| Движок: рендер, свет и сглаживание | [engine-render.md](features/engine-render.md) | 24 | Свет, тени VSM, рейтрейсинг, GI-пробы, TAA/TAAU, апскейл, тонмаппинг и постобработка. |
+| Движок: окружение | [engine-environment.md](features/engine-environment.md) | 12 | Материалы, декали, облака, вода, окна, огонь и растительность. |
 | Движок: огонь, частицы и вода | [engine-effects.md](features/engine-effects.md) | 23 | Огонь, свои частицы, свечение, вечерние окна, вода, отражения и мокрые поверхности. |
 | Движок: материалы, деревья и трава | [engine-foliage.md](features/engine-foliage.md) | 42 | Свои PBR-материалы, гекс-тайлинг, живая листва, ветер, LOD крон (`OPENGOTHIC_TREE_COVERAGE_LOD=0`) и трава. |
 | Движок: персонажи, голова и волосы | [engine-characters.md](features/engine-characters.md) | 20 | Рендер-скелет, своя glTF-голова, мимика, глаза, кожа и волосы. |

@@ -894,7 +894,9 @@ def linux_preparation(setup, prepared_result, monkeypatch):
 
 
 @pytest.mark.parametrize("outcome,code", [("success", 0), ("stop", 0), ("failure", 17), ("missing_base", 1)])
-async def test_linux_session_prepares_inside_admitted_worker(linux_preparation, prepared_result, outcome, code):
+async def test_linux_session_prepares_inside_admitted_worker(
+    linux_preparation, prepared_result, outcome, code
+):
     from gothic_launcher.linux_session import LinuxSession
 
     c, window, root = linux_preparation
