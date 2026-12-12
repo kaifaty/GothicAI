@@ -5,7 +5,6 @@
 #include "graphics/pfx/particlefx.h"
 #include "graphics/visualfx.h"
 #include "gltfmesh.h"
-#include "gltfmeshcolor.h"
 #include "meshclusterlod.h"
 #include "graphics/shaders.h"
 #include "graphics/meshlevels.h"
@@ -1868,7 +1867,7 @@ void clusterHierarchyCases(const Fixture& fixture) {
   const auto mesh = loadGltfMesh(glb,&bytes);
   const auto sourceCrc32 = uint32_t(mz_crc32(0,bytes.data(),bytes.size()));
   const std::array<uint8_t,1> locked = {0};
-  const auto graph = MeshClusterLod::build(mesh,{},locked);
+  const auto graph = MeshClusterLod::build(mesh,locked);
   require(std::ranges::any_of(graph.clusters,[](const auto& c) { return c.level==1; }),
           "cluster fixture must provide a simplifiable surface");
   MeshClusterLod::write(glb,bytes.size(),sourceCrc32,graph);

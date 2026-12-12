@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <optional>
 
-#include "gltfmeshcolor.h"
+#include "asset/staticmesh.h"
 #include "graphics/mesh/clusterlod.h"
 #include "graphics/mesh/clusterpages.h"
 
@@ -21,7 +21,7 @@ constexpr uint32_t PagedFlagVoxels            = 2u;
 
 bool alphaTest(const asset::Material& material);
 bool locked(const asset::Material& material, bool twoSided);
-Graph build(const asset::StaticMesh& mesh, const GltfMeshColors& colors, std::span<const uint8_t> twoSided);
+Graph build(const asset::StaticMesh& mesh, std::span<const uint8_t> twoSided);
 
 // The file is next to the source GLB. Only the offline content converter writes it.
 // Defaults to CurrentVersion (v3: compressed 64 KiB pages + 4-way BVH); LegacyVersion (v2)

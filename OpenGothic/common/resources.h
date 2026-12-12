@@ -323,9 +323,7 @@ class Resources final {
     static const HairAsset*          loadHairAsset(const std::filesystem::path& path,
                                                    const GltfHeadMesh* headForAutoBind = nullptr);
     // All static visual readers share the selected base and content overrides.
-    // colors: COLOR_0 of the own GLB for PackedMesh (gltfmeshcolor.h); left empty for a mesh without it
-    static asset::StaticMesh loadVisualMesh(std::string_view name, bool* replaced = nullptr,
-                                            std::vector<std::vector<uint32_t>>* colors = nullptr);
+    static asset::StaticMesh loadVisualMesh(std::string_view name, bool* replaced = nullptr);
     struct MeshReplacementSource {
       std::filesystem::path file;
       size_t size = 0;
@@ -817,16 +815,14 @@ class Resources final {
     // A level of detail of an own static mesh, its submeshes in the order of the mesh's (PackedMesh::addLevel)
     struct MeshLevel {
       asset::StaticMesh                  mesh;
-      std::vector<std::vector<uint32_t>> colors;
       float                              px = 0;
       };
-    // The levels of the record of `name` whose GLB `main` is (with COLOR_0 when `colored`): none while they are off
+    // The levels of the record of `name` whose GLB `main` is: none while they are off
     // (MeshLevels::enabled), without the field, and when one of them does not load or has other materials or vertex
     // colours than the mesh — then the reason goes to the log and the mesh is drawn alone
     std::vector<MeshLevel>                                           implLoadMeshLevels(std::string_view key,
                                                                                         const MeshOverride& source,
-                                                                                        const asset::StaticMesh& main,
-                                                                                        bool colored);
+                                                                                        const asset::StaticMesh& main);
     void                                                             implLoadMeshImpostor(std::string_view key,
                                                                                           const MeshImpostor& source,
                                                                                           StaticMesh& mesh);

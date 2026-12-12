@@ -10,7 +10,9 @@
 // centimetres. No resources, graphics device or archive access is involved.
 // Throws std::runtime_error with the rejection reason on invalid input.
 // Optionally returns the exact GLB bytes used by the successful conversion.
-asset::StaticMesh loadGltfMesh(const std::filesystem::path& path, std::vector<uint8_t>* source = nullptr);
+// Pass colorWarning to keep the geometry with white vertices on a COLOR_0 decoding error.
+asset::StaticMesh loadGltfMesh(const std::filesystem::path& path, std::vector<uint8_t>* source = nullptr,
+                               std::string* colorWarning = nullptr);
 
 struct GltfMeshNode {
   std::string name;

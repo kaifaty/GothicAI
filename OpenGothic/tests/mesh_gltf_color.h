@@ -25,7 +25,7 @@ constexpr uint32_t ColorReal     = 0xFFFF6633u;
 
 // One triangle without indices. first: the accessor of COLOR_0 (2: bytes RGBA, 3: the second set of them,
 // 4: float RGB), or 0 for none; second: the same for a second primitive of the same material, positions and normals
-void colorGlbFile(const std::filesystem::path& path, unsigned first, unsigned second = 0) {
+void colorGlbFile(const std::filesystem::path& path, unsigned first, unsigned second = 0, bool invalid = false) {
   std::vector<uint8_t> binary;
   for(float v:{1.f,2.f,3.f, 4.f,2.f,3.f, 1.f,6.f,3.f})
     real(binary,v);
@@ -61,6 +61,8 @@ void colorGlbFile(const std::filesystem::path& path, unsigned first, unsigned se
   if(second!=0)
     json += ","+primitive(second);
   json += "]}]}";
+  if(invalid)
+    json.replace(json.find("true",json.find(R"("bufferView":3)")),4,"false");
   while(json.size()%4!=0)
     json.push_back(' ');
   std::vector<uint8_t> bytes;
@@ -79,79 +81,69 @@ void colorGlbFile(const std::filesystem::path& path, unsigned first, unsigned se
     throw std::runtime_error("unable to write GLB colour fixture");
   }
 
-// the colour of the packed vertex of each wedge: what the vertex shader reads
-void packedColors(const asset::StaticMesh& mesh, const GltfMeshColors& colors, std::string_view message) {
-  PackedMesh packed(mesh,PackedMesh::PK_Visual,false,&colors);
-  for(size_t i=0;i<mesh.sub_meshes[0].wedges.size();++i) {
-    const auto& at = mesh.positions[mesh.sub_meshes[0].wedges[i].index];
-    size_t found = 0;
-    for(const auto& v:packed.vertices)
-      if(v.pos[0]==at.x && v.pos[1]==at.y && v.pos[2]==at.z && v.color==colors[0][i])
-        ++found;
-    require(found>=1,message);
+void packedColors(const asset::StaticMesh& mesh) {
+  PackedMesh packed(mesh,PackedMesh::PK_Visual);
+  for(const auto& wedge:mesh.sub_meshes.at(0).wedges) {
+    const auto& at = mesh.positions.at(wedge.index);
+    require(std::any_of(packed.indices.begin(),packed.indices.end(),[&](uint32_t index) {
+      const auto& v = packed.vertices.at(index);
+      return v.pos[0]==at.x && v.pos[1]==at.y && v.pos[2]==at.z && v.color==wedge.color;
+      }),"each wedge must retain its colour on an indexed vertex");
     }
   }
 
 void colorCases(const std::filesystem::path& path) {
-  std::vector<uint8_t> bytes;
   colorGlbFile(path,2);
-  auto mesh   = loadGltfMesh(path,&bytes);
-  auto colors = loadGltfMeshColors(bytes,mesh);
-  require(mesh.sub_meshes.size()==1 && mesh.sub_meshes[0].wedges.size()==3 && colors.size()==1 && colors[0].size()==3,
+  auto mesh = loadGltfMesh(path);
+  require(mesh.hasVertexColors && mesh.sub_meshes.size()==1 && mesh.sub_meshes[0].wedges.size()==3,
           "a triangle with COLOR_0 must load with a colour for each wedge");
   for(size_t i=0;i<3;++i)
-    require(colors[0][i]==ColorFirst[i],"the bytes of COLOR_0 must reach the wedge as R, G, B, A from the low byte");
-  packedColors(mesh,colors,"the bytes of COLOR_0 must reach the vertex of the static mesh");
+    require(mesh.sub_meshes[0].wedges[i].color==ColorFirst[i],"RGBA must start with red in the low byte");
+  packedColors(mesh);
 
   colorGlbFile(path,4);
-  mesh   = loadGltfMesh(path,&bytes);
-  colors = loadGltfMeshColors(bytes,mesh);
-  require(colors.size()==1 && colors[0].size()==3,"float RGB must load");
-  for(const auto c:colors[0])
-    require(c==ColorReal,"float RGB must become bytes without a gamma curve, with alpha one");
+  mesh = loadGltfMesh(path);
+  require(mesh.hasVertexColors,"float RGB must load");
+  for(const auto& wedge:mesh.sub_meshes.at(0).wedges)
+    require(wedge.color==ColorReal,"float RGB must become bytes without a gamma curve, with alpha one");
 
   colorGlbFile(path,0);
-  mesh = loadGltfMesh(path,&bytes);
-  require(loadGltfMeshColors(bytes,mesh).empty(),"a mesh without COLOR_0 must have no colours");
-  // a list that is not of the sub-mesh's size must not paint it either
-  colors = {{ColorSecond}};
-  for(const auto* list:{static_cast<const GltfMeshColors*>(nullptr),&std::as_const(colors)}) {
-    PackedMesh packed(mesh,PackedMesh::PK_Visual,false,list);
-    size_t ones = 0;
-    for(const auto& v:packed.vertices)
-      ones += (v.color==0xFFFFFFFFu ? 1u : 0u);
-    require(ones==3,"the three vertices of a mesh without COLOR_0 must be drawn with ones");
-    }
+  mesh = loadGltfMesh(path);
+  require(!mesh.hasVertexColors,"missing COLOR_0 must remain distinguishable from explicit white");
+  for(const auto& wedge:mesh.sub_meshes.at(0).wedges)
+    require(wedge.color==0xFFFFFFFFu,"uncoloured wedges must default to white");
+  packedColors(mesh);
 
-  // primitives with the same positions and normals share their wedges, as before: one colour for both, or none
   colorGlbFile(path,2,2);
-  mesh   = loadGltfMesh(path,&bytes);
-  colors = loadGltfMeshColors(bytes,mesh);
-  require(mesh.sub_meshes[0].wedges.size()==3 && colors[0].size()==3 && colors[0][2]==ColorFirst[2],
-          "primitives with the same streams must share wedges and their colour");
+  mesh = loadGltfMesh(path);
+  require(mesh.sub_meshes.at(0).wedges.size()==3,"identical streams must share wedges");
+
   colorGlbFile(path,2,3);
-  mesh = loadGltfMesh(path,&bytes);
-  require(mesh.sub_meshes[0].wedges.size()==3,"COLOR_0 must not change the wedges of the mesh");
-  bool thrown = false;
+  mesh = loadGltfMesh(path);
+  const auto& sub = mesh.sub_meshes.at(0);
+  require(sub.wedges.size()==6 && sub.triangles.size()==2,"distinct colour streams must split wedges");
+  for(size_t i=0;i<3;++i) {
+    const auto& a = sub.wedges.at(sub.triangles[0].wedges[i]);
+    const auto& b = sub.wedges.at(sub.triangles[1].wedges[i]);
+    require(a.index==b.index && a.index<3 && a.color==ColorFirst[a.index] && b.color==ColorSecond,
+            "each triangle must use its own colours at the same positions");
+    }
+  packedColors(mesh);
+
+  colorGlbFile(path,2,3,true);
+  bool rejected = false;
   try {
-    loadGltfMeshColors(bytes,mesh);
+    loadGltfMesh(path);
     }
   catch(const std::runtime_error&) {
-    thrown = true;
+    rejected = true;
     }
-  require(thrown,"primitives that share wedges and differ in COLOR_0 must be rejected, not painted by one of them");
-  // a walk out of step with the loader's must not paint a wrong vertex: here the mesh has lost a wedge
-  colorGlbFile(path,2);
-  mesh = loadGltfMesh(path,&bytes);
-  mesh.sub_meshes[0].wedges.pop_back();
-  thrown = false;
-  try {
-    loadGltfMeshColors(bytes,mesh);
-    }
-  catch(const std::runtime_error&) {
-    thrown = true;
-    }
-  require(thrown,"colours that are not of the mesh's wedges must be rejected");
+  require(rejected,"unnormalized integer colours must be rejected by strict imports");
+  std::string warning;
+  mesh = loadGltfMesh(path,nullptr,&warning);
+  require(!warning.empty() && !mesh.hasVertexColors,"visual fallback must report invalid colours");
+  for(const auto& wedge:mesh.sub_meshes.at(0).wedges)
+    require(wedge.color==0xFFFFFFFFu,"fallback must clear colours from earlier primitives too");
   }
 
 void resourceColorCase(Tempest::Device& device, const std::filesystem::path& path) {

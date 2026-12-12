@@ -639,7 +639,6 @@ std::map<std::string,uint8_t> ownMaterialLocks(const fs::path& root) {
 struct OwnMeshInput {
   explicit OwnMeshInput(const fs::path& path, const std::map<std::string,uint8_t>& materialLocks) {
     mesh = loadGltfMesh(path,&bytes);
-    colors = loadGltfMeshColors(bytes,mesh);
     for(const auto& sub:mesh.sub_meshes) {
       const auto it = materialLocks.find(upperKey(sub.mat.texture));
       lockFlags.push_back(it==materialLocks.end() ? 0 : it->second);
@@ -647,7 +646,6 @@ struct OwnMeshInput {
     }
 
   asset::StaticMesh    mesh;
-  GltfMeshColors       colors;
   std::vector<uint8_t> bytes, lockFlags;
   };
 
@@ -734,7 +732,7 @@ std::string utf8Json(std::string_view source) {
   }
 
 std::string writeDenseMesh(const OwnMesh& entry, const OwnMeshInput& input, const fs::path& target, int level) {
-  if(!input.colors.empty())
+  if(input.mesh.hasVertexColors)
     return "stress split does not interpolate COLOR_0";
   std::optional<asset::StaticMesh> dense = input.mesh;
   for(int i=0; i<level; ++i) {
@@ -828,7 +826,7 @@ void runOwnMeshClusterLod(const std::vector<std::filesystem::path>& roots, const
           continue;
           }
         const auto started = std::chrono::steady_clock::now();
-        graph = MeshClusterLod::build(input->mesh,input->colors,input->lockFlags);
+        graph = MeshClusterLod::build(input->mesh,input->lockFlags);
         ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
         }
       catch(const std::exception& error) {

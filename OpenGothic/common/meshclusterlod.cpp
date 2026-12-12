@@ -267,23 +267,20 @@ bool locked(const asset::Material& material, bool twoSided) {
   return twoSided || material.alpha_func!=asset::AlphaFunction::NONE || material.wave_mode!=asset::WaveMode::NONE;
   }
 
-Graph build(const asset::StaticMesh& mesh, const GltfMeshColors& colors, std::span<const uint8_t> twoSided) {
-  if(twoSided.size()!=mesh.sub_meshes.size() || (!colors.empty() && colors.size()!=mesh.sub_meshes.size()))
-    throw std::invalid_argument("mesh cluster LOD: expected material flags and optional colors for each submesh");
+Graph build(const asset::StaticMesh& mesh, std::span<const uint8_t> twoSided) {
+  if(twoSided.size()!=mesh.sub_meshes.size())
+    throw std::invalid_argument("mesh cluster LOD: expected material flags for each submesh");
   std::vector<Vertex> vertices;
   std::vector<ClusterLod::Triangle> triangles;
   for(size_t i=0; i<mesh.sub_meshes.size(); ++i) {
     const auto& sub = mesh.sub_meshes[i];
     const uint32_t start = narrow(vertices.size());
     const bool isLocked = locked(sub.mat,twoSided[i]!=0);
-    if(!colors.empty() && colors[i].size()!=sub.wedges.size())
-      throw std::invalid_argument("mesh cluster LOD: expected one color per wedge");
-    for(size_t w=0; w<sub.wedges.size(); ++w) {
-      const auto& wedge = sub.wedges[w];
+    for(const auto& wedge:sub.wedges) {
       const auto& p = mesh.positions.at(wedge.index);
       const auto& n = wedge.normal;
       const auto& uv = wedge.texture;
-      vertices.push_back({{p.x,p.y,p.z},{n.x,n.y,n.z},{uv.x,uv.y},colors.empty() ? 0xffffffffu : colors[i][w]});
+      vertices.push_back({{p.x,p.y,p.z},{n.x,n.y,n.z},{uv.x,uv.y},wedge.color});
       }
     for(const auto& t:sub.triangles)
       triangles.push_back({{start+t.wedges[0],start+t.wedges[1],start+t.wedges[2]},narrow(i),isLocked});
