@@ -175,7 +175,9 @@ class Supervisor:
                 selection = None
                 if self.game is not None and "-g" in self.game.argv:
                     if self._prepared_base is None:
-                        self.on_event(Event("prepare", "failed", "Converter did not return a prepared base path"))
+                        self.on_event(
+                            Event("prepare", "failed", "Converter did not return a prepared base path")
+                        )
                         return 1
                     try:
                         _, program = prepared_game_base(
