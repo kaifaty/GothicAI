@@ -86,10 +86,7 @@ class PackedMesh {
     bool                  isUsingAlphaTest = true;
     float                 strandWidth      = 0;    // strands (groommesh.cpp): the mean width of a hair, cm; 0: not strands
 
-    // colors: the vertex colour of each wedge of each sub-mesh (gltfmeshcolor.h); without them, and for a list that
-    // is not of the sub-mesh's size, the vertices are drawn with ones
-    PackedMesh(const asset::StaticMesh& mesh, PkgType type, bool explicitAlphaTest = false,
-               const std::vector<std::vector<uint32_t>>* colors = nullptr);
+    PackedMesh(const asset::StaticMesh& mesh, PkgType type, bool explicitAlphaTest = false);
     PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& graph);
     PackedMesh(const asset::WorldMesh& mesh, PkgType type);
     // Triangle IDs address the unchanged source polygon arrays. Materials and
@@ -116,8 +113,8 @@ class PackedMesh {
     std::pair<Tempest::Vec3,Tempest::Vec3> bbox() const;
 
     // Packs `level` (a mesh with the materials of this one, its submeshes in the order of subMeshes) after the mesh
-    // and the levels before it; colors: its COLOR_0 as for the constructor
-    void addLevel(const asset::StaticMesh& level, float px, const std::vector<std::vector<uint32_t>>* colors = nullptr);
+    // and the levels before it
+    void addLevel(const asset::StaticMesh& level, float px);
     // The mesh alone again: what collision and the hit zones are built from
     void dropLevels();
 
@@ -162,8 +159,7 @@ class PackedMesh {
                     std::vector<uint32_t>* verticesId, const std::vector<asset::Vec3>& vbo,
                     const std::vector<asset::MeshWedge>& wedgeList,
                     const std::vector<SkeletalData>* skeletal,
-                    const std::vector<SkinRest>* rest,
-                    const std::vector<uint32_t>* colors = nullptr);
+                    const std::vector<SkinRest>* rest);
       bool    validate() const;
 
       bool    insert(const Vert& a, const Vert& b, const Vert& c);
@@ -188,8 +184,7 @@ class PackedMesh {
                           std::span<const uint32_t> vertexIds = {}, std::span<const uint32_t> featureIds = {});
     void   packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
                            const std::vector<SkeletalData>* skeletal,
-                           const std::vector<SkinRest>* rest = nullptr,
-                           const std::vector<std::vector<uint32_t>>* colors = nullptr);
+                           const std::vector<SkinRest>* rest = nullptr);
 
     std::vector<Meshlet> buildMeshlets(const asset::WorldMesh* mesh, const asset::SubMesh* proto_mesh,
                                        PrimitiveHeap& heap, std::vector<bool>& used,

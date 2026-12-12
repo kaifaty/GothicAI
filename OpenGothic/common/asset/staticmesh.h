@@ -12,6 +12,7 @@ struct MeshWedge {
   Vec3 normal;
   Vec2 texture;
   uint16_t index;
+  uint32_t color = 0xFFFFFFFFu; // RGBA, red in the low byte.
   };
 struct SubMesh {
   Material mat;
@@ -27,6 +28,7 @@ struct StaticMesh {
   uint8_t alpha_test = true;
   Aabb bbox {};
   Obb obbox;
+  bool hasVertexColors = false; // Explicit white still counts for LOD matching.
   };
 
 struct SkinWeight {

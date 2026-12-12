@@ -651,7 +651,7 @@ struct Fixture {
       const auto mesh = loadGltfMesh(src, &bytes);
       const auto crc = uint32_t(mz_crc32(0, bytes.data(), bytes.size()));
       const std::array<uint8_t,1> locked = {0};
-      const auto graph = MeshClusterLod::build(mesh, {}, locked);
+      const auto graph = MeshClusterLod::build(mesh, locked);
       require(std::ranges::any_of(graph.clusters, [](const auto& c) { return c.level > 0; }),
               "grid fixture must simplify into >= 2 cluster LOD levels");
       // Verify backward-compatible .clod v2 read + readPaged, then write current v3.

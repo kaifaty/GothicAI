@@ -369,11 +369,35 @@ struct PositionStream {
   size_t base;
   };
 
+void requireColor(const cgltf_accessor& color, size_t count) {
+  const bool real = color.component_type==cgltf_component_type_r_32f && !color.normalized;
+  const bool norm = (color.component_type==cgltf_component_type_r_8u || color.component_type==cgltf_component_type_r_16u) &&
+                    color.normalized;
+  if((color.type!=cgltf_type_vec3 && color.type!=cgltf_type_vec4) || !(real || norm))
+    reject("COLOR_0 must use float or normalized unsigned RGB or RGBA");
+  if(color.count!=count)
+    reject("COLOR_0 count does not match POSITION");
+  }
+
+uint32_t vertexColor(const cgltf_accessor& color, size_t index) {
+  float c[4] = {1.f,1.f,1.f,1.f};
+  if(!cgltf_accessor_read_float(&color,index,c,color.type==cgltf_type_vec3 ? 3 : 4))
+    reject("COLOR_0 cannot be read");
+  uint32_t ret = 0;
+  for(unsigned i=0; i<4; ++i) {
+    if(!std::isfinite(c[i]))
+      reject("COLOR_0 is not finite");
+    ret |= uint32_t(std::lround(std::clamp(c[i],0.f,1.f)*255.f)) << (8u*i);
+    }
+  return ret;
+  }
+
 struct WedgeStream {
   const cgltf_node* node;
   const cgltf_accessor* position;
   const cgltf_accessor* normal;
   const cgltf_accessor* uv;
+  const cgltf_accessor* color;
   size_t base;
   };
 
@@ -386,7 +410,9 @@ class Converter {
   public:
     asset::StaticMesh mesh;
 
-    explicit Converter(GltfHeadMesh* head = nullptr):head(head) { mesh.alpha_test = false; }
+    explicit Converter(GltfHeadMesh* head = nullptr, std::string* warning = nullptr):head(head),colorWarning(warning) {
+      mesh.alpha_test = false;
+      }
 
     void addNode(const cgltf_node& node) {
       if(node.mesh==nullptr)
@@ -430,6 +456,7 @@ class Converter {
 
   private:
     GltfHeadMesh* head;
+    std::string* colorWarning;
     std::vector<MaterialState> materials;
 
     size_t materialIndex(const cgltf_material* source) {
@@ -463,6 +490,27 @@ class Converter {
       return base;
       }
 
+    void addColors(asset::SubMesh& submesh, size_t wedgeBase, const cgltf_accessor& color, size_t count) {
+      if(colorWarning!=nullptr && !colorWarning->empty())
+        return;
+      try {
+        requireColor(color,count);
+        for(size_t i=0; i<count; ++i)
+          submesh.wedges[wedgeBase+i].color = vertexColor(color,i);
+        mesh.hasVertexColors = true;
+        }
+      catch(const std::runtime_error& error) {
+        if(colorWarning==nullptr)
+          throw;
+        // Preserve the entire visual replacement with neutral wind weights.
+        *colorWarning = error.what();
+        mesh.hasVertexColors = false;
+        for(auto& part:mesh.sub_meshes)
+          for(auto& wedge:part.wedges)
+            wedge.color = 0xFFFFFFFFu;
+        }
+      }
+
     void addPrimitive(const cgltf_node& node, const cgltf_primitive& primitive, const Transform& transform,
                       std::vector<PositionStream>& positions, const std::vector<std::string>& names) {
       if(primitive.type!=cgltf_primitive_type_triangles)
@@ -488,10 +536,12 @@ class Converter {
       auto& submesh = mesh.sub_meshes[material];
       auto& state = materials[material];
       const size_t posBase = positionBase(*position,transform,positions);
+      const auto* color = head==nullptr ? attribute(primitive,cgltf_attribute_type_color) : nullptr;
       size_t wedgeBase = submesh.wedges.size();
       bool existing = false;
       for(const auto& stream:state.streams)
-        if(head==nullptr && stream.node==&node && stream.position==position && stream.normal==normal && stream.uv==uv) {
+        if(head==nullptr && stream.node==&node && stream.position==position && stream.normal==normal &&
+           stream.uv==uv && stream.color==color) {
           wedgeBase = stream.base;
           existing = true;
           break;
@@ -509,7 +559,9 @@ class Converter {
           if(head!=nullptr)
             mesh.normals.push_back(submesh.wedges.back().normal);
           }
-        state.streams.push_back({&node,position,normal,uv,wedgeBase});
+        if(color!=nullptr)
+          addColors(submesh,wedgeBase,*color,position->count);
+        state.streams.push_back({&node,position,normal,uv,color,wedgeBase});
         }
       if(head!=nullptr) {
         addSkin(node,primitive,position->count);
@@ -624,7 +676,7 @@ class Converter {
   };
 
 std::vector<GltfMeshNode> loadScene(const std::filesystem::path& path, std::vector<uint8_t>* source, bool splitNodes,
-                                    GltfHeadMesh* head = nullptr) {
+                                    GltfHeadMesh* head = nullptr, std::string* colorWarning = nullptr) {
   auto bytes = readGlb(path);
   cgltf_options options = {};
   options.type = cgltf_file_type_glb;
@@ -639,7 +691,7 @@ std::vector<GltfMeshNode> loadScene(const std::filesystem::path& path, std::vect
     for(size_t j=0; j<data->skins[0].joints_count; ++j)
       head->skin.jointNames.push_back(decodedString(data->skins[0].joints[j]->name));
     }
-  Converter converter(head);
+  Converter converter(head,colorWarning);
   std::vector<GltfMeshNode> meshes;
   std::vector<const cgltf_node*> pending;
   std::vector<bool> visited(data->nodes_count,false);
@@ -676,8 +728,11 @@ std::vector<GltfMeshNode> loadScene(const std::filesystem::path& path, std::vect
 
 }
 
-asset::StaticMesh loadGltfMesh(const std::filesystem::path& path, std::vector<uint8_t>* source) {
-  auto meshes = loadScene(path,source,false);
+asset::StaticMesh loadGltfMesh(const std::filesystem::path& path, std::vector<uint8_t>* source,
+                               std::string* colorWarning) {
+  if(colorWarning!=nullptr)
+    colorWarning->clear();
+  auto meshes = loadScene(path,source,false,nullptr,colorWarning);
   return std::move(meshes.front().mesh);
   }
 

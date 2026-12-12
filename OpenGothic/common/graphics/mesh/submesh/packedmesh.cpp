@@ -189,8 +189,7 @@ void PackedMesh::Meshlet::flush(std::vector<Vertex>& vertices, std::vector<Verte
                                 const std::vector<asset::Vec3>& vboList,
                                 const std::vector<asset::MeshWedge>& wedgeList,
                                 const std::vector<SkeletalData>* skeletal,
-                                const std::vector<SkinRest>* rest,
-                                const std::vector<uint32_t>* colors) {
+                                const std::vector<SkinRest>* rest) {
   if(indSz==0)
     return;
 
@@ -225,7 +224,7 @@ void PackedMesh::Meshlet::flush(std::vector<Vertex>& vertices, std::vector<Verte
       vx.norm[2] = v.normal.z;
       vx.uv[0]   = v.texture.x;
       vx.uv[1]   = v.texture.y;
-      vx.color    = colors!=nullptr ? (*colors)[vert[i].second] : 0xFFFFFFFF;
+      vx.color    = v.color;
       vertices[vboSz+i]   = vx;
       if(verticesId!=nullptr)
         (*verticesId)[vboSz+i] = vert[i].first;
@@ -696,8 +695,7 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
   computeBbox();
   }
 
-PackedMesh::PackedMesh(const asset::StaticMesh& mesh, PkgType type, bool explicitAlphaTest,
-                       const std::vector<std::vector<uint32_t>>* colors) {
+PackedMesh::PackedMesh(const asset::StaticMesh& mesh, PkgType type, bool explicitAlphaTest) {
   LoadProbe::Vobs::Scope probe("mesh_pack");
   subMeshes.resize(mesh.sub_meshes.size());
   /* NOTE: some mods do have corrupted content description,
@@ -710,7 +708,7 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, PkgType type, bool explici
   mBbox[1] = Vec3(bbox.max.x,bbox.max.y,bbox.max.z);
   }
 
-  packMeshletsObj(mesh,type,nullptr,nullptr,colors);
+  packMeshletsObj(mesh,type,nullptr,nullptr);
   measureTexels();
   // Native MRM keeps its historical alpha heuristics. GLB declares OPAQUE or
   // MASK explicitly, including when both occur in one mesh.
@@ -730,14 +728,11 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& g
 
   std::vector<asset::Vec3> positions;
   std::vector<asset::MeshWedge> wedges;
-  std::vector<uint32_t> colors;
   positions.reserve(graph.vertices.size());
   wedges.reserve(graph.vertices.size());
-  colors.reserve(graph.vertices.size());
   for(const auto& v:graph.vertices) {
     positions.push_back({v.position[0],v.position[1],v.position[2]});
-    wedges.push_back({{v.normal[0],v.normal[1],v.normal[2]},{v.uv[0],v.uv[1]},0});
-    colors.push_back(v.color);
+    wedges.push_back({{v.normal[0],v.normal[1],v.normal[2]},{v.uv[0],v.uv[1]},0,v.color});
     }
 
   const auto proxyCut = ClusterLod::selectProxyCut(graph, RtProxyBlas::defaultBudget());
@@ -760,7 +755,7 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& g
       meshlet.vert[i] = {vertex,vertex};
       }
     std::copy_n(graph.indices.data()+c.indexOffset,meshlet.indSz,meshlet.indexes);
-    meshlet.flush(vertices,verticesA,indices,indices8,nullptr,positions,wedges,nullptr,nullptr,&colors);
+    meshlet.flush(vertices,verticesA,indices,indices8,nullptr,positions,wedges,nullptr,nullptr);
     meshletBounds.push_back({{c.bounds.center[0],c.bounds.center[1],c.bounds.center[2]},c.bounds.radius});
 
     ClusterLevel level;
@@ -804,7 +799,7 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& g
     }
   }
 
-void PackedMesh::addLevel(const asset::StaticMesh& level, float px, const std::vector<std::vector<uint32_t>>* colors) {
+void PackedMesh::addLevel(const asset::StaticMesh& level, float px) {
   if(level.sub_meshes.size()!=subMeshes.size())
     throw std::runtime_error("a level of detail must have the mesh's materials");
   if(levels.empty()) {
@@ -815,7 +810,7 @@ void PackedMesh::addLevel(const asset::StaticMesh& level, float px, const std::v
     }
   // a meshlet is MaxVert vertices, MaxInd indices of them and its 8-bit list: the level's go after, its indices
   // counted from its first vertex
-  const PackedMesh packed(level,PK_Visual,true,colors);
+  const PackedMesh packed(level,PK_Visual,true);
   const auto firstVertex = uint32_t(vertices.size());
   const auto firstIndex  = indices.size();
   vertices.insert(vertices.end(),packed.vertices.begin(),packed.vertices.end());
@@ -1234,8 +1229,7 @@ void PackedMesh::packMeshletsLnd(const asset::WorldMesh& mesh, std::span<const u
 
 void PackedMesh::packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
                                  const std::vector<SkeletalData>* skeletal,
-                                 const std::vector<SkinRest>* rest,
-                                 const std::vector<std::vector<uint32_t>>* colors) {
+                                 const std::vector<SkinRest>* rest) {
   auto* vId = (type==PK_VisualMorph) ? &verticesId : nullptr;
 
   size_t maxTri = 0;
@@ -1264,13 +1258,12 @@ void PackedMesh::packMeshletsObj(const asset::StaticMesh& mesh, PkgType type,
     for(size_t i=0; i<meshlets.size(); ++i)
       meshlets[i].updateBounds(mesh);
 
-    const auto* color = colors!=nullptr && mId<colors->size() && (*colors)[mId].size()==sm.wedges.size() ? &(*colors)[mId] : nullptr;
     pack.iboOffset = indices.size();
     for(auto& i:meshlets) {
       // a sphere for each meshlet flushed, by its index (the shadow pages' test of an object's meshlets)
       if(i.indSz!=0)
         meshletBounds.push_back(i.bounds);
-      i.flush(vertices,verticesA,indices,indices8,vId,mesh.positions,sm.wedges,skeletal,rest,color);
+      i.flush(vertices,verticesA,indices,indices8,vId,mesh.positions,sm.wedges,skeletal,rest);
       }
     pack.iboLength = indices.size() - pack.iboOffset;
 

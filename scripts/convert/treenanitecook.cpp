@@ -1,7 +1,6 @@
 #include "treenanitecook.h"
 
 #include "gltfmesh.h"
-#include "gltfmeshcolor.h"
 #include "gothicglb.h"
 #include "graphics/foliagetree.h"
 #include "graphics/mesh/clustervoxels.h"
@@ -73,9 +72,8 @@ rapidjson::Document readJson(const std::vector<uint8_t>& bytes, const char* erro
 void readCardMesh(Input& out, const std::filesystem::path& glb, const rapidjson::Document& document) {
   std::vector<uint8_t> source;
   const auto mesh = loadGltfMesh(glb,&source);
-  const auto colors = loadGltfMeshColors(source,mesh);
   require(mesh.sub_meshes.size()==2 && mesh.sub_meshes[0].mat.name=="OWN_TREE_FIR_BARK" &&
-          mesh.sub_meshes[1].mat.name=="OWN_TREE_FIR_BOUGHS" && colors.size()==2,
+          mesh.sub_meshes[1].mat.name=="OWN_TREE_FIR_BOUGHS" && mesh.hasVertexColors,
           "expected the two spruce A materials with wind weights");
   out.sourceHash = sha256Bytes(source);
   out.height = mesh.bbox.max.y;
@@ -100,7 +98,7 @@ void readCardMesh(Input& out, const std::filesystem::path& glb, const rapidjson:
       const auto& p = mesh.positions.at(wedge.index);
       const auto& n = wedge.normal;
       const auto& uv = wedge.texture;
-      out.vertices.push_back({{p.x,p.y,p.z},{n.x,n.y,n.z},{uv.x,uv.y},colors[material][i]});
+      out.vertices.push_back({{p.x,p.y,p.z},{n.x,n.y,n.z},{uv.x,uv.y},wedge.color});
       out.locks.push_back(uint8_t(bark));
       }
     for(const auto& t : sub.triangles)
