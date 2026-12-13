@@ -31,9 +31,11 @@
 #include "modkit/contentregistry.h"
 #include "modkit/modgamerules.h"
 #include "modkit/modhost.h"
+#include "modkit/rpg_effects.h"
 #include "modkit/rpg_routines.h"
 #include "modkit/worldadapter.h"
 #include "resources.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -770,6 +772,188 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
         CHECK(assignedWp == "WP_B");
         }
     }
+
+    // M7d: Native C++ RpgRoutineRuntime behaviors (item, point/bandit, movement, roam)
+    {
+      std::unordered_map<std::string, int32_t> ruleInts;
+      std::vector<std::string>                 spokenLines;
+      bool                                     monsterExpired = false;
+
+      modkit::RpgRoutineRuntime::RunCallbacks cb;
+      cb.heroActor  = world->player();
+      cb.randFn     = [](uint32_t bound, const Npc*) { return bound > 0 ? 1u % bound : 0u; };
+      cb.getRuleInt = [&](std::string_view key) {
+        auto it = ruleInts.find(std::string(key));
+        return it != ruleInts.end() ? it->second : 0;
+        };
+      cb.setRuleInt = [&](std::string_view key, int32_t val) {
+        ruleInts[std::string(key)] = val;
+        };
+      cb.saySvm = [&](Npc&, Npc*, std::string_view line) {
+        spokenLines.emplace_back(line);
+        };
+      cb.endMonsterRoutine = [&](Npc&, std::string_view) { return monsterExpired; };
+
+      int res = -1;
+      // 1. Item behavior: ZS_STAND_EATING logs ZS_STAND_EATING.RANDOM and stores foodChoice in aivar[18]
+      watchman->handle().wp = "WP_POST";
+      watchman->handle().aivar[18] = -1;
+      watchman->handle().aivar[19] = 0;
+      CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_STAND_EATING", res, cb));
+      CHECK(res == 0);
+      CHECK(watchman->handle().aivar[18] == 1);
+      CHECK(watchman->handle().aivar[19] == 1);
+      CHECK(ruleInts["ZS_STAND_EATING.RANDOM"] == 1);
+      CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_STAND_EATING_END", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_GUARD_HAMMER", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_GUARD_HAMMER_END", res, cb));
+
+      // 2. Point & bandit behaviors: ZS_BANDIT, ZS_PRACTICE_MAGIC, ZS_PICK_FP, ZS_PRACTICE_SWORD
+      watchman->handle().aivar[19] = 0;
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT", res, cb));
+      CHECK(watchman->handle().aivar[19] == 1);
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT_LOOP", res, cb));
+      CHECK(res == 0);
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT_END", res, cb));
+
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_MAGIC", res, cb));
+      watchman->handle().aivar[19] = 2; // WalkingToPost -> arrives at WP -> transitions to kNeedsPose and rolls gesture
+      watchman->setStateTime(9000);
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_MAGIC_LOOP", res, cb));
+      CHECK(ruleInts.contains("ZS_PRACTICE_MAGIC_LOOP.ZUFALL"));
+      CHECK(watchman->stateTime() == 0u);
+
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PICK_FP", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PICK_FP_LOOP", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_SWORD", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_SWORD_LOOP", res, cb));
+
+      // 3. Movement behaviors: ZS_GOTOBED, ZS_SLEEP, ZS_FLEETOWP
+      CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_GOTOBED", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_SLEEP", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_SLEEP_LOOP", res, cb));
+      CHECK(res == 0);
+      CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_SLEEP_END", res, cb));
+      CHECK(!spokenLines.empty() && spokenLines.back() == "$AWAKE");
+
+      CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_FLEETOWP", res, cb));
+      watchman->setStateTime(7000);
+      CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_FLEETOWP_LOOP", res, cb));
+      CHECK(ruleInts["ZS_FLEETOWP_LOOP.RANDOM"] == 1);
+      CHECK(watchman->stateTime() == 0u);
+
+      // 4. Roam behaviors: ZS_MM_RTN_ROAM & ZS_MM_RTN_WUSEL
+      CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_ROAM", res, cb));
+      CHECK(watchman->handle().aivar[19] == 1);
+      CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_ROAM_LOOP", res, cb));
+      CHECK(res == 0);
+      CHECK(ruleInts["ZS_MM_RTN_ROAM_LOOP.WANDERTIME"] == 1);
+      CHECK(watchman->handle().aivar[19] == 0);
+      monsterExpired = true;
+      CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_ROAM_LOOP", res, cb));
+      CHECK(res == 1);
+      monsterExpired = false;
+      CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_WUSEL", res, cb));
+      CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_WUSEL_LOOP", res, cb));
+      CHECK(res == 0);
+    }
+
+    // M7d (#2205): Custom mod fear/shrink/sleep_prepay_state spells keep declarative semantics
+    {
+      modkit::ContentRegistry fxReg;
+      std::string fxErr;
+      CHECK(fxReg.loadDataJson("m7d_mod", R"JSON({
+        "statuses": [
+          { "id": "m7d_mod:custom_fear",   "duration_ms": 5000, "tags": ["fear"] },
+          { "id": "m7d_mod:custom_shrink", "duration_ms": 5000, "tags": ["shrink"] },
+          { "id": "m7d_mod:custom_sleep",  "duration_ms": 5000, "tags": ["sleep"] }
+        ],
+        "spells": [
+          {
+            "id": "m7d_mod:targeted_fear",
+            "name": "Targeted Fear",
+            "cost_mana": 5,
+            "effect_kind": "fear",
+            "target_mode": "target",
+            "victim_status": "m7d_mod:custom_fear"
+          },
+          {
+            "id": "m7d_mod:custom_shrink_spl",
+            "name": "Custom Shrink",
+            "cost_mana": 10,
+            "effect_kind": "shrink",
+            "victim_status": "m7d_mod:custom_shrink"
+          },
+          {
+            "id": "m7d_mod:custom_sleep_spl",
+            "name": "Custom Sleep",
+            "cost_mana": 5,
+            "effect_kind": "status",
+            "pre_cast_mode": "sleep_prepay_state",
+            "victim_status": "m7d_mod:custom_sleep"
+          }
+        ]
+      })JSON", fxErr));
+      CHECK(fxErr.empty());
+      CHECK(fxReg.freeze(fxErr));
+
+      for(const auto& [sid, entry] : fxReg.statusEffects()) {
+        (void)sid;
+        StatusDef def;
+        def.id         = entry.spec.id;
+        def.durationMs = entry.spec.durationMs;
+        world->statuses().registerDef(std::move(def));
+        }
+      Npc* target    = world->addNpc(*watchmanOpt, "WP_POST");
+      Npc* bystander = world->addNpc(*watchmanOpt, "WP_POST");
+      CHECK(target != nullptr && bystander != nullptr);
+      if(target != nullptr && bystander != nullptr) {
+        const Tempest::Vec3 p = watchman->position();
+        target->setPosition(p + Tempest::Vec3(150.f, 0.f, 0.f));
+        bystander->setPosition(p + Tempest::Vec3(0.f, 0.f, 150.f));
+
+        modkit::SpellRuntime spellRt;
+        modkit::RpgEffectEnv env;
+        env.registry = &fxReg;
+
+        auto makeScrollItem = [&](int32_t spellRtId) {
+          Item it(*world, 1, Item::T_Inventory);
+          it.handle().spell = spellRtId;
+          it.handle().main_flag = ITM_CAT_RUNE;
+          return it;
+          };
+
+        // 1. Custom targeted fear hits ONLY target, NOT nearby bystander
+        const auto* fearDef = fxReg.findSpell("m7d_mod:targeted_fear");
+        CHECK(fearDef != nullptr);
+        if(fearDef != nullptr) {
+          Item scroll = makeScrollItem(fearDef->runtimeId);
+          spellRt.executeCast(*watchman, target, scroll, env);
+          CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_fear"));
+          CHECK(!world->statuses().hasStatus(bystander, "m7d_mod:custom_fear"));
+          }
+
+        // 2. Custom shrink applies declarative victim_status to monster instead of ZS_MAGICSHRINK
+        const auto* shrinkDef = fxReg.findSpell("m7d_mod:custom_shrink_spl");
+        CHECK(shrinkDef != nullptr);
+        if(shrinkDef != nullptr) {
+          target->handle().guild = int32_t(GIL_WOLF);
+          target->handle().aivar[42] = 0;
+          Item scroll = makeScrollItem(shrinkDef->runtimeId);
+          spellRt.executeCast(*watchman, target, scroll, env);
+          CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_shrink"));
+          }
+
+        // 3. Custom sleep_prepay_state without stock prepay applies declarative victim_status
+        const auto* sleepDef = fxReg.findSpell("m7d_mod:custom_sleep_spl");
+        CHECK(sleepDef != nullptr);
+        if(sleepDef != nullptr) {
+          Item scroll = makeScrollItem(sleepDef->runtimeId);
+          spellRt.executeCast(*watchman, target, scroll, env);
+          CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_sleep"));
+          }
+        }
+      }
     }
 
   std::cout << "PASS: Part A.3 standalone ModGameRules routines, eventActivity, exchangeNpcRoutine & lifecycle hooks\n";

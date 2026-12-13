@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
+class Item;
 class Npc;
 class World;
 
@@ -81,12 +82,52 @@ class RpgRoutineRuntime final {
     using LifecycleHookFn      = std::function<RoutineLifecycleHookResult(const RoutineLifecycleHookInput&)>;
     using RngFn                = std::function<uint32_t(uint32_t max, const Npc* actor)>;
     using WakeQueryFn          = std::function<bool(const Npc&, WakeKind, int32_t minStateTime)>;
+    using RuleIntFn            = std::function<int32_t(std::string_view name)>;
+    using SetRuleIntFn         = std::function<void(std::string_view name, int32_t value)>;
+    using SetRuleFloatFn       = std::function<void(std::string_view name, float value)>;
+    using FindItemFn           = std::function<std::optional<size_t>(std::string_view symbol)>;
+    using StoreItemFn          = std::function<void(Item*)>;
+    using SaySvmFn             = std::function<void(Npc& speaker, Npc* listener, std::string_view line)>;
+    using EnablePercFn         = std::function<void(Npc&, PercType, std::string_view callback)>;
+    using ApplyOverlayFn       = std::function<void(Npc&, std::string_view mds)>;
+    using ResetRoutineFn       = std::function<void(Npc&)>;
+    using PortalEarthquakeFn   = std::function<void(Npc&)>;
+    using DiegoRouteFn         = std::function<int32_t(int32_t tolerance)>;
+    using GuideAssessFn        = std::function<void()>;
+    using InsertItemFn         = std::function<void(int32_t itemId, std::string_view point)>;
+    using MonsterPerceptionsFn = std::function<void(Npc&)>;
+    using MonsterBeginFn       = std::function<void(Npc&, bool desync, WalkBit mode)>;
+    using MonsterEndFn         = std::function<bool(Npc&, std::string_view stateName)>;
+    using IsInPlayersRoomFn    = std::function<bool(Npc&)>;
+    using IsNamedActorFn       = std::function<bool(const Npc&, std::string_view slotName)>;
 
     struct RunCallbacks final {
-      PerceptionHelperFn perceptionHelper;
-      ItemCreatorFn      createItem;
-      LifecycleHookFn    onEnter;
-      LifecycleHookFn    onExit;
+      PerceptionHelperFn   perceptionHelper;
+      ItemCreatorFn        createItem;
+      LifecycleHookFn      onEnter;
+      LifecycleHookFn      onExit;
+      Npc*                 otherActor = nullptr;
+      Npc*                 heroActor  = nullptr;
+      RngFn                randFn;
+      RuleIntFn            getRuleInt;
+      SetRuleIntFn         setRuleInt;
+      SetRuleFloatFn       setRuleFloat;
+      FindItemFn           findItemId;
+      StoreItemFn          storeItem;
+      SaySvmFn             saySvm;
+      EnablePercFn         enablePerc;
+      ApplyOverlayFn       applyOverlay;
+      ResetRoutineFn       resetRoutineNpc;
+      PortalEarthquakeFn   portalEarthquake;
+      DiegoRouteFn         diegoRouteBoundary;
+      GuideAssessFn        guidePlayerAssessment;
+      InsertItemFn         insertItem;
+      MonsterPerceptionsFn enableMonsterPerceptions;
+      MonsterBeginFn       beginMonsterRoutine;
+      MonsterEndFn         endMonsterRoutine;
+      IsInPlayersRoomFn    isInPlayersRoom;
+      IsNamedActorFn       isNamedActor;
+      int32_t              currentWorldIndex = 0;
       };
 
     struct GestureCallbacks final {
@@ -152,6 +193,12 @@ class RpgRoutineRuntime final {
     // Executes a timed activity gesture for event-driven mob or point activities.
     void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity,
                             const RngFn& randFn, const GestureCallbacks& cb = {}) const;
+
+    // Table-driven native C++ routine state executors (0 Luau/tick; shared by ModGameRules & GameScript).
+    static bool runItemBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runPointBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runMovementBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runRoamBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
 
   private:
     struct PhaseSlot final {

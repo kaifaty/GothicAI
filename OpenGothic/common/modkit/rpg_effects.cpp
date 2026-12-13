@@ -1317,7 +1317,13 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
   return CollideMask(mask);
   }
 
+namespace {
+thread_local std::unordered_set<const Npc*> gStockPrepayHandled;
+} // namespace
+
 int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, bool release, const RpgEffectEnv& env) {
+  if(release || manaInvested == 0)
+    gStockPrepayHandled.erase(&npc);
   Item* active = npc.activeWeapon();
   if(active == nullptr || !active->isSpellOrRune())
     return SPL_SENDSTOP;
@@ -1497,6 +1503,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
         target->clearAiQueue();
         clearStandardPerceptions(*target);
         target->aiPush(AiQueue::aiStartState(stateFn, 0, &npc, nullptr, ""));
+        gStockPrepayHandled.insert(&npc);
         } else if(!def->victimStatus.empty()) {
         applyStatusIfAllowed(target, &npc, def->victimStatus);
         }
@@ -1507,6 +1514,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
   }
 
 void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffectEnv& env) {
+  const bool handledByStockPrepay = (gStockPrepayHandled.erase(&npc) > 0);
   if(env.registry == nullptr)
     return;
   const int32_t spellId = item.spellId();
@@ -1652,32 +1660,38 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
                                    : (!def->applyStatus.empty() ? def->applyStatus : std::string("base_gothic:magic_flee"));
     const bool useStockFlee = (def->ownerMod == "base_gothic") &&
                               (def->victimStatus.empty() || def->victimStatus == "base_gothic:magic_flee");
+    const bool isAoEFear = useStockFlee || def->targetMode == "aoe" || def->targetMode == "area";
     const ScriptFn fleeFn = useStockFlee ? wrld.rules().findFunction("ZS_MAGICFLEE") : ScriptFn();
-    bool hitTarget = false;
-    wrld.detectNpc(npc.position(), 1000.f, [&](Npc& other) {
-      if(&other == &npc || other.isDown() || other.handle().flags == NpcFlag::IMMORTAL)
-        return;
-      if(&other == target)
-        hitTarget = true;
-      if(fleeFn.isValid())
-        other.aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
-      else
-        applyStatusIfAllowed(&other, &npc, statusId);
-      });
-    if(target != nullptr && !hitTarget && !target->isDown() && target->handle().flags != NpcFlag::IMMORTAL) {
-      if(fleeFn.isValid())
-        target->aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
-      else
-        applyStatusIfAllowed(target, &npc, statusId);
+    if(isAoEFear) {
+      bool hitTarget = false;
+      wrld.detectNpc(npc.position(), 1000.f, [&](Npc& other) {
+        if(&other == &npc || other.isDown() || other.handle().flags == NpcFlag::IMMORTAL)
+          return;
+        if(&other == target)
+          hitTarget = true;
+        if(fleeFn.isValid())
+          other.aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
+        else
+          applyStatusIfAllowed(&other, &npc, statusId);
+        });
+      if(target != nullptr && !hitTarget && !target->isDown() && target->handle().flags != NpcFlag::IMMORTAL) {
+        if(fleeFn.isValid())
+          target->aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
+        else
+          applyStatusIfAllowed(target, &npc, statusId);
+        }
+      } else if(target != nullptr && !target->isDown() && target->handle().flags != NpcFlag::IMMORTAL) {
+      applyStatusIfAllowed(target, &npc, statusId);
       }
     }
-  else if(def->effectKind == "shrink" || def->victimStatus == "base_gothic:magic_shrink") {
+  else if(def->effectKind == "shrink" || (def->ownerMod == "base_gothic" && def->victimStatus == "base_gothic:magic_shrink")) {
     if(target != nullptr) {
       const bool isMonster = wrld.guildTraits().has(target->guild(), GuildTraits::Monster);
       const bool undead    = wrld.guildTraits().has(target->guild(), GuildTraits::Undead);
       if(target->handle().aivar[42] == 0 && isMonster && !undead &&
          target->handle().flags != NpcFlag::IMMORTAL) {
-        if(const ScriptFn shrinkFn = wrld.rules().findFunction("ZS_MAGICSHRINK"); shrinkFn.isValid()) {
+        const ScriptFn shrinkFn = (def->ownerMod == "base_gothic") ? wrld.rules().findFunction("ZS_MAGICSHRINK") : ScriptFn();
+        if(shrinkFn.isValid()) {
           target->clearAiQueue();
           clearStandardPerceptions(*target);
           target->aiPush(AiQueue::aiStartState(shrinkFn, 0, &npc, nullptr, ""));
@@ -1695,8 +1709,6 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       }
     if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr) {
       const bool isPrepayMode = (def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state");
-      const bool handledByStockPrepay = isPrepayMode && (def->ownerMod == "base_gothic") &&
-        wrld.rules().findFunction(def->preCastMode == "sleep_prepay_state" ? "ZS_MAGICSLEEP" : "ZS_INFLATE").isValid();
       const bool prepayDown = isPrepayMode && target->isDown();
       if(!prepayDown && !handledByStockPrepay)
         applyStatusIfAllowed(target, &npc, def->victimStatus);
@@ -1704,8 +1716,9 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     }
 
   // Generic apply_status / victim_status for non-projectile spells (or self-buffs on any spell).
-  if(def->effectKind != "fear" && def->effectKind != "status" &&
-     def->effectKind != "shrink" && def->victimStatus != "base_gothic:magic_shrink") {
+  const bool handledByShrinkBranch = (def->effectKind == "shrink") ||
+                                     (def->ownerMod == "base_gothic" && def->victimStatus == "base_gothic:magic_shrink");
+  if(def->effectKind != "fear" && def->effectKind != "status" && !handledByShrinkBranch) {
     if(!def->applyStatus.empty()) {
       Npc* statusTarget = (def->targetMode == "self") ? &npc : target;
       if(statusTarget != nullptr)

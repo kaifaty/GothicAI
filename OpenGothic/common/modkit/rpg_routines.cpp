@@ -824,7 +824,51 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
     return point->loopResult;
     }
 
-  // 3. Generic table-driven state kinds (point, item, sleep, roam, monster_scheduler, movement, social, combat, custom)
+  auto checkMonsterWindowExpiry = [&]() -> bool {
+    if(slot.phase != ActivityDefinitions::Phase::Loop || monsterSchedulerInitPtr == 0)
+      return false;
+    if(st.windowStartAivar < 0 || st.windowStartAivar >= 100 ||
+       st.windowEndAivar < 0 || st.windowEndAivar >= 100)
+      return false;
+    if(!npc.handlePtr())
+      return false;
+    const auto& aivar = npc.handlePtr()->aivar;
+    const int32_t start = aivar[size_t(st.windowStartAivar)];
+    const int32_t end   = aivar[size_t(st.windowEndAivar)];
+    if(start == -1)
+      return false;
+    if(start < 0 || start > 24 || end < 0 || end > 24)
+      return false;
+    const auto now = world.time();
+    const gtime cur(0, now.hour(), now.minute());
+    if(isTimeInWindow(cur, start, end))
+      return false;
+    npc.aiPush(AiQueue::aiStartState(ScriptFn(monsterSchedulerInitPtr), 1, nullptr, nullptr, npc.handle().wp));
+    return true;
+    };
+
+  // 3. Built-in table-driven G2/RPG behaviors (zero Luau/tick for 1M NPC; shared with GameScript).
+  // Restrict to stock base_gothic states so third-party mods defining e.g. my_mod:zs_sleep
+  // use the declarative step 4 below instead of hardcoded G2 animations/schemes.
+  if(st.isStock) {
+    std::string phaseName = st.upperName;
+    if(slot.phase == ActivityDefinitions::Phase::Loop)
+      phaseName += "_LOOP";
+    else if(slot.phase == ActivityDefinitions::Phase::End)
+      phaseName += "_END";
+    RunCallbacks bcb = cb;
+    if(!bcb.endMonsterRoutine) {
+      bcb.endMonsterRoutine = [&](Npc&, std::string_view) { return checkMonsterWindowExpiry(); };
+      }
+    int behaviorResult = 0;
+    if(runItemBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+       runPointBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+       runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+       runRoamBehavior(world, npc, phaseName, behaviorResult, bcb))
+      return behaviorResult;
+    }
+
+  // 4. Generic table-driven state kinds (point, item, sleep, roam, monster_scheduler, movement, social, combat, custom)
   const auto& def = st.def;
   const std::string& kind = def.kind;
 
@@ -852,29 +896,6 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       }
     return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopContinue : 0;
     }
-
-  auto checkMonsterWindowExpiry = [&]() -> bool {
-    if(slot.phase != ActivityDefinitions::Phase::Loop || monsterSchedulerInitPtr == 0)
-      return false;
-    if(st.windowStartAivar < 0 || st.windowStartAivar >= 100 ||
-       st.windowEndAivar < 0 || st.windowEndAivar >= 100)
-      return false;
-    if(!npc.handlePtr())
-      return false;
-    const auto& aivar = npc.handlePtr()->aivar;
-    const int32_t start = aivar[size_t(st.windowStartAivar)];
-    const int32_t end   = aivar[size_t(st.windowEndAivar)];
-    if(start == -1)
-      return false;
-    if(start < 0 || start > 24 || end < 0 || end > 24)
-      return false;
-    const auto now = world.time();
-    const gtime cur(0, now.hour(), now.minute());
-    if(isTimeInWindow(cur, start, end))
-      return false;
-    npc.aiPush(AiQueue::aiStartState(ScriptFn(monsterSchedulerInitPtr), 1, nullptr, nullptr, npc.handle().wp));
-    return true;
-    };
 
   if(kind == "sleep") {
     const std::string_view mobScheme = def.scheme.empty() ? std::string_view("BED") : std::string_view(def.scheme);

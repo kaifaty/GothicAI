@@ -377,6 +377,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     struct BennetOreDialog;
     bool invokeActivity(Npc& npc, uint32_t function, NpcActivityProbe::Phase& probe);
     bool invokeNativeRoutine(Npc& npc, uint32_t function, std::string_view name, NpcActivityProbe::Phase& probe);
+    modkit::RpgRoutineRuntime::RunCallbacks makeRoutineCallbacks(Npc& npc);
     bool runMovementRoutine(Npc& npc, std::string_view name, int& result);
     bool runFearOrSleepSpell(Npc& npc, std::string_view name, int& result);
     bool runFreezeOrWhirlwindSpell(Npc& npc, std::string_view name, int& result);

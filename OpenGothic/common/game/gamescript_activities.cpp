@@ -473,3 +473,96 @@ std::vector<std::string_view> GameScript::eventActivityNames() {
   std::sort(names.begin(),names.end());
   return names;
   }
+
+modkit::RpgRoutineRuntime::RunCallbacks GameScript::makeRoutineCallbacks(Npc& npc) {
+  modkit::RpgRoutineRuntime::RunCallbacks cb;
+  cb.otherActor        = findNpc(nativeNpc("OTHER"));
+  cb.heroActor         = findNpc(nativeNpc("HERO"));
+  cb.currentWorldIndex = currentStoryWorld;
+  cb.perceptionHelper  = [this, &npc](std::string_view preset) {
+    if(preset == "PERCEPTION_SET_MONSTER_RTN")
+      enableMonsterRoutinePerceptions(npc);
+    else if(preset == "PERCEPTION_SET_MINIMAL")
+      setPerceptionPreset(false);
+    else
+      setPerceptionPreset(true);
+    };
+  cb.randFn = [this](uint32_t max, const Npc* actor) {
+    return rollRandom(max, actor, true);
+    };
+  cb.getRuleInt = [this](std::string_view key) { return npcRuleInt(key); };
+  cb.setRuleInt = [this](std::string_view key, int32_t val) { setNpcRuleInt(key, val); };
+  cb.setRuleFloat = [this](std::string_view key, float val) {
+    auto* slot = std::get_if<ScriptVars::Array<float>>(runtimeState.find(key));
+    if(slot == nullptr)
+      throw std::runtime_error("missing saved routine float " + std::string(key));
+    slot->values.front() = val;
+    };
+  cb.findItemId = [this](std::string_view sym) -> std::optional<size_t> {
+    if(const auto id = findItemInstance(sym))
+      return size_t(*id);
+    return std::nullopt;
+    };
+  cb.storeItem = [this](Item* it) { storeItem(it); };
+  cb.saySvm = [this](Npc& speaker, Npc* listener, std::string_view line) {
+    const auto spk = std::static_pointer_cast<daedalus::INpc>(speaker.handlePtr());
+    const auto lst = listener != nullptr ? std::static_pointer_cast<daedalus::INpc>(listener->handlePtr())
+                                         : nativeNpc("OTHER");
+    sayToNpc(spk, lst, line);
+    };
+  cb.enablePerc = [this](Npc& target, PercType p, std::string_view callback) {
+    target.setPerceptionEnable(p, findFunction(callback).ptr);
+    };
+  cb.applyOverlay = [this](Npc& target, std::string_view mds) {
+    mdl_applyoverlaymds(std::static_pointer_cast<daedalus::INpc>(target.handlePtr()), mds);
+    };
+  cb.resetRoutineNpc = [this](Npc& target) {
+    resetRoutineNpc(std::static_pointer_cast<daedalus::INpc>(target.handlePtr()));
+    };
+  cb.portalEarthquake = [this](Npc& target) { runPortalEarthquake(target); };
+  cb.diegoRouteBoundary = [this](int32_t tol) { return diegoRouteBoundary(tol); };
+  cb.guidePlayerAssessment = [this]() { runGuidePlayerAssessment(); };
+  cb.insertItem = [this](int32_t itemId, std::string_view pt) { wld_insertitem(itemId, pt); };
+  cb.enableMonsterPerceptions = [this](Npc& target) { enableMonsterRoutinePerceptions(target); };
+  cb.beginMonsterRoutine = [this](Npc& target, bool desync, WalkBit mode) { beginMonsterRoutine(target, desync, mode); };
+  cb.endMonsterRoutine = [this](Npc& target, std::string_view st) {
+    return endMonsterRoutine(target, st == "ZS_MM_RTN_WUSEL" ? MonsterWusel : MonsterRoam);
+    };
+  cb.isInPlayersRoom = [this](Npc& target) {
+    return npc_isinplayersroom(std::static_pointer_cast<daedalus::INpc>(target.handlePtr()));
+    };
+  cb.isNamedActor = [this](const Npc& target, std::string_view slotName) {
+    const auto selfRef = std::static_pointer_cast<daedalus::INpc>(const_cast<Npc&>(target).handlePtr());
+    return hlp_getinstanceid(storyActorSlot(slotName)) == hlp_getinstanceid(selfRef);
+    };
+  return cb;
+  }
+
+bool GameScript::runRoamingRoutine(Npc& npc, std::string_view name, int& result) {
+  return modkit::RpgRoutineRuntime::runRoamBehavior(world(), npc, name, result, makeRoutineCallbacks(npc));
+  }
+
+bool GameScript::runPointRoutine(Npc& npc, std::string_view name, int& result) {
+  return modkit::RpgRoutineRuntime::runPointBehavior(world(), npc, name, result, makeRoutineCallbacks(npc));
+  }
+
+bool GameScript::runBanditCamp(Npc& npc, std::string_view name, int& result) {
+  return modkit::RpgRoutineRuntime::runPointBehavior(world(), npc, name, result, makeRoutineCallbacks(npc));
+  }
+
+void GameScript::runPortalEarthquake(Npc& npc) {
+  const auto hero = storyActorSlot("HERO");
+  wld_playeffect("FX_EarthQuake", hero, hero, 0, 0, 0, 0);
+  const auto roll = rollRandom(4, &npc, true);
+  pointGestureRolls.earthquake = int32_t(roll);
+  static constexpr std::string_view cues[4][2] = {
+    {"Ravens_Earthquake4", {}},
+    {"Ravens_Earthquake4", "Ravens_Earthquake2"},
+    {"Ravens_Earthquake3", "Ravens_Earthquake1"},
+    {"Ravens_Earthquake3", {}},
+    };
+  for(const auto cue : cues[roll]) {
+    if(!cue.empty())
+      snd_play(cue);
+    }
+  }

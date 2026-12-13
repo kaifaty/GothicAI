@@ -737,7 +737,7 @@ void ModGameRules::invokeState(const std::shared_ptr<NpcRecord>& actor, const st
     invokeState(findNpc(actor.get()), findNpc(other.get()), nullptr, fn);
   }
 
-int ModGameRules::invokeState(Npc* npc, Npc* /*other*/, Npc* /*victim*/, ScriptFn fn) {
+int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* /*victim*/, ScriptFn fn) {
   if(npc == nullptr || !fn.isValid())
     return 0;
   if(routineTable.hasRoutine(fn)) {
@@ -746,9 +746,25 @@ int ModGameRules::invokeState(Npc* npc, Npc* /*other*/, Npc* /*victim*/, ScriptF
     }
   if(routineTable.hasPhase(fn)) {
     RpgRoutineRuntime::RunCallbacks cb;
+    cb.otherActor = other;
+    cb.heroActor  = npc->world().player();
+    cb.randFn     = [this](uint32_t max, const Npc* actor) { return rand(max, actor); };
     cb.createItem = [npc](int32_t itemId) {
       if(itemId > 0)
         npc->addItem(uint32_t(itemId), 1);
+      };
+    cb.getRuleInt = [this](std::string_view name) {
+      return symbolBridge()->getInt(name).value_or(0);
+      };
+    cb.setRuleInt = [this](std::string_view name, int32_t value) {
+      symbolBridge()->setInt(name, value);
+      };
+    cb.saySvm = [this](Npc& speaker, Npc* listener, std::string_view line) {
+      std::string_view key = line;
+      if(key.starts_with('$'))
+        key.remove_prefix(1);
+      if(!key.empty() && !messageFromSvm(key, speaker.handle().voice).empty())
+        speaker.aiPush(AiQueue::aiOutputSvm(listener ? *listener : speaker, key, 0));
       };
     cb.onEnter = routineEnterFn;
     cb.onExit  = routineExitFn;
