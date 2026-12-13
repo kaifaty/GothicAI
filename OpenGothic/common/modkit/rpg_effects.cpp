@@ -1411,8 +1411,16 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const int32_t available  = npc.attribute(ATR_MANA);
     const int32_t scrollCost = hookCostOverride.value_or(resolveManaCostForItem(*def, true));
     const int32_t runeCost   = hookCostOverride.value_or(resolveManaCostForItem(*def, false));
-    if((isScroll && available >= scrollCost) || available >= runeCost)
+    if(isScroll && available >= scrollCost) {
+      if(scrollCost > 0)
+        npc.changeAttribute(ATR_MANA, -scrollCost, false);
       return SPL_SENDCAST;
+      }
+    if(available >= runeCost) {
+      if(runeCost > 0)
+        npc.changeAttribute(ATR_MANA, -runeCost, false);
+      return SPL_SENDCAST;
+      }
     return SPL_SENDSTOP;
     }
 
@@ -1484,13 +1492,14 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const float   dist     = (target->position() - npc.position()).length();
     if(!immuneG2 && dist <= 1000.f && target->handle().flags != NpcFlag::IMMORTAL && isHuman &&
        !target->isDown() && !target->hasState(BS_DIVE) && !target->hasState(BS_SWIM)) {
-      target->clearAiQueue();
-      clearStandardPerceptions(*target);
       const char* stateName = (def->preCastMode == "sleep_prepay_state") ? "ZS_MAGICSLEEP" : "ZS_INFLATE";
-      if(const ScriptFn stateFn = npc.world().rules().findFunction(stateName); stateFn.isValid())
+      if(const ScriptFn stateFn = npc.world().rules().findFunction(stateName); stateFn.isValid()) {
+        target->clearAiQueue();
+        clearStandardPerceptions(*target);
         target->aiPush(AiQueue::aiStartState(stateFn, 0, &npc, nullptr, ""));
-      else if(!def->victimStatus.empty())
+        } else if(!def->victimStatus.empty()) {
         applyStatusIfAllowed(target, &npc, def->victimStatus);
+        }
       }
     }
 
@@ -1666,12 +1675,13 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       const bool undead    = wrld.guildTraits().has(target->guild(), GuildTraits::Undead);
       if(target->handle().aivar[42] == 0 && isMonster && !undead &&
          target->handle().flags != NpcFlag::IMMORTAL) {
-        target->clearAiQueue();
-        clearStandardPerceptions(*target);
-        if(const ScriptFn shrinkFn = wrld.rules().findFunction("ZS_MAGICSHRINK"); shrinkFn.isValid())
+        if(const ScriptFn shrinkFn = wrld.rules().findFunction("ZS_MAGICSHRINK"); shrinkFn.isValid()) {
+          target->clearAiQueue();
+          clearStandardPerceptions(*target);
           target->aiPush(AiQueue::aiStartState(shrinkFn, 0, &npc, nullptr, ""));
-        else if(!def->victimStatus.empty())
+          } else if(!def->victimStatus.empty()) {
           applyStatusIfAllowed(target, &npc, def->victimStatus);
+          }
         }
       }
     }
@@ -1701,8 +1711,8 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       applyStatusIfAllowed(target, &npc, def->victimStatus);
     }
 
-  // Track AIV_SELECTSPELL (aivar[20]) matching G2 Spell_Cast_*.
-  if(def->effectKind != "heal" && def->effectKind != "teleport" && def->effectKind != "transform")
+  // Track AIV_SELECTSPELL (aivar[20]) matching G2 Spell_Cast_* (skip when caller already accounted for stock cast).
+  if(!env.manaAlreadyPaid && def->effectKind != "heal" && def->effectKind != "teleport" && def->effectKind != "transform")
     ++npc.handle().aivar[20];
   }
 

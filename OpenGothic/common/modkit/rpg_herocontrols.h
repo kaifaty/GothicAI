@@ -25,9 +25,10 @@ struct EmptyLootKeys final {
 // used by both ModGameRules and GameScript.
 class RpgHeroControls final {
   public:
-    using PrintFn     = std::function<void(std::string_view)>;
-    using SoundFn     = std::function<void(std::string_view)>;
-    using BenchNoteFn = std::function<void(std::string_view)>;
+    using PrintFn      = std::function<void(std::string_view)>;
+    using SoundFn      = std::function<void(std::string_view)>;
+    using BenchNoteFn  = std::function<void(std::string_view)>;
+    using ExecuteUseFn = std::function<bool(Npc&, Item&, const ItemArchetype&)>;
 
     static bool containsCi(std::string_view haystack, std::string_view needle) noexcept;
 
@@ -53,7 +54,8 @@ class RpgHeroControls final {
                                        std::string_view emptyMsg,
                                        std::string_view fullMsg,
                                        const PrintFn& emitPrint,
-                                       const SoundFn& playSound);
+                                       const SoundFn& playSound,
+                                       const ExecuteUseFn& executeUse = {});
   };
 
 } // namespace modkit

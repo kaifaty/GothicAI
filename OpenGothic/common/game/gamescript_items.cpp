@@ -1152,7 +1152,8 @@ bool GameScript::useInstantHotkeyPotion(Npc& pl, bool mana, std::string_view emp
     pl, mana, owner.contentRegistry(), itemEffectRuntime, makeEffectEnv(),
     itemRuntimeText(emptyMsg), itemRuntimeText(fullMsg),
     [](std::string_view msg) { Gothic::inst().onPrint(msg); },
-    [this](std::string_view sfx) { snd_play(sfx); });
+    [this](std::string_view sfx) { snd_play(sfx); },
+    [this](Npc& p, Item& it, const modkit::ItemArchetype& arch) { return executeItemUseEffects(p, it, arch); });
   }
 
 void GameScript::playerHotLamePotion(Npc& pl) {

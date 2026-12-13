@@ -92,7 +92,8 @@ bool RpgHeroControls::useInstantHotkeyPotion(Npc& player,
                                              std::string_view emptyMsg,
                                              std::string_view fullMsg,
                                              const PrintFn& emitPrint,
-                                             const SoundFn& playSound) {
+                                             const SoundFn& playSound,
+                                             const ExecuteUseFn& executeUse) {
   const char* group = mana ? "mana" : "hp";
   const auto items = registry.hotkeyItems(group);
   if(items.empty())
@@ -126,7 +127,9 @@ bool RpgHeroControls::useInstantHotkeyPotion(Npc& player,
     return true;
     }
   const size_t before = player.itemCount(chosen->runtimeId);
-  if(itemRuntime.executeUse(player, *it, *chosen, env)) {
+  const bool executed = executeUse ? executeUse(player, *it, *chosen)
+                                   : itemRuntime.executeUse(player, *it, *chosen, env);
+  if(executed) {
     if(player.itemCount(chosen->runtimeId) == before)
       player.delItem(chosen->runtimeId, 1);
     if(playSound)
