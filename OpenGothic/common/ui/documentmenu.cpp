@@ -8,7 +8,9 @@
 #include "world/objects/npc.h"
 #include "utils/gthfont.h"
 #include "utils/keycodec.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "modkit/contentregistry.h"
+#include "resources.h"
 
 using namespace Tempest;
 
@@ -69,7 +71,7 @@ void DocumentMenu::close() {
     return;
   active=false;
 
-  if(auto pl = Gothic::inst().player())
+  if(auto pl = GameHost::inst().activePlayer())
     pl->setInteraction(nullptr);
   }
 
@@ -93,10 +95,10 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
   if(!active)
     return;
 
-  const auto& reg   = Gothic::inst().uiRegistry();
-  const auto* scr   = reg.findUiScreen("gothic:document");
-  const float scale = Gothic::interfaceScale(this);
-  auto        pl    = Gothic::inst().player();
+  const auto* reg   = GameHost::inst().activeUiRegistry();
+  const auto* scr   = reg ? reg->findUiScreen("gothic:document") : nullptr;
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
+  auto        pl    = GameHost::inst().activePlayer();
 
   bool hasAnyPageTex = false;
   for(const auto& pg : document.pages) {
@@ -183,7 +185,7 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
 
   if(scr != nullptr && !scr->disabled) {
     modkit::UiScreenDef renderScreen = normalizeLogicalScreen(*scr);
-    const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(&reg, renderScreen.ownerMod, "document", renderScreen.themeId);
+    const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(reg, renderScreen.ownerMod, "document", renderScreen.themeId);
 
     ModUiRenderer::UiDataResolver resolver;
     resolver.getBool = [&](std::string_view key, bool& out) -> bool {
@@ -224,7 +226,7 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
     ModUiRenderer::PaintContext ctx{p};
     ctx.scale    = scale;
     ctx.theme    = theme;
-    ctx.registry = &reg;
+    ctx.registry = reg;
     ctx.locale   = ModUiRenderer::defaultLocale();
     ctx.resolver = &resolver;
 

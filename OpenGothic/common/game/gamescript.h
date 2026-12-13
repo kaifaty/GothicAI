@@ -242,7 +242,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     AiOuputPipe* openDlgOuput(Npc &player, Npc &npc) override;
 
     ScriptFn         playerPercAssessMagic() override;
-    std::string_view currencyName() const { return goldTxt; }
+    std::string_view currencyName() const override { return goldTxt; }
     int              npcDamDiveTime() override;
     // cm: G2's dice for arrows - the talent's chance at the first, none at the second (AI_Constants.d)
     float            rangedChanceMinDist() const { return rangedChanceMin; }

@@ -74,6 +74,7 @@ class ModGameRules final : public GameRules {
     bool             isNpcInstance(size_t id) override;
     auto             npcRecord(size_t id) -> std::shared_ptr<NpcRecord> override;
     size_t           goldItemId() const override;
+    std::string_view currencyName() const override;
     uint32_t         lockPickId() const override;
 
     // Creating, loading and binding NPC and item instances.

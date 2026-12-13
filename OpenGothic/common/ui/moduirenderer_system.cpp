@@ -6,9 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "game/definitions/basescripts.h"
-#include "game/definitions/nativebasecatalog.h"
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "graphics/inventoryrenderer.h"
 #include "modkit/contentregistry.h"
 #include "resources.h"
@@ -114,9 +112,9 @@ bool evalVisibleAtom(const ModUiRenderer::PaintContext& ctx, std::string_view at
   if(atom == "only_outgame")
     return !inGame;
   if(atom == "gothic.show_fps")
-    return Gothic::inst().doFrate();
+    return GameHost::inst().doFrate();
   if(atom == "gothic.show_clock")
-    return Gothic::inst().doClock();
+    return GameHost::inst().doClock();
   if(atom == "opt.showHealthBar")
     return Settings::exists() ? Settings::options().showHealthBar : true;
   if(atom == "opt.showManaBar")
@@ -251,12 +249,7 @@ std::string_view ModUiRenderer::defaultLocale() noexcept {
       default: break;
       }
     }
-  if(const auto* catalog = baseNativeCatalog()) {
-    if(catalog->profile == &NativeBaseCatalog::polish)
-      return "pl";
-    return "ru";
-    }
-  return "default";
+  return GameHost::inst().defaultUiLocale();
   }
 
 const modkit::UiThemeDef* ModUiRenderer::resolveTheme(const modkit::ContentRegistry* registry,
@@ -394,7 +387,7 @@ std::string ModUiRenderer::resolveNodeText(const PaintContext& ctx, const modkit
   }
 
 bool ModUiRenderer::evaluateVisibleWhen(const PaintContext& ctx, const modkit::UiNode& node) {
-  const bool inGame = (ctx.inGameOverride >= 0) ? (ctx.inGameOverride > 0) : Gothic::inst().isInGameAndAlive();
+  const bool inGame = (ctx.inGameOverride >= 0) ? (ctx.inGameOverride > 0) : GameHost::inst().isInGameAndAlive();
 
   if((node.flags & modkit::UiNodeFlag::OnlyIngame) != 0 && !inGame)
     return false;
@@ -933,7 +926,7 @@ void ModUiRenderer::paintSystemNode(PaintContext& ctx, const modkit::UiNode& nod
                 p.drawRect(sx + pad, sy + pad, std::max(1, cellPx - pad * 2), std::max(1, cellPx - pad * 2),
                            0, 0, slotData->iconTex->w(), slotData->iconTex->h());
                 } else if(node.show3dPreview && ctx.previewRenderer != nullptr && !slotData->itemId.empty()) {
-                if(auto* world = Gothic::inst().world()) {
+                if(auto* world = GameHost::inst().activeWorld()) {
                   if(const auto* arch = world->contentRegistry().findItem(slotData->itemId)) {
                     const int inset = std::max(4, int(6 * scale));
                     if(!arch->record.visual.empty() &&

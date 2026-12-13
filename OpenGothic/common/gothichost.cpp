@@ -1,6 +1,8 @@
 #include "gothic.h"
 
+#include "game/definitions/basescripts.h"
 #include "game/definitions/musicdefinitions.h"
+#include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/particlecontent.h"
 #include "gamemusic.h"
 
@@ -215,8 +217,29 @@ std::vector<::DlgChoice> Gothic::updateDialogChoices(const ::DlgChoice& dlg, Npc
   return updateDialog(dlg, player, npc);
   }
 
-void Gothic::execDialogChoice(const ::DlgChoice& dlg, Npc& player, Npc& npc) {
-  dialogExec(dlg, player, npc);
+DlgExecResult Gothic::execDialogChoice(const ::DlgChoice& dlg, Npc& player, Npc& npc) {
+  return dialogExec(dlg, player, npc);
+  }
+
+std::string_view Gothic::defaultUiLocale() const noexcept {
+  if(const auto* catalog = baseNativeCatalog()) {
+    if(catalog->profile == &NativeBaseCatalog::polish)
+      return "pl";
+    return "ru";
+    }
+  return "default";
+  }
+
+const NativeBaseCatalog::Profile* Gothic::saveGameProfile() const noexcept {
+  return isStandaloneGame() ? nullptr : &baseStockProfile();
+  }
+
+const std::vector<std::string>* Gothic::stockStringTable(std::string_view name) const noexcept {
+  const auto* catalog = baseNativeCatalog();
+  if(catalog == nullptr)
+    return nullptr;
+  const auto* constant = NativeBaseCatalog::findConstant(*catalog, name);
+  return constant ? std::get_if<std::vector<std::string>>(&constant->values) : nullptr;
   }
 
 void Gothic::exitGameSession() {

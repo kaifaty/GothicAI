@@ -11,12 +11,10 @@
 
 #include "build.h"
 #include "commandline.h"
-#include "game/definitions/basescripts.h"
 #include "game/definitions/musicdefinitions.h"
-#include "game/definitions/nativebasecatalog.h"
+#include "game/gamehost.h"
 #include "game/serialize.h"
 #include "gamemusic.h"
-#include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "resources.h"
@@ -32,6 +30,17 @@
 #include "world/world.h"
 
 using namespace Tempest;
+
+namespace {
+
+const modkit::ContentRegistry& uiReg() {
+  static const modkit::ContentRegistry empty;
+  if(const auto* reg = GameHost::inst().activeUiRegistry())
+    return *reg;
+  return empty;
+  }
+
+} // namespace
 
 namespace SystemScreens {
 namespace {
@@ -173,12 +182,12 @@ struct ListViewDialog final : Dialog {
   void paintShadow(PaintEvent&) override {}
 
   size_t numQuests() const {
-    return size_t(SystemScreens::numQuests(Gothic::inst().questLog(), status));
+    return size_t(SystemScreens::numQuests(GameHost::inst().activeQuestLog(), status));
     }
 
   const QuestLog::Quest* selectedQuest() const {
     int32_t num = 0;
-    if(auto* ql = Gothic::inst().questLog()) {
+    if(auto* ql = GameHost::inst().activeQuestLog()) {
       for(size_t i = 0; i < ql->questCount(); ++i) {
         auto& quest = ql->quest(ql->questCount() - i - 1);
         if(!isCompatible(quest, status))
@@ -279,7 +288,7 @@ struct ModMismatchDialog final : Dialog {
     }
 
   int buttonAtPoint(int mx, int my) const {
-    const float scale = Gothic::interfaceScale(this);
+    const float scale = GameHost::inst().widgetInterfaceScale(this);
     const auto& fntNorm = Resources::font(Resources::FontType::Normal, scale);
     const int panelW = std::min(w() - int(40 * scale), int(680 * scale));
     const int panelH = std::min(h() - int(40 * scale), int(400 * scale));
@@ -340,13 +349,13 @@ struct ModMismatchDialog final : Dialog {
       }
     if(e.key == Event::K_Left || e.key == Event::K_A || e.key == Event::K_Up || e.key == Event::K_W) {
       choice = (choice == 0) ? 1 : 0;
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
       update();
       return;
       }
     if(e.key == Event::K_Right || e.key == Event::K_D || e.key == Event::K_Down || e.key == Event::K_S || e.key == Event::K_Tab) {
       choice = (choice == 0) ? 1 : 0;
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
       update();
       return;
       }
@@ -365,7 +374,7 @@ struct ModMismatchDialog final : Dialog {
 
   void paintEvent(PaintEvent& e) override {
     Painter p(e);
-    const float scale   = Gothic::interfaceScale(this);
+    const float scale   = GameHost::inst().widgetInterfaceScale(this);
     const auto& fntNorm = Resources::font(Resources::FontType::Normal, scale);
     const auto& fntHi   = Resources::font(Resources::FontType::Hi, scale);
     const auto& fntRed  = Resources::font(Resources::FontType::Red, scale);
@@ -558,7 +567,7 @@ std::string resolveThemeFont(const modkit::UiThemeDef* theme, const modkit::UiNo
   }
 
 const GthFont& getTextFont(const State& st, const Item& it, const Widget& w, const modkit::UiThemeDef* theme) {
-  const float scale = Gothic::interfaceScale(&w);
+  const float scale = GameHost::inst().widgetInterfaceScale(&w);
   Resources::FontType ft = Resources::FontType::Normal;
   if(!isEnabled(it.node))
     ft = Resources::FontType::Disabled;
@@ -611,7 +620,7 @@ void updateSavTitle(Item& sel) {
   try {
     RFile     fin(fname);
     Serialize reader(fin);
-    auto hdr = SaveGameHeader::load(reader, Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile());
+    auto hdr = SaveGameHeader::load(reader, GameHost::inst().saveGameProfile());
     if(!hdr.isCompatible()) {
       sel.savCompatible   = false;
       sel.textOverride    = hdr.incompatibility();
@@ -639,7 +648,7 @@ void updateSavTitle(Item& sel) {
       std::string parseErr;
       if(!manifestJson.empty() && modkit::parseSavedModsJson(manifestJson, savedMods, parseErr)) {
         std::vector<modkit::ModManifest> activeMods;
-        if(auto* w = Gothic::inst().world(); w != nullptr && w->modHost() != nullptr) {
+        if(auto* w = GameHost::inst().activeWorld(); w != nullptr && w->modHost() != nullptr) {
           activeMods = w->modHost()->manifests();
           } else {
           const auto cliMods = CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
@@ -739,7 +748,7 @@ void drawQuestList(Painter& p, State& st, Item& it, int x, int y, int w, int h,
   int32_t listBegin = it.scroll;
   int32_t listEnd   = listLen;
 
-  const float scale = Gothic::interfaceScale(&widget);
+  const float scale = GameHost::inst().widgetInterfaceScale(&widget);
   for(size_t i = 0; i < log.questCount(); i++) {
     const auto& quest = log.quest(log.questCount() - i - 1);
     if(!isCompatible(quest, status))
@@ -784,7 +793,7 @@ void execSaveGame(const Item& item) {
     return;
   const std::string usrName = item.hasTextOverride ? item.textOverride : item.node.text;
   string_frm fname("save_slot_", int(id), ".sav");
-  Gothic::inst().save(fname, usrName);
+  GameHost::inst().gameSave(fname, usrName);
   }
 
 bool execLoadGame(MenuRoot& owner, const Item& item) {
@@ -802,7 +811,7 @@ bool execLoadGame(MenuRoot& owner, const Item& item) {
     if(!dlg.confirmed)
       return false;
     }
-  Gothic::inst().load(fname);
+  GameHost::inst().gameLoad(fname);
   return true;
   }
 
@@ -851,7 +860,7 @@ void execChgOption(State& st, Item& item, int slideDx) {
     const std::string& choiceSrc = !item.choiceOverride.empty()
         ? item.choiceOverride
         : (!item.node.choiceText.empty() ? item.node.choiceText : item.node.text);
-    const auto& reg = Gothic::inst().uiRegistry();
+    const auto& reg = uiReg();
     const std::string loc = ModUiRenderer::resolveLocalizedText(choiceSrc, &reg, ModUiRenderer::defaultLocale());
     int cnt = int(strEnumSize(loc));
     if(cnt == 0 && !item.node.options.empty())
@@ -924,7 +933,7 @@ void execEventActions(const modkit::UiNode& node) {
   for(const auto& act : node.onEventActions) {
     switch(act.kind) {
       case modkit::UiSelectActionKind::Video:
-        Gothic::inst().onVideo(act.arg, false);
+        GameHost::inst().emitVideo(act.arg, false);
         break;
       case modkit::UiSelectActionKind::ApplyVideoOptions:
         Log::d("TODO: apply_options_video");
@@ -1004,7 +1013,7 @@ void execSingle(State& st, MenuRoot& owner, KeyCodec& keyCodec, Item& it, int sl
       case modkit::UiSelectActionKind::Custom:
         break;
       case modkit::UiSelectActionKind::Back:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
         st.exitFlag = true;
         break;
       case modkit::UiSelectActionKind::StartMenu:
@@ -1012,9 +1021,9 @@ void execSingle(State& st, MenuRoot& owner, KeyCodec& keyCodec, Item& it, int sl
           owner.pushMenu(new GameMenu(owner, keyCodec, act.arg, keyClose));
         break;
       case modkit::UiSelectActionKind::Close:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
         if(act.arg == "NEW_GAME") {
-          Gothic::inst().onStartGame(Gothic::inst().defaultWorld());
+          GameHost::inst().startGameSession(GameHost::inst().gameDefaultWorld());
           } else if(act.arg == "LEAVE_GAME") {
           Log::i("Exiting, by item action (`LEAVE_GAME`)");
           Tempest::SystemApi::exit();
@@ -1027,29 +1036,29 @@ void execSingle(State& st, MenuRoot& owner, KeyCodec& keyCodec, Item& it, int sl
         st.closeFlag = true;
         break;
       case modkit::UiSelectActionKind::NewGame:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
-        Gothic::inst().onStartGame(Gothic::inst().defaultWorld());
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
+        GameHost::inst().startGameSession(GameHost::inst().gameDefaultWorld());
         st.closeFlag = true;
         break;
       case modkit::UiSelectActionKind::LeaveGame:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
         Log::i("Exiting, by item action (`LEAVE_GAME`)");
         Tempest::SystemApi::exit();
         st.closeFlag = true;
         break;
       case modkit::UiSelectActionKind::SaveGameSave:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
         execSaveGame(it);
         st.closeFlag = true;
         break;
       case modkit::UiSelectActionKind::SaveGameLoad:
         if(execLoadGame(owner, it)) {
-          Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+          GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
           st.closeFlag = true;
           }
         break;
       case modkit::UiSelectActionKind::PlaySound:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx(act.arg));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx(act.arg));
         break;
       case modkit::UiSelectActionKind::ExecuteCommands:
         execCommands(st, owner, keyCodec, act.arg, true, hint, execChronicleFn, selfExec);
@@ -1120,9 +1129,9 @@ bool evalMenuVisibleAtom(std::string_view atom, bool inGame) noexcept {
   if(atom == "only_outgame")
     return !inGame;
   if(atom == "gothic.show_fps")
-    return Gothic::inst().doFrate();
+    return GameHost::inst().doFrate();
   if(atom == "gothic.show_clock")
-    return Gothic::inst().doClock();
+    return GameHost::inst().doClock();
   if(atom == "opt.showHealthBar")
     return Settings::exists() ? Settings::options().showHealthBar : true;
   if(atom == "opt.showManaBar")
@@ -1269,7 +1278,7 @@ std::string canonicalId(std::string_view menuName) {
   }
 
 const modkit::UiScreenDef* findScreen(std::string_view menuName) {
-  const auto& reg = Gothic::inst().uiRegistry();
+  const auto& reg = uiReg();
   const std::string cid = modkit::resolveSystemScreenId(menuName);
   if(const auto* scr = reg.findUiScreen(cid); scr != nullptr && !scr->disabled)
     return scr;
@@ -1304,7 +1313,7 @@ void computeLayout(const State& st, const Widget& widget, int ownerW, int ownerH
     return;
     }
 
-  const float scale = Gothic::interfaceScale(&widget);
+  const float scale = GameHost::inst().widgetInterfaceScale(&widget);
   modkit::UiRectSpec bounds = scr->bounds;
   if((scr->flags & modkit::UiNodeFlag::DontScaleDimension) != 0)
     bounds.dontScaleDim = true;
@@ -1345,7 +1354,7 @@ void initItems(State& st) {
   if(scr == nullptr)
     return;
 
-  const auto& reg   = Gothic::inst().uiRegistry();
+  const auto& reg   = uiReg();
   const auto* theme = ModUiRenderer::resolveTheme(&reg, scr->ownerMod, "menu", scr->themeId);
   const std::string_view sliderTex = (theme != nullptr && !theme->sliderKnobTex.empty())
       ? std::string_view(theme->sliderKnobTex)
@@ -1387,7 +1396,7 @@ void reloadItems(State& st) {
 
 void updateValues(State& st) {
   gtime time;
-  if(auto* w = Gothic::inst().world())
+  if(auto* w = GameHost::inst().activeWorld())
     time = w->time();
 
   setItemText(st, "MENU_ITEM_PLAYERGUILD", "Debugger");
@@ -1427,21 +1436,15 @@ void updateSavThumb(State& st, Item& sel) {
   }
 
 void setPlayer(State& st, const Npc& pl) {
-  if(Gothic::inst().world() == nullptr)
+  if(GameHost::inst().activeWorld() == nullptr)
     return;
 
-  const auto* catalog = baseNativeCatalog();
-  if(catalog != nullptr) {
-    const auto strings = [&](std::string_view name) {
-      const auto* constant = NativeBaseCatalog::findConstant(*catalog, name);
-      return constant ? std::get_if<std::vector<std::string>>(&constant->values) : nullptr;
-      };
-    const auto* guilds  = strings("TXT_GUILDS");
-    const auto* talents = strings("TXT_TALENTS");
-    const auto* skills  = strings("TXT_TALENTS_SKILLS");
+  const auto* guilds  = GameHost::inst().stockStringTable("TXT_GUILDS");
+  const auto* talents = GameHost::inst().stockStringTable("TXT_TALENTS");
+  const auto* skills  = GameHost::inst().stockStringTable("TXT_TALENTS_SKILLS");
+  if(guilds != nullptr && talents != nullptr && skills != nullptr) {
     const auto guild = size_t(pl.guild());
-    if(guilds != nullptr && talents != nullptr && skills != nullptr &&
-       guild < guilds->size() && talents->size() >= TALENT_MAX_G2 && skills->size() >= TALENT_MAX_G2) {
+    if(guild < guilds->size() && talents->size() >= TALENT_MAX_G2 && skills->size() >= TALENT_MAX_G2) {
       setItemText(st, "MENU_ITEM_PLAYERGUILD", (*guilds)[guild]);
       for(uint16_t i = 0; i < TALENT_MAX_G2; ++i) {
         const auto& str = (*talents)[i];
@@ -1456,7 +1459,7 @@ void setPlayer(State& st, const Npc& pl) {
       }
     } else {
     // Standalone game fallback via ContentRegistry strings or readable defaults.
-    const auto& reg = Gothic::inst().uiRegistry();
+    const auto& reg = uiReg();
     const std::string_view locale = ModUiRenderer::defaultLocale();
     const auto guildKey = "gothic:const.txt_guilds_" + std::to_string(int(pl.guild()));
     const auto guildTxt = reg.findStringText(guildKey, locale);
@@ -1491,8 +1494,10 @@ void processMusicTheme(const State& st) {
   const auto* scr = findScreen(st.screenId);
   if(scr == nullptr || scr->musicTheme.empty())
     return;
-  if(auto* theme = Gothic::musicDef()[scr->musicTheme])
-    GameMusic::inst().setMusic(*theme, GameMusic::mkTags(GameMusic::Std, GameMusic::Day));
+  if(const auto* defs = GameHost::inst().musicDefinitions()) {
+    if(auto* theme = (*defs)[scr->musicTheme])
+      GameMusic::inst().setMusic(*theme, GameMusic::mkTags(GameMusic::Std, GameMusic::Day));
+    }
   }
 
 void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, int w, int h,
@@ -1502,8 +1507,8 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
   if(scr == nullptr)
     return;
 
-  const float scale = Gothic::interfaceScale(&widget);
-  const auto& reg   = Gothic::inst().uiRegistry();
+  const float scale = GameHost::inst().widgetInterfaceScale(&widget);
+  const auto& reg   = uiReg();
   const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(&reg, scr->ownerMod, "menu", scr->themeId);
   const std::string_view locale = ModUiRenderer::defaultLocale();
 
@@ -1649,7 +1654,7 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
       if(drawChronicleFn)
         drawChronicleFn(p, it, x + px, y + py, szX - 2 * px, szY - 2 * py);
       } else if(it.node.kind == modkit::UiNodeKind::List) {
-      if(auto* ql = Gothic::inst().questLog()) {
+      if(auto* ql = GameHost::inst().activeQuestLog()) {
         const int px = int(float(w) * it.node.rect.frameW / scriptDiv);
         const int py = int(float(h) * it.node.rect.frameH / scriptDiv);
         const auto qst = toStatus(it.node.userStrings[0]);
@@ -1705,8 +1710,8 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
     }
 
   if(owner.hasVersionLine()) {
-    if(Gothic::inst().isInGame()) {
-      if(auto* world = Gothic::inst().world()) {
+    if(GameHost::inst().isInGame()) {
+      if(auto* world = GameHost::inst().activeWorld()) {
         if(auto* mh = world->modHost(); mh != nullptr && mh->hasMods()) {
           const auto& fntHi = Resources::font(Resources::FontType::Hi, scale);
           const std::string hint = "Mods Hub: F11 / Alt+M";
@@ -1740,7 +1745,7 @@ bool onKeyboard(State& st, MenuRoot& owner, KeyCodec& keyCodec, KeyCodec::Action
     }
 
   if(key == KeyCodec::Forward || key == KeyCodec::Back) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
     const int dy = (key == KeyCodec::Forward) ? -1 : +1;
     setSelection(st, int(st.curItem) + dy, dy);
     if(auto* s = selectedItem(st))
@@ -1754,12 +1759,12 @@ bool onKeyboard(State& st, MenuRoot& owner, KeyCodec& keyCodec, KeyCodec::Action
     }
 
   if(key == KeyCodec::ActionGeneric && sel != nullptr) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
     return execItem(st, owner, keyCodec, *sel, 0, key, keyClose, execChronicleFn);
     }
 
   if(key == KeyCodec::K_Del && sel != nullptr) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
     return execItem(st, owner, keyCodec, *sel, 0, key, keyClose, execChronicleFn);
     }
   return true;
@@ -1843,7 +1848,7 @@ void setSelection(State& st, int desired, int seek) {
 bool isSelectable(const modkit::UiNode& node) {
   if((node.flags & modkit::UiNodeFlag::Selectable) == 0 || isHidden(node))
     return false;
-  if(!node.visibleWhen.empty() && !evalMenuVisibleExpr(node.visibleWhen, Gothic::inst().isInGameAndAlive()))
+  if(!node.visibleWhen.empty() && !evalMenuVisibleExpr(node.visibleWhen, GameHost::inst().isInGameAndAlive()))
     return false;
   return true;
   }
@@ -1855,9 +1860,9 @@ bool isHorSelectable(const modkit::UiNode& node) {
 bool isEnabled(const modkit::UiNode& node) {
   if(!node.enabled || (node.flags & modkit::UiNodeFlag::Disabled) != 0)
     return false;
-  if((node.flags & modkit::UiNodeFlag::OnlyIngame) != 0 && !Gothic::inst().isInGameAndAlive())
+  if((node.flags & modkit::UiNodeFlag::OnlyIngame) != 0 && !GameHost::inst().isInGameAndAlive())
     return false;
-  if((node.flags & modkit::UiNodeFlag::OnlyOutgame) != 0 && Gothic::inst().isInGameAndAlive())
+  if((node.flags & modkit::UiNodeFlag::OnlyOutgame) != 0 && GameHost::inst().isInGameAndAlive())
     return false;
   return true;
   }

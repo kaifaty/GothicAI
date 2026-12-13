@@ -305,6 +305,17 @@ size_t ModGameRules::goldItemId() const {
   return size_t(-1);
   }
 
+std::string_view ModGameRules::currencyName() const {
+  if(registry != nullptr) {
+    const size_t gid = goldItemId();
+    if(gid != size_t(-1)) {
+      if(const auto* it = registry->findItemByRuntimeId(uint32_t(gid)); it != nullptr && !it->record.name.empty())
+        return it->record.name;
+      }
+    }
+  return "Gold";
+  }
+
 uint32_t ModGameRules::lockPickId() const {
   if(registry != nullptr && !registry->rules().transfer.defaultLockpickItem.empty()) {
     if(auto id = registry->runtimeIdOfItem(registry->rules().transfer.defaultLockpickItem))

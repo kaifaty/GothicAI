@@ -23,6 +23,7 @@
 #include "basestore.h"
 #include "contentcensus.h"
 
+#include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/bodyenginepolicy.h"
 #include "game/definitions/visualfxdefinitions.h"
@@ -177,7 +178,7 @@ Gothic& Gothic::inst() {
   }
 
 void Gothic::setupGlobalScripts() {
-  fight      .reset(new FightAi());
+  fight      .reset(new FightAi(Resources::isStandaloneMode() ? std::string_view{} : baseFightCatalog()));
   camDef     .reset(new CameraDefinitions());
   soundDef   .reset(new SoundDefinitions());
   particleDef.reset(new ParticlesDefinitions());

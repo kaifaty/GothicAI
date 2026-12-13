@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "graphics/inventoryrenderer.h"
 #include "modkit/contentregistry.h"
 #include "resources.h"
@@ -624,7 +624,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         drawFrame(p, bx, by, sz, sz, ruleH, Color(0.72f, 0.58f, 0.36f, 0.55f));
         }
       if(ctx.previewRenderer != nullptr && !node.itemId.empty()) {
-        if(auto* world = Gothic::inst().world()) {
+        if(auto* world = GameHost::inst().activeWorld()) {
           if(const auto* arch = world->contentRegistry().findItem(node.itemId)) {
             if(!arch->record.visual.empty() &&
                Item::drawInventoryRecord(*ctx.previewRenderer, arch->record,

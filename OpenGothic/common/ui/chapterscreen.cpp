@@ -5,7 +5,8 @@
 
 #include "ui/moduirenderer.h"
 #include "utils/gthfont.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "modkit/contentregistry.h"
 #include "settings.h"
 #include "resources.h"
 
@@ -57,14 +58,14 @@ ChapterScreen::ChapterScreen() {
 void ChapterScreen::show(const Show& s) {
   back = Resources::loadTexture(s.img);
   if(!active)
-    Gothic::inst().pushPause();
+    GameHost::inst().pushPause();
   active   = true;
   title    = s.title;
   subTitle = s.subtitle;
   if(s.time>0)
     timer.start(uint64_t(s.time));
   timer.timeout.bind(this,&ChapterScreen::close);
-  Gothic::inst().emitGlobalSoundWav(s.sound);
+  GameHost::inst().emitGlobalSoundWav(s.sound);
   update();
   }
 
@@ -72,14 +73,14 @@ void ChapterScreen::paintEvent(Tempest::PaintEvent &e) {
   if(!active || (!back && title.empty() && subTitle.empty()))
     return;
 
-  const auto& reg   = Gothic::inst().uiRegistry();
-  const auto* scr   = reg.findUiScreen("gothic:chapter");
-  const float scale = Gothic::interfaceScale(this);
+  const auto* reg   = GameHost::inst().activeUiRegistry();
+  const auto* scr   = reg ? reg->findUiScreen("gothic:chapter") : nullptr;
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   Painter p(e);
 
   if(scr != nullptr && !scr->disabled) {
     modkit::UiScreenDef renderScreen = normalizeLogicalScreen(*scr);
-    const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(&reg, renderScreen.ownerMod, "chapter", renderScreen.themeId);
+    const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(reg, renderScreen.ownerMod, "chapter", renderScreen.themeId);
 
     ModUiRenderer::UiDataResolver resolver;
     resolver.getString = [&](std::string_view key, std::string& out) -> bool {
@@ -102,7 +103,7 @@ void ChapterScreen::paintEvent(Tempest::PaintEvent &e) {
     ModUiRenderer::PaintContext ctx{p};
     ctx.scale    = scale;
     ctx.theme    = theme;
-    ctx.registry = &reg;
+    ctx.registry = reg;
     ctx.locale   = ModUiRenderer::defaultLocale();
     ctx.resolver = &resolver;
     ModUiRenderer::paintScreen(ctx, renderScreen, 0, 0, w(), h());
@@ -138,7 +139,7 @@ void ChapterScreen::paintEvent(Tempest::PaintEvent &e) {
 void ChapterScreen::close() {
   if(!active)
     return;
-  Gothic::inst().popPause();
+  GameHost::inst().popPause();
   active=false;
   }
 

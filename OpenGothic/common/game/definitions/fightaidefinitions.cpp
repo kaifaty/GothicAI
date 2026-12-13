@@ -1,6 +1,5 @@
 #include "fightaidefinitions.h"
 
-#include "basescripts.h"
 #include "basestore.h"
 #include "fightdefinitiondata.h"
 #include "resources.h"
@@ -398,9 +397,8 @@ void loadFightAiOverlays(std::vector<FightTactic>& fAi) {
 
 } // namespace
 
-FightAi::FightAi() {
+FightAi::FightAi(std::string_view catalog) {
   if(!Resources::isStandaloneMode()) {
-    const auto catalog = baseFightCatalog();
     if(catalog.empty())
       throw BaseStore::Error("fight tactics require a prepared catalog");
 

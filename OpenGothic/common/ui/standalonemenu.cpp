@@ -1,8 +1,10 @@
 #include "standalonemenu.h"
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
 #include "ui/modpanelmenu.h"
+#include "world/world.h"
 
 #include <filesystem>
 
@@ -121,13 +123,14 @@ modkit::PanelSpec buildPanelFromScreen(const modkit::UiScreenDef& screen,
 void show(ModPanelMenu& panel, bool inGame) {
   std::error_code ec;
   const bool hasQuickSave = std::filesystem::is_regular_file("save_slot_0.sav", ec);
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   const bool hasMods = world != nullptr && world->modHost() != nullptr && world->modHost()->hasMods();
-  const auto* mf = Gothic::inst().standaloneGameManifest();
+  const auto* mf = GameHost::inst().standaloneGameManifest();
   const std::string_view gid = mf ? std::string_view(mf->id) : std::string_view("standalone");
-  const std::string_view title = Gothic::inst().standaloneGameTitle();
+  const std::string_view title = GameHost::inst().standaloneGameTitle();
+  const auto* reg = GameHost::inst().activeUiRegistry();
 
-  if(const auto* scr = Gothic::inst().uiRegistry().findUiScreen(PanelId);
+  if(const auto* scr = reg ? reg->findUiScreen(PanelId) : nullptr;
      scr != nullptr && !scr->disabled) {
     if(!scr->themeId.empty())
       panel.setThemeId(scr->themeId);
@@ -135,7 +138,7 @@ void show(ModPanelMenu& panel, bool inGame) {
     return;
     }
 
-  if(const auto* defTheme = Gothic::inst().uiRegistry().findUiTheme("gothic:default");
+  if(const auto* defTheme = reg ? reg->findUiTheme("gothic:default") : nullptr;
      defTheme != nullptr && !defTheme->disabled)
     panel.setThemeId(defTheme->id);
   panel.show(buildPanel(title, gid, inGame, hasQuickSave, hasMods));

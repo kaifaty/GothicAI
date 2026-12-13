@@ -6,7 +6,7 @@
 #include <sstream>
 #include <vector>
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "modkit/contentregistry.h"
 #include "moduirenderer.h"
 #include "resources.h"
@@ -99,14 +99,14 @@ std::string ModHudOverlay::statusSummary() const {
 void ModHudOverlay::paintEvent(PaintEvent& e) {
   if(widgets.empty() || (suppressedFn && suppressedFn()))
     return;
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   if(world == nullptr || world->view() == nullptr ||
-     Gothic::inst().isHudHidden() || Gothic::inst().isDesktop() ||
-     Gothic::inst().checkLoading() != Gothic::LoadState::Idle)
+     GameHost::inst().isHudHidden() || GameHost::inst().isDesktop() ||
+     GameHost::inst().loadState() != GameHost::LoadState::Idle)
     return;
 
   Painter p(e);
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const modkit::ContentRegistry* reg = &world->contentRegistry();
   const std::string_view locale = ModUiRenderer::defaultLocale();
   const int   gap     = int(8 * scale);

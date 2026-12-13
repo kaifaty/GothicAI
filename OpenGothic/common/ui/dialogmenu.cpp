@@ -8,7 +8,8 @@
 #include "utils/gthfont.h"
 #include "utils/string_frm.h"
 #include "world/objects/npc.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "modkit/contentregistry.h"
 #include "modkit/contentregistry.h"
 #include "settings.h"
 #include "inventorymenu.h"
@@ -129,7 +130,7 @@ void DialogMenu::drawTextMultiline(Painter &p, int x, int y, int w, int h, std::
   }
 
 Size DialogMenu::processTextMultiline(Painter* p, int x, int y, int w, int h, std::string_view txt, bool isPl) {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const int   pdd   = int(10*scale);
 
   auto fnt = Resources::font(scale);
@@ -239,10 +240,10 @@ bool DialogMenu::aiOutput(Npc &npc, std::string_view msg) {
       pl->stopDlgAnim(true);
     }
 
-  current.txt     = Gothic::inst().messageByName(msg);
-  current.msgTime = Gothic::inst().messageTime(msg);
+  current.txt     = GameHost::inst().messageByName(msg);
+  current.msgTime = GameHost::inst().messageTime(msg);
   current.time    = current.msgTime + (dlgAnimation ? ANIM_TIME*2 : 0);
-  const auto cue  = Gothic::inst().messageAudio(msg);
+  const auto cue  = GameHost::inst().messageAudio(msg);
   auto voice      = Resources::loadSoundBuffer(cue);
   currentSnd      = soundDevice.load(voice);
   curentIsPl      = (pl==&npc);
@@ -258,7 +259,7 @@ bool DialogMenu::aiPrintScr(Npc& npc, int time, std::string_view msg, int x, int
   if(current.time>0)
     return false;
   auto& f = Resources::font(font, Resources::FontType::Normal, 1.0);
-  Gothic::inst().onPrintScreen(msg,x,y,time,f);
+  GameHost::inst().emitPrintScreen(msg,x,y,time,f);
   return true;
   }
 
@@ -337,7 +338,7 @@ void DialogMenu::print(std::string_view msg) {
   if(msg.empty())
     return;
 
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   for(size_t i=1;i<MAX_PRINT;++i)
     printMsg[i-1u]=printMsg[i];
 
@@ -352,7 +353,7 @@ void DialogMenu::print(std::string_view msg) {
   }
 
 void DialogMenu::onDoneText() {
-  choice = Gothic::inst().updateDialog(selected,*pl,*other);
+  choice = GameHost::inst().updateDialogChoices(selected,*pl,*other);
   dlgSel = 0;
   if(choice.size()==0){
     if(depth>0) {
@@ -426,13 +427,13 @@ void DialogMenu::skipPhrase() {
     }
   }
 
-void DialogMenu::onEntry(const GameScript::DlgChoice &e) {
+void DialogMenu::onEntry(const ::DlgChoice &e) {
   if(pl && other) {
     selected = e;
     depth    = 1;
     dlgTrade = e.isTrade;
     except.push_back(e.scriptFn);
-    const auto res = Gothic::inst().dialogExec(e,*pl,*other);
+    const auto res = GameHost::inst().execDialogChoice(e,*pl,*other);
     if(res.openTrade)
       dlgTrade = true;
     if(res.endDialog) {
@@ -450,14 +451,14 @@ void DialogMenu::onEntry(const GameScript::DlgChoice &e) {
   }
 
 void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   Painter p(e);
 
-  const auto& reg = Gothic::inst().uiRegistry();
-  const auto* scr = reg.findUiScreen("gothic:dialog");
+  const auto* reg = GameHost::inst().activeUiRegistry();
+  const auto* scr = reg ? reg->findUiScreen("gothic:dialog") : nullptr;
   const modkit::UiThemeDef* theme = (scr != nullptr)
-      ? ModUiRenderer::resolveTheme(&reg, scr->ownerMod, "dialog", scr->themeId)
-      : ModUiRenderer::resolveTheme(&reg, {}, "dialog", {});
+      ? ModUiRenderer::resolveTheme(reg, scr->ownerMod, "dialog", scr->themeId)
+      : ModUiRenderer::resolveTheme(reg, {}, "dialog", {});
   const std::string_view locale = ModUiRenderer::defaultLocale();
 
   const uint64_t da = dlgAnimation ? ANIM_TIME : 0;
@@ -531,7 +532,7 @@ void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
 
       ModUiRenderer::PaintContext ctx{
         p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr,
-        {}, {}, {}, {}, {}, false, false, theme, &reg, locale, &resolver, nullptr
+        {}, {}, {}, {}, {}, false, false, theme, reg, locale, &resolver, nullptr
         };
 
       std::vector<modkit::UiNode> filteredRoot;
@@ -652,7 +653,7 @@ void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
   for(size_t i=0;i<pscreen.size();++i){
     auto& sc   = pscreen[i];
     auto  fnt  = *sc.font;
-    fnt.setScale(Gothic::interfaceScale(this));
+    fnt.setScale(GameHost::inst().widgetInterfaceScale(this));
 
     auto  sz   = fnt.textSize(sc.txt);
     auto  area = this->size();
@@ -678,7 +679,7 @@ void DialogMenu::paintChoice(Painter& p, int rx, int ry, int rw, int rh,
   if(choice.size()==0)
     return;
 
-  const float scale    = Gothic::interfaceScale(this);
+  const float scale    = GameHost::inst().widgetInterfaceScale(this);
   const int   padd     = int(20*scale);
   const int   dw       = std::min(w(), rw > 0 ? rw : int(600*scale));
   const bool  isActive = isChoiceMenuActive();

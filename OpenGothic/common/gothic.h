@@ -55,6 +55,12 @@ class Gothic final : public GameServices, public GameHost {
     const QuestLog*                activeQuestLog() const override { return questLog(); }
     World*                         activeWorld() const override;
     Npc*                           activePlayer() override { return player(); }
+    Camera*                        activeCamera() override { return camera(); }
+    const modkit::ContentRegistry* activeUiRegistry() const noexcept override { return &uiRegistry(); }
+    std::string_view               menuMainName() const override { return menuMain(); }
+    std::string_view               defaultUiLocale() const noexcept override;
+    const NativeBaseCatalog::Profile* saveGameProfile() const noexcept override;
+    const std::vector<std::string>* stockStringTable(std::string_view name) const noexcept override;
     const modkit::ModHost*         activeModHost() const override;
     IStoryScriptHost*              sessionStoryHost(GameSession& session) override;
     IStoryScriptHost*              activeStoryHost() const override;
@@ -63,7 +69,7 @@ class Gothic final : public GameServices, public GameHost {
     uint32_t                       remapSavedItemId(uint32_t id) const override;
     uint32_t                       remapSavedNpcId(uint32_t id) const override;
     std::vector<::DlgChoice>       updateDialogChoices(const ::DlgChoice& dlg, Npc& player, Npc& npc) override;
-    void                           execDialogChoice(const ::DlgChoice& dlg, Npc& player, Npc& npc) override;
+    DlgExecResult                  execDialogChoice(const ::DlgChoice& dlg, Npc& player, Npc& npc) override;
     std::string_view               gameDefaultWorld() const override { return defaultWorld(); }
     void                           gameSave(std::string_view slot, std::string_view usrName) override { save(slot, usrName); }
     void                           gameLoad(std::string_view slot) override { load(slot); }
@@ -82,7 +88,7 @@ class Gothic final : public GameServices, public GameHost {
     bool                         isStandaloneGame() const noexcept override { return standaloneGame.has_value(); }
     const modkit::ModManifest*   standaloneGameManifest() const noexcept override { return standaloneGame ? &*standaloneGame : nullptr; }
     const std::filesystem::path& standaloneGameDir() const noexcept override { return standaloneDir; }
-    std::string_view             standaloneGameTitle() const noexcept;
+    std::string_view             standaloneGameTitle() const noexcept override;
     std::unique_ptr<GameRules>   createStandaloneRules() const;
 
     void                           initFrontendUi();
@@ -118,8 +124,8 @@ class Gothic final : public GameServices, public GameHost {
 
     void         setupGlobalScripts();
 
-    auto         loadingBanner() const -> const Tempest::Texture2d*;
-    int          loadingProgress() const;
+    auto         loadingBanner() const -> const Tempest::Texture2d* override;
+    int          loadingProgress() const override;
     void         setLoadingProgress(int v);
 
     SoundFx*     loadSoundFx   (std::string_view name) override;
@@ -129,20 +135,22 @@ class Gothic final : public GameServices, public GameHost {
     auto         loadParticleFx(const ParticleFx* base, const VisualFx::Key* key) -> const ParticleFx* override;
     auto         loadVisualFx  (std::string_view name) -> const VisualFx* override;
 
-    void         emitGlobalSound(std::string_view   sfx);
-    void         emitGlobalSound(const SoundFx*     sfx);
+    void         emitGlobalSound(std::string_view   sfx) override;
+    void         emitGlobalSound(const SoundFx*     sfx) override;
     void         emitGlobalSound(const Tempest::Sound& sfx) override;
 
-    void         emitGlobalSoundWav(std::string_view wav);
+    void         emitGlobalSoundWav(std::string_view wav) override;
+    void         emitPrintScreen(std::string_view msg, int x, int y, int time, const GthFont& font) override { onPrintScreen(msg, x, y, time, font); }
+    void         emitVideo(std::string_view name, bool screenBlend = false) override { onVideo(name, screenBlend); }
 
     static auto  invCatOrder()  -> const std::vector<ItmFlags>&;
 
-    void         pushPause();
-    void         popPause();
+    void         pushPause() override;
+    void         popPause() override;
     bool         isPause() const override;
 
     bool         isMarvinEnabled() const override;
-    void         setMarvinEnabled(bool m);
+    void         setMarvinEnabled(bool m) override;
 
     static float interfaceScale(const Tempest::Widget* w);
 
@@ -153,12 +161,12 @@ class Gothic final : public GameServices, public GameHost {
     void         setHudHidden(bool h) override { hudHidden = h; }
 
     void         toggleDesktop() { desktop = !desktop; }
-    bool         isDesktop() { return desktop; }
+    bool         isDesktop() const override { return desktop; }
 
-    bool         doFrate() const { return showFpsCounter; }
+    bool         doFrate() const override { return showFpsCounter; }
     void         setFRate(bool f) { showFpsCounter = f; }
 
-    bool         doClock() const { return showTime; }
+    bool         doClock() const override { return showTime; }
     void         setClock(bool t) { showTime = t; }
 
     bool         doVobBox() const { return vobBox; }
@@ -227,8 +235,8 @@ class Gothic final : public GameServices, public GameHost {
 
     std::string_view                      messageFromSvm(std::string_view id, int voice) const;
     std::string_view                      messageByName (std::string_view id) const override;
-    uint32_t                              messageTime   (std::string_view id) const;
-    std::string                           messageAudio  (std::string_view msg) const;
+    uint32_t                              messageTime   (std::string_view id) const override;
+    std::string                           messageAudio  (std::string_view msg) const override;
 
     static std::u16string                 nestedPath(const std::initializer_list<const char16_t*> &name, Tempest::Dir::FileType type);
     void                                  bindNativeGameApi(storygraph::NativeExternals& operations);
@@ -239,6 +247,7 @@ class Gothic final : public GameServices, public GameHost {
     static const CameraDefinitions&       cameraDef();
 
     const CameraPresets& cameraDefinitions() const override;
+    const MusicDefinitions* musicDefinitions() const override { return music.get(); }
     const Def::SoundEffect& soundEffect(std::string_view name) const override;
     int64_t worldTime() const override;
     uint64_t worldTickCount() const override;

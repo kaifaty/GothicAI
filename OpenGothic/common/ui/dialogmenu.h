@@ -7,7 +7,8 @@
 #include <Tempest/SoundEffect>
 #include <Tempest/SoundDevice>
 
-#include "game/gamescript.h"
+#include "game/aiouputpipe.h"
+#include "game/scripttypes.h"
 #include "camera.h"
 
 class Npc;
@@ -108,7 +109,7 @@ class DialogMenu : public Tempest::Widget {
       };
 
     bool onStart(Npc& pl,Npc& other);
-    void onEntry(const GameScript::DlgChoice& e);
+    void onEntry(const ::DlgChoice& e);
     void onDoneText();
     void close();
     bool aiOutput  (Npc& npc, std::string_view msg);
@@ -130,8 +131,8 @@ class DialogMenu : public Tempest::Widget {
 
     Tempest::SoundDevice                soundDevice;
 
-    std::vector<GameScript::DlgChoice>  choice;
-    GameScript::DlgChoice               selected;
+    std::vector<::DlgChoice>            choice;
+    ::DlgChoice                         selected;
     Npc*                                pl   =nullptr;
     Npc*                                other=nullptr;
     size_t                              dlgSel=0;

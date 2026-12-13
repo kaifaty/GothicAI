@@ -2,7 +2,8 @@
 
 #include <Tempest/Log>
 
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "resources.h"
 #include "settings.h"
 #include "ui/gamemenu.h"
 #include "ui/systemscreens.h"
@@ -40,7 +41,7 @@ bool MenuRoot::hasMenu(std::string_view name) const {
   }
 
 void MenuRoot::setMainMenu() {
-  setMenu(Gothic::inst().menuMain());
+  setMenu(GameHost::inst().menuMainName());
   showVersion(true);
   }
 
@@ -79,7 +80,7 @@ void MenuRoot::pushMenu(GameMenu* w) {
 
 void MenuRoot::popMenu() {
   if(menuStack.empty()) {
-    if(Gothic::inst().isInGame() || Gothic::inst().checkLoading() != Gothic::LoadState::Idle) {
+    if(GameHost::inst().isInGame() || GameHost::inst().loadState() != GameHost::LoadState::Idle) {
       current = nullptr;
       removeAllWidgets();
       owner()->setFocus(true);
@@ -101,7 +102,7 @@ void MenuRoot::popMenu() {
 
 void MenuRoot::closeAll() {
   menuStack.clear();
-  if(Gothic::inst().isInGame() || Gothic::inst().checkLoading() != Gothic::LoadState::Idle) {
+  if(GameHost::inst().isInGame() || GameHost::inst().loadState() != GameHost::LoadState::Idle) {
     current = nullptr;
     removeAllWidgets();
     }
@@ -185,7 +186,7 @@ void MenuRoot::keyRepeatEvent(Tempest::KeyEvent& e) {
   }
 
 void MenuRoot::keyDownEvent(KeyEvent& e) {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const size_t sz = std::extent_v<decltype(cheatCode)>;
   for(size_t i = 1; i < sz; ++i)
     cheatCode[i - 1] = cheatCode[i];
@@ -196,16 +197,16 @@ void MenuRoot::keyDownEvent(KeyEvent& e) {
      cheatCode[3] == Event::K_V &&
      cheatCode[4] == Event::K_I &&
      cheatCode[5] == Event::K_N) {
-    Gothic::inst().setMarvinEnabled(true);
+    GameHost::inst().setMarvinEnabled(true);
     auto& fnt = Resources::font(scale);
-    Gothic::inst().onPrintScreen("MARVIN-MODE", 2, 4, 1, fnt);
+    GameHost::inst().emitPrintScreen("MARVIN-MODE", 2, 4, 1, fnt);
     }
 
   if(cheatCode[sz - 2] == Event::K_4 &&
      cheatCode[sz - 1] == Event::K_2) {
-    Gothic::inst().setMarvinEnabled(false);
+    GameHost::inst().setMarvinEnabled(false);
     auto& fnt = Resources::font(scale);
-    Gothic::inst().onPrintScreen("WHAT WAS THE QUESTION?", 2, 4, 1, fnt);
+    GameHost::inst().emitPrintScreen("WHAT WAS THE QUESTION?", 2, 4, 1, fnt);
     }
 
   if(current != nullptr) {

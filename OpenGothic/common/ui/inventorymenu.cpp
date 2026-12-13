@@ -10,7 +10,8 @@
 #include "world/world.h"
 #include "utils/gthfont.h"
 #include "utils/keycodec.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/gamerules.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
@@ -93,8 +94,9 @@ InventoryMenu::InventoryMenu(const KeyCodec& key)
     columsCount = size_t(invMaxColumns); else
     columsCount = 5;
 
-  if(const auto* scr = Gothic::inst().uiRegistry().findUiScreen("gothic:inventory");
-     scr != nullptr && !scr->disabled) {
+  if(const auto* reg = GameHost::inst().activeUiRegistry();
+     const auto* scr = reg ? reg->findUiScreen("gothic:inventory") : nullptr) {
+    if(!scr->disabled) {
     for(const auto& n : scr->root) {
       if(n.kind == modkit::UiNodeKind::ItemGrid &&
          (n.gridSource == "player_inv" || n.gridSource == "player.inventory" || n.bind == "inv.player") &&
@@ -102,6 +104,7 @@ InventoryMenu::InventoryMenu(const KeyCodec& key)
         columsCount = size_t(n.columns);
         break;
         }
+      }
       }
     }
 
@@ -116,8 +119,8 @@ InventoryMenu::~InventoryMenu() {
 void InventoryMenu::close() {
   if(state!=State::Closed) {
     if(state==State::Trade)
-      Gothic::inst().emitGlobalSound("TRADE_CLOSE"); else
-      Gothic::inst().emitGlobalSound("INV_CLOSE");
+      GameHost::inst().emitGlobalSound("TRADE_CLOSE"); else
+      GameHost::inst().emitGlobalSound("INV_CLOSE");
     }
   renderer.reset(true);
   takeTimer.stop();
@@ -143,8 +146,8 @@ void InventoryMenu::open(Npc &pl) {
   adjustScroll();
   update();
 
-  Gothic::inst().emitGlobalSound("INV_OPEN");
-  //Gothic::inst().emitGlobalSound("INV_CHANGE");
+  GameHost::inst().emitGlobalSound("INV_OPEN");
+  //GameHost::inst().emitGlobalSound("INV_CHANGE");
   }
 
 void InventoryMenu::trade(Npc &pl, Npc &tr) {
@@ -159,7 +162,7 @@ void InventoryMenu::trade(Npc &pl, Npc &tr) {
   pageOth.reset(new TradePage(tr.inventory()));
   adjustScroll();
   update();
-  Gothic::inst().emitGlobalSound("TRADE_OPEN");
+  GameHost::inst().emitGlobalSound("TRADE_OPEN");
   }
 
 bool InventoryMenu::ransack(Npc &pl, Npc &tr) {
@@ -177,7 +180,7 @@ bool InventoryMenu::ransack(Npc &pl, Npc &tr) {
   pageOth.reset(new RansackPage(tr.inventory()));
   adjustScroll();
   update();
-  Gothic::inst().emitGlobalSound("INV_OPEN");
+  GameHost::inst().emitGlobalSound("INV_OPEN");
   if(Bench::ragdollLootOpened(pl,tr))
     close();
   return true;
@@ -463,13 +466,13 @@ void InventoryMenu::paintNumOverlay(PaintEvent& e) {
   }
 
 Size InventoryMenu::slotSize() const {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const float cell  = float(Settings::options().inventoryCellSize);
   return Size(int(cell*scale),int(cell*scale));
   }
 
 int InventoryMenu::infoHeight() const {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   return (Item::MAX_UI_ROWS+2)*int(float(Resources::font(scale).pixelSize()))+int(scale*10)/*padding bottom*/;
   }
 
@@ -599,8 +602,8 @@ void InventoryMenu::drawAll(Painter &p, Npc &player, DrawPass pass) {
   if(state==State::LockPicking)
     return;
 
-  const auto& reg = Gothic::inst().uiRegistry();
-  const auto* scr = reg.findUiScreen("gothic:inventory");
+  const auto* reg = GameHost::inst().activeUiRegistry();
+  const auto* scr = reg ? reg->findUiScreen("gothic:inventory") : nullptr;
   if(scr == nullptr || scr->disabled) {
     const int padd = 43;
     const int iy   = 30 + 34 + 70;
@@ -626,13 +629,13 @@ void InventoryMenu::drawAll(Painter &p, Npc &player, DrawPass pass) {
     return;
     }
 
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const std::string_view locale = ModUiRenderer::defaultLocale();
 
-  const modkit::UiThemeDef* invThemeRaw = reg.findUiTheme("gothic:inventory");
+  const modkit::UiThemeDef* invThemeRaw = reg->findUiTheme("gothic:inventory");
   const modkit::UiThemeDef* invTheme    = (invThemeRaw != nullptr && !invThemeRaw->disabled) ? invThemeRaw : nullptr;
   const bool hasExplicitScreenTheme     = !scr->themeId.empty() && scr->themeId != "gothic:default";
-  const modkit::UiThemeDef* resolved    = ModUiRenderer::resolveTheme(&reg, scr->ownerMod, "inventory", scr->themeId);
+  const modkit::UiThemeDef* resolved    = ModUiRenderer::resolveTheme(reg, scr->ownerMod, "inventory", scr->themeId);
   const modkit::UiThemeDef* theme       = hasExplicitScreenTheme
       ? resolved
       : (invTheme != nullptr ? invTheme : resolved);
@@ -708,8 +711,8 @@ void InventoryMenu::drawAll(Painter &p, Npc &player, DrawPass pass) {
     }
   otherColsCount = otherCols;
 
-  auto* wld = Gothic::inst().world();
-  auto currency = wld ? std::string(wld->script().currencyName()) : std::string("Gold");
+  auto* wld = GameHost::inst().activeWorld();
+  auto currency = wld ? std::string(wld->rules().currencyName()) : std::string("Gold");
   if(currency.empty())
     currency = "Gold";
   const std::string goldStr = currency + " : " + std::to_string(int(player.inventory().goldCount()));
@@ -832,7 +835,7 @@ void InventoryMenu::drawAll(Painter &p, Npc &player, DrawPass pass) {
 
   ModUiRenderer::PaintContext ctx{
     p, scale, effSlotTex, &renderer, 0.f, nullptr, nullptr, nullptr, nullptr,
-    {}, {}, {}, {}, {}, false, false, theme, &reg, locale, &resolver, &hooks,
+    {}, {}, {}, {}, {}, false, false, theme, reg, locale, &resolver, &hooks,
     pass == DrawPass::Back ? ModUiRenderer::DrawPass::Back : ModUiRenderer::DrawPass::Front
     };
   ModUiRenderer::paintScreen(ctx, renderScreen, 0, 0, w(), h());
@@ -883,7 +886,7 @@ void InventoryMenu::drawSlot(Painter &p, DrawPass pass, const Inventory::Iterato
     return;
 
   auto& active = activePage();
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
 
   if(pass==DrawPass::Back) {
     if((!it.isValid() && id==0) || (id==sel.sel && &page==&active)){
@@ -932,8 +935,8 @@ void InventoryMenu::drawSlot(Painter &p, DrawPass pass, const Inventory::Iterato
 void InventoryMenu::drawGold(Painter &p, Npc &player, int x, int y) {
   if(!slot)
     return;
-  auto           w    = Gothic::inst().world();
-  auto           txt  = w ? w->script().currencyName() : "";
+  auto           w    = GameHost::inst().activeWorld();
+  auto           txt  = w ? w->rules().currencyName() : "";
   const size_t   gold = player.inventory().goldCount();
   if(txt.empty())
     txt="Gold";
@@ -943,7 +946,7 @@ void InventoryMenu::drawGold(Painter &p, Npc &player, int x, int y) {
   }
 
 void InventoryMenu::drawHeader(Painter &p, std::string_view title, int x, int y) {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   auto&       fnt   = Resources::font(scale);
 
   const int   tw    = fnt.textSize(title).w;
@@ -965,7 +968,7 @@ void InventoryMenu::drawHeader(Painter &p, std::string_view title, int x, int y)
   }
 
 void InventoryMenu::drawInfo(Painter &p) {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const int   dw    = std::min(w(), int(720*scale));
   const int   dh    = infoHeight();
   const int   x     = (w()-dw)/2;

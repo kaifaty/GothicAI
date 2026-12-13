@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "resources.h"
 #include "ui/menuroot.h"
 #include "utils/gthfont.h"
@@ -182,7 +182,7 @@ void GameMenu::addChronicleItems() {
   }
 
 std::vector<GameMenu::ChronicleRow> GameMenu::chronicleRows() const {
-  const auto& book = Gothic::inst().chronicle();
+  const auto& book = GameHost::inst().chronicle();
   std::vector<ChronicleRow> rows;
   for(const auto& f : book.fate)
     rows.push_back({&f, nullptr, f.title});
@@ -226,7 +226,7 @@ const Texture2d* GameMenu::chronicleImage(const std::string& path) {
   }
 
 void GameMenu::drawChronicle(Painter& p, SystemScreens::Item& it, int x, int y, int w, int h) {
-  const float scale = Gothic::interfaceScale(this);
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
   const auto& fntN  = Resources::font(it.node.font, Resources::FontType::Normal,   scale);
   const auto& fntH  = Resources::font(it.node.font, Resources::FontType::Hi,       scale);
   const auto& fntD  = Resources::font(it.node.font, Resources::FontType::Disabled, scale);

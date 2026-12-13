@@ -2,7 +2,6 @@
 
 #include "game/definitions/musicdefinitions.h"
 #include "game/gamehost.h"
-#include "gothic.h"
 #include "resources.h"
 #include "settings.h"
 #include "utils/utf8path.h"
@@ -827,9 +826,8 @@ void GameMusic::setMusic(GameMusic::Music m) {
       clsTheme = "SYS_Loading";
       break;
     }
-  if(const auto* g = dynamic_cast<const Gothic*>(&GameHost::inst())) {
-    (void)g;
-    if(auto* theme = Gothic::musicDef()[clsTheme])
+  if(const auto* defs = GameHost::inst().musicDefinitions()) {
+    if(auto* theme = (*defs)[clsTheme])
       setMusic(*theme, GameMusic::mkTags(GameMusic::Std, GameMusic::Day));
     }
   }
@@ -840,8 +838,8 @@ void GameMusic::setMusic(const Def::MusicTheme& theme, Tags tags) {
   currentMusic.tags  = tags;
   if(impl != nullptr) {
     std::pair<uint64_t, uint64_t> bounds{0, 0};
-    if(dynamic_cast<const Gothic*>(&GameHost::inst()) != nullptr)
-      bounds = Gothic::musicDef().loopBounds(theme);
+    if(const auto* defs = GameHost::inst().musicDefinitions())
+      bounds = defs->loopBounds(theme);
     impl->playTheme(currentMusic.theme, currentMusic.tags, bounds.first, bounds.second);
     } else if(changed && Bench::isActive() && !theme.file.empty()) {
     Log::i("Stream music: ", theme.file);
@@ -865,8 +863,8 @@ void GameMusic::setupSettings() {
     impl   = p.get();
     if(!currentMusic.theme.file.empty()) {
       std::pair<uint64_t, uint64_t> bounds{0, 0};
-      if(dynamic_cast<const Gothic*>(&GameHost::inst()) != nullptr)
-        bounds = Gothic::musicDef().loopBounds(currentMusic.theme);
+      if(const auto* defs = GameHost::inst().musicDefinitions())
+        bounds = defs->loopBounds(currentMusic.theme);
       impl->playTheme(currentMusic.theme, currentMusic.tags, bounds.first, bounds.second);
       }
     sound = device->load(std::move(p));

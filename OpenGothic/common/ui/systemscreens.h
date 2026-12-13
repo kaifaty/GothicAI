@@ -27,7 +27,7 @@ class GthFont;
 class MenuRoot;
 class Npc;
 
-// Declarative system menu engine driven by `ui_screens` + `ui_themes` in `Gothic::uiRegistry()`
+// Declarative system menu engine driven by `ui_screens` + `ui_themes` in `GameHost::activeUiRegistry()`
 // and rendered via `ModUiRenderer` (zero runtime dependency on binary MENU.DAT).
 namespace SystemScreens {
 

@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <sstream>
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
@@ -128,7 +128,7 @@ void ModPanelMenu::onWorldChanged() {
 void ModPanelMenu::tick(uint64_t dt) {
   if(!active)
     return;
-  if(Gothic::inst().world() == nullptr && currentSpec.id != "engine:standalone_menu") {
+  if(GameHost::inst().activeWorld() == nullptr && currentSpec.id != "engine:standalone_menu") {
     close();
     return;
     }
@@ -248,7 +248,7 @@ void ModPanelMenu::moveControl(int delta) {
     selectedControl = (selectedControl == 0) ? (n - 1) : (selectedControl - 1);
   else if(delta > 0)
     selectedControl = (selectedControl + 1) % n;
-  Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+  GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
   update();
   }
 
@@ -267,7 +267,7 @@ void ModPanelMenu::scrollContent(int delta, int mx, int my) {
       }
     }
   if(!currentSpec.body.empty()) {
-    const int step = std::max(16, int(36 * Gothic::interfaceScale(this)));
+    const int step = std::max(16, int(36 * GameHost::inst().widgetInterfaceScale(this)));
     const int next = std::clamp(bodyScrollPx + delta * step, 0, std::max(0, maxBodyScroll));
     if(next != bodyScrollPx) {
       bodyScrollPx = next;
@@ -288,14 +288,14 @@ void ModPanelMenu::triggerActionById(std::string_view actionId, bool enabled) {
   if(!active)
     return;
   if(!enabled) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
     return;
     }
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   auto* mh    = world ? world->modHost() : nullptr;
   const std::string panelId = currentSpec.id;
   const std::string actId(actionId);
-  Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+  GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
   if(systemActionHandler && systemActionHandler(panelId, actId)) {
     update();
     return;
@@ -313,7 +313,7 @@ void ModPanelMenu::emitControlChange(std::string_view controlId, modkit::UiNodeK
                                      const modkit::ItemPropValue& value) {
   if(!active)
     return;
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   auto* mh    = world ? world->modHost() : nullptr;
   const std::string panelId = currentSpec.id;
   const std::string cid(controlId);
@@ -333,7 +333,7 @@ void ModPanelMenu::commitEditingInput(bool emitEvent) {
   editingInputId.clear();
   draftInputText.clear();
   if(emitEvent) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
     emitControlChange(cid, modkit::UiNodeKind::Input, txt);
     } else {
     update();
@@ -349,7 +349,7 @@ void ModPanelMenu::updateSliderFromX(const ModUiRenderer::ControlHit& hit, int m
   if(std::fabs(q - lastSliderSent) > 1e-4f || playSound) {
     lastSliderSent = q;
     if(playSound)
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
     emitControlChange(hit.id, modkit::UiNodeKind::Slider, double(q));
     }
   }
@@ -365,7 +365,7 @@ void ModPanelMenu::activateFocusedControl() {
     return;
   const auto entry = controlList[selectedControl];
   if(!entry.enabled) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
     return;
     }
   if(const auto* node = ModUiRenderer::findNodeById(currentSpec.body, entry.id)) {
@@ -374,7 +374,7 @@ void ModPanelMenu::activateFocusedControl() {
         triggerActionById(node->id, node->enabled);
         return;
       case modkit::UiNodeKind::Toggle:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
         emitControlChange(node->id, modkit::UiNodeKind::Toggle, !node->checked);
         return;
       case modkit::UiNodeKind::Input:
@@ -382,7 +382,7 @@ void ModPanelMenu::activateFocusedControl() {
         draftInputText = node->value;
         draftMaxLength = node->maxLength;
         caretClockMs   = 0;
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
         update();
         return;
       case modkit::UiNodeKind::Tabs:
@@ -394,7 +394,7 @@ void ModPanelMenu::activateFocusedControl() {
           for(size_t i = 0; i < node->options.size(); ++i)
             if(node->options[i].id == node->selected) { idx = (i + 1) % node->options.size(); break; }
           if(node->options[idx].enabled) {
-            Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+            GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
             emitControlChange(node->id, modkit::UiNodeKind::List, node->options[idx].id);
             }
           }
@@ -426,7 +426,7 @@ bool ModPanelMenu::stepFocusedHorizontal(int delta) {
     const float next = modkit::quantizeSliderValue(
         node->minVal, node->maxVal, node->step, node->numValue + float(delta) * node->step);
     if(std::fabs(next - node->numValue) > 1e-4f) {
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
       emitControlChange(node->id, modkit::UiNodeKind::Slider, double(next));
       }
     return true;
@@ -438,7 +438,7 @@ bool ModPanelMenu::stepFocusedHorizontal(int delta) {
     const size_t n = node->options.size();
     const size_t next = (delta < 0) ? ((cur == 0) ? (n - 1) : (cur - 1)) : ((cur + 1) % n);
     if(node->options[next].enabled && next != cur) {
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
       emitControlChange(node->id, modkit::UiNodeKind::Tabs, node->options[next].id);
       }
     return true;
@@ -452,7 +452,7 @@ bool ModPanelMenu::stepFocusedHorizontal(int delta) {
       const int cur = std::clamp(int(std::lround(node->numValue)), 0, int(opts.size()) - 1);
       const int n = int(opts.size());
       const int next = (delta < 0) ? ((cur == 0) ? (n - 1) : (cur - 1)) : ((cur + 1) % n);
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
       emitControlChange(node->id, modkit::UiNodeKind::ChoiceBox, int64_t(next));
       return true;
       }
@@ -468,7 +468,7 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
   // Dedicated text-input edit mode: never leak letters to gameplay or close panel on first Esc.
   if(!editingInputId.empty()) {
     if(e.key == Event::K_ESCAPE) {
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
       commitEditingInput(false);
       e.accept();
       return;
@@ -491,7 +491,7 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
 
   const auto act = keycodec.tr(e);
   if(e.key == Event::K_ESCAPE || act == KeyCodec::Escape || act == KeyCodec::Inventory) {
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
     close();
     e.accept();
     return;
@@ -607,7 +607,7 @@ void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
       e.accept();
       return;
       }
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
     close();
     e.accept();
     return;
@@ -626,7 +626,7 @@ void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
 
     selectControlById(hit.id);
     if(!hit.enabled) {
-      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+      GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
       e.accept();
       return;
       }
@@ -635,15 +635,15 @@ void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
         triggerActionById(hit.id, hit.enabled);
         break;
       case modkit::UiNodeKind::Tabs:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
         emitControlChange(hit.id, modkit::UiNodeKind::Tabs, hit.subId);
         break;
       case modkit::UiNodeKind::List:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
         emitControlChange(hit.id, modkit::UiNodeKind::List, hit.subId);
         break;
       case modkit::UiNodeKind::Toggle:
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
         emitControlChange(hit.id, modkit::UiNodeKind::Toggle, !hit.checked);
         break;
       case modkit::UiNodeKind::Slider:
@@ -654,12 +654,12 @@ void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
       case modkit::UiNodeKind::Input:
         if(editingInputId != hit.id) {
           editingInputId = hit.id; draftInputText = hit.textVal; draftMaxLength = hit.maxLength; caretClockMs = 0;
-          Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE")); update();
+          GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE")); update();
           }
         break;
       case modkit::UiNodeKind::ChoiceBox: {
         const int next = (int(std::lround(hit.numVal)) + 1) % std::max(1, int(hit.maxVal) + 1);
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
         emitControlChange(hit.id, modkit::UiNodeKind::ChoiceBox, int64_t(next));
         break;
         }
@@ -733,11 +733,11 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
     return;
 
   Painter p(e);
-  const float scale = Gothic::interfaceScale(this);
-  auto* world = Gothic::inst().world();
+  const float scale = GameHost::inst().widgetInterfaceScale(this);
+  auto* world = GameHost::inst().activeWorld();
   const modkit::ContentRegistry* reg = (world != nullptr)
       ? &world->contentRegistry()
-      : &Gothic::inst().uiRegistry();
+      : GameHost::inst().activeUiRegistry();
   const modkit::UiThemeDef* theme = ModUiRenderer::resolveTheme(reg, currentSpec.ownerMod, "panel", themeIdOverride);
   const std::string_view locale = ModUiRenderer::defaultLocale();
 

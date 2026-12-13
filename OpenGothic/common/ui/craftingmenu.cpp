@@ -6,7 +6,7 @@
 #include <cmath>
 #include <sstream>
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
 #include "modkit/modhost.h"
@@ -68,7 +68,7 @@ void CraftingMenu::close() {
     player->setInteraction(nullptr);
   player  = nullptr;
   station = nullptr;
-  Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+  GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
   update();
   }
 
@@ -104,7 +104,7 @@ std::string CraftingMenu::statusSummary() const {
 void CraftingMenu::tick(uint64_t dt) {
   if(!active)
     return;
-  if(Gothic::inst().world()==nullptr || player==nullptr || station==nullptr) {
+  if(GameHost::inst().activeWorld()==nullptr || player==nullptr || station==nullptr) {
     close();
     return;
     }
@@ -125,7 +125,7 @@ void CraftingMenu::tick(uint64_t dt) {
 
 CraftingMenu::Layout CraftingMenu::computeLayout() const {
   Layout l;
-  l.scale = Gothic::interfaceScale(this);
+  l.scale = GameHost::inst().widgetInterfaceScale(this);
   const auto& fntNorm = Resources::font(Resources::FontType::Normal, l.scale);
   const auto& fntHi   = Resources::font(Resources::FontType::Hi,     l.scale);
 
@@ -191,7 +191,7 @@ int CraftingMenu::actionAtPoint(int mx, int my) const {
 
 void CraftingMenu::refreshRecipes() {
   recipes.clear();
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   if(world==nullptr)
     return;
   recipes = world->contentRegistry().recipesForStation(stationScheme);
@@ -207,14 +207,14 @@ void CraftingMenu::moveSelection(int delta) {
     } else if(delta>0) {
     selected = (selected+1) % recipes.size();
     }
-  Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+  GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
   update();
   }
 
 void CraftingMenu::craftSelected() {
   if(!active || player==nullptr || station==nullptr || selected>=recipes.size())
     return;
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   if(world==nullptr)
     return;
   auto* mh = world->modHost();
@@ -233,12 +233,12 @@ void CraftingMenu::craftSelected() {
     statusText    = "Crafted: " + (rec->title.empty() ? rec->id : rec->title);
     statusError   = false;
     statusTimerMs = 3000;
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_SELECT"));
     } else {
     statusText    = res.error.empty() ? "Cannot craft" : res.error;
     statusError   = true;
     statusTimerMs = 3000;
-    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+    GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_ESC"));
     }
   update();
   }
@@ -318,7 +318,7 @@ void CraftingMenu::mouseDownEvent(MouseEvent& e) {
         craftSelected();
         } else {
         selected = size_t(idx);
-        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        GameHost::inst().emitGlobalSound(GameHost::inst().loadSoundFx("MENU_BROWSE"));
         update();
         }
       }
@@ -354,7 +354,7 @@ void CraftingMenu::mouseWheelEvent(MouseEvent& e) {
   }
 
 std::string CraftingMenu::displayNameForItem(std::string_view canonicalId) const {
-  if(auto* world = Gothic::inst().world()) {
+  if(auto* world = GameHost::inst().activeWorld()) {
     if(const auto* arch = world->contentRegistry().findItem(canonicalId)) {
       if(!arch->record.name.empty())
         return arch->record.name;
@@ -367,7 +367,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
   previewRenderer.reset();
   if(!active || player==nullptr || station==nullptr)
     return;
-  auto* world = Gothic::inst().world();
+  auto* world = GameHost::inst().activeWorld();
   if(world==nullptr)
     return;
 

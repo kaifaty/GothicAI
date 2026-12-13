@@ -8,7 +8,7 @@
 
 #include "game/globaleffects.h"
 #include "game/playercontrol.h"
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "modkit/contentregistry.h"
 #include "resources.h"
 #include "settings.h"
@@ -77,10 +77,10 @@ void SystemHud::clearBackground() {
 void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
                       const PlayerControl& player, DialogMenu& dialogs,
                       bool inventoryActive, double fpsValue) {
-  auto* world = Gothic::inst().world();
-  const auto st = Gothic::inst().checkLoading();
+  auto* world = GameHost::inst().activeWorld();
+  const auto st = GameHost::inst().loadState();
 
-  if(!Gothic::inst().isInGame() && st == Gothic::LoadState::Idle && background.isEmpty()) {
+  if(!GameHost::inst().isInGame() && st == GameHost::LoadState::Idle && background.isEmpty()) {
     background = Resources::loadTextureUncached("STARTSCREEN.TGA");
     }
 
@@ -88,7 +88,7 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
     p.setBrush(Color(0.0));
     p.drawRect(0, 0, w, h);
 
-    if(st == Gothic::LoadState::Idle) {
+    if(st == GameHost::LoadState::Idle) {
       p.setBrush(Brush(background, Painter::NoBlend));
       p.drawRect(0, 0, w, h, 0, 0, background.w(), background.h());
       }
@@ -97,11 +97,11 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
   if(world != nullptr)
     world->globalFx()->scrBlend(p, Rect(0, 0, w, h));
 
-  if(st != Gothic::LoadState::Idle && st != Gothic::LoadState::Finalize) {
-    if(st == Gothic::LoadState::Saving) {
+  if(st != GameHost::LoadState::Idle && st != GameHost::LoadState::Finalize) {
+    if(st == GameHost::LoadState::Saving) {
       drawSaving(p, owner, w, h);
       } else {
-      if(auto* back = Gothic::inst().loadingBanner()) {
+      if(auto* back = GameHost::inst().loadingBanner()) {
         p.setBrush(Brush(*back, Painter::NoBlend));
         p.drawRect(0, 0, w, h, 0, 0, back->w(), back->h());
         }
@@ -112,25 +112,25 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
     return;
     }
 
-  const float scale = Gothic::interfaceScale(&owner);
-  const auto& reg   = Gothic::inst().uiRegistry();
-  const auto* scr   = reg.findUiScreen("gothic:hud");
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
+  const auto* reg   = GameHost::inst().activeUiRegistry();
+  const auto* scr   = reg ? reg->findUiScreen("gothic:hud") : nullptr;
   const modkit::UiThemeDef* theme = (scr != nullptr)
-      ? ModUiRenderer::resolveTheme(&reg, scr->ownerMod, "hud", scr->themeId)
-      : ModUiRenderer::resolveTheme(&reg, {}, "hud", {});
+      ? ModUiRenderer::resolveTheme(reg, scr->ownerMod, "hud", scr->themeId)
+      : ModUiRenderer::resolveTheme(reg, {}, "hud", {});
   const std::string_view locale = ModUiRenderer::defaultLocale();
 
-  const Npc* pl = Gothic::inst().player();
-  const bool isLoadingOrSaving = (st != Gothic::LoadState::Idle && st != Gothic::LoadState::Finalize);
-  const bool inGameHud = (!isLoadingOrSaving && world != nullptr && world->view() != nullptr && !Gothic::inst().isHudHidden());
+  const Npc* pl = GameHost::inst().activePlayer();
+  const bool isLoadingOrSaving = (st != GameHost::LoadState::Idle && st != GameHost::LoadState::Finalize);
+  const bool inGameHud = (!isLoadingOrSaving && world != nullptr && world->view() != nullptr && !GameHost::inst().isHudHidden());
   bool drewDeclarativeFps   = false;
   bool drewDeclarativeClock = false;
 
   if(isLoadingOrSaving) {
-    if(st == Gothic::LoadState::Saving) {
+    if(st == GameHost::LoadState::Saving) {
       drawSaving(p, owner, w, h);
       } else {
-      if(auto* back = Gothic::inst().loadingBanner()) {
+      if(auto* back = GameHost::inst().loadingBanner()) {
         p.setBrush(Brush(*back, Painter::NoBlend));
         p.drawRect(0, 0, w, h, 0, 0, back->w(), back->h());
         }
@@ -139,7 +139,7 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
         }
       }
     } else if(inGameHud) {
-    auto& camera = *Gothic::inst().camera();
+    auto& camera = *GameHost::inst().activeCamera();
     auto  vp     = camera.viewProj();
     p.setBrush(Color(1.0));
 
@@ -149,7 +149,7 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
     paintFocus(p, owner, w, h, player, dialogs, focus, vp);
     paintCrosshair(p, owner, w, h, player, dialogs, vp);
 
-    if(pl != nullptr && !Gothic::inst().isDesktop()) {
+    if(pl != nullptr && !GameHost::inst().isDesktop()) {
       const auto& opt = Settings::options();
       const int maxHp = std::max(1, pl->attribute(ATR_HITPOINTSMAX));
       const int maxMp = std::max(1, pl->attribute(ATR_MANAMAX));
@@ -201,8 +201,8 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
           if(key == "hero.is_diving")        { out = showSwimBar; return true; }
           if(key == "hero.has_melee_weapon") { out = showStamina; return true; }
           if(key == "hero.has_focus")        { out = false; return true; } // handled by paintFocus
-          if(key == "gothic.show_fps")       { out = Gothic::inst().doFrate(); return true; }
-          if(key == "gothic.show_clock")     { out = Gothic::inst().doClock(); return true; }
+          if(key == "gothic.show_fps")       { out = GameHost::inst().doFrate(); return true; }
+          if(key == "gothic.show_clock")     { out = GameHost::inst().doClock(); return true; }
           if(key == "gothic.is_loading")     { out = false; return true; }
           return false;
           };
@@ -230,7 +230,7 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
 
         ModUiRenderer::PaintContext ctx{
           p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr,
-          {}, {}, {}, {}, {}, false, false, theme, &reg, locale, &resolver, nullptr
+          {}, {}, {}, {}, {}, false, false, theme, reg, locale, &resolver, nullptr
           };
 
         const bool hasBackTex = (barBack != nullptr && !barBack->isEmpty());
@@ -360,14 +360,14 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
       }
     }
 
-  if(!drewDeclarativeFps && Gothic::inst().doFrate() && !Gothic::inst().isDesktop()) {
+  if(!drewDeclarativeFps && GameHost::inst().doFrate() && !GameHost::inst().isDesktop()) {
     char fpsT[64] = {};
     std::snprintf(fpsT, sizeof(fpsT), "fps = %.2f", fpsValue);
     auto& fnt = Resources::font(scale);
     fnt.drawText(p, 5, fnt.pixelSize() + 5, fpsT);
     }
 
-  if(!drewDeclarativeClock && !Gothic::inst().isDesktop() && world != nullptr && Gothic::inst().doClock()) {
+  if(!drewDeclarativeClock && !GameHost::inst().isDesktop() && world != nullptr && GameHost::inst().doClock()) {
     const auto hour = world->time().hour();
     const auto min  = world->time().minute();
     auto& fnt = Resources::font(scale);
@@ -382,8 +382,8 @@ void SystemHud::paintFocus(Painter& p, const Widget& owner, int w, int h,
   if(!focus || dialogs.isActive())
     return;
 
-  const float scale = Gothic::interfaceScale(&owner);
-  auto*       world = Gothic::inst().world();
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
+  auto*       world = GameHost::inst().activeWorld();
   auto*       pl    = world == nullptr ? nullptr : world->player();
   if(pl == nullptr)
     return;
@@ -480,7 +480,7 @@ void SystemHud::paintFocusBox(Painter& p, Rect rect) {
 void SystemHud::paintCrosshair(Painter& p, const Widget& owner, int w, int h,
                                const PlayerControl& player, const DialogMenu& dialogs,
                                const Matrix4x4& vp) {
-  auto* camera = Gothic::inst().camera();
+  auto* camera = GameHost::inst().activeCamera();
   Vec3  at;
   float spread = 0.f;
   if(camera == nullptr || dialogs.isActive() || !player.crosshair(at, spread))
@@ -495,7 +495,7 @@ void SystemHud::paintCrosshair(Painter& p, const Widget& owner, int w, int h,
     at /= pw;
     }
 
-  const float scale = Gothic::interfaceScale(&owner);
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
   const float x     = (0.5f * at.x + 0.5f) * float(w);
   const float y     = (0.5f * at.y + 0.5f) * float(h);
   const float r     = Crosshair::radius(spread, camera->fovY(), float(h), scale);
@@ -505,7 +505,7 @@ void SystemHud::paintCrosshair(Painter& p, const Widget& owner, int w, int h,
 int SystemHud::barHeight(const Widget& owner, int winW) const {
   if(barBack == nullptr)
     return 0;
-  const float scale = Gothic::interfaceScale(&owner);
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
   const float destW = 200.f * scale * float(std::min(winW, 800)) / 800.f;
   return int(float(barBack->h()) * destW / float(std::max(barBack->w(), 1)));
   }
@@ -547,7 +547,7 @@ void SystemHud::drawBar(Painter& p, const Widget& owner, int winW, const Texture
                         float height, const Color& tint, float mark) {
   if(barBack == nullptr || bar == nullptr)
     return;
-  const float scale = Gothic::interfaceScale(&owner);
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
   const float destW = 200.f * scale * float(std::min(winW, 800)) / 800.f;
   const float k     = float(destW) / float(std::max(barBack->w(), 1));
   const float destH = float(barBack->h()) * k * height;
@@ -565,7 +565,7 @@ void SystemHud::drawBar(Painter& p, const Widget& owner, int winW, const Texture
 void SystemHud::drawMsg(Painter& p, const Widget& owner, int winW, DialogMenu& dialogs) {
   if(barBack == nullptr)
     return;
-  const float scale = Gothic::interfaceScale(&owner);
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
   const float destW = 200.f * scale * float(std::min(winW, 800)) / 800.f;
   const float k     = float(destW) / float(std::max(barBack->w(), 1));
   const float destH = float(barBack->h()) * k;
@@ -590,12 +590,12 @@ void SystemHud::drawProgress(Painter& p, int x, int y, int w, int h, float v) {
   }
 
 void SystemHud::drawLoading(Painter& p, int x, int y, int w, int h) {
-  float v = float(Gothic::inst().loadingProgress()) / 100.f;
+  float v = float(GameHost::inst().loadingProgress()) / 100.f;
   drawProgress(p, x, y, w, h, v);
   }
 
 void SystemHud::drawSaving(Painter& p, const Widget& owner, int w, int h) {
-  if(auto* back = Gothic::inst().loadingBanner()) {
+  if(auto* back = GameHost::inst().loadingBanner()) {
     p.setBrush(Brush(*back, Painter::NoBlend));
     p.drawRect(0, 0, w, h, 0, 0, back->w(), back->h());
     }
@@ -605,7 +605,7 @@ void SystemHud::drawSaving(Painter& p, const Widget& owner, int w, int h) {
   if(saveback == nullptr)
     return;
 
-  const float scale = Gothic::interfaceScale(&owner);
+  const float scale = GameHost::inst().widgetInterfaceScale(&owner);
   int szX = Settings::options().saveGameImageSize.w;
   int szY = Settings::options().saveGameImageSize.h;
   if(szX <= 460 || szY <= 300) {
@@ -625,7 +625,7 @@ void SystemHud::drawSavingBox(Painter& p, const Texture2d& back,
   for(int i = 0; i < 10; ++i)
     p.drawRect(x, y, sw, sh, 0, 0, back.w(), back.h());
 
-  float v = float(Gothic::inst().loadingProgress()) / 100.f;
+  float v = float(GameHost::inst().loadingProgress()) / 100.f;
   drawProgress(p, x + int(100.f * scale), y + sh - int(75.f * scale),
                sw - 2 * int(100.f * scale), int(40.f * scale), v);
   }

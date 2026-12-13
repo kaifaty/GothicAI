@@ -80,7 +80,8 @@ def test_hole_rule():
 def test_object_mapping(tmp_path):
     engine, build = tmp_path / "OpenGothic", tmp_path / "OpenGothic/build"
     assert census.classify(str(engine / "common/graphics/renderer.cpp"), engine, build) == ("common/graphics/renderer.cpp", "platform")
-    assert census.classify(str(engine / "common/ui/inventorymenu.cpp"), engine, build) == ("common/ui/inventorymenu.cpp", "gothic")
+    assert census.classify(str(engine / "common/ui/inventorymenu.cpp"), engine, build) == ("common/ui/inventorymenu.cpp", "rpg")
+    assert census.classify(str(engine / "common/ui/consolewidget.cpp"), engine, build) == ("common/ui/consolewidget.cpp", "gothic")
     assert census.classify(str(engine / "lib/Tempest/Engine/x.cpp"), engine, build)[1] is None
     assert census.classify(str(build / "shader/sprv/shader.cpp"), engine, build)[1] is None
     assert census.classify(None, engine, build) == ("", None)

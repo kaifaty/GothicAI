@@ -43,6 +43,7 @@ class GameRules {
     virtual bool             isNpcInstance(size_t id) = 0;
     virtual auto             npcRecord(size_t id) -> std::shared_ptr<NpcRecord> = 0;
     virtual size_t           goldItemId() const = 0;
+    virtual std::string_view currencyName() const { return {}; }
     virtual uint32_t         lockPickId() const = 0;
 
     // Creating, loading and binding NPC and item instances.

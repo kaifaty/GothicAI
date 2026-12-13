@@ -22,8 +22,10 @@ class AiOuputPipe;
 class GameRules;
 class GameScript;
 class GameSession;
+class GthFont;
 class IStoryScriptHost;
 class Interactive;
+class MusicDefinitions;
 class Npc;
 class QuestLog;
 class Serialize;
@@ -31,8 +33,12 @@ class SoundFx;
 class World;
 struct HeroDeed;
 struct PhysicsNoise;
+namespace NativeBaseCatalog {
+struct Profile;
+}
 namespace Tempest {
 class SoundProducer;
+class Texture2d;
 class Widget;
 }
 namespace modkit {
@@ -72,8 +78,13 @@ class GameHost {
     virtual bool isInGame() const { return false; }
     virtual bool isInGameAndAlive() const { return false; }
     virtual bool isPaused() const { return false; }
+    virtual void pushPause() {}
+    virtual void popPause() {}
     virtual bool isHudHidden() const { return false; }
     virtual void setHudHidden(bool) {}
+    virtual bool isDesktop() const { return false; }
+    virtual bool doFrate() const { return false; }
+    virtual bool doClock() const { return false; }
     virtual float widgetInterfaceScale(const Tempest::Widget*) const { return 1.f; }
     virtual bool isStandaloneGame() const noexcept { return false; }
     virtual const modkit::ModManifest* standaloneGameManifest() const noexcept { return nullptr; }
@@ -81,6 +92,14 @@ class GameHost {
       static const std::filesystem::path empty{};
       return empty;
       }
+    virtual std::string_view standaloneGameTitle() const noexcept { return {}; }
+    virtual const modkit::ContentRegistry* activeUiRegistry() const noexcept { return nullptr; }
+    virtual std::string_view menuMainName() const { return {}; }
+    virtual const Tempest::Texture2d* loadingBanner() const { return nullptr; }
+    virtual int loadingProgress() const { return 0; }
+    virtual std::string_view defaultUiLocale() const noexcept { return "default"; }
+    virtual const NativeBaseCatalog::Profile* saveGameProfile() const noexcept { return nullptr; }
+    virtual const std::vector<std::string>* stockStringTable(std::string_view) const noexcept { return nullptr; }
     virtual const QuestLog* activeQuestLog() const { return nullptr; }
     virtual const ChronicleData& chronicle() const {
       static const ChronicleData empty{};
@@ -89,6 +108,7 @@ class GameHost {
     virtual void setChronicle(ChronicleData) {}
     virtual World* activeWorld() const { return nullptr; }
     virtual Npc* activePlayer() { return nullptr; }
+    virtual Camera* activeCamera() { return nullptr; }
     virtual const modkit::ModHost* activeModHost() const { return nullptr; }
     virtual IStoryScriptHost* sessionStoryHost(GameSession&) { return nullptr; }
     virtual IStoryScriptHost* activeStoryHost() const { return nullptr; }
@@ -98,8 +118,10 @@ class GameHost {
     virtual uint32_t remapSavedItemId(uint32_t id) const { return id; }
     virtual uint32_t remapSavedNpcId(uint32_t id) const { return id; }
     virtual std::vector<::DlgChoice> updateDialogChoices(const ::DlgChoice&, Npc&, Npc&) { return {}; }
-    virtual void execDialogChoice(const ::DlgChoice&, Npc&, Npc&) {}
+    virtual DlgExecResult execDialogChoice(const ::DlgChoice&, Npc&, Npc&) { return {}; }
     virtual std::string_view messageByName(std::string_view) const { return {}; }
+    virtual uint32_t messageTime(std::string_view) const { return 0; }
+    virtual std::string messageAudio(std::string_view) const { return {}; }
     virtual std::string_view gameDefaultWorld() const { return {}; }
     virtual void gameSave(std::string_view, std::string_view) {}
     virtual void gameLoad(std::string_view) {}
@@ -110,6 +132,7 @@ class GameHost {
     virtual Tempest::SoundEffect loadSessionSound(std::unique_ptr<Tempest::SoundProducer>&&) { return {}; }
 
     virtual bool isMarvinEnabled() const { return false; }
+    virtual void setMarvinEnabled(bool) {}
     virtual bool isBenchmarkMode() const { return false; }
     virtual void notifyBenchmarkFinished() {}
     virtual bool isGodMode() const { return false; }
@@ -137,7 +160,13 @@ class GameHost {
 
     virtual SoundFx* loadSoundFx(std::string_view) { return nullptr; }
     virtual SoundFx* loadSoundWavFx(std::string_view) { return nullptr; }
+    virtual void emitGlobalSound(std::string_view) {}
+    virtual void emitGlobalSound(const SoundFx*) {}
     virtual void emitGlobalSound(const Tempest::Sound&) {}
+    virtual void emitGlobalSoundWav(std::string_view) {}
+    virtual void emitPrintScreen(std::string_view, int, int, int, const GthFont&) {}
+    virtual void emitVideo(std::string_view, bool = false) {}
+    virtual const MusicDefinitions* musicDefinitions() const { return nullptr; }
     virtual bool setMusic(std::string_view, uint8_t) { return false; }
     virtual const FightTactic& fightAi(size_t tactic) const {
       (void)tactic;

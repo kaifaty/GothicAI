@@ -2,7 +2,7 @@
 
 #include <Tempest/Painter>
 
-#include "gothic.h"
+#include "game/gamehost.h"
 #include "resources.h"
 #include "settings.h"
 #include "ui/menuroot.h"
@@ -34,19 +34,19 @@ GameMenu::GameMenu(MenuRoot& owner, KeyCodec& keyCodec, std::string_view menuSec
 
   const auto* scr = SystemScreens::findScreen(state.screenId);
   const int defSel = (scr != nullptr)
-      ? (Gothic::inst().isInGameAndAlive() ? scr->defaultIngame : scr->defaultOutgame)
+      ? (GameHost::inst().isInGameAndAlive() ? scr->defaultIngame : scr->defaultOutgame)
       : 0;
   SystemScreens::setSelection(state, defSel);
   SystemScreens::updateValues(state);
   if(state.diary && benchDiary.chronicle)
     applyBenchDiary();
 
-  Gothic::inst().pushPause();
+  GameHost::inst().pushPause();
   }
 
 GameMenu::~GameMenu() {
   Settings::flush();
-  Gothic::inst().popPause();
+  GameHost::inst().popPause();
   Resources::device().waitIdle(); // safe-delete savethumb
   }
 
@@ -59,7 +59,7 @@ void GameMenu::reloadItems() {
   if(state.diary)
     addChronicleItems();
   SystemScreens::updateValues(state);
-  if(const auto* pl = Gothic::inst().player())
+  if(const auto* pl = GameHost::inst().activePlayer())
     SystemScreens::setPlayer(state, *pl);
   }
 
