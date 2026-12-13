@@ -1654,21 +1654,21 @@ void exportStatuses(const ExportContext& ctx) {
       arr.PushBack(std::move(st), a);
       };
 
-    const uint64_t tFreeze    = uint64_t(std::max(1, cat.constInt("SPL_TIME_FREEZE", 20))) * 1000u;
+    const uint64_t tFreeze    = uint64_t(std::max(1, cat.constInt("SPL_TIME_FREEZE", 19))) * 1000u;
     const uint64_t tSleep     = uint64_t(std::max(1, cat.constInt("SPL_TIME_SLEEP", 30))) * 1000u;
-    const uint64_t tFear      = uint64_t(std::max(1, cat.constInt("SPL_TIME_FEAR", 10))) * 1000u;
+    const uint64_t tFear      = uint64_t(std::max(1, cat.constInt("SPL_TIME_FEAR", 5))) * 1000u;
     const uint64_t tInflate   = uint64_t(std::max(1, cat.constInt("SPL_TIME_INFLATE", 19))) * 1000u;
-    const uint64_t tSwarm     = uint64_t(std::max(1, cat.constInt("SPL_TIME_SWARM", 10))) * 1000u;
-    const uint64_t tTentacle  = uint64_t(std::max(1, cat.constInt("SPL_TIME_GREENTENTACLE", 15))) * 1000u;
-    const uint64_t tSuck      = uint64_t(std::max(1, cat.constInt("SPL_TIME_SUCKENERGY", 15))) * 1000u;
+    const uint64_t tSwarm     = uint64_t(std::max(1, cat.constInt("SPL_TIME_SWARM", 6))) * 1000u;
+    const uint64_t tTentacle  = uint64_t(std::max(1, cat.constInt("SPL_TIME_GREENTENTACLE", 20))) * 1000u;
+    const uint64_t tSuck      = uint64_t(std::max(1, cat.constInt("SPL_TIME_SUCKENERGY", 9))) * 1000u;
     const uint64_t tWhirl     = uint64_t(std::max(1, cat.constInt("SPL_TIME_WHIRLWIND", 10))) * 1000u;
 
-    const int32_t dBurn       = -std::max(1, cat.constInt("SPL_MAGICBURN_DAMAGE_PER_SEC", 10));
+    const int32_t dBurn       = -std::max(1, cat.constInt("SPL_MAGICBURN_DAMAGE_PER_SEC", 1));
     const int32_t dFreeze     = -std::max(1, cat.constInt("SPL_FREEZE_DAMAGE", 2));
     const int32_t dInflate    = -std::max(1, cat.constInt("SPL_INFLATE_DAMAGE", 5));
-    const int32_t dSwarm      = -std::max(1, cat.constInt("SPL_SWARM_DAMAGE", 10));
-    const int32_t dSuck       = -std::max(1, cat.constInt("SPL_SUCKENERGY_DAMAGE", 20));
-    const int32_t dWhirl      = -std::max(1, cat.constInt("SPL_WHIRLWIND_DAMAGE", 5));
+    const int32_t dSwarm      = -std::max(1, cat.constInt("SPL_SWARM_DAMAGE", 80));
+    const int32_t dSuck       = -std::max(1, cat.constInt("SPL_SUCKENERGY_DAMAGE", 100));
+    const int32_t dWhirl      = -std::max(1, cat.constInt("SPL_WHIRLWIND_DAMAGE", 1));
 
     addStatus("base_gothic:magic_freeze", "Magic Freeze", tFreeze, 1000, dFreeze, 0.f, "freeze", "ZS_MAGICFREEZE", "spellFX_IceCube", "MFX_ICECUBE_CAST", "magic");
     addStatus("base_gothic:magic_burn", "Magic Burn", 5000, 1000, dBurn, 1.f, "none", "ZS_MAGICBURN", "spellFX_Firestorm", {}, "fire");
@@ -1815,6 +1815,11 @@ bool exportEffectScripts(const ExportContext& ctx) {
     << "hooks.register(\"item.unequip\", \"base_gothic:itmw_addon_stab02\", equipMagicStaff)\n\n"
     << "local function equipWisp(ctx)\n"
     << "  if not query.is_player(ctx.actor) then return true end\n"
+    << "  if ctx.equip and (bridge.get_int(\"EQUIP_WISPDETECTOR_ONETIME\") or 0) == 0 then\n"
+    << "    bridge.set_int(\"PLAYER_TALENT_WISPDETECTOR\", 1)\n"
+    << "    bridge.set_int(\"WISPSEARCHING\", bridge.get_int(\"WISPSEARCH_NF\") or 1)\n"
+    << "    bridge.set_int(\"EQUIP_WISPDETECTOR_ONETIME\", 1)\n"
+    << "  end\n"
     << "  world.transaction(function(tx)\n"
     << "    if ctx.equip then\n"
     << "      tx:play_vfx(WISP_VFX, ctx.actor, ctx.actor)\n"
@@ -1827,6 +1832,25 @@ bool exportEffectScripts(const ExportContext& ctx) {
     << "end\n"
     << "hooks.register(\"item.equip\", \"base_gothic:itam_addon_wispdetector\", equipWisp)\n"
     << "hooks.register(\"item.unequip\", \"base_gothic:itam_addon_wispdetector\", equipWisp)\n\n"
+    << "local function equipBeliarWeapon(ctx)\n"
+    << "  if not query.is_player(ctx.actor) then return true end\n"
+    << "  bridge.set_int(\"BELIARWEAPON_EQUIPPED\", ctx.equip and 1 or 0)\n"
+    << "  if ctx.equip then\n"
+    << "    world.transaction(function(tx)\n"
+    << "      tx:play_vfx(\"spellFX_BELIARSRAGE\", ctx.actor, ctx.actor)\n"
+    << "    end)\n"
+    << "  end\n"
+    << "  return true\n"
+    << "end\n"
+    << "for i = 1, 20 do\n"
+    << "  local s = string.format(\"%02d\", i)\n"
+    << "  hooks.register(\"item.equip\", \"base_gothic:itmw_beliarweapon_1h_\" .. s, equipBeliarWeapon)\n"
+    << "  hooks.register(\"item.unequip\", \"base_gothic:itmw_beliarweapon_1h_\" .. s, equipBeliarWeapon)\n"
+    << "  hooks.register(\"item.equip\", \"base_gothic:itmw_beliarweapon_2h_\" .. s, equipBeliarWeapon)\n"
+    << "  hooks.register(\"item.unequip\", \"base_gothic:itmw_beliarweapon_2h_\" .. s, equipBeliarWeapon)\n"
+    << "end\n"
+    << "hooks.register(\"item.equip\", \"base_gothic:itmw_beliarweapon_raven\", equipBeliarWeapon)\n"
+    << "hooks.register(\"item.unequip\", \"base_gothic:itmw_beliarweapon_raven\", equipBeliarWeapon)\n\n"
     << "hooks.register(\"item.use_effect\", \"base_gothic:itpl_speed_herb_01\", function(ctx)\n"
     << "  world.transaction(function(tx) tx:apply_status(ctx.actor, \"base_gothic:speed_boost\") end)\n"
     << "  return true\n"

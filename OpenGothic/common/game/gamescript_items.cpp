@@ -4,12 +4,16 @@
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/basescripts.h"
 #include "game/gamesession.h"
+#include "game/healing.h"
 #include "gothic.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "modkit/modcontent.h"
+#include "modkit/rpg_herocontrols.h"
 #include "resources.h"
+#include "utils/string_frm.h"
+#include "world/benchhooks.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -936,4 +940,317 @@ void GameScript::onEquipItem(Npc& npc, Item& it, bool equip) {
   applyArmorSetParity(*arch, effective, equip);
   (void)applyTalentEquipParity(npc, effective, equip);
   itemEffectRuntime.executeEquipChange(npc, it, effective, equip, makeEffectEnv(false));
+  }
+
+// --- Thin G2 hero-control wrappers delegating shared logic to modkit::RpgHeroControls ---
+
+namespace {
+struct G2PotionKeySpec {
+  std::array<const char*,3> items;
+  std::array<const char*,3> amounts;
+  Attribute attribute;
+  Attribute maximum;
+  const char* emptyMessage;
+  const char* fullMessage;
+  };
+constexpr G2PotionKeySpec kHealthKey = {
+  {"ITPO_HEALTH_01","ITPO_HEALTH_02","ITPO_HEALTH_03"},
+  {"HP_ESSENZ","HP_EXTRAKT","HP_ELIXIER"},
+  ATR_HITPOINTS, ATR_HITPOINTSMAX, "HERO_HEALTH_POTION_MISSING", "HERO_HEALTH_POTION_FULL"
+  };
+constexpr G2PotionKeySpec kManaKey = {
+  {"ITPO_MANA_01","ITPO_MANA_02","ITPO_MANA_03"},
+  {"MANA_ESSENZ","MANA_EXTRAKT","MANA_ELIXIER"},
+  ATR_MANA, ATR_MANAMAX, "HERO_MANA_POTION_MISSING", "HERO_MANA_POTION_FULL"
+  };
+int32_t subWrap(int32_t a, int32_t b) { return std::bit_cast<int32_t>(uint32_t(a) - uint32_t(b)); }
+} // namespace
+
+void GameScript::runStockHeroFeedback(std::string_view message, std::string_view line, bool gesture) {
+  Gothic::inst().onPrint(itemRuntimeText(message));
+  if(gesture || !line.empty()) {
+    const auto self = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("SELF"));
+    if(gesture)
+      ai_playani(self,"T_DONTKNOW");
+    if(!line.empty())
+      sayToNpc(self,self,line,true);
+    }
+  }
+
+void GameScript::runStockHeroMissingLockpick() {
+  const auto hero = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
+  if(npc_gettalentskill(hero,itemRuntimeInt("NPC_TALENT_PICKLOCK"))==itemRuntimeInt("FALSE"))
+    runStockHeroFeedback("PRINT_NOPICKLOCKTALENT","$NOPICKLOCKTALENT",true);
+  else
+    runStockHeroFeedback("PRINT_PICKLOCKMISSING","$PICKLOCKMISSING",true);
+  }
+
+void GameScript::runStockHeroEmptyLoot() {
+  const auto roll = hlp_random(100);
+  setItemRuntimeInt("PLAYER_PLUNDER_IS_EMPTY.RND",roll);
+  const auto keys = modkit::RpgHeroControls::selectEmptyLootKeys(roll, activeRules());
+  std::string svm("$");
+  svm.append(keys.svmKey);
+  runStockHeroFeedback(keys.messageKey, svm);
+  }
+
+void GameScript::runStockHeroWeaponPenalty() {
+  const auto hero = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
+  const auto hp   = hero->attribute[ATR_HITPOINTS];
+  const auto& penalty = activeRules().crime.beliarPenalty;
+  const auto res  = modkit::RpgHeroControls::computeBeliarPenalty(hp, activeRules());
+  setItemRuntimeInt("B_BLITZINARSCH.CURRENTHITPOINTS", hp);
+  setItemRuntimeInt("B_BLITZINARSCH.BLITZINARSCH_HITPOINTS", res.nextHp);
+  setItemRuntimeInt("B_BLITZINARSCH.ABZUG", res.lostHp);
+  if(res.lostHp <= 0)
+    return;
+  std::string suffix(itemRuntimeText("HERO_WEAPON_DAMAGE_SUFFIX"));
+  suffix += itemRuntimeText("NAME_DAMAGE");
+  setItemRuntimeText("B_BLITZINARSCH.CONCATTEXT1", suffix);
+  const std::string message = std::to_string(res.lostHp) + suffix;
+  setItemRuntimeText("B_BLITZINARSCH.CONCATTEXT2", message);
+  ai_printscreen(message, -1, itemRuntimeInt("YPOS_GOLDTAKEN"), itemRuntimeText("FONT_SCREENSMALL"), 2);
+  wld_playeffect(penalty.vfx.empty() ? std::string_view("spellFX_BELIARSRAGE") : std::string_view(penalty.vfx),
+                 hero, hero, 0, 0, 0, itemRuntimeInt("FALSE"));
+  hero->attribute[ATR_HITPOINTS] = res.nextHp;
+  }
+
+void GameScript::runStockHeroEquipDenial(bool player, int32_t attribute, int32_t required) {
+  setItemRuntimeInt("G_CANNOTUSE.BISPLAYER", player);
+  setItemRuntimeInt("G_CANNOTUSE.NATTRIBUTE", attribute);
+  setItemRuntimeInt("G_CANNOTUSE.NVALUE", required);
+  if(attribute == ATR_MANAMAX && required == 666666) {
+    setItemRuntimeText("G_CANNOTUSE.STRMESSAGE", itemRuntimeText("PRINT_ADDON_BELIARSCOURSE_MISSING"));
+    runStockHeroWeaponPenalty();
+    setItemRuntimeInt("SC_FAILEDTOEQUIPBELIARSWEAPON", itemRuntimeInt("TRUE"));
+    } else {
+    static constexpr std::string_view captions[] = {
+      "PRINT_HITPOINTS_MISSING", "PRINT_HITPOINTS_MAX_MISSING", "PRINT_MANA_MISSING",
+      "PRINT_MANA_MAX_MISSING", "PRINT_STRENGTH_MISSING", "PRINT_DEXTERITY_MISSING",
+      };
+    int32_t current = 0;
+    auto reason = itemRuntimeText("HERO_EQUIP_UNKNOWN_REASON");
+    if(attribute >= 0 && size_t(attribute) < std::size(captions)) {
+      if(const auto self = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("SELF")))
+        current = self->attribute[attribute];
+      reason = itemRuntimeText(captions[attribute]);
+      }
+    const auto missing = subWrap(required, current);
+    const auto number  = std::to_string(missing);
+    std::string message = number;
+    message += itemRuntimeText("HERO_EQUIP_ATTRIBUTE_SUFFIX");
+    message += reason;
+    setItemRuntimeText("G_CANNOTUSE.STRATTRIBUTEMISSING", reason);
+    setItemRuntimeInt("G_CANNOTUSE.NATTRIBUTEVALUE", current);
+    setItemRuntimeInt("G_CANNOTUSE.NDIFFERENCE", missing);
+    setItemRuntimeText("G_CANNOTUSE.STRDIFFERENCE", number);
+    setItemRuntimeText("G_CANNOTUSE.STRMESSAGE", message);
+    }
+  if(player)
+    Gothic::inst().onPrint(itemRuntimeText("G_CANNOTUSE.STRMESSAGE"));
+  }
+
+void GameScript::runStockHeroCastDenial(bool player, int32_t requiredCircle, int32_t actualCircle) {
+  const auto missing = subWrap(requiredCircle, actualCircle);
+  const auto number  = std::to_string(missing);
+  std::string message = number;
+  message += itemRuntimeText("HERO_CAST_CIRCLE_SUFFIX");
+  message += itemRuntimeText("PRINT_MAGCIRCLES_MISSING");
+  setItemRuntimeInt("G_CANNOTCAST.BISPLAYER", player);
+  setItemRuntimeInt("G_CANNOTCAST.NCIRCLENEEDED", requiredCircle);
+  setItemRuntimeInt("G_CANNOTCAST.NCIRCLEPOSSESSED", actualCircle);
+  setItemRuntimeInt("G_CANNOTCAST.NDIFFERENCE", missing);
+  setItemRuntimeText("G_CANNOTCAST.STRDIFFERENCE", number);
+  setItemRuntimeText("G_CANNOTCAST.STRMESSAGE", message);
+  if(player)
+    Gothic::inst().onPrint(message);
+  }
+
+int GameScript::playerHotKeyScreenMap(Npc& pl) {
+  ActorScope self(storyActorSlot("SELF"), &pl);
+  const auto hero = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
+  constexpr auto saved = "PLAYERMAPINSTANCE", oldInstance = "PLAYER_HOTKEY_SCREEN_MAP.OLDINSTANCE",
+                 newInstance = "PLAYER_HOTKEY_SCREEN_MAP.NEWINSTANCE";
+  int32_t old = itemRuntimeInt(saved);
+  setItemRuntimeInt(oldInstance, old);
+  const auto saveMap = [&](int32_t item) {
+    setItemRuntimeInt("B_SETPLAYERMAP.MAPINSTANCE", item);
+    setItemRuntimeInt(saved, item);
+    };
+  if(npc_hasitems(hero, old) < 1 && old > 0) {
+    old = 0;
+    setItemRuntimeInt(oldInstance, old);
+    saveMap(old);
+    }
+  setItemRuntimeInt(newInstance, old);
+  const auto& registry = owner.contentRegistry();
+  int32_t map = old;
+  if(!registry.mapPresetItems().empty()) {
+    if(old > 0) {
+      if(const auto* arch = registry.findItemByRuntimeId(uint32_t(old));
+         arch != nullptr && arch->effects.mapPreset.has_value() && !arch->effects.mapPreset->worldId.empty() &&
+         !modkit::RpgHeroControls::containsCi(pl.world().name(), arch->effects.mapPreset->worldId))
+        setItemRuntimeInt(newInstance, 0);
+      }
+    if(itemRuntimeInt(newInstance) <= 0) {
+      const int32_t chosen = modkit::ItemEffectRuntime::openMap(
+        pl, registry, [&](Npc&, const modkit::ItemArchetype& arch) {
+          setItemRuntimeInt(newInstance, int32_t(arch.runtimeId));
+          saveMap(int32_t(arch.runtimeId));
+          return int32_t(arch.runtimeId);
+          });
+      map = chosen > 0 ? chosen : old;
+      } else {
+      map = itemRuntimeInt(newInstance);
+      if(map > 0)
+        saveMap(map);
+      }
+    } else {
+    static constexpr const char* maps[] = {
+      "ITWR_MAP_NEWWORLD","ITWR_MAP_SHRINE_MIS","ITWR_MAP_CAVES_MIS","ITWR_MAP_NEWWORLD_ORNAMENTS_ADDON",
+      "ITWR_MAP_NEWWORLD_DEXTER","ITWR_SHATTEREDGOLEM_MIS","ITWR_MAP_ORCELITE_MIS","ITWR_MAP_NEWWORLD_CITY",
+      "ITWR_MAP_OLDWORLD","ITWR_MAP_OLDWORLD_OREMINES_MIS","ITWR_MAP_ADDONWORLD","ITWR_ADDON_TREASUREMAP",
+      };
+    std::array<int32_t, std::size(maps)> ids;
+    std::transform(std::begin(maps), std::end(maps), ids.begin(),
+                   [&](const char* n) { return int32_t(findItemInstance(n).value()); });
+    const std::span<const int32_t> all(ids);
+    const auto khorinis   = all.first<8>();
+    const auto valley     = all.subspan<8,2>();
+    const auto jharkendar = all.last<2>();
+    const int32_t level = itemRuntimeInt("CURRENTLEVEL");
+    const auto filter = [&](std::span<const int32_t> g, const char* n) {
+      if(level != itemRuntimeInt(n) && std::ranges::find(g, old) != g.end())
+        setItemRuntimeInt(newInstance, 0);
+      };
+    filter(khorinis,"NEWWORLD_ZEN"); filter(valley,"OLDWORLD_ZEN"); filter(jharkendar,"ADDONWORLD_ZEN");
+    const auto firstOwned = [&](std::span<const int32_t> g) -> int32_t {
+      const auto it = std::ranges::find_if(g, [&](int32_t id) { return npc_hasitems(hero, id) >= 1; });
+      return it == g.end() ? 0 : *it;
+      };
+    if(itemRuntimeInt(newInstance) <= 0) {
+      std::span<const int32_t> g;
+      if(level == itemRuntimeInt("NEWWORLD_ZEN")) g = khorinis;
+      else if(level == itemRuntimeInt("OLDWORLD_ZEN")) g = valley;
+      else if(level == itemRuntimeInt("ADDONWORLD_ZEN")) g = jharkendar;
+      setItemRuntimeInt(newInstance, firstOwned(g));
+      }
+    if(old <= 0 && itemRuntimeInt(newInstance) <= 0)
+      setItemRuntimeInt(newInstance, firstOwned(all));
+    if(const int32_t sel = itemRuntimeInt(newInstance); sel > 0) {
+      saveMap(sel);
+      map = sel;
+      }
+    }
+  if(map >= 0)
+    pl.useItem(size_t(map));
+  return map;
+  }
+
+bool GameScript::useInstantHotkeyPotion(Npc& pl, bool mana, std::string_view emptyMsg, std::string_view fullMsg) {
+  return modkit::RpgHeroControls::useInstantHotkeyPotion(
+    pl, mana, owner.contentRegistry(), itemEffectRuntime, makeEffectEnv(),
+    itemRuntimeText(emptyMsg), itemRuntimeText(fullMsg),
+    [](std::string_view msg) { Gothic::inst().onPrint(msg); },
+    [this](std::string_view sfx) { snd_play(sfx); });
+  }
+
+void GameScript::playerHotLamePotion(Npc& pl) {
+  if(Settings::getI("GAME", "usePotionKeys") == 0)
+    return;
+  if(Settings::physicsFlags().meleeHealInterrupt && startHotkeyPotion(pl, true))
+    return;
+  if(pl.isDown())
+    return;
+  const int32_t missing = subWrap(pl.attribute(ATR_MANAMAX), pl.attribute(ATR_MANA));
+  if(Settings::physicsFlags().meleeHealInterrupt) {
+    if(!owner.contentRegistry().hotkeyItems("mana").empty()) {
+      Gothic::inst().onPrint(itemRuntimeText(missing <= 0 ? kManaKey.fullMessage : kManaKey.emptyMessage));
+      return;
+      }
+    } else if(useInstantHotkeyPotion(pl, true, kManaKey.emptyMessage, kManaKey.fullMessage)) {
+    return;
+    }
+  const auto hero = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
+  for(size_t i = kManaKey.items.size(); i > 0; --i) {
+    const auto id = int32_t(findItemInstance(kManaKey.items[i - 1]).value());
+    if(npc_hasitems(hero, id) > 0 && missing >= itemRuntimeInt(kManaKey.amounts[i - 1])) {
+      pl.useItem(size_t(id), Item::NSLOT, false); snd_play("DRINKBOTTLE"); return;
+      }
+    }
+  if(missing != 0) {
+    for(const char* name : kManaKey.items) {
+      const auto id = int32_t(findItemInstance(name).value());
+      if(npc_hasitems(hero, id) > 0) {
+        pl.useItem(size_t(id), Item::NSLOT, false); snd_play("DRINKBOTTLE"); return;
+        }
+      }
+    }
+  Gothic::inst().onPrint(itemRuntimeText(missing != 0 ? kManaKey.emptyMessage : kManaKey.fullMessage));
+  }
+
+void GameScript::playerHotLameHeal(Npc& pl) {
+  if(Settings::getI("GAME", "usePotionKeys") == 0)
+    return;
+  if(Settings::physicsFlags().meleeHealInterrupt && startHotkeyPotion(pl, false))
+    return;
+  if(pl.isDown())
+    return;
+  const int32_t missing = subWrap(pl.attribute(ATR_HITPOINTSMAX), pl.attribute(ATR_HITPOINTS));
+  if(Settings::physicsFlags().meleeHealInterrupt) {
+    if(!owner.contentRegistry().hotkeyItems("hp").empty()) {
+      Gothic::inst().onPrint(itemRuntimeText(missing <= 0 ? kHealthKey.fullMessage : kHealthKey.emptyMessage));
+      return;
+      }
+    } else if(useInstantHotkeyPotion(pl, false, kHealthKey.emptyMessage, kHealthKey.fullMessage)) {
+    return;
+    }
+  const auto hero = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
+  for(size_t i = kHealthKey.items.size(); i > 0; --i) {
+    const auto id = int32_t(findItemInstance(kHealthKey.items[i - 1]).value());
+    if(npc_hasitems(hero, id) > 0 && missing >= itemRuntimeInt(kHealthKey.amounts[i - 1])) {
+      pl.useItem(size_t(id), Item::NSLOT, false); snd_play("DRINKBOTTLE"); return;
+      }
+    }
+  if(missing != 0) {
+    for(const char* name : kHealthKey.items) {
+      const auto id = int32_t(findItemInstance(name).value());
+      if(npc_hasitems(hero, id) > 0) {
+        pl.useItem(size_t(id), Item::NSLOT, false); snd_play("DRINKBOTTLE"); return;
+        }
+      }
+    }
+  Gothic::inst().onPrint(itemRuntimeText(missing != 0 ? kHealthKey.emptyMessage : kHealthKey.fullMessage));
+  }
+
+bool GameScript::startHotkeyPotion(Npc& pl, bool mana) {
+  const char* kind = mana ? "mana" : "health";
+  auto note = [kind](std::string_view item) {
+    if(Bench::isActive())
+      Bench::note(string_frm("heal hotkey ", kind, ": ", item).c_str());
+    };
+  const auto& registry = owner.contentRegistry();
+  if(!registry.hotkeyItems(mana ? "mana" : "hp").empty())
+    return modkit::RpgHeroControls::startAnimatedHotkeyPotion(pl, mana, registry, note);
+  if(pl.isDown()) { note("none"); return true; }
+  if(pl.hasState(BS_ITEMINTERACT) || pl.hasQueuedItemUse()) return true;
+  const auto& potion = mana ? kManaKey : kHealthKey;
+  const auto missing = pl.attribute(potion.maximum) - pl.attribute(potion.attribute);
+  Healing::Potion candidates[3] = {};
+  for(size_t i = 0; i < potion.items.size(); ++i) {
+    const auto id = findItemInstance(potion.items[i]);
+    if(!id)
+      throw std::runtime_error("missing potion hotkey item " + std::string(potion.items[i]));
+    candidates[i] = {*id, itemRuntimeInt(potion.amounts[i]), pl.itemCount(*id) > 0};
+    }
+  const size_t selected = Healing::choosePotion(candidates, missing);
+  if(selected == Healing::NoPotion) { note("none"); return false; }
+  const auto itemName = storyItemName(uint32_t(selected));
+  note(itemName);
+  if(pl.weaponState() != WeaponState::NoWeapon && pl.itemUseInHandAnimation(*pl.getItem(selected)).empty()) {
+    pl.stopAnim("");
+    pl.aiPush(AiQueue::aiRemoveWeapon());
+    }
+  pl.aiPush(AiQueue::aiUseItem(int32_t(selected)));
+  return true;
   }

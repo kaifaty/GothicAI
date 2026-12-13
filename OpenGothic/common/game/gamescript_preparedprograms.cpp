@@ -5,7 +5,7 @@
 #include <array>
 #include <stdexcept>
 
-#include "gamescript_inventorytransfer.h"
+#include "modkit/rpg_rules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/serialize.h"
@@ -24,7 +24,7 @@ using storygraph::NativeValue;
 constexpr uint32_t BennetNpcId      = 11668;
 constexpr uint32_t BennetNugget    = 6928;
 
-InventoryTransfer::Text inventoryNoticeText(const StockStoryPrograms::Catalog& catalog) {
+modkit::TransferNoticeConfig inventoryNoticeText(const StockStoryPrograms::Catalog& catalog) {
   return {
     catalog.symbols.at("ITMI_GOLD"),
     catalog.strings.at("PRINT_GOLDGEGEBEN"),catalog.strings.at("PRINT_GOLDERHALTEN"),
@@ -153,7 +153,7 @@ class BennetOreHost final : public storygraph::NativeExecutionHost {
 class OrnamentDialogHost final : public storygraph::NativeExecutionHost {
   public:
     OrnamentDialogHost(const StockStoryPrograms::Catalog& catalog, Npc* self, Npc* other,
-                       const World& world, InventoryTransfer::Variables& variables, std::string_view previousItemName)
+                       const World& world, modkit::TransferVariables& variables, std::string_view previousItemName)
       : catalog(catalog), actors{nullptr,self,other}, world(world), variables(variables), previousItemName(previousItemName) {}
 
     bool hasVariable(std::string_view name, bool) const override {
@@ -206,7 +206,7 @@ class OrnamentDialogHost final : public storygraph::NativeExecutionHost {
       writes.emplace_back("B_GIVEINVITEMS.TAKER",world.npcId(taker));
       writes.emplace_back("B_GIVEINVITEMS.GIVER",world.npcId(giver));
 
-      transfer = InventoryTransfer::run(giver,taker,uint32_t(item),amount,previousItemName,inventoryNoticeText(catalog));
+      transfer = modkit::RpgInventoryTransfer::run(giver,taker,uint32_t(item),amount,previousItemName,inventoryNoticeText(catalog));
       if(transfer->itemName)
         variables.itemName = *transfer->itemName;
       if(transfer->notice)
@@ -215,13 +215,13 @@ class OrnamentDialogHost final : public storygraph::NativeExecutionHost {
       }
 
     std::vector<std::pair<std::string_view,uint32_t>> writes;
-    std::optional<InventoryTransfer::Result> transfer;
+    std::optional<modkit::TransferResult> transfer;
 
   private:
     const StockStoryPrograms::Catalog& catalog;
     const std::array<Npc*,3> actors;
     const World& world;
-    InventoryTransfer::Variables& variables;
+    modkit::TransferVariables& variables;
     std::string_view previousItemName;
   };
 
@@ -312,8 +312,14 @@ bool GameScript::bennetExecute(const BennetOreDialog& dialog, Npc& player, Npc& 
       storyActorSlot("B_GIVEINVITEMS.TAKER") = std::static_pointer_cast<NpcInstance>(taker.handlePtr());
       vars.item = int32_t(BennetNugget);
       vars.amount = amount;
-      const auto result = InventoryTransfer::run(&giver,&taker,BennetNugget,amount,vars.itemName,
-                                                binding.notices,binding.ore.get());
+      const auto makePrepared = [&]() -> std::shared_ptr<ItemRecord> {
+        return binding.ore ? std::make_shared<daedalus::IItem>(*binding.ore) : nullptr;
+        };
+      const auto result = modkit::RpgInventoryTransfer::run(
+        &giver,&taker,BennetNugget,amount,vars.itemName,binding.notices,
+        binding.ore.get(),binding.ore ? binding.ore->symbol_index() : 0u,nullptr,
+        binding.ore ? modkit::RpgInventoryTransfer::MakePreparedRecordFn(makePrepared)
+                    : modkit::RpgInventoryTransfer::MakePreparedRecordFn{});
       if(result.itemChanged) {
         auto item = std::static_pointer_cast<ItemInstance>(result.item->handlePtr());
         if(newStack)

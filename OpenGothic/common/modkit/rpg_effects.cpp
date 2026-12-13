@@ -1,5 +1,6 @@
 #include "rpg_effects.h"
 
+#include "game/gamehost.h"
 #include "game/gamerules.h"
 #include "game/rpgvocabulary.h"
 #include "game/serialize.h"
@@ -887,6 +888,48 @@ void ItemEffectRuntime::pickHotkeyPotion(Npc& player, std::string_view group, co
     player.useItem(chosen->runtimeId, Item::NSLOT, false);
   }
 
+const ItemArchetype* ItemEffectRuntime::pickBestHotkeyPotionArch(const Npc& pl, std::string_view group, bool mana,
+                                                                 int32_t missing, const ContentRegistry& registry) {
+  const auto items = registry.hotkeyItems(group);
+  const ItemArchetype* bestUnder = nullptr;
+  int32_t bestUnderAmt  = -1;
+  int32_t bestUnderPrio = std::numeric_limits<int32_t>::min();
+  const ItemArchetype* smallestOver = nullptr;
+  int32_t smallestOverAmt  = std::numeric_limits<int32_t>::max();
+  int32_t smallestOverPrio = std::numeric_limits<int32_t>::max();
+  auto isAttrStat = [&](std::string_view stat) {
+    const std::string k = toLowerAscii(stat);
+    return mana ? (k == "mana" || k == "atr_mana") : (k == "hp" || k == "atr_hitpoints");
+    };
+  for(const auto* arch : items) {
+    if(arch == nullptr || arch->runtimeId == 0 || pl.itemCount(arch->runtimeId) == 0)
+      continue;
+    int32_t amt = 0;
+    bool full = false;
+    for(const auto& eff : arch->effects.useEffects) {
+      if(eff.type == "full_restore") { full = true; break; }
+      if(eff.type == "restore" && isAttrStat(eff.stat))
+        amt += std::max(0, eff.amount);
+      }
+    const int32_t effectiveAmt = full ? std::numeric_limits<int32_t>::max() : amt;
+    const int32_t prio = arch->effects.hotkeyPriority;
+    if(effectiveAmt > 0 && effectiveAmt <= missing) {
+      if(effectiveAmt > bestUnderAmt || (effectiveAmt == bestUnderAmt && prio > bestUnderPrio)) {
+        bestUnderAmt  = effectiveAmt;
+        bestUnderPrio = prio;
+        bestUnder     = arch;
+        }
+      } else if(effectiveAmt > 0) {
+      if(effectiveAmt < smallestOverAmt || (effectiveAmt == smallestOverAmt && prio < smallestOverPrio)) {
+        smallestOverAmt  = effectiveAmt;
+        smallestOverPrio = prio;
+        smallestOver     = arch;
+        }
+      }
+    }
+  return bestUnder != nullptr ? bestUnder : smallestOver;
+  }
+
 int32_t ItemEffectRuntime::openMap(Npc& player, const ContentRegistry& registry, const MapSink& sink) {
   const std::string worldName = toLowerAscii(player.world().name());
   const auto maps = registry.mapPresetItems();
@@ -1361,6 +1404,18 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     return (chargeLevel == 4 && manaInvested > 3 * stepThreshold) ? SPL_DONTINVEST : SPL_STATUS_CANINVEST_NO_MANADEC;
     }
 
+  // Handle suck_energy scroll_or_rune pre-invest parity (G2 SPL_SUCKENERGY).
+  if(def->preCastMode == "suck_energy" && (isScroll || def->paymentMode != "scroll_or_drain")) {
+    if(manaInvested == 0)
+      return SPL_RECEIVEINVEST;
+    const int32_t available  = npc.attribute(ATR_MANA);
+    const int32_t scrollCost = hookCostOverride.value_or(resolveManaCostForItem(*def, true));
+    const int32_t runeCost   = hookCostOverride.value_or(resolveManaCostForItem(*def, false));
+    if((isScroll && available >= scrollCost) || available >= runeCost)
+      return SPL_SENDCAST;
+    return SPL_SENDSTOP;
+    }
+
   // Continuous drain rune (or instant scroll).
   if(def->paymentMode == "scroll_or_drain" && !isScroll) {
     if(def->timePerMana <= 0.f) {
@@ -1384,16 +1439,59 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     }
 
   // Standard single-pay rune or scroll (`scroll_or_rune`, `teleport`, etc.).
-  const int32_t cost = hookCostOverride.value_or(resolveManaCostForItem(*def, isScroll));
+  const bool payRuneForSwarm = (def->preCastMode == "swarm_scroll_pay_rune");
+  const int32_t cost = hookCostOverride.value_or(resolveManaCostForItem(*def, payRuneForSwarm ? false : isScroll));
   if(npc.attribute(ATR_MANA) < cost)
     return SPL_SENDSTOP;
   if(cost > 0)
     npc.changeAttribute(ATR_MANA, -cost, false);
 
+  auto clearStandardPerceptions = [](Npc& n) {
+    static constexpr PercType kClear[] = {
+      PERC_ASSESSPLAYER, PERC_ASSESSENEMY, PERC_ASSESSBODY, PERC_ASSESSMAGIC, PERC_ASSESSDAMAGE, PERC_ASSESSMURDER,
+      PERC_ASSESSTHEFT, PERC_ASSESSUSEMOB, PERC_ASSESSENTERROOM, PERC_ASSESSTHREAT, PERC_DRAWWEAPON,
+      PERC_ASSESSFIGHTSOUND, PERC_ASSESSQUIETSOUND, PERC_ASSESSWARN, PERC_ASSESSTALK, PERC_MOVEMOB,
+      PERC_ASSESSOTHERSDAMAGE, PERC_ASSESSSTOPMAGIC, PERC_ASSESSSURPRISE,
+      };
+    for(const auto p : kClear)
+      n.setPerceptionDisable(p);
+    };
+
   if(def->preCastMode == "charm_clear_aggro" && target != nullptr) {
-    target->setTarget(nullptr);
-    target->setTempAttitude(ATT_NEUTRAL);
-    target->clearAiQueue();
+    if(env.symbolBridge != nullptr) {
+      const int32_t logRunning = env.symbolBridge->getInt("LOG_RUNNING").value_or(1);
+      if(env.symbolBridge->getInt("MIS_IGNAZ_CHARM").value_or(0) == logRunning && target->handle().aivar[1] != 0)
+        env.symbolBridge->setInt("CHARM_TEST", 1);
+      }
+    target->handle().aivar[1] = 0; // CRIME_NONE
+    target->handle().aivar[0] = 0; // FIGHT_NONE
+    const Attitude guildAtt = npc.world().rules().guildAttitude(*target, npc);
+    if(guildAtt != ATT_HOSTILE && npc.world().rules().personAttitude(*target, npc) == ATT_HOSTILE)
+      target->setTempAttitude(guildAtt);
+    else if(!npc.world().hasScript())
+      target->setTempAttitude(ATT_NEUTRAL);
+    if(!npc.world().hasScript()) {
+      target->setTarget(nullptr);
+      target->clearAiQueue();
+      }
+    }
+
+  if((def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state") && target != nullptr) {
+    const int32_t g        = int32_t(target->guild());
+    const bool    isHuman  = npc.world().guildTraits().has(target->guild(), GuildTraits::Human);
+    const bool    isG2     = (def->ownerMod == "base_gothic");
+    const bool    immuneG2 = isG2 && (g == 1 || g == 3 || g == 13); // GIL_PAL, GIL_KDF, GIL_DMT
+    const float   dist     = (target->position() - npc.position()).length();
+    if(!immuneG2 && dist <= 1000.f && target->handle().flags != NpcFlag::IMMORTAL && isHuman &&
+       !target->isDown() && !target->hasState(BS_DIVE) && !target->hasState(BS_SWIM)) {
+      target->clearAiQueue();
+      clearStandardPerceptions(*target);
+      const char* stateName = (def->preCastMode == "sleep_prepay_state") ? "ZS_MAGICSLEEP" : "ZS_INFLATE";
+      if(const ScriptFn stateFn = npc.world().rules().findFunction(stateName); stateFn.isValid())
+        target->aiPush(AiQueue::aiStartState(stateFn, 0, &npc, nullptr, ""));
+      else if(!def->victimStatus.empty())
+        applyStatusIfAllowed(target, &npc, def->victimStatus);
+      }
     }
 
   return SPL_SENDCAST;
@@ -1438,6 +1536,30 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       return;
     }
 
+  auto clearStandardPerceptions = [](Npc& n) {
+    static constexpr PercType kClear[] = {
+      PERC_ASSESSPLAYER, PERC_ASSESSENEMY, PERC_ASSESSBODY, PERC_ASSESSMAGIC, PERC_ASSESSDAMAGE, PERC_ASSESSMURDER,
+      PERC_ASSESSTHEFT, PERC_ASSESSUSEMOB, PERC_ASSESSENTERROOM, PERC_ASSESSTHREAT, PERC_DRAWWEAPON,
+      PERC_ASSESSFIGHTSOUND, PERC_ASSESSQUIETSOUND, PERC_ASSESSWARN, PERC_ASSESSTALK, PERC_MOVEMOB,
+      PERC_ASSESSOTHERSDAMAGE, PERC_ASSESSSTOPMAGIC, PERC_ASSESSSURPRISE,
+      };
+    for(const auto p : kClear)
+      n.setPerceptionDisable(p);
+    };
+
+  auto worldStemLower = [](std::string_view raw) {
+    if(const size_t colon = raw.rfind(':'); colon != std::string_view::npos)
+      raw.remove_prefix(colon + 1);
+    if(const size_t slash = raw.find_last_of("/\\"); slash != std::string_view::npos)
+      raw.remove_prefix(slash + 1);
+    if(const size_t dot = raw.rfind('.'); dot != std::string_view::npos)
+      raw = raw.substr(0, dot);
+    std::string out = toLowerAscii(raw);
+    if(out.ends_with("_zen"))
+      out.resize(out.size() - 4);
+    return out;
+    };
+
   // Declarative spell effects matching G2 Spell_Cast_*.
   if(def->effectKind == "heal") {
     Npc* recipient = (def->targetMode == "target" && target != nullptr) ? target : &npc;
@@ -1451,8 +1573,6 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
                                                : (!s.npcNpc.empty()  ? s.npcNpc  : s.heroNpc);
     const size_t sym = wrld.rules().findSymbolIndex(archId);
     if(sym != size_t(-1)) {
-      const auto* wpos = wrld.findPoint("", false);
-      (void)wpos;
       const Tempest::Vec3 basePos = npc.position();
       const uint32_t spawnCount = std::max<uint32_t>(1u, s.count);
       const float radius = std::clamp(s.radiusCm, 120.f, 600.f);
@@ -1484,10 +1604,29 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       npc.setActiveSpellInfo(int32_t(trfSym));
     }
   else if(def->effectKind == "teleport" && !def->teleportWaypoint.empty()) {
+    if(!def->worldId.empty() && !wrld.name().empty() &&
+       worldStemLower(def->worldId) != worldStemLower(wrld.name())) {
+      std::string msg = "Too far away.";
+      if(env.symbolBridge != nullptr) {
+        if(auto t = env.symbolBridge->getText("PRINT_TELEPORTTOOFARAWAY"); t && !t->empty())
+          msg = std::move(*t);
+        } else if(const auto* se = env.registry->findString("base_gothic:print_teleporttoofaraway")) {
+        if(auto it = se->text.find("default"); it != se->text.end() && !it->second.empty())
+          msg = it->second;
+        else if(!se->text.empty() && !se->text.begin()->second.empty())
+          msg = se->text.begin()->second;
+        }
+      if(env.printScreenHandler)
+        env.printScreenHandler(msg, -1, 15, "FONT_OLD_10_WHITE.TGA", 2);
+      else
+        GameHost::inst().emitPrint(msg);
+      }
     if(const WayPoint* wp = wrld.findPoint(def->teleportWaypoint, true)) {
       npc.setPosition(wp->position());
       npc.clearAiQueue();
       }
+    if(!npc.bodyVisual().empty())
+      npc.aiPush(AiQueue::aiPlayAnim("T_HEASHOOT_2_STAND"));
     }
   else if(def->effectKind == "light") {
     const std::string& preset = !def->lightPreset.empty() ? def->lightPreset : def->vfx;
@@ -1502,8 +1641,39 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     const std::string statusId = !def->victimStatus.empty()
                                    ? def->victimStatus
                                    : (!def->applyStatus.empty() ? def->applyStatus : std::string("base_gothic:magic_flee"));
-    if(target != nullptr)
-      applyStatusIfAllowed(target, &npc, statusId);
+    const ScriptFn fleeFn = wrld.rules().findFunction("ZS_MAGICFLEE");
+    bool hitTarget = false;
+    wrld.detectNpc(npc.position(), 1000.f, [&](Npc& other) {
+      if(&other == &npc || other.isDown() || other.handle().flags == NpcFlag::IMMORTAL)
+        return;
+      if(&other == target)
+        hitTarget = true;
+      if(fleeFn.isValid())
+        other.aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
+      else
+        applyStatusIfAllowed(&other, &npc, statusId);
+      });
+    if(target != nullptr && !hitTarget && !target->isDown() && target->handle().flags != NpcFlag::IMMORTAL) {
+      if(fleeFn.isValid())
+        target->aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
+      else
+        applyStatusIfAllowed(target, &npc, statusId);
+      }
+    }
+  else if(def->effectKind == "shrink" || def->victimStatus == "base_gothic:magic_shrink") {
+    if(target != nullptr) {
+      const bool isMonster = wrld.guildTraits().has(target->guild(), GuildTraits::Monster);
+      const bool undead    = wrld.guildTraits().has(target->guild(), GuildTraits::Undead);
+      if(target->handle().aivar[42] == 0 && isMonster && !undead &&
+         target->handle().flags != NpcFlag::IMMORTAL) {
+        target->clearAiQueue();
+        clearStandardPerceptions(*target);
+        if(const ScriptFn shrinkFn = wrld.rules().findFunction("ZS_MAGICSHRINK"); shrinkFn.isValid())
+          target->aiPush(AiQueue::aiStartState(shrinkFn, 0, &npc, nullptr, ""));
+        else if(!def->victimStatus.empty())
+          applyStatusIfAllowed(target, &npc, def->victimStatus);
+        }
+      }
     }
   else if(def->effectKind == "status") {
     if(!def->applyStatus.empty()) {
@@ -1520,7 +1690,8 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     }
 
   // Generic apply_status / victim_status for non-projectile spells (or self-buffs on any spell).
-  if(def->effectKind != "fear" && def->effectKind != "status") {
+  if(def->effectKind != "fear" && def->effectKind != "status" &&
+     def->effectKind != "shrink" && def->victimStatus != "base_gothic:magic_shrink") {
     if(!def->applyStatus.empty()) {
       Npc* statusTarget = (def->targetMode == "self") ? &npc : target;
       if(statusTarget != nullptr)
@@ -1529,6 +1700,10 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr)
       applyStatusIfAllowed(target, &npc, def->victimStatus);
     }
+
+  // Track AIV_SELECTSPELL (aivar[20]) matching G2 Spell_Cast_*.
+  if(def->effectKind != "heal" && def->effectKind != "teleport" && def->effectKind != "transform")
+    ++npc.handle().aivar[20];
   }
 
 } // namespace modkit

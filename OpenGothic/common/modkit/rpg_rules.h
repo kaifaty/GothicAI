@@ -176,6 +176,13 @@ struct TransferNoticeConfig final {
   int32_t          itemTakenY = 0;
   };
 
+struct TransferVariables final {
+  int32_t     amount = 0;
+  int32_t     item   = 0;
+  std::string itemName;
+  std::string notice;
+  };
+
 struct TransferNotice final {
   std::string text;
   int32_t     y = 0;
@@ -246,12 +253,46 @@ class RpgTradeInventory final {
                                          bool inOldWorld = false);
   };
 
+struct TrophyMatchContext final {
+  using IntConstantFn    = std::function<std::optional<int32_t>(std::string_view)>;
+  using SymbolNpcIdFn    = std::function<std::optional<uint32_t>(std::string_view)>;
+  using TalentActiveFn   = std::function<bool(size_t)>;
+  using RandomDrawRollFn = std::function<std::optional<int32_t>(size_t)>;
+
+  Npc*             selfActor       = nullptr;
+  IntConstantFn    intConstant;
+  SymbolNpcIdFn    symbolNpcId;
+  TalentActiveFn   hasTalentIndex;
+  RandomDrawRollFn randomDrawRoll;
+  int32_t          aivarSpeciesIdx = 36; // AIV_MM_Real_ID
+  int32_t          aivarGivenIdx   = 34; // AIV_DeathInvGiven
+  };
+
 class RpgTrophyRuntime final {
   public:
-    using RngFn = std::function<uint32_t(uint32_t, const Npc*)>;
+    using RngFn            = std::function<uint32_t(uint32_t, const Npc*)>;
+    using IntConstantFn    = TrophyMatchContext::IntConstantFn;
+    using SymbolNpcIdFn    = TrophyMatchContext::SymbolNpcIdFn;
+    using TalentActiveFn   = TrophyMatchContext::TalentActiveFn;
+    using RandomDrawRollFn = TrophyMatchContext::RandomDrawRollFn;
+    using GrantItemFn      = std::function<void(Npc&, uint32_t, uint32_t)>;
+    using MatchContext     = TrophyMatchContext;
+
+    static bool   matchesTarget(Npc& victim,
+                                std::string_view targetStr,
+                                const ContentRegistry& reg,
+                                const MatchContext& ctx);
+    static bool   matchesTalent(const TrophyDef& def,
+                                const MatchContext& ctx);
+    static size_t grantTrophy(Npc& victim,
+                              const TrophyDef& def,
+                              const ContentRegistry& reg,
+                              const RngFn& randFn = {},
+                              const GrantItemFn& grantFn = {});
     static size_t applyDeathTrophies(Npc& victim,
                                      const ContentRegistry& reg,
-                                     const RngFn& randFn = {});
+                                     const RngFn& randFn = {},
+                                     const MatchContext& ctx = {});
   };
 
 } // namespace modkit

@@ -484,7 +484,7 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
               hitChance[size_t(f->index - 1)] = f->value.integer;
               hasHitChance = true;
               }
-            else if(f->binding == "C_NPC.AIVAR" && f->value.kind == NpcDefinitions::Value::Kind::Int && f->value.integer != 0)
+            else if(f->binding == "C_NPC.AIVAR" && f->value.kind == NpcDefinitions::Value::Kind::Int)
               aivar[int32_t(f->index)] = f->value.integer;
             else if(f->binding == "C_NPC.DAILY_ROUTINE" && (f->value.kind == NpcDefinitions::Value::Kind::Symbol || f->value.kind == NpcDefinitions::Value::Kind::String))
               dailyRoutine = f->value.text;
@@ -502,7 +502,7 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
               static constexpr const char* kProt[daedalus::DamageType::NUM] = {
                 "barrier", "blunt", "edge", "fire", "fly", "magic", "point", "fall"
                 };
-              if(f->index < daedalus::DamageType::NUM && f->value.integer != 0)
+              if(f->index < daedalus::DamageType::NUM)
                 protections[kProt[f->index]] = f->value.integer;
               }
             } else if(const auto* call = std::get_if<NpcDefinitions::Call>(&step)) {
@@ -625,9 +625,12 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
         }
       if(!aivar.empty()) {
         Json avObj(rapidjson::kObjectType);
-        for(const auto& [k, v] : aivar)
-          avObj.AddMember(Json(std::to_string(k).c_str(), a), Json(v), a);
-        obj.AddMember("aivar", std::move(avObj), a);
+        for(const auto& [k, v] : aivar) {
+          if(v != 0)
+            avObj.AddMember(Json(std::to_string(k).c_str(), a), Json(v), a);
+          }
+        if(avObj.MemberCount() > 0)
+          obj.AddMember("aivar", std::move(avObj), a);
         }
 
       Json attrsObj(rapidjson::kObjectType);
@@ -637,9 +640,12 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
 
       if(!protections.empty()) {
         Json protObj(rapidjson::kObjectType);
-        for(const auto& [k, v] : protections)
-          protObj.AddMember(Json(k.c_str(), a), Json(v), a);
-        obj.AddMember("protections", std::move(protObj), a);
+        for(const auto& [k, v] : protections) {
+          if(v != 0)
+            protObj.AddMember(Json(k.c_str(), a), Json(v), a);
+          }
+        if(protObj.MemberCount() > 0)
+          obj.AddMember("protections", std::move(protObj), a);
         }
 
       if(!equipment.empty()) {

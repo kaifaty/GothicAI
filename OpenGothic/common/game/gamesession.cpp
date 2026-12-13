@@ -80,6 +80,10 @@ static void wireModAdapter(modkit::RealWorldAdapter& adapter, GameScript* vm, co
       return vm->openModDocument(spec);
       });
     } else {
+    if(wrld != nullptr) {
+      if(auto* mr = dynamic_cast<modkit::ModGameRules*>(&const_cast<World*>(wrld)->rules()))
+        adapter.setSymbolBridge(mr->symbolBridge());
+      }
     adapter.setDocumentHandler([wrld](const modkit::DocumentOpenSpec& spec) {
       return showStandaloneDocument(spec, wrld);
       });

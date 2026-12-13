@@ -30,7 +30,6 @@
 #include "game/questlog.h"
 #include "game/ownsymbols.h"
 #include "world/startupfloor.h"
-#include "game/gamescript_inventorytransfer.h"
 #include "game/gamescript_nativecall.h"
 #include "game/itemdefinitionruntime.h"
 #include "game/routinedefinitionruntime.h"
@@ -1065,8 +1064,8 @@ class GameScript final : public GameRules, public IStoryScriptHost {
       } ghostProgress;
     std::optional<DeathTrophyDefinitions::Catalog>                 nativeDeathTrophies;
     std::unordered_map<uint32_t,int32_t>                          deathTrophySpecies;
-    InventoryTransfer::Variables                                inventoryTransferVariables;
-    InventoryTransfer::Text                                     inventoryTransferText;
+    modkit::TransferVariables                                   inventoryTransferVariables;
+    modkit::TransferNoticeConfig                                inventoryTransferText;
     std::string_view                                            inventoryTransferFont;
     const ItemRecord* itemRecordForQuery(size_t instance) const;
     ItemRecord                                                  brokenEyePrepared;

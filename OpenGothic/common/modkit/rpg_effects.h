@@ -51,9 +51,11 @@ class ItemEffectRuntime final {
     bool executeUse(Npc& actor, Item& item, const ItemArchetype& arch, const RpgEffectEnv& env);
     bool executeEquipChange(Npc& actor, Item& item, const ItemArchetype& arch, bool equip, const RpgEffectEnv& env);
 
-    static DocumentOpenSpec buildDocumentSpec(const ItemDocumentDef& doc, const IScriptSymbolBridge* bridge);
-    static void             pickHotkeyPotion(Npc& player, std::string_view group, const ContentRegistry& registry);
-    static int32_t          openMap(Npc& player, const ContentRegistry& registry, const MapSink& sink = {});
+    static DocumentOpenSpec     buildDocumentSpec(const ItemDocumentDef& doc, const IScriptSymbolBridge* bridge);
+    static const ItemArchetype* pickBestHotkeyPotionArch(const Npc& player, std::string_view group, bool mana,
+                                                         int32_t missing, const ContentRegistry& registry);
+    static void                 pickHotkeyPotion(Npc& player, std::string_view group, const ContentRegistry& registry);
+    static int32_t              openMap(Npc& player, const ContentRegistry& registry, const MapSink& sink = {});
 
   private:
     static std::string normalizeKey(std::string_view key);

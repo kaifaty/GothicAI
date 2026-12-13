@@ -67,6 +67,7 @@ class ModGameRules final : public GameRules {
       }
     void setModStateStore(ModStateStore* store)      { stateStorePtr = store; storyRuntime.setStateStore(store); }
     ModStateStore*         modStateStore() const noexcept { return stateStorePtr; }
+    IScriptSymbolBridge*   symbolBridge() noexcept;
     const ContentRegistry* contentRegistry() const noexcept { return registry; }
     void setDocumentSink(DocumentSink sink)          { documentSink = std::move(sink); }
     void setMapSink(MapSink sink)                    { mapSink = std::move(sink); }
@@ -270,6 +271,7 @@ class ModGameRules final : public GameRules {
     MapSink            mapSink;
     PrintScreenHandler printScreenHandler;
     std::unique_ptr<AiOuputPipe> nullPipe;
+    mutable std::unique_ptr<IScriptSymbolBridge> stateSymbolBridge;
     std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
     RpgProgression::LevelUpFn                                     levelUpFn;
     RpgRoutineRuntime::LifecycleHookFn                            routineEnterFn;

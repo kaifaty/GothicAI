@@ -49,6 +49,6 @@ struct GameScript::BennetOre final {
 
   std::array<BennetOreDialog,3>             dialogs;
   std::shared_ptr<const ItemInstance>       ore;
-  InventoryTransfer::Text                  notices;
+  modkit::TransferNoticeConfig             notices;
   std::string_view                         font;
   };

@@ -28,6 +28,8 @@
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modgamerules.h"
+#include "modkit/rpg_herocontrols.h"
+#include "modkit/rpg_rules.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_story.h"
 #include "modkit/worldadapter.h"
@@ -1066,6 +1068,97 @@ void testPartA4M7bModGameRulesFoundation(const fs::path& tmpRoot) {
   CHECK(loaded.percRanges().at(PERC_DRAWWEAPON, 0) == 500);
   }
 
+// --- Part A.5: Phase M7c SpellTag, ModStateSymbolBridge, RpgHeroControls & RpgTrophyRuntime ---
+void testPartA5M7cEffectsSpellsTrophiesParity(const fs::path& tmpRoot) {
+  std::printf("[M7c A.5] SpellTag, ModStateSymbolBridge, RpgHeroControls & RpgTrophyRuntime...\n");
+  const fs::path dir = tmpRoot / "m7c_parity_game";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "data");
+
+  writeTextFile(dir / "mod.json", R"JSON({
+    "id": "m7c_game",
+    "version": "1.0.0",
+    "kind": "game",
+    "sdk_api": "^3.0",
+    "game": {
+      "title": "M7c Parity",
+      "entry_world": "meadow.zen",
+      "start_waypoint": "START",
+      "player_archetype": "m7c_game:hero"
+    },
+    "data": ["data/rules.json", "data/npcs.json", "data/spells.json", "data/strings.json"]
+  })JSON");
+  writeTextFile(dir / "data" / "rules.json", R"JSON({
+    "rules": { "id": "m7c_game:rules" }
+  })JSON");
+  writeTextFile(dir / "data" / "npcs.json", R"JSON({
+    "npcs": [{ "id": "m7c_game:hero", "name": "Hero", "guild": 1, "level": 1 }]
+  })JSON");
+  writeTextFile(dir / "data" / "spells.json", R"JSON({
+    "spells": [
+      { "id": "m7c_game:fire_rain", "name": "Fire Rain", "vfx": "spellFX_FIRERAIN", "cost_mana": 100, "damage": 500 }
+    ]
+  })JSON");
+  writeTextFile(dir / "data" / "strings.json", R"JSON({
+    "strings": [
+      { "id": "m7c_game:print_teleporttoofaraway", "category": "ui", "text": { "default": "Too far away!" } }
+    ]
+  })JSON");
+
+  modkit::ContentRegistry reg;
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  CHECK(host.loadStandaloneGame(dir, {}, reg, warnings, err));
+  CHECK(err.empty());
+
+  modkit::ModGameRules rules(modkit::ModGameRules::Config{"m7c_game", "m7c_game:hero", 99u, {}, {}});
+  rules.setContentRegistry(&reg);
+  rules.setModStateStore(&host.stateStore());
+
+  // #2203: spellTag strips leading spellFX_ prefix so elemental physics matches FIRERAIN.
+  const auto* splDef = reg.findSpell("m7c_game:fire_rain");
+  CHECK(splDef != nullptr);
+  if(splDef != nullptr)
+    CHECK(rules.spellTag(splDef->runtimeId) == "FIRERAIN");
+
+  // ModStateSymbolBridge works with zero GameScript/VM.
+  auto* bridge = rules.symbolBridge();
+  CHECK(bridge != nullptr);
+  if(bridge != nullptr) {
+    CHECK(bridge->getInt("XP_AMBIENT").value_or(0) == 50);
+    CHECK(bridge->setInt("BELIARWEAPON_EQUIPPED", 1));
+    CHECK(bridge->getInt("BELIARWEAPON_EQUIPPED").value_or(0) == 1);
+    CHECK(bridge->getText("m7c_game:print_teleporttoofaraway").value_or("") == "Too far away!");
+    }
+
+  // RpgHeroControls pure helpers
+  const auto pen = modkit::RpgHeroControls::computeBeliarPenalty(100, reg.rules());
+  CHECK(pen.nextHp == 80 && pen.lostHp == 20);
+  const auto loot1 = modkit::RpgHeroControls::selectEmptyLootKeys(10, reg.rules());
+  const auto loot3 = modkit::RpgHeroControls::selectEmptyLootKeys(95, reg.rules());
+  CHECK(loot1.messageKey == "PRINT_NOTHINGTOGET");
+  CHECK(loot3.messageKey == "PRINT_NOTHINGTOGET03");
+
+  // RpgTrophyRuntime talent matching
+  modkit::RpgTrophyRuntime::MatchContext tctx;
+  tctx.hasTalentIndex = [](size_t idx) { return idx == 3; };
+  tctx.intConstant    = [](std::string_view k) -> std::optional<int32_t> {
+    return (k == "TROPHY_FUR") ? std::optional<int32_t>(3) : std::nullopt;
+    };
+  tctx.randomDrawRoll = [](size_t drawIdx) -> std::optional<int32_t> {
+    return (drawIdx == 0) ? std::optional<int32_t>(4) : std::nullopt;
+    };
+  modkit::TrophyDef tUncond; tUncond.talent = "unconditional";
+  modkit::TrophyDef tNamed;  tNamed.talent  = "TROPHY_FUR";
+  modkit::TrophyDef tRand;   tRand.talent   = "random_0"; tRand.chanceThreshold = 5; tRand.chanceExact = false;
+  modkit::TrophyDef tRandNo; tRandNo.talent = "random_0"; tRandNo.chanceThreshold = 3; tRandNo.chanceExact = true;
+  CHECK(modkit::RpgTrophyRuntime::matchesTalent(tUncond, tctx));
+  CHECK(modkit::RpgTrophyRuntime::matchesTalent(tNamed, tctx));
+  CHECK(modkit::RpgTrophyRuntime::matchesTalent(tRand, tctx));
+  CHECK(!modkit::RpgTrophyRuntime::matchesTalent(tRandNo, tctx));
+  }
+
 // --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---
 void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot) {
   std::printf("[M5d B] Live Gothic II base_gothic story export + 0-C++-edit overlay + v59 save/load...\n");
@@ -1543,6 +1636,7 @@ int main(int argc, char** argv) {
       testPartA2ModHostStoryHooks(tmpRoot);
       testPartA3StandaloneSession(tmpRoot);
       testPartA4M7bModGameRulesFoundation(tmpRoot);
+      testPartA5M7cEffectsSpellsTrophiesParity(tmpRoot);
       }
     if(runPartB)
       testPartBLiveGothic2(g2Base, tmpRoot);

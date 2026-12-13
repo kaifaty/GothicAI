@@ -1,7 +1,5 @@
 #include "gamescript.h"
 
-#include "gamescript_inventorytransfer.h"
-
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
@@ -77,78 +75,40 @@ void GameScript::giveDeathTrophies(const std::shared_ptr<daedalus::INpc>& actor)
   const auto& catalog=*nativeDeathTrophies;
   const auto& talent=std::get<ScriptVars::Array<int32_t>>(*runtimeState.find("PLAYER_TALENT_TAKEANIMALTROPHY"));
 
-  auto toUpper = [](std::string_view s) {
-    std::string out;
-    out.reserve(s.size());
-    for(char c : s)
-      out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-    return out;
+  Npc* actorNpc = findNpc(actor);
+  Npc* selfNpc  = findNpc(self);
+  modkit::RpgTrophyRuntime::MatchContext trophyCtx;
+  trophyCtx.selfActor       = selfNpc;
+  trophyCtx.aivarSpeciesIdx = int32_t(species);
+  trophyCtx.aivarGivenIdx   = int32_t(given);
+  trophyCtx.intConstant     = [this](std::string_view k) { return intConstant(k); };
+  trophyCtx.symbolNpcId     = [this](std::string_view k) { return storyNpcId(k); };
+  trophyCtx.hasTalentIndex  = [&](size_t idx) { return idx < talent.values.size() && talent.values[idx] == yes; };
+  trophyCtx.randomDrawRoll  = [&](size_t drawIdx) -> std::optional<int32_t> {
+    if(drawIdx >= catalog.randomized.size())
+      return std::nullopt;
+    return std::get<ScriptVars::Array<int32_t>>(*runtimeState.find(catalog.randomized[drawIdx].result)).values[0];
     };
+  const auto trophyRng = [this](uint32_t bound, const Npc*) -> uint32_t {
+    return uint32_t(hlp_random(int32_t(bound)));
+    };
+  const auto trophyGrant = [this, &actor](Npc&, uint32_t itemRt, uint32_t amt) {
+    createinvitems(actor, int32_t(itemRt), int32_t(amt));
+    };
+
   auto canonicalTrophyKey = [](std::string_view id) {
     const std::string alias = modkit::ContentRegistry::canonicalAliasId(id);
     return alias.empty() ? std::string(id) : alias;
     };
   auto matchesDefTarget = [&](std::string_view targetStr) -> bool {
-    if(targetStr.starts_with("species:")) {
-      const std::string_view specSuffix = targetStr.substr(8);
-      const std::string upperSpec = toUpper(specSuffix);
-      std::optional<int32_t> speciesVal = intConstant(upperSpec);
-      if(!speciesVal.has_value() && !upperSpec.starts_with("ID_"))
-        speciesVal = intConstant("ID_" + upperSpec);
-      if(!speciesVal.has_value() && !upperSpec.empty() &&
-         std::all_of(upperSpec.begin(), upperSpec.end(), [](char c) { return c >= '0' && c <= '9'; }))
-        speciesVal = int32_t(std::atoi(upperSpec.c_str()));
-      if(!speciesVal.has_value())
-        return false;
-      const int32_t actorSpecies = actor ? actor->aivar[species] : 0;
-      const int32_t selfSpecies  = self  ? self->aivar[species]  : 0;
-      return actorSpecies == *speciesVal || selfSpecies == *speciesVal;
-      }
-    if(const auto npcRt = reg.runtimeIdOfNpc(targetStr)) {
-      const uint32_t actorId = uint32_t(hlp_getinstanceid(actor));
-      return actorId == *npcRt || (actor && actor->symbol_index() == *npcRt);
-      }
-    const size_t colon = targetStr.find(':');
-    const std::string_view sym = (colon != std::string_view::npos) ? targetStr.substr(colon + 1) : targetStr;
-    const auto symId = storyNpcId(toUpper(sym));
-    return symId.has_value() && uint32_t(hlp_getinstanceid(actor)) == *symId;
+    return actorNpc != nullptr && modkit::RpgTrophyRuntime::matchesTarget(*actorNpc, targetStr, reg, trophyCtx);
     };
   auto matchesDefTalent = [&](const modkit::TrophyDef& def) -> bool {
-    if(def.talent.empty() || def.talent == "unconditional")
-      return true;
-    if(def.talent.starts_with("random_")) {
-      const size_t drawIdx = size_t(std::atoi(def.talent.substr(7).c_str()));
-      if(drawIdx >= catalog.randomized.size())
-        return false;
-      const int32_t roll = std::get<ScriptVars::Array<int32_t>>(*runtimeState.find(catalog.randomized[drawIdx].result)).values[0];
-      if(def.chanceThreshold < 0)
-        return true;
-      return def.chanceExact ? (roll == def.chanceThreshold) : (roll <= def.chanceThreshold);
-      }
-    if(std::all_of(def.talent.begin(), def.talent.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-      const size_t idx = size_t(std::atoi(def.talent.c_str()));
-      return idx < talent.values.size() && talent.values[idx] == yes;
-      }
-    if(const auto talConst = intConstant(toUpper(def.talent))) {
-      const size_t idx = size_t(*talConst);
-      return idx < talent.values.size() && talent.values[idx] == yes;
-      }
-    return false;
+    return modkit::RpgTrophyRuntime::matchesTalent(def, trophyCtx);
     };
   auto grantDef = [&](const modkit::TrophyDef& def) {
-    for(const auto& g : def.grants) {
-      if(g.amount == 0 || g.chance <= 0.f)
-        continue;
-      if(g.chance < 1.f) {
-        const int32_t threshold = int32_t(g.chance * 1000.f);
-        if(hlp_random(1000) >= threshold)
-          continue;
-        }
-      const auto* itemArch = reg.findItem(g.itemId);
-      if(itemArch == nullptr || itemArch->disabled)
-        continue;
-      createinvitems(actor, int32_t(itemArch->runtimeId), int32_t(g.amount));
-      }
+    if(actorNpc != nullptr)
+      modkit::RpgTrophyRuntime::grantTrophy(*actorNpc, def, reg, trophyRng, trophyGrant);
     };
 
   const auto matches=[&](const Trophy& trophy) {
@@ -291,8 +251,8 @@ int32_t GameScript::giveInventoryItems(const std::shared_ptr<daedalus::INpc>& gi
   storyActorSlot("B_GIVEINVITEMS.TAKER")=taker;
   storyActorSlot("B_GIVEINVITEMS.GIVER")=giver;
   const auto held=std::dynamic_pointer_cast<daedalus::IItem>(storyActorSlot("ITEM"));
-  const auto transfer = InventoryTransfer::run(findNpc(giver),findNpc(taker),uint32_t(item),amount,
-                                              held ? std::string_view(held->name) : std::string_view{},inventoryTransferText);
+  const auto transfer = modkit::RpgInventoryTransfer::run(findNpc(giver),findNpc(taker),uint32_t(item),amount,
+                                                          held ? std::string_view(held->name) : std::string_view{},inventoryTransferText);
   if(transfer.itemChanged)
     storeItem(transfer.item);
   if(transfer.itemName)

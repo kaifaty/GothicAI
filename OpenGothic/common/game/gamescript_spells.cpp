@@ -370,16 +370,17 @@ void GameScript::registerStockStatuses(modkit::ContentRegistry& registry) const 
   const int32_t tFreeze   = std::max(1, globalIntSymbol("SPL_TIME_FREEZE").value_or(19)) * 1000;
   const int32_t tSleep    = std::max(1, globalIntSymbol("SPL_TIME_SLEEP").value_or(30)) * 1000;
   const int32_t tFear     = std::max(1, globalIntSymbol("SPL_TIME_FEAR").value_or(5)) * 1000;
-  const int32_t tInflate  = std::max(1, globalIntSymbol("SPL_TIME_INFLATE").value_or(10)) * 1000;
-  const int32_t tSwarm    = std::max(1, globalIntSymbol("SPL_TIME_SWARM").value_or(8)) * 1000;
-  const int32_t tSuck     = std::max(1, globalIntSymbol("SPL_TIME_SUCKENERGY").value_or(5)) * 1000;
+  const int32_t tInflate  = std::max(1, globalIntSymbol("SPL_TIME_INFLATE").value_or(19)) * 1000;
+  const int32_t tSwarm    = std::max(1, globalIntSymbol("SPL_TIME_SWARM").value_or(6)) * 1000;
+  const int32_t tTentacle = std::max(1, globalIntSymbol("SPL_TIME_GREENTENTACLE").value_or(20)) * 1000;
+  const int32_t tSuck     = std::max(1, globalIntSymbol("SPL_TIME_SUCKENERGY").value_or(9)) * 1000;
   const int32_t tWhirl    = std::max(1, globalIntSymbol("SPL_TIME_WHIRLWIND").value_or(10)) * 1000;
-  const int32_t dFreeze   = -std::max(1, globalIntSymbol("SPL_FREEZE_DAMAGE").value_or(10));
-  const int32_t dBurn     = -std::max(1, globalIntSymbol("SPL_FIRE_DAMAGE").value_or(10));
+  const int32_t dFreeze   = -std::max(1, globalIntSymbol("SPL_FREEZE_DAMAGE").value_or(2));
+  const int32_t dBurn     = -std::max(1, globalIntSymbol("SPL_MAGICBURN_DAMAGE_PER_SEC").value_or(1));
   const int32_t dInflate  = -std::max(1, globalIntSymbol("SPL_INFLATE_DAMAGE").value_or(5));
-  const int32_t dSwarm    = -std::max(1, globalIntSymbol("SPL_SWARM_DAMAGE").value_or(10));
-  const int32_t dSuck     = -std::max(1, globalIntSymbol("SPL_SUCKENERGY_DAMAGE").value_or(20));
-  const int32_t dWhirl    = -std::max(1, globalIntSymbol("SPL_WHIRLWIND_DAMAGE").value_or(5));
+  const int32_t dSwarm    = -std::max(1, globalIntSymbol("SPL_SWARM_DAMAGE").value_or(80));
+  const int32_t dSuck     = -std::max(1, globalIntSymbol("SPL_SUCKENERGY_DAMAGE").value_or(100));
+  const int32_t dWhirl    = -std::max(1, globalIntSymbol("SPL_WHIRLWIND_DAMAGE").value_or(1));
 
   reg("base_gothic:magic_freeze",       "Magic Freeze",   uint64_t(tFreeze),  1000, dFreeze,  0.f,   "freeze",    "ZS_MAGICFREEZE",  "spellFX_IceCube",            "MFX_ICECUBE_CAST", "magic");
   reg("base_gothic:magic_burn",         "Magic Burn",     5000,               1000, dBurn,    1.f,   "none",      "ZS_MAGICBURN",    "spellFX_Firestorm",          {},                 "fire");
@@ -387,7 +388,7 @@ void GameScript::registerStockStatuses(modkit::ContentRegistry& registry) const 
   reg("base_gothic:magic_sleep",        "Magic Sleep",    uint64_t(tSleep),   0,    0,        0.f,   "sleep",     "ZS_MAGICSLEEP",   "spellFX_Sleep",              "MFX_SLEEP_CAST",   "magic");
   reg("base_gothic:magic_inflate",      "Inflate",        uint64_t(tInflate), 1000, dInflate, 0.f,   "inflate",   "ZS_INFLATE",      "spellFX_Inflate",            {},                 "magic");
   reg("base_gothic:magic_swarm",        "Swarm",          uint64_t(tSwarm),   1000, dSwarm,   0.5f,  "root",      "ZS_SWARM",        "spellFX_Swarm",              {},                 "magic");
-  reg("base_gothic:magic_greententacle","Green Tentacle", 10000,              0,    0,        0.f,   "root",      "ZS_GREENTENTACLE","spellFX_Greententacle",      {},                 "magic");
+  reg("base_gothic:magic_greententacle","Green Tentacle", uint64_t(tTentacle),0,    0,        0.f,   "root",      "ZS_GREENTENTACLE","spellFX_Greententacle",      {},                 "magic");
   reg("base_gothic:magic_suckenergy",   "Suck Energy",    uint64_t(tSuck),    1000, dSuck,    0.f,   "root",      "ZS_SUCKENERGY",   "spellFX_SuckEnergy_BloodFly",{},                 "magic");
   reg("base_gothic:magic_whirlwind",    "Whirlwind",      uint64_t(tWhirl),   1000, dWhirl,   0.f,   "whirlwind", "ZS_WHIRLWIND",    "spellFX_Whirlwind",          {},                 "magic");
   reg("base_gothic:magic_shrink",       "Shrink",         60000,              0,    0,        0.7f,  "shrink",    "ZS_MAGICSHRINK",  "spellFX_Shrink",             {},                 "magic");

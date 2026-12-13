@@ -1347,31 +1347,138 @@ size_t RpgTradeInventory::populateTradeInventory(Npc& trader,
   return granted;
   }
 
-size_t RpgTrophyRuntime::applyDeathTrophies(Npc& victim,
-                                            const ContentRegistry& reg,
-                                            const RngFn& randFn) {
-  const auto* arch = reg.findNpcByRuntimeId(victim.instanceSymbol());
-  if(arch == nullptr)
-    return 0;
+bool RpgTrophyRuntime::matchesTarget(Npc& victim,
+                                     std::string_view targetStr,
+                                     const ContentRegistry& reg,
+                                     const MatchContext& ctx) {
+  auto toUpper = [](std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for(char c : s)
+      out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    return out;
+    };
+
+  if(targetStr.starts_with("species:")) {
+    const std::string_view specSuffix = targetStr.substr(8);
+    const std::string upperSpec = toUpper(specSuffix);
+    std::optional<int32_t> speciesVal;
+    if(ctx.intConstant) {
+      speciesVal = ctx.intConstant(upperSpec);
+      if(!speciesVal.has_value() && !upperSpec.starts_with("ID_"))
+        speciesVal = ctx.intConstant("ID_" + upperSpec);
+      }
+    if(!speciesVal.has_value() && !upperSpec.empty() &&
+       std::all_of(upperSpec.begin(), upperSpec.end(), [](char c) { return c >= '0' && c <= '9'; }))
+      speciesVal = int32_t(std::atoi(upperSpec.c_str()));
+    if(!speciesVal.has_value())
+      return false;
+    const size_t idx = size_t(std::max<int32_t>(0, ctx.aivarSpeciesIdx));
+    if(idx >= std::size(victim.handle().aivar))
+      return false;
+    const int32_t actorSpecies = victim.handle().aivar[idx];
+    const int32_t selfSpecies  = ctx.selfActor ? ctx.selfActor->handle().aivar[idx] : 0;
+    return actorSpecies == *speciesVal || selfSpecies == *speciesVal;
+    }
+
+  const uint32_t victimSym = uint32_t(victim.instanceSymbol());
+  if(const auto npcRt = reg.runtimeIdOfNpc(targetStr))
+    return victimSym == *npcRt;
+  if(ctx.symbolNpcId) {
+    const size_t colon = targetStr.find(':');
+    const std::string_view sym = (colon != std::string_view::npos) ? targetStr.substr(colon + 1) : targetStr;
+    if(const auto symId = ctx.symbolNpcId(toUpper(sym)))
+      return victimSym == *symId;
+    }
+  return false;
+  }
+
+bool RpgTrophyRuntime::matchesTalent(const TrophyDef& def, const MatchContext& ctx) {
+  if(def.talent.empty() || def.talent == "unconditional")
+    return true;
+  if(def.talent.starts_with("random_")) {
+    const size_t drawIdx = size_t(std::atoi(def.talent.substr(7).c_str()));
+    if(!ctx.randomDrawRoll)
+      return false;
+    const auto roll = ctx.randomDrawRoll(drawIdx);
+    if(!roll.has_value())
+      return false;
+    if(def.chanceThreshold < 0)
+      return true;
+    return def.chanceExact ? (*roll == def.chanceThreshold) : (*roll <= def.chanceThreshold);
+    }
+  if(!ctx.hasTalentIndex)
+    return false;
+  if(std::all_of(def.talent.begin(), def.talent.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    return ctx.hasTalentIndex(size_t(std::atoi(def.talent.c_str())));
+  if(ctx.intConstant) {
+    std::string upper;
+    upper.reserve(def.talent.size());
+    for(char c : def.talent)
+      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(const auto talConst = ctx.intConstant(upper); talConst.has_value() && *talConst >= 0)
+      return ctx.hasTalentIndex(size_t(*talConst));
+    }
+  return false;
+  }
+
+size_t RpgTrophyRuntime::grantTrophy(Npc& victim,
+                                     const TrophyDef& def,
+                                     const ContentRegistry& reg,
+                                     const RngFn& randFn,
+                                     const GrantItemFn& grantFn) {
   size_t granted = 0;
-  for(const auto* tr : reg.trophiesForTarget(arch->id)) {
-    if(tr == nullptr || tr->disabled)
+  for(const auto& g : def.grants) {
+    if(g.amount == 0 || g.chance <= 0.f)
       continue;
-    for(const auto& g : tr->grants) {
-      if(g.amount == 0 || g.chance <= 0.f)
+    if(g.chance < 1.f) {
+      const uint32_t roll = randFn ? randFn(1000u, &victim) : 0u;
+      if(float(roll) >= g.chance * 1000.f)
         continue;
-      if(g.chance < 1.f) {
-        const uint32_t roll = randFn ? randFn(1000u, &victim) : 0u;
-        if(float(roll) >= g.chance * 1000.f)
-          continue;
-        }
-      const auto* item = reg.findItem(g.itemId);
-      if(item == nullptr || item->disabled)
-        continue;
-      if(victim.addItem(item->runtimeId, g.amount) != nullptr)
-        granted += g.amount;
+      }
+    const auto* item = reg.findItem(g.itemId);
+    if(item == nullptr || item->disabled)
+      continue;
+    if(grantFn) {
+      grantFn(victim, item->runtimeId, g.amount);
+      granted += g.amount;
+      } else if(victim.addItem(item->runtimeId, g.amount) != nullptr) {
+      granted += g.amount;
       }
     }
+  return granted;
+  }
+
+size_t RpgTrophyRuntime::applyDeathTrophies(Npc& victim,
+                                            const ContentRegistry& reg,
+                                            const RngFn& randFn,
+                                            const MatchContext& ctx) {
+  const size_t givenIdx = size_t(std::max<int32_t>(0, ctx.aivarGivenIdx));
+  if(givenIdx < std::size(victim.handle().aivar) && victim.handle().aivar[givenIdx] != 0)
+    return 0;
+
+  size_t granted = 0;
+  const auto* arch = reg.findNpcByRuntimeId(victim.instanceSymbol());
+  if(arch != nullptr) {
+    for(const auto* tr : reg.trophiesForTarget(arch->id)) {
+      if(tr == nullptr || tr->disabled)
+        continue;
+      if(!matchesTalent(*tr, ctx))
+        continue;
+      granted += grantTrophy(victim, *tr, reg, randFn);
+      }
+    }
+  for(const auto& [id, def] : reg.trophies()) {
+    (void)id;
+    if(def.disabled || !def.target.starts_with("species:"))
+      continue;
+    if(!matchesTarget(victim, def.target, reg, ctx) || !matchesTalent(def, ctx))
+      continue;
+    granted += grantTrophy(victim, def, reg, randFn);
+    }
+
+  if(givenIdx < std::size(victim.handle().aivar))
+    victim.handle().aivar[givenIdx] = 1;
   return granted;
   }
 
