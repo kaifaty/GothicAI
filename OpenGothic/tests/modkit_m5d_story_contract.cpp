@@ -805,12 +805,12 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
     CHECK(rules->messageByName("HELLO.WAV") == "Welcome to the valley!");
     CHECK(rules->messageFromSvm("GREETING", 1) == "Good day!");
 
-    // Standalone declarative IStoryScriptHost adapter (while GameRules::storyHost() stays nullptr for ModBridge)
-    CHECK(rules->storyHost() == nullptr);
+    // Phase M7b: ModGameRules overrides GameRules::storyHost() directly for declarative/standalone games.
     auto* modRules = dynamic_cast<modkit::ModGameRules*>(rules);
     CHECK(modRules != nullptr);
-    auto* sh = modRules ? modRules->declarativeStoryHost() : nullptr;
+    auto* sh = rules->storyHost();
     CHECK(sh != nullptr);
+    CHECK(sh == (modRules ? modRules->declarativeStoryHost() : nullptr));
     if(sh != nullptr) {
       CHECK(sh->globalIntSymbol("KAPITEL") == std::optional<int32_t>(1));
       CHECK(sh->stringSymbol("HELLO.WAV", "") == "Welcome to the valley!");
@@ -897,6 +897,163 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
         }
       }
     }
+  }
+
+// --- Part A.4: Phase M7b ModGameRules foundation (NpcArchetypeDef, 25 perceptions, 4 focus, RpgWorldStartup, saveRulesState) ---
+void testPartA4M7bModGameRulesFoundation(const fs::path& tmpRoot) {
+  std::printf("[M7b A.4] ModGameRules foundation (NpcArchetypeDef, perceptions/focus, RpgWorldStartup, saveRulesState)...\n");
+  const fs::path dir = tmpRoot / "m7b_foundation_game";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "data");
+
+  writeTextFile(dir / "mod.json", R"JSON({
+    "id": "m7b_game",
+    "version": "1.0.0",
+    "kind": "game",
+    "sdk_api": "^3.0",
+    "game": {
+      "title": "M7b Foundation",
+      "entry_world": "meadow.zen",
+      "start_waypoint": "START",
+      "player_archetype": "m7b_game:hero"
+    },
+    "data": ["data/rules.json", "data/factions.json", "data/npcs.json", "data/worlds.json", "data/strings.json"]
+  })JSON");
+  writeTextFile(dir / "data" / "rules.json", R"JSON({
+    "rules": {
+      "id": "m7b_game:rules",
+      "perception_ranges": { "assessdamage": 9999, "drawweapon": 500, "assessfightsound": 3000 },
+      "focus_normal": { "npc_longrange": 1234.0, "npc_range2": 777.0, "item_range2": 333.0, "mob_range2": 444.0 },
+      "focus_melee":  { "npc_longrange": 1111.0, "npc_range2": 666.0 },
+      "npc_dam_dive_time": 120,
+      "view_time_per_char": 500,
+      "whirlwind_duration": 8500,
+      "story_npc_types": [0, 2, 3],
+      "picklock_sounds": { "move": "LOCK_M", "success": "LOCK_S", "broken": "LOCK_B", "unlock": "LOCK_U" }
+    }
+  })JSON");
+  writeTextFile(dir / "data" / "factions.json", R"JSON({
+    "guild_config": { "guild_count": 32, "table_size": 32, "human_separator": 16, "default_attitude": "neutral" },
+    "guilds": [
+      { "id": 1,  "symbol": "GIL_PAL",  "display_name": "Paladin Order", "traits": ["human"] },
+      { "id": 9,  "symbol": "GIL_BDT",  "display_name": "Bandits",       "traits": ["human"] },
+      { "id": 18, "symbol": "GIL_WOLF", "display_name": "Wolf Pack",     "traits": ["monster"] }
+    ]
+  })JSON");
+  writeTextFile(dir / "data" / "npcs.json", R"JSON({
+    "npcs": [
+      { "id": "m7b_game:hero", "name": "Hero", "guild": 1, "level": 1 },
+      {
+        "id": "m7b_game:paladin_guard",
+        "name": "Paladin Guard",
+        "guild": 1,
+        "level": 12,
+        "npc_id": 777,
+        "npc_type": 2,
+        "flags": 1,
+        "voice": 9,
+        "senses": 7,
+        "senses_range": 2500,
+        "hitchance": { "1h": 65, "2h": 35, "bow": 15, "cbow": 10 },
+        "talents": { "1": 1 },
+        "aivar": { "15": 1, "42": 99 },
+        "protections": { "barrier": 5, "blunt": 20, "edge": 30, "fire": 10, "fly": 7, "magic": 15, "point": 25, "fall": 3 },
+        "visual": { "body_mesh": "HUM_BODY_NAKED0", "body_tex": 2, "head_mesh": "HUM_HEAD_PONY", "head_tex": 4, "teeth_tex": 1, "fatness": 0.5, "scale": [1.05, 1.05, 1.05] }
+      }
+    ]
+  })JSON");
+  writeTextFile(dir / "data" / "worlds.json", R"JSON({
+    "worlds": [{
+      "id": "m7b_game:meadow",
+      "world_file": "meadow.zen",
+      "initial_time": { "day": 0, "hour": 14, "minute": 30 },
+      "initial_dead_npcs": ["m7b_game:paladin_guard"],
+      "mob_routines": [{ "hour": 20, "minute": 0, "name": "CAMPFIRE", "state": 1 }],
+      "room_guilds": [{ "label": "BARRACKS", "guild": 1 }]
+    }]
+  })JSON");
+  writeTextFile(dir / "data" / "strings.json", R"JSON({
+    "strings": [
+      { "id": "m7b_game:hello_m7b", "category": "ou", "audio": "HELLO_CUSTOM.WAV", "text": { "default": "Greetings!" } }
+    ]
+  })JSON");
+
+  modkit::ContentRegistry reg;
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  CHECK(host.loadStandaloneGame(dir, {}, reg, warnings, err));
+  CHECK(err.empty());
+
+  modkit::ModGameRules rules(modkit::ModGameRules::Config{"m7b_game", "m7b_game:hero", 12345u, {}, {}});
+  rules.setContentRegistry(&reg);
+
+  // Perception ranges & focus presets & scalars
+  CHECK(rules.percRanges().at(PERC_ASSESSDAMAGE, 0) == 9999);
+  CHECK(rules.percRanges().at(PERC_DRAWWEAPON, 0) == 500);
+  CHECK(rules.percRanges().at(PERC_ASSESSFIGHTSOUND, 0) == 3000);
+  CHECK(std::abs(rules.focusNorm().npc_longrange - 1234.f) < 0.01f);
+  CHECK(std::abs(rules.focusNorm().npc_range2 - 777.f) < 0.01f);
+  CHECK(std::abs(rules.focusMelee().npc_range2 - 666.f) < 0.01f);
+  CHECK(rules.npcDamDiveTime() == 120);
+  CHECK(rules.whirlwindDuration() == 8500);
+  CHECK((rules.storyNpcTypes() == std::array<int32_t, 3>{0, 2, 3}));
+  CHECK(rules.guildName(1) == "Paladin Order");
+  CHECK(rules.isBanditGuild(9));
+  CHECK(rules.isGuildWolf(18));
+  CHECK(rules.resolveOutputAudioCue("m7b_game:hello_m7b") == "HELLO_CUSTOM.WAV");
+
+  // NpcArchetypeDef materialization via npcRecord()
+  const auto guardRt = reg.runtimeIdOfNpc("m7b_game:paladin_guard");
+  CHECK(guardRt.has_value());
+  if(guardRt) {
+    auto rec = rules.npcRecord(*guardRt);
+    CHECK(rec != nullptr);
+    if(rec) {
+      CHECK(rec->id == 777);
+      CHECK(int32_t(rec->type) == 2);
+      CHECK(int32_t(rec->flags) == 1);
+      CHECK(rec->voice == 9);
+      CHECK(rec->senses == 7);
+      CHECK(rec->senses_range == 2500);
+      CHECK(rec->hitchance[1] == 65 && rec->hitchance[2] == 35 && rec->hitchance[3] == 15 && rec->hitchance[4] == 10);
+      CHECK(rec->aivar[15] == 1 && rec->aivar[42] == 99);
+      CHECK(rec->protection[PROT_BARRIER] == 5 && rec->protection[PROT_FLY] == 7 && rec->protection[PROT_EDGE] == 30);
+      }
+    }
+
+  // WorldDef parsed startup metadata
+  const auto* wdef = reg.findWorldByFile("meadow.zen");
+  CHECK(wdef != nullptr);
+  if(wdef) {
+    CHECK(wdef->initialTime.has_value() && wdef->initialTime->hour == 14 && wdef->initialTime->minute == 30);
+    CHECK(wdef->initialDeadNpcs.size() == 1 && wdef->initialDeadNpcs[0] == "m7b_game:paladin_guard");
+    CHECK(wdef->mobRoutines.size() == 1 && wdef->mobRoutines[0].name == "CAMPFIRE");
+    CHECK(wdef->roomGuilds.size() == 1 && wdef->roomGuilds[0].label == "BARRACKS");
+    }
+
+  // saveRulesState / loadRulesState round-trip (knownDialogs, PerDist, attitudes)
+  rules.markKnownDialog("m7b_game:intro_dlg");
+  CHECK(rules.hasKnownDialog("m7b_game:intro_dlg"));
+  std::vector<uint8_t> buf;
+  {
+    Tempest::MemWriter w(buf);
+    Serialize fout(w);
+    fout.setEntry("game/mod-rules-state");
+    rules.saveRulesState(fout);
+  }
+  modkit::ModGameRules loaded(modkit::ModGameRules::Config{"m7b_game", "m7b_game:hero", 12345u, {}, {}});
+  loaded.setContentRegistry(&reg);
+  CHECK(!loaded.hasKnownDialog("m7b_game:intro_dlg"));
+  {
+    Tempest::MemReader r(buf.data(), buf.size());
+    Serialize fin(r);
+    CHECK(fin.setEntry("game/mod-rules-state"));
+    loaded.loadRulesState(fin);
+  }
+  CHECK(loaded.hasKnownDialog("m7b_game:intro_dlg"));
+  CHECK(loaded.percRanges().at(PERC_ASSESSDAMAGE, 0) == 9999);
+  CHECK(loaded.percRanges().at(PERC_DRAWWEAPON, 0) == 500);
   }
 
 // --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---
@@ -1375,6 +1532,7 @@ int main(int argc, char** argv) {
       testPartA1SchemasAndRuntime();
       testPartA2ModHostStoryHooks(tmpRoot);
       testPartA3StandaloneSession(tmpRoot);
+      testPartA4M7bModGameRulesFoundation(tmpRoot);
       }
     if(runPartB)
       testPartBLiveGothic2(g2Base, tmpRoot);

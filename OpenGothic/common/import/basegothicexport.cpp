@@ -259,26 +259,154 @@ void writeSimpleStubs(const fs::path& dataDir) {
     doc.AddMember("mobs", Json(rapidjson::kArrayType), a);
     writeJsonCompact(dataDir / "mobs.json", doc);
   }
-  {
-    rapidjson::Document doc(rapidjson::kObjectType);
-    auto& a = doc.GetAllocator();
-    Json worlds(rapidjson::kArrayType);
-    struct StockWorld { const char* id; const char* zen; const char* dir; };
-    for(const StockWorld& w : {
-          StockWorld{"base_gothic:newworld",     "NEWWORLD.ZEN",     "worlds/NEWWORLD"},
-          StockWorld{"base_gothic:oldworld",     "OLDWORLD.ZEN",     "worlds/OLDWORLD"},
-          StockWorld{"base_gothic:addonworld",   "ADDONWORLD.ZEN",   "worlds/ADDONWORLD"},
-          StockWorld{"base_gothic:dragonisland", "DRAGONISLAND.ZEN", "worlds/DRAGONISLAND"}
-        }) {
-      Json wObj(rapidjson::kObjectType);
-      addStr(wObj, "id", w.id, a);
-      addStr(wObj, "world_file", w.zen, a);
-      addStr(wObj, "content_dir", w.dir, a);
-      worlds.PushBack(std::move(wObj), a);
-      }
-    doc.AddMember("worlds", std::move(worlds), a);
-    writeJsonCompact(dataDir / "worlds.json", doc);
   }
+
+void exportWorlds(const fs::path& out, const StockContext& ctx) {
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& a = doc.GetAllocator();
+  Json worlds(rapidjson::kArrayType);
+
+  struct WorldMeta {
+    const char* id;
+    const char* zen;
+    const char* dir;
+    const char* startupSym;
+    std::vector<const char*> roomRegions;
+    };
+  const std::vector<WorldMeta> stockWorlds = {
+    {"base_gothic:newworld",     "NEWWORLD.ZEN",     "worlds/NEWWORLD",     "STARTUP_NEWWORLD",
+     {"INIT_SUB_NEWWORLD_PART_CITY_01", "INIT_SUB_NEWWORLD_PART_FARM_01",
+      "INIT_SUB_NEWWORLD_PART_MONASTERY_01", "INIT_SUB_NEWWORLD_PART_GREATPEASANT_01"}},
+    {"base_gothic:oldworld",     "OLDWORLD.ZEN",     "worlds/OLDWORLD",     "STARTUP_OLDWORLD",
+     {"INIT_SUB_OLDCAMP", "INIT_SUB_SURFACE"}},
+    {"base_gothic:addonworld",   "ADDONWORLD.ZEN",   "worlds/ADDONWORLD",   "STARTUP_ADDONWORLD",
+     {"INIT_SUB_ADDON_PART_BANDITSCAMP_01"}},
+    {"base_gothic:dragonisland", "DRAGONISLAND.ZEN", "worlds/DRAGONISLAND", "STARTUP_DRAGONISLAND",
+     {}},
+    };
+
+  rapidjson::Document pDoc;
+  bool hasPlacement = false;
+  const fs::path placementPath = out / "definitions" / ctx.sha / "placement.json";
+  if(!ctx.sha.empty() && fs::is_regular_file(placementPath)) {
+    try { pDoc = DefinitionJson::read(placementPath); hasPlacement = true; } catch(...) {}
+    }
+
+  rapidjson::Document nwpDoc;
+  bool hasNwp = false;
+  const fs::path nwpPath = out / "definitions" / ctx.sha / "native-world-placement.json";
+  if(!ctx.sha.empty() && fs::is_regular_file(nwpPath)) {
+    try { nwpDoc = DefinitionJson::read(nwpPath); hasNwp = true; } catch(...) {}
+    }
+
+  for(const auto& w : stockWorlds) {
+    Json wObj(rapidjson::kObjectType);
+    addStr(wObj, "id", w.id, a);
+    addStr(wObj, "world_file", w.zen, a);
+    addStr(wObj, "content_dir", w.dir, a);
+
+    // Extract WLD_SETTIME and B_KILLNPC from placement.json startup steps
+    if(hasPlacement && pDoc.HasMember("records") && pDoc["records"].IsArray()) {
+      std::vector<std::string> deadNpcs;
+      bool hasInitTime = false;
+      int32_t initH = 8, initM = 0;
+      for(const auto& rec : pDoc["records"].GetArray()) {
+        if(!rec.IsObject() || !rec.HasMember("symbol") || !rec["symbol"].IsString() ||
+           !rec.HasMember("steps") || !rec["steps"].IsArray())
+          continue;
+        const std::string_view recSym = rec["symbol"].GetString();
+        if(recSym != w.startupSym && !(std::string_view(w.startupSym) == "STARTUP_NEWWORLD" && recSym == "STARTUP_GLOBAL"))
+          continue;
+        for(const auto& st : rec["steps"].GetArray()) {
+          if(!st.IsObject() || !st.HasMember("function") || !st["function"].IsString() ||
+             !st.HasMember("arguments") || !st["arguments"].IsArray())
+            continue;
+          const std::string_view fn = st["function"].GetString();
+          const auto& args = st["arguments"];
+          if(fn == "WLD_SETTIME" && args.Size() == 2 &&
+             args[0].IsObject() && args[0].HasMember("value") && args[0]["value"].IsInt() &&
+             args[1].IsObject() && args[1].HasMember("value") && args[1]["value"].IsInt()) {
+            initH = args[0]["value"].GetInt();
+            initM = args[1]["value"].GetInt();
+            hasInitTime = true;
+            } else if(fn == "B_KILLNPC" && args.Size() >= 1 &&
+                      args[0].IsObject() && args[0].HasMember("type") && args[0]["type"] == "symbol" &&
+                      args[0].HasMember("value") && args[0]["value"].IsString()) {
+            const std::string cid = canonicalNpcOf(ctx, args[0]["value"].GetString());
+            if(ctx.exportedNpcs.contains(cid))
+              deadNpcs.push_back(cid);
+            }
+          }
+        }
+      if(hasInitTime) {
+        Json tod(rapidjson::kObjectType);
+        tod.AddMember("day", 0, a);
+        tod.AddMember("hour", initH, a);
+        tod.AddMember("minute", initM, a);
+        wObj.AddMember("initial_time", std::move(tod), a);
+        }
+      if(!deadNpcs.empty()) {
+        Json dnArr(rapidjson::kArrayType);
+        for(const auto& dn : deadNpcs)
+          addStrRaw(dnArr, dn, a);
+        wObj.AddMember("initial_dead_npcs", std::move(dnArr), a);
+        }
+      }
+
+    // Extract room_guilds and mob_routines from native-world-placement.json
+    if(hasNwp && nwpDoc.HasMember("rooms") && nwpDoc["rooms"].IsObject() && !w.roomRegions.empty()) {
+      const auto& regions = nwpDoc["rooms"];
+      Json mrArr(rapidjson::kArrayType);
+      Json rgArr(rapidjson::kArrayType);
+      for(const char* rName : w.roomRegions) {
+        auto rIt = regions.FindMember(rName);
+        if(rIt == regions.MemberEnd() || !rIt->value.IsObject())
+          continue;
+        if(auto mIt = rIt->value.FindMember("mobs"); mIt != rIt->value.MemberEnd() && mIt->value.IsArray()) {
+          for(const auto& mob : mIt->value.GetArray()) {
+            if(!mob.IsObject()) continue;
+            Json mr(rapidjson::kObjectType);
+            mr.AddMember("hour",   mob.HasMember("hour")   && mob["hour"].IsInt()   ? mob["hour"].GetInt()   : 0, a);
+            mr.AddMember("minute", mob.HasMember("minute") && mob["minute"].IsInt() ? mob["minute"].GetInt() : 0, a);
+            addStr(mr, "name", mob.HasMember("name") && mob["name"].IsString() ? DefinitionJson::bytes(mob["name"]) : std::string{}, a);
+            mr.AddMember("state",  mob.HasMember("state")  && mob["state"].IsInt()  ? mob["state"].GetInt()  : 0, a);
+            mrArr.PushBack(std::move(mr), a);
+            }
+          }
+        if(auto rmIt = rIt->value.FindMember("rooms"); rmIt != rIt->value.MemberEnd() && rmIt->value.IsArray()) {
+          for(const auto& rm : rmIt->value.GetArray()) {
+            if(!rm.IsObject()) continue;
+            Json rg(rapidjson::kObjectType);
+            if(rm.HasMember("flag") && rm["flag"].IsString() && rm.HasMember("equal") && rm["equal"].IsObject() &&
+               rm.HasMember("otherwise") && rm["otherwise"].IsObject()) {
+              const auto& eq = rm["equal"];
+              const auto& ow = rm["otherwise"];
+              addStr(rg, "label", eq.HasMember("label") && eq["label"].IsString() ? DefinitionJson::bytes(eq["label"]) : std::string{}, a);
+              rg.AddMember("guild", eq.HasMember("guild") && eq["guild"].IsInt() ? eq["guild"].GetInt() : 0, a);
+              addStr(rg, "condition_flag", rm["flag"].GetString(), a);
+              rg.AddMember("expected_value", rm.HasMember("expected") && rm["expected"].IsInt() ? rm["expected"].GetInt() : 0, a);
+              addStr(rg, "otherwise_label", ow.HasMember("label") && ow["label"].IsString() ? DefinitionJson::bytes(ow["label"]) : std::string{}, a);
+              rg.AddMember("otherwise_guild", ow.HasMember("guild") && ow["guild"].IsInt() ? ow["guild"].GetInt() : 0, a);
+              } else if(rm.HasMember("label") && rm["label"].IsString()) {
+              addStr(rg, "label", DefinitionJson::bytes(rm["label"]), a);
+              rg.AddMember("guild", rm.HasMember("guild") && rm["guild"].IsInt() ? rm["guild"].GetInt() : 0, a);
+              } else {
+              continue;
+              }
+            rgArr.PushBack(std::move(rg), a);
+            }
+          }
+        }
+      if(!mrArr.Empty())
+        wObj.AddMember("mob_routines", std::move(mrArr), a);
+      if(!rgArr.Empty())
+        wObj.AddMember("room_guilds", std::move(rgArr), a);
+      }
+
+    worlds.PushBack(std::move(wObj), a);
+    }
+  doc.AddMember("worlds", std::move(worlds), a);
+  writeJsonCompact(out / "data" / "worlds.json", doc);
   }
 
 void exportNpcs(const fs::path& out, StockContext& ctx) {
@@ -302,6 +430,20 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       ctx.exportedNpcs.insert(cid);
 
       std::string displayName = symName;
+      std::string skeleton;
+      std::string bodyMesh, headMesh;
+      int32_t bodyTex = 0, bodyTexColor = 0, headTex = 0, teethTex = 0;
+      float fatness = 0.f;
+      std::array<float, 3> scale{1.f, 1.f, 1.f};
+      bool hasVisual = false, hasScale = false;
+      std::vector<std::string> overlays;
+      int32_t npcId = 0, npcType = 0, flags = 0, voice = 0, senses = 0, sensesRange = 0;
+      bool hasSenses = false;
+      std::array<int32_t, 4> hitChance{0, 0, 0, 0};
+      bool hasHitChance = false;
+      std::map<int32_t, int32_t> talents;
+      std::map<int32_t, int32_t> aivar;
+      std::string dailyRoutine, startAiState;
       uint32_t guild = 1;
       int32_t level = 1;
       int32_t fightTactic = 0;
@@ -317,13 +459,37 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
         for(const auto& step : it->second.steps) {
           if(const auto* f = std::get_if<NpcDefinitions::Field>(&step)) {
             if(f->binding == "C_NPC.NAME" && f->value.kind == NpcDefinitions::Value::Kind::String && !f->value.text.empty())
-              displayName = f->value.text;
+              displayName = ctx.profile ? GothicText::fromLegacy(ctx.profile->textEncoding, f->value.text) : f->value.text;
+            else if(f->binding == "C_NPC.ID" && f->value.kind == NpcDefinitions::Value::Kind::Int)
+              npcId = f->value.integer;
+            else if(f->binding == "C_NPC.NPCTYPE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
+              npcType = f->value.integer;
+            else if(f->binding == "C_NPC.FLAGS" && f->value.kind == NpcDefinitions::Value::Kind::Int)
+              flags = f->value.integer;
+            else if(f->binding == "C_NPC.VOICE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
+              voice = f->value.integer;
+            else if(f->binding == "C_NPC.SENSES" && f->value.kind == NpcDefinitions::Value::Kind::Int) {
+              senses = f->value.integer;
+              hasSenses = true;
+              }
+            else if(f->binding == "C_NPC.SENSES_RANGE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
+              sensesRange = f->value.integer;
             else if(f->binding == "C_NPC.GUILD" && f->value.kind == NpcDefinitions::Value::Kind::Int && f->value.integer >= 0)
               guild = uint32_t(f->value.integer);
             else if(f->binding == "C_NPC.LEVEL" && f->value.kind == NpcDefinitions::Value::Kind::Int)
               level = std::max(1, f->value.integer);
             else if(f->binding == "C_NPC.FIGHT_TACTIC" && f->value.kind == NpcDefinitions::Value::Kind::Int)
               fightTactic = f->value.integer;
+            else if(f->binding == "C_NPC.HITCHANCE" && f->value.kind == NpcDefinitions::Value::Kind::Int && f->index >= 1 && f->index <= 4) {
+              hitChance[size_t(f->index - 1)] = f->value.integer;
+              hasHitChance = true;
+              }
+            else if(f->binding == "C_NPC.AIVAR" && f->value.kind == NpcDefinitions::Value::Kind::Int && f->value.integer != 0)
+              aivar[int32_t(f->index)] = f->value.integer;
+            else if(f->binding == "C_NPC.DAILY_ROUTINE" && (f->value.kind == NpcDefinitions::Value::Kind::Symbol || f->value.kind == NpcDefinitions::Value::Kind::String))
+              dailyRoutine = f->value.text;
+            else if(f->binding == "C_NPC.START_AISTATE" && (f->value.kind == NpcDefinitions::Value::Kind::Symbol || f->value.kind == NpcDefinitions::Value::Kind::String))
+              startAiState = f->value.text;
             else if(f->binding == "C_NPC.ATTRIBUTE" && f->value.kind == NpcDefinitions::Value::Kind::Int) {
               if(f->index == 0) attrs["hp"] = f->value.integer;
               else if(f->index == 1) attrs["hp_max"] = f->value.integer;
@@ -345,7 +511,41 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
                 (call->args[0].kind == NpcDefinitions::Value::Kind::Self ||
                  (call->args[0].kind == NpcDefinitions::Value::Kind::Symbol &&
                   upperAscii(call->args[0].text) == symUpper));
-            if(isTargetSelf && call->function == "EQUIPITEM" && call->args.size() >= 2 &&
+            auto numFloat = [](const NpcDefinitions::Value& v) -> float {
+              return v.kind == NpcDefinitions::Value::Kind::Float ? v.real : float(v.integer);
+              };
+            if(isTargetSelf && call->function == "MDL_SETVISUAL" && call->args.size() >= 2 &&
+               call->args[1].kind == NpcDefinitions::Value::Kind::String) {
+              skeleton = call->args[1].text;
+              } else if(isTargetSelf && call->function == "MDL_SETVISUALBODY" && call->args.size() >= 7) {
+              hasVisual    = true;
+              bodyMesh     = call->args[1].text;
+              bodyTex      = call->args[2].integer;
+              bodyTexColor = call->args[3].integer;
+              headMesh     = call->args[4].text;
+              headTex      = call->args[5].integer;
+              teethTex     = call->args[6].integer;
+              if(call->args.size() >= 8 && call->args[7].kind == NpcDefinitions::Value::Kind::Symbol) {
+                const std::string armorCid = canonicalItemOf(ctx, call->args[7].text);
+                if(ctx.exportedItems.contains(armorCid))
+                  equipment.push_back(armorCid);
+                }
+              } else if(isTargetSelf && call->function == "MDL_SETMODELSCALE" && call->args.size() >= 4) {
+              hasVisual = true;
+              hasScale  = true;
+              scale     = {numFloat(call->args[1]), numFloat(call->args[2]), numFloat(call->args[3])};
+              } else if(isTargetSelf && call->function == "MDL_SETMODELFATNESS" && call->args.size() >= 2) {
+              hasVisual = true;
+              fatness   = numFloat(call->args[1]);
+              } else if(isTargetSelf && call->function == "MDL_APPLYOVERLAYMDS" && call->args.size() >= 2 &&
+                        call->args[1].kind == NpcDefinitions::Value::Kind::String && !call->args[1].text.empty()) {
+              hasVisual = true;
+              overlays.push_back(call->args[1].text);
+              } else if(isTargetSelf && call->function == "NPC_SETTALENTSKILL" && call->args.size() >= 3 &&
+                        call->args[1].kind == NpcDefinitions::Value::Kind::Int &&
+                        call->args[2].kind == NpcDefinitions::Value::Kind::Int) {
+              talents[call->args[1].integer] = call->args[2].integer;
+              } else if(isTargetSelf && call->function == "EQUIPITEM" && call->args.size() >= 2 &&
                call->args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
               const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
               if(ctx.exportedItems.contains(itemCid))
@@ -371,10 +571,64 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       addStr(obj, "id", cid, a);
       obj.AddMember("runtime_id", symId, a);
       addStr(obj, "name", displayName, a);
+      if(!skeleton.empty())
+        addStr(obj, "skeleton", skeleton, a);
+      if(hasVisual) {
+        Json vObj(rapidjson::kObjectType);
+        if(!bodyMesh.empty()) addStr(vObj, "body_mesh", bodyMesh, a);
+        vObj.AddMember("body_tex", bodyTex, a);
+        vObj.AddMember("body_tex_color", bodyTexColor, a);
+        if(!headMesh.empty()) addStr(vObj, "head_mesh", headMesh, a);
+        vObj.AddMember("head_tex", headTex, a);
+        vObj.AddMember("teeth_tex", teethTex, a);
+        if(fatness != 0.f) vObj.AddMember("fatness", double(fatness), a);
+        if(hasScale) {
+          Json scArr(rapidjson::kArrayType);
+          scArr.PushBack(double(scale[0]), a);
+          scArr.PushBack(double(scale[1]), a);
+          scArr.PushBack(double(scale[2]), a);
+          vObj.AddMember("scale", std::move(scArr), a);
+          }
+        if(!overlays.empty()) {
+          Json ovArr(rapidjson::kArrayType);
+          for(const auto& ov : overlays)
+            addStrRaw(ovArr, ov, a);
+          vObj.AddMember("overlays", std::move(ovArr), a);
+          }
+        obj.AddMember("visual", std::move(vObj), a);
+        }
+      if(npcId != 0)       obj.AddMember("npc_id", npcId, a);
+      if(npcType != 0)     obj.AddMember("npc_type", npcType, a);
+      if(flags != 0)       obj.AddMember("flags", flags, a);
+      if(voice != 0)       obj.AddMember("voice", voice, a);
+      if(hasSenses)        obj.AddMember("senses", senses, a);
+      if(sensesRange != 0) obj.AddMember("senses_range", sensesRange, a);
+      if(!dailyRoutine.empty()) addStr(obj, "daily_routine", dailyRoutine, a);
+      if(!startAiState.empty()) addStr(obj, "start_aistate", startAiState, a);
       obj.AddMember("guild", guild, a);
       obj.AddMember("level", level, a);
       obj.AddMember("fight_tactic", fightTactic, a);
       obj.AddMember("is_monster", guild >= 16u, a);
+      if(hasHitChance) {
+        Json hcObj(rapidjson::kObjectType);
+        hcObj.AddMember("1h",   hitChance[0], a);
+        hcObj.AddMember("2h",   hitChance[1], a);
+        hcObj.AddMember("bow",  hitChance[2], a);
+        hcObj.AddMember("cbow", hitChance[3], a);
+        obj.AddMember("hitchance", std::move(hcObj), a);
+        }
+      if(!talents.empty()) {
+        Json tObj(rapidjson::kObjectType);
+        for(const auto& [k, v] : talents)
+          tObj.AddMember(Json(std::to_string(k).c_str(), a), Json(v), a);
+        obj.AddMember("talents", std::move(tObj), a);
+        }
+      if(!aivar.empty()) {
+        Json avObj(rapidjson::kObjectType);
+        for(const auto& [k, v] : aivar)
+          avObj.AddMember(Json(std::to_string(k).c_str(), a), Json(v), a);
+        obj.AddMember("aivar", std::move(avObj), a);
+        }
 
       Json attrsObj(rapidjson::kObjectType);
       for(const auto& [k, v] : attrs)
@@ -869,6 +1123,7 @@ void write(const fs::path& out) {
   BaseGothicRules::exportRules(rulesCtx);
   BaseGothicRules::exportFactionsAndGuilds(rulesCtx);
   exportNpcs(out, ctx);
+  exportWorlds(out, ctx);
   BaseGothicEffects::exportSpellsAndEffects(effCtx);
   BaseGothicEffects::exportStatuses(effCtx);
   const bool hasEffectScripts = BaseGothicEffects::exportEffectScripts(effCtx);

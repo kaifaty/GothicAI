@@ -1097,9 +1097,9 @@ uint32_t Gothic::messageTime(std::string_view id) const {
   }
 
 std::string Gothic::messageAudio(std::string_view msg) const {
-  if(game != nullptr && game->script() != nullptr)
-    return game->script()->resolveOutputAudioCue(msg);
-  return std::string(msg) + ".WAV";
+  if(game != nullptr && game->rules() != nullptr)
+    return game->rules()->resolveOutputAudioCue(msg);
+  return msg.empty() ? std::string{} : (std::string(msg) + ".WAV");
   }
 
 std::string_view Gothic::defaultWorld() const {
@@ -1311,18 +1311,23 @@ void Gothic::showChapterBanner(std::string_view title, std::string_view subtitle
   }
 
 void Gothic::introducechapter(std::string_view title, std::string_view subtitle, std::string_view img, std::string_view sound, int time) {
-  if(game != nullptr && game->rules() != nullptr && game->script() != nullptr && game->modHost().hasMods()) {
+  if(game != nullptr && game->rules() != nullptr && game->modHost().hasMods()) {
     auto& mh = game->modHost();
     const int32_t curChapter  = game->rules()->storyChapterValue();
     const int32_t prevChapter = modkit::RpgStoryRuntime::chapter(mh.stateStore());
     if(mh.hasChapterEnterHook() && game->world() != nullptr) {
       modkit::RealWorldAdapter adapter(*game->world());
-      adapter.setSymbolBridge(&game->script()->scriptBridge());
-      adapter.setDocumentHandler([vm = game->script()](const modkit::DocumentOpenSpec& spec) {
-        return vm->openModDocument(spec);
+      if(auto* vm = game->script())
+        adapter.setSymbolBridge(&vm->scriptBridge());
+      adapter.setDocumentHandler([rules = game->rules(), wrld = game->world()](const modkit::DocumentOpenSpec& spec) {
+        if(auto* pl = wrld->player())
+          return rules->openModDocument(*pl, spec);
+        return false;
         });
-      adapter.setChapterHandler([this, vm = game->script()](int32_t ch, const modkit::ChapterDef* def) {
-        vm->setGlobalIntSymbol("KAPITEL", ch);
+      adapter.setChapterHandler([this, vm = game->script(), &mh](int32_t ch, const modkit::ChapterDef* def) {
+        if(vm != nullptr)
+          vm->setGlobalIntSymbol("KAPITEL", ch);
+        modkit::RpgStoryRuntime::setChapter(mh.stateStore(), ch);
         if(def != nullptr)
           showChapterBanner(def->title, def->subtitle, def->image, def->sound, def->durationMs);
         else
@@ -1335,8 +1340,11 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
       if(const auto* cd = game->contentRegistry().findChapterByNumber(curChapter); cd != nullptr && !cd->disabled)
         cin.chapterId = cd->id;
       if(mh.evaluateChapterEnter(adapter, cin).cancel) {
-        if(prevChapter > 0)
-          game->script()->setGlobalIntSymbol("KAPITEL", prevChapter);
+        if(prevChapter > 0) {
+          if(auto* vm = game->script())
+            vm->setGlobalIntSymbol("KAPITEL", prevChapter);
+          modkit::RpgStoryRuntime::setChapter(mh.stateStore(), prevChapter);
+          }
         return;
         }
       }

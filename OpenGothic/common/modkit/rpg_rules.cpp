@@ -732,6 +732,7 @@ void RpgGuildTable::initStandaloneDefaults() {
   botheredByWeaponFlags.assign(count, true);
   jurisdictions.assign(count, {});
   symbols.assign(count, {});
+  displayNames.assign(count, {});
   factions.assign(count, {});
   }
 
@@ -762,6 +763,7 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg,
   botheredByWeaponFlags.assign(count, true);
   jurisdictions.assign(count, {});
   symbols.assign(count, {});
+  displayNames.assign(count, {});
   factions.assign(count, {});
 
   const bool hasHumanGuild = cfg->config.humanGuild >= 0 && uint32_t(cfg->config.humanGuild) < GuildRecord::count;
@@ -780,6 +782,7 @@ void RpgGuildTable::rebuild(const GuildRulesConfig* cfg,
     botheredByWeaponFlags[idx] = g.botheredByWeapon;
     jurisdictions[idx]         = g.jurisdiction;
     symbols[idx]               = g.symbol;
+    displayNames[idx]          = g.displayName;
     factions[idx]              = g.faction;
     if(hasHumanGuild && idx == humanIdx && g.hasValues) {
       copyGuildValues(*values, humanIdx, g.values, g.valuesFieldMask);
@@ -970,8 +973,22 @@ std::string_view RpgGuildTable::guildSymbol(uint32_t guild) const noexcept {
   return guild < symbols.size() ? std::string_view(symbols[guild]) : std::string_view{};
   }
 
+std::string_view RpgGuildTable::guildDisplayName(uint32_t guild) const noexcept {
+  if(guild < displayNames.size() && !displayNames[guild].empty())
+    return displayNames[guild];
+  return guildSymbol(guild);
+  }
+
 std::string_view RpgGuildTable::guildFaction(uint32_t guild) const noexcept {
   return guild < factions.size() ? std::string_view(factions[guild]) : std::string_view{};
+  }
+
+bool RpgGuildTable::isGuildWolf(uint32_t guild) const noexcept {
+  return guildSymbol(guild) == "GIL_WOLF";
+  }
+
+bool RpgGuildTable::isBanditGuild(uint32_t guild) const noexcept {
+  return guildSymbol(guild) == "GIL_BDT";
   }
 
 // --- RpgProgression ---

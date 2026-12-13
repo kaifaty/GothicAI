@@ -194,11 +194,17 @@ const modkit::ModHost* Gothic::activeModHost() const {
   }
 
 IStoryScriptHost* Gothic::sessionStoryHost(GameSession& session) {
-  return session.script();
+  if(auto* sc = session.script())
+    return sc;
+  return session.rules() ? session.rules()->storyHost() : nullptr;
   }
 
 IStoryScriptHost* Gothic::activeStoryHost() const {
-  return game ? game->script() : nullptr;
+  if(!game)
+    return nullptr;
+  if(auto* sc = game->script())
+    return sc;
+  return game->rules() ? game->rules()->storyHost() : nullptr;
   }
 
 uint64_t Gothic::sessionTickCount() const {

@@ -137,6 +137,9 @@ class GameRules {
     virtual std::string_view messageFromSvm(std::string_view id, int voice) const = 0;
     virtual std::string_view messageByName(std::string_view /*id*/) const { return {}; }
     virtual uint32_t messageTime(std::string_view id) const = 0;
+    virtual std::string resolveOutputAudioCue(std::string_view id) const {
+      return id.empty() ? std::string{} : (std::string(id) + ".WAV");
+      }
     virtual void printCannotUseError(Npc& npc, int32_t attribute, int32_t value) = 0;
     virtual void printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) = 0;
     virtual void printCannotBuyError(Npc& npc) = 0;

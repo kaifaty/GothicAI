@@ -8,12 +8,15 @@
 #include <unordered_map>
 #include <vector>
 
-class GameScript;
 class Npc;
+class World;
+
+// Spiral raycast floor placement for an inserted or moved NPC (reaches up to distBias + 800 cm).
+void fixNpcFloorPosition(World& world, Npc& npc, float angle0, float distBias);
 
 // One floor fix per NPC on a fresh world start (docs/world-streaming.md).
 //
-// STARTUP_/INIT_ insert every NPC with Wld_InsertNpc, which used to run GameScript::fixNpcPosition at once;
+// STARTUP_/INIT_ insert every NPC with Wld_InsertNpc, which used to run fixNpcFloorPosition at once;
 // WorldObjects::resetPositionToTA then moves each NPC to its routine point and fixes it again. Inside that
 // window the insert-time fix is left pending: the NPC keeps the position its insertion set.
 //
@@ -23,21 +26,13 @@ class Npc;
 //  - the end of the window, for an NPC the placement did not move.
 // The final placement clears it otherwise, since it runs its own fix from the routine point.
 //
-// A materialised fix reproduces the insert-time one exactly. It sees what that fix saw: older NPCs at their
-// insert-time positions (older pending ones near it are materialised first) and no newer NPC (their bodies are
-// hidden through DynamicWorld::setNpcReplaySeq). The radius is the farthest reach of a fix: distBias 150 + 800 cm,
-// plus body radii.
-//
 // OPENGOTHIC_STARTUP_FLOOR_DEFER selects the mode:
-//  - unset or `loose` (default): the final placement has no barriers, so an NPC's final fix may see a not-yet-placed
-//    neighbour at its insert position instead of its insert-fixed one. Not exact: on NEWWORLD 21 of 1053 NPCs start
-//    0.5-2 m apart (mostly monster packs); the day parity (tolerances-6c) passes; 1.1-1.3 s faster on a fresh start.
-//  - `exact`: every move near a pending NPC materialises it first, so the result is byte-identical to `0`; the
-//    placement then still runs ~1020 of 1054 fixes, so it is not faster. Kept to measure.
+//  - unset or `loose` (default): the final placement has no barriers; 1.1-1.3 s faster on a fresh start.
+//  - `exact`: every move near a pending NPC materialises it first, byte-identical to `0`.
 //  - `0`: the fix at insertion, as before.
 class StartupFloor final {
   public:
-    explicit StartupFloor(GameScript& owner);
+    StartupFloor() = default;
 
     enum class Access : uint8_t {
       None, // reads/changes no position, body, floor, point or collision
@@ -49,7 +44,7 @@ class StartupFloor final {
 
     size_t registerExternal(std::string_view name, Access a);
 
-    void begin();
+    void begin(World* world = nullptr);
     void end();
     bool active() const { return isActive; }
 
@@ -91,18 +86,17 @@ class StartupFloor final {
     void   materialiseNear(const Tempest::Vec3& at, float reach, uint32_t olderThan, Reason r);
     void   materialiseNewerNear(const Tempest::Vec3& at, float reach, uint32_t newerThan, Reason r);
     size_t find(const Npc& npc) const;
-    float  radius() const;
+    float  radius(const Npc* hint = nullptr) const;
     void   report() const;
     void   placed(const Npc& npc);
 
-    GameScript&               owner;
+    World*                    worldPtr = nullptr;
     bool                      isActive = false;
     std::vector<Entry>        pending;   // insertion order
     std::vector<ExternalStat> externals;
 
     uint64_t                  inserts = 0, deferred = 0, cleared = 0;
     uint64_t                  byReason[R_Count] = {};
-    // Probe census: externals naming each inserted NPC before its final placement.
     struct Window {
       uint32_t reads     = 0; // Args/All externals
       uint32_t dataCalls = 0; // None externals

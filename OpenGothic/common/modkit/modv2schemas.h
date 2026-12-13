@@ -73,6 +73,22 @@ struct WorldMobPlacementDef final {
   float       yaw = 0.f;
   };
 
+struct WorldMobRoutineDef final {
+  int32_t     hour   = 0;
+  int32_t     minute = 0;
+  std::string name;
+  int32_t     state  = 0;
+  };
+
+struct WorldRoomGuildDef final {
+  std::string label;
+  int32_t     guild         = 0;
+  std::string conditionFlag;     // optional story flag name
+  int32_t     expectedValue = 0;
+  std::string otherwiseLabel;
+  int32_t     otherwiseGuild = 0;
+  };
+
 struct WorldDef final {
   std::string                       id;           // canonical "ns:world"
   std::string                       worldFile;    // e.g. "meadow.zen"
@@ -80,12 +96,16 @@ struct WorldDef final {
   std::string                       navmesh;      // e.g. "navmesh.bin"
   std::string                       startWaypoint = "START";
   std::optional<Vec3f>              startPoint;
+  std::optional<TimeOfDay>          initialTime;
   std::string                       skyPreset = "day";     // "day" | "dusk" | "night" | "storm"
   std::string                       weather   = "clear";   // "clear" | "rain" | "snow"
   std::vector<WorldWaypointDef>     waypoints;
   std::vector<WorldZoneDef>         zones;
   std::vector<WorldSpawnDef>        spawns;
   std::vector<WorldMobPlacementDef> mobs;
+  std::vector<std::string>          initialDeadNpcs;
+  std::vector<WorldMobRoutineDef>   mobRoutines;
+  std::vector<WorldRoomGuildDef>    roomGuilds;
   bool                              disabled = false;
   std::string                       ownerMod;
   };
@@ -110,19 +130,47 @@ struct NpcLootEntry final {
   float       chance = 1.f; // 0.0 .. 1.0
   };
 
+struct NpcVisualDef final {
+  std::string              bodyMesh;
+  int32_t                  bodyTex      = 0;
+  int32_t                  bodyTexColor = 0;
+  std::string              headMesh;
+  int32_t                  headTex      = 0;
+  int32_t                  teethTex     = 0;
+  std::vector<std::string> overlays;
+  Vec3f                    scale{1.f, 1.f, 1.f};
+  float                    fatness      = 0.f;
+  bool                     hasVisual    = false;
+  bool                     hasScale     = false;
+  };
+
 struct NpcArchetypeDef final {
   std::string                    id;           // canonical "ns:name"
   uint32_t                       runtimeId = 0;
   std::string                    name;
   std::string                    model;        // optional .glb / mesh name
   std::string                    skeleton;     // optional skeleton / rig name
+  NpcVisualDef                   visual{};
+  int32_t                        npcId       = 0;
+  int32_t                        npcType     = 0;
+  int32_t                        flags       = 0;
+  int32_t                        voice       = 0;
+  int32_t                        senses      = 0;
+  int32_t                        sensesRange = 0;
+  bool                           hasSenses   = false;
   uint32_t                       guild = 1;    // 1..7 humanoids, 8..15 monsters
   std::string                    faction;      // optional canonical faction ID
   int32_t                        level = 1;
   std::map<std::string, int32_t> attrs{
     {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 15}, {"dex", 15}
     };
-  std::map<std::string, int32_t> protections;  // edge, blunt, point, fire, magic, fall
+  std::map<std::string, int32_t> protections;  // barrier, blunt, edge, fire, fly, magic, point, fall
+  std::array<int32_t, 4>         hitChance{0, 0, 0, 0}; // 1H, 2H, BOW, CBOW
+  bool                           hasHitChance = false;
+  std::map<int32_t, int32_t>     talents;      // talent index -> skill level
+  std::map<int32_t, int32_t>     aivar;        // sparse aivar index -> initial value
+  std::string                    dailyRoutine;
+  std::string                    startAiState;
   int32_t                        fightTactic = 0;
   std::vector<std::string>       equipment;    // canonical item IDs
   std::vector<NpcInventoryEntry> inventory;
@@ -534,6 +582,38 @@ struct TransferRulesDef final {
   std::map<std::string, std::string> noticeKeys;
   };
 
+struct FocusPresetDef final {
+  float npcLongrange = 1000.f;
+  float npcRange1    = 100.f;
+  float npcRange2    = 600.f;
+  float npcAzi       = 30.f;
+  float npcElevdo    = -50.f;
+  float npcElevup    = 50.f;
+  int32_t npcPrio    = 1;
+
+  float itemRange1   = 50.f;
+  float itemRange2   = 350.f;
+  float itemAzi      = 35.f;
+  float itemElevdo   = -60.f;
+  float itemElevup   = 60.f;
+  int32_t itemPrio   = 1;
+
+  float mobRange1    = 50.f;
+  float mobRange2    = 400.f;
+  float mobAzi       = 35.f;
+  float mobElevdo    = -60.f;
+  float mobElevup    = 60.f;
+  int32_t mobPrio    = 1;
+  bool    valid      = false;
+  };
+
+struct PicklockSoundsDef final {
+  std::string move    = "PICKLOCK_MOV";
+  std::string success = "PICKLOCK_SUCCESS";
+  std::string broken  = "PICKLOCK_BROKEN";
+  std::string unlock  = "PICKLOCK_UNLOCK";
+  };
+
 struct RulesDef final {
   std::string                    id;               // optional canonical "ns:rules"
   std::map<std::string, int32_t> startAttrs{
@@ -556,6 +636,17 @@ struct RulesDef final {
   TradeRulesDef                  trade{};
   CrimeRulesDef                  crime{};
   TransferRulesDef               transfer{};
+  std::map<std::string, int32_t> perceptionRanges; // PERC_* name -> cm
+  FocusPresetDef                 focusNormal{};
+  FocusPresetDef                 focusMelee{};
+  FocusPresetDef                 focusRanged{};
+  FocusPresetDef                 focusMagic{};
+  int32_t                        npcDamDiveTime    = 100;
+  int32_t                        viewTimePerChar   = 550;
+  int32_t                        whirlwindDuration = 10000;
+  std::array<int32_t, 3>         storyNpcTypes{0, 2, 3};
+  PicklockSoundsDef              picklockSounds{};
+  std::map<std::string, std::string> heroFeedbackSvm;
   std::string                    combatFormulaHook;
   std::string                    levelUpHook;
   bool                           disabled = false;

@@ -52,7 +52,55 @@
             "type": "integer"
           },
           "visual": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "skeleton": {
             "type": "string"
+          },
+          "npc_id": {
+            "type": "integer"
+          },
+          "npc_type": {
+            "type": "integer"
+          },
+          "flags": {
+            "type": "integer"
+          },
+          "voice": {
+            "type": "integer"
+          },
+          "senses": {
+            "type": "integer"
+          },
+          "senses_range": {
+            "type": "integer"
+          },
+          "daily_routine": {
+            "type": "string"
+          },
+          "start_aistate": {
+            "type": "string"
+          },
+          "hitchance": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "talents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "aivar": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
           },
           "body_mesh": {
             "type": "string"
@@ -70,6 +118,15 @@
             }
           },
           "protection": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number"
+              ]
+            }
+          },
+          "protections": {
             "type": "object",
             "additionalProperties": {
               "type": [

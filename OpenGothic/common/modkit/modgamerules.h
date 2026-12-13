@@ -6,6 +6,7 @@
 #include "rpg_routines.h"
 #include "rpg_rules.h"
 #include "rpg_story.h"
+#include "world/startupfloor.h"
 
 #include <cstdint>
 #include <functional>
@@ -14,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace modkit {
@@ -40,6 +42,17 @@ class ModGameRules final : public GameRules {
     void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
       combatFormulaFn = std::move(fn);
       }
+    void setLevelUpCallback(RpgProgression::LevelUpFn fn) {
+      levelUpFn = std::move(fn);
+      }
+    const RpgProgression::LevelUpFn& levelUpCallback() const noexcept { return levelUpFn; }
+    StartupFloor& startupFloor() noexcept { return floorDefer; }
+    void setIsolatedRandom(const Npc* actor, uint32_t seed) {
+      if(actor != nullptr)
+        isolatedRandom[actor] = std::mt19937(seed);
+      }
+    void clearIsolatedRandom(const Npc* actor) { isolatedRandom.erase(actor); }
+    void clearAllIsolatedRandom() { isolatedRandom.clear(); }
     void setRoutineEnterCallback(RpgRoutineRuntime::LifecycleHookFn fn) {
       routineEnterFn = std::move(fn);
       }
@@ -144,6 +157,7 @@ class ModGameRules final : public GameRules {
     const SpellRecord& spellDesc(int32_t spellId) override;
     const VisualFx* spellVfx(int32_t spellId) override;
     PhysicalSpell physicalSpell(int32_t spellId) const override;
+    std::string_view spellTag(int32_t spellId) const override;
     int32_t directRuneManaCost(int32_t spellId) override;
     int  invokeMana(Npc& npc, Npc* target, int mana) override;
     int  invokeManaRelease(Npc& npc, Npc* target, int mana) override;
@@ -159,6 +173,7 @@ class ModGameRules final : public GameRules {
     std::string_view messageFromSvm(std::string_view id, int voice) const override;
     std::string_view messageByName(std::string_view id) const override;
     uint32_t messageTime(std::string_view id) const override;
+    std::string resolveOutputAudioCue(std::string_view id) const override;
     void printCannotUseError(Npc& npc, int32_t attribute, int32_t value) override;
     void printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) override;
     void printCannotBuyError(Npc& npc) override;
@@ -196,6 +211,8 @@ class ModGameRules final : public GameRules {
     void startupFloorBeforeKeep(Npc& npc) override;
     std::array<int32_t, 3> storyNpcTypes() override;
     size_t scriptStatePayloadSize() const override;
+    IStoryScriptHost* storyHost() override { return declarativeStoryHost(); }
+    const IStoryScriptHost* storyHost() const override { return declarativeStoryHost(); }
     IStoryScriptHost* declarativeStoryHost();
     const IStoryScriptHost* declarativeStoryHost() const;
     const QuestLog* rulesQuestLog() const override { return &storyRuntime.questLog(); }
@@ -203,11 +220,20 @@ class ModGameRules final : public GameRules {
       storyRuntime.syncQuest(quest, newEntry);
       }
     int32_t storyChapterValue() const override { return storyRuntime.currentChapter(); }
+    bool hasKnownDialog(std::string_view dialogId) const override {
+      return knownDialogs.contains(std::string(dialogId));
+      }
+    void markKnownDialog(std::string_view dialogId) {
+      if(!dialogId.empty())
+        knownDialogs.insert(std::string(dialogId));
+      }
     bool openModDocument(Npc& actor, const DocumentOpenSpec& spec) override {
       return documentSink ? documentSink(actor, spec) : false;
       }
     void saveEffectState(Serialize& fout) const;
     void loadEffectState(Serialize& fin);
+    void saveRulesState(Serialize& fout) const;
+    void loadRulesState(Serialize& fin);
 
   private:
     static constexpr uint32_t kPlayerSymbolId = 1u;
@@ -216,6 +242,12 @@ class ModGameRules final : public GameRules {
     RpgEffectEnv makeEffectEnv(World& wrld) const;
     std::shared_ptr<NpcRecord> makeDefaultNpcRecord(size_t instance) const;
     std::string normalizeSymbol(std::string_view name) const;
+    std::string_view uiText(std::string_view key, std::string_view fallback) const;
+    void emitHeroFeedback(Npc* actor, std::string_view msgKey, std::string_view fallbackMsg,
+                          std::string_view svmKey = {}, bool gesture = false);
+    bool startHotkeyPotion(Npc& player, bool mana);
+    bool useInstantHotkeyPotion(Npc& player, bool mana, std::string_view emptyKey, std::string_view fullKey);
+    void applyBeliarWeaponPenalty(Npc& hero);
 
     Config                 config;
     const ContentRegistry* registry      = nullptr;
@@ -225,6 +257,7 @@ class ModGameRules final : public GameRules {
     RpgGuildTable      guildTable;
     RpgRoutineRuntime  routineTable;
     RpgStoryRuntime    storyRuntime;
+    StartupFloor       floorDefer;
     mutable std::unique_ptr<IStoryScriptHost> standaloneStoryHost;
     RulesDef           defaultRules{};
     FocusRecord   fNorm{}, fMelee{}, fRange{}, fMage{};
@@ -238,12 +271,18 @@ class ModGameRules final : public GameRules {
     PrintScreenHandler printScreenHandler;
     std::unique_ptr<AiOuputPipe> nullPipe;
     std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
+    RpgProgression::LevelUpFn                                     levelUpFn;
     RpgRoutineRuntime::LifecycleHookFn                            routineEnterFn;
     RpgRoutineRuntime::LifecycleHookFn                            routineExitFn;
     std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;
     std::function<void(std::string_view)>                         worldTriggerFn;
 
     std::mt19937 rng;
+    std::unordered_map<const Npc*, std::mt19937> isolatedRandom;
+    mutable std::unordered_map<std::string, uint32_t> msgTimings;
+    std::unordered_set<std::string>             knownDialogs;
+    int32_t                                     playerMapInstance = 0;
+    float                                       viewTimePerChar   = 550.f;
     std::unordered_map<std::string, size_t>     symbolToId;
     std::unordered_map<size_t, std::string>     idToSymbol;
     std::unordered_map<const NpcRecord*, Npc*>  npcOwners;

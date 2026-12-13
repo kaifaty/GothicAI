@@ -27,14 +27,35 @@ class StandaloneStoryHost final : public IStoryScriptHost {
     explicit StandaloneStoryHost(ModGameRules& r) : rules(r) {}
 
     std::string_view storyNpcName(uint32_t id) override {
+      if(const auto* reg = rules.contentRegistry()) {
+        if(const auto* def = reg->findNpcByRuntimeId(id))
+          return def->aiPersona.empty() ? std::string_view(def->id) : std::string_view(def->aiPersona);
+        }
       return rules.symbolName(id);
       }
 
     std::optional<uint32_t> storyNpcId(std::string_view name) override {
-      const size_t idx = rules.findSymbolIndex(name);
-      if(idx == size_t(-1) || !rules.isNpcInstance(idx))
-        return std::nullopt;
-      return uint32_t(idx);
+      if(const size_t idx = rules.findSymbolIndex(name); idx != size_t(-1) && rules.isNpcInstance(idx))
+        return uint32_t(idx);
+      if(const auto* reg = rules.contentRegistry()) {
+        const std::string want = upperAscii(name);
+        for(const auto& [cid, def] : reg->npcs()) {
+          (void)cid;
+          if(def.disabled)
+            continue;
+          if((!def.aiPersona.empty() && upperAscii(def.aiPersona) == want) || upperAscii(def.id) == want)
+            return def.runtimeId;
+          }
+        for(const auto& [cid, def] : reg->npcs()) {
+          (void)cid;
+          if(def.disabled)
+            continue;
+          const size_t colon = def.id.find(':');
+          if(colon != std::string::npos && upperAscii(std::string_view(def.id).substr(colon + 1)) == want)
+            return def.runtimeId;
+          }
+        }
+      return std::nullopt;
       }
 
     std::string_view storyItemName(uint32_t id) override {

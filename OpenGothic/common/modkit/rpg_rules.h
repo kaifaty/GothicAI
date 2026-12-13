@@ -113,7 +113,10 @@ class RpgGuildTable final {
     bool             isBotheredByWeapon(uint32_t guild) const noexcept;
     std::string_view jurisdiction(uint32_t guild) const noexcept;
     std::string_view guildSymbol(uint32_t guild) const noexcept;
+    std::string_view guildDisplayName(uint32_t guild) const noexcept;
     std::string_view guildFaction(uint32_t guild) const noexcept;
+    bool             isGuildWolf(uint32_t guild) const noexcept;
+    bool             isBanditGuild(uint32_t guild) const noexcept;
 
   private:
     void initStandaloneDefaults();
@@ -126,6 +129,7 @@ class RpgGuildTable final {
     std::vector<bool>            botheredByWeaponFlags;
     std::vector<std::string>     jurisdictions;
     std::vector<std::string>     symbols;
+    std::vector<std::string>     displayNames;
     std::vector<std::string>     factions;
     size_t                       count              = GuildRecord::count;
     size_t                       tblSize            = 16;

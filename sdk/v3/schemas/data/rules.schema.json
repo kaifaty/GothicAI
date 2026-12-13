@@ -85,6 +85,53 @@
         },
         "transfer": {
           "type": "object"
+        },
+        "perception_ranges": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "focus_normal": {
+          "type": "object"
+        },
+        "focus_melee": {
+          "type": "object"
+        },
+        "focus_ranged": {
+          "type": "object"
+        },
+        "focus_magic": {
+          "type": "object"
+        },
+        "npc_dam_dive_time": {
+          "type": "integer"
+        },
+        "view_time_per_char": {
+          "type": "integer"
+        },
+        "whirlwind_duration": {
+          "type": "integer"
+        },
+        "story_npc_types": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "picklock_sounds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "hero_feedback_svm": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     }

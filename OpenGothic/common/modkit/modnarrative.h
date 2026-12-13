@@ -207,6 +207,7 @@ struct GuildConfigDef final {
 struct GuildDef final {
   int32_t                  id               = 0;
   std::string              symbol;
+  std::string              displayName;
   std::string              faction;
   std::vector<std::string> traits;
   bool                     isToughGuy       = false;

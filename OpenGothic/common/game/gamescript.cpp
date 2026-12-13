@@ -717,42 +717,7 @@ ScriptVars::Reference GameScript::stateReference(const ScriptVars::Object& objec
   }
 
 void GameScript::fixNpcPosition(Npc& npc, float angle0, float distBias) {
-  LoadProbe::Startup::Detail::Scope detail("fix_position");
-  auto& dyn  = *world().physic();
-  auto  pos0 = npc.position();
-
-  if(!npc.hasCollision()) {
-    auto ray = dyn.ray(pos0+Vec3(0,100,0), pos0+Vec3(0,-200,0));
-    if(ray.hasCol && std::abs(pos0.y-ray.v.y) < 10.f) {
-      npc.updateTransform();
-      return;
-      }
-    }
-
-  for(int r = 0; r<=800; r+=20) {
-    for(int ang = 0; ang<360; ang+=30) {
-      float a = float((float(ang)+angle0)*M_PI/180.0);
-      float d = float(r)+distBias;
-      auto  p = pos0+Vec3(std::cos(a)*d, 0, std::sin(a)*d);
-
-      auto ray = dyn.ray(p+Vec3(0,100,0), p+Vec3(0,-1000,0));
-      detail.work();
-      if(!ray.hasCol)
-        continue;
-      p.y = ray.v.y;
-      npc.setPosition(p);
-      if(!npc.hasCollision()) {
-        npc.updateTransform();
-        return;
-        }
-      if(d==0) {
-        // no need to loop multiple angles, with R of zero
-        break;
-        }
-      }
-    }
-
-  // npc.setPosition(pos0);
+  fixNpcFloorPosition(world(), npc, angle0, distBias);
   }
 
 // Not findNpc: a script may pass a stale instance, which the external itself rejects.

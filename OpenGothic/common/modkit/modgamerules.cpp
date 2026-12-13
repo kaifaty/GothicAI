@@ -1,19 +1,29 @@
 #include "modgamerules.h"
 
 #include "game/gamehost.h"
+#include "game/healing.h"
 #include "game/serialize.h"
 #include "game/storyscripthost.h"
+#include "gameservices.h"
 #include "graphics/mesh/lipsync.h"
 #include "resources.h"
+#include "settings.h"
+#include "utils/ascii.h"
+#include "utils/string_frm.h"
+#include "utils/utf8.h"
+#include "world/aiqueue.h"
 #include "world/benchhooks.h"
+#include "world/npcactivityprobe.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/worldsound.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <sstream>
 
 namespace modkit {
@@ -112,6 +122,120 @@ FocusRecord makeFocus(float npcR2, float itemR2, float mobR2, float azi) {
   return f;
   }
 
+FocusRecord toFocusRecord(const FocusPresetDef& src) {
+  FocusRecord f{};
+  f.npc_longrange = src.npcLongrange;
+  f.npc_range1    = src.npcRange1;
+  f.npc_range2    = src.npcRange2;
+  f.npc_azi       = src.npcAzi;
+  f.npc_elevdo    = src.npcElevdo;
+  f.npc_elevup    = src.npcElevup;
+  f.npc_prio      = src.npcPrio;
+  f.item_range1   = src.itemRange1;
+  f.item_range2   = src.itemRange2;
+  f.item_azi      = src.itemAzi;
+  f.item_elevdo   = src.itemElevdo;
+  f.item_elevup   = src.itemElevup;
+  f.item_prio     = src.itemPrio;
+  f.mob_range1    = src.mobRange1;
+  f.mob_range2    = src.mobRange2;
+  f.mob_azi       = src.mobAzi;
+  f.mob_elevdo    = src.mobElevdo;
+  f.mob_elevup    = src.mobElevup;
+  f.mob_prio      = src.mobPrio;
+  return f;
+  }
+
+std::optional<PercType> parsePerceptionName(std::string_view raw) {
+  std::string k;
+  k.reserve(raw.size());
+  for(char c : raw)
+    k.push_back(GothicText::asciiLower(c));
+  if(k.starts_with("perc_"))
+    k.erase(0, 5);
+  if(k == "assessplayer")       return PERC_ASSESSPLAYER;
+  if(k == "assessenemy")        return PERC_ASSESSENEMY;
+  if(k == "assessfighter")      return PERC_ASSESSFIGHTER;
+  if(k == "assessbody")         return PERC_ASSESSBODY;
+  if(k == "assessitem")         return PERC_ASSESSITEM;
+  if(k == "assessmurder")       return PERC_ASSESSMURDER;
+  if(k == "assessdefeat")       return PERC_ASSESSDEFEAT;
+  if(k == "assessdamage")       return PERC_ASSESSDAMAGE;
+  if(k == "assessothersdamage") return PERC_ASSESSOTHERSDAMAGE;
+  if(k == "assessthreat")       return PERC_ASSESSTHREAT;
+  if(k == "assessremoveweapon") return PERC_ASSESSREMOVEWEAPON;
+  if(k == "observeintruder")    return PERC_OBSERVEINTRUDER;
+  if(k == "assessfightscene")   return PERC_ASSESSFIGHTSOUND;
+  if(k == "assessfightsound")   return PERC_ASSESSFIGHTSOUND;
+  if(k == "assessquietsound")   return PERC_ASSESSQUIETSOUND;
+  if(k == "assesswarn")         return PERC_ASSESSWARN;
+  if(k == "catchthief")         return PERC_CATCHTHIEF;
+  if(k == "assesstheft")        return PERC_ASSESSTHEFT;
+  if(k == "assesscall")         return PERC_ASSESSCALL;
+  if(k == "assesstalk")         return PERC_ASSESSTALK;
+  if(k == "assessgiveitem")     return PERC_ASSESSGIVENITEM;
+  if(k == "assessgivenitem")    return PERC_ASSESSGIVENITEM;
+  if(k == "assessfakeguild")    return PERC_ASSESSFAKEGUILD;
+  if(k == "movemob")            return PERC_MOVEMOB;
+  if(k == "movenpc")            return PERC_MOVENPC;
+  if(k == "drawweapon")         return PERC_DRAWWEAPON;
+  if(k == "observesuspect")     return PERC_OBSERVESUSPECT;
+  if(k == "npccommand")         return PERC_NPCCOMMAND;
+  if(k == "assessmagic")        return PERC_ASSESSMAGIC;
+  if(k == "assessstopmagic")    return PERC_ASSESSSTOPMAGIC;
+  if(k == "assesscaster")       return PERC_ASSESSCASTER;
+  if(k == "assesssurprise")     return PERC_ASSESSSURPRISE;
+  if(k == "assessenterroom")    return PERC_ASSESSENTERROOM;
+  if(k == "assessusemob")       return PERC_ASSESSUSEMOB;
+  return std::nullopt;
+  }
+
+bool isAttrStat(std::string_view stat, bool mana) {
+  std::string k;
+  k.reserve(stat.size());
+  for(char c : stat)
+    k.push_back(GothicText::asciiLower(c));
+  return mana ? (k == "mana" || k == "atr_mana") : (k == "hp" || k == "atr_hitpoints");
+  }
+
+const ItemArchetype* pickBestHotkeyPotionArch(const Npc& pl, std::string_view group, bool mana,
+                                              int32_t missing, const ContentRegistry& registry) {
+  const auto items = registry.hotkeyItems(group);
+  const ItemArchetype* bestUnder = nullptr;
+  int32_t bestUnderAmt  = -1;
+  int32_t bestUnderPrio = std::numeric_limits<int32_t>::min();
+  const ItemArchetype* smallestOver = nullptr;
+  int32_t smallestOverAmt  = std::numeric_limits<int32_t>::max();
+  int32_t smallestOverPrio = std::numeric_limits<int32_t>::max();
+  for(const auto* arch : items) {
+    if(arch == nullptr || arch->runtimeId == 0 || pl.itemCount(arch->runtimeId) == 0)
+      continue;
+    int32_t amt = 0;
+    bool full = false;
+    for(const auto& eff : arch->effects.useEffects) {
+      if(eff.type == "full_restore") { full = true; break; }
+      if(eff.type == "restore" && isAttrStat(eff.stat, mana))
+        amt += std::max(0, eff.amount);
+      }
+    const int32_t effectiveAmt = full ? std::numeric_limits<int32_t>::max() : amt;
+    const int32_t prio = arch->effects.hotkeyPriority;
+    if(effectiveAmt > 0 && effectiveAmt <= missing) {
+      if(effectiveAmt > bestUnderAmt || (effectiveAmt == bestUnderAmt && prio > bestUnderPrio)) {
+        bestUnderAmt  = effectiveAmt;
+        bestUnderPrio = prio;
+        bestUnder     = arch;
+        }
+      } else if(effectiveAmt > 0) {
+      if(effectiveAmt < smallestOverAmt || (effectiveAmt == smallestOverAmt && prio < smallestOverPrio)) {
+        smallestOverAmt  = effectiveAmt;
+        smallestOverPrio = prio;
+        smallestOver     = arch;
+        }
+      }
+    }
+  return bestUnder != nullptr ? bestUnder : smallestOver;
+  }
+
 } // namespace
 
 ModGameRules::ModGameRules()
@@ -150,21 +274,44 @@ void ModGameRules::initDefaults() {
 
 void ModGameRules::setContentRegistry(const ContentRegistry* reg) {
   registry = reg;
+  msgTimings.clear();
   guildTable.rebuild(
       (registry != nullptr && registry->hasGuildRules()) ? &registry->guildRules() : nullptr,
       registry != nullptr ? &registry->modAttitudeOverrides() : nullptr);
   routineTable.rebuild(registry, {}, true);
   storyRuntime.setRegistry(registry);
+
+  fNorm  = makeFocus(800.f,  300.f, 350.f, 60.f);
+  fMelee = makeFocus(1000.f, 200.f, 250.f, 65.f);
+  fRange = makeFocus(3500.f, 200.f, 250.f, 35.f);
+  fMage  = makeFocus(2500.f, 200.f, 250.f, 45.f);
+  viewTimePerChar = 550.f;
+
   perRanges = PerDist{};
   for(auto& r : perRanges.range)
     r = 1500;
-  if(registry != nullptr && !registry->perceptionRanges().empty()) {
-    for(const auto& [k, v] : registry->perceptionRanges()) {
-      if(k == "default" || k == "*") {
-        for(auto& r : perRanges.range)
-          r = v;
+
+  if(registry != nullptr) {
+    const auto& r = registry->rules();
+    if(r.focusNormal.valid) fNorm  = toFocusRecord(r.focusNormal);
+    if(r.focusMelee.valid)  fMelee = toFocusRecord(r.focusMelee);
+    if(r.focusRanged.valid) fRange = toFocusRecord(r.focusRanged);
+    if(r.focusMagic.valid)  fMage  = toFocusRecord(r.focusMagic);
+    if(r.viewTimePerChar > 0)
+      viewTimePerChar = float(r.viewTimePerChar);
+
+    auto applyPercMap = [&](const auto& src) {
+      for(const auto& [k, v] : src) {
+        if(k == "default" || k == "*") {
+          for(auto& slot : perRanges.range)
+            slot = v;
+          } else if(auto pt = parsePerceptionName(k)) {
+          perRanges.range[*pt] = v;
+          }
         }
-      }
+      };
+    applyPercMap(r.perceptionRanges);
+    applyPercMap(registry->perceptionRanges());
     }
   }
 
@@ -207,26 +354,50 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
     };
 
   if(registry != nullptr) {
-    if(instance == kPlayerSymbolId && registry->hasCustomRules()) {
-      applyAttrs(registry->rules().startAttrs);
+    const NpcArchetypeDef* arch = nullptr;
+    if(instance == kPlayerSymbolId) {
+      if(registry->hasCustomRules())
+        applyAttrs(registry->rules().startAttrs);
+      arch = registry->findNpc(config.playerArchetype);
       }
-    else if(instance != kPlayerSymbolId && instance != size_t(-1)) {
-      if(const auto* arch = registry->findNpcByRuntimeId(uint32_t(instance))) {
-        rec->name[0]      = arch->name.empty() ? arch->id : arch->name;
-        rec->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
-        rec->level        = arch->level;
-        rec->fight_tactic = arch->fightTactic;
-        applyAttrs(arch->attrs);
-        auto setProt = [&](const char* k, Protection p) {
-          if(auto it = arch->protections.find(k); it != arch->protections.end())
-            rec->protection[p] = it->second;
-          };
-        setProt("edge",  PROT_EDGE);
-        setProt("blunt", PROT_BLUNT);
-        setProt("point", PROT_POINT);
-        setProt("fire",  PROT_FIRE);
-        setProt("magic", PROT_MAGIC);
-        setProt("fall",  PROT_FALL);
+    else if(instance != size_t(-1)) {
+      arch = registry->findNpcByRuntimeId(uint32_t(instance));
+      }
+    if(arch != nullptr) {
+      rec->name[0]      = arch->name.empty() ? arch->id : arch->name;
+      if(arch->npcId != 0)
+        rec->id         = arch->npcId;
+      rec->type         = NpcType(arch->npcType);
+      rec->flags        = NpcFlag(arch->flags);
+      rec->voice        = arch->voice;
+      if(arch->hasSenses)
+        rec->senses     = arch->senses;
+      if(arch->sensesRange > 0)
+        rec->senses_range = arch->sensesRange;
+      rec->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
+      rec->level        = (instance == kPlayerSymbolId && registry->rules().progression.allowLevelZero)
+                            ? std::min(arch->level, 0) : arch->level;
+      rec->fight_tactic = arch->fightTactic;
+      applyAttrs(arch->attrs);
+      auto setProt = [&](const char* k, Protection p) {
+        if(auto it = arch->protections.find(k); it != arch->protections.end())
+          rec->protection[p] = it->second;
+        };
+      setProt("barrier", PROT_BARRIER);
+      setProt("blunt",   PROT_BLUNT);
+      setProt("edge",    PROT_EDGE);
+      setProt("fire",    PROT_FIRE);
+      setProt("fly",     PROT_FLY);
+      setProt("magic",   PROT_MAGIC);
+      setProt("point",   PROT_POINT);
+      setProt("fall",    PROT_FALL);
+      if(arch->hasHitChance) {
+        for(size_t i = 0; i < 4; ++i)
+          rec->hitchance[i + 1] = arch->hitChance[i];
+        }
+      for(const auto& [idx, val] : arch->aivar) {
+        if(idx >= 0 && size_t(idx) < std::size(rec->aivar))
+          rec->aivar[size_t(idx)] = val;
         }
       }
     }
@@ -290,6 +461,10 @@ bool ModGameRules::isNpcInstance(size_t id) {
 auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
   if(id == size_t(-1))
     return nullptr;
+  for(const auto& [recPtr, ownerPtr] : npcOwners) {
+    if(ownerPtr != nullptr && ownerPtr->instanceSymbol() == id)
+      return ownerPtr->handlePtr();
+    }
   return makeDefaultNpcRecord(id);
   }
 
@@ -375,6 +550,35 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
       npc->setVisual(vis);
       }
     }
+  if(arch->visual.hasVisual) {
+    if(!arch->visual.bodyMesh.empty() || !arch->visual.headMesh.empty()) {
+      npc->setVisualBody(arch->visual.headTex, arch->visual.teethTex,
+                         arch->visual.bodyTex, arch->visual.bodyTexColor,
+                         arch->visual.bodyMesh, arch->visual.headMesh);
+      }
+    if(arch->visual.hasScale)
+      npc->setScale(arch->visual.scale.x, arch->visual.scale.y, arch->visual.scale.z);
+    if(arch->visual.fatness != 0.f)
+      npc->setFatness(arch->visual.fatness);
+    for(const auto& ov : arch->visual.overlays)
+      npc->addOverlay(ov, 0);
+    }
+
+  for(const auto& [talentIdx, skillLvl] : arch->talents) {
+    if(talentIdx >= 0 && talentIdx < TALENT_MAX_G2)
+      npc->setTalentSkill(Talent(talentIdx), skillLvl);
+    }
+
+  if(arch->hasHitChance && isHumanGuild(arch->guild)) {
+    auto applyWeaponOverlay = [&](int32_t pct, const char* t1, const char* t2) {
+      if(pct >= 60)      npc->addOverlay(t2, 0);
+      else if(pct >= 30) npc->addOverlay(t1, 0);
+      };
+    applyWeaponOverlay(arch->hitChance[0], "HUMANS_1HST1.MDS", "HUMANS_1HST2.MDS");
+    applyWeaponOverlay(arch->hitChance[1], "HUMANS_2HST1.MDS", "HUMANS_2HST2.MDS");
+    applyWeaponOverlay(arch->hitChance[2], "HUMANS_BOWT1.MDS", "HUMANS_BOWT2.MDS");
+    applyWeaponOverlay(arch->hitChance[3], "HUMANS_CBOWT1.MDS", "HUMANS_CBOWT2.MDS");
+    }
 
   for(const auto& itemId : arch->equipment) {
     if(auto rtId = registry->runtimeIdOfItem(itemId)) {
@@ -389,8 +593,22 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
     if(auto rtId = registry->runtimeIdOfItem(entry.itemId))
       npc->addItem(*rtId, entry.count);
     }
-  if(instance != kPlayerSymbolId)
-    routineTable.applyNpcInitialRoutine(npc->world(), *npc, arch->id, arch->routine);
+  if(instance != kPlayerSymbolId) {
+    if(!arch->dailyRoutine.empty()) {
+      if(const ScriptFn rtnId = routineTable.findRoutineId(arch->dailyRoutine); rtnId.isValid()) {
+        rec->daily_routine = int32_t(rtnId.ptr);
+        routineTable.applyRoutineToNpc(npc->world(), *npc, rtnId);
+        } else {
+        routineTable.applyNpcInitialRoutine(npc->world(), *npc, arch->id, arch->routine);
+        }
+      } else {
+      routineTable.applyNpcInitialRoutine(npc->world(), *npc, arch->id, arch->routine);
+      }
+    if(!arch->startAiState.empty()) {
+      if(const ScriptFn stInit = routineTable.findStateInit(arch->startAiState); stInit.isValid())
+        rec->start_aistate = int32_t(stInit.ptr);
+      }
+    }
   return kind;
   }
 
@@ -468,6 +686,10 @@ auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::share
   kind = symbol;
   auto rec = createItem(symbol);
   fin.readItem(*rec, savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
+  if(registry != nullptr) {
+    if(const auto* arch = registry->findItemByRuntimeId(symbol); arch != nullptr && arch->disabled)
+      return nullptr;
+    }
   return rec;
   }
 
@@ -573,7 +795,33 @@ void ModGameRules::onEquipItem(Npc& npc, Item& item, bool equip) {
   itemRuntime.executeEquipChange(npc, item, *arch, equip, makeEffectEnv(npc.world()));
   }
 int  ModGameRules::invokeCond(Npc&, std::string_view) { return 1; }
-void ModGameRules::invokePickLock(Npc&, int, int) {}
+void ModGameRules::invokePickLock(Npc& npc, int success, int brokenOpen) {
+  const auto& rules = (registry != nullptr) ? registry->rules() : defaultRules;
+  const auto& ps    = rules.picklockSounds;
+  std::string_view sound = ps.move;
+  std::string_view msgKey = "PRINT_PICKLOCK_FAILURE";
+  std::string_view fallback = "That didn't work";
+  if(success != 0 && brokenOpen != 0) {
+    sound = ps.unlock;
+    msgKey = "PRINT_PICKLOCK_UNLOCK";
+    fallback = "Lock opened";
+    } else if(success != 0) {
+    sound = ps.success;
+    msgKey = "PRINT_PICKLOCK_SUCCESS";
+    fallback = "Good";
+    } else if(brokenOpen != 0) {
+    sound = ps.broken;
+    msgKey = "PRINT_PICKLOCK_BROKEN";
+    fallback = "Lockpick broken";
+    }
+  if(!sound.empty())
+    npc.emitSoundEffect(sound, 2500.f, true);
+  GameHost::inst().emitPrint(uiText(msgKey, fallback));
+  if(!success && brokenOpen) {
+    if(rand(100, &npc) <= 25)
+      npc.world().sendPassivePerc(npc, npc, npc, PERC_ASSESSQUIETSOUND);
+    }
+  }
 void ModGameRules::invokeRefreshAtInsert(Npc&) {}
 void ModGameRules::invokeWorldTrigger(std::string_view fn) {
   if(worldTriggerFn)
@@ -631,6 +879,8 @@ static bool asciiContainsLower(std::string_view haystack, std::string_view needl
   }
 
 bool ModGameRules::isGuildWolf(uint32_t guild) const {
+  if(guildTable.isGuildWolf(guild))
+    return true;
   if(registry == nullptr)
     return false;
   for(const auto& [id, arch] : registry->npcs()) {
@@ -647,6 +897,8 @@ bool ModGameRules::isHumanGuild(uint32_t guild) const {
   }
 
 bool ModGameRules::isBanditGuild(uint32_t guild) const {
+  if(guildTable.isBanditGuild(guild))
+    return true;
   if(registry == nullptr)
     return false;
   for(const auto& [id, arch] : registry->npcs()) {
@@ -660,6 +912,8 @@ bool ModGameRules::isBanditGuild(uint32_t guild) const {
   }
 
 std::string_view ModGameRules::guildName(uint32_t guild) const {
+  if(const std::string_view disp = guildTable.guildDisplayName(guild); !disp.empty())
+    return disp;
   if(registry != nullptr) {
     const std::string_view facId = guildTable.guildFaction(guild);
     if(!facId.empty()) {
@@ -750,6 +1004,16 @@ const VisualFx* ModGameRules::spellVfx(int32_t spellId) {
 PhysicalSpell ModGameRules::physicalSpell(int32_t spellId) const {
   return SpellRuntime::physicalSpell(spellId, registry);
   }
+std::string_view ModGameRules::spellTag(int32_t spellId) const {
+  if(registry != nullptr) {
+    if(const auto* def = registry->findSpellByRuntimeId(spellId)) {
+      if(!def->vfx.empty())
+        return def->vfx;
+      return def->id;
+      }
+    }
+  return {};
+  }
 int32_t ModGameRules::directRuneManaCost(int32_t spellId) {
   return SpellRuntime::directRuneManaCost(spellId, registry, modHostPtr);
   }
@@ -768,7 +1032,9 @@ CollideMask ModGameRules::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
 std::string_view ModGameRules::spellCastAnim(Npc& npc, Item& item) {
   return SpellRuntime::spellCastAnim(npc, item, registry);
   }
-int ModGameRules::whirlwindDuration() { return 0; }
+int ModGameRules::whirlwindDuration() {
+  return (registry != nullptr) ? registry->rules().whirlwindDuration : 10000;
+  }
 
 AiOuputPipe* ModGameRules::openAiOuput() { return nullPipe.get(); }
 AiOuputPipe* ModGameRules::openDlgOuput(Npc& player, Npc& npc) {
@@ -808,39 +1074,187 @@ std::string_view ModGameRules::messageByName(std::string_view id) const {
     return msg;
   return storyRuntime.resolveString(id);
   }
+std::string ModGameRules::resolveOutputAudioCue(std::string_view id) const {
+  if(id.empty())
+    return {};
+  if(registry != nullptr) {
+    if(const auto* entry = registry->findString(id); entry != nullptr && !entry->disabled) {
+      if(!entry->audio.empty())
+        return resolveModAudioCue(entry->audio);
+      }
+    }
+  return resolveModAudioCue(id);
+  }
+
 uint32_t ModGameRules::messageTime(std::string_view id) const {
   std::string_view msg;
-  uint32_t         time = 0;
-  if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, time))
-    return time > 0 ? time : 1500u;
-  return 1500u;
+  uint32_t         extTime = 0;
+  if(GameHost::inst().externalMessageFn && GameHost::inst().externalMessageFn(id, msg, extTime))
+    return extTime > 0 ? extTime : 1500u;
+  if(id.empty())
+    return 0;
+
+  std::string key(id);
+  if(auto it = msgTimings.find(key); it != msgTimings.end())
+    return it->second;
+
+  uint32_t time = 0;
+  const std::string audioCue = resolveOutputAudioCue(id);
+  if(!audioCue.empty()) {
+    auto s = Resources::loadSoundBuffer(audioCue);
+    if(s.timeLength() > 0)
+      time = uint32_t(s.timeLength());
+    }
+  if(time == 0) {
+    const std::string_view txt = messageByName(id);
+    if(!txt.empty()) {
+      time = uint32_t(float(GothicText::count(txt)) * viewTimePerChar);
+      time = std::min(time, 16000u);
+      } else {
+      time = 1500u;
+      }
+    }
+  msgTimings.emplace(std::move(key), time);
+  return time;
   }
 
-void ModGameRules::printCannotUseError(Npc&, int32_t, int32_t) { GameHost::inst().emitPrint("Cannot equip item"); }
-void ModGameRules::printCannotCastError(Npc&, int32_t, int32_t) { GameHost::inst().emitPrint("Not enough mana"); }
-void ModGameRules::printCannotBuyError(Npc&) { GameHost::inst().emitPrint("Not enough gold"); }
-void ModGameRules::printMobMissingItem(Npc&) { GameHost::inst().emitPrint("Missing required item"); }
-void ModGameRules::printMobAnotherIsUsing(Npc&) { GameHost::inst().emitPrint("Object is in use"); }
-void ModGameRules::printMobMissingKey(Npc&) { GameHost::inst().emitPrint("Locked: missing key"); }
-void ModGameRules::printMobMissingKeyOrLockpick(Npc&) { GameHost::inst().emitPrint("Locked"); }
-void ModGameRules::printMobMissingLockpick(Npc&) { GameHost::inst().emitPrint("Missing lockpick"); }
-void ModGameRules::printMobTooFar(Npc&) { GameHost::inst().emitPrint("Too far away"); }
-void ModGameRules::printNothingToGet() { GameHost::inst().emitPrint("Nothing to take"); }
+std::string_view ModGameRules::uiText(std::string_view key, std::string_view fallback) const {
+  if(const std::string_view s = storyRuntime.resolveString(key); !s.empty())
+    return s;
+  return fallback;
+  }
 
-uint32_t ModGameRules::rand(uint32_t max, const Npc*) {
+void ModGameRules::emitHeroFeedback(Npc* actor, std::string_view msgKey, std::string_view fallbackMsg,
+                                    std::string_view svmKey, bool gesture) {
+  GameHost::inst().emitPrint(uiText(msgKey, fallbackMsg));
+  if(actor != nullptr) {
+    if(gesture)
+      actor->aiPush(AiQueue::aiPlayAnim("T_DONTKNOW"));
+    if(!svmKey.empty()) {
+      const std::string_view line = messageFromSvm(svmKey, actor->handle().voice);
+      if(!line.empty())
+        actor->aiPush(AiQueue::aiOutputSvmOverlay(*actor, svmKey, 0));
+      }
+    }
+  }
+
+void ModGameRules::applyBeliarWeaponPenalty(Npc& hero) {
+  const auto& penalty = (registry != nullptr) ? registry->rules().crime.beliarPenalty : defaultRules.crime.beliarPenalty;
+  const int32_t hp  = hero.attribute(ATR_HITPOINTS);
+  const int32_t den = std::max<int32_t>(1, penalty.hpDen);
+  const int32_t next = std::max(penalty.minHp, std::bit_cast<int32_t>(uint32_t(hp) * uint32_t(penalty.hpNum)) / den);
+  const int32_t lost = std::bit_cast<int32_t>(uint32_t(hp) - uint32_t(next));
+  if(lost <= 0)
+    return;
+  {
+    const std::string_view vfxName = penalty.vfx.empty() ? std::string_view("spellFX_BELIARSRAGE") : std::string_view(penalty.vfx);
+    if(const VisualFx* vfx = GameServices::inst().loadVisualFx(vfxName))
+      hero.startEffect(hero, *vfx);
+    }
+  hero.handle().attribute[ATR_HITPOINTS] = next;
+  }
+
+void ModGameRules::printCannotUseError(Npc& npc, int32_t attribute, int32_t value) {
+  if(attribute == ATR_MANAMAX && value == 666666) {
+    applyBeliarWeaponPenalty(npc);
+    if(npc.isPlayer())
+      GameHost::inst().emitPrint(uiText("PRINT_ADDON_BELIARSCOURSE_MISSING", "Beliar's curse prevents equipping this weapon"));
+    return;
+    }
+  static constexpr std::string_view captions[] = {
+    "PRINT_HITPOINTS_MISSING", "PRINT_HITPOINTS_MAX_MISSING", "PRINT_MANA_MISSING",
+    "PRINT_MANA_MAX_MISSING", "PRINT_STRENGTH_MISSING", "PRINT_DEXTERITY_MISSING",
+    };
+  int32_t current = 0;
+  std::string_view reason = uiText("HERO_EQUIP_UNKNOWN_REASON", "attribute");
+  if(attribute >= 0 && size_t(attribute) < std::size(captions)) {
+    current = npc.attribute(Attribute(attribute));
+    reason  = uiText(captions[size_t(attribute)], reason);
+    }
+  const int32_t missing = std::max(0, value - current);
+  if(npc.isPlayer()) {
+    const std::string_view suffix = uiText("HERO_EQUIP_ATTRIBUTE_SUFFIX", " ");
+    const std::string msg = std::to_string(missing) + std::string(suffix) + std::string(reason);
+    GameHost::inst().emitPrint(msg);
+    }
+  }
+
+void ModGameRules::printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) {
+  if(!npc.isPlayer())
+    return;
+  const int32_t missing = std::max(0, itemMagic - playerMagic);
+  const std::string_view suffix = uiText("HERO_CAST_CIRCLE_SUFFIX", " ");
+  const std::string_view label  = uiText("PRINT_MAGCIRCLES_MISSING", "magic circle(s) missing");
+  const std::string msg = std::to_string(missing) + std::string(suffix) + std::string(label);
+  GameHost::inst().emitPrint(msg);
+  }
+
+void ModGameRules::printCannotBuyError(Npc& npc) {
+  emitHeroFeedback(&npc, "PRINT_TRADE_NOTENOUGHGOLD", "Not enough gold");
+  }
+void ModGameRules::printMobMissingItem(Npc& npc) {
+  emitHeroFeedback(&npc, "PRINT_MISSINGITEM", "Missing required item", "NEEDTHEKEY", true);
+  }
+void ModGameRules::printMobAnotherIsUsing(Npc& npc) {
+  emitHeroFeedback(&npc, "PRINT_MOB_ANOTHER_IS_USING", "Object is in use", "DOESNTWORK", true);
+  }
+void ModGameRules::printMobMissingKey(Npc& npc) {
+  emitHeroFeedback(&npc, "PRINT_KEYMISSING", "Locked: missing key", "NEEDTHEKEY", true);
+  }
+void ModGameRules::printMobMissingKeyOrLockpick(Npc& npc) {
+  emitHeroFeedback(&npc, "PRINT_KEYORLOCKPICKMISSING", "Locked", "NEEDTHEKEY", true);
+  }
+void ModGameRules::printMobMissingLockpick(Npc& npc) {
+  const bool trained = npc.talentSkill(TALENT_PICKLOCK) != 0;
+  if(!trained)
+    emitHeroFeedback(&npc, "PRINT_NOPICKLOCKTALENT", "No lockpicking skill", "NOPICKLOCKTALENT", true);
+  else
+    emitHeroFeedback(&npc, "PRINT_PICKLOCKMISSING", "Missing lockpick", "PICKLOCKMISSING", true);
+  }
+void ModGameRules::printMobTooFar(Npc& npc) {
+  emitHeroFeedback(&npc, "PRINT_MOB_TOO_FAR", "Too far away");
+  }
+void ModGameRules::printNothingToGet() {
+  Npc* hero = GameHost::inst().activePlayer();
+  const auto& t = (registry != nullptr) ? registry->rules().crime.emptyLootThresholds : defaultRules.crime.emptyLootThresholds;
+  const int32_t roll = int32_t(rand(100, hero));
+  if(roll <= t.tier1Chance)
+    emitHeroFeedback(hero, "PRINT_NOTHINGTOGET", "Nothing to take", "NOTHINGTOGET");
+  else if(roll <= t.tier2Chance)
+    emitHeroFeedback(hero, "PRINT_NOTHINGTOGET02", "Nothing to take", "NOTHINGTOGET02");
+  else
+    emitHeroFeedback(hero, "PRINT_NOTHINGTOGET03", "Nothing to take", "NOTHINGTOGET03");
+  }
+
+uint32_t ModGameRules::rand(uint32_t max, const Npc* actor) {
   if(max == 0)
     return 0;
-  return uint32_t(rng() % max);
+  auto* stream = &rng;
+  if(actor != nullptr && !isolatedRandom.empty()) {
+    if(auto it = isolatedRandom.find(actor); it != isolatedRandom.end())
+      stream = &it->second;
+    }
+  const uint32_t result = uint32_t((*stream)() % max);
+  if(auto* probe = NpcActivityProbe::instance)
+    probe->random(actor, max, result, false);
+  return result;
   }
 
-std::string ModGameRules::randomState(const Npc*) const {
+std::string ModGameRules::randomState(const Npc* actor) const {
+  const auto* stream = &rng;
+  if(actor != nullptr && !isolatedRandom.empty()) {
+    if(auto it = isolatedRandom.find(actor); it != isolatedRandom.end())
+      stream = &it->second;
+    }
   std::ostringstream out;
-  out << rng;
+  out << *stream;
   return out.str();
   }
 
 void ModGameRules::tick(uint64_t) {}
-int  ModGameRules::npcDamDiveTime() { return 30000; }
+int ModGameRules::npcDamDiveTime() {
+  return (registry != nullptr) ? registry->rules().npcDamDiveTime : 100;
+  }
 float ModGameRules::tradeValueMultiplier() const {
   return (registry != nullptr && registry->hasCustomRules()) ? registry->rules().trade.sellMultiplier : 0.3f;
   }
@@ -853,22 +1267,154 @@ BodyState ModGameRules::schemeToBodystate(std::string_view scheme) {
 int ModGameRules::playerHotKeyScreenMap(Npc& player) {
   if(registry == nullptr)
     return 0;
-  return ItemEffectRuntime::openMap(player, *registry, mapSink);
+  if(playerMapInstance > 0 && player.itemCount(uint32_t(playerMapInstance)) == 0)
+    playerMapInstance = 0;
+  int32_t chosen = playerMapInstance;
+  if(chosen > 0) {
+    if(const auto* arch = registry->findItemByRuntimeId(uint32_t(chosen));
+       arch != nullptr && arch->effects.mapPreset.has_value() && !arch->effects.mapPreset->worldId.empty()) {
+      if(!asciiContainsLower(player.world().name(), arch->effects.mapPreset->worldId))
+        chosen = 0;
+      }
+    }
+  if(chosen <= 0) {
+    chosen = ItemEffectRuntime::openMap(player, *registry, mapSink);
+    if(chosen > 0)
+      playerMapInstance = chosen;
+    } else {
+    player.useItem(size_t(chosen));
+    }
+  return chosen;
   }
+
+bool ModGameRules::startHotkeyPotion(Npc& pl, bool mana) {
+  if(registry == nullptr)
+    return false;
+  if(pl.isDown())
+    return true;
+  if(pl.hasState(BS_ITEMINTERACT) || pl.hasQueuedItemUse())
+    return true;
+  const char* group = mana ? "mana" : "hp";
+  const int32_t missing = pl.attribute(mana ? ATR_MANAMAX : ATR_HITPOINTSMAX) -
+                          pl.attribute(mana ? ATR_MANA : ATR_HITPOINTS);
+  const auto* chosen = pickBestHotkeyPotionArch(pl, group, mana, missing, *registry);
+  if(chosen == nullptr || chosen->runtimeId == 0)
+    return false;
+  const size_t selected = size_t(chosen->runtimeId);
+  if(pl.weaponState() != WeaponState::NoWeapon &&
+     pl.getItem(selected) != nullptr &&
+     pl.itemUseInHandAnimation(*pl.getItem(selected)).empty()) {
+    pl.stopAnim("");
+    pl.aiPush(AiQueue::aiRemoveWeapon());
+    }
+  pl.aiPush(AiQueue::aiUseItem(int32_t(selected)));
+  return true;
+  }
+
+bool ModGameRules::useInstantHotkeyPotion(Npc& pl, bool mana, std::string_view emptyKey, std::string_view fullKey) {
+  if(registry == nullptr)
+    return false;
+  const char* group = mana ? "mana" : "hp";
+  const auto items = registry->hotkeyItems(group);
+  if(items.empty())
+    return false;
+  const int32_t missing = pl.attribute(mana ? ATR_MANAMAX : ATR_HITPOINTSMAX) -
+                          pl.attribute(mana ? ATR_MANA : ATR_HITPOINTS);
+  if(missing <= 0) {
+    GameHost::inst().emitPrint(uiText(fullKey, mana ? "Mana is already full" : "Health is already full"));
+    return true;
+    }
+  const ItemArchetype* chosen = pickBestHotkeyPotionArch(pl, group, mana, missing, *registry);
+  if(chosen == nullptr) {
+    for(const auto* arch : items) {
+      if(arch != nullptr && arch->runtimeId != 0 && pl.itemCount(arch->runtimeId) > 0) {
+        chosen = arch;
+        break;
+        }
+      }
+    }
+  if(chosen == nullptr) {
+    GameHost::inst().emitPrint(uiText(emptyKey, mana ? "No mana potion" : "No health potion"));
+    return true;
+    }
+  Item* it = pl.getItem(chosen->runtimeId);
+  if(it == nullptr) {
+    GameHost::inst().emitPrint(uiText(emptyKey, mana ? "No mana potion" : "No health potion"));
+    return true;
+    }
+  const size_t before = pl.itemCount(chosen->runtimeId);
+  if(itemRuntime.executeUse(pl, *it, *chosen, makeEffectEnv(pl.world()))) {
+    if(pl.itemCount(chosen->runtimeId) == before)
+      pl.delItem(chosen->runtimeId, 1);
+    GameHost::inst().emitGlobalSound("DRINKBOTTLE");
+    }
+  return true;
+  }
+
 void ModGameRules::playerHotLamePotion(Npc& player) {
+  if(Settings::exists() && Settings::has("GAME", "usePotionKeys") && Settings::getI("GAME", "usePotionKeys") == 0)
+    return;
+  const bool animated = Settings::physicsFlags().meleeHealInterrupt &&
+                        registry != nullptr && registry->rules().combatFormula.mode == "gothic2" &&
+                        !player.bodyVisual().empty();
+  if(animated && startHotkeyPotion(player, true))
+    return;
+  if(player.isDown())
+    return;
+  const int32_t missing = player.attribute(ATR_MANAMAX) - player.attribute(ATR_MANA);
+  if(animated) {
+    if(registry != nullptr && !registry->hotkeyItems("mana").empty()) {
+      GameHost::inst().emitPrint(uiText(missing <= 0 ? "HERO_MANA_POTION_FULL" : "HERO_MANA_POTION_MISSING",
+                                        missing <= 0 ? "Mana is already full" : "No mana potion"));
+      return;
+      }
+    } else if(useInstantHotkeyPotion(player, true, "HERO_MANA_POTION_MISSING", "HERO_MANA_POTION_FULL")) {
+    return;
+    }
   if(registry != nullptr)
     ItemEffectRuntime::pickHotkeyPotion(player, "mana", *registry);
   }
+
 void ModGameRules::playerHotLameHeal(Npc& player) {
+  if(Settings::exists() && Settings::has("GAME", "usePotionKeys") && Settings::getI("GAME", "usePotionKeys") == 0)
+    return;
+  const bool animated = Settings::physicsFlags().meleeHealInterrupt &&
+                        registry != nullptr && registry->rules().combatFormula.mode == "gothic2" &&
+                        !player.bodyVisual().empty();
+  if(animated && startHotkeyPotion(player, false))
+    return;
+  if(player.isDown())
+    return;
+  const int32_t missing = player.attribute(ATR_HITPOINTSMAX) - player.attribute(ATR_HITPOINTS);
+  if(animated) {
+    if(registry != nullptr && !registry->hotkeyItems("hp").empty()) {
+      GameHost::inst().emitPrint(uiText(missing <= 0 ? "HERO_HEALTH_POTION_FULL" : "HERO_HEALTH_POTION_MISSING",
+                                        missing <= 0 ? "Health is already full" : "No health potion"));
+      return;
+      }
+    } else if(useInstantHotkeyPotion(player, false, "HERO_HEALTH_POTION_MISSING", "HERO_HEALTH_POTION_FULL")) {
+    return;
+    }
   if(registry != nullptr)
     ItemEffectRuntime::pickHotkeyPotion(player, "hp", *registry);
   }
+
 void ModGameRules::onWldItemRemoved(const Item&) {}
-void ModGameRules::fixNpcPosition(Npc&, float, float) {}
-void ModGameRules::startupFloorForget(Npc&) {}
-void ModGameRules::startupFloorBeforeResetMove(Npc&, const Tempest::Vec3&) {}
-void ModGameRules::startupFloorBeforeKeep(Npc&) {}
-std::array<int32_t, 3> ModGameRules::storyNpcTypes() { return {0, 0, 0}; }
+void ModGameRules::fixNpcPosition(Npc& npc, float angle, float distanceBias) {
+  fixNpcFloorPosition(npc.world(), npc, angle, distanceBias);
+  }
+void ModGameRules::startupFloorForget(Npc& npc) {
+  floorDefer.forget(npc);
+  }
+void ModGameRules::startupFloorBeforeResetMove(Npc& npc, const Tempest::Vec3& destination) {
+  floorDefer.beforeResetMove(npc, destination);
+  }
+void ModGameRules::startupFloorBeforeKeep(Npc& npc) {
+  floorDefer.beforeKeep(npc);
+  }
+std::array<int32_t, 3> ModGameRules::storyNpcTypes() {
+  return (registry != nullptr) ? registry->rules().storyNpcTypes : std::array<int32_t, 3>{0, 2, 3};
+  }
 size_t ModGameRules::scriptStatePayloadSize() const { return 0; }
 
 IStoryScriptHost* ModGameRules::declarativeStoryHost() {
@@ -882,11 +1428,63 @@ const IStoryScriptHost* ModGameRules::declarativeStoryHost() const {
     standaloneStoryHost = makeStandaloneStoryHost(const_cast<ModGameRules&>(*this));
   return standaloneStoryHost.get();
   }
+
 void ModGameRules::saveEffectState(Serialize& fout) const {
   itemRuntime.save(fout);
   }
+
 void ModGameRules::loadEffectState(Serialize& fin) {
   itemRuntime.load(fin);
+  }
+
+void ModGameRules::saveRulesState(Serialize& fout) const {
+  constexpr uint32_t kVersion = 1u;
+  fout.write(kVersion);
+  fout.write(uint32_t(PERC_Count));
+  for(size_t i = 0; i < PERC_Count; ++i)
+    fout.write(perRanges.range[i]);
+  const auto& atts = guildTable.attitudes();
+  fout.write(uint32_t(atts.size()));
+  for(int32_t v : atts)
+    fout.write(v);
+  fout.write(playerMapInstance);
+  fout.write(uint32_t(knownDialogs.size()));
+  std::vector<std::string> sorted(knownDialogs.begin(), knownDialogs.end());
+  std::sort(sorted.begin(), sorted.end());
+  for(const auto& d : sorted)
+    fout.write(d);
+  }
+
+void ModGameRules::loadRulesState(Serialize& fin) {
+  uint32_t version = 0;
+  fin.read(version);
+  if(version != 1u)
+    return;
+  uint32_t percCount = 0;
+  fin.read(percCount);
+  for(uint32_t i = 0; i < percCount; ++i) {
+    int32_t v = 0;
+    fin.read(v);
+    if(i < PERC_Count)
+      perRanges.range[i] = v;
+    }
+  uint32_t attCount = 0;
+  fin.read(attCount);
+  std::vector<int32_t> savedAtts(attCount);
+  for(uint32_t i = 0; i < attCount; ++i)
+    fin.read(savedAtts[i]);
+  if(!savedAtts.empty())
+    guildTable.reconcileLoadedAttitudes(savedAtts);
+  fin.read(playerMapInstance);
+  uint32_t dlgCount = 0;
+  fin.read(dlgCount);
+  knownDialogs.clear();
+  for(uint32_t i = 0; i < dlgCount; ++i) {
+    std::string d;
+    fin.read(d);
+    if(!d.empty())
+      knownDialogs.insert(std::move(d));
+    }
   }
 
 } // namespace modkit

@@ -107,6 +107,9 @@
           "symbol": {
             "type": "string"
           },
+          "display_name": {
+            "type": "string"
+          },
           "faction": {
             "type": "string"
           },

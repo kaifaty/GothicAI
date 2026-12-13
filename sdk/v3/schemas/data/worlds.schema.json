@@ -172,6 +172,79 @@
               "type": "object"
             }
           },
+          "initial_time": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "integer"
+              },
+              "hour": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 23
+              },
+              "minute": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 59
+              }
+            }
+          },
+          "initial_dead_npcs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mob_routines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "hour": {
+                  "type": "integer"
+                },
+                "minute": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "room_guilds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "guild": {
+                  "type": "integer"
+                },
+                "condition_flag": {
+                  "type": "string"
+                },
+                "expected_value": {
+                  "type": "integer"
+                },
+                "otherwise_label": {
+                  "type": "string"
+                },
+                "otherwise_guild": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "disabled": {
             "type": "boolean"
           }

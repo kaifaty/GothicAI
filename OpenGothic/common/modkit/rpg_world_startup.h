@@ -1,0 +1,52 @@
+#pragma once
+
+#include <Tempest/Vec>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+class StartupFloor;
+class World;
+
+namespace modkit {
+
+class ContentRegistry;
+
+struct StartupPlacementOverride final {
+  uint64_t                     entityRaw = 0;
+  std::optional<Tempest::Vec3> pos;
+  std::optional<float>         yaw;
+  };
+
+struct WorldStartupResult final {
+  size_t                                spawnedNpcs   = 0;
+  size_t                                spawnedItems  = 0;
+  size_t                                killedNpcs    = 0;
+  size_t                                appliedRooms  = 0;
+  size_t                                appliedMobs   = 0;
+  std::vector<StartupPlacementOverride> overrides;
+  };
+
+// Unified RPG-layer world startup runner for both standalone `--game` packages and `base_gothic`.
+// Spawns WorldDef::spawns + placements.json (NPCs, items, conditional spawns), sets initial time,
+// kills initialDeadNpcs, assigns room guilds, and configures mob routines.
+class RpgWorldStartup final {
+  public:
+    using FlagReaderFn = std::function<int32_t(std::string_view)>;
+
+    static WorldStartupResult run(World& world,
+                                  const ContentRegistry& reg,
+                                  std::string_view worldName,
+                                  bool firstTime,
+                                  StartupFloor* floor = nullptr,
+                                  const FlagReaderFn& readFlag = {},
+                                  int32_t currentChapter = 1,
+                                  int32_t heroGuild = 0);
+
+    static void applyOverrides(World& world, const std::vector<StartupPlacementOverride>& overrides);
+  };
+
+} // namespace modkit

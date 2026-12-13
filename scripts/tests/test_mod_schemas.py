@@ -515,3 +515,63 @@ def test_engine_supported_variant_representations() -> None:
         "media/fight_ai.schema.json",
         label="fight_ai_scalar.json",
     ) == []
+
+    # Phase M7b extended fields: NpcArchetypeDef visual/hitchance/talents/aivar, worlds startup, rules focus/perceptions, guild display_name
+    assert gothic_mod_schemas.validate_with_schema_file(
+        {
+            "npcs": [{
+                "id": "m:guard",
+                "name": "Guard",
+                "skeleton": "HUMANS.MDS",
+                "visual": {"body_mesh": "HUM_BODY_NAKED0", "body_tex": 1, "head_mesh": "HUM_HEAD_PONY", "overlays": ["HUMANS_MILITIA.MDS"], "scale": [1.0, 1.0, 1.0], "fatness": 0.5},
+                "npc_id": 42,
+                "npc_type": 0,
+                "flags": 0,
+                "voice": 7,
+                "senses": 7,
+                "senses_range": 2000,
+                "hitchance": {"1h": 60, "2h": 30, "bow": 10, "cbow": 10},
+                "talents": {"1": 1},
+                "aivar": {"10": 1},
+                "protections": {"edge": 20, "fly": 10, "barrier": 5},
+                "daily_routine": "RTN_START_42",
+                "start_aistate": "ZS_STAND_AROUND",
+            }]
+        },
+        "data/npcs.schema.json",
+        label="npcs_m7b.json",
+    ) == []
+    assert gothic_mod_schemas.validate_with_schema_file(
+        {
+            "worlds": [{
+                "id": "m:valley",
+                "world_file": "VALLEY.ZEN",
+                "initial_time": {"day": 0, "hour": 8, "minute": 0},
+                "initial_dead_npcs": ["m:bandit_dead"],
+                "mob_routines": [{"hour": 20, "minute": 0, "name": "FIREPLACE", "state": 1}],
+                "room_guilds": [{"label": "CITY", "guild": 2, "condition_flag": "CITY_OPEN", "expected_value": 1, "otherwise_label": "CITY", "otherwise_guild": 0}],
+            }]
+        },
+        "data/worlds.schema.json",
+        label="worlds_m7b.json",
+    ) == []
+    assert gothic_mod_schemas.validate_with_schema_file(
+        {
+            "rules": {
+                "perception_ranges": {"assessdamage": 9999, "drawweapon": 500},
+                "focus_normal": {"npc_longrange": 1000.0, "npc_range2": 600.0},
+                "npc_dam_dive_time": 100,
+                "view_time_per_char": 550,
+                "whirlwind_duration": 10000,
+                "story_npc_types": [0, 2, 3],
+                "picklock_sounds": {"move": "PICKLOCK_MOV", "unlock": "PICKLOCK_UNLOCK"},
+            }
+        },
+        "data/rules.schema.json",
+        label="rules_m7b.json",
+    ) == []
+    assert gothic_mod_schemas.validate_with_schema_file(
+        {"guilds": [{"id": 1, "symbol": "GIL_PAL", "display_name": "Paladin"}]},
+        "data/factions.schema.json",
+        label="factions_m7b.json",
+    ) == []

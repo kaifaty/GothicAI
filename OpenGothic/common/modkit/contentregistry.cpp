@@ -1577,6 +1577,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           target->id = gid;
           }
         if(auto it = gv.FindMember("symbol");             it != gv.MemberEnd() && it->value.IsString()) target->symbol.assign(it->value.GetString(), it->value.GetStringLength());
+        if(auto it = gv.FindMember("display_name");       it != gv.MemberEnd() && it->value.IsString()) target->displayName.assign(it->value.GetString(), it->value.GetStringLength());
         if(auto it = gv.FindMember("faction");            it != gv.MemberEnd() && it->value.IsString()) target->faction.assign(it->value.GetString(), it->value.GetStringLength());
         if(auto it = gv.FindMember("jurisdiction");       it != gv.MemberEnd() && it->value.IsString()) target->jurisdiction.assign(it->value.GetString(), it->value.GetStringLength());
         if(auto it = gv.FindMember("is_tough_guy");       it != gv.MemberEnd() && it->value.IsBool())   target->isToughGuy       = it->value.GetBool();

@@ -334,6 +334,117 @@ void exportRules(const ExportContext& ctx) {
     rules.AddMember("transfer", std::move(tf), a);
   }
 
+  // perception_ranges (all 25 G2 PERC_* ranges initialized by GameScript::initPerceptions)
+  {
+    Json pr(rapidjson::kObjectType);
+    static constexpr std::pair<const char*, int32_t> kPercRanges[] = {
+      {"assessdamage",       9999},
+      {"assessothersdamage", 1000},
+      {"assessdefeat",       2000},
+      {"assessmurder",       2000},
+      {"assessthreat",       1000},
+      {"drawweapon",          500},
+      {"assessfightsound",   3000},
+      {"assessquietsound",   1000},
+      {"assesstheft",        1000},
+      {"assessusemob",       1000},
+      {"assessenterroom",    1000},
+      {"assessmagic",        9999},
+      {"assessstopmagic",    9999},
+      {"assesstalk",          500},
+      {"assesswarn",         1000},
+      {"movemob",             500},
+      {"assesssurprise",     3500},
+      {"observeintruder",     100},
+      {"assessremoveweapon",  100},
+      {"catchthief",          100},
+      {"assesscall",          100},
+      {"movenpc",             100},
+      {"assesscaster",        100},
+      {"npccommand",          100},
+      {"observesuspect",      100},
+      };
+    for(const auto& [k, v] : kPercRanges)
+      pr.AddMember(rapidjson::StringRef(k), v, a);
+    rules.AddMember("perception_ranges", std::move(pr), a);
+  }
+
+  // focus_normal / focus_melee / focus_ranged / focus_magic from gameplay.json
+  if(!ctx.sha.empty()) {
+    const fs::path gpPath = GameplayDefinitions::section(*ctx.outDir, ctx.sha);
+    if(fs::is_regular_file(gpPath)) {
+      try {
+        const auto gpDoc = DefinitionJson::read(gpPath);
+        if(gpDoc.IsObject() && gpDoc.HasMember("instances") && gpDoc["instances"].IsObject()) {
+          const auto& inst = gpDoc["instances"];
+          auto writeFocus = [&](const char* key, const char* focusName) {
+            if(!inst.HasMember(focusName) || !inst[focusName].IsObject())
+              return;
+            const auto& row = inst[focusName];
+            FocusRecord f{};
+            FocusRecord::fields([&](const char* field, auto member) {
+              if(!row.HasMember(field))
+                return;
+              auto& dst = f.*member;
+              using T = std::remove_reference_t<decltype(dst)>;
+              if constexpr(std::is_same_v<T, float>) {
+                if(row[field].IsNumber())
+                  dst = float(row[field].GetDouble());
+                } else if constexpr(std::is_same_v<T, int32_t>) {
+                if(row[field].IsInt())
+                  dst = row[field].GetInt();
+                }
+              });
+            Json obj(rapidjson::kObjectType);
+            obj.AddMember("npc_longrange", double(f.npc_longrange), a);
+            obj.AddMember("npc_range1",    double(f.npc_range1),    a);
+            obj.AddMember("npc_range2",    double(f.npc_range2),    a);
+            obj.AddMember("npc_azi",       double(f.npc_azi),       a);
+            obj.AddMember("npc_elevdo",    double(f.npc_elevdo),    a);
+            obj.AddMember("npc_elevup",    double(f.npc_elevup),    a);
+            obj.AddMember("npc_prio",      f.npc_prio,              a);
+            obj.AddMember("item_range1",   double(f.item_range1),   a);
+            obj.AddMember("item_range2",   double(f.item_range2),   a);
+            obj.AddMember("item_azi",      double(f.item_azi),      a);
+            obj.AddMember("item_elevdo",   double(f.item_elevdo),   a);
+            obj.AddMember("item_elevup",   double(f.item_elevup),   a);
+            obj.AddMember("item_prio",     f.item_prio,             a);
+            obj.AddMember("mob_range1",    double(f.mob_range1),    a);
+            obj.AddMember("mob_range2",    double(f.mob_range2),    a);
+            obj.AddMember("mob_azi",       double(f.mob_azi),       a);
+            obj.AddMember("mob_elevdo",    double(f.mob_elevdo),    a);
+            obj.AddMember("mob_elevup",    double(f.mob_elevup),    a);
+            obj.AddMember("mob_prio",      f.mob_prio,              a);
+            rules.AddMember(rapidjson::StringRef(key), std::move(obj), a);
+            };
+          writeFocus("focus_normal", "FOCUS_NORMAL");
+          writeFocus("focus_melee",  "FOCUS_MELEE");
+          writeFocus("focus_ranged", "FOCUS_RANGED");
+          writeFocus("focus_magic",  "FOCUS_MAGIC");
+          }
+        } catch(...) {
+        }
+      }
+    }
+
+  // scalar rules & picklock sounds
+  rules.AddMember("npc_dam_dive_time",  scriptInt(ctx.script, "NPC_DAM_DIVE_TIME",  100),   a);
+  rules.AddMember("view_time_per_char", scriptInt(ctx.script, "VIEW_TIME_PER_CHAR", 550),   a);
+  rules.AddMember("whirlwind_duration", scriptInt(ctx.script, "SPL_TIME_WHIRLWIND", 10000), a);
+  addIntArray(rules, "story_npc_types", {
+    scriptInt(ctx.script, "NPCTYPE_MAIN",   0),
+    scriptInt(ctx.script, "NPCTYPE_FRIEND", 2),
+    scriptInt(ctx.script, "NPCTYPE_OCMAIN", 3),
+    }, a);
+  {
+    Json ps(rapidjson::kObjectType);
+    addStr(ps, "move",    "PICKLOCK_MOV",     a);
+    addStr(ps, "success", "PICKLOCK_SUCCESS", a);
+    addStr(ps, "broken",  "PICKLOCK_BROKEN",  a);
+    addStr(ps, "unlock",  "PICKLOCK_UNLOCK",  a);
+    rules.AddMember("picklock_sounds", std::move(ps), a);
+  }
+
   doc.AddMember("rules", std::move(rules), a);
   writeJsonCompact(dataDir / "rules.json", doc);
   }
@@ -519,6 +630,7 @@ void exportFactionsAndGuilds(const ExportContext& ctx) {
       }
     };
 
+  const auto* txtGuildsSym = ctx.script ? ctx.script->find_symbol_by_name("TXT_GUILDS") : nullptr;
   {
     Json guilds(rapidjson::kArrayType);
     for(int32_t i = 0; i < guildCount; ++i) {
@@ -528,6 +640,12 @@ void exportFactionsAndGuilds(const ExportContext& ctx) {
                                 ? std::string(kGuildSymbols[size_t(i)])
                                 : ("GIL_" + std::to_string(i));
       addStr(gObj, "symbol", sym, a);
+      if(txtGuildsSym != nullptr && txtGuildsSym->type() == daedalus::DaedalusDataType::STRING &&
+         size_t(i) < txtGuildsSym->count()) {
+        const std::string disp = GothicText::fromLegacy(ctx.textEncoding, txtGuildsSym->get_string(uint16_t(i)));
+        if(!disp.empty())
+          addStr(gObj, "display_name", disp, a);
+        }
       addStr(gObj, "faction", factionForGuild(i), a);
 
       Json traits(rapidjson::kArrayType);

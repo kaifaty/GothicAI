@@ -29,7 +29,7 @@
 #include "game/gothicguildtraits.h"
 #include "game/questlog.h"
 #include "game/ownsymbols.h"
-#include "game/gamescript_startupfloor.h"
+#include "world/startupfloor.h"
 #include "game/gamescript_inventorytransfer.h"
 #include "game/gamescript_nativecall.h"
 #include "game/itemdefinitionruntime.h"
@@ -320,7 +320,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     std::string_view messageFromSvm(std::string_view id,int voice) const override;
     std::string_view originalMessageName(std::string_view id) const override;
     std::string_view messageByName (std::string_view id) const override;
-    std::string      resolveOutputAudioCue(std::string_view outputname) const;
+    std::string      resolveOutputAudioCue(std::string_view outputname) const override;
     uint32_t         messageTime   (std::string_view id) const override;
 
     void     printNothingToGet() override;
@@ -1081,7 +1081,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     std::unique_ptr<BennetOre>                                    bennetOre;
     std::function<void(bool)>                                    bennetLookupScope;
     std::function<void(Npc&,Npc&)>                               bennetTransferObserver;
-    StartupFloor                                                floorDefer{*this};
+    StartupFloor                                                floorDefer;
     int32_t                                                     vmLang = -1;
     std::mt19937                                                randGen;
     std::unordered_map<const Npc*,std::mt19937>                 isolatedRandom;

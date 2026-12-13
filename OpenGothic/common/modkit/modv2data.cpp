@@ -621,6 +621,45 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         if(readVec3(it->value, sp))
           def.startPoint = sp;
         }
+      if(auto it = wVal.FindMember("initial_time"); it != wVal.MemberEnd() && it->value.IsObject()) {
+        TimeOfDay tod{};
+        if(auto d = it->value.FindMember("day");    d != it->value.MemberEnd() && d->value.IsInt()) tod.day    = d->value.GetInt();
+        if(auto h = it->value.FindMember("hour");   h != it->value.MemberEnd() && h->value.IsInt()) tod.hour   = h->value.GetInt();
+        if(auto m = it->value.FindMember("minute"); m != it->value.MemberEnd() && m->value.IsInt()) tod.minute = m->value.GetInt();
+        def.initialTime = tod;
+        }
+      if(auto it = wVal.FindMember("initial_dead_npcs"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& dn : it->value.GetArray()) {
+          if(dn.IsString() && dn.GetStringLength() > 0)
+            def.initialDeadNpcs.emplace_back(dn.GetString(), dn.GetStringLength());
+          }
+        }
+      if(auto it = wVal.FindMember("mob_routines"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& mrVal : it->value.GetArray()) {
+          if(!mrVal.IsObject()) continue;
+          WorldMobRoutineDef mr;
+          if(auto h = mrVal.FindMember("hour");   h != mrVal.MemberEnd() && h->value.IsInt()) mr.hour   = h->value.GetInt();
+          if(auto m = mrVal.FindMember("minute"); m != mrVal.MemberEnd() && m->value.IsInt()) mr.minute = m->value.GetInt();
+          mr.name = strOf(mrVal, "name");
+          if(auto s = mrVal.FindMember("state");  s != mrVal.MemberEnd() && s->value.IsInt()) mr.state  = s->value.GetInt();
+          if(!mr.name.empty())
+            def.mobRoutines.push_back(std::move(mr));
+          }
+        }
+      if(auto it = wVal.FindMember("room_guilds"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& rgVal : it->value.GetArray()) {
+          if(!rgVal.IsObject()) continue;
+          WorldRoomGuildDef rg;
+          rg.label          = strOf(rgVal, "label");
+          if(auto g = rgVal.FindMember("guild");          g != rgVal.MemberEnd() && g->value.IsInt()) rg.guild          = g->value.GetInt();
+          rg.conditionFlag  = strOf(rgVal, "condition_flag");
+          if(auto e = rgVal.FindMember("expected_value"); e != rgVal.MemberEnd() && e->value.IsInt()) rg.expectedValue  = e->value.GetInt();
+          rg.otherwiseLabel = strOf(rgVal, "otherwise_label");
+          if(auto o = rgVal.FindMember("otherwise_guild"); o != rgVal.MemberEnd() && o->value.IsInt()) rg.otherwiseGuild = o->value.GetInt();
+          if(!rg.label.empty() || !rg.otherwiseLabel.empty())
+            def.roomGuilds.push_back(std::move(rg));
+          }
+        }
       if(auto it = wVal.FindMember("waypoints"); it != wVal.MemberEnd() && it->value.IsArray()) {
         for(const auto& wpVal : it->value.GetArray()) {
           if(!wpVal.IsObject()) continue;
@@ -740,6 +779,76 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         def.level = std::max(1, it->value.GetInt());
       if(auto it = nVal.FindMember("fight_tactic"); it != nVal.MemberEnd() && it->value.IsInt())
         def.fightTactic = it->value.GetInt();
+      if(auto it = nVal.FindMember("npc_id"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.npcId = it->value.GetInt();
+      if(auto it = nVal.FindMember("npc_type"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.npcType = it->value.GetInt();
+      if(auto it = nVal.FindMember("flags"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.flags = it->value.GetInt();
+      if(auto it = nVal.FindMember("voice"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.voice = it->value.GetInt();
+      if(auto it = nVal.FindMember("senses"); it != nVal.MemberEnd() && it->value.IsInt()) {
+        def.senses    = it->value.GetInt();
+        def.hasSenses = true;
+        }
+      if(auto it = nVal.FindMember("senses_range"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.sensesRange = it->value.GetInt();
+      if(auto it = nVal.FindMember("daily_routine"); it != nVal.MemberEnd() && it->value.IsString())
+        def.dailyRoutine.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = nVal.FindMember("start_aistate"); it != nVal.MemberEnd() && it->value.IsString())
+        def.startAiState.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = nVal.FindMember("visual"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        const auto& v = it->value;
+        def.visual.hasVisual = true;
+        def.visual.bodyMesh  = strOf(v, "body_mesh");
+        if(auto x = v.FindMember("body_tex");       x != v.MemberEnd() && x->value.IsInt())    def.visual.bodyTex      = x->value.GetInt();
+        if(auto x = v.FindMember("body_tex_color"); x != v.MemberEnd() && x->value.IsInt())    def.visual.bodyTexColor = x->value.GetInt();
+        def.visual.headMesh  = strOf(v, "head_mesh");
+        if(auto x = v.FindMember("head_tex");       x != v.MemberEnd() && x->value.IsInt())    def.visual.headTex      = x->value.GetInt();
+        if(auto x = v.FindMember("teeth_tex");      x != v.MemberEnd() && x->value.IsInt())    def.visual.teethTex     = x->value.GetInt();
+        if(auto x = v.FindMember("fatness");        x != v.MemberEnd() && x->value.IsNumber()) def.visual.fatness      = float(x->value.GetDouble());
+        if(auto x = v.FindMember("scale");          x != v.MemberEnd()) {
+          Vec3f sc{1.f, 1.f, 1.f};
+          if(readVec3(x->value, sc)) {
+            def.visual.scale    = sc;
+            def.visual.hasScale = true;
+            }
+          }
+        if(auto x = v.FindMember("overlays"); x != v.MemberEnd() && x->value.IsArray()) {
+          for(const auto& ov : x->value.GetArray()) {
+            if(ov.IsString() && ov.GetStringLength() > 0)
+              def.visual.overlays.emplace_back(ov.GetString(), ov.GetStringLength());
+            }
+          }
+        }
+      if(auto it = nVal.FindMember("hitchance"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        const auto& hc = it->value;
+        def.hasHitChance = true;
+        if(auto x = hc.FindMember("1h");   x != hc.MemberEnd() && x->value.IsInt()) def.hitChance[0] = x->value.GetInt();
+        if(auto x = hc.FindMember("2h");   x != hc.MemberEnd() && x->value.IsInt()) def.hitChance[1] = x->value.GetInt();
+        if(auto x = hc.FindMember("bow");  x != hc.MemberEnd() && x->value.IsInt()) def.hitChance[2] = x->value.GetInt();
+        if(auto x = hc.FindMember("cbow"); x != hc.MemberEnd() && x->value.IsInt()) def.hitChance[3] = x->value.GetInt();
+        }
+      if(auto it = nVal.FindMember("talents"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+          if(m->value.IsInt()) {
+            try {
+              const int32_t idx = std::stoi(std::string(m->name.GetString(), m->name.GetStringLength()));
+              def.talents[idx] = m->value.GetInt();
+              } catch(...) {}
+            }
+          }
+        }
+      if(auto it = nVal.FindMember("aivar"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+          if(m->value.IsInt()) {
+            try {
+              const int32_t idx = std::stoi(std::string(m->name.GetString(), m->name.GetStringLength()));
+              def.aivar[idx] = m->value.GetInt();
+              } catch(...) {}
+            }
+          }
+        }
       if(auto it = nVal.FindMember("attrs"); it != nVal.MemberEnd() && it->value.IsObject()) {
         for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
           if(m->value.IsInt())
@@ -1304,6 +1413,57 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
           if(m->value.IsString())
             def.transfer.noticeKeys[std::string(m->name.GetString(), m->name.GetStringLength())] = std::string(m->value.GetString(), m->value.GetStringLength());
           }
+        }
+      }
+    if(auto it = rVal.FindMember("perception_ranges"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+        if(m->value.IsInt())
+          def.perceptionRanges[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();
+        }
+      }
+    auto parseFocus = [](const rapidjson::Value& obj, FocusPresetDef& fp) {
+      if(!obj.IsObject())
+        return;
+      fp.valid = true;
+      auto f = [&](const char* k, float& dst) {
+        if(auto x = obj.FindMember(k); x != obj.MemberEnd() && x->value.IsNumber())
+          dst = float(x->value.GetDouble());
+        };
+      auto i = [&](const char* k, int32_t& dst) {
+        if(auto x = obj.FindMember(k); x != obj.MemberEnd() && x->value.IsInt())
+          dst = x->value.GetInt();
+        };
+      f("npc_longrange", fp.npcLongrange); f("npc_range1", fp.npcRange1); f("npc_range2", fp.npcRange2);
+      f("npc_azi", fp.npcAzi); f("npc_elevdo", fp.npcElevdo); f("npc_elevup", fp.npcElevup); i("npc_prio", fp.npcPrio);
+      f("item_range1", fp.itemRange1); f("item_range2", fp.itemRange2); f("item_azi", fp.itemAzi);
+      f("item_elevdo", fp.itemElevdo); f("item_elevup", fp.itemElevup); i("item_prio", fp.itemPrio);
+      f("mob_range1", fp.mobRange1); f("mob_range2", fp.mobRange2); f("mob_azi", fp.mobAzi);
+      f("mob_elevdo", fp.mobElevdo); f("mob_elevup", fp.mobElevup); i("mob_prio", fp.mobPrio);
+      };
+    if(auto it = rVal.FindMember("focus_normal"); it != rVal.MemberEnd()) parseFocus(it->value, def.focusNormal);
+    if(auto it = rVal.FindMember("focus_melee");  it != rVal.MemberEnd()) parseFocus(it->value, def.focusMelee);
+    if(auto it = rVal.FindMember("focus_ranged"); it != rVal.MemberEnd()) parseFocus(it->value, def.focusRanged);
+    if(auto it = rVal.FindMember("focus_magic");  it != rVal.MemberEnd()) parseFocus(it->value, def.focusMagic);
+    if(auto it = rVal.FindMember("npc_dam_dive_time");  it != rVal.MemberEnd() && it->value.IsInt()) def.npcDamDiveTime    = it->value.GetInt();
+    if(auto it = rVal.FindMember("view_time_per_char"); it != rVal.MemberEnd() && it->value.IsInt()) def.viewTimePerChar   = it->value.GetInt();
+    if(auto it = rVal.FindMember("whirlwind_duration"); it != rVal.MemberEnd() && it->value.IsInt()) def.whirlwindDuration = it->value.GetInt();
+    if(auto it = rVal.FindMember("story_npc_types"); it != rVal.MemberEnd() && it->value.IsArray() && it->value.Size() >= 3) {
+      for(rapidjson::SizeType k = 0; k < 3; ++k) {
+        if(it->value[k].IsInt())
+          def.storyNpcTypes[k] = it->value[k].GetInt();
+        }
+      }
+    if(auto it = rVal.FindMember("picklock_sounds"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& ps = it->value;
+      if(auto x = ps.FindMember("move");    x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.move.assign(x->value.GetString(), x->value.GetStringLength());
+      if(auto x = ps.FindMember("success"); x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.success.assign(x->value.GetString(), x->value.GetStringLength());
+      if(auto x = ps.FindMember("broken");  x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.broken.assign(x->value.GetString(), x->value.GetStringLength());
+      if(auto x = ps.FindMember("unlock");  x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.unlock.assign(x->value.GetString(), x->value.GetStringLength());
+      }
+    if(auto it = rVal.FindMember("hero_feedback_svm"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+        if(m->value.IsString())
+          def.heroFeedbackSvm[std::string(m->name.GetString(), m->name.GetStringLength())] = std::string(m->value.GetString(), m->value.GetStringLength());
         }
       }
     if(auto it = rVal.FindMember("combat_formula_hook"); it != rVal.MemberEnd() && it->value.IsString())

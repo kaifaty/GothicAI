@@ -297,7 +297,7 @@ void testRpgContractsAndBaseGothicHello(const fs::path& repoRoot, const fs::path
     modkit::ModGameRules rules(modkit::ModGameRules::Config{"ashvale_demo", "ashvale_demo:hero", 1u, {}, {}});
     rules.setContentRegistry(&reg);
 
-    CHECK(rules.storyHost() == nullptr);
+    CHECK(rules.storyHost() != nullptr);
     CHECK(rules.isHumanGuild(1));
     CHECK(rules.isHumanGuild(2));
     CHECK(!rules.isHumanGuild(8));
@@ -597,7 +597,7 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
   World* world = gothic.world();
   CHECK(world != nullptr);
   if(world != nullptr) {
-    CHECK(world->rules().storyHost() == nullptr);
+    CHECK(world->rules().storyHost() != nullptr);
     CHECK(world->modHost() != nullptr);
     CHECK(world->modHost()->activeGameId() == "ashvale_demo");
 

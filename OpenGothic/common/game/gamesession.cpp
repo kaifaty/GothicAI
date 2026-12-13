@@ -24,6 +24,7 @@
 #include "gothic.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "modkit/rpg_world_startup.h"
 #include "modkit/worldadapter.h"
 #include "settings.h"
 #include "resources.h"
@@ -415,6 +416,8 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     if(fin.setEntry("game/mod-effect-flags"))
       mr->loadEffectState(fin);
+    if(fin.setEntry("game/mod-rules-state"))
+      mr->loadRulesState(fin);
     mr->story().syncAllQuests(modRuntime.stateStore());
     }
 
@@ -508,6 +511,8 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     fout.setEntry("game/mod-effect-flags");
     mr->saveEffectState(fout);
+    fout.setEntry("game/mod-rules-state");
+    mr->saveRulesState(fout);
     }
   if(auto& fn = Gothic::inst().saveExtFn)
     fn(fout);
@@ -732,6 +737,17 @@ void GameSession::syncModRuleCallbacks() {
         });
       } else {
       mr->setCombatFormulaCallback({});
+      }
+    if(modRuntime.hasLevelUpHook()) {
+      mr->setLevelUpCallback([this](const modkit::LevelUpHookInput& in) {
+        if(!modRuntime.hasLevelUpHook() || wrld == nullptr)
+          return modkit::LevelUpHookResult{};
+        modkit::RealWorldAdapter adapter(*wrld);
+        wireModAdapter(adapter, vm, wrld.get());
+        return modRuntime.evaluateLevelUp(adapter, in);
+        });
+      } else {
+      mr->setLevelUpCallback({});
       }
     if(modRuntime.hasRoutineEnterHook()) {
       mr->setRoutineEnterCallback([this](const modkit::RoutineLifecycleHookInput& in) {
@@ -1192,7 +1208,28 @@ void GameSession::initScripts(bool firstTime) {
   auto name  = (dot==std::string::npos ? wname : wname.substr(0,dot));
 
   if(!vm) {
-    wrld->resetPositionToTA();
+    if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+      if(firstTime)
+        mr->startupFloor().begin(wrld.get());
+      const int32_t chapter   = mr->storyChapterValue();
+      const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
+      auto flagReader = [this](std::string_view key) -> int32_t {
+        if(auto v = modRuntime.stateStore().get("base_gothic", std::string(key))) {
+          if(const auto* iv = std::get_if<int64_t>(&*v))
+            return int32_t(*iv);
+          if(const auto* bv = std::get_if<bool>(&*v))
+            return *bv ? 1 : 0;
+          }
+        return 0;
+        };
+      const auto res = modkit::RpgWorldStartup::run(
+        *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
+      wrld->resetPositionToTA();
+      modkit::RpgWorldStartup::applyOverrides(*wrld, res.overrides);
+      mr->startupFloor().end();
+      } else {
+      wrld->resetPositionToTA();
+      }
     return;
     }
 
