@@ -848,9 +848,9 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
     };
 
   // 3. Built-in table-driven G2/RPG behaviors (zero Luau/tick for 1M NPC; shared with GameScript).
-  // Restrict to stock base_gothic states so third-party mods defining e.g. my_mod:zs_sleep
-  // use the declarative step 4 below instead of hardcoded G2 animations/schemes.
-  if(st.isStock) {
+  // Restrict to stock base_gothic states (including standalone ModGameRules where stockResolver is empty)
+  // so third-party mods defining e.g. my_mod:zs_sleep use the declarative step 4 below.
+  if(st.isStock || st.def.ownerMod == "base_gothic") {
     std::string phaseName = st.upperName;
     if(slot.phase == ActivityDefinitions::Phase::Loop)
       phaseName += "_LOOP";

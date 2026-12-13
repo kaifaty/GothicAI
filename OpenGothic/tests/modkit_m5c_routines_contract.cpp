@@ -856,12 +856,55 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_WUSEL", res, cb));
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_WUSEL_LOOP", res, cb));
       CHECK(res == 0);
+
+      // 5. End-to-end dispatch through standalone ModGameRules::invokeState() for base_gothic activities
+      {
+        modkit::ContentRegistry baseReg;
+        std::string bErr;
+        CHECK(baseReg.loadDataJson("base_gothic", R"JSON({
+          "activities": [
+            { "id": "base_gothic:zs_stand_eating", "kind": "item", "scheme": "STAND", "timer_seconds": 5 },
+            { "id": "base_gothic:zs_bandit", "kind": "point", "scheme": "FP_CAMPFIRE" }
+          ]
+        })JSON", bErr));
+        CHECK(bErr.empty());
+        CHECK(baseReg.freeze(bErr));
+        modkit::ModGameRules standaloneRules(modkit::ModGameRules::Config{"base_gothic", "base_gothic:hero", 7u, {}, {}});
+        standaloneRules.setContentRegistry(&baseReg);
+        const ScriptFn eatFn    = standaloneRules.findFunction("ZS_STAND_EATING");
+        const ScriptFn banditFn = standaloneRules.findFunction("ZS_BANDIT");
+        CHECK(eatFn.isValid() && banditFn.isValid());
+        watchman->handle().aivar[18] = -1;
+        watchman->handle().aivar[19] = 0;
+        CHECK(standaloneRules.invokeState(watchman, nullptr, nullptr, eatFn) == 0);
+        CHECK(watchman->handle().aivar[18] >= 0 && watchman->handle().aivar[18] < 4);
+        CHECK(watchman->handle().aivar[19] == 1);
+        watchman->handle().aivar[19] = 0;
+        CHECK(standaloneRules.invokeState(watchman, nullptr, nullptr, banditFn) == 0);
+        CHECK(watchman->handle().aivar[19] == 1);
+      }
     }
 
     // M7d (#2205): Custom mod fear/shrink/sleep_prepay_state spells keep declarative semantics
     {
       modkit::ContentRegistry fxReg;
       std::string fxErr;
+      CHECK(fxReg.loadDataJson("base_gothic", R"JSON({
+        "statuses": [
+          { "id": "base_gothic:magic_sleep", "duration_ms": 5000, "tags": ["sleep"] }
+        ],
+        "spells": [
+          {
+            "id": "base_gothic:spl_sleep",
+            "name": "Stock Sleep",
+            "cost_mana": 10,
+            "effect_kind": "status",
+            "pre_cast_mode": "sleep_prepay_state",
+            "victim_status": "base_gothic:magic_sleep"
+          }
+        ]
+      })JSON", fxErr));
+      CHECK(fxErr.empty());
       CHECK(fxReg.loadDataJson("m7d_mod", R"JSON({
         "statuses": [
           { "id": "m7d_mod:custom_fear",   "duration_ms": 5000, "tags": ["fear"] },
@@ -951,6 +994,19 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
           Item scroll = makeScrollItem(sleepDef->runtimeId);
           spellRt.executeCast(*watchman, target, scroll, env);
           CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_sleep"));
+          }
+
+        // 4. Stock base_gothic sleep_prepay_state respects manaAlreadyPaid (GameScript prepay)
+        //    so rejected/already-handled targets do not receive an extra declarative status.
+        const auto* stockSleepDef = fxReg.findSpell("base_gothic:spl_sleep");
+        CHECK(stockSleepDef != nullptr);
+        if(stockSleepDef != nullptr) {
+          target->handle().guild = 1; // GIL_PAL (immune)
+          Item scroll = makeScrollItem(stockSleepDef->runtimeId);
+          modkit::RpgEffectEnv paidEnv = env;
+          paidEnv.manaAlreadyPaid = true;
+          spellRt.executeCast(*watchman, target, scroll, paidEnv);
+          CHECK(!world->statuses().hasStatus(target, "base_gothic:magic_sleep"));
           }
         }
       }

@@ -1491,6 +1491,9 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     }
 
   if((def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state") && target != nullptr) {
+    // Record that prepay evaluation already ran for this cast (whether it queued the state,
+    // applied victim_status, or rejected an immune/swimming/out-of-range target).
+    gStockPrepayHandled.insert(&npc);
     const int32_t g        = int32_t(target->guild());
     const bool    isHuman  = npc.world().guildTraits().has(target->guild(), GuildTraits::Human);
     const bool    isG2     = (def->ownerMod == "base_gothic");
@@ -1503,7 +1506,6 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
         target->clearAiQueue();
         clearStandardPerceptions(*target);
         target->aiPush(AiQueue::aiStartState(stateFn, 0, &npc, nullptr, ""));
-        gStockPrepayHandled.insert(&npc);
         } else if(!def->victimStatus.empty()) {
         applyStatusIfAllowed(target, &npc, def->victimStatus);
         }
@@ -1710,7 +1712,9 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr) {
       const bool isPrepayMode = (def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state");
       const bool prepayDown = isPrepayMode && target->isDown();
-      if(!prepayDown && !handledByStockPrepay)
+      const bool prepayAlreadyEvaluated =
+          handledByStockPrepay || (env.manaAlreadyPaid && isPrepayMode && def->ownerMod == "base_gothic");
+      if(!prepayDown && !prepayAlreadyEvaluated)
         applyStatusIfAllowed(target, &npc, def->victimStatus);
       }
     }
