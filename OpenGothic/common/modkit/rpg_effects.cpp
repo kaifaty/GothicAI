@@ -1488,12 +1488,12 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const int32_t g        = int32_t(target->guild());
     const bool    isHuman  = npc.world().guildTraits().has(target->guild(), GuildTraits::Human);
     const bool    isG2     = (def->ownerMod == "base_gothic");
-    const bool    immuneG2 = isG2 && (g == 1 || g == 3 || g == 13); // GIL_PAL, GIL_KDF, GIL_DMT
+    const bool    immuneG2 = isG2 && (g == 1 || g == 4 || g == 11); // GIL_PAL, GIL_KDF, GIL_DMT
     const float   dist     = (target->position() - npc.position()).length();
     if(!immuneG2 && dist <= 1000.f && target->handle().flags != NpcFlag::IMMORTAL && isHuman &&
        !target->isDown() && !target->hasState(BS_DIVE) && !target->hasState(BS_SWIM)) {
       const char* stateName = (def->preCastMode == "sleep_prepay_state") ? "ZS_MAGICSLEEP" : "ZS_INFLATE";
-      if(const ScriptFn stateFn = npc.world().rules().findFunction(stateName); stateFn.isValid()) {
+      if(const ScriptFn stateFn = isG2 ? npc.world().rules().findFunction(stateName) : ScriptFn(); stateFn.isValid()) {
         target->clearAiQueue();
         clearStandardPerceptions(*target);
         target->aiPush(AiQueue::aiStartState(stateFn, 0, &npc, nullptr, ""));
@@ -1650,7 +1650,9 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     const std::string statusId = !def->victimStatus.empty()
                                    ? def->victimStatus
                                    : (!def->applyStatus.empty() ? def->applyStatus : std::string("base_gothic:magic_flee"));
-    const ScriptFn fleeFn = wrld.rules().findFunction("ZS_MAGICFLEE");
+    const bool useStockFlee = (def->ownerMod == "base_gothic") &&
+                              (def->victimStatus.empty() || def->victimStatus == "base_gothic:magic_flee");
+    const ScriptFn fleeFn = useStockFlee ? wrld.rules().findFunction("ZS_MAGICFLEE") : ScriptFn();
     bool hitTarget = false;
     wrld.detectNpc(npc.position(), 1000.f, [&](Npc& other) {
       if(&other == &npc || other.isDown() || other.handle().flags == NpcFlag::IMMORTAL)
@@ -1692,9 +1694,11 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
         applyStatusIfAllowed(statusTarget, &npc, def->applyStatus);
       }
     if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr) {
-      const bool prepayDown = (def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state") &&
-                              target->isDown();
-      if(!prepayDown)
+      const bool isPrepayMode = (def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state");
+      const bool handledByStockPrepay = isPrepayMode && (def->ownerMod == "base_gothic") &&
+        wrld.rules().findFunction(def->preCastMode == "sleep_prepay_state" ? "ZS_MAGICSLEEP" : "ZS_INFLATE").isValid();
+      const bool prepayDown = isPrepayMode && target->isDown();
+      if(!prepayDown && !handledByStockPrepay)
         applyStatusIfAllowed(target, &npc, def->victimStatus);
       }
     }
