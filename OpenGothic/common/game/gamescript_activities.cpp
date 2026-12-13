@@ -566,3 +566,218 @@ void GameScript::runPortalEarthquake(Npc& npc) {
       snd_play(cue);
     }
   }
+
+modkit::RpgCombatFsmRuntime::Callbacks GameScript::makeCombatCallbacks(Npc& npc) {
+  modkit::RpgCombatFsmRuntime::Callbacks cb;
+  cb.rules       = &activeRules();
+  cb.guilds      = &rpgGuildTable;
+  cb.otherActor  = findNpc(nativeNpc("OTHER"));
+  cb.victimActor = findNpc(nativeNpc("VICTIM"));
+  cb.heroActor   = findNpc(nativeNpc("HERO"));
+  cb.randFn      = [this](uint32_t max, const Npc* actor) { return rollRandom(max, actor, true); };
+  cb.getRuleInt  = [this](std::string_view key) { return npcRuleInt(key); };
+  cb.setRuleInt  = [this](std::string_view key, int32_t val) { setNpcRuleInt(key, val); };
+  cb.findItemId  = [this](std::string_view sym) -> std::optional<size_t> {
+    if(const auto id = findItemInstance(sym))
+      return size_t(*id);
+    return std::nullopt;
+    };
+  cb.enablePerc = [this](Npc& target, PercType p, std::string_view callback) {
+    if(callback == "B_RESTARTGREENTENTACLE" && restartTentacleCallback.isValid()) {
+      target.setPerceptionEnable(p, restartTentacleCallback.ptr);
+      return;
+      }
+    if(callback == "B_STOPSHORTZAPPED" && stopShortZapCallback.isValid()) {
+      target.setPerceptionEnable(p, stopShortZapCallback.ptr);
+      return;
+      }
+    target.setPerceptionEnable(p, findFunction(callback).ptr);
+    };
+  cb.saySvm = [this](Npc& speaker, Npc* listener, std::string_view line, bool overlay) {
+    const auto spk = std::static_pointer_cast<daedalus::INpc>(speaker.handlePtr());
+    const auto lst = listener != nullptr ? std::static_pointer_cast<daedalus::INpc>(listener->handlePtr())
+                                         : nativeNpc("OTHER");
+    sayToNpc(spk, lst, line, overlay);
+    };
+  cb.applyOverlay = [this](Npc& target, std::string_view mds) {
+    mdl_applyoverlaymds(std::static_pointer_cast<daedalus::INpc>(target.handlePtr()), mds);
+    };
+  cb.removeOverlay = [this](Npc& target, std::string_view mds) {
+    mdl_removeoverlaymds(std::static_pointer_cast<daedalus::INpc>(target.handlePtr()), mds);
+    };
+  cb.magicHurt = [this](Npc& victim, Npc* attacker, int32_t damage) {
+    const auto vicRef = std::static_pointer_cast<daedalus::INpc>(victim.handlePtr());
+    const auto atkRef = attacker != nullptr ? std::static_pointer_cast<daedalus::INpc>(attacker->handlePtr())
+                                            : nativeNpc("OTHER");
+    magicHurtNpc(atkRef, vicRef, damage);
+    };
+  cb.onDamageReaction = [this](Npc&) { runDamageReaction(); };
+  cb.validateTarget = [this](Npc& target) {
+    validateCombatTarget(std::static_pointer_cast<daedalus::INpc>(target.handlePtr()));
+    };
+  cb.isDownInScript = [this](const Npc* target) {
+    if(target == nullptr)
+      return true;
+    return isNpcDownInScript(std::static_pointer_cast<daedalus::INpc>(const_cast<Npc*>(target)->handlePtr()));
+    };
+  cb.isToughGuy = [this](const Npc& target) {
+    return isToughGuy(std::static_pointer_cast<daedalus::INpc>(const_cast<Npc&>(target).handlePtr()));
+    };
+  cb.setPerceptionPreset = [this](Npc&, bool normal) { setPerceptionPreset(normal); };
+  cb.playEffect = [this](std::string_view fx, Npc& src, Npc* dst) {
+    const auto srcRef = std::static_pointer_cast<daedalus::INpc>(src.handlePtr());
+    const auto dstRef = dst != nullptr ? std::static_pointer_cast<daedalus::INpc>(dst->handlePtr())
+                                       : storyActorSlot("HERO");
+    wld_playeffect(fx, srcRef, dstRef, 0, 0, 0, 0);
+    };
+  cb.logActorSlot = [this](Npc& target, std::string_view slot) {
+    const auto selfRef = std::static_pointer_cast<daedalus::INpc>(target.handlePtr());
+    if(slot == "B_STOPLOOKAT") {
+      storyActorSlot("B_STOPLOOKAT.SLF")    = selfRef;
+      storyActorSlot("B_STOPLOOKAT.TARGET") = npc_getlookattarget(selfRef);
+      } else {
+      storyActorSlot(slot) = selfRef;
+      }
+    };
+  (void)npc;
+  return cb;
+  }
+
+bool GameScript::runMovementRoutine(Npc& npc, std::string_view name, int& result) {
+  return modkit::RpgRoutineRuntime::runMovementBehavior(world(), npc, name, result, makeRoutineCallbacks(npc));
+  }
+
+void GameScript::assessSleepTalk(Npc& npc) {
+  modkit::RpgCombatFsmRuntime::assessSleepTalk(world(), npc, makeCombatCallbacks(npc));
+  }
+
+bool GameScript::runFearOrSleepSpell(Npc& npc, std::string_view name, int& result) {
+  return modkit::RpgCombatFsmRuntime::runFearOrSleepSpell(world(), npc, name, result, makeCombatCallbacks(npc));
+  }
+
+void GameScript::stopMagicFear(Npc& npc) {
+  modkit::RpgCombatFsmRuntime::stopMagicFear(world(), npc, makeCombatCallbacks(npc));
+  }
+
+void GameScript::stopMagicSleep(Npc& npc) {
+  modkit::RpgCombatFsmRuntime::stopMagicSleep(npc, makeCombatCallbacks(npc));
+  }
+
+void GameScript::sayMagicReaction(Npc& npc, std::string_view line, bool overlay) {
+  const auto self  = std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
+  const auto other = nativeNpc("OTHER");
+  sayToNpc(self, other, line, overlay);
+  }
+
+bool GameScript::runFreezeOrWhirlwindSpell(Npc& npc, std::string_view name, int& result) {
+  return modkit::RpgCombatFsmRuntime::runFreezeOrWhirlwindSpell(world(), npc, name, result, makeCombatCallbacks(npc));
+  }
+
+void GameScript::stopInterruptedSpell(Npc& npc, bool resumeRoutine) {
+  modkit::RpgCombatFsmRuntime::stopInterruptedSpell(world(), npc, resumeRoutine, makeCombatCallbacks(npc));
+  }
+
+void GameScript::runFollowerPlayerAssessment() {
+  const auto self = nativeNpc("SELF");
+  if(self == nullptr)
+    return;
+  const auto hero = nativeNpc("HERO");
+  constexpr size_t positionStage = 19, followDistance = 80;
+  auto& stage = self->aivar[positionStage];
+  const auto stand = [&] {
+    npc_clearaiqueue(self);
+    ai_standup(self);
+    stage = 1;
+    };
+  if(stage == 0 && npc_getdisttonpc(self, hero) < self->aivar[followDistance]) {
+    stand();
+    return;
+    }
+  if(hlp_getinstanceid(self) == hlp_getinstanceid(storyActorSlot("DIEGOOW"))) {
+    const auto boundary = diegoRouteBoundary(0);
+    if(stage == 0 && boundary != 0) {
+      stand();
+      if(npc_getdisttonpc(self, hero) > npcRuleInt("PERC_DIST_DIALOG")) {
+        const auto other = nativeNpc("OTHER");
+        sayToNpc(self, other, "$SC_HEYWAITASECOND");
+        }
+      return;
+      }
+    }
+  runPlayerAssessment();
+  }
+
+void GameScript::runGuidePlayerAssessment() {
+  const auto self = nativeNpc("SELF");
+  if(self == nullptr)
+    return;
+  const auto hero = nativeNpc("HERO");
+  const auto distance = npc_getdisttonpc(self, hero);
+  if(distance <= 800) {
+    runPlayerAssessment();
+    return;
+    }
+  if(npc_getdisttowp(self, self->wp) < npc_getdisttowp(hero, self->wp)) {
+    npc_clearaiqueue(self);
+    ai_standup(self);
+    turnToNpc(self, hero);
+    }
+  constexpr size_t enemyOverride = 61;
+  if(npc_getattitude(self, hero) == ATT_HOSTILE && self->aivar[enemyOverride] == 1 && distance > 1200)
+    self->aivar[enemyOverride] = 0;
+  }
+
+void GameScript::runCompanionFightSound(bool follower) {
+  using Actor = std::shared_ptr<daedalus::INpc>;
+  const auto source = nativeNpc("OTHER");
+  const auto victim = nativeNpc("VICTIM");
+  constexpr size_t partyMember = 15;
+  const auto inParty = [](const Actor& actor) { return actor != nullptr && actor->aivar[partyMember] == 1; };
+  if(npc_isplayer(victim) || npc_isplayer(source) || (follower && (inParty(victim) || inParty(source))))
+    runFightSoundReaction();
+  }
+
+int32_t GameScript::diegoRouteBoundary(int32_t tolerance) {
+  setNpcRuleInt("C_DIEGOTOOFAR.TOLERANCE", tolerance);
+  const auto hero = nativeNpc("HERO");
+  const auto near = [&](std::string_view point, int32_t radius) {
+    return npc_getdisttowp(hero, point) < int64_t(radius) + tolerance;
+    };
+  struct Boundary {
+    std::string_view point;
+    int32_t radius;
+    int32_t region;
+    };
+  static constexpr Boundary north[] = {
+    {"SPAWN_OW_SHADOWBEAST_10_01", 4000, 1},
+    {"OW_ICEREGION_ENTRANCE_01",   3000, 2},
+    {"OW_PATH_046",                1800, 4},
+    {"CASTLE_5",                   1500, 3},
+    {"MT13",                       5500, 5},
+    {"MT16",                       6500, 5},
+    };
+  for(const auto& boundary : north)
+    if(near(boundary.point, boundary.radius))
+      return boundary.region;
+
+  const auto self = nativeNpc("SELF");
+  if((npc_getheighttonpc(self, hero) > 1000 && npc_getdisttowp(hero, "DT_E3_03") < 1000) ||
+     wld_getplayerportalguild() == int32_t(GIL_DMT) || near("DT_MAINGATE", 500))
+    return 6;
+
+  static constexpr Boundary minesAndCastle[] = {
+    {"OW_NEWMINE_03_B",             2500, 7},
+    {"OW_NEWMINE_03",               2500, 7},
+    {"OW_MINE3_OUT",                1200, 8},
+    {"OW_PATH_266",                 3000, 9},
+    {"OC_CENTER_05",               12000, 10},
+    {"OC_CENTER_02",               12000, 10},
+    {"PATH_OC_PSI_01",              5000, 11},
+    {"OC_ORCBARRIER_08",            5000, 11},
+    {"OW_PATH_BLOODFLY01_SPAWN01",  5000, 12},
+    };
+  for(const auto& boundary : minesAndCastle)
+    if(near(boundary.point, boundary.radius))
+      return boundary.region;
+  return 0;
+  }

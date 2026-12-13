@@ -126,8 +126,9 @@ class RpgRoutineRuntime final {
       MonsterBeginFn       beginMonsterRoutine;
       MonsterEndFn         endMonsterRoutine;
       IsInPlayersRoomFn    isInPlayersRoom;
-      IsNamedActorFn       isNamedActor;
-      int32_t              currentWorldIndex = 0;
+      IsNamedActorFn                                             isNamedActor;
+      std::function<bool(World&, Npc&, std::string_view, int&)>  combatFsmDispatch;
+      int32_t                                                    currentWorldIndex = 0;
       };
 
     struct GestureCallbacks final {

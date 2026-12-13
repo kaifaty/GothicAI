@@ -1,5 +1,8 @@
 #include "modgamerules.h"
+#include "rpg_combat_fsm.h"
+#include "rpg_crime.h"
 #include "rpg_herocontrols.h"
+#include "rpg_perceptions.h"
 
 #include "game/gamehost.h"
 #include "game/healing.h"
@@ -456,10 +459,18 @@ std::string_view ModGameRules::symbolName(size_t id) {
   }
 
 ScriptFn ModGameRules::findFunction(std::string_view name) {
-  return routineTable.findPhaseFunction(name);
+  if(ScriptFn fn = routineTable.findPhaseFunction(name); fn.isValid())
+    return fn;
+  if(ScriptFn fn = RpgCombatFsmRuntime::findFunction(name); fn.isValid())
+    return fn;
+  return RpgPerceptionRuntime::findFunction(name);
   }
 
-int32_t ModGameRules::intSymbol(std::string_view, int32_t fallback) {
+int32_t ModGameRules::intSymbol(std::string_view name, int32_t fallback) {
+  if(auto* br = symbolBridge()) {
+    if(auto v = br->getInt(name); v.has_value())
+      return *v;
+    }
   return fallback;
   }
 
@@ -725,6 +736,8 @@ void ModGameRules::setInstanceItem(Npc&, size_t) {}
 const AiState& ModGameRules::aiState(ScriptFn id) {
   if(const auto* st = routineTable.findAiState(id))
     return *st;
+  if(const auto* st = RpgCombatFsmRuntime::aiState(id))
+    return *st;
   return emptyState;
   }
 
@@ -732,23 +745,51 @@ void ModGameRules::invokeState(const std::shared_ptr<NpcRecord>& actor, const st
                                const char* name) {
   if(name == nullptr || *name == '\0')
     return;
-  const ScriptFn fn = routineTable.findPhaseFunction(name);
+  const ScriptFn fn = findFunction(name);
   if(fn.isValid())
     invokeState(findNpc(actor.get()), findNpc(other.get()), nullptr, fn);
   }
 
-int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* /*victim*/, ScriptFn fn) {
+int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
   if(npc == nullptr || !fn.isValid())
     return 0;
   if(routineTable.hasRoutine(fn)) {
     routineTable.applyRoutineToNpc(npc->world(), *npc, fn);
     return 0;
     }
+
+  auto makeCombatCb = [&](Npc* actor) {
+    RpgCombatFsmRuntime::Callbacks ccb;
+    ccb.registry    = registry;
+    ccb.rules       = registry != nullptr ? &registry->rules() : nullptr;
+    ccb.guilds      = &guildTable;
+    ccb.bridge      = symbolBridge();
+    ccb.otherActor  = other;
+    ccb.victimActor = victim;
+    ccb.heroActor   = actor->world().player();
+    ccb.randFn      = [this](uint32_t max, const Npc* a) { return rand(max, a); };
+    ccb.saySvm      = [this](Npc& speaker, Npc* listener, std::string_view line, bool overlay) {
+      std::string_view key = line;
+      if(key.starts_with('$'))
+        key.remove_prefix(1);
+      if(!key.empty() && !messageFromSvm(key, speaker.handle().voice).empty()) {
+        Npc& target = listener ? *listener : speaker;
+        speaker.aiPush(overlay ? AiQueue::aiOutputSvmOverlay(target, key, 0)
+                               : AiQueue::aiOutputSvm(target, key, 0));
+        }
+      };
+    return ccb;
+    };
+
   if(routineTable.hasPhase(fn)) {
     RpgRoutineRuntime::RunCallbacks cb;
     cb.otherActor = other;
     cb.heroActor  = npc->world().player();
     cb.randFn     = [this](uint32_t max, const Npc* actor) { return rand(max, actor); };
+    cb.perceptionHelper = [this, npc](std::string_view preset) {
+      RpgPerceptionRuntime::applyPresetByName(npc->world(), *npc, preset,
+                                              registry != nullptr ? &registry->rules() : nullptr);
+      };
     cb.createItem = [npc](int32_t itemId) {
       if(itemId > 0)
         npc->addItem(uint32_t(itemId), 1);
@@ -766,10 +807,44 @@ int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* /*victim*/, ScriptFn fn
       if(!key.empty() && !messageFromSvm(key, speaker.handle().voice).empty())
         speaker.aiPush(AiQueue::aiOutputSvm(listener ? *listener : speaker, key, 0));
       };
+    cb.combatFsmDispatch = [&](World& w, Npc& n, std::string_view pName, int& outRes) {
+      const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(pName);
+      if(!cfn.isValid())
+        return false;
+      return RpgCombatFsmRuntime::dispatch(w, n, other, victim, cfn, outRes, makeCombatCb(&n));
+      };
     cb.onEnter = routineEnterFn;
     cb.onExit  = routineExitFn;
     return routineTable.runPhase(npc->world(), *npc, fn, cb);
     }
+
+  if(RpgCombatFsmRuntime::isCombatStateFn(fn)) {
+    int res = 0;
+    RpgCombatFsmRuntime::dispatch(npc->world(), *npc, other, victim, fn, res, makeCombatCb(npc));
+    return res;
+    }
+
+  if(RpgPerceptionRuntime::isPerceptionFunction(fn)) {
+    RpgPerceptionRuntime::Callbacks pcb;
+    pcb.rules      = registry != nullptr ? &registry->rules() : nullptr;
+    pcb.guilds     = &guildTable;
+    pcb.bridge     = symbolBridge();
+    pcb.currentDay = int32_t(npc->world().time().day());
+    pcb.randFn     = [this](uint32_t max, const Npc* a) { return rand(max, a); };
+    pcb.saySvm     = [this](Npc& speaker, Npc* listener, std::string_view line, bool overlay) {
+      std::string_view key = line;
+      if(key.starts_with('$'))
+        key.remove_prefix(1);
+      if(!key.empty() && !messageFromSvm(key, speaker.handle().voice).empty()) {
+        Npc& target = listener ? *listener : speaker;
+        speaker.aiPush(overlay ? AiQueue::aiOutputSvmOverlay(target, key, 0)
+                               : AiQueue::aiOutputSvm(target, key, 0));
+        }
+      };
+    RpgPerceptionRuntime::dispatch(npc->world(), *npc, other, victim, RpgPerceptionRuntime::functionName(fn), pcb);
+    return 0;
+    }
+
   return 0;
   }
 
@@ -876,21 +951,27 @@ void ModGameRules::invokeWorldTrigger(std::string_view fn) {
 void ModGameRules::useInteractive(const std::shared_ptr<NpcRecord>&, std::string_view) {}
 
 bool ModGameRules::isDead(const Npc& npc) {
-  return npc.attribute(ATR_HITPOINTS) <= 0 || routineTable.isDeadState(npc.currentState());
+  const ScriptFn st = npc.currentState();
+  return npc.attribute(ATR_HITPOINTS) <= 0 || routineTable.isDeadState(st) ||
+         st == RpgCombatFsmRuntime::findFunction("ZS_DEAD");
   }
 
 bool ModGameRules::isUnconscious(const Npc& npc) {
-  return routineTable.isUnconsciousState(npc.currentState());
+  const ScriptFn st = npc.currentState();
+  return routineTable.isUnconsciousState(st) || st == RpgCombatFsmRuntime::findFunction("ZS_UNCONSCIOUS");
   }
 
 bool ModGameRules::isTalk(const Npc& npc) {
-  return routineTable.isTalkState(npc.currentState());
+  const ScriptFn st = npc.currentState();
+  return routineTable.isTalkState(st) || st == RpgCombatFsmRuntime::findFunction("ZS_TALK");
   }
 
 bool ModGameRules::isAttack(const Npc& npc) const {
-  return routineTable.isAttackState(npc.currentState());
+  const ScriptFn st = npc.currentState();
+  return routineTable.isAttackState(st) || st == RpgCombatFsmRuntime::findFunction("ZS_ATTACK") ||
+         st == RpgCombatFsmRuntime::findFunction("ZS_MM_ATTACK");
   }
-ScriptFn ModGameRules::playerPercAssessMagic() { return ScriptFn{}; }
+ScriptFn ModGameRules::playerPercAssessMagic() { return findFunction("B_ASSESSMAGIC"); }
 const PerDist& ModGameRules::percRanges() const { return perRanges; }
 
 Attitude ModGameRules::personAttitude(const Npc& a, const Npc& b) const {

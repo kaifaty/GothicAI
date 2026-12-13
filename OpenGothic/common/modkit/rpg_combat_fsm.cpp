@@ -1,0 +1,1042 @@
+#include "rpg_combat_fsm.h"
+
+#include "game/npcactivityhost.h"
+#include "gameservices.h"
+#include "world/aiqueue.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <limits>
+#include <string>
+
+namespace modkit {
+namespace {
+
+constexpr int32_t kLoopContinue = 0;
+constexpr int32_t kLoopEnd      = 1;
+constexpr std::string_view kBedScheme  = "BEDHIGH";
+constexpr std::string_view kFleeOverlay = "HUMANS_FLEE.MDS";
+
+// Each built-in combat/lifecycle state allocates 3 consecutive IDs: Init (+0), Loop (+1), End (+2).
+constexpr std::array<std::string_view, 33> kCombatStateNames = {
+  "ZS_MAGICFLEE",
+  "ZS_MAGICSLEEP",
+  "ZS_MAGICFREEZE",
+  "ZS_WHIRLWIND",
+  "ZS_GREENTENTACLE",
+  "ZS_SHORTZAPPED",
+  "ZS_INFLATE",
+  "ZS_SUCKENERGY",
+  "ZS_SWARM",
+  "ZS_MAGICSHRINK",
+  "ZS_MAGICSHRUNK",
+  "ZS_MAGICBURN",
+  "ZS_MAGICBURNSHORT",
+  "ZS_PYRO",
+  "ZS_ZAPPED",
+  "ZS_DEAD",
+  "ZS_UNCONSCIOUS",
+  "ZS_HEALSELF",
+  "ZS_FLEE",
+  "ZS_WATCHFIGHT",
+  "ZS_ATTACK",
+  "ZS_REACTTODAMAGE",
+  "ZS_REACTTOWEAPON",
+  "ZS_OBSERVEPLAYER",
+  "ZS_CLEARROOM",
+  "ZS_RANSACKBODY",
+  "ZS_GETMEAT",
+  "ZS_COMMENTFAKEGUILD",
+  "ZS_TALK",
+  "ZS_MM_ATTACK",
+  "ZS_MM_THREATENENEMY",
+  "ZS_MM_FLEE",
+  "ZS_MM_HUNT",
+  };
+
+// Additional standalone state: ZS_MM_EATBODY + 3 restart callbacks live after the 33*3 block.
+constexpr size_t kExtraStateCount = 1;
+constexpr std::array<std::string_view, kExtraStateCount> kExtraStateNames = {
+  "ZS_MM_EATBODY",
+  };
+constexpr size_t kTotalStateCount = kCombatStateNames.size() + kExtraStateCount;
+
+const std::array<AiState, kTotalStateCount>& combatAiStates() {
+  static const auto states = [] {
+    std::array<AiState, kTotalStateCount> arr{};
+    for(size_t i = 0; i < kTotalStateCount; ++i) {
+      const size_t base = RpgCombatFsmRuntime::CombatStateIdBase + i * 3u;
+      const std::string_view nm = (i < kCombatStateNames.size())
+                                    ? kCombatStateNames[i]
+                                    : kExtraStateNames[i - kCombatStateNames.size()];
+      arr[i].funcIni = base;
+      arr[i].funcLoop = base + 1u;
+      arr[i].funcEnd = base + 2u;
+      arr[i].mname   = nm;
+      }
+    return arr;
+    }();
+  return states;
+  }
+
+const std::array<std::string, kTotalStateCount * 3u>& combatPhaseNames() {
+  static const auto names = [] {
+    std::array<std::string, kTotalStateCount * 3u> arr{};
+    for(size_t i = 0; i < kTotalStateCount; ++i) {
+      const std::string_view nm = (i < kCombatStateNames.size())
+                                    ? kCombatStateNames[i]
+                                    : kExtraStateNames[i - kCombatStateNames.size()];
+      arr[i * 3u + 0u] = std::string(nm);
+      arr[i * 3u + 1u] = std::string(nm) + "_LOOP";
+      arr[i * 3u + 2u] = std::string(nm) + "_END";
+      }
+    return arr;
+    }();
+  return names;
+  }
+
+std::string toUpperAscii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for(char c : s)
+    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  return out;
+  }
+
+bool hasBodyState(const Npc& npc, BodyState bs) noexcept {
+  return ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), int32_t(bs));
+  }
+
+int32_t getIntRule(const RpgCombatFsmRuntime::Callbacks& cb, std::string_view key, int32_t fallback) {
+  if(cb.getRuleInt)
+    return cb.getRuleInt(key);
+  if(cb.bridge != nullptr) {
+    if(const auto v = cb.bridge->getInt(key); v.has_value())
+      return *v;
+    }
+  return fallback;
+  }
+
+void setIntRule(const RpgCombatFsmRuntime::Callbacks& cb, std::string_view key, int32_t val) {
+  if(cb.setRuleInt)
+    cb.setRuleInt(key, val);
+  else if(cb.bridge != nullptr)
+    cb.bridge->setInt(key, val);
+  }
+
+uint32_t rollRng(World& world, const Npc& npc, uint32_t bound, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(bound == 0)
+    return 0;
+  if(cb.randFn)
+    return cb.randFn(bound, &npc);
+  return world.rules().rand(bound, &npc);
+  }
+
+void enablePerc(World& world, Npc& npc, PercType p, std::string_view fnName, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(cb.enablePerc) {
+    cb.enablePerc(npc, p, fnName);
+    return;
+    }
+  ScriptFn fn = world.rules().findFunction(fnName);
+  if(!fn.isValid())
+    fn = RpgPerceptionRuntime::findFunction(fnName);
+  if(fn.isValid())
+    npc.setPerceptionEnable(p, fn.ptr);
+  }
+
+ScriptFn findStateFn(World& world, std::string_view name) {
+  if(ScriptFn fn = world.rules().findFunction(name); fn.isValid())
+    return fn;
+  return RpgCombatFsmRuntime::findFunction(name);
+  }
+
+std::optional<size_t> lookupItem(World& world, std::string_view sym, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(cb.findItemId)
+    return cb.findItemId(sym);
+  if(const size_t id = world.rules().findSymbolIndex(sym); id != size_t(-1))
+    return id;
+  std::string cid = "base_gothic:";
+  cid.reserve(cid.size() + sym.size());
+  for(char c : sym)
+    cid.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+  const size_t id = world.rules().findSymbolIndex(cid);
+  return id != size_t(-1) ? std::optional<size_t>(id) : std::nullopt;
+  }
+
+void sayLine(Npc& self, Npc* listener, std::string_view line, bool overlay, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(cb.saySvm)
+    cb.saySvm(self, listener, line, overlay);
+  }
+
+void applyMagicDamage(Npc& victim, Npc* attacker, int32_t damage, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(cb.magicHurt) {
+    cb.magicHurt(victim, attacker, damage);
+    return;
+    }
+  if(damage > 0)
+    victim.changeAttribute(ATR_HITPOINTS, -damage, false);
+  }
+
+int32_t distBetween(const Npc& a, const Npc* b) {
+  if(b == nullptr)
+    return std::numeric_limits<int32_t>::max();
+  return int32_t((a.position() - b->position()).length());
+  }
+
+bool isNpcDown(const Npc* actor, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(cb.isDownInScript)
+    return cb.isDownInScript(actor);
+  return actor == nullptr || actor->isDown();
+  }
+
+bool checkToughGuy(const Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(cb.isToughGuy)
+    return cb.isToughGuy(npc);
+  if(cb.guilds != nullptr)
+    return RpgCrimeRuntime::isToughGuy(npc, *cb.guilds);
+  return npc.handlePtr() && npc.handlePtr()->aivar[RpgCrimeRuntime::kToughGuyAivar] == 1;
+  }
+
+} // namespace
+
+ScriptFn RpgCombatFsmRuntime::findFunction(std::string_view name) noexcept {
+  if(name.empty())
+    return ScriptFn();
+  const std::string up = toUpperAscii(name);
+  uint32_t phaseOffset = 0u;
+  std::string_view base = up;
+  if(base.ends_with("_LOOP")) {
+    phaseOffset = 1u;
+    base.remove_suffix(5);
+    } else if(base.ends_with("_END")) {
+    phaseOffset = 2u;
+    base.remove_suffix(4);
+    }
+  for(size_t i = 0; i < kCombatStateNames.size(); ++i) {
+    if(kCombatStateNames[i] == base)
+      return ScriptFn(CombatStateIdBase + i * 3u + phaseOffset);
+    }
+  for(size_t i = 0; i < kExtraStateNames.size(); ++i) {
+    if(kExtraStateNames[i] == base)
+      return ScriptFn(CombatStateIdBase + (kCombatStateNames.size() + i) * 3u + phaseOffset);
+    }
+  return ScriptFn();
+  }
+
+bool RpgCombatFsmRuntime::isCombatStateFn(ScriptFn fn) noexcept {
+  return fn.isValid() &&
+         fn.ptr >= CombatStateIdBase &&
+         fn.ptr < CombatStateIdBase + kTotalStateCount * 3u;
+  }
+
+const AiState* RpgCombatFsmRuntime::aiState(ScriptFn fn) noexcept {
+  if(!isCombatStateFn(fn))
+    return nullptr;
+  const size_t idx = (fn.ptr - CombatStateIdBase) / 3u;
+  return &combatAiStates()[idx];
+  }
+
+std::string_view RpgCombatFsmRuntime::phaseName(ScriptFn fn) noexcept {
+  if(!isCombatStateFn(fn))
+    return {};
+  return combatPhaseNames()[fn.ptr - CombatStateIdBase];
+  }
+
+bool RpgCombatFsmRuntime::dispatch(World& world, Npc& npc, Npc* other, Npc* victim,
+                                   ScriptFn fn, int& result, const Callbacks& cb) {
+  const std::string_view name = phaseName(fn);
+  if(name.empty())
+    return false;
+  Callbacks local = cb;
+  if(local.otherActor == nullptr)
+    local.otherActor = other;
+  if(local.victimActor == nullptr)
+    local.victimActor = victim;
+  if(local.heroActor == nullptr)
+    local.heroActor = world.player();
+
+  return runFearOrSleepSpell(world, npc, name, result, local) ||
+         runFreezeOrWhirlwindSpell(world, npc, name, result, local) ||
+         runControlSpell(world, npc, name, result, local) ||
+         runTimedSpellVictim(world, npc, name, result, local) ||
+         runHealSelf(world, npc, name, result, local) ||
+         runHumanFlee(world, npc, name, result, local) ||
+         runWatchFight(world, npc, name, result, local) ||
+         runHumanLifecycleAndCombat(world, npc, name, result, local) ||
+         runMonsterCombat(world, npc, name, result, local);
+  }
+
+void RpgCombatFsmRuntime::assessSleepTalk(World& world, Npc& npc, const Callbacks& cb) {
+  if(hasBodyState(npc, BS_LIE))
+    npc.aiPush(AiQueue::aiUseMob(kBedScheme, -1));
+  if(const ScriptFn obs = findStateFn(world, "ZS_OBSERVEPLAYER"); obs.isValid())
+    npc.aiPush(AiQueue::aiStartState(obs, 0, cb.otherActor, nullptr, ""));
+  }
+
+void RpgCombatFsmRuntime::stopMagicFear(World& world, Npc& npc, const Callbacks& cb) {
+  npc.setPerceptionDisable(PERC_ASSESSDAMAGE);
+  if(cb.otherActor != nullptr)
+    npc.setTarget(cb.otherActor);
+  if(const ScriptFn flee = findStateFn(world, "ZS_FLEE"); flee.isValid())
+    npc.aiPush(AiQueue::aiStartState(flee, 0, cb.otherActor, nullptr, ""));
+  }
+
+void RpgCombatFsmRuntime::stopMagicSleep(Npc& npc, const Callbacks& cb) {
+  npc.setPerceptionDisable(PERC_ASSESSDAMAGE);
+  sayLine(npc, cb.otherActor, "$WHATWASSTHAT", true, cb);
+  npc.aiPush(AiQueue::aiPlayAnim("T_VICTIM_SLE_2_STAND"));
+  }
+
+void RpgCombatFsmRuntime::stopInterruptedSpell(World& world, Npc& npc, bool resumeRoutine, const Callbacks& cb) {
+  enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+  npc.clearAiQueue();
+  npc.aiPush(AiQueue::aiStandup());
+  const int32_t sep = getIntRule(cb, "GIL_SEPERATOR_HUM", int32_t(GIL_SEPERATOR_HUM));
+  if(npc.handle().guild < sep) {
+    if(cb.onDamageReaction)
+      cb.onDamageReaction(npc);
+    else if(cb.otherActor != nullptr && !cb.otherActor->isDown()) {
+      npc.setTarget(cb.otherActor);
+      if(const ScriptFn atk = findStateFn(world, "ZS_ATTACK"); atk.isValid())
+        npc.aiPush(AiQueue::aiStartState(atk, 0, cb.otherActor, nullptr, ""));
+      }
+    } else {
+    npc.setTempAttitude(ATT_HOSTILE);
+    }
+  if(resumeRoutine)
+    npc.aiPush(AiQueue::aiContinueRoutine());
+  }
+
+void RpgCombatFsmRuntime::stopControlSpell(World& world, Npc& npc, bool continueRoutine, const Callbacks& cb) {
+  stopInterruptedSpell(world, npc, continueRoutine, cb);
+  }
+
+bool RpgCombatFsmRuntime::runFearOrSleepSpell(World& world, Npc& npc, std::string_view name,
+                                              int& result, const Callbacks& cb) {
+  if(name != "ZS_MAGICFLEE" && name != "ZS_MAGICFLEE_LOOP" && name != "ZS_MAGICFLEE_END" &&
+     name != "ZS_MAGICSLEEP" && name != "ZS_MAGICSLEEP_LOOP" && name != "ZS_MAGICSLEEP_END")
+    return false;
+
+  result = kLoopContinue;
+  if(name == "ZS_MAGICFLEE" || name == "ZS_MAGICSLEEP") {
+    const bool fear = (name == "ZS_MAGICFLEE");
+    enablePerc(world, npc, PERC_ASSESSDAMAGE, fear ? "B_STOPMAGICFLEE" : "B_STOPMAGICSLEEP", cb);
+    enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+    if(!fear)
+      enablePerc(world, npc, PERC_ASSESSTALK, "B_ASSESSMAGICSLEEPTALK", cb);
+
+    npc.handle().aivar[12] = 0; // AIV_GUARDPOINT = GP_NONE
+    npc.setRefuseTalkSeconds(0);
+    Npc* hero = cb.heroActor != nullptr ? cb.heroActor : world.player();
+    if(hero != nullptr)
+      npc.setTempAttitude(world.rules().guildAttitude(npc, *hero));
+    if(cb.logActorSlot)
+      cb.logActorSlot(npc, "B_STOPLOOKAT");
+    if(npc.lookAtTarget() != nullptr)
+      npc.aiPush(AiQueue::aiStopLookAt());
+    npc.aiPush(AiQueue::aiStopPointAt());
+    if(npc.hasStateFlag(BS_FLAG_INTERRUPTABLE))
+      npc.aiPush(AiQueue::aiStandupQuick());
+    else
+      npc.aiPush(AiQueue::aiStandup());
+
+    if(!fear) {
+      npc.aiPush(AiQueue::aiPlayAnimBs("T_STAND_2_VICTIM_SLE", BS_LIE));
+      } else if(npc.handle().guild < int32_t(GIL_SEPERATOR_HUM)) {
+      static constexpr std::string_view kGestures[] = {
+        "T_STAND_2_FEAR_VICTIM1", "T_STAND_2_FEAR_VICTIM2", "T_STAND_2_FEAR_VICTIM3",
+        };
+      const uint32_t roll = rollRng(world, npc, 3, cb);
+      setIntRule(cb, "ZS_MAGICFLEE.RANDY", int32_t(roll));
+      npc.aiPush(AiQueue::aiPlayAnimBs(kGestures[roll], BS_STAND));
+      }
+    } else if(name == "ZS_MAGICFLEE_LOOP" && int32_t(npc.stateTime() / 1000) > 5) {
+    npc.clearAiQueue();
+    stopMagicFear(world, npc, cb);
+    } else if(name == "ZS_MAGICSLEEP_LOOP" && int32_t(npc.stateTime() / 1000) > 30) {
+    npc.clearAiQueue();
+    stopMagicSleep(npc, cb);
+    result = kLoopEnd;
+    }
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runFreezeOrWhirlwindSpell(World& world, Npc& npc, std::string_view name,
+                                                    int& result, const Callbacks& cb) {
+  if(!name.starts_with("ZS_MAGICFREEZE") && !name.starts_with("ZS_WHIRLWIND"))
+    return false;
+
+  const bool freeze = name.starts_with("ZS_MAGICFREEZE");
+  constexpr size_t kFreezeSecond = 53, kWhirlwindSecond = 76; // AIV_FREEZESTATETIME / AIV_WHIRLWINDSTATETIME
+  auto& lastSecond = npc.handle().aivar[freeze ? kFreezeSecond : kWhirlwindSecond];
+  result = kLoopContinue;
+  if(name == "ZS_MAGICFREEZE" || name == "ZS_WHIRLWIND") {
+    enablePerc(world, npc, PERC_ASSESSMAGIC, freeze ? "B_RESTARTFREEZE" : "B_RESTARTWHIRLWIND", cb);
+    npc.stopAnim(freeze ? "S_FIRE_VICTIM" : "S_WHIRLWIND_VICTIM");
+    if(!freeze) {
+      npc.clearAiQueue();
+      npc.aiPush(AiQueue::aiStandup());
+      }
+    setIntRule(cb, "C_BODYSTATECONTAINS.BODYSTATE", int32_t(BS_UNCONSCIOUS));
+    if(cb.logActorSlot)
+      cb.logActorSlot(npc, "C_BODYSTATECONTAINS.SLF");
+    if(!hasBodyState(npc, BS_UNCONSCIOUS)) {
+      const char* pose = freeze ? "T_STAND_2_FREEZE_VICTIM" : "T_STAND_2_WHIRLWIND_VICTIM";
+      npc.aiPush(AiQueue::aiPlayAnimBs(pose, BS_UNCONSCIOUS));
+      }
+    lastSecond = 0;
+    } else if(name.ends_with("_LOOP")) {
+    const int32_t seconds = int32_t(npc.stateTime() / 1000);
+    if(seconds > (freeze ? 19 : 10)) {
+      stopInterruptedSpell(world, npc, false, cb);
+      result = kLoopEnd;
+      return true;
+      }
+    if(seconds == lastSecond)
+      return true;
+    lastSecond = seconds;
+
+    int32_t damage = 0;
+    if(freeze) {
+      constexpr int32_t kFreezeDamage = 2, kFireDragon = 38, kFireLizard = 12, kIceDragon = 39;
+      const int32_t species = npc.handle().aivar[43]; // AIV_MM_REAL_ID
+      const int32_t guild   = npc.handle().guild;
+      if(species == kFireDragon || species == kFireLizard || guild == int32_t(GIL_FIREGOLEM))
+        damage = kFreezeDamage * 2;
+      else if(species == kIceDragon || guild == int32_t(GIL_ICEGOLEM))
+        damage = kFreezeDamage / 2;
+      else
+        damage = kFreezeDamage;
+      } else if(const int32_t hp = npc.attribute(ATR_HITPOINTS); hp <= 0) {
+      damage = hp - 1;
+      }
+    applyMagicDamage(npc, cb.otherActor, damage, cb);
+    }
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runControlSpell(World& world, Npc& npc, std::string_view name,
+                                          int& result, const Callbacks& cb) {
+  if(!name.starts_with("ZS_GREENTENTACLE") && !name.starts_with("ZS_SHORTZAPPED"))
+    return false;
+
+  result = 0;
+  const int32_t sep = getIntRule(cb, "GIL_SEPERATOR_HUM", int32_t(GIL_SEPERATOR_HUM));
+  if(name == "ZS_GREENTENTACLE") {
+    enablePerc(world, npc, PERC_ASSESSMAGIC, "B_RESTARTGREENTENTACLE", cb);
+    enablePerc(world, npc, PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE", cb);
+    npc.stopAnim("s_GreententacleA_Victim");
+    npc.stopAnim("s_GreententacleB_Victim");
+    npc.stopAnim("s_GreententacleC_Victim");
+    npc.clearAiQueue();
+    npc.aiPush(AiQueue::aiStandup());
+    if(hasBodyState(npc, BS_UNCONSCIOUS))
+      return true;
+    if(npc.handle().guild < sep) {
+      static constexpr std::string_view kHumanPoses[] = {
+        "T_STAND_2_GREENTENTACLEA_VICTIM",
+        "T_STAND_2_GREENTENTACLEB_VICTIM",
+        "T_STAND_2_GREENTENTACLEC_VICTIM",
+        };
+      const int32_t pose = getIntRule(cb, "ZS_GREENTENTACLE.RANDY", 0);
+      if(pose >= 0 && size_t(pose) < std::size(kHumanPoses))
+        npc.aiPush(AiQueue::aiPlayAnimBs(kHumanPoses[size_t(pose)], BS_UNCONSCIOUS));
+      } else {
+      npc.aiPush(AiQueue::aiPlayAnimBs("T_STAND_2_FREEZE_VICTIM", BS_UNCONSCIOUS));
+      }
+    return true;
+    }
+  if(name == "ZS_GREENTENTACLE_LOOP") {
+    result = kLoopContinue;
+    if(int32_t(npc.stateTime() / 1000) > getIntRule(cb, "SPL_TIME_GREENTENTACLE", 20)) {
+      stopControlSpell(world, npc, false, cb);
+      result = kLoopEnd;
+      }
+    return true;
+    }
+  if(name == "ZS_SHORTZAPPED") {
+    enablePerc(world, npc, PERC_ASSESSSTOPMAGIC, "B_STOPSHORTZAPPED", cb);
+    const int32_t flagInt = getIntRule(cb, "BS_FLAG_INTERRUPTABLE", int32_t(BS_FLAG_INTERRUPTABLE));
+    if(npc.hasStateFlag(BodyState(flagInt)))
+      npc.aiPush(AiQueue::aiStandupQuick());
+    else
+      npc.aiPush(AiQueue::aiStandup());
+    if(npc.handle().guild < sep)
+      npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_LIGHTNING_VICTIM"));
+    return true;
+    }
+  if(name == "ZS_SHORTZAPPED_LOOP") {
+    if(int32_t(npc.stateTime() / 1000) > getIntRule(cb, "SPL_TIME_SHORTZAPPED", 1))
+      stopControlSpell(world, npc, true, cb);
+    return true;
+    }
+  return name == "ZS_GREENTENTACLE_END" || name == "ZS_SHORTZAPPED_END";
+  }
+
+bool RpgCombatFsmRuntime::runTimedSpellVictim(World& world, Npc& npc, std::string_view name,
+                                              int& result, const Callbacks& cb) {
+  enum class Kind : uint8_t { Inflate, Drain, Swarm };
+  struct TimedSpell final {
+    Kind             kind;
+    std::string_view state, restart, spellId, duration, damage, victimLoop, victimTransition;
+    size_t           lastSecond;
+    int32_t          defaultSpellId, defaultDuration, defaultDamage;
+    };
+  static constexpr TimedSpell kSpells[] = {
+    {Kind::Inflate, "ZS_INFLATE", "B_RESTARTINFLATE", "SPL_INFLATE", "SPL_TIME_INFLATE", "SPL_INFLATE_DAMAGE",
+     "S_INFLATE_VICTIM", "T_STAND_2_INFLATE_VICTIM", 77, 73, 19, 5},
+    {Kind::Drain, "ZS_SUCKENERGY", "B_RESTARTSUCKENERGY", "SPL_SUCKENERGY", "SPL_TIME_SUCKENERGY", "SPL_SUCKENERGY_DAMAGE",
+     "S_SUCKENERGY_VICTIM", "T_STAND_2_SUCKENERGY_VICTIM", 79, 75, 9, 100},
+    {Kind::Swarm, "ZS_SWARM", "B_RESTARTSWARM", "SPL_SWARM", "SPL_TIME_SWARM", "SPL_SWARM_DAMAGE",
+     "S_SWARM_VICTIM", "T_STAND_2_SWARM_VICTIM", 78, 72, 6, 80},
+    };
+  const auto* spell = std::find_if(std::begin(kSpells), std::end(kSpells), [&](const TimedSpell& s) {
+    return name.starts_with(s.state) || name == s.restart;
+    });
+  if(spell == std::end(kSpells))
+    return false;
+
+  const auto playTransition = [&] {
+    if(cb.logActorSlot)
+      cb.logActorSlot(npc, "C_BODYSTATECONTAINS.SLF");
+    setIntRule(cb, "C_BODYSTATECONTAINS.BODYSTATE", int32_t(BS_UNCONSCIOUS));
+    if(!hasBodyState(npc, BS_UNCONSCIOUS))
+      npc.aiPush(AiQueue::aiPlayAnimBs(spell->victimTransition, BS_UNCONSCIOUS));
+    };
+
+  const bool drain = (spell->kind == Kind::Drain);
+  result = 0;
+  if(name == spell->restart) {
+    if(npc.lastHitSpellId() == getIntRule(cb, spell->spellId, spell->defaultSpellId)) {
+      npc.setStateTime(0);
+      if(drain)
+        npc.aiPush(AiQueue::aiPlayAnim(spell->victimTransition));
+      }
+    return true;
+    }
+
+  auto& lastSecond = npc.handle().aivar[spell->lastSecond];
+  const std::string_view phase = name.substr(spell->state.size());
+  Npc* hero = cb.heroActor != nullptr ? cb.heroActor : world.player();
+  if(phase.empty()) {
+    enablePerc(world, npc, PERC_ASSESSMAGIC, spell->restart, cb);
+    npc.stopAnim(spell->victimLoop);
+    if(spell->kind != Kind::Inflate) {
+      npc.clearAiQueue();
+      npc.aiPush(AiQueue::aiStandup());
+      }
+    if(!drain)
+      playTransition();
+    lastSecond = drain ? 1 : 0;
+    if(drain)
+      setIntRule(cb, "TEMP_SUCKENERGY_DISTTOPLAYER", distBetween(npc, hero));
+    return true;
+    }
+  if(phase == "_END")
+    return true;
+  if(phase != "_LOOP")
+    return false;
+
+  const int32_t seconds = int32_t(npc.stateTime() / 1000);
+  const int32_t distHero = distBetween(npc, hero);
+  const bool approachedHero = drain && getIntRule(cb, "TEMP_SUCKENERGY_DISTTOPLAYER", 0) >=
+                                       int32_t(uint32_t(distHero) + 100u);
+  if(approachedHero || seconds > getIntRule(cb, spell->duration, spell->defaultDuration)) {
+    enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+    npc.clearAiQueue();
+    npc.aiPush(AiQueue::aiStandup());
+    if(npc.handle().guild < int32_t(GIL_SEPERATOR_HUM)) {
+      if(cb.onDamageReaction)
+        cb.onDamageReaction(npc);
+      } else {
+      npc.setTempAttitude(ATT_HOSTILE);
+      }
+    result = kLoopEnd;
+    return true;
+    }
+
+  result = kLoopContinue;
+  if(seconds == lastSecond)
+    return true;
+
+  std::string_view line;
+  if(spell->kind == Kind::Inflate) {
+    static constexpr float kFatness[] = {1,3,8,12,9,15,18,11,15,13,12,10,8,5,6,4,2,1,1};
+    if(seconds > 0 && seconds <= int32_t(std::size(kFatness)))
+      npc.setFatness(kFatness[seconds - 1]);
+    switch(seconds) {
+      case 5:  line = "$Aargh_1"; break;
+      case 8:  line = "$Aargh_2"; break;
+      case 14: line = "$Aargh_3"; break;
+      default: break;
+      }
+    } else if(spell->kind == Kind::Swarm) {
+    switch(seconds) {
+      case 2: line = "$RunAway"; break;
+      case 6: line = "$Aargh_2"; break;
+      case 7: line = "$Aargh_3"; break;
+      case 8: line = "$Aargh_1"; break;
+      default: break;
+      }
+    } else if(seconds == 0) {
+    playTransition();
+    if(cb.playEffect)
+      cb.playEffect("spellFX_SuckEnergy_BloodFly", npc, hero);
+    else if(auto* gs = GameServices::tryInst(); gs != nullptr && hero != nullptr) {
+      if(const VisualFx* vfx = gs->loadVisualFx("spellFX_SuckEnergy_BloodFly"))
+        npc.startEffect(*hero, *vfx);
+      }
+    }
+  if(!line.empty())
+    sayLine(npc, cb.otherActor, line, false, cb);
+
+  lastSecond = int32_t(npc.stateTime() / 1000);
+  const int32_t hp         = npc.attribute(ATR_HITPOINTS);
+  const int32_t fullDamage = getIntRule(cb, spell->damage, spell->defaultDamage);
+  applyMagicDamage(npc, cb.otherActor, hp > fullDamage ? fullDamage : hp - 1, cb);
+  if(drain && hp > fullDamage && cb.otherActor != nullptr)
+    cb.otherActor->changeAttribute(ATR_HITPOINTS, fullDamage, false);
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runHealSelf(World& world, Npc& npc, std::string_view name,
+                                      int& result, const Callbacks& cb) {
+  if(name != "ZS_HEALSELF" && name != "ZS_HEALSELF_LOOP" && name != "ZS_HEALSELF_END")
+    return false;
+
+  result = 0;
+  if(name == "ZS_HEALSELF") {
+    npc.handle().senses       = int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR);
+    npc.handle().senses_range = getIntRule(cb, "PERC_DIST_ACTIVE_MAX", 3000);
+    enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+    enablePerc(world, npc, PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE", cb);
+    enablePerc(world, npc, PERC_ASSESSMURDER, "B_ASSESSMURDER", cb);
+    enablePerc(world, npc, PERC_ASSESSTHEFT, "B_ASSESSTHEFT", cb);
+    enablePerc(world, npc, PERC_ASSESSUSEMOB, "B_ASSESSUSEMOB", cb);
+    enablePerc(world, npc, PERC_ASSESSENTERROOM, "B_ASSESSPORTALCOLLISION", cb);
+    return true;
+    }
+  if(name == "ZS_HEALSELF_END")
+    return true;
+
+  if(npc.attribute(ATR_HITPOINTS) != npc.attribute(ATR_HITPOINTSMAX)) {
+    static constexpr std::string_view kPotions[] = {"ITPO_HEALTH_03", "ITPO_HEALTH_02", "ITPO_HEALTH_01"};
+    for(const std::string_view potion : kPotions) {
+      if(const auto id = lookupItem(world, potion, cb); id && npc.itemCount(*id) > 0) {
+        npc.aiPush(AiQueue::aiUseItem(int32_t(*id)));
+        result = kLoopContinue;
+        return true;
+        }
+      }
+    if(cb.registry != nullptr) {
+      const int32_t missingHp = npc.attribute(ATR_HITPOINTSMAX) - npc.attribute(ATR_HITPOINTS);
+      if(const auto* potArch = ItemEffectRuntime::pickBestHotkeyPotionArch(npc, "health", false, missingHp, *cb.registry);
+         potArch != nullptr && npc.itemCount(potArch->runtimeId) > 0) {
+        npc.aiPush(AiQueue::aiUseItem(int32_t(potArch->runtimeId)));
+        result = kLoopContinue;
+        return true;
+        }
+      }
+    }
+  npc.clearAiQueue();
+  result = kLoopEnd;
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runHumanFlee(World& world, Npc& npc, std::string_view name,
+                                       int& result, const Callbacks& cb) {
+  if(name != "ZS_FLEE" && name != "ZS_FLEE_LOOP" && name != "ZS_FLEE_END")
+    return false;
+
+  constexpr size_t kLoadedGameAivar = 65; // AIV_LOADGAME
+  if(name == "ZS_FLEE") {
+    enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+    if(cb.validateTarget)
+      cb.validateTarget(npc);
+    else if(cb.otherActor != nullptr)
+      npc.setTarget(cb.otherActor);
+    if(npc.handle().aivar[kLoadedGameAivar] == 0)
+      sayLine(npc, cb.otherActor, "$RUNAWAY", true, cb);
+    npc.aiPush(AiQueue::aiRemoveWeapon());
+    npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
+    if(cb.applyOverlay)
+      cb.applyOverlay(npc, kFleeOverlay);
+    else
+      npc.addOverlay(kFleeOverlay, 0);
+    result = 0;
+    return true;
+    }
+  if(name == "ZS_FLEE_LOOP") {
+    Npc* target = npc.target() != nullptr ? npc.target() : cb.otherActor;
+    const int32_t cancelDist = getIntRule(cb, "FIGHT_DIST_CANCEL", 3500);
+    if(distBetween(npc, target) > cancelDist || isNpcDown(target, cb)) {
+      npc.clearAiQueue();
+      result = kLoopEnd;
+      } else {
+      npc.aiPush(AiQueue::aiFlee());
+      result = kLoopContinue;
+      }
+    return true;
+    }
+  if(cb.removeOverlay)
+    cb.removeOverlay(npc, kFleeOverlay);
+  else
+    npc.delOverlay(kFleeOverlay);
+  npc.aiPush(AiQueue::aiStandup());
+  if(const ScriptFn heal = findStateFn(world, "ZS_HEALSELF"); heal.isValid())
+    npc.aiPush(AiQueue::aiStartState(heal, 1, nullptr, nullptr, ""));
+  result = 0;
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runWatchFight(World& world, Npc& npc, std::string_view name,
+                                        int& result, const Callbacks& cb) {
+  if(name != "ZS_WATCHFIGHT" && name != "ZS_WATCHFIGHT_LOOP" && name != "ZS_WATCHFIGHT_END")
+    return false;
+
+  constexpr size_t kInPositionAivar = 19; // AIV_TAPOSITION
+  constexpr size_t kLastTurnAivar   = 68; // AIV_STATETIME
+  Npc* other  = cb.otherActor;
+  Npc* victim = cb.victimActor;
+  auto& aivar = npc.handle().aivar;
+
+  auto guildOf = [](const Npc* a) -> int32_t {
+    return (a != nullptr && a->handlePtr()) ? int32_t(a->handlePtr()->guild) : 0;
+    };
+  auto isInState = [&](const Npc* a, ScriptFn fn) -> bool {
+    return a != nullptr && fn.isValid() && a->currentState() == fn;
+    };
+
+  if(name == "ZS_WATCHFIGHT") {
+    enablePerc(world, npc, PERC_ASSESSDEFEAT, "B_ASSESSDEFEAT", cb);
+    enablePerc(world, npc, PERC_ASSESSOTHERSDAMAGE, "B_CHEERFIGHT", cb);
+    if(cb.setPerceptionPreset)
+      cb.setPerceptionPreset(npc, false);
+    else
+      RpgPerceptionRuntime::applyPreset(world, npc, PerceptionPreset::Minimal, cb.rules);
+    npc.aiPush(AiQueue::aiStandup());
+    if(victim != nullptr)
+      npc.aiPush(AiQueue::aiTurnToNpc(victim));
+    npc.aiPush(AiQueue::aiRemoveWeapon());
+
+    const int32_t sep  = getIntRule(cb, "GIL_SEPERATOR_HUM", int32_t(GIL_SEPERATOR_HUM));
+    const int32_t dist = getIntRule(cb, "PERC_DIST_INTERMEDIAT", 1000);
+    const ScriptFn uncFn = findStateFn(world, "ZS_UNCONSCIOUS");
+    if(guildOf(victim) < sep && guildOf(other) < sep &&
+       !isInState(victim, uncFn) && !isInState(other, uncFn) &&
+       (distBetween(npc, victim) < dist || distBetween(npc, other) < dist)) {
+      const bool tough = checkToughGuy(npc, cb);
+      sayLine(npc, other, tough ? "$THERESAFIGHT" : "$OHMYGODITSAFIGHT", false, cb);
+      }
+    aivar[kInPositionAivar] = getIntRule(cb, "NOTINPOS", 0);
+    aivar[kLastTurnAivar]   = 0;
+    result = 0;
+    return true;
+    }
+
+  if(name == "ZS_WATCHFIGHT_LOOP") {
+    const int32_t outerRange = getIntRule(cb, "WATCHFIGHT_DIST_MAX", 1500);
+    if(distBetween(npc, victim) > outerRange && distBetween(npc, other) > outerRange) {
+      npc.clearAiQueue();
+      result = kLoopEnd;
+      return true;
+      }
+    const ScriptFn reactFn = findStateFn(world, "ZS_REACTTODAMAGE");
+    const ScriptFn atkFn   = findStateFn(world, "ZS_ATTACK");
+    const ScriptFn deadFn  = findStateFn(world, "ZS_DEAD");
+    const ScriptFn uncFn   = findStateFn(world, "ZS_UNCONSCIOUS");
+    auto stillFighting = [&](const Npc* a) { return isInState(a, reactFn) || isInState(a, atkFn); };
+    auto downActor     = [&](const Npc* a) { return isInState(a, deadFn) || isInState(a, uncFn); };
+
+    const int32_t sec = int32_t(npc.stateTime() / 1000);
+    if(sec > 0 && !stillFighting(victim) && !stillFighting(other)) {
+      if((downActor(victim) || downActor(other)) && aivar[kInPositionAivar] == getIntRule(cb, "NOTINPOS", 0)) {
+        aivar[kInPositionAivar] = getIntRule(cb, "ISINPOS", 1);
+        result = kLoopContinue;
+        } else {
+        npc.clearAiQueue();
+        result = kLoopEnd;
+        }
+      return true;
+      }
+    (void)checkToughGuy(npc, cb);
+    const int32_t innerRange = getIntRule(cb, "WATCHFIGHT_DIST_MIN", 300);
+    if(distBetween(npc, victim) <= innerRange || distBetween(npc, other) <= innerRange) {
+      npc.clearAiQueue();
+      const bool otherIsCloser = distBetween(npc, other) <= distBetween(npc, victim);
+      if(Npc* turnTarget = otherIsCloser ? victim : other)
+        npc.aiPush(AiQueue::aiTurnToNpc(turnTarget));
+      npc.aiPush(AiQueue::aiDodge());
+      } else if(sec != aivar[kLastTurnAivar]) {
+      const bool otherIsCloser = distBetween(npc, other) <= distBetween(npc, victim);
+      if(Npc* turnTarget = otherIsCloser ? other : victim)
+        npc.aiPush(AiQueue::aiTurnToNpc(turnTarget));
+      aivar[kLastTurnAivar] = sec;
+      }
+    result = kLoopContinue;
+    return true;
+    }
+
+  result = 0;
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std::string_view name,
+                                                     int& result, const Callbacks& cb) {
+  result = 0;
+
+  if(name == "ZS_DEAD") {
+    RpgPerceptionRuntime::clearPerceptions(npc);
+    if(cb.registry != nullptr) {
+      RpgTrophyRuntime::MatchContext tctx;
+      tctx.selfActor = cb.otherActor != nullptr ? cb.otherActor : world.player();
+      RpgTrophyRuntime::applyDeathTrophies(npc, *cb.registry, cb.randFn, tctx);
+      }
+    if(cb.otherActor != nullptr && cb.otherActor->isPlayer() && cb.rules != nullptr) {
+      const int32_t xpPerLvl = getIntRule(cb, "XP_PER_VICTORY", 10);
+      const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
+      RpgProgression::applyLevelUpG2(*cb.rules, *cb.otherActor, xp, {});
+      }
+    return true;
+    }
+  if(name == "ZS_DEAD_LOOP") {
+    result = kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_DEAD_END")
+    return true;
+
+  if(name == "ZS_UNCONSCIOUS") {
+    RpgPerceptionRuntime::clearPerceptions(npc);
+    enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+    npc.setStateTime(0);
+    return true;
+    }
+  if(name == "ZS_UNCONSCIOUS_LOOP") {
+    const int32_t wakeSec = getIntRule(cb, "HAI_TIME_UNCONSCIOUS", 20);
+    result = (int32_t(npc.stateTime() / 1000) >= wakeSec) ? kLoopEnd : kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_UNCONSCIOUS_END") {
+    npc.aiPush(AiQueue::aiStandup());
+    if(const ScriptFn heal = findStateFn(world, "ZS_HEALSELF"); heal.isValid())
+      npc.aiPush(AiQueue::aiStartState(heal, 1, nullptr, nullptr, ""));
+    return true;
+    }
+
+  if(name == "ZS_ATTACK") {
+    RpgPerceptionRuntime::applyPreset(world, npc, PerceptionPreset::Combat, cb.rules);
+    if(cb.otherActor != nullptr)
+      npc.setTarget(cb.otherActor);
+    npc.aiPush(AiQueue::aiStandup());
+    npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
+    if(npc.currentMeleeWeapon() != nullptr || npc.currentRangedWeapon() == nullptr)
+      npc.aiPush(AiQueue::aiReadyMeleeWeapon());
+    else
+      npc.aiPush(AiQueue::aiReadyRangedWeapon());
+    return true;
+    }
+  if(name == "ZS_ATTACK_LOOP") {
+    Npc* target = npc.target() != nullptr ? npc.target() : cb.otherActor;
+    const int32_t cancelDist = getIntRule(cb, "FIGHT_DIST_CANCEL", 3500);
+    if(target == nullptr || target->isDown() || distBetween(npc, target) > cancelDist) {
+      npc.clearAiQueue();
+      result = kLoopEnd;
+      return true;
+      }
+    npc.aiPush(AiQueue::aiAttack());
+    result = kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_ATTACK_END") {
+    npc.aiPush(AiQueue::aiRemoveWeapon());
+    if(npc.attribute(ATR_HITPOINTS) < npc.attribute(ATR_HITPOINTSMAX)) {
+      if(const ScriptFn heal = findStateFn(world, "ZS_HEALSELF"); heal.isValid())
+        npc.aiPush(AiQueue::aiStartState(heal, 1, nullptr, nullptr, ""));
+      }
+    return true;
+    }
+
+  if(name == "ZS_REACTTODAMAGE" || name == "ZS_REACTTOWEAPON" ||
+     name == "ZS_OBSERVEPLAYER" || name == "ZS_CLEARROOM" ||
+     name == "ZS_COMMENTFAKEGUILD") {
+    RpgPerceptionRuntime::applyPreset(world, npc, PerceptionPreset::Normal, cb.rules);
+    npc.aiPush(AiQueue::aiStandup());
+    if(cb.otherActor != nullptr)
+      npc.aiPush(AiQueue::aiTurnToNpc(cb.otherActor));
+    if(name == "ZS_REACTTOWEAPON")
+      sayLine(npc, cb.otherActor, "$PUTTHATWEAPONAWAY", false, cb);
+    else if(name == "ZS_CLEARROOM")
+      sayLine(npc, cb.otherActor, "$GETOUTOFHERE", false, cb);
+    return true;
+    }
+  if(name == "ZS_REACTTODAMAGE_LOOP" || name == "ZS_REACTTOWEAPON_LOOP" ||
+     name == "ZS_OBSERVEPLAYER_LOOP" || name == "ZS_CLEARROOM_LOOP" ||
+     name == "ZS_COMMENTFAKEGUILD_LOOP") {
+    const int32_t timeout = (name == "ZS_REACTTOWEAPON_LOOP" || name == "ZS_CLEARROOM_LOOP") ? 4 : 2;
+    if(int32_t(npc.stateTime() / 1000) >= timeout) {
+      if((name == "ZS_REACTTOWEAPON_LOOP" || name == "ZS_CLEARROOM_LOOP") && cb.otherActor != nullptr &&
+         !cb.otherActor->isDown() && distBetween(npc, cb.otherActor) <= 600) {
+        if(const ScriptFn atk = findStateFn(world, "ZS_ATTACK"); atk.isValid())
+          npc.aiPush(AiQueue::aiStartState(atk, 0, cb.otherActor, nullptr, ""));
+        }
+      result = kLoopEnd;
+      } else {
+      result = kLoopContinue;
+      }
+    return true;
+    }
+  if(name == "ZS_REACTTODAMAGE_END" || name == "ZS_REACTTOWEAPON_END" ||
+     name == "ZS_OBSERVEPLAYER_END" || name == "ZS_CLEARROOM_END" ||
+     name == "ZS_COMMENTFAKEGUILD_END")
+    return true;
+
+  if(name == "ZS_RANSACKBODY" || name == "ZS_GETMEAT") {
+    if(cb.otherActor != nullptr)
+      npc.aiPush(AiQueue::aiGoToNpc(cb.otherActor));
+    npc.aiPush(AiQueue::aiPlayAnim("T_PLUNDER"));
+    return true;
+    }
+  if(name == "ZS_RANSACKBODY_LOOP" || name == "ZS_GETMEAT_LOOP") {
+    result = int32_t(npc.stateTime() / 1000) >= 2 ? kLoopEnd : kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_RANSACKBODY_END" || name == "ZS_GETMEAT_END")
+    return true;
+
+  if(name == "ZS_TALK") {
+    if(cb.otherActor != nullptr) {
+      npc.aiPush(AiQueue::aiTurnToNpc(cb.otherActor));
+      npc.aiPush(AiQueue::aiProcessInfo(*cb.otherActor));
+      }
+    return true;
+    }
+  if(name == "ZS_TALK_LOOP") {
+    result = kLoopEnd;
+    return true;
+    }
+  if(name == "ZS_TALK_END")
+    return true;
+
+  if(name.starts_with("ZS_MAGICSHRINK") || name.starts_with("ZS_MAGICSHRUNK") ||
+     name.starts_with("ZS_MAGICBURN") || name.starts_with("ZS_PYRO") || name.starts_with("ZS_ZAPPED")) {
+    if(name.ends_with("_LOOP")) {
+      const int32_t limit = name.starts_with("ZS_MAGICSHRINK") ? 5 : 4;
+      result = int32_t(npc.stateTime() / 1000) >= limit ? kLoopEnd : kLoopContinue;
+      }
+    return true;
+    }
+
+  return false;
+  }
+
+bool RpgCombatFsmRuntime::runMonsterCombat(World& world, Npc& npc, std::string_view name,
+                                           int& result, const Callbacks& cb) {
+  result = 0;
+
+  if(name == "ZS_MM_ATTACK") {
+    RpgPerceptionRuntime::applyPreset(world, npc, PerceptionPreset::Combat, cb.rules);
+    if(cb.otherActor != nullptr)
+      npc.setTarget(cb.otherActor);
+    npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
+    return true;
+    }
+  if(name == "ZS_MM_ATTACK_LOOP") {
+    Npc* target = npc.target() != nullptr ? npc.target() : cb.otherActor;
+    const int32_t cancelDist = getIntRule(cb, "FIGHT_DIST_CANCEL", 3500);
+    if(target == nullptr || target->isDown() || distBetween(npc, target) > cancelDist) {
+      npc.clearAiQueue();
+      result = kLoopEnd;
+      return true;
+      }
+    npc.aiPush(AiQueue::aiAttack());
+    result = kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_MM_ATTACK_END")
+    return true;
+
+  if(name == "ZS_MM_THREATENENEMY") {
+    if(cb.otherActor != nullptr)
+      npc.aiPush(AiQueue::aiTurnToNpc(cb.otherActor));
+    npc.aiPush(AiQueue::aiPlayAnim("T_WARN"));
+    return true;
+    }
+  if(name == "ZS_MM_THREATENENEMY_LOOP") {
+    if(cb.otherActor == nullptr || cb.otherActor->isDown() || distBetween(npc, cb.otherActor) > 1200) {
+      result = kLoopEnd;
+      return true;
+      }
+    if(int32_t(npc.stateTime() / 1000) >= 3) {
+      if(const ScriptFn atk = findStateFn(world, "ZS_MM_ATTACK"); atk.isValid())
+        npc.aiPush(AiQueue::aiStartState(atk, 0, cb.otherActor, nullptr, ""));
+      result = kLoopEnd;
+      return true;
+      }
+    result = kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_MM_THREATENENEMY_END")
+    return true;
+
+  if(name == "ZS_MM_FLEE") {
+    if(cb.otherActor != nullptr)
+      npc.setTarget(cb.otherActor);
+    npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
+    return true;
+    }
+  if(name == "ZS_MM_FLEE_LOOP") {
+    Npc* target = npc.target() != nullptr ? npc.target() : cb.otherActor;
+    if(target == nullptr || target->isDown() || distBetween(npc, target) > 2500) {
+      npc.clearAiQueue();
+      result = kLoopEnd;
+      return true;
+      }
+    npc.aiPush(AiQueue::aiFlee());
+    result = kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_MM_FLEE_END")
+    return true;
+
+  if(name == "ZS_MM_HUNT") {
+    if(cb.otherActor != nullptr)
+      npc.setTarget(cb.otherActor);
+    npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
+    return true;
+    }
+  if(name == "ZS_MM_HUNT_LOOP") {
+    Npc* target = npc.target() != nullptr ? npc.target() : cb.otherActor;
+    if(target == nullptr || target->isDown() || distBetween(npc, target) > 3000) {
+      result = kLoopEnd;
+      return true;
+      }
+    npc.aiPush(AiQueue::aiAttack());
+    result = kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_MM_HUNT_END")
+    return true;
+
+  if(name == "ZS_MM_EATBODY") {
+    if(cb.otherActor != nullptr)
+      npc.aiPush(AiQueue::aiGoToNpc(cb.otherActor));
+    npc.aiPush(AiQueue::aiPlayAnim("T_EAT"));
+    return true;
+    }
+  if(name == "ZS_MM_EATBODY_LOOP") {
+    result = int32_t(npc.stateTime() / 1000) >= 6 ? kLoopEnd : kLoopContinue;
+    return true;
+    }
+  if(name == "ZS_MM_EATBODY_END")
+    return true;
+
+  return false;
+  }
+
+} // namespace modkit

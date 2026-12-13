@@ -848,9 +848,11 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
     };
 
   // 3. Built-in table-driven G2/RPG behaviors (zero Luau/tick for 1M NPC; shared with GameScript).
-  // Restrict to stock base_gothic states (including standalone ModGameRules where stockResolver is empty)
-  // so third-party mods defining e.g. my_mod:zs_sleep use the declarative step 4 below.
-  if(st.isStock || st.def.ownerMod == "base_gothic") {
+  // Restrict item/point/movement/roam behaviors to base_gothic states; also route engine:* default
+  // combat/lifecycle states (ZS_DEAD, ZS_UNCONSCIOUS, ZS_ATTACK, ZS_FLEE, ZS_TALK) to combatFsmDispatch.
+  const bool isBaseGothic    = st.isStock || st.def.ownerMod == "base_gothic";
+  const bool isEngineDefault = st.canonicalId.starts_with("engine:");
+  if(isBaseGothic || isEngineDefault) {
     std::string phaseName = st.upperName;
     if(slot.phase == ActivityDefinitions::Phase::Loop)
       phaseName += "_LOOP";
@@ -861,10 +863,13 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       bcb.endMonsterRoutine = [&](Npc&, std::string_view) { return checkMonsterWindowExpiry(); };
       }
     int behaviorResult = 0;
-    if(runItemBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-       runPointBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-       runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-       runRoamBehavior(world, npc, phaseName, behaviorResult, bcb))
+    if(isBaseGothic &&
+       (runItemBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+        runPointBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+        runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+        runRoamBehavior(world, npc, phaseName, behaviorResult, bcb)))
+      return behaviorResult;
+    if(cb.combatFsmDispatch && cb.combatFsmDispatch(world, npc, phaseName, behaviorResult))
       return behaviorResult;
     }
 

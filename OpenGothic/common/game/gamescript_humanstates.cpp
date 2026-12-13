@@ -31,66 +31,12 @@ enum class AttackAnnouncementReason : int32_t {
 }
 
 void GameScript::stopControlSpell(const std::shared_ptr<daedalus::INpc>& self, bool continueRoutine) {
-  npc_percenable(self,PERC_ASSESSMAGIC,int(findFunction("B_ASSESSMAGIC").ptr));
-  npc_clearaiqueue(self);
-  ai_standup(self);
-  if(int32_t(self->guild)<npcRuleInt("GIL_SEPERATOR_HUM"))
-    runDamageReaction();
-  else
-    npc_settempattitude(self,ATT_HOSTILE);
-  if(continueRoutine)
-    ai_continueroutine(self);
+  if(Npc* npc = findNpc(self))
+    modkit::RpgCombatFsmRuntime::stopControlSpell(world(), *npc, continueRoutine, makeCombatCallbacks(*npc));
   }
 
 bool GameScript::runControlSpell(Npc& npc, std::string_view name, int& result) {
-  const auto self = std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
-  result = 0;
-  if(name=="ZS_GREENTENTACLE") {
-    npc_percenable(self,PERC_ASSESSMAGIC,int(restartTentacleCallback.ptr));
-    npc_percenable(self,PERC_ASSESSDAMAGE,int(damageCallback.ptr));
-    npc_stopani(self,"s_GreententacleA_Victim");
-    npc_stopani(self,"s_GreententacleB_Victim");
-    npc_stopani(self,"s_GreententacleC_Victim");
-    npc_clearaiqueue(self);
-    ai_standup(self);
-    if(npcBodyStateContains(self,int32_t(BS_UNCONSCIOUS)))
-      return true;
-    if(int32_t(self->guild)<npcRuleInt("GIL_SEPERATOR_HUM")) {
-      static constexpr std::string_view humanPoses[] = {
-        "T_STAND_2_GREENTENTACLEA_VICTIM", "T_STAND_2_GREENTENTACLEB_VICTIM", "T_STAND_2_GREENTENTACLEC_VICTIM",
-        };
-      const auto pose = npcRuleInt("ZS_GREENTENTACLE.RANDY");
-      if(size_t(pose)<std::size(humanPoses))
-        ai_playanibs(self,humanPoses[size_t(pose)],BS_UNCONSCIOUS);
-      } else {
-      ai_playanibs(self,"T_STAND_2_FREEZE_VICTIM",BS_UNCONSCIOUS);
-      }
-    return true;
-    }
-  if(name=="ZS_GREENTENTACLE_LOOP") {
-    result = LOOP_CONTINUE;
-    if(npc_getstatetime(self)>npcRuleInt("SPL_TIME_GREENTENTACLE")) {
-      stopControlSpell(self,false);
-      result = LOOP_END;
-      }
-    return true;
-    }
-  if(name=="ZS_SHORTZAPPED") {
-    npc_percenable(self,PERC_ASSESSSTOPMAGIC,int(stopShortZapCallback.ptr));
-    if(npc_hasbodyflag(self,npcRuleInt("BS_FLAG_INTERRUPTABLE")))
-      ai_standupquick(self);
-    else
-      ai_standup(self);
-    if(int32_t(self->guild)<npcRuleInt("GIL_SEPERATOR_HUM"))
-      ai_playani(self,"T_STAND_2_LIGHTNING_VICTIM");
-    return true;
-    }
-  if(name=="ZS_SHORTZAPPED_LOOP") {
-    if(npc_getstatetime(self)>npcRuleInt("SPL_TIME_SHORTZAPPED"))
-      stopControlSpell(self,true);
-    return true;
-    }
-  return name=="ZS_GREENTENTACLE_END" || name=="ZS_SHORTZAPPED_END";
+  return modkit::RpgCombatFsmRuntime::runControlSpell(world(), npc, name, result, makeCombatCallbacks(npc));
   }
 
 void GameScript::validateCombatTarget(const std::shared_ptr<daedalus::INpc>& self) {
@@ -111,122 +57,11 @@ void GameScript::validateCombatTarget(const std::shared_ptr<daedalus::INpc>& sel
   }
 
 bool GameScript::runHumanFlee(Npc& npc, std::string_view name, int& result) {
-  constexpr size_t loadedGame = 65; // AIV_LOADGAME
-  constexpr std::string_view fleeOverlay = "HUMANS_FLEE.MDS";
-  const auto self = std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
-  if(name=="ZS_FLEE") {
-    npc_percenable(self,PERC_ASSESSMAGIC,int(findFunction("B_ASSESSMAGIC").ptr));
-    validateCombatTarget(self);
-    if(self->aivar[loadedGame]==0)
-      sayToNpc(self,nativeNpc("OTHER"),"$RUNAWAY",true);
-    ai_removeweapon(self);
-    ai_setwalkmode(self,npcRuleInt("NPC_RUN"));
-    mdl_applyoverlaymds(self,fleeOverlay);
-    result = 0;
-    return true;
-    }
-  if(name=="ZS_FLEE_LOOP") {
-    npc_gettarget(self);
-    const auto target = nativeNpc("OTHER");
-    if(npc_getdisttonpc(self,target)>npcRuleInt("FIGHT_DIST_CANCEL") ||
-       isNpcDownInScript(target)) {
-      npc_clearaiqueue(self);
-      result = LOOP_END;
-      } else {
-      ai_flee(self);
-      result = LOOP_CONTINUE;
-      }
-    return true;
-    }
-  if(name=="ZS_FLEE_END") {
-    mdl_removeoverlaymds(self,fleeOverlay);
-    ai_standup(self);
-    ai_startstate(self,int(findFunction("ZS_HEALSELF").ptr),1,"");
-    result = 0;
-    return true;
-    }
-  return false;
+  return modkit::RpgCombatFsmRuntime::runHumanFlee(world(), npc, name, result, makeCombatCallbacks(npc));
   }
 
 bool GameScript::runWatchFight(Npc& npc, std::string_view name, int& result) {
-  constexpr size_t inPosition = 19; // AIV_TAPOSITION
-  constexpr size_t lastTurn = 68; // AIV_STATETIME
-  const auto self = std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
-  const auto other = [&] { return nativeNpc("OTHER"); };
-  const auto victim = [&] { return nativeNpc("VICTIM"); };
-  const auto constant = [&](std::string_view name) { return npcRuleInt(name); };
-  const auto guild = [](const std::shared_ptr<daedalus::INpc>& actor) { return actor ? int32_t(actor->guild) : 0; };
-  const auto turn = [&](const std::shared_ptr<daedalus::INpc>& actor) {
-    turnToNpc(self,actor);
-    };
-  auto& aivar = self->aivar;
-  if(name=="ZS_WATCHFIGHT") {
-    npc_percenable(self,PERC_ASSESSDEFEAT,int(findFunction("B_ASSESSDEFEAT").ptr));
-    npc_percenable(self,PERC_ASSESSOTHERSDAMAGE,int(findFunction("B_CHEERFIGHT").ptr));
-    setPerceptionPreset(false);
-    ai_standup(self);
-    turn(victim());
-    ai_removeweapon(self);
-    const auto separator = constant("GIL_SEPERATOR_HUM");
-    const auto distance = constant("PERC_DIST_INTERMEDIAT");
-    if(guild(victim())<separator && guild(other())<separator &&
-       !npc_isinstate(victim(),int(ZS_Unconscious)) && !npc_isinstate(other(),int(ZS_Unconscious)) &&
-       (npc_getdisttonpc(self,victim())<distance || npc_getdisttonpc(self,other())<distance)) {
-      const bool tough = isToughGuy(self);
-      const std::string_view line = tough ? "$THERESAFIGHT" : "$OHMYGODITSAFIGHT";
-      sayToNpc(self,other(),line);
-      }
-    aivar[inPosition] = constant("NOTINPOS");
-    aivar[lastTurn] = 0;
-    result = 0;
-    return true;
-    }
-  if(name=="ZS_WATCHFIGHT_LOOP") {
-    const auto outerRange = constant("WATCHFIGHT_DIST_MAX");
-    if(npc_getdisttonpc(self,victim())>outerRange && npc_getdisttonpc(self,other())>outerRange) {
-      npc_clearaiqueue(self);
-      result = LOOP_END;
-      return true;
-      }
-    const auto react = int(findFunction("ZS_REACTTODAMAGE").ptr);
-    const auto stillFighting = [&](const std::shared_ptr<daedalus::INpc>& actor) {
-      return npc_isinstate(actor,react) || npc_isinstate(actor,int(ZS_Attack));
-      };
-    if(npc_getstatetime(self)>0 && !stillFighting(victim()) && !stillFighting(other())) {
-      const auto down = [&](const std::shared_ptr<daedalus::INpc>& actor) {
-        return npc_isinstate(actor,int(ZS_Dead)) || npc_isinstate(actor,int(ZS_Unconscious));
-        };
-      if((down(victim()) || down(other())) && aivar[inPosition]==constant("NOTINPOS")) {
-        aivar[inPosition] = constant("ISINPOS");
-        result = LOOP_CONTINUE;
-        } else {
-        npc_clearaiqueue(self);
-        result = LOOP_END;
-        }
-      return true;
-      }
-    // The stock loop still evaluates this policy on the continuing path.
-    isToughGuy(self);
-    const auto innerRange = constant("WATCHFIGHT_DIST_MIN");
-    if(npc_getdisttonpc(self,victim())<=innerRange || npc_getdisttonpc(self,other())<=innerRange) {
-      npc_clearaiqueue(self);
-      const bool otherIsCloser = npc_getdisttonpc(self,other())<=npc_getdisttonpc(self,victim());
-      turn(otherIsCloser ? victim() : other());
-      ai_dodge(self);
-      }
-    else if(npc_getstatetime(self)!=aivar[lastTurn]) {
-      const bool otherIsCloser = npc_getdisttonpc(self,other())<=npc_getdisttonpc(self,victim());
-      turn(otherIsCloser ? other() : victim());
-      aivar[lastTurn] = npc_getstatetime(self);
-      }
-    result = LOOP_CONTINUE;
-    return true;
-    }
-  if(name=="ZS_WATCHFIGHT_END") {
-    result = 0;
-    return true;
-    }
-  return false;
+  return modkit::RpgCombatFsmRuntime::runWatchFight(world(), npc, name, result, makeCombatCallbacks(npc));
   }
 
 bool GameScript::runFakeGuildComment(Npc& npc, std::string_view functionName, int& result) {

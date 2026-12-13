@@ -35,7 +35,10 @@
 #include "game/routinedefinitionruntime.h"
 #include "game/npcdefinitionruntime.h"
 #include "game/activitydefinitionruntime.h"
+#include "modkit/rpg_combat_fsm.h"
+#include "modkit/rpg_crime.h"
 #include "modkit/rpg_effects.h"
+#include "modkit/rpg_perceptions.h"
 #include "modkit/rpg_routines.h"
 #include "modkit/rpg_rules.h"
 #include "world/npcactivityprobe.h"
@@ -378,6 +381,7 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     bool invokeActivity(Npc& npc, uint32_t function, NpcActivityProbe::Phase& probe);
     bool invokeNativeRoutine(Npc& npc, uint32_t function, std::string_view name, NpcActivityProbe::Phase& probe);
     modkit::RpgRoutineRuntime::RunCallbacks makeRoutineCallbacks(Npc& npc);
+    modkit::RpgCombatFsmRuntime::Callbacks  makeCombatCallbacks(Npc& npc);
     bool runMovementRoutine(Npc& npc, std::string_view name, int& result);
     bool runFearOrSleepSpell(Npc& npc, std::string_view name, int& result);
     bool runFreezeOrWhirlwindSpell(Npc& npc, std::string_view name, int& result);

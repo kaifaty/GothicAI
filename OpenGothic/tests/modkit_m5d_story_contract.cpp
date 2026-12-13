@@ -28,7 +28,10 @@
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modgamerules.h"
+#include "modkit/rpg_combat_fsm.h"
+#include "modkit/rpg_crime.h"
 #include "modkit/rpg_herocontrols.h"
+#include "modkit/rpg_perceptions.h"
 #include "modkit/rpg_rules.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_story.h"
@@ -1159,6 +1162,191 @@ void testPartA5M7cEffectsSpellsTrophiesParity(const fs::path& tmpRoot) {
   CHECK(!modkit::RpgTrophyRuntime::matchesTalent(tRandNo, tctx));
   }
 
+// --- Part A.6: Phase M7e-1 RpgCrimeRuntime, RpgPerceptionRuntime, RpgCombatFsmRuntime ---
+void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
+  std::printf("[M7e A.6] RpgCrimeRuntime, RpgPerceptionRuntime & RpgCombatFsmRuntime via ModGameRules...\n");
+  const fs::path repoRoot(MODKIT_REPO_ROOT);
+  const fs::path gameDir = tmpRoot / "m7e_combat_game";
+  fs::remove_all(gameDir);
+  fs::copy(repoRoot / "mods" / "examples" / "empty_game", gameDir,
+           fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+
+  const auto meadowMesh = buildMeadowMesh();
+  const auto manifest   = writeWorldChunks(meadowMesh, WorldChunkSource{"MEADOW.ZEN", 0, 0},
+                                           gameDir / "content" / "worlds" / "meadow", 6400);
+  CHECK(!manifest.chunks.empty());
+  {
+    const fs::path wjsonPath = gameDir / "content" / "worlds" / "meadow" / "world.json";
+    std::ifstream wIn(wjsonPath, std::ios::binary);
+    std::string wJson{std::istreambuf_iterator<char>(wIn), std::istreambuf_iterator<char>()};
+    const size_t closePos = wJson.rfind('}');
+    if(closePos != std::string::npos) {
+      wJson.insert(closePos, R"(,"waypoints":[{"name":"START","pos":[0,20,0]},{"name":"WP_GUARD","pos":[150,20,0]}])");
+      writeTextFile(wjsonPath, wJson);
+      }
+  }
+
+  writeTextFile(gameDir / "mod.json", R"JSON({
+    "id": "m7e_game",
+    "version": "1.0.0",
+    "kind": "game",
+    "sdk_api": "^3.0",
+    "game": {
+      "title": "M7e Combat Game",
+      "entry_world": "meadow.zen",
+      "start_waypoint": "START",
+      "player_archetype": "m7e_game:hero"
+    },
+    "data": ["data/rules.json", "data/npcs.json", "data/items.json"]
+  })JSON");
+  writeTextFile(gameDir / "data" / "rules.json", R"JSON({
+    "rules": {
+      "id": "m7e_game:rules",
+      "perception_ranges": { "default": 1500, "active_max": 2800, "assessenemy": 1200 }
+    }
+  })JSON");
+  writeTextFile(gameDir / "data" / "npcs.json", R"JSON({
+    "npcs": [
+      { "id": "m7e_game:hero",  "name": "Hero",  "guild": 0, "level": 1, "attrs": { "hp": 100, "hp_max": 100 } },
+      { "id": "m7e_game:guard", "name": "Guard", "guild": 2, "level": 5, "attrs": { "hp": 120, "hp_max": 120 } },
+      { "id": "m7e_game:sheep", "name": "Sheep", "guild": 26, "level": 1, "attrs": { "hp": 40, "hp_max": 40 } }
+    ]
+  })JSON");
+  writeTextFile(gameDir / "data" / "items.json", R"JSON({
+    "items": [
+      {
+        "id": "m7e_game:elixir",
+        "name": "Elixir",
+        "value": 100,
+        "main_flag": 32,
+        "hotkey_group": "health",
+        "use_effects": [{ "type": "restore", "stat": "hp", "amount": 50 }]
+      }
+    ]
+  })JSON");
+
+  const std::string gameArg = gameDir.string();
+  const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
+  setEnvVar("OPENGOTHIC_BASE", nullptr);
+  setEnvVar("OPENGOTHIC_BASE_STORE", nullptr);
+  setEnvVar("OPENGOTHIC_MODS", nullptr);
+  setEnvVar("OPENGOTHIC_CONTENT", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", coreArg.c_str());
+
+  const char* argv[] = {
+    "gothic-modkit-m5d-contract", "--game", gameArg.c_str(),
+    "--engine-core", coreArg.c_str(), "-nomenu", "-nointro"
+  };
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources res;
+  Gothic gothic;
+  gothic.setupGlobalScripts();
+  GameMusic music;
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world  = session->world();
+  auto* rules  = dynamic_cast<modkit::ModGameRules*>(session->rules());
+  const auto& reg = session->contentRegistry();
+  CHECK(world != nullptr && rules != nullptr);
+  if(world == nullptr || rules == nullptr)
+    return;
+
+  Npc* hero = world->player();
+  const auto guardOpt = reg.runtimeIdOfNpc("m7e_game:guard");
+  const auto sheepOpt = reg.runtimeIdOfNpc("m7e_game:sheep");
+  CHECK(hero != nullptr && guardOpt.has_value() && sheepOpt.has_value());
+  Npc* guard = guardOpt ? world->addNpc(*guardOpt, "WP_GUARD") : nullptr;
+  Npc* sheep = sheepOpt ? world->addNpc(*sheepOpt, "WP_GUARD") : nullptr;
+  CHECK(guard != nullptr && sheep != nullptr);
+  if(hero == nullptr || guard == nullptr || sheep == nullptr)
+    return;
+
+  // 1. RpgCrimeRuntime via ModStateSymbolBridge
+  auto* bridge = rules->symbolBridge();
+  CHECK(bridge != nullptr);
+  guard->handle().guild = int32_t(GIL_MIL); // belongs to city (jurisdiction index 1)
+  CHECK(modkit::RpgCrimeRuntime::belongsToCity(*guard, reg.rules()));
+  modkit::RpgCrimeRuntime::memorizePlayerCrime(*guard, *hero, modkit::RpgCrimeRuntime::kDefaultCrimeTheft,
+                                               reg.rules(), 2, bridge);
+  CHECK(modkit::RpgCrimeRuntime::playerCrime(*guard, reg.rules(), 2, bridge) ==
+        modkit::RpgCrimeRuntime::kDefaultCrimeTheft);
+  CHECK(modkit::RpgCrimeRuntime::greatestPetzCrime(*guard, reg.rules(), bridge) ==
+        modkit::RpgCrimeRuntime::kDefaultCrimeTheft);
+  CHECK(modkit::RpgCrimeRuntime::totalPetzCounter(*guard, reg.rules(), bridge) == 1);
+  // Absolution clears witness crime
+  bridge->setInt("ABSOLUTIONLEVEL_CITY", 1);
+  CHECK(modkit::RpgCrimeRuntime::playerCrime(*guard, reg.rules(), 2, bridge) ==
+        modkit::RpgCrimeRuntime::kDefaultCrimeNone);
+  // callGuards triggers $ALARM on AR_GUARDCALLEDTOTHIEF
+  guard->handle().aivar[modkit::RpgCrimeRuntime::kAttackReasonAivar] = 9; // AR_GUARDCALLEDTOTHIEF
+  std::string shouted;
+  modkit::RpgCrimeRuntime::CallGuardsCallbacks gcb;
+  gcb.shout = [&](Npc&, Npc*, std::string_view line, bool) { shouted = std::string(line); };
+  modkit::RpgCrimeRuntime::callGuards(*guard, hero, rules->guildTableRef(), bridge, gcb);
+  CHECK(shouted == "$ALARM");
+
+  // 2. RpgPerceptionRuntime presets & dispatch through ModGameRules
+  const ScriptFn assessDmgFn  = rules->findFunction("B_ASSESSDAMAGE");
+  const ScriptFn assessMgkFn  = rules->findFunction("B_ASSESSMAGIC");
+  const ScriptFn mmAssessDmg  = rules->findFunction("B_MM_ASSESSDAMAGE");
+  CHECK(assessDmgFn.isValid() && assessMgkFn.isValid() && mmAssessDmg.isValid());
+  CHECK(rules->playerPercAssessMagic() == assessMgkFn);
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *guard, modkit::PerceptionPreset::Normal, &reg.rules());
+  CHECK(guard->handle().senses_range == 2800);
+  // Sheep flees when damaged (B_MM_ASSESSDAMAGE -> ZS_MM_FLEE)
+  sheep->handle().guild = int32_t(GIL_SHEEP);
+  rules->invokeState(sheep, hero, nullptr, mmAssessDmg);
+  CHECK(sheep->target() == hero);
+
+  // 3. RpgCombatFsmRuntime via ModGameRules::findFunction / aiState / invokeState
+  const ScriptFn healInit   = rules->findFunction("ZS_HEALSELF");
+  const ScriptFn healLoop   = rules->findFunction("ZS_HEALSELF_LOOP");
+  const ScriptFn fleeInit   = rules->findFunction("ZS_FLEE");
+  const ScriptFn fleeEnd    = rules->findFunction("ZS_FLEE_END");
+  const ScriptFn freezeInit = rules->findFunction("ZS_MAGICFREEZE");
+  const ScriptFn freezeLoop = rules->findFunction("ZS_MAGICFREEZE_LOOP");
+  const ScriptFn deadInit   = rules->findFunction("ZS_DEAD");
+  const ScriptFn uncInit    = rules->findFunction("ZS_UNCONSCIOUS");
+  const ScriptFn uncLoop    = rules->findFunction("ZS_UNCONSCIOUS_LOOP");
+  const ScriptFn atkInit    = rules->findFunction("ZS_ATTACK");
+  CHECK(healInit.isValid() && healLoop.isValid() && fleeInit.isValid() && fleeEnd.isValid() &&
+        freezeInit.isValid() && freezeLoop.isValid() && deadInit.isValid() &&
+        uncInit.isValid() && uncLoop.isValid() && atkInit.isValid());
+  CHECK(rules->aiState(atkInit).mname == "ZS_ATTACK");
+  CHECK(rules->aiState(deadInit).funcIni == deadInit.ptr);
+
+  // ZS_HEALSELF consumes declarative potion when wounded and ends when full HP
+  guard->changeAttribute(ATR_HITPOINTS, -30, false);
+  const auto potOpt = reg.runtimeIdOfItem("m7e_game:elixir");
+  CHECK(potOpt.has_value());
+  if(potOpt)
+    guard->addItem(*potOpt, 1);
+  CHECK(rules->invokeState(guard, nullptr, nullptr, healInit) == 0);
+  CHECK(rules->invokeState(guard, nullptr, nullptr, healLoop) == 0); // LOOP_CONTINUE (queued potion)
+  guard->changeAttribute(ATR_HITPOINTS, 30, false);
+  CHECK(rules->invokeState(guard, nullptr, nullptr, healLoop) == 1); // LOOP_END (full HP)
+
+  // ZS_MAGICFREEZE deals 2x damage (4 HP) to Fire Golem on second tick
+  guard->handle().guild = int32_t(GIL_FIREGOLEM);
+  const int32_t hpBeforeFreeze = guard->attribute(ATR_HITPOINTS);
+  CHECK(rules->invokeState(guard, hero, nullptr, freezeInit) == 0);
+  guard->setStateTime(1000);
+  CHECK(rules->invokeState(guard, hero, nullptr, freezeLoop) == 0);
+  CHECK(guard->attribute(ATR_HITPOINTS) == hpBeforeFreeze - 4);
+  guard->handle().guild = int32_t(GIL_MIL);
+
+  // ZS_UNCONSCIOUS wakes up after 20s
+  CHECK(rules->invokeState(guard, hero, nullptr, uncInit) == 0);
+  guard->setStateTime(5000);
+  CHECK(rules->invokeState(guard, hero, nullptr, uncLoop) == 0);
+  guard->setStateTime(20000);
+  CHECK(rules->invokeState(guard, hero, nullptr, uncLoop) == 1);
+
+  // ZS_DEAD awards XP to player killer
+  const int32_t expBefore = hero->handle().exp;
+  CHECK(rules->invokeState(guard, hero, nullptr, deadInit) == 0);
+  CHECK(hero->handle().exp > expBefore);
+  }
+
 // --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---
 void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot) {
   std::printf("[M5d B] Live Gothic II base_gothic story export + 0-C++-edit overlay + v59 save/load...\n");
@@ -1637,6 +1825,7 @@ int main(int argc, char** argv) {
       testPartA3StandaloneSession(tmpRoot);
       testPartA4M7bModGameRulesFoundation(tmpRoot);
       testPartA5M7cEffectsSpellsTrophiesParity(tmpRoot);
+      testPartA6M7eCrimePerceptionsCombatFsm(tmpRoot);
       }
     if(runPartB)
       testPartBLiveGothic2(g2Base, tmpRoot);

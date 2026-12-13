@@ -1,0 +1,465 @@
+#include "rpg_perceptions.h"
+
+#include "game/npcactivityhost.h"
+#include "world/aiqueue.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <string>
+
+namespace modkit {
+namespace {
+
+constexpr std::array<std::string_view, 39> kPerceptionFunctions = {
+  "B_ASSESSPLAYER",
+  "B_ASSESSENEMY",
+  "B_ASSESSMAGIC",
+  "B_ASSESSDAMAGE",
+  "B_ASSESSMURDER",
+  "B_ASSESSTHEFT",
+  "B_ASSESSUSEMOB",
+  "B_ASSESSENTERROOM",
+  "B_ASSESSPORTALCOLLISION",
+  "B_ASSESSTHREAT",
+  "B_ASSESSDRAWWEAPON",
+  "B_ASSESSFIGHTSOUND",
+  "B_ASSESSQUIETSOUND",
+  "B_ASSESSWARN",
+  "B_ASSESSTALK",
+  "B_ASSESSSLEEPTALK",
+  "B_MOVEMOB",
+  "B_ASSESSSURPRISE",
+  "B_ASSESSDEFEAT",
+  "B_CHEERFIGHT",
+  "B_STOPMAGICFLEE",
+  "B_STOPMAGICSLEEP",
+  "B_RESTARTFREEZE",
+  "B_RESTARTWHIRLWIND",
+  "B_RESTARTINFLATE",
+  "B_RESTARTSUCKENERGY",
+  "B_RESTARTSWARM",
+  "B_RESTARTGREENTENTACLE",
+  "B_STOPSHORTZAPPED",
+  "B_ASSESSFOLLOWPLAYER",
+  "B_ASSESSGUIDEPLAYER",
+  "B_ASSESSFOLLOWFIGHTSOUND",
+  "B_ASSESSGUIDEFIGHTSOUND",
+  "B_MM_ASSESSENEMY",
+  "B_MM_ASSESSBODY",
+  "B_MM_ASSESSDAMAGE",
+  "B_MM_ASSESSOTHERSDAMAGE",
+  "B_MM_ASSESSPLAYER",
+  "B_MM_ASSESSWARN",
+  };
+
+std::string toUpperAscii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for(char c : s)
+    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  return out;
+  }
+
+int32_t percRangeOr(const RulesDef* rules, std::string_view key, int32_t fallback) {
+  if(rules != nullptr) {
+    if(auto it = rules->perceptionRanges.find(std::string(key)); it != rules->perceptionRanges.end())
+      return it->second;
+    std::string lower;
+    lower.reserve(key.size());
+    for(char c : key)
+      lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+    if(auto it = rules->perceptionRanges.find(lower); it != rules->perceptionRanges.end())
+      return it->second;
+    }
+  return fallback;
+  }
+
+float distBetween(const Npc& a, const Npc& b) {
+  return (a.position() - b.position()).length();
+  }
+
+bool hasBodyState(const Npc& npc, BodyState bs) noexcept {
+  return ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), int32_t(bs));
+  }
+
+void enableCb(World& world, Npc& npc, PercType perc, std::string_view fnName) {
+  ScriptFn fn = world.rules().findFunction(fnName);
+  if(!fn.isValid())
+    fn = RpgPerceptionRuntime::findFunction(fnName);
+  if(fn.isValid())
+    npc.setPerceptionEnable(perc, fn.ptr);
+  }
+
+} // namespace
+
+ScriptFn RpgPerceptionRuntime::findFunction(std::string_view name) noexcept {
+  if(name.empty())
+    return ScriptFn();
+  const std::string upper = toUpperAscii(name);
+  for(size_t i = 0; i < kPerceptionFunctions.size(); ++i) {
+    if(kPerceptionFunctions[i] == upper)
+      return ScriptFn(PerceptionFnIdBase + i);
+    }
+  return ScriptFn();
+  }
+
+bool RpgPerceptionRuntime::isPerceptionFunction(ScriptFn fn) noexcept {
+  return fn.isValid() &&
+         fn.ptr >= PerceptionFnIdBase &&
+         fn.ptr < PerceptionFnIdBase + kPerceptionFunctions.size();
+  }
+
+std::string_view RpgPerceptionRuntime::functionName(ScriptFn fn) noexcept {
+  if(!isPerceptionFunction(fn))
+    return {};
+  return kPerceptionFunctions[fn.ptr - PerceptionFnIdBase];
+  }
+
+void RpgPerceptionRuntime::clearPerceptions(Npc& npc) {
+  static constexpr PercType kAll[] = {
+    PERC_ASSESSPLAYER, PERC_ASSESSENEMY, PERC_ASSESSBODY, PERC_ASSESSMAGIC, PERC_ASSESSDAMAGE, PERC_ASSESSMURDER,
+    PERC_ASSESSTHEFT, PERC_ASSESSUSEMOB, PERC_ASSESSENTERROOM, PERC_ASSESSTHREAT, PERC_DRAWWEAPON,
+    PERC_ASSESSFIGHTSOUND, PERC_ASSESSQUIETSOUND, PERC_ASSESSWARN, PERC_ASSESSTALK, PERC_MOVEMOB,
+    PERC_ASSESSOTHERSDAMAGE, PERC_ASSESSSTOPMAGIC, PERC_ASSESSSURPRISE, PERC_ASSESSDEFEAT,
+    };
+  for(const PercType p : kAll)
+    npc.setPerceptionDisable(p);
+  }
+
+void RpgPerceptionRuntime::applyPreset(World& world, Npc& npc, PerceptionPreset preset,
+                                       const RulesDef* rules, bool fastPoll) {
+  if(preset == PerceptionPreset::Clear) {
+    clearPerceptions(npc);
+    return;
+    }
+
+  const int32_t activeMax = percRangeOr(rules, "active_max", 3000);
+  if(preset == PerceptionPreset::MonsterRtn) {
+    npc.setPerceptionTime(1000);
+    enableCb(world, npc, PERC_ASSESSENEMY,        "B_MM_ASSESSENEMY");
+    enableCb(world, npc, PERC_ASSESSBODY,         "B_MM_ASSESSBODY");
+    enableCb(world, npc, PERC_ASSESSMAGIC,        "B_ASSESSMAGIC");
+    enableCb(world, npc, PERC_ASSESSDAMAGE,       "B_MM_ASSESSDAMAGE");
+    enableCb(world, npc, PERC_ASSESSOTHERSDAMAGE, "B_MM_ASSESSOTHERSDAMAGE");
+    enableCb(world, npc, PERC_ASSESSMURDER,       "B_MM_ASSESSOTHERSDAMAGE");
+    enableCb(world, npc, PERC_ASSESSWARN,         "B_MM_ASSESSWARN");
+    return;
+    }
+
+  if(preset == PerceptionPreset::Sleep) {
+    enableCb(world, npc, PERC_ASSESSQUIETSOUND, "B_ASSESSQUIETSOUND");
+    enableCb(world, npc, PERC_ASSESSDAMAGE,     "B_ASSESSDAMAGE");
+    enableCb(world, npc, PERC_ASSESSTALK,       "B_ASSESSSLEEPTALK");
+    return;
+    }
+
+  if(preset == PerceptionPreset::Combat) {
+    npc.setPerceptionTime(1000);
+    enableCb(world, npc, PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE");
+    enableCb(world, npc, PERC_ASSESSMAGIC,  "B_ASSESSMAGIC");
+    enableCb(world, npc, PERC_ASSESSMURDER, "B_ASSESSMURDER");
+    return;
+    }
+
+  if(preset == PerceptionPreset::WatchFight) {
+    enableCb(world, npc, PERC_ASSESSDEFEAT,       "B_ASSESSDEFEAT");
+    enableCb(world, npc, PERC_ASSESSOTHERSDAMAGE, "B_CHEERFIGHT");
+    applyPreset(world, npc, PerceptionPreset::Minimal, rules, false);
+    return;
+    }
+
+  const bool normal = (preset == PerceptionPreset::Normal);
+  npc.handle().senses       = int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR);
+  npc.handle().senses_range = activeMax;
+  if(normal)
+    npc.setPerceptionTime(fastPoll ? 300 : 1000);
+
+  static constexpr struct {
+    PercType         perc;
+    std::string_view cb;
+    bool             normalOnly;
+    } kTable[] = {
+    {PERC_ASSESSPLAYER,     "B_ASSESSPLAYER",          true},
+    {PERC_ASSESSENEMY,      "B_ASSESSENEMY",           true},
+    {PERC_ASSESSMAGIC,      "B_ASSESSMAGIC",           false},
+    {PERC_ASSESSDAMAGE,     "B_ASSESSDAMAGE",          false},
+    {PERC_ASSESSMURDER,     "B_ASSESSMURDER",          false},
+    {PERC_ASSESSTHEFT,      "B_ASSESSTHEFT",           false},
+    {PERC_ASSESSUSEMOB,     "B_ASSESSUSEMOB",          false},
+    {PERC_ASSESSENTERROOM,  "B_ASSESSPORTALCOLLISION", false},
+    {PERC_ASSESSTHREAT,     "B_ASSESSTHREAT",          true},
+    {PERC_DRAWWEAPON,       "B_ASSESSDRAWWEAPON",      true},
+    {PERC_ASSESSFIGHTSOUND, "B_ASSESSFIGHTSOUND",      true},
+    {PERC_ASSESSQUIETSOUND, "B_ASSESSQUIETSOUND",      true},
+    {PERC_ASSESSWARN,       "B_ASSESSWARN",            true},
+    {PERC_ASSESSTALK,       "B_ASSESSTALK",            true},
+    {PERC_MOVEMOB,          "B_MOVEMOB",               true},
+    };
+  for(const auto& row : kTable) {
+    if(normal || !row.normalOnly)
+      enableCb(world, npc, row.perc, row.cb);
+    }
+  }
+
+void RpgPerceptionRuntime::applyPresetByName(World& world, Npc& npc, std::string_view presetName,
+                                             const RulesDef* rules, bool fastPoll) {
+  const std::string up = toUpperAscii(presetName);
+  if(up == "PERCEPTION_SET_MONSTER_RTN" || up == "MONSTER_RTN")
+    applyPreset(world, npc, PerceptionPreset::MonsterRtn, rules, fastPoll);
+  else if(up == "PERCEPTION_SET_MINIMAL" || up == "MINIMAL")
+    applyPreset(world, npc, PerceptionPreset::Minimal, rules, fastPoll);
+  else if(up == "PERCEPTION_SET_SLEEP" || up == "SLEEP")
+    applyPreset(world, npc, PerceptionPreset::Sleep, rules, fastPoll);
+  else if(up == "PERCEPTION_SET_COMBAT" || up == "COMBAT")
+    applyPreset(world, npc, PerceptionPreset::Combat, rules, fastPoll);
+  else if(up == "PERCEPTION_SET_WATCHFIGHT" || up == "WATCHFIGHT")
+    applyPreset(world, npc, PerceptionPreset::WatchFight, rules, fastPoll);
+  else if(up == "CLEAR" || up == "NONE")
+    applyPreset(world, npc, PerceptionPreset::Clear, rules, fastPoll);
+  else
+    applyPreset(world, npc, PerceptionPreset::Normal, rules, fastPoll);
+  }
+
+bool RpgPerceptionRuntime::isMonsterPrey(uint32_t predatorGuild, uint32_t preyGuild) noexcept {
+  if(predatorGuild == GIL_WOLF || predatorGuild == GIL_SNAPPER || predatorGuild == GIL_SHADOWBEAST ||
+     predatorGuild == GIL_WARAN || predatorGuild == GIL_LURKER) {
+    return preyGuild == GIL_SHEEP || preyGuild == GIL_SCAVENGER || preyGuild == GIL_MEATBUG || preyGuild == GIL_MOLERAT;
+    }
+  return false;
+  }
+
+bool RpgPerceptionRuntime::isMonsterFleeOnly(uint32_t guild) noexcept {
+  return guild == GIL_SHEEP || guild == GIL_MEATBUG;
+  }
+
+bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* victim,
+                                    std::string_view fnName, const Callbacks& cb) {
+  const std::string up = toUpperAscii(fnName);
+  const bool isHuman   = world.guildTraits().has(self.guild(), GuildTraits::Human);
+
+  auto triggerAttack = [&](Npc& target, int32_t reason, int32_t waitSec) {
+    if(cb.startAttack) {
+      cb.startAttack(self, target, reason, waitSec);
+      return;
+      }
+    self.handle().aivar[9]  = reason;  // AIV_AttackReason
+    self.handle().aivar[23] = waitSec; // AIV_WaitBeforeAttack
+    self.setTarget(&target);
+    const ScriptFn atk = world.rules().findFunction(isHuman ? "ZS_ATTACK" : "ZS_MM_ATTACK");
+    if(atk.isValid())
+      self.aiPush(AiQueue::aiStartState(atk, 0, &target, nullptr, ""));
+    };
+
+  auto say = [&](Npc* listener, std::string_view line, bool overlay = false) {
+    if(cb.saySvm)
+      cb.saySvm(self, listener, line, overlay);
+    };
+
+  if(up == "B_STOPMAGICFLEE") {
+    self.setPerceptionDisable(PERC_ASSESSDAMAGE);
+    if(other != nullptr)
+      self.setTarget(other);
+    if(const ScriptFn flee = world.rules().findFunction("ZS_FLEE"); flee.isValid())
+      self.aiPush(AiQueue::aiStartState(flee, 0, other, nullptr, ""));
+    return true;
+    }
+
+  if(up == "B_STOPMAGICSLEEP") {
+    self.setPerceptionDisable(PERC_ASSESSDAMAGE);
+    say(other, "$WHATWASSTHAT", true);
+    self.aiPush(AiQueue::aiPlayAnim("T_VICTIM_SLE_2_STAND"));
+    return true;
+    }
+
+  if(up == "B_RESTARTFREEZE" || up == "B_RESTARTWHIRLWIND" || up == "B_RESTARTGREENTENTACLE") {
+    self.setStateTime(0);
+    return true;
+    }
+
+  if(up == "B_STOPSHORTZAPPED") {
+    enableCb(world, self, PERC_ASSESSMAGIC, "B_ASSESSMAGIC");
+    self.clearAiQueue();
+    self.aiPush(AiQueue::aiStandup());
+    self.aiPush(AiQueue::aiContinueRoutine());
+    return true;
+    }
+
+  if(up == "B_ASSESSSLEEPTALK") {
+    if(hasBodyState(self, BS_LIE))
+      self.aiPush(AiQueue::aiUseMob("BEDHIGH", -1));
+    if(const ScriptFn obs = world.rules().findFunction("ZS_OBSERVEPLAYER"); obs.isValid())
+      self.aiPush(AiQueue::aiStartState(obs, 0, other, nullptr, ""));
+    return true;
+    }
+
+  if(up == "B_ASSESSTALK") {
+    if(self.isDown() || self.handle().aivar[6] > 0) // AIV_RefuseTalk
+      return true;
+    if(cb.startTalk) {
+      cb.startTalk(self);
+      return true;
+      }
+    if(const ScriptFn talk = world.rules().findFunction("ZS_TALK"); talk.isValid())
+      self.aiPush(AiQueue::aiStartState(talk, 0, other, nullptr, ""));
+    return true;
+    }
+
+  if(up == "B_ASSESSDAMAGE" || up == "B_MM_ASSESSDAMAGE") {
+    if(other == nullptr || other == &self || self.isDown())
+      return true;
+    if(isMonsterFleeOnly(self.guild())) {
+      self.setTarget(other);
+      if(const ScriptFn flee = world.rules().findFunction("ZS_MM_FLEE"); flee.isValid())
+        self.aiPush(AiQueue::aiStartState(flee, 0, other, nullptr, ""));
+      return true;
+      }
+    if(isHuman && cb.rules != nullptr && other->isPlayer()) {
+      const int32_t crimeAttack = RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_ATTACK", RpgCrimeRuntime::kDefaultCrimeAttack);
+      RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeAttack, *cb.rules, cb.currentDay, cb.bridge);
+      }
+    if(self.currentState() == world.rules().findFunction(isHuman ? "ZS_ATTACK" : "ZS_MM_ATTACK")) {
+      self.setTarget(other);
+      return true;
+      }
+    triggerAttack(*other, 11 /* AR_ReactToDamage */, 0);
+    return true;
+    }
+
+  if(up == "B_ASSESSENEMY" || up == "B_MM_ASSESSENEMY") {
+    if(other == nullptr || other == &self || self.isDown() || other->isDown())
+      return true;
+    if(isMonsterFleeOnly(self.guild())) {
+      if(distBetween(self, *other) <= 800.f) {
+        self.setTarget(other);
+        if(const ScriptFn flee = world.rules().findFunction("ZS_MM_FLEE"); flee.isValid())
+          self.aiPush(AiQueue::aiStartState(flee, 0, other, nullptr, ""));
+        }
+      return true;
+      }
+    const Attitude att = world.rules().personAttitude(self, *other);
+    if(att == ATT_HOSTILE || (!isHuman && isMonsterPrey(self.guild(), other->guild()))) {
+      const float maxRange = float(percRangeOr(cb.rules, "assessenemy", 1500));
+      if(distBetween(self, *other) <= maxRange)
+        triggerAttack(*other, isHuman ? 14 /* AR_GuildEnemy */ : 4 /* AR_MonsterVsHuman */, 0);
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSMURDER" || up == "B_MM_ASSESSOTHERSDAMAGE") {
+    if(other == nullptr || other == &self || self.isDown())
+      return true;
+    if(isHuman) {
+      if(cb.rules != nullptr && other->isPlayer()) {
+        const int32_t crimeMurder = RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_MURDER", RpgCrimeRuntime::kDefaultCrimeMurder);
+        RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeMurder, *cb.rules, cb.currentDay, cb.bridge);
+        }
+      const Attitude att = world.rules().personAttitude(self, *other);
+      if(att != ATT_FRIENDLY)
+        triggerAttack(*other, 15 /* AR_HumanMurderedHuman */, 0);
+      } else if(victim != nullptr && victim->guild() == self.guild()) {
+      triggerAttack(*other, 4, 0);
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSTHEFT" || up == "B_ASSESSUSEMOB") {
+    if(other == nullptr || !other->isPlayer() || self.isDown())
+      return true;
+    if(cb.rules != nullptr) {
+      const int32_t crimeTheft = RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_THEFT", RpgCrimeRuntime::kDefaultCrimeTheft);
+      RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeTheft, *cb.rules, cb.currentDay, cb.bridge);
+      }
+    triggerAttack(*other, up == "B_ASSESSTHEFT" ? 7 /* AR_Theft */ : 8 /* AR_UseMob */, 0);
+    return true;
+    }
+
+  if(up == "B_ASSESSDRAWWEAPON" || up == "B_ASSESSTHREAT") {
+    if(other == nullptr || !other->isPlayer() || self.isDown() || !isHuman)
+      return true;
+    const Attitude att = world.rules().personAttitude(self, *other);
+    const bool bothered = (cb.rules != nullptr && cb.guilds != nullptr)
+                            ? RpgCrimeRules::isBotheredByWeapon(*cb.rules, *cb.guilds, att, self.guild())
+                            : (att != ATT_FRIENDLY);
+    if(bothered && distBetween(self, *other) <= float(percRangeOr(cb.rules, "drawweapon", 600))) {
+      if(const ScriptFn react = world.rules().findFunction("ZS_REACTTOWEAPON"); react.isValid())
+        self.aiPush(AiQueue::aiStartState(react, 0, other, nullptr, ""));
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSWARN" || up == "B_MM_ASSESSWARN") {
+    if(other == nullptr || self.isDown())
+      return true;
+    Npc* target = victim != nullptr ? victim : other->target();
+    if(target != nullptr && target != &self && !target->isDown() &&
+       world.rules().personAttitude(self, *other) == ATT_FRIENDLY) {
+      triggerAttack(*target, 14, 0);
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSFIGHTSOUND" || up == "B_ASSESSFOLLOWFIGHTSOUND" || up == "B_ASSESSGUIDEFIGHTSOUND") {
+    if(other == nullptr || victim == nullptr || self.isDown() || !isHuman)
+      return true;
+    if(self.handle().aivar[15] == 1 && (other->isPlayer() || victim->isPlayer())) { // party member defends hero
+      Npc* foe = other->isPlayer() ? victim : other;
+      if(foe != nullptr && !foe->isDown())
+        triggerAttack(*foe, 14, 0);
+      return true;
+      }
+    if(distBetween(self, *other) <= float(percRangeOr(cb.rules, "assessfightsound", 1500))) {
+      if(const ScriptFn watch = world.rules().findFunction("ZS_WATCHFIGHT"); watch.isValid())
+        self.aiPush(AiQueue::aiStartState(watch, 0, other, victim, ""));
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSPLAYER" || up == "B_MM_ASSESSPLAYER" ||
+     up == "B_ASSESSFOLLOWPLAYER" || up == "B_ASSESSGUIDEPLAYER") {
+    if(other == nullptr || self.isDown())
+      return true;
+    if(world.rules().personAttitude(self, *other) == ATT_HOSTILE &&
+       distBetween(self, *other) <= float(percRangeOr(cb.rules, "assessenemy", 1000))) {
+      triggerAttack(*other, isHuman ? 14 : 4, 0);
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSENTERROOM" || up == "B_ASSESSPORTALCOLLISION") {
+    if(other == nullptr || !other->isPlayer() || self.isDown() || !isHuman)
+      return true;
+    const Attitude att = world.rules().personAttitude(self, *other);
+    if(att != ATT_FRIENDLY && distBetween(self, *other) <= 800.f) {
+      if(const ScriptFn clearRoom = world.rules().findFunction("ZS_CLEARROOM"); clearRoom.isValid())
+        self.aiPush(AiQueue::aiStartState(clearRoom, 0, other, nullptr, ""));
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSQUIETSOUND" || up == "B_MM_ASSESSQUIETSOUND" || up == "B_ASSESSSURPRISE") {
+    if(other != nullptr && !self.isDown() && distBetween(self, *other) <= 600.f)
+      self.aiPush(AiQueue::aiTurnToNpc(other));
+    return true;
+    }
+
+  if(up == "B_MM_ASSESSBODY") {
+    if(other != nullptr && other->isDead() && !self.isDown() && isMonsterPrey(self.guild(), other->guild())) {
+      if(const ScriptFn eat = world.rules().findFunction("ZS_MM_EATBODY"); eat.isValid())
+        self.aiPush(AiQueue::aiStartState(eat, 0, other, nullptr, ""));
+      }
+    return true;
+    }
+
+  if(up == "B_ASSESSDEFEAT" || up == "B_CHEERFIGHT" || up == "B_MOVEMOB" ||
+     up == "B_ASSESSMAGIC" || up == "B_MM_ASSESSTALK") {
+    return true;
+    }
+
+  return false;
+  }
+
+} // namespace modkit
