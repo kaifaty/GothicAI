@@ -164,6 +164,7 @@ struct NpcArchetypeDef final {
   std::map<std::string, int32_t> attrs{
     {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 15}, {"dex", 15}
     };
+  bool                           hasAttrs = false;
   std::map<std::string, int32_t> protections;  // barrier, blunt, edge, fire, fly, magic, point, fall
   std::array<int32_t, 4>         hitChance{0, 0, 0, 0}; // 1H, 2H, BOW, CBOW
   bool                           hasHitChance = false;
@@ -619,6 +620,7 @@ struct RulesDef final {
   std::map<std::string, int32_t> startAttrs{
     {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 15}, {"dex", 15}
     };
+  bool                           hasStartAttrs = false;
   std::map<std::string, int32_t> maxAttrs{
     {"hp", 2000}, {"hp_max", 2000}, {"mana", 1000}, {"mana_max", 1000}, {"str", 300}, {"dex", 300}
     };

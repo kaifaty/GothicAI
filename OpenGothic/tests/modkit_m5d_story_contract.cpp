@@ -922,7 +922,8 @@ void testPartA4M7bModGameRulesFoundation(const fs::path& tmpRoot) {
   writeTextFile(dir / "data" / "rules.json", R"JSON({
     "rules": {
       "id": "m7b_game:rules",
-      "perception_ranges": { "assessdamage": 9999, "drawweapon": 500, "assessfightsound": 3000 },
+      "start_attrs": { "hp": 140, "hp_max": 140, "mana": 65, "mana_max": 65, "str": 22, "dex": 18 },
+      "perception_ranges": { "default": 1500, "assessdamage": 9999, "drawweapon": 500, "assessfightsound": 3000 },
       "focus_normal": { "npc_longrange": 1234.0, "npc_range2": 777.0, "item_range2": 333.0, "mob_range2": 444.0 },
       "focus_melee":  { "npc_longrange": 1111.0, "npc_range2": 666.0 },
       "npc_dam_dive_time": 120,
@@ -988,10 +989,19 @@ void testPartA4M7bModGameRulesFoundation(const fs::path& tmpRoot) {
   modkit::ModGameRules rules(modkit::ModGameRules::Config{"m7b_game", "m7b_game:hero", 12345u, {}, {}});
   rules.setContentRegistry(&reg);
 
-  // Perception ranges & focus presets & scalars
+  // Perception ranges (default applied before named overrides) & focus presets & scalars
   CHECK(rules.percRanges().at(PERC_ASSESSDAMAGE, 0) == 9999);
   CHECK(rules.percRanges().at(PERC_DRAWWEAPON, 0) == 500);
   CHECK(rules.percRanges().at(PERC_ASSESSFIGHTSOUND, 0) == 3000);
+  CHECK(rules.percRanges().at(PERC_ASSESSENEMY, 0) == 1500);
+  // Player start_attrs from rules.json must not be overwritten by default archetype attrs
+  if(auto heroRec = rules.npcRecord(rules.findSymbolIndex("PC_HERO"))) {
+    CHECK(heroRec->attribute[ATR_HITPOINTS] == 140);
+    CHECK(heroRec->attribute[ATR_STRENGTH] == 22);
+    CHECK(heroRec->attribute[ATR_DEXTERITY] == 18);
+    } else {
+    CHECK(false);
+    }
   CHECK(std::abs(rules.focusNorm().npc_longrange - 1234.f) < 0.01f);
   CHECK(std::abs(rules.focusNorm().npc_range2 - 777.f) < 0.01f);
   CHECK(std::abs(rules.focusMelee().npc_range2 - 666.f) < 0.01f);

@@ -385,14 +385,16 @@ void exportRules(const ExportContext& ctx) {
             FocusRecord::fields([&](const char* field, auto member) {
               if(!row.HasMember(field))
                 return;
+              const auto& raw = row[field];
+              const auto& val = (raw.IsArray() && !raw.Empty()) ? raw[0] : raw;
               auto& dst = f.*member;
               using T = std::remove_reference_t<decltype(dst)>;
               if constexpr(std::is_same_v<T, float>) {
-                if(row[field].IsNumber())
-                  dst = float(row[field].GetDouble());
+                if(val.IsNumber())
+                  dst = float(val.GetDouble());
                 } else if constexpr(std::is_same_v<T, int32_t>) {
-                if(row[field].IsInt())
-                  dst = row[field].GetInt();
+                if(val.IsInt())
+                  dst = val.GetInt();
                 }
               });
             Json obj(rapidjson::kObjectType);

@@ -284,7 +284,8 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     wrld->syncModBindings();
     modkit::RealWorldAdapter adapter(*wrld);
     wireModAdapter(adapter, vm, wrld.get());
-    if(Gothic::inst().isStandaloneGame())
+    if(Gothic::inst().isStandaloneGame() &&
+       (testMode || dynamic_cast<modkit::ModGameRules*>(activeRules.get()) == nullptr))
       modRuntime.populateWorldSpawns(adapter);
     modRuntime.dispatchWorldLoaded(adapter);
     }
@@ -1214,6 +1215,10 @@ void GameSession::initScripts(bool firstTime) {
       const int32_t chapter   = mr->storyChapterValue();
       const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
       auto flagReader = [this](std::string_view key) -> int32_t {
+        std::string storyKey(modkit::RpgStoryRuntime::FlagPrefix);
+        storyKey.append(key);
+        if(modRuntime.stateStore().get(modkit::RpgStoryRuntime::StoryNamespace, storyKey).has_value())
+          return modkit::RpgStoryRuntime::flag(modRuntime.stateStore(), key);
         if(auto v = modRuntime.stateStore().get("base_gothic", std::string(key))) {
           if(const auto* iv = std::get_if<int64_t>(&*v))
             return int32_t(*iv);
@@ -1234,7 +1239,7 @@ void GameSession::initScripts(bool firstTime) {
     }
 
   if(firstTime) {
-    // Fresh start: Wld_InsertNpc leaves the floor fix to the final placement below (game/gamescript_startupfloor.h).
+    // Fresh start: Wld_InsertNpc leaves the floor fix to the final placement below (world/startupfloor.h).
     vm->startupFloor().begin();
     {
       LoadProbe::Startup::Detail::Scope call("script_function",[]{return std::string("STARTUP_GLOBAL");});

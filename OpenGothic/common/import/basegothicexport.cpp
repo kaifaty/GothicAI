@@ -294,7 +294,7 @@ void exportWorlds(const fs::path& out, const StockContext& ctx) {
 
   rapidjson::Document nwpDoc;
   bool hasNwp = false;
-  const fs::path nwpPath = out / "definitions" / ctx.sha / "native-world-placement.json";
+  const fs::path nwpPath = out / "definitions" / ctx.sha / "world-placement.json";
   if(!ctx.sha.empty() && fs::is_regular_file(nwpPath)) {
     try { nwpDoc = DefinitionJson::read(nwpPath); hasNwp = true; } catch(...) {}
     }
@@ -353,7 +353,7 @@ void exportWorlds(const fs::path& out, const StockContext& ctx) {
         }
       }
 
-    // Extract room_guilds and mob_routines from native-world-placement.json
+    // Extract room_guilds and mob_routines from world-placement.json
     if(hasNwp && nwpDoc.HasMember("rooms") && nwpDoc["rooms"].IsObject() && !w.roomRegions.empty()) {
       const auto& regions = nwpDoc["rooms"];
       Json mrArr(rapidjson::kArrayType);

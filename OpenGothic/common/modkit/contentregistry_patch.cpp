@@ -1283,7 +1283,12 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
                     const rapidjson::Value& val, std::string_view fullPath, std::string& error) {
   const std::string& k = segs[0].key;
   if(segs.size() == 1) {
-    if(k == "start_attrs")           return parseIntMap(val, rules.startAttrs, op == "set", fullPath, error);
+    if(k == "start_attrs") {
+      if(!parseIntMap(val, rules.startAttrs, op == "set", fullPath, error))
+        return false;
+      rules.hasStartAttrs = true;
+      return true;
+      }
     if(k == "max_attrs")             return parseIntMap(val, rules.maxAttrs, op == "set", fullPath, error);
     if(k == "xp_base")               return expectInt32(val, rules.xpBase, fullPath, error);
     if(k == "xp_step")               return expectInt32(val, rules.xpStep, fullPath, error);
@@ -1344,6 +1349,7 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
     int32_t v = 0;
     if(!expectInt32(val, v, fullPath, error)) return false;
     rules.startAttrs[segs[1].key] = v;
+    rules.hasStartAttrs = true;
     return true;
     }
   if(k == "max_attrs" && segs.size() == 2 && !segs[1].index.has_value()) {

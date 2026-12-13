@@ -66,6 +66,7 @@ WorldStartupResult RpgWorldStartup::run(World& world,
   const std::string_view curStem = worldStem(worldName);
   const WorldDef* wdef = reg.findWorldByFile(worldName);
   const bool isFirstWorld = firstTime;
+  std::vector<Npc*> spawnedNpcs;
 
   auto spawnNpcInstance = [&](size_t sym,
                               const std::optional<Vec3f>& posOpt,
@@ -100,8 +101,10 @@ WorldStartupResult RpgWorldStartup::run(World& world,
           }
         }
       }
-    if(spawned != nullptr)
+    if(spawned != nullptr) {
       ++res.spawnedNpcs;
+      spawnedNpcs.push_back(spawned);
+      }
     return spawned;
     };
 
@@ -169,14 +172,16 @@ WorldStartupResult RpgWorldStartup::run(World& world,
           deadRuntimeIds.insert(uint32_t(sym));
         }
       if(!deadRuntimeIds.empty()) {
-        world.detectNpcNear([&](Npc& npc) {
-          if(deadRuntimeIds.contains(uint32_t(npc.instanceSymbol())) && !npc.isDead()) {
-            const int32_t hp = npc.attribute(ATR_HITPOINTS);
+        for(Npc* npc : spawnedNpcs) {
+          if(npc == nullptr)
+            continue;
+          if(deadRuntimeIds.contains(uint32_t(npc->instanceSymbol())) && !npc->isDead()) {
+            const int32_t hp = npc->attribute(ATR_HITPOINTS);
             if(hp > 0)
-              npc.changeAttribute(ATR_HITPOINTS, -hp, true);
+              npc->changeAttribute(ATR_HITPOINTS, -hp, true);
             ++res.killedNpcs;
             }
-          });
+          }
         }
       }
     }

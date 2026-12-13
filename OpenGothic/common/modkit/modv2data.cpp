@@ -850,6 +850,7 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
           }
         }
       if(auto it = nVal.FindMember("attrs"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        def.hasAttrs = true;
         for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
           if(m->value.IsInt())
             def.attrs[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();
@@ -1182,6 +1183,7 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
     else
       def.id.clear();
     if(auto it = rVal.FindMember("start_attrs"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      def.hasStartAttrs = true;
       for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
         if(m->value.IsInt())
           def.startAttrs[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();

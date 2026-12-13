@@ -305,9 +305,13 @@ void ModGameRules::setContentRegistry(const ContentRegistry* reg) {
         if(k == "default" || k == "*") {
           for(auto& slot : perRanges.range)
             slot = v;
-          } else if(auto pt = parsePerceptionName(k)) {
-          perRanges.range[*pt] = v;
           }
+        }
+      for(const auto& [k, v] : src) {
+        if(k == "default" || k == "*")
+          continue;
+        if(auto pt = parsePerceptionName(k))
+          perRanges.range[*pt] = v;
         }
       };
     applyPercMap(r.perceptionRanges);
@@ -355,14 +359,10 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
 
   if(registry != nullptr) {
     const NpcArchetypeDef* arch = nullptr;
-    if(instance == kPlayerSymbolId) {
-      if(registry->hasCustomRules())
-        applyAttrs(registry->rules().startAttrs);
+    if(instance == kPlayerSymbolId)
       arch = registry->findNpc(config.playerArchetype);
-      }
-    else if(instance != size_t(-1)) {
+    else if(instance != size_t(-1))
       arch = registry->findNpcByRuntimeId(uint32_t(instance));
-      }
     if(arch != nullptr) {
       rec->name[0]      = arch->name.empty() ? arch->id : arch->name;
       if(arch->npcId != 0)
@@ -378,7 +378,8 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
       rec->level        = (instance == kPlayerSymbolId && registry->rules().progression.allowLevelZero)
                             ? std::min(arch->level, 0) : arch->level;
       rec->fight_tactic = arch->fightTactic;
-      applyAttrs(arch->attrs);
+      if(arch->hasAttrs || instance != kPlayerSymbolId)
+        applyAttrs(arch->attrs);
       auto setProt = [&](const char* k, Protection p) {
         if(auto it = arch->protections.find(k); it != arch->protections.end())
           rec->protection[p] = it->second;
@@ -399,6 +400,10 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
         if(idx >= 0 && size_t(idx) < std::size(rec->aivar))
           rec->aivar[size_t(idx)] = val;
         }
+      }
+    if(instance == kPlayerSymbolId && registry->hasCustomRules()) {
+      if(registry->rules().hasStartAttrs || arch == nullptr || !arch->hasAttrs)
+        applyAttrs(registry->rules().startAttrs);
       }
     }
   return rec;
@@ -683,13 +688,18 @@ auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::share
   const bool savedAsModItem = (originalSymbol >= ContentRegistry::ModItemIdBase);
   if(config.remapSavedItemId)
     symbol = config.remapSavedItemId(originalSymbol);
+  const auto source = savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic;
+  if(registry != nullptr) {
+    if(const auto* arch = registry->findItemByRuntimeId(symbol); arch != nullptr && arch->disabled) {
+      ItemRecord scratch{};
+      fin.readItem(scratch, source);
+      kind = uint32_t(-1);
+      return std::make_shared<ItemRecord>();
+      }
+    }
   kind = symbol;
   auto rec = createItem(symbol);
-  fin.readItem(*rec, savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
-  if(registry != nullptr) {
-    if(const auto* arch = registry->findItemByRuntimeId(symbol); arch != nullptr && arch->disabled)
-      return nullptr;
-    }
+  fin.readItem(*rec, source);
   return rec;
   }
 
