@@ -21,6 +21,13 @@ struct StartupPlacementOverride final {
   std::optional<float>         yaw;
   };
 
+struct DeferredPositionSpawn final {
+  size_t               sym         = 0;
+  Tempest::Vec3        pos{};
+  std::optional<float> yaw;
+  bool                 initialDead = false;
+  };
+
 struct WorldStartupResult final {
   size_t                                spawnedNpcs   = 0;
   size_t                                spawnedItems  = 0;
@@ -28,6 +35,7 @@ struct WorldStartupResult final {
   size_t                                appliedRooms  = 0;
   size_t                                appliedMobs   = 0;
   std::vector<StartupPlacementOverride> overrides;
+  std::vector<DeferredPositionSpawn>    deferredSpawns;
   };
 
 // Unified RPG-layer world startup runner for both standalone `--game` packages and `base_gothic`.
@@ -46,7 +54,7 @@ class RpgWorldStartup final {
                                   int32_t currentChapter = 1,
                                   int32_t heroGuild = 0);
 
-    static void applyOverrides(World& world, const std::vector<StartupPlacementOverride>& overrides);
+    static void applyOverrides(World& world, WorldStartupResult& result);
   };
 
 } // namespace modkit

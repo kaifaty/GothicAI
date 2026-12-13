@@ -1227,10 +1227,10 @@ void GameSession::initScripts(bool firstTime) {
           }
         return 0;
         };
-      const auto res = modkit::RpgWorldStartup::run(
+      auto res = modkit::RpgWorldStartup::run(
         *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
       wrld->resetPositionToTA();
-      modkit::RpgWorldStartup::applyOverrides(*wrld, res.overrides);
+      modkit::RpgWorldStartup::applyOverrides(*wrld, res);
       mr->startupFloor().end();
       } else {
       wrld->resetPositionToTA();

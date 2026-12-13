@@ -1291,6 +1291,9 @@ int ModGameRules::playerHotKeyScreenMap(Npc& player) {
     chosen = ItemEffectRuntime::openMap(player, *registry, mapSink);
     if(chosen > 0)
       playerMapInstance = chosen;
+    } else if(const auto* arch = registry->findItemByRuntimeId(uint32_t(chosen));
+              arch != nullptr && mapSink) {
+    mapSink(player, *arch);
     } else {
     player.useItem(size_t(chosen));
     }
@@ -1307,6 +1310,8 @@ bool ModGameRules::startHotkeyPotion(Npc& pl, bool mana) {
   const char* group = mana ? "mana" : "hp";
   const int32_t missing = pl.attribute(mana ? ATR_MANAMAX : ATR_HITPOINTSMAX) -
                           pl.attribute(mana ? ATR_MANA : ATR_HITPOINTS);
+  if(missing <= 0)
+    return false;
   const auto* chosen = pickBestHotkeyPotionArch(pl, group, mana, missing, *registry);
   if(chosen == nullptr || chosen->runtimeId == 0)
     return false;

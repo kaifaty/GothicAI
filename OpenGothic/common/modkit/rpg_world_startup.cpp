@@ -68,26 +68,48 @@ WorldStartupResult RpgWorldStartup::run(World& world,
   const bool isFirstWorld = firstTime;
   std::vector<Npc*> spawnedNpcs;
 
+  std::unordered_set<uint32_t> deadRuntimeIds;
+  if(firstTime && wdef != nullptr && !wdef->initialDeadNpcs.empty()) {
+    for(const auto& cid : wdef->initialDeadNpcs) {
+      if(const auto* arch = reg.findNpc(cid); arch != nullptr && arch->runtimeId != 0)
+        deadRuntimeIds.insert(arch->runtimeId);
+      else if(const size_t sym = world.rules().findSymbolIndex(cid); sym != size_t(-1))
+        deadRuntimeIds.insert(uint32_t(sym));
+      }
+    }
+
+  auto killInitially = [&](Npc& npc) {
+    if(npc.isDead())
+      return;
+    npc.handle().flags = NpcFlag(0);
+    const int32_t hp = npc.attribute(ATR_HITPOINTS);
+    if(hp > 0)
+      npc.changeAttribute(ATR_HITPOINTS, -hp, true);
+    ++res.killedNpcs;
+    };
+
   auto spawnNpcInstance = [&](size_t sym,
                               const std::optional<Vec3f>& posOpt,
                               std::string_view waypoint,
                               float yaw) -> Npc* {
     if(sym == size_t(-1))
       return nullptr;
-    Npc* spawned = nullptr;
+    // Defer explicit-position spawns until after World::resetPositionToTA(), so position-only
+    // spawns in worlds without waypoints/routines are never retired into npcInvalid.
     if(posOpt.has_value() && std::isfinite(posOpt->x) && std::isfinite(posOpt->y) && std::isfinite(posOpt->z)) {
-      const Tempest::Vec3 targetPos{posOpt->x, posOpt->y, posOpt->z};
-      spawned = world.addNpc(sym, targetPos);
-      if(spawned != nullptr) {
-        std::optional<float> yawOpt;
-        if(std::isfinite(yaw) && yaw != 0.f) {
-          yawOpt = yaw;
-          spawned->setDirection(yaw);
-          spawned->updateTransform();
-          }
-        res.overrides.push_back(StartupPlacementOverride{spawned->entityId().raw, targetPos, yawOpt});
-        }
-      } else if(!waypoint.empty() && world.findPoint(waypoint, false) != nullptr) {
+      std::optional<float> yawOpt;
+      if(std::isfinite(yaw) && yaw != 0.f)
+        yawOpt = yaw;
+      res.deferredSpawns.push_back(DeferredPositionSpawn{
+        sym,
+        Tempest::Vec3{posOpt->x, posOpt->y, posOpt->z},
+        yawOpt,
+        deadRuntimeIds.contains(uint32_t(sym)),
+        });
+      return nullptr;
+      }
+    Npc* spawned = nullptr;
+    if(!waypoint.empty() && world.findPoint(waypoint, false) != nullptr) {
       spawned = world.addNpc(sym, waypoint);
       if(spawned != nullptr) {
         if(floor != nullptr && floor->active())
@@ -163,25 +185,12 @@ WorldStartupResult RpgWorldStartup::run(World& world,
       }
 
     // 3. Initial dead NPCs (B_KILLNPC during startup)
-    if(wdef != nullptr && !wdef->initialDeadNpcs.empty()) {
-      std::unordered_set<uint32_t> deadRuntimeIds;
-      for(const auto& cid : wdef->initialDeadNpcs) {
-        if(const auto* arch = reg.findNpc(cid); arch != nullptr && arch->runtimeId != 0)
-          deadRuntimeIds.insert(arch->runtimeId);
-        else if(const size_t sym = world.rules().findSymbolIndex(cid); sym != size_t(-1))
-          deadRuntimeIds.insert(uint32_t(sym));
-        }
-      if(!deadRuntimeIds.empty()) {
-        for(Npc* npc : spawnedNpcs) {
-          if(npc == nullptr)
-            continue;
-          if(deadRuntimeIds.contains(uint32_t(npc->instanceSymbol())) && !npc->isDead()) {
-            const int32_t hp = npc->attribute(ATR_HITPOINTS);
-            if(hp > 0)
-              npc->changeAttribute(ATR_HITPOINTS, -hp, true);
-            ++res.killedNpcs;
-            }
-          }
+    if(!deadRuntimeIds.empty()) {
+      for(Npc* npc : spawnedNpcs) {
+        if(npc == nullptr)
+          continue;
+        if(deadRuntimeIds.contains(uint32_t(npc->instanceSymbol())))
+          killInitially(*npc);
         }
       }
     }
@@ -213,8 +222,24 @@ WorldStartupResult RpgWorldStartup::run(World& world,
   return res;
   }
 
-void RpgWorldStartup::applyOverrides(World& world, const std::vector<StartupPlacementOverride>& overrides) {
-  for(const auto& ov : overrides) {
+void RpgWorldStartup::applyOverrides(World& world, WorldStartupResult& result) {
+  for(const auto& sp : result.deferredSpawns) {
+    Npc* spawned = world.addNpc(sp.sym, sp.pos);
+    if(spawned == nullptr)
+      continue;
+    ++result.spawnedNpcs;
+    if(sp.yaw.has_value())
+      spawned->setDirection(*sp.yaw);
+    spawned->updateTransform();
+    if(sp.initialDead && !spawned->isDead()) {
+      spawned->handle().flags = NpcFlag(0);
+      const int32_t hp = spawned->attribute(ATR_HITPOINTS);
+      if(hp > 0)
+        spawned->changeAttribute(ATR_HITPOINTS, -hp, true);
+      ++result.killedNpcs;
+      }
+    }
+  for(const auto& ov : result.overrides) {
     Npc* npc = world.findNpcByEntityId(EntityId{ov.entityRaw});
     if(npc == nullptr)
       continue;

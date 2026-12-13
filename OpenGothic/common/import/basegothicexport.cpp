@@ -459,7 +459,7 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
         for(const auto& step : it->second.steps) {
           if(const auto* f = std::get_if<NpcDefinitions::Field>(&step)) {
             if(f->binding == "C_NPC.NAME" && f->value.kind == NpcDefinitions::Value::Kind::String && !f->value.text.empty())
-              displayName = ctx.profile ? GothicText::fromLegacy(ctx.profile->textEncoding, f->value.text) : f->value.text;
+              displayName = f->value.text;
             else if(f->binding == "C_NPC.ID" && f->value.kind == NpcDefinitions::Value::Kind::Int)
               npcId = f->value.integer;
             else if(f->binding == "C_NPC.NPCTYPE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
