@@ -1415,11 +1415,23 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(rules->invokeState(guard, hero, nullptr, clearRoomLoop) == 1);
   CHECK(guard->target() == nullptr);
 
-  // 2. #2208 item 2: B_ASSESSMAGICSLEEPTALK is registered and dispatches transition to ZS_OBSERVEPLAYER
+  // 2. #2208 item 2: B_ASSESSMAGICSLEEPTALK is appended after existing IDs (preserving serialized IDs)
   const ScriptFn magicSleepTalk = rules->findFunction("B_ASSESSMAGICSLEEPTALK");
   CHECK(magicSleepTalk.isValid());
+  CHECK(magicSleepTalk.ptr == modkit::RpgPerceptionRuntime::PerceptionFnIdBase + 39u);
+  CHECK(rules->findFunction("B_MM_ASSESSDAMAGE").ptr == modkit::RpgPerceptionRuntime::PerceptionFnIdBase + 35u);
   CHECK(rules->symbolName(magicSleepTalk.ptr) == "B_ASSESSMAGICSLEEPTALK");
   rules->invokeState(guard, hero, nullptr, magicSleepTalk);
+
+  // B_STOPMAGICBURN preserves retaliation (human attacks / monster turns hostile)
+  const ScriptFn stopBurn = rules->findFunction("B_STOPMAGICBURN");
+  CHECK(stopBurn.isValid());
+  guard->setTarget(nullptr);
+  rules->invokeState(guard, hero, nullptr, stopBurn);
+  CHECK(guard->target() == hero);
+  sheep->setTempAttitude(ATT_NEUTRAL);
+  rules->invokeState(sheep, hero, nullptr, stopBurn);
+  CHECK(rules->personAttitude(*sheep, *hero) == ATT_HOSTILE);
 
   // 3. #2208 item 3: Full 14-step ZS_MAGICSHRINK -> weakens HP/STR/protections by 90% and transitions to ZS_MAGICSHRUNK
   const ScriptFn shrinkInit = rules->findFunction("ZS_MAGICSHRINK");
@@ -1489,8 +1501,8 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
         return string.upper(sym)
       end
       local DRAGONS = {
-        DRAGON_SWAMP = "SWAMPDRAGON_ISDEAD", DRAGON_ROCK = "ROCKDRAGON_ISDEAD",
-        DRAGON_FIRE = "FIREDRAGON_ISDEAD", DRAGON_ICE = "ICEDRAGON_ISDEAD",
+        DRAGON_SWAMP = "SWAPDRAGNISDEAD", DRAGON_ROCK = "RCKDRAGNISDEAD",
+        DRAGON_FIRE = "FREDRAGNISDEAD", DRAGON_ICE = "ICDRAGNISDEAD",
       }
       events.on("modkit:npc_death", function(ev)
         local sym = bareUpper(ev.victim_symbol)
@@ -1498,7 +1510,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
         if df ~= nil and query.flag(df) == 0 then
           world.transaction(function(tx)
             tx:set_flag(df, 1)
-            tx:add_flag("DRAGONKILLCOUNT", 1)
+            tx:add_flag("MIS_KILLEDDRAGONS", 1)
             local n = 0
             for _, f in pairs(DRAGONS) do
               if f == df or query.flag(f) ~= 0 then n = n + 1 end
@@ -1506,7 +1518,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
             if n >= 4 then tx:set_flag("MIS_ALLDRAGONSDEAD", 1) end
           end)
         elseif sym == "BDT_1090_ADDON_RAVEN" then
-          world.transaction(function(tx) tx:set_flag("RAVEN_ISDEAD", 1) end)
+          world.transaction(function(tx) tx:set_flag("RAVENISDEAD", 1) end)
         end
       end)
       hooks.register("chapter.enter", function(ctx)
@@ -1527,6 +1539,9 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
     fs::rename(shDir, shModsRoot / "m7e2_story_hooks");
     CHECK(shHost.loadFromDirectory(shModsRoot, shReg, shWarn, shErr));
     CHECK(shErr.empty());
+    // Subscribing to modkit:npc_death alone must enable FlagNpcLifecycleListener (for npc_damage.cpp dispatch)
+    CHECK(shHost.hasNpcLifecycleListener());
+    CHECK(!shHost.hasCombatHitListener());
 
     modkit::HeadlessWorldAdapter hwa(shReg);
     shHost.dispatchNpcDeath(hwa, sheep->entityId(), "base_gothic:dragon_swamp", hero->entityId(), "PC_HERO");
@@ -1540,9 +1555,9 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
     cin.chapterId = "base_gothic:chapter_6";
     shHost.evaluateChapterEnter(hwa, cin);
 
-    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "DRAGONKILLCOUNT") == 4);
+    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "MIS_KILLEDDRAGONS") == 4);
     CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "MIS_ALLDRAGONSDEAD") == 1);
-    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "RAVEN_ISDEAD") == 1);
+    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "RAVENISDEAD") == 1);
     CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "STARTUP_DRAGONISLAND_ENTERED") == 1);
     CHECK(!shHost.statuses().empty() && shHost.statuses()[0].faultCount == 0u);
   }

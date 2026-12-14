@@ -382,15 +382,16 @@ local function bareUpper(sym)
 end
 
 local DRAGON_FLAGS = {
-  DRAGON_SWAMP = "SWAMPDRAGON_ISDEAD",
-  DRAGON_ROCK  = "ROCKDRAGON_ISDEAD",
-  DRAGON_FIRE  = "FIREDRAGON_ISDEAD",
-  DRAGON_ICE   = "ICEDRAGON_ISDEAD",
+  DRAGON_SWAMP = "SWAPDRAGNISDEAD",
+  DRAGON_ROCK  = "RCKDRAGNISDEAD",
+  DRAGON_FIRE  = "FREDRAGNISDEAD",
+  DRAGON_ICE   = "ICDRAGNISDEAD",
 }
 
 local BOSS_DEAD_FLAGS = {
+  DRAGON_UNDEAD           = "UNDEADDRAGONISDEAD",
+  BDT_1090_ADDON_RAVEN    = "RAVENISDEAD",
   BDT_1085_ADDON_BLOODWYN = "BLOODWYN_ISDEAD",
-  BDT_1090_ADDON_RAVEN    = "RAVEN_ISDEAD",
   BDT_1093_ADDON_FRANCO   = "FRANCO_ISDEAD",
   BDT_1092_ADDON_RAMON    = "RAMON_ISDEAD",
   BDT_1079_ADDON_FORTUNO  = "FORTUNO_ISDEAD",
@@ -398,9 +399,11 @@ local BOSS_DEAD_FLAGS = {
 }
 
 local KILL_COUNTERS = {
-  CANYONRAZOR = "CANYONRAZOR_KILLED",
-  SWAMPDRONE  = "SWAMPDRONE_KILLED",
-  GIANT_BUG   = "FESTERS_BUGS_KILLED",
+  CANYONRAZOR   = "CANYONRAZORBODYCOUNT",
+  GIANT_BUG     = "FESTERS_GIANT_BUG_KILLED",
+  ALLIGATOR     = "ALLIGATORJACK_KROKOSKILLED",
+  MINECRAWLER   = "MINECRAWLER_KILLED",
+  SWAMPDRONE    = "SWAMPDRONE_KILLED",
 }
 
 events.on("modkit:npc_death", function(ev)
@@ -414,7 +417,7 @@ events.on("modkit:npc_death", function(ev)
     if query.flag(dragonFlag) == 0 then
       world.transaction(function(tx)
         tx:set_flag(dragonFlag, 1)
-        tx:add_flag("DRAGONKILLCOUNT", 1)
+        tx:add_flag("MIS_KILLEDDRAGONS", 1)
         local deadCount = 0
         for _, f in pairs(DRAGON_FLAGS) do
           if f == dragonFlag or query.flag(f) ~= 0 then

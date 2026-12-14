@@ -32,25 +32,18 @@ constexpr std::array<std::string_view, 46> kPerceptionFunctions = {
   "B_ASSESSWARN",
   "B_ASSESSTALK",
   "B_ASSESSSLEEPTALK",
-  "B_ASSESSMAGICSLEEPTALK",
   "B_MOVEMOB",
   "B_ASSESSSURPRISE",
   "B_ASSESSDEFEAT",
   "B_CHEERFIGHT",
   "B_STOPMAGICFLEE",
   "B_STOPMAGICSLEEP",
-  "B_STOPMAGICBURN",
-  "B_STOPMAGICBURNSHORT",
-  "B_STOPPYRO",
-  "B_STOPZAPPED",
   "B_RESTARTFREEZE",
   "B_RESTARTWHIRLWIND",
   "B_RESTARTINFLATE",
   "B_RESTARTSUCKENERGY",
   "B_RESTARTSWARM",
   "B_RESTARTGREENTENTACLE",
-  "B_RESTARTBURN",
-  "B_RESTARTBURNSHORT",
   "B_STOPSHORTZAPPED",
   "B_ASSESSFOLLOWPLAYER",
   "B_ASSESSGUIDEPLAYER",
@@ -62,6 +55,14 @@ constexpr std::array<std::string_view, 46> kPerceptionFunctions = {
   "B_MM_ASSESSOTHERSDAMAGE",
   "B_MM_ASSESSPLAYER",
   "B_MM_ASSESSWARN",
+  // Appended after index 38 to preserve serialized ScriptFn IDs across saves.
+  "B_ASSESSMAGICSLEEPTALK",
+  "B_STOPMAGICBURN",
+  "B_STOPMAGICBURNSHORT",
+  "B_STOPPYRO",
+  "B_STOPZAPPED",
+  "B_RESTARTBURN",
+  "B_RESTARTBURNSHORT",
   };
 
 std::string toUpperAscii(std::string_view s) {
@@ -329,6 +330,12 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     enableCb(world, self, PERC_ASSESSMAGIC, "B_ASSESSMAGIC");
     self.clearAiQueue();
     self.aiPush(AiQueue::aiStandup());
+    if(isHuman) {
+      if(other != nullptr && other != &self && !other->isDown())
+        triggerAttack(*other, 11 /* AR_ReactToDamage */, 0);
+      } else {
+      self.setTempAttitude(ATT_HOSTILE);
+      }
     self.aiPush(AiQueue::aiContinueRoutine());
     return true;
     }

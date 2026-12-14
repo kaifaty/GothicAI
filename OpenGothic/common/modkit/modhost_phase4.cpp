@@ -334,7 +334,8 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagStatusChangedListener;
     if(mod->eventRefs.find("sim.damage") != mod->eventRefs.end())
       mask |= FlagSimDamageListener;
-    if(mod->eventRefs.find("sim.npc_lifecycle") != mod->eventRefs.end())
+    if(mod->eventRefs.find("sim.npc_lifecycle") != mod->eventRefs.end() ||
+       mod->eventRefs.find("modkit:npc_death") != mod->eventRefs.end())
       mask |= FlagNpcLifecycleListener;
     if(mod->hookRefs.find("trade.quote") != mod->hookRefs.end())
       mask |= FlagTradeQuoteHook;

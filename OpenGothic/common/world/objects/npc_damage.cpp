@@ -121,9 +121,15 @@ void emitCombatDamagePerc(World& owner, Npc& victim, Npc& attacker, CollideMask 
 void dispatchModCombatHit(World& owner, Npc& victim, Npc& attacker, int32_t splId,
                           const CombatHitEval& eval, int32_t applied, bool dead, bool unconscious) {
   auto* modHost = owner.modHost();
-  if(eval.modIn.has_value() && modHost != nullptr && modHost->hasCombatHitListener()) {
-    modkit::RealWorldAdapter adapter(owner);
-    modHost->dispatchCombatHit(adapter, *eval.modIn, applied, eval.result.critical, dead, unconscious);
+  if(modHost != nullptr) {
+    if(eval.modIn.has_value() && modHost->hasCombatHitListener()) {
+      modkit::RealWorldAdapter adapter(owner);
+      modHost->dispatchCombatHit(adapter, *eval.modIn, applied, eval.result.critical, dead, unconscious);
+      } else if(dead && modHost->hasNpcLifecycleListener()) {
+      modkit::RealWorldAdapter adapter(owner);
+      modHost->dispatchNpcDeath(adapter, victim.entityId(), owner.npcSymbolName(&victim),
+                                attacker.entityId(), owner.npcSymbolName(&attacker));
+      }
     }
   if(owner.events().hasDamageListeners())
     owner.events().emitDamage({&victim,&attacker,applied,splId,eval.result.critical,dead,unconscious,owner.tickCount()});
