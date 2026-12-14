@@ -13,6 +13,7 @@
 #include "game/definitions/tradeinventorydata.h"
 #include "import/npcsnapshot.h"
 #include "npcdefinitions.h"
+#include "npchelperdefinitions.h"
 #include "outputunits.h"
 #include "programdata.h"
 #include "routinedefinitions.h"
@@ -423,6 +424,9 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
     NpcDefinitions::Library npcLib;
     if(fs::is_regular_file(out / "definitions" / ctx.sha / "npcs.json"))
       npcLib = NpcDefinitions::read(out, ctx.sha);
+    NpcHelperDefinitions::Library helperLib;
+    if(fs::is_regular_file(out / "definitions" / ctx.sha / "helpers.json"))
+      helperLib = NpcHelperDefinitions::read(out, ctx.sha);
 
     std::unordered_set<std::string> seenIds;
     std::vector<std::pair<uint32_t, std::string>> sortedNpcs(ctx.npcByIdx.begin(), ctx.npcByIdx.end());
@@ -452,6 +456,19 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       uint32_t guild = 1;
       int32_t level = 1;
       int32_t fightTactic = 0;
+      int32_t damageType = 0;
+      bool hasDamageType = false;
+      std::array<int32_t, 8> damage{};
+      bool hasDamage = false;
+      int32_t bodyStateInterruptableOverride = 0;
+      std::string effect;
+      int32_t noFocus = 0;
+      int32_t exp = 0, expNext = 0, lp = 0;
+      bool fistMode = false;
+      std::string fightModeWeapon;
+      std::optional<int32_t> attitude;
+      std::optional<int32_t> tempAttitude;
+      bool ambientInv = false;
       std::map<std::string, int32_t> attrs{
         {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 15}, {"dex", 15}
         };
@@ -459,114 +476,184 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       std::vector<std::string> equipment;
       std::vector<std::pair<std::string, uint32_t>> inventory;
 
+      auto applyIntField = [&](std::string_view binding, uint16_t idx, int32_t val) {
+        if(binding == "C_NPC.ID") npcId = val;
+        else if(binding == "C_NPC.NPCTYPE") npcType = val;
+        else if(binding == "C_NPC.FLAGS") flags = val;
+        else if(binding == "C_NPC.VOICE") voice = val;
+        else if(binding == "C_NPC.SENSES") { senses = val; hasSenses = true; }
+        else if(binding == "C_NPC.SENSES_RANGE") sensesRange = val;
+        else if(binding == "C_NPC.GUILD" && val >= 0) guild = uint32_t(val);
+        else if(binding == "C_NPC.LEVEL") level = std::max(0, val);
+        else if(binding == "C_NPC.FIGHT_TACTIC") fightTactic = val;
+        else if(binding == "C_NPC.DAMAGETYPE") { damageType = val; hasDamageType = true; }
+        else if(binding == "C_NPC.DAMAGE" && idx < damage.size()) { damage[idx] = val; hasDamage = true; }
+        else if(binding == "C_NPC.BODYSTATEINTERRUPTABLEOVERRIDE") bodyStateInterruptableOverride = val;
+        else if(binding == "C_NPC.NOFOCUS") noFocus = val;
+        else if(binding == "C_NPC.EXP") exp = val;
+        else if(binding == "C_NPC.EXP_NEXT") expNext = val;
+        else if(binding == "C_NPC.LP") lp = val;
+        else if(binding == "C_NPC.HITCHANCE" && idx >= 1 && idx <= 4) {
+          hitChance[size_t(idx - 1)] = val;
+          hasHitChance = true;
+          }
+        else if(binding == "C_NPC.AIVAR") aivar[int32_t(idx)] = val;
+        else if(binding == "C_NPC.ATTRIBUTE") {
+          if(idx == 0) attrs["hp"] = val;
+          else if(idx == 1) attrs["hp_max"] = val;
+          else if(idx == 2) attrs["mana"] = val;
+          else if(idx == 3) attrs["mana_max"] = val;
+          else if(idx == 4) attrs["str"] = val;
+          else if(idx == 5) attrs["dex"] = val;
+          }
+        else if(binding == "C_NPC.PROTECTION") {
+          static constexpr const char* kProt[daedalus::DamageType::NUM] = {
+            "barrier", "blunt", "edge", "fire", "fly", "magic", "point", "fall"
+            };
+          if(idx < daedalus::DamageType::NUM)
+            protections[kProt[idx]] = val;
+          }
+        };
+
+      auto readIntField = [&](std::string_view binding, uint16_t idx) -> int32_t {
+        if(binding == "C_NPC.GUILD") return int32_t(guild);
+        if(binding == "C_NPC.LEVEL") return level;
+        if(binding == "C_NPC.HITCHANCE" && idx >= 1 && idx <= 4) return hitChance[size_t(idx - 1)];
+        if(binding == "C_NPC.AIVAR") {
+          if(auto it = aivar.find(int32_t(idx)); it != aivar.end())
+            return it->second;
+          return 0;
+          }
+        if(binding == "C_NPC.ATTRIBUTE") {
+          if(idx == 0) return attrs["hp"];
+          if(idx == 1) return attrs["hp_max"];
+          if(idx == 2) return attrs["mana"];
+          if(idx == 3) return attrs["mana_max"];
+          if(idx == 4) return attrs["str"];
+          if(idx == 5) return attrs["dex"];
+          }
+        return 0;
+        };
+
+      auto applyExternalCall = [&](std::string_view fn, std::span<const NpcDefinitions::Value> args) {
+        auto numFloat = [](const NpcDefinitions::Value& v) -> float {
+          return v.kind == NpcDefinitions::Value::Kind::Float ? v.real : float(v.integer);
+          };
+        if(fn == "MDL_SETVISUAL" && args.size() >= 2 &&
+           args[1].kind == NpcDefinitions::Value::Kind::String) {
+          skeleton = args[1].text;
+          } else if(fn == "MDL_SETVISUALBODY" && args.size() >= 7) {
+          hasVisual    = true;
+          bodyMesh     = args[1].text;
+          bodyTex      = args[2].integer;
+          bodyTexColor = args[3].integer;
+          headMesh     = args[4].text;
+          headTex      = args[5].integer;
+          teethTex     = args[6].integer;
+          if(args.size() >= 8) {
+            std::string armorCid;
+            if(args[7].kind == NpcDefinitions::Value::Kind::Symbol) {
+              armorCid = canonicalItemOf(ctx, args[7].text);
+              } else if(args[7].kind == NpcDefinitions::Value::Kind::Int && args[7].integer >= 0) {
+              if(auto it = ctx.itemByIdx.find(uint32_t(args[7].integer)); it != ctx.itemByIdx.end())
+                armorCid = canonicalItemOf(ctx, it->second);
+              }
+            if(!armorCid.empty() && ctx.exportedItems.contains(armorCid))
+              equipment.push_back(armorCid);
+            }
+          } else if(fn == "MDL_SETMODELSCALE" && args.size() >= 4) {
+          hasVisual = true;
+          hasScale  = true;
+          scale     = {numFloat(args[1]), numFloat(args[2]), numFloat(args[3])};
+          } else if(fn == "MDL_SETMODELFATNESS" && args.size() >= 2) {
+          hasVisual = true;
+          fatness   = numFloat(args[1]);
+          } else if(fn == "MDL_APPLYOVERLAYMDS" && args.size() >= 2 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::String && !args[1].text.empty()) {
+          hasVisual = true;
+          overlays.push_back(args[1].text);
+          } else if(fn == "NPC_SETTALENTSKILL" && args.size() >= 3 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Int &&
+                    args[2].kind == NpcDefinitions::Value::Kind::Int) {
+          talents[args[1].integer] = args[2].integer;
+          } else if(fn == "EQUIPITEM" && args.size() >= 2 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
+          const std::string itemCid = canonicalItemOf(ctx, args[1].text);
+          if(ctx.exportedItems.contains(itemCid))
+            equipment.push_back(itemCid);
+          } else if(fn == "CREATEINVITEM" && args.size() >= 2 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
+          const std::string itemCid = canonicalItemOf(ctx, args[1].text);
+          if(ctx.exportedItems.contains(itemCid))
+            inventory.emplace_back(itemCid, 1u);
+          } else if(fn == "CREATEINVITEMS" && args.size() >= 3 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Symbol &&
+                    args[2].kind == NpcDefinitions::Value::Kind::Int &&
+                    args[2].integer > 0) {
+          const std::string itemCid = canonicalItemOf(ctx, args[1].text);
+          if(ctx.exportedItems.contains(itemCid))
+            inventory.emplace_back(itemCid, uint32_t(args[2].integer));
+          } else if(fn == "NPC_SETTOFISTMODE") {
+          fistMode = true;
+          } else if(fn == "NPC_SETTOFIGHTMODE" && args.size() >= 2 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
+          const std::string itemCid = canonicalItemOf(ctx, args[1].text);
+          if(ctx.exportedItems.contains(itemCid))
+            fightModeWeapon = itemCid;
+          } else if(fn == "NPC_SETATTITUDE" && args.size() >= 2 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Int) {
+          attitude = args[1].integer;
+          } else if(fn == "NPC_SETTEMPATTITUDE" && args.size() >= 2 &&
+                    args[1].kind == NpcDefinitions::Value::Kind::Int) {
+          tempAttitude = args[1].integer;
+          }
+        };
+
+      struct ExportHelperHost final : NpcHelperDefinitions::Host {
+        decltype(readIntField)&      readFn;
+        decltype(applyIntField)&     writeFn;
+        decltype(applyExternalCall)& extFn;
+        ExportHelperHost(decltype(readIntField)& r, decltype(applyIntField)& w, decltype(applyExternalCall)& e)
+          : readFn(r), writeFn(w), extFn(e) {}
+        int32_t get(std::string_view binding, uint16_t index) override { return readFn(binding, index); }
+        void set(std::string_view binding, uint16_t index, int32_t value) override { writeFn(binding, index, value); }
+        void external(std::string_view function, std::span<const NpcDefinitions::Value> arguments) override {
+          extFn(function, arguments);
+          }
+        int32_t random(int32_t) override { return 0; }
+        void local(std::string_view, const NpcDefinitions::Value&) override {}
+        };
+      ExportHelperHost helperHost(readIntField, applyIntField, applyExternalCall);
+
       if(auto it = npcLib.npcs.find(symName); it != npcLib.npcs.end()) {
         const std::string symUpper = upperAscii(symName);
         for(const auto& step : it->second.steps) {
           if(const auto* f = std::get_if<NpcDefinitions::Field>(&step)) {
             if(f->binding == "C_NPC.NAME" && f->value.kind == NpcDefinitions::Value::Kind::String && !f->value.text.empty())
               displayName = f->value.text;
-            else if(f->binding == "C_NPC.ID" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              npcId = f->value.integer;
-            else if(f->binding == "C_NPC.NPCTYPE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              npcType = f->value.integer;
-            else if(f->binding == "C_NPC.FLAGS" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              flags = f->value.integer;
-            else if(f->binding == "C_NPC.VOICE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              voice = f->value.integer;
-            else if(f->binding == "C_NPC.SENSES" && f->value.kind == NpcDefinitions::Value::Kind::Int) {
-              senses = f->value.integer;
-              hasSenses = true;
-              }
-            else if(f->binding == "C_NPC.SENSES_RANGE" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              sensesRange = f->value.integer;
-            else if(f->binding == "C_NPC.GUILD" && f->value.kind == NpcDefinitions::Value::Kind::Int && f->value.integer >= 0)
-              guild = uint32_t(f->value.integer);
-            else if(f->binding == "C_NPC.LEVEL" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              level = std::max(1, f->value.integer);
-            else if(f->binding == "C_NPC.FIGHT_TACTIC" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              fightTactic = f->value.integer;
-            else if(f->binding == "C_NPC.HITCHANCE" && f->value.kind == NpcDefinitions::Value::Kind::Int && f->index >= 1 && f->index <= 4) {
-              hitChance[size_t(f->index - 1)] = f->value.integer;
-              hasHitChance = true;
-              }
-            else if(f->binding == "C_NPC.AIVAR" && f->value.kind == NpcDefinitions::Value::Kind::Int)
-              aivar[int32_t(f->index)] = f->value.integer;
+            else if(f->binding == "C_NPC.EFFECT" && f->value.kind == NpcDefinitions::Value::Kind::String)
+              effect = f->value.text;
             else if(f->binding == "C_NPC.DAILY_ROUTINE" && (f->value.kind == NpcDefinitions::Value::Kind::Symbol || f->value.kind == NpcDefinitions::Value::Kind::String))
               dailyRoutine = f->value.text;
             else if(f->binding == "C_NPC.START_AISTATE" && (f->value.kind == NpcDefinitions::Value::Kind::Symbol || f->value.kind == NpcDefinitions::Value::Kind::String))
               startAiState = f->value.text;
-            else if(f->binding == "C_NPC.ATTRIBUTE" && f->value.kind == NpcDefinitions::Value::Kind::Int) {
-              if(f->index == 0) attrs["hp"] = f->value.integer;
-              else if(f->index == 1) attrs["hp_max"] = f->value.integer;
-              else if(f->index == 2) attrs["mana"] = f->value.integer;
-              else if(f->index == 3) attrs["mana_max"] = f->value.integer;
-              else if(f->index == 4) attrs["str"] = f->value.integer;
-              else if(f->index == 5) attrs["dex"] = f->value.integer;
-              }
-            else if(f->binding == "C_NPC.PROTECTION" && f->value.kind == NpcDefinitions::Value::Kind::Int) {
-              static constexpr const char* kProt[daedalus::DamageType::NUM] = {
-                "barrier", "blunt", "edge", "fire", "fly", "magic", "point", "fall"
-                };
-              if(f->index < daedalus::DamageType::NUM)
-                protections[kProt[f->index]] = f->value.integer;
-              }
+            else if(f->value.kind == NpcDefinitions::Value::Kind::Int)
+              applyIntField(f->binding, f->index, f->value.integer);
             } else if(const auto* call = std::get_if<NpcDefinitions::Call>(&step)) {
             const bool isTargetSelf =
                 !call->args.empty() &&
                 (call->args[0].kind == NpcDefinitions::Value::Kind::Self ||
                  (call->args[0].kind == NpcDefinitions::Value::Kind::Symbol &&
                   upperAscii(call->args[0].text) == symUpper));
-            auto numFloat = [](const NpcDefinitions::Value& v) -> float {
-              return v.kind == NpcDefinitions::Value::Kind::Float ? v.real : float(v.integer);
-              };
-            if(isTargetSelf && call->function == "MDL_SETVISUAL" && call->args.size() >= 2 &&
-               call->args[1].kind == NpcDefinitions::Value::Kind::String) {
-              skeleton = call->args[1].text;
-              } else if(isTargetSelf && call->function == "MDL_SETVISUALBODY" && call->args.size() >= 7) {
-              hasVisual    = true;
-              bodyMesh     = call->args[1].text;
-              bodyTex      = call->args[2].integer;
-              bodyTexColor = call->args[3].integer;
-              headMesh     = call->args[4].text;
-              headTex      = call->args[5].integer;
-              teethTex     = call->args[6].integer;
-              if(call->args.size() >= 8 && call->args[7].kind == NpcDefinitions::Value::Kind::Symbol) {
-                const std::string armorCid = canonicalItemOf(ctx, call->args[7].text);
-                if(ctx.exportedItems.contains(armorCid))
-                  equipment.push_back(armorCid);
-                }
-              } else if(isTargetSelf && call->function == "MDL_SETMODELSCALE" && call->args.size() >= 4) {
-              hasVisual = true;
-              hasScale  = true;
-              scale     = {numFloat(call->args[1]), numFloat(call->args[2]), numFloat(call->args[3])};
-              } else if(isTargetSelf && call->function == "MDL_SETMODELFATNESS" && call->args.size() >= 2) {
-              hasVisual = true;
-              fatness   = numFloat(call->args[1]);
-              } else if(isTargetSelf && call->function == "MDL_APPLYOVERLAYMDS" && call->args.size() >= 2 &&
-                        call->args[1].kind == NpcDefinitions::Value::Kind::String && !call->args[1].text.empty()) {
-              hasVisual = true;
-              overlays.push_back(call->args[1].text);
-              } else if(isTargetSelf && call->function == "NPC_SETTALENTSKILL" && call->args.size() >= 3 &&
-                        call->args[1].kind == NpcDefinitions::Value::Kind::Int &&
-                        call->args[2].kind == NpcDefinitions::Value::Kind::Int) {
-              talents[call->args[1].integer] = call->args[2].integer;
-              } else if(isTargetSelf && call->function == "EQUIPITEM" && call->args.size() >= 2 &&
-               call->args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
-              const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
-              if(ctx.exportedItems.contains(itemCid))
-                equipment.push_back(itemCid);
-              } else if(isTargetSelf && call->function == "CREATEINVITEM" && call->args.size() >= 2 &&
-                        call->args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
-              const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
-              if(ctx.exportedItems.contains(itemCid))
-                inventory.emplace_back(itemCid, 1u);
-              } else if(isTargetSelf && call->function == "CREATEINVITEMS" && call->args.size() >= 3 &&
-                        call->args[1].kind == NpcDefinitions::Value::Kind::Symbol &&
-                        call->args[2].kind == NpcDefinitions::Value::Kind::Int &&
-                        call->args[2].integer > 0) {
-              const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
-              if(ctx.exportedItems.contains(itemCid))
-                inventory.emplace_back(itemCid, uint32_t(call->args[2].integer));
+            if(!isTargetSelf)
+              continue;
+            if(call->function == "B_CREATEAMBIENTINV") {
+              ambientInv = true;
+              } else if(call->deferred) {
+              if(auto hIt = helperLib.helpers.find(call->function); hIt != helperLib.helpers.end())
+                NpcHelperDefinitions::run(hIt->second, call->args, helperHost);
+              } else {
+              applyExternalCall(call->function, call->args);
               }
             }
           }
@@ -614,6 +701,36 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       obj.AddMember("level", level, a);
       obj.AddMember("fight_tactic", fightTactic, a);
       obj.AddMember("is_monster", guild >= 16u, a);
+      if(hasDamageType)
+        obj.AddMember("damage_type", damageType, a);
+      if(hasDamage) {
+        Json dmgArr(rapidjson::kArrayType);
+        for(int32_t d : damage)
+          dmgArr.PushBack(d, a);
+        obj.AddMember("damage", std::move(dmgArr), a);
+        }
+      if(bodyStateInterruptableOverride != 0)
+        obj.AddMember("bodystate_interruptable_override", bodyStateInterruptableOverride, a);
+      if(!effect.empty())
+        addStr(obj, "effect", effect, a);
+      if(noFocus != 0)
+        obj.AddMember("no_focus", noFocus, a);
+      if(exp != 0)
+        obj.AddMember("exp", exp, a);
+      if(expNext != 0)
+        obj.AddMember("exp_next", expNext, a);
+      if(lp != 0)
+        obj.AddMember("lp", lp, a);
+      if(fistMode)
+        obj.AddMember("fist_mode", true, a);
+      if(!fightModeWeapon.empty())
+        addStr(obj, "fight_mode_weapon", fightModeWeapon, a);
+      if(attitude.has_value())
+        obj.AddMember("attitude", *attitude, a);
+      if(tempAttitude.has_value())
+        obj.AddMember("temp_attitude", *tempAttitude, a);
+      if(ambientInv)
+        obj.AddMember("ambient_inv", true, a);
       if(hasHitChance) {
         Json hcObj(rapidjson::kObjectType);
         hcObj.AddMember("1h",   hitChance[0], a);

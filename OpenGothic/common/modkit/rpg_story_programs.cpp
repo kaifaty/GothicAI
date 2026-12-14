@@ -717,6 +717,7 @@ bool RpgStoryProgramRunner::initFromBase(const std::filesystem::path& baseDir,
         }
       }
 
+    npcGlobals = NpcWorldData::loadGlobals(baseDir, sha);
     initFromCatalog(std::move(programCatalog), nativeCatalog, std::move(loadedDialogs), std::move(ambient));
     return true;
     }
@@ -1418,6 +1419,41 @@ DlgExecResult RpgStoryProgramRunner::execDialog(const DlgChoice& dlg, Npc& playe
   if(dlg.scriptFn > 0)
     (void)runDialogFunction(dlg.scriptFn);
   execOut.openTrade = dlg.isTrade;
+
+  // Execute any declarative top-level `actions` patched onto this stock dialog (`#2212`).
+  if(dlg.scriptFn == uint32_t(info.information) && wrld != nullptr && rules.contentRegistry() != nullptr) {
+    const std::string canonicalId = "base_gothic:" + lowerAscii(dialogName(info.symbol_index()));
+    if(const auto* dlgDef = rules.contentRegistry()->findDialog(canonicalId);
+       dlgDef != nullptr && !dlgDef->disabled && !dlgDef->actions.empty()) {
+      ModStateStore localState;
+      ModStateStore* store = rules.modStateStore() != nullptr ? rules.modStateStore() : &localState;
+      RealWorldAdapter adapter(*wrld);
+      adapter.setSymbolBridge(rules.symbolBridge());
+      const auto actRes = RpgStoryRuntime::executeActions(
+        dlgDef->actions, rules.contentRegistry(), *store, adapter,
+        player.entityId(), npc.entityId(), dlgDef->ownerMod,
+        [this, &adapter](int32_t nextCh) {
+          if(auto* w = activeWorld(); w != nullptr && w->modHost() != nullptr)
+            w->modHost()->advanceStoryChapter(adapter, nextCh);
+          else
+            rules.story().advanceChapter(nextCh, 0, adapter);
+          },
+        [&adapter](std::string_view fn) { adapter.fireTrigger(fn); },
+        [this, &adapter](const QuestRuntimeState& qs, std::string_view entry) {
+          rules.syncModQuest(qs, entry);
+          if(auto* w = activeWorld(); w != nullptr && w->modHost() != nullptr)
+            w->modHost()->dispatchQuestChanged(adapter, qs, entry);
+          },
+        [this, &adapter](EntityId ent, int32_t) {
+          if(auto* w = activeWorld(); w != nullptr && w->modHost() != nullptr)
+            w->modHost()->checkLevelUp(adapter, ent);
+          });
+      if(actRes.openTrade)
+        execOut.openTrade = true;
+      if(actRes.endDialog)
+        execOut.endDialog = true;
+      }
+    }
   return execOut;
   }
 
@@ -1577,6 +1613,29 @@ void RpgStoryProgramRunner::loadKnownDialogs(Serialize& fin) {
     fin.read(f, s);
     setNpcInfoKnown(f, s);
     }
+  }
+
+void RpgStoryProgramRunner::initNpcGlobals() {
+  if(!loaded || !npcGlobals.has_value())
+    return;
+  if(auto kap = globalInt("KAPITEL"); kap && *kap == npcGlobals->unsetChapter)
+    setGlobalInt("KAPITEL", npcGlobals->defaultChapter);
+  for(const auto& [source, target] : npcGlobals->bindings) {
+    if(auto* alias = ownedInstance(target)) {
+      if(auto* npc = findNpcById(uint32_t(source)); npc != nullptr && npc->handlePtr())
+        *alias = std::static_pointer_cast<NpcInstance>(npc->handlePtr());
+      else
+        alias->reset();
+      }
+    }
+  }
+
+void RpgStoryProgramRunner::saveBennetProgress(Serialize& fout) const {
+  fout.write(bennetOreMission, bennetOreTeaching);
+  }
+
+void RpgStoryProgramRunner::loadBennetProgress(Serialize& fin) {
+  fin.read(bennetOreMission, bennetOreTeaching);
   }
 
 void RpgStoryProgramRunner::saveDirectorSymbols(Serialize& fout) const {

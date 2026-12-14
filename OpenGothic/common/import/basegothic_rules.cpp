@@ -4,6 +4,7 @@
 #include "definitionjson.h"
 #include "game/definitions/gameplaydefinitions.h"
 #include "game/definitions/npcworlddata.h"
+#include "npchelperdefinitions.h"
 #include "utils/ascii.h"
 #include "world/records/guildrecord.h"
 
@@ -446,6 +447,39 @@ void exportRules(const ExportContext& ctx) {
     addStr(ps, "unlock",  "PICKLOCK_UNLOCK",  a);
     rules.AddMember("picklock_sounds", std::move(ps), a);
   }
+
+  // Ambient inventory loot tables (B_CREATEAMBIENTINV)
+  if(!ctx.sha.empty() && fs::is_regular_file(*ctx.outDir / "definitions" / ctx.sha / "helpers.json")) {
+    try {
+      const auto helperLib = NpcHelperDefinitions::read(*ctx.outDir, ctx.sha);
+      if(auto it = helperLib.helpers.find("B_CREATEAMBIENTINV"); it != helperLib.helpers.end()) {
+        if(const auto* amb = std::get_if<NpcHelperDefinitions::AmbientInventory>(&it->second)) {
+          auto writeRolls = [&](const std::vector<std::vector<NpcHelperDefinitions::InventoryItem>>& rolls) {
+            Json rArr(rapidjson::kArrayType);
+            for(const auto& roll : rolls) {
+              Json itemsArr(rapidjson::kArrayType);
+              for(const auto& entry : roll) {
+                Json obj(rapidjson::kObjectType);
+                addStr(obj, "item", "base_gothic:" + toLowerAscii(entry.item), a);
+                obj.AddMember("count", uint32_t(std::max(0, entry.count)), a);
+                itemsArr.PushBack(std::move(obj), a);
+                }
+              rArr.PushBack(std::move(itemsArr), a);
+              }
+            return rArr;
+            };
+          Json aiObj(rapidjson::kObjectType);
+          aiObj.AddMember("random_bound", amb->randomBound, a);
+          Json gObj(rapidjson::kObjectType);
+          for(const auto& [gId, table] : amb->guilds)
+            gObj.AddMember(Json(std::to_string(gId).c_str(), a), writeRolls(table.rolls), a);
+          aiObj.AddMember("guilds", std::move(gObj), a);
+          aiObj.AddMember("fallback", writeRolls(amb->fallback.rolls), a);
+          rules.AddMember("ambient_inv", std::move(aiObj), a);
+          }
+        }
+      } catch(...) {}
+    }
 
   doc.AddMember("rules", std::move(rules), a);
   writeJsonCompact(dataDir / "rules.json", doc);

@@ -172,6 +172,21 @@ struct NpcArchetypeDef final {
   std::map<int32_t, int32_t>     aivar;        // sparse aivar index -> initial value
   std::string                    dailyRoutine;
   std::string                    startAiState;
+  int32_t                        damageType = 0;
+  bool                           hasDamageType = false;
+  std::array<int32_t, 8>         damage{};
+  bool                           hasDamage = false;
+  int32_t                        bodyStateInterruptableOverride = 0;
+  std::string                    effect;
+  int32_t                        noFocus = 0;
+  int32_t                        exp     = 0;
+  int32_t                        expNext = 0;
+  int32_t                        lp      = 0;
+  bool                           fistMode = false;
+  std::string                    fightModeWeapon;
+  std::optional<int32_t>         attitude;
+  std::optional<int32_t>         tempAttitude;
+  bool                           ambientInv = false;
   int32_t                        fightTactic = 0;
   std::vector<std::string>       equipment;    // canonical item IDs
   std::vector<NpcInventoryEntry> inventory;
@@ -608,6 +623,12 @@ struct FocusPresetDef final {
   bool    valid      = false;
   };
 
+struct AmbientInvTableDef final {
+  int32_t                                                    randomBound = 0;
+  std::map<int32_t, std::vector<std::vector<NpcInventoryEntry>>> guilds;
+  std::vector<std::vector<NpcInventoryEntry>>                fallback;
+  };
+
 struct PicklockSoundsDef final {
   std::string move    = "PICKLOCK_MOV";
   std::string success = "PICKLOCK_SUCCESS";
@@ -648,6 +669,7 @@ struct RulesDef final {
   int32_t                        whirlwindDuration = 10000;
   std::array<int32_t, 3>         storyNpcTypes{0, 2, 3};
   PicklockSoundsDef              picklockSounds{};
+  AmbientInvTableDef             ambientInv{};
   std::map<std::string, std::string> heroFeedbackSvm;
   std::string                    combatFormulaHook;
   std::string                    levelUpHook;

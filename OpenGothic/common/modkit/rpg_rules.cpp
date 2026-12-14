@@ -1458,23 +1458,37 @@ size_t RpgTrophyRuntime::applyDeathTrophies(Npc& victim,
     return 0;
 
   size_t granted = 0;
+  std::unordered_set<size_t> matchedRandomGroups;
+  auto tryGrant = [&](const TrophyDef& def) {
+    const bool isRandomGroup = def.talent.starts_with("random_");
+    size_t drawIdx = 0;
+    if(isRandomGroup) {
+      drawIdx = size_t(std::atoi(def.talent.substr(7).c_str()));
+      if(matchedRandomGroups.contains(drawIdx))
+        return;
+      }
+    if(!matchesTalent(def, ctx))
+      return;
+    granted += grantTrophy(victim, def, reg, randFn);
+    if(isRandomGroup)
+      matchedRandomGroups.insert(drawIdx);
+    };
+
   const auto* arch = reg.findNpcByRuntimeId(victim.instanceSymbol());
   if(arch != nullptr) {
     for(const auto* tr : reg.trophiesForTarget(arch->id)) {
       if(tr == nullptr || tr->disabled)
         continue;
-      if(!matchesTalent(*tr, ctx))
-        continue;
-      granted += grantTrophy(victim, *tr, reg, randFn);
+      tryGrant(*tr);
       }
     }
   for(const auto& [id, def] : reg.trophies()) {
     (void)id;
     if(def.disabled || !def.target.starts_with("species:"))
       continue;
-    if(!matchesTarget(victim, def.target, reg, ctx) || !matchesTalent(def, ctx))
+    if(!matchesTarget(victim, def.target, reg, ctx))
       continue;
-    granted += grantTrophy(victim, def, reg, randFn);
+    tryGrant(def);
     }
 
   if(givenIdx < std::size(victim.handle().aivar))

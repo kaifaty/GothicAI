@@ -129,6 +129,8 @@ class GameHost {
     virtual void gameQuickLoad() {}
     virtual void startGameSession(std::string_view) {}
     virtual void exitGameSession() {}
+    virtual void introduceChapter(std::string_view /*title*/, std::string_view /*subtitle*/,
+                                  std::string_view /*img*/, std::string_view /*sound*/, int /*time*/) {}
     virtual Tempest::SoundEffect loadSessionSound(std::unique_ptr<Tempest::SoundProducer>&&) { return {}; }
 
     virtual bool isMarvinEnabled() const { return false; }

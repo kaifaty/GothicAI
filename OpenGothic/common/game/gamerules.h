@@ -154,6 +154,10 @@ class GameRules {
     // Random numbers.
     virtual uint32_t rand(uint32_t max, const Npc* actor = nullptr) = 0;
     virtual std::string randomState(const Npc* actor) const = 0;
+    virtual void setSeed(uint32_t /*seed*/) {}
+    virtual void isolateRandom(const Npc& /*actor*/, uint32_t /*seed*/, uint32_t /*stream*/) {}
+    virtual void clearIsolatedRandom() {}
+    virtual void releaseIsolatedRandom(const Npc* /*actor*/) {}
 
     // Focus.
     virtual const FocusRecord& focusNorm() const = 0;

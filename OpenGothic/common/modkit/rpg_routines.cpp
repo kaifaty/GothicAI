@@ -277,14 +277,18 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     eventEligible = (pIt->second.loopResult == kLoopContinue);
     }
 
-  phasesByFn[initPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Init, rec, eventEligible};
-  phasesByFn[loopPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Loop, rec, eventEligible};
-  phasesByFn[endPtr]  = PhaseSlot{key, ActivityDefinitions::Phase::End,  rec, eventEligible};
+  if(initPtr != 0)
+    phasesByFn[initPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Init, rec, eventEligible};
+  if(loopPtr != 0)
+    phasesByFn[loopPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Loop, rec, eventEligible};
+  if(endPtr != 0)
+    phasesByFn[endPtr]  = PhaseSlot{key, ActivityDefinitions::Phase::End,  rec, eventEligible};
   }
 
 void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
                                 const StockStateResolverFn& stockResolver,
-                                bool standaloneMode) {
+                                bool standaloneMode,
+                                const StockRoutineResolverFn& stockRoutineResolver) {
   if(!statesByKey.empty() || !mobActivities.empty() || !pointActivities.empty() || !phasesByFn.empty()) {
     auto retired = std::make_unique<RetiredStorage>();
     retired->statesByKey     = std::move(statesByKey);
@@ -404,16 +408,30 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
       }
     }
 
-  // Compile declarative routines (`data/routines.json`) into stable hash-derived ScriptFn IDs >= ModRoutineIdBase.
+  std::sort(monsterWindowStates.begin(), monsterWindowStates.end(),
+            [](const StateEntry* a, const StateEntry* b) {
+              return a->windowStartAivar < b->windowStartAivar;
+              });
+
+  // Compile declarative routines (`data/routines.json`) into stock IDs (when available) or hash-derived ScriptFn IDs.
   if(registry != nullptr) {
     for(const auto& [id, rtn] : registry->routines()) {
       if(rtn.disabled)
         continue;
-      const uint32_t rtnPtr = allocRoutineId(id);
+      const std::string upperRtn = upperSuffix(id);
+      const bool isBaseRtn = (rtn.ownerMod == "base_gothic" || rtn.ownerMod == "gothic" ||
+                              id.starts_with("base_gothic:") || id.starts_with("gothic:"));
+      uint32_t rtnPtr = 0;
+      if(stockRoutineResolver && isBaseRtn) {
+        if(const auto stockId = stockRoutineResolver(upperRtn); stockId && *stockId != 0)
+          rtnPtr = *stockId;
+        }
+      if(rtnPtr == 0)
+        rtnPtr = allocRoutineId(id);
 
       RoutineEntry entry;
       entry.canonicalId = id;
-      entry.upperName   = upperSuffix(id);
+      entry.upperName   = upperRtn;
       entry.npcId       = rtn.npcId;
       entry.routineId   = ScriptFn(rtnPtr);
       entry.rows.reserve(rtn.rows.size());
@@ -867,7 +885,8 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
        (runItemBehavior(world, npc, phaseName, behaviorResult, bcb) ||
         runPointBehavior(world, npc, phaseName, behaviorResult, bcb) ||
         runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-        runRoamBehavior(world, npc, phaseName, behaviorResult, bcb)))
+        runRoamBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+        runSocialBehavior(world, npc, phaseName, behaviorResult, bcb)))
       return behaviorResult;
     if(cb.combatFsmDispatch && cb.combatFsmDispatch(world, npc, phaseName, behaviorResult))
       return behaviorResult;
@@ -884,7 +903,8 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
     const gtime cur(0, now.hour(), now.minute());
     if(!npc.handlePtr())
       return 0;
-    const auto& aivar = npc.handlePtr()->aivar;
+    auto& aivar = npc.handlePtr()->aivar;
+    aivar[29] = 1; // AIV_MM_PRIORITY = PRIO_EAT
     for(const StateEntry* win : monsterWindowStates) {
       if(win == nullptr ||
          win->windowStartAivar < 0 || win->windowStartAivar >= 100 ||
@@ -895,9 +915,13 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       if(start != -1 && (start < 0 || start > 24 || end < 0 || end > 24))
         continue;
       if(start == -1 || isTimeInWindow(cur, start, end)) {
-        npc.aiPush(AiQueue::aiStartState(ScriptFn(win->aiState.funcIni), 1, nullptr, nullptr, npc.handle().wp));
+        npc.aiPush(AiQueue::aiStartState(ScriptFn(win->aiState.funcIni), 1, nullptr, nullptr, ""));
         return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
         }
+      }
+    if(const ScriptFn restFn = findStateInit("ZS_MM_RTN_REST"); restFn.isValid()) {
+      npc.aiPush(AiQueue::aiStartState(restFn, 1, nullptr, nullptr, ""));
+      return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
       }
     return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopContinue : 0;
     }

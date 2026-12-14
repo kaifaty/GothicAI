@@ -8,6 +8,7 @@
 #include "world/startupfloor.h"
 #include "world/world.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <unordered_set>
@@ -82,9 +83,13 @@ WorldStartupResult RpgWorldStartup::run(World& world,
     if(npc.isDead())
       return;
     npc.handle().flags = NpcFlag(0);
-    const int32_t hp = npc.attribute(ATR_HITPOINTS);
+    if(const size_t oldCoin = world.rules().findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
+      npc.addItem(oldCoin, 1);
+    const int32_t hp = npc.attribute(ATR_HITPOINTSMAX);
     if(hp > 0)
-      npc.changeAttribute(ATR_HITPOINTS, -hp, true);
+      npc.changeAttribute(ATR_HITPOINTS, -hp, false);
+    if(const ScriptFn deadFn = world.rules().findFunction("ZS_DEAD"); deadFn.isValid())
+      npc.startState(deadFn, {});
     ++res.killedNpcs;
     };
 
@@ -148,8 +153,36 @@ WorldStartupResult RpgWorldStartup::run(World& world,
       }
 
     // 2. placements.json (kind == "npc" | "item")
+    // Sort by prefix + numeric suffix (e.g. "base_gothic:newworld_2" before "_10") so stock
+    // placements spawn in exact authored/startup order.
+    std::vector<const PlacementDef*> orderedPlacements;
+    orderedPlacements.reserve(reg.placements().size());
     for(const auto& [id, def] : reg.placements()) {
       (void)id;
+      orderedPlacements.push_back(&def);
+      }
+    auto splitNumericSuffix = [](std::string_view s) -> std::pair<std::string_view, std::optional<uint64_t>> {
+      const size_t us = s.rfind('_');
+      if(us == std::string_view::npos || us + 1 >= s.size())
+        return {s, std::nullopt};
+      uint64_t num = 0;
+      for(size_t i = us + 1; i < s.size(); ++i) {
+        const char ch = s[i];
+        if(ch < '0' || ch > '9')
+          return {s, std::nullopt};
+        num = num * 10u + uint64_t(ch - '0');
+        }
+      return {s.substr(0, us), num};
+      };
+    std::sort(orderedPlacements.begin(), orderedPlacements.end(), [&](const PlacementDef* a, const PlacementDef* b) {
+      const auto [pa, na] = splitNumericSuffix(a->id);
+      const auto [pb, nb] = splitNumericSuffix(b->id);
+      if(pa == pb && na.has_value() && nb.has_value())
+        return *na < *nb;
+      return a->id < b->id;
+      });
+    for(const PlacementDef* defPtr : orderedPlacements) {
+      const auto& def = *defPtr;
       if(def.disabled)
         continue;
       if(def.kind != "npc" && def.kind != "item")

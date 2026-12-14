@@ -502,6 +502,63 @@ void testStoryHooksSwampratFix() {
         "stale ALLIGATOR key must be removed (#2210)");
   }
 
+void testIssue2212Regressions() {
+  // 1. createNpc binds newly created authored NPCs to ScriptVars::State immediately (#2212 item 3).
+  {
+    ModGameRules rules;
+    auto& runner = rules.ensureStoryPrograms();
+    runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
+    uint32_t kind = 0;
+    // Pass a non-null dummy owner pointer; createNpc only stores the pointer without dereferencing it.
+    Npc* dummyOwner = reinterpret_cast<Npc*>(uintptr_t(0x1000));
+    auto rec = rules.createNpc(*dummyOwner, 4002u, "WP_TEST", kind);
+    check(kind == 4002u, "createNpc should preserve authored runtime id 4002");
+    auto* slot = runner.ownedInstance(4002u);
+    check(slot != nullptr && slot->get() == static_cast<NpcInstance*>(rec.get()),
+          "createNpc must bind authored NPC into ScriptVars::State slot (#2212)");
+    rules.detachNpc(rec, *dummyOwner);
+  }
+
+  // 2. storyChapterValue() prefers live KAPITEL from storyPrograms() & v59 savePerc/saveQuests round-trip.
+  {
+    std::vector<uint8_t> buf;
+    ModStateStore store;
+    {
+      ModGameRules rules;
+      rules.setModStateStore(&store);
+      auto& runner = rules.ensureStoryPrograms();
+      auto cat = makeSyntheticNativeCatalog();
+      runner.initFromCatalog(makeSyntheticCatalog(), std::move(cat), makeSyntheticDialogs());
+      check(runner.setGlobalInt("KAPITEL", 3), "setGlobalInt KAPITEL=3");
+      check(rules.storyChapterValue() == 3, "storyChapterValue() should reflect KAPITEL=3 from storyPrograms");
+      rules.percRangesMut().range[PERC_ASSESSPLAYER] = 2222;
+      runner.setNpcInfoKnown(4002u, 3001u);
+
+      Tempest::MemWriter w(buf);
+      Serialize fout(w);
+      fout.setEntry("game/perc");
+      rules.savePerc(fout);
+      fout.setEntry("game/quests");
+      rules.saveQuests(fout);
+    }
+    {
+      ModGameRules rules;
+      rules.setModStateStore(&store);
+      auto& runner = rules.ensureStoryPrograms();
+      runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
+
+      Tempest::MemReader r(buf);
+      Serialize fin(r);
+      check(fin.setEntry("game/perc"), "setEntry game/perc");
+      rules.loadPerc(fin);
+      check(rules.percRanges().range[PERC_ASSESSPLAYER] == 2222, "loadPerc should restore PERC_ASSESSPLAYER=2222");
+      check(fin.setEntry("game/quests"), "setEntry game/quests");
+      rules.loadQuests(fin, store);
+      check(runner.doesNpcKnowInfo(4002u, 3001u), "loadQuests should restore known dialogs");
+    }
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -510,6 +567,7 @@ int main() {
   testDialogChoicesPatchAndAmbient();
   testV59SaveLoadRoundTrip();
   testStoryHooksSwampratFix();
+  testIssue2212Regressions();
 
   if(gFailures != 0) {
     std::cerr << "[FAIL] modkit_m7_contract: " << gFailures << " failure(s)\n";

@@ -207,6 +207,7 @@ class ContentRegistry final {
     const WorldDef*        findWorldByFile(std::string_view worldFile) const;
     const NpcArchetypeDef* findNpc(std::string_view canonicalId) const;
     const NpcArchetypeDef* findNpcByRuntimeId(uint32_t runtimeId) const;
+    const NpcArchetypeDef* findNpcBySymbolOrId(std::string_view idOrSymbol) const;
     std::optional<uint32_t> runtimeIdOfNpc(std::string_view canonicalId) const;
     const MobDef*          findMob(std::string_view canonicalId) const;
     const SpellDef*        findSpell(std::string_view canonicalId) const;

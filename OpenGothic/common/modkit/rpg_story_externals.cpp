@@ -126,16 +126,11 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
   bindExt("printdebuginstch", [](int, std::string_view) {});
   bindExt("introducechapter", [this](std::string_view title, std::string_view subtitle,
                                      std::string_view img, std::string_view snd, int timeMs) {
-    (void)title;
-    (void)subtitle;
-    (void)img;
-    (void)timeMs;
-    if(!snd.empty())
-      GameHost::inst().emitGlobalSoundWav(snd);
     if(auto ch = globalInt("KAPITEL")) {
       if(auto* store = rules.modStateStore())
         RpgStoryRuntime::setChapter(*store, *ch);
       }
+    GameHost::inst().introduceChapter(title, subtitle, img, snd, timeMs);
     });
   bindExt("playvideo", [](std::string_view name) {
     GameHost::inst().emitVideo(name, false);
@@ -1324,6 +1319,13 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     });
 
   // --- Key native internal story helpers (B_*) backed by RPG-layer runtimes ---
+  bindInt("b_initnpcglobals", [this]() {
+    initNpcGlobals();
+    });
+  bindInt("b_initmonsterattitudes", [this]() {
+    if(auto* reg = rules.contentRegistry(); reg != nullptr && reg->hasGuildRules())
+      rules.guildTableMut().rebuild(&reg->guildRules(), &reg->modAttitudeOverrides());
+    });
   bindInt("b_assignambientinfos", [this](ActorPtr actor) {
     assignAmbientInfos(actor);
     });
@@ -1341,8 +1343,12 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     });
   bindInt("b_killnpc", [this](int npcInst) {
     if(auto* npc = findNpcById(uint32_t(npcInst))) {
+      if(npc->isDead())
+        return;
       npc->handle().flags = NpcFlag(0); // clear immortal/ghost before lethal HP drop
-      npc->changeAttribute(ATR_HITPOINTS, -npc->attribute(ATR_HITPOINTS), false);
+      if(const size_t oldCoin = rules.findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
+        npc->addItem(oldCoin, 1);
+      npc->changeAttribute(ATR_HITPOINTS, -npc->attribute(ATR_HITPOINTSMAX), false);
       if(const ScriptFn deadFn = rules.findFunction("ZS_DEAD"); deadFn.isValid())
         npc->startState(deadFn, {});
       }

@@ -1118,22 +1118,38 @@ bool RpgCombatFsmRuntime::runMonsterCombat(World& world, Npc& npc, std::string_v
     return true;
 
   if(name == "ZS_MM_THREATENENEMY") {
+    npc.setPerceptionTime(2000);
+    enablePerc(world, npc, PERC_ASSESSBODY,         "B_MM_ASSESSBODY",         cb);
+    enablePerc(world, npc, PERC_ASSESSMAGIC,        "B_ASSESSMAGIC",           cb);
+    enablePerc(world, npc, PERC_ASSESSDAMAGE,       "B_MM_ASSESSDAMAGE",       cb);
+    enablePerc(world, npc, PERC_ASSESSOTHERSDAMAGE, "B_MM_ASSESSOTHERSDAMAGE", cb);
+    enablePerc(world, npc, PERC_ASSESSMURDER,       "B_MM_ASSESSOTHERSDAMAGE", cb);
+    npc.aiPush(AiQueue::aiStandup());
     if(cb.otherActor != nullptr)
-      npc.aiPush(AiQueue::aiTurnToNpc(cb.otherActor));
-    npc.aiPush(AiQueue::aiPlayAnim("T_WARN"));
+      world.sendPassivePerc(npc, *cb.otherActor, npc, PERC_ASSESSWARN);
     return true;
     }
   if(name == "ZS_MM_THREATENENEMY_LOOP") {
-    if(cb.otherActor == nullptr || cb.otherActor->isDown() || distBetween(npc, cb.otherActor) > 1200) {
+    const int32_t maxActive  = cb.getRuleInt ? cb.getRuleInt("PERC_DIST_MONSTER_ACTIVE_MAX") : 1500;
+    const int32_t atkRange   = cb.getRuleInt ? cb.getRuleInt("FIGHT_DIST_MONSTER_ATTACKRANGE") : 400;
+    const int32_t threatTime = cb.getRuleInt ? cb.getRuleInt("MONSTER_THREATEN_TIME") : 4;
+    const int32_t dist = distBetween(npc, cb.otherActor);
+    if(cb.otherActor == nullptr || cb.otherActor->isDown() || dist > (maxActive > 0 ? maxActive : 1500)) {
+      npc.clearAiQueue();
       result = kLoopEnd;
       return true;
       }
-    if(int32_t(npc.stateTime() / 1000) >= 3) {
+    if(dist <= (atkRange > 0 ? atkRange : 400) ||
+       int32_t(npc.stateTime() / 1000) >= (threatTime > 0 ? threatTime : 4)) {
+      npc.clearAiQueue();
+      npc.setTarget(cb.otherActor);
       if(const ScriptFn atk = findStateFn(world, "ZS_MM_ATTACK"); atk.isValid())
         npc.aiPush(AiQueue::aiStartState(atk, 0, cb.otherActor, nullptr, ""));
       result = kLoopEnd;
       return true;
       }
+    npc.aiPush(AiQueue::aiTurnToNpc(cb.otherActor));
+    npc.aiPush(AiQueue::aiPlayAnim("T_WARN"));
     result = kLoopContinue;
     return true;
     }

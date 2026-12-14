@@ -227,13 +227,13 @@ class GameScript final : public GameRules, public IStoryScriptHost {
     // else (and every NPC by default) shares randGen in tick order.
     uint32_t     rand(uint32_t max, const Npc* actor = nullptr) override;
     // the random numbers start over (the test bench)
-    void         setSeed(uint32_t s) { randGen.seed(s); }
+    void         setSeed(uint32_t s) override { randGen.seed(s); }
     // Body arena opt-in: the actor's native choices, damage rolls and own scripts no longer
     // depend on how many draws the rest of the world made before it.
-    void         isolateRandom(const Npc& actor, uint32_t seed, uint32_t stream);
-    void         clearIsolatedRandom() { isolatedRandom.clear(); }
+    void         isolateRandom(const Npc& actor, uint32_t seed, uint32_t stream) override;
+    void         clearIsolatedRandom() override { isolatedRandom.clear(); }
     // Drops one actor's private stream; only the pointer value is used, the NPC may be gone.
-    void         releaseIsolatedRandom(const Npc* actor) { isolatedRandom.erase(actor); }
+    void         releaseIsolatedRandom(const Npc* actor) override { isolatedRandom.erase(actor); }
     std::string  randomState(const Npc* actor) const override;
     void         removeItem(Item& it);
 

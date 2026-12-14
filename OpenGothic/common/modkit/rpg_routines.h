@@ -76,7 +76,8 @@ class RpgRoutineRuntime final {
       std::vector<RoutineRowCompiled> rows;
       };
 
-    using StockStateResolverFn = std::function<std::optional<StockStateIds>(std::string_view upperName)>;
+    using StockStateResolverFn   = std::function<std::optional<StockStateIds>(std::string_view upperName)>;
+    using StockRoutineResolverFn = std::function<std::optional<uint32_t>(std::string_view upperName)>;
     using PerceptionHelperFn   = std::function<void(std::string_view preset)>;
     using ItemCreatorFn        = std::function<void(int32_t itemId)>;
     using LifecycleHookFn      = std::function<RoutineLifecycleHookResult(const RoutineLifecycleHookInput&)>;
@@ -146,7 +147,8 @@ class RpgRoutineRuntime final {
     // and only mod-added states allocate new deterministic IDs >= ModStateIdBase.
     void rebuild(const ContentRegistry* registry,
                  const StockStateResolverFn& stockResolver = {},
-                 bool standaloneMode = true);
+                 bool standaloneMode = true,
+                 const StockRoutineResolverFn& stockRoutineResolver = {});
 
     static WakeKind parseWakeKind(std::string_view s) noexcept;
     static std::optional<ActivityDefinitions::PointActivity::Form> parsePointForm(std::string_view s) noexcept;
@@ -200,6 +202,7 @@ class RpgRoutineRuntime final {
     static bool runPointBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
     static bool runMovementBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
     static bool runRoamBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runSocialBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
 
   private:
     struct PhaseSlot final {

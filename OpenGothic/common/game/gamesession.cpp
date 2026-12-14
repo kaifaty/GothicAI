@@ -24,6 +24,7 @@
 #include "gothic.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "modkit/rpg_story_programs.h"
 #include "modkit/rpg_world_startup.h"
 #include "modkit/worldadapter.h"
 #include "settings.h"
@@ -106,6 +107,30 @@ static void wireModAdapter(modkit::RealWorldAdapter& adapter, GameScript* vm, co
       }
     (void)wrld;
     });
+  }
+
+static bool useGothicModRules() {
+  const char* v = std::getenv("OPENGOTHIC_USE_MOD_RULES");
+  return v != nullptr && std::strcmp(v, "1") == 0;
+  }
+
+static std::unique_ptr<modkit::ModGameRules> makeGothicModRules() {
+  modkit::ModGameRules::Config cfg;
+  cfg.gameId          = "base_gothic";
+  cfg.playerArchetype = std::string(Gothic::inst().defaultPlayer());
+  cfg.rngSeed         = std::mt19937::default_seed;
+  return std::make_unique<modkit::ModGameRules>(std::move(cfg));
+  }
+
+static void initGothicStoryPrograms(modkit::ModGameRules& mr) {
+  const auto* catalog = baseNativeCatalog();
+  if(catalog == nullptr)
+    return;
+  std::string err;
+  if(!mr.ensureStoryPrograms().initFromBase(Resources::baseDir(), *catalog, &err))
+    Log::e("[modkit] failed to initialize RPG story programs: ", err);
+  else
+    mr.syncStockRoutineIds();
   }
 
 // rate 14.5 to 1
@@ -197,6 +222,9 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   if(customRules) {
     activeRules = std::move(customRules);
     vm          = nullptr;
+    } else if(useGothicModRules()) {
+    activeRules = makeGothicModRules();
+    vm          = nullptr;
     } else {
     auto script = std::make_unique<GameScript>(*this);
     vm          = script.get();
@@ -204,8 +232,12 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     vm->initPerceptions();
     }
   initMods();
-  if(vm)
+  if(vm) {
     vm->refreshPatchedContent(modRegistry);
+    } else if(!Gothic::inst().isStandaloneGame()) {
+    if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get()))
+      initGothicStoryPrograms(*mr);
+    }
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_vm",LoadProbe::msSince(probeT));
 
@@ -326,8 +358,12 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   fin.read(ticks,wrldTime,wrldTimePart,wname);
 
   cam.reset(new Camera());
+  const bool useModGothic = !customRules && useGothicModRules();
   if(customRules) {
     activeRules = std::move(customRules);
+    vm          = nullptr;
+    } else if(useModGothic) {
+    activeRules = makeGothicModRules();
     vm          = nullptr;
     } else {
     auto script = std::make_unique<GameScript>(*this);
@@ -345,8 +381,17 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     }
 
   initMods();
-  if(vm)
+  if(vm) {
     vm->refreshPatchedContent(modRegistry);
+    } else if(useModGothic) {
+    if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+      initGothicStoryPrograms(*mr);
+      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
+        if(!fin.setEntry(OwnSymbols::SaveEntry) || !sp->loadDirectorSymbols(fin))
+          throw std::runtime_error("Invalid director state in save");
+        }
+      }
+    }
   {
     modkit::SaveModDiff modDiff;
     hasSavedManifest = (hdr.version >= 58 && fin.setEntry("mods/manifest.json"));
@@ -419,6 +464,19 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     }
 
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
+      if(fin.setEntry("game/perc"))
+        mr->loadPerc(fin);
+      if(fin.setEntry("game/quests"))
+        mr->loadQuests(fin, modRuntime.stateStore());
+      if(!fin.setEntry(ScriptVars::StateEntry))
+        throw std::runtime_error("Missing runtime state in save");
+      sp->loadRuntimeState(fin);
+      if(fin.setEntry("game/bennet"))
+        sp->loadBennetProgress(fin);
+      if(modRuntime.hasMods())
+        modkit::RpgStoryRuntime::setChapter(modRuntime.stateStore(), mr->storyChapterValue());
+      }
     if(fin.setEntry("game/mod-effect-flags"))
       mr->loadEffectState(fin);
     if(fin.setEntry("game/mod-rules-state"))
@@ -457,7 +515,10 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   hdr.playTime  = ticks;
   hdr.isGothic2 = 2;
 
-  if(vm!=nullptr) {
+  auto* mrSave = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
+  const bool hasStockStory = (vm != nullptr) ||
+                             (mrSave != nullptr && mrSave->storyPrograms() != nullptr && mrSave->storyPrograms()->isLoaded());
+  if(hasStockStory) {
     const auto sha=baseStockProfile().gameSha256;
     fout.setEntry(SaveGameHeader::StockProgramEntry);
     fout.writeBytes(sha.data(),sha.size());
@@ -480,6 +541,9 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   if(vm) {
     fout.setEntry(OwnSymbols::SaveEntry);
     vm->ownSymbols().save(fout);
+    } else if(mrSave != nullptr && mrSave->storyPrograms() != nullptr && mrSave->storyPrograms()->isLoaded()) {
+    fout.setEntry(OwnSymbols::SaveEntry);
+    mrSave->storyPrograms()->saveDirectorSymbols(fout);
     }
 
   fout.setEntry("game/modkit-ids");
@@ -514,6 +578,19 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
     vm->saveBennetProgress(fout);
     }
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
+      fout.setEntry("game/perc");
+      mr->savePerc(fout);
+
+      fout.setEntry("game/quests");
+      mr->saveQuests(fout);
+
+      fout.setEntry(ScriptVars::StateEntry);
+      sp->saveRuntimeState(fout);
+
+      fout.setEntry("game/bennet");
+      sp->saveBennetProgress(fout);
+      }
     fout.setEntry("game/mod-effect-flags");
     mr->saveEffectState(fout);
     fout.setEntry("game/mod-rules-state");
@@ -848,6 +925,7 @@ bool GameSession::reloadModData(std::string& report) {
     mr->setModHost(&modRuntime);
     mr->setModStateStore(&modRuntime.stateStore());
     mr->story().syncAllQuests(modRuntime.stateStore());
+    mr->syncStockRoutineIds();
     }
   syncModRuleCallbacks();
   if(wrld != nullptr) {
@@ -868,6 +946,10 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
       visitedWorlds.emplace_back(*wrld);
     }
   wrld = std::move(w);
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(auto* sp = mr->storyPrograms())
+      sp->setWorld(wrld.get());
+    }
   }
 
 std::unique_ptr<World> GameSession::clearWorld() {
@@ -1042,6 +1124,10 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
 
   if(vm)
     vm->resetVarPointers();
+  else if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    if(auto* sp = mr->storyPrograms())
+      sp->resetVarPointers();
+    }
 
   const WorldStateStorage& wss = findStorage(w);
   // Update world name for non-empty wss in case we have a mixed-case world name - otherwise wss is empty for already visited world
@@ -1114,6 +1200,12 @@ void GameSession::updateAnimation(uint64_t dt) {
 
 std::vector<GameScript::DlgChoice> GameSession::updateDialog(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
   if(!vm) {
+    if(dlg.handle != nullptr) {
+      if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+        if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded())
+          return sp->updateDialog(dlg, player, npc);
+        }
+      }
     std::vector<::DlgChoice> ret;
     if(dlg.handle == nullptr && wrld != nullptr && dlg.external.rfind("modkit:", 0) == 0 && modRuntime.hasMods()) {
       modkit::RealWorldAdapter adapter(*wrld);
@@ -1144,6 +1236,12 @@ std::vector<GameScript::DlgChoice> GameSession::updateDialog(const GameScript::D
 
 DlgExecResult GameSession::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
   if(!vm) {
+    if(dlg.handle != nullptr) {
+      if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+        if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded())
+          return sp->execDialog(dlg, player, npc);
+        }
+      }
     DlgExecResult out;
     if(wrld != nullptr && dlg.handle == nullptr) {
       if(&player != &npc)
@@ -1233,6 +1331,17 @@ void GameSession::initScripts(bool firstTime) {
         };
       auto res = modkit::RpgWorldStartup::run(
         *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
+      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
+        sp->initNpcGlobals();
+        std::string upperName(name);
+        for(char& ch : upperName)
+          ch = GothicText::asciiUpper(ch);
+        if(upperName == "NEWWORLD" || upperName == "OLDWORLD") {
+          int32_t unused = 0;
+          sp->runProgramByName(upperName == "OLDWORLD" ? "B_ENTER_OLDWORLD" : "B_ENTER_NEWWORLD",
+                               wrld->player(), nullptr, unused);
+          }
+        }
       wrld->resetPositionToTA();
       modkit::RpgWorldStartup::applyOverrides(*wrld, res);
       mr->startupFloor().end();

@@ -225,11 +225,11 @@ void writeSample(World& w, Journal& j, int64_t scheduledMs) {
       const auto ground=w.physic()->landRay(p+Tempest::Vec3(0,100,0));
       const auto* edge=npc->currentGoToPoint();
       const auto goal=npc->navigationGoal();
-      const auto step=w.script().guildVal().step_height[npc->guild()];
+      const auto step=w.rules().guildVal().step_height[npc->guild()];
       std::fprintf(j.heights,"%.0f,%s,%.1f,%.1f,%.1f,%s,%d,%.3f,%d,%.1f,%.1f,%s,%s,%s\n",t,key->c_str(),
                    double(p.x),double(p.y),double(p.z),wp!=nullptr ? clean(wp->name).c_str() : "-",
                    ground.hasCol ? 1 : 0,ground.hasCol ? double(std::abs(p.y-ground.v.y))/100.0 : -1.0,
-                   int(npc->guild()),double(w.script().guildVal().slide_angle[npc->guild()]),double(step>0 ? step : 50),
+                   int(npc->guild()),double(w.rules().guildVal().slide_angle[npc->guild()]),double(step>0 ? step : 50),
                    edge!=nullptr ? clean(edge->name).c_str() : "-",clean(goal.kind).c_str(),clean(goal.name).c_str());
       }
     std::fprintf(j.samples,
@@ -309,7 +309,7 @@ Entry& track(World& w, Journal& j, Npc& npc, bool initial) {
   auto& ret = j.entries.emplace(&npc,std::move(e)).first->second;
   observeMovement(w,j,npc);
   if(j.opt.isolate) {
-    w.script().isolateRandom(npc,j.opt.seed,hash32(ret.key));
+    w.rules().isolateRandom(npc,j.opt.seed,hash32(ret.key));
     j.isolated.push_back(&npc);
     }
   if(!initial) {
@@ -372,7 +372,7 @@ void finish(World& w, Journal& j, const char* reason) {
   // dropped: BodyArena's own isolation is a separate user (it clears all streams on reset), and the
   // two must not run in one scenario.
   for(const auto* npc:j.isolated)
-    w.script().releaseIsolatedRandom(npc);
+    w.rules().releaseIsolatedRandom(npc);
   j.isolated.clear();
   for(auto** f:{&j.samples,&j.events,&j.cost,&j.heights,&j.arrivals})
     if(*f!=nullptr) {

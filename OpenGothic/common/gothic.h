@@ -232,6 +232,8 @@ class Gothic final : public GameServices, public GameHost {
     bool printscreen(std::string_view msg, int posx, int posy, std::string_view font, int timesec);
     void showChapterBanner(std::string_view title, std::string_view subtitle,
                            std::string_view img, std::string_view sound, int time);
+    void introduceChapter(std::string_view title, std::string_view subtitle,
+                          std::string_view img, std::string_view sound, int time) override;
 
     std::string_view                      messageFromSvm(std::string_view id, int voice) const;
     std::string_view                      messageByName (std::string_view id) const override;

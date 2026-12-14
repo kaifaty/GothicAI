@@ -79,6 +79,7 @@ class ModGameRules final : public GameRules {
     RpgStoryProgramRunner*       storyPrograms() noexcept { return storyProgramRunner.get(); }
     const RpgStoryProgramRunner* storyPrograms() const noexcept { return storyProgramRunner.get(); }
     RpgStoryProgramRunner&       ensureStoryPrograms();
+    void                         syncStockRoutineIds();
     void                         setModStateStore(ModStateStore* store)      { stateStorePtr = store; storyRuntime.setStateStore(store); }
     ModStateStore*         modStateStore() const noexcept { return stateStorePtr; }
     IScriptSymbolBridge*   symbolBridge() noexcept;
@@ -205,6 +206,10 @@ class ModGameRules final : public GameRules {
     // Random numbers.
     uint32_t rand(uint32_t max, const Npc* actor = nullptr) override;
     std::string randomState(const Npc* actor) const override;
+    void setSeed(uint32_t seed) override { rng.seed(seed); }
+    void isolateRandom(const Npc& actor, uint32_t seed, uint32_t stream) override;
+    void clearIsolatedRandom() override { isolatedRandom.clear(); }
+    void releaseIsolatedRandom(const Npc* actor) override { isolatedRandom.erase(actor); }
 
     // Focus.
     const FocusRecord& focusNorm() const override  { return fNorm;  }
@@ -236,12 +241,16 @@ class ModGameRules final : public GameRules {
     void syncModQuest(const QuestRuntimeState& quest, std::string_view newEntry) override {
       storyRuntime.syncQuest(quest, newEntry);
       }
-    int32_t storyChapterValue() const override { return storyRuntime.currentChapter(); }
+    int32_t storyChapterValue() const override;
     bool hasKnownDialog(std::string_view dialogId) const override;
     void markKnownDialog(std::string_view dialogId);
     bool openModDocument(Npc& actor, const DocumentOpenSpec& spec) override {
       return documentSink ? documentSink(actor, spec) : false;
       }
+    void savePerc(Serialize& fout) const;
+    void loadPerc(Serialize& fin);
+    void saveQuests(Serialize& fout);
+    void loadQuests(Serialize& fin, ModStateStore& store);
     void saveEffectState(Serialize& fout) const;
     void loadEffectState(Serialize& fin);
     void saveRulesState(Serialize& fout) const;
@@ -250,6 +259,7 @@ class ModGameRules final : public GameRules {
   private:
     static constexpr uint32_t kPlayerSymbolId = 1u;
 
+    bool isPlayerInstanceId(size_t instance) const noexcept;
     void initDefaults();
     RpgEffectEnv makeEffectEnv(World& wrld) const;
     std::shared_ptr<NpcRecord> makeDefaultNpcRecord(size_t instance) const;

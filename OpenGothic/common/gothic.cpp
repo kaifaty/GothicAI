@@ -1310,6 +1310,10 @@ void Gothic::showChapterBanner(std::string_view title, std::string_view subtitle
   s.title    = effTitle;
   }
 
+void Gothic::introduceChapter(std::string_view title, std::string_view subtitle, std::string_view img, std::string_view sound, int time) {
+  introducechapter(title, subtitle, img, sound, time);
+  }
+
 void Gothic::introducechapter(std::string_view title, std::string_view subtitle, std::string_view img, std::string_view sound, int time) {
   if(game != nullptr && game->rules() != nullptr && game->modHost().hasMods()) {
     auto& mh = game->modHost();
@@ -1317,16 +1321,21 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
     const int32_t prevChapter = modkit::RpgStoryRuntime::chapter(mh.stateStore());
     if(mh.hasChapterEnterHook() && game->world() != nullptr) {
       modkit::RealWorldAdapter adapter(*game->world());
+      auto* mr = dynamic_cast<modkit::ModGameRules*>(game->rules());
       if(auto* vm = game->script())
         adapter.setSymbolBridge(&vm->scriptBridge());
+      else if(mr != nullptr)
+        adapter.setSymbolBridge(mr->symbolBridge());
       adapter.setDocumentHandler([rules = game->rules(), wrld = game->world()](const modkit::DocumentOpenSpec& spec) {
         if(auto* pl = wrld->player())
           return rules->openModDocument(*pl, spec);
         return false;
         });
-      adapter.setChapterHandler([this, vm = game->script(), &mh](int32_t ch, const modkit::ChapterDef* def) {
+      adapter.setChapterHandler([this, vm = game->script(), mr, &mh](int32_t ch, const modkit::ChapterDef* def) {
         if(vm != nullptr)
           vm->setGlobalIntSymbol("KAPITEL", ch);
+        else if(mr != nullptr && mr->symbolBridge() != nullptr)
+          mr->symbolBridge()->setInt("KAPITEL", ch);
         modkit::RpgStoryRuntime::setChapter(mh.stateStore(), ch);
         if(def != nullptr)
           showChapterBanner(def->title, def->subtitle, def->image, def->sound, def->durationMs);
@@ -1343,6 +1352,8 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
         if(prevChapter > 0) {
           if(auto* vm = game->script())
             vm->setGlobalIntSymbol("KAPITEL", prevChapter);
+          else if(mr != nullptr && mr->symbolBridge() != nullptr)
+            mr->symbolBridge()->setInt("KAPITEL", prevChapter);
           modkit::RpgStoryRuntime::setChapter(mh.stateStore(), prevChapter);
           }
         return;

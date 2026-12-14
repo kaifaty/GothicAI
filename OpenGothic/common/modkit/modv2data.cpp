@@ -539,8 +539,22 @@ const NpcArchetypeDef* ContentRegistry::findNpcByRuntimeId(uint32_t runtimeId) c
   return findNpc(it->second);
   }
 
+const NpcArchetypeDef* ContentRegistry::findNpcBySymbolOrId(std::string_view idOrSymbol) const {
+  if(idOrSymbol.empty())
+    return nullptr;
+  if(const auto* direct = findNpc(idOrSymbol))
+    return direct;
+  std::string lower;
+  lower.reserve(idOrSymbol.size());
+  for(char c : idOrSymbol)
+    lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+  if(lower.find(':') != std::string::npos)
+    return findNpc(lower);
+  return findNpc("base_gothic:" + lower);
+  }
+
 std::optional<uint32_t> ContentRegistry::runtimeIdOfNpc(std::string_view canonicalId) const {
-  const auto* npc = findNpc(canonicalId);
+  const auto* npc = findNpcBySymbolOrId(canonicalId);
   if(npc == nullptr)
     return std::nullopt;
   return npc->runtimeId;
@@ -776,7 +790,44 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         def.guild = 8;
         }
       if(auto it = nVal.FindMember("level"); it != nVal.MemberEnd() && it->value.IsInt())
-        def.level = std::max(1, it->value.GetInt());
+        def.level = std::max(0, it->value.GetInt());
+      if(auto it = nVal.FindMember("damage_type"); it != nVal.MemberEnd() && it->value.IsInt()) {
+        def.damageType    = it->value.GetInt();
+        def.hasDamageType = true;
+        }
+      if(auto it = nVal.FindMember("damage"); it != nVal.MemberEnd() && it->value.IsArray()) {
+        def.hasDamage = true;
+        for(rapidjson::SizeType k = 0; k < it->value.Size() && k < def.damage.size(); ++k) {
+          if(it->value[k].IsInt())
+            def.damage[k] = it->value[k].GetInt();
+          }
+        }
+      if(auto it = nVal.FindMember("bodystate_interruptable_override"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.bodyStateInterruptableOverride = it->value.GetInt();
+      if(auto it = nVal.FindMember("effect"); it != nVal.MemberEnd() && it->value.IsString())
+        def.effect.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = nVal.FindMember("no_focus"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.noFocus = it->value.GetInt();
+      if(auto it = nVal.FindMember("exp"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.exp = it->value.GetInt();
+      if(auto it = nVal.FindMember("exp_next"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.expNext = it->value.GetInt();
+      if(auto it = nVal.FindMember("lp"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.lp = it->value.GetInt();
+      if(auto it = nVal.FindMember("fist_mode"); it != nVal.MemberEnd() && it->value.IsBool())
+        def.fistMode = it->value.GetBool();
+      if(auto it = nVal.FindMember("fight_mode_weapon"); it != nVal.MemberEnd() && it->value.IsString()) {
+        std::string w(it->value.GetString(), it->value.GetStringLength());
+        if(!w.empty() && w.find(':') == std::string::npos)
+          w = modId + ":" + w;
+        def.fightModeWeapon = std::move(w);
+        }
+      if(auto it = nVal.FindMember("attitude"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.attitude = it->value.GetInt();
+      if(auto it = nVal.FindMember("temp_attitude"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.tempAttitude = it->value.GetInt();
+      if(auto it = nVal.FindMember("ambient_inv"); it != nVal.MemberEnd() && it->value.IsBool())
+        def.ambientInv = it->value.GetBool();
       if(auto it = nVal.FindMember("fight_tactic"); it != nVal.MemberEnd() && it->value.IsInt())
         def.fightTactic = it->value.GetInt();
       if(auto it = nVal.FindMember("npc_id"); it != nVal.MemberEnd() && it->value.IsInt())
@@ -1461,6 +1512,47 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       if(auto x = ps.FindMember("success"); x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.success.assign(x->value.GetString(), x->value.GetStringLength());
       if(auto x = ps.FindMember("broken");  x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.broken.assign(x->value.GetString(), x->value.GetStringLength());
       if(auto x = ps.FindMember("unlock");  x != ps.MemberEnd() && x->value.IsString()) def.picklockSounds.unlock.assign(x->value.GetString(), x->value.GetStringLength());
+      }
+    if(auto it = rVal.FindMember("ambient_inv"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& ai = it->value;
+      if(auto x = ai.FindMember("random_bound"); x != ai.MemberEnd() && x->value.IsInt())
+        def.ambientInv.randomBound = x->value.GetInt();
+      auto parseRolls = [&](const rapidjson::Value& arrVal) {
+        std::vector<std::vector<NpcInventoryEntry>> rolls;
+        if(!arrVal.IsArray())
+          return rolls;
+        for(const auto& rollVal : arrVal.GetArray()) {
+          std::vector<NpcInventoryEntry> entries;
+          if(rollVal.IsArray()) {
+            for(const auto& entryVal : rollVal.GetArray()) {
+              if(!entryVal.IsObject())
+                continue;
+              NpcInventoryEntry e;
+              if(auto iIt = entryVal.FindMember("item"); iIt != entryVal.MemberEnd() && iIt->value.IsString()) {
+                e.itemId.assign(iIt->value.GetString(), iIt->value.GetStringLength());
+                if(!e.itemId.empty() && e.itemId.find(':') == std::string::npos)
+                  e.itemId = modId + ":" + e.itemId;
+                }
+              if(auto cIt = entryVal.FindMember("count"); cIt != entryVal.MemberEnd() && cIt->value.IsUint())
+                e.count = cIt->value.GetUint();
+              if(!e.itemId.empty() && e.count > 0)
+                entries.push_back(std::move(e));
+              }
+            }
+          rolls.push_back(std::move(entries));
+          }
+        return rolls;
+        };
+      if(auto x = ai.FindMember("fallback"); x != ai.MemberEnd())
+        def.ambientInv.fallback = parseRolls(x->value);
+      if(auto x = ai.FindMember("guilds"); x != ai.MemberEnd() && x->value.IsObject()) {
+        for(auto m = x->value.MemberBegin(); m != x->value.MemberEnd(); ++m) {
+          try {
+            const int32_t g = std::stoi(std::string(m->name.GetString(), m->name.GetStringLength()));
+            def.ambientInv.guilds[g] = parseRolls(m->value);
+            } catch(...) {}
+          }
+        }
       }
     if(auto it = rVal.FindMember("hero_feedback_svm"); it != rVal.MemberEnd() && it->value.IsObject()) {
       for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
