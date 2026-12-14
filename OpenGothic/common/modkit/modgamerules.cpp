@@ -774,6 +774,7 @@ int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
     ccb.victimActor = victim;
     ccb.heroActor   = actor->world().player();
     ccb.randFn      = [this](uint32_t max, const Npc* a) { return rand(max, a); };
+    ccb.levelUpFn   = levelUpFn;
     ccb.saySvm      = [this](Npc& speaker, Npc* listener, std::string_view line, bool overlay) {
       std::string_view key = line;
       if(key.starts_with('$'))

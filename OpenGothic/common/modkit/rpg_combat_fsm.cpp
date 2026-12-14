@@ -804,7 +804,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       const int32_t xpPerLvl = cb.rules->progression.xpPerVictory;
       if(xpPerLvl > 0) {
         const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
-        RpgProgression::applyLevelUpG2(*cb.rules, *cb.otherActor, xp, {});
+        RpgProgression::applyLevelUpG2(*cb.rules, *cb.otherActor, xp, cb.levelUpFn);
         }
       }
     return true;

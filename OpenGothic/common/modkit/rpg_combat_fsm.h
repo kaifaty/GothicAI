@@ -50,6 +50,7 @@ class RpgCombatFsmRuntime final {
       std::function<void(std::string_view, Npc&, Npc*)>            playEffect;
       std::function<void(Npc&, std::string_view)>                  logActorSlot;
       std::function<void(Npc&)>                                    startTalk;
+      RpgProgression::LevelUpFn                                    levelUpFn;
       };
 
     // Built-in combat/lifecycle/spell-victim ScriptFn registry (Init/Loop/End triples + restart callbacks).

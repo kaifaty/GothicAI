@@ -1368,6 +1368,43 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   guard->setStateTime(5000);
   CHECK(rules->invokeState(guard, hero, nullptr, reactWeaponLoop) == 1);
   CHECK(guard->target() == nullptr);
+
+  // B_ASSESSENTERROOM in public/unowned outdoor space does NOT start eviction
+  const ScriptFn enterRoomFn = rules->findFunction("B_ASSESSENTERROOM");
+  CHECK(enterRoomFn.isValid());
+  rules->invokeState(guard, hero, nullptr, enterRoomFn);
+  CHECK(guard->currentState() != rules->findFunction("ZS_CLEARROOM"));
+
+  // B_RESTARTFREEZE does NOT reset stateTime when lastHitSpellId is unrelated (0)
+  const ScriptFn restartFreeze = rules->findFunction("B_RESTARTFREEZE");
+  CHECK(restartFreeze.isValid());
+  guard->setStateTime(4000);
+  rules->invokeState(guard, hero, nullptr, restartFreeze);
+  CHECK(guard->stateTime() >= 4000u);
+
+  // B_ASSESSMURDER ignores non-human, non-sheep monster victims (e.g. wolf)
+  const ScriptFn assessMurder = rules->findFunction("B_ASSESSMURDER");
+  CHECK(assessMurder.isValid());
+  sheep->handle().guild = 27; // GIL_WOLF
+  const int32_t crimeBeforeWolf = modkit::RpgCrimeRuntime::totalPetzCounter(*guard, reg.rules(), bridge);
+  guard->setTarget(nullptr);
+  rules->invokeState(guard, hero, sheep, assessMurder);
+  CHECK(modkit::RpgCrimeRuntime::totalPetzCounter(*guard, reg.rules(), bridge) == crimeBeforeWolf);
+  CHECK(guard->target() == nullptr);
+
+  // Installed levelUpCallback is forwarded on ZS_DEAD victory XP level-up
+  bool levelUpHookCalled = false;
+  rules->setLevelUpCallback([&](const modkit::LevelUpHookInput&) {
+    levelUpHookCalled = true;
+    modkit::LevelUpHookResult r;
+    r.modified = true;
+    r.lpGained = 20;
+    r.hpGained = 30;
+    return r;
+    });
+  hero->handle().exp_next = hero->handle().exp + 10;
+  rules->invokeState(guard, hero, nullptr, deadInit);
+  CHECK(levelUpHookCalled);
   }
 
 // --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---

@@ -281,8 +281,26 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     return true;
     }
 
-  if(up == "B_RESTARTFREEZE" || up == "B_RESTARTWHIRLWIND" || up == "B_RESTARTGREENTENTACLE") {
-    self.setStateTime(0);
+  if(up == "B_RESTARTFREEZE") {
+    const int32_t hit = self.lastHitSpellId();
+    const int32_t iceCube = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_ICECUBE", 33);
+    const int32_t iceWave = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_ICEWAVE", 39);
+    if(hit == iceCube || hit == iceWave)
+      self.setStateTime(0);
+    return true;
+    }
+
+  if(up == "B_RESTARTWHIRLWIND") {
+    const int32_t whirl = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_WHIRLWIND", 71);
+    if(self.lastHitSpellId() == whirl)
+      self.setStateTime(0);
+    return true;
+    }
+
+  if(up == "B_RESTARTGREENTENTACLE") {
+    const int32_t tentacle = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_GREENTENTACLE", 82);
+    if(self.lastHitSpellId() == tentacle)
+      self.setStateTime(0);
     return true;
     }
 
@@ -359,13 +377,24 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     if(other == nullptr || other == &self || self.isDown())
       return true;
     if(isHuman) {
+      if(victim == nullptr)
+        return true;
+      constexpr uint32_t kGilSheep = 18;
+      const bool victimIsSheep = (victim->guild() == kGilSheep);
+      const bool victimIsHuman = world.guildTraits().has(victim->guild(), GuildTraits::Human);
+      if(!victimIsSheep && !victimIsHuman)
+        return true;
+      if(victimIsHuman && world.rules().personAttitude(self, *victim) == ATT_HOSTILE)
+        return true;
       if(cb.rules != nullptr && other->isPlayer()) {
-        const int32_t crimeMurder = RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_MURDER", RpgCrimeRuntime::kDefaultCrimeMurder);
-        RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeMurder, *cb.rules, cb.currentDay, cb.bridge);
+        const int32_t crimeKind = victimIsSheep
+                                    ? RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_SHEEPKILLER", RpgCrimeRuntime::kDefaultCrimeSheepkiller)
+                                    : RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_MURDER", RpgCrimeRuntime::kDefaultCrimeMurder);
+        RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeKind, *cb.rules, cb.currentDay, cb.bridge);
         }
       const Attitude att = world.rules().personAttitude(self, *other);
       if(att != ATT_FRIENDLY)
-        triggerAttack(*other, 15 /* AR_HumanMurderedHuman */, 0);
+        triggerAttack(*other, victimIsSheep ? 6 /* AR_SheepKiller */ : 15 /* AR_HumanMurderedHuman */, 0);
       } else if(victim != nullptr && victim->guild() == self.guild()) {
       triggerAttack(*other, 4, 0);
       }
@@ -471,6 +500,16 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
 
   if(up == "B_ASSESSENTERROOM" || up == "B_ASSESSPORTALCOLLISION") {
     if(other == nullptr || !other->isPlayer() || self.isDown() || !isHuman)
+      return true;
+    const int32_t roomGuild   = world.guildOfRoom(other->portalName());
+    const int32_t noneGuild   = int32_t(world.guildTraits().none);
+    const int32_t publicGuild = int32_t(world.guildTraits().publicGuild);
+    if(roomGuild <= noneGuild || roomGuild == publicGuild)
+      return true;
+    const int32_t selfGuild = int32_t(self.guild());
+    const bool allied = (cb.guilds != nullptr) &&
+                        (cb.guilds->getGuildAttitude(selfGuild, roomGuild) == ATT_FRIENDLY);
+    if(!allied && selfGuild != roomGuild)
       return true;
     const Attitude att = world.rules().personAttitude(self, *other);
     if(att != ATT_FRIENDLY && distBetween(self, *other) <= 800.f) {
