@@ -218,6 +218,254 @@ bool checkToughGuy(const Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb) {
   return npc.handlePtr() && npc.handlePtr()->aivar[RpgCrimeRuntime::kToughGuyAivar] == 1;
   }
 
+bool hasAttackReasonToKill(const Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb) {
+  const auto h = npc.handlePtr();
+  const int32_t reason = h != nullptr ? h->aivar[9] : 0; // AIV_ATTACKREASON
+  auto ruleEq = [&](std::string_view key, int32_t fallback) {
+    return reason == getIntRule(cb, key, fallback);
+    };
+  return ruleEq("AR_GUARDCALLEDTOKILL", 3) || ruleEq("AR_GUARDSTOPSINTRUDER", 13) ||
+         ruleEq("AR_HUMANMURDEREDHUMAN", 6) || ruleEq("AR_GUILDENEMY", 7) ||
+         ruleEq("AR_KILL", 17);
+  }
+
+bool isEvilTarget(const World& world, const Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(target == nullptr)
+    return false;
+  const int32_t gil = int32_t(target->guild());
+  if(world.guildTraits().has(uint32_t(gil), GuildTraits::Undead))
+    return true;
+  if(const auto th = target->handlePtr(); th != nullptr && th->aivar[43] == getIntRule(cb, "ID_TROLL_BLACK", 43))
+    return true;
+  auto gilEq = [&](std::string_view key, int32_t fallback) {
+    return gil == getIntRule(cb, key, fallback);
+    };
+  return gilEq("GIL_SUMMONED_DEMON", 44) || gilEq("GIL_DEMON", 43) ||
+         gilEq("GIL_DRACONIAN", 62) || gilEq("GIL_ORC", 59) ||
+         gilEq("GIL_DRAGON", 47) || gilEq("GIL_DMT", 11);
+  }
+
+int32_t activeSpellId(Npc& npc) {
+  const Item* w = npc.activeWeapon();
+  return (w != nullptr && w->isSpellOrRune()) ? int32_t(w->spellId()) : -1;
+  }
+
+int32_t drawingSpellId(Npc& npc) {
+  const Item* w = npc.activeWeapon();
+  return (w != nullptr && w->isSpell()) ? int32_t(w->clsId()) : 0;
+  }
+
+bool readyCombatSpell(Npc& npc, int32_t spell, int32_t mana) {
+  if(spell <= 0 || mana <= 0)
+    return false;
+  if(npc.attribute(ATR_MANAMAX) < mana)
+    npc.changeAttribute(ATR_MANAMAX, mana, false);
+  if(npc.attribute(ATR_MANA) < mana)
+    npc.changeAttribute(ATR_MANA, mana, false);
+  if(drawingSpellId(npc) == spell || activeSpellId(npc) == spell)
+    return true;
+  if(activeSpellId(npc) != -1)
+    npc.aiPush(AiQueue::aiRemoveWeapon());
+  npc.aiPush(AiQueue::aiReadySpell(spell, mana));
+  return true;
+  }
+
+bool chooseCombatSpell(World& world, Npc& npc, Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
+  constexpr size_t kSelectionAivar = 20; // AIV_SELECTSPELL
+  constexpr size_t kSpeciesAivar   = 43; // AIV_MM_REAL_ID
+  constexpr size_t kMagicUserAivar = 51; // AIV_MAGICUSER
+
+  auto ruleInt = [&](std::string_view key, int32_t def = 0) {
+    return getIntRule(cb, key, def);
+    };
+  auto grant = [&](std::initializer_list<std::string_view> items) {
+    for(const std::string_view itemName : items) {
+      if(const auto id = world.rules().findItemInstance(itemName); id && npc.itemCount(*id) == 0)
+        npc.addItem(*id, 1);
+      }
+    };
+  auto ready = [&](std::string_view spellKey, std::string_view costKey) {
+    return readyCombatSpell(npc, ruleInt(spellKey, 0), ruleInt(costKey, 0));
+    };
+  auto targetFrozen = [&]() {
+    const ScriptFn freezeFn = findStateFn(world, "ZS_MAGICFREEZE");
+    return target != nullptr && freezeFn.isValid() && target->currentState() == freezeFn;
+    };
+
+  auto& h = npc.handle();
+  const int32_t guild      = int32_t(h.guild);
+  const int32_t otherGuild = target != nullptr ? int32_t(target->guild()) : 0;
+  const int32_t sepHum     = ruleInt("GIL_SEPERATOR_HUM", kGilSepHum);
+  const int32_t gilKdf     = ruleInt("GIL_KDF", 4);
+  const int32_t gilDmt     = ruleInt("GIL_DMT", 11);
+  const int32_t gilPal     = ruleInt("GIL_PAL", 1);
+  const int32_t gilSkelMag = ruleInt("GIL_SKELETON_MAGE", 33);
+  const int32_t gilIceGol  = ruleInt("GIL_ICEGOLEM", kGilIceGolem);
+  const int32_t gilFireGol = ruleInt("GIL_FIREGOLEM", kGilFireGolem);
+  const bool    magic      = (h.aivar[kMagicUserAivar] == ruleInt("MAGIC_ALWAYS", 1));
+  const bool    isPlayer   = (target != nullptr && target->isPlayer());
+
+  if(otherGuild < sepHum && isPlayer && h.type == NpcType::G2_FRIEND) {
+    if(!magic && guild != gilKdf)
+      return false;
+    grant({"ITRU_SLEEP"});
+    return ready("SPL_SLEEP", "SPL_COST_SLEEP");
+    }
+
+  if(magic && guild == gilDmt) {
+    grant({"ITRU_INSTANTFIREBALL", "ITRU_DEATHBOLT", "ITRU_DEATHBALL", "ITRU_FIRERAIN",
+           "ITRU_THUNDERSTORM", "ITRU_LIGHTNINGFLASH", "ITRU_FIRESTORM", "ITRU_SKULL"});
+    if(world.rules().symbolName(npc.instanceSymbol()) == "DMT_1299_OBERDEMENTOR_DI")
+      return ready("SPL_SKULL", "SPL_COST_SKULL");
+    if(drawingSpellId(npc) != 0)
+      return true;
+    auto& ordinal = h.aivar[kSelectionAivar];
+    if(ordinal <= 0) {
+      const int32_t roll = cb.randFn ? int32_t(cb.randFn(10, &npc)) : 0;
+      ordinal += roll;
+      }
+    if(ordinal < 10) {
+      const int32_t chapter = ruleInt("KAPITEL", 1);
+      if(chapter <= 3)
+        return ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
+      if(chapter <= 4)
+        return ready("SPL_DEATHBOLT", "SPL_COST_DEATHBOLT");
+      return ready("SPL_DEATHBALL", "SPL_COST_DEATHBALL");
+      }
+    if(ordinal == 10) {
+      ordinal = 11;
+      const int32_t roll = cb.randFn ? int32_t(cb.randFn(100, &npc)) : 50;
+      if(roll <= 2)
+        return ready("SPL_FIRERAIN", "SPL_COST_FIRERAIN");
+      if(roll <= 5)
+        return ready("SPL_THUNDERSTORM", "SPL_COST_THUNDERSTORM");
+      if(roll <= 10)
+        return ready("SPL_LIGHTNINGFLASH", "SPL_COST_LIGHTNINGFLASH");
+      return ready("SPL_FIRESTORM", "SPL_COST_FIRESTORM");
+      }
+    if(ordinal == 12)
+      ordinal = 0;
+    return true;
+    }
+
+  if(magic || guild == gilKdf) {
+    grant({"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL", "ITRU_FULLHEAL"});
+    if(h.attribute[ATR_HITPOINTS] < 100)
+      return ready("SPL_FULLHEAL", "SPL_COST_FULLHEAL");
+    if(!hasAttackReasonToKill(npc, cb))
+      return ready("SPL_CONCUSSIONBOLT", "SPL_COST_CONCUSSIONBOLT");
+    const bool isRaven = (target != nullptr && world.rules().symbolName(target->instanceSymbol()) == "RAVEN");
+    const bool immortal = (int32_t(h.flags) == ruleInt("NPC_FLAG_IMMORTAL", 2));
+    if(isRaven || immortal)
+      return ready("SPL_DEATHBALL", "SPL_COST_DEATHBALL");
+    return ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
+    }
+
+  if(guild == gilPal) {
+    if(int32_t(h.fight_tactic) == ruleInt("FAI_NAILED", -1))
+      return false;
+    grant({"ITRU_PALHOLYBOLT"});
+    return isEvilTarget(world, target, cb) && distBetween(npc, target) > ruleInt("FIGHT_DIST_MELEE", 600) &&
+           ready("SPL_PALHOLYBOLT", "SPL_COST_PALHOLYBOLT");
+    }
+
+  if(guild == gilSkelMag) {
+    grant({"ITRU_SUMSKEL", "ITRU_ICECUBE", "ITRU_ICEBOLT"});
+    auto& ordinal = h.aivar[kSelectionAivar];
+    if(ordinal >= 6)
+      ordinal = 1;
+    if(ordinal == 0 && !targetFrozen())
+      return ready("SPL_ICECUBE", "SPL_COST_ICECUBE");
+    if(ordinal == 1)
+      return ready("SPL_SUMMONSKELETON", "SPL_COST_SUMMONSKELETON");
+    return ready("SPL_ICEBOLT", "SPL_COST_ICEBOLT");
+    }
+
+  if(guild == gilIceGol) {
+    grant({"ITRU_ICECUBE"});
+    return !targetFrozen() && distBetween(npc, target) >= ruleInt("FIGHT_DIST_MELEE", 600) &&
+           ready("SPL_ICECUBE", "SPL_COST_ICECUBE");
+    }
+
+  if(guild == gilFireGol) {
+    grant({"ITRU_INSTANTFIREBALL"});
+    return distBetween(npc, target) > ruleInt("FIGHT_DIST_MELEE", 600) &&
+           ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
+    }
+
+  const int32_t kind = h.aivar[kSpeciesAivar];
+  const int32_t dragonMagicDist = ruleInt("FIGHT_DIST_DRAGON_MAGIC", 700);
+  if(kind > 0 &&
+     (kind == ruleInt("ID_DRAGON_SWAMP", -1) || kind == ruleInt("ID_DRAGON_ROCK", -1) ||
+      kind == ruleInt("ID_DRAGON_FIRE", -1)  || kind == ruleInt("ID_DRAGON_ICE", -1))) {
+    grant({"ITRU_INSTANTFIREBALL"});
+    return distBetween(npc, target) > dragonMagicDist &&
+           ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
+    }
+  if(kind > 0 && kind == ruleInt("ID_DRAGON_UNDEAD", -1)) {
+    npc.clearAiQueue();
+    grant({"ITRU_DEATHBALL"});
+    return distBetween(npc, target) > dragonMagicDist &&
+           ready("SPL_DEATHBALL", "SPL_COST_DEATHBALL");
+    }
+  if(kind > 0 && kind == ruleInt("ID_ORCSHAMAN", -1)) {
+    grant({"ITRU_INSTANTFIREBALL"});
+    return distBetween(npc, target) > ruleInt("FIGHT_DIST_MELEE", 600) &&
+           ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
+    }
+  return false;
+  }
+
+void selectCombatWeapon(World& world, Npc& npc, Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
+  const BodyState bs = npc.bodyStateMasked();
+  if(bs == BS_DIVE || bs == BS_SWIM || bs == BS_FALL)
+    return;
+  if(chooseCombatSpell(world, npc, target, cb))
+    return;
+
+  const WeaponState ws = npc.weaponState();
+  auto ready = [&](bool ranged) {
+    if(ws != WeaponState::NoWeapon)
+      npc.aiPush(AiQueue::aiRemoveWeapon());
+    if(ranged)
+      npc.aiPush(AiQueue::aiReadyRangedWeapon());
+    else
+      npc.aiPush(AiQueue::aiReadyMeleeWeapon());
+    };
+  if(ws == WeaponState::Mage) {
+    ready(false);
+    return;
+    }
+  const int32_t distance = distBetween(npc, target);
+  const int32_t inner    = getIntRule(cb, "FIGHT_DIST_RANGED_INNER", 900);
+  const int32_t outer    = getIntRule(cb, "FIGHT_DIST_RANGED_OUTER", 1300);
+  const bool    melee    = (npc.currentMeleeWeapon() != nullptr);
+  const bool    ranged   = (npc.currentRangedWeapon() != nullptr);
+  if((ws == WeaponState::Bow || ws == WeaponState::CBow) && (!melee || distance > inner))
+    return;
+  if((ws == WeaponState::W1H || ws == WeaponState::W2H) && (!ranged || distance <= outer))
+    return;
+  if(distance <= outer && melee) {
+    ready(false);
+    return;
+    }
+  if(hasAttackReasonToKill(npc, cb) && distance > inner && ranged) {
+    ready(true);
+    return;
+    }
+  if(ws == WeaponState::NoWeapon)
+    ready(!melee && ranged);
+  }
+
+void queueFinishingMove(World& world, Npc& npc, Npc& target) {
+  const WeaponState ws = npc.weaponState();
+  if(ws != WeaponState::W1H && ws != WeaponState::W2H) {
+    if(const auto swordId = world.rules().findItemInstance("ITMW_1H_MISC_SWORD"))
+      npc.setToFightMode(*swordId);
+    }
+  npc.aiPush(AiQueue::aiFinishingMove(target));
+  }
+
 } // namespace
 
 ScriptFn RpgCombatFsmRuntime::findFunction(std::string_view name) noexcept {
@@ -885,10 +1133,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       npc.setTarget(cb.otherActor);
     npc.aiPush(AiQueue::aiStandup());
     npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
-    if(npc.currentMeleeWeapon() != nullptr || npc.currentRangedWeapon() == nullptr)
-      npc.aiPush(AiQueue::aiReadyMeleeWeapon());
-    else
-      npc.aiPush(AiQueue::aiReadyRangedWeapon());
+    selectCombatWeapon(world, npc, npc.target() != nullptr ? npc.target() : cb.otherActor, cb);
     return true;
     }
   if(name == "ZS_ATTACK_LOOP") {
@@ -899,11 +1144,15 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       result = kLoopEnd;
       return true;
       }
+    selectCombatWeapon(world, npc, target, cb);
     npc.aiPush(AiQueue::aiAttack());
     result = kLoopContinue;
     return true;
     }
   if(name == "ZS_ATTACK_END") {
+    Npc* target = npc.target() != nullptr ? npc.target() : cb.otherActor;
+    if(target != nullptr && hasAttackReasonToKill(npc, cb) && world.rules().isUnconscious(*target))
+      queueFinishingMove(world, npc, *target);
     npc.aiPush(AiQueue::aiRemoveWeapon());
     if(npc.attribute(ATR_HITPOINTS) < npc.attribute(ATR_HITPOINTSMAX)) {
       if(const ScriptFn heal = findStateFn(world, "ZS_HEALSELF"); heal.isValid())
@@ -1140,6 +1389,7 @@ bool RpgCombatFsmRuntime::runMonsterCombat(World& world, Npc& npc, std::string_v
       result = kLoopEnd;
       return true;
       }
+    selectCombatWeapon(world, npc, target, cb);
     npc.aiPush(AiQueue::aiAttack());
     result = kLoopContinue;
     return true;

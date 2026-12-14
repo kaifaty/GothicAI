@@ -1,4 +1,5 @@
 #include "modgamerules.h"
+#include "modhost.h"
 #include "rpg_combat_fsm.h"
 #include "rpg_crime.h"
 #include "rpg_herocontrols.h"
@@ -45,6 +46,18 @@ bool endsWithCi(std::string_view text, std::string_view ext) {
       return false;
     }
   return true;
+  }
+
+bool hasPatchedItemUseEffects(const ContentRegistry& registry, std::string_view itemId) {
+  for(const auto& rec : registry.patchHistory()) {
+    if(rec.domain != "items" || rec.targetId != itemId || rec.op == "disable" || rec.op == "remove")
+      continue;
+    if(rec.field.empty() || rec.field == "*" || rec.field == "use_effects" ||
+       rec.field.starts_with("use_effects.") || rec.field.starts_with("use_effects[") ||
+       rec.field == "on_use_script")
+      return true;
+    }
+  return false;
   }
 
 std::string resolveModAudioCue(std::string_view text) {
@@ -1269,8 +1282,16 @@ void ModGameRules::runActivityGesture(Npc& npc, const ActivityEvents::Record& ac
       exchangeNpcRoutine(actor, pe.function);
       return;
       }
-    if(const ScriptFn fn = findFunction(pe.function); fn.isValid()) {
-      invokeState(&actor, nullptr, nullptr, fn);
+    if(const ScriptFn phaseFn = routineTable.findPhaseFunction(pe.function); phaseFn.isValid()) {
+      invokeState(&actor, nullptr, nullptr, phaseFn);
+      return;
+      }
+    if(const ScriptFn combatFn = RpgCombatFsmRuntime::findFunction(pe.function); combatFn.isValid()) {
+      invokeState(&actor, nullptr, nullptr, combatFn);
+      return;
+      }
+    if(const ScriptFn percFn = RpgPerceptionRuntime::findFunction(pe.function); percFn.isValid()) {
+      invokeState(&actor, nullptr, nullptr, percFn);
       return;
       }
     if(storyProgramRunner && storyProgramRunner->isLoaded()) {
@@ -1328,6 +1349,17 @@ void ModGameRules::onUseItem(Npc& npc, Item& item) {
   const auto* arch = registry->findItemByRuntimeId(uint32_t(item.clsId()));
   if(arch == nullptr)
     return;
+  const bool externalHook    = (modHostPtr != nullptr && modHostPtr->hasExternalItemUseEffectHook(arch->id));
+  const bool patchedUse      = hasPatchedItemUseEffects(*registry, arch->id);
+  const bool suppressBaseLua = patchedUse && !externalHook;
+  if(suppressBaseLua) {
+    ItemArchetype patched = *arch;
+    patched.effects.onUseScript.clear();
+    auto env = makeEffectEnv(npc.world());
+    env.modHost = nullptr;
+    itemRuntime.executeUse(npc, item, patched, env);
+    return;
+    }
   itemRuntime.executeUse(npc, item, *arch, makeEffectEnv(npc.world()));
   }
 
