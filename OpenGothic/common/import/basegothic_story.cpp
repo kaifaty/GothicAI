@@ -364,6 +364,9 @@ void exportAmbientDialogs(const ExportContext& ctx) {
             }
           }
         }
+      } else if(sel.guild == 11 && sel.suffix.empty()) {
+      topics.PushBack(Json("DIA_AMBIENTDEMENTOR_EXIT", a), a);
+      topics.PushBack(Json("DIA_AMBIENTDEMENTOR", a), a);
       }
     obj.AddMember("dialogs", std::move(topics), a);
     arr.PushBack(std::move(obj), a);

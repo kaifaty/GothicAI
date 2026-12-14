@@ -48,11 +48,13 @@ StockStoryPrograms::Catalog makeSyntheticCatalog() {
   cat.symbols["COND_MOB_UNLOCKED"]   = 2003u;
   cat.symbols["ON_USE_SHRINE_S1"]    = 2004u;
   cat.symbols["EVT_GATE_TRIGGER"]    = 2005u;
-  cat.symbols["DIA_GUARD_HELLO"]     = 3001u;
-  cat.symbols["DIA_GUARD_COND"]      = 2006u;
-  cat.symbols["DIA_GUARD_INFO"]      = 2007u;
-  cat.symbols["DIA_AMB_VLK_1"]       = 3002u;
-  cat.symbols["NPC_GUARD"]           = 4001u;
+  cat.symbols["DIA_GUARD_HELLO"]          = 3001u;
+  cat.symbols["DIA_GUARD_COND"]           = 2006u;
+  cat.symbols["DIA_GUARD_INFO"]           = 2007u;
+  cat.symbols["DIA_AMB_VLK_1"]            = 3002u;
+  cat.symbols["DIA_AMBIENTDEMENTOR"]      = 3003u;
+  cat.symbols["DIA_AMBIENTDEMENTOR_EXIT"] = 3004u;
+  cat.symbols["NPC_GUARD"]                = 4001u;
   cat.symbols["PC_HERO"]             = 4002u;
 
   cat.integers["TRUE"]  = 1;
@@ -236,7 +238,10 @@ NativeBaseCatalog::Selection makeSyntheticNativeCatalog() {
     {1006u, "TEST_LABEL",          std::vector<std::string>{""}},
     };
   sel.identities.npcs    = {{4001u, "NPC_GUARD"}, {4002u, "PC_HERO"}};
-  sel.identities.dialogs = {{3001u, "DIA_GUARD_HELLO"}, {3002u, "DIA_AMB_VLK_1"}};
+  sel.identities.dialogs = {
+    {3001u, "DIA_GUARD_HELLO"}, {3002u, "DIA_AMB_VLK_1"},
+    {3003u, "DIA_AMBIENTDEMENTOR"}, {3004u, "DIA_AMBIENTDEMENTOR_EXIT"}
+    };
   return sel;
   }
 
@@ -263,7 +268,15 @@ std::vector<std::shared_ptr<DialogInstance>> makeSyntheticDialogs() {
   d2->trade       = 0;
   d2->permanent   = 1;
 
-  return {d1, d2};
+  auto d3 = std::make_shared<DialogInstance>();
+  d3->setRecordIdentity(3003u);
+  d3->npc = 0;
+
+  auto d4 = std::make_shared<DialogInstance>();
+  d4->setRecordIdentity(3004u);
+  d4->npc = 0;
+
+  return {d1, d2, d3, d4};
   }
 
 void testStoryProgramRunnerAndHost() {
@@ -424,6 +437,17 @@ void testDialogChoicesPatchAndAmbient() {
   auto choicesAfter = rules.dialogChoices(hero, citizen, {}, false);
   check(choicesAfter.size() == 2 && choicesAfter[0].infoSymbol == 3001u && choicesAfter[1].infoSymbol == 3002u,
         "Both DIA_GUARD_HELLO and ambient dialog should show sorted by nr");
+
+  // Special Seeker (GIL_DMT=11, voice=19, empty suffix) ambient selector must assign DIA_AMBIENTDEMENTOR*.
+  runner.setAmbientSelectors(RpgStoryProgramRunner::defaultG2AmbientSelectors());
+  auto seeker = std::make_shared<NpcInstance>();
+  seeker->setRecordIdentity(4099u);
+  seeker->guild = 11;
+  seeker->type  = NpcType::G2_AMBIENT;
+  seeker->voice = 19;
+  runner.assignAmbientInfos(seeker);
+  check(runner.findInfo(3003u)->npc == 4099 && runner.findInfo(3004u)->npc == 4099,
+        "Seeker ambient selector must assign DIA_AMBIENTDEMENTOR and DIA_AMBIENTDEMENTOR_EXIT");
   }
 
 void testV59SaveLoadRoundTrip() {

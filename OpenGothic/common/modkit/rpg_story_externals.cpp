@@ -268,6 +268,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     Npc* actor = nullptr;
     if(auto* wrld = activeWorld())
       actor = wrld->player();
+    docs->erase(it);
     if(actor != nullptr)
       rules.openModDocument(*actor, out);
     });
@@ -1340,6 +1341,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     });
   bindInt("b_killnpc", [this](int npcInst) {
     if(auto* npc = findNpcById(uint32_t(npcInst))) {
+      npc->handle().flags = NpcFlag(0); // clear immortal/ghost before lethal HP drop
       npc->changeAttribute(ATR_HITPOINTS, -npc->attribute(ATR_HITPOINTS), false);
       if(const ScriptFn deadFn = rules.findFunction("ZS_DEAD"); deadFn.isValid())
         npc->startState(deadFn, {});
@@ -1356,8 +1358,15 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* wrld = activeWorld();
     if(npc == nullptr || wrld == nullptr || rules.contentRegistry() == nullptr)
       return;
+    if(auto* slot = storyOwnedInstance("B_GIVEDEATHINV.SLF"))
+      *slot = actor;
+    const int32_t yes = intConstant("TRUE").value_or(1);
     RpgTrophyRuntime::MatchContext tctx;
     tctx.selfActor = npc;
+    if(const auto* selfSlot = storyOwnedInstance("SELF")) {
+      if(auto* selfNpc = resolveNpc(*selfSlot))
+        tctx.selfActor = selfNpc;
+      }
     tctx.intConstant = [this](std::string_view s) -> std::optional<int32_t> {
       if(const auto c = intConstant(s))
         return c;
@@ -1370,6 +1379,21 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     tctx.symbolNpcId = [this](std::string_view s) -> std::optional<uint32_t> {
       const size_t idx = rules.findSymbolIndex(s);
       return idx != size_t(-1) ? std::optional<uint32_t>(uint32_t(idx)) : std::nullopt;
+      };
+    tctx.hasTalentIndex = [this, yes](size_t idx) -> bool {
+      if(const auto* slot = state.find("PLAYER_TALENT_TAKEANIMALTROPHY")) {
+        if(const auto* arr = std::get_if<ScriptVars::Array<int32_t>>(slot))
+          return idx < arr->values.size() && arr->values[idx] == yes;
+        }
+      return false;
+      };
+    std::unordered_map<size_t, int32_t> cachedRolls;
+    tctx.randomDrawRoll = [this, npc, &cachedRolls](size_t drawIdx) -> std::optional<int32_t> {
+      if(auto it = cachedRolls.find(drawIdx); it != cachedRolls.end())
+        return it->second;
+      const int32_t roll = int32_t(rules.rand(100, npc));
+      cachedRolls.emplace(drawIdx, roll);
+      return roll;
       };
     const auto randFn = [this](uint32_t max, const Npc* who) { return rules.rand(max, who); };
     RpgTrophyRuntime::applyDeathTrophies(*npc, *rules.contentRegistry(), randFn, tctx);

@@ -1439,6 +1439,19 @@ void RpgStoryProgramRunner::assignAmbientInfos(const std::shared_ptr<NpcRecord>&
     if(!sel.suffix.empty()) {
       if(auto* slot = storyOwnedInstance("B_ASSIGNAMBIENTINFOS_" + sel.suffix + ".SLF"))
         *slot = actorRecord(actor);
+      } else if(sel.guild == 11) {
+      // Special Seeker (GIL_DMT) encounter dialog selector (`B_AssignDementorTalk`).
+      if(auto* slot = storyOwnedInstance("B_ASSIGNDEMENTORTALK.SLF"))
+        *slot = actorRecord(actor);
+      if(actor->type == NpcType::G2_AMBIENT && sel.topics.empty()) {
+        for(const auto name : {"DIA_AMBIENTDEMENTOR_EXIT", "DIA_AMBIENTDEMENTOR"}) {
+          if(const auto id = symbolIndex(name); id && *id > 0) {
+            if(auto* info = findInfo(uint32_t(*id)))
+              info->npc = ownerId;
+            }
+          }
+        continue;
+        }
       }
     for(uint32_t topicId : sel.topics) {
       if(auto* info = findInfo(topicId))
