@@ -718,6 +718,8 @@ bool RpgStoryProgramRunner::initFromBase(const std::filesystem::path& baseDir,
       }
 
     npcGlobals = NpcWorldData::loadGlobals(baseDir, sha);
+    if(std::filesystem::is_regular_file(NativeWorldPlacement::Definitions::section(baseDir, sha)))
+      worldPlacement = NativeWorldPlacement::Definitions::load(baseDir, sha, nativeCatalog);
     initFromCatalog(std::move(programCatalog), nativeCatalog, std::move(loadedDialogs), std::move(ambient));
     return true;
     }
@@ -1429,6 +1431,14 @@ DlgExecResult RpgStoryProgramRunner::execDialog(const DlgChoice& dlg, Npc& playe
       ModStateStore* store = rules.modStateStore() != nullptr ? rules.modStateStore() : &localState;
       RealWorldAdapter adapter(*wrld);
       adapter.setSymbolBridge(rules.symbolBridge());
+      adapter.setChapterHandler([this, store](int32_t ch, const ChapterDef* def) {
+        setGlobalInt("KAPITEL", ch);
+        RpgStoryRuntime::setChapter(*store, ch);
+        if(def != nullptr)
+          GameHost::inst().introduceChapter(def->title, def->subtitle, def->image, def->sound, def->durationMs);
+        else
+          GameHost::inst().introduceChapter("Chapter " + std::to_string(ch), "", "", "", 6000);
+        });
       const auto actRes = RpgStoryRuntime::executeActions(
         dlgDef->actions, rules.contentRegistry(), *store, adapter,
         player.entityId(), npc.entityId(), dlgDef->ownerMod,
@@ -1627,6 +1637,121 @@ void RpgStoryProgramRunner::initNpcGlobals() {
       else
         alias->reset();
       }
+    }
+  }
+
+void RpgStoryProgramRunner::runWorldEntry(std::string_view worldStem) {
+  if(!loaded)
+    return;
+  World* wrld = activeWorld();
+  if(wrld == nullptr)
+    return;
+
+  std::string key;
+  key.reserve(worldStem.size());
+  for(char ch : worldStem)
+    key.push_back(GothicText::asciiUpper(ch));
+
+  const auto readNum = [this](std::string_view name) -> int32_t {
+    if(const auto v = globalInt(name))
+      return *v;
+    if(const auto c = intConstant(name))
+      return *c;
+    return 0;
+    };
+  const int32_t yes = readNum("TRUE") != 0 ? readNum("TRUE") : 1;
+  const int32_t no  = readNum("FALSE");
+
+  initNpcGlobals();
+
+  if(key == "ADDONWORLD") {
+    const int32_t chapter = readNum("KAPITEL");
+    const auto removeActor = [this, wrld](std::string_view actor) {
+      if(const auto id = symbolIndex(actor); id && *id > 0)
+        (void)callStoryFunction("B_REMOVENPC", wrld->player(), nullptr, {int32_t(*id)});
+      };
+    if(chapter >= 1) {
+      if(readNum("RAVENISDEAD") == yes)
+        removeActor("KDW_14030_ADDON_MYXIR_ADW");
+      if(readNum("REMOVESKLAVEN") == no && readNum("SKLAVEN_WEG") == yes) {
+        for(const char* actor : {"STRF_1118_ADDON_PATRICK", "STRF_1119_ADDON_MONTY", "STRF_1120_ADDON_TONAK",
+                                 "STRF_1121_ADDON_TELBOR", "STRF_1122_ADDON_PARDOS"})
+          removeActor(actor);
+        setGlobalInt("REMOVESKLAVEN", yes);
+        }
+      }
+    static constexpr std::array<const char*, 5> kChapters = {
+      "ENTERADW_KAPITEL2", "ENTERADW_KAPITEL3", "ENTERADW_KAPITEL4",
+      "ENTERADW_KAPITEL5", "ENTERADW_KAPITEL6"
+      };
+    for(size_t i = 0; i < kChapters.size(); ++i) {
+      const int32_t ch = int32_t(i) + 2;
+      if(chapter < ch || readNum(kChapters[i]) != no)
+        continue;
+      if(ch == 4 && worldPlacement.has_value()) {
+        for(const auto& row : worldPlacement->addonChapter4) {
+          if(row.npc)
+            wrld->addNpc(row.instance, row.point);
+          else
+            wrld->addItem(row.instance, row.point);
+          }
+        }
+      setGlobalInt(kChapters[i], yes);
+      }
+    setGlobalInt("CURRENTLEVEL", readNum("ADDONWORLD_ZEN"));
+    initNpcGlobals();
+    return;
+    }
+
+  if(key == "DRAGONISLAND") {
+    setGlobalInt("CURRENTLEVEL", readNum("DRAGONISLAND_ZEN"));
+    if(auto* hero = wrld->player()) {
+      if(const auto keyId = symbolIndex("ITKE_SHIP_LEVELCHANGE_MIS"); keyId && *keyId > 0) {
+        if(hero->itemCount(size_t(*keyId)) > 0)
+          hero->delItem(size_t(*keyId), 1);
+        }
+      }
+    initNpcGlobals();
+    return;
+    }
+
+  const auto advanceChapter = [this, wrld, &readNum, yes, no](int32_t chapter, std::string_view latch,
+                                                              std::string_view ready, std::string_view zenSym) {
+    if(readNum(latch) == no && readNum(ready) == yes) {
+      (void)callStoryFunction("B_KAPITELWECHSEL", wrld->player(), nullptr, {chapter, readNum(zenSym)});
+      setGlobalInt(latch, yes);
+      }
+    };
+
+  if(key == "OLDWORLD") {
+    int32_t unused = 0;
+    runProgramByName("B_ENTER_OLDWORLD", wrld->player(), nullptr, unused);
+    advanceChapter(4, "B_CHAPTER4_ONETIME", "MIS_READYFORCHAPTER4", "OLDWORLD_ZEN");
+    return;
+    }
+
+  if(key == "NEWWORLD") {
+    int32_t unused = 0;
+    runProgramByName("B_ENTER_NEWWORLD", wrld->player(), nullptr, unused);
+    constexpr std::string_view kThievesCleared = "ANDRE_DIEBESGILDE_AUFGERAEUMT";
+    if(readNum(kThievesCleared) != yes && readNum("DIEBESGILDE_VERRATEN") != 0) {
+      const auto alive = [this](std::string_view alias) {
+        const auto* slot = storyOwnedInstance(alias);
+        if(slot == nullptr || *slot == nullptr)
+          return false;
+        const auto* npc = resolveNpc(*slot);
+        return npc != nullptr && !npc->isDead();
+        };
+      if(alive("RAMIREZ") || alive("JESPER") || alive("CASSIA")) {
+        for(const char* actor : {"VLK_447_CASSIA", "VLK_446_JESPER", "VLK_445_RAMIREZ"}) {
+          if(const auto id = symbolIndex(actor); id && *id > 0)
+            (void)callStoryFunction("B_KILLNPC", wrld->player(), nullptr, {int32_t(*id)});
+          }
+        setGlobalInt(kThievesCleared, yes);
+        }
+      }
+    advanceChapter(3, "B_CHAPTER3_ONETIME", "MIS_READYFORCHAPTER3", "NEWWORLD_ZEN");
+    advanceChapter(5, "B_CHAPTER5_ONETIME", "MIS_ALLDRAGONSDEAD", "NEWWORLD_ZEN");
     }
   }
 

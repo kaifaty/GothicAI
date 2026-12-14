@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 
 namespace modkit {
@@ -153,33 +155,49 @@ WorldStartupResult RpgWorldStartup::run(World& world,
       }
 
     // 2. placements.json (kind == "npc" | "item")
-    // Sort by prefix + numeric suffix (e.g. "base_gothic:newworld_2" before "_10") so stock
-    // placements spawn in exact authored/startup order.
+    // Sort by prefix + numeric suffix (e.g. "base_gothic:newworld_2" before "_10") using a
+    // strict weak ordering over (prefix, nonNumericFlag, numericValue, fullId).
     std::vector<const PlacementDef*> orderedPlacements;
     orderedPlacements.reserve(reg.placements().size());
     for(const auto& [id, def] : reg.placements()) {
       (void)id;
       orderedPlacements.push_back(&def);
       }
-    auto splitNumericSuffix = [](std::string_view s) -> std::pair<std::string_view, std::optional<uint64_t>> {
+    struct PlacementSortKey {
+      std::string_view prefix;
+      bool             nonNumeric = true;
+      uint64_t         number     = 0;
+      std::string_view fullId;
+      };
+    auto makeSortKey = [](std::string_view s) -> PlacementSortKey {
       const size_t us = s.rfind('_');
-      if(us == std::string_view::npos || us + 1 >= s.size())
-        return {s, std::nullopt};
-      uint64_t num = 0;
-      for(size_t i = us + 1; i < s.size(); ++i) {
-        const char ch = s[i];
-        if(ch < '0' || ch > '9')
-          return {s, std::nullopt};
-        num = num * 10u + uint64_t(ch - '0');
+      if(us != std::string_view::npos && us + 1 < s.size()) {
+        uint64_t num       = 0;
+        bool     allDigits = true;
+        for(size_t i = us + 1; i < s.size(); ++i) {
+          const char ch = s[i];
+          if(ch < '0' || ch > '9') {
+            allDigits = false;
+            break;
+            }
+          const uint64_t digit = uint64_t(ch - '0');
+          if(num > (std::numeric_limits<uint64_t>::max() - digit) / 10u) {
+            allDigits = false;
+            break;
+            }
+          num = num * 10u + digit;
+          }
+        if(allDigits)
+          return {s.substr(0, us), false, num, s};
+        return {s.substr(0, us), true, 0, s};
         }
-      return {s.substr(0, us), num};
+      return {s, true, 0, s};
       };
     std::sort(orderedPlacements.begin(), orderedPlacements.end(), [&](const PlacementDef* a, const PlacementDef* b) {
-      const auto [pa, na] = splitNumericSuffix(a->id);
-      const auto [pb, nb] = splitNumericSuffix(b->id);
-      if(pa == pb && na.has_value() && nb.has_value())
-        return *na < *nb;
-      return a->id < b->id;
+      const auto ka = makeSortKey(a->id);
+      const auto kb = makeSortKey(b->id);
+      return std::tie(ka.prefix, ka.nonNumeric, ka.number, ka.fullId) <
+             std::tie(kb.prefix, kb.nonNumeric, kb.number, kb.fullId);
       });
     for(const PlacementDef* defPtr : orderedPlacements) {
       const auto& def = *defPtr;

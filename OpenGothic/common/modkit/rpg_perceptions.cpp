@@ -395,17 +395,43 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     return true;
     }
 
-  if(up == "B_GOLEMRISE" || up == "B_PAL_ZOMBIE_RISE") {
+  if(up == "B_GOLEMRISE") {
     if(other == nullptr || !other->isPlayer() || self.isDown())
       return true;
-    const float maxRange = (up == "B_GOLEMRISE") ? 1500.f : 1200.f;
-    if(distBetween(self, *other) > maxRange)
+    const size_t questItem = world.rules().findSymbolIndex("ITSE_GOLEMCHEST_MIS");
+    const size_t remains   = (questItem != size_t(-1)) ? world.hasItems("NW_GOLEMCHEST", questItem) : 0;
+    if(remains != 0 || distBetween(self, *other) > 700.f)
       return true;
-    self.setPerceptionDisable(PERC_ASSESSPLAYER);
-    self.aiPush(AiQueue::aiPlayAnim("T_DEAD_2_STAND"));
-    self.setTarget(other);
+    self.aiPush(AiQueue::aiPlayAnim("T_RISE"));
+    auto& body = self.handle();
+    body.no_focus = 0;
+    if(cb.bridge != nullptr) {
+      if(auto label = cb.bridge->getText("AWAKENED_STONE_GOLEM_NAME"); label && !label->empty())
+        body.name[0] = *label;
+      }
+    body.flags = NpcFlag::NONE;
     if(const ScriptFn atk = world.rules().findFunction("ZS_MM_ATTACK"); atk.isValid())
       self.aiPush(AiQueue::aiStartState(atk, 0, other, nullptr, ""));
+    body.bodystate_interruptable_override = 0;
+    if(const ScriptFn sched = world.rules().findFunction("ZS_MM_ALLSCHEDULER"); sched.isValid())
+      body.start_aistate = int32_t(sched.ptr);
+    body.aivar[32] = -1; // AIV_MM_RESTSTART = ONLYROUTINE
+    return true;
+    }
+
+  if(up == "B_PAL_ZOMBIE_RISE") {
+    if(other == nullptr || !other->isPlayer() || self.isDown())
+      return true;
+    if(distBetween(self, *other) > 1400.f)
+      return true;
+    self.aiPush(AiQueue::aiPlayAnim("T_RISE"));
+    if(const ScriptFn atk = world.rules().findFunction("ZS_MM_ATTACK"); atk.isValid())
+      self.aiPush(AiQueue::aiStartState(atk, 0, other, nullptr, ""));
+    auto& body = self.handle();
+    body.bodystate_interruptable_override = 0;
+    if(const ScriptFn sched = world.rules().findFunction("ZS_MM_ALLSCHEDULER"); sched.isValid())
+      body.start_aistate = int32_t(sched.ptr);
+    body.aivar[32] = -1; // AIV_MM_RESTSTART = ONLYROUTINE
     return true;
     }
 

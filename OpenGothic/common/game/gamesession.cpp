@@ -1331,21 +1331,14 @@ void GameSession::initScripts(bool firstTime) {
         };
       auto res = modkit::RpgWorldStartup::run(
         *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
-      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
-        sp->initNpcGlobals();
-        std::string upperName(name);
-        for(char& ch : upperName)
-          ch = GothicText::asciiUpper(ch);
-        if(upperName == "NEWWORLD" || upperName == "OLDWORLD") {
-          int32_t unused = 0;
-          sp->runProgramByName(upperName == "OLDWORLD" ? "B_ENTER_OLDWORLD" : "B_ENTER_NEWWORLD",
-                               wrld->player(), nullptr, unused);
-          }
-        }
+      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded())
+        sp->runWorldEntry(name);
       wrld->resetPositionToTA();
       modkit::RpgWorldStartup::applyOverrides(*wrld, res);
       mr->startupFloor().end();
       } else {
+      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded())
+        sp->runWorldEntry(name);
       wrld->resetPositionToTA();
       }
     return;

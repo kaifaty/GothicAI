@@ -158,6 +158,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/game/definitions/scriptvars", "rpg"),
     ("common/game/definitions/dialoginfodata", "rpg"),
     ("common/game/definitions/npcworlddata", "rpg"),
+    ("common/game/definitions/nativeworldplacement", "rpg"),
     ("common/game/definitions/basescripts", "rpg"),
     ("common/game/definitions/*", "gothic"),
     # Pure mesh packing over our asset types, independent of Gothic.

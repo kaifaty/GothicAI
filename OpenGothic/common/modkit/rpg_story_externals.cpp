@@ -1355,9 +1355,18 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     });
   bindInt("b_removenpc", [this](int npcInst) {
     auto* wrld = activeWorld();
-    if(wrld != nullptr && npcInst > 0)
-      if(auto* npc = findNpcById(uint32_t(npcInst)))
-        wrld->removeNpc(*npc);
+    if(wrld == nullptr || npcInst <= 0)
+      return;
+    if(auto* npc = findNpcById(uint32_t(npcInst)); npc != nullptr && !npc->isDead()) {
+      npc->handle().flags = NpcFlag::NONE;
+      const auto* totWp = wrld->findPoint("TOT");
+      if(totWp != nullptr)
+        npc->aiPush(AiQueue::aiTeleport(*totWp));
+      rules.exchangeNpcRoutine(*npc, "TOT");
+      npc->changeAttribute(ATR_HITPOINTS, -npc->attribute(ATR_HITPOINTSMAX), false);
+      if(totWp != nullptr)
+        npc->aiPush(AiQueue::aiTeleport(*totWp));
+      }
     });
   bindInt("b_givedeathinv", [this](ActorPtr actor) {
     auto* npc  = resolveNpc(actor);

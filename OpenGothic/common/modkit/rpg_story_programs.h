@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/definitions/nativebasecatalog.h"
+#include "game/definitions/nativeworldplacement.h"
 #include "game/definitions/npcworlddata.h"
 #include "game/definitions/scriptvars.h"
 #include "game/definitions/stockstoryprograms.h"
@@ -144,8 +145,9 @@ class RpgStoryProgramRunner final {
     const std::vector<AmbientDialogSelector>& ambientDialogSelectors() const noexcept { return ambientSelectors; }
     static std::vector<AmbientDialogSelector> defaultG2AmbientSelectors();
 
-    // Named NPC global aliases (`B_INITNPCGLOBALS`).
+    // Named NPC global aliases (`B_INITNPCGLOBALS`) and world-entry story/chapter transitions.
     void initNpcGlobals();
+    void runWorldEntry(std::string_view worldStem);
 
     // v59 save/load helpers.
     void saveRuntimeState(Serialize& fout) const;
@@ -190,6 +192,7 @@ class RpgStoryProgramRunner final {
     std::set<std::pair<uint32_t, uint32_t>>       dlgKnownInfos;
     std::vector<AmbientDialogSelector>            ambientSelectors;
     std::optional<NpcWorldData::Globals>          npcGlobals;
+    std::optional<NativeWorldPlacement::Definitions> worldPlacement;
     int32_t                                       bennetOreMission  = 0;
     int32_t                                       bennetOreTeaching = 0;
     int                                           aiOutOrderId = 0;
