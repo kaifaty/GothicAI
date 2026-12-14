@@ -81,10 +81,11 @@ class ModAiOutputPipe final : public AiOuputPipe {
 
   private:
     bool emitLine(Npc& npc, std::string_view text, bool overlay) {
-      const std::string audioCue = resolveModAudioCue(text);
+      const std::string audioCue = rules.resolveOutputAudioCue(text);
       uint64_t dt = 0;
       std::shared_ptr<LipSync::Track> voice;
-      npc.world().addDlgSound(audioCue, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
+      if(!audioCue.empty())
+        npc.world().addDlgSound(audioCue, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
       npc.startSpeech(std::move(voice));
       npc.setAiOutputBarrier(rules.messageTime(text), overlay);
       return true;
@@ -474,6 +475,102 @@ bool ModGameRules::isPlayerInstanceId(size_t instance) const noexcept {
   return instance == kPlayerSymbolId;
   }
 
+const NpcArchetypeDef* ModGameRules::resolveNpcArchetype(size_t instance) const {
+  if(registry == nullptr)
+    return nullptr;
+  const NpcArchetypeDef* arch = nullptr;
+  if(instance != size_t(-1))
+    arch = registry->findNpcByRuntimeId(uint32_t(instance));
+  if(arch == nullptr && instance != size_t(-1) && storyProgramRunner && storyProgramRunner->isLoaded()) {
+    if(const auto* entry = storyProgramRunner->ownSymbols().find(uint32_t(instance));
+       entry != nullptr && entry->kind == OwnSymbols::Kind::Npc && !entry->like.empty()) {
+      arch = registry->findNpcBySymbolOrId(entry->like);
+      }
+    }
+  if(arch == nullptr && isPlayerInstanceId(instance))
+    arch = registry->findNpcBySymbolOrId(config.playerArchetype);
+  return arch;
+  }
+
+void ModGameRules::applyArchetypeRecordFields(NpcRecord& rec, size_t instance, const NpcArchetypeDef* arch,
+                                              bool preserveProgression) const {
+  const bool isPlayer = isPlayerInstanceId(instance);
+  auto applyAttrs = [&](const std::map<std::string, int32_t>& attrs) {
+    auto get = [&](const char* k, int32_t def) {
+      auto it = attrs.find(k);
+      return it != attrs.end() ? it->second : def;
+      };
+    rec.attribute[ATR_HITPOINTS]    = get("hp",       rec.attribute[ATR_HITPOINTS]);
+    rec.attribute[ATR_HITPOINTSMAX] = get("hp_max",   rec.attribute[ATR_HITPOINTS]);
+    rec.attribute[ATR_MANA]         = get("mana",     rec.attribute[ATR_MANA]);
+    rec.attribute[ATR_MANAMAX]      = get("mana_max", rec.attribute[ATR_MANA]);
+    rec.attribute[ATR_STRENGTH]     = get("str",      rec.attribute[ATR_STRENGTH]);
+    rec.attribute[ATR_DEXTERITY]    = get("dex",      rec.attribute[ATR_DEXTERITY]);
+    };
+
+  if(arch != nullptr) {
+    rec.name[0]      = arch->name.empty() ? arch->id : arch->name;
+    if(arch->npcId != 0)
+      rec.id         = arch->npcId;
+    rec.type         = NpcType(arch->npcType);
+    rec.flags        = NpcFlag(arch->flags);
+    rec.voice        = arch->voice;
+    if(arch->hasSenses)
+      rec.senses     = arch->senses;
+    if(arch->sensesRange > 0)
+      rec.senses_range = arch->sensesRange;
+    rec.guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
+    rec.level        = arch->level;
+    rec.fight_tactic = arch->fightTactic;
+    if(arch->hasDamageType)
+      rec.damage_type = arch->damageType;
+    if(preserveProgression) {
+      std::fill(std::begin(rec.damage),     std::end(rec.damage),     0);
+      std::fill(std::begin(rec.protection), std::end(rec.protection), 0);
+      std::fill(std::begin(rec.hitchance),  std::end(rec.hitchance),  0);
+      }
+    if(arch->hasDamage) {
+      for(size_t i = 0; i < std::min(arch->damage.size(), std::size(rec.damage)); ++i)
+        rec.damage[i] = arch->damage[i];
+      }
+    rec.bodystate_interruptable_override = arch->bodyStateInterruptableOverride;
+    if(!arch->effect.empty())
+      rec.effect = arch->effect;
+    rec.no_focus = arch->noFocus;
+    if(!preserveProgression) {
+      rec.exp      = arch->exp;
+      rec.exp_next = arch->expNext;
+      rec.lp       = arch->lp;
+      }
+    if(arch->hasAttrs || !isPlayer)
+      applyAttrs(arch->attrs);
+    auto setProt = [&](const char* k, Protection p) {
+      if(auto it = arch->protections.find(k); it != arch->protections.end())
+        rec.protection[p] = it->second;
+      };
+    setProt("barrier", PROT_BARRIER);
+    setProt("blunt",   PROT_BLUNT);
+    setProt("edge",    PROT_EDGE);
+    setProt("fire",    PROT_FIRE);
+    setProt("fly",     PROT_FLY);
+    setProt("magic",   PROT_MAGIC);
+    setProt("point",   PROT_POINT);
+    setProt("fall",    PROT_FALL);
+    if(arch->hasHitChance) {
+      for(size_t i = 0; i < 4; ++i)
+        rec.hitchance[i + 1] = arch->hitChance[i];
+      }
+    for(const auto& [idx, val] : arch->aivar) {
+      if(idx >= 0 && size_t(idx) < std::size(rec.aivar))
+        rec.aivar[size_t(idx)] = val;
+      }
+    }
+  if(!preserveProgression && isPlayer && registry != nullptr && registry->hasCustomRules()) {
+    if(registry->rules().hasStartAttrs || arch == nullptr || !arch->hasAttrs)
+      applyAttrs(registry->rules().startAttrs);
+    }
+  }
+
 std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) const {
   auto rec = std::make_shared<NpcInstance>();
   const bool isPlayer = isPlayerInstanceId(instance);
@@ -494,80 +591,8 @@ std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) c
   rec->senses                       = 1 | 2 | 4; // SEE | HEAR | SMELL
   rec->senses_range                 = 2000;
 
-  auto applyAttrs = [&](const std::map<std::string, int32_t>& attrs) {
-    auto get = [&](const char* k, int32_t def) {
-      auto it = attrs.find(k);
-      return it != attrs.end() ? it->second : def;
-      };
-    rec->attribute[ATR_HITPOINTS]    = get("hp",       rec->attribute[ATR_HITPOINTS]);
-    rec->attribute[ATR_HITPOINTSMAX] = get("hp_max",   rec->attribute[ATR_HITPOINTS]);
-    rec->attribute[ATR_MANA]         = get("mana",     rec->attribute[ATR_MANA]);
-    rec->attribute[ATR_MANAMAX]      = get("mana_max", rec->attribute[ATR_MANA]);
-    rec->attribute[ATR_STRENGTH]     = get("str",      rec->attribute[ATR_STRENGTH]);
-    rec->attribute[ATR_DEXTERITY]    = get("dex",      rec->attribute[ATR_DEXTERITY]);
-    };
-
-  if(registry != nullptr) {
-    const NpcArchetypeDef* arch = nullptr;
-    if(instance != size_t(-1))
-      arch = registry->findNpcByRuntimeId(uint32_t(instance));
-    if(arch == nullptr && isPlayer)
-      arch = registry->findNpcBySymbolOrId(config.playerArchetype);
-    if(arch != nullptr) {
-      rec->name[0]      = arch->name.empty() ? arch->id : arch->name;
-      if(arch->npcId != 0)
-        rec->id         = arch->npcId;
-      rec->type         = NpcType(arch->npcType);
-      rec->flags        = NpcFlag(arch->flags);
-      rec->voice        = arch->voice;
-      if(arch->hasSenses)
-        rec->senses     = arch->senses;
-      if(arch->sensesRange > 0)
-        rec->senses_range = arch->sensesRange;
-      rec->guild        = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
-      rec->level        = arch->level;
-      rec->fight_tactic = arch->fightTactic;
-      if(arch->hasDamageType)
-        rec->damage_type = arch->damageType;
-      if(arch->hasDamage) {
-        for(size_t i = 0; i < std::min(arch->damage.size(), std::size(rec->damage)); ++i)
-          rec->damage[i] = arch->damage[i];
-        }
-      rec->bodystate_interruptable_override = arch->bodyStateInterruptableOverride;
-      if(!arch->effect.empty())
-        rec->effect = arch->effect;
-      rec->no_focus = arch->noFocus;
-      rec->exp      = arch->exp;
-      rec->exp_next = arch->expNext;
-      rec->lp       = arch->lp;
-      if(arch->hasAttrs || !isPlayer)
-        applyAttrs(arch->attrs);
-      auto setProt = [&](const char* k, Protection p) {
-        if(auto it = arch->protections.find(k); it != arch->protections.end())
-          rec->protection[p] = it->second;
-        };
-      setProt("barrier", PROT_BARRIER);
-      setProt("blunt",   PROT_BLUNT);
-      setProt("edge",    PROT_EDGE);
-      setProt("fire",    PROT_FIRE);
-      setProt("fly",     PROT_FLY);
-      setProt("magic",   PROT_MAGIC);
-      setProt("point",   PROT_POINT);
-      setProt("fall",    PROT_FALL);
-      if(arch->hasHitChance) {
-        for(size_t i = 0; i < 4; ++i)
-          rec->hitchance[i + 1] = arch->hitChance[i];
-        }
-      for(const auto& [idx, val] : arch->aivar) {
-        if(idx >= 0 && size_t(idx) < std::size(rec->aivar))
-          rec->aivar[size_t(idx)] = val;
-        }
-      }
-    if(isPlayer && registry->hasCustomRules()) {
-      if(registry->rules().hasStartAttrs || arch == nullptr || !arch->hasAttrs)
-        applyAttrs(registry->rules().startAttrs);
-      }
-    }
+  if(registry != nullptr)
+    applyArchetypeRecordFields(*rec, instance, resolveNpcArchetype(instance), false);
   return rec;
   }
 
@@ -732,8 +757,7 @@ std::string_view ModGameRules::stringSymbol(std::string_view name) {
 bool ModGameRules::isNpcInstance(size_t id) {
   if(id == kPlayerSymbolId)
     return true;
-  return registry != nullptr && id != size_t(-1) &&
-         registry->findNpcByRuntimeId(uint32_t(id)) != nullptr;
+  return resolveNpcArchetype(id) != nullptr;
   }
 
 auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
@@ -799,14 +823,16 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
   if(npc == nullptr)
     return kind;
 
-  const bool isPlayer = isPlayerInstanceId(instance);
-  const NpcArchetypeDef* arch = nullptr;
-  if(instance != size_t(-1))
-    arch = registry->findNpcByRuntimeId(uint32_t(instance));
-  if(arch == nullptr && isPlayer)
-    arch = registry->findNpcBySymbolOrId(config.playerArchetype);
+  const bool isPlayer = isPlayerInstanceId(instance) || npc->isPlayer();
+  const NpcArchetypeDef* arch = resolveNpcArchetype(instance);
   if(arch == nullptr)
     return kind;
+
+  auto* inst = static_cast<NpcInstance*>(rec.get());
+  if(inst->symbol_index() != kind) {
+    inst->setRecordIdentity(kind);
+    applyArchetypeRecordFields(*rec, instance, arch, true);
+    }
 
   const std::string& visSource = !arch->model.empty() ? arch->model : arch->skeleton;
   if(!visSource.empty()) {

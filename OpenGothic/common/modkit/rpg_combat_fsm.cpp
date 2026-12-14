@@ -808,6 +808,34 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
                                                      int& result, const Callbacks& cb) {
   result = 0;
 
+  auto awardVictoryXpOnce = [&]() {
+    constexpr size_t kPartyMemberAivar    = 15;
+    constexpr size_t kVictoryXpGivenAivar = 16;
+    auto& aivar = npc.handle().aivar;
+    if(aivar[kVictoryXpGivenAivar] != 0 || cb.otherActor == nullptr)
+      return;
+    const bool playerOrAlly = cb.otherActor->isPlayer() || cb.otherActor->handle().aivar[kPartyMemberAivar] == 1;
+    if(!playerOrAlly)
+      return;
+    Npc* hero = cb.heroActor != nullptr ? cb.heroActor : world.player();
+    if(hero == nullptr)
+      hero = cb.otherActor->isPlayer() ? cb.otherActor : nullptr;
+    if(hero == nullptr)
+      return;
+    int32_t xpPerLvl = 0;
+    if(cb.registry != nullptr && cb.registry->isFrozen() && cb.registry->hasCustomRules() && cb.rules != nullptr)
+      xpPerLvl = cb.rules->progression.xpPerVictory;
+    else
+      xpPerLvl = getIntRule(cb, "XP_PER_VICTORY", cb.rules != nullptr ? cb.rules->progression.xpPerVictory : 10);
+    if(xpPerLvl > 0) {
+      static const RulesDef kDefaultRules{};
+      const RulesDef& activeRules = cb.rules != nullptr ? *cb.rules : kDefaultRules;
+      const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
+      RpgProgression::applyLevelUpG2(activeRules, *hero, xp, cb.levelUpFn);
+      }
+    aivar[kVictoryXpGivenAivar] = 1;
+    };
+
   if(name == "ZS_DEAD") {
     RpgPerceptionRuntime::clearPerceptions(npc);
     if(cb.settleInventory) {
@@ -820,13 +848,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
         }
       RpgTrophyRuntime::applyDeathTrophies(npc, *cb.registry, cb.randFn, tctx);
       }
-    if(cb.otherActor != nullptr && cb.otherActor->isPlayer() && cb.rules != nullptr) {
-      const int32_t xpPerLvl = cb.rules->progression.xpPerVictory;
-      if(xpPerLvl > 0) {
-        const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
-        RpgProgression::applyLevelUpG2(*cb.rules, *cb.otherActor, xp, cb.levelUpFn);
-        }
-      }
+    awardVictoryXpOnce();
     return true;
     }
   if(name == "ZS_DEAD_LOOP") {
@@ -841,6 +863,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
     enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
     if(cb.settleInventory)
       cb.settleInventory(npc, false);
+    awardVictoryXpOnce();
     npc.setStateTime(0);
     return true;
     }

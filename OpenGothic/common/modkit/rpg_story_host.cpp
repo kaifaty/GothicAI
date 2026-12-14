@@ -4,6 +4,7 @@
 #include "game/storyscripthost.h"
 #include "utils/ascii.h"
 #include "world/aiqueue.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 
 #include <algorithm>
@@ -267,10 +268,49 @@ class ModStoryHost final : public IStoryScriptHost {
       return std::nullopt;
       }
 
-    bool hasDirectorNpcVisual() const override { return false; }
+    bool hasDirectorNpcVisual() const override { return programs() != nullptr; }
 
-    void setupDirectorNpcEquipment(Npc&, const DirectorNpcLook*,
-                                   std::span<const std::pair<uint32_t, int32_t>>) override {}
+    void setupDirectorNpcEquipment(Npc& npc, const DirectorNpcLook* look,
+                                   std::span<const std::pair<uint32_t, int32_t>> items) override {
+      if(look != nullptr) {
+        const auto* p = programs();
+        if(p == nullptr)
+          return;
+        // Remove the template's armor before dressing the new actor.
+        if(auto* previous = npc.currentArmor()) {
+          const auto inst = previous->clsId();
+          npc.unequipItem(inst);
+          npc.delItem(inst, 1);
+          }
+        const int32_t genderAivar = p->intConstant("AIV_GENDER").value_or(17);
+        const int32_t maleVal     = p->intConstant("MALE").value_or(0);
+        if(genderAivar >= 0 && size_t(genderAivar) < NpcRecord::aivar_count)
+          npc.handle().aivar[size_t(genderAivar)] = look->gender;
+        npc.setVisual("HUMANS.MDS");
+        int32_t bodyTex = look->skin;
+        const bool isMale = (look->gender == maleVal);
+        if(!isMale && bodyTex >= 0 && bodyTex <= 3)
+          bodyTex += 4;
+        npc.setVisualBody(look->face, 0, bodyTex, 0,
+                          isMale ? "hum_body_Naked0" : "Hum_Body_Babe0", look->head);
+        if(look->armor >= 0 && !rules.isItemDisabledOrRemoved(uint32_t(look->armor))) {
+          if(npc.itemCount(uint32_t(look->armor)) == 0)
+            npc.addItem(uint32_t(look->armor), 1);
+          npc.useItem(uint32_t(look->armor), Item::NSLOT, true);
+          }
+        if(isMale) {
+          const int32_t str = npc.handle().attribute[ATR_STRENGTH];
+          if(str < 50)
+            npc.setScale(0.9f, 1.0f, 1.0f);
+          else if(str > 100)
+            npc.setScale(1.1f, 1.0f, 1.0f);
+          }
+        }
+      for(const auto& [item, count] : items) {
+        if(count > 0 && !rules.isItemDisabledOrRemoved(item))
+          npc.addItem(item, size_t(count));
+        }
+      }
 
     std::vector<std::string_view> storyRoutineVariants(int32_t npcId) const override {
       if(const auto* p = programs())

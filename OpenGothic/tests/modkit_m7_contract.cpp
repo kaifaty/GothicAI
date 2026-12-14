@@ -355,9 +355,10 @@ void testStoryProgramRunnerAndHost() {
   check(rules.hasKnownDialog("DIA_GUARD_HELLO"), "hasKnownDialog uppercase stock name");
   check(rules.hasKnownDialog("base_gothic:dia_guard_hello"), "hasKnownDialog canonical base_gothic:* name");
 
-  // Director variable via OwnSymbols.
-  const std::string dirVar = host->addStoryVariable("DIR_M7_FLAG", 42);
-  check(dirVar == "DIR_M7_FLAG", "addStoryVariable should return symbol name");
+  // Director variable via OwnSymbols (`addStoryVariable` returns empty string on success, error message otherwise).
+  const std::string dirVarErr = host->addStoryVariable("DIR_M7_FLAG", 42);
+  check(dirVarErr.empty(), "addStoryVariable should return empty error string on success");
+  check(host->hasDirectorNpcVisual(), "hasDirectorNpcVisual should be true when story programs are loaded");
   check(host->findDirectorSymbol("DIR_M7_FLAG").has_value(), "findDirectorSymbol should locate DIR_M7_FLAG");
   check(host->directorIntValue("DIR_M7_FLAG") == 42, "directorIntValue should read 42");
   check(host->setDirectorIntValue("DIR_M7_FLAG", 77) && host->directorIntValue("DIR_M7_FLAG") == 77,

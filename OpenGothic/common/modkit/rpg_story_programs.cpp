@@ -15,6 +15,7 @@
 #include "storygraph/vocab.h"
 #include "utils/ascii.h"
 #include "utils/codepage.h"
+#include "world/aiqueue.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -1092,12 +1093,35 @@ bool RpgStoryProgramRunner::runProgram(uint32_t id, int32_t& result, bool* faile
   const auto* entry = program(id);
   if(entry == nullptr || !entry->parameters.empty())
     return false;
+  std::shared_ptr<RecordInstance> selfRecord;
+  if(auto* slot = storyOwnedInstance("SELF"))
+    selfRecord = *slot;
+  if(!patchedTradeFns.empty() && patchedTradeFns.contains(upperAscii(entry->name))) {
+    applyPatchedTradesForTrader(selfRecord, entry->name);
+    if(failed != nullptr)
+      *failed = false;
+    result = 0;
+    return true;
+    }
+  int32_t prevInvChapter = 0;
+  if(hasModAddedTrades && selfRecord != nullptr) {
+    if(const auto* npcRec = dynamic_cast<const NpcRecord*>(selfRecord.get()))
+      prevInvChapter = npcRec->aivar[49]; // AIV_INVCHAPTER
+    }
   Host execution(*this, true);
   const auto res = execution.run(entry->name, {});
   if(failed != nullptr)
     *failed = !res.ok;
   if(!res.ok)
     Tempest::Log::e("[story] program ", ident(entry->name), ": ", res.error);
+  if(res.started && res.ok && hasModAddedTrades && selfRecord != nullptr) {
+    if(const auto* npcRec = dynamic_cast<const NpcRecord*>(selfRecord.get());
+       npcRec != nullptr && npcRec->aivar[49] > prevInvChapter) {
+      const Npc* npcObj = resolveNpc(selfRecord);
+      if(npcObj == nullptr || (!rules.isDead(*npcObj) && !rules.isUnconscious(*npcObj)))
+        applyModAddedTrades(selfRecord);
+      }
+    }
   result = res.returned.type == NativeValue::Int ? res.returned.i : 0;
   return res.started;
   }
@@ -1146,6 +1170,7 @@ NativeInterpreter::Result RpgStoryProgramRunner::runStoryProgram(
 NativeInterpreter::Result RpgStoryProgramRunner::callStoryFunction(
     std::string_view name, Npc* self, Npc* other,
     const std::vector<StoryArgument>& args) {
+  const int32_t prevInvChapter = (hasModAddedTrades && self != nullptr) ? self->handle().aivar[49] : 0;
   Host host(*this, true);
   host.bindContext(self, other);
   std::vector<NativeValue> native;
@@ -1163,7 +1188,13 @@ NativeInterpreter::Result RpgStoryProgramRunner::callStoryFunction(
         return NativeValue::str(value);
       }, argument));
     }
-  return host.run(name, native);
+  auto res = host.run(name, native);
+  if(res.started && res.ok && hasModAddedTrades && self != nullptr &&
+     self->handle().aivar[49] > prevInvChapter &&
+     !rules.isDead(*self) && !rules.isUnconscious(*self)) {
+    applyModAddedTrades(actorRecord(self));
+    }
+  return res;
   }
 
 // ---------------------------------------------------------------------------
@@ -2287,6 +2318,38 @@ void RpgStoryProgramRunner::giveDeathTrophies(Npc& npc) {
   }
 
 void RpgStoryProgramRunner::settleNpcInventory(Npc& npc, Npc* other, bool death) {
+  if(death && symbolName(uint32_t(npc.instanceSymbol())) == "GOLDMINECRAWLER") {
+    const int32_t spawned      = globalInt("BLOODWYN_SPAWN").value_or(0);
+    const int32_t minecrawlers = globalInt("MINECRAWLER_KILLED").value_or(0);
+    if(spawned == 0 && minecrawlers >= 9) {
+      Npc* bloodwyn = nullptr;
+      if(const auto* slot = storyOwnedInstance("BLOODWYN"))
+        bloodwyn = resolveNpc(*slot);
+      if(bloodwyn == nullptr) {
+        if(const auto id = symbolIndex("BLOODWYN"); id && *id > 0)
+          bloodwyn = findNpcById(uint32_t(*id));
+        }
+      if(bloodwyn != nullptr) {
+        if(auto* wrld = activeWorld()) {
+          if(const auto* pt = wrld->findPoint("ADW_MINE_TO_MC_03"))
+            bloodwyn->aiPush(AiQueue::aiTeleport(*pt));
+          }
+        rules.exchangeNpcRoutine(*bloodwyn, "MINE");
+        }
+      if(auto* wrld = activeWorld()) {
+        if(auto* hero = wrld->player()) {
+          const int32_t xp = intConstant("XP_ADDON_BLOODYWYN").value_or(500);
+          if(xp > 0) {
+            const RulesDef& rdef = rules.contentRegistry() != nullptr ? rules.contentRegistry()->rules() : RulesDef{};
+            RpgProgression::applyLevelUpG2(rdef, *hero, xp, rules.levelUpCallback());
+            }
+          }
+        }
+      setGlobalInt("BLOODWYN_SPAWN", 1);
+      } else {
+      setGlobalInt("MINECRAWLER_KILLED", std::bit_cast<int32_t>(uint32_t(minecrawlers) + 1u));
+      }
+    }
   const int32_t prevInvChapter = npc.handle().aivar[49];
   callStoryFunction("B_GIVETRADEINV", &npc, other, {&npc});
   if(hasModAddedTrades && !death && !rules.isDead(npc) && !rules.isUnconscious(npc) &&

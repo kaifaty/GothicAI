@@ -268,6 +268,9 @@ class ModGameRules final : public GameRules {
     static constexpr uint32_t kPlayerSymbolId = 1u;
 
     bool isPlayerInstanceId(size_t instance) const noexcept;
+    const NpcArchetypeDef* resolveNpcArchetype(size_t instance) const;
+    void applyArchetypeRecordFields(NpcRecord& rec, size_t instance, const NpcArchetypeDef* arch,
+                                    bool preserveProgression) const;
     void initDefaults();
     void syncPatchCaches();
     RpgEffectEnv makeEffectEnv(World& wrld) const;
