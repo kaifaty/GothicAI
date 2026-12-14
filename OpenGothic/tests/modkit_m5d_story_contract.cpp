@@ -1202,6 +1202,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   writeTextFile(gameDir / "data" / "rules.json", R"JSON({
     "rules": {
       "id": "m7e_game:rules",
+      "progression": { "xp_per_victory": 25 },
       "perception_ranges": { "default": 1500, "active_max": 2800, "assessenemy": 1200 }
     }
   })JSON");
@@ -1341,10 +1342,32 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   guard->setStateTime(20000);
   CHECK(rules->invokeState(guard, hero, nullptr, uncLoop) == 1);
 
-  // ZS_DEAD awards XP to player killer
+  // ZS_DEAD awards XP using configured progression.xp_per_victory (level 5 * 25 = 125)
   const int32_t expBefore = hero->handle().exp;
   CHECK(rules->invokeState(guard, hero, nullptr, deadInit) == 0);
-  CHECK(hero->handle().exp > expBefore);
+  CHECK(hero->handle().exp == expBefore + 125);
+
+  // Reverse symbolName lookup exposes native combat & perception function names (needed by isPlayerEnabledState)
+  CHECK(rules->symbolName(freezeInit.ptr) == "ZS_MAGICFREEZE");
+  const ScriptFn restartInflate = rules->findFunction("B_RESTARTINFLATE");
+  CHECK(restartInflate.isValid());
+  CHECK(rules->symbolName(restartInflate.ptr) == "B_RESTARTINFLATE");
+
+  // B_ASSESSUSEMOB on unowned/non-container interaction does NOT record theft or start combat
+  const ScriptFn useMobFn = rules->findFunction("B_ASSESSUSEMOB");
+  CHECK(useMobFn.isValid());
+  const int32_t crimeBeforeMob = modkit::RpgCrimeRuntime::totalPetzCounter(*guard, reg.rules(), bridge);
+  guard->setTarget(nullptr);
+  rules->invokeState(guard, hero, nullptr, useMobFn);
+  CHECK(modkit::RpgCrimeRuntime::totalPetzCounter(*guard, reg.rules(), bridge) == crimeBeforeMob);
+  CHECK(guard->target() == nullptr);
+
+  // ZS_REACTTOWEAPON_LOOP ends without escalating when player has sheathed weapon (WeaponState::NoWeapon)
+  const ScriptFn reactWeaponLoop = rules->findFunction("ZS_REACTTOWEAPON_LOOP");
+  CHECK(reactWeaponLoop.isValid());
+  guard->setStateTime(5000);
+  CHECK(rules->invokeState(guard, hero, nullptr, reactWeaponLoop) == 1);
+  CHECK(guard->target() == nullptr);
   }
 
 // --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---

@@ -2,6 +2,7 @@
 
 #include "game/npcactivityhost.h"
 #include "world/aiqueue.h"
+#include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -371,14 +372,48 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     return true;
     }
 
-  if(up == "B_ASSESSTHEFT" || up == "B_ASSESSUSEMOB") {
+  if(up == "B_ASSESSTHEFT") {
     if(other == nullptr || !other->isPlayer() || self.isDown())
       return true;
     if(cb.rules != nullptr) {
       const int32_t crimeTheft = RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_THEFT", RpgCrimeRuntime::kDefaultCrimeTheft);
       RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeTheft, *cb.rules, cb.currentDay, cb.bridge);
       }
-    triggerAttack(*other, up == "B_ASSESSTHEFT" ? 7 /* AR_Theft */ : 8 /* AR_UseMob */, 0);
+    triggerAttack(*other, 7 /* AR_Theft */, 0);
+    return true;
+    }
+
+  if(up == "B_ASSESSUSEMOB") {
+    if(other == nullptr || !other->isPlayer() || self.isDown() || !isHuman)
+      return true;
+    const Interactive* mob = other->interactive();
+    if(mob == nullptr || !mob->isContainer())
+      return true;
+    auto stripNamespace = [](std::string_view s) {
+      if(const size_t colon = s.rfind(':'); colon != std::string_view::npos)
+        s.remove_prefix(colon + 1);
+      return toUpperAscii(s);
+      };
+    const std::string_view ownerName  = mob->ownerName();
+    const std::string_view ownerGuild = mob->ownerGuildName();
+    bool isPossession = false;
+    if(!ownerName.empty()) {
+      const std::string selfSym = stripNamespace(world.rules().symbolName(self.instanceSymbol()));
+      if(!selfSym.empty() && selfSym == stripNamespace(ownerName))
+        isPossession = true;
+      }
+    if(!isPossession && !ownerGuild.empty() && cb.guilds != nullptr) {
+      const std::string_view selfGuildSym = cb.guilds->guildSymbol(self.guild());
+      if(!selfGuildSym.empty() && toUpperAscii(selfGuildSym) == toUpperAscii(ownerGuild))
+        isPossession = true;
+      }
+    if(!isPossession || world.rules().personAttitude(self, *other) == ATT_FRIENDLY)
+      return true;
+    if(cb.rules != nullptr) {
+      const int32_t crimeTheft = RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_THEFT", RpgCrimeRuntime::kDefaultCrimeTheft);
+      RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeTheft, *cb.rules, cb.currentDay, cb.bridge);
+      }
+    triggerAttack(*other, 8 /* AR_UseMob */, 0);
     return true;
     }
 

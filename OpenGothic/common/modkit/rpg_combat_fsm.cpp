@@ -801,9 +801,11 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       RpgTrophyRuntime::applyDeathTrophies(npc, *cb.registry, cb.randFn, tctx);
       }
     if(cb.otherActor != nullptr && cb.otherActor->isPlayer() && cb.rules != nullptr) {
-      const int32_t xpPerLvl = getIntRule(cb, "XP_PER_VICTORY", 10);
-      const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
-      RpgProgression::applyLevelUpG2(*cb.rules, *cb.otherActor, xp, {});
+      const int32_t xpPerLvl = cb.rules->progression.xpPerVictory;
+      if(xpPerLvl > 0) {
+        const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
+        RpgProgression::applyLevelUpG2(*cb.rules, *cb.otherActor, xp, {});
+        }
       }
     return true;
     }
@@ -882,9 +884,19 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
      name == "ZS_OBSERVEPLAYER_LOOP" || name == "ZS_CLEARROOM_LOOP" ||
      name == "ZS_COMMENTFAKEGUILD_LOOP") {
     const int32_t timeout = (name == "ZS_REACTTOWEAPON_LOOP" || name == "ZS_CLEARROOM_LOOP") ? 4 : 2;
+    if(name == "ZS_REACTTOWEAPON_LOOP" &&
+       (cb.otherActor == nullptr || cb.otherActor->weaponState() == WeaponState::NoWeapon)) {
+      result = kLoopEnd;
+      return true;
+      }
     if(int32_t(npc.stateTime() / 1000) >= timeout) {
-      if((name == "ZS_REACTTOWEAPON_LOOP" || name == "ZS_CLEARROOM_LOOP") && cb.otherActor != nullptr &&
-         !cb.otherActor->isDown() && distBetween(npc, cb.otherActor) <= 600) {
+      const bool shouldEscalate =
+          (name == "ZS_CLEARROOM_LOOP" && cb.otherActor != nullptr &&
+           !cb.otherActor->isDown() && distBetween(npc, cb.otherActor) <= 600) ||
+          (name == "ZS_REACTTOWEAPON_LOOP" && cb.otherActor != nullptr &&
+           !cb.otherActor->isDown() && cb.otherActor->weaponState() != WeaponState::NoWeapon &&
+           distBetween(npc, cb.otherActor) <= 600);
+      if(shouldEscalate) {
         if(const ScriptFn atk = findStateFn(world, "ZS_ATTACK"); atk.isValid())
           npc.aiPush(AiQueue::aiStartState(atk, 0, cb.otherActor, nullptr, ""));
         }

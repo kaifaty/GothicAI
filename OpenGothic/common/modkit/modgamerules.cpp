@@ -455,6 +455,12 @@ std::string_view ModGameRules::symbolName(size_t id) {
     }
   if(auto it = idToSymbol.find(id); it != idToSymbol.end())
     return it->second;
+  if(const auto* st = routineTable.findAiState(ScriptFn(id)); st != nullptr && !st->mname.empty())
+    return st->mname;
+  if(const std::string_view combatName = RpgCombatFsmRuntime::phaseName(ScriptFn(id)); !combatName.empty())
+    return combatName;
+  if(const std::string_view percName = RpgPerceptionRuntime::functionName(ScriptFn(id)); !percName.empty())
+    return percName;
   return {};
   }
 
@@ -825,6 +831,12 @@ int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
     }
 
   if(RpgPerceptionRuntime::isPerceptionFunction(fn)) {
+    const std::string_view percName = RpgPerceptionRuntime::functionName(fn);
+    if(percName == "B_RESTARTINFLATE" || percName == "B_RESTARTSUCKENERGY" || percName == "B_RESTARTSWARM") {
+      int res = 0;
+      RpgCombatFsmRuntime::runTimedSpellVictim(npc->world(), *npc, percName, res, makeCombatCb(npc));
+      return res;
+      }
     RpgPerceptionRuntime::Callbacks pcb;
     pcb.rules      = registry != nullptr ? &registry->rules() : nullptr;
     pcb.guilds     = &guildTable;
@@ -841,7 +853,7 @@ int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
                                : AiQueue::aiOutputSvm(target, key, 0));
         }
       };
-    RpgPerceptionRuntime::dispatch(npc->world(), *npc, other, victim, RpgPerceptionRuntime::functionName(fn), pcb);
+    RpgPerceptionRuntime::dispatch(npc->world(), *npc, other, victim, percName, pcb);
     return 0;
     }
 
