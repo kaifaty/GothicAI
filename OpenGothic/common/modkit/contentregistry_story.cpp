@@ -325,6 +325,34 @@ bool ContentRegistry::loadStoryJson(const std::string& modId, std::string_view j
       }
     }
 
+  if(auto ambIt = doc.FindMember("ambient_dialogs"); ambIt != doc.MemberEnd() && ambIt->value.IsArray()) {
+    for(const auto& v : ambIt->value.GetArray()) {
+      if(!v.IsObject()) {
+        error = "Ambient dialog entry must be an object";
+        return false;
+        }
+      AmbientDialogDef def;
+      def.ownerMod = modId;
+      if(auto it = v.FindMember("guild"); it != v.MemberEnd() && it->value.IsInt())
+        def.guild = it->value.GetInt();
+      if(auto it = v.FindMember("npc_types"); it != v.MemberEnd() && it->value.IsUint())
+        def.npcTypes = it->value.GetUint();
+      if(auto it = v.FindMember("voice"); it != v.MemberEnd() && it->value.IsInt())
+        def.voice = it->value.GetInt();
+      if(auto it = v.FindMember("suffix"); it != v.MemberEnd() && it->value.IsString())
+        def.suffix.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = v.FindMember("dialogs"); it != v.MemberEnd() && it->value.IsArray()) {
+        for(const auto& d : it->value.GetArray()) {
+          if(d.IsString())
+            def.dialogs.emplace_back(d.GetString(), d.GetStringLength());
+          else if(d.IsUint())
+            def.dialogs.push_back(std::to_string(d.GetUint()));
+          }
+        }
+      ambientDialogList.push_back(std::move(def));
+      }
+    }
+
   return true;
   }
 
@@ -389,6 +417,7 @@ bool ContentRegistry::validateStoryFreeze(std::string& error) const {
 void ContentRegistry::clearStory() {
   chaptersById.clear();
   triggersById.clear();
+  ambientDialogList.clear();
   }
 
 namespace detail {

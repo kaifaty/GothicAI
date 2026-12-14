@@ -150,6 +150,15 @@ struct TriggerDef final {
   std::string                  ownerMod;
   };
 
+struct AmbientDialogDef final {
+  int32_t                  guild    = 0;
+  uint32_t                 npcTypes = 0;
+  int32_t                  voice    = -1; // -1 = any voice
+  std::string              suffix;
+  std::vector<std::string> dialogs;
+  std::string              ownerMod;
+  };
+
 struct FactionDef final {
   std::string id;           // canonical "base_gothic:citizens" / "gothic:citizens" or "mod:faction"
   std::string name;

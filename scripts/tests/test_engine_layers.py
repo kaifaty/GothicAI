@@ -167,21 +167,27 @@ def test_bridge_cannot_include_gothic(repo):
     assert ["ai_bridge/bridge.cpp", "common/game/gamescript.h"] in c["violation_edges"]
 
 
-def test_bridge_storygraph_program_h_vs_program_cpp_and_stock(repo):
+def test_bridge_storygraph_program_h_vs_program_cpp_and_gothic(repo):
     write(repo, "ai_bridge/storygraph/program.h", "#pragma once\n")
     write(repo, "ai_bridge/storygraph/program.cpp", '#include "program.h"\n')
     write(repo, "common/game/definitions/stockstoryprograms.h", "#pragma once\n")
-    write(repo, "ai_bridge/bridge_ok.cpp", '#include "storygraph/program.h"\n')
+    write(repo, "common/gothic.h", "#pragma once\n")
+    write(
+        repo,
+        "ai_bridge/bridge_ok.cpp",
+        '#include "storygraph/program.h"\n#include "game/definitions/stockstoryprograms.h"\n',
+    )
     assert layers.layer_of("ai_bridge/storygraph/program.h") == "rpg"
     assert layers.layer_of("ai_bridge/storygraph/program.cpp") == "import"
     assert layers.layer_of("common/daedalus/vm.h") == "import"
-    assert layers.layer_of("common/game/definitions/stockstoryprograms.h") == "gothic"
+    assert layers.layer_of("common/game/definitions/stockstoryprograms.h") == "rpg"
+    assert layers.layer_of("common/gothic.h") == "gothic"
     c_ok = layers.census(repo / "OpenGothic")
     assert all(edge[0] != "ai_bridge/bridge_ok.cpp" for edge in c_ok["violation_edges"])
 
-    write(repo, "ai_bridge/bridge_bad.cpp", '#include "game/definitions/stockstoryprograms.h"\n')
+    write(repo, "ai_bridge/bridge_bad.cpp", '#include "gothic.h"\n')
     c_bad = layers.census(repo / "OpenGothic")
-    assert ["ai_bridge/bridge_bad.cpp", "common/game/definitions/stockstoryprograms.h"] in c_bad["violation_edges"]
+    assert ["ai_bridge/bridge_bad.cpp", "common/gothic.h"] in c_bad["violation_edges"]
 
 
 def test_check_strict_fails_on_violations_and_foreign_definitions(repo, monkeypatch):

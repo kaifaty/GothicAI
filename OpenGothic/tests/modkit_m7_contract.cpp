@@ -1,0 +1,460 @@
+#include "common/game/questlog.h"
+#include "common/game/serialize.h"
+#include "common/game/storyscripthost.h"
+#include "common/modkit/contentregistry.h"
+#include "common/modkit/modgamerules.h"
+#include "common/modkit/modstate.h"
+#include "common/modkit/rpg_story_programs.h"
+#include "common/world/records/liveinstances.h"
+#include "ai_bridge/storygraph/expr.h"
+#include "ai_bridge/storygraph/program.h"
+
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace modkit;
+using namespace storygraph;
+
+int gFailures = 0;
+
+void check(bool cond, const char* msg) {
+  if(!cond) {
+    std::cerr << "[FAIL] " << msg << "\n";
+    ++gFailures;
+    }
+  }
+
+StockStoryPrograms::Catalog makeSyntheticCatalog() {
+  StockStoryPrograms::Catalog cat;
+  cat.symbols["TEST_COUNTER"]        = 1001u;
+  cat.symbols["KAPITEL"]             = 1002u;
+  cat.symbols["MOB_LOCKED"]          = 1003u;
+  cat.symbols["MOB_USED_COUNT"]      = 1004u;
+  cat.symbols["TRIGGER_FIRED_COUNT"] = 1005u;
+  cat.symbols["TEST_LABEL"]          = 1006u;
+  cat.symbols["SUB_ADD_FIVE"]        = 2001u;
+  cat.symbols["RUN_STORY_STEP"]      = 2002u;
+  cat.symbols["COND_MOB_UNLOCKED"]   = 2003u;
+  cat.symbols["ON_USE_SHRINE_S1"]    = 2004u;
+  cat.symbols["EVT_GATE_TRIGGER"]    = 2005u;
+  cat.symbols["DIA_GUARD_HELLO"]     = 3001u;
+  cat.symbols["DIA_GUARD_COND"]      = 2006u;
+  cat.symbols["DIA_GUARD_INFO"]      = 2007u;
+  cat.symbols["DIA_AMB_VLK_1"]       = 3002u;
+  cat.symbols["NPC_GUARD"]           = 4001u;
+  cat.symbols["PC_HERO"]             = 4002u;
+
+  cat.integers["TRUE"]  = 1;
+  cat.integers["FALSE"] = 0;
+  cat.strings["TOPIC_M7"] = "M7 Story Quest";
+
+  // 2001: int SUB_ADD_FIVE() { TEST_COUNTER = TEST_COUNTER + 5; return TEST_COUNTER; }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2001u;
+    e.name       = "SUB_ADD_FIVE";
+    e.returnType = 2u; // Int
+    e.program.returns = true;
+    {
+      Step s;
+      s.kind   = Step::Store;
+      s.target = ex::var("TEST_COUNTER");
+      s.value  = ex::exact("+", {ex::var("TEST_COUNTER"), ex::integer(5)});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind  = Step::Return;
+      s.value = ex::var("TEST_COUNTER");
+      e.program.steps.push_back(std::move(s));
+    }
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  // 2002: int RUN_STORY_STEP() {
+  //   SUB_ADD_FIVE();
+  //   KAPITEL = 2;
+  //   TEST_LABEL = CONCATSTRINGS("ch=", INTTOSTRING(KAPITEL));
+  //   LOG_CREATETOPIC(TOPIC_M7, 1);
+  //   LOG_ADDENTRY(TOPIC_M7, "Started via RpgStoryProgramRunner");
+  //   LOG_SETTOPICSTATUS(TOPIC_M7, 2);
+  //   INFO_ADDCHOICE(3001, "Option A", 2001);
+  //   return TEST_COUNTER;
+  // }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2002u;
+    e.name       = "RUN_STORY_STEP";
+    e.returnType = 2u;
+    e.program.returns = true;
+    {
+      Step s;
+      s.kind = Step::Call;
+      s.call = ex::fn("SUB_ADD_FIVE", {});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind   = Step::Store;
+      s.target = ex::var("KAPITEL");
+      s.value  = ex::integer(2);
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind   = Step::Store;
+      s.target = ex::var("TEST_LABEL");
+      s.value  = ex::call("CONCATSTRINGS", {ex::str("ch="), ex::call("INTTOSTRING", {ex::var("KAPITEL")})});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind = Step::Call;
+      s.call = ex::call("LOG_CREATETOPIC", {ex::var("TOPIC_M7"), ex::integer(1)});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind = Step::Call;
+      s.call = ex::call("LOG_ADDENTRY", {ex::var("TOPIC_M7"), ex::str("Started via RpgStoryProgramRunner")});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind = Step::Call;
+      s.call = ex::call("LOG_SETTOPICSTATUS", {ex::var("TOPIC_M7"), ex::integer(2)});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind = Step::Call;
+      s.call = ex::call("INFO_ADDCHOICE", {ex::integer(3001), ex::str("Option A"), ex::integer(2001)});
+      e.program.steps.push_back(std::move(s));
+    }
+    {
+      Step s;
+      s.kind  = Step::Return;
+      s.value = ex::var("TEST_COUNTER");
+      e.program.steps.push_back(std::move(s));
+    }
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  // 2003: int COND_MOB_UNLOCKED() { return MOB_LOCKED == 0; }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2003u;
+    e.name       = "COND_MOB_UNLOCKED";
+    e.returnType = 2u;
+    e.program.returns = true;
+    Step s;
+    s.kind  = Step::Return;
+    s.value = ex::exact("==", {ex::var("MOB_LOCKED"), ex::integer(0)});
+    e.program.steps.push_back(std::move(s));
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  // 2004: void ON_USE_SHRINE_S1() { MOB_USED_COUNT = MOB_USED_COUNT + 1; }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2004u;
+    e.name       = "ON_USE_SHRINE_S1";
+    e.returnType = 0u;
+    Step s;
+    s.kind   = Step::Store;
+    s.target = ex::var("MOB_USED_COUNT");
+    s.value  = ex::exact("+", {ex::var("MOB_USED_COUNT"), ex::integer(1)});
+    e.program.steps.push_back(std::move(s));
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  // 2005: void EVT_GATE_TRIGGER() { TRIGGER_FIRED_COUNT = TRIGGER_FIRED_COUNT + 1; }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2005u;
+    e.name       = "EVT_GATE_TRIGGER";
+    e.returnType = 0u;
+    Step s;
+    s.kind   = Step::Store;
+    s.target = ex::var("TRIGGER_FIRED_COUNT");
+    s.value  = ex::exact("+", {ex::var("TRIGGER_FIRED_COUNT"), ex::integer(1)});
+    e.program.steps.push_back(std::move(s));
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  // 2006: int DIA_GUARD_COND() { return TEST_COUNTER >= 5; }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2006u;
+    e.name       = "DIA_GUARD_COND";
+    e.returnType = 2u;
+    e.program.returns = true;
+    Step s;
+    s.kind  = Step::Return;
+    s.value = ex::exact(">=", {ex::var("TEST_COUNTER"), ex::integer(5)});
+    e.program.steps.push_back(std::move(s));
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  // 2007: void DIA_GUARD_INFO() { TEST_COUNTER = TEST_COUNTER + 10; }
+  {
+    StockStoryPrograms::Entry e;
+    e.id         = 2007u;
+    e.name       = "DIA_GUARD_INFO";
+    e.returnType = 0u;
+    Step s;
+    s.kind   = Step::Store;
+    s.target = ex::var("TEST_COUNTER");
+    s.value  = ex::exact("+", {ex::var("TEST_COUNTER"), ex::integer(10)});
+    e.program.steps.push_back(std::move(s));
+    cat.programs.emplace(e.id, std::move(e));
+  }
+
+  return cat;
+  }
+
+NativeBaseCatalog::Selection makeSyntheticNativeCatalog() {
+  NativeBaseCatalog::Selection sel;
+  sel.directorFirstId = 50000u;
+  sel.initialState = {
+    {1001u, "TEST_COUNTER",        std::vector<int32_t>{0}},
+    {1002u, "KAPITEL",             std::vector<int32_t>{1}},
+    {1003u, "MOB_LOCKED",          std::vector<int32_t>{1}},
+    {1004u, "MOB_USED_COUNT",      std::vector<int32_t>{0}},
+    {1005u, "TRIGGER_FIRED_COUNT", std::vector<int32_t>{0}},
+    {1006u, "TEST_LABEL",          std::vector<std::string>{""}},
+    };
+  sel.identities.npcs    = {{4001u, "NPC_GUARD"}, {4002u, "PC_HERO"}};
+  sel.identities.dialogs = {{3001u, "DIA_GUARD_HELLO"}, {3002u, "DIA_AMB_VLK_1"}};
+  return sel;
+  }
+
+std::vector<std::shared_ptr<DialogInstance>> makeSyntheticDialogs() {
+  auto d1 = std::make_shared<DialogInstance>();
+  d1->setRecordIdentity(3001u);
+  d1->npc         = 4001;
+  d1->nr          = 10;
+  d1->important   = 0;
+  d1->condition   = 2006;
+  d1->information = 2007;
+  d1->description = "Hail, guard!";
+  d1->trade       = 0;
+  d1->permanent   = 0;
+
+  auto d2 = std::make_shared<DialogInstance>();
+  d2->setRecordIdentity(3002u);
+  d2->npc         = 0;
+  d2->nr          = 20;
+  d2->important   = 0;
+  d2->condition   = 0;
+  d2->information = 0;
+  d2->description = "What's new in town?";
+  d2->trade       = 0;
+  d2->permanent   = 1;
+
+  return {d1, d2};
+  }
+
+void testStoryProgramRunnerAndHost() {
+  ModGameRules  rules;
+  ModStateStore state;
+  rules.setModStateStore(&state);
+
+  auto& runner = rules.ensureStoryPrograms();
+  runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs(),
+                         {{3, 1u << uint32_t(NpcType::G2_AMBIENT), 1, "VLK_1", {3002u}}});
+  check(runner.isLoaded(), "runner should be loaded");
+
+  int32_t result = 0;
+  bool    failed = false;
+  const bool ran = runner.runProgramByName("RUN_STORY_STEP", nullptr, nullptr, result, &failed);
+  check(ran && !failed, "RUN_STORY_STEP should run without error");
+  check(result == 5, "RUN_STORY_STEP should return 5 from SUB_ADD_FIVE");
+  check(runner.globalInt("TEST_COUNTER") == 5, "TEST_COUNTER should be 5");
+  check(runner.globalInt("KAPITEL") == 2, "KAPITEL should be updated to 2");
+  check(RpgStoryRuntime::chapter(state) == 2, "ModStateStore chapter should mirror KAPITEL=2");
+  check(runner.stringSymbol("TEST_LABEL") == "ch=2", "CONCATSTRINGS + INTTOSTRING should produce 'ch=2'");
+
+  const auto* q = rules.story().questLog().findQuest("M7 Story Quest");
+  check(q != nullptr, "LOG_CREATETOPIC should register quest in ModGameRules::story().questLog()");
+  check(q != nullptr && q->status == QuestLog::Status::Success, "LOG_SETTOPICSTATUS should update quest status");
+  check(q != nullptr && q->entry.size() == 1 && q->entry[0] == "Started via RpgStoryProgramRunner",
+        "LOG_ADDENTRY should append quest log entry");
+
+  const auto* dlg = runner.findInfo(3001u);
+  check(dlg != nullptr && dlg->choices.size() == 1 && dlg->choices[0].text == "Option A",
+        "INFO_ADDCHOICE should register sub-choice on DialogInstance");
+
+  // ModStoryHost (IStoryScriptHost) delegation check.
+  IStoryScriptHost* host = rules.storyHost();
+  check(host != nullptr, "ModGameRules::storyHost() must return ModStoryHost");
+  check(host->storySymbolIndex("DIA_GUARD_HELLO") == 3001, "ModStoryHost::storySymbolIndex should find dialog");
+  check(host->storySymbolKind("DIA_GUARD_HELLO") == StorySymbolKind::Info, "ModStoryHost::storySymbolKind Info");
+  check(host->storyDialogName(3001u) == "DIA_GUARD_HELLO", "ModStoryHost::storyDialogName");
+  check(host->storyDialogFunction("DIA_GUARD_HELLO", true) == 2006u, "ModStoryHost::storyDialogFunction cond");
+  check(host->storyDialogFunction("DIA_GUARD_HELLO", false) == 2007u, "ModStoryHost::storyDialogFunction info");
+  check(host->preparedStockProgram(2001u) != nullptr, "ModStoryHost::preparedStockProgram");
+
+  int32_t subRes = 0;
+  bool    subFail = false;
+  check(host->invokeStockProgram(2001u, subRes, &subFail) && !subFail && subRes == 10,
+        "ModStoryHost::invokeStockProgram should advance TEST_COUNTER to 10");
+
+  // Director variable via OwnSymbols.
+  const std::string dirVar = host->addStoryVariable("DIR_M7_FLAG", 42);
+  check(dirVar == "DIR_M7_FLAG", "addStoryVariable should return symbol name");
+  check(host->findDirectorSymbol("DIR_M7_FLAG").has_value(), "findDirectorSymbol should locate DIR_M7_FLAG");
+  check(host->directorIntValue("DIR_M7_FLAG") == 42, "directorIntValue should read 42");
+  check(host->setDirectorIntValue("DIR_M7_FLAG", 77) && host->directorIntValue("DIR_M7_FLAG") == 77,
+        "setDirectorIntValue should update DIR_M7_FLAG to 77");
+  }
+
+void testMobsiAndWorldTriggers() {
+  ModGameRules rules;
+  auto& runner = rules.ensureStoryPrograms();
+  runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
+
+  // Fake Npc pointer is never dereferenced by COND_MOB_UNLOCKED / ON_USE_SHRINE_S1 when passed via invokeCond/useInteractive;
+  // test via runProgramByName + ModGameRules::invokeWorldTrigger + ModGameRules::useInteractive(nullptr, ...).
+  int32_t condVal = -1;
+  bool    failed  = false;
+  check(runner.runProgramByName("COND_MOB_UNLOCKED", nullptr, nullptr, condVal, &failed) && !failed && condVal == 0,
+        "MOB_LOCKED=1 => COND_MOB_UNLOCKED should return 0");
+  runner.setGlobalInt("MOB_LOCKED", 0);
+  check(runner.runProgramByName("COND_MOB_UNLOCKED", nullptr, nullptr, condVal, &failed) && !failed && condVal == 1,
+        "MOB_LOCKED=0 => COND_MOB_UNLOCKED should return 1");
+
+  // useInteractive falls through to RpgStoryProgramRunner.
+  rules.useInteractive(nullptr, "ON_USE_SHRINE_S1");
+  check(runner.globalInt("MOB_USED_COUNT") == 1, "useInteractive should execute ON_USE_SHRINE_S1");
+
+  // invokeWorldTrigger falls through to RpgStoryProgramRunner unless handled by declarative/Luau hook.
+  rules.invokeWorldTrigger("EVT_GATE_TRIGGER");
+  check(runner.globalInt("TRIGGER_FIRED_COUNT") == 1, "invokeWorldTrigger should run EVT_GATE_TRIGGER");
+
+  rules.setWorldTriggerHandledCallback([](std::string_view fn) { return fn == "EVT_GATE_TRIGGER"; });
+  rules.invokeWorldTrigger("EVT_GATE_TRIGGER");
+  check(runner.globalInt("TRIGGER_FIRED_COUNT") == 1, "worldTriggerHandledCallback should suppress stock trigger");
+  }
+
+void testDialogChoicesPatchAndAmbient() {
+  ContentRegistry reg;
+  std::string     err;
+  const char* ambientJson = R"JSON({
+    "ambient_dialogs": [
+      { "guild": 3, "npc_types": 1, "voice": 1, "suffix": "VLK_1", "dialogs": ["DIA_AMB_VLK_1"] }
+    ]
+  })JSON";
+  check(reg.loadDataJson("base_gothic", ambientJson, err), "ContentRegistry should parse ambient_dialogs JSON");
+  check(reg.ambientDialogs().size() == 1 && reg.ambientDialogs()[0].suffix == "VLK_1",
+        "ContentRegistry::ambientDialogs() should expose parsed selector");
+  check(reg.freeze(err), "registry freeze should succeed");
+
+  ModGameRules rules;
+  rules.setContentRegistry(&reg);
+  auto& runner = rules.ensureStoryPrograms();
+  runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
+  check(runner.ambientDialogSelectors().size() == 1, "runner should sync ambient selectors from ContentRegistry");
+
+  // Ambient assignment to a VLK voice-1 G2_AMBIENT NPC.
+  auto citizen = std::make_shared<NpcInstance>();
+  citizen->setRecordIdentity(4001u);
+  citizen->guild = 3;
+  citizen->type  = NpcType::G2_AMBIENT;
+  citizen->voice = 1;
+  runner.assignAmbientInfos(citizen);
+  check(runner.findInfo(3002u)->npc == 4001, "B_ASSIGNAMBIENTINFOS should bind DIA_AMB_VLK_1 to citizen");
+
+  auto hero = std::make_shared<NpcInstance>();
+  hero->setRecordIdentity(4002u);
+
+  // Before TEST_COUNTER >= 5, DIA_GUARD_HELLO condition is false, only ambient dialog is offered.
+  auto choicesBefore = rules.dialogChoices(hero, citizen, {}, false);
+  check(choicesBefore.size() == 1 && choicesBefore[0].infoSymbol == 3002u,
+        "Only ambient dialog should show before TEST_COUNTER >= 5");
+
+  runner.setGlobalInt("TEST_COUNTER", 5);
+  auto choicesAfter = rules.dialogChoices(hero, citizen, {}, false);
+  check(choicesAfter.size() == 2 && choicesAfter[0].infoSymbol == 3001u && choicesAfter[1].infoSymbol == 3002u,
+        "Both DIA_GUARD_HELLO and ambient dialog should show sorted by nr");
+  }
+
+void testV59SaveLoadRoundTrip() {
+  std::vector<uint8_t> buffer;
+  {
+    ModGameRules rules;
+    auto& runner = rules.ensureStoryPrograms();
+    runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
+    runner.setGlobalInt("TEST_COUNTER", 123);
+    runner.setNpcInfoKnown(4002u, 3001u);
+    std::string why;
+    check(runner.ownSymbols().addInt("DIR_SAVED_VAR", why), "addInt DIR_SAVED_VAR");
+    check(runner.ownSymbols().setInt("DIR_SAVED_VAR", 999), "setInt DIR_SAVED_VAR");
+
+    Tempest::MemWriter writer(buffer);
+    Serialize fout(writer);
+    fout.setEntry("game/director");
+    runner.saveDirectorSymbols(fout);
+    fout.setEntry("game/runtime");
+    runner.saveRuntimeState(fout);
+    fout.setEntry("game/dialogs");
+    runner.saveKnownDialogs(fout);
+  }
+
+  {
+    ModGameRules rules;
+    auto& runner = rules.ensureStoryPrograms();
+    runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
+
+    Tempest::MemReader reader(buffer);
+    Serialize fin(reader);
+    check(fin.setEntry("game/director") && runner.loadDirectorSymbols(fin), "loadDirectorSymbols");
+    check(fin.setEntry("game/runtime"), "setEntry game/runtime");
+    runner.loadRuntimeState(fin);
+    check(fin.setEntry("game/dialogs"), "setEntry game/dialogs");
+    runner.loadKnownDialogs(fin);
+
+    check(runner.globalInt("TEST_COUNTER") == 123, "saved TEST_COUNTER=123 should round-trip");
+    check(runner.doesNpcKnowInfo(4002u, 3001u), "saved dlgKnownInfos should round-trip");
+    check(runner.ownSymbols().intValue("DIR_SAVED_VAR") == 999, "saved DIR_SAVED_VAR=999 should round-trip");
+  }
+  }
+
+void testStoryHooksSwampratFix() {
+  const std::string path = std::string(MODKIT_REPO_ROOT) + "/OpenGothic/common/import/basegothic_story.cpp";
+  std::ifstream in(path);
+  check(bool(in), "basegothic_story.cpp should be readable");
+  const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  check(content.find("SWAMPRAT        = \"ALLIGATORJACK_KROKOSKILLED\"") != std::string::npos,
+        "story_hooks.luau must map SWAMPRAT to ALLIGATORJACK_KROKOSKILLED (#2210)");
+  check(content.find("ALLIGATOR       = \"ALLIGATORJACK_KROKOSKILLED\"") == std::string::npos,
+        "stale ALLIGATOR key must be removed (#2210)");
+  }
+
+} // namespace
+
+int main() {
+  testStoryProgramRunnerAndHost();
+  testMobsiAndWorldTriggers();
+  testDialogChoicesPatchAndAmbient();
+  testV59SaveLoadRoundTrip();
+  testStoryHooksSwampratFix();
+
+  if(gFailures != 0) {
+    std::cerr << "[FAIL] modkit_m7_contract: " << gFailures << " failure(s)\n";
+    return 1;
+    }
+  std::cout << "[PASS] modkit_m7_contract: all M7f StoryProgramRunner + ModStoryHost + MOBSI + ambient + v59 contracts passed\n";
+  return 0;
+  }

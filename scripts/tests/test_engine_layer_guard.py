@@ -108,19 +108,23 @@ def test_bridge_transitive_rpg_to_gothic_without_vm_fails(tmp_path):
     assert "[bridge] ai_bridge/bridge.cpp:1 -> common/world/helper.h:2 -> common/game/constants.h" in message
 
 
-def test_bridge_allows_program_h_but_forbids_lifter_and_stock_programs(tmp_path):
+def test_bridge_allows_program_h_and_stock_programs_but_forbids_gothic(tmp_path):
     tree = dict(TREE)
     tree["ai_bridge/storygraph/program.h"] = "#pragma once\n"
-    tree["ai_bridge/bridge.cpp"] = '#include "storygraph/program.h"\n'
+    tree["common/game/definitions/stockstoryprograms.h"] = "#pragma once\n"
+    tree["ai_bridge/bridge.cpp"] = (
+        '#include "storygraph/program.h"\n'
+        '#include "game/definitions/stockstoryprograms.h"\n'
+    )
     ok_result = guard(tmp_path, tree)
     assert ok_result.returncode == 0, ok_result.stderr
 
     bad_tree = dict(tree)
-    bad_tree["common/game/definitions/stockstoryprograms.h"] = "#pragma once\n"
-    bad_tree["ai_bridge/bridge.cpp"] = '#include "game/definitions/stockstoryprograms.h"\n'
+    bad_tree["common/gothic.h"] = "#pragma once\n"
+    bad_tree["ai_bridge/bridge.cpp"] = '#include "gothic.h"\n'
     bad_result = guard(tmp_path, bad_tree)
     assert bad_result.returncode != 0
-    assert "[bridge] ai_bridge/bridge.cpp:1 -> common/game/definitions/stockstoryprograms.h" in " ".join(
+    assert "[bridge] ai_bridge/bridge.cpp:1 -> common/gothic.h" in " ".join(
         bad_result.stderr.split()
     )
 

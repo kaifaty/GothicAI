@@ -20,6 +20,8 @@
 
 namespace modkit {
 
+class RpgStoryProgramRunner;
+
 // Pure data + Luau implementation of GameRules for standalone `--game` RPG packages.
 // Lives in the `rpg` layer with zero dependency on Daedalus, GameScript, or OPENGOTHIC_BASE.
 class ModGameRules final : public GameRules {
@@ -65,7 +67,19 @@ class ModGameRules final : public GameRules {
     void setWorldTriggerCallback(std::function<void(std::string_view)> fn) {
       worldTriggerFn = std::move(fn);
       }
-    void setModStateStore(ModStateStore* store)      { stateStorePtr = store; storyRuntime.setStateStore(store); }
+    void setWorldTriggerHandledCallback(std::function<bool(std::string_view)> fn) {
+      worldTriggerHandledFn = std::move(fn);
+      }
+    void setMobsiCondCallback(std::function<std::optional<int>(Npc&, std::string_view)> fn) {
+      mobsiCondFn = std::move(fn);
+      }
+    void setMobsiUseCallback(std::function<bool(Npc&, std::string_view)> fn) {
+      mobsiUseFn = std::move(fn);
+      }
+    RpgStoryProgramRunner*       storyPrograms() noexcept { return storyProgramRunner.get(); }
+    const RpgStoryProgramRunner* storyPrograms() const noexcept { return storyProgramRunner.get(); }
+    RpgStoryProgramRunner&       ensureStoryPrograms();
+    void                         setModStateStore(ModStateStore* store)      { stateStorePtr = store; storyRuntime.setStateStore(store); }
     ModStateStore*         modStateStore() const noexcept { return stateStorePtr; }
     IScriptSymbolBridge*   symbolBridge() noexcept;
     const ContentRegistry* contentRegistry() const noexcept { return registry; }
@@ -130,11 +144,13 @@ class ModGameRules final : public GameRules {
     bool isAttack(const Npc& npc) const override;
     ScriptFn playerPercAssessMagic() override;
     const PerDist& percRanges() const override;
+    PerDist&       percRangesMut() noexcept { return perRanges; }
 
     // Guilds and attitudes.
     const GuildTraits& guildTraits() const override { return guildTable.guildTraits(); }
     const GuildRecord& guildVal() const override    { return guildTable.guildValues(); }
     const RpgGuildTable& guildTableRef() const noexcept { return guildTable; }
+    RpgGuildTable&       guildTableMut() noexcept       { return guildTable; }
     Attitude personAttitude(const Npc& a, const Npc& b) const override;
     Attitude guildAttitude(const Npc& a, const Npc& b) const override;
     bool isFriendlyFire(const Npc& src, const Npc& dst) const override;
@@ -259,6 +275,7 @@ class ModGameRules final : public GameRules {
     RpgRoutineRuntime  routineTable;
     RpgStoryRuntime    storyRuntime;
     StartupFloor       floorDefer;
+    std::unique_ptr<RpgStoryProgramRunner> storyProgramRunner;
     mutable std::unique_ptr<IStoryScriptHost> standaloneStoryHost;
     RulesDef           defaultRules{};
     FocusRecord   fNorm{}, fMelee{}, fRange{}, fMage{};
@@ -278,6 +295,9 @@ class ModGameRules final : public GameRules {
     RpgRoutineRuntime::LifecycleHookFn                            routineExitFn;
     std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;
     std::function<void(std::string_view)>                         worldTriggerFn;
+    std::function<bool(std::string_view)>                         worldTriggerHandledFn;
+    std::function<std::optional<int>(Npc&, std::string_view)>     mobsiCondFn;
+    std::function<bool(Npc&, std::string_view)>                   mobsiUseFn;
 
     std::mt19937 rng;
     std::unordered_map<const Npc*, std::mt19937> isolatedRandom;

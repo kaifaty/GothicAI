@@ -3,6 +3,8 @@
 #include "rpg_crime.h"
 #include "rpg_herocontrols.h"
 #include "rpg_perceptions.h"
+#include "rpg_story_programs.h"
+#include "world/records/liveinstances.h"
 
 #include "game/gamehost.h"
 #include "game/healing.h"
@@ -341,7 +343,8 @@ std::string ModGameRules::normalizeSymbol(std::string_view name) const {
   }
 
 std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) const {
-  auto rec = std::make_shared<NpcRecord>();
+  auto rec = std::make_shared<NpcInstance>();
+  rec->setRecordIdentity((instance == size_t(-1)) ? 0u : uint32_t(instance));
   rec->id                           = int32_t(instance);
   rec->name[0]                      = (instance == kPlayerSymbolId) ? "Hero" : "Adventurer";
   rec->guild                        = 1;
@@ -435,6 +438,10 @@ size_t ModGameRules::findSymbolIndex(std::string_view name) {
   const std::string key = normalizeSymbol(name);
   if(auto it = symbolToId.find(key); it != symbolToId.end())
     return it->second;
+  if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+    if(const auto id = storyProgramRunner->symbolIndex(name); id && *id >= 0)
+      return size_t(*id);
+    }
   return size_t(-1);
   }
 
@@ -461,6 +468,10 @@ std::string_view ModGameRules::symbolName(size_t id) {
     return combatName;
   if(const std::string_view percName = RpgPerceptionRuntime::functionName(ScriptFn(id)); !percName.empty())
     return percName;
+  if(storyProgramRunner && storyProgramRunner->isLoaded() && id != size_t(-1)) {
+    if(const std::string_view sym = storyProgramRunner->symbolName(uint32_t(id)); !sym.empty())
+      return sym;
+    }
   return {};
   }
 
@@ -469,10 +480,22 @@ ScriptFn ModGameRules::findFunction(std::string_view name) {
     return fn;
   if(ScriptFn fn = RpgCombatFsmRuntime::findFunction(name); fn.isValid())
     return fn;
-  return RpgPerceptionRuntime::findFunction(name);
+  if(ScriptFn fn = RpgPerceptionRuntime::findFunction(name); fn.isValid())
+    return fn;
+  if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+    if(const auto id = storyProgramRunner->scriptFunctionId(name))
+      return ScriptFn(*id);
+    }
+  return {};
   }
 
 int32_t ModGameRules::intSymbol(std::string_view name, int32_t fallback) {
+  if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+    if(const auto v = storyProgramRunner->globalInt(name))
+      return *v;
+    if(const auto c = storyProgramRunner->intConstant(name))
+      return *c;
+    }
   if(auto* br = symbolBridge()) {
     if(auto v = br->getInt(name); v.has_value())
       return *v;
@@ -480,8 +503,12 @@ int32_t ModGameRules::intSymbol(std::string_view name, int32_t fallback) {
   return fallback;
   }
 
-std::string_view ModGameRules::stringSymbol(std::string_view) {
-  return {};
+std::string_view ModGameRules::stringSymbol(std::string_view name) {
+  if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+    if(const auto s = storyProgramRunner->stringSymbol(name); !s.empty())
+      return s;
+    }
+  return storyRuntime.resolveString(name);
   }
 
 bool ModGameRules::isNpcInstance(size_t id) {
@@ -538,6 +565,9 @@ auto ModGameRules::createNpc(Npc& owner, size_t instance, std::string_view waypo
   if(!waypoint.empty())
     rec->wp = std::string(waypoint);
   kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
+  auto* inst = static_cast<NpcInstance*>(rec.get());
+  inst->setRecordIdentity(kind);
+  inst->user_ptr = &owner;
   npcOwners[rec.get()] = &owner;
   return rec;
   }
@@ -646,7 +676,7 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
   }
 
 auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
-  auto rec = std::make_shared<NpcRecord>();
+  auto rec = std::make_shared<NpcInstance>();
   uint32_t symbol = 0;
   fin.read(symbol);
   const uint32_t originalSymbol = symbol;
@@ -654,29 +684,45 @@ auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::s
   if(config.remapSavedNpcId)
     symbol = config.remapSavedNpcId(originalSymbol);
   kind = symbol;
+  rec->setRecordIdentity(kind);
   fin.readNpc(*rec, savedAsModNpc ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
-  if(owner != nullptr)
+  if(owner != nullptr) {
+    rec->user_ptr = owner;
     npcOwners[rec.get()] = owner;
+    }
   return rec;
   }
 
-void ModGameRules::bindNpc(const std::shared_ptr<NpcRecord>&) {}
+void ModGameRules::bindNpc(const std::shared_ptr<NpcRecord>& rec) {
+  if(!storyProgramRunner || !storyProgramRunner->isLoaded() || !rec)
+    return;
+  auto inst = std::static_pointer_cast<NpcInstance>(rec);
+  if(auto* alias = storyProgramRunner->ownedInstance(inst->symbol_index()))
+    *alias = std::move(inst);
+  }
 
 auto ModGameRules::copyNpc(const std::shared_ptr<NpcRecord>& npc) -> std::shared_ptr<NpcRecord> {
   if(!npc)
     return nullptr;
-  return std::make_shared<NpcRecord>(*npc);
+  auto copy = std::make_shared<NpcInstance>();
+  static_cast<NpcRecord&>(*copy) = *npc;
+  copy->setRecordIdentity(static_cast<const NpcInstance*>(npc.get())->symbol_index());
+  return copy;
   }
 
 void ModGameRules::restoreNpc(const std::shared_ptr<NpcRecord>& dst, const std::shared_ptr<NpcRecord>& src, Npc& owner) {
   if(dst && src) {
     *dst = *src;
+    static_cast<NpcInstance*>(dst.get())->user_ptr = &owner;
     npcOwners[dst.get()] = &owner;
     }
   }
 
 void ModGameRules::detachNpc(const std::shared_ptr<NpcRecord>& npc, Npc& owner) {
   if(npc) {
+    auto* inst = static_cast<NpcInstance*>(npc.get());
+    if(inst->user_ptr == &owner)
+      inst->user_ptr = nullptr;
     auto it = npcOwners.find(npc.get());
     if(it != npcOwners.end() && it->second == &owner)
       npcOwners.erase(it);
@@ -693,23 +739,31 @@ Npc* ModGameRules::findNpc(NpcRecord* npc) {
   if(npc == nullptr)
     return nullptr;
   auto it = npcOwners.find(npc);
-  return it != npcOwners.end() ? it->second : nullptr;
+  if(it != npcOwners.end())
+    return it->second;
+  if(auto* inst = static_cast<NpcInstance*>(npc); inst->user_ptr != nullptr)
+    return static_cast<Npc*>(inst->user_ptr);
+  return nullptr;
   }
 
-auto ModGameRules::createItem(Item&, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
+auto ModGameRules::createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
   kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
-  return createItem(instance);
+  auto rec = createItem(instance);
+  static_cast<ItemInstance*>(rec.get())->user_ptr = &owner;
+  return rec;
   }
 
 auto ModGameRules::createItem(size_t instance) -> std::shared_ptr<ItemRecord> {
+  auto rec = std::make_shared<ItemInstance>();
   if(registry != nullptr && instance != size_t(-1)) {
     if(const auto* arch = registry->findItemByRuntimeId(uint32_t(instance)))
-      return std::make_shared<ItemRecord>(arch->record);
+      static_cast<ItemRecord&>(*rec) = arch->record;
     }
-  return std::make_shared<ItemRecord>();
+  rec->setRecordIdentity((instance == size_t(-1)) ? 0u : uint32_t(instance));
+  return rec;
   }
 
-auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
+auto ModGameRules::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
   uint32_t symbol = 0;
   fin.read(symbol);
   const uint32_t originalSymbol = symbol;
@@ -722,22 +776,31 @@ auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::share
       ItemRecord scratch{};
       fin.readItem(scratch, source);
       kind = uint32_t(-1);
-      return std::make_shared<ItemRecord>();
+      return std::make_shared<ItemInstance>();
       }
     }
   kind = symbol;
   auto rec = createItem(symbol);
   fin.readItem(*rec, source);
+  static_cast<ItemInstance*>(rec.get())->user_ptr = &owner;
   return rec;
   }
 
-void ModGameRules::attachItem(const std::shared_ptr<ItemRecord>&, Item&) {}
+void ModGameRules::attachItem(const std::shared_ptr<ItemRecord>& rec, Item& owner) {
+  if(rec)
+    static_cast<ItemInstance*>(rec.get())->user_ptr = &owner;
+  }
 
 void ModGameRules::setInstanceNPC(std::string_view name, Npc& npc) {
   namedNpcs[normalizeSymbol(name)] = &npc;
+  if(storyProgramRunner && storyProgramRunner->isLoaded())
+    storyProgramRunner->setActor(name, &npc);
   }
 
-void ModGameRules::setInstanceItem(Npc&, size_t) {}
+void ModGameRules::setInstanceItem(Npc& holder, size_t itemId) {
+  if(storyProgramRunner && storyProgramRunner->isLoaded())
+    storyProgramRunner->setItemSlot(holder.getItem(uint32_t(itemId)));
+  }
 
 const AiState& ModGameRules::aiState(ScriptFn id) {
   if(const auto* st = routineTable.findAiState(id))
@@ -928,7 +991,19 @@ void ModGameRules::onEquipItem(Npc& npc, Item& item, bool equip) {
     return;
   itemRuntime.executeEquipChange(npc, item, *arch, equip, makeEffectEnv(npc.world()));
   }
-int  ModGameRules::invokeCond(Npc&, std::string_view) { return 1; }
+int ModGameRules::invokeCond(Npc& npc, std::string_view func) {
+  if(mobsiCondFn) {
+    if(const auto overridden = mobsiCondFn(npc, func))
+      return *overridden;
+    }
+  if(storyProgramRunner && storyProgramRunner->isLoaded() && !func.empty()) {
+    int32_t result = 1;
+    bool    failed = false;
+    if(storyProgramRunner->runProgramByName(func, &npc, nullptr, result, &failed) && !failed)
+      return result;
+    }
+  return 1;
+  }
 void ModGameRules::invokePickLock(Npc& npc, int success, int brokenOpen) {
   const auto& rules = (registry != nullptr) ? registry->rules() : defaultRules;
   const auto& ps    = rules.picklockSounds;
@@ -958,10 +1033,33 @@ void ModGameRules::invokePickLock(Npc& npc, int success, int brokenOpen) {
   }
 void ModGameRules::invokeRefreshAtInsert(Npc&) {}
 void ModGameRules::invokeWorldTrigger(std::string_view fn) {
+  if(worldTriggerHandledFn && worldTriggerHandledFn(fn))
+    return;
   if(worldTriggerFn)
     worldTriggerFn(fn);
+  if(storyProgramRunner && storyProgramRunner->isLoaded() && !fn.empty()) {
+    if(storyProgramRunner->program(fn) != nullptr) {
+      int32_t result = 0;
+      bool    failed = false;
+      World*  wrld   = storyProgramRunner->activeWorld();
+      Npc*    hero   = wrld != nullptr ? wrld->player() : nullptr;
+      storyProgramRunner->runProgramByName(fn, hero, nullptr, result, &failed);
+      }
+    }
   }
-void ModGameRules::useInteractive(const std::shared_ptr<NpcRecord>&, std::string_view) {}
+
+void ModGameRules::useInteractive(const std::shared_ptr<NpcRecord>& actor, std::string_view func) {
+  if(func.empty())
+    return;
+  Npc* npc = findNpc(actor.get());
+  if(mobsiUseFn && npc != nullptr && mobsiUseFn(*npc, func))
+    return;
+  if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+    int32_t result = 0;
+    bool    failed = false;
+    storyProgramRunner->runProgramByName(func, npc, nullptr, result, &failed);
+    }
+  }
 
 bool ModGameRules::isDead(const Npc& npc) {
   const ScriptFn st = npc.currentState();
@@ -1199,17 +1297,22 @@ AiOuputPipe* ModGameRules::openDlgOuput(Npc& player, Npc& npc) {
   }
 
 auto ModGameRules::dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc,
-                                 const std::vector<uint32_t>&, bool includeImp) -> std::vector<DlgChoice> {
-  if(!dialogChoicesFn || !self || !npc)
+                                 const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> {
+  if(!self || !npc)
     return {};
   Npc* plObj  = findNpc(self.get());
   Npc* npcObj = findNpc(npc.get());
-  if(plObj == nullptr || npcObj == nullptr)
-    return {};
   for(int important = includeImp ? 1 : 0; important >= 0; --important) {
-    auto choices = dialogChoicesFn(*plObj, *npcObj, important != 0);
+    std::vector<DlgChoice> choices;
+    if(storyProgramRunner && storyProgramRunner->isLoaded())
+      choices = storyProgramRunner->collectStockDialogChoices(self, npc, except, important != 0);
+    if(dialogChoicesFn && plObj != nullptr && npcObj != nullptr) {
+      auto modChoices = dialogChoicesFn(*plObj, *npcObj, important != 0);
+      choices.insert(choices.end(), std::make_move_iterator(modChoices.begin()),
+                     std::make_move_iterator(modChoices.end()));
+      }
     if(!choices.empty()) {
-      std::sort(choices.begin(), choices.end(), [](const DlgChoice& a, const DlgChoice& b) {
+      std::stable_sort(choices.begin(), choices.end(), [](const DlgChoice& a, const DlgChoice& b) {
         return a.sort < b.sort;
         });
       return choices;
@@ -1518,6 +1621,12 @@ std::array<int32_t, 3> ModGameRules::storyNpcTypes() {
   return (registry != nullptr) ? registry->rules().storyNpcTypes : std::array<int32_t, 3>{0, 2, 3};
   }
 size_t ModGameRules::scriptStatePayloadSize() const { return 0; }
+
+RpgStoryProgramRunner& ModGameRules::ensureStoryPrograms() {
+  if(!storyProgramRunner)
+    storyProgramRunner = std::make_unique<RpgStoryProgramRunner>(*this);
+  return *storyProgramRunner;
+  }
 
 IStoryScriptHost* ModGameRules::declarativeStoryHost() {
   if(!standaloneStoryHost)

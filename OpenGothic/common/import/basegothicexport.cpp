@@ -226,6 +226,7 @@ void writeManifest(const fs::path& out, bool includeEffectScripts, bool includeS
   for(const char* file : {
         "data/items.json", "data/npcs.json", "data/factions.json",
         "data/spells.json", "data/quests.json", "data/dialogs.json",
+        "data/ambient_dialogs.json",
         "data/chapters.json", "data/triggers.json",
         "data/recipes.json", "data/statuses.json", "data/rules.json",
         "data/worlds.json", "data/mobs.json",
@@ -1147,6 +1148,7 @@ void write(const fs::path& out) {
   storyCtx.dialogByIdx = &ctx.dialogByIdx;
   BaseGothicStory::exportQuests(storyCtx);
   BaseGothicStory::exportDialogs(storyCtx);
+  BaseGothicStory::exportAmbientDialogs(storyCtx);
   BaseGothicStory::exportChapters(storyCtx);
   BaseGothicStory::exportTriggers(storyCtx);
   const bool hasStoryHooks = BaseGothicStory::exportStoryHooks(storyCtx);

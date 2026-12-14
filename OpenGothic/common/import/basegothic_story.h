@@ -26,6 +26,7 @@ struct ExportContext final {
 
 void exportQuests(const ExportContext& ctx);
 void exportDialogs(const ExportContext& ctx);
+void exportAmbientDialogs(const ExportContext& ctx);
 void exportChapters(const ExportContext& ctx);
 void exportTriggers(const ExportContext& ctx);
 std::string generateStoryHooksLuau();

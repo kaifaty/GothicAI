@@ -9,6 +9,7 @@
 #include "utils/ascii.h"
 #include "utils/codepage.h"
 #include "utils/utf8.h"
+#include "world/records/npcrecord.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
@@ -281,6 +282,98 @@ void exportDialogs(const ExportContext& ctx) {
     writeJsonCompact(*ctx.outDir / "data" / "dialogs.json", doc);
   }
 
+void exportAmbientDialogs(const ExportContext& ctx) {
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& a = doc.GetAllocator();
+  Json arr(rapidjson::kArrayType);
+
+  // Canonical Gothic II B_AssignAmbientInfos selectors (guild, npc_type bitmask, voice, suffix).
+  constexpr uint32_t kAmbient    = 1u << uint32_t(NpcType::G2_AMBIENT);
+  constexpr uint32_t kOldCamp    = 1u << uint32_t(NpcType::G2_OC_AMBIENT);
+  constexpr uint32_t kBanditCamp = 1u << uint32_t(NpcType::G2_BL_AMBIENT);
+  constexpr uint32_t kValley     = 1u << uint32_t(NpcType::G2_TAL_AMBIENT);
+  constexpr int32_t  kAnyVoice   = -1;
+  static constexpr struct Selector {
+    int32_t          guild;
+    uint32_t         types;
+    int32_t          voice;
+    std::string_view suffix;
+    } kSelectors[] = {
+    {3,  kAmbient,                1,         "VLK_1"},
+    {3,  kAmbient,                6,         "VLK_6"},
+    {3,  kAmbient,                8,         "VLK_8"},
+    {3,  kAmbient,                16,        "VLK_16"},
+    {3,  kAmbient,                17,        "VLK_17"},
+    {2,  kAmbient,                6,         "MIL_6"},
+    {2,  kAmbient,                7,         "MIL_7"},
+    {2,  kOldCamp,                1,         "OCVLK_1"},
+    {2,  kOldCamp,                6,         "OCVLK_6"},
+    {1,  kAmbient,                4,         "PAL_4"},
+    {1,  kAmbient,                9,         "PAL_9"},
+    {1,  kAmbient,                12,        "PAL_12"},
+    {1,  kOldCamp,                4,         "OCPAL_4"},
+    {1,  kOldCamp,                9,         "OCPAL_9"},
+    {8,  kAmbient,                1,         "BAU_1"},
+    {8,  kAmbient,                7,         "BAU_7"},
+    {8,  kAmbient,                13,        "BAU_13"},
+    {8,  kAmbient,                16,        "BAU_16"},
+    {7,  kAmbient,                6,         "SLD_6"},
+    {7,  kAmbient,                7,         "SLD_7"},
+    {5,  kAmbient,                3,         "NOV_3"},
+    {5,  kAmbient,                8,         "NOV_8"},
+    {13, kAmbient,                6,         "ADDON_PIR_6"},
+    {13, kAmbient,                7,         "ADDON_PIR_7"},
+    {12, kAmbient,                1,         "OUT_1"},
+    {12, kAmbient,                7,         "OUT_7"},
+    {12, kAmbient,                13,        "OUT_13"},
+    {12, kOldCamp,                4,         "OWPAL_4"},
+    {10, kAmbient | kOldCamp,     1,         "STRF_1"},
+    {10, kAmbient | kOldCamp,     13,        "STRF_13"},
+    {10, kBanditCamp,             kAnyVoice, "ADDON_SKLAVEN_3"},
+    {9,  kAmbient | kOldCamp,     1,         "BDT_1"},
+    {9,  kAmbient | kOldCamp,     13,        "BDT_13"},
+    {9,  kBanditCamp,             1,         "ADDON_BL_BDT_1"},
+    {9,  kBanditCamp,             13,        "ADDON_BL_BDT_13"},
+    {9,  kValley,                 1,         "ADDON_TAL_BDT_1"},
+    {9,  kValley,                 13,        "ADDON_TAL_BDT_13"},
+    {11, kAmbient | kOldCamp,     19,        ""},
+    };
+
+  std::optional<DialogInfoData::AmbientBindings> ambientData;
+  if(ctx.outDir != nullptr && !ctx.sha.empty())
+    ambientData = DialogInfoData::loadAmbient(*ctx.outDir, ctx.sha);
+
+  for(const auto& sel : kSelectors) {
+    Json obj(rapidjson::kObjectType);
+    obj.AddMember("guild", sel.guild, a);
+    obj.AddMember("npc_types", sel.types, a);
+    obj.AddMember("voice", sel.voice, a);
+    addStr(obj, "suffix", sel.suffix, a);
+    Json topics(rapidjson::kArrayType);
+    if(ambientData && !sel.suffix.empty()) {
+      const std::string key = std::string("B_ASSIGNAMBIENTINFOS_").append(sel.suffix);
+      if(const auto it = ambientData->find(key); it != ambientData->end()) {
+        for(uint32_t topicId : it->second.topics) {
+          if(ctx.dialogByIdx != nullptr) {
+            if(const auto dIt = ctx.dialogByIdx->find(topicId); dIt != ctx.dialogByIdx->end())
+              topics.PushBack(Json(dIt->second.c_str(), rapidjson::SizeType(dIt->second.size()), a), a);
+            else
+              topics.PushBack(topicId, a);
+            } else {
+            topics.PushBack(topicId, a);
+            }
+          }
+        }
+      }
+    obj.AddMember("dialogs", std::move(topics), a);
+    arr.PushBack(std::move(obj), a);
+    }
+
+  doc.AddMember("ambient_dialogs", std::move(arr), a);
+  if(ctx.outDir != nullptr)
+    writeJsonCompact(*ctx.outDir / "data" / "ambient_dialogs.json", doc);
+  }
+
 void exportChapters(const ExportContext& ctx) {
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& a = doc.GetAllocator();
@@ -411,7 +504,7 @@ local KILL_COUNTERS = {
   CANYONRAZOR10   = "CANYONRAZORBODYCOUNT",
   GOLDMINECRAWLER = "MINECRAWLER_KILLED",
   GIANT_BUG       = "FESTERS_GIANT_BUG_KILLED",
-  ALLIGATOR       = "ALLIGATORJACK_KROKOSKILLED",
+  SWAMPRAT        = "ALLIGATORJACK_KROKOSKILLED",
   SWAMPDRONE      = "SWAMPDRONE_KILLED",
 }
 

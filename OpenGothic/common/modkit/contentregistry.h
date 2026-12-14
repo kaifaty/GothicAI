@@ -260,6 +260,7 @@ class ContentRegistry final {
     const std::map<std::string, UiThemeDef,      std::less<>>& uiThemes()   const noexcept { return uiThemesById; }
     const std::map<std::string, ChapterDef,      std::less<>>& chapters()   const noexcept { return chaptersById; }
     const std::map<std::string, TriggerDef,      std::less<>>& triggers()   const noexcept { return triggersById; }
+    const std::vector<AmbientDialogDef>&                       ambientDialogs() const noexcept { return ambientDialogList; }
 
     size_t itemCount()    const noexcept { return itemsById.size(); }
     size_t recipeCount()  const noexcept { return recipesById.size(); }
@@ -378,6 +379,7 @@ class ContentRegistry final {
     std::map<std::string, UiThemeDef,     std::less<>>  uiThemesById;
     std::map<std::string, ChapterDef,     std::less<>>  chaptersById;
     std::map<std::string, TriggerDef,     std::less<>>  triggersById;
+    std::vector<AmbientDialogDef>                       ambientDialogList;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
     std::vector<PatchProvenanceRecord>                         patchHistoryLog;
