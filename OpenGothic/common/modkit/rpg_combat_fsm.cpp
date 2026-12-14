@@ -2,6 +2,8 @@
 
 #include "game/npcactivityhost.h"
 #include "gameservices.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "world/aiqueue.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -181,8 +183,19 @@ void applyMagicDamage(Npc& victim, Npc* attacker, int32_t damage, const RpgComba
     cb.magicHurt(victim, attacker, damage);
     return;
     }
-  if(damage > 0)
+  if(damage > 0) {
+    const bool wasAlive = !victim.isDead() && victim.attribute(ATR_HITPOINTS) > 0;
     victim.changeAttribute(ATR_HITPOINTS, -damage, false);
+    if(wasAlive && (victim.isDead() || victim.attribute(ATR_HITPOINTS) <= 0)) {
+      World& wrld = victim.world();
+      if(auto* mh = wrld.modHost(); mh != nullptr && mh->hasNpcLifecycleListener()) {
+        RealWorldAdapter adapter(wrld);
+        mh->dispatchNpcDeath(adapter, victim.entityId(), wrld.npcSymbolName(&victim),
+                             attacker != nullptr ? attacker->entityId() : EntityId{},
+                             attacker != nullptr ? wrld.npcSymbolName(attacker) : std::string_view{});
+        }
+      }
+    }
   }
 
 int32_t distBetween(const Npc& a, const Npc* b) {
