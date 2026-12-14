@@ -416,6 +416,38 @@ bool chooseCombatSpell(World& world, Npc& npc, Npc* target, const RpgCombatFsmRu
   return false;
   }
 
+void replenishCombatAmmo(World& world, Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb) {
+  if(npc.isPlayer())
+    return;
+  const WeaponState ws = npc.weaponState();
+  Item* weapon = nullptr;
+  if(ws == WeaponState::Bow || ws == WeaponState::CBow)
+    weapon = npc.activeWeapon();
+  if(weapon == nullptr)
+    weapon = npc.currentRangedWeapon();
+  if(weapon == nullptr)
+    return;
+
+  const int32_t ammo = weapon->handle().munition;
+  if(ammo <= 0)
+    return;
+  const auto arrowId = world.rules().findItemInstance("ITRW_ARROW");
+  const auto boltId  = world.rules().findItemInstance("ITRW_BOLT");
+  bool allowed = false;
+  if(arrowId.has_value() || boltId.has_value()) {
+    allowed = (arrowId.has_value() && size_t(ammo) == *arrowId) ||
+              (boltId.has_value()  && size_t(ammo) == *boltId);
+    } else if(cb.registry != nullptr) {
+    if(const auto* ammoArch = cb.registry->findItemByRuntimeId(uint32_t(ammo))) {
+      const bool isMunition = (uint32_t(ammoArch->record.main_flag) & uint32_t(ITM_CAT_MUN)) != 0;
+      const bool isSpecial  = (ammoArch->record.flags & ItemFlag::MISSION);
+      allowed = !ammoArch->disabled && isMunition && !isSpecial;
+      }
+    }
+  if(allowed && npc.itemCount(size_t(ammo)) < 10)
+    npc.addItem(size_t(ammo), 10);
+  }
+
 void selectCombatWeapon(World& world, Npc& npc, Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
   const BodyState bs = npc.bodyStateMasked();
   if(bs == BS_DIVE || bs == BS_SWIM || bs == BS_FALL)
@@ -1144,6 +1176,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       result = kLoopEnd;
       return true;
       }
+    replenishCombatAmmo(world, npc, cb);
     selectCombatWeapon(world, npc, target, cb);
     npc.aiPush(AiQueue::aiAttack());
     result = kLoopContinue;
@@ -1389,6 +1422,7 @@ bool RpgCombatFsmRuntime::runMonsterCombat(World& world, Npc& npc, std::string_v
       result = kLoopEnd;
       return true;
       }
+    replenishCombatAmmo(world, npc, cb);
     selectCombatWeapon(world, npc, target, cb);
     npc.aiPush(AiQueue::aiAttack());
     result = kLoopContinue;

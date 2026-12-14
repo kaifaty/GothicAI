@@ -38,6 +38,7 @@
 #include "modkit/rpg_story.h"
 #include "modkit/worldadapter.h"
 #include "resources.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -1223,6 +1224,39 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
         "main_flag": 32,
         "hotkey_group": "health",
         "use_effects": [{ "type": "restore", "stat": "hp", "amount": 50 }]
+      },
+      {
+        "id": "m7e_game:itrw_arrow",
+        "name": "Arrow",
+        "value": 1,
+        "main_flag": 8
+      },
+      {
+        "id": "m7e_game:itrw_bolt",
+        "name": "Bolt",
+        "value": 1,
+        "main_flag": 8
+      },
+      {
+        "id": "m7e_game:quest_arrow",
+        "name": "Quest Arrow",
+        "value": 10,
+        "main_flag": 8,
+        "flags": 4096
+      },
+      {
+        "id": "m7e_game:itrw_bow",
+        "name": "Hunting Bow",
+        "value": 120,
+        "main_flag": 4,
+        "flags": 524288
+      },
+      {
+        "id": "m7e_game:itrw_crossbow",
+        "name": "Light Crossbow",
+        "value": 160,
+        "main_flag": 4,
+        "flags": 1048576
       }
     ]
   })JSON");
@@ -1336,17 +1370,87 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(guard->attribute(ATR_HITPOINTS) == hpBeforeFreeze - 4);
   guard->handle().guild = int32_t(GIL_MIL);
 
-  // ZS_UNCONSCIOUS wakes up after 20s
+  // ZS_UNCONSCIOUS wakes up after 20s and awards victory XP once (AIV_VictoryXPGiven = aivar[16])
+  const int32_t expBeforeUnc = hero->handle().exp;
   CHECK(rules->invokeState(guard, hero, nullptr, uncInit) == 0);
+  CHECK(hero->handle().exp == expBeforeUnc + 125);
+  CHECK(guard->handle().aivar[16] == 1);
   guard->setStateTime(5000);
   CHECK(rules->invokeState(guard, hero, nullptr, uncLoop) == 0);
   guard->setStateTime(20000);
   CHECK(rules->invokeState(guard, hero, nullptr, uncLoop) == 1);
 
-  // ZS_DEAD awards XP using configured progression.xp_per_victory (level 5 * 25 = 125)
+  // Subsequent ZS_DEAD does NOT double-award XP when already knocked out; fresh defeat awards 125 XP
+  CHECK(rules->invokeState(guard, hero, nullptr, deadInit) == 0);
+  CHECK(hero->handle().exp == expBeforeUnc + 125);
+  guard->handle().aivar[16] = 0;
   const int32_t expBefore = hero->handle().exp;
   CHECK(rules->invokeState(guard, hero, nullptr, deadInit) == 0);
   CHECK(hero->handle().exp == expBefore + 125);
+
+  // ZS_ATTACK_LOOP replenishes standard munition for ranged NPCs (< 10 -> +10), skips mission ammo & player (#2216)
+  const ScriptFn atkLoop = rules->findFunction("ZS_ATTACK_LOOP");
+  CHECK(atkLoop.isValid());
+  const auto arrowOpt  = reg.runtimeIdOfItem("m7e_game:itrw_arrow");
+  const auto boltOpt   = reg.runtimeIdOfItem("m7e_game:itrw_bolt");
+  const auto qArrowOpt = reg.runtimeIdOfItem("m7e_game:quest_arrow");
+  const auto bowOpt    = reg.runtimeIdOfItem("m7e_game:itrw_bow");
+  const auto cbowOpt   = reg.runtimeIdOfItem("m7e_game:itrw_crossbow");
+  CHECK(arrowOpt.has_value() && boltOpt.has_value() && qArrowOpt.has_value() &&
+        bowOpt.has_value() && cbowOpt.has_value());
+  if(arrowOpt && boltOpt && qArrowOpt && bowOpt && cbowOpt) {
+    Item* bow = guard->addItem(*bowOpt, 1);
+    CHECK(bow != nullptr);
+    if(bow != nullptr) {
+      bow->handle().munition = int32_t(*arrowOpt);
+      guard->useItem(*bowOpt, Item::NSLOT, true);
+      CHECK(guard->currentRangedWeapon() != nullptr);
+      guard->setTarget(hero);
+      CHECK(guard->itemCount(*arrowOpt) == 0);
+      CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
+      CHECK(guard->itemCount(*arrowOpt) == 10);
+      // Already at 10 -> no extra arrows granted
+      CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
+      CHECK(guard->itemCount(*arrowOpt) == 10);
+      // Below 10 (5 arrows) -> topped up by +10 to 15
+      guard->delItem(*arrowOpt, 5);
+      CHECK(guard->itemCount(*arrowOpt) == 5);
+      CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
+      CHECK(guard->itemCount(*arrowOpt) == 15);
+      // Mission ammo is never replenished
+      bow->handle().munition = int32_t(*qArrowOpt);
+      CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
+      CHECK(guard->itemCount(*qArrowOpt) == 0);
+      bow->handle().munition = int32_t(*arrowOpt);
+      guard->unequipItem(*bowOpt);
+      }
+
+    Item* cbow = guard->addItem(*cbowOpt, 1);
+    CHECK(cbow != nullptr);
+    if(cbow != nullptr) {
+      cbow->handle().munition = int32_t(*boltOpt);
+      guard->useItem(*cbowOpt, Item::NSLOT, true);
+      CHECK(guard->itemCount(*boltOpt) == 0);
+      CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
+      CHECK(guard->itemCount(*boltOpt) == 10);
+      guard->unequipItem(*cbowOpt);
+      }
+
+    // Player never receives free ammo from ZS_ATTACK_LOOP
+    Item* heroBow = hero->addItem(*bowOpt, 1);
+    CHECK(heroBow != nullptr);
+    if(heroBow != nullptr) {
+      heroBow->handle().munition = int32_t(*arrowOpt);
+      hero->useItem(*bowOpt, Item::NSLOT, true);
+      hero->setTarget(guard);
+      CHECK(hero->itemCount(*arrowOpt) == 0);
+      CHECK(rules->invokeState(hero, guard, nullptr, atkLoop) == 0);
+      CHECK(hero->itemCount(*arrowOpt) == 0);
+      hero->unequipItem(*bowOpt);
+      hero->setTarget(nullptr);
+      }
+    guard->setTarget(nullptr);
+    }
 
   // Reverse symbolName lookup exposes native combat & perception function names (needed by isPlayerEnabledState)
   CHECK(rules->symbolName(freezeInit.ptr) == "ZS_MAGICFREEZE");
@@ -1403,6 +1507,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
     r.hpGained = 30;
     return r;
     });
+  guard->handle().aivar[16] = 0;
   hero->handle().exp_next = hero->handle().exp + 10;
   rules->invokeState(guard, hero, nullptr, deadInit);
   CHECK(levelUpHookCalled);
@@ -1931,6 +2036,61 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
           CHECK(hero->level() == 1);
           CHECK(hero->handle().exp == 700);
           CHECK(hero->handle().exp_next == 1500);
+          }
+
+        // #2216: Gothic II ranged ammo replenishment in ZS_ATTACK_LOOP (ITRW_ARROW & ITRW_BOLT only; skips magic ammo & player)
+        {
+          const ScriptFn atkLoop   = rules->findFunction("ZS_ATTACK_LOOP");
+          const auto arrowId       = rules->findItemInstance("ITRW_ARROW");
+          const auto boltId        = rules->findItemInstance("ITRW_BOLT");
+          const auto magicArrowId  = rules->findItemInstance("ITRW_ADDON_MAGICARROW");
+          const auto bowId         = rules->findItemInstance("ITRW_BOW_L_01");
+          const auto cbowId        = rules->findItemInstance("ITRW_CROSSBOW_L_01");
+          const auto magicBowId    = rules->findItemInstance("ITRW_ADDON_MAGICBOW");
+          CHECK(atkLoop.isValid() && arrowId && boltId && magicArrowId && bowId && cbowId && magicBowId);
+          if(atkLoop.isValid() && arrowId && boltId && magicArrowId && bowId && cbowId && magicBowId) {
+            const auto savedPos = hero->position();
+            hero->setPosition(bosper->position() + Tempest::Vec3(300.f, 0.f, 0.f));
+            if(const size_t cur = bosper->itemCount(*arrowId); cur > 0)
+              bosper->delItem(*arrowId, uint32_t(cur));
+            if(const size_t cur = bosper->itemCount(*boltId); cur > 0)
+              bosper->delItem(*boltId, uint32_t(cur));
+            if(const size_t cur = bosper->itemCount(*magicArrowId); cur > 0)
+              bosper->delItem(*magicArrowId, uint32_t(cur));
+
+            bosper->addItem(*bowId, 1);
+            bosper->useItem(*bowId, Item::NSLOT, true);
+            bosper->setTarget(hero);
+            CHECK(rules->invokeState(bosper, hero, nullptr, atkLoop) == 0);
+            CHECK(bosper->itemCount(*arrowId) == 10);
+            CHECK(rules->invokeState(bosper, hero, nullptr, atkLoop) == 0);
+            CHECK(bosper->itemCount(*arrowId) == 10);
+            bosper->unequipItem(*bowId);
+
+            bosper->addItem(*cbowId, 1);
+            bosper->useItem(*cbowId, Item::NSLOT, true);
+            CHECK(rules->invokeState(bosper, hero, nullptr, atkLoop) == 0);
+            CHECK(bosper->itemCount(*boltId) == 10);
+            bosper->unequipItem(*cbowId);
+
+            bosper->addItem(*magicBowId, 1);
+            bosper->useItem(*magicBowId, Item::NSLOT, true);
+            CHECK(rules->invokeState(bosper, hero, nullptr, atkLoop) == 0);
+            CHECK(bosper->itemCount(*magicArrowId) == 0);
+            bosper->unequipItem(*magicBowId);
+            bosper->setTarget(nullptr);
+
+            if(const size_t cur = hero->itemCount(*arrowId); cur > 0)
+              hero->delItem(*arrowId, uint32_t(cur));
+            hero->addItem(*bowId, 1);
+            hero->useItem(*bowId, Item::NSLOT, true);
+            hero->setTarget(bosper);
+            CHECK(rules->invokeState(hero, bosper, nullptr, atkLoop) == 0);
+            CHECK(hero->itemCount(*arrowId) == 0);
+            hero->unequipItem(*bowId);
+            hero->setTarget(nullptr);
+            hero->setPosition(savedPos);
+            }
           }
 
         // #2173 Bennet native dialog path also runs Pass 2 patched top-level actions
