@@ -311,6 +311,37 @@ void testStoryProgramRunnerAndHost() {
   check(host->invokeStockProgram(2001u, subRes, &subFail) && !subFail && subRes == 10,
         "ModStoryHost::invokeStockProgram should advance TEST_COUNTER to 10");
 
+  // Loaded DialogInstance must be bound into its ScriptVars::State slot.
+  {
+    auto* dlgSlot = runner.ownedInstance(3001u);
+    check(dlgSlot != nullptr && *dlgSlot != nullptr && dlgSlot->get() == runner.findInfo(3001u),
+          "DialogInstance must be bound into its runtime state slot");
+    Program readDlgNr;
+    readDlgNr.returns = true;
+    Step s;
+    s.kind  = Step::Return;
+    s.value = ex::field(ex::inst("DIA_GUARD_HELLO"), "NR");
+    readDlgNr.steps.push_back(std::move(s));
+    const auto res = runner.runStoryProgram(readDlgNr, nullptr, nullptr, false);
+    check(res.ok && res.returned.type == NativeValue::Int && res.returned.i == 10,
+          "Prepared program should read DIA_GUARD_HELLO.NR == 10 from bound DialogInstance slot");
+  }
+
+  // ModStateSymbolBridge must share globals with RpgStoryProgramRunner.
+  {
+    IScriptSymbolBridge* br = rules.symbolBridge();
+    check(br != nullptr, "ModGameRules::symbolBridge() must be non-null");
+    check(br->getInt("TEST_COUNTER") == 10, "symbolBridge::getInt should read runner global TEST_COUNTER=10");
+    check(br->setInt("TEST_COUNTER", 21) && runner.globalInt("TEST_COUNTER") == 21,
+          "symbolBridge::setInt should write through to runner global TEST_COUNTER");
+    check(br->getText("TOPIC_M7") == "M7 Story Quest", "symbolBridge::getText should read runner string symbol");
+  }
+
+  // Known dialog normalization (`DIA_GUARD_HELLO` <-> `base_gothic:dia_guard_hello`).
+  runner.setNpcInfoKnown(4002u, 3001u);
+  check(rules.hasKnownDialog("DIA_GUARD_HELLO"), "hasKnownDialog uppercase stock name");
+  check(rules.hasKnownDialog("base_gothic:dia_guard_hello"), "hasKnownDialog canonical base_gothic:* name");
+
   // Director variable via OwnSymbols.
   const std::string dirVar = host->addStoryVariable("DIR_M7_FLAG", 42);
   check(dirVar == "DIR_M7_FLAG", "addStoryVariable should return symbol name");
@@ -364,8 +395,13 @@ void testDialogChoicesPatchAndAmbient() {
   ModGameRules rules;
   rules.setContentRegistry(&reg);
   auto& runner = rules.ensureStoryPrograms();
-  runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs());
-  check(runner.ambientDialogSelectors().size() == 1, "runner should sync ambient selectors from ContentRegistry");
+  // Pass non-empty defaults (like initFromBase does) and verify ContentRegistry overrides VLK_1 topics.
+  runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs(),
+                         {{3, 1u << uint32_t(NpcType::G2_AMBIENT), 1, "VLK_1", {}}});
+  check(runner.ambientDialogSelectors().size() == 1 &&
+        runner.ambientDialogSelectors()[0].topics.size() == 1 &&
+        runner.ambientDialogSelectors()[0].topics[0] == 3002u,
+        "runner should merge/override ambient selectors from ContentRegistry even when defaults are non-empty");
 
   // Ambient assignment to a VLK voice-1 G2_AMBIENT NPC.
   auto citizen = std::make_shared<NpcInstance>();

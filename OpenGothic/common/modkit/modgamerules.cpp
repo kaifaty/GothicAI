@@ -198,11 +198,17 @@ std::optional<PercType> parsePerceptionName(std::string_view raw) {
 
 class ModStateSymbolBridge final : public IScriptSymbolBridge {
   public:
-    explicit ModStateSymbolBridge(const ModGameRules& owner) : owner(owner) {}
+    explicit ModStateSymbolBridge(ModGameRules& owner) : owner(owner) {}
 
     std::optional<int32_t> getInt(std::string_view symbol) const override {
       if(symbol.empty())
         return std::nullopt;
+      if(const auto* runner = owner.storyPrograms(); runner != nullptr && runner->isLoaded()) {
+        if(const auto v = runner->globalInt(symbol))
+          return v;
+        if(const auto c = runner->intConstant(symbol))
+          return c;
+        }
       if(auto* store = owner.modStateStore()) {
         std::string storyKey(RpgStoryRuntime::FlagPrefix);
         storyKey.append(symbol);
@@ -227,16 +233,25 @@ class ModStateSymbolBridge final : public IScriptSymbolBridge {
     bool setInt(std::string_view symbol, int32_t value) override {
       if(symbol.empty())
         return false;
-      auto* store = owner.modStateStore();
-      if(store == nullptr)
-        return false;
-      RpgStoryRuntime::setFlag(*store, symbol, value);
-      return true;
+      bool written = false;
+      if(auto* runner = owner.storyPrograms(); runner != nullptr && runner->isLoaded())
+        written = runner->setGlobalInt(symbol, value);
+      if(auto* store = owner.modStateStore()) {
+        if(symbol == "KAPITEL" || symbol == "kapitel")
+          RpgStoryRuntime::setChapter(*store, value);
+        RpgStoryRuntime::setFlag(*store, symbol, value);
+        written = true;
+        }
+      return written;
       }
 
     std::optional<std::string> getText(std::string_view symbol) const override {
       if(symbol.empty())
         return std::nullopt;
+      if(const auto* runner = owner.storyPrograms(); runner != nullptr && runner->isLoaded()) {
+        if(const auto s = runner->stringSymbol(symbol); !s.empty())
+          return std::string(s);
+        }
       if(auto direct = owner.story().resolveString(symbol); !direct.empty())
         return std::string(direct);
       std::string cid = "base_gothic:";
@@ -249,7 +264,7 @@ class ModStateSymbolBridge final : public IScriptSymbolBridge {
       }
 
   private:
-    const ModGameRules& owner;
+    ModGameRules& owner;
   };
 
 } // namespace
@@ -963,7 +978,7 @@ IScriptSymbolBridge* ModGameRules::symbolBridge() noexcept {
 
 RpgEffectEnv ModGameRules::makeEffectEnv(World& wrld) const {
   if(!stateSymbolBridge)
-    stateSymbolBridge = std::make_unique<ModStateSymbolBridge>(*this);
+    stateSymbolBridge = std::make_unique<ModStateSymbolBridge>(const_cast<ModGameRules&>(*this));
   RpgEffectEnv env;
   env.registry           = registry;
   env.modHost            = wrld.modHost();
@@ -1626,6 +1641,45 @@ RpgStoryProgramRunner& ModGameRules::ensureStoryPrograms() {
   if(!storyProgramRunner)
     storyProgramRunner = std::make_unique<RpgStoryProgramRunner>(*this);
   return *storyProgramRunner;
+  }
+
+bool ModGameRules::hasKnownDialog(std::string_view dialogId) const {
+  if(dialogId.empty())
+    return false;
+  if(knownDialogs.contains(std::string(dialogId)))
+    return true;
+  std::string lower;
+  lower.reserve(dialogId.size());
+  for(char c : dialogId)
+    lower.push_back(GothicText::asciiLower(c));
+  if(knownDialogs.contains(lower))
+    return true;
+  constexpr std::string_view kBasePrefix = "base_gothic:";
+  constexpr std::string_view kGothPrefix = "gothic:";
+  std::string_view bare = lower;
+  if(bare.starts_with(kBasePrefix))
+    bare.remove_prefix(kBasePrefix.size());
+  else if(bare.starts_with(kGothPrefix))
+    bare.remove_prefix(kGothPrefix.size());
+  if(knownDialogs.contains("base_gothic:" + std::string(bare)))
+    return true;
+  std::string upper;
+  upper.reserve(bare.size());
+  for(char c : bare)
+    upper.push_back(GothicText::asciiUpper(c));
+  return knownDialogs.contains(upper);
+  }
+
+void ModGameRules::markKnownDialog(std::string_view dialogId) {
+  if(dialogId.empty())
+    return;
+  knownDialogs.insert(std::string(dialogId));
+  std::string lower;
+  lower.reserve(dialogId.size());
+  for(char c : dialogId)
+    lower.push_back(GothicText::asciiLower(c));
+  if(lower.find(':') == std::string::npos)
+    knownDialogs.insert("base_gothic:" + lower);
   }
 
 IStoryScriptHost* ModGameRules::declarativeStoryHost() {

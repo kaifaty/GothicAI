@@ -562,8 +562,11 @@ World* RpgStoryProgramRunner::activeWorld() const {
 void RpgStoryProgramRunner::indexDialogs() {
   dialogsById.clear();
   for(const auto& dlg : dialogsInfo) {
-    if(dlg != nullptr)
-      dialogsById[dlg->symbol_index()] = dlg.get();
+    if(dlg == nullptr)
+      continue;
+    dialogsById[dlg->symbol_index()] = dlg.get();
+    if(auto* slot = ownedInstance(dlg->symbol_index()))
+      *slot = dlg;
     }
   }
 
@@ -616,12 +619,9 @@ std::vector<AmbientDialogSelector> RpgStoryProgramRunner::defaultG2AmbientSelect
   }
 
 void RpgStoryProgramRunner::syncAmbientFromRegistry() {
-  if(!ambientSelectors.empty())
-    return;
   const auto* reg = rules.contentRegistry();
   if(reg == nullptr || reg->ambientDialogs().empty())
     return;
-  ambientSelectors.reserve(reg->ambientDialogs().size());
   for(const auto& def : reg->ambientDialogs()) {
     AmbientDialogSelector sel;
     sel.guild  = def.guild;
@@ -638,7 +638,15 @@ void RpgStoryProgramRunner::syncAmbientFromRegistry() {
         catch(...) {}
         }
       }
-    ambientSelectors.push_back(std::move(sel));
+    auto match = std::find_if(ambientSelectors.begin(), ambientSelectors.end(), [&](const AmbientDialogSelector& cur) {
+      if(!sel.suffix.empty() && !cur.suffix.empty())
+        return upperAscii(cur.suffix) == upperAscii(sel.suffix);
+      return cur.guild == sel.guild && cur.types == sel.types && cur.voice == sel.voice;
+      });
+    if(match != ambientSelectors.end())
+      *match = std::move(sel);
+    else
+      ambientSelectors.push_back(std::move(sel));
     }
   }
 
@@ -1138,8 +1146,10 @@ bool RpgStoryProgramRunner::doesNpcKnowInfo(uint32_t npcSym, uint32_t infoId) co
 void RpgStoryProgramRunner::setNpcInfoKnown(uint32_t npcSym, uint32_t infoId) {
   dlgKnownInfos.insert({npcSym, infoId});
   const std::string_view name = dialogName(infoId);
-  if(!name.empty())
+  if(!name.empty()) {
     rules.markKnownDialog(name);
+    rules.markKnownDialog("base_gothic:" + lowerAscii(name));
+    }
   }
 
 void RpgStoryProgramRunner::skipImportantInfos(Npc& npc, Npc& player) {
@@ -1378,8 +1388,14 @@ DlgExecResult RpgStoryProgramRunner::execDialog(const DlgChoice& dlg, Npc& playe
     }
 
   DialogInstance& info = *dlg.handle;
-  if(dlg.scriptFn == uint32_t(info.information))
+  if(dlg.scriptFn == uint32_t(info.information)) {
     setNpcInfoKnown(uint32_t(player.instanceSymbol()), info.symbol_index());
+    } else {
+    info.choices.erase(
+      std::remove_if(info.choices.begin(), info.choices.end(),
+                     [fn = int32_t(dlg.scriptFn)](const DialogChoiceRecord& ch) { return ch.function == fn; }),
+      info.choices.end());
+    }
 
   // Allow Luau `dialog.exec` hook to override stock dialog execution.
   if(mh != nullptr && mh->hasDialogExecHook() && wrld != nullptr) {
@@ -1440,21 +1456,31 @@ ScriptVars::Value RpgStoryProgramRunner::serializeSlotValue(const ScriptVars::Sl
     using T = std::decay_t<decltype(field)>;
     if constexpr(std::is_same_v<T, ScriptVars::Object>) {
       if(field == nullptr)
-        return ScriptVars::Reference{};
+        return {};
       World* wrld = activeWorld();
       if(wrld == nullptr)
-        return ScriptVars::Reference{};
+        return {};
       if(auto* npc = resolveNpc(field)) {
         const uint32_t id = wrld->npcId(npc);
         if(id != uint32_t(-1))
           return ScriptVars::Reference{ScriptVars::ReferenceKind::Npc, id, uint32_t(-1)};
+        return {};
         }
-      if(auto* itm = resolveItem(field)) {
-        const uint32_t worldId = wrld->itmId(itm);
+      if(const auto* item = dynamic_cast<const ItemInstance*>(field.get())) {
+        const uint32_t worldId = wrld->itmId(static_cast<const ItemRecord*>(item));
         if(worldId != uint32_t(-1))
           return ScriptVars::Reference{ScriptVars::ReferenceKind::WorldItem, worldId, uint32_t(-1)};
+        for(uint32_t ownerId = 0; ownerId < wrld->npcCount(); ++ownerId) {
+          if(const auto* npc = wrld->npcById(ownerId)) {
+            const auto& inv   = npc->inventory();
+            const auto  index = inv.indexOf(static_cast<const Item*>(item->user_ptr));
+            const auto* owned = inv.itemByIndex(index);
+            if(owned != nullptr && &owned->handle() == static_cast<const ItemRecord*>(item))
+              return ScriptVars::Reference{ScriptVars::ReferenceKind::InventoryItem, ownerId, index};
+            }
+          }
         }
-      return ScriptVars::Reference{};
+      return {};
       } else {
       using Elem = typename decltype(field.values)::value_type;
       return std::vector<Elem>(field.values.begin(), field.values.end());

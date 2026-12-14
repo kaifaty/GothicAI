@@ -237,13 +237,8 @@ class ModGameRules final : public GameRules {
       storyRuntime.syncQuest(quest, newEntry);
       }
     int32_t storyChapterValue() const override { return storyRuntime.currentChapter(); }
-    bool hasKnownDialog(std::string_view dialogId) const override {
-      return knownDialogs.contains(std::string(dialogId));
-      }
-    void markKnownDialog(std::string_view dialogId) {
-      if(!dialogId.empty())
-        knownDialogs.insert(std::string(dialogId));
-      }
+    bool hasKnownDialog(std::string_view dialogId) const override;
+    void markKnownDialog(std::string_view dialogId);
     bool openModDocument(Npc& actor, const DocumentOpenSpec& spec) override {
       return documentSink ? documentSink(actor, spec) : false;
       }

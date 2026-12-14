@@ -150,19 +150,31 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
   bindExt("game_initgerman",  []() { return true; });
   bindExt("game_initenglish", []() { return true; });
 
-  // Lightweight document builder backed by ModGameRules::openModDocument.
-  auto docs = std::make_shared<std::unordered_map<int, DocumentOpenSpec>>();
+  // Lightweight document builder backed by ModGameRules::openModDocument,
+  // preserving document-wide defaults when scripts pass a negative page index (-1).
+  struct DocPageBuilder final {
+    DocumentPageSpec spec;
+    bool             hasTexture = false;
+    bool             hasFont    = false;
+    bool             hasMargins = false;
+    };
+  struct DocBuilder final {
+    DocumentOpenSpec            spec;
+    DocPageBuilder              defaults;
+    std::vector<DocPageBuilder> pages;
+    };
+  auto docs = std::make_shared<std::unordered_map<int, DocBuilder>>();
   auto nextDocId = std::make_shared<int>(1);
   bindExt("doc_create", [docs, nextDocId]() {
     const int id = (*nextDocId)++;
-    (*docs)[id] = DocumentOpenSpec{};
+    (*docs)[id] = DocBuilder{};
     return id;
     });
   bindExt("doc_createmap", [docs, nextDocId]() {
     const int id = (*nextDocId)++;
-    DocumentOpenSpec spec;
-    spec.isMap = true;
-    (*docs)[id] = std::move(spec);
+    DocBuilder builder;
+    builder.spec.isMap = true;
+    (*docs)[id] = std::move(builder);
     return id;
     });
   bindExt("doc_setpages", [docs](int handle, int count) {
@@ -171,58 +183,93 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     });
   bindExt("doc_setpage", [docs](int handle, int page, std::string_view img, int scale) {
     auto it = docs->find(handle);
-    if(it == docs->end() || page < 0)
+    if(it == docs->end())
       return;
+    if(page < 0) {
+      it->second.defaults.spec.texture = std::string(img);
+      it->second.defaults.spec.scale   = scale;
+      it->second.defaults.hasTexture   = true;
+      return;
+      }
     if(size_t(page) >= it->second.pages.size())
       it->second.pages.resize(size_t(page) + 1);
-    it->second.pages[size_t(page)].texture = std::string(img);
-    it->second.pages[size_t(page)].scale   = scale;
+    it->second.pages[size_t(page)].spec.texture = std::string(img);
+    it->second.pages[size_t(page)].spec.scale   = scale;
+    it->second.pages[size_t(page)].hasTexture   = true;
     });
   bindExt("doc_printline", [docs](int handle, int page, std::string_view text) {
     auto it = docs->find(handle);
     if(it == docs->end() || page < 0 || size_t(page) >= it->second.pages.size())
       return;
-    it->second.pages[size_t(page)].lines.push_back(std::string(text));
+    it->second.pages[size_t(page)].spec.lines.push_back(std::string(text));
     });
   bindExt("doc_printlines", [docs](int handle, int page, std::string_view text) {
     auto it = docs->find(handle);
     if(it == docs->end() || page < 0 || size_t(page) >= it->second.pages.size())
       return;
-    it->second.pages[size_t(page)].lines.push_back(std::string(text));
+    it->second.pages[size_t(page)].spec.lines.push_back(std::string(text));
     });
   bindExt("doc_setmargins", [docs](int handle, int page, int left, int top, int right, int bottom, int) {
     auto it = docs->find(handle);
-    if(it == docs->end() || page < 0 || size_t(page) >= it->second.pages.size())
+    if(it == docs->end())
       return;
-    auto& p = it->second.pages[size_t(page)];
-    p.margins[0] = left;
-    p.margins[1] = top;
-    p.margins[2] = right;
-    p.margins[3] = bottom;
+    if(page < 0) {
+      it->second.defaults.spec.margins = {left, top, right, bottom};
+      it->second.defaults.hasMargins   = true;
+      return;
+      }
+    if(size_t(page) >= it->second.pages.size())
+      return;
+    it->second.pages[size_t(page)].spec.margins = {left, top, right, bottom};
+    it->second.pages[size_t(page)].hasMargins   = true;
     });
   bindExt("doc_setfont", [docs](int handle, int page, std::string_view font) {
     auto it = docs->find(handle);
-    if(it == docs->end() || page < 0 || size_t(page) >= it->second.pages.size())
+    if(it == docs->end())
       return;
-    it->second.pages[size_t(page)].font = std::string(font);
+    if(page < 0) {
+      it->second.defaults.spec.font = std::string(font);
+      it->second.defaults.hasFont   = true;
+      return;
+      }
+    if(size_t(page) >= it->second.pages.size())
+      return;
+    it->second.pages[size_t(page)].spec.font = std::string(font);
+    it->second.pages[size_t(page)].hasFont   = true;
     });
   bindExt("doc_setlevel", [docs](int handle, std::string_view level) {
     if(auto it = docs->find(handle); it != docs->end())
-      it->second.level = std::string(level);
+      it->second.spec.level = std::string(level);
     });
   bindExt("doc_setlevelcoords", [docs](int handle, int l, int t, int r, int b) {
     if(auto it = docs->find(handle); it != docs->end())
-      it->second.levelCoords = {l, t, r, b};
+      it->second.spec.levelCoords = {l, t, r, b};
     });
   bindExt("doc_show", [this, docs](int handle) {
     auto it = docs->find(handle);
     if(it == docs->end())
       return;
+    DocumentOpenSpec out = it->second.spec;
+    out.pages.clear();
+    out.pages.reserve(it->second.pages.size());
+    const auto& def = it->second.defaults;
+    for(const auto& pg : it->second.pages) {
+      DocumentPageSpec resolved = pg.spec;
+      if(!pg.hasTexture && def.hasTexture) {
+        resolved.texture = def.spec.texture;
+        resolved.scale   = def.spec.scale;
+        }
+      if(!pg.hasFont && def.hasFont)
+        resolved.font = def.spec.font;
+      if(!pg.hasMargins && def.hasMargins)
+        resolved.margins = def.spec.margins;
+      out.pages.push_back(std::move(resolved));
+      }
     Npc* actor = nullptr;
     if(auto* wrld = activeWorld())
       actor = wrld->player();
     if(actor != nullptr)
-      rules.openModDocument(*actor, it->second);
+      rules.openModDocument(*actor, out);
     });
 
   // --- World externals ---
