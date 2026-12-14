@@ -314,6 +314,7 @@ class ModGameRules final : public GameRules {
     std::unordered_map<size_t, std::string>     idToSymbol;
     std::unordered_map<const NpcRecord*, Npc*>  npcOwners;
     std::unordered_map<std::string, Npc*>       namedNpcs;
+    std::unordered_map<size_t, AiState>         stockCombatStates;
   };
 
 std::unique_ptr<IStoryScriptHost> makeStandaloneStoryHost(ModGameRules& rules);

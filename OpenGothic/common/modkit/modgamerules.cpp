@@ -882,10 +882,21 @@ const AiState& ModGameRules::aiState(ScriptFn id) {
   if(const auto* st = RpgCombatFsmRuntime::aiState(id))
     return *st;
   if(storyProgramRunner && storyProgramRunner->isLoaded() && id.isValid()) {
+    if(auto it = stockCombatStates.find(id.ptr); it != stockCombatStates.end())
+      return it->second;
     if(const std::string_view sym = storyProgramRunner->symbolName(uint32_t(id.ptr)); !sym.empty()) {
       if(const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(sym); cfn.isValid()) {
-        if(const auto* st = RpgCombatFsmRuntime::aiState(cfn))
-          return *st;
+        if(const auto* st = RpgCombatFsmRuntime::aiState(cfn)) {
+          AiState mapped = *st;
+          mapped.funcIni = id.ptr;
+          const std::string loopName = std::string(sym) + "_LOOP";
+          const std::string endName  = std::string(sym) + "_END";
+          if(const auto lid = storyProgramRunner->scriptFunctionId(loopName); lid && *lid > 0)
+            mapped.funcLoop = size_t(*lid);
+          if(const auto eid = storyProgramRunner->scriptFunctionId(endName); eid && *eid > 0)
+            mapped.funcEnd = size_t(*eid);
+          return stockCombatStates.emplace(id.ptr, std::move(mapped)).first->second;
+          }
         }
       }
     }
@@ -1770,6 +1781,7 @@ RpgStoryProgramRunner& ModGameRules::ensureStoryPrograms() {
   }
 
 void ModGameRules::syncStockRoutineIds() {
+  stockCombatStates.clear();
   if(!storyProgramRunner || !storyProgramRunner->isLoaded())
     return;
   std::unordered_map<std::string, uint32_t> routineIds;

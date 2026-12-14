@@ -899,6 +899,18 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
   if(kind == "monster_scheduler") {
     if(slot.phase == ActivityDefinitions::Phase::End)
       return 0;
+    if(cb.getRuleInt) {
+      const int32_t sgGuild = cb.getRuleInt("GIL_STONEGUARDIAN") > 0 ? cb.getRuleInt("GIL_STONEGUARDIAN") : 51;
+      if(int32_t(npc.guild()) == sgGuild && cb.getRuleInt("RAVENISDEAD") == 1) {
+        npc.handle().flags = NpcFlag::NONE;
+        if(const size_t oldCoin = world.rules().findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
+          npc.addItem(oldCoin, 1);
+        npc.changeAttribute(ATR_HITPOINTS, -npc.attribute(ATR_HITPOINTSMAX), false);
+        if(const ScriptFn deadFn = world.rules().findFunction("ZS_DEAD"); deadFn.isValid())
+          npc.startState(deadFn, {});
+        return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+        }
+      }
     const auto now = world.time();
     const gtime cur(0, now.hour(), now.minute());
     if(!npc.handlePtr())

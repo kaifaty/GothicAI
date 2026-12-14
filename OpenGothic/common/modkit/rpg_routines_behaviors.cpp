@@ -876,6 +876,19 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     }
   if(phaseName == "ZS_MM_RTN_REST_LOOP" || phaseName == "ZS_MM_RTN_ORCSIT_LOOP") {
     const bool rest = (phaseName == "ZS_MM_RTN_REST_LOOP");
+    if(rest && cb.getRuleInt) {
+      const int32_t sgGuild = cb.getRuleInt("GIL_STONEGUARDIAN") > 0 ? cb.getRuleInt("GIL_STONEGUARDIAN") : 51;
+      if(int32_t(npc.guild()) == sgGuild && cb.getRuleInt("RAVENISDEAD") == 1) {
+        npc.handle().flags = NpcFlag::NONE;
+        if(const size_t oldCoin = world.rules().findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
+          npc.addItem(oldCoin, 1);
+        npc.changeAttribute(ATR_HITPOINTS, -npc.attribute(ATR_HITPOINTSMAX), false);
+        if(const ScriptFn deadFn = world.rules().findFunction("ZS_DEAD"); deadFn.isValid())
+          npc.startState(deadFn, {});
+        result = kLoopEnd;
+        return true;
+        }
+      }
     if(cb.endMonsterRoutine && cb.endMonsterRoutine(npc, rest ? "ZS_MM_RTN_REST" : "ZS_MM_RTN_ORCSIT")) {
       result = kLoopEnd;
       return true;

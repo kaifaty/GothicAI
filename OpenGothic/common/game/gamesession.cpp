@@ -1331,8 +1331,10 @@ void GameSession::initScripts(bool firstTime) {
         };
       auto res = modkit::RpgWorldStartup::run(
         *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
-      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded())
+      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
+        sp->runWorldStartup(name);
         sp->runWorldEntry(name);
+        }
       wrld->resetPositionToTA();
       modkit::RpgWorldStartup::applyOverrides(*wrld, res);
       mr->startupFloor().end();

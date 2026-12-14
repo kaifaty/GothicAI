@@ -1640,6 +1640,92 @@ void RpgStoryProgramRunner::initNpcGlobals() {
     }
   }
 
+void RpgStoryProgramRunner::runWorldStartup(std::string_view worldStem) {
+  if(!loaded)
+    return;
+  World* wrld = activeWorld();
+  if(wrld == nullptr)
+    return;
+
+  std::string key;
+  key.reserve(worldStem.size());
+  for(char ch : worldStem)
+    key.push_back(GothicText::asciiUpper(ch));
+
+  if(key != "DRAGONISLAND")
+    return;
+
+  const auto readNum = [this](std::string_view name) -> int32_t {
+    if(const auto v = globalInt(name))
+      return *v;
+    if(const auto c = intConstant(name))
+      return *c;
+    return 0;
+    };
+  const int32_t yes     = readNum("TRUE") != 0 ? readNum("TRUE") : 1;
+  const int32_t success = readNum("LOG_SUCCESS");
+
+  struct ShipCompanion {
+    std::string_view flag;
+    std::string_view npc;
+    std::string_view partner = {};
+    };
+  static constexpr ShipCompanion kCaptains[] = {
+    {"JORGENISCAPTAIN", "VLK_4250_JORGEN_DI"},
+    {"TORLOFISCAPTAIN", "SLD_801_TORLOF_DI"},
+    {"JACKISCAPTAIN",   "VLK_444_JACK_DI"},
+    };
+  static constexpr ShipCompanion kCrew[] = {
+    {"LEE_ISONBOARD",      "SLD_800_LEE_DI"},
+    {"MILTENNW_ISONBOARD", "PC_MAGE_DI",       "LESTER_ISONBOARD"},
+    {"LESTER_ISONBOARD",   "PC_PSIONIC_DI",    "MILTENNW_ISONBOARD"},
+    {"MARIO_ISONBOARD",    "NONE_101_MARIO_DI"},
+    {"WOLF_ISONBOARD",     "SLD_811_WOLF_DI"},
+    {"VATRAS_ISONBOARD",   "VLK_439_VATRAS_DI"},
+    {"BENNET_ISONBOARD",   "SLD_809_BENNET_DI"},
+    {"DIEGO_ISONBOARD",    "PC_THIEF_DI",      "LARES_ISONBOARD"},
+    {"GORN_ISONBOARD",     "PC_FIGHTER_DI"},
+    {"LARES_ISONBOARD",    "VLK_449_LARES_DI", "DIEGO_ISONBOARD"},
+    {"BIFF_ISONBOARD",     "DJG_713_BIFF_DI"},
+    {"ANGAR_ISONBOARD",    "DJG_705_ANGAR_DI"},
+    {"GIRION_ISONBOARD",   "PAL_207_GIRION_DI"},
+    };
+
+  const auto aboard = [this, wrld](std::string_view npcSym) -> Npc* {
+    const auto id = symbolIndex(npcSym);
+    if(!id || *id <= 0)
+      return nullptr;
+    return wrld->addNpc(size_t(*id), "SHIP_DECK_01");
+    };
+
+  for(const auto& row : kCaptains) {
+    if(readNum(row.flag) == yes)
+      aboard(row.npc);
+    }
+  for(const auto& row : kCrew) {
+    if(readNum(row.flag) != success)
+      continue;
+    Npc* companion = aboard(row.npc);
+    if(!row.partner.empty() && readNum(row.partner) != success && companion != nullptr)
+      rules.exchangeNpcRoutine(*companion, "SittingShipDI");
+    }
+  aboard("NOV_600_PEDRO_DI");
+  if(const auto flaskId = symbolIndex("ITMI_FLASK"); flaskId && *flaskId > 0) {
+    for(const char* pt : {"FP_ITEM_SHIP_03", "FP_ITEM_SHIP_07"})
+      wrld->addItem(size_t(*flaskId), pt);
+    }
+
+  GameHost::inst().emitVideo("SHIP.BIK", false);
+  const std::string_view topicTitle = stringSymbol("TOPIC_HALLENVONIRDORATH");
+  if(!topicTitle.empty() && worldPlacement.has_value() && !worldPlacement->dragonArrival.empty()) {
+    auto& qlog = rules.story().questLog();
+    qlog.add(topicTitle, QuestLog::Section::Mission);
+    qlog.setStatus(topicTitle, QuestLog::Status::Running);
+    qlog.addEntry(topicTitle, worldPlacement->dragonArrival);
+    }
+  (void)callStoryFunction("B_KAPITELWECHSEL", wrld->player(), nullptr, {6, readNum("DRAGONISLAND_ZEN")});
+  }
+
 void RpgStoryProgramRunner::runWorldEntry(std::string_view worldStem) {
   if(!loaded)
     return;

@@ -145,8 +145,9 @@ class RpgStoryProgramRunner final {
     const std::vector<AmbientDialogSelector>& ambientDialogSelectors() const noexcept { return ambientSelectors; }
     static std::vector<AmbientDialogSelector> defaultG2AmbientSelectors();
 
-    // Named NPC global aliases (`B_INITNPCGLOBALS`) and world-entry story/chapter transitions.
+    // Named NPC global aliases (`B_INITNPCGLOBALS`) and world-startup / world-entry story transitions.
     void initNpcGlobals();
+    void runWorldStartup(std::string_view worldStem);
     void runWorldEntry(std::string_view worldStem);
 
     // v59 save/load helpers.
