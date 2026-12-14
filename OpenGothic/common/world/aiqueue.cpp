@@ -3,6 +3,7 @@
 #include "npcactivityprobe.h"
 
 #include <limits>
+#include "game/gamehost.h"
 #include "game/serialize.h"
 #include "utils/utf8.h"
 #include "world/world.h"
@@ -61,7 +62,7 @@ void AiQueue::load(Serialize& fin, const World& world) {
       }
     if(i.act==AI_PrintScreen) {
       fin.read(i.i2,i.s1);
-      if(fin.version()<SaveArchive::Utf8Text && world.hasScript())
+      if(fin.version()<SaveArchive::Utf8Text && !GameHost::inst().isStandaloneGame())
         i.s0 = GothicText::fromWindows1251(i.s0,true);
       }
     }

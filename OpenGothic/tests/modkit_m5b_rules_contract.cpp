@@ -33,7 +33,9 @@
 #include "gamemusic.h"
 #include "game/constants.h"
 #include "game/damagecalculator.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
+#include "modkit/modgamerules.h"
+#include "modkit/rpg_story_programs.h"
 #include "game/gamesession.h"
 #include "game/inventory.h"
 #include "game/serialize.h"
@@ -1738,7 +1740,8 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
   // B.2: Live GameSession("NEWWORLD.ZEN") with temporary user mod overlay (0 C++ edits)
   GameMusic music;
   auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
-  auto* vm     = session->script();
+  auto* vm     = dynamic_cast<modkit::ModGameRules*>(session->rules());
+  auto* sp     = vm != nullptr ? vm->storyPrograms() : nullptr;
   auto* world  = session->world();
   auto* rules  = session->rules();
   Npc* player  = session->player();
@@ -1803,7 +1806,7 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
     const int32_t lp0    = player->handle().lp;
     const int32_t hpMax0 = player->attribute(ATR_HITPOINTSMAX);
 
-    const auto xpRes = vm->callStoryFunction("B_GIVEPLAYERXP", player, player, {int32_t(500)});
+    const auto xpRes = sp->callStoryFunction("B_GIVEPLAYERXP", player, player, {int32_t(500)});
     CHECK(xpRes.ok);
     CHECK(player->handle().level == 1);
     CHECK(player->handle().exp == 500);
@@ -1814,7 +1817,7 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
     // Unhooked level-up verifies patched progression.lp_per_level = 12 directly via B_GIVEPLAYERXP
     CHECK(host.setModEnabled("m5b_hooks_mod", false));
     const int32_t lpBefore12 = player->handle().lp;
-    const auto xpRes2 = vm->callStoryFunction("B_GIVEPLAYERXP", player, player, {int32_t(1000)});
+    const auto xpRes2 = sp->callStoryFunction("B_GIVEPLAYERXP", player, player, {int32_t(1000)});
     CHECK(xpRes2.ok);
     CHECK(player->handle().level == 2);
     CHECK(player->handle().exp == 1500);
@@ -1840,19 +1843,19 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
 
   // B.2c. Learn cost attribute + teach + lessonCaption on Bartok sneak
   {
-    const auto costRes = vm->callStoryFunction(
+    const auto costRes = sp->callStoryFunction(
         "B_GETLEARNCOSTATTRIBUTE", paladin, player, {player, int32_t(ATR_STRENGTH)});
     CHECK(costRes.ok && costRes.returned.i == 3); // patched attr_learn_brackets.str lp_cost == 3
 
     player->handle().lp = 50;
     const int32_t strBefore = player->attribute(ATR_STRENGTH);
-    const auto teachRes = vm->callStoryFunction(
+    const auto teachRes = sp->callStoryFunction(
         "B_TEACHATTRIBUTEPOINTS", paladin, player, {paladin, player, int32_t(ATR_STRENGTH), int32_t(2), int32_t(200)});
     CHECK(teachRes.ok && teachRes.returned.i == 1);
     CHECK(player->attribute(ATR_STRENGTH) == strBefore + 2);
     CHECK(player->handle().lp == 50 - 6); // 2 points * 3 LP/pt
 
-    CHECK(vm->setGlobalIntSymbol("BARTOK_TEACHPLAYER", 1));
+    CHECK(sp->setGlobalInt("BARTOK_TEACHPLAYER", 1));
     const auto choices = vm->dialogChoices(player->handlePtr(), bartok->handlePtr(), {}, false);
     bool sawPatchedSneakCost = false;
     for(const auto& ch : choices) {
@@ -1900,7 +1903,7 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
 
   // B.3: Mutate dynamic gilAttitudes (wld_setguildattitude) + ModState, then save (v59) & reload
   {
-    auto storyHost = vm->makeStoryHost(player, player, true);
+    auto storyHost = sp->makeHost(player, player, true);
     std::string invErr;
     const auto invRes = storyHost->invoke(
         "wld_setguildattitude",
@@ -1947,7 +1950,7 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
     Serialize fin(r);
     auto reloaded = std::make_unique<GameSession>(fin);
     auto* rWorld  = reloaded->world();
-    auto* rVm     = reloaded->script();
+    auto* rVm     = dynamic_cast<modkit::ModGameRules*>(reloaded->rules());
     auto* rRules  = reloaded->rules();
     Npc* rPlayer  = reloaded->player();
     auto& rHost   = reloaded->modHost();

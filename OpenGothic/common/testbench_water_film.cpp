@@ -7,7 +7,7 @@
 
 #include "camera.h"
 #include "gothic.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "graphics/mesh/protomesh.h"
@@ -358,7 +358,7 @@ void waterFilmBegin(WaterFilmContext ctx,World& world,Npc& player) {
     const auto side=Vec3(-ctx.water.direction.z,0,ctx.water.direction.x);
     const char* symbols[]{"ITMW_1H_SLD_SWORD","ITMI_NUGGET","ITMI_LUTE","ITRW_ARROW"};
     for(unsigned i=0;i<4;++i) {
-      auto symbol=world.script().findItemInstance(symbols[i]);
+      auto symbol=world.rules().findItemInstance(symbols[i]);
       if(!symbol && i==0) {
         const auto sword=std::ranges::find_if(catalog->identities.items,[](const NativeBaseCatalog::Identity& item) {
           return item.name.starts_with("ITMW_") && item.name.find("SWORD")!=std::string::npos;

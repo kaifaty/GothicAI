@@ -11,7 +11,7 @@
 
 #include "appcadence.h"
 #include "frameprofile.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "settings.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/skeleton.h"
@@ -288,7 +288,7 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
     say("standup "+symName(w,npc));
     }
   else if(c=="crowd" && a.size()==3) {
-    const size_t instance=w.script().findSymbolIndex(a[1]);
+    const size_t instance=w.rules().findSymbolIndex(a[1]);
     const float count=num(a,2,0);
     if(instance==size_t(-1) || count!=20 || !context.crew.empty()) {
       say("crowd failed: expected one fresh twenty-NPC fixture");

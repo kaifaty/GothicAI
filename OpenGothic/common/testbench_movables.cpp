@@ -13,7 +13,7 @@
 #include <limits>
 #include <stdexcept>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/playercontrol.h"
@@ -61,7 +61,7 @@ void prepareSpellFixture(World& world,Npc& player,std::string_view fixture) {
   player.setPosition(hero);player.setDirection({0,0,1});player.updateTransform();
   const auto add=[&](std::string_view symbol,std::string role,Vec3 point,bool dead=false) {
     if(const auto floor=world.physic()->landRay(point+Vec3(0,300,0),1200);floor.hasCol) point.y=floor.v.y;
-    auto* npc=world.addNpc(world.script().findSymbolIndex(symbol),point);
+    auto* npc=world.addNpc(world.rules().findSymbolIndex(symbol),point);
     if(!npc) {arenaAbort("spell actor insertion failed");return;}
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);npc->setDirection(hero-point);npc->updateTransform();
     npc->handle().attribute[ATR_HITPOINTS]=50000;npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
@@ -81,7 +81,7 @@ void prepareSpellFixture(World& world,Npc& player,std::string_view fixture) {
     for(size_t i=0;i<3;++i) {
       auto at=center+Vec3(float(i)*110.f-110.f,0,-100);
       if(const auto floor=world.physic()->landRay(at+Vec3(0,300,0),900);floor.hasCol) at.y=floor.v.y;
-      const auto symbol=world.script().findSymbolIndex(i==0?"ITMI_LUTE":(i==1?"ITMI_PAN":"ITMW_1H_MACE_L_01"));
+      const auto symbol=world.rules().findSymbolIndex(i==0?"ITMI_LUTE":(i==1?"ITMI_PAN":"ITMW_1H_MACE_L_01"));
       if(symbol==size_t(-1)) {arenaAbort("spell loose prop instance missing");return;}
       auto* item=world.addItem(symbol,at);
       if(item) {
@@ -397,7 +397,7 @@ bool noiseFloor(World& world,const Vec3& source,float distance,bool wall,Vec3& r
 
 Npc* noiseAddListener(World& world,std::string role,const Vec3& point,Npc* npc) {
   auto& state=movablesContext().movables;
-  if(npc==nullptr)npc=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),point);
+  if(npc==nullptr)npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),point);
   if(!npc) {arenaAbort("physics noise listener insertion failed");return nullptr;}
   npc->clearAiQueue();npc->clearState(false);npc->stopWalking();npc->setInteraction(nullptr,true);
   npc->closeWeapon(true);npc->setPosition(point);npc->setExternalControl(false);
@@ -406,7 +406,7 @@ Npc* noiseAddListener(World& world,std::string role,const Vec3& point,Npc* npc) 
   // A native wait keeps the normal actor in this fixture without teleporting
   // or rotating it during observation. Hearing executes before this wait gate.
   npc->aiPush(AiQueue::aiWait(60000));
-  const auto callback=world.script().findSymbolIndex("B_ASSESSQUIETSOUND");
+  const auto callback=world.rules().findSymbolIndex("B_ASSESSQUIETSOUND");
   if(callback!=size_t(-1))npc->setPerceptionEnable(PERC_ASSESSQUIETSOUND,callback);
   state.noiseListeners.push_back({npc,std::move(role),point,0});
   return npc;
@@ -681,7 +681,7 @@ void noiseTableCase(World& world,Npc& player,bool push) {
 
 void noiseDropItems(World& world,unsigned count) {
   auto& state=movablesContext().movables;
-  const auto instance=world.script().findSymbolIndex("ITFO_BEER");
+  const auto instance=world.rules().findSymbolIndex("ITFO_BEER");
   if(instance==size_t(-1)) {arenaAbort("noise fixture beer Item instance unavailable");return;}
   for(unsigned i=0;i<count;++i) {
     auto matrix=Matrix4x4::mkIdentity();
@@ -814,7 +814,7 @@ void prepareMovableCast(World& world,Npc& player) {
   if(!found) {arenaAbort("tavern fireball needs supported clear caster/target endpoints across furniture");return;}
   player.setPosition(caster);player.setDirection(target-caster);player.updateTransform();
   context.cam=C_Hold;lookFrom(caster+Vec3(0,185,0),state.movableCenter+Vec3(0,40,0));
-  auto* npc=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),target);
+  auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),target);
   if(!npc) {arenaAbort("movable real fireball target insertion failed");return;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
   npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
@@ -867,7 +867,7 @@ void movableSaveSnapshot(World& world,std::string_view label) {
 
 void movablePin(World& world,Npc& player,std::string_view target) {
   auto& state=movablesContext().movables;
-  const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+  const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
   if(symbol==size_t(-1)) {arenaAbort("movable save fixture arrow instance missing");return;}
   Item arrow(world,symbol,Item::T_Inventory);
   Vec3 from,to;
@@ -1088,7 +1088,7 @@ bool movableCommand(const MovablesContext& context,const std::vector<std::string
   else if(c=="movable" && a.size()==2 && a[1]=="checkpoint") movableCheckpoint(w);
   else if(c=="movable" && a.size()==2 && a[1]=="walk") {
     if(!state.movableReady) {arenaAbort("movable walking test needs the tavern fixture");return true;}
-    auto* npc=w.addNpc(w.script().findSymbolIndex("BAU_904_BAUER"),state.movableWalkStart);
+    auto* npc=w.addNpc(w.rules().findSymbolIndex("BAU_904_BAUER"),state.movableWalkStart);
     if(!npc) {arenaAbort("movable walker insertion failed");return true;}
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
     npc->setDirection(state.movableWalkEnd-state.movableWalkStart);npc->updateTransform();npc->setWalkMode(WalkBit::WM_Walk);
@@ -1278,7 +1278,7 @@ bool spellCommand(const MovablesContext& context,const std::vector<std::string>&
          ((other->position()-hero).length()<clearRadius || (other->position()-site.dry).length()<clearRadius))
         monsters.push_back(other);
     for(auto* monster:monsters) w.removeNpc(*monster);
-    npc->handle().flags=daedalus::NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+    npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
     npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
     npc->setPosition(site.dry);npc->setDirection(site.direction);npc->updateTransform();
@@ -1372,7 +1372,7 @@ bool physicsNoiseDebug(const MovablesContext& context,World& world,Npc& player,s
     world.physic()->setMovableVobsEnabled(true);world.physic()->setPhysicsNoiseEnabled(true);
     prepareNoiseFixture(world,player);
     if(!state.movableReady || !state.noiseHost)return fail("Coragon tavern fixture unavailable in this save");
-    world.script().skipImportantInfos(*state.noiseHost,player);
+    world.rules().skipImportantInfos(*state.noiseHost,player);
     player.handle().attribute[ATR_HITPOINTS]=100000;
     player.handle().attribute[ATR_HITPOINTSMAX]=100000;
     state.noiseBridgeDebug=true;
@@ -1400,7 +1400,7 @@ bool physicsNoiseDebug(const MovablesContext& context,World& world,Npc& player,s
       npc.clearAiQueue();npc.aiPush(AiQueue::aiProcessInfo(player));
       }
     if(command=="combat-ready") {
-      const auto state=world.script().findSymbolIndex("ZS_ATTACK");
+      const auto state=world.rules().findSymbolIndex("ZS_ATTACK");
       if(state==size_t(-1))return fail("native ZS_ATTACK unavailable");
       npc.clearAiQueue();npc.setTarget(&player);
       npc.aiPush(AiQueue::aiStartState(ScriptFn(state),0,&player,nullptr,""));

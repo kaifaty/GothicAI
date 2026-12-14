@@ -810,9 +810,14 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
 
   if(name == "ZS_DEAD") {
     RpgPerceptionRuntime::clearPerceptions(npc);
-    if(cb.registry != nullptr) {
+    if(cb.settleInventory) {
+      cb.settleInventory(npc, true);
+      } else if(cb.registry != nullptr) {
       RpgTrophyRuntime::MatchContext tctx;
-      tctx.selfActor = cb.otherActor != nullptr ? cb.otherActor : world.player();
+      tctx.selfActor = &npc;
+      if(cb.bridge != nullptr) {
+        tctx.intConstant = [br = cb.bridge](std::string_view s) { return br->getInt(s); };
+        }
       RpgTrophyRuntime::applyDeathTrophies(npc, *cb.registry, cb.randFn, tctx);
       }
     if(cb.otherActor != nullptr && cb.otherActor->isPlayer() && cb.rules != nullptr) {
@@ -834,6 +839,8 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
   if(name == "ZS_UNCONSCIOUS") {
     RpgPerceptionRuntime::clearPerceptions(npc);
     enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
+    if(cb.settleInventory)
+      cb.settleInventory(npc, false);
     npc.setStateTime(0);
     return true;
     }

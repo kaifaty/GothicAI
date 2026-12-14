@@ -1,7 +1,7 @@
 #include "navdemos_internal.h"
 #include "game/navigationeyeworld.h"
 #include "navdemos.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "navbench.h"
 #include "game/knownroadsbench.h"
 #include "world/world.h"
@@ -482,7 +482,7 @@ void commandProbes(const std::vector<std::string>& a,World& w,const std::string&
     if((batch && a.size()!=4) || (!batch && a.size()!=5 && a.size()!=6 && a.size()!=8)) {
       throw std::runtime_error("navdemos probe-v3 NPC START GOAL [LABEL [IN_ALIAS OUT_ALIAS]] | probes-v3 NPC FILE");
     }
-    auto* npc=w.findNpcByInstance(w.script().findSymbolIndex(a[2]));
+    auto* npc=w.findNpcByInstance(w.rules().findSymbolIndex(a[2]));
     if(!npc) {
       throw std::runtime_error("navdemos probe-v3 missing NPC");
     }
@@ -523,7 +523,7 @@ void commandProbes(const std::vector<std::string>& a,World& w,const std::string&
     const bool batch=a[1]=="plans-v2";
     if((batch && a.size()!=4) || (!batch && a.size()!=5 && a.size()!=6))
       throw std::runtime_error("navdemos plan-v2 NPC FROM TO [LABEL] | plans-v2 NPC PAIRS_FILE (LABEL FROM TO)");
-    auto* npc=w.findNpcByInstance(w.script().findSymbolIndex(a[2]));
+    auto* npc=w.findNpcByInstance(w.rules().findSymbolIndex(a[2]));
     if(!npc)throw std::runtime_error("navdemos plan-v2 missing NPC");
     std::ofstream out(std::filesystem::path(output)/"plans-v2.jsonl",std::ios::app);
     if(!out)throw std::runtime_error("navdemos cannot write plans-v2.jsonl");

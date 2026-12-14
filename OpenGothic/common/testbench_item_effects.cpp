@@ -3,7 +3,7 @@
 #include <cmath>
 #include <cstdio>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "graphics/itemview.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -31,7 +31,7 @@ bool itemEffectsCommand(const std::vector<std::string>& a,World& w,Npc& pl) {
     say("item put: expected item put <instance> <dist> <angle> [height]");
     return true;
     }
-  const auto id = w.script().findItemInstance(a[2]);
+  const auto id = w.rules().findItemInstance(a[2]);
   if(!id) {
     say("item put: no item " + a[2]);
     return true;

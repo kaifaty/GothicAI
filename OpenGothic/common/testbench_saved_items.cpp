@@ -9,7 +9,7 @@
 #include <iterator>
 #include <stdexcept>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
@@ -64,7 +64,7 @@ void savedItemInitial(World& world,Npc& player,uint64_t initialDt) {
   in.read(magic,schema,worldName,total,count);
   if(magic!=0x31505449 || schema!=1 || worldName!=world.name() || count>total || count>100000)
     throw std::runtime_error("loaded item physics entry has unexpected identity");
-  const auto symbol=world.script().findSymbolIndex("ITFO_BEER");
+  const auto symbol=world.rules().findSymbolIndex("ITFO_BEER");
   bench.savedItemProbes.clear();
   std::string items="[";
   for(uint32_t i=0;i<count;++i) {

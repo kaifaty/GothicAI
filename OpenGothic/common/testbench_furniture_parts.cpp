@@ -10,7 +10,7 @@
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "settings.h"
 #include "graphics/mesh/protomesh.h"
 #include "resources.h"
@@ -70,7 +70,7 @@ std::vector<float> furnitureSurfaces(const asset::StaticMesh& mesh,float x,float
 
 bool furnitureDrop(FurnitureParts& state,World& world,Npc& player,std::string role,const char* instance,
                    const Vec3& bottom,float supportY,const Vec3& speed={}) {
-  const auto symbol=world.script().findSymbolIndex(instance);
+  const auto symbol=world.rules().findSymbolIndex(instance);
   if(symbol==size_t(-1)) {arenaAbort("furniture preparation: Item instance unavailable");return false;}
   Item definition(world,symbol,Item::T_Inventory);
   const auto* mesh=Resources::loadMesh(definition.handle().visual);
@@ -327,11 +327,11 @@ void furnitureRagdoll(FurnitureParts& state,World& world,Npc& player) {
   local.x=table->localBounds[0].x-20.f;local.y=table->localBounds[0].y+10.f;
   auto at=local;table->transform.project(at);
   Vec3 direction(1,0,0);table->transform.project(direction);direction-=movablePosition(table->transform);direction.y=0;direction=Vec3::normalize(direction);
-  auto* npc=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),at);
+  auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),at);
   if(!npc) {arenaAbort("furniture preparation: falling NPC insertion failed");return;}
   npc->clearAiQueue();npc->clearState(false);npc->stopWalking();npc->clearSpeed();npc->setExternalControl(true);
   npc->setDirection(direction);npc->updateTransform();
-  npc->handle().flags=daedalus::NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+  npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
   npc->setLastHitBy(&player);
   if(!npc->setRagdollDown(true)) {arenaAbort("furniture preparation: NPC death refused");return;}
   npc->prepareRagdoll();
@@ -409,7 +409,7 @@ void furnitureWalk(FurnitureParts& state,World& world,Npc& player,bool npc) {
   player.clearAiQueue();player.stopWalking();player.clearSpeed();player.closeWeapon(true);
   if(npc) {
     player.setPosition(start+Vec3(0,0,450));player.updateTransform();
-    fixture.walker=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),start);
+    fixture.walker=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),start);
     if(!fixture.walker) {arenaAbort("furniture preparation: passing NPC insertion failed");return;}
     fixture.walker->clearAiQueue();fixture.walker->clearState(false);fixture.walker->setExternalControl(true);
     fixture.walker->setDirection(goal-start);fixture.walker->updateTransform();fixture.walker->setWalkMode(WalkBit::WM_Walk);

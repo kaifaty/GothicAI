@@ -12,7 +12,8 @@
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
 #include "game/bodyenginepolicy.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
+#include "game/storyscripthost.h"
 #include "game/gothicguildtraits.h"
 #include "game/definitions/fightaidefinitions.h"
 #include "game/playercontrol.h"
@@ -58,13 +59,8 @@
 #include <sys/wait.h>
 
 struct NpcDefinitionContract {
-  static bool checkInfo(GameScript& script, const std::shared_ptr<NpcRecord>& npc, Npc& other) {
-    auto& slot=script.storyActorSlot("OTHER");
-    const auto previous=slot;
-    slot=std::static_pointer_cast<NpcInstance>(other.handlePtr());
-    const auto result=script.npc_checkinfo(std::static_pointer_cast<NpcInstance>(npc),1);
-    slot=previous;
-    return result;
+  static bool checkInfo(GameRules& rules, const std::shared_ptr<NpcRecord>& npc, Npc& other) {
+    return !rules.dialogChoices(other.handlePtr(), npc, {}, true).empty();
     }
   };
 
@@ -106,8 +102,10 @@ void expect(bool condition,std::string_view message) {
 
 void guildTraitsConsumers(World& world,const Npc& hero) {
   ++cases;
-  GameRules& rules=world.script();
-  expect(&rules.guildTraits()==&gothicGuildTraits(),"GameScript exposes the Gothic guild traits");
+  GameRules& rules=world.rules();
+  expect(rules.guildTraits().has(GIL_PAL, GuildTraits::Human) &&
+         rules.guildTraits().has(GIL_WOLF, GuildTraits::Monster),
+         "ModGameRules exposes the Gothic guild traits");
   const auto* waypoint=world.findWayPoint(hero.position());
   expect(waypoint!=nullptr,"guild fixture has a routine waypoint");
   const auto instance=rules.findSymbolIndex("BDT_1003_BANDIT_M");
@@ -537,7 +535,7 @@ void pendingAcquire(Npc& a,Npc& b,PlayerControl& player) {
   ++cases;
   // Start the real script state once, then clean its initial work with the same fixture used
   // by the body API suite. fixtureLock installs an actual FAI game-time wait.
-  const auto attack=a.world().script().findSymbolIndex("ZS_ATTACK");
+  const auto attack=a.world().rules().findSymbolIndex("ZS_ATTACK");
   expect(attack!=size_t(-1),"native combat script exists");
   expect(a.startState(ScriptFn(attack),""),"start native combat state");
   a.setOther(&b);
@@ -927,9 +925,9 @@ void meleeRemoval(Npc& victim) {
   auto& world=victim.world();
   Settings::setI("GAME","melee_blade_shadow",1);
   Settings::setI("GAME","melee_physics_hits",1);
-  const auto attackerSymbol=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
-  const auto sword=world.script().findSymbolIndex("ItMw_1h_Common_01");
-  const auto perception=world.script().findSymbolIndex("ZS_ATTACK");
+  const auto attackerSymbol=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
+  const auto sword=world.rules().findSymbolIndex("ItMw_1h_Common_01");
+  const auto perception=world.rules().findSymbolIndex("ZS_ATTACK");
   expect(attackerSymbol!=size_t(-1) && sword!=size_t(-1) && perception!=size_t(-1),"melee removal stock symbols exist");
   for(unsigned phase=0;phase<3;++phase) {
     ++cases;
@@ -1028,9 +1026,9 @@ void meleeShadowLoopChanges(Npc& victim) {
   ++cases;
   auto& gothic=Gothic::inst();
   auto& world=victim.world();
-  const auto bandit=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
-  const auto sword=world.script().findSymbolIndex("ItMw_1h_Common_01");
-  const auto perception=world.script().findSymbolIndex("ZS_ATTACK");
+  const auto bandit=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
+  const auto sword=world.rules().findSymbolIndex("ItMw_1h_Common_01");
+  const auto perception=world.rules().findSymbolIndex("ZS_ATTACK");
   expect(bandit!=size_t(-1) && sword!=size_t(-1) && perception!=size_t(-1),"melee loop stock symbols exist");
   victim.clearAiQueue(); victim.clearState(true); victim.clearGoTo(); victim.stopWalking();
   victim.closeWeapon(true); victim.setExternalControl(false);
@@ -1165,7 +1163,7 @@ class NpcLogicalStateContract final {
       ++cases;
       auto& world=anchor.world();
       auto& gothic=Gothic::inst();
-      const auto kind=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
+      const auto kind=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
       const auto hero=world.player();
       auto make=[&](NpcSimTier tier,const Tempest::Vec3& offset) {
         auto* npc=world.addNpc(kind,hero->position()+offset);
@@ -1184,8 +1182,8 @@ class NpcLogicalStateContract final {
       first->handle().id=std::numeric_limits<int32_t>::min()+1;
       fighter->handle().id=std::numeric_limits<int32_t>::min()+2;
       expect(world.npcById(0)!=first,"order fixture starts with an unsorted NPC array");
-      fighter->setToFightMode(world.script().findSymbolIndex("ItMw_1h_Common_01")); fighter->setTarget(first);
-      expect(fighter->startState(world.script().findFunction("ZS_ATTACK"),""),"order fixture enters the native attack state");
+      fighter->setToFightMode(world.rules().findSymbolIndex("ItMw_1h_Common_01")); fighter->setTarget(first);
+      expect(fighter->startState(world.rules().findFunction("ZS_ATTACK"),""),"order fixture enters the native attack state");
       expect(fighter->playAnimByName("S_1HATTACK",BS_HIT)!=nullptr && fighter->isAttack(),"order fixture has a real attack");
       first->meleeFighter={}; fighter->meleeFighter={};
       // Graph locomotion keeps the observer out of native gravity before its queued output callback.
@@ -1263,7 +1261,7 @@ class NpcLogicalStateContract final {
     // Npc::tick (Npc::tickRegen); the time still owed is Npc::simTick().pending.
     static void farTick(Npc& anchor) {
       auto& world=anchor.world();
-      const auto kind=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
+      const auto kind=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
       const auto restore=NpcSimTick::config();
       // 96: with fewer, the Fibonacci hash of consecutive numbers is not even enough for a third at 10 ms steps.
       constexpr size_t Count=96;
@@ -1288,14 +1286,14 @@ class NpcLogicalStateContract final {
       // One world tick: how many of the NPCs ticked; each tick must get, once, exactly the time its NPC waited.
       const auto frame=[&](uint64_t dt) {
         std::vector<uint64_t> waited(Count), before(Count);
-        for(size_t i=0;i<Count;++i) { waited[i]=npcs[i]->simTick().pending; before[i]=hp(npcs[i]); }
+        for(size_t i=0;i<Count;++i) { waited[i]=npcs[i]->pendingSimTick(); before[i]=hp(npcs[i]); }
         world.tick(dt);
         ++frames; worldMs+=dt;
         size_t ticked=0;
         for(size_t i=0;i<Count;++i) {
           const auto got=hp(npcs[i])-before[i];
-          if(npcs[i]->simTick().pending>0) {
-            expect(npcs[i]->simTick().pending==waited[i]+dt && got==0,
+          if(npcs[i]->pendingSimTick()>0) {
+            expect(npcs[i]->pendingSimTick()==waited[i]+dt && got==0,
                    "a waiting NPC gets no time and keeps the frame's for its next tick");
             continue;
             }
@@ -1380,17 +1378,17 @@ class NpcLogicalStateContract final {
       for(unsigned f=0;f<8 && fighter==nullptr;++f) {
         frame(8);
         for(auto* npc:npcs)
-          if(npc->simTick().pending==8) fighter=npc; // ticked at its node one frame ago: the next is 33 ms on
+          if(npc->pendingSimTick()==8) fighter=npc; // ticked at its node one frame ago: the next is 33 ms on
         }
       expect(fighter!=nullptr,"a far NPC waits one frame after its tick");
       fighter->setToFistMode();
       expect(!NpcSimTick::qualifies(*fighter,NpcSimTick::Scope::Graph),"native combat movement leaves graph scope");
       frame(8);
-      expect(fighter->simTick().pending==0 && fighter->logicalBodyState().worldStep==16,
+      expect(fighter->pendingSimTick()==0 && fighter->logicalBodyState().worldStep==16,
              "an NPC that stops qualifying ticks in the same frame with the time it waited");
       for(unsigned f=0;f<3;++f) {
         frame(8);
-        expect(fighter->simTick().pending==0 && fighter->logicalBodyState().worldStep==8,"an NPC that does not qualify ticks every frame");
+        expect(fighter->pendingSimTick()==0 && fighter->logicalBodyState().worldStep==8,"an NPC that does not qualify ticks every frame");
         }
       fighter->closeWeapon(true);
 
@@ -1410,6 +1408,8 @@ class NpcLogicalStateContract final {
       const auto place=world.npcId(npcs[0]);
       // Reversed and lowest: the pre-tick pass re-sorts npcArr before the next ticks.
       for(size_t i=0;i<Count;++i) npcs[i]->handle().id=std::numeric_limits<int32_t>::min()+int32_t(Count-i);
+      if(auto* poke=world.addNpc(kind,world.player()->position()+Tempest::Vec3(0,0,6000)))
+        world.removeNpc(*poke);
       const auto after=window();
       expect(world.npcId(npcs[0])!=place && world.npcId(npcs[0])>world.npcId(npcs[1]),"the phase fixture re-sorts npcArr");
       for(size_t i=0;i<Count;++i)
@@ -1429,7 +1429,7 @@ class NpcLogicalStateContract final {
              !native->hasRagdoll() && native->livingBody()==nullptr && NpcSimTick::qualifies(*native,NpcSimTick::Scope::Tier),
              "tier scope takes a standing Simplified NPC in Fist on its native path");
       bool waited=false;
-      for(unsigned f=0;f<33;++f) { frame(8); waited|=native->simTick().pending>0; }
+      for(unsigned f=0;f<33;++f) { frame(8); waited|=native->pendingSimTick()>0; }
       expect(waited,"tier scope defers the ticks of a standing NPC in Fist");
       native->closeWeapon(true);
 
@@ -1562,8 +1562,8 @@ class NpcLogicalStateContract final {
         target.swingSword();
         const auto swing=target.visual.pose().nextMeleeContact(actor.world().tickCount());
         expect(swing.has_value(),"P30 dodge fixture has a real visible incoming swing");
-        actor.meleeAiDodgeTiming=Npc::MeleeAiDodgeTiming{&target,swing->sequence,swing->origin,
-            actor.world().tickCount(),swing->contact,0,{MeleeDodge::Kind::Dash,MeleeDodge::Stance::OneHand,MeleeDodge::Direction::Left}};
+        actor.meleeAiDodgeTiming=std::make_unique<Npc::MeleeAiDodgeTiming>(Npc::MeleeAiDodgeTiming{&target,swing->sequence,swing->origin,
+            actor.world().tickCount(),swing->contact,0,{MeleeDodge::Kind::Dash,MeleeDodge::Stance::OneHand,MeleeDodge::Direction::Left}});
         actor.meleeAiDodgeStreak={2,actor.world().tickCount()};
         actor.implAttack(tickMs,true,FightAlgo::MV_JUMPBACK);
         expect(actor.isMeleeDodging() && !actor.meleeAiDodgeTiming && actor.meleeAiDodgeStreak.count==2,
@@ -1940,7 +1940,7 @@ class NpcLogicalStateContract final {
         Item* item=nullptr;
         uint32_t itemId=uint32_t(-1);
         if(itemGoal) {
-          item=gothic.world()->addItem(gothic.world()->script().findSymbolIndex("ItMi_Gold"),goal->groundPos);
+          item=gothic.world()->addItem(gothic.world()->rules().findSymbolIndex("ItMi_Gold"),goal->groundPos);
           expect(item!=nullptr,"graph item save/load creates a real world target");
           itemId=gothic.world()->itmId(&item->handle());
           moving->aiPush(AiQueue::aiGotoItem(*item));
@@ -2170,7 +2170,7 @@ class NpcLogicalStateContract final {
         ++cases;
         auto& world=*gothic.world();
         const auto originalKind=static_cast<const daedalus::INpc&>(npc->handle()).symbol_index();
-        const auto sheep=world.script().findSymbolIndex("SHEEP");
+        const auto sheep=world.rules().findSymbolIndex("SHEEP");
         expect(sheep!=size_t(-1) && sheep!=originalKind,"transformation fixture uses a different stock NPC kind");
         expect(npc->transformInto(sheep),"transformation fixture changes the real NPC instance");
         std::vector<uint8_t> bytes;
@@ -2302,14 +2302,14 @@ int main(int argc,const char** argv) {
       expect(!wireStatus["actors"][0].HasMember(field),"wire status keeps the strict server schema; boundary diagnostics are opt-in");
     if(!missingNetwork) {
       ++cases;
-      auto& script=gothic.world()->script();
+      auto& script=gothic.world()->rules();
       auto& hero=*gothic.player();
       const auto current=hero.handlePtr();
       const auto copied=script.copyNpc(current);
       expect(copied!=current,"dialog fixture uses a copied NPC instance");
       auto previousExtra=std::move(gothic.dialogExtraFn);
       bool receivedCurrent=false;
-      gothic.dialogExtraFn=[&](uint32_t npcSymbol,bool,std::vector<GameScript::DlgChoice>&) {
+      gothic.dialogExtraFn=[&](uint32_t npcSymbol,bool,std::vector<DlgChoice>&) {
         receivedCurrent=npcSymbol==std::static_pointer_cast<NpcInstance>(current)->symbol_index();
         };
       const bool offered=NpcDefinitionContract::checkInfo(script,copied,hero);
@@ -2369,18 +2369,18 @@ int main(int argc,const char** argv) {
       }
 #endif
     {
-      auto& script=gothic.world()->script();
-      GameRules& rules=script;
-      expect(script.addStoryVariable("RULES_INT_CONTRACT",314).empty(),"rules fixture adds an integer field");
-      expect(rules.intSymbol("RULES_INT_CONTRACT",19)==314,"rules read the integer value rather than its index");
+      auto& rules=gothic.world()->rules();
+      auto* host=rules.storyHost();
+      expect(host!=nullptr && host->addStoryVariable("DIR_RULES_INT_CONTRACT",314).empty(),"rules fixture adds an integer field");
+      expect(rules.intSymbol("DIR_RULES_INT_CONTRACT",19)==314,"rules read the integer value rather than its index");
       expect(rules.intSymbol("RULES_MISSING_CONTRACT",19)==19 && rules.intSymbol("ZS_DEAD",23)==23,
              "rules preserve missing and non-integer fallbacks");
       expect(rules.findSymbolIndex("PC_HERO")==11471 && rules.findSymbolIndex("RULES_MISSING_CONTRACT")==size_t(-1),
              "rules preserve the Gothic II NPC kind index and missing-symbol sentinel");
-      expect(rules.symbolName(rules.findSymbolIndex("RULES_INT_CONTRACT"))=="RULES_INT_CONTRACT" &&
+      expect(rules.symbolName(rules.findSymbolIndex("DIR_RULES_INT_CONTRACT"))=="DIR_RULES_INT_CONTRACT" &&
              rules.symbolName(size_t(-1)).empty(),"rules resolve the requested symbol and reject an invalid index");
       expect(rules.findFunction("ZS_DEAD").ptr==13035 && rules.symbolName(rules.findFunction("ZS_DEAD").ptr)=="ZS_DEAD" &&
-             !rules.findFunction("RULES_INT_CONTRACT").isValid() && !rules.findFunction("RULES_MISSING_CONTRACT").isValid(),
+             !rules.findFunction("DIR_RULES_INT_CONTRACT").isValid() && !rules.findFunction("RULES_MISSING_CONTRACT").isValid(),
              "rules return a function handle only for a function symbol");
       expect(rules.goldItemId()==6929 && rules.symbolName(rules.goldItemId())=="ITMI_GOLD","rules identify the currency item");
       const auto& state=rules.aiState(ScriptFn(13063));

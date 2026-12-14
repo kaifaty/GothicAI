@@ -46,7 +46,7 @@ void Npc::startDialog(Npc& pl) {
   if(pl.isDown() || pl.isInAir() || isPlayer())
     return;
   stopPhysicsInvestigation(false);
-  if(!owner.hasScript()) {
+  if(GameHost::inst().isStandaloneGame()) {
     if(!dialogChoices(pl, {}, true).empty()) {
       setOther(&pl);
       aiPush(AiQueue::aiProcessInfo(pl));

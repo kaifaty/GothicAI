@@ -1,5 +1,6 @@
 #include "rpg_routines.h"
 
+#include "game/gamehost.h"
 #include "game/gamerules.h"
 #include "game/npcactivityhost.h"
 #include "world/aiqueue.h"
@@ -1223,6 +1224,45 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
       npc.aiPush(AiQueue::aiAlignToWp());
       } else if(loop && seconds >= 5) {
+      if(cb.getRuleInt && cb.setRuleInt) {
+        auto removeGhost = [&](std::string_view npcSym) {
+          const size_t sym = world.rules().findSymbolIndex(npcSym);
+          if(sym == size_t(-1))
+            return;
+          Npc* target = world.findNpcByInstance(sym);
+          if(target == nullptr || target->isDead())
+            return;
+          const auto* totWp = world.findPoint("TOT");
+          if(totWp != nullptr)
+            target->aiPush(AiQueue::aiTeleport(*totWp));
+          target->handle().flags = NpcFlag::NONE;
+          world.rules().exchangeNpcRoutine(*target, "TOT");
+          target->changeAttribute(ATR_HITPOINTS, -target->attribute(ATR_HITPOINTSMAX), false);
+          if(totWp != nullptr)
+            target->aiPush(AiQueue::aiTeleport(*totWp));
+          };
+        auto playRemoval = []() {
+          GameHost::inst().emitGlobalSound("MFX_GHOSTVOICE");
+          GameHost::inst().emitGlobalSound("MFX_FIRESTORM_CAST");
+          };
+        if(cb.getRuleInt("GHOST_SCKNOWSHOW2GETINADANOSTEMPEL") == 1 &&
+           cb.getRuleInt("B_REMOVEQUARHODRON_ONETIME") == 0 &&
+           cb.getRuleInt("SC_SUMMONEDANCIENTGHOST") == 1) {
+          removeGhost("NONE_ADDON_111_QUARHODRON");
+          playRemoval();
+          cb.setRuleInt("B_REMOVEQUARHODRON_ONETIME", 1);
+          cb.setRuleInt("GHOSTATTACKWARN", 0);
+          }
+        if(cb.getRuleInt("ADW_ADANOSTEMPEL_STONEGRD_TRIGG_FUNC_01_ONETIME") == 1 &&
+           cb.getRuleInt("B_REMOVERHADEMES_ONETIME") == 0 &&
+           cb.getRuleInt("SC_TOOKRHADEMESTRAP") == 1) {
+          removeGhost("NONE_ADDON_112_RHADEMES");
+          if(cb.getRuleInt("SC_TALKEDTORHADEMAFTER") == 1)
+            playRemoval();
+          cb.setRuleInt("B_REMOVERHADEMES_ONETIME", 1);
+          cb.setRuleInt("GHOSTATTACKWARN", 0);
+          }
+        }
       if(distBetween(npc, resolveHero(world, cb)) > 500) {
         npc.aiPush(AiQueue::aiAlignToWp());
         npc.setStateTime(0);

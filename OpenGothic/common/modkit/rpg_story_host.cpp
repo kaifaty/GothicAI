@@ -40,13 +40,13 @@ class ModStoryHost final : public IStoryScriptHost {
       }
 
     std::string_view storyNpcName(uint32_t id) override {
-      if(const auto* reg = rules.contentRegistry()) {
-        if(const auto* def = reg->findNpcByRuntimeId(id))
-          return def->aiPersona.empty() ? std::string_view(def->id) : std::string_view(def->aiPersona);
-        }
       if(const auto* p = programs()) {
         if(const auto name = p->symbolName(id); !name.empty())
           return name;
+        }
+      if(const auto* reg = rules.contentRegistry()) {
+        if(const auto* def = reg->findNpcByRuntimeId(id))
+          return def->aiPersona.empty() ? std::string_view(def->id) : std::string_view(def->aiPersona);
         }
       return rules.symbolName(id);
       }
@@ -242,14 +242,16 @@ class ModStoryHost final : public IStoryScriptHost {
 
     std::string addStoryVariable(std::string_view name, int32_t first) override {
       if(auto* p = programs()) {
+        if(const auto* entry = p->ownSymbols().find(name))
+          return entry->kind == OwnSymbols::Kind::Int ? std::string() : std::string(name) + " is taken";
         std::string why;
-        if(p->ownSymbols().addInt(name, why)) {
-          p->ownSymbols().setInt(name, first);
-          return std::string(name);
-          }
+        if(!p->ownSymbols().addInt(name, why))
+          return why.empty() ? "failed to add story variable" : why;
+        p->ownSymbols().setInt(name, first);
+        return {};
         }
       rules.story().setStoryFlag(name, first);
-      return std::string(name);
+      return {};
       }
 
     Npc* directorNpc(std::string_view name) override {

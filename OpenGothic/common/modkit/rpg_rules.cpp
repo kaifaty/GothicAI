@@ -1458,28 +1458,31 @@ size_t RpgTrophyRuntime::applyDeathTrophies(Npc& victim,
     return 0;
 
   size_t granted = 0;
-  std::unordered_set<size_t> matchedRandomGroups;
-  auto tryGrant = [&](const TrophyDef& def) {
-    const bool isRandomGroup = def.talent.starts_with("random_");
-    size_t drawIdx = 0;
-    if(isRandomGroup) {
-      drawIdx = size_t(std::atoi(def.talent.substr(7).c_str()));
-      if(matchedRandomGroups.contains(drawIdx))
-        return;
+  std::unordered_set<std::string> matchedChoiceGroups;
+  std::unordered_set<std::string> evaluatedIds;
+
+  auto choiceGroupKeyOf = [](const TrophyDef& def) -> std::string {
+    const size_t colon = def.id.find(':');
+    const std::string_view local = (colon != std::string_view::npos) ? std::string_view(def.id).substr(colon + 1)
+                                                                      : std::string_view(def.id);
+    if(local.starts_with("trophy_rand_")) {
+      const std::string_view tail = local.substr(12);
+      const size_t sep1 = tail.find('_');
+      const size_t sep2 = (sep1 != std::string_view::npos) ? tail.find('_', sep1 + 1) : std::string_view::npos;
+      if(sep1 != std::string_view::npos && sep2 != std::string_view::npos)
+        return "rand_" + std::string(tail.substr(0, sep2));
       }
-    if(!matchesTalent(def, ctx))
-      return;
-    granted += grantTrophy(victim, def, reg, randFn);
-    if(isRandomGroup)
-      matchedRandomGroups.insert(drawIdx);
+    if(def.talent.starts_with("random_"))
+      return def.talent;
+    return {};
     };
 
+  std::vector<const TrophyDef*> candidates;
   const auto* arch = reg.findNpcByRuntimeId(victim.instanceSymbol());
   if(arch != nullptr) {
     for(const auto* tr : reg.trophiesForTarget(arch->id)) {
-      if(tr == nullptr || tr->disabled)
-        continue;
-      tryGrant(*tr);
+      if(tr != nullptr && !tr->disabled && evaluatedIds.insert(tr->id).second)
+        candidates.push_back(tr);
       }
     }
   for(const auto& [id, def] : reg.trophies()) {
@@ -1488,7 +1491,24 @@ size_t RpgTrophyRuntime::applyDeathTrophies(Npc& victim,
       continue;
     if(!matchesTarget(victim, def.target, reg, ctx))
       continue;
-    tryGrant(def);
+    if(evaluatedIds.insert(def.id).second)
+      candidates.push_back(&def);
+    }
+
+  std::sort(candidates.begin(), candidates.end(), [](const TrophyDef* a, const TrophyDef* b) {
+    return a->id < b->id;
+    });
+
+  for(const TrophyDef* defPtr : candidates) {
+    const TrophyDef& def = *defPtr;
+    const std::string groupKey = choiceGroupKeyOf(def);
+    if(!groupKey.empty() && matchedChoiceGroups.contains(groupKey))
+      continue;
+    if(!matchesTalent(def, ctx))
+      continue;
+    granted += grantTrophy(victim, def, reg, randFn);
+    if(!groupKey.empty())
+      matchedChoiceGroups.insert(groupKey);
     }
 
   if(givenIdx < std::size(victim.handle().aivar))

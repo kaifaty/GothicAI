@@ -6,7 +6,7 @@
 #include <cmath>
 #include <limits>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "gothic.h"
 #include "settings.h"
@@ -331,7 +331,7 @@ void destructionSetup(Destruction& state,const DestructionContext& context,World
       const auto ground=world.physic()->landRay(start+Vec3(0,80,0),180);
       if(!ground.hasCol) {arenaAbort("destruction walking actor has no native floor");return;}
       start.y=ground.v.y;
-      auto* actor=name=="walk-hero"?&player:world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),start);
+      auto* actor=name=="walk-hero"?&player:world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),start);
       if(!actor) {arenaAbort("destruction walking actor unavailable");return;}
       actor->clearAiQueue();actor->clearState(false);actor->stopWalking();actor->closeWeapon(true);
       actor->setPosition(start);actor->setDirection(approach);actor->updateTransform();actor->setWalkMode(WalkBit::WM_Walk);
@@ -386,7 +386,7 @@ void destructionShoot(Destruction& state,World& world,Npc& player) {
   if(!hit || hit->visual!=found->visual || (movablePosition(hit->transform)-movablePosition(found->transform)).length()>1.f) {
     arenaAbort("destruction arrow has no exposed native path to its exact crate");return;
     }
-  const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+  const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
   if(symbol==size_t(-1)) {arenaAbort("destruction arrow instance unavailable");return;}
   Item arrow(world,symbol,Item::T_Inventory);
   auto& bullet=world.shootArrow(arrow,from,Vec3::normalize(center-from),DynamicWorld::bulletSpeed);
@@ -534,7 +534,7 @@ bool destructionMeleeEquip(World& world,Npc& actor,std::string_view weapon) {
   actor.setTalentSkill(TALENT_1H,2);actor.setTalentSkill(TALENT_2H,2);
   if(weapon=="fist")actor.setToFistMode();
   else {
-    const auto symbol=world.script().findSymbolIndex(weapon=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
+    const auto symbol=world.rules().findSymbolIndex(weapon=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
     if(symbol==size_t(-1)) {arenaAbort("destruction melee stock weapon symbol absent");return false;}
     actor.setToFightMode(symbol);
     const auto* equipped=actor.currentMeleeWeapon();
@@ -546,7 +546,7 @@ bool destructionMeleeEquip(World& world,Npc& actor,std::string_view weapon) {
   }
 
 bool destructionMeleeProbe(Destruction& state,World& world,Npc& actor,const DynamicWorld::MovableVobSnapshot& body,std::string_view stage) {
-  const auto& guild=world.script().guildVal();const auto gl=actor.guild();
+  const auto& guild=world.rules().guildVal();const auto gl=actor.guild();
   const bool fist=actor.weaponState()==WeaponState::Fist;
   const auto* weapon=fist?nullptr:actor.currentMeleeWeapon();
   const float reach=float(guild.fight_range_base[gl]+(fist?guild.fight_range_fist[gl]:
@@ -622,7 +622,7 @@ void destructionMeleeSetup(Destruction& state,const DestructionContext& context,
       }
   auto* actor=&player;
   if(npc) {
-    actor=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),stand);
+    actor=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),stand);
     if(!actor) {arenaAbort("destruction melee NPC actor insertion failed");return;}
     state.destructionMeleeNpc=actor;
     }
@@ -720,7 +720,7 @@ void destructionFarmSetup(Destruction& state,const DestructionContext& context,W
   if(!supported) {arenaAbort("destruction farm fence lacks native walkable ground on both sides");return;}
   auto* actor=&player;
   if(npc) {
-    actor=world.findNpcByInstance(world.script().findSymbolIndex("BAU_952_VINO"));
+    actor=world.findNpcByInstance(world.rules().findSymbolIndex("BAU_952_VINO"));
     if(!actor) {arenaAbort("destruction farm NPC actor Vino is absent");return;}
     }
   if(!destructionMeleeEquip(world,*actor,"1h"))return;
@@ -733,7 +733,7 @@ void destructionFarmSetup(Destruction& state,const DestructionContext& context,W
   state.destructionFarmZen=zenId;state.destructionFarmStart=start;state.destructionFarmEnd=end;
   state.destructionCase=npc?"farm-fence-1h-npc":"farm-fence-1h";
   state.destructionTrace=true;state.destructionStart=world.tickCount();
-  auto* maleth=world.findNpcByInstance(world.script().findSymbolIndex("BAU_954_MALETH"));
+  auto* maleth=world.findNpcByInstance(world.rules().findSymbolIndex("BAU_954_MALETH"));
   if(!maleth) {arenaAbort("destruction farm routine NPC Maleth is absent");return;}
   state.destructionFarmNpc=maleth;state.destructionFarmNpcStart=maleth->position();state.destructionFarmNpcTravel=0;
   const auto side=Vec3(-normal.z,0,normal.x);
@@ -962,7 +962,7 @@ bool destructionTracesDebug(Destruction& state,const DestructionContext& context
       if(state.destructionFarmZen!=zenId || state.destructionMeleeActor!=&player)
         return fail("destruction trace native sword stance preparation failed");
       }
-    world.script().skipImportantInfos(*state.destructionTraceHost,player);
+    world.rules().skipImportantInfos(*state.destructionTraceHost,player);
     player.handle().attribute[ATR_HITPOINTS]=100000;player.handle().attribute[ATR_HITPOINTSMAX]=100000;
     bool supported=false;
     for(unsigned i=0;i<96;++i) {

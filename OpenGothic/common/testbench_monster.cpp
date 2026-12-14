@@ -11,7 +11,7 @@
 #include <stdexcept>
 
 #include "appcadence.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "gothic.h"
 #include "settings.h"
@@ -34,14 +34,14 @@ void monsterCharacterError(std::string_view reason) {
   }
 
 Npc* monsterCharacterActor(World& world,std::string_view instance,const Vec3& at) {
-  auto* npc=world.addNpc(world.script().findSymbolIndex(instance),at);
+  auto* npc=world.addNpc(world.rules().findSymbolIndex(instance),at);
   if(!npc || npc->isHuman() || npc->isDown() || !npc->visualSkeleton()) {
     monsterCharacterError("monster fixture instance unavailable: "+std::string(instance));return nullptr;
     }
   npc->setInteraction(nullptr,true);npc->clearAiQueue();npc->clearState(false);npc->stopWalking();
   npc->setExternalControl(true);npc->setProcessPolicy(NpcProcessPolicy::AiNormal);npc->setWalkMode(WalkBit::WM_Run);
   npc->setPosition(at);npc->updateTransform();
-  const auto capsule=npc->navigationCapsule();const auto& guild=world.script().guildVal();const auto g=npc->guild();
+  const auto capsule=npc->navigationCapsule();const auto& guild=world.rules().guildVal();const auto g=npc->guild();
   const auto& collision=npc->visualSkeleton()->bboxCol;const float mdhHeight=collision[1].y-collision[0].y;
   event("monster_character_body","\"instance\":"+jsonStr(instance)+",\"npc_id\":"+std::to_string(world.npcId(npc))+
     ",\"guild\":"+std::to_string(g)+",\"radius_cm\":"+ragdollNumber(capsule.x)+",\"height_cm\":"+ragdollNumber(mdhHeight)+
@@ -296,7 +296,7 @@ void monsterCharacterCliff(MonsterCharacter& state,const MonsterCharacterContext
   route.npc->setDirection(route.goal-route.start);route.npc->updateTransform();context.subject=route.npc;
   route.destination=WayPoint(route.goal,"FP_MONSTER_CHARACTER_LEDGE");route.destination.groundPos=route.goal;
   state.monsterCharacterHeroStart=player.position();
-  const float limit=float(world.script().guildVal().slide_angle[route.npc->guild()]);
+  const float limit=float(world.rules().guildVal().slide_angle[route.npc->guild()]);
   const auto support=world.physic()->landRay(center+Vec3(0,15,0),30);
   event("monster_character_cliff_setup","\"route\":"+jsonStr(route.name)+",\"waypoint\":"+jsonStr(waypoint)+
     ",\"angle_deg\":"+ragdollNumber(angle)+",\"guild_slide_angle_deg\":"+ragdollNumber(limit)+
@@ -387,7 +387,7 @@ bool monsterCharacterWater(World& world,float chest,Vec3& dry,Vec3& wet,std::str
 
 bool monsterCharacterChaseGoal(World& world,const Npc& npc,const Npc& player,const Vec3& start,const Vec3& obstacleEnd,
                                Vec3& hero,bool stairs=false) {
-  const auto& guild=world.script().guildVal();const auto g=npc.guild();
+  const auto& guild=world.rules().guildVal();const auto g=npc.guild();
   const float step=guild.step_height[g]>0?float(guild.step_height[g]):50.f;
   const auto shape=npc.navigationCapsule();const float height=npc.visualSkeleton()->bboxCol[1].y-npc.visualSkeleton()->bboxCol[0].y;
   const float nativeStop=npc.bodyObservationTarget(player).attackRangeCm;
@@ -526,7 +526,7 @@ void monsterCharacterPrepare(MonsterCharacter& state,const MonsterCharacterConte
     if(!monsterCharacterCourtyard(world,player,*route.npc,route.start,route.goal,waypoint)) {monsterCharacterError("troll lacks a body-size outdoor courtyard lane");return;}
     } else if(name=="wolf_water") {
     // Read the wolf's actual guild instead of assuming human swimming depth.
-    const float chest=float(world.script().guildVal().water_depth_chest[route.npc->guild()]);
+    const float chest=float(world.rules().guildVal().water_depth_chest[route.npc->guild()]);
     const bool canSwim=route.npc->hasSwimAnimations();
     if(!canSwim || !monsterCharacterWater(world,chest,route.start,route.goal,waypoint)) {
       monsterCharacterError("wolf water requires a continuous walkable stock bank and native swim animation");return;
@@ -678,7 +678,7 @@ void monsterCharacterAttack(MonsterCharacter& state,const MonsterCharacterContex
   if(species=="fieldraider") {
     auto* fly=monsterCharacterActor(world,"Bloodfly",flyAt);if(!fly)return;
     fly->setDirection(Vec3(1,0,0));fly->updateTransform();monsterCharacterExtra(state,world,fly,"bloodfly");
-    const auto& guild=world.script().guildVal();const auto g=fly->guild();
+    const auto& guild=world.rules().guildVal();const auto g=fly->guild();
     if(guild.water_depth_knee[g]!=999999 || guild.water_depth_chest[g]!=999999) {
       monsterCharacterError("bloodfly control lacks the production flying exclusion marker");return;
       }
@@ -983,7 +983,7 @@ bool monsterCharacterCommand(MonsterCharacter& state,const MonsterCharacterConte
     auto& route=state.monsterCharacterRoute;route.name="flying_"+a[2];route.start=context.ragdollArenaPlaces.front();
     characterFreezeNear(w,pl,route.start,route.start);npcCharacterPlaceHero(w,pl,route.start,route.start+Vec3(1,0,0));
     route.npc=monsterCharacterActor(w,a[2],route.start);if(!route.npc)return true;context.subject=route.npc;
-    const auto& guild=w.script().guildVal();const auto g=route.npc->guild();
+    const auto& guild=w.rules().guildVal();const auto g=route.npc->guild();
     const bool flying=guild.water_depth_knee[g]==999999 && guild.water_depth_chest[g]==999999;
     event("monster_character_flying_setup","\"instance\":"+jsonStr(a[2])+",\"can_fly_over_water\":"+(flying?"true":"false")+
       ",\"root_cm\":"+ragdollVector(route.start));

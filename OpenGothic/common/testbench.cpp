@@ -54,7 +54,7 @@ extern bool benchTexturesFrozen;
 #pragma GCC diagnostic pop
 #endif
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/damagecalculator.h"
 #include "game/herodeed.h"
 #include "game/playercontrol.h"
@@ -596,8 +596,7 @@ namespace testbench_detail {
 std::string symName(World& w, const Npc* n) {
   if(n==nullptr)
     return "-";
-  const auto name = w.hasScript() ? w.script().storyNpcName(uint32_t(n->instanceSymbol()))
-                                  : w.rules().symbolName(size_t(n->instanceSymbol()));
+  const auto name = w.rules().symbolName(size_t(n->instanceSymbol()));
   return name.empty() ? nameUtf8(*n) : std::string(name);
   }
 
@@ -624,7 +623,7 @@ namespace testbench_detail {
 // the script state it is in (ZS_SMALLTALK), "-" for none
 std::string stateName(World& w, const Npc& n) {
   const ScriptFn fn  = n.currentState();
-  const auto name = (fn.isValid() && w.hasScript()) ? w.script().storyProgramName(uint32_t(fn.ptr)) : std::string_view{};
+  const auto name = fn.isValid() ? w.rules().symbolName(fn.ptr) : std::string_view{};
   return name.empty() ? "-" : std::string(name);
   }
 

@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "settings.h"
 #include "graphics/mesh/pose.h"
@@ -22,7 +22,7 @@ namespace testbench_detail {
 bool itemWakeTableItems(World& world,Npc& player,bool sword) {
   const auto context=itemWakeContext();
   auto& state=context.itemWake;
-  const auto symbol=world.script().findSymbolIndex(sword?"ITFO_BEER":"ITFO_APPLE");
+  const auto symbol=world.rules().findSymbolIndex(sword?"ITFO_BEER":"ITFO_APPLE");
   if(symbol==size_t(-1)) {arenaAbort("item wake preparation: tabletop item instance unavailable");return false;}
   Item definition(world,symbol,Item::T_Inventory);
   const auto* itemMesh=Resources::loadMesh(definition.handle().visual);
@@ -386,8 +386,8 @@ void itemWakeSetup(World& world,Npc& player,std::string_view name) {
     }
   if(name=="sword") {
     Settings::setI("GAME","melee_blade_shadow",1);
-    const auto symbol=world.script().findSymbolIndex("BDT_1013_BANDIT_L");
-    const auto sword=world.script().findSymbolIndex("ITMW_1H_COMMON_01");
+    const auto symbol=world.rules().findSymbolIndex("BDT_1013_BANDIT_L");
+    const auto sword=world.rules().findSymbolIndex("ITMW_1H_COMMON_01");
     const auto at=state.itemWakeCenter+Vec3(0,0,-150);
     const auto floor=world.physic()->landRay(at+Vec3(0,200,0),500.f);
     if(symbol==size_t(-1) || sword==size_t(-1) || !floor.hasCol || floor.n.y<.98f) {
@@ -427,7 +427,7 @@ void itemWakeSetup(World& world,Npc& player,std::string_view name) {
   const unsigned count=(name=="pile" || name=="pile-far" || name=="event")?50:4;
   size_t initialOverlaps=0;float maximumReleaseHeight=0,gridSpacing=0;
   for(unsigned i=0;i<count;++i) {
-    const auto symbol=world.script().findSymbolIndex(names[i%4]);
+    const auto symbol=world.rules().findSymbolIndex(names[i%4]);
     if(symbol==size_t(-1)) {arenaAbort("item wake preparation: native item instance unavailable");return;}
     const auto offset=count==50 ? Vec3() : Vec3(0,0,(float(i)-1.5f)*48.f);
     const auto at=state.itemWakeCenter+offset;
@@ -571,7 +571,7 @@ void itemWakeBegin(World& world,Npc& player) {
   const auto center=state.itemWakeCenter;
   const bool far=state.itemWakeCase=="pile-far";
   if(state.itemWakeCase=="arrow") {
-    const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+    const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
     if(symbol==size_t(-1)) {arenaAbort("item wake preparation: arrow instance unavailable");return;}
     const auto& sample=state.itemWakeItems.front();
     const auto target=(sample.collisionBounds[0]+sample.collisionBounds[1])*.5f;
@@ -594,10 +594,10 @@ void itemWakeBegin(World& world,Npc& player) {
     const unsigned count=(state.itemWakeCase=="pile" || far)?6:1;
     for(unsigned i=0;i<count;++i) {
       const auto at=center+Vec3(count==1?0.f:(float(i%3)-1.f)*120.f,220.f,float(i/3)*120.f-40.f);
-      auto* npc=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),at);
+      auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),at);
       if(!npc) {arenaAbort("item wake preparation: falling NPC insertion failed");return;}
       npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
-      npc->handle().flags=daedalus::NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+      npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
       npc->setLastHitBy(&player);
       if(!npc->setRagdollDown(true)) {arenaAbort("item wake preparation: native NPC death refused");return;}
       npc->prepareRagdoll();
@@ -610,7 +610,7 @@ void itemWakeBegin(World& world,Npc& player) {
     if(!itemWakeBreakCrate(world,player))return;
     }
   else {
-    const auto instance=world.script().findSymbolIndex("ITMI_LUTE");
+    const auto instance=world.rules().findSymbolIndex("ITMI_LUTE");
     if(instance==size_t(-1)) {arenaAbort("item wake preparation: rolling item instance unavailable");return;}
     auto matrix=Matrix4x4::mkIdentity();matrix.translate(center+Vec3(-180,30,-24));
     auto* item=world.addItemDyn(instance,matrix,size_t(-1));

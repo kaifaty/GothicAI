@@ -5,7 +5,7 @@
 #include <cmath>
 #include <limits>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/playercontrol.h"
@@ -390,7 +390,7 @@ void waterTorch(Water& state,World& world,Npc& player) {
   if(!state.ready || state.caseName!="deep" || state.items.size()!=4) {
     arenaAbort("water torch requires the seven-object deep-water fixture");return;
     }
-  const auto symbol=world.script().findSymbolIndex("ItLsTorchburning");
+  const auto symbol=world.rules().findSymbolIndex("ItLsTorchburning");
   if(symbol==size_t(-1)) {arenaAbort("water torch script instance is unavailable");return;}
   const auto before=world.physic()->waterBodySnapshot();
   Vec3 surface;bool found=false;
@@ -521,14 +521,14 @@ void prepareWaterFixture(Water& state,const WaterContext& context,World& world,N
     const char* symbols[]{"ITRW_ARROW","ITMW_1H_SLD_SWORD","ITMI_STONE","ITMI_LUTE"};
     const char* labels[]{"arrow","sword","stone","wood_item"};
     for(unsigned i=0;i<4;++i) {
-      auto symbol=world.script().findItemInstance(symbols[i]);
+      auto symbol=world.rules().findItemInstance(symbols[i]);
       if(!symbol && i==1) {
         const auto sword=std::ranges::find_if(catalog->identities.items,[](const NativeBaseCatalog::Identity& item) {
           return item.name.starts_with("ITMW_") && item.name.find("SWORD")!=std::string::npos;
           });
         if(sword!=catalog->identities.items.end())symbol=sword->id;
         }
-      if(!symbol && i==2)symbol=world.script().findItemInstance("ITMI_NUGGET");
+      if(!symbol && i==2)symbol=world.rules().findItemInstance("ITMI_NUGGET");
       if(!symbol) {arenaAbort("water fixture item instance missing: "+std::string(symbols[i]));return;}
       const auto before=world.physic()->waterBodySnapshot();
       auto matrix=Matrix4x4::mkIdentity();matrix.translate(places[i+3]+Vec3(0,100,0));
@@ -685,15 +685,15 @@ void waterBodiesCheckpoint(Water& state,const WaterContext& context,World& world
   }
 
 bool waterBodiesAdd(Water& state,const WaterContext& context,World& world,Npc& player,std::string_view symbol,std::string role,const Vec3& at,bool dead) {
-  const auto instance=world.script().findSymbolIndex(symbol);
+  const auto instance=world.rules().findSymbolIndex(symbol);
   if(instance==size_t(-1)) {arenaAbort("water corpse instance is unavailable: "+std::string(symbol));return false;}
   auto* npc=world.addNpc(instance,at);
   if(!npc) {arenaAbort("water corpse insertion failed");return false;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
-  npc->handle().flags=daedalus::NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+  npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
   npc->setDirection(state.direction);npc->updateTransform();
   if(npc->isHuman()) {
-    const auto apple=world.script().findSymbolIndex("ITFO_APPLE");
+    const auto apple=world.rules().findSymbolIndex("ITFO_APPLE");
     if(apple!=size_t(-1))npc->addItem(apple,2);
     }
   state.actors.push_back({npc,std::move(role)});
@@ -750,13 +750,13 @@ void prepareWaterBodiesFixture(Water& state,const WaterContext& context,World& w
     auto* human=context.spellActors[0].npc;
     for(size_t i=1;i<context.spellActors.size();++i)world.removeNpc(*context.spellActors[i].npc);
     context.spellActors.resize(1);context.crew.clear();context.crew.push_back(human);
-    human->handle().flags=daedalus::NpcFlag(uint32_t(human->handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+    human->handle().flags=NpcFlag(uint32_t(human->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
     human->setPosition(lip);human->setDirection(direction);human->updateTransform();
     player.closeWeapon(true);player.clearAiQueue();player.stopWalking();
     player.setPosition(caster);player.setDirection(direction);player.updateTransform();
     context.questWater={true,lip,direction,state.center.y,state.waypoint};
     state.dry=caster;
-    const auto apple=world.script().findSymbolIndex("ITFO_APPLE");
+    const auto apple=world.rules().findSymbolIndex("ITFO_APPLE");
     if(apple!=size_t(-1))human->addItem(apple,2);
     state.actors.push_back({human,"human"});
     context.spellGuardTrace=false;
@@ -1096,7 +1096,7 @@ void prepareWaterSpell(Water& state,const WaterContext& context,World& world,Npc
   direction=Vec3::normalize(direction);
   auto dummy=target+direction*100.f-Vec3(0,80,0);
   if(wind)dummy=windDummy; // Already checked with the actual caster and native cone.
-  auto* npc=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),dummy);
+  auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),dummy);
   if(!npc) {arenaAbort("water real spell target insertion failed");return;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
   npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
@@ -1107,8 +1107,8 @@ void prepareWaterSpell(Water& state,const WaterContext& context,World& world,Npc
   for(const auto& [itemId,name]:catalog->identities.items) {
     if(!name.starts_with("ITRU_") && !name.starts_with("ITSC_"))continue;
     Item item(world,itemId,Item::T_Inventory);
-    const auto kind=world.script().physicalSpell(item.spellId());
-    if(kind!=(wind?GameScript::PhysicalSpell::WindFist:GameScript::PhysicalSpell::Fireball))continue;
+    const auto kind=world.rules().physicalSpell(item.spellId());
+    if(kind!=(wind?PhysicalSpell::WindFist:PhysicalSpell::Fireball))continue;
     spell=item.spellId();context.spellRunes[spell]=itemId;player.addItem(itemId,item.isRune()?1:5);break;
     }
   if(spell<0) {arenaAbort("water fixture real spell rune is missing");return;}

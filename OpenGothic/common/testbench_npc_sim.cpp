@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "gothic.h"
 #include "settings.h"
 #include "world/benchhooks.h"
@@ -43,7 +43,7 @@ std::string npcDuelArray(const T& values) {
 std::string npcDuelSnapshot(World& world, Npc& npc) {
   const auto& h=npc.handle();
   auto* weapon=npc.currentMeleeWeapon();
-  const auto weaponName=weapon ? world.script().storyItemName(uint32_t(weapon->clsId())) : std::string_view{};
+  const auto weaponName=weapon ? world.rules().symbolName(uint32_t(weapon->clsId())) : std::string_view{};
   std::string skills="[", values="[";
   for(int i=0;i<TALENT_MAX_G2;++i) {
     if(i>0) {skills+=',';values+=',';}
@@ -135,12 +135,12 @@ void npcFightTraceCommand(NpcFightTrace& trace,const std::vector<std::string>& a
       rows += ',';
     const auto* ranged = npc->currentRangedWeapon();
     const auto* active = npc->activeWeapon();
-    const auto weaponName = ranged ? world.script().symbolName(ranged->clsId()) : std::string_view{};
+    const auto weaponName = ranged ? world.rules().symbolName(ranged->clsId()) : std::string_view{};
     rows += "{\"id\":"+std::to_string(id)+",\"npc_id\":"+std::to_string(world.npcId(npc))+
             ",\"position_cm\":"+ragdollVector(npc->position())+",\"mana\":"+std::to_string(npc->attribute(ATR_MANA))+
             ",\"target\":"+(npc->target() ? std::to_string(npc->target()->creationSeq()) : "null")+
             ",\"body_suspended\":"+(npc->bodySuspended() ? "true" : "false")+
-            ",\"active_item\":"+jsonStr(active ? world.script().symbolName(active->clsId()) : std::string_view{})+
+            ",\"active_item\":"+jsonStr(active ? world.rules().symbolName(active->clsId()) : std::string_view{})+
             ",\"ammo\":"+std::to_string(ranged && ranged->handle().munition>0 ? npc->itemCount(size_t(ranged->handle().munition)) : 0)+
             ",\"ranged_weapon\":"+jsonStr(weaponName)+","+npcDuelSnapshot(world,*npc)+"}";
     };
@@ -155,7 +155,7 @@ void npcFightTraceCommand(NpcFightTrace& trace,const std::vector<std::string>& a
       add(findNpc(world,player,selector));
       continue;
       }
-    const auto symbol = world.script().findSymbolIndex(selector);
+    const auto symbol = world.rules().findSymbolIndex(selector);
     Npc* npc = nullptr;
     for(uint32_t j=0; symbol!=size_t(-1) && j<world.npcCount(); ++j)
       if(auto* found=world.npcById(j); found!=nullptr && found->instanceSymbol()==symbol) {
@@ -554,7 +554,7 @@ void npcCombatHandoffCommand(const std::vector<std::string>& a, World& world, Np
     if(melee)
       needHandoff(Settings::physicsFlags().meleePhysicsHits,"the melee fixture requires physical blade contacts");
     if(magic) {
-      fight.rune = world.script().findSymbolIndex(a[4]);
+      fight.rune = world.rules().findSymbolIndex(a[4]);
       fight.manaCost = world.rules().intSymbol(a[5],0);
       needHandoff(fight.rune!=size_t(-1) && fight.manaCost>0,"expected a projectile rune and its mana cost");
       }
@@ -783,7 +783,7 @@ bool npcSpeedPrepare(NpcSpeedTest& state,World& world) {
   static constexpr WalkBit modes[]={WalkBit::WM_Walk,WalkBit::WM_Run,WalkBit::WM_Sneak};
   if(test.leg%6==0) {
     if(test.npc)world.removeNpc(*test.npc);
-    const auto instance=world.script().findSymbolIndex(instances[test.leg/6]);
+    const auto instance=world.rules().findSymbolIndex(instances[test.leg/6]);
     test.npc=instance==size_t(-1) ? nullptr : world.addNpc(instance,test.start->groundPos);
     if(!test.npc || !test.npc->visualSkeleton() || test.npc->isDown()) {
       test.npc=nullptr;arenaAbort("NPC speed fixture instance is unavailable");return false;
@@ -918,8 +918,8 @@ bool npcSimCommand(NpcDuel& duelState,NpcTierTest& tierState,NpcSpeedTest& speed
       pc=prog.size();
       };
     if(a.size()<4 || a.size()>5) {fail("expected attacker defender seed [timeout_ms]");return true;}
-    const auto first=w.script().findSymbolIndex(a[1]), second=w.script().findSymbolIndex(a[2]);
-    const auto attack=w.script().findSymbolIndex("ZS_ATTACK");
+    const auto first=w.rules().findSymbolIndex(a[1]), second=w.rules().findSymbolIndex(a[2]);
+    const auto attack=w.rules().findSymbolIndex("ZS_ATTACK");
     if(first==size_t(-1) || second==size_t(-1) || attack==size_t(-1)) {fail("missing script instance or ZS_ATTACK");return true;}
     const float an=pl.rotation()*float(M_PI)/180.f;
     const Vec3 forward(std::cos(an),0,std::sin(an)), side(-forward.z,0,forward.x);
@@ -936,7 +936,7 @@ bool npcSimCommand(NpcDuel& duelState,NpcTierTest& tierState,NpcSpeedTest& speed
     duel=NpcDuel{};
     duel.seed=uint32_t(std::stoul(a[3]));
     const uint64_t timeout=a.size()>4 ? std::stoull(a[4]) : 180000;
-    w.script().setSeed(duel.seed);
+    w.rules().setSeed(duel.seed);
     duel.actors[0]=w.addNpc(first,pos[0]);duel.actors[1]=w.addNpc(second,pos[1]);
     for(size_t i=0;i<2;++i) {
       auto* npc=duel.actors[i];
@@ -947,11 +947,11 @@ bool npcSimCommand(NpcDuel& duelState,NpcTierTest& tierState,NpcSpeedTest& speed
       duel.before[i]=npcDuelSnapshot(w,*npc);
       if(auto* weapon=npc->currentMeleeWeapon())duel.weapons[i]=weapon->clsId();
       auto& flags=npc->handle().flags;
-      flags=daedalus::NpcFlag(uint32_t(flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+      flags=NpcFlag(uint32_t(flags)&~uint32_t(NpcFlag::IMMORTAL));
       npc->setDirection(pos[1-i]-pos[i]);npc->updateTransform();
       npc->setProcessPolicy(NpcProcessPolicy::AiNormal);
       }
-    pl.handle().flags=daedalus::NpcFlag(uint32_t(pl.handle().flags)|uint32_t(daedalus::NpcFlag::IMMORTAL));
+    pl.handle().flags=NpcFlag(uint32_t(pl.handle().flags)|uint32_t(NpcFlag::IMMORTAL));
     pl.clearAiQueue();pl.clearGoTo();pl.clearSpeed();
     Npc& npc=*duel.actors[0];Npc& target=*duel.actors[1];
     // Same nonlethal start as npc_act fight{deed:true}; the defender retains its constructor state.

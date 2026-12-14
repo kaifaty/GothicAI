@@ -12,7 +12,7 @@
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "settings.h"
@@ -264,7 +264,7 @@ void itemHullSetup(ItemHulls& state,World& world,Npc& player,std::string_view su
   for(size_t i=0;i<(state.itemHullLoad?50:std::size(specs));++i) {
     const auto& spec=specs[i%std::size(specs)];
     std::optional<uint32_t> symbol;
-    for(const auto name:spec.symbols)if((symbol=world.script().findItemInstance(name)))break;
+    for(const auto name:spec.symbols)if((symbol=world.rules().findItemInstance(name)))break;
     if(!symbol) {arenaAbort("item hull fixture item instance missing: "+std::string(spec.label));return;}
     Item definition(world,*symbol,Item::T_Inventory);
     const auto* mesh=Resources::loadMesh(definition.handle().visual);

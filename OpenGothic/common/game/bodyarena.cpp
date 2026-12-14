@@ -4,7 +4,8 @@
 
 #include "bodycontroller.h"
 #include "bodyobservations.h"
-#include "gamescript.h"
+#include "constants.h"
+#include "gamerules.h"
 #include "gothic.h"
 #include "testbench.h"
 #include "graphics/mesh/pose.h"
@@ -64,7 +65,7 @@ bool isolatedScriptRandom() {
     }();
   return isolated;
   }
-void reseedActors(GameScript& script) {
+void reseedActors(GameRules& script) {
   auto& s=state();
   if(!isolatedScriptRandom())
     return;
@@ -160,8 +161,8 @@ void BodyArena::setup(World& world, Npc& player) {
   auto& s=state();
   if(!s.enabled || s.ready) throw std::runtime_error("arena setup requires a fresh configured reset");
   const bool twoHanded=s.config.weapon=="2h";
-  auto& script=world.script();
-  const std::array actors={script.storyNpcId("BDT_1003_BANDIT_M"),script.storyNpcId("PAL_255_RITTER")};
+  auto& script=world.rules();
+  const std::array actors={script.findNpcInstance("BDT_1003_BANDIT_M"),script.findNpcInstance("PAL_255_RITTER")};
   const auto weapon=script.findItemInstance(twoHanded ? "ITMW_2H_BAU_AXE" : "ItMw_1h_Common_01");
   const auto armor=script.findItemInstance("ItAr_Leather_L");
   const auto tactic=script.intConstant("FAI_HUMAN_MASTER");
@@ -171,8 +172,8 @@ void BodyArena::setup(World& world, Npc& player) {
     throw std::runtime_error("arena authored actor, equipment or fight rule is missing");
   if(*attackReason<0 || size_t(*attackReason)>=NpcRecord::aivar_count)
     throw std::runtime_error("arena invalid attack reason");
-  world.script().setSeed(s.config.seed);
-  world.script().clearIsolatedRandom();
+  world.rules().setSeed(s.config.seed);
+  world.rules().clearIsolatedRandom();
   const float angle=player.rotation()*float(M_PI)/180.f;
   const Vec3 forward(std::cos(angle),0,std::sin(angle)), side(-forward.z,0,forward.x);
   const auto center=player.position()+forward*(1200.f+s.config.centerOffsetCm[0])+side*s.config.centerOffsetCm[1];
@@ -194,7 +195,7 @@ void BodyArena::setup(World& world, Npc& player) {
     if(npc==nullptr) throw std::runtime_error("arena NPC creation failed");
     s.actors[i]=npc;
     if(isolatedScriptRandom())
-      world.script().isolateRandom(*npc,s.config.seed,i);
+      world.rules().isolateRandom(*npc,s.config.seed,i);
     npc->setExternalControl(true); npc->setInteraction(nullptr,true);
     npc->clearAiQueue(); npc->clearState(true); npc->clearGoTo(); npc->clearSpeed();
     std::vector<size_t> equipped;
@@ -205,7 +206,7 @@ void BodyArena::setup(World& world, Npc& player) {
     npc->addItem(*weapon,1); npc->useItem(*weapon,Item::NSLOT,true);
     npc->addItem(*armor,1); npc->useItem(*armor,Item::NSLOT,true);
     auto& handle=npc->handle();
-    handle.flags=daedalus::NpcFlag(uint32_t(handle.flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+    handle.flags=NpcFlag(uint32_t(handle.flags)&~uint32_t(NpcFlag::IMMORTAL));
     handle.attribute[ATR_HITPOINTS]=handle.attribute[ATR_HITPOINTSMAX]=s.config.loadFixture ? 3000 : 300;
     handle.attribute[ATR_STRENGTH]=handle.attribute[ATR_DEXTERITY]=60;
     const auto talent=twoHanded ? TALENT_2H : TALENT_1H;
@@ -410,8 +411,8 @@ void BodyArena::setup(World& world, Npc& player) {
                         "\"observation_entity_id\":"+std::to_string(BodyObservations::entityId(npc))+ ",\"role\":"+
                         quoted(i%2==0 ? "primary" : "opponent")+",\"physical_side\":"+std::to_string((i%2)^s.config.side));
     }
-  world.script().setSeed(s.config.seed);
-  reseedActors(world.script());
+  world.rules().setSeed(s.config.seed);
+  reseedActors(world.rules());
   s.setupTime=world.tickCount(); s.ready=true;
   }
 
@@ -420,11 +421,11 @@ std::string BodyArena::actorJson(Npc& actor, unsigned i) {
   auto out=jsonStream();
   const auto& s=state(); const auto pos=actor.position();
   const auto weapon=actor.currentMeleeWeapon(); const auto armor=actor.currentArmor();
-  auto& script=actor.world().script();
+  auto& script=actor.world().rules();
   // Retain the original snapshot spelling for the stock one-handed sword.
   const auto sword=script.findItemInstance("ItMw_1h_Common_01");
   const auto weaponName=weapon==nullptr ? std::string_view{} :
-                        sword && weapon->clsId()==*sword ? std::string_view("ItMw_1h_Common_01") : script.storyItemName(uint32_t(weapon->clsId()));
+                        sword && weapon->clsId()==*sword ? std::string_view("ItMw_1h_Common_01") : script.symbolName(weapon->clsId());
   const auto body=actor.bodyObservationState(); const auto control=BodyController::snapshot(actor);
   const auto* target=actor.currentTarget;
   out << "{\"entity_id\":" << BodyObservations::entityId(actor)
@@ -592,7 +593,7 @@ void BodyArena::start(std::string_view provider) {
                                (s.config.scenario=="native_duel" && second!=s.config.opponentOwned)))
     throw std::runtime_error("scripted arena ownership does not match scenario");
   s.provider=provider; s.started=true; s.startTime=gameTime();
-  auto& script=Gothic::inst().world()->script(); const auto attack=script.findFunction("ZS_ATTACK");
+  auto& script=Gothic::inst().world()->rules(); const auto attack=script.findFunction("ZS_ATTACK");
   script.setSeed(s.config.seed);
   reseedActors(script);
   for(unsigned i=0;i<s.actorCount;++i)
@@ -651,7 +652,7 @@ void BodyArena::activateReaction(const ReactionRequest& request) {
   auto& s=state(); const auto gate=reactionGate();
   const auto reason=validateReactionActivation(gate,request);
   if(std::string_view(reason)!="allowed") throw std::runtime_error(std::string("reaction activation rejected: ")+reason);
-  auto& script=Gothic::inst().world()->script(); const auto attack=script.findFunction("ZS_ATTACK");
+  auto& script=Gothic::inst().world()->rules(); const auto attack=script.findFunction("ZS_ATTACK");
   if(!attack.isValid()) throw std::runtime_error("reaction activation missing ZS_ATTACK");
   s.reactionActivating=true;
   try { BodyController::activateBenchReaction(*s.actors[0],*s.actors[1],request.provider=="native",request.mode); }

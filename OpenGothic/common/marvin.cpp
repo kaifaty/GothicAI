@@ -20,7 +20,9 @@
 #include "game/archerai.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
-#include "game/gamescript_programs.h"
+#include "game/ownsymbols.h"
+#include "modkit/modgamerules.h"
+#include "modkit/rpg_story_programs.h"
 #include "graphics/mesh/flinch.h"
 #include "graphics/mesh/talkgestures.h"
 #include "graphics/mesh/eyeblink.h"
@@ -985,28 +987,31 @@ bool Marvin::exec(std::string_view v) {
   }
 
 bool Marvin::addItemOrNpcBySymbolName(World* world, std::string_view name, const Tempest::Vec3& at) {
-  auto& script = world->script();
-  if(const auto npc = script.storyNpcId(name))
+  auto& rules = world->rules();
+  if(const auto npc = rules.findNpcInstance(name))
     return world->addNpc(*npc,at)!=nullptr;
-  if(const auto item = script.findItemInstance(name))
+  if(const auto item = rules.findItemInstance(name))
     return world->addItem(*item,at)!=nullptr;
   return false;
   }
 
 bool Marvin::printVariable(World* world, std::string_view name) {
-  auto& script = world->script();
-  if(const auto value = script.globalIntSymbol(name)) {
-    print(string_frm(name," = ",*value));
-    return true;
-    }
-  if(const auto* slot = script.runtimeState.find(name)) {
-    std::visit([&](const auto& value) {
-      if constexpr(std::is_same_v<std::decay_t<decltype(value)>,ScriptVars::Object>)
-        print(string_frm(name," = ",value.get()));
-      else
-        print(string_frm(name," = ",value.values.front()));
-      },*slot);
-    return true;
+  auto* mr = dynamic_cast<modkit::ModGameRules*>(&world->rules());
+  auto* sp = mr ? mr->storyPrograms() : nullptr;
+  if(sp != nullptr && sp->isLoaded()) {
+    if(const auto value = sp->globalInt(name)) {
+      print(string_frm(name," = ",*value));
+      return true;
+      }
+    if(const auto* slot = sp->runtimeState().find(name)) {
+      std::visit([&](const auto& value) {
+        if constexpr(std::is_same_v<std::decay_t<decltype(value)>,ScriptVars::Object>)
+          print(string_frm(name," = ",value.get()));
+        else
+          print(string_frm(name," = ",value.values.front()));
+        },*slot);
+      return true;
+      }
     }
   if(const auto* catalog = baseNativeCatalog()) {
     if(const auto* constant = NativeBaseCatalog::findConstant(*catalog,name)) {
@@ -1024,11 +1029,14 @@ bool Marvin::printVariable(World* world, std::string_view name) {
   }
 
 bool Marvin::setVariable(World* world, std::string_view name, std::string_view value) {
-  auto& script = world->script();
-  auto* slot = script.runtimeState.find(name);
+  auto* mr = dynamic_cast<modkit::ModGameRules*>(&world->rules());
+  auto* sp = mr ? mr->storyPrograms() : nullptr;
+  if(sp == nullptr || !sp->isLoaded())
+    return false;
+  auto* slot = sp->runtimeState().find(name);
   if(slot==nullptr) {
     int32_t number = 0;
-    return fromString(value,number) && script.setGlobalIntSymbol(name,number) && printVariable(world,name);
+    return fromString(value,number) && sp->setGlobalInt(name,number) && printVariable(world,name);
     }
   const bool applied = std::visit([&](auto& current) {
     using Type = std::decay_t<decltype(current)>;
@@ -1065,9 +1073,9 @@ bool Marvin::setTime(World& world, std::string_view hh, std::string_view mm) {
   }
 
 bool Marvin::goToVob(World& world, Npc& player, Camera& c, std::string_view name, size_t n) {
-  auto& script = world.script();
-  const auto npcId = script.storyNpcId(name);
-  const auto itemId = script.findItemInstance(name);
+  auto& rules = world.rules();
+  const auto npcId = rules.findNpcInstance(name);
+  const auto itemId = rules.findItemInstance(name);
   const auto* npc = npcId ? world.findNpcByInstance(*npcId,n) : nullptr;
   const auto* item = itemId ? world.findItemByInstance(*itemId,n) : nullptr;
   if(npc==nullptr && item==nullptr)
@@ -1107,8 +1115,9 @@ std::string_view Marvin::completeInstanceName(std::string_view inp, bool& fullwo
   for(const auto& state:catalog->states) consider(state.name);
   for(const auto& value:catalog->initialState) consider(value.name);
   for(const auto& constant:catalog->constants) consider(constant.first);
-  consider(GameScript::BennetOre::missionName);
-  consider(GameScript::BennetOre::teachingName);
-  for(const auto& entry:world->script().ownSymbols().entries()) consider(entry.name);
+  consider("MIS_BENNET_BRINGORE");
+  consider("BENNET_TEACHSMITH");
+  if(const auto* own = world->rules().ownSymbols())
+    for(const auto& entry:own->entries()) consider(entry.name);
   return match;
   }

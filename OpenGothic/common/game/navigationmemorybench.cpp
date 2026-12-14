@@ -4,7 +4,7 @@
 #include "navigationeyebench.h"
 #include "npckeysbench.h"
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "physics/dynamicworld.h"
 #include "world/world.h"
 #include "world/objects/npc.h"
@@ -89,7 +89,7 @@ Npc& resolve(World& world,const std::string& selector) {
     const auto id=std::stoull(selector.substr(3));
     if(id<=std::numeric_limits<uint32_t>::max()) npc=world.npcById(uint32_t(id));
   } else {
-    const auto symbol=world.script().findSymbolIndex(selector);
+    const auto symbol=world.rules().findSymbolIndex(selector);
     if(symbol!=size_t(-1)) npc=world.findNpcByInstance(symbol);
   }
   if(!npc) throw std::runtime_error("memory actor unavailable: "+selector);
@@ -107,7 +107,7 @@ NavigationMemory::Pose pose(const Npc& npc,uint64_t now) {
   result.position=npc.position();
   result.forward=Vec3(std::cos(npc.rotationRad()),0,std::sin(npc.rotationRad()));
   result.gameMs=now;
-  const auto& guild=npc.world().script().guildVal();
+  const auto& guild=npc.world().rules().guildVal();
   const float step=float(guild.step_height[npc.guild()]);
   result.stepHeightCm=step>0.f?step:50.f;
   constexpr float Pi=3.14159265358979323846f;
@@ -236,7 +236,7 @@ std::string spawnBehind(World& world,const std::string& selector,float distance,
   const auto desired=body.position-body.forward*distance+right*sideways;
   const auto floor=world.physic()->landRay(desired+Vec3(0,180,0),600);
   if(!floor.hasCol || floor.n.y<.65f) throw std::runtime_error("memory hidden NPC has no supported root");
-  const auto instance=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
+  const auto instance=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
   if(instance==size_t(-1)) throw std::runtime_error("memory human fixture unavailable");
   auto* hidden=world.addNpc(instance,floor.v);
   if(!hidden) throw std::runtime_error("memory hidden NPC creation failed");

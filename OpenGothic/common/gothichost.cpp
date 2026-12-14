@@ -58,10 +58,6 @@ GameRules* Gothic::sessionRules(GameSession& session) {
   return session.rules();
   }
 
-GameScript* Gothic::sessionScript(GameSession& session) {
-  return session.script();
-  }
-
 uint64_t Gothic::sessionTickCount(GameSession& session) const {
   return session.tickCount();
   }
@@ -141,9 +137,7 @@ void Gothic::notifyBenchmarkFinished() {
   }
 
 void Gothic::syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
-  if(auto* sc = session.script())
-    sc->syncModQuest(quest, newEntry);
-  else if(auto* r = session.rules())
+  if(auto* r = session.rules())
     r->syncModQuest(quest, newEntry);
   }
 
@@ -194,16 +188,12 @@ const modkit::ModHost* Gothic::activeModHost() const {
   }
 
 IStoryScriptHost* Gothic::sessionStoryHost(GameSession& session) {
-  if(auto* sc = session.script())
-    return sc;
   return session.rules() ? session.rules()->storyHost() : nullptr;
   }
 
 IStoryScriptHost* Gothic::activeStoryHost() const {
   if(!game)
     return nullptr;
-  if(auto* sc = game->script())
-    return sc;
   return game->rules() ? game->rules()->storyHost() : nullptr;
   }
 

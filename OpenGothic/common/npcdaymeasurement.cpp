@@ -17,7 +17,7 @@
 
 #ifndef GOTHIC_NATIVE_V3
 #include "game/definitions/baseprogram.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "gothic.h"
 #include "programdata.h"
 #include "settings.h"
@@ -187,16 +187,7 @@ bool NpcDayMeasurement::start(World& w, const NpcDayJournal::Options& options, s
         for(const auto& state:catalog->states)
           m->stats->registerBeastState(state.name);
         } else {
-#ifndef GOTHIC_NATIVE_V3
-        // Use the same program selection as GameScript, regardless of the routine playback switch.
-        const auto program=selectBaseProgram(baseProgramIndex(),Gothic::inst().defaultGameDatFile(),
-                                             Settings::getI("GAME","language")).source.recordSha256;
-        const auto routines=RoutineDefinitions::read(Resources::baseDir(),program);
-        m->observedVm=&w.script().getVm();
-        m->stats=DayScriptStats::attach(*m->observedVm,routines);
-#else
         throw std::runtime_error("NPC day measurements require a native game catalog");
-#endif
         }
       }
     if(m->trace) std::fprintf(m->trace,"{\"kind\":\"header\",\"trace_version\":2,%s}\n",m->header.c_str());

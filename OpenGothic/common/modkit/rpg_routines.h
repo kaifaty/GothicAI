@@ -33,6 +33,23 @@ class RpgRoutineRuntime final {
     static constexpr uint32_t ModStateIdBase   = 0x40000000u; // stride 3: Init, Loop, End
     static constexpr uint32_t ModRoutineIdBase = 0x50000000u; // stride 1: RTN_*
 
+    static constexpr const char* monsterScheduler = "ZS_MM_ALLSCHEDULER";
+    struct MonsterRoutineWindow final {
+      const char* state;
+      const char* start;
+      const char* end;
+      size_t      stockStart;
+      size_t      stockEnd;
+      };
+    static constexpr MonsterRoutineWindow monsterRoutineWindows[] = {
+      {"ZS_MM_RTN_SLEEP",     "AIV_MM_SLEEPSTART",     "AIV_MM_SLEEPEND",     30, 31},
+      {"ZS_MM_RTN_REST",      "AIV_MM_RESTSTART",      "AIV_MM_RESTEND",      32, 33},
+      {"ZS_MM_RTN_ROAM",      "AIV_MM_ROAMSTART",      "AIV_MM_ROAMEND",      34, 35},
+      {"ZS_MM_RTN_EATGROUND", "AIV_MM_EATGROUNDSTART", "AIV_MM_EATGROUNDEND", 36, 37},
+      {"ZS_MM_RTN_WUSEL",     "AIV_MM_WUSELSTART",     "AIV_MM_WUSELEND",     38, 39},
+      {"ZS_MM_RTN_ORCSIT",    "AIV_MM_ORCSITSTART",    "AIV_MM_ORCSITEND",    40, 41},
+      };
+
     enum class WakeKind : uint8_t {
       None,
       Timer,

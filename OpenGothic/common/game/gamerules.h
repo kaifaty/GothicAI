@@ -24,6 +24,7 @@ class Bullet;
 class IStoryScriptHost;
 class Item;
 class Npc;
+class OwnSymbols;
 class QuestLog;
 class Serialize;
 class VisualFx;
@@ -36,10 +37,22 @@ class GameRules {
 
     // Symbols and kinds.
     virtual size_t           findSymbolIndex(std::string_view name) = 0;
+    virtual std::optional<size_t> findNpcInstance(std::string_view name) {
+      const size_t id = findSymbolIndex(name);
+      return id != size_t(-1) ? std::optional<size_t>(id) : std::nullopt;
+      }
+    virtual std::optional<size_t> findItemInstance(std::string_view name) {
+      const size_t id = findSymbolIndex(name);
+      return id != size_t(-1) ? std::optional<size_t>(id) : std::nullopt;
+      }
     virtual std::string_view symbolName(size_t id) = 0;
     virtual ScriptFn         findFunction(std::string_view name) = 0;
     virtual int32_t          intSymbol(std::string_view name, int32_t fallback) = 0;
+    virtual std::optional<int32_t> intConstant(std::string_view /*name*/) const { return std::nullopt; }
     virtual std::string_view stringSymbol(std::string_view name) = 0;
+    virtual const OwnSymbols* ownSymbols() const { return nullptr; }
+    virtual Npc*             directorNpc(std::string_view /*name*/) { return nullptr; }
+    virtual std::string_view menuMain() const { return "MENU_MAIN"; }
     virtual bool             isNpcInstance(size_t id) = 0;
     virtual auto             npcRecord(size_t id) -> std::shared_ptr<NpcRecord> = 0;
     virtual size_t           goldItemId() const = 0;
@@ -134,6 +147,7 @@ class GameRules {
     virtual AiOuputPipe* openAiOuput() = 0;
     virtual AiOuputPipe* openDlgOuput(Npc& player, Npc& npc) = 0;
     virtual auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> = 0;
+    virtual void skipImportantInfos(Npc& /*npc*/, Npc& /*player*/) {}
     virtual std::string_view messageFromSvm(std::string_view id, int voice) const = 0;
     virtual std::string_view messageByName(std::string_view /*id*/) const { return {}; }
     virtual uint32_t messageTime(std::string_view id) const = 0;

@@ -1,12 +1,14 @@
 #pragma once
 
+#include <Tempest/Pixmap>
 #include <Tempest/Sound>
 #include <Tempest/SoundDevice>
 #include <filesystem>
 #include <memory>
 #include <unordered_map>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
+#include "game/scripttypes.h"
 #include "modkit/contentregistry.h"
 #include "modkit/entityid.h"
 #include "modkit/modhost.h"
@@ -48,7 +50,6 @@ class GameSession final {
 
     WorldView*   view()   const;
     GameRules*   rules()  const { return activeRules.get(); }
-    GameScript*  script() const { return vm; }
 
     modkit::IdGenerator&                   modIdGenerator()        { return modIds; }
     const modkit::IdGenerator&             modIdGenerator() const  { return modIds; }
@@ -84,8 +85,8 @@ class GameSession final {
 
     void         updateAnimation(uint64_t dt);
 
-    auto          updateDialog(const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice>;
-    DlgExecResult dialogExec(const GameScript::DlgChoice &dlg, Npc &player, Npc &npc);
+    auto          updateDialog(const DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<DlgChoice>;
+    DlgExecResult dialogExec(const DlgChoice &dlg, Npc &player, Npc &npc);
 
     std::string_view         messageFromSvm(std::string_view id, int voice) const;
     std::string_view         messageByName (std::string_view id) const;
@@ -118,7 +119,6 @@ class GameSession final {
 
     std::unique_ptr<Camera>        cam;
     std::unique_ptr<GameRules>     activeRules;
-    GameScript*                    vm = nullptr; // non-null when activeRules is a Gothic GameScript
     std::unique_ptr<World>         wrld;
 
     modkit::IdGenerator                      modIds;

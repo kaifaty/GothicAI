@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "marvin.h"
 #include "world/aiqueue.h"

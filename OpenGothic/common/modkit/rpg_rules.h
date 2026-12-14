@@ -264,8 +264,8 @@ struct TrophyMatchContext final {
   SymbolNpcIdFn    symbolNpcId;
   TalentActiveFn   hasTalentIndex;
   RandomDrawRollFn randomDrawRoll;
-  int32_t          aivarSpeciesIdx = 36; // AIV_MM_Real_ID
-  int32_t          aivarGivenIdx   = 34; // AIV_DeathInvGiven
+  int32_t          aivarSpeciesIdx = 43; // AIV_MM_Real_ID
+  int32_t          aivarGivenIdx   = 53; // AIV_DeathInvGiven
   };
 
 class RpgTrophyRuntime final {

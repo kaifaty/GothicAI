@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "physics/dynamicworld.h"
 #include "world/npcsimtier.h"
 #include "world/objects/npc.h"
@@ -61,7 +61,7 @@ bool spawnScale(World& w, Npc& pl, const std::vector<std::string>& a) {
       symbols = std::string_view(a[i]).substr(8);
   std::vector<size_t> ids;
   for(const auto& name:splitCsv(symbols)) {
-    const size_t id = w.script().findSymbolIndex(name);
+    const size_t id = w.rules().findSymbolIndex(name);
     if(id==size_t(-1))
       say("npcscale: no npc symbol "+name); else
       ids.push_back(id);

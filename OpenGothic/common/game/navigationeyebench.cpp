@@ -2,7 +2,8 @@
 #include "game/navigationeyeworld.h"
 #include "navigationeye.h"
 
-#include "game/gamescript.h"
+#include "game/constants.h"
+#include "game/gamerules.h"
 #include "physics/dynamicworld.h"
 #include "world/world.h"
 #include "world/objects/npc.h"
@@ -144,7 +145,7 @@ std::string setup(World& world,Npc& player,const std::string& scene,size_t count
     if(forward.quadLength()>.01f) forward*=1.f/forward.length();
   }
   const Vec3 side(-forward.z,0,forward.x);
-  const auto instance=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
+  const auto instance=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
   if(instance==size_t(-1)) throw std::runtime_error("eye native human instance unavailable");
   // Freeze native residents too: baseline and enabled spans run the same
   // colliders, without routine movement changing visibility between spans.

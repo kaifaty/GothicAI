@@ -3,7 +3,7 @@
 #include "navigationeye.h"
 #include "playercontrol.h"
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
@@ -164,7 +164,7 @@ Npc& actor(World& world,const std::string& selector) {
     const auto id=std::stoull(value);
     if(id<=std::numeric_limits<uint32_t>::max()) npc=world.npcById(uint32_t(id));
   } else {
-    const auto symbol=world.script().findSymbolIndex(selector);
+    const auto symbol=world.rules().findSymbolIndex(selector);
     if(symbol!=size_t(-1)) npc=world.findNpcByInstance(symbol);
   }
   if(!npc) throw std::runtime_error("keys NPC unavailable: "+selector);
@@ -582,7 +582,7 @@ std::string setup(World& world,Npc& player,const std::string& scene,size_t count
   if(!parkingFloor(world,state.root-state.direction*180.f+side*250.f,state.root,state.goal,hero))
     throw std::runtime_error("keys setup has no supported hero parking away from its route");
   player.setPosition(hero);player.setDirection(state.direction);player.updateTransform();
-  const auto symbol=world.script().findSymbolIndex("BDT_1003_BANDIT_M");
+  const auto symbol=world.rules().findSymbolIndex("BDT_1003_BANDIT_M");
   if(symbol==size_t(-1)) throw std::runtime_error("keys human fixture instance unavailable");
   std::vector<Vec3> places{state.root};
   for(float radius=180.f;places.size()<count && radius<=1300.f;radius+=160.f)

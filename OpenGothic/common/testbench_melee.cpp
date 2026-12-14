@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "settings.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -94,7 +94,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       pl.setTalentSkill(TALENT_1H,2);pl.setTalentSkill(TALENT_2H,2);
       if(weapon=="fist") pl.setToFistMode();
       else {
-        const auto symbol=w.script().findItemInstance(weapon=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
+        const auto symbol=w.rules().findItemInstance(weapon=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
         if(!symbol) {arenaAbort("melee shadow stock weapon is absent");return false;}
         pl.setToFightMode(*symbol);
         if(!pl.currentMeleeWeapon() || pl.currentMeleeWeapon()->clsId()!=*symbol) {
@@ -119,7 +119,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
         Vec3 pos=places[i];
         const auto floor=w.physic()->landRay(pos+Vec3(0,200,0),500.f);
         const auto path=w.physic()->ray(pl.position()+Vec3(0,90,0),pos+Vec3(0,90,0));
-        const auto symbol=w.script().storyNpcId(symbols[i]);
+        const auto symbol=w.rules().findNpcInstance(symbols[i]);
         if(!floor.hasCol || floor.n.y<.8f || path.hasCol || !symbol) {
           arenaAbort("melee shadow target lacks supported unobstructed real ground");return true;
           }
@@ -131,7 +131,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
         npc->handle().attribute[ATR_HITPOINTS]=100000;
         npc->setDirection(forward*-1.f);npc->updateTransform();
         if(i==2) {
-          const auto sword=w.script().findItemInstance("ITMW_1H_COMMON_01");
+          const auto sword=w.rules().findItemInstance("ITMW_1H_COMMON_01");
           if(!sword) {arenaAbort("melee shadow bandit weapon is absent");return true;}
           npc->setToFightMode(*sword);
           }
@@ -158,7 +158,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       if(actor==nullptr) {arenaAbort("melee shadow bandit is absent");return true;}
       auto& npc=*actor;
       if(a[2]=="none") {npc.closeWeapon(true);return true;}
-      const auto symbol=w.script().findItemInstance(a[2]=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
+      const auto symbol=w.rules().findItemInstance(a[2]=="1h"?"ITMW_1H_COMMON_01":"ITMW_2H_BAU_AXE");
       if(!symbol) {arenaAbort("melee shadow bandit weapon is absent");return true;}
       npc.closeWeapon(true);
       npc.setToFightMode(*symbol);
@@ -252,8 +252,8 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       Settings::setI("GAME","living_bodies",0);
     w.physic()->configureMeleeBench(substeps);
     state.meleeMode=mode;state.meleePelvis=pelvis;
-    const auto symbol=w.script().storyNpcId("BDT_1013_BANDIT_L");
-    const auto sword=w.script().findItemInstance("ItMw_1h_Common_01");
+    const auto symbol=w.rules().findNpcInstance("BDT_1013_BANDIT_L");
+    const auto sword=w.rules().findItemInstance("ItMw_1h_Common_01");
     if(!symbol || !sword) {arenaAbort("melee fixture symbols missing");return true;}
     const auto bodyMode=mode=="full" ? Npc::MeleeBenchMode::Full : mode=="chain" ? Npc::MeleeBenchMode::Chain :
                         mode=="blade" ? Npc::MeleeBenchMode::Blade : mode=="game" ? Npc::MeleeBenchMode::Off : Npc::MeleeBenchMode::Base;
@@ -293,12 +293,12 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
     if(!state.meleeFixture || (state.meleeMode!="base" && state.meleeMode!="game") || context.crew.size()!=6) {
       arenaAbort("melee brawl requires the six-actor base or game fixture");return true;
       }
-    const auto attack=w.script().findFunction("ZS_ATTACK");
-    const auto tactic=w.script().intConstant("FAI_HUMAN_MASTER");
-    const auto reason=w.script().intConstant("AIV_ATTACKREASON");
-    const auto kill=w.script().intConstant("AR_KILL");
+    const auto attack=w.rules().findFunction("ZS_ATTACK");
+    const auto tactic=w.rules().intConstant("FAI_HUMAN_MASTER");
+    const auto reason=w.rules().intConstant("AIV_ATTACKREASON");
+    const auto kill=w.rules().intConstant("AR_KILL");
     if(!attack.isValid() || !tactic || !reason || !kill || *reason<0 ||
-       size_t(*reason)>=daedalus::INpc::aivar_count) {
+       size_t(*reason)>=NpcRecord::aivar_count) {
       arenaAbort("melee brawl script symbols are absent");return true;
       }
     for(size_t i=0;i<context.crew.size();++i) {
@@ -310,7 +310,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       position.y=floor.v.y;
       npc.clearAiQueue();npc.clearState(true);npc.clearGoTo();npc.stopWalking();
       auto& h=npc.handle();
-      h.flags=daedalus::NpcFlag(uint32_t(h.flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+      h.flags=NpcFlag(uint32_t(h.flags)&~uint32_t(NpcFlag::IMMORTAL));
       h.attribute[ATR_HITPOINTSMAX]=100000;h.attribute[ATR_HITPOINTS]=100000;
       h.attribute[ATR_STRENGTH]=60;h.hitchance[TALENT_1H]=60;npc.setTalentSkill(TALENT_1H,2);
       h.guild=i%2==0 ? GIL_BDT : GIL_PAL;h.fight_tactic=*tactic;

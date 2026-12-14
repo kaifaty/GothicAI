@@ -27,7 +27,8 @@
 
 #include "commandline.h"
 #include "gamemusic.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
+#include "modkit/modgamerules.h"
 #include "game/gamesession.h"
 #include "game/inventory.h"
 #include "game/rpgvocabulary.h"
@@ -1113,8 +1114,8 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     };
 
   // Test use_effects: restore, permanent_attr + refill_stat, full_restore
-  player->changeAttribute(ATR_HITPOINTSMAX, 200, false); // hp_max = 300
-  player->changeAttribute(ATR_HITPOINTS, -250, false);
+  player->changeAttribute(ATR_HITPOINTSMAX, 200, false); // hp_max = 300, hp = 100
+  player->changeAttribute(ATR_HITPOINTS, -50, false);    // hp = 50 (alive)
   const int32_t hp0 = player->attribute(ATR_HITPOINTS);
   player->addItem(idOf("rpg_game:heal_small"), 1u);
   consumeOneItemViaUse(*session, *player, idOf("rpg_game:heal_small"));
@@ -1733,7 +1734,7 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
 
   GameMusic music;
   auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
-  auto* vm     = session->script();
+  auto* vm     = dynamic_cast<modkit::ModGameRules*>(session->rules());
   auto* world  = session->world();
   auto* rules  = session->rules();
   Npc* player  = session->player();
@@ -2136,7 +2137,7 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
     Serialize fin(r);
     auto reloaded = std::make_unique<GameSession>(fin);
     auto* rWorld  = reloaded->world();
-    auto* rVm     = reloaded->script();
+    auto* rVm     = dynamic_cast<modkit::ModGameRules*>(reloaded->rules());
     Npc* rPlayer  = reloaded->player();
     CHECK(rWorld != nullptr && rVm != nullptr && rPlayer != nullptr);
 

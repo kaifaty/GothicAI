@@ -15,7 +15,7 @@
 #include "camera.h"
 #include "game/archery.h"
 #include "game/archerai.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "game/bodyobservations.h"
 #include "game/navigationeyebench.h"

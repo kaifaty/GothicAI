@@ -268,8 +268,6 @@ bool Gothic::cameraShake(Tempest::Vec3& shake) {
   }
 
 const QuestLog* Gothic::questLog() const {
-  if(game && game->script())
-    return &game->script()->questLog();
   if(game && game->rules())
     return game->rules()->rulesQuestLog();
   return nullptr;
@@ -1030,13 +1028,13 @@ void Gothic::load(std::string_view slot) {
   onLoadGame(slot);
   }
 
-std::vector<GameScript::DlgChoice> Gothic::updateDialog(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+std::vector<DlgChoice> Gothic::updateDialog(const DlgChoice &dlg, Npc& player, Npc& npc) {
   if(!game)
     return {};
   return game->updateDialog(dlg,player,npc);
   }
 
-DlgExecResult Gothic::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+DlgExecResult Gothic::dialogExec(const DlgChoice &dlg, Npc& player, Npc& npc) {
   if(game)
     return game->dialogExec(dlg,player,npc);
   return {};
@@ -1123,8 +1121,8 @@ std::string_view Gothic::defaultOutputUnits() const {
   }
 
 std::string_view Gothic::menuMain() const {
-  if(game && game->script())
-    return game->script()->menuMain();
+  if(game && game->rules())
+    return game->rules()->menuMain();
   return ::menuMain;
   }
 
@@ -1277,7 +1275,7 @@ void Gothic::showChapterBanner(std::string_view title, std::string_view subtitle
   int effTime = time;
   if(game != nullptr && game->rules() != nullptr) {
     const int32_t curChapter = game->rules()->storyChapterValue();
-    if(game->script() != nullptr && game->modHost().hasMods())
+    if(game->modHost().hasMods())
       modkit::RpgStoryRuntime::setChapter(game->modHost().stateStore(), curChapter);
     const auto& reg = game->contentRegistry();
     bool patchedChapter = false;
@@ -1322,19 +1320,15 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
     if(mh.hasChapterEnterHook() && game->world() != nullptr) {
       modkit::RealWorldAdapter adapter(*game->world());
       auto* mr = dynamic_cast<modkit::ModGameRules*>(game->rules());
-      if(auto* vm = game->script())
-        adapter.setSymbolBridge(&vm->scriptBridge());
-      else if(mr != nullptr)
+      if(mr != nullptr)
         adapter.setSymbolBridge(mr->symbolBridge());
       adapter.setDocumentHandler([rules = game->rules(), wrld = game->world()](const modkit::DocumentOpenSpec& spec) {
         if(auto* pl = wrld->player())
           return rules->openModDocument(*pl, spec);
         return false;
         });
-      adapter.setChapterHandler([this, vm = game->script(), mr, &mh](int32_t ch, const modkit::ChapterDef* def) {
-        if(vm != nullptr)
-          vm->setGlobalIntSymbol("KAPITEL", ch);
-        else if(mr != nullptr && mr->symbolBridge() != nullptr)
+      adapter.setChapterHandler([this, mr, &mh](int32_t ch, const modkit::ChapterDef* def) {
+        if(mr != nullptr && mr->symbolBridge() != nullptr)
           mr->symbolBridge()->setInt("KAPITEL", ch);
         modkit::RpgStoryRuntime::setChapter(mh.stateStore(), ch);
         if(def != nullptr)
@@ -1350,9 +1344,7 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
         cin.chapterId = cd->id;
       if(mh.evaluateChapterEnter(adapter, cin).cancel) {
         if(prevChapter > 0) {
-          if(auto* vm = game->script())
-            vm->setGlobalIntSymbol("KAPITEL", prevChapter);
-          else if(mr != nullptr && mr->symbolBridge() != nullptr)
+          if(mr != nullptr && mr->symbolBridge() != nullptr)
             mr->symbolBridge()->setInt("KAPITEL", prevChapter);
           modkit::RpgStoryRuntime::setChapter(mh.stateStore(), prevChapter);
           }

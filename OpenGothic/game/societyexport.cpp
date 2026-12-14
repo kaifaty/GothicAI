@@ -4,8 +4,11 @@
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "resources.h"
-#include "game/gamescript.h"
+#include "game/constants.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
+#include "game/ownsymbols.h"
+#include "modkit/rpg_routines.h"
 #include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/npc.h"
@@ -92,9 +95,11 @@ std::vector<std::string> npcInstances(World& world) {
   ret.reserve(catalog->identities.npcs.size());
   for(const auto& npc:catalog->identities.npcs)
     ret.push_back(npc.name);
-  for(const auto& entry:world.script().ownSymbols().entries())
-    if(entry.kind==OwnSymbols::Kind::Npc)
-      ret.push_back(entry.name);
+  if(const auto* own = world.rules().ownSymbols()) {
+    for(const auto& entry:own->entries())
+      if(entry.kind==OwnSymbols::Kind::Npc)
+        ret.push_back(entry.name);
+    }
   std::sort(ret.begin(),ret.end());
   return ret;
   }
@@ -104,14 +109,14 @@ struct RoomOwner {
   };
 
 RoomOwner resolveOwner(World& world, std::string_view name, const std::vector<std::string>& instances) {
-  auto& script=world.script();
-  if(const auto* npc=script.directorNpc(name)) {
+  auto& rules=world.rules();
+  if(const auto* npc=rules.directorNpc(name)) {
     const auto id=symbolName(world,npc->instanceSymbol());
     if(std::binary_search(instances.begin(),instances.end(),id))
       return {id,std::string(name),{}};
     }
-  if(const auto id=script.storyNpcId(name))
-    return {std::string(script.storyNpcName(*id)),std::string(name),{}};
+  if(const auto id=rules.findNpcInstance(name))
+    return {std::string(rules.symbolName(*id)),std::string(name),{}};
   RoomOwner ret;
   for(const auto& id:instances) {
     // A short name omits the prefix and numeric character id (VLK_409_ZURIS).
@@ -168,11 +173,11 @@ RoomGuild resolveRoomGuild(World& world, std::string_view room, bool npcOwner) {
   if(npcOwner)
     return {assigned,{},{}};
   const auto name = colon==std::string_view::npos ? room : room.substr(colon+1);
-  const auto max = world.script().intConstant("GIL_MAX");
+  const auto max = world.rules().intConstant("GIL_MAX");
   for(size_t end=name.size(); end!=std::string_view::npos;) {
     const auto part = name.substr(0,end);
     const auto key = part.starts_with("GIL_") ? std::string(part) : "GIL_"+std::string(part);
-    const auto guild = world.script().intConstant(key);
+    const auto guild = world.rules().intConstant(key);
     if(guild && max && *guild>=0 && *guild<*max)
       return {*guild,key,{}};
     if(end==0)
@@ -208,7 +213,7 @@ double median(std::vector<double> v) {
 
 // The export requires a named constant for each scheduler variable.
 size_t aivarIndex(World& world, const char* name) {
-  const auto index = world.script().intConstant(name);
+  const auto index = world.rules().intConstant(name);
   if(!index || *index<0 || size_t(*index)>=NpcRecord::aivar_count)
     throw std::runtime_error(std::string("society export: missing or invalid aivar constant ")+name);
   return size_t(*index);
@@ -380,7 +385,7 @@ Result build(World& world) {
   std::vector<double> walk, run;
   size_t people = 0, entries = 0, unresolved = 0, aistates = 0, schedules = 0;
   std::vector<std::pair<size_t,size_t>> mmAivars;
-  const auto scheduler = world.rules().findFunction(GameScript::monsterScheduler);
+  const auto scheduler = world.rules().findFunction(modkit::RpgRoutineRuntime::monsterScheduler);
   std::vector<std::string> startNearest;
   uint32_t ordinal = 0;
   for(size_t i=0; i<all.size(); ++i) {
@@ -418,13 +423,13 @@ Result build(World& world) {
     w.Key("mm_schedule");
     if(aistate!=0 && scheduler==size_t(aistate)) {
       if(mmAivars.empty())
-        for(const auto& m:GameScript::monsterRoutineWindows)
+        for(const auto& m:modkit::RpgRoutineRuntime::monsterRoutineWindows)
           mmAivars.emplace_back(aivarIndex(world,m.start),aivarIndex(world,m.end));
       const auto& aiv = npc.handle().aivar;
       w.StartArray();
       for(size_t k=0; k<mmAivars.size(); ++k) {
         w.StartArray();
-        text(w,GameScript::monsterRoutineWindows[k].state);
+        text(w,modkit::RpgRoutineRuntime::monsterRoutineWindows[k].state);
         w.Int(aiv[mmAivars[k].first]);
         w.Int(aiv[mmAivars[k].second]);
         w.EndArray();

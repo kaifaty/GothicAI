@@ -12,7 +12,7 @@
 #include <limits>
 #include <stdexcept>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "game/serialize.h"
 #include "gothic.h"
@@ -80,7 +80,7 @@ void ownMeshArrow(World& world,Npc& player) {
   const auto context=ownMeshContext();
   auto& state=context.ownMesh;
   if(state.ownMeshZen==uint32_t(-1)) {arenaAbort("own-mesh arrow requires setup");return;}
-  const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+  const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
   if(symbol==size_t(-1)) {arenaAbort("own-mesh arrow instance unavailable");return;}
   const auto target=state.ownMeshAxis,from=target+state.ownMeshApproach*270.f;
   const float speed=DynamicWorld::bulletSpeed;
@@ -234,7 +234,7 @@ std::string ownMeshChestInventory(World& world,const Npc& player) {
   std::string rows="[";
   for(const auto& [id,count]:fixture.contents) {
     if(rows.size()>1)rows+=',';
-    rows+="{\"class\":"+jsonStr(world.script().storyItemName(uint32_t(id)))+
+    rows+="{\"class\":"+jsonStr(world.rules().symbolName(uint32_t(id)))+
       ",\"chest_before\":"+std::to_string(count)+",\"chest_now\":"+
       std::to_string(fixture.chest->inventory().itemCount(id))+
       ",\"hero_before\":"+std::to_string(fixture.heroBefore.at(id))+
@@ -264,7 +264,7 @@ void ownMeshChestSnapshot(World& world,const Npc& player,std::string_view label)
     ",\"front_probe_local_cm\":[0,27.36672,-58.41916],\"front_probe_world_cm\":"+ragdollVector(front)+
     ",\"hero_cm\":"+ragdollVector(player.position())+
     ",\"hero_attached\":"+(player.interactive()==fixture.chest?"true":"false")+
-    ",\"hero_gold\":"+std::to_string(player.inventory().itemCount(world.script().goldItemId()))+
+    ",\"hero_gold\":"+std::to_string(player.inventory().itemCount(world.rules().goldItemId()))+
     ",\"hero_inventory\":"+ragdollInventory(player,world)+
     ",\"chest_empty\":"+(fixture.chest->inventory().isEmpty()?"true":"false")+
     ",\"items\":"+ownMeshChestInventory(world,player));

@@ -13,7 +13,7 @@
 
 #include "npcdayjournal.h"
 #include "camera.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/archerai.h"
 #include "game/playercontrol.h"
 #include "graphics/drawcommands.h"

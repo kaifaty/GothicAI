@@ -18,7 +18,9 @@
 #include "ai_bridge/npcchests.h"
 #include "asset/activitydefinitions.h"
 #include "commandline.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
+#include "modkit/modgamerules.h"
+#include "modkit/rpg_story_programs.h"
 #include "game/gamesession.h"
 #include "game/rpgvocabulary.h"
 #include "gothic.h"
@@ -299,11 +301,12 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
   // Step 3: Verify NEWWORLD.ZEN
   {
     auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
-    auto* vm     = session->script();
+    auto* vm     = dynamic_cast<modkit::ModGameRules*>(session->rules());
+    auto* sp     = vm != nullptr ? vm->storyPrograms() : nullptr;
     auto* world  = session->world();
     Npc* player  = session->player();
     const auto& reg = session->contentRegistry();
-    RCHECK(vm != nullptr && world != nullptr && player != nullptr);
+    RCHECK(vm != nullptr && sp != nullptr && world != nullptr && player != nullptr);
 
     // 4821430202: GameScript::stringSymbol honors UI string patches & removal
     RCHECK(vm->stringSymbol("PRINT_KOSTEN") == "COST_PATCHED:");
@@ -316,10 +319,10 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       const uint32_t rtId = *disItemOpt;
       RCHECK(world->findItemByInstance(rtId) == nullptr);
       RCHECK(player->addItem(rtId, 1u) == nullptr);
-      RCHECK(vm->callStoryFunction("WLD_INSERTITEM", player, player, {int32_t(rtId), std::string("START")}).ok);
+      RCHECK(sp->callStoryFunction("WLD_INSERTITEM", player, player, {int32_t(rtId), std::string("START")}).ok);
       RCHECK(world->findItemByInstance(rtId) == nullptr);
-      RCHECK(vm->callStoryFunction("CREATEINVITEM", player, player, {player, int32_t(rtId)}).ok);
-      RCHECK(vm->callStoryFunction("CREATEINVITEMS", player, player, {player, int32_t(rtId), int32_t(3)}).ok);
+      RCHECK(sp->callStoryFunction("CREATEINVITEM", player, player, {player, int32_t(rtId)}).ok);
+      RCHECK(sp->callStoryFunction("CREATEINVITEMS", player, player, {player, int32_t(rtId), int32_t(3)}).ok);
       RCHECK(player->itemCount(rtId) == 0u);
       }
 
@@ -328,10 +331,10 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
     RCHECK(remSym != size_t(-1));
     if(remSym != size_t(-1)) {
       RCHECK(player->addItem(remSym, 1u) == nullptr);
-      RCHECK(vm->callStoryFunction("WLD_INSERTITEM", player, player, {int32_t(remSym), std::string("START")}).ok);
+      RCHECK(sp->callStoryFunction("WLD_INSERTITEM", player, player, {int32_t(remSym), std::string("START")}).ok);
       RCHECK(world->findItemByInstance(remSym) == nullptr);
-      RCHECK(vm->callStoryFunction("CREATEINVITEM", player, player, {player, int32_t(remSym)}).ok);
-      RCHECK(vm->callStoryFunction("CREATEINVITEMS", player, player, {player, int32_t(remSym), int32_t(2)}).ok);
+      RCHECK(sp->callStoryFunction("CREATEINVITEM", player, player, {player, int32_t(remSym)}).ok);
+      RCHECK(sp->callStoryFunction("CREATEINVITEMS", player, player, {player, int32_t(remSym), int32_t(2)}).ok);
       RCHECK(player->itemCount(remSym) == 0u);
       }
 
@@ -379,8 +382,8 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       }
 
     // 4822291700 & 4822929862: Lesson caption preserved on nr patch; title + npc owner move removes from Thorben and exposes on Bartok
-    RCHECK(vm->setGlobalIntSymbol("BARTOK_TEACHPLAYER", 1));
-    RCHECK(vm->setGlobalIntSymbol("THORBEN_TEACHPLAYER", 1));
+    RCHECK(sp->setGlobalInt("BARTOK_TEACHPLAYER", 1));
+    RCHECK(sp->setGlobalInt("THORBEN_TEACHPLAYER", 1));
     const auto bartokOpt  = reg.runtimeIdOfNpc("base_gothic:vlk_440_bartok");
     const auto thorbenOpt = reg.runtimeIdOfNpc("base_gothic:vlk_462_thorben");
     RCHECK(bartokOpt.has_value() && thorbenOpt.has_value());
@@ -482,7 +485,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       }
     RCHECK(vm->eventActivity(ScriptFn(cauldronSym)) == nullptr);
     {
-      const auto names = vm->eventActivityNames();
+      const auto names = vm->routineRuntime().eventActivityNames();
       bool sawCauldron = false;
       for(const auto nm : names) {
         if(nm == "ZS_COOK_CAULDRON")
@@ -528,9 +531,9 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
     RCHECK(skelOpt.has_value());
     if(skelOpt.has_value()) {
       const uint32_t npcsBefore = world->npcCount();
-      RCHECK(vm->callStoryFunction("WLD_SPAWNNPCRANGE", player, player, {player, int32_t(*skelOpt), int32_t(2), 0.f}).ok);
+      RCHECK(sp->callStoryFunction("WLD_SPAWNNPCRANGE", player, player, {player, int32_t(*skelOpt), int32_t(2), 0.f}).ok);
       RCHECK(world->npcCount() == npcsBefore);
-      RCHECK(vm->callStoryFunction("WLD_INSERTNPC", player, player, {int32_t(*skelOpt), std::string("START")}).ok);
+      RCHECK(sp->callStoryFunction("WLD_INSERTNPC", player, player, {int32_t(*skelOpt), std::string("START")}).ok);
       RCHECK(world->npcCount() == npcsBefore);
       RCHECK(world->findNpcByInstance(*skelOpt) == nullptr);
       }
@@ -539,9 +542,9 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
     const auto bridgeModOpt = reg.runtimeIdOfNpc("reloc_mod:bridge_scout");
     RCHECK(bridgeModOpt.has_value() && *bridgeModOpt >= modkit::ContentRegistry::ModNpcIdBase);
     if(bridgeModOpt.has_value()) {
-      RCHECK(vm->storyNpcId("reloc_mod:bridge_scout") == bridgeModOpt);
-      RCHECK(vm->storyNpcId("RELOC_MOD:BRIDGE_SCOUT") == bridgeModOpt);
-      RCHECK(vm->storyNpcName(*bridgeModOpt) == "reloc_mod:bridge_scout");
+      RCHECK(vm->findNpcInstance("reloc_mod:bridge_scout") == bridgeModOpt);
+      RCHECK(vm->findNpcInstance("RELOC_MOD:BRIDGE_SCOUT") == bridgeModOpt);
+      RCHECK(vm->symbolName(*bridgeModOpt) == "reloc_mod:bridge_scout");
       RCHECK(world->findNpcByInstance(*bridgeModOpt, 0) != nullptr);
       }
 
@@ -589,7 +592,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       RCHECK(matteoNpc != nullptr && bartokNpc != nullptr);
       if(matteoNpc != nullptr && bartokNpc != nullptr) {
         const size_t matteoBefore = matteoNpc->itemCount(*swordOpt);
-        RCHECK(vm->callStoryFunction("B_GIVETRADEINV_MATTEO", matteoNpc, player, {matteoNpc}).ok);
+        RCHECK(sp->callStoryFunction("B_GIVETRADEINV_MATTEO", matteoNpc, player, {matteoNpc}).ok);
         RCHECK(matteoNpc->itemCount(*swordOpt) == matteoBefore);
 
         bartokNpc->handle().aivar[49] = 0;
@@ -654,7 +657,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
     sgothic.setupGlobalScripts();
 
     auto ssession = std::make_unique<GameSession>("NEWWORLD.ZEN");
-    auto* svm     = ssession->script();
+    auto* svm     = dynamic_cast<modkit::ModGameRules*>(ssession->rules());
     Npc* splayer  = ssession->player();
     const auto& sreg = ssession->contentRegistry();
     RCHECK(svm != nullptr && splayer != nullptr);

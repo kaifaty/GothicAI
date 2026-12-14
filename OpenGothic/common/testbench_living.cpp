@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "settings.h"
 #include "graphics/mesh/hitzones.h"
@@ -114,7 +114,7 @@ bool livingCommand(const LivingContext& context,const std::vector<std::string>& 
     stand.y=ground.v.y;
     pl.setPosition(stand-Vec3(0,0,350));pl.updateTransform();
     exec("clear 600",w,pl,ctrl);
-    const auto symbol=w.script().findSymbolIndex("BDT_1013_BANDIT_L");
+    const auto symbol=w.rules().findSymbolIndex("BDT_1013_BANDIT_L");
     auto* npc=w.addNpc(symbol,stand);
     auto* corpse=w.addNpc(symbol,stand+Vec3(100,0,60));
     if(!npc || !corpse) {arenaAbort("sitting fixture actors unavailable");return true;}
@@ -124,7 +124,7 @@ bool livingCommand(const LivingContext& context,const std::vector<std::string>& 
     state.seatNpc=npc;state.seatCorpse=corpse;context.subject=npc;
     for(const float x:{-35.f,35.f}) {
       auto matrix=Matrix4x4::mkIdentity();matrix.translate(stand+Vec3(x,25,35));
-      auto* item=w.addItemDyn(w.script().findSymbolIndex("ItPo_Health_01"),matrix,size_t(-1));
+      auto* item=w.addItemDyn(w.rules().findSymbolIndex("ItPo_Health_01"),matrix,size_t(-1));
       if(!item) {arenaAbort("sitting fixture dropped item unavailable");return true;}
       state.seatItems.push_back(item);
       }
@@ -171,7 +171,7 @@ bool livingCommand(const LivingContext& context,const std::vector<std::string>& 
     if(mob!=nullptr) {
       // the player is let on a mob only at its point and with its item (a scoop, a flask)
       if(!mob->useItem().empty()) {
-        const size_t item=w.script().findSymbolIndex(mob->useItem());
+        const size_t item=w.rules().findSymbolIndex(mob->useItem());
         if(item!=size_t(-1) && pl.itemCount(item)==0) pl.addItem(item,1);
         }
       pl.setPosition(mob->nearestPoint(pl));pl.updateTransform();
@@ -204,7 +204,7 @@ bool livingCommand(const LivingContext& context,const std::vector<std::string>& 
   else if(c=="living" && a.size()==2 && a[1]=="setup") {
     if(!chooseRagdollArena(w,pl)) {arenaAbort("living fixture needs an empty supported arena");return true;}
     exec("clear 2500",w,pl,ctrl);
-    const auto symbol=w.script().findSymbolIndex("BDT_1013_BANDIT_L");
+    const auto symbol=w.rules().findSymbolIndex("BDT_1013_BANDIT_L");
     for(size_t i=0;i<10;++i) {
       auto* npc=w.addNpc(symbol,context.ragdollArenaPlaces[i+5]);
       if(!npc) {arenaAbort("living ten-NPC insertion failed");return true;}

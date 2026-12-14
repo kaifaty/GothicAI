@@ -9,7 +9,7 @@
 #include <stdexcept>
 
 #include "game/damagecalculator.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "settings.h"
 #include "graphics/mesh/animation.h"
@@ -109,13 +109,13 @@ void healingCommand(Healing& state,const std::vector<std::string>& a,World& worl
   auto& test=state.test;
   if((a.size()==4 || a.size()==5) && a[1]=="begin") {
     exec("disarm",world,player,ctrl);
-    const auto item=world.script().findSymbolIndex(a[3]);
+    const auto item=world.rules().findSymbolIndex(a[3]);
     if(item==size_t(-1))throw std::runtime_error("healing fixture item is absent");
     // Start every case with ample room for healing and a real strike safely above one-third HP.
     player.handle().attribute[ATR_HITPOINTSMAX]=1000;
     const int hp=a.size()==5 ? std::stoi(a[4]) : 700;
     player.handle().attribute[ATR_HITPOINTS]=hp;
-    player.handle().flags=daedalus::NpcFlag(uint32_t(player.handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+    player.handle().flags=NpcFlag(uint32_t(player.handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
     const auto count=player.inventory().itemCount(item);
     if(count)player.delItem(item,uint32_t(count));
     test={};test.label=a[2];test.item=item;test.hp=hp;test.start=world.tickCount();
@@ -171,7 +171,7 @@ void healingCommand(Healing& state,const std::vector<std::string>& a,World& worl
     auto& npc=*meleeShadowActors[2];
     npc.clearAiQueue();npc.clearState(true);npc.clearGoTo();npc.stopWalking();npc.closeWeapon(true);npc.stopAnim("");
     npc.setExternalControl(true);
-    const auto sword=world.script().findSymbolIndex("ITMW_1H_COMMON_01");
+    const auto sword=world.rules().findSymbolIndex("ITMW_1H_COMMON_01");
     if(sword==size_t(-1))throw std::runtime_error("healing NPC sword is absent");
     npc.setToFightMode(sword);npc.setWalkMode(WalkBit::WM_Walk);npc.setAnim(Npc::Anim::Idle);
     npc.handle().attribute[ATR_HITPOINTSMAX]=1000;npc.handle().attribute[ATR_HITPOINTS]=700;
@@ -210,7 +210,7 @@ void healingCommand(Healing& state,const std::vector<std::string>& a,World& worl
     player.setAnim(Npc::Anim::Idle);
     }
   else if(a.size()==2 && a[1]=="second") {
-    test.secondItem=world.script().findSymbolIndex("ITFO_APPLE");
+    test.secondItem=world.rules().findSymbolIndex("ITFO_APPLE");
     if(test.secondItem==size_t(-1))throw std::runtime_error("healing second item is absent");
     const auto count=player.itemCount(test.secondItem);
     if(count)player.delItem(test.secondItem,uint32_t(count));
@@ -260,7 +260,7 @@ void healingCommand(Healing& state,const std::vector<std::string>& a,World& worl
     }
   else if(a.size()==2 && a[1]=="arrow") {
     auto* attacker=findNpc(world,player,"BDT_1013_BANDIT_L");
-    const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+    const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
     if(!attacker || symbol==size_t(-1))throw std::runtime_error("healing arrow fixture is absent");
     const auto side=Vec3(-facing(player).z,0,facing(player).x);
     Vec3 from,to;bool found=false;

@@ -50,6 +50,7 @@ class RpgCombatFsmRuntime final {
       std::function<void(std::string_view, Npc&, Npc*)>            playEffect;
       std::function<void(Npc&, std::string_view)>                  logActorSlot;
       std::function<void(Npc&)>                                    startTalk;
+      std::function<void(Npc&, bool)>                              settleInventory;
       RpgProgression::LevelUpFn                                    levelUpFn;
       };
 

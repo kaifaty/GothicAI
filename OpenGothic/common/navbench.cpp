@@ -1,6 +1,6 @@
 #include "navbench.h"
 #include "game/navigationeyeworld.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "navtransitions.h"
 #include "physics/navmesh.h"
 #include "world/world.h"
@@ -67,7 +67,7 @@ std::ofstream file(const std::string& output,const char* name) {
   return out;
 }
 Npc& actor(World& w,std::string_view symbol) {
-  auto* n=w.findNpcByInstance(w.script().findSymbolIndex(symbol));
+  auto* n=w.findNpcByInstance(w.rules().findSymbolIndex(symbol));
   if(n==nullptr) throw std::runtime_error("navmesh: missing NPC "+std::string(symbol));
   return *n;
 }
@@ -204,7 +204,7 @@ void NavBench::command(const std::vector<std::string>& a,World& w,Npc& pl,const 
     const double extraction=std::chrono::duration<double>(std::chrono::steady_clock::now()-before).count();
     auto& human=actor(w,"BAU_954_MALETH");
     const auto capsule=human.navigationCapsule();
-    const auto& guild=w.script().guildVal();const auto g=human.guild();
+    const auto& guild=w.rules().guildVal();const auto g=human.guild();
     NavMesh::Params p;p.radius=capsule.x*.01f;p.height=human.navigationClearance()*.01f;
     capsuleHeight=capsule.y*.01f;capsuleCenter=p.height-capsuleHeight*.5f;
     p.climb=float(guild.step_height[g])*.01f;if(p.climb<=0) p.climb=.5f;

@@ -435,9 +435,9 @@ void exportRules(const ExportContext& ctx) {
   rules.AddMember("view_time_per_char", scriptInt(ctx.script, "VIEW_TIME_PER_CHAR", 550),   a);
   rules.AddMember("whirlwind_duration", scriptInt(ctx.script, "SPL_TIME_WHIRLWIND", 10000), a);
   addIntArray(rules, "story_npc_types", {
-    scriptInt(ctx.script, "NPCTYPE_MAIN",   0),
-    scriptInt(ctx.script, "NPCTYPE_FRIEND", 2),
-    scriptInt(ctx.script, "NPCTYPE_OCMAIN", 3),
+    scriptInt(ctx.script, "NPCTYPE_MAIN",    1),
+    scriptInt(ctx.script, "NPCTYPE_OCMAIN",  4),
+    scriptInt(ctx.script, "NPCTYPE_BL_MAIN", 7),
     }, a);
   {
     Json ps(rapidjson::kObjectType);

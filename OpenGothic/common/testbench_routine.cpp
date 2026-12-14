@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "settings.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -115,7 +115,7 @@ void questFields(World& world, Npc& npc, bool csv) {
 bool routineReturnRestore(World& world,Routine::RoutineReturnCase& c) {
   const auto context=routineContext();
   auto& benchState=context.routine;
-  if(!c.npc || world.npcId(c.npc)==uint32_t(-1) || c.npc->instanceSymbol()!=world.script().findSymbolIndex(c.symbol)) {
+  if(!c.npc || world.npcId(c.npc)==uint32_t(-1) || c.npc->instanceSymbol()!=world.rules().findSymbolIndex(c.symbol)) {
     arenaAbort("routine-return fixture actor is no longer active in the world");return false;
     }
   auto& npc=*c.npc;
@@ -452,7 +452,7 @@ bool routineCommand(const RoutineContext& context,const std::vector<std::string>
     if(!chooseQuestSite(w,water,site)) { arenaAbort("no supported dry quest-guard hazard site");return true; }
     Settings::setI("GAME","ragdoll_quest_guard",enabled);
     auto& flags=npc->handle().flags;
-    flags=daedalus::NpcFlag(uint32_t(flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+    flags=NpcFlag(uint32_t(flags)&~uint32_t(NpcFlag::IMMORTAL));
     npc->setAttitude(ATT_NEUTRAL);
     if(npc!=&pl && npc->isHuman()) {
       npc->handle().attribute[ATR_HITPOINTSMAX]=100;
@@ -460,7 +460,7 @@ bool routineCommand(const RoutineContext& context,const std::vector<std::string>
       for(auto& protection:npc->handle().protection) protection=0;
       }
     pl.closeWeapon(true);pl.handle().attribute[ATR_STRENGTH]=1000;
-    pl.handle().damage_type=1<<size_t(daedalus::DamageType::BLUNT);
+    pl.handle().damage_type=1<<size_t(DamageType::BLUNT);
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);npc->setPosition(site.dry);npc->setDirection(site.direction);npc->updateTransform();
     auto hero=site.dry-site.direction*300;
     if(const auto floor=w.physic()->landRay(hero+Vec3(0,300,0),1500);floor.hasCol) hero.y=floor.v.y;

@@ -4,7 +4,7 @@
 #include <cmath>
 #include <span>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "settings.h"
 #include "world/aiqueue.h"
 #include "world/bullet.h"
@@ -64,7 +64,7 @@ bool physicsTracesDebug(const PhysicsTracesContext& context,World& world,Npc& pl
     table->origin.project(context.traceCenter);
     if(command=="setup" && !world.physic()->setMovableVobTransform(context.traceTable,context.traceOrigin))
       return fail("trace table baseline restoration failed");
-    world.script().skipImportantInfos(*context.traceHost,player);
+    world.rules().skipImportantInfos(*context.traceHost,player);
     player.handle().attribute[ATR_HITPOINTS]=100000;player.handle().attribute[ATR_HITPOINTSMAX]=100000;
     bool wallFound=false;
     const auto from=context.traceCenter+Vec3(0,120,0);
@@ -101,7 +101,7 @@ bool physicsTracesDebug(const PhysicsTracesContext& context,World& world,Npc& pl
       return fail("native trace table transform failed");
     }
   else if(command=="arrow" || command=="arrows") {
-    const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+    const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
     if(symbol==size_t(-1))return fail("native trace arrow instance missing");
     Item arrow(world,symbol,Item::T_Inventory);
     const unsigned count=command=="arrow"?1:7;

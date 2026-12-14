@@ -641,10 +641,10 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
               applyIntField(f->binding, f->index, f->value.integer);
             } else if(const auto* call = std::get_if<NpcDefinitions::Call>(&step)) {
             const bool isTargetSelf =
-                !call->args.empty() &&
-                (call->args[0].kind == NpcDefinitions::Value::Kind::Self ||
-                 (call->args[0].kind == NpcDefinitions::Value::Kind::Symbol &&
-                  upperAscii(call->args[0].text) == symUpper));
+                call->args.empty() ||
+                call->args[0].kind == NpcDefinitions::Value::Kind::Self ||
+                (call->args[0].kind == NpcDefinitions::Value::Kind::Symbol &&
+                 upperAscii(call->args[0].text) == symUpper);
             if(!isTargetSelf)
               continue;
             if(call->function == "B_CREATEAMBIENTINV") {

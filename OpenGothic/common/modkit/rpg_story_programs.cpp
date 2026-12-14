@@ -271,6 +271,8 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
     bool hasVariable(std::string_view name, bool instanceOnly) const override {
       if(name == "$INSTANCE_HELP")
         return true;
+      if(!instanceOnly && (upperAscii(name) == "MIS_BENNET_BRINGORE" || upperAscii(name) == "BENNET_TEACHSMITH"))
+        return true;
       if(const auto* slot = owner.state.find(name))
         return !instanceOnly || std::holds_alternative<ScriptVars::Object>(*slot);
       if(!instanceOnly) {
@@ -328,6 +330,13 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
       try {
         if(slot.index == 0 && slot.name == "$INSTANCE_HELP")
           return NativeValue::instance(0);
+        if(slot.index == 0 && slot.kind != NativeSlot::Instance) {
+          const std::string up = upperAscii(slot.name);
+          if(up == "MIS_BENNET_BRINGORE")
+            return NativeValue::integer(owner.bennetOreMission);
+          if(up == "BENNET_TEACHSMITH")
+            return NativeValue::integer(owner.bennetOreTeaching);
+          }
         if(const auto* st = owner.state.find(slot.name)) {
           if(const auto* object = std::get_if<ScriptVars::Object>(st)) {
             if(slot.index != 0)
@@ -385,6 +394,17 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
             *actor = std::move(record);
             return true;
             }
+          }
+        }
+      if(slot.kind == NativeSlot::Variable && slot.index == 0 && value.type == NativeValue::Int) {
+        const std::string up = upperAscii(slot.name);
+        if(up == "MIS_BENNET_BRINGORE") {
+          owner.bennetOreMission = value.i;
+          return true;
+          }
+        if(up == "BENNET_TEACHSMITH") {
+          owner.bennetOreTeaching = value.i;
+          return true;
           }
         }
       if(auto* st = owner.state.find(slot.name)) {
@@ -669,17 +689,23 @@ bool RpgStoryProgramRunner::initFromBase(const std::filesystem::path& baseDir,
 
     auto programCatalog = StockStoryPrograms::read(baseDir, sha);
     std::vector<std::shared_ptr<DialogInstance>> loadedDialogs;
+    const auto* reg = rules.contentRegistry();
+    const bool  hasUiPatch = reg != nullptr && std::any_of(
+      reg->patchHistory().begin(), reg->patchHistory().end(),
+      [](const auto& r) { return r.domain == "strings"; });
     if(const auto rows = DialogInfoData::load(baseDir, sha)) {
-      const RulesDef& rulesDef = rules.contentRegistry() != nullptr ? rules.contentRegistry()->rules() : RulesDef{};
+      const RulesDef& rulesDef = reg != nullptr ? reg->rules() : RulesDef{};
       static constexpr std::array<int32_t DialogInstance::*, DialogInfoData::memberNames.size()> kMembers = {
         &DialogInstance::npc, &DialogInstance::nr, &DialogInstance::important,
         &DialogInstance::condition, &DialogInstance::information, nullptr,
         &DialogInstance::trade, &DialogInstance::permanent
         };
-      const std::string_view costText =
+      const std::string_view stockCostText =
         programCatalog.strings.contains("PRINT_KOSTEN") ? std::string_view(programCatalog.strings.at("PRINT_KOSTEN")) : " (";
-      const std::string_view lpText =
+      const std::string_view stockLpText =
         programCatalog.strings.contains("PRINT_LP") ? std::string_view(programCatalog.strings.at("PRINT_LP")) : " LP)";
+      const std::string_view costText = hasUiPatch ? rules.stringSymbol("PRINT_KOSTEN") : stockCostText;
+      const std::string_view lpText   = hasUiPatch ? rules.stringSymbol("PRINT_LP") : stockLpText;
 
       loadedDialogs.reserve(nativeCatalog.identities.dialogs.size());
       for(const auto& identity : nativeCatalog.identities.dialogs) {
@@ -762,10 +788,16 @@ void RpgStoryProgramRunner::initFromCatalog(StockStoryPrograms::Catalog programC
   state.declareArchetypes(catalog.identities.dialogs);
   own.useNativeCatalog(catalog);
   dialogsInfo      = std::move(dialogs);
+  baselineDialogs.clear();
+  for(const auto& info : dialogsInfo) {
+    if(info)
+      baselineDialogs.emplace(info->symbol_index(), *info);
+    }
   ambientSelectors = std::move(ambient);
   indexDialogs();
   syncAmbientFromRegistry();
   loaded = true;
+  syncRegistryPatches();
   }
 
 // ---------------------------------------------------------------------------
@@ -891,6 +923,9 @@ std::optional<StorySymbolKind> RpgStoryProgramRunner::symbolKind(std::string_vie
   }
 
 bool RpgStoryProgramRunner::slotWritable(std::string_view name) const {
+  const std::string up = upperAscii(name);
+  if(up == "MIS_BENNET_BRINGORE" || up == "BENNET_TEACHSMITH")
+    return true;
   return state.find(name) != nullptr && nativeStoryIdentity(catalog, name).first == nullptr;
   }
 
@@ -988,14 +1023,34 @@ Npc* RpgStoryProgramRunner::directorNpc(std::string_view name) {
   }
 
 std::optional<int32_t> RpgStoryProgramRunner::globalInt(std::string_view name) const {
+  const std::string up = upperAscii(name);
+  if(up == "MIS_BENNET_BRINGORE")
+    return bennetOreMission;
+  if(up == "BENNET_TEACHSMITH")
+    return bennetOreTeaching;
+  if(const auto v = own.intValue(name))
+    return v;
   if(const auto* slot = state.find(name)) {
     if(const auto* arr = std::get_if<ScriptVars::Array<int32_t>>(slot); arr != nullptr && !arr->values.empty())
       return arr->values.front();
     }
+  if(const auto c = intConstant(name))
+    return c;
   return std::nullopt;
   }
 
 bool RpgStoryProgramRunner::setGlobalInt(std::string_view name, int32_t value) {
+  const std::string up = upperAscii(name);
+  if(up == "MIS_BENNET_BRINGORE") {
+    bennetOreMission = value;
+    return true;
+    }
+  if(up == "BENNET_TEACHSMITH") {
+    bennetOreTeaching = value;
+    return true;
+    }
+  if(own.setInt(name, value))
+    return true;
   if(auto* slot = state.find(name)) {
     if(auto* arr = std::get_if<ScriptVars::Array<int32_t>>(slot); arr != nullptr && !arr->values.empty()) {
       arr->values.front() = value;
@@ -1207,6 +1262,8 @@ std::vector<DlgChoice> RpgStoryProgramRunner::collectStockDialogChoices(
     if(!infoPtr)
       continue;
     DialogInstance& info = *infoPtr;
+    if(disabledDialogInfoIds.contains(info.symbol_index()))
+      continue;
     if(info.npc != int32_t(npcSym))
       continue;
     if((info.important != 0) != important)
@@ -1866,6 +1923,379 @@ void RpgStoryProgramRunner::resetVarPointers() {
         (*object)->instance_type() == &typeid(ItemInstance)))
       object->reset();
     }
+  }
+
+void RpgStoryProgramRunner::syncRegistryPatches() {
+  if(!loaded)
+    return;
+  const auto* reg = rules.contentRegistry();
+
+  // Restore baseline stock dialogs before re-applying active patches.
+  for(const auto& info : dialogsInfo) {
+    if(!info)
+      continue;
+    if(auto it = baselineDialogs.find(info->symbol_index()); it != baselineDialogs.end())
+      *info = it->second;
+    }
+  disabledDialogInfoIds.clear();
+
+  // Clear previously registered dynamic trade & progression overrides.
+  for(const auto& [upperFn, tradeId] : patchedTradeFns) {
+    (void)tradeId;
+    nativeExternals.erase(storygraph::nativeOperationName(upperFn));
+    }
+  patchedTradeFns.clear();
+  relocatedTradeIds.clear();
+  hasModAddedTrades = false;
+  lastAppliedPatchedTrade = {};
+  nativeExternals.erase(storygraph::nativeOperationName("B_GETLEARNCOSTATTRIBUTE"));
+  nativeExternals.erase(storygraph::nativeOperationName("B_GETLEARNCOSTTALENT"));
+
+  if(reg == nullptr)
+    return;
+
+  auto toUpperSuffix = [](std::string_view canonicalId) {
+    const size_t colon = canonicalId.find(':');
+    const std::string_view suffix = (colon != std::string_view::npos) ? canonicalId.substr(colon + 1) : canonicalId;
+    return upperAscii(suffix);
+    };
+
+  // 1. Progression overrides (B_GETLEARNCOSTATTRIBUTE / B_GETLEARNCOSTTALENT).
+  if(reg->rulesProgressionPatched()) {
+    using ActorPtr = std::shared_ptr<NpcInstance>;
+    nativeExternals.insert_or_assign(
+      storygraph::nativeOperationName("B_GETLEARNCOSTATTRIBUTE"),
+      storygraph::makeNativeInternal(std::function<int32_t(ActorPtr, int32_t)>{
+        [this](ActorPtr oth, int32_t attribut) -> int32_t {
+          if(auto* slot = storyOwnedInstance("B_GETLEARNCOSTATTRIBUTE.OTH"))
+            *slot = oth;
+          setGlobalInt("B_GETLEARNCOSTATTRIBUTE.ATTRIBUT", attribut);
+          int32_t cost = 0;
+          const auto* r = rules.contentRegistry();
+          if(oth != nullptr && r != nullptr) {
+            std::string_view attrKey;
+            int32_t trainedVal = 0;
+            switch(attribut) {
+              case ATR_STRENGTH:  attrKey = "str";      trainedVal = oth->aivar[81]; break;
+              case ATR_DEXTERITY: attrKey = "dex";      trainedVal = oth->aivar[82]; break;
+              case ATR_MANAMAX:   attrKey = "mana_max"; trainedVal = oth->aivar[83]; break;
+              default: break;
+              }
+            if(!attrKey.empty())
+              cost = RpgProgression::attributeLearnCost(r->rules(), attrKey, trainedVal);
+            }
+          setGlobalInt("B_GETLEARNCOSTATTRIBUTE.KOSTEN", cost);
+          return cost;
+          }
+        }));
+    nativeExternals.insert_or_assign(
+      storygraph::nativeOperationName("B_GETLEARNCOSTTALENT"),
+      storygraph::makeNativeInternal(std::function<int32_t(ActorPtr, int32_t, int32_t)>{
+        [this](ActorPtr oth, int32_t talent, int32_t skill) -> int32_t {
+          if(auto* slot = storyOwnedInstance("B_GETLEARNCOSTTALENT.OTH"))
+            *slot = oth;
+          setGlobalInt("B_GETLEARNCOSTTALENT.TALENT", talent);
+          setGlobalInt("B_GETLEARNCOSTTALENT.SKILL", skill);
+          int32_t trainedPercent = 0;
+          if(oth != nullptr) {
+            switch(talent) {
+              case TALENT_1H:       trainedPercent = oth->aivar[84]; break;
+              case TALENT_2H:       trainedPercent = oth->aivar[85]; break;
+              case TALENT_BOW:      trainedPercent = oth->aivar[86]; break;
+              case TALENT_CROSSBOW: trainedPercent = oth->aivar[87]; break;
+              default: break;
+              }
+            }
+          const RulesDef& rdef = rules.contentRegistry() != nullptr ? rules.contentRegistry()->rules() : RulesDef{};
+          const int32_t cost = RpgProgression::talentLearnCost(rdef, talent, skill, trainedPercent);
+          setGlobalInt("B_GETLEARNCOSTTALENT.KOSTEN", cost);
+          return cost;
+          }
+        }));
+    }
+
+  // 2. Patched / removed / relocated dialogs & trades from patchHistory().
+  std::unordered_map<std::string, std::unordered_set<std::string>> patchedDialogFields;
+  std::unordered_set<std::string> removedDialogIds;
+  std::unordered_set<std::string> patchedTradeIds;
+  std::unordered_set<std::string> removedTradeIds;
+
+  for(const auto& rec : reg->patchHistory()) {
+    if(rec.domain == "dialogs") {
+      if(rec.op == "remove")
+        removedDialogIds.insert(rec.targetId);
+      else
+        patchedDialogFields[rec.targetId].insert(rec.field);
+      } else if(rec.domain == "trades") {
+      if(rec.op == "remove") {
+        removedTradeIds.insert(rec.targetId);
+        } else {
+        patchedTradeIds.insert(rec.targetId);
+        if(rec.field.empty() || rec.field == "trader_id")
+          relocatedTradeIds.insert(rec.targetId);
+        }
+      }
+    }
+
+  for(const auto& id : removedDialogIds) {
+    if(const auto* ident = NativeBaseCatalog::findIdentity(catalog.identities.dialogs, toUpperSuffix(id)))
+      disabledDialogInfoIds.insert(ident->id);
+    }
+  for(const auto& [id, dlg] : reg->dialogs()) {
+    if(!dlg.disabled)
+      continue;
+    if(const auto* ident = NativeBaseCatalog::findIdentity(catalog.identities.dialogs, toUpperSuffix(id)))
+      disabledDialogInfoIds.insert(ident->id);
+    }
+  for(const auto& [id, fields] : patchedDialogFields) {
+    const auto* dlg = reg->findDialog(id);
+    if(dlg == nullptr)
+      continue;
+    const auto* ident = NativeBaseCatalog::findIdentity(catalog.identities.dialogs, toUpperSuffix(id));
+    if(ident == nullptr)
+      continue;
+    if(dlg->disabled) {
+      disabledDialogInfoIds.insert(ident->id);
+      continue;
+      }
+    if(auto* info = findInfo(ident->id)) {
+      const bool allFields = fields.contains("");
+      if(allFields || fields.contains("title") || fields.contains("description"))
+        info->description = dlg->title;
+      if(allFields || fields.contains("nr"))
+        info->nr = dlg->nr;
+      if(allFields || fields.contains("important"))
+        info->important = dlg->important ? 1 : 0;
+      if(allFields || fields.contains("permanent"))
+        info->permanent = dlg->permanent ? 1 : 0;
+      if(allFields || fields.contains("trade"))
+        info->trade = dlg->trade ? 1 : 0;
+      if((allFields || fields.contains("npc")) && !dlg->npc.empty()) {
+        if(const auto npcRtId = rules.findNpcInstance(dlg->npc))
+          info->npc = int32_t(*npcRtId);
+        }
+      }
+    }
+
+  // 3. Patched / removed / relocated / mod-added trades.
+  for(const auto& [id, trade] : reg->trades()) {
+    const bool modAdded = (trade.ownerMod != "base_gothic" && trade.ownerMod != "gothic");
+    if(modAdded)
+      hasModAddedTrades = true;
+    if(!patchedTradeIds.contains(id) && !modAdded)
+      continue;
+    std::string upperFn = !trade.functionName.empty() ? upperAscii(trade.functionName) : toUpperSuffix(id);
+    if(!upperFn.empty())
+      patchedTradeFns[upperFn] = id;
+    }
+  for(const auto& id : removedTradeIds) {
+    const std::string upperFn = toUpperSuffix(id);
+    if(!upperFn.empty())
+      patchedTradeFns[upperFn] = std::string{};
+    }
+  if(!relocatedTradeIds.empty())
+    hasModAddedTrades = true;
+
+  using ActorPtr = std::shared_ptr<NpcInstance>;
+  for(const auto& [upperFn, tradeId] : patchedTradeFns) {
+    (void)tradeId;
+    nativeExternals.insert_or_assign(
+      storygraph::nativeOperationName(upperFn),
+      storygraph::makeNativeInternal(std::function<void(ActorPtr)>{
+        [this, upperFn](const ActorPtr& actor) {
+          applyPatchedTradesForTrader(actor, upperFn);
+          }
+        }));
+    }
+  }
+
+bool RpgStoryProgramRunner::applyPatchedTrade(const std::shared_ptr<RecordInstance>& actor, const TradeDef& tradeDef) {
+  auto* npc = resolveNpc(actor);
+  const auto* reg = rules.contentRegistry();
+  if(npc == nullptr || reg == nullptr || tradeDef.disabled)
+    return true;
+
+  const int32_t chapter = globalInt("KAPITEL").value_or(1);
+  const int32_t yes     = intConstant("TRUE").value_or(1);
+  const int32_t no      = intConstant("FALSE").value_or(0);
+  auto* wrld = activeWorld();
+  Npc*  hero = wrld != nullptr ? wrld->player() : nullptr;
+
+  auto grantList = [&](const std::vector<TradeGrantDef>& grants) {
+    for(const auto& g : grants) {
+      if(g.amount == 0)
+        continue;
+      if(!g.itemSymbol.empty()) {
+        const std::string upperSym = upperAscii(g.itemSymbol);
+        if(const auto symVal = globalInt(upperSym)) {
+          if(*symVal > 0 && !rules.isItemDisabledOrRemoved(uint32_t(*symVal)))
+            npc->addItem(uint32_t(*symVal), g.amount);
+          continue;
+          }
+        if(const size_t idx = rules.findSymbolIndex(upperSym);
+           idx != size_t(-1) && idx > 0 && !rules.isItemDisabledOrRemoved(uint32_t(idx)))
+          npc->addItem(idx, g.amount);
+        continue;
+        }
+      const auto* arch = reg->findItem(g.itemId);
+      if(arch == nullptr || arch->disabled || rules.isItemDisabledOrRemoved(arch->runtimeId))
+        continue;
+      npc->addItem(arch->runtimeId, g.amount);
+      }
+    };
+
+  auto* store = rules.modStateStore();
+  for(const auto& batch : tradeDef.batches) {
+    if(batch.minimumChapter.has_value() && chapter < *batch.minimumChapter)
+      continue;
+    if(batch.requiresOldWorld && globalInt("ENTEROW_KAPITEL2").value_or(no) != yes)
+      continue;
+
+    std::string upperBatchId;
+    bool usesRuntimeLatch = false;
+    if(batch.once && !batch.id.empty()) {
+      upperBatchId = upperAscii(batch.id);
+      if(const auto val = globalInt(upperBatchId)) {
+        usesRuntimeLatch = true;
+        if(*val != no)
+          continue;
+        } else if(store != nullptr &&
+                  store->hasOnceKey(tradeDef.ownerMod, "trade_batch:" + tradeDef.id + ":" + batch.id)) {
+        continue;
+        }
+      }
+
+    grantList(batch.grants);
+    if(!batch.bonusCondition.empty()) {
+      bool bonusMet = false;
+      if(batch.bonusCondition == "hero_guild") {
+        const int32_t gilMil = intConstant("GIL_MIL").value_or(2);
+        const int32_t gilPal = intConstant("GIL_PAL").value_or(1);
+        bonusMet = (hero != nullptr && (int32_t(hero->guild()) == gilMil || int32_t(hero->guild()) == gilPal));
+        } else if(batch.bonusCondition == "secret_sign") {
+        bonusMet = (globalInt("KNOWS_SECRETSIGN").value_or(no) == yes);
+        }
+      if(bonusMet)
+        grantList(batch.bonusGrants);
+      }
+    grantList(batch.followingGrants);
+
+    if(batch.once && !batch.id.empty()) {
+      if(usesRuntimeLatch)
+        setGlobalInt(upperBatchId, yes);
+      else if(store != nullptr)
+        store->markOnceKey(tradeDef.ownerMod, "trade_batch:" + tradeDef.id + ":" + batch.id);
+      }
+    }
+  return true;
+  }
+
+bool RpgStoryProgramRunner::applyPatchedTradesForTrader(const std::shared_ptr<RecordInstance>& actor,
+                                                        std::string_view functionName) {
+  const std::string upper = upperAscii(functionName);
+  const auto it = patchedTradeFns.find(upper);
+  if(it == patchedTradeFns.end())
+    return false;
+  if(it->second.empty())
+    return true; // removed stock trade
+  const auto* reg = rules.contentRegistry();
+  if(reg == nullptr)
+    return true;
+  if(const auto* def = reg->findTrade(it->second)) {
+    if(relocatedTradeIds.contains(def->id) && !def->traderId.empty()) {
+      const auto targetNpcId = rules.findNpcInstance(def->traderId);
+      if(!targetNpcId || actor == nullptr || *targetNpcId != size_t(actor->symbol_index()))
+        return true;
+      }
+    const bool ok = applyPatchedTrade(actor, *def);
+    if(ok && actor != nullptr)
+      lastAppliedPatchedTrade = {actor.get(), def->id};
+    return ok;
+    }
+  return true;
+  }
+
+bool RpgStoryProgramRunner::applyModAddedTrades(const std::shared_ptr<RecordInstance>& actor) {
+  const auto* reg = rules.contentRegistry();
+  if(actor == nullptr || reg == nullptr || !hasModAddedTrades)
+    return false;
+  const uint32_t symId = actor->symbol_index();
+  std::string lookupKey;
+  if(const auto* npcArch = reg->findNpcByRuntimeId(symId)) {
+    lookupKey = npcArch->id;
+    } else {
+    const std::string_view symName = symbolName(symId);
+    if(symName.empty())
+      return false;
+    lookupKey = "base_gothic:" + lowerAscii(symName);
+    }
+  bool applied = false;
+  for(const auto* td : reg->tradesForTrader(lookupKey)) {
+    if(td == nullptr)
+      continue;
+    const bool isStock = (td->ownerMod == "base_gothic" || td->ownerMod == "gothic");
+    if(isStock && !relocatedTradeIds.contains(td->id))
+      continue;
+    if(lastAppliedPatchedTrade.first == actor.get() && lastAppliedPatchedTrade.second == td->id) {
+      lastAppliedPatchedTrade = {};
+      continue;
+      }
+    applied |= applyPatchedTrade(actor, *td);
+    }
+  return applied;
+  }
+
+void RpgStoryProgramRunner::giveDeathTrophies(Npc& npc) {
+  const auto* reg = rules.contentRegistry();
+  if(reg == nullptr)
+    return;
+  const int32_t yes = intConstant("TRUE").value_or(1);
+  RpgTrophyRuntime::MatchContext tctx;
+  tctx.selfActor = &npc;
+  tctx.aivarSpeciesIdx = intConstant("AIV_MM_REAL_ID").value_or(43);
+  tctx.aivarGivenIdx   = intConstant("AIV_DEATHINVGIVEN").value_or(53);
+  tctx.intConstant = [this](std::string_view s) -> std::optional<int32_t> {
+    if(const auto c = intConstant(s))
+      return c;
+    if(const auto v = globalInt(s))
+      return v;
+    if(auto* br = rules.symbolBridge())
+      return br->getInt(s);
+    return std::nullopt;
+    };
+  tctx.symbolNpcId = [this](std::string_view s) -> std::optional<uint32_t> {
+    const size_t idx = rules.findSymbolIndex(s);
+    return idx != size_t(-1) ? std::optional<uint32_t>(uint32_t(idx)) : std::nullopt;
+    };
+  tctx.hasTalentIndex = [this, yes](size_t idx) -> bool {
+    if(const auto* slot = state.find("PLAYER_TALENT_TAKEANIMALTROPHY")) {
+      if(const auto* arr = std::get_if<ScriptVars::Array<int32_t>>(slot))
+        return idx < arr->values.size() && arr->values[idx] == yes;
+      }
+    return false;
+    };
+  std::unordered_map<size_t, int32_t> cachedRolls;
+  tctx.randomDrawRoll = [this, &npc, &cachedRolls](size_t drawIdx) -> std::optional<int32_t> {
+    if(auto it = cachedRolls.find(drawIdx); it != cachedRolls.end())
+      return it->second;
+    const int32_t roll = int32_t(rules.rand(100, &npc));
+    cachedRolls.emplace(drawIdx, roll);
+    return roll;
+    };
+  const auto randFn = [this](uint32_t max, const Npc* who) { return rules.rand(max, who); };
+  RpgTrophyRuntime::applyDeathTrophies(npc, *reg, randFn, tctx);
+  }
+
+void RpgStoryProgramRunner::settleNpcInventory(Npc& npc, Npc* other, bool death) {
+  const int32_t prevInvChapter = npc.handle().aivar[49];
+  callStoryFunction("B_GIVETRADEINV", &npc, other, {&npc});
+  if(hasModAddedTrades && !death && !rules.isDead(npc) && !rules.isUnconscious(npc) &&
+     npc.handle().aivar[49] > prevInvChapter) {
+    applyModAddedTrades(actorRecord(&npc));
+    }
+  if(death)
+    giveDeathTrophies(npc);
+  callStoryFunction("B_CLEARRUNEINV", &npc, other, {&npc});
   }
 
 } // namespace modkit

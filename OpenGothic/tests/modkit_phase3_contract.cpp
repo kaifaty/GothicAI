@@ -13,7 +13,7 @@
 //      - Full v58 save/reload preserves native `QuestLog`, mod quests, reputation, and facts.
 
 #include "commandline.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/questlog.h"
 #include "game/serialize.h"
@@ -252,20 +252,22 @@ void testLiveWorldPhase3(const char* gameDir) {
   require(rawSteelSym != size_t(-1), "ItMiSwordraw must exist");
   hero->addItem(rawSteelSym, 4);
 
-  // 1. Native GameScript::dialogChoices works at GOTHIC_AI=0 (no AI bridge attached!)
-  auto liveChoices = world->script().dialogChoices(hero->handlePtr(), harad->handlePtr(), {}, false);
-  const GameScript::DlgChoice* offerChoice = nullptr;
+  // 1. Native dialogChoices works at GOTHIC_AI=0 (no AI bridge attached!)
+  auto liveChoices = world->rules().dialogChoices(hero->handlePtr(), harad->handlePtr(), {}, false);
+  const DlgChoice* offerChoice = nullptr;
   for(const auto& ch : liveChoices) {
     if(ch.external == "modkit:forge_trial:harad_offer") {
       offerChoice = &ch;
       break;
       }
     }
-  require(offerChoice != nullptr, "GameScript::dialogChoices must expose modkit:forge_trial:harad_offer at GOTHIC_AI=0");
+  require(offerChoice != nullptr, "dialogChoices must expose modkit:forge_trial:harad_offer at GOTHIC_AI=0");
 
-  // 2. Execute mod dialog via native GameScript::exec -> syncs into native QuestLog!
-  world->script().exec(*offerChoice, *hero, *harad);
-  const auto& qlog = world->script().questLog();
+  // 2. Execute mod dialog via native dialogExec -> syncs into native QuestLog!
+  gothic.dialogExec(*offerChoice, *hero, *harad);
+  const auto* qlogPtr = world->rules().rulesQuestLog();
+  require(qlogPtr != nullptr, "native QuestLog must be available");
+  const auto& qlog = *qlogPtr;
   bool foundInNativeLog = false;
   for(size_t i = 0; i < qlog.questCount(); ++i) {
     if(qlog.quest(i).name == "Trial of Embers" && qlog.quest(i).status == QuestLog::Status::Running)
@@ -278,9 +280,9 @@ void testLiveWorldPhase3(const char* gameDir) {
   const auto cr = mh->craftRecipe(adapter, hero->entityId(), anvil->entityId(), "ember_smithing:forge_ember_blade");
   require(cr.ok, "live BSANVIL craft failed: " + cr.error);
 
-  // 4. Turn-in dialog now visible on Harad -> execute via GameScript::exec
-  liveChoices = world->script().dialogChoices(hero->handlePtr(), harad->handlePtr(), {}, false);
-  const GameScript::DlgChoice* turninChoice = nullptr;
+  // 4. Turn-in dialog now visible on Harad -> execute via dialogExec
+  liveChoices = world->rules().dialogChoices(hero->handlePtr(), harad->handlePtr(), {}, false);
+  const DlgChoice* turninChoice = nullptr;
   for(const auto& ch : liveChoices) {
     if(ch.external == "modkit:forge_trial:harad_turnin") {
       turninChoice = &ch;
@@ -288,7 +290,7 @@ void testLiveWorldPhase3(const char* gameDir) {
       }
     }
   require(turninChoice != nullptr, "modkit:forge_trial:harad_turnin must appear after crafting Ember Blade");
-  world->script().exec(*turninChoice, *hero, *harad);
+  gothic.dialogExec(*turninChoice, *hero, *harad);
 
   bool completedInNativeLog = false;
   for(size_t i = 0; i < qlog.questCount(); ++i) {

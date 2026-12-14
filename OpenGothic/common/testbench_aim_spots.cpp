@@ -4,7 +4,7 @@
 #include <cmath>
 #include <map>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -63,7 +63,7 @@ bool aimSpotsCommand(bool& hasPrev,const std::string& line,const std::vector<std
     const Vec3  d    = tg-head;
     const float h    = std::sqrt(d.x*d.x+d.z*d.z);
     auto        r    = w.physic()->ray(head,tg);
-    const auto& fr = w.script().focusRange();
+    const auto& fr = w.rules().focusRange();
     char buf[800];
     std::snprintf(buf,sizeof(buf),"cansee %s: head %d, over the edge %d; dist %.0f, down %.0f deg; the ray from the head hits at %.0f cm of %.0f; bow focus %.0f..%.0f",
                   symName(w,n).c_str(),int(!r.hasCol),int(pl.canSeeNpcOverEdge(*n)),double(d.length()),

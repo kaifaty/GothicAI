@@ -1185,6 +1185,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         for(rapidjson::SizeType i = 0; i < arr.Size() && i < ItemRecord::state_count; ++i) {
           if(arr[i].IsInt())
             def.record.on_state[i] = arr[i].GetInt();
+          else if(arr[i].IsString())
+            def.onStateNames[i].assign(arr[i].GetString(), arr[i].GetStringLength());
           }
         }
       if(auto it = itVal.FindMember("damage"); it != itVal.MemberEnd() && it->value.IsObject()) {
@@ -1312,6 +1314,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           insIt->second.defaultProps = std::move(def.defaultProps);
           insIt->second.aiTags       = std::move(def.aiTags);
           insIt->second.effects      = std::move(def.effects);
+          insIt->second.onStateNames = std::move(def.onStateNames);
           insIt->second.disabled     = def.disabled;
           }
         } else if(!registerItem(std::move(def), error)) {

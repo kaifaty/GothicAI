@@ -24,7 +24,7 @@
 #include "commandline.h"
 #include "gamemusic.h"
 #include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"

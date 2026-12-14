@@ -10,7 +10,7 @@
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
 #include "game/damagecalculator.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/herodeed.h"
 #include "gothic.h"
 #include "settings.h"
@@ -73,10 +73,10 @@ void bodyImpactClear(BodyImpact& state,const BodyImpactContext& context,World& w
   }
 
 Npc* bodyImpactActor(World& world,std::string_view symbol,const Vec3& position) {
-  auto* npc=world.addNpc(world.script().findSymbolIndex(symbol),position);
+  auto* npc=world.addNpc(world.rules().findSymbolIndex(symbol),position);
   if(!npc) {arenaAbort("body impact actor insertion failed");return nullptr;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);npc->clearGoTo();npc->clearSpeed();
-  npc->handle().flags=daedalus::NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+  npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
   npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
   npc->setDirection(Vec3(0,0,-1));npc->updateTransform();
   return npc;
@@ -130,7 +130,7 @@ void bodyImpactSetup(BodyImpact& state,const BodyImpactContext& context,World& w
     // Enable NPC deed capture in both controls, so lethal proves that the
     // nonlethal case's empty murder count is meaningful.
     state.culprit->setServerDeed("murder",&npc);
-    state.weapon=world.script().findSymbolIndex("ITMW_1H_MACE_L_01");
+    state.weapon=world.rules().findSymbolIndex("ITMW_1H_MACE_L_01");
     npc.setToFightMode(state.weapon);
     if(!npc.currentMeleeWeapon() || npc.currentMeleeWeapon()->clsId()!=state.weapon) {
       arenaAbort("body impact paired victim has no drawn weapon");return;
@@ -152,8 +152,8 @@ void bodyImpactSetup(BodyImpact& state,const BodyImpactContext& context,World& w
   context.subject=state.npc;
   event("body_impact_setup","\"case\":"+jsonStr(state.mode)+",\"value\":"+ragdollNumber(value)+
     ",\"guild\":"+std::to_string(npc.guild())+",\"mass_kg\":"+ragdollNumber(npc.physicsMass())+
-    ",\"falldown_height_cm\":"+std::to_string(world.script().guildVal().falldown_height[npc.guild()])+
-    ",\"falldown_damage_per_m\":"+std::to_string(world.script().guildVal().falldown_damage[npc.guild()])+
+    ",\"falldown_height_cm\":"+std::to_string(world.rules().guildVal().falldown_height[npc.guild()])+
+    ",\"falldown_damage_per_m\":"+std::to_string(world.rules().guildVal().falldown_damage[npc.guild()])+
     ",\"prot_fall\":"+std::to_string(npc.protection(PROT_FALL))+",\"quest_guard\":false"+
     ",\"knockdown\":"+(npc.isMeleeKnockedDown()?"true":"false"));
   }
@@ -169,7 +169,7 @@ void bodyImpactLaunch(BodyImpact& state,World& world,Npc& player) {
     part.linearVelocity=part.linearVelocityMeters=part.angularVelocity={};part.sleeping=false;
     }
   if(!const_cast<Ragdoll*>(npc->ragdollBody())->restore(saved)) {arenaAbort("body impact launch cannot reset native velocities");return;}
-  if(state.mode=="immortal")npc->handle().flags=daedalus::NpcFlag(uint32_t(npc->handle().flags)|uint32_t(daedalus::NpcFlag::IMMORTAL));
+  if(state.mode=="immortal")npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)|uint32_t(NpcFlag::IMMORTAL));
   if(state.mode=="fatal" || paired)npc->handle().attribute[ATR_HITPOINTS]=20;
   state.hpBefore=npc->attribute(ATR_HITPOINTS);state.animatedBefore=state.animated ? state.animated->attribute(ATR_HITPOINTS) : 0;
   state.damage=state.capsuleDamage=0;state.impacts=state.deeds=state.murders=state.defeats=0;

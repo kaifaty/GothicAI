@@ -11,7 +11,7 @@
 #include "camera.h"
 #include "game/bodyarena.h"
 #include "game/bodyobservations.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "gothic.h"
 #include "settings.h"
@@ -561,7 +561,7 @@ void sightFrame(const CameraContext& ctx,int w, int h, const std::string& shot) 
   const Vec3  full = pl->aimHead(aim,Aim::LeanMax*float(M_PI)/180.f);
   auto        rt   = phys->ray(eye,tg);
   // the focus fan in the vertical plane toward the npc
-  const float elev = -float(wrld->script().focusRange().npc_elevdo)*float(M_PI)/180.f;
+  const float elev = -float(wrld->rules().focusRange().npc_elevdo)*float(M_PI)/180.f;
   const Vec3  lvl  = Vec3::normalize(Vec3(d.x,0,d.z));
   const Vec3  fl   = h0 + lvl*ctx.camera.sightFan;
   const Vec3  fg   = h0 + (lvl*std::cos(elev) - Vec3(0,std::sin(elev),0))*ctx.camera.sightFan;

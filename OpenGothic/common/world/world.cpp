@@ -2445,14 +2445,6 @@ WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
   return wmatrix->wayTo(wpoint.data(),wpoint.size(),npcPos,end);
   }
 
-GameScript& World::script() const {
-  return *GameHost::inst().sessionScript(game);
-  }
-
-bool World::hasScript() const {
-  return GameHost::inst().sessionScript(game) != nullptr;
-  }
-
 void World::assignRoomToGuild(std::string_view r, int32_t guildId) {
   auto room = std::string(r);
   for(auto& i:room)

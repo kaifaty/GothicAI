@@ -12,7 +12,7 @@
 #include <tuple>
 
 #include "game/archery.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/herodeed.h"
 #include "game/playercontrol.h"
 #include "game/serialize.h"
@@ -536,7 +536,7 @@ void placedItemsArrowReady(PlacedItems& state,World& world,Npc& player) {
 void placedItemsArrow(PlacedItems& state,World& world,Npc& player) {
   if(state.target==size_t(-1) || !world.placedItemCensus()[state.target].item) {arenaAbort("placed Item arrow target unavailable");return;}
   const auto& row=world.placedItemCensus()[state.target];
-  const auto symbol=world.script().findSymbolIndex("ITRW_ARROW");
+  const auto symbol=world.rules().findSymbolIndex("ITRW_ARROW");
   if(symbol==size_t(-1)) {arenaAbort("placed Item arrow native instance unavailable");return;}
   const auto bodies=world.physic()->waterBodySnapshot();
   const auto native=std::find_if(bodies.begin(),bodies.end(),[&](const auto& body){return body.item==row.item;});

@@ -27,7 +27,10 @@
 #include "commandline.h"
 #include "gamemusic.h"
 #include "game/gamesession.h"
-#include "game/gamescript.h"
+#include "game/constants.h"
+#include "game/gamerules.h"
+#include "modkit/modgamerules.h"
+#include "modkit/rpg_story_programs.h"
 #include "game/inventory.h"
 #include "game/rpgvocabulary.h"
 #include "game/savegameheader.h"
@@ -1381,10 +1384,11 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
 
   GameMusic music;
   auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
-  auto* vm    = session->script();
+  auto* vm    = dynamic_cast<modkit::ModGameRules*>(session->rules());
+  auto* sp    = vm != nullptr ? vm->storyPrograms() : nullptr;
   auto* world = session->world();
   Npc* player = session->player();
-  CHECK(vm != nullptr && world != nullptr && player != nullptr);
+  CHECK(vm != nullptr && sp != nullptr && world != nullptr && player != nullptr);
 
   const auto& reg  = session->contentRegistry();
   const auto& host = session->modHost();
@@ -1453,7 +1457,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     if(matteoTaWp != nullptr)
       CHECK((matteo->position() - matteoTaWp->position()).quadLength() < 2000.f * 2000.f);
     const size_t beforeSwords = matteo->itemCount(*swordIdOpt);
-    const auto resMat = vm->callStoryFunction("B_GIVETRADEINV_MATTEO", matteo, player, {matteo});
+    const auto resMat = sp->callStoryFunction("B_GIVETRADEINV_MATTEO", matteo, player, {matteo});
     CHECK(resMat.ok);
     CHECK(matteo->itemCount(*swordIdOpt) >= beforeSwords + 3u);
 
@@ -1462,11 +1466,11 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     const auto* repTrade = reg.findTrade(repeatableTradeId);
     CHECK(repTrade != nullptr && repeatableBatchIdx < repTrade->batches.size() && !repTrade->batches[repeatableBatchIdx].once);
     const size_t beforeRep1 = matteo->itemCount(*swordIdOpt);
-    const auto resRep1 = vm->callStoryFunction(repeatableFnName, matteo, player, {matteo});
+    const auto resRep1 = sp->callStoryFunction(repeatableFnName, matteo, player, {matteo});
     CHECK(resRep1.ok);
     const size_t afterRep1 = matteo->itemCount(*swordIdOpt);
     CHECK(afterRep1 >= beforeRep1 + 3u);
-    const auto resRep2 = vm->callStoryFunction(repeatableFnName, matteo, player, {matteo});
+    const auto resRep2 = sp->callStoryFunction(repeatableFnName, matteo, player, {matteo});
     CHECK(resRep2.ok);
     CHECK(matteo->itemCount(*swordIdOpt) >= afterRep1 + 3u);
 
@@ -1475,10 +1479,10 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
       upperLatch.reserve(latchedBatchSymbol.size());
       for(char c : latchedBatchSymbol)
         upperLatch.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-      CHECK(vm->globalIntSymbol(upperLatch).has_value());
-      CHECK(vm->setGlobalIntSymbol(upperLatch, 1));
+      CHECK(sp->globalInt(upperLatch).has_value());
+      CHECK(sp->setGlobalInt(upperLatch, 1));
       const size_t beforeLatched = matteo->itemCount(*swordIdOpt);
-      const auto resLatched = vm->callStoryFunction(latchedFnName, matteo, player, {matteo});
+      const auto resLatched = sp->callStoryFunction(latchedFnName, matteo, player, {matteo});
       CHECK(resLatched.ok);
       CHECK(matteo->itemCount(*swordIdOpt) == beforeLatched);
     }
@@ -1561,7 +1565,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     bosper->setProcessPolicy(NpcProcessPolicy::AiNormal);
     bosper->handle().aivar[49] = 0;
     const size_t beforeSwords = bosper->itemCount(*swordIdOpt);
-    const auto resBos = vm->callStoryFunction("B_GIVETRADEINV", bosper, bosper, {bosper});
+    const auto resBos = sp->callStoryFunction("B_GIVETRADEINV", bosper, bosper, {bosper});
     CHECK(resBos.ok);
     const size_t afterSwords = bosper->itemCount(*swordIdOpt);
     CHECK(afterSwords >= beforeSwords + 2u);
@@ -1613,11 +1617,11 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
           sawRiSym = true;
       }
     CHECK(sawRiSym);
-    const auto riProt = vm->globalIntSymbol("RI_PROTFIRE02");
+    const auto riProt = sp->globalInt("RI_PROTFIRE02");
     Npc*       samuel = world->addNpc("PIR_1351_ADDON_SAMUEL", "START");
     CHECK(riProt.has_value() && *riProt > 0 && samuel != nullptr);
     if(riProt.has_value() && *riProt > 0 && samuel != nullptr) {
-      const auto resSam = vm->callStoryFunction("B_GIVETRADEINV_ADDON_SAMUEL", samuel, player, {samuel});
+      const auto resSam = sp->callStoryFunction("B_GIVETRADEINV_ADDON_SAMUEL", samuel, player, {samuel});
       CHECK(resSam.ok && samuel->itemCount(*cheeseIdOpt) == 2u && samuel->itemCount(*swordIdOpt) >= 1u && samuel->itemCount(*goldIdOpt) >= 100u);
       }
   }
@@ -1686,7 +1690,6 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
 
   // (5) Verify OU & SVM localization strings patched while preserving original .WAV audio cue
   CHECK(session->messageByName("SVM_1_MILGreetings") == "PATCHED_FOR_THE_KING_UTF8");
-  CHECK(vm->originalMessageName("SVM_1_MILGreetings") == "SVM_1_MILGreetings");
   const auto* ouEntry = reg.findString("base_gothic:svm_1_milgreetings");
   CHECK(ouEntry != nullptr && ouEntry->audio == "SVM_1_MILGreetings.WAV");
   CHECK(session->messageFromSvm("$MILGreetings", 1) == "SVM_PATCHED_GREET");

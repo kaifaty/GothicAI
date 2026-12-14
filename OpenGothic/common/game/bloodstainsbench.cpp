@@ -10,7 +10,7 @@
 #include <stdexcept>
 
 #include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "physics/dynamicworld.h"
@@ -209,7 +209,7 @@ void setup(World& world, Npc& hero) {
   const auto spots = anchors(world,hero.position(),5);
 
   // A person dies at the first anchor: his pool and a splash beside it are his body's evidence.
-  const auto instance = world.script().findSymbolIndex("BDT_1000_BANDIT_L");
+  const auto instance = world.rules().findSymbolIndex("BDT_1000_BANDIT_L");
   if(instance==size_t(-1))
     fail("no instance BDT_1000_BANDIT_L");
   st.victim = world.addNpc(instance,spots[0]);

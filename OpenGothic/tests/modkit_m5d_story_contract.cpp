@@ -20,7 +20,8 @@
 #include "commandline.h"
 #include "gamemusic.h"
 #include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
+#include "modkit/rpg_story_programs.h"
 #include "game/gamesession.h"
 #include "game/questlog.h"
 #include "game/serialize.h"
@@ -804,7 +805,7 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
     auto* world  = session->world();
     auto* rules  = session->rules();
     CHECK(world != nullptr && rules != nullptr);
-    CHECK(session->script() == nullptr); // Pure standalone, 0 GameScript!
+    CHECK(session->rules() != nullptr); // Pure standalone, 0 GameScript!
 
     // String / OU / SVM lookup through ModGameRules
     CHECK(rules->messageByName("HELLO.WAV") == "Welcome to the valley!");
@@ -1854,11 +1855,13 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
           });
         };
       CHECK(hasCh2Choice(choices) == choices.end());
-      if(auto* gs = session->script()) {
+      if(auto* gs = dynamic_cast<modkit::ModGameRules*>(session->rules());
+         gs != nullptr && gs->storyPrograms() != nullptr && gs->storyPrograms()->isLoaded()) {
+        auto* sp = gs->storyPrograms();
         // Verify Pass 2 requires_flags on stock dialog base_gothic:dia_bosper_exit gates availability
         auto hasStockExit = [&](const std::vector<DlgChoice>& list) {
           return std::find_if(list.begin(), list.end(), [&](const DlgChoice& c) {
-            return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
+            return c.handle != nullptr && sp->dialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
             }) != list.end();
           };
         CHECK(!hasStockExit(choices));
@@ -1873,12 +1876,15 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
             }) != list.end();
           };
         CHECK(!hasAfterStock(normAfter));
-        CHECK(gs->markNpcInfoKnown(*hero, "DIA_BOSPER_HALLO"));
+        const auto halloId = sp->symbolIndex("DIA_BOSPER_HALLO");
+        CHECK(halloId.has_value() && *halloId > 0);
+        if(halloId && *halloId > 0)
+          sp->setNpcInfoKnown(uint32_t(hero->instanceSymbol()), uint32_t(*halloId));
         CHECK(gs->hasKnownDialog("base_gothic:dia_bosper_hallo"));
         auto afterKnownChoices = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
         CHECK(hasAfterStock(afterKnownChoices));
 
-        gs->setGlobalIntSymbol("KAPITEL", 2);
+        sp->setGlobalInt("KAPITEL", 2);
         auto ch2Choices = rules->dialogChoices(hero->handlePtr(), bosper->handlePtr(), {}, false);
         auto ch2It = hasCh2Choice(ch2Choices);
         CHECK(ch2It != ch2Choices.end());
@@ -1890,7 +1896,7 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
 
         // 2c. Verify Pass 2 declarative sub-choices patched onto a stock dialog are collected by updateDialog
         auto stockTradeIt = std::find_if(ch2Choices.begin(), ch2Choices.end(), [&](const DlgChoice& c) {
-          return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_TRADE";
+          return c.handle != nullptr && sp->dialogName(c.handle->symbol_index()) == "DIA_BOSPER_TRADE";
           });
         if(stockTradeIt != ch2Choices.end()) {
           auto stockSub = session->updateDialog(*stockTradeIt, *hero, *bosper);
@@ -1901,15 +1907,15 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
           }
 
         // 2d. Verify log_addentry after terminal status preserves status="success" in quest.changed
-        gs->log_createtopic("M5D_STOCK_TOPIC", QuestLog::Mission);
-        gs->log_settopicstatus("M5D_STOCK_TOPIC", int(QuestLog::Status::Success));
-        gs->log_addentry("M5D_STOCK_TOPIC", "Final entry");
+        CHECK(sp->callStoryFunction("LOG_CREATETOPIC", hero, hero, {std::string("M5D_STOCK_TOPIC"), int32_t(QuestLog::Mission)}).ok);
+        CHECK(sp->callStoryFunction("LOG_SETTOPICSTATUS", hero, hero, {std::string("M5D_STOCK_TOPIC"), int32_t(QuestLog::Status::Success)}).ok);
+        CHECK(sp->callStoryFunction("LOG_ADDENTRY", hero, hero, {std::string("M5D_STOCK_TOPIC"), std::string("Final entry")}).ok);
         CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_final_status_success") == 1);
 
-        // #2173 item 1: Pass 2 top-level actions patched onto stock dialog base_gothic:dia_bosper_exit execute in GameScript::exec
+        // #2173 item 1: Pass 2 top-level actions patched onto stock dialog base_gothic:dia_bosper_exit execute in execDialog
         // AND declarative give_xp=600 syncs exp_next=1500 so subsequent stock B_GIVEPLAYERXP(100) does not double level-up
         auto stockExitIt = std::find_if(normAfter.begin(), normAfter.end(), [&](const DlgChoice& c) {
-          return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
+          return c.handle != nullptr && sp->dialogName(c.handle->symbol_index()) == "DIA_BOSPER_EXIT";
           });
         CHECK(stockExitIt != normAfter.end());
         if(stockExitIt != normAfter.end()) {
@@ -1921,7 +1927,7 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
           CHECK(hero->level() == 1);
           CHECK(hero->handle().exp == 600);
           CHECK(hero->handle().exp_next == 1500);
-          CHECK(gs->callStoryFunction("B_GIVEPLAYERXP", hero, hero, {int32_t(100)}).ok);
+          CHECK(sp->callStoryFunction("B_GIVEPLAYERXP", hero, hero, {int32_t(100)}).ok);
           CHECK(hero->level() == 1);
           CHECK(hero->handle().exp == 700);
           CHECK(hero->handle().exp_next == 1500);
@@ -1934,12 +1940,12 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         if(bennet != nullptr) {
           const auto savedGuild = hero->handle().guild;
           hero->handle().guild = GIL_DJG;
-          gs->setGlobalIntSymbol("KAPITEL", 3);
-          gs->setGlobalIntSymbol("PLAYER_TALENT_SMITH", 1);
-          gs->setGlobalIntSymbol("MIS_RESCUEBENNET", 2);
+          sp->setGlobalInt("KAPITEL", 3);
+          sp->setGlobalInt("PLAYER_TALENT_SMITH", 1);
+          sp->setGlobalInt("MIS_RESCUEBENNET", 2);
           auto bennetChoices = rules->dialogChoices(hero->handlePtr(), bennet->handlePtr(), {}, false);
           auto smithOreIt = std::find_if(bennetChoices.begin(), bennetChoices.end(), [&](const DlgChoice& c) {
-            return c.handle != nullptr && gs->storyDialogName(c.handle->symbol_index()) == "DIA_BENNET_WANNASMITHORE";
+            return c.handle != nullptr && sp->dialogName(c.handle->symbol_index()) == "DIA_BENNET_WANNASMITHORE";
             });
           CHECK(smithOreIt != bennetChoices.end());
           if(smithOreIt != bennetChoices.end()) {
@@ -1947,7 +1953,7 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
             CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bennet_ore_action_ran") == 1);
             }
           hero->handle().guild = savedGuild;
-          gs->setGlobalIntSymbol("KAPITEL", 2);
+          sp->setGlobalInt("KAPITEL", 2);
           }
         }
 
@@ -1967,23 +1973,25 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
       CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "g2_multi_2_ran") == 0);
 
       // #2173 item 2: stock Gothic::introducechapter invokes chapter.enter hook (both cancel & allow)
-      if(auto* gs = session->script()) {
+      if(auto* gs = dynamic_cast<modkit::ModGameRules*>(session->rules());
+         gs != nullptr && gs->storyPrograms() != nullptr && gs->storyPrograms()->isLoaded()) {
+        auto* sp = gs->storyPrograms();
         gothic.setGame(std::move(session));
         auto* liveSession = gothic.gameSession();
         CHECK(liveSession != nullptr);
         auto& liveHost = liveSession->modHost();
         modkit::RpgStoryRuntime::setChapter(liveHost.stateStore(), 2);
         modkit::RpgStoryRuntime::setFlag(liveHost.stateStore(), "block_stock_ch", 1);
-        gs->setGlobalIntSymbol("KAPITEL", 3);
-        CHECK(gs->callStoryFunction("INTRODUCECHAPTER", hero, hero,
+        sp->setGlobalInt("KAPITEL", 3);
+        CHECK(sp->callStoryFunction("INTRODUCECHAPTER", hero, hero,
               {std::string("Chapter 3"), std::string("Blocked"), std::string(""), std::string(""), int32_t(5000)}).ok);
         CHECK(modkit::RpgStoryRuntime::flag(liveHost.stateStore(), "stock_ch_enter_seen") == 3);
         CHECK(gs->storyChapterValue() == 2);
         CHECK(modkit::RpgStoryRuntime::chapter(liveHost.stateStore()) == 2);
 
         modkit::RpgStoryRuntime::setFlag(liveHost.stateStore(), "block_stock_ch", 0);
-        gs->setGlobalIntSymbol("KAPITEL", 3);
-        CHECK(gs->callStoryFunction("INTRODUCECHAPTER", hero, hero,
+        sp->setGlobalInt("KAPITEL", 3);
+        CHECK(sp->callStoryFunction("INTRODUCECHAPTER", hero, hero,
               {std::string("Chapter 3"), std::string("Allowed"), std::string(""), std::string(""), int32_t(5000)}).ok);
         CHECK(gs->storyChapterValue() == 3);
         CHECK(modkit::RpgStoryRuntime::chapter(liveHost.stateStore()) == 3);

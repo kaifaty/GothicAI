@@ -6,7 +6,7 @@
 
 #include "game/archerai.h"
 #include "game/archery.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "settings.h"
 #include "graphics/mesh/aim.h"
@@ -367,7 +367,7 @@ bool archeryCommand(const ArcheryContext& context,const std::string& line,const 
       exec("clear 2500",w,pl,ctrl);
       pl.setDirection({0,0,1});pl.updateTransform();
       } else exec("arrow cleanup",w,pl,ctrl);
-    const auto symbol=w.script().findSymbolIndex("BAU_904_BAUER");
+    const auto symbol=w.rules().findSymbolIndex("BAU_904_BAUER");
     auto at=context.ragdollArenaTarget-Vec3(0,80,400);
     auto* npc=w.addNpc(symbol,at);
     if(npc==nullptr) {arenaAbort("arrow fixture NPC insertion failed");return true;}
@@ -458,7 +458,7 @@ bool archeryCommand(const ArcheryContext& context,const std::string& line,const 
   else if(c=="arc") {
     // arc <npc> <count> <dist> <step deg>: that many of it stand that far in front of the hero, a step
     // apart round it, facing it (`all` of fight)
-    const size_t id = w.script().findSymbolIndex(a.size()>1 ? a[1] : "");
+    const size_t id = w.rules().findSymbolIndex(a.size()>1 ? a[1] : "");
     if(id==size_t(-1)) {
       say("arc: no npc " + line);
       return true;
@@ -513,7 +513,7 @@ bool archeryCommand(const ArcheryContext& context,const std::string& line,const 
       const char* mode = below ? "dice (draw below minimum)" : (burst ? "hands burst" : "hands steady");
       const auto name = n->displayName();
       const auto symbol = symName(w,n);
-      const auto weaponName = w.script().storyItemName(uint32_t(weapon->clsId()));
+      const auto weaponName = w.rules().symbolName(uint32_t(weapon->clsId()));
       char buf[640];
       std::snprintf(buf,sizeof(buf),"archers npc %s name %.*s: str %d dex %d weapon %.*s damage %d need %.2f r %.4f f_s %.4f f_b %.4f mode %s",
                     symbol.c_str(),int(name.size()),name.data(),

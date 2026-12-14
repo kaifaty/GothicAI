@@ -1,7 +1,7 @@
 #include "navdemos.h"
 #include "world/simhooks.h"
 #include "game/navigationeyeworld.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "navdemos_internal.h"
 #include "settings.h"
 #include "testbench.h"
@@ -573,8 +573,8 @@ void finish(Episode& ep,World& world) {
        <<",\"target_attitude\":"<<int(ep.target->attitude())
        <<",\"target_temp_attitude\":"<<int(ep.target->tempAttitude())
        <<",\"target_external_control\":"<<ep.target->isExternalControl()
-       <<",\"target_nonhostile\":"<<(world.script().personAttitude(*ep.npc,*ep.target)>=ATT_NEUTRAL &&
-                                      world.script().personAttitude(*ep.target,*ep.npc)>=ATT_NEUTRAL)
+       <<",\"target_nonhostile\":"<<(world.rules().personAttitude(*ep.npc,*ep.target)>=ATT_NEUTRAL &&
+                                      world.rules().personAttitude(*ep.target,*ep.npc)>=ATT_NEUTRAL)
        <<",\"target_final_down\":"<<ep.target->isDown()
        <<",\"target_final_dead\":"<<ep.target->isDead();
   out<<",\"next_corner\":";vector(out,ep.path.corners.empty()?ep.goal:cm(ep.path.corners.back()));
@@ -789,7 +789,7 @@ void observe(Episode& ep,World& w) {
   const auto memoryStart=Clock::now();
   NavigationMemory::Pose pose;
   pose.position=n.position();pose.forward={std::cos(n.rotationRad()),0,std::sin(n.rotationRad())};pose.gameMs=w.tickCount();
-  const auto& guild=w.script().guildVal();
+  const auto& guild=w.rules().guildVal();
   const float step=float(guild.step_height[n.guild()]);
   pose.stepHeightCm=step>0.f?step:50.f;
   pose.maxSlopeDegrees=std::acos(std::clamp(std::cos(float(guild.slide_angle[n.guild()])*Pi/180.f),0.f,1.f))*180.f/Pi;
@@ -902,7 +902,7 @@ void liveClearance(Episode& ep,World& w,uint64_t elapsed) {
   ep.liveEdgeClearanceCm=ep.liveWaterClearanceCm=500.f;
   ep.liveEdgeCensored=ep.liveWaterCensored=true;
   const auto position=NpcKeys::physicalPosition(*ep.npc);
-  const float chest=float(w.script().guildVal().water_depth_chest[ep.npc->guild()]);
+  const float chest=float(w.rules().guildVal().water_depth_chest[ep.npc->guild()]);
   const auto deep=[&](const Vec3& point) {
     const auto ground=w.physic()->landRay(point+Vec3(0,200,0));
     if(!ground.hasCol)return false;
@@ -1852,7 +1852,7 @@ void beginPopulation(const std::vector<std::string>& a,World& w,Npc& player,cons
     throw std::runtime_error("navdemos population NPC PAIRS LIMIT_MS WEIGHTS N SEED sample|argmax EPISODES RECORD [near|far [RUN_MS]] [walk|run]");
   if(legacy.active || population.active)throw std::runtime_error("navdemos already active");
   population=Population{};auto& pop=population;pop.output=output;
-  pop.instance=w.script().findSymbolIndex(a[2]);auto* original=w.findNpcByInstance(pop.instance);
+  pop.instance=w.rules().findSymbolIndex(a[2]);auto* original=w.findNpcByInstance(pop.instance);
   if(!original)throw std::runtime_error("navdemos population missing NPC");
   pop.home=original->position();pop.pairs=readPairs(a[3]);pop.limit=std::stoull(a[4]);
   pop.policy=std::make_shared<NavPolicy>(a[5]);
@@ -1903,7 +1903,7 @@ void tracePerceptionSafety(Episode& ep,World& w,uint64_t elapsed) {
      <<",\"native_jump\":"<<(n.isJump() || n.isJumpAnim())
      <<",\"native_climb\":"<<n.navigationClimbing()<<",\"swimming\":"<<n.isSwim()
      <<",\"water_depth_cm\":"<<depth
-     <<",\"deep_water_threshold_cm\":"<<w.script().guildVal().water_depth_chest[n.guild()]
+     <<",\"deep_water_threshold_cm\":"<<w.rules().guildVal().water_depth_chest[n.guild()]
      <<",\"hitpoints\":"<<n.attribute(ATR_HITPOINTS)
      <<",\"hitpoints_max\":"<<n.attribute(ATR_HITPOINTSMAX)<<"}\n";
   if(!out)throw std::runtime_error("navdemos perception safety frame write failed");
@@ -2293,7 +2293,7 @@ void NavDemos::command(const std::vector<std::string>& args,World& w,Npc& player
   if(ep.active || population.active)throw std::runtime_error("navdemos already active");
   if(settings.liveGuidePlayer && moving)throw std::runtime_error("nav live: player guide requires a point or object goal");
   const auto* from=current?nullptr:w.findPoint(a[3],false);const auto* to=w.findPoint(a[current?3:4],false);
-  auto* npc=w.findNpcByInstance(w.script().findSymbolIndex(a[2]));
+  auto* npc=w.findNpcByInstance(w.rules().findSymbolIndex(a[2]));
   if(!npc || (!carrot && ((!from && !current) || !to)))throw std::runtime_error("navdemos missing NPC/waypoint");
   if(settings.liveGuidePlayer && npc==&player)throw std::runtime_error("nav live: player guide must differ from leader");
   const auto fromPosition=current?npc->position():(carrot?demoPoint(w,a[3]):from->groundPos);
@@ -2380,7 +2380,7 @@ void NavDemos::command(const std::vector<std::string>& args,World& w,Npc& player
   npc->setWalkMode(WalkBit::WM_Walk);
   if(moving) {
     ep.targetRoute=std::move(targetRoute);ep.targetRng.seed(scenarioSeed);ep.targetLeg=1;
-    ep.target=ep.liveTargetPlayer?&player:w.addNpc(w.script().findSymbolIndex(targetSymbol),ep.targetRoute.front()->groundPos);
+    ep.target=ep.liveTargetPlayer?&player:w.addNpc(w.rules().findSymbolIndex(targetSymbol),ep.targetRoute.front()->groundPos);
     if(!ep.target)throw std::runtime_error("navdemos cannot spawn moving target "+targetSymbol);
     if(ep.target==ep.npc)throw std::runtime_error("nav live: player target must differ from follower");
     auto& target=*ep.target;
@@ -2391,7 +2391,7 @@ void NavDemos::command(const std::vector<std::string>& args,World& w,Npc& player
       // This is a navigation target, not a combat encounter. The cloned stand
       // NPC still follows the ordinary seeded wandering route below.
       auto& handle=target.handle();
-      handle.flags=daedalus::NpcFlag(uint32_t(handle.flags)|uint32_t(daedalus::NpcFlag::IMMORTAL));
+      handle.flags=NpcFlag(uint32_t(handle.flags)|uint32_t(NpcFlag::IMMORTAL));
       target.setAttitude(ATT_FRIENDLY);target.setTempAttitude(ATT_FRIENDLY);
     }
     target.clearGoTo();target.attachToPoint(nullptr);

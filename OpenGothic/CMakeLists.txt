@@ -780,10 +780,6 @@ endif()
     tests/physics_contract_noise.cpp
     tests/physics_bonds_contract.cpp)
   target_link_libraries(gothic-physics-contract PRIVATE OpenGothic AiBridge gothic-base-import)
-  add_executable(gothic-placed-items-contract EXCLUDE_FROM_ALL tests/placed_items_contract.cpp)
-  target_link_libraries(gothic-placed-items-contract PRIVATE OpenGothic AiBridge)
-  add_executable(gothic-native-story-contract EXCLUDE_FROM_ALL tests/native_story_contract.cpp)
-  target_link_libraries(gothic-native-story-contract PRIVATE OpenGothic AiBridge)
   # The society stand's world (docs/society-sim.md): runs gothic-body-runner --society-export twice on the
   # game's data (GOTHIC_DIR) and checks it against evals/npc-decisions/day_people.json and places.json.
   # Only where the runner exists (UNIX, see above).

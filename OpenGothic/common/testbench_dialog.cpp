@@ -7,7 +7,7 @@
 #include <cstring>
 #include <fstream>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "gothic.h"
 #include "loadprobe.h"
 #include "world/aiqueue.h"
@@ -139,7 +139,7 @@ bool dialogCommand(const DialogContext& ctx,const std::string& line,const std::v
     // choose <n>: runs the n-th dialog choice (from 1, as listed) of the watched npc, as if the player picked it
     Npc&       n   = ctx.subjectOf(pl);
     auto       chs = n.dialogChoices(pl,{},false);
-    std::sort(chs.begin(),chs.end(),[](const GameScript::DlgChoice& l, const GameScript::DlgChoice& r){ return l.sort<r.sort; });
+    std::sort(chs.begin(),chs.end(),[](const DlgChoice& l, const DlgChoice& r){ return l.sort<r.sort; });
     const size_t i = size_t(num(a,1,1));
     if(i<1 || i>chs.size()) {
       say("choose: no choice " + std::to_string(i) + " of " + std::to_string(chs.size()));
@@ -219,7 +219,7 @@ bool dialogCommand(const DialogContext& ctx,const std::string& line,const std::v
     std::string name = a.size()>2 ? a[2] : "";
     for(auto& ch:name)
       ch = char(std::toupper(uint8_t(ch)));
-    const size_t fn = name.starts_with("ZS_") ? w.script().findSymbolIndex(name) : size_t(-1);
+    const size_t fn = name.starts_with("ZS_") ? w.rules().findSymbolIndex(name) : size_t(-1);
     auto         wp = a.size()>3 ? w.findPoint(a[3],false) : nullptr;
     if(n==nullptr || n==&pl || fn==size_t(-1) || wp==nullptr) {
       say("state: no npc, state or waypoint " + line);

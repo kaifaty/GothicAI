@@ -198,8 +198,8 @@ class Gothic final : public GameServices, public GameHost {
     void         save(std::string_view slot, std::string_view usrName);
     void         load(std::string_view slot);
 
-    auto          updateDialog(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc) -> std::vector<GameScript::DlgChoice>;
-    DlgExecResult dialogExec  (const GameScript::DlgChoice& dlg, Npc& player, Npc& npc);
+    auto          updateDialog(const DlgChoice& dlg, Npc& player, Npc& npc) -> std::vector<DlgChoice>;
+    DlgExecResult dialogExec  (const DlgChoice& dlg, Npc& player, Npc& npc);
 
     void         openDialogPipe (Npc& player, Npc& npc, AiOuputPipe*& pipe) override;
     bool         isNpcInDialog(const Npc& npc) const override;
@@ -269,7 +269,6 @@ class Gothic final : public GameServices, public GameHost {
     const std::vector<ItmFlags>& inventoryCategoryOrder() const override;
     Camera* sessionCamera(GameSession& session) override;
     GameRules* sessionRules(GameSession& session) override;
-    GameScript* sessionScript(GameSession& session) override;
     uint64_t sessionTickCount(GameSession& session) const override;
     const uint64_t* sessionTickCountPtr(GameSession& session) const override;
     gtime sessionTime(GameSession& session) const override;

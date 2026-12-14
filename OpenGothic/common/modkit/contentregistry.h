@@ -58,6 +58,7 @@ struct ItemArchetype final {
   std::optional<ItemInstanceProps> defaultProps;
   std::vector<std::string>         aiTags;
   ItemEffectsDef                   effects{};
+  std::array<std::string, ItemRecord::state_count> onStateNames{};
   bool                             disabled = false;
   std::string                      ownerMod;
   };

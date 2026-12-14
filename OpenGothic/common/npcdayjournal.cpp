@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/inventory.h"
 #include "game/npcactivityhost.h"
 #include "world/objects/interactive.h"

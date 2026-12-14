@@ -96,10 +96,15 @@ class ModGameRules final : public GameRules {
 
     // Symbols and kinds.
     size_t           findSymbolIndex(std::string_view name) override;
+    std::optional<size_t> findNpcInstance(std::string_view name) override;
+    std::optional<size_t> findItemInstance(std::string_view name) override;
     std::string_view symbolName(size_t id) override;
     ScriptFn         findFunction(std::string_view name) override;
     int32_t          intSymbol(std::string_view name, int32_t fallback) override;
+    std::optional<int32_t> intConstant(std::string_view name) const override;
     std::string_view stringSymbol(std::string_view name) override;
+    const OwnSymbols* ownSymbols() const override;
+    Npc*             directorNpc(std::string_view name) override;
     bool             isNpcInstance(size_t id) override;
     auto             npcRecord(size_t id) -> std::shared_ptr<NpcRecord> override;
     size_t           goldItemId() const override;
@@ -188,6 +193,7 @@ class ModGameRules final : public GameRules {
     AiOuputPipe* openAiOuput() override;
     AiOuputPipe* openDlgOuput(Npc& player, Npc& npc) override;
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> override;
+    void skipImportantInfos(Npc& npc, Npc& player) override;
     std::string_view messageFromSvm(std::string_view id, int voice) const override;
     std::string_view messageByName(std::string_view id) const override;
     uint32_t messageTime(std::string_view id) const override;
@@ -244,6 +250,8 @@ class ModGameRules final : public GameRules {
     int32_t storyChapterValue() const override;
     bool hasKnownDialog(std::string_view dialogId) const override;
     void markKnownDialog(std::string_view dialogId);
+    bool isItemDisabledOrRemoved(uint32_t runtimeId) const;
+    bool isNpcDisabledOrRemoved(uint32_t runtimeId) const;
     bool openModDocument(Npc& actor, const DocumentOpenSpec& spec) override {
       return documentSink ? documentSink(actor, spec) : false;
       }
@@ -261,6 +269,7 @@ class ModGameRules final : public GameRules {
 
     bool isPlayerInstanceId(size_t instance) const noexcept;
     void initDefaults();
+    void syncPatchCaches();
     RpgEffectEnv makeEffectEnv(World& wrld) const;
     std::shared_ptr<NpcRecord> makeDefaultNpcRecord(size_t instance) const;
     std::string normalizeSymbol(std::string_view name) const;
@@ -315,6 +324,12 @@ class ModGameRules final : public GameRules {
     std::unordered_map<const NpcRecord*, Npc*>  npcOwners;
     std::unordered_map<std::string, Npc*>       namedNpcs;
     std::unordered_map<size_t, AiState>         stockCombatStates;
+    std::unordered_map<std::string, std::string> patchedUiStringKeys;
+    std::unordered_map<std::string, std::string> patchedOuStringKeys;
+    std::unordered_set<std::string>             removedStringKeys;
+    std::unordered_set<uint32_t>                disabledItemRuntimeIds;
+    std::unordered_set<uint32_t>                disabledNpcRuntimeIds;
+    std::unordered_set<std::string>             npcInventoryReplacedIds;
   };
 
 std::unique_ptr<IStoryScriptHost> makeStandaloneStoryHost(ModGameRules& rules);

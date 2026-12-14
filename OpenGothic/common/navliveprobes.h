@@ -166,7 +166,7 @@ inline Vec3 along(const NavMesh::Path& path,float distance) {
 inline void command(const std::vector<std::string>& args,World& world,const std::string& output) {
   using namespace Detail;
   if(args.size()!=4)throw std::runtime_error("navdemos live-probes NPC FILE (rows LABEL START GOAL)");
-  const auto* npc=world.findNpcByInstance(world.script().findSymbolIndex(args[2]));
+  const auto* npc=world.findNpcByInstance(world.rules().findSymbolIndex(args[2]));
   if(!npc)throw std::runtime_error("nav live probes: missing NPC");
   std::ifstream input(args[3]);
   if(!input)throw std::runtime_error("nav live probes: cannot read input");
@@ -174,7 +174,7 @@ inline void command(const std::vector<std::string>& args,World& world,const std:
   if(!out)throw std::runtime_error("nav live probes: cannot write output");
   out<<std::setprecision(9)<<std::boolalpha;
   const auto& mesh=NavBench::navigationMesh(world);
-  const auto& guild=world.script().guildVal();
+  const auto& guild=world.rules().guildVal();
   const float chest=float(guild.water_depth_chest[npc->guild()]);
   const float configuredStep=float(guild.step_height[npc->guild()]);
   const float step=configuredStep>0.f?configuredStep:50.f;

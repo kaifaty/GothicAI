@@ -1758,7 +1758,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     modkit::EntityId               entId{};
     Anim                           kinematicAnim = Anim::Idle;
 
-  friend class GameScript;
   friend class modkit::RpgRoutineRuntime;
   friend class SocietyProjection;
   friend class World;

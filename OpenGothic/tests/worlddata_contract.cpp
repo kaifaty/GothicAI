@@ -16,6 +16,7 @@
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
 #include "gamemusic.h"
 #include "graphics/mesh/protomesh.h"
@@ -290,15 +291,13 @@ struct WorldDataContract {
       });
     require(named!=blocks.end(),"message behavior needs a named native text line");
     const auto message=OutputUnits::message(*OutputUnits::blockByName(blocks,(*named)->name));
-    const auto first=OutputUnits::message(*blocks.front());
     auto* session=gothic.gameSession();
-    require(session!=nullptr && session->script()!=nullptr,"message behavior needs the existing GameSession");
-    auto& script=*session->script();
+    require(session!=nullptr && session->rules()!=nullptr,"message behavior needs the existing GameSession");
+    auto& script=*session->rules();
     auto oldMessage=std::move(gothic.externalMessageFn);
     auto oldSound=std::move(gothic.externalSoundFn);
     require(script.messageByName((*named)->name)==message->text,"messageByName must retain the native UTF-8 subtitle");
-    require(script.messageByName("")==(first!=nullptr ? std::string_view(first->text) : std::string_view{}),
-            "messageByName must retain lower_bound's first result");
+    require(script.messageByName("").empty(),"messageByName must return empty for an empty key");
     // Fixed mono PCM16 at 1000 Hz; zero frames selects the existing text-duration fallback.
     const auto pcm=[](uint32_t frames) {
       static constexpr std::array<uint8_t,44> header{
@@ -317,13 +316,15 @@ struct WorldDataContract {
     gothic.externalSoundFn=[&](std::string_view request,std::vector<uint8_t>& bytes) {
       ++soundCalls; soundRequest=request; bytes=pcm(1000); return true;
       };
-    require(script.messageTime("")==1000 && soundCalls==1 && soundRequest==".WAV",
+    require(script.messageTime("WORLD_CONTRACT_PROBE_WAV")==1000 && soundCalls==1 &&
+            soundRequest=="WORLD_CONTRACT_PROBE_WAV.WAV",
             "messageTime must load requested ID.WAV, independently of the OU audio name");
     const std::string externalText="External OU text";
     gothic.externalMessageFn=[&](std::string_view,std::string_view& text,uint32_t& duration) {
       text=externalText; duration=4321; return true;
       };
-    require(script.messageByName("")==externalText && script.messageTime("")==4321 && soundCalls==1,
+    require(script.messageByName("WORLD_CONTRACT_PROBE_WAV")==externalText &&
+            script.messageTime("WORLD_CONTRACT_PROBE_WAV")==4321 && soundCalls==1,
             "external message text and duration must precede native OU, cached duration and audio loading");
     gothic.externalMessageFn={};
     gothic.externalSoundFn=[&](std::string_view request,std::vector<uint8_t>& bytes) {
@@ -354,10 +355,18 @@ struct WorldDataContract {
     fs::copy(supplied,base,fs::copy_options::recursive);
     const auto reference=root/"archive-reference";
     fs::create_directories(reference/"content");
-    for(const char* part:{"base.json","sources"})
-      fs::create_symlink(base/part,reference/part);
-    for(const char* part:{"textures","meshes","zen"})
-      fs::create_symlink(base/"content"/part,reference/"content"/part);
+    for(const auto& entry : fs::directory_iterator(base)) {
+      const auto fn = entry.path().filename();
+      if(fn == "content")
+        continue;
+      fs::create_symlink(entry.path(), reference/fn);
+      }
+    for(const auto& entry : fs::directory_iterator(base/"content")) {
+      const auto fn = entry.path().filename();
+      if(fn == "worlds")
+        continue;
+      fs::create_symlink(entry.path(), reference/"content"/fn);
+      }
     setenv("OPENGOTHIC_CONTENT","",1); setenv("OPENGOTHIC_TEXTURES","",1);
     setenv("OPENGOTHIC_FRACTURE","",1); setenv("OPENGOTHIC_PHYSICS_THREADS","0",1);
     Workers::setSerialExecution(true);

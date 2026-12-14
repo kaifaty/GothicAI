@@ -12,7 +12,7 @@
 #include <limits>
 #include <stdexcept>
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "game/serialize.h"
 #include "gothic.h"
@@ -61,7 +61,7 @@ std::string ragdollInventory(const Npc& npc, World& world, Inventory::IteratorTy
   for(const auto& [id,count]:counts) {
     if(result.size()>1) result+=',';
     result+="{\"class_id\":"+std::to_string(id)+",\"class_name\":"+
-      jsonStr(world.script().storyItemName(uint32_t(id)))+",\"count\":"+std::to_string(count)+"}";
+      jsonStr(world.rules().symbolName(uint32_t(id)))+",\"count\":"+std::to_string(count)+"}";
     }
   return result+"]";
   }

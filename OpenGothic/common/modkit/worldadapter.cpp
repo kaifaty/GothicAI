@@ -5,6 +5,7 @@
 #include "game/inventory.h"
 #include "game/rpgvocabulary.h"
 #include "gameservices.h"
+#include "modkit/modgamerules.h"
 #include "sound/soundfx.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
@@ -418,9 +419,8 @@ EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<
   if(spawned == nullptr)
     return EntityId{};
 
-  // GameScript::initializeInstanceNpc and ModGameRules::initializeInstanceNpc already
-  // populate equipment & inventory for SDK v2.0 NPCs (>= ModNpcIdBase) during World::addNpc.
-  if(npcArch != nullptr && !wrld.hasScript() && sym < ContentRegistry::ModNpcIdBase) {
+  // ModGameRules::initializeInstanceNpc already populates equipment & inventory during World::addNpc.
+  if(npcArch != nullptr && dynamic_cast<const ModGameRules*>(&wrld.rules()) == nullptr && sym < ContentRegistry::ModNpcIdBase) {
     for(const auto& itemId : npcArch->equipment) {
       if(const auto* itemArch = wrld.contentRegistry().findItem(itemId); itemArch != nullptr && !itemArch->disabled) {
         if(auto* it = spawned->addItem(itemArch->runtimeId, 1))

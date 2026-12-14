@@ -2,7 +2,7 @@
 
 #include "navigationeye.h"
 #include "navigationmemory.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "navbench.h"
 #include "physics/navmesh.h"
 #include "physics/collisionworld.h"
@@ -365,7 +365,7 @@ void NavPerceptionBench::command(const std::vector<std::string>& args,World& wor
   std::ofstream timing(std::filesystem::path(outputDirectory)/"perception-timing.json");
   if(!frames || !timing)throw std::runtime_error("perception-replay cannot open output");
   frames<<std::setprecision(10)<<std::boolalpha;timing<<std::setprecision(12)<<std::boolalpha;
-  const auto instance=world.script().findSymbolIndex("BAU_954_MALETH");
+  const auto instance=world.rules().findSymbolIndex("BAU_954_MALETH");
   if(instance==size_t(-1))throw std::runtime_error("perception-replay human fixture unavailable");
   auto* npc=world.addNpc(instance,requests.front().position);
   if(!npc)throw std::runtime_error("perception-replay fixture creation failed");
@@ -376,7 +376,7 @@ void NavPerceptionBench::command(const std::vector<std::string>& args,World& wor
   } restore{world,player,npc,player.position(),player.rotation()};
   npc->setInteraction(nullptr,true);npc->clearAiQueue();npc->clearState(false);npc->clearSpeed();
   npc->clearGoTo();npc->attachToPoint(nullptr);npc->setExternalControl(true);
-  const auto& guild=world.script().guildVal();
+  const auto& guild=world.rules().guildVal();
   const float step=float(guild.step_height[npc->guild()]);
   const float slope=std::acos(std::clamp(std::cos(float(guild.slide_angle[npc->guild()])*Deg),0.f,1.f))/Deg;
   std::vector<double> eyeCosts,memoryCosts,nearCosts,fullCosts,perCastCosts;

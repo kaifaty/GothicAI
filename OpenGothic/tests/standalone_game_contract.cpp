@@ -376,7 +376,6 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
 
   // Boot GameSession with ModGameRules — zero Gothic II files!
   auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
-  CHECK(session->script() == nullptr);
   CHECK(session->rules() != nullptr);
   CHECK(session->world() != nullptr);
   CHECK(session->player() != nullptr);
@@ -427,7 +426,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
     Tempest::MemReader reader(saveBytes);
     Serialize fin(reader);
     auto reloaded = std::make_unique<GameSession>(fin, gothic.createStandaloneRules());
-    CHECK(reloaded->script() == nullptr);
+    CHECK(reloaded->rules() != nullptr);
     CHECK(reloaded->player() != nullptr);
     CHECK(reloaded->tickCount() == savedTicks);
     const auto reloadedPos = reloaded->player()->position();

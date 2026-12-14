@@ -22,7 +22,7 @@
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
 #include "game/bodyreplay.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "gothic.h"
 #include "graphics/mesh/animationsolver.h"
 #include "world/aiqueue.h"
@@ -417,9 +417,9 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       say(c+": "+reason);
       context.pc = context.prog.size();
       };
-    auto& script=w.script();
+    auto& script=w.rules();
     constexpr const char* actorNames[]={"BDT_1003_BANDIT_M","PAL_255_RITTER"};
-    const std::array actorIds={script.storyNpcId(actorNames[0]),script.storyNpcId(actorNames[1])};
+    const std::array actorIds={script.findNpcInstance(actorNames[0]),script.findNpcInstance(actorNames[1])};
     const auto sword=script.findItemInstance("ItMw_1h_Common_01");
     const auto armor=script.findItemInstance("ItAr_Leather_L");
     const auto attack=script.findFunction("ZS_ATTACK");
@@ -439,7 +439,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
     context.observeActors.clear();
     const uint32_t seed = uint32_t(num(a,1,17));
     const uint64_t duration = uint64_t(std::clamp(num(a,2,600000),1000.f,600000.f));
-    w.script().setSeed(seed);
+    w.rules().setSeed(seed);
     const float an = pl.rotation()*float(M_PI)/180.f;
     const Vec3 forward(std::cos(an),0,std::sin(an)), side(-forward.z,0,forward.x);
     Vec3 positions[4];
@@ -465,7 +465,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       actor->addItem(*sword,1); actor->useItem(*sword,Item::NSLOT,true);
       actor->addItem(*armor,1); actor->useItem(*armor,Item::NSLOT,true);
       auto& h = actor->handle();
-      h.flags = daedalus::NpcFlag(uint32_t(h.flags)&~uint32_t(daedalus::NpcFlag::IMMORTAL));
+      h.flags = NpcFlag(uint32_t(h.flags)&~uint32_t(NpcFlag::IMMORTAL));
       h.attribute[ATR_HITPOINTS] = h.attribute[ATR_HITPOINTSMAX] = 1000000;
       h.attribute[ATR_STRENGTH] = h.attribute[ATR_DEXTERITY] = 60;
       h.hitchance[TALENT_1H] = 60; actor->setTalentSkill(TALENT_1H,2);
@@ -479,7 +479,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
         fail("native melee setup validation failed"); return true;
         }
       }
-    w.script().setSeed(seed);
+    w.rules().setSeed(seed);
     std::string actors = "[";
     for(size_t i=0;i<actorCount;++i) {
       auto* actor = context.observeActors[i];
@@ -512,9 +512,9 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       fail("OPENGOTHIC_BODY_TRACE=1 is required");
       return true;
       }
-    auto& script=w.script();
+    auto& script=w.rules();
     constexpr const char* actorNames[]={"BDT_1003_BANDIT_M","PAL_255_RITTER"};
-    const std::array actorIds={script.storyNpcId(actorNames[0]),script.storyNpcId(actorNames[1])};
+    const std::array actorIds={script.findNpcInstance(actorNames[0]),script.findNpcInstance(actorNames[1])};
     constexpr auto swordName="ItMw_1h_Common_01";
     constexpr auto armorName="ItAr_Leather_L";
     const auto sword=script.findItemInstance(swordName);
@@ -542,7 +542,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
     context.duelWaiting = false;
     const uint32_t seed = uint32_t(num(a,1,17));
     const uint64_t timeout = uint64_t(std::clamp(num(a,2,60000),1000.f,60000.f));
-    w.script().setSeed(seed); // constructors/equipment callbacks get the same RNG start too
+    w.rules().setSeed(seed); // constructors/equipment callbacks get the same RNG start too
     const float an = pl.rotation()*float(M_PI)/180.f;
     const Vec3 forward(std::cos(an),0,std::sin(an));
     const Vec3 side(-forward.z,0,forward.x);
@@ -586,7 +586,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       n.addItem(*armor,1);
       n.useItem(*armor,Item::NSLOT,true);
       auto& h = n.handle();
-      h.flags = daedalus::NpcFlag(uint32_t(h.flags) & ~uint32_t(daedalus::NpcFlag::IMMORTAL));
+      h.flags = NpcFlag(uint32_t(h.flags) & ~uint32_t(NpcFlag::IMMORTAL));
       h.attribute[ATR_STRENGTH] = 60;
       h.attribute[ATR_DEXTERITY] = 60;
       h.attribute[ATR_HITPOINTSMAX] = 300;
@@ -622,7 +622,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       }
     // Separate the native fight RNG from constructor/equipment callback consumption. No scripted
     // attacks, strike/hit commands, invulnerability, held inputs or model take part in the duel.
-    w.script().setSeed(seed);
+    w.rules().setSeed(seed);
     context.lcg = seed*2654435761u+1u;
     context.duelFrom = w.tickCount();
     context.duelEnd = context.duelFrom+timeout;

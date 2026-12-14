@@ -14,7 +14,7 @@
 #include <limits>
 
 #include "appcadence.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "gothic.h"
 #include "settings.h"
@@ -121,7 +121,7 @@ bool prepareCharacterRoute(Character& state,const CharacterContext& context,Worl
     });
   std::sort(points.begin(),points.end(),[](const auto* a,const auto* b){return a->name<b->name;});
   auto* physics=world.physic();
-  const auto& guild=world.script().guildVal();
+  const auto& guild=world.rules().guildVal();
   const float legacySlideAngle=float(guild.slide_angle[player.guild()]);
   const float legacySlideEnd=float(guild.slide_angle2[player.guild()]);
   const float steepMinimum=std::max(40.f,legacySlideAngle+1.f);
@@ -448,7 +448,7 @@ void prepareCharacterProp(Character& state,const CharacterContext& context,World
   const auto direction=Vec3::normalize(context.movableWalkEnd-context.movableWalkStart);
   const auto center=(context.movableWalkStart+context.movableWalkEnd)*.5f;
   if(role=="item" || role=="mug") {
-    const auto symbol=world.script().findSymbolIndex(role=="mug"?"ITFO_BEER":"ItPo_Health_01");
+    const auto symbol=world.rules().findSymbolIndex(role=="mug"?"ITFO_BEER":"ItPo_Health_01");
     auto matrix=Matrix4x4::mkIdentity();matrix.translate(center+Vec3(0,10,0));
     state.characterItem=world.addItemDyn(symbol,matrix,size_t(-1));
     if(!state.characterItem) {arenaAbort("character real Item insertion failed");return;}
@@ -719,7 +719,7 @@ void npcCharacterSnapshot(World& world,Npc& player,std::string_view label) {
 
 
 Npc* npcCharacterActor(World& world,const Vec3& position) {
-  auto* npc=world.addNpc(world.script().findSymbolIndex("BAU_904_BAUER"),position);
+  auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),position);
   if(!npc) {arenaAbort("NPC CharacterVirtual fixture actor insertion failed");return nullptr;}
   npc->setInteraction(nullptr,true);npc->clearAiQueue();npc->clearState(false);npc->stopWalking();npc->closeWeapon(true);
   // Keep native queued actions and movement; suppress source-save routines
@@ -879,7 +879,7 @@ void characterIdlePrepare(Character& state,const CharacterContext& context,World
     start=Vec3(6718.370605f,270.145355f,-6029.716797f);yaw=-89.73f;waypoint="market_void";
     }
   else if(site=="steeper") {
-    const auto& guild=world.script().guildVal();
+    const auto& guild=world.rules().guildVal();
     const float maximum=std::min({32.f,float(guild.slide_angle[player.guild()])-2.f,float(guild.slide_angle[GIL_BDT])-2.f});
     std::vector<const WayPoint*> points;
     world.forEachWayPoint([&](const WayPoint& point) {if(!point.underWater)points.push_back(&point);});
@@ -918,7 +918,7 @@ void characterIdlePrepare(Character& state,const CharacterContext& context,World
   player.setInteraction(nullptr,true);player.clearAiQueue();player.clearGoTo();player.clearSpeed();player.stopWalking();player.closeWeapon(true);
   if(role=="npc") {
     npcCharacterPlaceHero(world,player,start,start+Vec3(1,0,0));
-    idle.fixtureNpc=world.addNpc(world.script().findSymbolIndex("BDT_1013_BANDIT_L"),start);
+    idle.fixtureNpc=world.addNpc(world.rules().findSymbolIndex("BDT_1013_BANDIT_L"),start);
     if(!idle.fixtureNpc) {arenaAbort("character idle NPC insertion failed");return;}
     auto& npc=*idle.fixtureNpc;
     npc.setInteraction(nullptr,true);npc.clearAiQueue();npc.clearState(false);npc.clearGoTo();npc.clearSpeed();npc.stopWalking();npc.closeWeapon(true);
@@ -947,7 +947,7 @@ void characterIdleWeapon(Character& state,World& world,std::string_view kind) {
   auto& npc=*idle.actor;
   npc.closeWeapon(true);
   const auto item=[&](std::string_view name) {
-    const size_t id=world.script().findSymbolIndex(name);
+    const size_t id=world.rules().findSymbolIndex(name);
     if(id==size_t(-1)) arenaAbort("character idle weapon: no item "+std::string(name));
     return id;
     };
@@ -1018,7 +1018,7 @@ void npcCharacterPrepare(Character& state,const CharacterContext& context,World&
     // Remove only the general stand's temporary props so ON/OFF starts agree.
     context.movableFixtures.clear();
     auto matrix=Matrix4x4::mkIdentity();matrix.translate((route.start+route.goal)*.5f);
-    state.characterItem=world.addItemDyn(world.script().findSymbolIndex("ITFO_BEER"),matrix,size_t(-1));
+    state.characterItem=world.addItemDyn(world.rules().findSymbolIndex("ITFO_BEER"),matrix,size_t(-1));
     if(!state.characterItem) {arenaAbort("NPC tavern real beer mug insertion failed");return;}
     // Item proxies are centred boxes with at least 15 cm half-height. Keep
     // both the proxy and real visual bounds above the floor before settling.
@@ -1106,7 +1106,7 @@ void characterStairPerformance(World& world,Npc& player) {
     float step=0,slope=0,mass=0;
     };
   std::vector<Actor> actors;actors.reserve(11);
-  const auto& guild=world.script().guildVal();
+  const auto& guild=world.rules().guildVal();
   for(size_t index=0;index<sources.size();++index) {
     const auto* source=sources[index];
     auto body=isolated.addGhostObj(source->visualSkeleton());

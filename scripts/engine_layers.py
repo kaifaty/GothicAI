@@ -168,7 +168,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/game/gothicguildtraits", "gothic"),
     ("common/game/ownsymbols", "rpg"),
     ("common/game/fightalgo", "rpg"),
-    ("common/game/damagecalculator", "gothic"),
+    ("common/game/damagecalculator", "rpg"),
     ("common/game/aistate", "rpg"),
     ("common/game/aiouputpipe", "rpg"),
     ("common/game/questlog", "rpg"),

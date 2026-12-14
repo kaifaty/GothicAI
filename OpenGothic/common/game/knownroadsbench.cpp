@@ -3,7 +3,7 @@
 #include "navigationeyebench.h"
 #include "navigationmemory.h"
 
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "physics/dynamicworld.h"
 #include "world/world.h"
 #include "world/objects/npc.h"
@@ -111,7 +111,7 @@ Npc& resolve(World& world,const std::string& selector) {
     const auto id=std::stoull(selector.substr(3));
     if(id<=std::numeric_limits<uint32_t>::max()) npc=world.npcById(uint32_t(id));
   } else {
-    const auto id=world.script().storyNpcId(upper(selector));
+    const auto id=world.rules().findNpcInstance(upper(selector));
     if(id) npc=world.findNpcByInstance(*id);
   }
   if(!npc) throw std::runtime_error("roads actor unavailable: "+selector);
@@ -503,7 +503,7 @@ std::string bakeFamiliar(World& world,const std::string& file) {
   NavigationEye eye(config);NavigationMemory memory;
   const auto* player=world.player();
   if(!player) throw std::runtime_error("familiar bake requires the human stand actor");
-  const auto& guild=world.script().guildVal();
+  const auto& guild=world.rules().guildVal();
   const float step=float(guild.step_height[player->guild()]);
   const float pi=3.14159265358979323846f;
   const float maxSlope=std::acos(std::clamp(std::cos(float(guild.slide_angle[player->guild()])*pi/180.f),0.f,1.f))*180.f/pi;

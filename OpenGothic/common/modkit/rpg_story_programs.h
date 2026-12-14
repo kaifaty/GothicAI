@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,7 @@ class World;
 namespace modkit {
 
 class ModGameRules;
+struct TradeDef;
 
 struct AmbientDialogSelector final {
   int32_t               guild  = 0;
@@ -145,6 +147,14 @@ class RpgStoryProgramRunner final {
     const std::vector<AmbientDialogSelector>& ambientDialogSelectors() const noexcept { return ambientSelectors; }
     static std::vector<AmbientDialogSelector> defaultG2AmbientSelectors();
 
+    // Registry patch sync (dialogs, progression hooks, trades) & inventory/trophy settlement.
+    void syncRegistryPatches();
+    void settleNpcInventory(Npc& npc, Npc* other, bool death);
+    void giveDeathTrophies(Npc& npc);
+    bool applyPatchedTrade(const std::shared_ptr<RecordInstance>& actor, const TradeDef& tradeDef);
+    bool applyPatchedTradesForTrader(const std::shared_ptr<RecordInstance>& actor, std::string_view functionName);
+    bool applyModAddedTrades(const std::shared_ptr<RecordInstance>& actor);
+
     // Named NPC global aliases (`B_INITNPCGLOBALS`) and world-startup / world-entry story transitions.
     void initNpcGlobals();
     void runWorldStartup(std::string_view worldStem);
@@ -190,6 +200,12 @@ class RpgStoryProgramRunner final {
     storygraph::NativeExternals                   nativeExternals;
     std::vector<std::shared_ptr<DialogInstance>>  dialogsInfo;
     std::unordered_map<uint32_t, DialogInstance*> dialogsById;
+    std::unordered_map<uint32_t, DialogInstance>  baselineDialogs;
+    std::unordered_set<uint32_t>                  disabledDialogInfoIds;
+    std::unordered_map<std::string, std::string>  patchedTradeFns;
+    std::unordered_set<std::string>               relocatedTradeIds;
+    bool                                          hasModAddedTrades = false;
+    std::pair<const RecordInstance*, std::string> lastAppliedPatchedTrade;
     std::set<std::pair<uint32_t, uint32_t>>       dlgKnownInfos;
     std::vector<AmbientDialogSelector>            ambientSelectors;
     std::optional<NpcWorldData::Globals>          npcGlobals;

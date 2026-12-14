@@ -10,7 +10,7 @@
 #include "npcdayjournal.h"
 #include "game/archerai.h"
 #include "game/archery.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/herodeed.h"
 #include "game/playercontrol.h"
 #include "graphics/mesh/flinch.h"
@@ -31,7 +31,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
     // hp <npc> [full]: hit points of the 3 nearest npcs of that script symbol (sheep are all over the world),
     // and how far (did the arrow hit); full: the nearest gets them all back first
     const std::string name = a.size()>1 ? a[1] : "";
-    const auto id=w.script().storyNpcId(name);
+    const auto id=w.rules().findNpcInstance(name);
     std::vector<std::pair<float,Npc*>> list;
     for(uint32_t i=0; i<w.npcCount(); ++i)
       if(Npc* n = w.npcById(i); id && n!=nullptr && n->instanceSymbol()==*id)
@@ -51,7 +51,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
   else if(c=="give" || c=="equip") {
     // give <item> [count]: into the hero's inventory; equip <item>: give one and put it on (a bow, a rune)
     const std::string name = a.size()>1 ? a[1] : "";
-    const auto id=w.script().findItemInstance(name);
+    const auto id=w.rules().findItemInstance(name);
     if(!id) {
       say(c + ": no item " + name);
       return true;
@@ -267,7 +267,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
   else if(c=="npcequip") {
     // npcequip <npc> <item> [count]: into its inventory, the first one put on (a bow and its arrows)
     Npc* n = findNpc(w,pl,a.size()>1 ? a[1] : "nearest");
-    const auto id=w.script().findItemInstance(a.size()>2 ? a[2] : "");
+    const auto id=w.rules().findItemInstance(a.size()>2 ? a[2] : "");
     if(n==nullptr || !id) {
       say("npcequip: no npc or item " + line);
       return true;
@@ -337,10 +337,10 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
     if(Npc* n = findNpc(w,pl,a.size()>1 ? a[1] : "nearest"))
       who.push_back(n);
     Npc*         tg     = findNpc(w,pl,a.size()>2 ? a[2] : "player");
-    const auto   state  = w.script().findFunction("ZS_ATTACK");
+    const auto   state  = w.rules().findFunction("ZS_ATTACK");
     const bool   deed   = a.size()==4 && a[3]=="deed";
-    auto         reason = w.script().intConstant("AIV_ATTACKREASON");
-    auto         kill   = w.script().intConstant("AR_KILL");
+    auto         reason = w.rules().intConstant("AIV_ATTACKREASON");
+    auto         kill   = w.rules().intConstant("AR_KILL");
     if(tg==nullptr || !state.isValid()) {
       say("fight: no target or no ZS_ATTACK " + line);
       return true;
@@ -354,11 +354,11 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
       if(n==tg || n->isDown())
         continue;
       if(deed) {
-        const auto none=w.script().intConstant("AR_NONE");
+        const auto none=w.rules().intConstant("AR_NONE");
         const auto attack = HeroDeed::constant(*n,"AIV_ATTACKREASON");
         const auto fight = HeroDeed::constant(*n,"AIV_LASTFIGHTAGAINSTPLAYER");
         const auto comment = HeroDeed::constant(*n,"AIV_LASTFIGHTCOMMENT");
-        const auto valid = [](int32_t i) { return i>=0 && uint32_t(i)<daedalus::INpc::aivar_count; };
+        const auto valid = [](int32_t i) { return i>=0 && uint32_t(i)<NpcRecord::aivar_count; };
         if(!none || !valid(attack) || !valid(fight) || !valid(comment))
           throw std::runtime_error("fight deed needs native attack variables and AR_NONE");
         auto& aiv = n->handle().aivar;
@@ -384,7 +384,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
           n->handle().aivar[size_t(*reason)] = *kill;
         n->setExternalControl(false);
         n->setTarget(tg);
-        const auto attack=n->isMonster() ? w.script().findFunction("ZS_MM_ATTACK") : state;
+        const auto attack=n->isMonster() ? w.rules().findFunction("ZS_MM_ATTACK") : state;
         n->aiPush(AiQueue::aiStartState(attack,0,tg,nullptr,""));
         }
       ++sent;
@@ -504,8 +504,8 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
       }
     auto& h = n->handle();
     if(a.size()>2 && a[2]=="off")
-      h.flags = daedalus::NpcFlag(uint32_t(h.flags) & ~uint32_t(daedalus::NpcFlag::IMMORTAL)); else
-      h.flags = daedalus::NpcFlag(uint32_t(h.flags) |  uint32_t(daedalus::NpcFlag::IMMORTAL));
+      h.flags = NpcFlag(uint32_t(h.flags) & ~uint32_t(NpcFlag::IMMORTAL)); else
+      h.flags = NpcFlag(uint32_t(h.flags) |  uint32_t(NpcFlag::IMMORTAL));
     say("immortal " + symName(w,n) + " " + (n->isImmortal() ? "on" : "off"));
     }
   else if(c=="stun-drift") {

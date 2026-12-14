@@ -165,6 +165,8 @@ ActivityDefinitions::PointActivity RpgRoutineRuntime::toPointActivity(const Acti
     pt.gestures.push_back(std::move(g));
     }
   pt.rollRange = def.rollRange > 0 ? def.rollRange : int32_t(pt.gestures.size());
+  if(!pt.gestures.empty() && pt.rollRange > int32_t(pt.gestures.size()))
+    pt.rollRange = int32_t(pt.gestures.size());
   if(!def.portalEventFunction.empty() && def.portalRollRange > 0) {
     ActivityDefinitions::PointActivity::PortalEvent pe;
     pe.function      = def.portalEventFunction;
@@ -408,9 +410,24 @@ void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
       }
     }
 
+  auto monsterWindowRank = [](std::string_view upperName) -> int {
+    if(upperName == "ZS_MM_RTN_SLEEP")     return 0;
+    if(upperName == "ZS_MM_RTN_REST")      return 1;
+    if(upperName == "ZS_MM_RTN_ROAM")      return 2;
+    if(upperName == "ZS_MM_RTN_EATGROUND") return 3;
+    if(upperName == "ZS_MM_RTN_WUSEL")     return 4;
+    if(upperName == "ZS_MM_RTN_ORCSIT")    return 5;
+    return 6;
+    };
   std::sort(monsterWindowStates.begin(), monsterWindowStates.end(),
-            [](const StateEntry* a, const StateEntry* b) {
-              return a->windowStartAivar < b->windowStartAivar;
+            [&](const StateEntry* a, const StateEntry* b) {
+              const int ra = monsterWindowRank(a->upperName);
+              const int rb = monsterWindowRank(b->upperName);
+              if(ra != rb)
+                return ra < rb;
+              if(a->windowStartAivar != b->windowStartAivar)
+                return a->windowStartAivar < b->windowStartAivar;
+              return a->canonicalId < b->canonicalId;
               });
 
   // Compile declarative routines (`data/routines.json`) into stock IDs (when available) or hash-derived ScriptFn IDs.

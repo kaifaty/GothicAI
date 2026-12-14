@@ -1333,7 +1333,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
   const int32_t spellId = active->spellId();
   const SpellDef* def = env.registry->findSpellByRuntimeId(spellId);
   if(def == nullptr)
-    return release ? SPL_SENDSTOP : SPL_SENDCAST;
+    return SPL_SENDSTOP;
   if(def->disabled)
     return SPL_SENDSTOP;
 
@@ -1364,7 +1364,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
       if(res.hasStatus) {
         const int32_t hookCost = res.manaCost.value_or(in.manaCost);
         if(hookCost > 0 && (res.status == SPL_SENDCAST || res.status == SPL_NEXTLEVEL || res.status == SPL_RECEIVEINVEST))
-          npc.changeAttribute(ATR_MANA, -hookCost, false);
+          npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - hookCost);
         return res.status;
         }
       if(res.manaCost.has_value())
@@ -1402,7 +1402,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     for(int32_t level = 1; level <= 3; ++level) {
       if(chargeLevel <= level && manaInvested > level * stepThreshold) {
         if(stepCost > 0)
-          npc.changeAttribute(ATR_MANA, -stepCost, false);
+          npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - stepCost);
         chargeLevel = level + 1;
         return SPL_NEXTLEVEL;
         }
@@ -1419,12 +1419,12 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const int32_t runeCost   = hookCostOverride.value_or(resolveManaCostForItem(*def, false));
     if(isScroll && available >= scrollCost) {
       if(scrollCost > 0)
-        npc.changeAttribute(ATR_MANA, -scrollCost, false);
+        npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - scrollCost);
       return SPL_SENDCAST;
       }
     if(available >= runeCost) {
       if(runeCost > 0)
-        npc.changeAttribute(ATR_MANA, -runeCost, false);
+        npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - runeCost);
       return SPL_SENDCAST;
       }
     return SPL_SENDSTOP;
@@ -1437,13 +1437,13 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
       if(npc.attribute(ATR_MANA) < cost)
         return SPL_SENDSTOP;
       if(cost > 0)
-        npc.changeAttribute(ATR_MANA, -cost, false);
+        npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - cost);
       return SPL_SENDCAST;
       }
     const int32_t req = (manaInvested == 0) ? hookCostOverride.value_or(resolveManaCostForItem(*def, false)) : 1;
     if(npc.attribute(ATR_MANA) < req)
       return manaInvested == 0 ? SPL_SENDSTOP : SPL_SENDCAST;
-    npc.changeAttribute(ATR_MANA, -1, false);
+    npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - 1);
     if(def->preCastMode == "suck_energy" && target != nullptr && !target->isDown()) {
       const int32_t drain = std::max(1, def->damage);
       target->changeAttribute(ATR_HITPOINTS, -drain, false);
@@ -1458,7 +1458,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
   if(npc.attribute(ATR_MANA) < cost)
     return SPL_SENDSTOP;
   if(cost > 0)
-    npc.changeAttribute(ATR_MANA, -cost, false);
+    npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - cost);
 
   auto clearStandardPerceptions = [](Npc& n) {
     static constexpr PercType kClear[] = {
@@ -1479,12 +1479,13 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
       }
     target->handle().aivar[1] = 0; // CRIME_NONE
     target->handle().aivar[0] = 0; // FIGHT_NONE
+    const bool isG2 = (def->ownerMod == "base_gothic");
     const Attitude guildAtt = npc.world().rules().guildAttitude(*target, npc);
     if(guildAtt != ATT_HOSTILE && npc.world().rules().personAttitude(*target, npc) == ATT_HOSTILE)
       target->setTempAttitude(guildAtt);
-    else if(!npc.world().hasScript())
+    else if(!isG2)
       target->setTempAttitude(ATT_NEUTRAL);
-    if(!npc.world().hasScript()) {
+    if(!isG2) {
       target->setTarget(nullptr);
       target->clearAiQueue();
       }
@@ -1535,7 +1536,7 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     const int32_t step = resolveSpellStepCost(*def);
     const int32_t spend = std::min(step, std::max<int32_t>(0, npc.attribute(ATR_MANA)));
     if(spend > 0)
-      npc.changeAttribute(ATR_MANA, -spend, false);
+      npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - spend);
     }
 
   // Optional spell.execute Luau hook (<= 2.0 ms).

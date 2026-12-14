@@ -33,7 +33,6 @@
 #include "bloodstains.h"
 
 class GameSession;
-class GameScript;
 class Focus;
 class WayMatrix;
 class VisualFx;
@@ -275,8 +274,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     DynamicWorld*        physic()   const override { return wdynamic.get(); }
     GlobalEffects*       globalFx() const { return globFx.get();   }
 
-    GameScript&          script()   const;
-    bool                 hasScript() const;
     GameRules&           rules()    const { return *gameRules; }
     const GuildTraits&   guildTraits() const { return guildKinds; }
     GameSession&         gameSession() const { return game; }

@@ -15,7 +15,7 @@
 #include "camera.h"
 #include "gothic.h"
 #include "settings.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
@@ -630,15 +630,15 @@ void clothShoot(ClothContext ctx,World& world,Npc& player,std::string_view kind)
   if(bestArea<1.f) {arenaAbort("cloth projectile has no exposed native cloth face");return;}
   const bool arrow=kind=="arrow";
   std::optional<uint32_t> symbol;
-  if(arrow)symbol=world.script().findItemInstance("ITRW_ARROW");
+  if(arrow)symbol=world.rules().findItemInstance("ITRW_ARROW");
   else if(kind=="fireball" || kind=="wind") {
     const auto* catalog=baseNativeCatalog();
     if(!catalog) {arenaAbort("cloth projectile fixture requires a native item catalog");return;}
     for(const auto& [itemId,name]:catalog->identities.items) {
       if(!name.starts_with("ITRU_") && !name.starts_with("ITSC_"))continue;
       Item candidate(world,itemId,Item::T_Inventory);
-      if(world.script().physicalSpell(candidate.spellId())==
-         (kind=="wind"?GameScript::PhysicalSpell::WindFist:GameScript::PhysicalSpell::Fireball)) {symbol=itemId;break;}
+      if(world.rules().physicalSpell(candidate.spellId())==
+         (kind=="wind"?PhysicalSpell::WindFist:PhysicalSpell::Fireball)) {symbol=itemId;break;}
       }
     }
   if(!symbol) {arenaAbort("cloth fixture native projectile instance is unavailable");return;}
@@ -678,7 +678,7 @@ void clothArrowNpc(ClothContext ctx,World& world,Npc& player,std::string_view or
     }
   if(bestArea<1.f) {arenaAbort("cloth arrow-npc has no unobstructed face and NPC segment");return;}
   if(state.clothArrowNpc==nullptr) {
-    const auto symbol=world.script().findSymbolIndex("BAU_904_BAUER");
+    const auto symbol=world.rules().findSymbolIndex("BAU_904_BAUER");
     if(symbol==size_t(-1)) {arenaAbort("cloth arrow-npc fixture instance unavailable");return;}
     state.clothArrowNpc=world.addNpc(symbol,target);
     if(!state.clothArrowNpc) {arenaAbort("cloth arrow-npc fixture insertion failed");return;}
@@ -699,7 +699,7 @@ void clothArrowNpc(ClothContext ctx,World& world,Npc& player,std::string_view or
     if((order=="behind" && side< -5.f) || (order=="ahead" && side>5.f)) {prepared=true;break;}
     }
   if(!prepared) {arenaAbort("cloth arrow-npc fixture bones do not lie strictly before or after its banner");return;}
-  const auto arrowSymbol=world.script().findSymbolIndex("ITRW_ARROW");
+  const auto arrowSymbol=world.rules().findSymbolIndex("ITRW_ARROW");
   if(arrowSymbol==size_t(-1)) {arenaAbort("cloth arrow-npc native arrow item unavailable");return;}
   Item item(world,arrowSymbol,Item::T_Inventory);
   constexpr uint64_t dt=100;

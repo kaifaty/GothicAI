@@ -15,7 +15,7 @@
 #include <stdexcept>
 
 #include "game/constants.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "physics/dynamicworld.h"
@@ -158,7 +158,7 @@ bool groundNear(World& world, Vec3& at) {
   }
 
 Npc* spawn(World& world, const char* instance, Vec3 at) {
-  const auto id = world.script().storyNpcId(instance);
+  const auto id = world.rules().findNpcInstance(instance);
   if(!id)
     fail(std::string("no instance ")+instance);
   if(!groundNear(world,at))
@@ -171,7 +171,7 @@ Npc* spawn(World& world, const char* instance, Vec3 at) {
 
 void giveMissionItem(World& world, Npc& npc) {
   for(const char* name:MissionItems) {
-    const auto id = world.script().findItemInstance(name);
+    const auto id = world.rules().findItemInstance(name);
     if(!id)
       continue;
     if(auto* it = npc.addItem(*id,1); it!=nullptr && it->isMission())
@@ -255,13 +255,13 @@ void setup(World& world, Npc& hero, bool sleepBatch) {
         role = &r;
     auto* npc = spawn(world,role->instance,anchor+right*places[i].side+fwd*places[i].ahead);
     if(!role->monster)
-      npc->handle().type = daedalus::NpcType(std::string_view(role->name)=="story" ? main : ambient);
+      npc->handle().type = NpcType(std::string_view(role->name)=="story" ? main : ambient);
     if(std::string_view(role->name)=="mission" || std::string_view(role->name)=="sleeper_mission")
       giveMissionItem(world,*npc);
     kill(*npc,hero);
     // IMMORTAL people cannot be killed by damage: the flag is set on the body itself.
     if(std::string_view(role->name)=="immortal")
-      npc->handle().flags = npc->handle().flags | daedalus::NpcFlag::IMMORTAL;
+      npc->handle().flags = npc->handle().flags | NpcFlag::IMMORTAL;
     st.actors[role->name] = Actor{role,npc,{},false,sleepBatch};
     }
   st.sleepBatch = sleepBatch;
@@ -275,7 +275,7 @@ void setup(World& world, Npc& hero, bool sleepBatch) {
   }
 
 Npc* findDead(World& world, Npc& hero, const char* instance) {
-  const auto id = world.script().storyNpcId(instance);
+  const auto id = world.rules().findNpcInstance(instance);
   if(!id)
     return nullptr;
   Npc*  best = nullptr;
@@ -296,7 +296,7 @@ Npc* findDead(World& world, Npc& hero, const char* instance) {
 Npc* findObserver(World& world, Npc& hero, bool create) {
   if(st.observer!=nullptr && inWorld(world,st.observer) && !st.observer->isDead())
     return st.observer;
-  if(const auto id = world.script().storyNpcId(ObserverInstance)) {
+  if(const auto id = world.rules().findNpcInstance(ObserverInstance)) {
     for(uint32_t i=0;i<world.npcCount();++i)
       if(auto* n = world.npcById(i); n!=nullptr && n->instanceSymbol()==*id && !n->isDead())
         st.observer = n;

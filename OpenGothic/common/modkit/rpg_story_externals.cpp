@@ -124,12 +124,8 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
   bindExt("printdebugch",     [](int, std::string_view) {});
   bindExt("printdebuginst",   [](std::string_view) {});
   bindExt("printdebuginstch", [](int, std::string_view) {});
-  bindExt("introducechapter", [this](std::string_view title, std::string_view subtitle,
-                                     std::string_view img, std::string_view snd, int timeMs) {
-    if(auto ch = globalInt("KAPITEL")) {
-      if(auto* store = rules.modStateStore())
-        RpgStoryRuntime::setChapter(*store, *ch);
-      }
+  bindExt("introducechapter", [](std::string_view title, std::string_view subtitle,
+                                 std::string_view img, std::string_view snd, int timeMs) {
     GameHost::inst().introduceChapter(title, subtitle, img, snd, timeMs);
     });
   bindExt("playvideo", [](std::string_view name) {
@@ -292,10 +288,8 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* wrld = activeWorld();
     if(wrld == nullptr || npcInst <= 0)
       return;
-    if(const auto* reg = rules.contentRegistry()) {
-      if(const auto* arch = reg->findNpcByRuntimeId(uint32_t(npcInst)); arch != nullptr && arch->disabled)
-        return;
-      }
+    if(rules.isNpcDisabledOrRemoved(uint32_t(npcInst)))
+      return;
     auto* npc = wrld->addNpc(size_t(npcInst), wp);
     if(npc != nullptr)
       rules.fixNpcPosition(*npc, 0.f, 150.f);
@@ -311,7 +305,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* wrld = activeWorld();
     if(wrld == nullptr || wp.empty() || itemInst <= 0)
       return;
-    if(const auto* reg = rules.contentRegistry(); reg != nullptr && reg->isItemDisabled(uint32_t(itemInst)))
+    if(rules.isItemDisabledOrRemoved(uint32_t(itemInst)))
       return;
     wrld->addItem(size_t(itemInst), wp);
     });
@@ -477,10 +471,8 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* at   = resolveNpc(ref);
     if(wrld == nullptr || at == nullptr || clsId <= 0)
       return;
-    if(const auto* reg = rules.contentRegistry()) {
-      if(const auto* arch = reg->findNpcByRuntimeId(uint32_t(clsId)); arch != nullptr && arch->disabled)
-        return;
-      }
+    if(rules.isNpcDisabledOrRemoved(uint32_t(clsId)))
+      return;
     for(int32_t i = 0; i < count; ++i) {
       if(auto* npc = wrld->addNpc(size_t(clsId), at->position()))
         rules.fixNpcPosition(*npc, at->rotation() + 360.f * float(i) / float(std::max(1, count)), 100.f);
@@ -1224,7 +1216,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* npc = resolveNpc(ref);
     if(npc == nullptr)
       return;
-    if(itemInst <= 0 || (rules.contentRegistry() != nullptr && rules.contentRegistry()->isItemDisabled(uint32_t(itemInst)))) {
+    if(itemInst <= 0 || rules.isItemDisabledOrRemoved(uint32_t(itemInst))) {
       setItemSlot(nullptr);
       return;
       }
@@ -1234,7 +1226,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* npc = resolveNpc(ref);
     if(npc == nullptr || amount <= 0)
       return;
-    if(itemInst <= 0 || (rules.contentRegistry() != nullptr && rules.contentRegistry()->isItemDisabled(uint32_t(itemInst)))) {
+    if(itemInst <= 0 || rules.isItemDisabledOrRemoved(uint32_t(itemInst))) {
       setItemSlot(nullptr);
       return;
       }
@@ -1369,49 +1361,12 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
       }
     });
   bindInt("b_givedeathinv", [this](ActorPtr actor) {
-    auto* npc  = resolveNpc(actor);
-    auto* wrld = activeWorld();
-    if(npc == nullptr || wrld == nullptr || rules.contentRegistry() == nullptr)
+    auto* npc = resolveNpc(actor);
+    if(npc == nullptr)
       return;
     if(auto* slot = storyOwnedInstance("B_GIVEDEATHINV.SLF"))
       *slot = actor;
-    const int32_t yes = intConstant("TRUE").value_or(1);
-    RpgTrophyRuntime::MatchContext tctx;
-    tctx.selfActor = npc;
-    if(const auto* selfSlot = storyOwnedInstance("SELF")) {
-      if(auto* selfNpc = resolveNpc(*selfSlot))
-        tctx.selfActor = selfNpc;
-      }
-    tctx.intConstant = [this](std::string_view s) -> std::optional<int32_t> {
-      if(const auto c = intConstant(s))
-        return c;
-      if(const auto v = globalInt(s))
-        return v;
-      if(auto* br = rules.symbolBridge())
-        return br->getInt(s);
-      return std::nullopt;
-      };
-    tctx.symbolNpcId = [this](std::string_view s) -> std::optional<uint32_t> {
-      const size_t idx = rules.findSymbolIndex(s);
-      return idx != size_t(-1) ? std::optional<uint32_t>(uint32_t(idx)) : std::nullopt;
-      };
-    tctx.hasTalentIndex = [this, yes](size_t idx) -> bool {
-      if(const auto* slot = state.find("PLAYER_TALENT_TAKEANIMALTROPHY")) {
-        if(const auto* arr = std::get_if<ScriptVars::Array<int32_t>>(slot))
-          return idx < arr->values.size() && arr->values[idx] == yes;
-        }
-      return false;
-      };
-    std::unordered_map<size_t, int32_t> cachedRolls;
-    tctx.randomDrawRoll = [this, npc, &cachedRolls](size_t drawIdx) -> std::optional<int32_t> {
-      if(auto it = cachedRolls.find(drawIdx); it != cachedRolls.end())
-        return it->second;
-      const int32_t roll = int32_t(rules.rand(100, npc));
-      cachedRolls.emplace(drawIdx, roll);
-      return roll;
-      };
-    const auto randFn = [this](uint32_t max, const Npc* who) { return rules.rand(max, who); };
-    RpgTrophyRuntime::applyDeathTrophies(*npc, *rules.contentRegistry(), randFn, tctx);
+    giveDeathTrophies(*npc);
     });
   }
 

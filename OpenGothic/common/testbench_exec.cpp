@@ -8,7 +8,7 @@
 #include "ui/gamemenu.h"
 #include "navbench.h"
 #include "navdemos.h"
-#include "game/gamescript.h"
+#include "game/gamerules.h"
 #include "game/definitions/sounddefinitions.h"
 #include "game/archerai.h"
 #include "game/playercontrol.h"
@@ -562,7 +562,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   else if(bodyCommand(bodyContext(),a,w,pl)) return;
   else if(c=="knockdown-launch-equip") {
     auto* npc=findNpc(w,pl,"SLD_826_SOELDNER");
-    const auto weapon=w.script().findSymbolIndex("ITMW_2H_SLD_AXE");
+    const auto weapon=w.rules().findSymbolIndex("ITMW_2H_SLD_AXE");
     if(npc==nullptr || weapon==size_t(-1)) {arenaAbort("knockdown launch actors or weapon missing");return;}
     npc->setToFightMode(weapon);
     if(npc->weaponState()!=WeaponState::W2H || npc->currentMeleeWeapon()==nullptr ||
@@ -705,7 +705,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     char buf[256];
     std::snprintf(buf,sizeof(buf),"pos %.0f %.0f %.0f rot=%.1f bs=%u air=%d swim=%d slide=%d mob=%d guild=%u aligned=%d",p.x,p.y,p.z,pl.rotation(),
                   unsigned(pl.bodyStateMasked()),int(pl.isInAir()),int(pl.isSwim()),int(pl.isSlide()),int(pl.interactive()!=nullptr),
-                  unsigned(pl.guild()),int(w.script().guildVal().surface_align[pl.guild()]));
+                  unsigned(pl.guild()),int(w.rules().guildVal().surface_align[pl.guild()]));
     say(buf);
     }
   else if((c=="talk" || c=="speak" || c=="dialog" || c=="choose" || c=="hear" || c=="think" || c=="nearby" || c=="state" || c=="come" || c=="pair" || c=="where" || c=="ptt" || c=="waitreply" || c=="waitquiet" || c=="waitai" || c=="mark" || c=="ai") && dialogCommand(dialogContext(),line,a,w,pl)) return;
@@ -832,7 +832,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     Flinch::probeNpc = bench.subject;
     char buf[160] = "watch nobody";
     if(n!=nullptr) {
-      const auto name = w.script().storyNpcName(uint32_t(n->instanceSymbol()));
+      const auto name = w.rules().symbolName(uint32_t(n->instanceSymbol()));
       if(!name.empty())
         std::snprintf(buf,sizeof(buf),"watch %.*s dist=%.0f",int(name.size()),name.data(),double((n->position()-pl.position()).length()));
       }
@@ -950,7 +950,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
       say("transform back");
       return;
       }
-    const size_t id = w.script().findSymbolIndex(name);
+    const size_t id = w.rules().findSymbolIndex(name);
     const bool   ok = id!=size_t(-1) && pl.transformInto(id);
     bench.hasPrev = false;
     say(std::string(ok ? "transform " : "transform failed: ") + name);

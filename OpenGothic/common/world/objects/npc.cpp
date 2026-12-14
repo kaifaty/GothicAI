@@ -278,8 +278,7 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
   if(instance==size_t(-1))
     return;
 
-  if(!owner.hasScript())
-    owner.rules().initializeInstanceNpc(hnpc,instance);
+  owner.rules().initializeInstanceNpc(hnpc,instance);
 
   // vanilla behavior: equip best weapon and set non-zero damage type
   if(!isPlayer())
