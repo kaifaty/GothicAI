@@ -74,6 +74,8 @@ class RpgCombatFsmRuntime final {
     static bool runFreezeOrWhirlwindSpell(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runControlSpell(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runTimedSpellVictim(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
+    static bool runShrinkState(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
+    static bool runMagicHurtState(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runHealSelf(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runHumanFlee(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runWatchFight(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);

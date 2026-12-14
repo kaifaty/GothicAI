@@ -215,4 +215,58 @@ void RpgCrimeRuntime::callGuards(Npc& self, Npc* other, const RpgGuildTable& gui
     callForHelp();
   }
 
+bool RpgCrimeRuntime::canPickpocket(const Npc& victim, const Npc& thief, int32_t reqDex, int32_t gold,
+                                    IScriptSymbolBridge* bridge, bool inTalk) {
+  constexpr size_t kPickedPocketAivar = 6; // AIV_PLAYERHASPICKEDMYPOCKET
+  const auto& vHp = victim.handlePtr();
+  const auto& tHp = thief.handlePtr();
+  if(!vHp || !tHp)
+    return false;
+  const bool    possessed  = crimeConstant(bridge, "NPCOBSESSEDBYDMT", 0) != 0;
+  const int32_t diff       = crimeConstant(bridge, "THEFTDIFF", 10);
+  const int32_t minimum    = std::bit_cast<int32_t>(uint32_t(reqDex) - uint32_t(diff));
+  const int32_t thiefDex   = tHp->attribute[ATR_DEXTERITY];
+  const bool    robbed     = vHp->aivar[kPickedPocketAivar] != 0;
+  const bool    trained    = thief.talentSkill(TALENT_PICKPOCKET) == 1;
+  if(possessed || thiefDex < minimum || robbed || !trained)
+    return false;
+  if(inTalk && bridge != nullptr) {
+    bridge->setInt("THEFTDEXGLOB", reqDex <= 20 ? 10 : reqDex);
+    bridge->setInt("THEFTGOLDGLOB", gold);
+    }
+  return true;
+  }
+
+int32_t RpgCrimeRuntime::computePickpocketXp(IScriptSymbolBridge* bridge) {
+  const int32_t count = std::bit_cast<int32_t>(uint32_t(crimeConstant(bridge, "VICTIMCOUNT", 0)) + 1u);
+  if(bridge != nullptr)
+    bridge->setInt("VICTIMCOUNT", count);
+  int32_t victimLevel = crimeConstant(bridge, "VICTIMLEVEL", 0);
+  if(victimLevel == 0) {
+    victimLevel = 2;
+    if(bridge != nullptr)
+      bridge->setInt("VICTIMLEVEL", victimLevel);
+    }
+  int32_t thiefLevel = crimeConstant(bridge, "THIEFLEVEL", 0);
+  if(count >= victimLevel) {
+    thiefLevel = std::bit_cast<int32_t>(uint32_t(thiefLevel) + 1u);
+    victimLevel = std::bit_cast<int32_t>(uint32_t(count) + uint32_t(thiefLevel));
+    if(bridge != nullptr) {
+      bridge->setInt("THIEFLEVEL", thiefLevel);
+      bridge->setInt("VICTIMLEVEL", victimLevel);
+      }
+    }
+  const int32_t baseXp = crimeConstant(bridge, "THIEFXP", 50);
+  return std::bit_cast<int32_t>(10u * uint32_t(thiefLevel) + uint32_t(baseXp));
+  }
+
+void RpgCrimeRuntime::decrementPickpocketVictimCount(IScriptSymbolBridge* bridge) {
+  if(bridge == nullptr)
+    return;
+  const int32_t count = crimeConstant(bridge, "VICTIMCOUNT", 0);
+  const int32_t lvl   = crimeConstant(bridge, "THIEFLEVEL", 0);
+  if(count > lvl)
+    bridge->setInt("VICTIMCOUNT", count - 1);
+  }
+
 } // namespace modkit

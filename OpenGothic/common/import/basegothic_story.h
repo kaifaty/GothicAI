@@ -28,5 +28,7 @@ void exportQuests(const ExportContext& ctx);
 void exportDialogs(const ExportContext& ctx);
 void exportChapters(const ExportContext& ctx);
 void exportTriggers(const ExportContext& ctx);
+std::string generateStoryHooksLuau();
+bool exportStoryHooks(const ExportContext& ctx);
 
 } // namespace BaseGothicStory

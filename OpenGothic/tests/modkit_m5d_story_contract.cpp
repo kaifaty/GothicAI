@@ -1405,6 +1405,147 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   hero->handle().exp_next = hero->handle().exp + 10;
   rules->invokeState(guard, hero, nullptr, deadInit);
   CHECK(levelUpHookCalled);
+
+  // --- Wave M7e-2 (#2208 fixes + shrink/burn/pyro + pickpocket + story_hooks.luau) ---
+  // 1. #2208 item 1: ZS_CLEARROOM_LOOP ends immediately when player has left the owned room
+  const ScriptFn clearRoomLoop = rules->findFunction("ZS_CLEARROOM_LOOP");
+  CHECK(clearRoomLoop.isValid());
+  guard->setTarget(nullptr);
+  guard->setStateTime(5000);
+  CHECK(rules->invokeState(guard, hero, nullptr, clearRoomLoop) == 1);
+  CHECK(guard->target() == nullptr);
+
+  // 2. #2208 item 2: B_ASSESSMAGICSLEEPTALK is registered and dispatches transition to ZS_OBSERVEPLAYER
+  const ScriptFn magicSleepTalk = rules->findFunction("B_ASSESSMAGICSLEEPTALK");
+  CHECK(magicSleepTalk.isValid());
+  CHECK(rules->symbolName(magicSleepTalk.ptr) == "B_ASSESSMAGICSLEEPTALK");
+  rules->invokeState(guard, hero, nullptr, magicSleepTalk);
+
+  // 3. #2208 item 3: Full 14-step ZS_MAGICSHRINK -> weakens HP/STR/protections by 90% and transitions to ZS_MAGICSHRUNK
+  const ScriptFn shrinkInit = rules->findFunction("ZS_MAGICSHRINK");
+  const ScriptFn shrinkLoop = rules->findFunction("ZS_MAGICSHRINK_LOOP");
+  const ScriptFn shrunkInit = rules->findFunction("ZS_MAGICSHRUNK");
+  CHECK(shrinkInit.isValid() && shrinkLoop.isValid() && shrunkInit.isValid());
+  sheep->handle().attribute[ATR_HITPOINTS]    = 100;
+  sheep->handle().attribute[ATR_HITPOINTSMAX] = 100;
+  sheep->handle().attribute[ATR_STRENGTH]     = 100;
+  sheep->handle().protection[PROT_EDGE]       = 50;
+  sheep->handle().protection[PROT_FLY]        = 40;
+  CHECK(rules->invokeState(sheep, hero, nullptr, shrinkInit) == 0);
+  CHECK(sheep->handle().aivar[42] == 0);
+  for(int step = 0; step < 14; ++step)
+    CHECK(rules->invokeState(sheep, hero, nullptr, shrinkLoop) == 0);
+  CHECK(sheep->handle().aivar[42] == 14);
+  CHECK(sheep->attribute(ATR_HITPOINTS) == 10);
+  CHECK(sheep->attribute(ATR_HITPOINTSMAX) == 10);
+  CHECK(sheep->attribute(ATR_STRENGTH) == 10);
+  CHECK(sheep->handle().protection[PROT_EDGE] == 5);
+  CHECK(sheep->handle().protection[PROT_FLY] == 0);
+  CHECK(rules->invokeState(sheep, hero, nullptr, shrinkLoop) == 1);
+  CHECK(sheep->handle().start_aistate == int32_t(shrunkInit.ptr));
+
+  // 4. ZS_PYRO & ZS_MAGICBURNSHORT & B_RESTARTBURN
+  const ScriptFn pyroLoop      = rules->findFunction("ZS_PYRO_LOOP");
+  const ScriptFn burnShortLoop = rules->findFunction("ZS_MAGICBURNSHORT_LOOP");
+  const ScriptFn restartBurn   = rules->findFunction("B_RESTARTBURN");
+  CHECK(pyroLoop.isValid() && burnShortLoop.isValid() && restartBurn.isValid());
+  guard->handle().attribute[ATR_HITPOINTS] = 100;
+  guard->setStateTime(1000);
+  CHECK(rules->invokeState(guard, hero, nullptr, pyroLoop) == 0);
+  CHECK(guard->attribute(ATR_HITPOINTS) == 80);
+  guard->setStateTime(1000);
+  CHECK(rules->invokeState(guard, hero, nullptr, burnShortLoop) == 1);
+  CHECK(guard->attribute(ATR_HITPOINTS) == 79);
+
+  // 5. RpgCrimeRuntime pickpocket check & progressive XP
+  hero->handle().attribute[ATR_DEXTERITY] = 35;
+  hero->setTalentSkill(TALENT_PICKPOCKET, 1);
+  guard->handle().aivar[6] = 0; // not yet robbed
+  CHECK(modkit::RpgCrimeRuntime::canPickpocket(*guard, *hero, 40, 120, bridge, true));
+  CHECK(bridge->getInt("THEFTDEXGLOB").value_or(0) == 40);
+  CHECK(bridge->getInt("THEFTGOLDGLOB").value_or(0) == 120);
+  const int32_t xp1 = modkit::RpgCrimeRuntime::computePickpocketXp(bridge);
+  const int32_t xp2 = modkit::RpgCrimeRuntime::computePickpocketXp(bridge);
+  CHECK(xp1 == 50 && xp2 == 60); // level rises on 2nd victim -> +10 XP
+  modkit::RpgCrimeRuntime::decrementPickpocketVictimCount(bridge);
+  CHECK(bridge->getInt("VICTIMCOUNT").value_or(0) == 1);
+
+  // 6. Verify G2 story_hooks.luau pattern runs cleanly in ModHost (dragons, bosses, chapter markers)
+  {
+    const fs::path shDir = tmpRoot / "m7e2_story_hooks_mod";
+    fs::remove_all(shDir);
+    fs::create_directories(shDir / "scripts");
+    writeTextFile(shDir / "mod.json", R"JSON({
+      "id": "m7e2_story_hooks",
+      "version": "1.0.0",
+      "sdk_api": "^3.0",
+      "scripts": ["scripts/story_hooks.luau"]
+    })JSON");
+    writeTextFile(shDir / "scripts" / "story_hooks.luau", R"LUAU(
+      local function bareUpper(sym)
+        if type(sym) ~= "string" then return "" end
+        local colon = string.find(sym, ":", 1, true)
+        if colon ~= nil then sym = string.sub(sym, colon + 1) end
+        return string.upper(sym)
+      end
+      local DRAGONS = {
+        DRAGON_SWAMP = "SWAMPDRAGON_ISDEAD", DRAGON_ROCK = "ROCKDRAGON_ISDEAD",
+        DRAGON_FIRE = "FIREDRAGON_ISDEAD", DRAGON_ICE = "ICEDRAGON_ISDEAD",
+      }
+      events.on("modkit:npc_death", function(ev)
+        local sym = bareUpper(ev.victim_symbol)
+        local df = DRAGONS[sym]
+        if df ~= nil and query.flag(df) == 0 then
+          world.transaction(function(tx)
+            tx:set_flag(df, 1)
+            tx:add_flag("DRAGONKILLCOUNT", 1)
+            local n = 0
+            for _, f in pairs(DRAGONS) do
+              if f == df or query.flag(f) ~= 0 then n = n + 1 end
+            end
+            if n >= 4 then tx:set_flag("MIS_ALLDRAGONSDEAD", 1) end
+          end)
+        elseif sym == "BDT_1090_ADDON_RAVEN" then
+          world.transaction(function(tx) tx:set_flag("RAVEN_ISDEAD", 1) end)
+        end
+      end)
+      hooks.register("chapter.enter", function(ctx)
+        if ctx.chapter == 6 and query.flag("STARTUP_DRAGONISLAND_ENTERED") == 0 then
+          world.transaction(function(tx) tx:set_flag("STARTUP_DRAGONISLAND_ENTERED", 1) end)
+        end
+        return nil
+      end)
+    )LUAU");
+
+    modkit::ContentRegistry shReg;
+    modkit::ModHost shHost;
+    std::vector<std::string> shWarn;
+    std::string shErr;
+    const fs::path shModsRoot = tmpRoot / "m7e2_sh_mods";
+    fs::remove_all(shModsRoot);
+    fs::create_directories(shModsRoot);
+    fs::rename(shDir, shModsRoot / "m7e2_story_hooks");
+    CHECK(shHost.loadFromDirectory(shModsRoot, shReg, shWarn, shErr));
+    CHECK(shErr.empty());
+
+    modkit::HeadlessWorldAdapter hwa(shReg);
+    shHost.dispatchNpcDeath(hwa, sheep->entityId(), "base_gothic:dragon_swamp", hero->entityId(), "PC_HERO");
+    shHost.dispatchNpcDeath(hwa, sheep->entityId(), "base_gothic:dragon_rock",  hero->entityId(), "PC_HERO");
+    shHost.dispatchNpcDeath(hwa, sheep->entityId(), "base_gothic:dragon_fire",  hero->entityId(), "PC_HERO");
+    shHost.dispatchNpcDeath(hwa, sheep->entityId(), "base_gothic:dragon_ice",   hero->entityId(), "PC_HERO");
+    shHost.dispatchNpcDeath(hwa, guard->entityId(), "base_gothic:bdt_1090_addon_raven", hero->entityId(), "PC_HERO");
+    modkit::ChapterEnterHookInput cin;
+    cin.hero = hero->entityId();
+    cin.chapter = 6;
+    cin.chapterId = "base_gothic:chapter_6";
+    shHost.evaluateChapterEnter(hwa, cin);
+
+    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "DRAGONKILLCOUNT") == 4);
+    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "MIS_ALLDRAGONSDEAD") == 1);
+    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "RAVEN_ISDEAD") == 1);
+    CHECK(modkit::RpgStoryRuntime::flag(shHost.stateStore(), "STARTUP_DRAGONISLAND_ENTERED") == 1);
+    CHECK(!shHost.statuses().empty() && shHost.statuses()[0].faultCount == 0u);
+  }
   }
 
 // --- Part B: Live Gothic II base_gothic story export + 0-C++-edit mod overlay + v59 save/load ---

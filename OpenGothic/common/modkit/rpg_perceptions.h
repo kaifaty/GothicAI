@@ -57,6 +57,10 @@ class RpgPerceptionRuntime final {
     static bool isMonsterPrey(uint32_t predatorGuild, uint32_t preyGuild) noexcept;
     static bool isMonsterFleeOnly(uint32_t guild) noexcept;
 
+    // Returns true if `intruder` is currently inside a non-public room owned by `witness`'s guild (or an allied guild).
+    static bool isRoomIntrusion(World& world, const Npc& witness, Npc& intruder,
+                                const RpgGuildTable* guilds);
+
     // Dispatches a built-in B_ASSESS* / B_MM_ASSESS* / B_STOP* / B_RESTART* callback.
     // Returns true if handled.
     static bool dispatch(World& world, Npc& self, Npc* other, Npc* victim,

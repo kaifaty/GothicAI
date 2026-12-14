@@ -64,6 +64,12 @@ class RpgCrimeRuntime final {
     static bool    wantsToCallGuards(const Npc& self, const Npc& npc, const RpgGuildTable& guilds);
     static void    callGuards(Npc& self, Npc* other, const RpgGuildTable& guilds,
                               IScriptSymbolBridge* bridge, const CallGuardsCallbacks& cb);
+
+    // Table-driven pickpocket check & progressive XP helpers (G2 C_BEKLAUEN / B_GIVEPICKPOCKETXP parity).
+    static bool    canPickpocket(const Npc& victim, const Npc& thief, int32_t reqDex, int32_t gold,
+                                 IScriptSymbolBridge* bridge, bool inTalk);
+    static int32_t computePickpocketXp(IScriptSymbolBridge* bridge);
+    static void    decrementPickpocketVictimCount(IScriptSymbolBridge* bridge);
   };
 
 } // namespace modkit

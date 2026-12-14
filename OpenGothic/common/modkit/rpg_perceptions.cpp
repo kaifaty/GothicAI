@@ -15,7 +15,7 @@
 namespace modkit {
 namespace {
 
-constexpr std::array<std::string_view, 39> kPerceptionFunctions = {
+constexpr std::array<std::string_view, 46> kPerceptionFunctions = {
   "B_ASSESSPLAYER",
   "B_ASSESSENEMY",
   "B_ASSESSMAGIC",
@@ -32,18 +32,25 @@ constexpr std::array<std::string_view, 39> kPerceptionFunctions = {
   "B_ASSESSWARN",
   "B_ASSESSTALK",
   "B_ASSESSSLEEPTALK",
+  "B_ASSESSMAGICSLEEPTALK",
   "B_MOVEMOB",
   "B_ASSESSSURPRISE",
   "B_ASSESSDEFEAT",
   "B_CHEERFIGHT",
   "B_STOPMAGICFLEE",
   "B_STOPMAGICSLEEP",
+  "B_STOPMAGICBURN",
+  "B_STOPMAGICBURNSHORT",
+  "B_STOPPYRO",
+  "B_STOPZAPPED",
   "B_RESTARTFREEZE",
   "B_RESTARTWHIRLWIND",
   "B_RESTARTINFLATE",
   "B_RESTARTSUCKENERGY",
   "B_RESTARTSWARM",
   "B_RESTARTGREENTENTACLE",
+  "B_RESTARTBURN",
+  "B_RESTARTBURNSHORT",
   "B_STOPSHORTZAPPED",
   "B_ASSESSFOLLOWPLAYER",
   "B_ASSESSGUIDEPLAYER",
@@ -242,6 +249,19 @@ bool RpgPerceptionRuntime::isMonsterFleeOnly(uint32_t guild) noexcept {
   return guild == kGilSheep || guild == kGilMeatbug;
   }
 
+bool RpgPerceptionRuntime::isRoomIntrusion(World& world, const Npc& witness, Npc& intruder,
+                                           const RpgGuildTable* guilds) {
+  const int32_t roomGuild   = world.guildOfRoom(intruder.portalName());
+  const int32_t noneGuild   = int32_t(world.guildTraits().none);
+  const int32_t publicGuild = int32_t(world.guildTraits().publicGuild);
+  if(roomGuild <= noneGuild || roomGuild == publicGuild)
+    return false;
+  const int32_t selfGuild = int32_t(witness.guild());
+  const bool allied = (guilds != nullptr) &&
+                      (guilds->getGuildAttitude(selfGuild, roomGuild) == ATT_FRIENDLY);
+  return allied || selfGuild == roomGuild;
+  }
+
 bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* victim,
                                     std::string_view fnName, const Callbacks& cb) {
   const std::string up = toUpperAscii(fnName);
@@ -304,11 +324,37 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     return true;
     }
 
-  if(up == "B_STOPSHORTZAPPED") {
+  if(up == "B_STOPSHORTZAPPED" || up == "B_STOPMAGICBURN" || up == "B_STOPMAGICBURNSHORT" ||
+     up == "B_STOPPYRO" || up == "B_STOPZAPPED") {
     enableCb(world, self, PERC_ASSESSMAGIC, "B_ASSESSMAGIC");
     self.clearAiQueue();
     self.aiPush(AiQueue::aiStandup());
     self.aiPush(AiQueue::aiContinueRoutine());
+    return true;
+    }
+
+  if(up == "B_RESTARTBURN" || up == "B_RESTARTBURNSHORT") {
+    const int32_t hit        = self.lastHitSpellId();
+    const bool    shortBurn  = (up == "B_RESTARTBURNSHORT");
+    const int32_t chargeFire = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_CHARGEFIREBALL", 30);
+    const int32_t fireStorm  = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_FIRESTORM", 38);
+    const int32_t fireBolt   = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_FIREBOLT", 19);
+    const int32_t instantFb  = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_INSTANTFIREBALL", 23);
+    const int32_t fireRain   = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_FIRERAIN", 42);
+    const bool sameEffect = (hit == chargeFire) ||
+                            (shortBurn ? (hit == fireStorm) : (hit == fireBolt || hit == instantFb || hit == fireRain));
+    if(sameEffect) {
+      self.setStateTime(0);
+      } else {
+      const int32_t iceCube = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_ICECUBE", 33);
+      const int32_t iceWave = RpgCrimeRuntime::crimeConstant(cb.bridge, "SPL_ICEWAVE", 39);
+      if(hit == iceCube || hit == iceWave) {
+        self.clearAiQueue();
+        clearPerceptions(self);
+        if(const ScriptFn freeze = world.rules().findFunction("ZS_MAGICFREEZE"); freeze.isValid())
+          self.aiPush(AiQueue::aiStartState(freeze, 0, other, nullptr, ""));
+        }
+      }
     return true;
     }
 
@@ -317,6 +363,13 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
       self.aiPush(AiQueue::aiUseMob("BEDHIGH", -1));
     if(const ScriptFn obs = world.rules().findFunction("ZS_OBSERVEPLAYER"); obs.isValid())
       self.aiPush(AiQueue::aiStartState(obs, 0, other, nullptr, ""));
+    return true;
+    }
+
+  if(up == "B_ASSESSMAGICSLEEPTALK") {
+    say(other, "$YOUDISTURBEDMYSLUMBER", false);
+    if(const ScriptFn obs = world.rules().findFunction("ZS_OBSERVEPLAYER"); obs.isValid())
+      self.aiPush(AiQueue::aiStartState(obs, 1, other, nullptr, ""));
     return true;
     }
 
@@ -501,15 +554,7 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
   if(up == "B_ASSESSENTERROOM" || up == "B_ASSESSPORTALCOLLISION") {
     if(other == nullptr || !other->isPlayer() || self.isDown() || !isHuman)
       return true;
-    const int32_t roomGuild   = world.guildOfRoom(other->portalName());
-    const int32_t noneGuild   = int32_t(world.guildTraits().none);
-    const int32_t publicGuild = int32_t(world.guildTraits().publicGuild);
-    if(roomGuild <= noneGuild || roomGuild == publicGuild)
-      return true;
-    const int32_t selfGuild = int32_t(self.guild());
-    const bool allied = (cb.guilds != nullptr) &&
-                        (cb.guilds->getGuildAttitude(selfGuild, roomGuild) == ATT_FRIENDLY);
-    if(!allied && selfGuild != roomGuild)
+    if(!isRoomIntrusion(world, self, *other, cb.guilds))
       return true;
     const Attitude att = world.rules().personAttitude(self, *other);
     if(att != ATT_FRIENDLY && distBetween(self, *other) <= 800.f) {

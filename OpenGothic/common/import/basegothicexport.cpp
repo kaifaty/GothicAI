@@ -203,7 +203,7 @@ std::string canonicalNpcOf(const StockContext& ctx, std::string_view sym) {
   return sanitizeLocalId(sym, "npc");
   }
 
-void writeManifest(const fs::path& out, bool includeEffectScripts) {
+void writeManifest(const fs::path& out, bool includeEffectScripts, bool includeStoryHooks) {
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& a = doc.GetAllocator();
   addStr(doc, "id", "base_gothic", a);
@@ -236,10 +236,14 @@ void writeManifest(const fs::path& out, bool includeEffectScripts) {
     data.PushBack(Json(file, a), a);
     }
   doc.AddMember("data", std::move(data), a);
-  if(includeEffectScripts) {
+  if(includeEffectScripts || includeStoryHooks) {
     Json scripts(rapidjson::kArrayType);
-    scripts.PushBack(Json("scripts/items.luau", a), a);
-    scripts.PushBack(Json("scripts/spells.luau", a), a);
+    if(includeEffectScripts) {
+      scripts.PushBack(Json("scripts/items.luau", a), a);
+      scripts.PushBack(Json("scripts/spells.luau", a), a);
+      }
+    if(includeStoryHooks)
+      scripts.PushBack(Json("scripts/story_hooks.luau", a), a);
     doc.AddMember("scripts", std::move(scripts), a);
     }
   doc.AddMember("patches", Json(rapidjson::kArrayType), a);
@@ -1133,7 +1137,6 @@ void write(const fs::path& out) {
   BaseGothicEffects::exportSpellsAndEffects(effCtx);
   BaseGothicEffects::exportStatuses(effCtx);
   const bool hasEffectScripts = BaseGothicEffects::exportEffectScripts(effCtx);
-  writeManifest(out, hasEffectScripts);
 
   BaseGothicStory::ExportContext storyCtx;
   storyCtx.outDir      = &out;
@@ -1146,6 +1149,8 @@ void write(const fs::path& out) {
   BaseGothicStory::exportDialogs(storyCtx);
   BaseGothicStory::exportChapters(storyCtx);
   BaseGothicStory::exportTriggers(storyCtx);
+  const bool hasStoryHooks = BaseGothicStory::exportStoryHooks(storyCtx);
+  writeManifest(out, hasEffectScripts, hasStoryHooks);
 
   exportTrades(out, ctx);
   exportTrophies(out, ctx);

@@ -51,7 +51,6 @@ void regenerateDragon(daedalus::INpc& actor) {
     position = 0;
     }
   }
-constexpr size_t shrinkStage = 42; // AIV_MM_SHRINKSTATE
 }
 
 bool GameScript::runMonsterRoutine(Npc& npc, std::string_view name, int& result) {
@@ -1144,62 +1143,7 @@ bool GameScript::runDormantGolem(Npc& npc, std::string_view name, int& result) {
   }
 
 bool GameScript::runShrinkState(Npc& npc, std::string_view name, int& result) {
-  const auto self=std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
-  result=LOOP_CONTINUE;
-
-  if(name=="ZS_MAGICSHRUNK") {
-    npc_settarget(self,nativeNpc("HERO"));
-    return true;
-    }
-  if(name=="ZS_MAGICSHRUNK_LOOP") {
-    ai_flee(self);
-    return true;
-    }
-  // Both End phases leave the scale and reduced attributes in place.
-  if(name.ends_with("_END"))
-    return true;
-
-  auto& record=npc.handle();
-  auto& stage=record.aivar[shrinkStage];
-  if(name=="ZS_MAGICSHRINK") {
-    if(npc_hasbodyflag(self,BS_FLAG_INTERRUPTABLE))
-      ai_standupquick(self);
-    else
-      ai_standup(self);
-    stage=0;
-    return true;
-    }
-
-  static constexpr float scale[]={
-    0.90f,0.85f,0.80f,0.75f,0.70f,0.65f,0.60f,0.55f,0.50f,0.45f,0.40f,0.35f,0.30f
-    };
-  if(stage>=0 && stage<int(std::size(scale))) {
-    const auto next=stage+1;
-    const auto value=scale[stage];
-    mdl_setmodelscale(self,value,value,value);
-    stage=next;
-    }
-  else if(stage==13) {
-    for(const auto attribute:{ATR_HITPOINTS,ATR_HITPOINTSMAX,ATR_STRENGTH})
-      npc_changeattribute(self,attribute,-(record.attribute[attribute]*9/10));
-    record.protection[PROT_BLUNT]/=10;
-    record.protection[PROT_EDGE]/=10;
-    record.protection[PROT_FIRE]/=10;
-    record.protection[PROT_FLY]=0;
-    record.protection[PROT_MAGIC]/=10;
-    record.protection[PROT_POINT]/=10;
-    stage=14;
-    }
-  else if(stage==14) {
-    const auto shrunk=findFunction("ZS_MAGICSHRUNK");
-    npc_clearaiqueue(self);
-    record.start_aistate=int32_t(shrunk.ptr);
-    ai_startstate(self,int(shrunk.ptr),1,"");
-    result=LOOP_END;
-    return true;
-    }
-  ai_wait(self,0.38f);
-  return true;
+  return modkit::RpgCombatFsmRuntime::runShrinkState(world(), npc, name, result, makeCombatCallbacks(npc));
   }
 
 bool GameScript::isUndeadNpc(const std::shared_ptr<daedalus::INpc>& npc) {
@@ -1224,65 +1168,7 @@ bool GameScript::isEvilNpc(const std::shared_ptr<daedalus::INpc>& npc) {
   }
 
 bool GameScript::runMagicHurtState(Npc& npc, std::string_view name, int& result) {
-  static constexpr struct State {
-    std::string_view name, stop, restart;
-    int32_t damage;
-    } states[]={
-    {"ZS_MAGICBURN","B_STOPMAGICBURN","B_RESTARTBURN",1},
-    {"ZS_MAGICBURNSHORT","B_STOPMAGICBURNSHORT","B_RESTARTBURNSHORT",1},
-    {"ZS_PYRO","B_STOPPYRO","",20},
-    {"ZS_ZAPPED","B_STOPZAPPED","",2}
-    };
-  const bool loop=name.ends_with("_LOOP"), end=name.ends_with("_END");
-  const auto stateName=name.substr(0,name.size()-(loop ? 5 : end ? 4 : 0));
-  const auto state=std::ranges::find(states,stateName,&State::name);
-  if(state==std::end(states))
-    return false;
-
-  const auto self=std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
-  const bool shortBurn=stateName=="ZS_MAGICBURNSHORT";
-  const bool burns=!state->restart.empty();
-  const auto stand=[&] {
-    npc_clearaiqueue(self);
-    ai_standup(self);
-    };
-  result=LOOP_CONTINUE;
-  if(end) {
-    if(shortBurn)
-      stand();
-    return true;
-    }
-
-  const bool human=self->guild<int32_t(GIL_SEPERATOR_HUM);
-  if(!loop) {
-    npc_percenable(self,PERC_ASSESSSTOPMAGIC,int(findFunction(state->stop).ptr));
-    if(npc_hasbodyflag(self,BS_FLAG_INTERRUPTABLE))
-      ai_standupquick(self);
-    else
-      ai_standup(self);
-    if(shortBurn && human)
-      npc_playani(self,"S_FIRE_VICTIM");
-    else if(!burns && human)
-      ai_playani(self,"T_STAND_2_LIGHTNING_VICTIM");
-    return true;
-    }
-
-  if(burns)
-    npc_percenable(self,PERC_ASSESSMAGIC,int(findFunction(state->restart).ptr));
-  const auto seconds=npc_getstatetime(self);
-  const bool damageDue=burns ? seconds==1 : seconds>=1;
-  if(damageDue) {
-    npc_setstatetime(self,0);
-    magicHurtNpc(nativeNpc("OTHER"),self,state->damage);
-    } else if(shortBurn && human) {
-    npc_playani(self,"S_FIRE_VICTIM");
-    }
-
-  if((shortBurn && damageDue) || ((burns || damageDue) && self->attribute[ATR_HITPOINTS]<=0)) {
-    stand();
-    result=LOOP_END;
-    }
-  return true;
+  return modkit::RpgCombatFsmRuntime::runMagicHurtState(world(), npc, name, result, makeCombatCallbacks(npc));
   }
 
 void GameScript::wakeDormantGolem(Npc& npc) {

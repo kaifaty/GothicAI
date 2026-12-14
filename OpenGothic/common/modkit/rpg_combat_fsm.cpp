@@ -267,6 +267,8 @@ bool RpgCombatFsmRuntime::dispatch(World& world, Npc& npc, Npc* other, Npc* vict
          runFreezeOrWhirlwindSpell(world, npc, name, result, local) ||
          runControlSpell(world, npc, name, result, local) ||
          runTimedSpellVictim(world, npc, name, result, local) ||
+         runShrinkState(world, npc, name, result, local) ||
+         runMagicHurtState(world, npc, name, result, local) ||
          runHealSelf(world, npc, name, result, local) ||
          runHumanFlee(world, npc, name, result, local) ||
          runWatchFight(world, npc, name, result, local) ||
@@ -889,10 +891,17 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       result = kLoopEnd;
       return true;
       }
+    if(name == "ZS_CLEARROOM_LOOP" &&
+       (cb.otherActor == nullptr || !RpgPerceptionRuntime::isRoomIntrusion(world, npc, *cb.otherActor, cb.guilds))) {
+      result = kLoopEnd;
+      return true;
+      }
     if(int32_t(npc.stateTime() / 1000) >= timeout) {
       const bool shouldEscalate =
           (name == "ZS_CLEARROOM_LOOP" && cb.otherActor != nullptr &&
-           !cb.otherActor->isDown() && distBetween(npc, cb.otherActor) <= 600) ||
+           !cb.otherActor->isDown() &&
+           RpgPerceptionRuntime::isRoomIntrusion(world, npc, *cb.otherActor, cb.guilds) &&
+           distBetween(npc, cb.otherActor) <= 600) ||
           (name == "ZS_REACTTOWEAPON_LOOP" && cb.otherActor != nullptr &&
            !cb.otherActor->isDown() && cb.otherActor->weaponState() != WeaponState::NoWeapon &&
            distBetween(npc, cb.otherActor) <= 600);
@@ -938,16 +947,135 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
   if(name == "ZS_TALK_END")
     return true;
 
-  if(name.starts_with("ZS_MAGICSHRINK") || name.starts_with("ZS_MAGICSHRUNK") ||
-     name.starts_with("ZS_MAGICBURN") || name.starts_with("ZS_PYRO") || name.starts_with("ZS_ZAPPED")) {
-    if(name.ends_with("_LOOP")) {
-      const int32_t limit = name.starts_with("ZS_MAGICSHRINK") ? 5 : 4;
-      result = int32_t(npc.stateTime() / 1000) >= limit ? kLoopEnd : kLoopContinue;
-      }
+  return false;
+  }
+
+bool RpgCombatFsmRuntime::runShrinkState(World& world, Npc& npc, std::string_view name,
+                                         int& result, const Callbacks& cb) {
+  if(!name.starts_with("ZS_MAGICSHRINK") && !name.starts_with("ZS_MAGICSHRUNK"))
+    return false;
+
+  constexpr size_t kShrinkStageAivar = 42; // AIV_MM_ShrinkState
+  result = kLoopContinue;
+
+  if(name == "ZS_MAGICSHRUNK") {
+    Npc* hero = cb.heroActor != nullptr ? cb.heroActor : world.player();
+    if(hero != nullptr)
+      npc.setTarget(hero);
+    return true;
+    }
+  if(name == "ZS_MAGICSHRUNK_LOOP") {
+    npc.aiPush(AiQueue::aiFlee());
+    return true;
+    }
+  if(name.ends_with("_END"))
+    return true;
+
+  auto& record = npc.handle();
+  auto& stage  = record.aivar[kShrinkStageAivar];
+  if(name == "ZS_MAGICSHRINK") {
+    if(npc.hasStateFlag(BS_FLAG_INTERRUPTABLE))
+      npc.aiPush(AiQueue::aiStandupQuick());
+    else
+      npc.aiPush(AiQueue::aiStandup());
+    stage = 0;
     return true;
     }
 
-  return false;
+  static constexpr float kScale[] = {
+    0.90f, 0.85f, 0.80f, 0.75f, 0.70f, 0.65f, 0.60f, 0.55f, 0.50f, 0.45f, 0.40f, 0.35f, 0.30f
+    };
+  if(stage >= 0 && stage < int32_t(std::size(kScale))) {
+    const float v = kScale[stage];
+    npc.setScale(v, v, v);
+    ++stage;
+    } else if(stage == 13) {
+    for(const Attribute attr : {ATR_HITPOINTS, ATR_HITPOINTSMAX, ATR_STRENGTH})
+      npc.changeAttribute(attr, -(record.attribute[attr] * 9 / 10), false);
+    record.protection[PROT_BLUNT] /= 10;
+    record.protection[PROT_EDGE]  /= 10;
+    record.protection[PROT_FIRE]  /= 10;
+    record.protection[PROT_FLY]    = 0;
+    record.protection[PROT_MAGIC] /= 10;
+    record.protection[PROT_POINT] /= 10;
+    stage = 14;
+    } else if(stage == 14) {
+    const ScriptFn shrunk = findStateFn(world, "ZS_MAGICSHRUNK");
+    npc.clearAiQueue();
+    if(shrunk.isValid()) {
+      record.start_aistate = int32_t(shrunk.ptr);
+      npc.aiPush(AiQueue::aiStartState(shrunk, 1, nullptr, nullptr, ""));
+      }
+    result = kLoopEnd;
+    return true;
+    }
+  npc.aiPush(AiQueue::aiWait(380));
+  return true;
+  }
+
+bool RpgCombatFsmRuntime::runMagicHurtState(World& world, Npc& npc, std::string_view name,
+                                            int& result, const Callbacks& cb) {
+  static constexpr struct StateSpec {
+    std::string_view name, stop, restart;
+    int32_t          damage;
+    } kStates[] = {
+    {"ZS_MAGICBURN",      "B_STOPMAGICBURN",      "B_RESTARTBURN",      1},
+    {"ZS_MAGICBURNSHORT", "B_STOPMAGICBURNSHORT", "B_RESTARTBURNSHORT", 1},
+    {"ZS_PYRO",           "B_STOPPYRO",           "",                  20},
+    {"ZS_ZAPPED",         "B_STOPZAPPED",         "",                   2},
+    };
+  const bool loop = name.ends_with("_LOOP");
+  const bool end  = name.ends_with("_END");
+  const std::string_view stateName = name.substr(0, name.size() - (loop ? 5 : (end ? 4 : 0)));
+  const auto* state = std::find_if(std::begin(kStates), std::end(kStates), [&](const StateSpec& s) {
+    return s.name == stateName;
+    });
+  if(state == std::end(kStates))
+    return false;
+
+  const bool shortBurn = (stateName == "ZS_MAGICBURNSHORT");
+  const bool burns     = !state->restart.empty();
+  auto stand = [&] {
+    npc.clearAiQueue();
+    npc.aiPush(AiQueue::aiStandup());
+    };
+  result = kLoopContinue;
+  if(end) {
+    if(shortBurn)
+      stand();
+    return true;
+    }
+
+  const bool human = (npc.handle().guild < kGilSepHum);
+  if(!loop) {
+    enablePerc(world, npc, PERC_ASSESSSTOPMAGIC, state->stop, cb);
+    if(npc.hasStateFlag(BS_FLAG_INTERRUPTABLE))
+      npc.aiPush(AiQueue::aiStandupQuick());
+    else
+      npc.aiPush(AiQueue::aiStandup());
+    if(shortBurn && human)
+      npc.playAnimByName("S_FIRE_VICTIM", BS_NONE);
+    else if(!burns && human)
+      npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_LIGHTNING_VICTIM"));
+    return true;
+    }
+
+  if(burns)
+    enablePerc(world, npc, PERC_ASSESSMAGIC, state->restart, cb);
+  const int32_t seconds   = int32_t(npc.stateTime() / 1000);
+  const bool    damageDue = burns ? (seconds == 1) : (seconds >= 1);
+  if(damageDue) {
+    npc.setStateTime(0);
+    applyMagicDamage(npc, cb.otherActor, state->damage, cb);
+    } else if(shortBurn && human) {
+    npc.playAnimByName("S_FIRE_VICTIM", BS_NONE);
+    }
+
+  if((shortBurn && damageDue) || ((burns || damageDue) && npc.attribute(ATR_HITPOINTS) <= 0)) {
+    stand();
+    result = kLoopEnd;
+    }
+  return true;
   }
 
 bool RpgCombatFsmRuntime::runMonsterCombat(World& world, Npc& npc, std::string_view name,
