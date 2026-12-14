@@ -225,15 +225,20 @@ void RpgPerceptionRuntime::applyPresetByName(World& world, Npc& npc, std::string
   }
 
 bool RpgPerceptionRuntime::isMonsterPrey(uint32_t predatorGuild, uint32_t preyGuild) noexcept {
-  if(predatorGuild == GIL_WOLF || predatorGuild == GIL_SNAPPER || predatorGuild == GIL_SHADOWBEAST ||
-     predatorGuild == GIL_WARAN || predatorGuild == GIL_LURKER) {
-    return preyGuild == GIL_SHEEP || preyGuild == GIL_SCAVENGER || preyGuild == GIL_MEATBUG || preyGuild == GIL_MOLERAT;
+  // Stock G2 monster guild IDs (Wolf=27, Snapper=35, Shadowbeast=36, Waran=26, Lurker=30;
+  // Meatbug=17, Sheep=18, Scavenger=22, Molerat=48).
+  constexpr uint32_t kGilMeatbug = 17, kGilSheep = 18, kGilScavenger = 22, kGilWaran = 26;
+  constexpr uint32_t kGilWolf = 27, kGilLurker = 30, kGilSnapper = 35, kGilShadowbeast = 36, kGilMolerat = 48;
+  if(predatorGuild == kGilWolf || predatorGuild == kGilSnapper || predatorGuild == kGilShadowbeast ||
+     predatorGuild == kGilWaran || predatorGuild == kGilLurker) {
+    return preyGuild == kGilSheep || preyGuild == kGilScavenger || preyGuild == kGilMeatbug || preyGuild == kGilMolerat;
     }
   return false;
   }
 
 bool RpgPerceptionRuntime::isMonsterFleeOnly(uint32_t guild) noexcept {
-  return guild == GIL_SHEEP || guild == GIL_MEATBUG;
+  constexpr uint32_t kGilMeatbug = 17, kGilSheep = 18;
+  return guild == kGilSheep || guild == kGilMeatbug;
   }
 
 bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* victim,

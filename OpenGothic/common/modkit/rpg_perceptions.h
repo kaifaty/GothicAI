@@ -1,7 +1,7 @@
 #pragma once
 
-#include "game/constants.h"
 #include "game/gamerules.h"
+#include "game/rpgvocabulary.h"
 #include "modkit/rpg_crime.h"
 #include "modkit/rpg_rules.h"
 

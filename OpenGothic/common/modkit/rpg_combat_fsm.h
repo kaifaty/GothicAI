@@ -1,8 +1,8 @@
 #pragma once
 
 #include "game/aistate.h"
-#include "game/constants.h"
 #include "game/gamerules.h"
+#include "game/rpgvocabulary.h"
 #include "modkit/rpg_crime.h"
 #include "modkit/rpg_effects.h"
 #include "modkit/rpg_perceptions.h"

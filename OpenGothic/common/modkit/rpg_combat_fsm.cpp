@@ -19,6 +19,9 @@ namespace {
 
 constexpr int32_t kLoopContinue = 0;
 constexpr int32_t kLoopEnd      = 1;
+constexpr int32_t kGilSepHum    = 16; // GIL_SEPERATOR_HUM
+constexpr int32_t kGilFireGolem = 40; // GIL_FIREGOLEM
+constexpr int32_t kGilIceGolem  = 41; // GIL_ICEGOLEM
 constexpr std::string_view kBedScheme  = "BEDHIGH";
 constexpr std::string_view kFleeOverlay = "HUMANS_FLEE.MDS";
 
@@ -296,7 +299,7 @@ void RpgCombatFsmRuntime::stopInterruptedSpell(World& world, Npc& npc, bool resu
   enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
   npc.clearAiQueue();
   npc.aiPush(AiQueue::aiStandup());
-  const int32_t sep = getIntRule(cb, "GIL_SEPERATOR_HUM", int32_t(GIL_SEPERATOR_HUM));
+  const int32_t sep = getIntRule(cb, "GIL_SEPERATOR_HUM", kGilSepHum);
   if(npc.handle().guild < sep) {
     if(cb.onDamageReaction)
       cb.onDamageReaction(npc);
@@ -347,7 +350,7 @@ bool RpgCombatFsmRuntime::runFearOrSleepSpell(World& world, Npc& npc, std::strin
 
     if(!fear) {
       npc.aiPush(AiQueue::aiPlayAnimBs("T_STAND_2_VICTIM_SLE", BS_LIE));
-      } else if(npc.handle().guild < int32_t(GIL_SEPERATOR_HUM)) {
+      } else if(npc.handle().guild < kGilSepHum) {
       static constexpr std::string_view kGestures[] = {
         "T_STAND_2_FEAR_VICTIM1", "T_STAND_2_FEAR_VICTIM2", "T_STAND_2_FEAR_VICTIM3",
         };
@@ -406,9 +409,9 @@ bool RpgCombatFsmRuntime::runFreezeOrWhirlwindSpell(World& world, Npc& npc, std:
       constexpr int32_t kFreezeDamage = 2, kFireDragon = 38, kFireLizard = 12, kIceDragon = 39;
       const int32_t species = npc.handle().aivar[43]; // AIV_MM_REAL_ID
       const int32_t guild   = npc.handle().guild;
-      if(species == kFireDragon || species == kFireLizard || guild == int32_t(GIL_FIREGOLEM))
+      if(species == kFireDragon || species == kFireLizard || guild == kGilFireGolem)
         damage = kFreezeDamage * 2;
-      else if(species == kIceDragon || guild == int32_t(GIL_ICEGOLEM))
+      else if(species == kIceDragon || guild == kGilIceGolem)
         damage = kFreezeDamage / 2;
       else
         damage = kFreezeDamage;
@@ -426,7 +429,7 @@ bool RpgCombatFsmRuntime::runControlSpell(World& world, Npc& npc, std::string_vi
     return false;
 
   result = 0;
-  const int32_t sep = getIntRule(cb, "GIL_SEPERATOR_HUM", int32_t(GIL_SEPERATOR_HUM));
+  const int32_t sep = getIntRule(cb, "GIL_SEPERATOR_HUM", kGilSepHum);
   if(name == "ZS_GREENTENTACLE") {
     enablePerc(world, npc, PERC_ASSESSMAGIC, "B_RESTARTGREENTENTACLE", cb);
     enablePerc(world, npc, PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE", cb);
@@ -550,7 +553,7 @@ bool RpgCombatFsmRuntime::runTimedSpellVictim(World& world, Npc& npc, std::strin
     enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
     npc.clearAiQueue();
     npc.aiPush(AiQueue::aiStandup());
-    if(npc.handle().guild < int32_t(GIL_SEPERATOR_HUM)) {
+    if(npc.handle().guild < kGilSepHum) {
       if(cb.onDamageReaction)
         cb.onDamageReaction(npc);
       } else {
@@ -724,7 +727,7 @@ bool RpgCombatFsmRuntime::runWatchFight(World& world, Npc& npc, std::string_view
       npc.aiPush(AiQueue::aiTurnToNpc(victim));
     npc.aiPush(AiQueue::aiRemoveWeapon());
 
-    const int32_t sep  = getIntRule(cb, "GIL_SEPERATOR_HUM", int32_t(GIL_SEPERATOR_HUM));
+    const int32_t sep  = getIntRule(cb, "GIL_SEPERATOR_HUM", kGilSepHum);
     const int32_t dist = getIntRule(cb, "PERC_DIST_INTERMEDIAT", 1000);
     const ScriptFn uncFn = findStateFn(world, "ZS_UNCONSCIOUS");
     if(guildOf(victim) < sep && guildOf(other) < sep &&
