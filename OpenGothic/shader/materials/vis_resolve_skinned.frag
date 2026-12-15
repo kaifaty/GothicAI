@@ -177,6 +177,7 @@ void main() {
 
   const bool pixelActive = ((visId & VIS_ID_SKINNED_BIT) != 0u);
   bool applySpecAa = false;
+  vec3 worldPos = vec3(0.0);
   vec3 shadedNormal = vec3(0.0, 1.0, 0.0);
   vec3 geoDnDx = vec3(0.0);
   vec3 geoDnDy = vec3(0.0);
@@ -223,6 +224,7 @@ void main() {
     const mat3   normMat = mat3(v0.normal, v1.normal, v2.normal);
     const mat3x2 uvMat   = mat3x2(v0.uv, v1.uv, v2.uv);
 
+    worldPos          = posMat * weights;
     const vec3 dpdx   = posMat * dx;
     const vec3 dpdy   = posMat * dy;
     const vec3 normal = normMat * weights;
@@ -313,6 +315,33 @@ void main() {
                                    sameCl ? dShadedDx : geoDnDx,
                                    sameCl ? dShadedDy : geoDnDy,
                                    SpecularAaVariance, SpecularAaThreshold);
+
+  // Smooth per-pixel shoreline/waterfall wetting (matches main_gbuffer.frag wetZone pass).
+  if(scene.wetZoneCount > 0u) {
+    float wet = 0.0;
+    const uint nZones = min(scene.wetZoneCount, WET_ZONE_MAX);
+    for(uint zi = 0u; zi < nZones; ++zi) {
+      const vec4  z0   = scene.wetZone[zi * 2u + 0u];
+      const vec4  z1   = scene.wetZone[zi * 2u + 1u];
+      const vec3  d    = worldPos - z0.xyz;
+      const float dr   = length(d.xz) - z0.w;
+      const float dy   = abs(d.y) - z1.x;
+      const float sd   = max(dr, dy);
+      const float zWet = (1.0 - smoothstep(-z1.y * 0.25, z1.y, sd)) * z1.z;
+      wet = max(wet, zWet);
+      }
+    if(wet > 0.005) {
+      const vec3  wp   = worldPos * 0.0075;
+      const float wN   = 0.5 + 0.5 * (sin(wp.x * 2.1 + cos(wp.z * 1.9 + wp.y * 1.3)) * 0.6 +
+                                      sin(wp.z * 4.7 - wp.y * 3.1 + wp.x * 2.3) * 0.4);
+      const float wEff = clamp(wet * (0.72 + 0.42 * wN), 0.0, 1.0);
+      outDiffuse.rgb  *= mix(1.0, 0.54, wEff);
+      const float baseRough = outOrm.a > 0.5 ? outOrm.g : 0.92;
+      outOrm.g = mix(baseRough, 0.34, wEff);
+      if(wEff > 0.06)
+        outOrm.a = max(outOrm.a, 1.0);
+      }
+    }
 #endif
   gl_FragDepth = resolvedDepth;
 #if defined(HISTORY_OWNER)
