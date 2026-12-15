@@ -3,7 +3,6 @@
 #extension GL_GOOGLE_include_directive    : enable
 #if defined(RAY_QUERY)
 #extension GL_EXT_ray_query               : require
-#extension GL_KHR_shader_subgroup_vote    : enable
 #endif
 
 #include "scene.glsl"
@@ -189,12 +188,6 @@ float computeRainExposure(vec3 worldPos, vec3 geomN, ivec2 px) {
   const vec3  dir0  = normalize(vec3(0.016, 1.0, -0.013));
 
   const bool  o0 = raySkyOpen(base + vec3( 16.0, 0.0,  16.0), dir0);
-  // Subgroup coherence: skip the 2nd vertical RT ray on uniform open-sky or under-roof warps (~45-50% fewer RT rays);
-  // boundary warps along roof eaves keep the exact 2-tap soft drip edge.
-  if(subgroupAll(o0))
-    return 1.0;
-  if(subgroupAll(!o0))
-    return 0.0;
   const bool  o1 = raySkyOpen(base + vec3(-16.0, 0.0, -16.0), dir0);
   return (o0 ? 0.5 : 0.0) + (o1 ? 0.5 : 0.0);
   }
