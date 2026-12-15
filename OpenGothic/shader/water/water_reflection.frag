@@ -116,7 +116,7 @@ vec4 ssrTrace(vec3 orig, vec3 start, vec3 refl, out float hitDistOut, out int oc
     if(hzbSsrTrace(zbuffer, ssrHzb, start, refl, maxDist, 48, 35.0, 0.035, jitter, hUv, hZ, hFade)) {
       const vec3 hitNdc = vec3(hUv * 2.0 - vec2(1.0), hZ);
       const vec4 hitW4  = scene.viewProjectInv * vec4(hitNdc, 1.0);
-      if(hitW4.w > 0.001) {
+      if(abs(hitW4.w) > 1e-7) {
         hitDistOut = max(length(hitW4.xyz / hitW4.w - start), 1.0);
         float weight = hFade;
 #if defined(RAY_QUERY)

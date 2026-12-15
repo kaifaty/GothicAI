@@ -147,7 +147,7 @@ vec4 ssrShortTrace(vec3 origNdc, vec3 start, vec3 refl, float jitter01, out floa
     float hFade = 0.0;
     if(hzbSsrTrace(sceneDepth, ssrHzb, start, refl, maxDist, steps, 28.0, 0.03, jitter01, hUv, hZ, hFade)) {
       const vec4 hp4 = scene.viewProjectInv * vec4(hUv * 2.0 - vec2(1.0), hZ, 1.0);
-      if(hp4.w > 0.001) {
+      if(abs(hp4.w) > 1e-7) {
         hitDistOut = max(length(hp4.xyz / hp4.w - start), 1.0);
         return vec4(textureLod(sceneColor, hUv, 0).rgb, hFade);
         }
@@ -203,9 +203,9 @@ vec3 ssrSkyIrradiance(vec3 n) {
 
   n = n * n;
   vec3 diff = vec3(0.0);
-  diff += n.x * texelFetch(irradiance, ivec2(0 + d.x, 0), 0).rgb;
-  diff += n.y * texelFetch(irradiance, ivec2(2 + d.y, 0), 0).rgb;
-  diff += n.z * texelFetch(irradiance, ivec2(4 + d.z, 0), 0).rgb;
+  diff += n.x * texelFetch(irradiance, ivec2(0, d.x), 0).rgb;
+  diff += n.y * texelFetch(irradiance, ivec2(1, d.y), 0).rgb;
+  diff += n.z * texelFetch(irradiance, ivec2(2, d.z), 0).rgb;
   return diff;
   }
 #endif
