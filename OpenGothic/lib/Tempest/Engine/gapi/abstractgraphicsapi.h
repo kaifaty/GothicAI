@@ -336,7 +336,8 @@ namespace Tempest {
     uint32_t firstInstance = 0;
     };
 
-  // One frame of a temporal upscale (Encoder::upscaleTemporal, MetalFX Temporal); offsets are in input pixels
+  // One frame of a temporal upscale (Encoder::upscaleTemporal, MetalFX Temporal, and future DLSS/FSR/FrameGen backends);
+  // jitter and motion scales are in input pixels, camera planes in world units (cm in OpenGothic).
   struct TemporalUpscaleDesc {
     float    jitterX       = 0;     // the camera's jitter this frame: pixel centre minus the sample point, -0.5..0.5
     float    jitterY       = 0;
@@ -346,6 +347,13 @@ namespace Tempest {
     uint32_t inputH        = 0;
     bool     reset         = false; // the history is not of this view: a cut, a jump, the first frame
     bool     depthReversed = false; // far is 0
+    float    nearPlane     = 0;     // camera near clip plane (>0 when provided)
+    float    farPlane      = 0;     // camera far clip plane (>0 when provided)
+    float    fovY          = 0;     // vertical field of view in radians (>0 when provided)
+    float    deltaTimeSec  = 0;     // elapsed frame time in seconds (0 when unavailable)
+    float    preExposure   = 1;     // linear exposure multiplier already applied to input color
+    float    sharpness     = 0;     // optional post-upscale RCAS sharpness hint, 0..1
+    uint32_t frameIndex    = 0;     // monotonic jitter / temporal frame counter
     };
 
   enum class AccessOp : uint8_t {

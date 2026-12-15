@@ -239,16 +239,19 @@ class Renderer final {
     void setupRiverFlowSettings();
     void prepareRivers    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
     const Tempest::Attachment& activeGbufDiffuse() const {
-      return (wet.activeThisFrame && wet.diffuse.valid()) ? wet.diffuse.attachment()
-                                                          : (worldDecals.activeThisFrame() ? worldDecals.outDiffuse() : gbufDiffuse);
+      return (wet.activeThisFrame && wet.diffuse.valid())
+                 ? wet.diffuse.attachment()
+                 : ((worldDecals.activeThisFrame() && worldDecals.hasOutputs()) ? worldDecals.outDiffuse() : gbufDiffuse);
       }
     const Tempest::Attachment& activeGbufNormal()  const {
-      return (wet.activeThisFrame && wet.normal.valid())  ? wet.normal.attachment()
-                                                          : (worldDecals.activeThisFrame() ? worldDecals.outNormal()  : gbufNormal);
+      return (wet.activeThisFrame && wet.normal.valid())
+                 ? wet.normal.attachment()
+                 : ((worldDecals.activeThisFrame() && worldDecals.hasOutputs()) ? worldDecals.outNormal() : gbufNormal);
       }
     const Tempest::Attachment& activeGbufOrm()     const {
-      return (wet.activeThisFrame && wet.orm.valid())     ? wet.orm.attachment()
-                                                          : (worldDecals.activeThisFrame() ? worldDecals.outOrm()     : gbufOrm);
+      return (wet.activeThisFrame && wet.orm.valid())
+                 ? wet.orm.attachment()
+                 : ((worldDecals.activeThisFrame() && worldDecals.hasOutputs()) ? worldDecals.outOrm() : gbufOrm);
       }
     bool                       hasActiveOrm()      const {
       return Shaders::options().doMaterialMaps || wet.activeThisFrame || worldDecals.activeThisFrame();
@@ -256,12 +259,15 @@ class Renderer final {
     bool                       hasSynthesizedOrm() const {
       return (wet.activeThisFrame || worldDecals.activeThisFrame()) && !Shaders::options().doMaterialMaps;
       }
+    Tempest::TextureFormat hdrColorFormat() const;
+    Tempest::TextureFormat hdrStorageFormat() const;
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
+    void drawBloomMix     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::Attachment& target);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawTaa          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawTonemappingTaa(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
-    void drawTaaSharpen   (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawTaaSharpen   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Attachment& src);
     void drawUpscale      (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTaau         (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
@@ -343,6 +349,7 @@ class Renderer final {
       float          taauEdgeBox        = 1.f;   // OPENGOTHIC_TAAU_EDGE_BOX: 1: no wider box at another surface's edge
       float          taauAntiFlicker    = 1.f;   // [INTERNAL] taauAntiFlicker / OPENGOTHIC_TAAU_ANTI_FLICKER: phase-scaled edge stability boost (0: off)
       bool           bloomEnabled       = true;
+      bool           hdr16f             = true;  // [INTERNAL] hdr16f=0|1, OPENGOTHIC_HDR16F wins: RGBA16F vs R11G11B10UF linear HDR
       // the glare of the bloom (bloom_down.frag): a pixel whose brightest channel is over bloomGlareTo whites of
       // the frame gives the chain 1 + bloomGlare times its light, from bloomGlareFrom on by a smooth step.
       // OPENGOTHIC_BLOOM_GLARE=<boost>[,<from>,<to>], 0 turns it off
@@ -427,8 +434,10 @@ class Renderer final {
     RenderGraph::FrameGraph    frameGraph;
 
     Tempest::Attachment       sceneLinear;
-    // bloom chain: half, quarter, ... of the internal resolution (drawBloom)
-    std::array<Tempest::Attachment,6> bloomChain;
+    // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+    // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+    static constexpr size_t   BloomLevels = 6;
+    RenderGraph::TransientPool::ScopedAttachment bloomOutput;
     Tempest::ZBuffer          zbuffer, shadowMap[Resources::ShadowLayers];
     Tempest::ZBuffer          zbufferUi;
 
@@ -712,6 +721,7 @@ class Renderer final {
       RenderGraph::TransientPool::ScopedAttachment output; // RGBA16F, full output size: reconstructed HDR linear frame
       Tempest::Matrix4x4        reproject;      // camera reprojection for current frame (from prepareMotion)
       uint64_t                  lastTick         = 0;
+      float                     lastDtSec        = 0.f;
       float                     halfShutterScale = 0.f;
       float                     cameraWeight     = 1.f;
       bool                      activeThisFrame  = false;

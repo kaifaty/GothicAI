@@ -318,7 +318,14 @@ void WorldDecals::ensureTargets(Size sz) {
   ensure(outOrmImg,  TextureFormat::RGBA8);
   }
 
+void WorldDecals::releaseOutputs() {
+  pooledOutDiff.release();
+  pooledOutNorm.release();
+  pooledOutOrm.release();
+  }
+
 void WorldDecals::resetAttachments() {
+  releaseOutputs();
   dbufColor  = Attachment();
   dbufStain  = Attachment();
   dbufOrm    = Attachment();
@@ -453,7 +460,8 @@ void WorldDecals::draw(Encoder<CommandBuffer>& cmd,
                        const Attachment& gbufDiffuse,
                        const Attachment& gbufNormal,
                        const Attachment* gbufOrm,
-                       const ZBuffer& zbuffer) {
+                       const ZBuffer& zbuffer,
+                       RenderGraph::TransientPool* pool) {
   if(!active || batches.empty())
     return;
 
@@ -463,15 +471,40 @@ void WorldDecals::draw(Encoder<CommandBuffer>& cmd,
     return;
     }
 
-  ensureTargets(sz);
+  releaseOutputs();
+  RenderGraph::TransientPool::ScopedAttachment tDbufColor;
+  RenderGraph::TransientPool::ScopedAttachment tDbufStain;
+  RenderGraph::TransientPool::ScopedAttachment tDbufOrm;
+  RenderGraph::TransientPool::ScopedAttachment tDbufNormal;
+
+  if(pool!=nullptr) {
+    tDbufColor    = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufColor");
+    tDbufStain    = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufStain");
+    tDbufOrm      = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufOrm");
+    tDbufNormal   = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufNormal");
+    pooledOutDiff = pool->acquire(TextureFormat::RGBA8, sz, "decals.outDiff");
+    pooledOutNorm = pool->acquire(TextureFormat::R32U,  sz, "decals.outNorm");
+    pooledOutOrm  = pool->acquire(TextureFormat::RGBA8, sz, "decals.outOrm");
+    } else {
+    ensureTargets(sz);
+    }
+
+  auto& curDbufColor  = pool!=nullptr ? tDbufColor.attachment()    : dbufColor;
+  auto& curDbufStain  = pool!=nullptr ? tDbufStain.attachment()    : dbufStain;
+  auto& curDbufOrm    = pool!=nullptr ? tDbufOrm.attachment()      : dbufOrm;
+  auto& curDbufNormal = pool!=nullptr ? tDbufNormal.attachment()   : dbufNormal;
+  auto& curOutDiff    = pool!=nullptr ? pooledOutDiff.attachment() : outDiff;
+  auto& curOutNorm    = pool!=nullptr ? pooledOutNorm.attachment() : outNorm;
+  auto& curOutOrm     = pool!=nullptr ? pooledOutOrm.attachment()  : outOrmImg;
+
   auto& shaders = Shaders::inst();
 
   // Pass 1: Project oriented decal boxes into unified premultiplied DBuffer (RGBA8 x 4).
   cmd.setDebugMarker("WorldDecals-DBuffer");
-  cmd.setFramebuffer({{dbufColor,  Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
-                      {dbufStain,  Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
-                      {dbufOrm,    Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
-                      {dbufNormal, Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+  cmd.setFramebuffer({{curDbufColor,  Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                      {curDbufStain,  Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                      {curDbufOrm,    Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve},
+                      {curDbufNormal, Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, ssbo[fId]);
   cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
@@ -501,20 +534,20 @@ void WorldDecals::draw(Encoder<CommandBuffer>& cmd,
   const ApplyPush applyPush{hasOrm ? ApplyFlagHasOrm : 0u};
 
   cmd.setDebugMarker("WorldDecals-Apply");
-  cmd.setFramebuffer({{outDiff,   Tempest::Discard, Tempest::Preserve},
-                      {outNorm,   Tempest::Discard, Tempest::Preserve},
-                      {outOrmImg, Tempest::Discard, Tempest::Preserve}});
+  cmd.setFramebuffer({{curOutDiff, Tempest::Discard, Tempest::Preserve},
+                      {curOutNorm, Tempest::Discard, Tempest::Preserve},
+                      {curOutOrm,  Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(1, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
   if(hasOrm)
     cmd.setBinding(2, *gbufOrm, Sampler::nearest(ClampMode::ClampToEdge));
   else
     cmd.setBinding(2, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, zbuffer,    Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(4, dbufColor,  Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(5, dbufStain,  Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(6, dbufOrm,    Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(7, dbufNormal, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, zbuffer,       Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, curDbufColor,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(5, curDbufStain,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(6, curDbufOrm,    Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(7, curDbufNormal, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(applyPush);
   cmd.setPipeline(shaders.worldDecalApply);
   cmd.draw(nullptr, 0, 3);

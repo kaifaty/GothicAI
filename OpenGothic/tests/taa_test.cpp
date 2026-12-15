@@ -2063,6 +2063,74 @@ void renderGraphMath() {
     // Cross-queue edges: GBuffer->SSAO, SkyPrepare->GI, GBuffer->GI, SSAO->DirectAndAmbient, GI->DirectAndAmbient = 5.
     require(plan.crossQueueSyncs == 5u, "exact cross-queue syncs for SSAO+GI overlapping Shadows+FogAndClouds");
   }
+
+  // 12. Stage 4: WorldDecals (7 targets) + WetSurfaces (3 targets) + RGBA16F Bloom (6 mips) heap aliasing & TemporalUpscaleDesc.
+  {
+    PoolModel s4;
+    s4.beginFrame();
+    bool alloc = false, barrier = false;
+    const uint64_t align64k = 65536u;
+    const RenderGraph::AttachmentDesc decRgba8{TextureFormat::RGBA8, 2560u, 1440u};
+    const RenderGraph::AttachmentDesc decR32u {TextureFormat::R32U,  2560u, 1440u};
+    const uint64_t sz4 = decRgba8.estimatedBytes();
+
+    // WorldDecals acquires 4 DBuffer + 3 output targets, then releases the 4 DBuffer targets on return.
+    const uint32_t db0 = s4.acquireAliased(decRgba8, sz4, align64k, "decals.dbufColor",  alloc, barrier);
+    const uint32_t db1 = s4.acquireAliased(decRgba8, sz4, align64k, "decals.dbufStain",  alloc, barrier);
+    const uint32_t db2 = s4.acquireAliased(decRgba8, sz4, align64k, "decals.dbufOrm",    alloc, barrier);
+    const uint32_t db3 = s4.acquireAliased(decRgba8, sz4, align64k, "decals.dbufNormal", alloc, barrier);
+    const uint32_t do0 = s4.acquireAliased(decRgba8, sz4, align64k, "decals.outDiff",    alloc, barrier);
+    const uint32_t do1 = s4.acquireAliased(decR32u,  sz4, align64k, "decals.outNorm",    alloc, barrier);
+    const uint32_t do2 = s4.acquireAliased(decRgba8, sz4, align64k, "decals.outOrm",     alloc, barrier);
+    s4.release(db0);
+    s4.release(db1);
+    s4.release(db2);
+    s4.release(db3);
+    const uint64_t peakAfterDecals = s4.stats().heapHighWater;
+
+    // WetSurfaces immediately aliases the 4 freed DBuffer slots (zero heap growth beyond WorldDecals peak!).
+    const uint32_t w0 = s4.acquireAliased(decRgba8, sz4, align64k, "wet.diffuse", alloc, barrier);
+    const uint32_t w1 = s4.acquireAliased(decR32u,  sz4, align64k, "wet.normal",  alloc, barrier);
+    const uint32_t w2 = s4.acquireAliased(decRgba8, sz4, align64k, "wet.orm",     alloc, barrier);
+    require(s4.stats().heapHighWater == peakAfterDecals,
+            "WetSurfaces aliases freed WorldDecals DBuffer heap bytes without growing peak VRAM");
+    // Once WetSurfaces finishes, WorldDecals outputs release immediately; then WetSurfaces releases after SurfaceRefl.
+    s4.release(do0);
+    s4.release(do1);
+    s4.release(do2);
+    s4.release(w0);
+    s4.release(w1);
+    s4.release(w2);
+
+    // 6-level RGBA16F Bloom chain at 1440p aliases entirely inside the already-allocated transient heap.
+    uint32_t bloomSlots[6] = {};
+    uint64_t bloomTotal    = 0;
+    for(uint32_t i = 0u; i < 6u; ++i) {
+      const uint32_t mw = std::max(2560u >> (i + 1u), 1u);
+      const uint32_t mh = std::max(1440u >> (i + 1u), 1u);
+      const RenderGraph::AttachmentDesc bd{TextureFormat::RGBA16F, mw, mh};
+      bloomTotal += bd.estimatedBytes();
+      bloomSlots[i] = s4.acquireAliased(bd, bd.estimatedBytes(), align64k, "bloom.mip", alloc, barrier);
+      }
+    require(s4.stats().heapHighWater == peakAfterDecals,
+            "6-level RGBA16F Bloom chain fits entirely inside freed decals/wet physical heap");
+    for(uint32_t i = 1u; i < 6u; ++i)
+      s4.release(bloomSlots[i]);
+    s4.release(bloomSlots[0]);
+
+    const PoolStats st4 = s4.stats();
+    require(st4.activeCount == 0u, "Stage 4 transient pool ends frame with 0 active slots");
+    require(st4.savedBytes >= 3ull * sz4 + bloomTotal && st4.heapHighWater == peakAfterDecals &&
+            st4.heapHighWater < st4.requestedBytes,
+            "Stage 4 aliasing saves all WetSurfaces + 6-mip RGBA16F Bloom bytes inside WorldDecals peak heap");
+
+    // Verify TemporalUpscaleDesc Stage 4 contract defaults.
+    Tempest::TemporalUpscaleDesc ud;
+    require(ud.jitterX == 0.f && ud.jitterY == 0.f && ud.motionScaleX == 1.f && ud.motionScaleY == 1.f &&
+            ud.nearPlane == 0.f && ud.farPlane == 0.f && ud.fovY == 0.f &&
+            ud.deltaTimeSec == 0.f && ud.preExposure == 1.f && ud.sharpness == 0.f && ud.frameIndex == 0u,
+            "TemporalUpscaleDesc defaults match unified upscaler/FrameGen contract");
+  }
   }
 
 void aquaticFloraMath() {

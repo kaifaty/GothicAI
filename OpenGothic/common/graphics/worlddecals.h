@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "graphics/rendergraph.h"
 #include "graphics/worlddecaldata.h"
 #include "resources.h"
 
@@ -33,23 +34,28 @@ class WorldDecals final {
                  const Tempest::Vec3& camPos);
 
     // Executes Pass 1 (DBuffer box projection) + Pass 2 (G-buffer composite into outDiffuse/Normal/Orm).
+    // When `pool` is non-null, all 7 full-screen attachments are acquired from the RDG TransientPool so
+    // the 4 DBuffer targets alias immediately on return and the 3 outputs alias once `releaseOutputs()` runs.
     void draw(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
               uint8_t fId,
               const SceneGlobals& scene,
               const Tempest::Attachment& gbufDiffuse,
               const Tempest::Attachment& gbufNormal,
               const Tempest::Attachment* gbufOrm,
-              const Tempest::ZBuffer& zbuffer);
+              const Tempest::ZBuffer& zbuffer,
+              RenderGraph::TransientPool* pool = nullptr);
 
+    void releaseOutputs();
     void resetAttachments();
     void setInactive() { active = false; }
 
     bool activeThisFrame() const { return active; }
+    bool hasOutputs()      const { return pooledOutDiff.valid() || !outDiff.isEmpty(); }
     size_t visibleCount()  const { return gpuData.size(); }
 
-    const Tempest::Attachment& outDiffuse() const { return outDiff; }
-    const Tempest::Attachment& outNormal()  const { return outNorm; }
-    const Tempest::Attachment& outOrm()     const { return outOrmImg; }
+    const Tempest::Attachment& outDiffuse() const { return pooledOutDiff.valid() ? pooledOutDiff.attachment() : outDiff; }
+    const Tempest::Attachment& outNormal()  const { return pooledOutNorm.valid() ? pooledOutNorm.attachment() : outNorm; }
+    const Tempest::Attachment& outOrm()     const { return pooledOutOrm.valid()  ? pooledOutOrm.attachment()  : outOrmImg; }
 
   private:
     struct alignas(16) GpuDecal {
@@ -92,4 +98,8 @@ class WorldDecals final {
     Tempest::Attachment   outDiff;
     Tempest::Attachment   outNorm;
     Tempest::Attachment   outOrmImg;
+
+    RenderGraph::TransientPool::ScopedAttachment pooledOutDiff;
+    RenderGraph::TransientPool::ScopedAttachment pooledOutNorm;
+    RenderGraph::TransientPool::ScopedAttachment pooledOutOrm;
   };

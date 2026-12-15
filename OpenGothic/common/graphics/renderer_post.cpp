@@ -128,6 +128,7 @@ void Renderer::prepareMotionBlur(uint64_t tickCount) {
   if(motionBlur.lastTick!=0 && tickCount>motionBlur.lastTick)
     dtSec = std::min(float(tickCount - motionBlur.lastTick) * 0.001f, 0.1f);
   motionBlur.lastTick         = tickCount;
+  motionBlur.lastDtSec        = dtSec;
   motionBlur.halfShutterScale = allowMb ? MotionBlur::evaluateHalfShutterScale(dtSec, mbStrength) : 0.f;
   motionBlur.cameraWeight     = MotionBlur::cameraWeight(mbMode);
   motionBlur.activeThisFrame  = allowMb && motionBlur.halfShutterScale>0.0001f;
@@ -458,7 +459,7 @@ void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   if(sz.w<=0 || sz.h<=0 || sss.strength<=0.001f)
     return;
 
-  auto tmp = transientPool.acquire(TextureFormat::R11G11B10UF, sz, "sss.temp");
+  auto tmp = transientPool.acquire(hdrColorFormat(), sz, "sss.temp");
   const auto& ubo = wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main];
   const float projY = wview.sceneGlobals().verticalProjection();
 
@@ -602,7 +603,7 @@ void Renderer::drawDof(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
   nearRaw.release();
 
   // Pass 5: full-res depth-exact composite with RCAS restricted strictly to the sharp in-focus region.
-  dof.output = transientPool.acquire(TextureFormat::R11G11B10UF, fullSz, "dof.output");
+  dof.output = transientPool.acquire(hdrColorFormat(), fullSz, "dof.output");
   cmd.setDebugMarker("DoF-composite");
   cmd.setFramebuffer({{dof.output.attachment(), Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, ubo);
@@ -709,22 +710,35 @@ void Renderer::drawMotionBlur(Tempest::Encoder<Tempest::CommandBuffer>& cmd, con
   }
 
 void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
-  if(!settings.bloomEnabled || bloomChain[0].isEmpty())
+  bloomOutput.release();
+  if(!settings.bloomEnabled)
     return;
+
+  const Texture2d& src0 =
+      motionBlur.activeThisFrame ? textureCast<const Texture2d&>(motionBlur.output.attachment())
+    : (dof.activeThisFrame       ? textureCast<const Texture2d&>(dof.output.attachment())
+    : ((temporal.active && !temporal.taau) ? textureCast<const Texture2d&>(temporal.output)
+    : (fused                     ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
+                                 : textureCast<const Texture2d&>(sceneLinear))));
+  const uint32_t bw = uint32_t(src0.w());
+  const uint32_t bh = uint32_t(src0.h());
+  if(bw==0u || bh==0u)
+    return;
+
+  static constexpr const char* kBloomTags[BloomLevels] = {
+    "bloom.mip0", "bloom.mip1", "bloom.mip2", "bloom.mip3", "bloom.mip4", "bloom.mip5"
+    };
+  const TextureFormat hdrFmt = hdrColorFormat();
+  std::array<RenderGraph::TransientPool::ScopedAttachment, BloomLevels> chain;
+  for(size_t i=0; i<BloomLevels; ++i)
+    chain[i] = transientPool.acquire(hdrFmt, std::max(bw>>(i+1), 1u), std::max(bh>>(i+1), 1u), kBloomTags[i]);
+
   cmd.setDebugMarker("Bloom");
   // down: the scene to half resolution (Karis-weighted), then each level to the next
-  for(size_t i=0; i<bloomChain.size(); ++i) {
-    cmd.setFramebuffer({{bloomChain[i], Tempest::Discard, Tempest::Preserve}});
-    if(i==0 && motionBlur.activeThisFrame)
-      cmd.setBinding(0, motionBlur.output.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
-    else if(i==0 && dof.activeThisFrame)
-      cmd.setBinding(0, dof.output.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
-    else if(i==0 && temporal.active && !temporal.taau)
-      cmd.setBinding(0, temporal.output, Sampler::bilinear(ClampMode::ClampToEdge));
-    else if(i==0 && fused)
-      cmd.setBinding(0, taa.history[taa.cur^1], Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(0, i==0 ? sceneLinear : bloomChain[i-1], Sampler::bilinear(ClampMode::ClampToEdge));
+  for(size_t i=0; i<BloomLevels; ++i) {
+    cmd.setFramebuffer({{chain[i].attachment(), Tempest::Discard, Tempest::Preserve}});
+    cmd.setBinding(0, i==0 ? src0 : textureCast<const Texture2d&>(chain[i-1].attachment()),
+                   Sampler::bilinear(ClampMode::ClampToEdge));
     if(i==0) {
       // the glare (bloom_down.frag): thresholds in the white of the frame as the tone mapping shows it
       struct Glare {
@@ -742,23 +756,30 @@ void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
     cmd.draw(nullptr, 0, 3);
     }
   // up: each level adds its tent-filtered smaller one, so the half level ends up with all of them
-  for(size_t i=bloomChain.size()-1; i>0; --i) {
-    cmd.setFramebuffer({{bloomChain[i-1], Tempest::Preserve, Tempest::Preserve}});
-    cmd.setBinding(0, bloomChain[i], Sampler::bilinear(ClampMode::ClampToEdge));
+  for(size_t i=BloomLevels-1; i>0; --i) {
+    cmd.setFramebuffer({{chain[i-1].attachment(), Tempest::Preserve, Tempest::Preserve}});
+    cmd.setBinding(0, chain[i].attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setPipeline(shaders.bloomUp);
     cmd.draw(nullptr, 0, 3);
     }
+  bloomOutput = std::move(chain[0]);
   if(temporal.active || fused)
-    return; // the tonemapping mixes it in (drawTonemappingTemporal, drawTonemappingTaa)
-  struct Push {
-    float strength = 0.05f;  // the share of the scene's light a lens scatters into the glow
-    float levels   = 0;
-    } push;
-  push.levels = float(bloomChain.size());
+    return; // tonemapping or deferred bloomMix consumes bloomOutput; levels 1..5 release on return
   auto& bloomTarget = motionBlur.activeThisFrame ? motionBlur.output.attachment()
                                                  : (dof.activeThisFrame ? dof.output.attachment() : sceneLinear);
-  cmd.setFramebuffer({{bloomTarget, Tempest::Preserve, Tempest::Preserve}});
-  cmd.setBinding(0, bloomChain[0], Sampler::bilinear(ClampMode::ClampToEdge));
+  drawBloomMix(cmd, bloomTarget);
+  bloomOutput.release();
+  }
+
+void Renderer::drawBloomMix(Encoder<CommandBuffer>& cmd, Attachment& target) {
+  if(!bloomOutput.valid())
+    return;
+  struct Push {
+    float strength = 0.05f;  // the share of the scene's light a lens scatters into the glow
+    float levels   = float(BloomLevels);
+    } push;
+  cmd.setFramebuffer({{target, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setBinding(0, bloomOutput.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(push);
   cmd.setPipeline(shaders.bloomMix);
   cmd.draw(nullptr, 0, 3);
@@ -911,7 +932,7 @@ void Renderer::drawTaa(Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused
     }
 
   // the history stays unsharpened: sharpening fed back would build up from frame to frame
-  drawTaaSharpen(cmd);
+  drawTaaSharpen(cmd, taa.history[taa.cur]);
 
   // bloom and tonemapping go on from the resolved frame
   std::swap(sceneLinear, taa.output);
@@ -1059,6 +1080,14 @@ void Renderer::drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd
   desc.inputH        = uint32_t(sceneLinear.h());
   desc.reset         = !taa.valid;
   desc.depthReversed = false;
+  desc.farPlane      = clipInfo.z;
+  desc.nearPlane     = clipInfo.z + clipInfo.y;
+  const float p11    = std::abs(proj.at(1, 1));
+  desc.fovY          = p11 > 1e-6f ? (2.f * std::atan(1.f / p11)) : 0.f;
+  desc.deltaTimeSec  = motionBlur.lastDtSec;
+  desc.preExposure   = 1.f;
+  desc.sharpness     = settings.taaSharpness;
+  desc.frameIndex    = taa.frame;
   cmd.setFramebuffer({});
   cmd.setDebugMarker("Upscale-temporal");
   const Attachment* reactive = (settings.taaReactive && !taa.reactive.isEmpty()) ? &taa.reactive : nullptr;
@@ -1075,11 +1104,11 @@ void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cm
     float                  sharpness     = 0;
     } p;
   p.settings    = tonemapSettings(result.size());
-  p.bloomLevels = float(bloomChain.size());
+  p.bloomLevels = float(BloomLevels);
   // When dialogue DoF or Motion Blur ran, their pass already applied RCAS strictly to sharp/still pixels.
   p.sharpness   = (dof.activeThisFrame || motionBlur.activeThisFrame) ? 0.f : settings.taaSharpness;
   // our own upscale comes here with the bloom off too: the frame itself stands in for it, with no share
-  const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
+  const bool bloom = settings.bloomEnabled && bloomOutput.valid();
   if(!bloom)
     p.bloomStrength = 0;
 
@@ -1088,7 +1117,7 @@ void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cm
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, srcHdr, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, bloom ? bloomChain[0] : srcHdr, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(2, bloom ? bloomOutput.attachment() : srcHdr, Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(p);
   cmd.setPipeline(shaders.tonemappingTaa);
   cmd.draw(nullptr, 0, 3);
@@ -1103,7 +1132,7 @@ void Renderer::drawTonemappingTemporal(Attachment& result, Encoder<CommandBuffer
     } p;
   p.settings = tonemapSettings(result.size());
 
-  const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
+  const bool bloom = settings.bloomEnabled && bloomOutput.valid();
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
   if(motionBlur.activeThisFrame)
@@ -1113,8 +1142,8 @@ void Renderer::drawTonemappingTemporal(Attachment& result, Encoder<CommandBuffer
   else
     cmd.setBinding(1, temporal.output, Sampler::nearest(ClampMode::ClampToEdge));
   if(bloom) {
-    p.bloomLevels = float(bloomChain.size());
-    cmd.setBinding(2, bloomChain[0], Sampler::bilinear(ClampMode::ClampToEdge));
+    p.bloomLevels = float(BloomLevels);
+    cmd.setBinding(2, bloomOutput.attachment(), Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setPushData(p);
     cmd.setPipeline(shaders.tonemappingBloom);
     } else {

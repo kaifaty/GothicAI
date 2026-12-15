@@ -446,6 +446,19 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_TONEMAP" : " by [INTERNAL] tonemap",
            settings.agxLookCustom ? " (custom look)" : "");
   }
+  {
+    const char* envHdr  = std::getenv("OPENGOTHIC_HDR16F");
+    const bool  fromEnv = (envHdr != nullptr && *envHdr != '\0');
+    const bool  iniVal  = (!::Settings::exists() || !::Settings::has("INTERNAL", "hdr16f") ||
+                           ::Settings::getI("INTERNAL", "hdr16f") != 0);
+    settings.hdr16f = fromEnv ? (std::string_view(envHdr) != "0") : iniVal;
+    static int logged = -1;
+    if(logged != int(settings.hdr16f)) {
+      logged = int(settings.hdr16f);
+      Log::i("render: hdr16f = ", logged ? "on (RGBA16F)" : "off (R11G11B10UF)",
+             fromEnv ? " by OPENGOTHIC_HDR16F" : " by [INTERNAL] hdr16f");
+      }
+  }
 
   // water reflections (graphics/reflections.h): [INTERNAL] reflections=auto|rt|rt-only|ssr|sky, OPENGOTHIC_REFLECTIONS wins
   settings.reflectionsMode = Reflections::Mode::Auto;

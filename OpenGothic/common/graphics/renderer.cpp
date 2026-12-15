@@ -182,6 +182,7 @@ void Renderer::onWorldChanged() {
   wet.state            = Wetness::State{};
   wet.lastTick         = 0;
   motionBlur.lastTick  = 0;
+  motionBlur.lastDtSec = 0.f;
   resetSkyFog();
   }
 
@@ -355,6 +356,18 @@ void Renderer::prepareUniforms(WorldView& wview) {
     wview.setClothWind(physics->clothEnabled(),physics->cloth().windScale());
   }
 
+TextureFormat Renderer::hdrColorFormat() const {
+  return (settings.hdr16f && Resources::device().properties().hasAttachFormat(TextureFormat::RGBA16F))
+             ? TextureFormat::RGBA16F
+             : TextureFormat::R11G11B10UF;
+  }
+
+TextureFormat Renderer::hdrStorageFormat() const {
+  return (settings.hdr16f && Resources::device().properties().hasStorageFormat(TextureFormat::RGBA16F))
+             ? TextureFormat::RGBA16F
+             : TextureFormat::R11G11B10UF;
+  }
+
 void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   auto& device = Resources::device();
   device.waitIdle();
@@ -364,14 +377,14 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
 
   // the temporal upscale (graphics plan 1g): MetalFX makes the frame of the swapchain's size from the jittered one,
   // and bloom and tonemapping go on in that size
-  const bool     temporalOn = useTemporalUpscale(res, fullRes);
-  const uint32_t bw         = temporalOn ? uint32_t(fullRes.w) : w;
-  const uint32_t bh         = temporalOn ? uint32_t(fullRes.h) : h;
+  const bool          temporalOn = useTemporalUpscale(res, fullRes);
+  const uint32_t      bw         = temporalOn ? uint32_t(fullRes.w) : w;
+  const uint32_t      bh         = temporalOn ? uint32_t(fullRes.h) : h;
+  const TextureFormat hdrFmt     = hdrColorFormat();
+  const TextureFormat hdrStorFmt = hdrStorageFormat();
 
-  sceneLinear = device.attachment(TextureFormat::R11G11B10UF,w,h);
-  for(size_t i=0; i<bloomChain.size(); ++i)
-    bloomChain[i] = settings.bloomEnabled ? device.attachment(TextureFormat::R11G11B10UF,
-                                                              std::max(bw>>(i+1),1u), std::max(bh>>(i+1),1u)) : Attachment();
+  sceneLinear = device.attachment(hdrFmt,w,h);
+  bloomOutput.release();
 
   if(temporalOn) {
     temporal.taau    = settings.taau;
@@ -384,7 +397,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     for(auto& d : temporal.depth)
       d = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
     temporal.flags   = temporal.taau ? device.attachment(TextureFormat::RG8, w, h) : Attachment();
-    temporal.output  = temporal.taau ? StorageImage() : device.image2d(TextureFormat::R11G11B10UF, bw, bh);
+    temporal.output  = temporal.taau ? StorageImage() : device.image2d(hdrStorFmt, bw, bh);
     temporal.phases  = Taa::upscalePhases(w, h, bw, bh);
     // MetalFX takes Apple's log2(in/out) - 1; our own resolve half a level less sharp, as TAA's -0.5 at 100 %
     temporal.mipBias = settings.upscaleMipBiasSet ? settings.upscaleMipBias
@@ -413,7 +426,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     taa.history[1] = device.attachment(TextureFormat::RGBA16F,bw,bh);
     }
   else if(settings.taaEnabled && !temporalOn) {
-    taa.output     = device.attachment(TextureFormat::R11G11B10UF,w,h);
+    taa.output     = device.attachment(hdrFmt,w,h);
     taa.history[0] = device.attachment(TextureFormat::RGBA16F,w,h);
     taa.history[1] = device.attachment(TextureFormat::RGBA16F,w,h);
     } else {
@@ -462,7 +475,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
 
   hiz.hiZ       = device.image2d(TextureFormat::R16,  hw, hh, true);
 
-  sceneOpaque   = device.attachment(TextureFormat::R11G11B10UF,w,h);
+  sceneOpaque   = device.attachment(hdrFmt,w,h);
   sceneDepth    = device.attachment(TextureFormat::R32F,       w,h);
 
   gbufDiffuse   = device.attachment(TextureFormat::RGBA8,w,h);
@@ -867,11 +880,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   struct FrameScope final {
     Renderer& self;
     ~FrameScope() {
+      self.worldDecals.releaseOutputs();
       self.wet.diffuse.release();
       self.wet.normal.release();
       self.wet.orm.release();
       self.dof.output.release();
       self.motionBlur.output.release();
+      self.bloomOutput.release();
       self.transientPool.endFrame();
       self.frameGraph.endFrame(self.transientPool.stats());
       }
@@ -1003,11 +1018,16 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(bloodReady)
     blood.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, Shaders::options().doMaterialMaps ? &gbufOrm : nullptr,
                gbufNormal, zbuffer);
-  if(worldDecals.activeThisFrame())
+  if(worldDecals.activeThisFrame()) {
     worldDecals.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, gbufNormal,
-                     Shaders::options().doMaterialMaps ? &gbufOrm : nullptr, zbuffer);
-  if(wet.activeThisFrame)
+                     Shaders::options().doMaterialMaps ? &gbufOrm : nullptr, zbuffer, &transientPool);
+    frameGraph.recordPass("WorldDecals", ResGBuffer | ResDepth, ResGBuffer);
+    }
+  if(wet.activeThisFrame) {
     drawWetSurfaces(cmd, wview);
+    if(wet.diffuse.valid())
+      worldDecals.releaseOutputs();
+    }
   const auto grassStudy = taa.shot && Shaders::options().doMaterialMaps ? GrassContact::study() : GrassContact::None;
   const bool grassRay = Shaders::options().doMaterialMaps && wview.sceneGlobals().grassContactActive();
   const bool useGrassMask = grassRay && GrassContact::maskEnabled();
@@ -1111,10 +1131,12 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     drawSurfaceReflections(cmd, wview);
     frameGraph.recordPass("SurfaceRefl", ResSceneLinear | ResSceneOpaque | ResGBuffer | ResDepth | ResSky, ResSurfaceRefl | ResSceneLinear);
     }
-  // Wetness G-Buffer outputs are never read after SurfaceRefl: release early so WaterRefl/HairOit/DoF/MotionBlur alias their heap bytes.
+  // Wetness and WorldDecals G-Buffer outputs are never read after SurfaceRefl: release early so
+  // WaterRefl/HairOit/DoF/MotionBlur/Bloom alias their heap bytes.
   wet.diffuse.release();
   wet.normal.release();
   wet.orm.release();
+  worldDecals.releaseOutputs();
   lightingInnerTiming.finish();
   lightingTiming.finish();
 
@@ -1234,6 +1256,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
       frameGraph.recordPass("Bloom", postRes, ResBloom);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTaa(result, cmd, wview);
+      bloomOutput.release();
       frameGraph.recordPass("TonemappingTaa", postRes | ResBloom, ResFinal);
       } else {
       drawTemporalUpscale(cmd);
@@ -1251,10 +1274,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
         frameGraph.recordPass("MotionBlur", postRes | ResGBuffer | ResDepth, ResMotionBlur);
         postRes = ResMotionBlur;
         }
-      drawBloom(cmd);
+      drawBloom(cmd, true);
       frameGraph.recordPass("Bloom", postRes, ResBloom);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTemporal(result, cmd, wview);
+      bloomOutput.release();
       frameGraph.recordPass("TonemappingTemporal", postRes | ResBloom, ResFinal);
       }
     drawMotionView(result, cmd);
@@ -1266,48 +1290,65 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     }
 
   auto& tonemapTarget = (upscale.input.isEmpty() || shotNative) ? result : upscale.input;
-  // sharpening, bloom and tonemapping of the TAA frame are one pass; Lanczos at a smaller size still goes the long way
-  const bool fused = taa.active && settings.bloomEnabled && !bloomChain[0].isEmpty() &&
-                     tonemapTarget.size()==sceneLinear.size();
+  // Sharpening, bloom mix and tonemapping of the TAA frame are fused in one pass whenever tonemapTarget
+  // matches sceneLinear size (works cleanly both with bloom on and bloom off); Lanczos upscale still takes
+  // the separate tonemappingUpscale pass, keeping RCAS strictly after bloom extraction and inside DoF/MB.
+  const bool fused = taa.active && !settings.aaEnabled && tonemapTarget.size()==sceneLinear.size();
   uint32_t postRes = ResSceneLinear;
   if(taa.active) {
-    drawTaa(cmd, fused);
+    drawTaa(cmd, true);
     frameGraph.recordPass("TAA", ResSceneLinear | ResDepth | ResTranslucent, ResTaa);
     postRes = ResTaa;
     }
   if(dof.activeThisFrame) {
-    const auto& srcHdr = fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
-                               : textureCast<const Texture2d&>(sceneLinear);
-    drawDof(cmd, wview, srcHdr, fused ? settings.taaSharpness : 0.f);
+    const auto& srcHdr = taa.active ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
+                                    : textureCast<const Texture2d&>(sceneLinear);
+    drawDof(cmd, wview, srcHdr, taa.active ? settings.taaSharpness : 0.f);
     frameGraph.recordPass("DoF", postRes | ResDepth, ResDof);
     postRes = ResDof;
     }
   if(motionBlur.activeThisFrame) {
     const auto& srcHdr = dof.activeThisFrame
                              ? textureCast<const Texture2d&>(dof.output.attachment())
-                             : (fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
-                                      : textureCast<const Texture2d&>(sceneLinear));
-    drawMotionBlur(cmd, wview, srcHdr, (fused && !dof.activeThisFrame) ? settings.taaSharpness : 0.f);
+                             : (taa.active ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
+                                           : textureCast<const Texture2d&>(sceneLinear));
+    drawMotionBlur(cmd, wview, srcHdr, (taa.active && !dof.activeThisFrame) ? settings.taaSharpness : 0.f);
     dof.output.release();
     frameGraph.recordPass("MotionBlur", postRes | ResGBuffer | ResDepth, ResMotionBlur);
     postRes = ResMotionBlur;
     }
-  drawBloom(cmd, fused);
-  frameGraph.recordPass("Bloom", postRes, ResBloom);
-
   if(fused) {
+    drawBloom(cmd, true);
+    frameGraph.recordPass("Bloom", postRes, ResBloom);
     cmd.setDebugMarker("Tonemapping");
     drawTonemappingTaa(tonemapTarget, cmd, wview);
+    bloomOutput.release();
     frameGraph.recordPass("TonemappingTaa", postRes | ResBloom, ResFinal);
-    }
-  else if(settings.aaEnabled) {
-    cmd.setDebugMarker("CMAA2 & Tonemapping");
-    drawCMAA2(tonemapTarget, cmd, wview);
-    frameGraph.recordPass("CMAA2", postRes | ResBloom, ResFinal);
     } else {
-    cmd.setDebugMarker("Tonemapping");
-    drawTonemapping(tonemapTarget, cmd, wview);
-    frameGraph.recordPass("Tonemapping", postRes | ResBloom, ResFinal);
+    if(taa.active && !dof.activeThisFrame && !motionBlur.activeThisFrame) {
+      // Extract bloom from the unsharpened TAA history first so RCAS never feeds ringing into bloom,
+      // then sharpen into sceneLinear and mix the extracted bloom on top.
+      drawBloom(cmd, true);
+      frameGraph.recordPass("Bloom", postRes, ResBloom);
+      drawTaaSharpen(cmd, taa.history[taa.cur^1]);
+      std::swap(sceneLinear, taa.output);
+      if(bloomOutput.valid()) {
+        drawBloomMix(cmd, sceneLinear);
+        bloomOutput.release();
+        }
+      } else {
+      drawBloom(cmd, false);
+      frameGraph.recordPass("Bloom", postRes, ResBloom);
+      }
+    if(settings.aaEnabled) {
+      cmd.setDebugMarker("CMAA2 & Tonemapping");
+      drawCMAA2(tonemapTarget, cmd, wview);
+      frameGraph.recordPass("CMAA2", postRes | ResBloom, ResFinal);
+      } else {
+      cmd.setDebugMarker("Tonemapping");
+      drawTonemapping(tonemapTarget, cmd, wview);
+      frameGraph.recordPass("Tonemapping", postRes | ResBloom, ResFinal);
+      }
     }
   if(!upscale.input.isEmpty() && !shotNative)
     drawUpscale(result, cmd);
@@ -1322,7 +1363,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   wview.postFrameupdate();
   }
 
-void Renderer::drawTaaSharpen(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
+void Renderer::drawTaaSharpen(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Attachment& src) {
   // RCAS of AMD FidelityFX FSR 1 (MIT) on the resolved frame into `output` (shader/antialiasing/taa_sharpen.frag)
   struct Push {
     float sharpness = 0;
@@ -1330,7 +1371,7 @@ void Renderer::drawTaaSharpen(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   push.sharpness = settings.taaSharpness;
   cmd.setDebugMarker("TAA-sharpen");
   cmd.setFramebuffer({{taa.output, Tempest::Discard, Tempest::Preserve}});
-  cmd.setBinding(0, taa.history[taa.cur], Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(0, src, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(push);
   cmd.setPipeline(shaders.taaSharpen);
   cmd.draw(nullptr, 0, 3);
