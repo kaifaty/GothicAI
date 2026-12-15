@@ -927,12 +927,17 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     return;
     }
 
-  const bool visAnyVisible = (((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u ||
-                              ((DrawCommands::hiddenTypes >> DrawCommands::Landscape) & 1u)==0u);
+  const bool visAnyVisible = (((DrawCommands::hiddenTypes >> DrawCommands::Static)    & 1u)==0u ||
+                              ((DrawCommands::hiddenTypes >> DrawCommands::Movable)   & 1u)==0u ||
+                              ((DrawCommands::hiddenTypes >> DrawCommands::Landscape) & 1u)==0u ||
+                              ((DrawCommands::hiddenTypes >> DrawCommands::Animated)  & 1u)==0u);
+  const bool hasPagedVis   = wview.hasPagedVisBufferInstances(DrawCommands::hiddenTypes);
+  const bool hasSkinnedVis = VisBuffer::skinVisBufferEnabled() &&
+                             wview.hasSkinnedVisBufferCmds(DrawCommands::hiddenTypes);
   const bool visActive = VisBuffer::enabled() && !captureLandscapeDepth && treeProbe==nullptr &&
                          !settings.pathTraceEnabled && visAnyVisible &&
-                         wview.hasPagedVisBufferInstances(DrawCommands::hiddenTypes);
-  const bool visTwoPass = visActive && VisBuffer::twoPassHiZEnabled() && !bool(treeHistory.request);
+                         (hasPagedVis || hasSkinnedVis);
+  const bool visTwoPass = visActive && hasPagedVis && VisBuffer::twoPassHiZEnabled() && !bool(treeHistory.request);
   visBuffer.setActiveThisFrame(visActive);
   if(!visTwoPass)
     visBuffer.setPrevHiZValid(false);
@@ -1495,6 +1500,25 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                                  view.visualObjects().instanceSsbo(), view.drawBuckets(),
                                  ClusterPagePool::inst());
     }
+  uint32_t skipSkinnedVisBeforeCmdId = 0u;
+  const bool allowSkinVis = (history == DrawCommands::HistoryDraw::Off ||
+                             history == DrawCommands::HistoryDraw::Unfiltered ||
+                             history == DrawCommands::HistoryDraw::Filtered) &&
+                            !bool(treeHistory.request);
+  if(visBuffer.activeThisFrame() && allowSkinVis && VisBuffer::skinVisBufferEnabled()) {
+    uint32_t totalMaxClusters = 0u;
+    const auto& cmds = view.treeHistoryCommands();
+    const uint32_t candidateSkip = cmds.collectSkinnedVisCmds(skinVisCmdsScratch, VisBuffer::MaxSkinnedClusters,
+                                                              DrawCommands::hiddenTypes, totalMaxClusters);
+    if(candidateSkip != 0u && !skinVisCmdsScratch.empty()) {
+      FrameProfile::Scope z(FrameProfile::Zone::EncodeVisBuffer, markersOn);
+      if(visBuffer.rasterizeSkinned(cmd, view.sceneGlobals(), zbuffer,
+                                    view.visualObjects().instanceSsbo(), view.visualObjects().instanceSsboPrev(),
+                                    view.drawBuckets(), cmds.mainIndirectSsbo(), cmds.mainPayloadSsbo(),
+                                    skinVisCmdsScratch, totalMaxClusters))
+        skipSkinnedVisBeforeCmdId = candidateSkip;
+      }
+    }
   if(visBuffer.activeThisFrame() && VisBuffer::tileBinningEnabled()) {
     FrameProfile::Scope z(FrameProfile::Zone::EncodeVisBuffer, markersOn);
     visBuffer.classifyTiles(cmd, view.sceneGlobals(), view.drawBuckets(), ClusterPagePool::inst());
@@ -1527,7 +1551,7 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                       ClusterPagePool::inst(), winners!=nullptr);
     }
   { FrameProfile::Scope z(FrameProfile::Zone::EncodeGBufferDraws, markersOn);
-    view.drawGBuffer(cmd,fId,captureLandscapeDepth,history); }
+    view.drawGBuffer(cmd,fId,captureLandscapeDepth,history,skipSkinnedVisBeforeCmdId); }
   }
 
 void Renderer::captureTreeOcclusion(Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify) {

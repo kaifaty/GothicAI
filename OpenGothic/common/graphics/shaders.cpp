@@ -1056,6 +1056,7 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     visSwRaster    = computeShader("vis_sw_raster64.comp.sprv");
     visSwRasterAt  = computeShader("vis_sw_raster_at64.comp.sprv");
     visVoxelRaster = computeShader("vis_voxel_raster64.comp.sprv");
+    visSkinSw      = computeShader("vis_skin_sw64.comp.sprv");
     } else {
     visSwRaster32Depth    = computeShader("vis_sw_raster32_depth.comp.sprv");
     visSwRaster32Id       = computeShader("vis_sw_raster32_id.comp.sprv");
@@ -1063,7 +1064,11 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     visSwRasterAt32Id     = computeShader("vis_sw_raster_at32_id.comp.sprv");
     visVoxelRaster32Depth = computeShader("vis_voxel_raster32_depth.comp.sprv");
     visVoxelRaster32Id    = computeShader("vis_voxel_raster32_id.comp.sprv");
+    visSkinSw32Depth      = computeShader("vis_skin_sw32_depth.comp.sprv");
+    visSkinSw32Id         = computeShader("vis_skin_sw32_id.comp.sprv");
     }
+  visSkinPrepare = computeShader("vis_skin_prepare.comp.sprv");
+  visSkinDeform  = computeShader("vis_skin_deform.comp.sprv");
   if(opts.doMaterialMaps) {
     visDispSplit = computeShader("vis_disp_split.comp.sprv");
     if(use64) {
@@ -1096,6 +1101,12 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     visHwRasterAt         = device.pipeline(Triangles, st,  atVs, atFs);
     visHwRasterAtTwoSided = device.pipeline(Triangles, st2, atVs, atFs);
 
+    auto shSkinVs = GothicShader::get("vis_skin_hw.vert.sprv");
+    auto shSkinFs = GothicShader::get(use64 ? "vis_hw_raster64.frag.sprv" : "vis_hw_raster_skin_att.frag.sprv");
+    auto skinVs   = device.shader(shSkinVs.data, shSkinVs.len);
+    auto skinFs   = device.shader(shSkinFs.data, shSkinFs.len);
+    visSkinHw     = device.pipeline(Triangles, st, skinVs, skinFs);
+
     if(opts.doMaterialMaps) {
       auto shDvs = GothicShader::get("vis_disp_hw_raster.vert.sprv");
       auto dvs   = device.shader(shDvs.data, shDvs.len);
@@ -1116,6 +1127,12 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto atMfs   = device.shader(shAtMfs.data, shAtMfs.len);
       visHwRasterAtMesh         = device.pipeline(st,  Shader(), atMs, atMfs);
       visHwRasterAtMeshTwoSided = device.pipeline(st2, Shader(), atMs, atMfs);
+
+      auto shSkinMs  = GothicShader::get("vis_skin_hw.mesh.sprv");
+      auto shSkinMfs = GothicShader::get(use64 ? "vis_hw_raster64_mesh.frag.sprv" : "vis_hw_raster_skin_att_mesh.frag.sprv");
+      auto skinMs    = device.shader(shSkinMs.data, shSkinMs.len);
+      auto skinMfs   = device.shader(shSkinMfs.data, shSkinMfs.len);
+      visSkinHwMesh  = device.pipeline(st, Shader(), skinMs, skinMfs);
 
       if(opts.doMaterialMaps) {
         auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");
@@ -1158,11 +1175,15 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto lndFs      = device.shader(shLndFs.data, shLndFs.len);
     auto shSurfFs   = GothicShader::get(string_frm("vis_resolve_surface", modeTok, ormTok, ".frag.sprv"));
     auto surfFs     = device.shader(shSurfFs.data, shSurfFs.len);
+    auto shSkinResFs = GothicShader::get(string_frm("vis_resolve_skinned", modeTok, ormTok, ".frag.sprv"));
+    auto skinResFs   = device.shader(shSkinResFs.data, shSkinResFs.len);
+    visResolveSkinned       = device.pipeline(Triangles, st, vs,     skinResFs);
     visResolveTileLight     = device.pipeline(Triangles, st, tileVs, lightFs);
     visResolveTileHeavy     = device.pipeline(Triangles, st, tileVs, heavyFs);
     visResolveTileFoliage   = device.pipeline(Triangles, st, tileVs, folFs);
     visResolveTileLandscape = device.pipeline(Triangles, st, tileVs, lndFs);
     visResolveTileSurface   = device.pipeline(Triangles, st, tileVs, surfFs);
+    visResolveTileSkinned   = device.pipeline(Triangles, st, tileVs, skinResFs);
 
     if(historySupported) {
       auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
@@ -1179,11 +1200,15 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto lndHfs     = device.shader(shLndHfs.data, shLndHfs.len);
       auto shSurfHfs  = GothicShader::get(string_frm("vis_resolve_surface", modeTok, ormTok, "_hist.frag.sprv"));
       auto surfHfs    = device.shader(shSurfHfs.data, shSurfHfs.len);
+      auto shSkinResHfs = GothicShader::get(string_frm("vis_resolve_skinned", modeTok, ormTok, "_hist.frag.sprv"));
+      auto skinResHfs   = device.shader(shSkinResHfs.data, shSkinResHfs.len);
+      visResolveSkinnedHist       = device.pipeline(Triangles, st, vs,     skinResHfs);
       visResolveTileLightHist     = device.pipeline(Triangles, st, tileVs, lightHfs);
       visResolveTileHeavyHist     = device.pipeline(Triangles, st, tileVs, heavyHfs);
       visResolveTileFoliageHist   = device.pipeline(Triangles, st, tileVs, folHfs);
       visResolveTileLandscapeHist = device.pipeline(Triangles, st, tileVs, lndHfs);
       visResolveTileSurfaceHist   = device.pipeline(Triangles, st, tileVs, surfHfs);
+      visResolveTileSkinnedHist   = device.pipeline(Triangles, st, tileVs, skinResHfs);
       }
   }
   }

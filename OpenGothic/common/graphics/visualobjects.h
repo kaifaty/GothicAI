@@ -135,7 +135,8 @@ class VisualObjects final {
 
     void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
                          bool visBufferActive = false, bool skipVisEligible = false);
-    DrawCommands& treeHistoryCommands() { return drawCmd; }
+    DrawCommands&       treeHistoryCommands()       { return drawCmd; }
+    const DrawCommands& treeHistoryCommands() const { return drawCmd; }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions);
     void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
@@ -148,7 +149,8 @@ class VisualObjects final {
     void drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     bool hasVisibleWater(const Frustrum& fr);
     void drawWater      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
-    void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, DrawCommands::HistoryDraw history);
+    void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, DrawCommands::HistoryDraw history,
+                         uint32_t skipSkinnedVisBeforeCmdId = 0u);
     enum class BenchImpostors { Auto, Force, Off };
     static BenchImpostors benchImpostors;
     enum class BenchShadowLevels { Auto, On, Off, Full };

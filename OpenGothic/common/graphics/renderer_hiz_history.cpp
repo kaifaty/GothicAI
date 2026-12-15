@@ -86,7 +86,13 @@ void Renderer::drawTreeHistory(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldVi
       }
     if(!reset) {
       const auto draw = request ? Draw::EarlyVerify : Draw::Early;
-      commands.drawCommon(cmd, SceneGlobals::V_Main, Material::Solid, draw);
+      uint32_t skipSkinEarly = 0u;
+      if(!request && visBuffer.activeThisFrame() && VisBuffer::skinVisBufferEnabled()) {
+        uint32_t totalMaxClusters = 0u;
+        skipSkinEarly = commands.collectSkinnedVisCmds(skinVisCmdsScratch, VisBuffer::MaxSkinnedClusters,
+                                                       DrawCommands::hiddenTypes, totalMaxClusters);
+        }
+      commands.drawCommon(cmd, SceneGlobals::V_Main, Material::Solid, draw, skipSkinEarly);
       commands.drawCommon(cmd, SceneGlobals::V_Main, Material::AlphaTest, draw);
       }
     }

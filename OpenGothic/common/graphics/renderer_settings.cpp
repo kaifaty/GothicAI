@@ -679,6 +679,12 @@ void Renderer::setupSettings() {
            (envMovVis!=nullptr && *envMovVis!='\0') ? " by OPENGOTHIC_MOVABLE_VISBUFFER" : " by [INTERNAL] movableVisBuffer");
   }
   {
+    const char* envSkinVis = std::getenv("OPENGOTHIC_SKIN_VISBUFFER");
+    const bool  skinVisOn  = VisBuffer::skinVisBufferEnabled();
+    Log::i("render: skin visbuffer = ", skinVisOn ? "on" : "off",
+           (envSkinVis!=nullptr && *envSkinVis!='\0') ? " by OPENGOTHIC_SKIN_VISBUFFER" : " by [INTERNAL] skinVisBuffer");
+  }
+  {
     const char* envPoseOpt = std::getenv("OPENGOTHIC_TREE_POSE_OPT");
     const bool  poseOptOn  = ClusterPagePool::treePoseOptEnabled();
     Log::i("render: tree pose opt = ", poseOptOn ? "on" : "off",

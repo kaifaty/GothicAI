@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 class ClusterPagePool;
 class DrawBuckets;
@@ -28,6 +29,7 @@ class VisBuffer final {
     static bool  enabled();
     static bool  landscapeVisBufferEnabled();
     static bool  movableVisBufferEnabled();
+    static bool  skinVisBufferEnabled();
     static bool  treeVisBufferEnabled();
     static bool  naniteVoxelsEnabled();
     static bool  alphaTestVisBufferEnabled();
@@ -46,6 +48,7 @@ class VisBuffer final {
     static void  setEnabledOverride(std::optional<bool> overrideValue);
     static void  setLandscapeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setMovableVisBufferOverride(std::optional<bool> overrideValue);
+    static void  setSkinVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setNaniteVoxelsOverride(std::optional<bool> overrideValue);
     static void  setAlphaTestVisBufferOverride(std::optional<bool> overrideValue);
@@ -57,12 +60,22 @@ class VisBuffer final {
     static void  setSurfaceBinOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
+    struct SkinnedVisCmd {
+      uint32_t cmdId        = 0u;
+      uint32_t firstPayload = 0u;
+      uint32_t maxPayload   = 0u;
+      uint32_t pad          = 0u;
+      bool operator==(const SkinnedVisCmd&) const = default;
+      };
+    static constexpr uint32_t MaxSkinnedClusters = 16384u;
+
     bool activeThisFrame() const { return activeThisFrame_; }
     void setActiveThisFrame(bool active) {
-      activeThisFrame_          = active;
-      rasterizedEarlyThisFrame_ = false;
-      tilesClassifiedThisFrame_ = false;
-      poolSnap_                 = {};
+      activeThisFrame_            = active;
+      rasterizedEarlyThisFrame_   = false;
+      rasterizedSkinnedThisFrame_ = false;
+      tilesClassifiedThisFrame_   = false;
+      poolSnap_                   = {};
       }
 
     class PoolSnapshotScope final {
@@ -87,6 +100,8 @@ class VisBuffer final {
 
     bool rasterizedEarlyThisFrame() const { return rasterizedEarlyThisFrame_; }
     void setRasterizedEarlyThisFrame(bool done) { rasterizedEarlyThisFrame_ = done; }
+    bool rasterizedSkinnedThisFrame() const { return rasterizedSkinnedThisFrame_; }
+    const Tempest::StorageBuffer& skinnedDrawIndSsbo() const { return !skinDrawInd_.isEmpty() ? skinDrawInd_ : dummySsbo_; }
     bool prevHiZValid() const { return prevHiZValid_ && !prevHiZ_.isEmpty(); }
     void setPrevHiZValid(bool valid) { prevHiZValid_ = valid; }
     bool hasDepthForHiZ() const;
@@ -111,6 +126,17 @@ class VisBuffer final {
                             const Tempest::StorageBuffer& instanceSsbo,
                             const DrawBuckets& buckets,
                             const ClusterPagePool& pool);
+
+    bool rasterizeSkinned(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                          const SceneGlobals& scene,
+                          Tempest::ZBuffer& zbuffer,
+                          const Tempest::StorageBuffer& instanceSsbo,
+                          const Tempest::StorageBuffer& instancePrevSsbo,
+                          const DrawBuckets& buckets,
+                          const Tempest::StorageBuffer& mainIndirect,
+                          const Tempest::StorageBuffer& mainPayload,
+                          const std::vector<SkinnedVisCmd>& skinCmds,
+                          uint32_t totalMaxClusters);
 
     void runEarlyTwoPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                          WorldView& view,
@@ -152,17 +178,29 @@ class VisBuffer final {
     void clearBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer& buf);
     void ensureDispQueues();
     void ensureTileBinningBuffers();
+    void ensureSkinnedBuffers(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                              const std::vector<SkinnedVisCmd>& skinCmds,
+                              uint32_t totalMaxClusters);
+    void resolveSkinned(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                        const SceneGlobals& scene,
+                        const DrawBuckets& buckets,
+                        bool withHistoryOwner,
+                        bool useBinned);
+    void resetSkinned();
 
-    static constexpr uint32_t MaxTileBins = 5u;
+    static constexpr uint32_t MaxTileBins = 6u;
 
-    uint32_t               width_                    = 0;
-    uint32_t               height_                   = 0;
-    uint32_t               tileMaxCount_             = 0;
-    uint32_t               dispPatchCap_             = 0;
-    bool                   activeThisFrame_          = false;
-    bool                   rasterizedEarlyThisFrame_ = false;
-    bool                   tilesClassifiedThisFrame_ = false;
-    bool                   prevHiZValid_             = false;
+    uint32_t               width_                      = 0;
+    uint32_t               height_                     = 0;
+    uint32_t               tileMaxCount_               = 0;
+    uint32_t               dispPatchCap_               = 0;
+    uint32_t               skinClusterCap_             = 0;
+    uint32_t               skinCmdCap_                 = 0;
+    bool                   activeThisFrame_            = false;
+    bool                   rasterizedEarlyThisFrame_   = false;
+    bool                   rasterizedSkinnedThisFrame_ = false;
+    bool                   tilesClassifiedThisFrame_   = false;
+    bool                   prevHiZValid_               = false;
     PoolBindings           poolSnap_;
     Tempest::StorageBuffer visBuf64_;
     Tempest::Attachment    visIdTex_;
@@ -179,4 +217,13 @@ class VisBuffer final {
     Tempest::StorageBuffer tileIndirectZero_;
     Tempest::StorageBuffer dummySsbo_;
     Tempest::StorageImage  prevHiZ_;
+    // Stage A2 (Nanite Skinned Meshes) transient GPU buffers (allocated lazily when Animated NPCs are visible)
+    Tempest::StorageBuffer skinnedClusters_;
+    Tempest::StorageBuffer skinnedVerts_;
+    Tempest::StorageBuffer skinHwList_;
+    Tempest::StorageBuffer skinSwList_;
+    Tempest::StorageBuffer skinCmdsGpu_;
+    Tempest::StorageBuffer skinCmdRanges_;
+    Tempest::StorageBuffer skinDrawInd_;
+    std::vector<SkinnedVisCmd> lastSkinCmds_;
   };

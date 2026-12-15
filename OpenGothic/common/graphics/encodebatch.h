@@ -251,12 +251,13 @@ constexpr uint32_t pipeSortKey(uint8_t alphaFunc, bool bindless, uint8_t normTyp
   }
 
 enum BakedDrawFlags : uint8_t {
-  FlagBindless       = 1u << 0u,
-  FlagMeshShader     = 1u << 1u,
-  FlagForwardShading = 1u << 2u,
-  FlagShadowmapReq   = 1u << 3u,
-  FlagSceneInfoReq   = 1u << 4u,
-  FlagTexInShadow    = 1u << 5u,
+  FlagBindless        = 1u << 0u,
+  FlagMeshShader      = 1u << 1u,
+  FlagForwardShading  = 1u << 2u,
+  FlagShadowmapReq    = 1u << 3u,
+  FlagSceneInfoReq    = 1u << 4u,
+  FlagTexInShadow     = 1u << 5u,
+  FlagSkinVisEligible = 1u << 6u,
   };
 
 struct BakedSlice {
@@ -293,8 +294,9 @@ struct BakedDrawEntry {
   uint8_t   alpha        = 0u;
   uint8_t   flags        = 0u;
 
-  bool isBindless()   const noexcept { return (flags & FlagBindless) != 0u; }
-  bool isMeshShader() const noexcept { return (flags & FlagMeshShader) != 0u; }
+  bool isBindless()        const noexcept { return (flags & FlagBindless) != 0u; }
+  bool isMeshShader()      const noexcept { return (flags & FlagMeshShader) != 0u; }
+  bool isSkinVisEligible() const noexcept { return (flags & FlagSkinVisEligible) != 0u; }
   };
 
 inline bool groupedDrawLess(const BakedDrawEntry& a, const BakedDrawEntry& b) noexcept {

@@ -14,6 +14,7 @@
 #include "graphics/mesh/clusterpages.h"
 #include "graphics/mesh/clustervoxels.h"
 #include "graphics/mesh/protomesh.h"
+#include "graphics/mesh/skeleton.h"
 #include "graphics/renderer.h"
 #include "graphics/shaders.h"
 #include "graphics/visbuffer.h"
@@ -125,6 +126,42 @@ void writeDxt5Dds(const std::filesystem::path& path, uint32_t width, uint32_t he
 
   for(size_t off = 128; off < bytes.size(); off += 16)
     std::memcpy(bytes.data() + off, blk.data(), 16);
+
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write DDS " + path.string());
+  }
+
+void writeDxt1Dds(const std::filesystem::path& path, uint32_t width, uint32_t height,
+                  uint8_t r, uint8_t g, uint8_t b) {
+  std::filesystem::create_directories(path.parent_path());
+  const uint16_t c = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+  std::array<uint8_t, 8> blk {};
+  blk[0] = uint8_t(c & 0xFFu);
+  blk[1] = uint8_t(c >> 8u);
+  blk[2] = blk[0];
+  blk[3] = blk[1];
+
+  const size_t payloadBytes = size_t((width + 3u) / 4u) * size_t((height + 3u) / 4u) * 8u;
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u); // "DDS "
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);
+  putWord(3,  height);
+  putWord(4,  width);
+  putWord(5,  uint32_t(payloadBytes));
+  putWord(7,  1u);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x31545844u); // "DXT1"
+  putWord(27, 0x401008u);
+
+  for(size_t off = 128; off < bytes.size(); off += 8)
+    std::memcpy(bytes.data() + off, blk.data(), 8);
 
   std::ofstream out(path, std::ios::binary);
   out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
@@ -523,6 +560,7 @@ struct Fixture {
     writeDxt5Dds(content / "materials/vox-wall.dds",    8, 8, 175, 118,  66, 255);
     writeDxt5Dds(content / "materials/vox-ground.dds",  8, 8, 215, 210, 198, 255);
     writeDxt5Dds(content / "materials/vox-orm.dds",     8, 8, 255, 194,   0, 255);
+    writeDxt1Dds(content / "materials/vox-skin.dds",    8, 8, 210, 145,  88);
 
     const auto greenGlb  = content / "meshes/prop/vox-tree.glb";
     const auto statGlb   = content / "meshes/prop/vox-static.glb";
@@ -551,6 +589,7 @@ struct Fixture {
     textFile(content / "materials/materials.json",
              R"({"OWN_VOX_BARK.TGA":{"albedo":"vox-bark.dds","orm":"vox-orm.dds"},)"
              R"("OWN_VOX_WALL.TGA":{"albedo":"vox-wall.dds","orm":"vox-orm.dds"},)"
+             R"("OWN_SKIN_SOLID.TGA":{"albedo":"vox-skin.dds","orm":"vox-orm.dds"},)"
              R"("OWN_VOX_GROUND.TGA":{"albedo":"vox-ground.dds","orm":"vox-orm.dds"},)"
              R"("OWN_VOX_STATIC_GREEN.TGA":{"albedo":"vox-green.dds","orm":"vox-orm.dds","two_sided":"flip"},)"
              R"("OWN_VOX_GREEN.TGA":{"albedo":"vox-green.dds","orm":"vox-orm.dds","two_sided":"flip",)"
@@ -634,6 +673,9 @@ struct DrawOutput {
   uint32_t        voxelGroupsX  = 0u;
   uint32_t        voxelCount    = 0u;
   uint32_t        vsmVoxelPairs = 0u;
+  uint32_t        skinTotal     = 0u;
+  uint32_t        skinHw        = 0u;
+  uint32_t        skinSw        = 0u;
   };
 
 void runGpuContract(const Fixture& fx, const std::string& mode) {
@@ -745,6 +787,14 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
       std::array<uint32_t, 12> vInd {};
       device.readBytes(pool.vsmVoxelIndSsbo(), vInd.data(), vInd.size() * sizeof(uint32_t));
       out.vsmVoxelPairs = vInd[8];
+      }
+    const auto& vb = renderer.visBufferState();
+    if(vb.rasterizedSkinnedThisFrame() && vb.skinnedDrawIndSsbo().byteSize() >= 16u * sizeof(uint32_t)) {
+      std::array<uint32_t, 16> sInd {};
+      device.readBytes(vb.skinnedDrawIndSsbo(), sInd.data(), sInd.size() * sizeof(uint32_t));
+      out.skinTotal = sInd[3];
+      out.skinHw    = sInd[11];
+      out.skinSw    = sInd[15];
       }
     return out;
     };
@@ -1030,23 +1080,24 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
             "VSM-Voxel rigged wind tree must cast a real sun shadow through VsmCache dynamic overlay");
     }
 
+  auto imageMae = [](const Tempest::Pixmap& a, const Tempest::Pixmap& b, int& maxDiff) {
+    const auto* pa = reinterpret_cast<const uint8_t*>(a.data());
+    const auto* pb = reinterpret_cast<const uint8_t*>(b.data());
+    const size_t n = size_t(a.w()) * size_t(a.h()) * 3u;
+    double sum = 0.0;
+    maxDiff = 0;
+    for(size_t i = 0; i < size_t(a.w()) * size_t(a.h()); ++i) {
+      for(size_t c = 0; c < 3u; ++c) {
+        const int d = std::abs(int(pa[i * 4u + c]) - int(pb[i * 4u + c]));
+        sum += double(d);
+        maxDiff = std::max(maxDiff, d);
+        }
+      }
+    return n > 0u ? (sum / double(n)) : 0.0;
+    };
+
   // Test 6 (Stage A1): ClusterTreePose prev-frame ping-pong parity + Movable VisBuffer parity.
   {
-    auto imageMae = [](const Tempest::Pixmap& a, const Tempest::Pixmap& b, int& maxDiff) {
-      const auto* pa = reinterpret_cast<const uint8_t*>(a.data());
-      const auto* pb = reinterpret_cast<const uint8_t*>(b.data());
-      const size_t n = size_t(a.w()) * size_t(a.h()) * 3u;
-      double sum = 0.0;
-      maxDiff = 0;
-      for(size_t i = 0; i < size_t(a.w()) * size_t(a.h()); ++i) {
-        for(size_t c = 0; c < 3u; ++c) {
-          const int d = std::abs(int(pa[i * 4u + c]) - int(pb[i * 4u + c]));
-          sum += double(d);
-          maxDiff = std::max(maxDiff, d);
-          }
-        }
-      return n > 0u ? (sum / double(n)) : 0.0;
-      };
 
     // 6a: ClusterTreePose prev-frame reuse (treePoseOpt=1 vs 0) across consecutive wind ticks.
     const uint64_t savedTicks = services.game.ticks;
@@ -1137,6 +1188,194 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
     require(stMovOn.greenPx > 500 && stMovOff.greenPx > 500,
             "Movable VisBuffer and legacy DrawCommands::Movable must both render full L0 foliage");
     require(movMae <= 0.5, "Movable VisBuffer must match legacy DrawCommands::Movable within 0.5/255 MAE");
+    }
+
+  // Test 7 (Block A · Stage A2): GPU-Skinned Animated VisBuffer (HW + SW + depth competition vs Static/Voxel).
+  {
+    auto buildSkinnedProto = []() -> std::unique_ptr<ProtoMesh> {
+      asset::ModelHierarchy hier {};
+      asset::Mat4 idMat {};
+      idMat[0] = {1.f, 0.f, 0.f, 0.f};
+      idMat[1] = {0.f, 1.f, 0.f, 0.f};
+      idMat[2] = {0.f, 0.f, 1.f, 0.f};
+      idMat[3] = {0.f, 0.f, 0.f, 1.f};
+
+      asset::ModelHierarchyNode n0 {};
+      n0.parent_index = -1;
+      n0.name         = "BIP01";
+      n0.transform    = idMat;
+      n0.transform[3] = {0.f, 160.f, 0.f, 1.f};
+
+      asset::ModelHierarchyNode n1 {};
+      n1.parent_index = 0;
+      n1.name         = "BIP01 SPINE";
+      n1.transform    = idMat;
+      n1.transform[3] = {0.f, 100.f, 0.f, 1.f};
+
+      hier.nodes = {n0, n1};
+      hier.bbox  = {{-120.f, 120.f, -120.f}, {120.f, 400.f, 120.f}};
+      hier.collision_bbox = hier.bbox;
+
+      asset::SoftSkinMesh skin {};
+      auto& m = skin.mesh;
+      asset::Material mat {};
+      mat.name       = "OWN_SKIN_SOLID";
+      mat.texture    = "OWN_SKIN_SOLID.TGA";
+      mat.color      = {255, 255, 255, 255};
+      mat.alpha_func = asset::AlphaFunction::NONE;
+      mat.group      = asset::MaterialGroup::STONE;
+      m.materials.push_back(mat);
+
+      asset::SubMesh sub {};
+      sub.mat = mat;
+
+      constexpr int Segs  = 8;
+      constexpr int Rings = 5; // y = 160, 210, 260, 310, 360
+      constexpr float R   = 58.f;
+      for(int r = 0; r < Rings; ++r) {
+        const float y  = 160.f + float(r) * 50.f;
+        const float w1 = std::clamp(float(r - 1) / 2.f, 0.f, 1.f);
+        const float w0 = 1.f - w1;
+        for(int s = 0; s < Segs; ++s) {
+          const float ang = float(s) * (2.f * 3.14159265f / float(Segs));
+          const float cx  = std::cos(ang);
+          const float sz  = std::sin(ang);
+          const asset::Vec3 modelPos {cx * R, y, sz * R};
+          const asset::Vec3 nrm      {cx, 0.f, sz};
+          const uint16_t vIdx = uint16_t(m.positions.size());
+          m.positions.push_back(modelPos);
+
+          std::vector<asset::SkinWeight> wts;
+          if(w0 > 0.f)
+            wts.push_back({w0, {modelPos.x, modelPos.y - 160.f, modelPos.z}, uint8_t(0)});
+          if(w1 > 0.f)
+            wts.push_back({w1, {modelPos.x, modelPos.y - 260.f, modelPos.z}, uint8_t(1)});
+          skin.weights.push_back(std::move(wts));
+
+          asset::MeshWedge wedge {};
+          wedge.normal  = nrm;
+          wedge.texture = {float(s) / float(Segs), float(r) / float(Rings - 1)};
+          wedge.index   = vIdx;
+          sub.wedges.push_back(wedge);
+          }
+        }
+      for(int r = 0; r + 1 < Rings; ++r) {
+        for(int s = 0; s < Segs; ++s) {
+          const int sn = (s + 1) % Segs;
+          const uint16_t i00 = uint16_t(r * Segs + s);
+          const uint16_t i01 = uint16_t(r * Segs + sn);
+          const uint16_t i10 = uint16_t((r + 1) * Segs + s);
+          const uint16_t i11 = uint16_t((r + 1) * Segs + sn);
+          sub.triangles.push_back({{i00, i10, i01}});
+          sub.triangles.push_back({{i01, i10, i11}});
+          }
+        }
+      m.sub_meshes.push_back(std::move(sub));
+      m.bbox = hier.bbox;
+
+      asset::ModelMesh lib {};
+      lib.meshes.push_back(std::move(skin));
+      auto sk = std::make_unique<Skeleton>(hier, nullptr, "OWN_SKIN_TEST.MDH");
+      return std::make_unique<ProtoMesh>(lib, std::move(sk), "OWN_SKIN_TEST.MDM");
+      };
+
+    auto mkSkinnedBones = [](float tx, float ty, float tz, float bendDeg) {
+      std::array<Tempest::Matrix4x4, 2> bones {};
+      bones[0] = Tempest::Matrix4x4::mkIdentity();
+      bones[0].translate(tx, ty + 160.f, tz);
+      bones[1] = Tempest::Matrix4x4::mkIdentity();
+      bones[1].translate(tx, ty + 260.f, tz);
+      bones[1].rotateOZ(bendDeg);
+      return bones;
+      };
+
+    auto skinProto = buildSkinnedProto();
+    require(skinProto != nullptr && !skinProto->skined.empty(),
+            "synthetic 2-bone AnimMesh ProtoMesh must build");
+
+    const uint64_t savedTicks7 = services.game.ticks;
+    auto runSkinned = [&](bool skinVisOn, float swPx, Tempest::Vec3 camPos, float npcZ, bool withTree) {
+      VisBuffer::setSkinVisBufferOverride(skinVisOn);
+      VisBuffer::setSwThresholdOverride(swPx);
+      services.game.ticks = 70000u;
+      const auto bones = mkSkinnedBones(0.f, 0.f, npcZ, 22.f);
+      const auto objM  = mkTranslate(0.f, 0.f, npcZ);
+      auto out = makeRendererRun(
+        [&](WorldView& v) {
+          std::vector<MeshObjects::Mesh> items;
+          items.push_back(v.addView(skinProto.get()));
+          items.back().setSkeleton(skinProto->skeleton.get());
+          items.back().setPose(objM, bones.data());
+          if(withTree) {
+            items.push_back(v.addStaticView("OWN_VOX_TREE.3DS"));
+            items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+            }
+          return items;
+        },
+        camPos, 0.f, 256u, 256u, 4, 16u, false, true);
+      VisBuffer::setSkinVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      services.game.ticks = savedTicks7;
+      return out;
+      };
+
+    // 7a: Near HW Skinned VisBuffer (swPx=0) vs Legacy DrawCommands::Animated.
+    const auto skinHwOn  = runSkinned(true,  0.f, {0.f, 260.f, 480.f}, 0.f, false);
+    const auto skinHwOff = runSkinned(false, 0.f, {0.f, 260.f, 480.f}, 0.f, false);
+    int hwMaxDiff = 0;
+    const double hwMae  = imageMae(skinHwOn.pix, skinHwOff.pix, hwMaxDiff);
+    const auto stHwOn   = analyzeRegion(skinHwOn.pix,  48, 32, 208, 224);
+    const auto stHwOff  = analyzeRegion(skinHwOff.pix, 48, 32, 208, 224);
+    std::cout << "GPU Test 7a (Skinned VisBuffer HW): skinTotal/Hw/Sw=" << skinHwOn.skinTotal << "/"
+              << skinHwOn.skinHw << "/" << skinHwOn.skinSw << " warmPx(on/off)=" << stHwOn.warmPx
+              << "/" << stHwOff.warmPx << " mae=" << hwMae << " (max=" << hwMaxDiff << ")\n";
+    require(skinHwOn.skinTotal > 0u && skinHwOn.skinHw > 0u && skinHwOn.skinSw == 0u,
+            "Test 7a must route skinned AnimMesh through HW VisBuffer (swPx=0)");
+    require(skinHwOff.skinTotal == 0u, "skinVisBuffer=0 must bypass Skinned VisBuffer completely");
+    require(stHwOn.warmPx > 2500 && stHwOff.warmPx > 2500,
+            "Skinned VisBuffer HW and legacy Animated must both render dense warm skinned mesh");
+    require(hwMae <= 0.5, "Skinned VisBuffer HW must match legacy Animated within 0.5/255 MAE");
+
+    // 7b: Distant SW Compute Skinned VisBuffer (swPx=64, meshlet <= 64 px) vs Legacy DrawCommands::Animated.
+    const auto skinSwOn  = runSkinned(true,  64.f, {0.f, 260.f, 2200.f}, 0.f, false);
+    const auto skinSwOff = runSkinned(false, 64.f, {0.f, 260.f, 2200.f}, 0.f, false);
+    int swMaxDiff = 0;
+    const double swMae  = imageMae(skinSwOn.pix, skinSwOff.pix, swMaxDiff);
+    const auto stSwOn   = analyzeRegion(skinSwOn.pix,  80, 64, 176, 192);
+    const auto stSwOff  = analyzeRegion(skinSwOff.pix, 80, 64, 176, 192);
+    std::cout << "GPU Test 7b (Skinned VisBuffer SW): skinTotal/Hw/Sw=" << skinSwOn.skinTotal << "/"
+              << skinSwOn.skinHw << "/" << skinSwOn.skinSw << " warmPx(on/off)=" << stSwOn.warmPx
+              << "/" << stSwOff.warmPx << " mae=" << swMae << " (max=" << swMaxDiff << ")\n";
+    require(skinSwOn.skinTotal > 0u && skinSwOn.skinSw > 0u && skinSwOn.skinHw == 0u,
+            "Test 7b must route distant skinned AnimMesh through SW compute VisBuffer");
+    require(stSwOn.warmPx > 120 && stSwOff.warmPx > 120,
+            "Skinned VisBuffer SW and legacy Animated must both render distant skinned mesh");
+    require(swMae <= 0.5, "Skinned VisBuffer SW must match legacy Animated within 0.5/255 MAE");
+
+    // 7c: Depth competition between Skinned VisBuffer (both HW and SW) and Static/Voxel VisBuffer.
+    const auto npcFrontHw = runSkinned(true, 0.f,  {0.f, 260.f, 2400.f}, +450.f, true);
+    const auto npcBackHw  = runSkinned(true, 0.f,  {0.f, 260.f, 2400.f}, -450.f, true);
+    const auto stFrontHw  = analyzeRegion(npcFrontHw.pix, 112, 96, 144, 152);
+    const auto stBackHw   = analyzeRegion(npcBackHw.pix,  112, 96, 144, 152);
+    std::cout << "GPU Test 7c-HW (Skinned HW vs Voxel depth): front(warm=" << stFrontHw.warmPx
+              << ", green=" << stFrontHw.greenPx << ") back(warm=" << stBackHw.warmPx
+              << ", green=" << stBackHw.greenPx << ")\n";
+    require(npcFrontHw.skinHw > 0u && npcFrontHw.voxelCount > 0u,
+            "Test 7c-HW must run Skinned HW alongside Nanite Voxels in the same VisBuffer");
+    require(stFrontHw.warmPx > 120 && stBackHw.greenPx > stFrontHw.greenPx + 80,
+            "Closer Skinned HW NPC must occlude Voxel tree, and Voxel tree must occlude farther Skinned HW NPC");
+
+    const auto npcFrontSw = runSkinned(true, 64.f, {0.f, 260.f, 2400.f}, +450.f, true);
+    const auto npcBackSw  = runSkinned(true, 64.f, {0.f, 260.f, 2400.f}, -450.f, true);
+    const auto stFrontSw  = analyzeRegion(npcFrontSw.pix, 112, 96, 144, 152);
+    const auto stBackSw   = analyzeRegion(npcBackSw.pix,  112, 96, 144, 152);
+    std::cout << "GPU Test 7c-SW (Skinned SW vs Voxel depth): front(warm=" << stFrontSw.warmPx
+              << ", green=" << stFrontSw.greenPx << ") back(warm=" << stBackSw.warmPx
+              << ", green=" << stBackSw.greenPx << ")\n";
+    require(npcFrontSw.skinSw > 0u && npcFrontSw.voxelCount > 0u,
+            "Test 7c-SW must run Skinned SW alongside Nanite Voxels in the same VisBuffer");
+    require(stFrontSw.warmPx > 120 && stBackSw.greenPx > stFrontSw.greenPx + 80,
+            "Closer Skinned SW NPC must occlude Voxel tree, and Voxel tree must occlude farther Skinned SW NPC");
     }
   }
 

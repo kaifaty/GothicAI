@@ -1744,6 +1744,10 @@ bool WorldView::hasPagedVisBufferInstances(uint32_t hiddenTypes) const {
   return ClusterPagePool::inst().hasVisBufferInstances(&visuals, hiddenTypes);
   }
 
+bool WorldView::hasSkinnedVisBufferCmds(uint32_t hiddenTypes) const {
+  return visuals.treeHistoryCommands().hasSkinnedVisCmds(hiddenTypes);
+  }
+
 void WorldView::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   visuals.visibilityStats(cmd, fId);
   }
@@ -1851,7 +1855,7 @@ void WorldView::prepareGrass(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, 
   }
 
 void WorldView::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, bool landscapeOnly,
-                            DrawCommands::HistoryDraw history) {
+                            DrawCommands::HistoryDraw history, uint32_t skipSkinnedVisBeforeCmdId) {
   // The blades go first: the ground under them then fails the depth test before its layers are shaded
   // (reports/engine/2026-11-17-grass-cost). Their own marker gives them a row of their own in the pass timings
   if(grass && !landscapeOnly && (!EncodeBatchOpt::isBatchEnabled() || grass->hasDraws())) {
@@ -1860,7 +1864,7 @@ void WorldView::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, b
       grass->draw(cmd,fId,history!=DrawCommands::HistoryDraw::Off); }
     cmd.setDebugMarker("GBuffer");
     }
-  visuals.drawGBuffer(cmd, fId, history);
+  visuals.drawGBuffer(cmd, fId, history, skipSkinnedVisBeforeCmdId);
   if(hair && !landscapeOnly && !hair->empty()) {
     cmd.setDebugMarker("Hair");
     hair->drawGBuffer(cmd, fId, history!=DrawCommands::HistoryDraw::Off);

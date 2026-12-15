@@ -43,11 +43,13 @@ layout(push_constant, std430) uniform UboPush {
 
 const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
 const uint VIS_ID_VOXEL_BIT     = 0x40000000u;
+const uint VIS_ID_SKINNED_BIT   = 0x20000000u;
 const uint TILE_OBJ_LIGHT_BIT   = 1u;
 const uint TILE_OBJ_HEAVY_BIT   = 2u;
 const uint TILE_LANDSCAPE_BIT   = 4u;
 const uint TILE_FOLIAGE_BIT     = 8u;
 const uint TILE_OBJ_SURFACE_BIT = 16u;
+const uint TILE_SKINNED_BIT     = 32u;
 const float POM_FADE_END_CM     = 1600.0;
 // Generous triangle-span margin for whole-cluster N=1 vertex displacement (a single roof/wall
 // triangle may span several meters, so its near vertex can enter dispFadeEnd while a pixel lies farther).
@@ -101,6 +103,8 @@ uint classifyPixel(const uvec2 px) {
     return TILE_OBJ_HEAVY_BIT;
   if((visId & VIS_ID_VOXEL_BIT) != 0u)
     return ((push.flags & 4u) != 0u) ? TILE_FOLIAGE_BIT : TILE_OBJ_HEAVY_BIT;
+  if((visId & VIS_ID_SKINNED_BIT) != 0u)
+    return TILE_SKINNED_BIT;
 
   const uint   visClusterIdx = (visId >> 7u) - 1u;
   const uvec4  cl            = visPayload[visClusterIdx];
@@ -152,10 +156,11 @@ void emitTile(const uint bin, const uint x16, const uint y16, const uint sizeLog
     tileCoords[bin * push.maxTiles + slot] = (x16 & 0x3FFu) | ((y16 & 0x3FFu) << 10u) | ((sizeLog2 & 3u) << 20u);
   }
 
-// Normalized 4-bit sub-tile code:
+// Normalized 5-bit sub-tile code:
 //   bits 0..1 (objBase): 0 = none, 1 = LIGHT (bin 0), 2 = HEAVY (bin 1, absorbs LIGHT/SURFACE/FOLIAGE), 3 = SURFACE (bin 4, absorbs LIGHT)
 //   bit 2 (4u):          LANDSCAPE (bin 2, orthogonal)
 //   bit 3 (8u):          FOLIAGE (bin 3, orthogonal whenever HEAVY is absent)
+//   bit 4 (16u):         SKINNED (bin 5, orthogonal GPU-skinned Animated NPCs/monsters)
 void emitCode(const uint code, const uint x16, const uint y16, const uint sizeLog2) {
   const uint objBase = code & 3u;
   if(objBase == 1u)
@@ -168,6 +173,8 @@ void emitCode(const uint code, const uint x16, const uint y16, const uint sizeLo
     emitTile(2u, x16, y16, sizeLog2);
   if((code & 8u) != 0u)
     emitTile(3u, x16, y16, sizeLog2);
+  if((code & 16u) != 0u)
+    emitTile(5u, x16, y16, sizeLog2);
   }
 
 void main() {
@@ -205,7 +212,8 @@ void main() {
                           : (((m & TILE_OBJ_LIGHT_BIT)   != 0u) ? 1u : 0u));
       const uint lsBit    = ((m & TILE_LANDSCAPE_BIT) != 0u) ? 4u : 0u;
       const uint folBit   = (!hasHeavy && (m & TILE_FOLIAGE_BIT) != 0u) ? 8u : 0u;
-      b[i] = objBase | lsBit | folBit;
+      const uint skinBit  = ((m & TILE_SKINNED_BIT) != 0u) ? 16u : 0u;
+      b[i] = objBase | lsBit | folBit | skinBit;
       }
 
     const uint gx16 = gl_WorkGroupID.x * 4u;

@@ -125,6 +125,7 @@ class WorldView {
     void visibilityPass (Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history = false,
                          bool visBufferActive = false, bool skipVisEligible = false);
     bool hasPagedVisBufferInstances(uint32_t hiddenTypes = 0u) const;
+    bool hasSkinnedVisBufferCmds(uint32_t hiddenTypes = 0u) const;
     const VisualObjects& visualObjects() const { return visuals; }
     DrawCommands& treeHistoryCommands() { return visuals.treeHistoryCommands(); }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
@@ -161,7 +162,8 @@ class WorldView {
     HairRenderer*       hairRenderer() const { return hair.get(); }
     HairRenderer::Item  addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, bool landscapeOnly,
-                         DrawCommands::HistoryDraw history = DrawCommands::HistoryDraw::Off);
+                         DrawCommands::HistoryDraw history = DrawCommands::HistoryDraw::Off,
+                         uint32_t skipSkinnedVisBeforeCmdId = 0u);
     bool hasVisibleWater(const Frustrum& fr);
     void drawWater      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);

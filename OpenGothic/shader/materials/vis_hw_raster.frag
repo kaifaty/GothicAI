@@ -13,9 +13,9 @@
 #extension GL_EXT_shader_atomic_int64 : require
 #endif
 
-#if !defined(ATEST)
+#if !defined(ATEST) && !defined(SKIN_LATE_ATT)
 layout(early_fragment_tests) in;
-#else
+#elif defined(ATEST)
 #include "common.glsl"
 #include "scene.glsl"
 #endif
@@ -34,7 +34,7 @@ layout(location = 2) flat in uint visBucketId;
 #endif
 #endif
 
-#if defined(VISBUF_64) || defined(ATEST)
+#if defined(VISBUF_64) || defined(ATEST) || defined(SKIN_LATE_ATT)
 layout(push_constant, std430) uniform UboPush {
   uint clusterOffset;
   uint screenW;
@@ -148,6 +148,30 @@ void main() {
   const uint payload  = visClusterAndPrim | (gl_FrontFacing ? 64u : 0u);
   const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
   atomicMax(visBuf64[py * push.screenW + px], packed);
+  }
+#elif defined(SKIN_LATE_ATT)
+layout(binding = 5,  std430) readonly  buffer VisDepth32Buf { uint visDepth32[]; };
+layout(binding = 12, std430) writeonly buffer VisSwId32Buf  { uint visSwId32[];  };
+layout(location = 0) out uint outVisId;
+
+void main() {
+  if(visClusterAndPrim == 0u)
+    discard;
+  const uint px = uint(gl_FragCoord.x);
+  const uint py = uint(gl_FragCoord.y);
+  if(px >= push.screenW || py >= push.screenH)
+    discard;
+  if((push.clusterCount & 256u) != 0u) {
+    const uint pixIdx     = py * push.screenW + px;
+    const uint swDepthKey = visDepth32[pixIdx];
+    if(swDepthKey != 0u) {
+      const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(clamp(gl_FragCoord.z, 0.0, 1.0));
+      if(depthKey < swDepthKey)
+        discard;
+      visSwId32[pixIdx] = 0u;
+      }
+    }
+  outVisId = visClusterAndPrim | (gl_FrontFacing ? 64u : 0u);
   }
 #else
 layout(location = 0) out uint outVisId;

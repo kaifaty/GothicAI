@@ -246,6 +246,7 @@ vec3 mappedNormal(vec3 normal, vec3 dpdx, vec3 dpdy, vec2 duvdx, vec2 duvdy, vec
 #if !(defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP))
 const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
 #endif
+const uint VIS_ID_SKINNED_BIT   = 0x20000000u;
 
 #if defined(VIS_HAS_TREE_DEFORM)
 #include "materials/vis_resolve_voxel.glsl"
@@ -272,7 +273,7 @@ void main() {
     if(swDepthKey == 0u)
       visId = texelFetch(visIdTex, pixel, 0).r;
     }
-  const bool visValid = inBounds && (visId != 0u);
+  const bool visValid = inBounds && (visId != 0u) && ((visId & VIS_ID_SKINNED_BIT) == 0u);
   float resolvedDepth = (swDepthKey != 0u) ? uintBitsToFloat(0xFFFFFFFFu - swDepthKey) : 1.0;
 #else
   uint depthKey = 0u;
@@ -281,7 +282,7 @@ void main() {
     visId    = v64.x;
     depthKey = v64.y;
     }
-  const bool visValid = inBounds && (depthKey != 0u) && (visId != 0u);
+  const bool visValid = inBounds && (depthKey != 0u) && (visId != 0u) && ((visId & VIS_ID_SKINNED_BIT) == 0u);
   gl_FragDepth = visValid ? uintBitsToFloat(0xFFFFFFFFu - depthKey) : 1.0;
 #endif
 
@@ -339,12 +340,12 @@ void main() {
     dispE20              = ((patchRec.y >> 12u) & 7u) + 1u;
     dispMicroId          = visId & 0x3Fu;
     } else {
-    visClusterIdx        = ((visId & 0x3FFFFFFFu) >> 7u) - 1u;
+    visClusterIdx        = ((visId & 0x1FFFFFFFu) >> 7u) - 1u;
     primId               = visId & 0x3Fu;
     }
 #else
   const bool isDisplaced   = (visId & VIS_ID_DISPLACED_BIT) != 0u;
-  const uint visClusterIdx = isDisplaced ? 0u : (((visId & 0x3FFFFFFFu) >> 7u) - 1u);
+  const uint visClusterIdx = isDisplaced ? 0u : (((visId & 0x1FFFFFFFu) >> 7u) - 1u);
   const uint primId        = visId & 0x3Fu;
 #endif
 

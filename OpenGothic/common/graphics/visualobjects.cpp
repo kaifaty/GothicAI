@@ -1932,8 +1932,9 @@ void VisualObjects::drawWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::Water);
   }
 
-void VisualObjects::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, DrawCommands::HistoryDraw history) {
-  drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::Solid, history);
+void VisualObjects::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, DrawCommands::HistoryDraw history,
+                                uint32_t skipSkinnedVisBeforeCmdId) {
+  drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::Solid, history, skipSkinnedVisBeforeCmdId);
   drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::AlphaTest, history);
   drawImpostors(cmd, fId, history!=DrawCommands::HistoryDraw::Off);
   }

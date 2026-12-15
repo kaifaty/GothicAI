@@ -108,6 +108,7 @@ class Renderer final {
                      WorldView& view, const Camera& camera);
 
     void dbgDraw(Tempest::Painter& painter);
+    const VisBuffer& visBufferState() const { return visBuffer; }
 
     // reuse: an image of an earlier call to draw into again, if its size still fits (a video frame every step)
     Tempest::Attachment screenshoot(uint8_t frameId, Tempest::Attachment&& reuse = Tempest::Attachment(),
@@ -588,6 +589,7 @@ class Renderer final {
       bool                      ssrMinBuiltThisFrame = false;
       } hiz;
     VisBuffer                   visBuffer;
+    std::vector<VisBuffer::SkinnedVisCmd> skinVisCmdsScratch;
 
     struct {
       const uint32_t            atlasDim  = 256; // sqrt(maxProbes)

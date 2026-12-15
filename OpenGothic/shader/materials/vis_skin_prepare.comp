@@ -1,0 +1,57 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+
+#include "scene.glsl"
+
+// Stage A2 (Nanite Skinned Meshes) — Prefix-sum preparation for VisBuffer-eligible DrawCommands::Animated.
+// Reads GPU-written visibility_pass indirectCmd[cmdId].instanceCount for each eligible Animated command,
+// builds compact command ranges, and initializes skinDrawInd[0..15] with zero CPU readback.
+layout(local_size_x = 1) in;
+
+layout(binding = 0, std430) readonly  buffer MainIndBuf    { IndirectCmd mainIndirect[];  };
+layout(binding = 1, std430) readonly  buffer SkinCmdBuf    { uvec4       skinCmds[];      }; // (cmdId, firstPayload, maxPayload, 0)
+layout(binding = 2, std430) writeonly buffer SkinRangeBuf  { uvec4       skinCmdRanges[]; }; // (prefixOff, count, firstPayload, 0)
+layout(binding = 3, std430) writeonly buffer SkinIndBuf    { uint        skinDrawInd[];   };
+
+layout(push_constant, std430) uniform UboPush {
+  uint cmdCount;
+  uint maxSkinClusters;
+  uint maxGroupsX;
+  uint pad0;
+  } push;
+
+void main() {
+  uint total = 0u;
+  for(uint i = 0u; i < push.cmdCount; ++i) {
+    const uvec4 c = skinCmds[i];
+    const uint  rawCnt = mainIndirect[c.x].instanceCount;
+    const uint  clamped = min(rawCnt, c.z);
+    const uint  rem = (total < push.maxSkinClusters) ? (push.maxSkinClusters - total) : 0u;
+    const uint  take = min(clamped, rem);
+    skinCmdRanges[i] = uvec4(total, take, c.y, 0u);
+    total += take;
+    }
+
+  // [0..2]: deformDispatch (X, Y, Z), [3]: totalClusters
+  skinDrawInd[0]  = min(total, push.maxGroupsX);
+  skinDrawInd[1]  = 1u;
+  skinDrawInd[2]  = 1u;
+  skinDrawInd[3]  = total;
+  // [4..7]: hwDrawIndirect (vertexCount=192, instanceCount=0, firstVertex=0, firstInstance=0)
+  skinDrawInd[4]  = 192u;
+  skinDrawInd[5]  = 0u;
+  skinDrawInd[6]  = 0u;
+  skinDrawInd[7]  = 0u;
+  // [8..10]: hwMeshIndirect (groupsX=0, groupsY=1, groupsZ=1), [11]: hwCount
+  skinDrawInd[8]  = 0u;
+  skinDrawInd[9]  = 1u;
+  skinDrawInd[10] = 1u;
+  skinDrawInd[11] = 0u;
+  // [12..14]: swDispatch (groupsX=0, groupsY=1, groupsZ=1), [15]: swCount
+  skinDrawInd[12] = 0u;
+  skinDrawInd[13] = 1u;
+  skinDrawInd[14] = 1u;
+  skinDrawInd[15] = 0u;
+  }

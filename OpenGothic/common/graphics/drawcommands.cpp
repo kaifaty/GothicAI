@@ -470,9 +470,26 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
     st.boundBucketId = bId;
   }
 
+namespace {
+
+bool isSkinnedVisMaterial(const Material& m) {
+  return m.alpha == Material::Solid && !m.isGhost && !m.hasFrameAnimation() &&
+         !m.hair && !m.strand && !m.eye &&
+         !m.hasWrinkle() && !m.hasDetailNormal() &&
+         m.antitile == Material::Antitile::Off && !m.hasProjection() &&
+         !m.parallax.enabled() && !m.displacement.enabled() &&
+         !m.foliage.on && m.twoSided == Material::TwoSided::Off &&
+         m.emissive <= 0.f && m.emberAuto == 0u && !m.window.on &&
+         !m.isStreamBed && m.aquaticFlora == 0u &&
+         m.waterfallKind == Waterfalls::Kind::None;
+  }
+
+} // namespace
+
 uint16_t DrawCommands::commandId(const Material& m, Type type, uint32_t bucketId, bool shadowOnly) {
   const bool bindlessSys = Shaders::options().doBindless;
   const bool bindless    = bindlessSys && (!m.hasFrameAnimation() || type==Landscape);
+  const bool skinVis     = bindless && !shadowOnly && type==Animated && isSkinnedVisMaterial(m);
 
   auto bough = Shaders::Bough::None;
   if(!shadowOnly && type==Static && !m.isGhost && (m.alpha==Material::Solid || m.alpha==Material::AlphaTest)) {
@@ -490,6 +507,8 @@ uint16_t DrawCommands::commandId(const Material& m, Type type, uint32_t bucketId
 
   for(size_t i=0; i<cmd.size(); ++i) {
     if(cmd[i].pMain!=pMain || cmd[i].pShadow!=pShadow || cmd[i].pVsm!=pVsm || cmd[i].pHiZ!=pHiZ)
+      continue;
+    if(cmd[i].skinVisEligible!=skinVis)
       continue;
     if(!bindless && cmd[i].bucketId!=bucketId)
       continue;
@@ -518,11 +537,12 @@ uint16_t DrawCommands::commandId(const Material& m, Type type, uint32_t bucketId
   const bool    waterfallDepth = (!shadowOnly && effAlpha == EncodeBatchOpt::AlphaTransparent &&
                                   m.isWaterfallBody());
 
-  cx.bucketId    = bindless ? 0xFFFFFFFF : bucketId;
-  cx.pipeSortKey = EncodeBatchOpt::pipeSortKey(effAlpha, bindless, normType, uint8_t(bough),
-                                               twoSided, trivial, waterfallDepth);
-  cx.type        = type;
-  cx.alpha       = m.alpha;
+  cx.bucketId        = bindless ? 0xFFFFFFFF : bucketId;
+  cx.pipeSortKey     = EncodeBatchOpt::pipeSortKey(effAlpha, bindless, normType, uint8_t(bough),
+                                                   twoSided, trivial, waterfallDepth);
+  cx.skinVisEligible = skinVis;
+  cx.type            = type;
+  cx.alpha           = m.alpha;
   cmd.push_back(std::move(cx));
   cmdDurtyBit = true;
   return ret;
@@ -694,6 +714,8 @@ void DrawCommands::publish() {
         flags |= EncodeBatchOpt::FlagSceneInfoReq;
       if(cx.isTextureInShadowPass())
         flags |= EncodeBatchOpt::FlagTexInShadow;
+      if(cx.skinVisEligible)
+        flags |= EncodeBatchOpt::FlagSkinVisEligible;
       in.flags = flags;
       inputs.push_back(in);
       }
@@ -1431,11 +1453,51 @@ void DrawCommands::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     }
   }
 
+bool DrawCommands::hasSkinnedVisCmds(uint32_t hidden) const {
+  if((hidden >> Animated) & 1u)
+    return false;
+  const auto& list = (cur != nullptr) ? cur->cmd : cmd;
+  for(const auto& c : list) {
+    if(c.skinVisEligible && c.maxPayload > 0u && c.pMain != nullptr)
+      return true;
+    }
+  return false;
+  }
+
+uint32_t DrawCommands::collectSkinnedVisCmds(std::vector<VisBuffer::SkinnedVisCmd>& out, uint32_t maxClusters,
+                                             uint32_t hidden, uint32_t& outTotalMaxClusters) const {
+  out.clear();
+  outTotalMaxClusters = 0u;
+  if(cur == nullptr || ((hidden >> Animated) & 1u) || maxClusters == 0u)
+    return 0u;
+  uint32_t skipBefore = 0u;
+  bool     capped     = false;
+  for(size_t i = 0; i < cur->cmd.size(); ++i) {
+    const auto& c = cur->cmd[i];
+    if(!c.skinVisEligible || c.maxPayload == 0u || c.pMain == nullptr)
+      continue;
+    if(capped || c.maxPayload > (maxClusters - outTotalMaxClusters)) {
+      capped = true;
+      continue;
+      }
+    VisBuffer::SkinnedVisCmd entry;
+    entry.cmdId        = uint32_t(i);
+    entry.firstPayload = c.firstPayload;
+    entry.maxPayload   = c.maxPayload;
+    out.push_back(entry);
+    outTotalMaxClusters += c.maxPayload;
+    skipBefore = uint32_t(i) + 1u;
+    }
+  return out.empty() ? 0u : (capped ? skipBefore : uint32_t(-1));
+  }
+
 void DrawCommands::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, SceneGlobals::VisCamera viewId,
-                              Material::AlphaFunc func, HistoryDraw historyDraw) {
+                              Material::AlphaFunc func, HistoryDraw historyDraw, uint32_t skipSkinnedVisBeforeCmdId) {
   struct Push { uint32_t firstMeshlet; uint32_t meshletCount; } push = {};
 
   const auto hidden = scene.isLandscapeMask() && ownMeshMask ? ~((1u << Static) | (1u << Movable)) : hiddenTypes;
+  const bool skipSkinVis = (skipSkinnedVisBeforeCmdId != 0u) && (viewId == SceneGlobals::V_Main) &&
+                           (func == Material::Solid) && (historyDraw != HistoryDraw::EarlyVerify);
   const bool compacted = historyDraw==HistoryDraw::Filtered || historyDraw==HistoryDraw::Early ||
                          historyDraw==HistoryDraw::EarlyVerify;
   const auto& view = compacted ? history.view : views[viewId];
@@ -1487,6 +1549,8 @@ void DrawCommands::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Sce
       const auto& d = ptr[i];
       if((hidden>>d.type) & 1u)
         continue;
+      if(skipSkinVis && d.isSkinVisEligible() && d.cmdId < skipSkinnedVisBeforeCmdId)
+        continue;
 
       const auto* pso = reinterpret_cast<const RenderPipeline*>(d.psoId);
       push.firstMeshlet = d.firstPayload;
@@ -1520,6 +1584,9 @@ void DrawCommands::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Sce
         continue;
       if((hidden>>cx.type) & 1u)
         continue;
+      auto id = size_t(std::distance(cur->cmd.data(), &cx));
+      if(skipSkinVis && cx.skinVisEligible && uint32_t(id) < skipSkinnedVisBeforeCmdId)
+        continue;
 
       const RenderPipeline* pso = nullptr;
       switch(viewId) {
@@ -1544,7 +1611,6 @@ void DrawCommands::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Sce
       if(pso==nullptr)
         continue;
 
-      auto id  = size_t(std::distance(cur->cmd.data(), &cx));
       push.firstMeshlet = cx.firstPayload;
       push.meshletCount = cx.maxPayload;
 

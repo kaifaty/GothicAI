@@ -1,0 +1,329 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_nonuniform_qualifier : enable
+#extension GL_EXT_control_flow_attributes : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+#include "materials/skin_dqs.glsl"
+
+// Stage A2 (Nanite Skinned Meshes) — GPU Compute DQS/LBS Skinning & Hybrid HW/SW VisBuffer Routing.
+// 1 workgroup (64 lanes) per visible Hi-Z-culled DrawCommands::Animated meshlet:
+//   1) Skins all <= 64 vertices ONCE in parallel using exact skin_dqs.glsl DQS/LBS + fatness + prev-frame motion delta.
+//   2) Writes compact 32-byte SkinnedVisVertex (2 x uvec4) into transient skinnedVerts[] for HW/SW raster & Resolve.
+//   3) Computes tight screen-space AABB across all 64 lanes in shared memory, frustum-culls degenerate/offscreen
+//      meshlets, and routes small distant NPC meshlets (<= swThresholdPx) to Compute SW rasterization and large/near
+//      meshlets to HW mesh/vertex rasterization.
+layout(local_size_x = 64) in;
+
+layout(binding = 0,  std140) uniform           UboScene       { SceneDesc scene;             };
+layout(binding = 1,  std430) readonly  buffer  MainPayBuf     { uvec4     mainPayload[];     };
+layout(binding = 2,  std430) readonly  buffer  SkinRangeBuf   { uvec4     skinCmdRanges[];   };
+layout(binding = 3,  std430) readonly  buffer  Mem            { uint      instanceMem[];     };
+layout(binding = 4,  std430) readonly  buffer  MemPrev        { uint      instanceMemPrev[]; };
+layout(binding = 5,  std430) readonly  buffer  Ibo            { uint      indexes[];         } ibo[];
+layout(binding = 6,  std430) readonly  buffer  Vbo            { float     vertices[];        } vbo[];
+layout(binding = 7,  std430) writeonly buffer  SkinClusterBuf { uvec4     skinnedClusters[]; };
+layout(binding = 8,  std430) writeonly buffer  SkinVertBuf    { uvec4     skinnedVerts[];    };
+layout(binding = 9,  std430) buffer            SkinIndBuf     { uint      skinDrawInd[];     };
+layout(binding = 10, std430) writeonly buffer  SkinHwListBuf  { uint      skinHwList[];      };
+layout(binding = 11, std430) writeonly buffer  SkinSwListBuf  { uint      skinSwList[];      };
+
+layout(push_constant, std430) uniform UboPush {
+  uint  cmdCount;
+  uint  screenW;
+  uint  screenH;
+  float swThresholdPx;
+  uint  maxGroupsX;
+  uint  pad0;
+  uint  pad1;
+  uint  pad2;
+  } push;
+
+const uint MaxVert = 64u;
+const uint MaxPrim = 64u;
+
+Instance pullInstance(uint i) {
+  i *= 16u;
+  Instance ret;
+  ret.mat[0][0]   = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1]   = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2]   = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0]   = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1]   = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2]   = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0]   = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1]   = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2]   = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0]   = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1]   = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2]   = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness     = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr     = instanceMem[i + 13u];
+  ret.deformPtr   = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
+  }
+
+mat4 pullMatrix(uint i) {
+  i *= 16u;
+  mat4 ret;
+  ret[0][0] = uintBitsToFloat(instanceMem[i + 0u]);
+  ret[0][1] = uintBitsToFloat(instanceMem[i + 1u]);
+  ret[0][2] = uintBitsToFloat(instanceMem[i + 2u]);
+  ret[0][3] = uintBitsToFloat(instanceMem[i + 3u]);
+  ret[1][0] = uintBitsToFloat(instanceMem[i + 4u]);
+  ret[1][1] = uintBitsToFloat(instanceMem[i + 5u]);
+  ret[1][2] = uintBitsToFloat(instanceMem[i + 6u]);
+  ret[1][3] = uintBitsToFloat(instanceMem[i + 7u]);
+  ret[2][0] = uintBitsToFloat(instanceMem[i + 8u]);
+  ret[2][1] = uintBitsToFloat(instanceMem[i + 9u]);
+  ret[2][2] = uintBitsToFloat(instanceMem[i + 10u]);
+  ret[2][3] = uintBitsToFloat(instanceMem[i + 11u]);
+  ret[3][0] = uintBitsToFloat(instanceMem[i + 12u]);
+  ret[3][1] = uintBitsToFloat(instanceMem[i + 13u]);
+  ret[3][2] = uintBitsToFloat(instanceMem[i + 14u]);
+  ret[3][3] = uintBitsToFloat(instanceMem[i + 15u]);
+  return ret;
+  }
+
+mat4 pullMatrixPrev(uint i) {
+  i *= 16u;
+  mat4 ret;
+  ret[0][0] = uintBitsToFloat(instanceMemPrev[i + 0u]);
+  ret[0][1] = uintBitsToFloat(instanceMemPrev[i + 1u]);
+  ret[0][2] = uintBitsToFloat(instanceMemPrev[i + 2u]);
+  ret[0][3] = uintBitsToFloat(instanceMemPrev[i + 3u]);
+  ret[1][0] = uintBitsToFloat(instanceMemPrev[i + 4u]);
+  ret[1][1] = uintBitsToFloat(instanceMemPrev[i + 5u]);
+  ret[1][2] = uintBitsToFloat(instanceMemPrev[i + 6u]);
+  ret[1][3] = uintBitsToFloat(instanceMemPrev[i + 7u]);
+  ret[2][0] = uintBitsToFloat(instanceMemPrev[i + 8u]);
+  ret[2][1] = uintBitsToFloat(instanceMemPrev[i + 9u]);
+  ret[2][2] = uintBitsToFloat(instanceMemPrev[i + 10u]);
+  ret[2][3] = uintBitsToFloat(instanceMemPrev[i + 11u]);
+  ret[3][0] = uintBitsToFloat(instanceMemPrev[i + 12u]);
+  ret[3][1] = uintBitsToFloat(instanceMemPrev[i + 13u]);
+  ret[3][2] = uintBitsToFloat(instanceMemPrev[i + 14u]);
+  ret[3][3] = uintBitsToFloat(instanceMemPrev[i + 15u]);
+  return ret;
+  }
+
+vec3 octNormalDecode(uint bits) {
+  const vec2 e = unpackSnorm2x16(bits);
+  vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+  if(n.z < 0.0)
+    n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+  return normalize(n);
+  }
+
+uint octNormalEncode(vec3 n) {
+  const float len2 = dot(n, n);
+  if(len2 > 1e-12)
+    n *= inversesqrt(len2);
+  else
+    n = vec3(0.0, 1.0, 0.0);
+  const float invL1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+  vec2 e = n.xy * invL1;
+  if(n.z < 0.0)
+    e = (1.0 - abs(e.yx)) * vec2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
+  return packSnorm2x16(clamp(e, vec2(-1.0), vec2(1.0)));
+  }
+
+shared uvec4  sTask;
+shared mat4x3 sInstMat;
+shared float  sFatness;
+shared uint   sAnimPtr;
+shared uint   sVertCount;
+shared uint   sPrimCount;
+shared vec2   sMinPx[64];
+shared vec2   sMaxPx[64];
+shared uint   sBehind[64];
+
+void main() {
+  const uint totalClusters = skinDrawInd[3];
+  const uint lane          = gl_LocalInvocationID.x;
+  const uint stride        = gl_NumWorkGroups.x;
+  const vec2 vp            = vec2(float(push.screenW), float(push.screenH));
+
+  for(uint skinIdx = gl_WorkGroupID.x; skinIdx < totalClusters; skinIdx += stride) {
+    if(lane == 0u) {
+      uvec4 task = uvec4(0u);
+      for(uint i = 0u; i < push.cmdCount; ++i) {
+        const uvec4 rng = skinCmdRanges[i];
+        if(skinIdx >= rng.x && skinIdx < rng.x + rng.y) {
+          task = mainPayload[rng.z + (skinIdx - rng.x)];
+          break;
+          }
+        }
+      sTask = task;
+      const uint bId = task.z;
+      nonuniformEXT uint bi = bId;
+      const uint iboOff = task.y * MaxPrim + (MaxPrim - 1u);
+      const uint bits   = ibo[bi].indexes[iboOff];
+      uint vCnt = MaxVert;
+      uint pCnt = MaxPrim;
+      if((bits & 0xFFu) == ((bits >> 8u) & 0xFFu)) {
+        pCnt = (bits >> 16u) & 0xFFu;
+        vCnt = (bits >> 24u) & 0xFFu;
+        }
+      sVertCount = min(vCnt, MaxVert);
+      sPrimCount = min(pCnt, MaxPrim);
+
+      const Instance obj = pullInstance(task.x);
+      sInstMat = obj.mat;
+      sFatness = obj.fatness;
+      sAnimPtr = obj.animPtr;
+
+      skinnedClusters[skinIdx] = uvec4(task.x, task.y, task.z,
+                                       (sVertCount & 0xFFu) | ((sPrimCount & 0xFFu) << 8u) | ((task.w & 0xFFFFu) << 16u));
+      }
+    barrier();
+
+    vec2 mnPx   = vec2(1e30);
+    vec2 mxPx   = vec2(-1e30);
+    uint behind = 0u;
+
+    if(lane < sVertCount) {
+      nonuniformEXT uint vi = sTask.z;
+      const uint id = (sTask.y * MaxVert + lane) * 27u;
+      const vec3  vNormal = vec3(vbo[vi].vertices[id + 0u], vbo[vi].vertices[id + 1u], vbo[vi].vertices[id + 2u]);
+      const vec2  vUv     = vec2(vbo[vi].vertices[id + 3u], vbo[vi].vertices[id + 4u]);
+      const uint  vColor  = floatBitsToUint(vbo[vi].vertices[id + 5u]);
+      const vec3  vPos0   = vec3(vbo[vi].vertices[id +  6u], vbo[vi].vertices[id +  7u], vbo[vi].vertices[id +  8u]);
+      const vec3  vPos1   = vec3(vbo[vi].vertices[id +  9u], vbo[vi].vertices[id + 10u], vbo[vi].vertices[id + 11u]);
+      const vec3  vPos2   = vec3(vbo[vi].vertices[id + 12u], vbo[vi].vertices[id + 13u], vbo[vi].vertices[id + 14u]);
+      const vec3  vPos3   = vec3(vbo[vi].vertices[id + 15u], vbo[vi].vertices[id + 16u], vbo[vi].vertices[id + 17u]);
+      const uvec4 vBoneId = uvec4(unpackUnorm4x8(floatBitsToUint(vbo[vi].vertices[id + 18u])) * 255.0) + uvec4(sAnimPtr);
+      const vec4  vWeight = vec4(vbo[vi].vertices[id + 19u], vbo[vi].vertices[id + 20u],
+                                 vbo[vi].vertices[id + 21u], vbo[vi].vertices[id + 22u]);
+      const uvec4 vNrmLoc = uvec4(floatBitsToUint(vbo[vi].vertices[id + 23u]),
+                                  floatBitsToUint(vbo[vi].vertices[id + 24u]),
+                                  floatBitsToUint(vbo[vi].vertices[id + 25u]),
+                                  floatBitsToUint(vbo[vi].vertices[id + 26u]));
+
+      vec3 normal = sInstMat * vec4(vNormal, 0.0);
+      const vec3 dpos = normal * sFatness;
+
+      const mat4 m0 = pullMatrix(vBoneId.x);
+      const mat4 m1 = pullMatrix(vBoneId.y);
+      const mat4 m2 = pullMatrix(vBoneId.z);
+      const mat4 m3 = pullMatrix(vBoneId.w);
+      const vec3 t0 = mat4x3(m0) * vec4(vPos0, 1.0);
+      const vec3 t1 = mat4x3(m1) * vec4(vPos1, 1.0);
+      const vec3 t2 = mat4x3(m2) * vec4(vPos2, 1.0);
+      const vec3 t3 = mat4x3(m3) * vec4(vPos3, 1.0);
+
+      vec4 dqsQuat;
+      bool useDqs;
+      const vec3 dqsOff  = skinBlendOffset(m0, m1, m2, m3, t0, t1, t2, t3, vWeight, dqsQuat, useDqs);
+      const vec3 skinPos = useDqs ? (t0 + dqsOff)
+                                  : (t0 * vWeight.x + t1 * vWeight.y + t2 * vWeight.z + t3 * vWeight.w);
+      const vec3 pos = skinPos + dpos;
+
+      if(vColor == 0u) {
+        if(useDqs) {
+          const vec3 n = dqsRotate(dqsQuat, vNormal);
+          if(dot(n, n) > 1e-12)
+            normal = normalize(n);
+          } else {
+          const vec3 n = mat3(m0) * octNormalDecode(vNrmLoc.x) * vWeight.x +
+                         mat3(m1) * octNormalDecode(vNrmLoc.y) * vWeight.y +
+                         mat3(m2) * octNormalDecode(vNrmLoc.z) * vWeight.z +
+                         mat3(m3) * octNormalDecode(vNrmLoc.w) * vWeight.w;
+          if(dot(n, n) > 1e-12)
+            normal = normalize(n);
+          }
+        }
+
+      vec3 dPrev = vec3(0.0);
+      if(scene.motionVectors != 0u) {
+        const mat4 mp0 = pullMatrixPrev(vBoneId.x);
+        const mat4 mp1 = pullMatrixPrev(vBoneId.y);
+        const mat4 mp2 = pullMatrixPrev(vBoneId.z);
+        const mat4 mp3 = pullMatrixPrev(vBoneId.w);
+        if(useDqs) {
+          const vec3 tp0 = mat4x3(mp0) * vec4(vPos0, 1.0);
+          const vec3 tp1 = mat4x3(mp1) * vec4(vPos1, 1.0);
+          const vec3 tp2 = mat4x3(mp2) * vec4(vPos2, 1.0);
+          const vec3 tp3 = mat4x3(mp3) * vec4(vPos3, 1.0);
+          vec4 prevQuat;
+          bool prevDqs;
+          const vec3 prevOff = skinBlendOffset(mp0, mp1, mp2, mp3, tp0, tp1, tp2, tp3, vWeight, prevQuat, prevDqs);
+          if(prevDqs) {
+            dPrev = ((mat4x3(mp0) - mat4x3(m0)) * vec4(vPos0, 1.0)) + (prevOff - dqsOff);
+            } else {
+            const vec3 prevPos = tp0 * vWeight.x + tp1 * vWeight.y + tp2 * vWeight.z + tp3 * vWeight.w;
+            dPrev = prevPos - skinPos;
+            }
+          } else {
+          dPrev = ((mat4x3(mp0) - mat4x3(m0)) * vec4(vPos0, 1.0)) * vWeight.x +
+                  ((mat4x3(mp1) - mat4x3(m1)) * vec4(vPos1, 1.0)) * vWeight.y +
+                  ((mat4x3(mp2) - mat4x3(m2)) * vec4(vPos2, 1.0)) * vWeight.z +
+                  ((mat4x3(mp3) - mat4x3(m3)) * vec4(vPos3, 1.0)) * vWeight.w;
+          }
+        }
+
+      const uint vBase = (skinIdx * MaxVert + lane) * 2u;
+      skinnedVerts[vBase + 0u] = uvec4(floatBitsToUint(pos.x), floatBitsToUint(pos.y),
+                                       floatBitsToUint(pos.z), octNormalEncode(normal));
+      skinnedVerts[vBase + 1u] = uvec4(floatBitsToUint(vUv.x), floatBitsToUint(vUv.y),
+                                       packHalf2x16(dPrev.xy), packHalf2x16(vec2(dPrev.z, 0.0)));
+
+      const vec4 clip = scene.viewProject * vec4(pos, 1.0);
+      if(clip.w <= 1e-5 || clip.z <= 0.0) {
+        behind = 1u;
+        } else {
+        const vec2 scr = ((clip.xy / clip.w) * 0.5 + 0.5) * vp;
+        mnPx = scr;
+        mxPx = scr;
+        }
+      }
+
+    sMinPx[lane]  = mnPx;
+    sMaxPx[lane]  = mxPx;
+    sBehind[lane] = behind;
+    barrier();
+
+    for(uint off = 32u; off > 0u; off >>= 1u) {
+      if(lane < off) {
+        sMinPx[lane]  = min(sMinPx[lane],  sMinPx[lane + off]);
+        sMaxPx[lane]  = max(sMaxPx[lane],  sMaxPx[lane + off]);
+        sBehind[lane] = sBehind[lane] + sBehind[lane + off];
+        }
+      barrier();
+      }
+
+    if(lane == 0u && sPrimCount > 0u) {
+      const uint behindCnt = sBehind[0];
+      if(behindCnt < sVertCount) {
+        const vec2 mn = sMinPx[0];
+        const vec2 mx = sMaxPx[0];
+        const bool offscreen = (behindCnt == 0u) &&
+                               (mx.x < 0.0 || mx.y < 0.0 || mn.x >= vp.x || mn.y >= vp.y);
+        if(!offscreen) {
+          const vec2 sz = mx - mn;
+          const bool useSw = (behindCnt == 0u) && (push.swThresholdPx > 0.0) &&
+                             (max(sz.x, sz.y) <= push.swThresholdPx);
+          if(useSw) {
+            const uint swSlot = atomicAdd(skinDrawInd[15], 1u);
+            skinSwList[swSlot] = skinIdx;
+            atomicMax(skinDrawInd[12], min(swSlot + 1u, push.maxGroupsX));
+            } else {
+            const uint hwSlot = atomicAdd(skinDrawInd[11], 1u);
+            skinHwList[hwSlot] = skinIdx;
+            const uint hwCnt = hwSlot + 1u;
+            atomicMax(skinDrawInd[5], hwCnt);
+            const uint gx = min(hwCnt, 32768u);
+            const uint gy = (hwCnt + 32767u) >> 15u;
+            atomicMax(skinDrawInd[8], gx);
+            atomicMax(skinDrawInd[9], gy);
+            }
+          }
+        }
+      }
+    barrier();
+    }
+  }

@@ -347,6 +347,7 @@ void VisBuffer::reset() {
   tilesClassifiedThisFrame_ = false;
   prevHiZValid_             = false;
   poolSnap_                 = {};
+  resetSkinned();
   Resources::recycle(std::move(visBuf64_));
   Resources::recycle(std::move(visIdTex_));
   Resources::recycle(std::move(visDepth32_));
@@ -485,6 +486,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
   const PoolBindings pb = resolvePoolBindings(pool);
   if(!activeThisFrame_ || !pb.visQueueReady || zbuffer.w()<=0 || zbuffer.h()<=0)
     return;
+  rasterizedEarlyThisFrame_ = true;
 
   const uint32_t w = uint32_t(zbuffer.w());
   const uint32_t h = uint32_t(zbuffer.h());
@@ -1072,7 +1074,8 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
                               const ClusterPagePool& pool) {
   tilesClassifiedThisFrame_ = false;
   const PoolBindings pb = resolvePoolBindings(pool);
-  if(!activeThisFrame_ || !tileBinningEnabled() || !pb.visQueueReady || width_==0u || height_==0u)
+  const bool hasStatic  = rasterizedEarlyThisFrame_ && pb.visQueueReady;
+  if(!activeThisFrame_ || !tileBinningEnabled() || (!hasStatic && !rasterizedSkinnedThisFrame_) || width_==0u || height_==0u)
     return;
   auto& shaders = Shaders::inst();
   if(shaders.visTileClassify.isEmpty() || shaders.visResolveTileLight.isEmpty() ||
@@ -1106,7 +1109,7 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
     } push = { width_, height_, flags, tileMaxCount_ };
 
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, *pb.visPayload);
+  cmd.setBinding(1, hasStatic ? *pb.visPayload : dummySsbo_);
   cmd.setBinding(2, buckets.ssbo());
   if(use64) {
     cmd.setBinding(3, visBuf64_);
@@ -1131,13 +1134,20 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
                         const ClusterPagePool& pool,
                         bool withHistoryOwner) {
   const PoolBindings pb = resolvePoolBindings(pool);
-  if(!activeThisFrame_ || !pb.visQueueReady || width_==0u || height_==0u)
+  const bool hasStatic  = rasterizedEarlyThisFrame_ && pb.visQueueReady;
+  if(!activeThisFrame_ || (!hasStatic && !rasterizedSkinnedThisFrame_) || width_==0u || height_==0u)
     return;
 
   auto& shaders = Shaders::inst();
   const bool useBinned = tilesClassifiedThisFrame_ && tileBinningEnabled() &&
                          !shaders.visResolveTileLight.isEmpty() && !shaders.visResolveTileHeavy.isEmpty() &&
                          !shaders.visResolveTileLandscape.isEmpty();
+
+  if(!hasStatic) {
+    if(rasterizedSkinnedThisFrame_)
+      resolveSkinned(cmd, scene, buckets, withHistoryOwner, useBinned);
+    return;
+    }
 
   const bool use64      = uses64BitAtomics();
   const bool swActive32 = !use64 && (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
@@ -1231,14 +1241,19 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     cmd.setPushData(push);
     cmd.setPipeline(psoLnd);
     cmd.drawIndirect(tileIndirect_, 32u);
+    if(rasterizedSkinnedThisFrame_)
+      resolveSkinned(cmd, scene, buckets, withHistoryOwner, true);
     return;
     }
 
   const auto& pso = (withHistoryOwner && !shaders.visResolveHist.isEmpty())
                         ? shaders.visResolveHist
                         : shaders.visResolve;
-  if(pso.isEmpty())
+  if(pso.isEmpty()) {
+    if(rasterizedSkinnedThisFrame_)
+      resolveSkinned(cmd, scene, buckets, withHistoryOwner, false);
     return;
+    }
   if(Shaders::options().doMaterialMaps)
     cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
   cmd.setBinding(14, *pb.treePoseMeta);
@@ -1249,4 +1264,6 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
   cmd.setPushData(push);
   cmd.setPipeline(pso);
   cmd.draw(nullptr, 0, 3);
+  if(rasterizedSkinnedThisFrame_)
+    resolveSkinned(cmd, scene, buckets, withHistoryOwner, false);
   }
