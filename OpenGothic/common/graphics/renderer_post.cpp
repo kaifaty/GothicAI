@@ -38,7 +38,8 @@ void Renderer::prepareTaa(WorldView& wview, const Camera& camera) {
   if(!camHistory.continuous)
     taa.valid = false;
 
-  wview.setTaaFrame(true, settings.vsmLampTaa, taa.frame);
+  const bool lampTaa = settings.vsmLampTaa || settings.vsmLampSoft==VsmLampShadow::Mode::Stochastic;
+  wview.setTaaFrame(true, lampTaa, taa.frame);
   const Vec2 px = temporal.active ? Taa::jitterPx(taa.frame++, temporal.phases) : Taa::jitterPx(taa.frame++);
   const auto j  = Taa::jitterMatrix(px, uint32_t(zbuffer.w()), uint32_t(zbuffer.h()));
   taa.jitter    = px;

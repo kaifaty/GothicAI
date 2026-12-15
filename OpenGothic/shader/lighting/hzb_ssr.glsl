@@ -65,31 +65,41 @@ bool hzbSsrTrace(sampler2D depthTex, sampler2D hzbTex,
   if(!hzbClipAxis(p0.z, dp.z, 0.0, 0.99995,        tMin, tMax))
     return false;
 
-  // Step past origin pixel (1.5..2.25 px) to avoid immediate self-intersection.
-  float t = max(tMin, (1.5 + 0.75 * jitter01) / maxDeltaPx);
-  if(t >= tMax)
+  // Reparameterize onto the screen-clipped segment [q0, q1] so rays clipped at the near plane
+  // (pointing back toward the camera) have bounded pixel span (<= max(W, H)) and pixel-accurate steps.
+  const vec3  q0           = p0 + dp * tMin;
+  const vec3  q1           = p0 + dp * tMax;
+  const vec3  dq           = q1 - q0;
+  const float clippedMaxPx = max(abs(dq.x), abs(dq.y));
+  if(clippedMaxPx < 0.5)
     return false;
 
-  const vec2 invDp      = vec2(abs(dp.x) > 1e-6 ? 1.0 / dp.x : 1e9,
-                               abs(dp.y) > 1e-6 ? 1.0 / dp.y : 1e9);
-  const vec2 stepDir    = vec2(dp.x >= 0.0 ? 1.0 : 0.0,
-                               dp.y >= 0.0 ? 1.0 : 0.0);
-  const vec2 crossNudge = vec2(dp.x >= 0.0 ? 0.002 : -0.002,
-                               dp.y >= 0.0 ? 0.002 : -0.002);
+  // Step past origin pixel (1.5..2.25 px) when the clipped segment starts at the ray origin.
+  float t = (tMin <= 1e-6) ? ((1.5 + 0.75 * jitter01) / clippedMaxPx) : 0.0;
+  if(t >= 1.0)
+    return false;
+
+  const float minStepT   = 0.01 / max(clippedMaxPx, 1.0);
+  const vec2  invDq      = vec2(abs(dq.x) > 1e-6 ? 1.0 / dq.x : 1e9,
+                                abs(dq.y) > 1e-6 ? 1.0 / dq.y : 1e9);
+  const vec2  stepDir    = vec2(dq.x >= 0.0 ? 1.0 : 0.0,
+                                dq.y >= 0.0 ? 1.0 : 0.0);
+  const vec2  crossNudge = vec2(dq.x >= 0.0 ? 0.002 : -0.002,
+                                dq.y >= 0.0 ? 0.002 : -0.002);
 
   int level = 0; // start at 2x2 block, coarsen up to mip 4 (32x32)
-  for(int step = 0; step < maxSteps && t < tMax; ++step) {
-    const vec3  p      = p0 + dp * t;
+  for(int step = 0; step < maxSteps && t < 1.0; ++step) {
+    const vec3  p      = q0 + dq * t;
     const ivec2 ip     = clamp(ivec2(p.xy), ivec2(0), fullSzI - ivec2(1));
     const float cellPx = (level < 0) ? 1.0 : float(2 << level);
 
     const vec2  cellIdx = floor(p.xy / cellPx);
     const vec2  bound   = (cellIdx + stepDir) * cellPx + crossNudge;
-    const float tx      = abs(dp.x) > 1e-6 ? (bound.x - p0.x) * invDp.x : tMax;
-    const float ty      = abs(dp.y) > 1e-6 ? (bound.y - p0.y) * invDp.y : tMax;
-    const float tNext   = min(tMax, max(min(tx, ty), t + 1e-5));
+    const float tx      = abs(dq.x) > 1e-6 ? (bound.x - q0.x) * invDq.x : 1.0;
+    const float ty      = abs(dq.y) > 1e-6 ? (bound.y - q0.y) * invDq.y : 1.0;
+    const float tNext   = min(1.0, max(min(tx, ty), t + minStepT));
 
-    const float zNext   = p0.z + dp.z * tNext;
+    const float zNext   = q0.z + dq.z * tNext;
     const float zMaxSeg = max(p.z, zNext);
 
     float cellZ;
@@ -107,8 +117,8 @@ bool hzbSsrTrace(sampler2D depthTex, sampler2D hzbTex,
 
     if(level >= 0) {
       // Advance to the Z entry plane inside the current cell before descending a mip level.
-      if(dp.z > 1e-7 && p.z < cellZ) {
-        const float tZ = (cellZ - p0.z) / dp.z;
+      if(dq.z > 1e-7 && p.z < cellZ) {
+        const float tZ = (cellZ - q0.z) / dq.z;
         if(tZ > t && tZ < tNext)
           t = tZ;
         }
@@ -126,12 +136,12 @@ bool hzbSsrTrace(sampler2D depthTex, sampler2D hzbTex,
       const float nearTol  = max(4.0, linScene * 0.005);
       if(dz >= -nearTol && dz <= thick) {
         float tHit = 0.5 * (t + tNext);
-        if(abs(dp.z) > 1e-7) {
-          const float tExact = (cellZ - p0.z) / dp.z;
+        if(abs(dq.z) > 1e-7) {
+          const float tExact = (cellZ - q0.z) / dq.z;
           if(tExact >= t && tExact <= tNext)
             tHit = tExact;
           }
-        const vec2 hitPx = clamp(p0.xy + dp.xy * tHit, vec2(0.5), fullSz - vec2(0.5));
+        const vec2 hitPx = clamp(q0.xy + dq.xy * tHit, vec2(0.5), fullSz - vec2(0.5));
         hitUv = hitPx / fullSz;
         hitZ  = cellZ;
         const vec2 ef = smoothstep(vec2(0.0), vec2(0.08), hitUv) *
