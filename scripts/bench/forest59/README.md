@@ -42,11 +42,13 @@ $ErrorActionPreference = 'Stop'
 .\Native\Build.ps1 -Renderer $Renderer
 .\Forest59\BuildForest.ps1 -Engine $Engine
 .\ForestPass.ps1 -Tag check -App editor -Scene forest -Engine $Engine
+.\ForestPass.ps1 -Tag prime -App game -Scene forest
 foreach ($app in 'native','game') {
     foreach ($scene in 'empty','forest') {
         .\ForestPass.ps1 -Tag vis -App $app -Scene $scene
     }
 }
+.\ForestPass.ps1 -Tag repeat -App game -Scene forest
 foreach ($app in 'native','game') {
     foreach ($scene in 'empty','forest') {
         .\ForestPass.ps1 -Tag test1 -App $app -Scene $scene -Timing
@@ -68,13 +70,17 @@ Copy `passes/` back into the prepared `bench/` folder. Run these commands there 
 ```sh
 python3 -B measure.py passes/test[12]-*
 python3 -B series.py
-python3 -B compare.py vis-native vis-game
+python3 -B compare.py vis-native vis-game repeat-game
 python3 -B ridge.py passes/vis-native-empty passes/vis-game-empty
 ```
 
 [measure.py](measure.py) writes per-run `intervals.csv` with temperature, clock, power and whole-board memory samples. Short views can have no sensor sample. [series.py](series.py) validates all eight runs and writes `comparison.csv`. It checks timestamps, shot order, device name, GPU history and foliage paths before pooling the two repeats. UE GPU timestamps arrive asynchronously. The table uses application frame-start intervals in both engines.
 
-The first view warms up for at least 95 frames and 12 seconds in both modes. A frame-only warmup yielded an unusually dark first UE capture on a cold launch. Subsequent views warm up for 64 frames when timing and 30 when capturing. Both applications allow two frames in flight. Each timed run has 180 marks per static view and 121 for the flight. Excluding cuts leaves 179 and 120 intervals per run. FPS is 1,000 divided by mean milliseconds. The forest increment subtracts the mean of the empty run on that engine and view. It includes changes in ground visibility and shadow work.
+Capture passes warm up for exactly 95 frames on the first view and 30 on subsequent views. OpenGothic advances its sky with each draw. A wall-clock warmup shifted the clouds between populated and empty captures and corrupted the silhouette mask. The comparison stops if the top 280 rows of clear sky change by at least six levels in any channel, the lowest mask threshold.
+
+A cold UE launch produced an unusually dark first view, even after 12 seconds. Exclude the separate `prime` process from comparison. Check the first view again in `repeat`. Warm reference medians were 17.91–18.57 on a 0–255 luma scale, compared with 7.01 in the dark capture. A difference above two levels between the two post-prime medians stops the comparison. This is a repeatability check within UE. It cannot establish lighting parity between engines.
+
+Timed passes warm up for at least 95 frames and 12 seconds on the first view and 64 frames on subsequent views. Both applications allow two frames in flight. Each timed run has 180 marks per static view and 121 for the flight. Excluding cuts leaves 179 and 120 intervals per run. FPS is 1,000 divided by mean milliseconds. The forest increment subtracts the mean of the empty run on that engine and view. It includes changes in ground visibility and shadow work.
 
 ## Baseline and limitations
 

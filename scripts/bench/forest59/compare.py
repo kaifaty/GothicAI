@@ -5,9 +5,9 @@ from PIL import Image
 from measure import read_run
 from ridge import h, w, y_pred, root, scene
 
-a, b = sys.argv[1:]
-if not a.endswith('-native') or not b.endswith('-game'):
-    raise ValueError('Expected the native and standalone UE capture tags')
+a, b, repeat = sys.argv[1:]
+if not a.endswith('-native') or not b.endswith('-game') or not repeat.endswith('-game') or b == repeat:
+    raise ValueError('Expected the native and two distinct standalone UE capture tags')
 for tag in (a, b):
     for mode in ('empty', 'forest'):
         if read_run(root / 'passes' / f'{tag}-{mode}'):
@@ -26,14 +26,24 @@ def luma(data):
     return data @ np.array([.2126, .7152, .0722], dtype=np.float32)
 
 
+if read_run(root / 'passes' / f'{repeat}-forest'):
+    raise ValueError('Expected a repeat visual pass')
+medians = [float(np.median(luma(read(tag, 'forest', 'inside')))) for tag in (b, repeat)]
+print('First view UE luma medians', *medians)
+if abs(medians[0] - medians[1]) > 2:
+    raise ValueError('Unstable first UE view after priming')
+
 sky = np.arange(h)[:, None] < y_pred - 3
+thresholds = (6, 12, 16, 24, 32)
 change = []
 for tag in (a, b):
     delta = np.abs(read(tag, 'empty', 'far-100') - read(tag, 'forest', 'far-100')).max(2)
     print(tag, 'maximum background change in upper 280 rows', delta[:280].max())
+    if delta[:280].max() >= min(thresholds):
+        raise ValueError(f'{tag}: clear sky differs between populated and empty captures')
     change.append(delta)
 print('threshold pixels_A pixels_B intersection/union')
-for limit in (6, 12, 16, 24, 32):
+for limit in thresholds:
     x, y = [(delta >= limit) & sky for delta in change]
     if not (x.any() and y.any()):
         raise ValueError('Missing canopy mask')

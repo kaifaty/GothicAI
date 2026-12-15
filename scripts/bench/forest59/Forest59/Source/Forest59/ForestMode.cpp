@@ -260,7 +260,7 @@ void AForestMode::Tick(float DeltaSeconds)
     const bool Moving = View == Views.Num();
     const int32 Warm = View == 0 ? 95 : (CheckOnly ? 30 : 64);
     const int32 Count = Moving ? Track.Num() : (CheckOnly ? 6 : 180);
-    if (View == 0 && Frame == 0)
+    if (!CheckOnly && View == 0 && Frame == 0)
         WarmUntil = FPlatformTime::Seconds() + 12.0;
     const int32 I = Frame - Warm;
     const FPose& Pose = Moving ? Track[FMath::Max(0, I)] : Views[View];
@@ -322,7 +322,7 @@ void AForestMode::Tick(float DeltaSeconds)
     Submitted.BeginFence();
     Submitted.Wait();
     SetPose(Pose, Frame == 0);
-    if (View == 0 && Frame + 1 == Warm && FPlatformTime::Seconds() < WarmUntil)
+    if (!CheckOnly && View == 0 && Frame + 1 == Warm && FPlatformTime::Seconds() < WarmUntil)
         return;
     if (CheckOnly && (I + 1 == Count || (Moving && (I == 0 || I == 60))))
     {
