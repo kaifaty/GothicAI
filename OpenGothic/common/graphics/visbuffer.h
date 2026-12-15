@@ -36,6 +36,7 @@ class VisBuffer final {
     static float effectiveAlphaTestSwThresholdPx();
     static bool  tileBinningEnabled();
     static bool  foliageBinEnabled();
+    static bool  surfaceBinEnabled();
     static bool  uses64BitAtomics();
     static bool  swRasterEnabled();
     static float swThresholdPx();
@@ -51,6 +52,7 @@ class VisBuffer final {
     static void  setAlphaTestSwThresholdOverride(std::optional<float> overridePx);
     static void  setTileBinningOverride(std::optional<bool> overrideValue);
     static void  setFoliageBinOverride(std::optional<bool> overrideValue);
+    static void  setSurfaceBinOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
     bool activeThisFrame() const { return activeThisFrame_; }
@@ -149,7 +151,7 @@ class VisBuffer final {
     void ensureDispQueues();
     void ensureTileBinningBuffers();
 
-    static constexpr uint32_t MaxTileBins = 4u;
+    static constexpr uint32_t MaxTileBins = 5u;
 
     uint32_t               width_                    = 0;
     uint32_t               height_                   = 0;

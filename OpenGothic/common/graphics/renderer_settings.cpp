@@ -683,6 +683,12 @@ void Renderer::setupSettings() {
            (envFol!=nullptr && *envFol!='\0') ? " by OPENGOTHIC_VIS_FOLIAGE_BIN" : " by [INTERNAL] visFoliageBin");
   }
   {
+    const char* envSurf = std::getenv("OPENGOTHIC_VIS_SURFACE_BIN");
+    const bool  surfOn  = VisBuffer::surfaceBinEnabled();
+    Log::i("render: visbuffer surface bin = ", surfOn ? "on" : "off",
+           (envSurf!=nullptr && *envSurf!='\0') ? " by OPENGOTHIC_VIS_SURFACE_BIN" : " by [INTERNAL] visSurfaceBin");
+  }
+  {
     const char* envVox = std::getenv("OPENGOTHIC_NANITE_VOXELS");
     const bool  voxOn  = VisBuffer::naniteVoxelsEnabled();
     Log::i("render: nanite voxels = ", voxOn ? "on" : "off",

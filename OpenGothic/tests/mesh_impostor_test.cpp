@@ -3062,9 +3062,10 @@ void runGpuTest(const Fixture& fx) {
               maeSwTrHw <= 0.5 && maeSwTrLeg <= 0.5,
               "Stage 6.1b SW Compute AlphaTest must match both HW-AT and legacy GBuffer within 0.5/255 MAE");
 
-      // 6.1c: VIS_RESOLVE_FOLIAGE 4th bin parity & fallback (mixed LIGHT + HEAVY + FOLIAGE under swPx=0 and swPx=64).
+      // 6.1c + Stage 2B: VIS_RESOLVE_FOLIAGE (Bin 3) + VIS_RESOLVE_SURFACE (Bin 4) 5-bin parity & fallback
+      // (mixed LIGHT + SURFACE + FOLIAGE + HEAVY, including overlapping SURFACE+FOLIAGE tiles under swPx=0 and swPx=64).
       auto renderFoliageBinCase = [&](const char* foliageMesh, float swPx) {
-        auto captureMixed = [&](bool binningOn, bool foliageBinOn) -> Tempest::Pixmap {
+        auto captureMixed = [&](bool binningOn, bool foliageBinOn, bool surfaceBinOn) -> Tempest::Pixmap {
           VisBuffer::setEnabledOverride(true);
           VisBuffer::setAlphaTestVisBufferOverride(true);
           VisBuffer::setAlphaTestEarlyRejectOverride(true);
@@ -3073,6 +3074,7 @@ void runGpuTest(const Fixture& fx) {
           VisBuffer::setSwThresholdOverride(swPx);
           VisBuffer::setTileBinningOverride(binningOn);
           VisBuffer::setFoliageBinOverride(foliageBinOn);
+          VisBuffer::setSurfaceBinOverride(surfaceBinOn);
           Displacement::setEnabled(true);
           VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Off;
 
@@ -3081,6 +3083,11 @@ void runGpuTest(const Fixture& fx) {
           Tempest::Matrix4x4 mL = Tempest::Matrix4x4::mkIdentity();
           mL.translate(-95.f, 20.f, 0.f);
           lightObj.setObjMatrix(mL);
+
+          auto surfObj = mView.addStaticView("OWN_WIN_PROP.3DS");
+          Tempest::Matrix4x4 mS = Tempest::Matrix4x4::mkIdentity();
+          mS.translate(-15.f, 15.f, -35.f);
+          surfObj.setObjMatrix(mS);
 
           auto heavyObj = mView.addStaticView("OWN_DISP_BLOCK.3DS");
           Tempest::Matrix4x4 mH = Tempest::Matrix4x4::mkIdentity();
@@ -3117,21 +3124,23 @@ void runGpuTest(const Fixture& fx) {
           return pix;
           };
 
-        // Warm up once so all 3 captures use identical resident LOD pages.
-        (void)captureMixed(true, true);
+        // Warm up once so all captures use identical resident LOD pages.
+        (void)captureMixed(true, true, true);
         ::usleep(30000);
-        const auto bin4     = captureMixed(true,  true);
-        const auto bin3     = captureMixed(true,  false);
-        const auto unbinned = captureMixed(false, true);
+        const auto bin5     = captureMixed(true,  true,  true);
+        const auto bin4     = captureMixed(true,  true,  false);
+        const auto bin3     = captureMixed(true,  false, false);
+        const auto unbinned = captureMixed(false, true,  true);
 
-        int maxVsUnb = 0, maxVs3 = 0;
-        const double maeVsUnb = imageMae(bin4, unbinned, 0, 0, 256, 256, maxVsUnb);
-        const double maeVs3   = imageMae(bin4, bin3,     0, 0, 256, 256, maxVs3);
-        const int folGreen = greenExcess(bin4, 0, 256);
-        const int folWarm  = woodPixCount(bin4, 0, 256);
+        int maxVsUnb = 0, maxVs4 = 0, maxVs3 = 0;
+        const double maeVsUnb = imageMae(bin5, unbinned, 0, 0, 256, 256, maxVsUnb);
+        const double maeVs4   = imageMae(bin5, bin4,     0, 0, 256, 256, maxVs4);
+        const double maeVs3   = imageMae(bin5, bin3,     0, 0, 256, 256, maxVs3);
+        const int folGreen = greenExcess(bin5, 0, 256);
+        const int folWarm  = woodPixCount(bin5, 0, 256);
         require(folGreen > 400 && folWarm > 2000,
-                "Stage 6.1c mixed scene must visibly render both green foliage and warm LIGHT/HEAVY geometry");
-        return std::tuple{maeVsUnb, maxVsUnb, maeVs3, maxVs3};
+                "Stage 6.1c/2B mixed scene must visibly render both green foliage and warm LIGHT/SURFACE/HEAVY geometry");
+        return std::tuple{maeVsUnb, maxVsUnb, std::max(maeVs4, maeVs3), std::max(maxVs4, maxVs3)};
         };
 
       const auto [rigHwUnbMae, rigHwUnbMax, rigHw3Mae, rigHw3Max] = renderFoliageBinCase("OWN_TREE_RIG.3DS", 0.f);
@@ -3172,8 +3181,8 @@ void runGpuTest(const Fixture& fx) {
       require(!VisBuffer::alphaTestEarlyRejectEnabled() && VisBuffer::effectiveAlphaTestSwThresholdPx() == 0.f,
               "alphaTestVisBufferOverride(false) must gate both earlyReject and SW AlphaTest");
       VisBuffer::setTileBinningOverride(false);
-      require(!VisBuffer::foliageBinEnabled(),
-              "tileBinningOverride(false) must gate foliageBinEnabled");
+      require(!VisBuffer::foliageBinEnabled() && !VisBuffer::surfaceBinEnabled(),
+              "tileBinningOverride(false) must gate both foliageBinEnabled and surfaceBinEnabled");
       VisBuffer::setTileBinningOverride(true);
 
       //   2. Multi-mip perspective-foreshortened / oblique AlphaTest SW vs HW parity (front + twoSided back-face).
@@ -3195,9 +3204,10 @@ void runGpuTest(const Fixture& fx) {
       require(maeMipFr <= 0.5 && maeMipBk <= 0.5,
               "oblique multi-mip SW-AlphaTest (front & twoSided back) must match HW-AT within 0.5/255 MAE");
 
-      // Cleanup all Stage 6.1 overrides cleanly.
+      // Cleanup all Stage 6.1 / 2B overrides cleanly.
       VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
       Displacement::setEnabled(false);
+      VisBuffer::setSurfaceBinOverride(std::nullopt);
       VisBuffer::setFoliageBinOverride(std::nullopt);
       VisBuffer::setTileBinningOverride(std::nullopt);
       VisBuffer::setAlphaTestSwThresholdOverride(std::nullopt);

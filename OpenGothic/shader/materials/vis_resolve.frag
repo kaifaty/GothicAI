@@ -7,20 +7,24 @@
 #include "common.glsl"
 #include "scene.glsl"
 
-// Permutation capability flags (Nanite Phase 5.2 + 5.4 + 6.1):
+// Permutation capability flags (Nanite Phase 5.2 + 5.4 + 6.1 + Stage 2B):
 //   - VIS_RESOLVE_LIGHT     (Bin 0): plain rigid objects & architectural landscape (no disp/tree/pom/antitile/proj/emissive/natural-landscape)
-//   - VIS_RESOLVE_HEAVY     (Bin 1): complex objects & architectural landscape (disp/tree/pom/antitile/proj/emissive/foliage/crown/SSS; no natural-landscape)
+//   - VIS_RESOLVE_HEAVY     (Bin 1): displaced geometry & rare surface+foliage / fallback tiles (disp + surface + tree; no natural-landscape)
 //   - VIS_RESOLVE_LANDSCAPE (Bin 2): natural terrain landscape only (landscape_blend + grass_ground/track; no obj/disp/tree/pom/antitile/proj/motion)
-//   - VIS_RESOLVE_FOLIAGE   (Bin 3): rigged tree wind, foliage translucency, crown, SSS & AlphaTest (no disp/pom/antitile/proj/emissive/natural-landscape)
+//   - VIS_RESOLVE_FOLIAGE   (Bin 3): rigged tree wind, Nanite voxels, foliage translucency, crown, SSS & AlphaTest (no disp/pom/antitile/proj/emissive/natural-landscape)
+//   - VIS_RESOLVE_SURFACE   (Bin 4): buildings/walls/cobblestones (antitile, triplanar proj, POM, window/hearth emissive; zero tree/voxel/disp/landscape VGPR)
 //   - (none defined)        (fullscreen fallback when OPENGOTHIC_VIS_TILE_BINNING=0): all features enabled
-#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE)
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_SURFACE)
 #define VIS_HAS_TREE_DEFORM 1
 #endif
-#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_FOLIAGE)
-#define VIS_HAS_OBJ_HEAVY 1
-#define VIS_HAS_SURFACE_MAPS 1
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_FOLIAGE) && !defined(VIS_RESOLVE_SURFACE)
+#define VIS_HAS_DISP 1
 #endif
-#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_HEAVY) && !defined(VIS_RESOLVE_FOLIAGE)
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_LANDSCAPE) && !defined(VIS_RESOLVE_FOLIAGE)
+#define VIS_HAS_SURFACE_MAPS 1
+#define VIS_HAS_EMISSIVE 1
+#endif
+#if !defined(VIS_RESOLVE_LIGHT) && !defined(VIS_RESOLVE_HEAVY) && !defined(VIS_RESOLVE_FOLIAGE) && !defined(VIS_RESOLVE_SURFACE)
 #define VIS_HAS_LANDSCAPE_BLEND 1
 #define VIS_HAS_GRASS 1
 #endif
@@ -45,7 +49,7 @@ layout(binding = 7)         uniform sampler   samplerMain;
 #if defined(MATERIAL_MAPS)
 layout(binding = 8)         uniform texture2D textureNormal[];
 layout(binding = 9)         uniform texture2D textureOrm[];
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_DISP)
 layout(binding = 13, std430) readonly buffer  VisDispPatchBuf { uvec2     visDispPatches[];   };
 #endif
 #endif
@@ -106,60 +110,17 @@ struct Vertex {
 #define GBUFFER 1
 #include "materials/specular_aa.glsl"
 uint bucketId;
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_DISP)
 #define DISP_HAS_HEIGHT_SAMPLER 1
 #define DISP_HEIGHT_SAMPLER samplerMain
 #include "materials/vis_displacement.glsl"
+#endif
+#if defined(VIS_HAS_EMISSIVE)
 #include "materials/window_glow.glsl"
 #include "materials/hearth_fire.glsl"
 #endif
 #if defined(VIS_HAS_SURFACE_MAPS)
-struct VisShInp {
-  vec3 pos;
-  vec3 normal;
-  vec2 uv;
-  };
-VisShInp shInp;
-#include "materials/material_projection.glsl"
-#include "materials/parallax.glsl"
-
-void visProjectionPlanes(out Projection p, vec3 pos, vec3 rawNormal, vec3 dpdx, vec3 dpdy) {
-  p.on      = false;
-  p.fringe  = false;
-  p.fOrmSet = false;
-  p.fk      = 1.0;
-  p.fTex    = 0u;
-  p.on      = (bucket[bucketId].flags & BK_PROJECTION) != 0u;
-  if(!p.on)
-    return;
-  const vec3 n = normalize(rawNormal);
-  vec3 face = cross(dpdx, dpdy);
-  face = dot(face, face) > 1e-20 ? normalize(face) : n;
-  if(dot(face, n) < 0.0)
-    face = -face;
-  vec3 select = n;
-  if(dot(face, n) < ProjectionLimitCos) {
-    const vec3 side = n - face * dot(face, n);
-    select = dot(side, side) > 1e-12 ? face * ProjectionLimitCos + normalize(side) * ProjectionLimitSin : face;
-    }
-  const vec3 a      = abs(select);
-  const uint major  = (a.x >= a.y && a.x >= a.z) ? 0u : (a.y >= a.z ? 1u : 2u);
-  const uint o1     = (major + 1u) % 3u;
-  const uint o2     = (major + 2u) % 3u;
-  const uint median = a[o1] >= a[o2] ? o1 : o2;
-  vec2 w = clamp((vec2(a[major], a[median]) - ProjectionDiagonal) / (1.0 - ProjectionDiagonal), 0.0, 1.0);
-  w = pow(w, vec2(ProjectionSharpness));
-  const float r  = w.y / max(w.x + w.y, 1e-6);
-  const float s0 = max(1.0 - r - ProjectionSkip, 0.0);
-  const float s1 = max(r - ProjectionSkip, 0.0);
-  p.w1 = s1 / (s0 + s1);
-  p.n  = n;
-  const float k     = bucket[bucketId].uvScale;
-  const float frame = dot(n, cross(dpdx, dpdy)) < 0.0 ? -1.0 : 1.0;
-  projectionPlane(p.uv0, p.dx0, p.dy0, p.t0, p.b0, major,  select, n, pos, dpdx, dpdy, k, frame);
-  projectionPlane(p.uv1, p.dx1, p.dy1, p.t1, p.b1, median, select, n, pos, dpdx, dpdy, k, frame);
-  projectionFringe(p);
-  }
+#include "materials/vis_resolve_surface.glsl"
 #elif defined(VIS_HAS_GRASS)
 vec4 fringeTexture(uint map, uint id, vec2 uv, vec2 dx, vec2 dy) {
   nonuniformEXT uint fId = id;
@@ -269,63 +230,6 @@ vec3 mappedNormal(vec3 normal, vec3 dpdx, vec3 dpdy, vec2 duvdx, vec2 duvdy, vec
   return mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal);
   }
 
-#if defined(VIS_HAS_SURFACE_MAPS)
-struct AntitileCell {
-  vec2 uv;
-  vec2 cs;
-  vec2 duvdx, duvdy;
-  };
-
-vec3 antitileRandom(ivec2 cell) {
-  uint seed = uint(cell.x) * 0x9E3779B9u ^ uint(cell.y) * 0x85EBCA6Bu;
-  uint x = wangHash(seed);
-  uint y = wangHash(seed);
-  uint z = wangHash(seed);
-  return vec3(x >> 8, y >> 8, z >> 8) * (1.0 / 16777216.0);
-  }
-
-AntitileCell antitileCell(ivec2 id, vec2 uv, vec2 duvdx, vec2 duvdy, float cellSize, bool rotate) {
-  vec3 random = antitileRandom(id);
-  float angle = rotate ? random.z * (2.0 * M_PI) : 0.0;
-  float c = cos(angle), s = sin(angle);
-  mat2 rotation = mat2(c, s, -s, c);
-  vec2 centre = vec2(float(id.x) + 0.5 * float(id.y),
-                     0.86602540378 * float(id.y)) * cellSize;
-  AntitileCell cell;
-  cell.uv    = rotation * (uv - centre) + centre + random.xy;
-  cell.cs    = vec2(c, s);
-  cell.duvdx = rotation * duvdx;
-  cell.duvdy = rotation * duvdy;
-  return cell;
-  }
-
-vec2 antitileSlope(uint tId, AntitileCell cell) {
-  nonuniformEXT uint texId = tId;
-  vec4 nm = textureGrad(sampler2D(textureNormal[texId], samplerMain), cell.uv,
-                        cell.duvdx * scene.mipGradScale, cell.duvdy * scene.mipGradScale);
-  vec2 xy = nm.ag * 2.0 - 1.0;
-  float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
-  vec2 rotated = vec2(cell.cs.x * xy.x + cell.cs.y * xy.y,
-                      -cell.cs.y * xy.x + cell.cs.x * xy.y);
-  return rotated / max(z, 1e-3);
-  }
-
-vec3 antitileOrm(uint tId, AntitileCell cell) {
-  nonuniformEXT uint texId = tId;
-  return textureGrad(sampler2D(textureOrm[texId], samplerMain), cell.uv,
-                     cell.duvdx * scene.mipGradScale, cell.duvdy * scene.mipGradScale).rgb;
-  }
-#endif
-
-#if defined(VIS_HAS_OBJ_HEAVY)
-float emberBreath(vec3 pos) {
-  const float t = float(scene.tickCount32 % 62832u) * 0.001;
-  const float a = sin(pos.x * 0.23 + t * 1.1) * sin(pos.z * 0.19 - t * 0.7);
-  const float b = sin((pos.x - pos.z) * 0.11 + pos.y * 0.3 + t * 1.9);
-  return 0.775 + 0.225 * (0.6 * a + 0.4 * b);
-  }
-#endif
-
 #if defined(VIS_HAS_GRASS)
 #define L_GrassBorder 17u
 #include "grass/grass_ground.glsl"
@@ -339,8 +243,12 @@ float emberBreath(vec3 pos) {
 #include "materials/landscape_blend.glsl"
 #endif
 
-#if !(defined(MATERIAL_MAPS) && defined(VIS_HAS_OBJ_HEAVY))
+#if !(defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP))
 const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
+#endif
+
+#if defined(VIS_HAS_TREE_DEFORM)
+#include "materials/vis_resolve_voxel.glsl"
 #endif
 
 void main() {
@@ -413,7 +321,7 @@ void main() {
   if(visValid) {
   const bool frontFacing = ((visId >> 6u) & 1u) != 0u;
   const bool isVoxel     = (visId & 0x40000000u) != 0u;
-#if defined(MATERIAL_MAPS) && defined(VIS_HAS_OBJ_HEAVY)
+#if defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
   const bool isDisplaced = (visId & VIS_ID_DISPLACED_BIT) != 0u;
   uint visClusterIdx     = 0u;
   uint primId            = 0u;
@@ -441,21 +349,29 @@ void main() {
 #endif
 
   const uvec4 cl = isDisplaced ? uvec4(0u) : visPayload[visClusterIdx];
-#if defined(VIS_RESOLVE_LANDSCAPE) || defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_HEAVY) || defined(VIS_RESOLVE_FOLIAGE)
+#if defined(VIS_RESOLVE_LANDSCAPE) || defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_HEAVY) || defined(VIS_RESOLVE_FOLIAGE) || defined(VIS_RESOLVE_SURFACE)
   bool isNaturalLandscape = false;
-  if(!isDisplaced && !isVoxel && cl.x == 0xFFFFFFFFu) {
+  bool isFoliagePixel     = false;
+  if(!isDisplaced && !isVoxel) {
     const Bucket bChk = bucket[cl.z];
-    isNaturalLandscape = ((bChk.flags & (BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK)) != 0u) ||
-                         (bChk.landscapeMeta != 0u &&
-                          (scene.viewFlags2 & (VF2_LANDSCAPE_BLEND | VF2_LANDSCAPE_CLIFF)) != 0u);
+    if(cl.x == 0xFFFFFFFFu) {
+      isNaturalLandscape = ((bChk.flags & (BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK)) != 0u) ||
+                           (bChk.landscapeMeta != 0u &&
+                            (scene.viewFlags2 & (VF2_LANDSCAPE_BLEND | VF2_LANDSCAPE_CLIFF)) != 0u);
+      }
+#if defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_SURFACE) || defined(VIS_RESOLVE_FOLIAGE)
+    isFoliagePixel = (cl.x != 0xFFFFFFFFu && (cl.w >> 8u) != 0u) ||
+                     ((bChk.flags & (BK_FOLIAGE | BK_CROWN | BK_SSS)) != 0u) ||
+                     ((bChk.extraFlags & BK2_ALPHA_TEST) != 0u);
+#endif
     }
 #endif
 #if defined(VIS_RESOLVE_LANDSCAPE)
   pixelActive = !isVoxel && isNaturalLandscape;
-#elif defined(VIS_RESOLVE_LIGHT)
-  pixelActive = !isDisplaced && !isVoxel && !isNaturalLandscape;
+#elif defined(VIS_RESOLVE_LIGHT) || defined(VIS_RESOLVE_SURFACE)
+  pixelActive = !isDisplaced && !isVoxel && !isNaturalLandscape && !isFoliagePixel;
 #elif defined(VIS_RESOLVE_FOLIAGE)
-  pixelActive = !isDisplaced && !isNaturalLandscape;
+  pixelActive = isVoxel || (!isDisplaced && !isNaturalLandscape && isFoliagePixel);
 #elif defined(VIS_RESOLVE_HEAVY)
   pixelActive = isDisplaced || !isNaturalLandscape;
 #else
@@ -472,99 +388,10 @@ void main() {
 
 #if defined(VIS_HAS_TREE_DEFORM)
   if(isVoxel) {
-    const uint rigPoseRef = (clAct.w >> 8u);
-    mat4x3 instMat     = mat4x3(1.0);
-    mat4x3 prevInstMat = mat4x3(1.0);
-    const bool hasInst = (instanceId != 0xFFFFFFFFu);
-    if(hasInst) {
-      Instance obj = pullInstance(instanceId);
-      if((bucket[bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-      instMat = obj.mat;
-      if(scene.motionVectors != 0u) {
-        prevInstMat = pullInstanceMatPrev(instanceId);
-        if((bucket[bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-          applyWorldWind(prevInstMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
-        }
-      }
-    const VoxelClusterHeader vHdr = pagedPullVoxelCluster(pagedMeshletId);
-    const VoxelBrick         vBrk = pagedPullVoxelBrick(vHdr, min(primId, max(vHdr.brickCount, 1u) - 1u));
-    const mat4x3 curWMat      = voxelComposeWorldMat(instMat, hasInst, rigPoseRef, vBrk.boneId, false);
-    const vec3   localCorner  = vHdr.originCm + vBrk.offsetVox * vHdr.voxelSizeCm;
-    const vec3   brickOriginW = curWMat * vec4(localCorner, 1.0);
-    const mat3   basis        = mat3(curWMat[0] * vHdr.voxelSizeCm,
-                                     curWMat[1] * vHdr.voxelSizeCm,
-                                     curWMat[2] * vHdr.voxelSizeCm);
-    const float  det          = determinant(basis);
-    const mat3   invBasis     = (abs(det) > 1e-18) ? inverse(basis) : mat3(1.0);
-
-    const vec2 ndc = (gl_FragCoord.xy / vec2(float(push.screenW), float(push.screenH))) * 2.0 - 1.0;
 #if defined(VISBUF_ATT)
-    const float zPix = resolvedDepth;
+    visResolveVoxel(clAct, primId, resolvedDepth);
 #else
-    const float zPix = gl_FragDepth;
-#endif
-    const vec4  hitW4   = scene.viewProjectInv * vec4(ndc, zPix, 1.0);
-    const vec3  hitW    = hitW4.xyz / hitW4.w;
-    const vec4  farW4   = scene.viewProjectInv * vec4(ndc, 1.0, 1.0);
-    const vec3  rayDirW = (farW4.xyz / farW4.w) - hitW;
-    const vec3  rayDirB = invBasis * rayDirW;
-    const float rdLen   = length(rayDirB);
-    const vec3  nudgeB  = (rdLen > 1e-6) ? (rayDirB / rdLen) * 0.02 : vec3(0.0);
-    const vec3  pBrick  = clamp(invBasis * (hitW - brickOriginW) + nudgeB, vec3(0.0), vec3(3.9999));
-    const ivec3 cell    = ivec3(floor(pBrick));
-    const uint  vIdx    = uint(cell.x) | (uint(cell.y) << 2u) | (uint(cell.z) << 4u);
-
-    vec3  localNrm;
-    vec3  albedoSrgb;
-    float openness;
-    pagedPullVoxelAttr(vHdr, vBrk, vIdx, localNrm, albedoSrgb, openness);
-
-    const vec3 worldNormal = normalize(mat3(curWMat) * localNrm);
-    outDiffuse.rgb = albedoSrgb;
-    outDiffuse.a   = 0.0;
-    outNormal      = encodeNormal(worldNormal);
-
-    vec2 vMotion = vec2(0.0);
-    if(scene.motionVectors != 0u && hasInst) {
-      const mat4x3 prevWMat   = voxelComposeWorldMat(prevInstMat, true, rigPoseRef, vBrk.boneId, true);
-      const vec3   localHitCm = localCorner + pBrick * vHdr.voxelSizeCm;
-      const vec3   prevHitW   = prevWMat * vec4(localHitCm, 1.0);
-      const vec4   curClip    = scene.viewProject * vec4(hitW, 1.0);
-      const vec4   prevStatic = scene.reprojectClip * curClip;
-      const vec4   prevDelta  = scene.viewProjectPrev * vec4(prevHitW - hitW, 0.0);
-      const float  w0 = prevStatic.w;
-      const float  w1 = prevStatic.w + prevDelta.w;
-      if(w0 > 0.0 && w1 > 0.0)
-        vMotion = (prevDelta.xy * w0 - prevStatic.xy * prevDelta.w) / (w0 * w1) * 0.5;
-      }
-    outMotion = vMotion;
-
-#if defined(MATERIAL_MAPS)
-    const uint bFlagsV = bucket[bucketId].flags;
-    outOrm = vec4(1.0, vBrk.roughnessToksvig, 0.0, (bFlagsV & BK_MATERIAL_MAPS) != 0u ? 1.0 : 0.0);
-    if((bFlagsV & BK_FOLIAGE) != 0u) {
-      const uint  fBits   = bucket[bucketId].foliage;
-      const bool  autoFol = (fBits >> 24u) == FoliageAnchorAuto;
-      const float through = (!autoFol || (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) ? foliageTranslucency(fBits) : 0.0;
-      if(through > 0.0) {
-        outOrm.b     = through;
-        outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
-        }
-      }
-    if((bFlagsV & BK_CROWN) != 0u) {
-      if((scene.viewFlags & VF_CROWN_MASK) != 0u) {
-        outDiffuse.rgb = crownMask(openness, outOrm.b);
-        } else if(outOrm.a > 0.5) {
-        outOrm.a     = gbufCrownShadeCode(crownShade(openness));
-        outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufCrownBit) / 255.0;
-        }
-      }
-#else
-    if((bucket[bucketId].flags & BK_FOLIAGE) != 0u && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) {
-      if(foliageTranslucency(bucket[bucketId].foliage) > 0.0)
-        outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
-      }
+    visResolveVoxel(clAct, primId, gl_FragDepth);
 #endif
     } else {
 #endif
@@ -573,7 +400,7 @@ void main() {
   Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
   Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
   Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
-#elif defined(MATERIAL_MAPS) && defined(VIS_HAS_OBJ_HEAVY)
+#elif defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
   const uint rigPoseRef = (clAct.w >> 8u);
   uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
   const Bucket bMeta = bucket[bucketId];
@@ -698,7 +525,7 @@ void main() {
     }
 #endif
 
-#if defined(MATERIAL_MAPS) && defined(VIS_HAS_OBJ_HEAVY)
+#if defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
   if(isDisplaced) {
     const uint N = max(dispE01, max(dispE12, dispE20));
     const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
@@ -864,13 +691,12 @@ void main() {
      !isAntitile && !proj.on) {
     const float pomScale = bucket[bucketId].parallaxScale * scene.pomParams.x;
     const bool  useAo    = (bFlags & BK_PARALLAX_AO) != 0u;
-#if defined(VIS_HAS_OBJ_HEAVY)
     const bool  hasDispHandoff = ((push.swEnabled & 2u) != 0u) &&
                                  ((bucket[bucketId].extraFlags & BK2_DISPLACEMENT) != 0u) &&
                                  (bucket[bucketId].dispScaleCm > 0.0);
     if(hasDispHandoff) {
       const float camDist      = length(scene.camPos - pos);
-      const float dispW        = dispFadeWeight(camDist, bucket[bucketId].dispFadePacked);
+      const float dispW        = visDispFadeWeight(camDist, bucket[bucketId].dispFadePacked);
       const float pomRamp      = clamp(1.0 - dispW, 0.0, 1.0);
       const float fadeEndCm    = float((bucket[bucketId].dispFadePacked >> 16u) & 0xFFFFu);
       const float pomFadeStart = fadeEndCm * 0.75;
@@ -887,10 +713,6 @@ void main() {
       uv = parallaxDisplaceUv(diffuseTexId, uv, duvdx, duvdy, pos, normal,
                               dpdx, dpdy, pomScale, useAo, pomHeight);
       }
-#else
-    uv = parallaxDisplaceUv(diffuseTexId, uv, duvdx, duvdy, pos, normal,
-                            dpdx, dpdy, pomScale, useAo, pomHeight);
-#endif
     }
 
   vec4 t = vec4(0.0);
@@ -1053,7 +875,7 @@ void main() {
         vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
         outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
         }
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_DISP)
       else if(isDisplaced || dispClusterOffset) {
         vec3 gFace = cross(p1 - p0, p2 - p0);
         if(dot(gFace, gFace) > 1e-12) {
@@ -1079,7 +901,7 @@ void main() {
       applySpecAa = true;
       }
 
-#if defined(VIS_HAS_OBJ_HEAVY)
+#if defined(VIS_HAS_TREE_DEFORM)
     if((bFlags & BK_FOLIAGE) != 0u) {
       const uint  fBits   = bucket[bucketId].foliage;
       const bool  autoFol = (fBits >> 24u) == FoliageAnchorAuto;
@@ -1098,7 +920,9 @@ void main() {
         outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufCrownBit) / 255.0;
         }
       }
+#endif
 
+#if defined(VIS_HAS_EMISSIVE)
     const float glow = bucket[bucketId].emissive;
     if(glow > 0.0 && !isAntitile) {
       const bool hasOrm    = (bFlags & BK_ORM) != 0u;

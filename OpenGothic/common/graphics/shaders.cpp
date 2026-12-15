@@ -1134,7 +1134,7 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto fs   = device.shader(shFs.data, shFs.len);
     visResolve = device.pipeline(Triangles, st, vs, fs);
 
-    // Phase 5.2 + 5.4 + 6.1: hierarchical 64/32/16 tile-based material binning (LIGHT / HEAVY / LANDSCAPE / FOLIAGE).
+    // Phase 5.2 + 5.4 + 6.1 + Stage 2B: hierarchical 64/32/16 tile-based material binning (LIGHT / HEAVY / LANDSCAPE / FOLIAGE / SURFACE).
     visTileClassify = computeShader(use64 ? "vis_tile_classify64.comp.sprv" : "vis_tile_classify32.comp.sprv");
     auto shTileVs   = GothicShader::get("vis_tile_quad.vert.sprv");
     auto tileVs     = device.shader(shTileVs.data, shTileVs.len);
@@ -1146,10 +1146,13 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto folFs      = device.shader(shFolFs.data, shFolFs.len);
     auto shLndFs    = GothicShader::get(string_frm("vis_resolve_lnd", modeTok, ormTok, ".frag.sprv"));
     auto lndFs      = device.shader(shLndFs.data, shLndFs.len);
+    auto shSurfFs   = GothicShader::get(string_frm("vis_resolve_surface", modeTok, ormTok, ".frag.sprv"));
+    auto surfFs     = device.shader(shSurfFs.data, shSurfFs.len);
     visResolveTileLight     = device.pipeline(Triangles, st, tileVs, lightFs);
     visResolveTileHeavy     = device.pipeline(Triangles, st, tileVs, heavyFs);
     visResolveTileFoliage   = device.pipeline(Triangles, st, tileVs, folFs);
     visResolveTileLandscape = device.pipeline(Triangles, st, tileVs, lndFs);
+    visResolveTileSurface   = device.pipeline(Triangles, st, tileVs, surfFs);
 
     if(historySupported) {
       auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
@@ -1164,10 +1167,13 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto folHfs     = device.shader(shFolHfs.data, shFolHfs.len);
       auto shLndHfs   = GothicShader::get(string_frm("vis_resolve_lnd", modeTok, ormTok, "_hist.frag.sprv"));
       auto lndHfs     = device.shader(shLndHfs.data, shLndHfs.len);
+      auto shSurfHfs  = GothicShader::get(string_frm("vis_resolve_surface", modeTok, ormTok, "_hist.frag.sprv"));
+      auto surfHfs    = device.shader(shSurfHfs.data, shSurfHfs.len);
       visResolveTileLightHist     = device.pipeline(Triangles, st, tileVs, lightHfs);
       visResolveTileHeavyHist     = device.pipeline(Triangles, st, tileVs, heavyHfs);
       visResolveTileFoliageHist   = device.pipeline(Triangles, st, tileVs, folHfs);
       visResolveTileLandscapeHist = device.pipeline(Triangles, st, tileVs, lndHfs);
+      visResolveTileSurfaceHist   = device.pipeline(Triangles, st, tileVs, surfHfs);
       }
   }
   }

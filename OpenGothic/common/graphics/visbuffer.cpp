@@ -32,6 +32,7 @@ std::optional<bool>  gAlphaTestSwOverride;
 std::optional<float> gAlphaTestSwThresholdOverride;
 std::optional<bool>  gTileBinningOverride;
 std::optional<bool>  gFoliageBinOverride;
+std::optional<bool>  gSurfaceBinOverride;
 std::optional<float> gSwThresholdOverride;
 
 float envOrIniFloat(const char* env, const char* setting, float defVal) {
@@ -110,6 +111,10 @@ void VisBuffer::setTileBinningOverride(std::optional<bool> overrideValue) {
 
 void VisBuffer::setFoliageBinOverride(std::optional<bool> overrideValue) {
   gFoliageBinOverride = overrideValue;
+  }
+
+void VisBuffer::setSurfaceBinOverride(std::optional<bool> overrideValue) {
+  gSurfaceBinOverride = overrideValue;
   }
 
 void VisBuffer::setSwThresholdOverride(std::optional<float> overridePx) {
@@ -244,6 +249,15 @@ bool VisBuffer::foliageBinEnabled() {
   if(gFoliageBinOverride.has_value())
     return *gFoliageBinOverride;
   static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_FOLIAGE_BIN", "visFoliageBin", true);
+  return on;
+  }
+
+bool VisBuffer::surfaceBinEnabled() {
+  if(!enabled() || !tileBinningEnabled())
+    return false;
+  if(gSurfaceBinOverride.has_value())
+    return *gSurfaceBinOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_SURFACE_BIN", "visSurfaceBin", true);
   return on;
   }
 
@@ -1050,12 +1064,14 @@ void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
     return;
 
   ensureTileBinningBuffers();
-  const bool     use64           = uses64BitAtomics();
-  const bool     swActive32      = !use64 && (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const bool     use64            = uses64BitAtomics();
+  const bool     swActive32       = !use64 && (swRasterEnabled() || naniteVoxelsEnabled()) && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
   const bool     foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty();
-  const uint32_t flags           = (swActive32 ? 1u : 0u) |
-                                   (Displacement::enabled() ? 2u : 0u) |
-                                   (foliageBinActive ? 4u : 0u);
+  const bool     surfaceBinActive = surfaceBinEnabled() && !shaders.visResolveTileSurface.isEmpty();
+  const uint32_t flags            = (swActive32 ? 1u : 0u) |
+                                    (Displacement::enabled() ? 2u : 0u) |
+                                    (foliageBinActive ? 4u : 0u) |
+                                    (surfaceBinActive ? 8u : 0u);
   const uint32_t groupsX    = (width_  + 63u) / 64u;
   const uint32_t groupsY    = (height_ + 63u) / 64u;
 
@@ -1151,7 +1167,11 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     const auto& psoLnd   = (withHistoryOwner && !shaders.visResolveTileLandscapeHist.isEmpty())
                                ? shaders.visResolveTileLandscapeHist
                                : shaders.visResolveTileLandscape;
+    const auto& psoSurf  = (withHistoryOwner && !shaders.visResolveTileSurfaceHist.isEmpty())
+                               ? shaders.visResolveTileSurfaceHist
+                               : shaders.visResolveTileSurface;
     const bool foliageBinActive = foliageBinEnabled() && !shaders.visResolveTileFoliage.isEmpty() && !psoFol.isEmpty();
+    const bool surfaceBinActive = surfaceBinEnabled() && !shaders.visResolveTileSurface.isEmpty() && !psoSurf.isEmpty();
     cmd.setBinding(18, tileCoords_);
 
     // Bin 0: TILE_LIGHT (low-VGPR rigid/static objects & plain architectural landscape + SpecularAA + motion).
@@ -1160,7 +1180,16 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     cmd.setPipeline(psoLight);
     cmd.drawIndirect(tileIndirect_, 0u);
 
-    // Bin 1: TILE_HEAVY (displacement, near POM, antitile, projection, emissive).
+    // Bin 4: TILE_SURFACE (buildings/walls/cobblestones: antitile, triplanar proj, POM, window/hearth emissive;
+    // zero tree/voxel/displacement VGPRs and no bindings 13..15 required).
+    if(surfaceBinActive) {
+      push.tileOffset = tileMaxCount_ * 4u;
+      cmd.setPushData(push);
+      cmd.setPipeline(psoSurf);
+      cmd.drawIndirect(tileIndirect_, 64u);
+      }
+
+    // Bin 1: TILE_HEAVY (displacement & rare surface+foliage / fallback tiles).
     if(Shaders::options().doMaterialMaps)
       cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
     cmd.setBinding(14, *pb.treePoseMeta);
