@@ -536,6 +536,11 @@ AbstractGraphicsApi::CommandBuffer* VulkanApi::createCommandBuffer(AbstractGraph
   return new Detail::VCommandBuffer(*dx);
   }
 
+AbstractGraphicsApi::CommandBuffer* VulkanApi::createComputeCommandBuffer(AbstractGraphicsApi::Device* d) {
+  Detail::VDevice* dx=reinterpret_cast<Detail::VDevice*>(d);
+  return new Detail::VCommandBuffer(*dx, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, dx->props.asyncCompute);
+  }
+
 void VulkanApi::present(Device*, Swapchain *sw) {
   Detail::VSwapchain* sx=reinterpret_cast<Detail::VSwapchain*>(sw);
   sx->present();

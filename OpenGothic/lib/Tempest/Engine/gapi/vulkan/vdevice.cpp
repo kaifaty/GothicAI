@@ -11,6 +11,8 @@
 #include <Tempest/Log>
 #include <Tempest/SystemApi>
 #include <cstring>
+#include <cstdlib>
+#include <string_view>
 #include <array>
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
 #include "frameprofile.h"
@@ -46,6 +48,16 @@ static bool extensionSupport(const std::vector<VkExtensionProperties>& list, con
     if(std::strcmp(name,r.extensionName)==0)
       return true;
   return false;
+  }
+
+static bool vkAsyncComputeEnvEnabled() {
+  const char* v = std::getenv("OPENGOTHIC_ASYNC_COMPUTE");
+  if(v==nullptr || *v=='\0')
+    return true;
+  const std::string_view s(v);
+  if(s=="0" || s=="off" || s=="OFF" || s=="false" || s=="FALSE" || s=="no" || s=="NO")
+    return false;
+  return true;
   }
 
 
@@ -110,6 +122,11 @@ VDevice::~VDevice() {
   vkDeviceWaitIdle(device.impl);
   data.reset();
 
+  if(asyncGfxTimeline!=VK_NULL_HANDLE)
+    vkDestroySemaphore(device.impl, asyncGfxTimeline, nullptr);
+  if(asyncComputeTimeline!=VK_NULL_HANDLE)
+    vkDestroySemaphore(device.impl, asyncComputeTimeline, nullptr);
+
   for(auto& i:timeline.timepoint) {
     if(i==nullptr)
       continue;
@@ -118,7 +135,10 @@ VDevice::~VDevice() {
   }
 
 void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
-  std::array<uint32_t,2>  uniqueQueueFamilies = {props.graphicsFamily, props.presentFamily};
+  if(!vkAsyncComputeEnvEnabled())
+    props.computeFamily = uint32_t(-1);
+
+  std::array<uint32_t,3>  uniqueQueueFamilies = {props.graphicsFamily, props.presentFamily, props.computeFamily};
   float                   queuePriority       = 1.0f;
   size_t                  queueCnt            = 0;
   VkDeviceQueueCreateInfo qinfo[3]            = {};
@@ -130,7 +150,7 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
 
     bool nonUnique=false;
     for(size_t r=0;r<queueCnt;++r)
-      if(q.family==family)
+      if(queues[r].family==family)
         nonUnique = true;
     if(nonUnique)
       continue;
@@ -156,6 +176,9 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     }
   if(props.hasSync2) {
     rqExt.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+    }
+  if(props.hasTimelineSemaphore) {
+    rqExt.push_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
     }
   if(props.hasDeviceAddress) {
     rqExt.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
@@ -260,6 +283,9 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2 = {};
     sync2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
 
+    VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timelineSem = {};
+    timelineSem.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR;
+
     VkPhysicalDeviceBufferDeviceAddressFeaturesKHR bdaFeatures = {};
     bdaFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
 
@@ -293,6 +319,10 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     if(props.hasSync2) {
       sync2.pNext = features.pNext;
       features.pNext = &sync2;
+      }
+    if(props.hasTimelineSemaphore) {
+      timelineSem.pNext = features.pNext;
+      features.pNext = &timelineSem;
       }
     if(props.hasDeviceAddress) {
       bdaFeatures.pNext = features.pNext;
@@ -373,6 +403,8 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
       graphicsQueue = &queues[i];
     if(queues[i].family==props.presentFamily)
       presentQueue = &queues[i];
+    if(queues[i].family==props.computeFamily)
+      computeQueue = &queues[i];
     }
 
   if(props.hasMemRq2) {
@@ -383,6 +415,32 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
   if(props.hasSync2) {
     vkCmdPipelineBarrier2 = PFN_vkCmdPipelineBarrier2KHR(vkGetDeviceProcAddr(device.impl,"vkCmdPipelineBarrier2KHR"));
     vkQueueSubmit2        = PFN_vkQueueSubmit2KHR       (vkGetDeviceProcAddr(device.impl,"vkQueueSubmit2KHR"));
+    }
+
+  if(computeQueue!=nullptr && props.computeFamily!=uint32_t(-1) &&
+     props.computeFamily!=props.graphicsFamily &&
+     props.hasTimelineSemaphore && props.hasSync2 && vkQueueSubmit2!=nullptr) {
+    VkSemaphoreTypeCreateInfoKHR typeInfo = {};
+    typeInfo.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO_KHR;
+    typeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE_KHR;
+    typeInfo.initialValue  = 0;
+    VkSemaphoreCreateInfo semInfo = {};
+    semInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    semInfo.pNext = &typeInfo;
+    if(vkCreateSemaphore(device.impl, &semInfo, nullptr, &asyncGfxTimeline)==VK_SUCCESS &&
+       vkCreateSemaphore(device.impl, &semInfo, nullptr, &asyncComputeTimeline)==VK_SUCCESS &&
+       asyncGfxTimeline!=VK_NULL_HANDLE && asyncComputeTimeline!=VK_NULL_HANDLE) {
+      props.asyncCompute = true;
+      } else {
+      if(asyncGfxTimeline!=VK_NULL_HANDLE) {
+        vkDestroySemaphore(device.impl, asyncGfxTimeline, nullptr);
+        asyncGfxTimeline = VK_NULL_HANDLE;
+        }
+      if(asyncComputeTimeline!=VK_NULL_HANDLE) {
+        vkDestroySemaphore(device.impl, asyncComputeTimeline, nullptr);
+        asyncComputeTimeline = VK_NULL_HANDLE;
+        }
+      }
     }
 
   if(props.hasDynRendering) {
@@ -441,6 +499,8 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     props.hasDedicatedAlloc = true;
   if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME))
     props.hasSync2 = true;
+  if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME))
+    props.hasTimelineSemaphore = true;
   if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
     props.hasDeviceAddress = true;
   if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_SPIRV_1_4_EXTENSION_NAME)) {
@@ -556,6 +616,9 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2 = {};
     sync2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
 
+    VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timelineSem = {};
+    timelineSem.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR;
+
     VkPhysicalDeviceBufferDeviceAddressFeaturesKHR bdaFeatures = {};
     bdaFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
 
@@ -601,6 +664,10 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     if(props.hasSync2) {
       sync2.pNext = features.pNext;
       features.pNext = &sync2;
+      }
+    if(props.hasTimelineSemaphore) {
+      timelineSem.pNext = features.pNext;
+      features.pNext = &timelineSem;
       }
     if(props.hasDeviceAddress) {
       bdaFeatures.pNext = features.pNext;
@@ -666,6 +733,7 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
 
     props.hasSync2                = (sync2.synchronization2==VK_TRUE);
+    props.hasTimelineSemaphore    = (timelineSem.timelineSemaphore==VK_TRUE);
     props.bufferInt64Atomics      = (supportedFeatures.shaderInt64==VK_TRUE) &&
                                     (atomicInt64Features.shaderBufferInt64Atomics==VK_TRUE);
     props.hasDynRendering         = (dynRendering.dynamicRendering==VK_TRUE);
@@ -897,6 +965,7 @@ void VDevice::deviceQueueProps(VkPhysicalDevice device, VkProps& props) {
   uint32_t graphics  = uint32_t(-1);
   uint32_t present   = uint32_t(-1);
   uint32_t universal = uint32_t(-1);
+  uint32_t compute   = uint32_t(-1);
 
   for(uint32_t i=0; i<queueFamilyCount; ++i) {
     const auto& queueFamily = queueFamilies[i];
@@ -905,9 +974,11 @@ void VDevice::deviceQueueProps(VkPhysicalDevice device, VkProps& props) {
 
     static const VkQueueFlags rqFlag = (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
 
-    const bool graphicsSupport = ((queueFamily.queueFlags & rqFlag)==rqFlag);
+    const bool graphicsSupport  = ((queueFamily.queueFlags & rqFlag)==rqFlag);
+    const bool dedicatedCompute = ((queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT)!=0) &&
+                                  ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT)==0);
     // offscreen: no display to ask and no present queue
-    const bool presentSupport  = !SystemApi::isOffscreen() && VSwapchain::checkPresentationSupport(device, i);
+    const bool presentSupport   = !SystemApi::isOffscreen() && VSwapchain::checkPresentationSupport(device, i);
 
     if(graphicsSupport)
       graphics = i;
@@ -915,6 +986,8 @@ void VDevice::deviceQueueProps(VkPhysicalDevice device, VkProps& props) {
       present = i;
     if(presentSupport && graphicsSupport)
       universal = i;
+    if(dedicatedCompute && compute==uint32_t(-1))
+      compute = i;
     }
 
   if(universal!=uint32_t(-1)) {
@@ -924,6 +997,7 @@ void VDevice::deviceQueueProps(VkPhysicalDevice device, VkProps& props) {
 
   props.graphicsFamily = graphics;
   props.presentFamily  = present;
+  props.computeFamily  = compute;
   }
 
 VDevice::SwapChainSupport VDevice::querySwapChainSupport(VkPhysicalDevice device, VkSurfaceKHR surface) const {
@@ -1312,12 +1386,13 @@ std::shared_ptr<VFence> VDevice::submit(VCommandBuffer& cmd) {
       wait2[i].pNext       = nullptr;
       wait2[i].semaphore   = wait[i];
       wait2[i].value       = 0;
-      wait2[i].stageMask   = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+      wait2[i].stageMask   = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR;
       wait2[i].deviceIndex = 0;
       }
-    SmallArray<VkCommandBufferSubmitInfoKHR,MaxCmdChunks> flat(cmd.chunks.size());
+    const uint32_t totalChunks = uint32_t(cmd.chunks.size());
+    SmallArray<VkCommandBufferSubmitInfoKHR,MaxCmdChunks> flat(totalChunks);
     auto node = cmd.chunks.begin();
-    for(size_t i=0; i<cmd.chunks.size(); ++i) {
+    for(size_t i=0; i<totalChunks; ++i) {
       flat[i].sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR;
       flat[i].pNext         = nullptr;
       flat[i].commandBuffer = node->val[i%cmd.chunks.chunkSize].impl;
@@ -1326,14 +1401,122 @@ std::shared_ptr<VFence> VDevice::submit(VCommandBuffer& cmd) {
         node = node->next;
       }
 
-    VkSubmitInfo2KHR submitInfo = {};
-    submitInfo.sType                  = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR;
-    submitInfo.commandBufferInfoCount = uint32_t(cmd.chunks.size());
-    submitInfo.pCommandBufferInfos    = flat.get();
-    submitInfo.waitSemaphoreInfoCount = uint32_t(waitCnt);
-    submitInfo.pWaitSemaphoreInfos    = wait2.get();
+    const bool hasAsync = !cmd.asyncJobs.empty() && props.asyncCompute &&
+                          computeQueue!=nullptr &&
+                          asyncGfxTimeline!=VK_NULL_HANDLE && asyncComputeTimeline!=VK_NULL_HANDLE;
+    if(!hasAsync) {
+      VkSubmitInfo2KHR submitInfo = {};
+      submitInfo.sType                  = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR;
+      submitInfo.commandBufferInfoCount = totalChunks;
+      submitInfo.pCommandBufferInfos    = flat.get();
+      submitInfo.waitSemaphoreInfoCount = uint32_t(waitCnt);
+      submitInfo.pWaitSemaphoreInfos    = wait2.get();
 
-    graphicsQueue->submit(1,&submitInfo,fence,vkQueueSubmit2);
+      graphicsQueue->submit(1,&submitInfo,fence,vkQueueSubmit2);
+      return pfence;
+      }
+
+    uint32_t cursor          = 0;
+    uint64_t pendingWaitVal  = 0;
+    bool     swapchainWaited = false;
+    const uint32_t swChunk   = cmd.swapchainFirstChunk;
+
+    auto submitGraphicsSlice = [&](uint32_t beginIdx, uint32_t endIdx,
+                                   uint64_t waitComputeVal, uint64_t signalGfxVal,
+                                   bool forceSwapchain, VkFence outFence) {
+      SmallArray<VkSemaphoreSubmitInfoKHR, 34> waits(waitCnt + 1);
+      uint32_t wCnt = 0;
+      if(waitComputeVal!=0) {
+        waits[wCnt] = {};
+        waits[wCnt].sType       = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        waits[wCnt].semaphore   = asyncComputeTimeline;
+        waits[wCnt].value       = waitComputeVal;
+        waits[wCnt].stageMask   = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        ++wCnt;
+        }
+      if(!swapchainWaited && waitCnt>0 && (forceSwapchain || swChunk < endIdx)) {
+        for(size_t i=0; i<waitCnt; ++i)
+          waits[wCnt++] = wait2[i];
+        swapchainWaited = true;
+        }
+
+      VkSemaphoreSubmitInfoKHR sigInfo = {};
+      if(signalGfxVal!=0) {
+        sigInfo.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+        sigInfo.semaphore = asyncGfxTimeline;
+        sigInfo.value     = signalGfxVal;
+        sigInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        }
+
+      VkSubmitInfo2KHR submitInfo = {};
+      submitInfo.sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR;
+      submitInfo.waitSemaphoreInfoCount   = wCnt;
+      submitInfo.pWaitSemaphoreInfos      = wCnt>0 ? waits.get() : nullptr;
+      submitInfo.commandBufferInfoCount   = endIdx > beginIdx ? (endIdx - beginIdx) : 0u;
+      submitInfo.pCommandBufferInfos      = endIdx > beginIdx ? (flat.get() + beginIdx) : nullptr;
+      submitInfo.signalSemaphoreInfoCount = signalGfxVal!=0 ? 1u : 0u;
+      submitInfo.pSignalSemaphoreInfos    = signalGfxVal!=0 ? &sigInfo : nullptr;
+      graphicsQueue->submit(1, &submitInfo, outFence, vkQueueSubmit2);
+      };
+
+    for(const auto& job : cmd.asyncJobs) {
+      if(job.cmd==nullptr || job.cmd->chunks.size()==0)
+        continue;
+      const uint32_t forkIdx = std::min<uint32_t>(std::max(job.forkChunkIdx, cursor), totalChunks);
+      const uint32_t joinIdx = (job.joinChunkIdx==~0u)
+                                   ? totalChunks
+                                   : std::min<uint32_t>(std::max(job.joinChunkIdx, forkIdx), totalChunks);
+      const uint64_t gfxVal = ++asyncGfxTimelineValue;
+      const uint64_t cmpVal = ++asyncComputeTimelineValue;
+
+      // 1) Graphics pre-fork batch: signals gfxVal once G-Buffer / UBO inputs are ready.
+      submitGraphicsSlice(cursor, forkIdx, pendingWaitVal, gfxVal, false, VK_NULL_HANDLE);
+      pendingWaitVal = 0;
+
+      // 2) Async compute batch on dedicated compute queue: waits for gfxVal, signals cmpVal.
+      const uint32_t asyncChunkCnt = uint32_t(job.cmd->chunks.size());
+      SmallArray<VkCommandBufferSubmitInfoKHR, MaxCmdChunks> asyncFlat(asyncChunkCnt);
+      auto anode = job.cmd->chunks.begin();
+      for(size_t i=0; i<asyncChunkCnt; ++i) {
+        asyncFlat[i].sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR;
+        asyncFlat[i].pNext         = nullptr;
+        asyncFlat[i].commandBuffer = anode->val[i%job.cmd->chunks.chunkSize].impl;
+        asyncFlat[i].deviceMask    = 0;
+        if((i+1)%job.cmd->chunks.chunkSize==0)
+          anode = anode->next;
+        }
+      VkSemaphoreSubmitInfoKHR cWait = {};
+      cWait.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+      cWait.semaphore = asyncGfxTimeline;
+      cWait.value     = gfxVal;
+      cWait.stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
+
+      VkSemaphoreSubmitInfoKHR cSig = {};
+      cSig.sType      = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
+      cSig.semaphore  = asyncComputeTimeline;
+      cSig.value      = cmpVal;
+      cSig.stageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
+
+      VkSubmitInfo2KHR cSubmit = {};
+      cSubmit.sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR;
+      cSubmit.waitSemaphoreInfoCount   = 1;
+      cSubmit.pWaitSemaphoreInfos      = &cWait;
+      cSubmit.commandBufferInfoCount   = asyncChunkCnt;
+      cSubmit.pCommandBufferInfos      = asyncFlat.get();
+      cSubmit.signalSemaphoreInfoCount = 1;
+      cSubmit.pSignalSemaphoreInfos    = &cSig;
+      computeQueue->submit(1, &cSubmit, VK_NULL_HANDLE, vkQueueSubmit2);
+
+      // 3) Overlapping graphics batch (e.g. Shadows + VSM + Fog + Clouds): runs concurrently with computeQueue.
+      if(joinIdx > forkIdx)
+        submitGraphicsSlice(forkIdx, joinIdx, 0, 0, false, VK_NULL_HANDLE);
+
+      cursor         = joinIdx;
+      pendingWaitVal = cmpVal;
+      }
+
+    // 4) Final graphics batch: waits for async compute cmpVal (and swapchain acquire if not yet waited), signals frame fence.
+    submitGraphicsSlice(cursor, totalChunks, pendingWaitVal, 0, true, fence);
     } else {
     SmallArray<VkPipelineStageFlags, 32> waitStages(waitCnt);
     for(size_t i=0; i<waitCnt; ++i) {

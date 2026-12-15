@@ -138,6 +138,10 @@ class Encoder<Tempest::CommandBuffer> {
                          const TemporalUpscaleDesc& desc, const Attachment* reactive = nullptr);
     // Synchronizes reuse of physically aliased transient heap memory between distinct passes. Outside of a render pass.
     void aliasBarrier();
+    // Forks an already-recorded compute CommandBuffer onto the async compute queue after all preceding graphics work.
+    void forkAsyncCompute(CommandBuffer& asyncCmd);
+    // Joins the most recently forked async compute batch before subsequent graphics work reads its outputs.
+    void joinAsyncCompute();
 
   private:
     explicit Encoder(CommandBuffer* ow);

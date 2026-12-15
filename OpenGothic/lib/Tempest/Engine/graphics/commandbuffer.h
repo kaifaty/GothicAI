@@ -25,6 +25,7 @@ class CommandBuffer final {
     ~CommandBuffer();
     CommandBuffer& operator = (CommandBuffer&& other)=default;
 
+    bool isEmpty() const { return impl.handler==nullptr; }
     auto startEncoding(Tempest::Device& dev) -> Encoder<CommandBuffer>;
 
   private:

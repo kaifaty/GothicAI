@@ -75,6 +75,8 @@ Renderer::Renderer() {
 
   Log::i("GPU = ",device.properties().name);
   Log::i("Depth format = ", Tempest::formatName(zBufferFormat), " Shadow format = ", Tempest::formatName(shadowFormat));
+  Log::i("render: async compute = ", (RenderGraph::asyncComputeEnabled() && device.properties().asyncCompute) ? "on" : "off",
+         " (device=", device.properties().asyncCompute ? 1 : 0, ")");
 
   ::Settings::inst().onSettingsChanged.bind(this,&Renderer::setupSettings);
   GameServices::inst().toggleGi  .bind(this, &Renderer::toggleGi);
@@ -1022,30 +1024,61 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     cmd.setPipeline(shaders.grassContactMask);
     cmd.dispatch(w, h);
     }
-  // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
-  prepareSSAO(cmd, wview);
-  frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
+  // Irradiance, exposure and fog-sky visibility only read Sky LUTs / TLAS and finalize uboGlobal[V_Main];
+  // run them before the async compute fork so uboGlobal[V_Main] is read-only across both queues.
+  { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain), inner(FrameProfile::Zone::EncodeLightingInner, markersOn); prepareIrradiance(cmd, wview); }
+  prepareExposure(cmd, wview);
+  prepareFogSkyVis(cmd, wview);
+
+  auto& device = Resources::device();
+  const bool useAsyncCompute = asyncComputeEnabled() && device.properties().asyncCompute &&
+                               settings.zCloudShadowScale &&
+                               !captureLandscapeDepth && treeProbe==nullptr && !settings.pathTraceEnabled;
+  if(useAsyncCompute) {
+    auto& acmd = asyncComputeCmd[fId % Resources::MaxFramesInFlight];
+    if(acmd.isEmpty())
+      acmd = device.computeCommandBuffer();
+    {
+      auto aenc = acmd.startEncoding(device);
+      prepareSSAO(aenc, wview);
+      prepareGi(aenc, fId, wview);
+      prepareGiAmbientHalf(aenc, wview);
+    }
+    cmd.setFramebuffer({});
+    cmd.forkAsyncCompute(acmd);
+    frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
+    frameGraph.recordPass("GI",   ResDepth | ResGBuffer | ResSky, ResGI, QueueKind::AsyncCompute);
+    } else {
+    // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
+    prepareSSAO(cmd, wview);
+    frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO, QueueKind::AsyncCompute);
+    }
   preShadowTiming.finish();
 
   drawShadowMap(cmd, fId, wview);
   prepareEpipolar(cmd, wview);
 
   drawVsm(cmd, fId, wview);
-  frameGraph.recordPass("Shadows", ResDepth | ResGBuffer, ResShadows, QueueKind::AsyncCompute);
+  frameGraph.recordPass("Shadows", ResDepth | ResGBuffer, ResShadows, QueueKind::Graphics);
 
-  { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain), inner(FrameProfile::Zone::EncodeLightingInner, markersOn); prepareIrradiance(cmd, wview); }
-  prepareExposure(cmd, wview);
   FrameProfile::Scope lightingTiming(FrameProfile::Zone::EncodeMain);
   FrameProfile::Scope lightingInnerTiming(FrameProfile::Zone::EncodeLightingInner, markersOn);
   { FrameProfile::Scope z(FrameProfile::Zone::LightingPrep);
-  prepareFogSkyVis(cmd, wview);
   prepareFog (cmd, wview);
   prepareClouds(cmd, wview);
-  prepareGi  (cmd, fId, wview);
-  prepareGiAmbientHalf(cmd, wview);
+  if(!useAsyncCompute) {
+    prepareGi(cmd, fId, wview);
+    prepareGiAmbientHalf(cmd, wview);
+    }
   prepareSurfels(cmd, wview);
     }
-  frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds | ResGI, QueueKind::AsyncCompute);
+  if(useAsyncCompute) {
+    frameGraph.recordPass("FogAndClouds", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds, QueueKind::Graphics);
+    cmd.setFramebuffer({});
+    cmd.joinAsyncCompute();
+    } else {
+    frameGraph.recordPass("LightingPrep", ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds | ResGI, QueueKind::AsyncCompute);
+    }
 
   if(grassStudy!=GrassContact::None) {
     // Capture the shader's classes directly, before any exposure, fog or antialiasing.

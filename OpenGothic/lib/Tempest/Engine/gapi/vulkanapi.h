@@ -50,6 +50,7 @@ class VulkanApi : public AbstractGraphicsApi {
     void           readBytes(Device* d, Buffer* buf, void* out, size_t size) override;
 
     CommandBuffer* createCommandBuffer(Device* d) override;
+    CommandBuffer* createComputeCommandBuffer(Device* d) override;
 
     void           present(Device *d, Swapchain* sw) override;
     auto           submit(Device *d, CommandBuffer* cmd) -> std::shared_ptr<AbstractGraphicsApi::Fence> override;

@@ -197,6 +197,7 @@ class Device {
 
     ComputePipeline       pipeline(const Shader &comp);
     CommandBuffer         commandBuffer();
+    CommandBuffer         computeCommandBuffer();
     const Builtin&        builtin() const;
 
   private:

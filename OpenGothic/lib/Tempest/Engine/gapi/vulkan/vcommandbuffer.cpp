@@ -84,6 +84,10 @@ void VFrameProfileQueries::complete(bool success) {
   }
 
 void VCommandBuffer::profileBegin() {
+  if(computeOnly) {
+    profileQueries.reset();
+    return;
+    }
   static const bool passTiming=[] {
     const auto* value=std::getenv("OPENGOTHIC_GPU_PASSES");
     return value!=nullptr && std::strcmp(value,"1")==0;
@@ -226,7 +230,8 @@ static VkAttachmentStoreOp mkStoreOp(const AccessOp op) {
   return VK_ATTACHMENT_STORE_OP_DONT_CARE;
   }
 
-static void toStage(VDevice& dev, VkPipelineStageFlags& stage, VkAccessFlags& access, SyncStage rs, bool isSrc) {
+static void toStage(VDevice& dev, VkPipelineStageFlags& stage, VkAccessFlags& access,
+                    SyncStage rs, bool isSrc, bool computeOnly) {
   uint32_t ret = 0;
   uint32_t acc = 0;
   if((rs&SyncStage::TransferSrc)==SyncStage::TransferSrc) {
@@ -257,37 +262,38 @@ static void toStage(VDevice& dev, VkPipelineStageFlags& stage, VkAccessFlags& ac
     acc |= VK_ACCESS_SHADER_WRITE_BIT;
     }
 
-  if((rs&SyncStage::GraphicsRead)==SyncStage::GraphicsRead) {
-    ret |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-    acc |= VK_ACCESS_SHADER_READ_BIT;
-    acc |= VK_ACCESS_UNIFORM_READ_BIT;
-    acc |= VK_ACCESS_INDEX_READ_BIT;
-    acc |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-    }
-  if((rs&SyncStage::GraphicsWrite)==SyncStage::GraphicsWrite) {
-    ret |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-    acc |= VK_ACCESS_SHADER_WRITE_BIT;
-    // acc |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT; // not a use-case
-    }
-
-  if((rs&SyncStage::GraphicsDraw)==SyncStage::GraphicsDraw) {
-    ret |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    acc |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    }
-  if((rs&SyncStage::GraphicsDepth)==SyncStage::GraphicsDepth) {
-    ret |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    acc |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  if(!computeOnly) {
+    if((rs&SyncStage::GraphicsRead)==SyncStage::GraphicsRead) {
+      ret |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
+      acc |= VK_ACCESS_SHADER_READ_BIT;
+      acc |= VK_ACCESS_UNIFORM_READ_BIT;
+      acc |= VK_ACCESS_INDEX_READ_BIT;
+      acc |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+      }
+    if((rs&SyncStage::GraphicsWrite)==SyncStage::GraphicsWrite) {
+      ret |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
+      acc |= VK_ACCESS_SHADER_WRITE_BIT;
+      }
+    if((rs&SyncStage::GraphicsDraw)==SyncStage::GraphicsDraw) {
+      ret |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+      acc |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      }
+    if((rs&SyncStage::GraphicsDepth)==SyncStage::GraphicsDepth) {
+      ret |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+      acc |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+      }
     }
 
   if(dev.props.raytracing.rayQuery) {
     // ray queries of compute and graphics shaders read the TLAS a build wrote in this command buffer
     if((rs&SyncStage::ComputeRead)==SyncStage::ComputeRead)
       acc |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-    if((rs&SyncStage::GraphicsRead)==SyncStage::GraphicsRead)
+    if(!computeOnly && (rs&SyncStage::GraphicsRead)==SyncStage::GraphicsRead)
       acc |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
     if((rs&SyncStage::RtAsRead)==SyncStage::RtAsRead) {
       ret |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-      ret |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
+      if(!computeOnly)
+        ret |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
       ret |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
       acc |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
       acc |= VK_ACCESS_SHADER_READ_BIT; // instances and other inputs of a build
@@ -298,13 +304,80 @@ static void toStage(VDevice& dev, VkPipelineStageFlags& stage, VkAccessFlags& ac
       }
     }
 
-  if(isSrc && ret==0) {
-    // wait for nothing: asset uploading case
-    ret = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+  if(ret==0) {
+    ret = isSrc ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
     acc = VK_ACCESS_NONE_KHR;
     }
   stage  = VkPipelineStageFlags(ret);
   access = VkAccessFlags(acc);
+  }
+
+static void toStage2(VDevice& dev, VkPipelineStageFlags2KHR& stage, VkAccessFlags2KHR& access,
+                     SyncStage rs, bool computeOnly) {
+  VkPipelineStageFlags2KHR ret = 0;
+  VkAccessFlags2KHR        acc = 0;
+  if((rs&SyncStage::TransferSrc)==SyncStage::TransferSrc) {
+    ret |= VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
+    acc |= VK_ACCESS_2_TRANSFER_READ_BIT_KHR;
+    }
+  if((rs&SyncStage::TransferDst)==SyncStage::TransferDst) {
+    ret |= VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
+    acc |= VK_ACCESS_2_TRANSFER_READ_BIT_KHR | VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR;
+    }
+  if((rs&SyncStage::TransferHost)==SyncStage::TransferHost) {
+    ret |= VK_PIPELINE_STAGE_2_HOST_BIT_KHR;
+    acc |= VK_ACCESS_2_HOST_READ_BIT_KHR;
+    }
+  if((rs&SyncStage::Indirect)==SyncStage::Indirect) {
+    ret |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT_KHR;
+    acc |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT_KHR;
+    }
+  if((rs&SyncStage::ComputeRead)==SyncStage::ComputeRead) {
+    ret |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR;
+    acc |= VK_ACCESS_2_SHADER_READ_BIT_KHR | VK_ACCESS_2_UNIFORM_READ_BIT_KHR;
+    }
+  if((rs&SyncStage::ComputeWrite)==SyncStage::ComputeWrite) {
+    ret |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR;
+    acc |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT_KHR;
+    }
+  if(!computeOnly) {
+    if((rs&SyncStage::GraphicsRead)==SyncStage::GraphicsRead) {
+      ret |= VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT_KHR;
+      acc |= VK_ACCESS_2_SHADER_READ_BIT_KHR | VK_ACCESS_2_UNIFORM_READ_BIT_KHR |
+             VK_ACCESS_2_INDEX_READ_BIT_KHR  | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT_KHR;
+      }
+    if((rs&SyncStage::GraphicsWrite)==SyncStage::GraphicsWrite) {
+      ret |= VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT_KHR;
+      acc |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT_KHR;
+      }
+    if((rs&SyncStage::GraphicsDraw)==SyncStage::GraphicsDraw) {
+      ret |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR;
+      acc |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT_KHR | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR;
+      }
+    if((rs&SyncStage::GraphicsDepth)==SyncStage::GraphicsDepth) {
+      ret |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT_KHR | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT_KHR;
+      acc |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT_KHR | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT_KHR;
+      }
+    }
+  if(dev.props.raytracing.rayQuery) {
+    if((rs&SyncStage::ComputeRead)==SyncStage::ComputeRead)
+      acc |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    if(!computeOnly && (rs&SyncStage::GraphicsRead)==SyncStage::GraphicsRead)
+      acc |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    if((rs&SyncStage::RtAsRead)==SyncStage::RtAsRead) {
+      ret |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR;
+      if(!computeOnly)
+        ret |= VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT_KHR;
+      ret |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+      acc |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT_KHR;
+      }
+    if((rs&SyncStage::RtAsWrite)==SyncStage::RtAsWrite) {
+      ret |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+      acc |= VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+      }
+    }
+  stage  = (ret==0) ? VK_PIPELINE_STAGE_2_NONE_KHR : ret;
+  access = (ret==0) ? VK_ACCESS_2_NONE_KHR         : acc;
   }
 
 static VkImageLayout toLayout(ResourceLayout rs, const VTexture* texture) {
@@ -346,8 +419,13 @@ static VkImage toVkResource(const AbstractGraphicsApi::BarrierDesc& b) {
   }
 
 
-VCommandBuffer::VCommandBuffer(VDevice& device, VkCommandPoolCreateFlags flags)
-  :device(device), pool(device,flags), pushDescriptors(device) {
+VCommandBuffer::VCommandBuffer(VDevice& device, VkCommandPoolCreateFlags flags, bool computeOnly)
+  :device(device),
+   pool(device, flags, (computeOnly && device.props.computeFamily!=uint32_t(-1))
+                         ? device.props.computeFamily : device.props.graphicsFamily),
+   pushDescriptors(device),
+   computeOnly(computeOnly && device.props.computeFamily!=uint32_t(-1) &&
+               device.props.computeFamily!=device.props.graphicsFamily) {
   }
 
 VCommandBuffer::~VCommandBuffer() {
@@ -392,6 +470,8 @@ void VCommandBuffer::reset() {
 
   swapchainSync.reserve(swapchainSync.size());
   swapchainSync.clear();
+  swapchainFirstChunk = ~0u;
+  asyncJobs.clear();
 
   bindings          = Bindings();
   curDrawPipeline    = nullptr;
@@ -1527,12 +1607,107 @@ void VCommandBuffer::bless(AbstractGraphicsApi::Texture& img, ResourceLayout lay
   }
 
 void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const AbstractGraphicsApi::BarrierDesc* desc, size_t cnt) {
+  auto cmd = impl;
+  if(state==RenderPass) {
+    if(chunks.size()==0) {
+      VkCommandBuffer cmdBuf = allocChunk();
+
+      VkCommandBufferBeginInfo beginInfo = {};
+      beginInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+      beginInfo.flags            = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+      beginInfo.pInheritanceInfo = nullptr;
+      vkAssert(vkBeginCommandBuffer(cmdBuf,&beginInfo));
+
+      Chunk ch;
+      ch.impl = cmdBuf;
+      chunks.push(ch);
+      }
+    cmd = chunks.last().impl;
+    }
+
+  if(device.vkCmdPipelineBarrier2!=nullptr) {
+    VkPipelineStageFlags2KHR srcStageMask  = 0;
+    VkAccessFlags2KHR        srcAccessMask = 0;
+    VkPipelineStageFlags2KHR dstStageMask  = 0;
+    VkAccessFlags2KHR        dstAccessMask = 0;
+    toStage2(device, srcStageMask, srcAccessMask, s.prev, computeOnly);
+    toStage2(device, dstStageMask, dstAccessMask, s.next, computeOnly);
+
+    VkImageMemoryBarrier2KHR imgBarrier[MaxBarriers];
+    uint32_t                 imgCount = 0;
+    VkMemoryBarrier2KHR      memBarrier = {};
+    uint32_t                 memCount = 0;
+
+    if(s.prev!=SyncStage::None && s.next!=SyncStage::None &&
+       (srcStageMask!=VK_PIPELINE_STAGE_2_NONE_KHR || dstStageMask!=VK_PIPELINE_STAGE_2_NONE_KHR)) {
+      memBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2_KHR;
+      memBarrier.srcStageMask  = srcStageMask;
+      memBarrier.srcAccessMask = srcAccessMask;
+      memBarrier.dstStageMask  = dstStageMask;
+      memBarrier.dstAccessMask = dstAccessMask;
+      memCount = 1;
+      }
+
+    for(size_t i=0; i<cnt; ++i) {
+      auto& b  = desc[i];
+      auto* tx = reinterpret_cast<const VTexture*>(b.texture);
+      auto& bx = imgBarrier[imgCount];
+      auto* pr = imgCount>0 ? &imgBarrier[imgCount-1] : nullptr;
+      ++imgCount;
+
+      bx                       = {};
+      bx.sType                 = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2_KHR;
+      bx.srcStageMask          = srcStageMask;
+      bx.srcAccessMask         = srcAccessMask;
+      bx.dstStageMask          = dstStageMask;
+      bx.dstAccessMask         = dstAccessMask;
+      bx.srcQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
+      bx.dstQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
+      bx.image                 = toVkResource(b);
+      bx.oldLayout             = toLayout(b.prev, tx);
+      bx.newLayout             = toLayout(b.next, tx);
+      finalizeImageBarrier(bx, b);
+
+      if(bx.oldLayout==bx.newLayout) {
+        --imgCount;
+        continue;
+        }
+
+      if(pr!=nullptr && pr->image==bx.image &&
+         pr->oldLayout==bx.oldLayout && pr->newLayout==bx.newLayout &&
+         pr->subresourceRange.levelCount!=VK_REMAINING_MIP_LEVELS &&
+         bx.subresourceRange.levelCount!=VK_REMAINING_MIP_LEVELS &&
+         pr->subresourceRange.baseMipLevel+pr->subresourceRange.levelCount == bx.subresourceRange.baseMipLevel) {
+        auto tmp = *pr;
+        tmp.subresourceRange.baseMipLevel = bx.subresourceRange.baseMipLevel;
+        tmp.subresourceRange.levelCount   = bx.subresourceRange.levelCount;
+        if(std::memcmp(&tmp, &bx, sizeof(tmp))==0) {
+          pr->subresourceRange.levelCount += bx.subresourceRange.levelCount;
+          pr->srcAccessMask |= srcAccessMask;
+          pr->dstAccessMask |= dstAccessMask;
+          --imgCount;
+          }
+        }
+      }
+
+    if(memCount==0 && imgCount==0)
+      return;
+    VkDependencyInfoKHR dep = {};
+    dep.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+    dep.memoryBarrierCount       = memCount;
+    dep.pMemoryBarriers          = &memBarrier;
+    dep.imageMemoryBarrierCount  = imgCount;
+    dep.pImageMemoryBarriers     = imgBarrier;
+    device.vkCmdPipelineBarrier2(cmd, &dep);
+    return;
+    }
+
   VkPipelineStageFlags srcStageMask  = 0;
   VkAccessFlags        srcAccessMask = 0;
   VkPipelineStageFlags dstStageMask  = 0;
   VkAccessFlags        dstAccessMask = 0;
-  toStage(device, srcStageMask, srcAccessMask, s.prev, true);
-  toStage(device, dstStageMask, dstAccessMask, s.next, false);
+  toStage(device, srcStageMask, srcAccessMask, s.prev, true,  computeOnly);
+  toStage(device, dstStageMask, dstAccessMask, s.next, false, computeOnly);
 
   VkImageMemoryBarrier  imgBarrier[MaxBarriers];
   uint32_t              imgCount = 0;
@@ -1588,23 +1763,6 @@ void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const Abstr
       }
     }
 
-  auto cmd = impl;
-  if(state==RenderPass) {
-    if(chunks.size()==0) {
-      VkCommandBuffer cmdBuf = allocChunk();
-
-      VkCommandBufferBeginInfo beginInfo = {};
-      beginInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-      beginInfo.flags            = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-      beginInfo.pInheritanceInfo = nullptr;
-      vkAssert(vkBeginCommandBuffer(cmdBuf,&beginInfo));
-
-      Chunk ch;
-      ch.impl = cmdBuf;
-      chunks.push(ch);
-      }
-    cmd = chunks.last().impl;
-    }
   vkCmdPipelineBarrier(cmd, srcStageMask, dstStageMask, VkDependencyFlags(0),
                        memCount, &memBarrier, 0, nullptr, imgCount, imgBarrier);
   }
@@ -1615,15 +1773,60 @@ void VCommandBuffer::aliasBarrier() {
   if(state==RenderPass)
     endRendering();
   resState.flush(*this);
+  if(device.vkCmdPipelineBarrier2!=nullptr) {
+    VkMemoryBarrier2KHR mb = {};
+    mb.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2_KHR;
+    mb.srcStageMask  = computeOnly ? (VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR)
+                                   : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+    mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT_KHR | VK_ACCESS_2_MEMORY_READ_BIT_KHR;
+    mb.dstStageMask  = mb.srcStageMask;
+    mb.dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT_KHR | VK_ACCESS_2_MEMORY_READ_BIT_KHR;
+    VkDependencyInfoKHR dep = {};
+    dep.sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR;
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers    = &mb;
+    device.vkCmdPipelineBarrier2(impl, &dep);
+    return;
+    }
   VkMemoryBarrier mb = {};
   mb.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
   mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
   mb.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
+  const VkPipelineStageFlags stageMask = computeOnly
+      ? (VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT)
+      : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   vkCmdPipelineBarrier(impl,
-                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                       stageMask,
+                       stageMask,
                        VkDependencyFlags(0),
                        1, &mb, 0, nullptr, 0, nullptr);
+  }
+
+void VCommandBuffer::forkAsyncCompute(AbstractGraphicsApi::CommandBuffer& asyncCmd) {
+  if(state==NoRecording || impl==nullptr || computeOnly)
+    return;
+  if(state==RenderPass)
+    endRendering();
+  resState.finalize(*this);
+  newChunk();
+  AsyncJob job;
+  job.forkChunkIdx = uint32_t(chunks.size());
+  job.joinChunkIdx = ~0u;
+  job.cmd          = &reinterpret_cast<VCommandBuffer&>(asyncCmd);
+  asyncJobs.push_back(job);
+  state = PostRenderPass;
+  }
+
+void VCommandBuffer::joinAsyncCompute() {
+  if(state==NoRecording || impl==nullptr || computeOnly)
+    return;
+  if(state==RenderPass)
+    endRendering();
+  resState.finalize(*this);
+  newChunk();
+  if(!asyncJobs.empty() && asyncJobs.back().joinChunkIdx==~0u)
+    asyncJobs.back().joinChunkIdx = uint32_t(chunks.size());
+  state = PostRenderPass;
   }
 
 void VCommandBuffer::vkCmdBeginRenderingKHR(VkCommandBuffer impl, const VkRenderingInfo* info) {
@@ -1760,6 +1963,7 @@ void VCommandBuffer::addDependency(VSwapchain& s, size_t imgId) {
     if(i==sc)
       return;
   assert(sc!=nullptr);
+  swapchainFirstChunk = std::min<uint32_t>(swapchainFirstChunk, uint32_t(chunks.size()));
   swapchainSync.push_back(sc);
   }
 

@@ -377,6 +377,26 @@ void Encoder<CommandBuffer>::aliasBarrier() {
   state.stage       = None;
   }
 
+void Encoder<CommandBuffer>::forkAsyncCompute(CommandBuffer& asyncCmd) {
+  if(state.stage==Rendering)
+    setFramebuffer({});
+  if(asyncCmd.impl.handler==nullptr)
+    return;
+  impl->forkAsyncCompute(*asyncCmd.impl.handler);
+  state.curPipeline = nullptr;
+  state.curCompute  = nullptr;
+  state.stage       = None;
+  }
+
+void Encoder<CommandBuffer>::joinAsyncCompute() {
+  if(state.stage==Rendering)
+    setFramebuffer({});
+  impl->joinAsyncCompute();
+  state.curPipeline = nullptr;
+  state.curCompute  = nullptr;
+  state.stage       = None;
+  }
+
 void Encoder<CommandBuffer>::buildTlas(AccelerationStructure& tlas, const StorageBuffer& instances, size_t count) {
   if(state.stage==Rendering)
     throw std::system_error(Tempest::GraphicsErrc::ComputeCallInRenderPass);

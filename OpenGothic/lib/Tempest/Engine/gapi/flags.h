@@ -77,21 +77,21 @@ inline SyncStage operator & (SyncStage a, const SyncStage& b) {
   return SyncStage(uint32_t(a)&uint32_t(b));
   }
 
-enum NonUniqResId : uint32_t {
-  I_None = 0x0,
-  I_All  = 0xFFFFFFFF,
+enum NonUniqResId : uint64_t {
+  I_None = 0x0ull,
+  I_All  = ~uint64_t(0),
   };
 
 inline NonUniqResId operator | (NonUniqResId a,const NonUniqResId& b) {
-  return NonUniqResId(uint32_t(a)|uint32_t(b));
+  return NonUniqResId(uint64_t(a)|uint64_t(b));
   }
 
 inline void operator |= (NonUniqResId& a,const NonUniqResId& b) {
-  a = NonUniqResId(uint32_t(a)|uint32_t(b));
+  a = NonUniqResId(uint64_t(a)|uint64_t(b));
   }
 
 inline NonUniqResId operator & (NonUniqResId a,const NonUniqResId& b) {
-  return NonUniqResId(uint32_t(a)&uint32_t(b));
+  return NonUniqResId(uint64_t(a)&uint64_t(b));
   }
 
 enum PipelineStage : uint8_t {

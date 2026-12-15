@@ -2037,6 +2037,32 @@ void renderGraphMath() {
     // Cross-queue edges: DepthPrepass->AsyncSSAO (RaW), AsyncSSAO->DepthOverwrite (WaR), AsyncSSAO->Final (RaW).
     require(plan.crossQueueSyncs == 3u, "all 3 cross-queue syncs counted including WaR");
   }
+
+  // 11. 64-bit NonUniqResId bit-width & Stage 1B AsyncCompute (SSAO+GI overlapping Shadows+FogAndClouds) DAG.
+  {
+    require(sizeof(Tempest::NonUniqResId) == 8u, "NonUniqResId widened to 64 bits to halve false-positive barrier collisions");
+    const auto bit40 = Tempest::NonUniqResId(uint64_t(1) << 40);
+    const auto bit63 = Tempest::NonUniqResId(uint64_t(1) << 63);
+    require(((bit40 | bit63) & bit63) == bit63 && ((bit40 & bit63) == Tempest::NonUniqResId::I_None),
+            "64-bit NonUniqResId bitwise ops preserve upper 32 bits");
+    require((Tempest::NonUniqResId::I_All & bit63) == bit63, "I_All covers bit 63");
+
+    FrameGraph ac;
+    ac.beginFrame(ResNone);
+    ac.recordPass("SkyPrepare",       ResNone,                     ResSky,                 QueueKind::Graphics);
+    ac.recordPass("GBuffer",          ResNone,                     ResGBuffer | ResDepth,  QueueKind::Graphics);
+    ac.recordPass("SSAO",             ResDepth | ResGBuffer,       ResSSAO,                QueueKind::AsyncCompute);
+    ac.recordPass("GI",               ResDepth | ResGBuffer | ResSky, ResGI,               QueueKind::AsyncCompute);
+    ac.recordPass("Shadows",          ResDepth | ResGBuffer,       ResShadows,             QueueKind::Graphics);
+    ac.recordPass("FogAndClouds",     ResGBuffer | ResSky | ResDepth | ResShadows, ResClouds, QueueKind::Graphics);
+    ac.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | ResClouds | ResGI, ResSceneLinear, QueueKind::Graphics);
+    ac.recordPass("Tonemapping",      ResSceneLinear,              ResFinal,               QueueKind::Graphics);
+    const auto plan = ac.compile(ResFinal);
+    require(plan.livePasses.size() == 8u && plan.culledPasses.empty(), "all 8 Stage 1B passes live");
+    require(plan.asyncComputePasses == 2u, "SSAO and GI scheduled on AsyncCompute queue");
+    // Cross-queue edges: GBuffer->SSAO, SkyPrepare->GI, GBuffer->GI, SSAO->DirectAndAmbient, GI->DirectAndAmbient = 5.
+    require(plan.crossQueueSyncs == 5u, "exact cross-queue syncs for SSAO+GI overlapping Shadows+FogAndClouds");
+  }
   }
 
 void aquaticFloraMath() {

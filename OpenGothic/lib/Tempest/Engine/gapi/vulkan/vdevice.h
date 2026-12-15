@@ -331,6 +331,7 @@ class VDevice : public AbstractGraphicsApi::Device {
     struct VkProps : Tempest::AbstractGraphicsApi::Props {
       uint32_t graphicsFamily = uint32_t(-1);
       uint32_t presentFamily  = uint32_t(-1);
+      uint32_t computeFamily  = uint32_t(-1);
 
       uint32_t vendorID = 0;
 
@@ -354,7 +355,8 @@ class VDevice : public AbstractGraphicsApi::Device {
 
       bool     hasMemRq2          = false;
       bool     hasDedicatedAlloc  = false;
-      bool     hasSync2           = false;
+      bool     hasSync2             = false;
+      bool     hasTimelineSemaphore = false;
       bool     hasDeviceAddress   = false;
       bool     hasDynRendering    = false;
       bool     hasDescIndexing    = false;
@@ -436,6 +438,11 @@ class VDevice : public AbstractGraphicsApi::Device {
     Queue                   queues[3];
     Queue*                  graphicsQueue = nullptr;
     Queue*                  presentQueue  = nullptr;
+    Queue*                  computeQueue  = nullptr;
+    VkSemaphore             asyncGfxTimeline          = VK_NULL_HANDLE;
+    VkSemaphore             asyncComputeTimeline      = VK_NULL_HANDLE;
+    uint64_t                asyncGfxTimelineValue     = 0;
+    uint64_t                asyncComputeTimelineValue = 0;
     Timeline                timeline;
 
     std::mutex              allocSync;

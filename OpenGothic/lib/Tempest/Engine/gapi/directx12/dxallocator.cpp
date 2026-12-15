@@ -18,8 +18,8 @@ static UINT64 toAlignment(BufferHeap heap) {
 
 static NonUniqResId nextId(){
   static std::atomic_uint32_t i = {};
-  uint32_t ix = i.fetch_add(1) % 32;
-  uint32_t b = 1u << ix;
+  uint32_t ix = i.fetch_add(1) % 64u;
+  uint64_t b  = uint64_t(1) << ix;
   return NonUniqResId(b);
   }
 

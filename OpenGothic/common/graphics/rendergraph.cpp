@@ -349,6 +349,15 @@ PoolStats PoolModel::stats() const {
   return s;
   }
 
+bool asyncComputeEnabled() {
+  bool parsed = true;
+  if(parseBoolEnv(std::getenv("OPENGOTHIC_ASYNC_COMPUTE"), parsed))
+    return parsed;
+  if(Settings::exists() && Settings::has("INTERNAL", "asyncCompute"))
+    return Settings::getI("INTERNAL", "asyncCompute") != 0;
+  return true;
+  }
+
 bool TransientPool::heapAliasingEnabled() {
   bool parsed = true;
   if(parseBoolEnv(std::getenv("OPENGOTHIC_TRANSIENT_HEAP_ALIASING"), parsed))

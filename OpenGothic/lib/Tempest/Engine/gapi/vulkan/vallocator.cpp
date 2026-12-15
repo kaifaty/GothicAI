@@ -32,9 +32,25 @@ static const size_t UploadDedicatedSize   = 512*1024;
 
 static NonUniqResId nextId(){
   static std::atomic_uint32_t i = {};
-  uint32_t ix = i.fetch_add(1) % 32;
-  uint32_t b = 1u << ix;
+  uint32_t ix = i.fetch_add(1) % 64u;
+  uint64_t b  = uint64_t(1) << ix;
   return NonUniqResId(b);
+  }
+
+template<class CreateInfo>
+static void applySharingMode(CreateInfo& info, const VDevice& dev, uint32_t (&families)[2]) {
+  if(dev.props.asyncCompute && dev.props.computeFamily!=uint32_t(-1) &&
+     dev.props.computeFamily!=dev.props.graphicsFamily) {
+    families[0]                = dev.props.graphicsFamily;
+    families[1]                = dev.props.computeFamily;
+    info.sharingMode           = VK_SHARING_MODE_CONCURRENT;
+    info.queueFamilyIndexCount = 2;
+    info.pQueueFamilyIndices   = families;
+    } else {
+    info.sharingMode           = VK_SHARING_MODE_EXCLUSIVE;
+    info.queueFamilyIndexCount = 0;
+    info.pQueueFamilyIndices   = nullptr;
+    }
   }
 
 VAllocator::VAllocator() {
@@ -174,14 +190,13 @@ VBuffer VAllocator::alloc(const void *mem, size_t size, MemUsage usage, BufferHe
     ret.nonUniqId = nextId();
     }
 
+  uint32_t qFamilies[2] = {};
   VkBufferCreateInfo createInfo={};
   createInfo.sType                 = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   createInfo.pNext                 = nullptr;
   createInfo.flags                 = 0;
   createInfo.size                  = size;
-  createInfo.sharingMode           = VK_SHARING_MODE_EXCLUSIVE;
-  createInfo.queueFamilyIndexCount = 0;
-  createInfo.pQueueFamilyIndices   = nullptr;
+  applySharingMode(createInfo, *provider.device, qFamilies);
 
   if(MemUsage::Transfer==(usage & MemUsage::Transfer))
     createInfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -296,6 +311,7 @@ VTexture VAllocator::alloc(const Pixmap& pm, uint32_t mip, VkFormat format) {
   ret.alloc     = this;
   ret.nonUniqId = nextId();
 
+  uint32_t qFamilies[2] = {};
   VkImageCreateInfo imageInfo = {};
   imageInfo.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   imageInfo.imageType     = VK_IMAGE_TYPE_2D;
@@ -308,7 +324,7 @@ VTexture VAllocator::alloc(const Pixmap& pm, uint32_t mip, VkFormat format) {
   imageInfo.tiling        = VK_IMAGE_TILING_OPTIMAL;
   imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   imageInfo.samples       = VK_SAMPLE_COUNT_1_BIT;
-  imageInfo.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+  applySharingMode(imageInfo, *provider.device, qFamilies);
   imageInfo.usage         = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
   vkAssert(vkCreateImage(dev, &imageInfo, nullptr, &ret.impl));
@@ -342,6 +358,7 @@ VTexture VAllocator::alloc(const uint32_t w, const uint32_t h, const uint32_t d,
   ret.alloc     = this;
   ret.nonUniqId = nextId();
 
+  uint32_t qFamilies[2] = {};
   VkImageCreateInfo imageInfo = {};
   imageInfo.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   imageInfo.imageType     = d==0 ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_3D;
@@ -354,7 +371,7 @@ VTexture VAllocator::alloc(const uint32_t w, const uint32_t h, const uint32_t d,
   imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   imageInfo.usage         = 0;
   imageInfo.samples       = VK_SAMPLE_COUNT_1_BIT;
-  imageInfo.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+  applySharingMode(imageInfo, *provider.device, qFamilies);
   imageInfo.format        = nativeFormat(frm);
 
   // hasSamplerFormat also requires blit support for automatic texture mipmaps. Attachments and
@@ -414,7 +431,8 @@ VTransientHeap::~VTransientHeap() {
     alloc->freeTransientMemory(memory, size, typeId);
   }
 
-static VkImageCreateInfo makeAliasedAttachmentInfo(const VDevice& device, uint32_t w, uint32_t h, TextureFormat frm) {
+static VkImageCreateInfo makeAliasedAttachmentInfo(const VDevice& device, uint32_t w, uint32_t h,
+                                                   TextureFormat frm, uint32_t (&qFamilies)[2]) {
   VkImageCreateInfo imageInfo = {};
   imageInfo.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   imageInfo.flags         = VK_IMAGE_CREATE_ALIAS_BIT;
@@ -428,7 +446,7 @@ static VkImageCreateInfo makeAliasedAttachmentInfo(const VDevice& device, uint32
   imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   imageInfo.usage         = 0;
   imageInfo.samples       = VK_SAMPLE_COUNT_1_BIT;
-  imageInfo.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+  applySharingMode(imageInfo, device, qFamilies);
   imageInfo.format        = nativeFormat(frm);
 
   VkFormatProperties formatProps = {};
@@ -445,7 +463,8 @@ static VkImageCreateInfo makeAliasedAttachmentInfo(const VDevice& device, uint32
   }
 
 AbstractGraphicsApi::AttachmentMemReq VAllocator::attachmentMemReq(TextureFormat frm, uint32_t w, uint32_t h) const {
-  const VkImageCreateInfo imageInfo = makeAliasedAttachmentInfo(*provider.device, w, h, frm);
+  uint32_t qFamilies[2] = {};
+  const VkImageCreateInfo imageInfo = makeAliasedAttachmentInfo(*provider.device, w, h, frm, qFamilies);
   VkImage tmp = VK_NULL_HANDLE;
   vkAssert(vkCreateImage(dev, &imageInfo, nullptr, &tmp));
   VkMemoryRequirements memRq = {};
@@ -496,7 +515,8 @@ VTexture VAllocator::allocAliased(VTransientHeap& heap, size_t offset, uint32_t 
   ret.nonUniqId = nextId();
   ret.heapOwner = AbstractGraphicsApi::PTransientHeap(&heap);
 
-  const VkImageCreateInfo imageInfo = makeAliasedAttachmentInfo(*provider.device, w, h, frm);
+  uint32_t qFamilies[2] = {};
+  const VkImageCreateInfo imageInfo = makeAliasedAttachmentInfo(*provider.device, w, h, frm, qFamilies);
   vkAssert(vkCreateImage(dev, &imageInfo, nullptr, &ret.impl));
 
   VkResult code = VK_SUCCESS;

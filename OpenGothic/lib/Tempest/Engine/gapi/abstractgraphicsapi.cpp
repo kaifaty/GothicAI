@@ -91,6 +91,12 @@ void AbstractGraphicsApi::CommandBuffer::setDebugMarker(std::string_view tag) {
 void AbstractGraphicsApi::CommandBuffer::aliasBarrier() {
   }
 
+void AbstractGraphicsApi::CommandBuffer::forkAsyncCompute(CommandBuffer& /*asyncCmd*/) {
+  }
+
+void AbstractGraphicsApi::CommandBuffer::joinAsyncCompute() {
+  }
+
 void AbstractGraphicsApi::CommandBuffer::upscale(Texture& /*src*/, Texture& /*dst*/) {
   throw std::system_error(Tempest::GraphicsErrc::UnsupportedExtension);
   }
@@ -183,6 +189,10 @@ NonUniqResId AbstractGraphicsApi::Swapchain::syncId() const {
 
 void AbstractGraphicsApi::DescArray::setTexture(size_t, Texture*) {
   throw std::system_error(Tempest::GraphicsErrc::UnsupportedExtension,"descriptor array updates");
+  }
+
+AbstractGraphicsApi::CommandBuffer* AbstractGraphicsApi::createComputeCommandBuffer(Device* d) {
+  return createCommandBuffer(d);
   }
 
 AbstractGraphicsApi::PTexture AbstractGraphicsApi::createTextureAsync(Device* d, const Pixmap& p, TextureFormat frm, uint32_t mips) {

@@ -761,6 +761,7 @@ class Renderer final {
 
     Tempest::TextureFormat    shadowFormat  = Tempest::TextureFormat::Depth16;
     Tempest::TextureFormat    zBufferFormat = Tempest::TextureFormat::Depth16;
+    Tempest::CommandBuffer    asyncComputeCmd[Resources::MaxFramesInFlight];
 
     Shaders&                  shaders = Shaders::inst(false);
     BloodDecals               blood;

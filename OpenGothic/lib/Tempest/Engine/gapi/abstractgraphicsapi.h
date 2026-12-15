@@ -493,6 +493,7 @@ namespace Tempest {
           bool     spatialUpscale    = false;
           bool     temporalUpscale   = false;
           bool     transientHeapAliasing = false;
+          bool     asyncCompute          = false;
 
           bool     hasSamplerFormat(TextureFormat f) const;
           bool     hasAttachFormat (TextureFormat f) const;
@@ -637,6 +638,8 @@ namespace Tempest {
 
         virtual void barrier(const SyncDesc& sync, const BarrierDesc* desc, size_t cnt) = 0;
         virtual void aliasBarrier();
+        virtual void forkAsyncCompute(CommandBuffer& asyncCmd);
+        virtual void joinAsyncCompute();
 
         virtual void generateMipmap(Texture& image, uint32_t texWidth, uint32_t texHeight, uint32_t mipLevels) = 0;
         virtual void copy(Buffer& dest, size_t offset, Texture& src, uint32_t width, uint32_t height, uint32_t mip) = 0;
@@ -708,6 +711,8 @@ namespace Tempest {
       virtual PShader    createShader(Device *d,const void* source,size_t src_size)=0;
       virtual CommandBuffer*
                          createCommandBuffer(Device* d)=0;
+      virtual CommandBuffer*
+                         createComputeCommandBuffer(Device* d);
 
       virtual DescArray* createDescriptors(Device* d, AbstractGraphicsApi::Texture** tex, size_t cnt, uint32_t mipLevel) = 0;
       virtual DescArray* createDescriptors(Device* d, AbstractGraphicsApi::Texture** tex, size_t cnt, uint32_t mipLevel, const Sampler& smp) = 0;

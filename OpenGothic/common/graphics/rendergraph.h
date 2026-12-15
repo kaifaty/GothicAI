@@ -67,6 +67,9 @@ struct PoolStats final {
   };
 
 // Pure CPU lifetime-aliasing, physical byte-offset packing & idle-eviction model shared by TransientPool and unit tests.
+// True unless disabled by OPENGOTHIC_ASYNC_COMPUTE=0 or [INTERNAL] asyncCompute=0.
+bool asyncComputeEnabled();
+
 class PoolModel final {
   public:
     static constexpr uint32_t IdleEvictFrames = 120u;

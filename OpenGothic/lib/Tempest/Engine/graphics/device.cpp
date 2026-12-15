@@ -546,6 +546,11 @@ CommandBuffer Device::commandBuffer() {
   return buf;
   }
 
+CommandBuffer Device::computeCommandBuffer() {
+  CommandBuffer buf(*this,api.createComputeCommandBuffer(dev));
+  return buf;
+  }
+
 const Builtin& Device::builtin() const {
   return builtins;
   }
