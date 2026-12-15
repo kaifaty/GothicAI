@@ -313,9 +313,12 @@ void WorldDecals::ensureTargets(Size sz) {
   ensure(dbufStain,  TextureFormat::RGBA8);
   ensure(dbufOrm,    TextureFormat::RGBA8);
   ensure(dbufNormal, TextureFormat::RGBA8);
-  ensure(outDiff,    TextureFormat::RGBA8);
-  ensure(outNorm,    TextureFormat::R32U);
-  ensure(outOrmImg,  TextureFormat::RGBA8);
+  {
+    Device::AsyncComputeSharingScope asyncShared(true);
+    ensure(outDiff,    TextureFormat::RGBA8);
+    ensure(outNorm,    TextureFormat::R32U);
+    ensure(outOrmImg,  TextureFormat::RGBA8);
+  }
   }
 
 void WorldDecals::releaseOutputs() {
@@ -482,9 +485,9 @@ void WorldDecals::draw(Encoder<CommandBuffer>& cmd,
     tDbufStain    = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufStain");
     tDbufOrm      = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufOrm");
     tDbufNormal   = pool->acquire(TextureFormat::RGBA8, sz, "decals.dbufNormal");
-    pooledOutDiff = pool->acquire(TextureFormat::RGBA8, sz, "decals.outDiff");
-    pooledOutNorm = pool->acquire(TextureFormat::R32U,  sz, "decals.outNorm");
-    pooledOutOrm  = pool->acquire(TextureFormat::RGBA8, sz, "decals.outOrm");
+    pooledOutDiff = pool->acquire(TextureFormat::RGBA8, sz, "decals.outDiff", true);
+    pooledOutNorm = pool->acquire(TextureFormat::R32U,  sz, "decals.outNorm", true);
+    pooledOutOrm  = pool->acquire(TextureFormat::RGBA8, sz, "decals.outOrm",  true);
     } else {
     ensureTargets(sz);
     }

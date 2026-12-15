@@ -185,9 +185,9 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn && !sprayOn && !envOn))
     return;
 
-  wet.diffuse = transientPool.acquire(TextureFormat::RGBA8, sz, "wet.diffuse");
-  wet.normal  = transientPool.acquire(TextureFormat::R32U,  sz, "wet.normal");
-  wet.orm     = transientPool.acquire(TextureFormat::RGBA8, sz, "wet.orm");
+  wet.diffuse = transientPool.acquire(TextureFormat::RGBA8, sz, "wet.diffuse", true);
+  wet.normal  = transientPool.acquire(TextureFormat::R32U,  sz, "wet.normal",  true);
+  wet.orm     = transientPool.acquire(TextureFormat::RGBA8, sz, "wet.orm",     true);
   auto& outDiff = wet.diffuse.attachment();
   auto& outNorm = wet.normal.attachment();
   auto& outOrm  = wet.orm.attachment();

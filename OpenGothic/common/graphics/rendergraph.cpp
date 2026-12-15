@@ -410,14 +410,16 @@ AbstractGraphicsApi::AttachmentMemReq TransientPool::queryMemReq(const Attachmen
     if(c.desc == desc)
       return c.req;
     }
+  Device::AsyncComputeSharingScope sharingScope(desc.asyncComputeShared);
   const auto req = Resources::device().attachmentMemReq(desc.format, desc.w, desc.h);
   reqCache.push_back(CachedReq{desc, req});
   return req;
   }
 
-TransientPool::ScopedAttachment TransientPool::acquire(TextureFormat fmt, uint32_t w, uint32_t h, const char* tag) {
+TransientPool::ScopedAttachment TransientPool::acquire(TextureFormat fmt, uint32_t w, uint32_t h, const char* tag,
+                                                       bool asyncComputeShared) {
   auto& device = Resources::device();
-  const AttachmentDesc desc{fmt, w, h};
+  const AttachmentDesc desc{fmt, w, h, asyncComputeShared};
   const bool useAliasing = heapAliasingEnabled() && device.properties().transientHeapAliasing && w > 0u && h > 0u;
 
   if(useAliasing) {
@@ -452,6 +454,7 @@ TransientPool::ScopedAttachment TransientPool::acquire(TextureFormat fmt, uint32
         if(needsAlloc || storage[idx].isEmpty()) {
           if(!storage[idx].isEmpty())
             Resources::recycle(std::move(storage[idx]));
+          Device::AsyncComputeSharingScope sharingScope(asyncComputeShared);
           storage[idx] = device.attachment(heap, size_t(model.slots()[idx].heapOffset), fmt, w, h);
           }
         if(needsAliasBarrier && activeCmd != nullptr) {
@@ -468,8 +471,10 @@ TransientPool::ScopedAttachment TransientPool::acquire(TextureFormat fmt, uint32
   const uint32_t idx = model.acquire(desc, tag, needsAlloc);
   if(idx >= storage.size())
     storage.resize(idx + 1u);
-  if(needsAlloc || storage[idx].isEmpty())
+  if(needsAlloc || storage[idx].isEmpty()) {
+    Device::AsyncComputeSharingScope sharingScope(asyncComputeShared);
     storage[idx] = device.attachment(fmt, w, h);
+    }
   return ScopedAttachment(this, idx);
   }
 

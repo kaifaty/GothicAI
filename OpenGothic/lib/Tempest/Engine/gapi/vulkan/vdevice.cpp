@@ -1431,7 +1431,8 @@ std::shared_ptr<VFence> VDevice::submit(VCommandBuffer& cmd) {
         waits[wCnt].sType       = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
         waits[wCnt].semaphore   = asyncComputeTimeline;
         waits[wCnt].value       = waitComputeVal;
-        waits[wCnt].stageMask   = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        waits[wCnt].stageMask   = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT_KHR |
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR;
         ++wCnt;
         }
       if(!swapchainWaited && waitCnt>0 && (forceSwapchain || swChunk < endIdx)) {
@@ -1445,7 +1446,10 @@ std::shared_ptr<VFence> VDevice::submit(VCommandBuffer& cmd) {
         sigInfo.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR;
         sigInfo.semaphore = asyncGfxTimeline;
         sigInfo.value     = signalGfxVal;
-        sigInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
+        sigInfo.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR |
+                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT_KHR |
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR |
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
         }
 
       VkSubmitInfo2KHR submitInfo = {};

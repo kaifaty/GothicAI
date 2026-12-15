@@ -17,6 +17,23 @@
 
 using namespace Tempest;
 
+namespace {
+thread_local bool gAsyncComputeImageSharing = false;
+}
+
+Device::AsyncComputeSharingScope::AsyncComputeSharingScope(bool enable) noexcept
+  : prev(gAsyncComputeImageSharing) {
+  gAsyncComputeImageSharing = enable;
+  }
+
+Device::AsyncComputeSharingScope::~AsyncComputeSharingScope() noexcept {
+  gAsyncComputeImageSharing = prev;
+  }
+
+bool Device::AsyncComputeSharingScope::current() noexcept {
+  return gAsyncComputeImageSharing;
+  }
+
 #if defined(TEMPEST_BUILD_METAL)
 size_t tempestProbeMetalGpuBytes();
 void tempestProbeMetalUploadBuffers(size_t&, size_t&);

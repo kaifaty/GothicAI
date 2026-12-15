@@ -37,12 +37,13 @@ inline uint32_t bytesPerPixel(Tempest::TextureFormat fmt) {
   }
 
 struct AttachmentDesc final {
-  Tempest::TextureFormat format = Tempest::TextureFormat::Undefined;
-  uint32_t               w      = 0;
-  uint32_t               h      = 0;
+  Tempest::TextureFormat format             = Tempest::TextureFormat::Undefined;
+  uint32_t               w                  = 0;
+  uint32_t               h                  = 0;
+  bool                   asyncComputeShared = false;
 
   bool operator==(const AttachmentDesc& o) const {
-    return format==o.format && w==o.w && h==o.h;
+    return format==o.format && w==o.w && h==o.h && asyncComputeShared==o.asyncComputeShared;
     }
 
   uint64_t estimatedBytes() const {
@@ -181,9 +182,11 @@ class TransientPool final {
     void endFrame();
     void reset();
 
-    ScopedAttachment acquire(Tempest::TextureFormat fmt, uint32_t w, uint32_t h, const char* tag);
-    ScopedAttachment acquire(Tempest::TextureFormat fmt, Tempest::Size sz, const char* tag) {
-      return acquire(fmt, uint32_t(sz.w), uint32_t(sz.h), tag);
+    ScopedAttachment acquire(Tempest::TextureFormat fmt, uint32_t w, uint32_t h, const char* tag,
+                             bool asyncComputeShared = false);
+    ScopedAttachment acquire(Tempest::TextureFormat fmt, Tempest::Size sz, const char* tag,
+                             bool asyncComputeShared = false) {
+      return acquire(fmt, uint32_t(sz.w), uint32_t(sz.h), tag, asyncComputeShared);
       }
 
     PoolStats stats() const { return model.stats(); }

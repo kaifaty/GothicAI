@@ -27,6 +27,7 @@
 #include "graphics/rendergraph.h"
 #include "graphics/vsmlampshadow.h"
 
+#include <Tempest/Device>
 #include <Tempest/Matrix4x4>
 
 #include <algorithm>
@@ -1896,6 +1897,29 @@ void renderGraphMath() {
   const uint32_t sHaze = pool.acquire(fullR11, "sceneHaze", needsAlloc);
   require(!needsAlloc && sHaze == sSss, "sceneHaze aliases sss.temp in same frame");
   pool.release(sHaze);
+
+  // AsyncComputeSharingScope RAII nesting & AttachmentDesc asyncComputeShared slot isolation.
+  require(!Device::AsyncComputeSharingScope::current(), "default image sharing must be EXCLUSIVE");
+  {
+    Device::AsyncComputeSharingScope outer(true);
+    require(Device::AsyncComputeSharingScope::current(), "outer scope enables CONCURRENT");
+    {
+      Device::AsyncComputeSharingScope inner(false);
+      require(!Device::AsyncComputeSharingScope::current(), "nested scope overrides to EXCLUSIVE");
+    }
+    require(Device::AsyncComputeSharingScope::current(), "outer scope restored after inner exit");
+  }
+  require(!Device::AsyncComputeSharingScope::current(), "default EXCLUSIVE restored after outer exit");
+  const RenderGraph::AttachmentDesc fullRgba8Excl  {TextureFormat::RGBA8, 1920u, 1080u, false};
+  const RenderGraph::AttachmentDesc fullRgba8Shared{TextureFormat::RGBA8, 1920u, 1080u, true};
+  PoolModel sharePool;
+  sharePool.beginFrame();
+  const uint32_t sExcl   = sharePool.acquire(fullRgba8Excl,   "decals.dbufColor", needsAlloc);
+  require(needsAlloc, "exclusive RGBA8 allocates own slot");
+  sharePool.release(sExcl);
+  const uint32_t sShared = sharePool.acquire(fullRgba8Shared, "decals.outDiff",   needsAlloc);
+  require(needsAlloc && sShared != sExcl, "asyncComputeShared slot must not alias EXCLUSIVE slot");
+  sharePool.release(sShared);
 
   // Overlapping lifetimes (like DoF farRaw + nearRaw -> release -> farFill + nearFill).
   const uint32_t sFarRaw = pool.acquire(halfRgba16f, "dof.farRaw", needsAlloc);

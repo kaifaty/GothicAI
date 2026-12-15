@@ -190,11 +190,14 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
     Resources::recycle(std::move(ssao.depthHalf));
     Resources::recycle(std::move(ssao.history[0]));
     Resources::recycle(std::move(ssao.history[1]));
-    ssao.ssaoBuf    = device.image2d(ssao.aoFormat, aoSize);
-    ssao.ssaoBlur   = device.image2d(ssao.aoFormat, zbuffer.size());
-    ssao.depthHalf  = device.image2d(TextureFormat::R32F, aoSize);
-    ssao.history[0] = device.image2d(TextureFormat::RGBA16F, aoSize);
-    ssao.history[1] = device.image2d(TextureFormat::RGBA16F, aoSize);
+    {
+      Device::AsyncComputeSharingScope asyncShared(true);
+      ssao.ssaoBuf    = device.image2d(ssao.aoFormat, aoSize);
+      ssao.ssaoBlur   = device.image2d(ssao.aoFormat, zbuffer.size());
+      ssao.depthHalf  = device.image2d(TextureFormat::R32F, aoSize);
+      ssao.history[0] = device.image2d(TextureFormat::RGBA16F, aoSize);
+      ssao.history[1] = device.image2d(TextureFormat::RGBA16F, aoSize);
+    }
     ssao.valid      = false;
     push.reset      = 1;
     }

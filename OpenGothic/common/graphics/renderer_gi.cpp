@@ -410,6 +410,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   // a flag per 16x8 tile of the screen (the allocation's workgroup): a missing probe was voted for there
   auto& voteTiles          = usesSsbo(gi.voteTiles, ((uint32_t(zbuffer.w())+15)/16)*((uint32_t(zbuffer.h())+7)/8)*sizeof(uint32_t));
   auto& activeProbes       = usesSsbo(gi.activeProbes, (12u + 2u*gi.maxProbes)*sizeof(uint32_t));
+  Device::AsyncComputeSharingScope asyncShared(true);
   auto& probesGBuffDiff    = usesImage2d(gi.probesGBuffDiff,    TextureFormat::RGBA8, gi.atlasDim*16, gi.atlasDim*16); // 16x16 tile
   auto& probesGBuffNorm    = usesImage2d(gi.probesGBuffNorm,    TextureFormat::RGBA8, gi.atlasDim*16, gi.atlasDim*16);
   auto& probesGBuffRayT    = usesImage2d(gi.probesGBuffRayT,    TextureFormat::R16,   gi.atlasDim*16, gi.atlasDim*16);
@@ -746,6 +747,7 @@ void Renderer::prepareGiAmbientHalf(Encoder<CommandBuffer>& cmd, const WorldView
   const bool useOrm = hasActiveOrm();
   const bool wetOrm = hasSynthesizedOrm();
 
+  Device::AsyncComputeSharingScope asyncShared(true);
   auto& halfDiffSky = usesImage2d(gi.halfDiffSky, TextureFormat::RGBA16F, halfSize);
   auto& halfDepth   = usesImage2d(gi.halfDepth,   TextureFormat::R32F,    halfSize);
   auto& halfNormal  = usesImage2d(gi.halfNormal,  TextureFormat::R32U,    halfSize);

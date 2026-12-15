@@ -156,7 +156,10 @@ Renderer::Renderer() {
   sky.transLut      = device.attachment(sky.lutRGBFormat, 256, 64);
   sky.multiScatLut  = device.attachment(sky.lutRGBFormat,  32, 32);
   sky.viewLut       = device.attachment(Tempest::TextureFormat::RGBA32F, 128, 64);
-  sky.viewCldLut    = device.attachment(Tempest::TextureFormat::RGBA32F, 512, 256);
+  {
+    Device::AsyncComputeSharingScope asyncShared(true);
+    sky.viewCldLut  = device.attachment(Tempest::TextureFormat::RGBA32F, 512, 256);
+  }
   sky.irradianceLut = device.image2d(TextureFormat::RGBA32F, 3,2);
 
   setupSettings();
@@ -456,7 +459,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     upscale.output = StorageImage();
     }
 
-  zbuffer = device.zbuffer(zBufferFormat,w,h);
+  {
+    Device::AsyncComputeSharingScope asyncShared(true);
+    zbuffer = device.zbuffer(zBufferFormat,w,h);
+  }
   treeHistory.valid = false;
   boughHiZDiag.valid = false;
   if(res!=fullRes)
@@ -480,10 +486,13 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   sceneOpaque   = device.attachment(hdrFmt,w,h);
   sceneDepth    = device.attachment(TextureFormat::R32F,       w,h);
 
-  gbufDiffuse   = device.attachment(TextureFormat::RGBA8,w,h);
-  gbufNormal    = device.attachment(TextureFormat::R32U, w,h);
-  if(Shaders::options().doMaterialMaps)
-    gbufOrm = device.attachment(TextureFormat::RGBA8, w,h);
+  {
+    Device::AsyncComputeSharingScope asyncShared(true);
+    gbufDiffuse   = device.attachment(TextureFormat::RGBA8,w,h);
+    gbufNormal    = device.attachment(TextureFormat::R32U, w,h);
+    if(Shaders::options().doMaterialMaps)
+      gbufOrm = device.attachment(TextureFormat::RGBA8, w,h);
+  }
   wet.diffuse.release();
   wet.normal.release();
   wet.orm.release();
@@ -496,7 +505,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   sky.cloudValid      = false;
   // RG16F is a required colour attachment format in Vulkan and Metal; the wider one only where a device lacks it
   const bool rg16f = device.properties().hasAttachFormat(TextureFormat::RG16F);
-  gbufMotion    = device.attachment(rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F, w,h);
+  {
+    Device::AsyncComputeSharingScope asyncShared(true);
+    gbufMotion    = device.attachment(rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F, w,h);
+  }
   // the TAA reactive mask: the translucent pipelines write it also without TAA (graphics plan 1v)
   taa.reactive  = device.attachment(TextureFormat::R8, w,h);
 

@@ -39,6 +39,20 @@ class Device {
     using Props=AbstractGraphicsApi::Props;
     using MemoryBudget=AbstractGraphicsApi::MemoryBudget;
 
+    // Scoped thread-local opt-in for VK_SHARING_MODE_CONCURRENT on render-target/storage images
+    // that are read or written on the dedicated Vulkan async compute queue. All other images stay
+    // VK_SHARING_MODE_EXCLUSIVE so hardware DCC / Z-cull lossless compression stays enabled.
+    class AsyncComputeSharingScope final {
+      public:
+        explicit AsyncComputeSharingScope(bool enable = true) noexcept;
+        ~AsyncComputeSharingScope() noexcept;
+        AsyncComputeSharingScope(const AsyncComputeSharingScope&) = delete;
+        AsyncComputeSharingScope& operator=(const AsyncComputeSharingScope&) = delete;
+        static bool current() noexcept;
+      private:
+        bool prev = false;
+      };
+
     Device(AbstractGraphicsApi& api);
     Device(AbstractGraphicsApi& api, std::string_view name);
     Device(AbstractGraphicsApi& api, DeviceType type);
