@@ -3504,7 +3504,13 @@ void runGpuTest(const Fixture& fx) {
         for(int32_t gy = -8; gy <= 8; ++gy) {
           for(int32_t gx = -8; gx <= 8; ++gx) {
             const uint32_t pid = uint32_t(probesCpu.size());
-            const uint32_t h = (uint32_t(gx) * 18397u + uint32_t(gy) * 20483u + uint32_t(gz) * 29303u) % HashLen;
+            uint32_t hv = uint32_t(gx) * 374761393u + uint32_t(gy) * 668265263u + uint32_t(gz) * 2147483647u;
+            hv ^= hv >> 15u;
+            hv *= 0x85EBCA6Bu;
+            hv ^= hv >> 13u;
+            hv *= 0xC2B2AE35u;
+            hv ^= hv >> 16u;
+            const uint32_t h = hv % HashLen;
             ProbeCpu p {};
             p.pos[0] = float(gx) * 25.f;
             p.pos[1] = float(gy) * 25.f;
@@ -4118,7 +4124,13 @@ void runGpuTest(const Fixture& fx) {
       // 2. Seeded probes compaction contract (probeClear + probeMakeHash + probeMakeHashOrdered) + hashTable invariant.
       {
         const auto hashBucket = [&](int32_t gx) -> uint32_t {
-          return uint32_t(gx * 18397) % HashLen;
+          uint32_t h = uint32_t(gx) * 374761393u;
+          h ^= h >> 15u;
+          h *= 0x85EBCA6Bu;
+          h ^= h >> 13u;
+          h *= 0xC2B2AE35u;
+          h ^= h >> 16u;
+          return h % HashLen;
           };
 
         auto uploadSeededProbes = [&]() {
@@ -4215,7 +4227,7 @@ void runGpuTest(const Fixture& fx) {
         require((lIds == std::vector<uint32_t>{0u, 1u, 2u, 3u, 5u, 6u}),
                 "lighting ids[] must contain exactly {0,1,2,3,5,6} (zero dead or off-turn probes)");
 
-        std::vector<uint32_t> htOut(size_t(hashBucket(8)) + 1u, 0u);
+        std::vector<uint32_t> htOut(HashLen, 0u);
         device.readBytes(hashTable, htOut.data(), htOut.size() * sizeof(uint32_t));
         for(uint32_t i = 1u; i <= 5u; ++i)
           require(htOut[hashBucket(int32_t(i))] == i,

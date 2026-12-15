@@ -2,8 +2,9 @@
 
 // A part of material_texture_test.cpp, included inside its unnamed namespace after `require`.
 // GI probe hash-table lookup across long chains (issue #1719): the engine's own probe_clear_hash.comp,
-// probe_make_hash.comp, probe_vote.comp and probe_ambient.frag on the nine cells k*(118, 15, -13) (k=1..9),
-// which all collide in bucket 0 of the 2,097,152-entry hash table, plus an ordinary 1-element chain at (1, 0, 0).
+// probe_make_hash.comp, probe_vote.comp and probe_ambient.frag on nine distinct cells that all collide
+// in bucket 0 of the 2,097,152-entry hash table (under probeGridPosHash Murmur3 mix), plus an ordinary
+// 1-element chain at (1, 0, 0).
 // Forward and reverse insertion orders must yield the exact same probe hit (ambient radiance and reuse mark)
 // for every cell, on both the subgroup gather path (4x4) and the scalar path (1x1).
 void giProbeHashRecords(Tempest::Device& device) {
@@ -62,14 +63,34 @@ void giProbeHashRecords(Tempest::Device& device) {
     float   r, g, b;
     };
   const auto hashOf = [](int32_t x, int32_t y, int32_t z) -> uint32_t {
-    const uint32_t h = uint32_t(x*18397 + y*20483 + z*29303);
+    uint32_t h = uint32_t(x) * 374761393u
+               + uint32_t(y) * 668265263u
+               + uint32_t(z) * 2147483647u;
+    h ^= h >> 15u;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13u;
+    h *= 0xC2B2AE35u;
+    h ^= h >> 16u;
     return h % HashLen;
     };
 
   // Nine colliding cells in bucket 0 + one ordinary single-element chain in its own bucket.
+  static constexpr int32_t kBucket0Coords[10][3] = {
+    { 590,  5,  69},
+    {1419,  9, -80},
+    {1601,  9, -52},
+    {1249, 10,  16},
+    {1050, 15, -87},
+    {1549, 16, -93},
+    {1729, 38,  83},
+    {1476, 40, -12},
+    { 919, 51, -31},
+    {1648, 55,  92},
+    };
   std::vector<Cell> cells;
   for(int32_t k=1; k<=9; ++k) {
-    const Cell c{k*118, k*15, -k*13, 0.1f*float(k), 1.0f - 0.08f*float(k), 0.15f + 0.05f*float(k)};
+    const auto& pt = kBucket0Coords[k-1];
+    const Cell c{pt[0], pt[1], pt[2], 0.1f*float(k), 1.0f - 0.08f*float(k), 0.15f + 0.05f*float(k)};
     require(hashOf(c.gx, c.gy, c.gz)==0u, "gi probe hash test: all 9 colliding cells must land in bucket 0");
     cells.push_back(c);
     }
@@ -78,7 +99,7 @@ void giProbeHashRecords(Tempest::Device& device) {
   require(singleBucket!=0u, "gi probe hash test: single-element chain cell must not collide with bucket 0");
   cells.push_back(single);
 
-  const Cell missing{10*118, 10*15, -10*13, 0.f, 0.f, 0.f};
+  const Cell missing{kBucket0Coords[9][0], kBucket0Coords[9][1], kBucket0Coords[9][2], 0.f, 0.f, 0.f};
   require(hashOf(missing.gx, missing.gy, missing.gz)==0u,
           "gi probe hash test: missing probe cell must also hash to bucket 0");
 
