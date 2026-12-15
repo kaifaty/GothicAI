@@ -5163,7 +5163,14 @@ void runGpuTest(const Fixture& fx) {
             enc.setPipeline(shaders64.copyBuf);
             enc.dispatchThreads(VsmCache::CacheDrawWords);
 
-            struct SyncPush { uint32_t epoch, pad0, pad1, pad2; } sp = {sunEpoch, 0u, 0u, 0u};
+            struct SyncPush {
+              uint32_t mipEpoch[VsmCache::TableMips];
+              uint32_t resetEpoch, pad0, pad1, pad2;
+              } sp = {};
+            static_assert(sizeof(SyncPush) == 80u);
+            for(uint32_t m = 0u; m < VsmCache::TableMips; ++m)
+              sp.mipEpoch[m] = sunEpoch;
+            sp.resetEpoch = sunEpoch;
             enc.setBinding(0, uboVsm);
             enc.setBinding(1, pageTbl);
             enc.setBinding(2, cacheTags);
