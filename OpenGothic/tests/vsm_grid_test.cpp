@@ -223,23 +223,34 @@ void staticPageCacheContract() {
   require(ctrl.mipEpoch(0u) == ep1 + 1u && ctrl.mipEpoch(3u) == ep1 + 1u && ctrl.mipEpoch(4u) == ep1,
           "mips 0..3 must advance epoch while mips 4..15 stay warm");
 
+  // Cumulative sun rotation >= 0.80 deg (coarsest mip tolerance) -> promotes to hard reset to reclaim inactive slots.
+  // 1.5 deg yaw at sun0.y=0.7 yields ~1.07 deg 3D angle (> 0.80 deg).
+  const double fullRad = 1.5 * (3.14159265358979323846 / 180.0);
+  const Vec3 sunFull = Vec3::normalize(Vec3(sun0.x * float(std::cos(fullRad)) - sun0.z * float(std::sin(fullRad)),
+                                            sun0.y,
+                                            sun0.x * float(std::sin(fullRad)) + sun0.z * float(std::cos(fullRad))));
+  require(ctrl.update(sunFull, 0.5f, 1u, false), "1.5 deg yaw (~1.07 deg 3D) sun delta must invalidate cache");
+  require(ctrl.hardReset() && ctrl.dirtyMipMask() == 0xFFFFu && ctrl.resetEpoch() == ctrl.epoch(),
+          "coarsest-mip sun threshold must promote to full hard reset to reclaim inactive slots");
+  require(!ctrl.update(sunFull, 0.5f, 1u, false), "steady sunFull must hit cache");
+
   // Depth snap anchor change (camera rose/dropped by a DepthSnapCm step) -> hard global reset across all 16 mips.
-  require(ctrl.update(sunBig, 0.502f, 1u, false), "depthTz shift must invalidate cache");
+  require(ctrl.update(sunFull, 0.502f, 1u, false), "depthTz shift must invalidate cache");
   require(ctrl.hardReset() && ctrl.dirtyMipMask() == 0xFFFFu && ctrl.resetEpoch() == ctrl.epoch(),
           "depthTz shift must trigger hard reset across all 16 mips");
-  require(!ctrl.update(sunBig, 0.502f, 1u, false), "same depthTz must hit cache");
+  require(!ctrl.update(sunFull, 0.502f, 1u, false), "same depthTz must hit cache");
 
   // Static scene revision change (chunk streamed or static object added/removed) -> invalidates.
-  require(ctrl.update(sunBig, 0.502f, 2u, false), "staticRev change must invalidate cache");
-  require(!ctrl.update(sunBig, 0.502f, 2u, false), "same staticRev must hit cache");
+  require(ctrl.update(sunFull, 0.502f, 2u, false), "staticRev change must invalidate cache");
+  require(!ctrl.update(sunFull, 0.502f, 2u, false), "same staticRev must hit cache");
 
   // Displacement runtime toggle -> invalidates so shadow silhouettes update.
-  require(ctrl.update(sunBig, 0.502f, 2u, true), "dispEnabled toggle must invalidate cache");
-  require(!ctrl.update(sunBig, 0.502f, 2u, true), "steady dispEnabled must hit cache");
+  require(ctrl.update(sunFull, 0.502f, 2u, true), "dispEnabled toggle must invalidate cache");
+  require(!ctrl.update(sunFull, 0.502f, 2u, true), "steady dispEnabled must hit cache");
 
   // Explicit world-change invalidate() -> invalidates on next frame.
   ctrl.invalidate();
-  require(ctrl.update(sunBig, 0.502f, 2u, true), "invalidate() must force next-frame rebuild");
+  require(ctrl.update(sunFull, 0.502f, 2u, true), "invalidate() must force next-frame rebuild");
 
   // 2. VsmCache::ToroidalTable hit/miss, camera walk border-only dirty, 0 physical slot leaks, overflow guard.
   VsmCache::ToroidalTable tbl;

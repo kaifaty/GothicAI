@@ -240,12 +240,17 @@ class Controller final {
                                             : Tempest::Vec3(0.f, 1.f, 0.f);
       const bool depthMatch = valid_ && std::abs(sunDepthTz - depthTz_) < 1e-6f;
       const bool revMatch   = valid_ && (staticRev == staticRev_) && (dispEnabled == dispEnabled_);
+      // Once cumulative sun rotation reaches the coarsest mip tolerance (0.80 deg by default),
+      // promote to a full hard reset so inactive toroidal slots from earlier camera views are reclaimed.
+      const float resetDot  = dir.x*resetSunDir_.x + dir.y*resetSunDir_.y + dir.z*resetSunDir_.z;
+      const bool  fullSun   = valid_ && (resetDot < mipSunCosThreshold(TableMips - 1u));
 
-      if(!valid_ || forceInvalidate || !depthMatch || !revMatch) {
+      if(!valid_ || forceInvalidate || !depthMatch || !revMatch || fullSun) {
         ++epoch_;
         if(epoch_ == 0u)
           epoch_ = 1u;
         resetEpoch_ = epoch_;
+        resetSunDir_ = dir;
         mipEpoch_.fill(epoch_);
         mipSunDir_.fill(dir);
         depthTz_          = sunDepthTz;
@@ -274,6 +279,7 @@ class Controller final {
         // Wrap safety: force a full reset if 32-bit epoch ever wraps.
         epoch_            = 1u;
         resetEpoch_       = 1u;
+        resetSunDir_      = dir;
         mipEpoch_.fill(1u);
         mipSunDir_.fill(dir);
         lastHardReset_    = true;
@@ -292,6 +298,7 @@ class Controller final {
   private:
     uint32_t                             epoch_            = 0u;
     uint32_t                             resetEpoch_       = 0u;
+    Tempest::Vec3                        resetSunDir_      = {0.f, 1.f, 0.f};
     std::array<uint32_t, TableMips>      mipEpoch_         = {};
     std::array<Tempest::Vec3, TableMips> mipSunDir_        = {};
     float                                depthTz_          = 0.f;
