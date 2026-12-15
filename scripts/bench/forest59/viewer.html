@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1,024 spruces · OpenGothic and UE 5.9</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0 auto; max-width:1700px; background:#101612; color:#ebf1ea; font:16px/1.4 system-ui,sans-serif; padding:24px 3vw}
+header,nav,.linkline {display:flex; align-items:center; justify-content:space-between; gap:8px 18px; flex-wrap:wrap}
+h1 {font-size:clamp(21px,3.2vw,34px); font-weight:610; margin:0; letter-spacing:-.035em}
+p,small {color:#abb9ab; font-size:14px}
+nav {margin:18px 0 12px}
+select,input,button {font:inherit; accent-color:#c4eb9d}
+button,select {cursor:pointer; color:#ebf1ea; background:#202d24; padding:7px 14px; border:1px solid #435345; border-radius:7px}
+button:hover,select:hover {background:#344439}
+figure {margin:0; position:relative; width:100%; aspect-ratio:16/9; cursor:ew-resize; touch-action:pan-y; background:#070a08; --cut:50%}
+img {position:absolute; inset:0; width:100%; pointer-events:none; user-select:none}
+#left {clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#marker {position:absolute; top:0; bottom:0; left:var(--cut); border-left:1px solid white; box-shadow:0 0 2px black; pointer-events:none}
+#split {width:100%; display:block; margin:14px 0}
+a {color:#c4eb9d}
+#problem {color:#ffa68f}
+</style>
+<header><h1>1,024 spruces · Vulkan and DX12</h1><small>2560 × 1440 · 100% scale · wind off</small></header>
+<nav>
+<div><select id="view" aria-label="View">
+<option value="near-30">Overhead</option>
+<option value="far-100">Skyline at 100 m</option>
+<option value="far-300">Distant view</option>
+<option value="inside">Inside the forest</option>
+<option value="close">Needle detail</option>
+<option value="pass0">Flythrough · start</option>
+<option value="pass60">Flythrough · middle</option>
+<option value="pass">Flythrough · end</option>
+</select> <label><input id="floor" type="checkbox"> Empty terrain</label></div>
+<button id="center">Center split</button>
+</nav>
+<div class="linkline"><a id="og">Left · OpenGothic V4.5 · Vulkan ↗</a><a id="ue">Right · Unreal Engine 5.9 · DX12 ↗</a></div>
+<figure id="pair"><img id="right" alt="Unreal Engine"><img id="left" alt="OpenGothic"><div id="marker"></div></figure>
+<input aria-label="OpenGothic width" id="split" type="range" min="0" max="100" value="50" step="0.1">
+<p id="problem" hidden>Missing PNG. Keep this file next to the passes directory.</p>
+<p>Drag the divider to compare the original PNGs. The links open each full frame. Timing runs exclude screenshots. Lighting, fog and tone mapping differ.</p>
+<script>
+const byId = id => document.getElementById(id);
+const pair = byId('pair'), split = byId('split');
+function update() {
+  const mode = byId('floor').checked ? 'empty' : 'forest';
+  const tail = mode + '/' + byId('view').value + '.png';
+  byId('problem').hidden = true;
+  for (const [side, link, stem] of [['left', 'og', 'vis-native'], ['right', 'ue', 'vis-game']]) {
+    const path = 'passes/' + stem + '-' + tail;
+    byId(link).href = path;
+    byId(side).onerror = () => { byId('problem').hidden = false; };
+    byId(side).src = path;
+  }
+}
+function position(x) {
+  split.value = x;
+  pair.style.setProperty('--cut', split.value + '%');
+}
+function drag(e) {
+  const rect = pair.getBoundingClientRect();
+  position(100 * (e.clientX - rect.left) / rect.width);
+}
+pair.onpointerdown = e => {pair.setPointerCapture(e.pointerId); drag(e);};
+pair.onpointermove = e => {if (pair.hasPointerCapture(e.pointerId)) drag(e);};
+split.oninput = () => position(split.value);
+byId('center').onclick = () => position(50);
+byId('view').onchange = byId('floor').onchange = update;
+update();
+</script>
+</html>

@@ -4,6 +4,7 @@
 
 | Document | Topic | Purpose |
 |---|---|---|
+| [Forest benchmark](../../scripts/bench/forest59/README.md) | Reproduce the 1,024-spruce comparison between OpenGothic V4.5 and UE 5.9, inspect captures and interpret the RTX 3080 baseline. | Benchmark |
 | [Contributing to Gothic AI](../../CONTRIBUTING.md) | Find an issue, run checks without game data, build from source, submit a pull request or report a playtest. | Contributor guide (English) |
 | [Windows](../../START_HERE.en.md) and [Linux](../../START_HERE.linux.en.md) | Install a packaged build, set up voice services and troubleshoot common problems. | Player guides |
 | [PR review](../../.agents/skills/gothic-pr-review/SKILL.md) | How to review and merge GothicAI pull requests. | Workflow |
