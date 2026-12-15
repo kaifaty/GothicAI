@@ -15,7 +15,7 @@ void Renderer::drawHaze(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wvi
   auto& device = Resources::device();
   if(!device.properties().hasSamplerFormat(zBufferFormat))
     return; // no sceneDepth to keep the shift off what stands in front (stashSceneAux)
-  auto sceneHaze = transientPool.acquire(TextureFormat::R11G11B10UF, sceneLinear.size(), "sceneHaze");
+  auto sceneHaze = transientPool.acquire(hdrColorFormat(), sceneLinear.size(), "sceneHaze");
   wview.setHazeImage(textureCast<const Texture2d&>(sceneHaze.attachment()));
 
   cmd.setFramebuffer({{sceneHaze.attachment(), Tempest::Discard, Tempest::Preserve}});
@@ -63,20 +63,29 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   const auto& scene     = wview.sceneGlobals();
   const bool  hasRt     = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
   const auto  mode      = Reflections::resolveMode(requested, hasRt, settings.zEnvMappingEnabled);
-  if(!hasRt || !hasActiveOrm() ||
-     (mode!=Reflections::Mode::Rt && mode!=Reflections::Mode::Hybrid)) {
+  const bool  useRt     = hasRt && (mode==Reflections::Mode::Rt || mode==Reflections::Mode::Hybrid);
+  const bool  hzbOn     = Reflections::isHzbEnabled(settings.reflectionsHzb) &&
+                          !shaders.ssrHzbBuild.isEmpty() && !shaders.ssrHzbMip4.isEmpty();
+  const bool  useSsrOnly = !useRt && (mode==Reflections::Mode::Ssr) && hzbOn && !shaders.surfaceReflectionSSR.isEmpty();
+  if((!useRt && !useSsrOnly) || !hasActiveOrm()) {
     surfaceRefl.valid = false;
     surfaceRefl.frame = 0;
     return;
     }
 
-  const bool useGi = settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
+  const bool useGi = useRt && settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
                      !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
                      !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
-  const RenderPipeline& fullTracePso = useGi ? shaders.surfaceReflectionRT     : shaders.surfaceReflectionRTNoGi;
-  const RenderPipeline& halfTracePso = useGi ? shaders.surfaceReflectionRTHalf : shaders.surfaceReflectionRTNoGiHalf;
+  const RenderPipeline& fullTracePso = useSsrOnly ? shaders.surfaceReflectionSSR
+                                                  : (useGi ? shaders.surfaceReflectionRT : shaders.surfaceReflectionRTNoGi);
+  const RenderPipeline& halfTracePso = useSsrOnly ? shaders.surfaceReflectionSSRHalf
+                                                  : (useGi ? shaders.surfaceReflectionRTHalf : shaders.surfaceReflectionRTNoGiHalf);
   const bool            halfRes      = Reflections::isHalfResEnabled(settings.reflectionsHalfRes) && !halfTracePso.isEmpty();
   const RenderPipeline& tracePso     = halfRes ? halfTracePso : fullTracePso;
+  const bool            wantSsr      = useSsrOnly || (useRt && mode==Reflections::Mode::Hybrid);
+  const bool            useHzb       = wantSsr && hzbOn;
+  if(useHzb)
+    buildSsrHzb(cmd);
 
   const auto& gDiff  = activeGbufDiffuse();
   const auto& gNorm  = activeGbufNormal();
@@ -99,7 +108,8 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
 
   // Pass 1: tiled 1-spp GGX VNDF reflection trace -> vec4(radiancePostExp, rayT_cm).
   Reflections::Push push = {};
-  push.flags = ((mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u)
+  push.flags = (wantSsr ? Reflections::FlagUseSsr : 0u)
+             | (useHzb  ? Reflections::FlagUseHzb : 0u)
              | (halfRes ? ((phase & 3u) << Reflections::FlagHalfResPhaseShift) : 0u);
   cmd.setFramebuffer({{raw, Vec4(0,0,0,0), Tempest::Preserve}});
   cmd.setDebugMarker("SurfaceRefl-trace");
@@ -110,12 +120,14 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   cmd.setBinding(3,  gOrm,        Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(4,  gNorm,       Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(5,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(6,  scene.rtScene.tlas);
-  cmd.setBinding(7,  Sampler::bilinear());
-  cmd.setBinding(8,  scene.rtScene.textures());
-  cmd.setBinding(9,  scene.rtScene.vbo);
-  cmd.setBinding(10, scene.rtScene.ibo);
-  cmd.setBinding(11, scene.rtScene.rtDesc);
+  if(useRt) {
+    cmd.setBinding(6,  scene.rtScene.tlas);
+    cmd.setBinding(7,  Sampler::bilinear());
+    cmd.setBinding(8,  scene.rtScene.textures());
+    cmd.setBinding(9,  scene.rtScene.vbo);
+    cmd.setBinding(10, scene.rtScene.ibo);
+    cmd.setBinding(11, scene.rtScene.rtDesc);
+    }
   cmd.setBinding(12, sky.viewCldLut, sky.sampler);
   cmd.setBinding(13, sky.irradianceLut);
   if(useGi) {
@@ -125,6 +137,8 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
     cmd.setBinding(17, gi.probesLighting, Sampler::nearest());
     }
   cmd.setBinding(18, sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(19, useHzb ? textureCast<const Texture2d&>(hiz.ssrMin) : Resources::fallbackBlack(),
+                 Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPipeline(tracePso);
   if(Shaders::options().doMeshShading)
     cmd.dispatchMeshThreads(rawSz);
@@ -209,6 +223,12 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
                           !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
                           !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
   const bool  useRt     = wantRt && hasRt;
+  const bool  useSsr    = (!useRt && (mode==Reflections::Mode::Ssr || wantRt)) ||
+                          (useRt  && mode==Reflections::Mode::Hybrid);
+  const bool  useHzb    = useSsr && Reflections::isHzbEnabled(settings.reflectionsHzb) &&
+                          !shaders.ssrHzbBuild.isEmpty() && !shaders.ssrHzbMip4.isEmpty();
+  if(useHzb)
+    buildSsrHzb(cmd);
 
   const RenderPipeline* fullPso = &shaders.waterReflection;
   const RenderPipeline* halfPso = &shaders.waterReflectionHalf;
@@ -258,11 +278,16 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
   cmd.setBinding(4,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(5,  sceneDepth,  Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(12, sky.viewCldLut, sky.sampler);
-  if(useRt || halfRes) {
+  if(useRt || useSsr || halfRes) {
     Reflections::Push push = {};
     push.flags = ((useRt && mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u)
+               | (useHzb ? Reflections::FlagUseHzb : 0u)
                | (halfRes ? ((phase & 3u) << Reflections::FlagHalfResPhaseShift) : 0u);
     cmd.setPushData(push);
+    }
+  if(useRt || useSsr) {
+    cmd.setBinding(19, useHzb ? textureCast<const Texture2d&>(hiz.ssrMin) : Resources::fallbackBlack(),
+                   Sampler::nearest(ClampMode::ClampToEdge));
     }
   if(useRt) {
     cmd.setBinding(6,  scene.rtScene.tlas);

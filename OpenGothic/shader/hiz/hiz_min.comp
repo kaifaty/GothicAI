@@ -1,0 +1,70 @@
+#version 450
+
+#extension GL_GOOGLE_include_directive : enable
+
+// Build mips 0..3 (2x2, 4x4, 8x8, 16x16 full-res pixel blocks) of the conservative
+// MIN-depth HZB pyramid used by screen-space reflections (hzb_ssr.glsl).
+//
+// Precondition: mip0 size is (hzbW, hzbH) where both dimensions are multiples of 16
+// (>= 16) and 2*hzbW >= srcSz.x, 2*hzbH >= srcSz.y. Out-of-bounds pixels read 1.0
+// (far plane, neutral for min), so every mip level divides evenly by 2 with zero drift.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0)       uniform sampler2D          sceneDepth;
+layout(binding = 1, r32f) uniform writeonly image2D  mip0;
+layout(binding = 2, r32f) uniform writeonly image2D  mip1;
+layout(binding = 3, r32f) uniform writeonly image2D  mip2;
+layout(binding = 4, r32f) uniform writeonly image2D  mip3;
+
+shared float tile0[8][8];
+shared float tile1[4][4];
+shared float tile2[2][2];
+
+float fetchDepth(ivec2 px, ivec2 srcSz) {
+  if(px.x >= srcSz.x || px.y >= srcSz.y)
+    return 1.0;
+  return texelFetch(sceneDepth, px, 0).r;
+  }
+
+void main() {
+  const ivec2 srcSz = textureSize(sceneDepth, 0);
+  const ivec2 local = ivec2(gl_LocalInvocationID.xy);
+  const ivec2 wg    = ivec2(gl_WorkGroupID.xy);
+  const ivec2 uv0   = wg * 8 + local;
+
+  const ivec2 base  = uv0 * 2;
+  const float d00   = fetchDepth(base + ivec2(0, 0), srcSz);
+  const float d10   = fetchDepth(base + ivec2(1, 0), srcSz);
+  const float d01   = fetchDepth(base + ivec2(0, 1), srcSz);
+  const float d11   = fetchDepth(base + ivec2(1, 1), srcSz);
+  const float z0    = min(min(d00, d10), min(d01, d11));
+
+  imageStore(mip0, uv0, vec4(z0));
+  tile0[local.x][local.y] = z0;
+  barrier();
+
+  if(local.x < 4 && local.y < 4) {
+    const ivec2 p  = local * 2;
+    const float z1 = min(min(tile0[p.x + 0][p.y + 0], tile0[p.x + 1][p.y + 0]),
+                         min(tile0[p.x + 0][p.y + 1], tile0[p.x + 1][p.y + 1]));
+    imageStore(mip1, wg * 4 + local, vec4(z1));
+    tile1[local.x][local.y] = z1;
+    }
+  barrier();
+
+  if(local.x < 2 && local.y < 2) {
+    const ivec2 p  = local * 2;
+    const float z2 = min(min(tile1[p.x + 0][p.y + 0], tile1[p.x + 1][p.y + 0]),
+                         min(tile1[p.x + 0][p.y + 1], tile1[p.x + 1][p.y + 1]));
+    imageStore(mip2, wg * 2 + local, vec4(z2));
+    tile2[local.x][local.y] = z2;
+    }
+  barrier();
+
+  if(local.x == 0 && local.y == 0) {
+    const float z3 = min(min(tile2[0][0], tile2[1][0]),
+                         min(tile2[0][1], tile2[1][1]));
+    imageStore(mip3, wg, vec4(z3));
+    }
+  }

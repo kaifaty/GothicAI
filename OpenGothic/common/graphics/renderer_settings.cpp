@@ -108,18 +108,29 @@ void Renderer::setupSettings() {
     Log::i("ssao: study bits = ", benchSsaoStudy, " by OPENGOTHIC_SSAO_STUDY");
     }
 
-  // VSM lamps: the soft PCSS, or hard shadows in one gather (light.frag, VSM_LAMP_HARD). On Metal hard by default:
-  // the PCSS costs ~11 ms GPU indoors on an M1 Pro (reports/render-features/2026-11-05-vsm-mac-hard/README.md).
-  // OPENGOTHIC_VSM_LAMP_SOFT=0|1 (test benches) wins over the ini; the study switches (OPENGOTHIC_VSM_LAMP*,
-  // OPENGOTHIC_VSM_STATS, read in the constructor) take the study shader and its PCSS whatever this says
+  // VSM lamps: 0 hard (one gather), 1 soft PCSS, 2 MegaLights stochastic soft (2-4 gathers under TAA).
+  // OPENGOTHIC_VSM_LAMP_STOCHASTIC=0|1 and OPENGOTHIC_VSM_LAMP_SOFT=0|1|2 win over [INTERNAL] vsmLampSoft;
+  // study switches (OPENGOTHIC_VSM_LAMP*, OPENGOTHIC_VSM_STATS) take the study shader whatever this says.
   {
-    const char* env = std::getenv("OPENGOTHIC_VSM_LAMP_SOFT");
-    settings.vsmLampSoft = env!=nullptr ? std::string_view(env)!="0" : ::Settings::getI("INTERNAL","vsmLampSoft")!=0;
+#if defined(__APPLE__)
+    constexpr bool appleDefault = true;
+    VsmLampShadow::Mode iniMode = VsmLampShadow::Mode::Stochastic;
+#else
+    constexpr bool appleDefault = false;
+    VsmLampShadow::Mode iniMode = VsmLampShadow::Mode::Pcss;
+#endif
+    const auto iniStr = ::Settings::getS("INTERNAL", "vsmLampSoft");
+    if(!iniStr.empty())
+      VsmLampShadow::parseMode(iniStr, iniMode);
+    const char* src = nullptr;
+    settings.vsmLampSoft = VsmLampShadow::resolveMode(iniMode,
+                                                      std::getenv("OPENGOTHIC_VSM_LAMP_SOFT"),
+                                                      std::getenv("OPENGOTHIC_VSM_LAMP_STOCHASTIC"),
+                                                      appleDefault, &src);
     static int logged = -1;
     if(settings.vsmEnabled && logged!=int(settings.vsmLampSoft)) {
       logged = int(settings.vsmLampSoft);
-      Log::i("vsm: lamp shadows = ", settings.vsmLampSoft ? "soft (pcss)" : "hard (one gather)",
-             env!=nullptr ? " by OPENGOTHIC_VSM_LAMP_SOFT" : " by [INTERNAL] vsmLampSoft");
+      Log::i("vsm: lamp shadows = ", VsmLampShadow::modeName(settings.vsmLampSoft), src);
       }
   }
   settings.zVidBrightness     = ::Settings::getF("VIDEO","zVidBrightness");
@@ -370,8 +381,10 @@ void Renderer::setupSettings() {
   // point-lights
   if(settings.vsmEnabled && settings.vsmLampStudy)
     lights.directLightPso = &shaders.lightsVsmProbe;
-  else if(settings.vsmEnabled && !settings.vsmLampSoft)
+  else if(settings.vsmEnabled && settings.vsmLampSoft==VsmLampShadow::Mode::Hard)
     lights.directLightPso = &shaders.lightsVsmHard;
+  else if(settings.vsmEnabled && settings.vsmLampSoft==VsmLampShadow::Mode::Stochastic)
+    lights.directLightPso = &shaders.lightsVsmStochastic;
   else if(settings.vsmEnabled)
     lights.directLightPso = &shaders.lightsVsm;
   else if(Shaders::options().doRayQuery)
@@ -481,6 +494,16 @@ void Renderer::setupSettings() {
       logged = int(settings.reflectionsHalfRes);
       Log::i("render: reflections half res = ", logged ? "on" : "off",
              fromEnv ? " by OPENGOTHIC_REFL_HALF_RES" : " by [INTERNAL] reflectionsHalfRes");
+      }
+  }
+  {
+    bool fromEnv = false;
+    settings.reflectionsHzb = Reflections::envOrIniHzb(fromEnv);
+    static int logged = -1;
+    if(logged!=int(settings.reflectionsHzb)) {
+      logged = int(settings.reflectionsHzb);
+      Log::i("render: reflections hzb = ", logged ? "on" : "off",
+             fromEnv ? " by OPENGOTHIC_REFL_HZB" : " by [INTERNAL] reflectionsHzb");
       }
   }
 

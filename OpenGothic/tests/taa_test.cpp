@@ -25,6 +25,7 @@
 #include "graphics/forestfield.h"
 #include "graphics/reflections.h"
 #include "graphics/rendergraph.h"
+#include "graphics/vsmlampshadow.h"
 
 #include <Tempest/Matrix4x4>
 
@@ -684,6 +685,69 @@ void reflectionsMath() {
     const float w = Reflections::surfaceReflWeight(r, 1.0f);
     require(w >= 0.0f && w <= 1.0f && w <= prevW + 1e-6f, "surfaceReflWeight monotonic in [0,1]");
     prevW = w;
+    }
+
+  // Stage 3B: 5-mip conservative MIN-depth HZB dimensions & OPENGOTHIC_REFL_HZB precedence.
+  {
+    const auto hz1440 = Reflections::hzbSize(2560u, 1440u);
+    require(hz1440.w==1280u && hz1440.h==720u, "hzbSize(2560,1440) exact 1280x720");
+    const auto hz1080 = Reflections::hzbSize(1920u, 1080u);
+    require(hz1080.w==960u && hz1080.h==544u, "hzbSize(1920,1080) 16-aligned 960x544");
+    const auto hzOdd = Reflections::hzbSize(65u, 33u);
+    require(hzOdd.w==48u && hzOdd.h==32u, "hzbSize(65,33) 16-aligned 48x32");
+    const auto hzTiny = Reflections::hzbSize(1u, 1u);
+    require(hzTiny.w==16u && hzTiny.h==16u, "hzbSize(1,1) floor 16x16");
+    for(uint32_t dim : {1u, 17u, 32u, 33u, 65u, 720u, 1080u, 1440u, 2560u, 3840u}) {
+      const auto hs = Reflections::hzbSize(dim, dim);
+      require((hs.w % 16u)==0u && hs.w >= 16u && (hs.w * 2u) >= dim,
+              "hzbSize always 16-aligned and covers full viewport");
+      }
+    Reflections::setHzbOverride(std::nullopt);
+    require(Reflections::resolveHzb(true, nullptr), "hzb default ini true");
+    require(!Reflections::resolveHzb(false, nullptr), "hzb ini false");
+    require(!Reflections::resolveHzb(true, "0"), "hzb env=0 overrides ini");
+    require(Reflections::resolveHzb(false, "1"), "hzb env=1 overrides ini");
+    require(Reflections::resolveHzb(true, "bogus"), "hzb invalid env falls back to ini");
+    Reflections::setHzbOverride(false);
+    require(!Reflections::resolveHzb(true, "1") && !Reflections::isHzbEnabled(true), "hzb override beats env");
+    Reflections::setHzbOverride(std::nullopt);
+    require((Reflections::FlagUseHzb & Reflections::FlagUseSsr)==0u &&
+            (Reflections::FlagUseHzb & Reflections::FlagHalfResPhaseMask)==0u,
+            "FlagUseHzb bit must not overlap other reflection flags");
+  }
+  }
+
+// Stage 3B: MegaLights-style stochastic soft lamp shadows (vsmlampshadow.h / light.frag)
+void vsmLampShadowMath() {
+  using M = VsmLampShadow::Mode;
+  M m = M::Hard;
+  require(VsmLampShadow::parseMode("0", m) && m==M::Hard, "parse lamp hard 0");
+  require(VsmLampShadow::parseMode("hard", m) && m==M::Hard, "parse lamp hard");
+  require(VsmLampShadow::parseMode("1", m) && m==M::Pcss, "parse lamp pcss 1");
+  require(VsmLampShadow::parseMode("pcss", m) && m==M::Pcss, "parse lamp pcss");
+  require(VsmLampShadow::parseMode("2", m) && m==M::Stochastic, "parse lamp stochastic 2");
+  require(VsmLampShadow::parseMode("stochastic", m) && m==M::Stochastic, "parse lamp stochastic");
+  require(VsmLampShadow::parseMode("megalights", m) && m==M::Stochastic, "parse lamp megalights alias");
+  require(!VsmLampShadow::parseMode("invalid", m), "reject invalid lamp mode");
+
+  // Precedence: OPENGOTHIC_VSM_LAMP_STOCHASTIC > OPENGOTHIC_VSM_LAMP_SOFT > ini
+  require(VsmLampShadow::resolveMode(M::Pcss, nullptr, nullptr, false)==M::Pcss, "desktop default pcss");
+  require(VsmLampShadow::resolveMode(M::Stochastic, nullptr, nullptr, true)==M::Stochastic, "apple default stochastic");
+  require(VsmLampShadow::resolveMode(M::Stochastic, "0", nullptr, true)==M::Hard, "env soft=0 forces hard");
+  require(VsmLampShadow::resolveMode(M::Pcss, "2", nullptr, false)==M::Stochastic, "env soft=2 forces stochastic");
+  require(VsmLampShadow::resolveMode(M::Pcss, "1", "1", false)==M::Stochastic, "env stochastic=1 beats soft=1");
+  require(VsmLampShadow::resolveMode(M::Stochastic, nullptr, "0", true)==M::Hard, "apple kill switch stochastic=0 -> hard");
+  require(VsmLampShadow::resolveMode(M::Stochastic, nullptr, "0", false)==M::Pcss, "desktop kill switch stochastic=0 -> pcss");
+  require(VsmLampShadow::resolveMode(M::Hard, nullptr, "0", false)==M::Hard, "stochastic=0 keeps explicit hard");
+
+  // Stratified outer-annulus blocker probe spans [0.5, 1.0] monotonically across xi in [0, 1].
+  require(std::abs(VsmLampShadow::outerProbeRadius(0.0f) - 0.5f) < 1e-6f, "outer probe min radius 0.5");
+  require(std::abs(VsmLampShadow::outerProbeRadius(1.0f) - 1.0f) < 1e-6f, "outer probe max radius 1.0");
+  float prevR = 0.0f;
+  for(int i=0; i<=32; ++i) {
+    const float r = VsmLampShadow::outerProbeRadius(float(i) / 32.0f);
+    require(r >= 0.5f - 1e-6f && r <= 1.0f + 1e-6f && r >= prevR - 1e-6f, "outer probe monotonic in [0.5, 1.0]");
+    prevR = r;
     }
   }
 
@@ -2489,6 +2553,7 @@ int main() {
     specularAaMath();
     tonemapMath();
     reflectionsMath();
+    vsmLampShadowMath();
     gradingMath();
     dofMath();
     skinSssMath();

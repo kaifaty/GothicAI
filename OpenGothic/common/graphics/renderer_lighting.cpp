@@ -101,12 +101,14 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
     cmd.setBinding(13+i, wview.lights().publishedCookie(i), Sampler::bilinear()); // u is the azimuth: it wraps
   const RenderPipeline* pso = lights.directLightPso;
   if(lights.directLightPso==&shaders.lightsVsm || lights.directLightPso==&shaders.lightsVsmHard ||
-     lights.directLightPso==&shaders.lightsVsmProbe) {
+     lights.directLightPso==&shaders.lightsVsmStochastic || lights.directLightPso==&shaders.lightsVsmProbe) {
     cmd.setBinding(5, vsm.pageTblOmni);
     cmd.setBinding(6, vsm.pageData, Sampler::nearest(ClampMode::ClampToEdge)); // textureGather inside a face block
     if(wetOrm) {
       if(lights.directLightPso==&shaders.lightsVsmHard)
         pso = &shaders.lightsVsmHardWet;
+      else if(lights.directLightPso==&shaders.lightsVsmStochastic)
+        pso = &shaders.lightsVsmStochasticWet;
       else if(lights.directLightPso==&shaders.lightsVsm)
         pso = &shaders.lightsVsmWet;
       }

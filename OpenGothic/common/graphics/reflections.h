@@ -23,6 +23,7 @@ enum class Mode : uint32_t {
 
 enum Flags : uint32_t {
   FlagUseSsr            = 1u << 0,
+  FlagUseHzb            = 1u << 1,
   FlagHalfResPhaseShift = 8u,
   FlagHalfResPhaseMask  = 3u << 8u,
   };
@@ -85,6 +86,47 @@ inline bool isHalfResEnabled(bool settingsValue) {
   return settingsValue;
   }
 
+inline std::optional<bool>& hzbOverride() {
+  static std::optional<bool> ov;
+  return ov;
+  }
+
+inline void setHzbOverride(std::optional<bool> ov) {
+  hzbOverride() = ov;
+  }
+
+inline bool resolveHzb(bool iniEnabled, const char* envValue) {
+  if(const auto& ov = hzbOverride(); ov.has_value())
+    return *ov;
+  bool val = iniEnabled;
+  if(envValue!=nullptr && *envValue!='\0')
+    parseSwitch(envValue, val);
+  return val;
+  }
+
+inline bool envOrIniHzb(bool& fromEnv) {
+  bool iniVal = true;
+  if(::Settings::exists()) {
+    const auto ini = ::Settings::getS("INTERNAL", "reflectionsHzb");
+    if(!ini.empty())
+      parseSwitch(ini, iniVal);
+    }
+  const char* env = std::getenv("OPENGOTHIC_REFL_HZB");
+  bool val = iniVal;
+  if(env!=nullptr && *env!='\0' && parseSwitch(env, val)) {
+    fromEnv = true;
+    return val;
+    }
+  fromEnv = false;
+  return iniVal;
+  }
+
+inline bool isHzbEnabled(bool settingsValue) {
+  if(const auto& ov = hzbOverride(); ov.has_value())
+    return *ov;
+  return settingsValue;
+  }
+
 struct HalfSize {
   uint32_t w = 1;
   uint32_t h = 1;
@@ -92,6 +134,14 @@ struct HalfSize {
 
 inline HalfSize halfResolution(uint32_t w, uint32_t h) {
   return { std::max((w + 1u) / 2u, 1u), std::max((h + 1u) / 2u, 1u) };
+  }
+
+// 16-aligned half-res dimensions for the 5-mip (mips 0..4 = 2x2..32x32) conservative MIN-depth HZB.
+// Guarantees every mip level 0..4 divides evenly by 2 and 2*hzb >= full viewport.
+inline HalfSize hzbSize(uint32_t w, uint32_t h) {
+  const uint32_t hw = std::max(16u, ((w + 31u) / 32u) * 16u);
+  const uint32_t hh = std::max(16u, ((h + 31u) / 32u) * 16u);
+  return { hw, hh };
   }
 
 inline void phaseOffset(uint32_t phase, uint32_t& ox, uint32_t& oy) {

@@ -1,0 +1,26 @@
+#version 450
+
+// Build mip 4 (32x32 full-res pixel blocks) of the MIN-depth HZB pyramid from mip 3 (16x16 blocks).
+// Runs in a separate dispatch after hiz_min.comp so cross-workgroup reads are globally coherent on Metal & Vulkan.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0, r32f) uniform readonly  image2D srcMip;
+layout(binding = 1, r32f) uniform writeonly image2D dstMip;
+
+void main() {
+  const ivec2 dstSz = imageSize(dstMip);
+  const ivec2 uv    = ivec2(gl_GlobalInvocationID.xy);
+  if(uv.x >= dstSz.x || uv.y >= dstSz.y)
+    return;
+
+  const ivec2 srcSz = imageSize(srcMip);
+  const ivec2 p0    = uv * 2;
+  const ivec2 p1    = min(p0 + ivec2(1), srcSz - ivec2(1));
+
+  const float z00   = imageLoad(srcMip, ivec2(p0.x, p0.y)).r;
+  const float z10   = imageLoad(srcMip, ivec2(p1.x, p0.y)).r;
+  const float z01   = imageLoad(srcMip, ivec2(p0.x, p1.y)).r;
+  const float z11   = imageLoad(srcMip, ivec2(p1.x, p1.y)).r;
+  imageStore(dstMip, uv, vec4(min(min(z00, z10), min(z01, z11))));
+  }

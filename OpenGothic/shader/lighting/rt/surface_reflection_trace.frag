@@ -1,9 +1,12 @@
 #version 460
-#extension GL_ARB_separate_shader_objects : enable
-#extension GL_GOOGLE_include_directive    : enable
-#extension GL_EXT_control_flow_attributes : enable
+#extension GL_ARB_separate_shader_objects       : enable
+#extension GL_GOOGLE_include_directive          : enable
+#extension GL_EXT_control_flow_attributes       : enable
+#extension GL_EXT_samplerless_texture_functions : enable
 
+#if defined(RAY_QUERY)
 #include "lighting/rt/rt_common.glsl"
+#endif
 #include "lighting/tonemapping.glsl"
 #if defined(GI_PROBES)
 #include "lighting/rt/probe_common.glsl"
@@ -13,26 +16,26 @@
 #include "common.glsl"
 #include "lighting/material_brdf.glsl"
 
-// Pass 1 of pre-TAA PBR surface reflections (step 2b):
-// Traces 1 GGX VNDF ray per reflective PBR pixel (roughness <= 0.72, excluding water/hair/eye/foliage/crown).
+// Pass 1 of pre-TAA PBR surface reflections (step 2b + Stage 3B HZB-SSR):
+// Traces 1 GGX VNDF ray per reflective PBR pixel (roughness <= 0.45, excluding water/hair/eye/foliage/crown).
 // Outputs vec4(radiancePostExp.rgb, rayT_cm), where rayT == 0 marks non-reflective pixels.
 layout(location = 0) out vec4 outColor;
 
 layout(push_constant, std140) uniform Push {
-  uint flags; // bit 0: attempt short-range SSR before RT fallback
+  uint flags; // bit 0: use SSR before RT fallback, bit 1: HZB-accelerated SSR, bits 8..9: half-res 2x2 phase
   } push;
 
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
 
-layout(binding = 1) uniform sampler2D  sceneColor;  // sceneOpaque (for optional Hybrid SSR)
+layout(binding = 1) uniform sampler2D  sceneColor;  // sceneOpaque (for Hybrid/SSR)
 layout(binding = 2) uniform sampler2D  gbufDiffuse; // shared with surface_reflection.mesh
 layout(binding = 3) uniform sampler2D  gbufOrm;     // shared with surface_reflection.mesh
 layout(binding = 4) uniform usampler2D gbufNormal;
 layout(binding = 5) uniform sampler2D  zbuffer;
 
-// Bindings 6..11 belong to rt_common.glsl.
+// Bindings 6..11 belong to rt_common.glsl when RAY_QUERY is enabled.
 layout(binding = 12) uniform sampler2D skyLUT;
 layout(binding = 13) uniform texture2D irradiance;
 #if defined(GI_PROBES)
@@ -42,10 +45,13 @@ layout(binding = 16, std430) readonly buffer Pbo  { ProbesHeader probeHeader; Pr
 layout(binding = 17) uniform sampler2D            probesLighting;
 #endif
 layout(binding = 18) uniform sampler2D sceneDepth;
+layout(binding = 19) uniform sampler2D ssrHzb;
 
+#include "lighting/hzb_ssr.glsl"
 #include "lighting/rt/rt_reflection.glsl"
 
 const uint FlagUseSsr            = 1u << 0;
+const uint FlagUseHzb            = 1u << 1;
 const uint FlagHalfResPhaseShift = 8u;
 const uint FlagHalfResPhaseMask  = 3u << 8u;
 
@@ -121,8 +127,34 @@ float ssrEdgeFade(vec2 uv) {
   return smoothstep(0.0, 0.08, e.x) * smoothstep(0.0, 0.08, e.y);
   }
 
-vec4 ssrShortTrace(vec3 origNdc, vec3 start, vec3 refl, out float hitDistOut) {
+vec4 ssrShortTrace(vec3 origNdc, vec3 start, vec3 refl, float jitter01, out float hitDistOut) {
   hitDistOut = SkyRayT;
+  if((push.flags & FlagUseHzb) != 0u) {
+    const float maxDist =
+#if defined(RAY_QUERY)
+        1500.0; // 15 m HZB screen-space hit before RT fallback in Hybrid mode
+#else
+        2800.0; // 28 m HZB screen-space trace in SSR-only mode (Metal / non-RT)
+#endif
+    const int steps =
+#if defined(RAY_QUERY)
+        28;
+#else
+        40;
+#endif
+    vec2  hUv   = vec2(0.0);
+    float hZ    = 1.0;
+    float hFade = 0.0;
+    if(hzbSsrTrace(sceneDepth, ssrHzb, start, refl, maxDist, steps, 28.0, 0.03, jitter01, hUv, hZ, hFade)) {
+      const vec4 hp4 = scene.viewProjectInv * vec4(hUv * 2.0 - vec2(1.0), hZ, 1.0);
+      if(hp4.w > 0.001) {
+        hitDistOut = max(length(hp4.xyz / hp4.w - start), 1.0);
+        return vec4(textureLod(sceneColor, hUv, 0).rgb, hFade);
+        }
+      }
+    return vec4(0.0);
+    }
+
   const int   Steps   = 20;
   const float MaxDist = 1200.0; // 12 m short-range screen-space hit (catches hero/NPCs in Hybrid mode)
   const vec4  dest4   = scene.viewProject * vec4(start + refl * MaxDist, 1.0);
@@ -161,6 +193,22 @@ vec4 ssrShortTrace(vec3 origNdc, vec3 start, vec3 refl, out float hitDistOut) {
     }
   return vec4(0.0);
   }
+
+#if !defined(RAY_QUERY)
+vec3 ssrSkyIrradiance(vec3 n) {
+  ivec3 d;
+  d.x = n.x >= 0.0 ? 1 : 0;
+  d.y = n.y >= 0.0 ? 1 : 0;
+  d.z = n.z >= 0.0 ? 1 : 0;
+
+  n = n * n;
+  vec3 diff = vec3(0.0);
+  diff += n.x * texelFetch(irradiance, ivec2(0 + d.x, 0), 0).rgb;
+  diff += n.y * texelFetch(irradiance, ivec2(2 + d.y, 0), 0).rgb;
+  diff += n.z * texelFetch(irradiance, ivec2(4 + d.z, 0), 0).rgb;
+  return diff;
+  }
+#endif
 
 vec3 unprojectPx(ivec2 px, float d) {
   const vec2 uv  = (vec2(px) + vec2(0.5)) * scene.screenResInv;
@@ -276,6 +324,7 @@ void main() {
 
   const vec3 sky  = textureSkyLUT(skyLUT, vec3(0, RPlanet, 0), refl, scene.sunDir) * scene.GSunIntensity * scene.exposure;
 
+#if defined(RAY_QUERY)
   const float pixelAngle = 2.0 * scene.screenResInv.y / max(abs(scene.project[1][1]), 0.1);
   const float lobeSpread = 0.5 * orm.g * orm.g;
   const float originBias = clamp(camDist * 0.0025, 2.0, 8.0);
@@ -284,7 +333,7 @@ void main() {
   vec4 resColor;
   if((push.flags & FlagUseSsr) != 0u) {
     float ssrDist = SkyRayT;
-    const vec4 ssr = ssrShortTrace(vec3(ndc, depth), start, refl, ssrDist);
+    const vec4 ssr = ssrShortTrace(vec3(ndc, depth), start, refl, xi.x, ssrDist);
     if(ssr.a >= 0.99) {
       resColor = vec4(ssr.rgb, ssrDist);
       } else {
@@ -294,6 +343,17 @@ void main() {
     } else {
     resColor = rtTraceReflection(start, geomN, refl, sky, camDist, pixelAngle, lobeSpread, originBias, 2.0, cullMask);
     }
+#else
+  // SSR-only path (Metal / non-RT): HZB-accelerated screen-space trace with sky/irradiance fallback
+  // matching ambient_light.frag's roughness-blended specular environment.
+  const vec3 skyIrr      = ssrSkyIrradiance(refl) * scene.exposure;
+  const vec3 fallbackSky = mix(sky, skyIrr, orm.g * orm.g);
+  float ssrDist = SkyRayT;
+  const vec4 ssr = ssrShortTrace(vec3(ndc, depth), start, refl, xi.x, ssrDist);
+  vec4 resColor = (ssr.a > 0.0)
+      ? vec4(mix(fallbackSky, ssr.rgb, ssr.a), mix(SkyRayT, ssrDist, ssr.a))
+      : vec4(fallbackSky, SkyRayT);
+#endif
 
   // Gentle firefly cap (24x post-exposure white) preserves bright sun/torch glints while stopping 1-spp spikes.
   const float luma = dot(resColor.rgb, vec3(0.2126, 0.7152, 0.0722));

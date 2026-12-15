@@ -31,6 +31,7 @@
 #include "rendergraph.h"
 #include "visbuffer.h"
 #include "vsmcache.h"
+#include "vsmlampshadow.h"
 #include "giambienthalfres.h"
 #include "giopt.h"
 
@@ -207,6 +208,7 @@ class Renderer final {
     void drawHiZ          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& view);
     void buildHiZ         (Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageImage* history = nullptr,
                            bool isHistoryFormat = true);
+    void buildSsrHzb      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawVsm          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& view);
     void logVsmStats      (const WorldView& view);
     void logVsmFrame      (uint8_t fId);
@@ -391,6 +393,7 @@ class Renderer final {
       bool           riverFlowEnabled        = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
       bool           reflectionsHalfRes    = true;  // [INTERNAL] reflectionsHalfRes=0|1, OPENGOTHIC_REFL_HALF_RES wins
+      bool           reflectionsHzb        = true;  // [INTERNAL] reflectionsHzb=0|1, OPENGOTHIC_REFL_HZB wins
       bool           vsmEmptySkip          = true;  // [INTERNAL] vsmEmptySkip=0|1, OPENGOTHIC_VSM_EMPTY_SKIP wins
       bool           globalsBatch          = true;  // [INTERNAL] globalsBatch=0|1, OPENGOTHIC_GLOBALS_BATCH wins
       bool           globalsProfileMarkers = false; // [INTERNAL] globalsProfileMarkers=0|1, OPENGOTHIC_GLOBALS_PROFILE_MARKERS wins
@@ -416,9 +419,9 @@ class Renderer final {
       bool           vsmLampStudy       = false; // any OPENGOTHIC_VSM_LAMP*: the study shader light_vsm_probe
       float          vsmLampNearCm      = 30;    // [INTERNAL] vsmLampNearCm: a lamp's fixture this close casts no shadow
       float          lampNearKnee       = 30;    // OPENGOTHIC_LAMP_KNEE: the light near a lamp never passes this, 0 off
-      // [INTERNAL] vsmLampSoft (0 on Metal, 1 elsewhere), OPENGOTHIC_VSM_LAMP_SOFT=0|1 wins: the lamps' PCSS;
-      // false: one gather per lamp and pixel (light_vsm_hard)
-      bool           vsmLampSoft        = true;
+      // [INTERNAL] vsmLampSoft (0 hard, 1 soft PCSS, 2 stochastic MegaLights; 2 on Metal, 1 elsewhere),
+      // OPENGOTHIC_VSM_LAMP_SOFT=0|1|2 and OPENGOTHIC_VSM_LAMP_STOCHASTIC=0|1 win
+      VsmLampShadow::Mode vsmLampSoft   = VsmLampShadow::Mode::Pcss;
       // [INTERNAL] vsmLampSides, OPENGOTHIC_VSM_LAMP_SIDES wins: the sides a lamp's cube face keeps (1 the far side,
       // 2 both sides of the world mesh, 3 of objects too, the default; main.vert, meshShader)
       uint32_t       vsmLampSides       = 3;
@@ -581,6 +584,8 @@ class Renderer final {
 
     struct {
       Tempest::StorageImage     hiZ;
+      Tempest::StorageImage     ssrMin;
+      bool                      ssrMinBuiltThisFrame = false;
       } hiz;
     VisBuffer                   visBuffer;
 

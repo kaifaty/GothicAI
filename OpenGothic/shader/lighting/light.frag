@@ -388,10 +388,70 @@ float omniShadow(const vec3 P, const vec3 n, const float R, const float S, const
   const vec3     u        = P/dist;
   float ratio = 0, count = 0;
 #if defined(VSM_LAMP_HARD)
-  // hard lamp shadows ([INTERNAL] vsmLampSoft=0, the default on Metal): every pixel as 'faint', one gather of the
+  // hard lamp shadows ([INTERNAL] vsmLampSoft=0): every pixel as 'faint', one gather of the
   // home face with its bilinear weight, no penumbra from the flame's size
   // (reports/render-features/2026-11-05-vsm-mac-hard/README.md)
   return omniGatherFace(u, hf, R, atlasInv, ratio, count);
+#elif defined(VSM_LAMP_STOCHASTIC)
+  // MegaLights-style stochastic soft lamp shadows ([INTERNAL] vsmLampSoft=2 / OPENGOTHIC_VSM_LAMP_STOCHASTIC=1):
+  // 1 centre contact gather + 1 stratified outer-annulus blocker probe (2 gathers total on ~85% of pixels),
+  // followed by 2 temporally-rotated Vogel-disc penumbra gathers under TAA (4 gathers total on penumbra pixels)
+  // or 4-tap narrow PCF when TAA is off.
+  if(faint)
+    return omniGatherFace(u, hf, R, atlasInv, ratio, count);
+
+  const vec3  a          = abs(u.y)<0.99 ? vec3(0,1,0) : vec3(1,0,0);
+  const vec3  T          = normalize(cross(a, u));
+  const vec3  B          = cross(u, T);
+  const float texel      = 2.0/hf.sz;
+  const vec2  fc         = abs(hf.Pf.xy/hf.Pf.z);
+  const float fcMax      = max(fc.x, fc.y);
+  const float fcEdge     = 1.0 - 2.0/hf.sz;
+
+  const uint  tFrame     = scene.taaActive!=0u ? (scene.taaFrame & 63u) : 0u;
+  const vec2  px         = gl_FragCoord.xy + 5.588238*float(tFrame);
+  const float ign        = fract(52.9829189*fract(dot(px, vec2(0.06711056, 0.00583715))));
+  const float xi         = scene.taaActive!=0u
+                             ? fract(52.9829189*fract(dot(px, vec2(0.00583715, 0.06711056))))
+                             : 0.5;
+  const float rot        = ign*2.0*M_PI;
+  const mat2  rm         = mat2(cos(rot), sin(rot), -sin(rot), cos(rot));
+
+  const float searchR    = clamp(2.0*S/dist, 1.5*texel, OmniMaxRadius*texel);
+  const bool  searchHome = fcMax + 2.5*searchR < fcEdge;
+
+  // Tap 1: point's own texels (prevents thin-blocker stipple and anchors contact shadows).
+  omniGatherFace(u, hf, R, atlasInv, ratio, count);
+  // Tap 2: stratified outer-annulus blocker probe [0.5, 1.0]*searchR.
+  const float outerR = sqrt(0.25 + 0.75*xi)*searchR;
+  const vec2  outerO = vec2(cos(rot), sin(rot))*outerR;
+  omniGather(u + outerO.x*T + outerO.y*B, hf, searchHome, P, n, R, atlasInv, ratio, count);
+
+  if(count==0.0)
+    return 1.0;
+  if(count>=8.0)
+    return 0.0;
+
+  const float d1d2       = max(ratio/count, 0.02);
+  const float filterR    = clamp(0.5*S/dist*(1.0/d1d2 - 1.0), texel, OmniMaxRadius*texel);
+  const bool  filterHome = fcMax + 2.5*filterR < fcEdge;
+
+  float lit = 0.0;
+  if(scene.taaActive!=0u) {
+    // 2 temporally-rotated Vogel-disc gathers (exact r^2/2 second moment match to full PCSS over TAA frames).
+    [[unroll]]
+    for(int i=0; i<2; ++i) {
+      const vec2 o = (rm*omniVogelR(i, 2, xi))*filterR;
+      lit += omniGather(u + o.x*T + o.y*B, hf, filterHome, P, n, R, atlasInv, ratio, count);
+      }
+    return lit*0.5;
+    }
+  [[unroll]]
+  for(int i=0; i<omniNarrow.length(); ++i) {
+    const vec2 o = (rm*omniNarrow[i])*filterR;
+    lit += omniGather(u + o.x*T + o.y*B, hf, filterHome, P, n, R, atlasInv, ratio, count);
+    }
+  return lit/float(omniNarrow.length());
 #else
 #if defined(VSM_LAMP_PROBE)
   if(faint || push.probeMode==1)

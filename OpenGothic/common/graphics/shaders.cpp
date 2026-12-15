@@ -266,6 +266,10 @@ void Shaders::compileShaders() noexcept {
   waterReflectionTaa   = reflectionShader("water_reflection_taa.frag.sprv",   opts.doMeshShading, false);
   waterReflectionDown  = postEffect("water_reflection_down");
   waterReflectionApply = reflectionShader("water_reflection_apply.frag.sprv", opts.doMeshShading, true);
+  surfaceReflectionSSR     = reflectionShader("surface_reflection_ssr.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+  surfaceReflectionSSRHalf = reflectionShader("surface_reflection_ssr_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
+  surfaceReflectionTaa     = reflectionShader("surface_reflection_taa.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+  surfaceReflectionApply   = reflectionShader("surface_reflection_apply.frag.sprv",    opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
   if(opts.doRayQuery) {
     waterReflectionRTNoGi     = reflectionShader("water_reflection_rt_nogi.frag.sprv",      opts.doMeshShading, false);
     waterReflectionRTNoGiHalf = reflectionShader("water_reflection_rt_nogi_half.frag.sprv", opts.doMeshShading, false, "water_reflection_half.mesh.sprv");
@@ -275,8 +279,6 @@ void Shaders::compileShaders() noexcept {
       }
     surfaceReflectionRTNoGi     = reflectionShader("surface_reflection_rt_nogi.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
     surfaceReflectionRTNoGiHalf = reflectionShader("surface_reflection_rt_nogi_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
-    surfaceReflectionTaa    = reflectionShader("surface_reflection_taa.frag.sprv",     opts.doMeshShading, false, "surface_reflection.mesh.sprv");
-    surfaceReflectionApply  = reflectionShader("surface_reflection_apply.frag.sprv",   opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
     if(isGi1Supported()) {
       surfaceReflectionRT     = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
       surfaceReflectionRTHalf = reflectionShader("surface_reflection_rt_half.frag.sprv", opts.doMeshShading, false, "surface_reflection_half.mesh.sprv");
@@ -329,6 +331,9 @@ void Shaders::compileShaders() noexcept {
     sh      = GothicShader::get(string_frm("light_vsm_hard", materialMaps, ".frag.sprv"));
     fsLight = device.shader(sh.data,sh.len);
     lightsVsmHard = device.pipeline(Triangles, state, vsLight, fsLight);
+    sh      = GothicShader::get(string_frm("light_vsm_stochastic", materialMaps, ".frag.sprv"));
+    fsLight = device.shader(sh.data,sh.len);
+    lightsVsmStochastic = device.pipeline(Triangles, state, vsLight, fsLight);
     sh      = GothicShader::get(string_frm("light_vsm_probe", materialMaps, ".frag.sprv"));
     fsLight = device.shader(sh.data,sh.len);
     lightsVsmProbe = device.pipeline(Triangles, state, vsLight, fsLight);
@@ -349,6 +354,9 @@ void Shaders::compileShaders() noexcept {
       sh            = GothicShader::get("light_vsm_hard_orm.frag.sprv");
       fsLight       = device.shader(sh.data,sh.len);
       lightsVsmHardWet = device.pipeline(Triangles, state, vsLight, fsLight);
+      sh            = GothicShader::get("light_vsm_stochastic_orm.frag.sprv");
+      fsLight       = device.shader(sh.data,sh.len);
+      lightsVsmStochasticWet = device.pipeline(Triangles, state, vsLight, fsLight);
       }
     }
 
@@ -444,8 +452,10 @@ void Shaders::compileShaders() noexcept {
     cmaa2DeferredColorApply2x2 = device.pipeline(Tempest::Points,RenderState(),vs,fs);
   }
 
-  hiZPot  = computeShader("hiz_pot.comp.sprv");
-  hiZMip  = computeShader("hiz_mip.comp.sprv");
+  hiZPot      = computeShader("hiz_pot.comp.sprv");
+  hiZMip      = computeShader("hiz_mip.comp.sprv");
+  ssrHzbBuild = computeShader("hiz_min.comp.sprv");
+  ssrHzbMip4  = computeShader("hiz_min_mip.comp.sprv");
 
   if(opts.doRayQuery) {
     rtDbg       = postEffect("triangle_uv", "rt_dbg", RenderState::ZTestMode::NoEqual);

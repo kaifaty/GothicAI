@@ -474,6 +474,8 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     }
 
   hiz.hiZ       = device.image2d(TextureFormat::R16,  hw, hh, true);
+  hiz.ssrMin    = StorageImage();
+  hiz.ssrMinBuiltThisFrame = false;
 
   sceneOpaque   = device.attachment(hdrFmt,w,h);
   sceneDepth    = device.attachment(TextureFormat::R32F,       w,h);
@@ -764,12 +766,16 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     const bool hasOrm        = hasActiveOrm();
     const auto reflMode      = Reflections::resolveMode(requestedRefl, hasRt, settings.zEnvMappingEnabled);
     const bool probeSpecular = (reflMode!=Reflections::Mode::Sky) && settings.giMethod==GiMethod::Probes && hasOrm;
-    const bool surfaceReflOn = (reflMode==Reflections::Mode::Rt || reflMode==Reflections::Mode::Hybrid) &&
-                               hasRt && hasOrm && !captureLandscapeDepth;
+    const bool surfaceReflRt = (reflMode==Reflections::Mode::Rt || reflMode==Reflections::Mode::Hybrid) && hasRt;
+    const bool surfaceReflSsr = (reflMode==Reflections::Mode::Ssr) &&
+                                Reflections::isHzbEnabled(settings.reflectionsHzb) &&
+                                !shaders.surfaceReflectionSSR.isEmpty();
+    const bool surfaceReflOn = (surfaceReflRt || surfaceReflSsr) && hasOrm && !captureLandscapeDepth;
     wview.setReflectionsFlags(probeSpecular, surfaceReflOn);
     surfaceRefl.activeThisFrame = surfaceReflOn;
     if(!surfaceReflOn)
       surfaceRefl.valid = false;
+    hiz.ssrMinBuiltThisFrame = false;
     }
 
   // Human skin subsurface scattering (Separable SSS + skin BRDF wrap & dual-lobe sebum specular).
@@ -1435,6 +1441,32 @@ void Renderer::buildHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::
     cmd.setPushData(push);
     cmd.dispatch(1, 1);
     }
+  }
+
+void Renderer::buildSsrHzb(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
+  if(hiz.ssrMinBuiltThisFrame || sceneDepth.isEmpty() ||
+     shaders.ssrHzbBuild.isEmpty() || shaders.ssrHzbMip4.isEmpty())
+    return;
+  const auto hs = Reflections::hzbSize(uint32_t(sceneDepth.w()), uint32_t(sceneDepth.h()));
+  if(hiz.ssrMin.isEmpty() || uint32_t(hiz.ssrMin.w())!=hs.w || uint32_t(hiz.ssrMin.h())!=hs.h)
+    hiz.ssrMin = Resources::device().image2d(TextureFormat::R32F, hs.w, hs.h, true);
+
+  cmd.setDebugMarker("SSR-HZB-min");
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
+  for(uint32_t m=0; m<4u; ++m)
+    cmd.setBinding(1 + m, hiz.ssrMin, Sampler::nearest(), m);
+  cmd.setPipeline(shaders.ssrHzbBuild);
+  cmd.dispatch(size_t(hs.w / 8u), size_t(hs.h / 8u));
+
+  const uint32_t mip4W = hs.w >> 4u;
+  const uint32_t mip4H = hs.h >> 4u;
+  cmd.setBinding(0, hiz.ssrMin, Sampler::nearest(), 3u);
+  cmd.setBinding(1, hiz.ssrMin, Sampler::nearest(), 4u);
+  cmd.setPipeline(shaders.ssrHzbMip4);
+  cmd.dispatch(size_t((mip4W + 7u) / 8u), size_t((mip4H + 7u) / 8u));
+
+  hiz.ssrMinBuiltThisFrame = true;
   }
 
 void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& view,

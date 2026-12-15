@@ -47,13 +47,14 @@ class Shaders {
     static bool isHiZHistorySupported();
 
     Tempest::RenderPipeline  lights, lightsRq, lightsVsm;
-    Tempest::RenderPipeline  lightsVsmHard;  // [INTERNAL] vsmLampSoft=0: lamp shadows in one gather, no PCSS
-    Tempest::RenderPipeline  lightsVsmProbe; // OPENGOTHIC_VSM_LAMP and OPENGOTHIC_VSM_STATS: lamp filter study
+    Tempest::RenderPipeline  lightsVsmHard;       // [INTERNAL] vsmLampSoft=0: lamp shadows in one gather, no PCSS
+    Tempest::RenderPipeline  lightsVsmStochastic; // [INTERNAL] vsmLampSoft=2 / OPENGOTHIC_VSM_LAMP_STOCHASTIC=1: MegaLights 2-4 gather soft
+    Tempest::RenderPipeline  lightsVsmProbe;      // OPENGOTHIC_VSM_LAMP and OPENGOTHIC_VSM_STATS: lamp filter study
     Tempest::RenderPipeline  directLight,  directLightSh, directLightRq;
     Tempest::RenderPipeline  ambientLight, ambientLightSsao, ambientLightSurf;
     // ORM-enabled lighting pipelines used when rain wetness creates a transient wet.orm on vanilla/HD textures (!doMaterialMaps).
     Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
-    Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet;
+    Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet, lightsVsmStochasticWet;
     Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
     Tempest::ComputePipeline probeAmbientHalf, probeAmbientHalfWet;
     Tempest::RenderPipeline  probeAmbientApply, probeAmbientApplyWet;
@@ -119,6 +120,7 @@ class Shaders {
     Tempest::RenderPipeline  waterReflectionHalf, waterReflectionSSRHalf;
     Tempest::RenderPipeline  waterReflectionRTHalf, waterReflectionRTNoGiHalf;
     Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;
+    Tempest::RenderPipeline  surfaceReflectionSSR, surfaceReflectionSSRHalf;
     Tempest::RenderPipeline  surfaceReflectionRT, surfaceReflectionRTNoGi;
     Tempest::RenderPipeline  surfaceReflectionRTHalf, surfaceReflectionRTNoGiHalf;
     Tempest::RenderPipeline  surfaceReflectionTaa, surfaceReflectionApply;
@@ -144,6 +146,7 @@ class Shaders {
 
     // HiZ
     Tempest::ComputePipeline hiZPot, hiZPotVis, hiZMip;
+    Tempest::ComputePipeline ssrHzbBuild, ssrHzbMip4;
     Tempest::ComputePipeline hizHistoryPot, hizHistoryPotVis, hizHistoryMip, hizHistoryClassify, hizHistoryCompact, hizHistorySample, hizHistoryVerify;
 
     // Cluster

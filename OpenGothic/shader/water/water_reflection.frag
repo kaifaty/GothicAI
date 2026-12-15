@@ -21,9 +21,9 @@
 // jitter across TAA frames. Outputs vec4(rawRadiance.rgb, rayT_cm), where rayT==0 marks non-water pixels.
 layout(location = 0) out vec4 outColor;
 
-#if defined(RAY_QUERY) || defined(HALF_RES)
+#if defined(RAY_QUERY) || defined(HALF_RES) || defined(SSR)
 layout(push_constant, std140) uniform Push {
-  uint flags; // bit 0: use SSR before RT fallback, bits 8..9: half-res 2x2 phase
+  uint flags; // bit 0: use SSR before RT fallback, bit 1: HZB-accelerated SSR, bits 8..9: half-res 2x2 phase
   } push;
 #endif
 
@@ -50,9 +50,15 @@ layout(binding = 16, std430) readonly buffer Pbo  { ProbesHeader probeHeader; Pr
 layout(binding = 17) uniform sampler2D            probesLighting;
 #endif
 
+#if defined(SSR)
+layout(binding = 19) uniform sampler2D ssrHzb;
+#include "lighting/hzb_ssr.glsl"
+#endif
+
 #include "lighting/rt/rt_reflection.glsl"
 
 const uint FlagUseSsr            = 1u << 0;
+const uint FlagUseHzb            = 1u << 1;
 const uint FlagHalfResPhaseShift = 8u;
 const uint FlagHalfResPhaseMask  = 3u << 8u;
 
@@ -92,6 +98,37 @@ vec4 ssrTrace(vec3 orig, vec3 start, vec3 refl, out float hitDistOut, out int oc
 
   hitDistOut  = SkyRayT;
   occludedOut = 0;
+
+#if defined(SSR)
+  if((push.flags & FlagUseHzb) != 0u) {
+    const float maxDist =
+#if defined(RAY_QUERY)
+        MaxSsrDist;
+#else
+        40000.0;
+#endif
+    const float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(scene.taaFrame & 63u),
+                                                      vec2(0.06711056, 0.00583715))));
+    vec2  hUv   = vec2(0.0);
+    float hZ    = 1.0;
+    float hFade = 0.0;
+    // Hierarchical Z-buffer (min-depth 5-mip pyramid) traversal: skips 32x32 empty sky/air cells in 1 step.
+    if(hzbSsrTrace(zbuffer, ssrHzb, start, refl, maxDist, 48, 35.0, 0.035, jitter, hUv, hZ, hFade)) {
+      const vec3 hitNdc = vec3(hUv * 2.0 - vec2(1.0), hZ);
+      const vec4 hitW4  = scene.viewProjectInv * vec4(hitNdc, 1.0);
+      if(hitW4.w > 0.001) {
+        hitDistOut = max(length(hitW4.xyz / hitW4.w - start), 1.0);
+        float weight = hFade;
+#if defined(RAY_QUERY)
+        weight *= 1.0 - smoothstep(2500.0, MaxSsrDist, hitDistOut);
+#endif
+        if(weight > 0.001)
+          return vec4(textureLod(sceneColor, hUv, 0).rgb, weight);
+        }
+      }
+    return vec4(0.0);
+    }
+#endif
 
   float rayLen = intersectFrustum(start, refl);
   if(rayLen<=0.0)

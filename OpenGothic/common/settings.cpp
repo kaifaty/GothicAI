@@ -201,6 +201,7 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "tonemap", "agx"); // graphics/tonemapping.h: agx|aces|agx-base|neutral
   defaults->set("INTERNAL",     "reflections", "auto"); // graphics/reflections.h: auto|rt|hybrid|ssr|sky
   defaults->set("INTERNAL",     "reflectionsHalfRes", 1); // graphics/reflections.h: 2x2 rotating phase half-res reflection trace
+  defaults->set("INTERNAL",     "reflectionsHzb", 1); // graphics/reflections.h: 5-mip min-depth HZB hierarchical SSR traversal
   defaults->set("INTERNAL",     "vsmEmptySkip", 1); // graphics/vsmcache.h: GPU-skip empty VSM-static-dirty dispatches
   defaults->set("INTERNAL",     "globalsBatch", 1); // graphics/globalsopt.h: batched 5-view UBO copy + GPU visClear + shared staging
   defaults->set("INTERNAL",     "globalsProfileMarkers", 0); // graphics/globalsopt.h: split Update globals sub-markers
@@ -209,10 +210,10 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "volumetricClouds", 1); // graphics/volumetricclouds.h: 3D clouds, ground shadows & storm sky
   // [INTERNAL] rayTracing=0|1 has no default on purpose: without the key the device rule decides
   // (graphics/raytracingrule.h, Shaders::setupOptions); -rt and OPENGOTHIC_RT are stronger
-  // VSM lamp shadows: the soft PCSS, or 0 hard in one gather (Renderer::setupSettings); hard on Metal, where the PCSS
-  // costs ~11 ms GPU indoors on an M1 Pro
+  // VSM lamp shadows: 0 hard (one gather), 1 soft PCSS, 2 stochastic MegaLights (2-4 gathers under TAA).
+  // Stochastic on Metal (soft penumbrae without the ~11 ms PCSS cost on M1 Pro), PCSS elsewhere.
 #if defined(__APPLE__)
-  defaults->set("INTERNAL",     "vsmLampSoft", 0);
+  defaults->set("INTERNAL",     "vsmLampSoft", 2);
   defaults->set("INTERNAL",     "lampContact", 0); // graphics/lampcontact.h
   defaults->set("INTERNAL",     "grassContact", 0); // graphics/grasscontact.h
 #else

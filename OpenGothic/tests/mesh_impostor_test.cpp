@@ -5011,6 +5011,7 @@ void runGpuTest(const Fixture& fx) {
                 enc.setBinding(12, skyTex,        bilinearClamp);
                 enc.setBinding(13, irrTex);
                 enc.setBinding(18, gDepthSurfTex, nearestClamp);
+                enc.setBinding(19, gDepthSurfTex, nearestClamp);
                 enc.setPipeline(*(halfOn ? pHalf : pFull));
                 if(Shaders::options().doMeshShading)
                   enc.dispatchMeshThreads(rawSz);
@@ -5092,6 +5093,144 @@ void runGpuTest(const Fixture& fx) {
           require(sMae <= 0.5 / 255.0,
                   "Stage 6.4a half-res PBR surface reflections must converge within 0.5/255 MAE of full-res");
           }
+
+        // Stage 3B GPU contract: 5-mip conservative MIN-depth HZB + HZB-SSR water/surface pipelines + stochastic lamp PSO.
+        {
+          require(!shaders64.ssrHzbBuild.isEmpty() && !shaders64.ssrHzbMip4.isEmpty() &&
+                  !shaders64.surfaceReflectionSSR.isEmpty() && !shaders64.surfaceReflectionSSRHalf.isEmpty() &&
+                  !shaders64.surfaceReflectionTaa.isEmpty() && !shaders64.surfaceReflectionApply.isEmpty(),
+                  "Stage 3B HZB-SSR compute and surface SSR pipelines must compile cleanly");
+          if(Shaders::isVsmSupported()) {
+            require(!shaders64.lightsVsmStochastic.isEmpty(),
+                    "Stage 3B MegaLights stochastic VSM lamp pipeline must compile cleanly");
+            }
+
+          // Build 5-mip min-depth HZB from an odd 65x33 depth texture with one near occluder (z=0.25 at (47, 19)).
+          Tempest::Pixmap hzbSrcPm(W, H, Tempest::TextureFormat::R32F);
+          auto* hzbSrcPx = static_cast<float*>(hzbSrcPm.data());
+          for(uint32_t i = 0u; i < W * H; ++i)
+            hzbSrcPx[i] = 0.85f;
+          const uint32_t occX = 47u, occY = 19u;
+          hzbSrcPx[occY * W + occX] = 0.25f;
+          const auto hzbSrcTex = device.texture(hzbSrcPm, false);
+
+          const auto hzbSz = Reflections::hzbSize(W, H); // 48x32 for 65x33
+          auto hzbImg = device.image2d(Tempest::TextureFormat::R32F, hzbSz.w, hzbSz.h, true);
+          {
+            auto cmd = device.commandBuffer();
+            {
+              auto enc = cmd.startEncoding(device);
+              enc.setFramebuffer({});
+              enc.setBinding(0, hzbSrcTex, nearestClamp);
+              for(uint32_t m = 0u; m < 4u; ++m)
+                enc.setBinding(1u + m, hzbImg, nearestClamp, m);
+              enc.setPipeline(shaders64.ssrHzbBuild);
+              enc.dispatch(size_t(hzbSz.w / 8u), size_t(hzbSz.h / 8u));
+
+              const uint32_t m4W = hzbSz.w >> 4u;
+              const uint32_t m4H = hzbSz.h >> 4u;
+              enc.setBinding(0, hzbImg, nearestClamp, 3u);
+              enc.setBinding(1, hzbImg, nearestClamp, 4u);
+              enc.setPipeline(shaders64.ssrHzbMip4);
+              enc.dispatch(size_t((m4W + 7u) / 8u), size_t((m4H + 7u) / 8u));
+            }
+            device.submit(cmd).wait();
+          }
+
+          for(uint32_t m = 0u; m <= 4u; ++m) {
+            const auto mipPm = device.readPixels(hzbImg, m);
+            const auto* mp   = static_cast<const float*>(mipPm.data());
+            const uint32_t mw = hzbSz.w >> m;
+            const uint32_t ax = occX >> (m + 1u);
+            const uint32_t ay = occY >> (m + 1u);
+            const float occVal = mp[ay * mw + ax];
+            require(std::abs(occVal - 0.25f) < 1e-4f,
+                    "Stage 3B min-depth HZB must propagate near occluder z=0.25 conservatively to all mips 0..4");
+            const float bgVal = mp[0u]; // top-left cell (0,0) has no occluder
+            require(std::abs(bgVal - 0.85f) < 1e-4f,
+                    "Stage 3B min-depth HZB unaffected cells must stay at 0.85");
+            // Right-most padded column (mip0 x >= 33 -> full-res x >= 66 > W=65) must hold 1.0 (far neutral).
+            if(m == 0u) {
+              const float padVal = mp[0u * mw + (mw - 1u)];
+              require(std::abs(padVal - 1.0f) < 1e-4f,
+                      "Stage 3B min-depth HZB padded out-of-bounds texels must be 1.0");
+              }
+            }
+
+          // Execute waterReflectionSSR + surfaceReflectionSSR with FlagUseHzb and verify finite output.
+          auto waterSsrRaw = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+          auto surfSsrRaw  = device.attachment(Tempest::TextureFormat::RGBA16F, W, H);
+          Tempest::Pixmap sDiffPm(W, H, Tempest::TextureFormat::RGBA8);
+          Tempest::Pixmap sOrmPm (W, H, Tempest::TextureFormat::RGBA8);
+          auto* sdp = static_cast<uint8_t*>(sDiffPm.data());
+          auto* sop = static_cast<uint8_t*>(sOrmPm.data());
+          for(uint32_t i = 0u; i < W * H; ++i) {
+            sdp[i*4+0] = 200u; sdp[i*4+1] = 200u; sdp[i*4+2] = 200u; sdp[i*4+3] = 0u;
+            sop[i*4+0] = 255u; sop[i*4+1] = 20u;  sop[i*4+2] = 255u; sop[i*4+3] = 255u;
+            }
+          const auto sDiffTex = device.texture(sDiffPm, false);
+          const auto sOrmTex  = device.texture(sOrmPm,  false);
+
+          Reflections::Push hzbPush{};
+          hzbPush.flags = Reflections::FlagUseSsr | Reflections::FlagUseHzb;
+          const Tempest::Size fullSz{int(W), int(H)};
+          {
+            auto cmd = device.commandBuffer();
+            {
+              auto enc = cmd.startEncoding(device);
+              enc.setFramebuffer({{waterSsrRaw, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+              enc.setPushData(hzbPush);
+              enc.setBinding(0,  uboScene);
+              enc.setBinding(1,  sceneOpqTex,   bilinearClamp);
+              enc.setBinding(2,  gDiffWaterTex, nearestClamp);
+              enc.setBinding(3,  gNormTex,      nearestClamp);
+              enc.setBinding(4,  gDepthTex,     nearestClamp);
+              enc.setBinding(5,  hzbSrcTex,     nearestClamp);
+              enc.setBinding(12, skyTex,        bilinearClamp);
+              enc.setBinding(19, Tempest::textureCast<const Tempest::Texture2d&>(hzbImg), nearestClamp);
+              enc.setPipeline(shaders64.waterReflectionSSR);
+              if(Shaders::options().doMeshShading)
+                enc.dispatchMeshThreads(fullSz);
+              else
+                enc.draw(nullptr, 0u, 3u);
+
+              enc.setFramebuffer({{surfSsrRaw, Tempest::Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+              enc.setPushData(hzbPush);
+              enc.setBinding(0,  uboScene);
+              enc.setBinding(1,  sceneOpqTex, bilinearClamp);
+              enc.setBinding(2,  sDiffTex,    nearestClamp);
+              enc.setBinding(3,  sOrmTex,     nearestClamp);
+              enc.setBinding(4,  gNormTex,    nearestClamp);
+              enc.setBinding(5,  hzbSrcTex,   nearestClamp);
+              enc.setBinding(12, skyTex,      bilinearClamp);
+              enc.setBinding(13, irrTex);
+              enc.setBinding(18, hzbSrcTex,   nearestClamp);
+              enc.setBinding(19, Tempest::textureCast<const Tempest::Texture2d&>(hzbImg), nearestClamp);
+              enc.setPipeline(shaders64.surfaceReflectionSSR);
+              if(Shaders::options().doMeshShading)
+                enc.dispatchMeshThreads(fullSz);
+              else
+                enc.draw(nullptr, 0u, 3u);
+            }
+            device.submit(cmd).wait();
+          }
+          const auto wSsrPm = device.readPixels(waterSsrRaw);
+          const auto sSsrPm = device.readPixels(surfSsrRaw);
+          const auto* wd    = static_cast<const uint16_t*>(wSsrPm.data());
+          const auto* sd    = static_cast<const uint16_t*>(sSsrPm.data());
+          size_t surfValidPx = 0u;
+          for(uint32_t i = 0u; i < W * H; ++i) {
+            for(size_t c = 0u; c < 4u; ++c) {
+              require(fp16IsFinite64(wd[i * 4u + c]) && fp16IsFinite64(sd[i * 4u + c]),
+                      "Stage 3B HZB-SSR water and surface outputs must contain zero NaN/Inf");
+              }
+            if(fp16ToFloat64(sd[i * 4u + 3u]) >= 0.5f)
+              ++surfValidPx;
+            }
+          require(surfValidPx == W * H,
+                  "Stage 3B surfaceReflectionSSR must shade all reflective PBR pixels on non-RT/Metal GPUs");
+          std::cout << "GPU Stage 3B HZB-SSR min-depth pyramid (mips 0..4) + water/surface SSR: PASSED\n";
+        }
       }
 
       // 6.4b VSM Empty Skip GPU Contract (vsmClear -> vsmCacheSync -> vsmOmniCacheSync + 0-group dispatchIndirect).
