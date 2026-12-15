@@ -113,7 +113,7 @@ bool rtFindProbe(vec3 pos, vec3 norm, out uint id) {
   return false;
   }
 
-vec3 rtLocalLight(vec3 at, vec3 norm) {
+vec3 rtLocalLight(vec3 at, vec3 norm, float primaryRayT, float lobeSpread) {
   uint  stack[32];
   uint  ptr  = 0;
   uint  node = 0 | BVH_BoxNode;
@@ -181,9 +181,17 @@ vec3 rtLocalLight(vec3 at, vec3 norm) {
     node = stack[--ptr];
     }
 
+  // Adaptive secondary shadow-ray budget (Lumen-style): skip sub-threshold lamps, drop 2nd shadow ray
+  // on distant/rough glossy cones, and skip secondary lamp shadow rays beyond 40 m.
+  const int maxShadowRays = (primaryRayT > 4000.0) ? 0
+                          : ((primaryRayT > 2000.0 || lobeSpread > 0.12) ? 1 : 2);
   for(int k=0; k<2; ++k) {
     if(bestLum[k]<=0.0)
       continue;
+    if(k >= maxShadowRays || bestLum[k] < 0.015) {
+      sumLight += bestCol[k];
+      continue;
+      }
     const vec3  toL     = bestPos[k] - at;
     const float dist    = length(toL);
     const float rayDist = dist - bestRange[k]*0.0375;
@@ -271,7 +279,7 @@ vec4 rtTraceReflection(vec3 start, vec3 normalBiasDir, vec3 refl, vec3 sky,
     } else {
     indirect = scene.ambient + rtSkyIrradiance(nr)*0.8 + (nr.y*0.25+0.75) * NightAmbient * Fd_Lambert;
     }
-  const vec3 lampsExposed = rtLocalLight(at, nr) * max(1.0, scene.exposure);
+  const vec3 lampsExposed = rtLocalLight(at, nr, rayT, lobeSpread) * max(1.0, scene.exposure);
 #else
   indirect = scene.ambient + rtSkyIrradiance(nr)*0.8 + (nr.y*0.25+0.75) * NightAmbient * Fd_Lambert;
   const vec3 lampsExposed = vec3(0.0);

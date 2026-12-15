@@ -188,7 +188,7 @@ inline uint32_t omniSlotPhysBase(uint32_t slot) {
   return row * PagePerRow + col;
   }
 
-inline float sunCosThreshold() {
+inline float sunDeltaDeg() {
   float deg = DefaultSunDeltaDeg;
   if(const char* env = std::getenv("OPENGOTHIC_VSM_CACHE_SUN_DEG"); env!=nullptr && *env!='\0') {
     char* end = nullptr;
@@ -196,53 +196,110 @@ inline float sunCosThreshold() {
     if(end!=env && *end=='\0' && std::isfinite(parsed) && parsed>=0.f && parsed<=15.f)
       deg = parsed;
     }
-  const double rad = double(deg) * (3.14159265358979323846 / 180.0);
+  return deg;
+  }
+
+inline float sunCosThreshold() {
+  const double rad = double(sunDeltaDeg()) * (3.14159265358979323846 / 180.0);
   return float(std::cos(rad));
   }
 
-// CPU epoch controller tracking sun direction, depth snap anchor, world/static revision, and displacement state.
+// Per-mip angular tolerance for staggered VSM sun cache refreshes:
+// near mips (0..2) keep exact base tolerance (0.05 deg), coarser mips scale up with texel size (capped at 0.8 deg)
+// so gradual time-of-day sun rotation avoids invalidating all 16 mips in one frame.
+inline float mipSunCosThreshold(uint32_t mip) {
+  const float baseDeg = sunDeltaDeg();
+  const float scale   = (mip <= 2u) ? 1.f : float(1u << std::min<uint32_t>(mip - 2u, 4u));
+  const float deg     = std::min(baseDeg * scale, std::max(baseDeg, 0.8f));
+  const double rad    = double(deg) * (3.14159265358979323846 / 180.0);
+  return float(std::cos(rad));
+  }
+
+// CPU epoch controller tracking sun direction (per-mip staggered), depth snap anchor, world/static revision, and displacement state.
 class Controller final {
   public:
     uint32_t epoch() const { return epoch_; }
+    uint32_t resetEpoch() const { return resetEpoch_; }
+    uint32_t mipEpoch(uint32_t mip) const { return mip < TableMips ? mipEpoch_[mip] : epoch_; }
+    const std::array<uint32_t, TableMips>& mipEpochs() const { return mipEpoch_; }
+    bool     hardReset() const { return lastHardReset_; }
+    uint32_t dirtyMipMask() const { return lastDirtyMipMask_; }
     bool     valid() const { return valid_; }
 
     void invalidate() {
       valid_ = false;
       }
 
-    // Updates cache validity for the current frame. Returns true if the cache was invalidated
-    // (epoch incremented -> GPU static slot allocator must reset to 0).
+    // Updates cache validity for the current frame. Returns true if any mip was invalidated.
+    // hardReset() is true only when all mips and the physical slot allocator must reset (world/depth/disp/forced).
+    // Gradual sun rotation invalidates only dirty mips in-place (preserving warm far mips and physical slots).
     bool update(const Tempest::Vec3& sunDir, float sunDepthTz, uint64_t staticRev,
                 bool dispEnabled, bool forceInvalidate = false) {
       const float len = std::sqrt(sunDir.x*sunDir.x + sunDir.y*sunDir.y + sunDir.z*sunDir.z);
       const Tempest::Vec3 dir = len > 1e-6f ? Tempest::Vec3(sunDir.x/len, sunDir.y/len, sunDir.z/len)
                                             : Tempest::Vec3(0.f, 1.f, 0.f);
-      const float cosThresh = sunCosThreshold();
-      const bool dirMatch   = valid_ && (dir.x*sunDir_.x + dir.y*sunDir_.y + dir.z*sunDir_.z) >= cosThresh;
       const bool depthMatch = valid_ && std::abs(sunDepthTz - depthTz_) < 1e-6f;
       const bool revMatch   = valid_ && (staticRev == staticRev_) && (dispEnabled == dispEnabled_);
 
-      if(!valid_ || forceInvalidate || !dirMatch || !depthMatch || !revMatch) {
+      if(!valid_ || forceInvalidate || !depthMatch || !revMatch) {
         ++epoch_;
         if(epoch_ == 0u)
           epoch_ = 1u;
-        sunDir_      = dir;
-        depthTz_     = sunDepthTz;
-        staticRev_   = staticRev;
-        dispEnabled_ = dispEnabled;
-        valid_       = true;
+        resetEpoch_ = epoch_;
+        mipEpoch_.fill(epoch_);
+        mipSunDir_.fill(dir);
+        depthTz_          = sunDepthTz;
+        staticRev_        = staticRev;
+        dispEnabled_      = dispEnabled;
+        valid_            = true;
+        lastHardReset_    = true;
+        lastDirtyMipMask_ = (1u << TableMips) - 1u;
         return true;
         }
-      return false;
+
+      uint32_t dirtyMask = 0u;
+      for(uint32_t m = 0u; m < TableMips; ++m) {
+        const auto& ref = mipSunDir_[m];
+        const float dot = dir.x*ref.x + dir.y*ref.y + dir.z*ref.z;
+        if(dot < mipSunCosThreshold(m))
+          dirtyMask |= (1u << m);
+        }
+      lastHardReset_    = false;
+      lastDirtyMipMask_ = dirtyMask;
+      if(dirtyMask == 0u)
+        return false;
+
+      ++epoch_;
+      if(epoch_ == 0u) {
+        // Wrap safety: force a full reset if 32-bit epoch ever wraps.
+        epoch_            = 1u;
+        resetEpoch_       = 1u;
+        mipEpoch_.fill(1u);
+        mipSunDir_.fill(dir);
+        lastHardReset_    = true;
+        lastDirtyMipMask_ = (1u << TableMips) - 1u;
+        return true;
+        }
+      for(uint32_t m = 0u; m < TableMips; ++m) {
+        if((dirtyMask & (1u << m)) != 0u) {
+          mipEpoch_[m]  = epoch_;
+          mipSunDir_[m] = dir;
+          }
+        }
+      return true;
       }
 
   private:
-    uint32_t      epoch_       = 0u;
-    Tempest::Vec3 sunDir_      = {0.f, 1.f, 0.f};
-    float         depthTz_     = 0.f;
-    uint64_t      staticRev_   = 0u;
-    bool          dispEnabled_ = false;
-    bool          valid_       = false;
+    uint32_t                             epoch_            = 0u;
+    uint32_t                             resetEpoch_       = 0u;
+    std::array<uint32_t, TableMips>      mipEpoch_         = {};
+    std::array<Tempest::Vec3, TableMips> mipSunDir_        = {};
+    float                                depthTz_          = 0.f;
+    uint64_t                             staticRev_        = 0u;
+    bool                                 dispEnabled_      = false;
+    bool                                 valid_            = false;
+    bool                                 lastHardReset_    = false;
+    uint32_t                             lastDirtyMipMask_ = 0u;
   };
 
 // CPU epoch controller for static omni-lamp faces: independent of sun direction and camera height.

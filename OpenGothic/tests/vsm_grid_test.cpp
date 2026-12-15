@@ -209,16 +209,24 @@ void staticPageCacheContract() {
                                              sun0.x * float(std::sin(smallRad)) + sun0.z * float(std::cos(smallRad))));
   require(!ctrl.update(sunSmall, 0.5f, 1u, false), "sun delta < 0.05 deg must keep cache warm");
 
-  // Sun angle delta 0.15 deg (> 0.05 deg) -> invalidates and bumps epoch.
+  // Sun angle delta 0.15 deg (> 0.05 deg for mips 0..2, > 0.10 deg for mip 3, < 0.20 deg for mips 4..15):
+  // staggered per-mip refresh must invalidate ONLY mips 0..3 without triggering a hard global reset!
   const double bigRad = 0.15 * (3.14159265358979323846 / 180.0);
   const Vec3 sunBig = Vec3::normalize(Vec3(sun0.x * float(std::cos(bigRad)) - sun0.z * float(std::sin(bigRad)),
                                            sun0.y,
                                            sun0.x * float(std::sin(bigRad)) + sun0.z * float(std::cos(bigRad))));
-  require(ctrl.update(sunBig, 0.5f, 1u, false), "sun delta > 0.05 deg must invalidate cache");
+  require(ctrl.update(sunBig, 0.5f, 1u, false), "sun delta > 0.05 deg must invalidate near mips");
   require(ctrl.epoch() == ep1 + 1u, "sun invalidation must increment epoch");
+  require(!ctrl.hardReset(), "gradual sun rotation must not trigger hard global cache reset");
+  require(ctrl.resetEpoch() == ep1, "gradual sun rotation must preserve resetEpoch for in-place slot reuse");
+  require(ctrl.dirtyMipMask() == 0x000Fu, "0.15 deg sun delta must dirty only mips 0..3 (keeping 4..15 warm)");
+  require(ctrl.mipEpoch(0u) == ep1 + 1u && ctrl.mipEpoch(3u) == ep1 + 1u && ctrl.mipEpoch(4u) == ep1,
+          "mips 0..3 must advance epoch while mips 4..15 stay warm");
 
-  // Depth snap anchor change (camera rose/dropped by a DepthSnapCm step) -> invalidates.
+  // Depth snap anchor change (camera rose/dropped by a DepthSnapCm step) -> hard global reset across all 16 mips.
   require(ctrl.update(sunBig, 0.502f, 1u, false), "depthTz shift must invalidate cache");
+  require(ctrl.hardReset() && ctrl.dirtyMipMask() == 0xFFFFu && ctrl.resetEpoch() == ctrl.epoch(),
+          "depthTz shift must trigger hard reset across all 16 mips");
   require(!ctrl.update(sunBig, 0.502f, 1u, false), "same depthTz must hit cache");
 
   // Static scene revision change (chunk streamed or static object added/removed) -> invalidates.

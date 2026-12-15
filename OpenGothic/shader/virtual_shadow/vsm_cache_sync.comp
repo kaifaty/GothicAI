@@ -18,10 +18,11 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(push_constant, std430) uniform UboPush {
-  uint epoch;
-  uint pad0;
-  uint pad1;
-  uint pad2;
+  uvec4 mipEpoch[4];
+  uint  resetEpoch;
+  uint  pad0;
+  uint  pad1;
+  uint  pad2;
   } push;
 
 layout(binding = 0, std140) uniform           UboScene       { SceneDesc scene; };
@@ -53,16 +54,18 @@ void main() {
   const uint  ty        = uint(wy & (VSM_PAGE_TBL_SIZE - 1));
   const uint  tIdx      = uint(at.z) * uint(VSM_PAGE_TBL_SIZE * VSM_PAGE_TBL_SIZE) + ty * uint(VSM_PAGE_TBL_SIZE) + tx;
 
-  const ivec4 tag      = cacheTags[tIdx];
-  const int   curEpoch = int(push.epoch);
+  const ivec4 tag           = cacheTags[tIdx];
+  const uint  tagEpoch      = uint(tag.w);
+  const uint  curEpoch      = push.mipEpoch[uint(at.z) >> 2u][uint(at.z) & 3u];
+  const uint  minValidEpoch = push.resetEpoch;
 
   uint staticSlot = 0xFFFFFFFFu;
-  if(tag.w == curEpoch && tag.x == wx && tag.y == wy && tag.z >= 0 && uint(tag.z) < VSM_MAX_SUN_STATIC_PAGES) {
+  if(tagEpoch == curEpoch && tag.x == wx && tag.y == wy && tag.z >= 0 && uint(tag.z) < VSM_MAX_SUN_STATIC_PAGES) {
     staticSlot = uint(tag.z);
     atomicAdd(cacheDraw[10], 1u);
     } else {
-    if(tag.w == curEpoch && tag.z >= 0 && uint(tag.z) < VSM_MAX_SUN_STATIC_PAGES) {
-      // Reuse the scrolled-out toroidal cell's physical slot in-place (zero slot leaks).
+    if(tagEpoch >= minValidEpoch && tag.z >= 0 && uint(tag.z) < VSM_MAX_SUN_STATIC_PAGES) {
+      // Reuse the scrolled-out or mip-refreshed toroidal cell's physical slot in-place (zero slot leaks).
       staticSlot = uint(tag.z);
       } else {
       staticSlot = atomicAdd(cacheAlloc[0], 1u);
@@ -73,7 +76,7 @@ void main() {
       frameTileStatic[dstSlot] = VSM_TILE_UNCACHED;
       return;
       }
-    cacheTags[tIdx] = ivec4(wx, wy, int(staticSlot), curEpoch);
+    cacheTags[tIdx] = ivec4(wx, wy, int(staticSlot), int(curEpoch));
     dirtyVsm.pageList[staticSlot] = packVsmPageInfo(at, ivec2(1, 1));
     atomicOr(dirtyVsm.header.cachedBits[staticSlot >> 5u], 1u << (staticSlot & 31u));
     atomicMax(dirtyVsm.header.pageCount, staticSlot + 1u);

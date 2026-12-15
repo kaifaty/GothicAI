@@ -264,8 +264,9 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
                               !shaders.vsmCacheCopy.isEmpty();
   if(useStaticCache) {
     const uint64_t staticRev = wview.visualObjects().vsmStaticRev();
-    const bool sunInvalidated  = sunActive && vsm.cacheCtrl.update(wview.mainLight().dir(), scene.vsmDepthTz(),
-                                                                   staticRev, Displacement::enabled());
+    const bool sunInvalidated = sunActive && vsm.cacheCtrl.update(wview.mainLight().dir(), scene.vsmDepthTz(),
+                                                                  staticRev, Displacement::enabled());
+    const bool sunHardReset   = sunInvalidated && vsm.cacheCtrl.hardReset();
     auto& device = Resources::device();
     if(vsm.staticPageData.isEmpty())
       vsm.staticPageInit = false;
@@ -346,7 +347,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
         pageVec4,
         VsmCache::OmniTotalSlots,
         faceSlotGrow ? 1u : 0u,
-        sunInvalidated ? 1u : 0u,
+        sunHardReset ? 1u : 0u,
         0u, 0u, 0u,
         };
       static_assert(sizeof(CacheResetPush) == 32);
@@ -382,7 +383,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
       cmd.setPipeline(shaders.copyBuf);
       cmd.dispatchThreads(pageCount);
 
-      if(sunInvalidated) {
+      if(sunHardReset) {
         cmd.setBinding(0, cacheAlloc);
         cmd.setBinding(1, vsm.cacheAllocZero);
         cmd.setPipeline(shaders.copyBuf);
@@ -391,7 +392,14 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
       }
 
     if(sunActive) {
-      struct SyncPush { uint32_t epoch, pad0, pad1, pad2; } syncPush = {vsm.cacheCtrl.epoch(), 0u, 0u, 0u};
+      struct SyncPush {
+        uint32_t mipEpoch[VsmCache::TableMips];
+        uint32_t resetEpoch, pad0, pad1, pad2;
+        } syncPush = {};
+      static_assert(sizeof(SyncPush) == 80u);
+      for(uint32_t m = 0u; m < VsmCache::TableMips; ++m)
+        syncPush.mipEpoch[m] = vsm.cacheCtrl.mipEpoch(m);
+      syncPush.resetEpoch = vsm.cacheCtrl.resetEpoch();
       cmd.setBinding(0, sceneUbo);
       cmd.setBinding(1, pageTbl);
       cmd.setBinding(2, cacheTags);
