@@ -298,6 +298,7 @@ class ClusterPageLru {
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 
@@ -361,6 +362,8 @@ class ClusterPagePool final {
 
     static bool             enabled();
     static bool             bvhEnabled();
+    static bool             treePoseOptEnabled();
+    static void             setTreePoseOptOverride(std::optional<bool> overrideValue);
     static uint32_t         poolBudgetMb();
     static ClusterPagePool& inst();
     // Decodes ONLY the Root Pages of a .clod v3 metadata into a lightweight proxy ClusterLod::Graph
@@ -679,6 +682,14 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       treePoseAllocGpu_;
     Tempest::StorageBuffer       treePoseAllocZeroGpu_;
     uint32_t                     treePoseCapacityBones_ = 0u;
+    uint32_t                     treePoseSlot_          = 0u;
+    uint32_t                     treePoseEpoch_         = 1u;
+    uint32_t                     treePoseLastEpoch_     = 0u;
+    bool                         treePosePrevValid_     = false;
+    const SceneGlobals*          treePoseLastScene_     = nullptr;
+    Tempest::Vec4                treePoseLastWind_;
+    Tempest::Vec4                treePoseLastSwing_;
+    Tempest::Vec2                treePoseLastFront_;
     Tempest::StorageBuffer       bvhIndirectGpu_;
     Tempest::StorageBuffer       bvhIndirectZeroGpu_;
     Tempest::StorageBuffer       bvhLeavesGpu_;

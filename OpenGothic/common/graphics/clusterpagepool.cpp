@@ -91,6 +91,18 @@ bool ClusterPagePool::bvhEnabled() {
   return envOrIniEnabled("OPENGOTHIC_CLUSTER_BVH", "clusterBvh", true);
   }
 
+static std::optional<bool> gTreePoseOptOverride;
+
+void ClusterPagePool::setTreePoseOptOverride(std::optional<bool> overrideValue) {
+  gTreePoseOptOverride = overrideValue;
+  }
+
+bool ClusterPagePool::treePoseOptEnabled() {
+  if(gTreePoseOptOverride.has_value())
+    return *gTreePoseOptOverride;
+  return envOrIniEnabled("OPENGOTHIC_TREE_POSE_OPT", "treePoseOpt", true);
+  }
+
 uint32_t ClusterPagePool::poolBudgetMb() {
   static const uint32_t mb = []() -> uint32_t {
     uint32_t v = 384u;
@@ -227,6 +239,10 @@ void ClusterPagePool::resetDevice() {
   treePoseAllocGpu_  = {};
   treePoseAllocZeroGpu_ = {};
   treePoseCapacityBones_ = 0u;
+  treePoseSlot_          = 0u;
+  treePoseLastEpoch_     = 0u;
+  treePosePrevValid_     = false;
+  treePoseLastScene_     = nullptr;
   bvhIndirectGpu_    = {};
   bvhIndirectZeroGpu_= {};
   bvhLeavesGpu_      = {};
@@ -1621,9 +1637,11 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
 
   cmd.setDebugMarker("ClusterTreePose");
   cmd.setFramebuffer({});
+  bool poseLayoutReset = false;
   if(rigBonesDirty_ || rigBonesGpu_.isEmpty()) {
     uploadBuffer(cmd, rigBonesGpu_, rigBonesCpu_.data(), rigBonesCpu_.size() * sizeof(ClusterPages::TreeBone));
     rigBonesDirty_ = false;
+    poseLayoutReset = true;
     }
   if(rigJobsDirty_ || rigJobsGpu_.isEmpty()) {
     uploadBuffer(cmd, rigJobsGpu_, rigJobsCpu_.data(), rigJobsCpu_.size() * sizeof(TreeRigJob));
@@ -1644,16 +1662,45 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   if(treePoseMetaGpu_.byteSize() < metaBytes) {
     Resources::recycle(std::move(treePoseMetaGpu_));
     treePoseMetaGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, std::max<size_t>(metaBytes, 64u));
+    poseLayoutReset = true;
     }
   const uint32_t targetBones = std::clamp<uint32_t>(activeBoneDemand * 2u, 4096u, 1572864u);
   if(treePoseCapacityBones_ < targetBones || treePosesGpu_.isEmpty()) {
     uint32_t cap = std::max<uint32_t>(4096u, treePoseCapacityBones_ * 2u);
     while(cap < targetBones)
       cap = std::min<uint32_t>(cap * 2u, 1572864u);
+    cap &= ~1u;
     Resources::recycle(std::move(treePosesGpu_));
     treePosesGpu_          = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 48u);
     treePoseCapacityBones_ = cap;
+    poseLayoutReset = true;
     }
+
+  const Vec4 curWind   = scene.foliageWind();
+  const Vec4 prevWind  = scene.foliageWindPrev();
+  const Vec4 curSwing  = scene.foliageSwing();
+  const Vec4 prevSwing = scene.foliageSwingPrev();
+  const Vec4 front     = scene.foliageFront();
+  const Vec2 curFront  = {front.x, front.y};
+  const Vec2 prevFront = {front.z, front.w};
+  const bool windMatchesPrev = (prevWind == treePoseLastWind_) &&
+                               (prevSwing == treePoseLastSwing_) &&
+                               (prevFront == treePoseLastFront_);
+  const bool canReusePrev = treePoseOptEnabled() &&
+                            treePosePrevValid_ &&
+                            !poseLayoutReset &&
+                            (&scene == treePoseLastScene_) &&
+                            windMatchesPrev;
+
+  const uint32_t curSlot   = treePoseSlot_ & 1u;
+  const uint32_t prevEpoch = treePoseLastEpoch_ & 0x7Fu;
+  const uint32_t curEpoch  = treePoseEpoch_;
+  treePoseEpoch_ = (treePoseEpoch_ >= 127u) ? 1u : (treePoseEpoch_ + 1u);
+  const uint32_t halfCap   = treePoseCapacityBones_ / 2u;
+  const uint32_t poseCtrl  = curSlot |
+                             (canReusePrev ? 2u : 0u) |
+                             ((curEpoch & 0x7Fu) << 2u) |
+                             ((prevEpoch & 0x7Fu) << 9u);
 
   cmd.setBinding(0, treePoseAllocGpu_);
   cmd.setBinding(1, treePoseAllocZeroGpu_);
@@ -1664,9 +1711,9 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(device.properties().compute.maxGroups.x));
   struct PosePush {
     uint32_t jobCount;
-    uint32_t maxPoseBones;
+    uint32_t halfPoseBones;
     uint32_t jobOffset;
-    uint32_t pad0;
+    uint32_t poseCtrl;
     };
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, instanceSsbo);
@@ -1678,9 +1725,17 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
   cmd.setPipeline(Shaders::inst().treePose);
   for(uint32_t off = 0u; off < totalJobs; off += maxGroupsX) {
     const uint32_t chunk = std::min(maxGroupsX, totalJobs - off);
-    const PosePush push  = {chunk, treePoseCapacityBones_, off, 0u};
+    const PosePush push  = {chunk, halfCap, off, poseCtrl};
     cmd.setPushData(push);
     cmd.dispatch(chunk, 1u, 1u);
     }
+
+  treePoseSlot_      = 1u - curSlot;
+  treePoseLastEpoch_ = curEpoch;
+  treePoseLastScene_ = &scene;
+  treePoseLastWind_  = curWind;
+  treePoseLastSwing_ = curSwing;
+  treePoseLastFront_ = curFront;
+  treePosePrevValid_ = true;
   }
 

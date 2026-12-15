@@ -630,6 +630,7 @@ RegionStats analyzeRegion(const Tempest::Pixmap& p, uint32_t x0, uint32_t y0, ui
 
 struct DrawOutput {
   Tempest::Pixmap pix;
+  uint32_t        visClusters   = 0u;
   uint32_t        voxelGroupsX  = 0u;
   uint32_t        voxelCount    = 0u;
   uint32_t        vsmVoxelPairs = 0u;
@@ -732,6 +733,7 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
     if(pool.visQueueReady() && !pool.visDrawIndirectSsbo().isEmpty()) {
       std::array<uint32_t, 56> ind {};
       device.readBytes(pool.visDrawIndirectSsbo(), ind.data(), ind.size() * sizeof(uint32_t));
+      out.visClusters  = ind[12];
       out.voxelGroupsX = ind[52];
       out.voxelCount   = ind[55];
       const auto st = pool.stats();
@@ -1026,6 +1028,115 @@ void runGpuContract(const Fixture& fx, const std::string& mode) {
             "VSM-Voxel rigged wind tree must cache coarse mips in staticPageData and emit only near dynamic voxel pairs");
     require(rigShadPx >= 60 && rigRatio < 0.90,
             "VSM-Voxel rigged wind tree must cast a real sun shadow through VsmCache dynamic overlay");
+    }
+
+  // Test 6 (Stage A1): ClusterTreePose prev-frame ping-pong parity + Movable VisBuffer parity.
+  {
+    auto imageMae = [](const Tempest::Pixmap& a, const Tempest::Pixmap& b, int& maxDiff) {
+      const auto* pa = reinterpret_cast<const uint8_t*>(a.data());
+      const auto* pb = reinterpret_cast<const uint8_t*>(b.data());
+      const size_t n = size_t(a.w()) * size_t(a.h()) * 3u;
+      double sum = 0.0;
+      maxDiff = 0;
+      for(size_t i = 0; i < size_t(a.w()) * size_t(a.h()); ++i) {
+        for(size_t c = 0; c < 3u; ++c) {
+          const int d = std::abs(int(pa[i * 4u + c]) - int(pb[i * 4u + c]));
+          sum += double(d);
+          maxDiff = std::max(maxDiff, d);
+          }
+        }
+      return n > 0u ? (sum / double(n)) : 0.0;
+      };
+
+    // 6a: ClusterTreePose prev-frame reuse (treePoseOpt=1 vs 0) across consecutive wind ticks.
+    const uint64_t savedTicks = services.game.ticks;
+    ClusterPagePool::setTreePoseOptOverride(false);
+    services.game.ticks = 50000u;
+    const auto poseOff = makeRendererRun(
+      [](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView("OWN_VOX_RIG.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      {0.f, 260.f, 2400.f}, 0.f, 256u, 256u, 6, 120u, false, true);
+
+    ClusterPagePool::setTreePoseOptOverride(true);
+    services.game.ticks = 50000u;
+    const auto poseOn = makeRendererRun(
+      [](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView("OWN_VOX_RIG.3DS"));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      {0.f, 260.f, 2400.f}, 0.f, 256u, 256u, 6, 120u, false, true);
+    ClusterPagePool::setTreePoseOptOverride(std::nullopt);
+    services.game.ticks = savedTicks;
+
+    int poseMaxDiff = 0;
+    const double poseMae = imageMae(poseOn.pix, poseOff.pix, poseMaxDiff);
+    std::cout << "GPU Test 6a (ClusterTreePose prev-frame reuse): voxelCount=" << poseOn.voxelCount
+              << " mae=" << poseMae << " (max=" << poseMaxDiff << ")\n";
+    require(poseOn.voxelCount > 0u && poseOn.voxelCount == poseOff.voxelCount,
+            "treePoseOpt=1 must dispatch identical voxel cluster count to treePoseOpt=0");
+    require(poseMae <= 0.15 && poseMaxDiff <= 2,
+            "ClusterTreePose prev-frame ping-pong reuse must match legacy 2-pass solve");
+
+    // 6b: DrawCommands::Movable (.clod staticDraw=false) routing into VisBuffer + visual parity.
+    // Close range (z=3.8m) selects L0 triangles so both VisBuffer (movableVisBuffer=1) and legacy GBuffer (=0)
+    // render identical triangle geometry (voxels only exist in VisBuffer). Warm up page residency first so both
+    // runs start with identical resident L0 pages and identical tick/cloud state.
+    const auto* movProto = Resources::loadMesh("OWN_VOX_STATIC.3DS");
+    require(movProto != nullptr && !movProto->attach.empty() && movProto->attach[0].pagedAsset != nullptr,
+            "OWN_VOX_STATIC.3DS must load as a paged .clod asset for Movable VisBuffer contract");
+    VisBuffer::setMovableVisBufferOverride(true);
+    services.game.ticks = 60000u;
+    (void)makeRendererRun(
+      [movProto](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView(movProto, false));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      {0.f, 260.f, 380.f}, 0.f, 256u, 256u, 22, 16u, false, true);
+
+    services.game.ticks = 60000u;
+    const auto movOn = makeRendererRun(
+      [movProto](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView(movProto, false));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      {0.f, 260.f, 380.f}, 0.f, 256u, 256u, 4, 16u, false, true);
+
+    VisBuffer::setMovableVisBufferOverride(false);
+    services.game.ticks = 60000u;
+    const auto movOff = makeRendererRun(
+      [movProto](WorldView& v) {
+        std::vector<MeshObjects::Mesh> items;
+        items.push_back(v.addStaticView(movProto, false));
+        items.back().setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        return items;
+      },
+      {0.f, 260.f, 380.f}, 0.f, 256u, 256u, 4, 16u, false, true);
+    VisBuffer::setMovableVisBufferOverride(std::nullopt);
+    services.game.ticks = savedTicks;
+
+    int movMaxDiff = 0;
+    const double movMae = imageMae(movOn.pix, movOff.pix, movMaxDiff);
+    const auto stMovOn  = analyzeRegion(movOn.pix,  32, 16, 224, 200);
+    const auto stMovOff = analyzeRegion(movOff.pix, 32, 16, 224, 200);
+    std::cout << "GPU Test 6b (Movable VisBuffer): visClusters(on/off)=" << movOn.visClusters
+              << "/" << movOff.visClusters << " vox(on/off)=" << movOn.voxelCount
+              << "/" << movOff.voxelCount << " greenPx(on/off)=" << stMovOn.greenPx
+              << "/" << stMovOff.greenPx << " mae=" << movMae << " (max=" << movMaxDiff << ")\n";
+    require(movOn.visClusters > 0u && movOff.visClusters == 0u,
+            "Movable .clod instance must route through VisBuffer when movableVisBuffer=1 and legacy GBuffer when 0");
+    require(stMovOn.greenPx > 500 && stMovOff.greenPx > 500,
+            "Movable VisBuffer and legacy DrawCommands::Movable must both render full L0 foliage");
+    require(movMae <= 0.5, "Movable VisBuffer must match legacy DrawCommands::Movable within 0.5/255 MAE");
     }
   }
 

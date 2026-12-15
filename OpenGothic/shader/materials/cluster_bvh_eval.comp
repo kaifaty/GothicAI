@@ -616,7 +616,9 @@ void evalOneCluster(const uint pagedInstIdx,
   // large / near-clipped clusters route to HW mesh/vertex raster. Overflow falls through cleanly to DrawCommands.
   if((push.flags & 64u) != 0u && (inst.flags & 8u) != 0u) {
 #if defined(VIS_HIZ_2PASS)
-    if((push.flags & 1024u) != 0u && prevHiZOccluded(bounds)) {
+    // Dynamic/movable instances (inst.flags & 16u) skip prev-frame static Hi-Z rejection in Pass 1 so fast-moving
+    // props cannot be falsely occluded by prior-frame geometry or delayed to Pass 2.
+    if((push.flags & 1024u) != 0u && (inst.flags & 16u) == 0u && prevHiZOccluded(bounds)) {
       const uint disCap = visDisoccluded.length();
       const uint disIdx = atomicAdd(visDrawIndirect[13], 1u);
       if(disIdx < disCap) {

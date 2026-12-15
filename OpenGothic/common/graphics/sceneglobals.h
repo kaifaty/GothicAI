@@ -169,6 +169,11 @@ class SceneGlobals final {
     float                     verticalProjection() const { return std::abs(uboGlobalCpu.project[1][1]); }
     // SceneDesc::foliageFade.x of the frame (commitUbo): the scale of the tree's wind fade, 0 without it
     float                     foliageFade() const { return uboGlobalCpu.foliageFade.x; }
+    Tempest::Vec4             foliageWind() const { return uboGlobalCpu.foliageWind; }
+    Tempest::Vec4             foliageWindPrev() const { return uboGlobalCpu.foliageWindPrev; }
+    Tempest::Vec4             foliageSwing() const { return uboGlobalCpu.foliageSwing; }
+    Tempest::Vec4             foliageSwingPrev() const { return uboGlobalCpu.foliageSwingPrev; }
+    Tempest::Vec4             foliageFront() const { return uboGlobalCpu.foliageFront; }
     // SceneDesc::grassRing: the field of grass says where its blades end (GrassField); zero without it
     void                      setGrassRing(const Tempest::Vec4& ring) { uboGlobalCpu.grassRing = ring; }
     // the last frame drew blades: the sun's screen ray over them runs in the next (graphics/grasscontact.h)

@@ -27,6 +27,7 @@ class VisBuffer final {
   public:
     static bool  enabled();
     static bool  landscapeVisBufferEnabled();
+    static bool  movableVisBufferEnabled();
     static bool  treeVisBufferEnabled();
     static bool  naniteVoxelsEnabled();
     static bool  alphaTestVisBufferEnabled();
@@ -44,6 +45,7 @@ class VisBuffer final {
     static bool  twoPassHiZEnabled();
     static void  setEnabledOverride(std::optional<bool> overrideValue);
     static void  setLandscapeVisBufferOverride(std::optional<bool> overrideValue);
+    static void  setMovableVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setNaniteVoxelsOverride(std::optional<bool> overrideValue);
     static void  setAlphaTestVisBufferOverride(std::optional<bool> overrideValue);

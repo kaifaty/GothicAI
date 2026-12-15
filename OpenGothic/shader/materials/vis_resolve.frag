@@ -503,26 +503,35 @@ void main() {
   vec2 uv2 = v2.uv;
 
 #if defined(VIS_HAS_OBJECTS)
+  const bool instMoved = (scene.motionVectors != 0u && hasInst) &&
+                         ((prevMat[0] != mat[0]) || (prevMat[1] != mat[1]) ||
+                          (prevMat[2] != mat[2]) || (prevMat[3] != mat[3]));
+#if defined(VIS_HAS_TREE_DEFORM) || (defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP))
   vec3 d0Prev = vec3(0.0);
   vec3 d1Prev = vec3(0.0);
   vec3 d2Prev = vec3(0.0);
   if(scene.motionVectors != 0u && hasInst) {
 #if !defined(VIS_HAS_TREE_DEFORM)
-    d0Prev = (prevMat - mat) * vec4(v0.pos, 1.0);
-    d1Prev = (prevMat - mat) * vec4(v1.pos, 1.0);
-    d2Prev = (prevMat - mat) * vec4(v2.pos, 1.0);
+    if(instMoved) {
+      d0Prev = (prevMat - mat) * vec4(v0.pos, 1.0);
+      d1Prev = (prevMat - mat) * vec4(v1.pos, 1.0);
+      d2Prev = (prevMat - mat) * vec4(v2.pos, 1.0);
+      }
 #else
-    vec3 prevL0 = restPos0, prevN0 = restNrm0;
-    vec3 prevL1 = restPos1, prevN1 = restNrm1;
-    vec3 prevL2 = restPos2, prevN2 = restNrm2;
-    visDeformTreeVertex(prevL0, prevN0, v0.color, sk0, bMeta, mat, rigPoseRef, true);
-    visDeformTreeVertex(prevL1, prevN1, v1.color, sk1, bMeta, mat, rigPoseRef, true);
-    visDeformTreeVertex(prevL2, prevN2, v2.color, sk2, bMeta, mat, rigPoseRef, true);
-    d0Prev = (prevMat - mat) * vec4(prevL0, 1.0) + mat * vec4(prevL0 - v0.pos, 0.0);
-    d1Prev = (prevMat - mat) * vec4(prevL1, 1.0) + mat * vec4(prevL1 - v1.pos, 0.0);
-    d2Prev = (prevMat - mat) * vec4(prevL2, 1.0) + mat * vec4(prevL2 - v2.pos, 0.0);
+    if(instMoved || rigPoseRef != 0u || (bMeta.flags & BK_FOLIAGE) != 0u) {
+      vec3 prevL0 = restPos0, prevN0 = restNrm0;
+      vec3 prevL1 = restPos1, prevN1 = restNrm1;
+      vec3 prevL2 = restPos2, prevN2 = restNrm2;
+      visDeformTreeVertex(prevL0, prevN0, v0.color, sk0, bMeta, mat, rigPoseRef, true);
+      visDeformTreeVertex(prevL1, prevN1, v1.color, sk1, bMeta, mat, rigPoseRef, true);
+      visDeformTreeVertex(prevL2, prevN2, v2.color, sk2, bMeta, mat, rigPoseRef, true);
+      d0Prev = (prevMat - mat) * vec4(prevL0, 1.0) + mat * vec4(prevL0 - v0.pos, 0.0);
+      d1Prev = (prevMat - mat) * vec4(prevL1, 1.0) + mat * vec4(prevL1 - v1.pos, 0.0);
+      d2Prev = (prevMat - mat) * vec4(prevL2, 1.0) + mat * vec4(prevL2 - v2.pos, 0.0);
+      }
 #endif
     }
+#endif
 #endif
 
 #if defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
@@ -614,16 +623,20 @@ void main() {
   vec2 motion = vec2(0.0);
 #if defined(VIS_HAS_OBJECTS)
   if(scene.motionVectors != 0u && hasInst) {
-    const vec3 prevStatic = mat3((scene.reprojectClip * clip0).xyw,
-                                 (scene.reprojectClip * clip1).xyw,
-                                 (scene.reprojectClip * clip2).xyw) * weights;
-    const vec3 prevDelta  = mat3((scene.viewProjectPrev * vec4(d0Prev, 0.0)).xyw,
-                                 (scene.viewProjectPrev * vec4(d1Prev, 0.0)).xyw,
-                                 (scene.viewProjectPrev * vec4(d2Prev, 0.0)).xyw) * weights;
-    const float w0 = prevStatic.z;
-    const float w1 = prevStatic.z + prevDelta.z;
-    if(w0 > 0.0 && w1 > 0.0)
-      motion = (prevDelta.xy * w0 - prevStatic.xy * prevDelta.z) / (w0 * w1) * 0.5;
+#if defined(VIS_HAS_TREE_DEFORM) || (defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP))
+    const vec3 dPrev = mat3(d0Prev, d1Prev, d2Prev) * weights;
+#else
+    const vec3 dPrev = instMoved ? ((prevMat - mat) * vec4(mat3(v0.pos, v1.pos, v2.pos) * weights, 1.0)) : vec3(0.0);
+#endif
+    if(dot(dPrev, dPrev) > 0.0) {
+      const vec4 clipPos    = clip0 * weights.x + clip1 * weights.y + clip2 * weights.z;
+      const vec3 prevStatic = (scene.reprojectClip * clipPos).xyw;
+      const vec3 prevDelta  = (scene.viewProjectPrev * vec4(dPrev, 0.0)).xyw;
+      const float w0 = prevStatic.z;
+      const float w1 = prevStatic.z + prevDelta.z;
+      if(w0 > 0.0 && w1 > 0.0)
+        motion = (prevDelta.xy * w0 - prevStatic.xy * prevDelta.z) / (w0 * w1) * 0.5;
+      }
     }
 #endif
 

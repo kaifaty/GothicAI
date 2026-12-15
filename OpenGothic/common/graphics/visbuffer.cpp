@@ -24,6 +24,7 @@ namespace {
 
 std::optional<bool>  gEnabledOverride;
 std::optional<bool>  gLandscapeVisBufferOverride;
+std::optional<bool>  gMovableVisBufferOverride;
 std::optional<bool>  gTreeVisBufferOverride;
 std::optional<bool>  gNaniteVoxelsOverride;
 std::optional<bool>  gAlphaTestVisBufferOverride;
@@ -79,6 +80,10 @@ void VisBuffer::setEnabledOverride(std::optional<bool> overrideValue) {
 
 void VisBuffer::setLandscapeVisBufferOverride(std::optional<bool> overrideValue) {
   gLandscapeVisBufferOverride = overrideValue;
+  }
+
+void VisBuffer::setMovableVisBufferOverride(std::optional<bool> overrideValue) {
+  gMovableVisBufferOverride = overrideValue;
   }
 
 void VisBuffer::setTreeVisBufferOverride(std::optional<bool> overrideValue) {
@@ -168,6 +173,17 @@ bool VisBuffer::landscapeVisBufferEnabled() {
   // (GBuffer -1.25 ms, VSM-dynamic-overlay -0.10 ms vs VisBuffer-Resolve +0.88 ms).
   // Enable via OPENGOTHIC_LANDSCAPE_VISBUFFER=1 or [INTERNAL] landscapeVisBuffer=1.
   static const bool on = envOrIniEnabled("OPENGOTHIC_LANDSCAPE_VISBUFFER", "landscapeVisBuffer", false);
+  return on;
+  }
+
+bool VisBuffer::movableVisBufferEnabled() {
+  if(!enabled())
+    return false;
+  if(gMovableVisBufferOverride.has_value())
+    return *gMovableVisBufferOverride;
+  // Route dynamic/movable paged (.clod) instances through VisBuffer with exact prev-matrix motion vectors.
+  // Disable via OPENGOTHIC_MOVABLE_VISBUFFER=0 or [INTERNAL] movableVisBuffer=0.
+  static const bool on = envOrIniEnabled("OPENGOTHIC_MOVABLE_VISBUFFER", "movableVisBuffer", true);
   return on;
   }
 

@@ -46,10 +46,11 @@ static RtScene::Category toRtCategory(DrawCommands::Type t) {
   }
 
 static bool isVisBufferEligible(DrawCommands::Type type, const Material& mat, bool isGhost, uint32_t deformCount) {
-  const bool typeOk = (type==DrawCommands::Static) ||
+  const bool movableOk = (type==DrawCommands::Movable && VisBuffer::movableVisBufferEnabled());
+  const bool typeOk = (type==DrawCommands::Static) || movableOk ||
                       (type==DrawCommands::Landscape && VisBuffer::landscapeVisBufferEnabled());
   const bool alphaOk = (mat.alpha==Material::Solid) ||
-                       (mat.alpha==Material::AlphaTest && type==DrawCommands::Static &&
+                       (mat.alpha==Material::AlphaTest && (type==DrawCommands::Static || movableOk) &&
                         VisBuffer::alphaTestVisBufferEnabled() &&
                         mat.antitile==Material::Antitile::Off && !mat.hasProjection() && !mat.parallax.enabled());
   if(!typeOk || !alphaOk || isGhost || deformCount!=0u)

@@ -98,19 +98,45 @@ shared uint   sAttrWordOff;
 shared uint   sBigCount;
 shared uint   sBigIndices[64];
 
-// Cooperative brick cache for large bricks (> 64 px^2) so all 64 lanes share the brick transform.
+// Workgroup-shared screen-to-world unprojection basis (computed once per voxel cluster in lane 0).
+shared vec4   sUnprojOff;
+shared vec4   sUnprojX;
+shared vec4   sUnprojY;
+shared vec4   sUnprojZ;
+
+// Cooperative brick cache for large bricks (> 64 px^2) so all 64 lanes share the brick ray setup.
 shared uvec2  sCurMask;
-shared vec3   sCurOriginW;
-shared mat3   sCurInvBasis;
+shared vec3   sCurOriginB;
+shared vec3   sCurBOff;
+shared vec3   sCurBX;
+shared vec3   sCurBY;
+shared vec3   sCurBZ;
 shared ivec4  sCurBox; // minX, minY, maxX, maxY
 shared float  sCurMinZ;
 shared uint   sCurPayload;
 
-void writeVoxelPixel(const int px, const int py, const uint rowBase, const float z, const uint payload) {
+struct BrickRayBasis {
+  vec3 originB;
+  vec3 bOff;
+  vec3 bX;
+  vec3 bY;
+  vec3 bZ;
+  };
+
+BrickRayBasis makeBrickRayBasis(const vec3 brickOriginW, const mat3 invBasis) {
+  BrickRayBasis rb;
+  rb.originB = invBasis * brickOriginW;
+  rb.bOff    = invBasis * sUnprojOff.xyz;
+  rb.bX      = invBasis * sUnprojX.xyz;
+  rb.bY      = invBasis * sUnprojY.xyz;
+  rb.bZ      = invBasis * sUnprojZ.xyz;
+  return rb;
+  }
+
+void writeVoxelPixel(const int px, const uint rowBase, const float z, const float existingZ, const uint payload) {
   if(z < 0.0 || z > 1.0)
     return;
-  const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
-  const float zLimit    = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+  const float zLimit = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
   if(z > zLimit)
     return;
   const float zOut     = min(z, existingZ);
@@ -127,9 +153,9 @@ void writeVoxelPixel(const int px, const int py, const uint rowBase, const float
 #endif
   }
 
-bool earlyRejectPixel(const int px, const int py, const uint rowBase, const float brickMinZ) {
-  const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
-  const float zLimit    = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+bool earlyRejectPixel(const int px, const int py, const uint rowBase, const float brickMinZ, out float existingZ) {
+  existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
+  const float zLimit = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
   if(brickMinZ > zLimit)
     return true;
   const uint pixIdx      = rowBase + uint(px);
@@ -149,21 +175,23 @@ bool earlyRejectPixel(const int px, const int py, const uint rowBase, const floa
   }
 
 void traceBrickPixel(const int px, const int py, const uvec2 occMask,
-                     const vec3 brickOriginW, const mat3 invBasis,
-                     const float brickMinZ, const uint payload, const vec2 invViewport) {
+                     const BrickRayBasis rb, const float brickMinZ, const uint payload) {
   const uint rowBase = uint(py) * push.screenW;
-  if(earlyRejectPixel(px, py, rowBase, brickMinZ))
+  float existingZ = 1.0;
+  if(earlyRejectPixel(px, py, rowBase, brickMinZ, existingZ))
     return;
 
-  const vec2 ndc     = (vec2(float(px) + 0.5, float(py) + 0.5) * invViewport) * 2.0 - 1.0;
-  const vec4 nearW4  = scene.viewProjectInv * vec4(ndc, 0.0, 1.0);
-  const vec4 farW4   = scene.viewProjectInv * vec4(ndc, 1.0, 1.0);
-  const vec3 rayStartW = nearW4.xyz / nearW4.w;
-  const vec3 rayEndW   = farW4.xyz / farW4.w;
-  const vec3 rayDirW   = rayEndW - rayStartW;
+  const float fpx      = float(px);
+  const float fpy      = float(py);
+  const float nearW    = sUnprojOff.w + fpx * sUnprojX.w + fpy * sUnprojY.w;
+  const float farW     = nearW + sUnprojZ.w;
+  const float invNearW = 1.0 / nearW;
+  const float invFarW  = 1.0 / farW;
+  const vec3  nearB    = rb.bOff + fpx * rb.bX + fpy * rb.bY;
+  const vec3  rayOrigB = nearB * invNearW - rb.originB;
+  const vec3  rayEndB  = (nearB + rb.bZ) * invFarW - rb.originB;
+  const vec3  rayDirB  = rayEndB - rayOrigB;
 
-  const vec3 rayOrigB  = invBasis * (rayStartW - brickOriginW);
-  const vec3 rayDirB   = invBasis * rayDirW;
   const bvec3 nearZero = lessThan(abs(rayDirB), vec3(1e-7));
   const vec3 safeDir   = vec3(
     nearZero.x ? (rayDirB.x < 0.0 ? -1e-7 : 1e-7) : rayDirB.x,
@@ -197,10 +225,10 @@ void traceBrickPixel(const int px, const int py, const uvec2 occMask,
       break;
     const uint vIdx = uint(cell.x) | (uint(cell.y) << 2u) | (uint(cell.z) << 4u);
     if(voxelBitOccupied(occMask, vIdx)) {
-      const vec3 hitW    = rayStartW + rayDirW * tCur;
-      const vec4 hitClip = scene.viewProject * vec4(hitW, 1.0);
-      if(hitClip.w > 0.0)
-        writeVoxelPixel(px, py, rowBase, hitClip.z / hitClip.w, payload);
+      // Exact clip-space depth along the unprojected near->far ray without a full viewProject mat4 multiply.
+      const float hitClipW = mix(invNearW, invFarW, tCur);
+      if(hitClipW > 0.0)
+        writeVoxelPixel(px, rowBase, (tCur * invFarW) / hitClipW, existingZ, payload);
       return;
       }
     if(tMax.x <= tMax.y && tMax.x <= tMax.z) {
@@ -247,27 +275,38 @@ void prepareBrick(const uint bi,
   const vec3 ax = wMat[0] * sVoxelSizeCm;
   const vec3 ay = wMat[1] * sVoxelSizeCm;
   const vec3 az = wMat[2] * sVoxelSizeCm;
-  const mat3 basis = mat3(ax, ay, az);
-  if(abs(determinant(basis)) < 1e-18)
+  const float l2x   = dot(ax, ax);
+  const float l2y   = dot(ay, ay);
+  const float l2z   = dot(az, az);
+  const float l2Min = min(l2x, min(l2y, l2z));
+  if(l2Min < 1e-12)
     return;
-  invBasis = inverse(basis);
+  const float orthoErr = max(abs(dot(ax, ay)), max(abs(dot(ay, az)), abs(dot(az, ax))));
+  if(orthoErr <= 1e-4 * l2Min) {
+    invBasis = transpose(mat3(ax / l2x, ay / l2y, az / l2z));
+    } else {
+    const mat3 basis = mat3(ax, ay, az);
+    if(abs(determinant(basis)) < 1e-18)
+      return;
+    invBasis = inverse(basis);
+    }
   occMask  = b.occMask;
 
-  // Project 8 OBB corners of [0..4]^3 to screen space.
-  const vec3 eX = ax * 4.0;
-  const vec3 eY = ay * 4.0;
-  const vec3 eZ = az * 4.0;
+  // Project 8 OBB corners of [0..4]^3 via 4 linear clip vectors instead of 8 full mat4 multiplies.
+  const vec4 c0 = scene.viewProject * vec4(brickOriginW, 1.0);
+  const vec4 cx = scene.viewProject * vec4(ax * 4.0, 0.0);
+  const vec4 cy = scene.viewProject * vec4(ay * 4.0, 0.0);
+  const vec4 cz = scene.viewProject * vec4(az * 4.0, 0.0);
   vec2 mn = vec2(1e30);
   vec2 mx = vec2(-1e30);
   float zLo = 1.0;
   uint behindCount = 0u;
   const vec2 vp = vec2(float(push.screenW), float(push.screenH));
   for(uint cm = 0u; cm < 8u; ++cm) {
-    vec3 wp = brickOriginW;
-    if((cm & 1u) != 0u) wp += eX;
-    if((cm & 2u) != 0u) wp += eY;
-    if((cm & 4u) != 0u) wp += eZ;
-    const vec4 clip = scene.viewProject * vec4(wp, 1.0);
+    vec4 clip = c0;
+    if((cm & 1u) != 0u) clip += cx;
+    if((cm & 2u) != 0u) clip += cy;
+    if((cm & 4u) != 0u) clip += cz;
     if(clip.w <= 1e-5) {
       ++behindCount;
       zLo = 0.0;
@@ -307,7 +346,15 @@ void main() {
   const uint voxCount = visDrawIndirect[55];
   const uint lane     = gl_LocalInvocationID.x;
   const uint stride   = gl_NumWorkGroups.x;
-  const vec2 invVp    = 1.0 / vec2(float(push.screenW), float(push.screenH));
+  if(lane == 0u) {
+    const vec2 invVp = 1.0 / vec2(float(push.screenW), float(push.screenH));
+    sUnprojX   = scene.viewProjectInv[0] * (2.0 * invVp.x);
+    sUnprojY   = scene.viewProjectInv[1] * (2.0 * invVp.y);
+    sUnprojZ   = scene.viewProjectInv[2];
+    sUnprojOff = scene.viewProjectInv[0] * (invVp.x - 1.0)
+               + scene.viewProjectInv[1] * (invVp.y - 1.0)
+               + scene.viewProjectInv[3];
+    }
 
   for(uint workIdx = gl_WorkGroupID.x; workIdx < voxCount; workIdx += stride) {
     if(lane == 0u) {
@@ -348,9 +395,14 @@ void main() {
         const uint area = bw * bh;
         if(area <= 64u) {
           const uint payload = VIS_ID_VOXEL_BIT | ((sVisClusterIdx + 1u) << 7u) | (1u << 6u) | (lane & 0x3Fu);
-          for(int py = box.y; py <= box.w; ++py) {
-            for(int px = box.x; px <= box.z; ++px)
-              traceBrickPixel(px, py, occMask, brickOriginW, invBasis, minZ, payload, invVp);
+          const BrickRayBasis rb = makeBrickRayBasis(brickOriginW, invBasis);
+          if(area == 1u) {
+            traceBrickPixel(box.x, box.y, occMask, rb, minZ, payload);
+            } else {
+            for(int py = box.y; py <= box.w; ++py) {
+              for(int px = box.x; px <= box.z; ++px)
+                traceBrickPixel(px, py, occMask, rb, minZ, payload);
+              }
             }
           } else {
           const uint slot = atomicAdd(sBigCount, 1u);
@@ -373,23 +425,30 @@ void main() {
         ivec4 box;
         float minZ;
         prepareBrick(bi, valid, occMask, brickOriginW, invBasis, box, minZ);
-        sCurMask     = valid ? occMask : uvec2(0u);
-        sCurOriginW  = brickOriginW;
-        sCurInvBasis = invBasis;
-        sCurBox      = box;
-        sCurMinZ     = minZ;
-        sCurPayload  = VIS_ID_VOXEL_BIT | ((sVisClusterIdx + 1u) << 7u) | (1u << 6u) | (bi & 0x3Fu);
+        sCurMask = valid ? occMask : uvec2(0u);
+        if(valid) {
+          const BrickRayBasis rb = makeBrickRayBasis(brickOriginW, invBasis);
+          sCurOriginB = rb.originB;
+          sCurBOff    = rb.bOff;
+          sCurBX      = rb.bX;
+          sCurBY      = rb.bY;
+          sCurBZ      = rb.bZ;
+          }
+        sCurBox     = box;
+        sCurMinZ    = minZ;
+        sCurPayload = VIS_ID_VOXEL_BIT | ((sVisClusterIdx + 1u) << 7u) | (1u << 6u) | (bi & 0x3Fu);
         }
       barrier();
 
       if(sCurMask != uvec2(0u)) {
+        const BrickRayBasis rb = BrickRayBasis(sCurOriginB, sCurBOff, sCurBX, sCurBY, sCurBZ);
         const uint bw   = uint(sCurBox.z - sCurBox.x + 1);
         const uint bh   = uint(sCurBox.w - sCurBox.y + 1);
         const uint area = bw * bh;
         for(uint p = lane; p < area; p += 64u) {
           const int py = sCurBox.y + int(p / bw);
           const int px = sCurBox.x + int(p % bw);
-          traceBrickPixel(px, py, sCurMask, sCurOriginW, sCurInvBasis, sCurMinZ, sCurPayload, invVp);
+          traceBrickPixel(px, py, sCurMask, rb, sCurMinZ, sCurPayload);
           }
         }
       barrier();

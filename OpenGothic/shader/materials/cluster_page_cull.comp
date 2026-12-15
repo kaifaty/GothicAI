@@ -669,7 +669,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
     if((push.flags & 64u) != 0u && (inst.flags & 8u) != 0u) {
 #if defined(VIS_HIZ_2PASS)
-      if((push.flags & 1024u) != 0u && prevHiZOccluded(bounds)) {
+      if((push.flags & 1024u) != 0u && (inst.flags & 16u) == 0u && prevHiZOccluded(bounds)) {
         const uint disCap = visDisoccluded.length();
         const uint disIdx = atomicAdd(visDrawIndirect[13], 1u);
         if(disIdx < disCap) {

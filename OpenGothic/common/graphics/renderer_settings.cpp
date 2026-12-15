@@ -17,6 +17,7 @@
 #include "graphics/clothgpu.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
+#include "graphics/clusterpagepool.h"
 #include "graphics/phase7opt.h"
 #include "graphics/visbuffer.h"
 
@@ -670,6 +671,18 @@ void Renderer::setupSettings() {
     const bool  lsVisOn  = VisBuffer::landscapeVisBufferEnabled();
     Log::i("render: landscape visbuffer = ", lsVisOn ? "on" : "off",
            (envLsVis!=nullptr && *envLsVis!='\0') ? " by OPENGOTHIC_LANDSCAPE_VISBUFFER" : " by [INTERNAL] landscapeVisBuffer");
+  }
+  {
+    const char* envMovVis = std::getenv("OPENGOTHIC_MOVABLE_VISBUFFER");
+    const bool  movVisOn  = VisBuffer::movableVisBufferEnabled();
+    Log::i("render: movable visbuffer = ", movVisOn ? "on" : "off",
+           (envMovVis!=nullptr && *envMovVis!='\0') ? " by OPENGOTHIC_MOVABLE_VISBUFFER" : " by [INTERNAL] movableVisBuffer");
+  }
+  {
+    const char* envPoseOpt = std::getenv("OPENGOTHIC_TREE_POSE_OPT");
+    const bool  poseOptOn  = ClusterPagePool::treePoseOptEnabled();
+    Log::i("render: tree pose opt = ", poseOptOn ? "on" : "off",
+           (envPoseOpt!=nullptr && *envPoseOpt!='\0') ? " by OPENGOTHIC_TREE_POSE_OPT" : " by [INTERNAL] treePoseOpt");
   }
   {
     const char* envTile = std::getenv("OPENGOTHIC_VIS_TILE_BINNING");

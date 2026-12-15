@@ -37,16 +37,16 @@ layout(binding = 1, std430) readonly  buffer  Mem             { uint      instan
 layout(binding = 2, std430) readonly  buffer  TreeRigBoneBuf  { TreeBone  rigBones[];     };
 // Each job: x=instanceId, y=boneOffset, z=boneCount|(active<<16), w=floatBitsToUint(rigHeightCm)
 layout(binding = 3, std430) readonly  buffer  TreePoseJobBuf  { uvec4     jobs[];         };
-// Per rig-instance output: x=curPoseBase, y=prevPoseBase, z=boneCount, w=flags
-layout(binding = 4, std430) writeonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[]; };
+// Per rig-instance output: x=curPoseBase, y=prevPoseBase, z=boneCount, w=tag (instId[23:0] | slot<<24 | epoch<<25)
+layout(binding = 4, std430) buffer            TreePoseMetaBuf { uvec4     treePoseMeta[]; };
 layout(binding = 5, std430) writeonly buffer  TreePoseBuf     { TreePose  treePoses[];    };
 layout(binding = 6, std430) buffer            TreePoseAlloc   { uint      poseAlloc[];    };
 
 layout(push_constant, std430) uniform UboPush {
   uint jobCount;
-  uint maxPoseBones;
+  uint halfPoseBones; // per-slot capacity (slot 0: [0, half), slot 1: [half, 2*half))
   uint jobOffset;
-  uint pad0;
+  uint poseCtrl;      // bit 0: curSlot, bit 1: reusePrev, bits 2..8: curEpoch, bits 9..15: prevEpoch
   } push;
 
 shared mat4x3 sMat;
@@ -55,10 +55,13 @@ shared uint   sBoneOff;
 shared uint   sBoneCnt;
 shared uint   sCurBase;
 shared uint   sPrevBase;
+shared uint   sSolvePrev;
 shared uint   sGeneralHier;
+shared uint   sTrunkEnd;
 shared vec4   sWindCur;
 shared vec4   sWindPrev;
 shared vec4   sFade;
+shared uint   sBoneInfo[MAX_SHARED_BONES]; // parent[15:0] | (kind << 16)
 shared TreePose sPose[MAX_SHARED_BONES];
 
 mat4x3 pullInstanceMat(uint i) {
@@ -174,15 +177,27 @@ void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint
   const uint bOff = sBoneOff;
   const uint bCnt = sBoneCnt;
   if(bCnt <= MAX_SHARED_BONES) {
-    if(lane == 0u)
+    if(lane == 0u) {
       sGeneralHier = 0u;
+      sTrunkEnd    = 0u;
+      }
     barrier();
+    // Single coalesced global read per bone: cache parent & kind in shared memory and track max trunk index.
     for(uint b = lane; b < bCnt; b += 64u) {
       const TreeBone bone = rigBones[bOff + b];
-      sPose[b] = evalLocalPose(bone, wind, fade);
+      sPose[b]     = evalLocalPose(bone, wind, fade);
+      sBoneInfo[b] = (bone.parent & 0xFFFFu) | (bone.kind << 16u);
+      if(b > 0u && bone.kind == 1u)
+        atomicMax(sTrunkEnd, b);
+      }
+    barrier();
+
+    for(uint b = lane; b < bCnt; b += 64u) {
       if(b > 0u) {
-        const uint pKind = rigBones[bOff + bone.parent].kind;
-        if(bone.kind != 1u && bone.kind <= pKind)
+        const uint info  = sBoneInfo[b];
+        const uint kind  = info >> 16u;
+        const uint pKind = sBoneInfo[info & 0xFFFFu] >> 16u;
+        if(kind != 1u && kind <= pKind)
           atomicOr(sGeneralHier, 1u);
         }
       }
@@ -190,29 +205,30 @@ void solvePass(const uint poseBase, const vec4 wind, const vec4 fade, const uint
 
     if(sGeneralHier == 0u) {
       if(lane == 0u) {
-        for(uint b = 1u; b < bCnt; ++b) {
-          const TreeBone bone = rigBones[bOff + b];
-          if(bone.kind == 1u)
-            sPose[b] = mulPose(sPose[bone.parent], sPose[b]);
+        const uint trunkEnd = sTrunkEnd;
+        for(uint b = 1u; b <= trunkEnd; ++b) {
+          const uint info = sBoneInfo[b];
+          if((info >> 16u) == 1u)
+            sPose[b] = mulPose(sPose[info & 0xFFFFu], sPose[b]);
           }
         }
       barrier();
       for(uint b = lane; b < bCnt; b += 64u) {
-        const TreeBone bone = rigBones[bOff + b];
-        if(bone.kind == 2u)
-          sPose[b] = mulPose(sPose[bone.parent], sPose[b]);
+        const uint info = sBoneInfo[b];
+        if((info >> 16u) == 2u)
+          sPose[b] = mulPose(sPose[info & 0xFFFFu], sPose[b]);
         }
       barrier();
       for(uint b = lane; b < bCnt; b += 64u) {
-        const TreeBone bone = rigBones[bOff + b];
-        if(bone.kind == 3u)
-          sPose[b] = mulPose(sPose[bone.parent], sPose[b]);
+        const uint info = sBoneInfo[b];
+        if((info >> 16u) == 3u)
+          sPose[b] = mulPose(sPose[info & 0xFFFFu], sPose[b]);
         }
       barrier();
       } else {
       if(lane == 0u) {
         for(uint b = 1u; b < bCnt; ++b) {
-          const uint p = rigBones[bOff + b].parent;
+          const uint p = sBoneInfo[b] & 0xFFFFu;
           sPose[b] = mulPose(sPose[p], sPose[b]);
           }
         }
@@ -241,19 +257,33 @@ void main() {
 
   if(lane == 0u) {
     const uvec4 job = jobs[jobIdx];
-    const uint instId  = job.x;
-    const uint bOff    = job.y;
-    const uint bCnt    = job.z & 0xFFFFu;
+    const uint instId   = job.x;
+    const uint bOff     = job.y;
+    const uint bCnt     = job.z & 0xFFFFu;
     const bool isActive = ((job.z >> 16u) & 1u) != 0u;
     const float height  = max(uintBitsToFloat(job.w), 1.0);
 
-    sBoneOff  = bOff;
-    sBoneCnt  = bCnt;
-    sHeight   = height;
-    sCurBase  = INVALID_POSE;
-    sPrevBase = INVALID_POSE;
+    const uint curSlot   = push.poseCtrl & 1u;
+    const uint prevSlot  = 1u - curSlot;
+    const bool reusePrev = (push.poseCtrl & 2u) != 0u;
+    const uint curEpoch  = (push.poseCtrl >> 2u) & 0x7Fu;
+    const uint prevEpoch = (push.poseCtrl >> 9u) & 0x7Fu;
+    const uint curBegin  = curSlot  * push.halfPoseBones;
+    const uint prevBegin = prevSlot * push.halfPoseBones;
+
+    sBoneOff   = bOff;
+    sBoneCnt   = bCnt;
+    sHeight    = height;
+    sCurBase   = INVALID_POSE;
+    sPrevBase  = INVALID_POSE;
+    sSolvePrev = 0u;
+
+    const uvec4 oldMeta = reusePrev ? treePoseMeta[jobIdx] : uvec4(INVALID_POSE, INVALID_POSE, 0u, 0u);
+    uint outTag = 0u;
 
     if(isActive && instId != INVALID_POSE && bCnt > 0u) {
+      outTag = (instId & 0x00FFFFFFu) | (curSlot << 24u) | (curEpoch << 25u);
+      const uint prevTag = (instId & 0x00FFFFFFu) | (prevSlot << 24u) | (prevEpoch << 25u);
       const mat4x3 mat = pullInstanceMat(instId);
       sMat = mat;
       // Packed bits: AnchorTree (1<<24), wind=1.0, flutter=1.0
@@ -267,30 +297,40 @@ void main() {
 
       const bool needCur  = (fade3.x > 0.0 && sWindCur.y > 0.0);
       const bool needPrev = (scene.motionVectors != 0u && fade3.x > 0.0 && sWindPrev.y > 0.0);
-      const uint needed   = (needCur ? bCnt : 0u) + (needPrev ? bCnt : 0u);
-      if(needed > 0u) {
-        const uint base = atomicAdd(poseAlloc[0], needed);
-        if(base + needed <= push.maxPoseBones) {
-          uint cursor = base;
-          if(needCur) {
-            sCurBase = cursor;
-            cursor += bCnt;
-            }
-          if(needPrev) {
-            sPrevBase = cursor;
-            }
-          atomicAdd(poseAlloc[1], 1u);
+      if(needCur) {
+        const uint rel = atomicAdd(poseAlloc[0], bCnt);
+        if(rel + bCnt <= push.halfPoseBones) {
+          sCurBase = curBegin + rel;
           } else {
-          atomicMin(poseAlloc[0], push.maxPoseBones);
+          atomicMin(poseAlloc[0], push.halfPoseBones);
+          }
+        }
+      if(needPrev) {
+        if(reusePrev && oldMeta.z == bCnt && oldMeta.w == prevTag) {
+          // Exact previous frame's current pose is already resident in prevSlot (zero recompute / bandwidth).
+          sPrevBase  = oldMeta.x;
+          sSolvePrev = 0u;
+          } else if(!reusePrev) {
+          const uint rel = atomicAdd(poseAlloc[1], bCnt);
+          if(rel + bCnt <= push.halfPoseBones) {
+            sPrevBase  = prevBegin + rel;
+            sSolvePrev = 1u;
+            } else {
+            atomicMin(poseAlloc[1], push.halfPoseBones);
+            }
+          } else {
+          // Newly activated tree on a reuse frame: hold zero wind velocity for this single spawn frame.
+          sPrevBase  = sCurBase;
+          sSolvePrev = 0u;
           }
         }
       }
-    treePoseMeta[jobIdx] = uvec4(sCurBase, sPrevBase, bCnt, 0u);
+    treePoseMeta[jobIdx] = uvec4(sCurBase, sPrevBase, bCnt, outTag);
     }
   barrier();
 
   if(sCurBase != INVALID_POSE)
     solvePass(sCurBase, sWindCur, sFade, lane);
-  if(sPrevBase != INVALID_POSE)
+  if(sSolvePrev != 0u && sPrevBase != INVALID_POSE)
     solvePass(sPrevBase, sWindPrev, sFade, lane);
   }
