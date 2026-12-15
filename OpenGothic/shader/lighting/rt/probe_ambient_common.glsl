@@ -16,12 +16,11 @@ Probe mkZeroProbe() {
 
 Probe readProbe(const ivec3 gridPos, const vec3 wpos, out uint id, inout bool err) {
   const uint h       = probeGridPosHash(gridPos) % hashTable.length();
-  const uint count    = min(probeHeader.count, uint(probe.length()));
-  const uint maxSteps = min(count, 16u);
-  uint       probeId  = hashTable[h];
+  const uint count   = min(probeHeader.count, uint(probe.length()));
+  uint       probeId = hashTable[h];
 
   [[loop]]
-  for(uint i = 0u; i < maxSteps && probeId < count; ++i) {
+  for(uint i = 0u; i < count && probeId < count; ++i) {
     const Probe p = probe[probeId];
     if((p.bits & UNUSED_BIT) != 0u)
       err = true;

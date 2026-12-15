@@ -153,7 +153,17 @@ vec3 probeShEval(const vec4 t[7], vec3 n) {
   }
 
 uint probeGridPosHash(ivec3 gridPos) {
-  return (gridPos.x * 18397) + (gridPos.y * 20483) + (gridPos.z * 29303);
+  // Avalanche mix (Murmur3 fmix32) so coarse-LOD positions (multiples of 2^lod) spread uniformly
+  // across all power-of-two hashTable buckets instead of collapsing onto low-bit multiples.
+  uint h = uint(gridPos.x) * 374761393u
+         + uint(gridPos.y) * 668265263u
+         + uint(gridPos.z) * 2147483647u;
+  h ^= h >> 15u;
+  h *= 0x85EBCA6Bu;
+  h ^= h >> 13u;
+  h *= 0xC2B2AE35u;
+  h ^= h >> 16u;
+  return h;
   }
 
 uint probePositionKey(vec3 pos) {
