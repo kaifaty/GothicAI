@@ -175,7 +175,13 @@ void GrassField::cull(Encoder<CommandBuffer>& cmd, uint8_t fId, const Texture2d&
       }
     }
 
-  frame.cells = device.descriptors(cellBuffers);
+  if(frame.cells.isEmpty() || frame.cellEpoch != cellEpoch || frame.cellBufs != cellBuffers) {
+    if(!frame.cells.isEmpty())
+      Resources::recycle(std::move(frame.cells));
+    frame.cells     = device.descriptors(cellBuffers);
+    frame.cellBufs  = std::move(cellBuffers);
+    frame.cellEpoch = cellEpoch;
+    }
   reserveBuffer(frame.draws,   BufferHeap::Upload, drawData.size()*sizeof(CullDraw));
   reserveBuffer(frame.blocks,  BufferHeap::Upload, blocks.size()*sizeof(CullBlock));
   reserveBuffer(frame.windows, BufferHeap::Upload, windows.size()*sizeof(windows.front()));

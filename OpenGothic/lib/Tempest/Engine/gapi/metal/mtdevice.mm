@@ -40,6 +40,38 @@ static MTL::LanguageVersion languageVersion() {
   return std::min<MTL::LanguageVersion>(MTL::LanguageVersion3_1, opt->languageVersion());
   }
 
+static bool metalInt64AtomicsEnvEnabled() {
+  const char* v = std::getenv("OPENGOTHIC_METAL_INT64_ATOMICS");
+  if(v==nullptr || *v=='\0')
+    return true;
+  return std::strcmp(v, "0")!=0 && std::strcmp(v, "off")!=0 && std::strcmp(v, "false")!=0;
+  }
+
+static bool probeMetalInt64MinMaxAtomics(MTL::Device& dev, MTL::LanguageVersion mslVersion) {
+  static constexpr const char* kProbeSrc =
+      "#include <metal_stdlib>\n"
+      "using namespace metal;\n"
+      "kernel void k(device ulong* b [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+      "  atomic_max_explicit((device atomic_ulong*)&b[i], ulong(i), memory_order_relaxed);\n"
+      "}\n";
+  auto opt = NsPtr<MTL::CompileOptions>::init();
+  opt->setLanguageVersion(mslVersion);
+  auto src = NsPtr<NS::String>(NS::String::string(kProbeSrc, NS::UTF8StringEncoding));
+  src->retain();
+  NS::Error* err = nullptr;
+  auto lib = NsPtr<MTL::Library>(dev.newLibrary(src.get(), opt.get(), &err));
+  if(lib.get()==nullptr)
+    return false;
+  auto fnName = NsPtr<NS::String>(NS::String::string("k", NS::UTF8StringEncoding));
+  fnName->retain();
+  auto fn = NsPtr<MTL::Function>(lib->newFunction(fnName.get()));
+  if(fn.get()==nullptr)
+    return false;
+  err = nullptr;
+  auto pso = NsPtr<MTL::ComputePipelineState>(dev.newComputePipelineState(fn.get(), &err));
+  return pso.get()!=nullptr;
+  }
+
 static std::mutex probeDeviceSync;
 static MTL::Device* probeDevice = nullptr;
 
@@ -589,6 +621,10 @@ void MtDevice::deductProps(AbstractGraphicsApi::Props& prop, MTL::Device& dev) {
     // 2.2 for images
     prop.storeAndAtomicVs = true;
     prop.storeAndAtomicFs = true;
+    }
+  if(dev.supportsFamily(MTL::GPUFamilyMetal3) && mslVersion>=MTL::LanguageVersion3_1 &&
+     metalInt64AtomicsEnvEnabled()) {
+    prop.bufferInt64Atomics = probeMetalInt64MinMaxAtomics(dev, MTL::LanguageVersion(mslVersion));
     }
 
   if(dev.supportsFamily(MTL::GPUFamilyMetal3) && dev.argumentBuffersSupport()>=MTL::ArgumentBuffersTier2) {

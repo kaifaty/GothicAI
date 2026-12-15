@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <map>
+#include <set>
 #include <vector>
 #include <thread>
 
@@ -111,7 +113,8 @@ class InstanceStorage {
     void   markFresh(const Range& r);
     void   pushCopies(std::vector<Copy>& out, size_t firstBlock, size_t endBlock);
 
-    std::vector<Range>      rgn;
+    std::map<size_t, size_t>            freeByAddr; // begin -> size (disjoint, non-adjacent)
+    std::set<std::pair<size_t, size_t>> freeBySize; // (size, begin) for O(log F) best-fit lookup
     std::vector<uint32_t>   durty;
     std::atomic<uint32_t>   dirtyMinWord {UINT32_MAX};
     std::atomic<uint32_t>   dirtyMaxWord {0};

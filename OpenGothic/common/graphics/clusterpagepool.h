@@ -25,8 +25,11 @@ class ClusterPageLru {
     struct PageMeta {
       bool                  active             = false;
       bool                  isRoot             = false;
+      bool                  inLru              = false;
       uint32_t              slot               = InvalidSlot;
       uint32_t              residentChildCount = 0;
+      uint32_t              lruPrev            = InvalidSlot;
+      uint32_t              lruNext            = InvalidSlot;
       uint64_t              lastUsedFrame      = 0;
       std::vector<uint32_t> deps; // global page IDs that must be resident before this page
       };
@@ -44,6 +47,8 @@ class ClusterPageLru {
       pages_.clear();
       slots_.clear();
       freeSlots_.clear();
+      lruHead_ = InvalidSlot;
+      lruTail_ = InvalidSlot;
       residentCount_ = 0;
       rootResidentCount_ = 0;
       reservedRoots_ = 0;
@@ -80,6 +85,7 @@ class ClusterPageLru {
       if(p.isRoot && reservedRoots_ > 0u)
         --reservedRoots_;
       if(p.slot != InvalidSlot) {
+        lruUnlink(globalPageId);
         const uint32_t s = p.slot;
         for(uint32_t dep : p.deps) {
           if(dep < pages_.size() && pages_[dep].residentChildCount > 0u)
@@ -120,6 +126,8 @@ class ClusterPageLru {
         return;
       p.lastUsedFrame = frame;
       slots_[p.slot].lastUsedFrame = frame;
+      if(!p.isRoot)
+        lruInsertSorted(globalPageId);
       for(uint32_t dep : p.deps)
         touch(dep, frame);
       }
@@ -150,29 +158,24 @@ class ClusterPageLru {
         slots_.push_back({InvalidSlot, 0u});
         }
       else {
-        // Leaf-first fence-safe LRU eviction.
-        uint64_t bestFrame = std::numeric_limits<uint64_t>::max();
-        uint32_t victimSlot = InvalidSlot;
-        for(uint32_t s = 0; s < slots_.size(); ++s) {
-          const uint32_t gid = slots_[s].globalPageId;
-          if(gid == InvalidSlot || gid >= pages_.size())
-            continue;
+        // Leaf-first fence-safe LRU eviction via intrusive list sorted ascending by lastUsedFrame.
+        uint32_t victimPage = InvalidSlot;
+        for(uint32_t gid = lruHead_; gid != InvalidSlot; gid = pages_[gid].lruNext) {
           const auto& cand = pages_[gid];
-          if(cand.isRoot || cand.residentChildCount != 0u)
-            continue;
           if(cand.lastUsedFrame + fenceLag_ >= frame)
+            break;
+          if(cand.residentChildCount != 0u)
             continue;
           if(std::find(p.deps.begin(), p.deps.end(), gid) != p.deps.end())
             continue;
-          if(cand.lastUsedFrame < bestFrame) {
-            bestFrame = cand.lastUsedFrame;
-            victimSlot = s;
-            }
+          victimPage = gid;
+          break;
           }
-        if(victimSlot == InvalidSlot)
+        if(victimPage == InvalidSlot)
           return InvalidSlot;
-        const uint32_t victimPage = slots_[victimSlot].globalPageId;
         auto& vp = pages_[victimPage];
+        const uint32_t victimSlot = vp.slot;
+        lruUnlink(victimPage);
         for(uint32_t dep : vp.deps) {
           if(dep < pages_.size() && pages_[dep].residentChildCount > 0u)
             --pages_[dep].residentChildCount;
@@ -189,6 +192,8 @@ class ClusterPageLru {
       p.lastUsedFrame = frame;
       slots_[slot].globalPageId = globalPageId;
       slots_[slot].lastUsedFrame = frame;
+      if(!p.isRoot)
+        lruInsertSorted(globalPageId);
       for(uint32_t dep : p.deps)
         ++pages_[dep].residentChildCount;
       ++residentCount_;
@@ -211,17 +216,71 @@ class ClusterPageLru {
           if(!isResident(dep))
             return false;
         }
+      uint32_t lruCount = 0u;
+      uint64_t prevFrame = 0u;
+      for(uint32_t gid = lruHead_; gid != InvalidSlot; gid = pages_[gid].lruNext) {
+        if(gid >= pages_.size() || !pages_[gid].active || pages_[gid].isRoot || pages_[gid].slot == InvalidSlot || !pages_[gid].inLru)
+          return false;
+        if(lruCount > 0u && pages_[gid].lastUsedFrame < prevFrame)
+          return false;
+        prevFrame = pages_[gid].lastUsedFrame;
+        if(++lruCount > maxSlots_)
+          return false;
+        }
+      if(lruCount + rootResidentCount_ != residentCount_)
+        return false;
       return true;
       }
 
     const std::vector<PageMeta>& pages() const { return pages_; }
 
   private:
+    void lruUnlink(uint32_t gid) {
+      auto& p = pages_[gid];
+      if(!p.inLru)
+        return;
+      if(p.lruPrev != InvalidSlot)
+        pages_[p.lruPrev].lruNext = p.lruNext;
+      else
+        lruHead_ = p.lruNext;
+      if(p.lruNext != InvalidSlot)
+        pages_[p.lruNext].lruPrev = p.lruPrev;
+      else
+        lruTail_ = p.lruPrev;
+      p.lruPrev = InvalidSlot;
+      p.lruNext = InvalidSlot;
+      p.inLru   = false;
+      }
+
+    void lruInsertSorted(uint32_t gid) {
+      lruUnlink(gid);
+      auto& p = pages_[gid];
+      // Fast path: frames advance monotonically so almost every touch/install appends at tail in O(1).
+      uint32_t after = lruTail_;
+      while(after != InvalidSlot && pages_[after].lastUsedFrame > p.lastUsedFrame)
+        after = pages_[after].lruPrev;
+      p.lruPrev = after;
+      if(after != InvalidSlot) {
+        p.lruNext = pages_[after].lruNext;
+        pages_[after].lruNext = gid;
+        } else {
+        p.lruNext = lruHead_;
+        lruHead_ = gid;
+        }
+      if(p.lruNext != InvalidSlot)
+        pages_[p.lruNext].lruPrev = gid;
+      else
+        lruTail_ = gid;
+      p.inLru = true;
+      }
+
     uint32_t              maxSlots_          = 6144u;
     uint64_t              fenceLag_          = 3u;
     std::vector<PageMeta> pages_;
     std::vector<SlotMeta> slots_;
     std::vector<uint32_t> freeSlots_;
+    uint32_t              lruHead_           = InvalidSlot;
+    uint32_t              lruTail_           = InvalidSlot;
     uint32_t              residentCount_     = 0;
     uint32_t              rootResidentCount_ = 0;
     uint32_t              reservedRoots_     = 0;

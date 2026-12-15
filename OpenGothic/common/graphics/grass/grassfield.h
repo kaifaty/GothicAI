@@ -268,10 +268,13 @@ class GrassField final {
     uint32_t                            floraMeshLod1Verts = 0;
     bool                                floraMeshTextured  = false;
     struct CullFrame final {
-      Tempest::DescriptorArray cells;
-      Tempest::StorageBuffer   draws, blocks, compact, windows, stats;
-      uint32_t                 candidates = 0; // of the dispatch whose stats this slot holds
+      Tempest::DescriptorArray                   cells;
+      std::vector<const Tempest::StorageBuffer*> cellBufs;
+      uint64_t                                   cellEpoch  = 0;
+      Tempest::StorageBuffer                     draws, blocks, compact, windows, stats;
+      uint32_t                                   candidates = 0; // of the dispatch whose stats this slot holds
       } cullGpu[Resources::MaxFramesInFlight];
+    uint64_t                            cellEpoch  = 1;
     uint32_t                            wasteFrame = 0;
     uint64_t                            prepareNs  = 0;
     uint64_t                            drawNs     = 0;

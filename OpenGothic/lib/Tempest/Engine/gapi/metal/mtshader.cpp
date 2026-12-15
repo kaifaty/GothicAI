@@ -93,6 +93,11 @@ static std::string translate(const MtDevice& dev, const void* source, size_t src
         optMSL.msl_version = std::max(optMSL.msl_version, ver);
         break;
         }
+      case spv::CapabilityInt64Atomics: {
+        auto ver = spirv_cross::CompilerMSL::Options::make_msl_version(2,4);
+        optMSL.msl_version = std::max(optMSL.msl_version, ver);
+        break;
+        }
       default:
         break;
       }

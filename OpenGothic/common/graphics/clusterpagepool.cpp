@@ -1112,6 +1112,39 @@ void ClusterPagePool::ensurePoolCapacity(Encoder<CommandBuffer>& cmd, uint32_t n
   }
 
 void ClusterPagePool::ioWorkerLoop() {
+  struct OpenFile {
+    std::filesystem::path path;
+    std::ifstream         stream;
+    uint64_t              lastUse = 0;
+    };
+  constexpr size_t kMaxOpenFiles = 16;
+  std::vector<OpenFile> fileCache;
+  fileCache.reserve(kMaxOpenFiles);
+  uint64_t useSeq = 0;
+
+  auto acquireStream = [&](const std::filesystem::path& path) -> OpenFile* {
+    for(auto& f : fileCache) {
+      if(f.path == path && f.stream.is_open()) {
+        f.stream.clear();
+        f.lastUse = ++useSeq;
+        return &f;
+        }
+      }
+    std::ifstream st(path, std::ios::binary);
+    if(!st.is_open())
+      return nullptr;
+    if(fileCache.size() < kMaxOpenFiles) {
+      fileCache.push_back(OpenFile{path, std::move(st), ++useSeq});
+      return &fileCache.back();
+      }
+    auto victim = std::min_element(fileCache.begin(), fileCache.end(),
+                                   [](const OpenFile& a, const OpenFile& b) { return a.lastUse < b.lastUse; });
+    victim->path    = path;
+    victim->stream  = std::move(st);
+    victim->lastUse = ++useSeq;
+    return &(*victim);
+    };
+
   for(;;) {
     IoRequest req;
     {
@@ -1119,21 +1152,28 @@ void ClusterPagePool::ioWorkerLoop() {
       ioCv_.wait(lk, [&] { return ioStop_ || !ioPending_.empty(); });
       if(ioStop_)
         return;
-      // Pop highest-priority pending request.
+      // Pop highest-priority pending request in O(1) swap-and-pop.
       auto best = std::max_element(ioPending_.begin(), ioPending_.end(),
                                    [](const IoRequest& a, const IoRequest& b) { return a.priority < b.priority; });
       req = std::move(*best);
-      ioPending_.erase(best);
+      if(best + 1 != ioPending_.end())
+        *best = std::move(ioPending_.back());
+      ioPending_.pop_back();
     }
 
     std::vector<uint8_t> pageBuf(ClusterPages::PageSizeBytes, 0u);
     bool ok = false;
-    std::ifstream file(req.filePath, std::ios::binary);
-    if(file && file.seekg(std::streamoff(req.fileOffset)) &&
-       file.read(reinterpret_cast<char*>(pageBuf.data()), std::streamsize(req.byteSize))) {
-      std::span<const uint8_t> raw(pageBuf.data(), req.byteSize);
-      ok = ClusterPages::validatePageBytes(raw, req.localPageId, req.expectedClusters,
-                                           req.expectedPosStep, req.groupCount, req.totalClusters);
+    if(auto* entry = acquireStream(req.filePath)) {
+      if(entry->stream.seekg(std::streamoff(req.fileOffset)) &&
+         entry->stream.read(reinterpret_cast<char*>(pageBuf.data()), std::streamsize(req.byteSize))) {
+        std::span<const uint8_t> raw(pageBuf.data(), req.byteSize);
+        ok = ClusterPages::validatePageBytes(raw, req.localPageId, req.expectedClusters,
+                                             req.expectedPosStep, req.groupCount, req.totalClusters);
+        } else {
+        entry->stream.close();
+        entry->path.clear();
+        entry->lastUse = 0;
+        }
       }
 
     if(ok) {

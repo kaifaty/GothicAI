@@ -10467,8 +10467,66 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id, 
 	else
 		use_native_image_atomic = false;
 
+	bool is_64bit_void_minmax = false;
 	if (type.width == 64)
-		SPIRV_CROSS_THROW("MSL currently does not support 64-bit atomics.");
+	{
+		const bool is_minmax = (opcode == OpAtomicUMax || opcode == OpAtomicUMin ||
+		                        opcode == OpAtomicSMax || opcode == OpAtomicSMin);
+		const bool is_device_buf = !use_native_image_atomic &&
+		                           ptr_type.storage != StorageClassImage &&
+		                           ptr_type.storage != StorageClassWorkgroup;
+		bool result_used = (current_function == nullptr);
+		if (!result_used && is_minmax && is_device_buf && msl_options.supports_msl_version(2, 4))
+		{
+			for (uint32_t block_id : current_function->blocks)
+			{
+				const auto &blk = get<SPIRBlock>(block_id);
+				if (blk.return_value == result_id || blk.condition == result_id ||
+				    blk.mesh.groups[0] == result_id || blk.mesh.groups[1] == result_id ||
+				    blk.mesh.groups[2] == result_id || blk.mesh.payload == result_id)
+				{
+					result_used = true;
+					break;
+				}
+				for (const auto &phi : blk.phi_variables)
+				{
+					if (phi.local_variable == result_id || phi.function_variable == result_id)
+					{
+						result_used = true;
+						break;
+					}
+				}
+				if (result_used)
+					break;
+				for (const auto &ins : blk.ops)
+				{
+					if (ins.length == 0)
+						continue;
+					const uint32_t *ins_ops = stream(ins);
+					const bool is_def = (ins.op == opcode && ins.length >= 2 && ins_ops[1] == result_id);
+					for (uint32_t k = (is_def ? 2u : 0u); k < ins.length; ++k)
+					{
+						if (ins_ops[k] == result_id)
+						{
+							result_used = true;
+							break;
+						}
+					}
+					if (result_used)
+						break;
+				}
+				if (result_used)
+					break;
+			}
+		}
+		if (msl_options.supports_msl_version(2, 4) && is_minmax && is_device_buf && !result_used)
+		{
+			is_64bit_void_minmax = true;
+			op = (opcode == OpAtomicUMax || opcode == OpAtomicSMax) ? "atomic_max" : "atomic_min";
+		}
+		else
+			SPIRV_CROSS_THROW("MSL currently does not support 64-bit atomics.");
+	}
 
 	auto remapped_type = type;
 	remapped_type.basetype = expected_type;
@@ -10698,21 +10756,23 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id, 
 		if (use_native_image_atomic)
 			exp += ".x";
 
+		const bool is_void_atomic = (strcmp(op, "atomic_store") == 0) || is_64bit_void_minmax;
+
 		// Vulkan: (section 9.29: ...  and values returned by atomic instructions in helper invocations are undefined)
 		if (check_discard)
 		{
 			exp += " : ";
-			if (strcmp(op, "atomic_store") != 0)
+			if (!is_void_atomic)
 				exp += join(type_to_glsl(get<SPIRType>(result_type)), "{}");
 			else
 				exp += "((void)0)";
 			exp += ")";
 		}
 
-		if (expected_type != type.basetype)
+		if (!is_void_atomic && expected_type != type.basetype)
 			exp = bitcast_expression(type, expected_type, exp);
 
-		if (strcmp(op, "atomic_store") != 0)
+		if (!is_void_atomic)
 			emit_op(result_type, result_id, exp, false);
 		else
 			statement(exp, ";");

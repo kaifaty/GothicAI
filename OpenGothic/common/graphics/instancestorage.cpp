@@ -540,29 +540,25 @@ InstanceStorage::Id InstanceStorage::alloc(const size_t size) {
     join();
 
   const auto nsize = alignAs(nextPot(uint32_t(size)), alignment);
-  for(size_t i=0; i<rgn.size(); ++i) {
-    if(rgn[i].size==nsize) {
-      auto ret = rgn[i];
-      ret.asize = size;
-      rgn.erase(rgn.begin()+intptr_t(i));
-      markFresh(ret);
-      return Id(*this,ret);
-      }
-    }
-  size_t retId = size_t(-1);
-  for(size_t i=0; i<rgn.size(); ++i) {
-    if(rgn[i].size>nsize && (retId==size_t(-1) || rgn[i].size<rgn[retId].size)) {
-      retId = i;
-      }
-    }
-  if(retId!=size_t(-1)) {
-    Range ret = rgn[retId];
+  auto it = freeBySize.lower_bound({nsize, 0});
+  if(it != freeBySize.end()) {
+    const size_t blkSize  = it->first;
+    const size_t blkBegin = it->second;
+    freeBySize.erase(it);
+    freeByAddr.erase(blkBegin);
+
+    Range ret;
+    ret.begin = blkBegin;
     ret.size  = nsize;
     ret.asize = size;
-    rgn[retId].begin += nsize;
-    rgn[retId].size  -= nsize;
+    if(blkSize > nsize) {
+      const size_t remBegin = blkBegin + nsize;
+      const size_t remSize  = blkSize  - nsize;
+      freeByAddr.emplace(remBegin, remSize);
+      freeBySize.emplace(remSize, remBegin);
+      }
     markFresh(ret);
-    return Id(*this,ret);
+    return Id(*this, ret);
     }
   Range r;
   r.begin = dataCpu.size();
@@ -632,21 +628,30 @@ const Tempest::StorageBuffer& InstanceStorage::ssbo() const {
 void InstanceStorage::free(const Range& r) {
   if(uploadPending.load(std::memory_order_acquire))
     join();
-  for(auto& i:rgn) {
-    if(i.begin+i.size==r.begin) {
-      i.size  += r.size;
-      return;
-      }
-    if(r.begin+r.size==i.begin) {
-      i.begin -= r.size;
-      i.size  += r.size;
-      return;
+  if(r.size==0)
+    return;
+  size_t begin = r.begin;
+  size_t size  = r.size;
+
+  // Coalesce with right neighbor if adjacent.
+  auto right = freeByAddr.lower_bound(begin);
+  if(right!=freeByAddr.end() && begin+size==right->first) {
+    size += right->second;
+    freeBySize.erase({right->second, right->first});
+    right = freeByAddr.erase(right);
+    }
+  // Coalesce with left neighbor if adjacent.
+  if(right!=freeByAddr.begin()) {
+    auto left = std::prev(right);
+    if(left->first+left->second==begin) {
+      begin = left->first;
+      size += left->second;
+      freeBySize.erase({left->second, left->first});
+      freeByAddr.erase(left);
       }
     }
-  auto at = std::lower_bound(rgn.begin(),rgn.end(),r,[](const Range& l, const Range& r){
-    return l.begin<r.begin;
-    });
-  rgn.insert(at,r);
+  freeByAddr.emplace(begin, size);
+  freeBySize.emplace(size, begin);
   }
 
 void InstanceStorage::uploadMain() {

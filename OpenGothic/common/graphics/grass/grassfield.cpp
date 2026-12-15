@@ -443,8 +443,10 @@ void GrassField::run() {
   }
 
 void GrassField::release(Cell& c) {
-  if(c.count!=0)
+  if(c.count!=0) {
     Resources::recycle(std::move(c.gpu));
+    ++cellEpoch;
+    }
   c.gpu     = StorageBuffer();
   c.batches.clear();
   c.cpu.clear();
@@ -462,6 +464,8 @@ void GrassField::upload(Cell& c, Done&& d) {
   c.minY    = d.blades.minY;
   c.maxY    = d.blades.maxY;
   c.count   = uint32_t(d.blades.blades.size());
+  if(c.count!=0)
+    ++cellEpoch;
   c.squareBounds = d.blades.squareBounds;
   c.ranks.clear();
   if(c.count==0)

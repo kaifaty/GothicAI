@@ -671,10 +671,48 @@ namespace {
     require(gpu.bytes.size()<=pages*2+131072,"reserve slack must stay bounded");
     }
 
+  // Verify O(log F) two-sided bridge coalescing and large alloc/free churn without fragmentation.
+  void testBridgeCoalesce256AndChurn() {
+    InstanceStorage storage;
+    auto a = storage.alloc(64);
+    auto b = storage.alloc(64);
+    auto c = storage.alloc(128);
+    auto guard = storage.alloc(64);
+    const size_t baseBegin = begin(a);
+    const size_t cpuSizeBefore = InstanceStorageContractAccess::cpu(storage).size();
+    require(begin(b)==baseBegin+64 && begin(c)==baseBegin+128, "contiguous 64+64+128 allocations expected");
+    // Free left (64) and right (128), then bridge (64) -> coalesces to 256 B at baseBegin.
+    a = {};
+    c = {};
+    b = {};
+    auto big = storage.alloc(256);
+    require(begin(big)==baseBegin, "two-sided bridge coalesce must reuse exact merged 256 B span");
+    require(InstanceStorageContractAccess::cpu(storage).size()==cpuSizeBefore,
+            "coalesced reuse must not grow backing storage");
+    big = {};
+    guard = {};
+
+    // 4096 alloc/free churn: release even slots, then odd slots, then allocate one large block without growth.
+    std::vector<InstanceStorage::Id> ids;
+    ids.reserve(4096);
+    for(int i=0;i<4096;++i)
+      ids.push_back(storage.alloc(64));
+    const size_t churnCap = InstanceStorageContractAccess::cpu(storage).size();
+    for(size_t i=0;i<ids.size();i+=2)
+      ids[i] = {};
+    for(size_t i=1;i<ids.size();i+=2)
+      ids[i] = {};
+    auto whole = storage.alloc(4096*64);
+    require(InstanceStorageContractAccess::cpu(storage).size()==churnCap,
+            "full checkerboard free must coalesce completely without growing backing storage");
+    (void)whole;
+    }
+
 int main() {
   require(!Resources::hasGraphicsDevice(),"CPU storage contract must not construct a graphics device");
   testZeroPaddingReuse();
   testReserveAmortization();
+  testBridgeCoalesce256AndChurn();
   testMovedGrowthAndPageResize();
   testMovedReusedRange();
   testWordBoundaries();
