@@ -192,7 +192,7 @@ int main(int argc,const char** argv) try {
     bool moving=j==5;
     auto& v=moving?scene["run"][0]:scene["static_views"][j];
     const std::string label=moving?"pass":v["name"].GetString();
-    const auto deadline=Clock::now()+std::chrono::seconds(!check && j==0 ? 12 : 0);
+    const auto deadline=Clock::now()+std::chrono::seconds(j==0 ? 12 : 0);
     for(int i=0;i<(j==0?95:check?30:64) || Clock::now()<deadline;++i) draw(v,i==0);
     if(!check)
       std::cout<<"View "<<label<<" start_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(

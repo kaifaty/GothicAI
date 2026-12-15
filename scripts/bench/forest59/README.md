@@ -74,7 +74,7 @@ python3 -B ridge.py passes/vis-native-empty passes/vis-game-empty
 
 [measure.py](measure.py) writes per-run `intervals.csv` with temperature, clock, power and whole-board memory samples. Short views can have no sensor sample. [series.py](series.py) validates all eight runs and writes `comparison.csv`. It checks timestamps, shot order, device name, GPU history and foliage paths before pooling the two repeats. UE GPU timestamps arrive asynchronously. The table uses application frame-start intervals in both engines.
 
-The first view warms up for at least 95 frames and 12 seconds. Subsequent views warm up for 64 frames. Both applications allow two frames in flight. Each timed run has 180 marks per static view and 121 for the flight. Excluding cuts leaves 179 and 120 intervals per run. FPS is 1,000 divided by mean milliseconds. The forest increment subtracts the mean of the empty run on that engine and view. It includes changes in ground visibility and shadow work.
+The first view warms up for at least 95 frames and 12 seconds in both modes. A frame-only warmup yielded an unusually dark first UE capture on a cold launch. Subsequent views warm up for 64 frames when timing and 30 when capturing. Both applications allow two frames in flight. Each timed run has 180 marks per static view and 121 for the flight. Excluding cuts leaves 179 and 120 intervals per run. FPS is 1,000 divided by mean milliseconds. The forest increment subtracts the mean of the empty run on that engine and view. It includes changes in ground visibility and shadow work.
 
 ## Baseline and limitations
 
