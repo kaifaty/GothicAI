@@ -81,7 +81,7 @@ HASH
     main_revision="$(git -C "$ROOT" rev-parse origin/main)"
     if ! ssh ryzen "test -d '$task/main/$main_revision'"; then
       main="$(mktemp -d)"
-      git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
+      GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
       trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT
       publish "$task/main/$main_revision" "$main/tree" OpenGothic scripts
     fi

@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Verify (or fast-forward with --sync) that the current worktree is up to date with origin/main.
+# Verify the current worktree, or update it with --sync.
 # Usage: scripts/check-worktree-freshness.sh [--sync] [--no-fetch]
+
+# Install a trusted copy as post-checkout so old revisions need no helper of their own.
+if [[ "${0##*/}" == post-checkout ]]; then
+  if [[ "${GOTHIC_SKIP_WORKTREE_SYNC:-0}" == 1 || "${GOTHIC_POST_CHECKOUT_ACTIVE:-0}" == 1 ||
+        ! "${1:-}" =~ ^0+$ || "${3:-}" != 1 ]]; then
+    exit 0
+  fi
+  # Initial clones also pass a null old HEAD. Only sync linked worktrees.
+  [[ "$(git rev-parse --absolute-git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]] || exit 0
+  export GOTHIC_POST_CHECKOUT_ACTIVE=1 GIT_TERMINAL_PROMPT=0
+  set -- --sync
+fi
 
 SYNC=0
 FETCH=1
@@ -14,30 +26,50 @@ for arg in "$@"; do
   esac
 done
 
-ROOT="$(git rev-parse --show-toplevel)"
+fail() {
+  echo "worktree-freshness: $* ($PWD)" >&2
+  exit 1
+}
+
 if [[ "$FETCH" -eq 1 ]]; then
-  git -C "$ROOT" fetch --quiet origin main || {
-    echo "worktree-freshness: warning: failed to fetch origin/main (offline?)" >&2
-    exit 0
-  }
+  fetch=(git fetch --quiet origin refs/heads/main:refs/remotes/origin/main)
+  if [[ "${0##*/}" == post-checkout ]] && command -v timeout >/dev/null 2>&1; then
+    fetch=(timeout 20 "${fetch[@]}")
+  fi
+  "${fetch[@]}" || fail "Cannot fetch origin/main. Freshness is unknown."
 fi
 
-BEHIND="$(git -C "$ROOT" rev-list --count HEAD..origin/main)"
-AHEAD="$(git -C "$ROOT" rev-list --count origin/main..HEAD)"
+GIT_DIR_PATH="$(git rev-parse --absolute-git-dir)"
+for state in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer; do
+  [[ ! -e "$GIT_DIR_PATH/$state" ]] || fail "Git operation in progress ($state)."
+done
 
-if [[ "$BEHIND" -eq 0 ]]; then
-  echo "worktree-freshness: OK (HEAD=$(git -C "$ROOT" rev-parse --short HEAD), ahead=$AHEAD, behind=0)"
-  exit 0
-fi
+BASE="$(git rev-parse --verify refs/remotes/origin/main)"
+BEHIND="$(git rev-list --count "HEAD..$BASE")"
+AHEAD="$(git rev-list --count "$BASE..HEAD")"
 
-if [[ "$SYNC" -eq 1 && "$AHEAD" -eq 0 ]]; then
-  if [[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]]; then
-    git -C "$ROOT" merge --ff-only origin/main
-    echo "worktree-freshness: fast-forwarded to $(git -C "$ROOT" rev-parse --short HEAD)"
-    exit 0
+if [[ "$BEHIND" -gt 0 ]]; then
+  [[ "$SYNC" -eq 1 ]] || fail "STALE (ahead=$AHEAD, behind=$BEHIND). Run $0 --sync."
+  STATUS="$(git status --porcelain --untracked-files=no)"
+  [[ -z "$STATUS" ]] || fail "Tracked changes prevent automatic sync."
+
+  if [[ "$AHEAD" -eq 0 ]]; then
+    git merge --ff-only --quiet "$BASE"
+  else
+    BRANCH="$(git symbolic-ref -q HEAD || true)"
+    [[ "$BRANCH" != refs/heads/main ]] || fail "Local main has diverged. Resolve it manually."
+    git merge-base HEAD "$BASE" >/dev/null || fail "No common ancestor with origin/main."
+    BEFORE="$(git rev-parse HEAD)"
+    if ! git -c rebase.updateRefs=false rebase --rebase-merges --no-autostash "$BASE"; then
+      if [[ -d "$GIT_DIR_PATH/rebase-merge" || -d "$GIT_DIR_PATH/rebase-apply" ]]; then
+        git rebase --abort || fail "Cannot abort rebase. Inspect git status."
+      fi
+      [[ "$(git rev-parse HEAD)" == "$BEFORE" ]] || fail "HEAD changed. Inspect git status."
+      fail "Rebase failed. HEAD remains at $BEFORE."
+    fi
   fi
 fi
 
-echo "worktree-freshness: STALE — HEAD is $BEHIND commits behind origin/main (ahead=$AHEAD)." >&2
-echo "  Run: git fetch origin main && git rebase origin/main  (or git reset --hard origin/main if clean)" >&2
-exit 1
+git merge-base --is-ancestor refs/remotes/origin/main HEAD ||
+  fail "HEAD is still behind origin/main. Retry sync."
+echo "worktree-freshness: OK (HEAD=$(git rev-parse --short HEAD), behind=0)"

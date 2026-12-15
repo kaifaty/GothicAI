@@ -13,7 +13,7 @@ DEST="$1"
 BRANCH="$2"
 ROOT="$(git rev-parse --show-toplevel)"
 
-git -C "$ROOT" fetch origin main
+git -C "$ROOT" fetch origin refs/heads/main:refs/remotes/origin/main
 
 # Best-effort fast-forward of the main checkout if it is on 'main' and clean.
 WT_LIST="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null || true)"
@@ -27,14 +27,13 @@ if [[ -n "$MAIN_WORKTREE" && -d "$MAIN_WORKTREE" ]]; then
   fi
 fi
 
-if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  if ! git -C "$ROOT" merge-base --is-ancestor origin/main "refs/heads/$BRANCH"; then
-    BEHIND="$(git -C "$ROOT" rev-list --count "refs/heads/$BRANCH..origin/main")"
-    echo "ERROR: local branch '$BRANCH' is $BEHIND commit(s) behind origin/main." >&2
-    echo "Refusing to create a stale worktree. Rebase/update '$BRANCH' onto origin/main or choose a new branch name." >&2
-    exit 1
-  fi
-  exec git -C "$ROOT" worktree add "$DEST" "$BRANCH"
+# Fetch once and run the caller's helper even if the target has no hook or an older script.
+unset CDPATH
+cd "$ROOT"
+if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  GOTHIC_SKIP_WORKTREE_SYNC=1 git worktree add "$DEST" "$BRANCH"
+else
+  GOTHIC_SKIP_WORKTREE_SYNC=1 git worktree add -b "$BRANCH" "$DEST" origin/main
 fi
-
-exec git -C "$ROOT" worktree add -b "$BRANCH" "$DEST" origin/main
+cd -- "$DEST"
+exec "$ROOT/scripts/check-worktree-freshness.sh" --sync --no-fetch
