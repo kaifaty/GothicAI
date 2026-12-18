@@ -183,7 +183,8 @@ int64_t reachCm(const World& w, double walk, Time limit) {
   }
 
 // Which needs of NPC i are in use, and for those that are not the nearest way beyond the limit.
-void needsInUse(World& w, uint32_t i, std::vector<int64_t>& dist, std::vector<uint32_t>& stamp, uint32_t& round) {
+void needsInUse(World& w, uint32_t i, std::vector<int64_t>& dist, std::vector<uint32_t>& stamp, uint32_t& round,
+                const std::vector<int32_t>& merchantOwner, const std::vector<int32_t>& personOwner) {
   const size_t n = needCount(w);
   auto* active = w.needActive.data()+size_t(i)*n;
   std::vector<uint8_t> open(n,0);
@@ -196,14 +197,25 @@ void needsInUse(World& w, uint32_t i, std::vector<int64_t>& dist, std::vector<ui
       ++left;
       }
     }
+  const auto markOpen = [&](size_t k) {
+    if(k<n && open[k]) {
+      open[k] = 0;
+      active[k] = 1;
+      --left;
+      }
+    };
   const auto fillsOpen = [&](uint16_t state) {
     for(size_t k=0; k<n; ++k)
-      if(open[k] && fills(w,state,k)) {
-        open[k] = 0;
-        active[k] = 1;
-        --left;
-        }
+      if(open[k] && fills(w,state,k))
+        markOpen(k);
     };
+  const bool socialDecider = w.config.social.enabled && w.npcs.person[i] && decides(w,i);
+  const size_t foodIdx    = socialDecider ? findNeedIndex(w,"food")    : n;
+  const size_t socialIdx  = socialDecider ? findNeedIndex(w,"social")  : n;
+  const size_t leisureIdx = socialDecider ? findNeedIndex(w,"leisure") : n;
+  const size_t safetyIdx  = socialDecider ? findNeedIndex(w,"safety")  : n;
+  if(socialDecider)
+    markOpen(safetyIdx); // SafetyShelter at home/startPoint is always reachable
   // The routine's own states (into bed is asleep there); without a routine its start_aistate and schedule.
   std::vector<uint32_t> origins;
   for(uint32_t e=w.npcs.routineBegin[i]; e<w.npcs.routineBegin[i+1]; ++e) {
@@ -247,12 +259,17 @@ void needsInUse(World& w, uint32_t i, std::vector<int64_t>& dist, std::vector<ui
       break;
     walkFrom(w,w.points.graph[o],reach,dist,stamp,round,[&](uint32_t u, int64_t d) {
       scan(o,u,d,reach,[&](size_t j, uint16_t, uint32_t, uint32_t, int64_t) {
-        if(open[j]) {
-          open[j] = 0;
-          active[j] = 1;
-          --left;
-          }
+        markOpen(j);
         });
+      if(socialDecider && u<merchantOwner.size()) {
+        if(merchantOwner[u]==-2 || (merchantOwner[u]>=0 && uint32_t(merchantOwner[u])!=i)) {
+          markOpen(foodIdx);
+          markOpen(leisureIdx);
+          markOpen(socialIdx);
+          }
+        if(personOwner[u]==-2 || (personOwner[u]>=0 && uint32_t(personOwner[u])!=i))
+          markOpen(socialIdx);
+        }
       return left>0;
       });
     }
@@ -351,9 +368,34 @@ void applyReach(World& w, const std::unordered_map<std::string,std::string>& pla
   std::vector<int64_t>  dist(w.points.size(),0);
   std::vector<uint32_t> stamp(w.points.size(),0);
   uint32_t round = 0;
+  std::vector<int32_t> merchantOwner, personOwner;
+  if(w.config.social.enabled) {
+    merchantOwner.assign(w.points.size(),-1);
+    personOwner.assign(w.points.size(),-1);
+    const auto markOwner = [](std::vector<int32_t>& arr, uint32_t g, uint32_t npc) {
+      if(g>=arr.size()) return;
+      if(arr[g]==-1) arr[g] = int32_t(npc);
+      else if(arr[g]!=int32_t(npc)) arr[g] = -2;
+      };
+    for(uint32_t m=0; m<npcs; ++m) {
+      if(!w.npcs.person[m] || !w.npcNeeds[m]) continue;
+      const auto role = inferSocialRole(w,m);
+      const bool isMerch = role==SocialRole::Merchant || role==SocialRole::Innkeeper;
+      auto recordPt = [&](uint32_t pt) {
+        if(pt>=w.points.size()) return;
+        const uint32_t g = w.points.graph[pt];
+        markOwner(personOwner,g,m);
+        if(isMerch) markOwner(merchantOwner,g,m);
+        };
+      recordPt(w.npcs.startPoint[m]);
+      for(uint32_t e=w.npcs.routineBegin[m]; e<w.npcs.routineBegin[m+1]; ++e)
+        if(w.routines.point[e]!=NoPoint)
+          recordPt(w.routines.point[e]);
+      }
+    }
   for(uint32_t i=0; i<npcs; ++i)
     if(w.npcNeeds[i])
-      needsInUse(w,i,dist,stamp,round);
+      needsInUse(w,i,dist,stamp,round,merchantOwner,personOwner);
   }
 
 }

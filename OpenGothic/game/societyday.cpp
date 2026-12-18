@@ -35,7 +35,7 @@ double since(Clock::time_point from) {
 
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
-                      "[--policy routine|teacher|random]\n");
+                      "[--policy routine|teacher|random] [--trace <npc_key_or_id>]\n");
   return 2;
   }
 
@@ -50,7 +50,7 @@ void write(std::ofstream& out, std::string& bytes) {
 
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
-  std::string policy = "routine";
+  std::string policy = "routine", traceNpc;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -67,6 +67,8 @@ int main(int argc, char** argv) {
       configPath = argv[++i];
     else if(std::strcmp(argv[i],"--policy")==0 && hasValue)
       policy = argv[++i];
+    else if(std::strcmp(argv[i],"--trace")==0 && hasValue)
+      traceNpc = argv[++i];
     else
       return usage();
     }
@@ -154,10 +156,33 @@ int main(int argc, char** argv) {
         Society::act(sim,choices);
         }
       };
+    uint32_t traceIdx = Society::NoNpc;
+    if(!traceNpc.empty()) {
+      for(uint32_t i=0; i<w.npcs.size(); ++i)
+        if(w.npcs.key[i]==traceNpc || w.npcs.id[i]==traceNpc) {
+          traceIdx = i;
+          break;
+          }
+      if(traceIdx==Society::NoNpc)
+        throw std::runtime_error("unknown --trace NPC: "+traceNpc);
+      }
+    std::ofstream traceFile;
+    if(traceIdx!=Society::NoNpc)
+      traceFile.open(outDir/"society-trace.txt",std::ios::binary);
+
     std::string jbytes = Society::Journal::header(w,seed,decide ? policy : std::string());
     std::string mbytes = Society::Marks::header(w,decide);
+    const auto drainAndRecord = [&]() {
+      const auto evs = Society::drainEvents(sim);
+      Society::Journal::append(jbytes,evs);
+      if(traceIdx!=Society::NoNpc) {
+        for(const auto& e:evs)
+          if(e.npc==traceIdx)
+            traceFile << Society::formatTraceLine(w,e) << '\n';
+        }
+      };
     playTo(w.startTime());
-    Society::Journal::append(jbytes,Society::drainEvents(sim));
+    drainAndRecord();
     Society::Marks::append(mbytes,sim);
 
     const Society::Time start = w.startTime();
@@ -172,7 +197,7 @@ int main(int argc, char** argv) {
         from = Clock::now();
         playTo(t);
         simDay += since(from);
-        Society::Journal::append(jbytes,Society::drainEvents(sim));
+        drainAndRecord();
         Society::Marks::append(mbytes,sim);
         ++marks;
         }
@@ -191,6 +216,20 @@ int main(int argc, char** argv) {
     if(decide)
       std::printf("policy %s: %llu decisions, %llu rows answered by the policy, menus around %zu waynet points\n",
                   policy.c_str(),(unsigned long long)sim.s.decisions,(unsigned long long)rows,sim.nearby.built());
+    if(Society::socialEnabled(sim)) {
+      const auto& st = sim.s.social.stats;
+      std::printf("social: duty_groups %zu, paired_chats %llu (joins %llu, acc %llu / dec %llu), gossips %llu, "
+                  "trades (meal %llu / food %llu / goods %llu), helps %llu, tasks (created %llu / done %llu / fail %llu / del %llu), "
+                  "conflicts %llu (amends %llu), alerts %llu, handoffs %llu (shifts_paid %llu), steals %llu (caught %llu)\n",
+                  sim.s.social.dutyGroups.size(),(unsigned long long)st.pairedChats,(unsigned long long)st.groupJoins,
+                  (unsigned long long)st.proposalsAccepted,(unsigned long long)st.proposalsDeclined,
+                  (unsigned long long)st.gossipsPassed,(unsigned long long)st.tradesMeal,(unsigned long long)st.tradesFood,
+                  (unsigned long long)st.tradesGoods,(unsigned long long)st.helpsGiven,(unsigned long long)st.tasksCreated,
+                  (unsigned long long)st.tasksCompleted,(unsigned long long)st.tasksFailed,(unsigned long long)st.tasksDelegated,
+                  (unsigned long long)st.conflicts,(unsigned long long)st.amends,(unsigned long long)st.alerts,
+                  (unsigned long long)st.shiftHandoffs,(unsigned long long)st.shiftsPaid,
+                  (unsigned long long)st.stealsAttempted,(unsigned long long)st.stealsCaught);
+      }
     std::printf("%lu days, seed %llu: %llu events, %llu queue pops, path searches %zu (cached pairs %zu); "
                 "simulation %.3f s (%.2f ms per day, %.0f events/s); journal %s %llu bytes, marks %s %llu marks, "
                 "write %.2f s\n",

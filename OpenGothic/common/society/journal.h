@@ -57,6 +57,7 @@ namespace Journal {
 constexpr uint32_t Version     = 2;
 constexpr uint32_t NeedsVersion = 3; // with needs
 constexpr uint32_t DecisionsVersion = 6; // with decisions (v4 before the places' routine users, v5 before the recheck)
+constexpr uint32_t SocialVersion    = 7; // with S6-a social events (kinds 13..24)
 constexpr uint32_t RecordBytes = 24;
 constexpr char     Magic[8]    = {'G','S','O','C','J','R','N','L'};
 

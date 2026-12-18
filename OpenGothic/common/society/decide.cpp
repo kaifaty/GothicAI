@@ -231,6 +231,16 @@ Hold hold(const Sim& sim, uint32_t npc) {
   if(isGuest(sim,npc))
     return Hold::Free;
   const auto& w = *sim.world;
+  if(socialEnabled(sim)) {
+    // DutyGroup members: Anchor while on their staggered shift, Free off shift (living NPCs!).
+    if(npc<sim.s.social.dutyGroupOf.size() && sim.s.social.dutyGroupOf[npc]!=NoDutyGroup)
+      return isOnDutyShift(sim,npc,sim.s.now) ? Hold::Anchor : Hold::Free;
+    const auto state = entryState(sim,npc,sim.s.entry[npc]);
+    if(state==NoState)
+      return Hold::Free;
+    const auto row = w.stateRow[state];
+    return row!=NoState && w.config.states.kind[row]==uint8_t(StateKind::Anchor) ? Hold::Anchor : Hold::Free;
+    }
   const auto state = entryState(sim,npc,sim.s.entry[npc]);
   if(state==NoState)
     return Hold::Free;
@@ -430,6 +440,18 @@ void scheduleActivity(Sim& sim, uint32_t npc) {
 void release(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   const auto* act = chosenActivity(s,npc);
+  if(act==nullptr) {
+    s.actSeq[npc]   = 0;
+    s.deferred[npc] = 0;
+    return;
+    }
+  if(OptionType(act->type)==OptionType::Social) {
+    cancelSocialActivity(sim,npc);
+    s.actSeq[npc]   = 0;
+    s.deferred[npc] = 0;
+    freeChosenActivity(s,npc);
+    return;
+    }
   auto& h = holders(s,OptionType(act->type),act->object,act->point);
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
@@ -450,7 +472,13 @@ void emitOption(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason) {
 // The chosen activity stops before its end: on the way it failed, at its place it finished.
 void stopChosen(Sim& sim, uint32_t npc, FinishReason reason) {
   auto& s = sim.s;
-  if(chosenActivity(s,npc)->begin<0)
+  const auto* act = chosenActivity(s,npc);
+  if(act!=nullptr && OptionType(act->type)==OptionType::Social) {
+    release(sim,npc);
+    s.mode[npc] = uint8_t(Mode::Routine);
+    return;
+    }
+  if(act->begin<0)
     emitOption(sim,EventKind::ActionFailed,npc,uint8_t(FailReason::Interrupted)); else
     emitOption(sim,EventKind::ActivityFinished,npc,uint8_t(reason));
   release(sim,npc);
@@ -675,6 +703,8 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
   memo.forecastRun = -1;
   memo.valid       = false;
   memo.hasUnder    = false;
+  if(buildSocialProposalRow(sim,npc,b))
+    return;
   auto& s = sim.s;
   const auto& w = *sim.world;
   const auto& d = dec(sim);
@@ -1037,6 +1067,13 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
     if(!cands[i].ok)
       add(cands[i]);
 
+  if(socialEnabled(sim)) {
+    for(size_t j=1; j<count; ++j)
+      if(b.mask[at+j] && !socialAllowsObjectOption(sim,npc,b.menu[at+j]))
+        b.mask[at+j] = 0;
+    appendSocialOptions(sim,npc,b,at,count,origin,ahead,h!=Hold::Free);
+    }
+
   // The walk back from each option's place to the routine's point (Option::back), as walk() counts the routine's own
   // walk: O(1) lookup in the Nearby::Index point table of the routine's point.
   const uint32_t home = r.point;
@@ -1127,9 +1164,13 @@ void clearDecisionsForSync(Sim& sim, uint32_t npc) {
     }
   if(modeOf(s,npc)==Mode::Chosen) {
     const auto* act = chosenActivity(s,npc);
-    const auto target = targetOf(OptionType(act->type),act->object,act->point);
-    release(sim,npc);
-    refill(sim,target,npc);
+    if(act!=nullptr && OptionType(act->type)!=OptionType::Social) {
+      const auto target = targetOf(OptionType(act->type),act->object,act->point);
+      release(sim,npc);
+      refill(sim,target,npc);
+      } else {
+      release(sim,npc);
+      }
     }
   const uint32_t freed = releaseRoutine(sim,npc);
   refill(sim,freed,npc);
@@ -1153,6 +1194,40 @@ void ask(Sim& sim, uint32_t npc, uint8_t cause) {
   if(s.want[npc]==0)
     s.asked.push_back(npc);
   s.want[npc] = uint8_t(s.want[npc] | cause);
+  }
+
+void askSocial(Sim& sim, uint32_t npc, uint8_t cause) {
+  if(!deciding(sim) || !decides(sim,npc))
+    return;
+  auto& s = sim.s;
+  // Incoming bilateral proposal gets an immediate 2-option Respond turn without deferral.
+  if(socialEnabled(sim) && s.social.proposals.count(npc)!=0) {
+    if(s.want[npc]==0)
+      s.asked.push_back(npc);
+    s.want[npc] = uint8_t(s.want[npc] | cause);
+    return;
+    }
+  ask(sim,npc,cause);
+  }
+
+void releaseForSocial(Sim& sim, uint32_t npc) {
+  auto& s = sim.s;
+  if(npc>=s.mode.size())
+    return;
+  if(modeOf(s,npc)==Mode::Chosen) {
+    const auto* act = chosenActivity(s,npc);
+    if(act!=nullptr && OptionType(act->type)!=OptionType::Social)
+      stopChosen(sim,npc,FinishReason::Switched);
+    }
+  const uint32_t freed = releaseRoutine(sim,npc);
+  refill(sim,freed,npc);
+  s.flags[npc] = uint8_t(s.flags[npc] & ~PendingStart);
+  if(!moving(s,npc))
+    s.bodySeq[npc] = 0;
+  }
+
+void scheduleSocialActivity(Sim& sim, uint32_t npc) {
+  scheduleActivity(sim,npc);
   }
 
 void startDecisions(Sim& sim, uint32_t npc) {
@@ -1363,6 +1438,8 @@ void routinePlace(Sim& sim, uint32_t npc) {
   }
 
 void arrivedChosen(Sim& sim, uint32_t npc) {
+  if(arrivedSocial(sim,npc))
+    return;
   auto& s = sim.s;
   s.bodySeq[npc] = 0;
   auto* act = chosenActivity(s,npc);
@@ -1390,7 +1467,8 @@ void onActivity(Sim& sim, uint32_t npc) {
     return;
   if(act->end!=NeverSimTime && s.now>=act->end) {
     const uint8_t held = s.deferred[npc];
-    emitOption(sim,EventKind::ActivityFinished,npc,act->finish);
+    if(OptionType(act->type)!=OptionType::Social)
+      emitOption(sim,EventKind::ActivityFinished,npc,act->finish);
     release(sim,npc);
     s.mode[npc] = uint8_t(Mode::Finished);
     ask(sim,npc,uint8_t(CauseFinished | held));
@@ -1448,19 +1526,33 @@ size_t buildBatchInPlace(Sim& sim) {
       s.forecastFor[npc] = toSimTime(memo.forecastRun);
     const size_t row = b.npc.size()-1, K = b.stride;
     uint32_t allowed = 0;
+    size_t soleIdx = 0;
     for(size_t j=0; j<b.count[row]; ++j)
-      allowed += b.mask[row*K+j];
+      if(b.mask[row*K+j]) {
+        ++allowed;
+        soleIdx = j;
+        }
     emit(sim,EventKind::DecisionRequested,npc,cause,b.count[row],allowed);
     ++s.decisions;
     if(allowed>1)
       continue;
-    // Only the routine is allowed: the core answers itself.
+    const Option sole = allowed==1 ? b.menu[row*K+soleIdx] : Option{};
+    // Only one option is allowed: the core answers itself.
     b.npc.pop_back();
     b.cause.pop_back();
     b.count.pop_back();
     b.menu.resize(row*K);
     b.mask.resize(row*K);
     cache.invalidate(npc);
+    if(allowed==1 && sole.type==OptionType::Social) {
+      emit(sim,EventKind::ActionChosen,npc,uint8_t(Chooser::Routine),uint32_t(NoKind)-1u,sole.point,uint32_t(sole.socialAction));
+      if(sole.socialAction!=SocialAction::RespondAccept && sole.socialAction!=SocialAction::RespondDecline &&
+         modeOf(s,npc)==Mode::Chosen)
+        stopChosen(sim,npc,FinishReason::Switched);
+      applySocialChoice(sim,npc,sole,cause);
+      decided(sim,npc);
+      continue;
+      }
     emit(sim,EventKind::ActionChosen,npc,uint8_t(Chooser::Routine),NoKind,NoPoint,NoObject);
     routine(sim,npc);
     decided(sim,npc);
@@ -1497,10 +1589,20 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
   const auto apply = [&](size_t r) {
     const uint32_t npc = rows.npc[r];
     const auto& o = rows.menu[r*K+choices[r].option];
-    emit(sim,EventKind::ActionChosen,npc,uint8_t(choices[r].by),o.kind,o.point,o.object);
+    const uint32_t evA = o.type==OptionType::Social ? uint32_t(NoKind)-1u : uint32_t(o.kind);
+    const uint32_t evC = o.type==OptionType::Social ? uint32_t(o.socialAction) : o.object;
+    emit(sim,EventKind::ActionChosen,npc,uint8_t(choices[r].by),evA,o.point,evC);
     if(o.type==OptionType::Routine) {
       sim.sameSecCache.invalidate(npc);
       routine(sim,npc);
+      return;
+      }
+    if(o.type==OptionType::Social) {
+      sim.sameSecCache.invalidate(npc);
+      if(o.socialAction!=SocialAction::RespondAccept && o.socialAction!=SocialAction::RespondDecline &&
+         modeOf(s,npc)==Mode::Chosen)
+        stopChosen(sim,npc,FinishReason::Switched);
+      applySocialChoice(sim,npc,o,rows.cause[r]);
       return;
       }
     const auto mode = modeOf(s,npc);
@@ -1800,6 +1902,10 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
       const auto& o = menuRow[j];
       if(o.type==OptionType::Routine) {
         out = float(mode!=Mode::Chosen ? d.inertia : 0.0);
+        continue;
+        }
+      if(o.type==OptionType::Social) {
+        out = float(detail::scoreSocialOption(sim,npc,o,now,n));
         continue;
         }
       const bool current = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&

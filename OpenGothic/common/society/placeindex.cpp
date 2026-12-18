@@ -437,8 +437,10 @@ void rebuildPlaces(Sim& sim) {
   for(uint32_t id=0; id<s.mode.size(); ++id) {
     if(Mode(s.mode[id])==Mode::Chosen) {
       const auto* act = chosenActivity(s,id);
-      const auto t = targetOf(OptionType(act->type),act->object,act->point);
-      sim.places.addChosen(t,id);
+      if(act!=nullptr && OptionType(act->type)!=OptionType::Social) {
+        const auto t = targetOf(OptionType(act->type),act->object,act->point);
+        sim.places.addChosen(t,id);
+        }
       }
     if(!s.routineWait[id])
       continue;

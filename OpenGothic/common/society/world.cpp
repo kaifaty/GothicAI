@@ -714,9 +714,13 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
       ++w.protectedFound;
       }
   w.npcDecider.assign(n,0);
+  const bool equalSim = c.social.enabled && c.social.equalSimulation;
   for(uint32_t i=0; i<n; ++i) {
     const bool guild = std::find(d.noNeedsGuilds.begin(),d.noNeedsGuilds.end(),w.npcs.guild[i])==d.noNeedsGuilds.end();
-    w.npcDecider[i] = w.npcs.person[i] && w.entryCount(i)>0 && !w.npcProtected[i] && guild ? 1 : 0;
+    if(equalSim)
+      w.npcDecider[i] = w.npcs.person[i] && guild ? 1 : 0;
+    else
+      w.npcDecider[i] = w.npcs.person[i] && w.entryCount(i)>0 && !w.npcProtected[i] && guild ? 1 : 0;
     if(w.npcDecider[i])
       w.deciderWalk = std::max(w.deciderWalk,w.npcs.walkCmPerS[i]);
     }
@@ -876,6 +880,50 @@ std::unordered_map<std::string,std::string> readPlaces(Config& c, const std::str
   return ret;
   }
 
+void readSocial(Config& c, const Value& doc) {
+  if(!doc.HasMember("social"))
+    return;
+  const auto& v = member(doc,"social");
+  onlyKeys(v,{"note","enabled","equal_simulation","paired_social_only","start_gold","start_food",
+              "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
+              "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
+              "steal_cooldown_hours","gossip_ttl_days","major_ttl_days","merchant_refuse_aff",
+              "merchant_target_food"},"social");
+  auto& s = c.social;
+  auto optBool = [&](const char* k, bool& out) {
+    if(v.HasMember(k)) { need(v[k].IsBool(),std::string("social.")+k+" must be bool"); out = v[k].GetBool(); }
+    };
+  auto optInt = [&](const char* k, int64_t& out, int64_t lo, int64_t hi) {
+    if(v.HasMember(k)) {
+      need(v[k].IsInt64(),std::string("social.")+k+" must be integer");
+      const int64_t x = v[k].GetInt64();
+      need(x>=lo && x<=hi,std::string("social.")+k+" out of range");
+      out = x;
+      }
+    };
+  optBool("enabled",s.enabled);
+  optBool("equal_simulation",s.equalSimulation);
+  optBool("paired_social_only",s.pairedSocialOnly);
+  int64_t tmp = 0;
+  if(v.HasMember("start_gold"))        { optInt("start_gold",tmp,0,100000); s.startGold = int32_t(tmp); }
+  if(v.HasMember("start_food"))        { optInt("start_food",tmp,0,16); s.startFood = uint8_t(tmp); }
+  if(v.HasMember("base_meal_price"))   { optInt("base_meal_price",tmp,1,1000); s.baseMealPrice = int32_t(tmp); }
+  if(v.HasMember("base_food_price"))   { optInt("base_food_price",tmp,1,1000); s.baseFoodPrice = int32_t(tmp); }
+  if(v.HasMember("base_goods_price"))  { optInt("base_goods_price",tmp,1,1000); s.baseGoodsPrice = int32_t(tmp); }
+  if(v.HasMember("default_shift_pay")) { optInt("default_shift_pay",tmp,1,10000); s.defaultShiftPay = int32_t(tmp); }
+  if(v.HasMember("outlaw_daily_pay"))  { optInt("outlaw_daily_pay",tmp,0,10000); s.outlawDailyPay = int32_t(tmp); }
+  if(v.HasMember("shift_hours"))       { optInt("shift_hours",tmp,1,24); need(24%tmp==0,"social.shift_hours must divide 24"); s.shiftHours = uint8_t(tmp); }
+  if(v.HasMember("chat_range_min"))    { optInt("chat_range_min",tmp,1,240); s.chatRangeSec = tmp*60; }
+  if(v.HasMember("gossip_range_min"))  { optInt("gossip_range_min",tmp,1,240); s.gossipRangeSec = tmp*60; }
+  if(v.HasMember("task_range_min"))    { optInt("task_range_min",tmp,1,480); s.taskRangeSec = tmp*60; }
+  if(v.HasMember("pair_cooldown_min")) { optInt("pair_cooldown_min",tmp,1,1440); s.pairCooldownSec = tmp*60; }
+  if(v.HasMember("steal_cooldown_hours")) { optInt("steal_cooldown_hours",tmp,1,240); s.stealCooldownSec = tmp*3600; }
+  if(v.HasMember("gossip_ttl_days"))   { optInt("gossip_ttl_days",tmp,1,60); s.gossipTtlDays = int32_t(tmp); }
+  if(v.HasMember("major_ttl_days"))    { optInt("major_ttl_days",tmp,1,365); s.majorTtlDays = int32_t(tmp); }
+  if(v.HasMember("merchant_refuse_aff")) { optInt("merchant_refuse_aff",tmp,-127,127); s.merchantRefuseAff = int8_t(tmp); }
+  if(v.HasMember("merchant_target_food")) { optInt("merchant_target_food",tmp,1,1000); s.merchantTargetFood = int32_t(tmp); }
+  }
+
 void readConfig(World& w, std::string_view json, const std::filesystem::path& dir) {
   rapidjson::Document doc;
   doc.Parse(json.data(),json.size());
@@ -885,7 +933,7 @@ void readConfig(World& w, std::string_view json, const std::filesystem::path& di
   c.hash   = fnv1a64(json);
   c.resolvedHash = c.hash;
   c.bytes  = json.size();
-  onlyKeys(doc,{"format","version","note","needs","states","object_kinds","traits","decisions"},"the config");
+  onlyKeys(doc,{"format","version","note","needs","states","object_kinds","traits","decisions","social"},"the config");
   need(str(doc,"format")=="society-config","format must be society-config");
   const auto& version = member(doc,"version");
   need(version.IsInt() && version.GetInt()==1,"only version 1 is supported");
@@ -899,6 +947,7 @@ void readConfig(World& w, std::string_view json, const std::filesystem::path& di
     readObjectKinds(c,doc);
     readTraits(c,doc,dir,cards);
     readDecisions(c,doc,dir);
+    readSocial(c,doc);
     if(c.decisions.loaded) {
       protectedIds = readProtected(c,c.decisions.protectedPath);
       appendKindStates(w);

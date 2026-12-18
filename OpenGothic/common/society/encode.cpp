@@ -32,12 +32,18 @@ float perHour(double perSecond) {
   return float(perSecond*3600.0);
   }
 
+constexpr size_t SocialOwnSlots    = 5;  // log1p(gold), food_stock, goods_stock, mood, safety
+constexpr size_t SocialActionSlots = 21; // SocialAction::None (0) .. RespondDecline (20)
+constexpr size_t SocialRelSlots    = 5;  // fam, aff, trust, gold_delta, food_delta
+
 size_t ownWidth(const World& w) {
-  return OwnNames.size()+needCount(w)*NeedNames.size()+w.config.scales.size()+w.config.objectKinds.size();
+  return OwnNames.size()+needCount(w)*NeedNames.size()+w.config.scales.size()+w.config.objectKinds.size()+
+         (w.config.social.enabled ? SocialOwnSlots : 0);
   }
 
 size_t optionWidth(const World& w) {
-  return OptionNames.size()+needCount(w)+w.config.objectKinds.size();
+  return OptionNames.size()+needCount(w)+w.config.objectKinds.size()+
+         (w.config.social.enabled ? SocialActionSlots+SocialRelSlots : 0);
   }
 
 Time routineRemaining(const Sim& sim, uint32_t npc, bool& limited) {
@@ -64,11 +70,14 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
   const auto* act = chosen ? chosenActivity(s,npc) : nullptr;
   const bool moving = detail::moving(s,npc);
   const bool activityStarted = act!=nullptr && act->begin>=0;
-  const uint16_t kind = act!=nullptr ? act->kind : s.routineKind[npc];
+  const bool socialAct = act!=nullptr && OptionType(act->type)==OptionType::Social;
+  const uint16_t kind = act!=nullptr ? (socialAct ? NoKind : act->kind) : s.routineKind[npc];
   const Time elapsed = activityStarted ? s.now-act->begin
                      : mode==Mode::Routine && s.state[npc]!=NoState ? s.now-s.stateStart[npc] : 0;
   const Time left = activityStarted ? std::max(Time(0),act->end-s.now)
-                  : chosen ? Time(c.objectKinds.minutes[kind])*60 : 0;
+                  : (chosen && !socialAct && kind!=NoKind && kind<c.objectKinds.size())
+                    ? Time(c.objectKinds.minutes[kind])*60
+                  : socialAct ? Time(15*60) : 0;
   const uint32_t point = moving ? NoPoint : s.place[npc];
   const bool atObject = activityStarted ? act->object!=NoObject
                       : s.routineTarget[npc]!=NoObject && !targetIsPoint(s.routineTarget[npc]);
@@ -91,8 +100,21 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
   const size_t traits = c.scales.size();
   for(size_t k=0; k<traits; ++k)
     *out++ = float(int(w.npcScale[size_t(npc)*traits+k])-c.middle)*0.5f;
-  if(kind!=NoKind)
+  if(kind!=NoKind && kind<c.objectKinds.size())
     out[kind] = 1.0f;
+  if(w.config.social.enabled) {
+    float* so = out+c.objectKinds.size();
+    const auto& ss = s.social;
+    if(npc<ss.gold.size()) {
+      so[0] = std::log1p(float(std::max<int32_t>(0,ss.gold[npc])));
+      so[1] = float(ss.foodStock[npc])*0.25f;
+      so[2] = float(ss.goodsStock[npc])*0.25f;
+      so[3] = float(ss.mood[npc])/10000.0f;
+      so[4] = float(ss.safety[npc])/10000.0f;
+      } else {
+      so[4] = 1.0f;
+      }
+    }
   }
 
 void encodeOption(const Sim& sim, uint32_t npc, const Option& o, Time routineLeft, float* out) {
@@ -102,14 +124,19 @@ void encodeOption(const Sim& sim, uint32_t npc, const Option& o, Time routineLef
   const bool routine = o.type==OptionType::Routine;
   const bool chosen = Mode(s.mode[npc])==Mode::Chosen;
   const auto* act = chosen ? chosenActivity(s,npc) : nullptr;
+  const uint32_t pendTgt = (o.type==OptionType::Social && s.social.pendingTarget.count(npc))
+                           ? uint32_t(s.social.pendingTarget.at(npc) & 0xFFFFFFFFu) : NoNpc;
   const bool current = routine ? !chosen
-                     : act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
-                       act->point==o.point && act->object==o.object;
+                     : act!=nullptr && OptionType(act->type)==o.type &&
+                       (o.type==OptionType::Social
+                        ? (act->kind==uint16_t(o.socialAction) && pendTgt==o.targetNpc)
+                        : (act->kind==o.kind && act->point==o.point && act->object==o.object));
   const bool farBack = o.back==FarBack;
-  const uint32_t capacity = routine ? 0 : kinds.capacity[o.kind];
+  const uint32_t capacity = (routine || o.kind==NoKind || o.kind>=kinds.size()) ? 0 : kinds.capacity[o.kind];
   const uint32_t free = capacity>o.use ? capacity-o.use : 0;
   const float duration = routine ? minutes(routineLeft)
                        : current && act->begin>=0 ? minutes(std::max(Time(0),act->end-s.now))
+                       : (o.kind==NoKind || o.kind>=kinds.size()) ? 20.0f
                        : float(kinds.minutes[o.kind]);
   const std::array fixed = {
     float(routine), float(o.type==OptionType::Object), float(o.type==OptionType::Point),
@@ -128,8 +155,25 @@ void encodeOption(const Sim& sim, uint32_t npc, const Option& o, Time routineLef
   const size_t needs = needCount(w);
   for(size_t k=0; k<needs; ++k)
     *out++ = stateRow==NoState ? 0.0f : perHour(w.config.states.fill[size_t(stateRow)*needs+k]);
-  if(o.kind!=NoKind)
+  if(o.kind!=NoKind && o.kind<kinds.size())
     out[o.kind] = 1.0f;
+  if(w.config.social.enabled && o.type==OptionType::Social) {
+    if(size_t(o.socialAction)<SocialActionSlots)
+      out[kinds.size()+size_t(o.socialAction)] = 1.0f;
+    const size_t relBase = kinds.size()+SocialActionSlots;
+    const uint32_t tgt = o.targetNpc;
+    if(tgt<s.place.size()) {
+      const uint32_t otherId = tgt<w.npcs.size() ? tgt : s.guests[tgt-w.npcs.size()].residentId;
+      const auto* rel = findRelation(sim,npc,otherId);
+      out[relBase+0] = rel ? float(rel->fam)/255.0f : 0.0f;
+      out[relBase+1] = float(relationAffinity(sim,npc,otherId))/127.0f;
+      out[relBase+2] = rel ? float(rel->trust)/255.0f : 0.5f;
+      } else {
+      out[relBase+2] = 0.5f;
+      }
+    out[relBase+3] = float(o.goldDelta)/50.0f;
+    out[relBase+4] = float(o.foodDelta)*0.25f;
+    }
   }
 
 }
@@ -151,6 +195,20 @@ FeatureLayout featureLayout(const World& w) {
   for(const auto& id:w.config.objectKinds.id) {
     layout.own.push_back("activity.kind."+id);
     layout.options.push_back("kind."+id);
+    }
+  if(w.config.social.enabled) {
+    layout.own.push_back("social.gold");
+    layout.own.push_back("social.food_stock");
+    layout.own.push_back("social.goods_stock");
+    layout.own.push_back("social.mood");
+    layout.own.push_back("social.safety");
+    for(size_t k=0; k<SocialActionSlots; ++k)
+      layout.options.push_back("social.action."+std::to_string(k));
+    layout.options.push_back("social.rel.fam");
+    layout.options.push_back("social.rel.aff");
+    layout.options.push_back("social.rel.trust");
+    layout.options.push_back("social.gold_delta");
+    layout.options.push_back("social.food_delta");
     }
   return layout;
   }

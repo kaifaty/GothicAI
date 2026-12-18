@@ -1,7 +1,7 @@
 # NPC Social Simulation Policy Architecture
 
 **Date:** 2026-12-15  
-**Status:** Approved architecture specification (post-grooming across 6 design blocks; ready for S6-a implementation)  
+**Status:** Phase 1 (`society-core` S6-a) implemented & verified on `feat/society-s6a-social-core`; roadmap expanded with Stage 1.5 (Society Lab) & Stage 1.6 (Macro Institutions & Emergent Quests); detailed research in [`economy-and-society-research.md`](economy-and-society-research.md)  
 **Codebase foundation:** [`docs/society-sim.md`](../../../docs/society-sim.md), [`OpenGothic/common/society/`](../../../OpenGothic/common/society/README.md), [`OpenGothic/common/nets/smallnet.h`](../../../OpenGothic/common/nets/smallnet.h), [`reports/engine/2026-12-04-society-1m-scale/README.md`](../../engine/2026-12-04-society-1m-scale/README.md), [`decider-service/README.md`](../../../decider-service/README.md)
 
 ---
@@ -17,9 +17,11 @@ Design and build a **fast, self-contained C++ neural policy stack** over `societ
 3. **All NPCs are simulated equally.** There are no static "plot-immune" exemptions from daily life (`protected.json` is retired as a simulation ban). Guards, mages, faction leaders, and quest characters are living NPCs; engine safety is enforced solely by the runtime body arbitrator during active player dialogues, cutscenes, or active script escorts.
 4. **Universal shift/duty system (`DutyGroup`).** Guard posts are simply one instance of a generic profession/shift mechanism reusable for any role with duties (guards, mages, mercenaries, merchants, innkeepers, craftsmen, and non-Khorinis world packs).
 5. **Baseline needs & personality:**
-   - **Needs:** `food` (bound to `gold` + `food_stock`), `sleep`, situational `safety` (threat/night/violence driven, not a linear timer), paired `social` (with a specific NPC, not an empty point), `livelihood` (work → income/goods), `leisure`, `faith`; `toilet` is removed/demoted from the core loop.
+   - **Needs:** `food` (bound to `gold` + `food_stock`), `thirst` (wells/springs/water carriers/tavern drinks), `sleep`, `hygiene` (washing at basins/wells/rivers/bathhouses — class-sensitive social filter & health factor), `relief` (tied to intake, routed to latrines/secluded cover — drives `DistrictSanitation`), `illness` (lightweight status from contaminated water/poor sanitation, cured by rest or `Potions`), situational `safety` (threat/night/violence driven, not a linear timer), paired `social` (with a specific NPC, not an empty point), `livelihood` (work → income/goods), `leisure`, `faith`.
    - **Personality & mood:** all 6 character scales (`greed`, `honesty`, `courage`, `talk`, `pushy`, `strangers`) modulate decisions via FiLM, plus a derived scalar `mood`.
 6. **Offline distillation teacher:** **Astra 6.3** (offline only, zero runtime LLM calls).
+7. **World-first viability & engine-free Society Lab:** Policies are trained and stress-tested over **abstract numeric worlds** (`society-world` v3 graphs with zero 3D/engine overhead) across **multi-year horizons (1–10+ game years)** under strict resource conservation (`strict_economy`). When a real game map (such as Khorinis) exhibits structural collapse or unmet needs, we fix the **world** (add food sources, beds, workstations, trade links, roles) rather than adding brittle workarounds to the society model.
+8. **Collective institutional problem-solving & emergent quests (fog of war + autonomous world):** Authorities/guilds (`Institution`) detect real societal symptoms (food deficit, price spikes, tax drop, `Belief` complaints) without omniscience, diagnose unknown root causes via `Investigate`, and act on `WorldSite`s (reallocate labor, clear threats, open `Potential` food/housing sources). Open problems surface as real `Task`/quests for the player with visible simulation impact upon resolution — and if the player ignores them, the institution still attempts to solve them autonomously (slower, costly, with failure risk). Leader personality bias and inter-institution political rivalry follow in v2.
 
 ---
 
@@ -152,7 +154,7 @@ Every call site of `decider.decide(...)` in [`server/src/gothic_ai/brain/`](../.
 
 | Layer | Layout | Bytes / resident | 1M residents |
 |---|---|---:|---:|
-| **Hot State** (SoA) | Existing 153 B + `gold` (4 B), `food_stock` (1 B), `goods_stock` (1 B), `mood` (2 B `i16`), `safety` (2 B `u16`), `last_actions[3]` (3 B), `duty_flags` (1 B), `active_task_head` (4 B) | **~171 B** (≤ 256 B) | **~171 MB** |
+| **Hot State** (SoA) | Existing 153 B + `gold` (4 B), `food_stock` (1 B), `goods/work` (3 B), `gear/consumables` (3 B), `thirst/hygiene/relief/illness` (5 B), `civic/underworld_rep` (2 B), `mood` (2 B `i16`), `safety` (2 B `u16`), `last_actions[3]` (3 B), `duty_flags` (1 B), `active_task_head` (4 B) | **~183 B** (≤ 256 B) | **~183 MB** |
 | **Cold `minGRU` State** | `fp16` (dim 64) or `int8` (dim 128), touched only on decision | **64–128 B** | **64–128 MB** |
 | **Sparse `RelationSlot` Pool** (12 B/slot) | `{otherId: u32, fam: u8, aff: i8, trust: u8, roleBits: u8, debt: i16, lastDay: u16}`; cap **16** for ordinary residents, **32** for social hubs (innkeepers, merchants, leaders) | **~72–144 B** avg | **~72–144 MB** |
 | **Sparse `BeliefSlot` Pool** (16 B/slot, cap 8) | `{subject: u32, object: u32, timeMin: u32, kind: u8, source: u8, strength: u8, flags: u8}` (lazy pool) | **~24–64 B** avg | **~24–64 MB** |
@@ -229,24 +231,73 @@ All external writes from player dialogue, `Gemma`, `Sol`, or Director pass throu
 
 ---
 
-## 7. Training Pipeline & Recommended Phased Delivery
+## 7. Society Lab: Abstract Worlds, Multi-Year Viability & World-First Design
+
+Because `OpenGothic/common/society/` already operates purely on numeric graphs (`society-world` JSON v3 — points, rooms, edges, waypoints, objects, residents, roles, with zero engine or 3D dependencies), we can study **what makes a society structurally sustainable** and train policies across hundreds of synthetic worlds before transferring zero-shot to Khorinis.
+
+### 7.1. Abstract Procedural World Generator (`scripts/society_worldgen.py`)
+
+Generates parametric `society-world` v3 topologies directly in numbers (no 3D meshes, no ZEN, no engine startup):
+- **Archetypes:** small farming village (30–80 NPCs), port town (150–400 NPCs), fortress/barracks, monastery, frontier camp, multi-district region (1 000+ NPCs).
+- **Controllable parameters:** population size, role ratios (producers / merchants / duty shifts / citizens / outlaws), bed-to-resident ratio, food-production capacity per capita, market distance & travel time, starting wealth distribution, tax & shift-pay rates, crime/guard density, and trait distributions.
+- **Zero-shot domain randomization:** Varying these topologies during Phase 2–4 training prevents `SocPolicy` from overfitting to Khorinis coordinates and teaches general economic/social reasoning.
+
+### 7.2. Multi-Year Viability Engine (`strict_economy` + `--summary-only`)
+
+Current integer capacities already support multi-decade simulation without overflow (`SimTime` `i32` sec = **68 years**, `BeliefSlot::timeMin` `u32` = **8 171 years**, `RelationSlot::lastDay` `u16` = **179 years**). To measure long-horizon collapse honestly:
+- **`strict_economy` flag:** disables soft merchant auto-restock and unbounded negative district treasury so every unit of food and coin must come from closed-loop production → trade → tax → duty wages.
+- **Fast summary runner (`--summary-only`):** skips per-event Journal/CSV I/O and aggregates monthly/yearly snapshots (1 game year on 100–300 NPCs runs in ~1–2 s on 1 CPU thread; 10 years in ~15–20 s; sweeps parallelize linearly across Ryzen threads).
+- **Sustainability horizons:**
+  - **Level A (1–5 years, stationary stability):** verifies no starvation spiral, hyperinflation/deflation, wealth black-hole (Gini), merchant exhaustion, social polarization/conflict spiral, or duty-coverage collapse.
+  - **Level B (10–50 years, optional macro turnover):** later extension with aging, retirement/replacement of roles, and seasonal/shock disturbances once Level A is solid.
+- **Automated World Deficit Diagnostics:** flags concrete structural bottlenecks (e.g., `food_produced < food_consumed`, `bed_capacity < peak_sleepers`, `merchant_throughput_bottleneck`, `unreached_need_by_zone`, `treasury_drain > tax_inflow`).
+
+### 7.3. Khorinis World Viability Audit
+
+Run `NEWWORLD.ZEN` for **1–3 game years** under `strict_economy` and export a concrete **World Fix Backlog**: which districts lack beds, food production sources (fishing/hunting/farms/stoves), shrines, workstations, or role coverage — feeding directly into GothicAI level/mod improvements so Khorinis satisfies real societal requirements naturally.
+
+### 7.4. Stage 1.6 — Macro Institutions, `WorldSite`s & Emergent Quests
+
+Grounded in the [economy & society research](economy-and-society-research.md) (ACE `BazaarBot`/`Mark-0`, Ostrom IAD & graduated sanctions, Becker/Epstein crime & unrest, *Shadows of Doubt* / *Starsector* causal quests):
+- **Closed-loop economic stabilizers:** data-driven `commodities.json` + `recipes.json` (up to 16 categories: 5-commodity fast preset and 14-commodity full RPG baseline covering food, raw materials, tools, weapons, armor, ammo, potions, jewelry, and scrolls/magic, plus discrete `UniqueRelic` and periodic `ExternalTrade` harbor/caravan nodes), food spoilage + gear/tools upkeep + luxury wealth sinks, granary reserve buffers, rural-to-urban supply edges/haulers, damped inventory/clearing pricing ($\gamma_p \in [0.05, 0.15]$), and a **5-rung survival ladder** (savings → household/guild help → informal `RelationSlot::debt` credit → day-labor mobility → gated theft).
+- **Water, Hygiene, Sanitation & Illness (+5 B hot SoA):** base loop covers `thirst` (`WaterSource`: wells, springs, fountains, tavern drinks), `hygiene` (dirt from heavy labor/combat/weather → washing at troughs/wells/rivers or paid `Bathhouse`; low hygiene penalizes social acceptance in upper/guild quarters), `relief` (intake-driven, using enclosed `Latrine`s or secluded cover — visible and natural in the 60 m bubble), `DistrictSanitation`, and `illness` (dirty water or neglected sanitation triggers outbreaks → lower work output, higher fatigue, rising `Potions` demand, and fog-of-war `Investigate` crises for the Institution). Industrial water inputs and nightsoil-to-farm fertilizer bonuses are deferred to v2.
+- **Physical `WorldSite` nodes (~24 B/site):** `Farm`, `Pasture`, `Fishing`, `Hunting`, `Mine`, `TradeRoute`, `Housing`, `Workshop`, `WaterSource`, `Bathhouse`, `Latrine` with typed states (`Active | Degraded | Blocked | Potential`) and root causes (`ThreatBeasts | ThreatBandits | BlightOrFault | Contaminated | Unstaffed | Depleted`).
+- **Polycentric `Institution`s & Ostrom Order:** separate institutions per settlement/estate/guild (own `leader`, `treasury`, `WorldSite`s, `DutyGroup`s, `Legitimacy/Grievance`), 3-tier **graduated sanctions** (warning/restitution → fine/exclusion/shame → outlaw bounty), and 2-byte public reputation (`civic_rep` / `underworld_rep`) for indirect reciprocity.
+- **4-Stage `CollectiveIssue` Lifecycle (Fog of War + Autonomous Fallback):**
+  1. *Symptom Detected:* prices spike, granary drops `< 3` days, tax falls, or `Belief` complaints reach the leader (capped at 1–2 active issues/institution).
+  2. *Investigation (`Investigate`):* root cause is hidden (`causeKnownMask`) until an NPC scout or the **Player** inspects the site and reports back.
+  3. *Intervention:* leader deploys finite levers (raise shift pay / recruit day-laborers, fund `EstablishSite` on a `Potential` fishing/housing node, post `ClearThreat` / `RestoreSite` bounty). If the player ignores it, NPCs attempt it themselves (slower, costly, may fail → crisis deepens and bounty grows).
+  4. *Closed-Loop Recovery:* resolving the site via `Patch` restores real production → granaries & merchants refill → prices, hunger, and theft drop → `Belief` & `civic_rep` spread so the player sees tangible world recovery.
+- **v2 extension (second step):** leader character scales (`greed`, `honesty`, `courage`) biasing tax/bounty/delegation choices and inter-institution rivalry.
+
+---
+
+## 8. Training Pipeline & Recommended Phased Delivery
 
 ### Recommended execution order (lowest risk, fastest visual validation)
 
-1. **Phase 1 — `society-core` S6-a + C++ Social Teacher (no ML yet):**
-   - Implement hot/sparse state, `DutyGroup`, 3-resource economy, 8 primitives, paired protocol, equal simulation (retire static `protected.json` ban), and C++ Social Teacher.
-   - Build **`society_day_report.py` v2** (7-day & 30-day metrics) and **`society-trace <residentId>`** (human-readable daily log).
-   - Validate in Khorinis with accelerated engine clips (morning / noon / evening / night).
-2. **Phase 2 — `SmallNet` SIMD + `SocPolicy` (`FiLM-SetPointer + minGRU`) + Astra 6.3 Distillation:**
+1. **Phase 1 — `society-core` S6-a + C++ Social Teacher (no ML yet) — _Implemented on `feat/society-s6a-social-core`_:**
+   - Implemented hot/sparse state, `DutyGroup`, 3-resource economy, 8 primitives, paired protocol, equal simulation (retire static `protected.json` ban), `Traveler` v2, Journal v7, checkpoint v4, and C++ Social Teacher.
+   - Built **`society_day_report.py` v2** (7-day & 30-day metrics) and **`--trace <resident>`** (`society-trace.txt`).
+   - Verified on clean 1 053-NPC `NEWWORLD.ZEN` (7-day & 30-day runs: `142–211 ms/day`, 42/51 checks green, `out_of_mask=0`, `over_capacity=0`, bit-for-bit checkpoint replay).
+2. **Stage 1.5 — Society Lab: Abstract Worlds, Multi-Year Viability & Khorinis World Audit:**
+   - Add `strict_economy` mode (conservation, food spoilage, goods upkeep sink, damped pricing, granary buffers, informal `debt` credit, day-labor mobility) and `--summary-only` monthly/yearly telemetry runner in a new modular `.cpp` file (keeping `social.cpp` below the 2 500-line hotspot threshold).
+   - Build `scripts/society_worldgen.py` (procedural numeric worlds) + sweep/diagnostic report script (`scripts/society_viability_sweep.py`).
+   - Run 1–10 year parameter sweeps to map stable vs collapsing phase boundaries across world archetypes, then run a **1-year strict-economy Viability Audit of Khorinis (`NEWWORLD.ZEN`)** to produce an actionable World Fix Backlog (food sources, beds, haulers, roles).
+3. **Stage 1.6 — Macro Institutions, `WorldSite`s & Emergent Quests:**
+   - Implement `WorldSite`, polycentric `Institution`, 3-tier graduated sanctions, 2-byte public reputation, `Grievance/Legitimacy`, and the 4-stage fog-of-war `CollectiveIssue` lifecycle (with autonomous NPC fallback + `Patch` hooks for player intervention).
+   - Stress-test **shock resilience** in Society Lab (e.g., Year-2 pasture threat or harvest blight → society diagnoses, reallocates/opens backup site, and recovers) before neural training.
+   - v2 follow-up: leader personality bias on policy choices & inter-institution competition.
+4. **Phase 2 — `SmallNet` SIMD + `SocPolicy` (`FiLM-SetPointer + minGRU`) + Astra 6.3 Distillation:**
    - Implement zero-alloc SIMD `SmallNet` + `encode.cpp` v2 (`PyTorch ↔ NumPy ↔ C++` contract `< 1e-5`).
-   - Run **BC + DAgger** in `VecSociety` (200–500 simulated days) and ablate `minGRU` width (`0` vs `64 fp16` vs `128 int8`).
+   - Run **BC + DAgger** in `VecSociety` over **domain-randomized procedural worlds** from Society Lab (including institutional crises & tasks) and ablate `minGRU` width (`0` vs `64 fp16` vs `128 int8`).
    - Generate 5–10K nuanced social dilemmas offline, label once with **Astra 6.3** (soft-targets), and co-train `L = L_KL(Astra) + λ · L_teacher`.
-   - Ship live `SocPolicy` in engine and verify 1M RSS + 120 FPS + Khorinis clips.
-3. **Phase 3 — `ReactPolicy` + Astra 6.3 Distillation → Delete `Strands Decider 2B`:**
+   - Validate **zero-shot transfer** on Khorinis (`NEWWORLD.ZEN`), 1M RSS + 120 FPS, and accelerated Khorinis clips.
+5. **Phase 3 — `ReactPolicy` + Astra 6.3 Distillation → Delete `Strands Decider 2B`:**
    - Reuse the battle-tested `SmallNet` + Astra 6.3 pipeline for `ReactPolicy` (~15K params, < 15 µs) using the 76+ Strands scenes, recorded traces, and 5–10K offline stimulus scenes labeled with **Astra 6.3** soft-targets (critical for calibrating `escalate`).
    - Verify regression parity on all 76+ scenes and E2E scenarios, then **delete `gothic-decider` (-4.7 GiB VRAM)**.
-4. **Phase 4 — Trait-Conditioned KL-PPO (MARL) in `VecSociety`:**
-   - Fine-tune `SocPolicy` for multi-day economic & social planning (`work → sell → tavern`, `help → trust → favor`, shift timing, threat avoidance).
+6. **Phase 4 — Trait-Conditioned KL-PPO (MARL) in `VecSociety`:**
+   - Fine-tune `SocPolicy` across procedural Society Lab worlds for multi-day economic & social planning (`work → sell → tavern`, `help → trust → favor`, shift timing, institutional crisis response, threat avoidance).
    - **Anti-exploit reward structure:**
      - `Help` / `Trade` / `Chat` reward paid **only on real need-drive reduction** (no ping-pong coin/chat farming) + per-pair cooldown.
      - **SVO reward weights parameterized by all 6 character scales** (prevents population collapse into one homogeneous strategy).
@@ -254,7 +305,7 @@ All external writes from player dialogue, `Gemma`, `Sol`, or Director pass throu
 
 ---
 
-## 8. Acceptance Gates
+## 9. Acceptance Gates
 
 | Area | Metric | Target |
 |---|---|---|
@@ -262,7 +313,10 @@ All external writes from player dialogue, `Gemma`, `Sol`, or Director pass throu
 | **1M / 120 FPS** | Hot state / dynamic social RSS / main-thread sync | ≤ 200 B hot / ≤ 550 MB social RSS (total ≤ 2 GiB) / ≤ 0.25 ms sync, `p99 ≤ 8.33 ms` |
 | **Numeric Parity** | `SmallNet` C++ vs PyTorch/NumPy | `max |logit_diff| < 1e-5`, argmax match ≥ 99.99% |
 | **Liveness** | 30-day median / p95 critical-need hours (all NPCs incl. shifts & plot) | Median 0 h, p95 ≤ 2 h; `DutyGroup` coverage ≥ 95% |
+| **Multi-Year Viability** | 1–5 year `strict_economy` stability on reference Society Lab archetypes | Zero starvation/bankruptcy death spirals, bounded Gini, food production ≥ 1.15× consumption, treasury solvent |
+| **Shock & Quest Loop** | Injected `WorldSite` threat/blight shock in Society Lab & Khorinis | Institution detects symptom → investigates cause → resolves (autonomous or via Player `Patch`) with measurable drop in prices & hunger |
+| **Zero-Shot Transfer** | `SocPolicy` trained on procedural worlds evaluated on Khorinis | Matches/beats Khorinis-tuned baseline without per-map hacks |
 | **Social Life** | Paired `social` share; character-pair divergence across all 6 scales | ≥ 85% paired; ≥ 80% pairs diverge in expected direction |
-| **Economy** | 30-day closed loop (`work → goods → gold → food`) | 0 infinite-gold leaks, ≤ 5% bankruptcy |
+| **Economy** | 30-day & 1-year closed loop (`work → goods → gold → food`) | 0 infinite-gold leaks, ≤ 5% bankruptcy |
 | **Strands Removal** | 76+ reference scenes (`do`, `react`, `escalate`) + E2E suite | ≥ 88% `do` (matching/beating `g9d`), comparable `escalate` recall |
 | **Visual Acceptance** | Accelerated Khorinis quarter clips (morning/day/evening/night) | User eye-check sign-off |

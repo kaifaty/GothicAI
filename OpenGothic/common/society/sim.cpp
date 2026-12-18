@@ -358,6 +358,18 @@ const char* eventName(EventKind kind) {
     case EventKind::ActivityFinished:  return "activity_finished";
     case EventKind::PlaceHeld:         return "place_held";
     case EventKind::PlaceReleased:     return "place_released";
+    case EventKind::SocialProposed:    return "social_proposed";
+    case EventKind::SocialResponded:   return "social_responded";
+    case EventKind::SocialPaired:      return "social_paired";
+    case EventKind::GossipPassed:      return "gossip_passed";
+    case EventKind::TradeDone:         return "trade_done";
+    case EventKind::HelpGiven:         return "help_given";
+    case EventKind::TaskChanged:       return "task_changed";
+    case EventKind::ConflictHappened:  return "conflict";
+    case EventKind::ShiftHandoff:      return "shift_handoff";
+    case EventKind::StealHappened:     return "steal";
+    case EventKind::PatchApplied:      return "patch_applied";
+    case EventKind::PatchRejected:     return "patch_rejected";
     }
   return "?";
   }
@@ -641,8 +653,11 @@ void onBegin(Sim& sim, uint32_t npc) {
     return;
   const auto& w = *sim.world;
   if(w.entryCount(npc)==0) {
-    // The engine restarts it even when the dispatcher picks the same state (zs_end, zs_start in its journal).
-    setState(sim,npc,startStateAt(w,npc,s.now),ActivityReason::StartState,s.place[npc]);
+    // Do not clobber an active chosen activity with a 4-hour start_aistate restart.
+    if(!deciding(sim) || s.mode[npc]!=uint8_t(Mode::Chosen)) {
+      // The engine restarts it even when the dispatcher picks the same state (zs_end, zs_start in its journal).
+      setState(sim,npc,startStateAt(w,npc,s.now),ActivityReason::StartState,s.place[npc]);
+      }
     s.stateEnd[npc] = toSimTime(s.now+StartStateSeconds);
     push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
     return;
@@ -691,6 +706,9 @@ void onArrival(Sim& sim, uint32_t npc) {
   s.arrive[npc]  = 0;
   s.flags[npc]   = uint8_t(s.flags[npc] & ~Moving);
   s.bodySeq[npc] = 0;
+  if(socialEnabled(sim) && npc<s.social.workLastTick.size())
+    s.social.workLastTick[npc] = toSimTime(s.now);
+  socialOnPlaceChange(sim,npc,from,s.place[npc]);
   emit(sim,EventKind::Arrived,npc,0,s.place[npc],from);
   follow(sim,npc);
   }
@@ -753,6 +771,8 @@ void rebaseQueue(State& s) {
       s.actSeq[i] = newKey;
     else if(kind==Pending::Recheck && !s.recheckSeq.empty() && s.recheckSeq[i]==oldKey)
       s.recheckSeq[i] = newKey;
+    else if(kind==Pending::Social && i<s.social.socialSeq.size() && s.social.socialSeq[i]==oldKey)
+      s.social.socialSeq[i] = newKey;
     p.seq = newSeq;
     }
   s.queueSeq = next;
@@ -786,6 +806,9 @@ void compactQueue(State& s) {
         break;
       case Pending::Recheck:
         live = hasDec && s.recheckSeq[npc]==key;
+        break;
+      case Pending::Social:
+        live = true;
         break;
       }
     if(live) {
@@ -864,10 +887,67 @@ uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e) {
   return e==NoEntry ? NoState : sim.world->routines.state[sim.world->entryIndex(npc,e)];
   }
 
+void adjustNeedLevel(Sim& sim, uint32_t npc, size_t need, double delta) {
+  auto& s = sim.s;
+  const auto& w = *sim.world;
+  if(s.needSince.empty() || !hasNeeds(sim,npc) || need>=needCount(w))
+    return;
+  const size_t n = needCount(w);
+  double decayBuf[8], levelBuf[8];
+  thread_local std::vector<double> decayVec, levelVec;
+  std::span<double> decay  = n<=8 ? std::span<double>(decayBuf,n) : (decayVec.resize(n), std::span<double>(decayVec));
+  double*           levels = n<=8 ? levelBuf : (levelVec.resize(n), levelVec.data());
+  for(size_t k=0; k<n; ++k)
+    decay[k] = needDecay(sim,npc,k);
+  crossingsWith(sim,npc,decay,levels);
+  levels[need] = std::clamp(levels[need]+delta,0.0,1.0);
+  const uint8_t newZone = needZone(w,need,levels[need]);
+  uint8_t cur = getNeedZone(s,n,npc,need);
+  const uint32_t st = s.state[npc]==NoState ? NoObject : s.state[npc];
+  const bool asks = deciding(sim) && decides(sim,npc);
+  while(cur<newZone) {
+    ++cur;
+    setNeedZone(s,n,npc,need,cur);
+    record(sim,EventKind::NeedThreshold,npc,uint8_t(NeedDirection::Down),uint32_t(need),cur,st);
+    if(asks)
+      onDown(sim,npc,cur);
+    }
+  while(cur>newZone) {
+    record(sim,EventKind::NeedThreshold,npc,uint8_t(NeedDirection::Up),uint32_t(need),cur,st);
+    --cur;
+    setNeedZone(s,n,npc,need,cur);
+    }
+  segmentWith(sim,npc,decay,levels);
+  }
+
+size_t findNeedIndex(const World& w, std::string_view id) {
+  for(size_t k=0; k<w.config.needs.id.size(); ++k)
+    if(w.config.needs.id[k]==id)
+      return k;
+  return w.config.needs.id.size();
+  }
+
+int traitScale(const World& w, uint32_t npc, std::string_view scaleName) {
+  if(npc>=w.npcs.size() || w.config.scales.empty())
+    return w.config.middle;
+  for(size_t k=0; k<w.config.scales.size(); ++k)
+    if(w.config.scales[k]==scaleName)
+      return int(w.npcScale[size_t(npc)*w.config.scales.size()+k]);
+  return w.config.middle;
+  }
+
 void setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uint32_t at) {
   auto& s = sim.s;
+  const uint16_t prevState = s.state[npc];
+  const Time prevStart     = (socialEnabled(sim) && npc<s.social.workLastTick.size())
+                             ? std::max<Time>(Time(s.stateStart[npc]),Time(s.social.workLastTick[npc]))
+                             : Time(s.stateStart[npc]);
+  if(socialEnabled(sim) && prevState!=NoState && !moving(s,npc) && s.now>prevStart)
+    socialOnNeedFilled(sim,npc,prevState,s.now-prevStart);
   s.state[npc]      = state;
   s.stateStart[npc] = toSimTime(s.now);
+  if(socialEnabled(sim) && npc<s.social.workLastTick.size())
+    s.social.workLastTick[npc] = toSimTime(s.now);
   if(state!=NoState)
     emit(sim,EventKind::ActivityStarted,npc,uint8_t(reason),state,at);
   else if(hasNeeds(sim,npc)) {
@@ -907,8 +987,10 @@ void follow(Sim& sim, uint32_t npc) {
   s.flags[npc] = uint8_t(s.flags[npc] & ~AtStart);
   const int64_t cm = sim.pathLength(s.place[npc],target);
   if(cm<0) {
-    emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::OtherComponent),s.place[npc],target);
+    const uint32_t oldPt = s.place[npc];
+    emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::OtherComponent),oldPt,target);
     s.place[npc] = target;
+    socialOnPlaceChange(sim,npc,oldPt,target);
     there();
     return;
     }
@@ -993,8 +1075,10 @@ void reset(Sim& sim, uint64_t seed) {
       sizeDecisions(sim);
     }
   resetNeeds(sim,seed);
-  if(deciding(sim))
+  if(deciding(sim)) {
     resetDecisions(sim);
+    resetSocial(sim,seed);
+    }
   const uint8_t initFlags = uint8_t(AtStart | (s.needSince.empty() ? 0 : NeedInactive));
   for(uint32_t i=0; i<w.npcs.size(); ++i) {
     s.place[i]      = w.npcs.startPoint[i];
@@ -1016,6 +1100,8 @@ void reset(Sim& sim, uint64_t seed) {
         s.stateEnd[i] = toSimTime(s.now+StartStateSeconds);
         push(s,Time(s.stateEnd[i])+StartDelay,i,Pending::Begin);
         }
+      if(deciding(sim) && decides(w,i))
+        startDecisions(sim,i);
       continue;
       }
     Time next = 0;
@@ -1096,6 +1182,10 @@ size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
         onRecheck(sim,npc);
       continue;
       }
+    if(kind==Pending::Social) {
+      onSocialEvent(sim,npc);
+      continue;
+      }
     // A body event replaced by a later one is skipped.
     if(s.bodySeq[npc]!=p.seq+1)
       continue;
@@ -1154,6 +1244,9 @@ void restore(Sim& sim, const Snapshot& snapshot) {
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildPlaces(sim);
+  if(socialEnabled(sim) && (sim.s.social.atPoint.size()!=sim.world->points.size() ||
+                            sim.s.social.atPointPos.size()!=sim.s.place.size()))
+    rebuildSocialIndex(sim);
   sim.sameSecCache.clear();
   sim.seed    = snapshot.seed;
   sim.drained = 0;
@@ -1178,9 +1271,13 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   sim.sameSecCache.clear();
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
+  socialClearForSync(sim,npc,sync.dead);
   const uint32_t prevPlace = s.place[npc];
+  const bool     wasOff    = (s.flags[npc] & (Dead | Absent))!=0;
   const SimTime  prevEnd   = s.stateEnd[npc];
   s.place[npc]   = sync.point;
+  s.flags[npc]   = sync.dead ? uint8_t((s.flags[npc] | Dead) & ~Absent) : uint8_t(s.flags[npc] & ~(Dead | Absent));
+  socialOnPlaceChange(sim,npc,wasOff ? NoPoint : prevPlace,sync.dead ? NoPoint : sync.point);
   s.dest[npc]    = NoPoint;
   s.depart[npc]  = 0;
   s.arrive[npc]  = 0;
@@ -1230,6 +1327,8 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
       if(prevEnd!=s.stateEnd[npc])
         push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
       }
+    if(deciding(sim) && decides(sim,npc))
+      startDecisions(sim,npc);
     return;
     }
   const auto e = entryAt(w,npc,s.now);
@@ -1250,7 +1349,8 @@ void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
   if(npc>=s.place.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: setTravelGoal npc or point out of range");
   sim.sameSecCache.clear();
-  const uint32_t curPoint = moving(s,npc) ? location(sim,npc).from : s.place[npc];
+  const uint32_t oldPlace = s.place[npc];
+  const uint32_t curPoint = moving(s,npc) ? location(sim,npc).from : oldPlace;
   if(npc>=w.npcs.size())
     s.guests[npc-w.npcs.size()].goalPoint = goalPoint; else
     s.travelGoals[npc] = goalPoint;
@@ -1262,6 +1362,11 @@ void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
   s.arrive[npc]  = 0;
   s.bodySeq[npc] = 0;
   s.flags[npc]   = uint8_t(s.flags[npc] & ~(Moving | AtStart | PendingStart));
+  if(socialEnabled(sim)) {
+    socialOnPlaceChange(sim,npc,oldPlace,curPoint);
+    if(npc<s.social.workLastTick.size())
+      s.social.workLastTick[npc] = toSimTime(s.now);
+    }
   if(s.state[npc]==NoState && !w.stateNames.empty())
     s.state[npc] = 0;
   emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::None),curPoint,curPoint);
@@ -1309,6 +1414,8 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
     }
 
   s.travelGoals.erase(npc);
+  socialExportTraveler(sim,npc,t);
+  socialClearForSync(sim,npc,false);
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
   const uint32_t prevPlace = s.place[npc];
@@ -1320,7 +1427,8 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   s.stateEntry[npc] = NoEntry;
   s.stateEnd[npc]   = NeverSimTime;
   s.stateStart[npc] = toSimTime(s.now);
-  s.flags[npc]      = uint8_t(s.needSince.empty() ? 0 : NeedInactive);
+  s.flags[npc]      = uint8_t((s.needSince.empty() ? 0 : NeedInactive) | (npc<w.npcs.size() ? Absent : 0));
+  socialOnPlaceChange(sim,npc,prevPlace,NoPoint);
   if(!s.needSince.empty()) {
     s.needSeq[npc]   = 0;
     s.needAt[npc]    = 0;
@@ -1428,6 +1536,8 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
     }
 
   emit(sim,EventKind::Teleported,slot,uint8_t(TeleportReason::None),NoPoint,entryPoint);
+  socialImportTraveler(sim,slot,traveler);
+  socialOnPlaceChange(sim,slot,NoPoint,entryPoint);
   setState(sim,slot,st,ActivityReason::Return,entryPoint);
   follow(sim,slot);
   if(deciding(sim) && decides(sim,slot))
@@ -1456,6 +1566,7 @@ void returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_
       }
     }
   syncActor(sim,nativeSlot,{entryPoint,false});
+  socialReturnHome(sim,nativeSlot,traveler);
   if(w.entryCount(nativeSlot)>0) {
     Time next = 0;
     entryAt(w,nativeSlot,s.now,&next);

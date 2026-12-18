@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+import society_day_report as rpt
+
+
+def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
+    states = ["ZS_STAND_WP", "ZS_SMALLTALK"]
+    needs = ["food", "social"]
+    policy = "teacher"
+    buf = bytearray()
+    buf += rpt.JOURNAL_HEADER.pack(
+        b"GSOCJRNL", 7, rpt.JOURNAL_RECORD.size, 0x1234, 42, 8 * 3600, 4, 4, len(states)
+    )
+    for s in states:
+        b = s.encode()
+        buf += struct.pack("<H", len(b)) + b
+    buf += struct.pack("<QI", 0x5678, len(needs))
+    for n in needs:
+        b = n.encode()
+        buf += struct.pack("<H", len(b)) + b
+    pb = policy.encode()
+    buf += struct.pack("<H", len(pb)) + pb
+    buf += struct.pack("<I", 32)
+    for rec in records:
+        buf += rpt.JOURNAL_RECORD.pack(*rec)
+    path.write_bytes(bytes(buf))
+
+
+def test_read_journal_v7_and_social_metrics(tmp_path: Path) -> None:
+    t0 = 8 * 3600
+    records = [
+        (t0 + 60, 0, rpt.SOCIAL_PROPOSED, 0, 0, 1, 1, 0),
+        (t0 + 60, 1, rpt.SOCIAL_RESPONDED, 1, 0, 1, 0, 0),
+        (t0 + 60, 0, rpt.SOCIAL_PAIRED, 0, 0, 1, 1, 0),
+        (t0 + 65, 0, rpt.SOCIAL_PAIRED, 0, 0, 7, 1, 0),  # HelpShareFood start — must not inflate paired_started chats
+        (t0 + 120, 2, rpt.SOCIAL_PAIRED, 2, 0, 2, 0, 0),
+        (t0 + 1260, 0, rpt.SOCIAL_PAIRED, 1, 0, 1, 1, 0),
+        (t0 + 1260, 1, rpt.SOCIAL_PAIRED, 3, 0, 1, 0, 0),
+        (t0 + 1260, 2, rpt.SOCIAL_PAIRED, 3, 0, 1, 0, 0),
+        (t0 + 1260, 0, rpt.GOSSIP_PASSED, 2, 0, 1, 3, 200),
+        (t0 + 1300, 1, rpt.TRADE_DONE, rpt.ACT_TRADE_MEAL, 0, 3, 6, 1),
+        (t0 + 1320, 1, rpt.TRADE_DONE, rpt.ACT_TRADE_FOOD, 0, 3, 8, 2),
+        (t0 + 1340, 2, rpt.TRADE_DONE, rpt.ACT_TRADE_GOODS, 0, 3, 16, 1),
+        (t0 + 1360, 0, rpt.HELP_GIVEN, 9, 0, 2, 1, 0),
+        (t0 + 1380, 0, rpt.TASK_CHANGED, rpt.TASK_STATUS_ACTIVE, 0, 1, 1, 1),
+        (t0 + 1400, 0, rpt.TASK_CHANGED, rpt.TASK_STATUS_DONE, 0, 1, 1, 1),
+        (t0 + 1410, 1, rpt.TASK_CHANGED, rpt.TASK_STATUS_FAILED, 0, 2, 1, 0),
+        (t0 + 1420, 2, rpt.CONFLICT_HAPPENED, 11, 0, 1, 0, 0),
+        (t0 + 1440, 2, rpt.CONFLICT_HAPPENED, rpt.ACT_CONFLICT_AMENDS, 0, 1, 5, 0),
+        (t0 + 1460, 3, rpt.SHIFT_HANDOFF, 2, 0, 0, 0, 25),
+        (t0 + 1480, 2, rpt.STEAL_HAPPENED, 0, 0, 1, 4, 0),
+        (t0 + 1500, 2, rpt.STEAL_HAPPENED, 1, 0, 1, 0, 1),
+        (t0 + 1520, 0, rpt.SOCIAL_RESPONDED, 0, 0, 1, 2, 0),
+    ]
+    jpath = tmp_path / "v7.journal"
+    _write_v7_journal(jpath, records)
+
+    j = rpt.read_journal(jpath)
+    assert j["version"] == 7
+    assert j["policy"] == "teacher"
+    assert len(j["records"]) == len(records)
+
+    sm = rpt.social_metrics(j, days=2)
+    assert sm["proposed"] == 1
+    assert sm["accepted"] == 1
+    assert sm["declined"] == 1
+    assert sm["accept_rate"] == 0.5
+    assert sm["paired_started"] == 1
+    assert sm["group_joins"] == 1
+    assert sm["paired_finished"] == 1
+    assert sm["gossips"] == 1
+    assert sm["trades_meal"] == 1
+    assert sm["trades_food"] == 1
+    assert sm["trades_goods"] == 1
+    assert sm["helps"] == 1
+    assert sm["tasks_created"] == 1
+    assert sm["tasks_done"] == 1
+    assert sm["tasks_failed"] == 1
+    assert sm["conflicts"] == 1
+    assert sm["amends"] == 1
+    assert sm["shift_handoffs"] == 1
+    assert sm["steals_unseen"] == 1
+    assert sm["steals_caught"] == 1
+    assert sm["unique_social_npcs"] == 4
+
+
+def test_rules_equal_simulation_and_social_choice_mask(tmp_path: Path) -> None:
+    world = {
+        "waypoints": [
+            {"id": 0, "name": "WP_0", "pos": [0.0, 0.0, 0.0], "freepoint": False, "near_waypoint": None, "room": None}
+        ],
+        "edges": [],
+        "clock": {"game_seconds_per_real_second": 14.5},
+        "movement": {"walk_cm_per_s": 115.0},
+        "rooms": [],
+        "objects": [],
+        "npcs": [
+            {"id": "PAL_200_HAGEN", "key": "PAL_200_HAGEN#0", "guild": 1, "person": True, "routine": []},
+            {"id": "ORC_01", "key": "ORC_01#0", "guild": 59, "person": True, "routine": []},
+        ],
+    }
+    config = {
+        "needs": [{"id": "food", "low": 0.4, "critical": 0.15}],
+        "states": [{"state": "ZS_STAND_WP", "kind": "free", "fill_hours": {}}],
+        "object_kinds": [],
+        "decisions": {
+            "travel_limit_min": 60,
+            "post_states": ["ZS_STAND_GUARDING"],
+            "posts_release_for_needs": True,
+            "no_needs_guilds": [59],
+            "guild_names": {"GIL_PAL": 1},
+        },
+        "social": {"enabled": True, "equal_simulation": True},
+    }
+    rules = rpt.Rules(world, config, tmp_path / "social_config.json")
+    assert rules.social_enabled
+    assert rules.equal_simulation
+    assert rules.decider == {0}
+    assert rules.protected == set()
+
+    journal = {
+        "version": 7,
+        "states": ["ZS_STAND_WP"],
+        "needs": ["food"],
+        "records": [
+            (8 * 3600, 0, rpt.ACTION_CHOSEN, 1, 0, rpt.SOCIAL_KIND, 0, 1),
+            (8 * 3600, 0, rpt.ACTION_CHOSEN, 1, 0, rpt.NO_KIND, 0, rpt.NO_OBJECT),
+            (8 * 3600, 0, rpt.ACTION_CHOSEN, 0, 0, rpt.NO_KIND, rpt.NO_OBJECT, rpt.NO_OBJECT),
+        ],
+    }
+    ch = rpt.check_choices(journal, rules)
+    assert ch["out_of_mask"] == 0
+    assert ch["over_capacity"] == 0
+    assert ch["choices"]["social"] == 1
+    assert ch["choices"]["routine"] == 2

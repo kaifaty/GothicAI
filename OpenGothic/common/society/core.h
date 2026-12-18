@@ -82,6 +82,34 @@ void   onActivity(Sim& sim, uint32_t npc);
 size_t buildBatchInPlace(Sim& sim);
 size_t buildBatch(Sim& sim, DecisionBatch& out);
 void   applyChoices(Sim& sim, std::span<const Choice> choices);
+void   askSocial(Sim& sim, uint32_t npc, uint8_t cause);
+void   releaseForSocial(Sim& sim, uint32_t npc);
+void   scheduleSocialActivity(Sim& sim, uint32_t npc);
+void   adjustNeedLevel(Sim& sim, uint32_t npc, size_t need, double delta);
+size_t findNeedIndex(const World& w, std::string_view id);
+int    traitScale(const World& w, uint32_t npc, std::string_view scaleName);
+
+// social.cpp (S6-a: zero-cost no-op unless world.config.social.enabled == true)
+SocialRole inferSocialRole(const World& w, uint32_t npc);
+void   initSocial(Sim& sim);
+void   resetSocial(Sim& sim, uint64_t seed);
+void   sizeSocialGuest(Sim& sim, uint32_t slot);
+void   rebuildSocialIndex(Sim& sim);
+void   socialOnPlaceChange(Sim& sim, uint32_t npc, uint32_t oldPoint, uint32_t newPoint);
+void   socialClearForSync(Sim& sim, uint32_t npc, bool dead);
+void   onSocialEvent(Sim& sim, uint32_t npc);
+bool   buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b);
+void   appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt, size_t& count,
+                           uint32_t origin, Time ahead, bool anchored);
+bool   applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t cause);
+bool   arrivedSocial(Sim& sim, uint32_t npc);
+void   cancelSocialActivity(Sim& sim, uint32_t npc);
+double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds);
+bool   socialAllowsObjectOption(const Sim& sim, uint32_t npc, const Option& o);
+void   socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec);
+void   socialExportTraveler(Sim& sim, uint32_t npc, Traveler& t);
+void   socialImportTraveler(Sim& sim, uint32_t slot, const Traveler& t);
+void   socialReturnHome(Sim& sim, uint32_t nativeSlot, const Traveler& t);
 
 }
 }

@@ -615,6 +615,12 @@ endif()
     target_compile_options(gothic-society-day PRIVATE -Wall -Wconversion -Werror)
   endif()
 
+  add_executable(gothic-society-social-contract EXCLUDE_FROM_ALL tests/society_social_contract.cpp)
+  target_link_libraries(gothic-society-social-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-social-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
     tests/navpolicy_contract.cpp common/navpolicy.cpp common/game/navigationmemory.cpp)
