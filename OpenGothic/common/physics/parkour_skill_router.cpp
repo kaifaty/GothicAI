@@ -1332,8 +1332,9 @@ void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsS
   // never jam against own limbs, while every part still collides cleanly with floor & world obstacles.
   const uint32_t nBodies = uint32_t(ragdoll.GetBodyCount());
   JPH::Ref<JPH::GroupFilterTable> noSelfFilter = new JPH::GroupFilterTable(nBodies);
+  // Jolt's filter table stores only pairs of distinct subgroups.
   for(uint32_t a = 0; a < nBodies; ++a)
-    for(uint32_t b = a; b < nBodies; ++b)
+    for(uint32_t b = a + 1; b < nBodies; ++b)
       noSelfFilter->DisableCollision(a, b);
   for(size_t i = 0; i < ragdoll.GetBodyCount(); ++i) {
     const JPH::BodyID bid = ragdoll.GetBodyID(int(i));
