@@ -1336,6 +1336,15 @@ endif()
   add_custom_target(check-instance-storage
     COMMAND $<TARGET_FILE:gothic-instance-storage-contract>
     DEPENDS gothic-instance-storage-contract USES_TERMINAL)
+  # Best-fit coalescing ranges (graphics/rangeallocator.h) and the cluster ids DrawClusters takes from them; CPU only.
+  add_executable(gothic-drawclusters-contract EXCLUDE_FROM_ALL tests/drawclusters_contract.cpp)
+  target_link_libraries(gothic-drawclusters-contract PRIVATE OpenGothic AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-drawclusters-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-drawclusters
+    COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
+    DEPENDS gothic-drawclusters-contract USES_TERMINAL)
 
 # editor
 
