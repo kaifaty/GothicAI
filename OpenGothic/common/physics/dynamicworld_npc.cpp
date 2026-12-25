@@ -420,18 +420,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       for(const auto& record:owner->npcList->body)
         consider(record.body);
       }
-    const auto& frozen = owner->npcList->frozen;
-    if(owner->npcList->frozenSorted) {
-      auto l = std::lower_bound(frozen.begin(),frozen.end(),loX-maxReachXZ,
-                                [](const NpcBodyList::Record& b,float x) { return b.x<x; });
-      auto r = std::upper_bound(frozen.begin(),frozen.end(),hiX+maxReachXZ,
-                                [](float x,const NpcBodyList::Record& b) { return x<b.x; });
-      for(;l!=r;++l)
-        consider(l->body);
-      } else {
-      for(const auto& record:frozen)
-        consider(record.body);
-      }
+    owner->npcList->visitFrozen(loX-maxReachXZ,hiX+maxReachXZ,[&](NpcBody& other) { consider(&other); });
     const auto delta = target-initial;
     if(obstacles.empty())
       return initial+delta;
