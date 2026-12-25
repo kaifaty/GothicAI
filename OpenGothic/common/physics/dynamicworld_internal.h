@@ -548,8 +548,9 @@ struct DynamicWorld::NpcBodyList final {
       return;
       }
 
-    // One body far from its place would widen the search among the frozen ones for everybody.
-    static constexpr float MaxFrozenShift = 64.f;
+    // A teleported body would widen the search among the frozen ones for everybody. Steps, also the long ones
+    // of walkers (at most 250 cm from their start), must keep their slot.
+    static constexpr float MaxFrozenShift = 512.f;
 
     auto&       fr = frozen[n.frozen];
     const float x  = fr.x;

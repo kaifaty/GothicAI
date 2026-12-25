@@ -1108,10 +1108,12 @@ void testLoneFrozenNeighbour() {
   host.graph.clear();
   CHECK(R::contact(world, a) == lone);
 
-  // The neighbour starts moving: a step in place, a step that wakes it, a step away.
+  // The neighbour starts moving: a step in place, a long one, a teleport that wakes it.
   b.setPosition({28.f, 0.f, 0.f});
   CHECK(R::contact(world, a).hit && R::contact(world, a).npc == npc(1) && R::contact(world, a) == R::contactScan(world, npc(0)));
-  b.setPosition({128.f, 0.f, 0.f});
+  b.setPosition({228.f, 0.f, 0.f});
+  CHECK(b.isWalkFrozen() && !R::contact(world, a).hit);
+  b.setPosition({828.f, 0.f, 0.f});
   CHECK(!b.isWalkFrozen() && !R::contact(world, a).hit);
   b.setPosition({30.f, 0.f, 0.f});
   CHECK(R::contact(world, a) == lone);
@@ -1218,7 +1220,7 @@ void testNpcContacts() {
     }
   for(size_t i = 0; i < crowd.items.size(); i += 5)
     crowd.items[i].setPosition(crowd.point());
-  CHECK(R::list(world).frozenShift <= 64.f);
+  CHECK(R::list(world).frozenShift <= 512.f);
   checkContactParity(crowd, hits, __LINE__);
   CHECK(hits > 1000);
   }
@@ -1322,7 +1324,7 @@ void testNpcRays(bool cellsEnabled, bool people) {
     if(crowd.items[i].hasBody())
       crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{crowd.coord(-90.f, 90.f), 0.f, crowd.coord(-90.f, 90.f)});
   CHECK(!R::frozenSorted(world) && R::frozen(world) > 1000);
-  CHECK(R::list(world).frozenShift > 0.f && R::list(world).frozenShift <= 64.f);
+  CHECK(R::list(world).frozenShift > 0.f && R::list(world).frozenShift < 91.f);
   checkRayParity(crowd, sum, __LINE__);
   {
     const Tempest::Vec3 at = crowd.items[1].position();
