@@ -152,6 +152,7 @@ class Item : public PlacedObject {
     uint8_t                        itSlot   = NSLOT;
     uint32_t                       placedZenId = uint32_t(-1);
     uint32_t                       itemArrIdx  = uint32_t(-1);
+    uint32_t                       placedItemIdx = uint32_t(-1); // slot in WorldObjects::placedItems
     bool                           placedAllowed = true;
     bool                           inPlacedDynamic = false;
     bool                           inWorldItems = false;

@@ -222,7 +222,7 @@ void Item::setPosition(float x, float y, float z) {
   pos={x,y,z};
   updateMatrix();
   if(isPlacedItem() && !isDynamic())
-    world.invalidatePlacedItemCells();
+    world.onPlacedItemMoved(*this);
   }
 
 void Item::setDirection(float, float, float) {
@@ -236,7 +236,7 @@ void Item::setObjMatrix(const Tempest::Matrix4x4 &m) {
   visual.setObjMatrix(m);
   visual.setTextureOwner(pos,true);
   if(isPlacedItem() && !isDynamic())
-    world.invalidatePlacedItemCells();
+    world.onPlacedItemMoved(*this);
   }
 
 void Item::setPhysicsMatrix(const Tempest::Matrix4x4& m) {
