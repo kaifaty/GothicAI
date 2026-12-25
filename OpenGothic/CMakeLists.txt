@@ -1529,6 +1529,17 @@ add_custom_target(check-world-npcid
   COMMAND $<TARGET_FILE:gothic-world-npcid-contract>
   DEPENDS gothic-world-npcid-contract USES_TERMINAL)
 
+# The world's list of dead NPCs against a scan of every NPC: deaths, sweeps of bodies and blood, save and load (zero Gothic II files).
+add_executable(gothic-world-dead-npcs-contract EXCLUDE_FROM_ALL tests/world_dead_npcs_contract.cpp)
+target_link_libraries(gothic-world-dead-npcs-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-world-dead-npcs-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-world-dead-npcs-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-world-dead-npcs
+  COMMAND $<TARGET_FILE:gothic-world-dead-npcs-contract>
+  DEPENDS gothic-world-dead-npcs-contract USES_TERMINAL)
+
 # WorldObjects::mobsiId save-only index & nullptr fast-path contract, parity check & 64/1k/10k benchmarks (zero Gothic II files).
 add_executable(gothic-world-mobsiid-contract EXCLUDE_FROM_ALL tests/world_mobsiid_contract.cpp)
 target_link_libraries(gothic-world-mobsiid-contract PRIVATE OpenGothic AiBridge)

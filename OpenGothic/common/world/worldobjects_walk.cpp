@@ -27,6 +27,7 @@ void WorldObjects::invalidateNpcOrder() {
   simTierBodyValid = false;
   ragdollPrepareOrderDirty = true;
   activeRagdollsOrderDirty = true;
+  deadNpcOrderDirty = true;
   npcValidSet.invalidate();
   latePosesDirty = true;
   if(activeSaveNpcIndex!=nullptr)
@@ -717,6 +718,13 @@ void WorldObjects::noteNpcRagdoll(Npc& npc, bool active) {
     } else {
     std::erase(activeRagdolls,&npc);
     }
+  }
+
+Npc* WorldObjects::npcForRagdoll(const Ragdoll& body) const {
+  for(auto* npc:activeRagdolls)
+    if(npc->ragdollBody()==&body)
+      return npc;
+  return nullptr;
   }
 
 void WorldObjects::noteNpcRagdollPrepare(Npc& npc) {

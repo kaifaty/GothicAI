@@ -199,6 +199,10 @@ Npc::~Npc(){
     inNpcArr = false;
     owner.applyWorldItemRefState(*this,false);
     }
+  if(deadNpcIdx!=uint32_t(-1)) {
+    inNpcArr = false;
+    owner.syncDeadNpc(*this);
+    }
   if(hasStatusEffectsFlag)
     owner.statuses().forget(this);
   if(owner.events().hasLifecycleListeners())
@@ -917,6 +921,7 @@ bool Npc::isEnemy(const Npc &other) const {
 
 void Npc::refreshAiStateStatus() {
   aiState.traits = owner.rules().aiStateTraits(aiState.funcIni);
+  owner.syncDeadNpc(*this);
   if(isDown() || spellFrozen())
     owner.noteNpcRagdollPrepare(*this);
   }

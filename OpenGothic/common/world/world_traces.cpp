@@ -175,8 +175,8 @@ std::vector<World::PhysicsTrace> World::physicsTraces(const Tempest::Vec3* viewe
     result.push_back(std::move(trace));
     }
   if(Settings::physicsFlags().bodyTraces) {
-    for(size_t i=0;i<wobj.npcCount();++i) {
-      const auto& npc   = wobj.npc(i);
+    for(const Npc* dead:wobj.deadNpcs()) {
+      const auto& npc   = *dead;
       const auto& state = npc.bodyTrace();
       if(state.id==0 || !BodyTraces::isTrace(true,npc.isDead(),npc.isPlayer(),npc.isHuman()))
         continue;
@@ -238,11 +238,9 @@ const std::vector<BloodStains::Stain>& World::bloodStains() const {
 bool World::bodyInWorld(uint32_t bodyTraceId) const {
   if(bodyTraceId==0)
     return false;
-  for(size_t i=0;i<wobj.npcCount();++i) {
-    const auto& npc = wobj.npc(i);
-    if(npc.bodyTrace().id==bodyTraceId && npc.isDead())
+  for(const Npc* npc:wobj.deadNpcs())
+    if(npc->bodyTrace().id==bodyTraceId)
       return true;
-    }
   return false;
   }
 
@@ -251,11 +249,9 @@ bool World::bodyTraceInWorld(uint32_t bodyTraceId) const {
   // corpse, or any corpse with body_traces=0, is not, and its pool stays a find of its own.
   if(bodyTraceId==0 || !Settings::physicsFlags().bodyTraces)
     return false;
-  for(size_t i=0;i<wobj.npcCount();++i) {
-    const auto& npc = wobj.npc(i);
-    if(npc.bodyTrace().id==bodyTraceId)
-      return BodyTraces::isTrace(true,npc.isDead(),npc.isPlayer(),npc.isHuman());
-    }
+  for(const Npc* npc:wobj.deadNpcs())
+    if(npc->bodyTrace().id==bodyTraceId)
+      return BodyTraces::isTrace(true,true,npc->isPlayer(),npc->isHuman());
   return false;
   }
 
@@ -411,9 +407,9 @@ void World::sweepBodiesAt(int64_t now) {
   const Npc* hero = player();
   // A body that reached ZS_Dead past Npc::onNoHealth (a script's AI_StartState(ZS_Dead)) gets
   // its record here, as a body of an older save does at loading: whatever the flag says.
-  for(size_t i=0;i<wobj.npcCount();++i) {
-    auto& npc = wobj.npc(i);
-    if(&npc==hero || npc.bodyTrace().id!=0 || !npc.isDead())
+  for(Npc* dead:wobj.deadNpcs()) {
+    auto& npc = *dead;
+    if(&npc==hero || npc.bodyTrace().id!=0)
       continue;
     Npc::BodyTrace trace;
     trace.id        = allocBodyTraceId();
@@ -428,9 +424,9 @@ void World::sweepBodiesAt(int64_t now) {
      (Bench::isActive() && !Bench::bodySweepAllowed()))
     return;
   std::vector<Npc*> gone;
-  for(size_t i=0;i<wobj.npcCount();++i) {
-    auto& npc = wobj.npc(i);
-    if(&npc==hero || !npc.isDead())
+  for(Npc* dead:wobj.deadNpcs()) {
+    auto& npc = *dead;
+    if(&npc==hero)
       continue;
     if(SimHooks::arenaIsActor(npc) || SimHooks::navDemosFullSimulation(npc) || BodyController::owns(npc))
       continue;

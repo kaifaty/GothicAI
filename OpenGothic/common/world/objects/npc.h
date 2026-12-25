@@ -58,6 +58,7 @@ struct PhysicsNoise;
 
 struct HeroDeed;
 struct WorldNpcIdContract;
+struct WorldDeadNpcsContract;
 struct WorldMobsiIdContract;
 struct MobReservationsContract;
 struct WorldItemRemovedContract;
@@ -1182,6 +1183,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     friend struct WorldDeferredAnimContract;
     friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
+    friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
     friend struct MobReservationsContract;
     void      traceCombatGate(std::string_view reason);
@@ -1360,6 +1362,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     uint32_t                       worldItemRefIdx = uint32_t(-1);
+    uint32_t                       deadNpcIdx = uint32_t(-1); // slot in WorldObjects::deadNpcArr
     uint64_t                       npcOrderSeq = 0;
     uint32_t                       deferredAnimIdx = uint32_t(-1);
     std::atomic<bool>              deferredAnimPendingChange{false};

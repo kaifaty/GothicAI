@@ -56,12 +56,7 @@ void World::logStartupFloorDigest() {
   }
 
 Npc* World::npcForRagdoll(const Ragdoll* body) {
-  if(body==nullptr)
-    return nullptr;
-  for(size_t i=0;i<wobj.npcCount();++i)
-    if(wobj.npc(i).ragdollBody()==body)
-      return &wobj.npc(i);
-  return nullptr;
+  return body!=nullptr ? wobj.npcForRagdoll(*body) : nullptr;
   }
 
 uint32_t World::mobsiId(const Interactive* ptr) const {
