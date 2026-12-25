@@ -1107,6 +1107,8 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
   if(k == "crime") {
     if(segs.size() == 2 && !segs[1].index.has_value()) {
       const std::string& fk = segs[1].key;
+      if(fk == "protected_animals" && op == "set")
+        return detail::readProtectedAnimals(val, rules.crime.protectedAnimals, error);
       if(fk == "crime_expire_days")                  return expectInt32(val, rules.crime.crimeExpireDays, fullPath, error);
       if(fk == "bothered_by_weapon_ignore_friendly") return expectBool(val, rules.crime.botheredByWeaponIgnoreFriendly, fullPath, error);
       if(fk == "witness_exempt_guilds") {

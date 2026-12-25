@@ -621,11 +621,18 @@ void testPartA1DeclarativeRulesFactionsGuildsAndPatches(const fs::path& tmpRoot)
       })JSON", err));
       CHECK(patchReg.applyPatchesJson("remove_exempt_mod", R"JSON({
         "patches": [
+          { "domain": "rules", "target": "rules", "op": "set", "field": "crime.protected_animals",
+            "value": { "guilds": [32], "attack_reason": 7, "crime": 1 } },
           { "domain": "rules", "target": "rules", "op": "array_remove", "field": "crime.witness_exempt_guilds", "value": 11 }
         ]
       })JSON", warns, err));
       CHECK(patchReg.rules().crime.hasWitnessExemptGuilds);
       CHECK(patchReg.rules().crime.witnessExemptGuilds.empty());
+      CHECK(patchReg.rules().crime.protectedAnimals.guilds == std::vector<int32_t>{32});
+      CHECK(patchReg.rules().crime.protectedAnimals.exemptAivar == -1);
+      CHECK(!patchReg.loadDataJson("invalid_slot", R"JSON({
+        "rules": { "crime": { "protected_animals": { "guilds":[32], "attack_reason":7, "crime":1, "exempt_aivar":100 } } }
+      })JSON", err));
     }
 
     // P2: monster_attitudes op:"set" removes stale monster overrides without dropping human attitude overrides

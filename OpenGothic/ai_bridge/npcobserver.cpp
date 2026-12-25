@@ -14,6 +14,7 @@
 #include "game/herodeed.h"
 #include "game/inventory.h"
 #include "game/storyscripthost.h"
+#include "modkit/contentregistry.h"
 #include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "utils/ascii.h"
@@ -468,7 +469,9 @@ bool NpcObserver::intercept(World& world, Npc& self, Npc& other, Npc* victim, Pe
       } else if(perc==PERC_ASSESSOTHERSDAMAGE && deed->kind=="attack" && victim!=nullptr && !deed->victimIsMonster) {
       seen = Seen{"attack",victim};
       } else if(perc==PERC_ASSESSMURDER && deed->kind=="murder" && victim!=nullptr) {
-      if(deed->victimIsSheep && !deed->victimToughGuy)
+      if(deed->animal==HeroDeed::AnimalVictim::Exempt)
+        return false;
+      if(deed->animal==HeroDeed::AnimalVictim::Protected)
         seen = Seen{"sheep",victim}; else
       if(!deed->victimIsMonster)
         seen = Seen{"murder",victim};
@@ -786,14 +789,19 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
       const auto reasonName = run.nonlethal ? std::string("AR_NONE") : upper(JsonRead::str(args,"reason"));
       if(!reasonName.empty()) {
         auto* sh = world.rules().storyHost();
-        const auto reason = sh!=nullptr ? sh->intConstant(reasonName) : std::nullopt;
-        const auto attack = HeroDeed::constant(*npc,"AIV_ATTACKREASON");
+        // The legacy reaction token refers to the same reason as local perception.
+        const auto& rules = world.contentRegistry().rules();
+        const auto& animals = rules.crime.protectedAnimals;
+        const bool animal = reasonName=="AR_SHEEPKILLER" && !animals.guilds.empty();
+        const auto reason = animal ? std::optional<int32_t>(animals.attackReason)
+                                   : (sh!=nullptr ? sh->intConstant(reasonName) : std::nullopt);
+        const auto attack = HeroDeed::constant(*npc,"AIV_ATTACKREASON",animal ? rules.aivarSlots.attackReason : -1);
         const auto last = HeroDeed::constant(*npc,"AIV_LASTPLAYERAR");
         const auto fight = HeroDeed::constant(*npc,"AIV_LASTFIGHTAGAINSTPLAYER");
         const auto comment = HeroDeed::constant(*npc,"AIV_LASTFIGHTCOMMENT");
         const auto valid = [](int32_t index) { return index>=0 && uint32_t(index)<NpcRecord::aivar_count; };
         if(!reasonName.starts_with("AR_") || !reason || !valid(attack) ||
-           (target->isPlayer() && !valid(last)) || !valid(fight) || !valid(comment)) {
+           (!animal && ((target->isPlayer() && !valid(last)) || !valid(fight) || !valid(comment)))) {
           result("rejected","fight needs a vanilla AR_* reason and its attack variables");
           return;
           }
@@ -802,10 +810,12 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
         const int32_t reasonValue = reason.value_or(0);
         auto& aiv = npc->handlePtr()->aivar;
         aiv[size_t(attack)] = reasonValue;
-        if(target->isPlayer())
+        if(target->isPlayer() && valid(last))
           aiv[size_t(last)] = reasonValue;
-        aiv[size_t(fight)] = HeroDeed::constant(*npc,"FIGHT_CANCEL",0);
-        aiv[size_t(comment)] = 0;
+        if(valid(fight))
+          aiv[size_t(fight)] = HeroDeed::constant(*npc,"FIGHT_CANCEL",0);
+        if(valid(comment))
+          aiv[size_t(comment)] = 0;
         }
       }
     // An urgent verdict owns the body now, rather than waiting behind a routine walk, listening or

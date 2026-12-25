@@ -1258,7 +1258,7 @@ first go to the server rules ([below](#witness-reaction-v44)).
 | `room`, `room_owner`, `room_guild` | room portal, NPC by the name of the portal, guild `World::guildOfRoom`; `room_owner_guild`, `room_owner_npctype` — proprietorship |
 | `chest`, `chest_owner`, `chest_guild` | id the chest, its real owner and the guild of ZEN; `chest_owner_guild`, `chest_owner_npctype` — proprietorship |
 | `victim`, `victim_guild`, `victim_npctype` | id victims and communities; name instead of id is not used |
-| `victim_is_monster`, `victim_is_sheep`, `victim_tough_guy` | type of victim and vanilla `AIV_ToughGuy` (for a sheep, a hero) |
+| `victim_is_monster`, `victim_is_sheep`, `victim_tough_guy` | monster flag (for murder, any non-human including orcs), protected animal group and its exemption (Gothic uses `AIV_ToughGuy` for bought sheep). For other victims the last flag retains its original meaning. On murder, only Gothic or unidentified clients without the sheep flag use guild 18 as a fallback. These clients retain the guild >16 exclusion for non-sheep kills because older bridges sent both flags false for orcs. |
 | `victim_in_fight`, `victim_enemy`, `victim_started_fight`, `hero_guild` | battle context before reaction to the punch, attitude and guild of the hero |
 | `position{x,y,z}`, `waypoint`, `day`, `hour`, `minute` | hero's place in centimeters, closest point of the way, game time |
 | `witnesses[]` | id NPC, who passed the native perceptual delivery checks; list may be empty |

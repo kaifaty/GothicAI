@@ -1,5 +1,6 @@
 #include "rpg_perceptions.h"
 
+#include "game/herodeed.h"
 #include "game/npcactivityhost.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_npc_util.h"
@@ -521,22 +522,25 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
     if(isHuman) {
       if(victim == nullptr)
         return true;
-      constexpr uint32_t kGilSheep = 18;
-      const bool victimIsSheep = (victim->guild() == kGilSheep);
-      const bool victimIsHuman = world.guildTraits().has(victim->guild(), GuildTraits::Human);
-      if(!victimIsSheep && !victimIsHuman)
+      const auto animal = HeroDeed::classifyAnimal(*victim);
+      if(animal == HeroDeed::AnimalVictim::Exempt)
         return true;
-      if(victimIsHuman && world.rules().personAttitude(self, *victim) == ATT_HOSTILE)
+      const bool protectedAnimal = animal == HeroDeed::AnimalVictim::Protected;
+      const auto& protection = world.contentRegistry().rules().crime.protectedAnimals;
+      const bool victimIsHuman = world.guildTraits().has(victim->guild(), GuildTraits::Human);
+      if(!protectedAnimal && !victimIsHuman)
+        return true;
+      if(!protectedAnimal && victimIsHuman && world.rules().personAttitude(self, *victim) == ATT_HOSTILE)
         return true;
       if(cb.rules != nullptr && other->isPlayer()) {
-        const int32_t crimeKind = victimIsSheep
-                                    ? RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_SHEEPKILLER", RpgCrimeRuntime::kDefaultCrimeSheepkiller)
+        const int32_t crimeKind = protectedAnimal
+                                    ? protection.crime
                                     : RpgCrimeRuntime::crimeConstant(cb.bridge, "CRIME_MURDER", RpgCrimeRuntime::kDefaultCrimeMurder);
         RpgCrimeRuntime::memorizePlayerCrime(self, *other, crimeKind, *cb.rules, cb.currentDay, cb.bridge);
         }
       const Attitude att = world.rules().personAttitude(self, *other);
       if(att != ATT_FRIENDLY)
-        triggerAttack(*other, victimIsSheep ? 6 /* AR_SheepKiller */ : 15 /* AR_HumanMurderedHuman */, 0);
+        triggerAttack(*other, protectedAnimal ? protection.attackReason : 15 /* AR_HumanMurderedHuman */, 0);
       } else if(victim != nullptr && victim->guild() == self.guild()) {
       triggerAttack(*other, 4, 0);
       }
