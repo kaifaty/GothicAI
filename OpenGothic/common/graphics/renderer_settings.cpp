@@ -48,8 +48,7 @@ int32_t  Renderer::benchWaterfalls        = -1;
 int32_t  Renderer::benchWaterfallFlipbook = -1;
 int32_t  Renderer::benchRiverFlow         = -1;
 
-void Renderer::setupSettings() {
-  Resources::waitRecord();
+void Renderer::setupCoreAndWindSettings() {
   settings.zEnvMappingEnabled = ::Settings::getI("ENGINE","zEnvMappingEnabled")!=0;
   settings.zCloudShadowScale  = ::Settings::getI("ENGINE","zCloudShadowScale") !=0;
   // SSAO and the fog shadow mask cost ~15 ms a frame at 3456x1918 on an M1 Pro (docs/performance.md):
@@ -68,7 +67,9 @@ void Renderer::setupSettings() {
       settings.zWindEnabled = false;
       }
   }
+  }
 
+void Renderer::setupVsmLampSettings() {
   // VSM lamps: objects nearer than this to the light along its cube face's axis (its own basket, lantern frame or
   // candle holder) cast no shadow: they are clipped away from the lamp's faces (main.vert), so a wall behind them still
   // shadows; the world mesh keeps the projection's near plane alone. 0 or unset: 30 cm. With the light in its flame a
@@ -134,6 +135,9 @@ void Renderer::setupSettings() {
       Log::i("vsm: lamp shadows = ", VsmLampShadow::modeName(settings.vsmLampSoft), src);
       }
   }
+  }
+
+void Renderer::setupDisplayAndSkySizeSettings() {
   settings.zVidBrightness     = ::Settings::getF("VIDEO","zVidBrightness");
   settings.zVidContrast       = ::Settings::getF("VIDEO","zVidContrast");
   settings.zVidGamma          = ::Settings::getF("VIDEO","zVidGamma");
@@ -149,6 +153,9 @@ void Renderer::setupSettings() {
   // MetalFX spatial upscaling of reduced internal resolution; Lanczos in the tonemapping pass otherwise
   settings.spatialUpscale = ::Settings::getI("INTERNAL","spatialUpscale")!=0 &&
                             Resources::device().properties().spatialUpscale;
+  }
+
+void Renderer::setupTaaAndMotionSettings() {
   // temporal AA by the camera (docs/graphics-plan.md, step 1a), on by default: -taa 0 or [INTERNAL] taa=0 turn it
   // off and bring back CMAA2; OPENGOTHIC_TAA=0|1 (test benches) overrides both
   {
@@ -217,6 +224,9 @@ void Renderer::setupSettings() {
              settings.taaReactiveLref, settings.taaReactiveView ? ", view = 1" : "");
       }
   }
+  }
+
+void Renderer::setupWorldFxSwitches() {
   // Living foliage (reports/engine/2026-11-14-living-foliage), on by default: [INTERNAL] foliage=0 turns it off,
   // OPENGOTHIC_FOLIAGE=0|wind|light|1 (test benches) overrides it. Read where the buckets are filled (DrawBuckets)
   {
@@ -268,6 +278,9 @@ void Renderer::setupSettings() {
       Log::i("render: ssao history = ", logged);
       }
   }
+  }
+
+void Renderer::setupUpscaleAndPostAaSettings() {
   // The temporal upscale (graphics plan 1g, reports/render-features/2026-11-05-upscale). Our own resolve stands in
   // place of the TAA resolve when the scene is drawn smaller than the frame, on any backend, with TAA:
   // [INTERNAL] temporalUpscale, on by default where the game draws so by default (Settings::load).
@@ -358,7 +371,9 @@ void Renderer::setupSettings() {
       settings.bloomGlareTo   = to;
       }
     }
+  }
 
+void Renderer::setupLightingAndGiSettings() {
   // direct lighting
   if(settings.vsmEnabled)
     shadow.directLightPso = &shaders.vsmDirectLight;
@@ -434,7 +449,9 @@ void Renderer::setupSettings() {
              fromEnv ? " by OPENGOTHIC_GI_STABLE_RELIT" : " by [INTERNAL] giStableRelit");
       }
   }
+  }
 
+void Renderer::setupPostAndMaterialEffectSettings() {
   // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
   settings.tonemapMode   = Tonemap::Mode::Agx;
   settings.agxLookCustom = false;
@@ -579,7 +596,9 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_DISPLACEMENT" : " by [INTERNAL] displacement",
            " (targetPx=", Displacement::targetPx(), ")");
   }
+  }
 
+void Renderer::setupVsmCacheAndBatchSettings() {
   // VSM static sun & omni page cache (Nanite Phase 3.3 + 5.1b, graphics/vsmcache.h): on by default,
   // [INTERNAL] vsmCache=0|1, OPENGOTHIC_VSM_CACHE=0|1 wins; OPENGOTHIC_VSM_CACHE_SUN_DEG overrides angle threshold.
   // [INTERNAL] vsmOmniCache=0|1, OPENGOTHIC_VSM_OMNI_CACHE=0|1 toggles static omni-lamp face caching.
@@ -656,6 +675,9 @@ void Renderer::setupSettings() {
              fromEnv ? " by OPENGOTHIC_ENCODE_PROFILE_MARKERS" : " by [INTERNAL] encodeProfileMarkers");
       }
   }
+  }
+
+void Renderer::logVisBufferSettings() {
   {
     const char* envLsVis = std::getenv("OPENGOTHIC_LANDSCAPE_VISBUFFER");
     const bool  lsVisOn  = VisBuffer::landscapeVisBufferEnabled();
@@ -726,7 +748,9 @@ void Renderer::setupSettings() {
     Log::i("render: nanite voxels = ", voxOn ? "on" : "off",
            (envVox!=nullptr && *envVox!='\0') ? " by OPENGOTHIC_NANITE_VOXELS" : " by [INTERNAL] naniteVoxels");
   }
+  }
 
+void Renderer::setupVolumetricAndWaterSettings() {
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
   settings.volumetricLightsEnabled = true;
   {
@@ -763,6 +787,21 @@ void Renderer::setupSettings() {
     Log::i("render: water shore = ", settings.waterShoreEnabled ? "on" : "off",
            envShore>=0 ? " by OPENGOTHIC_WATER_SHORE" : " by [INTERNAL] waterShore");
   }
+  }
+
+void Renderer::setupSettings() {
+  Resources::waitRecord();
+  setupCoreAndWindSettings();
+  setupVsmLampSettings();
+  setupDisplayAndSkySizeSettings();
+  setupTaaAndMotionSettings();
+  setupWorldFxSwitches();
+  setupUpscaleAndPostAaSettings();
+  setupLightingAndGiSettings();
+  setupPostAndMaterialEffectSettings();
+  setupVsmCacheAndBatchSettings();
+  logVisBufferSettings();
+  setupVolumetricAndWaterSettings();
   setupMotionBlurSettings();
   setupWaterfallsSettings();
   setupRiverFlowSettings();
