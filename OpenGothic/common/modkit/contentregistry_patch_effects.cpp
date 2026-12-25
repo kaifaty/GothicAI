@@ -1,11 +1,11 @@
 #include "contentregistry.h"
+#include "contentregistry_internal.h"
 #include "game/rpgvocabulary.h"
 #include "world/statuseffects.h"
 
 #include <rapidjson/document.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -17,158 +17,24 @@ namespace modkit {
 
 namespace {
 
-struct PathSeg final {
-  std::string           key;
-  std::optional<size_t> index;
-  };
-
-bool parsePatchPath(std::string_view raw, std::vector<PathSeg>& out, std::string& error) {
-  out.clear();
-  if(raw.empty()) {
-    error = "Patch field path cannot be empty";
-    return false;
-    }
-  size_t pos = 0;
-  while(pos < raw.size()) {
-    if(raw[pos] == '.') {
-      error = "Invalid empty segment in patch field path '" + std::string(raw) + "'";
-      return false;
-      }
-    if(raw[pos] == '[') {
-      const size_t close = raw.find(']', pos + 1);
-      if(close == std::string_view::npos || close == pos + 1) {
-        error = "Malformed array index in patch field path '" + std::string(raw) + "'";
-        return false;
-        }
-      size_t idx = 0;
-      for(size_t i = pos + 1; i < close; ++i) {
-        const char ch = raw[i];
-        if(ch < '0' || ch > '9') {
-          error = "Non-numeric array index in patch field path '" + std::string(raw) + "'";
-          return false;
-          }
-        if(idx > (std::numeric_limits<size_t>::max() - 9u) / 10u) {
-          error = "Array index overflow in patch field path '" + std::string(raw) + "'";
-          return false;
-          }
-        idx = idx * 10u + size_t(ch - '0');
-        }
-      out.push_back(PathSeg{{}, idx});
-      pos = close + 1;
-      if(pos < raw.size()) {
-        if(raw[pos] == '.')
-          ++pos;
-        else if(raw[pos] != '[') {
-          error = "Unexpected character after ']' in patch field path '" + std::string(raw) + "'";
-          return false;
-          }
-        }
-      continue;
-      }
-    size_t end = pos;
-    while(end < raw.size() && raw[end] != '.' && raw[end] != '[')
-      ++end;
-    out.push_back(PathSeg{std::string(raw.substr(pos, end - pos)), std::nullopt});
-    pos = end;
-    if(pos < raw.size() && raw[pos] == '.') {
-      ++pos;
-      if(pos == raw.size()) {
-        error = "Trailing '.' in patch field path '" + std::string(raw) + "'";
-        return false;
-        }
-      }
-    }
-  return !out.empty();
-  }
-
-std::string lowerAscii(std::string_view s) {
-  std::string out(s.size(), '\0');
-  for(size_t i = 0; i < s.size(); ++i)
-    out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
-  return out;
-  }
-
-std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view fallback = {}) {
-  if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
-    return std::string(it->value.GetString(), it->value.GetStringLength());
-  return std::string(fallback);
-  }
-
-bool expectInt32(const rapidjson::Value& val, int32_t& out, std::string_view field, std::string& error) {
-  if(!val.IsInt()) { error = "Patch field '" + std::string(field) + "' must be int32"; return false; }
-  out = val.GetInt(); return true;
-  }
-
-bool expectUint32(const rapidjson::Value& val, uint32_t& out, std::string_view field, std::string& error) {
-  if(!val.IsUint()) { error = "Patch field '" + std::string(field) + "' must be uint32"; return false; }
-  out = val.GetUint(); return true;
-  }
-
-bool expectFloat(const rapidjson::Value& val, float& out, std::string_view field, std::string& error) {
-  if(!val.IsNumber()) { error = "Patch field '" + std::string(field) + "' must be a number"; return false; }
-  const double d = val.GetDouble();
-  if(!std::isfinite(d) || std::abs(d) > double(std::numeric_limits<float>::max())) {
-    error = "Patch field '" + std::string(field) + "' out of float range"; return false;
-    }
-  out = float(d); return true;
-  }
-
-bool expectBool(const rapidjson::Value& val, bool& out, std::string_view field, std::string& error) {
-  if(!val.IsBool()) { error = "Patch field '" + std::string(field) + "' must be bool"; return false; }
-  out = val.GetBool(); return true;
-  }
+using detail::PathSeg;
+using detail::expectBool;
+using detail::expectFloat;
+using detail::expectInt32;
+using detail::expectString;
+using detail::expectUint32;
+using detail::parseAttrCode;
+using detail::parseItemFlagMask;
+using detail::parsePatchPath;
+using detail::patchStringVector;
+using detail::strOf;
+using detail::syncSpellDamageTypeFromMask;
 
 bool expectBoolOrInt(const rapidjson::Value& val, bool& out, std::string_view field, std::string& error) {
   if(val.IsBool()) { out = val.GetBool(); return true; }
   if(val.IsInt())  { out = (val.GetInt() != 0); return true; }
   error = "Patch field '" + std::string(field) + "' must be bool or int";
   return false;
-  }
-
-bool expectString(const rapidjson::Value& val, std::string& out, std::string_view field, std::string& error) {
-  if(!val.IsString()) { error = "Patch field '" + std::string(field) + "' must be string"; return false; }
-  out.assign(val.GetString(), val.GetStringLength()); return true;
-  }
-
-bool patchStringVector(std::vector<std::string>& vec, const std::vector<PathSeg>& segs, size_t idx,
-                       std::string_view op, const rapidjson::Value& val,
-                       std::string_view fullPath, std::string& error) {
-  if(idx == segs.size()) {
-    if(op == "array_add") {
-      std::string s;
-      if(!expectString(val, s, fullPath, error)) return false;
-      vec.push_back(std::move(s));
-      return true;
-      }
-    if(op == "array_remove") {
-      if(val.IsUint()) {
-        const size_t i = val.GetUint();
-        if(i >= vec.size()) { error = "Index out of bounds in array_remove for '" + std::string(fullPath) + "'"; return false; }
-        vec.erase(vec.begin() + ptrdiff_t(i));
-        return true;
-        }
-      std::string target;
-      if(!expectString(val, target, fullPath, error)) return false;
-      vec.erase(std::remove(vec.begin(), vec.end(), target), vec.end());
-      return true;
-      }
-    if(!val.IsArray()) { error = "Patch field '" + std::string(fullPath) + "' must be string array"; return false; }
-    std::vector<std::string> next;
-    next.reserve(val.Size());
-    for(const auto& el : val.GetArray()) {
-      if(!el.IsString()) { error = "Array element in '" + std::string(fullPath) + "' must be string"; return false; }
-      next.emplace_back(el.GetString(), el.GetStringLength());
-      }
-    vec = std::move(next);
-    return true;
-    }
-  if(idx + 1 != segs.size() || !segs[idx].index.has_value()) {
-    error = "Invalid string array path '" + std::string(fullPath) + "'";
-    return false;
-    }
-  const size_t i = *segs[idx].index;
-  if(i >= vec.size()) { error = "Array index out of bounds in '" + std::string(fullPath) + "'"; return false; }
-  return expectString(val, vec[i], fullPath, error);
   }
 
 bool patchUint32Vector(std::vector<uint32_t>& vec, const std::vector<PathSeg>& segs, size_t idx,
@@ -210,166 +76,21 @@ bool patchUint32Vector(std::vector<uint32_t>& vec, const std::vector<PathSeg>& s
   }
 
 template <class ElemT, class ParseFn, class KeyFn, class SubPathFn>
-bool patchStructVector(std::vector<ElemT>& vec, const std::vector<PathSeg>& segs, size_t idx,
-                       std::string_view op, const rapidjson::Value& val,
-                       std::string_view fullPath, std::string& error,
-                       ParseFn&& parseElem, KeyFn&& getKey, SubPathFn&& patchSubPath) {
-  if(idx == segs.size()) {
-    if(op == "array_add") {
-      ElemT elem{};
-      if(!parseElem(val, elem, fullPath, error))
-        return false;
-      vec.push_back(std::move(elem));
-      return true;
-      }
-    if(op == "array_remove") {
-      if(val.IsUint()) {
-        const size_t i = val.GetUint();
-        if(i >= vec.size()) {
-          error = "Index out of bounds in array_remove for '" + std::string(fullPath) + "'";
-          return false;
-          }
-        vec.erase(vec.begin() + ptrdiff_t(i));
-        return true;
-        }
-      std::string matchKey;
-      if(val.IsString()) {
-        matchKey.assign(val.GetString(), val.GetStringLength());
-        } else if(val.IsObject()) {
-        for(const char* k : {"id", "type", "stat", "status_id", "script", "function", "flag_name"}) {
-          matchKey = strOf(val, k);
-          if(!matchKey.empty())
-            break;
-          }
-        }
-      if(matchKey.empty()) {
-        error = "array_remove on '" + std::string(fullPath) + "' requires string key, object key, or index";
-        return false;
-        }
-      vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const ElemT& el) {
-        const std::string k = getKey(el);
-        return k == matchKey || ContentRegistry::canonicalAliasId(k) == matchKey;
-        }), vec.end());
-      return true;
-      }
-    if(!val.IsArray()) {
-      error = "Patch field '" + std::string(fullPath) + "' must be an array";
-      return false;
-      }
-    std::vector<ElemT> next;
-    next.reserve(val.Size());
-    for(const auto& el : val.GetArray()) {
-      ElemT parsed{};
-      if(!parseElem(el, parsed, fullPath, error))
-        return false;
-      next.push_back(std::move(parsed));
-      }
-    vec = std::move(next);
-    return true;
-    }
-
-  if(!segs[idx].index.has_value()) {
-    error = "Expected array index in path '" + std::string(fullPath) + "'";
-    return false;
-    }
-  const size_t i = *segs[idx].index;
-  if(i >= vec.size()) {
-    error = "Array index " + std::to_string(i) + " out of bounds in '" + std::string(fullPath) + "'";
-    return false;
-    }
-  if(idx + 1 == segs.size()) {
-    if(op == "merge" && val.IsObject()) {
-      ElemT merged = vec[i];
-      for(auto m = val.MemberBegin(); m != val.MemberEnd(); ++m) {
-        const std::string mk(m->name.GetString(), m->name.GetStringLength());
-        const std::vector<PathSeg> subSeg{PathSeg{mk, std::nullopt}};
-        if(!patchSubPath(merged, subSeg, 0, op, m->value, std::string(fullPath) + "." + mk, error))
-          return false;
-        }
-      vec[i] = std::move(merged);
-      return true;
-      }
-    ElemT parsed{};
-    if(!parseElem(val, parsed, fullPath, error))
-      return false;
-    vec[i] = std::move(parsed);
-    return true;
-    }
-  return patchSubPath(vec[i], segs, idx + 1, op, val, fullPath, error);
+bool patchEffectStructVector(std::vector<ElemT>& vec, const std::vector<PathSeg>& segs, size_t idx,
+                             std::string_view op, const rapidjson::Value& val,
+                             std::string_view fullPath, std::string& error,
+                             ParseFn&& parseElem, KeyFn&& getKey, SubPathFn&& patchSubPath) {
+  return detail::patchStructVector(
+    vec, segs, idx, op, val, fullPath, error,
+    std::forward<ParseFn>(parseElem), std::forward<KeyFn>(getKey), std::forward<SubPathFn>(patchSubPath),
+    {"id", "type", "stat", "status_id", "script", "function", "flag_name"});
   }
 
 // --- Item Effects Parsers & Patchers ---
 
-bool parseItemFlagMask(const rapidjson::Value& val, uint32_t& out, std::string_view fieldPath, std::string& error) {
-  auto bitFor = [](std::string_view raw) -> uint32_t {
-    std::string k = lowerAscii(raw);
-    if(k.rfind("itm_", 0) == 0) k.erase(0, 4);
-    if(k == "dagger" || k == "dag")               return uint32_t(ITM_DAG);
-    if(k == "sword" || k == "swd")                return uint32_t(ITM_SWD);
-    if(k == "axe")                                return uint32_t(ITM_AXE);
-    if(k == "two_handed_sword" || k == "2hd_swd") return uint32_t(ITM_2HD_SWD);
-    if(k == "two_handed_axe" || k == "2hd_axe")   return uint32_t(ITM_2HD_AXE);
-    if(k == "shield")                             return uint32_t(ITM_SHIELD);
-    if(k == "bow")                                return uint32_t(ITM_BOW);
-    if(k == "crossbow")                           return uint32_t(ITM_CROSSBOW);
-    if(k == "multi")                              return uint32_t(ITM_MULTI);
-    if(k == "amulet")                             return uint32_t(ITM_AMULET);
-    if(k == "ring")                               return uint32_t(ITM_RING);
-    if(k == "belt")                               return uint32_t(ITM_BELT);
-    if(k == "mission")                            return uint32_t(ITM_MISSION);
-    if(k == "torch")                              return uint32_t(ITM_TORCH);
-    return 0u;
-    };
-  if(val.IsUint()) { out = val.GetUint(); return true; }
-  if(val.IsInt() && val.GetInt() >= 0) { out = static_cast<uint32_t>(val.GetInt()); return true; }
-  if(val.IsString()) { out = bitFor(std::string_view(val.GetString(), val.GetStringLength())); return true; }
-  if(val.IsArray()) {
-    uint32_t mask = 0u;
-    for(const auto& el : val.GetArray()) {
-      if(el.IsString()) mask |= bitFor(std::string_view(el.GetString(), el.GetStringLength()));
-      else if(el.IsUint()) mask |= el.GetUint();
-      else { error = "Patch field '" + std::string(fieldPath) + "' elements must be string or uint"; return false; }
-      }
-    out = mask;
-    return true;
-    }
-  error = "Patch field '" + std::string(fieldPath) + "' must be uint, string, or array";
-  return false;
-  }
-
-bool parseAttrCode(const rapidjson::Value& v, int32_t& out) {
-  if(v.IsInt()) { out = v.GetInt(); return true; }
-  if(!v.IsString()) return false;
-  const std::string k = lowerAscii(std::string_view(v.GetString(), v.GetStringLength()));
-  if(k == "hp" || k == "hitpoints")                 { out = int32_t(NpcAttribute::HITPOINTS); return true; }
-  if(k == "hp_max" || k == "hitpoints_max")         { out = int32_t(NpcAttribute::HITPOINTS_MAX); return true; }
-  if(k == "mana")                                   { out = int32_t(NpcAttribute::MANA); return true; }
-  if(k == "mana_max")                               { out = int32_t(NpcAttribute::MANA_MAX); return true; }
-  if(k == "str" || k == "strength")                 { out = int32_t(NpcAttribute::STRENGTH); return true; }
-  if(k == "dex" || k == "dexterity")                { out = int32_t(NpcAttribute::DEXTERITY); return true; }
-  if(k == "regen_hp" || k == "regenerate_hp")       { out = int32_t(NpcAttribute::REGENERATE_HP); return true; }
-  if(k == "regen_mana" || k == "regenerate_mana")   { out = int32_t(NpcAttribute::REGENERATE_MANA); return true; }
-  return false;
-  }
-
-bool parseUseEffectObj(const rapidjson::Value& obj, ItemUseEffectDef& out,
-                       std::string_view fullPath, std::string& error) {
-  if(!obj.IsObject()) {
-    error = "use_effect in '" + std::string(fullPath) + "' must be an object";
-    return false;
-    }
-  out.type        = strOf(obj, "type");
-  out.stat        = strOf(obj, "stat");
-  out.refillStat  = strOf(obj, "refill_stat");
-  out.statusId    = strOf(obj, "status_id");
-  out.tag         = strOf(obj, "tag");
-  out.script      = strOf(obj, "script");
-  out.hotkeyGroup = strOf(obj, "hotkey_group");
-  if(auto it = obj.FindMember("amount"); it != obj.MemberEnd() && !expectInt32(it->value, out.amount, fullPath, error))
-    return false;
-  if(auto it = obj.FindMember("hotkey_priority"); it != obj.MemberEnd() && !expectInt32(it->value, out.hotkeyPriority, fullPath, error))
-    return false;
-  return true;
+bool parseStrictUseEffect(const rapidjson::Value& obj, ItemUseEffectDef& out,
+                          std::string_view fullPath, std::string& error) {
+  return detail::parseUseEffectObj(obj, out, true, fullPath, error);
   }
 
 bool patchUseEffectSub(ItemUseEffectDef& ue, const std::vector<PathSeg>& s, size_t idx, std::string_view,
@@ -389,33 +110,9 @@ bool patchUseEffectSub(ItemUseEffectDef& ue, const std::vector<PathSeg>& s, size
   return false;
   }
 
-bool parseEquipEffectObj(const rapidjson::Value& obj, ItemEquipEffectDef& out,
-                         std::string_view fullPath, std::string& error) {
-  if(!obj.IsObject()) {
-    error = "equip_effect in '" + std::string(fullPath) + "' must be an object";
-    return false;
-    }
-  out.type = strOf(obj, "type");
-  out.stat = strOf(obj, "stat");
-  if(out.stat.empty()) out.stat = strOf(obj, "protection");
-  if(out.stat.empty()) out.stat = strOf(obj, "talent");
-  if(auto it = obj.FindMember("amount"); it != obj.MemberEnd() && !expectInt32(it->value, out.amount, fullPath, error))
-    return false;
-  if(auto it = obj.FindMember("player_only"); it != obj.MemberEnd() && !expectBool(it->value, out.playerOnly, fullPath, error))
-    return false;
-  if(auto it = obj.FindMember("direct_write"); it != obj.MemberEnd() && !expectBool(it->value, out.directWrite, fullPath, error))
-    return false;
-  if(auto it = obj.FindMember("min_value"); it != obj.MemberEnd()) {
-    if(it->value.IsNull()) out.minValue.reset();
-    else { int32_t mv = 0; if(!expectInt32(it->value, mv, fullPath, error)) return false; out.minValue = mv; }
-    } else if(auto it2 = obj.FindMember("minimum"); it2 != obj.MemberEnd()) {
-    if(it2->value.IsNull()) out.minValue.reset();
-    else { int32_t mv = 0; if(!expectInt32(it2->value, mv, fullPath, error)) return false; out.minValue = mv; }
-    }
-  out.flagName = strOf(obj, "flag_name");
-  if(auto it = obj.FindMember("flag_value"); it != obj.MemberEnd() && !expectInt32(it->value, out.flagValue, fullPath, error))
-    return false;
-  return true;
+bool parseStrictEquipEffect(const rapidjson::Value& obj, ItemEquipEffectDef& out,
+                            std::string_view fullPath, std::string& error) {
+  return detail::parseEquipEffectObj(obj, out, true, fullPath, error);
   }
 
 bool patchEquipEffectSub(ItemEquipEffectDef& ef, const std::vector<PathSeg>& s, size_t idx, std::string_view,
@@ -440,144 +137,27 @@ bool patchEquipEffectSub(ItemEquipEffectDef& ef, const std::vector<PathSeg>& s, 
   return false;
   }
 
-bool parseArmorSetObj(const rapidjson::Value& obj, ItemSetDef& out,
-                      std::string_view fullPath, std::string& error) {
-  if(!obj.IsObject()) {
-    error = "armor_set/item_set in '" + std::string(fullPath) + "' must be an object";
-    return false;
-    }
-  out.role             = strOf(obj, "role");
-  out.setId            = strOf(obj, "set_id");
-  out.armorFlag        = strOf(obj, "armor_flag");
-  out.beltFlag         = strOf(obj, "belt_flag");
-  out.pieceRole        = strOf(obj, "piece_role");
-  out.pieceFlag        = strOf(obj, "piece_flag");
-  out.amuletFlag       = strOf(obj, "amulet_flag");
-  out.ring1Flag        = strOf(obj, "ring1_flag");
-  out.ring2Flag        = strOf(obj, "ring2_flag");
-  out.onceEffectFlag   = strOf(obj, "once_effect_flag");
-  out.vfx              = strOf(obj, "vfx");
-  out.sfx              = strOf(obj, "sfx");
-  out.valueSymbol      = strOf(obj, "value_symbol");
-  out.oldValueSymbol   = strOf(obj, "old_value_symbol");
-  out.newValueSymbol   = strOf(obj, "new_value_symbol");
-  out.bonusStat        = strOf(obj, "bonus_stat");
-  if(auto it = obj.FindMember("apply_base_before_player_check"); it != obj.MemberEnd() && !expectBool(it->value, out.applyBaseBeforePlayerCheck, fullPath, error))
-    return false;
-  if(auto it = obj.FindMember("equip_bonus"); it != obj.MemberEnd()) {
-    if(it->value.IsInt()) out.equipBonus = it->value.GetInt();
-    else if(it->value.IsString()) out.equipBonusSymbol.assign(it->value.GetString(), it->value.GetStringLength());
-    else { error = "armor_set.equip_bonus must be int32 or string"; return false; }
-    }
-  if(auto it = obj.FindMember("unequip_bonus"); it != obj.MemberEnd()) {
-    if(it->value.IsInt()) out.unequipBonus = it->value.GetInt();
-    else if(it->value.IsString()) out.unequipBonusSymbol.assign(it->value.GetString(), it->value.GetStringLength());
-    else { error = "armor_set.unequip_bonus must be int32 or string"; return false; }
-    }
-  if(auto it = obj.FindMember("equip_bonus_symbol"); it != obj.MemberEnd() && !expectString(it->value, out.equipBonusSymbol, fullPath, error)) return false;
-  if(auto it = obj.FindMember("unequip_bonus_symbol"); it != obj.MemberEnd() && !expectString(it->value, out.unequipBonusSymbol, fullPath, error)) return false;
-  if(auto it = obj.FindMember("ring_solo_bonus"); it != obj.MemberEnd() && !expectInt32(it->value, out.ringSoloBonus, fullPath, error)) return false;
-  if(auto it = obj.FindMember("ring_double_bonus"); it != obj.MemberEnd() && !expectInt32(it->value, out.ringDoubleBonus, fullPath, error)) return false;
-  if(auto it = obj.FindMember("amulet_solo_bonus"); it != obj.MemberEnd() && !expectInt32(it->value, out.amuletSoloBonus, fullPath, error)) return false;
-  if(auto it = obj.FindMember("amulet_single_bonus"); it != obj.MemberEnd() && !expectInt32(it->value, out.amuletSingleBonus, fullPath, error)) return false;
-  if(auto it = obj.FindMember("amulet_set_bonus"); it != obj.MemberEnd() && !expectInt32(it->value, out.amuletSetBonus, fullPath, error)) return false;
-  if(auto it = obj.FindMember("requires_items"); it != obj.MemberEnd()) {
-    if(!it->value.IsArray()) { error = "armor_set.requires_items must be array"; return false; }
-    for(const auto& el : it->value.GetArray()) {
-      if(!el.IsString()) { error = "armor_set.requires_items elements must be string"; return false; }
-      out.requiresItems.emplace_back(el.GetString(), el.GetStringLength());
-      }
-    }
-  auto readEffArr = [&](const char* key, std::vector<ItemEquipEffectDef>& dst) -> bool {
-    if(auto it = obj.FindMember(key); it != obj.MemberEnd()) {
-      if(!it->value.IsArray()) { error = std::string("armor_set.") + key + " must be array"; return false; }
-      for(const auto& el : it->value.GetArray()) {
-        ItemEquipEffectDef ef;
-        if(!parseEquipEffectObj(el, ef, fullPath, error)) return false;
-        dst.push_back(std::move(ef));
-        }
-      }
-    return true;
-    };
-  return readEffArr("base_effects", out.baseEffects) && readEffArr("bonus_effects", out.bonusEffects);
+bool parseStrictArmorSet(const rapidjson::Value& obj, ItemSetDef& out,
+                         std::string_view fullPath, std::string& error) {
+  return detail::parseArmorSetObj(obj, out, true, fullPath, error);
   }
 
-bool parseDocCallObj(const rapidjson::Value& obj, ItemDocumentCallDef& call,
-                     std::string_view fullPath, std::string& error) {
-  if(!obj.IsObject()) { error = "document call in '" + std::string(fullPath) + "' must be object"; return false; }
-  call.function = strOf(obj, "function");
-  auto argsIt = obj.FindMember("args");
-  if(argsIt == obj.MemberEnd()) argsIt = obj.FindMember("arguments");
-  if(argsIt != obj.MemberEnd()) {
-    if(!argsIt->value.IsArray()) { error = "document call 'args' must be array"; return false; }
-    for(const auto& a : argsIt->value.GetArray()) {
-      if(a.IsInt()) call.args.emplace_back(a.GetInt());
-      else if(a.IsString()) call.args.emplace_back(std::string(a.GetString(), a.GetStringLength()));
-      else { error = "document call arg must be int32 or string"; return false; }
-      }
-    }
-  return true;
+bool parseStrictDocCall(const rapidjson::Value& obj, ItemDocumentCallDef& call,
+                        std::string_view fullPath, std::string& error) {
+  return detail::parseDocCallObj(obj, call, true, fullPath, error);
   }
 
-bool parseDocumentObj(const rapidjson::Value& obj, ItemDocumentDef& out,
-                      std::string_view fullPath, std::string& error) {
-  if(!obj.IsObject()) { error = "document in '" + std::string(fullPath) + "' must be object"; return false; }
-  if(auto it = obj.FindMember("is_map"); it != obj.MemberEnd() && !expectBool(it->value, out.isMap, fullPath, error)) return false;
-  else if(auto it2 = obj.FindMember("map"); it2 != obj.MemberEnd() && !expectBool(it2->value, out.isMap, fullPath, error)) return false;
-  out.handleSymbol = strOf(obj, "handle_symbol");
-  if(out.handleSymbol.empty()) out.handleSymbol = strOf(obj, "handle");
-  if(auto it = obj.FindMember("calls"); it != obj.MemberEnd()) {
-    if(!it->value.IsArray()) { error = "document.calls must be array"; return false; }
-    for(const auto& cVal : it->value.GetArray()) {
-      ItemDocumentCallDef call;
-      if(!parseDocCallObj(cVal, call, fullPath, error)) return false;
-      out.calls.push_back(std::move(call));
-      }
-    }
-  return true;
+bool parseStrictDocument(const rapidjson::Value& obj, ItemDocumentDef& out,
+                         std::string_view fullPath, std::string& error) {
+  return detail::parseDocumentObj(obj, out, true, fullPath, error);
   }
 
-bool parseMapPresetObj(const rapidjson::Value& obj, ItemMapPresetDef& out,
-                       std::string_view fullPath, std::string& error) {
-  if(!obj.IsObject()) { error = "map_preset in '" + std::string(fullPath) + "' must be object"; return false; }
-  out.levelName = strOf(obj, "level_name");
-  out.worldId   = strOf(obj, "world_id");
-  if(auto it = obj.FindMember("player_var"); it != obj.MemberEnd() && !expectString(it->value, out.playerVar, fullPath, error))
-    return false;
-  if(auto it = obj.FindMember("priority"); it != obj.MemberEnd() && !expectInt32(it->value, out.priority, fullPath, error))
-    return false;
-  return true;
+bool parseStrictMapPreset(const rapidjson::Value& obj, ItemMapPresetDef& out,
+                          std::string_view fullPath, std::string& error) {
+  return detail::parseMapPresetObj(obj, out, true, fullPath, error);
   }
 
 // --- Spell & Status Helpers ---
-
-std::string_view damageBitName(uint32_t bitIdx) noexcept {
-  switch(bitIdx) {
-    case 0: return "barrier";
-    case 1: return "blunt";
-    case 2: return "edge";
-    case 3: return "fire";
-    case 4: return "fly";
-    case 5: return "magic";
-    case 6: return "point";
-    case 7: return "fall";
-    default: return {};
-    }
-  }
-
-void syncSpellDamageTypeFromMask(SpellDef& sp, uint32_t mask, bool explicitZero) {
-  sp.damageTypeMask = mask;
-  sp.hasExplicitDamageTypeMask = true;
-  sp.damageTypes.clear();
-  for(uint32_t i = 0; i < 8; ++i) {
-    if((mask & (1u << i)) != 0)
-      sp.damageTypes.emplace_back(damageBitName(i));
-    }
-  if(!sp.damageTypes.empty())
-    sp.damageType = sp.damageTypes.front();
-  else if(explicitZero)
-    sp.damageType = "none";
-  }
 
 bool patchSpellDamageTypeVal(SpellDef& sp, std::string_view op, const rapidjson::Value& val,
                              std::string_view fullPath, std::string& error) {
@@ -599,7 +179,7 @@ bool patchSpellDamageTypeVal(SpellDef& sp, std::string_view op, const rapidjson:
     return true;
     }
   if(val.IsString()) {
-    std::string s = lowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
+    std::string s = detail::toLowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
     if(s.rfind("dam_", 0) == 0) s.erase(0, 4);
     sp.damageType = s;
     sp.damageTypes.clear();
@@ -617,7 +197,7 @@ bool patchSpellDamageTypeVal(SpellDef& sp, std::string_view op, const rapidjson:
     std::vector<std::string> names;
     for(const auto& el : val.GetArray()) {
       if(el.IsString()) {
-        std::string s = lowerAscii(std::string_view(el.GetString(), el.GetStringLength()));
+        std::string s = detail::toLowerAscii(std::string_view(el.GetString(), el.GetStringLength()));
         if(s.rfind("dam_", 0) == 0) s.erase(0, 4);
         mask |= SpellDef::damageBitForName(s);
         if(!s.empty() && s != "none") names.push_back(std::move(s));
@@ -709,27 +289,6 @@ bool patchSpellCollisionPath(SpellCollisionDef& c, const std::vector<PathSeg>& s
   return false;
   }
 
-uint32_t parseStatusTag(std::string_view raw) {
-  const std::string tag = lowerAscii(raw);
-  if(tag == "buff")     return StatusTag::Buff;
-  if(tag == "debuff")   return StatusTag::Debuff;
-  if(tag == "fire")     return StatusTag::Fire;
-  if(tag == "frost")    return StatusTag::Frost;
-  if(tag == "poison")   return StatusTag::Poison;
-  if(tag == "bleed")    return StatusTag::Bleed;
-  if(tag == "wet")      return StatusTag::Wet;
-  if(tag == "electric") return StatusTag::Electric;
-  if(tag == "stun")     return StatusTag::Stun;
-  if(tag == "slow")     return StatusTag::Slow;
-  if(tag == "haste")    return StatusTag::Haste;
-  if(tag == "shield")   return StatusTag::Shield;
-  if(tag == "dot")      return StatusTag::DoT;
-  if(tag == "hot")      return StatusTag::HoT;
-  if(tag == "magic")    return StatusTag::Magic;
-  if(tag == "alchemy")  return StatusTag::Alchemy;
-  return StatusTag::None;
-  }
-
 bool patchTagMaskVal(const rapidjson::Value& val, std::string_view op, uint32_t& out,
                      std::string_view field, std::string& error) {
   if(op == "array_add" || op == "array_remove") {
@@ -762,14 +321,6 @@ bool patchTagMaskVal(const rapidjson::Value& val, std::string_view op, uint32_t&
     }
   error = "Patch field '" + std::string(field) + "' must be tag mask uint, string, or string array";
   return false;
-  }
-
-uint8_t parseStackPolicyName(std::string_view raw) {
-  const std::string p = lowerAscii(raw);
-  if(p == "stack")             return static_cast<uint8_t>(StatusStackPolicy::Stack);
-  if(p == "replace_strongest") return static_cast<uint8_t>(StatusStackPolicy::ReplaceStrongest);
-  if(p == "independent")       return static_cast<uint8_t>(StatusStackPolicy::Independent);
-  return static_cast<uint8_t>(StatusStackPolicy::Refresh);
   }
 
 } // namespace
@@ -864,10 +415,10 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     }
 
   if(k == "use_effects") {
-    return patchStructVector(
+    return patchEffectStructVector(
       item.effects.useEffects, segs, 1, op, val, fieldPath, error,
       [](const rapidjson::Value& obj, ItemUseEffectDef& ue, std::string_view fp, std::string& err) {
-        return parseUseEffectObj(obj, ue, fp, err);
+        return parseStrictUseEffect(obj, ue, fp, err);
         },
       [](const ItemUseEffectDef& ue) {
         if(!ue.statusId.empty()) return ue.statusId;
@@ -878,10 +429,10 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     }
 
   auto patchEquipList = [&](std::vector<ItemEquipEffectDef>& list) {
-    return patchStructVector(
+    return patchEffectStructVector(
       list, segs, 1, op, val, fieldPath, error,
       [](const rapidjson::Value& obj, ItemEquipEffectDef& ef, std::string_view fp, std::string& err) {
-        return parseEquipEffectObj(obj, ef, fp, err);
+        return parseStrictEquipEffect(obj, ef, fp, err);
         },
       [](const ItemEquipEffectDef& ef) {
         if(!ef.stat.empty()) return ef.stat;
@@ -897,7 +448,7 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     if(segs.size() == 1) {
       if(val.IsNull()) { item.effects.armorSet.reset(); return true; }
       ItemSetDef next{};
-      if(!parseArmorSetObj(val, next, fieldPath, error)) return false;
+      if(!parseStrictArmorSet(val, next, fieldPath, error)) return false;
       item.effects.armorSet = std::move(next);
       return true;
       }
@@ -909,19 +460,19 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     if(fk == "requires_items")
       return patchStringVector(s.requiresItems, segs, 2, op, val, fieldPath, error);
     if(fk == "base_effects") {
-      return patchStructVector(
+      return patchEffectStructVector(
         s.baseEffects, segs, 2, op, val, fieldPath, error,
         [](const rapidjson::Value& obj, ItemEquipEffectDef& ef, std::string_view fp, std::string& err) {
-          return parseEquipEffectObj(obj, ef, fp, err);
+          return parseStrictEquipEffect(obj, ef, fp, err);
           },
         [](const ItemEquipEffectDef& ef) { return !ef.stat.empty() ? ef.stat : ef.type; },
         patchEquipEffectSub);
       }
     if(fk == "bonus_effects") {
-      return patchStructVector(
+      return patchEffectStructVector(
         s.bonusEffects, segs, 2, op, val, fieldPath, error,
         [](const rapidjson::Value& obj, ItemEquipEffectDef& ef, std::string_view fp, std::string& err) {
-          return parseEquipEffectObj(obj, ef, fp, err);
+          return parseStrictEquipEffect(obj, ef, fp, err);
           },
         [](const ItemEquipEffectDef& ef) { return !ef.stat.empty() ? ef.stat : ef.type; },
         patchEquipEffectSub);
@@ -968,7 +519,7 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     if(segs.size() == 1) {
       if(val.IsNull()) { item.effects.document.reset(); return true; }
       ItemDocumentDef next{};
-      if(!parseDocumentObj(val, next, fieldPath, error)) return false;
+      if(!parseStrictDocument(val, next, fieldPath, error)) return false;
       item.effects.document = std::move(next);
       return true;
       }
@@ -982,9 +533,9 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     if(segs.size() == 2 && (fk == "handle_symbol" || fk == "handle"))
       return expectString(val, d.handleSymbol, fieldPath, error);
     if(fk == "calls") {
-      return patchStructVector(
+      return patchEffectStructVector(
         d.calls, segs, 2, op, val, fieldPath, error,
-        parseDocCallObj,
+        parseStrictDocCall,
         [](const ItemDocumentCallDef& c) { return c.function; },
         [](ItemDocumentCallDef& c, const std::vector<PathSeg>& s, size_t idx, std::string_view,
            const rapidjson::Value& v, std::string_view fp, std::string& err) {
@@ -1012,7 +563,7 @@ bool applyItemEffectField(ItemArchetype& item, std::string_view fieldPath, std::
     if(segs.size() == 1) {
       if(val.IsNull()) { item.effects.mapPreset.reset(); return true; }
       ItemMapPresetDef next{};
-      if(!parseMapPresetObj(val, next, fieldPath, error)) return false;
+      if(!parseStrictMapPreset(val, next, fieldPath, error)) return false;
       item.effects.mapPreset = std::move(next);
       return true;
       }
@@ -1062,7 +613,7 @@ bool applySpellField(SpellDef& sp, std::string_view fieldPath, std::string_view 
     if(k == "disabled")          return expectBool(val, sp.disabled, fieldPath, error);
     if(k == "spell_type") {
       if(val.IsString()) {
-        sp.spellType = lowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
+        sp.spellType = detail::toLowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
         return true;
         }
       if(val.IsInt()) {
@@ -1163,7 +714,7 @@ bool applyStatusField(StatusEffectDef& st, std::string_view fieldPath, std::stri
     if(k == "damage_type")      return expectString(val, st.spec.damageType, fieldPath, error);
     if(k == "stack_policy") {
       if(val.IsString()) {
-        st.spec.stackPolicy = parseStackPolicyName(std::string_view(val.GetString(), val.GetStringLength()));
+        st.spec.stackPolicy = static_cast<uint8_t>(parseStatusStackPolicy(std::string_view(val.GetString(), val.GetStringLength())));
         return true;
         }
       if(val.IsUint()) {

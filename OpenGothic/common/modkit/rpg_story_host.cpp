@@ -1,8 +1,8 @@
 #include "modgamerules.h"
+#include "modkit_text.h"
 #include "rpg_story_programs.h"
 
 #include "game/storyscripthost.h"
-#include "utils/ascii.h"
 #include "world/aiqueue.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -16,12 +16,7 @@
 namespace modkit {
 namespace {
 
-std::string upperAscii(std::string_view s) {
-  std::string out(s);
-  for(char& c : out)
-    c = GothicText::asciiUpper(c);
-  return out;
-  }
+using detail::toUpperAscii;
 
 // Unified RPG-layer IStoryScriptHost adapter for ModGameRules sessions.
 // Serves both pure declarative standalone games (RpgStoryRuntime) and games with
@@ -62,12 +57,12 @@ class ModStoryHost final : public IStoryScriptHost {
           }
         }
       if(const auto* reg = rules.contentRegistry()) {
-        const std::string want = upperAscii(name);
+        const std::string want = toUpperAscii(name);
         for(const auto& [cid, def] : reg->npcs()) {
           (void)cid;
           if(def.disabled)
             continue;
-          if((!def.aiPersona.empty() && upperAscii(def.aiPersona) == want) || upperAscii(def.id) == want)
+          if((!def.aiPersona.empty() && toUpperAscii(def.aiPersona) == want) || toUpperAscii(def.id) == want)
             return def.runtimeId;
           }
         for(const auto& [cid, def] : reg->npcs()) {
@@ -75,7 +70,7 @@ class ModStoryHost final : public IStoryScriptHost {
           if(def.disabled)
             continue;
           const size_t colon = def.id.find(':');
-          if(colon != std::string::npos && upperAscii(std::string_view(def.id).substr(colon + 1)) == want)
+          if(colon != std::string::npos && toUpperAscii(std::string_view(def.id).substr(colon + 1)) == want)
             return def.runtimeId;
           }
         }
@@ -152,7 +147,7 @@ class ModStoryHost final : public IStoryScriptHost {
           const auto colon = arch.id.find(':');
           const std::string_view local = colon != std::string::npos ? std::string_view(arch.id).substr(colon + 1)
                                                                     : std::string_view(arch.id);
-          if(upperAscii(local) == upperAscii(name))
+          if(toUpperAscii(local) == toUpperAscii(name))
             return arch.runtimeId;
           }
         }
@@ -190,7 +185,7 @@ class ModStoryHost final : public IStoryScriptHost {
         if(const auto c = p->intConstant(name))
           return c;
         }
-      if(upperAscii(name) == "KAPITEL")
+      if(toUpperAscii(name) == "KAPITEL")
         return rules.story().currentChapter();
       return std::nullopt;
       }
@@ -200,7 +195,7 @@ class ModStoryHost final : public IStoryScriptHost {
         if(const auto v = p->globalInt(name))
           return v;
         }
-      if(upperAscii(name) == "KAPITEL")
+      if(toUpperAscii(name) == "KAPITEL")
         return rules.story().currentChapter();
       return rules.story().storyFlag(name);
       }
@@ -208,14 +203,14 @@ class ModStoryHost final : public IStoryScriptHost {
     bool setGlobalIntSymbol(std::string_view name, int32_t value) override {
       if(auto* p = programs()) {
         if(p->setGlobalInt(name, value)) {
-          if(upperAscii(name) == "KAPITEL") {
+          if(toUpperAscii(name) == "KAPITEL") {
             if(auto* store = rules.modStateStore())
               RpgStoryRuntime::setChapter(*store, value);
             }
           return true;
           }
         }
-      if(upperAscii(name) == "KAPITEL") {
+      if(toUpperAscii(name) == "KAPITEL") {
         rules.story().setStoryFlag("__chapter_shadow", value);
         if(auto* store = rules.modStateStore())
           RpgStoryRuntime::setChapter(*store, value);

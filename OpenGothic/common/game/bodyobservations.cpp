@@ -241,6 +241,7 @@ void BodyObservations::watch(const std::vector<Npc*>& actors) {
   auto& s = state();
   for(auto* npc:actors) {
     npc->wakeSociety();
+    npc->world().noteNpcRagdollPrepare(*npc);
     Actor actor;
     actor.npc = npc;
     s.actors.push_back(actor);
@@ -259,6 +260,7 @@ void BodyObservations::updateWatch(const std::vector<Npc*>& actors) {
       updated.push_back(*actor);
       } else {
       npc->wakeSociety();
+      npc->world().noteNpcRagdollPrepare(*npc);
       Actor added;
       added.npc = npc;
       updated.push_back(std::move(added));

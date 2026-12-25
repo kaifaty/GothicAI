@@ -94,6 +94,7 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
     ragdollQuestReturn.armed = true;
     ragdollQuestSpellThrow = true;
     }
+  owner.noteNpcRagdollPrepare(*this);
   return true;
   }
 
@@ -125,6 +126,7 @@ void Npc::setLogicalPhysics(bool logical) {
     syncDeferredAnimation();
     physic.setLogical(false);
     meleeShadowSuspended=false;
+    owner.noteNpcRagdollPrepare(*this);
     return;
     }
 
@@ -244,6 +246,7 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
   clearRagdollDormant();
   ragdoll = std::move(body);
   owner.noteNpcRagdoll(*this,true);
+  owner.noteNpcRagdollPrepare(*this);
   ragdoll->setNpc(this);
   if(const auto culprit = spellImpulseCulprit.lock())
     ragdoll->setNoiseCulprit(owner.rules().findNpc(culprit.get()));
@@ -541,6 +544,23 @@ void Npc::prepareRagdollAndLiving() {
   prepareLivingBodyImpl();
   }
 
+bool Npc::canParkRagdollPrepare() const {
+  if(!inNpcArr || societySleeping || walkInterval || farOpponent!=nullptr)
+    return true;
+  if(physic.isLogical())
+    return !living;
+  if(simTier()!=NpcSimTier::Simplified || isPlayer())
+    return false;
+  const auto benchMode = meleeBenchMode();
+  const bool benchRig  = benchMode==MeleeBenchMode::Full || benchMode==MeleeBenchMode::Chain || benchMode==MeleeBenchMode::Blade;
+  if(benchRig)
+    return false;
+  return !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
+         !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !isLiveRagdollFall() &&
+         !living && !spellFrozen() && !livingWasFrozen && !isMeleeFighter() &&
+         !SimHooks::navDemosFullSimulation(*this);
+  }
+
 void Npc::prepareRagdollImpl() {
   if(simTier()==NpcSimTier::Simplified && !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
      !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !isLiveRagdollFall())
@@ -792,6 +812,7 @@ void Npc::queueArrowPhysics(const Bullet& bullet) {
   rs.arrowPhysics.impulseNs = impulse;
   rs.arrowPhysics.strength = strength;
   ++rs.arrowPhysics.hits;
+  owner.noteNpcRagdollPrepare(*this);
   }
 
 void Npc::dispatchArrowPhysics(Ragdoll& body) {
@@ -850,6 +871,8 @@ bool Npc::tryStartHighFallRagdoll(const Vec3& fallSpeedCmMs, float heightCm) {
   const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
   ragdollQuestReturn.armed = !isPlayer() && flags.questGuard && ragdollQuestReturn.hasAnchor;
   ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
+  if(ragdollQuestReturn.armed)
+    owner.noteNpcRagdollPrepare(*this);
   living.reset();
   finishMeleeShadowSwing(true);
 

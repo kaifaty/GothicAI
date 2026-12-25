@@ -1,108 +1,28 @@
 #include "contentregistry.h"
+#include "contentregistry_internal.h"
 
 #include <rapidjson/document.h>
 
-#include <cmath>
 #include <algorithm>
-#include <cctype>
+#include <cmath>
 
 namespace modkit {
 
 namespace {
 
-template <class MapT>
-auto findWithAlias(const MapT& map, std::string_view id) -> typename MapT::const_iterator {
-  if(auto it = map.find(id); it != map.end())
-    return it;
-  const std::string alias = ContentRegistry::canonicalAliasId(id);
-  if(alias != id) {
-    if(auto it = map.find(alias); it != map.end())
-      return it;
-    }
-  return map.end();
-  }
-
-template <class MapT>
-bool hasWithAlias(const MapT& map, std::string_view id) {
-  return findWithAlias(map, id) != map.end();
-  }
-
-std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view fallback = {}) {
-  if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
-    return std::string(it->value.GetString(), it->value.GetStringLength());
-  return std::string(fallback);
-  }
-
-std::string strOfAny(const rapidjson::Value& obj, const char* key1, const char* key2,
-                     std::string_view fallback = {}) {
-  if(auto it = obj.FindMember(key1); it != obj.MemberEnd() && it->value.IsString())
-    return std::string(it->value.GetString(), it->value.GetStringLength());
-  return strOf(obj, key2, fallback);
-  }
-
-std::string lowerAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::tolower(static_cast<unsigned char>(c))));
-  return out;
-  }
-
-bool eqIgnoreCase(std::string_view a, std::string_view b) noexcept {
-  if(a.size() != b.size())
-    return false;
-  for(size_t i = 0; i < a.size(); ++i) {
-    if(std::tolower(static_cast<unsigned char>(a[i])) !=
-       std::tolower(static_cast<unsigned char>(b[i])))
-      return false;
-    }
-  return true;
-  }
-
-bool readVec3(const rapidjson::Value& val, Vec3f& out) {
-  if(val.IsArray() && val.Size() == 3 &&
-     val[0].IsNumber() && val[1].IsNumber() && val[2].IsNumber()) {
-    out = Vec3f{float(val[0].GetDouble()), float(val[1].GetDouble()), float(val[2].GetDouble())};
-    return true;
-    }
-  if(val.IsObject() &&
-     val.HasMember("x") && val["x"].IsNumber() &&
-     val.HasMember("y") && val["y"].IsNumber() &&
-     val.HasMember("z") && val["z"].IsNumber()) {
-    out = Vec3f{float(val["x"].GetDouble()), float(val["y"].GetDouble()), float(val["z"].GetDouble())};
-    return true;
-    }
-  return false;
-  }
+using detail::eqIgnoreCase;
+using detail::findWithAlias;
+using detail::hasWithAlias;
+using detail::readVec3;
+using detail::strOf;
+using detail::strOfAny;
 
 bool parseTradeGrantArray(const rapidjson::Value& obj, const char* key,
                           std::vector<TradeGrantDef>& out, std::string& error) {
   auto it = obj.FindMember(key);
   if(it == obj.MemberEnd())
     return true;
-  if(!it->value.IsArray()) {
-    error = std::string("Trade field '") + key + "' must be an array";
-    return false;
-    }
-  for(const auto& entry : it->value.GetArray()) {
-    if(!entry.IsObject()) {
-      error = std::string("Trade field '") + key + "' entry must be an object";
-      return false;
-      }
-    TradeGrantDef grant;
-    grant.itemId     = strOfAny(entry, "item_id", "item");
-    grant.itemSymbol = strOf(entry, "item_symbol");
-    if(grant.itemId.empty() && grant.itemSymbol.empty()) {
-      error = std::string("Trade grant in '") + key + "' requires 'item_id' or 'item_symbol'";
-      return false;
-      }
-    if(auto aIt = entry.FindMember("amount"); aIt != entry.MemberEnd() && aIt->value.IsUint())
-      grant.amount = std::max(1u, aIt->value.GetUint());
-    else if(auto cIt = entry.FindMember("count"); cIt != entry.MemberEnd() && cIt->value.IsUint())
-      grant.amount = std::max(1u, cIt->value.GetUint());
-    out.push_back(std::move(grant));
-    }
-  return true;
+  return detail::parseTradeGrantArray(it->value, out, false, key, error);
   }
 
 bool validateDomainOwnership(bool frozen, std::string_view kindLabel,
@@ -253,8 +173,8 @@ const TradeDef* ContentRegistry::findTrade(std::string_view canonicalId) const {
 
 std::vector<const TradeDef*> ContentRegistry::tradesForTrader(std::string_view traderIdOrSymbol) const {
   if(frozen) {
-    const std::string low = lowerAscii(traderIdOrSymbol);
-    const std::string res = lowerAscii(resolveCanonicalId(traderIdOrSymbol));
+    const std::string low = detail::toLowerAscii(traderIdOrSymbol);
+    const std::string res = detail::toLowerAscii(resolveCanonicalId(traderIdOrSymbol));
     auto it1 = frozenTradesByTrader.find(low);
     if(res == low)
       return it1 != frozenTradesByTrader.end() ? it1->second : std::vector<const TradeDef*>{};
@@ -289,8 +209,8 @@ const TrophyDef* ContentRegistry::findTrophy(std::string_view canonicalId) const
 
 std::vector<const TrophyDef*> ContentRegistry::trophiesForTarget(std::string_view targetOrSpecies) const {
   if(frozen) {
-    const std::string low = lowerAscii(targetOrSpecies);
-    const std::string res = lowerAscii(resolveCanonicalId(targetOrSpecies));
+    const std::string low = detail::toLowerAscii(targetOrSpecies);
+    const std::string res = detail::toLowerAscii(resolveCanonicalId(targetOrSpecies));
     auto it1 = frozenTrophiesByTarget.find(low);
     if(res == low)
       return it1 != frozenTrophiesByTarget.end() ? it1->second : std::vector<const TrophyDef*>{};
@@ -325,8 +245,8 @@ const PlacementDef* ContentRegistry::findPlacement(std::string_view canonicalId)
 
 std::vector<const PlacementDef*> ContentRegistry::placementsForWorld(std::string_view worldIdOrName) const {
   if(frozen) {
-    const std::string low = lowerAscii(worldIdOrName);
-    const std::string res = lowerAscii(resolveCanonicalId(worldIdOrName));
+    const std::string low = detail::toLowerAscii(worldIdOrName);
+    const std::string res = detail::toLowerAscii(resolveCanonicalId(worldIdOrName));
     auto it1 = frozenPlacementsByWorld.find(low);
     if(res == low)
       return it1 != frozenPlacementsByWorld.end() ? it1->second : std::vector<const PlacementDef*>{};
@@ -361,8 +281,8 @@ const RoutineDef* ContentRegistry::findRoutine(std::string_view canonicalId) con
 
 std::vector<const RoutineDef*> ContentRegistry::routinesForNpc(std::string_view npcIdOrSymbol) const {
   if(frozen) {
-    const std::string low = lowerAscii(npcIdOrSymbol);
-    const std::string res = lowerAscii(resolveCanonicalId(npcIdOrSymbol));
+    const std::string low = detail::toLowerAscii(npcIdOrSymbol);
+    const std::string res = detail::toLowerAscii(resolveCanonicalId(npcIdOrSymbol));
     auto it1 = frozenRoutinesByNpc.find(low);
     if(res == low)
       return it1 != frozenRoutinesByNpc.end() ? it1->second : std::vector<const RoutineDef*>{};
@@ -785,9 +705,7 @@ bool ContentRegistry::loadDomainsDoc(const std::string& modId, const void* docPt
       }
     for(auto m = sbIt->value.MemberBegin(); m != sbIt->value.MemberEnd(); ++m) {
       if(m->value.IsInt()) {
-        std::string key(m->name.GetString(), m->name.GetStringLength());
-        for(char& c : key)
-          c = char(std::toupper(static_cast<unsigned char>(c)));
+        std::string key = detail::toUpperAscii(std::string_view(m->name.GetString(), m->name.GetStringLength()));
         schemeBodystateMap[std::move(key)] = m->value.GetInt();
         }
       }

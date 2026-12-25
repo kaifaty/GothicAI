@@ -94,6 +94,9 @@ class WorldObjects final {
       }
     void           prepareRagdolls();
     void           syncRagdolls();
+    void           noteNpcRagdollPrepare(Npc& npc);
+    void           removeNpcRagdollPrepare(Npc& npc);
+    size_t         lastRagdollPrepareVisited() const noexcept { return lastRagdollPrepareVisitedCount; }
 
     struct PlacedItem {
       std::string placement;
@@ -603,6 +606,15 @@ class WorldObjects final {
 
     NpcSpatialTable                    npcSpatial;
     std::vector<Npc*>                  activeRagdolls;
+    std::vector<Npc*>                  ragdollSyncScratch;
+    bool                               activeRagdollsOrderDirty = false;
+    std::vector<Npc*>                  ragdollPrepareNpcs;
+    std::vector<Npc*>                  ragdollPrepareScratch;
+    bool                               ragdollPrepareOrderDirty = false;
+    uint32_t                           ragdollPreparePolicyStamp = ~uint32_t(0);
+    size_t                             lastRagdollPrepareVisitedCount = 0;
+    uint32_t                           currentRagdollPreparePolicyStamp() const;
+    void                               resyncRagdollPrepareCandidates();
     std::vector<Npc*>                  activeMeleeWindows;
     Npc*                               heroCache = nullptr;
 

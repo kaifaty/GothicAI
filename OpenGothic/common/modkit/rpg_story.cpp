@@ -1,8 +1,8 @@
 #include "rpg_story.h"
 
+#include "modkit_text.h"
 #include "storygraph/exprjson.h"
 #include "storygraph/nativeexec.h"
-#include "utils/ascii.h"
 
 #include <rapidjson/document.h>
 
@@ -12,21 +12,10 @@
 namespace modkit {
 namespace {
 
+using detail::toLowerAscii;
+using detail::toUpperAscii;
+
 thread_local uint32_t tlsTriggerDepth = 0;
-
-std::string upperAscii(std::string_view s) {
-  std::string out(s);
-  for(char& c : out)
-    c = GothicText::asciiUpper(c);
-  return out;
-  }
-
-std::string lowerAscii(std::string_view s) {
-  std::string out(s);
-  for(char& c : out)
-    c = GothicText::asciiLower(c);
-  return out;
-  }
 
 QuestLog::Section toLogSection(QuestSection s) noexcept {
   return s == QuestSection::Note ? QuestLog::Section::Note : QuestLog::Section::Mission;
@@ -44,7 +33,7 @@ QuestLog::Status toLogStatus(QuestStatus s) noexcept {
   }
 
 std::string makeKnownKey(std::string_view npcSymbol, std::string_view dialogId) {
-  return "known:" + upperAscii(npcSymbol) + ":" + std::string(dialogId);
+  return "known:" + toUpperAscii(npcSymbol) + ":" + std::string(dialogId);
   }
 
 std::string makeKnownAnyKey(std::string_view dialogId) {
@@ -73,7 +62,7 @@ std::string_view pickBestLocalizedText(const std::map<std::string, std::string>&
   }
 
 std::string stripAudioExtLower(std::string_view s) {
-  std::string out = lowerAscii(s);
+  std::string out = toLowerAscii(s);
   if(out.ends_with(".wav") || out.ends_with(".ogg"))
     out.resize(out.size() - 4);
   return out;
@@ -104,7 +93,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
     bool hasVariable(std::string_view name, bool instanceOnly) const override {
       if(name.empty())
         return false;
-      const std::string up = upperAscii(name);
+      const std::string up = toUpperAscii(name);
       if(up == "SELF" || up == "OTHER" || up == "HERO")
         return true;
       return !instanceOnly;
@@ -121,7 +110,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
     std::optional<int32_t> symbolIndex(std::string_view name) const override {
       // Preserve canonical namespaced IDs (e.g. "demo:key") verbatim so case-sensitive
       // inventory/dialog lookups match; normalize legacy unnamespaced Daedalus symbols to uppercase.
-      const std::string key = (name.find(':') != std::string_view::npos) ? std::string(name) : upperAscii(name);
+      const std::string key = (name.find(':') != std::string_view::npos) ? std::string(name) : toUpperAscii(name);
       for(size_t i = 0; i < symTable.size(); ++i) {
         if(symTable[i] == key)
           return int32_t(i + 1);
@@ -142,7 +131,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
 
     std::optional<storygraph::NativeValue> read(const storygraph::NativeSlot& slot, std::string&) override {
       using storygraph::NativeValue;
-      const std::string up = upperAscii(slot.name);
+      const std::string up = toUpperAscii(slot.name);
       if(slot.kind == storygraph::NativeSlot::Instance) {
         if(up == "SELF")
           return NativeValue::instance(kNpcInst);
@@ -189,7 +178,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
         error = "StoryIR unsupported write target " + std::string(slot.name);
         return false;
         }
-      const std::string up = upperAscii(slot.name);
+      const std::string up = toUpperAscii(slot.name);
       if(up == "KAPITEL" || up == "CHAPTER") {
         if(onChapterAdvance != nullptr && *onChapterAdvance)
           (*onChapterAdvance)(value.i);
@@ -212,7 +201,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
     std::optional<storygraph::NativeFunction> findFunction(std::string_view name) const override {
       using storygraph::NativeFunction;
       using storygraph::NativeValue;
-      const std::string up = upperAscii(name);
+      const std::string up = toUpperAscii(name);
       if(up == "NPC_KNOWSINFO" || up == "KNOWS_DIALOG")
         return NativeFunction{{NativeValue::Inst, NativeValue::Int}, NativeValue::Int, nullptr};
       if(up == "NPC_HASITEMS")
@@ -260,7 +249,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
                                                       std::string& error) override {
       using storygraph::NativeCall;
       using storygraph::NativeValue;
-      const std::string up = upperAscii(name);
+      const std::string up = toUpperAscii(name);
       auto entityFor = [&](storygraph::NativeInstance inst) -> EntityId {
         return inst == kHeroInst ? player : (inst == kNpcInst ? npc : EntityId{});
         };
@@ -1036,7 +1025,7 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
     return false;
 
   auto& store = activeStore();
-  const std::string curWorldUpper = upperAscii(currentWorld);
+  const std::string curWorldUpper = toUpperAscii(currentWorld);
   const int32_t curChapter = world.currentChapter().value_or(chapter(store));
   const EntityId hero = world.heroId();
   bool firedAny = false;
@@ -1044,7 +1033,7 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
   for(const auto* trig : matches) {
     if(trig == nullptr || trig->disabled)
       continue;
-    if(!trig->world.empty() && !curWorldUpper.empty() && upperAscii(trig->world) != curWorldUpper)
+    if(!trig->world.empty() && !curWorldUpper.empty() && toUpperAscii(trig->world) != curWorldUpper)
       continue;
     if(trig->once && hasTriggerFired(store, trig->id))
       continue;
@@ -1113,17 +1102,17 @@ void RpgStoryRuntime::rebuildStringIndex() {
     const std::string_view text = pickBestLocalizedText(s.text);
     if(text.empty())
       return;
-    const std::string idLow = lowerAscii(s.id);
+    const std::string idLow = toLowerAscii(s.id);
     stringByLowerKey[idLow] = std::string(text);
 
     const auto colon = s.id.find(':');
-    const std::string local = lowerAscii(colon != std::string::npos ? std::string_view(s.id).substr(colon + 1)
+    const std::string local = toLowerAscii(colon != std::string::npos ? std::string_view(s.id).substr(colon + 1)
                                                                     : std::string_view(s.id));
     if(!local.empty() && (overwriteShort || !stringByLowerKey.contains(local)))
       stringByLowerKey[local] = std::string(text);
 
     if(!s.audio.empty()) {
-      const std::string audioLow = lowerAscii(s.audio);
+      const std::string audioLow = toLowerAscii(s.audio);
       if(overwriteShort || !stringByLowerKey.contains(audioLow))
         stringByLowerKey[audioLow] = std::string(text);
       const std::string stemLow = stripAudioExtLower(s.audio);
@@ -1162,7 +1151,7 @@ void RpgStoryRuntime::rebuildStringIndex() {
 std::string_view RpgStoryRuntime::resolveString(std::string_view id) const {
   if(id.empty())
     return {};
-  const std::string low = lowerAscii(id);
+  const std::string low = toLowerAscii(id);
   if(auto it = stringByLowerKey.find(low); it != stringByLowerKey.end())
     return it->second;
   const std::string stem = stripAudioExtLower(id);
@@ -1181,7 +1170,7 @@ std::string_view RpgStoryRuntime::resolveSvm(std::string_view id, int voice) con
     raw.remove_prefix(1);
   if(raw.empty())
     return {};
-  std::string member = lowerAscii(raw);
+  std::string member = toLowerAscii(raw);
   if(member.starts_with("svm_")) {
     // Strip "svm_<num>_" if a full symbol was passed.
     const size_t second = member.find('_', 4);

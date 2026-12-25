@@ -7,6 +7,7 @@
 #include "gameservices.h"
 #include "graphics/visualfx.h"
 #include "modhost.h"
+#include "modkit_text.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/statuseffects.h"
@@ -25,26 +26,14 @@ namespace modkit {
 
 namespace {
 
+using detail::eqIgnoreCase;
+using detail::toLowerAscii;
+using detail::toUpperAscii;
+
 // Standard Gothic 2 AIVAR constants (matching Constants.d / AI_Constants.d).
 constexpr int32_t  kAivGuardpassageStatus = 7;
 constexpr int32_t  kAivSummonedByPc       = 20;
 constexpr int32_t  kAivSpellLevel         = 88;
-
-std::string toLowerAscii(std::string_view sv) {
-  std::string out;
-  out.reserve(sv.size());
-  for(char c : sv)
-    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-  return out;
-  }
-
-std::string toUpperAscii(std::string_view sv) {
-  std::string out;
-  out.reserve(sv.size());
-  for(char c : sv)
-    out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-  return out;
-  }
 
 bool containsCi(std::string_view haystack, std::string_view needle) {
   if(needle.empty())
@@ -107,25 +96,9 @@ std::optional<Talent> parseTalent(std::string_view name, bool& isFightSkill) {
 uint32_t parseStatusTagMask(std::string_view raw) {
   if(raw.empty())
     return 0u;
-  const std::string k = toLowerAscii(raw);
-  if(k == "all")      return 0xFFFFFFFFu;
-  if(k == "buff")     return StatusTag::Buff;
-  if(k == "debuff")   return StatusTag::Debuff;
-  if(k == "fire")     return StatusTag::Fire;
-  if(k == "frost")    return StatusTag::Frost;
-  if(k == "poison")   return StatusTag::Poison;
-  if(k == "bleed")    return StatusTag::Bleed;
-  if(k == "wet")      return StatusTag::Wet;
-  if(k == "electric") return StatusTag::Electric;
-  if(k == "stun")     return StatusTag::Stun;
-  if(k == "slow")     return StatusTag::Slow;
-  if(k == "haste")    return StatusTag::Haste;
-  if(k == "shield")   return StatusTag::Shield;
-  if(k == "dot")      return StatusTag::DoT;
-  if(k == "hot")      return StatusTag::HoT;
-  if(k == "magic")    return StatusTag::Magic;
-  if(k == "alchemy")  return StatusTag::Alchemy;
-  return 0u;
+  if(eqIgnoreCase(raw, "all"))
+    return 0xFFFFFFFFu;
+  return parseStatusTag(raw);
   }
 
 void applyProtectionDeltaWrap(Npc& actor, Protection p, int32_t delta) {

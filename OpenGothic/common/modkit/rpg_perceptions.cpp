@@ -2,6 +2,7 @@
 
 #include "game/npcactivityhost.h"
 #include "modkit/modhost.h"
+#include "modkit/rpg_npc_util.h"
 #include "modkit/worldadapter.h"
 #include "world/aiqueue.h"
 #include "world/objects/interactive.h"
@@ -16,6 +17,10 @@
 
 namespace modkit {
 namespace {
+
+using detail::distBetween;
+using detail::hasBodyState;
+using detail::toUpperAscii;
 
 constexpr std::array<std::string_view, 49> kPerceptionFunctions = {
   "B_ASSESSPLAYER",
@@ -70,34 +75,15 @@ constexpr std::array<std::string_view, 49> kPerceptionFunctions = {
   "B_MM_ASSESSQUIETSOUND_SLEEP",
   };
 
-std::string toUpperAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-  return out;
-  }
-
 int32_t percRangeOr(const RulesDef* rules, std::string_view key, int32_t fallback) {
   if(rules != nullptr) {
     if(auto it = rules->perceptionRanges.find(std::string(key)); it != rules->perceptionRanges.end())
       return it->second;
-    std::string lower;
-    lower.reserve(key.size());
-    for(char c : key)
-      lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+    const std::string lower = detail::toLowerAscii(key);
     if(auto it = rules->perceptionRanges.find(lower); it != rules->perceptionRanges.end())
       return it->second;
     }
   return fallback;
-  }
-
-float distBetween(const Npc& a, const Npc& b) {
-  return (a.position() - b.position()).length();
-  }
-
-bool hasBodyState(const Npc& npc, BodyState bs) noexcept {
-  return ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), int32_t(bs));
   }
 
 void enableCb(World& world, Npc& npc, PercType perc, std::string_view fnName) {

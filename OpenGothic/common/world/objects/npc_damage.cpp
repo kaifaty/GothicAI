@@ -351,6 +351,8 @@ bool Npc::knockDownMelee(Npc& attacker, const Vec3& impulse, std::string_view re
   const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
   ragdollQuestReturn.armed = !isPlayer() && Settings::physicsFlags().questGuard && ragdollQuestReturn.hasAnchor;
   ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
+  if(ragdollQuestReturn.armed)
+    owner.noteNpcRagdollPrepare(*this);
   meleeSavePosition = position();
   living.reset();
   finishMeleeShadowSwing(true);
@@ -936,6 +938,7 @@ bool Npc::queueMeleeReaction(const Npc& other, const Vec3& at, const MeleeBladeC
   // the blow pushes the struck chain on the living rig like an arrow does, its motors bring it back
   if(!Settings::physicsFlags().meleeReactions || !living || !isHuman())
     return false;
+  owner.noteNpcRagdollPrepare(*this);
   size_t bone = contact!=nullptr ? contact->bone : size_t(-1);
   if(bone>=visual.pose().boneCount()) {
     const auto& transform = visual.transform();

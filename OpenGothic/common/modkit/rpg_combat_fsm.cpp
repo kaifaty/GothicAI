@@ -3,6 +3,7 @@
 #include "game/npcactivityhost.h"
 #include "gameservices.h"
 #include "modkit/modhost.h"
+#include "modkit/rpg_npc_util.h"
 #include "modkit/worldadapter.h"
 #include "world/aiqueue.h"
 #include "world/objects/item.h"
@@ -18,6 +19,11 @@
 
 namespace modkit {
 namespace {
+
+using detail::distBetween;
+using detail::hasBodyState;
+using detail::rollRng;
+using detail::toUpperAscii;
 
 constexpr int32_t kLoopContinue = 0;
 constexpr int32_t kLoopEnd      = 1;
@@ -105,18 +111,6 @@ const std::array<std::string, kTotalStateCount * 3u>& combatPhaseNames() {
   return names;
   }
 
-std::string toUpperAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-  return out;
-  }
-
-bool hasBodyState(const Npc& npc, BodyState bs) noexcept {
-  return ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), int32_t(bs));
-  }
-
 int32_t getIntRule(const RpgCombatFsmRuntime::Callbacks& cb, std::string_view key, int32_t fallback) {
   if(cb.getRuleInt)
     return cb.getRuleInt(key);
@@ -132,14 +126,6 @@ void setIntRule(const RpgCombatFsmRuntime::Callbacks& cb, std::string_view key, 
     cb.setRuleInt(key, val);
   else if(cb.bridge != nullptr)
     cb.bridge->setInt(key, val);
-  }
-
-uint32_t rollRng(World& world, const Npc& npc, uint32_t bound, const RpgCombatFsmRuntime::Callbacks& cb) {
-  if(bound == 0)
-    return 0;
-  if(cb.randFn)
-    return cb.randFn(bound, &npc);
-  return world.rules().rand(bound, &npc);
   }
 
 void enablePerc(World& world, Npc& npc, PercType p, std::string_view fnName, const RpgCombatFsmRuntime::Callbacks& cb) {
@@ -163,18 +149,7 @@ ScriptFn findStateFn(World& world, std::string_view name) {
 std::optional<size_t> lookupItem(World& world, std::string_view sym, const RpgCombatFsmRuntime::Callbacks& cb) {
   if(cb.findItemId)
     return cb.findItemId(sym);
-  if(const size_t id = world.rules().findSymbolIndex(sym); id != size_t(-1))
-    return id;
-  std::string_view ns = "base_gothic";
-  if(const auto* mh = world.modHost(); mh != nullptr && mh->registry() != nullptr)
-    ns = mh->registry()->activeGameNamespace();
-  std::string cid(ns);
-  cid.push_back(':');
-  cid.reserve(cid.size() + sym.size());
-  for(char c : sym)
-    cid.push_back(char(std::tolower(static_cast<unsigned char>(c))));
-  const size_t id = world.rules().findSymbolIndex(cid);
-  return id != size_t(-1) ? std::optional<size_t>(id) : std::nullopt;
+  return detail::lookupItemBySymbol(world, sym);
   }
 
 int32_t humanGuildSeparator(const World& world, const RpgCombatFsmRuntime::Callbacks& cb) {
@@ -217,12 +192,6 @@ void applyMagicDamage(Npc& victim, Npc* attacker, int32_t damage, const RpgComba
         }
       }
     }
-  }
-
-int32_t distBetween(const Npc& a, const Npc* b) {
-  if(b == nullptr)
-    return std::numeric_limits<int32_t>::max();
-  return int32_t((a.position() - b->position()).length());
   }
 
 bool isNpcDown(const Npc* actor, const RpgCombatFsmRuntime::Callbacks& cb) {

@@ -7,7 +7,6 @@
 #include <lualib.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -20,40 +19,12 @@ using detail::runtimeFromUpvalue;
 
 namespace {
 
-std::string toLowerAscii(std::string_view s) {
-  std::string out(s.size(), '\0');
-  for(size_t i = 0; i < s.size(); ++i)
-    out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
-  return out;
-  }
-
-uint32_t parseSingleStatusTag(std::string_view raw) {
-  const std::string tag = toLowerAscii(raw);
-  if(tag == "buff")     return StatusTag::Buff;
-  if(tag == "debuff")   return StatusTag::Debuff;
-  if(tag == "fire")     return StatusTag::Fire;
-  if(tag == "frost")    return StatusTag::Frost;
-  if(tag == "poison")   return StatusTag::Poison;
-  if(tag == "bleed")    return StatusTag::Bleed;
-  if(tag == "wet")      return StatusTag::Wet;
-  if(tag == "electric") return StatusTag::Electric;
-  if(tag == "stun")     return StatusTag::Stun;
-  if(tag == "slow")     return StatusTag::Slow;
-  if(tag == "haste")    return StatusTag::Haste;
-  if(tag == "shield")   return StatusTag::Shield;
-  if(tag == "dot")      return StatusTag::DoT;
-  if(tag == "hot")      return StatusTag::HoT;
-  if(tag == "magic")    return StatusTag::Magic;
-  if(tag == "alchemy")  return StatusTag::Alchemy;
-  return StatusTag::None;
-  }
-
 uint32_t readTagMaskAt(lua_State* L, int idx) {
   const int t = lua_type(L, idx);
   if(t == LUA_TSTRING) {
     size_t len = 0;
     const char* s = lua_tolstring(L, idx, &len);
-    return parseSingleStatusTag(std::string_view(s, len));
+    return parseStatusTag(std::string_view(s, len));
     }
   if(t == LUA_TNUMBER) {
     const double d = lua_tonumber(L, idx);
@@ -70,7 +41,7 @@ uint32_t readTagMaskAt(lua_State* L, int idx) {
       if(lua_type(L, -1) == LUA_TSTRING) {
         size_t len = 0;
         const char* s = lua_tolstring(L, -1, &len);
-        mask |= parseSingleStatusTag(std::string_view(s, len));
+        mask |= parseStatusTag(std::string_view(s, len));
         }
       lua_pop(L, 1);
       }
@@ -84,14 +55,6 @@ uint32_t readFieldTagMask(lua_State* L, int tblIdx, const char* key) {
   const uint32_t mask = readTagMaskAt(L, -1);
   lua_pop(L, 1);
   return mask;
-  }
-
-uint8_t parseStackPolicy(std::string_view raw) {
-  const std::string p = toLowerAscii(raw);
-  if(p == "stack")            return static_cast<uint8_t>(StatusStackPolicy::Stack);
-  if(p == "replace_strongest") return static_cast<uint8_t>(StatusStackPolicy::ReplaceStrongest);
-  if(p == "independent")      return static_cast<uint8_t>(StatusStackPolicy::Independent);
-  return static_cast<uint8_t>(StatusStackPolicy::Refresh);
   }
 
 const char* applyResultName(uint8_t r) noexcept {
@@ -176,7 +139,7 @@ void ModHost::bindStatusGlobals(ModRuntime& mod, lua_State* L) {
 
     std::string policy;
     if(rawFieldString(s, 1, "stack_policy", policy))
-      spec.stackPolicy = parseStackPolicy(policy);
+      spec.stackPolicy = static_cast<uint8_t>(parseStatusStackPolicy(policy));
 
     double num = 0.0;
     if(rawFieldNumber(s, 1, "max_stacks", num)) {

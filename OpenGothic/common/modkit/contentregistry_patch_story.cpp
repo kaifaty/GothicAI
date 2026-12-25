@@ -1,32 +1,17 @@
 #include "contentregistry.h"
+#include "contentregistry_internal.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
 #include <algorithm>
-#include <cctype>
 
 namespace modkit {
 
 namespace {
 
-std::string upperAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-  return out;
-  }
-
-template <class MapT>
-auto findMutableAlias(MapT& m, std::string_view id) -> typename MapT::iterator {
-  if(auto it = m.find(id); it != m.end())
-    return it;
-  if(const auto alias = ContentRegistry::canonicalAliasId(id); !alias.empty())
-    return m.find(alias);
-  return m.end();
-  }
+using detail::findMutableWithAlias;
 
 bool parseActionValue(const rapidjson::Value& obj, DialogActionDef& out, std::string& error) {
   if(!obj.IsObject()) {
@@ -317,12 +302,12 @@ bool applyTriggerField(TriggerDef& tr, std::string_view k, std::string_view op,
                        const rapidjson::Value& val, std::string& error) {
   if(k == "handler") {
     if(!val.IsString()) { error = "Trigger patch 'handler' expects string"; return false; }
-    tr.handler = upperAscii(std::string_view(val.GetString(), val.GetStringLength()));
+    tr.handler = detail::toUpperAscii(std::string_view(val.GetString(), val.GetStringLength()));
     return true;
     }
   if(k == "world") {
     if(!val.IsString()) { error = "Trigger patch 'world' expects string"; return false; }
-    tr.world = upperAscii(std::string_view(val.GetString(), val.GetStringLength()));
+    tr.world = detail::toUpperAscii(std::string_view(val.GetString(), val.GetStringLength()));
     return true;
     }
   if(k == "once") {
@@ -418,7 +403,7 @@ bool ContentRegistry::tryApplyStoryPatchEntry(const std::string& modId, std::str
     };
 
   if(wantChapter) {
-    auto it = findMutableAlias(chaptersById, target);
+    auto it = findMutableWithAlias(chaptersById, target);
     if(it == chaptersById.end()) {
       error = "Patch target '" + std::string(target) + "' not found in chapters";
       return false;
@@ -426,7 +411,7 @@ bool ContentRegistry::tryApplyStoryPatchEntry(const std::string& modId, std::str
     return applyToEntry("chapters", it->first, it->second, applyChapterField);
     }
 
-  auto it = findMutableAlias(triggersById, target);
+  auto it = findMutableWithAlias(triggersById, target);
   if(it == triggersById.end()) {
     error = "Patch target '" + std::string(target) + "' not found in triggers";
     return false;

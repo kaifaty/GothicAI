@@ -147,6 +147,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 noteNpcDeferredAnimation(Npc& npc) { wobj.noteNpcDeferredAnimation(npc); }
     void                 applyWorldItemRefState(Npc& npc, bool want) { wobj.applyWorldItemRefState(npc,want); }
     void                 noteNpcRagdoll(Npc& npc, bool active) { wobj.noteNpcRagdoll(npc,active); }
+    void                 noteNpcRagdollPrepare(Npc& npc) { wobj.noteNpcRagdollPrepare(npc); }
+    void                 removeNpcRagdollPrepare(Npc& npc) { wobj.removeNpcRagdollPrepare(npc); }
     void                 noteNpcMeleeWindow(Npc& npc, bool active) { wobj.noteNpcMeleeWindow(npc,active); }
     void                 noteNpcInstanceChange(Npc& npc) { wobj.noteNpcInstanceChange(npc); }
     void                 noteNpcCombat(Npc& npc) { wobj.noteNpcCombat(npc); }

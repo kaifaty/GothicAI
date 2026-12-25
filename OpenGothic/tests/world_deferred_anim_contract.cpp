@@ -6,6 +6,7 @@
 #include "game/serialize.h"
 #include "gothic.h"
 #include "resources.h"
+#include "settings.h"
 #include "world/animationlod.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -55,10 +57,20 @@ struct WorldDeferredAnimContract final {
   static uint32_t deferredIdx(const Npc& n) noexcept { return n.deferredAnimIdx; }
   static uint32_t nativePoseSlot(const Npc& n) noexcept { return n.nativePoseSlot; }
   static bool     societyPoseSuspended(const Npc& n) noexcept { return n.societyPoseSuspended; }
+  static bool     societySleeping(const Npc& n) noexcept { return n.societySleeping; }
   static const Npc* farOpponent(const Npc& n) noexcept { return n.farOpponent; }
+  static uint32_t ragdollPrepareIdx(const Npc& n) noexcept { return n.ragdollPrepareIdx; }
+  static bool     canParkRagdollPrepare(const Npc& n) { return n.canParkRagdollPrepare(); }
+  static uint32_t societyDispatchIndex(const Npc& n) noexcept { return n.societyDispatchIndex; }
 
   static const std::vector<size_t>& nativePoseIndices(const WorldObjects& wo) noexcept {
     return wo.nativePoseIndices;
+    }
+  static const std::vector<Npc*>& ragdollPrepareNpcs(const WorldObjects& wo) noexcept {
+    return wo.ragdollPrepareNpcs;
+    }
+  static bool ragdollPrepareOrderDirty(const WorldObjects& wo) noexcept {
+    return wo.ragdollPrepareOrderDirty;
     }
   static bool npcDispatchDirty(const WorldObjects& wo) noexcept { return wo.npcDispatchDirty; }
   static bool poseDispatchDirty(const WorldObjects& wo) noexcept { return wo.poseDispatchDirty; }
@@ -68,6 +80,10 @@ struct WorldDeferredAnimContract final {
   static void refreshSocietyDispatch(WorldObjects& wo) { wo.refreshSocietyDispatch(); }
   static void refreshSocietyPoseDispatch(WorldObjects& wo) { wo.refreshSocietyPoseDispatch(); }
   static void updateSocietyDispatch(WorldObjects& wo, Npc& npc) { wo.updateSocietyDispatch(npc); }
+  static void setSocietySleeping(WorldObjects& wo, Npc& npc, bool sleeping) {
+    npc.societySleeping = sleeping;
+    wo.updateSocietyDispatch(npc);
+    }
   static void setSocietyPoseSuspended(WorldObjects& wo, Npc& npc, bool suspended) {
     npc.societyPoseSuspended = suspended;
     wo.updateSocietyDispatch(npc);
@@ -85,6 +101,27 @@ struct WorldDeferredAnimContract final {
 
   static bool makeAnimLodView(const WorldObjects& wo, AnimationLod::View& out) {
     return wo.makeAnimationLodView(out);
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static size_t baselineFullPrepareRagdolls(WorldObjects& wo) {
+    wo.refreshSocietyDispatch();
+    size_t visited = 0;
+    for(size_t word = 0; word < wo.nativeNpcMask.size(); ++word) {
+      uint64_t bits = wo.nativeNpcMask[word];
+      while(bits != 0) {
+        const auto idx = word * 64 + size_t(std::countr_zero(bits));
+        bits &= bits - 1;
+        ++visited;
+        wo.npcArr[idx]->prepareRagdollAndLiving();
+        }
+      }
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    volatile size_t sink = visited;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    return sink;
     }
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -571,6 +608,7 @@ void testCorrectnessAndSaveLoad(Gothic& gothic) {
       CHECK(!WorldDeferredAnimContract::inNpcArr(*takenB));
       CHECK(WorldDeferredAnimContract::deferredIdx(*takenB) == uint32_t(-1));
       CHECK(WorldDeferredAnimContract::nativePoseSlot(*takenB) == uint32_t(-1));
+      CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*takenB) == uint32_t(-1));
       CHECK(WorldDeferredAnimContract::poseDispatchDirty(wobj));
       // Out-of-npcArr NPC passed to updateSocietyDispatch after rebuild must safely no-op.
       WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
@@ -1149,6 +1187,167 @@ void test10kScaleAndBenchmark(Gothic& gothic) {
       WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *p, false);
     WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
     assertNativePoseInvariants(wobj);
+    }
+
+  // 5. Active-set WorldObjects::prepareRagdolls() invariants, transitions & 10k+ paired A/B/B/A benchmark.
+  {
+    auto assertRagdollPrepareInvariants = [&](const WorldObjects& wo, bool requireSorted = true) {
+      if(requireSorted)
+        CHECK(!WorldDeferredAnimContract::ragdollPrepareOrderDirty(wo));
+      const auto& list = WorldDeferredAnimContract::ragdollPrepareNpcs(wo);
+      const bool checkOrder = !WorldDeferredAnimContract::ragdollPrepareOrderDirty(wo);
+      for(size_t k = 0; k < list.size(); ++k) {
+        CHECK(list[k] != nullptr);
+        CHECK(WorldDeferredAnimContract::inNpcArr(*list[k]));
+        CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*list[k]) == uint32_t(k));
+        if(checkOrder && k > 0) {
+          CHECK(WorldDeferredAnimContract::societyDispatchIndex(*list[k - 1]) <
+                WorldDeferredAnimContract::societyDispatchIndex(*list[k]));
+          }
+        }
+      const auto& npcs = WorldDeferredAnimContract::npcArr(wo);
+      for(const auto& up : npcs) {
+        const Npc& n = *up;
+        const uint32_t idx = WorldDeferredAnimContract::ragdollPrepareIdx(n);
+        if(!WorldDeferredAnimContract::canParkRagdollPrepare(n)) {
+          CHECK(idx < list.size() && list[idx] == &n);
+          }
+        if(idx != uint32_t(-1)) {
+          CHECK(idx < list.size() && list[idx] == &n);
+          }
+        }
+      };
+
+    // 5a. Ensure all non-player NPCs are Simplified so they self-park on prepareRagdolls().
+    for(Npc* p : nonPlayerNpcs)
+      p->setSimTier(NpcSimTier::Simplified);
+    wobj.prepareRagdolls(); // first pass parks all eligible Simplified NPCs
+    wobj.prepareRagdolls(); // second pass visits only non-parkable active NPCs (player)
+    assertRagdollPrepareInvariants(wobj);
+    const size_t baseActiveVisited = wobj.lastRagdollPrepareVisited();
+    CHECK(baseActiveVisited <= 4);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareNpcs(wobj).size() == baseActiveVisited);
+
+    // 5b. Tier promotion (Simplified -> Full -> Simplified) & logicalPhysics transitions.
+    Npc* nFirst = nonPlayerNpcs[0];
+    Npc* nMid   = nonPlayerNpcs[nonPlayerNpcs.size() / 2];
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nFirst) == uint32_t(-1));
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) == uint32_t(-1));
+
+    // Promote out of order to verify deterministic ascending societyDispatchIndex sort.
+    nMid->setSimTier(NpcSimTier::Full);
+    nFirst->setSimTier(NpcSimTier::Full);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) != uint32_t(-1));
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nFirst) != uint32_t(-1));
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj);
+    CHECK(wobj.lastRagdollPrepareVisited() == baseActiveVisited + 2);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareNpcs(wobj).size() == baseActiveVisited + 2);
+
+    // Logical physics parks even a Full-tier NPC on next prepareRagdolls(), and clearing logicalPhysics wakes it.
+    nMid->setLogicalPhysics(true);
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj, false);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) == uint32_t(-1));
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj, true);
+    nMid->setLogicalPhysics(false);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) != uint32_t(-1));
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj, true);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) != uint32_t(-1));
+
+    // 5c. Sleep/wake via updateSocietyDispatch removes on sleep and re-admits on wake.
+    WorldDeferredAnimContract::setSocietySleeping(wobj, *nMid, true);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) == uint32_t(-1));
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj);
+    CHECK(wobj.lastRagdollPrepareVisited() == baseActiveVisited + 1);
+    WorldDeferredAnimContract::setSocietySleeping(wobj, *nMid, false);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) != uint32_t(-1));
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj);
+    CHECK(wobj.lastRagdollPrepareVisited() == baseActiveVisited + 2);
+
+    // Demote back to Simplified -> self-parks cleanly.
+    nFirst->setSimTier(NpcSimTier::Simplified);
+    nMid->setSimTier(NpcSimTier::Simplified);
+    wobj.prepareRagdolls(); // runs once and self-parks both
+    wobj.prepareRagdolls(); // steady-state visits only baseActiveVisited
+    assertRagdollPrepareInvariants(wobj);
+    CHECK(wobj.lastRagdollPrepareVisited() == baseActiveVisited);
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nFirst) == uint32_t(-1));
+    CHECK(WorldDeferredAnimContract::ragdollPrepareIdx(*nMid) == uint32_t(-1));
+
+    // 5d. Global physics-flag toggle triggers policy-stamp resync cleanly.
+    {
+      auto& physFlags = const_cast<Settings::PhysicsFlags&>(Settings::physicsFlags());
+      const bool prevRagdoll = physFlags.ragdoll;
+      physFlags.ragdoll = !prevRagdoll;
+      wobj.prepareRagdolls();
+      assertRagdollPrepareInvariants(wobj);
+      physFlags.ragdoll = prevRagdoll;
+      wobj.prepareRagdolls();
+      assertRagdollPrepareInvariants(wobj);
+      }
+
+    // 5e. 10k+ paired A/B/B/A microbenchmark: N >= 10000 NPCs, K = 64 Full + rest Simplified parked.
+    constexpr size_t kActiveRagdollK = 64;
+    const size_t ragStride = std::max<size_t>(1, nonPlayerNpcs.size() / kActiveRagdollK);
+    std::vector<Npc*> fullNpcs;
+    fullNpcs.reserve(kActiveRagdollK);
+    for(size_t k = 0; k < kActiveRagdollK; ++k) {
+      Npc* p = nonPlayerNpcs[k * ragStride];
+      p->setSimTier(NpcSimTier::Full);
+      fullNpcs.push_back(p);
+      }
+    wobj.prepareRagdolls();
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj);
+    const size_t expectedActiveK = baseActiveVisited + kActiveRagdollK;
+    CHECK(wobj.lastRagdollPrepareVisited() == expectedActiveK);
+
+    std::vector<double> prepBeforeUs, prepAfterUs;
+    prepBeforeUs.reserve(kBenchRounds);
+    prepAfterUs.reserve(kBenchRounds);
+    for(size_t r = 0; r < kBenchRounds; ++r) {
+      auto runBefore = [&]() {
+        const auto t0 = Clock::now();
+        const size_t v = WorldDeferredAnimContract::baselineFullPrepareRagdolls(wobj);
+        const auto t1 = Clock::now();
+        CHECK(v == totalNpcs);
+        prepBeforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      auto runAfter = [&]() {
+        const auto t0 = Clock::now();
+        wobj.prepareRagdolls();
+        const auto t1 = Clock::now();
+        CHECK(wobj.lastRagdollPrepareVisited() == expectedActiveK);
+        prepAfterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      if((r & 1u) == 0u) {
+        runBefore();
+        runAfter();
+        } else {
+        runAfter();
+        runBefore();
+        }
+      }
+
+    const TimingStats prepBeforeStats = summarizeTimings(prepBeforeUs);
+    const TimingStats prepAfterStats  = summarizeTimings(prepAfterUs);
+    std::printf("BENCH prepare_ragdolls N=%zu K=%zu rounds=%zu "
+                "before_visited=%zu before_median_us=%.3f before_p95_us=%.3f "
+                "after_visited=%zu after_median_us=%.3f after_p95_us=%.3f\n",
+                totalNpcs, expectedActiveK, kBenchRounds,
+                totalNpcs, prepBeforeStats.medianUs, prepBeforeStats.p95Us,
+                expectedActiveK, prepAfterStats.medianUs, prepAfterStats.p95Us);
+
+    for(Npc* p : fullNpcs)
+      p->setSimTier(NpcSimTier::Simplified);
+    wobj.prepareRagdolls();
+    wobj.prepareRagdolls();
+    assertRagdollPrepareInvariants(wobj);
     }
   }
 

@@ -1,8 +1,8 @@
 #include "statuseffects.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 
 namespace {
@@ -12,7 +12,7 @@ bool ieqAscii(std::string_view a, std::string_view b) noexcept {
   if(a.size()!=b.size())
     return false;
   for(size_t i=0; i<a.size(); ++i) {
-    if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+    if(GothicText::asciiLower(a[i]) != GothicText::asciiLower(b[i]))
       return false;
     }
   return true;
@@ -41,6 +41,35 @@ void assignFleeSource(const StatusDef& def, Npc* target, Npc* source, bool hasRe
 
 StatusEffectSystem::StatusEffectSystem(WorldScheduler& scheduler, SimEventBus& events)
   : scheduler(scheduler), events(events) {
+  }
+
+uint32_t parseStatusTag(std::string_view name) noexcept {
+  if(name.empty())
+    return StatusTag::None;
+  if(ieqAscii(name,"buff"))     return StatusTag::Buff;
+  if(ieqAscii(name,"debuff"))   return StatusTag::Debuff;
+  if(ieqAscii(name,"fire"))     return StatusTag::Fire;
+  if(ieqAscii(name,"frost"))    return StatusTag::Frost;
+  if(ieqAscii(name,"poison"))   return StatusTag::Poison;
+  if(ieqAscii(name,"bleed"))    return StatusTag::Bleed;
+  if(ieqAscii(name,"wet"))      return StatusTag::Wet;
+  if(ieqAscii(name,"electric")) return StatusTag::Electric;
+  if(ieqAscii(name,"stun"))     return StatusTag::Stun;
+  if(ieqAscii(name,"slow"))     return StatusTag::Slow;
+  if(ieqAscii(name,"haste"))    return StatusTag::Haste;
+  if(ieqAscii(name,"shield"))   return StatusTag::Shield;
+  if(ieqAscii(name,"dot"))      return StatusTag::DoT;
+  if(ieqAscii(name,"hot"))      return StatusTag::HoT;
+  if(ieqAscii(name,"magic"))    return StatusTag::Magic;
+  if(ieqAscii(name,"alchemy"))  return StatusTag::Alchemy;
+  return StatusTag::None;
+  }
+
+StatusStackPolicy parseStatusStackPolicy(std::string_view name) noexcept {
+  if(ieqAscii(name,"stack"))             return StatusStackPolicy::Stack;
+  if(ieqAscii(name,"replace_strongest")) return StatusStackPolicy::ReplaceStrongest;
+  if(ieqAscii(name,"independent"))       return StatusStackPolicy::Independent;
+  return StatusStackPolicy::Refresh;
   }
 
 uint32_t parseStatusControlFlag(std::string_view name) noexcept {

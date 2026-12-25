@@ -3,7 +3,9 @@
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "worldchunkmanifest.h"
+#include "game/bodyobservations.h"
 #include "physics/terrainwindow.h"
+#include "settings.h"
 #include "frameprofile.h"
 
 #include <algorithm>
@@ -22,6 +24,8 @@ void WorldObjects::invalidateNpcOrder() {
   npcSortDirty = true;
   idleCadenceInvalid = true;
   npcBodyCandidatesDirty = true;
+  ragdollPrepareOrderDirty = true;
+  activeRagdollsOrderDirty = true;
   latePosesDirty = true;
   if(activeSaveNpcIndex!=nullptr)
     activeSaveNpcIndex->invalidate();
@@ -580,10 +584,75 @@ void WorldObjects::noteNpcRagdoll(Npc& npc, bool active) {
   if(active==npc.inActiveRagdolls)
     return;
   npc.inActiveRagdolls = active;
-  if(active)
+  if(active) {
     activeRagdolls.push_back(&npc);
-  else
+    activeRagdollsOrderDirty = true;
+    } else {
     std::erase(activeRagdolls,&npc);
+    }
+  }
+
+void WorldObjects::noteNpcRagdollPrepare(Npc& npc) {
+  if(!npc.inNpcArr || npc.societySleeping || npc.walkInterval || npc.farOpponent!=nullptr ||
+     npc.ragdollPrepareIdx!=uint32_t(-1))
+    return;
+  npc.ragdollPrepareIdx = uint32_t(ragdollPrepareNpcs.size());
+  ragdollPrepareNpcs.push_back(&npc);
+  ragdollPrepareOrderDirty = true;
+  }
+
+void WorldObjects::removeNpcRagdollPrepare(Npc& npc) {
+  const uint32_t idx = npc.ragdollPrepareIdx;
+  if(idx==uint32_t(-1))
+    return;
+  if(idx<ragdollPrepareNpcs.size() && ragdollPrepareNpcs[idx]==&npc) {
+    const size_t last = ragdollPrepareNpcs.size()-1;
+    if(idx!=last) {
+      Npc* moved = ragdollPrepareNpcs[last];
+      ragdollPrepareNpcs[idx] = moved;
+      moved->ragdollPrepareIdx = idx;
+      ragdollPrepareOrderDirty = true;
+      }
+    ragdollPrepareNpcs.pop_back();
+    }
+  npc.ragdollPrepareIdx = uint32_t(-1);
+  }
+
+uint32_t WorldObjects::currentRagdollPreparePolicyStamp() const {
+  const auto& flags = Settings::physicsFlags();
+  uint32_t stamp = 0;
+  if(flags.ragdoll)                      stamp |= 1u << 0;
+  if(flags.livingBodies)                 stamp |= 1u << 1;
+  if(flags.spellPhysics)                 stamp |= 1u << 2;
+  if(flags.arrowPhysics)                 stamp |= 1u << 3;
+  if(flags.arrowSticking)                stamp |= 1u << 4;
+  if(flags.questGuard)                   stamp |= 1u << 5;
+  if(flags.meleeReactions)               stamp |= 1u << 6;
+  if(Npc::simplifiedMovementEnabled())   stamp |= 1u << 7;
+  if(BodyObservations::watchedCount()!=0) stamp |= 1u << 8;
+  if(npcSimulationFixtureActive())       stamp |= 1u << 9;
+  if(flags.highFallRagdoll)              stamp |= 1u << 10;
+  return stamp;
+  }
+
+void WorldObjects::resyncRagdollPrepareCandidates() {
+  for(Npc* npc : ragdollPrepareNpcs)
+    if(npc!=nullptr)
+      npc->ragdollPrepareIdx = uint32_t(-1);
+  ragdollPrepareNpcs.clear();
+  for(size_t word=0; word<nativeNpcMask.size(); ++word) {
+    uint64_t bits = nativeNpcMask[word];
+    while(bits!=0) {
+      const auto idx = word*64 + size_t(std::countr_zero(bits));
+      bits &= bits-1;
+      auto& npc = *npcArr[idx];
+      if(!npc.canParkRagdollPrepare()) {
+        npc.ragdollPrepareIdx = uint32_t(ragdollPrepareNpcs.size());
+        ragdollPrepareNpcs.push_back(&npc);
+        }
+      }
+    }
+  ragdollPrepareOrderDirty = false;
   }
 
 void WorldObjects::noteNpcMeleeWindow(Npc& npc, bool active) {
@@ -616,29 +685,54 @@ void WorldObjects::noteNpcCombat(Npc& npc) {
 
 void WorldObjects::prepareRagdolls() {
   refreshSocietyDispatch();
-  for(size_t word=0; word<nativeNpcMask.size(); ++word) {
-    uint64_t bits = nativeNpcMask[word];
-    while(bits!=0) {
-      const auto idx = word*64 + size_t(std::countr_zero(bits));
-      bits &= bits-1;
-      npcArr[idx]->prepareRagdollAndLiving();
-      }
+  const uint32_t stamp = currentRagdollPreparePolicyStamp();
+  if(stamp!=ragdollPreparePolicyStamp) {
+    ragdollPreparePolicyStamp = stamp;
+    resyncRagdollPrepareCandidates();
     }
+  if(ragdollPrepareNpcs.empty()) {
+    lastRagdollPrepareVisitedCount = 0;
+    return;
+    }
+  if(ragdollPrepareOrderDirty && ragdollPrepareNpcs.size()>1) {
+    std::sort(ragdollPrepareNpcs.begin(),ragdollPrepareNpcs.end(),[](const Npc* a,const Npc* b) {
+      return a->societyDispatchIndex<b->societyDispatchIndex;
+      });
+    for(size_t k=0; k<ragdollPrepareNpcs.size(); ++k)
+      ragdollPrepareNpcs[k]->ragdollPrepareIdx = uint32_t(k);
+    }
+  ragdollPrepareOrderDirty = false;
+  ragdollPrepareScratch.assign(ragdollPrepareNpcs.begin(),ragdollPrepareNpcs.end());
+  size_t visited = 0;
+  for(Npc* npc : ragdollPrepareScratch) {
+    if(!npc->inNpcArr || npc->societySleeping || npc->walkInterval || npc->farOpponent!=nullptr) {
+      removeNpcRagdollPrepare(*npc);
+      continue;
+      }
+    ++visited;
+    npc->prepareRagdollAndLiving();
+    if(npc->canParkRagdollPrepare())
+      removeNpcRagdollPrepare(*npc);
+    }
+  ragdollPrepareScratch.clear();
+  lastRagdollPrepareVisitedCount = visited;
   }
 
 void WorldObjects::syncRagdolls() {
   if(activeRagdolls.empty())
     return;
-  if(activeRagdolls.size()>1) {
-    refreshSocietyDispatch();
+  refreshSocietyDispatch();
+  if(activeRagdollsOrderDirty && activeRagdolls.size()>1) {
     std::sort(activeRagdolls.begin(),activeRagdolls.end(),[](const Npc* a,const Npc* b) {
       return a->societyDispatchIndex<b->societyDispatchIndex;
       });
     }
-  const auto snapshot = activeRagdolls;
-  for(auto* npc:snapshot)
+  activeRagdollsOrderDirty = false;
+  ragdollSyncScratch.assign(activeRagdolls.begin(),activeRagdolls.end());
+  for(auto* npc:ragdollSyncScratch)
     if(!npc->farOpponent && npc->hasRagdoll())
       npc->syncRagdoll();
+  ragdollSyncScratch.clear();
   }
 
 void WorldObjects::pinAnimationLodTargets() {

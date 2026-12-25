@@ -129,6 +129,37 @@ function Get-RunnerHashes([string]$Directory) {
     return $files
 }
 
+# The cache's current pointer names one base, so a build with another importer format would import the
+# installation again although its own base is still there. Returns that base's fingerprint, or nothing.
+function Find-RunnerBase([string]$Cache, [string]$Converter, [string]$GothicDir) {
+    if (!(Test-Path -LiteralPath $Cache -PathType Container)) { return }
+    $formats = & $Converter formats
+    if ($LASTEXITCODE -ne 0) { return }
+    $formats = $formats | ConvertFrom-Json
+    $installed = @(Get-ChildItem -LiteralPath (Join-Path $GothicDir 'Data') -File | Where-Object { $_.Extension -eq '.vdf' })
+    $ready = Get-ChildItem -LiteralPath $Cache -Directory |
+        Where-Object { $_.Name -match '^[a-f0-9]{64}$' } | Sort-Object LastWriteTime -Descending
+    foreach ($entry in $ready) {
+        $file = Join-Path $entry.FullName 'base.json'
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        $base = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+        if ($base.format_sha256 -ne $formats.base -or !$base.native_script_base -or
+            $base.native_script_base.catalog_version -ne $formats.catalog_version) { continue }
+        # A fingerprint selects without looking at the installation, so any change to it since the import
+        # leaves the choice to the converter.
+        $made = (Get-Item -LiteralPath $file).LastWriteTimeUtc
+        $same = @($base.archives).Count -eq $installed.Count
+        $sources = @($base.archives | ForEach-Object { @{ Path = "Data/$($_.name)"; Size = $_.size } }) +
+                   @($base.loose_files | ForEach-Object { @{ Path = $_.path; Size = $_.size } })
+        foreach ($source in $sources) {
+            if (!$same) { break }
+            $current = [IO.FileInfo]::new((Join-Path $GothicDir $source.Path))
+            $same = $current.Exists -and $current.Length -eq $source.Size -and $current.LastWriteTimeUtc -lt $made
+        }
+        if ($same) { return $entry.Name }
+    }
+}
+
 function Resolve-RunnerBase([string]$RunnerRoot, [string]$ExePath, [string]$GothicDir) {
     Assert-RunnerSpace $RunnerRoot
     $converter = Join-Path (Split-Path -Parent $ExePath) 'content-convert.exe'
@@ -139,7 +170,14 @@ function Resolve-RunnerBase([string]$RunnerRoot, [string]$ExePath, [string]$Goth
     foreach ($key in 'OPENGOTHIC_BASE','OPENGOTHIC_BASE_FINGERPRINT','OPENGOTHIC_VIDEOS_FINGERPRINT','OPENGOTHIC_BASE_STORE') {
         Remove-Item "Env:$key" -ErrorAction SilentlyContinue
     }
-    $selected = & $converter resolve $GothicDir
+    $selected = $null
+    $fingerprint = Find-RunnerBase $env:OPENGOTHIC_BASE_CACHE $converter $GothicDir
+    if ($fingerprint) {
+        $env:OPENGOTHIC_BASE_FINGERPRINT = $fingerprint
+        try { $selected = & $converter resolve $GothicDir } finally { Remove-Item Env:OPENGOTHIC_BASE_FINGERPRINT }
+        if ($LASTEXITCODE -ne 0) { $selected = $null }
+    }
+    if (!$selected) { $selected = & $converter resolve $GothicDir }
     if ($LASTEXITCODE -ne 0 -or !$selected) { throw "Ryzen: base resolution failed ($LASTEXITCODE)" }
     $selected = [IO.Path]::GetFullPath($selected.Trim())
     if ((Split-Path -Parent $selected) -ne $env:OPENGOTHIC_BASE_CACHE -or

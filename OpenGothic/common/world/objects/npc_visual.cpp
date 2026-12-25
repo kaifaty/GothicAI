@@ -374,6 +374,8 @@ void Npc::setPhysic(DynamicWorld::NpcItem &&item) {
   physic.setRotation(angle);
   if(ragdoll)
     physic.setEnable(false);
+  if(!physic.isLogical())
+    owner.noteNpcRagdollPrepare(*this);
   }
 
 void Npc::setFatness(float f) {

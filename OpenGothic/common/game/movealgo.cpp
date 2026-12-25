@@ -1591,6 +1591,8 @@ void MoveAlgo::setState(State f) {
     }
 
   flags = f;
+  if(f==InAir)
+    npc.world().noteNpcRagdollPrepare(npc);
   }
 
 void MoveAlgo::assertStateChange(State f) {
