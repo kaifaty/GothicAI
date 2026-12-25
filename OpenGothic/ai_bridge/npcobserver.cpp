@@ -793,21 +793,27 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
         const auto& rules = world.contentRegistry().rules();
         const auto& animals = rules.crime.protectedAnimals;
         const bool animal = reasonName=="AR_SHEEPKILLER" && !animals.guilds.empty();
-        const auto reason = animal ? std::optional<int32_t>(animals.attackReason)
-                                   : (sh!=nullptr ? sh->intConstant(reasonName) : std::nullopt);
+        int32_t reasonValue = animals.attackReason;
+        if(!animal) {
+          const auto reason = sh!=nullptr ? sh->intConstant(reasonName) : std::nullopt;
+          if(!reason || !reasonName.starts_with("AR_")) {
+            result("rejected","fight needs a vanilla AR_* reason and its attack variables");
+            return;
+            }
+          reasonValue = *reason;
+          }
         const auto attack = HeroDeed::constant(*npc,"AIV_ATTACKREASON",animal ? rules.aivarSlots.attackReason : -1);
         const auto last = HeroDeed::constant(*npc,"AIV_LASTPLAYERAR");
         const auto fight = HeroDeed::constant(*npc,"AIV_LASTFIGHTAGAINSTPLAYER");
         const auto comment = HeroDeed::constant(*npc,"AIV_LASTFIGHTCOMMENT");
         const auto valid = [](int32_t index) { return index>=0 && uint32_t(index)<NpcRecord::aivar_count; };
-        if(!reasonName.starts_with("AR_") || !reason || !valid(attack) ||
+        if(!valid(attack) ||
            (!animal && ((target->isPlayer() && !valid(last)) || !valid(fight) || !valid(comment)))) {
           result("rejected","fight needs a vanilla AR_* reason and its attack variables");
           return;
           }
         // Match B_Attack's combat bookkeeping without B_MemorizePlayerCrime:
         // the server already owns the witness memory and community counters.
-        const int32_t reasonValue = reason.value_or(0);
         auto& aiv = npc->handlePtr()->aivar;
         aiv[size_t(attack)] = reasonValue;
         if(target->isPlayer() && valid(last))
