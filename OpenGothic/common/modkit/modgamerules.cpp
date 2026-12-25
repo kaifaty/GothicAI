@@ -1,5 +1,6 @@
 #include "modgamerules.h"
 #include "modhost.h"
+#include "modkit_text.h"
 #include "rpg_combat_fsm.h"
 #include "rpg_crime.h"
 #include "rpg_herocontrols.h"
@@ -221,6 +222,16 @@ class ModStateSymbolBridge final : public IScriptSymbolBridge {
   public:
     explicit ModStateSymbolBridge(ModGameRules& owner) : owner(owner) {}
 
+    bool isChapterGlobal(std::string_view symbol) const override {
+      const auto* runner = owner.storyPrograms();
+      return runner && runner->isChapterGlobal(symbol);
+      }
+
+    bool isProgramDialog(std::string_view id) const override {
+      const auto* runner = owner.storyPrograms();
+      return runner && runner->bindings().dialogSources.contains(std::string(id));
+      }
+
     std::optional<int32_t> getInt(std::string_view symbol) const override {
       if(symbol.empty())
         return std::nullopt;
@@ -258,8 +269,6 @@ class ModStateSymbolBridge final : public IScriptSymbolBridge {
       if(auto* runner = owner.storyPrograms(); runner != nullptr && runner->isLoaded())
         written = runner->setGlobalInt(symbol, value);
       if(auto* store = owner.modStateStore()) {
-        if(symbol == "KAPITEL" || symbol == "kapitel")
-          RpgStoryRuntime::setChapter(*store, value);
         RpgStoryRuntime::setFlag(*store, symbol, value);
         written = true;
         }
@@ -2254,17 +2263,16 @@ void ModGameRules::syncStockRoutineIds() {
 
 namespace {
 
-std::string normalizeDialogKeyBareLower(std::string_view dialogId) {
-  std::string lower;
-  lower.reserve(dialogId.size());
-  for(char c : dialogId)
-    lower.push_back(GothicText::asciiLower(c));
-  constexpr std::string_view kBasePrefix = "base_gothic:";
-  constexpr std::string_view kGothPrefix = "gothic:";
-  if(lower.starts_with(kBasePrefix))
-    return lower.substr(kBasePrefix.size());
-  if(lower.starts_with(kGothPrefix))
-    return lower.substr(kGothPrefix.size());
+std::string_view dialogNamespace(const ContentRegistry* registry, std::string_view game) {
+  if(registry)
+    return registry->activeGameNamespace();
+  return game.empty() ? std::string_view("base_gothic") : game;
+  }
+
+std::string_view dialogKey(std::string_view lower, std::string_view game) {
+  const auto ns = ContentRegistry::namespaceOf(lower);
+  if(!ns.empty() && (ns == game || (game == "base_gothic" && ns == "gothic")))
+    lower.remove_prefix(ns.size() + 1);
   return lower;
   }
 
@@ -2275,34 +2283,26 @@ bool ModGameRules::hasKnownDialog(std::string_view dialogId) const {
     return false;
   if(knownDialogs.contains(dialogId))
     return true;
-  // Stack-allocated lowercase + prefix-strip fast path avoids heap allocation on hot dialog filters.
+  const auto game = dialogNamespace(contentRegistry(), config.gameId);
+  // Avoid allocating on hot dialog filters.
   char buf[256];
   if(dialogId.size() <= sizeof(buf)) {
     for(size_t i = 0; i < dialogId.size(); ++i)
       buf[i] = GothicText::asciiLower(dialogId[i]);
-    std::string_view bare(buf, dialogId.size());
-    constexpr std::string_view kBasePrefix = "base_gothic:";
-    constexpr std::string_view kGothPrefix = "gothic:";
-    if(bare.starts_with(kBasePrefix))
-      bare.remove_prefix(kBasePrefix.size());
-    else if(bare.starts_with(kGothPrefix))
-      bare.remove_prefix(kGothPrefix.size());
-    return knownDialogsBareLower.contains(bare);
+    return knownDialogsBareLower.contains(dialogKey({buf, dialogId.size()}, game));
     }
-  return knownDialogsBareLower.contains(normalizeDialogKeyBareLower(dialogId));
+  return knownDialogsBareLower.contains(dialogKey(detail::toLowerAscii(dialogId), game));
   }
 
 void ModGameRules::markKnownDialog(std::string_view dialogId) {
   if(dialogId.empty())
     return;
   knownDialogs.emplace(dialogId);
-  std::string lower;
-  lower.reserve(dialogId.size());
-  for(char c : dialogId)
-    lower.push_back(GothicText::asciiLower(c));
+  const auto game = dialogNamespace(contentRegistry(), config.gameId);
+  const auto lower = detail::toLowerAscii(dialogId);
   if(lower.find(':') == std::string::npos)
-    knownDialogs.emplace("base_gothic:" + lower);
-  knownDialogsBareLower.emplace(normalizeDialogKeyBareLower(dialogId));
+    knownDialogs.emplace(std::string(game) + ":" + lower);
+  knownDialogsBareLower.emplace(dialogKey(lower, game));
   }
 
 IStoryScriptHost* ModGameRules::declarativeStoryHost() {
@@ -2318,9 +2318,9 @@ const IStoryScriptHost* ModGameRules::declarativeStoryHost() const {
   }
 
 int32_t ModGameRules::storyChapterValue() const {
-  if(storyProgramRunner && storyProgramRunner->isLoaded()) {
-    if(const auto kap = storyProgramRunner->globalInt("KAPITEL"); kap && *kap > 0)
-      return *kap;
+  if(storyProgramRunner && storyProgramRunner->isLoaded() && !storyProgramRunner->bindings().chapterGlobal.empty()) {
+    if(const auto value = storyProgramRunner->globalInt(storyProgramRunner->bindings().chapterGlobal); value && *value > 0)
+      return *value;
     }
   return storyRuntime.currentChapter();
   }
@@ -2426,7 +2426,8 @@ void ModGameRules::loadRulesState(Serialize& fin) {
     std::string d;
     fin.read(d);
     if(!d.empty()) {
-      knownDialogsBareLower.emplace(normalizeDialogKeyBareLower(d));
+      const auto game = dialogNamespace(contentRegistry(), config.gameId);
+      knownDialogsBareLower.emplace(dialogKey(detail::toLowerAscii(d), game));
       knownDialogs.insert(std::move(d));
       }
     }

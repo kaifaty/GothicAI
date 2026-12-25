@@ -81,8 +81,8 @@ PlacementDefinitions::Step step(const Json& json) {
   return call;
   }
 
-std::vector<PlacementDefinitions::LiteralInsert> inserts(const Json& rows,size_t size) {
-  require(rows.IsArray() && rows.Size()==size,"unexpected placement count");
+std::vector<PlacementDefinitions::LiteralInsert> inserts(const Json& rows) {
+  require(rows.IsArray() && !rows.Empty(),"expected placements");
   std::vector<PlacementDefinitions::LiteralInsert> result;
   result.reserve(rows.Size());
   for(const auto& row:rows.GetArray()) {
@@ -93,15 +93,14 @@ std::vector<PlacementDefinitions::LiteralInsert> inserts(const Json& rows,size_t
   return result;
   }
 
-template<size_t N>
-std::array<std::vector<PlacementDefinitions::LiteralInsert>,N> insertGroups(const Json& source,
-                                                                           const std::array<size_t,N>& sizes) {
-  require(source.IsArray() && source.Size()==N,"unexpected chapter placement group count");
-  std::array<std::vector<PlacementDefinitions::LiteralInsert>,N> groups;
-  for(rapidjson::SizeType i=0;i<source.Size();++i)
-    groups[i]=inserts(source[i],sizes[i]);
+std::vector<std::vector<PlacementDefinitions::LiteralInsert>> insertGroups(const Json& source) {
+  require(source.IsArray() && !source.Empty(),"expected chapter placement groups");
+  std::vector<std::vector<PlacementDefinitions::LiteralInsert>> groups;
+  groups.reserve(source.Size());
+  for(const auto& group:source.GetArray())
+    groups.push_back(inserts(group));
   return groups;
-}
+  }
 
 uint32_t symbolId(const Json& value) {
   require(value.IsUint(),"expected a symbol index");
@@ -174,11 +173,11 @@ PlacementDefinitions::Library PlacementDefinitions::read(const std::filesystem::
       const auto& chapters=at(doc,"khorinis_late_chapters");
       DefinitionJson::object(chapters,{"chapter_4","chapter_5"});
       result.khorinisLateChapters=KhorinisLateChapters{
-        insertGroups(at(chapters,"chapter_4"),KhorinisLateChapters::chapter4Sizes),
-        insertGroups(at(chapters,"chapter_5"),KhorinisLateChapters::chapter5Sizes)};
+        insertGroups(at(chapters,"chapter_4")),
+        insertGroups(at(chapters,"chapter_5"))};
       }
     if(version>=3) {
-      result.addonChapter4=inserts(at(doc,"addon_chapter_4"),Library::addonChapter4Count);
+      result.addonChapter4=inserts(at(doc,"addon_chapter_4"));
       const auto& functions=at(doc,"startup_functions");
       require(functions.IsArray() && !functions.Empty(),"expected startup function indices");
       auto& ids=result.startupFunctions.emplace();
@@ -192,11 +191,11 @@ PlacementDefinitions::Library PlacementDefinitions::read(const std::filesystem::
       const auto& chapters=at(doc,"old_world_chapters");
       DefinitionJson::object(chapters,{"chapter_3","chapter_4"});
       result.oldWorldChapters=OldWorldChapters{
-        insertGroups(at(chapters,"chapter_3"),OldWorldChapters::chapter3Sizes),
-        insertGroups(at(chapters,"chapter_4"),OldWorldChapters::chapter4Sizes)};
+        insertGroups(at(chapters,"chapter_3")),
+        insertGroups(at(chapters,"chapter_4"))};
       const auto& island=at(doc,"dragon_island");
       require(island.IsArray() && !island.Empty(),"expected Dragon Island placements");
-      result.dragonIsland=inserts(island,island.Size());
+      result.dragonIsland=inserts(island);
       }
     if(version>=5) {
       const auto& rooms=at(doc,"room_initializers");
@@ -212,8 +211,8 @@ PlacementDefinitions::Library PlacementDefinitions::read(const std::filesystem::
       const auto& chapters=at(doc,"khorinis_early_chapters");
       DefinitionJson::object(chapters,{"chapter_2","chapter_3"});
       result.khorinisEarlyChapters=KhorinisEarlyChapters{
-        inserts(at(chapters,"chapter_2"),KhorinisEarlyChapters::chapter2Count),
-        insertGroups(at(chapters,"chapter_3"),KhorinisEarlyChapters::chapter3Sizes)};
+        inserts(at(chapters,"chapter_2")),
+        insertGroups(at(chapters,"chapter_3"))};
       }
     if(version>=7) {
       const auto& triggers=at(doc,"trigger_inserts");
@@ -227,7 +226,7 @@ PlacementDefinitions::Library PlacementDefinitions::read(const std::filesystem::
         require(inserted && !name.empty(),"invalid or duplicate placement trigger");
         for(const auto& group:groups.GetArray()) {
           require(group.IsArray() && !group.Empty(),"empty trigger placement group");
-          entry->second.push_back(inserts(group,group.Size()));
+          entry->second.push_back(inserts(group));
           }
         }
       }
