@@ -1020,6 +1020,11 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
                                     registerGothicStockBase, warnings, error))
     return false;
 
+  if(!config.scripts) {
+    rebuildFastFlags();
+    return true;
+    }
+
   // Compile & initialize per-mod sandboxed Luau states.
   for(const auto& m : orderedManifests) {
     auto rt = std::make_unique<ModRuntime>();

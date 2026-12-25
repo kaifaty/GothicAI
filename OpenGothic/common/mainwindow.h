@@ -84,6 +84,8 @@ class MainWindow : public Tempest::Window {
     void onVideo(std::string_view fname, bool explicitRequest);
     void onStartLoading();
     void onWorldLoaded();
+    void resetRenderer();  // for another world
+    bool tickMenuBackdrop(uint64_t& dt);
     void onSessionExit();
     void onBenchmarkFinished();
     void setGameImpl(std::unique_ptr<GameSession>&& w);

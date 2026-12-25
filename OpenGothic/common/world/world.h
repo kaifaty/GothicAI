@@ -326,6 +326,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     GameRules&           rules()    const { return *gameRules; }
     const GuildTraits&   guildTraits() const { return guildKinds; }
     GameSession&         gameSession() const { return game; }
+    bool                 isScenery() const { return scenery; } // looked at, not played: no zones, no triggers
 
     void                 assignRoomToGuild(std::string_view room, int32_t guildId);
     int32_t              guildOfRoom(const Tempest::Vec3& pos);
@@ -502,6 +503,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::string                           wname;
     GameSession&                          game;
     const uint64_t*                       tickCountPtr = nullptr;
+    const bool                            scenery = false;
     GameRules*                            gameRules;
     const GuildTraits&                    guildKinds;
     uint64_t                              implTickCount() const;

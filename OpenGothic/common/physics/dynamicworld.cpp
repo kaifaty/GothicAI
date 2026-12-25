@@ -197,18 +197,18 @@ struct DynamicWorld::WorldBodies {
   std::unique_ptr<CollisionWorld::CollisionBody> water;
   std::unique_ptr<CollisionWorld::CollisionBody> originalCloth;
   WaterGrid                                     waterGrid;
-  bool                                          windSettingsDirty = true;
+  uint32_t                                      windSettings = 0; // Settings::revision() read last
   uint64_t                                      windPeriodMs = 0;
   bool                                          windEnabled = false;
-  void onSettingsChanged() { windSettingsDirty = true; }
   void refreshWindSettings() {
-    if(!windSettingsDirty)
+    const auto revision = Settings::revision();
+    if(windSettings==revision)
       return;
     const float cycle = Settings::getF("ENGINE","zWindCycleTime")+
                         Settings::getF("ENGINE","zWindCycleTimeVar");
     windPeriodMs = std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
     windEnabled  = Settings::getI("ENGINE","zWindEnabled")!=0;
-    windSettingsDirty = false;
+    windSettings = revision;
     }
   };
 
@@ -292,8 +292,6 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
   bboxList  .reset(new BBoxList   (*this));
 
   if(owner!=nullptr) {
-    if(Settings::exists())
-      Settings::inst().onSettingsChanged.bind(bodies.get(),&WorldBodies::onSettingsChanged);
     world->setItemWakeCallback([owner](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t budget) {
       return owner->wakeItems(min,max,budget);
       });
@@ -355,8 +353,6 @@ DynamicWorld::~DynamicWorld(){
   // The terrain worker borrows the immutable cloth input owned by this scene.
   if(auto* terrain=world->terrainQueries(); terrain && terrain->window())
     terrain->window()->stop();
-  if(bodies!=nullptr && Settings::exists())
-    Settings::inst().onSettingsChanged.ubind(bodies.get(),&WorldBodies::onSettingsChanged);
   for(auto* body:movableVobs->bodies)
     body->movableOwner = nullptr;
   for(auto& [key,body]:movableVobs->entities) body->registry=nullptr;

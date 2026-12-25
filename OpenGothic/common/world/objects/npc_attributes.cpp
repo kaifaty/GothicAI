@@ -75,7 +75,7 @@ void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool 
       return;
     if(isPlayer() && owner.currentCs()!=nullptr)
       return;
-    if(isImmortal())
+    if(isImmortal() || owner.isScenery()) // a fall or deep water, wherever a package puts its character
       return;
     if(attribute(ATR_HITPOINTS)>0)
       interruptItemUse("hp loss");

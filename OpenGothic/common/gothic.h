@@ -24,6 +24,7 @@
 #include <optional>
 #include "ui/documentmenu.h"
 #include "ui/chapterscreen.h"
+#include "ui/menubackdrop.h"
 #include "sound/soundfx.h"
 
 class CameraDefinitions;
@@ -105,6 +106,13 @@ class Gothic final : public GameServices, public GameHost {
     void         setGame(std::unique_ptr<GameSession> &&w);
     auto         clearGame() -> std::unique_ptr<GameSession>;
 
+    // The world behind the main menu: loading on the calling thread, or on the screen. It is not a game: world(),
+    // player() and gameSession() know nothing of it. Only the picture does: worldView(), camera(), viewWorld() and
+    // the clock and rain the renderer asks for.
+    bool         isMenuBackdrop() const;
+    World*       viewWorld() const;
+    MenuBackdrop& menuBackdrop() { return backdrop; }
+
     auto         gameSession() const -> const GameSession*;
     auto         gameSession() -> GameSession*;
     const World* world() const;
@@ -158,7 +166,7 @@ class Gothic final : public GameServices, public GameHost {
     bool         isGodMode() const override { return godMode; }
     void         setGodMode(bool g) { godMode = g; }
     // a scene of its own (the AI bridge's endings): no bars, no focus, no messages over it
-    bool         isHudHidden() const override { return hudHidden; }
+    bool         isHudHidden() const override { return hudHidden || isMenuBackdrop(); }
     void         setHudHidden(bool h) override { hudHidden = h; }
 
     void         toggleDesktop() { desktop = !desktop; }
@@ -272,6 +280,7 @@ class Gothic final : public GameServices, public GameHost {
     GameRules* sessionRules(GameSession& session) override;
     uint64_t sessionTickCount(GameSession& session) const override;
     const uint64_t* sessionTickCountPtr(GameSession& session) const override;
+    bool isScenery(const GameSession& session) const override;
     gtime sessionTime(GameSession& session) const override;
     void setSessionTime(GameSession& session, gtime time) override;
     void changeWorld(GameSession& session, std::string_view world, std::string_view waypoint) override;
@@ -331,6 +340,7 @@ class Gothic final : public GameServices, public GameHost {
 #endif
 
     std::unique_ptr<GameSession>            game, pendingGame;
+    MenuBackdrop                            backdrop;
     modkit::ContentRegistry                 frontendRegistry;
     ChronicleData                           chronicleBook;
     std::unique_ptr<FightAi>                fight;
@@ -367,6 +377,8 @@ class Gothic final : public GameServices, public GameHost {
                                                               const std::function<std::unique_ptr<GameSession>(std::unique_ptr<GameSession>&&)> f);
 
     void                                    setupSettings();
+    void                                    dropMenuBackdrop();
+    GameSession*                            viewSession() const { return game!=nullptr ? game.get() : backdrop.scene(); }
 
     auto                                    getDocument(int id) -> std::unique_ptr<DocumentMenu::Show>&;
 

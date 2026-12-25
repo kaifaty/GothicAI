@@ -356,7 +356,8 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   simScheduler.advanceSim(owner.tickCount());
   simScheduler.advanceGameTime(owner.time().toInt());
 
-  {
+  const bool played = !owner.isScenery();
+  if(played) {
   FrameProfile::Scope timing(FrameProfile::Zone::CollisionZones);
   collisionZn.erase(std::remove_if(collisionZn.begin(), collisionZn.end(), [](CollisionZone* b){
     return b==nullptr;
@@ -412,7 +413,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
     }
   }
 
-  {
+  if(played) {
   FrameProfile::Scope timing(FrameProfile::Zone::TriggersTick);
   // A tick can stop its own mover. Freeze membership before any callback.
   tickingTriggers=triggersTk;
@@ -443,7 +444,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
 
   const auto cpos = camera!=nullptr ? camera->originLwc() : Vec3();
   updateNpcPolicies(pl,pl!=nullptr ? pl->position() : cpos);
-  { FrameProfile::Scope timing(FrameProfile::Zone::NpcTickNear); tickNear(dt); }
+  if(played) { FrameProfile::Scope timing(FrameProfile::Zone::NpcTickNear); tickNear(dt); }
 
   if(pl==nullptr)
     return;

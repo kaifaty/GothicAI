@@ -131,6 +131,8 @@ class Camera final {
 
     void               setAngles(const Tempest::PointF& pos);
     void               setPosition(const Tempest::Vec3& pos);
+    // stands still at `pos` and looks along `dir`, no target to follow
+    void               lookFrom(const Tempest::Vec3& pos, const Tempest::Vec3& dir);
     void               setDialogDistance(float d);
     void               setDialogFocus(const Tempest::Vec3& pos);
     float              dialogFocusDist() const;

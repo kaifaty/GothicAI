@@ -131,6 +131,11 @@ bool MenuRoot::hasVersionLine() const {
   return showVersionHint;
   }
 
+void MenuRoot::redraw() {
+  if(current != nullptr)
+    current->update();
+  }
+
 void MenuRoot::resizeEvent(Tempest::SizeEvent&) {
   if(current != nullptr) {
     current->onTick();
@@ -156,6 +161,13 @@ void MenuRoot::mouseDownEvent(MouseEvent& event) {
   }
 
 void MenuRoot::mouseUpEvent(MouseEvent&) {
+  if(current != nullptr)
+    current->onMouseUp();
+  }
+
+void MenuRoot::mouseDragEvent(MouseEvent& event) {
+  if(current == nullptr || !current->onMouseDrag(event.pos()))
+    event.ignore();
   }
 
 void MenuRoot::mouseWheelEvent(MouseEvent& event) {

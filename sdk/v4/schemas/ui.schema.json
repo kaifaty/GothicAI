@@ -480,6 +480,22 @@
         },
         "disabled": {
           "type": "boolean"
+        },
+        "back_world": {
+          "type": "string"
+        },
+        "back_scenes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UiScene"
+          }
+        },
+        "layout_outgame": {
+          "enum": [
+            "",
+            "column",
+            "window"
+          ]
         }
       }
     },
@@ -536,6 +552,72 @@
           "type": "number",
           "minimum": 0.0,
           "maximum": 1.0
+        }
+      }
+    },
+    "UiScene": {
+      "type": "object",
+      "required": [
+        "id",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "look": {
+          "type": "number"
+        },
+        "hour": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 24
+        },
+        "character": {
+          "type": "string"
+        },
+        "pose": {
+          "type": "object",
+          "required": [
+            "enter",
+            "hold"
+          ],
+          "properties": {
+            "enter": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hold": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "camera": {
+          "type": "object",
+          "properties": {
+            "back": {
+              "type": "number"
+            },
+            "side": {
+              "type": "number"
+            },
+            "up": {
+              "type": "number"
+            },
+            "pitch": {
+              "type": "number"
+            }
+          }
         }
       }
     }

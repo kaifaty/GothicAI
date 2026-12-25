@@ -600,14 +600,7 @@ void execChgOption(State& st, Item& item, int slideDx) {
     Settings::setF(sec, opt, v);
     } else if(item.node.kind == modkit::UiNodeKind::ChoiceBox) {
     updateItem(item);
-    const std::string& choiceSrc = !item.choiceOverride.empty()
-        ? item.choiceOverride
-        : (!item.node.choiceText.empty() ? item.node.choiceText : item.node.text);
-    const auto& reg = uiReg();
-    const std::string loc = ModUiRenderer::resolveLocalizedText(choiceSrc, &reg, ModUiRenderer::defaultLocale());
-    int cnt = int(strEnumSize(loc));
-    if(cnt == 0 && !item.node.options.empty())
-      cnt = int(item.node.options.size());
+    const int cnt = choiceCount(item);
     if(slideDx == 0 && cnt == 2) {
       item.value = (item.value + 1) % 2;
       } else {
@@ -1407,7 +1400,7 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
       std::string buf;
       if(it.node.kind == modkit::UiNodeKind::KeyBind || upperAscii(it.node.onChange) == "KEYS") {
         if(&it != st.ctrlInput)
-          buf = std::string(KeyCodec::keysStr(Settings::getS(it.node.onChange, it.node.onChgAction)));
+          buf = keyText(it);
         else
           buf = "_";
         } else {
@@ -1574,9 +1567,11 @@ void setSelection(State& st, int desired, int seek) {
 bool isSelectable(const modkit::UiNode& node) {
   if((node.flags & modkit::UiNodeFlag::Selectable) == 0 || isHidden(node))
     return false;
-  if(!node.visibleWhen.empty() && !evalMenuVisibleExpr(node.visibleWhen, GameHost::inst().isInGameAndAlive()))
-    return false;
-  return true;
+  return isVisibleNow(node);
+  }
+
+bool isVisibleNow(const modkit::UiNode& node) {
+  return node.visibleWhen.empty() || evalMenuVisibleExpr(node.visibleWhen, GameHost::inst().isInGameAndAlive());
   }
 
 bool isHorSelectable(const modkit::UiNode& node) {
@@ -1676,6 +1671,29 @@ size_t strEnumSize(std::string_view en) {
         }
       }
     }
+  return cnt;
+  }
+
+std::string displayText(State& st, const Item& it) {
+  return itemDisplayText(st, it, uiReg(), ModUiRenderer::defaultLocale());
+  }
+
+std::string localized(std::string_view raw) {
+  const auto& reg = uiReg();
+  return ModUiRenderer::resolveLocalizedText(raw, &reg, ModUiRenderer::defaultLocale());
+  }
+
+std::string keyText(const Item& it) {
+  return std::string(KeyCodec::keysStr(Settings::getS(it.node.onChange, it.node.onChgAction)));
+  }
+
+int choiceCount(const Item& item) {
+  const std::string& choiceSrc = !item.choiceOverride.empty()
+      ? item.choiceOverride
+      : (!item.node.choiceText.empty() ? item.node.choiceText : item.node.text);
+  const int cnt = int(strEnumSize(localized(choiceSrc)));
+  if(cnt == 0 && !item.node.options.empty())
+    return int(item.node.options.size());
   return cnt;
   }
 

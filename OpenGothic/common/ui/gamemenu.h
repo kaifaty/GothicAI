@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ui/frontmenu.h"
 #include "ui/systemscreens.h"
 #include "utils/keycodec.h"
 
@@ -24,6 +25,8 @@ class GameMenu : public Tempest::Widget {
 
     void onKeyboard(KeyCodec::Action k);
     void onMouseDown(Tempest::MouseEvent& e);
+    bool onMouseDrag(const Tempest::Point& pos);
+    void onMouseUp();
     void onTick();
     void processMusicTheme();
 
@@ -38,6 +41,7 @@ class GameMenu : public Tempest::Widget {
     static BenchDiary benchDiary;
 
   protected:
+    void mouseMoveEvent(Tempest::MouseEvent& event) override;
     void paintEvent (Tempest::PaintEvent& event) override;
     void resizeEvent(Tempest::SizeEvent&  event) override;
 
@@ -50,6 +54,11 @@ class GameMenu : public Tempest::Widget {
     Tempest::Timer         timer;
     KeyCodec::Action       kClose = KeyCodec::Escape;
     SystemScreens::State   state;
+    FrontMenu              front;            // the look out of a game
+    FrontMenu::Hit         dragged;          // the bar whose knob the mouse holds
+
+    void                      place();
+    void                      select(size_t item);
 
     void                      addChronicleItems();
     static bool               isChronicle(const SystemScreens::Item& it);

@@ -195,7 +195,7 @@ struct WorldSoundContract final {
   static const Tempest::Vec3& cachedEffPos(const WorldSound& ws) noexcept { return ws.cachedEffPos; }
   static const Tempest::Vec3& plPos(const WorldSound& ws) noexcept { return ws.plPos; }
   static bool worldEffDirty(const WorldSound& ws) noexcept { return ws.worldEffDirty; }
-  static bool worldSoundsDirty(const WorldSound& ws) noexcept { return ws.worldSoundsDirty; }
+  static bool worldSoundsDirty(const WorldSound& ws) noexcept { return ws.worldSoundsRead!=Settings::revision(); }
   static bool worldSoundsEnabled(const WorldSound& ws) noexcept { return ws.worldSoundsEnabled; }
 
   static size_t lastTickFreeSlotVisited(const WorldSound& ws) noexcept { return ws.lastTickFreeSlotVisited; }
@@ -247,9 +247,9 @@ struct WorldSoundContract final {
     ws.plPos = cx.pos;
     GameHost::inst().updateListenerPos(ws.game, cx);
 
-    if(ws.worldSoundsDirty) {
+    if(const auto revision = Settings::revision(); ws.worldSoundsRead!=revision) {
       ws.worldSoundsEnabled = Settings::getI("SOUND", "worldSounds") != 0;
-      ws.worldSoundsDirty   = false;
+      ws.worldSoundsRead    = revision;
       }
 
     ws.tickSlot(ws.effect);
@@ -1114,7 +1114,7 @@ void testScopedAllocations(Gothic& gothic) {
 
   // 2d. Steady-state WorldSound::tick(*hero) when idle -> 0 heap allocations.
   {
-    // Warm nextSoundUpdate / worldEffDirty / worldSoundsDirty.
+    // Warm nextSoundUpdate / worldEffDirty / worldSoundsRead.
     session->tick(16);
     CHECK(WorldSoundContract::freeSlot(*wsound).empty());
     CHECK(WorldSoundContract::effect(*wsound).empty());
@@ -1455,7 +1455,7 @@ void testSaveLoadAndTeardown(Gothic& gothic) {
     CHECK(!saveBytes.empty());
   }
 
-  // After session destruction, Settings::onSettingsChanged must remain safe (no dangling WorldSound*).
+  // After session destruction a settings change must remain safe (WorldSound compares Settings::revision(), no listener).
   Settings::setI("SOUND", "worldSounds", 0);
   Settings::setI("SOUND", "worldSounds", 1);
 
@@ -1495,7 +1495,7 @@ void testSaveLoadAndTeardown(Gothic& gothic) {
     CHECK(WorldSoundContract::activeWorldEff(*rws).empty());
   }
 
-  // Verify second session teardown also unbinds Settings::onSettingsChanged cleanly.
+  // Verify a settings change stays safe after the second session teardown too.
   Settings::setI("SOUND", "worldSounds", 0);
   Settings::setI("SOUND", "worldSounds", 1);
   }

@@ -35,10 +35,12 @@ void Gothic::emitPrint(std::string_view text) {
   }
 
 bool Gothic::takePerception(Npc& npc, Npc& player, Npc* victim, PercType type, const HeroDeed* deed) {
-  return interceptPerception && interceptPerception(npc,player,victim,type,deed);
+  return interceptPerception && !isMenuBackdrop() && interceptPerception(npc,player,victim,type,deed);
   }
 
 bool Gothic::setMusic(std::string_view name, uint8_t tags) {
+  if(isMenuBackdrop())
+    return true; // the menu's own theme plays on
   if(auto* theme = musicDef()[name]) {
     GameMusic::inst().setMusic(*theme,GameMusic::Tags(tags));
     return true;
@@ -64,6 +66,10 @@ uint64_t Gothic::sessionTickCount(GameSession& session) const {
 
 const uint64_t* Gothic::sessionTickCountPtr(GameSession& session) const {
   return session.tickCountPtr();
+  }
+
+bool Gothic::isScenery(const GameSession& session) const {
+  return session.isScenery();
   }
 
 gtime Gothic::sessionTime(GameSession& session) const {

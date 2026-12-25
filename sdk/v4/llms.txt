@@ -275,6 +275,25 @@ And to restyle and customize the rendered system HUD (`gothic:hud`, or `<game_id
 }
 ```
 For standalone `kind: "game"` packs, the rendered engine HUD is also addressed as `"gothic:hud"` (patch it via `patches/*.json` as above); for extra mod-owned HUD widgets at runtime, use `tx:set_hud(hud_spec)` from Luau.
+A menu screen shown out of a game can name a layout and a living world behind it (`docs/menu-world.md`). Without these fields it keeps its `back_tex` and theme:
+```json
+{
+  "id": "crimson_dawn:main_menu",
+  "title": "Crimson Dawn",
+  "layout_outgame": "column",
+  "back_world": "crimson.zen",
+  "back_scenes": [
+    {
+      "id": "gate-sunset", "at": [1200, 340, -560], "look": 205, "hour": 21.5,
+      "character": "crimson_dawn:hero",
+      "pose": { "enter": "T_STAND_2_HGUARD", "hold": "S_HGUARD" },
+      "camera": { "back": 235, "side": 102, "up": 40, "pitch": -1 }
+    }
+  ]
+}
+```
+`layout_outgame` is `"column"` (title and rows on the left), `"window"` (options, saves, questions) or `""` (the theme). `at` is in centimetres, `look` in degrees from +Z to +X, `hour` stands still. `character`, `pose` and `camera` are optional. One scene comes up at random. The world runs no scripts and sends no events. A layout has colours and a font of its own and no pictures, so a patch of `theme_id`, of the theme, of `back_tex` or of the `texture` of a node clears `layout_outgame`; set the layout after it to keep both. A screen with a text or a value the layout has no place for is painted in its theme.
+
 And for localized strings (`data/strings.json`, `sdk/v4/schemas/data/strings.schema.json`):
 ```json
 {

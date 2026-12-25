@@ -28,6 +28,7 @@ class MenuRoot : public Tempest::Widget {
 
     void showVersion(bool s);
     bool hasVersionLine() const;
+    void redraw();
 
     void mouseWheelEvent(Tempest::MouseEvent& event) override;
     void keyRepeatEvent (Tempest::KeyEvent&   event) override;
@@ -37,6 +38,7 @@ class MenuRoot : public Tempest::Widget {
     void resizeEvent    (Tempest::SizeEvent&  event) override;
     void mouseDownEvent (Tempest::MouseEvent& event) override;
     void mouseUpEvent   (Tempest::MouseEvent& event) override;
+    void mouseDragEvent (Tempest::MouseEvent& event) override;
 
   private:
     friend class GameMenu;

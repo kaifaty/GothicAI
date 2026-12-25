@@ -4,6 +4,7 @@
 #include <Tempest/Sound>
 #include <Tempest/SoundDevice>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -33,6 +34,14 @@ class GameSession final {
     GameSession(const GameSession&)=delete;
     GameSession(std::string file);
     GameSession(std::string file, std::unique_ptr<GameRules> customRules);
+    // A world to look at, not a game: no scripts of mods and no events for them, no start triggers, story, society,
+    // inhabitants or sound. The clock stands at `time`. `arrange` places the character and the camera.
+    struct Scenery final {
+      gtime                             time;
+      std::string                       character; // empty: nobody
+      std::function<void(GameSession&)> arrange;
+      };
+    GameSession(std::string file, const Scenery& scenery);
     GameSession(Serialize&  fin);
     GameSession(Serialize&  fin, std::unique_ptr<GameRules> customRules);
     ~GameSession();
@@ -66,6 +75,7 @@ class GameSession final {
     bool                                   reloadModData(std::string& report);
 
     Camera&      camera()       { return     *cam; }
+    bool         isScenery() const { return scenery; }
 
     auto         loadSound(const Tempest::Sound& raw) -> Tempest::SoundEffect;
     auto         loadSound(const SoundFx&        fx, bool& looped)  -> Tempest::SoundEffect;
@@ -78,6 +88,8 @@ class GameSession final {
     gtime        time() const { return  wrldTime; }
     void         setTime(gtime t);
     bool         tick(uint64_t dt);
+    // the same step for a scenery: physics, animation, effects; no rules and no mods
+    bool         tickScenery(uint64_t dt);
     uint64_t     tickCount() const { return ticks; }
     const uint64_t* tickCountPtr() const { return &ticks; }
 
@@ -99,6 +111,9 @@ class GameSession final {
     bool         isInDialog() const;
 
   private:
+    GameSession(std::string file, std::unique_ptr<GameRules> customRules, const Scenery* scene);
+    bool preparePhysicsStep(uint64_t dt, uint64_t& installed);
+
     struct ChWorld {
       std::string zen, wp;
       };
@@ -117,6 +132,7 @@ class GameSession final {
     auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint) -> std::unique_ptr<GameSession>;
     auto         findStorage(std::string_view name) -> const WorldStateStorage&;
 
+    const bool                            scenery = false;
     std::unique_ptr<Tempest::SoundDevice> sound;
 
     std::unique_ptr<Camera>        cam;

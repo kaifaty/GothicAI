@@ -95,12 +95,34 @@ struct UiThemeDef final {
   std::string ownerMod;
   };
 
+// Where the camera of a scene stands: behind the character by the side he turns his back to, so he is right of the middle.
+struct UiSceneCamera final {
+  float back  = 235; // cm from him
+  float side  = 102;
+  float up    = 40;  // over the middle of his body
+  float pitch = -1;  // degrees, + looks up
+  };
+
+// A place of the world `UiScreenDef::backWorld`, shown behind the screen out of a game
+struct UiSceneDef final {
+  std::string          id;
+  std::array<float,3>  at{};       // cm; a character drops to the ground under it
+  float                look = 0;   // what is behind the character: degrees from +Z to +X
+  float                hour = 12;  // [0,24), stands still
+  std::string          character;  // archetype; empty: nobody
+  std::string          poseEnter;  // the animation that takes the pose, and the one that holds it
+  std::string          poseHold;
+  UiSceneCamera        camera;
+  };
+
 struct UiScreenDef final {
   std::string                 id;
   std::string                 themeId;
   std::string                 title;
   std::string                 backTex;
   std::string                 backWorld;
+  std::vector<UiSceneDef>     backScenes;    // one of them at random
+  std::string                 layoutOutgame; // "", "column" or "window": ui/frontmenu.h
   std::string                 musicTheme;
   UiRectSpec                  bounds;
   std::vector<UiNode>         root;

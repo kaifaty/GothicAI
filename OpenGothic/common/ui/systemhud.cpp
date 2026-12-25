@@ -1,5 +1,7 @@
 #include "systemhud.h"
 
+#include "gameservices.h"
+
 #include <Tempest/Brush>
 
 #include <algorithm>
@@ -84,7 +86,7 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
     background = Resources::loadTextureUncached("STARTSCREEN.TGA");
     }
 
-  if(world == nullptr && !background.isEmpty()) {
+  if(GameServices::inst().worldView() == nullptr && !background.isEmpty()) {
     p.setBrush(Color(0.0));
     p.drawRect(0, 0, w, h);
 

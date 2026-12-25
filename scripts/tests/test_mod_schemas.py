@@ -238,6 +238,15 @@ def test_ui_schema_engine_core_and_negative() -> None:
     bad_kind = {"ui_screens": [{"id": "m:bad", "root": [{"kind": "hologram_widget"}]}]}
     assert gothic_mod_schemas.validate_with_schema_file(bad_kind, "ui.schema.json", label="bad.json")
 
+    # A menu screen with a world behind it (docs/menu-world.md).
+    scene = {"id": "gate", "at": [1, 2.5, -3], "look": 90, "hour": 21.5, "character": "m:hero",
+             "pose": {"enter": "T_A", "hold": "S_A"}, "camera": {"back": 300}}
+    menu = {"id": "m:menu", "layout_outgame": "column", "back_world": "m.zen", "back_scenes": [scene, {"id": "road", "at": [0, 0, 0]}]}
+    assert gothic_mod_schemas.validate_with_schema_file({"ui_screens": [menu]}, "ui.schema.json", label="menu.json") == []
+    for broken in ({**menu, "layout_outgame": "grid"}, {**menu, "back_scenes": [{**scene, "hour": 24}]},
+                   {**menu, "back_scenes": [{**scene, "at": [0, 0]}]}, {**menu, "back_scenes": [{**scene, "pose": {"enter": "T_A"}}]}):
+        assert gothic_mod_schemas.validate_with_schema_file({"ui_screens": [broken]}, "ui.schema.json", label="menu.json")
+
     bad_opacity = {"ui_themes": [{"id": "m:bad_theme", "opacity": 1.5}]}
     assert gothic_mod_schemas.validate_with_schema_file(bad_opacity, "ui.schema.json", label="bad.json")
 

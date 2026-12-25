@@ -73,9 +73,11 @@
 #include <vector>
 
 World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress)
-  :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
+  :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)),
+   scenery(GameHost::inst().isScenery(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
    wsound(game,*this), wobj(*this) {
   const auto loadStarted = std::chrono::steady_clock::now();
+  const auto& physicsFlags = Settings::physicsFlags(); // one set for the whole load, the options may be open meanwhile
   // Keep the entire fresh roster in collision queries until routine placement
   // has finished. The session clock can already be running on a level change.
   placingNpcs = startup;
@@ -163,7 +165,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         if(!worldCloth.original.polygons.material_indices.empty()) {
           PackedMesh originalCloth(worldCloth.original,PackedMesh::PK_VisualLnd);
           view->setOriginalClothMesh(originalCloth);
-          view->setOriginalClothVisible(!Settings::physicsFlags().cloth);
+          view->setOriginalClothVisible(!physicsFlags.cloth);
           }
         probeViewMs = LoadProbe::msSince(t);
         return view;
@@ -203,7 +205,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     probeT = LoadProbe::now();
     wdynamic = wdynamicFut.get();
     wdynamic->demand().begin(startup ? PhysicsDemand::Phase::Startup : PhysicsDemand::Phase::Restore);
-    wdynamic->setFurniturePartsEnabled(Settings::physicsFlags().furnitureParts);
+    wdynamic->setFurniturePartsEnabled(physicsFlags.furnitureParts);
     if(LoadProbe::enabled()) {
       const auto& collision=wdynamic->staticCollisionLoadStats();
       LoadProbe::mark("physics_static",probePhysicsMs,"wait_ms="+std::to_string(LoadProbe::msSince(probeT))+probeInput+
@@ -213,9 +215,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       }
     probeT = LoadProbe::now();
     wdynamic->cloth().setExposureTest([this](const Tempest::Vec3& point) { return !isIndoor(point); });
-    wdynamic->setPhysicsNoiseEnabled(Settings::physicsFlags().physicsNoise);
-    wdynamic->setDestructionEnabled(Settings::physicsFlags().destruction);
-    wdynamic->setBuoyancyEnabled(Settings::physicsFlags().buoyancy);
+    wdynamic->setPhysicsNoiseEnabled(physicsFlags.physicsNoise);
+    wdynamic->setDestructionEnabled(physicsFlags.destruction);
+    wdynamic->setBuoyancyEnabled(physicsFlags.buoyancy);
     const auto waterDir = Resources::worldOverrideDir(wname);
     auto currents=WaterVelocityField::load(waterDir);
     wdynamic->setWaterVelocityField(currents);
@@ -228,10 +230,10 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       if(wview)
         wview->setStreams(streams);
       }
-    wdynamic->setClothEnabled(Settings::physicsFlags().cloth);
-    wdynamic->setItemWakeEnabled(Settings::physicsFlags().itemWake);
-    wdynamic->setItemDeepestContactEnabled(Settings::physicsFlags().itemDeepestContact);
-    wdynamic->setRagdollBirthGuardEnabled(Settings::physicsFlags().ragdollBirthGuard);
+    wdynamic->setClothEnabled(physicsFlags.cloth);
+    wdynamic->setItemWakeEnabled(physicsFlags.itemWake);
+    wdynamic->setItemDeepestContactEnabled(physicsFlags.itemDeepestContact);
+    wdynamic->setRagdollBirthGuardEnabled(physicsFlags.ragdollBirthGuard);
     wdynamic->setPhysicsNoiseCallback([this](const PhysicsNoise& noise) { emitPhysicsNoise(noise); });
     for(auto& surface:worldCloth.surfaces)
       if(auto visual=ClothVisual::createSurface(*this,surface.mesh,surface.pins,surface.visual,surface.id,surface.stiffness,surface.linearDamping))

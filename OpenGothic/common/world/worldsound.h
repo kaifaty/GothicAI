@@ -128,7 +128,6 @@ class WorldSound final {
     Sound   implAddSound(const SoundFx& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSound(Tempest::SoundEffect&& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSimulationSound(const Tempest::Sound& s, float volume, const Tempest::Vec3& pos, float rangeMax);
-    void    onSettingsChanged() { worldSoundsDirty = true; }
 
     GameSession&                            game;
     World&                                  owner;
@@ -152,7 +151,7 @@ class WorldSound final {
     size_t                                  reactivatedHead = kInvalidIdx;
     Tempest::Vec3                           cachedEffPos = {-1000000,-1000000,-1000000};
     bool                                    worldEffDirty = true;
-    bool                                    worldSoundsDirty = true;
+    uint32_t                                worldSoundsRead = 0; // Settings::revision() read last
     bool                                    worldSoundsEnabled = true;
     size_t                                  lastTickFreeSlotVisited = 0;
     size_t                                  lastTickWorldEffVisited = 0;

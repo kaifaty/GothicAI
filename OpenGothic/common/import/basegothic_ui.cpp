@@ -1,4 +1,5 @@
 #include "import/basegothic_ui.h"
+#include "import/basegothic_menuscenes.h"
 
 #include "game/definitions/menudefinitions.h"
 #include "game/definitions/menurecord.h"
@@ -835,7 +836,7 @@ void writeChapterJson(const fs::path& uiDir) {
   writeJsonFile(uiDir / "chapter.json", doc);
   }
 
-void writeMenusJson(const fs::path& uiDir, const MenuDefinitions::Catalog* catalog) {
+void writeMenusJson(const fs::path& uiDir, const MenuDefinitions::Catalog* catalog, bool russian) {
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& a = doc.GetAllocator();
   Json screens(rapidjson::kArrayType);
@@ -886,6 +887,7 @@ void writeMenusJson(const fs::path& uiDir, const MenuDefinitions::Catalog* catal
       scr.AddMember("root", std::move(root), a);
       scr.AddMember("actions", Json(rapidjson::kArrayType), a);
 
+      addMenuScenes(scr, resolveMenuScreenId(menuName), russian, a);
       screens.PushBack(std::move(scr), a);
       }
     }
@@ -894,7 +896,7 @@ void writeMenusJson(const fs::path& uiDir, const MenuDefinitions::Catalog* catal
   writeJsonFile(uiDir / "menus.json", doc);
   }
 
-std::optional<MenuDefinitions::Catalog> loadMenuCatalog(const fs::path& out) {
+std::optional<MenuDefinitions::Catalog> loadMenuCatalog(const fs::path& out, bool* russian = nullptr) {
   std::vector<std::string> candidateShas;
   if(fs::is_regular_file(out / "programs" / "programs.json")) {
     const auto programs = ProgramData::readIndex(out / "programs");
@@ -918,8 +920,11 @@ std::optional<MenuDefinitions::Catalog> loadMenuCatalog(const fs::path& out) {
     if(sha.empty())
       continue;
     const auto sec = MenuDefinitions::section(out, sha);
-    if(fs::is_regular_file(sec))
+    if(fs::is_regular_file(sec)) {
+      if(russian != nullptr)
+        *russian = NativeBaseCatalog::menuProfile(sha) == &NativeBaseCatalog::russian;
       return MenuDefinitions::read(out, sha);
+      }
     }
   return std::nullopt;
   }
@@ -961,7 +966,8 @@ void exportUi(const fs::path& out) {
   const fs::path uiDir = out / "ui";
   fs::create_directories(uiDir);
 
-  const auto catalog = loadMenuCatalog(out);
+  bool       russian = false;
+  const auto catalog = loadMenuCatalog(out, &russian);
 
   writeThemesJson(uiDir);
   writeHudJson(uiDir);
@@ -969,7 +975,7 @@ void exportUi(const fs::path& out) {
   writeDialogJson(uiDir);
   writeDocumentJson(uiDir);
   writeChapterJson(uiDir);
-  writeMenusJson(uiDir, catalog ? &*catalog : nullptr);
+  writeMenusJson(uiDir, catalog ? &*catalog : nullptr, russian);
 
   const std::vector<std::string> uiFiles = {
     "ui/themes.json",
@@ -1064,7 +1070,7 @@ void verifyUi(const fs::path& base, const MenuDefinitions::Catalog* expectedCata
         };
       require(getStr(sObj, "back_tex") == sanitizeUtf8(menu.back_pic),
               menuName + ": back_tex mismatch");
-      require(getStr(sObj, "back_world") == sanitizeUtf8(menu.back_world),
+      require(getStr(sObj, "back_world") == sanitizeUtf8(menu.back_world) || sObj.HasMember("back_scenes"), // the package's own
               menuName + ": back_world mismatch");
       require(getStr(sObj, "music_theme") == sanitizeUtf8(menu.music_theme),
               menuName + ": music_theme mismatch");

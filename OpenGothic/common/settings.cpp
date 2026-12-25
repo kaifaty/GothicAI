@@ -296,6 +296,7 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   }
 
 bool Settings::has(std::string_view sec) {
+  std::shared_lock<std::shared_mutex> guard(instance->sync);
   if(instance->iniFile->has(sec))
     return true;
   if(instance->baseIniFile->has(sec))
@@ -307,6 +308,7 @@ bool Settings::has(std::string_view sec) {
 bool Settings::has(std::string_view sec, std::string_view name) {
   if(instance==nullptr)
     return false;
+  std::shared_lock<std::shared_mutex> guard(instance->sync);
   return (instance->iniFile!=nullptr     && instance->iniFile->has(sec,name)) ||
          (instance->baseIniFile!=nullptr && instance->baseIniFile->has(sec,name));
   }
@@ -318,6 +320,7 @@ int Settings::getI(std::string_view sec, std::string_view name) {
     const auto* game=GameBaseContent::inst();
     return game!=nullptr ? game->language() : -1;
     }
+  std::shared_lock<std::shared_mutex> guard(instance->sync);
   if(instance->iniFile->has(sec,name))
     return instance->iniFile->getI(sec,name);
   if(instance->baseIniFile->has(sec,name))
@@ -327,33 +330,43 @@ int Settings::getI(std::string_view sec, std::string_view name) {
   return 0;
   }
 
-void Settings::setI(std::string_view sec, std::string_view name, int val) {
+// A world may be loading behind the open menu: the values are read there, the listeners run without the lock.
+template<class T>
+void Settings::setValue(std::string_view sec, std::string_view name, T val) {
+  {
+  std::lock_guard<std::shared_mutex> guard(instance->sync);
   instance->iniFile->set(sec,name,val);
+  }
+  ++instance->changes;
   instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
-std::string_view Settings::getS(std::string_view sec, std::string_view name) {
+void Settings::setI(std::string_view sec, std::string_view name, int val) {
+  setValue(sec,name,val);
+  }
+
+std::string Settings::getS(std::string_view sec, std::string_view name) {
   if(name.empty())
     return "";
+  std::shared_lock<std::shared_mutex> guard(instance->sync);
   if(instance->iniFile->has(sec,name))
-    return instance->iniFile->getS(sec,name);
+    return std::string(instance->iniFile->getS(sec,name));
   if(instance->baseIniFile->has(sec,name))
-    return instance->baseIniFile->getS(sec,name);
+    return std::string(instance->baseIniFile->getS(sec,name));
   if(instance->defaults->has(sec,name))
-    return instance->defaults->getS(sec,name);
+    return std::string(instance->defaults->getS(sec,name));
   return "";
   }
 
 void Settings::setS(std::string_view sec, std::string_view name, std::string_view val) {
-  instance->iniFile->set(sec,name,val);
-  instance->physicsFlagsDirty = true;
-  instance->onSettingsChanged();
+  setValue(sec,name,val);
   }
 
 float Settings::getF(std::string_view sec, std::string_view name) {
   if(name.empty())
     return 0;
+  std::shared_lock<std::shared_mutex> guard(instance->sync);
   if(instance->iniFile->has(sec,name))
     return instance->iniFile->getF(sec,name);
   if(instance->baseIniFile->has(sec,name))
@@ -364,9 +377,7 @@ float Settings::getF(std::string_view sec, std::string_view name) {
   }
 
 void Settings::setF(std::string_view sec, std::string_view name, float val) {
-  instance->iniFile->set(sec,name,val);
-  instance->physicsFlagsDirty = true;
-  instance->onSettingsChanged();
+  setValue(sec,name,val);
   }
 
 float Settings::soundVolume() {
@@ -384,7 +395,7 @@ void Settings::refreshPhysicsFlags() {
   if(!physicsFlagsDirty)
     return;
   physicsFlagsDirty = false;
-  physicsFlagsCache = {
+  const PhysicsFlags next = {
     getI("GAME","ragdoll")!=0,
     getI("GAME","ragdoll_quest_guard")!=0,
     getI("GAME","living_bodies")!=0,
@@ -436,4 +447,6 @@ void Settings::refreshPhysicsFlags() {
     getI("GAME","parkour_skillpacks")!=0,
     getI("GAME","motion_matching")!=0
     };
+  if(next!=physicsFlagsSets.back()) // most settings are not physics
+    physicsFlagsNow.store(&physicsFlagsSets.emplace_back(next),std::memory_order_release);
   }

@@ -122,7 +122,7 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects import/basegothic_rules import/basegothic_routines import/basegothic_story
+               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_menuscenes import/basegothic_ai import/basegothic_effects import/basegothic_rules import/basegothic_routines import/basegothic_story
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
@@ -207,6 +207,19 @@ foreach(extension json png)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/enginefontdata.h" CONTENT
   "constexpr unsigned char engineFontJson[] = {@font_json@};\nconstexpr unsigned char engineFontPng[] = {@font_png@};\n" @ONLY)
+
+# The menu's font, Kurale (common/ui/frontfont.h). Without the file the menu takes a substitute.
+file(GLOB menu_font CONFIGURE_DEPENDS "${engine_font_dir}/Kurale-Regular.ttf")
+set(menu_font_bytes "0")
+set(menu_font_size 0)
+if(menu_font)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${menu_font}")
+  file(SIZE "${menu_font}" menu_font_size)
+  file(READ "${menu_font}" bytes HEX)
+  string(REGEX REPLACE "(..)" "0x\\1,\n" menu_font_bytes "${bytes}")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/menufontdata.h" CONTENT
+  "#pragma once\n#include <cstddef>\nnamespace MenuFontData {\nconstexpr size_t size = @menu_font_size@;\nconstexpr unsigned char ttf[] = {@menu_font_bytes@};\n}\n" @ONLY)
 
 # The census builder digest is generated at build time, without reconfiguring
 # after an implementation edit. Only placedcensuscache.cpp includes the header.
@@ -1729,6 +1742,13 @@ add_custom_target(check-modkit-patches
   DEPENDS gothic-modkit-patches-contract USES_TERMINAL)
 
 # Phase M3 declarative UI, theming & MENU.DAT removal contract.
+# The places behind the main menu (ui/menuscenes.h): the camera, the choice, their description in a package; CPU only.
+add_executable(gothic-menu-scenes-test EXCLUDE_FROM_ALL tests/menu_scenes_test.cpp)
+target_link_libraries(gothic-menu-scenes-test PRIVATE OpenGothic AiBridge)
+if(NOT MSVC)
+  target_compile_options(gothic-menu-scenes-test PRIVATE -Wall -Wconversion -Werror)
+endif()
+
 add_executable(gothic-modkit-ui-contract EXCLUDE_FROM_ALL tests/modkit_ui_contract.cpp)
 target_link_libraries(gothic-modkit-ui-contract PRIVATE OpenGothic AiBridge)
 target_include_directories(gothic-modkit-ui-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1807,6 +1827,7 @@ endif()
 
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/OpenGothic/ptserif)
+install(FILES "${engine_font_dir}/Kurale-OFL.txt" DESTINATION share/licenses/OpenGothic/kurale)
 install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/OpenGothic/unicode)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)
 

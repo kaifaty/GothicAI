@@ -5,11 +5,13 @@
 
 #include <Tempest/File>
 
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -113,6 +115,35 @@ int main() {
     require(Settings::physicsFlags().meleeBeastPoise,"composite flags reenable synchronously");
     Settings::setS("GAME","arrow_physics","0");
     require(changes.count==7 && !Settings::physicsFlags().arrowPhysics,"string setter emits and refreshes physics flags");
+    {
+      // A world loads behind the open menu (ui/menubackdrop.h): its thread reads the flags while the options change them.
+      const auto& kept = Settings::physicsFlags();
+      const bool  was  = kept.cloth;
+      Settings::PhysicsFlags on = kept, off = kept;
+      on.meleePosture  = on.meleeStagger  = on.meleeBeastPoise  = true;
+      off.meleePosture = off.meleeStagger = off.meleeBeastPoise = false;
+      std::atomic<bool> stop{false}, whole{true};
+      std::atomic<size_t> reads{0};
+      std::thread loader([&] {
+        while(!stop.load()) {
+          const auto& now = Settings::physicsFlags();
+          if(!(now==on) && !(now==off))
+            whole.store(false);
+          reads.fetch_add(1);
+          }
+        });
+      const int before = changes.count;
+      for(int i=0; i<2000 || reads.load()<2000; ++i)
+        Settings::setI("GAME","melee_posture",i%2);
+      Settings::setI("GAME","melee_posture",1);
+      stop.store(true);
+      loader.join();
+      require(whole.load(),"a loading thread sees whole sets of physics flags");
+      Settings::setI("GAME","cloth",was ? 0 : 1);
+      require(kept.cloth==was && Settings::physicsFlags().cloth!=was,"a set kept by a loading thread does not change");
+      Settings::setI("GAME","cloth",was ? 1 : 0);
+      changes.count = before;
+    }
     Settings::setF("SOUND","soundVolume",0.25f);
     require(changes.count==8 && Settings::soundVolume()==0.25f,"float setter emits and updates sound volume");
     Settings::setI("SOUND","soundEnabled",0);

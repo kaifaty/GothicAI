@@ -35,6 +35,7 @@ struct ComponentCall;
 struct ComponentUpdate;
 
 struct ModHostConfig final {
+  bool     scripts                = true;               // false: only the data of the packages, no Lua state and no events
   size_t   memoryLimitBytes       = 8u * 1024u * 1024u; // 8 MiB per mod
   uint32_t cpuBudgetUs            = 2000u;              // 2.0 ms per callback
   uint32_t initBudgetUs           = 50000u;             // 50 ms for one-shot init / hot-reload / save migrations

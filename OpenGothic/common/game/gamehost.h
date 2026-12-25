@@ -190,6 +190,7 @@ class GameHost {
     virtual GameRules* sessionRules(GameSession&) { return nullptr; }
     virtual uint64_t sessionTickCount(GameSession&) const { return 0; }
     virtual const uint64_t* sessionTickCountPtr(GameSession&) const { return nullptr; }
+    virtual bool isScenery(const GameSession&) const { return false; } // a world to look at, nobody plays in it
     virtual gtime sessionTime(GameSession&) const { return gtime(); }
     virtual void setSessionTime(GameSession&, gtime) {}
     virtual void changeWorld(GameSession&, std::string_view, std::string_view) {}

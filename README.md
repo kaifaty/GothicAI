@@ -43,6 +43,6 @@ Gothic AI is experimental. Features vary by build, hardware and configured servi
 
 ## License and credits
 
-Gothic AI is an independent fan project released under the [MIT License](LICENSE). [OpenGothic](OpenGothic/LICENSE) and [third-party libraries](OpenGothic/lib/VENDORED.md) retain their own licenses. Gothic II and its assets belong to their respective rights holders.
+Gothic AI is an independent fan project released under the [MIT License](LICENSE). [OpenGothic](OpenGothic/LICENSE) and [third-party libraries](OpenGothic/lib/VENDORED.md) retain their own licenses. The main menu uses the [Kurale](https://github.com/google/fonts/tree/main/ofl/kurale) font by The Kurale Project Authors under the [SIL Open Font License 1.1](assets/engine-core/fonts/Kurale-OFL.txt). Gothic II and its assets belong to their respective rights holders.
 
 Please report security issues [privately](SECURITY.md).

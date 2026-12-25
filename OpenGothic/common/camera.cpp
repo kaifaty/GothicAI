@@ -425,6 +425,16 @@ void Camera::setPosition(const Tempest::Vec3& pos) {
   origin = pos;
   }
 
+void Camera::lookFrom(const Tempest::Vec3& pos, const Tempest::Vec3& dir) {
+  const float yaw   = std::atan2(dir.z,dir.x)*180.f/float(M_PI);
+  const float pitch = std::atan2(dir.y,std::sqrt(dir.x*dir.x+dir.z*dir.z))*180.f/float(M_PI);
+  setPosition(pos);
+  setAngles(PointF(-pitch,yaw));
+  setMarvinMode(M_Free);   // the target moves to the camera's own place
+  setMarvinMode(M_Freeze);
+  markCut();
+  }
+
 void Camera::setDialogDistance(float d) {
   dlgRange = d;
   }

@@ -159,8 +159,6 @@ WorldSound::WorldSound(GameSession &game, World& owner)
     }
   plPos = {-1000000,-1000000,-1000000};
   effect.reserve(256);
-  if(Settings::exists())
-    Settings::inst().onSettingsChanged.bind(this,&WorldSound::onSettingsChanged);
   }
 
 void WorldSound::enableComponentStream() {
@@ -168,10 +166,7 @@ void WorldSound::enableComponentStream() {
     components=std::make_unique<Components>(*this);
   }
 
-WorldSound::~WorldSound() {
-  if(Settings::exists())
-    Settings::inst().onSettingsChanged.ubind(this,&WorldSound::onSettingsChanged);
-  }
+WorldSound::~WorldSound() = default;
 
 void WorldSound::addZone(const WorldEntities::Music& music,const asset::Aabb& bounds) {
   LoadProbe::Vobs::Scope probe("sound");
@@ -339,9 +334,9 @@ void WorldSound::tick(Npc& player) {
 
   GameHost::inst().updateListenerPos(game,cx);
 
-  if(worldSoundsDirty) {
+  if(const auto revision=Settings::revision(); worldSoundsRead!=revision) {
     worldSoundsEnabled = Settings::getI("SOUND","worldSounds")!=0;
-    worldSoundsDirty = false;
+    worldSoundsRead = revision;
     }
   const bool worldSounds = worldSoundsEnabled;
 

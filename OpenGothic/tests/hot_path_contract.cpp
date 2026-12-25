@@ -1,7 +1,8 @@
-// Two rules of the per-NPC code, checked without Gothic II files, GPU or window:
+// Two rules of the per-NPC code and one of the world behind the menu, checked without Gothic II files, GPU or window:
 //  1. What a state means is known by its id (game/aistatetraits.h), for the engine's own tables and for story programs.
 //  2. The NPC tick and the pose update never search by name and never read the environment (utils/hotpath.h).
 //     Both happened in December 2026 and cost half of the tick and half of the pose time on the market of Khorinis.
+//  3. A world that is only looked at has no zones, and nobody in it loses health.
 
 #include "commandline.h"
 #include "game/aistatetraits.h"
@@ -13,6 +14,7 @@
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
 #include "utils/hotpath.h"
+#include "world/collisionzone.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "worldchunks.h"
@@ -359,6 +361,32 @@ void testNpcFrames(GameSession& session, modkit::ModGameRules& rules) {
   CHECK(HotPath::slowCount() == 0);
   }
 
+// The same small world as a game and as the world behind the menu (GameSession::Scenery): there a zone never notices its
+// character and nothing takes its health.
+void testScenery(const Gothic& gothic) {
+  for(const bool scenery : {false, true}) {
+    GameSession::Scenery scene;
+    scene.character = std::string(gothic.defaultPlayer());
+    auto session = scenery ? std::make_unique<GameSession>("meadow.zen", scene)
+                           : std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    World* world = session->world();
+    Npc*   hero  = world != nullptr ? world->player() : nullptr;
+    CHECK(hero != nullptr && world->isScenery() == scenery);
+    if(hero == nullptr)
+      return;
+    int           entered = 0;
+    CollisionZone zone(*world, hero->position(), Tempest::Vec3{500.f, 500.f, 500.f});
+    zone.setCallback([&](Npc&) { ++entered; });
+    for(int i = 0; i < 60; ++i)
+      scenery ? session->tickScenery(16) : session->tick(16);
+    CHECK((entered == 0) == scenery);
+    const int health = hero->attribute(ATR_HITPOINTS);
+    CHECK(health > 1);
+    hero->changeAttribute(ATR_HITPOINTS, -1, false);
+    CHECK(hero->attribute(ATR_HITPOINTS) == (scenery ? health : health - 1));
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -373,6 +401,8 @@ int main() {
     testTraitsById(*rules);
     testGuard(*rules);
     testNpcFrames(*session, *rules);
+    session.reset();
+    testScenery(*app.gothic);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

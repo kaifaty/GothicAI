@@ -192,6 +192,15 @@ bool Gothic::isInGame() const {
   return game!=nullptr;
   }
 
+bool Gothic::isMenuBackdrop() const {
+  return MenuBackdrop::isLoadingThread() || (game==nullptr && backdrop.scene()!=nullptr);
+  }
+
+World* Gothic::viewWorld() const {
+  auto* s = viewSession();
+  return s!=nullptr ? s->world() : nullptr;
+  }
+
 bool Gothic::isInGameAndAlive() const {
   auto pl = Gothic::inst().player();
   if(pl==nullptr || pl->isDead())
@@ -217,10 +226,15 @@ void Gothic::setGame(std::unique_ptr<GameSession> &&w) {
   if(world()) world()->adoptComponentThread();
   }
 
+void Gothic::dropMenuBackdrop() {
+  Resources::waitRecord(); // the frame before may still be recorded
+  backdrop.cancel();
+  }
+
 std::unique_ptr<GameSession> Gothic::clearGame() {
   // called from within a tick too (a world change, the exit to the menu): the frame before may still be recorded
   Resources::waitRecord();
-  if(game!=nullptr)
+  if(isInGame())
     onSessionUnload();
   return std::move(game);
   }
@@ -234,13 +248,13 @@ GameSession* Gothic::gameSession() {
   }
 
 WorldView *Gothic::worldView() const {
-  if(game)
-    return game->view();
+  if(auto* s = viewSession())
+    return s->view();
   return nullptr;
   }
 
 const BloodDecalSource* Gothic::bloodDecalSource() const {
-  return world();
+  return viewWorld();
   }
 
 Npc *Gothic::player() {
@@ -250,22 +264,23 @@ Npc *Gothic::player() {
   }
 
 const CameraTarget* Gothic::cameraTarget() {
-  return player();
+  auto* s = viewSession();
+  return s!=nullptr ? s->player() : nullptr;
   }
 
 Camera* Gothic::camera() {
-  if(game)
-    return &game->camera();
+  if(auto* s = viewSession())
+    return &s->camera();
   return nullptr;
   }
 
 void Gothic::cameraProjection(Tempest::Matrix4x4& proj) {
-  if(auto w = world())
+  if(auto w = viewWorld())
     w->globalFx()->morph(proj);
   }
 
 bool Gothic::cameraShake(Tempest::Vec3& shake) {
-  if(auto w = world()) {
+  if(auto w = viewWorld()) {
     w->globalFx()->shake(shake);
     return true;
     }
@@ -279,7 +294,7 @@ const QuestLog* Gothic::questLog() const {
   }
 
 const modkit::ContentRegistry& Gothic::uiRegistry() const noexcept {
-  if(game != nullptr && game->contentRegistry().uiScreenCount() > 0)
+  if(isInGame() && game->contentRegistry().uiScreenCount() > 0)
     return game->contentRegistry();
   return frontendRegistry;
   }
@@ -439,6 +454,7 @@ bool Gothic::reloadModData(std::string& report) {
     report = "Cannot run mod data reload while loading or saving";
     return false;
     }
+  dropMenuBackdrop();
   if(game != nullptr)
     return game->reloadModData(report);
   refreshModStackDirs(/*includeContentLayers=*/false);
@@ -452,6 +468,7 @@ bool Gothic::reloadModFull(std::string& report) {
     report = "Cannot run full mod reload while loading or saving";
     return false;
     }
+  dropMenuBackdrop();
   onCloseModPanel();
   onClearModHud("");
   if(standaloneGame.has_value()) {
@@ -705,6 +722,8 @@ int Gothic::loadingProgress() const {
   }
 
 void Gothic::setLoadingProgress(int v) {
+  if(MenuBackdrop::isLoadingThread())
+    return MenuBackdrop::checkpoint();
   loadProgress.store(v);
   }
 
@@ -950,14 +969,20 @@ void Gothic::implStartLoadSave(std::string_view banner,
 
   onStartLoading();
   auto g = clearGame().release();
+  auto s = backdrop.hide().release();
   try{
-    auto l = std::thread([this,f,g,one]() noexcept {
+    auto l = std::thread([this,f,g,s,one]() noexcept {
       Workers::setThreadName("Loading thread");
       std::unique_ptr<GameSession> game(g);
+      std::unique_ptr<GameSession> scene(s);
       std::unique_ptr<GameSession> next;
       auto curState = one;
       auto err = (curState==LoadState::Loading) ? LoadState::FailedLoad : LoadState::FailedSave;
       try {
+        // two worlds are never loaded at once: the menu's one goes first, on the screen or half loaded
+        if(scene && scene->world()) scene->world()->adoptComponentThread();
+        scene.reset();
+        backdrop.cancel();
         if(game && game->world()) game->world()->adoptComponentThread();
         next        = f(std::move(game));
         pendingGame = std::move(next);
@@ -1003,6 +1028,7 @@ void Gothic::implStartLoadSave(std::string_view banner,
   }
 
 void Gothic::cancelLoading() {
+  backdrop.cancel();
   if(loadingFlag.load()!=LoadState::Idle){
     loaderTh.join();
     loadingFlag.store(LoadState::Idle);
@@ -1029,8 +1055,14 @@ bool Gothic::tick(uint64_t dt) {
   }
 
 void Gothic::updateAnimation(uint64_t dt) {
-  if(game)
+  if(game) {
     game->updateAnimation(dt);
+    return;
+    }
+  if(auto* s = backdrop.scene()) {
+    s->updateAnimation(dt);
+    s->world()->catchUpAnimation();
+    }
   }
 
 void Gothic::quickSave() {
@@ -1290,6 +1322,8 @@ bool Gothic::hlp_strcmp(std::string_view a, std::string_view b) {
   }
 
 void Gothic::showChapterBanner(std::string_view title, std::string_view subtitle, std::string_view img, std::string_view sound, int time) {
+  if(isMenuBackdrop())
+    return;
   std::string effTitle(title);
   std::string effSubtitle(subtitle);
   std::string effImg(img);
@@ -1383,12 +1417,14 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
   }
 
 bool Gothic::playvideo(std::string_view name) {
-  onVideo(name,false);
+  if(!isMenuBackdrop())
+    onVideo(name,false);
   return true;
   }
 
 bool Gothic::playvideoex(std::string_view name, bool, bool) {
-  onVideo(name,false);
+  if(!isMenuBackdrop())
+    onVideo(name,false);
   return true;
   }
 
@@ -1568,21 +1604,21 @@ const Def::SoundEffect& Gothic::soundEffect(std::string_view name) const {
   }
 
 int64_t Gothic::worldTime() const {
-  const auto* w = world();
+  const auto* w = viewWorld();
   return (w!=nullptr ? w->time() : gtime(8,0)).toInt();
   }
 
 uint64_t Gothic::worldTickCount() const {
-  const auto* w = world();
+  const auto* w = viewWorld();
   return w!=nullptr ? w->tickCount() : uint64_t();
   }
 
 float Gothic::worldRainIntensity() const {
-  const auto* w = world();
+  const auto* w = viewWorld();
   return w!=nullptr ? w->rainIntensity() : 0.f;
   }
 
 DynamicWorld* Gothic::physicsWorld() const {
-  const auto* w = world();
+  const auto* w = viewWorld();
   return w!=nullptr ? w->physic() : nullptr;
   }

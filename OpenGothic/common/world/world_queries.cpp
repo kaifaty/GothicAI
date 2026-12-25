@@ -242,7 +242,8 @@ Interactive* World::findInteractive(const Npc& pl) {
   }
 
 void World::triggerEvent(const TriggerEvent &e) {
-  components().postTrigger(e);
+  if(!isScenery())
+    components().postTrigger(e);
   }
 
 void World::execTriggerEvent(const TriggerEvent& e) {

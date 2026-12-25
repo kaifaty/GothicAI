@@ -2,7 +2,11 @@
 
 #include <Tempest/Signal>
 #include <Tempest/Size>
+#include <atomic>
+#include <deque>
 #include <memory>
+#include <shared_mutex>
+#include <string>
 #include <string_view>
 
 #include "commandline.h"
@@ -73,6 +77,7 @@ class Settings final {
       bool allowsMonsterCharacterVirtual(bool down, bool flying) const {
         return monsterCharacterVirtual && !down && !flying;
         }
+      bool operator==(const PhysicsFlags&) const = default;
       };
 
     struct Options {
@@ -102,8 +107,9 @@ class Settings final {
     void refreshPhysicsFlags();
 
     static const Options& options() { return inst().opts; }
-    // Refreshed by the game on settings changes and before each world tick.
-    static const PhysicsFlags& physicsFlags() { return inst().physicsFlagsCache; }
+    // Refreshed by the game on settings changes and before each world tick. A set never changes once it is published and
+    // lives as long as the settings: a loading thread may keep the reference while the player moves a slider.
+    static const PhysicsFlags& physicsFlags() { return *inst().physicsFlagsNow.load(std::memory_order_acquire); }
     static bool has(std::string_view sec);
     // a key in the user's or the system Gothic.ini, not in the defaults; false before load
     static bool has(std::string_view sec, std::string_view name);
@@ -111,17 +117,25 @@ class Settings final {
     static void setI(std::string_view sec, std::string_view name, int val);
     static float getF(std::string_view sec, std::string_view name);
     static void setF(std::string_view sec, std::string_view name, float val);
-    static std::string_view getS(std::string_view sec, std::string_view name);
+    // a copy: another thread may set the value while the caller uses it
+    static std::string getS(std::string_view sec, std::string_view name);
     static void setS(std::string_view sec, std::string_view name, std::string_view val);
     static float soundVolume();
     static void flush();
 
+    // main thread only; an object made on a loading thread compares revision() instead
     Tempest::Signal<void()> onSettingsChanged;
+    static uint32_t revision() { return instance!=nullptr ? instance->changes.load() : 0; }
 
   private:
     Options opts;
-    PhysicsFlags physicsFlagsCache;
+    std::deque<PhysicsFlags>         physicsFlagsSets{1}; // every published set; written by the main thread
+    std::atomic<const PhysicsFlags*> physicsFlagsNow{&physicsFlagsSets.front()};
     bool physicsFlagsDirty = true;
+    std::shared_mutex     sync;
+    std::atomic<uint32_t> changes{1};
+    template<class T>
+    static void setValue(std::string_view sec, std::string_view name, T val);
     std::unique_ptr<IniFile> defaults;
     std::unique_ptr<IniFile> baseIniFile;
     std::unique_ptr<IniFile> iniFile;

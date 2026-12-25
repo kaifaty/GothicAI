@@ -102,6 +102,7 @@
 #include "game/definitions/effectdefinitiondata.h"
 #include "game/definitions/fightdefinitiondata.h"
 #include "game/definitions/menudefinitions.h"
+#include "import/basegothic_menuscenes.h"
 #include "import/basegothic_ui.h"
 #include "import/basegothic_ai.h"
 #include "game/definitions/musicdefinitiondata.h"
@@ -1328,6 +1329,30 @@ int selfTest() {
   BaseGothicUi::exportUi(uiBase);
   BaseGothicUi::verifyUi(uiBase,&menuCat);
   BaseGothicUi::verifyUi(uiBase,nullptr);
+
+  // The places behind the main menu: the name of one tells its light. The sun of the engine rises at 4:45 and goes
+  // down at 21:33 (graphics/sky/sky.cpp).
+  {
+    rapidjson::Document doc(rapidjson::kObjectType);
+    rapidjson::Value main(rapidjson::kObjectType), options(rapidjson::kObjectType), status(rapidjson::kObjectType);
+    BaseGothicUi::addMenuScenes(main,"gothic:main_menu",true,doc.GetAllocator());
+    BaseGothicUi::addMenuScenes(options,"gothic:menu_options",true,doc.GetAllocator());
+    BaseGothicUi::addMenuScenes(status,"gothic:status",true,doc.GetAllocator());
+    require(std::string_view(main["layout_outgame"].GetString())=="column" && main.HasMember("back_world") &&
+            std::string_view(options["layout_outgame"].GetString())=="window" && !options.HasMember("back_scenes") &&
+            status.ObjectEmpty(),"layouts of the menu screens");
+    std::set<std::string> names;
+    std::map<std::string,int> lights;
+    for(const auto& i:main["back_scenes"].GetArray()) {
+      const std::string id=i["id"].GetString(), light=id.substr(id.rfind('-')+1);
+      const double hour=i["hour"].GetDouble();
+      require(light=="night" ? hour>=22.5 && hour<24 : light=="dawn" ? hour>=5 && hour<=5.5 : light=="sunset" && hour>=21 && hour<21.55,
+              "the hour of a menu place does not fit its name");
+      names.insert(id);
+      ++lights[light];
+      }
+    require(names.size()==10 && lights["night"]==3 && lights["dawn"]==3,"ten places, three nights and three dawns");
+  }
 
   // Verify mod.json has "ui": [...] and menus.json rejects tampered back_tex.
   const auto manifestDoc = DefinitionJson::read(uiBase/"mod.json");
