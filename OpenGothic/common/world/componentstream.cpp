@@ -792,11 +792,20 @@ const ProtoMesh* ComponentStream::acquireModel(std::string_view name,bool requir
     }
   Resources::TextureLoadScope tail(true);
   LoadProbe::Publication::Scope publish(&LoadProbe::Publication::model);
+  // Publishing can substitute a proxy and discard packed levels. Only
+  // headless scenes need an estimate from the pack before it is consumed.
+  const bool gpu=Resources::hasGraphicsDevice();
+  size_t bytes=0;
+  if(!gpu) {
+    const auto& p=*ready->packed;
+    bytes=p.vertices.size()*sizeof(PackedMesh::Vertex)+p.indices.size()*sizeof(uint32_t)+p.indices8.size();
+    }
   auto model=Resources::publishStaticVisual(name,ready->source,*ready->packed);
   if(!model) throw std::runtime_error("cannot publish static model "+std::string(name));
+  if(gpu)
+    for(const auto& part:model->attach)
+      bytes+=part.vbo.byteSize()+part.ibo.byteSize()+part.ibo8.byteSize();
   ++impl->counters.modelsPrepared;
-  const auto& p=*ready->packed;
-  const size_t bytes=p.vertices.size()*sizeof(PackedMesh::Vertex)+p.indices.size()*sizeof(uint32_t)+p.indices8.size();
   auto it=impl->visuals.emplace(std::string(name),Impl::Visual{std::move(model),1,bytes}).first;
   return it->second.model.get();
   }
