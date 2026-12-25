@@ -639,6 +639,7 @@ class ModHost final {
       FlagCrimeReportHook       = 1u << 25,
       FlagCombatDodgeHook       = 1u << 26,
       FlagAiToolCallHook        = 1u << 27,
+      FlagTickListener          = 1u << 28,
       };
 
     EffectsHookIndex                          effectsIndex;

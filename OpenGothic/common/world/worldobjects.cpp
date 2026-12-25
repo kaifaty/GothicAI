@@ -108,6 +108,7 @@ WorldObjects::~WorldObjects() {
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
   deferredSyncOrderProbe = nullptr;
+  clearNpcTrackingSets();
   statusEffects.clear();
   simScheduler.clear();
   eventBus.clear();
@@ -179,6 +180,7 @@ void WorldObjects::load(Serialize &fin) {
   deferredAnimations.clear();
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
+  clearNpcTrackingSets();
   nextNpcOrderSeq = 0;
   npcArr.resize(sz);
   for(size_t i=0; i<sz; ++i) {
@@ -714,17 +716,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.suspendRagdoll();
       npc.simTick().pending = npc.pendingSimTick();
       npc.simTick().idleParked = false;
-      npc.inNpcCellMembers = false;
-      npc.cellDeferred = false;
-      npc.inSocietyPoseDebts = false;
-      if(npc.inNpcCombat) {
-        npcCombat.erase(&npc);
-        npc.inNpcCombat = false;
-        }
-      npc.inNpcBodyCandidates = false;
-      npc.inNpcNearMembers = false;
-      npc.npcCellPtr = nullptr;
-      npc.npcPassCellChange = false;
+      removeNpcFromTrackingSets(npc);
       npc.setAnimationLodTargeted(false);
       std::erase(animLodPinned,&npc);
       noteNpcRagdoll(npc,false);
