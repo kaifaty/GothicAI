@@ -104,6 +104,10 @@ class FootIk final {
     static bool    isDebugLogging();
     static Probe   playerProbe; // filled every frame while probing
 
+    static bool    isValidFor(const Skeleton* sk);
+    static bool    isQuadrupedFor(const Skeleton* sk);
+    static void    probeDefault(const Skeleton* sk, Probe& p, const Input& in);
+
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }
     bool           isQuadruped() const;
@@ -133,6 +137,7 @@ class FootIk final {
     friend struct FootIkDebugLazyContract;
     struct Rig;
     static std::shared_ptr<const Rig> buildRig(const Skeleton* sk);
+    static std::shared_ptr<const Rig> cachedRig(const Skeleton* sk);
     static int setLogLevelForContract(int level);
 
     struct LegState final {

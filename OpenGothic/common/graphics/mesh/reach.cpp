@@ -334,15 +334,42 @@ std::shared_ptr<const Reach::Rig> Reach::buildRig(const Skeleton* sk) {
   return built;
   }
 
-void Reach::setSkeleton(const Skeleton* sk) {
-  *this = Reach();
+std::shared_ptr<const Reach::Rig> Reach::cachedRig(const Skeleton* sk) {
   if(sk == nullptr || sk->tr.size() != sk->nodes.size())
-    return;
-  rig = sk->reachRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
+    return nullptr;
+  return sk->reachRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
     auto built = buildRig(sk);
     outBytes = built ? built->memoryBytes() : 0;
     return built;
     });
+  }
+
+bool Reach::isValidFor(const Skeleton* sk) {
+  return cachedRig(sk) != nullptr;
+  }
+
+Reach::RigMetrics Reach::rigMetricsFor(const Skeleton* sk) {
+  RigMetrics m;
+  const auto r = cachedRig(sk);
+  if(r == nullptr)
+    return m;
+  m.armLength = std::min(r->arms[0].length, r->arms[1].length) + Palm;
+  m.upper[0]  = r->arms[0].upper;
+  m.upper[1]  = r->arms[1].upper;
+  m.foot[0]   = r->feet[0];
+  m.foot[1]   = r->feet[1];
+  return m;
+  }
+
+void Reach::probeDefault(const Skeleton* sk, Probe& p) {
+  Reach def;
+  def.rig = cachedRig(sk);
+  def.probe(p);
+  }
+
+void Reach::setSkeleton(const Skeleton* sk) {
+  *this = Reach();
+  rig = cachedRig(sk);
   }
 
 size_t Reach::upperBone(size_t arm) const {

@@ -1652,6 +1652,9 @@ void testNormalGameplayZeroAlloc() {
       p.setSkeleton(rc.skel);
       pCopyDst.setSkeleton(rc.skel);
       p.setObjectMatrix(makeOffset(120.f, 0.f, -80.f), true);
+      // Warm lazy GroundIkState once outside the counter; this block verifies 0 DebugState allocs in normal gameplay.
+      (void)p.ensureFootIk();
+      (void)pCopyDst.ensureFootIk();
 
       uint64_t allocs = 0, bytes = 0;
       {

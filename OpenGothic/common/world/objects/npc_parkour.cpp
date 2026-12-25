@@ -171,7 +171,7 @@ void Npc::exitParkourToLocomotion(bool blend) {
   objMat.rotateOY(90.f - angle);
   objMat.scale(sz[0], sz[1], sz[2]);
   visual.setObjMatrix(objMat, false);
-  visual.pose().gazeIk().clear();
+  visual.pose().clearGaze();
   visual.pose().stopAllAnim();
   visual.startAnimAndGet("S_RUN", owner.tickCount(), true);
   if(handoff.valid && handoffPhysicsToMotionMatch(handoff, at.y)) {

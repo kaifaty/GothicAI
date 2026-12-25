@@ -416,6 +416,34 @@ std::shared_ptr<const FootIk::Rig> FootIk::buildRig(const Skeleton* sk) {
   return built;
   }
 
+std::shared_ptr<const FootIk::Rig> FootIk::cachedRig(const Skeleton* sk) {
+  if(sk==nullptr)
+    return nullptr;
+  return sk->footIkRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
+    auto built = buildRig(sk);
+    outBytes = built ? built->memoryBytes() : 0;
+    return built;
+    });
+  }
+
+bool FootIk::isValidFor(const Skeleton* sk) {
+  return cachedRig(sk)!=nullptr;
+  }
+
+bool FootIk::isQuadrupedFor(const Skeleton* sk) {
+  const auto r = cachedRig(sk);
+  return r!=nullptr && r->quadruped;
+  }
+
+void FootIk::probeDefault(const Skeleton* sk, Probe& p, const Input& in) {
+  if(!probing)
+    return;
+  FootIk def;
+  def.skeleton = sk;
+  def.rig      = cachedRig(sk);
+  def.probe(p,in);
+  }
+
 void FootIk::setSkeleton(const Skeleton* sk) {
   rig.reset();
   skeleton     = sk;
@@ -432,14 +460,7 @@ void FootIk::setSkeleton(const Skeleton* sk) {
   lastDFloor   = 0;
   weight       = 0;
   debug.reset();
-  if(sk==nullptr)
-    return;
-
-  rig = sk->footIkRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
-    auto built = buildRig(sk);
-    outBytes = built ? built->memoryBytes() : 0;
-    return built;
-    });
+  rig = cachedRig(sk);
   }
 
 bool FootIk::isQuadruped() const {

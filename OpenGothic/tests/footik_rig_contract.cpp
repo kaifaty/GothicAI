@@ -787,9 +787,12 @@ void testFootprintAndAllocationSharing() {
   Pose pHum1, pHum2;
   pHum1.setSkeleton(&skel45);
   pHum2.setSkeleton(&skel45);
-  require(FootIkRigContract::rigPtr(pHum1.footIk()) == FootIkRigContract::rigPtr(fHum1) &&
-          FootIkRigContract::rigPtr(pHum2.footIk()) == FootIkRigContract::rigPtr(fHum1),
-          "Pose::footIk() must share Skeleton's cached FootIk::Rig across instances");
+  require(pHum1.isFootIkValid() && !pHum1.hasGroundIkAllocated() &&
+          pHum2.isFootIkValid() && !pHum2.hasGroundIkAllocated(),
+          "idle Pose must validate FootIk without allocating GroundIkState");
+  require(FootIkRigContract::rigPtr(pHum1.ensureFootIk()) == FootIkRigContract::rigPtr(fHum1) &&
+          FootIkRigContract::rigPtr(pHum2.ensureFootIk()) == FootIkRigContract::rigPtr(fHum1),
+          "activated Pose::footIk() must share Skeleton's cached FootIk::Rig across instances");
 
   // Cold & warm quadruped bind
   FootIk fQuad1, fQuad2;
@@ -982,6 +985,7 @@ void testCopyMoveRebindLifetimeAndSkeletonCache() {
           "Pose copy constructor must share FootIk::Rig pointer");
   Pose pAssign;
   pAssign.setSkeleton(&skel45);
+  (void)pAssign.ensureFootIk();
   uint64_t poseAssignAllocs = 0, poseAssignBytes = 0;
   {
     ScopedAllocCounter counter(poseAssignAllocs, poseAssignBytes);
@@ -989,7 +993,7 @@ void testCopyMoveRebindLifetimeAndSkeletonCache() {
   }
   if(kCanCountAllocs) {
     require(poseAssignAllocs == 0 && poseAssignBytes == 0,
-            "Pose copy assignment with reused BoneSlab must perform 0 total heap allocations (0 FootIk allocs)");
+            "Pose copy assignment with reused BoneSlab and GroundIkState must perform 0 total heap allocations (0 FootIk allocs)");
     }
   require(FootIkRigContract::rigPtr(pAssign.footIk()) == FootIkRigContract::rigPtr(pOrig.footIk()),
           "Pose copy assignment must share FootIk::Rig pointer");

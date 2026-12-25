@@ -143,13 +143,22 @@ class Pose final {
 
     void               setHeadRotation(float dx, float dz);
     Tempest::Vec2      headRotation() const { return {headRotX,headRotY}; }
-    FootIk&            footIk() { return ik; }
-    const FootIk&      footIk() const { return ik; }
+    const FootIk&      footIk() const;
+    bool               isFootIkValid() const;
+    bool               isFootIkQuadruped() const;
+    void               setFootIkCaptureAnkles(bool v);
+    void               probeFootIk(FootIk::Probe& p, const FootIk::Input& in) const;
+    void               debugLogFootIk(std::string_view name, const FootIk::Input& in, bool verbose);
+    const FootIk&      ensureFootIk();
     bool               updateFootIk(const FootIk::Input& in);
-    Gaze&              gazeIk() { return gaze; }
-    const Gaze&        gazeIk() const { return gaze; }
+    const Gaze&        gazeIk() const;
+    bool               isGazeValid() const;
+    void               clearGaze();
+    void               probeGaze(Gaze::Probe& p) const;
     bool               updateGaze(const Gaze::Input& in);
-    Lean&              leanIk() { return lean; }
+    const Lean&        leanIk() const;
+    bool               isLeanValid() const;
+    void               probeLean(Lean::Probe& p) const;
     const Aim&         aimIk() const;
     bool               isAimValid() const;
     void               setAimTrackMetrics(bool v);
@@ -191,11 +200,19 @@ class Pose final {
     const QuiverHand&  quiverHandIk() const;
     bool               isQuiverHandValid() const;
     bool               updateQuiverHand(const QuiverHand::Input& in);
-    bool               hasArcheryIkAllocated() const { return bool(archery); }
-    Flinch&            flinchIk() { return flinch; }
+    bool               hasArcheryIkAllocated() const noexcept { return bool(archery); }
+    bool               hasGroundIkAllocated() const noexcept { return bool(groundIk); }
+    bool               hasReactionIkAllocated() const noexcept { return bool(reactionIk); }
+    const Flinch&      flinchIk() const;
+    bool               isFlinchValid() const;
+    void               flinchHit(const Flinch::Hit& hit, const Tempest::Vec3& forward);
+    void               flinchBump(const Flinch::Bump& hit, const Tempest::Vec3& forward);
+    void               probeFlinch(Flinch::Probe& p) const;
     bool               updateFlinch(const Flinch::Input& in);
-    Reach&             reachIk() { return reach; }
-    const Reach&       reachIk() const { return reach; }
+    const Reach&       reachIk() const;
+    bool               isReachValid() const;
+    Reach::RigMetrics  reachMetrics() const;
+    void               probeReach(Reach::Probe& p) const;
     bool               updateReach(const Reach::Input& in);
     // A body pressed into an obstacle stands (reports/physics/2026-11-15-reach-wall): the pose shown goes over to
     // `stand` by `weight`, the animation under it plays on and asks its move. nullptr or 0: the animation alone
@@ -381,6 +398,7 @@ class Pose final {
     bool                            useXsomaSidecars=false;
     bool                            trackAimMetrics=true;
     bool                            trackBowDrawMetrics=true;
+    bool                            captureFootIkAnkles=true;
     std::vector<Layer>              lay;
     const Animation::Sequence*      rotation=nullptr;
     int32_t                         itemUseSt     = 0;
@@ -445,14 +463,50 @@ class Pose final {
 
     AnimBlend& ensureBlend();
 
-    FootIk                          ik;
-    Gaze                            gaze;
-    Lean                            lean;
     BlendPtr                        blend;
-    Flinch                          flinch;
-    Reach                           reach;
     const Animation::Sequence*      haltSeq = nullptr;
     float                           haltK   = 0;
+
+    struct GroundIkState;
+    struct GroundIkPtr final {
+      std::unique_ptr<GroundIkState> ptr;
+
+      GroundIkPtr() = default;
+      ~GroundIkPtr();
+      GroundIkPtr(const GroundIkPtr& other);
+      GroundIkPtr& operator=(const GroundIkPtr& other);
+      GroundIkPtr(GroundIkPtr&& other) noexcept;
+      GroundIkPtr& operator=(GroundIkPtr&& other) noexcept;
+
+      explicit operator bool() const noexcept { return ptr!=nullptr; }
+      GroundIkState* get() const noexcept { return ptr.get(); }
+      GroundIkState* operator->() const noexcept { return ptr.get(); }
+      GroundIkState& operator*() const noexcept { return *ptr; }
+      void reset() noexcept;
+      GroundIkState& ensure();
+      };
+
+    struct ReactionIkState;
+    struct ReactionIkPtr final {
+      std::unique_ptr<ReactionIkState> ptr;
+
+      ReactionIkPtr() = default;
+      ~ReactionIkPtr();
+      ReactionIkPtr(const ReactionIkPtr& other);
+      ReactionIkPtr& operator=(const ReactionIkPtr& other);
+      ReactionIkPtr(ReactionIkPtr&& other) noexcept;
+      ReactionIkPtr& operator=(ReactionIkPtr&& other) noexcept;
+
+      explicit operator bool() const noexcept { return ptr!=nullptr; }
+      ReactionIkState* get() const noexcept { return ptr.get(); }
+      ReactionIkState* operator->() const noexcept { return ptr.get(); }
+      ReactionIkState& operator*() const noexcept { return *ptr; }
+      void reset() noexcept;
+      ReactionIkState& ensure();
+      };
+
+    GroundIkState&   ensureGroundIk();
+    ReactionIkState& ensureReactionIk();
 
     struct ArcheryIkState;
     struct ArcheryIkPtr final {
@@ -524,6 +578,8 @@ class Pose final {
       void allocate(size_t cap);
       };
 
+    GroundIkPtr                     groundIk;
+    ReactionIkPtr                   reactionIk;
     ArcheryIkPtr                    archery;
     RagdollPtr                      ragdoll;
 

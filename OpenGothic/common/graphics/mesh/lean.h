@@ -40,6 +40,9 @@ class Lean final {
     static bool    isEnabled();
     static void    setEnabled(bool e);
 
+    static bool    isValidFor(const Skeleton* sk);
+    static void    probeDefault(const Skeleton* sk, Probe& p);
+
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }
     bool           isActive() const { return rig != nullptr && (moving || roll!=0.f || pitch!=0.f || speed!=0.f || turn!=0.f || slope!=0.f); }
@@ -62,6 +65,7 @@ class Lean final {
     friend struct SmallRigsContract;
     struct Rig;
     static std::shared_ptr<const Rig> buildRig(const Skeleton* sk);
+    static std::shared_ptr<const Rig> cachedRig(const Skeleton* sk);
 
     std::shared_ptr<const Rig> rig;
 

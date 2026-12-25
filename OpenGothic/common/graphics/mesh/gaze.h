@@ -78,6 +78,9 @@ class Gaze final {
     static bool    holdsGestureHead();
     static void    setGestureHead(bool e);
 
+    static bool    isValidFor(const Skeleton* sk);
+    static void    probeDefault(const Skeleton* sk, Probe& p);
+
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }
     bool           isActive() const { return rig != nullptr && weight>0.f; }
@@ -99,6 +102,7 @@ class Gaze final {
     friend struct SmallRigsContract;
     struct Rig;
     static std::shared_ptr<const Rig> buildRig(const Skeleton* sk);
+    static std::shared_ptr<const Rig> cachedRig(const Skeleton* sk);
 
     static bool                enabledFlag;
     std::shared_ptr<const Rig> rig;

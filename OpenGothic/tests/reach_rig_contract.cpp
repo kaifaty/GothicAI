@@ -361,10 +361,25 @@ void testFootprintAndSharing() {
   Pose p1, p2;
   p1.setSkeleton(&skel45);
   p2.setSkeleton(&skel45);
+  require(p1.isReachValid() && !p1.hasReactionIkAllocated(),
+          "idle Pose must validate Reach without allocating ReactionIkState");
+  require(p2.isReachValid() && !p2.hasReactionIkAllocated(),
+          "second idle Pose must keep ReactionIkState unallocated");
+  Reach::Input actIn{};
+  actIn.dt        = 32;
+  actIn.active    = true;
+  actIn.toward    = {0.f, 0.f, 1.f};
+  actIn.facing    = {0.f, 0.f, 1.f};
+  actIn.free      = {true, true};
+  actIn.target[0] = {true, true, {-22.f, 130.f, 35.f}, {0.f, 0.f, -1.f}};
+  actIn.target[1] = {true, true, { 22.f, 130.f, 35.f}, {0.f, 0.f, -1.f}};
+  require(p1.updateReach(actIn) && p2.updateReach(actIn) &&
+          p1.hasReactionIkAllocated() && p2.hasReactionIkAllocated(),
+          "active Pose::updateReach must allocate ReactionIkState");
   require(ReachRigContract::rigPtr(p1.reachIk()) == ReachRigContract::rigPtr(r1),
-          "Pose::reachIk() must share the Skeleton's cached Reach::Rig");
+          "active Pose::reachIk() must share the Skeleton's cached Reach::Rig");
   require(ReachRigContract::rigPtr(p2.reachIk()) == ReachRigContract::rigPtr(r1),
-          "multiple Pose instances must share the exact same Reach::Rig");
+          "multiple active Pose instances must share the exact same Reach::Rig");
   require(skel45.reachRigCache().cachedBytes() == rigBytes45,
           "repeated binds must not grow cached Rig memory");
 
