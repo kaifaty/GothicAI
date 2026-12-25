@@ -557,6 +557,9 @@ PY
   if [[ "${BENCH_HEADLESS:-0}" != 1 ]]; then
     command -v ffmpeg >/dev/null || { echo 'Missing tool: ffmpeg' >&2; return 1; }
     if [[ "${RYZEN_BENCH_OFFSCREEN:-0}" == 1 ]]; then
+      if [[ "$DEV_UBUNTU" == 1 ]]; then
+        export TEMPEST_WINDOW_SIZE=640x480 TEMPEST_OFFSCREEN_FPS=5
+      fi
       offscreen_session
     else
       # The window was asked for: draw into it even with TEMPEST_OFFSCREEN from the Mac.
@@ -702,10 +705,18 @@ if [[ "$ACTION" == bench ]]; then
     *) echo 'BENCH_HEADLESS must be 0 or 1' >&2; exit 2 ;;
   esac
   if [[ "$DEV_UBUNTU" == 1 ]]; then
-    [[ "$BENCH_HEADLESS" == 1 ]] || { echo "Ryzen: окна на $RYZEN_HOST нет" >&2; exit 2; }
+    if [[ "$BENCH_HEADLESS" == 0 ]]; then
+      if [[ "${TEMPEST_OFFSCREEN:-0}" != 1 || "${RYZEN_BENCH_WINDOW:-0}" == 1 ||
+            "${KEEP:-0}" == 1 || "${OPENGOTHIC_BENCH_VISIBLE:-0}" == 1 ||
+            "${OPENGOTHIC_FPS_LOG:-0}" == 1 || "${RYZEN_BENCH_CLASS:-batch}" != batch ||
+            "${TEMPEST_WINDOW_SIZE:-640x480}" != 640x480 || "${TEMPEST_OFFSCREEN_FPS:-5}" != 5 ]]; then
+        echo 'dev-ubuntu requires an offscreen batch at 640x480 and 5 FPS without display or timing flags' >&2
+        exit 2
+      fi
+    fi
     [[ -z "${RYZEN_BENCH_ARCHIVE:-}" ]] || { echo "Ryzen: RYZEN_BENCH_ARCHIVE is not supported on $RYZEN_HOST (no shared store)" >&2; exit 2; }
   fi
-  if [[ "$BENCH_HEADLESS" == 1 ]]; then
+  if [[ "$BENCH_HEADLESS" == 1 || "$DEV_UBUNTU" == 1 ]]; then
     [[ "${KEEP:-0}" != 1 ]] || { echo 'bench: KEEP=1 is incompatible with headless lockstep' >&2; exit 2; }
     BENCH_CLASS="${RYZEN_BENCH_CLASS:-batch}"
   else
@@ -1564,6 +1575,9 @@ game_queue_args() {
   if [[ "$ACTION" == bench ]]; then
     if [[ "${BENCH_HEADLESS:-0}" == 1 ]]; then
       GQ_ARGS=(--class "${BENCH_CLASS:-batch}" --threads 4 --mem "${BENCH_MEM:-6G}" --max "${RYZEN_MAX:-30m}" --wait-max "$LOCK_WAIT")
+    elif [[ "$DEV_UBUNTU" == 1 ]]; then
+      GQ_ARGS=(--class batch --threads 3 --mem 5G --gpu-mem 2G --max "${RYZEN_MAX:-30m}" --wait-max "$LOCK_WAIT")
+      GAME_ENV=(RYZEN_BENCH_OFFSCREEN=1)
     elif ! bench_window; then
       # Offscreen: the same game without --display, so no window slot to wait for.
       # Peak ~0.7 GB of video memory per offscreen game (2026-11-09), ~1 GB with ray tracing on by the device rule
@@ -1644,7 +1658,12 @@ rsync -a --checksum --no-times --delete \
   --exclude=/tts-samples/ --exclude=/site/_build/ \
   "$ROOT/" "$RYZEN_HOST:$REMOTE/source/"
 if [[ -n "${RYZEN_RUNNER:-}" ]]; then
-  rsync -ac "$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh" "$RYZEN_HOST:$REMOTE/source/scripts/"
+  runner_files=("$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh")
+  # Historical checkouts may lack the GPU guard. Ship both halves together.
+  if [[ "$DEV_UBUNTU" == 1 && "$ACTION" == bench && "${BENCH_HEADLESS:-0}" == 0 ]]; then
+    runner_files+=("$RYZEN_RUNNER/bench.sh" "$RYZEN_RUNNER/ryzen_game.py")
+  fi
+  rsync -ac "${runner_files[@]}" "$RYZEN_HOST:$REMOTE/source/scripts/"
 fi
 
 if [[ "$ACTION" == pytest ]]; then

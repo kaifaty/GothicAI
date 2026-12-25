@@ -339,6 +339,20 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
             '--max', '9m', '--wait-max', '23', '--name', 'bench smoke',
         ])
 
+    def test_dev_ubuntu_offscreen_uses_two_batch_slots(self):
+        opts = {'TEMPEST_OFFSCREEN': '1'}
+        result, requests = self.run_game('bench', host='dev-ubuntu', window=opts, prepare=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.queue_options(requests[0]), [
+            '--host', 'dev-ubuntu', 'run', '--class', 'batch', '--threads', '3', '--mem', '5G',
+            '--gpu-mem', '2G', '--max', '9m', '--wait-max', '23', '--name', 'bench smoke'])
+        self.assertIn('RYZEN_BENCH_OFFSCREEN=1', requests[0])
+        for conflict in ({'RYZEN_BENCH_CLASS': 'quiet'}, {'RYZEN_BENCH_WINDOW': '1'},
+                         {'TEMPEST_OFFSCREEN_FPS': '0'}):
+            result, requests = self.run_game('bench', host='dev-ubuntu', window=opts | conflict)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(requests, [])
+
     def test_build_failure_returns_its_status_without_game_submission(self):
         result, requests = self.run_game(build_exit=42)
         self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
@@ -2512,6 +2526,7 @@ out = Path(sys.argv[3])
         scripts = self.root / 'scripts'
         scripts.mkdir()
         shutil.copyfile(BENCH_SCRIPT, scripts / 'bench.sh')
+        shutil.copyfile(GAME_HELPER, scripts / "ryzen_game.py")
         (scripts / 'base-ensure.sh').write_text('exit 0\n')
         (scripts / 'bench_report.py').write_text(
             'from pathlib import Path\nimport sys\n'
@@ -2847,6 +2862,22 @@ os.execvp('bash', ['bash', '-c', sys.argv[-1]])
         (self.root / 'finish').touch()
         stdout, stderr = process.communicate(timeout=5)
         self.assertEqual(process.returncode, 0, stdout + stderr)
+
+    def test_dev_ubuntu_yields_to_model_during_game(self):
+        for name, body in [('uname', 'echo Linux'), ('nvidia-smi', """
+if [ "$1" != pmon ]; then echo 6200; exit; fi
+echo '0 10 C+G 45 12 0 0 0 0 Gothic2Notr'
+if [ -e "$TEST_ROOT/game.pid" ]; then echo '0 20 C 2 0 0 0 0 0 model'
+else echo '0 20 C - - - - - - model'; fi
+""")]:
+            tool = self.binaries / name
+            tool.write_text('#!/bin/sh\n' + body)
+            tool.chmod(0o755)
+        process, out = self.bench_game('stall', RYZEN_HOST='dev-ubuntu', TEMPEST_OFFSCREEN='1')
+        stdout, stderr = process.communicate(timeout=8)
+        self.assertEqual(process.returncode, 75, stdout + stderr)
+        self.assertIn('yielding GPU: GPU busy with model', stderr)
+        self.assertFalse((out / 'report-built').exists())
 
     def test_bench_timeout_without_done_fails(self):
         process, out = self.bench_game('timeout', TIMEOUT='2')
