@@ -289,12 +289,10 @@ bool MdlVisual::updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedTo
     return false;
     }
   if(!pose.hasGroundIkAllocated() &&
-     ((!FootIk::isEnabled() && !FootIk::isProbing() && !FootIk::isDebugLogging()) ||
-      (alignedToGround && !FootIk::isProbing()) ||
+     !FootIk::isProbing() && !FootIk::isDebugLogging() &&
+     (!FootIk::isEnabled() || alignedToGround ||
       npc.isDead() || npc.isUnconscious() || npc.interactive()!=nullptr ||
       !world.isInPfxRange(Vec3(pos.at(3,0),pos.at(3,1),pos.at(3,2))))) {
-    if(npc.isPlayer())
-      pose.probeFootIk(FootIk::playerProbe,FootIk::Input());
     return false;
     }
 
@@ -385,15 +383,17 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
                   bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX);
     }
   const bool changed = xpActive ? xp->updateGaze(in) : pose.updateGaze(in);
+  if(!xpActive && !pose.hasReactionIkAllocated() && (npc.isPlayer() || &npc==Gaze::probeNpc))
+    pose.flushSkeleton();
   if(npc.isPlayer()) {
     if(xpActive)
       xp->gazeIk().probe(Gaze::playerProbe); else
-      pose.probeGaze(Gaze::playerProbe);
+      pose.probeGaze(Gaze::playerProbe,in.forward);
     }
   if(&npc==Gaze::probeNpc) {
     if(xpActive)
       xp->gazeIk().probe(Gaze::subjectProbe); else
-      pose.probeGaze(Gaze::subjectProbe);
+      pose.probeGaze(Gaze::subjectProbe,in.forward);
     }
   if(changed)
     pushBodyPose();

@@ -624,8 +624,13 @@ Pose::Pose(const Pose& source, OriginReplayTag)
    trackBowDrawMetrics(source.trackBowDrawMetrics), captureFootIkAnkles(source.captureFootIkAnkles),
    trY(source.trY), flag(source.flag),
    lastUpdate(source.lastUpdate), headRotX(source.headRotX), headRotY(source.headRotY),
-   rootShift(source.rootShift), groundIk(source.groundIk), reactionIk(source.reactionIk),
+   rootShift(source.rootShift), groundIk(source.groundIk),
    archery(source.archery), numBones(source.numBones), pos(source.pos) {
+  if(source.reactionIk && (!source.reactionIk->gaze.isIdle() || source.reactionIk->flinch.isActive())) {
+    auto& dst = reactionIk.ensure();
+    dst.gaze   = source.reactionIk->gaze;
+    dst.flinch = source.reactionIk->flinch;
+    }
   bones.copyOriginReplayFrom(source.bones);
   }
 
@@ -641,7 +646,14 @@ void Pose::copyOriginReplayFrom(const Pose& source) {
   headRotY            = source.headRotY;
   rootShift           = source.rootShift;
   groundIk            = source.groundIk;
-  reactionIk          = source.reactionIk;
+  if(source.reactionIk && (!source.reactionIk->gaze.isIdle() || source.reactionIk->flinch.isActive())) {
+    auto& dst = reactionIk.ensure();
+    dst.gaze   = source.reactionIk->gaze;
+    dst.flinch = source.reactionIk->flinch;
+    dst.reach  = Reach();
+    } else {
+    reactionIk.reset();
+    }
   archery             = source.archery;
   numBones            = source.numBones;
   pos                 = source.pos;
@@ -1480,7 +1492,7 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
     const Vec3 aimPelvisOff = a.aim.pelvisOffset();
     if(groundIk && groundIk->ik.isValid())
       groundIk->ik.apply(bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
-    else if((aimPelvisOff.x!=0.f || aimPelvisOff.y!=0.f || aimPelvisOff.z!=0.f) && isFootIkValid())
+    else if(IkMath::length(aimPelvisOff)>0.f && isFootIkValid())
       ensureGroundIk().ik.apply(bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
     if(a.walk.needsApply())
       a.walk.captureFeet(bones.tr,numBones);
@@ -2567,8 +2579,8 @@ Pose::GroundIkState& Pose::ensureGroundIk() {
     state.ik.setCaptureAnkles(captureFootIkAnkles);
     state.ik.setSkeleton(skeleton);
     state.lean.setSkeleton(skeleton);
-    if(captureFootIkAnkles && state.ik.isValid() && !skeletonDirty && bones.count>=numBones && numBones>0)
-      state.ik.capture(bones.tr, numBones);
+    if(state.ik.isValid() && !skeletonDirty && bones.count>=numBones && numBones>0)
+      state.ik.apply(bones.tr, numBones, pos.at(3,1), Vec3(), nullptr);
     return state;
     }
   return *groundIk;
@@ -2659,7 +2671,15 @@ void Pose::clearGaze() {
 void Pose::probeGaze(Gaze::Probe& p) const {
   if(reactionIk)
     reactionIk->gaze.probe(p); else
-    Gaze::probeDefault(skeleton,p);
+    Gaze::probeDefault(skeleton,nullptr,0,Vec3(),p);
+  }
+
+void Pose::probeGaze(Gaze::Probe& p, const Tempest::Vec3& forward) const {
+  if(reactionIk)
+    reactionIk->gaze.probe(p); else {
+    const Matrix4x4* tr = (skeleton!=nullptr && bones.count>=numBones) ? bones.tr : nullptr;
+    Gaze::probeDefault(skeleton,tr,numBones,forward,p);
+    }
   }
 
 const Flinch& Pose::flinchIk() const {

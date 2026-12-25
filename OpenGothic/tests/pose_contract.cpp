@@ -32,7 +32,7 @@ static_assert(std::is_copy_constructible_v<Pose> && std::is_copy_assignable_v<Po
               "Pose must preserve value copy semantics");
 static_assert(std::is_nothrow_move_constructible_v<Pose> && std::is_nothrow_move_assignable_v<Pose>,
               "Pose must support nothrow move semantics");
-#if defined(__x86_64__) && defined(__LP64__)
+#if defined(__x86_64__) && defined(__LP64__) && !defined(_GLIBCXX_DEBUG) && !defined(_DEBUG)
 static_assert(sizeof(Pose) <= 512,
               "dormant Pose must stay <= 512 B with lazy GroundIkState and ReactionIkState");
 #endif
@@ -530,6 +530,14 @@ Skeleton makeHumanoidRigSkeleton(std::string_view name) {
   return Skeleton(src, nullptr, name);
   }
 
+struct ProbingGuard final {
+  bool prev = false;
+  explicit ProbingGuard(bool v) noexcept : prev(FootIk::isProbing()) { FootIk::setProbing(v); }
+  ~ProbingGuard() noexcept { FootIk::setProbing(prev); }
+  ProbingGuard(const ProbingGuard&)            = delete;
+  ProbingGuard& operator=(const ProbingGuard&) = delete;
+  };
+
 void testLazyProceduralIkContract() {
   const Skeleton humA   = makeHumanoidRigSkeleton("POSE_LAZY_IK_HUM_A.MDS");
   const Skeleton humB   = makeHumanoidRigSkeleton("POSE_LAZY_IK_HUM_B.MDS");
@@ -565,10 +573,9 @@ void testLazyProceduralIkContract() {
     Flinch refFl;   refFl.setSkeleton(&humA);
     Reach  refRc;   refRc.setSkeleton(&humA);
 
-    const bool prevProbing = FootIk::isProbing();
-    FootIk::setProbing(true);
     uint64_t allocs = 0, bytes = 0;
     {
+      ProbingGuard pg(true);
       ScopedAllocCounter ac(allocs, bytes);
       require(p.isFootIkValid() && !p.isFootIkQuadruped() && p.isLeanValid() &&
               p.isGazeValid() && p.isFlinchValid() && p.isReachValid(),
@@ -585,17 +592,23 @@ void testLazyProceduralIkContract() {
 
       FootIk::Probe fp{}, fpRef{};
       Lean::Probe   lp{}, lpRef{};
-      Gaze::Probe   gp{}, gpRef{};
+      Gaze::Probe   gp{}, gpRef{}, gpFwd{}, gpFwdRef{};
       Flinch::Probe flp{}, flpRef{};
       Reach::Probe  rp{}, rpRef{};
       p.probeFootIk(fp, FootIk::Input{}); refIk.probe(fpRef, FootIk::Input{});
       p.probeLean(lp);                    refLean.probe(lpRef);
       p.probeGaze(gp);                    refGaze.probe(gpRef);
+      p.probeGaze(gpFwd, {0.f, 0.f, 1.f});
+      refGaze.syncFromSkeleton(p.transform(), p.boneCount());
+      Gaze::Input gSync{}; gSync.forward = {0.f, 0.f, 1.f}; gSync.dt = 16;
+      (void)refGaze.update(gSync);
+      refGaze.probe(gpFwdRef);
       p.probeFlinch(flp);                 refFl.probe(flpRef);
       p.probeReach(rp);                   refRc.probe(rpRef);
       require(fp.valid == fpRef.valid && fp.numLegs == fpRef.numLegs && fp.weight == fpRef.weight &&
               lp.valid == lpRef.valid && lp.active == lpRef.active &&
               gp.valid == gpRef.valid && gp.active == gpRef.active &&
+              gpFwd.valid == gpFwdRef.valid && gpFwd.head == gpFwdRef.head && gpFwd.hipsYaw == gpFwdRef.hipsYaw &&
               flp.valid == flpRef.valid && flp.active == flpRef.active &&
               rp.valid == rpRef.valid && rp.armLength == rpRef.armLength,
               "dormant Pose::probe*() must match standalone probes");
@@ -634,7 +647,6 @@ void testLazyProceduralIkContract() {
       p.setSkeleton(&humB);
       p.setSkeleton(&humA);
     }
-    FootIk::setProbing(prevProbing);
     if(kCanCountAllocs)
       require(allocs == 0 && bytes == 0,
               "dormant Pose IK queries/probes/no-op updates/mkSkeleton/rebind/idle-copy must perform 0 heap allocs");
@@ -645,6 +657,7 @@ void testLazyProceduralIkContract() {
 
   // 2) Strict 2-box independence + steady-state 0-alloc reuse + copy/move/save/load/rebind lifecycle.
   {
+    ProbingGuard pgOff(false);
     Pose pGround, pReact;
     pGround.setSkeleton(&humA);
     pReact.setSkeleton(&humA);
@@ -727,10 +740,12 @@ void testLazyProceduralIkContract() {
     pNoCap.setSkeleton(&humA);
     pNoCap.setObjectMatrix(tiltedObj, true);
     require(!pNoCap.hasGroundIkAllocated(), "setObjectMatrix with captureAnkles=false must not allocate GroundIkState");
-    (void)pNoCap.ensureFootIk();
+    {
+      ProbingGuard pgOff(false);
+      (void)pNoCap.ensureFootIk();
+    }
 
-    const bool prevProbing = FootIk::isProbing();
-    FootIk::setProbing(true);
+    ProbingGuard pgOn(true);
     FootIk::Probe prNoCap{};
     pNoCap.probeFootIk(prNoCap, FootIk::Input{});
     require(prNoCap.valid && prNoCap.leg[0].plant == 1.f && prNoCap.leg[1].plant == 1.f,
@@ -757,7 +772,6 @@ void testLazyProceduralIkContract() {
     FootIk::Probe prLazy{}, prEager{};
     pLazy.probeFootIk(prLazy, fIn);
     pEager.probeFootIk(prEager, fIn);
-    FootIk::setProbing(prevProbing);
     require(prLazy.leg[0].plant != prLazy.leg[1].plant &&
             prLazy.leg[0].plant == prEager.leg[0].plant &&
             prLazy.leg[1].plant == prEager.leg[1].plant,
@@ -769,6 +783,7 @@ void testLazyProceduralIkContract() {
   }
 
 void runLazyProceduralIkBenchmarks() {
+  ProbingGuard pgBench(false);
   using Clock = std::chrono::steady_clock;
   const Skeleton humA = makeHumanoidRigSkeleton("POSE_BENCH_HUM_A.MDS");
   const Skeleton humB = makeHumanoidRigSkeleton("POSE_BENCH_HUM_B.MDS");

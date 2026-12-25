@@ -2682,8 +2682,10 @@ void testFootprintAndAllocationSharing() {
             !p1.updateLean({true, true, {0.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, 80}) &&
             !pPrimerB.updateLean({true, true, {0.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, 80}) &&
             p1.updateAim(aIn) && p1.updateQuiverHand(qIn) &&
-            pPrimerB.updateAim(aIn) && pPrimerB.updateQuiverHand(qIn),
-            "active IK updates on skel45_b must succeed");
+            pPrimerB.updateAim(aIn) && pPrimerB.updateQuiverHand(qIn) &&
+            p1.hasGroundIkAllocated() && pPrimerB.hasGroundIkAllocated() &&
+            p1.hasReactionIkAllocated() && pPrimerB.hasReactionIkAllocated(),
+            "active IK updates on skel45_b must succeed and allocate lazy IK states");
     require(SmallRigsContract::rigPtr(p1.gazeIk()) == SmallRigsContract::rigPtr(pPrimerB.gazeIk()) &&
             SmallRigsContract::rigPtr(p1.flinchIk()) == SmallRigsContract::rigPtr(pPrimerB.flinchIk()) &&
             SmallRigsContract::rigPtr(p1.leanIk()) == SmallRigsContract::rigPtr(pPrimerB.leanIk()) &&

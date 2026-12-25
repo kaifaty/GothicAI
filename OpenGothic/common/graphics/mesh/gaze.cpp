@@ -257,12 +257,16 @@ bool Gaze::isValidFor(const Skeleton* sk) {
   return cachedRig(sk)!=nullptr;
   }
 
-void Gaze::probeDefault(const Skeleton* sk, Probe& p) {
+void Gaze::probeDefault(const Skeleton* sk, const Matrix4x4* tr, size_t numBones,
+                        const Vec3& forward, Probe& p) {
   Gaze def;
   def.rig = cachedRig(sk);
   if(def.rig!=nullptr) {
-    def.faceAxis = def.rig->faceAxis;
-    def.faceSign = def.rig->faceSign;
+    def.faceAxis   = def.rig->faceAxis;
+    def.faceSign   = def.rig->faceSign;
+    def.npcForward = normalize(Vec3(forward.x,0,forward.z));
+    if(tr!=nullptr && numBones>0)
+      def.syncFromSkeleton(tr,numBones);
     }
   def.probe(p);
   }

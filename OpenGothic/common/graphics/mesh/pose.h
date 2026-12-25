@@ -155,6 +155,7 @@ class Pose final {
     bool               isGazeValid() const;
     void               clearGaze();
     void               probeGaze(Gaze::Probe& p) const;
+    void               probeGaze(Gaze::Probe& p, const Tempest::Vec3& forward) const;
     bool               updateGaze(const Gaze::Input& in);
     const Lean&        leanIk() const;
     bool               isLeanValid() const;

@@ -79,7 +79,8 @@ class Gaze final {
     static void    setGestureHead(bool e);
 
     static bool    isValidFor(const Skeleton* sk);
-    static void    probeDefault(const Skeleton* sk, Probe& p);
+    static void    probeDefault(const Skeleton* sk, const Tempest::Matrix4x4* tr, size_t numBones,
+                                const Tempest::Vec3& forward, Probe& p);
 
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }
