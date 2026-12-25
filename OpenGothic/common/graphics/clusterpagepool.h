@@ -574,7 +574,7 @@ class ClusterPagePool final {
                          const Tempest::StorageBuffer& instancePrev, bool continuous);
     void syncCrownShadows(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
                           const VisualObjects& owner, const Tempest::StorageBuffer& cacheTags,
-                          Tempest::StorageBuffer& history, uint32_t& previousCount, float sunFrom, float sunTo, uint32_t frame);
+                          Tempest::StorageBuffer& history, uint32_t& previousCount, uint32_t frame);
     void cullView(const void* ownerTag,
                   Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                   const SceneGlobals& scene,

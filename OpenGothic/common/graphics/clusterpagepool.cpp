@@ -130,7 +130,7 @@ uint32_t ClusterPagePool::windTurns() {
   // OPENGOTHIC_VSM_WIND_TURNS=0: a crown that sways is drawn into the sun's pages every frame
   static const uint32_t turns = [] {
     const char*    v = std::getenv("OPENGOTHIC_VSM_WIND_TURNS");
-    const uint32_t n = v==nullptr ? 8u : uint32_t(std::clamp(std::atoi(v),0,16));
+    const uint32_t n = v==nullptr ? 16u : uint32_t(std::clamp(std::atoi(v),0,16));
     return n==0u ? 0u : std::bit_floor(n);
     }();
   return turns;
@@ -1912,7 +1912,7 @@ void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
 
 void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneGlobals& scene,
                                        const VisualObjects& owner, const StorageBuffer& cacheTags,
-                                       StorageBuffer& history, uint32_t& previousCount, float sunFrom, float sunTo, uint32_t frame) {
+                                       StorageBuffer& history, uint32_t& previousCount, uint32_t frame) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(crownJobsOwner_!=&owner) {
     struct Job { uint32_t inst, radiusCm, frameLo, frameHi; };
@@ -1961,15 +1961,11 @@ void ClusterPagePool::syncCrownShadows(Encoder<CommandBuffer>& cmd, const SceneG
                        !treePoseMetaGpu_.isEmpty() && !mem.isEmpty() && !buckets.isEmpty();
   const struct {
     uint32_t count, previous, visible;
-    float    sunFrom, sunTo;
     int32_t  firstMip;
-    uint32_t windTurns, frame, pad;
-    float    pad1[3];
-    Vec3     pivot;
-    float    pad2;
+    uint32_t windTurns, frame;
     } push = {
-    crownJobCount_,previousCount,uint32_t(visible),sunFrom,sunTo,nearCrownsCached() ? 0 : 2,
-    nearCrownsCached() ? windTurns() : 0u,frame,0u,{},scene.camPos(),0.f
+    crownJobCount_,previousCount,uint32_t(visible),nearCrownsCached() ? 0 : 2,
+    nearCrownsCached() ? windTurns() : 0u,frame
     };
   cmd.setBinding(0,scene.uboGlobal[SceneGlobals::V_Vsm]);
   cmd.setBinding(1,mem.isEmpty() ? dummySsbo_ : mem);

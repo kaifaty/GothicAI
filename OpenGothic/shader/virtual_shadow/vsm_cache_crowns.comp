@@ -26,12 +26,9 @@ struct CacheTag {
 
 layout(push_constant, std430) uniform UboPush {
   uint count, previousCount, visible;
-  float sunFrom, sunTo;
   int firstMip; // finer levels are drawn every frame
   uint windTurns; // frames to redraw every fine page under a swaying crown, a power of two. 0: no caching in the wind
   uint frame;
-  uint pad;
-  vec3 pivot; // what the light's space turns about
   } push;
 layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
 layout(binding = 1, std430) readonly buffer InstanceMem { uvec4 objects[]; };
@@ -44,9 +41,9 @@ layout(binding = 7, std430) buffer CacheTags            { CacheTag tags[]; };
 
 // Walk only the cells covered by this crown, including cached pages that
 // are not requested this frame. Keep the physical slot for in-place redraw.
-void dirtyPages(ivec4 box, int lastMip, int flag) {
+void dirtyPages(ivec4 box, int flag) {
   const int n = VSM_PAGE_TBL_SIZE;
-  for(int mip=push.firstMip; mip<=lastMip; ++mip) {
+  for(int mip=push.firstMip; mip<VSM_PAGE_MIPS; ++mip) {
     // Cover one texel of drift since the last refresh of this mip.
     const int pad = (1<<mip)/VSM_PAGE_SIZE;
     const ivec2 lo = (box.xy-pad) >> mip;
@@ -106,19 +103,6 @@ mat3 objectAxes(CrownState state) {
   return mat3(a.xyz,vec3(a.w,b.xy),vec3(b.zw,c.x));
   }
 
-int driftMip(CrownState state, float radius) {
-  if(push.sunFrom==push.sunTo)
-    return -1;
-  const mat3 m = objectAxes(state);
-  const float scale = sqrt(dot(m[0],m[0])+dot(m[1],m[1])+dot(m[2],m[2]));
-  // The light's space turns about the camera (VsmSunGrid::Anchor), so only the distance to it counts.
-  const float reach = length(uintBitsToFloat(state.c.yzw)-push.pivot)+radius*scale;
-  // Mip zero has two texels per cm. Crossing bit k refreshes mips
-  // through k, including jumps over multiple intervals in one frame.
-  const uvec2 travel = uvec2(vec2(push.sunFrom,push.sunTo)*(2.0*reach));
-  return min(findMSB(travel.x^travel.y),VSM_PAGE_MIPS-1);
-  }
-
 ivec4 worldBox(CrownState state, float radius) {
   const mat3 axes = objectAxes(state);
   const vec2 center = (scene.viewProject*vec4(uintBitsToFloat(state.c.yzw),1.0)).xy;
@@ -148,35 +132,32 @@ void main() {
       cur.a = objects[4u*inst.y];
       cur.b = objects[4u*inst.y+1u];
       cur.c = objects[4u*inst.y+2u];
-      int lastMip = VSM_PAGE_MIPS-1;
-      int flag    = VSM_CROWN_DIRTY;
+      int flag = VSM_CROWN_DIRTY;
       if(had && history[i].key.xy==cur.key.xy &&
          history[i].a==cur.a && history[i].b==cur.b && history[i].c==cur.c) {
-        // Only the levels at hand have changed or the sun has turned. The old picture will do until the page's turn.
+        // Only the levels at hand have changed. The old picture will do until the page's turn.
         if(push.windTurns!=0u)
           flag = VSM_CROWN_LATE;
         // A trunk lies on the pages of its crown, which refreshes them for both.
         if((tail.z & VsmSkinnedCrown)==0u && history[i].key.zw==cur.key.zw)
           return;
-        // The turns come round before the sun travels a texel.
-        if(sways) {
-          history[i].box = worldBox(cur,float(job.y));
+        // The light's space turns with the sun: keep the crown's place in it. The pages follow the sun by their own
+        // epoch. Marking them here too redrew a page of a thick forest once for every crown above it.
+        history[i].box = worldBox(cur,float(job.y));
+        if(sways)
           dirtyTurn(history[i].box);
-          }
         if(history[i].key.zw==cur.key.zw)
-          lastMip = sways ? -1 : driftMip(cur,float(job.y));
-        if(lastMip<push.firstMip)
           return;
         }
       cur.box = worldBox(cur,float(job.y));
       if(had && history[i].box!=cur.box)
-        dirtyPages(history[i].box,lastMip,flag);
-      dirtyPages(cur.box,lastMip,flag);
+        dirtyPages(history[i].box,flag);
+      dirtyPages(cur.box,flag);
       history[i] = cur;
       return;
       }
     }
   if(had)
-    dirtyPages(history[i].box,VSM_PAGE_MIPS-1,VSM_CROWN_DIRTY);
+    dirtyPages(history[i].box,VSM_CROWN_DIRTY);
   history[i].key = uvec4(0u);
   }

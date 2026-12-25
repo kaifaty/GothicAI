@@ -674,8 +674,6 @@ class Renderer final {
       Tempest::StorageBuffer    cacheTags;
       Tempest::StorageBuffer    crownHistory;
       uint32_t                  crownCount = 0;
-      Tempest::Matrix4x4        crownSun;
-      double                    crownSunTravel = 0;
       Tempest::StorageBuffer    cacheAlloc;
       Tempest::StorageBuffer    cacheAllocZero;
       Tempest::Vec3             nearEye;
