@@ -1062,7 +1062,7 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
   for(const auto* dlg : dialogs) {
     if(dlg == nullptr || !seen.insert(dlg->id).second)
       continue;
-    if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
+    if(const auto* bridge = world.symbolBridge(); bridge && bridge->isProgramDialog(dlg->id))
       continue;
     if(!RpgStoryRuntime::checkDialogConditions(*dlg, state, npcSymbol, important, curChapter, stockKnown))
       continue;
@@ -1123,12 +1123,27 @@ void ModHost::collectDialogSubChoices(IWorldAdapter& world, std::string_view dia
     });
   }
 
-bool ModHost::enterStockChapter(IWorldAdapter& world, int32_t previous, int32_t next,
-                                const std::function<bool()>& apply) {
-  // B_KAPITELWECHSEL can call INTRODUCECHAPTER inside the approved transition.
-  if(enteringStockChapter == next)
-    return apply();
+bool ModHost::presentChapter(IWorldAdapter& world, int32_t previous, int32_t next,
+                             const std::function<void()>& banner) {
+  // A program can introduce the same chapter inside its approved transition.
+  auto show = [&] {
+    if(!chapterPresented) {
+      chapterPresented = true;
+      banner();
+      }
+    return true;
+    };
+  if(enteringChapter == next)
+    return show();
+  return enterChapter(world, previous, next, show);
+  }
 
+bool ModHost::enterChapter(IWorldAdapter& world, int32_t previous, int32_t next,
+                           const std::function<bool()>& apply, std::vector<ModEvent>* events) {
+  if(next < 1 || enteringChapter == next || inChapterEnterHook)
+    return false;
+  ScopeValue<int32_t> guard(enteringChapter, next);
+  ScopeValue<bool> presented(chapterPresented, false);
   ChapterEnterHookInput in;
   in.hero      = world.heroId();
   in.heroGuild = world.guild(in.hero);
@@ -1137,39 +1152,19 @@ bool ModHost::enterStockChapter(IWorldAdapter& world, int32_t previous, int32_t 
     if(const auto* cd = activeRegistry->findChapterByNumber(next); cd != nullptr && !cd->disabled)
       in.chapterId = cd->id;
     }
-  if(evaluateChapterEnter(world, in).cancel)
+  if(evaluateChapterEnter(world, in).cancel || !apply())
     return false;
-
-  {
-    ScopeValue<int32_t> guard(enteringStockChapter, next);
-    if(!apply())
-      return false;
-  }
-  if(previous != next && world.currentChapter() == next)
-    emitEvent(world, ModEvent{"modkit:chapter_changed", {{"chapter", int64_t(next)}}});
+  if(previous != next && world.currentChapter().value_or(RpgStoryRuntime::chapter(state)) == next) {
+    ModEvent event{"modkit:chapter_changed", {{"chapter", int64_t(next)}}};
+    if(events)
+      events->push_back(std::move(event));
+    else
+      emitEvent(world, event);
+    }
   return true;
   }
 
-bool ModHost::advanceStoryChapter(IWorldAdapter& world, int32_t newChapter) {
-  if(newChapter < 1)
-    return false;
-  const EntityId heroId = world.heroId();
-  const int32_t heroGuild = world.guild(heroId);
-
-  RpgStoryRuntime::ChapterEnterGuard beforeEnter;
-  if(hasChapterEnterHook() && !inChapterEnterHook) {
-    beforeEnter = [this, &world, heroId](int32_t nextCh, int32_t guildId, const ChapterDef* cd) {
-      ChapterEnterHookInput cin;
-      cin.hero      = heroId;
-      cin.chapter   = nextCh;
-      cin.heroGuild = guildId;
-      if(cd != nullptr)
-        cin.chapterId = cd->id;
-      const auto chr = evaluateChapterEnter(world, cin);
-      return !chr.cancel;
-      };
-    }
-
+bool ModHost::advanceStoryChapter(IWorldAdapter& world, int32_t newChapter, std::vector<ModEvent>* events) {
   auto bannerSink = [this, &world](const ChapterBanner& b) {
     world.onChapterChanged(b.chapter, activeRegistry ? activeRegistry->findChapterByNumber(b.chapter) : nullptr);
     };
@@ -1177,8 +1172,10 @@ bool ModHost::advanceStoryChapter(IWorldAdapter& world, int32_t newChapter) {
     dispatchQuestChanged(world, q, entry);
     };
 
-  return RpgStoryRuntime::advanceChapterInStore(
-    activeRegistry, state, newChapter, heroGuild, world, bannerSink, onQuestChanged, beforeEnter);
+  return enterChapter(world, RpgStoryRuntime::chapter(state), newChapter, [&] {
+    return RpgStoryRuntime::advanceChapterInStore(
+      activeRegistry, state, newChapter, world.guild(world.heroId()), world, bannerSink, onQuestChanged);
+    }, events);
   }
 
 bool ModHost::execDialog(IWorldAdapter& world, std::string_view dialogId,

@@ -129,12 +129,10 @@ class RealWorldAdapter final : public IWorldAdapter {
 
     using DocumentHandler    = std::function<bool(const DocumentOpenSpec&)>;
     using PrintScreenHandler = std::function<bool(std::string_view, int32_t, int32_t, std::string_view, int32_t)>;
-    using ChapterHandler     = std::function<void(int32_t, const ChapterDef*)>;
     using TriggerHandler     = std::function<bool(std::string_view)>;
     using ReloadDataHandler  = std::function<bool(std::string&)>;
     void             setDocumentHandler(DocumentHandler handler) { docHandler = std::move(handler); }
     void             setPrintScreenHandler(PrintScreenHandler handler) { screenHandler = std::move(handler); }
-    void             setChapterHandler(ChapterHandler handler) { chapterHandler = std::move(handler); }
     void             setTriggerHandler(TriggerHandler handler) { triggerHandler = std::move(handler); }
     void             setReloadDataHandler(ReloadDataHandler handler) { reloadDataHandler = std::move(handler); }
     bool             reloadModData(std::string& report) override;
@@ -144,7 +142,6 @@ class RealWorldAdapter final : public IWorldAdapter {
     IScriptSymbolBridge*          symBridge = nullptr;
     DocumentHandler               docHandler;
     PrintScreenHandler            screenHandler;
-    ChapterHandler                chapterHandler;
     TriggerHandler                triggerHandler;
     ReloadDataHandler             reloadDataHandler;
     std::unordered_set<uint64_t>  transformedEntities;

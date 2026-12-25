@@ -139,7 +139,7 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
           return NativeValue::instance(kHeroInst);
         return NativeValue::instance(0);
         }
-      if(up == "KAPITEL" || up == "CHAPTER") {
+      if(up == "CHAPTER" || (world && world->symbolBridge() && world->symbolBridge()->isChapterGlobal(slot.name))) {
         if(world != nullptr) {
           if(const auto ch = world->currentChapter(); ch.has_value())
             return NativeValue::integer(*ch);
@@ -179,15 +179,11 @@ class ModStoryIrHost final : public storygraph::NativeExecutionHost {
         return false;
         }
       const std::string up = toUpperAscii(slot.name);
-      if(up == "KAPITEL" || up == "CHAPTER") {
+      if(up == "CHAPTER" || (world && world->symbolBridge() && world->symbolBridge()->isChapterGlobal(slot.name))) {
         if(onChapterAdvance != nullptr && *onChapterAdvance)
           (*onChapterAdvance)(value.i);
         else
           RpgStoryRuntime::setChapter(*writableStore, value.i);
-        if(world != nullptr) {
-          if(auto* sb = world->symbolBridge())
-            sb->setInt("KAPITEL", value.i);
-          }
         return true;
         }
       RpgStoryRuntime::setFlag(*writableStore, slot.name, value.i);
@@ -1009,7 +1005,8 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
                                        const ChapterEnterGuard& beforeEnter,
                                        const TriggerFireHook& nestedTriggerDispatch,
                                        const XpAddedSink& onXpAdded,
-                                       const TriggerEnterGuard& beforeTrigger) {
+                                       const TriggerEnterGuard& beforeTrigger,
+                                       const ChapterAdvanceHook& onChapterAdvance) {
   if(registry == nullptr || fnName.empty() || depth >= MaxTriggerDepth)
     return false;
   std::optional<TriggerDepthGuard> localGuard;
@@ -1058,14 +1055,17 @@ bool RpgStoryRuntime::fireWorldTrigger(std::string_view fnName,
     firedAny = true;
 
     auto onChAdv = [&](int32_t nextCh) {
-      advanceChapter(nextCh, heroGuild, world, bannerSink, onQuestChanged, beforeEnter);
+      if(onChapterAdvance)
+        onChapterAdvance(nextCh);
+      else
+        advanceChapter(nextCh, heroGuild, world, bannerSink, onQuestChanged, beforeEnter);
       };
     auto onTrigFire = [&](std::string_view nestedFn) {
       if(nestedTriggerDispatch) {
         nestedTriggerDispatch(nestedFn);
         } else if(!world.fireTrigger(nestedFn)) {
         fireWorldTrigger(nestedFn, currentWorld, world, heroGuild, bannerSink, onQuestChanged,
-                         effectiveDepth, beforeEnter, nestedTriggerDispatch, onXpAdded, beforeTrigger);
+                         effectiveDepth, beforeEnter, nestedTriggerDispatch, onXpAdded, beforeTrigger, onChapterAdvance);
         }
       };
 

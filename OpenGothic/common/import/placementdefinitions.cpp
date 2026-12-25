@@ -26,6 +26,15 @@ using namespace daedalus;
 using namespace PlacementDefinitions;
 using Type = DaedalusDataType;
 using Op = DaedalusOpcode;
+
+constexpr size_t khorinisChapter2Count = 50;
+constexpr std::array<size_t,9> khorinisChapter3Sizes{1,1,1,3,4,61,8,2,4};
+constexpr std::array<size_t,6> khorinisChapter4Sizes{15,61,6,90,23,1};
+constexpr std::array<size_t,7> khorinisChapter5Sizes{1,1,17,2,26,9,1};
+constexpr std::array<size_t,3> oldWorldChapter3Sizes{44,1,1};
+constexpr std::array<size_t,8> oldWorldChapter4Sizes{11,5,1,1,1,1,235,1};
+constexpr size_t addonChapter4Count = 137;
+
 using Json = rapidjson::Value;
 using Allocator = rapidjson::Document::AllocatorType;
 
@@ -519,7 +528,7 @@ Json addonChapter4(const DaedalusScript& script,Allocator& allocator) {
   const auto skip=take();
   require(skip.op==Op::BZ,"invalid Addon World chapter 4 branch");
   Json rows(rapidjson::kArrayType);
-  for(size_t i=0;i<Library::addonChapter4Count;++i)
+  for(size_t i=0;i<addonChapter4Count;++i)
     rows.PushBack(literalInsert(script,pc,root,allocator,npc),allocator);
   const auto value=take();
   const auto update=take();
@@ -669,9 +678,9 @@ Json envelope(const NpcSnapshot::Program& program,Allocator& allocator) {
     constexpr std::array<uint32_t,7> offsets5{160,191,206,482,554,1000,1772};
     Json chapters(rapidjson::kObjectType);
     put(chapters,"chapter_4",lateChapterGroups(script,"B_ENTER_NEWWORLD_KAPITEL_4",offsets4,
-                                              KhorinisLateChapters::chapter4Sizes,allocator),allocator);
+                                              khorinisChapter4Sizes,allocator),allocator);
     put(chapters,"chapter_5",lateChapterGroups(script,"B_ENTER_NEWWORLD_KAPITEL_5",offsets5,
-                                              KhorinisLateChapters::chapter5Sizes,allocator),allocator);
+                                              khorinisChapter5Sizes,allocator),allocator);
     put(json,"khorinis_late_chapters",std::move(chapters),allocator);
     put(json,"addon_chapter_4",addonChapter4(script,allocator),allocator);
     Json functions(rapidjson::kArrayType);
@@ -682,9 +691,9 @@ Json envelope(const NpcSnapshot::Program& program,Allocator& allocator) {
     constexpr std::array<uint32_t,8> oldOffsets4{291,581,672,703,734,765,780,4417};
     Json oldWorld(rapidjson::kObjectType);
     put(oldWorld,"chapter_3",lateChapterGroups(script,"B_ENTER_OLDWORLD_KAPITEL_3",oldOffsets3,
-                                              OldWorldChapters::chapter3Sizes,allocator),allocator);
+                                              oldWorldChapter3Sizes,allocator),allocator);
     put(oldWorld,"chapter_4",lateChapterGroups(script,"B_ENTER_OLDWORLD_KAPITEL_4",oldOffsets4,
-                                              OldWorldChapters::chapter4Sizes,allocator,true),allocator);
+                                              oldWorldChapter4Sizes,allocator,true),allocator);
     put(json,"old_world_chapters",std::move(oldWorld),allocator);
     put(json,"dragon_island",dragonIsland(script,allocator),allocator);
     Json rooms(rapidjson::kObjectType);
@@ -699,11 +708,11 @@ Json envelope(const NpcSnapshot::Program& program,Allocator& allocator) {
     const auto* npc=script.find_symbol_by_name("WLD_INSERTNPC");
     require(npc!=nullptr,"missing Khorinis chapter 2 external");
     auto chapter2=lateChapterGroups(script,"B_ENTER_NEWWORLD_KAPITEL_2",std::array<uint32_t,1>{42},
-                                    std::array{KhorinisEarlyChapters::chapter2Count},allocator,false,npc);
+                                    std::array{khorinisChapter2Count},allocator,false,npc);
     put(early,"chapter_2",std::move(chapter2[0]),allocator);
     constexpr std::array<uint32_t,9> earlyOffsets3{116,161,227,293,479,625,1824,1965,2092};
     put(early,"chapter_3",lateChapterGroups(script,"B_ENTER_NEWWORLD_KAPITEL_3",earlyOffsets3,
-                                           KhorinisEarlyChapters::chapter3Sizes,allocator),allocator);
+                                           khorinisChapter3Sizes,allocator),allocator);
     put(json,"khorinis_early_chapters",std::move(early),allocator);
     put(json,"trigger_inserts",triggerInserts(script,allocator),allocator);
     }

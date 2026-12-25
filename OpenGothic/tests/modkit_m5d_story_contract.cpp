@@ -20,6 +20,7 @@
 #include "commandline.h"
 #include "gamemusic.h"
 #include "game/constants.h"
+#include "game/definitions/basescripts.h"
 #include "game/gamehost.h"
 #include "game/gamerules.h"
 #include "modkit/rpg_story_programs.h"
@@ -642,6 +643,18 @@ void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "should_fail") == 0);
   RpgStoryRuntime::setFlag(host.stateStore(), "attempt_mutation_in_ro", 0);
 
+  // Only the first nested introduction may present a banner or notify listeners.
+  int banners = 0;
+  std::vector<ModEvent> completions;
+  CHECK(host.enterChapter(world, 1, 3, [&] {
+    RpgStoryRuntime::setChapter(host.stateStore(), 3);
+    for(int i = 0; i < 2; ++i)
+      CHECK(host.presentChapter(world, 1, 3, [&] { ++banners; }));
+    return true;
+    }, &completions));
+  CHECK(banners == 1 && completions.size() == 1);
+  RpgStoryRuntime::setChapter(host.stateStore(), 1);
+
   // Verify tx:set_chapter respects chapter.enter cancellation BEFORE mutating state or closing quests
   host.stateStore().startQuest("story_mod:q1", "Watchtower", QuestSection::Mission, "story_mod", 1);
   RpgStoryRuntime::setFlag(host.stateStore(), "cancel_ch2", 1);
@@ -658,7 +671,7 @@ void testPartA2ModHostStoryHooks(const fs::path& tmpRoot) {
   CHECK(RpgStoryRuntime::knowsDialog(host.stateStore(), "NPC_GUARD", "story_mod:dlg_gate"));
   CHECK(RpgStoryRuntime::chapter(host.stateStore()) == 2);
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "ch2_entered") == 2);
-  CHECK(!world.chapterChangeLog().empty() && world.chapterChangeLog().back() == 2);
+  CHECK(world.chapterChangeLog().size() == 1 && world.chapterChangeLog().back() == 2);
   CHECK(!world.firedTriggerLog().empty() && world.firedTriggerLog().back() == "GATE_TRIGGER");
   CHECK(!world.dialogLog().empty() && world.dialogLog().back().text == "Pass, friend.");
   CHECK(RpgStoryRuntime::flag(host.stateStore(), "quest_events") >= 1);
@@ -848,8 +861,13 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
     auto* sh = rules->storyHost();
     CHECK(sh != nullptr);
     CHECK(sh == (modRules ? modRules->declarativeStoryHost() : nullptr));
+    if(modRules) {
+      modRules->markKnownDialog("LOCAL_STORY");
+      CHECK(modRules->hasKnownDialog("story_rpg:local_story"));
+      CHECK(!modRules->hasKnownDialog("base_gothic:local_story"));
+      }
     if(sh != nullptr) {
-      CHECK(sh->globalIntSymbol("KAPITEL") == std::optional<int32_t>(1));
+      CHECK(sh->globalIntSymbol("CHAPTER") == std::optional<int32_t>(1));
       CHECK(sh->stringSymbol("HELLO.WAV", "") == "Welcome to the valley!");
       }
 
@@ -894,7 +912,7 @@ void testPartA3StandaloneSession(const fs::path& tmpRoot) {
       CHECK(hero->level() > lvlBefore);
       CHECK(ql != nullptr && ql->quest(0).status == QuestLog::Status::Obsolete);
       if(sh != nullptr)
-        CHECK(sh->globalIntSymbol("KAPITEL") == std::optional<int32_t>(2));
+        CHECK(sh->globalIntSymbol("CHAPTER") == std::optional<int32_t>(2));
 
       // #2173 item 4 (standalone): multiple TriggerDefs sharing STORY_MULTI_TRIG dispatch ID-filtered
       // trigger.fire hook for the 2nd trigger (multi_b) and cancel only multi_b while multi_a runs
@@ -1235,6 +1253,8 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   writeTextFile(gameDir / "data" / "rules.json", R"JSON({
     "rules": {
       "id": "m7e_game:rules",
+      "guild_ecology": { "fire_immune_guilds": [40] },
+      "replenish_ammo": ["m7e_game:itrw_arrow", "m7e_game:itrw_bolt"],
       "progression": { "xp_per_victory": 25 },
       "perception_ranges": { "default": 1500, "active_max": 2800, "assessenemy": 1200 }
     }
@@ -1990,6 +2010,20 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
       if(auto* gs = dynamic_cast<modkit::ModGameRules*>(session->rules());
          gs != nullptr && gs->storyPrograms() != nullptr && gs->storyPrograms()->isLoaded()) {
         auto* sp = gs->storyPrograms();
+        auto previous = *baseNativeCatalog();
+        previous.outputUnitSha256.clear();
+        const auto legacy = baseStoryBindings({}, previous);
+        CHECK(legacy.dialogSources == sp->bindings().dialogSources);
+        CHECK(legacy.chapterGlobal == sp->bindings().chapterGlobal);
+        CHECK(legacy.chapterTransition == sp->bindings().chapterTransition);
+        CHECK(legacy.attributeCost.function == sp->bindings().attributeCost.function);
+        CHECK(legacy.talentCost.function == sp->bindings().talentCost.function);
+        CHECK(!reg.rulesProgressionPatched());
+        const auto price = sp->callStoryFunction("B_GETLEARNCOSTATTRIBUTE", bosper, hero,
+                                                 {hero, int32_t(ATR_STRENGTH)});
+        CHECK(price.ok && price.returned.i == 1);
+        CHECK(int32_t(sp->bindings().dialogSources.at("base_gothic:dia_bosper_exit")) == sp->symbolIndex("DIA_BOSPER_EXIT"));
+        CHECK(!gs->symbolBridge()->isProgramDialog("m5d_overlay_mod:dia_bosper_exit"));
         // Verify Pass 2 requires_flags on stock dialog base_gothic:dia_bosper_exit gates availability
         auto hasStockExit = [&](const std::vector<DlgChoice>& list) {
           return std::find_if(list.begin(), list.end(), [&](const DlgChoice& c) {
@@ -2239,6 +2273,14 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         CHECK(bridge->setInt("MIS_READYFORCHAPTER3", 1));
         modkit::RealWorldAdapter adapter(*world);
         adapter.setSymbolBridge(bridge);
+        // The script bridge must not write through after a vetoed StoryIR transition.
+        const auto beforeIr = modkit::RpgStoryRuntime::flag(store, "stock_ch_attempts");
+        modkit::RpgStoryRuntime::executeStepsIr(
+          R"([{"do":"set","target":["var","KAPITEL"],"value":["int",3]}])",
+          &reg, store, adapter, hero->entityId(), {}, "m5d_overlay_mod",
+          [&](int32_t next) { liveHost.advanceStoryChapter(adapter, next); });
+        CHECK(modkit::RpgStoryRuntime::flag(store, "stock_ch_attempts") == beforeIr + 1);
+        CHECK(gs->storyChapterValue() == 2 && modkit::RpgStoryRuntime::chapter(store) == 2);
         modkit::WorldEnterHookInput enter;
         enter.hero = hero->entityId();
         enter.worldId = "NEWWORLD.ZEN";
@@ -2313,6 +2355,8 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
     auto& host = loaded->modHost();
     CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bosper_hunting") == 1);
     CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "shrine_blessed") == 1);
+    CHECK(loaded->rules()->storyChapterValue() == 4);
+    CHECK(modkit::RpgStoryRuntime::chapter(host.stateStore()) == 4);
     CHECK(host.stateStore().questStatus("m5d_overlay_mod:bosper_pelts") == modkit::QuestStatus::Running);
     }
   }

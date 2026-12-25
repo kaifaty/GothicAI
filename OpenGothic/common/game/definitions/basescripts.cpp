@@ -1,6 +1,10 @@
 #include "basescripts.h"
 
+#include "definitionjson.h"
 #include "gamebasecontent.h"
+#include "game/rpgvocabulary.h"
+#include "modkit/modkit_text.h"
+#include "modkit/rpg_story_programs.h"
 #include "nativebasecatalog.h"
 #include "outputunits.h"
 #include "resources.h"
@@ -60,6 +64,68 @@ BaseScripts scripts;
 
 std::string_view baseFightCatalog() {
   return scripts.nativeCatalog ? std::string_view(scripts.nativeCatalog->fight) : std::string_view{};
+  }
+
+// Frozen compatibility mapping for pre-profile native catalogs. Only v8/v9
+// lack the output-unit digest. Their original dialog IDs were unique lower-case symbols.
+static modkit::StoryBindings legacyStoryBindings(const NativeBaseCatalog::Selection& catalog) {
+  modkit::StoryBindings links;
+  links.chapterGlobal = "KAPITEL";
+  links.chapterTransition = "B_KAPITELWECHSEL";
+  links.attributeCost = {"B_GETLEARNCOSTATTRIBUTE", "B_GETLEARNCOSTATTRIBUTE.OTH",
+                         "B_GETLEARNCOSTATTRIBUTE.ATTRIBUT", {}, "B_GETLEARNCOSTATTRIBUTE.KOSTEN",
+                         {{ATR_STRENGTH,{81,"str"}}, {ATR_DEXTERITY,{82,"dex"}}, {ATR_MANAMAX,{83,"mana_max"}}}};
+  links.talentCost = {"B_GETLEARNCOSTTALENT", "B_GETLEARNCOSTTALENT.OTH", "B_GETLEARNCOSTTALENT.TALENT",
+                      "B_GETLEARNCOSTTALENT.SKILL", "B_GETLEARNCOSTTALENT.KOSTEN",
+                      {{TALENT_1H,{84,{}}}, {TALENT_2H,{85,{}}}, {TALENT_BOW,{86,{}}}, {TALENT_CROSSBOW,{87,{}}}}};
+  for(const auto& row : catalog.identities.dialogs) {
+    auto id = "base_gothic:" + modkit::detail::toLowerAscii(row.name);
+    links.dialogSources.emplace(id, row.id);
+    links.dialogIds.emplace(row.id, std::move(id));
+    }
+  return links;
+  }
+
+modkit::StoryBindings baseStoryBindings(const std::filesystem::path& baseDir,
+                                        const NativeBaseCatalog::Selection& catalog) {
+  if(catalog.outputUnitSha256.empty())
+    return legacyStoryBindings(catalog);
+  using namespace DefinitionJson;
+  modkit::StoryBindings result;
+  const auto doc = read(baseDir / "data" / "dialogs.json");
+  const auto& meta = at(doc, "story_bindings");
+  result.chapterGlobal = string(at(meta, "chapter_global"));
+  result.chapterTransition = string(at(meta, "chapter_transition"));
+  auto cost = [&](const char* key, bool skill) {
+    modkit::CostBinding binding;
+    const auto& op = at(meta, key);
+    binding.function = string(at(op, "function"));
+    binding.actor = string(at(op, "actor"));
+    binding.argument = string(at(op, "argument"));
+    binding.result = string(at(op, "result"));
+    if(skill)
+      binding.skill = string(at(op, "skill"));
+    const auto& slots = at(op, "training");
+    require(slots.IsArray(), "expected training slots");
+    for(const auto& row : slots.GetArray()) {
+      const auto index = integer(at(row, "aivar"));
+      require(index >= 0 && uint32_t(index) < NpcInstance::aivar_count, "invalid training index");
+      require(binding.training.try_emplace(integer(at(row, "id")), size_t(index), string(at(row, "attribute"))).second,
+              "duplicate training slot");
+      }
+    return binding;
+    };
+  result.attributeCost = cost("attribute_cost", false);
+  result.talentCost = cost("talent_cost", true);
+  const auto& dialogs = at(doc, "dialogs");
+  require(dialogs.IsArray(), "expected dialog records");
+  for(const auto& row : dialogs.GetArray()) {
+    const auto id = string(at(row, "id"));
+    const auto& source = at(row, "source_id");
+    require(source.IsUint() && result.dialogSources.emplace(id, source.GetUint()).second &&
+            result.dialogIds.emplace(source.GetUint(), id).second, "invalid or duplicate dialog binding");
+    }
+  return result;
   }
 
 const NativeBaseCatalog::Selection* baseNativeCatalog() {

@@ -6,6 +6,7 @@
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/questclosuredata.h"
 #include "game/definitions/stockstoryprograms.h"
+#include "game/rpgvocabulary.h"
 #include "placementdefinitions.h"
 #include "stocklanguage.h"
 #include "utils/ascii.h"
@@ -24,6 +25,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -264,6 +266,7 @@ void exportDialogs(const ExportContext& ctx) {
 
         Json obj(rapidjson::kObjectType);
         addStr(obj, "id", cid, a);
+        obj.AddMember("source_id", dlgIdx, a);
         addStr(obj, "npc", npcSym, a);
         addStr(obj, "title", title, a);
         obj.AddMember("nr", nr, a);
@@ -280,6 +283,34 @@ void exportDialogs(const ExportContext& ctx) {
       }
     }
 
+  // Private links between imported story programs and the editable package records.
+  Json bindings(rapidjson::kObjectType);
+  addStr(bindings, "chapter_global", "KAPITEL", a);
+  addStr(bindings, "chapter_transition", "B_KAPITELWECHSEL", a);
+  auto cost = [&](const char* key, std::string fn, const char* argument, bool skill,
+                  std::initializer_list<std::tuple<int, int, const char*>> training) {
+    Json op(rapidjson::kObjectType), slots(rapidjson::kArrayType);
+    addStr(op, "function", fn, a);
+    addStr(op, "actor", fn + ".OTH", a);
+    addStr(op, "argument", fn + argument, a);
+    addStr(op, "result", fn + ".KOSTEN", a);
+    if(skill)
+      addStr(op, "skill", fn + ".SKILL", a);
+    for(const auto& [id, index, attribute] : training) {
+      Json slot(rapidjson::kObjectType);
+      slot.AddMember("id", id, a);
+      slot.AddMember("aivar", index, a);
+      addStr(slot, "attribute", attribute, a);
+      slots.PushBack(std::move(slot), a);
+      }
+    op.AddMember("training", std::move(slots), a);
+    bindings.AddMember(Json(key, a), std::move(op), a);
+    };
+  cost("attribute_cost", "B_GETLEARNCOSTATTRIBUTE", ".ATTRIBUT", false,
+       {{ATR_STRENGTH,81,"str"}, {ATR_DEXTERITY,82,"dex"}, {ATR_MANAMAX,83,"mana_max"}});
+  cost("talent_cost", "B_GETLEARNCOSTTALENT", ".TALENT", true,
+       {{TALENT_1H,84,""}, {TALENT_2H,85,""}, {TALENT_BOW,86,""}, {TALENT_CROSSBOW,87,""}});
+  doc.AddMember("story_bindings", std::move(bindings), a);
   doc.AddMember("dialogs", std::move(arr), a);
   if(ctx.outDir != nullptr)
     writeJsonCompact(*ctx.outDir / "data" / "dialogs.json", doc);
