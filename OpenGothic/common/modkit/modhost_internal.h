@@ -41,8 +41,8 @@ struct ModHost::ModRuntime final {
   uint32_t                                          faultCount       = 0;
   uint32_t                                          consecutiveFault = 0;
   std::string                                       lastError;
-  std::map<std::string, std::vector<int>>           eventRefs;
-  std::map<std::string, std::vector<int>>           hookRefs;
+  std::map<std::string, std::vector<int>, std::less<>> eventRefs;
+  std::map<std::string, std::vector<int>, std::less<>> hookRefs;
   std::vector<RegisteredPanelDef>                   registeredPanels;
   std::vector<RegisteredSettingDef>                 registeredSettings;
   std::vector<RegisteredHotkeyDef>                  registeredHotkeys;
