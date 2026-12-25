@@ -800,8 +800,8 @@ class Crimes:
                 if not victim:
                     return None
                 # Older Gothic bridges omit the sheep flag or send both flags false for orcs.
-                hello = self.link.hello
-                game = hello.game_id.strip().lower() if hello else ""
+                hello = getattr(self.link, "hello", None)
+                game = getattr(hello, "game_id", "").strip().lower()
                 gothic = not game or game in GOTHIC_GAME_IDS
                 legacy_sheep = (
                     gothic and "victim_is_sheep" not in deed.model_fields_set and deed.victim_guild == 18
