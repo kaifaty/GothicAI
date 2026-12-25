@@ -1181,6 +1181,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     friend struct NpcDefinitionContract;
     friend struct NpcServerDeedContract;
     friend struct WorldDeferredAnimContract;
+    friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
     friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
@@ -1370,10 +1371,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           inNpcArr = false;
     bool                           inNpcCellMembers = false;
     bool                           cellDeferred = false;
-    bool                           inSocietyPoseDebts = false;
-    bool                           inNpcCombat = false;
-    bool                           inNpcBodyCandidates = false;
-    bool                           inNpcNearMembers = false;
     bool                           inNpcTierChanges = false;
     bool                           inNpcPolicyChanges = false;
     bool                           inActiveRagdolls = false;
@@ -1384,7 +1381,16 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Tempest::Vec3                  npcCellPosition{};
     std::optional<NpcSimTier>      npcCellTierOverride;
     NpcProcessPolicy               npcCellPolicy = NpcProcessPolicy::AiFar2;
-    void*                          npcCellPtr = nullptr;
+    uint32_t                       npcCellPoolIdx = uint32_t(-1);
+    uint32_t                       npcCellActorSlot = uint32_t(-1);
+    uint32_t                       societyPoseDebtSlot = uint32_t(-1);
+    uint32_t                       npcCombatSlot = uint32_t(-1);
+    uint32_t                       npcBodyCandidateSlot = uint32_t(-1);
+    uint32_t                       npcNearMemberSlot = uint32_t(-1);
+    bool                           inSocietyPoseDebts()  const noexcept { return societyPoseDebtSlot  != uint32_t(-1); }
+    bool                           inNpcCombat()         const noexcept { return npcCombatSlot        != uint32_t(-1); }
+    bool                           inNpcBodyCandidates() const noexcept { return npcBodyCandidateSlot != uint32_t(-1); }
+    bool                           inNpcNearMembers()    const noexcept { return npcNearMemberSlot    != uint32_t(-1); }
     Tempest::Vec3                  cellLo{}, cellHi{};
     bool                           animLodTargeted = false;
     uint32_t                       animLodSeed = 0;

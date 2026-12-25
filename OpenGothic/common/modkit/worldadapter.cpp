@@ -381,8 +381,8 @@ TimeOfDay RealWorldAdapter::timeOfDay() const {
   return TimeOfDay{int32_t(t.day()), int32_t(t.hour()), int32_t(t.minute())};
   }
 
-std::string RealWorldAdapter::worldId() const {
-  return std::string(wrld.name());
+std::string_view RealWorldAdapter::worldId() const {
+  return wrld.name();
   }
 
 int32_t RealWorldAdapter::levelOf(EntityId entity) const {

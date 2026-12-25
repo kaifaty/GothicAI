@@ -84,7 +84,8 @@ class IWorldAdapter {
       (void)center; (void)radiusCm; return {};
       }
     virtual TimeOfDay                 timeOfDay() const { return TimeOfDay{}; }
-    virtual std::string               worldId() const { return {}; }
+    // The view lives as long as the world keeps its name.
+    virtual std::string_view          worldId() const { return {}; }
     virtual int32_t                   levelOf(EntityId entity) const { (void)entity; return 1; }
     virtual bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
       (void)entity; (void)newLevel; (void)lpDelta; (void)hpDelta; return false;

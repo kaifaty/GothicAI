@@ -313,6 +313,8 @@ void WorldObjects::catchUpAnimation() {
       bodyCheckHero    = hero;
       bodyCheckHeroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
       bodyCheckDirty   = resumedAny;
+      if(resumedAny)
+        simTierBodyValid = false;
       }
     }
   if(!catchUp)

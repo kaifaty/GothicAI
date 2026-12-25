@@ -89,6 +89,7 @@ void WorldObjects::linkPlacedItem(PlacedItem& source, Item& item) {
   source.item=&item;
   item.placement.path=source.placement;
   item.placedZenId=source.zenId;
+  item.placedItemIdx=uint32_t(&source-placedItems.data());
   item.placedAllowed=source.validation.enabled;
   if(Settings::physicsFlags().placedItems)
     item.setPhysicsDisable();
@@ -258,10 +259,65 @@ static int64_t packPlacedCell(int32_t cx, int32_t cz) {
   return (int64_t(cx)<<32) | uint32_t(cz);
   }
 
+WorldObjects::PlacedItem* WorldObjects::placedSource(const Item& item) {
+  const size_t idx=item.placedItemIdx;
+  return idx<placedItems.size() && placedItems[idx].item==&item ? &placedItems[idx] : nullptr;
+  }
+
+void WorldObjects::insertPlacedCell(PlacedItem& source) {
+  constexpr float cellSize = 2200.f;
+  const auto pos = source.item->position();
+  const int32_t cx = int32_t(std::floor(pos.x/cellSize));
+  const int32_t cz = int32_t(std::floor(pos.z/cellSize));
+  const int64_t key = packPlacedCell(cx,cz);
+  if(source.cellSlot!=uint32_t(-1)) {
+    if(source.cellKey==key) {
+      placedItemCells[key][source.cellSlot].pos = pos;
+      return;
+      }
+    erasePlacedCell(source);
+    }
+  auto& cell = placedItemCells[key];
+  source.cellKey  = key;
+  source.cellSlot = uint32_t(cell.size());
+  cell.push_back({source.item,pos,uint32_t(&source-placedItems.data())});
+  }
+
+void WorldObjects::erasePlacedCell(PlacedItem& source) {
+  if(source.cellSlot==uint32_t(-1))
+    return;
+  auto& cell = placedItemCells[source.cellKey];
+  cell[source.cellSlot] = cell.back();
+  placedItems[cell[source.cellSlot].order].cellSlot = source.cellSlot;
+  cell.pop_back();
+  source.cellSlot = uint32_t(-1);
+  }
+
+void WorldObjects::erasePlacedDynamic(PlacedItem& source) {
+  if(source.dynamicSlot==uint32_t(-1))
+    return;
+  auto* last = placedDynamicItems.back();
+  placedDynamicItems[source.dynamicSlot] = last;
+  placedItems[last->placedItemIdx].dynamicSlot = source.dynamicSlot;
+  placedDynamicItems.pop_back();
+  source.dynamicSlot = uint32_t(-1);
+  }
+
+void WorldObjects::unlinkPlacedItem(Item& item) {
+  if(auto* source=placedSource(item)) {
+    erasePlacedCell(*source);
+    erasePlacedDynamic(*source);
+    source->item=nullptr;
+    }
+  item.placedItemIdx=uint32_t(-1);
+  }
+
 void WorldObjects::onPlacedItemPhysicsEnabled(Item& item) {
-  if(!item.isPlacedItem() || item.inPlacedDynamic)
+  auto* source=placedSource(item);
+  if(source==nullptr || item.inPlacedDynamic)
     return;
   item.inPlacedDynamic = true;
+  source->dynamicSlot  = uint32_t(placedDynamicItems.size());
   placedDynamicItems.push_back(&item);
   }
 
@@ -269,8 +325,19 @@ void WorldObjects::onPlacedItemPhysicsDisabled(Item& item) {
   if(!item.inPlacedDynamic)
     return;
   item.inPlacedDynamic = false;
-  std::erase(placedDynamicItems,&item);
-  placedItemCellsDirty = true;
+  if(auto* source=placedSource(item))
+    erasePlacedDynamic(*source);
+  onPlacedItemMoved(item);
+  }
+
+// The item rests at a new place: only its own entry changes. A pending full rebuild reads the place itself.
+void WorldObjects::onPlacedItemMoved(Item& item) {
+  auto* source=placedSource(item);
+  if(placedItemCellsDirty || source==nullptr)
+    return;
+  if(source->validation.enabled)
+    insertPlacedCell(*source); else
+    erasePlacedCell(*source);
   }
 
 void WorldObjects::trackUnenabledNonPlacedItem(Item& item) {
@@ -293,10 +360,9 @@ void WorldObjects::onItemPhysicsDisabled(Item& item) {
   }
 
 void WorldObjects::rebuildPlacedItemCells() {
-  constexpr float cellSize = 2200.f;
   placedItemCells.clear();
-  for(size_t i=0; i<placedItems.size(); ++i) {
-    auto& source = placedItems[i];
+  for(auto& source:placedItems) {
+    source.cellSlot = uint32_t(-1);
     auto* item = source.item;
     if(item==nullptr)
       continue;
@@ -305,10 +371,7 @@ void WorldObjects::rebuildPlacedItemCells() {
         item->setPhysicsDisable();
       continue;
       }
-    const auto pos = item->position();
-    const int32_t cx = int32_t(std::floor(pos.x/cellSize));
-    const int32_t cz = int32_t(std::floor(pos.z/cellSize));
-    placedItemCells[packPlacedCell(cx,cz)].push_back({item,pos,uint32_t(i)});
+    insertPlacedCell(source);
     }
   placedItemCellsDirty = false;
   }
@@ -329,8 +392,7 @@ void WorldObjects::tickPlacedItems() {
   for(size_t i=placedDynamicItems.size(); i-->0;) {
     auto* item=placedDynamicItems[i];
     if(!item->isDynamic()) {
-      item->inPlacedDynamic=false;
-      placedDynamicItems.erase(placedDynamicItems.begin()+ptrdiff_t(i));
+      onPlacedItemPhysicsDisabled(*item);
       continue;
       }
     if(!item->placedAllowed) {
@@ -343,8 +405,6 @@ void WorldObjects::tickPlacedItems() {
     if(distance>leaveSquared && item->physicsBodyId()!=uint32_t(-1) && item->physicsSleeping())
       item->setPhysicsDisable();
     }
-  if(placedItemCellsDirty)
-    rebuildPlacedItemCells();
   placedWakeScratch.clear();
   const int32_t hcx=int32_t(std::floor(heroPos.x/cellSize));
   const int32_t hcz=int32_t(std::floor(heroPos.z/cellSize));

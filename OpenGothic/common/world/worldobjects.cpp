@@ -110,6 +110,7 @@ WorldObjects::~WorldObjects() {
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
   deferredSyncOrderProbe = nullptr;
+  clearNpcTrackingSets();
   statusEffects.clear();
   simScheduler.clear();
   eventBus.clear();
@@ -140,8 +141,11 @@ void WorldObjects::load(Serialize &fin) {
   if(v!=Serialize::Current)
     throw std::runtime_error("Unsupported world save version");
   }
-  for(auto& source:placedItems)
+  for(auto& source:placedItems) {
     source.item=nullptr;
+    source.cellSlot=uint32_t(-1);
+    source.dynamicSlot=uint32_t(-1);
+    }
   placedDynamicItems.clear();
   placedItemCells.clear();
   placedItemCellsDirty = true;
@@ -180,6 +184,7 @@ void WorldObjects::load(Serialize &fin) {
   deferredAnimations.clear();
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
+  clearNpcTrackingSets();
   nextNpcOrderSeq = 0;
   npcArr.resize(sz);
   for(size_t i=0; i<sz; ++i) {
@@ -718,17 +723,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.suspendRagdoll();
       npc.simTick().pending = npc.pendingSimTick();
       npc.simTick().idleParked = false;
-      npc.inNpcCellMembers = false;
-      npc.cellDeferred = false;
-      npc.inSocietyPoseDebts = false;
-      if(npc.inNpcCombat) {
-        npcCombat.erase(&npc);
-        npc.inNpcCombat = false;
-        }
-      npc.inNpcBodyCandidates = false;
-      npc.inNpcNearMembers = false;
-      npc.npcCellPtr = nullptr;
-      npc.npcPassCellChange = false;
+      removeNpcFromTrackingSets(npc);
       npc.setAnimationLodTargeted(false);
       std::erase(animLodPinned,&npc);
       noteNpcRagdoll(npc,false);
@@ -1007,7 +1002,9 @@ Item* WorldObjects::addItem(const WorldEntities::SceneEntry& vob,const WorldEnti
   it->placement.path=source.placement;
   it->placedZenId=vob.handle;
   untrackUnenabledNonPlacedItem(*it);
+  it->placedItemIdx=uint32_t(placedItems.size());
   placedItems.push_back(std::move(source));
+  onPlacedItemMoved(*it);
   return it;
   }
 
@@ -1034,15 +1031,10 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
   ret->setEntityId({});
   ret->setPhysicsDisable();
   if(ret->isPlacedItem()) {
-    for(auto& source:placedItems)
-      if(source.item==ret.get()) {
-        source.item=nullptr;
-        break;
-        }
+    unlinkPlacedItem(*ret);
     ret->placement.path.clear();
     ret->placedZenId=uint32_t(-1);
     ret->placedAllowed=true;
-    placedItemCellsDirty=true;
     }
   onItemRemoved(*ret);
   return ret;

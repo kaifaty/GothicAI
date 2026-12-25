@@ -302,7 +302,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
     void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
     void                 onItemPhysicsDisabled(Item& item) { wobj.onItemPhysicsDisabled(item); }
-    void                 invalidatePlacedItemCells() { wobj.invalidatePlacedItemCells(); }
+    void                 onPlacedItemMoved(Item& item) { wobj.onPlacedItemMoved(item); }
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);
     uint64_t             itemsVersion() const { return wobj.itemsVersion(); }
@@ -485,6 +485,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend class AttachmentGroup;
     friend struct WorldDataContract;
     friend struct WorldDeferredAnimContract;
+    friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
     friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;

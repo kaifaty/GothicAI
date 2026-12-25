@@ -201,6 +201,7 @@ jobs:
             gothic-cluster-voxels-test \
             gothic-mesh-impostor-test \
             gothic-world-deferred-anim-contract \
+            gothic-world-npccells-contract \
             gothic-world-sound-contract \
             gothic-world-npcid-contract \
             gothic-world-dead-npcs-contract \
@@ -327,6 +328,7 @@ jobs:
             gothic-cluster-lod-test
             gothic-cluster-voxels-test
             gothic-world-deferred-anim-contract
+            gothic-world-npccells-contract
             gothic-world-sound-contract
             gothic-world-npcid-contract
             gothic-world-dead-npcs-contract

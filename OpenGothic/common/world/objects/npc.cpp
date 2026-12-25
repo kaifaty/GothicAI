@@ -219,7 +219,7 @@ Npc::~Npc(){
     owner.noteNpcRagdoll(*this,false);
   if(ragdollPrepareIdx!=uint32_t(-1))
     owner.removeNpcRagdollPrepare(*this);
-  if(inNpcCombat) {
+  if(inNpcCombat()) {
     currentTarget = nullptr;
     owner.noteNpcCombat(*this);
     }
