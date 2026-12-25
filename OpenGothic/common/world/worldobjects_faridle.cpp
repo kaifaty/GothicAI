@@ -97,6 +97,8 @@ void WorldObjects::destroyFarIdle() {
         }
       }
     farIdle.reset();
+    poseDispatchDirty = true;
+    nativePoseOrderDirty = false;
     }
   }
 

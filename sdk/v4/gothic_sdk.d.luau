@@ -310,6 +310,15 @@ export type ItemUseEffectCtx = {
   is_player: boolean,
 }
 
+export type ItemEquipRejectedCtx = {
+  actor: EntityId,
+  item_id: string,
+  is_player: boolean,
+  reason: "attribute",
+  attribute: number,
+  required: number,
+}
+
 export type ItemEquipCtx = {
   actor: EntityId,
   item_uid: ItemUid?,
@@ -613,7 +622,7 @@ declare events: {
 }
 
 declare hooks: {
-  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "dialog.choices" | "dialog.exec" | "chapter.enter" | "trigger.fire" | "world.enter" | "world.leave" | "perception.assess" | "ai_state.enter" | "ai_state.exit" | "crime.report" | "combat.dodge" | "ai.tool_call" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "dialog.choices" | "dialog.exec" | "chapter.enter" | "trigger.fire" | "world.enter" | "world.leave" | "perception.assess" | "ai_state.enter" | "ai_state.exit" | "crime.report" | "combat.dodge" | "ai.tool_call" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", filter_id: string, fn: (...any) -> ...any) -> ()),
+  register: ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.equip_rejected" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "dialog.choices" | "dialog.exec" | "chapter.enter" | "trigger.fire" | "world.enter" | "world.leave" | "perception.assess" | "ai_state.enter" | "ai_state.exit" | "crime.report" | "combat.dodge" | "ai.tool_call" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", fn: (...any) -> ...any, filter_id: string?) -> ()) & ((hook_name: "trade.quote" | "item.use" | "item.use_effect" | "item.equip" | "item.equip_rejected" | "item.unequip" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "dialog.choices" | "dialog.exec" | "chapter.enter" | "trigger.fire" | "world.enter" | "world.leave" | "perception.assess" | "ai_state.enter" | "ai_state.exit" | "crime.report" | "combat.dodge" | "ai.tool_call" | "damage.calculate" | "spell.mana" | "spell.cast" | "spell.execute" | "combat.formula" | "level.up" | "routine.enter" | "routine.exit", filter_id: string, fn: (...any) -> ...any) -> ()),
 }
 
 declare timers: {

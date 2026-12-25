@@ -8,15 +8,33 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <type_traits>
 #include <vector>
+
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#  define GOTHIC_REACH_HAS_SANITIZER 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#    define GOTHIC_REACH_HAS_SANITIZER 1
+#  else
+#    define GOTHIC_REACH_HAS_SANITIZER 0
+#  endif
+#else
+#  define GOTHIC_REACH_HAS_SANITIZER 0
+#endif
 
 static_assert(std::is_copy_constructible_v<Reach> && std::is_copy_assignable_v<Reach>,
               "Reach must preserve value copy semantics");
@@ -26,6 +44,136 @@ static_assert(std::is_nothrow_move_constructible_v<Reach> && std::is_nothrow_mov
 struct ReachRigContract final {
   static const void* rigPtr(const Reach& r) { return r.rig.get(); }
   };
+
+namespace {
+
+constexpr bool kAllocCountingEnabled = (GOTHIC_REACH_HAS_SANITIZER == 0);
+
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+#if !GOTHIC_REACH_HAS_SANITIZER
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += static_cast<uint64_t>(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  void* p = nullptr;
+#if defined(_WIN32)
+  p = _aligned_malloc(size, align);
+#else
+  if(size > (std::size_t(-1) - (align - 1u)))
+    return nullptr;
+  const std::size_t rounded = ((size + align - 1u) / align) * align;
+  p = std::aligned_alloc(align, rounded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += static_cast<uint64_t>(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* p) noexcept { std::free(p); }
+
+void trackedAlignedFree(void* p) noexcept {
+#if defined(_WIN32)
+  _aligned_free(p);
+#else
+  std::free(p);
+#endif
+  }
+#endif
+
+struct ScopedAllocCounter final {
+  bool     prevActive = false;
+  uint64_t prevCount  = 0;
+  uint64_t prevBytes  = 0;
+
+  ScopedAllocCounter() noexcept {
+    prevActive = g_allocTracker.active;
+    prevCount  = g_allocTracker.count;
+    prevBytes  = g_allocTracker.bytes;
+    g_allocTracker.active = true;
+    g_allocTracker.count  = 0;
+    g_allocTracker.bytes  = 0;
+    }
+
+  ScopedAllocCounter(const ScopedAllocCounter&) = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  ScopedAllocCounter(ScopedAllocCounter&&) = delete;
+  ScopedAllocCounter& operator=(ScopedAllocCounter&&) = delete;
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = prevActive;
+    g_allocTracker.count  = prevCount;
+    g_allocTracker.bytes  = prevBytes;
+    }
+
+  uint64_t count() const noexcept { return g_allocTracker.count; }
+  uint64_t bytes() const noexcept { return g_allocTracker.bytes; }
+  };
+
+volatile uint64_t g_benchSink = 0;
+
+void mixBenchSink(uint64_t v) noexcept {
+  g_benchSink = g_benchSink ^ v;
+  }
+
+} // namespace
+
+#if !GOTHIC_REACH_HAS_SANITIZER
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return trackedAlignedMallocNoThrow(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return trackedAlignedMallocNoThrow(size, al); }
+
+void operator delete(void* p) noexcept { trackedFree(p); }
+void operator delete[](void* p) noexcept { trackedFree(p); }
+void operator delete(void* p, std::size_t) noexcept { trackedFree(p); }
+void operator delete[](void* p, std::size_t) noexcept { trackedFree(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { trackedFree(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { trackedFree(p); }
+void operator delete(void* p, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(p); }
+#endif
 
 namespace {
 
@@ -76,7 +224,8 @@ Tempest::Vec3 posOf(const Tempest::Matrix4x4& m) {
   return {m.at(3, 0), m.at(3, 1), m.at(3, 2)};
   }
 
-Skeleton makeReachSkeleton(size_t totalBones, std::string_view name, bool withArms = true, bool withTwist = false) {
+Skeleton makeReachSkeleton(size_t totalBones, std::string_view name, bool withArms = true,
+                           bool withTwist = false, size_t extraArmBones = 0) {
   asset::ModelHierarchy src{};
   auto addNode = [&](int16_t parent, const char* nodeName, float x, float y, float z) -> int16_t {
     asset::ModelHierarchyNode n{};
@@ -120,6 +269,14 @@ Skeleton makeReachSkeleton(size_t totalBones, std::string_view name, bool withAr
       (void)addNode(lFore, "BIP01 L FOREARM_TWIST", -13.f, -2.f, 2.f);
       (void)addNode(rFore, "BIP01 R FOREARM_TWIST",  13.f, -2.f, 2.f);
       }
+
+    for(size_t k = 0; k < extraArmBones; ++k) {
+      const float step = 1.f + 0.1f * float(k);
+      const std::string lName = "EXTRA_L_HAND_BONE_" + std::to_string(k);
+      const std::string rName = "EXTRA_R_HAND_BONE_" + std::to_string(k);
+      (void)addNode(lHand, lName.c_str(), -step, -0.5f, 0.2f);
+      (void)addNode(rHand, rName.c_str(),  step, -0.5f, 0.2f);
+      }
     }
 
   while(src.nodes.size() < totalBones) {
@@ -136,9 +293,42 @@ Skeleton makeReachSkeleton(size_t totalBones, std::string_view name, bool withAr
   return Skeleton(src, nullptr, name);
   }
 
+std::vector<size_t> collectSubtree(const Skeleton& sk, size_t root) {
+  std::vector<size_t> out;
+  for(size_t i = 0; i < sk.nodes.size(); ++i) {
+    for(size_t p = i; p < sk.nodes.size(); p = sk.nodes[p].parent) {
+      if(p == root) {
+        out.push_back(i);
+        break;
+        }
+      }
+    }
+  return out;
+  }
+
+std::vector<Tempest::Matrix4x4> makeDistinctPose(const Skeleton& sk) {
+  auto tr = sk.tr;
+  for(size_t i = 0; i < tr.size(); ++i) {
+    // Rotate orientation in place without changing world joint positions so rollback
+    // mismatches on any single bone fail bit-for-bit matrix comparisons immediately.
+    tr[i].rotateOZ(float((i % 7) + 1) * 3.f);
+    }
+  return tr;
+  }
+
+float vecDist(const Tempest::Vec3& a, const Tempest::Vec3& b) {
+  const float dx = a.x - b.x;
+  const float dy = a.y - b.y;
+  const float dz = a.z - b.z;
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
 void testFootprintAndSharing() {
   // Previously Reach embedded 21 std::vector<size_t> subtrees inline (~1040 B + 21 heap allocs per Pose).
-  require(sizeof(Reach) <= 512, "sizeof(Reach) must stay compact without 21 inline std::vector subtrees");
+  // Rollback storage in Reach::applyArm must remain stack-local so dormant Reach/Pose never grow.
+  require(sizeof(Reach) <= 512, "sizeof(Reach) must stay compact without inline subtrees or rollback buffers");
+  require(sizeof(Pose) <= 2048, "dormant sizeof(Pose) must stay compact");
+  require(sizeof(XsomaPose) <= 3072, "dormant sizeof(XsomaPose) must stay compact");
 
   const Skeleton skel45  = makeReachSkeleton(45, "REACH_RIG_45.MDS", true, false);
   const Skeleton skel65  = makeReachSkeleton(65, "REACH_RIG_65_TWIST.MDS", true, true);
@@ -506,6 +696,388 @@ void testBindLatencyBenchmark() {
   bench(65, true,  "rig65_twist");
   }
 
+void testApplyArmRollbackAndZeroAlloc() {
+  auto makeTwoPassWallInput = [](bool v2, bool stopping, bool freeL = true, bool freeR = true) {
+    Reach::Input in{};
+    in.dt            = 30;
+    in.active        = true;
+    in.v2            = v2;
+    in.toward        = {0.f, 0.f, 1.f};
+    in.facing        = {0.f, 0.f, 1.f};
+    in.approachSpeed = 300.f;
+    in.stopping      = stopping;
+    in.free          = {freeL, freeR};
+    // Low close wall targets force forearm vs upward-fingers angle > wristLim (pass 0 -> rollback -> pass 1).
+    in.target[0]     = {true, true, {-20.f, 112.f, 20.f}, {0.f, 0.f, -1.f}};
+    in.target[1]     = {true, true, { 20.f, 112.f, 20.f}, {0.f, 0.f, -1.f}};
+    return in;
+    };
+
+  // 1) Zero heap allocations during Reach::apply() for inline rigs (BIP01 45, twist 65, X-SOMA-like 65 with 21 arm bones).
+  {
+    const Skeleton skel45    = makeReachSkeleton(45, "REACH_APPLY_45.MDS", true, false, 0);
+    const Skeleton skel65    = makeReachSkeleton(65, "REACH_APPLY_65.MDS", true, true,  0);
+    const Skeleton skelXsoma = makeReachSkeleton(65, "REACH_APPLY_XSOMA.MDS", true, true, 16);
+    const Skeleton* rigs[]   = {&skel45, &skel65, &skelXsoma};
+
+    for(const Skeleton* sk : rigs) {
+      const size_t lUpper = sk->findNode("BIP01 L UPPERARM");
+      const size_t rUpper = sk->findNode("BIP01 R UPPERARM");
+      const auto lTree = collectSubtree(*sk, lUpper);
+      const auto rTree = collectSubtree(*sk, rUpper);
+      require(lTree.size() <= 32 && rTree.size() <= 32, "standard and X-SOMA rigs must fit inline rollback capacity");
+
+      // v1 chest-height (single-pass) & low-wall (2-pass wrist-limit rollback)
+      for(bool lowWall : {false, true}) {
+        Reach r;
+        r.setSkeleton(sk);
+        Reach::Input in = makeTwoPassWallInput(false, false);
+        if(!lowWall) {
+          in.target[0] = {true, true, {-22.f, 136.f, 34.f}, {0.f, 0.f, -1.f}};
+          in.target[1] = {true, true, { 22.f, 136.f, 34.f}, {0.f, 0.f, -1.f}};
+          }
+        for(int s = 0; s < 8; ++s)
+          r.update(in);
+        auto tr = makeDistinctPose(*sk);
+        const auto trBefore = tr;
+        {
+          ScopedAllocCounter allocs;
+          r.apply(tr.data(), tr.size());
+          if(kAllocCountingEnabled) {
+            require(allocs.count() == 0 && allocs.bytes() == 0,
+                    "v1 Reach::apply must perform 0 heap allocations on inline arm subtrees");
+            }
+          }
+        Reach::Probe pr;
+        r.probe(pr);
+        require(pr.weight[0] > 0.99f && pr.weight[1] > 0.99f, "v1 reach must ramp both arms to full weight");
+        require(pr.elbow[0] > 0.f && pr.elbow[1] > 0.f, "v1 reach must solve both elbows");
+        if(lowWall) {
+          require(pr.wrist[0] >= Reach::form().wrist - 1.f && pr.wrist[0] <= Reach::form().wrist + 1.f &&
+                  pr.wrist[1] >= Reach::form().wrist - 1.f && pr.wrist[1] <= Reach::form().wrist + 1.f,
+                  "v1 2-pass wrist-limit rollback must hit and clamp final wrist angle to form().wrist");
+          }
+        std::vector<uint8_t> inArm(sk->nodes.size(), 0);
+        for(size_t b : lTree) inArm[b] = 1;
+        for(size_t b : rTree) inArm[b] = 1;
+        for(size_t i = 0; i < tr.size(); ++i) {
+          require(matrixFinite(tr[i]), "v1 Reach::apply must produce finite matrices");
+          if(!inArm[i])
+            require(matricesExact(tr[i], trBefore[i]), "v1 applyArm must never mutate bones outside arm subtrees");
+          }
+        }
+
+      // v2 two-hand sprint approach (clavicle + forearm twist + finger curl + 2-pass wrist-limit) and wall-stop brake
+      for(bool stopping : {false, true}) {
+        Reach r;
+        r.setSkeleton(sk);
+        Reach::Input in = makeTwoPassWallInput(true, stopping);
+        const int steps = stopping ? 5 : 10;
+        for(int s = 0; s < steps; ++s)
+          r.update(in);
+        auto tr = makeDistinctPose(*sk);
+        {
+          ScopedAllocCounter allocs;
+          r.apply(tr.data(), tr.size());
+          if(kAllocCountingEnabled) {
+            require(allocs.count() == 0 && allocs.bytes() == 0,
+                    "v2 Reach::apply must perform 0 heap allocations on inline arm subtrees");
+            }
+          }
+        Reach::Probe pr;
+        r.probe(pr);
+        require(pr.weight[0] > 0.2f && pr.weight[1] > 0.2f, "v2 reach must engage both arms");
+        if(!stopping) {
+          require(pr.wrist[0] >= Reach::V2WristMax - 1.f && pr.wrist[0] <= Reach::V2WristMax + 1.f &&
+                  pr.wrist[1] >= Reach::V2WristMax - 1.f && pr.wrist[1] <= Reach::V2WristMax + 1.f,
+                  "v2 2-pass wrist-limit rollback must hit and clamp wrist angle to V2WristMax");
+          }
+        for(const auto& m : tr)
+          require(matrixFinite(m), "v2 Reach::apply must produce finite matrices");
+        }
+      }
+    }
+
+  // 2) Exact !twoBone rollback restoration and arm isolation on both inline (21 bones) and heap-fallback (39 bones) rigs.
+  auto verifyRollbackIsolation = [&](const Skeleton& sk, bool expectHeapFallback) {
+    const size_t lClav  = sk.findNode("BIP01 L CLAVICLE");
+    const size_t lUpper = sk.findNode("BIP01 L UPPERARM");
+    const size_t lFore  = sk.findNode("BIP01 L FOREARM");
+    const size_t lHand  = sk.findNode("BIP01 L HAND");
+    const size_t rUpper = sk.findNode("BIP01 R UPPERARM");
+    const size_t rFore  = sk.findNode("BIP01 R FOREARM");
+    const size_t rHand  = sk.findNode("BIP01 R HAND");
+    const auto lTree = collectSubtree(sk, lUpper);
+    const auto rTree = collectSubtree(sk, rUpper);
+    require(expectHeapFallback ? (lTree.size() > 32 && rTree.size() > 32)
+                               : (lTree.size() <= 32 && rTree.size() <= 32),
+            "unexpected arm subtree size for rollback isolation test");
+
+    std::vector<uint8_t> inArm(sk.nodes.size(), 0);
+    for(size_t b : lTree) inArm[b] = 1;
+    for(size_t b : rTree) inArm[b] = 2;
+
+    const auto baseTr = makeDistinctPose(sk);
+    const Reach::Input inBoth = makeTwoPassWallInput(false, false, true, true);
+    const Reach::Input inLeftOnly = makeTwoPassWallInput(false, false, true, false);
+    const Reach::Input inRightOnly = makeTwoPassWallInput(false, false, false, true);
+
+    // 2a) Arm 0 fails twoBone (lFore collapsed onto lUpper so lay rotates upperSpan, then twoBone returns false);
+    //     Arm 1 must still solve identically to a right-only reference, and Arm 0 + non-arm bones must match bit-for-bit.
+    {
+      Reach refRight;
+      refRight.setSkeleton(&sk);
+      for(int s = 0; s < 8; ++s)
+        refRight.update(inRightOnly);
+      auto trRefRight = baseTr;
+      refRight.apply(trRefRight.data(), trRefRight.size());
+
+      Reach r;
+      r.setSkeleton(&sk);
+      for(int s = 0; s < 8; ++s)
+        r.update(inBoth);
+      auto tr = baseTr;
+      const auto lUpperPos = posOf(tr[lUpper]);
+      tr[lFore].set(3, 0, lUpperPos.x);
+      tr[lFore].set(3, 1, lUpperPos.y);
+      tr[lFore].set(3, 2, lUpperPos.z);
+      const auto trBefore = tr;
+
+      {
+        ScopedAllocCounter allocs;
+        r.apply(tr.data(), tr.size());
+        if(kAllocCountingEnabled) {
+          if(!expectHeapFallback) {
+            require(allocs.count() == 0 && allocs.bytes() == 0,
+                    "arm 0 rollback on inline rig must perform 0 heap allocations");
+            } else {
+            const uint64_t subtreeBudget = 2u * static_cast<uint64_t>(lTree.size() * sizeof(Tempest::Matrix4x4) + 256u);
+            const uint64_t fullSkeletonBytes = 2u * static_cast<uint64_t>(sk.nodes.size() * sizeof(Tempest::Matrix4x4));
+            require(allocs.count() == 2 && allocs.bytes() <= subtreeBudget && allocs.bytes() < fullSkeletonBytes,
+                    "heap fallback must allocate only the arm subtree, not the full skeleton");
+            }
+          }
+        }
+
+      for(size_t b : lTree)
+        require(matricesExact(tr[b], trBefore[b]),
+                "arm 0 !twoBone rollback must restore every bone in left upperSpan bit-for-bit");
+      for(size_t b : rTree)
+        require(matricesExact(tr[b], trRefRight[b]),
+                "arm 0 rollback must leave arm 1 solution bit-for-bit identical to right-only solve");
+      require(!matricesExact(tr[rHand], trBefore[rHand]), "arm 1 must actively move to its target");
+      for(size_t i = 0; i < tr.size(); ++i)
+        if(inArm[i] == 0)
+          require(matricesExact(tr[i], trBefore[i]), "arm 0 rollback must never disturb non-arm bones");
+      }
+
+    // 2b) Arm 0 succeeds (2-pass wrist-limit solve), Arm 1 fails twoBone:
+    //     Arm 0 must match left-only reference bit-for-bit and Arm 1 must roll back bit-for-bit.
+    {
+      Reach refLeft;
+      refLeft.setSkeleton(&sk);
+      for(int s = 0; s < 8; ++s)
+        refLeft.update(inLeftOnly);
+      auto trRefLeft = baseTr;
+      refLeft.apply(trRefLeft.data(), trRefLeft.size());
+
+      Reach r;
+      r.setSkeleton(&sk);
+      for(int s = 0; s < 8; ++s)
+        r.update(inBoth);
+      auto tr = baseTr;
+      const auto rUpperPos = posOf(tr[rUpper]);
+      tr[rFore].set(3, 0, rUpperPos.x);
+      tr[rFore].set(3, 1, rUpperPos.y);
+      tr[rFore].set(3, 2, rUpperPos.z);
+      const auto trBefore = tr;
+
+      {
+        ScopedAllocCounter allocs;
+        r.apply(tr.data(), tr.size());
+        if(kAllocCountingEnabled && !expectHeapFallback) {
+          require(allocs.count() == 0 && allocs.bytes() == 0,
+                  "arm 1 rollback on inline rig must perform 0 heap allocations");
+          }
+        }
+
+      for(size_t b : lTree)
+        require(matricesExact(tr[b], trRefLeft[b]),
+                "arm 1 rollback must never overwrite arm 0's solved bones");
+      require(!matricesExact(tr[lHand], trBefore[lHand]), "arm 0 must actively move to its target");
+      for(size_t b : rTree)
+        require(matricesExact(tr[b], trBefore[b]),
+                "arm 1 !twoBone rollback must restore every bone in right upperSpan bit-for-bit");
+      for(size_t i = 0; i < tr.size(); ++i)
+        if(inArm[i] == 0)
+          require(matricesExact(tr[i], trBefore[i]), "arm 1 rollback must never disturb non-arm bones");
+      }
+
+    // 2c) v2 clavicle coupling occurs BEFORE upperSpan snapshot: on !twoBone failure, upperSpan
+    //     must roll back to the post-clavicle rigid pose (preserving clavicle rotation and arm rigid lengths).
+    {
+      Reach r;
+      r.setSkeleton(&sk);
+      const Reach::Input inV2 = makeTwoPassWallInput(true, false, true, true);
+      for(int s = 0; s < 10; ++s)
+        r.update(inV2);
+      auto tr = baseTr;
+      const auto lUpperPos = posOf(tr[lUpper]);
+      tr[lFore].set(3, 0, lUpperPos.x);
+      tr[lFore].set(3, 1, lUpperPos.y);
+      tr[lFore].set(3, 2, lUpperPos.z);
+      const float origClavToHand = vecDist(posOf(tr[lHand]), posOf(tr[lClav]));
+      const float origUpperToHand = vecDist(posOf(tr[lHand]), posOf(tr[lUpper]));
+      const auto trBefore = tr;
+
+      {
+        ScopedAllocCounter allocs;
+        r.apply(tr.data(), tr.size());
+        if(kAllocCountingEnabled && !expectHeapFallback) {
+          require(allocs.count() == 0 && allocs.bytes() == 0,
+                  "v2 clavicle + !twoBone rollback on inline rig must perform 0 heap allocations");
+          }
+        }
+
+      Reach::Probe pr;
+      r.probe(pr);
+      require(pr.clavicleDeg[0] > 0.1f, "v2 clavicle coupling must activate before arm IK snapshot");
+      require(!matricesExact(tr[lClav], trBefore[lClav]), "v2 clavicle bone must rotate");
+      const float afterClavToHand  = vecDist(posOf(tr[lHand]), posOf(tr[lClav]));
+      const float afterUpperToHand = vecDist(posOf(tr[lHand]), posOf(tr[lUpper]));
+      require(std::fabs(afterClavToHand - origClavToHand) < 1.e-2f &&
+              std::fabs(afterUpperToHand - origUpperToHand) < 1.e-2f,
+              "v2 !twoBone rollback must restore upperSpan to its post-clavicle rigid pose");
+      for(const auto& m : tr)
+        require(matrixFinite(m), "v2 rollback pose must stay finite");
+      }
+    };
+
+  const Skeleton skelInline    = makeReachSkeleton(65,  "REACH_ROLLBACK_INLINE.MDS",     true, true, 16);
+  const Skeleton skelCapExact  = makeReachSkeleton(96,  "REACH_ROLLBACK_CAP32.MDS",      true, true, 27);
+  const Skeleton skelCapOver   = makeReachSkeleton(110, "REACH_ROLLBACK_CAP33.MDS",      true, true, 28);
+  const Skeleton skelFallback  = makeReachSkeleton(140, "REACH_ROLLBACK_FALLBACK.MDS",   true, true, 34);
+  require(collectSubtree(skelCapExact, skelCapExact.findNode("BIP01 L UPPERARM")).size() == 32,
+          "boundary rig must hit exact InlineCap == 32");
+  require(collectSubtree(skelCapOver, skelCapOver.findNode("BIP01 L UPPERARM")).size() == 33,
+          "overflow boundary rig must hit InlineCap + 1 == 33");
+  verifyRollbackIsolation(skelInline, false);
+  verifyRollbackIsolation(skelCapExact, false);
+  verifyRollbackIsolation(skelCapOver, true);
+  verifyRollbackIsolation(skelFallback, true);
+
+  // 3) Parallel pose-worker contract: 8 threads running Reach::apply() simultaneously with 0 allocs and exact parity.
+  {
+    const Skeleton sharedSkel = makeReachSkeleton(65, "REACH_PARALLEL_APPLY.MDS", true, true, 16);
+    Reach primer;
+    primer.setSkeleton(&sharedSkel);
+    const Reach::Input in = makeTwoPassWallInput(true, false, true, true);
+    const auto baseTr = makeDistinctPose(sharedSkel);
+
+    constexpr size_t NumThreads = 8;
+    std::atomic<bool> go{false};
+    std::vector<std::vector<Tempest::Matrix4x4>> outPoses(NumThreads);
+    std::vector<uint64_t> threadAllocs(NumThreads, 0);
+    std::vector<std::thread> threads;
+    threads.reserve(NumThreads);
+    for(size_t t = 0; t < NumThreads; ++t) {
+      threads.emplace_back([&, t]() {
+        Reach r;
+        r.setSkeleton(&sharedSkel);
+        for(int s = 0; s < 10; ++s)
+          r.update(in);
+        auto tr = baseTr;
+        while(!go.load(std::memory_order_acquire)) {}
+        ScopedAllocCounter allocs;
+        for(int iter = 0; iter < 50; ++iter) {
+          tr = baseTr;
+          r.apply(tr.data(), tr.size());
+          }
+        threadAllocs[t] = allocs.count();
+        outPoses[t] = std::move(tr);
+        });
+      }
+    go.store(true, std::memory_order_release);
+    for(auto& th : threads)
+      th.join();
+
+    for(size_t t = 0; t < NumThreads; ++t) {
+      if(kAllocCountingEnabled)
+        require(threadAllocs[t] == 0, "parallel Reach::apply worker must perform 0 heap allocations");
+      require(outPoses[t].size() == baseTr.size(), "parallel Reach::apply must preserve bone count");
+      for(size_t b = 0; b < baseTr.size(); ++b) {
+        require(matrixFinite(outPoses[t][b]), "parallel Reach::apply must produce finite transforms");
+        require(matricesExact(outPoses[t][b], outPoses[0][b]),
+                "parallel Reach::apply across threads must produce bit-for-bit identical poses");
+        }
+      }
+    }
+  }
+
+void testApplyLatencyTelemetry() {
+  using Clock = std::chrono::steady_clock;
+  auto benchApply = [](size_t bones, bool withTwist, size_t extraArmBones, const char* label) {
+    const Skeleton sk = makeReachSkeleton(bones, label, true, withTwist, extraArmBones);
+    const size_t lUpper = sk.findNode("BIP01 L UPPERARM");
+    const size_t upperSpanCount = collectSubtree(sk, lUpper).size();
+
+    Reach r;
+    r.setSkeleton(&sk);
+    Reach::Input in{};
+    in.dt            = 30;
+    in.active        = true;
+    in.v2            = true;
+    in.toward        = {0.f, 0.f, 1.f};
+    in.facing        = {0.f, 0.f, 1.f};
+    in.approachSpeed = 300.f;
+    in.free          = {true, true};
+    in.target[0]     = {true, true, {-20.f, 112.f, 20.f}, {0.f, 0.f, -1.f}};
+    in.target[1]     = {true, true, { 20.f, 112.f, 20.f}, {0.f, 0.f, -1.f}};
+    for(int s = 0; s < 10; ++s)
+      r.update(in);
+
+    const auto baseTr = makeDistinctPose(sk);
+    auto tr = baseTr;
+    constexpr size_t Rounds = 21;
+    constexpr size_t Batch  = 200;
+    std::vector<double> nsPerCall;
+    nsPerCall.reserve(Rounds);
+    uint64_t totalAllocs = 0;
+
+    for(size_t round = 0; round < Rounds; ++round) {
+      ScopedAllocCounter allocs;
+      const auto t0 = Clock::now();
+      for(size_t i = 0; i < Batch; ++i) {
+        std::copy(baseTr.begin(), baseTr.end(), tr.begin());
+        r.apply(tr.data(), tr.size());
+        }
+      const auto t1 = Clock::now();
+      totalAllocs += allocs.count();
+      uint32_t bits = 0;
+      const float x = tr[sk.findNode("BIP01 L HAND")].at(3, 0);
+      std::memcpy(&bits, &x, sizeof(bits));
+      mixBenchSink(bits);
+      nsPerCall.push_back(double(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()) / double(Batch));
+      }
+
+    if(kAllocCountingEnabled)
+      require(totalAllocs == 0, "Reach::apply steady-state telemetry must record 0 heap allocations");
+    std::sort(nsPerCall.begin(), nsPerCall.end());
+    const double p50 = nsPerCall[nsPerCall.size() / 2];
+    const double p95 = nsPerCall[std::min(nsPerCall.size() - 1, size_t(0.95 * double(nsPerCall.size() - 1)))];
+    std::printf("Reach apply [%s]: upperSpan=%zu/%zu bones (snapshot %zu B vs full %zu B), "
+                "allocs=%llu, p50=%.1f ns, p95=%.1f ns\n",
+                label, upperSpanCount, sk.nodes.size(),
+                upperSpanCount * sizeof(Tempest::Matrix4x4),
+                sk.nodes.size() * sizeof(Tempest::Matrix4x4),
+                static_cast<unsigned long long>(totalAllocs), p50, p95);
+    };
+
+  benchApply(45, false,  0, "apply_bip01_45");
+  benchApply(65, true,   0, "apply_twist_65");
+  benchApply(65, true,  16, "apply_xsoma_65");
+  }
+
 } // namespace
 
 int main() {
@@ -513,7 +1085,9 @@ int main() {
   testRebindCopyMoveAndLifetime();
   testConcurrentFirstBind();
   testV1V2FunctionalParity();
+  testApplyArmRollbackAndZeroAlloc();
   testBindLatencyBenchmark();
+  testApplyLatencyTelemetry();
   std::printf("Reach rig contract: all checks passed\n");
   return 0;
   }

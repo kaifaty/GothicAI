@@ -74,6 +74,8 @@ struct ItemEquipHookInput final {
   std::string scriptFn;
   bool        equip    = true;
   bool        isPlayer = false;
+  int32_t     failedAttribute = -1;
+  int32_t     requiredValue = 0;
   };
 
 struct SpellManaHookInput final {

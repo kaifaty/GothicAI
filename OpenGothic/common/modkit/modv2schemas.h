@@ -657,7 +657,7 @@ struct BeliarPenaltyDef final {
   int32_t     hpNum = 4;
   int32_t     hpDen = 5;
   int32_t     minHp = 2;
-  std::string vfx   = "spellFX_BELIARSRAGE";
+  std::string vfx;
   };
 
 struct CrimeRulesDef final {

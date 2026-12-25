@@ -11,11 +11,6 @@ class Npc;
 
 namespace modkit {
 
-struct BeliarPenaltyResult final {
-  int32_t nextHp = 0;
-  int32_t lostHp = 0;
-  };
-
 struct EmptyLootKeys final {
   std::string_view messageKey;
   std::string_view svmKey;
@@ -32,7 +27,6 @@ class RpgHeroControls final {
 
     static bool containsCi(std::string_view haystack, std::string_view needle) noexcept;
 
-    static BeliarPenaltyResult computeBeliarPenalty(int32_t currentHp, const RulesDef& rules) noexcept;
     static EmptyLootKeys       selectEmptyLootKeys(int32_t roll, const RulesDef& rules) noexcept;
 
     // Selects and queues an animated hotkey potion (with weapon holster if needed).

@@ -29,14 +29,6 @@ bool RpgHeroControls::containsCi(std::string_view haystack, std::string_view nee
   return false;
   }
 
-BeliarPenaltyResult RpgHeroControls::computeBeliarPenalty(int32_t currentHp, const RulesDef& rules) noexcept {
-  const auto& p   = rules.crime.beliarPenalty;
-  const int32_t d = std::max<int32_t>(1, p.hpDen);
-  const int32_t n = std::max(p.minHp, std::bit_cast<int32_t>(uint32_t(currentHp) * uint32_t(p.hpNum)) / d);
-  const int32_t l = std::bit_cast<int32_t>(uint32_t(currentHp) - uint32_t(n));
-  return {n, l};
-  }
-
 EmptyLootKeys RpgHeroControls::selectEmptyLootKeys(int32_t roll, const RulesDef& rules) noexcept {
   const auto& t = rules.crime.emptyLootThresholds;
   if(roll <= t.tier1Chance)

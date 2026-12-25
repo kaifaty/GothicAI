@@ -462,6 +462,8 @@ class WorldObjects final {
     std::vector<size_t> nativePoseIndices;
     bool npcDispatchDirty = true;
     bool poseDispatchDirty = true;
+    bool nativePoseOrderDirty = false;
+    uint32_t nativePoseIterDepth = 0;
     bool societyPoseWakePending = false;
     uint64_t npcAnimationClock = 0;
     uint64_t societyWalkOwnedCount = 0;

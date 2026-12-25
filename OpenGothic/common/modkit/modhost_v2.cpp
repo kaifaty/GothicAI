@@ -202,6 +202,17 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
     lua_pushnumber(s, double(r.trade.sellMultiplier)); lua_setfield(s, -2, "sell_multiplier");
     lua_pushlstring(s, r.trade.currencyItem.data(), r.trade.currencyItem.size()); lua_setfield(s, -2, "currency_item");
     lua_setfield(s, -2, "trade");
+
+    // Expose the existing SDK v4 data after patches, including on reload.
+    const auto& penalty = r.crime.beliarPenalty;
+    lua_newtable(s);
+    lua_newtable(s);
+    lua_pushinteger(s, penalty.hpNum); lua_setfield(s, -2, "hp_num");
+    lua_pushinteger(s, penalty.hpDen); lua_setfield(s, -2, "hp_den");
+    lua_pushinteger(s, penalty.minHp); lua_setfield(s, -2, "min_hp");
+    lua_pushlstring(s, penalty.vfx.data(), penalty.vfx.size()); lua_setfield(s, -2, "vfx");
+    lua_setfield(s, -2, "beliar_penalty");
+    lua_setfield(s, -2, "crime");
     return 1;
     });
 

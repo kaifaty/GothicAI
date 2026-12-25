@@ -139,11 +139,15 @@ WorldObjects::~WorldObjects() {
   for(auto& i:npcArr) {
     if(i) {
       i->inNpcArr = false;
+      i->nativePoseSlot = uint32_t(-1);
       i->worldItemRefIdx = uint32_t(-1);
       i->deferredAnimIdx = uint32_t(-1);
       i->deferredAnimPendingChange.store(false,std::memory_order_relaxed);
       }
     }
+  nativePoseIndices.clear();
+  poseDispatchDirty = true;
+  nativePoseOrderDirty = false;
   worldItemRefNpcs.clear();
   deferredAnimations.clear();
   deferredAnimChanges.clear();
@@ -194,11 +198,15 @@ void WorldObjects::load(Serialize &fin) {
   for(auto& i:npcArr) {
     if(i) {
       i->inNpcArr = false;
+      i->nativePoseSlot = uint32_t(-1);
       i->worldItemRefIdx = uint32_t(-1);
       i->deferredAnimIdx = uint32_t(-1);
       i->deferredAnimPendingChange.store(false,std::memory_order_relaxed);
       }
     }
+  nativePoseIndices.clear();
+  poseDispatchDirty = true;
+  nativePoseOrderDirty = false;
   worldItemRefNpcs.clear();
   lastItemRemovedVisitedCount = 0;
   deferredAnimations.clear();
@@ -1324,6 +1332,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       if(heroCache==&npc)
         heroCache = nullptr;
       npc.inNpcArr = false;
+      npc.nativePoseSlot = uint32_t(-1);
       npc.syncWorldItemRefTracking();
       removeDeferredAnimation(npc);
       invalidateNpcOrder();
@@ -2766,6 +2775,7 @@ void WorldObjects::resetPositionToTA() {
       ++i;
       } else {
       npcArr[i]->inNpcArr = false;
+      npcArr[i]->nativePoseSlot = uint32_t(-1);
       npcArr[i]->syncWorldItemRefTracking();
       removeDeferredAnimation(*npcArr[i]);
       npcInvalid.emplace_back(std::move(npcArr[i]));

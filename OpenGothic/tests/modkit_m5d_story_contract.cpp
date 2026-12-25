@@ -1171,8 +1171,6 @@ void testPartA5M7cEffectsSpellsTrophiesParity(const fs::path& tmpRoot) {
     }
 
   // RpgHeroControls pure helpers
-  const auto pen = modkit::RpgHeroControls::computeBeliarPenalty(100, reg.rules());
-  CHECK(pen.nextHp == 80 && pen.lostHp == 20);
   const auto loot1 = modkit::RpgHeroControls::selectEmptyLootKeys(10, reg.rules());
   const auto loot3 = modkit::RpgHeroControls::selectEmptyLootKeys(95, reg.rules());
   CHECK(loot1.messageKey == "PRINT_NOTHINGTOGET");

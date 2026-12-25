@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "skeleton.h"
@@ -63,6 +66,57 @@ float twistAngleAboutAxis(const Mat3& rot, const Vec3& unitAxis) {
   const float proj = q.x * unitAxis.x + q.y * unitAxis.y + q.z * unitAxis.z;
   return 2.f * std::atan2(proj, q.w);
   }
+
+// Stack-local snapshot of only the arm subtree (`upperSpan`) mutated by the 2-pass arm IK loop.
+// Keeps Reach::applyArm zero-allocation on standard BIP01 (4-5 bones) and X-SOMA/MPFB (~19-22 bones)
+// rigs without growing dormant Reach/Pose storage, falling back to a subtree-sized heap buffer only
+// for exotic rigs exceeding InlineCap bones under one upper arm.
+struct ArmSubtreeSnapshot final {
+  static constexpr size_t InlineCap = 32;
+  static_assert(std::is_trivially_copyable_v<Matrix4x4>,
+                "ArmSubtreeSnapshot requires trivially copyable Matrix4x4");
+
+  alignas(Matrix4x4) std::byte inlineRaw[InlineCap * sizeof(Matrix4x4)];
+  uint16_t                     inlineIdx[InlineCap];
+  size_t                       inlineCount = 0;
+  std::vector<Matrix4x4>       heapBuf;
+  std::span<const uint16_t>    heapSpan;
+  size_t                       numBones  = 0;
+  bool                         useInline = true;
+
+  ArmSubtreeSnapshot(const Matrix4x4* tr, size_t bones, std::span<const uint16_t> tree)
+    : heapSpan(tree), numBones(bones), useInline(tree.size() <= InlineCap) {
+    if(useInline) {
+      for(const uint16_t i : tree) {
+        if(i < numBones) {
+          inlineIdx[inlineCount] = i;
+          std::memcpy(inlineRaw + inlineCount * sizeof(Matrix4x4), &tr[i], sizeof(Matrix4x4));
+          ++inlineCount;
+          }
+        }
+      } else {
+      heapBuf.reserve(tree.size());
+      for(const uint16_t i : tree)
+        heapBuf.push_back(i < numBones ? tr[i] : Matrix4x4());
+      }
+    }
+
+  ArmSubtreeSnapshot(const ArmSubtreeSnapshot&) = delete;
+  ArmSubtreeSnapshot& operator=(const ArmSubtreeSnapshot&) = delete;
+
+  void restore(Matrix4x4* tr) const noexcept {
+    if(useInline) {
+      for(size_t s = 0; s < inlineCount; ++s)
+        std::memcpy(static_cast<void*>(&tr[inlineIdx[s]]), inlineRaw + s * sizeof(Matrix4x4), sizeof(Matrix4x4));
+      return;
+      }
+    for(size_t s = 0; s < heapSpan.size(); ++s) {
+      const uint16_t i = heapSpan[s];
+      if(i < numBones)
+        tr[i] = heapBuf[s];
+      }
+    }
+  };
 
 } // namespace
 
@@ -839,13 +893,12 @@ void Reach::applyArm(size_t idx, Arm& a, Matrix4x4* tr, size_t numBones) {
   // surface asks leans its fingers off it, and the wrist moves so that the palm still is where the point is
   Vec3 fw = fingers, pw = n * -1.f, at, forearm;
   const Vec3 pole = normalize(Vec3(0, -1, 0) + outward * f.elbow);
-  const std::vector<Matrix4x4> before(tr, tr + numBones);
   const auto upperSpan = r.view(ar.upperTree);
   const auto foreSpan  = r.view(ar.foreTree);
+  const ArmSubtreeSnapshot before(tr, numBones, upperSpan);
   for(int pass = 0; pass < 2; ++pass) {
     if(pass > 0)
-      for(const uint16_t i : upperSpan)
-        tr[i] = before[i];
+      before.restore(tr);
     Vec3        wrist = a.point + n * PalmThick - fw * Palm;
     const Vec3  d     = wrist - s;
     const float dist  = length(d);
@@ -871,8 +924,7 @@ void Reach::applyArm(size_t idx, Arm& a, Matrix4x4* tr, size_t numBones) {
     const Vec3 bend = normalize(mul(lay, own0) * (1.f - k) + pole * k);
     TwoBone tb;
     if(!twoBone(tr, ar.upper, ar.fore, ar.hand, upperSpan, foreSpan, to, bend, MaxReach, 0.f, tb)) {
-      for(const uint16_t i : upperSpan)
-        tr[i] = before[i];
+      before.restore(tr);
       return;
       }
     at      = position(tr[ar.hand]);

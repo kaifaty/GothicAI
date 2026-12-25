@@ -16,6 +16,8 @@ void WorldObjects::invalidateNpcOrder() {
   ++npcOrderGeneration;
   heroCache = nullptr;
   npcDispatchDirty = true;
+  poseDispatchDirty = true;
+  nativePoseOrderDirty = false;
   npcCellsDirty = true;
   npcSortDirty = true;
   idleCadenceInvalid = true;

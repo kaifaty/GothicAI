@@ -286,7 +286,6 @@ class ModGameRules final : public GameRules {
                           std::string_view svmKey = {}, bool gesture = false);
     bool startHotkeyPotion(Npc& player, bool mana);
     bool useInstantHotkeyPotion(Npc& player, bool mana, std::string_view emptyKey, std::string_view fullKey);
-    void applyBeliarWeaponPenalty(Npc& hero);
 
     Config                 config;
     const ContentRegistry* registry      = nullptr;

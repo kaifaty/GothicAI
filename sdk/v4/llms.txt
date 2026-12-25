@@ -343,7 +343,7 @@ Full exact signatures are in `sdk/v4/gothic_sdk.d.luau` and `sdk/v4/api.md`.
 | `item.tooltip` | `0.25 ms` read-only | `{ { label, value? } } \| nil` |
 | `dialog.can_show`, `dialog.choices` | `0.25 ms` read-only | `boolean \| nil` / `{ { id, title, nr?, is_trade? } } \| nil` |
 | `loot.roll` | read-only | `{ { item, count, props? } } \| nil` |
-| `item.use`, `item.use_effect`, `item.equip`, `item.unequip` | `2.0 ms` | `boolean \| nil` (supports per-ID `filter_id`) |
+| `item.use`, `item.use_effect`, `item.equip`, `item.equip_rejected`, `item.unequip` | `2.0 ms` | `boolean \| nil` (supports per-ID `filter_id`) |
 | `spell.execute` | `2.0 ms` | `boolean \| nil` (supports per-ID `filter_id`) |
 | `recipe.can_craft`, `recipe.compute_props` | `2.0 ms` | `(false, reason) \| true` / `ItemInstanceProps \| nil` |
 | `dialog.exec`, `chapter.enter`, `trigger.fire` | `2.0 ms` | `boolean \| result_table \| nil` |

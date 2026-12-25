@@ -27,6 +27,7 @@ with the current build to check cancellation, retry and one-time flags.
   - Engine: `--mods <dir>` or `OPENGOTHIC_MODS=<dir>` (inactive without path); `OPENGOTHIC_MODS_DISABLED=id1,id2` disables selected mods; `--game <dir_or_id>` (`OPENGOTHIC_GAME`) + `--engine-core <dir>` runs standalone RPG (`kind: "game"`) without Gothic II / `OPENGOTHIC_BASE`.
   - Launcher: `mods.enabled` (`--no-mods` when disabled), `mods.dir`, `mods.disabled`, `mods.catalog_url` (default `github:kaifaty/GothicAI`); `ModsPanel.svelte` shows pre-launch `patchProvenance` conflicts.
   - In-game: `F11` / `Alt+M` opens 4-tab Mod Hub (`Panels`, `Settings & Keys`, `Mods`, `Patches & Conflicts` with `"Reload Data & Scripts"`); Marvin console: `mod list`, `mod reload` (alias for `--data`), `mod reload --data`, `mod reload --full`, `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
+- **Equipment rejection.** Register `item.equip_rejected` to handle a failed attribute requirement before an item enters a slot. See [SDK v4](../sdk/v4/api.md) for the context. Returning true replaces the notice only. Forced and successful equips skip this hook. The Gothic importer writes the curse handler to `scripts/items.luau`. Reimport older packages to get the handler. Games without a handler keep the standard message.
 - **Item references.** Short symbols such as `COIN` resolve to `<active_game>:coin`. Use a qualified ID to reference another package. Both `rules.trade.currency_item` and `rules.transfer.default_lockpick_item` are optional. Without a currency, NPCs cannot buy or sell. Without a default pick, the game supplies no implicit tool. Unknown or disabled references fail validation after patches. A failed data reload keeps the previous rules.
 - **Faction isolation.** A game package supplies its own factions on startup and on `mod reload --data`. Only a mod directory loaded without a root game gets the built-in Gothic factions. A failed reload keeps the previous registry, runtime IDs and mod state.
 - **Component placements.** [SDK 4](../sdk/v4/schemas/data/placements.schema.json) identifies an entity by world, package and a durable local key. [Ashvale](../mods/examples/ashvale_demo/data/placements.json) supplies its forge crate through the package registry. [SceneComponents](../OpenGothic/common/world/scenecomponents.cpp) creates the collision even when graphics are absent.
@@ -298,6 +299,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+2026-12-25 — [#2488](https://github.com/kaifaty/GothicAI/issues/2488). M5a checks rejected equipment and the imported Beliar handler. The handler reads patched crime rules and applies HP and visual effects in one transaction.
 
 2026-12-25 — [#2487](https://github.com/kaifaty/GothicAI/issues/2487). The active game now owns short item symbols, currency and lockpick selection. The M5b contract covers standalone trade, reload and imported Gothic IDs.
 

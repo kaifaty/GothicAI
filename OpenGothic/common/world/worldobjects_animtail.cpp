@@ -42,10 +42,16 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
       if(!npc.farOpponent) check(npc);
       };
     const uint8_t any = tailAnyStep.load(std::memory_order_relaxed);
-    if(sparse)
+    if(sparse) {
+      struct NativePoseIterGuard final {
+        uint32_t& depth;
+        explicit NativePoseIterGuard(uint32_t& d) noexcept : depth(d) { ++depth; }
+        ~NativePoseIterGuard() noexcept { --depth; }
+        } guard(nativePoseIterDepth);
       loopSparse(npcArr,nativePoseIndices,tailPlan,step,runWrapped,checkWrapped,any);
-    else
+      } else {
       loop(npcArr,tailPlan,step,runWrapped,checkWrapped,any);
+      }
     };
   uint64_t shadows = 0, logical = 0;
 

@@ -119,6 +119,18 @@ bool Inventory::checkSlotConditions(Item* next, Npc& owner, bool force) {
   GameRules& vm = owner.world().rules();
   int32_t atr=0, nValue=0, plMag=0, itMag=0;
   if(!force && !next->checkCondUse(owner,atr,nValue)) {
+    if(auto* host = owner.world().modHost(); host != nullptr && host->hasMods()) {
+      modkit::RealWorldAdapter adapter(owner.world());
+      modkit::ItemEquipHookInput in;
+      in.actor = owner.entityId();
+      in.itemId = adapter.canonicalItemIdOf(in.actor, next->uid());
+      in.isPlayer = owner.isPlayer();
+      in.failedAttribute = atr;
+      in.requiredValue = nValue;
+      // A handled rejection replaces the message, never the slot decision.
+      if(host->dispatchItemEquip(adapter, in))
+        return false;
+      }
     vm.printCannotUseError(owner,atr,nValue);
     return false;
     }

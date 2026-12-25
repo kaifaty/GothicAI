@@ -53,6 +53,29 @@ struct WorldDeferredAnimContract final {
   static bool     inNpcArr(const Npc& n) noexcept { return n.inNpcArr; }
   static uint64_t orderSeq(const Npc& n) noexcept { return n.npcOrderSeq; }
   static uint32_t deferredIdx(const Npc& n) noexcept { return n.deferredAnimIdx; }
+  static uint32_t nativePoseSlot(const Npc& n) noexcept { return n.nativePoseSlot; }
+  static bool     societyPoseSuspended(const Npc& n) noexcept { return n.societyPoseSuspended; }
+  static const Npc* farOpponent(const Npc& n) noexcept { return n.farOpponent; }
+
+  static const std::vector<size_t>& nativePoseIndices(const WorldObjects& wo) noexcept {
+    return wo.nativePoseIndices;
+    }
+  static bool npcDispatchDirty(const WorldObjects& wo) noexcept { return wo.npcDispatchDirty; }
+  static bool poseDispatchDirty(const WorldObjects& wo) noexcept { return wo.poseDispatchDirty; }
+  static bool nativePoseOrderDirty(const WorldObjects& wo) noexcept { return wo.nativePoseOrderDirty; }
+  static void setNativePoseIterDepth(WorldObjects& wo, uint32_t d) noexcept { wo.nativePoseIterDepth = d; }
+  static void invalidateNpcOrder(WorldObjects& wo) { wo.invalidateNpcOrder(); }
+  static void refreshSocietyDispatch(WorldObjects& wo) { wo.refreshSocietyDispatch(); }
+  static void refreshSocietyPoseDispatch(WorldObjects& wo) { wo.refreshSocietyPoseDispatch(); }
+  static void updateSocietyDispatch(WorldObjects& wo, Npc& npc) { wo.updateSocietyDispatch(npc); }
+  static void setSocietyPoseSuspended(WorldObjects& wo, Npc& npc, bool suspended) {
+    npc.societyPoseSuspended = suspended;
+    wo.updateSocietyDispatch(npc);
+    }
+  static void setFarOpponent(WorldObjects& wo, Npc& npc, Npc* opponent) {
+    npc.farOpponent = opponent;
+    wo.updateSocietyDispatch(npc);
+    }
 
   static void updateSimTiersBeforeTick(WorldObjects& wo) { wo.updateSimTiers(true); }
 
@@ -62,6 +85,20 @@ struct WorldDeferredAnimContract final {
 
   static bool makeAnimLodView(const WorldObjects& wo, AnimationLod::View& out) {
     return wo.makeAnimationLodView(out);
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static void baselineFullPoseScan(const WorldObjects& wo, std::vector<size_t>& out) {
+    out.clear();
+    for(size_t i = 0; i < wo.npcArr.size(); ++i)
+      if(!wo.npcArr[i]->societyPoseSuspended && !wo.npcArr[i]->farOpponent)
+        out.push_back(i);
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    volatile size_t sink = out.size();
+    (void)sink;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
     }
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -524,11 +561,23 @@ void testCorrectnessAndSaveLoad(Gothic& gothic) {
       p->deferAnimation(16);
     CHECK(WorldDeferredAnimContract::deferredCount(wobj) == 6);
 
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    CHECK(WorldDeferredAnimContract::nativePoseSlot(*b) != uint32_t(-1));
+
     auto takenB = wobj.takeNpc(b);
     CHECK(takenB != nullptr);
     if(takenB != nullptr) {
       CHECK(!WorldDeferredAnimContract::inNpcArr(*takenB));
       CHECK(WorldDeferredAnimContract::deferredIdx(*takenB) == uint32_t(-1));
+      CHECK(WorldDeferredAnimContract::nativePoseSlot(*takenB) == uint32_t(-1));
+      CHECK(WorldDeferredAnimContract::poseDispatchDirty(wobj));
+      // Out-of-npcArr NPC passed to updateSocietyDispatch after rebuild must safely no-op.
+      WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+      const auto poseCountBefore = WorldDeferredAnimContract::nativePoseIndices(wobj).size();
+      WorldDeferredAnimContract::updateSocietyDispatch(wobj, *takenB);
+      CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj).size() == poseCountBefore);
+      CHECK(WorldDeferredAnimContract::nativePoseSlot(*takenB) == uint32_t(-1));
       takenB.reset();
       }
     CHECK(WorldDeferredAnimContract::deferredCount(wobj) == 5);
@@ -837,6 +886,270 @@ void test10kScaleAndBenchmark(Gothic& gothic) {
               totalNpcs, kSparseK, kBenchRounds,
               totalNpcs, sparseBeforeStats.medianUs, sparseBeforeStats.p95Us, sparseBeforeStats.totalMs,
               kSparseK, sparseAfterStats.medianUs, sparseAfterStats.p95Us, sparseAfterStats.totalMs);
+
+  // 4. Incremental WorldObjects::refreshSocietyPoseDispatch() correctness, re-entrancy & 10k+ A/B/B/A benchmark.
+  auto assertNativePoseInvariants = [&](const WorldObjects& wo) {
+    CHECK(!WorldDeferredAnimContract::npcDispatchDirty(wo));
+    CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wo));
+    CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wo));
+    const auto& actual = WorldDeferredAnimContract::nativePoseIndices(wo);
+    std::vector<size_t> expected;
+    WorldDeferredAnimContract::baselineFullPoseScan(wo, expected);
+    CHECK(actual == expected);
+    for(size_t k = 1; k < actual.size(); ++k)
+      CHECK(actual[k - 1] < actual[k]);
+    const auto& npcs = WorldDeferredAnimContract::npcArr(wo);
+    for(size_t i = 0; i < npcs.size(); ++i) {
+      const Npc& n = *npcs[i];
+      const bool want = !WorldDeferredAnimContract::societyPoseSuspended(n) &&
+                        WorldDeferredAnimContract::farOpponent(n) == nullptr;
+      const uint32_t slot = WorldDeferredAnimContract::nativePoseSlot(n);
+      if(want) {
+        CHECK(slot < actual.size() && actual[slot] == i);
+        } else {
+        CHECK(slot == uint32_t(-1));
+        }
+      }
+    };
+
+  // 4a. Inline build inside refreshSocietyDispatch() leaves nativePoseIndices ready without a second O(N) scan.
+  WorldDeferredAnimContract::invalidateNpcOrder(wobj);
+  CHECK(WorldDeferredAnimContract::npcDispatchDirty(wobj));
+  CHECK(WorldDeferredAnimContract::poseDispatchDirty(wobj));
+  WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+  assertNativePoseInvariants(wobj);
+
+  // 4b. No-op updateSocietyDispatch() churn (e.g. walk-interval plan/finish) must not dirty pose dispatch.
+  for(size_t i = 0; i < 32 && i < nonPlayerNpcs.size(); ++i)
+    WorldDeferredAnimContract::updateSocietyDispatch(wobj, *nonPlayerNpcs[i]);
+  CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+  CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+
+  // 4c. Incremental suspend/resume (head, middle, tail, out-of-order, overlap with farOpponent, idempotency).
+  {
+    const size_t nCount = nonPlayerNpcs.size();
+    Npc* nHead = nonPlayerNpcs[0];
+    Npc* nMid  = nonPlayerNpcs[nCount / 2];
+    const size_t actualTailIdx = WorldDeferredAnimContract::nativePoseIndices(wobj).back();
+    Npc* nTail = arr[actualTailIdx].get();
+
+    // Tail removal stays in order (no sort needed), and tail re-append also stays in order.
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nTail, true);
+    CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nTail, false);
+    CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+    assertNativePoseInvariants(wobj);
+
+    // Middle & head suspend + duplicate idempotent suspend.
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nMid, true);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nHead, true);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nHead, true);
+    CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    CHECK(WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+
+    // Overlap: both societyPoseSuspended and farOpponent set; clearing only one keeps NPC excluded.
+    WorldDeferredAnimContract::setFarOpponent(wobj, *nMid, nHead);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nMid, false);
+    CHECK(WorldDeferredAnimContract::nativePoseSlot(*nMid) == uint32_t(-1));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+
+    // Clearing farOpponent re-admits nMid; resume remaining in descending order.
+    WorldDeferredAnimContract::setFarOpponent(wobj, *nMid, nullptr);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nHead, false);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nHead, false);
+    CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+    }
+
+  // 4d. Re-entrancy protection during loopSparse (nativePoseIterDepth > 0):
+  //     mutations must not alter nativePoseIndices mid-iteration and must recover cleanly afterwards.
+  {
+    const std::vector<size_t> frozenSnapshot = WorldDeferredAnimContract::nativePoseIndices(wobj);
+    Npc* nA = nonPlayerNpcs[10];
+    Npc* nB = nonPlayerNpcs[20];
+    WorldDeferredAnimContract::setNativePoseIterDepth(wobj, 1);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nA, true);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj) == frozenSnapshot);
+    CHECK(WorldDeferredAnimContract::poseDispatchDirty(wobj));
+
+    WorldDeferredAnimContract::invalidateNpcOrder(wobj);
+    WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj) == frozenSnapshot);
+    CHECK(WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj) == frozenSnapshot);
+    CHECK(WorldDeferredAnimContract::poseDispatchDirty(wobj));
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nB, true);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj) == frozenSnapshot);
+
+    WorldDeferredAnimContract::setNativePoseIterDepth(wobj, 0);
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nA, false);
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nB, false);
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+    }
+
+  // 4d2. Empty nativePoseIndices transition (all NPCs suspended -> empty -> resume 1 -> suspend 1 -> restore).
+  {
+    for(const auto& up : arr)
+      WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *up, true);
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj).empty());
+    assertNativePoseInvariants(wobj);
+
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nonPlayerNpcs[0], false);
+    CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj).size() == 1);
+    assertNativePoseInvariants(wobj);
+
+    WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nonPlayerNpcs[0], true);
+    CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj).empty());
+    assertNativePoseInvariants(wobj);
+
+    for(const auto& up : arr)
+      WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *up, false);
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+    }
+
+  // 4e. 10k+ paired A/B/B/A microbenchmark: N >= 10000 NPCs with K = 256 active posed NPCs.
+  {
+    constexpr size_t kActivePoseK = 256;
+    const size_t activeStride = std::max<size_t>(1, nonPlayerNpcs.size() / kActivePoseK);
+    std::vector<Npc*> activePosed;
+    std::vector<Npc*> suspendedPool;
+    activePosed.reserve(kActivePoseK);
+    suspendedPool.reserve(nonPlayerNpcs.size());
+    for(size_t i = 0; i < nonPlayerNpcs.size(); ++i) {
+      if((i % activeStride) == 0 && activePosed.size() < kActivePoseK) {
+        activePosed.push_back(nonPlayerNpcs[i]);
+        } else {
+        WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *nonPlayerNpcs[i], true);
+        suspendedPool.push_back(nonPlayerNpcs[i]);
+        }
+      }
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj).size() >= kActivePoseK);
+    CHECK(WorldDeferredAnimContract::nativePoseIndices(wobj).size() <= kActivePoseK + 4);
+
+    std::vector<size_t> baselineOut;
+    baselineOut.reserve(totalNpcs);
+    std::vector<double> noopBeforeUs, noopAfterUs;
+    std::vector<double> churnBeforeUs, churnAfterUs;
+    noopBeforeUs.reserve(kBenchRounds);
+    noopAfterUs.reserve(kBenchRounds);
+    churnBeforeUs.reserve(kBenchRounds);
+    churnAfterUs.reserve(kBenchRounds);
+
+    // Scenario A: walk-interval / position churn (16 updateSocietyDispatch calls with unchanged pose flags).
+    for(size_t r = 0; r < kBenchRounds; ++r) {
+      auto runBefore = [&]() {
+        const auto t0 = Clock::now();
+        for(size_t u = 0; u < 16; ++u)
+          WorldDeferredAnimContract::updateSocietyDispatch(wobj, *suspendedPool[(r * 16 + u) % suspendedPool.size()]);
+        WorldDeferredAnimContract::baselineFullPoseScan(wobj, baselineOut);
+        const auto t1 = Clock::now();
+        CHECK(baselineOut == WorldDeferredAnimContract::nativePoseIndices(wobj));
+        noopBeforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      auto runAfter = [&]() {
+        const auto t0 = Clock::now();
+        for(size_t u = 0; u < 16; ++u)
+          WorldDeferredAnimContract::updateSocietyDispatch(wobj, *suspendedPool[(r * 16 + u) % suspendedPool.size()]);
+        WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+        const auto t1 = Clock::now();
+        CHECK(!WorldDeferredAnimContract::poseDispatchDirty(wobj));
+        CHECK(!WorldDeferredAnimContract::nativePoseOrderDirty(wobj));
+        noopAfterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      if((r & 1u) == 0u) {
+        runBefore();
+        runAfter();
+        } else {
+        runAfter();
+        runBefore();
+        }
+      }
+
+    // Scenario B: 8 pose-suspension transitions per frame (4 suspend + 4 resume, out of order).
+    for(size_t r = 0; r < kBenchRounds; ++r) {
+      const size_t aOff = (r * 4) % (activePosed.size() - 4);
+      const size_t sOff = (r * 4) % (suspendedPool.size() - 4);
+      auto toggleDownUp = [&]() {
+        for(size_t u = 0; u < 4; ++u)
+          WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *activePosed[aOff + u], true);
+        for(size_t u = 0; u < 4; ++u)
+          WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *suspendedPool[sOff + u], false);
+        };
+      auto restoreToggle = [&]() {
+        for(size_t u = 0; u < 4; ++u)
+          WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *suspendedPool[sOff + u], true);
+        for(size_t u = 0; u < 4; ++u)
+          WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *activePosed[aOff + u], false);
+        WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+        };
+      auto runBefore = [&]() {
+        toggleDownUp();
+        const auto t0 = Clock::now();
+        WorldDeferredAnimContract::baselineFullPoseScan(wobj, baselineOut);
+        const auto t1 = Clock::now();
+        churnBeforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        restoreToggle();
+        };
+      auto runAfter = [&]() {
+        const auto t0 = Clock::now();
+        toggleDownUp();
+        WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+        const auto t1 = Clock::now();
+        churnAfterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        WorldDeferredAnimContract::baselineFullPoseScan(wobj, baselineOut);
+        CHECK(baselineOut == WorldDeferredAnimContract::nativePoseIndices(wobj));
+        restoreToggle();
+        };
+      if((r & 1u) == 0u) {
+        runBefore();
+        runAfter();
+        } else {
+        runAfter();
+        runBefore();
+        }
+      }
+
+    const TimingStats noopBeforeStats  = summarizeTimings(noopBeforeUs);
+    const TimingStats noopAfterStats   = summarizeTimings(noopAfterUs);
+    const TimingStats churnBeforeStats = summarizeTimings(churnBeforeUs);
+    const TimingStats churnAfterStats  = summarizeTimings(churnAfterUs);
+    std::printf("BENCH pose_dispatch_noop_churn N=%zu K=%zu rounds=%zu "
+                "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                totalNpcs, WorldDeferredAnimContract::nativePoseIndices(wobj).size(), kBenchRounds,
+                noopBeforeStats.medianUs, noopBeforeStats.p95Us, noopAfterStats.medianUs, noopAfterStats.p95Us);
+    std::printf("BENCH pose_dispatch_toggle_8 N=%zu K=%zu rounds=%zu "
+                "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                totalNpcs, WorldDeferredAnimContract::nativePoseIndices(wobj).size(), kBenchRounds,
+                churnBeforeStats.medianUs, churnBeforeStats.p95Us, churnAfterStats.medianUs, churnAfterStats.p95Us);
+
+    // Restore suspended NPCs cleanly.
+    for(Npc* p : suspendedPool)
+      WorldDeferredAnimContract::setSocietyPoseSuspended(wobj, *p, false);
+    WorldDeferredAnimContract::refreshSocietyPoseDispatch(wobj);
+    assertNativePoseInvariants(wobj);
+    }
   }
 
 } // namespace

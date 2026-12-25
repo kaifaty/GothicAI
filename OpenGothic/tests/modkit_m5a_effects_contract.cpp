@@ -692,6 +692,13 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       return true
     end)
 
+    hooks.register("item.equip_rejected", "rpg_game:war_ring", function(ctx)
+      assert(ctx.is_player and ctx.actor == query.hero_id() and ctx.item_id == "rpg_game:war_ring")
+      assert(ctx.reason == "attribute" and ctx.attribute == 3 and ctx.required == 666666)
+      state.set("rejections", (state.get("rejections") or 0) + 1)
+      return true
+    end)
+
     hooks.register("item.use", function(ctx)
       if ctx.item_id == "rpg_game:use_doc_scroll" then
         local ok, _err = world.transaction(function(tx)
@@ -1169,10 +1176,23 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   const size_t ringId  = idOf("rpg_game:war_ring");
   const size_t armId   = idOf("rpg_game:guard_armor");
   const size_t beltId  = idOf("rpg_game:guard_belt");
-  player->addItem(ringId, 1u);
+  auto* ring = player->addItem(ringId, 1u);
+  CHECK(ring != nullptr);
+  ring->handle().cond_atr[0] = ATR_MANAMAX;
+  ring->handle().cond_value[0] = 666666;
+  const auto hpBeforeReject = player->attribute(ATR_HITPOINTS);
+  player->useItem(ringId);
+  CHECK(!ring->isEquipped() && player->attribute(ATR_HITPOINTS) == hpBeforeReject);
   player->addItem(armId, 1u);
   player->addItem(beltId, 1u);
   player->useItem(ringId, Item::NSLOT, true);
+  CHECK(ring->isEquipped() && player->attribute(ATR_HITPOINTS) == hpBeforeReject);
+  player->unequipItem(ringId);
+  ring->handle().cond_value[0] = 0;
+  player->useItem(ringId);
+  CHECK(ring->isEquipped() && player->attribute(ATR_HITPOINTS) == hpBeforeReject);
+  CHECK(session->modHost().stateStore().get("rpg_game", "rejections") ==
+        std::optional<modkit::ItemPropValue>(int64_t(1)));
   CHECK(player->attribute(ATR_STRENGTH) == str0 + 8);
   CHECK(player->protection(PROT_EDGE) == edge0 + 5);
   CHECK(player->hitChance(TALENT_1H) == h10 + 10);
@@ -1847,6 +1867,41 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
 
   player->changeAttribute(ATR_HITPOINTSMAX, 500, false);
   player->changeAttribute(ATR_HITPOINTS, 100, false);
+  {
+    const std::string clawId = "base_gothic:itmw_beliarweapon_raven";
+    const auto id = reg.runtimeIdOfItem(clawId);
+    CHECK(id.has_value());
+    auto* claw = player->addItem(id.value(), 1u);
+    CHECK(claw != nullptr);
+    const auto hp = player->attribute(ATR_HITPOINTS);
+    rules->printCannotUseError(*player, ATR_MANAMAX, 666666);
+    CHECK(player->attribute(ATR_HITPOINTS) == hp);
+    player->useItem(*id);
+    CHECK(!claw->isEquipped() && player->attribute(ATR_HITPOINTS) == hp * 4 / 5);
+    const auto reduced = player->attribute(ATR_HITPOINTS);
+    player->useItem(*id, Item::NSLOT, true);
+    CHECK(claw->isEquipped() && player->attribute(ATR_HITPOINTS) == reduced);
+    player->unequipItem(*id);
+
+    // Observe the imported handler's transaction without a renderer.
+    modkit::HeadlessWorldAdapter trace(reg);
+    modkit::ItemEquipHookInput in;
+    in.actor = trace.addActor("PC_HERO", true);
+    in.itemId = clawId;
+    in.isPlayer = true;
+    in.failedAttribute = ATR_MANAMAX;
+    in.requiredValue = 666666;
+    auto& attrs = trace.findActor(in.actor)->attrs;
+    attrs["hp_max"] = 100;
+    attrs["hp"] = 3;
+    CHECK(host.dispatchItemEquip(trace, in));
+    CHECK(trace.attribute(in.actor, "hp") == 2);
+    CHECK(trace.vfxLog().size() == 1 && trace.vfxLog().front() == "spellFX_BELIARSRAGE");
+    CHECK(host.dispatchItemEquip(trace, in));
+    CHECK(trace.attribute(in.actor, "hp") == 2 && trace.vfxLog().size() == 1);
+    in.requiredValue = 123;
+    CHECK(!host.dispatchItemEquip(trace, in));
+  }
   const int32_t hp0 = player->attribute(ATR_HITPOINTS);
   player->addItem(*hp01IdOpt, 1u);
   consumeOneItemViaUse(*session, *player, *hp01IdOpt);

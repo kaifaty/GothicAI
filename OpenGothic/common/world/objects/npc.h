@@ -1319,6 +1319,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     WorldEntities::ActorAnimation  actorAnimation;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
+    uint32_t                       nativePoseSlot = uint32_t(-1);
     uint64_t                       farIdleVisibleGen = 0;
     Tempest::Vec3                  farIdleVisiblePos{};
     uint32_t                       farIdleVisibleBounds = 0;
@@ -1752,6 +1753,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
   friend class SocietyProjection;
   friend class World;
   friend class WorldObjects;
+  friend struct WorldDeferredAnimContract;
   friend struct WorldItemRemovedContract;
   friend class MoveAlgo;
   friend class BodyController;
