@@ -14,6 +14,7 @@
 #include "graphics/volumetricclouds.h"
 #include "graphics/watershore.h"
 #include "graphics/landscapeblend.h"
+#include "import/landscapematerial.h"
 #include "graphics/foliageauto.h"
 #include "graphics/foliagetree.h"
 #include "graphics/windowauto.h"

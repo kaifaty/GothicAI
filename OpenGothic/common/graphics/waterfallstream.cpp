@@ -65,27 +65,53 @@ float noise(uint32_t n) {
   }
 }
 
+struct WaterfallStream::Site {
+  std::filesystem::path path;
+  rapidjson::Document data;
+  std::string order;
+  uint32_t seed=0;
+  };
+
 void WaterfallStream::load(const std::filesystem::path& dir) {
   if(!WaterMaterial::enabled() || dir.empty())
     return;
-  const auto legacy = dir/"waterfall-streams.json";
+  std::vector<Site> sites;
+  auto read=[&](const std::filesystem::path& path,bool primary) {
+    auto& site=sites.emplace_back();
+    site.path=path;
+    std::ifstream in(path,std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)),{});
+    auto& d=site.data;
+    d.Parse(text.data(),text.size());
+    if(!d.IsObject())
+      throw std::runtime_error("Invalid waterfall stream data: "+path.string());
+    if(d.HasMember("site_order") || d.HasMember("seed_base")) {
+      if(!d.HasMember("site_order") || !d["site_order"].IsString() ||
+         !d.HasMember("seed_base") || !d["seed_base"].IsUint())
+        throw std::runtime_error("Invalid waterfall identity: "+path.string());
+      site.order=d["site_order"].GetString();
+      site.seed=d["seed_base"].GetUint();
+      }
+    else if(!primary) {
+      // Unannotated secondary sites have no persistent ID. Use the descriptor.
+      uint32_t id=2166136261u;
+      for(char c:text)
+        id=(id^static_cast<unsigned char>(c))*16777619u;
+      site.order="legacy:"+std::to_string(id);
+      site.seed=id%1000000u;
+      }
+    };
+  const auto legacy=dir/"waterfall-streams.json";
   if(std::filesystem::exists(legacy))
-    loadSite(legacy);
-  const auto sites=dir/"waterfall-streams.d";
-  if(std::filesystem::is_directory(sites)) {
-    std::vector<std::filesystem::path> files;
-    for(const auto& f:std::filesystem::directory_iterator(sites))
+    read(legacy,true);
+  const auto extra=dir/"waterfall-streams.d";
+  if(std::filesystem::is_directory(extra))
+    for(const auto& f:std::filesystem::directory_iterator(extra))
       if(f.path().extension()==".json")
-        files.push_back(f.path());
-    // Keep the original secondary site's profiler slot across content updates.
-    std::sort(files.begin(),files.end(),[](const auto& a,const auto& b) {
-      if((a.filename()=="greg.json")!=(b.filename()=="greg.json"))
-        return a.filename()=="greg.json";
-      return a<b;
-      });
-    for(const auto& f:files)
-      loadSite(f);
-    }
+        read(f.path(),false);
+  std::sort(sites.begin(),sites.end(),[](auto& a,auto& b){return a.order<b.order;});
+  for(const auto& site:sites)
+    loadSite(site);
 
   const char* preload=std::getenv("OPENGOTHIC_WATER_PRELOAD");
   streamOnly=preload && std::string_view(preload)=="0";
@@ -129,11 +155,9 @@ void WaterfallStream::load(const std::filesystem::path& dir) {
   Tempest::Log::i("waterfall preview bytes: ",residentBytes);
   }
 
-void WaterfallStream::loadSite(const std::filesystem::path& path) {
-  std::ifstream in(path,std::ios::binary);
-  std::string text((std::istreambuf_iterator<char>(in)),{});
-  rapidjson::Document d;
-  d.Parse(text.data(),text.size());
+void WaterfallStream::loadSite(const Site& site) {
+  const auto& path=site.path;
+  const auto& d=site.data;
   auto require = [&](bool ok) {
     if(!ok)
       throw std::runtime_error("Invalid waterfall stream data: "+path.string());
@@ -147,16 +171,7 @@ void WaterfallStream::loadSite(const std::filesystem::path& path) {
   const bool branched=d["format"].GetInt()==2;
   require(!branched || d.HasMember("frames"));
   auto& pool=pools.emplace_back();
-  // Packet noise and release timing must not change when a site is inserted.
-  const auto name=path.stem().string();
-  if(name=="greg")
-    pool.seedBase=41; // Original lane offset after Xardas.
-  else if(name!="waterfall-streams") {
-    uint32_t id=2166136261u;
-    for(char c:name)
-      id=(id^static_cast<unsigned char>(c))*16777619u;
-    pool.seedBase=id%1000000u;
-    }
+  pool.seedBase=site.seed;
   pool.firstLane=lanes.size();
   pool.fps=number(d["fps"]);
   require(pool.fps>0 && pool.fps<=240);

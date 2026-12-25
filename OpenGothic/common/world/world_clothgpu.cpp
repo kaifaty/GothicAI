@@ -1,4 +1,5 @@
 #include "world.h"
+#include "definitionjson.h"
 
 #include "graphics/clothgpu.h"
 #include "graphics/clothgpu_armor.h"
@@ -14,10 +15,6 @@
 #include <unordered_map>
 #include <vector>
 
-// Live world ClothGpu binding (RPG layer): automatically attaches GPU XPBD capes to
-// nearby humans wearing cloaked Gothic armors (Paladins, Fire/Water Mages, Xardas,
-// Seekers, Militia officers, Dragon Hunters, Rangers, Nobles, Heavy Mercenaries).
-// Zero cost when ClothGpuCfg::enabled() == false or no cloaked NPCs are within 75 m.
 namespace {
 
 constexpr uint32_t kMaxLiveCapes = 128u;
@@ -161,7 +158,43 @@ void updateLiveNpcCape(const Npc& npc, ClothGpu::Item& item, const ElementalFiel
     }
   }
 
-bool resolveNpcCapeDesc(World& world, Npc& npc, size_t& outArmorClsId, ClothGpuCfg::ClothDesc& outDesc) {
+using Capes = std::unordered_map<size_t, ClothGpuCfg::ClothDesc>;
+
+Capes loadCapes() {
+  Capes result;
+  if(Resources::isStandaloneMode() || Resources::baseDir().empty())
+    return result;
+  const auto file = Resources::baseDir() / "definitions" / "armor-capes.json";
+  if(!std::filesystem::exists(file))
+    return result;
+  using namespace DefinitionJson;
+  const auto doc = read(file);
+  require(doc.IsArray(), "expected armor profiles");
+  auto number = [](const Json& value) {
+    require(value.IsNumber() && std::isfinite(value.GetFloat()), "invalid cape parameter");
+    return value.GetFloat();
+    };
+  auto color = [&](const Json& v) {
+    require(v.IsArray() && v.Size()==4, "expected cape color");
+    return Tempest::Vec4(number(v[0]), number(v[1]), number(v[2]), number(v[3]));
+    };
+  for(const auto& row : doc.GetArray()) {
+    const auto preset = integer(at(row,"preset"));
+    require(preset>=0 && preset<=int(ClothGpuCfg::Preset::HeavyCape), "invalid cape preset");
+    auto desc = ClothGpuCfg::presetDesc(ClothGpuCfg::Preset(preset));
+    desc.widthTop  = number(at(row,"top"));
+    desc.widthBot  = number(at(row,"bottom"));
+    desc.height    = number(at(row,"height"));
+    desc.colorMain = color(at(row,"main"));
+    desc.colorTrim = color(at(row,"trim"));
+    const auto& id = at(row,"item");
+    require(id.IsUint() && desc.widthTop>0 && desc.widthBot>0 && desc.height>0 &&
+            result.emplace(id.GetUint(),desc).second, "invalid or duplicate armor cape");
+    }
+  return result;
+  }
+
+bool resolveNpcCapeDesc(const Capes& capes, Npc& npc, size_t& outArmorClsId, ClothGpuCfg::ClothDesc& outDesc) {
   outArmorClsId = 0u;
   if(!npc.isHuman() || npc.isDead() || npc.isDown() || npc.isSwim() || npc.isDive())
     return false;
@@ -169,11 +202,11 @@ bool resolveNpcCapeDesc(World& world, Npc& npc, size_t& outArmorClsId, ClothGpuC
   if(ar == nullptr)
     return false;
   outArmorClsId = ar->clsId();
-  if(ClothGpuCfg::matchArmorCape(ar->handle().visual_change, outDesc))
-    return true;
-  if(ClothGpuCfg::matchArmorCape(world.rules().symbolName(outArmorClsId), outDesc))
-    return true;
-  return false;
+  const auto it = capes.find(outArmorClsId);
+  if(it==capes.end())
+    return false;
+  outDesc = it->second;
+  return true;
   }
 
 } // namespace
@@ -184,6 +217,7 @@ struct World::ClothGpuLive final {
     uint64_t       seenStamp  = 0u;
     ClothGpu::Item item;
     };
+  const Capes                     capes = loadCapes();
   const ClothGpu*                 owner = nullptr;
   uint64_t                        stamp = 0u;
   std::unordered_map<Npc*, Entry> entries;
@@ -234,7 +268,7 @@ void World::tickClothGpu(uint64_t /*dt*/) {
 
     size_t                 armorClsId = 0u;
     ClothGpuCfg::ClothDesc desc;
-    if(!resolveNpcCapeDesc(*this, *npc, armorClsId, desc))
+    if(!resolveNpcCapeDesc(clothGpuLive->capes, *npc, armorClsId, desc))
       return;
 
     const float backOff = (desc.preset == ClothGpuCfg::Preset::SilkCape) ? 21.f : 18.f;

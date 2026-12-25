@@ -1,4 +1,5 @@
 #include "import/basegothic_effects.h"
+#include "import/armorprofile.h"
 
 #include "daedalus/classes.h"
 #include "daedalus/script.h"
@@ -1434,6 +1435,30 @@ void exportItemsAndEffects(const ExportContext& ctx) {
       }
     }
 
+  rapidjson::Document capes(rapidjson::kArrayType);
+  auto& alloc=capes.GetAllocator();
+  for(const auto& item:arr.GetArray()) {
+    const auto id=item["runtime_id"].GetUint();
+    Cape cape;
+    if(!(item.HasMember("visual_change") && matchArmorCape(item["visual_change"].GetString(),cape)) &&
+       !matchArmorCape(ctx.itemByIdx->at(id),cape))
+      continue;
+    Json row(rapidjson::kObjectType);
+    row.AddMember("item",id,alloc);
+    row.AddMember("preset",uint32_t(cape.preset),alloc);
+    row.AddMember("top",cape.widthTop,alloc);
+    row.AddMember("bottom",cape.widthBot,alloc);
+    row.AddMember("height",cape.height,alloc);
+    const auto color=[&](Cape::Color c) {
+      Json values(rapidjson::kArrayType);
+      values.PushBack(c.x,alloc).PushBack(c.y,alloc).PushBack(c.z,alloc).PushBack(c.w,alloc);
+      return values;
+      };
+    row.AddMember("main",color(cape.colorMain),alloc);
+    row.AddMember("trim",color(cape.colorTrim),alloc);
+    capes.PushBack(std::move(row),alloc);
+    }
+  writeJsonCompact(*ctx.outDir / "definitions" / "armor-capes.json", capes);
   doc.AddMember("items", std::move(arr), a);
   writeJsonCompact(*ctx.outDir / "data" / "items.json", doc);
   }
