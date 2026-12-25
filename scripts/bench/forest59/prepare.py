@@ -194,6 +194,11 @@ def stage(project, src, layout, bark, wood, templates, names, parts):
 
     for name, (vv, ft) in [('Trunk', (bark, wood)), *templates.items()]:
         write_mesh(Path(name).stem, vv['position'] @ B.T, vv['normal'] @ B.T, vv['uv'], ft)
+    # Two bones and the share of the first one per trunk vertex, for the swaying tree in UE.
+    skin = np.empty(len(bark), [('first', '<u2'), ('second', '<u2'), ('weight', '<f4')])
+    skin['first'], skin['second'] = bark['bones'].T
+    skin['weight'] = bark['weight'] / 255.
+    skin.tofile(dst / 'Trunk.skin')
     trees = [[t['key'], (B @ t['position']).tolist(), t['yaw_deg']] for t in layout]
     views, track, faces = terrain(write_mesh, np.array([t[1] for t in trees]))
     scene = dict(trees=trees, parts=parts, static_views=views, run=track, run_hz=30,
@@ -246,7 +251,7 @@ def main():
     source = Path(__file__).resolve().parent
     for name in ('ForestPass.ps1', 'viewer.html', 'compare.py', 'ridge.py', 'measure.py', 'series.py',
                  'Native/Build.ps1', 'Native/Forest.cpp', 'Native/Forest.cmake', 'Forest59/Forest59.uproject',
-                 'Forest59/BuildForest.ps1', 'Forest59/BuildForest.py',
+                 'Forest59/BuildForest.ps1', 'Forest59/BuildForest.py', 'Forest59/BuildWind.py',
                  'Forest59/Config/DefaultEngine.ini', 'Forest59/Config/DefaultGame.ini'):
         target = bench / name
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -92,9 +92,12 @@ int main(int argc,const char** argv) try {
   const auto dir=fs::current_path(), out=fs::absolute(argv[3]);
   const auto data=dir.parent_path()/"Forest59"/"SourceData";
   // FOREST_SCENE: another camera path. FOREST_FRAMES=1: every pose of the flight is saved. FOREST_TAA=1: the game's TAA.
+  // FOREST_WIND=1: the spruces sway in the game's own wind. The clock advances 33 ms a frame, whatever the frame costs.
   const char* sceneEnv=std::getenv("FOREST_SCENE");
   const auto sceneFile=sceneEnv ? fs::path(sceneEnv) : data/"forest.json";
   const bool everyFrame=std::getenv("FOREST_FRAMES")!=nullptr, taa=std::getenv("FOREST_TAA")!=nullptr;
+  const char* windEnv=std::getenv("FOREST_WIND");
+  const bool wind=windEnv!=nullptr && std::string_view(windEnv)!="0";
   std::ifstream in(sceneFile,std::ios::binary);
   std::string bytes((std::istreambuf_iterator<char>(in)),{});
   rapidjson::Document scene;
@@ -136,13 +139,16 @@ int main(int argc,const char** argv) try {
   Application app;
   Resources resources(device, Resources::Audio::Off);
   island::Options options(dir);
-  Settings::setI("ENGINE","zWindEnabled",0);
+  Settings::setI("ENGINE","zWindEnabled",wind ? 1 : 0);
   Settings::setI("ENGINE","zCloudShadowScale",0); // SSAO
   Settings::setI("RENDERER_D3D","zFogRadial",0); // Sun shafts
   island::Services services;
   services.setClock(43200000,0);
   Shaders shaders;
   WorldView world(std::pair{Vec3(15000,0,-20000),Vec3(78000,14000,10000)},"ISLAND.ZEN");
+  // The game takes this from its cloth physics, which the bench has none of. Without it the wind stays the legacy one,
+  // which does not pose the crowns.
+  world.setClothWind(wind,1.f);
   services.view=&world;
   Camera cam;
   services.cam=&cam;

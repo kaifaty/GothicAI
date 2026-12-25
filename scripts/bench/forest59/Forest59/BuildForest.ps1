@@ -14,7 +14,7 @@ if (!(Get-ChildItem "$Engine\Engine\Plugins" -Recurse -File -Filter NaniteAssemb
 }
 $sourceDir = Join-Path $PSScriptRoot 'SourceData'
 $files = Get-Content -LiteralPath "$sourceDir\sha256.json" -Raw | ConvertFrom-Json
-if (@($files.PSObject.Properties).Count -ne 25) {throw 'Incorrect input count'}
+if (@($files.PSObject.Properties).Count -ne 26) {throw 'Incorrect input count'}
 foreach ($item in $files.PSObject.Properties) {
     if ((Get-FileHash -LiteralPath (Join-Path $sourceDir $item.Name)).Hash -ne $item.Value) {
         throw "Input hash mismatch for $($item.Name)"
@@ -34,6 +34,9 @@ $assembly = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
 if ($assembly.templates -ne 15 -or $assembly.submitted_parts -ne 7175 -or
     !(Test-Path "$PSScriptRoot\Content\Forest\Spruce.uasset")) {throw 'Missing or incomplete spruce assembly'}
 Get-Content -Raw -LiteralPath $report
+$wind = Join-Path $PSScriptRoot 'Saved\WindAssembly.json'
+& $bin $project -run=pythonscript "-script=$PSScriptRoot\BuildWind.py" -Unattended -AllowCommandletRendering -RenderOffscreen -NoSound -NoSplash -dx12 -stdout -FullStdOutLogOutput
+if ($LASTEXITCODE -ne 0 -or !(Test-Path $wind)) {throw 'Import of the swaying spruce failed'}
 
 & $ubt Forest59 Win64 Development "-Project=$project" -WaitMutex -NoUBA -NoXGE -MaxParallelActions=4
 if ($LASTEXITCODE -ne 0) {throw 'Forest59 build failed'}

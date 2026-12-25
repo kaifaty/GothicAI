@@ -463,26 +463,9 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
       if(ClusterPagePool::bvhEnabled() && !shaders.vsmCacheCrowns.isEmpty()) {
         if(sunHardReset)
           vsm.crownCount = 0;
-        // The grid absorbs snapped XY translation. A depth snap changes the
-        // cache epoch. Bound the remaining motion of a unit vector in cm/cm
-        // and accumulate it even when individual frames move less than a texel.
-        const auto& sun = scene.vsmView();
-        if(vsm.crownCount==0)
-          vsm.crownSunTravel = 0;
-        const double from = vsm.crownSunTravel;
-        if(vsm.crownCount!=0) {
-          double step = 0;
-          for(int i=0; i<3; ++i) {
-            const auto diff = [&](int j) { return double(sun.at(j,i))-vsm.crownSun.at(j,i); };
-            const double scale = i==2 ? VsmSunGrid::SmDepth : VsmSunGrid::SmWidth;
-            step = std::max(step,scale*std::hypot(diff(0),diff(1),diff(2)));
-            }
-          vsm.crownSunTravel += step;
-          }
         cmd.setDebugMarker("VSM-cache-crowns");
         ClusterPagePool::inst().syncCrownShadows(cmd,scene,wview.visualObjects(),cacheTags,
-                                                 vsm.crownHistory,vsm.crownCount,float(from),float(vsm.crownSunTravel),uint32_t(vsm.frameNo));
-        vsm.crownSun = sun;
+                                                 vsm.crownHistory,vsm.crownCount,uint32_t(vsm.frameNo));
         cmd.setDebugMarker("VSM-cache-sync");
         }
       cmd.setBinding(0, nearCrowns ? scene.uboGlobal[SceneGlobals::V_Vsm] : sceneUbo);

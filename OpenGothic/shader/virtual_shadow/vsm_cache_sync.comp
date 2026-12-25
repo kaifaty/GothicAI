@@ -95,11 +95,20 @@ bool isRangeFar(int slot) {
   return push.lateTurns!=0u && abs(staticDepthStep[slot]-push.depthStep) > 16;
   }
 
-// Nothing has asked for this page since the sun turned. Give its slot back once they run short.
+// All slots are taken and few of them wait to be handed out.
+bool isShort() {
+  return cacheAlloc[0] >= VSM_MAX_SUN_STATIC_PAGES && int(freeEnd-freeFirst) < int(VSM_MAX_SUN_STATIC_PAGES/8u);
+  }
+
+// Nothing has asked for this page since the sun turned. Give its slot back once they run short. A camera that has
+// moved on under the same sun leaves current pages behind too. Without a single free slot every new page would be
+// drawn each frame by the overlay, so give those back as well, a sixteenth of them a frame.
 void release(uint tIdx, ivec4 tag, int curEpoch) {
   const uint slot = uint(tag.z & ~VSM_CROWN_FLAGS);
-  if(push.lateTurns==0u || tag.w==curEpoch || uint(tag.w)<push.resetEpoch || slot>=VSM_MAX_SUN_STATIC_PAGES ||
+  if(push.lateTurns==0u || uint(tag.w)<push.resetEpoch || slot>=VSM_MAX_SUN_STATIC_PAGES ||
      cacheAlloc[0] < VSM_MAX_SUN_STATIC_PAGES/4u*3u)
+    return;
+  if(tag.w==curEpoch && (!isShort() || ((vsmPageTurn(tag.xy) ^ push.frame) & (VSM_LATE_TURNS-1u))!=0u))
     return;
   freeSlots[atomicAdd(freeLast, 1u) % VSM_MAX_SUN_STATIC_PAGES] = slot;
   cacheTags[tIdx] = ivec4(0);
