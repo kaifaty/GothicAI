@@ -185,7 +185,7 @@ class ModStoryHost final : public IStoryScriptHost {
         if(const auto c = p->intConstant(name))
           return c;
         }
-      if(toUpperAscii(name) == "KAPITEL")
+      if(toUpperAscii(name) == "CHAPTER")
         return rules.story().currentChapter();
       return std::nullopt;
       }
@@ -195,22 +195,15 @@ class ModStoryHost final : public IStoryScriptHost {
         if(const auto v = p->globalInt(name))
           return v;
         }
-      if(toUpperAscii(name) == "KAPITEL")
+      if(toUpperAscii(name) == "CHAPTER")
         return rules.story().currentChapter();
       return rules.story().storyFlag(name);
       }
 
     bool setGlobalIntSymbol(std::string_view name, int32_t value) override {
-      if(auto* p = programs()) {
-        if(p->setGlobalInt(name, value)) {
-          if(toUpperAscii(name) == "KAPITEL") {
-            if(auto* store = rules.modStateStore())
-              RpgStoryRuntime::setChapter(*store, value);
-            }
-          return true;
-          }
-        }
-      if(toUpperAscii(name) == "KAPITEL") {
+      if(auto* p = programs(); p && p->setGlobalInt(name, value))
+        return true;
+      if(toUpperAscii(name) == "CHAPTER") {
         rules.story().setStoryFlag("__chapter_shadow", value);
         if(auto* store = rules.modStateStore())
           RpgStoryRuntime::setChapter(*store, value);

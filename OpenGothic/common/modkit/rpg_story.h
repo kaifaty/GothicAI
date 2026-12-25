@@ -183,7 +183,8 @@ class RpgStoryRuntime final {
                           const ChapterEnterGuard& beforeEnter = {},
                           const TriggerFireHook& nestedTriggerDispatch = {},
                           const XpAddedSink& onXpAdded = {},
-                          const TriggerEnterGuard& beforeTrigger = {});
+                          const TriggerEnterGuard& beforeTrigger = {},
+                          const ChapterAdvanceHook& onChapterAdvance = {});
 
     // Localized string & SVM/OU lookups backed by ContentRegistry::strings().
     std::string_view resolveString(std::string_view id) const;

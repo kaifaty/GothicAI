@@ -1304,7 +1304,7 @@ void Gothic::showChapterBanner(std::string_view title, std::string_view subtitle
     const auto& reg = game->contentRegistry();
     bool patchedChapter = false;
     if(const auto* cd = reg.findChapterByNumber(curChapter); cd != nullptr && !cd->disabled) {
-      if(cd->ownerMod != "base_gothic" && cd->ownerMod != "gothic")
+      if(const auto* mr = dynamic_cast<modkit::ModGameRules*>(game->rules()); !mr || !mr->storyPrograms())
         patchedChapter = true;
       else {
         for(const auto& rec : reg.patchHistory()) {
@@ -1353,28 +1353,14 @@ void Gothic::introducechapter(std::string_view title, std::string_view subtitle,
           return rules->openModDocument(*pl, spec);
         return false;
         });
-      adapter.setChapterHandler([this, mr, &mh](int32_t ch, const modkit::ChapterDef* def) {
-        if(mr != nullptr && mr->symbolBridge() != nullptr)
-          mr->symbolBridge()->setInt("KAPITEL", ch);
-        modkit::RpgStoryRuntime::setChapter(mh.stateStore(), ch);
-        if(def != nullptr)
-          showChapterBanner(def->title, def->subtitle, def->image, def->sound, def->durationMs);
-        else
-          showChapterBanner("Chapter " + std::to_string(ch), "", "", "", 6000);
-        });
-      const bool accepted = mh.enterStockChapter(adapter, prevChapter, curChapter, [&] {
+      const bool accepted = mh.presentChapter(adapter, prevChapter, curChapter, [&] {
         showChapterBanner(title, subtitle, img, sound, time);
-        return true;
         });
-      if(!accepted) {
-        if(prevChapter > 0) {
-          if(mr != nullptr && mr->symbolBridge() != nullptr)
-            mr->symbolBridge()->setInt("KAPITEL", prevChapter);
-          modkit::RpgStoryRuntime::setChapter(mh.stateStore(), prevChapter);
-          }
-        // Restoring KAPITEL through the symbol bridge also mirrors the write.
+      if(!accepted && prevChapter > 0) {
         if(programs)
-          programs->finishChapterChange();
+          programs->commitChapter(prevChapter);
+        else
+          modkit::RpgStoryRuntime::setChapter(mh.stateStore(), prevChapter);
         }
       return;
       }

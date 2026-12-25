@@ -76,8 +76,7 @@ static bool showStandaloneDocument(const modkit::DocumentOpenSpec& spec, const W
   return true;
   }
 
-static void wireModAdapter(modkit::RealWorldAdapter& adapter, const World* wrld = nullptr,
-                           modkit::ModStateStore* stateStore = nullptr) {
+static void wireModAdapter(modkit::RealWorldAdapter& adapter, const World* wrld) {
   modkit::ModGameRules* mr = nullptr;
   if(wrld != nullptr) {
     mr = dynamic_cast<modkit::ModGameRules*>(&const_cast<World*>(wrld)->rules());
@@ -93,18 +92,6 @@ static void wireModAdapter(modkit::RealWorldAdapter& adapter, const World* wrld 
                               Resources::FontType::Normal, 1.0);
     Gothic::inst().onPrintScreen(msg, posX, posY, timeSec, f);
     return true;
-    });
-  adapter.setChapterHandler([mr, stateStore](int32_t chapter, const modkit::ChapterDef* def) {
-    if(mr != nullptr && mr->symbolBridge() != nullptr)
-      mr->symbolBridge()->setInt("KAPITEL", chapter);
-    if(stateStore != nullptr)
-      modkit::RpgStoryRuntime::setChapter(*stateStore, chapter);
-    if(def != nullptr) {
-      Gothic::inst().showChapterBanner(def->title, def->subtitle, def->image, def->sound, def->durationMs);
-      } else {
-      const std::string title = "Chapter " + std::to_string(chapter);
-      Gothic::inst().showChapterBanner(title, "", "", "", 6000);
-      }
     });
   }
 
@@ -128,9 +115,8 @@ static void initGothicStoryPrograms(modkit::ModGameRules& mr) {
     }
   std::string err;
   if(!mr.ensureStoryPrograms().initFromBase(Resources::baseDir(), *catalog, &err))
-    Log::e("[modkit] failed to initialize RPG story programs: ", err);
-  else
-    mr.syncStockRoutineIds();
+    throw std::runtime_error("Failed to initialize RPG story programs: " + err);
+  mr.syncStockRoutineIds();
   }
 
 // rate 14.5 to 1
@@ -305,7 +291,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   if(modRuntime.hasMods() && wrld != nullptr) {
     wrld->syncModBindings();
     modkit::RealWorldAdapter adapter(*wrld);
-    wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+    wireModAdapter(adapter, wrld.get());
     if(Gothic::inst().isStandaloneGame() &&
        (testMode || dynamic_cast<modkit::ModGameRules*>(activeRules.get()) == nullptr))
       modRuntime.populateWorldSpawns(adapter);
@@ -572,7 +558,7 @@ void GameSession::initMods() {
       if(!modRuntime.hasMods() || wrld == nullptr)
         return out;
       modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+      wireModAdapter(adapter, wrld.get());
       std::vector<modkit::ModDialogChoice> modChoices;
       modRuntime.collectDialogChoices(adapter, npc.entityId(), wrld->npcSymbolName(&npc), important, modChoices);
       out.reserve(modChoices.size());
@@ -593,7 +579,7 @@ void GameSession::initMods() {
       if(depthGuard.exceeded())
         return;
       modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+      wireModAdapter(adapter, wrld.get());
       const modkit::EntityId heroId = adapter.heroId();
       auto matches = modRegistry.resolveTriggers(fnName);
       if(matches.empty()) {
@@ -607,18 +593,6 @@ void GameSession::initMods() {
         return;
         }
       const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
-      modkit::RpgStoryRuntime::ChapterEnterGuard beforeEnter;
-      if(modRuntime.hasChapterEnterHook()) {
-        beforeEnter = [this, &adapter, heroId](int32_t nextCh, int32_t guildId, const modkit::ChapterDef* cd) {
-          modkit::ChapterEnterHookInput cin;
-          cin.hero      = heroId;
-          cin.chapter   = nextCh;
-          cin.heroGuild = guildId;
-          if(cd != nullptr)
-            cin.chapterId = cd->id;
-          return !modRuntime.evaluateChapterEnter(adapter, cin).cancel;
-          };
-        }
       modkit::RpgStoryRuntime::TriggerEnterGuard beforeTrigger;
       if(modRuntime.hasTriggerFireHook()) {
         beforeTrigger = [this, &adapter, heroId](const modkit::TriggerDef& trig) {
@@ -632,21 +606,18 @@ void GameSession::initMods() {
           };
         }
       mr->story().fireWorldTrigger(
-        fnName, wrld->name(), adapter, heroGuild,
-        [](const modkit::ChapterBanner& b) {
-          Gothic::inst().showChapterBanner(b.title, b.subtitle, b.image, b.sound, b.durationMs);
-          },
+        fnName, wrld->name(), adapter, heroGuild, {},
         [this, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
           modRuntime.dispatchQuestChanged(adapter, q, entry);
           },
-        0, beforeEnter,
+        0, {},
         [&adapter](std::string_view nestedFn) {
           adapter.fireTrigger(nestedFn);
           },
         [this, &adapter](modkit::EntityId ent, int32_t) {
           modRuntime.checkLevelUp(adapter, ent);
           },
-        beforeTrigger);
+        beforeTrigger, [this, &adapter](int32_t next) { modRuntime.advanceStoryChapter(adapter, next); });
       });
     mr->setDocumentSink([this](Npc&, const modkit::DocumentOpenSpec& spec) {
       return showStandaloneDocument(spec, wrld.get());
@@ -687,7 +658,7 @@ void GameSession::syncModRuleCallbacks() {
         if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
           return modkit::CombatFormulaResult{};
         modkit::RealWorldAdapter adapter(*wrld);
-        wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+        wireModAdapter(adapter, wrld.get());
         return modRuntime.evaluateCombatFormula(adapter, in);
         });
       } else {
@@ -698,7 +669,7 @@ void GameSession::syncModRuleCallbacks() {
         if(!modRuntime.hasLevelUpHook() || wrld == nullptr)
           return modkit::LevelUpHookResult{};
         modkit::RealWorldAdapter adapter(*wrld);
-        wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+        wireModAdapter(adapter, wrld.get());
         return modRuntime.evaluateLevelUp(adapter, in);
         });
       } else {
@@ -709,7 +680,7 @@ void GameSession::syncModRuleCallbacks() {
         if(!modRuntime.hasRoutineEnterHook() || wrld == nullptr)
           return modkit::RoutineLifecycleHookResult{};
         modkit::RealWorldAdapter adapter(*wrld);
-        wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+        wireModAdapter(adapter, wrld.get());
         return modRuntime.evaluateRoutineEnter(adapter, in);
         });
       } else {
@@ -720,7 +691,7 @@ void GameSession::syncModRuleCallbacks() {
         if(!modRuntime.hasRoutineExitHook() || wrld == nullptr)
           return modkit::RoutineLifecycleHookResult{};
         modkit::RealWorldAdapter adapter(*wrld);
-        wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+        wireModAdapter(adapter, wrld.get());
         return modRuntime.evaluateRoutineExit(adapter, in);
         });
       } else {
@@ -785,7 +756,7 @@ bool GameSession::reloadModData(std::string& report) {
     wrld->refreshAiStateStatus();
     wrld->syncModBindings();
     modkit::RealWorldAdapter adapter(*wrld);
-    wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+    wireModAdapter(adapter, wrld.get());
     modRuntime.syncStatusDefs(adapter);
     }
   Gothic::inst().reloadGlobalDataDefinitions(/*retainLiveDefs=*/true);
@@ -914,7 +885,7 @@ bool GameSession::tick(uint64_t dt) {
   if(modRuntime.hasMods() && wrld!=nullptr) {
     wrld->syncModBindingsIfNeeded();
     modkit::RealWorldAdapter adapter(*wrld);
-    wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+    wireModAdapter(adapter, wrld.get());
     modRuntime.tick(adapter, dt);
     }
   // std::this_thread::sleep_for(std::chrono::milliseconds(60));
@@ -977,7 +948,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     prevWorldName = std::string(wrld->name());
     if(modRuntime.hasWorldLeaveHook()) {
       modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+      wireModAdapter(adapter, wrld.get());
       modkit::WorldLeaveHookInput leaveIn;
       leaveIn.hero    = adapter.heroId();
       leaveIn.worldId = std::string(wrld->name());
@@ -1083,7 +1054,7 @@ std::vector<DlgChoice> GameSession::updateDialog(const DlgChoice &dlg, Npc& play
   std::vector<::DlgChoice> ret;
   if(dlg.handle == nullptr && wrld != nullptr && dlg.external.rfind("modkit:", 0) == 0 && modRuntime.hasMods()) {
     modkit::RealWorldAdapter adapter(*wrld);
-    wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+    wireModAdapter(adapter, wrld.get());
     std::vector<modkit::ModDialogChoice> sub;
     modRuntime.collectDialogSubChoices(adapter, std::string_view(dlg.external).substr(7),
                                        player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc), sub);
@@ -1124,7 +1095,7 @@ DlgExecResult GameSession::dialogExec(const DlgChoice &dlg, Npc& player, Npc& np
       player.stopAnim("");
     if(dlg.external.rfind("modkit:", 0) == 0) {
       modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+      wireModAdapter(adapter, wrld.get());
       const auto hr = modRuntime.execDialogResult(adapter, std::string_view(dlg.external).substr(7),
                                                   player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
       out.openTrade = hr.openTrade;
@@ -1220,7 +1191,7 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint) {
       sp->initNpcGlobals();
     if(modRuntime.hasWorldEnterHook()) {
       modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get(), &modRuntime.stateStore());
+      wireModAdapter(adapter, wrld.get());
       modkit::WorldEnterHookInput enterIn;
       enterIn.hero      = adapter.heroId();
       enterIn.worldId   = std::string(wname);

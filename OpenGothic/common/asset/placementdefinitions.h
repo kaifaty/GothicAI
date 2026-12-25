@@ -26,22 +26,16 @@ struct LiteralInsert {
   uint32_t external;
   };
 struct KhorinisEarlyChapters {
-  static constexpr size_t chapter2Count = 50;
-  static constexpr std::array<size_t,9> chapter3Sizes{1,1,1,3,4,61,8,2,4};
   std::vector<LiteralInsert> chapter2;
-  std::array<std::vector<LiteralInsert>,chapter3Sizes.size()> chapter3;
+  std::vector<std::vector<LiteralInsert>> chapter3;
   };
 struct KhorinisLateChapters {
-  static constexpr std::array<size_t,6> chapter4Sizes{15,61,6,90,23,1};
-  static constexpr std::array<size_t,7> chapter5Sizes{1,1,17,2,26,9,1};
-  std::array<std::vector<LiteralInsert>,chapter4Sizes.size()> chapter4;
-  std::array<std::vector<LiteralInsert>,chapter5Sizes.size()> chapter5;
+  std::vector<std::vector<LiteralInsert>> chapter4;
+  std::vector<std::vector<LiteralInsert>> chapter5;
   };
 struct OldWorldChapters {
-  static constexpr std::array<size_t,3> chapter3Sizes{44,1,1};
-  static constexpr std::array<size_t,8> chapter4Sizes{11,5,1,1,1,1,235,1};
-  std::array<std::vector<LiteralInsert>,chapter3Sizes.size()> chapter3;
-  std::array<std::vector<LiteralInsert>,chapter4Sizes.size()> chapter4;
+  std::vector<std::vector<LiteralInsert>> chapter3;
+  std::vector<std::vector<LiteralInsert>> chapter4;
   };
 struct RoomAssignment {
   uint32_t label;
@@ -95,7 +89,6 @@ inline constexpr std::string_view cryptTriggers[] = {"EVT_CRYPT_01","EVT_CRYPT_0
 using TriggerInsertGroups = std::vector<std::vector<LiteralInsert>>;
 using TriggerInserts = std::map<std::string,TriggerInsertGroups,std::less<>>;
 struct Library {
-  static constexpr size_t addonChapter4Count = 137;
   std::map<std::string,Definition> placements;
   std::map<std::string,std::string> uncaptured;
   std::optional<KhorinisLateChapters> khorinisLateChapters;

@@ -33,6 +33,8 @@ struct ModEvent final {
 class IScriptSymbolBridge {
   public:
     virtual ~IScriptSymbolBridge() = default;
+    virtual bool isChapterGlobal(std::string_view) const { return false; }
+    virtual bool isProgramDialog(std::string_view) const { return false; }
     virtual std::optional<int32_t>     getInt(std::string_view symbol) const = 0;
     virtual bool                       setInt(std::string_view symbol, int32_t value) = 0;
     virtual std::optional<std::string> getText(std::string_view symbol) const = 0;

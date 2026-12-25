@@ -8,6 +8,21 @@ Use `kind: "mod"` to extend Gothic II or another game. Use `kind: "game"` for yo
 
 ## How it works now
 
+Use `tx:set_chapter` and `query.chapter()` in any game. StoryIR uses `CHAPTER`.
+Transactions, declarative actions, world triggers and imported introductions share
+`ModHost::enterChapter`. A successful change produces one `modkit:chapter_changed`
+event. Transactions deliver it after commit. A nested introduction shares the
+approval and can present the banner once.
+
+The Gothic II importer links each editable dialog ID to its source record and
+exports chapter and training bindings in `definitions/story-bindings.json`.
+Keeping these outside package data preserves the hashes recorded by older slots.
+These links are private to the imported base. Mods patch the existing dialog ID
+or progression rules. A dialog with the same local name in another package
+has its own conditions. Without a progression patch the imported program sets
+the price. Standalone games need none of these links. The base reader adapts
+catalogs v8/v9 in memory. SDK v4 and save keys are unchanged.
+
 Gothic II asks `chapter.enter` before the world entry script runs `B_KAPITELWECHSEL`.
 Return `false` or `{ cancel = true }` to veto it. The next eligible world entry can
 retry the transition. The stock script and its nested banner share one decision.
@@ -305,6 +320,12 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+2026-12-25 — [#2492](https://github.com/kaifaty/GothicAI/issues/2492). M5d checks
+veto, nested presentation, source dialog patches and chapter persistence. M5b checks
+training prices and M7 uses a custom chapter global. The importer validates campaign
+group sizes. The placement reader preserves group order and the native world reader
+checks resolved spawns against the raw lists.
 
 2026-12-25 — [#2490](https://github.com/kaifaty/GothicAI/issues/2490). NPC spell choice now uses package rules without a per-tick Luau call. M5a checks the imported Seeker rotation, profiles, standalone control effects and impact timing. M5c compares identical spells across owners.
 

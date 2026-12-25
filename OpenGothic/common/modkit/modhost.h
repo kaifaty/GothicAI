@@ -422,9 +422,12 @@ class ModHost final {
     void                 collectDialogSubChoices(IWorldAdapter& world, std::string_view dialogId,
                                                  EntityId player, EntityId npc, std::string_view npcSymbol,
                                                  std::vector<ModDialogChoice>& out);
-    bool                 enterStockChapter(IWorldAdapter& world, int32_t previous, int32_t next,
-                                           const std::function<bool()>& apply);
-    bool                 advanceStoryChapter(IWorldAdapter& world, int32_t newChapter);
+    bool                 enterChapter(IWorldAdapter& world, int32_t previous, int32_t next,
+                                           const std::function<bool()>& apply, std::vector<ModEvent>* events = nullptr);
+    bool                 presentChapter(IWorldAdapter& world, int32_t previous, int32_t next,
+                                         const std::function<void()>& banner);
+    bool                 advanceStoryChapter(IWorldAdapter& world, int32_t newChapter,
+                                              std::vector<ModEvent>* events = nullptr);
     bool                 execDialog(IWorldAdapter& world, std::string_view dialogId,
                                     EntityId player, EntityId npc, std::string_view npcSymbol);
     DialogExecHookResult execDialogResult(IWorldAdapter& world, std::string_view dialogId,
@@ -677,7 +680,8 @@ class ModHost final {
     TxPlan*                                   currentTx      = nullptr;
     bool                                      inReadOnlyHook       = false;
     bool                                      inChapterEnterHook   = false;
-    int32_t                                   enteringStockChapter = 0;
+    int32_t                                   enteringChapter      = 0;
+    bool                                      chapterPresented    = false;
     bool                                      savedNpcRemapPresent = false;
     std::function<void()>                     scriptsReloadedCb;
   };

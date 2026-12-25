@@ -12,6 +12,8 @@
 #include "graphics/mesh/listenface.h"
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/speechbrows.h"
+#include "graphics/mesh/pose.h"
+#include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/xsoma_pose.h"
 
 struct MdlVisual::QuiverState final {
@@ -96,3 +98,28 @@ constexpr float EyeAsideHead = 0.3f;  // a head with eyes of its own: of the loo
 constexpr float EyesUp       = 11.f;  // cm: the eyes of a head of the original above its bone, along its up (x)
 
 }
+
+template<class View>
+inline void MdlVisual::bind(Attach<View>& slot, std::string_view bone) {
+  slot.boneId = skeleton==nullptr ? size_t(-1) : skeleton->findNode(bone);
+  slot.bone   = bone;
+  // sync?
+  }
+
+template<class View>
+inline void MdlVisual::rebindAttaches(Attach<View>& mesh, const Skeleton& to) {
+  if(mesh.bone.empty())
+    mesh.boneId = size_t(-1); else
+    mesh.boneId = to.findNode(mesh.bone);
+  }
+
+template<class View>
+inline void MdlVisual::syncAttaches(Attach<View>& att) {
+  if(att.view.isEmpty())
+    return;
+  auto& pose = *skInst;
+  auto  p    = pos;
+  if(att.boneId<pose.boneCount())
+    p = attachMatrix(att.boneId);
+  att.view.setObjMatrix(p);
+  }

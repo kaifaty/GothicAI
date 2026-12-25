@@ -86,7 +86,7 @@ Definitions Definitions::load(const std::filesystem::path& base,std::string_view
       return out;
       };
     ret.dragonIsland = spawns(at(doc,"dragon_island"),raw.dragonIsland.size(),false);
-    ret.addonChapter4 = spawns(at(doc,"addon_chapter_4"),PlacementDefinitions::Library::addonChapter4Count,true);
+    ret.addonChapter4 = spawns(at(doc,"addon_chapter_4"),raw.addonChapter4.size(),true);
     require(!ret.dragonIsland.empty(),"missing Dragon Island placement");
     ret.dragonArrival = displayText(at(doc,"dragon_arrival"),doc["version"]==1);
     require(!ret.dragonArrival.empty(),"missing Dragon Island arrival text");

@@ -507,9 +507,9 @@ bool RealWorldAdapter::callStoryIr(std::string_view fnName, EntityId self, Entit
   auto run = [&] { return sp->callStoryFunction(fnName, selfNpc, otherNpc, args).ok; };
   // World entry runs before the session is attached to Gothic. Ask before the
   // stock script spawns actors and consumes its one-shot chapter flags.
-  if(fnName == "B_KAPITELWECHSEL" && intArgs.size() == 2) {
+  if(!sp->bindings().chapterTransition.empty() && fnName == sp->bindings().chapterTransition && intArgs.size() == 2) {
     if(auto* host = wrld.modHost()) {
-      return host->enterStockChapter(*this, mr->storyChapterValue(), intArgs.front(), [&] {
+      return host->enterChapter(*this, mr->storyChapterValue(), intArgs.front(), [&] {
         const bool ok = run();
         sp->finishChapterChange();
         return ok;
@@ -776,8 +776,14 @@ bool RealWorldAdapter::knowsStockDialog(std::string_view dialogId) const {
   }
 
 void RealWorldAdapter::onChapterChanged(int32_t chapter, const ChapterDef* def) {
-  if(chapterHandler)
-    chapterHandler(chapter, def);
+  if(auto* mr = dynamic_cast<ModGameRules*>(&wrld.rules())) {
+    if(auto* sp = mr->storyPrograms())
+      sp->commitChapter(chapter);
+    }
+  if(def != nullptr && !def->disabled)
+    GameHost::inst().introduceChapter(def->title, def->subtitle, def->image, def->sound, def->durationMs);
+  else
+    GameHost::inst().introduceChapter("Chapter " + std::to_string(chapter), "", "", "", 6000);
   }
 
 bool RealWorldAdapter::fireTrigger(std::string_view triggerFn) {
