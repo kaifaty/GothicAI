@@ -89,6 +89,7 @@ void DynamicWorld::NpcItem::implSetPosition(const Tempest::Vec3& pos) {
   if(owner->npcList->cells && obj->activeSlot!=size_t(-1))
     owner->npcList->cells->move(obj->activeSlot,pos.x,pos.z);
   obj->setPosition(pos);
+  owner->npcList->noteWalk(*obj);
   }
 
 void DynamicWorld::NpcItem::setEnable(bool e) {
@@ -159,6 +160,7 @@ bool DynamicWorld::NpcItem::publishWalkIndex() {
   // The sorted X record can move or switch into the active list. Later NPCs
   // must see exactly the change onMove would have made in this actor's slot.
   obj->pos=obj->walk->read().position;
+  owner->npcList->noteWalk(*obj);
   owner->npcList->onMove(*obj);
   obj->walkPhysicsFrame=obj->walk->visibleFrame();
   return true;
@@ -166,8 +168,10 @@ bool DynamicWorld::NpcItem::publishWalkIndex() {
 
 void DynamicWorld::NpcItem::setWalkCursor(const NpcWalkCursor* cursor) {
   obj->walk = cursor;
-  if(cursor)
+  if(cursor) {
     obj->walkPhysicsFrame = cursor->start;
+    owner->npcList->noteWalk(*obj);
+    }
   }
 
 void DynamicWorld::NpcItem::setRotation(float a) {

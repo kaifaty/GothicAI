@@ -5,10 +5,11 @@
 // A/B/B/A microbenchmarks for:
 //   - NpcContactGrid flat power-of-2 open-addressed CellBucket table + intrusive SlotNode lists
 //   - NpcBodyList::del O(1) activeSlot/frozen tombstone deletion & amortized compaction
+//   - NpcBodyList::rayTest / rayTestAll against a scan of every body
 // (zero Gothic II assets, zero GPU/window).
 
 #include "physics/npccontactgrid.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworld_internal.h"
 #include "graphics/mesh/skeleton.h"
 #include "asset/modeltypes.h"
 #include "asset/worldmesh.h"
@@ -51,6 +52,70 @@ static_assert(std::is_trivially_copyable_v<NpcContactGrid::CellBucket>,
               "NpcContactGrid::CellBucket must be trivially copyable");
 static_assert(std::is_trivially_copyable_v<NpcContactGrid::SlotNode>,
               "NpcContactGrid::SlotNode must be trivially copyable");
+
+// The rays of NpcBodyList and the scan of every body they replaced.
+struct NpcBodyRayContract final {
+  using List = DynamicWorld::NpcBodyList;
+  using Body = DynamicWorld::NpcBody;
+  using Hits = std::vector<std::pair<float, const Npc*>>;
+
+  static List&  list(DynamicWorld& w)         { return *w.npcList; }
+  static size_t active(DynamicWorld& w)       { return w.npcList->body.size(); }
+  static size_t frozen(DynamicWorld& w)       { return w.npcList->frozen.size(); }
+  static size_t tombstones(DynamicWorld& w)   { return w.npcList->frozenTombstones; }
+  static bool   frozenSorted(DynamicWorld& w) { return w.npcList->frozenSorted; }
+
+  static size_t visited(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR) {
+    size_t n = 0;
+    w.npcList->visitRay(s, e, extR, [&](Body&) { ++n; });
+    return n;
+    }
+
+  static const Npc* one(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except,
+                        float& distance) {
+    const Body* b = w.npcList->rayTest(s, e, extR, except, &distance);
+    return b != nullptr ? b->toNpc() : nullptr;
+    }
+
+  static const Npc* oneScan(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except,
+                            float& distance) {
+    const auto  dir  = Tempest::Vec3::normalize(e - s);
+    const float tMax = (e - s).length();
+    const Npc*  ret  = nullptr;
+    distance = tMax;
+    for(const auto* records : {&w.npcList->body, &w.npcList->frozen})
+      for(const auto& i : *records) {
+        float proj = 0;
+        if(i.body != nullptr && i.body->toNpc() != except && w.npcList->rayTest(*i.body, s, dir, tMax, extR, proj) &&
+           proj < distance) {
+          ret      = i.body->toNpc();
+          distance = proj;
+          }
+        }
+    return ret;
+    }
+
+  static void all(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, std::vector<const Npc*>& out) {
+    out.clear();
+    w.npcList->rayTestAll(s, e, extR, [&](Npc& npc) { out.push_back(&npc); return false; });
+    }
+
+  static void allScan(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, std::vector<const Npc*>& out) {
+    const auto  dir  = Tempest::Vec3::normalize(e - s);
+    const float tMax = (e - s).length();
+    Hits hits;
+    for(const auto* records : {&w.npcList->body, &w.npcList->frozen})
+      for(const auto& i : *records) {
+        float proj = 0;
+        if(i.body != nullptr && w.npcList->nearTest(*i.body, s, dir, tMax, extR, proj))
+          hits.emplace_back(proj, i.body->toNpc());
+        }
+    std::sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    out.clear();
+    for(const auto& i : hits)
+      out.push_back(i.second);
+    }
+  };
 
 namespace {
 
@@ -840,6 +905,216 @@ void testDynamicWorldNpcBodyList(bool cellsEnabled) {
   }
   }
 
+// A crowd with people, wide creatures, walkers between two steps and disabled bodies.
+struct RayCrowd final {
+  // people: nobody larger, whose reach would widen every query and hide a missing margin.
+  RayCrowd(DynamicWorld& world, size_t count, float span, uint32_t seed, bool people = false) : world(world), span(span), rng(seed) {
+    for(size_t i = 0; i < 3; ++i) {
+      static constexpr float half[3] = {25.f, 90.f, 260.f}, height[3] = {180.f, 130.f, 420.f};
+      asset::ModelHierarchy h{};
+      // off centre: the middle of the box turns with the body
+      h.collision_bbox.min = {-half[i], 0.f, -half[i] * 0.5f};
+      h.collision_bbox.max = {half[i] * 0.6f, height[i], half[i]};
+      shapes[i] = std::make_unique<Skeleton>(h, nullptr, "NPC_RAY_CONTRACT_SHAPE");
+      }
+    tokens.resize(count);
+    cursors.resize(count);
+    items.reserve(count);
+    for(size_t i = 0; i < count; ++i) {
+      items.push_back(world.addGhostObj(shapes[people ? 0 : (i % 50 == 0 ? 2 : (i % 7 == 0 ? 1 : 0))].get()));
+      items[i].setUserPointer(&tokens[i]);
+      items[i].setPosition(point());
+      items[i].setRotation(coord(0.f, 360.f));
+      }
+    }
+
+  float coord(float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(rng); }
+  Tempest::Vec3 point() { return {coord(-span, span), coord(-150.f, 150.f), coord(-span, span)}; }
+
+  void walk(size_t i) {
+    auto c = std::make_unique<NpcWalkCursor>();
+    const auto at    = items[i].position();
+    const float yaw  = coord(0.f, 6.28f);
+    c->epoch  = &epoch;
+    c->start  = epoch.frame;
+    c->anchor = {at, 0.f, 0, 0};
+    c->target = at + Tempest::Vec3{std::cos(yaw), 0.f, std::sin(yaw)} * 230.f;
+    c->from   = at;
+    c->lo     = at - Tempest::Vec3{240.f, 30.f, 240.f};
+    c->hi     = at + Tempest::Vec3{240.f, 30.f, 240.f};
+    c->advance = [](const NpcWalkCursor& w, const NpcWalkCursor::Pose& p, NpcWalkCursor::Step) {
+      auto next = p;
+      next.position += (w.target - w.from) * (1.f / float(NpcWalkCursor::Capacity));
+      next.degrees  += 7.f;
+      return next;
+      };
+    cursors[i] = std::move(c);
+    items[i].setWalkCursor(cursors[i].get());
+    }
+
+  void stopWalks() {
+    for(size_t i = 0; i < items.size(); ++i)
+      if(cursors[i] != nullptr) {
+        items[i].setWalkCursor(nullptr);
+        cursors[i].reset();
+        }
+    }
+
+  DynamicWorld&                              world;
+  float                                      span;
+  std::mt19937                               rng;
+  NpcWalkCursor::Epoch                       epoch;
+  std::unique_ptr<Skeleton>                  shapes[3];
+  std::vector<int>                           tokens;
+  std::vector<std::unique_ptr<NpcWalkCursor>> cursors;
+  std::vector<DynamicWorld::NpcItem>         items;
+  };
+
+struct RayParity final {
+  size_t rays = 0, ones = 0, alls = 0, visited = 0, scanned = 0;
+  };
+
+void checkRayParity(RayCrowd& crowd, RayParity& sum, int line) {
+  using R = NpcBodyRayContract;
+  std::vector<const Npc*> got, want;
+  size_t wrong = 0;
+  for(int i = 0; i < 600; ++i) {
+    // arrow steps, aimed shots, rays across the world, straight down and of no length
+    static constexpr float reach[6] = {60.f, 400.f, 2500.f, 10000.f, 0.f, 0.f};
+    const size_t kind = size_t(i % 6);
+    // half of the rays start by a body, so that short ones meet something
+    const auto  s     = (i & 1) ? crowd.items[size_t(crowd.rng() % crowd.items.size())].position() +
+                                  Tempest::Vec3{crowd.coord(-150.f, 150.f), crowd.coord(0.f, 200.f), crowd.coord(-150.f, 150.f)}
+                                : crowd.point();
+    const float yaw   = crowd.coord(0.f, 6.28f);
+    auto        e     = s + Tempest::Vec3{std::cos(yaw), crowd.coord(-0.3f, 0.3f), std::sin(yaw)} * reach[kind];
+    if(kind == 4)
+      e.y -= 500.f;
+    const float extR   = (i % 5 == 0) ? 120.f : ((i % 5 == 1) ? 0.f : 1.f);
+    const Npc*  except = (i % 3 == 0) ? reinterpret_cast<const Npc*>(&crowd.tokens[size_t(crowd.rng() % crowd.tokens.size())]) : nullptr;
+
+    float gotAt = 0, wantAt = 0;
+    const Npc* one     = R::one(crowd.world, s, e, extR, except, gotAt);
+    const Npc* oneWant = R::oneScan(crowd.world, s, e, extR, except, wantAt);
+    R::all(crowd.world, s, e, extR, got);
+    R::allScan(crowd.world, s, e, extR, want);
+    if(one != oneWant || gotAt != wantAt || got != want)
+      ++wrong;
+    ++sum.rays;
+    sum.ones    += (oneWant != nullptr) ? 1u : 0u;
+    sum.alls    += want.size();
+    sum.visited += R::visited(crowd.world, s, e, extR);
+    sum.scanned += R::active(crowd.world) + R::frozen(crowd.world);
+    }
+  if(wrong != 0)
+    std::fprintf(stderr, "FAIL line %d: %zu of 600 rays differ from the scan\n", line, wrong);
+  g_failCount += int(wrong != 0);
+  }
+
+void testNpcRays(bool cellsEnabled, bool people) {
+  using R = NpcBodyRayContract;
+  DynamicWorld world(nullptr, asset::WorldMesh{});
+  RayCrowd     crowd(world, 1500, 9000.f, 0x2532u, people);
+  RayParity    sum;
+  CHECK((R::list(world).cells != nullptr) == cellsEnabled);
+
+  // Everyone active.
+  CHECK(R::active(world) == 1500 && R::frozen(world) == 0);
+  checkRayParity(crowd, sum, __LINE__);
+
+  // Disabled, suspended and removed bodies.
+  for(size_t i = 0; i < 1500; i += 11)
+    crowd.items[i].setEnable(false);
+  for(size_t i = 3; i < 1500; i += 13)
+    crowd.items[i].suspendBody();
+  checkRayParity(crowd, sum, __LINE__);
+
+  // Walkers seen up to a whole interval away from the point the grid knows.
+  for(size_t i = 1; i < 1500; i += 3)
+    if(crowd.items[i].hasBody())
+      crowd.walk(i);
+  CHECK(R::list(world).maxWalkXZ >= 240.f);
+  for(uint64_t frame : {1u, 16u, 32u}) {
+    crowd.epoch.frame = frame;
+    checkRayParity(crowd, sum, __LINE__);
+    }
+  // Put at a corner of its interval, a walker is up to the whole width of it away from its pose.
+  for(size_t i = 1; i < 1500; i += 3)
+    if(crowd.items[i].hasBody())
+      crowd.items[i].setPosition(crowd.cursors[i]->lo);
+  CHECK(R::list(world).maxWalkXZ >= 479.f);
+  checkRayParity(crowd, sum, __LINE__);
+  crowd.stopWalks();
+  checkRayParity(crowd, sum, __LINE__);
+
+  // Everyone frozen and sorted by X, walkers too.
+  world.tick(0);
+  world.tick(0);
+  CHECK(R::active(world) == 0 && R::frozen(world) > 1000 && R::frozenSorted(world));
+  checkRayParity(crowd, sum, __LINE__);
+  for(size_t i = 1; i < 1500; i += 3)
+    if(crowd.items[i].hasBody())
+      crowd.walk(i);
+  crowd.epoch.frame += 31;
+  checkRayParity(crowd, sum, __LINE__);
+  for(size_t i = 1; i < 1500; i += 6)
+    if(crowd.items[i].hasBody())
+      crowd.items[i].publishWalkIndex();
+  checkRayParity(crowd, sum, __LINE__);
+  crowd.stopWalks();
+
+  // Frozen bodies that stepped in place: x is out of order until the next tick.
+  world.tick(0);
+  for(size_t i = 0; i < 1500; i += 4)
+    if(crowd.items[i].hasBody())
+      crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{crowd.coord(-90.f, 90.f), 0.f, crowd.coord(-90.f, 90.f)});
+  CHECK(!R::frozenSorted(world) && R::frozen(world) > 1000);
+  CHECK(R::list(world).frozenShift > 0.f && R::list(world).frozenShift < 91.f);
+  checkRayParity(crowd, sum, __LINE__);
+  {
+    const Tempest::Vec3 at = crowd.items[1].position();
+    CHECK(R::visited(world, at, at, 0.f) < 700); // still a part of them
+  }
+
+  // Half thawed: records without a body between the frozen ones, in and out of order.
+  for(size_t i = 0; i < 1500; i += 2)
+    crowd.items[i].setPosition(crowd.point());
+  CHECK(R::active(world) > 100 && R::frozen(world) > 100 && R::tombstones(world) > 0);
+  checkRayParity(crowd, sum, __LINE__);
+  world.tick(0);
+  checkRayParity(crowd, sum, __LINE__);
+
+  // The rays met bodies, and most bodies were not looked at.
+  CHECK(sum.ones > sum.rays / 10 && sum.alls > sum.rays);
+  if(cellsEnabled)
+    CHECK(sum.visited * 3 < sum.scanned);
+  std::printf("NpcBodyList rays (%s, %s): %zu rays, %zu first hits, %zu near, bodies looked at %zu of %zu\n",
+              cellsEnabled ? "cells=ON" : "cells=OFF", people ? "people" : "all sizes", sum.rays, sum.ones, sum.alls, sum.visited, sum.scanned);
+
+  // A ray inside the callback of another one, and no allocation once the buffers are warm.
+  const Tempest::Vec3 a{-9000.f, 90.f, 0.f}, b{9000.f, 90.f, 300.f};
+  std::vector<const Npc*> want, wantBack, inner, outer;
+  R::allScan(world, a, b, 50.f, want);
+  R::allScan(world, b, a, 0.f, wantBack);
+  R::list(world).rayTestAll(a, b, 50.f, [&](Npc& npc) {
+    outer.push_back(&npc);
+    R::all(world, b, a, 0.f, inner);
+    CHECK(inner == wantBack);
+    return false;
+    });
+  CHECK(want.size() > 5 && wantBack.size() > 5 && want != wantBack && outer == want);
+  size_t met = 0;
+  const auto sweep = [&] {
+    for(int i = 0; i < 32; ++i)
+      R::list(world).rayTestAll(a, b, float(i), [&](Npc&) { ++met; return false; });
+    };
+  sweep();
+  ScopedAllocCounter ac;
+  sweep();
+  CHECK(ac.count() == 0);
+  CHECK(met > 0);
+  }
+
 struct BenchStats final {
   double p50 = 0.0;
   double p95 = 0.0;
@@ -986,7 +1261,35 @@ void runBenchmarks() {
         });
     }
 
-  // 3. Crowded market square (2,048 NPCs in 4 cells = 512/cell): 512 freeze/thaw eraseSwap+add churn.
+  // 3. NpcBodyList rays among 10,000 NPCs, a tenth of them moving: an arrow's step and an aimed shot.
+  {
+    using R = NpcBodyRayContract;
+    DynamicWorld world(nullptr, asset::WorldMesh{});
+    RayCrowd     crowd(world, 10000, 32000.f, 0xA110u);
+    world.tick(0);
+    world.tick(0);
+    for(size_t i = 0; i < 10000; i += 10)
+      crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{5.f, 0.f, 5.f});
+    std::printf("npc rays: %zu active, %zu frozen, in order of x: %d\n", R::active(world), R::frozen(world), int(R::frozenSorted(world)));
+    std::vector<std::pair<Tempest::Vec3, float>> rays(200);
+    for(auto& r : rays)
+      r = {crowd.point() + Tempest::Vec3{0.f, 90.f, 0.f}, crowd.coord(0.f, 6.28f)};
+    for(const float reach : {60.f, 10000.f}) {
+      const auto end = [&](const auto& r) { return r.first + Tempest::Vec3{std::cos(r.second), 0.f, std::sin(r.second)} * reach; };
+      std::vector<const Npc*> out;
+      char label[64];
+      std::snprintf(label, sizeof(label), "npc_ray_first_%dcm_N10000", int(reach));
+      runPairedABBA(label, 4,
+        [&]() -> uint64_t { uint64_t n = 0; float t = 0; for(const auto& r : rays) n += R::oneScan(world, r.first, end(r), 1.f, nullptr, t) != nullptr; return n; },
+        [&]() -> uint64_t { uint64_t n = 0; float t = 0; for(const auto& r : rays) n += R::one(world, r.first, end(r), 1.f, nullptr, t) != nullptr; return n; });
+      std::snprintf(label, sizeof(label), "npc_ray_all_%dcm_N10000", int(reach));
+      runPairedABBA(label, 4,
+        [&]() -> uint64_t { uint64_t n = 0; for(const auto& r : rays) { R::allScan(world, r.first, end(r), 1.f, out); n += out.size(); } return n; },
+        [&]() -> uint64_t { uint64_t n = 0; for(const auto& r : rays) { R::all(world, r.first, end(r), 1.f, out); n += out.size(); } return n; });
+      }
+  }
+
+  // 4. Crowded market square (2,048 NPCs in 4 cells = 512/cell): 512 freeze/thaw eraseSwap+add churn.
   //    Highlights O(K^2) std::find in std::vector buckets vs O(K) intrusive unlink.
   {
     constexpr int kCrowd = 2048;
@@ -1025,6 +1328,8 @@ void runBenchmarks() {
 int main(int argc, char** argv) {
   if(argc >= 2 && std::string_view(argv[1]) == "--no-cells-smoke") {
     testDynamicWorldNpcBodyList(false);
+    testNpcRays(false, false);
+    testNpcRays(false, true);
     if(g_failCount != 0) {
       std::fprintf(stderr, "gothic-npccontactgrid-contract (--no-cells-smoke): %d failure(s)\n", g_failCount);
       return EXIT_FAILURE;
@@ -1059,6 +1364,8 @@ int main(int argc, char** argv) {
   testKnuthRChurnAndDifferentialFuzz();
   testZeroAllocAndCrowdedTableCap();
   testDynamicWorldNpcBodyList(true);
+  testNpcRays(true, false);
+  testNpcRays(true, true);
 
   runBenchmarks();
 
