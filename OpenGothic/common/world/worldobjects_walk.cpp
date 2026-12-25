@@ -535,7 +535,7 @@ void WorldObjects::updateSimTiers(bool beforeTick, bool physics) {
                            npcBodyCandidatesDirty || npcDispatchDirty ||
                            simTierBodyMode!=mode || simTierBodyResidency!=residency ||
                            simTierBodyAnimLodEnabled!=animLodEnabled || heroMoved ||
-                           BodyObservations::watchedCount()!=0 || SimHooks::arenaFrozenWorld();
+                           BodyObservations::watchedCount()!=0 || isFrozenWorld();
     bool needBodyScan = baseDirty;
     std::optional<AnimationLod::View> bodyView;
     bool hasBodyView = false;
