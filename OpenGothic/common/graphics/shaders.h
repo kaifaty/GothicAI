@@ -258,6 +258,19 @@ class Shaders {
     void                     setupOptions();
     void                     compileKeyShaders();
     void                     compileShaders() noexcept;
+    static bool              isVulkanBackend();
+    void                     compileUtilityShaders();
+    void                     compileClusterAndVisibilityShaders(bool historySupported);
+    void                     compileSsaoAndSubsystemsShaders(bool historySupported);
+    void                     compileDeferredLightingAndWetnessShaders();
+    void                     compileSkyCloudsAndFogShaders();
+    void                     compileWaterAndReflectionShaders();
+    void                     compileSunAndPointLightShaders();
+    void                     compilePostProcessAndAaShaders();
+    void                     compileHiZAndDebugShaders();
+    void                     compileGiAndLightsTreeShaders();
+    void                     compileVsmAndEpipolarShaders();
+    void                     compileInventoryShader();
 
     Tempest::RenderPipeline  postEffect(std::string_view name);
     Tempest::RenderPipeline  postEffect(std::string_view name, Tempest::RenderState::ZTestMode ztest);

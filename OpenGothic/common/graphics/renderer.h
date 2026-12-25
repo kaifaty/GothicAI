@@ -312,6 +312,17 @@ class Renderer final {
     void drawLightTreeDbg (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
 
     void setupSettings();
+    void setupCoreAndWindSettings();
+    void setupVsmLampSettings();
+    void setupDisplayAndSkySizeSettings();
+    void setupTaaAndMotionSettings();
+    void setupWorldFxSwitches();
+    void setupUpscaleAndPostAaSettings();
+    void setupLightingAndGiSettings();
+    void setupPostAndMaterialEffectSettings();
+    void setupVsmCacheAndBatchSettings();
+    void logVisBufferSettings();
+    void setupVolumetricAndWaterSettings();
     void toggleGi();
     void toggleVsm();
     void togglePathtrace();
