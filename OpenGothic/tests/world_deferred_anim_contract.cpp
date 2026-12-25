@@ -131,6 +131,12 @@ struct WorldDeferredAnimContract final {
       Healing::add(st.foodPool, hp, mana);
     }
   static void     tickFoodPool(Npc& n) { n.tickFoodPool(); }
+  static void     expireFoodPool(Npc& n) {
+    if(n.itemUseFood) {
+      n.itemUseFood->foodPool.remaining = 1;
+      n.itemUseFood->foodPoolTick = 0;
+      }
+    }
   static void     setCharacterVisualOffset(Npc& n, float yOffset) {
     auto& cv = n.ensureCharacterVisual();
     cv.yOffset = yOffset;
@@ -2153,7 +2159,7 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
   {
     NpcPerceptionTables pt;
     CHECK(pt.tableCount() == 1);
-    CHECK(pt.get(0)[PERC_ASSESSPLAYER].ptr == 0);
+    CHECK(!pt.get(0)[PERC_ASSESSPLAYER].isValid());
     const uint32_t zeroId = pt.intern(NpcPerceptionTables::Table{});
     CHECK(zeroId == 0);
     CHECK(pt.tableCount() == 1);
@@ -2306,14 +2312,12 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
     WorldDeferredAnimContract::resetCharacterVisualHeight(a);
     CHECK(!a.hasCharacterVisualAllocated());
 
-    // FoodPool allocation & automatic deallocation when cleared.
+    // FoodPool allocation & automatic deallocation when drained.
     WorldDeferredAnimContract::setItemUseFood(a, 0, 0, false, 20, 10);
     CHECK(a.hasItemUseFoodAllocated());
     CHECK(WorldDeferredAnimContract::hasActiveFoodPool(a));
-    const bool prevFoodFlag = Settings::physicsFlags().foodOverTime;
-    Settings::physicsFlags().foodOverTime = false;
+    WorldDeferredAnimContract::expireFoodPool(a);
     WorldDeferredAnimContract::tickFoodPool(a);
-    Settings::physicsFlags().foodOverTime = prevFoodFlag;
     CHECK(!a.hasItemUseFoodAllocated());
 
     // Re-populate both itemUse and foodPool for save/load round-trip check.
