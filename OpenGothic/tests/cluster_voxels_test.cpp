@@ -5,6 +5,7 @@
 #include "meshclusterlod.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -708,6 +709,46 @@ void testCrownTufts() {
       }
   }
 
+void testClosedShoots() {
+  // One placement, five levels of one tetrahedron each. The faces of a level are split between two groups.
+  using namespace ShootData;
+  const float corner[4][3] = {{0,0,0},{1,0,0},{0,1,0},{0,0,1}};
+  using Faces = std::array<std::array<uint32_t,3>,4>;
+  const Faces outside {{{0,1,2},{0,3,1},{0,2,3},{1,3,2}}}; // clockwise, seen from outside
+  const auto build = [&](const Faces& last, float zero, uint32_t version) {
+    constexpr uint32_t groups = 10, p = HeaderWords, g = p+PlacementWords+2;
+    std::vector<uint32_t> w {Magic,version,0,0,1,p,groups,g};
+    w.resize(g+groups*GroupWords);
+    w[p+15] = groups;
+    w[g-2]  = 2u | (4u<<16);
+    w[g-1]  = 6u | (8u<<16);
+    for(uint32_t i=0; i<groups; ++i) {
+      w[g+i*GroupWords+3] = uint32_t(w.size());
+      w[g+i*GroupWords+7] = 6u | (2u<<8);
+      const Faces& faces = i+2<groups ? outside : last;
+      for(uint32_t t=0; t<2; ++t)
+        for(uint32_t v : faces[2*(i%2)+t]) {
+          for(float x : corner[v])
+            w.push_back(std::bit_cast<uint32_t>(x==0.f && i%2==1 ? zero : x));
+          w.insert(w.end(),3,0u);
+          }
+      w.insert(w.end(),{0x020100u,0x050403u});
+      }
+    return w;
+    };
+  Faces flipped = outside, open = outside, inside = outside;
+  std::swap(flipped[3][0],flipped[3][1]);
+  open[3] = open[2];
+  for(auto& f : inside)
+    std::swap(f[0],f[1]);
+  require(isClosed(build(outside,0.f,ThinnedVersion)),"closed needles must be recognised across groups");
+  require(isClosed(build(outside,-0.f,ThinnedVersion)),"a signed zero must not open an edge");
+  require(!isClosed(build(flipped,0.f,ThinnedVersion)),"a flipped face needs both sides");
+  require(!isClosed(build(open,0.f,ThinnedVersion)),"an open level needs both sides");
+  require(!isClosed(build(inside,0.f,ThinnedVersion)),"needles wound inside out need both sides");
+  require(!isClosed(build(outside,0.f,MaskVersion)),"assets with fields keep both sides");
+  }
+
 void testCrownCuts(const std::filesystem::path& path) {
   // The GLB is not required here. Use its recorded identity and validate the
   // page payload, shoot payload and their cross-file checksum through the loaders.
@@ -848,6 +889,7 @@ int main(int argc, char** argv) {
     testClosedFoliageCoverage();
     testSpruceVoxelPipeline();
     testCrownTufts();
+    testClosedShoots();
     return 0;
     }
   catch(const std::exception& e) {

@@ -423,9 +423,20 @@ void main() {
   const uint rigPoseRef = (clAct.w >> 8u);
   uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
   const Bucket bMeta = bucket[bucketId];
-  Vertex v0 = pagedPullVertexSkinned(pagedMeshletId, tri.x, sk0);
-  Vertex v1 = pagedPullVertexSkinned(pagedMeshletId, tri.y, sk1);
-  Vertex v2 = pagedPullVertexSkinned(pagedMeshletId, tri.z, sk2);
+  Vertex v0, v1, v2;
+  const bool isShoot = isShootId(pagedMeshletId);
+  if(isShoot) {
+    const ShootFrame frame = shootFrame(pagedMeshletId);
+    sk0 = sk1 = sk2 = frame.skin;
+    v0 = shootFrameVertex(frame, tri.x);
+    v1 = shootFrameVertex(frame, tri.y);
+    v2 = shootFrameVertex(frame, tri.z);
+    } else {
+    v0 = pagedPullVertexSkinned(pagedMeshletId, tri.x, sk0);
+    v1 = pagedPullVertexSkinned(pagedMeshletId, tri.y, sk1);
+    v2 = pagedPullVertexSkinned(pagedMeshletId, tri.z, sk2);
+    }
+#define VIS_SHOOT_FRAME 1
 #endif
 
 #if defined(VIS_HAS_OBJECTS)
@@ -455,6 +466,18 @@ void main() {
   const vec3 restNrm1 = v1.normal;
   const vec3 restNrm2 = v2.normal;
 
+#if defined(VIS_SHOOT_FRAME)
+  // The three corners of a shoot triangle follow the same two bones.
+  const bool sharedPose = isShoot && hasInst;
+  TreePose pose;
+  if(sharedPose) {
+    if(visMixedTreePose(sk0, rigPoseRef, false, pose)) {
+      v0.pos = treePoseMulPos(pose, v0.pos); v0.normal = treePoseMulNrm(pose, v0.normal);
+      v1.pos = treePoseMulPos(pose, v1.pos); v1.normal = treePoseMulNrm(pose, v1.normal);
+      v2.pos = treePoseMulPos(pose, v2.pos); v2.normal = treePoseMulNrm(pose, v2.normal);
+      }
+    } else
+#endif
   if(hasInst) {
     visDeformTreeVertex(v0.pos, v0.normal, v0.color, sk0, bMeta, mat, rigPoseRef, false);
     visDeformTreeVertex(v1.pos, v1.normal, v1.color, sk1, bMeta, mat, rigPoseRef, false);
@@ -528,9 +551,20 @@ void main() {
       vec3 prevL0 = restPos0, prevN0 = restNrm0;
       vec3 prevL1 = restPos1, prevN1 = restNrm1;
       vec3 prevL2 = restPos2, prevN2 = restNrm2;
-      visDeformTreeVertex(prevL0, prevN0, v0.color, sk0, bMeta, mat, rigPoseRef, true);
-      visDeformTreeVertex(prevL1, prevN1, v1.color, sk1, bMeta, mat, rigPoseRef, true);
-      visDeformTreeVertex(prevL2, prevN2, v2.color, sk2, bMeta, mat, rigPoseRef, true);
+#if defined(VIS_SHOOT_FRAME)
+      if(sharedPose) {
+        if(visMixedTreePose(sk0, rigPoseRef, true, pose)) {
+          prevL0 = treePoseMulPos(pose, prevL0);
+          prevL1 = treePoseMulPos(pose, prevL1);
+          prevL2 = treePoseMulPos(pose, prevL2);
+          }
+        } else
+#endif
+        {
+        visDeformTreeVertex(prevL0, prevN0, v0.color, sk0, bMeta, mat, rigPoseRef, true);
+        visDeformTreeVertex(prevL1, prevN1, v1.color, sk1, bMeta, mat, rigPoseRef, true);
+        visDeformTreeVertex(prevL2, prevN2, v2.color, sk2, bMeta, mat, rigPoseRef, true);
+        }
       d0Prev = (prevMat - mat) * vec4(prevL0, 1.0) + mat * vec4(prevL0 - v0.pos, 0.0);
       d1Prev = (prevMat - mat) * vec4(prevL1, 1.0) + mat * vec4(prevL1 - v1.pos, 0.0);
       d2Prev = (prevMat - mat) * vec4(prevL2, 1.0) + mat * vec4(prevL2 - v2.pos, 0.0);
