@@ -56,10 +56,10 @@ bool SignalState::accept(const Signal& spec,TriggerEvent::Type type,uint64_t now
   return true;
   }
 
-void Track::prepare(bool harbourBoat) {
+void Track::prepare(float rotationsPerSecond) {
   durations.clear();
   if(speed<=0 || frames.size()<2) return;
-  const float rotations=speed*(harbourBoat ? 7.f : speed<0.006f ? 300.f : 1.f);
+  const float rotations=rotationsPerSecond;
   for(size_t i=0;i<frames.size();++i) {
     const auto& a=frames[i];
     const auto& b=frames[(i+1)%frames.size()];
@@ -260,7 +260,7 @@ Matrix4x4 MotionState::sample(const Track& path) const {
          };
   }
 
-Mechanisms readMechanisms(const Catalogue& catalogue) {
+Mechanisms readMechanisms(const Catalogue& catalogue, const WorldCellManifest& manifest) {
   Mechanisms result;
   for(const auto& block:catalogue.blocks()) {
     if(block.kind!=Kind::Interaction && block.kind!=Kind::Signal && block.kind!=Kind::Motion) continue;
@@ -281,7 +281,11 @@ Mechanisms readMechanisms(const Catalogue& catalogue) {
   for(auto& [key,m]:result) {
     if(bool(m.interaction)==bool(m.signal) || bool(m.motion)!=(m.signal && m.signal->type==Signal::Mover))
       throw std::runtime_error(key.path+": invalid mechanism components");
-    if(m.motion) m.motion->prepare(key.path.starts_with("NEWWORLD.ZEN/") && m.signal->name.starts_with("NW_HARBOUR_BOAT_"));
+    if(m.motion) {
+      const auto rate=manifest.rotationsPerSecond.find(key.path);
+      const auto speed=m.motion->speed;
+      m.motion->prepare(rate!=manifest.rotationsPerSecond.end() ? rate->second : speed*(speed<0.006f ? 300.f : 1.f));
+      }
     }
   return result;
   }

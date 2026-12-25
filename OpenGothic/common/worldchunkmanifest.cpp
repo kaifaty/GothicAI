@@ -135,6 +135,31 @@ const std::string* ChunkCell::collisionFile() const {
   return nullptr;
   }
 
+// Edited GLB records are appended without a source index in the cooked catalogue.
+// Match only a texture replacement, using the same rule for both load paths.
+asset::Material WorldCellManifest::withLandscapeHints(asset::Material edited) const {
+  const auto texture=std::move(edited.texture);
+  const asset::Material* match=nullptr;
+  for(const auto& source:materials) {
+    if(source.name!=edited.name)
+      continue;
+    edited.texture=source.texture;
+    if(!gothicglb::sameMaterial(source,edited))
+      continue;
+    if(match && (match->landscapeClass!=source.landscapeClass || match->landscapeTileCm!=source.landscapeTileCm)) {
+      match=nullptr;
+      break;
+      }
+    match=&source;
+    }
+  edited.texture=texture;
+  if(match) {
+    edited.landscapeClass=match->landscapeClass;
+    edited.landscapeTileCm=match->landscapeTileCm;
+    }
+  return edited;
+  }
+
 WorldCellManifest readWorldChunkManifest(const std::filesystem::path& dir) {
   const auto bytes = readFile(dir/manifestName);
   rapidjson::Document doc;
@@ -180,6 +205,32 @@ WorldCellManifest readWorldChunkManifest(const std::filesystem::path& dir) {
     if(jsonToInt(member(mats[i],"index"),"index")!=int64_t(i))
       fail("materials must be listed in source order");
     m.materials.push_back(materialFromJson(mats[i]));
+    }
+  const auto prepared=dir/"world-preparation.json";
+  if(std::filesystem::exists(prepared)) {
+    const auto data=readFile(prepared);
+    rapidjson::Document hints;
+    hints.Parse<rapidjson::kParseFullPrecisionFlag>(reinterpret_cast<const char*>(data.data()),data.size());
+    if(!hints.IsObject() || member(hints,"source_crc")!=m.source.crc32 || !member(hints,"physics_streaming").IsBool())
+      fail("invalid or stale world preparation");
+    m.physicsStreaming=hints["physics_streaming"].GetBool();
+    const auto& rates=member(hints,"rotations_per_second");
+    const auto& classes=member(hints,"landscape");
+    if(!rates.IsObject() || !classes.IsArray() || classes.Size()!=m.materials.size())
+      fail("invalid world preparation tables");
+    for(const auto& rate:rates.GetObject()) {
+      if(!rate.value.IsNumber() || !std::isfinite(rate.value.GetFloat()) || rate.value.GetFloat()<=0 ||
+         !m.rotationsPerSecond.emplace(rate.name.GetString(),rate.value.GetFloat()).second)
+        fail("invalid rotation rate");
+      }
+    for(rapidjson::SizeType i=0;i<classes.Size();++i) {
+      const auto& row=classes[i];
+      if(!row.IsArray() || row.Size()!=2 || !row[0].IsUint() || row[0].GetUint()>uint32_t(LandscapeBlend::Class::RockStripBoth) ||
+         !row[1].IsUint() || row[1].GetUint()==0 || row[1].GetUint()>UINT16_MAX)
+        fail("invalid prepared landscape material");
+      m.materials[i].landscapeClass=LandscapeBlend::Class(row[0].GetUint());
+      m.materials[i].landscapeTileCm=uint16_t(row[1].GetUint());
+      }
     }
   return m;
   }

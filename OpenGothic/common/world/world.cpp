@@ -119,7 +119,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       const auto tier=NpcSimTiers::mode();
       const bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
       const bool required=ChunkResidency::enabled() && flag && std::string_view(flag)=="1";
-      const bool automatic=!flag && streamLandscape && compatible && wname=="NEWWORLD.ZEN" &&
+      const bool automatic=!flag && streamLandscape && compatible && world.physicsStreaming &&
                            !Resources::isStandaloneMode() && collisionMeshEnabled();
       if(required && !compatible)
         throw std::runtime_error("physics streaming requires NPC simulation tier auto or physics");

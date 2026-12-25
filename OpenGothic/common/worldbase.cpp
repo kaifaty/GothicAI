@@ -68,6 +68,7 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
       LoadProbe::mark("world_index");
     auto probeT = LoadProbe::now();
     auto data = WorldData::read(dir,overrideDir);
+    data.physicsStreaming=manifest.physicsStreaming;
     if(LoadProbe::enabled())
       LoadProbe::mark("world_data_read",LoadProbe::msSince(probeT),
                       "placements="+std::to_string(data.scene.size())+" waypoints="+std::to_string(data.waynet ? data.waynet->points.size() : 0));

@@ -27,7 +27,7 @@ const Catalogue& Simulation::openCatalogue(const std::filesystem::path& director
   if(w.catalogue) throw std::logic_error("world catalogue already attached");
   const auto manifest=readWorldChunkManifest(directory);
   w.catalogue=std::make_shared<Catalogue>(Catalogue::open(directory/"entities",manifest));
-  w.definitions=readMechanisms(*w.catalogue);
+  w.definitions=readMechanisms(*w.catalogue,manifest);
   return *w.catalogue;
   }
 
@@ -87,7 +87,7 @@ Simulation::Simulation(std::string edition, std::span<const Scene> scenes, const
     auto& w=it->second;
     const auto directory=scene.directory/"entities";
     w.catalogue=std::make_shared<Catalogue>(Catalogue::open(directory,manifest));
-    w.definitions=readMechanisms(*w.catalogue);
+    w.definitions=readMechanisms(*w.catalogue,manifest);
     w.indexHash=BaseImport::sha256File(directory/"index.bin");
     w.onStart=scene.onStart;
     w.triggers=scene.triggers;

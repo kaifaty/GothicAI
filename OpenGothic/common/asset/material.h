@@ -4,6 +4,22 @@
 #include <cstdint>
 #include <string>
 
+namespace LandscapeBlend {
+enum class Class : uint8_t {
+  None          = 0, // man-made architecture, water, vegetation, alpha-tested or animated
+  Ground        = 1, // isotropic natural ground (grass, forest floor, dirt, sand, snow)
+  Path          = 2, // directional authored-UV ground (roads with ruts, plowed fields, shore strips)
+  Rock          = 3, // natural cliffs, boulders, mountains, cave walls (biplanar world projection)
+  RockStrip     = 4, // strip cliffs with artist-painted top grass (STEIN_02: rock body v in 0.41..0.97)
+  RockStripBoth = 5, // strip cliffs with top & bottom grass (STEIN_04, WALL_TRANS: rock body v in 0.36..0.70)
+  };
+
+inline bool isRockClass(Class cls) {
+  return cls==Class::Rock || cls==Class::RockStrip || cls==Class::RockStripBoth;
+  }
+
+}
+
 namespace asset {
 
 // Numeric values are part of the existing Gothic material records in the base.
@@ -38,6 +54,9 @@ struct Material {
   bool ignore_sun = false;
   AlphaFunction alpha_func = AlphaFunction::NONE;
   Vec2 default_mapping {};
+  // Derived metadata, independent of texture replacement and the source record.
+  LandscapeBlend::Class landscapeClass = LandscapeBlend::Class::None;
+  uint16_t landscapeTileCm = 0;
   };
 
 }

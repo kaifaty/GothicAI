@@ -2332,9 +2332,15 @@ def cmd_pack(args: argparse.Namespace) -> int:
         if extra:
             stream_path = stream_path.parent / "waterfall-streams.d" / f"{slug}.json"
         stream_path.parent.mkdir(parents=True, exist_ok=True)
-        stream_path.write_bytes((baked_dir / "streams.json").read_bytes())
+        metadata = json.loads((baked_dir / "streams.json").read_text())
+        # Preserve the original profiler slots and packet phases across renames.
+        seed = 2166136261
+        for byte in slug.encode("ascii"):
+            seed = ((seed ^ byte) * 16777619) & 0xffffffff
+        metadata["site_order"] = {"xardas": "0", "greg": "1"}.get(slug, "2:" + slug)
+        metadata["seed_base"] = {"xardas": 0, "greg": 41}.get(slug, seed % 1000000)
+        stream_path.write_text(json.dumps(metadata, separators=(",", ":")))
         stream_path.with_suffix(".flow").write_bytes((baked_dir / "streams.flow").read_bytes())
-        metadata = json.loads(stream_path.read_text())
         has_surface = "surface" in metadata
         if has_surface:
             # The runtime now emits foam at each landing. Keep the time-averaged
