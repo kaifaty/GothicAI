@@ -1,5 +1,6 @@
 #include "mdlvisual.h"
 #include "mdlvisual_internal.h"
+#include "frameprofile.h"
 
 #include "graphics/hair/hairhelmet.h"
 #include "graphics/mesh/ikmath.h"
