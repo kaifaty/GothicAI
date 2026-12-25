@@ -5,6 +5,7 @@
 
 #include "asset/activitydefinitions.h"
 #include "game/bodycontroller.h"
+#include "game/gamehost.h"
 #include "game/npckeys.h"
 #include "world/objects/interactive.h"
 #include "world/waymatrix.h"
@@ -45,6 +46,7 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
     return true;
     }
 
+  const bool wasDead = isDead();
   clearAiQueue();
   // The last point commands have drained. A new row at the same post inherits its lock.
   if(aiState.funcIni.isValid() || !activityEvents.activity || aiPrevState!=id || wp!=hnpc->wp)
@@ -87,6 +89,8 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
     owner.noteNpcCellChange(*this);
   if(bodyTraceRecord.id!=0 && !bodyTraceEntered && isDead())
     bodyTraceEntered = true; // a deferred ZS_Dead has started: a later death is a new one
+  if(!wasDead && isDead() && GameHost::inst().loadState()==GameHost::LoadState::Idle)
+    GameHost::inst().emitNpcDied(*this,lastHit);
   return true;
   }
 
