@@ -548,9 +548,13 @@ struct DynamicWorld::NpcBodyList final {
       return;
       }
 
+    // One body far from its place would widen the search among the frozen ones for everybody.
+    static constexpr float MaxFrozenShift = 64.f;
+
     auto&       fr = frozen[n.frozen];
     const float x  = fr.x;
-    if((n.frozen==0 || frozen[n.frozen-1].x<x) &&
+    if(std::abs(n.pos.x-fr.sortX)<=MaxFrozenShift &&
+       (n.frozen==0 || frozen[n.frozen-1].x<x) &&
        (n.frozen+1==frozen.size() || x<frozen[n.frozen+1].x)) {
       // still ordered (legacy check on previous x)
       moveFrozenX(fr,fr.body->pos.x);
@@ -665,6 +669,12 @@ struct DynamicWorld::NpcBodyList final {
         visit(*i.body);
       }
 
+    visitFrozen(loX,hiX,visit);
+    }
+
+  // The frozen bodies with x in the range, and some around it, in the order of frozen.
+  template<class F>
+  void visitFrozen(float loX, float hiX, F&& visit) const {
     // Frozen bodies move in place too, and x falls out of order until the next sort. sortX does not.
     auto l = std::lower_bound(frozen.begin(),frozen.end(),loX-frozenShift,[](const Record& b,float x){ return b.sortX<x; });
     auto r = std::upper_bound(l,frozen.end(),hiX+frozenShift,[](float x,const Record& b){ return x<b.sortX; });
@@ -741,41 +751,27 @@ struct DynamicWorld::NpcBodyList final {
       return false;
 
     const NpcBody& n = *pn;
-    if(hasCollision(n,frozen,normal,npc,colDepth,true))
-      return true;
-    return hasCollision(n,body,normal,npc,colDepth,false);
-    }
-
-  bool hasCollision(const NpcBody& n, const std::vector<Record>& arr, Tempest::Vec3& normal, Npc*& npc, float& colDepth, bool sorted) const {
-    auto l = arr.begin();
-    auto r = arr.end();
-
-    if(sorted) {
-      const float dX = maxRXZ + n.maxRXZ;
-      l = std::lower_bound(arr.begin(),arr.end(),n.pos.x-dX,[](const Record& b,float x){ return b.x<x; });
-      r = std::upper_bound(arr.begin(),arr.end(),n.pos.x+dX,[](float x,const Record& b){ return x<b.x; });
-      }
-
-    const auto dist = std::distance(l,r);
-    if(dist<=1)
-      return false;
-
-    bool ret=false;
-    const auto test = [&](const Record& v) {
-      if(replaySeq!=0 && v.body!=nullptr && hiddenByReplay(*v.body))
+    bool ret = false;
+    // n itself may be in either list, or alone there with a neighbour: the pair test tells them apart.
+    const auto test = [&](const NpcBody& other) {
+      if(replaySeq!=0 && hiddenByReplay(other))
         return;
-      if(v.body!=nullptr && v.body->enable && hasCollision(n,*v.body,normal,colDepth)) {
-        npc = v.body->toNpc();
+      if(other.enable && hasCollision(n,other,normal,colDepth)) {
+        npc = other.toNpc();
         ret = true;
         }
       };
-    if(!sorted && cells) {
-      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,querySlots);
+    const float reach = maxRXZ + n.maxRXZ;
+    visitFrozen(n.pos.x-reach,n.pos.x+reach,test);
+    if(ret)
+      return true;
+    if(cells) {
+      cells->candidates(n.pos.x,n.pos.z,reach,querySlots);
       for(auto i:querySlots)
-        test(arr[i]);
+        test(*body[i].body);
       } else {
-      for(;l!=r;++l)
-        test(*l);
+      for(auto& i:body)
+        test(*i.body);
       }
     return ret;
     }
