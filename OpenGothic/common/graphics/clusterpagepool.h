@@ -830,6 +830,7 @@ class ClusterPagePool final {
     Tempest::Vec2                treePoseLastFront_;
     Tempest::StorageBuffer       bvhIndirectGpu_;
     Tempest::StorageBuffer       bvhIndirectZeroGpu_;
+    Tempest::StorageBuffer       bvhLeavesZeroGpu_;   // its first four words: a new leaf list, the cut stays
     Tempest::StorageBuffer       bvhLeavesGpu_;
     Tempest::StorageBuffer       vsmInstSliceGpu_;
     Tempest::StorageBuffer       vsmInstPagesGpu_;

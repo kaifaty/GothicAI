@@ -547,11 +547,13 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         maxMeshX,
         };
     static_assert(sizeof(BvhPush) == 80);
+    constexpr uint32_t VsmBatchedCut = 1u << 24u; // vsm_cull.glsl
 
-    auto runVsmTraverse = [&](uint32_t batchFirst, uint32_t batchCount, bool useIndirect) {
+    // keepCut: a later batch of the same owner. Only the leaf list starts over, the cut found so far stays.
+    auto runVsmTraverse = [&](uint32_t batchFirst, uint32_t batchCount, bool useIndirect, bool keepCut) {
       cmd.setFramebuffer({});
       cmd.setBinding(0, bvhIndirectGpu_);
-      cmd.setBinding(1, bvhIndirectZeroGpu_);
+      cmd.setBinding(1, keepCut ? bvhLeavesZeroGpu_ : bvhIndirectZeroGpu_);
       cmd.setPipeline(Shaders::inst().copyBuf);
       cmd.dispatchThreads(16u);
 
@@ -634,7 +636,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
     if(range.maxLeaves <= leafCap) {
       cmd.setFramebuffer({});
       if(!emit) {
-        runVsmTraverse(range.first, range.count, vsmStaticDirtyInd != nullptr && range.count <= maxGroupsX);
+        runVsmTraverse(range.first, range.count, vsmStaticDirtyInd != nullptr && range.count <= maxGroupsX, false);
         push.instCount  = range.count;
         push.instOffset = range.first;
         runVsmEval(0u);
@@ -644,13 +646,18 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         }
       } else {
       // Multi-batch overflow-free path when an owner's possible leaf count exceeds leafCap.
-      if(emit)
+      if(emit) {
+        // The count pass left one cut of all batches. Only if it overflowed do the batches below search again.
+        cmd.setFramebuffer({});
+        push.flags |= VsmBatchedCut;
+        runVsmEval(16u);
         push.flags |= 32u; // force direct emission from each batch's visibleLeaves[]
+        }
       uint32_t batchStart = range.first;
       uint64_t batchLeaves = 0u;
       const uint32_t rangeEnd = range.first + range.count;
       auto flushVsmBatch = [&](uint32_t bf, uint32_t bc) {
-        runVsmTraverse(bf, bc, false);
+        runVsmTraverse(bf, bc, false, emit || bf!=range.first);
         push.instCount  = bc;
         push.instOffset = bf;
         runVsmEval(0u);

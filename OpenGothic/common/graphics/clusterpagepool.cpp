@@ -314,6 +314,7 @@ void ClusterPagePool::resetDevice() {
   treePoseLastScene_     = nullptr;
   bvhIndirectGpu_    = {};
   bvhIndirectZeroGpu_= {};
+  bvhLeavesZeroGpu_  = {};
   bvhLeavesGpu_      = {};
   vsmInstSliceGpu_   = {};
   vsmInstPagesGpu_   = {};
@@ -386,6 +387,7 @@ void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm, uint32_t minLeaves, u
       0u, 0u, 0u, 0u,
       };
     bvhIndirectZeroGpu_ = device.ssbo(initCtrl, sizeof(initCtrl));
+    bvhLeavesZeroGpu_   = device.ssbo(initCtrl, 4u*sizeof(uint32_t));
     bvhIndirectGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initCtrl));
     }
   const size_t leafBytes = std::max<size_t>(262144u, minLeaves) * (forVsm ? VsmLeafBytes : CameraLeafBytes);

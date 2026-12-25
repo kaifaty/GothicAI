@@ -12,7 +12,7 @@ layout(binding = 1, std430) readonly buffer Input {
 
 void main() {
   const uint lane = gl_GlobalInvocationID.x;
-  if(lane>=dst.length())
+  if(lane>=dst.length() || lane>=src.length())
     return;
   dst[lane] = src[lane];
   }
