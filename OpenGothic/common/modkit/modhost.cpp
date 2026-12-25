@@ -1712,12 +1712,12 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
     }
 
   struct MigrateCtx final {
-    uint32_t                                    savedSchema    = 0;
-    uint32_t                                    targetSchema   = 0;
-    const std::map<std::string, ItemPropValue>* input          = nullptr;
-    bool                                        missingMigrate = false;
-    bool                                        hasMigrated    = false;
-    std::map<std::string, ItemPropValue>        migrated;
+    uint32_t                                                 savedSchema    = 0;
+    uint32_t                                                 targetSchema   = 0;
+    const std::map<std::string, ItemPropValue, std::less<>>* input          = nullptr;
+    bool                                                     missingMigrate = false;
+    bool                                                     hasMigrated    = false;
+    std::map<std::string, ItemPropValue, std::less<>>        migrated;
     };
   auto& bucket = state.mutableBucket(mod.manifest.id);
   MigrateCtx ctx{savedSchema, targetSchema, &bucket.values, false, false, {}};
