@@ -72,8 +72,15 @@ bool BeastWatch::hasActiveWolves(uint64_t now) const {
 
 void BeastWatch::tick(World& world, bool active) {
   const uint64_t now = world.tickCount();
-  if(!active && !hasActiveWolves(now))
+  if(!active && !hasActiveWolves(now)) {
+    if(!resumedFromGate) {
+      for(auto& [eid,w]:wolves)
+        w.hp = -1;
+      resumedFromGate = true;
+      }
     return;
+    }
+  resumedFromGate = false;
   Npc* hero = world.player();
   if(hero==nullptr)
     return;
@@ -428,6 +435,7 @@ void BeastWatch::releaseAll(World& world) {
   const uint64_t now = world.tickCount();
   for(auto& [eid,w]:wolves) {
     w.tolerateUntil = 0;
+    w.hp            = -1;
     if(w.mode==Mode::Free)
       continue;
     if(Npc* npc = locate(world,w))
@@ -438,8 +446,9 @@ void BeastWatch::releaseAll(World& world) {
 
 void BeastWatch::clear() {
   wolves.clear();
-  nextReport = 0;
-  listed = false;
+  nextReport      = 0;
+  listed          = false;
+  resumedFromGate = false;
   }
 
 std::string BeastWatch::status() const {

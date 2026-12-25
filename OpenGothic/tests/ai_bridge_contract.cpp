@@ -873,6 +873,24 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
         CHECK(!wolf->isExternalControl());
         CHECK(!beastProbe.hasActiveWolves(world->tickCount()));
 
+        // Damage dealt while tick is gated off must not be mistaken for a fresh hit when calm resumes.
+        beastProbe.tick(*world, false);
+        wolf->setLastHitBy(hero);
+        wolf->changeAttribute(ATR_HITPOINTS, -20, false);
+        CHECK(!wolf->isDead());
+        gothic.tick(2000);
+        hero->setPosition(wolf->position() + Tempest::Vec3(600.f, 0.f, 0.f));
+        CHECK(beastProbe.console(*world, "calm", 5000, false).find("calm") != std::string::npos);
+        beastProbe.tick(*world, false);
+        CHECK(wolf->isExternalControl());
+
+        // A genuinely fresh hit after resuming must still break calm.
+        wolf->setLastHitBy(hero);
+        wolf->changeAttribute(ATR_HITPOINTS, -10, false);
+        CHECK(!wolf->isDead());
+        beastProbe.tick(*world, false);
+        CHECK(!wolf->isExternalControl());
+
         // Re-calm via command, then remove wolf and respawn same archetype: EntityId prevents ABA aliasing.
         std::string cmdErr;
         const auto calmCmd = parseJson("{\"type\":\"beast\",\"npc\":\"" + wolfWireId + "\",\"do\":\"calm\",\"ms\":5000}");

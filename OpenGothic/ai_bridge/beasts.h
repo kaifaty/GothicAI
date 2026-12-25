@@ -84,7 +84,8 @@ class BeastWatch final {
 
     Emit                                      emit;
     std::unordered_map<modkit::EntityId,Wolf> wolves;  // keyed by EntityId to avoid raw-pointer ABA and O(N) scans
-    uint32_t                      serials    = 0;
-    uint64_t                      nextReport = 0;
-    bool                          listed     = false;  // the last report was not empty
+    uint32_t                                  serials         = 0;
+    uint64_t                                  nextReport      = 0;
+    bool                                      listed          = false;  // the last report was not empty
+    bool                                      resumedFromGate = false;  // hp baselines invalidated while tick was gated
   };
