@@ -121,6 +121,7 @@ void Npc::configureMeleeBench(MeleeBenchMode mode, bool dynamicPelvis) {
   living.reset();
   livingRetryTick = 0;
   livingNeedsRebuild = false;
+  owner.noteNpcRagdollPrepare(*this);
   prepareLivingBody();
   }
 

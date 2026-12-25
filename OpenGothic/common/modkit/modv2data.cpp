@@ -1,10 +1,10 @@
 #include "contentregistry.h"
+#include "contentregistry_internal.h"
 #include "world/statuseffects.h"
 
 #include <rapidjson/document.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <filesystem>
 
@@ -12,39 +12,10 @@ namespace modkit {
 
 namespace {
 
-std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view fallback = {}) {
-  if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
-    return std::string(it->value.GetString(), it->value.GetStringLength());
-  return std::string(fallback);
-  }
-
-std::string lowerAscii(std::string_view s) {
-  std::string out(s.size(), '\0');
-  for(size_t i = 0; i < s.size(); ++i)
-    out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
-  return out;
-  }
-
-uint32_t parseStatusTag(std::string_view raw) {
-  const std::string tag = lowerAscii(raw);
-  if(tag == "buff")     return StatusTag::Buff;
-  if(tag == "debuff")   return StatusTag::Debuff;
-  if(tag == "fire")     return StatusTag::Fire;
-  if(tag == "frost")    return StatusTag::Frost;
-  if(tag == "poison")   return StatusTag::Poison;
-  if(tag == "bleed")    return StatusTag::Bleed;
-  if(tag == "wet")      return StatusTag::Wet;
-  if(tag == "electric") return StatusTag::Electric;
-  if(tag == "stun")     return StatusTag::Stun;
-  if(tag == "slow")     return StatusTag::Slow;
-  if(tag == "haste")    return StatusTag::Haste;
-  if(tag == "shield")   return StatusTag::Shield;
-  if(tag == "dot")      return StatusTag::DoT;
-  if(tag == "hot")      return StatusTag::HoT;
-  if(tag == "magic")    return StatusTag::Magic;
-  if(tag == "alchemy")  return StatusTag::Alchemy;
-  return StatusTag::None;
-  }
+using detail::findWithAlias;
+using detail::readVec3;
+using detail::strOf;
+using detail::syncSpellDamageTypeFromMask;
 
 uint32_t readJsonTagMask(const rapidjson::Value& obj, const char* key) {
   auto it = obj.FindMember(key);
@@ -65,77 +36,13 @@ uint32_t readJsonTagMask(const rapidjson::Value& obj, const char* key) {
   return 0u;
   }
 
-uint8_t parseStackPolicyName(std::string_view raw) {
-  const std::string p = lowerAscii(raw);
-  if(p == "stack")             return static_cast<uint8_t>(StatusStackPolicy::Stack);
-  if(p == "replace_strongest") return static_cast<uint8_t>(StatusStackPolicy::ReplaceStrongest);
-  if(p == "independent")       return static_cast<uint8_t>(StatusStackPolicy::Independent);
-  return static_cast<uint8_t>(StatusStackPolicy::Refresh);
-  }
-
-bool readVec3(const rapidjson::Value& val, Vec3f& out) {
-  if(val.IsArray() && val.Size() == 3 &&
-     val[0].IsNumber() && val[1].IsNumber() && val[2].IsNumber()) {
-    out = Vec3f{float(val[0].GetDouble()), float(val[1].GetDouble()), float(val[2].GetDouble())};
-    return true;
-    }
-  if(val.IsObject() &&
-     val.HasMember("x") && val["x"].IsNumber() &&
-     val.HasMember("y") && val["y"].IsNumber() &&
-     val.HasMember("z") && val["z"].IsNumber()) {
-    out = Vec3f{float(val["x"].GetDouble()), float(val["y"].GetDouble()), float(val["z"].GetDouble())};
-    return true;
-    }
-  return false;
-  }
-
 std::string lowerStem(std::string_view p) {
-  std::string s = std::filesystem::path(std::string(p)).stem().string();
-  for(auto& c : s)
-    c = char(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-  }
-
-template<class Map>
-typename Map::const_iterator findWithAlias(const Map& map, std::string_view id) {
-  if(auto it = map.find(id); it != map.end())
-    return it;
-  if(const auto alias = ContentRegistry::canonicalAliasId(id); !alias.empty())
-    return map.find(alias);
-  return map.end();
-  }
-
-std::string_view damageBitName(uint32_t bitIdx) noexcept {
-  switch(bitIdx) {
-    case 0: return "barrier";
-    case 1: return "blunt";
-    case 2: return "edge";
-    case 3: return "fire";
-    case 4: return "fly";
-    case 5: return "magic";
-    case 6: return "point";
-    case 7: return "fall";
-    default: return {};
-    }
-  }
-
-void syncDamageTypeFieldsFromMask(SpellDef& def, uint32_t mask, bool explicitZero) {
-  def.damageTypeMask = mask;
-  def.hasExplicitDamageTypeMask = true;
-  def.damageTypes.clear();
-  for(uint32_t i = 0; i < 8; ++i) {
-    if((mask & (1u << i)) != 0)
-      def.damageTypes.emplace_back(damageBitName(i));
-    }
-  if(!def.damageTypes.empty())
-    def.damageType = def.damageTypes.front();
-  else if(explicitZero)
-    def.damageType = "none";
+  return detail::toLowerAscii(std::filesystem::path(std::string(p)).stem().string());
   }
 
 bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::string& error) {
   if(val.IsString()) {
-    const std::string raw = lowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
+    const std::string raw = detail::toLowerAscii(std::string_view(val.GetString(), val.GetStringLength()));
     const uint32_t bit = SpellDef::damageBitForName(raw);
     def.damageType = raw.rfind("dam_", 0) == 0 ? raw.substr(4) : raw;
     def.damageTypes.clear();
@@ -147,7 +54,7 @@ bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::strin
     }
   if(val.IsUint()) {
     const uint32_t mask = val.GetUint();
-    syncDamageTypeFieldsFromMask(def, mask, mask == 0);
+    syncSpellDamageTypeFromMask(def, mask, mask == 0);
     return true;
     }
   if(val.IsArray()) {
@@ -155,7 +62,7 @@ bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::strin
     std::vector<std::string> names;
     for(const auto& el : val.GetArray()) {
       if(el.IsString()) {
-        std::string s = lowerAscii(std::string_view(el.GetString(), el.GetStringLength()));
+        std::string s = detail::toLowerAscii(std::string_view(el.GetString(), el.GetStringLength()));
         if(s.rfind("dam_", 0) == 0)
           s.erase(0, 4);
         const uint32_t bit = SpellDef::damageBitForName(s);
@@ -173,7 +80,7 @@ bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::strin
     def.hasExplicitDamageTypeMask = true;
     def.damageTypes = std::move(names);
     if(def.damageTypes.empty() && mask != 0)
-      syncDamageTypeFieldsFromMask(def, mask, false);
+      syncSpellDamageTypeFromMask(def, mask, false);
     else
       def.damageType = def.damageTypes.empty() ? std::string("none") : def.damageTypes.front();
     return true;
@@ -547,10 +454,7 @@ const NpcArchetypeDef* ContentRegistry::findNpcBySymbolOrId(std::string_view idO
     return nullptr;
   if(const auto* direct = findNpc(idOrSymbol))
     return direct;
-  std::string lower;
-  lower.reserve(idOrSymbol.size());
-  for(char c : idOrSymbol)
-    lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+  const std::string lower = detail::toLowerAscii(idOrSymbol);
   if(lower.find(':') != std::string::npos)
     return findNpc(lower);
   return findNpc("base_gothic:" + lower);
@@ -583,7 +487,7 @@ const SpellDef* ContentRegistry::findSpellBySymbolOrId(std::string_view idOrSymb
     return nullptr;
   if(const auto* direct = findSpell(idOrSymbol))
     return direct;
-  std::string lower = lowerAscii(idOrSymbol);
+  std::string lower = detail::toLowerAscii(idOrSymbol);
   if(lower.find(':') != std::string::npos)
     return findSpell(lower);
   if(lower.rfind("spl_", 0) == 0) {
@@ -1081,7 +985,7 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
         def.disabled = it->value.GetBool();
       if(auto it = sVal.FindMember("spell_type"); it != sVal.MemberEnd()) {
         if(it->value.IsString())
-          def.spellType = lowerAscii(std::string_view(it->value.GetString(), it->value.GetStringLength()));
+          def.spellType = detail::toLowerAscii(std::string_view(it->value.GetString(), it->value.GetStringLength()));
         else if(it->value.IsInt()) {
           const int32_t st = it->value.GetInt();
           def.spellType = (st == 0) ? "good" : (st == 1 ? "neutral" : "bad");
@@ -1192,7 +1096,7 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
       def.spec.dispelsTags     = readJsonTagMask(stVal, "dispels_tags");
       def.spec.blockedByTags   = readJsonTagMask(stVal, "blocked_by_tags");
       if(auto it = stVal.FindMember("stack_policy"); it != stVal.MemberEnd() && it->value.IsString())
-        def.spec.stackPolicy = parseStackPolicyName(std::string_view(it->value.GetString(), it->value.GetStringLength()));
+        def.spec.stackPolicy = static_cast<uint8_t>(parseStatusStackPolicy(std::string_view(it->value.GetString(), it->value.GetStringLength())));
       if(auto it = stVal.FindMember("max_stacks"); it != stVal.MemberEnd() && it->value.IsUint())
         def.spec.maxStacks = static_cast<uint16_t>(std::clamp(it->value.GetUint(), 1u, 1000u));
       if(auto it = stVal.FindMember("duration_ms"); it != stVal.MemberEnd() && it->value.IsUint64())

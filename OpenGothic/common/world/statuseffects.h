@@ -50,7 +50,8 @@ namespace StatusControlFlag {
   static constexpr uint32_t Silence   = 1u << 9;
   }
 
-uint32_t parseStatusControlFlag(std::string_view name) noexcept;
+uint32_t          parseStatusTag(std::string_view name) noexcept;
+uint32_t          parseStatusControlFlag(std::string_view name) noexcept;
 
 enum class StatusStackPolicy : uint8_t {
   Refresh          = 0, // Reset expiration timer, keep 1 stack.
@@ -58,6 +59,8 @@ enum class StatusStackPolicy : uint8_t {
   ReplaceStrongest = 2, // Replace existing instance only if incoming magnitude >= active magnitude.
   Independent      = 3, // Allow multiple independent instances of the same status ID.
   };
+
+StatusStackPolicy parseStatusStackPolicy(std::string_view name) noexcept;
 
 struct StatusModifiers final {
   float   damageOutgoingScale = 1.f;

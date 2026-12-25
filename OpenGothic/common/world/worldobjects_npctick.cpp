@@ -149,8 +149,13 @@ void WorldObjects::refreshSocietyDispatch() {
     npc.societyDispatchIndex = uint32_t(i);
     npcSpatial.set(i,npc.position(),npc.instanceSymbol(),bool(npc.walkInterval));
     const uint64_t bit = uint64_t(1)<<(i%64);
-    if(!npc.societySleeping && !npc.walkInterval && !npc.farOpponent)
+    if(!npc.societySleeping && !npc.walkInterval && !npc.farOpponent) {
       nativeNpcMask[i/64] |= bit;
+      if(npc.ragdollPrepareIdx==uint32_t(-1) && !npc.canParkRagdollPrepare())
+        noteNpcRagdollPrepare(npc);
+      } else if(npc.ragdollPrepareIdx!=uint32_t(-1)) {
+      removeNpcRagdollPrepare(npc);
+      }
     if(npc.walkInterval) {
       walkIntervalMask[i/64] |= bit;
       if(npc.physic.isWalkFrozen())
@@ -186,10 +191,17 @@ void WorldObjects::updateSocietyDispatch(Npc& npc) {
     npcSpatial.updatePosition(i,npc.position(),bool(npc.walkInterval));
   const auto word = i/64;
   const auto bit = uint64_t(1)<<(i%64);
-  if(npc.societySleeping || npc.walkInterval || npc.farOpponent)
+  const bool wasNative = (nativeNpcMask[word]&bit)!=0;
+  const bool nowNative = !npc.societySleeping && !npc.walkInterval && !npc.farOpponent;
+  if(!nowNative) {
     nativeNpcMask[word] &= ~bit;
-  else
+    if(npc.ragdollPrepareIdx!=uint32_t(-1))
+      removeNpcRagdollPrepare(npc);
+    } else {
     nativeNpcMask[word] |= bit;
+    if(!wasNative && npc.ragdollPrepareIdx==uint32_t(-1) && !npc.canParkRagdollPrepare())
+      noteNpcRagdollPrepare(npc);
+    }
   if(npc.walkInterval) {
     walkIntervalMask[word] |= bit;
     if(npc.physic.isWalkFrozen())

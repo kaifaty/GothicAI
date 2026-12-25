@@ -854,6 +854,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      prepareRagdoll();
     void      prepareLivingBody();
     void      prepareRagdollAndLiving();
+    bool      canParkRagdollPrepare() const;
     void      refreshMeleeFighter();
     bool      isMeleeFighter() const;
     void      syncRagdoll();
@@ -1375,6 +1376,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     MeleeFighter::State            meleeFighter;
     MeleeBenchMode                meleeBench = MeleeBenchMode::Off;
     bool                          meleeBenchDynamicPelvis = false;
+    uint32_t                      ragdollPrepareIdx = uint32_t(-1);
     uint64_t                      livingRetryTick = 0;
     bool                          livingNeedsRebuild = false;
     bool                          livingWasFrozen = false;

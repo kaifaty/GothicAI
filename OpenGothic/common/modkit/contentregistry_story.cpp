@@ -1,4 +1,5 @@
 #include "contentregistry.h"
+#include "modkit_text.h"
 
 #include "storygraph/exprjson.h"
 
@@ -7,19 +8,10 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
-#include <cctype>
 
 namespace modkit {
 
 namespace {
-
-std::string upperAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-  return out;
-  }
 
 bool isValidActionKind(std::string_view kind) noexcept {
   return kind == "quest_start" || kind == "quest_entry" || kind == "quest_status" ||
@@ -243,9 +235,9 @@ bool ContentRegistry::registerTrigger(TriggerDef def, std::string& error) {
   if(def.ownerMod.empty())
     def.ownerMod = std::string(ns);
   if(!def.handler.empty())
-    def.handler = upperAscii(def.handler);
+    def.handler = detail::toUpperAscii(def.handler);
   if(!def.world.empty())
-    def.world = upperAscii(def.world);
+    def.world = detail::toUpperAscii(def.world);
   triggerOrder.push_back(def.id);
   triggersById.emplace(def.id, std::move(def));
   return true;
@@ -291,7 +283,7 @@ std::vector<const TriggerDef*> ContentRegistry::resolveTriggers(std::string_view
       out.push_back(target);
     return out;
     }
-  const auto handler=upperAscii(key);
+  const auto handler=detail::toUpperAscii(key);
   if(frozen) {
     if(auto it=frozenTriggersByHandler.find(handler); it!=frozenTriggersByHandler.end())
       return it->second;

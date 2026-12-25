@@ -1,5 +1,6 @@
 #include "modhost.h"
 #include "modhost_internal.h"
+#include "modkit_text.h"
 
 #include <lua.h>
 #include <lualib.h>
@@ -15,6 +16,7 @@
 namespace modkit {
 
 using detail::runtimeFromUpvalue;
+using detail::toLowerAscii;
 
 namespace {
 
@@ -24,13 +26,6 @@ std::string readLuaStr(lua_State* L, int tblIdx, const char* key) {
   if(lua_type(L, -1) == LUA_TSTRING)
     out.assign(detail::checkedText(L, -1));
   lua_pop(L, 1);
-  return out;
-  }
-
-std::string toLowerAscii(std::string_view s) {
-  std::string out(s);
-  for(char& ch : out)
-    ch = char(std::tolower(static_cast<unsigned char>(ch)));
   return out;
   }
 

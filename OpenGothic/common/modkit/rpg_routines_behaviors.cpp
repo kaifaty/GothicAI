@@ -4,6 +4,7 @@
 #include "game/gamerules.h"
 #include "game/npcactivityhost.h"
 #include "modkit/modhost.h"
+#include "modkit/rpg_npc_util.h"
 #include "world/aiqueue.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -27,6 +28,10 @@ constexpr std::string_view kBedScheme = "BEDHIGH";
 
 using Phase = ActivityDefinitions::Phase;
 
+using detail::distBetween;
+using detail::hasBodyState;
+using detail::rollRng;
+
 std::pair<std::string_view, Phase> splitPhaseName(std::string_view name) noexcept {
   if(name.ends_with("_LOOP"))
     return {name.substr(0, name.size() - 5), Phase::Loop};
@@ -35,44 +40,14 @@ std::pair<std::string_view, Phase> splitPhaseName(std::string_view name) noexcep
   return {name, Phase::Init};
   }
 
-bool hasBodyState(const Npc& npc, BodyState bs) noexcept {
-  return ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), int32_t(bs));
-  }
-
-uint32_t rollRng(World& world, const Npc& npc, uint32_t bound, const RpgRoutineRuntime::RunCallbacks& cb) {
-  if(bound == 0)
-    return 0;
-  if(cb.randFn)
-    return cb.randFn(bound, &npc);
-  return world.rules().rand(bound, &npc);
-  }
-
 std::optional<size_t> lookupItem(World& world, std::string_view sym, const RpgRoutineRuntime::RunCallbacks& cb) {
   if(cb.findItemId)
     return cb.findItemId(sym);
-  const size_t id = world.rules().findSymbolIndex(sym);
-  if(id != size_t(-1))
-    return id;
-  std::string_view ns = "base_gothic";
-  if(const auto* mh = world.modHost(); mh != nullptr && mh->registry() != nullptr)
-    ns = mh->registry()->activeGameNamespace();
-  std::string cid(ns);
-  cid.push_back(':');
-  cid.reserve(cid.size() + sym.size());
-  for(char c : sym)
-    cid.push_back(char(std::tolower(static_cast<unsigned char>(c))));
-  const size_t cidId = world.rules().findSymbolIndex(cid);
-  return cidId != size_t(-1) ? std::optional<size_t>(cidId) : std::nullopt;
+  return detail::lookupItemBySymbol(world, sym);
   }
 
 Npc* resolveHero(World& world, const RpgRoutineRuntime::RunCallbacks& cb) {
   return cb.heroActor != nullptr ? cb.heroActor : world.player();
-  }
-
-int32_t distBetween(const Npc& a, const Npc* b) {
-  if(b == nullptr)
-    return std::numeric_limits<int32_t>::max();
-  return int32_t((a.position() - b->position()).length());
   }
 
 void defaultResetRoutineNpc(Npc& npc, const RpgRoutineRuntime::RunCallbacks& cb) {

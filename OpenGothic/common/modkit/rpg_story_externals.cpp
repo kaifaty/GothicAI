@@ -3,6 +3,7 @@
 #include "contentregistry.h"
 #include "modgamerules.h"
 #include "modhost.h"
+#include "modkit_text.h"
 #include "rpg_combat_fsm.h"
 #include "rpg_perceptions.h"
 #include "rpg_rules.h"
@@ -15,7 +16,6 @@
 #include "gameservices.h"
 #include "graphics/effect.h"
 #include "resources.h"
-#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -42,14 +42,6 @@ using ItemPtr  = std::shared_ptr<ItemInstance>;
 using InstPtr  = std::shared_ptr<RecordInstance>;
 
 constexpr int32_t kGilNone = 0;
-
-std::string upperAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(GothicText::asciiUpper(c));
-  return out;
-  }
 
 ActorPtr npcHandle(Npc* npc) {
   if(npc == nullptr || !npc->handlePtr())
@@ -1299,14 +1291,14 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     });
   bindExt("infomanager_hasfinished", []() { return !GameHost::inst().isInDialog(); });
   bindExt("snd_play", [](std::string_view file) {
-    GameHost::inst().emitGlobalSound(upperAscii(file));
+    GameHost::inst().emitGlobalSound(detail::toUpperAscii(file));
     });
   bindExt("snd_play3d", [this](ActorPtr ref, std::string_view file) {
     auto* wrld = activeWorld();
     auto* npc  = resolveNpc(ref);
     if(wrld == nullptr || npc == nullptr)
       return;
-    auto sfx = ::Sound(*wrld, ::Sound::T_3D, upperAscii(file), npc->centerPosition(), 0.f, false);
+    auto sfx = ::Sound(*wrld, ::Sound::T_3D, detail::toUpperAscii(file), npc->centerPosition(), 0.f, false);
     sfx.play();
     });
 

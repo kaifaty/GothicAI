@@ -3,7 +3,7 @@
 #include "game/archery.h"
 #include "game/inventory.h"
 #include "modhost.h"
-#include "utils/ascii.h"
+#include "modkit_text.h"
 #include "world/benchhooks.h"
 #include "world/bullet.h"
 #include "world/objects/item.h"
@@ -25,24 +25,10 @@ namespace modkit {
 
 namespace {
 
+using detail::eqIgnoreCase;
+using detail::toLowerAscii;
+
 constexpr float kPi = 3.14159265358979323846f;
-
-std::string toLowerAscii(std::string_view sv) {
-  std::string out(sv.size(), '\0');
-  for(size_t i = 0; i < sv.size(); ++i)
-    out[i] = GothicText::asciiLower(sv[i]);
-  return out;
-  }
-
-bool eqIgnoreCase(std::string_view a, std::string_view b) noexcept {
-  if(a.size() != b.size())
-    return false;
-  for(size_t i = 0; i < a.size(); ++i) {
-    if(GothicText::asciiLower(a[i]) != GothicText::asciiLower(b[i]))
-      return false;
-    }
-  return true;
-  }
 
 int32_t parseAttitudeName(std::string_view raw, int32_t fallback = ATT_HOSTILE) noexcept {
   const std::string k = toLowerAscii(raw);

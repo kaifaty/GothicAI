@@ -3,7 +3,7 @@
 #include "contentregistry.h"
 #include "game/gamerules.h"
 #include "game/gametime.h"
-#include "utils/ascii.h"
+#include "modkit_text.h"
 #include "world/objects/npc.h"
 #include "world/startupfloor.h"
 #include "world/world.h"
@@ -28,14 +28,7 @@ std::string_view worldStem(std::string_view raw) noexcept {
   return raw;
   }
 
-bool eqIgnoreCase(std::string_view a, std::string_view b) noexcept {
-  if(a.size() != b.size())
-    return false;
-  for(size_t i = 0; i < a.size(); ++i)
-    if(GothicText::asciiLower(a[i]) != GothicText::asciiLower(b[i]))
-      return false;
-  return true;
-  }
+using detail::eqIgnoreCase;
 
 bool matchesWorld(std::string_view defWorldId, std::string_view currentStem, bool isFirstWorld) noexcept {
   if(defWorldId.empty())

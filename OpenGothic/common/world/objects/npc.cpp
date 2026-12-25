@@ -310,6 +310,8 @@ Npc::~Npc(){
     owner.noteNpcMeleeWindow(*this,false);
   if(inActiveRagdolls)
     owner.noteNpcRagdoll(*this,false);
+  if(ragdollPrepareIdx!=uint32_t(-1))
+    owner.removeNpcRagdollPrepare(*this);
   if(inNpcCombat) {
     currentTarget = nullptr;
     owner.noteNpcCombat(*this);
@@ -435,6 +437,8 @@ void Npc::setProcessPolicy(NpcProcessPolicy t) {
   if(aiPolicy==NpcProcessPolicy::Player)
     runAng = 0;
   aiPolicy=t;
+  if(t==NpcProcessPolicy::Player)
+    owner.noteNpcRagdollPrepare(*this);
   owner.noteNpcCellChange(*this);
   visual.setTextureOwner(position(),!isPlayer());
   }
@@ -457,6 +461,8 @@ void Npc::applySimTier(NpcSimTier t) {
     wakeSociety();
   actorSimulation.tier = t;
   actorSimulation.assigned = true;
+  if(t!=NpcSimTier::Simplified)
+    owner.noteNpcRagdollPrepare(*this);
   if(!loadedFpReferences)
     return;
   loadedFpReferences = false;
@@ -621,6 +627,7 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
     ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
     clearRagdollDormant();
     }
+  owner.noteNpcRagdollPrepare(*this);
   ragdollLegacyDown = false;
   ragdollRecovering = false;
   invent.switchActiveWeapon(*this,Item::NSLOT);
@@ -712,6 +719,8 @@ void Npc::refreshMeleeFighter() {
     if(currentTarget->actorSimulation.clock.idleParked)
       owner.noteIdleNpcChange(*currentTarget);
     MeleeFighter::refresh(meleeFighter,currentTarget->meleeFighter,owner.tickCount());
+    owner.noteNpcRagdollPrepare(*this);
+    owner.noteNpcRagdollPrepare(*currentTarget);
     }
   }
 
@@ -1766,6 +1775,8 @@ bool Npc::isEnemy(const Npc &other) const {
 
 void Npc::refreshAiStateStatus() {
   aiState.traits = owner.rules().aiStateTraits(aiState.funcIni);
+  if(isDown() || spellFrozen())
+    owner.noteNpcRagdollPrepare(*this);
   }
 
 void Npc::noteFarIdleVisible() {

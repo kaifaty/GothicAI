@@ -1,4 +1,5 @@
 #include "rpg_routines.h"
+#include "modkit_text.h"
 
 #include "game/npcactivityhost.h"
 #include "world/aiqueue.h"
@@ -42,19 +43,11 @@ ActivityDef makeBuiltinStateDef(std::string_view id, std::string_view kind,
 } // namespace
 
 std::string RpgRoutineRuntime::toUpperAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-  return out;
+  return detail::toUpperAscii(s);
   }
 
 std::string RpgRoutineRuntime::toLowerAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for(char c : s)
-    out.push_back(char(std::tolower(static_cast<unsigned char>(c))));
-  return out;
+  return detail::toLowerAscii(s);
   }
 
 std::string RpgRoutineRuntime::upperSuffix(std::string_view canonicalOrSymbol) {

@@ -133,6 +133,8 @@ void WorldObjects::stepNpc(Npc& npc, uint64_t dt, bool simplified) {
       dispatch.walkScheduled = true;
       if(mode()==3)
         planWalkInterval(npc);
+      if(npc.ragdollPrepareIdx==uint32_t(-1) && !npc.canParkRagdollPrepare())
+        noteNpcRagdollPrepare(npc);
       return;
       }
     ++simTiers.societyWalkReturns;
@@ -149,6 +151,8 @@ void WorldObjects::stepNpc(Npc& npc, uint64_t dt, bool simplified) {
       npc.holdSocietyWalk();
     dispatch.walkScheduled = true;
     }
+  if(npc.ragdollPrepareIdx==uint32_t(-1) && !npc.canParkRagdollPrepare())
+    noteNpcRagdollPrepare(npc);
   }
 
 void WorldObjects::releaseSocietyWalks() {

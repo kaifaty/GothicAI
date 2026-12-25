@@ -1,4 +1,5 @@
 #include "contentregistry.h"
+#include "contentregistry_internal.h"
 
 #include <rapidjson/document.h>
 
@@ -15,42 +16,16 @@ namespace modkit {
 
 namespace {
 
-std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view fallback = {}) {
-  if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
-    return std::string(it->value.GetString(), it->value.GetStringLength());
-  return std::string(fallback);
-  }
-
-std::string strOfAny(const rapidjson::Value& obj, const char* key1, const char* key2,
-                     std::string_view fallback = {}) {
-  if(auto it = obj.FindMember(key1); it != obj.MemberEnd() && it->value.IsString())
-    return std::string(it->value.GetString(), it->value.GetStringLength());
-  return strOf(obj, key2, fallback);
-  }
-
-template <class MapT>
-auto findMutableWithAlias(MapT& map, std::string_view id) -> typename MapT::iterator {
-  if(auto it = map.find(id); it != map.end())
-    return it;
-  const std::string alias = ContentRegistry::canonicalAliasId(id);
-  if(!alias.empty() && alias != id) {
-    if(auto it = map.find(alias); it != map.end())
-      return it;
-    }
-  return map.end();
-  }
-
-template <class MapT>
-auto findConstWithAlias(const MapT& map, std::string_view id) -> typename MapT::const_iterator {
-  if(auto it = map.find(id); it != map.end())
-    return it;
-  const std::string alias = ContentRegistry::canonicalAliasId(id);
-  if(!alias.empty() && alias != id) {
-    if(auto it = map.find(alias); it != map.end())
-      return it;
-    }
-  return map.end();
-  }
+using PatchSeg = detail::PathSeg;
+using detail::expectBool;
+using detail::expectFloat;
+using detail::expectInt32;
+using detail::expectString;
+using detail::findMutableWithAlias;
+using detail::findWithAlias;
+using detail::parsePatchPath;
+using detail::strOf;
+using detail::strOfAny;
 
 bool parseColorValue(const rapidjson::Value& val, UiColorSpec& out,
                      std::string_view field, std::string& error) {
@@ -448,94 +423,6 @@ bool parseUiNodeArray(const rapidjson::Value& arr, std::vector<UiNode>& out,
     out.push_back(std::move(node));
     }
   return true;
-  }
-
-struct PatchSeg final {
-  std::string           key;
-  std::optional<size_t> index;
-  };
-
-bool parsePatchPath(std::string_view raw, std::vector<PatchSeg>& out, std::string& error) {
-  out.clear();
-  if(raw.empty()) {
-    error = "Patch field path cannot be empty";
-    return false;
-    }
-  size_t pos = 0;
-  while(pos < raw.size()) {
-    if(raw[pos] == '.') {
-      error = "Invalid empty segment in patch field path '" + std::string(raw) + "'";
-      return false;
-      }
-    if(raw[pos] == '[') {
-      const size_t close = raw.find(']', pos + 1);
-      if(close == std::string_view::npos || close == pos + 1) {
-        error = "Malformed array index in patch field path '" + std::string(raw) + "'";
-        return false;
-        }
-      size_t idx = 0;
-      for(size_t i = pos + 1; i < close; ++i) {
-        const char ch = raw[i];
-        if(ch < '0' || ch > '9') {
-          error = "Non-numeric array index in patch field path '" + std::string(raw) + "'";
-          return false;
-          }
-        if(idx > (std::numeric_limits<size_t>::max() - 9u) / 10u) {
-          error = "Array index overflow in patch field path '" + std::string(raw) + "'";
-          return false;
-          }
-        idx = idx * 10u + size_t(ch - '0');
-        }
-      out.push_back(PatchSeg{{}, idx});
-      pos = close + 1;
-      if(pos < raw.size()) {
-        if(raw[pos] == '.')
-          ++pos;
-        else if(raw[pos] != '[') {
-          error = "Unexpected character after ']' in patch field path '" + std::string(raw) + "'";
-          return false;
-          }
-        }
-      continue;
-      }
-    size_t end = pos;
-    while(end < raw.size() && raw[end] != '.' && raw[end] != '[')
-      ++end;
-    out.push_back(PatchSeg{std::string(raw.substr(pos, end - pos)), std::nullopt});
-    pos = end;
-    if(pos < raw.size() && raw[pos] == '.') {
-      ++pos;
-      if(pos == raw.size()) {
-        error = "Trailing '.' in patch field path '" + std::string(raw) + "'";
-        return false;
-        }
-      }
-    }
-  return !out.empty();
-  }
-
-bool expectInt32(const rapidjson::Value& val, int32_t& out, std::string_view field, std::string& error) {
-  if(!val.IsInt()) { error = "Patch field '" + std::string(field) + "' must be int32"; return false; }
-  out = val.GetInt(); return true;
-  }
-
-bool expectFloat(const rapidjson::Value& val, float& out, std::string_view field, std::string& error) {
-  if(!val.IsNumber()) { error = "Patch field '" + std::string(field) + "' must be a number"; return false; }
-  const double d = val.GetDouble();
-  if(!std::isfinite(d) || std::abs(d) > double(std::numeric_limits<float>::max())) {
-    error = "Patch field '" + std::string(field) + "' out of float range"; return false;
-    }
-  out = float(d); return true;
-  }
-
-bool expectBool(const rapidjson::Value& val, bool& out, std::string_view field, std::string& error) {
-  if(!val.IsBool()) { error = "Patch field '" + std::string(field) + "' must be bool"; return false; }
-  out = val.GetBool(); return true;
-  }
-
-bool expectString(const rapidjson::Value& val, std::string& out, std::string_view field, std::string& error) {
-  if(!val.IsString()) { error = "Patch field '" + std::string(field) + "' must be string"; return false; }
-  out.assign(val.GetString(), val.GetStringLength()); return true;
   }
 
 bool patchColorPath(UiColorSpec& c, const std::vector<PatchSeg>& segs, size_t idx,
@@ -1268,12 +1155,12 @@ bool ContentRegistry::registerUiScreen(UiScreenDef def, std::string& error, bool
 
 const UiScreenDef* ContentRegistry::findUiScreen(std::string_view canonicalId) const {
   const std::string resolved = resolveSystemScreenId(canonicalId);
-  auto it = findConstWithAlias(uiScreensById, resolved);
+  auto it = findWithAlias(uiScreensById, resolved);
   return it != uiScreensById.end() ? &it->second : nullptr;
   }
 
 const UiThemeDef* ContentRegistry::findUiTheme(std::string_view canonicalId) const {
-  auto it = findConstWithAlias(uiThemesById, canonicalId);
+  auto it = findWithAlias(uiThemesById, canonicalId);
   return it != uiThemesById.end() ? &it->second : nullptr;
   }
 
