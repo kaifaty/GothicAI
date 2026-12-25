@@ -176,6 +176,8 @@ ObjVisual::ObjVisual(ObjVisual&& other) {
   windStrength = other.windStrength;
   worldItem = other.worldItem;
   published = other.published;
+  retained = other.retained;
+  other.retained = false;
   type = other.type;
   other.type = M_None;
 
@@ -220,6 +222,8 @@ ObjVisual& ObjVisual::operator =(ObjVisual&& other) {
   windStrength = other.windStrength;
   worldItem = other.worldItem;
   published = other.published;
+  retained = other.retained;
+  other.retained = false;
   type = other.type;
   other.type = M_None;
 
@@ -295,6 +299,7 @@ void ObjVisual::cleanup() {
   windStrength = 0;
   worldItem = false;
   published = false;
+  retained = false;
   }
 
 void ObjVisual::setType(Type t) {
@@ -599,9 +604,9 @@ bool ObjVisual::createView(bool required) {
     published=!isViewMissing();
     return true;
     }
-  if(mesh.retained) {
+  if(retained) {
     mesh.stream->resumeModel(mesh.component->asset);
-    mesh.retained=false;
+    retained=false;
     }
   if(mesh.component && !mesh.proto) {
     mesh.proto=mesh.stream->acquireModel(mesh.component->asset,required);
@@ -637,20 +642,20 @@ void ObjVisual::releaseView(bool keepModel) {
     }
   else {
     if(mesh.component && mesh.proto) {
-      if(mesh.retained && !keepModel) {
+      if(retained && !keepModel) {
         mesh.stream->resumeModel(mesh.component->asset);
-        mesh.retained=false;
+        retained=false;
         }
-      if(keepModel && !mesh.retained)
-        mesh.retained=mesh.stream->retainModel(mesh.component->asset);
+      if(keepModel && !retained)
+        retained=mesh.stream->retainModel(mesh.component->asset);
       }
-    if(mesh.retained && published && !fracture && mesh.view.setStaticActive(false)) {
+    if(retained && published && !fracture && mesh.view.setStaticActive(false)) {
       published=false;
       return;
       }
     // a lying item's effect goes with its mesh, no particles without it
     mesh.view={};
-    if(mesh.component && mesh.proto && !mesh.retained) {
+    if(mesh.component && mesh.proto && !retained) {
       mesh.proto=nullptr;
       if(auto retired=mesh.stream->releaseModel(mesh.component->asset))
         streamView->retireStatic(std::move(retired));

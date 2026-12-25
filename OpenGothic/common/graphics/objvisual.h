@@ -85,7 +85,6 @@ class ObjVisual : public StreamedVisual {
     struct Mesh {
       PhysicMesh                physic;
       MeshObjects::Mesh         view;
-      bool                      retained = false;
       const ProtoMesh*          proto = nullptr;
       std::unique_ptr<ItemView> item;  // worldItem: the item's view in place of view
       WorldEntities::ComponentStream* stream = nullptr;
@@ -102,7 +101,8 @@ class ObjVisual : public StreamedVisual {
     Type type = M_None;
     asset::AnimationType windMode = asset::AnimationType::NONE;
     bool worldItem = false;
-    bool published = false;
+    bool published : 1 = false;
+    bool retained  : 1 = false;
     float windStrength = 0;
 
     struct FractureView;
