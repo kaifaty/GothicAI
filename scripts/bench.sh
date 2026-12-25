@@ -12,7 +12,7 @@
 # env: GOTHIC_DIR    game data (default: /Volumes/DevSSD/Dev/games/Gothic II)
 #      BENCH_HOST    auto (default): headless dev-ubuntu, Ryzen, local; windowed Ryzen, local
 #      RYZEN_HOST    SSH host for Ryzen (default: ryzen)
-#      DEV_UBUNTU_HOST SSH host for headless benches (default: dev-ubuntu)
+#      DEV_UBUNTU_HOST SSH host for headless and explicit offscreen benches (default: dev-ubuntu)
 #      RYZEN_LOCK_WAIT seconds to wait for the worktree lock and gq (default: auto 120, explicit host 900)
 #      RYZEN_MAX     gq job time limit, including the build (default: 30m)
 #      RYZEN_BENCH_CLASS quick (window default), batch (headless default), or quiet for timing
@@ -122,7 +122,7 @@ case "$BENCH_HEADLESS" in
   *) echo 'bench: BENCH_HEADLESS must be 0 or 1' >&2; exit 2 ;;
 esac
 if [[ "$BENCH_HOST" == dev-ubuntu ]]; then
-  [[ "$BENCH_HEADLESS" == 1 ]] || { echo 'bench: окна на dev-ubuntu нет' >&2; exit 2; }
+  [[ "$BENCH_HEADLESS" == 1 || "${TEMPEST_OFFSCREEN:-0}" == 1 ]] || { echo 'bench: окна на dev-ubuntu нет, set TEMPEST_OFFSCREEN=1' >&2; exit 2; }
   [[ -z "${RYZEN_BENCH_ARCHIVE:-}" ]] || { echo 'bench: RYZEN_BENCH_ARCHIVE is not supported on dev-ubuntu (no shared store)' >&2; exit 2; }
 fi
 if [[ "$BENCH_HEADLESS" == 1 && "${KEEP:-}" == 1 ]]; then
@@ -550,7 +550,7 @@ fi
 env ${WINDOW_ENV[@]+"${WINDOW_ENV[@]}"} BENCH_RUN_MODE="$RUN_MODE" \
   OPENGOTHIC_BENCH="$SCEN" OPENGOTHIC_BENCH_OUT="$OUT" ${KEEP:+OPENGOTHIC_BENCH_KEEP=1} \
   python3 - "$OUT" "$RUN" "${TIMEOUT:-300}" "${BENCH_PROGRESS:-300}" "${BENCH_STALL:-600}" \
-  "${GAME_ARGS[@]}" <<'PY' || GAME_RC=$?
+  "$ROOT/scripts" "${GAME_ARGS[@]}" <<'PY' || GAME_RC=$?
 import json
 import os
 from pathlib import Path
@@ -569,10 +569,18 @@ activity = {}
 complete = False
 reason = ''
 log_tail = ''
+guarded = os.environ.get('RYZEN_HOST') == 'dev-ubuntu' and os.environ['BENCH_RUN_MODE'] == 'offscreen'
+if guarded:
+    sys.path.insert(0, sys.argv[6])
+    from ryzen_game import gpu_busy_reason
+    reason = gpu_busy_reason(starting=True)
+    if reason:
+        print(f'bench: {reason}', file=sys.stderr)
+        raise SystemExit(75)
 with (out / 'game.log').open('w') as log:
     log.write(f"[bench] run mode: {os.environ['BENCH_RUN_MODE']}\n")
     log.flush()
-    game = subprocess.Popen(sys.argv[6:], cwd=run, stdout=log, stderr=subprocess.STDOUT)
+    game = subprocess.Popen(sys.argv[7:], cwd=run, stdout=log, stderr=subprocess.STDOUT)
     with (out / 'game.log').open(errors='replace') as reader:
         while True:
             now = time.monotonic()
@@ -584,6 +592,13 @@ with (out / 'game.log').open('w') as log:
             log_tail = data[-len('[bench] done'):]
             if exited:
                 break
+            if guarded:
+                busy = gpu_busy_reason(starting=False)
+                if busy:
+                    print(f'bench: yielding GPU: {busy}', file=sys.stderr, flush=True)
+                    game.kill()
+                    game.wait()
+                    raise SystemExit(75)
             if not complete:
                 changed = {}
                 for directory, _, files in os.walk(out):
@@ -632,6 +647,7 @@ if not complete:
     print(f'bench: {reason}', file=sys.stderr)
     raise SystemExit(1)
 PY
+if [[ "$GAME_RC" == 75 ]]; then exit 75; fi
 grep -E "^\[bench\] (scenario|can not|unknown|marvin failed|goto failed|walkto: no|foreach|waitarrive)" "$OUT/game.log" || true
 
 HOST=mac

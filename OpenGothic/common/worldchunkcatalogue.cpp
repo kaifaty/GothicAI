@@ -199,7 +199,7 @@ asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideD
     asset::WorldMesh landscape;
     landscape.materials = manifest.materials;
     for(size_t i=0;i<index.appendedMaterials();++i)
-      landscape.materials.push_back(index.appended(i));
+      landscape.materials.push_back(manifest.withLandscapeHints(index.appended(i)));
     ChunkTable table;
     for(size_t c=0;c<cells;++c) {
       const auto left = bundle.cell(c);

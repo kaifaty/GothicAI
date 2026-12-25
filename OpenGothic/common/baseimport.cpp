@@ -9,6 +9,9 @@
 #include "worldchunksruntime.h"
 #include "worlddata.h"
 #include "import/worldentities.h"
+#include "import/landscapematerial.h"
+#include "definitionjson.h"
+#include <set>
 #include "gothicglb.h"
 
 #include <rapidjson/stringbuffer.h>
@@ -278,6 +281,37 @@ std::string archivesJson(const std::vector<Archive>& archives) {
     m += std::string(i==0 ? "\n    " : ",\n    ") + "{\"name\": " + jsonName(archives[i].name) +
          ", \"size\": " + std::to_string(archives[i].size) + "}";
   return m + "\n  ]";
+  }
+
+// Derived hints are separate from the immutable component blocks and GLB source records.
+void prepareWorld(const fs::path& dir, const WorldChunkManifest& world,
+                  const std::vector<WorldEntities::Placement>& entities) {
+  using namespace WorldEntities;
+  rapidjson::Document doc(rapidjson::kObjectType);
+  auto& alloc=doc.GetAllocator();
+  const bool verified=world.source.world=="NEWWORLD.ZEN";
+  doc.AddMember("physics_streaming",verified,alloc);
+  doc.AddMember("source_crc",world.source.crc32,alloc);
+  rapidjson::Value rates(rapidjson::kObjectType), materials(rapidjson::kArrayType);
+  std::set<std::string> boats;
+  if(verified)
+    for(const auto id:{20435,20437,20439,20441,25774})
+      boats.insert(Key::placed(world.source.world,"base_gothic",std::to_string(id)).path);
+  for(const auto& entity:entities)
+    for(const auto& component:entity.components)
+      if(const auto* motion=std::get_if<Motion>(&component); motion && motion->speed>0) {
+        const float factor=boats.contains(entity.key.path) ? 7.f : motion->speed<0.006f ? 300.f : 1.f;
+        rates.AddMember(rapidjson::Value(entity.key.path.c_str(),alloc),rapidjson::Value(motion->speed*factor),alloc);
+        }
+  for(const auto& m:world.materials) {
+    const auto cls=LandscapeBlend::classify(m.texture,m.group);
+    rapidjson::Value row(rapidjson::kArrayType);
+    row.PushBack(uint32_t(cls),alloc).PushBack(uint32_t(LandscapeBlend::tilePeriodCm(cls,m.texture)),alloc);
+    materials.PushBack(std::move(row),alloc);
+    }
+  doc.AddMember("rotations_per_second",std::move(rates),alloc);
+  doc.AddMember("landscape",std::move(materials),alloc);
+  DefinitionJson::write(dir/"world-preparation.json",doc);
   }
 
 void addWorldArchives(const fs::path& dir, const std::vector<Archive>& archives) {
@@ -671,6 +705,7 @@ int convertWorld(const fs::path& gothic, const std::string& name, const fs::path
       std::cout << world.source.world << ": " << world.source.size << " bytes, crc32 " << world.source.crc32 << "\n";
       const auto t0 = std::chrono::steady_clock::now();
       const auto manifest = writeWorldChunks(world.mesh,world.source,out);
+      prepareWorld(out,manifest,entities);
       WorldData::write(world.data,out);
       WorldEntities::Catalogue::write(out/"entities",manifest,std::move(entities));
       addWorldArchives(out,world.archives);

@@ -24,6 +24,7 @@ bool isIndoor(asset::BspTreeType mode, const std::vector<Room>& rooms, const ass
 
 struct Data {
   WorldChunkSource source;
+  bool physicsStreaming=false;
   std::string name;
   asset::Aabb bbox = asset::Aabb::zero();
   std::vector<std::shared_ptr<WorldEntities::SceneEntry>> scene;

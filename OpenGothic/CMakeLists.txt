@@ -1336,6 +1336,15 @@ endif()
   add_custom_target(check-instance-storage
     COMMAND $<TARGET_FILE:gothic-instance-storage-contract>
     DEPENDS gothic-instance-storage-contract USES_TERMINAL)
+  # Best-fit coalescing ranges (graphics/rangeallocator.h) and the cluster ids DrawClusters takes from them; CPU only.
+  add_executable(gothic-drawclusters-contract EXCLUDE_FROM_ALL tests/drawclusters_contract.cpp)
+  target_link_libraries(gothic-drawclusters-contract PRIVATE OpenGothic AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-drawclusters-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-drawclusters
+    COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
+    DEPENDS gothic-drawclusters-contract USES_TERMINAL)
 
 # editor
 
@@ -1486,6 +1495,17 @@ endif()
 add_custom_target(check-world-deferred-anim
   COMMAND $<TARGET_FILE:gothic-world-deferred-anim-contract>
   DEPENDS gothic-world-deferred-anim-contract USES_TERMINAL)
+
+# Flat NpcCellMap, intrusive DenseNpcSet tracking sets, updateSimTiers npcBodyCandidates gating & detectNpc scratch reuse (zero Gothic II files).
+add_executable(gothic-world-npccells-contract EXCLUDE_FROM_ALL tests/world_npccells_contract.cpp)
+target_link_libraries(gothic-world-npccells-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-world-npccells-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-world-npccells-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-world-npccells
+  COMMAND $<TARGET_FILE:gothic-world-npccells-contract>
+  DEPENDS gothic-world-npccells-contract USES_TERMINAL)
 
 # WorldSound::tick() / execTriggerEvent() / Sound::Sound() active-slot & zero-alloc contract + 4k benchmarks (zero Gothic II files).
 add_executable(gothic-world-sound-contract EXCLUDE_FROM_ALL tests/world_sound_contract.cpp)

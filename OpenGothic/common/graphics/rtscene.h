@@ -9,13 +9,12 @@
 
 #include <chrono>
 #include <functional>
-#include <map>
 #include <queue>
-#include <set>
 #include <unordered_map>
 #include <vector>
 
 #include "graphics/material.h"
+#include "graphics/rangeallocator.h"
 #include "resources.h"
 
 class StaticMesh;
@@ -114,16 +113,6 @@ class RtScene {
       bool                landscape = false;
       };
 
-    // Ranges of entries of rtDesc: the smallest free range that fits, freed ones merge with their neighbours
-    struct Ranges {
-      std::map<uint32_t,uint32_t>             byFirst;  // first -> count
-      std::set<std::pair<uint32_t,uint32_t>>  bySize;   // (count, first)
-      uint32_t                                end = 0;
-
-      uint32_t alloc(uint32_t count);
-      void     free(uint32_t first, uint32_t count);
-      };
-
     struct BucketKey {
       const Tempest::Texture2d*     tex;
       const Tempest::StorageBuffer* vbo;
@@ -172,7 +161,7 @@ class RtScene {
     std::vector<Slot>                                         slots;
     std::priority_queue<uint32_t,std::vector<uint32_t>,std::greater<uint32_t>> freeSlots;
     std::vector<uint32_t>                                     dirtySlots;
-    Ranges                                                    entries;
+    RangeAllocator                                            entries; // of rtDesc
 
     // A retired component mesh returns its slots without renumbering live instances.
     std::vector<uint32_t>                                     freeBuckets;

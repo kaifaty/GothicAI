@@ -67,47 +67,6 @@ RtInstanceFlags instanceFlags(Material::AlphaFunc alpha, Material::TwoSided side
   }
 }
 
-uint32_t RtScene::Ranges::alloc(uint32_t count) {
-  auto it = bySize.lower_bound(std::make_pair(count, uint32_t(0)));
-  if(it==bySize.end()) {
-    const uint32_t first = end;
-    end += count;
-    return first;
-    }
-  const auto [size, first] = *it;
-  bySize.erase(it);
-  byFirst.erase(first);
-  if(size>count) {
-    byFirst.emplace(first+count, size-count);
-    bySize.emplace(size-count, first+count);
-    }
-  return first;
-  }
-
-void RtScene::Ranges::free(uint32_t first, uint32_t count) {
-  auto next = byFirst.lower_bound(first);
-  if(next!=byFirst.end() && first+count==next->first) {
-    count += next->second;
-    bySize.erase(std::make_pair(next->second, next->first));
-    next = byFirst.erase(next);
-    }
-  if(next!=byFirst.begin()) {
-    auto prev = std::prev(next);
-    if(prev->first+prev->second==first) {
-      first  = prev->first;
-      count += prev->second;
-      bySize.erase(std::make_pair(prev->second, prev->first));
-      byFirst.erase(prev);
-      }
-    }
-  if(first+count==end) {
-    end = first; // the tail is no range: a later one grows from here
-    return;
-    }
-  byFirst.emplace(first, count);
-  bySize.emplace(count, first);
-  }
-
 size_t RtScene::BucketHash::operator()(const BucketKey& k) const {
   const auto h = [](const void* p) { return std::hash<const void*>()(p); };
   size_t ret = h(k.tex);
@@ -351,8 +310,8 @@ void RtScene::writeSlot(uint32_t slot, RtInstance ix, Material::AlphaFunc alpha,
     releaseRange(s);
     s.descFirst = entries.alloc(uint32_t(count));
     s.descCount = uint32_t(count);
-    if(descCpu.cpu.size()<entries.end*sizeof(RtObjectDesc))
-      descCpu.resize(entries.end*sizeof(RtObjectDesc));
+    if(descCpu.cpu.size()<entries.end()*sizeof(RtObjectDesc))
+      descCpu.resize(entries.end()*sizeof(RtObjectDesc));
     changed = true;
     }
   auto* at = reinterpret_cast<RtObjectDesc*>(descCpu.cpu.data()) + s.descFirst;
@@ -451,7 +410,7 @@ RtScene::Stats RtScene::stats() const {
   Stats ret;
   ret.slots               = slots.size() - freeSlots.size();
   ret.landscapeSlots      = landscapeSlots;
-  ret.entries             = entries.end;
+  ret.entries             = entries.end();
   ret.textureRebuilds     = textureRebuilds;
   ret.texturePatchedSlots = texturePatchedSlots;
   for(auto& s:slots)
@@ -503,7 +462,7 @@ void RtScene::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   const size_t isz = device.rtInstanceSize();
   if(instanceCpu.cpu.size()<count*isz)
     instanceCpu.resize(count*isz);
-  const size_t entriesCount = std::max<size_t>(entries.end, 1); // never an empty buffer to bind
+  const size_t entriesCount = std::max<size_t>(entries.end(), 1); // never an empty buffer to bind
   if(descCpu.cpu.size()<entriesCount*sizeof(RtObjectDesc))
     descCpu.resize(entriesCount*sizeof(RtObjectDesc));
 
@@ -579,7 +538,7 @@ void RtScene::logBuild(const char* reason, double buildMs) const {
                 " blas_bytes=%" PRId64 " build_ms=%.3f slots=%zu buckets=%zu landscape_slots=%zu"
                 " landscape_triangles=%" PRIu64 " landscape_blas_bytes=%" PRId64 " entries=%u",
                 reason, active, unique.size(), triangles, profileByteSize(tlas), blasBytes, buildMs,
-                slots.size(), bucketTex.size(), landscapeSlots, landscapeTriangles, landscapeBytes, entries.end);
+                slots.size(), bucketTex.size(), landscapeSlots, landscapeTriangles, landscapeBytes, entries.end());
   Log::i(line);
   }
 
@@ -599,7 +558,7 @@ void RtScene::logLandscape() {
                 "render: rt landscape slots=%zu triangles=%" PRIu64 " blas_bytes=%" PRId64 " tlas_bytes=%" PRId64
                 " instances=%zu entries=%u buckets=%zu",
                 landscapeSlots, landscapeTriangles, landscapeBytes, profileByteSize(tlas),
-                slots.size() - freeSlots.size(), entries.end, bucketTex.size());
+                slots.size() - freeSlots.size(), entries.end(), bucketTex.size());
   Log::i(line);
   }
 #endif

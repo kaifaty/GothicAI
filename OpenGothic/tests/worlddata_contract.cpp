@@ -1617,6 +1617,63 @@ components.define("ruins:rune_lock", {
     Resources resources; Gothic gothic;
     const auto dir=base/"content/worlds/NEWWORLD";
     auto index=json(dir/"world.json");
+    {
+    using namespace WorldEntities;
+    const auto manifest=readWorldChunkManifest(dir);
+    require(manifest.physicsStreaming,"stock streaming eligibility missing");
+    const auto ground=std::find_if(manifest.materials.begin(),manifest.materials.end(),[](const auto& m) {
+      return m.landscapeClass==LandscapeBlend::Class::Ground;
+      });
+    require(ground!=manifest.materials.end(),"no prepared ground materials");
+    auto replacement=*ground;
+    replacement.texture="replacement.tga";
+    replacement.landscapeClass=LandscapeBlend::Class::None;
+    replacement.landscapeTileCm=0;
+    replacement=manifest.withLandscapeHints(replacement);
+    require(replacement.texture=="replacement.tga" && replacement.landscapeClass==ground->landscapeClass &&
+            replacement.landscapeTileCm==ground->landscapeTileCm,"texture rename changed landscape projection");
+    const auto original=readMechanisms(Catalogue::open(dir/"entities",manifest),manifest);
+    std::vector<Placement> renamed;
+    for(const auto id:{20435,20437,20439,20441,25774}) {
+      auto& row=renamed.emplace_back();
+      row.key=Key::placed(manifest.source.world,"base_gothic",std::to_string(id));
+      const auto& boat=original.at(row.key);
+      auto signal=boat.signal.value();
+      signal.name="COPY_"+std::to_string(id);
+      row.components={signal,static_cast<const Motion&>(boat.motion.value())};
+      }
+    auto control=renamed.front();
+    control.key=Key::placed(manifest.source.world,"fixture","control");
+    std::get<WorldEntities::Signal>(control.components.front()).name="NW_HARBOUR_BOAT_CONTROL";
+    renamed.push_back(control);
+    Catalogue::write(root/"copies",manifest,std::move(renamed));
+    const auto copies=readMechanisms(Catalogue::open(root/"copies",manifest),manifest);
+    for(const auto& [key,copy]:copies) {
+      auto expected=copy.motion.value();
+      const bool boat=key!=control.key;
+      expected.prepare(expected.speed*(boat ? 7.f : expected.speed<.006f ? 300.f : 1.f));
+      const auto& actual=copy.motion.value();
+      require(!expected.durations.empty() && actual.durations==expected.durations,"wrong prepared period");
+      if(!boat) continue;
+      const auto& source=original.at(key).motion.value();
+      require(source.durations==actual.durations,"rename changed boat period");
+      MotionState sample;
+      sample.state=MotionState::Loop;
+      for(sample.frame=0;sample.frame<actual.frames.size();++sample.frame) {
+        sample.frameTime=actual.durations[sample.frame]/2;
+        const auto a=sample.localTransform(source), b=sample.localTransform(actual);
+        require(std::equal(a.data(),a.data()+16,b.data()),"rename changed boat trajectory");
+        }
+      }
+    WorldEntities::Track mixed;
+    mixed.speed=.01f;
+    mixed.frames={{{0,0,0},{1,0,0,0}},{{.01f,0,0},{0,1,0,0}},{{1,0,0},{1,0,0,0}}};
+    mixed.prepare(mixed.speed);
+    const auto normal=mixed.durations;
+    mixed.prepare(mixed.speed*7.f);
+    require(mixed.durations[0]<normal[0] && mixed.durations[1]==normal[1] &&
+            mixed.durations[2]==normal[2],"rotation rate affected translation");
+    }
     const auto size=index["archives"][0]["size"].GetUint64();
     index["archives"][0]["size"].SetUint64(size+1); write(dir/"world.json",index);
     WorldData::Data fallback;

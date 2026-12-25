@@ -1178,7 +1178,7 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
       case OpKind::SetChapter: {
         bool advanced = false;
         if(storyHooks.advanceChapter) {
-          advanced = storyHooks.advanceChapter(op.intA);
+          storyHooks.advanceChapter(op.intA);
           } else {
           const int32_t heroGuild = world.guild(world.heroId());
           advanced = RpgStoryRuntime::advanceChapterInStore(

@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 
 namespace modkit {
 
@@ -170,8 +169,19 @@ uint32_t readJsonTagMask(const rapidjson::Value& obj, const char* key) {
   return 0u;
   }
 
-std::string lowerStem(std::string_view p) {
-  return detail::toLowerAscii(std::filesystem::path(std::string(p)).stem().string());
+// std::filesystem::path::stem() without the path: findWorldByFile() runs every frame and must not allocate.
+std::string_view fileStem(std::string_view p) {
+#if defined(_WIN32)
+  constexpr std::string_view separators = "/\\:";
+#else
+  constexpr std::string_view separators = "/";
+#endif
+  if(const auto sep = p.find_last_of(separators); sep != std::string_view::npos)
+    p.remove_prefix(sep + 1u);
+  const auto dot = p.rfind('.');
+  if(dot == std::string_view::npos || dot == 0u || p == "..")
+    return p;
+  return p.substr(0, dot);
   }
 
 bool parseSpellDamageType(const rapidjson::Value& val, SpellDef& def, std::string& error) {
@@ -561,13 +571,13 @@ const WorldDef* ContentRegistry::findWorldByFile(std::string_view worldFile) con
     return nullptr;
   if(const auto* direct = findWorld(worldFile))
     return direct;
-  const std::string target = lowerStem(worldFile);
+  const std::string_view target = fileStem(worldFile);
   for(const auto& [id, w] : worldsById) {
     if(w.disabled)
       continue;
-    if(!w.worldFile.empty() && lowerStem(w.worldFile) == target)
+    if(!w.worldFile.empty() && detail::eqIgnoreCase(fileStem(w.worldFile), target))
       return &w;
-    if(!w.contentDir.empty() && lowerStem(w.contentDir) == target)
+    if(!w.contentDir.empty() && detail::eqIgnoreCase(fileStem(w.contentDir), target))
       return &w;
     }
   return nullptr;

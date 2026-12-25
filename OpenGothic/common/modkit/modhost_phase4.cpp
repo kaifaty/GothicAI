@@ -371,6 +371,8 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagCombatDodgeHook;
     if(mod->hookRefs.find("ai.tool_call") != mod->hookRefs.end())
       mask |= FlagAiToolCallHook;
+    if(mod->eventRefs.find("modkit:tick") != mod->eventRefs.end())
+      mask |= FlagTickListener;
     }
   if(hasActiveIndexedHook(effectsIndex, "damage.calculate"))
     mask |= FlagDamageHook;
@@ -421,11 +423,10 @@ void ModHost::rebuildFastFlags() {
   }
 
 bool ModHost::hasHook(std::string_view hookName) const {
-  const std::string key(hookName);
   for(const auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
       continue;
-    auto it = mod->hookRefs.find(key);
+    auto it = mod->hookRefs.find(hookName);
     if(it != mod->hookRefs.end() && !it->second.empty())
       return true;
     }
@@ -433,11 +434,10 @@ bool ModHost::hasHook(std::string_view hookName) const {
   }
 
 bool ModHost::hasEventListener(std::string_view eventName) const {
-  const std::string key(eventName);
   for(const auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
       continue;
-    auto it = mod->eventRefs.find(key);
+    auto it = mod->eventRefs.find(eventName);
     if(it != mod->eventRefs.end() && !it->second.empty())
       return true;
     }

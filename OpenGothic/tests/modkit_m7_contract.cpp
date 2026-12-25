@@ -38,7 +38,7 @@ void check(bool cond, const char* msg) {
 StockStoryPrograms::Catalog makeSyntheticCatalog() {
   StockStoryPrograms::Catalog cat;
   cat.symbols["TEST_COUNTER"]        = 1001u;
-  cat.symbols["KAPITEL"]             = 1002u;
+  cat.symbols["ACT_NO"]             = 1002u;
   cat.symbols["MOB_LOCKED"]          = 1003u;
   cat.symbols["MOB_USED_COUNT"]      = 1004u;
   cat.symbols["TRIGGER_FIRED_COUNT"] = 1005u;
@@ -86,8 +86,8 @@ StockStoryPrograms::Catalog makeSyntheticCatalog() {
 
   // 2002: int RUN_STORY_STEP() {
   //   SUB_ADD_FIVE();
-  //   KAPITEL = 2;
-  //   TEST_LABEL = CONCATSTRINGS("ch=", INTTOSTRING(KAPITEL));
+  //   ACT_NO = 2;
+  //   TEST_LABEL = CONCATSTRINGS("ch=", INTTOSTRING(ACT_NO));
   //   LOG_CREATETOPIC(TOPIC_M7, 1);
   //   LOG_ADDENTRY(TOPIC_M7, "Started via RpgStoryProgramRunner");
   //   LOG_SETTOPICSTATUS(TOPIC_M7, 2);
@@ -109,7 +109,7 @@ StockStoryPrograms::Catalog makeSyntheticCatalog() {
     {
       Step s;
       s.kind   = Step::Store;
-      s.target = ex::var("KAPITEL");
+      s.target = ex::var("ACT_NO");
       s.value  = ex::integer(2);
       e.program.steps.push_back(std::move(s));
     }
@@ -117,7 +117,7 @@ StockStoryPrograms::Catalog makeSyntheticCatalog() {
       Step s;
       s.kind   = Step::Store;
       s.target = ex::var("TEST_LABEL");
-      s.value  = ex::call("CONCATSTRINGS", {ex::str("ch="), ex::call("INTTOSTRING", {ex::var("KAPITEL")})});
+      s.value  = ex::call("CONCATSTRINGS", {ex::str("ch="), ex::call("INTTOSTRING", {ex::var("ACT_NO")})});
       e.program.steps.push_back(std::move(s));
     }
     {
@@ -231,7 +231,7 @@ NativeBaseCatalog::Selection makeSyntheticNativeCatalog() {
   sel.directorFirstId = 50000u;
   sel.initialState = {
     {1001u, "TEST_COUNTER",        std::vector<int32_t>{0}},
-    {1002u, "KAPITEL",             std::vector<int32_t>{1}},
+    {1002u, "ACT_NO",             std::vector<int32_t>{1}},
     {1003u, "MOB_LOCKED",          std::vector<int32_t>{1}},
     {1004u, "MOB_USED_COUNT",      std::vector<int32_t>{0}},
     {1005u, "TRIGGER_FIRED_COUNT", std::vector<int32_t>{0}},
@@ -279,6 +279,12 @@ std::vector<std::shared_ptr<DialogInstance>> makeSyntheticDialogs() {
   return {d1, d2, d3, d4};
   }
 
+StoryBindings syntheticBindings() {
+  StoryBindings bindings;
+  bindings.chapterGlobal = "ACT_NO";
+  return bindings;
+  }
+
 void testStoryProgramRunnerAndHost() {
   ModGameRules  rules;
   ModStateStore state;
@@ -286,7 +292,7 @@ void testStoryProgramRunnerAndHost() {
 
   auto& runner = rules.ensureStoryPrograms();
   runner.initFromCatalog(makeSyntheticCatalog(), makeSyntheticNativeCatalog(), makeSyntheticDialogs(),
-                         {{3, 1u << uint32_t(NpcType::G2_AMBIENT), 1, "VLK_1", {3002u}}});
+                         {{3, 1u << uint32_t(NpcType::G2_AMBIENT), 1, "VLK_1", {3002u}}}, syntheticBindings());
   check(runner.isLoaded(), "runner should be loaded");
 
   int32_t result = 0;
@@ -295,8 +301,8 @@ void testStoryProgramRunnerAndHost() {
   check(ran && !failed, "RUN_STORY_STEP should run without error");
   check(result == 5, "RUN_STORY_STEP should return 5 from SUB_ADD_FIVE");
   check(runner.globalInt("TEST_COUNTER") == 5, "TEST_COUNTER should be 5");
-  check(runner.globalInt("KAPITEL") == 2, "KAPITEL should be updated to 2");
-  check(RpgStoryRuntime::chapter(state) == 2, "ModStateStore chapter should mirror KAPITEL=2");
+  check(runner.globalInt("ACT_NO") == 2, "ACT_NO should be updated to 2");
+  check(RpgStoryRuntime::chapter(state) == 2, "ModStateStore chapter should mirror ACT_NO=2");
   check(runner.stringSymbol("TEST_LABEL") == "ch=2", "CONCATSTRINGS + INTTOSTRING should produce 'ch=2'");
 
   const auto* q = rules.story().questLog().findQuest("M7 Story Quest");
@@ -520,7 +526,7 @@ void testIssue2212Regressions() {
     rules.detachNpc(rec, *dummyOwner);
   }
 
-  // 2. storyChapterValue() prefers live KAPITEL from storyPrograms() & savePerc/saveQuests round-trip.
+  // 2. storyChapterValue() prefers live ACT_NO from storyPrograms() & savePerc/saveQuests round-trip.
   {
     std::vector<uint8_t> buf;
     ModStateStore store;
@@ -529,9 +535,9 @@ void testIssue2212Regressions() {
       rules.setModStateStore(&store);
       auto& runner = rules.ensureStoryPrograms();
       auto cat = makeSyntheticNativeCatalog();
-      runner.initFromCatalog(makeSyntheticCatalog(), std::move(cat), makeSyntheticDialogs());
-      check(runner.setGlobalInt("KAPITEL", 3), "setGlobalInt KAPITEL=3");
-      check(rules.storyChapterValue() == 3, "storyChapterValue() should reflect KAPITEL=3 from storyPrograms");
+      runner.initFromCatalog(makeSyntheticCatalog(), std::move(cat), makeSyntheticDialogs(), {}, syntheticBindings());
+      check(runner.setGlobalInt("ACT_NO", 3), "setGlobalInt ACT_NO=3");
+      check(rules.storyChapterValue() == 3, "storyChapterValue() should reflect ACT_NO=3 from storyPrograms");
       rules.percRangesMut().range[PERC_ASSESSPLAYER] = 2222;
       runner.setNpcInfoKnown(4002u, 3001u);
 

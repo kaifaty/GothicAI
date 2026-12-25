@@ -58,10 +58,10 @@ bool readPropValue(const rapidjson::Value& v, ItemPropValue& out) {
 } // namespace
 
 std::optional<ItemPropValue> ModStateStore::get(std::string_view modId, std::string_view key) const {
-  auto mit = stateByMod.find(std::string(modId));
+  auto mit = stateByMod.find(modId);
   if(mit == stateByMod.end())
     return std::nullopt;
-  auto kit = mit->second.values.find(std::string(key));
+  auto kit = mit->second.values.find(key);
   if(kit == mit->second.values.end())
     return std::nullopt;
   return kit->second;
@@ -73,12 +73,14 @@ void ModStateStore::set(const std::string& modId, const std::string& key, ItemPr
 
 void ModStateStore::erase(const std::string& modId, std::string_view key) {
   auto mit = stateByMod.find(modId);
-  if(mit != stateByMod.end())
-    mit->second.values.erase(std::string(key));
+  if(mit != stateByMod.end()) {
+    if(auto kit = mit->second.values.find(key); kit != mit->second.values.end())
+      mit->second.values.erase(kit);
+    }
   }
 
 uint32_t ModStateStore::schemaOf(std::string_view modId) const {
-  auto mit = stateByMod.find(std::string(modId));
+  auto mit = stateByMod.find(modId);
   return mit == stateByMod.end() ? 0u : mit->second.schema;
   }
 
@@ -87,7 +89,7 @@ void ModStateStore::setSchema(const std::string& modId, uint32_t schema) {
   }
 
 const ModStateStore::ModBucket* ModStateStore::bucket(std::string_view modId) const {
-  auto mit = stateByMod.find(std::string(modId));
+  auto mit = stateByMod.find(modId);
   return mit == stateByMod.end() ? nullptr : &mit->second;
   }
 

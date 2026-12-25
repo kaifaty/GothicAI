@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <map>
 #include <vector>
 
 // The runtime view of world.json "chunks". worldchunks.h is a base format
@@ -56,6 +57,9 @@ struct ChunkCell {
 // and chunks[i] is the draw level 0 file of cells[i].
 struct WorldCellManifest : WorldChunkManifest {
   std::vector<ChunkCell> cells;
+  bool physicsStreaming=false;
+  std::map<std::string,float> rotationsPerSecond;
+  asset::Material withLandscapeHints(asset::Material edited) const;
   };
 
 // Reads and validates dir/world.json without opening any chunk. Throws

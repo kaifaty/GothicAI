@@ -156,6 +156,27 @@ Matrix4x4 swingOf(const Vec3& axis) {
   return rotation(k/s,s,Vec3::dotProduct(from,to));
   }
 
+// Follow descendants so finger, toe and twist bones need no naming convention.
+std::vector<bool> branches(const Skeleton& sk, std::initializer_list<BoneRole> roots) {
+  std::vector<bool> selected(sk.nodes.size(),false);
+  for(auto role:roots) {
+    const auto index=sk.findRole(role);
+    if(index<selected.size())
+      selected[index]=true;
+    }
+  for(size_t i=0;i<sk.nodes.size();++i) {
+    auto parent=sk.nodes[i].parent;
+    for(size_t n=0;parent<selected.size() && n<selected.size();++n) {
+      if(selected[parent]) {
+        selected[i]=true;
+        break;
+        }
+      parent=sk.nodes[parent].parent;
+      }
+    }
+  return selected;
+  }
+
 Vec3 angleOf(const Vec3& u) {
   const float s = std::hypot(u.x,u.z);
   if(s<1e-6f)
@@ -164,19 +185,6 @@ Vec3 angleOf(const Vec3& u) {
   return {u.x/s*l,0,u.z/s*l};
   }
 
-bool nameHas(std::string_view name, std::initializer_list<std::string_view> parts) {
-  for(auto p:parts)
-    if(name.find(p)!=std::string_view::npos)
-      return true;
-  return false;
-  }
-
-std::vector<bool> bonesNamed(const Skeleton& sk, std::initializer_list<std::string_view> parts) {
-  std::vector<bool> ret(sk.nodes.size(),false);
-  for(size_t i=0; i<sk.nodes.size(); ++i)
-    ret[i] = nameHas(sk.nodes[i].name,parts);
-  return ret;
-  }
 
 }
 
@@ -209,11 +217,15 @@ int Quiver::visibleArrows(size_t count) {
   }
 
 std::vector<bool> Quiver::legBones(const Skeleton& sk) {
-  return bonesNamed(sk,{"THIGH","CALF","FOOT","TOE"});
+  return branches(sk,{BoneRole::LeftThigh,BoneRole::RightThigh,BoneRole::LeftCalf,BoneRole::RightCalf,
+                      BoneRole::LeftFoot,BoneRole::RightFoot,BoneRole::LeftToe,BoneRole::RightToe});
   }
 
 std::vector<bool> Quiver::armBones(const Skeleton& sk) {
-  return bonesNamed(sk,{"CLAVICLE","UPPERARM","FOREARM","HAND","FINGER","HEAD","NECK","ZS_"});
+  return branches(sk,{BoneRole::LeftClavicle,BoneRole::RightClavicle,BoneRole::LeftUpperArm,BoneRole::RightUpperArm,
+                      BoneRole::LeftLowerArm,BoneRole::RightLowerArm,BoneRole::LeftHand,BoneRole::RightHand,
+                      BoneRole::Head,BoneRole::Neck,BoneRole::BowSocket,BoneRole::CrossbowSocket,
+                      BoneRole::SwordSocket,BoneRole::LongswordSocket,BoneRole::ShieldSocket});
   }
 
 namespace {
@@ -249,17 +261,17 @@ Quiver::Fit fitAt(const Skeleton& sk, const std::vector<Quiver::SkinPoint>& bind
   using Fit = Quiver::Fit;
   using Q   = Quiver;
   Fit f;
-  f.pelvis = sk.findNode("BIP01 PELVIS");
+  f.pelvis = sk.findRole(BoneRole::Pelvis);
   if(f.pelvis==size_t(-1) || bind.empty())
     return f;
 
   // the body's own axes in the bind pose: the right thigh to the right, the toes forward
   const Vec3 up = {0,1,0};
   Vec3 right = {1,0,0}, fwd = {0,0,1};
-  const size_t rt = sk.findNode("BIP01 R THIGH"), lt = sk.findNode("BIP01 L THIGH");
+  const size_t rt = sk.findRole(BoneRole::RightThigh), lt = sk.findRole(BoneRole::LeftThigh);
   if(rt!=size_t(-1) && lt!=size_t(-1) && translation(sk.tr[rt]).x<translation(sk.tr[lt]).x)
     right = {-1,0,0};
-  const size_t foot = sk.findNode("BIP01 R FOOT"), toe = sk.findNode("BIP01 R TOE0");
+  const size_t foot = sk.findRole(BoneRole::RightFoot), toe = sk.findRole(BoneRole::RightToe);
   if(foot!=size_t(-1) && toe!=size_t(-1) && translation(sk.tr[toe]).z<translation(sk.tr[foot]).z)
     fwd = {0,0,-1};
 
@@ -326,7 +338,7 @@ Quiver::Fit fitAt(const Skeleton& sk, const std::vector<Quiver::SkinPoint>& bind
   }
   f.fwd   = fwd;
   f.up    = Vec3::normalize(turned(inv,up));
-  f.spine = sk.findNode("BIP01 SPINE1");
+  f.spine = sk.findRole(BoneRole::Spine1);
   f.pelvisBind = inv;
   if(f.spine!=size_t(-1)) {
     f.spineBind = sk.tr[f.spine];
@@ -408,7 +420,7 @@ void Quiver::clear() {
 
 void Quiver::rebind(const Skeleton& sk) {
   if(fitted.valid)
-    fitted.pelvis = sk.findNode("BIP01 PELVIS");
+    fitted.pelvis = sk.findRole(BoneRole::Pelvis);
   }
 
 float Quiver::twistOf(const Matrix4x4& pelvis, const Matrix4x4& spine) const {
@@ -673,7 +685,7 @@ void Quiver::nearPoints(const Fit& f, const Skeleton& sk, const std::vector<Skin
   auto inv = sk.tr[f.pelvis]*f.local;
   inv.inverse();
   const auto arm  = armBones(sk);
-  const auto legs = legBones(sk);
+  const auto legs = branches(sk,{BoneRole::RightThigh,BoneRole::RightCalf,BoneRole::RightFoot,BoneRole::RightToe});
   std::vector<std::pair<float,size_t>> near, nearLeg;
   // the right leg whole (the foot kicks up behind to the bottom in a run): its side of the body
   for(size_t i=0; i<bind.size(); ++i) {
@@ -682,8 +694,7 @@ void Quiver::nearPoints(const Fit& f, const Skeleton& sk, const std::vector<Skin
     Vec3 q = bind[i].pos;
     inv.project(q);
     const float gap = std::hypot(q.x,q.z)-radiusAt(std::clamp(-q.y,0.f,Length));
-    const bool  isLeg = bind[i].bone<legs.size() && legs[bind[i].bone] &&
-                        sk.nodes[bind[i].bone].name.find(" R ")!=std::string::npos;
+    const bool  isLeg = bind[i].bone<legs.size() && legs[bind[i].bone];
     if(isLeg) {
       nearLeg.emplace_back(gap,i);
       continue;
@@ -761,7 +772,9 @@ void Quiver::abovePoints(const Fit& f, const Skeleton& sk, const std::vector<Ski
   constexpr size_t MaxAbove = 360;
   auto inv = sk.tr[f.pelvis]*f.local;
   inv.inverse();
-  const auto limbs = bonesNamed(sk,{"UPPERARM","FOREARM","HAND","FINGER","THIGH","CALF","FOOT","TOE","ZS_"});
+  const auto limbs = branches(sk,{BoneRole::LeftUpperArm,BoneRole::RightUpperArm,BoneRole::LeftHand,BoneRole::RightHand,
+                                BoneRole::LeftThigh,BoneRole::RightThigh,BoneRole::BowSocket,BoneRole::CrossbowSocket,
+                                BoneRole::SwordSocket,BoneRole::LongswordSocket,BoneRole::ShieldSocket});
   std::vector<std::pair<float,size_t>> list;
   for(size_t i=0; i<bind.size(); ++i) {
     if(bind[i].src==size_t(-1) || (bind[i].bone<limbs.size() && limbs[bind[i].bone]))

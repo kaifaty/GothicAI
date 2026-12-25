@@ -874,6 +874,7 @@ class DynamicWorld final {
     std::string_view validateSectorName(std::string_view name) const;
 
   private:
+    friend struct NpcBodyRayContract;
     friend struct WayHeightsContract;
     friend struct StaticCollisionProbe;
     friend class TerrainQueries;

@@ -44,7 +44,7 @@ class RealWorldAdapter final : public IWorldAdapter {
     std::optional<EntityPose> entityPos(EntityId entity) const override;
     std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const override;
     TimeOfDay                 timeOfDay() const override;
-    std::string               worldId() const override;
+    std::string_view          worldId() const override;
     int32_t                   levelOf(EntityId entity) const override;
     bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) override;
 
@@ -129,12 +129,10 @@ class RealWorldAdapter final : public IWorldAdapter {
 
     using DocumentHandler    = std::function<bool(const DocumentOpenSpec&)>;
     using PrintScreenHandler = std::function<bool(std::string_view, int32_t, int32_t, std::string_view, int32_t)>;
-    using ChapterHandler     = std::function<void(int32_t, const ChapterDef*)>;
     using TriggerHandler     = std::function<bool(std::string_view)>;
     using ReloadDataHandler  = std::function<bool(std::string&)>;
     void             setDocumentHandler(DocumentHandler handler) { docHandler = std::move(handler); }
     void             setPrintScreenHandler(PrintScreenHandler handler) { screenHandler = std::move(handler); }
-    void             setChapterHandler(ChapterHandler handler) { chapterHandler = std::move(handler); }
     void             setTriggerHandler(TriggerHandler handler) { triggerHandler = std::move(handler); }
     void             setReloadDataHandler(ReloadDataHandler handler) { reloadDataHandler = std::move(handler); }
     bool             reloadModData(std::string& report) override;
@@ -144,7 +142,6 @@ class RealWorldAdapter final : public IWorldAdapter {
     IScriptSymbolBridge*          symBridge = nullptr;
     DocumentHandler               docHandler;
     PrintScreenHandler            screenHandler;
-    ChapterHandler                chapterHandler;
     TriggerHandler                triggerHandler;
     ReloadDataHandler             reloadDataHandler;
     std::unordered_set<uint64_t>  transformedEntities;
@@ -240,7 +237,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::optional<EntityPose> entityPos(EntityId entity) const override;
     std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const override;
     TimeOfDay                 timeOfDay() const override { return currentTime; }
-    std::string               worldId() const override { return currentWorldId; }
+    std::string_view          worldId() const override { return currentWorldId; }
     int32_t                   levelOf(EntityId entity) const override;
     bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) override;
 

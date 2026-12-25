@@ -338,7 +338,18 @@ class ModGameRules final : public GameRules {
     std::unordered_map<size_t, std::string>     idToSymbol;
     std::unordered_map<const NpcRecord*, Npc*>  npcOwners;
     std::unordered_map<std::string, Npc*>       namedNpcs;
-    std::unordered_map<size_t, AiState>         stockCombatStates;
+    struct StockDispatchTarget final {
+      enum class Kind : uint8_t {
+        None = 0,
+        Combat,
+        Perception,
+        };
+      Kind     kind      = Kind::None;
+      uint16_t slotIndex = 0;
+      };
+
+    std::unordered_map<size_t, AiState>             stockCombatStates;
+    std::unordered_map<size_t, StockDispatchTarget> stockDispatchCache;
     std::unordered_map<std::string, std::string> patchedUiStringKeys;
     std::unordered_map<std::string, std::string> patchedOuStringKeys;
     std::unordered_set<std::string>             removedStringKeys;

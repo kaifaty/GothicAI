@@ -4,6 +4,7 @@
 
 #include "graphics/clothgpu.h"
 #include "graphics/clothgpu_armor.h"
+#include "import/armorprofile.h"
 
 namespace {
 
@@ -156,44 +157,44 @@ void testPresetsAndSwitches() {
   }
 
 void testArmorCapeMatchingAndYawBasis() {
-  ClothGpuCfg::ClothDesc d;
+  BaseGothicEffects::Cape d;
   // Cloaked faction armors match expected presets & distinct colors
-  check(ClothGpuCfg::matchArmorCape("Armor_Pal_H.asc", d) && d.preset == ClothGpuCfg::Preset::HeroCape && d.colorMain.x > 0.35f,
+  check(BaseGothicEffects::matchArmorCape("Armor_Pal_H.asc", d) && d.preset == BaseGothicEffects::Preset::HeroCape && d.colorMain.x > 0.35f,
         "Paladin heavy armor -> crimson HeroCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_PAL_M", d) && d.preset == ClothGpuCfg::Preset::HeroCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_PAL_M", d) && d.preset == BaseGothicEffects::Preset::HeroCape,
         "Paladin knight symbol -> HeroCape");
-  check(ClothGpuCfg::matchArmorCape("Armor_Kdf_H.asc", d) && d.preset == ClothGpuCfg::Preset::SilkCape && d.colorMain.x > 0.45f,
+  check(BaseGothicEffects::matchArmorCape("Armor_Kdf_H.asc", d) && d.preset == BaseGothicEffects::Preset::SilkCape && d.colorMain.x > 0.45f,
         "Fire Mage robe -> scarlet SilkCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_KDW_L", d) && d.preset == ClothGpuCfg::Preset::SilkCape && d.colorMain.z > 0.35f,
+  check(BaseGothicEffects::matchArmorCape("ITAR_KDW_L", d) && d.preset == BaseGothicEffects::Preset::SilkCape && d.colorMain.z > 0.35f,
         "Water Mage robe -> sapphire SilkCape");
-  check(ClothGpuCfg::matchArmorCape("Armor_Xardas.asc", d) && d.preset == ClothGpuCfg::Preset::HeavyCape && d.colorMain.x < 0.15f,
+  check(BaseGothicEffects::matchArmorCape("Armor_Xardas.asc", d) && d.preset == BaseGothicEffects::Preset::HeavyCape && d.colorMain.x < 0.15f,
         "Xardas robe -> obsidian HeavyCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_DEMENTOR", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_DEMENTOR", d) && d.preset == BaseGothicEffects::Preset::HeavyCape,
         "Seeker robe -> HeavyCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_MIL_M", d) && d.preset == ClothGpuCfg::Preset::HeroCape && d.height < 100.f,
+  check(BaseGothicEffects::matchArmorCape("ITAR_MIL_M", d) && d.preset == BaseGothicEffects::Preset::HeroCape && d.height < 100.f,
         "Militia heavy -> half-cape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_DJG_H", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_DJG_H", d) && d.preset == BaseGothicEffects::Preset::HeavyCape,
         "Dragon Hunter -> HeavyCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_RANGER_ADDON", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_RANGER_ADDON", d) && d.preset == BaseGothicEffects::Preset::HeavyCape,
         "Ring of Water Ranger -> HeavyCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_GOVERNOR", d) && d.preset == ClothGpuCfg::Preset::SilkCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_GOVERNOR", d) && d.preset == BaseGothicEffects::Preset::SilkCape,
         "Governor -> noble SilkCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_VLK_H", d) && d.preset == ClothGpuCfg::Preset::SilkCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_VLK_H", d) && d.preset == BaseGothicEffects::Preset::SilkCape,
         "Rich townsman -> noble SilkCape");
-  check(ClothGpuCfg::matchArmorCape("ITAR_SLD_H", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+  check(BaseGothicEffects::matchArmorCape("ITAR_SLD_H", d) && d.preset == BaseGothicEffects::Preset::HeavyCape,
         "Heavy mercenary -> HeavyCape");
 
   // Commoners, novices, bandits, light militia, women's dresses must NOT get capes
-  check(!ClothGpuCfg::matchArmorCape("", d), "empty armor rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_BAU_L", d), "farmer rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_VLK_L", d), "poor citizen rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_VLK_M", d), "mid citizen rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_VLKBABE_H", d), "women's dress rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_NOV_L", d), "novice rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_BDT_M", d), "bandit rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_MIL_L", d), "light militia rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_SLD_L", d), "light mercenary rejected");
-  check(!ClothGpuCfg::matchArmorCape("ITAR_LEATHER_L", d), "leather armor rejected");
+  check(!BaseGothicEffects::matchArmorCape("", d), "empty armor rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_BAU_L", d), "farmer rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_VLK_L", d), "poor citizen rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_VLK_M", d), "mid citizen rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_VLKBABE_H", d), "women's dress rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_NOV_L", d), "novice rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_BDT_M", d), "bandit rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_MIL_L", d), "light militia rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_SLD_L", d), "light mercenary rejected");
+  check(!BaseGothicEffects::matchArmorCape("ITAR_LEATHER_L", d), "leather armor rejected");
 
   // Yaw basis orthogonality & alignment with Npc::mkPositionMatrix (fwd = (cos, 0, sin))
   for(float deg : {0.f, 45.f, 90.f, 180.f, 270.f}) {

@@ -690,7 +690,7 @@ asset::WorldMesh ChunkMeshSource::readStitched(const std::filesystem::path& dir,
     const auto key = materialJson(rm.material,0);
     auto [it,inserted] = added.emplace(key,uint32_t(out.materials.size()));
     if(inserted)
-      out.materials.push_back(rm.material);
+      out.materials.push_back(manifest.withLandscapeHints(rm.material));
     matMap[i] = it->second;
     }
   if(source!=nullptr) {

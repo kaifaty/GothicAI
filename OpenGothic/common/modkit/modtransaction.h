@@ -33,6 +33,8 @@ struct ModEvent final {
 class IScriptSymbolBridge {
   public:
     virtual ~IScriptSymbolBridge() = default;
+    virtual bool isChapterGlobal(std::string_view) const { return false; }
+    virtual bool isProgramDialog(std::string_view) const { return false; }
     virtual std::optional<int32_t>     getInt(std::string_view symbol) const = 0;
     virtual bool                       setInt(std::string_view symbol, int32_t value) = 0;
     virtual std::optional<std::string> getText(std::string_view symbol) const = 0;
@@ -82,7 +84,8 @@ class IWorldAdapter {
       (void)center; (void)radiusCm; return {};
       }
     virtual TimeOfDay                 timeOfDay() const { return TimeOfDay{}; }
-    virtual std::string               worldId() const { return {}; }
+    // The view lives as long as the world keeps its name.
+    virtual std::string_view          worldId() const { return {}; }
     virtual int32_t                   levelOf(EntityId entity) const { (void)entity; return 1; }
     virtual bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
       (void)entity; (void)newLevel; (void)lpDelta; (void)hpDelta; return false;

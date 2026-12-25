@@ -129,7 +129,7 @@ LandscapeSeamField::RawChunk LandscapeSeamField::extractRaw(const PackedMesh& pa
     const auto& sub = packed.subMeshes[s];
     if(sub.iboLength==0u)
       continue;
-    const auto cls = LandscapeBlend::classify(sub.material.texture, sub.material.group);
+    const auto cls = sub.material.landscapeClass;
     if(cls==LandscapeBlend::Class::None)
       continue;
     subCls[s] = cls;

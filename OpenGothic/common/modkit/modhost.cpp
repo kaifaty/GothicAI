@@ -774,8 +774,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     auto* savedMod   = host->currentMod;
     host->watchdog.disarm(s);
     TxPlan::StoryHooks storyHooks;
-    storyHooks.advanceChapter = [host, savedWorld](int32_t nextCh) {
-      return host->advanceStoryChapter(*savedWorld, nextCh);
+    storyHooks.advanceChapter = [host, savedWorld, &queuedEvents](int32_t nextCh) {
+      return host->advanceStoryChapter(*savedWorld, nextCh, &queuedEvents);
       };
     const bool ok = plan.commit(*savedWorld, *host->activeRegistry, host->state,
                                 queuedEvents, givenUids, txErr, storyHooks);
@@ -1712,12 +1712,12 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
     }
 
   struct MigrateCtx final {
-    uint32_t                                    savedSchema    = 0;
-    uint32_t                                    targetSchema   = 0;
-    const std::map<std::string, ItemPropValue>* input          = nullptr;
-    bool                                        missingMigrate = false;
-    bool                                        hasMigrated    = false;
-    std::map<std::string, ItemPropValue>        migrated;
+    uint32_t                                                 savedSchema    = 0;
+    uint32_t                                                 targetSchema   = 0;
+    const std::map<std::string, ItemPropValue, std::less<>>* input          = nullptr;
+    bool                                                     missingMigrate = false;
+    bool                                                     hasMigrated    = false;
+    std::map<std::string, ItemPropValue, std::less<>>        migrated;
     };
   auto& bucket = state.mutableBucket(mod.manifest.id);
   MigrateCtx ctx{savedSchema, targetSchema, &bucket.values, false, false, {}};

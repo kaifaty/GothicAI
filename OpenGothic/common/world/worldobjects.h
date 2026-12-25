@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <vector>
 #include <memory>
 #include <map>
@@ -48,6 +49,7 @@ class CsCamera;
 class CollisionZone;
 struct PhysicsNoise;
 struct WorldNpcIdContract;
+struct WorldNpcCellsContract;
 struct WorldMobsiIdContract;
 struct WorldMobStateContract;
 struct WorldItemRemovedContract;
@@ -106,6 +108,10 @@ class WorldObjects final {
       Tempest::Matrix4x4 origin;
       Item* item = nullptr;
       DynamicWorld::PlacedItemCensusEntry validation;
+      // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
+      int64_t  cellKey     = 0;
+      uint32_t cellSlot    = uint32_t(-1);
+      uint32_t dynamicSlot = uint32_t(-1);
       };
     void           finalizePlacedItems();
     // Creates the temporary census bodies only when the live census runs
@@ -156,7 +162,7 @@ class WorldObjects final {
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
     void           onItemPhysicsDisabled(Item& item);
-    void           invalidatePlacedItemCells() { placedItemCellsDirty = true; }
+    void           onPlacedItemMoved(Item& item);
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
     uint64_t       itemsVersion() const { return items.version(); }
@@ -389,15 +395,261 @@ class WorldObjects final {
       size_t        deferred = 0;
       size_t        deferredListIdx = size_t(-1);
       uint64_t      viewRevision = 0;
+      int32_t       cx = 0;
+      int32_t       cz = 0;
+      uint32_t      activeIdx = uint32_t(-1);
       bool          dirtyBounds = true;
       bool          couldSee = false;
       std::optional<std::array<NpcSimTier,2>> tiers;
+
+      void resetForReuse(int32_t x, int32_t z) noexcept {
+        actors.clear();
+        lo = {};
+        hi = {};
+        deferred = 0;
+        deferredListIdx = size_t(-1);
+        viewRevision = 0;
+        cx = x;
+        cz = z;
+        activeIdx = uint32_t(-1);
+        dirtyBounds = true;
+        couldSee = false;
+        tiers.reset();
+        }
       };
-    std::map<NpcCellKey,NpcCell> npcCells;
-    std::vector<NpcCell*> deferredNpcCells;
-    std::unordered_set<Npc*> societyPoseDebts;
+
+    struct NpcCellMap final {
+      static constexpr uint32_t Empty      = uint32_t(-1);
+      static constexpr size_t   InitialCap = 16;
+
+      struct Slot final {
+        uint64_t key     = 0;
+        uint32_t poolIdx = Empty;
+        uint32_t pad     = 0;
+        };
+
+      std::vector<Slot>     slots;
+      std::vector<NpcCell>  pool;
+      std::vector<uint32_t> freeList;
+      std::vector<uint32_t> activeCells;
+      size_t                count = 0;
+
+      static constexpr uint64_t packKey(int32_t cx, int32_t cz) noexcept {
+        return (uint64_t(uint32_t(cx)) << 32) | uint64_t(uint32_t(cz));
+        }
+
+      static uint64_t hashKey(uint64_t x) noexcept {
+        x ^= x >> 30;
+        x *= 0xbf58476d1ce4e5b9ull;
+        x ^= x >> 27;
+        x *= 0x94d049bb133111ebull;
+        x ^= x >> 31;
+        return x;
+        }
+
+      size_t         size() const noexcept { return count; }
+      bool           empty() const noexcept { return count == 0; }
+      NpcCell&       at(uint32_t poolIdx) noexcept { return pool[poolIdx]; }
+      const NpcCell& at(uint32_t poolIdx) const noexcept { return pool[poolIdx]; }
+      const std::vector<uint32_t>& active() const noexcept { return activeCells; }
+
+      void clear() {
+        for(auto& s : slots)
+          s.poolIdx = Empty;
+        for(uint32_t idx : activeCells) {
+          pool[idx].resetForReuse(0, 0);
+          freeList.push_back(idx);
+          }
+        activeCells.clear();
+        count = 0;
+        }
+
+      uint32_t findIndex(int32_t cx, int32_t cz) const noexcept {
+        if(count == 0 || slots.empty())
+          return Empty;
+        const uint64_t key  = packKey(cx, cz);
+        const size_t   mask = slots.size() - 1u;
+        size_t         pos  = size_t(hashKey(key)) & mask;
+        for(;;) {
+          const auto& s = slots[pos];
+          if(s.poolIdx == Empty)
+            return Empty;
+          if(s.key == key)
+            return s.poolIdx;
+          pos = (pos + 1u) & mask;
+          }
+        }
+
+      NpcCell* find(int32_t cx, int32_t cz) noexcept {
+        const uint32_t idx = findIndex(cx, cz);
+        return idx == Empty ? nullptr : &pool[idx];
+        }
+
+      const NpcCell* find(int32_t cx, int32_t cz) const noexcept {
+        const uint32_t idx = findIndex(cx, cz);
+        return idx == Empty ? nullptr : &pool[idx];
+        }
+
+      uint32_t getOrCreate(int32_t cx, int32_t cz) {
+        const uint64_t key = packKey(cx, cz);
+        if(!slots.empty()) {
+          const size_t mask = slots.size() - 1u;
+          size_t       pos  = size_t(hashKey(key)) & mask;
+          for(;;) {
+            const auto& s = slots[pos];
+            if(s.poolIdx == Empty) {
+              if((count + 1u) * 10u <= slots.size() * 7u)
+                return insertAt(pos, key, cx, cz);
+              break;
+              }
+            if(s.key == key)
+              return s.poolIdx;
+            pos = (pos + 1u) & mask;
+            }
+          }
+        rehash(slots.empty() ? InitialCap : slots.size() * 2u);
+        const size_t mask = slots.size() - 1u;
+        size_t       pos  = size_t(hashKey(key)) & mask;
+        while(slots[pos].poolIdx != Empty)
+          pos = (pos + 1u) & mask;
+        return insertAt(pos, key, cx, cz);
+        }
+
+      bool erase(int32_t cx, int32_t cz) {
+        if(count == 0 || slots.empty())
+          return false;
+        const uint64_t key  = packKey(cx, cz);
+        const size_t   mask = slots.size() - 1u;
+        size_t         pos  = size_t(hashKey(key)) & mask;
+        for(;;) {
+          if(slots[pos].poolIdx == Empty)
+            return false;
+          if(slots[pos].key == key)
+            break;
+          pos = (pos + 1u) & mask;
+          }
+        const uint32_t poolIdx = slots[pos].poolIdx;
+
+        // Backward-shift deletion keeps probe chains compact with zero tombstones.
+        size_t hole = pos;
+        size_t cur  = (hole + 1u) & mask;
+        while(slots[cur].poolIdx != Empty) {
+          const size_t home = size_t(hashKey(slots[cur].key)) & mask;
+          if(((hole - home) & mask) < ((cur - home) & mask)) {
+            slots[hole] = slots[cur];
+            hole = cur;
+            }
+          cur = (cur + 1u) & mask;
+          }
+        slots[hole].poolIdx = Empty;
+        --count;
+
+        auto& cell = pool[poolIdx];
+        assert(cell.actors.empty() && cell.deferred == 0 && cell.deferredListIdx == size_t(-1));
+        const uint32_t aidx = cell.activeIdx;
+        if(aidx != uint32_t(-1)) {
+          const uint32_t movedPoolIdx = activeCells.back();
+          activeCells[aidx] = movedPoolIdx;
+          pool[movedPoolIdx].activeIdx = aidx;
+          activeCells.pop_back();
+          }
+        cell.resetForReuse(0, 0);
+        freeList.push_back(poolIdx);
+        return true;
+        }
+
+      private:
+      uint32_t insertAt(size_t pos, uint64_t key, int32_t cx, int32_t cz) {
+        uint32_t idx = Empty;
+        if(!freeList.empty()) {
+          idx = freeList.back();
+          freeList.pop_back();
+          pool[idx].resetForReuse(cx, cz);
+          } else {
+          idx = uint32_t(pool.size());
+          pool.emplace_back();
+          pool[idx].cx = cx;
+          pool[idx].cz = cz;
+          if(freeList.capacity() < pool.size())
+            freeList.reserve(pool.capacity());
+          }
+        pool[idx].activeIdx = uint32_t(activeCells.size());
+        activeCells.push_back(idx);
+        slots[pos].key     = key;
+        slots[pos].poolIdx = idx;
+        ++count;
+        return idx;
+        }
+
+      void rehash(size_t newCap) {
+        std::vector<Slot> next(newCap);
+        const size_t mask = newCap - 1u;
+        for(const auto& s : slots) {
+          if(s.poolIdx == Empty)
+            continue;
+          size_t pos = size_t(hashKey(s.key)) & mask;
+          while(next[pos].poolIdx != Empty)
+            pos = (pos + 1u) & mask;
+          next[pos] = s;
+          }
+        slots.swap(next);
+        }
+      };
+
+    struct DenseNpcSet final {
+      std::vector<Npc*> items;
+
+      bool   empty() const noexcept { return items.empty(); }
+      size_t size()  const noexcept { return items.size(); }
+      auto   begin() const noexcept { return items.begin(); }
+      auto   end()   const noexcept { return items.end(); }
+      const std::vector<Npc*>& vector() const noexcept { return items; }
+
+      template<class SlotFn>
+      bool insert(Npc& npc, SlotFn&& slotOf) {
+        uint32_t& slot = slotOf(npc);
+        if(slot != uint32_t(-1))
+          return false;
+        const uint32_t idx = uint32_t(items.size());
+        items.push_back(&npc);
+        slot = idx;
+        return true;
+        }
+
+      template<class SlotFn>
+      bool erase(Npc& npc, SlotFn&& slotOf) noexcept {
+        uint32_t& slot = slotOf(npc);
+        const uint32_t idx = slot;
+        if(idx == uint32_t(-1))
+          return false;
+        if(idx < items.size() && items[idx] == &npc) {
+          const size_t last = items.size() - 1u;
+          if(idx != last) {
+            Npc* moved = items[last];
+            items[idx] = moved;
+            slotOf(*moved) = idx;
+            }
+          items.pop_back();
+          }
+        slot = uint32_t(-1);
+        return true;
+        }
+
+      template<class SlotFn>
+      void clear(SlotFn&& slotOf) noexcept {
+        for(Npc* npc : items)
+          slotOf(*npc) = uint32_t(-1);
+        items.clear();
+        }
+      };
+
+    NpcCellMap npcCells;
+    std::vector<uint32_t> deferredNpcCells;
+    DenseNpcSet societyPoseDebts;
     std::mutex npcCellChangeLock;
     std::vector<Npc*> npcCellChanges, latePoses, cachedLatePoses;
+    std::vector<Npc*> detectNpcHitsScratch;
+    bool detectNpcHitsInUse = false;
     bool latePosesDirty = true;
     bool cachedLatePosesPersistent = false;
     bool inAnimPass = false;
@@ -408,6 +660,17 @@ class WorldObjects final {
     const Npc* bodyCheckHero = nullptr;
     Tempest::Vec3 bodyCheckHeroPos = {};
     bool bodyCheckDirty = true;
+    std::optional<AnimationLod::View> simTierBodyView;
+    const Npc* simTierBodyHero = nullptr;
+    Tempest::Vec3 simTierBodyHeroPos = {};
+    const ChunkResidency* simTierBodyResidency = nullptr;
+    uint64_t simTierBodyTick = 0;
+    gtime simTierBodyWorldTime = {};
+    NpcSimTiers::Mode simTierBodyMode = NpcSimTiers::Mode::Auto;
+    bool simTierBodyAnimLodEnabled = false;
+    bool simTierBodyHasSimplified = false;
+    bool simTierBodyHasTimedWait = false;
+    bool simTierBodyValid = false;
     uint64_t npcCellChangeSeq = 0;
     uint64_t lastAnimPassCellSeq = 0;
     uint64_t latePoseViewRevision = 0;
@@ -421,7 +684,7 @@ class WorldObjects final {
     std::optional<Tempest::Vec3> npcPhysicsFocus;
     std::optional<Tempest::Vec3> npcPolicyPosition;
     std::vector<Npc*> npcTierChanges, npcPolicyChanges;
-    std::unordered_set<Npc*> npcNearMembers, npcCombat, npcBodyCandidates;
+    DenseNpcSet npcNearMembers, npcCombat, npcBodyCandidates;
     std::vector<Npc*> npcSpatialOrder, npcBodyCandidatesOrder, animLodPinned;
     bool npcBodyCandidatesDirty = true;
     static bool npcSimulationFixtureActive();
@@ -430,8 +693,9 @@ class WorldObjects final {
     void noteNpcPolicyChange(Npc& npc);
     void clearNpcTierChanges();
     void clearNpcPolicyChanges();
-    void syncDeferredCell(NpcCell& cell);
-    void orderNpcCandidates(const std::unordered_set<Npc*>& candidates);
+    void clearNpcTrackingSets();
+    void removeNpcFromTrackingSets(Npc& npc);
+    void syncDeferredCell(uint32_t poolIdx);
     void orderNpcCandidates(const std::vector<Npc*>& candidates);
     void updateSocietyDispatch(Npc& npc);
     void refreshSocietyPoseDispatch();
@@ -533,6 +797,7 @@ class WorldObjects final {
     friend struct WorldDataContract;
     friend struct NpcDefinitionContract;
     friend struct WorldDeferredAnimContract;
+    friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
     friend struct WorldMobsiIdContract;
     friend struct WorldMobStateContract;
@@ -625,6 +890,11 @@ class WorldObjects final {
     std::vector<std::pair<uint32_t,Item*>> placedWakeScratch;
     bool                               placedItemCellsDirty = true;
     void                               rebuildPlacedItemCells();
+    PlacedItem*                        placedSource(const Item& item);
+    void                               insertPlacedCell(PlacedItem& source);
+    void                               erasePlacedCell(PlacedItem& source);
+    void                               erasePlacedDynamic(PlacedItem& source);
+    void                               unlinkPlacedItem(Item& item);
     double                            placedValidationMs = 0;
     PlacedCensusLoad                  placedCensus;
     size_t                            placedCreatedThisFrame = 0;
@@ -796,6 +1066,7 @@ class WorldObjects final {
     static bool                       keepsFullSimulation(const Npc& npc);
     static bool                       keepsNearPolicy(const Npc& npc);
     void                              updateSimTiers(bool beforeTick);
+    void                              updateSimTiers(bool beforeTick, bool physics);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
     struct MovePrefetchStorage;
     struct MovePrefetchDeleter { void operator()(MovePrefetchStorage*) const; };

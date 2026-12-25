@@ -36,6 +36,18 @@ class ModStateStore;
 struct DialogDef;
 struct TradeDef;
 
+struct CostBinding {
+  struct Training { size_t index; std::string attribute; };
+  std::string function, actor, argument, skill, result;
+  std::unordered_map<int32_t, Training> training;
+  };
+struct StoryBindings {
+  std::string chapterGlobal, chapterTransition;
+  CostBinding attributeCost, talentCost;
+  std::unordered_map<std::string, uint32_t> dialogSources;
+  std::unordered_map<uint32_t, std::string> dialogIds;
+  };
+
 struct AmbientDialogSelector final {
   int32_t               guild  = 0;
   uint32_t              types  = 0;
@@ -57,7 +69,9 @@ class RpgStoryProgramRunner final {
     RpgStoryProgramRunner(const RpgStoryProgramRunner&)            = delete;
     RpgStoryProgramRunner& operator=(const RpgStoryProgramRunner&) = delete;
 
-    // Load `story-programs.json`, `dialog-infos.json`, and ambient bindings from a v3 base directory.
+    const StoryBindings& bindings() const noexcept { return links; }
+    bool isChapterGlobal(std::string_view name) const;
+
     bool initFromBase(const std::filesystem::path& baseDir,
                       const NativeBaseCatalog::Selection& nativeCatalog,
                       std::string* errorOut = nullptr);
@@ -66,7 +80,8 @@ class RpgStoryProgramRunner final {
     void initFromCatalog(StockStoryPrograms::Catalog programCatalog,
                          NativeBaseCatalog::Selection nativeCatalog = {},
                          std::vector<std::shared_ptr<DialogInstance>> dialogs = {},
-                         std::vector<AmbientDialogSelector> ambient = {});
+                         std::vector<AmbientDialogSelector> ambient = {},
+                         StoryBindings bindings = {});
 
     bool isLoaded() const noexcept { return loaded; }
 
@@ -102,7 +117,8 @@ class RpgStoryProgramRunner final {
     std::pair<Npc*, Npc*>          storyActors();
     std::optional<int32_t>         globalInt(std::string_view name) const;
     bool                           setGlobalInt(std::string_view name, int32_t value);
-    // Stock scripts write KAPITEL before INTRODUCECHAPTER asks mods for permission.
+    // The bound global may be written before the banner requests permission.
+    void                           commitChapter(int32_t value);
     int32_t                        chapterBeforeIntroduction(int32_t current, int32_t stored) const;
     void                           finishChapterChange() { pendingChapter.reset(); }
     std::optional<int32_t>         intConstant(std::string_view name) const;
@@ -195,6 +211,8 @@ class RpgStoryProgramRunner final {
       };
 
     void registerBuiltinExternals();
+    StoryBindings links;
+    std::string dialogId(uint32_t source) const;
     void mirrorChapter(ModStateStore& store, int32_t value);
     struct ChapterChange {
       int32_t from;
