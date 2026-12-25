@@ -181,6 +181,8 @@ class FootIk final {
     float swingOffset(const LegState& c, float floorY, float lowAnkle, float body) const;
     void  solve(Tempest::Matrix4x4* tr, size_t legIdx, const Tempest::Vec3& target,
                 const Tempest::Vec3& normal, float outward, float toeOff) const;
+    void  applyImpl(Tempest::Matrix4x4* tr, size_t numBones, float floorY,
+                    const Tempest::Vec3& bodyOffset, class AimWalk* walk, bool allowDebug);
 
     const Skeleton*            skeleton = nullptr;
     std::shared_ptr<const Rig> rig;

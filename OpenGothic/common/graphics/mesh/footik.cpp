@@ -454,7 +454,7 @@ void FootIk::applyBodyOffsetOnly(const Skeleton* sk, Matrix4x4* tr, size_t numBo
   FootIk def;
   def.skeleton = sk;
   def.rig      = std::move(r);
-  def.apply(tr,numBones,floorY,bodyOffset,walk);
+  def.applyImpl(tr,numBones,floorY,bodyOffset,walk,false);
   }
 
 void FootIk::setSkeleton(const Skeleton* sk) {
@@ -868,9 +868,14 @@ void FootIk::capture(const Matrix4x4* tr, size_t numBones) {
   }
 
 void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
+  applyImpl(tr,numBones,floor,bodyOffset,walk,true);
+  }
+
+void FootIk::applyImpl(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk, bool allowDebug) {
   if(!rig)
     return;
-  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !probing && logLevel<2) {
+  const bool dbg = allowDebug && (logLevel>=2 || probing);
+  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !dbg) {
     if(logLevel<=0)
       debug.reset();
     return;
@@ -884,7 +889,6 @@ void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& body
       return;
     }
   capture(tr, numBones);
-  const bool dbg = logLevel>=2 || probing;
   if(dbg) {
     auto& d = debug.ensure();
     for(size_t i=0; i<numLegs; ++i) {

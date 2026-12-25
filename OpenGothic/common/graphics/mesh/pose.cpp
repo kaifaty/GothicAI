@@ -2701,9 +2701,8 @@ void Pose::flinchHit(const Flinch::Hit& hit, const Tempest::Vec3& forward) {
 
 void Pose::flinchBump(const Flinch::Bump& hit, const Tempest::Vec3& forward) {
   if(!reactionIk) {
-    const Vec3  n = IkMath::normalize(Vec3(hit.normal.x,0,hit.normal.z));
-    const float s = std::clamp(hit.strength,0.f,1.f);
-    if(hit.kind>=Flinch::Bump::KindCount || !(IkMath::length(n)>=0.5f) || !(s>0.f) || !isFlinchValid())
+    const Vec3 n = IkMath::normalize(Vec3(hit.normal.x,0,hit.normal.z));
+    if(hit.kind>=Flinch::Bump::KindCount || !(IkMath::length(n)>=0.5f) || !(hit.strength>0.f) || !isFlinchValid())
       return;
     }
   ensureReactionIk().flinch.bump(hit,forward);

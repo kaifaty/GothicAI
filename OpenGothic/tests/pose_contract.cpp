@@ -625,9 +625,10 @@ void testLazyProceduralIkContract() {
       require(!p.updateFootIk(fOff) && !p.updateFootIk(fNoG) && !p.updateFootIk(fHard),
               "dormant updateFootIk calls must return false");
 
-      Lean::Input lOff{}; lOff.active = false; lOff.grounded = false; lOff.forward = {0.f, 0.f, 1.f}; lOff.dt = 16;
-      Lean::Input lZeroFwd{}; lZeroFwd.active = true; lZeroFwd.grounded = true; lZeroFwd.dt = 16;
-      require(!p.updateLean(lOff) && !p.updateLean(lZeroFwd),
+      Lean::Input lOff{};     lOff.active = false;    lOff.grounded = false; lOff.forward = {0.f, 0.f, 1.f}; lOff.dt = 16;
+      Lean::Input lZeroFwd{}; lZeroFwd.active = true; lZeroFwd.grounded = true; lZeroFwd.forward = {0.f, 0.f, 0.f}; lZeroFwd.dt = 16;
+      Lean::Input lZeroDt{};  lZeroDt.active = true;  lZeroDt.grounded = true;  lZeroDt.forward = {0.f, 0.f, 1.f};  lZeroDt.dt = 0;
+      require(!p.updateLean(lOff) && !p.updateLean(lZeroFwd) && !p.updateLean(lZeroDt),
               "dormant updateLean calls must return false");
 
       Gaze::Input gOff{}; gOff.active = false; gOff.steady = false; gOff.dt = 16;
@@ -649,9 +650,11 @@ void testLazyProceduralIkContract() {
       p.setSkeleton(&humB);
       p.setSkeleton(&humA);
     }
-    if(kCanCountAllocs)
-      require(allocs == 0 && bytes == 0,
-              "dormant Pose IK queries/probes/no-op updates/mkSkeleton/rebind/idle-copy must perform 0 heap allocs");
+    if(kCanCountAllocs && (allocs != 0 || bytes != 0)) {
+      std::fprintf(stderr, "FAIL: dormant Pose IK sequence allocated %llu times (%llu B)\n",
+                   static_cast<unsigned long long>(allocs), static_cast<unsigned long long>(bytes));
+      std::exit(EXIT_FAILURE);
+      }
     require(!p.hasGroundIkAllocated() && !p.hasReactionIkAllocated() &&
             !p2.hasGroundIkAllocated() && !p2.hasReactionIkAllocated(),
             "dormant sequence must leave GroundIkState and ReactionIkState unallocated");
@@ -714,9 +717,11 @@ void testLazyProceduralIkContract() {
       require(pMoveDst.hasGroundIkAllocated() && !pGroundDst.hasGroundIkAllocated() && !pMoved.hasGroundIkAllocated(),
               "move must transfer GroundIkState without allocating");
     }
-    if(kCanCountAllocs)
-      require(steadyAllocs == 0 && steadyBytes == 0,
-              "steady-state active IK updates, active=active copy assign, and moves must perform 0 heap allocs");
+    if(kCanCountAllocs && (steadyAllocs != 0 || steadyBytes != 0)) {
+      std::fprintf(stderr, "FAIL: steady-state active IK/copy/move allocated %llu times (%llu B)\n",
+                   static_cast<unsigned long long>(steadyAllocs), static_cast<unsigned long long>(steadyBytes));
+      std::exit(EXIT_FAILURE);
+      }
 
     // Assigning idle Pose resets destination boxes; rebinding to incompatible/nullptr resets boxes.
     Pose pIdle;
