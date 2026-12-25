@@ -45,6 +45,11 @@ uint fieldDirectory(uint id) {
   return base + shootWords[dir + ((id >> 12u) & 8191u)];
   }
 
+// ShootData::isClosed: the back of a triangle never shows. ClusterShoots::add puts it where the file has its magic.
+bool isClosedShoot(uint id) {
+  return shootWords[shootBase(id)]==1u;
+  }
+
 const uint SHOOT_THINNED = 8u;
 
 bool densityVersion(uint version) {

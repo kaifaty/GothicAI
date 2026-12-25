@@ -40,7 +40,9 @@ uint32_t ClusterShoots::add(std::vector<uint32_t>&& words) {
   if(it==slots.end())
     throw std::runtime_error("Too many shoot assets for the GPU ID");
   const auto index = uint32_t(it-slots.begin());
-  Log::i("[shoots] slot=", index, " placements=", words[4], " groups=", words[6],
+  // The GPU does not need the magic. isClosedShoot() of shoot_data.glsl reads this instead.
+  words[0] = ShootData::isClosed(words) ? 1u : 0u;
+  Log::i("[shoots] slot=", index, " placements=", words[4], " groups=", words[6], " closed=", words[0],
          " bytes=", uint64_t(words.size()*sizeof(uint32_t)));
   *it = std::move(words);
   dirty = true;

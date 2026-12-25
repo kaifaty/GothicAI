@@ -28,6 +28,39 @@ Vertex shootPullVertex(uint id, uint vertex, out uint packedSkin) {
   v.color  = (color & 0x00FFFFFFu) | (openness << 24u);
   return v;
   }
+
+// What every vertex of one group shares, for passes that decode several of them.
+struct ShootFrame {
+  mat3 basis;
+  mat3 cotangent;
+  vec3 origin;
+  uint vertices;
+  uint skin;
+  uint openness;
+  };
+
+ShootFrame shootFrame(uint id) {
+  const uint placement = shootPlacement(id);
+  ShootFrame f;
+  f.basis     = shootBasis(placement);
+  f.cotangent = transpose(inverse(f.basis));
+  f.origin    = shootOrigin(placement);
+  f.vertices  = shootBase(id) + shootWords[shootGroup(id) + 3u];
+  f.skin      = shootWords[placement + 12u];
+  f.openness  = shootWords[placement + 13u] & 255u;
+  return f;
+  }
+
+Vertex shootFrameVertex(const ShootFrame f, uint vertex) {
+  const uint at    = f.vertices + vertex * 6u;
+  const uint color = shootWords[at + 5u];
+  Vertex v;
+  v.pos    = f.basis * shootXYZ(at) + f.origin;
+  v.normal = normalize(f.cotangent * i_octahedral_32(shootWords[at + 3u]));
+  v.uv     = unpackHalf2x16(shootWords[at + 4u]);
+  v.color  = (color & 0x00FFFFFFu) | ((((color >> 24u) * f.openness + 127u) / 255u) << 24u);
+  return v;
+  }
 #endif
 
 const uint CLUSTER_PAGE_FLAG_BIT = 0x80000000u;

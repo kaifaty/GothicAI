@@ -264,6 +264,61 @@ inline void validate(std::span<const uint32_t> w, uint32_t clusters, uint32_t bo
     throw std::runtime_error("Invalid .shoots checksum");
   }
 
+// Every level of every template is a closed surface wound outwards, so its back faces can be dropped. Vertices are split
+// between groups, therefore edges are matched by position: an edge and its opposite cancel out in a sum of hashes.
+inline bool isClosed(std::span<const uint32_t> w) {
+  if(w[1]!=ThinnedVersion)
+    return false;
+  const auto mix = [](uint64_t v) {
+    v = (v^(v>>30))*0xbf58476d1ce4e5b9ull;
+    v = (v^(v>>27))*0x94d049bb133111ebull;
+    return v^(v>>31);
+    };
+  const auto edge = [&](uint64_t a, uint64_t b) { return mix(a+0x9e3779b97f4a7c15ull*b); };
+  struct Point { std::array<double,3> pos; uint64_t hash; };
+  std::array<Point,ClusterLod::MaxVertices> points;
+  std::vector<bool> seen(w[6],false);
+  for(uint32_t i=0; i<w[4]; ++i) {
+    const auto p = w[5]+i*PlacementWords;
+    if(seen[w[p+14]])
+      continue;
+    seen[w[p+14]] = true;
+    const auto dir = w[5]+w[4]*PlacementWords+i*2;
+    uint32_t group = 0;
+    for(uint32_t level=0; level<5; ++level) {
+      const uint32_t end = level<4 ? (w[dir+level/2]>>(16*(level%2)))&65535u : w[p+15];
+      uint64_t open   = 0;
+      double   volume = 0;
+      for(; group<end; ++group) {
+        const auto g  = w[7]+(w[p+14]+group)*GroupWords;
+        const auto nv = w[g+7]&255u, nt = (w[g+7]>>8)&255u;
+        for(uint32_t v=0; v<nv; ++v) {
+          auto& point = points[v];
+          point.hash = 0;
+          for(uint32_t k=0; k<3; ++k) {
+            const float x = std::bit_cast<float>(w[w[g+3]+v*VertexWords+k])+0.f; // -0 equals 0
+            point.pos[k] = x;
+            point.hash   = mix(point.hash+0x9e3779b97f4a7c15ull+std::bit_cast<uint32_t>(x));
+            }
+          }
+        for(const auto tri : w.subspan(w[g+3]+nv*VertexWords,nt)) {
+          const auto &a = points[tri&255u], &b = points[(tri>>8)&255u], &c = points[tri>>16];
+          open += edge(a.hash,b.hash)-edge(b.hash,a.hash);
+          open += edge(b.hash,c.hash)-edge(c.hash,b.hash);
+          open += edge(c.hash,a.hash)-edge(a.hash,c.hash);
+          volume += a.pos[0]*(b.pos[1]*c.pos[2]-b.pos[2]*c.pos[1]) +
+                    a.pos[1]*(b.pos[2]*c.pos[0]-b.pos[0]*c.pos[2]) +
+                    a.pos[2]*(b.pos[0]*c.pos[1]-b.pos[1]*c.pos[0]);
+          }
+        }
+      // Clockwise from outside, as the engine's front faces are.
+      if(open!=0 || volume>=0)
+        return false;
+      }
+    }
+  return true;
+  }
+
 inline std::vector<uint32_t> load(const std::filesystem::path& clod, uint32_t clusters, uint32_t bones) {
   const auto path = pathFor(clod);
   if(!std::filesystem::exists(path))

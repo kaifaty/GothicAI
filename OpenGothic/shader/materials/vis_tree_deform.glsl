@@ -71,6 +71,23 @@ TreePose visPullTreePose(const uint idx) {
   return TreePose(treePosesRaw[base + 0u], treePosesRaw[base + 1u], treePosesRaw[base + 2u]);
   }
 
+// Both bones of one binding, mixed. Posing is linear, so this equals mixing the posed results.
+bool visMixedTreePose(const uint packedSkin, const uint rigPoseRef, const bool previous, out TreePose pose) {
+  if(rigPoseRef == 0u || rigPoseRef - 1u >= treePoseMeta.length())
+    return false;
+  const uvec4 meta = treePoseMeta[rigPoseRef - 1u];
+  const uint  base = previous ? meta.y : meta.x;
+  if(base == TREE_INVALID_POSE || meta.z == 0u)
+    return false;
+  const uint     b0 = min(packedSkin & 0xFFFu, meta.z - 1u);
+  const uint     b1 = min((packedSkin >> 12u) & 0xFFFu, meta.z - 1u);
+  const float    w  = float(packedSkin >> 24u) / 255.0;
+  const TreePose a  = visPullTreePose(base + b0);
+  const TreePose b  = (b1 == b0) ? a : visPullTreePose(base + b1);
+  pose = TreePose(mix(b.x,a.x,w), mix(b.y,a.y,w), mix(b.z,a.z,w));
+  return true;
+  }
+
 void visDeformTreeVertex(inout vec3 localPos,
                          inout vec3 localNormal,
                          const uint vColor,
@@ -80,22 +97,11 @@ void visDeformTreeVertex(inout vec3 localPos,
                          const uint rigPoseRef,
                          const bool previous) {
   if(packedSkin != 0xFFFFFFFFu) {
-    if(rigPoseRef == 0u)
-      return;
-    const uint rigIdx = rigPoseRef - 1u;
-    if(rigIdx >= treePoseMeta.length())
-      return;
-    const uvec4 meta = treePoseMeta[rigIdx];
-    const uint poseBase = previous ? meta.y : meta.x;
-    if(poseBase == TREE_INVALID_POSE || meta.z == 0u)
-      return;
-    const uint b0 = min(packedSkin & 0xFFFu, meta.z - 1u);
-    const uint b1 = min((packedSkin >> 12u) & 0xFFFu, meta.z - 1u);
-    const float w = float((packedSkin >> 24u) & 0xFFu) / 255.0;
-    const TreePose pa = visPullTreePose(poseBase + b0);
-    const TreePose pb = (b1 == b0) ? pa : visPullTreePose(poseBase + b1);
-    localPos    = mix(treePoseMulPos(pb, localPos),    treePoseMulPos(pa, localPos),    w);
-    localNormal = mix(treePoseMulNrm(pb, localNormal), treePoseMulNrm(pa, localNormal), w);
+    TreePose pose;
+    if(visMixedTreePose(packedSkin, rigPoseRef, previous, pose)) {
+      localPos    = treePoseMulPos(pose, localPos);
+      localNormal = treePoseMulNrm(pose, localNormal);
+      }
     return;
     }
 

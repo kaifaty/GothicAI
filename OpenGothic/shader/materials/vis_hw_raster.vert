@@ -144,6 +144,9 @@ layout(location = 0) perprimitiveEXT flat out uint visClusterAndPrim[];
 #if defined(ATEST)
 layout(location = 1) out vec2 visUv[];
 layout(location = 2) perprimitiveEXT flat out uint visBucketId[];
+#else
+shared vec3  shootClip[64];
+shared float shootSide;
 #endif
 
 void main() {
@@ -197,8 +200,26 @@ void main() {
         }
       }
     }
+#if !defined(ATEST)
+  // Shoots come through the two-sided queue. Half of a closed needle faces away, and the triangles are what this pass
+  // costs near a tree. A mirrored placement swaps the sides.
+  const bool closed = cl.x != 0xFFFFFFFFu && isShootId(cl.y) && isClosedShoot(cl.y);
+  if(closed) {
+    if(lane < vertCount)
+      shootClip[lane] = gl_MeshVerticesEXT[lane].gl_Position.xyw;
+    if(lane == 0u)
+      shootSide = determinant(mat3(pullInstance(cl.x).mat)) * determinant(shootBasis(shootPlacement(cl.y)));
+    barrier();
+    }
+#endif
   if(lane < primCount) {
-    gl_PrimitiveTriangleIndicesEXT[lane] = pagedProcessPrimitive(cl.y, lane);
+    const uvec3 tri = pagedProcessPrimitive(cl.y, lane);
+    gl_PrimitiveTriangleIndicesEXT[lane] = tri;
+#if !defined(ATEST)
+    // The sign of the homogeneous determinant is the facing, also for a triangle cut by w=0 (main.vert).
+    const float facing = closed ? dot(shootClip[tri.x], cross(shootClip[tri.y], shootClip[tri.z])) : 0.0;
+    gl_MeshPrimitivesEXT[lane].gl_CullPrimitiveEXT = shootSide < 0.0 ? facing < 0.0 : facing > 0.0;
+#endif
     visClusterAndPrim[lane] = ((visClusterIdx + 1u) << 7u) | (lane & 0x3Fu);
 #if defined(ATEST)
     visBucketId[lane] = cl.z;
