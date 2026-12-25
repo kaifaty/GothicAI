@@ -198,15 +198,29 @@ std::shared_ptr<const Flinch::Rig> Flinch::buildRig(const Skeleton* sk) {
   return built;
   }
 
-void Flinch::setSkeleton(const Skeleton* sk) {
-  *this = Flinch();
+std::shared_ptr<const Flinch::Rig> Flinch::cachedRig(const Skeleton* sk) {
   if(sk==nullptr)
-    return;
-  rig = sk->flinchRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
+    return nullptr;
+  return sk->flinchRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
     auto built = buildRig(sk);
     outBytes = built ? built->memoryBytes() : 0;
     return built;
     });
+  }
+
+bool Flinch::isValidFor(const Skeleton* sk) {
+  return cachedRig(sk)!=nullptr;
+  }
+
+void Flinch::probeDefault(const Skeleton* sk, Probe& p) {
+  Flinch def;
+  def.rig = cachedRig(sk);
+  def.probe(p);
+  }
+
+void Flinch::setSkeleton(const Skeleton* sk) {
+  *this = Flinch();
+  rig = cachedRig(sk);
   }
 
 bool Flinch::active() const {

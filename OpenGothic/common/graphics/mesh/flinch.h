@@ -70,6 +70,9 @@ class Flinch final {
     static bool    isEnabled();
     static void    setEnabled(bool e);
 
+    static bool    isValidFor(const Skeleton* sk);
+    static void    probeDefault(const Skeleton* sk, Probe& p);
+
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }
     bool           isActive() const { return rig != nullptr && active(); }
@@ -89,6 +92,7 @@ class Flinch final {
     friend struct SmallRigsContract;
     struct Rig;
     static std::shared_ptr<const Rig> buildRig(const Skeleton* sk);
+    static std::shared_ptr<const Rig> cachedRig(const Skeleton* sk);
 
     bool                active() const;
     bool                bumpActive() const;

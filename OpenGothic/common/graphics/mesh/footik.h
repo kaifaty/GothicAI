@@ -104,6 +104,12 @@ class FootIk final {
     static bool    isDebugLogging();
     static Probe   playerProbe; // filled every frame while probing
 
+    static bool    isValidFor(const Skeleton* sk);
+    static bool    isQuadrupedFor(const Skeleton* sk);
+    static void    probeDefault(const Skeleton* sk, Probe& p, const Input& in);
+    static void    applyBodyOffsetOnly(const Skeleton* sk, Tempest::Matrix4x4* tr, size_t numBones,
+                                       float floorY, const Tempest::Vec3& bodyOffset, class AimWalk* walk);
+
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }
     bool           isQuadruped() const;
@@ -133,6 +139,7 @@ class FootIk final {
     friend struct FootIkDebugLazyContract;
     struct Rig;
     static std::shared_ptr<const Rig> buildRig(const Skeleton* sk);
+    static std::shared_ptr<const Rig> cachedRig(const Skeleton* sk);
     static int setLogLevelForContract(int level);
 
     struct LegState final {
@@ -174,6 +181,8 @@ class FootIk final {
     float swingOffset(const LegState& c, float floorY, float lowAnkle, float body) const;
     void  solve(Tempest::Matrix4x4* tr, size_t legIdx, const Tempest::Vec3& target,
                 const Tempest::Vec3& normal, float outward, float toeOff) const;
+    void  applyImpl(Tempest::Matrix4x4* tr, size_t numBones, float floorY,
+                    const Tempest::Vec3& bodyOffset, class AimWalk* walk, bool allowDebug);
 
     const Skeleton*            skeleton = nullptr;
     std::shared_ptr<const Rig> rig;

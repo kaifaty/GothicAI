@@ -146,7 +146,7 @@ void MdlVisual::setVisual(const Skeleton *v) {
     rebindAttaches(*v);
   solver.setSkeleton(v);
   skInst->setSkeleton(v);
-  gazeValid = skInst->gazeIk().isValid();
+  gazeValid = skInst->isGazeValid();
 
   skeleton        = v;
   rightHandBoneId = v!=nullptr ? v->findNode("ZS_RIGHTHAND") : size_t(-1);
@@ -1104,7 +1104,7 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   if(npc!=nullptr) {
     pose.setBowDrawTrackMetrics(npc->isPlayer());
     pose.setAimTrackMetrics(npc->isPlayer() || npc==Aim::probeNpc);
-    pose.footIk().setCaptureAnkles(!npc->usesSimplifiedMovement());
+    pose.setFootIkCaptureAnkles(!npc->usesSimplifiedMovement());
     if(groomRig && !groomRig->hairV2.view.isEmpty())
       groomRig->hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
     }
@@ -1158,7 +1158,7 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   }
 
 bool MdlVisual::hasQuadrupedIk() const {
-  return FootIk::isEnabled() && skInst->footIk().isQuadruped();
+  return FootIk::isEnabled() && skInst->isFootIkQuadruped();
   }
 
 void MdlVisual::processLayers(World& world) {

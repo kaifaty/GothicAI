@@ -416,6 +416,47 @@ std::shared_ptr<const FootIk::Rig> FootIk::buildRig(const Skeleton* sk) {
   return built;
   }
 
+std::shared_ptr<const FootIk::Rig> FootIk::cachedRig(const Skeleton* sk) {
+  if(sk==nullptr)
+    return nullptr;
+  return sk->footIkRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
+    auto built = buildRig(sk);
+    outBytes = built ? built->memoryBytes() : 0;
+    return built;
+    });
+  }
+
+bool FootIk::isValidFor(const Skeleton* sk) {
+  return cachedRig(sk)!=nullptr;
+  }
+
+bool FootIk::isQuadrupedFor(const Skeleton* sk) {
+  const auto r = cachedRig(sk);
+  return r!=nullptr && r->quadruped;
+  }
+
+void FootIk::probeDefault(const Skeleton* sk, Probe& p, const Input& in) {
+  if(!probing)
+    return;
+  FootIk def;
+  def.skeleton = sk;
+  def.rig      = cachedRig(sk);
+  def.probe(p,in);
+  }
+
+void FootIk::applyBodyOffsetOnly(const Skeleton* sk, Matrix4x4* tr, size_t numBones, float floorY,
+                                 const Vec3& bodyOffset, AimWalk* walk) {
+  if(!(length(bodyOffset)>0.f))
+    return;
+  auto r = cachedRig(sk);
+  if(!r)
+    return;
+  FootIk def;
+  def.skeleton = sk;
+  def.rig      = std::move(r);
+  def.applyImpl(tr,numBones,floorY,bodyOffset,walk,false);
+  }
+
 void FootIk::setSkeleton(const Skeleton* sk) {
   rig.reset();
   skeleton     = sk;
@@ -432,14 +473,7 @@ void FootIk::setSkeleton(const Skeleton* sk) {
   lastDFloor   = 0;
   weight       = 0;
   debug.reset();
-  if(sk==nullptr)
-    return;
-
-  rig = sk->footIkRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
-    auto built = buildRig(sk);
-    outBytes = built ? built->memoryBytes() : 0;
-    return built;
-    });
+  rig = cachedRig(sk);
   }
 
 bool FootIk::isQuadruped() const {
@@ -834,9 +868,14 @@ void FootIk::capture(const Matrix4x4* tr, size_t numBones) {
   }
 
 void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
+  applyImpl(tr,numBones,floor,bodyOffset,walk,true);
+  }
+
+void FootIk::applyImpl(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk, bool allowDebug) {
   if(!rig)
     return;
-  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !probing && logLevel<2) {
+  const bool dbg = allowDebug && (logLevel>=2 || probing);
+  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !dbg) {
     if(logLevel<=0)
       debug.reset();
     return;
@@ -850,7 +889,6 @@ void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& body
       return;
     }
   capture(tr, numBones);
-  const bool dbg = logLevel>=2 || probing;
   if(dbg) {
     auto& d = debug.ensure();
     for(size_t i=0; i<numLegs; ++i) {

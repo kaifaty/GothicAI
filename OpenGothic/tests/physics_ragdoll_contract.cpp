@@ -2686,7 +2686,7 @@ void testPhysicalVelocityHandoff() {
 
 std::vector<float> replayProducerState(Pose& pose) {
   std::vector<float> result;
-  FootIk::Probe foot; pose.footIk().probe(foot,{});
+  FootIk::Probe foot; pose.probeFootIk(foot,{});
   result.insert(result.end(),{foot.valid ? 1.f : 0.f,foot.weight,foot.pelvis,foot.chest,foot.target,foot.crouch,foot.floorY});
   for(const auto& leg:foot.leg) {
     result.insert(result.end(),{leg.smoothY,leg.plant,leg.slack,leg.kneeDev,leg.tilt,leg.roll,leg.yaw});
@@ -2694,11 +2694,11 @@ std::vector<float> replayProducerState(Pose& pose) {
       result.insert(result.end(),{leg.anim[i].x,leg.anim[i].y,leg.anim[i].z,leg.final[i].x,leg.final[i].y,leg.final[i].z});
       }
     }
-  Gaze::Probe gaze; pose.gazeIk().probe(gaze);
+  Gaze::Probe gaze; pose.probeGaze(gaze);
   result.insert(result.end(),{gaze.valid ? 1.f : 0.f,gaze.weight,gaze.yaw,gaze.pitch,gaze.animYaw,gaze.animPitch,
                              gaze.headYaw,gaze.chestYaw,gaze.waistYaw,gaze.error,gaze.head.x,gaze.head.y,gaze.head.z,
                              gaze.facing.x,gaze.facing.y,gaze.facing.z,float(pose.gazeIk().shiftCount())});
-  Lean::Probe lean; pose.leanIk().probe(lean);
+  Lean::Probe lean; pose.probeLean(lean);
   result.insert(result.end(),{lean.valid ? 1.f : 0.f,lean.roll,lean.pitch,lean.speed,lean.turn,lean.slope});
   Aim::Probe aim; pose.probeAim(aim);
   result.insert(result.end(),{aim.valid ? 1.f : 0.f,aim.weight,aim.yaw,aim.pitch,aim.animYaw,aim.animPitch,
@@ -2709,7 +2709,7 @@ std::vector<float> replayProducerState(Pose& pose) {
   result.insert(result.end(),{bow.valid ? 1.f : 0.f,bow.weight,bow.draw,bow.span,bow.travel,bow.miss,bow.follow,
                              bow.fit,bow.offset,bow.angle,bow.aligned,bow.holding ? 1.f : 0.f,bow.nock,
                              bow.handAt.x,bow.handAt.y,bow.handAt.z});
-  Flinch::Probe flinch; pose.flinchIk().probe(flinch);
+  Flinch::Probe flinch; pose.probeFlinch(flinch);
   result.insert(result.end(),{flinch.valid ? 1.f : 0.f,flinch.bend,flinch.bendYaw,flinch.twist,flinch.head,
                              float(flinch.hits),flinch.strength,flinch.height});
   return result;
@@ -3030,23 +3030,23 @@ void testPoseFarWorldAttachments() {
         pose.updateBowDraw(input);
         }
       if(producer==5) {
-        require(pose.gazeIk().isValid(),"origin replay fixture must have a gaze hierarchy");
+        require(pose.isGazeValid(),"origin replay fixture must have a gaze hierarchy");
         Gaze::Input input; input.active=true; input.source=Gaze::Source::Attention; input.forward={0,0,1}; input.dt=200;
         input.target=position(pose.bone(5))+Tempest::Vec3(80,35,120); input.talk={.08f,.1f,-.04f}; pose.updateGaze(input);
         require(pose.gazeIk().isActive(),"origin replay fixture must retain active gaze");
         }
       if(producer==6) {
-        require(pose.leanIk().isValid(),"origin replay fixture must have a lean hierarchy");
+        require(pose.isLeanValid(),"origin replay fixture must have a lean hierarchy");
         Lean::Input input; input.active=true; input.position={0,floorY,0}; input.forward={0,0,1}; input.dt=200; pose.updateLean(input);
         input.position={40,floorY+15,80}; input.forward={.2f,0,.98f}; pose.updateLean(input);
-        Lean::Probe probe; pose.leanIk().probe(probe);
+        Lean::Probe probe; pose.probeLean(probe);
         require(probe.active && std::abs(probe.pitch)+std::abs(probe.roll)>0,"origin replay fixture must retain a measured lean");
         }
       if(producer==7) {
-        require(pose.flinchIk().isValid(),"origin replay fixture must have a flinch hierarchy");
-        Flinch::Hit hit; hit.dir={.4f,0,-1}; hit.height=.9f; hit.twist=.4f; hit.strength=.8f; pose.flinchIk().hit(hit,{0,0,1});
+        require(pose.isFlinchValid(),"origin replay fixture must have a flinch hierarchy");
+        Flinch::Hit hit; hit.dir={.4f,0,-1}; hit.height=.9f; hit.twist=.4f; hit.strength=.8f; pose.flinchHit(hit,{0,0,1});
         Flinch::Input input; input.forward={0,0,1}; input.dt=32; pose.updateFlinch(input);
-        Flinch::Probe probe; pose.flinchIk().probe(probe);
+        Flinch::Probe probe; pose.probeFlinch(probe);
         require(probe.active && probe.hits==1,"origin replay fixture must retain a real flinch kick");
         }
       if(producer==8) {
