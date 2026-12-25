@@ -683,6 +683,7 @@ void testLazyProceduralIkContract() {
     // Steady-state updates & active-to-active copy assignment reuse existing boxes with 0 allocs.
     Pose pGroundDst(pGround);
     Pose pReactDst(pReact);
+    Pose pMoveDst;
     uint64_t steadyAllocs = 0, steadyBytes = 0;
     {
       ScopedAllocCounter ac(steadyAllocs, steadyBytes);
@@ -694,7 +695,6 @@ void testLazyProceduralIkContract() {
       pGroundDst = pGround;
       pReactDst  = pReact;
       Pose pMoved(std::move(pGroundDst));
-      Pose pMoveDst;
       pMoveDst = std::move(pMoved);
       require(pMoveDst.hasGroundIkAllocated() && !pGroundDst.hasGroundIkAllocated() && !pMoved.hasGroundIkAllocated(),
               "move must transfer GroundIkState without allocating");
