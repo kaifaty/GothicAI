@@ -19,7 +19,7 @@ def require(condition, message):
 
 def verify():
     digests = json.loads((SRC / "sha256.json").read_text())
-    require(len(digests) == 25, "Unexpected input file count")
+    require(len(digests) == 26, "Unexpected input file count")
     for name, digest in digests.items():
         require(Path(name).name == name and hashlib.sha256((SRC / name).read_bytes()).hexdigest() == digest,
                 f"Input hash mismatch: {name}")

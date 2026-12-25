@@ -7,9 +7,35 @@ This opt-in Windows benchmark renders 1,024 instances of spruce A and the same t
 - [prepare.py](prepare.py) fits rotation and positive scales to each original shoot matrix. It preserves the attachment point and minimises vertex displacement because UE transforms cannot store shear. Both paths use this fitted tree. The script checks the packed placements, fits the terrain through the trunk bases and validates 25 UE inputs.
 - [Forest.cpp](Native/Forest.cpp) links the V4.5 island services and renderer through [Forest.cmake](Native/Forest.cmake). It uses Vulkan, adaptive needle thinning and five voxel levels. The measured tree has 584 pages and 17,897 clusters.
 - [BuildForest.py](Forest59/BuildForest.py) builds a trunk and 15 opaque shoot meshes in UE. [ForestMode](Forest59/Source/Forest59/ForestMode.cpp) places 7,175 shoots per tree as a [Nanite Assembly](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-assemblies) with [Voxelize](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-foliage), then instances the tree with one ISM component. The measured assembly has 643 pages and 35,748 clusters. The editor checks assembly structure and the standalone DX12 game checks the active Nanite proxy on every view.
+- [BuildWind.py](Forest59/BuildWind.py) builds the same tree a second time as a skeletal Nanite Assembly on the game's 274 bones. The Dynamic Wind plugin poses it.
 - [ForestPass.ps1](ForestPass.ps1) separates timing from readback, validates the application receipts and collects NVIDIA telemetry. The [viewer](viewer.html) compares full-resolution captures offline.
 
-Both paths use 2560 × 1440 at 100% scale, 67.5° vertical FOV, a 10 cm near plane, a 384 MiB geometry streaming budget and virtual sun shadows. Wind, frame caps, VSync, upscaling, AA, GI, hardware ray tracing, screen-space reflections, SSAO, motion blur and bloom are off. The scene contains no foliage cards. Each renderer applies its own one-pixel detail criterion.
+Both paths use 2560 × 1440 at 100% scale, 67.5° vertical FOV, a 10 cm near plane, a 384 MiB geometry streaming budget and virtual sun shadows. Wind is off unless [requested](#wind). Frame caps, VSync, upscaling, AA, GI, hardware ray tracing, screen-space reflections, SSAO, motion blur and bloom are off. The scene contains no foliage cards. Each renderer applies its own one-pixel detail criterion.
+
+## Wind
+
+`FOREST_WIND=1` turns on the game's wind in OpenGothic, `-ForestWind` plants the swaying spruce in UE. Both clocks advance 33 ms a frame, whatever the frame costs, so a slow frame does not make the crowns jump further.
+
+- **OpenGothic** poses 274 bones per tree on the GPU: trunk, whorls and branches, with the game's gusts. Distant trees come to rest.
+- **UE** uses its own path for Nanite foliage: an instanced skinned mesh with the experimental Dynamic Wind plugin and its default simulation. Every trunk vertex and shoot has the same two bones and weights as in the game. By default UE stops posing trees below 10% of the screen (`r.Skinning.DefaultAnimationMinScreenSize`), and that default stays.
+- `-ForestWindSpeed=` and `-ForestWindAmplitude=` set the UE wind. The two wind laws differ, so match the travel of the crowns in captures of a held camera, not the metres per second. With `-ForestWindAmplitude=4` at the default speed most of the frame travels as far as in the game (1–8 px of 2560 from the `close` view). At the default amplitude of 1 the UE crowns move about a third of that. A shoot right in front of the camera still swings about three times further in the game.
+
+Measured on 2026-12-25, frame time in ms, 2560×1440, RTX 3080, medians of the runs. The engines took turns on the same PC:
+
+| View | OpenGothic calm | OpenGothic wind | UE calm | UE wind |
+|---|---:|---:|---:|---:|
+| Inside | 8.1 | 11.5 | 9.4 | 45.1 |
+| Near 30 | 6.4 | 7.8 | 5.7 | 13.6 |
+| Far 100 | 3.7 | 4.7 | 4.0 | 6.6 |
+| Far 300 | 3.9 | 3.9 | 4.1 | 4.5 |
+| Close | 8.0 | 10.1 | 8.7 | 36.9 |
+| Flight | 9.4 | 11.8 | 15.0 | 49.0 |
+
+- **Where the difference comes from:** UE redraws the shadows of every swaying tree each frame, 34.5 of 46.2 ms of its GPU time inside the forest. OpenGothic redraws a page under a swaying crown once in 16 frames, so a shadow can lag behind its branch by that much. With `OPENGOTHIC_VSM_WIND_TURNS=1` it redraws them each frame as well and takes 39.9 ms inside, 30.5 close and 41.3 in flight.
+- **UE settings tried in the wind:** `r.Shadow.Virtual.DynamicHZB=1`, `r.Shadow.Virtual.Cache.ForceInvalidateDirectional=1` and `r.Shadow.Virtual.DeferredInvalidationBudget=256` left the inside view at 39–53 ms. Shadows that ignore the wind were not measured.
+- UE calm is its last run: two earlier ones shared the PC with other load. Its wind figures are medians of three runs, OpenGothic's of two.
+
+`FOREST_SCENE` and `-ForestScene=` select another camera path. `FOREST_FRAMES=1` and `-ForestFrames` save every pose of the flight.
 
 ## Reproduce the comparison
 
@@ -97,7 +123,7 @@ Timed passes warm up for at least 95 frames and 12 seconds on the first view and
 
 **The OpenGothic column lacks the shadows of nearby trees.** Until 23 December 2026 the probe left the camera's target at the world's origin, 540 m from the trees, and the sun's page grid is centred on that target. The probe now moves the target with the camera, so compare new runs only with runs of the fixed probe.
 
-`FOREST_SCENE` selects another camera path, `FOREST_FRAMES=1` saves every pose of the flight and `FOREST_TAA=1` turns on the game's TAA. Timed runs leave all three unset.
+`FOREST_TAA=1` turns on the game's TAA. Timed runs leave it unset.
 
 The flight averaged 29.4 FPS in OpenGothic and 64.2 in UE. Both exceeded the 8.33 ms target. Only two repeats were taken, with varying clocks and temperatures. Recheck small differences, especially at 300 m. The results apply to these exact builds and settings.
 

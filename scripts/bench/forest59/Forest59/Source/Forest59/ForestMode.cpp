@@ -1,25 +1,34 @@
 #include "ForestMode.h"
 
 #if WITH_EDITOR
+#include "Animation/Skeleton.h"
 #include "AssetCompilingManager.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "ReferenceSkeleton.h"
 #endif
 
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/InstancedSkinnedMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
+#include "DynamicWindData.h"
+#include "DynamicWindSkeletalData.h"
+#include "DynamicWindSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -79,6 +88,39 @@ bool AForestMode::PrepareSourceTree(UStaticMesh* Mesh)
     UE_LOG(LogTemp, Display, TEXT("Forest source tree: Lumen mesh cards=0 distance field scale=0"));
     return true;
 }
+
+USkeleton* AForestMode::MakeSkeleton(const FString& Path, const TArray<FName>& Names, const TArray<int32>& Parents,
+                                     const TArray<FVector>& Pivots)
+{
+    if (Names.IsEmpty() || Names.Num() != Parents.Num() || Names.Num() != Pivots.Num())
+        return nullptr;
+    UPackage* Package = CreatePackage(*Path);
+    USkeleton* Skeleton = NewObject<USkeleton>(Package, *FPaths::GetBaseFilename(Path), RF_Public | RF_Standalone);
+    {
+        FReferenceSkeletonModifier Modifier(Skeleton);
+        for (int32 I = 0; I < Names.Num(); ++I)
+        {
+            if (Parents[I] >= I)
+                return nullptr;
+            const FVector Origin = Parents[I] < 0 ? FVector::ZeroVector : Pivots[Parents[I]];
+            Modifier.Add(FMeshBoneInfo(Names[I], Names[I].ToString(), Parents[I]), FTransform(Pivots[I] - Origin));
+        }
+    }
+    FAssetRegistryModule::AssetCreated(Skeleton);
+    Package->MarkPackageDirty();
+    return Skeleton->GetReferenceSkeleton().GetRawBoneNum() == Names.Num() ? Skeleton : nullptr;
+}
+
+bool AForestMode::FinishWind(USkeletalMesh* Mesh)
+{
+    FAssetCompilingManager::Get().FinishAllCompilation();
+    const auto* Wind = Mesh ? Mesh->GetAssetUserData<UDynamicWindSkeletalData>() : nullptr;
+    if (!Wind || !Wind->bIsEnabled || Wind->IsCompiling())
+        return false;
+    UE_LOG(LogTemp, Display, TEXT("Forest wind: %d groups on %d bones"), Wind->SimulationGroups.Num(),
+           Mesh->GetRefSkeleton().GetRawBoneNum());
+    return Wind->SimulationGroups.Num() == 3;
+}
 #endif
 
 AForestMode::AForestMode()
@@ -101,9 +143,14 @@ void AForestMode::StartPlay()
     }
     CheckOnly = !FParse::Param(FCommandLine::Get(), TEXT("ForestTiming"));
     const bool Empty = FParse::Param(FCommandLine::Get(), TEXT("ForestEmpty"));
-    FString Json;
+    // -ForestWind: the swaying spruce. The clock advances 33 ms a frame, whatever the frame costs, as in OpenGothic's probe.
+    // -ForestFrames: a check saves every pose of the flight. -ForestScene=: another camera path.
+    const bool Wind = FParse::Param(FCommandLine::Get(), TEXT("ForestWind"));
+    EveryFrame = FParse::Param(FCommandLine::Get(), TEXT("ForestFrames"));
+    FString Json, Scene = FPaths::ProjectContentDir() / TEXT("Bench/forest.json");
+    FParse::Value(FCommandLine::Get(), TEXT("ForestScene="), Scene);
     TSharedPtr<FJsonObject> Data;
-    if (!FFileHelper::LoadFileToString(Json, *(FPaths::ProjectContentDir() / TEXT("Bench/forest.json"))) ||
+    if (!FFileHelper::LoadFileToString(Json, *Scene) ||
         !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Data) || !Data.IsValid())
         UE_LOG(LogTemp, Fatal, TEXT("Missing or invalid scene input"));
 
@@ -129,25 +176,6 @@ void AForestMode::StartPlay()
     Floor->RegisterComponent();
     if (!Empty)
     {
-        Forest = SceneComponent<UInstancedStaticMeshComponent>(World);
-        Forest->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Forest->SetCanEverAffectNavigation(false);
-        UStaticMesh* TreeMesh = LoadForestMesh(TEXT("/Game/Forest/Spruce.Spruce"));
-#if WITH_EDITOR
-        // The assembly dependencies and material shaders must be ready before we register the ISM.
-        FAssetCompilingManager::Get().FinishAllCompilation();
-#endif
-#if WITH_EDITORONLY_DATA
-        const auto& Settings = TreeMesh->GetNaniteSettings();
-        const auto& Assembly = Settings.NaniteAssemblyData;
-        if (!TreeMesh->IsNaniteEnabled() || !TreeMesh->IsNaniteAssembly() ||
-            Settings.ShapePreservation != ENaniteShapePreservation::Voxelize ||
-            Assembly.Parts.Num() != 15 || Assembly.Nodes.Num() != 7175)
-            UE_LOG(LogTemp, Fatal, TEXT("Invalid Nanite assembly: %d parts, %d nodes"),
-                   Assembly.Parts.Num(), Assembly.Nodes.Num());
-        UE_LOG(LogTemp, Display, TEXT("Verified 15 assembly parts and 7175 nodes with Voxelize"));
-#endif
-        Forest->SetStaticMesh(TreeMesh);
         TArray<FTransform> Transforms;
         Transforms.Reserve(Trees.Num());
         for (const auto& Entry : Trees)
@@ -155,10 +183,10 @@ void AForestMode::StartPlay()
             const auto& Tree = Entry->AsArray();
             Transforms.Emplace(FRotator(0.0, Tree[2]->AsNumber(), 0.0), ReadPosition(Tree[1]->AsArray()));
         }
-        Forest->AddInstances(Transforms, false, false, false);
-        Forest->RegisterComponent();
-        if (Forest->GetInstanceCount() != 1024)
-            UE_LOG(LogTemp, Fatal, TEXT("Failed to instantiate forest"));
+        if (Wind)
+            PlantSwaying(Transforms);
+        else
+            PlantStatic(Transforms);
     }
 
     // Noon in OpenGothic sky.cpp. Convert incoming sunlight from (X,Y,Z) to (X,-Z,Y).
@@ -207,6 +235,68 @@ void AForestMode::StartPlay()
     UE_LOG(LogTemp, Display, TEXT("Forest input %s trees=%d FOV=%f output=%s"),
         *Data->GetStringField(TEXT("instance_sha256")), Empty ? 0 : Trees.Num(),
         Camera->FieldOfView, *Output);
+}
+
+void AForestMode::PlantStatic(const TArray<FTransform>& Transforms)
+{
+    auto* Trees = SceneComponent<UInstancedStaticMeshComponent>(GetWorld());
+    Forest = Trees;
+    Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Trees->SetCanEverAffectNavigation(false);
+    UStaticMesh* TreeMesh = LoadForestMesh(TEXT("/Game/Forest/Spruce.Spruce"));
+#if WITH_EDITOR
+    // The assembly dependencies and material shaders must be ready before we register the ISM.
+    FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+#if WITH_EDITORONLY_DATA
+    const auto& Settings = TreeMesh->GetNaniteSettings();
+    const auto& Assembly = Settings.NaniteAssemblyData;
+    if (!TreeMesh->IsNaniteEnabled() || !TreeMesh->IsNaniteAssembly() ||
+        Settings.ShapePreservation != ENaniteShapePreservation::Voxelize ||
+        Assembly.Parts.Num() != 15 || Assembly.Nodes.Num() != 7175)
+        UE_LOG(LogTemp, Fatal, TEXT("Invalid Nanite assembly: %d parts, %d nodes"),
+               Assembly.Parts.Num(), Assembly.Nodes.Num());
+    UE_LOG(LogTemp, Display, TEXT("Verified 15 assembly parts and 7175 nodes with Voxelize"));
+#endif
+    Trees->SetStaticMesh(TreeMesh);
+    Trees->AddInstances(Transforms, false, false, false);
+    Trees->RegisterComponent();
+    if (!Trees->HasValidNaniteData() || Trees->GetInstanceCount() != 1024)
+        UE_LOG(LogTemp, Fatal, TEXT("Failed to instantiate forest"));
+}
+
+void AForestMode::PlantSwaying(const TArray<FTransform>& Transforms)
+{
+    FApp::SetFixedDeltaTime(0.033);
+    FApp::SetUseFixedTimeStep(true);
+    // Trees along OpenGothic's wind, +Z there and -Y here. The console overrides speed and amplitude.
+    FDynamicWindParameters Air;
+    Air.WindDirection = FVector(0.0, -1.0, 0.0);
+    Air.WindSpeed = 5.0f;
+    FParse::Value(FCommandLine::Get(), TEXT("ForestWindSpeed="), Air.WindSpeed);
+    FParse::Value(FCommandLine::Get(), TEXT("ForestWindAmplitude="), Air.WindAmplitude);
+    auto* System = GetWorld()->GetSubsystem<UDynamicWindSubsystem>();
+    auto* TreeMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/ForestWind/Spruce.Spruce"));
+    if (!System || !TreeMesh || !TreeMesh->GetAssetUserData<UDynamicWindSkeletalData>())
+        UE_LOG(LogTemp, Fatal, TEXT("The swaying spruce is missing"));
+    System->UpdateWindParameters(Air);
+#if WITH_EDITOR
+    FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+    auto* Trees = SceneComponent<UInstancedSkinnedMeshComponent>(GetWorld());
+    Forest = Trees;
+    Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Trees->SetCanEverAffectNavigation(false);
+    Trees->SetSkinnedAssetAndUpdate(TreeMesh);
+    Trees->SetTransformProvider(NewObject<UDynamicWindData>(Trees));
+    TArray<int32> Clips;
+    Clips.Init(0, Transforms.Num());
+    Trees->AddInstances(Transforms, Clips, false);
+    Trees->RegisterComponent();
+    if (Trees->GetInstanceCount() != 1024)
+        UE_LOG(LogTemp, Fatal, TEXT("Failed to instantiate the swaying forest"));
+    UE_LOG(LogTemp, Display, TEXT("Forest wind: speed=%f amplitude=%f step=%f"), Air.WindSpeed, Air.WindAmplitude,
+           FApp::GetFixedDeltaTime());
 }
 
 void AForestMode::SetPose(const FPose& Pose, bool Cut)
@@ -284,9 +374,8 @@ void AForestMode::Tick(float DeltaSeconds)
         if (Forest)
         {
             const auto* Proxy = Forest->GetSceneProxy();
-            if (!Forest->HasValidNaniteData() || !Proxy || !Proxy->IsNaniteMesh())
-                UE_LOG(LogTemp, Fatal, TEXT("Expected Nanite rendering for %s (data=%d proxy=%d nanite=%d)"),
-                       *Pose.Label, int(Forest->HasValidNaniteData()), int(Proxy != nullptr), int(Proxy && Proxy->IsNaniteMesh()));
+            if (!Proxy || !Proxy->IsNaniteMesh())
+                UE_LOG(LogTemp, Fatal, TEXT("Expected Nanite rendering for %s (proxy=%d)"), *Pose.Label, int(Proxy != nullptr));
             UE_LOG(LogTemp, Display, TEXT("Nanite proxy confirmed: %s"), *Pose.Label);
         }
         UGameViewportClient* Client = GetWorld()->GetGameViewport();
@@ -324,7 +413,7 @@ void AForestMode::Tick(float DeltaSeconds)
     SetPose(Pose, Frame == 0);
     if (!CheckOnly && View == 0 && Frame + 1 == Warm && FPlatformTime::Seconds() < WarmUntil)
         return;
-    if (CheckOnly && (I + 1 == Count || (Moving && (I == 0 || I == 60))))
+    if (CheckOnly && (I + 1 == Count || (Moving && I >= 0 && (EveryFrame || I == 0 || I == 60))))
     {
         const FString Name = I + 1 == Count ? Pose.Label : Pose.Label + FString::FromInt(I);
         FScreenshotRequest::RequestScreenshot(Output / (Name + TEXT(".png")), false, false);
