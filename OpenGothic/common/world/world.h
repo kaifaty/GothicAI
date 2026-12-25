@@ -483,6 +483,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend class AttachmentGroup;
     friend struct WorldDataContract;
     friend struct WorldDeferredAnimContract;
+    friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
     friend struct WorldMobsiIdContract;
     friend struct WorldMobStateContract;
