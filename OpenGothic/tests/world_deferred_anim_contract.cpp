@@ -8,6 +8,7 @@
 #include "resources.h"
 #include "settings.h"
 #include "world/animationlod.h"
+#include "world/npcsimtick.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/worldobjects.h"
@@ -18,6 +19,7 @@
 #include <Tempest/Pixmap>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -101,6 +103,69 @@ struct WorldDeferredAnimContract final {
 
   static bool makeAnimLodView(const WorldObjects& wo, AnimationLod::View& out) {
     return wo.makeAnimationLodView(out);
+    }
+
+  using IdleBitBucket = WorldObjects::IdleBitBucket;
+  static constexpr size_t IdleAgeSlots = WorldObjects::IdleAgeSlots;
+
+  static size_t idleBucketHeapBytes(const WorldObjects& wo) noexcept {
+    size_t total = 0;
+    for(const auto& b : wo.idlePhase)
+      total += b.heapBytes();
+    for(const auto& b : wo.idleAge)
+      total += b.heapBytes();
+    for(const auto& slab : wo.idleDensePool)
+      total += slab.capacity() * sizeof(uint64_t);
+    return total;
+    }
+  static size_t idleDensePoolSize(const WorldObjects& wo) noexcept { return wo.idleDensePool.size(); }
+  static bool   assertIdlePoolAllZero(const WorldObjects& wo) noexcept {
+    for(const auto& slab : wo.idleDensePool)
+      for(const uint64_t w : slab)
+        if(w != 0)
+          return false;
+    return true;
+    }
+  static size_t idlePhaseNonEmptyCount(const WorldObjects& wo) noexcept {
+    size_t c = 0;
+    for(const auto& b : wo.idlePhase)
+      if(!b.empty())
+        ++c;
+    return c;
+    }
+  static size_t idleAgeNonEmptyCount(const WorldObjects& wo) noexcept {
+    size_t c = 0;
+    for(const auto& b : wo.idleAge)
+      if(!b.empty())
+        ++c;
+    return c;
+    }
+  static size_t   idleParkedCount(const WorldObjects& wo) noexcept { return wo.idleParkedCount; }
+  static uint64_t idlePeriod(const WorldObjects& wo) noexcept { return wo.idlePeriod; }
+  static uint64_t simTickClock(const WorldObjects& wo) noexcept { return wo.simTickClock; }
+  static void     setSimTickClock(WorldObjects& wo, uint64_t t) noexcept { wo.simTickClock = t; }
+  static uint64_t societyWalkDeferred(const WorldObjects& wo) noexcept { return wo.simTiers.societyWalkDeferred; }
+  static const std::vector<uint64_t>& idleReady(const WorldObjects& wo) noexcept { return wo.idleReady; }
+  static const std::vector<uint64_t>& idleParked(const WorldObjects& wo) noexcept { return wo.idleParked; }
+  static const std::vector<uint64_t>& nativeNpcMask(const WorldObjects& wo) noexcept { return wo.nativeNpcMask; }
+  static void   prepareIdleNpcCadence(WorldObjects& wo, uint64_t dt, uint64_t period) {
+    wo.prepareIdleNpcCadence(dt, period);
+    }
+  static size_t clearIdleNpcCadence(WorldObjects& wo, uint64_t clock, size_t visited = 0,
+                                    size_t* nativeDeferred = nullptr) {
+    return wo.clearIdleNpcCadence(clock, visited, nativeDeferred);
+    }
+  static void   parkIdleNpc(WorldObjects& wo, Npc& npc, bool nativeCombat) {
+    wo.parkIdleNpc(npc, nativeCombat);
+    }
+  static void   unparkIdleNpc(WorldObjects& wo, Npc& npc, uint64_t clock) {
+    wo.unparkIdleNpc(npc, clock);
+    }
+  static void   noteIdleNpcChange(WorldObjects& wo, Npc& npc) {
+    wo.noteIdleNpcChange(npc);
+    }
+  static size_t nextNativeNpc(const WorldObjects& wo, size_t first, bool persistent, bool idleCadence) {
+    return wo.nextNativeNpc(first, persistent, idleCadence);
     }
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -1349,6 +1414,701 @@ void test10kScaleAndBenchmark(Gothic& gothic) {
     wobj.prepareRagdolls();
     assertRagdollPrepareInvariants(wobj);
     }
+
+  // 6. Sparse idle NPC cadence wheel (WorldObjects::prepareIdleNpcCadence):
+  //    10k+ real-WorldObjects bit-exact parity, edge cases & paired A/B/B/A microbenchmarks.
+  {
+    static_assert(sizeof(NpcSimTick::State) <= 24,
+                  "NpcSimTick::State must not grow for sparse idle cadence buckets");
+
+    WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+    const size_t words = WorldDeferredAnimContract::nativeNpcMask(wobj).size();
+    CHECK(words > 150);
+
+    // Dense reference oracle mirroring the pre-change 199-mask WorldObjects cadence wheel.
+    struct DenseWheelOracle final {
+      std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> phase;
+      std::array<std::vector<uint64_t>, WorldDeferredAnimContract::IdleAgeSlots> age;
+      std::vector<uint64_t> parked, ready, walkParked, nativeParked, urgent;
+      uint64_t period = 0;
+
+      void rebuild(size_t w, uint64_t p) {
+        period = p;
+        parked.assign(w, 0);
+        ready.assign(w, 0);
+        walkParked.assign(w, 0);
+        nativeParked.assign(w, 0);
+        urgent.assign(w, 0);
+        for(auto& m : phase) m.assign(w, 0);
+        for(auto& m : age)   m.assign(w, 0);
+        }
+
+      void prepare(uint64_t clock, uint64_t dt) {
+        if(period == 0)
+          return;
+        if(dt >= period) {
+          ready = parked;
+          return;
+          }
+        std::fill(ready.begin(), ready.end(), 0);
+        const uint64_t prev = clock - dt;
+        for(uint64_t t = prev + 1; t <= clock; ++t) {
+          const auto& m = phase[t % period];
+          for(size_t i = 0; i < m.size(); ++i)
+            ready[i] |= m[i];
+          }
+        for(uint64_t t = prev + 1; t <= clock + dt; ++t) {
+          const auto& m = age[t % WorldDeferredAnimContract::IdleAgeSlots];
+          for(size_t i = 0; i < m.size(); ++i)
+            ready[i] |= m[i];
+          }
+        }
+
+      void park(size_t idx, uint64_t ph, uint64_t lastTick, bool walk, bool nativeCombat) {
+        const size_t w = idx / 64;
+        const uint64_t bit = uint64_t(1) << (idx % 64);
+        const uint64_t ag = lastTick + 3 * period / 2 + 1;
+        parked[w] |= bit;
+        if(walk) walkParked[w] |= bit;
+        if(nativeCombat) nativeParked[w] |= bit;
+        ready[w] |= bit;
+        phase[ph][w] |= bit;
+        age[ag % WorldDeferredAnimContract::IdleAgeSlots][w] |= bit;
+        }
+
+      void unpark(size_t idx, uint64_t ph, uint64_t lastTick) {
+        const size_t w = idx / 64;
+        const uint64_t bit = uint64_t(1) << (idx % 64);
+        const uint64_t ag = lastTick + 3 * period / 2 + 1;
+        parked[w] &= ~bit;
+        walkParked[w] &= ~bit;
+        nativeParked[w] &= ~bit;
+        urgent[w] &= ~bit;
+        phase[ph][w] &= ~bit;
+        age[ag % WorldDeferredAnimContract::IdleAgeSlots][w] &= ~bit;
+        }
+
+      void noteUrgent(size_t idx) {
+        urgent[idx / 64] |= (uint64_t(1) << (idx % 64));
+        }
+
+      size_t heapBytes() const noexcept {
+        size_t total = 0;
+        for(const auto& m : phase) total += m.capacity() * sizeof(uint64_t);
+        for(const auto& m : age)   total += m.capacity() * sizeof(uint64_t);
+        return total;
+        }
+      };
+
+    const uint64_t savedClock = WorldDeferredAnimContract::simTickClock(wobj);
+    uint64_t clock = 10000;
+    WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+    WorldDeferredAnimContract::invalidateNpcOrder(wobj);
+    WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+
+    // 6a. P = 0 (empty wheel): 0 B bucket heap, 0 ready bits, period=0 releases everything.
+    WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, 8, 33);
+    CHECK(WorldDeferredAnimContract::idlePeriod(wobj) == 33);
+    CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 0);
+    CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) == 0);
+    CHECK(WorldDeferredAnimContract::idlePhaseNonEmptyCount(wobj) == 0);
+    CHECK(WorldDeferredAnimContract::idleAgeNonEmptyCount(wobj) == 0);
+
+    // 6b. Multi-frame bit-exact parity across Sparse, Dense, dt=0, dt=8, dt=16, dt=25 (age deadline!),
+    //     dt=33 (dt>=period fast path), noteIdleNpcChange (idleUrgent), and period change (33 -> 50 -> 0 -> 33).
+    DenseWheelOracle oracle;
+    oracle.rebuild(words, 33);
+
+    const auto& curArr = WorldDeferredAnimContract::npcArr(wobj);
+    std::vector<uint64_t> parkedLastTick(curArr.size(), 0);
+    std::vector<uint8_t>  isParked(curArr.size(), 0);
+    auto verifyWheelParity = [&]() {
+      CHECK(WorldDeferredAnimContract::idleReady(wobj) == oracle.ready);
+      CHECK(WorldDeferredAnimContract::idleParked(wobj) == oracle.parked);
+      CHECK(WorldDeferredAnimContract::assertIdlePoolAllZero(wobj));
+      size_t pop = 0;
+      for(const uint64_t m : oracle.parked)
+        pop += size_t(std::popcount(m));
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == pop);
+      };
+
+    // Park 400 scattered NPCs (Sparse mode on words=157 where maxSparseCap=64 -> promotes > 40 words).
+    for(size_t k = 0; k < 400; ++k) {
+      const size_t idx = (k * 23 + 1) % curArr.size();
+      if(isParked[idx])
+        continue;
+      Npc& npc = *curArr[idx];
+      npc.simTick().pending = (k % 3) * 4;
+      npc.simTick().walkScheduled = ((k & 3u) == 0u);
+      const uint64_t ph = NpcSimTick::phase(npc, 33);
+      const uint64_t lastTick = clock - npc.simTick().pending;
+      WorldDeferredAnimContract::parkIdleNpc(wobj, npc, (k & 7u) == 0u);
+      oracle.park(idx, ph, lastTick, npc.simTick().walkScheduled, (k & 7u) == 0u);
+      parkedLastTick[idx] = lastTick;
+      isParked[idx] = 1;
+      }
+    verifyWheelParity();
+    CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) < oracle.heapBytes() / 4);
+
+    // Trigger urgent wake on several parked NPCs before stepping.
+    for(size_t k = 0; k < 15; ++k) {
+      const size_t idx = (k * 23 + 1) % curArr.size();
+      if(isParked[idx]) {
+        WorldDeferredAnimContract::noteIdleNpcChange(wobj, *curArr[idx]);
+        oracle.noteUrgent(idx);
+        }
+      }
+
+    const uint64_t stepSchedule[] = {0, 8, 8, 8, 16, 25, 8, 33, 8, 8, 22, 0, 8};
+    for(size_t step = 0; step < sizeof(stepSchedule) / sizeof(stepSchedule[0]); ++step) {
+      const uint64_t dt = stepSchedule[step];
+      const uint64_t prev = clock;
+      clock += dt;
+      WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+      WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, dt, 33);
+      oracle.prepare(clock, dt);
+      verifyWheelParity();
+
+      // On step 0 (dt == 0), idleReady is all zeros, yet noteIdleNpcChange (idleUrgent) must make urgent NPCs visitable.
+      if(step == 0) {
+        size_t urgentSeen = 0;
+        for(size_t idx = WorldDeferredAnimContract::nextNativeNpc(wobj, 0, false, true);
+            idx < curArr.size();
+            idx = WorldDeferredAnimContract::nextNativeNpc(wobj, idx + 1, false, true)) {
+          const size_t w = idx / 64;
+          const uint64_t bit = uint64_t(1) << (idx % 64);
+          if((oracle.parked[w] & bit) != 0) {
+            CHECK((oracle.urgent[w] & bit) != 0);
+            ++urgentSeen;
+            }
+          }
+        CHECK(urgentSeen == 15);
+        }
+
+      // Unpark every ready or urgent parked NPC (exact same selection as tickNpcs) and re-park a subset.
+      for(size_t w = 0; w < words; ++w) {
+        uint64_t wake = oracle.parked[w] & (oracle.ready[w] | oracle.urgent[w]);
+        while(wake != 0) {
+          const size_t idx = w * 64 + size_t(std::countr_zero(wake));
+          wake &= wake - 1;
+          Npc& npc = *curArr[idx];
+          const uint64_t ph = NpcSimTick::phase(npc, 33);
+          WorldDeferredAnimContract::unparkIdleNpc(wobj, npc, prev);
+          oracle.unpark(idx, ph, parkedLastTick[idx]);
+          isParked[idx] = 0;
+          CHECK(!npc.simTick().idleParked);
+          CHECK(npc.simTick().pending == prev - parkedLastTick[idx]);
+          if(dt < 33 && ((idx + step) % 5 != 0)) {
+            npc.simTick().pending = 0;
+            WorldDeferredAnimContract::parkIdleNpc(wobj, npc, (idx & 7u) == 0u);
+            oracle.park(idx, ph, clock, npc.simTick().walkScheduled, (idx & 7u) == 0u);
+            parkedLastTick[idx] = clock;
+            isParked[idx] = 1;
+            }
+          }
+        }
+      verifyWheelParity();
+
+      // On step 3, ramp up to ALL non-player NPCs (Dense phase buckets) to verify Sparse->Dense->Sparse.
+      if(step == 3) {
+        for(size_t idx = 1; idx < curArr.size(); ++idx) {
+          if(isParked[idx])
+            continue;
+          Npc& npc = *curArr[idx];
+          npc.simTick().pending = 0;
+          const uint64_t ph = NpcSimTick::phase(npc, 33);
+          WorldDeferredAnimContract::parkIdleNpc(wobj, npc, (idx & 3u) == 0u);
+          oracle.park(idx, ph, clock, npc.simTick().walkScheduled, (idx & 3u) == 0u);
+          parkedLastTick[idx] = clock;
+          isParked[idx] = 1;
+          }
+        verifyWheelParity();
+        CHECK(WorldDeferredAnimContract::idleAgeNonEmptyCount(wobj) <= 6);
+        CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) < oracle.heapBytes() / 3);
+        }
+      if(step == 7) {
+        // dt == 33 woke & unparked every NPC -> all buckets Empty, dense pool bounded.
+        CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 0);
+        CHECK(WorldDeferredAnimContract::idlePhaseNonEmptyCount(wobj) == 0);
+        CHECK(WorldDeferredAnimContract::idleAgeNonEmptyCount(wobj) == 0);
+        CHECK(WorldDeferredAnimContract::idleDensePoolSize(wobj) <=
+              WorldDeferredAnimContract::IdleBitBucket::MaxPooledDense);
+        }
+      if(step == 8) {
+        // Re-park 200 NPCs from Empty state so steps 9..12 test re-growth, age deadline (dt=22), and dt=0.
+        for(size_t k = 0; k < 200; ++k) {
+          const size_t idx = (k * 37 + 2) % curArr.size();
+          if(idx == 0 || isParked[idx])
+            continue;
+          Npc& npc = *curArr[idx];
+          npc.simTick().pending = 0;
+          const uint64_t ph = NpcSimTick::phase(npc, 33);
+          WorldDeferredAnimContract::parkIdleNpc(wobj, npc, (k & 3u) == 0u);
+          oracle.park(idx, ph, clock, npc.simTick().walkScheduled, (k & 3u) == 0u);
+          parkedLastTick[idx] = clock;
+          isParked[idx] = 1;
+          }
+        verifyWheelParity();
+        }
+      }
+
+    // 6c. clearIdleNpcCadence fast-path (!npcDispatchDirty) exact deferred/walk/native accounting.
+    {
+      const uint64_t prev = clock;
+      clock += 8;
+      WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+      WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, 8, 33);
+      oracle.prepare(clock, 8);
+      verifyWheelParity();
+
+      const size_t visitedCutoff = curArr.size() / 2;
+      size_t expectedDef = 0, expectedWalkDef = 0, expectedNativeDef = 0;
+      for(size_t idx = 0; idx < visitedCutoff; ++idx) {
+        const size_t w = idx / 64;
+        const uint64_t bit = uint64_t(1) << (idx % 64);
+        if((oracle.parked[w] & bit) != 0 && (oracle.ready[w] & bit) == 0) {
+          ++expectedDef;
+          if((oracle.walkParked[w] & bit) != 0)
+            ++expectedWalkDef;
+          if((oracle.nativeParked[w] & bit) != 0)
+            ++expectedNativeDef;
+          }
+        }
+      const uint64_t walkBefore = WorldDeferredAnimContract::societyWalkDeferred(wobj);
+      size_t gotNativeDef = 0;
+      const size_t gotDef = WorldDeferredAnimContract::clearIdleNpcCadence(wobj, prev, visitedCutoff, &gotNativeDef);
+      CHECK(gotDef > 0);
+      CHECK(gotDef == expectedDef);
+      CHECK(WorldDeferredAnimContract::societyWalkDeferred(wobj) - walkBefore == expectedWalkDef);
+      CHECK(gotNativeDef == expectedNativeDef);
+      CHECK(WorldDeferredAnimContract::idlePeriod(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleDensePoolSize(wobj) == 0);
+      for(size_t idx = 0; idx < curArr.size(); ++idx) {
+        if(isParked[idx]) {
+          CHECK(!curArr[idx]->simTick().idleParked);
+          const uint64_t expectPending = (idx < visitedCutoff ? clock : prev) - parkedLastTick[idx];
+          CHECK(curArr[idx]->simTick().pending == expectPending);
+          isParked[idx] = 0;
+          }
+        }
+    }
+
+    // 6d. Mid-wheel period change (33 -> 50 -> 0), clearIdleNpcCadence fallback (npcDispatchDirty == true),
+    //     and stale-bitset regression (takeNpc -> refreshSocietyDispatch -> prepareIdleNpcCadence with shifted tail).
+    {
+      // 6d-0: Mid-wheel period change (33 -> 50 -> 0) automatically clears parked NPCs and releases buckets.
+      clock += 8;
+      WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+      WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, 8, 33);
+      CHECK(WorldDeferredAnimContract::idlePeriod(wobj) == 33);
+      for(size_t idx = 1; idx <= 12; ++idx) {
+        curArr[idx]->simTick().pending = 0;
+        WorldDeferredAnimContract::parkIdleNpc(wobj, *curArr[idx], false);
+        }
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 12);
+      clock += 8;
+      WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+      WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, 8, 50);
+      CHECK(WorldDeferredAnimContract::idlePeriod(wobj) == 50);
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) == 0);
+      for(size_t idx = 1; idx <= 12; ++idx)
+        CHECK(!curArr[idx]->simTick().idleParked);
+
+      // Park head AND tail NPCs, then takeNpc(victim) mid-wheel and call clearIdleNpcCadence directly.
+      std::vector<Npc*> parkedGroup;
+      for(size_t idx = 1; idx <= 20; ++idx) {
+        Npc& npc = *curArr[idx];
+        npc.simTick().pending = 0;
+        WorldDeferredAnimContract::parkIdleNpc(wobj, npc, false);
+        parkedGroup.push_back(&npc);
+        }
+      for(size_t idx = curArr.size() - 4; idx < curArr.size(); ++idx) {
+        Npc& npc = *curArr[idx];
+        npc.simTick().pending = 0;
+        WorldDeferredAnimContract::parkIdleNpc(wobj, npc, false);
+        parkedGroup.push_back(&npc);
+        }
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 24);
+      Npc* victim = parkedGroup[5];
+      auto taken = wobj.takeNpc(victim);
+      CHECK(taken != nullptr);
+      CHECK(!taken->simTick().idleParked);
+      CHECK(WorldDeferredAnimContract::npcDispatchDirty(wobj));
+      const size_t gotDef = WorldDeferredAnimContract::clearIdleNpcCadence(wobj, clock, 100, nullptr);
+      CHECK(gotDef == 0); // All 24 were freshly parked this tick (idleReady bit set).
+      CHECK(WorldDeferredAnimContract::idlePeriod(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleDensePoolSize(wobj) == 0);
+      for(size_t k = 0; k < parkedGroup.size(); ++k)
+        if(k != 5)
+          CHECK(!parkedGroup[k]->simTick().idleParked);
+      taken.reset();
+      WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+
+      // 6d-1: Stale-bitset regression: takeNpc(head) + refreshSocietyDispatch() clears npcDispatchDirty
+      //       while idleCadenceInvalid remains true and tail NPCs have shifted indices!
+      clock += 8;
+      WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+      WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, 8, 33);
+      const auto& afterTakeArr = WorldDeferredAnimContract::npcArr(wobj);
+      Npc* headVictim = afterTakeArr[2].get();
+      std::vector<Npc*> shiftedTail;
+      for(size_t idx = afterTakeArr.size() - 5; idx < afterTakeArr.size(); ++idx) {
+        Npc& npc = *afterTakeArr[idx];
+        npc.simTick().pending = 0;
+        WorldDeferredAnimContract::parkIdleNpc(wobj, npc, false);
+        shiftedTail.push_back(&npc);
+        }
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 5);
+      auto takenHead = wobj.takeNpc(headVictim);
+      CHECK(takenHead != nullptr);
+      WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+      CHECK(!WorldDeferredAnimContract::npcDispatchDirty(wobj));
+      // Now prepareIdleNpcCadence must still clear all 5 shifted tail NPCs via npcArr fallback!
+      clock += 8;
+      WorldDeferredAnimContract::setSimTickClock(wobj, clock);
+      WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, 8, 0);
+      CHECK(WorldDeferredAnimContract::idlePeriod(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleParkedCount(wobj) == 0);
+      CHECK(WorldDeferredAnimContract::idleBucketHeapBytes(wobj) == 0);
+      for(Npc* tailNpc : shiftedTail)
+        CHECK(!tailNpc->simTick().idleParked);
+      takenHead.reset();
+      WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+    }
+
+    // 6e. Real WorldObjects N=10,000 paired A/B/B/A prepareIdleNpcCadence microbenchmarks (P=0, P=500, P=10000).
+    {
+      const auto& benchArr = WorldDeferredAnimContract::npcArr(wobj);
+      const size_t benchWords = WorldDeferredAnimContract::nativeNpcMask(wobj).size();
+      const uint64_t benchPeriod = 33;
+      const uint64_t benchDt = 8;
+
+      auto runWorldBench = [&](const char* label, size_t parkTarget) {
+        WorldDeferredAnimContract::invalidateNpcOrder(wobj);
+        WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+        uint64_t t = 50000;
+        WorldDeferredAnimContract::setSimTickClock(wobj, t);
+        WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, benchDt, benchPeriod);
+        DenseWheelOracle base;
+        base.rebuild(benchWords, benchPeriod);
+
+        const size_t stride = parkTarget == 0 ? 1 : std::max<size_t>(1, (benchArr.size() - 1) / parkTarget);
+        size_t parked = 0;
+        for(size_t idx = 1; idx < benchArr.size() && parked < parkTarget; idx += stride) {
+          Npc& npc = *benchArr[idx];
+          npc.simTick().pending = (parked % 4) * benchDt;
+          const uint64_t ph = NpcSimTick::phase(npc, benchPeriod);
+          const uint64_t lastT = t - npc.simTick().pending;
+          WorldDeferredAnimContract::parkIdleNpc(wobj, npc, false);
+          base.park(idx, ph, lastT, false, false);
+          ++parked;
+          }
+        const size_t beforeBytes = base.heapBytes();
+        const size_t afterBytes  = WorldDeferredAnimContract::idleBucketHeapBytes(wobj);
+
+        std::vector<double> beforeUs, afterUs;
+        beforeUs.reserve(kBenchRounds);
+        afterUs.reserve(kBenchRounds);
+        constexpr size_t kStepsPerRound = 16;
+        for(size_t r = 0; r < kBenchRounds; ++r) {
+          const uint64_t baseClock = t + benchDt;
+          auto runBefore = [&]() {
+            const auto t0 = Clock::now();
+            uint64_t acc = 0;
+            for(size_t s = 0; s < kStepsPerRound; ++s) {
+              base.prepare(baseClock + s * benchDt, benchDt);
+              acc += base.ready[0];
+              }
+            const auto t1 = Clock::now();
+            volatile uint64_t sink = acc;
+            (void)sink;
+            beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count() / double(kStepsPerRound));
+            };
+          auto runAfter = [&]() {
+            const auto t0 = Clock::now();
+            uint64_t acc = 0;
+            for(size_t s = 0; s < kStepsPerRound; ++s) {
+              WorldDeferredAnimContract::setSimTickClock(wobj, baseClock + s * benchDt);
+              WorldDeferredAnimContract::prepareIdleNpcCadence(wobj, benchDt, benchPeriod);
+              acc += WorldDeferredAnimContract::idleReady(wobj)[0];
+              }
+            const auto t1 = Clock::now();
+            volatile uint64_t sink = acc;
+            (void)sink;
+            afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count() / double(kStepsPerRound));
+            };
+          if((r & 1u) == 0u) {
+            runBefore();
+            runAfter();
+            } else {
+            runAfter();
+            runBefore();
+            }
+          CHECK(WorldDeferredAnimContract::idleReady(wobj) == base.ready);
+          }
+
+        const TimingStats bSt = summarizeTimings(beforeUs);
+        const TimingStats aSt = summarizeTimings(afterUs);
+        std::printf("BENCH idle_cadence_prepare [%s] N=%zu P=%zu words=%zu rounds=%zu "
+                    "before_bytes=%zu after_bytes=%zu "
+                    "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                    label, benchArr.size(), parked, benchWords, kBenchRounds,
+                    beforeBytes, afterBytes, bSt.medianUs, bSt.p95Us, aSt.medianUs, aSt.p95Us);
+        WorldDeferredAnimContract::clearIdleNpcCadence(wobj, t, 0, nullptr);
+        };
+
+      runWorldBench("world10k_P0", 0);
+      runWorldBench("world10k_P500", 500);
+      runWorldBench("world10k_P10000", benchArr.size() - 1);
+    }
+
+    WorldDeferredAnimContract::setSimTickClock(wobj, savedClock);
+    WorldDeferredAnimContract::invalidateNpcOrder(wobj);
+    WorldDeferredAnimContract::refreshSocietyDispatch(wobj);
+  }
+  }
+
+void testIdleBitBucketUnitAnd1MScale() {
+  using Bucket = WorldDeferredAnimContract::IdleBitBucket;
+  using Clock  = std::chrono::steady_clock;
+
+  // 1. Small-world direct-to-Dense (W <= 16, i.e. N <= 1024): Empty -> Dense -> Empty (pool recycled).
+  {
+    constexpr size_t kSmallW = 16;
+    std::vector<std::vector<uint64_t>> pool;
+    Bucket b;
+    CHECK(b.empty() && b.heapBytes() == 0);
+    b.set(3, uint64_t(1) << 17, kSmallW, pool);
+    CHECK(b.mode == Bucket::Mode::Dense && b.activeWords == 1);
+    b.clear(3, uint64_t(1) << 17, kSmallW, pool);
+    CHECK(b.empty() && b.heapBytes() == 0 && pool.size() == 1);
+    for(const uint64_t v : pool[0])
+      CHECK(v == 0);
+  }
+
+  // 2. Large-world (W = 15,625 -> 1,000,000 NPCs) full lifecycle:
+  //    Empty -> Sparse -> rehash -> Dense -> demoteToSparse -> shrink -> Empty, bit-exact vs dense oracle.
+  {
+    constexpr size_t kLargeW = 15625;
+    std::vector<std::vector<uint64_t>> pool;
+    std::vector<uint64_t> ref(kLargeW, 0);
+    Bucket b;
+    auto checkParity = [&]() {
+      std::vector<uint64_t> ready(kLargeW, 0);
+      std::vector<uint32_t> dirty;
+      bool allDirty = false;
+      b.applyTo(ready, dirty, allDirty);
+      CHECK(ready == ref);
+      if(!allDirty) {
+        for(const uint32_t w : dirty)
+          ready[w] = 0;
+        for(const uint64_t v : ready)
+          CHECK(v == 0);
+        }
+      for(const auto& slab : pool)
+        for(const uint64_t v : slab)
+          CHECK(v == 0);
+      };
+
+    // Idempotency & missing-word clear safety in Mode::Sparse before stress churn.
+    b.set(42, uint64_t(1) << 3, kLargeW, pool);
+    b.set(42, uint64_t(1) << 3, kLargeW, pool); // duplicate bit must not double-count activeWords
+    b.set(42, uint64_t(1) << 9, kLargeW, pool);
+    CHECK(b.mode == Bucket::Mode::Sparse && b.activeWords == 1);
+    b.clear(999, uint64_t(1) << 1, kLargeW, pool); // missing word
+    b.clear(42, uint64_t(1) << 5, kLargeW, pool);  // missing bit in existing word
+    CHECK(b.activeWords == 1);
+    b.clear(42, uint64_t(1) << 3, kLargeW, pool);  // partial bit clear leaves word active
+    CHECK(b.activeWords == 1);
+    b.clear(42, uint64_t(1) << 9, kLargeW, pool);  // last bit returns to Empty
+    CHECK(b.empty() && b.heapBytes() == 0);
+
+    // Heavy randomized Sparse collision churn (insert + backward-shift delete + re-insert).
+    uint32_t rng = 0x12345678u;
+    auto nextRng = [&]() -> uint32_t {
+      rng ^= rng << 13;
+      rng ^= rng >> 17;
+      rng ^= rng << 5;
+      return rng;
+      };
+    for(size_t step = 0; step < 4000; ++step) {
+      const size_t w = size_t(nextRng() % 128u) * 97u; // Spread across kLargeW with frequent collisions in small cap.
+      const uint64_t bit = uint64_t(1) << (nextRng() & 63u);
+      if((nextRng() & 1u) != 0u) {
+        b.set(w, bit, kLargeW, pool);
+        ref[w] |= bit;
+        } else {
+        b.clear(w, bit, kLargeW, pool);
+        ref[w] &= ~bit;
+        }
+      if((step & 63u) == 63u)
+        checkParity();
+      }
+    checkParity();
+    CHECK(b.mode == Bucket::Mode::Sparse);
+
+    // Push past maxSparseLoad(4096) = 2560 active words -> promotes to Dense.
+    for(size_t w = 0; w < 3000; ++w) {
+      const uint64_t bit = uint64_t(1) << (w & 63u);
+      b.set(w * 5, bit, kLargeW, pool);
+      ref[w * 5] |= bit;
+      }
+    CHECK(b.mode == Bucket::Mode::Dense);
+    checkParity();
+
+    // Hysteresis check: dropping to ~1000 words (between demote=640 and promote=2560) stays Dense (no thrash).
+    for(size_t w = 0; w < kLargeW; ++w) {
+      if(ref[w] != 0 && (w % 3) != 0) {
+        b.clear(w, ref[w], kLargeW, pool);
+        ref[w] = 0;
+        }
+      }
+    CHECK(b.mode == Bucket::Mode::Dense);
+    checkParity();
+
+    // Clear down below demoteThreshold(15625) = 640 -> demotes to Sparse & returns zeroed slab to pool!
+    for(size_t w = 0; w < kLargeW; ++w) {
+      if(ref[w] != 0 && (w % 13) != 0) {
+        b.clear(w, ref[w], kLargeW, pool);
+        ref[w] = 0;
+        }
+      }
+    CHECK(b.mode == Bucket::Mode::Sparse);
+    CHECK(pool.size() == 1);
+    checkParity();
+
+    // Clear all remaining bits -> shrinks & returns to Empty with 0 B heap.
+    for(size_t w = 0; w < kLargeW; ++w) {
+      if(ref[w] != 0) {
+        b.clear(w, ref[w], kLargeW, pool);
+        ref[w] = 0;
+        }
+      }
+    CHECK(b.empty() && b.heapBytes() == 0);
+    checkParity();
+  }
+
+  // 3. Synthetic 1,000,000-NPC timing wheel (W = 15,625, period = 33 ms, dt = 8 ms):
+  //    verify footprint & paired A/B/B/A prepareIdleNpcCadence across P=0, P=10k, and P=1M.
+  {
+    constexpr size_t   kWords1M = 15625; // 1,000,000 NPCs / 64
+    constexpr uint64_t kPeriod  = 33;
+    constexpr uint64_t kDt      = 8;
+    constexpr size_t   kRounds  = 24;
+    constexpr size_t   kDenseBaselineBytes = (NpcSimTick::MaxPeriodMs + WorldDeferredAnimContract::IdleAgeSlots) *
+                                             kWords1M * sizeof(uint64_t);
+
+    auto run1MRegime = [&](const char* label, size_t parkCount, size_t maxExpectedBytes) {
+      std::array<Bucket, NpcSimTick::MaxPeriodMs>                  sparsePhase;
+      std::array<Bucket, WorldDeferredAnimContract::IdleAgeSlots>  sparseAge;
+      std::vector<std::vector<uint64_t>>                           pool;
+      std::vector<uint64_t>                                        sparseReady(kWords1M, 0);
+      std::vector<uint32_t>                                        dirtyWords;
+      bool                                                         allDirty = false;
+
+      std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs>                 densePhase;
+      std::array<std::vector<uint64_t>, WorldDeferredAnimContract::IdleAgeSlots> denseAge;
+      std::vector<uint64_t>                                                      denseReady(kWords1M, 0);
+      for(auto& v : densePhase) v.assign(kWords1M, 0);
+      for(auto& v : denseAge)   v.assign(kWords1M, 0);
+
+      const uint64_t clock0 = 10000;
+      const size_t stride = parkCount == 0 ? 1 : std::max<size_t>(1, (kWords1M * 64) / parkCount);
+      size_t inserted = 0;
+      for(size_t idx = 0; idx < kWords1M * 64 && inserted < parkCount; idx += stride) {
+        const size_t w = idx / 64;
+        const uint64_t bit = uint64_t(1) << (idx % 64);
+        const uint64_t ph = NpcSimTick::phase(uint32_t(idx + 1), kPeriod);
+        // Steady 120 FPS (dt=8 ms, period=33 ms): lastIdleTick is one of the 4 most recent frames.
+        const uint64_t lastTick = clock0 - (inserted % 4) * kDt;
+        const uint64_t ageSlot = (lastTick + 3 * kPeriod / 2 + 1) % WorldDeferredAnimContract::IdleAgeSlots;
+        sparsePhase[ph].set(w, bit, kWords1M, pool);
+        sparseAge[ageSlot].set(w, bit, kWords1M, pool);
+        densePhase[ph][w] |= bit;
+        denseAge[ageSlot][w] |= bit;
+        ++inserted;
+        }
+
+      size_t afterBytes = 0;
+      for(const auto& b : sparsePhase) afterBytes += b.heapBytes();
+      for(const auto& b : sparseAge)   afterBytes += b.heapBytes();
+      for(const auto& s : pool)        afterBytes += s.capacity() * sizeof(uint64_t);
+      CHECK(afterBytes <= maxExpectedBytes);
+
+      std::vector<double> beforeUs, afterUs;
+      beforeUs.reserve(kRounds);
+      afterUs.reserve(kRounds);
+      for(size_t r = 0; r < kRounds; ++r) {
+        const uint64_t clk = clock0 + (r + 1) * kDt;
+        const uint64_t prev = clk - kDt;
+        auto runBefore = [&]() {
+          const auto t0 = Clock::now();
+          std::fill(denseReady.begin(), denseReady.end(), 0);
+          for(uint64_t t = prev + 1; t <= clk; ++t) {
+            const auto& m = densePhase[t % kPeriod];
+            for(size_t i = 0; i < kWords1M; ++i)
+              denseReady[i] |= m[i];
+            }
+          for(uint64_t t = prev + 1; t <= clk + kDt; ++t) {
+            const auto& m = denseAge[t % WorldDeferredAnimContract::IdleAgeSlots];
+            for(size_t i = 0; i < kWords1M; ++i)
+              denseReady[i] |= m[i];
+            }
+          const auto t1 = Clock::now();
+          volatile uint64_t sink = denseReady[0];
+          (void)sink;
+          beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+          };
+        auto runAfter = [&]() {
+          const auto t0 = Clock::now();
+          if(allDirty) {
+            std::fill(sparseReady.begin(), sparseReady.end(), 0);
+            dirtyWords.clear();
+            allDirty = false;
+            } else if(!dirtyWords.empty()) {
+            for(const uint32_t w : dirtyWords)
+              sparseReady[w] = 0;
+            dirtyWords.clear();
+            }
+          if(inserted != 0) {
+            for(uint64_t t = prev + 1; t <= clk; ++t)
+              sparsePhase[t % kPeriod].applyTo(sparseReady, dirtyWords, allDirty);
+            for(uint64_t t = prev + 1; t <= clk + kDt; ++t)
+              sparseAge[t % WorldDeferredAnimContract::IdleAgeSlots].applyTo(sparseReady, dirtyWords, allDirty);
+            }
+          const auto t1 = Clock::now();
+          volatile uint64_t sink = sparseReady[0];
+          (void)sink;
+          afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+          };
+        if((r & 1u) == 0u) {
+          runBefore();
+          runAfter();
+          } else {
+          runAfter();
+          runBefore();
+          }
+        CHECK(sparseReady == denseReady);
+        }
+
+      const TimingStats bSt = summarizeTimings(beforeUs);
+      const TimingStats aSt = summarizeTimings(afterUs);
+      std::printf("BENCH idle_cadence_wheel_1M [%s] words=%zu P=%zu rounds=%zu "
+                  "before_bytes=%zu after_bytes=%zu "
+                  "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                  label, kWords1M, inserted, kRounds,
+                  kDenseBaselineBytes, afterBytes, bSt.medianUs, bSt.p95Us, aSt.medianUs, aSt.p95Us);
+      };
+
+    run1MRegime("1M_P0", 0, 0);
+    run1MRegime("1M_P10k", 10000, 1500000);
+    run1MRegime("1M_P1M", 1000000, 6500000);
+  }
   }
 
 } // namespace
@@ -1380,6 +2140,7 @@ int main() {
     CHECK(gothic.isStandaloneGame());
 
     testCorrectnessAndSaveLoad(gothic);
+    testIdleBitBucketUnitAnd1MScale();
     test10kScaleAndBenchmark(gothic);
     }
   catch(const std::exception& e) {
