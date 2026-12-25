@@ -6,6 +6,7 @@
 #include "game/deedwitness.h"
 #include "game/gamerules.h"
 #include "game/inventory.h"
+#include "modkit/contentregistry.h"
 #include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
@@ -61,6 +62,15 @@ HeroDeed::Person resolveRoomOwner(Npc& hero, std::string_view portal) {
   }
 
 }
+
+HeroDeed::AnimalVictim HeroDeed::classifyAnimal(const Npc& victim) {
+  const auto& rule = victim.world().contentRegistry().rules().crime.protectedAnimals;
+  if(std::find(rule.guilds.begin(), rule.guilds.end(), int32_t(victim.guild())) == rule.guilds.end())
+    return AnimalVictim::Other;
+  if(rule.exemptAivar >= 0 && victim.handlePtr()->aivar[size_t(rule.exemptAivar)] != 0)
+    return AnimalVictim::Exempt;
+  return AnimalVictim::Protected;
+  }
 
 int32_t HeroDeed::constant(Npc& npc, std::string_view name, int32_t fallback) {
   return npc.world().rules().intSymbol(name,fallback);
@@ -141,8 +151,9 @@ std::shared_ptr<HeroDeed> HeroDeed::snapshot(Npc& hero, std::string_view kind, N
     }
   if(victim!=nullptr) {
     d->victim = person(*victim);
-    d->victimIsMonster = victim->isMonster();
-    d->victimIsSheep = int32_t(victim->guild())==constant(hero,"GIL_SHEEP");
+    // Murder distinguishes humans from all other victims, including orc-only guilds.
+    d->victimIsMonster = kind=="murder" ? !victim->isHuman() : victim->isMonster();
+    d->animal = classifyAnimal(*victim);
     d->victimToughGuy = aivar(*victim,"AIV_ToughGuy")!=0;
     const auto attackState = rules.findSymbolIndex("ZS_ATTACK");
     d->victimInFight = attackState!=size_t(-1) && victim->isInState(ScriptFn(attackState));

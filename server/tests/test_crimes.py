@@ -20,7 +20,7 @@ from gothic_ai.llm.fake import FakeBackend
 from gothic_ai.memory import MemoryStore
 from gothic_ai.orders import Orders
 from gothic_ai.persona import PersonaProvider
-from gothic_ai.protocol import HeroDeed, Loading, NpcEvent, NpcRoster, NpcViews, Perception, Session
+from gothic_ai.protocol import Hello, HeroDeed, Loading, NpcEvent, NpcRoster, NpcViews, Perception, Session
 from gothic_ai.questbook import Goal, Progress, Quest, Stage, Talk
 
 LOBART = "BAU_950_LOBART"
@@ -491,12 +491,13 @@ async def test_monster_kill_is_not_human_murder(system):
     assert system.crimes.record(deed(kind="murder", victim="WOLF", victim_guild=22)) is None
 
 
-async def test_foreign_sheep_uses_actual_witness_community_without_inventing_its_owner(system):
+@pytest.mark.parametrize("guild", [18, 38])
+async def test_foreign_sheep_uses_actual_witness_community_without_inventing_its_owner(system, guild):
     result = system.crimes.record(
         deed(
             kind="murder",
             victim="SHEEP",
-            victim_guild=18,
+            victim_guild=guild,
             victim_is_monster=True,
             victim_is_sheep=True,
             witnesses=[HILDA],
@@ -508,14 +509,30 @@ async def test_foreign_sheep_uses_actual_witness_community_without_inventing_its
 
 
 async def test_unwitnessed_sheep_keeps_unknown_community_and_own_sheep_is_not_a_crime(system):
+    foreign = deed(
+        id="foreign", kind="murder", victim="BEAST", victim_guild=18,
+        victim_is_monster=True, victim_is_sheep=False,
+    )
+    assert system.crimes.record(HeroDeed.model_validate_json(foreign.model_dump_json())) is None
+    orc = foreign.model_copy(update={"id": "orc", "victim_guild": 59, "victim_is_monster": False})
+    assert system.crimes.record(orc) is None
+    system.link.hello = Hello(type="hello", protocol=68, client="test", codepage="UTF-8", game_id="other")
+    human = foreign.model_copy(update={"id": "person", "victim": "PERSON", "victim_is_monster": False})
+    murder = system.crimes.record(human)
+    assert murder is not None and murder["kind"] == "murder"
+    beast = deed(kind="murder", victim="BEAST", victim_is_monster=True, victim_guild=18)
+    assert system.crimes.record(beast) is None
+    system.link.hello = None
     result = system.crimes.record(deed(kind="murder", victim="SHEEP", victim_guild=18))
-    assert result is not None and result["kind"] == "sheep" and result["community"] is None
+    assert result is not None and result["kind"] == "sheep"
+    assert result["community"] is None and result["owner"] == ""
     assert (
         system.crimes.record(
             deed(
                 id="deed-2",
                 kind="murder",
                 victim="FOLLOW_SHEEP",
+                victim_is_sheep=True,
                 victim_guild=18,
                 victim_tough_guy=True,
             )

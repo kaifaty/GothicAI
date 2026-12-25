@@ -4,6 +4,8 @@ Status: layers 1–3, 4ah 4b 5 done. Crime "and Reputation phase" closed; furthe
 
 ## How it works now
 
+- [Protected animals](modding.md#how-it-works-now) come from the game’s `rules.crime.protected_animals`. The engine detects the deed and witnesses. Local perception and the bridge snapshot use the same classification, including the ownership exemption. Without AI the local witness still records the crime and can attack. With AI, WorldPack supplies community law and the server selects a response by witness role. The existing `AR_SHEEPKILLER` token maps to the package attack reason. No witness means no inferred community or owner. Omit the rule to disable protection. Check with M5a, M5b, `test_crimes.py` and the `crimes` scenario.
+
 When the mercy is turned on (`--no-mercy` turns it off), killing a person with fresh change gets `murder.surrendered=true` until the end of the next game day, including in the first 20 with waiting for the hero to respond. It doesn't get it `lawful_fight`; the past fight and the defense of the hero's group do not give the witness or listener an excuse `fought`/`companion`. The remaining independent grounds of the witness's party shall be retained. The witness's remark clearly states that he killed the one who surrendered. The law adds 250 gold to the usual severity of murder (single case: 800 instead of 550, total limit 1000). Ordinary murders and surrenders are classified according to the same rules. The change is stored in `Chronicle` of the current saving branch; modular checks – `test_crimes.py`, `test_mercy.py`, e2e delivery — `mercy`.
 
 The surrendering of the hero - in the same feature of mercy. The lawyer can accept `accept_surrender` with `fine`: the hero leaves the exact amount of the known unpaid community debt with real gold, then `CrimeLaw.absolve` repays these cases. Without debt, the non-lawyer, or the lack of gold, the refusal. The blow to the released NPC in the first 60 with the surrender is noted `yield_broken` in Chronicle and in `attack`: witnesses know that the hero surrendered and then struck. Previous fight doesn't rule out this attack from the count; usual severity, without a surcharge for the murder of a surrendered. `--no-mercy` turns off those rules, too; test `test_mercy.py`, `test_crimes.py`, e2e `hero_yield`.
@@ -41,6 +43,8 @@ rules, Graph and C++ Reader. The conversational passage at the gate is described
 ["City gate"](gates.md);  `gate` script verifies the transaction, entry and accepted statement.
 
 ## Plan and log
+
+**2026-12-25 — [#2491](https://github.com/kaifaty/GothicAI/issues/2491).** Moved protected guilds and the bought-animal exemption into game data. The server accepts explicit negative sheep flags and retains the old non-human cutoff only for Gothic and unidentified clients.
 
 **2026-11-03 — find-decision (#800).** Removed the wait for two real seconds. Decides the first view of the finder from a later game minute regarding the find, passive or on request: the engine has already sent the deferred action to him, and the server recorded witnesses. Views of the same minute waiting. Far from NPC hero, the solution is promoted by requests; the first time is the first time, and the first time is the first time. Incentive immediately, rules of suspicion and single-fold saves are saved; engine and protocol format previous.
 

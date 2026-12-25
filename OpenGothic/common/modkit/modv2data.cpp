@@ -1,6 +1,7 @@
 #include "contentregistry.h"
 #include "contentregistry_internal.h"
 #include "world/statuseffects.h"
+#include "world/records/npcrecord.h"
 
 #include <rapidjson/document.h>
 
@@ -9,6 +10,34 @@
 #include <filesystem>
 
 namespace modkit {
+
+bool detail::readProtectedAnimals(const rapidjson::Value& animals, CrimeRulesDef::ProtectedAnimals& dst, std::string& error) {
+  CrimeRulesDef::ProtectedAnimals rule;
+  if(!animals.IsObject() || !animals.HasMember("guilds") || !animals["guilds"].IsArray() ||
+     !animals.HasMember("attack_reason") || !animals["attack_reason"].IsInt() || animals["attack_reason"].GetInt() < 0 ||
+     !animals.HasMember("crime") || !animals["crime"].IsInt() || animals["crime"].GetInt() <= 0) {
+    error = "crime.protected_animals requires guilds, attack_reason and a positive crime";
+    return false;
+    }
+  rule.attackReason = animals["attack_reason"].GetInt();
+  rule.crime = animals["crime"].GetInt();
+  if(auto slot = animals.FindMember("exempt_aivar"); slot != animals.MemberEnd()) {
+    if(!slot->value.IsUint() || slot->value.GetUint() >= NpcRecord::aivar_count) {
+      error = "Invalid crime.protected_animals.exempt_aivar";
+      return false;
+      }
+    rule.exemptAivar = slot->value.GetInt();
+    }
+  for(const auto& g : animals["guilds"].GetArray()) {
+    if(!g.IsInt() || g.GetInt() < 0) {
+      error = "Invalid crime.protected_animals guild";
+      return false;
+      }
+    rule.guilds.push_back(g.GetInt());
+    }
+  dst = std::move(rule);
+  return true;
+  }
 
 namespace {
 
@@ -1420,6 +1449,9 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
         if(auto x = pd.FindMember("active_max");         x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.activeMax = float(x->value.GetDouble());
         if(auto x = pd.FindMember("monster_active_max"); x != pd.MemberEnd() && x->value.IsNumber()) def.crime.perceptionDistances.monsterActiveMax = float(x->value.GetDouble());
         }
+      if(auto it = cr.FindMember("protected_animals"); it != cr.MemberEnd() &&
+         !detail::readProtectedAnimals(it->value, def.crime.protectedAnimals, error))
+        return false;
       if(auto v = cr.FindMember("crime_expire_days"); v != cr.MemberEnd() && v->value.IsInt())
         def.crime.crimeExpireDays = std::max(0, v->value.GetInt());
       if(auto v = cr.FindMember("bothered_by_weapon_ignore_friendly"); v != cr.MemberEnd() && v->value.IsBool())

@@ -359,6 +359,12 @@ void exportRules(const ExportContext& ctx) {
       cr.AddMember("perception_distances", std::move(pd), a);
     }
     cr.AddMember("crime_expire_days", 2, a);
+    Json animals(rapidjson::kObjectType);
+    addIntArray(animals, "guilds", {scriptInt(ctx.script, "GIL_SHEEP", 18)}, a);
+    animals.AddMember("exempt_aivar", scriptInt(ctx.script, "AIV_TOUGHGUY", 57), a);
+    animals.AddMember("attack_reason", scriptInt(ctx.script, "AR_SHEEPKILLER", 6), a);
+    animals.AddMember("crime", scriptInt(ctx.script, "CRIME_SHEEPKILLER", 1), a);
+    cr.AddMember("protected_animals", std::move(animals), a);
     addIntArray(cr, "witness_exempt_guilds", {11}, a);
     cr.AddMember("bothered_by_weapon_ignore_friendly", true, a);
 

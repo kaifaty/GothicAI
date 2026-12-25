@@ -23,8 +23,8 @@ from .mercy import fresh_surrender, fresh_yield
 from .people_knowledge import rumor_subject
 from .promise_breach import silence_facts
 from .protocol import DeedItem, DeedSnapshot, GameMessage, HeroDeed, NpcRoster, NpcViews, Session, Snapshot
+from .worldpack import GOTHIC_GAME_IDS, LawRules, default_law_rules, default_story_policy
 from .worldpack import Community as Community
-from .worldpack import LawRules, default_law_rules, default_story_policy
 
 if TYPE_CHECKING:
     from .blame import Blame
@@ -799,7 +799,14 @@ class Crimes:
             case "murder":
                 if not victim:
                     return None
-                if deed.victim_is_sheep or deed.victim_guild == 18:
+                # Older Gothic bridges omit the sheep flag or send both flags false for orcs.
+                hello = getattr(self.link, "hello", None)
+                game = getattr(hello, "game_id", "").strip().lower()
+                gothic = not game or game in GOTHIC_GAME_IDS
+                legacy_sheep = (
+                    gothic and "victim_is_sheep" not in deed.model_fields_set and deed.victim_guild == 18
+                )
+                if deed.victim_is_sheep or legacy_sheep:
                     if deed.victim_tough_guy:  # bought/following sheep, including Betsy
                         return self._noncrime(deed.id)
                     kind = "sheep"
@@ -815,7 +822,7 @@ class Crimes:
                         ),
                         None,
                     )
-                elif deed.victim_is_monster or deed.victim_guild > 16:
+                elif deed.victim_is_monster or (gothic and deed.victim_guild > 16):
                     return self._noncrime(deed.id)
                 else:
                     kind = "murder"

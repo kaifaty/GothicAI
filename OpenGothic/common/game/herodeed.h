@@ -15,6 +15,9 @@ class Interactive;
 // A snapshot at the source of an action. Hero actions retain their native
 // perception delivery; NPC actions are admitted only by an explicit server mark.
 struct HeroDeed final {
+  enum class AnimalVictim { Other, Protected, Exempt };
+  static AnimalVictim classifyAnimal(const Npc& victim);
+
   struct Person final {
     std::string npc;
     int32_t guild = -1;
@@ -58,7 +61,7 @@ struct HeroDeed final {
   int32_t chestGuild = -1;
   Person victim;
   bool victimIsMonster = false;
-  bool victimIsSheep = false;
+  AnimalVictim animal = AnimalVictim::Other;
   bool victimInFight = false;
   bool victimEnemy = false;
   bool victimStartedFight = false;

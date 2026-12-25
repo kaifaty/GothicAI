@@ -46,6 +46,8 @@
 #include "world/objects/npc.h"
 #include "world/aiqueue.h"
 #include "modkit/rpg_combat_fsm.h"
+#include "modkit/rpg_perceptions.h"
+#include "game/herodeed.h"
 #include "world/statuseffects.h"
 #include "world/world.h"
 #include "worldchunks.h"
@@ -86,6 +88,25 @@ void expect(bool cond, const char* expr, int line) {
   }
 
 #define CHECK(expr) expect(bool(expr), #expr, __LINE__)
+
+// Compare the bridge snapshot with autonomous perception, without a server or a script VM.
+void checkAnimalCrime(Npc& player, Npc& witness, Npc& victim, bool animal, bool exempt, int crime, int reason) {
+  const auto deed = HeroDeed::snapshot(player, "murder", &victim);
+  CHECK(deed->victimIsMonster);
+  CHECK((deed->animal != HeroDeed::AnimalVictim::Other) == animal);
+  CHECK((deed->animal == HeroDeed::AnimalVictim::Exempt) == exempt);
+
+  auto& world = player.world();
+  modkit::RpgPerceptionRuntime::Callbacks cb;
+  cb.rules = &world.contentRegistry().rules();
+  int observed = -1;
+  cb.startAttack = [&](Npc&, Npc&, int32_t ar, int32_t) { observed = ar; };
+  auto& memory = witness.handle().aivar[cb.rules->aivarSlots.crimeType];
+  memory = 0;
+  CHECK(modkit::RpgPerceptionRuntime::dispatch(world, witness, &player, &victim, "B_ASSESSMURDER", cb));
+  CHECK(memory == crime);
+  CHECK(observed == reason);
+  }
 
 void setEnvVar(const char* name, const char* value) {
 #if defined(_WIN32)
@@ -731,6 +752,7 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
 
   writeTextFile(gameDir / "data" / "npcs.json", R"JSON({
     "rules": {
+      "crime":{"protected_animals":{"guilds":[38],"exempt_aivar":54,"attack_reason":25,"crime":2}},
       "guild_ecology":{"fire_immune_guilds":[38],"ice_immune_guilds":[39]},
       "combat_spells":[{"guild":38,"grants":["RUNE_DREAD"],"actions":[
         {"spell":"rpg_game:nap","next":9},{"spell":"rpg_game:dread","through_chapter":1}]}]
@@ -1280,6 +1302,18 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   CHECK(wolfSym != size_t(-1));
   Npc* targetNpc = world->addNpc(wolfSym, Tempest::Vec3{200.f, 20.f, 0.f});
   CHECK(targetNpc != nullptr);
+  {
+    auto* witness = world->addNpc(wolfSym, player->position());
+    CHECK(witness != nullptr);
+    witness->handle().guild = 1;
+    targetNpc->handle().guild = 18;
+    checkAnimalCrime(*player, *witness, *targetNpc, false, false, 0, -1);
+    targetNpc->handle().guild = 38;
+    checkAnimalCrime(*player, *witness, *targetNpc, true, false, 2, 25);
+    targetNpc->handle().aivar[54] = 1;
+    checkAnimalCrime(*player, *witness, *targetNpc, true, true, 0, -1);
+    targetNpc->handle().aivar[54] = 0;
+  }
   // Equal guild numbers carry no inherited grants or elemental properties.
   modkit::RpgCombatFsmRuntime::Callbacks combat;
   combat.otherActor = player;
@@ -1935,6 +1969,18 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
   CHECK(reg.spellCount() >= 90u);
   CHECK(reg.statusEffectCount() >= 11u);
 
+  {
+    auto spawn = [&](const char* id) {
+      auto* npc = world->addNpc(reg.runtimeIdOfNpc(id).value(), player->position());
+      CHECK(npc != nullptr);
+      return npc;
+      };
+    auto* witness = spawn("base_gothic:bau_950_lobart");
+    witness->setAttitude(ATT_NEUTRAL); // Friendly witnesses remember the crime but do not attack.
+    checkAnimalCrime(*player, *witness, *spawn("base_gothic:sheep"), true, false, 1, 6);
+    checkAnimalCrime(*player, *witness, *spawn("base_gothic:follow_sheep"), true, true, 0, -1);
+    checkAnimalCrime(*player, *witness, *spawn("base_gothic:orcwarrior_lobart1"), false, false, 0, -1);
+  }
   // The same profile on a different archetype must override the chapter rotation.
   auto checkSeeker = [&](const char* id, const char* spell) {
     auto* caster = world->addNpc(reg.runtimeIdOfNpc(id).value(), player->position() + Tempest::Vec3(300.f, 0.f, 0.f));

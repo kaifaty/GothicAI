@@ -81,7 +81,43 @@
           "type": "object"
         },
         "crime": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "protected_animals": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "guilds",
+                "crime",
+                "attack_reason"
+              ],
+              "properties": {
+                "guilds": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "exempt_aivar": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "crime": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "attack_reason": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                }
+              }
+            }
+          }
         },
         "transfer": {
           "type": "object"

@@ -662,6 +662,12 @@ struct BeliarPenaltyDef final {
   };
 
 struct CrimeRulesDef final {
+  struct ProtectedAnimals final {
+    std::vector<int32_t> guilds;
+    int32_t              exemptAivar = -1;
+    int32_t              attackReason = 0;
+    int32_t              crime = 0;
+    } protectedAnimals;
   CrimePerceptionDistancesDef               perceptionDistances{};
   int32_t                                   crimeExpireDays = 2;
   std::vector<int32_t>                      witnessExemptGuilds;

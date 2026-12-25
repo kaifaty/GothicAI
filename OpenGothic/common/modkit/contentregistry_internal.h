@@ -17,6 +17,8 @@
 
 namespace modkit::detail {
 
+bool readProtectedAnimals(const rapidjson::Value& animals, CrimeRulesDef::ProtectedAnimals& dst, std::string& error);
+
 struct PathSeg final {
   std::string           key;
   std::optional<size_t> index;
