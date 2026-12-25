@@ -95,8 +95,11 @@ class RpgRoutineRuntime final {
 
     using StockStateResolverFn   = std::function<std::optional<StockStateIds>(std::string_view upperName)>;
     using StockRoutineResolverFn = std::function<std::optional<uint32_t>(std::string_view upperName)>;
-    using PerceptionHelperFn   = std::function<void(std::string_view preset)>;
-    using ItemCreatorFn        = std::function<void(int32_t itemId)>;
+    using PerceptionHelperFn     = std::function<void(std::string_view preset)>;
+    using PerceptionHelperNpcFn  = std::function<void(World&, Npc&, std::string_view preset)>;
+    using ItemCreatorFn          = std::function<void(int32_t itemId)>;
+    using ItemCreatorNpcFn       = std::function<void(Npc&, int32_t itemId)>;
+    using CombatFsmDispatchCtxFn = std::function<bool(World&, Npc&, Npc* other, Npc* victim, std::string_view, int&)>;
     using LifecycleHookFn      = std::function<RoutineLifecycleHookResult(const RoutineLifecycleHookInput&)>;
     using RngFn                = std::function<uint32_t(uint32_t max, const Npc* actor)>;
     using WakeQueryFn          = std::function<bool(const Npc&, WakeKind, int32_t minStateTime)>;
@@ -118,31 +121,42 @@ class RpgRoutineRuntime final {
     using IsInPlayersRoomFn    = std::function<bool(Npc&)>;
 
     struct RunCallbacks final {
-      PerceptionHelperFn   perceptionHelper;
-      ItemCreatorFn        createItem;
-      LifecycleHookFn      onEnter;
-      LifecycleHookFn      onExit;
-      Npc*                 otherActor = nullptr;
-      Npc*                 heroActor  = nullptr;
-      RngFn                randFn;
-      RuleIntFn            getRuleInt;
-      SetRuleIntFn         setRuleInt;
-      SetRuleFloatFn       setRuleFloat;
-      FindItemFn           findItemId;
-      StoreItemFn          storeItem;
-      SaySvmFn             saySvm;
-      EnablePercFn         enablePerc;
-      ApplyOverlayFn       applyOverlay;
-      ResetRoutineFn       resetRoutineNpc;
-      PortalEarthquakeFn   portalEarthquake;
-      GuideAssessFn        guidePlayerAssessment;
-      InsertItemFn         insertItem;
-      MonsterPerceptionsFn enableMonsterPerceptions;
-      MonsterBeginFn       beginMonsterRoutine;
-      MonsterEndFn         endMonsterRoutine;
-      IsInPlayersRoomFn    isInPlayersRoom;
+      PerceptionHelperFn     perceptionHelper;
+      PerceptionHelperNpcFn  perceptionHelperNpc;
+      ItemCreatorFn          createItem;
+      ItemCreatorNpcFn       createItemNpc;
+      LifecycleHookFn        onEnter;
+      LifecycleHookFn        onExit;
+      Npc*                   otherActor = nullptr;
+      Npc*                   heroActor  = nullptr;
+      RngFn                  randFn;
+      RuleIntFn              getRuleInt;
+      SetRuleIntFn           setRuleInt;
+      SetRuleFloatFn         setRuleFloat;
+      FindItemFn             findItemId;
+      StoreItemFn            storeItem;
+      SaySvmFn               saySvm;
+      EnablePercFn           enablePerc;
+      ApplyOverlayFn         applyOverlay;
+      ResetRoutineFn         resetRoutineNpc;
+      PortalEarthquakeFn     portalEarthquake;
+      GuideAssessFn          guidePlayerAssessment;
+      InsertItemFn           insertItem;
+      MonsterPerceptionsFn   enableMonsterPerceptions;
+      MonsterBeginFn         beginMonsterRoutine;
+      MonsterEndFn           endMonsterRoutine;
+      IsInPlayersRoomFn      isInPlayersRoom;
       std::function<bool(World&, Npc&, std::string_view, int&)>  combatFsmDispatch;
+      CombatFsmDispatchCtxFn                                     combatFsmDispatchWithCtx;
       int32_t                                                    currentWorldIndex = 0;
+      };
+
+    struct CallContext final {
+      Npc*        otherActor     = nullptr;
+      Npc*        victimActor    = nullptr;
+      Npc*        heroActor      = nullptr;
+      const void* endMonsterUser = nullptr;
+      bool      (*endMonsterRoutine)(const void* user, World& world, Npc& npc, std::string_view stateName) = nullptr;
       };
 
     struct GestureCallbacks final {
@@ -206,22 +220,37 @@ class RpgRoutineRuntime final {
                                 const std::vector<NpcRoutineStep>& inlineSteps) const;
 
     // Executes a state phase (Init / Loop / End) in pure C++ with optional discrete enter/exit hooks.
+    bool tryRunPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb,
+                     const CallContext& ctx, int& result) const;
+    int  runPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb,
+                  const CallContext& ctx) const;
     int  runPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb) const;
     // Executes a timed activity gesture for event-driven mob or point activities.
     void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity,
                             const RngFn& randFn, const GestureCallbacks& cb = {}) const;
 
     // Table-driven native C++ routine state executors (0 Luau/tick; shared by ModGameRules & GameScript).
+    static bool runItemBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
+                                const RunCallbacks& cb, const CallContext& ctx);
     static bool runItemBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
     static bool runPointBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
+                                 const RunCallbacks& cb, const CallContext& ctx, bool imported = false);
+    static bool runPointBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
                                  const RunCallbacks& cb, bool imported = false);
+    static bool runMovementBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
+                                    const RunCallbacks& cb, const CallContext& ctx);
     static bool runMovementBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runRoamBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
+                                const RunCallbacks& cb, const CallContext& ctx);
     static bool runRoamBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runSocialBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
+                                  const RunCallbacks& cb, const CallContext& ctx);
     static bool runSocialBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
 
   private:
     struct PhaseSlot final {
-      std::string                stateKey; // key into statesByKey
+      const StateEntry*          state = nullptr; // stable pointer into statesByKey
+      std::string                phaseName;       // precomputed "ZS_...", "ZS_..._LOOP", "ZS_..._END"
       ActivityDefinitions::Phase phase = ActivityDefinitions::Phase::Init;
       ActivityEvents::Record     record{};
       bool                       eventEligible = false;
@@ -252,6 +281,7 @@ class RpgRoutineRuntime final {
     std::unordered_map<std::string, BodyState>                          schemeBodystates;  // UPPER scheme -> BodyState
 
     uint32_t monsterSchedulerInitPtr  = 0;
+    uint32_t monsterRestInitPtr       = 0;
 
     // Retains previous rebuild storage so live Npc::activityEvents.activity and Npc::aiState.hint
     // references remain valid across hot `mod reload --data` until session teardown.

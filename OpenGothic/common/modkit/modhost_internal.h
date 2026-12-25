@@ -106,7 +106,8 @@ inline bool readLuaPropValue(lua_State* L, int idx, ItemPropValue& out) {
   return false;
   }
 
-inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemPropValue>& payload) {
+template <class Comp>
+inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemPropValue, Comp>& payload) {
   lua_newtable(L);
   for(const auto& [k, v] : payload) {
     lua_pushlstring(L, k.data(), k.size());
@@ -115,7 +116,8 @@ inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemProp
     }
   }
 
-inline void readPropertyTable(lua_State* L, int idx, std::map<std::string, ItemPropValue>& out) {
+template <class Comp>
+inline void readPropertyTable(lua_State* L, int idx, std::map<std::string, ItemPropValue, Comp>& out) {
   if(!lua_istable(L, idx))
     return;
   const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;

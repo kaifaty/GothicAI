@@ -21,6 +21,7 @@
 #include "world/worldsound.h"
 
 #include <cctype>
+#include <cstring>
 
 namespace modkit {
 
@@ -192,11 +193,32 @@ class ModStateSymbolBridge final : public IScriptSymbolBridge {
           return c;
         }
       if(auto* store = owner.modStateStore()) {
-        std::string storyKey(RpgStoryRuntime::FlagPrefix);
-        storyKey.append(symbol);
-        if(store->get(RpgStoryRuntime::StoryNamespace, storyKey).has_value())
-          return RpgStoryRuntime::flag(*store, symbol);
-        if(auto v = store->get("base_gothic", std::string(symbol))) {
+        if(const auto* storyBucket = store->bucket(RpgStoryRuntime::StoryNamespace);
+           storyBucket != nullptr && !storyBucket->values.empty()) {
+          const auto prefix = RpgStoryRuntime::FlagPrefix;
+          const size_t totalLen = prefix.size() + symbol.size();
+          char buf[128];
+          if(totalLen <= sizeof(buf)) {
+            std::memcpy(buf, prefix.data(), prefix.size());
+            std::memcpy(buf + prefix.size(), symbol.data(), symbol.size());
+            if(const auto it = storyBucket->values.find(std::string_view(buf, totalLen));
+               it != storyBucket->values.end()) {
+              if(const auto* iv = std::get_if<int64_t>(&it->second))
+                return int32_t(*iv);
+              if(const auto* dv = std::get_if<double>(&it->second))
+                return int32_t(*dv);
+              if(const auto* bv = std::get_if<bool>(&it->second))
+                return *bv ? 1 : 0;
+              return 0;
+              }
+            } else {
+            std::string storyKey(prefix);
+            storyKey.append(symbol);
+            if(storyBucket->values.find(storyKey) != storyBucket->values.end())
+              return RpgStoryRuntime::flag(*store, symbol);
+            }
+          }
+        if(auto v = store->get("base_gothic", symbol)) {
           if(const auto* iv = std::get_if<int64_t>(&*v))
             return int32_t(*iv);
           if(const auto* bv = std::get_if<bool>(&*v))
@@ -283,7 +305,11 @@ void ModGameRules::initDefaults() {
   for(auto& r : perRanges.range)
     r = 1500;
 
-  // Cache static combat FSM state IDs and pre-build reusable runtime callback templates.
+  // Eagerly initialize the symbol bridge so hot-path invokeState never allocates it lazily.
+  if(!stateSymbolBridge)
+    stateSymbolBridge = std::make_unique<ModStateSymbolBridge>(*this);
+
+  // Cache static combat FSM state IDs and pre-build reusable immutable runtime callback tables.
   cachedFnZsTalk = RpgCombatFsmRuntime::findFunction("ZS_TALK");
 
   auto randCb = [this](uint32_t max, const Npc* actor) { return rand(max, actor); };
@@ -298,22 +324,47 @@ void ModGameRules::initDefaults() {
       }
     };
 
-  combatCbTemplate           = RpgCombatFsmRuntime::Callbacks{};
-  combatCbTemplate.guilds    = &guildTable;
-  combatCbTemplate.randFn    = randCb;
-  combatCbTemplate.levelUpFn = levelUpFn;
-  combatCbTemplate.saySvm    = saySvmOverlayCb;
+  combatCbTemplate                          = RpgCombatFsmRuntime::Callbacks{};
+  combatCbTemplate.guilds                   = &guildTable;
+  combatCbTemplate.randFn                   = randCb;
+  combatCbTemplate.levelUpFn                = levelUpFn;
+  combatCbTemplate.saySvm                   = saySvmOverlayCb;
+  combatCbTemplate.settleInventoryWithOther = [this](Npc& targetNpc, Npc* otherActor, bool death) -> bool {
+    if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+      storyProgramRunner->settleNpcInventory(targetNpc, otherActor, death);
+      return true;
+      }
+    return false;
+    };
 
-  routineCbTemplate            = RpgRoutineRuntime::RunCallbacks{};
-  routineCbTemplate.randFn     = randCb;
-  routineCbTemplate.getRuleInt = [this](std::string_view name) { return symbolBridge()->getInt(name).value_or(0); };
-  routineCbTemplate.setRuleInt = [this](std::string_view name, int32_t value) { symbolBridge()->setInt(name, value); };
-  routineCbTemplate.saySvm     = [this](Npc& speaker, Npc* listener, std::string_view line) {
+  routineCbTemplate                     = RpgRoutineRuntime::RunCallbacks{};
+  routineCbTemplate.randFn              = randCb;
+  routineCbTemplate.getRuleInt          = [this](std::string_view name) { return symbolBridge()->getInt(name).value_or(0); };
+  routineCbTemplate.setRuleInt          = [this](std::string_view name, int32_t value) { symbolBridge()->setInt(name, value); };
+  routineCbTemplate.saySvm              = [this](Npc& speaker, Npc* listener, std::string_view line) {
     std::string_view key = line;
     if(key.starts_with('$'))
       key.remove_prefix(1);
     if(!key.empty() && !messageFromSvm(key, speaker.handle().voice).empty())
       speaker.aiPush(AiQueue::aiOutputSvm(listener ? *listener : speaker, key, 0));
+    };
+  routineCbTemplate.perceptionHelperNpc = [this](World& w, Npc& actor, std::string_view preset) {
+    RpgPerceptionRuntime::applyPresetByName(w, actor, preset,
+                                            registry != nullptr ? &registry->rules() : nullptr);
+    };
+  routineCbTemplate.createItemNpc       = [](Npc& actor, int32_t itemId) {
+    if(itemId > 0)
+      actor.addItem(uint32_t(itemId), 1);
+    };
+  routineCbTemplate.combatFsmDispatchWithCtx = [this](World& w, Npc& n, Npc* otherActor, Npc* victimActor,
+                                                      std::string_view pName, int& outRes) -> bool {
+    const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(pName);
+    if(!cfn.isValid())
+      return false;
+    if(cfn == cachedFnZsTalk && storyProgramRunner && storyProgramRunner->isLoaded())
+      storyProgramRunner->assignAmbientInfos(n.handlePtr());
+    const RpgCombatFsmRuntime::CallContext cctx{symbolBridge(), otherActor, victimActor, w.player()};
+    return RpgCombatFsmRuntime::dispatch(w, n, cfn, outRes, combatCbTemplate, cctx);
     };
   routineCbTemplate.onEnter = routineEnterFn;
   routineCbTemplate.onExit  = routineExitFn;
@@ -517,6 +568,7 @@ AiStateTraits ModGameRules::aiStateTraits(ScriptFn init) const {
 
 void ModGameRules::syncPatchCaches() {
   rebuildStateTraits();
+  stockDispatchCache.clear();
   patchedUiStringKeys.clear();
   patchedOuStringKeys.clear();
   removedStringKeys.clear();
@@ -673,6 +725,7 @@ RpgEffectEnv ModGameRules::makeEffectEnv(World& wrld) const {
 
 void ModGameRules::syncStockRoutineIds() {
   stockCombatStates.clear();
+  stockDispatchCache.clear();
   if(!storyProgramRunner || !storyProgramRunner->isLoaded())
     return;
   std::unordered_map<std::string, uint32_t> routineIds;

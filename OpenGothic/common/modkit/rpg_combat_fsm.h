@@ -24,6 +24,51 @@ class RpgCombatFsmRuntime final {
   public:
     static constexpr size_t CombatStateIdBase = 0x73000000u;
 
+    enum class StateKind : uint8_t {
+      MagicFlee = 0,
+      MagicSleep,
+      MagicFreeze,
+      Whirlwind,
+      GreenTentacle,
+      ShortZapped,
+      Inflate,
+      SuckEnergy,
+      Swarm,
+      MagicShrink,
+      MagicShrunk,
+      MagicBurn,
+      MagicBurnShort,
+      Pyro,
+      Zapped,
+      Dead,
+      Unconscious,
+      HealSelf,
+      Flee,
+      WatchFight,
+      Attack,
+      ReactToDamage,
+      ReactToWeapon,
+      ObservePlayer,
+      ClearRoom,
+      RansackBody,
+      GetMeat,
+      CommentFakeGuild,
+      Talk,
+      MmAttack,
+      MmThreatenEnemy,
+      MmFlee,
+      MmHunt,
+      MmEatBody,
+      Count,
+      Invalid = 0xFFu,
+      };
+
+    enum class Phase : uint8_t {
+      Init = 0,
+      Loop = 1,
+      End  = 2,
+      };
+
     struct Callbacks final {
       const ContentRegistry* registry   = nullptr;
       const RulesDef*        rules      = nullptr;
@@ -51,18 +96,32 @@ class RpgCombatFsmRuntime final {
       std::function<void(Npc&, std::string_view)>                  logActorSlot;
       std::function<void(Npc&)>                                    startTalk;
       std::function<void(Npc&, bool)>                              settleInventory;
+      std::function<bool(Npc&, Npc*, bool)>                        settleInventoryWithOther;
       RpgProgression::LevelUpFn                                    levelUpFn;
+      };
+
+    struct CallContext final {
+      IScriptSymbolBridge* bridge      = nullptr;
+      Npc*                 otherActor  = nullptr;
+      Npc*                 victimActor = nullptr;
+      Npc*                 heroActor   = nullptr;
       };
 
     // Built-in combat/lifecycle/spell-victim ScriptFn registry (Init/Loop/End triples + restart callbacks).
     static ScriptFn        findFunction(std::string_view name) noexcept;
     static bool            isCombatStateFn(ScriptFn fn) noexcept;
+    static bool            decodeFn(ScriptFn fn, StateKind& kind, Phase& phase) noexcept;
     static const AiState*  aiState(ScriptFn fn) noexcept;
     static std::string_view phaseName(ScriptFn fn) noexcept;
+    static std::string_view stateName(StateKind kind) noexcept;
 
-    // Unified entry point for ModGameRules::invokeState.
+    // Unified entry points for ModGameRules::invokeState.
+    static bool dispatch(World& world, Npc& npc, ScriptFn fn,
+                         int& result, const Callbacks& cb, const CallContext& ctx);
     static bool dispatch(World& world, Npc& npc, Npc* other, Npc* victim,
                          ScriptFn fn, int& result, const Callbacks& cb);
+    static bool runTimedSpellRestart(World& world, Npc& npc, StateKind kind,
+                                     int& result, const Callbacks& cb, const CallContext& ctx);
 
     // Individual state-family executors (shared with GameScript for byte-exact parity).
     static void assessSleepTalk(World& world, Npc& npc, const Callbacks& cb);
@@ -82,6 +141,40 @@ class RpgCombatFsmRuntime final {
     static bool runWatchFight(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runHumanLifecycleAndCombat(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
     static bool runMonsterCombat(World& world, Npc& npc, std::string_view name, int& result, const Callbacks& cb);
+
+  private:
+    static CallContext makeContextFromCallbacks(World& world, const Callbacks& cb) noexcept;
+    static bool parsePhaseName(std::string_view name, StateKind& kind, Phase& phase) noexcept;
+
+    static void stopMagicFearImpl(World& world, Npc& npc, const Callbacks& cb, const CallContext& ctx);
+    static void stopMagicSleepImpl(Npc& npc, const Callbacks& cb, const CallContext& ctx);
+    static void stopInterruptedSpellImpl(World& world, Npc& npc, bool resumeRoutine,
+                                         const Callbacks& cb, const CallContext& ctx);
+    static void stopControlSpellImpl(World& world, Npc& npc, bool continueRoutine,
+                                     const Callbacks& cb, const CallContext& ctx);
+
+    static bool runFearOrSleepSpellImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                        int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runFreezeOrWhirlwindSpellImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                              int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runControlSpellImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                    int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runTimedSpellVictimImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                        int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runShrinkStateImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                   int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runMagicHurtStateImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                      int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runHealSelfImpl(World& world, Npc& npc, Phase phase,
+                                int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runHumanFleeImpl(World& world, Npc& npc, Phase phase,
+                                 int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runWatchFightImpl(World& world, Npc& npc, Phase phase,
+                                  int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runHumanLifecycleAndCombatImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                               int& result, const Callbacks& cb, const CallContext& ctx);
+    static bool runMonsterCombatImpl(World& world, Npc& npc, StateKind kind, Phase phase,
+                                     int& result, const Callbacks& cb, const CallContext& ctx);
   };
 
 } // namespace modkit

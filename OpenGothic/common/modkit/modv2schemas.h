@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -843,7 +844,7 @@ struct RulesDef final {
   TradeRulesDef                  trade{};
   CrimeRulesDef                  crime{};
   TransferRulesDef               transfer{};
-  std::map<std::string, int32_t> perceptionRanges; // PERC_* name -> cm
+  std::map<std::string, int32_t, std::less<>> perceptionRanges; // PERC_* name -> cm
   FocusPresetDef                 focusNormal{};
   FocusPresetDef                 focusMelee{};
   FocusPresetDef                 focusRanged{};
