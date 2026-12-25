@@ -96,6 +96,9 @@ class VisualObjects final {
     VisualObjects(const SceneGlobals& globals, const std::pair<Tempest::Vec3, Tempest::Vec3>& bbox);
     ~VisualObjects();
 
+    // Keep a complete static placement or fall back to ordinary release.
+    static bool setStaticActive(std::span<Item> parts, bool active);
+
     // Only the owner thread builds a cell. Keep a bounded working set and
     // finish before handing control back to the component queue.
     class StaticBatch {
@@ -112,6 +115,7 @@ class VisualObjects final {
         size_t remaining, available=0, size=0;
         std::array<InstanceStorage::Id,32> slots;
         std::array<size_t,128> ids;
+        std::array<bool,128> toggle{};
         // Only canonical submesh materials of live draws in this batch.
         std::array<const Material*,128> sources;
         std::array<uint8_t,64> lookup{};  // index into ids plus one
@@ -302,6 +306,7 @@ class VisualObjects final {
       bool                clusterLod     = false;
       bool                isGhost       = false;
       bool                visible       = true;
+      bool                retained      = false;
       bool                vsmDynamic    = false;
       Resources::TextureCategory textureCategory = Resources::TextureCategory::Dynamic;
       bool                textureDemand = false;
@@ -421,6 +426,7 @@ class VisualObjects final {
       };
 
     StaticBatch*               staticBatch=nullptr;
+    size_t                     retainedDraws=0, peakRetained=0, resumedDraws=0, toggles=0, ranges=0;
     // A view change can append thousands of draws. Keep live objects in place
     // when the slot table grows, preserving the dense IDs used by the GPU.
     struct ObjectSlots {

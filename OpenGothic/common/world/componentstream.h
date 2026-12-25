@@ -63,6 +63,7 @@ class ComponentStream final : public ComponentQueue {
       size_t consumers=0, pending=0, peakConsumers=0;
       uint64_t bytes=0, peakBytes=0, deferred=0, stalls=0;
       uint64_t meshBytes=0, meshReused=0, meshDiscarded=0, packsReused=0;
+      uint64_t retainedGeometryBytes=0;
       uint64_t modelsPrepared=0, modelsReleased=0, modelsCancelled=0;
       uint64_t predicted=0, predictionHits=0, predictionDrops=0;
       bool reading=false;
@@ -91,6 +92,9 @@ class ComponentStream final : public ComponentQueue {
     // CPU preparation, but only the owner can publish or retire a GPU mesh.
     void predictModels(std::span<const std::string_view> names);
     const ProtoMesh* acquireModel(std::string_view name,bool required);
+    // Reserve unique vertex/index buffers while a placement is hidden.
+    bool retainModel(std::string_view name);
+    void resumeModel(std::string_view name);
     std::shared_ptr<ProtoMesh> releaseModel(std::string_view name);
     void adoptOwnerThread();
     Status status(Ticket ticket) const;

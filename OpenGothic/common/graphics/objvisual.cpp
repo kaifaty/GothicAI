@@ -599,11 +599,19 @@ bool ObjVisual::createView(bool required) {
     published=!isViewMissing();
     return true;
     }
+  if(mesh.retained) {
+    mesh.stream->resumeModel(mesh.component->asset);
+    mesh.retained=false;
+    }
   if(mesh.component && !mesh.proto) {
     mesh.proto=mesh.stream->acquireModel(mesh.component->asset,required);
     if(!mesh.proto) return false;
     }
   try {
+    if(mesh.component && !mesh.view.isEmpty() && mesh.view.setStaticActive(true)) {
+      published=true;
+      return true;
+      }
     const auto* placement=mesh.component && !fracture ? &renderMatrix : nullptr;
     mesh.view=streamView->addStaticView(mesh.proto,true,placement);
     mesh.view.setWind(windMode,windStrength);
@@ -611,9 +619,9 @@ bool ObjVisual::createView(bool required) {
       mesh.view.setObjMatrix(fracture && fracture->broken ? hiddenFractureMatrix() : renderMatrix);
       mesh.view.setTexturePosition(position);
       }
-    published=!isViewMissing();
-    if(mesh.component && !published)
+    if(mesh.component && !mesh.proto->submeshId.empty() && mesh.view.isEmpty())
       throw std::runtime_error(std::string(entityKey)+": unable to publish "+mesh.component->asset);
+    published=mesh.component || !isViewMissing();
     }
   catch(...) {
     releaseView(false);
@@ -628,9 +636,21 @@ void ObjVisual::releaseView(bool keepModel) {
     published=false;
     }
   else {
+    if(mesh.component && mesh.proto) {
+      if(mesh.retained && !keepModel) {
+        mesh.stream->resumeModel(mesh.component->asset);
+        mesh.retained=false;
+        }
+      if(keepModel && !mesh.retained)
+        mesh.retained=mesh.stream->retainModel(mesh.component->asset);
+      }
+    if(mesh.retained && published && !fracture && mesh.view.setStaticActive(false)) {
+      published=false;
+      return;
+      }
     // a lying item's effect goes with its mesh, no particles without it
     mesh.view={};
-    if(mesh.component && mesh.proto && !keepModel) {
+    if(mesh.component && mesh.proto && !mesh.retained) {
       mesh.proto=nullptr;
       if(auto retired=mesh.stream->releaseModel(mesh.component->asset))
         streamView->retireStatic(std::move(retired));
@@ -646,7 +666,7 @@ bool ObjVisual::isViewPublished() const {
   }
 
 bool ObjVisual::isViewMissing() const {
-  if(type==M_Mesh && mesh.component && !mesh.proto) return true;
+  if(type==M_Mesh && mesh.component) return !published;
   const auto* proto=protoMesh();
   return (!proto->submeshId.empty() || proto->skinedNodesCount()!=0) && viewNodesCount()==0;
   }

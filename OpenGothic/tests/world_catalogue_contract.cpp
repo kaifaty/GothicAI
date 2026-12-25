@@ -540,7 +540,15 @@ void staticComponents(const fs::path& root) {
     return true;
     });
   stream.pump(slice);
+  require(stream.retainModel(name),"first placement exceeded retention budget");
+  const auto bytes=stream.stats().retainedGeometryBytes;
+  require(bytes && stream.retainModel(name) && stream.stats().retainedGeometryBytes==bytes,
+          "shared geometry charged more than once");
+  stream.resumeModel(name);
+  require(stream.stats().retainedGeometryBytes==bytes,"first return removed a shared reservation");
   require(!stream.releaseModel(name) && !model->attach.empty(),"first release invalidated the second draw");
+  stream.resumeModel(name);
+  require(!stream.stats().retainedGeometryBytes,"last return leaked a reservation");
   auto retired=stream.releaseModel(name);
   require(retired.get()==model && stream.stats().modelsReleased==1,"last draw retained its model");
   stream.schedule(Kind::Model,Stream::Reason::NearView,0,[&](auto) {

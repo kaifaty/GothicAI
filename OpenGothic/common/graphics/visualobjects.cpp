@@ -168,6 +168,53 @@ void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {
   owner->updateInstance(id);
   }
 
+bool VisualObjects::setStaticActive(std::span<Item> parts,bool active) {
+  if(parts.empty()) return false;
+  auto& scene=*parts.front().owner;
+  std::lock_guard<std::recursive_mutex> guard(scene.textureSync);
+  // One instance descriptor and one cluster per slot. Never retain extra
+  // shadow ranges, paged geometry or animated draws under this budget.
+  constexpr size_t limit=8192;
+  if(!active && parts.size()>limit-scene.retainedDraws) return false;
+  for(auto& part:parts) {
+    assert(part.owner==&scene);
+    auto& obj=scene.objects[part.id];
+    if(obj.retained!=active || obj.type!=DrawCommands::Static || obj.clusterCount!=1 ||
+       obj.levelSub!=NoLevels || obj.clusterLod || obj.pagedInstanceId!=uint32_t(-1) ||
+       obj.bucketId->staticMesh->treeBough || obj.wind!=asset::AnimationType::NONE)
+      return false;
+    }
+  for(auto& part:parts) {
+    auto& obj=scene.objects[part.id];
+    obj.retained=!active;
+    scene.clustersMem.bumpHistory(obj.clusterId);
+
+    if(active) {
+      --scene.retainedDraws;
+      ++scene.resumedDraws;
+      } else {
+      ++scene.retainedDraws;
+      }
+    if(auto* batch=scene.staticBatch) {
+      batch->toggle[batch->size]=true;
+      batch->ids[batch->size++]=part.id;
+      if(batch->size==batch->ids.size()) batch->activate();
+      continue;
+      }
+    part.setVisible(active);
+    if(active) {
+      scene.updateTextureDemand(part.id);
+      } else {
+      scene.setTextureDemand(obj,false);
+      scene.unscheduleTexture(obj);
+      scene.detachTextureChunk(obj);
+      obj.textureNeed={};
+      }
+    }
+  scene.peakRetained=std::max(scene.peakRetained,scene.retainedDraws);
+  return true;
+  }
+
 void VisualObjects::Item::setVisible(bool visible) {
   if(owner==nullptr)
     return;
@@ -1001,6 +1048,7 @@ void VisualObjects::free(size_t id) {
   std::lock_guard<std::recursive_mutex> guard(textureSync);
   if(staticBatch) staticBatch->activate();
   Object& obj = objects[id];
+  if(obj.retained) --retainedDraws;
   setTextureDemand(obj,false);
   unscheduleTexture(obj);
   detachTextureChunk(obj);

@@ -85,6 +85,7 @@ class ObjVisual : public StreamedVisual {
     struct Mesh {
       PhysicMesh                physic;
       MeshObjects::Mesh         view;
+      bool                      retained = false;
       const ProtoMesh*          proto = nullptr;
       std::unique_ptr<ItemView> item;  // worldItem: the item's view in place of view
       WorldEntities::ComponentStream* stream = nullptr;
