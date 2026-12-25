@@ -15,7 +15,8 @@ event. Transactions deliver it after commit. A nested introduction shares the
 approval and can present the banner once.
 
 The Gothic II importer links each editable dialog ID to its source record and
-exports chapter and training bindings in the generated `data/dialogs.json`.
+exports chapter and training bindings in `definitions/story-bindings.json`.
+Keeping these outside package data preserves the hashes recorded by older slots.
 These links are private to the imported base. Mods patch the existing dialog ID
 or progression rules. A dialog with the same local name in another package
 has its own conditions. Without a progression patch the imported program sets

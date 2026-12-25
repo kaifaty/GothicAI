@@ -205,6 +205,8 @@ void exportQuests(const ExportContext& ctx) {
 
 void exportDialogs(const ExportContext& ctx) {
   rapidjson::Document doc(rapidjson::kObjectType);
+  rapidjson::Document bindings(rapidjson::kObjectType);
+  Json sources(rapidjson::kObjectType);
   auto& a = doc.GetAllocator();
   Json arr(rapidjson::kArrayType);
 
@@ -266,7 +268,7 @@ void exportDialogs(const ExportContext& ctx) {
 
         Json obj(rapidjson::kObjectType);
         addStr(obj, "id", cid, a);
-        obj.AddMember("source_id", dlgIdx, a);
+        sources.AddMember(Json(cid.c_str(), bindings.GetAllocator()), Json(dlgIdx), bindings.GetAllocator());
         addStr(obj, "npc", npcSym, a);
         addStr(obj, "title", title, a);
         obj.AddMember("nr", nr, a);
@@ -283,37 +285,40 @@ void exportDialogs(const ExportContext& ctx) {
       }
     }
 
-  // Private links between imported story programs and the editable package records.
-  Json bindings(rapidjson::kObjectType);
-  addStr(bindings, "chapter_global", "KAPITEL", a);
-  addStr(bindings, "chapter_transition", "B_KAPITELWECHSEL", a);
+  doc.AddMember("dialogs", std::move(arr), a);
+  if(ctx.outDir == nullptr)
+    return;
+  writeJsonCompact(*ctx.outDir / "data" / "dialogs.json", doc);
+
+  // Package data is hashed into existing saves. Keep private program links outside it.
+  auto& alloc = bindings.GetAllocator();
+  bindings.AddMember("dialogs", std::move(sources), alloc);
+  addStr(bindings, "chapter_global", "KAPITEL", alloc);
+  addStr(bindings, "chapter_transition", "B_KAPITELWECHSEL", alloc);
   auto cost = [&](const char* key, std::string fn, const char* argument, bool skill,
                   std::initializer_list<std::tuple<int, int, const char*>> training) {
     Json op(rapidjson::kObjectType), slots(rapidjson::kArrayType);
-    addStr(op, "function", fn, a);
-    addStr(op, "actor", fn + ".OTH", a);
-    addStr(op, "argument", fn + argument, a);
-    addStr(op, "result", fn + ".KOSTEN", a);
+    addStr(op, "function", fn, alloc);
+    addStr(op, "actor", fn + ".OTH", alloc);
+    addStr(op, "argument", fn + argument, alloc);
+    addStr(op, "result", fn + ".KOSTEN", alloc);
     if(skill)
-      addStr(op, "skill", fn + ".SKILL", a);
+      addStr(op, "skill", fn + ".SKILL", alloc);
     for(const auto& [id, index, attribute] : training) {
       Json slot(rapidjson::kObjectType);
-      slot.AddMember("id", id, a);
-      slot.AddMember("aivar", index, a);
-      addStr(slot, "attribute", attribute, a);
-      slots.PushBack(std::move(slot), a);
+      slot.AddMember("id", id, alloc);
+      slot.AddMember("aivar", index, alloc);
+      addStr(slot, "attribute", attribute, alloc);
+      slots.PushBack(std::move(slot), alloc);
       }
-    op.AddMember("training", std::move(slots), a);
-    bindings.AddMember(Json(key, a), std::move(op), a);
+    op.AddMember("training", std::move(slots), alloc);
+    bindings.AddMember(Json(key, alloc), std::move(op), alloc);
     };
   cost("attribute_cost", "B_GETLEARNCOSTATTRIBUTE", ".ATTRIBUT", false,
        {{ATR_STRENGTH,81,"str"}, {ATR_DEXTERITY,82,"dex"}, {ATR_MANAMAX,83,"mana_max"}});
   cost("talent_cost", "B_GETLEARNCOSTTALENT", ".TALENT", true,
        {{TALENT_1H,84,""}, {TALENT_2H,85,""}, {TALENT_BOW,86,""}, {TALENT_CROSSBOW,87,""}});
-  doc.AddMember("story_bindings", std::move(bindings), a);
-  doc.AddMember("dialogs", std::move(arr), a);
-  if(ctx.outDir != nullptr)
-    writeJsonCompact(*ctx.outDir / "data" / "dialogs.json", doc);
+  writeJsonCompact(*ctx.outDir / "definitions" / "story-bindings.json", bindings);
   }
 
 void exportAmbientDialogs(const ExportContext& ctx) {

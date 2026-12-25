@@ -92,8 +92,7 @@ modkit::StoryBindings baseStoryBindings(const std::filesystem::path& baseDir,
     return legacyStoryBindings(catalog);
   using namespace DefinitionJson;
   modkit::StoryBindings result;
-  const auto doc = read(baseDir / "data" / "dialogs.json");
-  const auto& meta = at(doc, "story_bindings");
+  const auto meta = read(baseDir / "definitions" / "story-bindings.json");
   result.chapterGlobal = string(at(meta, "chapter_global"));
   result.chapterTransition = string(at(meta, "chapter_transition"));
   auto cost = [&](const char* key, bool skill) {
@@ -117,11 +116,11 @@ modkit::StoryBindings baseStoryBindings(const std::filesystem::path& baseDir,
     };
   result.attributeCost = cost("attribute_cost", false);
   result.talentCost = cost("talent_cost", true);
-  const auto& dialogs = at(doc, "dialogs");
-  require(dialogs.IsArray(), "expected dialog records");
-  for(const auto& row : dialogs.GetArray()) {
-    const auto id = string(at(row, "id"));
-    const auto& source = at(row, "source_id");
+  const auto& dialogs = at(meta, "dialogs");
+  require(dialogs.IsObject(), "expected dialog bindings");
+  for(const auto& row : dialogs.GetObject()) {
+    const auto id = string(row.name);
+    const auto& source = row.value;
     require(source.IsUint() && result.dialogSources.emplace(id, source.GetUint()).second &&
             result.dialogIds.emplace(source.GetUint(), id).second, "invalid or duplicate dialog binding");
     }
