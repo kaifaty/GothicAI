@@ -106,6 +106,10 @@ class WorldObjects final {
       Tempest::Matrix4x4 origin;
       Item* item = nullptr;
       DynamicWorld::PlacedItemCensusEntry validation;
+      // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
+      int64_t  cellKey     = 0;
+      uint32_t cellSlot    = uint32_t(-1);
+      uint32_t dynamicSlot = uint32_t(-1);
       };
     void           finalizePlacedItems();
     // Creates the temporary census bodies only when the live census runs
@@ -156,7 +160,7 @@ class WorldObjects final {
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
     void           onItemPhysicsDisabled(Item& item);
-    void           invalidatePlacedItemCells() { placedItemCellsDirty = true; }
+    void           onPlacedItemMoved(Item& item);
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
     uint64_t       itemsVersion() const { return items.version(); }
@@ -625,6 +629,11 @@ class WorldObjects final {
     std::vector<std::pair<uint32_t,Item*>> placedWakeScratch;
     bool                               placedItemCellsDirty = true;
     void                               rebuildPlacedItemCells();
+    PlacedItem*                        placedSource(const Item& item);
+    void                               insertPlacedCell(PlacedItem& source);
+    void                               erasePlacedCell(PlacedItem& source);
+    void                               erasePlacedDynamic(PlacedItem& source);
+    void                               unlinkPlacedItem(Item& item);
     double                            placedValidationMs = 0;
     PlacedCensusLoad                  placedCensus;
     size_t                            placedCreatedThisFrame = 0;
