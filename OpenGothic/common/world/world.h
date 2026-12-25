@@ -50,6 +50,7 @@ class SocietyProjection;
 class ResidentDistrict;
 struct PhysicsNoise;
 struct WorldNpcIdContract;
+struct WorldDeadNpcsContract;
 struct WorldMobsiIdContract;
 struct WorldItemRemovedContract;
 struct WorldTakeItemContract;
@@ -147,6 +148,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 noteNpcDeferredAnimation(Npc& npc) { wobj.noteNpcDeferredAnimation(npc); }
     void                 applyWorldItemRefState(Npc& npc, bool want) { wobj.applyWorldItemRefState(npc,want); }
     void                 noteNpcRagdoll(Npc& npc, bool active) { wobj.noteNpcRagdoll(npc,active); }
+    void                 syncDeadNpc(Npc& npc) { wobj.syncDeadNpc(npc); }
     void                 noteNpcRagdollPrepare(Npc& npc) { wobj.noteNpcRagdollPrepare(npc); }
     void                 removeNpcRagdollPrepare(Npc& npc) { wobj.removeNpcRagdollPrepare(npc); }
     void                 noteNpcMeleeWindow(Npc& npc, bool active) { wobj.noteNpcMeleeWindow(npc,active); }
@@ -484,6 +486,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend struct WorldDataContract;
     friend struct WorldDeferredAnimContract;
     friend struct WorldNpcIdContract;
+    friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
     friend struct WorldMobStateContract;
     friend struct MobReservationsContract;

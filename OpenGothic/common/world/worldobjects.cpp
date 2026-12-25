@@ -87,6 +87,7 @@ WorldObjects::~WorldObjects() {
       i->nativePoseSlot = uint32_t(-1);
       i->ragdollPrepareIdx = uint32_t(-1);
       i->worldItemRefIdx = uint32_t(-1);
+      i->deadNpcIdx = uint32_t(-1);
       i->deferredAnimIdx = uint32_t(-1);
       i->deferredAnimPendingChange.store(false,std::memory_order_relaxed);
       }
@@ -104,6 +105,7 @@ WorldObjects::~WorldObjects() {
   npcValidSet.clear();
   interactiveValidSet.clear();
   worldItemRefNpcs.clear();
+  deadNpcArr.clear();
   deferredAnimations.clear();
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
@@ -156,6 +158,7 @@ void WorldObjects::load(Serialize &fin) {
       i->nativePoseSlot = uint32_t(-1);
       i->ragdollPrepareIdx = uint32_t(-1);
       i->worldItemRefIdx = uint32_t(-1);
+      i->deadNpcIdx = uint32_t(-1);
       i->deferredAnimIdx = uint32_t(-1);
       i->deferredAnimPendingChange.store(false,std::memory_order_relaxed);
       }
@@ -172,6 +175,7 @@ void WorldObjects::load(Serialize &fin) {
   lastRagdollPrepareVisitedCount = 0;
   npcValidSet.clear();
   worldItemRefNpcs.clear();
+  deadNpcArr.clear();
   lastItemRemovedVisitedCount = 0;
   deferredAnimations.clear();
   deferredAnimChanges.clear();
@@ -628,6 +632,7 @@ Npc* WorldObjects::addNpc(size_t npcInstance, std::string_view at) {
     npcArr.emplace_back(npc);
     noteNpcRagdollPrepare(*npc);
     npc->syncWorldItemRefTracking();
+    syncDeadNpc(*npc);
     if(npc->hasDeferredAnimation())
       applyDeferredAnimationState(*npc);
     } else {
@@ -665,6 +670,7 @@ Npc* WorldObjects::addNpc(size_t npcInstance, const Vec3& pos) {
   npcArr.emplace_back(npc);
   noteNpcRagdollPrepare(*npc);
   npc->syncWorldItemRefTracking();
+  syncDeadNpc(*npc);
   if(npc->hasDeferredAnimation())
     applyDeferredAnimationState(*npc);
   registerNpcEntity(*npc);
@@ -695,6 +701,7 @@ Npc* WorldObjects::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view at)
   Npc* raw = npcArr.back().get();
   noteNpcRagdollPrepare(*raw);
   raw->syncWorldItemRefTracking();
+  syncDeadNpc(*raw);
   if(raw->hasDeferredAnimation())
     applyDeferredAnimationState(*raw);
   registerNpcEntity(*raw);
@@ -732,6 +739,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.nativePoseSlot = uint32_t(-1);
       removeNpcRagdollPrepare(npc);
       npc.syncWorldItemRefTracking();
+      syncDeadNpc(npc);
       removeDeferredAnimation(npc);
       invalidateNpcOrder();
       auto ret=std::move(npcArr[i]);
@@ -867,6 +875,35 @@ void WorldObjects::applyWorldItemRefState(Npc& npc, bool want) {
     worldItemRefNpcs.pop_back();
     npc.worldItemRefIdx = uint32_t(-1);
     }
+  }
+
+void WorldObjects::syncDeadNpc(Npc& npc) {
+  const bool want = npc.inNpcArr && npc.isDead();
+  if(want==(npc.deadNpcIdx!=uint32_t(-1)))
+    return;
+  deadNpcOrderDirty = true;
+  if(want) {
+    npc.deadNpcIdx = uint32_t(deadNpcArr.size());
+    deadNpcArr.push_back(&npc);
+    return;
+    }
+  Npc* moved = deadNpcArr.back();
+  deadNpcArr[npc.deadNpcIdx] = moved;
+  moved->deadNpcIdx = npc.deadNpcIdx;
+  deadNpcArr.pop_back();
+  npc.deadNpcIdx = uint32_t(-1);
+  }
+
+const std::vector<Npc*>& WorldObjects::deadNpcs() const {
+  if(deadNpcOrderDirty) {
+    std::sort(deadNpcArr.begin(),deadNpcArr.end(),[](const Npc* a,const Npc* b) {
+      return a->npcOrderSeq<b->npcOrderSeq;
+      });
+    for(size_t i=0;i<deadNpcArr.size();++i)
+      deadNpcArr[i]->deadNpcIdx = uint32_t(i);
+    deadNpcOrderDirty = false;
+    }
+  return deadNpcArr;
   }
 
 void WorldObjects::detectMover(const std::function<void(MoveTrigger&)>& f) {
@@ -1240,6 +1277,7 @@ void WorldObjects::resetPositionToTA() {
       npcValidSet.invalidate();
       noteNpcRagdollPrepare(*raw);
       raw->syncWorldItemRefTracking();
+      syncDeadNpc(*raw);
       if(raw->hasDeferredAnimation())
         applyDeferredAnimationState(*raw);
       }
@@ -1275,6 +1313,7 @@ void WorldObjects::resetPositionToTA() {
       npcArr[i]->nativePoseSlot = uint32_t(-1);
       removeNpcRagdollPrepare(*npcArr[i]);
       npcArr[i]->syncWorldItemRefTracking();
+      syncDeadNpc(*npcArr[i]);
       removeDeferredAnimation(*npcArr[i]);
       npcInvalid.emplace_back(std::move(npcArr[i]));
       npcArr.erase(npcArr.begin()+int(i));
