@@ -132,6 +132,32 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
     return result
 
 
+def gpu_busy_reason(*, starting):
+    """Leave 3300 MiB for model bursts, including after a new 2 GiB reservation."""
+    def query(*args):
+        return subprocess.check_output(["nvidia-smi", *args], text=True, timeout=2)
+
+    try:
+        free = int(query("--query-gpu=memory.free", "--format=csv,noheader,nounits"))
+        if free < 3300 + (2048 if starting else 0):
+            return f"only {free} MiB GPU memory free"
+        rows = query("pmon", "-s", "u", "-c", "1").splitlines()
+        samples = [line.split() for line in rows if line.strip() and not line.startswith("#")]
+        if not samples:
+            return "GPU activity unavailable"
+        for fields in samples:
+            # Vulkan appears as C+G on this host. Ignore concurrent game instances.
+            if len(fields) < 6 or fields[0] != "0" or fields[2] not in ("C", "G", "C+G"):
+                return "unknown GPU activity"
+            if fields[-1] == "Gothic2Notr" and fields[2] in ("G", "C+G"):
+                continue
+            if any(value not in ("-", "0") for value in fields[3:5]):
+                return f"GPU busy with {fields[-1]}"
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return f"GPU monitoring failed: {error}"
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     output = parser.add_mutually_exclusive_group()
