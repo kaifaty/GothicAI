@@ -29,6 +29,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <cstring>
 #include <map>
 #include <span>
 #include <stdexcept>
@@ -235,16 +236,37 @@ void sortChoices(std::vector<DlgChoice>& choices) {
 bool hasModStoryFlag(const ModStateStore* store, std::string_view name, std::string& resolvedName) {
   if(store == nullptr || name.empty())
     return false;
-  std::string exact(RpgStoryRuntime::FlagPrefix);
+  const auto* storyBucket = store->bucket(RpgStoryRuntime::StoryNamespace);
+  if(storyBucket == nullptr || storyBucket->values.empty())
+    return false;
+  const auto prefix = RpgStoryRuntime::FlagPrefix;
+  const size_t totalLen = prefix.size() + name.size();
+  char buf[128];
+  if(totalLen <= sizeof(buf)) {
+    std::memcpy(buf, prefix.data(), prefix.size());
+    std::memcpy(buf + prefix.size(), name.data(), name.size());
+    if(storyBucket->values.find(std::string_view(buf, totalLen)) != storyBucket->values.end()) {
+      resolvedName.assign(name);
+      return true;
+      }
+    for(size_t i = 0; i < name.size(); ++i)
+      buf[prefix.size() + i] = GothicText::asciiUpper(name[i]);
+    if(storyBucket->values.find(std::string_view(buf, totalLen)) != storyBucket->values.end()) {
+      resolvedName.assign(buf + prefix.size(), name.size());
+      return true;
+      }
+    return false;
+    }
+  std::string exact(prefix);
   exact.append(name);
-  if(store->get(RpgStoryRuntime::StoryNamespace, exact).has_value()) {
-    resolvedName = std::string(name);
+  if(storyBucket->values.find(exact) != storyBucket->values.end()) {
+    resolvedName.assign(name);
     return true;
     }
   const std::string up = toUpperAscii(name);
-  std::string upperKey(RpgStoryRuntime::FlagPrefix);
+  std::string upperKey(prefix);
   upperKey.append(up);
-  if(store->get(RpgStoryRuntime::StoryNamespace, upperKey).has_value()) {
+  if(storyBucket->values.find(upperKey) != storyBucket->values.end()) {
     resolvedName = up;
     return true;
     }

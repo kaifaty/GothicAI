@@ -37,6 +37,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <sstream>
 
@@ -231,11 +232,32 @@ class ModStateSymbolBridge final : public IScriptSymbolBridge {
           return c;
         }
       if(auto* store = owner.modStateStore()) {
-        std::string storyKey(RpgStoryRuntime::FlagPrefix);
-        storyKey.append(symbol);
-        if(store->get(RpgStoryRuntime::StoryNamespace, storyKey).has_value())
-          return RpgStoryRuntime::flag(*store, symbol);
-        if(auto v = store->get("base_gothic", std::string(symbol))) {
+        if(const auto* storyBucket = store->bucket(RpgStoryRuntime::StoryNamespace);
+           storyBucket != nullptr && !storyBucket->values.empty()) {
+          const auto prefix = RpgStoryRuntime::FlagPrefix;
+          const size_t totalLen = prefix.size() + symbol.size();
+          char buf[128];
+          if(totalLen <= sizeof(buf)) {
+            std::memcpy(buf, prefix.data(), prefix.size());
+            std::memcpy(buf + prefix.size(), symbol.data(), symbol.size());
+            if(const auto it = storyBucket->values.find(std::string_view(buf, totalLen));
+               it != storyBucket->values.end()) {
+              if(const auto* iv = std::get_if<int64_t>(&it->second))
+                return int32_t(*iv);
+              if(const auto* dv = std::get_if<double>(&it->second))
+                return int32_t(*dv);
+              if(const auto* bv = std::get_if<bool>(&it->second))
+                return *bv ? 1 : 0;
+              return 0;
+              }
+            } else {
+            std::string storyKey(prefix);
+            storyKey.append(symbol);
+            if(storyBucket->values.find(storyKey) != storyBucket->values.end())
+              return RpgStoryRuntime::flag(*store, symbol);
+            }
+          }
+        if(auto v = store->get("base_gothic", symbol)) {
           if(const auto* iv = std::get_if<int64_t>(&*v))
             return int32_t(*iv);
           if(const auto* bv = std::get_if<bool>(&*v))
@@ -324,7 +346,11 @@ void ModGameRules::initDefaults() {
   for(auto& r : perRanges.range)
     r = 1500;
 
-  // Cache static combat FSM state IDs and pre-build reusable runtime callback templates.
+  // Eagerly initialize the symbol bridge so hot-path invokeState never allocates it lazily.
+  if(!stateSymbolBridge)
+    stateSymbolBridge = std::make_unique<ModStateSymbolBridge>(*this);
+
+  // Cache static combat FSM state IDs and pre-build reusable immutable runtime callback tables.
   cachedFnZsTalk = RpgCombatFsmRuntime::findFunction("ZS_TALK");
 
   auto randCb = [this](uint32_t max, const Npc* actor) { return rand(max, actor); };
@@ -339,22 +365,47 @@ void ModGameRules::initDefaults() {
       }
     };
 
-  combatCbTemplate           = RpgCombatFsmRuntime::Callbacks{};
-  combatCbTemplate.guilds    = &guildTable;
-  combatCbTemplate.randFn    = randCb;
-  combatCbTemplate.levelUpFn = levelUpFn;
-  combatCbTemplate.saySvm    = saySvmOverlayCb;
+  combatCbTemplate                          = RpgCombatFsmRuntime::Callbacks{};
+  combatCbTemplate.guilds                   = &guildTable;
+  combatCbTemplate.randFn                   = randCb;
+  combatCbTemplate.levelUpFn                = levelUpFn;
+  combatCbTemplate.saySvm                   = saySvmOverlayCb;
+  combatCbTemplate.settleInventoryWithOther = [this](Npc& targetNpc, Npc* otherActor, bool death) -> bool {
+    if(storyProgramRunner && storyProgramRunner->isLoaded()) {
+      storyProgramRunner->settleNpcInventory(targetNpc, otherActor, death);
+      return true;
+      }
+    return false;
+    };
 
-  routineCbTemplate            = RpgRoutineRuntime::RunCallbacks{};
-  routineCbTemplate.randFn     = randCb;
-  routineCbTemplate.getRuleInt = [this](std::string_view name) { return symbolBridge()->getInt(name).value_or(0); };
-  routineCbTemplate.setRuleInt = [this](std::string_view name, int32_t value) { symbolBridge()->setInt(name, value); };
-  routineCbTemplate.saySvm     = [this](Npc& speaker, Npc* listener, std::string_view line) {
+  routineCbTemplate                     = RpgRoutineRuntime::RunCallbacks{};
+  routineCbTemplate.randFn              = randCb;
+  routineCbTemplate.getRuleInt          = [this](std::string_view name) { return symbolBridge()->getInt(name).value_or(0); };
+  routineCbTemplate.setRuleInt          = [this](std::string_view name, int32_t value) { symbolBridge()->setInt(name, value); };
+  routineCbTemplate.saySvm              = [this](Npc& speaker, Npc* listener, std::string_view line) {
     std::string_view key = line;
     if(key.starts_with('$'))
       key.remove_prefix(1);
     if(!key.empty() && !messageFromSvm(key, speaker.handle().voice).empty())
       speaker.aiPush(AiQueue::aiOutputSvm(listener ? *listener : speaker, key, 0));
+    };
+  routineCbTemplate.perceptionHelperNpc = [this](World& w, Npc& actor, std::string_view preset) {
+    RpgPerceptionRuntime::applyPresetByName(w, actor, preset,
+                                            registry != nullptr ? &registry->rules() : nullptr);
+    };
+  routineCbTemplate.createItemNpc       = [](Npc& actor, int32_t itemId) {
+    if(itemId > 0)
+      actor.addItem(uint32_t(itemId), 1);
+    };
+  routineCbTemplate.combatFsmDispatchWithCtx = [this](World& w, Npc& n, Npc* otherActor, Npc* victimActor,
+                                                      std::string_view pName, int& outRes) -> bool {
+    const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(pName);
+    if(!cfn.isValid())
+      return false;
+    if(cfn == cachedFnZsTalk && storyProgramRunner && storyProgramRunner->isLoaded())
+      storyProgramRunner->assignAmbientInfos(n.handlePtr());
+    const RpgCombatFsmRuntime::CallContext cctx{symbolBridge(), otherActor, victimActor, w.player()};
+    return RpgCombatFsmRuntime::dispatch(w, n, cfn, outRes, combatCbTemplate, cctx);
     };
   routineCbTemplate.onEnter = routineEnterFn;
   routineCbTemplate.onExit  = routineExitFn;
@@ -575,6 +626,7 @@ AiStateTraits ModGameRules::aiStateTraits(ScriptFn init) const {
 
 void ModGameRules::syncPatchCaches() {
   rebuildStateTraits();
+  stockDispatchCache.clear();
   patchedUiStringKeys.clear();
   patchedOuStringKeys.clear();
   removedStringKeys.clear();
@@ -1376,84 +1428,85 @@ int ModGameRules::invokeState(Npc* npc, Npc* other, Npc* victim, ScriptFn fn) {
   HotPath::Event event;
   if(npc == nullptr || !fn.isValid())
     return 0;
-  if(routineTable.hasRoutine(fn)) {
-    routineTable.applyRoutineToNpc(npc->world(), *npc, fn);
-    return 0;
-    }
 
-  auto makeCombatCb = [&](Npc* actor) {
-    RpgCombatFsmRuntime::Callbacks ccb = combatCbTemplate;
-    ccb.bridge      = symbolBridge();
-    ccb.otherActor  = other;
-    ccb.victimActor = victim;
-    ccb.heroActor   = actor->world().player();
-    if(storyProgramRunner && storyProgramRunner->isLoaded()) {
-      ccb.settleInventory = [this, other](Npc& targetNpc, bool death) {
-        storyProgramRunner->settleNpcInventory(targetNpc, other, death);
-        };
-      }
-    return ccb;
+  World& world = npc->world();
+  auto makeCombatCtx = [&]() noexcept {
+    return RpgCombatFsmRuntime::CallContext{symbolBridge(), other, victim, world.player()};
     };
 
-  if(routineTable.hasPhase(fn)) {
-    RpgRoutineRuntime::RunCallbacks cb = routineCbTemplate;
-    cb.otherActor = other;
-    cb.heroActor  = npc->world().player();
-    cb.perceptionHelper = [this, npc](std::string_view preset) {
-      RpgPerceptionRuntime::applyPresetByName(npc->world(), *npc, preset,
-                                              registry != nullptr ? &registry->rules() : nullptr);
-      };
-    cb.createItem = [npc](int32_t itemId) {
-      if(itemId > 0)
-        npc->addItem(uint32_t(itemId), 1);
-      };
-    cb.combatFsmDispatch = [&](World& w, Npc& n, std::string_view pName, int& outRes) {
-      if(pName == "ZS_TALK" && storyProgramRunner && storyProgramRunner->isLoaded())
-        storyProgramRunner->assignAmbientInfos(n.handlePtr());
-      const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(pName);
-      if(!cfn.isValid())
-        return false;
-      return RpgCombatFsmRuntime::dispatch(w, n, other, victim, cfn, outRes, makeCombatCb(&n));
-      };
-    return routineTable.runPhase(npc->world(), *npc, fn, cb);
-    }
+  if(int res = 0;
+     routineTable.tryRunPhase(world, *npc, fn, routineCbTemplate,
+                              RpgRoutineRuntime::CallContext{other, victim, world.player(), nullptr, nullptr}, res))
+    return res;
+
+  if(routineTable.applyRoutineToNpc(world, *npc, fn))
+    return 0;
 
   if(RpgCombatFsmRuntime::isCombatStateFn(fn)) {
     if(fn == cachedFnZsTalk && storyProgramRunner && storyProgramRunner->isLoaded())
       storyProgramRunner->assignAmbientInfos(npc->handlePtr());
     int res = 0;
-    RpgCombatFsmRuntime::dispatch(npc->world(), *npc, other, victim, fn, res, makeCombatCb(npc));
+    RpgCombatFsmRuntime::dispatch(world, *npc, fn, res, combatCbTemplate, makeCombatCtx());
     return res;
     }
 
-  auto dispatchPerceptionByName = [&](std::string_view percName) {
-    if(percName == "B_RESTARTINFLATE" || percName == "B_RESTARTSUCKENERGY" || percName == "B_RESTARTSWARM") {
-      int res = 0;
-      RpgCombatFsmRuntime::runTimedSpellVictim(npc->world(), *npc, percName, res, makeCombatCb(npc));
-      return res;
+  auto dispatchPerceptionFn = [&](RpgPerceptionRuntime::PerceptionFn pfn) -> int {
+    switch(pfn) {
+      case RpgPerceptionRuntime::PerceptionFn::RestartInflate: {
+        int res = 0;
+        RpgCombatFsmRuntime::runTimedSpellRestart(world, *npc, RpgCombatFsmRuntime::StateKind::Inflate,
+                                                  res, combatCbTemplate, makeCombatCtx());
+        return res;
+        }
+      case RpgPerceptionRuntime::PerceptionFn::RestartSuckEnergy: {
+        int res = 0;
+        RpgCombatFsmRuntime::runTimedSpellRestart(world, *npc, RpgCombatFsmRuntime::StateKind::SuckEnergy,
+                                                  res, combatCbTemplate, makeCombatCtx());
+        return res;
+        }
+      case RpgPerceptionRuntime::PerceptionFn::RestartSwarm: {
+        int res = 0;
+        RpgCombatFsmRuntime::runTimedSpellRestart(world, *npc, RpgCombatFsmRuntime::StateKind::Swarm,
+                                                  res, combatCbTemplate, makeCombatCtx());
+        return res;
+        }
+      default:
+        break;
       }
-    RpgPerceptionRuntime::Callbacks pcb = perceptionCbTemplate;
-    pcb.bridge     = symbolBridge();
-    pcb.currentDay = int32_t(npc->world().time().day());
-    RpgPerceptionRuntime::dispatch(npc->world(), *npc, other, victim, percName, pcb);
+    const RpgPerceptionRuntime::CallContext pctx{symbolBridge(), int32_t(world.time().day())};
+    RpgPerceptionRuntime::dispatch(world, *npc, other, victim, pfn, perceptionCbTemplate, pctx);
     return 0;
     };
 
   if(RpgPerceptionRuntime::isPerceptionFunction(fn))
-    return dispatchPerceptionByName(RpgPerceptionRuntime::functionName(fn));
+    return dispatchPerceptionFn(RpgPerceptionRuntime::perceptionFn(fn));
 
   if(storyProgramRunner && storyProgramRunner->isLoaded()) {
-    if(const std::string_view sym = storyProgramRunner->symbolName(uint32_t(fn.ptr)); !sym.empty()) {
-      if(const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(sym); cfn.isValid()) {
-        if(sym == "ZS_TALK")
-          storyProgramRunner->assignAmbientInfos(npc->handlePtr());
-        int res = 0;
-        RpgCombatFsmRuntime::dispatch(npc->world(), *npc, other, victim, cfn, res, makeCombatCb(npc));
-        return res;
+    auto it = stockDispatchCache.find(fn.ptr);
+    if(it == stockDispatchCache.end()) {
+      StockDispatchTarget target{};
+      if(const std::string_view sym = storyProgramRunner->symbolName(uint32_t(fn.ptr)); !sym.empty()) {
+        if(const ScriptFn cfn = RpgCombatFsmRuntime::findFunction(sym); cfn.isValid()) {
+          target.kind      = StockDispatchTarget::Kind::Combat;
+          target.slotIndex = uint16_t(cfn.ptr - RpgCombatFsmRuntime::CombatStateIdBase);
+          } else if(const ScriptFn pfn = RpgPerceptionRuntime::findFunction(sym); pfn.isValid()) {
+          target.kind      = StockDispatchTarget::Kind::Perception;
+          target.slotIndex = uint16_t(pfn.ptr - RpgPerceptionRuntime::PerceptionFnIdBase);
+          }
         }
-      if(const ScriptFn pfn = RpgPerceptionRuntime::findFunction(sym); pfn.isValid())
-        return dispatchPerceptionByName(RpgPerceptionRuntime::functionName(pfn));
+      it = stockDispatchCache.emplace(fn.ptr, target).first;
       }
+    const StockDispatchTarget target = it->second;
+    if(target.kind == StockDispatchTarget::Kind::Combat) {
+      const ScriptFn cfn(RpgCombatFsmRuntime::CombatStateIdBase + size_t(target.slotIndex));
+      if(cfn == cachedFnZsTalk)
+        storyProgramRunner->assignAmbientInfos(npc->handlePtr());
+      int res = 0;
+      RpgCombatFsmRuntime::dispatch(world, *npc, cfn, res, combatCbTemplate, makeCombatCtx());
+      return res;
+      }
+    if(target.kind == StockDispatchTarget::Kind::Perception)
+      return dispatchPerceptionFn(static_cast<RpgPerceptionRuntime::PerceptionFn>(target.slotIndex));
     }
 
   return 0;
@@ -2224,6 +2277,7 @@ RpgStoryProgramRunner& ModGameRules::ensureStoryPrograms() {
 
 void ModGameRules::syncStockRoutineIds() {
   stockCombatStates.clear();
+  stockDispatchCache.clear();
   if(!storyProgramRunner || !storyProgramRunner->isLoaded())
     return;
   std::unordered_map<std::string, uint32_t> routineIds;

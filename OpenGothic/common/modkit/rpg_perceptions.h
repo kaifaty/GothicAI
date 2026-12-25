@@ -31,6 +31,64 @@ class RpgPerceptionRuntime final {
   public:
     static constexpr size_t PerceptionFnIdBase = 0x72000000u;
 
+    enum class PerceptionFn : uint16_t {
+      AssessPlayer = 0,
+      AssessEnemy,
+      AssessMagic,
+      AssessDamage,
+      AssessMurder,
+      AssessTheft,
+      AssessUseMob,
+      AssessEnterRoom,
+      AssessPortalCollision,
+      AssessThreat,
+      AssessDrawWeapon,
+      AssessFightSound,
+      AssessQuietSound,
+      AssessWarn,
+      AssessTalk,
+      AssessSleepTalk,
+      MoveMob,
+      AssessSurprise,
+      AssessDefeat,
+      CheerFight,
+      StopMagicFlee,
+      StopMagicSleep,
+      RestartFreeze,
+      RestartWhirlwind,
+      RestartInflate,
+      RestartSuckEnergy,
+      RestartSwarm,
+      RestartGreenTentacle,
+      StopShortZapped,
+      AssessFollowPlayer,
+      AssessGuidePlayer,
+      AssessFollowFightSound,
+      AssessGuideFightSound,
+      MmAssessEnemy,
+      MmAssessBody,
+      MmAssessDamage,
+      MmAssessOthersDamage,
+      MmAssessPlayer,
+      MmAssessWarn,
+      // Appended after index 38 to preserve serialized ScriptFn IDs across saves.
+      AssessMagicSleepTalk,
+      StopMagicBurn,
+      StopMagicBurnShort,
+      StopPyro,
+      StopZapped,
+      RestartBurn,
+      RestartBurnShort,
+      GolemRise,
+      PalZombieRise,
+      MmAssessQuietSoundSleep,
+      Count,
+      // Aliases handled by string-based dispatch without altering ScriptFn ID table size.
+      MmAssessQuietSound,
+      MmAssessTalk,
+      Invalid = 0xFFFFu,
+      };
+
     struct Callbacks final {
       const RulesDef*      rules       = nullptr;
       const RpgGuildTable* guilds      = nullptr;
@@ -43,9 +101,17 @@ class RpgPerceptionRuntime final {
       std::function<void(Npc&)>                                   startTalk;
       };
 
+    struct CallContext final {
+      IScriptSymbolBridge* bridge     = nullptr;
+      int32_t              currentDay = 0;
+      };
+
     static ScriptFn         findFunction(std::string_view name) noexcept;
+    static PerceptionFn     resolveFunction(std::string_view name) noexcept;
+    static PerceptionFn     perceptionFn(ScriptFn fn) noexcept;
     static bool             isPerceptionFunction(ScriptFn fn) noexcept;
     static std::string_view functionName(ScriptFn fn) noexcept;
+    static std::string_view functionName(PerceptionFn fn) noexcept;
 
     static void clearPerceptions(Npc& npc);
     static void applyPreset(World& world, Npc& npc, PerceptionPreset preset,
@@ -63,6 +129,10 @@ class RpgPerceptionRuntime final {
 
     // Dispatches a built-in B_ASSESS* / B_MM_ASSESS* / B_STOP* / B_RESTART* callback.
     // Returns true if handled.
+    static bool dispatch(World& world, Npc& self, Npc* other, Npc* victim,
+                         PerceptionFn fn, const Callbacks& cb, const CallContext& ctx);
+    static bool dispatch(World& world, Npc& self, Npc* other, Npc* victim,
+                         ScriptFn fn, const Callbacks& cb, const CallContext& ctx);
     static bool dispatch(World& world, Npc& self, Npc* other, Npc* victim,
                          std::string_view fnName, const Callbacks& cb);
   };

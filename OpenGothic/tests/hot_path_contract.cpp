@@ -10,6 +10,8 @@
 #include "graphics/mesh/xsoma_sidecar.h"
 #include "modkit/modgamerules.h"
 #include "modkit/rpg_combat_fsm.h"
+#include "modkit/rpg_perceptions.h"
+#include "modkit/rpg_routines.h"
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
 #include "utils/hotpath.h"
@@ -18,14 +20,17 @@
 #include "worldchunks.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -36,11 +41,162 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <malloc.h>
 #include <windows.h>
 #include <process.h>
 #else
 #include <unistd.h>
 extern char** environ;
+#endif
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_HOT_PATH_HAS_ASAN 1
+#  endif
+#endif
+#if !defined(GOTHIC_HOT_PATH_HAS_ASAN) && defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_HOT_PATH_HAS_ASAN 1
+#endif
+#if !defined(GOTHIC_HOT_PATH_HAS_ASAN)
+#  define GOTHIC_HOT_PATH_HAS_ASAN 0
+#endif
+
+namespace {
+
+constexpr bool kCanCountAllocs = (GOTHIC_HOT_PATH_HAS_ASAN == 0);
+
+#if !GOTHIC_HOT_PATH_HAS_ASAN
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  if(size > std::numeric_limits<std::size_t>::max() - align + 1u)
+    return nullptr;
+  const std::size_t padded = ((size + align - 1u) / align) * align;
+#if defined(_WIN32)
+  void* p = _aligned_malloc(padded, align);
+#else
+  void* p = std::aligned_alloc(align, padded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* ptr) noexcept {
+  std::free(ptr);
+  }
+
+void trackedAlignedFree(void* ptr) noexcept {
+#if defined(_WIN32)
+  _aligned_free(ptr);
+#else
+  std::free(ptr);
+#endif
+  }
+
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    g_allocTracker.count = 0;
+    g_allocTracker.bytes = 0;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    g_allocTracker.active = true;
+    }
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = false;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    outCount = g_allocTracker.count;
+    outBytes = g_allocTracker.bytes;
+    }
+
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#else
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    outCount = 0;
+    outBytes = 0;
+    }
+
+  ~ScopedAllocCounter() noexcept = default;
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#endif
+
+} // namespace
+
+#if !GOTHIC_HOT_PATH_HAS_ASAN
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+
+void operator delete(void* ptr) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
 #endif
 
 // Every getenv of the program lands here. A setting may be read once inside the hot path, on its first use;
@@ -359,6 +515,210 @@ void testNpcFrames(GameSession& session, modkit::ModGameRules& rules) {
   CHECK(HotPath::slowCount() == 0);
   }
 
+void testInvokeStateZeroAllocAndParity(GameSession& session, modkit::ModGameRules& rules) {
+  auto* world = session.world();
+  auto* hero  = session.player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  Npc* actor = world->addNpc(hero->instanceSymbol(), hero->position() + Tempest::Vec3{700.f, 0.f, 0.f});
+  CHECK(actor != nullptr);
+  if(actor == nullptr)
+    return;
+
+  // Warm the AI queue ring buffer to capacity 512 (257 queued, 255 free slots) so steady-state pushes
+  // inside checkZeroAlloc do not trigger AiQueue::ensureCapacity() reallocations.
+  auto warmAiQueue = [&](size_t count) {
+    actor->clearAiQueue();
+    for(size_t i = 0; i < count; ++i)
+      actor->aiPush(AiQueue::aiWait(0));
+    };
+
+  auto checkZeroAlloc = [](const char* label, auto&& fn) {
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter counter(allocs, bytes);
+      fn();
+    }
+    if(kCanCountAllocs && allocs != 0) {
+      std::fprintf(stderr, "FAIL: %s allocated %llu times (%llu bytes)\n",
+                   label,
+                   static_cast<unsigned long long>(allocs),
+                   static_cast<unsigned long long>(bytes));
+      ++failures;
+      }
+    };
+
+  // 1. Routine phase lookup (direct StateEntry* in PhaseSlot) and 0-alloc steady-state ticks.
+  const ScriptFn standInit = rules.routineRuntime().findStateInit("ZS_STAND_WP");
+  const ScriptFn standLoop = rules.routineRuntime().findPhaseFunction("ZS_STAND_WP_LOOP");
+  const ScriptFn sleepLoop = rules.routineRuntime().findPhaseFunction("ZS_SLEEP_LOOP");
+  const ScriptFn roamLoop  = rules.routineRuntime().findPhaseFunction("ZS_MM_RTN_ROAM_LOOP");
+  CHECK(standInit.isValid() && standLoop.isValid() && sleepLoop.isValid() && roamLoop.isValid());
+  CHECK(rules.routineRuntime().findStateByPhase(standLoop) != nullptr);
+  CHECK(!rules.routineRuntime().canonicalStateIdForInit(standInit).empty());
+
+  actor->setStateTime(0);
+  checkZeroAlloc("invokeState(routine loops)", [&] {
+    for(int i = 0; i < 64; ++i) {
+      CHECK(rules.invokeState(actor, hero, nullptr, standLoop) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, sleepLoop) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, roamLoop) == 0);
+      }
+    });
+
+  // 2. Built-in RpgCombatFsmRuntime enum/switch dispatch (0 std::function copies, 0 allocs).
+  const ScriptFn deadLoop    = modkit::RpgCombatFsmRuntime::findFunction("ZS_DEAD_LOOP");
+  const ScriptFn talkLoop    = modkit::RpgCombatFsmRuntime::findFunction("ZS_TALK_LOOP");
+  const ScriptFn uncLoop     = modkit::RpgCombatFsmRuntime::findFunction("ZS_UNCONSCIOUS_LOOP");
+  const ScriptFn fleeLoop    = modkit::RpgCombatFsmRuntime::findFunction("ZS_FLEE_LOOP");
+  const ScriptFn atkLoop     = modkit::RpgCombatFsmRuntime::findFunction("ZS_ATTACK_LOOP");
+  const ScriptFn mmFleeLoop  = modkit::RpgCombatFsmRuntime::findFunction("ZS_MM_FLEE_LOOP");
+  const ScriptFn mmHuntLoop  = modkit::RpgCombatFsmRuntime::findFunction("ZS_MM_HUNT_LOOP");
+  const ScriptFn mmEatLoop   = modkit::RpgCombatFsmRuntime::findFunction("ZS_MM_EATBODY_LOOP");
+  CHECK(deadLoop.isValid() && talkLoop.isValid() && uncLoop.isValid() && fleeLoop.isValid() &&
+        atkLoop.isValid() && mmFleeLoop.isValid() && mmHuntLoop.isValid() && mmEatLoop.isValid());
+
+  actor->setTarget(hero);
+  actor->setStateTime(5000);
+  warmAiQueue(257); // buf.size() == 512, 255 free slots (32 * 5 = 160 pushes)
+  checkZeroAlloc("invokeState(builtin combat loops)", [&] {
+    for(int i = 0; i < 32; ++i) {
+      actor->setStateTime(5000);
+      CHECK(rules.invokeState(actor, hero, nullptr, deadLoop) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, talkLoop) == 1);
+      CHECK(rules.invokeState(actor, hero, nullptr, uncLoop) == 0);
+      actor->setStateTime(25000);
+      CHECK(rules.invokeState(actor, hero, nullptr, uncLoop) == 1);
+      CHECK(rules.invokeState(actor, hero, nullptr, fleeLoop) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, atkLoop) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, mmFleeLoop) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, mmHuntLoop) == 0);
+      actor->setStateTime(1000);
+      CHECK(rules.invokeState(actor, hero, nullptr, mmEatLoop) == 0);
+      actor->setStateTime(7000);
+      CHECK(rules.invokeState(actor, hero, nullptr, mmEatLoop) == 1);
+      }
+    });
+  actor->clearAiQueue();
+
+  // 3. Built-in RpgPerceptionRuntime enum/switch dispatch + transparent perceptionRanges lookup.
+  const ScriptFn pAssessPlayer  = modkit::RpgPerceptionRuntime::findFunction("B_ASSESSPLAYER");
+  const ScriptFn pAssessEnemy   = modkit::RpgPerceptionRuntime::findFunction("B_ASSESSENEMY");
+  const ScriptFn pAssessMagic   = modkit::RpgPerceptionRuntime::findFunction("B_ASSESSMAGIC");
+  const ScriptFn pAssessDefeat  = modkit::RpgPerceptionRuntime::findFunction("B_ASSESSDEFEAT");
+  const ScriptFn pDrawWeapon    = modkit::RpgPerceptionRuntime::findFunction("B_ASSESSDRAWWEAPON");
+  const ScriptFn pFightSound    = modkit::RpgPerceptionRuntime::findFunction("B_ASSESSFIGHTSOUND");
+  const ScriptFn pMmEnemy       = modkit::RpgPerceptionRuntime::findFunction("B_MM_ASSESSENEMY");
+  const ScriptFn pRestartFreeze = modkit::RpgPerceptionRuntime::findFunction("B_RESTARTFREEZE");
+  const ScriptFn pRestartInfl   = modkit::RpgPerceptionRuntime::findFunction("B_RESTARTINFLATE");
+  const ScriptFn pRestartSuck   = modkit::RpgPerceptionRuntime::findFunction("B_RESTARTSUCKENERGY");
+  const ScriptFn pRestartSwarm  = modkit::RpgPerceptionRuntime::findFunction("B_RESTARTSWARM");
+  CHECK(pAssessPlayer.isValid() && pAssessEnemy.isValid() && pAssessMagic.isValid() && pAssessDefeat.isValid() &&
+        pDrawWeapon.isValid() && pFightSound.isValid() && pMmEnemy.isValid() && pRestartFreeze.isValid() &&
+        pRestartInfl.isValid() && pRestartSuck.isValid() && pRestartSwarm.isValid());
+
+  actor->setStateTime(4000);
+  checkZeroAlloc("invokeState(builtin perceptions)", [&] {
+    for(int i = 0; i < 64; ++i) {
+      CHECK(rules.invokeState(actor, hero, nullptr, pAssessPlayer) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pAssessEnemy) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pAssessMagic) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pAssessDefeat) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pDrawWeapon) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pFightSound) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pMmEnemy) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pRestartFreeze) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pRestartInfl) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pRestartSuck) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, pRestartSwarm) == 0);
+      }
+    });
+  CHECK(actor->stateTime() == 4000u);
+
+  modkit::RulesDef customRules;
+  customRules.perceptionRanges["active_max"]  = 2750;
+  customRules.perceptionRanges["assessenemy"] = 500; // < 700 cm distance so percRangeOr is exercised without triggering attack
+  modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, &customRules);
+  CHECK(actor->handle().senses_range == 2750);
+  actor->setAttitude(ATT_HOSTILE);
+  actor->setTarget(nullptr);
+  CHECK(rules.personAttitude(*actor, *hero) == ATT_HOSTILE);
+  modkit::RpgPerceptionRuntime::Callbacks pcb;
+  pcb.rules  = &customRules;
+  pcb.guilds = &rules.guildTableRef();
+  const modkit::RpgPerceptionRuntime::CallContext pctx{rules.symbolBridge(), 1};
+  checkZeroAlloc("RpgPerceptionRuntime::dispatch(transparent perceptionRanges)", [&] {
+    for(int i = 0; i < 64; ++i) {
+      CHECK(modkit::RpgPerceptionRuntime::dispatch(*world, *actor, hero, nullptr,
+                                                   modkit::RpgPerceptionRuntime::PerceptionFn::AssessEnemy, pcb, pctx));
+      }
+    });
+  CHECK(actor->target() == nullptr);
+  actor->setAttitude(ATT_NEUTRAL);
+  actor->setTarget(hero);
+
+  // 4. Stock storyProgramRunner ScriptFn.ptr -> {Kind, slotIndex} cache: 0 allocs & invalidation on syncStockRoutineIds.
+  constexpr uint32_t kStockDeadLoop    = 800001u;
+  constexpr uint32_t kStockTalkLoop    = 800002u;
+  constexpr uint32_t kStockUncLoop     = 800003u;
+  constexpr uint32_t kStockAtkLoop     = 800004u;
+  constexpr uint32_t kStockAssessEnemy = 800005u;
+  constexpr uint32_t kStockRestartInfl = 800006u;
+  constexpr uint32_t kStockUnknownFn   = 800007u;
+
+  auto loadCustomCatalog = [&](bool swapDeadAndTalk) {
+    NativeBaseCatalog::Selection catalog;
+    catalog.directorFirstId = 900000u;
+    auto addState = [&](uint32_t id, std::string name) {
+      NativeBaseCatalog::State st;
+      st.id   = id;
+      st.name = std::move(name);
+      catalog.states.push_back(std::move(st));
+      };
+    addState(kStockDeadLoop, swapDeadAndTalk ? "ZS_TALK_LOOP" : "ZS_DEAD_LOOP");
+    addState(kStockTalkLoop, swapDeadAndTalk ? "ZS_DEAD_LOOP" : "ZS_TALK_LOOP");
+    addState(kStockUncLoop, "ZS_UNCONSCIOUS_LOOP");
+    addState(kStockAtkLoop, "ZS_ATTACK_LOOP");
+    addState(kStockAssessEnemy, "B_ASSESSENEMY");
+    addState(kStockRestartInfl, "B_RESTARTINFLATE");
+    addState(kStockUnknownFn, "B_UNKNOWN_STOCK_FN");
+    rules.ensureStoryPrograms().initFromCatalog({}, std::move(catalog));
+    rules.syncStockRoutineIds();
+    };
+
+  loadCustomCatalog(false);
+  // Warm each stock ID once to populate stockDispatchCache.
+  actor->setStateTime(5000);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockDeadLoop)) == 0);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockTalkLoop)) == 1);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockUncLoop)) == 0);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockAtkLoop)) == 0);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockAssessEnemy)) == 0);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockRestartInfl)) == 0);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockUnknownFn)) == 0);
+
+  warmAiQueue(65); // buf.size() == 128, 63 free slots (20 * 2 = 40 pushes)
+  checkZeroAlloc("invokeState(cached stock combat & perception IDs)", [&] {
+    for(int i = 0; i < 20; ++i) {
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockDeadLoop)) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockTalkLoop)) == 1);
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockUncLoop)) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockAtkLoop)) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockAssessEnemy)) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockRestartInfl)) == 0);
+      CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockUnknownFn)) == 0);
+      }
+    });
+  actor->clearAiQueue();
+
+  // Reloading catalog with swapped IDs must invalidate stockDispatchCache.
+  loadCustomCatalog(true);
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockDeadLoop)) == 1); // now ZS_TALK_LOOP
+  CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockTalkLoop)) == 0); // now ZS_DEAD_LOOP
+  }
+
 } // namespace
 
 int main() {
@@ -373,6 +733,7 @@ int main() {
     testTraitsById(*rules);
     testGuard(*rules);
     testNpcFrames(*session, *rules);
+    testInvokeStateZeroAllocAndParity(*session, *rules);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

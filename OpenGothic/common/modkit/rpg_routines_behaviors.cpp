@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -45,8 +46,8 @@ std::optional<size_t> lookupItem(World& world, std::string_view sym, const RpgRo
   return world.rules().findItemInstance(sym);
   }
 
-Npc* resolveHero(World& world, const RpgRoutineRuntime::RunCallbacks& cb) {
-  return cb.heroActor != nullptr ? cb.heroActor : world.player();
+Npc* resolveHero(World& world, const RpgRoutineRuntime::CallContext& ctx) {
+  return ctx.heroActor != nullptr ? ctx.heroActor : world.player();
   }
 
 void defaultResetRoutineNpc(Npc& npc, const RpgRoutineRuntime::RunCallbacks& cb) {
@@ -59,9 +60,43 @@ void defaultResetRoutineNpc(Npc& npc, const RpgRoutineRuntime::RunCallbacks& cb)
   npc.aiPush(AiQueue::aiRemoveWeapon());
   }
 
-void applyPerceptionPreset(std::string_view preset, const RpgRoutineRuntime::RunCallbacks& cb) {
-  if(cb.perceptionHelper)
+void applyPerceptionPreset(World& world, Npc& npc, std::string_view preset, const RpgRoutineRuntime::RunCallbacks& cb) {
+  if(cb.perceptionHelperNpc)
+    cb.perceptionHelperNpc(world, npc, preset);
+  else if(cb.perceptionHelper)
     cb.perceptionHelper(preset);
+  }
+
+void setRuleIntWithSuffix(const RpgRoutineRuntime::RunCallbacks& cb, std::string_view prefix,
+                          std::string_view suffix, int32_t value) {
+  if(!cb.setRuleInt)
+    return;
+  char buf[96];
+  const size_t total = prefix.size() + suffix.size();
+  if(total <= sizeof(buf)) {
+    std::memcpy(buf, prefix.data(), prefix.size());
+    std::memcpy(buf + prefix.size(), suffix.data(), suffix.size());
+    cb.setRuleInt(std::string_view(buf, total), value);
+    return;
+    }
+  std::string key;
+  key.reserve(total);
+  key.append(prefix);
+  key.append(suffix);
+  cb.setRuleInt(key, value);
+  }
+
+bool isMonsterExpired(World& world, Npc& npc, std::string_view stateName,
+                      const RpgRoutineRuntime::RunCallbacks& cb, const RpgRoutineRuntime::CallContext& ctx) {
+  if(cb.endMonsterRoutine)
+    return cb.endMonsterRoutine(npc, stateName);
+  if(ctx.endMonsterRoutine != nullptr)
+    return ctx.endMonsterRoutine(ctx.endMonsterUser, world, npc, stateName);
+  return false;
+  }
+
+RpgRoutineRuntime::CallContext makeContextFromCallbacks(const RpgRoutineRuntime::RunCallbacks& cb) noexcept {
+  return RpgRoutineRuntime::CallContext{cb.otherActor, nullptr, cb.heroActor, nullptr, nullptr};
   }
 
 void enablePerception(World& world, Npc& npc, PercType perc, std::string_view callback,
@@ -122,6 +157,12 @@ PointKind classifyPointRoutine(std::string_view base) noexcept {
 
 bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view phaseName,
                                         int& result, const RunCallbacks& cb) {
+  return runItemBehavior(world, npc, phaseName, result, cb, makeContextFromCallbacks(cb));
+  }
+
+bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view phaseName,
+                                        int& result, const RunCallbacks& cb, const CallContext& ctx) {
+  (void)ctx;
   const auto [base, phase] = splitPhaseName(phaseName);
   const auto it = std::ranges::find(kItemRoutines, base, &ItemRoutineSpec::state);
   if(it == std::end(kItemRoutines))
@@ -155,8 +196,7 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
     };
   const auto roll = [&](uint32_t bound) -> uint32_t {
     const uint32_t value = rollRng(world, npc, bound, cb);
-    if(cb.setRuleInt)
-      cb.setRuleInt(std::string(phaseName) + ".RANDOM", int32_t(value));
+    setRuleIntWithSuffix(cb, phaseName, ".RANDOM", int32_t(value));
     return value;
     };
 
@@ -169,8 +209,9 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
           cb.storeItem(added);
         }
       };
-    NpcActivityHost host(world, npc, [&](std::string_view) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+    struct InitEnv final { World& w; Npc& n; const RunCallbacks& cb; } initEnv{world, npc, cb};
+    NpcActivityHost host(world, npc, [p = &initEnv](std::string_view) {
+      applyPerceptionPreset(p->w, p->n, "PERCEPTION_SET_NORMAL", p->cb);
       });
     ActivityDefinitions::resetForActivity(host, "PERCEPTION_SET_NORMAL");
     host.setWalkMode(1);
@@ -298,6 +339,11 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
 
 bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_view phaseName,
                                          int& result, const RunCallbacks& cb, bool imported) {
+  return runPointBehavior(world, npc, phaseName, result, cb, makeContextFromCallbacks(cb), imported);
+  }
+
+bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_view phaseName,
+                                         int& result, const RunCallbacks& cb, const CallContext& ctx, bool imported) {
   const auto [base, phase] = splitPhaseName(phaseName);
   const PointKind kind = classifyPointRoutine(base);
   if(kind == PointKind::Unknown)
@@ -313,7 +359,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
     return NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > kApproachDistance;
     };
   const auto awayFromHero = [&] {
-    return distBetween(npc, resolveHero(world, cb)) > kApproachDistance;
+    return distBetween(npc, resolveHero(world, ctx)) > kApproachDistance;
     };
   const auto stopLookAt = [&] {
     if(npc.lookAtTarget() != nullptr)
@@ -322,7 +368,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
 
   if(kind == PointKind::Bandit) {
     if(phase == Phase::Init) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
       defaultResetRoutineNpc(npc, cb);
       NpcEngineCalls::setWalkMode(npc, 1);
       if(awayFromWaypoint())
@@ -365,7 +411,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
     }
 
   if(phase == Phase::Init) {
-    applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+    applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
     defaultResetRoutineNpc(npc, cb);
     if(kind == PointKind::GuardPassage) {
       npc.setPerceptionTime(100);
@@ -400,8 +446,8 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       npc.aiPush(AiQueue::aiUseMob("IDOL", -1));
       } else if(kind == PointKind::Study) {
       if(const auto scroll = lookupItem(world, "FAKESCROLL_ADDON", cb)) {
-        if(cb.otherActor != nullptr) {
-          const auto count = cb.otherActor->itemCount(*scroll);
+        if(ctx.otherActor != nullptr) {
+          const auto count = ctx.otherActor->itemCount(*scroll);
           if(count > 0)
             npc.delItem(*scroll, uint32_t(count));
           }
@@ -531,7 +577,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       if(seconds >= deadline) {
         if(hasBodyState(npc, BS_SIT)) {
           npc.aiPush(AiQueue::aiStandup());
-          if(Npc* hero = resolveHero(world, cb))
+          if(Npc* hero = resolveHero(world, ctx))
             npc.aiPush(AiQueue::aiTurnToNpc(hero));
           }
         npc.aiPush(AiQueue::aiRemoveWeapon());
@@ -580,6 +626,11 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
 
 bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_view phaseName,
                                             int& result, const RunCallbacks& cb) {
+  return runMovementBehavior(world, npc, phaseName, result, cb, makeContextFromCallbacks(cb));
+  }
+
+bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_view phaseName,
+                                            int& result, const RunCallbacks& cb, const CallContext& ctx) {
   auto& properties = npc.handle();
   auto resetWeaponLook = [&] {
     if(npc.lookAtTarget() != nullptr)
@@ -591,14 +642,14 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
     };
 
   if(phaseName == "ZS_GOTOBED" || phaseName == "ZS_GOTOBED_DEEP") {
-    applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+    applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
     defaultResetRoutineNpc(npc, cb);
     npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
     if(NpcEngineCalls::nearestWaypoint(world, npc) != properties.wp)
       goToWaypoint();
     const char* sleepName = (phaseName == "ZS_GOTOBED_DEEP") ? "ZS_SLEEP_DEEP" : "ZS_SLEEP";
     if(const ScriptFn sleepFn = world.rules().findFunction(sleepName); sleepFn.isValid())
-      npc.aiPush(AiQueue::aiStartState(sleepFn, 0, cb.otherActor, nullptr, ""));
+      npc.aiPush(AiQueue::aiStartState(sleepFn, 0, ctx.otherActor, nullptr, ""));
     result = 0;
     return true;
     }
@@ -627,7 +678,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
       npc.aiPush(AiQueue::aiUseMob(kBedScheme, 1));
       return true;
       }
-    Npc* hero = resolveHero(world, cb);
+    Npc* hero = resolveHero(world, ctx);
     const int32_t dist = distBetween(npc, hero);
     const bool lyingHero = (hero != nullptr) && hasBodyState(*hero, BS_LIE);
     const int32_t commented = cb.getRuleInt ? cb.getRuleInt("PLAYER_GETOUTOFMYBEDCOMMENT") : 1;
@@ -635,7 +686,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
       if(hero != nullptr)
         npc.aiPush(AiQueue::aiTurnToNpc(hero));
       if(cb.saySvm)
-        cb.saySvm(npc, cb.otherActor, "$GETOUTOFMYBED");
+        cb.saySvm(npc, ctx.otherActor, "$GETOUTOFMYBED");
       if(cb.setRuleInt)
         cb.setRuleInt("PLAYER_GETOUTOFMYBEDCOMMENT", 1);
       }
@@ -643,7 +694,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
     }
 
   if(phaseName == "ZS_FLEETOWP" || phaseName == "ZS_RUNTOWP") {
-    applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+    applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
     resetWeaponLook();
     npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
     if(phaseName == "ZS_FLEETOWP") {
@@ -662,8 +713,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
   if(phaseName == "ZS_FLEETOWP_LOOP" || phaseName == "ZS_RUNTOWP_LOOP") {
     if(npc.stateTime() / 1000 > 5) {
       const auto roll = int32_t(rollRng(world, npc, 2, cb));
-      if(cb.setRuleInt)
-        cb.setRuleInt(std::string(phaseName) + ".RANDOM", roll);
+      setRuleIntWithSuffix(cb, phaseName, ".RANDOM", roll);
       if(roll == 0)
         npc.aiPush(AiQueue::aiPlayAnim("T_HGUARD_LOOKAROUND"));
       npc.setStateTime(0);
@@ -675,14 +725,14 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
   if(phaseName == "ZS_FOLLOW_PLAYER" || phaseName == "ZS_GUIDE_PLAYER") {
     const bool following = (phaseName == "ZS_FOLLOW_PLAYER");
     if(!following) {
-      applyPerceptionPreset("PERCEPTION_SET_MINIMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_MINIMAL", cb);
       resetWeaponLook();
       }
     properties.senses       = int32_t(SensesBit::SENSE_SEE) | int32_t(SensesBit::SENSE_HEAR) | int32_t(SensesBit::SENSE_SMELL);
     properties.senses_range = 2000;
     npc.setPerceptionTime(following ? 300 : 1000);
     if(following)
-      applyPerceptionPreset("PERCEPTION_SET_MINIMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_MINIMAL", cb);
     enablePerception(world, npc, PERC_ASSESSPLAYER, following ? "B_ASSESSFOLLOWPLAYER" : "B_ASSESSGUIDEPLAYER", cb);
     enablePerception(world, npc, PERC_ASSESSENEMY, "B_ASSESSENEMY", cb);
     enablePerception(world, npc, PERC_ASSESSTALK, "B_ASSESSTALK", cb);
@@ -699,7 +749,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
     return true;
     }
   if(phaseName == "ZS_FOLLOW_PLAYER_LOOP") {
-    Npc* hero = resolveHero(world, cb);
+    Npc* hero = resolveHero(world, ctx);
     const auto turnWhenDue = [&] {
       if(hero != nullptr && npc.stateTime() / 1000 > 1) {
         npc.aiPush(AiQueue::aiTurnToNpc(hero));
@@ -719,7 +769,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
     return true;
     }
   if(phaseName == "ZS_GUIDE_PLAYER_LOOP") {
-    Npc* hero = resolveHero(world, cb);
+    Npc* hero = resolveHero(world, ctx);
     const int32_t selfDist = NpcEngineCalls::distanceToWaypoint(world, npc, properties.wp);
     const int32_t heroDist = (hero != nullptr)
                                ? NpcEngineCalls::distanceToWaypoint(world, *hero, properties.wp)
@@ -749,6 +799,11 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
 
 bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view phaseName,
                                         int& result, const RunCallbacks& cb) {
+  return runRoamBehavior(world, npc, phaseName, result, cb, makeContextFromCallbacks(cb));
+  }
+
+bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view phaseName,
+                                        int& result, const RunCallbacks& cb, const CallContext& ctx) {
   constexpr std::string_view freePoint = "FP_ROAM";
   constexpr std::string_view campfire  = "FP_CAMPFIRE";
   constexpr int32_t inPosition = 0, outOfPosition = 1;
@@ -838,7 +893,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     if(cb.enableMonsterPerceptions)
       cb.enableMonsterPerceptions(npc);
     else
-      applyPerceptionPreset("PERCEPTION_SET_MONSTER_RTN", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_MONSTER_RTN", cb);
     beginMonster(true, WalkBit::WM_Walk);
     if(phaseName == "ZS_MM_RTN_EATGROUND") {
       goToPoint(freePoint);
@@ -851,7 +906,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     }
   if(phaseName == "ZS_MM_RTN_SLEEP_LOOP" || phaseName == "ZS_MM_RTN_EATGROUND_LOOP") {
     const std::string_view stName = (phaseName == "ZS_MM_RTN_SLEEP_LOOP") ? "ZS_MM_RTN_SLEEP" : "ZS_MM_RTN_EATGROUND";
-    if(cb.endMonsterRoutine && cb.endMonsterRoutine(npc, stName))
+    if(isMonsterExpired(world, npc, stName, cb, ctx))
       result = kLoopEnd;
     return true;
     }
@@ -870,7 +925,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
         return true;
         }
       }
-    if(cb.endMonsterRoutine && cb.endMonsterRoutine(npc, rest ? "ZS_MM_RTN_REST" : "ZS_MM_RTN_ORCSIT")) {
+    if(isMonsterExpired(world, npc, rest ? "ZS_MM_RTN_REST" : "ZS_MM_RTN_ORCSIT", cb, ctx)) {
       result = kLoopEnd;
       return true;
       }
@@ -914,7 +969,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     if(cb.enableMonsterPerceptions)
       cb.enableMonsterPerceptions(npc);
     else
-      applyPerceptionPreset("PERCEPTION_SET_MONSTER_RTN", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_MONSTER_RTN", cb);
     beginMonster(true, WalkBit::WM_Walk);
     stage = outOfPosition;
     return true;
@@ -923,7 +978,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     if(cb.enableMonsterPerceptions)
       cb.enableMonsterPerceptions(npc);
     else
-      applyPerceptionPreset("PERCEPTION_SET_MONSTER_RTN", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_MONSTER_RTN", cb);
     beginMonster(false, WalkBit::WM_Run);
     goToPoint(freePoint);
     return true;
@@ -932,7 +987,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     return true;
 
   if(phaseName == "ZS_MM_RTN_ROAM_LOOP") {
-    if(cb.endMonsterRoutine && cb.endMonsterRoutine(npc, "ZS_MM_RTN_ROAM")) {
+    if(isMonsterExpired(world, npc, "ZS_MM_RTN_ROAM", cb, ctx)) {
       result = kLoopEnd;
       return true;
       }
@@ -958,7 +1013,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     }
 
   if(phaseName == "ZS_MM_RTN_WUSEL_LOOP") {
-    if(cb.endMonsterRoutine && cb.endMonsterRoutine(npc, "ZS_MM_RTN_WUSEL")) {
+    if(isMonsterExpired(world, npc, "ZS_MM_RTN_WUSEL", cb, ctx)) {
       result = kLoopEnd;
       return true;
       }
@@ -983,6 +1038,11 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
 
 bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_view phaseName,
                                           int& result, const RunCallbacks& cb) {
+  return runSocialBehavior(world, npc, phaseName, result, cb, makeContextFromCallbacks(cb));
+  }
+
+bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_view phaseName,
+                                          int& result, const RunCallbacks& cb, const CallContext& ctx) {
   const auto [base, phase] = splitPhaseName(phaseName);
   const bool init = (phase == Phase::Init);
   const bool loop = (phase == Phase::Loop);
@@ -1009,7 +1069,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
   if(base == "ZS_SMALLTALK") {
     result = loop ? kLoopContinue : 0;
     if(init) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
       goIfFar(false);
@@ -1067,7 +1127,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
   if(base == "ZS_DANCE") {
     result = loop ? kLoopContinue : 0;
     if(init) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
       goIfFar(true);
@@ -1088,7 +1148,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
     const bool herald = (base == "ZS_ANNOUNCE_HEROLD");
     result = loop ? kLoopContinue : 0;
     if(init) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
       npc.setPerceptionDisable(PERC_ASSESSQUIETSOUND);
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
@@ -1097,7 +1157,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       if(herald)
         position = 1;
       } else if(loop && herald) {
-      Npc* hero = resolveHero(world, cb);
+      Npc* hero = resolveHero(world, ctx);
       if(seconds >= 70 && (hero == nullptr || hero->handle().aivar[4] == 0)) {
         npc.aiPush(AiQueue::aiPlayAnim("T_HGUARD_2_STAND"));
         position = 1;
@@ -1172,7 +1232,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       }};
     result = loop ? kLoopContinue : 0;
     if(init) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
       goIfFar(false);
@@ -1243,7 +1303,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
           cb.setRuleInt("GHOSTATTACKWARN", 0);
           }
         }
-      if(distBetween(npc, resolveHero(world, cb)) > 500) {
+      if(distBetween(npc, resolveHero(world, ctx)) > 500) {
         npc.aiPush(AiQueue::aiAlignToWp());
         npc.setStateTime(0);
         }
@@ -1282,7 +1342,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
   if(base == "ZS_CIRCLE") {
     result = loop ? kLoopContinue : 0;
     if(init) {
-      applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
+      applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
       defaultResetRoutineNpc(npc, cb);
       npc.setPerceptionTime(300);
       npc.aiPush(AiQueue::aiStandup());

@@ -17,10 +17,19 @@ static std::string upper(std::string_view s) {
   }
 
 const OwnSymbols::Entry* OwnSymbols::find(std::string_view name) const {
-  const auto up = upper(name);
-  for(auto& e:list)
-    if(e.name==up)
+  for(const auto& e : list) {
+    if(e.name.size() != name.size())
+      continue;
+    bool match = true;
+    for(size_t i = 0; i < name.size(); ++i) {
+      if(e.name[i] != char(std::toupper(static_cast<unsigned char>(name[i])))) {
+        match = false;
+        break;
+        }
+      }
+    if(match)
       return &e;
+    }
   return nullptr;
   }
 

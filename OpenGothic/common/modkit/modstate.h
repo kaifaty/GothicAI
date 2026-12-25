@@ -4,6 +4,7 @@
 #include "modnarrative.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -20,8 +21,8 @@ namespace modkit {
 class ModStateStore final {
   public:
     struct ModBucket final {
-      uint32_t                                schema = 1;
-      std::map<std::string, ItemPropValue>    values;
+      uint32_t                                          schema = 1;
+      std::map<std::string, ItemPropValue, std::less<>> values;
       };
 
     std::optional<ItemPropValue> get(std::string_view modId, std::string_view key) const;
@@ -33,7 +34,7 @@ class ModStateStore final {
 
     const ModBucket*             bucket(std::string_view modId) const;
     ModBucket&                   mutableBucket(const std::string& modId);
-    const std::map<std::string, ModBucket>& buckets() const noexcept { return stateByMod; }
+    const std::map<std::string, ModBucket, std::less<>>& buckets() const noexcept { return stateByMod; }
 
     bool                         hasOnceKey(std::string_view modId, std::string_view key) const;
     void                         markOnceKey(const std::string& modId, const std::string& key);
@@ -79,7 +80,7 @@ class ModStateStore final {
     bool                         load(SaveArchive& fin, const std::vector<std::string>& modIds, std::string& error);
 
   private:
-    std::map<std::string, ModBucket>                       stateByMod;
+    std::map<std::string, ModBucket, std::less<>>          stateByMod;
     std::map<std::string, std::set<std::string>>           onceByMod;
     std::map<std::string, QuestRuntimeState, std::less<>>  questsById;
     std::map<std::string, int32_t, std::less<>>            reputationByFaction;
