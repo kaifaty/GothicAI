@@ -326,28 +326,335 @@ void WorldObjects::noteIdleNpcChange(Npc& npc) {
   idleUrgent[i/64].fetch_or(uint64_t(1)<<(i%64),std::memory_order_relaxed);
   }
 
+uint32_t WorldObjects::IdleBitBucket::hashWord(uint32_t w) noexcept {
+  w ^= w >> 16;
+  w *= 0x85ebca6bu;
+  w ^= w >> 13;
+  return w;
+  }
+
+size_t WorldObjects::IdleBitBucket::maxSparseCap(size_t denseWords) noexcept {
+  if(denseWords<=InitialSparseCap*2)
+    return 0;
+  size_t cap = InitialSparseCap;
+  while(cap*2<=denseWords/2)
+    cap <<= 1;
+  return cap;
+  }
+
+size_t WorldObjects::IdleBitBucket::maxSparseLoad(size_t cap) noexcept {
+  return (cap*5)/8;
+  }
+
+size_t WorldObjects::IdleBitBucket::demoteThreshold(size_t denseWords) noexcept {
+  const size_t mc = maxSparseCap(denseWords);
+  return mc==0 ? 0 : maxSparseLoad(mc)/4;
+  }
+
+size_t WorldObjects::IdleBitBucket::heapBytes() const noexcept {
+  return sparse.capacity()*sizeof(SparseEntry) + dense.capacity()*sizeof(uint64_t);
+  }
+
+void WorldObjects::IdleBitBucket::reset() noexcept {
+  if(!sparse.empty() || sparse.capacity()!=0)
+    std::vector<SparseEntry>().swap(sparse);
+  if(!dense.empty() || dense.capacity()!=0)
+    std::vector<uint64_t>().swap(dense);
+  activeWords = 0;
+  mode = Mode::Empty;
+  }
+
+void WorldObjects::IdleBitBucket::rehashSparse(size_t newCap) {
+  std::vector<SparseEntry> next(newCap);
+  const size_t mask = newCap-1;
+  for(const auto& e:sparse) {
+    if(e.bits==0)
+      continue;
+    size_t slot = size_t(hashWord(e.word)) & mask;
+    while(next[slot].bits!=0)
+      slot = (slot+1) & mask;
+    next[slot] = e;
+    }
+  sparse.swap(next);
+  }
+
+void WorldObjects::IdleBitBucket::promoteToDense(size_t denseWords,
+                                                 std::vector<std::vector<uint64_t>>& densePool) {
+  std::vector<uint64_t> slab;
+  while(!densePool.empty()) {
+    slab = std::move(densePool.back());
+    densePool.pop_back();
+    if(slab.size()==denseWords)
+      break;
+    slab.clear();
+    }
+  if(slab.size()!=denseWords)
+    slab.assign(denseWords,0);
+  for(const auto& e:sparse) {
+    if(e.bits!=0 && size_t(e.word)<denseWords)
+      slab[e.word] = e.bits;
+    }
+  dense = std::move(slab);
+  std::vector<SparseEntry>().swap(sparse);
+  mode = Mode::Dense;
+  }
+
+void WorldObjects::IdleBitBucket::demoteToSparse(size_t denseWords,
+                                                 std::vector<std::vector<uint64_t>>& densePool) {
+  const size_t maxCap = maxSparseCap(denseWords);
+  size_t newCap = InitialSparseCap;
+  while(newCap<maxCap && size_t(activeWords)>maxSparseLoad(newCap))
+    newCap <<= 1;
+  std::vector<SparseEntry> next(newCap);
+  const size_t mask = newCap-1;
+  uint32_t extracted = 0;
+  for(size_t w=0; w<dense.size(); ++w) {
+    const uint64_t bits = dense[w];
+    if(bits==0)
+      continue;
+    dense[w] = 0; // Keep recycled slab all-zeros for densePool.
+    const uint32_t word = uint32_t(w);
+    size_t slot = size_t(hashWord(word)) & mask;
+    while(next[slot].bits!=0)
+      slot = (slot+1) & mask;
+    next[slot] = {bits, word, 0};
+    ++extracted;
+    }
+  if(dense.size()==denseWords && densePool.size()<MaxPooledDense)
+    densePool.push_back(std::move(dense));
+  std::vector<uint64_t>().swap(dense);
+  sparse = std::move(next);
+  activeWords = extracted;
+  mode = extracted==0 ? Mode::Empty : Mode::Sparse;
+  if(mode==Mode::Empty)
+    std::vector<SparseEntry>().swap(sparse);
+  }
+
+void WorldObjects::IdleBitBucket::set(size_t word, uint64_t bit, size_t denseWords,
+                                      std::vector<std::vector<uint64_t>>& densePool) {
+  if(bit==0 || word>=denseWords)
+    return;
+  if(mode==Mode::Empty) {
+    if(maxSparseCap(denseWords)==0) {
+      promoteToDense(denseWords,densePool);
+      dense[word] = bit;
+      activeWords = 1;
+      return;
+      }
+    sparse.assign(InitialSparseCap,SparseEntry{});
+    const uint32_t w32 = uint32_t(word);
+    const size_t slot = size_t(hashWord(w32)) & (InitialSparseCap-1);
+    sparse[slot] = {bit, w32, 0};
+    activeWords = 1;
+    mode = Mode::Sparse;
+    return;
+    }
+  if(mode==Mode::Dense) {
+    if(word>=dense.size())
+      return;
+    const uint64_t prev = dense[word];
+    dense[word] = prev | bit;
+    if(prev==0)
+      ++activeWords;
+    return;
+    }
+  const uint32_t w32 = uint32_t(word);
+  const size_t cap = sparse.size();
+  const size_t mask = cap-1;
+  size_t slot = size_t(hashWord(w32)) & mask;
+  for(;;) {
+    auto& e = sparse[slot];
+    if(e.bits==0) {
+      if(size_t(activeWords)+1>maxSparseLoad(cap)) {
+        const size_t maxCap = maxSparseCap(denseWords);
+        if(cap*2<=maxCap) {
+          rehashSparse(cap*2);
+          const size_t newMask = sparse.size()-1;
+          size_t newSlot = size_t(hashWord(w32)) & newMask;
+          while(sparse[newSlot].bits!=0)
+            newSlot = (newSlot+1) & newMask;
+          sparse[newSlot] = {bit, w32, 0};
+          ++activeWords;
+          return;
+          }
+        promoteToDense(denseWords,densePool);
+        dense[word] |= bit;
+        ++activeWords;
+        return;
+        }
+      e = {bit, w32, 0};
+      ++activeWords;
+      return;
+      }
+    if(e.word==w32) {
+      e.bits |= bit;
+      return;
+      }
+    slot = (slot+1) & mask;
+    }
+  }
+
+void WorldObjects::IdleBitBucket::clear(size_t word, uint64_t bit, size_t denseWords,
+                                        std::vector<std::vector<uint64_t>>& densePool) {
+  if(bit==0 || mode==Mode::Empty || word>=denseWords)
+    return;
+  if(mode==Mode::Dense) {
+    if(word>=dense.size())
+      return;
+    const uint64_t prev = dense[word];
+    const uint64_t next = prev & ~bit;
+    dense[word] = next;
+    if(prev!=0 && next==0) {
+      --activeWords;
+      if(activeWords==0) {
+        if(dense.size()==denseWords && densePool.size()<MaxPooledDense)
+          densePool.push_back(std::move(dense));
+        std::vector<uint64_t>().swap(dense);
+        mode = Mode::Empty;
+        return;
+        }
+      const size_t demote = demoteThreshold(denseWords);
+      if(demote!=0 && size_t(activeWords)<=demote)
+        demoteToSparse(denseWords,densePool);
+      }
+    return;
+    }
+  const uint32_t w32 = uint32_t(word);
+  const size_t cap = sparse.size();
+  const size_t mask = cap-1;
+  size_t slot = size_t(hashWord(w32)) & mask;
+  for(size_t probed=0; probed<cap; ++probed) {
+    auto& e = sparse[slot];
+    if(e.bits==0)
+      return;
+    if(e.word==w32) {
+      e.bits &= ~bit;
+      if(e.bits!=0)
+        return;
+      e = {};
+      --activeWords;
+      if(activeWords==0) {
+        std::vector<SparseEntry>().swap(sparse);
+        mode = Mode::Empty;
+        return;
+        }
+      // Backward-shift deletion preserves open-addressing probe chains with zero tombstones.
+      size_t hole = slot;
+      size_t cur = (hole+1) & mask;
+      while(sparse[cur].bits!=0) {
+        const size_t home = size_t(hashWord(sparse[cur].word)) & mask;
+        if(((hole-home) & mask) < ((cur-home) & mask)) {
+          sparse[hole] = sparse[cur];
+          sparse[cur] = {};
+          hole = cur;
+          }
+        cur = (cur+1) & mask;
+        }
+      if(cap>=64 && size_t(activeWords)*8<=cap)
+        rehashSparse(cap/4);
+      return;
+      }
+    slot = (slot+1) & mask;
+    }
+  }
+
+void WorldObjects::IdleBitBucket::applyTo(std::vector<uint64_t>& ready,
+                                          std::vector<uint32_t>& dirtyWords,
+                                          bool& allDirty) const {
+  if(mode==Mode::Empty)
+    return;
+  if(mode==Mode::Dense) {
+    const size_t n = std::min(ready.size(),dense.size());
+    for(size_t i=0; i<n; ++i)
+      ready[i] |= dense[i];
+    if(!allDirty) {
+      allDirty = true;
+      dirtyWords.clear();
+      }
+    return;
+    }
+  const size_t dirtyLimit = ready.size()/4;
+  for(const auto& e:sparse) {
+    if(e.bits==0)
+      continue;
+    const size_t w = size_t(e.word);
+    if(w>=ready.size())
+      continue;
+    if(!allDirty && ready[w]==0) {
+      if(dirtyWords.size()>=dirtyLimit) {
+        allDirty = true;
+        dirtyWords.clear();
+        } else {
+        dirtyWords.push_back(e.word);
+        }
+      }
+    ready[w] |= e.bits;
+    }
+  }
+
+void WorldObjects::clearIdleReady() {
+  if(idleReadyAllDirty) {
+    std::fill(idleReady.begin(),idleReady.end(),0);
+    idleReadyDirty.clear();
+    idleReadyAllDirty = false;
+    return;
+    }
+  if(idleReadyDirty.empty())
+    return;
+  for(const uint32_t w:idleReadyDirty)
+    if(size_t(w)<idleReady.size())
+      idleReady[w] = 0;
+  idleReadyDirty.clear();
+  }
+
 size_t WorldObjects::clearIdleNpcCadence(uint64_t clock, size_t visited, size_t* nativeDeferred) {
   if(idlePeriod==0)
     return 0;
   size_t deferred = 0;
-  for(auto& ptr:npcArr) {
-    auto& npc = *ptr;
-    auto& state = npc.simTick();
-    if(!state.idleParked)
-      continue;
-    const auto i = npc.societyDispatchIndex;
-    const bool passed = i<visited;
-    const auto bit = uint64_t(1)<<(i%64);
-    if(passed && (idleReady[i/64]&bit)==0) {
-      ++deferred;
-      if((societyWalkParked[i/64]&bit)!=0)
-        ++simTiers.societyWalkDeferred;
-      if(nativeDeferred!=nullptr && (idleNativeParked[i/64]&bit)!=0)
-        ++(*nativeDeferred);
+  if(idleParkedCount!=0) {
+    auto unparkOne = [&](Npc& npc, size_t i) {
+      auto& state = npc.simTick();
+      if(!state.idleParked)
+        return;
+      const bool passed = i<visited;
+      const size_t word = i/64;
+      const auto bit = uint64_t(1)<<(i%64);
+      if(passed && word<idleReady.size() && (idleReady[word]&bit)==0) {
+        ++deferred;
+        if(word<societyWalkParked.size() && (societyWalkParked[word]&bit)!=0)
+          ++simTiers.societyWalkDeferred;
+        if(nativeDeferred!=nullptr && word<idleNativeParked.size() && (idleNativeParked[word]&bit)!=0)
+          ++(*nativeDeferred);
+        }
+      state.pending = (passed ? simTickClock : clock)-state.lastIdleTick;
+      state.idleParked = false;
+      };
+    if(!npcDispatchDirty && !idleCadenceInvalid) {
+      for(size_t word=0; word<idleParked.size(); ++word) {
+        uint64_t bits = idleParked[word];
+        while(bits!=0) {
+          const size_t i = word*64 + size_t(std::countr_zero(bits));
+          bits &= bits-1;
+          if(i<npcArr.size())
+            unparkOne(*npcArr[i],i);
+          }
+        }
+      } else {
+      for(auto& ptr:npcArr) {
+        auto& npc = *ptr;
+        if(npc.simTick().idleParked)
+          unparkOne(npc,npc.societyDispatchIndex);
+        }
       }
-    state.pending = (passed ? simTickClock : clock)-state.lastIdleTick;
-    state.idleParked = false;
     }
+  for(auto& bucket:idlePhase)
+    bucket.reset();
+  for(auto& bucket:idleAge)
+    bucket.reset();
+  idleDensePool.clear();
+  idleReadyDirty.clear();
+  idleReadyAllDirty = false;
+  idleParkedCount = 0;
   idlePeriod = 0;
   return deferred;
   }
@@ -363,32 +670,40 @@ void WorldObjects::prepareIdleNpcCadence(uint64_t dt, uint64_t period) {
     idleParked.assign(words,0);
     societyWalkParked.assign(words,0);
     idleNativeParked.assign(words,0);
-    idleReady.resize(words);
+    idleReady.assign(words,0);
+    idleReadyDirty.clear();
+    idleReadyAllDirty = false;
+    idleParkedCount = 0;
     idleUrgent = std::make_unique<std::atomic<uint64_t>[]>(words);
-    for(auto& mask:idlePhase)
-      mask.assign(words,0);
-    for(auto& mask:idleAge)
-      mask.assign(words,0);
+    for(auto& bucket:idlePhase)
+      bucket.reset();
+    for(auto& bucket:idleAge)
+      bucket.reset();
+    idleDensePool.clear();
     idlePeriod = period;
     idleCadenceInvalid = false;
     }
   if(idlePeriod==0)
     return;
   if(dt>=idlePeriod) {
+    if(idleParkedCount==0) {
+      clearIdleReady();
+      return;
+      }
     idleReady = idleParked;
+    idleReadyDirty.clear();
+    idleReadyAllDirty = true;
     return;
     }
-  std::fill(idleReady.begin(),idleReady.end(),0);
-  const auto include = [&](const std::vector<uint64_t>& mask) {
-    for(size_t i=0; i<mask.size(); ++i)
-      idleReady[i] |= mask[i];
-    };
+  clearIdleReady();
+  if(idleParkedCount==0)
+    return;
   for(auto t=previous+1; t<=simTickClock; ++t)
-    include(idlePhase[t%idlePeriod]);
+    idlePhase[t%idlePeriod].applyTo(idleReady,idleReadyDirty,idleReadyAllDirty);
   // due() also dispatches an NPC when one more step of this length would
   // exceed one and a half periods. The deadline stays tied to its last tick.
   for(auto t=previous+1; t<=simTickClock+dt; ++t)
-    include(idleAge[t%IdleAgeSlots]);
+    idleAge[t%IdleAgeSlots].applyTo(idleReady,idleReadyDirty,idleReadyAllDirty);
   }
 
 void WorldObjects::parkIdleNpc(Npc& npc, bool nativeCombat) {
@@ -400,14 +715,25 @@ void WorldObjects::parkIdleNpc(Npc& npc, bool nativeCombat) {
   const auto bit = uint64_t(1)<<(i%64);
   const auto phase = NpcSimTick::phase(npc,idlePeriod);
   const auto age = state.lastIdleTick+3*idlePeriod/2+1;
+  const size_t words = idleParked.size();
+  if((idleParked[word]&bit)==0)
+    ++idleParkedCount;
   idleParked[word] |= bit;
   if(state.walkScheduled)
     societyWalkParked[word] |= bit;
   if(nativeCombat)
     idleNativeParked[word] |= bit;
+  if(!idleReadyAllDirty && idleReady[word]==0) {
+    if(idleReadyDirty.size()*4>=idleReady.size()) {
+      idleReadyAllDirty = true;
+      idleReadyDirty.clear();
+      } else {
+      idleReadyDirty.push_back(uint32_t(word));
+      }
+    }
   idleReady[word] |= bit; // This slot has already been visited this step.
-  idlePhase[phase][word] |= bit;
-  idleAge[age%IdleAgeSlots][word] |= bit;
+  idlePhase[phase].set(word,bit,words,idleDensePool);
+  idleAge[age%IdleAgeSlots].set(word,bit,words,idleDensePool);
   }
 
 void WorldObjects::unparkIdleNpc(Npc& npc, uint64_t clock) {
@@ -417,12 +743,15 @@ void WorldObjects::unparkIdleNpc(Npc& npc, uint64_t clock) {
   const auto bit = uint64_t(1)<<(i%64);
   const auto phase = NpcSimTick::phase(npc,idlePeriod);
   const auto age = state.lastIdleTick+3*idlePeriod/2+1;
+  const size_t words = idleParked.size();
+  if((idleParked[word]&bit)!=0)
+    --idleParkedCount;
   idleParked[word] &= ~bit;
   societyWalkParked[word] &= ~bit;
   idleNativeParked[word] &= ~bit;
   idleUrgent[word].fetch_and(~bit,std::memory_order_relaxed);
-  idlePhase[phase][word] &= ~bit;
-  idleAge[age%IdleAgeSlots][word] &= ~bit;
+  idlePhase[phase].clear(word,bit,words,idleDensePool);
+  idleAge[age%IdleAgeSlots].clear(word,bit,words,idleDensePool);
   state.pending = clock-state.lastIdleTick;
   state.idleParked = false;
   }
@@ -606,9 +935,14 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   walkEpoch.passed = size_t(-1);
   if(idlePeriod!=0 && idleCadenceInvalid)
     idleDeferred += clearIdleNpcCadence(previous,i,&idleNativeDeferred);
-  if(idlePeriod!=0) {
+  if(idlePeriod!=0 && idleParkedCount!=0) {
     for(size_t word=0; word<idleParked.size(); ++word) {
-      const auto deferred = idleParked[word]&~idleReady[word];
+      const auto parked = idleParked[word];
+      if(parked==0)
+        continue;
+      const auto deferred = parked&~idleReady[word];
+      if(deferred==0)
+        continue;
       idleDeferred += size_t(std::popcount(deferred));
       simTiers.societyWalkDeferred += size_t(std::popcount(deferred&societyWalkParked[word]));
       idleNativeDeferred += size_t(std::popcount(deferred&idleNativeParked[word]));

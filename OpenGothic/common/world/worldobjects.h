@@ -439,6 +439,7 @@ class WorldObjects final {
     void noteIdleNpcChange(Npc& npc);
     void prepareIdleNpcCadence(uint64_t dt, uint64_t period);
     size_t clearIdleNpcCadence(uint64_t clock, size_t visited = 0, size_t* nativeDeferred = nullptr);
+    void clearIdleReady();
     void parkIdleNpc(Npc& npc, bool nativeCombat);
     void unparkIdleNpc(Npc& npc, uint64_t clock);
     void noteNpcCadence(uint64_t dt);
@@ -456,11 +457,52 @@ class WorldObjects final {
     std::vector<uint64_t> nativeNpcMask;
     std::vector<uint64_t> walkIntervalMask, walkFrozenMask;
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
-    std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> idlePhase;
-    std::array<std::vector<uint64_t>, IdleAgeSlots> idleAge;
+    struct IdleBitBucket final {
+      struct SparseEntry final {
+        uint64_t bits = 0; // 0 marks an empty slot
+        uint32_t word = 0;
+        uint32_t pad  = 0;
+        };
+
+      enum class Mode : uint8_t { Empty, Sparse, Dense };
+
+      static constexpr size_t InitialSparseCap = 8;
+      static constexpr size_t MaxPooledDense   = 8;
+
+      std::vector<SparseEntry> sparse;
+      std::vector<uint64_t>    dense;
+      uint32_t                 activeWords = 0;
+      Mode                     mode        = Mode::Empty;
+
+      static uint32_t hashWord(uint32_t w) noexcept;
+      static size_t   maxSparseCap(size_t denseWords) noexcept;
+      static size_t   maxSparseLoad(size_t cap) noexcept;
+      static size_t   demoteThreshold(size_t denseWords) noexcept;
+
+      bool   empty() const noexcept { return mode==Mode::Empty; }
+      size_t heapBytes() const noexcept;
+      void   reset() noexcept;
+      void   set(size_t word, uint64_t bit, size_t denseWords,
+                 std::vector<std::vector<uint64_t>>& densePool);
+      void   clear(size_t word, uint64_t bit, size_t denseWords,
+                   std::vector<std::vector<uint64_t>>& densePool);
+      void   applyTo(std::vector<uint64_t>& ready, std::vector<uint32_t>& dirtyWords,
+                     bool& allDirty) const;
+
+      private:
+      void rehashSparse(size_t newCap);
+      void promoteToDense(size_t denseWords, std::vector<std::vector<uint64_t>>& densePool);
+      void demoteToSparse(size_t denseWords, std::vector<std::vector<uint64_t>>& densePool);
+      };
+    std::array<IdleBitBucket, NpcSimTick::MaxPeriodMs> idlePhase;
+    std::array<IdleBitBucket, IdleAgeSlots> idleAge;
+    std::vector<std::vector<uint64_t>> idleDensePool;
     std::vector<uint64_t> idleParked, idleReady, societyWalkParked, idleNativeParked;
+    std::vector<uint32_t> idleReadyDirty;
     std::unique_ptr<std::atomic<uint64_t>[]> idleUrgent;
+    size_t idleParkedCount = 0;
     uint64_t idlePeriod = 0;
+    bool idleReadyAllDirty = false;
     bool idleCadenceInvalid = true;
     std::vector<size_t> nativePoseIndices;
     bool npcDispatchDirty = true;
