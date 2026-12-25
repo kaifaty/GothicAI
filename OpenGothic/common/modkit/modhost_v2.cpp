@@ -140,7 +140,7 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
       lua_pushliteral(s, "");
       return 1;
       }
-    const std::string wid = rt->host->currentWorld->worldId();
+    const std::string_view wid = rt->host->currentWorld->worldId();
     lua_pushlstring(s, wid.data(), wid.size());
     return 1;
     });
@@ -424,7 +424,7 @@ void ModHost::bindV2TxMethods(ModRuntime& mod, lua_State* L) {
   }
 
 void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
-  if(hasEventListener("modkit:tick")) {
+  if((fastFlags & FlagTickListener) != 0u) {
     ModEvent ev;
     ev.name = "modkit:tick";
     ev.payload.emplace("dt_ms",       int64_t(dtMs));
@@ -434,7 +434,7 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
 
   if(activeRegistry == nullptr || activeRegistry->worldCount() == 0)
     return;
-  const std::string wid = world.worldId();
+  const std::string_view wid = world.worldId();
   const auto* wdef = activeRegistry->findWorldByFile(wid);
   if(wdef == nullptr || wdef->zones.empty())
     return;
@@ -455,7 +455,7 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
       ev.payload.emplace("zone_id",   zone.id);
       ev.payload.emplace("zone_name", zone.name);
       ev.payload.emplace("entity",    int64_t(hero.raw));
-      ev.payload.emplace("world_id",  wid);
+      ev.payload.emplace("world_id",  std::string(wid));
       emitEvent(world, ev, 0);
       if(!zone.onEnterEvent.empty()) {
         ModEvent custom = ev;
@@ -472,7 +472,7 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
       ev.payload.emplace("zone_id",   zone.id);
       ev.payload.emplace("zone_name", zone.name);
       ev.payload.emplace("entity",    int64_t(hero.raw));
-      ev.payload.emplace("world_id",  wid);
+      ev.payload.emplace("world_id",  std::string(wid));
       emitEvent(world, ev, 0);
       if(!zone.onExitEvent.empty()) {
         ModEvent custom = ev;
@@ -487,7 +487,7 @@ void ModHost::dispatchWorldLoaded(IWorldAdapter& world) {
   activeHeroZones.clear();
   ModEvent ev;
   ev.name = "modkit:world_loaded";
-  ev.payload.emplace("world_id", world.worldId());
+  ev.payload.emplace("world_id", std::string(world.worldId()));
   ev.payload.emplace("game_id",  gameId);
   emitEvent(world, ev, 0);
   }
