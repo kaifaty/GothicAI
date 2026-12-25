@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
@@ -29,7 +30,9 @@ class PfxObjects final {
     void       setViewerPos(const Tempest::Vec3& pos);
     // the world's wind this frame, cm/ms, and how open a place is to it (0..1; nullptr: open) - particles.d "wind"
     void       setWind(const Tempest::Vec3& wind);
-    void       setShelter(std::function<float(const Tempest::Vec3& at, const Tempest::Vec3& wind)> open);
+    // No sample yet when the emitter is outside prepared physics coverage.
+    using Shelter = std::function<std::optional<float>(const Tempest::Vec3&,const Tempest::Vec3&)>;
+    void       setShelter(Shelter open);
     // where the way from one point to another first meets the world's static geometry (particles.d "land");
     // nullptr: particles meet nothing
     void       setGround(std::function<bool(const Tempest::Vec3& from, const Tempest::Vec3& to, Tempest::Vec3& hit)> ray);
@@ -103,7 +106,7 @@ class PfxObjects final {
 
     Tempest::Vec3                 viewerPos={};
     Tempest::Vec3                 wind={};
-    std::function<float(const Tempest::Vec3&,const Tempest::Vec3&)> shelter;
+    Shelter shelter;
     std::function<bool(const Tempest::Vec3&,const Tempest::Vec3&,Tempest::Vec3&)> ground;
 
     // particles.d "land": a particle that met the ground asks for its effect there; the effects are put after the

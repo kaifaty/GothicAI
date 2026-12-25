@@ -26,6 +26,8 @@ class World;
 namespace modkit {
 
 class ModHost;
+class ModStateStore;
+class RpgStoryProgramRunner;
 
 // Pure RPG-layer damage, fall, ranged chance, and melee multiplier runtime.
 // Supports both "gothic2" (exact G2 arithmetic/truncation/RNG order) and "action_rpg" modes.
@@ -247,10 +249,8 @@ class RpgCrimeRules final {
 // Shared standalone TradeDef / TrophyDef evaluation helpers.
 class RpgTradeInventory final {
   public:
-    static size_t populateTradeInventory(Npc& trader,
-                                         const ContentRegistry& reg,
-                                         int32_t chapter = 1,
-                                         bool inOldWorld = false);
+    static void apply(Npc& trader, const TradeDef& trade, int32_t chapter,
+                      ModStateStore* store, RpgStoryProgramRunner* story);
   };
 
 struct TrophyMatchContext final {

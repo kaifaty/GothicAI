@@ -616,7 +616,7 @@ constexpr SpellTemplateMap kStockSpellTable[] = {
   {43, "SPL_BREATHOFDEATH",      "BreathOfDeath",      "SPELL_BREATHOFDEATH",      "SPL_COST_BREATHOFDEATH",      false, "scroll_or_rune", "none", "damage", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, {}, {}},
   {44, "SPL_MASSDEATH",          "MassDeath",          "SPELL_MASSDEATH",          "SPL_COST_MASSDEATH",          false, "scroll_or_rune", "none", "damage", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, {}, {}},
   {45, "SPL_ARMYOFDARKNESS",     "ArmyOfDarkness",     "SPELL_ARMYOFDARKNESS",     "SPL_COST_ARMYOFDARKNESS",     false, "scroll_or_rune", "none", "summon", {}, "SUMMONED_SKELETON", "SKELETON", 6, 800000, "after", {}, {}, {}, {}, {}, {}, {}},
-  {46, "SPL_SHRINK",             "Shrink",             "SPELL_SHRINK",             "SPL_COST_SHRINK",             false, "scroll_or_rune", "none", "status", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, "base_gothic:magic_shrink", {}, {}},
+  {46, "SPL_SHRINK",             "Shrink",             "SPELL_SHRINK",             "SPL_COST_SHRINK",             false, "scroll_or_rune", "none", "shrink", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, "base_gothic:magic_shrink", {}, {}},
   {47, "SPL_TRFSHEEP",           "TrfSheep",           "SPELL_TRANSFORM",          "SPL_COST_TRFSHEEP",           false, "scroll_or_rune", "none", "transform", {}, {}, {}, 1, 500000, "after", "SHEEP", {}, {}, {}, {}, "SPELL_LOGIC_TRFSHEEP", "SPELL_CAST_TRFSHEEP"},
   {48, "SPL_TRFSCAVENGER",       "TrfScavenger",       "SPELL_TRANSFORM",          "SPL_COST_TRFSCAVENGER",       false, "scroll_or_rune", "none", "transform", {}, {}, {}, 1, 500000, "after", "SCAVENGER", {}, {}, {}, {}, "SPELL_LOGIC_TRFSCAVENGER", "SPELL_CAST_TRFSCAVENGER"},
   {49, "SPL_TRFGIANTRAT",        "TrfGiantRat",        "SPELL_TRANSFORM",          "SPL_COST_TRFGIANTRAT",        false, "scroll_or_rune", "none", "transform", {}, {}, {}, 1, 500000, "after", "GIANT_RAT", {}, {}, {}, {}, "SPELL_LOGIC_TRFGIANTRAT", "SPELL_CAST_TRFGIANTRAT"},
@@ -629,7 +629,7 @@ constexpr SpellTemplateMap kStockSpellTable[] = {
   {56, "SPL_TRFLURKER",          "TrfLurker",          "SPELL_TRANSFORM",          "SPL_COST_TRFLURKER",          false, "scroll_or_rune", "none", "transform", {}, {}, {}, 1, 500000, "after", "LURKER", {}, {}, {}, {}, "SPELL_LOGIC_TRFLURKER", "SPELL_CAST_TRFLURKER"},
   {57, "SPL_TRFSHADOWBEAST",     "TrfShadowbeast",     "SPELL_TRANSFORM",          "SPL_COST_TRFSHADOWBEAST",     false, "scroll_or_rune", "none", "transform", {}, {}, {}, 1, 500000, "after", "SHADOWBEAST", {}, {}, {}, {}, "SPELL_LOGIC_TRFSHADOWBEAST", "SPELL_CAST_TRFSHADOWBEAST"},
   {58, "SPL_TRFDRAGONSNAPPER",   "TrfDragonSnapper",   "SPELL_TRANSFORM",          "SPL_COST_TRFDRAGONSNAPPER",   false, "scroll_or_rune", "none", "transform", {}, {}, {}, 1, 500000, "after", "DRAGONSNAPPER", {}, {}, {}, {}, "SPELL_LOGIC_TRFDRAGONSNAPPER", "SPELL_CAST_TRFDRAGONSNAPPER"},
-  {59, "SPL_CHARM",              "Charm",              "SPELL_CHARM",              "SPL_COST_CHARM",              false, "scroll_or_rune", "charm_clear_aggro", "status", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, "SPELL_LOGIC_CHARM", "SPELL_CAST_CHARM"},
+  {59, "SPL_CHARM",              "Charm",              "SPELL_CHARM",              "SPL_COST_CHARM",              false, "scroll_or_rune", "charm_restore_attitude", "status", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, "SPELL_LOGIC_CHARM", "SPELL_CAST_CHARM"},
   {60, "SPL_MASTEROFDISASTER",   "MasterOfDisaster",   "SPELL_MASTEROFDISASTER",   "SPL_COST_MASTEROFDISASTER",   false, "scroll_or_rune", "none", "damage", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, {}, {}},
   {61, "SPL_DEATHBOLT",          "Deathbolt",          "SPELL_DEATHBOLT",          "SPL_COST_DEATHBOLT",          false, "scroll_or_rune", "none", "damage", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, {}, {}},
   {62, "SPL_DEATHBALL",          "Deathball",          "SPELL_DEATHBALL",          "SPL_COST_DEATHBALL",          false, "scroll_or_rune", "none", "damage", {}, {}, {}, 1, 500000, "after", {}, {}, {}, {}, {}, {}, {}},
@@ -1540,6 +1540,8 @@ void exportSpellsAndEffects(const ExportContext& ctx) {
         addStr(obj, "payment_mode", spec->paymentMode, a);
         addStr(obj, "pre_cast_mode", spec->preCastMode, a);
         addStr(obj, "effect_kind", spec->effectKind, a);
+        if(spec->effectKind == "fear")
+          addStr(obj, "target_mode", "area", a);
 
         if(!spec->healConst.empty()) {
           const int32_t healVal = cat.constInt(spec->healConst, 200);
@@ -1648,6 +1650,13 @@ void exportStatuses(const ExportContext& ctx) {
       st.AddMember("hp_tick_delta", hpTickDelta, a);
       if(!vfx.empty())         addStr(st, "vfx", vfx, a);
       if(!sfx.empty())         addStr(st, "sfx", sfx, a);
+      if(controlFlag == "sleep" || controlFlag == "inflate") {
+        Json immune(rapidjson::kArrayType);
+        immune.PushBack(cat.constInt("GIL_PAL", 1), a);
+        immune.PushBack(cat.constInt("GIL_KDF", 4), a);
+        immune.PushBack(cat.constInt("GIL_DMT", 11), a);
+        st.AddMember("immune_guilds", std::move(immune), a);
+        }
       if(!aiHint.empty())      addStr(st, "ai_state_hint", aiHint, a);
       if(!controlFlag.empty()) addStr(st, "control_flag", controlFlag, a);
       if(!dmgType.empty())     addStr(st, "damage_type", dmgType, a);

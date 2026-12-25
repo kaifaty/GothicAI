@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <span>
 
 class ProtoMesh;
 class PackedMesh;
@@ -63,6 +64,7 @@ class ComponentStream final : public ComponentQueue {
       uint64_t bytes=0, peakBytes=0, deferred=0, stalls=0;
       uint64_t meshBytes=0, meshReused=0, meshDiscarded=0, packsReused=0;
       uint64_t modelsPrepared=0, modelsReleased=0, modelsCancelled=0;
+      uint64_t predicted=0, predictionHits=0, predictionDrops=0;
       bool reading=false;
       };
     using Read=std::function<std::vector<Entry>(const Catalogue&,const Block&,const std::atomic_bool&)>;
@@ -87,6 +89,7 @@ class ComponentStream final : public ComponentQueue {
     std::unique_ptr<PreparedMesh> takeMesh(std::string_view name);
     // A null result keeps the cell queued. Required publication waits for
     // CPU preparation, but only the owner can publish or retire a GPU mesh.
+    void predictModels(std::span<const std::string_view> names);
     const ProtoMesh* acquireModel(std::string_view name,bool required);
     std::shared_ptr<ProtoMesh> releaseModel(std::string_view name);
     void adoptOwnerThread();

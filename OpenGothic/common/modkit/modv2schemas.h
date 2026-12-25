@@ -270,6 +270,7 @@ struct NpcArchetypeDef final {
   std::vector<NpcInventoryEntry> inventory;
   std::vector<NpcRoutineStep>    routine;
   std::vector<NpcLootEntry>      lootTable;
+  std::string                    combatProfile;
   std::string                    aiPersona;
   bool                           isMonster = false;
   bool                           isBoss    = false;
@@ -740,7 +741,51 @@ struct AivarSlotsDef final {
     }
   };
 
+struct CombatSpellAction final {
+  std::string               spell;
+  std::optional<int32_t>    before;
+  std::optional<int32_t>    at;
+  std::optional<int32_t>    next;
+  std::optional<int32_t>    throughChapter;
+  std::optional<int32_t>    maxRoll;
+  std::optional<int32_t>    hpBelow;
+  std::optional<int32_t>    flags;
+  std::optional<int32_t>    minDistance;
+  std::string               targetProfile;
+  std::string               excludeState;
+  bool                      nonlethal = false;
+  bool                      evil = false;
+  };
+
+struct CombatSpellGroup final {
+  std::optional<int32_t>    guild;
+  std::optional<int32_t>    magic;
+  std::optional<int32_t>    npcType;
+  std::optional<int32_t>    playerBelowGuild;
+  std::optional<int32_t>    tactic;
+  std::string               profile;
+  std::vector<int32_t>      species;
+  std::vector<std::string>  grants;
+  bool                      keepDrawn = false;
+  std::optional<int32_t>    startRoll;
+  std::optional<int32_t>    resetAt;
+  std::optional<int32_t>    resetTo;
+  bool                      hold = false;
+  bool                      clearQueue = false;
+  std::vector<CombatSpellAction> actions;
+  };
+
 struct GuildEcologyDef final {
+  std::vector<int32_t> evilSpecies;
+  std::vector<int32_t> undeadSpecies;
+  std::vector<int32_t> undeadGuilds;
+  std::vector<int32_t> sturdyGuilds;
+  std::vector<int32_t> trollGuilds;
+  std::vector<int32_t> fireCreatureGuilds;
+  std::vector<int32_t> fireCreatureSpecies;
+  std::vector<int32_t> heatSpecies;
+  std::vector<int32_t> coldSpecies;
+  std::vector<int32_t> freezeResistantSpecies;
   int32_t              humanSeparator = 16;
   std::vector<int32_t> fireImmuneGuilds;
   std::vector<int32_t> iceImmuneGuilds;
@@ -753,6 +798,15 @@ struct GuildEcologyDef final {
   };
 
 struct RoutineBehaviorRulesDef final {
+  struct Food final {
+    std::string item;
+    std::string gesture;
+    std::string enterGesture;
+    };
+  std::map<std::string, std::string, std::less<>> props;
+  std::vector<Food> foods;
+  std::string foodEndGesture;
+  std::vector<std::pair<int32_t, std::string>> practiceGestures;
   std::string bedScheme = "BEDHIGH";
   std::string fleeOverlay = "HUMANS_FLEE.MDS";
   std::string sanctumWaypoint;
@@ -796,6 +850,9 @@ struct RulesDef final {
   AmbientInvTableDef             ambientInv{};
   AivarSlotsDef                  aivarSlots{};
   GuildEcologyDef                guildEcology{};
+  std::vector<CombatSpellGroup>  combatSpells;
+  std::vector<std::string>       replenishAmmo;
+  std::string                    finishingWeapon;
   RoutineBehaviorRulesDef        routineBehavior{};
   CombatMeleeTuningDef           combatMelee{};
   CombatArcheryTuningDef         combatArchery{};

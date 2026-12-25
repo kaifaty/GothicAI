@@ -2087,78 +2087,7 @@ bool RpgStoryProgramRunner::applyPatchedTrade(const std::shared_ptr<RecordInstan
   if(npc == nullptr || reg == nullptr || tradeDef.disabled)
     return true;
 
-  const int32_t chapter = globalInt("KAPITEL").value_or(1);
-  const int32_t yes     = intConstant("TRUE").value_or(1);
-  const int32_t no      = intConstant("FALSE").value_or(0);
-  auto* wrld = activeWorld();
-  Npc*  hero = wrld != nullptr ? wrld->player() : nullptr;
-
-  auto grantList = [&](const std::vector<TradeGrantDef>& grants) {
-    for(const auto& g : grants) {
-      if(g.amount == 0)
-        continue;
-      if(!g.itemSymbol.empty()) {
-        const std::string upperSym = toUpperAscii(g.itemSymbol);
-        if(const auto symVal = globalInt(upperSym)) {
-          if(*symVal > 0 && !rules.isItemDisabledOrRemoved(uint32_t(*symVal)))
-            npc->addItem(uint32_t(*symVal), g.amount);
-          continue;
-          }
-        if(const size_t idx = rules.findSymbolIndex(upperSym);
-           idx != size_t(-1) && idx > 0 && !rules.isItemDisabledOrRemoved(uint32_t(idx)))
-          npc->addItem(idx, g.amount);
-        continue;
-        }
-      const auto* arch = reg->findItem(g.itemId);
-      if(arch == nullptr || arch->disabled || rules.isItemDisabledOrRemoved(arch->runtimeId))
-        continue;
-      npc->addItem(arch->runtimeId, g.amount);
-      }
-    };
-
-  auto* store = rules.modStateStore();
-  for(const auto& batch : tradeDef.batches) {
-    if(batch.minimumChapter.has_value() && chapter < *batch.minimumChapter)
-      continue;
-    if(batch.requiresOldWorld && globalInt("ENTEROW_KAPITEL2").value_or(no) != yes)
-      continue;
-
-    std::string upperBatchId;
-    bool usesRuntimeLatch = false;
-    if(batch.once && !batch.id.empty()) {
-      upperBatchId = toUpperAscii(batch.id);
-      if(const auto val = globalInt(upperBatchId)) {
-        usesRuntimeLatch = true;
-        if(*val != no)
-          continue;
-        } else if(store != nullptr &&
-                  store->hasOnceKey(tradeDef.ownerMod, "trade_batch:" + tradeDef.id + ":" + batch.id)) {
-        continue;
-        }
-      }
-
-    grantList(batch.grants);
-    if(!batch.bonusCondition.empty()) {
-      bool bonusMet = false;
-      if(batch.bonusCondition == "hero_guild") {
-        const int32_t gilMil = intConstant("GIL_MIL").value_or(2);
-        const int32_t gilPal = intConstant("GIL_PAL").value_or(1);
-        bonusMet = (hero != nullptr && (int32_t(hero->guild()) == gilMil || int32_t(hero->guild()) == gilPal));
-        } else if(batch.bonusCondition == "secret_sign") {
-        bonusMet = (globalInt("KNOWS_SECRETSIGN").value_or(no) == yes);
-        }
-      if(bonusMet)
-        grantList(batch.bonusGrants);
-      }
-    grantList(batch.followingGrants);
-
-    if(batch.once && !batch.id.empty()) {
-      if(usesRuntimeLatch)
-        setGlobalInt(upperBatchId, yes);
-      else if(store != nullptr)
-        store->markOnceKey(tradeDef.ownerMod, "trade_batch:" + tradeDef.id + ":" + batch.id);
-      }
-    }
+  RpgTradeInventory::apply(*npc, tradeDef, globalInt("KAPITEL").value_or(1), rules.modStateStore(), this);
   return true;
   }
 

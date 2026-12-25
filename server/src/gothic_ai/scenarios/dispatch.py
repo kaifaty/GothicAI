@@ -254,11 +254,9 @@ async def _run_orders(ctx: ScenarioContext, link: GameLink, _bodypilot: BodyPilo
 
 
 async def _run_fight_reactions(ctx: ScenarioContext, link: GameLink, bodypilot: BodyPilot | None) -> int:
-    from ..scenario_fight_reactions import fight_reactions
-
     state = ctx.state
     assert state.dialogue is not None and state.talk is not None and state.incidents is not None
-    results = await fight_reactions(
+    results = await scenarios.fight_reactions(
         link,
         state.dialogue,
         state.talk,

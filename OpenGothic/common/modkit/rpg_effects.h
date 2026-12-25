@@ -85,6 +85,7 @@ class SpellRuntime final {
                                                    const IScriptSymbolBridge* bridge = nullptr);
     static int32_t          evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, bool release,
                                          const RpgEffectEnv& env);
+    static void             applyVictim(Npc& caster, Npc& target, const SpellDef& spell);
     static void             executeCast(Npc& npc, Npc* target, Item& item, const RpgEffectEnv& env);
 
   private:

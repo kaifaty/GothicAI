@@ -3,7 +3,6 @@
 #include "game/gamehost.h"
 #include "game/gamerules.h"
 #include "game/npcactivityhost.h"
-#include "modkit/modhost.h"
 #include "modkit/rpg_npc_util.h"
 #include "world/aiqueue.h"
 #include "world/objects/item.h"
@@ -43,7 +42,7 @@ std::pair<std::string_view, Phase> splitPhaseName(std::string_view name) noexcep
 std::optional<size_t> lookupItem(World& world, std::string_view sym, const RpgRoutineRuntime::RunCallbacks& cb) {
   if(cb.findItemId)
     return cb.findItemId(sym);
-  return detail::lookupItemBySymbol(world, sym);
+  return world.rules().findItemInstance(sym);
   }
 
 Npc* resolveHero(World& world, const RpgRoutineRuntime::RunCallbacks& cb) {
@@ -82,30 +81,22 @@ enum class ItemKind : uint8_t { HoldItem, Brush, Eat, Drink, Joint, Spit, Wash, 
 struct ItemRoutineSpec final {
   std::string_view state;
   std::string_view point;
-  std::string_view item;
   ItemKind         kind;
   int32_t          enterState;
   int32_t          timerSeconds = -1;
   };
 
 constexpr ItemRoutineSpec kItemRoutines[] = {
-  {"ZS_PLAY_LUTE",      "STAND", "ITMI_LUTE",         ItemKind::HoldItem, 1, -1},
-  {"ZS_RAKE_FP",        "PICK",  "ITMI_RAKE",         ItemKind::HoldItem, 1, -1},
-  {"ZS_SMOKE_JOINT",    "STAND", "ITMI_JOINT",        ItemKind::Joint,    0,  5},
-  {"ZS_SPIT_FIRE",      "STAND", "ITLSTORCHFIRESPIT", ItemKind::Spit,     0, 10},
-  {"ZS_STAND_DRINKING", "STAND", "ITFO_BOOZE",        ItemKind::Drink,    0,  7},
-  {"ZS_STAND_EATING",   "STAND", {},                  ItemKind::Eat,      0,  5},
-  {"ZS_STAND_SWEEPING", "SWEEP", "ITMI_BROOM",        ItemKind::HoldItem, 1, -1},
-  {"ZS_SWEEP_FP",       "SWEEP", "ITMI_BRUSH",        ItemKind::Brush,    1, -1},
-  {"ZS_WASH_FP",        "WASH",  {},                  ItemKind::Wash,     0, -1},
-  {"ZS_GUARD_HAMMER",   "STAND", {},                  ItemKind::Hammer,   0,  5},
-  };
-
-constexpr std::array<std::string_view, 4> kEatFoods = {
-  "ITFO_APPLE", "ITFO_CHEESE", "ITFO_BACON", "ITFOMUTTON"
-  };
-constexpr std::array<std::string_view, 4> kEatGestures = {
-  "T_FOOD_RANDOM_1", "T_FOODHUGE_RANDOM_1", "T_MEAT_RANDOM_1", "T_MEAT_RANDOM_1"
+  {"ZS_PLAY_LUTE",      "STAND", ItemKind::HoldItem, 1, -1},
+  {"ZS_RAKE_FP",        "PICK",  ItemKind::HoldItem, 1, -1},
+  {"ZS_SMOKE_JOINT",    "STAND", ItemKind::Joint,    0,  5},
+  {"ZS_SPIT_FIRE",      "STAND", ItemKind::Spit,     0, 10},
+  {"ZS_STAND_DRINKING", "STAND", ItemKind::Drink,    0,  7},
+  {"ZS_STAND_EATING",   "STAND", ItemKind::Eat,      0,  5},
+  {"ZS_STAND_SWEEPING", "SWEEP", ItemKind::HoldItem, 1, -1},
+  {"ZS_SWEEP_FP",       "SWEEP", ItemKind::Brush,    1, -1},
+  {"ZS_WASH_FP",        "WASH",  ItemKind::Wash,     0, -1},
+  {"ZS_GUARD_HAMMER",   "STAND", ItemKind::Hammer,   0,  5},
   };
 
 // --- Point routines table (9 states matching G2 gamescript_pointroutines.cpp) ---
@@ -136,16 +127,24 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
   if(it == std::end(kItemRoutines))
     return false;
 
-  const auto& a     = *it;
+  const auto& a = *it;
+  const auto& rb = world.contentRegistry().rules().routineBehavior;
+  const auto prop = rb.props.find(base);
+  if((a.kind == ItemKind::Eat && rb.foods.empty()) ||
+     (a.kind != ItemKind::Eat && a.kind != ItemKind::Wash && a.kind != ItemKind::Hammer && prop == rb.props.end()))
+    return false;
   const auto& slots = world.contentRegistry().rules().aivarSlots;
   auto& stage       = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar))];
   auto& foodChoice  = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.foodChoice, 18)]; // AIV_Food (saved in NPC record)
   constexpr int32_t held = 0, enter = 1, walking = 2;
 
+  // The saved index, not a new random draw, selects both the prop and its animation.
+  const auto* food = a.kind == ItemKind::Eat && foodChoice >= 0 && size_t(foodChoice) < rb.foods.size()
+                   ? &rb.foods[size_t(foodChoice)] : nullptr;
   const auto itemName = [&]() -> std::string_view {
-    if(a.kind != ItemKind::Eat)
-      return a.item;
-    return foodChoice >= 0 && size_t(foodChoice) < kEatFoods.size() ? kEatFoods[size_t(foodChoice)] : std::string_view{};
+    if(food)
+      return food->item;
+    return prop == rb.props.end() ? std::string_view{} : std::string_view(prop->second);
     };
   const auto use = [&](std::string_view sym, int32_t state) {
     if(const auto id = lookupItem(world, sym, cb))
@@ -180,12 +179,12 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
       host.gotoWaypoint(wp);
     if(a.kind == ItemKind::Eat) {
       stage = enter;
-      const auto choice = roll(uint32_t(kEatFoods.size()));
-      ensureItem(kEatFoods[choice]);
+      const auto choice = roll(uint32_t(rb.foods.size()));
+      ensureItem(rb.foods[choice].item);
       foodChoice = int32_t(choice);
       } else {
-      if(!a.item.empty())
-        ensureItem(a.item);
+      if(prop != rb.props.end())
+        ensureItem(prop->second);
       if(a.kind != ItemKind::Brush && a.kind != ItemKind::Spit)
         stage = enter;
       }
@@ -198,8 +197,8 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
     else if(a.kind == ItemKind::Hammer)
       npc.aiPush(AiQueue::aiPlayAnim("T_HGUARD_2_STAND"));
     else {
-      if(a.kind == ItemKind::Eat)
-        animate("T_POTION_RANDOM_2");
+      if(a.kind == ItemKind::Eat && !rb.foodEndGesture.empty())
+        animate(rb.foodEndGesture);
       if(const auto item = itemName(); !item.empty())
         use(item, -1);
       }
@@ -237,24 +236,16 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
       stage = held;
       } else if(const auto item = itemName(); !item.empty()) {
       use(item, a.enterState);
-      if(a.kind == ItemKind::Eat && foodChoice == 0)
-        animate("T_FOOD_RANDOM_2");
+      if(food && !food->enterGesture.empty())
+        animate(food->enterGesture);
       stage = held;
       }
     }
 
   if(a.kind == ItemKind::Hammer) {
-    std::string_view sanctumWp   = "NW_MONASTERY_SANCTUM_01";
-    std::string_view sanctumItem = "HOLY_HAMMER_MIS";
-    std::string_view sanctumFp   = "FP_HAMMER";
-    if(const auto* mh = world.modHost(); mh != nullptr && mh->registry() != nullptr) {
-      const auto& rb = mh->registry()->rules().routineBehavior;
-      if(!rb.sanctumWaypoint.empty() || !rb.sanctumItem.empty() || mh->registry()->activeGameNamespace() != "base_gothic") {
-        sanctumWp   = rb.sanctumWaypoint;
-        sanctumItem = rb.sanctumItem;
-        sanctumFp   = rb.sanctumFreepoint;
-        }
-      }
+    const auto& sanctumWp = rb.sanctumWaypoint;
+    const auto& sanctumItem = rb.sanctumItem;
+    const auto& sanctumFp = rb.sanctumFreepoint;
     if(!sanctumWp.empty() && !sanctumItem.empty() && !sanctumFp.empty() &&
        NpcEngineCalls::distanceToWaypoint(world, npc, sanctumWp) <= kApproachDistance) {
       if(const auto hammer = lookupItem(world, sanctumItem, cb)) {
@@ -275,8 +266,8 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
 
   switch(a.kind) {
     case ItemKind::Eat:
-      animate(foodChoice >= 0 && size_t(foodChoice) < kEatGestures.size()
-                ? kEatGestures[size_t(foodChoice)] : kEatGestures[1]);
+      if(food)
+        animate(food->gesture);
       break;
     case ItemKind::Drink: {
       const auto value = roll(10);
@@ -291,8 +282,8 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
       animate("T_JOINT_RANDOM_1");
       break;
     case ItemKind::Spit:
-      use(a.item, 5);
-      use(a.item, 0);
+      use(itemName(), 5);
+      use(itemName(), 0);
       break;
     case ItemKind::Hammer:
       if(roll(10) == 0)
@@ -306,7 +297,7 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
   }
 
 bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_view phaseName,
-                                         int& result, const RunCallbacks& cb) {
+                                         int& result, const RunCallbacks& cb, bool imported) {
   const auto [base, phase] = splitPhaseName(phaseName);
   const PointKind kind = classifyPointRoutine(base);
   if(kind == PointKind::Unknown)
@@ -391,7 +382,8 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       npc.aiPush(AiQueue::aiAlignToWp());
     if(kind == PointKind::PracticeSword)
       npc.aiPush(AiQueue::aiEquipBestMeleeWeapon());
-    if(kind == PointKind::PracticeSword || kind == PointKind::Study)
+    // Imported magic routines inherit the previous stage, which affects RNG timing.
+    if(kind == PointKind::PracticeSword || kind == PointKind::Study || (kind == PointKind::PracticeMagic && !imported))
       stage = kNeedsPose;
     return true;
     }
@@ -467,12 +459,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
         const auto roll = int32_t(rollRng(world, npc, 100, cb));
         if(cb.setRuleInt)
           cb.setRuleInt("ZS_PRACTICE_MAGIC_LOOP.ZUFALL", roll);
-        constexpr std::array gestures{
-          std::pair{25, "T_PRACTICEMAGIC"}, std::pair{50, "T_PRACTICEMAGIC2"},
-          std::pair{70, "T_PRACTICEMAGIC3"}, std::pair{90, "T_PRACTICEMAGIC4"},
-          std::pair{99, "R_SCRATCHHEAD"},
-          };
-        for(const auto& [max, animation] : gestures) {
+        for(const auto& [max, animation] : world.contentRegistry().rules().routineBehavior.practiceGestures) {
           if(roll <= max) {
             npc.aiPush(AiQueue::aiPlayAnim(animation));
             break;
@@ -484,9 +471,10 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       }
     case PointKind::PracticeSword:
       if(stage == kNeedsPose) {
-        if(npc.currentMeleeWeapon() == nullptr) {
-          if(const auto mace = lookupItem(world, "ITMW_1H_BAU_MACE", cb)) {
-            Item* added = npc.addItem(*mace, 1);
+        const auto& props = world.contentRegistry().rules().routineBehavior.props;
+        if(auto prop = props.find(base); prop != props.end() && npc.currentMeleeWeapon() == nullptr) {
+          if(const auto weapon = lookupItem(world, prop->second, cb)) {
+            Item* added = npc.addItem(*weapon, 1);
             if(cb.storeItem)
               cb.storeItem(added);
             npc.aiPush(AiQueue::aiEquipBestMeleeWeapon());
@@ -657,8 +645,6 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
   if(phaseName == "ZS_FLEETOWP" || phaseName == "ZS_RUNTOWP") {
     applyPerceptionPreset("PERCEPTION_SET_NORMAL", cb);
     resetWeaponLook();
-    if(phaseName == "ZS_FLEETOWP" && cb.isNamedActor && cb.isNamedActor(npc, "CORNELIUS"))
-      npc.setPerceptionDisable(PERC_ASSESSENTERROOM);
     npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
     if(phaseName == "ZS_FLEETOWP") {
       if(cb.applyOverlay)
@@ -721,9 +707,6 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
         }
       };
     if(distBetween(npc, hero) <= properties.aivar[80]) {
-      turnWhenDue();
-      } else if(cb.isNamedActor && cb.isNamedActor(npc, "DIEGOOW") &&
-                cb.diegoRouteBoundary && cb.diegoRouteBoundary(0) != 0) {
       turnWhenDue();
       } else if(hero != nullptr) {
       if(!hasBodyState(npc, BS_SWIM))

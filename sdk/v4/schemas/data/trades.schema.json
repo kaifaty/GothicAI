@@ -41,55 +41,121 @@
                   "minimum": 0
                 },
                 "requires_old_world": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "deprecated": true
                 },
                 "grants": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "anyOf": [
-                      {
-                        "required": [
-                          "item_id"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "item_symbol"
-                        ]
-                      },
-                      {
-                        "required": [
-                          "item"
-                        ]
-                      }
-                    ],
-                    "properties": {
-                      "item_id": {
-                        "type": "string"
-                      },
-                      "item_symbol": {
-                        "type": "string"
-                      },
-                      "item": {
-                        "type": "string"
-                      },
-                      "amount": {
-                        "type": "integer",
-                        "minimum": 1
-                      },
-                      "count": {
-                        "type": "integer",
-                        "minimum": 1
-                      }
+                  "$ref": "#/$defs/grants"
+                },
+                "condition": {
+                  "$ref": "#/$defs/condition"
+                },
+                "bonus_condition": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/condition"
+                    },
+                    {
+                      "enum": [
+                        "",
+                        "secret_sign",
+                        "hero_guild"
+                      ],
+                      "deprecated": true
                     }
-                  }
+                  ]
+                },
+                "bonus_grants": {
+                  "$ref": "#/$defs/grants"
+                },
+                "following_grants": {
+                  "$ref": "#/$defs/grants"
                 }
+              },
+              "not": {
+                "required": [
+                  "condition",
+                  "requires_old_world"
+                ]
               }
             }
           },
           "disabled": {
             "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "condition": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "fact"
+          ]
+        },
+        {
+          "required": [
+            "hero_guilds"
+          ]
+        }
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fact": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hero_guilds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "grants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "anyOf": [
+          {
+            "required": [
+              "item_id"
+            ]
+          },
+          {
+            "required": [
+              "item_symbol"
+            ]
+          },
+          {
+            "required": [
+              "item"
+            ]
+          }
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "item_symbol": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       }

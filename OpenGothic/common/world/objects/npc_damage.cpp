@@ -19,7 +19,7 @@
 #include "world/benchhooks.h"
 #include "settings.h"
 #include "game/gamehost.h"
-#include "modkit/modgamerules.h"
+#include "modkit/rpg_effects.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 
@@ -613,36 +613,8 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t s
     Effect::onCollide(owner,vfx,position(),this,&other,splId);
     if((bMask & (COLL_APPLYVICTIMSTATE | COLL_DOEVERYTHING)) != 0) {
       if(const auto* sdef = owner.contentRegistry().findSpellByRuntimeId(splId);
-         sdef != nullptr && !sdef->victimStatus.empty()) {
-        bool applyModVictimStatus =
-            (sdef->ownerMod != "base_gothic") ||
-            (sdef->runtimeId >= modkit::ContentRegistry::ModSpellIdBase) ||
-            (dynamic_cast<const modkit::ModGameRules*>(&owner.rules()) != nullptr);
-        if(!applyModVictimStatus) {
-          for(const auto& rec : owner.contentRegistry().patchHistory()) {
-            if(rec.domain == "spells" && rec.targetId == sdef->id &&
-               rec.op != "disable" && rec.op != "remove" &&
-               (rec.field.empty() || rec.field == "*" || rec.field == "victim_status")) {
-              applyModVictimStatus = true;
-              break;
-              }
-            }
-          }
-        if(applyModVictimStatus) {
-          owner.syncModBindingsIfNeeded();
-          bool immune = false;
-          if(const auto* stDef = owner.statuses().findDef(sdef->victimStatus)) {
-            for(uint32_t g : stDef->immuneGuilds) {
-              if(g == guild()) {
-                immune = true;
-                break;
-                }
-              }
-            }
-          if(!immune)
-            owner.statuses().apply(this, sdef->victimStatus, owner.tickCount(), &other);
-          }
-        }
+         sdef != nullptr && (!sdef->victimStatus.empty() || sdef->effectKind == "fear"))
+        modkit::SpellRuntime::applyVictim(other, *this, *sdef);
       }
     }
   takeDamage(other,b,bMask,splId,true);

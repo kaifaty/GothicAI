@@ -7,21 +7,185 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 static_assert(std::is_copy_constructible_v<Pose> && std::is_copy_assignable_v<Pose>,
               "Pose must preserve value copy semantics");
 static_assert(std::is_nothrow_move_constructible_v<Pose> && std::is_nothrow_move_assignable_v<Pose>,
               "Pose must support nothrow move semantics");
+#if defined(__x86_64__) && defined(__LP64__) && !defined(_GLIBCXX_DEBUG) && !defined(_DEBUG)
+static_assert(sizeof(Pose) <= 512,
+              "dormant Pose must stay <= 512 B with lazy GroundIkState and ReactionIkState");
+#endif
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_POSE_CONTRACT_HAS_ASAN 1
+#  endif
+#endif
+#if !defined(GOTHIC_POSE_CONTRACT_HAS_ASAN) && defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_POSE_CONTRACT_HAS_ASAN 1
+#endif
+#if !defined(GOTHIC_POSE_CONTRACT_HAS_ASAN)
+#  define GOTHIC_POSE_CONTRACT_HAS_ASAN 0
+#endif
+
+namespace {
+
+constexpr bool kCanCountAllocs = (GOTHIC_POSE_CONTRACT_HAS_ASAN == 0);
+
+#if !GOTHIC_POSE_CONTRACT_HAS_ASAN
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  if(size > std::numeric_limits<std::size_t>::max() - align + 1u)
+    return nullptr;
+  const std::size_t padded = ((size + align - 1u) / align) * align;
+#if defined(_WIN32)
+  void* p = _aligned_malloc(padded, align);
+#else
+  void* p = std::aligned_alloc(align, padded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* ptr) noexcept {
+  std::free(ptr);
+  }
+
+void trackedAlignedFree(void* ptr) noexcept {
+#if defined(_WIN32)
+  _aligned_free(ptr);
+#else
+  std::free(ptr);
+#endif
+  }
+
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    g_allocTracker.count = 0;
+    g_allocTracker.bytes = 0;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    g_allocTracker.active = true;
+    }
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = false;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    outCount = g_allocTracker.count;
+    outBytes = g_allocTracker.bytes;
+    }
+
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#else
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    outCount = 0;
+    outBytes = 0;
+    }
+
+  ~ScopedAllocCounter() noexcept = default;
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#endif
+
+} // namespace
+
+#if !GOTHIC_POSE_CONTRACT_HAS_ASAN
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+
+void operator delete(void* ptr) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+#endif
 
 namespace {
 
@@ -309,6 +473,474 @@ void testSaveLoadRoundTrip() {
           "loading non-returning recovery must leave ragdoll state unallocated");
   }
 
+Skeleton makeHumanoidRigSkeleton(std::string_view name) {
+  asset::ModelHierarchy src{};
+  auto add = [&](const char* boneName, int16_t parent, float x, float y, float z, float yawDeg = 0.f) -> int16_t {
+    asset::ModelHierarchyNode node{};
+    node.name         = boneName;
+    node.parent_index = parent;
+    const auto local  = makeTransform(x, y, z, yawDeg);
+    const float* d    = local.data();
+    for(unsigned col = 0; col < 4; ++col)
+      node.transform.columns[col] = {d[col * 4 + 0], d[col * 4 + 1], d[col * 4 + 2], d[col * 4 + 3]};
+    src.nodes.push_back(std::move(node));
+    return int16_t(src.nodes.size() - 1);
+    };
+
+  const int16_t root   = add("BIP01", -1, 0.f, 0.f, 0.f);
+  const int16_t pelvis = add("BIP01 PELVIS", root, 0.f, 95.f, 0.f);
+  const int16_t spine  = add("BIP01 SPINE", pelvis, 0.f, 12.f, 0.f);
+  const int16_t spine1 = add("BIP01 SPINE1", spine, 0.f, 14.f, 0.f);
+  const int16_t chest  = add("BIP01 SPINE2", spine1, 0.f, 16.f, 0.f);
+  const int16_t neck   = add("BIP01 NECK", chest, 0.f, 15.f, 0.f);
+  const int16_t head   = add("BIP01 HEAD", neck, 0.f, 12.f, 0.f);
+  (void)add("ZS_HELMET", head, 0.f, 16.f, 0.f);
+
+  const int16_t rClav  = add("BIP01 R CLAVICLE", neck, -6.f, -2.f, 0.f);
+  const int16_t rUpper = add("BIP01 R UPPERARM", rClav, -14.f, 0.f, 0.f);
+  const int16_t rFore  = add("BIP01 R FOREARM", rUpper, -25.f, 0.f, 0.f);
+  const int16_t rHand  = add("BIP01 R HAND", rFore, -23.f, 0.f, 0.f);
+  (void)add("BIP01 R FINGER0", rHand, -6.f, 0.f, 0.f);
+  (void)add("ZS_RIGHTHAND", rHand, 0.f, 2.f, 0.f, 180.f);
+
+  const int16_t lClav  = add("BIP01 L CLAVICLE", neck, 6.f, -2.f, 0.f);
+  const int16_t lUpper = add("BIP01 L UPPERARM", lClav, 14.f, 0.f, 0.f);
+  const int16_t lFore  = add("BIP01 L FOREARM", lUpper, 25.f, 0.f, 0.f);
+  const int16_t lHand  = add("BIP01 L HAND", lFore, 23.f, 0.f, 0.f);
+  (void)add("BIP01 L FINGER0", lHand, 6.f, 0.f, 0.f);
+  (void)add("ZS_LEFTHAND", lHand, 0.f, 1.f, 0.f);
+
+  const int16_t lThigh = add("BIP01 L THIGH", pelvis, -11.f, -8.f, 0.f);
+  const int16_t lCalf  = add("BIP01 L CALF", lThigh, 0.f, -42.f, 0.f);
+  const int16_t lFoot  = add("BIP01 L FOOT", lCalf, 0.f, -40.f, 0.f);
+  (void)add("BIP01 L TOE0", lFoot, 0.f, 0.f, 14.f);
+
+  const int16_t rThigh = add("BIP01 R THIGH", pelvis, 11.f, -8.f, 0.f);
+  const int16_t rCalf  = add("BIP01 R CALF", rThigh, 0.f, -42.f, 0.f);
+  const int16_t rFoot  = add("BIP01 R FOOT", rCalf, 0.f, -40.f, 0.f);
+  (void)add("BIP01 R TOE0", rFoot, 0.f, 0.f, 14.f);
+
+  while(src.nodes.size() < 45) {
+    const std::string extra = "AUX_BONE_" + std::to_string(src.nodes.size());
+    (void)add(extra.c_str(), chest, 0.f, 1.f, 0.f);
+    }
+  src.bbox.min = {-30.f, 0.f, -30.f};
+  src.bbox.max = { 30.f, 180.f, 30.f};
+  src.collision_bbox = src.bbox;
+  return Skeleton(src, nullptr, name);
+  }
+
+struct ProbingGuard final {
+  bool prev = false;
+  explicit ProbingGuard(bool v) noexcept : prev(FootIk::isProbing()) { FootIk::setProbing(v); }
+  ~ProbingGuard() noexcept { FootIk::setProbing(prev); }
+  ProbingGuard(const ProbingGuard&)            = delete;
+  ProbingGuard& operator=(const ProbingGuard&) = delete;
+  };
+
+void testLazyProceduralIkContract() {
+  const Skeleton humA   = makeHumanoidRigSkeleton("POSE_LAZY_IK_HUM_A.MDS");
+  const Skeleton humB   = makeHumanoidRigSkeleton("POSE_LAZY_IK_HUM_B.MDS");
+  const Skeleton badSk  = makeSkeleton(12, "POSE_LAZY_IK_BAD.MDS");
+
+  // Prime all 5 skeleton rig caches on humA and humB once outside allocation counters.
+  require(FootIk::isValidFor(&humA) && !FootIk::isQuadrupedFor(&humA) &&
+          Lean::isValidFor(&humA) && Gaze::isValidFor(&humA) &&
+          Flinch::isValidFor(&humA) && Reach::isValidFor(&humA),
+          "humanoid fixture A must validate all 5 procedural IK rigs");
+  require(FootIk::isValidFor(&humB) && Lean::isValidFor(&humB) &&
+          Gaze::isValidFor(&humB) && Flinch::isValidFor(&humB) && Reach::isValidFor(&humB),
+          "humanoid fixture B must validate all 5 procedural IK rigs");
+  // Prime Skeleton::findNode index on humB so warm cross-skeleton setSkeleton(&humB) checks 0 Pose/IK allocs.
+  (void)humB.findNode("ZS_RIGHTHAND");
+  require(!FootIk::isValidFor(&badSk) && !Lean::isValidFor(&badSk) &&
+          !Gaze::isValidFor(&badSk) && !Flinch::isValidFor(&badSk) && !Reach::isValidFor(&badSk),
+          "minimal fixture must remain invalid for all 5 procedural IK rigs");
+
+  // 1) Dormant 0-alloc invariants across validity queries, probes, no-op updates, mkSkeleton, rebind, and idle copy-assign.
+  {
+    Pose p, p2;
+    p.setSkeleton(&humA);
+    p2.setSkeleton(&humA);
+    const auto objA = makeTransform(200.f, 0.f, -150.f, 15.f);
+    const auto objB = makeTransform(210.f, 0.f, -145.f, 20.f);
+    p.setObjectMatrix(objA, true);
+    p.update(1000, true);
+    require(!p.hasGroundIkAllocated() && !p.hasReactionIkAllocated() && !p.hasArcheryIkAllocated(),
+            "dormant Pose must keep all lazy IK boxes unallocated");
+
+    FootIk refIk;   refIk.setSkeleton(&humA);
+    Lean   refLean; refLean.setSkeleton(&humA);
+    Gaze   refGaze; refGaze.setSkeleton(&humA);
+    Flinch refFl;   refFl.setSkeleton(&humA);
+    Reach  refRc;   refRc.setSkeleton(&humA);
+
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ProbingGuard pg(true);
+      ScopedAllocCounter ac(allocs, bytes);
+      require(p.isFootIkValid() && !p.isFootIkQuadruped() && p.isLeanValid() &&
+              p.isGazeValid() && p.isFlinchValid() && p.isReachValid(),
+              "dormant Pose validity queries must succeed");
+      p.setFootIkCaptureAnkles(false);
+      p.setFootIkCaptureAnkles(true);
+      p.clearGaze();
+
+      const auto rm = p.reachMetrics();
+      require(rm.armLength == refRc.armLength() &&
+              rm.upper[0] == refRc.upperBone(0) && rm.upper[1] == refRc.upperBone(1) &&
+              rm.foot[0] == refRc.footBone(0) && rm.foot[1] == refRc.footBone(1),
+              "dormant Pose::reachMetrics() must match standalone Reach");
+
+      FootIk::Probe fp{}, fpRef{};
+      Lean::Probe   lp{}, lpRef{};
+      Gaze::Probe   gp{}, gpRef{}, gpFwd{}, gpFwdRef{};
+      Flinch::Probe flp{}, flpRef{};
+      Reach::Probe  rp{}, rpRef{};
+      p.probeFootIk(fp, FootIk::Input{}); refIk.probe(fpRef, FootIk::Input{});
+      p.probeLean(lp);                    refLean.probe(lpRef);
+      p.probeGaze(gp);                    refGaze.probe(gpRef);
+      p.probeGaze(gpFwd, {0.f, 0.f, 1.f});
+      refGaze.syncFromSkeleton(p.transform(), p.boneCount());
+      Gaze::Input gSync{}; gSync.forward = {0.f, 0.f, 1.f}; gSync.dt = 16;
+      (void)refGaze.update(gSync);
+      refGaze.probe(gpFwdRef);
+      p.probeFlinch(flp);                 refFl.probe(flpRef);
+      p.probeReach(rp);                   refRc.probe(rpRef);
+      require(fp.valid == fpRef.valid && fp.numLegs == fpRef.numLegs && fp.weight == fpRef.weight &&
+              lp.valid == lpRef.valid && lp.active == lpRef.active &&
+              gp.valid == gpRef.valid && gp.active == gpRef.active &&
+              gpFwd.valid == gpFwdRef.valid && gpFwd.head == gpFwdRef.head && gpFwd.hipsYaw == gpFwdRef.hipsYaw &&
+              flp.valid == flpRef.valid && flp.active == flpRef.active &&
+              rp.valid == rpRef.valid && rp.armLength == rpRef.armLength,
+              "dormant Pose::probe*() must match standalone probes");
+
+      // prepareFootIkCapture when !skeletonDirty must be a 0-alloc no-op.
+      p.prepareFootIkCapture();
+
+      // Dormant / no-op / invalid / NaN updates must return false and stay unallocated.
+      FootIk::Input fOff{}; fOff.enable = false; fOff.dt = 16; fOff.ground[0].hasCol = true;
+      FootIk::Input fNoG{}; fNoG.enable = true;  fNoG.dt = 16;
+      FootIk::Input fHard{}; fHard.enable = true; fHard.hardOff = true; fHard.dt = 16; fHard.ground[0].hasCol = true;
+      require(!p.updateFootIk(fOff) && !p.updateFootIk(fNoG) && !p.updateFootIk(fHard),
+              "dormant updateFootIk calls must return false");
+
+      Lean::Input lOff{};     lOff.active = false;    lOff.grounded = false; lOff.forward = {0.f, 0.f, 1.f}; lOff.dt = 16;
+      Lean::Input lZeroFwd{}; lZeroFwd.active = true; lZeroFwd.grounded = true; lZeroFwd.forward = {0.f, 0.f, 0.f}; lZeroFwd.dt = 16;
+      Lean::Input lZeroDt{};  lZeroDt.active = true;  lZeroDt.grounded = true;  lZeroDt.forward = {0.f, 0.f, 1.f};  lZeroDt.dt = 0;
+      require(!p.updateLean(lOff) && !p.updateLean(lZeroFwd) && !p.updateLean(lZeroDt),
+              "dormant updateLean calls must return false");
+
+      Gaze::Input gOff{}; gOff.active = false; gOff.steady = false; gOff.dt = 16;
+      require(!p.updateGaze(gOff), "dormant updateGaze call must return false");
+
+      Flinch::Input flIn{}; flIn.forward = {0.f, 0.f, 1.f}; flIn.dt = 16;
+      require(!p.updateFlinch(flIn), "dormant updateFlinch call must return false");
+      Flinch::Bump badBump{}; badBump.normal = {1.f, 0.f, 0.f}; badBump.strength = 0.f;
+      p.flinchBump(badBump, {0.f, 0.f, 1.f});
+      badBump.strength = std::numeric_limits<float>::quiet_NaN();
+      p.flinchBump(badBump, {0.f, 0.f, 1.f});
+
+      Reach::Input rOff{}; rOff.active = false; rOff.dt = 16;
+      require(!p.updateReach(rOff), "dormant updateReach call must return false");
+
+      // Dormant mkSkeleton, idle copy-assign, and warm cross-skeleton rebind must all be 0-alloc.
+      p.setObjectMatrix(objB, true);
+      p2 = p;
+      p.setSkeleton(&humB);
+      p.setSkeleton(&humA);
+    }
+    if(kCanCountAllocs && (allocs != 0 || bytes != 0)) {
+      std::fprintf(stderr, "FAIL: dormant Pose IK sequence allocated %llu times (%llu B)\n",
+                   static_cast<unsigned long long>(allocs), static_cast<unsigned long long>(bytes));
+      std::exit(EXIT_FAILURE);
+      }
+    require(!p.hasGroundIkAllocated() && !p.hasReactionIkAllocated() &&
+            !p2.hasGroundIkAllocated() && !p2.hasReactionIkAllocated(),
+            "dormant sequence must leave GroundIkState and ReactionIkState unallocated");
+  }
+
+  // 2) Strict 2-box independence + steady-state 0-alloc reuse + copy/move/save/load/rebind lifecycle.
+  {
+    ProbingGuard pgOff(false);
+    Pose pGround, pReact;
+    pGround.setSkeleton(&humA);
+    pReact.setSkeleton(&humA);
+    const auto obj = makeTransform(50.f, 0.f, 30.f, 0.f);
+    pGround.setObjectMatrix(obj, true);
+    pReact.setObjectMatrix(obj, true);
+
+    FootIk::Input fIn{};
+    fIn.enable = true;
+    fIn.floorY = 0.f;
+    fIn.dt     = 100;
+    fIn.ground[0] = {true, -8.f, {0.f, 1.f, 0.f}, false, 0.f, -1.f};
+    fIn.ground[1] = {true,  2.f, {0.f, 1.f, 0.f}, false, 0.f, -1.f};
+    require(pGround.updateFootIk(fIn), "active updateFootIk must succeed");
+    require(!pGround.updateLean({true, true, {0.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, 80}) &&
+            pGround.updateLean({true, true, {0.f, 4.f, 40.f}, {0.2f, 0.f, 0.98f}, 80}),
+            "active updateLean must succeed");
+    require(pGround.hasGroundIkAllocated() && !pGround.hasReactionIkAllocated() && !pGround.hasArcheryIkAllocated(),
+            "FootIk+Lean activation must allocate only GroundIkState");
+
+    Gaze::Input gIn{};
+    gIn.active = true; gIn.source = Gaze::Source::Talk; gIn.forward = {0.f, 0.f, 1.f};
+    gIn.target = {200.f, 165.f, 120.f}; gIn.dt = 100;
+    require(pReact.updateGaze(gIn), "active updateGaze must succeed");
+    pReact.flinchHit({{1.f, 0.f, 0.f}, 0.8f, 0.5f, 1.f}, {0.f, 0.f, 1.f});
+    require(pReact.updateFlinch({{0.f, 0.f, 1.f}, false, 16}), "active updateFlinch must succeed");
+    Reach::Input rIn{};
+    rIn.dt = 32; rIn.active = true; rIn.toward = {0.f, 0.f, 1.f}; rIn.facing = {0.f, 0.f, 1.f};
+    rIn.free = {true, true};
+    rIn.target[0] = {true, true, {28.f, 130.f, 65.f}, {0.f, 0.f, -1.f}};
+    rIn.target[1] = {true, true, {72.f, 130.f, 65.f}, {0.f, 0.f, -1.f}};
+    require(pReact.updateReach(rIn), "active updateReach must succeed");
+    require(!pReact.hasGroundIkAllocated() && pReact.hasReactionIkAllocated() && !pReact.hasArcheryIkAllocated(),
+            "Gaze+Flinch+Reach activation must allocate only ReactionIkState");
+
+    // Steady-state updates & active-to-active copy assignment reuse existing boxes with 0 allocs.
+    Pose pGroundDst(pGround);
+    Pose pReactDst(pReact);
+    Pose pMoveDst;
+    uint64_t steadyAllocs = 0, steadyBytes = 0;
+    {
+      ScopedAllocCounter ac(steadyAllocs, steadyBytes);
+      (void)pGround.updateFootIk(fIn);
+      (void)pGround.updateLean({true, true, {0.f, 6.f, 75.f}, {0.25f, 0.f, 0.97f}, 80});
+      (void)pReact.updateGaze(gIn);
+      (void)pReact.updateFlinch({{0.f, 0.f, 1.f}, false, 16});
+      (void)pReact.updateReach(rIn);
+      pGroundDst = pGround;
+      pReactDst  = pReact;
+      Pose pMoved(std::move(pGroundDst));
+      pMoveDst = std::move(pMoved);
+      require(pMoveDst.hasGroundIkAllocated() && !pGroundDst.hasGroundIkAllocated() && !pMoved.hasGroundIkAllocated(),
+              "move must transfer GroundIkState without allocating");
+    }
+    if(kCanCountAllocs && (steadyAllocs != 0 || steadyBytes != 0)) {
+      std::fprintf(stderr, "FAIL: steady-state active IK/copy/move allocated %llu times (%llu B)\n",
+                   static_cast<unsigned long long>(steadyAllocs), static_cast<unsigned long long>(steadyBytes));
+      std::exit(EXIT_FAILURE);
+      }
+
+    // Assigning idle Pose resets destination boxes; rebinding to incompatible/nullptr resets boxes.
+    Pose pIdle;
+    pIdle.setSkeleton(&humA);
+    pReactDst = pIdle;
+    require(!pReactDst.hasReactionIkAllocated() && !pReactDst.hasGroundIkAllocated(),
+            "copying idle Pose must release ReactionIkState");
+    pGround.setSkeleton(&badSk);
+    require(!pGround.hasGroundIkAllocated() && !pGround.isFootIkValid(),
+            "rebinding to incompatible skeleton must reset GroundIkState");
+    pReact.setSkeleton(nullptr);
+    require(!pReact.hasReactionIkAllocated() && !pReact.isGazeValid(),
+            "rebinding to nullptr must reset ReactionIkState");
+  }
+
+  // 3) captureFootIkAnkles preservation across setSkeleton() + first-alloc bones.tr capture parity vs eager FootIk.
+  {
+    auto tiltedObj = makeTransform(1200.f, 0.f, -600.f, 0.f);
+    tiltedObj.rotateOZ(25.f); // raises one foot relative to the other so captured animAnkle.y yields plant < 1
+
+    Pose pNoCap;
+    pNoCap.setFootIkCaptureAnkles(false);
+    pNoCap.setSkeleton(&humA);
+    pNoCap.setObjectMatrix(tiltedObj, true);
+    require(!pNoCap.hasGroundIkAllocated(), "setObjectMatrix with captureAnkles=false must not allocate GroundIkState");
+    {
+      ProbingGuard pgOff(false);
+      (void)pNoCap.ensureFootIk();
+    }
+
+    ProbingGuard pgOn(true);
+    FootIk::Probe prNoCap{};
+    pNoCap.probeFootIk(prNoCap, FootIk::Input{});
+    require(prNoCap.valid && prNoCap.leg[0].plant == 1.f && prNoCap.leg[1].plant == 1.f,
+            "setFootIkCaptureAnkles(false) must be preserved across setSkeleton() (no ankle capture)");
+
+    // With captureAnkles=true, dormant mkSkeleton runs before GroundIkState exists; first activation must capture
+    // bones.tr and match an eager FootIk bit-for-bit (both plant and post-IK bone transforms).
+    Pose pLazy, pEager;
+    pLazy.setSkeleton(&humA);
+    pEager.setSkeleton(&humA);
+    (void)pEager.ensureFootIk();
+    pLazy.setObjectMatrix(tiltedObj, true);
+    pEager.setObjectMatrix(tiltedObj, true);
+    require(!pLazy.hasGroundIkAllocated() && pEager.hasGroundIkAllocated(),
+            "lazy Pose must remain unallocated through dormant mkSkeleton");
+
+    FootIk::Input fIn{};
+    fIn.enable = true; fIn.floorY = 0.f; fIn.dt = 100;
+    fIn.ground[0] = {true, -6.f, {0.f, 1.f, 0.f}, false, 0.f, -1.f};
+    fIn.ground[1] = {true,  4.f, {0.f, 1.f, 0.f}, false, 0.f, -1.f};
+    require(pLazy.updateFootIk(fIn) == pEager.updateFootIk(fIn),
+            "first updateFootIk return value must match eager FootIk");
+
+    FootIk::Probe prLazy{}, prEager{};
+    pLazy.probeFootIk(prLazy, fIn);
+    pEager.probeFootIk(prEager, fIn);
+    require(prLazy.leg[0].plant != prLazy.leg[1].plant &&
+            prLazy.leg[0].plant == prEager.leg[0].plant &&
+            prLazy.leg[1].plant == prEager.leg[1].plant,
+            "first-use lazy FootIk must capture pre-IK bones.tr matching eager FootIk");
+    for(size_t b = 0; b < pLazy.boneCount(); ++b)
+      require(matricesExact(pLazy.bone(b), pEager.bone(b)),
+              "first-use lazy FootIk bone transforms must match eager FootIk bit-for-bit");
+  }
+  }
+
+void runLazyProceduralIkBenchmarks() {
+  ProbingGuard pgBench(false);
+  using Clock = std::chrono::steady_clock;
+  const Skeleton humA = makeHumanoidRigSkeleton("POSE_BENCH_HUM_A.MDS");
+  const Skeleton humB = makeHumanoidRigSkeleton("POSE_BENCH_HUM_B.MDS");
+  // Prime rig caches on both skeletons.
+  (void)FootIk::isValidFor(&humA); (void)Lean::isValidFor(&humA);
+  (void)Gaze::isValidFor(&humA);   (void)Flinch::isValidFor(&humA); (void)Reach::isValidFor(&humA);
+  (void)FootIk::isValidFor(&humB); (void)Lean::isValidFor(&humB);
+  (void)Gaze::isValidFor(&humB);   (void)Flinch::isValidFor(&humB); (void)Reach::isValidFor(&humB);
+
+  struct Eager5IkBaseline final {
+    Pose   pose;
+    FootIk ik;
+    Gaze   gaze;
+    Lean   lean;
+    Flinch flinch;
+    Reach  reach;
+    };
+
+  constexpr size_t N = 512;
+  constexpr size_t Rounds = 40;
+
+  std::vector<Eager5IkBaseline> eager(N);
+  std::vector<Pose>             lazy(N);
+  for(size_t i = 0; i < N; ++i) {
+    eager[i].pose.setSkeleton(&humA);
+    eager[i].ik.setSkeleton(&humA);
+    eager[i].gaze.setSkeleton(&humA);
+    eager[i].lean.setSkeleton(&humA);
+    eager[i].flinch.setSkeleton(&humA);
+    eager[i].reach.setSkeleton(&humA);
+    lazy[i].setSkeleton(&humA);
+    }
+
+  volatile uint64_t sink = 0;
+  auto printStats = [](const char* label, size_t count, size_t rounds,
+                       std::vector<double>& beforeUs, std::vector<double>& afterUs) {
+    std::sort(beforeUs.begin(), beforeUs.end());
+    std::sort(afterUs.begin(), afterUs.end());
+    const double bMed = beforeUs[beforeUs.size() / 2];
+    const double bP95 = beforeUs[size_t(0.95 * double(beforeUs.size() - 1))];
+    const double aMed = afterUs[afterUs.size() / 2];
+    const double aP95 = afterUs[size_t(0.95 * double(afterUs.size() - 1))];
+    std::printf("BENCH %s N=%zu rounds=%zu before_median_us=%.3f before_p95_us=%.3f "
+                "after_median_us=%.3f after_p95_us=%.3f\n",
+                label, count, rounds, bMed, bP95, aMed, aP95);
+    };
+
+  // 1) Paired A/B/B/A warm cross-skeleton setSkeleton batch (N = 512)
+  {
+    std::vector<double> beforeUs, afterUs;
+    beforeUs.reserve(Rounds);
+    afterUs.reserve(Rounds);
+    for(size_t r = 0; r < Rounds; ++r) {
+      const Skeleton* sk = ((r & 1u) == 0u) ? &humB : &humA;
+      auto runBefore = [&]() {
+        const auto t0 = Clock::now();
+        uint64_t acc = 0;
+        for(size_t i = 0; i < N; ++i) {
+          eager[i].pose.setSkeleton(sk);
+          eager[i].ik.setSkeleton(sk);
+          eager[i].gaze.setSkeleton(sk);
+          eager[i].lean.setSkeleton(sk);
+          eager[i].flinch.setSkeleton(sk);
+          eager[i].reach.setSkeleton(sk);
+          acc += eager[i].pose.revision();
+          }
+        const auto t1 = Clock::now();
+        sink = acc;
+        beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      auto runAfter = [&]() {
+        const auto t0 = Clock::now();
+        uint64_t acc = 0;
+        for(size_t i = 0; i < N; ++i) {
+          lazy[i].setSkeleton(sk);
+          acc += lazy[i].revision();
+          }
+        const auto t1 = Clock::now();
+        sink = acc;
+        afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      if((r & 1u) == 0u) {
+        runBefore();
+        runAfter();
+        } else {
+        runAfter();
+        runBefore();
+        }
+      }
+    printStats("pose_dormant_setSkeleton_512", N, Rounds, beforeUs, afterUs);
+  }
+
+  // 2) Paired A/B/B/A dormant mkSkeleton batch (N = 512): eager FootIk::apply + 4 post-pass checks vs lazy Pose.
+  {
+    std::vector<double> beforeUs, afterUs;
+    beforeUs.reserve(Rounds);
+    afterUs.reserve(Rounds);
+    for(size_t r = 0; r < Rounds; ++r) {
+      const auto obj = makeTransform(float(r) * 10.f, 0.f, -50.f, float(r % 360));
+      auto runBefore = [&]() {
+        const auto t0 = Clock::now();
+        uint64_t acc = 0;
+        for(size_t i = 0; i < N; ++i) {
+          eager[i].pose.setObjectMatrix(obj, true);
+          auto* tr = const_cast<Tempest::Matrix4x4*>(eager[i].pose.transform());
+          const size_t nb = eager[i].pose.boneCount();
+          if(eager[i].lean.hasOffset())
+            eager[i].lean.apply(tr, nb, Tempest::Vec3(obj.at(3, 0), obj.at(3, 1), obj.at(3, 2)));
+          if(eager[i].ik.isValid())
+            eager[i].ik.apply(tr, nb, obj.at(3, 1), Tempest::Vec3(), nullptr);
+          if(!eager[i].gaze.isIdle())
+            eager[i].gaze.apply(tr, nb);
+          if(eager[i].flinch.isActive())
+            eager[i].flinch.apply(tr, nb);
+          if(eager[i].reach.needsApply())
+            eager[i].reach.apply(tr, nb);
+          acc += eager[i].pose.revision();
+          }
+        const auto t1 = Clock::now();
+        sink = acc;
+        beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      auto runAfter = [&]() {
+        const auto t0 = Clock::now();
+        uint64_t acc = 0;
+        for(size_t i = 0; i < N; ++i) {
+          lazy[i].setObjectMatrix(obj, true);
+          acc += lazy[i].revision();
+          }
+        const auto t1 = Clock::now();
+        sink = acc;
+        afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      if((r & 1u) == 0u) {
+        runBefore();
+        runAfter();
+        } else {
+        runAfter();
+        runBefore();
+        }
+      }
+    printStats("pose_dormant_mkSkeleton_512", N, Rounds, beforeUs, afterUs);
+  }
+  (void)sink;
+  const size_t eagerPoseBytes = sizeof(Eager5IkBaseline) - 2 * sizeof(void*);
+  std::printf("Pose lazy IK footprint: sizeof(Pose)=%zu B | eager_inline_5ik=%zu B | saved=%zu B\n",
+              sizeof(Pose), eagerPoseBytes, eagerPoseBytes - sizeof(Pose));
+  std::fflush(stdout);
+  }
+
 } // namespace
 
 int main() {
@@ -316,6 +948,8 @@ int main() {
   testCopyMoveSemantics();
   testLazyRagdollAndZeroLeak();
   testSaveLoadRoundTrip();
+  testLazyProceduralIkContract();
+  runLazyProceduralIkBenchmarks();
   std::printf("Pose contract: all checks passed\n");
   return 0;
   }

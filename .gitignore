@@ -35,6 +35,7 @@ data/
 /data/society/*
 !/data/society/config.json
 !/data/society/protected.json
+!/data/society/social_config.json
 !/data/content/
 /data/content/*
 !/data/content/registry.jsonl

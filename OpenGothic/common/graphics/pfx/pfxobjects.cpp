@@ -44,7 +44,7 @@ void PfxObjects::setWind(const Vec3& w) {
   wind = w;
   }
 
-void PfxObjects::setShelter(std::function<float(const Vec3&,const Vec3&)> open) {
+void PfxObjects::setShelter(Shelter open) {
   shelter = std::move(open);
   }
 

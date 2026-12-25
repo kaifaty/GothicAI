@@ -1,0 +1,412 @@
+#pragma once
+
+// S6-a social simulation structures and interfaces (reports/society/2026-12-15-social-policy-architecture/README.md).
+// Included by society.h; zero engine dependencies (stdlib + fixed-layout value types only).
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Society {
+
+using Time    = int64_t;
+using SimTime = int32_t;
+using Seq     = uint32_t;
+
+constexpr uint32_t PlayerId       = 0xFFFFFFFDu; // distinct from NoNpc (0xFFFFFFFF) and AbsentNpc (0xFFFFFFFE)
+constexpr uint32_t NoTask         = 0xFFFFFFFFu;
+constexpr uint32_t NoPair        = 0xFFFFFFFFu;
+constexpr uint32_t NoDutyGroup    = 0xFFFFFFFFu;
+constexpr uint32_t NoBeliefBucket = 0xFFFFFFFFu;
+
+constexpr size_t OrdinaryRelCap  = 16;
+constexpr size_t HubRelCap       = 32;
+constexpr size_t BeliefCap       = 8;
+constexpr size_t TravelerBeliefs = 4;
+constexpr size_t MaxGroupChat    = 4;
+
+// Economic / social role inferred from guild, anchor states and config.
+enum class SocialRole : uint8_t {
+  Citizen   = 0,
+  Producer  = 1, // farmer, smith, sawyer, alchemist, cook -> produces goods/food
+  Salaried  = 2, // guard, paladin, mage, novice, mercenary -> DutyGroup wage
+  Merchant  = 3, // buys goods, sells food (hub: 32 relation slots)
+  Innkeeper = 4, // tavern hub: sells meals/drinks & food (hub: 32 relation slots)
+  Outlaw    = 5, // bandit / pirate / convict -> off-city income
+  };
+
+enum RelationRole : uint8_t {
+  RelNone         = 0,
+  RelPinned       = 1u << 0, // never evicted
+  RelHousehold    = 1u << 1,
+  RelGuildPeer    = 1u << 2,
+  RelBoss         = 1u << 3,
+  RelSubordinate  = 1u << 4,
+  RelShiftPartner = 1u << 5,
+  RelActiveDebt   = 1u << 6,
+  };
+
+// Compact 12-byte relation slot (sparse pooled per resident; PlayerId uses the same table).
+struct RelationSlot {
+  uint32_t otherId  = 0xFFFFFFFFu; // global residentId or PlayerId
+  uint8_t  fam      = 0;           // familiarity 0..255
+  int8_t   aff      = 0;           // affinity -127..+127
+  uint8_t  trust    = 128;         // trust 0..255
+  uint8_t  roleBits = 0;           // RelationRole bitmask
+  int16_t  debt     = 0;           // + other owes me, - I owe other
+  uint16_t lastDay  = 0;           // last contact game day (for lazy decay)
+  };
+static_assert(sizeof(RelationSlot)==12,"RelationSlot must stay 12 bytes");
+
+enum class BeliefKind : uint8_t {
+  None          = 0,
+  Theft         = 1, // 14-day TTL
+  Assault       = 2, // 14-day TTL
+  Murder        = 3, // 14-day TTL
+  DebtBroken    = 4, // 3-day TTL
+  Helped        = 5, // 3-day TTL
+  Argue         = 6, // 3-day TTL
+  ThreatAtPlace = 7, // 3-day TTL
+  Fame          = 8, // 3-day TTL
+  Patch         = 9, // 3-day TTL
+  };
+
+enum class BeliefSource : uint8_t {
+  Saw        = 0,
+  Heard      = 1,
+  Inferred   = 2,
+  PlayerTold = 3,
+  };
+
+enum BeliefFlag : uint8_t {
+  BeliefToldMask   = 0x03u, // 2 bits: toldCount 0..3
+  BeliefSilenced   = 1u << 2,
+  BeliefIsLie      = 1u << 3, // truth flag hidden from SocPolicy
+  BeliefTaskPinned = 1u << 4, // pinned by an active DeliverNews task (never evicted)
+  };
+
+// Compact 16-byte belief slot (up to 8 per resident in lazy buckets).
+struct BeliefSlot {
+  uint32_t subject  = 0xFFFFFFFFu; // residentId or PlayerId
+  uint32_t object   = 0xFFFFFFFFu; // second participant or waypointId
+  uint32_t timeMin  = 0;           // game minutes since day 0 00:00
+  uint8_t  kind     = 0;           // BeliefKind
+  uint8_t  source   = 0;           // BeliefSource
+  uint8_t  strength = 0;           // 0..255 (decays across hops)
+  uint8_t  flags    = 0;           // BeliefFlag
+  };
+static_assert(sizeof(BeliefSlot)==16,"BeliefSlot must stay 16 bytes");
+
+inline uint8_t beliefToldCount(const BeliefSlot& b) noexcept { return uint8_t(b.flags & BeliefToldMask); }
+inline bool    beliefIsMajor(BeliefKind k) noexcept {
+  return k==BeliefKind::Theft || k==BeliefKind::Assault || k==BeliefKind::Murder;
+  }
+
+enum class TaskKind : uint8_t {
+  DeliverNews = 0,
+  FetchFood   = 1,
+  CoverShift  = 2,
+  SettleDebt  = 3,
+  Directive   = 4, // player / LLM / director patch task
+  };
+
+enum class TaskStatus : uint8_t {
+  Open      = 0,
+  Active    = 1,
+  Done      = 2,
+  Failed    = 3,
+  Cancelled = 4,
+  };
+
+// Global active task pool record (exact 32 bytes).
+struct Task {
+  uint32_t id        = NoTask;
+  uint32_t parentId  = NoTask;      // chain link: Hero -> Diego -> Lester
+  uint32_t giver     = 0xFFFFFFFFu; // residentId or PlayerId
+  uint32_t executor  = 0xFFFFFFFFu; // residentId or NoNpc
+  uint32_t targetNpc = 0xFFFFFFFFu; // residentId, PlayerId, or NoNpc
+  uint32_t targetObj = 0xFFFFFFFFu; // waypoint or belief index
+  SimTime  deadline  = 0;           // game seconds
+  uint16_t reward    = 0;           // gold reward
+  uint8_t  kind      = 0;           // TaskKind
+  uint8_t  status    = 0;           // TaskStatus
+  };
+static_assert(sizeof(Task)==32,"Task must stay 32 bytes");
+
+enum class DutyRole : uint8_t {
+  Guard     = 0,
+  Mage      = 1,
+  Mercenary = 2,
+  Merchant  = 3,
+  Innkeeper = 4,
+  Craftsman = 5,
+  Laborer   = 6,
+  Custom    = 7,
+  };
+
+// Universal profession shift/duty group (reusable across guards, mages, mercenaries, merchants, other worlds).
+struct DutyGroup {
+  uint8_t  roleKind       = uint8_t(DutyRole::Guard);
+  uint8_t  minActive      = 1;
+  uint8_t  shiftHours     = 8;
+  uint8_t  handoffBeliefs = 1;
+  uint16_t payPerShift    = 25;
+  uint8_t  postCount      = 0;
+  uint8_t  memberCount    = 0;
+  uint32_t workPoints[4]  = {0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu};
+  uint32_t members[8]     = {0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,
+                             0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu};
+  };
+
+// Finite social action types carried by Option when Option::type == OptionType::Social.
+enum class SocialAction : uint8_t {
+  None             = 0,
+  Chat             = 1,  // bilateral paired conversation
+  JoinChat         = 2,  // join existing tavern/campfire group (up to 4)
+  Gossip           = 3,  // pass a fresh BeliefSlot to targetNpc
+  TradeBuyMeal     = 4,  // buy meal/drink at open innkeeper/merchant
+  TradeBuyFood     = 5,  // buy food_stock from open merchant
+  TradeSellGoods   = 6,  // sell goods_stock to open merchant
+  HelpShareFood    = 7,  // share food_stock with hungry acquaintance
+  HelpGiveCoin     = 8,  // lend/give gold to broke acquaintance
+  TaskWork         = 9,  // execute active Task
+  TaskDelegate     = 10, // delegate active Task to trusted acquaintance
+  ConflictArgue    = 11, // verbal argument (mood/aff drop)
+  ConflictAccuse   = 12, // accuse suspected/known culprit
+  ConflictAmends   = 13, // repay debt / reconcile
+  SafetyShelter    = 14, // retreat home / safe indoor point
+  SafetyAlertGuard = 15, // report Theft/Assault/Threat belief to guard
+  SafetyIntervene  = 16, // brave/guard response to nearby threat
+  ShiftHandoff     = 17, // relieve DutyGroup partner + transfer shift beliefs
+  Steal            = 18, // personality-gated theft (honesty <= 2)
+  RespondAccept    = 19, // 2-option Respond menu: accept incoming proposal
+  RespondDecline   = 20, // 2-option Respond menu: decline incoming proposal
+  };
+
+enum class PairedPhase : uint8_t {
+  None            = 0,
+  Approaching     = 1,
+  WaitingResponse = 2,
+  Active          = 3,
+  };
+
+// Active bilateral or group (up to 4) social session.
+struct PairedSession {
+  uint32_t     id             = NoPair;
+  SocialAction action         = SocialAction::None;
+  PairedPhase  phase          = PairedPhase::None;
+  uint8_t      count          = 0;
+  uint32_t     initiator      = 0xFFFFFFFFu;
+  uint32_t     participants[MaxGroupChat] = {0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu};
+  uint32_t     point          = 0xFFFFFFFFu;
+  SimTime      begin          = -1;
+  SimTime      deadline       = 0;
+  uint32_t     taskId         = NoTask;
+  uint8_t      payloadSlot    = 0;
+  int16_t      goldAmount     = 0;
+  int8_t       foodAmount     = 0;
+  };
+
+// Incoming bilateral proposal waiting for target's 2-option [Accept, Decline] SocPolicy response.
+struct SocialProposal {
+  uint32_t     pairId      = NoPair;
+  uint32_t     fromNpc     = 0xFFFFFFFFu;
+  SocialAction action      = SocialAction::None;
+  uint32_t     point       = 0xFFFFFFFFu;
+  uint32_t     taskId      = NoTask;
+  SimTime      expiresAt   = 0;
+  uint8_t      payloadSlot = 0;
+  int16_t      goldAmount  = 0;
+  int8_t       foodAmount  = 0;
+  };
+
+// Validated external patch interface (Player / Gemma / Sol / Director -> society-core).
+enum class PatchKind : uint8_t {
+  CreateTask       = 0,
+  TransferResource = 1,
+  AdjustRelation   = 2,
+  InjectBelief     = 3,
+  OverrideActivity = 4,
+  };
+
+enum class PatchRejectReason : uint8_t {
+  Ok                   = 0,
+  Disabled             = 1,
+  StaleSeq             = 2,
+  InvalidNpc           = 3,
+  InsufficientResource = 4,
+  Forbidden            = 5,
+  InvalidArgs          = 6,
+  };
+
+struct Patch {
+  PatchKind  kind        = PatchKind::CreateTask;
+  uint64_t   expectedSeq = 0;           // 0 = skip revision check; otherwise must match socialRevision(sim)
+  uint32_t   npc         = 0xFFFFFFFFu; // primary actor (executor / giver / receiver)
+  uint32_t   otherNpc    = 0xFFFFFFFFu; // secondary actor or PlayerId
+  uint32_t   point       = 0xFFFFFFFFu; // waypoint or target object
+  uint32_t   parentTask  = NoTask;      // for CreateTask chaining
+  int32_t    goldDelta   = 0;
+  int32_t    foodDelta   = 0;
+  int16_t    dAff        = 0;
+  int16_t    dTrust      = 0;
+  int16_t    dDebt       = 0;
+  uint16_t   minutes     = 30;
+  uint16_t   state       = 0xFFFFu;
+  uint8_t    subKind     = 0;           // TaskKind or BeliefKind
+  uint8_t    source      = 0;           // BeliefSource
+  uint8_t    strength    = 200;
+  uint8_t    flags       = 0;           // BeliefFlag (e.g. BeliefIsLie)
+  };
+
+struct PatchResult {
+  PatchRejectReason status    = PatchRejectReason::Ok;
+  uint32_t          createdId = NoTask; // created Task id for CreateTask
+  };
+
+enum DutyFlag : uint8_t {
+  DutyNone       = 0,
+  DutyOnShift    = 1u << 0,
+  DutyIsHub      = 1u << 1,
+  DutyWorking    = 1u << 2,
+  DutyPaidMeal   = 1u << 3, // already charged for this segment on arrival
+  DutyHandoffDue = 1u << 4,
+  };
+
+// Configuration block parsed from optional `"social"` JSON section in config.json.
+struct SocialConfig {
+  std::unordered_map<uint32_t,SocialRole> guildRoles;
+  std::unordered_map<uint32_t,DutyRole> dutyRoles;
+  std::vector<std::string> merchantIds, innkeeperIds, productionStates, foodStates;
+  std::string talkState, mealState;
+  bool    enabled          = false;
+  bool    equalSimulation  = true;    // simulate ALL human NPCs equally (no static plot ban)
+  bool    pairedSocialOnly = true;    // mask empty-point standalone smalltalk in favor of paired Chat
+  int32_t startGold        = 30;
+  uint8_t startFood        = 2;
+  int32_t baseMealPrice    = 6;
+  int32_t baseFoodPrice    = 8;
+  int32_t baseGoodsPrice   = 16;
+  int32_t defaultShiftPay  = 25;
+  int32_t outlawDailyPay   = 18;
+  uint8_t shiftHours       = 8;
+  int64_t chatRangeSec     = 15 * 60; // max walk for casual chat
+  int64_t gossipRangeSec   = 30 * 60; // max walk for acquaintance gossip/help/conflict
+  int64_t taskRangeSec     = 60 * 60; // max walk for tasks
+  int64_t pairCooldownSec  = 90 * 60; // per-pair cooldown after chat/decline
+  int64_t stealCooldownSec = 36 * 3600;
+  int32_t gossipTtlDays    = 3;
+  int32_t majorTtlDays     = 14;
+  int8_t  merchantRefuseAff = -50;    // hard mask: merchants refuse customers with aff <= -50
+  int32_t merchantTargetFood = 24;    // soft restock target per merchant/innkeeper
+  };
+
+// Runtime summary counters for fast 7d/30d reporting and contracts.
+struct SocialStats {
+  uint64_t pairedChats      = 0;
+  uint64_t groupJoins       = 0;
+  uint64_t proposalsAccepted = 0;
+  uint64_t proposalsDeclined = 0;
+  uint64_t gossipsPassed    = 0;
+  uint64_t tradesMeal       = 0;
+  uint64_t tradesFood       = 0;
+  uint64_t tradesGoods      = 0;
+  uint64_t helpsGiven       = 0;
+  uint64_t tasksCreated     = 0;
+  uint64_t tasksCompleted   = 0;
+  uint64_t tasksFailed      = 0;
+  uint64_t tasksDelegated   = 0;
+  uint64_t conflicts        = 0;
+  uint64_t amends           = 0;
+  uint64_t alerts           = 0;
+  uint64_t shiftHandoffs    = 0;
+  uint64_t shiftsPaid       = 0;
+  uint64_t stealsAttempted  = 0;
+  uint64_t stealsCaught     = 0;
+  uint64_t patchesApplied   = 0;
+  uint64_t patchesRejected  = 0;
+  };
+
+struct BeliefBucket {
+  std::array<BeliefSlot,BeliefCap> slots{};
+  uint8_t                          count = 0;
+  };
+
+// Compact social state stored inside Society::State (empty / 0 bytes when social.enabled == false).
+struct SocialState {
+  // --- Hot SoA arrays (19 bytes/resident -> total hot State ~172 B <= 200 B) ---
+  std::vector<int32_t>                gold;        // 4 B
+  std::vector<uint8_t>                foodStock;   // 1 B
+  std::vector<uint8_t>                goodsStock;  // 1 B
+  std::vector<int16_t>                mood;        // 2 B (-10000..+10000)
+  std::vector<uint16_t>               safety;      // 2 B (0..10000, 10000 = safe)
+  std::vector<std::array<uint8_t,3>>  lastActions; // 3 B
+  std::vector<uint8_t>                dutyFlags;   // 1 B (DutyFlag)
+  std::vector<uint32_t>               activeTask;  // 4 B (NoTask or index in tasks)
+  std::vector<uint8_t>                socialRole;  // 1 B (SocialRole)
+
+  // --- Scheduling & duty bookkeeping (cold, touched only on social/shift events) ---
+  std::vector<Seq>                    socialSeq;   // Pending::Social guard per NPC
+  std::vector<uint32_t>               pairOf;      // active PairedSession index or NoPair
+  std::vector<uint32_t>               dutyGroupOf; // DutyGroup index or NoDutyGroup
+  std::vector<uint8_t>                dutyPhase;   // staggered shift phase 0..2
+  std::vector<uint32_t>               dutyWorkSec; // seconds worked in current shift
+  std::vector<SimTime>                dutyLastTick;// last timestamp accounted into dutyWorkSec
+  std::vector<SimTime>                workLastTick;// last timestamp accounted for goods production
+
+  // --- Sparse / pooled social memory ---
+  std::vector<uint32_t>               relOffset;   // start offset in relPool per NPC
+  std::vector<uint8_t>                relCount;    // live relations count
+  std::vector<uint8_t>                relCap;      // 16 ordinary / 32 hub
+  std::vector<RelationSlot>           relPool;     // contiguous flat relation storage
+  std::vector<uint32_t>               beliefBucket;// index in beliefBuckets or NoBeliefBucket
+  std::vector<BeliefBucket>           beliefBuckets;
+  std::vector<Task>                   tasks;
+  std::vector<uint32_t>               unpaidTasks; // completed tasks awaiting a returning resident
+  std::vector<PairedSession>          pairs;
+  std::vector<uint32_t>               freePairs;
+  std::unordered_map<uint32_t,SocialProposal> proposals;     // targetNpc -> incoming proposal
+  std::unordered_map<uint32_t,uint64_t>       pendingTarget; // npc -> (resId<<32)|targetSlot (or (taskId<<32)|taskId for TaskWork)
+  std::unordered_map<uint32_t,uint64_t>       guestOriginTask; // guestSlot -> (srcTaskId<<32)|localTaskId
+  std::unordered_map<uint64_t,SimTime>        pairCooldowns; // (min<<32)|max -> expiry
+  std::unordered_map<uint32_t,SimTime>        stealCooldown; // npc -> expiry
+  std::unordered_map<uint32_t,int32_t>        merchantFood;  // merchant npc -> stock
+  std::vector<DutyGroup>              dutyGroups;
+  int64_t                             treasuryGold = 10000;
+  SimTime                             nextDailyAt  = 0;
+  SocialStats                         stats;
+
+  // --- Spatial occupancy index by graph point (rebuilt on restore; O(1) insert/remove & NearbyPeople) ---
+  std::vector<std::vector<uint32_t>>  atPoint;
+  std::vector<uint32_t>               atPointPos; // resident -> index inside atPoint[g], or NoNpc
+
+  bool empty() const noexcept { return gold.empty(); }
+  void clear() { *this = SocialState{}; }
+  };
+
+struct Sim;
+struct World;
+struct Event;
+
+// Public S6-a query and mutation API.
+uint64_t                      socialRevision(const Sim& sim) noexcept;
+void                          patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> results);
+const RelationSlot*           findRelation(const Sim& sim, uint32_t npc, uint32_t otherId);
+int8_t                        relationAffinity(const Sim& sim, uint32_t npc, uint32_t otherId);
+uint8_t                       relationTrust(const Sim& sim, uint32_t npc, uint32_t otherId);
+void                          upsertRelation(Sim& sim, uint32_t npc, uint32_t otherId,
+                                             int dFam, int dAff, int dTrust, int dDebt, uint8_t addRoleBits = 0);
+bool                          addBelief(Sim& sim, uint32_t npc, const BeliefSlot& belief);
+std::span<const BeliefSlot>   beliefsOf(const Sim& sim, uint32_t npc);
+int32_t                       mealPrice(const Sim& sim, uint32_t merchantNpc);
+int32_t                       foodPrice(const Sim& sim, uint32_t merchantNpc);
+int32_t                       goodsPrice(const Sim& sim, uint32_t merchantNpc);
+bool                          isOnDutyShift(const Sim& sim, uint32_t npc, Time t);
+uint32_t                      dutyPartner(const Sim& sim, uint32_t npc);
+std::string                   formatTraceLine(const World& world, const Event& ev);
+
+} // namespace Society

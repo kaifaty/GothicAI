@@ -1,0 +1,2511 @@
+// S6-a social simulation engine (reports/society/2026-12-15-social-policy-architecture/README.md).
+// Implements compact social memory, 3-resource economy, universal DutyGroup shifts, paired interaction protocol,
+// K=32 menu quotas, validated Patch API, Traveler v2 belief migration, Social Teacher and trace formatting.
+#include "core.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+namespace Society {
+namespace {
+
+constexpr int32_t MoodMin = -10000;
+constexpr int32_t MoodMax =  10000;
+constexpr uint16_t SafetyMax = 10000;
+
+inline uint64_t pairKey(uint32_t a, uint32_t b) noexcept {
+  return a<b ? ((uint64_t(a)<<32) | b) : ((uint64_t(b)<<32) | a);
+  }
+
+inline uint16_t currentDay(const Sim& sim) noexcept {
+  return sim.s.now<=0 ? uint16_t(0) : uint16_t(sim.s.now/DaySeconds);
+  }
+
+inline uint32_t currentMinute(const Sim& sim) noexcept {
+  return sim.s.now<=0 ? 0u : uint32_t(sim.s.now/60);
+  }
+
+using detail::residentIdOf;
+
+inline uint32_t slotOfResidentId(const Sim& sim, uint32_t resId) noexcept {
+  if(resId==NoNpc || resId==PlayerId)
+    return NoNpc;
+  const uint32_t base = uint32_t(sim.world->npcs.size());
+  const uint32_t local = resId-sim.config.residentOffset;
+  if(local<base)
+    return (sim.s.flags[local] & Absent)!=0 ? NoNpc : local;
+  for(size_t i=0; i<sim.s.guests.size(); ++i)
+    if((sim.s.guests[i].flags & Guest::Active)!=0 && sim.s.guests[i].residentId==resId)
+      return base+uint32_t(i);
+  return NoNpc;
+  }
+
+inline bool isHumanActive(const Sim& sim, uint32_t npc) noexcept {
+  if(npc>=sim.s.place.size() || (sim.s.flags[npc] & (Dead | Absent))!=0)
+    return false;
+  if(npc<sim.world->npcs.size())
+    return sim.world->npcs.person[npc]!=0 && sim.world->npcNeeds[npc]!=0;
+  return isGuestActive(sim,npc);
+  }
+
+inline bool canRespondSocial(const Sim& sim, uint32_t npc) noexcept {
+  if(!isHumanActive(sim,npc))
+    return false;
+  if(npc<sim.world->npcs.size())
+    return decides(*sim.world,npc);
+  return (sim.s.guests[npc-sim.world->npcs.size()].flags & Guest::Decider)!=0;
+  }
+
+constexpr Time ShiftEpochSec = 6*3600;
+inline Time nextShiftBoundary(Time now, Time span) noexcept {
+  const Time shifted = now-ShiftEpochSec;
+  const Time q = shifted>=0 ? (shifted/span) : -(((-shifted)+span-1)/span);
+  return ShiftEpochSec+(q+1)*span;
+  }
+inline bool isShiftBoundary(Time now, Time span) noexcept {
+  return (now-ShiftEpochSec)%span==0;
+  }
+
+void finishSocialSlot(Sim& sim, uint32_t p) {
+  auto& s = sim.s;
+  const uint8_t held = s.deferred[p];
+  s.actSeq[p]   = 0;
+  s.deferred[p] = 0;
+  freeChosenActivity(s,p);
+  s.mode[p] = uint8_t(Mode::Finished);
+  detail::askSocial(sim,p,uint8_t(CauseFinished | held));
+  }
+
+inline bool isAsleep(const Sim& sim, uint32_t npc) noexcept {
+  const auto st = sim.s.state[npc];
+  if(st==NoState)
+    return false;
+  const auto row = sim.world->stateRow[st];
+  return row!=NoState && sim.world->config.states.asleep[row]!=0;
+  }
+
+inline void clampMood(int16_t& m, int delta) noexcept {
+  m = int16_t(std::clamp(int(m)+delta,MoodMin,MoodMax));
+  }
+
+inline void clampSafety(uint16_t& sf, int delta) noexcept {
+  sf = uint16_t(std::clamp(int(sf)+delta,0,int(SafetyMax)));
+  }
+
+inline void recordLastAction(SocialState& ss, uint32_t npc, SocialAction a) noexcept {
+  auto& la = ss.lastActions[npc];
+  la[2] = la[1];
+  la[1] = la[0];
+  la[0] = uint8_t(a);
+  }
+
+void pushSocial(Sim& sim, Time t, uint32_t npc) {
+  auto& ss = sim.s.social;
+  if(npc>=ss.socialSeq.size())
+    return;
+  ss.socialSeq[npc] = detail::push(sim.s,t,npc,Pending::Social)+1;
+  }
+
+DutyRole dutyRoleOf(const World& w, uint32_t npc, SocialRole sr) {
+  if(sr==SocialRole::Innkeeper) return DutyRole::Innkeeper;
+  if(sr==SocialRole::Merchant)  return DutyRole::Merchant;
+  const auto& roles = w.config.social.dutyRoles;
+  if(auto it=roles.find(w.npcs.guild[npc]); it!=roles.end()) return it->second;
+  return sr==SocialRole::Producer ? DutyRole::Craftsman : DutyRole::Custom;
+  }
+
+bool isDutyCandidate(const World& w, uint32_t npc, uint32_t& outPostPoint) {
+  outPostPoint = NoPoint;
+  for(uint32_t k=w.npcs.routineBegin[npc]; k<w.npcs.routineBegin[npc+1]; ++k) {
+    const auto st = w.routines.state[k];
+    if(st<w.statePost.size() && w.statePost[st] && w.routines.point[k]!=NoPoint) {
+      outPostPoint = w.routines.point[k];
+      return true;
+      }
+    }
+  return false;
+  }
+
+double distCm3(const std::array<float,3>& a, const std::array<float,3>& b) noexcept {
+  const double dx = double(a[0])-b[0], dy = double(a[1])-b[1], dz = double(a[2])-b[2];
+  return std::sqrt(dx*dx+dy*dy+dz*dz);
+  }
+
+void applyLazyDecay(RelationSlot& r, uint16_t today) noexcept {
+  if((r.roleBits & RelPinned)!=0 || today<=r.lastDay+7)
+    return;
+  const int extra = int(today-r.lastDay)-7;
+  const int step  = std::min(std::abs(int(r.aff)),extra*2);
+  if(r.aff>0)      r.aff = int8_t(r.aff-step);
+  else if(r.aff<0) r.aff = int8_t(r.aff+step);
+  r.lastDay = today;
+  }
+
+RelationSlot* findRelationMut(Sim& sim, uint32_t npc, uint32_t otherId) {
+  auto& ss = sim.s.social;
+  if(npc>=ss.relOffset.size())
+    return nullptr;
+  const uint32_t off = ss.relOffset[npc];
+  const uint8_t  cnt = ss.relCount[npc];
+  const uint16_t today = currentDay(sim);
+  for(uint8_t i=0; i<cnt; ++i) {
+    auto& slot = ss.relPool[off+i];
+    if(slot.otherId==otherId) {
+      applyLazyDecay(slot,today);
+      return &slot;
+      }
+    }
+  return nullptr;
+  }
+
+bool beliefExpired(const Sim& sim, const BeliefSlot& b) noexcept {
+  const uint32_t nowMin = currentMinute(sim);
+  const auto& cfg = sim.world->config.social;
+  const uint32_t ttlMin = uint32_t(beliefIsMajor(BeliefKind(b.kind)) ? cfg.majorTtlDays : cfg.gossipTtlDays)*24u*60u;
+  return nowMin>b.timeMin && (nowMin-b.timeMin)>ttlMin;
+  }
+
+inline ChosenActivity* pendingBeliefAct(Sim& sim, uint32_t npc) noexcept {
+  if(npc>=sim.s.mode.size() || sim.s.mode[npc]!=uint8_t(Mode::Chosen)) return nullptr;
+  const auto slot = sim.s.actSlot[npc];
+  if(slot>=sim.s.chosenActs.size()) return nullptr;
+  auto& act = sim.s.chosenActs[slot];
+  if(OptionType(act.type)==OptionType::Social && act.begin==NoSimTime &&
+     (act.kind==uint16_t(SocialAction::Gossip) || act.kind==uint16_t(SocialAction::SafetyAlertGuard)))
+    return &act;
+  return nullptr;
+  }
+
+void purgeExpiredBeliefs(Sim& sim, uint32_t npc) {
+  auto& ss = sim.s.social;
+  if(npc>=ss.beliefBucket.size() || ss.beliefBucket[npc]==NoBeliefBucket)
+    return;
+  auto& bucket = ss.beliefBuckets[ss.beliefBucket[npc]];
+  auto* pend = pendingBeliefAct(sim,npc);
+  uint8_t w = 0;
+  for(uint8_t i=0; i<bucket.count; ++i) {
+    const bool keepPend = pend && pend->finish==i;
+    if((bucket.slots[i].flags & BeliefTaskPinned)!=0 || keepPend || !beliefExpired(sim,bucket.slots[i])) {
+      if(w!=i) {
+        bucket.slots[w] = bucket.slots[i];
+        if(keepPend) pend->finish = w;
+        if((bucket.slots[w].flags & BeliefTaskPinned)!=0) {
+          const uint32_t npcRes = residentIdOf(sim,npc);
+          for(auto& t:ss.tasks)
+            if(t.executor==npcRes && t.status==uint8_t(TaskStatus::Active) &&
+               t.kind==uint8_t(TaskKind::DeliverNews) && t.targetObj==i)
+              t.targetObj = w;
+          }
+        }
+      ++w;
+      }
+    }
+  bucket.count = w;
+  }
+
+bool onCooldown(const Sim& sim, uint32_t a, uint32_t b) noexcept {
+  const uint32_t ra = a<sim.s.place.size() ? residentIdOf(sim,a) : a;
+  const uint32_t rb = b<sim.s.place.size() ? residentIdOf(sim,b) : b;
+  const auto& cd = sim.s.social.pairCooldowns;
+  auto it = cd.find(pairKey(ra,rb));
+  return it!=cd.end() && sim.s.now<it->second;
+  }
+
+void setCooldown(Sim& sim, uint32_t a, uint32_t b, Time dur) {
+  const uint32_t ra = a<sim.s.place.size() ? residentIdOf(sim,a) : a;
+  const uint32_t rb = b<sim.s.place.size() ? residentIdOf(sim,b) : b;
+  sim.s.social.pairCooldowns[pairKey(ra,rb)] = detail::toSimTime(sim.s.now+dur);
+  }
+
+uint16_t stateOrDefault(const World& w, std::string_view name, uint16_t fallback) {
+  for(size_t i=0; i<w.stateNames.size(); ++i)
+    if(w.stateNames[i]==name)
+      return uint16_t(i);
+  return fallback;
+  }
+
+Time walkTimeBetween(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
+  if(from==to || from==NoPoint || to==NoPoint)
+    return 0;
+  if(detail::near(*sim.world,from,to))
+    return 0;
+  const int64_t cm = sim.pathLength(from,to);
+  if(cm<0)
+    return -1;
+  return travelSeconds(cm,npcWalkSpeed(sim,npc),sim.world->clockRate);
+  }
+
+uint32_t predictedPoint(const Sim& sim, uint32_t other) noexcept {
+  if(detail::moving(sim.s,other) && sim.s.dest[other]!=NoPoint)
+    return sim.s.dest[other];
+  return sim.s.place[other];
+  }
+
+uint32_t allocPair(SocialState& ss) {
+  uint32_t id = NoPair;
+  if(!ss.freePairs.empty()) {
+    id = ss.freePairs.back();
+    ss.freePairs.pop_back();
+    } else {
+    id = uint32_t(ss.pairs.size());
+    ss.pairs.emplace_back();
+    }
+  ss.pairs[id] = PairedSession{};
+  ss.pairs[id].id = id;
+  return id;
+  }
+
+void releasePair(Sim& sim, uint32_t pairId) {
+  auto& ss = sim.s.social;
+  if(pairId==NoPair || pairId>=ss.pairs.size())
+    return;
+  auto& ps = ss.pairs[pairId];
+  if(ps.phase==PairedPhase::None)
+    return;
+  for(uint8_t i=0; i<ps.count; ++i) {
+    const uint32_t p = ps.participants[i];
+    if(p<ss.pairOf.size() && ss.pairOf[p]==pairId)
+      ss.pairOf[p] = NoPair;
+    auto it = ss.proposals.find(p);
+    if(it!=ss.proposals.end() && it->second.pairId==pairId)
+      ss.proposals.erase(it);
+    }
+  ps = PairedSession{};
+  ss.freePairs.push_back(pairId);
+  }
+
+void completeTask(Sim& sim, uint32_t taskId, bool success);
+
+uint32_t createTaskInternal(Sim& sim, TaskKind kind, uint32_t giver, uint32_t executor,
+                            uint32_t targetNpc, uint32_t targetObj, Time deadline,
+                            uint16_t reward, uint32_t parentId) {
+  auto& ss = sim.s.social;
+  if(executor<ss.activeTask.size() && ss.activeTask[executor]!=NoTask)
+    completeTask(sim,ss.activeTask[executor],false);
+  const uint32_t id = uint32_t(ss.tasks.size());
+  Task t;
+  t.id        = id;
+  t.parentId  = parentId;
+  t.giver     = giver;
+  t.executor  = executor<sim.s.place.size() ? residentIdOf(sim,executor) : executor;
+  t.targetNpc = targetNpc;
+  t.targetObj = targetObj;
+  t.deadline  = detail::toSimTime(deadline);
+  t.reward    = reward;
+  t.kind      = uint8_t(kind);
+  t.status    = uint8_t(TaskStatus::Active);
+  ss.tasks.push_back(t);
+  if(parentId!=NoTask && parentId<ss.tasks.size()) {
+    const uint32_t pe = slotOfResidentId(sim,ss.tasks[parentId].executor);
+    if(pe<ss.activeTask.size() && ss.activeTask[pe]==parentId)
+      ss.activeTask[pe] = NoTask;
+    }
+  if(executor<ss.activeTask.size()) {
+    ss.activeTask[executor] = id;
+    if(kind==TaskKind::DeliverNews && executor<ss.beliefBucket.size() && ss.beliefBucket[executor]!=NoBeliefBucket) {
+      auto& bk = ss.beliefBuckets[ss.beliefBucket[executor]];
+      if(targetObj<bk.count) bk.slots[targetObj].flags = uint8_t(bk.slots[targetObj].flags | BeliefTaskPinned);
+      }
+    pushSocial(sim,deadline,executor);
+    if(executor<sim.s.mode.size() && sim.s.mode[executor]==uint8_t(Mode::Chosen)) {
+      const auto* act = chosenActivity(sim.s,executor);
+      if(act && OptionType(act->type)==OptionType::Social && act->kind==uint16_t(SocialAction::TaskWork)) {
+        ss.pendingTarget.erase(executor);
+        finishSocialSlot(sim,executor);
+        }
+      }
+    }
+  ++ss.stats.tasksCreated;
+  detail::emit(sim,EventKind::TaskChanged,executor,uint8_t(TaskStatus::Active),id,uint32_t(kind),targetNpc);
+  return id;
+  }
+
+// Settlement follows resident identities, never reusable guest slots.
+bool payReward(Sim& sim, const Task& task) {
+  auto& gold = sim.s.social.gold;
+  const uint32_t to = slotOfResidentId(sim,task.executor);
+  if(to>=gold.size())
+    return false;
+  int32_t amount = task.reward;
+  if(task.giver!=PlayerId && task.giver!=NoNpc) {
+    const uint32_t from = slotOfResidentId(sim,task.giver);
+    if(from>=gold.size())
+      return false;
+    amount = std::min(amount,gold[from]);
+    gold[from] -= amount;
+    }
+  gold[to] += amount;
+  return true;
+  }
+
+void settleRewards(Sim& sim, uint32_t slot) {
+  auto& ss = sim.s.social;
+  const auto id = residentIdOf(sim,slot);
+  std::erase_if(ss.unpaidTasks,[&](uint32_t tid) {
+    const auto& t = ss.tasks[tid];
+    return (id==t.executor || id==t.giver) && payReward(sim,t);
+    });
+  }
+
+void completeTask(Sim& sim, uint32_t taskId, bool success) {
+  auto& ss = sim.s.social;
+  if(taskId==NoTask || taskId>=ss.tasks.size())
+    return;
+  auto& t = ss.tasks[taskId];
+  if(t.status!=uint8_t(TaskStatus::Active) && t.status!=uint8_t(TaskStatus::Open))
+    return;
+  t.status = uint8_t(success ? TaskStatus::Done : TaskStatus::Failed);
+  const uint32_t exec = slotOfResidentId(sim,t.executor);
+  if(exec<ss.activeTask.size() && ss.activeTask[exec]==taskId)
+    ss.activeTask[exec] = NoTask;
+  if(t.kind==uint8_t(TaskKind::DeliverNews) && exec<ss.beliefBucket.size() && ss.beliefBucket[exec]!=NoBeliefBucket) {
+    bool stillPinned = false;
+    if(exec<ss.activeTask.size() && ss.activeTask[exec]!=NoTask && ss.activeTask[exec]<ss.tasks.size()) {
+      const auto& cur = ss.tasks[ss.activeTask[exec]];
+      stillPinned = cur.status==uint8_t(TaskStatus::Active) &&
+                    cur.kind==uint8_t(TaskKind::DeliverNews) && cur.targetObj==t.targetObj;
+      }
+    if(!stillPinned) {
+      auto& bk = ss.beliefBuckets[ss.beliefBucket[exec]];
+      if(t.targetObj<bk.count)
+        bk.slots[t.targetObj].flags = uint8_t(bk.slots[t.targetObj].flags & ~BeliefTaskPinned);
+      }
+    }
+  const uint32_t giverSlot = slotOfResidentId(sim,t.giver);
+  if(success) {
+    ++ss.stats.tasksCompleted;
+    if(exec<ss.mood.size())
+      clampMood(ss.mood[exec],+600);
+    if(t.giver!=NoNpc && exec<sim.s.place.size()) {
+      upsertRelation(sim,exec,t.giver,12,+12,+14,0);
+      if(giverSlot<sim.s.place.size())
+        upsertRelation(sim,giverSlot,t.executor,12,+14,+16,0);
+      }
+    // Propagate completion up parent chain if giver also held a parent task.
+    if(t.parentId!=NoTask && t.parentId<ss.tasks.size() &&
+       ss.tasks[t.parentId].status==uint8_t(TaskStatus::Active))
+      completeTask(sim,t.parentId,true);
+    if(t.reward>0 && !payReward(sim,t))
+      ss.unpaidTasks.push_back(taskId);
+    } else {
+    ++ss.stats.tasksFailed;
+    if(exec<ss.mood.size())
+      clampMood(ss.mood[exec],-500);
+    if(giverSlot<sim.s.place.size()) {
+      upsertRelation(sim,giverSlot,t.executor,4,-14,-20,0);
+      BeliefSlot b;
+      b.subject  = t.executor;
+      b.object   = t.giver;
+      b.timeMin  = currentMinute(sim);
+      b.kind     = uint8_t(BeliefKind::DebtBroken);
+      b.source   = uint8_t(BeliefSource::Saw);
+      b.strength = 220;
+      addBelief(sim,giverSlot,b);
+      }
+    // If a delegated child task failed, resume parent task on its original executor (or fail if expired).
+    if(t.parentId!=NoTask && t.parentId<ss.tasks.size() &&
+       ss.tasks[t.parentId].status==uint8_t(TaskStatus::Active)) {
+      const auto& parent = ss.tasks[t.parentId];
+      const uint32_t pe = slotOfResidentId(sim,parent.executor);
+      if(pe<ss.activeTask.size() && ss.activeTask[pe]==NoTask && sim.s.now<parent.deadline) {
+        ss.activeTask[pe] = t.parentId;
+        pushSocial(sim,parent.deadline,pe);
+        } else {
+        completeTask(sim,t.parentId,false);
+        }
+      }
+    }
+  detail::emit(sim,EventKind::TaskChanged,exec<sim.s.place.size() ? exec : 0u,t.status,t.id,t.kind,t.targetNpc);
+  }
+
+bool passGossipBelief(Sim& sim, uint32_t fromNpc, uint32_t toNpc, uint8_t slotIdx) {
+  auto& ss = sim.s.social;
+  if(fromNpc>=ss.beliefBucket.size() || ss.beliefBucket[fromNpc]==NoBeliefBucket)
+    return false;
+  const uint32_t fromBucket = ss.beliefBucket[fromNpc];
+  if(slotIdx>=ss.beliefBuckets[fromBucket].count)
+    return false;
+  const BeliefSlot src = ss.beliefBuckets[fromBucket].slots[slotIdx];
+  const uint8_t told = beliefToldCount(src);
+  if(told>=3 || (src.flags & BeliefSilenced)!=0 || beliefExpired(sim,src))
+    return false;
+  const uint8_t trustToSpeaker = relationTrust(sim,toNpc,residentIdOf(sim,fromNpc));
+  const int newStrength = std::clamp(int(src.strength)*7/10 + (int(trustToSpeaker)-128)/6, 30, 240);
+  BeliefSlot copy = src;
+  copy.source   = uint8_t(BeliefSource::Heard);
+  copy.strength = uint8_t(newStrength);
+  copy.flags    = uint8_t(src.flags & ~(BeliefToldMask | BeliefTaskPinned)); // reset toldCount & task-local pin
+  if(!addBelief(sim,toNpc,copy))
+    return false;
+  // Re-index after addBelief: ss.beliefBuckets may have reallocated when allocating toNpc's bucket!
+  auto& orig = ss.beliefBuckets[fromBucket].slots[slotIdx];
+  orig.flags = uint8_t((orig.flags & ~BeliefToldMask) | ((told+1u) & BeliefToldMask));
+  ++ss.stats.gossipsPassed;
+  const auto bk = BeliefKind(copy.kind);
+  if(bk==BeliefKind::Theft || bk==BeliefKind::Assault || bk==BeliefKind::Murder || bk==BeliefKind::DebtBroken) {
+    if(copy.subject!=residentIdOf(sim,toNpc))
+      upsertRelation(sim,toNpc,copy.subject,4,-12,-16,0);
+    if(bk==BeliefKind::Assault || bk==BeliefKind::Murder || bk==BeliefKind::Theft)
+      clampSafety(ss.safety[toNpc],-1200);
+    } else if(bk==BeliefKind::ThreatAtPlace) {
+    clampSafety(ss.safety[toNpc],-1500);
+    } else if(bk==BeliefKind::Helped || bk==BeliefKind::Fame) {
+    if(copy.subject!=residentIdOf(sim,toNpc))
+      upsertRelation(sim,toNpc,copy.subject,4,+8,+8,0);
+    }
+  upsertRelation(sim,fromNpc,residentIdOf(sim,toNpc),6,+4,+3,0);
+  upsertRelation(sim,toNpc,residentIdOf(sim,fromNpc),6,+4,+3,0);
+  detail::emit(sim,EventKind::GossipPassed,fromNpc,copy.kind,toNpc,copy.subject,copy.strength);
+  return true;
+  }
+
+void payDutyShift(Sim& sim, uint32_t npc) {
+  auto& ss = sim.s.social;
+  const uint32_t dgIdx = ss.dutyGroupOf[npc];
+  if(dgIdx==NoDutyGroup || dgIdx>=ss.dutyGroups.size())
+    return;
+  const auto& dg = ss.dutyGroups[dgIdx];
+  const uint32_t shiftSec = uint32_t(dg.shiftHours)*3600u;
+  if(shiftSec==0 || ss.dutyWorkSec[npc]==0)
+    return;
+  const double frac = std::clamp(double(ss.dutyWorkSec[npc])/double(shiftSec),0.0,1.0);
+  const int32_t wage = int32_t(std::lround(double(dg.payPerShift)*frac));
+  ss.dutyWorkSec[npc] = 0;
+  if(wage>0) {
+    ss.gold[npc]     += wage;
+    ss.treasuryGold  -= wage;
+    ++ss.stats.shiftsPaid;
+    }
+  }
+
+void runDailyMaintenance(Sim& sim) {
+  auto& ss = sim.s.social;
+  const auto& cfg = sim.world->config.social;
+  // Soft restock merchants + gentle treasury sink on excess merchant gold.
+  for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
+    if(!isHumanActive(sim,i))
+      continue;
+    const auto role = SocialRole(ss.socialRole[i]);
+    if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
+      auto& stock = ss.merchantFood[i];
+      if(stock<cfg.merchantTargetFood)
+        stock = std::min(cfg.merchantTargetFood,stock+std::max(4,(cfg.merchantTargetFood-stock)/2));
+      if(ss.gold[i]>500) {
+        const int32_t tax = (ss.gold[i]-500)/5;
+        ss.gold[i]      -= tax;
+        ss.treasuryGold += tax;
+        }
+      } else if(role==SocialRole::Outlaw) {
+      // Off-city outlaw income (hunting/raiding/foraging) so outlaws participate without city treasury.
+      ss.gold[i] += cfg.outlawDailyPay;
+      if(ss.foodStock[i]<2)
+        ss.foodStock[i] = uint8_t(ss.foodStock[i]+1);
+      }
+    // Recover baseline safety gradually each day if calm.
+    clampSafety(ss.safety[i],+1500);
+    // Prune expired TTL beliefs.
+    purgeExpiredBeliefs(sim,i);
+    }
+  // Prune expired cooldowns.
+  for(auto it=ss.pairCooldowns.begin(); it!=ss.pairCooldowns.end(); )
+    it = it->second<=sim.s.now ? ss.pairCooldowns.erase(it) : std::next(it);
+  for(auto it=ss.stealCooldown.begin(); it!=ss.stealCooldown.end(); )
+    it = it->second<=sim.s.now ? ss.stealCooldown.erase(it) : std::next(it);
+  // Schedule next daily maintenance.
+  ss.nextDailyAt = detail::toSimTime(sim.s.now+DaySeconds);
+  pushSocial(sim,ss.nextDailyAt,0);
+  }
+
+void finishPairedSession(Sim& sim, uint32_t pairId) {
+  auto& ss = sim.s.social;
+  if(pairId==NoPair || pairId>=ss.pairs.size())
+    return;
+  const PairedSession ps = ss.pairs[pairId];
+  if(ps.phase!=PairedPhase::Active) {
+    releasePair(sim,pairId);
+    return;
+    }
+  for(uint8_t i=0; i<ps.count; ++i)
+    if(ps.participants[i]<ss.lastActions.size())
+      recordLastAction(ss,ps.participants[i],ps.action);
+  const size_t socialNeed = detail::findNeedIndex(*sim.world,"social");
+  const size_t foodNeed   = detail::findNeedIndex(*sim.world,"food");
+  const size_t leisureNeed = detail::findNeedIndex(*sim.world,"leisure");
+  const uint32_t a = ps.participants[0];
+  const uint32_t b = ps.count>1 ? ps.participants[1] : NoNpc;
+
+  if(ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) {
+    ++ss.stats.pairedChats;
+    for(uint8_t i=0; i<ps.count; ++i) {
+      const uint32_t p = ps.participants[i];
+      if(socialNeed<needCount(*sim.world))
+        detail::adjustNeedLevel(sim,p,socialNeed,+0.55);
+      if(leisureNeed<needCount(*sim.world))
+        detail::adjustNeedLevel(sim,p,leisureNeed,+0.12);
+      clampMood(ss.mood[p],+350);
+      for(uint8_t j=uint8_t(i+1); j<ps.count; ++j) {
+        const uint32_t q = ps.participants[j];
+        upsertRelation(sim,p,residentIdOf(sim,q),10,+6,+4,0);
+        upsertRelation(sim,q,residentIdOf(sim,p),10,+6,+4,0);
+        setCooldown(sim,p,q,sim.world->config.social.pairCooldownSec);
+        // Natural gossip exchange inside Chat if either participant holds a fresh belief!
+        if(p<ss.beliefBucket.size() && ss.beliefBucket[p]!=NoBeliefBucket)
+          passGossipBelief(sim,p,q,0);
+        if(q<ss.beliefBucket.size() && ss.beliefBucket[q]!=NoBeliefBucket)
+          passGossipBelief(sim,q,p,0);
+        }
+      // reason=1 once per session (participant 0) so journal paired_finished matches paired_started & stats.pairedChats;
+      // reason=3 for additional participants so per-NPC --trace still records completion for every member.
+      detail::emit(sim,EventKind::SocialPaired,p,i==0 ? 1 : 3,uint32_t(ps.action),i==0 ? b : a,ps.point);
+      }
+    } else if(ps.action==SocialAction::HelpShareFood && b!=NoNpc) {
+    if(ss.foodStock[a]>0 && ss.foodStock[b]<16) {
+      --ss.foodStock[a];
+      ss.foodStock[b] = uint8_t(std::min<int>(16,int(ss.foodStock[b])+1));
+      if(foodNeed<needCount(*sim.world))
+        detail::adjustNeedLevel(sim,b,foodNeed,+0.45);
+      upsertRelation(sim,a,residentIdOf(sim,b),10,+12,+10,+6);
+      upsertRelation(sim,b,residentIdOf(sim,a),10,+18,+16,-6);
+      clampMood(ss.mood[a],+400);
+      clampMood(ss.mood[b],+700);
+      ++ss.stats.helpsGiven;
+      BeliefSlot bl;
+      bl.subject  = residentIdOf(sim,a);
+      bl.object   = residentIdOf(sim,b);
+      bl.timeMin  = currentMinute(sim);
+      bl.kind     = uint8_t(BeliefKind::Helped);
+      bl.source   = uint8_t(BeliefSource::Saw);
+      bl.strength = 200;
+      addBelief(sim,b,bl);
+      detail::emit(sim,EventKind::HelpGiven,a,uint8_t(SocialAction::HelpShareFood),b,1,0);
+      }
+    setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
+    } else if(ps.action==SocialAction::HelpGiveCoin && b!=NoNpc) {
+    const int32_t amt = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
+    if(amt>0) {
+      ss.gold[a] -= amt;
+      ss.gold[b] += amt;
+      upsertRelation(sim,a,residentIdOf(sim,b),8,+10,+8,int(amt),RelActiveDebt);
+      upsertRelation(sim,b,residentIdOf(sim,a),8,+15,+12,-int(amt),RelActiveDebt);
+      clampMood(ss.mood[b],+600);
+      ++ss.stats.helpsGiven;
+      detail::emit(sim,EventKind::HelpGiven,a,uint8_t(SocialAction::HelpGiveCoin),b,uint32_t(amt),0);
+      }
+    setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
+    } else if(ps.action==SocialAction::ConflictAmends && b!=NoNpc) {
+    const int32_t pay = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
+    if(pay>0) {
+      ss.gold[a] -= pay;
+      ss.gold[b] += pay;
+      upsertRelation(sim,a,residentIdOf(sim,b),6,+10,+12,+int(pay));
+      upsertRelation(sim,b,residentIdOf(sim,a),6,+14,+16,-int(pay));
+      ++ss.stats.amends;
+      detail::emit(sim,EventKind::ConflictHappened,a,uint8_t(SocialAction::ConflictAmends),b,uint32_t(pay),0);
+      }
+    setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
+    } else if(ps.action==SocialAction::TaskDelegate && b!=NoNpc && ps.taskId!=NoTask && ps.taskId<ss.tasks.size()) {
+    const auto parent = ss.tasks[ps.taskId];
+    if(parent.status==uint8_t(TaskStatus::Active) && parent.deadline>sim.s.now &&
+       parent.kind!=uint8_t(TaskKind::SettleDebt)) {
+      uint32_t childObj = parent.targetObj;
+      bool canDelegate = true;
+      if(parent.kind==uint8_t(TaskKind::DeliverNews)) {
+        const auto srcB = beliefsOf(sim,a);
+        if(parent.targetObj<srcB.size()) {
+          const BeliefSlot wanted = srcB[parent.targetObj];
+          passGossipBelief(sim,a,b,uint8_t(parent.targetObj));
+          const auto dstB = beliefsOf(sim,b);
+          canDelegate = false;
+          for(size_t k=0; k<dstB.size(); ++k)
+            if(dstB[k].kind==wanted.kind && dstB[k].subject==wanted.subject && dstB[k].object==wanted.object) {
+              childObj = uint32_t(k);
+              canDelegate = true;
+              break;
+              }
+          } else {
+          canDelegate = false;
+          }
+        }
+      if(canDelegate) {
+        createTaskInternal(sim,TaskKind(parent.kind),residentIdOf(sim,a),b,parent.targetNpc,childObj,
+                           parent.deadline,uint16_t(parent.reward/2),parent.id);
+        ++ss.stats.tasksDelegated;
+        }
+      }
+    setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
+    } else if(ps.action==SocialAction::ShiftHandoff && b!=NoNpc) {
+    // Transfer up to 2 freshest shift beliefs between DutyGroup partners + pay outgoing wage!
+    uint8_t transferred = 0;
+    const uint32_t dgIdx = ss.dutyGroupOf[a];
+    if(dgIdx!=NoDutyGroup && dgIdx<ss.dutyGroups.size() && ss.dutyGroups[dgIdx].handoffBeliefs) {
+      if(a<ss.beliefBucket.size() && ss.beliefBucket[a]!=NoBeliefBucket) {
+        const uint8_t cnt = ss.beliefBuckets[ss.beliefBucket[a]].count;
+        for(uint8_t k=0; k<cnt && transferred<2; ++k) {
+          passGossipBelief(sim,a,b,k);
+          ++transferred;
+          }
+        }
+      }
+    const int32_t beforeGold = ss.gold[a];
+    payDutyShift(sim,a);
+    ss.dutyFlags[a] = uint8_t(ss.dutyFlags[a] & ~DutyHandoffDue);
+    const int32_t paid = std::max<int32_t>(0,ss.gold[a]-beforeGold);
+    upsertRelation(sim,a,residentIdOf(sim,b),6,+4,+5,0);
+    upsertRelation(sim,b,residentIdOf(sim,a),6,+4,+5,0);
+    ++ss.stats.shiftHandoffs;
+    setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
+    detail::emit(sim,EventKind::ShiftHandoff,a,transferred,b,dgIdx,paid);
+    }
+
+  releasePair(sim,pairId);
+  for(uint8_t i=0; i<ps.count; ++i) {
+    const uint32_t p = ps.participants[i];
+    if(p<sim.s.mode.size() && sim.s.mode[p]==uint8_t(Mode::Chosen)) {
+      const auto* act = chosenActivity(sim.s,p);
+      if(!act || OptionType(act->type)==OptionType::Social)
+        finishSocialSlot(sim,p);
+      }
+    }
+  }
+
+void startActivePaired(Sim& sim, uint32_t pairId) {
+  auto& ss = sim.s.social;
+  auto& ps = ss.pairs[pairId];
+  ps.phase = PairedPhase::Active;
+  ps.begin = detail::toSimTime(sim.s.now);
+  const Time dur = (ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) ? 20*60 : 2*60;
+  ps.deadline = detail::toSimTime(sim.s.now+dur);
+  const uint16_t talkState = stateOrDefault(*sim.world,sim.world->config.social.talkState,sim.s.state[ps.participants[0]]);
+  for(uint8_t i=0; i<ps.count; ++i) {
+    const uint32_t p = ps.participants[i];
+    detail::releaseForSocial(sim,p);
+    if(detail::moving(sim.s,p)) {
+      sim.s.dest[p]    = NoPoint;
+      sim.s.depart[p]  = 0;
+      sim.s.arrive[p]  = 0;
+      sim.s.bodySeq[p] = 0;
+      sim.s.flags[p]   = uint8_t(sim.s.flags[p] & ~Moving);
+      }
+    ss.pairOf[p] = pairId;
+    sim.s.mode[p] = uint8_t(Mode::Chosen);
+    auto& act = allocChosenActivity(sim.s,p);
+    act.type   = uint8_t(OptionType::Social);
+    act.kind   = NoKind;
+    act.point  = ps.point;
+    act.object = NoObject;
+    act.begin  = ps.begin;
+    act.end    = NeverSimTime;
+    act.minEnd = ps.deadline;
+    sim.s.actSeq[p] = 0;
+    detail::setState(sim,p,talkState,ActivityReason::Chosen,sim.s.place[p]);
+    }
+  if(ps.count>=2)
+    detail::emit(sim,EventKind::SocialPaired,ps.participants[0],0,uint32_t(ps.action),ps.participants[1],ps.point);
+  pushSocial(sim,ps.deadline,ps.participants[0]);
+  }
+
+bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target) {
+  const auto& ss = sim.s.social;
+  if(target>=ss.gold.size() || !isHumanActive(sim,target) || isAsleep(sim,target) || detail::moving(sim.s,target))
+    return false;
+  const auto role = SocialRole(ss.socialRole[target]);
+  if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
+    return false;
+  if(relationAffinity(sim,target,residentIdOf(sim,npc))<=sim.world->config.social.merchantRefuseAff)
+    return false;
+  return sim.s.place[target]==sim.s.place[npc] || detail::near(*sim.world,sim.s.place[target],sim.s.place[npc]);
+  }
+
+bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
+  auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const size_t foodNeed    = detail::findNeedIndex(w,"food");
+  const size_t leisureNeed = detail::findNeedIndex(w,"leisure");
+  const size_t socialNeed  = detail::findNeedIndex(w,"social");
+  const size_t safetyNeed  = detail::findNeedIndex(w,"safety");
+  const uint32_t target    = o.targetNpc;
+
+  const auto isNearNow = [&](uint32_t u) -> bool {
+    if(u>=ss.gold.size() || !isHumanActive(sim,u))
+      return false;
+    if(!detail::moving(sim.s,u))
+      return sim.s.place[u]==sim.s.place[npc] || detail::near(w,sim.s.place[u],sim.s.place[npc]);
+    return distCm3(location(sim,u).at,w.points.pos[sim.s.place[npc]])<=double(NearPointCm);
+    };
+
+  switch(o.socialAction) {
+    case SocialAction::TradeBuyMeal: {
+      if(!merchantAvailable(sim,npc,target))
+        return false;
+      const int32_t price = mealPrice(sim,target);
+      if(ss.gold[npc]<price || ss.merchantFood[target]<=0)
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      ss.gold[npc]    -= price;
+      ss.gold[target] += price;
+      --ss.merchantFood[target];
+      ss.dutyFlags[npc] |= DutyPaidMeal;
+      if(foodNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,foodNeed,+0.75);
+      if(leisureNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,leisureNeed,+0.25);
+      if(socialNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,socialNeed,+0.15);
+      clampMood(ss.mood[npc],+450);
+      upsertRelation(sim,npc,residentIdOf(sim,target),4,+3,+2,0);
+      upsertRelation(sim,target,residentIdOf(sim,npc),4,+2,+2,0);
+      ++ss.stats.tradesMeal;
+      detail::emit(sim,EventKind::TradeDone,npc,uint8_t(SocialAction::TradeBuyMeal),target,uint32_t(price),1);
+      return true;
+      }
+    case SocialAction::TradeBuyFood: {
+      if(!merchantAvailable(sim,npc,target))
+        return false;
+      const int32_t price = foodPrice(sim,target);
+      if(ss.gold[npc]<price || ss.merchantFood[target]<2 || ss.foodStock[npc]>=15)
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      ss.gold[npc]      -= price;
+      ss.gold[target]   += price;
+      ss.merchantFood[target] -= 2;
+      ss.foodStock[npc]  = uint8_t(std::min<int>(16,int(ss.foodStock[npc])+2));
+      upsertRelation(sim,npc,residentIdOf(sim,target),3,+2,+2,0);
+      ++ss.stats.tradesFood;
+      detail::emit(sim,EventKind::TradeDone,npc,uint8_t(SocialAction::TradeBuyFood),target,uint32_t(price),2);
+      return true;
+      }
+    case SocialAction::TradeSellGoods: {
+      if(!merchantAvailable(sim,npc,target) || ss.goodsStock[npc]==0)
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      const int32_t price = goodsPrice(sim,target);
+      --ss.goodsStock[npc];
+      ss.gold[npc] += price;
+      if(ss.gold[target]>=price)
+        ss.gold[target] -= price;
+      else
+        ss.treasuryGold -= price; // district trade clearing
+      ss.merchantFood[target] += 2;
+      upsertRelation(sim,npc,residentIdOf(sim,target),4,+3,+3,0);
+      upsertRelation(sim,target,residentIdOf(sim,npc),4,+3,+3,0);
+      ++ss.stats.tradesGoods;
+      detail::emit(sim,EventKind::TradeDone,npc,uint8_t(SocialAction::TradeSellGoods),target,uint32_t(price),1);
+      return true;
+      }
+    case SocialAction::Gossip: {
+      if(target>=ss.gold.size() || isAsleep(sim,target) || !isNearNow(target))
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      passGossipBelief(sim,npc,target,o.payloadSlot);
+      if(socialNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,socialNeed,+0.20);
+      setCooldown(sim,npc,target,w.config.social.pairCooldownSec/2);
+      return true;
+      }
+    case SocialAction::ConflictArgue:
+    case SocialAction::ConflictAccuse: {
+      if(target>=ss.gold.size() || isAsleep(sim,target) || !isNearNow(target))
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      upsertRelation(sim,npc,residentIdOf(sim,target),4,-14,-12,0);
+      upsertRelation(sim,target,residentIdOf(sim,npc),4,-16,-14,0);
+      clampMood(ss.mood[npc],-400);
+      clampMood(ss.mood[target],-600);
+      BeliefSlot bl;
+      bl.subject  = residentIdOf(sim,target);
+      bl.object   = residentIdOf(sim,npc);
+      bl.timeMin  = currentMinute(sim);
+      bl.kind     = uint8_t(o.socialAction==SocialAction::ConflictAccuse ? BeliefKind::Theft : BeliefKind::Argue);
+      bl.source   = uint8_t(BeliefSource::Inferred);
+      bl.strength = 170;
+      addBelief(sim,target,bl);
+      ++ss.stats.conflicts;
+      setCooldown(sim,npc,target,w.config.social.pairCooldownSec*4);
+      detail::emit(sim,EventKind::ConflictHappened,npc,uint8_t(o.socialAction),target,0,0);
+      detail::askSocial(sim,target,CauseFreeEntry);
+      return true;
+      }
+    case SocialAction::SafetyShelter: {
+      recordLastAction(ss,npc,o.socialAction);
+      clampSafety(ss.safety[npc],+3500);
+      if(safetyNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,safetyNeed,+0.50);
+      clampMood(ss.mood[npc],+200);
+      return true;
+      }
+    case SocialAction::SafetyAlertGuard: {
+      if(target>=ss.gold.size() || isAsleep(sim,target) || !isNearNow(target))
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      passGossipBelief(sim,npc,target,o.payloadSlot);
+      clampSafety(ss.safety[npc],+2500);
+      if(safetyNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,safetyNeed,+0.40);
+      ++ss.stats.alerts;
+      setCooldown(sim,npc,target,w.config.social.pairCooldownSec*4);
+      detail::askSocial(sim,target,CauseFreeEntry);
+      return true;
+      }
+    case SocialAction::SafetyIntervene: {
+      recordLastAction(ss,npc,o.socialAction);
+      clampSafety(ss.safety[npc],+2500);
+      if(safetyNeed<needCount(w))
+        detail::adjustNeedLevel(sim,npc,safetyNeed,+0.35);
+      const uint32_t g = w.points.graph[sim.s.place[npc]];
+      if(g<ss.atPoint.size()) {
+        for(uint32_t other:ss.atPoint[g])
+          if(other<ss.safety.size() && isNearNow(other))
+            clampSafety(ss.safety[other],+2000);
+        }
+      return true;
+      }
+    case SocialAction::TaskWork: {
+      const uint32_t tid = ss.activeTask[npc];
+      if(tid==NoTask || tid>=ss.tasks.size())
+        return false;
+      const auto& t = ss.tasks[tid];
+      const uint32_t tSlot = slotOfResidentId(sim,t.targetNpc);
+      if(t.kind==uint8_t(TaskKind::DeliverNews)) {
+        if(tSlot>=ss.gold.size() || !isNearNow(tSlot) || !passGossipBelief(sim,npc,tSlot,uint8_t(t.targetObj)))
+          return false;
+        } else if(t.kind==uint8_t(TaskKind::FetchFood)) {
+        if(tSlot>=ss.gold.size() || !isNearNow(tSlot) || ss.foodStock[npc]==0 || ss.foodStock[tSlot]>=16)
+          return false;
+        --ss.foodStock[npc];
+        ss.foodStock[tSlot] = uint8_t(std::min<int>(16,int(ss.foodStock[tSlot])+1));
+        } else if(t.kind==uint8_t(TaskKind::SettleDebt)) {
+        if(tSlot>=ss.gold.size() || !isNearNow(tSlot))
+          return false;
+        const uint32_t otherRes = t.targetNpc;
+        const auto* r = findRelation(sim,npc,otherRes);
+        const int32_t owed = (r && r->debt<0) ? -int32_t(r->debt) : 0;
+        if(owed<=0 || ss.gold[npc]<owed)
+          return false;
+        ss.gold[npc]   -= owed;
+        ss.gold[tSlot] += owed;
+        upsertRelation(sim,npc,otherRes,6,+8,+12,+owed);
+        upsertRelation(sim,tSlot,residentIdOf(sim,npc),6,+10,+14,-owed);
+        } else if(t.kind==uint8_t(TaskKind::Directive)) {
+        if(t.targetNpc!=NoNpc && t.targetNpc!=PlayerId) {
+          if(tSlot>=ss.gold.size() || !isNearNow(tSlot))
+            return false;
+          } else if(t.targetObj>=w.points.size() ||
+                    (sim.s.place[npc]!=t.targetObj && !detail::near(w,sim.s.place[npc],t.targetObj))) {
+          return false;
+          }
+        } else {
+        return false; // defensively reject unsupported or undefined TaskKind
+        }
+      recordLastAction(ss,npc,o.socialAction);
+      completeTask(sim,tid,true);
+      return true;
+      }
+    case SocialAction::Steal: {
+      if(target<ss.gold.size() && !isNearNow(target))
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
+      ++ss.stats.stealsAttempted;
+      ss.stealCooldown[npc] = detail::toSimTime(sim.s.now+w.config.social.stealCooldownSec);
+      const uint32_t g = w.points.graph[sim.s.place[npc]];
+      // Check awake witnesses at this point and 1-hop adjacent points within NearPointCm.
+      std::vector<uint32_t> witnesses;
+      auto scanWit = [&](uint32_t gp) {
+        if(gp>=ss.atPoint.size()) return;
+        for(uint32_t p:ss.atPoint[gp])
+          if(p!=npc && p!=target && !isAsleep(sim,p) && isNearNow(p))
+            witnesses.push_back(p);
+        };
+      scanWit(g);
+      if(g+1<w.edgeBegin.size())
+        for(uint32_t e=w.edgeBegin[g]; e<w.edgeBegin[g+1]; ++e)
+          scanWit(w.edgeTo[e]);
+      std::sort(witnesses.begin(),witnesses.end());
+      witnesses.erase(std::unique(witnesses.begin(),witnesses.end()),witnesses.end());
+      const bool caught = !witnesses.empty() || (target<ss.gold.size() && !isAsleep(sim,target) && isNearNow(target));
+      int32_t stolenGold = 0;
+      uint8_t stolenFood = 0;
+      if(caught) {
+        ++ss.stats.stealsCaught;
+        BeliefSlot bl;
+        bl.subject  = residentIdOf(sim,npc);
+        bl.object   = target<ss.gold.size() ? residentIdOf(sim,target) : sim.s.place[npc];
+        bl.timeMin  = currentMinute(sim);
+        bl.kind     = uint8_t(BeliefKind::Theft);
+        bl.source   = uint8_t(BeliefSource::Saw);
+        bl.strength = 255;
+        for(uint32_t wt:witnesses) {
+          addBelief(sim,wt,bl);
+          upsertRelation(sim,wt,residentIdOf(sim,npc),6,-25,-35,0);
+          clampSafety(ss.safety[wt],-2500);
+          detail::askSocial(sim,wt,CauseFreeEntry);
+          }
+        if(target<ss.gold.size()) {
+          addBelief(sim,target,bl);
+          upsertRelation(sim,target,residentIdOf(sim,npc),8,-35,-45,0);
+          }
+        clampMood(ss.mood[npc],-800);
+        } else if(target<ss.gold.size()) {
+        if(ss.foodStock[target]>0 && ss.foodStock[npc]<4) {
+          --ss.foodStock[target];
+          ++ss.foodStock[npc];
+          stolenFood = 1;
+          }
+        if(ss.gold[target]>0) {
+          stolenGold = std::min<int32_t>(ss.gold[target],10);
+          ss.gold[target] -= stolenGold;
+          ss.gold[npc]    += stolenGold;
+          }
+        }
+      detail::emit(sim,EventKind::StealHappened,npc,caught ? 1 : 0,target,uint32_t(stolenGold),stolenFood);
+      return true;
+      }
+    default:
+      return false;
+    }
+  }
+
+} // namespace
+
+// --- Public S6-a API -----------------------------------------------------------------------------------------
+
+// findRelation / relationAffinity / relationTrust live in social_teacher.cpp.
+
+void upsertRelation(Sim& sim, uint32_t npc, uint32_t otherId,
+                    int dFam, int dAff, int dTrust, int dDebt, uint8_t addRoleBits) {
+  auto& ss = sim.s.social;
+  if(npc>=ss.relOffset.size() || otherId==residentIdOf(sim,npc) || otherId==NoNpc)
+    return;
+  const uint16_t today = currentDay(sim);
+  if(auto* existing = findRelationMut(sim,npc,otherId)) {
+    existing->fam      = uint8_t(std::clamp(int(existing->fam)+dFam,0,255));
+    existing->aff      = int8_t(std::clamp(int(existing->aff)+dAff,-127,127));
+    existing->trust    = uint8_t(std::clamp(int(existing->trust)+dTrust,0,255));
+    existing->debt     = int16_t(std::clamp(int(existing->debt)+dDebt,-32000,32000));
+    existing->roleBits = uint8_t(existing->roleBits | addRoleBits);
+    if(existing->debt!=0) existing->roleBits = uint8_t(existing->roleBits | RelActiveDebt);
+    else                  existing->roleBits = uint8_t(existing->roleBits & ~RelActiveDebt);
+    existing->lastDay  = today;
+    return;
+    }
+  const uint32_t off = ss.relOffset[npc];
+  const uint8_t  cap = ss.relCap[npc];
+  uint8_t idx = ss.relCount[npc];
+  if(idx>=cap) {
+    // Evict lowest-value unprotected slot (never evict Pinned, ActiveDebt, or active Task partner).
+    uint32_t taskOther = NoNpc;
+    if(npc<ss.activeTask.size() && ss.activeTask[npc]!=NoTask && ss.activeTask[npc]<ss.tasks.size())
+      taskOther = ss.tasks[ss.activeTask[npc]].targetNpc;
+    int bestScore = std::numeric_limits<int>::max();
+    uint8_t victim = cap;
+    for(uint8_t i=0; i<cap; ++i) {
+      const auto& s = ss.relPool[off+i];
+      if((s.roleBits & (RelPinned | RelActiveDebt))!=0 || s.debt!=0 || s.otherId==taskOther)
+        continue;
+      const int unseen = today>s.lastDay ? int(today-s.lastDay) : 0;
+      const int score  = std::abs(int(s.aff)) + int(s.fam)/2 + std::abs(int(s.trust)-128)/2 - std::min(100,unseen*3);
+      if(score<bestScore) {
+        bestScore = score;
+        victim = i;
+        }
+      }
+    if(victim>=cap)
+      return; // all slots protected
+    idx = victim;
+    } else {
+    ++ss.relCount[npc];
+    }
+  RelationSlot ns;
+  ns.otherId  = otherId;
+  ns.fam      = uint8_t(std::clamp(dFam,0,255));
+  ns.aff      = int8_t(std::clamp(dAff,-127,127));
+  ns.trust    = uint8_t(std::clamp(128+dTrust,0,255));
+  ns.debt     = int16_t(std::clamp(dDebt,-32000,32000));
+  ns.roleBits = uint8_t(addRoleBits | (ns.debt!=0 ? RelActiveDebt : 0));
+  ns.lastDay  = today;
+  ss.relPool[off+idx] = ns;
+  }
+
+bool addBelief(Sim& sim, uint32_t npc, const BeliefSlot& b) {
+  auto& ss = sim.s.social;
+  if(npc>=ss.beliefBucket.size() || b.kind==uint8_t(BeliefKind::None))
+    return false;
+  if(ss.beliefBucket[npc]==NoBeliefBucket) {
+    ss.beliefBucket[npc] = uint32_t(ss.beliefBuckets.size());
+    ss.beliefBuckets.emplace_back();
+    }
+  purgeExpiredBeliefs(sim,npc);
+  auto& bucket = ss.beliefBuckets[ss.beliefBucket[npc]];
+  // Deduplicate by (kind, subject, object) within a 6-hour bucket.
+  for(uint8_t i=0; i<bucket.count; ++i) {
+    auto& e = bucket.slots[i];
+    const uint32_t dt = e.timeMin>b.timeMin ? e.timeMin-b.timeMin : b.timeMin-e.timeMin;
+    if(e.kind==b.kind && e.subject==b.subject && e.object==b.object && dt<=360) {
+      if(e.strength>=b.strength)
+        return false;
+      e.strength = b.strength;
+      e.source   = b.source;
+      e.timeMin  = b.timeMin;
+      return true;
+      }
+    }
+  if(bucket.count<BeliefCap) {
+    bucket.slots[bucket.count++] = b;
+    return true;
+    }
+  // Evict lowest-priority unpinned slot (never evict BeliefTaskPinned or pending Gossip/AlertGuard payload!).
+  auto* pend = pendingBeliefAct(sim,npc);
+  uint8_t victim = BeliefCap;
+  int lowest = std::numeric_limits<int>::max();
+  for(uint8_t i=0; i<BeliefCap; ++i) {
+    const auto& e = bucket.slots[i];
+    if((e.flags & BeliefTaskPinned)!=0 || (pend && pend->finish==i))
+      continue;
+    const int score = int(e.strength)+(beliefIsMajor(BeliefKind(e.kind)) ? 80 : 0);
+    if(score<lowest) {
+      lowest = score;
+      victim = i;
+      }
+    }
+  if(victim>=BeliefCap)
+    return false;
+  bucket.slots[victim] = b;
+  return true;
+  }
+
+// beliefsOf / mealPrice / foodPrice / goodsPrice / isOnDutyShift / dutyPartner live in social_teacher.cpp.
+
+void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> results) {
+  if(results.size()<patches.size())
+    throw std::invalid_argument("society patch: results span smaller than patches");
+  const bool on = socialEnabled(sim);
+  for(size_t i=0; i<patches.size(); ++i) {
+    const auto& p = patches[i];
+    auto& res = results[i];
+    res = PatchResult{};
+    if(!on) {
+      res.status = PatchRejectReason::Disabled;
+      continue;
+      }
+    auto& ss = sim.s.social;
+    const auto reject = [&](PatchRejectReason r) {
+      res.status = r;
+      ++ss.stats.patchesRejected;
+      detail::emit(sim,EventKind::PatchRejected,p.npc<sim.s.place.size() ? p.npc : 0u,uint8_t(r),uint32_t(p.kind),0,0);
+      };
+    if(p.expectedSeq!=0 && p.expectedSeq!=socialRevision(sim)) { reject(PatchRejectReason::StaleSeq); continue; }
+    if(!isHumanActive(sim,p.npc))                    { reject(PatchRejectReason::InvalidNpc); continue; }
+    const bool external = p.otherNpc==NoNpc || p.otherNpc==PlayerId;
+    if((p.kind==PatchKind::TransferResource || p.kind==PatchKind::CreateTask) &&
+       !external && !isHumanActive(sim,p.otherNpc)) {
+      reject(PatchRejectReason::InvalidNpc);
+      continue;
+      }
+    switch(p.kind) {
+      case PatchKind::CreateTask: {
+        const auto tk = TaskKind(p.subKind);
+        if((tk!=TaskKind::DeliverNews && tk!=TaskKind::FetchFood &&
+            tk!=TaskKind::SettleDebt  && tk!=TaskKind::Directive) ||
+           (external && (tk!=TaskKind::Directive || p.point>=sim.world->points.size())) ||
+           (p.parentTask!=NoTask && (p.parentTask>=ss.tasks.size() || external ||
+            ss.tasks[p.parentTask].status!=uint8_t(TaskStatus::Active) ||
+            ss.tasks[p.parentTask].executor==residentIdOf(sim,p.npc))))
+          { reject(PatchRejectReason::InvalidArgs); continue; }
+        const Time dl = sim.s.now + Time(std::max<uint16_t>(15,p.minutes))*60;
+        const uint32_t giver = p.otherNpc==NoNpc ? PlayerId :
+                               (p.otherNpc<sim.s.place.size() ? residentIdOf(sim,p.otherNpc) : p.otherNpc);
+        const uint32_t targetRes = (p.otherNpc==NoNpc || p.otherNpc==PlayerId) ? NoNpc : giver;
+        const uint16_t rew = uint16_t(std::clamp(p.goldDelta,0,65000));
+        res.createdId = createTaskInternal(sim,TaskKind(p.subKind),giver,p.npc,
+                                           targetRes,p.point,dl,rew,p.parentTask);
+        ++ss.stats.patchesApplied;
+        detail::emit(sim,EventKind::PatchApplied,p.npc,uint8_t(p.kind),giver,res.createdId,0);
+        detail::askSocial(sim,p.npc,CauseFreeEntry);
+        break;
+        }
+      case PatchKind::TransferResource: {
+        const int64_t gold = p.goldDelta, food = p.foodDelta;
+        const auto validBalance = [&](uint32_t slot, int64_t dg, int64_t df) {
+          const int64_t g = ss.gold[slot]+dg, f = ss.foodStock[slot]+df;
+          if(g<0 || f<0) { reject(PatchRejectReason::InsufficientResource); return false; }
+          if(g>INT32_MAX || f>16) { reject(PatchRejectReason::InvalidArgs); return false; }
+          return true;
+          };
+        if(!validBalance(p.npc,gold,food) || (!external && !validBalance(p.otherNpc,-gold,-food)))
+          continue;
+        ss.gold[p.npc] += p.goldDelta;
+        ss.foodStock[p.npc] = uint8_t(ss.foodStock[p.npc]+food);
+        if(!external) {
+          ss.gold[p.otherNpc] -= p.goldDelta;
+          ss.foodStock[p.otherNpc] = uint8_t(ss.foodStock[p.otherNpc]-food);
+          }
+        ++ss.stats.patchesApplied;
+        detail::emit(sim,EventKind::PatchApplied,p.npc,uint8_t(p.kind),p.otherNpc,uint32_t(std::abs(gold)),0);
+        break;
+        }
+      case PatchKind::AdjustRelation: {
+        if(p.otherNpc==NoNpc) { reject(PatchRejectReason::InvalidArgs); continue; }
+        upsertRelation(sim,p.npc,p.otherNpc,8,p.dAff,p.dTrust,p.dDebt);
+        ++ss.stats.patchesApplied;
+        detail::emit(sim,EventKind::PatchApplied,p.npc,uint8_t(p.kind),p.otherNpc,0,0);
+        break;
+        }
+      case PatchKind::InjectBelief: {
+        BeliefSlot b;
+        b.subject  = p.otherNpc;
+        b.object   = p.point;
+        b.timeMin  = currentMinute(sim);
+        b.kind     = p.subKind==0 ? uint8_t(BeliefKind::Patch) : p.subKind;
+        b.source   = p.source;
+        b.strength = p.strength;
+        b.flags    = p.flags;
+        addBelief(sim,p.npc,b);
+        if(BeliefKind(b.kind)==BeliefKind::ThreatAtPlace || BeliefKind(b.kind)==BeliefKind::Murder ||
+           BeliefKind(b.kind)==BeliefKind::Assault)
+          clampSafety(ss.safety[p.npc],-2500);
+        ++ss.stats.patchesApplied;
+        detail::emit(sim,EventKind::PatchApplied,p.npc,uint8_t(p.kind),b.subject,b.kind,0);
+        detail::askSocial(sim,p.npc,CauseFreeEntry);
+        break;
+        }
+      case PatchKind::OverrideActivity: {
+        if(p.point==NoPoint || p.point>=sim.world->points.size() || !canRespondSocial(sim,p.npc))
+          { reject(PatchRejectReason::InvalidArgs); continue; }
+        detail::cancelSocialActivity(sim,p.npc);
+        detail::releaseForSocial(sim,p.npc);
+        sim.s.mode[p.npc] = uint8_t(Mode::Chosen);
+        auto& act = allocChosenActivity(sim.s,p.npc);
+        act.type   = uint8_t(OptionType::Social);
+        act.kind   = NoKind;
+        act.point  = p.point;
+        act.object = NoObject;
+        act.begin  = NoSimTime;
+        act.end    = detail::toSimTime(sim.s.now+Time(std::max<uint16_t>(5,p.minutes))*60);
+        act.minEnd = act.end;
+        const uint16_t st = p.state<sim.world->stateNames.size() ? p.state : sim.s.state[p.npc];
+        detail::setState(sim,p.npc,st,ActivityReason::Chosen,detail::moving(sim.s,p.npc) ? NoPoint : sim.s.place[p.npc]);
+        if(!detail::moving(sim.s,p.npc))
+          detail::follow(sim,p.npc);
+        ++ss.stats.patchesApplied;
+        detail::emit(sim,EventKind::PatchApplied,p.npc,uint8_t(p.kind),p.point,p.minutes,0);
+        break;
+        }
+      }
+    }
+  }
+
+// --- Internal S6-a Hooks (namespace Society::detail) ---------------------------------------------------------
+
+namespace detail {
+
+void initSocial(Sim& sim) {
+  const auto& w = *sim.world;
+  if(!w.config.social.enabled || !sim.config.decisions)
+    return;
+  auto& ss = sim.s.social;
+  const size_t n = w.npcs.size();
+  ss.clear();
+  ss.gold.assign(n,0);
+  ss.foodStock.assign(n,0);
+  ss.goodsStock.assign(n,0);
+  ss.mood.assign(n,0);
+  ss.safety.assign(n,SafetyMax);
+  ss.lastActions.assign(n,{0,0,0});
+  ss.dutyFlags.assign(n,0);
+  ss.activeTask.assign(n,NoTask);
+  ss.socialRole.assign(n,uint8_t(SocialRole::Citizen));
+  ss.socialSeq.assign(n,0);
+  ss.pairOf.assign(n,NoPair);
+  ss.dutyGroupOf.assign(n,NoDutyGroup);
+  ss.dutyPhase.assign(n,0);
+  ss.dutyWorkSec.assign(n,0);
+  ss.dutyLastTick.assign(n,NoSimTime);
+  ss.workLastTick.assign(n,NoSimTime);
+  ss.relOffset.assign(n,0);
+  ss.relCount.assign(n,0);
+  ss.relCap.assign(n,0);
+  ss.beliefBucket.assign(n,NoBeliefBucket);
+  ss.atPoint.assign(w.points.size(),{});
+  ss.atPointPos.assign(n,NoNpc);
+
+  uint32_t totalRelSlots = 0;
+  for(uint32_t i=0; i<n; ++i) {
+    if(!w.npcs.person[i] || !w.npcNeeds[i])
+      continue;
+    const auto role = inferSocialRole(w,i);
+    ss.socialRole[i] = uint8_t(role);
+    const bool isHub = role==SocialRole::Merchant || role==SocialRole::Innkeeper;
+    if(isHub)
+      ss.dutyFlags[i] = uint8_t(ss.dutyFlags[i] | DutyIsHub);
+    ss.relOffset[i] = totalRelSlots;
+    ss.relCap[i]    = uint8_t(isHub ? HubRelCap : OrdinaryRelCap);
+    totalRelSlots  += ss.relCap[i];
+    }
+  ss.relPool.assign(totalRelSlots,RelationSlot{});
+  }
+
+void resetSocial(Sim& sim, uint64_t /*seed*/) {
+  const auto& w = *sim.world;
+  if(!w.config.social.enabled || !sim.config.decisions)
+    return;
+  initSocial(sim);
+  auto& ss = sim.s.social;
+  const auto& cfg = w.config.social;
+  const size_t n = w.npcs.size();
+
+  // Initialize resources and spatial index (s.place is populated right after resetSocial).
+  for(uint32_t i=0; i<n; ++i) {
+    if(w.npcs.startPoint[i]<w.points.size())
+      socialOnPlaceChange(sim,i,NoPoint,w.npcs.startPoint[i]);
+    if(!w.npcs.person[i] || !w.npcNeeds[i])
+      continue;
+    const auto role = SocialRole(ss.socialRole[i]);
+    ss.gold[i]       = role==SocialRole::Merchant || role==SocialRole::Innkeeper ? cfg.startGold*4 : cfg.startGold;
+    ss.foodStock[i]  = cfg.startFood;
+    ss.goodsStock[i] = role==SocialRole::Producer ? uint8_t(1) : uint8_t(0);
+    ss.mood[i]       = 1000; // calm positive baseline
+    ss.safety[i]     = SafetyMax;
+    ss.dutyLastTick[i] = toSimTime(sim.s.now);
+    ss.workLastTick[i] = toSimTime(sim.s.now);
+    if(role==SocialRole::Merchant || role==SocialRole::Innkeeper)
+      ss.merchantFood[i] = cfg.merchantTargetFood;
+    }
+
+  // Build universal DutyGroups (auto-slicing 24/7 duty routines by guild + proximity into staggered shifts).
+  struct DutyCand { uint32_t npc; uint32_t postPt; uint32_t guild; };
+  std::vector<DutyCand> cands;
+  for(uint32_t i=0; i<n; ++i) {
+    if(!w.npcs.person[i] || !w.npcNeeds[i])
+      continue;
+    uint32_t postPt = NoPoint;
+    if(isDutyCandidate(w,i,postPt))
+      cands.push_back({i,postPt,w.npcs.guild[i]});
+    }
+  // Index non-full DutyGroups by (guild, 45m spatial cell) for O(N) grouping at 1M scale.
+  std::unordered_map<uint64_t,uint32_t> openDutyByGuildCell;
+  for(const auto& c:cands) {
+    const auto& cp = w.points.pos[c.postPt];
+    const int64_t cx = int64_t(std::floor(double(cp[0])/4500.0)) & 0xFFFFF;
+    const int64_t cz = int64_t(std::floor(double(cp[2])/4500.0)) & 0xFFFFF;
+    const uint64_t cellKey = (uint64_t(c.guild & 0xFFFFFFu)<<40) | (uint64_t(cx)<<20) | uint64_t(cz);
+    uint32_t found = NoDutyGroup;
+    if(auto it = openDutyByGuildCell.find(cellKey); it!=openDutyByGuildCell.end()) {
+      const uint32_t gi = it->second;
+      auto& dg = ss.dutyGroups[gi];
+      if(dg.memberCount<8 && dg.postCount>0 && distCm3(w.points.pos[dg.workPoints[0]],cp)<=4500.0)
+        found = gi;
+      }
+    if(found==NoDutyGroup) {
+      found = uint32_t(ss.dutyGroups.size());
+      DutyGroup dg;
+      dg.roleKind       = uint8_t(dutyRoleOf(w,c.npc,SocialRole(ss.socialRole[c.npc])));
+      dg.shiftHours     = cfg.shiftHours;
+      dg.payPerShift    = uint16_t(cfg.defaultShiftPay);
+      dg.handoffBeliefs = 1;
+      dg.minActive      = 1;
+      ss.dutyGroups.push_back(dg);
+      openDutyByGuildCell[cellKey] = found;
+      }
+    auto& dg = ss.dutyGroups[found];
+    const uint8_t idx = dg.memberCount++;
+    dg.members[idx] = c.npc;
+    bool hasPt = false;
+    for(uint8_t p=0; p<dg.postCount; ++p)
+      if(dg.workPoints[p]==c.postPt)
+        hasPt = true;
+    if(!hasPt && dg.postCount<4)
+      dg.workPoints[dg.postCount++] = c.postPt;
+    if(dg.memberCount>=8)
+      openDutyByGuildCell.erase(cellKey);
+    ss.dutyGroupOf[c.npc] = found;
+    }
+
+  // Fit shiftHours to a divisor of 24 with (24 / shiftHours) <= memberCount so no shift phase is left unstaffed.
+  for(auto& dg:ss.dutyGroups) {
+    uint8_t h = std::max<uint8_t>(1u,dg.shiftHours);
+    while(h<24 && (24u%h!=0 || (24u/h)>dg.memberCount))
+      ++h;
+    dg.shiftHours = h;
+    const uint8_t phases = std::max<uint8_t>(1u,uint8_t(24u/h));
+    for(uint8_t i=0; i<dg.memberCount; ++i)
+      ss.dutyPhase[dg.members[i]] = uint8_t(i % phases);
+    }
+
+  // Seed mutual ShiftPartner relations (Pinned).
+  for(const auto& dg:ss.dutyGroups) {
+    for(uint8_t i=0; i<dg.memberCount; ++i)
+      for(uint8_t j=uint8_t(i+1); j<dg.memberCount; ++j) {
+        upsertRelation(sim,dg.members[i],residentIdOf(sim,dg.members[j]),180,+30,+42,0,RelPinned | RelShiftPartner);
+        upsertRelation(sim,dg.members[j],residentIdOf(sim,dg.members[i]),180,+30,+42,0,RelPinned | RelShiftPartner);
+        }
+    }
+
+  // Seed Household relations (same non-empty room) and nearby GuildPeer relations (no start amnesia).
+  std::unordered_map<std::string,std::vector<uint32_t>> byRoom;
+  for(uint32_t i=0; i<n; ++i) {
+    if(!w.npcs.person[i] || !w.npcNeeds[i])
+      continue;
+    const uint32_t pt = w.npcs.startPoint[i];
+    if(pt<w.points.room.size() && !w.points.room[pt].empty())
+      byRoom[w.points.room[pt]].push_back(i);
+    }
+  for(const auto& [room,members]:byRoom) {
+    if(members.size()>12)
+      continue;
+    for(size_t i=0; i<members.size(); ++i)
+      for(size_t j=i+1; j<members.size(); ++j) {
+        upsertRelation(sim,members[i],residentIdOf(sim,members[j]),200,+45,+52,0,RelPinned | RelHousehold);
+        upsertRelation(sim,members[j],residentIdOf(sim,members[i]),200,+45,+52,0,RelPinned | RelHousehold);
+        }
+    }
+  // O(N) spatial-hashed GuildPeer seeding (30 m cells, cap 16 per cell, <= 4 peers each — safe at 1M NPCs).
+  std::unordered_map<uint64_t,std::vector<uint32_t>> byGuildCell;
+  for(uint32_t i=0; i<n; ++i) {
+    if(!w.npcs.person[i] || !w.npcNeeds[i])
+      continue;
+    const auto& pi = w.points.pos[w.npcs.startPoint[i]];
+    const int64_t cx = int64_t(std::floor(double(pi[0])/3000.0)) & 0xFFFFF;
+    const int64_t cz = int64_t(std::floor(double(pi[2])/3000.0)) & 0xFFFFF;
+    const uint64_t key = (uint64_t(w.npcs.guild[i] & 0xFFFFFFu)<<40) | (uint64_t(cx)<<20) | uint64_t(cz);
+    auto& cell = byGuildCell[key];
+    if(cell.size()<16)
+      cell.push_back(i);
+    }
+  for(const auto& [cellKey,peers]:byGuildCell) {
+    (void)cellKey;
+    for(size_t a=0; a<peers.size(); ++a) {
+      const uint32_t i = peers[a];
+      const auto& pi = w.points.pos[w.npcs.startPoint[i]];
+      uint8_t seeded = 0;
+      for(size_t b=a+1; b<peers.size() && seeded<4; ++b) {
+        const uint32_t j = peers[b];
+        if(distCm3(pi,w.points.pos[w.npcs.startPoint[j]])<=3000.0) {
+          upsertRelation(sim,i,residentIdOf(sim,j),110,+15,+12,0,RelGuildPeer);
+          upsertRelation(sim,j,residentIdOf(sim,i),110,+15,+12,0,RelGuildPeer);
+          ++seeded;
+          }
+        }
+      }
+    }
+
+  // Schedule first daily maintenance on slot 0.
+  ss.nextDailyAt = toSimTime(sim.s.now+DaySeconds);
+  if(n>0)
+    pushSocial(sim,ss.nextDailyAt,0);
+  // Schedule first shift-boundary wakeup for every DutyGroup member (aligned to ShiftEpochSec).
+  for(const auto& dg:ss.dutyGroups) {
+    const Time span = Time(std::max<uint8_t>(1u,dg.shiftHours))*3600;
+    const Time nextBoundary = nextShiftBoundary(sim.s.now,span);
+    for(uint8_t i=0; i<dg.memberCount; ++i)
+      pushSocial(sim,nextBoundary,dg.members[i]);
+    }
+  }
+
+// sizeSocialGuest / rebuildSocialIndex / socialOnPlaceChange live in social_teacher.cpp.
+
+void socialClearForSync(Sim& sim, uint32_t npc, bool dead) {
+  if(!socialEnabled(sim))
+    return;
+  cancelSocialActivity(sim,npc);
+  auto& ss = sim.s.social;
+  if(dead && npc<ss.activeTask.size() && ss.activeTask[npc]!=NoTask)
+    completeTask(sim,ss.activeTask[npc],false);
+  if(!dead && npc<ss.dutyGroupOf.size() && ss.dutyGroupOf[npc]!=NoDutyGroup &&
+     (sim.s.flags[npc] & (Dead | Absent))!=0) {
+    const auto& dg = ss.dutyGroups[ss.dutyGroupOf[npc]];
+    const Time span = Time(std::max<uint8_t>(1u,dg.shiftHours))*3600;
+    ss.dutyLastTick[npc] = toSimTime(sim.s.now);
+    pushSocial(sim,nextShiftBoundary(sim.s.now,span),npc);
+    }
+  }
+
+void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec) {
+  if(!socialEnabled(sim) || durationSec<=0 || npc>=sim.s.social.gold.size())
+    return;
+  auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const size_t workNeed = findNeedIndex(w,"work");
+  const size_t foodNeed = findNeedIndex(w,"food");
+  // Other food-filling segments (e.g. cooking) still consume stock on exit.
+  if(foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
+     durationSec>=60 && (ss.dutyFlags[npc] & DutyPaidMeal)==0 && ss.foodStock[npc]>0)
+    --ss.foodStock[npc];
+  if(workNeed<needCount(w) && state!=NoState && fills(w,state,workNeed)) {
+    // Accumulate only duty shift seconds not already accounted by dutyLastTick (prevents double-pay at boundaries).
+    if(ss.dutyGroupOf[npc]!=NoDutyGroup && isOnDutyShift(sim,npc,std::max<Time>(0,sim.s.now-1))) {
+      const Time segStart = std::max<Time>(sim.s.now-durationSec,Time(ss.dutyLastTick[npc]));
+      if(sim.s.now>segStart)
+        ss.dutyWorkSec[npc] += uint32_t(sim.s.now-segStart);
+      ss.dutyLastTick[npc] = toSimTime(sim.s.now);
+      }
+    // Produce goods/income on meaningful work blocks (>= 30 min).
+    if(durationSec>=30*60) {
+      const auto role = SocialRole(ss.socialRole[npc]);
+      if(role==SocialRole::Producer) {
+        if(ss.goodsStock[npc]<16)
+          ++ss.goodsStock[npc];
+        const auto& sname = w.stateNames[state];
+        if(matchesAny(sname,w.config.social.foodStates) && ss.foodStock[npc]<16)
+          ++ss.foodStock[npc];
+        } else if(role==SocialRole::Citizen || (role==SocialRole::Salaried && ss.dutyGroupOf[npc]==NoDutyGroup)) {
+        const int32_t earn = std::max<int32_t>(4,int32_t(durationSec/600));
+        ss.gold[npc] += earn;
+        }
+      }
+    }
+  }
+
+void onSocialEvent(Sim& sim, uint32_t npc) {
+  if(!socialEnabled(sim))
+    return;
+  auto& ss = sim.s.social;
+  if(npc<ss.socialSeq.size())
+    ss.socialSeq[npc] = 0;
+
+  // 1. Daily maintenance on slot 0.
+  if(npc==0 && sim.s.now>=ss.nextDailyAt)
+    runDailyMaintenance(sim);
+
+  // 2. PairedSession deadline (active finish or approach/response timeout).
+  if(npc<ss.pairOf.size() && ss.pairOf[npc]!=NoPair) {
+    const uint32_t pid = ss.pairOf[npc];
+    if(pid<ss.pairs.size()) {
+      const auto& ps = ss.pairs[pid];
+      if(ps.phase==PairedPhase::Active && sim.s.now>=ps.deadline) {
+        finishPairedSession(sim,pid);
+        } else if((ps.phase==PairedPhase::Approaching || ps.phase==PairedPhase::WaitingResponse) &&
+                  sim.s.now>=ps.deadline) {
+        uint32_t owned[MaxGroupChat];
+        uint8_t  ownedN = 0;
+        for(uint8_t i=0; i<ps.count; ++i) {
+          const uint32_t p = ps.participants[i];
+          if(p<ss.pairOf.size() && ss.pairOf[p]==pid)
+            owned[ownedN++] = p;
+          }
+        releasePair(sim,pid);
+        for(uint8_t i=0; i<ownedN; ++i) {
+          const uint32_t p = owned[i];
+          if(p<sim.s.mode.size() && sim.s.mode[p]==uint8_t(Mode::Chosen)) {
+            const auto* act = chosenActivity(sim.s,p);
+            if(!act || OptionType(act->type)==OptionType::Social)
+              finishSocialSlot(sim,p);
+            }
+          }
+        }
+      }
+    }
+
+  // 3. Active task deadline expiry (skip absent travelers — reconciled on returnHome!).
+  if(npc<ss.activeTask.size() && ss.activeTask[npc]!=NoTask && (sim.s.flags[npc] & Absent)==0) {
+    const uint32_t tid = ss.activeTask[npc];
+    if(tid<ss.tasks.size() && ss.tasks[tid].status==uint8_t(TaskStatus::Active) &&
+       sim.s.now>=ss.tasks[tid].deadline)
+      completeTask(sim,tid,false);
+    }
+
+  // 4. Duty shift transition: pay out / wake for ShiftHandoff & schedule next boundary (skip dead/absent).
+  if(npc<ss.dutyGroupOf.size() && ss.dutyGroupOf[npc]!=NoDutyGroup && isHumanActive(sim,npc)) {
+    const auto& dg = ss.dutyGroups[ss.dutyGroupOf[npc]];
+    const Time span = Time(std::max<uint8_t>(1u,dg.shiftHours))*3600;
+    if(isShiftBoundary(sim.s.now,span) && sim.s.now>ss.dutyLastTick[npc]) {
+      const size_t workNeed = findNeedIndex(*sim.world,"work");
+      if(workNeed<needCount(*sim.world) && sim.s.state[npc]!=NoState && !moving(sim.s,npc) &&
+         fills(*sim.world,sim.s.state[npc],workNeed) &&
+         isOnDutyShift(sim,npc,std::max<Time>(0,sim.s.now-1))) {
+        const Time since = std::max<Time>(std::max<Time>(Time(sim.s.stateStart[npc]),Time(ss.dutyLastTick[npc])),
+                                          Time(ss.workLastTick[npc]));
+        if(sim.s.now>since)
+          ss.dutyWorkSec[npc] += uint32_t(sim.s.now-since);
+        }
+      ss.dutyLastTick[npc] = toSimTime(sim.s.now);
+      if(!isOnDutyShift(sim,npc,sim.s.now) || dg.shiftHours>=24) {
+        if(ss.dutyWorkSec[npc]>=30*60) ss.dutyFlags[npc] = uint8_t(ss.dutyFlags[npc] | DutyHandoffDue);
+        if(ss.dutyWorkSec[npc]>0) payDutyShift(sim,npc);
+        askSocial(sim,npc,CauseFreeEntry);
+        } else {
+        ss.dutyFlags[npc] = uint8_t(ss.dutyFlags[npc] & ~DutyHandoffDue);
+        askSocial(sim,npc,CauseFreeEntry);
+        }
+      pushSocial(sim,nextShiftBoundary(sim.s.now,span),npc);
+      }
+    }
+  }
+
+bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
+  if(!socialEnabled(sim))
+    return false;
+  auto& ss = sim.s.social;
+  auto it = ss.proposals.find(npc);
+  if(it==ss.proposals.end())
+    return false;
+  if(!isHumanActive(sim,npc) || !isHumanActive(sim,it->second.fromNpc) ||
+     sim.s.now>it->second.expiresAt || it->second.pairId>=ss.pairs.size() ||
+     ss.pairs[it->second.pairId].phase!=PairedPhase::WaitingResponse) {
+    const uint32_t stalePair = it->second.pairId;
+    ss.proposals.erase(it);
+    if(stalePair<ss.pairs.size() && ss.pairs[stalePair].phase==PairedPhase::WaitingResponse)
+      releasePair(sim,stalePair);
+    return false;
+    }
+  const auto prop = it->second;
+  const size_t K  = b.stride;
+  const size_t at = b.menu.size();
+  b.menu.resize(at+K);
+  b.mask.resize(at+K,0);
+
+  const auto& w = *sim.world;
+  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
+  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
+  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
+                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
+                         ss.dutyGroupOf[npc]==NoDutyGroup);
+  const size_t socIdx = findNeedIndex(w,"social");
+  const bool socCrit  = socIdx<needCount(w) && needLevel(sim,npc,socIdx)<=w.config.needs.critical[socIdx];
+  const bool mayAccept = !anchored || prop.action==SocialAction::ShiftHandoff ||
+                         (prop.action==SocialAction::Chat && socCrit);
+
+  Option acc;
+  acc.type         = OptionType::Social;
+  acc.socialAction = SocialAction::RespondAccept;
+  acc.targetNpc    = prop.fromNpc;
+  acc.point        = prop.point;
+  acc.payloadSlot  = prop.payloadSlot;
+  acc.goldDelta    = prop.goldAmount;
+  acc.foodDelta    = prop.foodAmount;
+  b.menu[at+0] = acc;
+  b.mask[at+0] = mayAccept ? 1 : 0;
+
+  Option dec;
+  dec.type         = OptionType::Social;
+  dec.socialAction = SocialAction::RespondDecline;
+  dec.targetNpc    = prop.fromNpc;
+  dec.point        = prop.point;
+  b.menu[at+1] = dec;
+  b.mask[at+1] = 1;
+
+  b.count.push_back(2);
+  return true;
+  }
+
+void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt, size_t& count,
+                         uint32_t origin, Time ahead, bool anchored) {
+  if(!socialEnabled(sim) || npc>=sim.s.social.gold.size() || !isHumanActive(sim,npc))
+    return;
+  auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const auto& cfg = w.config.social;
+  const size_t K = b.stride;
+  // Respect K=32 guaranteed quotas while preserving any option that fills a critical need!
+  const size_t maxObjWithRoutine = std::min<size_t>(11,K);
+  if(count>maxObjWithRoutine) {
+    uint64_t critMask = 0;
+    for(size_t k=0; k<needCount(w) && k<64; ++k)
+      if(needLevel(sim,npc,k)<=w.config.needs.critical[k])
+        critMask |= uint64_t(1)<<k;
+    if(critMask!=0) {
+      size_t write = 1;
+      for(size_t j=1; j<count; ++j) {
+        const auto st = b.menu[rowAt+j].state;
+        const bool fillsCrit = b.mask[rowAt+j]!=0 && st<w.stateFillMask.size() && (w.stateFillMask[st] & critMask)!=0;
+        if(fillsCrit) {
+          if(j!=write) { std::swap(b.menu[rowAt+j],b.menu[rowAt+write]); std::swap(b.mask[rowAt+j],b.mask[rowAt+write]); }
+          critMask &= ~w.stateFillMask[st];
+          ++write;
+          }
+        }
+      }
+    for(size_t j=maxObjWithRoutine; j<count; ++j)
+      b.mask[rowAt+j] = 0;
+    count = maxObjWithRoutine;
+    }
+
+  const auto pushOpt = [&](const Option& o, bool allowed, size_t& bucketUsed, size_t bucketMax) {
+    if(count>=K || bucketUsed>=bucketMax)
+      return false;
+    b.menu[rowAt+count] = o;
+    b.mask[rowAt+count] = allowed ? 1 : 0;
+    ++count;
+    ++bucketUsed;
+    return true;
+    };
+
+  const size_t foodNeed   = findNeedIndex(w,"food");
+  const size_t socialNeed = findNeedIndex(w,"social");
+  const size_t safetyNeed = findNeedIndex(w,"safety");
+  const double curFood    = foodNeed<needCount(w) ? needLevel(sim,npc,foodNeed) : 1.0;
+  const double curSocial  = socialNeed<needCount(w) ? needLevel(sim,npc,socialNeed) : 1.0;
+  const bool   foodCrit   = foodNeed<needCount(w) && curFood<=w.config.needs.critical[foodNeed];
+  const bool   socCrit    = socialNeed<needCount(w) && curSocial<=w.config.needs.critical[socialNeed];
+  const bool   lowSafety  = ss.safety[npc]<6500 || (safetyNeed<needCount(w) && needLevel(sim,npc,safetyNeed)<=0.4);
+
+  // Gather bounded candidate NPCs in O(1): own RelationSlots + local spatial point & 1-hop graph neighbors (<= 48).
+  thread_local std::vector<uint32_t> candNpcs;
+  candNpcs.clear();
+  const auto addCand = [&](uint32_t other) {
+    if(other==npc || other>=ss.gold.size() || !isHumanActive(sim,other))
+      return;
+    if(std::find(candNpcs.begin(),candNpcs.end(),other)==candNpcs.end())
+      candNpcs.push_back(other);
+    };
+  // 1. Own relations first (always find friends/household/partners even in a crowd!).
+  const uint32_t rOff = ss.relOffset[npc];
+  for(uint8_t i=0; i<ss.relCount[npc]; ++i) {
+    const uint32_t oid = slotOfResidentId(sim,ss.relPool[rOff+i].otherId);
+    if(oid<ss.gold.size())
+      addCand(oid);
+    }
+  // 2. Bounded spatial scan at current graph point and 1-hop neighbors (cap 48).
+  const uint32_t originG = w.points.graph[origin];
+  auto scanG = [&](uint32_t g) {
+    if(g>=ss.atPoint.size())
+      return;
+    for(uint32_t p:ss.atPoint[g]) {
+      if(candNpcs.size()>=48)
+        return;
+      addCand(p);
+      }
+    };
+  scanG(originG);
+  for(uint32_t e=w.edgeBegin[originG]; e<w.edgeBegin[originG+1] && candNpcs.size()<48; ++e)
+    scanG(w.edgeTo[e]);
+  // 3. O(1) bounded local BFS (<= 24 graph nodes, <= 4 hubs) for nearby merchants/innkeepers — never O(M^2)!
+  size_t merchFound = 0;
+  for(uint32_t c:candNpcs) {
+    const auto role = SocialRole(ss.socialRole[c]);
+    if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) ++merchFound;
+    }
+  if(merchFound<4 && originG<ss.atPoint.size()) {
+    uint32_t q[24]; size_t qh = 0, qt = 0, visited = 0;
+    q[qt++] = originG;
+    while(qh<qt && merchFound<4 && visited<64) {
+      const uint32_t g = q[qh++];
+      for(uint32_t e=w.edgeBegin[g]; e<w.edgeBegin[g+1] && qt<24 && merchFound<4 && visited<64; ++e) {
+        const uint32_t nb = w.edgeTo[e];
+        bool seen = false;
+        for(size_t k=0; k<qt; ++k) if(q[k]==nb) { seen = true; break; }
+        if(!seen) {
+          q[qt++] = nb;
+          if(nb<ss.atPoint.size()) {
+            for(uint32_t p:ss.atPoint[nb]) {
+              if(++visited>64 || merchFound>=4) break;
+              const auto role = SocialRole(ss.socialRole[p]);
+              if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
+                const size_t before = candNpcs.size();
+                addCand(p);
+                if(candNpcs.size()>before) ++merchFound;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  std::sort(candNpcs.begin(),candNpcs.end());
+
+  const uint16_t talkState = stateOrDefault(w,cfg.talkState,sim.s.state[npc]);
+  const uint16_t eatState  = stateOrDefault(w,cfg.mealState,talkState);
+
+  // --- Bucket 1: Social with NPCs (quota 8) ---
+  size_t socialUsed = 0;
+  const auto beliefs = beliefsOf(sim,npc);
+  int bestBeliefIdx = -1;
+  uint8_t bestBeliefStr = 0;
+  for(size_t bi=0; bi<beliefs.size(); ++bi) {
+    if(beliefToldCount(beliefs[bi])<3 && !(beliefs[bi].flags & BeliefSilenced) &&
+       !beliefExpired(sim,beliefs[bi]) && beliefs[bi].strength>bestBeliefStr) {
+      bestBeliefStr = beliefs[bi].strength;
+      bestBeliefIdx = int(bi);
+      }
+    }
+
+  for(uint32_t other:candNpcs) {
+    if(socialUsed>=8)
+      break;
+    if(isAsleep(sim,other))
+      continue;
+    const uint32_t targetPt = predictedPoint(sim,other);
+    const Time tr = walkTimeBetween(sim,npc,origin,targetPt);
+    if(tr<0)
+      continue;
+    const Time totalTr = ahead+tr;
+    const uint32_t otherRes = residentIdOf(sim,other);
+    const auto* rel = findRelation(sim,npc,otherRes);
+    const int8_t aff = relationAffinity(sim,npc,otherRes);
+    const bool respOk = canRespondSocial(sim,other);
+
+    // JoinChat if other is in an active Chat group with space (< 4).
+    if(ss.pairOf[other]!=NoPair && ss.pairOf[other]<ss.pairs.size()) {
+      const auto& ps = ss.pairs[ss.pairOf[other]];
+      if((ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) &&
+         ps.phase==PairedPhase::Active && ps.count<MaxGroupChat &&
+         totalTr<=cfg.chatRangeSec && !onCooldown(sim,npc,other) && (!anchored || socCrit)) {
+        Option o;
+        o.type         = OptionType::Social;
+        o.socialAction = SocialAction::JoinChat;
+        o.targetNpc    = other;
+        o.point        = ps.point;
+        o.state        = talkState;
+        o.travel       = totalTr;
+        pushOpt(o,true,socialUsed,8);
+        continue;
+        }
+      }
+
+    // Chat (bilateral) if target can respond, is free, and within chatRangeSec.
+    if(respOk && ss.pairOf[other]==NoPair && !onCooldown(sim,npc,other) && totalTr<=cfg.chatRangeSec &&
+       (!anchored || socCrit) && aff>-40) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::Chat;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = totalTr;
+      pushOpt(o,true,socialUsed,8);
+      }
+
+    // Gossip if we hold a fresh belief that target does not know yet.
+    if(bestBeliefIdx>=0 && !anchored && totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other) &&
+       beliefs[size_t(bestBeliefIdx)].subject!=residentIdOf(sim,other)) {
+      const auto& bSrc = beliefs[size_t(bestBeliefIdx)];
+      bool alreadyKnows = false;
+      for(const auto& ob:beliefsOf(sim,other))
+        if(ob.kind==bSrc.kind && ob.subject==bSrc.subject && ob.object==bSrc.object && ob.strength>=bSrc.strength)
+          alreadyKnows = true;
+      if(!alreadyKnows) {
+        Option o;
+        o.type         = OptionType::Social;
+        o.socialAction = SocialAction::Gossip;
+        o.targetNpc    = other;
+        o.point        = targetPt;
+        o.state        = talkState;
+        o.travel       = totalTr;
+        o.payloadSlot  = uint8_t(bestBeliefIdx);
+        pushOpt(o,true,socialUsed,8);
+        }
+      }
+
+    // HelpShareFood if friend/household is hungry and we have spare food.
+    if(respOk && !anchored && ss.pairOf[other]==NoPair && ss.foodStock[npc]>=2 && aff>=10 &&
+       foodNeed<needCount(w) && needLevel(sim,other,foodNeed)<=0.45 &&
+       totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::HelpShareFood;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = totalTr;
+      o.foodDelta    = -1;
+      pushOpt(o,true,socialUsed,8);
+      }
+
+    // HelpGiveCoin if friend is broke and we have spare gold.
+    if(respOk && !anchored && ss.pairOf[other]==NoPair && ss.gold[npc]>=25 && ss.gold[other]<cfg.baseMealPrice &&
+       aff>=15 && totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::HelpGiveCoin;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = totalTr;
+      o.goldDelta    = -10;
+      pushOpt(o,true,socialUsed,8);
+      }
+
+    // ConflictAmends if we owe other money (debt < 0) and have gold.
+    if(respOk && !anchored && ss.pairOf[other]==NoPair && rel && rel->debt<0 && ss.gold[npc]>0 &&
+       totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
+      const int16_t pay = int16_t(std::min<int32_t>(ss.gold[npc],-int32_t(rel->debt)));
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::ConflictAmends;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = totalTr;
+      o.goldDelta    = int16_t(-pay);
+      pushOpt(o,true,socialUsed,8);
+      }
+
+    // ConflictArgue / ConflictAccuse if strong animosity or overdue debt owed to us.
+    if(!anchored && totalTr<=cfg.chatRangeSec && !onCooldown(sim,npc,other) &&
+       (aff<=-45 || (rel && rel->debt>=10))) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = (aff<=-40) ? SocialAction::ConflictAccuse : SocialAction::ConflictArgue;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = totalTr;
+      pushOpt(o,true,socialUsed,8);
+      }
+    }
+
+  // --- Bucket 2: Economy (quota 4) ---
+  size_t econUsed = 0;
+  for(uint32_t other:candNpcs) {
+    if(econUsed>=4)
+      break;
+    const auto role = SocialRole(ss.socialRole[other]);
+    if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
+      continue;
+    if(isAsleep(sim,other) || moving(sim.s,other))
+      continue;
+    // Hard mask: merchant refuses hostile customers (aff <= -50)!
+    const int8_t mAff = relationAffinity(sim,other,residentIdOf(sim,npc));
+    if(mAff<=cfg.merchantRefuseAff)
+      continue;
+    const uint32_t targetPt = predictedPoint(sim,other);
+    const Time tr = walkTimeBetween(sim,npc,origin,targetPt);
+    if(tr<0 || ahead+tr>w.config.decisions.travelLimit)
+      continue;
+    const int32_t mStock = ss.merchantFood.count(other) ? ss.merchantFood[other] : 0;
+
+    // Buy meal (allowed even during anchor if food critical).
+    const int32_t mp = mealPrice(sim,other);
+    if(ss.gold[npc]>=mp && mStock>0 && (!anchored || foodCrit)) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::TradeBuyMeal;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = eatState;
+      o.travel       = ahead+tr;
+      o.goldDelta    = int16_t(-mp);
+      pushOpt(o,true,econUsed,4);
+      }
+    // Buy food stock (free hours).
+    const int32_t fp = foodPrice(sim,other);
+    if(!anchored && ss.gold[npc]>=fp && mStock>=2 && ss.foodStock[npc]<4) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::TradeBuyFood;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = ahead+tr;
+      o.goldDelta    = int16_t(-fp);
+      o.foodDelta    = +2;
+      pushOpt(o,true,econUsed,4);
+      }
+    // Sell goods stock (producers converting goods -> gold!).
+    if(!anchored && ss.goodsStock[npc]>0) {
+      const int32_t gp = goodsPrice(sim,other);
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::TradeSellGoods;
+      o.targetNpc    = other;
+      o.point        = targetPt;
+      o.state        = talkState;
+      o.travel       = ahead+tr;
+      o.goldDelta    = int16_t(gp);
+      pushOpt(o,true,econUsed,4);
+      }
+    }
+
+  // --- Bucket 3: Tasks & Duty Shifts (quota 4) ---
+  size_t taskUsed = 0;
+  if(ss.activeTask[npc]!=NoTask && ss.activeTask[npc]<ss.tasks.size()) {
+    const auto& t = ss.tasks[ss.activeTask[npc]];
+    if(t.status==uint8_t(TaskStatus::Active)) {
+      const bool hasNpcTgt = t.targetNpc!=NoNpc && t.targetNpc!=PlayerId;
+      const uint32_t tSlot = hasNpcTgt ? slotOfResidentId(sim,t.targetNpc) : NoNpc;
+      uint32_t destPt = t.targetObj<w.points.size() ? t.targetObj : NoPoint;
+      if(tSlot<ss.gold.size()) destPt = predictedPoint(sim,tSlot);
+      if(destPt==NoPoint) destPt = origin;
+      const bool fetchReady = t.kind!=uint8_t(TaskKind::FetchFood) ||
+                              (ss.foodStock[npc]>0 && tSlot<ss.gold.size() && ss.foodStock[tSlot]<16 && isHumanActive(sim,tSlot));
+      const bool newsReady  = t.kind!=uint8_t(TaskKind::DeliverNews) ||
+                              (tSlot<ss.gold.size() && isHumanActive(sim,tSlot) &&
+                               t.targetObj<beliefsOf(sim,npc).size());
+      bool debtReady = true;
+      if(t.kind==uint8_t(TaskKind::SettleDebt)) {
+        const auto* r = tSlot<ss.gold.size() ? findRelation(sim,npc,t.targetNpc) : nullptr;
+        const int32_t owed = (r && r->debt<0) ? -int32_t(r->debt) : 0;
+        debtReady = tSlot<ss.gold.size() && isHumanActive(sim,tSlot) && owed>0 && ss.gold[npc]>=owed;
+        }
+      const bool targetAlive = !hasNpcTgt || (tSlot<ss.gold.size() && isHumanActive(sim,tSlot) && !onCooldown(sim,npc,tSlot));
+      const Time tr = (fetchReady && newsReady && debtReady && targetAlive) ? walkTimeBetween(sim,npc,origin,destPt) : -1;
+      if(tr>=0 && ahead+tr<=cfg.taskRangeSec) {
+        Option o;
+        o.type         = OptionType::Social;
+        o.socialAction = SocialAction::TaskWork;
+        o.targetNpc    = tSlot;
+        o.point        = destPt;
+        o.state        = talkState;
+        o.travel       = ahead+tr;
+        o.goldDelta    = int16_t(t.reward);
+        pushOpt(o,true,taskUsed,4);
+        }
+      // Option to delegate active task to a trusted nearby acquaintance (exclude personal SettleDebt).
+      if(!anchored && t.parentId==NoTask && t.kind!=uint8_t(TaskKind::SettleDebt)) {
+        for(uint32_t other:candNpcs) {
+          if(taskUsed>=3)
+            break;
+          if(!canRespondSocial(sim,other) || isAsleep(sim,other) || ss.pairOf[other]!=NoPair || ss.activeTask[other]!=NoTask)
+            continue;
+          if(relationTrust(sim,npc,residentIdOf(sim,other))<140)
+            continue;
+          const uint32_t pt = predictedPoint(sim,other);
+          const Time dtr = walkTimeBetween(sim,npc,origin,pt);
+          if(dtr>=0 && ahead+dtr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
+            Option o;
+            o.type         = OptionType::Social;
+            o.socialAction = SocialAction::TaskDelegate;
+            o.targetNpc    = other;
+            o.point        = pt;
+            o.state        = talkState;
+            o.travel       = ahead+dtr;
+            pushOpt(o,true,taskUsed,4);
+            break;
+            }
+          }
+        }
+      }
+    }
+  // ShiftHandoff for DutyGroup members near shift change or with accumulated duty time.
+  if(ss.dutyGroupOf[npc]!=NoDutyGroup) {
+    const uint32_t partner = dutyPartner(sim,npc);
+    if(partner<ss.gold.size() && canRespondSocial(sim,partner) && !isAsleep(sim,partner) && ss.pairOf[partner]==NoPair &&
+       !onCooldown(sim,npc,partner) && (ss.dutyWorkSec[npc]>=30*60 || (ss.dutyFlags[npc] & DutyHandoffDue)!=0)) {
+      const uint32_t pt = predictedPoint(sim,partner);
+      const Time tr = walkTimeBetween(sim,npc,origin,pt);
+      if(tr>=0 && ahead+tr<=cfg.gossipRangeSec) {
+        Option o;
+        o.type         = OptionType::Social;
+        o.socialAction = SocialAction::ShiftHandoff;
+        o.targetNpc    = partner;
+        o.point        = pt;
+        o.state        = talkState;
+        o.travel       = ahead+tr;
+        pushOpt(o,true,taskUsed,4);
+        }
+      }
+    }
+
+  // --- Bucket 4: Safety & Character-Gated Crime (quota 3) ---
+  size_t safeUsed = 0;
+  if(lowSafety) {
+    // Shelter: move to own start point / indoor room.
+    const uint32_t home = npc<w.npcs.size() ? w.npcs.startPoint[npc] : origin;
+    const Time tr = walkTimeBetween(sim,npc,origin,home);
+    if(tr>=0 && ahead+tr<=w.config.decisions.travelLimit) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::SafetyShelter;
+      o.point        = home;
+      o.state        = talkState;
+      o.travel       = ahead+tr;
+      pushOpt(o,true,safeUsed,3);
+      }
+    // AlertGuard if we have a major crime/threat belief and a guard is reachable.
+    int crimeBelief = -1;
+    for(size_t bi=0; bi<beliefs.size(); ++bi) {
+      const auto bk = BeliefKind(beliefs[bi].kind);
+      if((beliefIsMajor(bk) || bk==BeliefKind::ThreatAtPlace) && !beliefExpired(sim,beliefs[bi])) {
+        crimeBelief = int(bi);
+        break;
+        }
+      }
+    if(crimeBelief>=0) {
+      for(uint32_t other:candNpcs) {
+        if(safeUsed>=2)
+          break;
+        if(isAsleep(sim,other) || ss.dutyGroupOf[other]==NoDutyGroup)
+          continue;
+        const uint32_t pt = predictedPoint(sim,other);
+        const Time gtr = walkTimeBetween(sim,npc,origin,pt);
+        if(gtr>=0 && ahead+gtr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
+          Option o;
+          o.type         = OptionType::Social;
+          o.socialAction = SocialAction::SafetyAlertGuard;
+          o.targetNpc    = other;
+          o.point        = pt;
+          o.state        = talkState;
+          o.travel       = ahead+gtr;
+          o.payloadSlot  = uint8_t(crimeBelief);
+          pushOpt(o,true,safeUsed,3);
+          break;
+          }
+        }
+      }
+    // Brave / guard intervene.
+    const int courage = traitScale(w,npc,"courage");
+    if(courage>=4 || ss.dutyGroupOf[npc]!=NoDutyGroup) {
+      Option o;
+      o.type         = OptionType::Social;
+      o.socialAction = SocialAction::SafetyIntervene;
+      o.point        = origin;
+      o.state        = talkState;
+      o.travel       = ahead;
+      pushOpt(o,true,safeUsed,3);
+      }
+    }
+
+  // Personality-gated Steal (honesty <= 2 AND (greed >= 4 OR critical hunger with gold==0 && foodStock==0)).
+  const int honesty = traitScale(w,npc,"honesty");
+  const int greed   = traitScale(w,npc,"greed");
+  const bool desperate = foodCrit && ss.gold[npc]==0 && ss.foodStock[npc]==0;
+  const bool stealReady = !ss.stealCooldown.count(npc) || sim.s.now>=ss.stealCooldown[npc];
+  if(honesty<=2 && (greed>=4 || desperate) && stealReady && (!anchored || desperate)) {
+    for(uint32_t other:candNpcs) {
+      if(safeUsed>=3)
+        break;
+      if(ss.gold[other]<=0 && ss.foodStock[other]==0)
+        continue;
+      if(onCooldown(sim,npc,other))
+        continue;
+      if(relationAffinity(sim,npc,residentIdOf(sim,other))>=40)
+        continue; // don't rob close friends/family
+      const uint32_t pt = predictedPoint(sim,other);
+      const Time str = walkTimeBetween(sim,npc,origin,pt);
+      if(str>=0 && ahead+str<=cfg.chatRangeSec) {
+        Option o;
+        o.type         = OptionType::Social;
+        o.socialAction = SocialAction::Steal;
+        o.targetNpc    = other;
+        o.point        = pt;
+        o.state        = talkState;
+        o.travel       = ahead+str;
+        o.goldDelta    = int16_t(std::min<int32_t>(10,ss.gold[other]));
+        pushOpt(o,true,safeUsed,3);
+        break;
+        }
+      }
+    }
+  }
+
+bool applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t /*cause*/) {
+  if(!socialEnabled(sim) || o.type!=OptionType::Social || !isHumanActive(sim,npc))
+    return false;
+  auto& ss = sim.s.social;
+  auto& s  = sim.s;
+
+  // Handle RespondAccept / RespondDecline immediately!
+  if(o.socialAction==SocialAction::RespondAccept || o.socialAction==SocialAction::RespondDecline) {
+    const auto resume = [&]() {
+      if(s.mode[npc]==uint8_t(Mode::Finished)) askSocial(sim,npc,CauseFinished);
+      else if(s.mode[npc]==uint8_t(Mode::Routine) && (s.flags[npc] & PendingStart)!=0) askSocial(sim,npc,CauseFreeEntry);
+      };
+    auto it = ss.proposals.find(npc);
+    if(it==ss.proposals.end()) { resume(); return true; }
+    const auto prop = it->second;
+    ss.proposals.erase(it);
+    const bool accepted = o.socialAction==SocialAction::RespondAccept;
+    emit(sim,EventKind::SocialResponded,npc,accepted ? 1 : 0,uint32_t(prop.action),prop.fromNpc,prop.pairId);
+    if(prop.pairId>=ss.pairs.size() || ss.pairs[prop.pairId].phase!=PairedPhase::WaitingResponse) { resume(); return true; }
+    if(accepted) {
+      ++ss.stats.proposalsAccepted;
+      startActivePaired(sim,prop.pairId);
+      } else {
+      ++ss.stats.proposalsDeclined;
+      clampMood(ss.mood[prop.fromNpc],-250);
+      setCooldown(sim,prop.fromNpc,npc,sim.world->config.social.pairCooldownSec);
+      const uint32_t init = prop.fromNpc;
+      releasePair(sim,prop.pairId);
+      if(init<s.mode.size() && s.mode[init]==uint8_t(Mode::Chosen)) {
+        const auto* act = chosenActivity(s,init);
+        if(!act || OptionType(act->type)==OptionType::Social) finishSocialSlot(sim,init);
+        }
+      resume();
+      }
+    return true;
+    }
+
+  // Simultaneous mutual merge: handle both Approaching and co-located WaitingResponse BEFORE cancelling proposal!
+  const uint32_t target = o.targetNpc;
+  if(o.socialAction==SocialAction::Chat && target<ss.pairOf.size() && ss.pairOf[target]!=NoPair) {
+    auto& ps = ss.pairs[ss.pairOf[target]];
+    if(ps.action==SocialAction::Chat &&
+       (ps.phase==PairedPhase::Approaching || ps.phase==PairedPhase::WaitingResponse) &&
+       ps.count>=2 && ps.participants[1]==npc) {
+      ss.proposals.erase(npc);
+      ss.pendingTarget.erase(npc);
+      releaseForSocial(sim,npc);
+      ss.pairOf[npc] = ps.id;
+      const bool together = !moving(s,target) && !moving(s,npc) &&
+                            (s.place[npc]==s.place[target] || near(*sim.world,s.place[npc],s.place[target]));
+      if(together) {
+        startActivePaired(sim,ps.id);
+        return true;
+        }
+      ps.phase = PairedPhase::Approaching;
+      ps.deadline = std::max(ps.deadline,toSimTime(s.now+o.travel+5*60));
+      s.mode[npc] = uint8_t(Mode::Chosen);
+      auto& act = allocChosenActivity(s,npc);
+      act.type   = uint8_t(OptionType::Social);
+      act.kind   = uint16_t(SocialAction::Chat);
+      act.point  = ps.point;
+      act.object = NoObject;
+      act.begin  = NoSimTime;
+      act.end    = NeverSimTime;
+      act.minEnd = NeverSimTime;
+      const uint32_t tRes = target<s.place.size() ? residentIdOf(sim,target) : target;
+      ss.pendingTarget[npc] = (uint64_t(tRes)<<32) | target;
+      const uint16_t st = o.state<sim.world->stateNames.size() ? o.state : s.state[npc];
+      setState(sim,npc,st,ActivityReason::Chosen,moving(s,npc) ? NoPoint : s.place[npc]);
+      if(!moving(s,npc))
+        follow(sim,npc);
+      return true;
+      }
+    }
+
+  cancelSocialActivity(sim,npc);
+  releaseForSocial(sim,npc);
+  const bool bilateral = o.socialAction==SocialAction::Chat || o.socialAction==SocialAction::JoinChat ||
+                         o.socialAction==SocialAction::HelpShareFood || o.socialAction==SocialAction::HelpGiveCoin ||
+                         o.socialAction==SocialAction::TaskDelegate || o.socialAction==SocialAction::ShiftHandoff ||
+                         o.socialAction==SocialAction::ConflictAmends;
+
+  // Set up walk/arrival via ChosenActivity (keep act.object == NoObject so body binding never binds a mobsi!).
+  s.mode[npc] = uint8_t(Mode::Chosen);
+  auto& act = allocChosenActivity(s,npc);
+  act.type   = uint8_t(OptionType::Social);
+  act.kind   = uint16_t(o.socialAction);
+  act.point  = o.point;
+  act.object = NoObject;
+  act.begin  = NoSimTime;
+  act.end    = NeverSimTime;
+  act.minEnd = NeverSimTime;
+  act.finish = o.payloadSlot;
+  if(o.socialAction==SocialAction::TaskWork)
+    ss.pendingTarget[npc] = (uint64_t(ss.activeTask[npc])<<32) | ss.activeTask[npc];
+  else {
+    const uint32_t tRes = target<s.place.size() ? residentIdOf(sim,target) : target;
+    ss.pendingTarget[npc] = (uint64_t(tRes)<<32) | target;
+    }
+
+  if(bilateral) {
+    const uint32_t pid = allocPair(ss);
+    auto& ps = ss.pairs[pid];
+    ps.action          = o.socialAction;
+    ps.phase           = PairedPhase::Approaching;
+    ps.initiator       = npc;
+    ps.participants[0] = npc;
+    ps.participants[1] = target;
+    ps.count           = 2;
+    ps.point           = o.point;
+    ps.payloadSlot     = o.payloadSlot;
+    ps.goldAmount      = o.goldDelta<0 ? int16_t(-o.goldDelta) : o.goldDelta;
+    ps.foodAmount      = o.foodDelta<0 ? int8_t(-o.foodDelta) : o.foodDelta;
+    ps.taskId          = ss.activeTask[npc];
+    ps.deadline        = toSimTime(s.now+o.travel+5*60); // strict approach timeout!
+    ss.pairOf[npc]     = pid;
+    pushSocial(sim,ps.deadline,npc);
+    emit(sim,EventKind::SocialProposed,npc,0,uint32_t(o.socialAction),target,o.point);
+    }
+
+  const uint16_t st = o.state<sim.world->stateNames.size() ? o.state : s.state[npc];
+  setState(sim,npc,st,ActivityReason::Chosen,moving(s,npc) ? NoPoint : s.place[npc]);
+  if(!moving(s,npc))
+    follow(sim,npc);
+  return true;
+  }
+
+bool arrivedSocial(Sim& sim, uint32_t npc) {
+  auto& s = sim.s;
+  auto* act = chosenActivity(s,npc);
+  if(!act || OptionType(act->type)!=OptionType::Social)
+    return false;
+  auto& ss = s.social;
+  s.bodySeq[npc] = 0;
+
+  // PatchKind::OverrideActivity arrival: keep active until act->end.
+  if(act->kind==NoKind && act->end!=NeverSimTime) {
+    act->begin = toSimTime(s.now);
+    scheduleSocialActivity(sim,npc);
+    return true;
+    }
+
+  const auto action  = SocialAction(act->kind);
+  uint32_t tgt = NoNpc, expectedRes = NoNpc;
+  if(auto it = ss.pendingTarget.find(npc); it!=ss.pendingTarget.end()) {
+    tgt         = uint32_t(it->second & 0xFFFFFFFFu);
+    expectedRes = uint32_t(it->second >> 32);
+    ss.pendingTarget.erase(it);
+    }
+  if(action==SocialAction::TaskWork) {
+    if(expectedRes!=ss.activeTask[npc]) {
+      finishSocialSlot(sim,npc);
+      return true;
+      }
+    tgt = expectedRes<ss.tasks.size() ? slotOfResidentId(sim,ss.tasks[expectedRes].targetNpc) : NoNpc;
+    } else if(tgt<s.place.size() && residentIdOf(sim,tgt)!=expectedRes) {
+    tgt = NoNpc;
+    }
+  const uint32_t pt  = act->point;
+  const uint8_t slot = act->finish;
+
+  // Check if this is a bilateral Approaching session.
+  if(npc<ss.pairOf.size() && ss.pairOf[npc]!=NoPair) {
+    const uint32_t pid = ss.pairOf[npc];
+    auto& ps = ss.pairs[pid];
+    if(ps.phase==PairedPhase::Active)
+      return true;
+    // Mutual approach rendezvous: activate only once both participants are together!
+    if(ps.phase==PairedPhase::Approaching && tgt<ss.pairOf.size() && ss.pairOf[tgt]==pid) {
+      if(!moving(s,tgt) && (s.place[tgt]==s.place[npc] || near(*sim.world,s.place[tgt],s.place[npc]))) {
+        ps.point = s.place[npc];
+        startActivePaired(sim,pid);
+        }
+      return true;
+      }
+    // JoinChat into existing active group (< 4) only when actually near the group's current point.
+    if(action==SocialAction::JoinChat && tgt<ss.pairOf.size() && ss.pairOf[tgt]!=NoPair) {
+      const uint32_t grpId = ss.pairOf[tgt];
+      auto& grp = ss.pairs[grpId];
+      if(grp.phase==PairedPhase::Active && grp.count<MaxGroupChat &&
+         (grp.action==SocialAction::Chat || grp.action==SocialAction::JoinChat) &&
+         (grp.point==s.place[npc] || near(*sim.world,grp.point,s.place[npc]))) {
+        releasePair(sim,pid);
+        grp.participants[grp.count++] = npc;
+        ss.pairOf[npc] = grpId;
+        act->begin  = toSimTime(s.now);
+        act->end    = NeverSimTime;
+        act->minEnd = grp.deadline;
+        ++ss.stats.groupJoins;
+        emit(sim,EventKind::SocialPaired,npc,2,uint32_t(SocialAction::JoinChat),tgt,grp.point);
+        return true;
+        }
+      }
+    // Target must be response-capable, stationary, reachable, awake, and free.
+    const bool tgtFree = tgt<ss.gold.size() && canRespondSocial(sim,tgt) && !isAsleep(sim,tgt) &&
+                         !moving(s,tgt) && ss.pairOf[tgt]==NoPair && !ss.proposals.count(tgt) &&
+                         (s.place[tgt]==s.place[npc] || near(*sim.world,s.place[tgt],s.place[npc]));
+    if(!tgtFree) {
+      if(tgt<ss.gold.size())
+        setCooldown(sim,npc,tgt,15*60);
+      releasePair(sim,pid);
+      finishSocialSlot(sim,npc);
+      return true;
+      }
+    // Enter WaitingResponse and ask target for 2-option [Accept, Decline]!
+    ps.phase    = PairedPhase::WaitingResponse;
+    ps.point    = s.place[npc];
+    ps.deadline = toSimTime(s.now+60);
+    SocialProposal prop;
+    prop.pairId      = pid;
+    prop.fromNpc     = npc;
+    prop.action      = ps.action;
+    prop.point       = ps.point;
+    prop.taskId      = ps.taskId;
+    prop.expiresAt   = ps.deadline;
+    prop.payloadSlot = ps.payloadSlot;
+    prop.goldAmount  = ps.goldAmount;
+    prop.foodAmount  = ps.foodAmount;
+    ss.proposals[tgt] = prop;
+    pushSocial(sim,ps.deadline,npc);
+    askSocial(sim,tgt,CauseFreeEntry);
+    return true;
+    }
+
+  // Class I unilateral / service action: execute effect and hold for realistic duration (never dt == 0 loop).
+  Option o;
+  o.type         = OptionType::Social;
+  o.socialAction = action;
+  o.targetNpc    = tgt;
+  o.point        = pt;
+  o.payloadSlot  = slot;
+  if(!executeUnilateralSocial(sim,npc,o)) {
+    if(tgt<ss.gold.size())
+      setCooldown(sim,npc,tgt,15*60);
+    finishSocialSlot(sim,npc);
+    return true;
+    }
+  const Time dur = (action==SocialAction::TradeBuyMeal || action==SocialAction::SafetyShelter) ? 15*60 : 2*60;
+  act->begin  = toSimTime(s.now);
+  act->end    = toSimTime(s.now+dur);
+  act->minEnd = act->end;
+  scheduleSocialActivity(sim,npc);
+  return true;
+  }
+
+void cancelSocialActivity(Sim& sim, uint32_t npc) {
+  if(!socialEnabled(sim))
+    return;
+  auto& ss = sim.s.social;
+  if(npc<ss.pairOf.size() && ss.pairOf[npc]!=NoPair) {
+    const uint32_t pid = ss.pairOf[npc];
+    const auto ps = ss.pairs[pid];
+    uint32_t owned[MaxGroupChat];
+    uint8_t  ownedN = 0;
+    for(uint8_t i=0; i<ps.count; ++i) {
+      const uint32_t p = ps.participants[i];
+      if(p!=npc && p<ss.pairOf.size() && ss.pairOf[p]==pid)
+        owned[ownedN++] = p;
+      }
+    releasePair(sim,pid);
+    for(uint8_t i=0; i<ownedN; ++i) {
+      const uint32_t p = owned[i];
+      if(p<sim.s.mode.size() && sim.s.mode[p]==uint8_t(Mode::Chosen)) {
+        const auto* act = chosenActivity(sim.s,p);
+        if(!act || OptionType(act->type)==OptionType::Social)
+          finishSocialSlot(sim,p);
+        }
+      }
+    }
+  ss.proposals.erase(npc);
+  ss.pendingTarget.erase(npc);
+  }
+
+void socialExportTraveler(Sim& sim, uint32_t npc, Traveler& t) {
+  if(!socialEnabled(sim) || npc>=sim.s.social.gold.size())
+    return;
+  auto& ss = sim.s.social;
+  t.hasSocial  = true;
+  t.gold       = ss.gold[npc];
+  t.foodStock  = ss.foodStock[npc];
+  t.goodsStock = ss.goodsStock[npc];
+  t.mood       = ss.mood[npc];
+  t.safety     = ss.safety[npc];
+  t.beliefCount = 0;
+  // Export up to TravelerBeliefs (4) freshest non-expired beliefs so rumors travel between regions!
+  purgeExpiredBeliefs(sim,npc);
+  const auto bl = beliefsOf(sim,npc);
+  std::vector<BeliefSlot> sorted(bl.begin(),bl.end());
+  std::sort(sorted.begin(),sorted.end(),[](const BeliefSlot& a, const BeliefSlot& b) {
+    return a.timeMin!=b.timeMin ? a.timeMin>b.timeMin : a.strength>b.strength;
+    });
+  for(size_t i=0; i<sorted.size() && i<TravelerBeliefs; ++i) {
+    t.beliefs[t.beliefCount] = sorted[i];
+    t.beliefs[t.beliefCount].flags = uint8_t(t.beliefs[t.beliefCount].flags & ~BeliefTaskPinned);
+    ++t.beliefCount;
+    }
+  t.taskWorldHash = sim.world->exportHash;
+  if(auto it = ss.guestOriginTask.find(npc); it!=ss.guestOriginTask.end()) {
+    const uint32_t srcTid   = uint32_t(it->second >> 32);
+    const uint32_t localTid = uint32_t(it->second & 0xFFFFFFFFu);
+    if(localTid<ss.tasks.size()) {
+      t.activeTask    = ss.tasks[localTid];
+      t.activeTask.id = srcTid;
+      } else {
+      t.activeTask = Task{};
+      }
+    } else if(ss.activeTask[npc]!=NoTask && ss.activeTask[npc]<ss.tasks.size()) {
+    t.activeTask = ss.tasks[ss.activeTask[npc]];
+    } else {
+    t.activeTask = Task{};
+    }
+  }
+
+static void importBeliefs(Sim& sim, uint32_t slot, const Traveler& t) {
+  const bool local = t.taskWorldHash!=0 && t.taskWorldHash==sim.world->exportHash;
+  for(uint8_t i=0; i<t.beliefCount && i<TravelerBeliefs; ++i) {
+    auto belief = t.beliefs[i];
+    if(!local) {
+      if(belief.subject!=PlayerId && belief.subject!=NoNpc)
+        continue;
+      if(belief.object!=PlayerId)
+        belief.object = NoNpc;
+      }
+    addBelief(sim,slot,belief);
+    }
+  }
+
+void socialImportTraveler(Sim& sim, uint32_t slot, const Traveler& t) {
+  if(!socialEnabled(sim))
+    return;
+  sizeSocialGuest(sim,slot);
+  auto& ss = sim.s.social;
+  // Reset any resident-specific social memory before applying incoming payload (recycled freeGuests slot safety).
+  ss.relCount[slot] = 0;
+  if(ss.beliefBucket[slot]!=NoBeliefBucket) ss.beliefBuckets[ss.beliefBucket[slot]].count = 0;
+  ss.activeTask[slot] = NoTask; ss.pairOf[slot] = NoPair; ss.lastActions[slot] = {0,0,0};
+  ss.dutyFlags[slot] = 0; ss.dutyGroupOf[slot] = NoDutyGroup; ss.dutyPhase[slot] = 0;
+  ss.dutyWorkSec[slot] = 0; ss.socialRole[slot] = uint8_t(SocialRole::Citizen);
+  ss.proposals.erase(slot); ss.pendingTarget.erase(slot);
+  ss.guestOriginTask.erase(slot); ss.stealCooldown.erase(slot);
+  if(!t.hasSocial) {
+    ss.gold[slot] = sim.world->config.social.startGold;
+    ss.foodStock[slot] = sim.world->config.social.startFood;
+    ss.goodsStock[slot] = 0; ss.mood[slot] = 0; ss.safety[slot] = SafetyMax;
+    settleRewards(sim,slot);
+    return;
+    }
+  ss.gold[slot]       = t.gold;
+  ss.foodStock[slot]  = t.foodStock;
+  ss.goodsStock[slot] = t.goodsStock;
+  ss.mood[slot]       = t.mood;
+  ss.safety[slot]     = t.safety;
+  const bool sameWorld = t.taskWorldHash!=0 && t.taskWorldHash==sim.world->exportHash;
+  settleRewards(sim,slot);
+  importBeliefs(sim,slot,t);
+  if(t.activeTask.id!=NoTask && t.activeTask.status==uint8_t(TaskStatus::Active) && t.activeTask.deadline>sim.s.now) {
+    // Only activate imported tasks whose destination belongs to this exported world (suspend cross-world/NPC tasks).
+    const bool hasNpcTarget = t.activeTask.targetNpc!=NoNpc && t.activeTask.targetNpc!=PlayerId;
+    const bool hasValidDest = sameWorld && t.activeTask.kind==uint8_t(TaskKind::Directive) && !hasNpcTarget &&
+                              t.activeTask.targetObj<sim.world->points.size();
+    if(hasValidDest) {
+      const bool extFunded = t.activeTask.giver==PlayerId || t.activeTask.giver==NoNpc;
+      const uint32_t destGiver = extFunded ? t.activeTask.giver : NoNpc;
+      // Only externally funded tasks pay abroad; NPC-funded rewards settle against the original giver on returnHome.
+      const uint16_t destReward = extFunded ? t.activeTask.reward : uint16_t(0);
+      const uint32_t localTid = createTaskInternal(sim,TaskKind(t.activeTask.kind),destGiver,slot,
+                                                   t.activeTask.targetNpc,t.activeTask.targetObj,
+                                                   t.activeTask.deadline,destReward,NoTask);
+      ss.guestOriginTask[slot] = (uint64_t(t.activeTask.id)<<32) | localTid;
+      }
+    }
+  }
+
+void socialReturnHome(Sim& sim, uint32_t nativeSlot, const Traveler& t) {
+  if(!socialEnabled(sim) || !t.hasSocial || nativeSlot>=sim.s.social.gold.size())
+    return;
+  auto& ss = sim.s.social;
+  ss.gold[nativeSlot]       = t.gold;
+  ss.foodStock[nativeSlot]  = t.foodStock;
+  ss.goodsStock[nativeSlot] = t.goodsStock;
+  ss.mood[nativeSlot]       = t.mood;
+  ss.safety[nativeSlot]     = t.safety;
+  settleRewards(sim,nativeSlot);
+  importBeliefs(sim,nativeSlot,t);
+  // Reconcile source task using preserved task identity and terminal outcome (never infer Done from absence).
+  if(ss.activeTask[nativeSlot]!=NoTask && ss.activeTask[nativeSlot]<ss.tasks.size()) {
+    const uint32_t tid = ss.activeTask[nativeSlot];
+    const bool matchedDone   = t.activeTask.id==tid && t.activeTask.status==uint8_t(TaskStatus::Done);
+    const bool matchedFailed = t.activeTask.id==tid &&
+                               (t.activeTask.status==uint8_t(TaskStatus::Failed) ||
+                                t.activeTask.status==uint8_t(TaskStatus::Cancelled));
+    const bool expired = sim.s.now>=ss.tasks[tid].deadline;
+    if((matchedDone || matchedFailed || expired) && ss.tasks[tid].status==uint8_t(TaskStatus::Active)) {
+      ss.activeTask[nativeSlot] = NoTask;
+      auto& task = ss.tasks[tid];
+      task.status = uint8_t(matchedDone ? TaskStatus::Done : TaskStatus::Failed);
+      if(task.kind==uint8_t(TaskKind::DeliverNews) && ss.beliefBucket[nativeSlot]!=NoBeliefBucket) {
+        auto& bk = ss.beliefBuckets[ss.beliefBucket[nativeSlot]];
+        if(task.targetObj<bk.count) bk.slots[task.targetObj].flags = uint8_t(bk.slots[task.targetObj].flags & ~BeliefTaskPinned);
+        }
+      if(matchedDone) {
+        ++ss.stats.tasksCompleted;
+        if(task.parentId!=NoTask && task.parentId<ss.tasks.size() &&
+           ss.tasks[task.parentId].status==uint8_t(TaskStatus::Active))
+          completeTask(sim,task.parentId,true);
+        // The destination already paid externally funded rewards.
+        if(task.reward>0 && task.giver!=PlayerId && task.giver!=NoNpc && !payReward(sim,task))
+          ss.unpaidTasks.push_back(tid);
+        } else {
+        ++ss.stats.tasksFailed;
+        if(task.parentId!=NoTask && task.parentId<ss.tasks.size() &&
+           ss.tasks[task.parentId].status==uint8_t(TaskStatus::Active)) {
+          const auto& parent = ss.tasks[task.parentId];
+          const uint32_t pe = slotOfResidentId(sim,parent.executor);
+          if(pe<ss.activeTask.size() && ss.activeTask[pe]==NoTask && sim.s.now<parent.deadline) {
+            ss.activeTask[pe] = task.parentId;
+            pushSocial(sim,parent.deadline,pe);
+            } else {
+            completeTask(sim,task.parentId,false);
+            }
+          }
+        }
+      detail::emit(sim,EventKind::TaskChanged,nativeSlot,task.status,task.id,task.kind,task.targetNpc);
+      } else if(ss.tasks[tid].status==uint8_t(TaskStatus::Active)) {
+      pushSocial(sim,ss.tasks[tid].deadline,nativeSlot);
+      }
+    }
+  }
+
+} // namespace detail
+} // namespace Society

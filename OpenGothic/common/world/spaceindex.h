@@ -43,8 +43,27 @@ class BaseSpaceIndex {
       float x, y, z;
       PlacedObject*  vob;
       };
+    struct PtrSlot final {
+      const PlacedObject* key   = nullptr; // nullptr = empty, ptrTombstoneKey() = deleted
+      uint32_t            slot  = 0;       // index in `arr` when count == 1
+      uint32_t            count = 0;       // multiplicity in `arr` (>1 => duplicate pointer)
+      };
+    struct PtrTable final {
+      std::vector<PtrSlot> slots;
+      size_t               live = 0;
+      size_t               tombstones = 0;
+      bool                 valid = false;
+      };
     static inline thread_local BuildProbe* buildProbe = nullptr;
     static constexpr size_t                TombstoneCompactionDivisor = 4;
+    static constexpr size_t                PtrTableSmallThreshold = 64;
+
+    static const PlacedObject* ptrTombstoneKey() noexcept {
+      return reinterpret_cast<const PlacedObject*>(uintptr_t(1));
+      }
+    static size_t              hashPtr(const PlacedObject* p) noexcept;
+    PtrSlot*                   findPtrSlot(const PlacedObject* p) const noexcept;
+    void                       rebuildPtrTable() const;
 
     std::vector<PlacedObject*>  arr;
     std::vector<PlacedObject*>  index;
@@ -53,6 +72,8 @@ class BaseSpaceIndex {
     size_t             tombstones = 0;
     uint64_t           ver = 1;
     bool               dirty = false;
+    // Lazily populated by hasObject() (> PtrTableSmallThreshold); main-thread only.
+    mutable std::unique_ptr<PtrTable> ptrTable;
 
     void               buildIndex();
     void               buildIndex(PlacedObject** v, size_t cnt, uint8_t depth);

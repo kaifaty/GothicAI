@@ -150,15 +150,29 @@ std::shared_ptr<const Lean::Rig> Lean::buildRig(const Skeleton* sk) {
   return built;
   }
 
-void Lean::setSkeleton(const Skeleton* sk) {
-  *this = Lean();
+std::shared_ptr<const Lean::Rig> Lean::cachedRig(const Skeleton* sk) {
   if(sk==nullptr)
-    return;
-  rig = sk->leanRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
+    return nullptr;
+  return sk->leanRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
     auto built = buildRig(sk);
     outBytes = built ? built->memoryBytes() : 0;
     return built;
     });
+  }
+
+bool Lean::isValidFor(const Skeleton* sk) {
+  return cachedRig(sk)!=nullptr;
+  }
+
+void Lean::probeDefault(const Skeleton* sk, Probe& p) {
+  Lean def;
+  def.rig = cachedRig(sk);
+  def.probe(p);
+  }
+
+void Lean::setSkeleton(const Skeleton* sk) {
+  *this = Lean();
+  rig = cachedRig(sk);
   }
 
 bool Lean::update(const Input& in) {

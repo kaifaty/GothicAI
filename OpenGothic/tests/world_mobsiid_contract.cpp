@@ -234,6 +234,23 @@ struct WorldMobsiIdContract final {
     return nullptr;
     }
 
+  static bool interactiveValidSetDirty(const WorldObjects& wo) noexcept {
+    return wo.interactiveValidSet.dirty;
+    }
+  static size_t interactiveValidSetSlots(const WorldObjects& wo) noexcept {
+    return wo.interactiveValidSet.slots.size();
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static Interactive* baselineValidateInteractive(const WorldObjects& wo, Interactive* def) noexcept {
+    return (def != nullptr &&
+            std::find(wo.interactiveObj.begin(), wo.interactiveObj.end(), def) != wo.interactiveObj.end())
+               ? def
+               : nullptr;
+    }
+
   static void addInteractive(WorldObjects& wo, Interactive* obj) {
     wo.addInteractive(obj);
     }
@@ -1457,6 +1474,102 @@ void runPairedBenchmarks(Gothic& gothic, size_t targetN) {
     configureActiveFraction(c.activePct);
     runMode(c.label, c.activePct, true);
     runMode(c.label, c.activePct, false);
+    }
+
+  // O(1) WorldObjects::validateInteractive contract (<= 64 linear vs > 64 hash, 0-alloc steady state,
+  // addInteractive invalidation, dangling/bogus safety) + paired A/B/B/A benchmark.
+  {
+    auto& mobs = WorldMobsiIdContract::interactiveObj(wobj);
+    CHECK(!mobs.empty());
+    Interactive* bogusMob = reinterpret_cast<Interactive*>(uintptr_t(0xDEADBEE0u));
+    CHECK(wobj.validateInteractive(nullptr) == nullptr);
+    CHECK(wobj.validateInteractive(bogusMob) == nullptr);
+    CHECK(wobj.validateInteractive(mobs.front()) == mobs.front());
+    CHECK(wobj.validateInteractive(mobs.back()) == mobs.back());
+
+    if(mobs.size() <= 64) {
+      CHECK(WorldMobsiIdContract::interactiveValidSetSlots(wobj) == 0);
+      } else {
+      CHECK(!WorldMobsiIdContract::interactiveValidSetDirty(wobj));
+      CHECK(WorldMobsiIdContract::interactiveValidSetSlots(wobj) > mobs.size());
+      }
+
+    // Steady-state 0-alloc verification.
+    uint64_t valAllocCnt = 0, valAllocByt = 0;
+    {
+      ScopedAllocCounter ac(valAllocCnt, valAllocByt);
+      CHECK(wobj.validateInteractive(mobs.front()) == mobs.front());
+      CHECK(wobj.validateInteractive(mobs[mobs.size() / 2]) == mobs[mobs.size() / 2]);
+      CHECK(wobj.validateInteractive(mobs.back()) == mobs.back());
+      CHECK(wobj.validateInteractive(nullptr) == nullptr);
+      CHECK(wobj.validateInteractive(bogusMob) == nullptr);
+      }
+    CHECK(valAllocCnt == 0 && valAllocByt == 0);
+
+    // Mid-session addInteractive must invalidate warm interactiveValidSet and expose the newly added mob.
+    if(mobs.size() > 64) {
+      const size_t beforeCount = mobs.size();
+      world->addPlacement(
+        WorldFixture::makeMob(*world, 900000u + static_cast<uint32_t>(beforeCount), "empty_game:test_anvil", 10.f, 100.f, 10.f),
+        true);
+      CHECK(mobs.size() == beforeCount + 1);
+      CHECK(WorldMobsiIdContract::interactiveValidSetDirty(wobj));
+      Interactive* addedMob = mobs.back();
+      CHECK(wobj.validateInteractive(addedMob) == addedMob);
+      CHECK(!WorldMobsiIdContract::interactiveValidSetDirty(wobj));
+      }
+
+    // Paired A/B/B/A benchmark for N > 64.
+    if(mobs.size() > 64) {
+      constexpr size_t QBatch = 256;
+      const size_t valRounds = (targetN <= 1000) ? 80 : 40;
+      std::vector<Interactive*> queries;
+      queries.reserve(QBatch);
+      for(size_t q = 0; q < QBatch; ++q) {
+        if((q & 3u) == 3u)
+          queries.push_back(bogusMob);
+        else
+          queries.push_back(mobs[(mobs.size() - 1u) - (q * 17u) % mobs.size()]);
+        }
+
+      volatile uint64_t valSink = 0;
+      std::vector<double> beforeUs, afterUs;
+      beforeUs.reserve(valRounds);
+      afterUs.reserve(valRounds);
+      for(size_t r = 0; r < valRounds; ++r) {
+        auto runBefore = [&]() {
+          const auto t0 = Clock::now();
+          uint64_t hits = 0;
+          for(Interactive* q : queries)
+            hits += (WorldMobsiIdContract::baselineValidateInteractive(wobj, q) != nullptr) ? 1u : 0u;
+          const auto t1 = Clock::now();
+          valSink = hits;
+          beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+          };
+        auto runAfter = [&]() {
+          const auto t0 = Clock::now();
+          uint64_t hits = 0;
+          for(Interactive* q : queries)
+            hits += (wobj.validateInteractive(q) != nullptr) ? 1u : 0u;
+          const auto t1 = Clock::now();
+          valSink = hits;
+          afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+          };
+        if((r & 1u) == 0u) {
+          runBefore();
+          runAfter();
+          } else {
+          runAfter();
+          runBefore();
+          }
+        }
+      (void)valSink;
+      const TimingStats bStats = summarizeTimingsUs(beforeUs);
+      const TimingStats aStats = summarizeTimingsUs(afterUs);
+      std::printf("BENCH validate_interactive_256q N=%zu rounds=%zu "
+                  "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                  mobs.size(), valRounds, bStats.medianUs, bStats.p95Us, aStats.medianUs, aStats.p95Us);
+      }
     }
   std::fflush(stdout);
   }

@@ -110,6 +110,21 @@ struct WorldNpcIdContract final {
   static bool makeAnimLodView(const WorldObjects& wo, AnimationLod::View& out) {
     return wo.makeAnimationLodView(out);
     }
+
+  static bool npcValidSetDirty(const WorldObjects& wo) noexcept { return wo.npcValidSet.dirty; }
+  static size_t npcValidSetSlots(const WorldObjects& wo) noexcept { return wo.npcValidSet.slots.size(); }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static Npc* baselineValidateNpc(const WorldObjects& wo, Npc* def) noexcept {
+    if(def == nullptr)
+      return nullptr;
+    for(const auto& i : wo.npcArr)
+      if(i.get() == def)
+        return def;
+    return nullptr;
+    }
   };
 
 namespace {
@@ -600,6 +615,68 @@ void testBaselineSanity(Gothic& gothic) {
           }
         }
     }
+  }
+
+  // validateNpc <= 64 linear fallback, > 64 lazy hash, shrink <= 64 cleanup, and re-grow > 64 rebuild.
+  {
+    auto  valSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* valWorld   = valSession->world();
+    auto* valHero    = valSession->player();
+    CHECK(valWorld != nullptr && valHero != nullptr);
+    if(valWorld != nullptr && valHero != nullptr) {
+      auto&       valWobj = WorldNpcIdContract::wobj(*valWorld);
+      const auto& arr     = WorldNpcIdContract::npcArr(valWobj);
+      Npc*        valInv  = valWorld->addNpc(valHero->instanceSymbol(), "NONEXISTENT_WP_VALIDATE_TEST");
+      CHECK(valInv != nullptr);
+      CHECK(arr.size() <= 64);
+      CHECK(valWobj.validateNpc(arr.front().get()) == arr.front().get());
+      CHECK(valWobj.validateNpc(arr.back().get()) == arr.back().get());
+      if(valInv != nullptr)
+        CHECK(valWobj.validateNpc(valInv) == nullptr);
+      CHECK(WorldNpcIdContract::npcValidSetSlots(valWobj) == 0);
+
+      // Grow above threshold (64): builds ptr set on validateNpc.
+      std::vector<Npc*> grown;
+      while(arr.size() < 72) {
+        Npc* n = valWorld->addNpc(valHero->instanceSymbol(), valHero->position() + Tempest::Vec3{300.f + float(arr.size()) * 5.f, 0.f, 100.f});
+        CHECK(n != nullptr);
+        if(n == nullptr)
+          break;
+        grown.push_back(n);
+        }
+      CHECK(arr.size() == 72);
+      CHECK(valWobj.validateNpc(grown.back()) == grown.back());
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(valWobj));
+      CHECK(WorldNpcIdContract::npcValidSetSlots(valWobj) > arr.size());
+
+      // Shrink back <= 64: validateNpc clears stale slots and stays accurate.
+      while(arr.size() > 48 && !grown.empty()) {
+        Npc* victim = grown.back();
+        grown.pop_back();
+        auto taken = WorldNpcIdContract::takeNpc(valWobj, victim);
+        CHECK(taken != nullptr);
+        taken.reset();
+        CHECK(valWobj.validateNpc(victim) == nullptr);
+        }
+      CHECK(arr.size() == 48);
+      CHECK(valWobj.validateNpc(arr.back().get()) == arr.back().get());
+      CHECK(WorldNpcIdContract::npcValidSetSlots(valWobj) == 0);
+
+      // Re-grow > 64: validateNpc rebuilds cleanly and finds newly added NPC.
+      Npc* lastRegrown = nullptr;
+      while(arr.size() < 70) {
+        lastRegrown = valWorld->addNpc(valHero->instanceSymbol(), valHero->position() + Tempest::Vec3{400.f + float(arr.size()) * 5.f, 0.f, 150.f});
+        CHECK(lastRegrown != nullptr);
+        if(lastRegrown == nullptr)
+          break;
+        }
+      CHECK(arr.size() == 70);
+      if(lastRegrown != nullptr) {
+        CHECK(valWobj.validateNpc(lastRegrown) == lastRegrown);
+        CHECK(!WorldNpcIdContract::npcValidSetDirty(valWobj));
+        CHECK(WorldNpcIdContract::npcValidSetSlots(valWobj) > arr.size());
+        }
+      }
   }
   }
 
@@ -1516,6 +1593,111 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
     const TimingStats reversedStats = summarizeTimingsUs(reversedUs);
     std::printf("BENCH maint_sort_reversed N=%zu rounds=%zu median_us=%.3f p95_us=%.3f total_ms=%.3f\n",
                 targetN, sortRounds, reversedStats.medianUs, reversedStats.p95Us, reversedStats.totalMs);
+  }
+
+  // O(1) validateNpc contract (hits, misses, npcInvalid, npcRemoved, freed/dangling, invalidation) + paired A/B/B/A benchmark.
+  {
+    CHECK(wobj.validateNpc(nullptr) == nullptr);
+    CHECK(wobj.validateInteractive(nullptr) == nullptr);
+    CHECK(wobj.validateNpc(arr.front().get()) == arr.front().get());
+    CHECK(wobj.validateNpc(arr[arr.size() / 2].get()) == arr[arr.size() / 2].get());
+    CHECK(wobj.validateNpc(arr.back().get()) == arr.back().get());
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+    CHECK(WorldNpcIdContract::npcValidSetSlots(wobj) > arr.size());
+
+    Npc* bogusPtr = reinterpret_cast<Npc*>(uintptr_t(0xDEADBEE0u));
+    CHECK(wobj.validateNpc(bogusPtr) == nullptr);
+    if(invNpc != nullptr)
+      CHECK(wobj.validateNpc(invNpc) == nullptr);
+
+    // Invalidated on takeNpc & destroyed/dangling pointer must return nullptr without dereference.
+    Npc* victimPtr = arr[arr.size() / 2].get();
+    {
+      auto taken = WorldNpcIdContract::takeNpc(wobj, victimPtr);
+      CHECK(taken != nullptr);
+      CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+      taken.reset();
+      }
+    CHECK(wobj.validateNpc(victimPtr) == nullptr);
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+
+    // Invalidated on addNpc and finds newly added NPC immediately.
+    Npc* added = world->addNpc(hero->instanceSymbol(), Tempest::Vec3{10.f, 0.f, 10.f});
+    CHECK(added != nullptr);
+    if(added != nullptr) {
+      CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+      CHECK(wobj.validateNpc(added) == added);
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+
+      // Removed NPC (in npcRemoved) must return nullptr.
+      world->removeNpc(*added);
+      CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+      CHECK(wobj.validateNpc(added) == nullptr);
+      }
+
+    // Invalidated on updateSimTiers(true) real sort (perturb order first so std::is_sorted is false).
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+    if(arr.size() >= 3) {
+      std::swap(arr[1]->handle().id, arr.back()->handle().id);
+      if(arr[1]->handle().id == arr.back()->handle().id)
+        arr[1]->handle().id = arr.back()->handle().id + 1;
+      WorldNpcIdContract::setNpcSortDirty(wobj, true);
+      WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+      CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+      }
+    CHECK(wobj.validateNpc(arr.front().get()) == arr.front().get());
+    CHECK(wobj.validateNpc(arr.back().get()) == arr.back().get());
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+
+    // Paired A/B/B/A benchmark (256 queries: 75% late-slot hits + 25% misses).
+    constexpr size_t QBatch = 256;
+    const size_t valRounds = (targetN <= 1000) ? 80 : 40;
+    std::vector<Npc*> queries;
+    queries.reserve(QBatch);
+    for(size_t q = 0; q < QBatch; ++q) {
+      if((q & 3u) == 3u)
+        queries.push_back((q & 4u) ? added : bogusPtr);
+      else
+        queries.push_back(arr[(arr.size() - 1u) - (q * 17u) % arr.size()].get());
+      }
+
+    volatile uint64_t valSink = 0;
+    std::vector<double> beforeUs, afterUs;
+    beforeUs.reserve(valRounds);
+    afterUs.reserve(valRounds);
+    for(size_t r = 0; r < valRounds; ++r) {
+      auto runBefore = [&]() {
+        const auto t0 = Clock::now();
+        uint64_t hits = 0;
+        for(Npc* q : queries)
+          hits += (WorldNpcIdContract::baselineValidateNpc(wobj, q) != nullptr) ? 1u : 0u;
+        const auto t1 = Clock::now();
+        valSink = hits;
+        beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      auto runAfter = [&]() {
+        const auto t0 = Clock::now();
+        uint64_t hits = 0;
+        for(Npc* q : queries)
+          hits += (wobj.validateNpc(q) != nullptr) ? 1u : 0u;
+        const auto t1 = Clock::now();
+        valSink = hits;
+        afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+        };
+      if((r & 1u) == 0u) {
+        runBefore();
+        runAfter();
+        } else {
+        runAfter();
+        runBefore();
+        }
+      }
+    (void)valSink;
+    const TimingStats bStats = summarizeTimingsUs(beforeUs);
+    const TimingStats aStats = summarizeTimingsUs(afterUs);
+    std::printf("BENCH validate_npc_256q N=%zu rounds=%zu "
+                "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                arr.size(), valRounds, bStats.medianUs, bStats.p95Us, aStats.medianUs, aStats.p95Us);
   }
 
   std::fflush(stdout);

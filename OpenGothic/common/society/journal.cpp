@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <type_traits>
 
@@ -48,7 +49,9 @@ std::string header(const World& w, uint64_t seed, std::string_view policy) {
   if(!policy.empty() && needs==0)
     throw std::invalid_argument("society journal: decisions need needs");
   std::string out(Magic,sizeof(Magic));
-  put(out,!policy.empty() ? DecisionsVersion : needs>0 ? NeedsVersion : Version);
+  const uint32_t ver = !policy.empty() ? (w.config.social.enabled ? SocialVersion : DecisionsVersion)
+                     : needs>0 ? NeedsVersion : Version;
+  put(out,ver);
   put(out,RecordBytes);
   put(out,w.exportHash);
   put(out,seed);
@@ -162,16 +165,21 @@ void append(std::string& out, Sim& sim) {
         out += ",routine,-";
         } else {
         const auto* act = chosenActivity(s,i);
-        out += ",need,";
-        out += w.config.objectKinds.id[act->kind];
-        out += ':';
-        if(OptionType(act->type)==OptionType::Object) {
-          const auto& vob = w.objects.vob[act->object];
-          if(vob.empty())
-            out += "#"+std::to_string(act->object); else
-            clean(out,vob);
+        if(act!=nullptr && OptionType(act->type)==OptionType::Social) {
+          out += ",social,action:";
+          out += std::to_string(unsigned(act->kind));
           } else {
-          clean(out,w.points.name[act->point]);
+          out += ",need,";
+          out += w.config.objectKinds.id[act->kind];
+          out += ':';
+          if(OptionType(act->type)==OptionType::Object) {
+            const auto& vob = w.objects.vob[act->object];
+            if(vob.empty())
+              out += "#"+std::to_string(act->object); else
+              clean(out,vob);
+            } else {
+            clean(out,w.points.name[act->point]);
+            }
           }
         }
       }
@@ -180,4 +188,92 @@ void append(std::string& out, Sim& sim) {
   }
 
 }
+
+std::string formatTraceLine(const World& w, const Event& e) {
+  const int64_t day  = e.time/DaySeconds;
+  const int64_t tod  = ((e.time%DaySeconds)+DaySeconds)%DaySeconds;
+  const int     hh   = int(tod/3600);
+  const int     mm   = int((tod%3600)/60);
+  const auto npcName = [&](uint32_t id) -> std::string {
+    if(id==PlayerId) return "HERO";
+    if(id<w.npcs.size()) return w.npcs.name[id].empty() ? w.npcs.key[id] : w.npcs.name[id];
+    return "#"+std::to_string(id);
+    };
+  const auto ptName = [&](uint32_t p) -> std::string {
+    return p<w.points.size() ? w.points.name[p] : "-";
+    };
+  char head[48];
+  std::snprintf(head,sizeof(head),"D%lld %02d:%02d %-14s ",(long long)day,hh,mm,eventName(e.kind));
+  std::ostringstream os;
+  os << head;
+  switch(e.kind) {
+    case EventKind::RoutineEntry:
+      os << "routine " << (e.a<w.stateNames.size() ? w.stateNames[e.a] : "-") << " @ " << ptName(e.b);
+      break;
+    case EventKind::TravelStarted:
+      os << ptName(e.a) << " -> " << ptName(e.b);
+      break;
+    case EventKind::Arrived:
+      os << "at " << ptName(e.a);
+      break;
+    case EventKind::ActivityStarted:
+      os << (e.a<w.stateNames.size() ? w.stateNames[e.a] : "-") << " @ " << ptName(e.b);
+      break;
+    case EventKind::NeedThreshold:
+      os << (e.a<w.config.needs.id.size() ? w.config.needs.id[e.a] : "?")
+         << (e.reason==0 ? " fell to " : " rose above ")
+         << (e.b==2 ? "CRITICAL" : "low");
+      break;
+    case EventKind::SocialProposed:
+      os << "proposed action=" << e.a << " to " << npcName(e.b) << " @ " << ptName(uint32_t(e.c));
+      break;
+    case EventKind::SocialResponded:
+      os << (e.reason ? "ACCEPTED" : "DECLINED") << " action=" << e.a << " from " << npcName(e.b);
+      break;
+    case EventKind::SocialPaired:
+      os << (e.reason==0 ? "started" : e.reason==2 ? "joined" : "finished")
+         << " paired action=" << e.a << " with " << npcName(e.b) << " @ " << ptName(uint32_t(e.c));
+      break;
+    case EventKind::GossipPassed:
+      os << "told " << npcName(e.a) << " belief kind=" << unsigned(e.reason)
+         << " about " << npcName(e.b) << " (str=" << e.c << ")";
+      break;
+    case EventKind::TradeDone:
+      os << (e.reason==uint8_t(SocialAction::TradeBuyMeal) ? "bought meal"
+          : e.reason==uint8_t(SocialAction::TradeBuyFood) ? "bought food" : "sold goods")
+         << " with " << npcName(e.a) << " for " << e.b << " gold (qty=" << e.c << ")";
+      break;
+    case EventKind::HelpGiven:
+      os << (e.reason==uint8_t(SocialAction::HelpShareFood) ? "shared food" : "gave coin")
+         << " to " << npcName(e.a) << " (amt=" << e.b << ")";
+      break;
+    case EventKind::TaskChanged:
+      os << "task#" << e.a << " kind=" << e.b << " status=" << unsigned(e.reason) << " target=" << npcName(uint32_t(e.c));
+      break;
+    case EventKind::ConflictHappened:
+      os << (e.reason==uint8_t(SocialAction::ConflictAmends) ? "made amends"
+          : e.reason==uint8_t(SocialAction::ConflictAccuse) ? "accused" : "argued")
+         << " with " << npcName(e.a) << (e.b ? (" ("+std::to_string(e.b)+" gold)") : "");
+      break;
+    case EventKind::ShiftHandoff:
+      os << "handoff to " << npcName(e.a) << " (group=" << e.b << ", beliefs=" << unsigned(e.reason)
+         << ", wage=" << e.c << " gold)";
+      break;
+    case EventKind::StealHappened:
+      os << (e.reason ? "CAUGHT stealing" : "stole unseen") << " from " << npcName(e.a)
+         << " (gold=" << e.b << ", food=" << e.c << ")";
+      break;
+    case EventKind::PatchApplied:
+      os << "patch kind=" << unsigned(e.reason) << " other=" << npcName(e.a) << " val=" << e.b;
+      break;
+    case EventKind::PatchRejected:
+      os << "patch REJECTED reason=" << unsigned(e.reason) << " kind=" << e.a;
+      break;
+    default:
+      os << "a=" << e.a << " b=" << e.b << " c=" << e.c;
+      break;
+    }
+  return os.str();
+  }
+
 }

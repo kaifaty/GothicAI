@@ -110,14 +110,12 @@ class RpgRoutineRuntime final {
     using ApplyOverlayFn       = std::function<void(Npc&, std::string_view mds)>;
     using ResetRoutineFn       = std::function<void(Npc&)>;
     using PortalEarthquakeFn   = std::function<void(Npc&)>;
-    using DiegoRouteFn         = std::function<int32_t(int32_t tolerance)>;
     using GuideAssessFn        = std::function<void()>;
     using InsertItemFn         = std::function<void(int32_t itemId, std::string_view point)>;
     using MonsterPerceptionsFn = std::function<void(Npc&)>;
     using MonsterBeginFn       = std::function<void(Npc&, bool desync, WalkBit mode)>;
     using MonsterEndFn         = std::function<bool(Npc&, std::string_view stateName)>;
     using IsInPlayersRoomFn    = std::function<bool(Npc&)>;
-    using IsNamedActorFn       = std::function<bool(const Npc&, std::string_view slotName)>;
 
     struct RunCallbacks final {
       PerceptionHelperFn   perceptionHelper;
@@ -137,14 +135,12 @@ class RpgRoutineRuntime final {
       ApplyOverlayFn       applyOverlay;
       ResetRoutineFn       resetRoutineNpc;
       PortalEarthquakeFn   portalEarthquake;
-      DiegoRouteFn         diegoRouteBoundary;
       GuideAssessFn        guidePlayerAssessment;
       InsertItemFn         insertItem;
       MonsterPerceptionsFn enableMonsterPerceptions;
       MonsterBeginFn       beginMonsterRoutine;
       MonsterEndFn         endMonsterRoutine;
       IsInPlayersRoomFn    isInPlayersRoom;
-      IsNamedActorFn                                             isNamedActor;
       std::function<bool(World&, Npc&, std::string_view, int&)>  combatFsmDispatch;
       int32_t                                                    currentWorldIndex = 0;
       };
@@ -217,7 +213,8 @@ class RpgRoutineRuntime final {
 
     // Table-driven native C++ routine state executors (0 Luau/tick; shared by ModGameRules & GameScript).
     static bool runItemBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
-    static bool runPointBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
+    static bool runPointBehavior(World& world, Npc& npc, std::string_view phaseName, int& result,
+                                 const RunCallbacks& cb, bool imported = false);
     static bool runMovementBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
     static bool runRoamBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);
     static bool runSocialBehavior(World& world, Npc& npc, std::string_view phaseName, int& result, const RunCallbacks& cb);

@@ -187,6 +187,9 @@ bool parseDocumentObj(const rapidjson::Value& obj, ItemDocumentDef& out,
 bool parseMapPresetObj(const rapidjson::Value& obj, ItemMapPresetDef& out,
                        bool strictTypes, std::string_view errorCtx, std::string& error);
 
+bool parseTradeCondition(const rapidjson::Value& val, TradeCondition& out,
+                         std::string_view key, std::string& error);
+bool parseTradeConditions(const rapidjson::Value& obj, TradeBatchDef& batch, std::string& error);
 bool parseTradeGrantObj(const rapidjson::Value& obj, TradeGrantDef& grant,
                         bool strictSymbol, std::string_view field, std::string& error);
 bool parseTradeGrantArray(const rapidjson::Value& val, std::vector<TradeGrantDef>& out,

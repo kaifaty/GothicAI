@@ -53,6 +53,7 @@ from .face_cues import face_eyes_demo as face_eyes_demo
 from .face_cues import face_listen_demo as face_listen_demo
 from .feats import feat_fame as feat_fame
 from .feats import feats as feats
+from .fight_reactions import fight_reactions as fight_reactions
 from .frame import frame as frame
 from .gate import gate_scenario as gate_scenario
 from .gate import gate_vouch_scenario as gate_vouch_scenario

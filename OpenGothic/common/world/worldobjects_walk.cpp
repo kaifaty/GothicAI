@@ -26,6 +26,7 @@ void WorldObjects::invalidateNpcOrder() {
   npcBodyCandidatesDirty = true;
   ragdollPrepareOrderDirty = true;
   activeRagdollsOrderDirty = true;
+  npcValidSet.invalidate();
   latePosesDirty = true;
   if(activeSaveNpcIndex!=nullptr)
     activeSaveNpcIndex->invalidate();

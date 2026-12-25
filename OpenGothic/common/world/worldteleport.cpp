@@ -5,6 +5,7 @@
 #include "gameservices.h"
 #include "game/gamehost.h"
 #include "game/serialize.h"
+#include "loadprobe.h"
 #include "graphics/worldview.h"
 #include "objects/npc.h"
 #include "physics/terrainwindow.h"
@@ -46,6 +47,7 @@ void World::prepareTeleport(const WayPoint& to,int32_t mana) {
   transfer.spell=true;
   transfer.destination=to.position();
   transfer.mana=std::max(0,mana);
+  if(LoadProbe::enabled()) Log::i("[teleport] prepare id=",transfer.id," tick=",tickCount());
   if(wdynamic->movingTerrain())
     wdynamic->terrainWindow().prepare(targetArea(transfer.destination));
   }

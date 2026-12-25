@@ -14,11 +14,82 @@ inline float axisCoord(const Tempest::Vec3& pos, uint8_t axis) {
 
 } // namespace
 
+size_t BaseSpaceIndex::hashPtr(const PlacedObject* p) noexcept {
+  uint64_t x = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p)) >> 3;
+  x ^= x >> 30;
+  x *= 0xbf58476d1ce4e5b9ull;
+  x ^= x >> 27;
+  x *= 0x94d049bb133111ebull;
+  x ^= x >> 31;
+  return static_cast<size_t>(x);
+  }
+
+BaseSpaceIndex::PtrSlot* BaseSpaceIndex::findPtrSlot(const PlacedObject* p) const noexcept {
+  if(p==nullptr || p==ptrTombstoneKey() || !ptrTable || ptrTable->slots.empty())
+    return nullptr;
+  auto& slots = ptrTable->slots;
+  const size_t mask = slots.size()-1u;
+  size_t s = hashPtr(p)&mask;
+  for(;;) {
+    const PlacedObject* cur = slots[s].key;
+    if(cur==p)
+      return &slots[s];
+    if(cur==nullptr)
+      return nullptr;
+    s = (s+1u)&mask;
+    }
+  }
+
+void BaseSpaceIndex::rebuildPtrTable() const {
+  if(arr.size()<=PtrTableSmallThreshold) {
+    if(ptrTable) {
+      ptrTable->slots.clear();
+      ptrTable->live = 0;
+      ptrTable->tombstones = 0;
+      ptrTable->valid = false;
+      }
+    return;
+    }
+  if(!ptrTable)
+    ptrTable = std::make_unique<PtrTable>();
+  auto& tbl = *ptrTable;
+  size_t cap = 128;
+  while(cap*2u < arr.size()*3u)
+    cap <<= 1;
+  tbl.slots.assign(cap,PtrSlot{});
+  tbl.live = 0;
+  tbl.tombstones = 0;
+  const size_t mask = cap-1u;
+  for(size_t i=0; i<arr.size(); ++i) {
+    const PlacedObject* p = arr[i];
+    if(p==nullptr || p==ptrTombstoneKey())
+      continue;
+    size_t s = hashPtr(p)&mask;
+    while(tbl.slots[s].key!=nullptr && tbl.slots[s].key!=p)
+      s = (s+1u)&mask;
+    if(tbl.slots[s].key==nullptr) {
+      tbl.slots[s].key   = p;
+      tbl.slots[s].slot  = uint32_t(i);
+      tbl.slots[s].count = 1u;
+      ++tbl.live;
+      } else {
+      ++tbl.slots[s].count;
+      }
+    }
+  tbl.valid = true;
+  }
+
 void BaseSpaceIndex::clear() {
   arr.clear();
   index.clear();
   indexSplits.clear();
   dynamic.clear();
+  if(ptrTable) {
+    ptrTable->slots.clear();
+    ptrTable->live = 0;
+    ptrTable->tombstones = 0;
+    ptrTable->valid = false;
+    }
   tombstones = 0;
   dirty = false;
   ++ver;
@@ -34,7 +105,38 @@ void BaseSpaceIndex::invalidate() {
   }
 
 void BaseSpaceIndex::add(PlacedObject* v) {
+  const size_t newIdx = arr.size();
   arr.push_back(v);
+  if(ptrTable && ptrTable->valid && v!=nullptr && v!=ptrTombstoneKey()) {
+    auto& tbl = *ptrTable;
+    if((tbl.live+tbl.tombstones+1u)*3u > tbl.slots.size()*2u) {
+      rebuildPtrTable();
+      } else {
+      const size_t mask = tbl.slots.size()-1u;
+      size_t s = hashPtr(v)&mask;
+      size_t firstTomb = size_t(-1);
+      for(;;) {
+        const PlacedObject* cur = tbl.slots[s].key;
+        if(cur==v) {
+          ++tbl.slots[s].count;
+          break;
+          }
+        if(cur==nullptr) {
+          const size_t dst = (firstTomb!=size_t(-1)) ? firstTomb : s;
+          if(firstTomb!=size_t(-1))
+            --tbl.tombstones;
+          tbl.slots[dst].key   = v;
+          tbl.slots[dst].slot  = uint32_t(newIdx);
+          tbl.slots[dst].count = 1u;
+          ++tbl.live;
+          break;
+          }
+        if(cur==ptrTombstoneKey() && firstTomb==size_t(-1))
+          firstTomb = s;
+        s = (s+1u)&mask;
+        }
+      }
+    }
   index.clear();
   indexSplits.clear();
   dynamic.clear();
@@ -44,17 +146,77 @@ void BaseSpaceIndex::add(PlacedObject* v) {
   }
 
 void BaseSpaceIndex::del(PlacedObject* v) {
-  if(v==nullptr)
+  if(v==nullptr || v==ptrTombstoneKey())
     return;
 
   bool found = false;
-  for(size_t i=0; i<arr.size(); ++i) {
-    if(arr[i]==v) {
-      arr[i] = arr.back();
+  if(ptrTable && ptrTable->valid && arr.size()>PtrTableSmallThreshold) {
+    auto& tbl = *ptrTable;
+    PtrSlot* entry = findPtrSlot(v);
+    if(entry==nullptr)
+      return;
+    if(entry->count==1u && entry->slot<arr.size() && arr[entry->slot]==v) {
+      const size_t i    = entry->slot;
+      const size_t last = arr.size()-1u;
+      entry->key   = ptrTombstoneKey();
+      entry->slot  = 0;
+      entry->count = 0;
+      --tbl.live;
+      ++tbl.tombstones;
+      if(i!=last) {
+        PlacedObject* moved = arr[last];
+        arr[i] = moved;
+        if(moved!=nullptr) {
+          PtrSlot* movedEntry = findPtrSlot(moved);
+          if(movedEntry!=nullptr && movedEntry->count==1u)
+            movedEntry->slot = uint32_t(i);
+          else
+            tbl.valid = false;
+          }
+        }
       arr.pop_back();
       ++ver;
       found = true;
-      break;
+      if(arr.size()<=PtrTableSmallThreshold) {
+        tbl.slots.clear();
+        tbl.live = 0;
+        tbl.tombstones = 0;
+        tbl.valid = false;
+        } else if(tbl.valid && tbl.tombstones*4u >= tbl.slots.size()) {
+        rebuildPtrTable();
+        }
+      } else {
+      for(size_t i=0; i<arr.size(); ++i) {
+        if(arr[i]==v) {
+          arr[i] = arr.back();
+          arr.pop_back();
+          ++ver;
+          found = true;
+          break;
+          }
+        }
+      tbl.valid = false;
+      if(arr.size()<=PtrTableSmallThreshold) {
+        tbl.slots.clear();
+        tbl.live = 0;
+        tbl.tombstones = 0;
+        }
+      }
+    } else {
+    for(size_t i=0; i<arr.size(); ++i) {
+      if(arr[i]==v) {
+        arr[i] = arr.back();
+        arr.pop_back();
+        ++ver;
+        found = true;
+        break;
+        }
+      }
+    if(found && ptrTable && ptrTable->valid) {
+      ptrTable->slots.clear();
+      ptrTable->live = 0;
+      ptrTable->tombstones = 0;
+      ptrTable->valid = false;
       }
     }
   if(!found)
@@ -110,12 +272,17 @@ void BaseSpaceIndex::del(PlacedObject* v) {
   }
 
 bool BaseSpaceIndex::hasObject(const PlacedObject* v) const {
-  if(v==nullptr)
+  if(v==nullptr || v==ptrTombstoneKey())
     return false;
-  for(size_t i=0;i<arr.size();++i)
-    if(arr[i]==v)
-      return true;
-  return false;
+  if(arr.size()<=PtrTableSmallThreshold) {
+    for(size_t i=0;i<arr.size();++i)
+      if(arr[i]==v)
+        return true;
+    return false;
+    }
+  if(!ptrTable || !ptrTable->valid)
+    rebuildPtrTable();
+  return findPtrSlot(v)!=nullptr;
   }
 
 void BaseSpaceIndex::find(const Tempest::Vec3& p, float R, const void* ctx, void (*func)(const void*, PlacedObject*)) {

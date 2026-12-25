@@ -57,6 +57,9 @@ namespace Journal {
 constexpr uint32_t Version     = 2;
 constexpr uint32_t NeedsVersion = 3; // with needs
 constexpr uint32_t DecisionsVersion = 6; // with decisions (v4 before the places' routine users, v5 before the recheck)
+// v8 decision_requested.c: bit 30 marks recorded masks, bit 29 means anchored,
+// bits 1..20 mark the allowed SocialAction classes (not individual target identities).
+constexpr uint32_t SocialVersion    = 8; // with S6-a social events (kinds 13..24)
 constexpr uint32_t RecordBytes = 24;
 constexpr char     Magic[8]    = {'G','S','O','C','J','R','N','L'};
 

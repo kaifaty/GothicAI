@@ -619,7 +619,17 @@ if(UNIX)
     COMMAND $<TARGET_FILE:gothic-world-decals-test>
     DEPENDS gothic-world-decals-test USES_TERMINAL)
   # Standalone GLB & Cluster-LOD (.clod) mesh impostor CPU + optional GPU contract (Step D6, task 6).
-  add_executable(gothic-mesh-impostor-test EXCLUDE_FROM_ALL tests/mesh_impostor_test.cpp)
+  add_executable(gothic-mesh-impostor-test EXCLUDE_FROM_ALL
+    tests/mesh_impostor_test.cpp
+    tests/mesh_impostor_fixture.cpp
+    tests/mesh_impostor_cpu_test.cpp
+    tests/mesh_impostor_gpu_visbuf_test.cpp
+    tests/mesh_impostor_gpu_atest_test.cpp
+    tests/mesh_impostor_gpu_gi_ambient_test.cpp
+    tests/mesh_impostor_gpu_gi_alloc_test.cpp
+    tests/mesh_impostor_gpu_refl_vsm_test.cpp
+    tests/mesh_impostor_gpu_batch_test.cpp
+    tests/mesh_impostor_gpu_bvh_test.cpp)
   target_link_libraries(gothic-mesh-impostor-test PRIVATE OpenGothic)
   target_include_directories(gothic-mesh-impostor-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   target_compile_options(gothic-mesh-impostor-test PRIVATE -Wall -Wconversion -Werror)
@@ -662,6 +672,12 @@ endif()
   target_link_libraries(gothic-society-day PRIVATE society-core)
   if(NOT MSVC)
     target_compile_options(gothic-society-day PRIVATE -Wall -Wconversion -Werror)
+  endif()
+
+  add_executable(gothic-society-social-contract EXCLUDE_FROM_ALL tests/society_social_contract.cpp)
+  target_link_libraries(gothic-society-social-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-social-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
 
 # Asset-free contracts; run explicitly with their check-* targets.

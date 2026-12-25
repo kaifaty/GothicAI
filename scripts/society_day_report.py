@@ -52,6 +52,12 @@ JOURNAL_RECORD = struct.Struct("<IIBBHIII")
 ROUTINE_ENTRY, TRAVEL_STARTED, ARRIVED, ACTIVITY_STARTED, TELEPORTED, NEED_THRESHOLD = 1, 2, 3, 4, 5, 6
 DECISION_REQUESTED, ACTION_CHOSEN, ACTION_FAILED, ACTIVITY_FINISHED = 7, 8, 9, 10
 PLACE_HELD, PLACE_RELEASED = 11, 12
+SOCIAL_PROPOSED, SOCIAL_RESPONDED, SOCIAL_PAIRED, GOSSIP_PASSED = 13, 14, 15, 16
+TRADE_DONE, HELP_GIVEN, TASK_CHANGED, CONFLICT_HAPPENED = 17, 18, 19, 20
+SHIFT_HANDOFF, STEAL_HAPPENED, PATCH_APPLIED, PATCH_REJECTED = 21, 22, 23, 24
+ACT_TRADE_MEAL, ACT_TRADE_FOOD, ACT_TRADE_GOODS = 4, 5, 6
+ACT_CONFLICT_AMENDS = 13
+TASK_STATUS_ACTIVE, TASK_STATUS_DONE, TASK_STATUS_FAILED = 1, 2, 3
 DOWN = 0
 LOW, CRITICAL = 1, 2
 CHOSEN, FOLLOW_ON, START_STATE = 3, 2, 1
@@ -59,6 +65,7 @@ TAKEN, INTERRUPTED, EVICTED = 1, 2, 3
 RECHECK = 128  # a cause bit of decision_requested (v6): a need in want not filled by what the NPC does
 FINISHED = ["setpoint", "max time", "switched", "anchor", "evicted", "above low"]
 NO_KIND = 0xFFFF
+SOCIAL_KIND = 0xFFFE
 NO_OBJECT = 0xFFFFFFFF
 DAY = 24 * 3600
 HOUR = 3600
@@ -83,9 +90,9 @@ def read_journal(path: Path) -> dict:
     data = path.read_bytes()
     magic, version, size, world_hash, seed, start, npcs, _points, states = JOURNAL_HEADER.unpack_from(data)
     # v4 (decisions before the places counted the routine's users) is not read: its holders are not all there. v6 is
-    # v5 with the recheck cause of decision_requested.
-    if magic != b"GSOCJRNL" or version not in (3, 5, 6) or size != JOURNAL_RECORD.size:
-        raise SystemExit(f"{path}: not a society journal v3, v5 or v6: version {version}")
+    # v5 with the recheck cause of decision_requested; v7 adds S6-a social events (13..24).
+    if magic != b"GSOCJRNL" or version not in (3, 5, 6, 7, 8) or size != JOURNAL_RECORD.size:
+        raise SystemExit(f"{path}: not a society journal v3, v5, v6, v7 or v8: version {version}")
     at = JOURNAL_HEADER.size
 
     def names(count: int) -> list[str]:
@@ -234,10 +241,13 @@ class Rules:
         self.kinds = config["object_kinds"]
         dec = config["decisions"]
         self.dec = dec
+        social = config.get("social", {})
+        self.social_enabled = bool(social.get("enabled", False))
+        self.equal_simulation = self.social_enabled and bool(social.get("equal_simulation", True))
         self.limit = round(dec["travel_limit_min"] * 60)
         self.walks = Walks(world, self.limit)
         protected = []
-        if dec.get("protected"):
+        if not self.equal_simulation and dec.get("protected"):
             path = Path(dec["protected"])
             path = path if path.is_absolute() else config_path.parent / path
             protected = [e["id"] for e in json.loads(path.read_text())]
@@ -254,6 +264,10 @@ class Rules:
         self.decider = set()
         self.on_post_all_day = set()
         for i, n in enumerate(npcs):
+            if self.equal_simulation:
+                if n["person"] and n["guild"] not in no_needs:
+                    self.decider.add(i)
+                continue
             if not (n["person"] and n["routine"] and i not in self.protected and n["guild"] not in no_needs):
                 continue
             if not self.release and all(post(r["state"]) for r in n["routine"]):
@@ -387,6 +401,8 @@ def check_choices(journal: dict, rules: Rules) -> dict:
     finished = Counter()
     routine_holds = 0
     rechecks = 0
+    masks: dict[int, int] = {}
+    unchecked_social = 0
     records = journal["records"]
     def target_of(b: int, c: int) -> tuple:
         return ("object", c) if c != NO_OBJECT else ("point", b)
@@ -425,14 +441,27 @@ def check_choices(journal: dict, rules: Rules) -> dict:
             standing[npc] = b
         elif kind == DECISION_REQUESTED:
             rechecks += 1 if reason & RECHECK else 0
+            masks[npc] = c
         elif kind == PLACE_HELD:
             routine_holds += 1
             add(npc, target_of(b, c), rules.kinds[a]["capacity"], t)
         elif kind == PLACE_RELEASED:
             remove(npc, target_of(b, c))
         elif kind == ACTION_CHOSEN:
+            mask = masks.pop(npc, 0)
             if a == NO_KIND:
                 chosen["routine"] += 1
+                continue
+            if a == SOCIAL_KIND:
+                chosen["social"] += 1
+                if not rules.social_enabled or npc not in rules.decider:
+                    bad["not a social decider"] += 1
+                elif not 1 <= c <= 20:
+                    bad["unknown social action"] += 1
+                elif journal["version"] < 8:
+                    unchecked_social += 1
+                elif not mask & (1 << 30) or not mask & (1 << c):
+                    bad["social action absent from menu mask"] += 1
                 continue
             k = rules.kinds[a]
             chosen[k["kind"]] += 1
@@ -457,9 +486,10 @@ def check_choices(journal: dict, rules: Rules) -> dict:
             if k.get("guilds") and rules.npcs[npc]["guild"] not in k["guilds"]:
                 problems.append("guild may not")
             state = entry_state.get(npc, "")
-            if rules.post(state) and not rules.release:
+            anchored = bool(mask & (1 << 29)) if rules.social_enabled else rules.anchor(state)
+            if not rules.social_enabled and rules.post(state) and not rules.release:
                 problems.append("on a post")
-            elif rules.anchor(state):
+            elif anchored:
                 crit = [needs[n] for n, z in enumerate(zone[npc]) if z >= CRITICAL]
                 if not any(rules.fills(k["state"], need) for need in crit):
                     problems.append("anchor entry without a critical need it fills")
@@ -490,6 +520,7 @@ def check_choices(journal: dict, rules: Rules) -> dict:
         "choices": dict(chosen),
         "routine_holds": routine_holds,
         "rechecks": rechecks,
+        "unchecked_social_choices": unchecked_social,
         "out_of_mask": sum(bad.values()),
         "out_of_mask_by_rule": dict(bad),
         "out_of_mask_examples": examples,
@@ -589,12 +620,12 @@ def time_on(journal: dict, rules: Rules, people: set[int], until: int, need: str
     return total / HOUR
 
 
-def chosen_time(journal: dict, rules: Rules, need: str) -> dict[int, float]:
+def chosen_time(journal: dict, rules: Rules, need: str, days: int = 7) -> dict[int, float]:
     """Hours each NPC spends standing in chosen activities whose state fills `need`."""
     states = journal["states"]
     out: Counter = Counter()
     per = by_npc(journal["records"])
-    end = journal["start"] + 7 * DAY
+    end = journal["start"] + days * DAY
     for i, records in per.items():
         state, chosen, standing, t0 = None, False, True, journal["start"]
         for t, _n, kind, reason, _e, a, _b, _c in records + [(end, i, 0, 0, 0, 0, 0, 0)]:
@@ -636,10 +667,10 @@ def protected_marks(routine_marks: Path, teacher_marks: Path, rules: Rules, need
     }
 
 
-def traits(teacher: dict, plain: dict, rules: Rules, cards: dict) -> dict:
+def traits(teacher: dict, plain: dict, rules: Rules, cards: dict, days: int = 7) -> dict:
     """The talkative choose more social time with their cards than without; same-guild pairs differ the same way."""
-    with_cards = chosen_time(teacher, rules, SOCIAL)
-    without = chosen_time(plain, rules, SOCIAL)
+    with_cards = chosen_time(teacher, rules, SOCIAL, days)
+    without = chosen_time(plain, rules, SOCIAL, days)
     agree = total = 0
     rows = []
     for i in sorted(rules.decider):
@@ -687,6 +718,88 @@ def traits(teacher: dict, plain: dict, rules: Rules, cards: dict) -> dict:
 # --- The report ------------------------------------------------------------------------------------------------
 
 
+def social_metrics(journal: dict, days: int) -> dict:
+    """S6-a social, economic, task and shift-handoff counters from Journal v7 records."""
+    counts = Counter()
+    participants: set[int] = set()
+    for _t, npc, kind, reason, _e, a, b, _c in journal["records"]:
+        if kind < SOCIAL_PROPOSED:
+            continue
+        participants.add(npc)
+        if kind == SOCIAL_PROPOSED:
+            counts["proposed"] += 1
+        elif kind == SOCIAL_RESPONDED:
+            counts["accepted" if reason else "declined"] += 1
+        elif kind == SOCIAL_PAIRED:
+            if reason == 0 and a == 1:
+                counts["paired_started"] += 1
+            elif reason == 1:
+                counts["paired_finished"] += 1
+            elif reason == 2:
+                counts["group_joins"] += 1
+        elif kind == GOSSIP_PASSED:
+            counts["gossips"] += 1
+        elif kind == TRADE_DONE:
+            if reason == ACT_TRADE_MEAL:
+                counts["trades_meal"] += 1
+            elif reason == ACT_TRADE_FOOD:
+                counts["trades_food"] += 1
+            elif reason == ACT_TRADE_GOODS:
+                counts["trades_goods"] += 1
+            else:
+                counts["trades_other"] += 1
+        elif kind == HELP_GIVEN:
+            counts["helps"] += 1
+        elif kind == TASK_CHANGED:
+            if reason == TASK_STATUS_ACTIVE:
+                counts["tasks_created"] += 1
+            elif reason == TASK_STATUS_DONE:
+                counts["tasks_done"] += 1
+            elif reason == TASK_STATUS_FAILED:
+                counts["tasks_failed"] += 1
+        elif kind == CONFLICT_HAPPENED:
+            if reason == ACT_CONFLICT_AMENDS:
+                counts["amends"] += 1
+            else:
+                counts["conflicts"] += 1
+        elif kind == SHIFT_HANDOFF:
+            counts["shift_handoffs"] += 1
+        elif kind == STEAL_HAPPENED:
+            counts["steals_caught" if reason else "steals_unseen"] += 1
+        elif kind == PATCH_APPLIED:
+            counts["patches_applied"] += 1
+        elif kind == PATCH_REJECTED:
+            counts["patches_rejected"] += 1
+    total_resp = counts["accepted"] + counts["declined"]
+    total_ev = sum(counts.values())
+    return {
+        "proposed": counts["proposed"],
+        "accepted": counts["accepted"],
+        "declined": counts["declined"],
+        "accept_rate": round(counts["accepted"] / total_resp, 3) if total_resp else 0.0,
+        "paired_started": counts["paired_started"],
+        "paired_finished": counts["paired_finished"],
+        "group_joins": counts["group_joins"],
+        "gossips": counts["gossips"],
+        "trades_meal": counts["trades_meal"],
+        "trades_food": counts["trades_food"],
+        "trades_goods": counts["trades_goods"],
+        "helps": counts["helps"],
+        "tasks_created": counts["tasks_created"],
+        "tasks_done": counts["tasks_done"],
+        "tasks_failed": counts["tasks_failed"],
+        "conflicts": counts["conflicts"],
+        "amends": counts["amends"],
+        "shift_handoffs": counts["shift_handoffs"],
+        "steals_unseen": counts["steals_unseen"],
+        "steals_caught": counts["steals_caught"],
+        "patches_applied": counts["patches_applied"],
+        "patches_rejected": counts["patches_rejected"],
+        "unique_social_npcs": len(participants),
+        "social_events_per_day": round(total_ev / max(1, days), 1),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--world", type=Path, required=True)
@@ -695,6 +808,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--work", type=Path)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
@@ -729,9 +843,13 @@ def main() -> int:
         return r
 
     print("runs in", work, file=sys.stderr)
-    routine1, routine7 = run("routine-1", "routine", 1), run("routine-7", "routine", 7)
-    teacher1, teacher7 = run("teacher-1", "teacher", 1), run("teacher-7", "teacher", 7)
-    random7 = run("random-7", "random", 7)
+    horizon = max(1, args.days)
+    routine1, routineN = run("routine-1", "routine", 1), run(f"routine-{horizon}", "routine", horizon)
+    teacher1, teacherN = run("teacher-1", "teacher", 1), run(f"teacher-{horizon}", "teacher", horizon)
+    randomN = run(f"random-{horizon}", "random", horizon)
+    tN_key = f"teacher-{horizon}"
+    rN_key = f"random-{horizon}"
+    rtN_key = f"routine-{horizon}"
 
     report: dict = {
         "world": args.world.name,
@@ -756,10 +874,10 @@ def main() -> int:
     report["people"]["deciders_with_a_need_not_in_use"] = len({u["npc"] for u in unmet if u["npc"] in people})
     for name, r, days in (
         ("routine-1", routine1, 1),
-        ("routine-7", routine7, 7),
+        (rtN_key, routineN, horizon),
         ("teacher-1", teacher1, 1),
-        ("teacher-7", teacher7, 7),
-        ("random-7", random7, 7),
+        (tN_key, teacherN, horizon),
+        (rN_key, randomN, horizon),
     ):
         j = r["journal"]
         entry = {
@@ -776,9 +894,11 @@ def main() -> int:
         }
         if j["version"] >= 5:
             entry["choices"] = check_choices(j, rules)
+        if j["version"] >= 7:
+            entry["social"] = social_metrics(j, days)
         report["runs"][name] = entry
         print(name, "done", file=sys.stderr)
-    for name, routine, teacher in (("teacher-1", routine1, teacher1), ("teacher-7", routine7, teacher7)):
+    for name, routine, teacher in (("teacher-1", routine1, teacher1), (tN_key, routineN, teacherN)):
         report["runs"][name]["protected"] = protected_marks(
             routine["dir"] / "society-marks.csv", teacher["dir"] / "society-marks.csv", rules, len(needs)
         )
@@ -806,22 +926,22 @@ def main() -> int:
         c["decisions"]["posts_release_for_needs"] = True
 
     release_config = variant("posts-release", release)
-    released = run("teacher-7-posts-release", "teacher", 7, release_config)
+    released = run(f"teacher-{horizon}-posts-release", "teacher", horizon, release_config)
     rules_released = Rules(world, json.loads(release_config.read_text()), release_config)
     guards = rules.on_post_all_day | {i for i in rules.decider if any(rules.post(r["state"]) for r in rules.npcs[i]["routine"])}
     report["posts_release"] = {
         "guards": len(guards),
-        "critical_guards_routine_posts": critical_hours(teacher7["journal"], guards, 7, unused),
-        "critical_guards_released": critical_hours(released["journal"], guards, 7, unused),
-        "anchor_deciders_released": anchor_time(released["journal"], rules_released, rules_released.decider, 7),
+        "critical_guards_routine_posts": critical_hours(teacherN["journal"], guards, horizon, unused),
+        "critical_guards_released": critical_hours(released["journal"], guards, horizon, unused),
+        "anchor_deciders_released": anchor_time(released["journal"], rules_released, rules_released.decider, horizon),
     }
 
-    # Characters: the same 7 days without the cards.
+    # Characters: the same horizon without the cards.
     def no_cards(c):
         c["traits"]["cards"] = None
 
-    plain7 = run("teacher-7-no-cards", "teacher", 7, variant("no-cards", no_cards))
-    report["traits"] = traits(teacher7["journal"], plain7["journal"], rules, cards)
+    plainN = run(f"teacher-{horizon}-no-cards", "teacher", horizon, variant("no-cards", no_cards))
+    report["traits"] = traits(teacherN["journal"], plainN["journal"], rules, cards, horizon)
 
     # Against the thresholds.
     checks = []
@@ -829,7 +949,7 @@ def main() -> int:
     def check(what: str, value, ok: bool) -> None:
         checks.append({"what": what, "value": value, "ok": ok})
 
-    for name in ("teacher-1", "teacher-7"):
+    for name in ("teacher-1", tN_key):
         r = report["runs"][name]
         for need, c in r["critical"].items():
             check(f"{name}: critical {need}, median h", c["median_h"], c["median_h"] <= THRESHOLDS["critical_median_h"])
@@ -842,9 +962,9 @@ def main() -> int:
         check(f"{name}: changes an hour, p95", r["changes"]["p95"], r["changes"]["p95"] <= THRESHOLDS["changes_p95"])
         slowest = max(r["day_ms"]) / 1000 if r["day_ms"] else 0
         check(f"{name}: a day, s", round(slowest, 4), slowest <= THRESHOLDS["day_seconds"])
-    r = report["runs"]["random-7"]
-    check("random-7: out of mask", r["choices"]["out_of_mask"], r["choices"]["out_of_mask"] == 0)
-    check("random-7: over capacity", r["choices"]["over_capacity"], r["choices"]["over_capacity"] == 0)
+    r = report["runs"][rN_key]
+    check(f"{rN_key}: out of mask", r["choices"]["out_of_mask"], r["choices"]["out_of_mask"] == 0)
+    check(f"{rN_key}: over capacity", r["choices"]["over_capacity"], r["choices"]["over_capacity"] == 0)
     for need, s in sensitivity.items():
         check(f"sensitivity: {need} grows", s["change"], s["grows"])
     t = report["traits"]
@@ -896,6 +1016,29 @@ def main() -> int:
     for u in unmet:
         md.append(f"| {u['key']} | {u['guild']} | {u['need']} | {u['kind'] or '—'} | {u['place'] or '—'} | "
                   f"{u['travel_min'] if u['travel_min'] is not None else '—'} |")
+    social_runs = [(name, r["social"]) for name, r in report["runs"].items() if "social" in r]
+    if social_runs:
+        md += [
+            "",
+            "Journal v8 checks the social action class against its menu mask, not the selected target. "
+            "Older journals lack masks and list unchecked_social_choices in JSON.",
+            "",
+            "## Социальная симуляция (S6-a, Journal v7/v8)",
+            "",
+            (
+                "| Прогон | парных чатов (старт/присоед) | отклик acc/dec (доля) | сплетен | торг (еда/запас/товар) "
+                "| помощь | конфликты/примирение | смены (handoff) | кражи (скрыто/пойман) | уник. NPC |"
+            ),
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for name, sm in social_runs:
+            md.append(
+                f"| {name} | {sm['paired_started']} / {sm['group_joins']} | "
+                f"{sm['accepted']} / {sm['declined']} ({sm['accept_rate']:.1%}) | {sm['gossips']} | "
+                f"{sm['trades_meal']} / {sm['trades_food']} / {sm['trades_goods']} | {sm['helps']} | "
+                f"{sm['conflicts']} / {sm['amends']} | {sm['shift_handoffs']} | "
+                f"{sm['steals_unseen']} / {sm['steals_caught']} | {sm['unique_social_npcs']} |"
+            )
     (args.out / "day-report.md").write_text("\n".join(md) + "\n")
     print(f"{sum(c['ok'] for c in checks)} of {len(checks)} checks pass; {args.out}/day-report.json", file=sys.stderr)
     return 0 if report["passed"] or not args.check else 1

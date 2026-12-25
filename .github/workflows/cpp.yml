@@ -183,6 +183,7 @@ jobs:
             gothic-pose-combat-layers-contract \
             gothic-animation-lookup-contract \
             gothic-skeleton-lookup-contract \
+            gothic-society-social-contract \
             gothic-placeindex-contract \
             gothic-npc-deeds-contract \
             gothic-npc-server-deed-contract \
@@ -197,6 +198,7 @@ jobs:
             gothic-fade-interval-test \
             gothic-cluster-lod-test \
             gothic-cluster-voxels-test \
+            gothic-mesh-impostor-test \
             gothic-world-deferred-anim-contract \
             gothic-world-sound-contract \
             gothic-world-npcid-contract \
@@ -306,6 +308,7 @@ jobs:
             gothic-pose-combat-layers-contract
             gothic-animation-lookup-contract
             gothic-skeleton-lookup-contract
+            gothic-society-social-contract
             gothic-placeindex-contract
             gothic-npc-deeds-contract
             gothic-npc-server-deed-contract
@@ -389,6 +392,33 @@ jobs:
               elapsed=$(( $(date +%s) - start ))
               echo "FAIL $t (${elapsed}s)" >&2
               failed=$((failed + 1))
+            fi
+          done
+          for mode in "" "impostors-off" "levels-off"; do
+            if [[ -z "$mode" ]]; then
+              label="gothic-mesh-impostor-test"
+              echo "=== Running $label ==="
+              start=$(date +%s)
+              if "$out/gothic-mesh-impostor-test"; then
+                elapsed=$(( $(date +%s) - start ))
+                echo "PASS $label (${elapsed}s)"
+              else
+                elapsed=$(( $(date +%s) - start ))
+                echo "FAIL $label (${elapsed}s)" >&2
+                failed=$((failed + 1))
+              fi
+            else
+              label="gothic-mesh-impostor-test --check-switch $mode"
+              echo "=== Running $label ==="
+              start=$(date +%s)
+              if "$out/gothic-mesh-impostor-test" --check-switch "$mode"; then
+                elapsed=$(( $(date +%s) - start ))
+                echo "PASS $label (${elapsed}s)"
+              else
+                elapsed=$(( $(date +%s) - start ))
+                echo "FAIL $label (${elapsed}s)" >&2
+                failed=$((failed + 1))
+              fi
             fi
           done
           if (( failed > 0 )); then

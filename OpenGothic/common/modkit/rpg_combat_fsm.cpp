@@ -28,8 +28,6 @@ using detail::toUpperAscii;
 constexpr int32_t kLoopContinue = 0;
 constexpr int32_t kLoopEnd      = 1;
 constexpr int32_t kGilSepHum    = 16; // GIL_SEPERATOR_HUM
-constexpr int32_t kGilFireGolem = 40; // GIL_FIREGOLEM
-constexpr int32_t kGilIceGolem  = 41; // GIL_ICEGOLEM
 constexpr std::string_view kBedScheme  = "BEDHIGH";
 constexpr std::string_view kFleeOverlay = "HUMANS_FLEE.MDS";
 
@@ -159,16 +157,6 @@ int32_t humanGuildSeparator(const World& world, const RpgCombatFsmRuntime::Callb
   return getIntRule(cb, "GIL_SEPERATOR_HUM", kGilSepHum);
   }
 
-bool hasEcologyGuild(const World& world, int32_t guild,
-                     const std::vector<int32_t> GuildEcologyDef::*member, int32_t fallbackGuild) {
-  if(const auto* mh = world.modHost(); mh != nullptr && mh->registry() != nullptr &&
-     mh->registry()->rules().guildEcology.hasConfig) {
-    const auto& vec = mh->registry()->rules().guildEcology.*member;
-    return std::find(vec.begin(), vec.end(), guild) != vec.end();
-    }
-  return guild == fallbackGuild;
-  }
-
 void sayLine(Npc& self, Npc* listener, std::string_view line, bool overlay, const RpgCombatFsmRuntime::Callbacks& cb) {
   if(cb.saySvm)
     cb.saySvm(self, listener, line, overlay);
@@ -223,27 +211,18 @@ bool hasAttackReasonToKill(const Npc& npc, const RpgCombatFsmRuntime::Callbacks&
          ruleEq("AR_KILL", 17);
   }
 
-bool isEvilTarget(const World& world, const Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
-  if(target == nullptr)
+bool contains(const std::vector<int32_t>& ids, int32_t value) {
+  return std::find(ids.begin(), ids.end(), value) != ids.end();
+  }
+
+bool isEvilTarget(const World& world, const Npc* target) {
+  if(!target)
     return false;
-  const int32_t gil = int32_t(target->guild());
-  if(world.guildTraits().has(uint32_t(gil), GuildTraits::Undead))
-    return true;
-  const auto& slots = world.contentRegistry().rules().aivarSlots;
-  const size_t sSpecies = AivarSlotsDef::clampSlot(slots.speciesId, 43);
-  if(const auto th = target->handlePtr(); th != nullptr && th->aivar[sSpecies] == getIntRule(cb, "ID_TROLL_BLACK", 43))
-    return true;
-  if(const auto* mh = world.modHost(); mh != nullptr && mh->registry() != nullptr &&
-     mh->registry()->rules().guildEcology.hasConfig) {
-    const auto& evil = mh->registry()->rules().guildEcology.evilGuilds;
-    return std::find(evil.begin(), evil.end(), gil) != evil.end();
-    }
-  auto gilEq = [&](std::string_view key, int32_t fallback) {
-    return gil == getIntRule(cb, key, fallback);
-    };
-  return gilEq("GIL_SUMMONED_DEMON", 44) || gilEq("GIL_DEMON", 43) ||
-         gilEq("GIL_DRACONIAN", 62) || gilEq("GIL_ORC", 59) ||
-         gilEq("GIL_DRAGON", 47) || gilEq("GIL_DMT", 11);
+  const auto& rules = world.contentRegistry().rules();
+  const auto species = target->handlePtr()->aivar[AivarSlotsDef::clampSlot(rules.aivarSlots.speciesId, 43)];
+  return world.guildTraits().has(target->guild(), GuildTraits::Undead) ||
+         contains(rules.guildEcology.evilGuilds, int32_t(target->guild())) ||
+         (species > 0 && contains(rules.guildEcology.evilSpecies, species));
   }
 
 int32_t activeSpellId(Npc& npc) {
@@ -272,154 +251,82 @@ bool readyCombatSpell(Npc& npc, int32_t spell, int32_t mana) {
   }
 
 bool chooseCombatSpell(World& world, Npc& npc, Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
-  const auto& slots              = world.contentRegistry().rules().aivarSlots;
-  const size_t kSelectionAivar   = AivarSlotsDef::clampSlot(slots.selectSpell, 20); // AIV_SELECTSPELL
-  const size_t kSpeciesAivar     = AivarSlotsDef::clampSlot(slots.speciesId, 43);   // AIV_MM_REAL_ID
-  const size_t kMagicUserAivar   = AivarSlotsDef::clampSlot(slots.magicUser, 51);   // AIV_MAGICUSER
-
-  auto ruleInt = [&](std::string_view key, int32_t def = 0) {
-    return getIntRule(cb, key, def);
+  const auto& reg = world.contentRegistry();
+  const auto& rules = reg.rules();
+  if(rules.combatSpells.empty())
+    return false;
+  const auto& slots = rules.aivarSlots;
+  auto& h = npc.handle();
+  auto& ordinal = h.aivar[AivarSlotsDef::clampSlot(slots.selectSpell, 20)];
+  const auto species = h.aivar[AivarSlotsDef::clampSlot(slots.speciesId, 43)];
+  const auto magic = h.aivar[AivarSlotsDef::clampSlot(slots.magicUser, 51)];
+  const auto profile = [&](const Npc* actor) -> std::string_view {
+    if(actor) {
+      if(const auto* arch = reg.findNpcByRuntimeId(actor->instanceSymbol()))
+        return arch->combatProfile;
+      }
+    return {};
     };
-  auto grant = [&](std::initializer_list<std::string_view> items) {
-    for(const std::string_view itemName : items) {
-      if(const auto id = world.rules().findItemInstance(itemName); id && npc.itemCount(*id) == 0)
+
+  // The first matching group owns the decision, including a deliberate fallback to a weapon.
+  for(const auto& g : rules.combatSpells) {
+    if((g.guild && *g.guild != int32_t(h.guild)) || (g.magic && *g.magic != magic) ||
+       (g.npcType && *g.npcType != int32_t(h.type)) || (g.tactic && *g.tactic != int32_t(h.fight_tactic)) ||
+       (g.playerBelowGuild && (!target || !target->isPlayer() || int32_t(target->guild()) >= *g.playerBelowGuild)) ||
+       (!g.species.empty() && (species <= 0 || !contains(g.species, species))) ||
+       (!g.profile.empty() && g.profile != profile(&npc)))
+      continue;
+
+    if(g.clearQueue)
+      npc.clearAiQueue();
+    for(const auto& grant : g.grants) {
+      if(const auto id = world.rules().findItemInstance(grant); id && npc.itemCount(*id) == 0)
         npc.addItem(*id, 1);
       }
-    };
-  auto ready = [&](std::string_view spellKey, std::string_view costKey) {
-    return readyCombatSpell(npc, ruleInt(spellKey, 0), ruleInt(costKey, 0));
-    };
-  auto targetFrozen = [&]() {
-    const ScriptFn freezeFn = findStateFn(world, "ZS_MAGICFREEZE");
-    return target != nullptr && freezeFn.isValid() && target->currentState() == freezeFn;
-    };
-
-  auto& h = npc.handle();
-  const int32_t guild      = int32_t(h.guild);
-  const int32_t otherGuild = target != nullptr ? int32_t(target->guild()) : 0;
-  const int32_t sepHum     = ruleInt("GIL_SEPERATOR_HUM", kGilSepHum);
-  const int32_t gilKdf     = ruleInt("GIL_KDF", 4);
-  const int32_t gilDmt     = ruleInt("GIL_DMT", 11);
-  const int32_t gilPal     = ruleInt("GIL_PAL", 1);
-  const int32_t gilSkelMag = ruleInt("GIL_SKELETON_MAGE", 33);
-  const int32_t gilIceGol  = ruleInt("GIL_ICEGOLEM", kGilIceGolem);
-  const int32_t gilFireGol = ruleInt("GIL_FIREGOLEM", kGilFireGolem);
-  const bool    magic      = (h.aivar[kMagicUserAivar] == ruleInt("MAGIC_ALWAYS", 1));
-  const bool    isPlayer   = (target != nullptr && target->isPlayer());
-
-  if(otherGuild < sepHum && isPlayer && h.type == NpcType::G2_FRIEND) {
-    if(!magic && guild != gilKdf)
-      return false;
-    grant({"ITRU_SLEEP"});
-    return ready("SPL_SLEEP", "SPL_COST_SLEEP");
-    }
-
-  if(magic && guild == gilDmt) {
-    grant({"ITRU_INSTANTFIREBALL", "ITRU_DEATHBOLT", "ITRU_DEATHBALL", "ITRU_FIRERAIN",
-           "ITRU_THUNDERSTORM", "ITRU_LIGHTNINGFLASH", "ITRU_FIRESTORM", "ITRU_SKULL"});
-    if(world.rules().symbolName(npc.instanceSymbol()) == "DMT_1299_OBERDEMENTOR_DI")
-      return ready("SPL_SKULL", "SPL_COST_SKULL");
-    if(drawingSpellId(npc) != 0)
+    if(g.keepDrawn && drawingSpellId(npc) != 0)
       return true;
-    auto& ordinal = h.aivar[kSelectionAivar];
-    if(ordinal <= 0) {
-      const int32_t roll = cb.randFn ? int32_t(cb.randFn(10, &npc)) : 0;
-      ordinal += roll;
+    if(g.startRoll && ordinal <= 0 && cb.randFn)
+      ordinal += int32_t(cb.randFn(uint32_t(*g.startRoll), &npc));
+    if(g.resetAt && g.resetTo && ordinal >= *g.resetAt)
+      ordinal = *g.resetTo;
+    std::optional<int32_t> roll;
+    for(const auto& a : g.actions) {
+      if((a.at && ordinal != *a.at) || (a.before && ordinal >= *a.before) ||
+         (a.throughChapter && world.rules().storyChapterValue() > *a.throughChapter) ||
+         (a.hpBelow && h.attribute[ATR_HITPOINTS] >= *a.hpBelow) ||
+         (a.flags && int32_t(h.flags) != *a.flags) || (a.nonlethal && hasAttackReasonToKill(npc, cb)) ||
+         (a.evil && !isEvilTarget(world, target)) ||
+         (a.minDistance && distBetween(npc, target) < *a.minDistance) ||
+         (!a.targetProfile.empty() && a.targetProfile != profile(target)))
+        continue;
+      if(!a.excludeState.empty() && target) {
+        const auto fn = findStateFn(world, a.excludeState);
+        if(fn.isValid() && target->currentState() == fn)
+          continue;
+        }
+      if(a.maxRoll) {
+        if(!roll)
+          roll = cb.randFn ? int32_t(cb.randFn(100, &npc)) : 50;
+        if(*roll > *a.maxRoll)
+          continue;
+        }
+      const auto* spell = reg.findSpell(a.spell);
+      if(!spell || spell->disabled || !npc.inventory().hasSpell(spell->runtimeId))
+        continue;
+      if(a.next)
+        ordinal = *a.next;
+      return readyCombatSpell(npc, spell->runtimeId, spell->costMana);
       }
-    if(ordinal < 10) {
-      const int32_t chapter = ruleInt("KAPITEL", 1);
-      if(chapter <= 3)
-        return ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
-      if(chapter <= 4)
-        return ready("SPL_DEATHBOLT", "SPL_COST_DEATHBOLT");
-      return ready("SPL_DEATHBALL", "SPL_COST_DEATHBALL");
-      }
-    if(ordinal == 10) {
-      ordinal = 11;
-      const int32_t roll = cb.randFn ? int32_t(cb.randFn(100, &npc)) : 50;
-      if(roll <= 2)
-        return ready("SPL_FIRERAIN", "SPL_COST_FIRERAIN");
-      if(roll <= 5)
-        return ready("SPL_THUNDERSTORM", "SPL_COST_THUNDERSTORM");
-      if(roll <= 10)
-        return ready("SPL_LIGHTNINGFLASH", "SPL_COST_LIGHTNINGFLASH");
-      return ready("SPL_FIRESTORM", "SPL_COST_FIRESTORM");
-      }
-    if(ordinal == 12)
+    if(g.resetAt && !g.resetTo && ordinal == *g.resetAt)
       ordinal = 0;
-    return true;
-    }
-
-  if(magic || guild == gilKdf) {
-    grant({"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL", "ITRU_FULLHEAL"});
-    if(h.attribute[ATR_HITPOINTS] < 100)
-      return ready("SPL_FULLHEAL", "SPL_COST_FULLHEAL");
-    if(!hasAttackReasonToKill(npc, cb))
-      return ready("SPL_CONCUSSIONBOLT", "SPL_COST_CONCUSSIONBOLT");
-    const bool isRaven = (target != nullptr && world.rules().symbolName(target->instanceSymbol()) == "RAVEN");
-    const bool immortal = (int32_t(h.flags) == ruleInt("NPC_FLAG_IMMORTAL", 2));
-    if(isRaven || immortal)
-      return ready("SPL_DEATHBALL", "SPL_COST_DEATHBALL");
-    return ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
-    }
-
-  if(guild == gilPal) {
-    if(int32_t(h.fight_tactic) == ruleInt("FAI_NAILED", -1))
-      return false;
-    grant({"ITRU_PALHOLYBOLT"});
-    return isEvilTarget(world, target, cb) && distBetween(npc, target) > ruleInt("FIGHT_DIST_MELEE", 600) &&
-           ready("SPL_PALHOLYBOLT", "SPL_COST_PALHOLYBOLT");
-    }
-
-  if(guild == gilSkelMag) {
-    grant({"ITRU_SUMSKEL", "ITRU_ICECUBE", "ITRU_ICEBOLT"});
-    auto& ordinal = h.aivar[kSelectionAivar];
-    if(ordinal >= 6)
-      ordinal = 1;
-    if(ordinal == 0 && !targetFrozen())
-      return ready("SPL_ICECUBE", "SPL_COST_ICECUBE");
-    if(ordinal == 1)
-      return ready("SPL_SUMMONSKELETON", "SPL_COST_SUMMONSKELETON");
-    return ready("SPL_ICEBOLT", "SPL_COST_ICEBOLT");
-    }
-
-  if(guild == gilIceGol) {
-    grant({"ITRU_ICECUBE"});
-    return !targetFrozen() && distBetween(npc, target) >= ruleInt("FIGHT_DIST_MELEE", 600) &&
-           ready("SPL_ICECUBE", "SPL_COST_ICECUBE");
-    }
-
-  if(guild == gilFireGol) {
-    grant({"ITRU_INSTANTFIREBALL"});
-    return distBetween(npc, target) > ruleInt("FIGHT_DIST_MELEE", 600) &&
-           ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
-    }
-
-  const int32_t kind = h.aivar[kSpeciesAivar];
-  const int32_t dragonMagicDist = ruleInt("FIGHT_DIST_DRAGON_MAGIC", 700);
-  if(kind > 0 &&
-     (kind == ruleInt("ID_DRAGON_SWAMP", -1) || kind == ruleInt("ID_DRAGON_ROCK", -1) ||
-      kind == ruleInt("ID_DRAGON_FIRE", -1)  || kind == ruleInt("ID_DRAGON_ICE", -1))) {
-    grant({"ITRU_INSTANTFIREBALL"});
-    return distBetween(npc, target) > dragonMagicDist &&
-           ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
-    }
-  if(kind > 0 && kind == ruleInt("ID_DRAGON_UNDEAD", -1)) {
-    npc.clearAiQueue();
-    grant({"ITRU_DEATHBALL"});
-    return distBetween(npc, target) > dragonMagicDist &&
-           ready("SPL_DEATHBALL", "SPL_COST_DEATHBALL");
-    }
-  if(kind > 0 && kind == ruleInt("ID_ORCSHAMAN", -1)) {
-    grant({"ITRU_INSTANTFIREBALL"});
-    return distBetween(npc, target) > ruleInt("FIGHT_DIST_MELEE", 600) &&
-           ready("SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL");
+    return g.hold;
     }
   return false;
   }
 
-void replenishCombatAmmo(World& world, Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb) {
-  if(npc.isPlayer())
+void replenishCombatAmmo(World& world, Npc& npc) {
+  const auto& allowed = world.contentRegistry().rules().replenishAmmo;
+  if(npc.isPlayer() || allowed.empty())
     return;
   const WeaponState ws = npc.weaponState();
   Item* weapon = nullptr;
@@ -429,25 +336,15 @@ void replenishCombatAmmo(World& world, Npc& npc, const RpgCombatFsmRuntime::Call
     weapon = npc.currentRangedWeapon();
   if(weapon == nullptr)
     return;
-
   const int32_t ammo = weapon->handle().munition;
-  if(ammo <= 0)
+  if(ammo <= 0 || npc.itemCount(size_t(ammo)) >= 10)
     return;
-  const auto arrowId = world.rules().findItemInstance("ITRW_ARROW");
-  const auto boltId  = world.rules().findItemInstance("ITRW_BOLT");
-  bool allowed = false;
-  if(arrowId.has_value() || boltId.has_value()) {
-    allowed = (arrowId.has_value() && size_t(ammo) == *arrowId) ||
-              (boltId.has_value()  && size_t(ammo) == *boltId);
-    } else if(cb.registry != nullptr) {
-    if(const auto* ammoArch = cb.registry->findItemByRuntimeId(uint32_t(ammo))) {
-      const bool isMunition = (uint32_t(ammoArch->record.main_flag) & uint32_t(ITM_CAT_MUN)) != 0;
-      const bool isSpecial  = (ammoArch->record.flags & ItemFlag::MISSION);
-      allowed = !ammoArch->disabled && isMunition && !isSpecial;
+  for(const auto& key : allowed) {
+    if(world.rules().findItemInstance(key) == size_t(ammo)) {
+      npc.addItem(size_t(ammo), 10);
+      return;
       }
     }
-  if(allowed && npc.itemCount(size_t(ammo)) < 10)
-    npc.addItem(size_t(ammo), 10);
   }
 
 void selectCombatWeapon(World& world, Npc& npc, Npc* target, const RpgCombatFsmRuntime::Callbacks& cb) {
@@ -494,7 +391,7 @@ void selectCombatWeapon(World& world, Npc& npc, Npc* target, const RpgCombatFsmR
 void queueFinishingMove(World& world, Npc& npc, Npc& target) {
   const WeaponState ws = npc.weaponState();
   if(ws != WeaponState::W1H && ws != WeaponState::W2H) {
-    if(const auto swordId = world.rules().findItemInstance("ITMW_1H_MISC_SWORD"))
+    if(const auto swordId = world.rules().findItemInstance(world.contentRegistry().rules().finishingWeapon))
       npc.setToFightMode(*swordId);
     }
   npc.aiPush(AiQueue::aiFinishingMove(target));
@@ -736,15 +633,14 @@ bool RpgCombatFsmRuntime::runFreezeOrWhirlwindSpell(World& world, Npc& npc, std:
 
     int32_t damage = 0;
     if(freeze) {
-      constexpr int32_t kFreezeDamage = 2, kFireDragon = 38, kFireLizard = 12, kIceDragon = 39;
+      constexpr int32_t kFreezeDamage = 2;
+      const auto& ecology = world.contentRegistry().rules().guildEcology;
       const auto& slots = world.contentRegistry().rules().aivarSlots;
       const int32_t species = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.speciesId, 43)]; // AIV_MM_REAL_ID
       const int32_t guild   = npc.handle().guild;
-      if(species == kFireDragon || species == kFireLizard ||
-         hasEcologyGuild(world, guild, &GuildEcologyDef::fireImmuneGuilds, kGilFireGolem))
+      if(contains(ecology.heatSpecies, species) || contains(ecology.fireImmuneGuilds, guild))
         damage = kFreezeDamage * 2;
-      else if(species == kIceDragon ||
-              hasEcologyGuild(world, guild, &GuildEcologyDef::iceImmuneGuilds, kGilIceGolem))
+      else if(contains(ecology.freezeResistantSpecies, species) || contains(ecology.iceImmuneGuilds, guild))
         damage = kFreezeDamage / 2;
       else
         damage = kFreezeDamage;
@@ -1216,7 +1112,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombat(World& world, Npc& npc, std
       result = kLoopEnd;
       return true;
       }
-    replenishCombatAmmo(world, npc, cb);
+    replenishCombatAmmo(world, npc);
     selectCombatWeapon(world, npc, target, cb);
     npc.aiPush(AiQueue::aiAttack());
     result = kLoopContinue;
@@ -1462,7 +1358,7 @@ bool RpgCombatFsmRuntime::runMonsterCombat(World& world, Npc& npc, std::string_v
       result = kLoopEnd;
       return true;
       }
-    replenishCombatAmmo(world, npc, cb);
+    replenishCombatAmmo(world, npc);
     selectCombatWeapon(world, npc, target, cb);
     npc.aiPush(AiQueue::aiAttack());
     result = kLoopContinue;

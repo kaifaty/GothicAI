@@ -44,6 +44,8 @@
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/aiqueue.h"
+#include "modkit/rpg_combat_fsm.h"
 #include "world/statuseffects.h"
 #include "world/world.h"
 #include "worldchunks.h"
@@ -728,6 +730,11 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   })JSON");
 
   writeTextFile(gameDir / "data" / "npcs.json", R"JSON({
+    "rules": {
+      "guild_ecology":{"fire_immune_guilds":[38],"ice_immune_guilds":[39]},
+      "combat_spells":[{"guild":38,"grants":["RUNE_DREAD"],"actions":[
+        {"spell":"rpg_game:nap","next":9},{"spell":"rpg_game:dread","through_chapter":1}]}]
+    },
     "npcs": [{
       "id": "rpg_game:summon_wolf",
       "name": "Spirit Wolf",
@@ -757,6 +764,7 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       {
         "id": "rpg_game:frost_aura",
         "name": "Frost Aura",
+        "stack_policy":"stack","max_stacks":3,
         "tags": 2,
         "duration_ms": 20000,
         "tick_interval_ms": 1000,
@@ -787,7 +795,16 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
         "damage_type": "fire"
       },
       {
+        "id":"rpg_game:nap","duration_ms":300,"control_flag":"sleep","immune_guilds":[2],
+        "stack_policy":"stack","max_stacks":3
+      },
+      {
+        "id":"rpg_game:mini","duration_ms":300,"control_flag":"shrink",
+        "stack_policy":"stack","max_stacks":3
+      },
+      {
         "id": "rpg_game:fear_panic",
+        "stack_policy":"stack","max_stacks":3,
         "name": "Fear Panic",
         "tags": 2,
         "duration_ms": 300,
@@ -976,6 +993,8 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
       { "id": "rpg_game:rune_blink",     "name": "Rune Blink",     "category": "rune", "base_value": 50, "spell": 1005 },
       { "id": "rpg_game:scroll_blink",   "name": "Scroll Blink",   "category": "rune", "base_value": 20, "spell": 1005, "flags": 2097152 },
       { "id": "rpg_game:rune_lantern",   "name": "Rune Lantern",   "category": "rune", "base_value": 50, "spell": 1006 },
+      { "id":"rpg_game:rune_nap","name":"Nap","category":"rune","spell":1010 },
+      { "id":"rpg_game:rune_mini","name":"Mini","category":"rune","spell":1011 },
       { "id": "rpg_game:rune_dread",     "name": "Rune Dread",     "category": "rune", "base_value": 50, "spell": 1007 },
       { "id": "rpg_game:rune_curse",     "name": "Rune Curse",     "category": "rune", "base_value": 50, "spell": 1008 },
       { "id": "rpg_game:rune_curse_bolt","name": "Rune Curse Bolt","category": "rune", "base_value": 50, "spell": 1009 },
@@ -1079,6 +1098,13 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
         "target_collect_algo": 4,
         "effect_kind": "status",
         "victim_status": "rpg_game:frost_aura"
+      },
+      {
+        "id":"rpg_game:nap","cost_mana":7,"effect_kind":"status","pre_cast_mode":"sleep_prepay_state",
+        "victim_status":"rpg_game:nap"
+      },
+      {
+        "id":"rpg_game:mini","cost_mana":9,"effect_kind":"shrink","victim_status":"rpg_game:mini"
       }
     ]
   })JSON");
@@ -1254,9 +1280,34 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   CHECK(wolfSym != size_t(-1));
   Npc* targetNpc = world->addNpc(wolfSym, Tempest::Vec3{200.f, 20.f, 0.f});
   CHECK(targetNpc != nullptr);
-  targetNpc->handle().guild = 40; // GIL_FIREGOLEM
+  // Equal guild numbers carry no inherited grants or elemental properties.
+  modkit::RpgCombatFsmRuntime::Callbacks combat;
+  combat.otherActor = player;
+  int result = 0;
+  auto attack = [&](int guild) {
+    targetNpc->handle().guild = guild;
+    targetNpc->clearAiQueue();
+    CHECK(modkit::RpgCombatFsmRuntime::runHumanLifecycleAndCombat(*world, *targetNpc, "ZS_ATTACK_LOOP", result, combat));
+    return targetNpc->aiQueueFront();
+    };
+  const auto* ordinary = attack(11);
+  CHECK(ordinary && ordinary->act != AI_DrawSpell && targetNpc->itemCount(idOf("rpg_game:rune_dread")) == 0);
+  const auto* cast = attack(38);
+  CHECK(cast && cast->act == AI_DrawSpell && cast->i0 == dreadDef->runtimeId);
+  CHECK(targetNpc->itemCount(idOf("rpg_game:rune_dread")) == 1);
+  auto& state = session->modHost().stateStore();
+  const auto chapter = rules->storyChapterValue();
+  modkit::RpgStoryRuntime::setChapter(state, 2);
+  CHECK(rules->storyChapterValue() == 2);
+  const auto* fallback = attack(38);
+  CHECK(fallback && fallback->act != AI_DrawSpell);
+  modkit::RpgStoryRuntime::setChapter(state, chapter);
+  targetNpc->clearAiQueue();
+  targetNpc->handle().guild = 40;
+  CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, boltDef->runtimeId) & COLL_APPLYHALVEDAMAGE) == 0);
+  targetNpc->handle().guild = 38;
   CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, boltDef->runtimeId) & COLL_APPLYHALVEDAMAGE) != 0);
-  targetNpc->handle().guild = 41; // GIL_ICEGOLEM
+  targetNpc->handle().guild = 39;
   CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, boltDef->runtimeId) & COLL_APPLYDOUBLEDAMAGE) != 0);
   targetNpc->handle().guild = 31; // Skeleton (excluded by curse, immune to frost_aura)
   CHECK(rules->canNpcCollideWithSpell(*targetNpc, player, curseDef->runtimeId) == COLL_DONOTHING);
@@ -1396,13 +1447,48 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   CHECK(rules->invokeMana(*player, nullptr, 0) == SPL_SENDCAST);
   rules->invokeSpell(*player, nullptr, *lanternIt);
 
+  // Check rejection before payment, one application through both phases, and expiry.
+  auto checkControl = [&](const char* id, const char* rune, int guild) {
+    const auto* spell = reg.findSpell(id);
+    Item* item = prepRune(rune, spell->runtimeId);
+    const auto mana = player->attribute(ATR_MANA);
+    if(spell->preCastMode == "sleep_prepay_state") {
+      targetNpc->handle().guild = 2;
+      CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDSTOP);
+      CHECK(player->attribute(ATR_MANA) == mana && !world->statuses().hasStatus(targetNpc, id));
+      }
+    targetNpc->handle().guild = guild;
+    const auto flags = targetNpc->handle().flags;
+    targetNpc->handle().flags = NpcFlag::IMMORTAL | NpcFlag::GHOST;
+    CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDSTOP);
+    CHECK(player->attribute(ATR_MANA) == mana && !world->statuses().hasStatus(targetNpc, id));
+    targetNpc->handle().flags = flags;
+    targetNpc->setPosition(player->position() + Tempest::Vec3(200.f, 0.f, 0.f));
+    CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
+    rules->invokeSpell(*player, targetNpc, *item);
+    CHECK(player->attribute(ATR_MANA) == mana - spell->costMana);
+    CHECK(world->statuses().stacks(targetNpc, id) == 1);
+    for(int tick = 0; tick < 8; ++tick)
+      session->tick(50);
+    CHECK(!world->statuses().hasStatus(targetNpc, id));
+    };
+  checkControl("rpg_game:nap", "rpg_game:rune_nap", 1);
+  const auto savedSlot = targetNpc->handle().aivar[42];
+  targetNpc->handle().aivar[42] = 1; // Unrelated to a timed shrink effect.
+  checkControl("rpg_game:mini", "rpg_game:rune_mini", 8);
+  targetNpc->handle().aivar[42] = savedSlot;
+
   // #2151 item 1: declarative fear status (control_flag="flee") makes NPC flee and exit flee on expiration
   targetNpc->handle().guild = 8;
   CHECK(!targetNpc->isFleeing());
+  const auto manaBeforeFear = player->attribute(ATR_MANA);
   Item* dreadIt = prepRune("rpg_game:rune_dread", dreadDef->runtimeId);
+  CHECK(rules->invokeMana(*player, player, 0) == SPL_SENDSTOP);
+  CHECK(player->attribute(ATR_MANA) == manaBeforeFear && !world->statuses().hasStatus(player, "rpg_game:fear_panic"));
   CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
   rules->invokeSpell(*player, targetNpc, *dreadIt);
-  CHECK(world->statuses().hasStatus(targetNpc, "rpg_game:fear_panic"));
+  CHECK(player->attribute(ATR_MANA) == manaBeforeFear - dreadDef->costMana);
+  CHECK(world->statuses().stacks(targetNpc, "rpg_game:fear_panic") == 1);
   CHECK((world->statuses().controlFlags(targetNpc) & StatusControlFlag::Flee) != 0u);
   session->tick(50);
   CHECK(targetNpc->isFleeing());
@@ -1553,6 +1639,8 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
     rules->invokeSpell(*player, targetNpc, *curseBoltIt);
     CHECK(!world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
+    targetNpc->takeDamage(*player, nullptr, rules->spellVfx(curseBoltDef->runtimeId), curseBoltDef->runtimeId);
+    CHECK(world->statuses().stacks(targetNpc, "rpg_game:frost_aura") == 1);
     }
 
   // Equip armor + belt set before save to verify standalone intFlags persist across save/load (Codex R1 #2)
@@ -1677,6 +1765,7 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
 
   writeTextFile(modDir / "patches" / "m5a_overrides.json", R"JSON({
     "patches": [
+      {"domain":"npcs","target":"base_gothic:dmt_1201_dementor","op":"set","field":"combat_profile","value":"high_seeker"},
       {
         "domain": "items",
         "target": "base_gothic:itpo_health_01",
@@ -1845,6 +1934,26 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
   CHECK(reg.itemCount() == 898u);
   CHECK(reg.spellCount() >= 90u);
   CHECK(reg.statusEffectCount() >= 11u);
+
+  // The same profile on a different archetype must override the chapter rotation.
+  auto checkSeeker = [&](const char* id, const char* spell) {
+    auto* caster = world->addNpc(reg.runtimeIdOfNpc(id).value(), player->position() + Tempest::Vec3(300.f, 0.f, 0.f));
+    CHECK(caster != nullptr);
+    caster->clearAiQueue();
+    caster->handle().aivar[20] = 1;
+    modkit::RpgCombatFsmRuntime::Callbacks combat;
+    combat.otherActor = player;
+    int result = 0;
+    CHECK(modkit::RpgCombatFsmRuntime::runHumanLifecycleAndCombat(*world, *caster, "ZS_ATTACK_LOOP", result, combat));
+    const auto* action = caster->aiQueueFront();
+    const auto* expected = reg.findSpell(spell);
+    CHECK(action && expected && action->act == AI_DrawSpell && action->i0 == expected->runtimeId && action->i1 == expected->costMana);
+    CHECK(caster->itemCount(reg.runtimeIdOfItem("base_gothic:itru_skull").value()) == 1);
+    caster->clearAiQueue();
+    };
+  checkSeeker("base_gothic:dmt_1299_oberdementor_di", "base_gothic:spell_skull");
+  checkSeeker("base_gothic:dmt_1201_dementor", "base_gothic:spell_skull");
+  checkSeeker("base_gothic:dmt_1200_dementor", "base_gothic:spell_instantfireball");
 
   // Codex R1 #1 (P1): Mod spell without resolvable VFX must return nullptr (never throw out_of_range on stock array)
   const auto* noVfxDef = reg.findSpell("m5a_user_mod:novfx_spell");

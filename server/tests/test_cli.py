@@ -932,7 +932,7 @@ def _scenario_ctx(tmp_path: Path, scenario: str | None, *, llm=None, exit_after:
 
 
 async def test_run_scenario_dispatch_special_cases_and_fallbacks(tmp_path, monkeypatch, caplog):
-    from gothic_ai import places, scenario_fight_reactions
+    from gothic_ai import places
 
     caplog.set_level("INFO", logger="gothic_ai")
     link = SimpleNamespace(wait_world=AsyncMock())
@@ -995,7 +995,7 @@ async def test_run_scenario_dispatch_special_cases_and_fallbacks(tmp_path, monke
         captured_fr["native"] = await native_body("NPC")
         return {"cavalorn": "done"}
 
-    monkeypatch.setattr(scenario_fight_reactions, "fight_reactions", fake_fight_reactions)
+    monkeypatch.setattr(scenarios, "fight_reactions", fake_fight_reactions)
     ctx_fr = _scenario_ctx(tmp_path, "fight_reactions_wolf")
     ctx_fr.state.dialogue = object()
     ctx_fr.state.talk = object()

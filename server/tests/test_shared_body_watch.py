@@ -96,7 +96,7 @@ async def test_more_than_four_actors_and_close(link):
 
 
 @pytest.mark.parametrize("module", [
-    "gothic_ai.scenarios.npc_deeds", "gothic_ai.scenario_fight_reactions",
+    "gothic_ai.scenarios.npc_deeds", "gothic_ai.scenarios.fight_reactions",
 ])
 def test_consumers_import_the_shared_implementation(module):
     assert import_module(module).SharedBodyWatch is SharedBodyWatch

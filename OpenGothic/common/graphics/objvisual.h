@@ -111,6 +111,7 @@ class ObjVisual : public StreamedVisual {
 
     void cleanup();
     void setType(Type t);
+    std::string_view coldModel() const override;
     bool createView(bool required) override;
     void releaseView(bool keepModel) override;
     bool isViewPublished() const override;

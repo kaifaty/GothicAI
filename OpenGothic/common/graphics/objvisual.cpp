@@ -577,6 +577,11 @@ void ObjVisual::setComponent(WorldView& view, const WorldEntities::Key& key, con
     }
   }
 
+std::string_view ObjVisual::coldModel() const {
+  if(type==M_Mesh && mesh.component && !mesh.proto) return mesh.component->asset;
+  return {};
+  }
+
 bool ObjVisual::createView(bool required) {
   if(type==M_Mdl) {
     auto body=mdl.staticBody ? streamView->addStaticView(mdl.proto,true) : streamView->addView(mdl.proto);

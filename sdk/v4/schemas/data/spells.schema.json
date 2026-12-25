@@ -101,7 +101,8 @@
               "teleport",
               "transform",
               "fear",
-              "script"
+              "script",
+              "shrink"
             ]
           },
           "payment_mode": {
@@ -121,7 +122,8 @@
               "inflate_prepay_state",
               "sleep_prepay_state",
               "suck_energy",
-              "swarm_scroll_pay_rune"
+              "swarm_scroll_pay_rune",
+              "charm_restore_attitude"
             ]
           },
           "cast_anim": {

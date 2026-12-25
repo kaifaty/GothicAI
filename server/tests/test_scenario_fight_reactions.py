@@ -6,7 +6,7 @@ import pytest
 
 from gothic_ai.game import GameError, GameLink
 from gothic_ai.protocol import DebugCmd, Result
-from gothic_ai.scenario_fight_reactions import (
+from gothic_ai.scenarios.fight_reactions_trace import (
     CombatTrace,
     combat_shouts,
     obstacles_clear,
@@ -512,7 +512,7 @@ async def test_stopped_companion_hit_timeout_never_sends_hit(monkeypatch):
     async def short_wait(link, trace, attacker, defender, timeout=5):
         return await wait_hit_geometry(link, trace, attacker, defender, timeout=0.01)
 
-    monkeypatch.setattr("gothic_ai.scenario_fight_reactions.wait_hit_geometry", short_wait)
+    monkeypatch.setattr("gothic_ai.scenarios.fight_reactions_trace.wait_hit_geometry", short_wait)
     with pytest.raises(GameError):
         await stopped_companion_hit(link, trace, "companion", "bandit", stop)
 

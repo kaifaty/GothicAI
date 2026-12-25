@@ -220,17 +220,21 @@ function Initialize-IslandSlot([string]$Slot) {
 
 function Get-RunnerCompilerCache([string]$Slot) {
     $pool = Split-Path -Parent $Slot
-    $env:SCCACHE_DIR = Join-Path $pool 'sccache'
-    $env:SCCACHE_CACHE_SIZE = '20G'
+    # Windows closes the SSH session's processes when the owning build exits.
+    # A concurrent slot must own both its server and its local disk store.
+    switch (Split-Path -Leaf $Slot) {
+        'slot-1' { $env:SCCACHE_SERVER_PORT = '4228' }
+        'slot-2' { $env:SCCACHE_SERVER_PORT = '4229' }
+        default { throw "Ryzen: unknown compiler cache slot $Slot" }
+    }
+    $env:SCCACHE_DIR = Join-Path $Slot 'sccache'
+    $env:SCCACHE_CACHE_SIZE = '10G'
     $env:SCCACHE_BASEDIRS = "$pool\slot-1;$pool\slot-2"
     # Ninja reads headers from /showIncludes lines with the prefix CMake recorded.
     # cl.exe chooses their language from its console, and the server has none.
     $env:VSLANG = '1033'
     # A direct hit replays the include paths of the slot that filled the cache.
     $env:SCCACHE_DIRECT = 'false'
-    # The server detects the prefix once, for its first client. Do not join one
-    # started in another language by a checkout that predates these settings.
-    $env:SCCACHE_SERVER_PORT = '4227'
     $package = 'sccache-v0.22.0-x86_64-pc-windows-msvc'
     $exe = Join-Path $pool "$package\sccache.exe"
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) {

@@ -1,12 +1,14 @@
 #include "npc.h"
-#include "game/npcactivityhost.h"
 
 #include <Tempest/Log>
+#include <cstdint>
+#include <utility>
 
-#include "camera.h"
 #include "commandline.h"
+#include "game/aiouputpipe.h"
 #include "game/bodycontroller.h"
-#include "gameservices.h"
+#include "game/gamerules.h"
+#include "game/npcactivityhost.h"
 #include "world/benchhooks.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
@@ -26,17 +28,94 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
   auto act = queue.pop();
   NpcLogicalState::Admission logicalAdmission(*this,act.act);
   switch(act.act) {
-    case AI_None: break;
-    case AI_LookAtNpc:{
+    case AI_None:
+      break;
+    case AI_LookAtNpc:
+    case AI_LookAt:
+    case AI_StopLookAt:
+    case AI_TurnAway:
+    case AI_TurnToNpc:
+    case AI_WhirlToNpc:
+    case AI_AlignToWp:
+    case AI_AlignToFp:
+    case AI_PointAt:
+    case AI_PointAtNpc:
+    case AI_StopPointAt:
+      aiActionLookAndTurn(queue,act,dt);
+      break;
+    case AI_GoToNpc:
+    case AI_GoToNextFp:
+    case AI_Teleport:
+    case AI_GotoItem:
+      aiActionMovement(queue,act);
+      break;
+    case AI_GoToPoint:
+      aiActionGoToPoint(queue,act);
+      break;
+    case AI_PlayAnim:
+    case AI_PlayAnimBs:
+    case AI_Wait:
+    case AI_StandUp:
+    case AI_StandUpQuick:
+    case AI_SetWalkMode:
+      aiActionAnim(queue,act,logicalAdmission);
+      break;
+    case AI_RemoveWeapon:
+    case AI_EquipArmor:
+    case AI_EquipBestArmor:
+    case AI_EquipMelee:
+    case AI_EquipRange:
+    case AI_DrawWeapon:
+    case AI_DrawWeaponMelee:
+    case AI_DrawWeaponRange:
+    case AI_DrawSpell:
+    case AI_UnEquipWeapons:
+    case AI_UnEquipArmor:
+      aiActionEquip(queue,act);
+      break;
+    case AI_Attack:
+    case AI_Flee:
+    case AI_Dodge:
+    case AI_FinishingMove:
+      aiActionCombat(queue,act,dt);
+      break;
+    case AI_UseMob:
+    case AI_UseItem:
+    case AI_UseItemToState:
+    case AI_TakeItem:
+      aiActionInteractAndItem(queue,act);
+      break;
+    case AI_StartState:
+    case AI_Output:
+    case AI_OutputSvm:
+    case AI_OutputSvmOverlay:
+    case AI_ProcessInfo:
+    case AI_StopProcessInfo:
+    case AI_ContinueRoutine:
+    case AI_SetNpcsToState:
+    case AI_PrintScreen:
+      aiActionDialogAndState(queue,act);
+      break;
+    }
+  }
+
+void Npc::aiActionLookAndTurn(AiQueue& queue, AiQueue::AiAction& act, uint64_t dt) {
+  switch(act.act) {
+    case AI_LookAtNpc: {
       currentLookAt=nullptr;
       currentLookAtNpc=act.target;
       break;
       }
-    case AI_LookAt:{
+    case AI_LookAt: {
       currentLookAtNpc=nullptr;
       currentLookAt=act.point;
       break;
       }
+    case AI_StopLookAt:
+      currentLookAtNpc=nullptr;
+      currentLookAt=nullptr;
+      visual.setHeadRotation(0,0);
+      break;
     case AI_TurnAway: {
       if(!prepareTurn()) {
         queue.pushFront(std::move(act));
@@ -74,6 +153,43 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
         }
       break;
       }
+    case AI_AlignToWp:
+    case AI_AlignToFp: {
+      if(auto fp = currentFp) {
+        if(fp->dir.x!=0.f || fp->dir.z!=0.f) {
+          if(usesGraphMovement())
+            prepareTurn();
+          if(implTurnTo(fp->dir.x,fp->dir.z,AnimationSolver::TurnType::Std,dt))
+            queue.pushFront(std::move(act));
+          }
+        }
+      break;
+      }
+    case AI_PointAt: {
+      if(act.point==nullptr)
+        break;
+      if(!implPointAt(act.point->position()))
+        queue.pushFront(std::move(act));
+      break;
+      }
+    case AI_PointAtNpc: {
+      if(act.target==nullptr)
+        break;
+      if(!implPointAt(act.target->position()))
+        queue.pushFront(std::move(act));
+      break;
+      }
+    case AI_StopPointAt: {
+      visual.stopAnim(*this,"T_POINT");
+      break;
+      }
+    default:
+      break;
+    }
+  }
+
+void Npc::aiActionMovement(AiQueue& queue, AiQueue::AiAction& act) {
+  switch(act.act) {
     case AI_GoToNpc:
       if(!setInteraction(nullptr)) {
         queue.pushFront(std::move(act));
@@ -117,6 +233,50 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
         }
       break;
       }
+    case AI_Teleport: {
+      if(isPlayer())
+        owner.teleportPlayer(*act.point);
+      else {
+        setPosition(act.point->position());
+        setDirection(act.point->direction());
+        }
+      break;
+      }
+    case AI_GotoItem: {
+      simpleMovement.nativeItem=act.item;
+      if(usesGraphMovement()) {
+        if(act.item==nullptr && !(act.point!=nullptr && act.i0==1))
+          break;
+        const auto target=act.item!=nullptr ? act.item->position() : go2.pos;
+        act.point=owner.findWayPoint(target,[](const WayPoint& p) { return p.isConnected(); });
+        if(act.point==nullptr) {
+          fallbackSimpleMovement("item target has no connected waypoint");
+          } else {
+          const auto* anchor=act.point;
+          beginSimpleGoTo(std::move(act),*anchor);
+          break;
+          }
+        }
+      if(act.point!=nullptr) {
+        go2.clear();
+        if(act.item!=nullptr)
+          go2.set(act.item);
+        else if(act.i0==1)
+          go2.flag=GT_Item;
+        if(!go2.empty())
+          queue.pushFront(std::move(act));
+        break;
+        }
+      go2.set(act.item);
+      break;
+      }
+    default:
+      break;
+    }
+  }
+
+void Npc::aiActionGoToPoint(AiQueue& queue, AiQueue::AiAction& act) {
+  switch(act.act) {
     case AI_GoToPoint: {
       if(act.point==nullptr)
         break; // the saved waypoint is absent from this world
@@ -165,26 +325,14 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
         }
       break;
       }
-    case AI_StopLookAt:
-      currentLookAtNpc=nullptr;
-      currentLookAt=nullptr;
-      visual.setHeadRotation(0,0);
+    default:
       break;
-    case AI_RemoveWeapon:
-      if(!isDead()) {
-        if(closeWeapon(false)) {
-          stopWalkAnimation();
-          }
-        auto ws = weaponState();
-        if(ws!=WeaponState::NoWeapon){
-          queue.pushFront(std::move(act));
-          }
-        }
-      break;
-    case AI_StartState:
-      startQueuedState(act);
-      break;
-    case AI_PlayAnim:{
+    }
+  }
+
+void Npc::aiActionAnim(AiQueue& queue, AiQueue::AiAction& act, NpcLogicalState::Admission& logicalAdmission) {
+  switch(act.act) {
+    case AI_PlayAnim: {
       if(auto sq = playAnimByName(act.s0,BS_NONE)) {
         logicalAdmission.sequence=sq;
         const uint64_t animMs = uint64_t(animTime(sq));
@@ -196,7 +344,7 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
         }
       break;
       }
-    case AI_PlayAnimBs:{
+    case AI_PlayAnimBs: {
       BodyState bs = BodyState(act.i0);
       if(auto sq = playAnimByName(act.s0,bs)) {
         logicalAdmission.sequence=sq;
@@ -254,6 +402,28 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
         }
       break;
       }
+    case AI_SetWalkMode: {
+      setWalkMode(WalkBit(act.i0));
+      break;
+      }
+    default:
+      break;
+    }
+  }
+
+void Npc::aiActionEquip(AiQueue& queue, AiQueue::AiAction& act) {
+  switch(act.act) {
+    case AI_RemoveWeapon:
+      if(!isDead()) {
+        if(closeWeapon(false)) {
+          stopWalkAnimation();
+          }
+        auto ws = weaponState();
+        if(ws!=WeaponState::NoWeapon) {
+          queue.pushFront(std::move(act));
+          }
+        }
+      break;
     case AI_EquipArmor:
       invent.equipArmor(act.i0,*this);
       break;
@@ -266,6 +436,98 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
     case AI_EquipRange:
       invent.equipBestRangedWeapon(*this);
       break;
+    case AI_DrawWeapon:
+      if(canSwitchWeapon()) {
+        if(!drawWeaponMelee() &&
+           !drawWeaponBow())
+          queue.pushFront(std::move(act));
+        }
+      break;
+    case AI_DrawWeaponMelee:
+      if(canSwitchWeapon()) {
+        if(!drawWeaponMelee())
+          queue.pushFront(std::move(act));
+        }
+      break;
+    case AI_DrawWeaponRange:
+      if(canSwitchWeapon()) {
+        if(!drawWeaponBow())
+          queue.pushFront(std::move(act));
+        }
+      break;
+    case AI_DrawSpell: {
+      if(canSwitchWeapon()) {
+        const int32_t spell = act.i0;
+        if(!invent.hasSpell(spell))
+          break;
+        if(drawSpell(spell))
+          aiExpectedInvest = act.i1; else
+          queue.pushFront(std::move(act));
+        }
+      break;
+      }
+    case AI_UnEquipWeapons:
+      invent.unequipWeapons(owner.rules(),*this);
+      break;
+    case AI_UnEquipArmor:
+      invent.unequipArmor(owner.rules(),*this);
+      break;
+    default:
+      break;
+    }
+  }
+
+void Npc::aiActionCombat(AiQueue& queue, AiQueue::AiAction& act, uint64_t dt) {
+  switch(act.act) {
+    case AI_Attack:
+      if(!BodyController::owns(*this) && currentTarget!=nullptr) {
+        if(!fghAlgo.fetchInstructions(*this,*currentTarget,owner.rules()))
+          queue.pushFront(std::move(act));
+        }
+      break;
+    case AI_Flee:
+      if(!implAiFlee(dt))
+        queue.pushFront(std::move(act));
+      break;
+    case AI_Dodge:
+      if(auto sq = setAnimAngGet(Anim::MoveBack)) {
+        visual.setAnimRotate(*this,0);
+        implAniWait(uint64_t(animTime(sq)));
+        } else {
+        queue.pushFront(std::move(act));
+        }
+      break;
+    case AI_FinishingMove: {
+      if(act.target==nullptr || !act.target->isUnconscious())
+        break;
+
+      if(!fghAlgo.isInFinishRange(*this,*act.target,owner.rules())) {
+        queue.pushFront(std::move(act));
+        go2.set(act.target);
+        setAnim(Npc::Anim::Move);
+        implGoTo(dt,fghAlgo.attackFinishDistance(owner.rules()));
+        }
+      else if(!isStanding()) {
+        clearGoTo();
+        queue.pushFront(std::move(act));
+        }
+      else if(!implTurnTo(*act.target,dt)) {
+        queue.pushFront(std::move(act));
+        }
+      else if(canFinish(*act.target)) {
+        setTarget(act.target);
+        if(!finishingMove())
+          queue.pushFront(std::move(act));
+        }
+      break;
+      }
+    default:
+      break;
+    }
+  }
+
+void Npc::aiActionInteractAndItem(AiQueue& queue, AiQueue::AiAction& act) {
+  switch(act.act) {
     case AI_UseMob: {
       if(act.i0<0) {
         if(!setInteraction(nullptr))
@@ -339,72 +601,26 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
           queue.pushFront(std::move(act));
         }
       break;
-    case AI_Teleport: {
-      if(isPlayer())
-        owner.teleportPlayer(*act.point);
-      else {
-        setPosition(act.point->position());
-        setDirection(act.point->direction());
-        }
-      }
-      break;
-    case AI_DrawWeapon:
-      if(canSwitchWeapon()) {
-        if(!drawWeaponMelee() &&
-           !drawWeaponBow())
-          queue.pushFront(std::move(act));
-        }
-      break;
-    case AI_DrawWeaponMelee:
-      if(canSwitchWeapon()) {
-        if(!drawWeaponMelee())
-          queue.pushFront(std::move(act));
-        }
-      break;
-    case AI_DrawWeaponRange:
-      if(canSwitchWeapon()) {
-        if(!drawWeaponBow())
-          queue.pushFront(std::move(act));
-        }
-      break;
-    case AI_DrawSpell: {
-      if(canSwitchWeapon()) {
-        const int32_t spell = act.i0;
-        if(!invent.hasSpell(spell))
-          break;
-        if(drawSpell(spell))
-          aiExpectedInvest = act.i1; else
-          queue.pushFront(std::move(act));
-        }
-      break;
-      }
-    case AI_Attack:
-      if(!BodyController::owns(*this) && currentTarget!=nullptr) {
-        if(!fghAlgo.fetchInstructions(*this,*currentTarget,owner.rules()))
-          queue.pushFront(std::move(act));
-        }
-      break;
-    case AI_Flee:
-      if(!implAiFlee(dt))
+    case AI_TakeItem: {
+      if(act.item==nullptr)
+        break;
+      if(takeItem(*act.item)==nullptr)
         queue.pushFront(std::move(act));
       break;
-    case AI_Dodge:
-      if(auto sq = setAnimAngGet(Anim::MoveBack)) {
-        visual.setAnimRotate(*this,0);
-        implAniWait(uint64_t(animTime(sq)));
-        } else {
-        queue.pushFront(std::move(act));
-        }
+      }
+    default:
       break;
-    case AI_UnEquipWeapons:
-      invent.unequipWeapons(owner.rules(),*this);
-      break;
-    case AI_UnEquipArmor:
-      invent.unequipArmor(owner.rules(),*this);
+    }
+  }
+
+void Npc::aiActionDialogAndState(AiQueue& queue, AiQueue::AiAction& act) {
+  switch(act.act) {
+    case AI_StartState:
+      startQueuedState(act);
       break;
     case AI_Output:
     case AI_OutputSvm:
-    case AI_OutputSvmOverlay:{
+    case AI_OutputSvmOverlay: {
       if(performOutput(act)) {
         uint64_t msgTime = 0;
         if(aiPolicy!=NpcProcessPolicy::AiFar2) {
@@ -435,29 +651,20 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
       }
     case AI_ProcessInfo: {
       const int PERC_DIST_DIALOG = 2000;
-
       if(act.target==nullptr)
         break;
-
       if(owner.isInDialog()) {
         queue.pushFront(std::move(act));
         break;
         }
-
-      if(this!=act.target && act.target->isPlayer() && act.target->currentInteract!=nullptr) {
-        //queue.pushFront(std::move(act));
+      if(this!=act.target && act.target->isPlayer() && act.target->currentInteract!=nullptr)
         break;
-        }
-
-      if(act.target->qDistTo(*this)>PERC_DIST_DIALOG*PERC_DIST_DIALOG) {
+      if(act.target->qDistTo(*this)>PERC_DIST_DIALOG*PERC_DIST_DIALOG)
         break;
-        }
-
       if(act.target->interactive()==nullptr && !act.target->isAiBusy())
         act.target->stopWalkAnimation();
       if(interactive()==nullptr && !isAiBusy())
         stopWalkAnimation();
-
       if(auto p = owner.rules().openDlgOuput(*this,*act.target)) {
         outputPipe = p;
         setOther(act.target);
@@ -466,8 +673,8 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
         } else {
         queue.pushFront(std::move(act));
         }
-      }
       break;
+      }
     case AI_StopProcessInfo:
       if(outputPipe->close()) {
         outputPipe = owner.rules().openAiOuput();
@@ -480,128 +687,26 @@ void Npc::nextAiAction(AiQueue& queue, uint64_t dt) {
     case AI_ContinueRoutine:
       resumeAiRoutine();
       break;
-    case AI_AlignToWp:
-    case AI_AlignToFp:{
-      if(auto fp = currentFp){
-        if(fp->dir.x!=0.f || fp->dir.z!=0.f){
-          if(usesGraphMovement())
-            prepareTurn();
-          if(implTurnTo(fp->dir.x,fp->dir.z,AnimationSolver::TurnType::Std,dt))
-            queue.pushFront(std::move(act));
-          }
-        }
-      break;
-      }
-    case AI_SetNpcsToState:{
+    case AI_SetNpcsToState: {
       const int32_t r = act.i0*act.i0;
       owner.detectNpc(position(),float(hnpc->senses_range),[&act,this,r](Npc& other) {
-        if(&other==this)
-          return;
-        if(other.isDead())
-          return;
-        if(qDistTo(other)>float(r))
+        if(&other==this || other.isDead() || qDistTo(other)>float(r))
           return;
         other.aiPush(AiQueue::aiStartState(act.func,1,other.currentOther,other.currentVictim,other.hnpc->wp));
         });
       break;
       }
-    case AI_SetWalkMode:{
-      setWalkMode(WalkBit(act.i0));
-      break;
-      }
-    case AI_FinishingMove:{
-      if(act.target==nullptr || !act.target->isUnconscious())
-        break;
-
-      if(!fghAlgo.isInFinishRange(*this,*act.target,owner.rules())){
-        queue.pushFront(std::move(act));
-        go2.set(act.target);
-        setAnim(Npc::Anim::Move);
-        implGoTo(dt,fghAlgo.attackFinishDistance(owner.rules()));
-        }
-      else if(!isStanding()) {
-        clearGoTo();
-        queue.pushFront(std::move(act));
-        }
-      else if(!implTurnTo(*act.target,dt)) {
-        queue.pushFront(std::move(act));
-        }
-      else if(canFinish(*act.target)){
-        setTarget(act.target);
-        if(!finishingMove())
-          queue.pushFront(std::move(act));
-        }
-      break;
-      }
-    case AI_TakeItem:{
-      if(act.item==nullptr)
-        break;
-      if(takeItem(*act.item)==nullptr)
-        queue.pushFront(std::move(act));
-      break;
-      }
-    case AI_GotoItem:{
-      simpleMovement.nativeItem=act.item;
-      if(usesGraphMovement()) {
-        if(act.item==nullptr && !(act.point!=nullptr && act.i0==1))
-          break;
-        const auto target=act.item!=nullptr ? act.item->position() : go2.pos;
-        act.point=owner.findWayPoint(target,[](const WayPoint& p) { return p.isConnected(); });
-        if(act.point==nullptr) {
-          fallbackSimpleMovement("item target has no connected waypoint");
-          } else {
-          const auto* anchor=act.point;
-          beginSimpleGoTo(std::move(act),*anchor);
-          break;
-          }
-        }
-      if(act.point!=nullptr) {
-        go2.clear();
-        if(act.item!=nullptr)
-          go2.set(act.item);
-        else if(act.i0==1)
-          go2.flag=GT_Item;
-        if(!go2.empty())
-          queue.pushFront(std::move(act));
-        break;
-        }
-      go2.set(act.item);
-      break;
-      }
-    case AI_PointAt:{
-      if(act.point==nullptr)
-        break;
-      if(!implPointAt(act.point->position()))
-        queue.pushFront(std::move(act));
-      break;
-      }
-    case AI_PointAtNpc:{
-      if(act.target==nullptr)
-        break;
-      if(!implPointAt(act.target->position()))
-        queue.pushFront(std::move(act));
-      break;
-      }
-    case AI_StopPointAt:{
-      visual.stopAnim(*this,"T_POINT");
-      break;
-      }
-    case AI_PrintScreen:{
-      auto  msg     = act.s0;
-      auto  posx    = act.i0;
-      auto  posy    = act.i1;
-      int   timesec = act.i2;
-      auto  font    = act.s1;
-
+    case AI_PrintScreen: {
       bool complete = false;
       if(aiOutputBarrier<=owner.tickCount()) {
-        if(outputPipe->printScr(*this,timesec,msg,posx,posy,font))
+        if(outputPipe->printScr(*this,act.i2,act.s0,act.i0,act.i1,act.s1))
           complete = true;
         }
-
       if(!complete)
         queue.pushFront(std::move(act));
       break;
       }
+    default:
+      break;
     }
   }

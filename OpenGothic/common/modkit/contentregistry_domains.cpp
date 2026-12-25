@@ -378,11 +378,10 @@ bool ContentRegistry::loadDomainsDoc(const std::string& modId, const void* docPt
           batch.id = strOf(bVal, "id");
           if(auto it = bVal.FindMember("minimum_chapter"); it != bVal.MemberEnd() && it->value.IsInt())
             batch.minimumChapter = it->value.GetInt();
-          if(auto it = bVal.FindMember("requires_old_world"); it != bVal.MemberEnd() && it->value.IsBool())
-            batch.requiresOldWorld = it->value.GetBool();
+          if(!detail::parseTradeConditions(bVal, batch, error))
+            return false;
           if(auto it = bVal.FindMember("once"); it != bVal.MemberEnd() && it->value.IsBool())
             batch.once = it->value.GetBool();
-          batch.bonusCondition = strOf(bVal, "bonus_condition");
           if(!parseTradeGrantArray(bVal, "grants", batch.grants, error))
             return false;
           if(!parseTradeGrantArray(bVal, "bonus_grants", batch.bonusGrants, error))

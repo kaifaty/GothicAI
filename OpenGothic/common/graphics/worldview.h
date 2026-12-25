@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Tempest/Device>
+#include <span>
 #include <Tempest/Shader>
 
 #include "graphics/vsmgrid.h"
@@ -65,6 +66,7 @@ class WorldView {
     // every owner's distance demand due now, before the first frame's synchronous texture loading
     void flushTextureDemand() { visuals.updateTextureView(true); }
     void dumpTextureOwners(const std::filesystem::path& file) const { visuals.dumpTextureOwners(file); }
+    std::span<const std::string_view> predictedModels() const;
     void prepareLandscapeWork(bool preparingArrival=false);
     void finishLandscapeUpdate();
     bool landscapeReady() const;

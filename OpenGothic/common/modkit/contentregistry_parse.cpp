@@ -676,6 +676,60 @@ bool parseMapPresetObj(const rapidjson::Value& obj, ItemMapPresetDef& out,
   return true;
   }
 
+bool parseTradeCondition(const rapidjson::Value& val, TradeCondition& out,
+                         std::string_view key, std::string& error) {
+  TradeCondition parsed;
+  // Normalize SDK v4 aliases at the data boundary, including field patches.
+  if(key == "requires_old_world" && val.IsBool()) {
+    if(val.GetBool())
+      parsed.fact = "ENTEROW_KAPITEL2";
+    } else if(key == "bonus_condition" && val.IsString()) {
+    const std::string_view name(val.GetString(), val.GetStringLength());
+    if(name == "hero_guild")
+      parsed.heroGuilds = {"GIL_MIL", "GIL_PAL"};
+    else if(name == "secret_sign")
+      parsed.fact = "KNOWS_SECRETSIGN";
+    else if(!name.empty()) {
+      error = "Unknown trade bonus_condition '" + std::string(name) + "'";
+      return false;
+      }
+    } else if(key != "requires_old_world" && val.IsObject() && val.MemberCount() == 1) {
+    if(auto it = val.FindMember("fact"); it != val.MemberEnd() && it->value.IsString())
+      parsed.fact = strOf(val, "fact");
+    if(auto it = val.FindMember("hero_guilds"); it != val.MemberEnd() && it->value.IsArray()) {
+      for(const auto& g : it->value.GetArray()) {
+        if(!g.IsString() || g.GetStringLength() == 0) {
+          error = "Trade hero_guilds requires non-empty guild symbols";
+          return false;
+          }
+        parsed.heroGuilds.emplace_back(g.GetString(), g.GetStringLength());
+        }
+      }
+    if(parsed.empty()) {
+      error = "Trade " + std::string(key) + " requires a fact or non-empty hero_guilds";
+      return false;
+      }
+    } else {
+    error = "Invalid trade " + std::string(key);
+    return false;
+    }
+  out = std::move(parsed);
+  return true;
+  }
+
+bool parseTradeConditions(const rapidjson::Value& obj, TradeBatchDef& batch, std::string& error) {
+  if(obj.HasMember("condition") && obj.HasMember("requires_old_world")) {
+    error = "Trade batch cannot specify both condition and requires_old_world";
+    return false;
+    }
+  for(const char* key : {"condition", "requires_old_world", "bonus_condition"}) {
+    auto& out = std::string_view(key) == "bonus_condition" ? batch.bonusCondition : batch.condition;
+    if(auto it = obj.FindMember(key); it != obj.MemberEnd() && !parseTradeCondition(it->value, out, key, error))
+      return false;
+    }
+  return true;
+  }
+
 bool parseTradeGrantObj(const rapidjson::Value& obj, TradeGrantDef& grant,
                         bool strictSymbol, std::string_view field, std::string& error) {
   if(!obj.IsObject()) {

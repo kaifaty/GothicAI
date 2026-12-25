@@ -138,6 +138,18 @@ void ChunkResidency::update(const Tempest::Vec3& hero, const Tempest::Vec3& came
     heroVelocity.add(hero,seconds);
     cameraVelocity.add(camera,seconds);
     }
+  // Reject stale velocity on stops and reversals. Cap a half-second
+  // forecast at one cell even during fast camera flight.
+  // Follow the player through camera lag. A detached camera (including
+  // a flythrough) predicts its own path, independent of the hero.
+  const bool follow=hero!=heroPosition && distanceBetween(hero,camera)<=ChunkId::Size;
+  const auto velocity=follow ? heroVelocity.velocity() : cameraVelocity.velocity();
+  const auto delta=follow ? hero-heroPosition : camera-cameraPosition;
+  const float speed=velocity.length();
+  predicting=focused && !viewJumped() && std::isfinite(speed) && speed>0 &&
+             Tempest::Vec3::dotProduct(velocity,delta)>0;
+  if(predicting)
+    predictedEye=camera+velocity*std::min(0.5f,float(ChunkId::Size)/speed);
   heroCell=nextHeroCell;
   cameraCell=nextCameraCell;
   heroPosition=hero;
@@ -343,19 +355,30 @@ ChunkResidency::State ChunkResidency::cameraDesiredAt(ChunkId id, State previous
   if(cellDistance(id,cameraCell)<=radius)
     return State::Near;
   const float far=farDistance+(previous==State::Far ? FarExitMargin : 0.f);
+  return inFarRange(id,index,cameraPosition,far) ? State::Far : State::Outside;
+  }
+
+bool ChunkResidency::predicts(ChunkId id,bool casting) const {
+  if(!focused || (!casting && !predicting)) return false;
+  const auto& eye=casting ? heroPosition : predictedEye;
+  return cellDistance(id,ChunkId::fromPosition(eye.x,eye.z))<=NearRadius ||
+         inFarRange(id,indexOf(id),eye,farDistance);
+  }
+
+bool ChunkResidency::inFarRange(ChunkId id,size_t index,const Tempest::Vec3& eye,float far) const {
   if(index!=size_t(-1) && hasGeometry[index]!=0u) {
     const auto& g = geoms[index];
-    const float dx=std::max({g.minX-cameraPosition.x,0.f,cameraPosition.x-g.maxX});
-    const float dy=std::max({g.minY-cameraPosition.y,0.f,cameraPosition.y-g.maxY});
-    const float dz=std::max({g.minZ-cameraPosition.z,0.f,cameraPosition.z-g.maxZ});
-    return dx*dx+dy*dy+dz*dz<=far*far ? State::Far : State::Outside;
+    const float dx=std::max({g.minX-eye.x,0.f,eye.x-g.maxX});
+    const float dy=std::max({g.minY-eye.y,0.f,eye.y-g.maxY});
+    const float dz=std::max({g.minZ-eye.z,0.f,eye.z-g.maxZ});
+    return dx*dx+dy*dy+dz*dz<=far*far;
     }
   // Vobs can occupy cells with no landscape triangles. Their horizontal cell
   // bounds still participate in the same Far distance and exit hysteresis.
   const float minX=float(id.x)*ChunkId::Size, minZ=float(id.z)*ChunkId::Size;
-  const float dx=std::max({minX-cameraPosition.x,0.f,cameraPosition.x-minX-ChunkId::Size});
-  const float dz=std::max({minZ-cameraPosition.z,0.f,cameraPosition.z-minZ-ChunkId::Size});
-  return dx*dx+dz*dz<=far*far ? State::Far : State::Outside;
+  const float dx=std::max({minX-eye.x,0.f,eye.x-minX-ChunkId::Size});
+  const float dz=std::max({minZ-eye.z,0.f,eye.z-minZ-ChunkId::Size});
+  return dx*dx+dz*dz<=far*far;
   }
 
 std::string ChunkResidency::Stats::vobProbeFields() const {

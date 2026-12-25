@@ -118,6 +118,16 @@ class Reach final {
     static const void*  probeNpc;
     static Probe        subjectProbe;
 
+    struct RigMetrics final {
+      float  armLength = 0;
+      size_t upper[2]  = {size_t(-1), size_t(-1)};
+      size_t foot[2]   = {size_t(-1), size_t(-1)};
+      };
+
+    static bool       isValidFor(const Skeleton* sk);
+    static RigMetrics rigMetricsFor(const Skeleton* sk);
+    static void       probeDefault(const Skeleton* sk, Probe& p);
+
     void   setSkeleton(const Skeleton* sk);
     bool   isValid() const { return rig != nullptr; }
     bool   isActive() const {
@@ -157,6 +167,7 @@ class Reach final {
     friend struct ReachRigContract;
     struct Rig;
     static std::shared_ptr<const Rig> buildRig(const Skeleton* sk);
+    static std::shared_ptr<const Rig> cachedRig(const Skeleton* sk);
 
     struct Arm final {
       float               w       = 0;

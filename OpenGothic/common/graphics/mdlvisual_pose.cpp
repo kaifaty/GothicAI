@@ -283,24 +283,30 @@ bool MdlVisual::updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedTo
     return changed;
     }
   Pose& pose = *skInst;
-  auto& ik   = pose.footIk();
-  if(!ik.isValid()) {
+  if(!pose.isFootIkValid()) {
     if(npc.isPlayer())
-      ik.probe(FootIk::playerProbe,FootIk::Input());
+      pose.probeFootIk(FootIk::playerProbe,FootIk::Input());
+    return false;
+    }
+  if(!pose.hasGroundIkAllocated() &&
+     !FootIk::isProbing() && !FootIk::isDebugLogging() &&
+     (!FootIk::isEnabled() || alignedToGround ||
+      npc.isDead() || npc.isUnconscious() || npc.interactive()!=nullptr ||
+      !world.isInPfxRange(Vec3(pos.at(3,0),pos.at(3,1),pos.at(3,2))))) {
     return false;
     }
 
   pose.prepareFootIkCapture();
-  auto       in      = mkFootIkInput(ik,npc,world,pos,alignedToGround,dt,
+  auto       in      = mkFootIkInput(pose.ensureFootIk(),npc,world,pos,alignedToGround,dt,
                                      pose.hasArcheryIkAllocated() ? &pose.aimWalk() : nullptr);
   // crouched stepping with the bow drawn: the steps are low already (sneaking), as low as crouched standing
   in.crouch = std::max(0.f, in.crouch - pose.aimWalk().lowered());
   const bool changed = pose.updateFootIk(in);
   if(FootIk::isProbing() || FootIk::isDebugLogging())
     pose.flushSkeleton();
-  ik.debugLog(npc.displayName(),in,npc.isPlayer());
+  pose.debugLogFootIk(npc.displayName(),in,npc.isPlayer());
   if(npc.isPlayer())
-    ik.probe(FootIk::playerProbe,in);
+    pose.probeFootIk(FootIk::playerProbe,in);
   if(changed)
     pushBodyPose();
   return changed;
@@ -314,9 +320,9 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   auto* xp = xsomaPose();
   const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& gaze = xpActive ? xp->gazeIk() : pose.gazeIk();
-  const bool quad = xpActive ? xp->footIk().isQuadruped() : pose.footIk().isQuadruped();
-  if(!gaze.isValid()) {
+  const bool gazeValidNow = xpActive ? xp->gazeIk().isValid() : pose.isGazeValid();
+  const bool quad = xpActive ? xp->footIk().isQuadruped() : pose.isFootIkQuadruped();
+  if(!gazeValidNow) {
     if(faceState)
       faceState->lookSource = Gaze::Source::None;
     if(&npc==Gaze::probeNpc)
@@ -334,8 +340,11 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   // a blow throws the head around and lying down / getting up (BS_LIE) flips the torso horizontally:
   // never apply upright gaze yaw on top of a lying body or during a stumble.
   const auto bodyState = npc.bodyStateMasked() & BS_MAX;
-  if(npc.isDown() || bodyState==BS_LIE)
-    gaze.clear();
+  if(npc.isDown() || bodyState==BS_LIE) {
+    if(xpActive)
+      xp->gazeIk().clear(); else
+      pose.clearGaze();
+    }
   else if(bodyState!=BS_STUMBLE)
     in.source = npc.gazeTarget(in.target);
   // the eyes of an own head look there too (updateEyes)
@@ -343,8 +352,9 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
     faceState->lookSource = Gaze::isEnabled() ? in.source : Gaze::Source::None;
     faceState->lookAt     = in.target;
     }
+  const bool gazeIdle = xpActive ? xp->gazeIk().isIdle() : pose.gazeIk().isIdle();
   if(!npc.isPlayer() && &npc!=Gaze::probeNpc && in.source==Gaze::Source::None &&
-     !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gaze.isIdle())
+     !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gazeIdle)
     return false;
   const float a = npc.rotationRad();
   in.forward = {std::cos(a), 0, std::sin(a)};
@@ -373,10 +383,18 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
                   bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX);
     }
   const bool changed = xpActive ? xp->updateGaze(in) : pose.updateGaze(in);
-  if(npc.isPlayer())
-    gaze.probe(Gaze::playerProbe);
-  if(&npc==Gaze::probeNpc)
-    gaze.probe(Gaze::subjectProbe);
+  if(!xpActive && !pose.hasReactionIkAllocated() && (npc.isPlayer() || &npc==Gaze::probeNpc))
+    pose.flushSkeleton();
+  if(npc.isPlayer()) {
+    if(xpActive)
+      xp->gazeIk().probe(Gaze::playerProbe); else
+      pose.probeGaze(Gaze::playerProbe,in.forward);
+    }
+  if(&npc==Gaze::probeNpc) {
+    if(xpActive)
+      xp->gazeIk().probe(Gaze::subjectProbe); else
+      pose.probeGaze(Gaze::subjectProbe,in.forward);
+    }
   if(changed)
     pushBodyPose();
   return changed;
@@ -388,9 +406,9 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
   auto* xp = xsomaPose();
   const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& lean = xpActive ? xp->leanIk() : pose.leanIk();
-  const bool quad = xpActive ? xp->footIk().isQuadruped() : pose.footIk().isQuadruped();
-  if(!lean.isValid()) {
+  const bool leanValid = xpActive ? xp->leanIk().isValid() : pose.isLeanValid();
+  const bool quad = xpActive ? xp->footIk().isQuadruped() : pose.isFootIkQuadruped();
+  if(!leanValid) {
     if(npc.isPlayer())
       Lean::playerProbe = Lean::Probe();
     if(&npc==Lean::probeNpc)
@@ -414,6 +432,7 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
     groomRig->cachedLeanInput    = in;
     groomRig->hasCachedLeanInput = true;
     }
+  const auto& lean = xpActive ? xp->leanIk() : pose.leanIk();
   if(!in.active && !in.grounded && !lean.isActive() && !npc.isPlayer() && &npc!=Lean::probeNpc)
     return false;
   const float a  = npc.rotationRad();
@@ -426,10 +445,16 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
   hasLastLeanYaw = true;
   in.forward  = {std::cos(a), 0, std::sin(a)};
   const bool changed = xpActive ? xp->updateLean(in) : pose.updateLean(in);
-  if(npc.isPlayer())
-    lean.probe(Lean::playerProbe);
-  if(&npc==Lean::probeNpc)
-    lean.probe(Lean::subjectProbe);
+  if(npc.isPlayer()) {
+    if(xpActive)
+      xp->leanIk().probe(Lean::playerProbe); else
+      pose.probeLean(Lean::playerProbe);
+    }
+  if(&npc==Lean::probeNpc) {
+    if(xpActive)
+      xp->leanIk().probe(Lean::subjectProbe); else
+      pose.probeLean(Lean::subjectProbe);
+    }
   if(changed)
     pushBodyPose();
   return changed;
@@ -671,26 +696,33 @@ bool MdlVisual::updateFlinch(Npc& npc, uint64_t dt) {
   auto* xp = xsomaPose();
   const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& fl   = xpActive ? xp->flinchIk() : pose.flinchIk();
-  if(!fl.isValid()) {
+  const bool flValid = xpActive ? xp->flinchIk().isValid() : pose.isFlinchValid();
+  if(!flValid) {
     if(npc.isPlayer())
       Flinch::playerProbe = Flinch::Probe();
     if(&npc==Flinch::probeNpc)
       Flinch::subjectProbe = Flinch::Probe();
     return false;
     }
-  if(!fl.isActive() && !npc.isPlayer() && &npc!=Flinch::probeNpc)
+  const bool flActive = xpActive ? xp->flinchIk().isActive() : pose.flinchIk().isActive();
+  if(!flActive && !npc.isPlayer() && &npc!=Flinch::probeNpc)
     return false;
   const float a = npc.rotationRad();
   Flinch::Input in;
   in.dt       = dt;
   in.forward  = {std::cos(a), 0, std::sin(a)};
-  in.headOnly = xpActive ? xp->footIk().isQuadruped() : pose.footIk().isQuadruped();
+  in.headOnly = xpActive ? xp->footIk().isQuadruped() : pose.isFootIkQuadruped();
   const bool changed = xpActive ? xp->updateFlinch(in) : pose.updateFlinch(in);
-  if(npc.isPlayer())
-    fl.probe(Flinch::playerProbe);
-  if(&npc==Flinch::probeNpc)
-    fl.probe(Flinch::subjectProbe);
+  if(npc.isPlayer()) {
+    if(xpActive)
+      xp->flinchIk().probe(Flinch::playerProbe); else
+      pose.probeFlinch(Flinch::playerProbe);
+    }
+  if(&npc==Flinch::probeNpc) {
+    if(xpActive)
+      xp->flinchIk().probe(Flinch::subjectProbe); else
+      pose.probeFlinch(Flinch::subjectProbe);
+    }
   if(changed)
     pushBodyPose();
   return changed;
@@ -699,7 +731,7 @@ bool MdlVisual::updateFlinch(Npc& npc, uint64_t dt) {
 void MdlVisual::flinch(const Npc& npc, const Flinch::Hit& hit) {
   const float a = npc.rotationRad();
   const Vec3  f{std::cos(a), 0, std::sin(a)};
-  skInst->flinchIk().hit(hit,f);
+  skInst->flinchHit(hit,f);
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
     xp->flinchIk().hit(hit,f);
   }
@@ -707,7 +739,7 @@ void MdlVisual::flinch(const Npc& npc, const Flinch::Hit& hit) {
 void MdlVisual::bump(const Npc& npc, const Flinch::Bump& hit) {
   const float a = npc.rotationRad();
   const Vec3  f{std::cos(a), 0, std::sin(a)};
-  skInst->flinchIk().bump(hit,f);
+  skInst->flinchBump(hit,f);
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive())
     xp->flinchIk().bump(hit,f);
   }
@@ -718,8 +750,8 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
   auto* xp = xsomaPose();
   const bool xpActive = (xp!=nullptr && xp->isActive());
   Pose& pose = *skInst;
-  auto& rc   = xpActive ? xp->reachIk() : pose.reachIk();
-  if(!rc.isValid()) {
+  const bool rcValid = xpActive ? xp->reachIk().isValid() : pose.isReachValid();
+  if(!rcValid) {
     if(npc.isPlayer())
       Reach::playerProbe = Reach::Probe();
     if(&npc==Reach::probeNpc)
@@ -741,10 +773,16 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
       in.target[i] = {trHands.has[i], true, trHands.point[i], trHands.normal[i]};
       }
     const bool changed = xpActive ? xp->updateReach(in) : pose.updateReach(in);
-    if(npc.isPlayer())
-      rc.probe(Reach::playerProbe);
-    if(&npc==Reach::probeNpc)
-      rc.probe(Reach::subjectProbe);
+    if(npc.isPlayer()) {
+      if(xpActive)
+        xp->reachIk().probe(Reach::playerProbe); else
+        pose.probeReach(Reach::playerProbe);
+      }
+    if(&npc==Reach::probeNpc) {
+      if(xpActive)
+        xp->reachIk().probe(Reach::subjectProbe); else
+        pose.probeReach(Reach::subjectProbe);
+      }
     if(changed)
       pushBodyPose();
     return changed;
@@ -757,6 +795,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
   const bool mayCombatClearance = v2 && Settings::physicsFlags().wallReach && npc.isHuman() &&
                                   (ws==WeaponState::W1H || ws==WeaponState::W2H ||
                                    ws==WeaponState::Bow || ws==WeaponState::CBow);
+  const auto& rc = xpActive ? xp->reachIk() : pose.reachIk();
   if(!wallActive && !mayCombatClearance && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
     return false;
 
@@ -826,7 +865,17 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
     in.toward  = wall.normal*-1.f;
 
     using Hit = DynamicWorld::NavigationHit;
-    const float arm   = rc.armLength();
+    Reach::RigMetrics rm;
+    if(xpActive) {
+      rm.armLength = xp->reachIk().armLength();
+      rm.upper[0]  = xp->reachIk().upperBone(0);
+      rm.upper[1]  = xp->reachIk().upperBone(1);
+      rm.foot[0]   = xp->reachIk().footBone(0);
+      rm.foot[1]   = xp->reachIk().footBone(1);
+      } else {
+      rm = pose.reachMetrics();
+      }
+    const float arm   = rm.armLength;
     const Vec3  down  = Vec3(0,-1,0);
     const Vec3  dirs[3] = {in.toward,
                            Vec3::normalize(in.toward*0.866f + down*0.5f),
@@ -841,14 +890,14 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
       return xpActive ? xp->bone(b) : pose.bone(b);
       };
     const size_t boneLimit = xpActive ? xp->boneCount() : pose.boneCount();
-    const Vec3  sh[2]   = {IkMath::position(boneAt(rc.upperBone(0))),IkMath::position(boneAt(rc.upperBone(1)))};
+    const Vec3  sh[2]   = {IkMath::position(boneAt(rm.upper[0])),IkMath::position(boneAt(rm.upper[1]))};
     if(v2) {
       // Closer shoulder along `toward` (into wall) picks the wall-side arm for >15 deg approaches.
       in.nearArm = Vec3::dotProduct(sh[0]-sh[1], in.toward)>=0.f ? 0 : 1;
       // Leading hand opposite to the forward foot in the current stride.
-      if(rc.footBone(0)<boneLimit && rc.footBone(1)<boneLimit) {
-        const Vec3 f0 = IkMath::position(boneAt(rc.footBone(0)));
-        const Vec3 f1 = IkMath::position(boneAt(rc.footBone(1)));
+      if(rm.foot[0]<boneLimit && rm.foot[1]<boneLimit) {
+        const Vec3 f0 = IkMath::position(boneAt(rm.foot[0]));
+        const Vec3 f1 = IkMath::position(boneAt(rm.foot[1]));
         in.leadArmHint = Vec3::dotProduct(f0-f1, in.facing)>=0.f ? 1 : 0;
         }
       }
@@ -905,10 +954,16 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
       }
     }
   const bool changed = xpActive ? xp->updateReach(in) : pose.updateReach(in);
-  if(npc.isPlayer())
-    rc.probe(Reach::playerProbe);
-  if(&npc==Reach::probeNpc)
-    rc.probe(Reach::subjectProbe);
+  if(npc.isPlayer()) {
+    if(xpActive)
+      xp->reachIk().probe(Reach::playerProbe); else
+      pose.probeReach(Reach::playerProbe);
+    }
+  if(&npc==Reach::probeNpc) {
+    if(xpActive)
+      xp->reachIk().probe(Reach::subjectProbe); else
+      pose.probeReach(Reach::subjectProbe);
+    }
   if(changed)
     pushBodyPose();
   return changed;

@@ -3,14 +3,14 @@
 from importlib import import_module
 from pkgutil import iter_modules
 
-from .. import places, scenario_fight_reactions
+from .. import places
 from . import __path__
 
 OFF, GIVEN, LIVE = set(), set(), set()
 RUN = {}
 _groups = {"OFF": OFF, "GIVEN": GIVEN, "LIVE": LIVE}
 _declared_in = {}
-_modules = [places, scenario_fight_reactions]
+_modules = [places]
 _modules.extend(
     import_module(info.name)
     for info in iter_modules(__path__, prefix=__package__ + ".")

@@ -25,6 +25,7 @@
 #include "gothic.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "modkit/rpg_rules.h"
 #include "modkit/rpg_story_programs.h"
 #include "modkit/rpg_world_startup.h"
 #include "modkit/worldadapter.h"
@@ -1127,6 +1128,16 @@ DlgExecResult GameSession::dialogExec(const DlgChoice &dlg, Npc& player, Npc& np
       const auto hr = modRuntime.execDialogResult(adapter, std::string_view(dlg.external).substr(7),
                                                   player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
       out.openTrade = hr.openTrade;
+      auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
+      if(out.openTrade && !modRegistry.trades().empty() && mr &&
+         (!mr->storyPrograms() || !mr->storyPrograms()->isLoaded())) {
+        auto& store = modRuntime.stateStore();
+        const auto chapter = mr->storyChapterValue();
+        if(const auto* arch = modRegistry.findNpcByRuntimeId(npc.instanceSymbol())) {
+          for(const auto* trade : modRegistry.tradesForTrader(arch->id))
+            modkit::RpgTradeInventory::apply(npc, *trade, chapter, &store, nullptr);
+          }
+        }
       out.endDialog = hr.endDialog;
       }
     else if(Gothic::inst().dialogExtraExecFn) {

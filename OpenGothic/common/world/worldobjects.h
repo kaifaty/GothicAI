@@ -605,6 +605,69 @@ class WorldObjects final {
     std::vector<EffectState>           effects;
 
     NpcSpatialTable                    npcSpatial;
+    template<class T>
+    struct PtrValidSet final {
+      static constexpr size_t SmallThreshold = 64;
+      std::vector<const T*> slots;
+      bool                  dirty = true;
+
+      void invalidate() noexcept { dirty = true; }
+      void clear() noexcept {
+        slots.clear();
+        dirty = true;
+        }
+
+      static size_t hashPtr(const T* p) noexcept {
+        uint64_t x = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p)) >> 3;
+        x ^= x >> 30;
+        x *= 0xbf58476d1ce4e5b9ull;
+        x ^= x >> 27;
+        x *= 0x94d049bb133111ebull;
+        x ^= x >> 31;
+        return static_cast<size_t>(x);
+        }
+
+      template<class Extract>
+      void rebuild(size_t count, Extract&& getPtr) {
+        if(count<=SmallThreshold) {
+          slots.clear();
+          dirty = false;
+          return;
+          }
+        size_t cap = 128;
+        while(cap*2u < count*3u)
+          cap <<= 1;
+        slots.assign(cap,nullptr);
+        const size_t mask = cap-1u;
+        for(size_t i=0; i<count; ++i) {
+          const T* p = getPtr(i);
+          if(p==nullptr)
+            continue;
+          size_t s = hashPtr(p)&mask;
+          while(slots[s]!=nullptr && slots[s]!=p)
+            s = (s+1u)&mask;
+          slots[s] = p;
+          }
+        dirty = false;
+        }
+
+      bool contains(const T* p) const noexcept {
+        if(p==nullptr || slots.empty())
+          return false;
+        const size_t mask = slots.size()-1u;
+        size_t s = hashPtr(p)&mask;
+        for(;;) {
+          const T* cur = slots[s];
+          if(cur==p)
+            return true;
+          if(cur==nullptr)
+            return false;
+          s = (s+1u)&mask;
+          }
+        }
+      };
+    PtrValidSet<Npc>                   npcValidSet;
+    PtrValidSet<Interactive>           interactiveValidSet;
     std::vector<Npc*>                  activeRagdolls;
     std::vector<Npc*>                  ragdollSyncScratch;
     bool                               activeRagdollsOrderDirty = false;

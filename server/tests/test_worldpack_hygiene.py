@@ -43,7 +43,7 @@ G2_LITERAL_RE = re.compile(
 
 # Directories/files that legitimately hold G2 scenario scripts or G2 gamedata loaders.
 EXEMPT_DIRS = frozenset({"gamedata", "scenarios"})
-EXEMPT_FILES = frozenset({"scenario_fight_reactions.py"})
+EXEMPT_FILES = frozenset()
 
 
 def test_core_server_has_no_hardcoded_gothic2_literals() -> None:

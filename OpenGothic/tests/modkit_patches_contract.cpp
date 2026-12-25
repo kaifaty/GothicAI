@@ -808,19 +808,32 @@ void testCodexReviewRegressions(const fs::path& tmpRoot) {
     CHECK(reg.registerStockItem("base_gothic:itmi_gold", 10u, g, err));
     CHECK(reg.loadDataJson("base_gothic", R"({
       "trades": [{ "id": "base_gothic:tr_test", "trader_id": "base_gothic:npc_0",
-        "batches": [{ "id": "LATCH_0", "once": true, "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1 }] }] }]
+        "batches": [{ "id": "LATCH_0", "once": true, "requires_old_world": true, "bonus_condition": "secret_sign", "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1 }] }] }]
     })", err));
     std::vector<std::string> pw;
+    const auto* original = reg.findTrade("base_gothic:tr_test");
+    CHECK(original && original->batches[0].condition.fact == "ENTEROW_KAPITEL2");
+    CHECK(original->batches[0].bonusCondition.fact == "KNOWS_SECRETSIGN");
     CHECK(reg.applyPatchesJson("p_once", R"({"patches":[
+      {"domain":"trades","target":"base_gothic:tr_test","op":"merge","field":"batches[0].requires_old_world","value":false},
+      {"domain":"trades","target":"base_gothic:tr_test","op":"merge","field":"batches[0].bonus_condition","value":{"hero_guilds":["WARDENS"]}},
       {"domain":"trades","target":"base_gothic:tr_test","op":"merge","field":"batches[0].once","value":false},
-      {"domain":"trades","target":"base_gothic:tr_test","op":"array_add","field":"batches","value":{"id":"b1","once":false,"grants":[{"item_id":"base_gothic:itmi_gold","amount":2}]}}
+      {"domain":"trades","target":"base_gothic:tr_test","op":"array_add","field":"batches","value":{"id":"b1","once":false,"condition":{"fact":"p_once:ready"},"grants":[{"item_id":"base_gothic:itmi_gold","amount":2}]}}
     ]})", pw, err));
     const auto* tr = reg.findTrade("base_gothic:tr_test");
     CHECK(tr != nullptr && tr->batches.size() == 2u && !tr->batches[0].once && !tr->batches[1].once);
+    CHECK(tr->batches[0].condition.empty() && tr->batches[1].condition.fact == "p_once:ready");
+    CHECK(tr->batches[0].bonusCondition.heroGuilds == std::vector<std::string>{"WARDENS"});
+    CHECK(!reg.applyPatchesJson("p_invalid", R"({"patches":[
+      {"domain":"trades","target":"base_gothic:tr_test","op":"merge","field":"batches[1].condition","value":{"hero_guilds":[]}}
+    ]})", pw, err));
+    CHECK(tr->batches[1].condition.fact == "p_once:ready");
+    err.clear();
     CHECK(reg.applyPatchesJson("p_once_set", R"({"patches":[
-      {"domain":"trades","target":"base_gothic:tr_test","op":"set","field":"batches","value":[{"id":"b2","once":false,"grants":[{"item_id":"base_gothic:itmi_gold","amount":3}]}]}
+      {"domain":"trades","target":"base_gothic:tr_test","op":"set","field":"batches","value":[{"id":"b2","once":false,"bonus_condition":"hero_guild","grants":[{"item_id":"base_gothic:itmi_gold","amount":3}]}]}
     ]})", pw, err));
     CHECK(tr->batches.size() == 1u && !tr->batches[0].once);
+    CHECK(tr->batches[0].bonusCondition.heroGuilds.size() == 2u);
   }
 
   std::cout << "PASS: Codex regressions (ID-less rules.json, parent/child damage conflict, trade batch once:false)\n";
@@ -1110,7 +1123,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
           const bool isOnce = b.HasMember("once") && b["once"].IsBool() && b["once"].GetBool();
           const std::string bid = b.HasMember("id") && b["id"].IsString() ? b["id"].GetString() : "";
           const int minCh = b.HasMember("minimum_chapter") && b["minimum_chapter"].IsInt() ? b["minimum_chapter"].GetInt() : 0;
-          const bool reqOw = b.HasMember("requires_old_world") && b["requires_old_world"].IsBool() && b["requires_old_world"].GetBool();
+          const bool reqOw = b.HasMember("condition") || (b.HasMember("requires_old_world") && b["requires_old_world"].IsBool() && b["requires_old_world"].GetBool());
           if(isOnce) {
             ++onceTrueCount;
             CHECK(!bid.empty() && bid.rfind("batch_", 0) != 0);

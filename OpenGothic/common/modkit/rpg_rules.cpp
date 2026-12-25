@@ -2,8 +2,10 @@
 
 #include "game/archery.h"
 #include "game/inventory.h"
+#include "modgamerules.h"
 #include "modhost.h"
 #include "modkit_text.h"
+#include "rpg_story_programs.h"
 #include "world/benchhooks.h"
 #include "world/bullet.h"
 #include "world/objects/item.h"
@@ -1296,41 +1298,79 @@ bool RpgCrimeRules::matchesGuildArmor(const RulesDef& rules, uint32_t guild, std
 
 // --- RpgTradeInventory & RpgTrophyRuntime ---
 
-size_t RpgTradeInventory::populateTradeInventory(Npc& trader,
-                                                 const ContentRegistry& reg,
-                                                 int32_t chapter,
-                                                 bool inOldWorld) {
-  const auto* arch = reg.findNpcByRuntimeId(trader.instanceSymbol());
-  if(arch == nullptr)
-    return 0;
-  size_t granted = 0;
-  const auto grantList = [&](const std::vector<TradeGrantDef>& grants) {
+void RpgTradeInventory::apply(Npc& trader, const TradeDef& trade, int32_t chapter,
+                              ModStateStore* store, RpgStoryProgramRunner* story) {
+  if(trade.disabled)
+    return;
+  auto& world = trader.world();
+  const auto& reg = world.contentRegistry();
+  const auto* hero = world.player();
+  const auto yes = story ? story->intConstant("TRUE").value_or(1) : 1;
+  const auto no  = story ? story->intConstant("FALSE").value_or(0) : 0;
+  auto matches = [&](const TradeCondition& condition) {
+    if(!condition.fact.empty()) {
+      if(condition.fact.find(':') != std::string::npos)
+        return store && store->hasFact(condition.fact);
+      return story && story->globalInt(condition.fact).value_or(no) == yes;
+      }
+    if(!hero)
+      return false;
+    for(const auto& symbol : condition.heroGuilds) {
+      const auto* guild = reg.guildRules().findGuildBySymbol(symbol);
+      const auto id = guild ? guild->id : (story ? story->intConstant(symbol).value_or(-1) : -1);
+      if(id == int32_t(hero->guild()))
+        return true;
+      }
+    return false;
+    };
+  auto grantList = [&](const std::vector<TradeGrantDef>& grants) {
     for(const auto& g : grants) {
       if(g.amount == 0)
         continue;
-      const ItemArchetype* item = !g.itemId.empty() ? reg.findItem(g.itemId) : nullptr;
-      if(item == nullptr && !g.itemSymbol.empty())
-        item = reg.findItemBySymbolOrId(g.itemSymbol);
-      if(item == nullptr || item->disabled)
-        continue;
-      if(trader.addItem(item->runtimeId, g.amount) != nullptr)
-        granted += g.amount;
+      if(story && !g.itemSymbol.empty()) {
+        // Imported grants may refer to a mutable script variable holding an item ID.
+        if(const auto value = story->globalInt(detail::toUpperAscii(g.itemSymbol))) {
+          if(*value > 0 && !story->rulesRef().isItemDisabledOrRemoved(uint32_t(*value)))
+            trader.addItem(uint32_t(*value), g.amount);
+          continue;
+          }
+        }
+      const auto item = world.rules().findItemInstance(g.itemSymbol.empty() ? g.itemId : g.itemSymbol);
+      if(item && (!story || !story->rulesRef().isItemDisabledOrRemoved(uint32_t(*item))))
+        trader.addItem(*item, g.amount);
       }
     };
 
-  for(const auto* td : reg.tradesForTrader(arch->id)) {
-    if(td == nullptr || td->disabled)
+  for(const auto& batch : trade.batches) {
+    if(batch.minimumChapter && chapter < *batch.minimumChapter)
       continue;
-    for(const auto& batch : td->batches) {
-      if(batch.minimumChapter.has_value() && chapter < *batch.minimumChapter)
-        continue;
-      if(batch.requiresOldWorld && !inOldWorld)
-        continue;
-      grantList(batch.grants);
-      grantList(batch.followingGrants);
+    if(!batch.condition.empty() && !matches(batch.condition))
+      continue;
+
+    // Preserve existing save keys and imported script latches.
+    std::string latch, key;
+    if(batch.once && !batch.id.empty()) {
+      const auto name = detail::toUpperAscii(batch.id);
+      const auto value = story ? story->globalInt(name) : std::nullopt;
+      if(value) {
+        if(*value != no)
+          continue;
+        latch = name;
+        } else if(store) {
+        key = "trade_batch:" + trade.id + ":" + batch.id;
+        if(store->hasOnceKey(trade.ownerMod, key))
+          continue;
+        }
       }
+    grantList(batch.grants);
+    if(!batch.bonusCondition.empty() && matches(batch.bonusCondition))
+      grantList(batch.bonusGrants);
+    grantList(batch.followingGrants);
+    if(!latch.empty())
+      story->setGlobalInt(latch, yes);
+    else if(!key.empty())
+      store->markOnceKey(trade.ownerMod, key);
     }
-  return granted;
   }
 
 bool RpgTrophyRuntime::matchesTarget(Npc& victim,

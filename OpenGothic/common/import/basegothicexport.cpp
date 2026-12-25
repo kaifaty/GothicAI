@@ -667,6 +667,10 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       addStr(obj, "id", cid, a);
       obj.AddMember("runtime_id", symId, a);
       addStr(obj, "name", displayName, a);
+      if(symName == "DMT_1299_OBERDEMENTOR_DI")
+        addStr(obj, "combat_profile", "high_seeker", a);
+      if(symName == "RAVEN")
+        addStr(obj, "combat_profile", "deathball_target", a);
       if(!skeleton.empty())
         addStr(obj, "skeleton", skeleton, a);
       if(hasVisual) {
@@ -872,13 +876,23 @@ void exportTrades(const fs::path& out, const StockContext& ctx) {
           bObj.AddMember("once", batchOnce, a);
           if(b.minimumChapter)
             bObj.AddMember("minimum_chapter", *b.minimumChapter, a);
-          bObj.AddMember("requires_old_world", b.requiresOldWorld, a);
+          if(b.requiresOldWorld) {
+            Json condition(rapidjson::kObjectType);
+            addStr(condition, "fact", "ENTEROW_KAPITEL2", a);
+            bObj.AddMember("condition", std::move(condition), a);
+            }
           bObj.AddMember("grants", encodeGrants(b.grants), a);
           if(b.bonus) {
-            const char* cond = b.bonus->condition == TradeInventoryData::Bonus::Condition::SecretSign
-                                 ? "secret_sign"
-                                 : "hero_guild";
-            addStr(bObj, "bonus_condition", cond, a);
+            Json condition(rapidjson::kObjectType);
+            if(b.bonus->condition == TradeInventoryData::Bonus::Condition::SecretSign) {
+              addStr(condition, "fact", "KNOWS_SECRETSIGN", a);
+              } else {
+              Json guilds(rapidjson::kArrayType);
+              addStrRaw(guilds, "GIL_MIL", a);
+              addStrRaw(guilds, "GIL_PAL", a);
+              condition.AddMember("hero_guilds", std::move(guilds), a);
+              }
+            bObj.AddMember("bonus_condition", std::move(condition), a);
             bObj.AddMember("bonus_grants", encodeGrants(b.bonus->grants), a);
             bObj.AddMember("following_grants", encodeGrants(b.bonus->following), a);
             }

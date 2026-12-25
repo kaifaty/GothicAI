@@ -33,6 +33,7 @@
 #include "modkit/modhost.h"
 #include "modkit/rpg_effects.h"
 #include "modkit/rpg_routines.h"
+#include "modkit/rpg_story_programs.h"
 #include "modkit/worldadapter.h"
 #include "resources.h"
 #include "world/objects/item.h"
@@ -552,6 +553,26 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
   })JSON");
 
   writeTextFile(gameDir / "data" / "npcs.json", R"JSON({
+    "items": [
+      {"id":"m5c_game:pear","name":"Pear","category":"food"},
+      {"id":"m5c_game:plum","name":"Plum","category":"food"},
+      {"id":"m5c_game:foil","name":"Foil","category":"1h"}
+    ],
+    "rules": {"id":"m5c_game:rules","routine_behavior":{
+      "foods":[{"item":"PEAR","gesture":"EAT_PEAR"},{"item":"m5c_game:plum","gesture":"EAT_PLUM"}],
+      "props":{"ZS_PRACTICE_SWORD":"FOIL"},
+      "practice_gestures":[{"max_roll":99,"gesture":"PRACTICE"}]
+    }},
+    "guilds":[
+      {"id":7,"symbol":"WARDENS","display_name":"Wardens","traits":["human"]},
+      {"id":27,"symbol":"BEASTS","traits":["monster"]}
+    ],
+    "dialogs":[{"id":"m5c_game:shop","npc":"WATCHMAN","permanent":true,"trade":true}],
+    "trades":[{"id":"m5c_game:wares","trader_id":"m5c_game:watchman","batches":[{
+      "id":"market","condition":{"fact":"m5c_game:market_open"},
+      "grants":[{"item_symbol":"PEAR"}],"bonus_condition":{"hero_guilds":["WARDENS"]},
+      "bonus_grants":[{"item_id":"m5c_game:pear","amount":2}]
+    }]}],
     "npcs": [
       {
         "id": "m5c_game:watchman",
@@ -566,6 +587,11 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
 
   writeTextFile(gameDir / "data" / "activities.json", R"JSON({
     "activities": [
+      {
+        "id": "m5c_game:zs_stand_eating",
+        "kind": "item",
+        "scheme": "STAND"
+      },
       {
         "id": "m5c_game:zs_patrol_guard",
         "kind": "point",
@@ -795,6 +821,22 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       cb.endMonsterRoutine = [&](Npc&, std::string_view) { return monsterExpired; };
 
       int res = -1;
+      auto* hero = world->player();
+      const auto oldGuild = hero->handle().guild;
+      hero->handle().guild = 7;
+      const auto pear = reg.runtimeIdOfItem("m5c_game:pear").value();
+      DlgChoice shop;
+      shop.external = "modkit:m5c_game:shop";
+      CHECK(session->dialogExec(shop, *hero, *watchman).openTrade);
+      CHECK(watchman->itemCount(pear) == 0);
+      modkit::ModFact fact;
+      fact.factId = "m5c_game:market_open";
+      host.stateStore().recordFact(fact);
+      CHECK(session->dialogExec(shop, *hero, *watchman).openTrade);
+      CHECK(session->dialogExec(shop, *hero, *watchman).openTrade);
+      CHECK(watchman->itemCount(pear) == 3);
+      hero->handle().guild = oldGuild;
+
       // 1. Item behavior: ZS_STAND_EATING logs ZS_STAND_EATING.RANDOM and stores foodChoice in aivar[18]
       watchman->handle().wp = "WP_POST";
       watchman->handle().aivar[18] = -1;
@@ -804,6 +846,7 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(watchman->handle().aivar[18] == 1);
       CHECK(watchman->handle().aivar[19] == 1);
       CHECK(ruleInts["ZS_STAND_EATING.RANDOM"] == 1);
+      CHECK(watchman->itemCount(reg.runtimeIdOfItem("m5c_game:plum").value()) == 1);
       CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_STAND_EATING_END", res, cb));
       CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_GUARD_HAMMER", res, cb));
       CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_GUARD_HAMMER_END", res, cb));
@@ -816,8 +859,8 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(res == 0);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT_END", res, cb));
 
+      watchman->handle().aivar[19] = 0;
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_MAGIC", res, cb));
-      watchman->handle().aivar[19] = 2; // WalkingToPost -> arrives at WP -> transitions to kNeedsPose and rolls gesture
       watchman->setStateTime(9000);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_MAGIC_LOOP", res, cb));
       CHECK(ruleInts.contains("ZS_PRACTICE_MAGIC_LOOP.ZUFALL"));
@@ -827,6 +870,7 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PICK_FP_LOOP", res, cb));
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_SWORD", res, cb));
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_SWORD_LOOP", res, cb));
+      CHECK(watchman->itemCount(reg.runtimeIdOfItem("m5c_game:foil").value()) == 1);
 
       // 3. Movement behaviors: ZS_GOTOBED, ZS_SLEEP, ZS_FLEETOWP
       CHECK(modkit::RpgRoutineRuntime::runMovementBehavior(*world, *watchman, "ZS_GOTOBED", res, cb));
@@ -856,6 +900,12 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_WUSEL", res, cb));
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_WUSEL_LOOP", res, cb));
       CHECK(res == 0);
+
+      const auto meal = rules->findFunction("m5c_game:zs_stand_eating");
+      CHECK(meal.isValid());
+      watchman->handle().aivar[18] = -1;
+      CHECK(rules->invokeState(watchman, nullptr, nullptr, meal) == 0);
+      CHECK(watchman->handle().aivar[18] == 0 || watchman->handle().aivar[18] == 1);
 
       // 5. End-to-end dispatch through standalone ModGameRules::invokeState() for base_gothic activities
       {
@@ -912,6 +962,14 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
           { "id": "m7d_mod:custom_sleep",  "duration_ms": 5000, "tags": ["sleep"] }
         ],
         "spells": [
+          {
+            "id": "m7d_mod:mirror_sleep",
+            "name": "Stock Sleep",
+            "cost_mana": 10,
+            "effect_kind": "status",
+            "pre_cast_mode": "sleep_prepay_state",
+            "victim_status": "base_gothic:magic_sleep"
+          },
           {
             "id": "m7d_mod:targeted_fear",
             "name": "Targeted Fear",
@@ -991,22 +1049,22 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
         const auto* sleepDef = fxReg.findSpell("m7d_mod:custom_sleep_spl");
         CHECK(sleepDef != nullptr);
         if(sleepDef != nullptr) {
+          target->handle().guild = 7;
           Item scroll = makeScrollItem(sleepDef->runtimeId);
           spellRt.executeCast(*watchman, target, scroll, env);
           CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_sleep"));
           }
 
-        // 4. Stock base_gothic sleep_prepay_state respects manaAlreadyPaid (GameScript prepay)
-        //    so rejected/already-handled targets do not receive an extra declarative status.
-        const auto* stockSleepDef = fxReg.findSpell("base_gothic:spl_sleep");
-        CHECK(stockSleepDef != nullptr);
-        if(stockSleepDef != nullptr) {
-          target->handle().guild = 1; // GIL_PAL (immune)
-          Item scroll = makeScrollItem(stockSleepDef->runtimeId);
-          modkit::RpgEffectEnv paidEnv = env;
-          paidEnv.manaAlreadyPaid = true;
-          spellRt.executeCast(*watchman, target, scroll, paidEnv);
+        // The prepayment marker belongs to the cast, independent of the spell owner.
+        for(const auto id : {"base_gothic:spl_sleep", "m7d_mod:mirror_sleep"}) {
+          Item scroll = makeScrollItem(fxReg.findSpell(id)->runtimeId);
+          auto paid = env;
+          paid.manaAlreadyPaid = true;
+          spellRt.executeCast(*watchman, target, scroll, paid);
           CHECK(!world->statuses().hasStatus(target, "base_gothic:magic_sleep"));
+          spellRt.executeCast(*watchman, target, scroll, env);
+          CHECK(world->statuses().hasStatus(target, "base_gothic:magic_sleep"));
+          world->statuses().remove(target, "base_gothic:magic_sleep", world->tickCount());
           }
         }
       }
@@ -1098,6 +1156,7 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
 
   writeTextFile(modDir / "patches" / "m5c.json", R"JSON({
     "patches": [
+      { "domain":"trades", "target":"base_gothic:b_givetradeinv_kardif", "op":"set", "field":"batches[1].minimum_chapter", "value":2 },
       { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "timer_seconds",   "value": 12 },
       { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "required_item",   "value": "base_gothic:itmi_hammer" },
       { "domain": "activities", "target": "base_gothic:zs_smith_anvil",   "op": "set", "field": "equip_item",      "value": true },
@@ -1162,6 +1221,31 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
   GameMusic music;
 
   std::vector<uint8_t> savedBytes;
+  size_t picksAfterBonus = 0;
+  int32_t savedMeal = -1;
+  auto visitTrader = [&](GameSession& game, bool first) {
+    auto& reg = game.contentRegistry();
+    auto* sp = dynamic_cast<modkit::ModGameRules*>(game.rules())->storyPrograms();
+    auto* kardif = game.world()->findNpcByInstance(reg.runtimeIdOfNpc("base_gothic:vlk_431_kardif").value());
+    CHECK(kardif != nullptr);
+    const auto pick = reg.runtimeIdOfItem("base_gothic:itke_lockpick").value();
+    auto visit = [&] {
+      CHECK(sp->callStoryFunction("B_GIVETRADEINV_KARDIF", kardif, game.player(), {kardif}).ok);
+      };
+    if(first) {
+      CHECK(sp->setGlobalInt("KNOWS_SECRETSIGN", 1));
+      CHECK(sp->setGlobalInt("KAPITEL", 1));
+      visit();
+      picksAfterBonus = kardif->itemCount(pick) + 20;
+      CHECK(sp->setGlobalInt("KAPITEL", 2));
+      visit();
+      CHECK(kardif->itemCount(pick) == picksAfterBonus);
+      }
+    CHECK(sp->globalInt("KAPITEL").value_or(0) == 2);
+    visit();
+    CHECK(kardif->itemCount(pick) == picksAfterBonus);
+    return kardif;
+    };
   {
     auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
     auto* world  = session->world();
@@ -1226,6 +1310,25 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       CHECK(host.stateStore().get("m5c_overlay_mod", "g2_custom_watch_entered") ==
             std::optional<modkit::ItemPropValue>(int64_t(1)));
 
+      auto* diner = visitTrader(*session, true);
+      diner->setPosition(bosper->position() + Tempest::Vec3(150.f, 0.f, 0.f));
+      diner->handle().aivar[18] = -1;
+      CHECK(diner->startState(rules->findFunction("ZS_STAND_EATING"), "NW_CITY_MERCHANT_PATH_33"));
+      // Allow the scheduler to wake the relocated trader and finish his previous action.
+      for(int tick = 0; tick < 100 && !diner->isStateStarted(); ++tick)
+        session->tick(50);
+      CHECK(diner->currentState() == rules->findFunction("ZS_STAND_EATING") && diner->isStateStarted());
+      savedMeal = diner->handle().aivar[18];
+      CHECK(savedMeal >= 0 && savedMeal < 4);
+
+      // Verify the exact imported order independently of the session RNG.
+
+      modkit::RpgRoutineRuntime::RunCallbacks eat;
+      eat.randFn = [](uint32_t bound, const Npc*) { CHECK(bound == 4); return 2u; };
+      int result = 0;
+      CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *bosper, "ZS_STAND_EATING", result, eat));
+      CHECK(bosper->handle().aivar[18] == 2);
+      CHECK(bosper->itemCount(reg.runtimeIdOfItem("base_gothic:itfo_bacon").value()) > 0);
       // Save v59 snapshot while on mod-added state
       Tempest::MemWriter writer(savedBytes);
       Serialize fout(writer);
@@ -1328,6 +1431,14 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
     const auto bosperOpt = rReg.runtimeIdOfNpc("base_gothic:vlk_413_bosper");
     Npc* bosper = bosperOpt ? rWorld->findNpcByInstance(*bosperOpt, 0) : nullptr;
     CHECK(bosper != nullptr && bosper->currentState() == customWatchInit);
+    auto* diner = visitTrader(*reloaded, false);
+    CHECK(diner->currentState() == rRules->findFunction("ZS_STAND_EATING") && diner->isStateStarted());
+    CHECK(diner->handle().aivar[18] == savedMeal);
+    modkit::RpgRoutineRuntime::RunCallbacks resume;
+    resume.randFn = [](uint32_t, const Npc*) { CHECK(false); return 0u; };
+    int result = 0;
+    CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*rWorld, *diner, "ZS_STAND_EATING_LOOP", result, resume));
+    CHECK(diner->handle().aivar[18] == savedMeal);
   }
 
   std::cout << "PASS: Part B G2 base_gothic M5c + mod routine/activity override + v59 save/load\n";

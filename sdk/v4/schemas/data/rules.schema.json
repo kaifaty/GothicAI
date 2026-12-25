@@ -140,16 +140,302 @@
           }
         },
         "guild_ecology": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "evil_species": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "undead_species": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "undead_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "sturdy_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "troll_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "fire_creature_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "fire_creature_species": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "heat_species": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "cold_species": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "freeze_resistant_species": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "evil_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "fire_immune_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "ice_immune_guilds": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
         },
         "routine_behavior": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "props": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "minLength": 1
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "foods": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "item",
+                  "gesture"
+                ],
+                "properties": {
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "gesture": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "enter_gesture": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "food_end_gesture": {
+              "type": "string"
+            },
+            "practice_gestures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "max_roll",
+                  "gesture"
+                ],
+                "properties": {
+                  "max_roll": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99
+                  },
+                  "gesture": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
         },
         "combat_melee": {
           "type": "object"
         },
         "combat_archery": {
           "type": "object"
+        },
+        "combat_spells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/combat_group"
+          }
+        },
+        "replenish_ammo": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "finishing_weapon": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "combat_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actions"
+      ],
+      "properties": {
+        "guild": {
+          "type": "integer"
+        },
+        "magic": {
+          "type": "integer"
+        },
+        "npc_type": {
+          "type": "integer"
+        },
+        "player_below_guild": {
+          "type": "integer"
+        },
+        "tactic": {
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "species": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "keep_drawn": {
+          "type": "boolean"
+        },
+        "start_roll": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reset_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset_to": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hold": {
+          "type": "boolean"
+        },
+        "clear_queue": {
+          "type": "boolean"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/combat_action"
+          }
+        }
+      }
+    },
+    "combat_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "spell"
+      ],
+      "properties": {
+        "spell": {
+          "type": "string",
+          "minLength": 1
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "through_chapter": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_roll": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99
+        },
+        "hp_below": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flags": {
+          "type": "integer"
+        },
+        "min_distance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exclude_state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nonlethal": {
+          "type": "boolean"
+        },
+        "evil": {
+          "type": "boolean"
         }
       }
     }

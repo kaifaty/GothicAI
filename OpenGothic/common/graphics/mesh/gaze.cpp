@@ -243,15 +243,37 @@ std::shared_ptr<const Gaze::Rig> Gaze::buildRig(const Skeleton* sk) {
   return built;
   }
 
-void Gaze::setSkeleton(const Skeleton* sk) {
-  *this = Gaze();
+std::shared_ptr<const Gaze::Rig> Gaze::cachedRig(const Skeleton* sk) {
   if(sk==nullptr)
-    return;
-  rig = sk->gazeRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
+    return nullptr;
+  return sk->gazeRigCache().getOrBuild<Rig>([sk](size_t& outBytes) {
     auto built = buildRig(sk);
     outBytes = built ? built->memoryBytes() : 0;
     return built;
     });
+  }
+
+bool Gaze::isValidFor(const Skeleton* sk) {
+  return cachedRig(sk)!=nullptr;
+  }
+
+void Gaze::probeDefault(const Skeleton* sk, const Matrix4x4* tr, size_t numBones,
+                        const Vec3& forward, Probe& p) {
+  Gaze def;
+  def.rig = cachedRig(sk);
+  if(def.rig!=nullptr) {
+    def.faceAxis   = def.rig->faceAxis;
+    def.faceSign   = def.rig->faceSign;
+    def.npcForward = normalize(Vec3(forward.x,0,forward.z));
+    if(tr!=nullptr && numBones>0)
+      def.syncFromSkeleton(tr,numBones);
+    }
+  def.probe(p);
+  }
+
+void Gaze::setSkeleton(const Skeleton* sk) {
+  *this = Gaze();
+  rig = cachedRig(sk);
   if(rig!=nullptr) {
     faceAxis = rig->faceAxis;
     faceSign = rig->faceSign;

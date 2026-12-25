@@ -79,6 +79,9 @@ class ChunkResidency {
     State desired(ChunkId id) const;
     State desired(ChunkId id, State previous) const;
     State cameraDesired(ChunkId id, State previous) const;
+    // Camera window projected along movement, or around the cast destination.
+    // No residency changes or exit margins for speculative demand.
+    bool predicts(ChunkId id, bool casting) const;
     // Returns size_t(-1) for cells without a landscape entry.
     size_t indexOf(ChunkId id) const;
     uint32_t textureDistance(ChunkId id) const;
@@ -300,6 +303,7 @@ class ChunkResidency {
         RingBuffer<std::pair<double, Tempest::Vec3>> history;
       };
 
+    bool inFarRange(ChunkId id, size_t index, const Tempest::Vec3& eye, float far) const;
     State cameraDesiredAt(ChunkId id, State previous, size_t index) const;
 
     const ChunkTable& chunks;
@@ -321,7 +325,8 @@ class ChunkResidency {
     double lastMove = 0;
     double lookAhead = 0;
     VelocityWindow heroVelocity, cameraVelocity;
-    Tempest::Vec3 heroAhead, cameraAhead;
+    Tempest::Vec3 heroAhead, cameraAhead, predictedEye;
+    bool predicting=false;
     float farDistance = 0;
     // Cached 1-Lipschitz safety margin for O(1) chunk-scan fast path when hero/camera cells stay unchanged.
     Tempest::Vec3 safeCameraPos;

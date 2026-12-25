@@ -54,7 +54,7 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
     ChunkResidency::State state = ChunkResidency::State::Outside;
     size_t cursor = 0;
     size_t unpublished = 0, missing = 0;
-    bool queued = false, keepModels = false;
+    bool queued = false, keepModels = false, predicted = false;
     };
   struct Key {
     int32_t first, second;
@@ -72,6 +72,7 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
     return chunk.components.empty() ? *chunk.visuals[i] : *entities.at(chunk.components[i]);
     }
   std::vector<Key> pending;
+  std::vector<std::string_view> forecast;
   uint64_t subscription = 0, cameraSubscription = 0;
   bool enabled = true, workQueued = false, started = false, firstUpdate = true;
   bool preparingArrival=false;
@@ -307,12 +308,29 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
       started=true;
       }
     auto& stats=residency.vobStats();
+    forecast.clear();
     stats.vobNear=stats.vobFar=stats.vobOutside=stats.vobPending=stats.vobNearMissing=0;
     for(auto& [key,chunk]:chunks) {
       const auto next=desired(key,chunk.state);
       if(next!=chunk.state)
         transition(key,chunk,next);
       if(runtime && chunk.queued && !chunk.ticket) submit(key,chunk);
+      if(runtime && enabled && key.component) {
+        // Keep the forecast through the handoff until real publication
+        // reaches the placement. Never activate draws on prediction alone.
+        if(next==ChunkResidency::State::Outside)
+          chunk.predicted=residency.predicts({key.first,key.second},preparingArrival);
+        else if(!chunk.queued)
+          chunk.predicted=false;
+        if(chunk.predicted) {
+          for(size_t i=next==ChunkResidency::State::Outside ? 0 : chunk.cursor;
+              i<chunk.size() && forecast.size()<32;++i) {
+            const auto name=resolve(chunk,i).coldModel();
+            if(!name.empty() && std::find(forecast.begin(),forecast.end(),name)==forecast.end())
+              forecast.push_back(name);
+            }
+          }
+        }
       switch(chunk.state) {
         case ChunkResidency::State::Near: stats.vobNear+=chunk.size(); break;
         case ChunkResidency::State::Far: stats.vobFar+=chunk.size(); break;
@@ -1330,23 +1348,32 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
   pfxGroup.resetTicks();
   // how open a fire's place is to the wind (particles.d "wind"): none under a roof within 30 m, a third behind a
   // wall within 6 m upwind. Static geometry only; without a physics world every place is open
-  pfxGroup.setShelter([](const Vec3& at, const Vec3& wind) {
+  pfxGroup.setShelter([](const Vec3& at, const Vec3& wind) -> std::optional<float> {
     const auto* physics = GameServices::inst().physicsWorld();
     if(physics==nullptr)
       return 1.f;
     const Vec3 from = at+Vec3(0,30,0);
-    if(physics->rayStatic(from, from+Vec3(0,3000,0)).hasCol)
+    // A detached camera can see fires outside the player's physics window.
+    const Vec3 above = from+Vec3(0,3000,0);
+    if(!physics->terrainReady(from,above))
+      return std::nullopt;
+    if(physics->rayStatic(from,above).hasCol)
       return 0.f;
     const Vec3  flat = Vec3(wind.x,0,wind.z);
     const float len  = flat.length();
-    if(len>0 && physics->rayStatic(from, from-flat*(600.f/len)).hasCol)
-      return 0.35f;
+    if(len>0) {
+      const auto upwind = from-flat*(600.f/len);
+      if(!physics->terrainReady(from,upwind))
+        return std::nullopt;
+      if(physics->rayStatic(from,upwind).hasCol)
+        return 0.35f;
+      }
     return 1.f;
     });
   // particles.d "land": a falling drop meets the ground, a wall or a roof, not a man (static geometry only)
   pfxGroup.setGround([](const Vec3& from, const Vec3& to, Vec3& hit) {
     const auto* physics = GameServices::inst().physicsWorld();
-    if(physics==nullptr || from==to)
+    if(physics==nullptr || from==to || !physics->terrainReady(from,to))
       return false;
     const auto r = physics->rayStatic(from, to);
     if(!r.hasCol)
@@ -1608,6 +1635,11 @@ void WorldView::prepareLandscapeWork(bool preparingArrival) {
     vobStreaming->preparingArrival=preparingArrival;
     vobStreaming->prepare();
     }
+  }
+
+std::span<const std::string_view> WorldView::predictedModels() const {
+  if(!vobStreaming) return {};
+  return vobStreaming->forecast;
   }
 
 void WorldView::finishLandscapeUpdate() {

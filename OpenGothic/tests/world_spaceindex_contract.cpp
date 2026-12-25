@@ -226,6 +226,27 @@ struct SpaceIndexContract final {
     s.tombstones = snap.tombstones;
     s.ver        = snap.ver;
     s.dirty      = snap.dirty;
+    if(s.ptrTable) {
+      s.ptrTable->slots.clear();
+      s.ptrTable->live = 0;
+      s.ptrTable->tombstones = 0;
+      s.ptrTable->valid = false;
+      }
+    }
+
+  static bool ptrTableAllocated(const BaseSpaceIndex& s) noexcept { return s.ptrTable != nullptr; }
+  static bool ptrTableValid(const BaseSpaceIndex& s) noexcept { return s.ptrTable != nullptr && s.ptrTable->valid; }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static bool baselineHasObject(const BaseSpaceIndex& s, const PlacedObject* v) noexcept {
+    if(v == nullptr)
+      return false;
+    for(size_t i = 0; i < s.arr.size(); ++i)
+      if(s.arr[i] == v)
+        return true;
+    return false;
     }
 
   static void buildIndex(BaseSpaceIndex& s) { s.buildIndex(); }
@@ -529,7 +550,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 #if defined(__x86_64__) && defined(__LP64__)
-static_assert(sizeof(BaseSpaceIndex) == 120, "BaseSpaceIndex size must be 120 bytes on x86_64 LP64");
+static_assert(sizeof(BaseSpaceIndex) == 128, "BaseSpaceIndex size must be 128 bytes on x86_64 LP64");
 static_assert(sizeof(PlacedObject) == 256, "PlacedObject size must remain 256 bytes on x86_64 LP64");
 static_assert(sizeof(Item) == 696, "Item size must remain 696 bytes on x86_64 LP64");
 static_assert(sizeof(SpaceIndexContract::BuildEntry) == 24,
@@ -542,8 +563,8 @@ static_assert(sizeof(Interactive) > sizeof(PlacedObject), "Interactive must exte
 static_assert(sizeof(std::vector<float>) == sizeof(std::vector<PlacedObject*>),
               "std::vector<float> and std::vector<PlacedObject*> must share layout size");
 static_assert(sizeof(BaseSpaceIndex) ==
-                4 * sizeof(std::vector<PlacedObject*>) + sizeof(size_t) + sizeof(uint64_t) + sizeof(void*),
-              "BaseSpaceIndex must match Stage 3 layout");
+                4 * sizeof(std::vector<PlacedObject*>) + sizeof(size_t) + sizeof(uint64_t) + 2 * sizeof(void*),
+              "BaseSpaceIndex must match Stage 3 + lazy ptrTable layout");
 
 volatile uint64_t benchCountSink = 0;
 
@@ -3350,6 +3371,199 @@ void runPairedBenchmarks(World& world) {
   runPairedDatasetBench(world, "10k_static", 10000, false, 5,  30);
   runPairedDatasetBench(world, "10k_mixed",  10000, true,  5,  30);
   runAllDynamicBench   (world, "10k_all_dynamic", 10000, 5,  30);
+
+  // O(1) BaseSpaceIndex::hasObject & warm-ptrTable del contract + 10k paired A/B/B/A benchmark.
+  {
+    const PlacedObject* const tombstoneSentinel = reinterpret_cast<const PlacedObject*>(uintptr_t(1));
+
+    // Small (<= 64): zero ptrTable allocation, exact linear parity.
+    {
+      std::deque<TestVob> smallVobs;
+      TestSpaceIndex smallIdx;
+      for(size_t i = 0; i < 64; ++i) {
+        smallVobs.emplace_back(world, float(i * 10), 0.f, 0.f, false);
+        smallIdx.add(&smallVobs.back());
+        }
+      uint64_t acCnt = 0, acByt = 0;
+      {
+        ScopedAllocCounter ac(acCnt, acByt);
+        CHECK(!smallIdx.hasObject(nullptr));
+        CHECK(!smallIdx.hasObject(tombstoneSentinel));
+        CHECK(smallIdx.hasObject(&smallVobs[0]));
+        CHECK(smallIdx.hasObject(&smallVobs[63]));
+        }
+      CHECK(acCnt == 0 && acByt == 0);
+      CHECK(!SpaceIndexContract::ptrTableAllocated(smallIdx));
+      }
+
+    // Large (> 64): lazy build on first hasObject, 0-alloc steady queries, dangling/sentinel safety,
+    // duplicates, invalidate preservation, 0-alloc warm del + tombstone compaction, shrink <= 64 cleanup.
+    {
+      constexpr size_t N = 256;
+      std::deque<TestVob> vobs;
+      TestSpaceIndex idx;
+      for(size_t i = 0; i < N; ++i) {
+        vobs.emplace_back(world, float(i * 20), 10.f, float((i % 13) * 15), false);
+        idx.add(&vobs.back());
+        }
+      CHECK(!SpaceIndexContract::ptrTableAllocated(idx));
+      // Build KD-tree first; ptrTable remains unallocated until hasObject().
+      SpaceIndexContract::buildIndex(idx);
+      CHECK(!SpaceIndexContract::ptrTableAllocated(idx));
+
+      // First hasObject triggers lazy ptrTable build.
+      CHECK(idx.hasObject(&vobs[N - 1]));
+      CHECK(SpaceIndexContract::ptrTableValid(idx));
+
+      // Steady-state hasObject (hits, misses, nullptr, tombstone sentinel, freed/dangling pointer): 0 allocs.
+      const PlacedObject* freedPtr = nullptr;
+      {
+        auto ephemeral = std::make_unique<TestVob>(world, -999.f, 0.f, -999.f, false);
+        freedPtr = ephemeral.get();
+        }
+      TestVob missing(world, 9999.f, 0.f, 9999.f, false);
+      uint64_t acCnt = 0, acByt = 0;
+      {
+        ScopedAllocCounter ac(acCnt, acByt);
+        for(size_t i = 0; i < N; ++i)
+          CHECK(idx.hasObject(&vobs[i]));
+        CHECK(!idx.hasObject(nullptr));
+        CHECK(!idx.hasObject(tombstoneSentinel));
+        CHECK(!idx.hasObject(&missing));
+        CHECK(!idx.hasObject(freedPtr));
+        }
+      CHECK(acCnt == 0 && acByt == 0);
+
+      // invalidate() preserves ptrTable validity (arr unchanged).
+      idx.invalidate();
+      CHECK(SpaceIndexContract::ptrTableValid(idx));
+      CHECK(idx.hasObject(&vobs[0]) && idx.hasObject(&vobs[N - 1]));
+      SpaceIndexContract::buildIndex(idx);
+
+      // Warm-ptrTable del() including tombstone compaction: 0 heap allocations & exact parity.
+      {
+        ScopedAllocCounter ac(acCnt, acByt);
+        for(size_t i = 0; i < 160; ++i)
+          idx.del(&vobs[i]);
+        idx.del(nullptr);
+        idx.del(const_cast<PlacedObject*>(tombstoneSentinel));
+        idx.del(&missing);
+        }
+      CHECK(acCnt == 0 && acByt == 0);
+      CHECK(idx.size() == N - 160);
+      for(size_t i = 0; i < 160; ++i)
+        CHECK(!idx.hasObject(&vobs[i]));
+      for(size_t i = 160; i < N; ++i)
+        CHECK(idx.hasObject(&vobs[i]));
+
+      // Duplicate pointer insertion/deletion above threshold preserves exact multiplicity,
+      // including swap-popping a duplicate arr.back() when deleting a unique pointer.
+      TestVob dup(world, 42.f, 42.f, 42.f, false);
+      idx.add(&dup);
+      idx.add(&dup);
+      CHECK(idx.hasObject(&dup));
+      CHECK(SpaceIndexContract::ptrTableValid(idx));
+      // arr.back() is currently &dup (count == 2); deleting unique &vobs[160] triggers movedEntry->count != 1 fallback.
+      idx.del(&vobs[160]);
+      CHECK(!SpaceIndexContract::ptrTableValid(idx));
+      CHECK(!idx.hasObject(&vobs[160]));
+      CHECK(SpaceIndexContract::ptrTableValid(idx));
+      CHECK(idx.hasObject(&dup));
+      idx.del(&dup);
+      CHECK(idx.hasObject(&dup));
+      idx.del(&dup);
+      CHECK(!idx.hasObject(&dup));
+
+      // Shrinking back to <= 64 clears ptrTable cleanly; re-growing > 64 rebuilds cleanly; clear() invalidates warm table.
+      for(size_t i = 161; i < N - 32; ++i)
+        idx.del(&vobs[i]);
+      CHECK(idx.size() == 32);
+      CHECK(!SpaceIndexContract::ptrTableValid(idx));
+      for(size_t i = N - 32; i < N; ++i)
+        CHECK(idx.hasObject(&vobs[i]));
+
+      for(size_t i = 0; i < 48; ++i)
+        idx.add(&vobs[i]);
+      CHECK(idx.size() == 80);
+      CHECK(idx.hasObject(&vobs[47]));
+      CHECK(SpaceIndexContract::ptrTableValid(idx));
+      CHECK(idx.hasObject(&vobs[N - 1]));
+
+      idx.clear();
+      CHECK(idx.size() == 0);
+      CHECK(!SpaceIndexContract::ptrTableValid(idx));
+      CHECK(!idx.hasObject(&vobs[47]));
+      CHECK(!idx.hasObject(&vobs[N - 1]));
+      }
+
+    // 10k paired A/B/B/A microbenchmark: baseline linear hasObject vs O(1) BaseSpaceIndex::hasObject.
+    {
+      constexpr size_t N10k = 10000;
+      constexpr size_t QBatch = 256;
+      constexpr size_t BenchRounds = 40;
+      std::deque<TestVob> vobs;
+      TestSpaceIndex idx;
+      for(size_t i = 0; i < N10k; ++i) {
+        vobs.emplace_back(world, float((i % 100) * 50), 0.f, float((i / 100) * 50), false);
+        idx.add(&vobs.back());
+        }
+      TestVob missingA(world, -1.f, -1.f, -1.f, false);
+      TestVob missingB(world, -2.f, -2.f, -2.f, false);
+      // Warm ptrTable once before timed steady-state loop.
+      CHECK(idx.hasObject(&vobs[N10k - 1]));
+      CHECK(SpaceIndexContract::ptrTableValid(idx));
+
+      std::vector<const PlacedObject*> queries;
+      queries.reserve(QBatch);
+      for(size_t q = 0; q < QBatch; ++q) {
+        if((q & 3u) == 3u)
+          queries.push_back((q & 4u) ? &missingA : &missingB);
+        else
+          queries.push_back(&vobs[(N10k - 1u) - (q * 31u) % N10k]);
+        }
+
+      std::vector<double> beforeUs, afterUs;
+      beforeUs.reserve(BenchRounds);
+      afterUs.reserve(BenchRounds);
+      for(size_t r = 0; r < BenchRounds; ++r) {
+        auto runBefore = [&]() {
+          const auto t0 = Clock::now();
+          uint64_t hits = 0;
+          for(const PlacedObject* q : queries)
+            hits += SpaceIndexContract::baselineHasObject(idx, q) ? 1u : 0u;
+          const auto t1 = Clock::now();
+          benchCountSink = hits;
+          beforeUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+          };
+        auto runAfter = [&]() {
+          const auto t0 = Clock::now();
+          uint64_t hits = 0;
+          for(const PlacedObject* q : queries)
+            hits += idx.hasObject(q) ? 1u : 0u;
+          const auto t1 = Clock::now();
+          benchCountSink = hits;
+          afterUs.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+          };
+        if((r & 1u) == 0u) {
+          runBefore();
+          runAfter();
+          } else {
+          runAfter();
+          runBefore();
+          }
+        }
+      std::sort(beforeUs.begin(), beforeUs.end());
+      std::sort(afterUs.begin(), afterUs.end());
+      const double bMed = beforeUs[beforeUs.size() / 2];
+      const double bP95 = beforeUs[size_t(0.95 * double(beforeUs.size() - 1))];
+      const double aMed = afterUs[afterUs.size() / 2];
+      const double aP95 = afterUs[size_t(0.95 * double(afterUs.size() - 1))];
+      std::printf("BENCH hasObject_256q N=%zu rounds=%zu "
+                  "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                  N10k, BenchRounds, bMed, bP95, aMed, aP95);
+      std::fflush(stdout);
+      }
+    }
   }
 
 } // namespace

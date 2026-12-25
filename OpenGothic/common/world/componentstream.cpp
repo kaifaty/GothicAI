@@ -49,9 +49,11 @@ uint64_t meshBytes(const ComponentStream::PreparedMesh& data) {
   for(const auto& sub:mesh.sub_meshes)
     size+=storage(sub.triangles)+storage(sub.wedges)+strings(sub.mat);
   if(data.packed) {
-    // Collision registration only hands off static, single-level visual packs.
+    // Include optional levels of predicted visual replacements.
     const auto& p=*data.packed;
     size+=sizeof(p)+storage(p.vertices)+storage(p.indices)+storage(p.indices8)+storage(p.subMeshes)+storage(p.meshletBounds);
+    size+=storage(p.verticesA)+storage(p.verticesId)+storage(p.clusterLevels)+storage(p.levels);
+    for(const auto& level:p.levels) size+=storage(level.sub);
     for(const auto& sub:p.subMeshes) size+=strings(sub.material);
     }
   return size;
@@ -140,10 +142,12 @@ struct ComponentStream::Impl {
   struct RetainedMesh {
     std::unique_ptr<PreparedMesh> mesh;
     uint64_t charge;
+    bool predicted=false;
     };
   std::map<std::string,RetainedMesh,std::less<>> meshes;
   struct ModelJob {
     Ticket ticket=0;
+    bool predicted=false;
     std::string name;
     std::unique_ptr<PreparedMesh> mesh;
     std::exception_ptr error;
@@ -292,6 +296,23 @@ struct ComponentStream::Impl {
     slots.erase(it);
     }
 
+  // Ticket zero belongs to speculative CPU work. A real request can take
+  // over the same job, or cancel it without waiting for the worker.
+  void submitModel(std::string_view name,std::unique_ptr<PreparedMesh> mesh) {
+    if(!worker.joinable()) worker=std::thread([this]{ work(); });
+    modelJob=std::make_shared<ModelJob>();
+    modelJob->name=name;
+    modelJob->ticket=dispatching;
+    modelJob->predicted=!dispatching;
+    modelJob->mesh=std::move(mesh);
+    {
+    std::lock_guard lock(mutex);
+    submittedModel=modelJob;
+    }
+    changed.notify_one();
+    }
+
+  std::set<std::string,std::less<>> attempted;
   void cancelModel(Ticket ticket) {
     if(!modelJob || modelJob->ticket!=ticket) return;
     modelJob->cancelled=true;
@@ -301,6 +322,7 @@ struct ComponentStream::Impl {
 
   void clear(bool sameWorld) {
     if(modelJob) cancelModel(modelJob->ticket);
+    attempted.clear();
     meshes.clear();
     counters.meshBytes=0;
     while(!prepared.empty()) cancelWork(prepared.begin());
@@ -621,6 +643,8 @@ ComponentStream::~ComponentStream() {
     Tempest::Log::i("[component-stream] peak_bytes=",stats.peakBytes," mesh_bytes=",stats.meshBytes,
                     " mesh_reused=",stats.meshReused," mesh_discarded=",stats.meshDiscarded,
                     " packs_reused=",stats.packsReused);
+  if(LoadProbe::enabled() && stats.predicted)
+    Tempest::Log::i("[component-stream] predicted=",stats.predicted," hits=",stats.predictionHits," drops=",stats.predictionDrops);
   if(LoadProbe::enabled() && stats.modelsPrepared)
     Tempest::Log::i("[component-stream] models_prepared=",stats.modelsPrepared," models_released=",stats.modelsReleased,
                     " models_cancelled=",stats.modelsCancelled," models_live=",impl->visuals.size());
@@ -659,12 +683,65 @@ std::unique_ptr<ComponentStream::PreparedMesh> ComponentStream::takeMesh(std::st
   if(it==impl->meshes.end()) return {};
   auto entry=impl->meshes.extract(it);
   impl->counters.meshBytes-=entry.mapped().charge;
+  if(entry.mapped().predicted) ++impl->counters.predictionHits;
   ++impl->counters.meshReused;
   return std::move(entry.mapped().mesh);
   }
 
 ComponentStream::Ticket ComponentStream::request(EntityId id,Kind kind,Demand d) {
   return impl->request({id,kind},d);
+  }
+
+void ComponentStream::predictModels(std::span<const std::string_view> names) {
+  impl->checkThread();
+  auto& stats=impl->counters;
+  auto& job=impl->modelJob;
+  auto wanted=[&](const std::string& name) {
+    return std::find(names.begin(),names.end(),name)!=names.end();
+    };
+  for(auto it=impl->attempted.begin();it!=impl->attempted.end();) {
+    if(wanted(*it)) { ++it; continue; }
+    if(auto found=impl->meshes.find(*it);found!=impl->meshes.end() && found->second.predicted) {
+      stats.meshBytes-=found->second.charge;
+      impl->meshes.erase(found);
+      ++stats.predictionDrops;
+      }
+    it=impl->attempted.erase(it);
+    }
+  if(job && !job->ticket) {
+    if(!wanted(job->name)) {
+      impl->cancelModel(0);
+      } else {
+      {
+      std::lock_guard lock(impl->mutex);
+      if(!job->done) return;
+      }
+      auto done=std::move(job);
+      // A speculative failure is retried by normal demand. Keep only
+      // complete packs that fit without borrowing the mandatory reserve.
+      if(!done->error && done->mesh->packed && !impl->meshes.contains(done->name)) {
+        auto& mesh=*done->mesh;
+        if(!mesh.source.replaced) mesh.source={};
+        const auto charge=meshBytes(mesh)+done->name.size()+1;
+        const auto total=impl->bytes->load()+stats.meshBytes+charge;
+        if(total<=impl->limits.bytes-impl->limits.requiredReserve) {
+          impl->meshes.try_emplace(done->name,std::move(done->mesh),charge,true);
+          stats.meshBytes+=charge;
+          stats.peakBytes=std::max(stats.peakBytes,total);
+          } else ++stats.predictionDrops;
+        } else ++stats.predictionDrops;
+      }
+    }
+  if(job || impl->flight || impl->bytes->load()+stats.meshBytes>=impl->limits.bytes-impl->limits.requiredReserve)
+    return;
+  for(auto name:names) {
+    if(impl->visuals.contains(name) || impl->meshes.contains(name) || impl->attempted.contains(name)) continue;
+    impl->attempted.emplace(name);
+    ++stats.predicted;
+    if(LoadProbe::enabled()) Tempest::Log::i("[component-stream] predict=",name);
+    impl->submitModel(name,{});
+    break;
+    }
   }
 
 const ProtoMesh* ComponentStream::acquireModel(std::string_view name,bool required) {
@@ -677,35 +754,37 @@ const ProtoMesh* ComponentStream::acquireModel(std::string_view name,bool requir
   auto& job=impl->modelJob;
   if(job && job->name!=name) {
     // Urgent arrivals can replace a far request. Its cell keeps its cursor.
-    if(!required && job->ticket!=impl->dispatching) return nullptr;
+    if(!required && job->ticket && job->ticket!=impl->dispatching) return nullptr;
     impl->cancelModel(job->ticket);
     }
+  if(job && !job->ticket)
+    job->ticket=impl->dispatching;
   auto ready=job ? nullptr : takeMesh(name);
   if(ready && ready->packed) {
     ++impl->counters.packsReused;
     } else {
     if(!job) {
-      if(!impl->worker.joinable()) impl->worker=std::thread([p=impl.get()]{ p->work(); });
-      job=std::make_shared<Impl::ModelJob>();
-      job->name=name;
-      job->ticket=impl->dispatching;
-      job->mesh=std::move(ready);
-      {
-      std::lock_guard lock(impl->mutex);
-      impl->submittedModel=job;
-      }
-      impl->changed.notify_one();
+      impl->submitModel(name,std::move(ready));
       if(!required) return nullptr;
       }
-    {
-    std::unique_lock lock(impl->mutex);
-    if(!required && !job->done) return nullptr;
-    LoadProbe::Publication::Scope wait(&LoadProbe::Publication::wait);
-    impl->changed.wait(lock,[&]{ return job->done; });
-    }
-    auto finished=std::move(job);
-    if(finished->error) std::rethrow_exception(finished->error);
-    ready=std::move(finished->mesh);
+    for(;;) {
+      std::unique_lock lock(impl->mutex);
+      if(!required && !job->done) return nullptr;
+      LoadProbe::Publication::Scope wait(&LoadProbe::Publication::wait);
+      impl->changed.wait(lock,[&]{ return job->done; });
+      auto finished=std::move(job);
+      lock.unlock();
+      if(!finished->error) {
+        if(finished->predicted) ++impl->counters.predictionHits;
+        ready=std::move(finished->mesh);
+        break;
+        }
+      if(!finished->predicted) std::rethrow_exception(finished->error);
+      // Real demand can take over before predictModels discards a failure.
+      ++impl->counters.predictionDrops;
+      impl->submitModel(name,{});
+      if(!required) return nullptr;
+      }
     }
   Resources::TextureLoadScope tail(true);
   LoadProbe::Publication::Scope publish(&LoadProbe::Publication::model);

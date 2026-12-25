@@ -739,13 +739,16 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
 
     if(decl.wind>0 && nearby && emitter.st==S_Active) {
       const bool moved = (emitter.pos-emitter.openAt).quadLength()>WindAskCm*WindAskCm;
-      if(!emitter.openAsked || (moved && parent.now-emitter.openTime>=WindAskMs)) {
-        emitter.openTo   = parent.shelter ? std::clamp(parent.shelter(emitter.pos,parent.wind),0.f,1.f) : 1.f;
-        if(!emitter.openAsked)
-          emitter.open = emitter.openTo;
-        emitter.openAsked = true;
-        emitter.openAt    = emitter.pos;
-        emitter.openTime  = parent.now;
+      if((!emitter.openAsked || moved) && (emitter.openTime==0 || parent.now-emitter.openTime>=WindAskMs)) {
+        const auto sample = parent.shelter ? parent.shelter(emitter.pos,parent.wind) : std::optional<float>(1.f);
+        emitter.openTime = parent.now;
+        if(sample) {
+          emitter.openTo = std::clamp(*sample,0.f,1.f);
+          if(!emitter.openAsked)
+            emitter.open = emitter.openTo;
+          emitter.openAsked = true;
+          emitter.openAt = emitter.pos;
+          }
         }
       // a carried flame comes out of a door: the wind rises over about half a second
       emitter.open += (emitter.openTo-emitter.open)*std::min(1.f,float(dt)/WindFadeMs);

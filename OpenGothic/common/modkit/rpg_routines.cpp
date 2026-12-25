@@ -850,7 +850,13 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
   // combat/lifecycle states (ZS_DEAD, ZS_UNCONSCIOUS, ZS_ATTACK, ZS_FLEE, ZS_TALK) to combatFsmDispatch.
   const bool isBaseGothic    = st.isStock || st.def.ownerMod == "base_gothic";
   const bool isEngineDefault = st.canonicalId.starts_with("engine:");
-  if(isBaseGothic || isEngineDefault) {
+  const auto& behavior = world.contentRegistry().rules().routineBehavior;
+  const bool gameActivity = !isBaseGothic && st.def.ownerMod == world.contentRegistry().activeGameNamespace();
+  const bool item = gameActivity && ((st.upperName == "ZS_STAND_EATING" && !behavior.foods.empty()) ||
+                                     behavior.props.contains(st.upperName));
+  const bool practice = (item && st.upperName == "ZS_PRACTICE_SWORD") ||
+                        (gameActivity && st.upperName == "ZS_PRACTICE_MAGIC" && !behavior.practiceGestures.empty());
+  if(isBaseGothic || isEngineDefault || item || practice) {
     std::string phaseName = st.upperName;
     if(slot.phase == ActivityDefinitions::Phase::Loop)
       phaseName += "_LOOP";
@@ -861,14 +867,16 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       bcb.endMonsterRoutine = [&](Npc&, std::string_view) { return checkMonsterWindowExpiry(); };
       }
     int behaviorResult = 0;
+    if((isBaseGothic || item) && runItemBehavior(world, npc, phaseName, behaviorResult, bcb))
+      return behaviorResult;
+    if((isBaseGothic || practice) && runPointBehavior(world, npc, phaseName, behaviorResult, bcb, isBaseGothic))
+      return behaviorResult;
     if(isBaseGothic &&
-       (runItemBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-        runPointBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-        runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
+       (runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
         runRoamBehavior(world, npc, phaseName, behaviorResult, bcb) ||
         runSocialBehavior(world, npc, phaseName, behaviorResult, bcb)))
       return behaviorResult;
-    if(cb.combatFsmDispatch && cb.combatFsmDispatch(world, npc, phaseName, behaviorResult))
+    if((isBaseGothic || isEngineDefault) && cb.combatFsmDispatch && cb.combatFsmDispatch(world, npc, phaseName, behaviorResult))
       return behaviorResult;
     }
 

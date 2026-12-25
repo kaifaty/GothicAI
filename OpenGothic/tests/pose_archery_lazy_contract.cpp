@@ -709,12 +709,14 @@ void primeSkeletonCaches(const Skeleton* sk) {
     return;
   Pose primer;
   primer.setSkeleton(sk);
+  // FootIk rig cache is also lazy on Pose::setSkeleton and used by Aim::pelvisOffset() via FootIk::applyBodyOffsetOnly.
+  (void)primer.isFootIkValid();
   (void)primer.isAimValid();
   (void)primer.isAimWalkValid();
   (void)primer.isBowDrawValid();
   (void)primer.isQuiverHandValid();
-  require(!primer.hasArcheryIkAllocated(),
-          "priming validity checks must not allocate ArcheryIkState");
+  require(!primer.hasGroundIkAllocated() && !primer.hasReactionIkAllocated() && !primer.hasArcheryIkAllocated(),
+          "priming validity checks must not allocate lazy IK state");
   }
 
 // Pre-allocates ArcheryIkState cleanly via a QuiverHand toggle (leaving all archery IK idle).

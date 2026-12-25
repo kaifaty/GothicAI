@@ -398,6 +398,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     cfg.seed               = r->seed;
     cfg.decisions          = decisionsEnabled;
     cfg.movementEventsOnly = true;
+    cfg.residentOffset     = r->idOffset;
     auto sim = Society::makeSim(r->tpl->data,cfg,r->tpl->caches.get());
     if(spec.checkpoint.empty())
       Society::drainEvents(sim); else
@@ -1927,7 +1928,9 @@ void ResidentDistrict::save(Serialize& out, const World& owner) {
     Society::drainEvents(r->front->sim);
     }
   out.setEntry("worlds/",owner.name(),"/resident-district");
-  out.write(CheckpointVersion,decisions,uint32_t(templates.size()));
+  const bool socialTransit = std::any_of(inTransitById.begin(),inTransitById.end(),
+      [](const auto& entry) { return entry.second.traveler.hasSocial; });
+  out.write(socialTransit ? SocialTransitVersion : CheckpointVersion,decisions,uint32_t(templates.size()));
   for(const auto& tpl:templates)
     out.write(tpl->rawSourceBytes,tpl->compressedSource);
   out.write(uint32_t(regions.size()));
@@ -1979,6 +1982,8 @@ void ResidentDistrict::save(Serialize& out, const World& owner) {
       out.write(std::bit_cast<uint32_t>(tv.baseDecay[k]));
     for(size_t k=0; k<tv.needLevel.size(); ++k)
       out.write(std::bit_cast<uint64_t>(tv.needLevel[k]));
+    if(socialTransit)
+      out.write(Society::serializeTravelerSocial(tv));
     }
 
   out.write(uint64_t(totalAutoDepartures),uint64_t(totalAutoReturns));
@@ -2006,7 +2011,7 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
     return {};
   uint32_t version = 0;
   in.read(version);
-  if(version!=CheckpointVersion)
+  if(version!=CheckpointVersion && version!=SocialTransitVersion)
     throw std::runtime_error("unsupported resident district checkpoint");
 
   bool decides = false;
@@ -2106,6 +2111,11 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
       uint64_t bits = 0;
       in.read(bits);
       tv.needLevel[j] = std::bit_cast<double>(bits);
+      }
+    if(version==SocialTransitVersion) {
+      std::string payload;
+      in.read(payload);
+      Society::deserializeTravelerSocial(tv,payload);
       }
     if(tr.linkIndex>=district->links.size())
       throw std::runtime_error("invalid transit link in checkpoint");

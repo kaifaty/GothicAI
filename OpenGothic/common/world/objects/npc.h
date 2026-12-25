@@ -1157,6 +1157,21 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      refreshSimpleGoTo();
     void      updateSimpleMovement();
     bool      implAttack (uint64_t dt, bool bodyOverride=false, FightAlgo::Action bodyAction=FightAlgo::MV_NULL);
+    bool      isMeleeStrikeClear() const;
+    void      consumeAttackAction(bool bodyOverride);
+    std::optional<bool> implAttackPreGates(uint64_t dt, bool bodyOverride, WeaponState& ws, BodyState& bs,
+                                           bool& dodgeAi, bool& parryAi, bool& downTactics,
+                                           bool& targetKnockdown, bool& targetStunned);
+    void      implAttackDownOrStunned(uint64_t dt, WeaponState ws, bool downTactics, bool parryAi, bool targetStunned);
+    bool      implAttackBlock(uint64_t dt, WeaponState ws, bool parryAi, bool bodyOverride);
+    std::optional<bool> implAttackAvoidRangedObstacle(bool bodyOverride);
+    bool      implAttackStrike(uint64_t dt, FightAlgo::Action act, WeaponState ws, BodyState bs,
+                               bool bodyOverride, FightAlgo::ResolverState nativeResolution);
+    bool      implAttackStrafeOrTurn(FightAlgo::Action act, uint64_t dt, bool bodyOverride);
+    std::optional<bool> implAttackAiDodge(uint64_t dt, FightAlgo::Action act, WeaponState ws, bool bodyOverride);
+    bool      implAttackJumpBack(uint64_t dt, FightAlgo::Action act, WeaponState ws,
+                                 bool bodyOverride, bool dodgeAi, bool jmp);
+    bool      implAttackMove(uint64_t dt, BodyState bs, bool bodyOverride);
     void      traceCombatSnapshot();
     struct BodyMovementTrace;
     friend struct NpcLogicalState;
@@ -1210,6 +1225,14 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      seekActivityPlace();
     int       invokeRoutine(ScriptFn function);
     void      nextAiAction(AiQueue& queue, uint64_t dt);
+    void      aiActionLookAndTurn(AiQueue& queue, AiQueue::AiAction& act, uint64_t dt);
+    void      aiActionMovement(AiQueue& queue, AiQueue::AiAction& act);
+    void      aiActionGoToPoint(AiQueue& queue, AiQueue::AiAction& act);
+    void      aiActionAnim(AiQueue& queue, AiQueue::AiAction& act, NpcLogicalState::Admission& logicalAdmission);
+    void      aiActionEquip(AiQueue& queue, AiQueue::AiAction& act);
+    void      aiActionCombat(AiQueue& queue, AiQueue::AiAction& act, uint64_t dt);
+    void      aiActionInteractAndItem(AiQueue& queue, AiQueue::AiAction& act);
+    void      aiActionDialogAndState(AiQueue& queue, AiQueue::AiAction& act);
     bool      startQueuedState(const AiQueue::AiAction& act);
     void      commitDamage();
     void      changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool fromFarFight);

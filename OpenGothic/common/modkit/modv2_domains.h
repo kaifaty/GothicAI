@@ -21,13 +21,20 @@ struct TradeGrantDef final {
   uint32_t    amount = 1;
   };
 
+struct TradeCondition final {
+  std::string              fact;
+  std::vector<std::string> heroGuilds;
+
+  bool empty() const { return fact.empty() && heroGuilds.empty(); }
+  };
+
 struct TradeBatchDef final {
   std::string                id;
   std::optional<int32_t>     minimumChapter;
-  bool                       requiresOldWorld = false;
+  TradeCondition             condition;
   bool                       once             = true; // true for one-time / granted-latched batches; false for unlatched repeatable batches
   std::vector<TradeGrantDef> grants;
-  std::string                bonusCondition; // "" | "hero_guild" | "secret_sign"
+  TradeCondition             bonusCondition;
   std::vector<TradeGrantDef> bonusGrants;
   std::vector<TradeGrantDef> followingGrants;
   };

@@ -516,9 +516,25 @@ void staticComponents(const fs::path& root) {
   stream.pump(slice);
   require(!model && stream.status(abandoned)==Stream::Status::Pending,"cold publication did not yield");
   stream.cancel(abandoned);
+  const std::string_view forecast[]={name,name};
+  stream.predictModels(forecast);
+  stream.predictModels({});
+  require(stream.stats().modelsCancelled==2 && !stream.stats().bytes,"turn retained pending prediction");
+  auto warm=[&] {
+    waitComponent([&]{ stream.predictModels(forecast); return stream.stats().meshBytes>0; });
+    require(!stream.stats().modelsPrepared && stream.stats().bytes<=7*1024*1024,
+            "prediction published a draw or borrowed required capacity");
+    };
+  warm();
+  stream.predictModels({});
+  require(!stream.stats().meshBytes && stream.stats().predictionDrops==1,"cancelled destination retained a pack");
+  warm();
   const auto next=request();
   waitComponent([&]{ stream.pump(slice); return stream.status(next)!=Stream::Status::Pending; });
-  require(model && stream.stats().modelsPrepared==1 && stream.stats().modelsCancelled==1,"obsolete model published");
+  require(model && stream.stats().modelsPrepared==1 && stream.stats().modelsCancelled==2,"obsolete model published");
+  require(stream.stats().predictionHits==1 && stream.stats().predicted==3 && !stream.stats().meshBytes,
+          "predicted pack was not promoted exactly once");
+  stream.predictModels({});
   stream.schedule(Kind::Model,Stream::Reason::NearView,0,[&](auto) {
     require(stream.acquireModel(name,true)==model,"two placements loaded duplicate models");
     return true;
@@ -535,6 +551,19 @@ void staticComponents(const fs::path& root) {
   require(model && model!=retired.get() && stream.releaseModel(name).get()==model,
           "urgent arrival reused a model waiting for its frame fence");
   model=nullptr;
+  const std::string_view missing[]={"MISSING_PREDICTED_MODEL.MRM"};
+  stream.predictModels(missing);
+  const auto before=stream.stats();
+  stream.schedule(Kind::Model,Stream::Reason::NearView,0,[&](auto) {
+    stream.acquireModel(missing[0],true);
+    return true;
+    });
+  failed=false;
+  try { stream.pump(slice); }
+  catch(const std::runtime_error& e) { failed=std::string_view(e.what()).find("MISSING_PREDICTED_MODEL")!=std::string_view::npos; }
+  require(failed && stream.stats().predictionDrops==before.predictionDrops+1 &&
+          stream.stats().predictionHits==before.predictionHits,"failed prediction bypassed normal demand");
+  stream.predictModels({});
   using State=ChunkResidency::State;
   const float edge=float(cell.x+1)*ChunkId::Size;
   view.update(here,{edge+26000.f,0,here.z},25000);

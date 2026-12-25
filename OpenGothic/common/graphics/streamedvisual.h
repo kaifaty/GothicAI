@@ -11,6 +11,7 @@ class StreamedVisual {
   public:
     virtual ~StreamedVisual() = default;
     // A cold model keeps the cell cursor until its CPU work completes.
+    virtual std::string_view coldModel() const = 0;
     virtual bool createView(bool required) = 0;
     // A detached camera drops all draws. The hero's return cells can keep
     // an already prepared prototype until the hero also leaves.

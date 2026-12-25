@@ -1,0 +1,452 @@
+#include "world.h"
+
+#include "entitysimulation.h"
+#include "focus.h"
+#include "game/gamehost.h"
+#include "game/gamerules.h"
+#include "modkit/contentregistry.h"
+#include "utils/ascii.h"
+#include "world/objects/interactive.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/triggers/abstracttrigger.h"
+#include "world/triggers/cscamera.h"
+
+#include <Tempest/Log>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+
+Npc* World::activeActor(modkit::EntityId id) const {
+  auto* npc=findNpcByEntityId(id);
+  return npc && npc->inNpcArr ? npc : nullptr;
+  }
+
+uint32_t World::npcId(const Npc *ptr) const {
+  return wobj.npcId(ptr);
+  }
+
+Npc *World::npcById(uint32_t id) {
+  if(id<wobj.npcCount())
+    return &wobj.npc(id);
+  return nullptr;
+  }
+
+uint32_t World::npcCount() const {
+  return uint32_t(wobj.npcCount());
+  }
+
+void World::logStartupFloorDigest() {
+  const uint32_t n = npcCount();
+  for(uint32_t i=0; i<n; ++i) {
+    auto* npc = npcById(i);
+    if(npc==nullptr)
+      continue;
+    const auto sym = rules().symbolName(npc->instanceSymbol());
+    Tempest::Log::i("[loadprobe-floor-digest] i=",i," npc=",sym.empty() ? std::to_string(npc->instanceSymbol()) : std::string(sym),
+                    " ",npc->startupFloorDigest());
+    }
+  }
+
+Npc* World::npcForRagdoll(const Ragdoll* body) {
+  if(body==nullptr)
+    return nullptr;
+  for(size_t i=0;i<wobj.npcCount();++i)
+    if(wobj.npc(i).ragdollBody()==body)
+      return &wobj.npc(i);
+  return nullptr;
+  }
+
+uint32_t World::mobsiId(const Interactive* ptr) const {
+  return wobj.mobsiId(ptr);
+  }
+
+Interactive* World::mobsiById(uint32_t id) {
+  if(id<wobj.mobsiCount())
+    return &wobj.mobsi(id);
+  return nullptr;
+  }
+
+uint32_t World::itmId(const void *ptr) const {
+  return wobj.itmId(ptr);
+  }
+
+Item *World::itmById(uint32_t id) {
+  if(id<wobj.itmCount())
+    return &wobj.itm(id);
+  return nullptr;
+  }
+
+modkit::EntityId World::allocEntityId() {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    return gen->allocEntity();
+  return fallbackModIds.allocEntity();
+  }
+
+void World::observeEntityId(modkit::EntityId id) {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    gen->observeEntity(id); else
+    fallbackModIds.observeEntity(id);
+  }
+
+modkit::ItemUid World::allocItemUid() {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    return gen->allocItem();
+  return fallbackModIds.allocItem();
+  }
+
+void World::observeItemUid(modkit::ItemUid uid) {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    gen->observeItem(uid); else
+    fallbackModIds.observeItem(uid);
+  }
+
+modkit::ContentRegistry& World::contentRegistry() {
+  if(auto* reg = GameHost::inst().sessionContentRegistry(game))
+    return *reg;
+  if(!fallbackRegistry)
+    fallbackRegistry = std::make_unique<modkit::ContentRegistry>();
+  return *fallbackRegistry;
+  }
+
+const modkit::ContentRegistry& World::contentRegistry() const {
+  if(const auto* reg = GameHost::inst().sessionContentRegistry(game))
+    return *reg;
+  if(!fallbackRegistry)
+    fallbackRegistry = std::make_unique<modkit::ContentRegistry>();
+  return *fallbackRegistry;
+  }
+
+modkit::ModHost* World::modHost() {
+  return GameHost::inst().sessionModHost(game);
+  }
+
+const modkit::ModHost* World::modHost() const {
+  return GameHost::inst().sessionModHost(game);
+  }
+
+void World::syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
+  GameHost::inst().syncModQuest(game, quest, newEntry);
+  }
+
+bool World::setModNpcRoutine(Npc& npc, std::string_view routineName) {
+  return GameHost::inst().setModNpcRoutine(game, npc, routineName);
+  }
+
+Item* World::findItemByInstance(size_t instance, size_t n) {
+  return wobj.findItemByInstance(instance,n);
+  }
+
+Npc *World::findNpcByInstance(size_t instance, size_t n) {
+  return wobj.findNpcByInstance(instance,n);
+  }
+
+Focus World::validateFocus(const Focus &def) {
+  Focus ret = def;
+  ret.npc         = wobj.validateNpc(ret.npc);
+  ret.interactive = def.interactiveId ? wobj.findInteractiveByEntityId(def.interactiveId) : wobj.validateInteractive(ret.interactive);
+  if(!ret.interactive) ret.interactiveId={};
+  ret.item        = wobj.validateItem(ret.item);
+
+  return ret;
+  }
+
+Focus World::findFocus(const Npc &pl, const Focus& def) {
+  auto  opt      = WorldObjects::NoFlg;
+  auto  collAlgo = TARGET_COLLECT_FOCUS;
+  auto  collType = TARGET_TYPE_ALL;
+  auto& policy   = searchPolicy(pl,collAlgo,collType,opt);
+
+  WorldObjects::SearchOpt optNpc {policy.npc_range1,  policy.npc_range2,  policy.npc_azi,  collAlgo, collType, opt};
+  WorldObjects::SearchOpt optMob {policy.mob_range1,  policy.mob_range2,  policy.mob_azi,  collAlgo};
+  WorldObjects::SearchOpt optItm {policy.item_range1, policy.item_range2, policy.item_azi, collAlgo, collType};
+
+  if(pl.weaponState()==WeaponState::NoWeapon) {
+    // used only for dialogs it seems
+    optNpc.rangeMax = std::max(optNpc.rangeMax, policy.npc_longrange);
+    }
+
+  auto n     = policy.npc_prio <0 ? nullptr : wobj.findNpcNear    (pl,def.npc,        optNpc);
+  auto it    = policy.item_prio<0 ? nullptr : wobj.findItem       (pl,def.item,       optItm);
+  auto* previous = def.interactiveId ? wobj.findInteractiveByEntityId(def.interactiveId) : def.interactive;
+  auto inter = policy.mob_prio <0 ? nullptr : wobj.findInteractive(pl,previous,optMob);
+  auto ws = pl.weaponState();
+  if(ws==WeaponState::Bow || ws==WeaponState::CBow) {
+    optMob.flags = WorldObjects::SearchFlg(WorldObjects::FcOverride | WorldObjects::NoRay);
+    inter = wobj.findInteractive(pl,previous,optMob);
+    }
+
+  if(policy.npc_prio>=policy.item_prio &&
+     policy.npc_prio>=policy.mob_prio) {
+    if(n)
+      return Focus(*n);
+    if(policy.item_prio>=policy.mob_prio && it)
+      return Focus(*it);
+    return inter ? Focus(*inter) : Focus();
+    }
+
+  if(policy.mob_prio>=policy.item_prio &&
+     policy.mob_prio>=policy.npc_prio) {
+    if(inter)
+      return Focus(*inter);
+    if(policy.npc_prio>=policy.item_prio && n)
+      return Focus(*n);
+    return it ? Focus(*it) : Focus();
+    }
+
+  if(policy.item_prio>=policy.mob_prio &&
+     policy.item_prio>=policy.npc_prio) {
+    if(it)
+      return Focus(*it);
+    if(policy.npc_prio>=policy.mob_prio && n)
+      return Focus(*n);
+    return inter ? Focus(*inter) : Focus();
+    }
+
+  return Focus();
+  }
+
+Focus World::findFocus(const Focus &def) {
+  if(npcPlayer==nullptr || npcPlayer->interactive()!=nullptr)
+    return Focus();
+  return findFocus(*npcPlayer,def);
+  }
+
+bool World::testFocusNpc(Npc* def) {
+  auto  opt      = WorldObjects::NoFlg;
+  auto  collAlgo = TARGET_COLLECT_FOCUS;
+  auto  collType = TARGET_TYPE_ALL;
+  auto& policy   = searchPolicy(*npcPlayer,collAlgo,collType,opt);
+
+  WorldObjects::SearchOpt optNpc{policy.npc_range1, policy.npc_range2, policy.npc_azi, collAlgo, collType, opt};
+  return wobj.testFocusNpc(*npcPlayer,def,optNpc);
+  }
+
+Interactive *World::availableMob(const Npc &pl, std::string_view name) {
+  return wobj.availableMob(pl,name);
+  }
+
+Interactive* World::findInteractive(const Npc& pl) {
+  WorldObjects::SearchOpt optMvMob;
+  optMvMob.rangeMax = 100;
+  optMvMob.flags    = WorldObjects::SearchFlg::NoAngle;
+
+  return wobj.findInteractive(pl,nullptr,optMvMob);
+  }
+
+void World::triggerEvent(const TriggerEvent &e) {
+  components().postTrigger(e);
+  }
+
+void World::execTriggerEvent(const TriggerEvent& e) {
+  if(e.timeBarrier > this->tickCount()) {
+    triggerEvent(e);
+    return;
+    }
+
+  bool emitted = wobj.execTriggerEvent(e);
+  if(!emitted) {
+    emitted = wsound.execTriggerEvent(e);
+    }
+
+  if(!emitted) {
+    if(e.target=="EVT_LEFT_ROOM_01_TRAP_MOVER_FOR_DMG_MASTER" ||
+       e.target=="EVT_LEFT_UP_01_TOGGLE_TRIGGER_01" ||
+       e.target=="EVT_RIGHT_ROOM_01_SPAWN_ROT_02_SOUND" ||
+       e.target=="NULL")
+      return; // known problem on dragonisland.zen, skip for now
+    Tempest::Log::d("unable to process trigger: \"",e.target,"\"");
+    }
+  }
+
+void World::enableDefTrigger(SignalReceiver& t) {
+  wobj.enableDefTrigger(t);
+  }
+
+void World::enableTicks(SignalReceiver& t) {
+  wobj.enableTicks(t);
+  }
+
+void World::disableTicks(SignalReceiver& t) {
+  wobj.disableTicks(t);
+  }
+
+void World::setCurrentCs(CsCamera* cs) {
+  wobj.setCurrentCs(cs);
+  }
+
+CsCamera* World::currentCs() const {
+  return wobj.currentCs();
+  }
+
+bool World::isCutsceneLock() const {
+  if(auto cs = wobj.currentCs())
+    return !cs->isPlayerMovable();
+  return false;
+  }
+
+void World::enableCollizionZone(CollisionZone& z) {
+  wobj.enableCollizionZone(z);
+  }
+
+void World::disableCollizionZone(CollisionZone& z) {
+  wobj.disableCollizionZone(z);
+  }
+
+void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint) {
+  if(teleporting())
+    return;
+  auto stem=[](std::string_view s) {
+    s.remove_prefix(s.find_last_of("/\\")+1);
+    return s.substr(0,s.find_last_of('.'));
+    };
+  if(!world.empty() && std::ranges::equal(stem(world),stem(wname),{},GothicText::asciiLower,GothicText::asciiLower)) {
+    if(const auto* to=findPoint(wayPoint,true))
+      teleportPlayer(*to);
+    else
+      Tempest::Log::e("Unknown portal destination: ",wayPoint);
+    return;
+    }
+  GameHost::inst().changeWorld(game,world,wayPoint);
+  }
+
+void World::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
+  wobj.setMobRoutine(time,scheme,state);
+  }
+
+void World::marchInteractives(DbgPainter &p) const {
+  wobj.marchInteractives(p);
+  }
+
+void World::marchPoints(DbgPainter& p) const {
+  wmatrix->marchPoints(p);
+  }
+
+void World::marchCsCameras(DbgPainter& p) const {
+  wobj.marchCsCameras(p);
+  }
+
+void World::drawMeleeShadow(DbgPainter& p) const {
+  wobj.drawMeleeShadow(p);
+  }
+
+void World::drawVobBoxNpcNear(DbgPainter& p) const {
+  wobj.drawVobBoxNpcNear(p);
+  }
+
+bool World::isTargeted(Npc& npc) {
+  return wobj.isTargeted(npc);
+  }
+
+Npc *World::addNpc(std::string_view name, std::string_view at) {
+  size_t id = rules().findSymbolIndex(name);
+  if(id==size_t(-1))
+    return nullptr;
+  return wobj.addNpc(id,at);
+  }
+
+Npc *World::addNpc(size_t npcInstance, std::string_view at) {
+  return wobj.addNpc(npcInstance,at);
+  }
+
+Npc* World::addNpc(size_t npcInstance, const Tempest::Vec3& at) {
+  return wobj.addNpc(npcInstance,at);
+  }
+
+void World::removeNpc(Npc& npc) {
+  return wobj.removeNpc(npc);
+  }
+
+Item *World::addItem(size_t itemInstance, std::string_view at) {
+  return wobj.addItem(itemInstance,at);
+  }
+
+Item* World::addItem(const WorldEntities::SceneEntry& vob,const WorldEntities::Pickup& pickup) {
+  return wobj.addItem(vob,pickup);
+  }
+
+Item* World::addItem(size_t itemInstance, const Tempest::Vec3& pos) {
+  return wobj.addItem(itemInstance, pos);
+  }
+
+Item* World::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& pos, size_t owner) {
+  return wobj.addItemDyn(itemInstance, pos, owner);
+  }
+
+std::unique_ptr<Item> World::takeItem(Item &it) {
+  return wobj.takeItem(it);
+  }
+
+void World::removeItem(Item& it) {
+  wobj.removeItem(it);
+  }
+
+size_t World::hasItems(std::string_view tag, size_t itemCls) {
+  return wobj.hasItems(tag,itemCls);
+  }
+
+void World::detectMover(const std::function<void(MoveTrigger&)>& f) {
+  wobj.detectMover(f);
+  }
+
+void World::addTrigger(SignalReceiver* trigger) {
+  wobj.addTrigger(trigger);
+  }
+
+void World::addInteractive(Interactive* inter) {
+  wobj.addInteractive(inter);
+  }
+
+void World::addPlacement(const std::shared_ptr<WorldEntities::SceneEntry>& vob, bool startup) {
+  wobj.installScene({&vob,1},startup);
+  }
+
+void World::invalidateVobIndex() {
+  wobj.invalidateVobIndex();
+  }
+
+void World::invalidateMobStateIndex() {
+  wobj.invalidateMobStateIndex();
+  }
+
+const FocusRecord& World::searchPolicy(const Npc& pl, TargetCollect& collAlgo, TargetType& collType, WorldObjects::SearchFlg& opt) const {
+  opt      = WorldObjects::NoFlg;
+  collAlgo = TARGET_COLLECT_FOCUS;
+  collType = TARGET_TYPE_ALL;
+
+  switch(pl.weaponState()) {
+    case WeaponState::Fist:
+    case WeaponState::W1H:
+    case WeaponState::W2H:
+      opt = WorldObjects::NoDeath;
+      return rules().focusMelee();
+    case WeaponState::Bow:
+    case WeaponState::CBow:
+      opt = WorldObjects::SearchFlg(WorldObjects::NoDeath | WorldObjects::NoUnconscious);
+      return rules().focusRange();
+    case WeaponState::Mage:{
+      if(auto weapon = pl.inventory().activeWeapon()) {
+        int32_t id  = weapon->spellId();
+        auto&   spl = rules().spellDesc(id);
+        collAlgo = TargetCollect(spl.target_collect_algo);
+        collType = TargetType(spl.target_collect_type);
+        }
+      opt = WorldObjects::SearchFlg(WorldObjects::NoDeath | WorldObjects::NoUnconscious);
+      return rules().focusMage();
+      }
+    case WeaponState::NoWeapon:
+      return rules().focusNorm();
+    }
+  return rules().focusNorm();
+  }
+
+void World::triggerOnStart(bool firstTime) {
+  wobj.triggerOnStart(firstTime);
+  }

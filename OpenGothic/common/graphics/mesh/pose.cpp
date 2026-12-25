@@ -244,6 +244,81 @@ Pose::RagdollState& Pose::RagdollPtr::ensure() {
   return *ptr;
   }
 
+struct Pose::GroundIkState final {
+  FootIk ik;
+  Lean   lean;
+  };
+
+Pose::GroundIkPtr::~GroundIkPtr() = default;
+
+Pose::GroundIkPtr::GroundIkPtr(const GroundIkPtr& other)
+  :ptr(other.ptr ? std::make_unique<GroundIkState>(*other.ptr) : nullptr) {
+  }
+
+Pose::GroundIkPtr& Pose::GroundIkPtr::operator=(const GroundIkPtr& other) {
+  if(this==&other)
+    return *this;
+  if(!other.ptr) {
+    ptr.reset();
+    } else if(ptr) {
+    *ptr = *other.ptr;
+    } else {
+    ptr = std::make_unique<GroundIkState>(*other.ptr);
+    }
+  return *this;
+  }
+
+Pose::GroundIkPtr::GroundIkPtr(GroundIkPtr&&) noexcept = default;
+Pose::GroundIkPtr& Pose::GroundIkPtr::operator=(GroundIkPtr&&) noexcept = default;
+
+void Pose::GroundIkPtr::reset() noexcept {
+  ptr.reset();
+  }
+
+Pose::GroundIkState& Pose::GroundIkPtr::ensure() {
+  if(!ptr)
+    ptr = std::make_unique<GroundIkState>();
+  return *ptr;
+  }
+
+struct Pose::ReactionIkState final {
+  Gaze   gaze;
+  Flinch flinch;
+  Reach  reach;
+  };
+
+Pose::ReactionIkPtr::~ReactionIkPtr() = default;
+
+Pose::ReactionIkPtr::ReactionIkPtr(const ReactionIkPtr& other)
+  :ptr(other.ptr ? std::make_unique<ReactionIkState>(*other.ptr) : nullptr) {
+  }
+
+Pose::ReactionIkPtr& Pose::ReactionIkPtr::operator=(const ReactionIkPtr& other) {
+  if(this==&other)
+    return *this;
+  if(!other.ptr) {
+    ptr.reset();
+    } else if(ptr) {
+    *ptr = *other.ptr;
+    } else {
+    ptr = std::make_unique<ReactionIkState>(*other.ptr);
+    }
+  return *this;
+  }
+
+Pose::ReactionIkPtr::ReactionIkPtr(ReactionIkPtr&&) noexcept = default;
+Pose::ReactionIkPtr& Pose::ReactionIkPtr::operator=(ReactionIkPtr&&) noexcept = default;
+
+void Pose::ReactionIkPtr::reset() noexcept {
+  ptr.reset();
+  }
+
+Pose::ReactionIkState& Pose::ReactionIkPtr::ensure() {
+  if(!ptr)
+    ptr = std::make_unique<ReactionIkState>();
+  return *ptr;
+  }
+
 struct Pose::ArcheryIkState final {
   Aim        aim;
   AimWalk    walk;
@@ -546,10 +621,16 @@ Pose& Pose::operator=(Pose&&) noexcept = default;
 // or the physical/recovery histories that a complete Pose copy would allocate.
 Pose::Pose(const Pose& source, OriginReplayTag)
   :skeleton(source.skeleton), trackAimMetrics(source.trackAimMetrics),
-   trackBowDrawMetrics(source.trackBowDrawMetrics), trY(source.trY), flag(source.flag),
+   trackBowDrawMetrics(source.trackBowDrawMetrics), captureFootIkAnkles(source.captureFootIkAnkles),
+   trY(source.trY), flag(source.flag),
    lastUpdate(source.lastUpdate), headRotX(source.headRotX), headRotY(source.headRotY),
-   rootShift(source.rootShift), ik(source.ik), gaze(source.gaze), lean(source.lean),
-   flinch(source.flinch), archery(source.archery), numBones(source.numBones), pos(source.pos) {
+   rootShift(source.rootShift), groundIk(source.groundIk),
+   archery(source.archery), numBones(source.numBones), pos(source.pos) {
+  if(source.reactionIk && (!source.reactionIk->gaze.isIdle() || source.reactionIk->flinch.isActive())) {
+    auto& dst = reactionIk.ensure();
+    dst.gaze   = source.reactionIk->gaze;
+    dst.flinch = source.reactionIk->flinch;
+    }
   bones.copyOriginReplayFrom(source.bones);
   }
 
@@ -557,17 +638,23 @@ void Pose::copyOriginReplayFrom(const Pose& source) {
   skeleton            = source.skeleton;
   trackAimMetrics     = source.trackAimMetrics;
   trackBowDrawMetrics = source.trackBowDrawMetrics;
+  captureFootIkAnkles = source.captureFootIkAnkles;
   trY                 = source.trY;
   flag                = source.flag;
   lastUpdate          = source.lastUpdate;
   headRotX            = source.headRotX;
   headRotY            = source.headRotY;
   rootShift           = source.rootShift;
-  ik                  = source.ik;
-  gaze                = source.gaze;
-  lean                = source.lean;
+  groundIk            = source.groundIk;
+  if(source.reactionIk && (!source.reactionIk->gaze.isIdle() || source.reactionIk->flinch.isActive())) {
+    auto& dst = reactionIk.ensure();
+    dst.gaze   = source.reactionIk->gaze;
+    dst.flinch = source.reactionIk->flinch;
+    dst.reach  = Reach();
+    } else {
+    reactionIk.reset();
+    }
   archery             = source.archery;
-  flinch              = source.flinch;
   numBones            = source.numBones;
   pos                 = source.pos;
   bones.copyOriginReplayFrom(source.bones);
@@ -656,9 +743,12 @@ void Pose::save(SaveArchive &fout) {
 
 void Pose::load(SaveArchive &fin, const AnimationSolver& solver) {
   clearRagdollPose();
+  groundIk.reset();
+  reactionIk.reset();
   archery.reset();
   trackAimMetrics = true;
   trackBowDrawMetrics = true;
+  captureFootIkAnkles = true;
   std::string name;
   uint8_t     sz = uint8_t(lay.size());
 
@@ -835,6 +925,8 @@ void Pose::setSkeleton(const Skeleton* sk) {
   if(skeleton==sk && (sk==nullptr || bones.count>=sk->tr.size()))
     return;
   clearRagdollPose();
+  groundIk.reset();
+  reactionIk.reset();
   archery.reset();
   trackAimMetrics = true;
   trackBowDrawMetrics = true;
@@ -855,11 +947,6 @@ void Pose::setSkeleton(const Skeleton* sk) {
   else if(blend)
     blend->reset(0);
   blend.prepared = false;
-  ik.setSkeleton(skeleton);
-  gaze.setSkeleton(skeleton);
-  lean.setSkeleton(skeleton);
-  flinch.setSkeleton(skeleton);
-  reach.setSkeleton(skeleton);
   trY          = skeleton==nullptr ? 0.f : skeleton->rootTr.y;
   needToUpdate = true;
   if(lay.size()>0) //TODO
@@ -1400,10 +1487,13 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
     auto& a = *archery;
     if(a.walk.needsApply())
       a.walk.apply(bones.tr,numBones,bones.base,m);
-    if(lean.hasOffset())
-      lean.apply(bones.tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
-    if(ik.isValid())
-      ik.apply(bones.tr,numBones,ikFloorY,a.aim.pelvisOffset(),&a.walk);
+    if(groundIk && groundIk->lean.hasOffset())
+      groundIk->lean.apply(bones.tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
+    const Vec3 aimPelvisOff = a.aim.pelvisOffset();
+    if(groundIk && groundIk->ik.isValid())
+      groundIk->ik.apply(bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
+    else if(IkMath::length(aimPelvisOff)>0.f)
+      FootIk::applyBodyOffsetOnly(skeleton,bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
     if(a.walk.needsApply())
       a.walk.captureFeet(bones.tr,numBones);
     if(a.bowDraw.needsHold())
@@ -1415,12 +1505,14 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
       a.bowDraw.apply(bones.tr,numBones);
     if(a.qhand.weight()>0.f)
       a.qhand.apply(bones.tr,numBones);
-    if(!gaze.isIdle())
-      gaze.apply(bones.tr,numBones);
-    if(flinch.isActive())
-      flinch.apply(bones.tr,numBones);
-    if(reach.needsApply())
-      reach.apply(bones.tr,numBones);
+    if(reactionIk) {
+      if(!reactionIk->gaze.isIdle())
+        reactionIk->gaze.apply(bones.tr,numBones);
+      if(reactionIk->flinch.isActive())
+        reactionIk->flinch.apply(bones.tr,numBones);
+      if(reactionIk->reach.needsApply())
+        reactionIk->reach.apply(bones.tr,numBones);
+      }
     if(ragdoll) {
       if(!ragdoll->physical.empty())
         applyRagdollPose();
@@ -1431,16 +1523,20 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
       a.aim.finish(bones.tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)),
                    Vec3(mt.at(2,0),0,mt.at(2,2)),a.bowDraw.seenOnly());
     } else {
-    if(lean.hasOffset())
-      lean.apply(bones.tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
-    if(ik.isValid())
-      ik.apply(bones.tr,numBones,ikFloorY,Vec3(),nullptr);
-    if(!gaze.isIdle())
-      gaze.apply(bones.tr,numBones);
-    if(flinch.isActive())
-      flinch.apply(bones.tr,numBones);
-    if(reach.needsApply())
-      reach.apply(bones.tr,numBones);
+    if(groundIk) {
+      if(groundIk->lean.hasOffset())
+        groundIk->lean.apply(bones.tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
+      if(groundIk->ik.isValid())
+        groundIk->ik.apply(bones.tr,numBones,ikFloorY,Vec3(),nullptr);
+      }
+    if(reactionIk) {
+      if(!reactionIk->gaze.isIdle())
+        reactionIk->gaze.apply(bones.tr,numBones);
+      if(reactionIk->flinch.isActive())
+        reactionIk->flinch.apply(bones.tr,numBones);
+      if(reactionIk->reach.needsApply())
+        reactionIk->reach.apply(bones.tr,numBones);
+      }
     if(ragdoll) {
       if(!ragdoll->physical.empty())
         applyRagdollPose();
@@ -1919,11 +2015,19 @@ void Pose::implMkSkeleton(const Tempest::Matrix4x4 &mt, size_t parent) {
   }
 
 void Pose::prepareFootIkCapture() {
-  if(!skeletonDirty || !ik.isValid() || skeleton==nullptr)
+  if(!skeletonDirty || skeleton==nullptr)
+    return;
+  if(!groundIk) {
+    if(!isFootIkValid())
+      return;
+    ensureGroundIk();
+    }
+  auto& ik = groundIk->ik;
+  if(!ik.isValid())
     return;
   const uint64_t mask = ik.legAncestorMask();
   if(mask==0 || numBones>64 || !skeleton->ordered ||
-     (archery && archery->walk.needsApply()) || lean.hasOffset() || hasRagdollPose() || isRagdollBlending()) {
+     (archery && archery->walk.needsApply()) || groundIk->lean.hasOffset() || hasRagdollPose() || isRagdollBlending()) {
     flushSkeleton();
     return;
     }
@@ -2469,13 +2573,193 @@ void Pose::setHeadRotation(float dx, float dz) {
   headRotY = dz;
   }
 
+Pose::GroundIkState& Pose::ensureGroundIk() {
+  if(!groundIk) {
+    auto& state = groundIk.ensure();
+    state.ik.setCaptureAnkles(captureFootIkAnkles);
+    state.ik.setSkeleton(skeleton);
+    state.lean.setSkeleton(skeleton);
+    if(state.ik.isValid() && !skeletonDirty && bones.count>=numBones && numBones>0)
+      state.ik.apply(bones.tr, numBones, pos.at(3,1), Vec3(), nullptr);
+    return state;
+    }
+  return *groundIk;
+  }
+
+Pose::ReactionIkState& Pose::ensureReactionIk() {
+  if(!reactionIk) {
+    auto& state = reactionIk.ensure();
+    state.gaze.setSkeleton(skeleton);
+    state.flinch.setSkeleton(skeleton);
+    state.reach.setSkeleton(skeleton);
+    return state;
+    }
+  return *reactionIk;
+  }
+
+const FootIk& Pose::footIk() const {
+  if(groundIk)
+    return groundIk->ik;
+  static const FootIk emptyFootIk{};
+  return emptyFootIk;
+  }
+
+bool Pose::isFootIkValid() const {
+  return groundIk ? groundIk->ik.isValid() : FootIk::isValidFor(skeleton);
+  }
+
+bool Pose::isFootIkQuadruped() const {
+  return groundIk ? groundIk->ik.isQuadruped() : FootIk::isQuadrupedFor(skeleton);
+  }
+
+void Pose::setFootIkCaptureAnkles(bool v) {
+  captureFootIkAnkles = v;
+  if(groundIk)
+    groundIk->ik.setCaptureAnkles(v);
+  }
+
+void Pose::probeFootIk(FootIk::Probe& p, const FootIk::Input& in) const {
+  if(groundIk)
+    groundIk->ik.probe(p,in); else
+    FootIk::probeDefault(skeleton,p,in);
+  }
+
+void Pose::debugLogFootIk(std::string_view name, const FootIk::Input& in, bool verbose) {
+  if(groundIk)
+    groundIk->ik.debugLog(name,in,verbose);
+  else if(FootIk::isDebugLogging() && isFootIkValid())
+    ensureGroundIk().ik.debugLog(name,in,verbose);
+  }
+
+const FootIk& Pose::ensureFootIk() {
+  return ensureGroundIk().ik;
+  }
+
+const Lean& Pose::leanIk() const {
+  if(groundIk)
+    return groundIk->lean;
+  static const Lean emptyLean{};
+  return emptyLean;
+  }
+
+bool Pose::isLeanValid() const {
+  return groundIk ? groundIk->lean.isValid() : Lean::isValidFor(skeleton);
+  }
+
+void Pose::probeLean(Lean::Probe& p) const {
+  if(groundIk)
+    groundIk->lean.probe(p); else
+    Lean::probeDefault(skeleton,p);
+  }
+
+const Gaze& Pose::gazeIk() const {
+  if(reactionIk)
+    return reactionIk->gaze;
+  static const Gaze emptyGaze{};
+  return emptyGaze;
+  }
+
+bool Pose::isGazeValid() const {
+  return reactionIk ? reactionIk->gaze.isValid() : Gaze::isValidFor(skeleton);
+  }
+
+void Pose::clearGaze() {
+  if(reactionIk)
+    reactionIk->gaze.clear();
+  }
+
+void Pose::probeGaze(Gaze::Probe& p) const {
+  if(reactionIk)
+    reactionIk->gaze.probe(p); else
+    Gaze::probeDefault(skeleton,nullptr,0,Vec3(),p);
+  }
+
+void Pose::probeGaze(Gaze::Probe& p, const Tempest::Vec3& forward) const {
+  if(reactionIk)
+    reactionIk->gaze.probe(p); else {
+    const Matrix4x4* tr = (skeleton!=nullptr && bones.count>=numBones) ? bones.tr : nullptr;
+    Gaze::probeDefault(skeleton,tr,numBones,forward,p);
+    }
+  }
+
+const Flinch& Pose::flinchIk() const {
+  if(reactionIk)
+    return reactionIk->flinch;
+  static const Flinch emptyFlinch{};
+  return emptyFlinch;
+  }
+
+bool Pose::isFlinchValid() const {
+  return reactionIk ? reactionIk->flinch.isValid() : Flinch::isValidFor(skeleton);
+  }
+
+void Pose::flinchHit(const Flinch::Hit& hit, const Tempest::Vec3& forward) {
+  if(!reactionIk && (!Flinch::isEnabled() || !isFlinchValid()))
+    return;
+  ensureReactionIk().flinch.hit(hit,forward);
+  }
+
+void Pose::flinchBump(const Flinch::Bump& hit, const Tempest::Vec3& forward) {
+  if(!reactionIk) {
+    const Vec3 n = IkMath::normalize(Vec3(hit.normal.x,0,hit.normal.z));
+    if(hit.kind>=Flinch::Bump::KindCount || !(IkMath::length(n)>=0.5f) || !(hit.strength>0.f) || !isFlinchValid())
+      return;
+    }
+  ensureReactionIk().flinch.bump(hit,forward);
+  }
+
+void Pose::probeFlinch(Flinch::Probe& p) const {
+  if(reactionIk)
+    reactionIk->flinch.probe(p); else
+    Flinch::probeDefault(skeleton,p);
+  }
+
+const Reach& Pose::reachIk() const {
+  if(reactionIk)
+    return reactionIk->reach;
+  static const Reach emptyReach{};
+  return emptyReach;
+  }
+
+bool Pose::isReachValid() const {
+  return reactionIk ? reactionIk->reach.isValid() : Reach::isValidFor(skeleton);
+  }
+
+Reach::RigMetrics Pose::reachMetrics() const {
+  if(reactionIk) {
+    Reach::RigMetrics m;
+    const auto& rc = reactionIk->reach;
+    m.armLength = rc.armLength();
+    m.upper[0]  = rc.upperBone(0);
+    m.upper[1]  = rc.upperBone(1);
+    m.foot[0]   = rc.footBone(0);
+    m.foot[1]   = rc.footBone(1);
+    return m;
+    }
+  return Reach::rigMetricsFor(skeleton);
+  }
+
+void Pose::probeReach(Reach::Probe& p) const {
+  if(reactionIk)
+    reactionIk->reach.probe(p); else
+    Reach::probeDefault(skeleton,p);
+  }
+
 bool Pose::updateGaze(const Gaze::Input& in) {
-  if(gaze.isIdle()) {
+  if(!reactionIk) {
+    const bool mayActivate =
+      (Gaze::isEnabled() && (in.active || in.steady)) ||
+      (in.talk.x!=0.f || in.talk.y!=0.f || in.talk.z!=0.f);
+    if(!mayActivate || !isGazeValid())
+      return false;
+    }
+  auto& g = ensureReactionIk().gaze;
+  if(g.isIdle()) {
     if(skeletonDirty)
       flushSkeleton();
-    gaze.syncFromSkeleton(bones.tr,numBones);
+    g.syncFromSkeleton(bones.tr,numBones);
     }
-  if(!gaze.update(in))
+  if(!g.update(in))
     return false;
   if(deferSkeleton)
     skeletonDirty = true; else
@@ -2519,7 +2803,15 @@ bool Pose::applyHalt(uint64_t now) {
   }
 
 bool Pose::updateReach(const Reach::Input& in) {
-  if(!reach.update(in))
+  if(!reactionIk) {
+    const bool mayActivate =
+      in.active ||
+      (in.v2 && !in.external && in.stopping) ||
+      (in.v2 && in.combatStance!=Reach::CombatStance::None && !in.combatBusy && in.combatWall>0.f);
+    if(!mayActivate || !isReachValid())
+      return false;
+    }
+  if(!ensureReactionIk().reach.update(in))
     return false;
   if(deferSkeleton)
     skeletonDirty = true; else
@@ -2528,7 +2820,9 @@ bool Pose::updateReach(const Reach::Input& in) {
   }
 
 bool Pose::updateFlinch(const Flinch::Input& in) {
-  if(!flinch.update(in))
+  if(!reactionIk)
+    return false;
+  if(!reactionIk->flinch.update(in))
     return false;
   if(deferSkeleton)
     skeletonDirty = true; else
@@ -2926,7 +3220,14 @@ bool Pose::updateQuiverHand(const QuiverHand::Input& in) {
   }
 
 bool Pose::updateLean(const Lean::Input& in) {
-  if(!lean.update(in))
+  if(!groundIk) {
+    const float dt = float(in.dt)/1000.f;
+    const Vec3  f  = IkMath::normalize(Vec3(in.forward.x,0,in.forward.z));
+    const bool  track = (in.active || in.grounded) && Lean::isEnabled() && dt>0.f && IkMath::length(f)>0.5f;
+    if(!track || !isLeanValid())
+      return false;
+    }
+  if(!ensureGroundIk().lean.update(in))
     return false;
   if(deferSkeleton)
     skeletonDirty = true; else
@@ -2935,7 +3236,16 @@ bool Pose::updateLean(const Lean::Input& in) {
   }
 
 bool Pose::updateFootIk(const FootIk::Input& in) {
-  if(!ik.update(in))
+  if(!groundIk) {
+    if(!in.enable || in.hardOff || in.dt==0 || !isFootIkValid())
+      return false;
+    bool anyGround = false;
+    for(const auto& g : in.ground)
+      anyGround |= g.hasCol;
+    if(!anyGround)
+      return false;
+    }
+  if(!ensureGroundIk().ik.update(in))
     return false;
   if(deferSkeleton)
     skeletonDirty = true; else

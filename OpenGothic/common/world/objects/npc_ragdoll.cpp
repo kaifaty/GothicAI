@@ -257,7 +257,7 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
     }
   pendingSpellImpulse = {};
   spellImpulseCulprit.reset();
-  visual.pose().gazeIk().clear();
+  visual.pose().clearGaze();
   ragdollStartTick = owner.tickCount();
   physic.setEnable(false);
   mvAlgo.takeRagdollControl();
@@ -405,7 +405,7 @@ bool Npc::recoverRagdoll(bool force) {
   objMat.rotateOY(90-angle);
   objMat.scale(sz[0],sz[1],sz[2]);
   visual.setObjMatrix(objMat,false);
-  visual.pose().gazeIk().clear();
+  visual.pose().clearGaze();
   visual.pose().stopAllAnim();
 
   // Step 3: direct 1-pass Layer 5 Pre-Getup -> Layer 2A Motion Matching handoff (skips scripted S_WOUNDED*,

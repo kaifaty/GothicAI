@@ -206,68 +206,6 @@ int32_t parseSpellType(std::string_view spellType) {
   return SPELL_BAD;
   }
 
-bool guildMatchesSymbol(const Npc& npc, const IScriptSymbolBridge* bridge,
-                        std::string_view sym, int32_t defaultId) {
-  const uint32_t g = npc.guild();
-  if(bridge != nullptr) {
-    if(auto v = bridge->getInt(sym))
-      return int32_t(g) == *v;
-    }
-  const int32_t resolved = npc.world().rules().intSymbol(sym, defaultId);
-  return resolved >= 0 && int32_t(g) == resolved;
-  }
-
-bool isUndeadNpc(const Npc& npc, const IScriptSymbolBridge* bridge) {
-  const uint32_t g = npc.guild();
-  if(npc.world().rules().guildTraits().has(int64_t(g), GuildTraits::Undead) ||
-     guildMatchesSymbol(npc, bridge, "GIL_UNDEADORC", 61))
-    return true;
-  if(bridge == nullptr &&
-     (g == 20u || g == 21u || g == 31u || g == 32u || g == 33u || g == 34u || g == 37u))
-    return true;
-  if(bridge != nullptr) {
-    const auto& h = npc.handlePtr();
-    if(auto id = bridge->getInt("ID_DRAGON_UNDEAD"); id && h && h->aivar[43] == *id)
-      return true;
-    } else if(containsCi(npc.world().npcSymbolName(&npc), "dragon_undead")) {
-    return true;
-    }
-  return false;
-  }
-
-bool isEvilNpc(const Npc& npc, const IScriptSymbolBridge* bridge) {
-  if(isUndeadNpc(npc, bridge))
-    return true;
-  const uint32_t g = npc.guild();
-  if(npc.world().rules().guildTraits().has(int64_t(g), GuildTraits::Dragon) ||
-     guildMatchesSymbol(npc, bridge, "GIL_SUMMONED_DEMON", 44) ||
-     guildMatchesSymbol(npc, bridge, "GIL_DEMON", 43) ||
-     guildMatchesSymbol(npc, bridge, "GIL_DRACONIAN", 62) ||
-     guildMatchesSymbol(npc, bridge, "GIL_ORC", 59) ||
-     guildMatchesSymbol(npc, bridge, "GIL_DRAGON", 47) ||
-     guildMatchesSymbol(npc, bridge, "GIL_DMT", 11))
-    return true;
-  if(bridge != nullptr) {
-    const auto& h = npc.handlePtr();
-    if(auto id = bridge->getInt("ID_TROLL_BLACK"); id && h && h->aivar[43] == *id)
-      return true;
-    } else if(containsCi(npc.world().npcSymbolName(&npc), "troll_black")) {
-    return true;
-    }
-  return false;
-  }
-
-bool isSturdyGuild(const Npc& npc, const IScriptSymbolBridge* bridge) {
-  const uint32_t g = npc.guild();
-  return npc.world().rules().guildTraits().has(int64_t(g), GuildTraits::Dragon) ||
-         guildMatchesSymbol(npc, bridge, "GIL_DRAGON", 47) ||
-         guildMatchesSymbol(npc, bridge, "GIL_TROLL", 45) ||
-         guildMatchesSymbol(npc, bridge, "GIL_SUMMONED_DEMON", 44) ||
-         guildMatchesSymbol(npc, bridge, "GIL_DEMON", 43) ||
-         guildMatchesSymbol(npc, bridge, "GIL_SUMMONED_GOLEM", 42) ||
-         guildMatchesSymbol(npc, bridge, "GIL_STONEGOLEM", 39);
-  }
-
 bool isGateGuardNpc(const Npc& npc) {
   const ScriptFn guardFn = npc.world().rules().findFunction("ZS_GUARD_PASSAGE");
   if(guardFn.isValid())
@@ -305,6 +243,31 @@ int32_t resolveSpellStepCost(const SpellDef& def) {
   if(def.costMana > 0)
     return def.costMana;
   return 15;
+  }
+
+bool prepaysVictim(const SpellDef& spell) {
+  return spell.preCastMode == "sleep_prepay_state" || spell.preCastMode == "inflate_prepay_state";
+  }
+
+bool areaFear(const SpellDef& spell) {
+  return spell.effectKind == "fear" && (spell.targetMode == "aoe" || spell.targetMode == "area");
+  }
+
+bool acceptsControl(Npc& caster, Npc& target, const SpellDef& spell) {
+  const auto& id = spell.victimStatus.empty() ? spell.applyStatus : spell.victimStatus;
+  if(target.isImmortal() || statusBlocksGuild(target.world().statuses(), id, target.guild()))
+    return false;
+  if(prepaysVictim(spell))
+    return target.isHuman() && !target.isDown() && !target.hasState(BS_DIVE) && !target.hasState(BS_SWIM) &&
+           (target.position() - caster.position()).length() <= 1000.f;
+  if(spell.effectKind == "shrink") {
+    const auto* status = target.world().statuses().findDef(id);
+    // Only the staged shrink FSM uses AIV_MM_ShrinkState. Timed statuses own their lifetime.
+    const bool staged = status && status->aiStateHint == "ZS_MAGICSHRINK";
+    return target.isMonster() && !target.world().guildTraits().has(target.guild(), GuildTraits::Undead) &&
+           (!staged || target.handle().aivar[42] == 0);
+    }
+  return &caster != &target && !target.isDown();
   }
 
 void applyStatusIfAllowed(Npc* target, Npc* source, std::string_view statusId) {
@@ -933,14 +896,14 @@ int32_t ItemEffectRuntime::openMap(Npc& player, const ContentRegistry& registry,
 
 namespace {
 // Keyed by EntityId (instead of raw Npc* pointer) to avoid pointer-reuse ABA; cleared on SpellRuntime::reset().
-thread_local std::unordered_set<EntityId> gStockPrepayHandled;
+thread_local std::unordered_set<EntityId> gPrepayHandled;
 } // namespace
 
 // --- SpellRuntime ---
 
 void SpellRuntime::reset() {
   spellRecordCache.clear();
-  gStockPrepayHandled.clear();
+  gPrepayHandled.clear();
   }
 
 SpellRecord SpellRuntime::buildSpellRecord(const SpellDef& def) {
@@ -1125,23 +1088,32 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
   const bool human = npc.world().rules().isHumanGuild(guild);
   if(coll.excludeNonHuman && !human)
     return COLL_DONOTHING;
-  const bool undead = isUndeadNpc(npc, bridge);
+  const auto& rules = registry->rules();
+  const auto& ecology = rules.guildEcology;
+  const auto& traits = npc.world().guildTraits();
+  const int32_t realId = npc.handle().aivar[AivarSlotsDef::clampSlot(rules.aivarSlots.speciesId, 43)];
+  const auto inGuild = [guild](const auto& list) {
+    return std::find(list.begin(), list.end(), int32_t(guild)) != list.end();
+    };
+  const auto species = [realId](const auto& list) {
+    return realId > 0 && std::find(list.begin(), list.end(), realId) != list.end();
+    };
+  const bool undead = traits.has(guild, GuildTraits::Undead) || inGuild(ecology.undeadGuilds) || species(ecology.undeadSpecies);
   if(coll.requireUndead && !undead)
     return COLL_DONOTHING;
   if(coll.excludeUndead && undead)
     return COLL_DONOTHING;
-  const bool evil = isEvilNpc(npc, bridge);
+  const bool isDragon = traits.has(guild, GuildTraits::Dragon);
+  const bool evil = undead || isDragon || inGuild(ecology.evilGuilds) || species(ecology.evilSpecies);
   if(coll.requireEvil && !evil)
     return COLL_DONOTHING;
   if(coll.excludeEvil && evil)
     return COLL_DONOTHING;
-  const bool sturdy = isSturdyGuild(npc, bridge);
+  const bool sturdy = isDragon || inGuild(ecology.sturdyGuilds);
   if(coll.sturdyRejects && sturdy)
     return COLL_DONOTHING;
 
   const std::string_view sym = npc.world().npcSymbolName(&npc);
-  const auto& npcHandle = npc.handlePtr();
-  const int32_t realId = npcHandle ? npcHandle->aivar[43] : 0; // AIV_MM_REAL_ID
   const auto realIdMatches = [&](std::string_view symName) {
     if(bridge != nullptr) {
       if(auto v = bridge->getInt(symName))
@@ -1210,22 +1182,10 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
     mask = (mask & ~uint32_t(COLL_DOEVERYTHING | COLL_APPLYDAMAGE | COLL_APPLYHALVEDAMAGE)) | uint32_t(COLL_APPLYDOUBLEDAMAGE);
     };
 
-  const bool isDragon = npc.world().rules().guildTraits().has(int64_t(guild), GuildTraits::Dragon) ||
-                        guildMatchesSymbol(npc, bridge, "GIL_DRAGON", 47);
-  const bool isTroll  = guildMatchesSymbol(npc, bridge, "GIL_TROLL", 45);
-  const bool isFireCreature =
-      guildMatchesSymbol(npc, bridge, "GIL_GARGOYLE", 52) ||
-      guildMatchesSymbol(npc, bridge, "GIL_FIREGOLEM", 40) ||
-      realIdMatches("ID_FIREWARAN") ||
-      (bridge == nullptr && (containsCi(sym, "firewaran") || containsCi(sym, "firegolem") || containsCi(sym, "gargoyle")));
-  const bool isHeatTarget =
-      isFireCreature || realIdMatches("ID_DRAGON_FIRE") ||
-      (bridge == nullptr && containsCi(sym, "dragon_fire"));
-  const bool isColdTarget =
-      guildMatchesSymbol(npc, bridge, "GIL_ICEGOLEM", 41) ||
-      realIdMatches("ID_DRAGON_ICE") || realIdMatches("ID_ICEWOLF") ||
-      (bridge == nullptr && (containsCi(sym, "dragon_ice") || containsCi(sym, "icewolf") || containsCi(sym, "icegolem")));
-
+  const bool isTroll = inGuild(ecology.trollGuilds);
+  const bool isFireCreature = inGuild(ecology.fireCreatureGuilds) || species(ecology.fireCreatureSpecies);
+  const bool isHeatTarget = isFireCreature || inGuild(ecology.fireImmuneGuilds) || species(ecology.heatSpecies);
+  const bool isColdTarget = inGuild(ecology.iceImmuneGuilds) || species(ecology.coldSpecies);
   bool maskLocked = false;
   if(coll.elementalModifier == "heat") {
     if(isHeatTarget) {
@@ -1298,7 +1258,7 @@ CollideMask SpellRuntime::canNpcCollideWithSpell(Npc& npc, Npc* shooter, int32_t
 
 int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, bool release, const RpgEffectEnv& env) {
   if(release || manaInvested == 0)
-    gStockPrepayHandled.erase(npc.entityId());
+    gPrepayHandled.erase(npc.entityId());
   Item* active = npc.activeWeapon();
   if(active == nullptr || !active->isSpellOrRune())
     return SPL_SENDSTOP;
@@ -1313,6 +1273,12 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     return SPL_SENDSTOP;
 
   const bool isScroll = active->isSpell();
+  // A single-target control spell cannot spend mana on an immune victim.
+  // Area spells check each recipient independently when they execute.
+  if(target && !areaFear(*def) && !active->isSpellShoot() &&
+     (prepaysVictim(*def) || def->effectKind == "fear" || def->effectKind == "shrink") &&
+     !acceptsControl(npc, *target, *def))
+    return SPL_SENDSTOP;
 
   // Optional Luau spell.mana hook (<= 0.25 ms read-only; zero overhead on unhooked spells).
   std::optional<int32_t> hookCostOverride;
@@ -1435,7 +1401,53 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
   if(cost > 0)
     npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - cost);
 
-  auto clearStandardPerceptions = [](Npc& n) {
+  const bool restoreAttitude = def->preCastMode == "charm_restore_attitude";
+  if((restoreAttitude || def->preCastMode == "charm_clear_aggro") && target != nullptr) {
+    if(restoreAttitude && env.symbolBridge != nullptr) {
+      const int32_t logRunning = env.symbolBridge->getInt("LOG_RUNNING").value_or(1);
+      if(env.symbolBridge->getInt("MIS_IGNAZ_CHARM").value_or(0) == logRunning && target->handle().aivar[1] != 0)
+        env.symbolBridge->setInt("CHARM_TEST", 1);
+      }
+    target->handle().aivar[1] = 0; // CRIME_NONE
+    target->handle().aivar[0] = 0; // FIGHT_NONE
+    const Attitude guildAtt = npc.world().rules().guildAttitude(*target, npc);
+    if(guildAtt != ATT_HOSTILE && npc.world().rules().personAttitude(*target, npc) == ATT_HOSTILE)
+      target->setTempAttitude(guildAtt);
+    else if(!restoreAttitude)
+      target->setTempAttitude(ATT_NEUTRAL);
+    if(!restoreAttitude) {
+      target->setTarget(nullptr);
+      target->clearAiQueue();
+      }
+    }
+
+  if(prepaysVictim(*def) && target && !active->isSpellShoot()) {
+    gPrepayHandled.insert(npc.entityId());
+    applyVictim(npc, *target, *def);
+    }
+  return SPL_SENDCAST;
+  }
+
+void SpellRuntime::applyVictim(Npc& caster, Npc& target, const SpellDef& spell) {
+  auto& world = target.world();
+  world.syncModBindingsIfNeeded();
+  const bool fear = spell.effectKind == "fear";
+  const auto& id = fear && spell.victimStatus.empty() ? spell.applyStatus : spell.victimStatus;
+  if(id.empty())
+    return;
+  const bool control = fear || prepaysVictim(spell) || spell.effectKind == "shrink";
+  if(control && !acceptsControl(caster, target, spell))
+    return;
+  const auto* status = world.statuses().findDef(id);
+  if(!status)
+    return;
+  const auto fn = control && !status->aiStateHint.empty() ? world.rules().findFunction(status->aiStateHint) : ScriptFn();
+  if(!fn.isValid()) {
+    world.statuses().apply(&target, id, world.tickCount(), &caster);
+    return;
+    }
+  if(!fear) {
+    target.clearAiQueue();
     static constexpr PercType kClear[] = {
       PERC_ASSESSPLAYER, PERC_ASSESSENEMY, PERC_ASSESSBODY, PERC_ASSESSMAGIC, PERC_ASSESSDAMAGE, PERC_ASSESSMURDER,
       PERC_ASSESSTHEFT, PERC_ASSESSUSEMOB, PERC_ASSESSENTERROOM, PERC_ASSESSTHREAT, PERC_DRAWWEAPON,
@@ -1443,56 +1455,13 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
       PERC_ASSESSOTHERSDAMAGE, PERC_ASSESSSTOPMAGIC, PERC_ASSESSSURPRISE,
       };
     for(const auto p : kClear)
-      n.setPerceptionDisable(p);
-    };
-
-  if(def->preCastMode == "charm_clear_aggro" && target != nullptr) {
-    if(env.symbolBridge != nullptr) {
-      const int32_t logRunning = env.symbolBridge->getInt("LOG_RUNNING").value_or(1);
-      if(env.symbolBridge->getInt("MIS_IGNAZ_CHARM").value_or(0) == logRunning && target->handle().aivar[1] != 0)
-        env.symbolBridge->setInt("CHARM_TEST", 1);
-      }
-    target->handle().aivar[1] = 0; // CRIME_NONE
-    target->handle().aivar[0] = 0; // FIGHT_NONE
-    const bool isG2 = (def->ownerMod == "base_gothic");
-    const Attitude guildAtt = npc.world().rules().guildAttitude(*target, npc);
-    if(guildAtt != ATT_HOSTILE && npc.world().rules().personAttitude(*target, npc) == ATT_HOSTILE)
-      target->setTempAttitude(guildAtt);
-    else if(!isG2)
-      target->setTempAttitude(ATT_NEUTRAL);
-    if(!isG2) {
-      target->setTarget(nullptr);
-      target->clearAiQueue();
-      }
+      target.setPerceptionDisable(p);
     }
-
-  if((def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state") && target != nullptr) {
-    // Record that prepay evaluation already ran for this cast (whether it queued the state,
-    // applied victim_status, or rejected an immune/swimming/out-of-range target).
-    gStockPrepayHandled.insert(npc.entityId());
-    const int32_t g        = int32_t(target->guild());
-    const bool    isHuman  = npc.world().guildTraits().has(target->guild(), GuildTraits::Human);
-    const bool    isG2     = (def->ownerMod == "base_gothic");
-    const bool    immuneG2 = isG2 && (g == 1 || g == 4 || g == 11); // GIL_PAL, GIL_KDF, GIL_DMT
-    const float   dist     = (target->position() - npc.position()).length();
-    if(!immuneG2 && dist <= 1000.f && target->handle().flags != NpcFlag::IMMORTAL && isHuman &&
-       !target->isDown() && !target->hasState(BS_DIVE) && !target->hasState(BS_SWIM)) {
-      const char* stateName = (def->preCastMode == "sleep_prepay_state") ? "ZS_MAGICSLEEP" : "ZS_INFLATE";
-      if(const ScriptFn stateFn = isG2 ? npc.world().rules().findFunction(stateName) : ScriptFn(); stateFn.isValid()) {
-        target->clearAiQueue();
-        clearStandardPerceptions(*target);
-        target->aiPush(AiQueue::aiStartState(stateFn, 0, &npc, nullptr, ""));
-        } else if(!def->victimStatus.empty()) {
-        applyStatusIfAllowed(target, &npc, def->victimStatus);
-        }
-      }
-    }
-
-  return SPL_SENDCAST;
+  target.aiPush(AiQueue::aiStartState(fn, fear ? 1 : 0, &caster, nullptr, ""));
   }
 
 void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffectEnv& env) {
-  const bool handledByStockPrepay = (gStockPrepayHandled.erase(npc.entityId()) > 0);
+  const bool handledByPrepay = (gPrepayHandled.erase(npc.entityId()) > 0);
   if(env.registry == nullptr)
     return;
   const int32_t spellId = item.spellId();
@@ -1530,17 +1499,6 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     if(env.modHost->dispatchSpellExecute(adapter, in))
       return;
     }
-
-  auto clearStandardPerceptions = [](Npc& n) {
-    static constexpr PercType kClear[] = {
-      PERC_ASSESSPLAYER, PERC_ASSESSENEMY, PERC_ASSESSBODY, PERC_ASSESSMAGIC, PERC_ASSESSDAMAGE, PERC_ASSESSMURDER,
-      PERC_ASSESSTHEFT, PERC_ASSESSUSEMOB, PERC_ASSESSENTERROOM, PERC_ASSESSTHREAT, PERC_DRAWWEAPON,
-      PERC_ASSESSFIGHTSOUND, PERC_ASSESSQUIETSOUND, PERC_ASSESSWARN, PERC_ASSESSTALK, PERC_MOVEMOB,
-      PERC_ASSESSOTHERSDAMAGE, PERC_ASSESSSTOPMAGIC, PERC_ASSESSSURPRISE,
-      };
-    for(const auto p : kClear)
-      n.setPerceptionDisable(p);
-    };
 
   auto worldStemLower = [](std::string_view raw) {
     if(const size_t colon = raw.rfind(':'); colon != std::string_view::npos)
@@ -1639,85 +1597,27 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
         }
       }
     }
-  else if(def->effectKind == "fear") {
-    const std::string statusId = !def->victimStatus.empty()
-                                   ? def->victimStatus
-                                   : (!def->applyStatus.empty() ? def->applyStatus : std::string("base_gothic:magic_flee"));
-    const bool useStockFlee = (def->ownerMod == "base_gothic") &&
-                              (def->victimStatus.empty() || def->victimStatus == "base_gothic:magic_flee");
-    const bool isAoEFear = useStockFlee || def->targetMode == "aoe" || def->targetMode == "area";
-    const ScriptFn fleeFn = useStockFlee ? wrld.rules().findFunction("ZS_MAGICFLEE") : ScriptFn();
-    if(isAoEFear) {
-      bool hitTarget = false;
+  // Projectiles apply victim effects at impact. A prepaid state has already run.
+  if(def->effectKind != "fear" && def->effectKind != "shrink" && !def->applyStatus.empty()) {
+    Npc* recipient = def->targetMode == "self" ? &npc : target;
+    if(recipient != target || def->applyStatus != def->victimStatus)
+      applyStatusIfAllowed(recipient, &npc, def->applyStatus);
+    }
+  if(!item.isSpellShoot() && !(prepaysVictim(*def) && (handledByPrepay || env.manaAlreadyPaid))) {
+    bool hitTarget = false;
+    if(areaFear(*def)) {
       wrld.detectNpc(npc.position(), 1000.f, [&](Npc& other) {
-        if(&other == &npc || other.isDown() || other.handle().flags == NpcFlag::IMMORTAL)
-          return;
-        if(&other == target)
-          hitTarget = true;
-        if(fleeFn.isValid())
-          other.aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
-        else
-          applyStatusIfAllowed(&other, &npc, statusId);
+        hitTarget |= &other == target;
+        applyVictim(npc, other, *def);
         });
-      if(target != nullptr && !hitTarget && !target->isDown() && target->handle().flags != NpcFlag::IMMORTAL) {
-        if(fleeFn.isValid())
-          target->aiPush(AiQueue::aiStartState(fleeFn, 1, &npc, nullptr, ""));
-        else
-          applyStatusIfAllowed(target, &npc, statusId);
-        }
-      } else if(target != nullptr && !target->isDown() && target->handle().flags != NpcFlag::IMMORTAL) {
-      applyStatusIfAllowed(target, &npc, statusId);
       }
-    }
-  else if(def->effectKind == "shrink" || (def->ownerMod == "base_gothic" && def->victimStatus == "base_gothic:magic_shrink")) {
-    if(target != nullptr) {
-      const bool isMonster = wrld.guildTraits().has(target->guild(), GuildTraits::Monster);
-      const bool undead    = wrld.guildTraits().has(target->guild(), GuildTraits::Undead);
-      if(target->handle().aivar[42] == 0 && isMonster && !undead &&
-         target->handle().flags != NpcFlag::IMMORTAL) {
-        const ScriptFn shrinkFn = (def->ownerMod == "base_gothic") ? wrld.rules().findFunction("ZS_MAGICSHRINK") : ScriptFn();
-        if(shrinkFn.isValid()) {
-          target->clearAiQueue();
-          clearStandardPerceptions(*target);
-          target->aiPush(AiQueue::aiStartState(shrinkFn, 0, &npc, nullptr, ""));
-          } else if(!def->victimStatus.empty()) {
-          applyStatusIfAllowed(target, &npc, def->victimStatus);
-          }
-        }
-      }
-    }
-  else if(def->effectKind == "status") {
-    if(!def->applyStatus.empty()) {
-      Npc* statusTarget = (def->targetMode == "self") ? &npc : target;
-      if(statusTarget != nullptr)
-        applyStatusIfAllowed(statusTarget, &npc, def->applyStatus);
-      }
-    if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr) {
-      const bool isPrepayMode = (def->preCastMode == "sleep_prepay_state" || def->preCastMode == "inflate_prepay_state");
-      const bool prepayDown = isPrepayMode && target->isDown();
-      const bool prepayAlreadyEvaluated =
-          handledByStockPrepay || (env.manaAlreadyPaid && isPrepayMode && def->ownerMod == "base_gothic");
-      if(!prepayDown && !prepayAlreadyEvaluated)
-        applyStatusIfAllowed(target, &npc, def->victimStatus);
-      }
-    }
-
-  // Generic apply_status / victim_status for non-projectile spells (or self-buffs on any spell).
-  const bool handledByShrinkBranch = (def->effectKind == "shrink") ||
-                                     (def->ownerMod == "base_gothic" && def->victimStatus == "base_gothic:magic_shrink");
-  if(def->effectKind != "fear" && def->effectKind != "status" && !handledByShrinkBranch) {
-    if(!def->applyStatus.empty()) {
-      Npc* statusTarget = (def->targetMode == "self") ? &npc : target;
-      if(statusTarget != nullptr)
-        applyStatusIfAllowed(statusTarget, &npc, def->applyStatus);
-      }
-    if(!def->victimStatus.empty() && !item.isSpellShoot() && target != nullptr)
-      applyStatusIfAllowed(target, &npc, def->victimStatus);
+    if(target && !hitTarget && (!def->victimStatus.empty() || def->effectKind == "fear"))
+      applyVictim(npc, *target, *def);
     }
 
   // Track AIV_SELECTSPELL (aivar[20]) matching G2 Spell_Cast_* (skip when caller already accounted for stock cast).
   if(!env.manaAlreadyPaid && def->effectKind != "heal" && def->effectKind != "teleport" && def->effectKind != "transform")
-    ++npc.handle().aivar[20];
+    ++npc.handle().aivar[AivarSlotsDef::clampSlot(env.registry->rules().aivarSlots.selectSpell, 20)];
   }
 
 } // namespace modkit

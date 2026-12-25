@@ -145,6 +145,105 @@ bool hasNonZeroGuildValues(const GuildRecord& r, uint32_t i) noexcept {
          r.turn_speed[i] != 0;
   }
 
+void exportCombatSpells(Json& rules, const ExportContext& ctx, rapidjson::Document::AllocatorType& a) {
+  auto value = [&](const char* key, int fallback = -1) { return scriptInt(ctx.script, key, fallback); };
+  Json groups(rapidjson::kArrayType);
+  auto group = [&](std::initializer_list<const char*> grants) -> Json& {
+    Json g(rapidjson::kObjectType);
+    addStrArray(g, "grants", grants, a);
+    g.AddMember("actions", Json(rapidjson::kArrayType), a);
+    groups.PushBack(std::move(g), a);
+    return groups[groups.Size()-1];
+    };
+  auto action = [&](Json& g, const char* spell) -> Json& {
+    Json entry(rapidjson::kObjectType);
+    addStr(entry, "spell", std::string("base_gothic:spell_") + spell, a);
+    auto& list = g["actions"];
+    list.PushBack(std::move(entry), a);
+    return list[list.Size()-1];
+    };
+  const int mage = value("GIL_KDF", 4);
+  const int magic = value("MAGIC_ALWAYS", 1);
+  const int melee = value("FIGHT_DIST_MELEE", 600);
+  const int dragon = value("FIGHT_DIST_DRAGON_MAGIC", 700);
+  // A friend facing a human player never falls through to offensive spells.
+  for(int i = 0; i < 3; ++i) {
+    auto& g = group(i == 2 ? std::initializer_list<const char*>{} : std::initializer_list<const char*>{"ITRU_SLEEP"});
+    g.AddMember("npc_type", value("NPCTYPE_FRIEND", 2), a);
+    g.AddMember("player_below_guild", value("GIL_SEPERATOR_HUM", 16), a);
+    if(i == 0) g.AddMember("magic", magic, a);
+    if(i == 1) g.AddMember("guild", mage, a);
+    if(i != 2) action(g, "sleep");
+    }
+  for(bool boss : {true, false}) {
+    auto& g = group({"ITRU_INSTANTFIREBALL", "ITRU_DEATHBOLT", "ITRU_DEATHBALL", "ITRU_FIRERAIN",
+                     "ITRU_THUNDERSTORM", "ITRU_LIGHTNINGFLASH", "ITRU_FIRESTORM", "ITRU_SKULL"});
+    g.AddMember("guild", value("GIL_DMT", 11), a);
+    g.AddMember("magic", magic, a);
+    if(boss) {
+      addStr(g, "profile", "high_seeker", a);
+      action(g, "skull");
+      continue;
+      }
+    g.AddMember("keep_drawn", true, a);
+    g.AddMember("start_roll", 10, a);
+    g.AddMember("reset_at", 12, a);
+    g.AddMember("hold", true, a);
+    action(g, "instantfireball").AddMember("before", 10, a).AddMember("through_chapter", 3, a);
+    action(g, "deathbolt").AddMember("before", 10, a).AddMember("through_chapter", 4, a);
+    action(g, "deathball").AddMember("before", 10, a);
+    auto special = [&](const char* spell, int maxRoll) {
+      action(g, spell).AddMember("at", 10, a).AddMember("next", 11, a).AddMember("max_roll", maxRoll, a);
+      };
+    special("firerain", 2);
+    special("thunderstorm", 5);
+    special("lightningflash", 10);
+    special("firestorm", 99);
+    }
+  for(bool byGuild : {false, true}) {
+    auto& g = group({"ITRU_CONCUSSIONBOLT", "ITRU_INSTANTFIREBALL", "ITRU_DEATHBALL", "ITRU_FULLHEAL"});
+    if(byGuild) g.AddMember("guild", mage, a);
+    else        g.AddMember("magic", magic, a);
+    action(g, "fullheal").AddMember("hp_below", 100, a);
+    action(g, "concussionbolt").AddMember("nonlethal", true, a);
+    addStr(action(g, "deathball"), "target_profile", "deathball_target", a);
+    action(g, "deathball").AddMember("flags", value("NPC_FLAG_IMMORTAL", 2), a);
+    action(g, "instantfireball");
+    }
+  const int paladin = value("GIL_PAL", 1);
+  group({}).AddMember("guild", paladin, a).AddMember("tactic", value("FAI_NAILED"), a);
+  auto& holy = group({"ITRU_PALHOLYBOLT"});
+  holy.AddMember("guild", paladin, a);
+  action(holy, "palholybolt").AddMember("evil", true, a).AddMember("min_distance", melee+1, a);
+
+  auto& summoner = group({"ITRU_SUMSKEL", "ITRU_ICECUBE", "ITRU_ICEBOLT"});
+  summoner.AddMember("guild", value("GIL_SKELETON_MAGE", 33), a);
+  summoner.AddMember("reset_at", 6, a).AddMember("reset_to", 1, a);
+  addStr(action(summoner, "icecube").AddMember("at", 0, a), "exclude_state", "ZS_MAGICFREEZE", a);
+  action(summoner, "sumskel").AddMember("at", 1, a);
+  action(summoner, "icebolt");
+  auto& ice = group({"ITRU_ICECUBE"});
+  ice.AddMember("guild", value("GIL_ICEGOLEM", 41), a);
+  addStr(action(ice, "icecube").AddMember("min_distance", melee, a), "exclude_state", "ZS_MAGICFREEZE", a);
+  auto& fire = group({"ITRU_INSTANTFIREBALL"});
+  fire.AddMember("guild", value("GIL_FIREGOLEM", 40), a);
+  action(fire, "instantfireball").AddMember("min_distance", melee+1, a);
+  auto& breath = group({"ITRU_INSTANTFIREBALL"});
+  addIntArray(breath, "species", {value("ID_DRAGON_SWAMP"), value("ID_DRAGON_ROCK"),
+                                  value("ID_DRAGON_FIRE"), value("ID_DRAGON_ICE")}, a);
+  action(breath, "instantfireball").AddMember("min_distance", dragon+1, a);
+  auto& undead = group({"ITRU_DEATHBALL"});
+  addIntArray(undead, "species", {value("ID_DRAGON_UNDEAD")}, a);
+  undead.AddMember("clear_queue", true, a);
+  action(undead, "deathball").AddMember("min_distance", dragon+1, a);
+  auto& shaman = group({"ITRU_INSTANTFIREBALL"});
+  addIntArray(shaman, "species", {value("ID_ORCSHAMAN")}, a);
+  action(shaman, "instantfireball").AddMember("min_distance", melee+1, a);
+  rules.AddMember("combat_spells", std::move(groups), a);
+  addStrArray(rules, "replenish_ammo", {"ITRW_ARROW", "ITRW_BOLT"}, a);
+  addStr(rules, "finishing_weapon", "ITMW_1H_MISC_SWORD", a);
+  }
+
 } // namespace
 
 void exportRules(const ExportContext& ctx) {
@@ -315,6 +414,17 @@ void exportRules(const ExportContext& ctx) {
         scriptInt(ctx.script, "GIL_MEATBUG", 17),
         scriptInt(ctx.script, "GIL_SHEEP", 18),
         }, a);
+      addIntArray(ge, "evil_species", {scriptInt(ctx.script, "ID_TROLL_BLACK", 43)}, a);
+      addIntArray(ge, "undead_species", {scriptInt(ctx.script, "ID_DRAGON_UNDEAD", -1)}, a);
+      addIntArray(ge, "undead_guilds", {scriptInt(ctx.script, "GIL_UNDEADORC", 61)}, a);
+      addIntArray(ge, "sturdy_guilds", {scriptInt(ctx.script, "GIL_TROLL", 45), scriptInt(ctx.script, "GIL_SUMMONED_DEMON", 44), scriptInt(ctx.script, "GIL_DEMON", 43), scriptInt(ctx.script, "GIL_SUMMONED_GOLEM", 42), scriptInt(ctx.script, "GIL_STONEGOLEM", 39)}, a);
+      addIntArray(ge, "troll_guilds", {scriptInt(ctx.script, "GIL_TROLL", 45)}, a);
+      addIntArray(ge, "fire_creature_guilds", {scriptInt(ctx.script, "GIL_GARGOYLE", 52), scriptInt(ctx.script, "GIL_FIREGOLEM", 40)}, a);
+      addIntArray(ge, "fire_creature_species", {scriptInt(ctx.script, "ID_FIREWARAN", 12)}, a);
+      addIntArray(ge, "heat_species", {scriptInt(ctx.script, "ID_DRAGON_FIRE", 38), scriptInt(ctx.script, "ID_FIREWARAN", 12)}, a);
+      addIntArray(ge, "cold_species", {scriptInt(ctx.script, "ID_DRAGON_ICE", 39), scriptInt(ctx.script, "ID_ICEWOLF", -1)}, a);
+      addIntArray(ge, "freeze_resistant_species", {scriptInt(ctx.script, "ID_DRAGON_ICE", 39)}, a);
+      exportCombatSpells(rules, ctx, a);
       rules.AddMember("guild_ecology", std::move(ge), a);
     }
 
@@ -325,6 +435,44 @@ void exportRules(const ExportContext& ctx) {
       addStr(rb, "sanctum_waypoint", "NW_MONASTERY_SANCTUM_01", a);
       addStr(rb, "sanctum_item", "HOLY_HAMMER_MIS", a);
       addStr(rb, "sanctum_freepoint", "FP_HAMMER", a);
+      Json props(rapidjson::kObjectType);
+      addStr(props, "ZS_PLAY_LUTE", "ITMI_LUTE", a);
+      addStr(props, "ZS_RAKE_FP", "ITMI_RAKE", a);
+      addStr(props, "ZS_SMOKE_JOINT", "ITMI_JOINT", a);
+      addStr(props, "ZS_SPIT_FIRE", "ITLSTORCHFIRESPIT", a);
+      addStr(props, "ZS_STAND_DRINKING", "ITFO_BOOZE", a);
+      addStr(props, "ZS_STAND_SWEEPING", "ITMI_BROOM", a);
+      addStr(props, "ZS_SWEEP_FP", "ITMI_BRUSH", a);
+      addStr(props, "ZS_PRACTICE_SWORD", "ITMW_1H_BAU_MACE", a);
+      rb.AddMember("props", std::move(props), a);
+      Json foods(rapidjson::kArrayType);
+      auto food = [&](const char* item, const char* gesture, const char* enter = nullptr) {
+        Json entry(rapidjson::kObjectType);
+        addStr(entry, "item", item, a);
+        addStr(entry, "gesture", gesture, a);
+        if(enter)
+          addStr(entry, "enter_gesture", enter, a);
+        foods.PushBack(std::move(entry), a);
+        };
+      food("ITFO_APPLE", "T_FOOD_RANDOM_1", "T_FOOD_RANDOM_2");
+      food("ITFO_CHEESE", "T_FOODHUGE_RANDOM_1");
+      food("ITFO_BACON", "T_MEAT_RANDOM_1");
+      food("ITFOMUTTON", "T_MEAT_RANDOM_1");
+      rb.AddMember("foods", std::move(foods), a);
+      addStr(rb, "food_end_gesture", "T_POTION_RANDOM_2", a);
+      Json gestures(rapidjson::kArrayType);
+      auto practice = [&](int maxRoll, const char* name) {
+        Json entry(rapidjson::kObjectType);
+        entry.AddMember("max_roll", maxRoll, a);
+        addStr(entry, "gesture", name, a);
+        gestures.PushBack(std::move(entry), a);
+        };
+      practice(25, "T_PRACTICEMAGIC");
+      practice(50, "T_PRACTICEMAGIC2");
+      practice(70, "T_PRACTICEMAGIC3");
+      practice(90, "T_PRACTICEMAGIC4");
+      practice(99, "R_SCRATCHHEAD");
+      rb.AddMember("practice_gestures", std::move(gestures), a);
       rules.AddMember("routine_behavior", std::move(rb), a);
     }
 

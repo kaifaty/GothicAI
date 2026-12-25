@@ -17,6 +17,111 @@ using detail::readVec3;
 using detail::strOf;
 using detail::syncSpellDamageTypeFromMask;
 
+bool readCombatSpells(const rapidjson::Value& rules, RulesDef& def, std::string& error) {
+  auto read = [&](const rapidjson::Value& obj, const char* key, auto& dst) {
+    auto it = obj.FindMember(key);
+    if(it == obj.MemberEnd())
+      return true;
+    const auto& v = it->value;
+    using T = std::decay_t<decltype(dst)>;
+    if constexpr(std::is_same_v<T, std::string>) {
+      if(v.IsString() && v.GetStringLength()) {
+        dst = v.GetString();
+        return true;
+        }
+      } else if constexpr(std::is_same_v<T, bool>) {
+      if(v.IsBool()) {
+        dst = v.GetBool();
+        return true;
+        }
+      } else if constexpr(std::is_same_v<T, std::optional<int32_t>>) {
+      if(v.IsInt()) {
+        dst = v.GetInt();
+        return true;
+        }
+      } else if(v.IsArray()) {
+      dst.clear();
+      for(const auto& item : v.GetArray()) {
+        if constexpr(std::is_same_v<T, std::vector<int32_t>>) {
+          if(!item.IsInt())
+            break;
+          dst.push_back(item.GetInt());
+          } else {
+          if(!item.IsString() || !item.GetStringLength())
+            break;
+          dst.emplace_back(item.GetString());
+          }
+        }
+      if(dst.size() == v.Size())
+        return true;
+      }
+    error = std::string("Invalid combat rule field ") + key;
+    return false;
+    };
+  if(!read(rules, "replenish_ammo", def.replenishAmmo) || !read(rules, "finishing_weapon", def.finishingWeapon))
+    return false;
+  auto list = rules.FindMember("combat_spells");
+  if(list == rules.MemberEnd())
+    return true;
+  if(!list->value.IsArray()) {
+    error = "combat_spells must be an array";
+    return false;
+    }
+  def.combatSpells.clear();
+  for(const auto& entry : list->value.GetArray()) {
+    if(!entry.IsObject() || !entry.HasMember("actions") || !entry["actions"].IsArray()) {
+      error = "Each combat_spells group requires an actions array";
+      return false;
+      }
+    auto& g = def.combatSpells.emplace_back();
+    if(!(read(entry, "guild", g.guild) &&
+         read(entry, "magic", g.magic) &&
+         read(entry, "npc_type", g.npcType) &&
+         read(entry, "player_below_guild", g.playerBelowGuild) &&
+         read(entry, "tactic", g.tactic) &&
+         read(entry, "profile", g.profile) &&
+         read(entry, "species", g.species) &&
+         read(entry, "grants", g.grants) &&
+         read(entry, "keep_drawn", g.keepDrawn) &&
+         read(entry, "start_roll", g.startRoll) &&
+         read(entry, "reset_at", g.resetAt) &&
+         read(entry, "reset_to", g.resetTo) &&
+         read(entry, "hold", g.hold) &&
+         read(entry, "clear_queue", g.clearQueue)))
+      return false;
+    if(g.startRoll.value_or(1) <= 0 || g.resetTo.value_or(0) < 0 || (g.resetTo && !g.resetAt)) {
+      error = "Invalid combat_spells cycle";
+      return false;
+      }
+    for(const auto& row : entry["actions"].GetArray()) {
+      if(!row.IsObject() || !row.HasMember("spell")) {
+        error = "Each combat_spells action requires a spell ID";
+        return false;
+        }
+      auto& a = g.actions.emplace_back();
+      if(!(read(row, "spell", a.spell) &&
+           read(row, "before", a.before) &&
+           read(row, "at", a.at) &&
+           read(row, "next", a.next) &&
+           read(row, "through_chapter", a.throughChapter) &&
+           read(row, "max_roll", a.maxRoll) &&
+           read(row, "hp_below", a.hpBelow) &&
+           read(row, "flags", a.flags) &&
+           read(row, "min_distance", a.minDistance) &&
+           read(row, "target_profile", a.targetProfile) &&
+           read(row, "exclude_state", a.excludeState) &&
+           read(row, "nonlethal", a.nonlethal) &&
+           read(row, "evil", a.evil)))
+        return false;
+      if(a.maxRoll && (*a.maxRoll < 0 || *a.maxRoll >= 100)) {
+        error = "combat_spells max_roll must be in [0,99]";
+        return false;
+        }
+      }
+    }
+  return true;
+  }
+
 uint32_t readJsonTagMask(const rapidjson::Value& obj, const char* key) {
   auto it = obj.FindMember(key);
   if(it == obj.MemberEnd())
@@ -692,6 +797,7 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
       def.skeleton  = strOf(nVal, "skeleton");
       def.faction   = strOf(nVal, "faction");
       def.aiPersona = strOf(nVal, "ai_persona");
+      def.combatProfile = strOf(nVal, "combat_profile");
       if(auto it = nVal.FindMember("is_monster"); it != nVal.MemberEnd() && it->value.IsBool())
         def.isMonster = it->value.GetBool();
       if(auto it = nVal.FindMember("is_boss"); it != nVal.MemberEnd() && it->value.IsBool())
@@ -1526,6 +1632,8 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
       readSlot("magic_user",         def.aivarSlots.magicUser);
       readSlot("tough_guy",          def.aivarSlots.toughGuy);
       }
+    if(!readCombatSpells(rVal, def, error))
+      return false;
     if(auto it = rVal.FindMember("guild_ecology"); it != rVal.MemberEnd() && it->value.IsObject()) {
       const auto& ge = it->value;
       def.guildEcology.hasConfig = true;
@@ -1541,6 +1649,16 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
         };
       readIntVec("fire_immune_guilds", def.guildEcology.fireImmuneGuilds);
       readIntVec("ice_immune_guilds",  def.guildEcology.iceImmuneGuilds);
+      readIntVec("evil_species", def.guildEcology.evilSpecies);
+      readIntVec("undead_species", def.guildEcology.undeadSpecies);
+      readIntVec("undead_guilds", def.guildEcology.undeadGuilds);
+      readIntVec("sturdy_guilds", def.guildEcology.sturdyGuilds);
+      readIntVec("troll_guilds", def.guildEcology.trollGuilds);
+      readIntVec("fire_creature_guilds", def.guildEcology.fireCreatureGuilds);
+      readIntVec("fire_creature_species", def.guildEcology.fireCreatureSpecies);
+      readIntVec("heat_species", def.guildEcology.heatSpecies);
+      readIntVec("cold_species", def.guildEcology.coldSpecies);
+      readIntVec("freeze_resistant_species", def.guildEcology.freezeResistantSpecies);
       readIntVec("evil_guilds",        def.guildEcology.evilGuilds);
       readIntVec("guard_alarm_guilds", def.guildEcology.guardAlarmGuilds);
       readIntVec("predator_guilds",    def.guildEcology.predatorGuilds);
@@ -1549,6 +1667,55 @@ bool ContentRegistry::loadV2DataDoc(const std::string& modId, const void* docPtr
       }
     if(auto it = rVal.FindMember("routine_behavior"); it != rVal.MemberEnd() && it->value.IsObject()) {
       const auto& rb = it->value;
+      auto& behavior = def.routineBehavior;
+      if(auto props = rb.FindMember("props"); props != rb.MemberEnd()) {
+        if(!props->value.IsObject()) {
+          error = "routine_behavior.props must map states to items";
+          return false;
+          }
+        for(const auto& prop : props->value.GetObject()) {
+          if(!prop.name.GetStringLength() || !prop.value.IsString() || !prop.value.GetStringLength()) {
+            error = "routine_behavior.props requires non-empty states and items";
+            return false;
+            }
+          behavior.props.emplace(prop.name.GetString(), prop.value.GetString());
+          }
+        }
+      if(auto foods = rb.FindMember("foods"); foods != rb.MemberEnd()) {
+        if(!foods->value.IsArray()) {
+          error = "routine_behavior.foods must be an array";
+          return false;
+          }
+        for(const auto& food : foods->value.GetArray()) {
+          if(!food.IsObject() || strOf(food, "item").empty() || strOf(food, "gesture").empty() ||
+             (food.HasMember("enter_gesture") && !food["enter_gesture"].IsString())) {
+            error = "routine_behavior.foods requires item and gesture strings";
+            return false;
+            }
+          behavior.foods.push_back({strOf(food, "item"), strOf(food, "gesture"), strOf(food, "enter_gesture")});
+          }
+        }
+      if(rb.HasMember("food_end_gesture") && !rb["food_end_gesture"].IsString()) {
+        error = "routine_behavior.food_end_gesture must be a string";
+        return false;
+        }
+      behavior.foodEndGesture = strOf(rb, "food_end_gesture");
+      if(auto gestures = rb.FindMember("practice_gestures"); gestures != rb.MemberEnd()) {
+        if(!gestures->value.IsArray()) {
+          error = "routine_behavior.practice_gestures must be an array";
+          return false;
+          }
+        int32_t last = -1;
+        for(const auto& g : gestures->value.GetArray()) {
+          if(!g.IsObject() || strOf(g, "gesture").empty() || !g.HasMember("max_roll") ||
+             !g["max_roll"].IsInt() || g["max_roll"].GetInt() <= last || g["max_roll"].GetInt() > 99) {
+            error = "routine_behavior.practice_gestures requires a gesture and increasing max_roll in [0,99]";
+            return false;
+            }
+          last = g["max_roll"].GetInt();
+          behavior.practiceGestures.emplace_back(last, strOf(g, "gesture"));
+          }
+        }
       if(auto x = rb.FindMember("bed_scheme");       x != rb.MemberEnd() && x->value.IsString()) def.routineBehavior.bedScheme.assign(x->value.GetString(), x->value.GetStringLength());
       if(auto x = rb.FindMember("flee_overlay");     x != rb.MemberEnd() && x->value.IsString()) def.routineBehavior.fleeOverlay.assign(x->value.GetString(), x->value.GetStringLength());
       if(auto x = rb.FindMember("sanctum_waypoint"); x != rb.MemberEnd() && x->value.IsString()) def.routineBehavior.sanctumWaypoint.assign(x->value.GetString(), x->value.GetStringLength());

@@ -1171,7 +1171,40 @@ void runBenchmarks() {
 
 } // namespace
 
+static void testPrediction() {
+  ChunkTable empty;
+  ChunkResidency r(empty);
+  using Vec=Tempest::Vec3;
+  const auto now=ChunkResidency::Clock::now();
+  auto sample=[&](float x,int ms) {
+    const Vec eye(x,0,0);
+    r.update(eye,eye,0,now+std::chrono::milliseconds(ms));
+    };
+  sample(5800,0);
+  r.update(Vec(6100,0,0),Vec(5800,0,0),0,now+std::chrono::milliseconds(100));
+  CHECK(r.predicts({3,0},false));
+  CHECK(!r.predicts({-3,0},false));
+  CHECK(r.cameraDesired({3,0},ChunkResidency::State::Outside)==ChunkResidency::State::Outside);
+  r.update(Vec(6090,0,0),Vec(5800,0,0),0,now+std::chrono::milliseconds(110));
+  CHECK(!r.predicts({3,0},false));
+  r.update(Vec(6090,0,0),Vec(5800,0,0),0,now+std::chrono::milliseconds(120));
+  CHECK(!r.predicts({3,0},false));
+  r.update(Vec(64000,0,0),Vec(6090,0,0),3*ChunkId::Size,now+std::chrono::milliseconds(130));
+  CHECK(r.predicts({13,0},true));
+  CHECK(!r.predicts({13,0},false));
+  CHECK(!r.predicts({14,0},true));
+  sample(-64000,150);
+  CHECK(!r.predicts({-13,0},false));
+  r.update(Vec(),Vec(-63900,0,0),0,now+std::chrono::milliseconds(250));
+  r.update(Vec(),Vec(-58000,0,0),0,now+std::chrono::milliseconds(350));
+  CHECK(!r.predicts({-7,0},false)); // camera jump resets history
+  r.update(Vec(),Vec(-57900,0,0),0,now+std::chrono::milliseconds(450));
+  CHECK(r.predicts({-7,0},false));
+  CHECK(!r.predicts({-6,0},false));
+  }
+
 int main() {
+  testPrediction();
   testEmptyDuplicatesAndEdgeTables();
   testExhaustiveParityAndAdversarialFrames();
   testReentrantListenersAndExceptions();

@@ -26,6 +26,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "social.h"
+
 namespace Society {
 
 // Integer game seconds since day 0, 00:00. Routine bounds in the export are minutes of the day.
@@ -164,6 +166,7 @@ struct Config {
   size_t      cards  = 0;                    // cards in that file
   struct TraitRule { uint16_t scale = 0; uint16_t need = 0; double perPoint = 0; };
   std::vector<TraitRule> traits;
+  SocialConfig social;                       // optional `"social"` section (S6-a)
   };
 
 // The world that does not change during a run: everything of the export (v1, v2 or v3), read once. Capacities are fixed.
@@ -397,7 +400,7 @@ enum class EventKind : uint8_t {
   Teleported        = 5, // a = from (NoPoint at the start), b = to, reason
   NeedThreshold     = 6, // a = need, b = threshold (1 low, 2 critical), c = the state being done, reason = direction
   // Decisions (journal v4), each with the option's kind (NoKind for the routine), point and object (NoObject):
-  DecisionRequested = 7, // a = options in the menu, b = of them allowed, c = 0; reason = the causes (Cause bits)
+  DecisionRequested = 7, // a = options in the menu, b = of them allowed, c = social action mask (journal.h); reason = the causes (Cause bits)
   ActionChosen      = 8, // a = kind, b = point, c = object; reason = who chose (Chooser)
   ActionFailed      = 9, // a = kind, b = point, c = object; reason = FailReason
   ActivityFinished  = 10,// a = kind, b = point, c = object; reason = FinishReason
@@ -406,6 +409,19 @@ enum class EventKind : uint8_t {
   // chosen activities.
   PlaceHeld         = 11,
   PlaceReleased     = 12,
+  // S6-a social simulation events (journal v7, emitted only when social.enabled == true):
+  SocialProposed    = 13, // a = SocialAction, b = targetNpc, c = point
+  SocialResponded   = 14, // reason = 1 accept / 0 decline, a = SocialAction, b = fromNpc, c = pairId
+  SocialPaired      = 15, // reason = 0 start / 1 finish / 2 join, a = SocialAction, b = partnerNpc, c = point
+  GossipPassed      = 16, // reason = BeliefKind, a = toNpc, b = subject, c = strength
+  TradeDone         = 17, // reason = SocialAction (BuyMeal/BuyFood/SellGoods), a = merchantNpc, b = gold, c = food/goods
+  HelpGiven         = 18, // reason = SocialAction (ShareFood/GiveCoin), a = toNpc, b = amount, c = 0
+  TaskChanged       = 19, // reason = TaskStatus, a = taskId, b = TaskKind, c = targetNpc
+  ConflictHappened  = 20, // reason = SocialAction (Argue/Accuse/Amends), a = targetNpc, b = amount, c = 0
+  ShiftHandoff      = 21, // reason = beliefsTransferred, a = partnerNpc, b = dutyGroup, c = wagePaid
+  StealHappened     = 22, // reason = 1 caught / 0 unseen, a = victimNpc, b = goldStolen, c = foodStolen
+  PatchApplied      = 23, // reason = PatchKind, a = otherNpc, b = createdId/amount, c = 0
+  PatchRejected     = 24, // reason = PatchRejectReason, a = PatchKind, b = 0, c = 0
   };
 
 enum class ActivityReason : uint8_t {
@@ -482,22 +498,28 @@ struct Event {
 // limit, nearest first: the nearest allowed of every kind, the other allowed ones, then closed ones (mask 0).
 constexpr size_t MenuSize = 32;
 
-enum class OptionType : uint8_t { Routine = 0, Object = 1, Point = 2 };
+enum class OptionType : uint8_t { Routine = 0, Object = 1, Point = 2, Social = 3 };
 enum class Access : uint8_t { Public = 0, Own = 1, Guild = 2, Other = 3 };
 
 struct Option {
-  OptionType type   = OptionType::Routine;
-  Access     access = Access::Public;
-  uint16_t   kind   = NoKind;   // config.objectKinds; NoKind for the routine
-  uint16_t   state  = NoState;  // what it does there (the routine's: its entry's state)
-  uint32_t   point  = NoPoint;  // where it is done (the routine's: its entry's point)
-  uint32_t   object = NoObject;
-  uint32_t   use    = 0;        // holders now, reservations included, without the deciding NPC
-  Time       travel = 0;        // game seconds until it stands there (a walk under way included)
+  OptionType   type         = OptionType::Routine;
+  Access       access       = Access::Public;
+  uint16_t     kind         = NoKind;   // config.objectKinds; NoKind for the routine or Social
+  uint16_t     state        = NoState;  // what it does there (the routine's: its entry's state)
+  uint32_t     point        = NoPoint;  // where it is done (the routine's: its entry's point)
+  uint32_t     object       = NoObject;
+  uint32_t     use          = 0;        // holders now, reservations included, without the deciding NPC
+  Time         travel       = 0;        // game seconds until it stands there (a walk under way included)
   // Game seconds of the walk from the place back to the routine's point, as the routine's own walk is counted (0 for
   // the routine, for a point within NearPointCm, without a point or across components); FarBack beyond the reach of
   // the menu's waynet search from that point, which is longer than the travel limit and the teacher's window.
-  Time       back   = 0;
+  Time         back         = 0;
+  // S6-a social option payload (used only when type == OptionType::Social):
+  SocialAction socialAction = SocialAction::None;
+  uint32_t     targetNpc    = NoNpc;    // target resident or merchant
+  uint8_t      payloadSlot  = 0;        // belief slot or task index
+  int16_t      goldDelta    = 0;        // expected gold change for deciding NPC
+  int8_t       foodDelta    = 0;        // expected foodStock change for deciding NPC
   };
 
 constexpr Time FarBack = std::numeric_limits<Time>::max();
@@ -539,6 +561,7 @@ struct SimConfig {
   // Record only TravelStarted, Arrived and Teleported in State::events (used by ResidentDistrict to avoid
   // allocating/buffering unused journal entries while keeping spatial tracking exact).
   bool     movementEventsOnly = false;
+  uint32_t residentOffset = 0; // district-wide ID of native slot zero
   };
 
 // A small generator of its own per world (xoshiro256**): part of the state and of every snapshot. The routine and
@@ -558,7 +581,7 @@ struct Pending {
   // starts (StartDelay after stateEnd); Arrival, Settle: body events; Need: a level may cross a threshold;
   // Activity: a chosen activity's end or the end of its least time with a decision deferred; Recheck: a decider's
   // check whether a need in want is still not filled by what it does (decisions.recheck after its last decision).
-  enum Kind : uint8_t { RoutineChange = 0, Arrival = 1, Begin = 2, Settle = 3, Need = 4, Activity = 5, Recheck = 6 };
+  enum Kind : uint8_t { RoutineChange = 0, Arrival = 1, Begin = 2, Settle = 3, Need = 4, Activity = 5, Recheck = 6, Social = 7 };
   static constexpr uint32_t MaxNpc = (1u<<29)-1u;
   SimTime  time    = 0;
   Seq      seq     = 0;
@@ -591,6 +614,8 @@ enum NpcFlag : uint8_t {
   PendingStart = 4,  // a routine entry's state waits for the decision asked at its start
   NeedMoving   = 8,  // moving flag of the currently open needs segment
   NeedInactive = 16, // before the first needs segment opens (rate is 0)
+  Dead         = 32, // marked dead via syncActor(dead=true)
+  Absent       = 64, // native resident exported to another region via exportTraveler()
   };
 
 // What a decider does: its routine, a chosen activity (walking to it or at it), or a chosen activity just over,
@@ -628,6 +653,17 @@ struct Traveler {
   uint64_t             noiseSeed  = 0;
   std::array<float,8>  baseDecay  = {};
   std::array<double,8> needLevel  = {1,1,1,1,1,1,1,1};
+  // S6-a Traveler v2 social payload (carries resources, mood/safety, active task & up to 4 freshest beliefs):
+  bool                                   hasSocial   = false;
+  int32_t                                gold        = 0;
+  uint8_t                                foodStock   = 0;
+  uint8_t                                goodsStock  = 0;
+  int16_t                                mood        = 0;
+  uint16_t                               safety      = 10000;
+  uint8_t                                beliefCount   = 0;
+  std::array<BeliefSlot,TravelerBeliefs> beliefs       = {};
+  uint64_t                               taskWorldHash = 0; // source world exportHash for activeTask destination validation
+  Task                                   activeTask    = {};
   };
 
 // The changing state: arrays by field (SoA), indices only, no pointers; capacities fixed by makeSim.
@@ -682,6 +718,8 @@ struct State {
   std::vector<Guest>                    guests;      // slots [world->npcs.size(), place.size())
   std::vector<uint32_t>                 freeGuests;  // recycled guest slot indices (>= world->npcs.size())
   std::unordered_map<uint32_t,uint32_t> travelGoals; // native slot -> override goal waypoint (e.g. border gate)
+  // S6-a social simulation state (empty / 0 bytes when config.social.enabled == false):
+  SocialState                           social;
   };
 
 inline size_t  needZoneStride(size_t needs) { return (needs+3)/4; }
@@ -1062,6 +1100,8 @@ inline bool     npcPerson(const Sim& sim, uint32_t npc) {
 
 // Inter-region travel: direct to a border gate, export from a region, import as a guest, or return to home slot.
 void     setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint);
+std::string serializeTravelerSocial(const Traveler& traveler);
+void deserializeTravelerSocial(Traveler& traveler, std::string_view bytes);
 Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId);
 uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint, uint32_t goalPoint);
 void     returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_t entryPoint);
@@ -1089,5 +1129,6 @@ inline bool decides(const Sim& sim, uint32_t npc) {
   const uint8_t f = sim.s.guests[npc-sim.world->npcs.size()].flags;
   return (f & (Guest::Active | Guest::Decider))==(Guest::Active | Guest::Decider);
   }
+inline bool socialEnabled(const Sim& sim) noexcept { return !sim.s.social.empty(); }
 
 }
