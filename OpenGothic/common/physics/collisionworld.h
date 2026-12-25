@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <span>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -318,6 +319,11 @@ class CollisionWorld final {
     void updateAabbs() const {}
     void touchAabbs() const {}
 
+    // Sorted fractions of every face the segment crosses, and nothing else about
+    // them. Stops once out is full: a full buffer means "that many or more".
+    size_t rayCastFractions(const Tempest::Vec3& from, const Tempest::Vec3& to, uint32_t mask, bool backfaces,
+                            std::span<float> out, PhysicsDemand::Site site=PhysicsDemand::Site::current()) const;
+
     struct FloorHitCache {
       Tempest::Vec3 from = {};
       float         maxDy = 0.f;
@@ -429,7 +435,10 @@ class CollisionWorld final {
     uint64_t geometryEpoch() const;
     void     bumpGeometryEpoch();
     uint64_t landscapeStaticEpoch() const;
+    // Water and small things, which landscapeStaticEpoch leaves out.
+    uint64_t occluderEpoch() const;
     bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
+    bool     overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     void     setReadOnlyQueries(bool enabled, bool parallel = true);
 
     struct StaticTriangle {

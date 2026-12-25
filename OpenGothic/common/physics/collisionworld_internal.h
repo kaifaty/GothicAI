@@ -481,6 +481,13 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   static bool isLandscapeCategory(int category) {
     return category>=0 && category<32 && ((1u<<category) & landscapeCategoryMask)!=0;
     }
+  // What stops sound but is not landscape to a walker: water and small things.
+  // landscapeStaticEpoch does not count them. Together the two epochs and the
+  // moved boxes cover every change a sound ray can meet.
+  uint64_t occluderEpoch = 1;
+  static bool isOccluderOnly(int category) {
+    return category==DynamicWorld::C_Water || category==DynamicWorld::C_SmallVobQuery;
+    }
   static bool isCharacterCategory(int category) {
     return category>=0 && category<32 && ((1u<<category) & characterCategoryMask)!=0;
     }

@@ -646,7 +646,7 @@ void WorldSound::tickSlot(Effect& slot) {
     float occ  = 1;
 
     if((pos-head).quadLength()<slot.maxDist*slot.maxDist)
-      occ = dyn->soundOclusion(head, pos);
+      occ = dyn->soundOclusion(head, pos, slot.occlusion);
     slot.setOcclusion(std::max(0.f,1.f-occ));
     }
   }
@@ -654,7 +654,7 @@ void WorldSound::tickSlot(Effect& slot) {
 void WorldSound::initSlot(WorldSound::Effect& slot) {
   auto  dyn = owner.physic();
   auto  pos = slot.pos;
-  float occ = dyn->soundOclusion(plPos, pos);
+  float occ = dyn->soundOclusion(plPos, pos, slot.occlusion);
   slot.setOcclusion(std::max(0.f,1.f-occ));
   }
 

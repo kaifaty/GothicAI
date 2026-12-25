@@ -17,6 +17,7 @@
 #include "asset/worldtypes.h"
 #include "game/rpgvocabulary.h"
 #include "graphics/mesh/lipsync.h"
+#include "physics/dynamicworld.h"
 
 class gtime;
 class GameSession;
@@ -78,6 +79,7 @@ class WorldSound final {
       bool                 loop    = false;
       bool                 active  = true;
       bool                 ambient = false;
+      DynamicWorld::OcclusionCache occlusion;
       // Headless and benchmark effects share gameplay timing. Rendered benchmarks also play eff.
       World*               simulationWorld = nullptr;
       uint64_t             simulationDuration = 0;

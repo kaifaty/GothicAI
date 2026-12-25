@@ -362,6 +362,8 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
         owner->impl->bumpCharacterStaticEpoch();
       }
     }
+  if(Impl::isOccluderOnly(categoryId))
+    ++owner->impl->occluderEpoch;
   owner->bumpGeometryEpoch();
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
@@ -430,6 +432,8 @@ void CollisionWorld::CollisionBody::setPosition(const Tempest::Vec3& position) {
     return;
     }
   owner->impl->system.GetBodyInterface().SetPosition(id,toMeters(position),JPH::EActivation::DontActivate);
+  if(Impl::isOccluderOnly(categoryId) || Impl::isLandscapeCategory(categoryId))
+    ++owner->impl->occluderEpoch;
   owner->bumpGeometryEpoch();
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
@@ -455,6 +459,8 @@ void CollisionWorld::CollisionBody::setScale(const Tempest::Vec3& value) {
   if(buoyancyBaseShape!=nullptr) buoyancyShape=::scaledShape(buoyancyBaseShape.GetPtr(),scale);
   owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
   owner->impl->broadphaseNeedsMaintenance = true;
+  if(Impl::isOccluderOnly(categoryId) || Impl::isLandscapeCategory(categoryId))
+    ++owner->impl->occluderEpoch;
   owner->bumpGeometryEpoch();
   }
 
@@ -464,6 +470,8 @@ void CollisionWorld::CollisionBody::setShape(JPH::ShapeRefC shape) {
   scaledShape = std::move(result);
   owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
   owner->impl->broadphaseNeedsMaintenance = true;
+  if(Impl::isOccluderOnly(categoryId))
+    ++owner->impl->occluderEpoch;
   if(Impl::isLandscapeCategory(categoryId))
     owner->impl->bumpLandscapeStaticEpoch();
   if(Impl::isCharacterCategory(categoryId))
@@ -794,6 +802,8 @@ void CollisionWorld::registerBody(CollisionBody& body) {
   impl->broadphaseNeedsMaintenance = true;
   body.bodiesSlot = bodies.size();
   bodies.push_back(&body);
+  if(Impl::isOccluderOnly(body.categoryId))
+    ++impl->occluderEpoch;
   if(Impl::isLandscapeCategory(body.categoryId))
     impl->bumpLandscapeStaticEpoch();
   if(Impl::isCharacterCategory(body.categoryId))
@@ -1090,6 +1100,8 @@ void CollisionWorld::unregisterBody(CollisionBody& body) {
     }
   else if(DynamicWorld::isFragment(body.categoryId))
     swapPop(rigidFragments,&CollisionBody::subRigidSlot,body);
+  if(Impl::isOccluderOnly(body.categoryId))
+    ++impl->occluderEpoch;
   if(Impl::isLandscapeCategory(body.categoryId))
     impl->bumpLandscapeStaticEpoch();
   if(Impl::isCharacterCategory(body.categoryId))
@@ -1418,6 +1430,48 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
       }
     }
   return result;
+  }
+
+size_t CollisionWorld::rayCastFractions(const Tempest::Vec3& from, const Tempest::Vec3& to, uint32_t mask, bool backfaces,
+                                        std::span<float> out, PhysicsDemand::Site site) const {
+  if(out.empty())
+    return 0;
+  if(terrain && !terrain->window()) {
+    // Detached land and water are separate queries.
+    std::vector<QueryResult> hits;
+    rayCast(from,to,mask,backfaces,&hits,nullptr,nullptr,site);
+    const size_t count = std::min(hits.size(),out.size());
+    for(size_t i=0; i<count; ++i)
+      out[i] = hits[i].fraction;
+    return count;
+    }
+  PhysicsDemand::Query query(demand,"ray",from,to,0,site);
+  if(terrain)
+    terrain->requireReady(from,to,0,site);
+  if(!impl->parallelReadOnlyQueries)
+    impl->rayCount.fetch_add(1,std::memory_order_relaxed);
+  const auto origin = toMeters(from);
+  const auto direction = toMeters(to)-origin;
+  if(direction.IsNearZero())
+    return 0;
+  struct Collector final : JPH::CastRayCollector {
+    explicit Collector(std::span<float> out):out(out) {}
+    std::span<float> out;
+    size_t           count = 0;
+    void AddHit(const JPH::RayCastResult& hit) override {
+      if(count<out.size())
+        out[count++] = hit.mFraction;
+      if(count==out.size())
+        ForceEarlyOut();
+      }
+    } collector(out);
+  JPH::RayCastSettings settings;
+  settings.mTriangleEdgeTolerance = 1.0e-4f;
+  settings.SetBackFaceMode(backfaces ? JPH::EBackFaceMode::CollideWithBackFaces : JPH::EBackFaceMode::IgnoreBackFaces);
+  const auto& narrow = impl->readOnlyQueries ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
+  narrow.CastRay(JPH::RRayCast(origin,direction),settings,collector,QueryBroadPhaseFilter(mask),QueryLayerFilter(mask));
+  std::sort(out.begin(),out.begin()+std::ptrdiff_t(collector.count));
+  return collector.count;
   }
 
 bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache) const {
@@ -2665,11 +2719,32 @@ uint64_t CollisionWorld::simulationStep() const { return impl->simulationStep; }
 uint64_t CollisionWorld::geometryEpoch() const { return impl->geometryEpoch; }
 void CollisionWorld::bumpGeometryEpoch() { ++impl->geometryEpoch; }
 uint64_t CollisionWorld::landscapeStaticEpoch() const { return impl->landscapeStaticEpoch; }
+uint64_t CollisionWorld::occluderEpoch() const { return impl->occluderEpoch; }
 bool CollisionWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float z) const {
   for(const auto& box : impl->movedLandscapeBoxes)
     if(x>=box.minX && x<=box.maxX && z>=box.minZ && z<=box.maxZ &&
        yTop>=box.minY && yBot<=box.maxY)
       return true;
+  return false;
+  }
+bool CollisionWorld::overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to) const {
+  const float origin[3] = {from.x,from.y,from.z}, delta[3] = {to.x-from.x,to.y-from.y,to.z-from.z};
+  for(const auto& box : impl->movedLandscapeBoxes) {
+    const float lo[3] = {box.minX,box.minY,box.minZ}, hi[3] = {box.maxX,box.maxY,box.maxZ};
+    float enter = 0.f, leave = 1.f;
+    for(int i=0; i<3 && enter<=leave; ++i) {
+      if(delta[i]==0.f) {
+        if(origin[i]<lo[i] || origin[i]>hi[i])
+          leave = -1.f;
+        continue;
+        }
+      const float a = (lo[i]-origin[i])/delta[i], b = (hi[i]-origin[i])/delta[i];
+      enter = std::max(enter,std::min(a,b));
+      leave = std::min(leave,std::max(a,b));
+      }
+    if(enter<=leave)
+      return true;
+    }
   return false;
   }
 void CollisionWorld::finishCloth() {

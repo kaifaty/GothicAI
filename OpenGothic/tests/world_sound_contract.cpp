@@ -7,6 +7,8 @@
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"
+#include "physics/collisionworld.h"
+#include "physics/dynamicworld.h"
 #include "resources.h"
 #include "settings.h"
 #include "sound/soundfx.h"
@@ -21,6 +23,8 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 #include <Tempest/Pixmap>
+
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1976,6 +1980,173 @@ void testLargeDuplicateNameBatchReactivation(Gothic& gothic) {
               kDupCount, preActiveCount, batchTickMs);
   }
 
+// A corridor of parallel walls across X, one every metre from x=0.
+asset::WorldMesh wallRow(int walls) {
+  asset::WorldMesh mesh;
+  mesh.materials.resize(1);
+  mesh.materials[0].group = asset::MaterialGroup::STONE;
+  for(int i = 0; i < walls; ++i) {
+    const float    x = float(i) * 100.f;
+    const uint32_t v = uint32_t(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), {{x, -500, -500}, {x, -500, 500}, {x, 500, 500}, {x, 500, -500}});
+    mesh.polygons.vertex_indices.insert(mesh.polygons.vertex_indices.end(), {v, v + 2, v + 1, v, v + 3, v + 2});
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), {0, 0});
+    }
+  return mesh;
+  }
+
+// The formula before the fraction query: every hit with its normal and material.
+float fullQueryOcclusion(const CollisionWorld& world, const Tempest::Vec3& from, const Tempest::Vec3& to) {
+  constexpr uint32_t mask = (1u << DynamicWorld::C_Landscape) | (1u << DynamicWorld::C_Object) |
+                            (1u << DynamicWorld::C_MovableQuery) | (1u << DynamicWorld::C_SmallVobQuery) |
+                            (1u << DynamicWorld::C_Water);
+  std::vector<CollisionWorld::QueryResult> hits;
+  world.rayCast(from, to, mask, true, &hits);
+  if(hits.size() < 2)
+    return 0;
+  if(hits.size() >= 16)
+    return 1;
+  std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.fraction < b.fraction; });
+  const float tlen = CollisionWorld::toMeters((from - to).length());
+  float       tr   = 1.f;
+  for(size_t i = 1; i < hits.size(); i += 2)
+    tr *= std::exp(-(hits[i].fraction - hits[i - 1].fraction) * tlen / 3.5f);
+  return std::clamp(1.f - tr, 0.f, 1.f);
+  }
+
+void testSoundOcclusion() {
+  using Tempest::Vec3;
+  DynamicWorld scene(nullptr, wallRow(20));
+  auto&        world  = scene.collision();
+  const auto   raysOf = [&](const auto& ask) {
+    world.tick(17);
+    ask();
+    world.tick(17);
+    return world.rayCount();
+    };
+  const auto at = [](const Vec3& p) {
+    auto m = Tempest::Matrix4x4::mkIdentity();
+    m.translate(p);
+    return m;
+    };
+  const JPH::ShapeRefC box = new JPH::BoxShape({.2f, .2f, .2f});
+
+  // 1. Same numbers as the full query, from no wall to more than the limit, both ways and slanted.
+  size_t open = 0, muffled = 0, silent = 0;
+  for(int walls = 0; walls <= 20; ++walls)
+    for(float slant : {0.f, 37.f, 400.f}) {
+      const Vec3  a{-50.f, 10.f, 20.f}, b{-50.f + float(walls) * 100.f, 10.f + slant, 20.f - slant};
+      const float value = scene.soundOclusion(a, b);
+      CHECK(value == fullQueryOcclusion(world, a, b));
+      CHECK(scene.soundOclusion(b, a) == fullQueryOcclusion(world, b, a));
+      CHECK(walls >= 2 || value == 0.f);
+      CHECK(walls < 16 || value == 1.f);
+      (value == 0.f ? open : value == 1.f ? silent : muffled)++;
+      }
+  CHECK(open > 0 && muffled > 0 && silent > 0);
+  CHECK(scene.soundOclusion({-50, 0, 0}, {-50, 0, 0}) == 0.f);
+
+  // 2. No allocation, cached or not.
+  const Vec3                   ear{-50.f, 10.f, 20.f}, source{350.f, 10.f, 20.f};
+  DynamicWorld::OcclusionCache cache;
+  uint64_t                     allocs = 0, bytes = 0;
+  {
+    ScopedAllocCounter guard(allocs, bytes);
+    scene.soundOclusion(ear, source);
+    scene.soundOclusion(ear, source, cache);
+    scene.soundOclusion(ear, source, cache);
+  }
+  CHECK(allocs == 0);
+
+  // 3. One ray while both ends rest. Slow drift is measured from the last ray, not from the last question.
+  const auto ask = [&](const Vec3& a, const Vec3& b) {
+    float      value = -1.f;
+    const auto rays  = raysOf([&] { value = scene.soundOclusion(a, b, cache); });
+    CHECK(std::abs(value - fullQueryOcclusion(world, a, b)) < .01f);
+    CHECK(rays == 0 || value == fullQueryOcclusion(world, a, b));
+    return rays;
+    };
+  cache = {};
+  CHECK(ask(ear, source) == 1);
+  CHECK(ask(ear, source) == 0);
+  CHECK(ask(ear + Vec3(.6f, 0, 0), source) == 0);
+  CHECK(ask(ear + Vec3(1.2f, 0, 0), source) == 1);
+  CHECK(ask(ear + Vec3(1.2f, 0, 0), source + Vec3(0, .6f, 0)) == 0);
+  CHECK(ask(ear + Vec3(1.2f, 0, 0), source + Vec3(0, 1.2f, 0)) == 1);
+  CHECK(ask(ear, source) == 1);
+
+  // 4. Anything that stops sound and appears, moves, turns or goes away is noticed.
+  const Vec3 between{150.f, 10.f, 20.f}, aside{150.f, 10.f, 320.f};
+  for(int category : {int(DynamicWorld::C_Object), int(DynamicWorld::C_MovableQuery),
+                      int(DynamicWorld::C_SmallVobQuery), int(DynamicWorld::C_Water)}) {
+    const float before = scene.soundOclusion(ear, source);
+    auto        body   = world.addCollisionBody(box, at(aside), 0, category, true);
+    CHECK(ask(ear, source) == 1);
+    CHECK(ask(ear, source) == 0);
+    body->setObjMatrix(at(between));
+    CHECK(ask(ear, source) == 1);
+    CHECK(scene.soundOclusion(ear, source, cache) != before);
+    body->setObjMatrix(at(aside));
+    CHECK(ask(ear, source) == 1);
+    CHECK(scene.soundOclusion(ear, source, cache) == before);
+    body->setObjMatrix(at(between));
+    CHECK(ask(ear, source) == 1);
+    body->setShape(new JPH::BoxShape({.1f, .1f, .1f}));
+    CHECK(ask(ear, source) == 1);
+    body->setScale({2.f, 2.f, 2.f});
+    CHECK(ask(ear, source) == 1);
+    body->setPosition(aside);
+    CHECK(ask(ear, source) == 1);
+    body->setPosition(between);
+    CHECK(ask(ear, source) == 1);
+    body.reset();
+    CHECK(ask(ear, source) == 1);
+    CHECK(ask(ear, source) == 0);
+    }
+
+  // 5. A door that moves elsewhere does not cost this sound a ray, nor does an item.
+  auto door = world.addCollisionBody(box, at({150.f, 10.f, 420.f}), 0, DynamicWorld::C_Object, true);
+  auto item = world.addCollisionBody(box, at(between), 0, DynamicWorld::C_Item, true);
+  CHECK(ask(ear, source) == 1);
+  for(int i = 0; i < 5; ++i) {
+    door->setObjMatrix(at({150.f, 10.f + float(i) * 7.f, 420.f}));
+    CHECK(ask(ear, source) == 0);
+    }
+  std::puts("CONTRACT sound_occlusion parity=exact allocs=0 rest_rays=0");
+  }
+
+// The world's own sounds use the cache: a resting ear and source cast no ray.
+void testRestingSoundCastsNoRay(Gothic& gothic) {
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world  = session->world();
+  CHECK(world != nullptr);
+  if(world == nullptr)
+    return;
+  configureHeadlessCamera(*session, {0.f, 200.f, 0.f});
+  session->tick(16);
+  auto&                       sounds = *world->sound();
+  WorldSoundContract::Effect  slot;
+  slot.maxDist = 2500.f;
+  slot.loop    = true;
+  slot.active  = true;
+  slot.pos     = WorldSoundContract::plPos(sounds) + Tempest::Vec3{300.f, 0.f, 0.f};
+  slot.simulationWorld    = world;
+  slot.simulationDuration = 1000000;
+  slot.play();
+  auto&      physics = world->physic()->collision();
+  const auto rays    = [&] {
+    physics.tick(17);
+    WorldSoundContract::tickSlot(sounds, slot);
+    physics.tick(17);
+    return physics.rayCount();
+    };
+  CHECK(rays() == 1);
+  CHECK(rays() == 0);
+  slot.pos.x += 50.f;
+  CHECK(rays() == 1);
+  CHECK(rays() == 0);
+  }
+
 } // namespace
 
 int main() {
@@ -2006,6 +2177,8 @@ int main() {
     gothic.setupGlobalScripts();
     CHECK(gothic.isStandaloneGame());
 
+    testSoundOcclusion();
+    testRestingSoundCastsNoRay(gothic);
     testFreeSlotAndTickSlot(gothic);
     testScopedAllocations(gothic);
     testBaselineParityOracle(gothic);
