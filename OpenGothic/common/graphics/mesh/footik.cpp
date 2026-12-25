@@ -444,6 +444,19 @@ void FootIk::probeDefault(const Skeleton* sk, Probe& p, const Input& in) {
   def.probe(p,in);
   }
 
+void FootIk::applyBodyOffsetOnly(const Skeleton* sk, Matrix4x4* tr, size_t numBones, float floorY,
+                                 const Vec3& bodyOffset, AimWalk* walk) {
+  if(!(length(bodyOffset)>0.f))
+    return;
+  auto r = cachedRig(sk);
+  if(!r)
+    return;
+  FootIk def;
+  def.skeleton = sk;
+  def.rig      = std::move(r);
+  def.apply(tr,numBones,floorY,bodyOffset,walk);
+  }
+
 void FootIk::setSkeleton(const Skeleton* sk) {
   rig.reset();
   skeleton     = sk;

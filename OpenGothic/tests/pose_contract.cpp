@@ -551,6 +551,8 @@ void testLazyProceduralIkContract() {
   require(FootIk::isValidFor(&humB) && Lean::isValidFor(&humB) &&
           Gaze::isValidFor(&humB) && Flinch::isValidFor(&humB) && Reach::isValidFor(&humB),
           "humanoid fixture B must validate all 5 procedural IK rigs");
+  // Prime Skeleton::findNode index on humB so warm cross-skeleton setSkeleton(&humB) checks 0 Pose/IK allocs.
+  (void)humB.findNode("ZS_RIGHTHAND");
   require(!FootIk::isValidFor(&badSk) && !Lean::isValidFor(&badSk) &&
           !Gaze::isValidFor(&badSk) && !Flinch::isValidFor(&badSk) && !Reach::isValidFor(&badSk),
           "minimal fixture must remain invalid for all 5 procedural IK rigs");

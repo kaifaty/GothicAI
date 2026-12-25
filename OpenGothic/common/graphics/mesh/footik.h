@@ -107,6 +107,8 @@ class FootIk final {
     static bool    isValidFor(const Skeleton* sk);
     static bool    isQuadrupedFor(const Skeleton* sk);
     static void    probeDefault(const Skeleton* sk, Probe& p, const Input& in);
+    static void    applyBodyOffsetOnly(const Skeleton* sk, Tempest::Matrix4x4* tr, size_t numBones,
+                                       float floorY, const Tempest::Vec3& bodyOffset, class AimWalk* walk);
 
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return rig != nullptr; }

@@ -1492,8 +1492,8 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
     const Vec3 aimPelvisOff = a.aim.pelvisOffset();
     if(groundIk && groundIk->ik.isValid())
       groundIk->ik.apply(bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
-    else if(IkMath::length(aimPelvisOff)>0.f && isFootIkValid())
-      ensureGroundIk().ik.apply(bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
+    else if(IkMath::length(aimPelvisOff)>0.f)
+      FootIk::applyBodyOffsetOnly(skeleton,bones.tr,numBones,ikFloorY,aimPelvisOff,&a.walk);
     if(a.walk.needsApply())
       a.walk.captureFeet(bones.tr,numBones);
     if(a.bowDraw.needsHold())
