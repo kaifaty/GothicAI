@@ -156,8 +156,9 @@ struct ComponentStream::Impl {
     };
   struct Visual {
     std::shared_ptr<ProtoMesh> model;
-    size_t users=0;
+    size_t users=0, bytes=0, hidden=0;
     };
+  uint64_t peakRetainedBytes=0, retentionMisses=0;
   std::map<std::string,Visual,std::less<>> visuals;
   // One CPU pack at a time, independent of the catalogue's in-flight block.
   // Never send a view, a placement pointer or a graphics device to the worker.
@@ -645,6 +646,9 @@ ComponentStream::~ComponentStream() {
                     " packs_reused=",stats.packsReused);
   if(LoadProbe::enabled() && stats.predicted)
     Tempest::Log::i("[component-stream] predicted=",stats.predicted," hits=",stats.predictionHits," drops=",stats.predictionDrops);
+  if(LoadProbe::enabled() && (impl->peakRetainedBytes || impl->retentionMisses))
+    Tempest::Log::i("[static-geometry] peak_bytes=",impl->peakRetainedBytes," refused=",impl->retentionMisses,
+                    " retained_bytes=",impl->counters.retainedGeometryBytes);
   if(LoadProbe::enabled() && stats.modelsPrepared)
     Tempest::Log::i("[component-stream] models_prepared=",stats.modelsPrepared," models_released=",stats.modelsReleased,
                     " models_cancelled=",stats.modelsCancelled," models_live=",impl->visuals.size());
@@ -788,17 +792,58 @@ const ProtoMesh* ComponentStream::acquireModel(std::string_view name,bool requir
     }
   Resources::TextureLoadScope tail(true);
   LoadProbe::Publication::Scope publish(&LoadProbe::Publication::model);
+  // Publishing can substitute a proxy and discard packed levels. Only
+  // headless scenes need an estimate from the pack before it is consumed.
+  const bool gpu=Resources::hasGraphicsDevice();
+  size_t bytes=0;
+  if(!gpu) {
+    const auto& p=*ready->packed;
+    bytes=p.vertices.size()*sizeof(PackedMesh::Vertex)+p.indices.size()*sizeof(uint32_t)+p.indices8.size();
+    }
   auto model=Resources::publishStaticVisual(name,ready->source,*ready->packed);
   if(!model) throw std::runtime_error("cannot publish static model "+std::string(name));
+  if(gpu)
+    for(const auto& part:model->attach)
+      bytes+=part.vbo.byteSize()+part.ibo.byteSize()+part.ibo8.byteSize();
   ++impl->counters.modelsPrepared;
-  auto it=impl->visuals.emplace(std::string(name),Impl::Visual{std::move(model),1}).first;
+  auto it=impl->visuals.emplace(std::string(name),Impl::Visual{std::move(model),1,bytes}).first;
   return it->second.model.get();
+  }
+
+bool ComponentStream::retainModel(std::string_view name) {
+  impl->checkThread();
+  auto it=impl->visuals.find(name);
+  if(it==impl->visuals.end() || it->second.hidden==it->second.users)
+    throw std::logic_error("no active placement for "+std::string(name));
+  auto& v=it->second;
+  if(!v.hidden) {
+    // Charge a shared asset once, even if some placements are still visible.
+    constexpr size_t limit=16*1024*1024;
+    if(v.bytes>limit-impl->counters.retainedGeometryBytes) {
+      ++impl->retentionMisses;
+      return false;
+      }
+    impl->counters.retainedGeometryBytes+=v.bytes;
+    impl->peakRetainedBytes=std::max(impl->peakRetainedBytes,impl->counters.retainedGeometryBytes);
+    }
+  ++v.hidden;
+  return true;
+  }
+
+void ComponentStream::resumeModel(std::string_view name) {
+  impl->checkThread();
+  auto it=impl->visuals.find(name);
+  if(it==impl->visuals.end() || !it->second.hidden)
+    throw std::logic_error("no hidden placement for "+std::string(name));
+  auto& v=it->second;
+  if(--v.hidden==0) impl->counters.retainedGeometryBytes-=v.bytes;
   }
 
 std::shared_ptr<ProtoMesh> ComponentStream::releaseModel(std::string_view name) {
   impl->checkThread();
   auto it=impl->visuals.find(name);
   if(it==impl->visuals.end()) throw std::logic_error("unknown static model "+std::string(name));
+  if(it->second.users==it->second.hidden) throw std::logic_error("still retained: "+std::string(name));
   if(--it->second.users) return {};
   ++impl->counters.modelsReleased;
   return std::move(impl->visuals.extract(it).mapped().model);

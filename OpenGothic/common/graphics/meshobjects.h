@@ -79,6 +79,9 @@ class MeshObjects final {
         void   setFatness  (float f);
         void   setWind     (asset::AnimationType m, float intensity);
         void   setVisible  (bool visible);
+        bool   setStaticActive(bool active) {
+          return VisualObjects::setStaticActive({sub.get(),subCount},active);
+          }
         void   setHeadPartVisible(const GltfHeadMesh& head, std::string_view partName, bool visible);
         void   setDeformation(const std::vector<Tempest::Vec4>& vertices);
         // as setDeformation, each part takes only the packed vertices it draws (a head of several materials);

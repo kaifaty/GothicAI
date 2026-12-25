@@ -262,6 +262,9 @@ struct VisualObjects::TextureBatch {
 // The draw instances' demand goes with them; the rest of the object is plain data.
 VisualObjects::~VisualObjects() {
   std::lock_guard<std::recursive_mutex> guard(textureSync);
+  if(LoadProbe::enabled() && peakRetained)
+    Log::i("[static-draws] peak_retained=",peakRetained," resumed=",resumedDraws," retained=",retainedDraws,
+           " batched=",toggles," ranges=",ranges);
   if(LoadProbe::enabled() && textureBatchOwners)
     Log::i("[texture-batch] owners=",textureBatchOwners," groups=",textureBatchGroups," flushes=",textureBatchFlushes);
   if(textureResidency) {
@@ -419,24 +422,55 @@ void VisualObjects::StaticBatch::activate() {
   const size_t count=size;
   size=0;
   lookup.fill(0);
+  // Returning placements already own their descriptors. Mark only adjacent
+  // clusters in one operation, never the gaps belonging to unrelated draws.
+  size_t first=0, length=0;
+  auto flushRange=[&] {
+    if(!length) return;
+    scene.clustersMem.markClusters(first,length);
+    ++scene.ranges;
+    length=0;
+    };
   for(size_t i=0;i<count;++i) {
-    scene.updateInstance(ids[i]);
+    if(toggle[i]) {
+      toggle[i]=false;
+      ++scene.toggles;
+      auto& obj=scene.objects[ids[i]];
+      obj.visible=!obj.retained;
+      scene.clustersMem[obj.clusterId].meshletCount=obj.visible ? scene.drawnMeshlets(obj).second : 0u;
+      if(obj.clusterId!=first+length) flushRange();
+      if(!length) first=obj.clusterId;
+      ++length;
+      } else {
+      scene.updateInstance(ids[i]);
+      }
     scene.updateRtAs(ids[i]);
     }
+  flushRange();
   scene.bumpVsmStaticRev();
 
   FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand);
   LoadProbe::Publication::Scope demand(&LoadProbe::Publication::demand);
   TextureBatch batch(scene);
-  for(size_t i=0;i<count;++i)
-    scene.updateTextureDemand(ids[i],&batch);
+  for(size_t i=0;i<count;++i) {
+    auto& obj=scene.objects[ids[i]];
+    if(!obj.retained) {
+      scene.updateTextureDemand(ids[i],&batch);
+      continue;
+      }
+    if(obj.textureDemand) batch.add(obj,false,obj.textureNeed);
+    obj.textureDemand=false;
+    scene.unscheduleTexture(obj);
+    scene.detachTextureChunk(obj);
+    obj.textureNeed={};
+    }
   batch.flush();
   }
 
 void VisualObjects::updateTextureDemand(size_t id, TextureBatch* batch) {
   ++textureCensus.demandCalls;
   auto& object=objects[id];
-  if(object.isEmpty())
+  if(object.isEmpty() || object.retained)
     return;
   unscheduleTexture(object);
   if(object.textureCategory!=Resources::TextureCategory::Static && !object.textureChunkedLandscape && !object.textureWorldOwner) {

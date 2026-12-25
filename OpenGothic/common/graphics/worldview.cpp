@@ -118,7 +118,7 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
 
   bool keepModels(Key id,ChunkResidency::State next) const {
     // Use the existing Near window, including its exit margin. Never load a
-    // model for the hero alone or keep a draw in a cell outside the view.
+    // model for the hero alone. Hidden instances have separate limits.
     using State=ChunkResidency::State;
     return runtime && id.component && next==State::Outside &&
            residency.desired({id.first,id.second},State::Outside)==State::Near;
@@ -157,7 +157,8 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
   bool publishCell(Chunk& chunk,Queue::Time deadline) {
     // Ordinary slices keep their per-object deadline. Group required
     // placements only, and include activation in the publication timer.
-    if(deadline==Queue::Time::max() && chunk.state!=ChunkResidency::State::Outside &&
+    const bool hiding=chunk.state==ChunkResidency::State::Outside;
+    if((hiding ? chunk.keepModels : deadline==Queue::Time::max()) &&
        !chunk.components.empty() && chunk.size()-chunk.cursor>=2) {
       VisualObjects::StaticBatch batch(visuals,chunk.size()-chunk.cursor);
       const bool done=advanceCell(chunk,deadline);
@@ -165,8 +166,10 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
       LoadProbe::Publication::Bind bind(publication);
       batch.activate();
       const double ms=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-before).count();
-      residency.vobStats().vobPublicationMs+=ms;
-      residency.vobStats().vobCreateMs+=ms;
+      if(!hiding) {
+        residency.vobStats().vobPublicationMs+=ms;
+        residency.vobStats().vobCreateMs+=ms;
+        }
       return done;
       }
     return advanceCell(chunk,deadline);

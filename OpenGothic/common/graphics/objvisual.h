@@ -101,7 +101,8 @@ class ObjVisual : public StreamedVisual {
     Type type = M_None;
     asset::AnimationType windMode = asset::AnimationType::NONE;
     bool worldItem = false;
-    bool published = false;
+    bool published : 1 = false;
+    bool retained  : 1 = false;
     float windStrength = 0;
 
     struct FractureView;
