@@ -793,6 +793,61 @@ Route movingRoute(std::shared_ptr<const CollisionPages> pages,const asset::World
   return events;
   }
 
+// The floor probe of the virtual character: the moving surface is one native
+// body, so a standing NPC must not cast a ray every step.
+void movingFloor(std::shared_ptr<const CollisionPages> pages) {
+  using Tempest::Vec3;
+  constexpr auto land=1u<<DynamicWorld::C_Landscape;
+  constexpr float depth=5000;
+  const auto request=[](float x) {return World::terrainDemand({x,0,3030},500,500,.25f,10);};
+  auto scene=TerrainQueries::createMoving(pages,routeLimits);
+  auto& world=scene->collision();
+  auto& window=scene->terrainWindow();
+  finishWindow(window,request(5500));
+  const auto raysOf=[&](const auto& ask) {
+    world.tick(17);
+    ask();
+    world.tick(17);
+    return world.rayCount();
+    };
+
+  for(float x=4300;x<=6700;x+=100)
+    for(float z:{2300.f,2401.f,3030.f,3999.f,4100.f})
+      for(float y:{120.f,1.f,-1.f}) {
+        const Vec3 from{x,y,z};
+        CollisionWorld::FloorHitCache cache;
+        const bool expected=world.rayCast(from,from-Vec3(0,depth,0),land).hasHit;
+        require(expected==(y>0 && z>2400 && z<4000),"unexpected floor in the moving fixture");
+        for(int i=0;i<2;++i)
+          require(world.hasFloorBelowCached(from,depth,land,cache)==expected && cache.valid==expected,
+                  "moving floor probe differs from the ray");
+        }
+
+  const Vec3 feet{6300,1,3030};
+  CollisionWorld::FloorHitCache cache;
+  const auto ask=[&] {require(world.hasFloorBelowCached(feet,depth,land,cache),"lost the moving floor");};
+  require(raysOf(ask)==1,"first floor probe must cast one ray");
+  require(raysOf([&] {for(int i=0;i<10;++i) ask();})==0,"standing over the moving floor cast rays");
+
+  const auto epoch=world.landscapeStaticEpoch();
+  finishWindow(window,request(6500));
+  require(world.landscapeStaticEpoch()!=epoch,"window did not replace the surface");
+  // The allocator may hand the freed address to the new shape. Stage it.
+  CollisionWorld::FloorHitCache fresh;
+  require(world.hasFloorBelowCached(feet+Vec3(100,0,0),depth,land,fresh) && fresh.bodyId==cache.bodyId,
+          "window replaced the surface body");
+  cache.shape=fresh.shape;
+  require(raysOf(ask)==1,"a replaced surface was trusted by its address");
+  require(raysOf(ask)==0,"the new surface was not cached");
+
+  finishWindow(window,request(28800));
+  bool rejected=false;
+  try { world.hasFloorBelowCached(feet,depth,land,cache); }
+  catch(const std::runtime_error&) { rejected=true; }
+  require(rejected,"cached floor answered outside prepared coverage");
+  std::puts("Moving floor probe: ray parity, standing hits, replaced surface and coverage passed");
+  }
+
 void movingFailures(std::shared_ptr<const CollisionPages> pages) {
   using State=TerrainWindow::State;
   const auto request=[](int x) {return World::terrainDemand({float(x*6400+3200),0,3030},500,500,.25f,10);};
@@ -933,6 +988,7 @@ void movingFixture(CookedSet set) {
   auto pages=std::make_shared<CollisionPages>(CollisionPages::open(set));
   const auto expected=movingRoute(pages,m,false);
   require(movingRoute(pages,m,true)==expected,"read order changed crossing events or persistent contacts");
+  movingFloor(pages);
   movingFailures(pages);
   }
 

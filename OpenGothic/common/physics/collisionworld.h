@@ -323,6 +323,7 @@ class CollisionWorld final {
       float         maxDy = 0.f;
       JPH::BodyID   bodyId;
       const void*   shape = nullptr;
+      uint64_t      epoch = 0;
       double        bodyPos[3] = {};
       float         bodyRot[4] = {};
       bool          valid = false;
