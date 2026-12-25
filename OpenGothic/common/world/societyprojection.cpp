@@ -597,7 +597,7 @@ void SocietyProjection::wake(World& world, Npc& npc) {
   npc.simTick().pending = 0;
   // Dormant actors have no live tags or nutrition. Skip the idle interval on return.
   npc.lastEventTime = world.tickCount();
-  npc.foodPoolTick = world.tickCount();
+  npc.syncFoodPoolTick(world.tickCount());
   world.wobj.updateSocietyDispatch(npc);
   if(record.committed)
     heldGroup.push_back({actor,heldPoints[actor]});

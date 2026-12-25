@@ -248,7 +248,7 @@ void WorldObjects::wakeFarIdle(Npc& npc) {
   npc.simTick().pending = 0;
   // Dormant actors have no live tags or nutrition. Skip the idle interval on return.
   npc.lastEventTime     = now;
-  npc.foodPoolTick      = now;
+  npc.syncFoodPoolTick(now);
   updateSocietyDispatch(npc);
 
   if(record.stepHandle!=FarIdleState::InvalidHandle)
@@ -441,7 +441,7 @@ void WorldObjects::prepareFarIdle(uint64_t dt) {
 bool WorldObjects::tryFarIdle(Npc& npc, bool enabledChecked) {
   if((!enabledChecked && !farIdleEnabled()) || !farIdle || !farIdle->view || npc.societySleeping || npc.walkInterval ||
      npc.farOpponent || npc.currentTarget!=nullptr || !npc.go2.empty() ||
-     !npc.aiState.started || npc.aiQueue.size()!=0 || npc.aiQueueOverlay.size()!=0 ||
+     !npc.aiState.started || npc.aiQueue.size()!=0 || npc.hasAiQueueOverlay() ||
      npc.externalCtrl || npc.isDead())
     return false;
   const auto now = owner.tickCount();

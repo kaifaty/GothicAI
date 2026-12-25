@@ -528,8 +528,7 @@ void World::setPlayer(Npc* npc) {
   npc->clearState(true);
   npc->clearAiQueue();
 
-  for(size_t i=0;i<PERC_Count;++i)
-    npc->setPerceptionDisable(PercType(i));
+  npc->clearPerceptions();
   
   npcPlayer = npc;
   if(npcPhysicsStreaming())

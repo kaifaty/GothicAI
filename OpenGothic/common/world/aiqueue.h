@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,8 @@ class AiQueue {
 
     void     save(Serialize& fout, const World& world) const;
     void     load(Serialize& fin, const World& world);
+    static void saveLazy(const std::unique_ptr<AiQueue>& src, Serialize& fout, const World& world);
+    static void loadLazy(std::unique_ptr<AiQueue>& dst, Serialize& fin, const World& world);
 
     size_t   size() const { return count; }
     size_t   capacity() const noexcept { return buf.capacity(); }
@@ -120,6 +123,7 @@ class AiQueue {
 
   private:
     void            ensureCapacity(size_t needed);
+    void            loadElements(uint32_t sz, Serialize& fin, const World& world);
     AiAction&       at(uint32_t index) noexcept { return buf[(head + index) & uint32_t(buf.size() - 1)]; }
     const AiAction& at(uint32_t index) const noexcept { return buf[(head + index) & uint32_t(buf.size() - 1)]; }
 

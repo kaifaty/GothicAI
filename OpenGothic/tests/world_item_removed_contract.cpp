@@ -94,12 +94,15 @@ struct WorldItemRemovedContract final {
     }
 
   static AiQueue& npcAiQueue(Npc& n) noexcept { return n.aiQueue; }
-  static AiQueue& npcAiQueueOverlay(Npc& n) noexcept { return n.aiQueueOverlay; }
+  static AiQueue& npcAiQueueOverlay(Npc& n) { return n.ensureAiQueueOverlay(); }
   static const AiQueue& npcAiQueue(const Npc& n) noexcept { return n.aiQueue; }
-  static const AiQueue& npcAiQueueOverlay(const Npc& n) noexcept { return n.aiQueueOverlay; }
+  static const AiQueue& npcAiQueueOverlay(const Npc& n) noexcept {
+    static const AiQueue empty;
+    return n.aiQueueOverlay ? *n.aiQueueOverlay : empty;
+    }
 
   static void pushOverlayAction(Npc& n, AiQueue::AiAction&& act) {
-    n.aiQueueOverlay.pushBack(std::move(act), &n);
+    n.ensureAiQueueOverlay().pushBack(std::move(act), &n);
     n.syncWorldItemRefTracking();
     }
 
@@ -113,12 +116,13 @@ struct WorldItemRemovedContract final {
     n.clearAiQueuesForBodyControl(clearOverlay);
     }
   static void pushPhysicsNoiseState(Npc& n, AiQueue::AiAction&& act) {
+    auto& pn = n.ensurePhysicsNoise();
     struct Guard final {
-      Npc& npc;
+      bool& flag;
       bool prev;
-      ~Guard() { npc.physicsNoiseCallback = prev; }
-      } guard{n, n.physicsNoiseCallback};
-    n.physicsNoiseCallback = true;
+      ~Guard() { flag = prev; }
+      } guard{pn.noiseCallback, pn.noiseCallback};
+    pn.noiseCallback = true;
     n.aiPush(std::move(act));
     }
   static AiQueue::AiAction popPhysicsNoiseState(Npc& n) {

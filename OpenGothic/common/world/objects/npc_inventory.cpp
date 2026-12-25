@@ -93,7 +93,8 @@ void Npc::onWldItemRemoved(const Item& itm) {
   if(simpleMovement.nativeItem==&itm)
     simpleMovement.nativeItem=nullptr;
   aiQueue.onWldItemRemoved(itm);
-  aiQueueOverlay.onWldItemRemoved(itm);
+  if(aiQueueOverlay)
+    aiQueueOverlay->onWldItemRemoved(itm);
   syncWorldItemRefTracking();
   }
 
@@ -441,62 +442,85 @@ void Npc::beginItemUseEffect(const Item& item) {
     }
   const auto moment = Healing::effectMoment(category,flags.meleeHealInterrupt,flags.foodOverTime,
                                            hasItemUseAnimation());
-  itemUse = {item.clsId(),owner.tickCount(),category==Healing::Category::Food};
+  ensureItemUseFood().itemUse = {item.clsId(),owner.tickCount(),category==Healing::Category::Food};
   if(moment==Healing::EffectMoment::Immediate)
     finishItemUseEffect("immediate");
   }
 
 void Npc::finishItemUseEffect(const char* moment) {
-  const auto use = itemUse;
-  itemUse = {};
+  const auto use = itemUseFood ? itemUseFood->itemUse : ItemUse{};
+  if(itemUseFood)
+    itemUseFood->itemUse = {};
   invent.setCurrentItem(0);
   invent.clearSlot(*this,"",false);
   auto* item = invent.getItem(use.item);
   if(item==nullptr) {
     clearSlotItem("");
+    if(itemUseFood && itemUseFood->itemUse.item==0 && itemUseFood->foodPool.remaining==0 && !itemUseFood->collectingFood)
+      itemUseFood.reset();
     return;
     }
   const auto name = item->handle().name;
   const auto function = uint32_t(item->handle().on_state[0]);
-  tickFoodPool();
+  if(hasActiveFoodPool())
+    tickFoodPool();
   const auto hp = attribute(ATR_HITPOINTS), mana = attribute(ATR_MANA);
-  foodHp = foodMana = 0;
-  collectingFood = use.food && Settings::physicsFlags().foodOverTime;
+  const bool collectFood = use.food && Settings::physicsFlags().foodOverTime;
+  if(collectFood || itemUseFood) {
+    auto& st = ensureItemUseFood();
+    st.foodHp = st.foodMana = 0;
+    st.collectingFood = collectFood;
+    }
   if(function!=0)
     owner.rules().invokeItem(this,function);
   owner.rules().onUseItem(*this,*item);
-  collectingFood = false;
-  if(use.food && !isDown()) {
-    Healing::add(foodPool,foodHp,foodMana);
+  int32_t collectedHp = 0, collectedMana = 0;
+  if(itemUseFood) {
+    itemUseFood->collectingFood = false;
+    collectedHp = itemUseFood->foodHp;
+    collectedMana = itemUseFood->foodMana;
+    }
+  if(use.food && !isDown() && (collectedHp!=0 || collectedMana!=0)) {
+    auto& st = ensureItemUseFood();
+    if(st.foodPool.remaining==0)
+      st.foodPoolTick = owner.tickCount();
+    Healing::add(st.foodPool,collectedHp,collectedMana);
     if(Bench::isActive()) {
-      Bench::note(("food pool "+std::string(Bench::who(this))+": +"+std::to_string(foodHp)+
-                      " hp +"+std::to_string(foodMana)+" mana over "+std::to_string(Healing::FoodDuration)+
-                      " ms, pool "+std::to_string(foodPool.hp)+"/"+std::to_string(foodPool.mana)).c_str());
+      Bench::note(("food pool "+std::string(Bench::who(this))+": +"+std::to_string(collectedHp)+
+                      " hp +"+std::to_string(collectedMana)+" mana over "+std::to_string(Healing::FoodDuration)+
+                      " ms, pool "+std::to_string(st.foodPool.hp)+"/"+std::to_string(st.foodPool.mana)).c_str());
       }
     }
   if(Bench::isActive()) {
     const auto symbol = owner.rules().symbolName(use.item);
     Bench::note(("item use "+std::string(Bench::who(this))+": "+
                     (symbol.empty() ? name : std::string(symbol))+" effect at "+moment+", +"+
-                    std::to_string(use.food ? foodHp : attribute(ATR_HITPOINTS)-hp)+" hp +"+
-                    std::to_string(use.food ? foodMana : attribute(ATR_MANA)-mana)+" mana at "+
+                    std::to_string(use.food ? collectedHp : attribute(ATR_HITPOINTS)-hp)+" hp +"+
+                    std::to_string(use.food ? collectedMana : attribute(ATR_MANA)-mana)+" mana at "+
                     std::to_string(owner.tickCount()-use.started)+" ms").c_str());
     }
   delItem(use.item,1);
+  if(itemUseFood && itemUseFood->itemUse.item==0 && itemUseFood->foodPool.remaining==0 && !itemUseFood->collectingFood)
+    itemUseFood.reset();
   }
 
 void Npc::interruptItemUse(std::string_view cause) {
   const bool inHand = isUsingItemInHand();
-  if(itemUse.item==0 && !inHand)
+  const auto use = itemUseFood ? itemUseFood->itemUse : ItemUse{};
+  if(use.item==0 && !inHand)
     return;
-  if(itemUse.item!=0 && Bench::isActive()) {
-    const auto symbol = owner.rules().symbolName(itemUse.item);
+  if(use.item!=0 && Bench::isActive()) {
+    const auto symbol = owner.rules().symbolName(use.item);
     Bench::note(("item use "+std::string(Bench::who(this))+": "+
-                    (symbol.empty() ? std::to_string(itemUse.item) : std::string(symbol))+
+                    (symbol.empty() ? std::to_string(use.item) : std::string(symbol))+
                     (inHand ? " cancelled by " : " interrupted by ")+
-                    std::string(cause)+" at "+std::to_string(owner.tickCount()-itemUse.started)+" ms, item kept").c_str());
+                    std::string(cause)+" at "+std::to_string(owner.tickCount()-use.started)+" ms, item kept").c_str());
     }
-  itemUse = {};
+  if(itemUseFood) {
+    itemUseFood->itemUse = {};
+    if(itemUseFood->foodPool.remaining==0 && !itemUseFood->collectingFood)
+      itemUseFood.reset();
+    }
   if(hasItemUseAnimation()) {
     visual.pose().interruptItemUse();
     aniWaitTime = 0;
@@ -506,17 +530,24 @@ void Npc::interruptItemUse(std::string_view cause) {
   }
 
 void Npc::tickFoodPool() {
+  if(!itemUseFood)
+    return;
+  auto& st = *itemUseFood;
   const auto now = owner.tickCount();
-  const auto dt = now>=foodPoolTick ? now-foodPoolTick : 0;
-  foodPoolTick = now;
+  const auto dt = now>=st.foodPoolTick ? now-st.foodPoolTick : 0;
+  st.foodPoolTick = now;
   if(!Settings::physicsFlags().foodOverTime || isDown()) {
-    Healing::clear(foodPool);
+    Healing::clear(st.foodPool);
+    if(st.itemUse.item==0 && !st.collectingFood)
+      itemUseFood.reset();
     return;
     }
-  const auto dose = Healing::advance(foodPool,dt,attribute(ATR_HITPOINTSMAX)-attribute(ATR_HITPOINTS),
-                                               attribute(ATR_MANAMAX)-attribute(ATR_MANA));
+  const auto dose = Healing::advance(st.foodPool,dt,attribute(ATR_HITPOINTSMAX)-attribute(ATR_HITPOINTS),
+                                                    attribute(ATR_MANAMAX)-attribute(ATR_MANA));
   changeAttribute(ATR_HITPOINTS,dose.hp,false);
   changeAttribute(ATR_MANA,dose.mana,false);
+  if(itemUseFood && itemUseFood->itemUse.item==0 && itemUseFood->foodPool.remaining==0 && !itemUseFood->collectingFood)
+    itemUseFood.reset();
   }
 
 void Npc::setCurrentItem(size_t item) {
