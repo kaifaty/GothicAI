@@ -4,6 +4,23 @@
 
 ## How it works now
 
+### Shared client queue
+
+Use `scripts/gq --host auto` from worktrees on the same Mac. The default without `--host auto` remains the named Ryzen runner. Install the current queue on Linux and keep `gq.py` and `winproc.py` together under `~/gothic-ai/bin` on Windows. The client uses the Windows Python 3.12 user installation. The existing `DEV_UBUNTU_HOST` selects an explicit SSH alias. Otherwise the LAN alias takes precedence over its Tailscale fallback.
+
+```bash
+scripts/gq --host auto status
+scripts/gq --host auto run --class batch --threads 1 --mem 256M --max 20s --name smoke -- python3 -c 'import platform; print(platform.system())'
+WORLD=NEWWORLD.ZEN scripts/gq --host auto bench smoke .bench-out/smoke
+```
+
+Each foreground client holds one file lock in `~/.local/share/gothic-ai/dispatch`. Separate terminals can enqueue concurrently. The dispatcher drops abandoned tickets, probes the two machines in parallel and compares CPU and RAM load, disk and GPU reservations. Earlier compatible requests take precedence. The host checks admission under its own queue lock. A failed or disconnected command is never replayed on another machine. Busy waits expire with code 75. No compatible online runner returns 76.
+
+- Use `run` for commands already installed on eligible hosts. Bare commands must be portable. The client maps `python3` on Windows. POSIX shell commands and absolute POSIX paths require Linux. Windows executables require Windows. Raw GPU and display commands stay on Ryzen.
+- Use `bench` for Linux game scenarios with the existing upload and result collection. Graphics checks use Vulkan offscreen at 640×480 and 5 FPS. Use separate worktrees and output directories. Windows cannot run this Bash adapter. Model monitoring and limitations are in [the runner guide](ryzen.md#how-it-works-now).
+- For performance, submit one `run --class quiet` command containing the entire measurement series, with both variants prepared beforehand. The native Ryzen queue drains, then reserves quiet and every display slot for the command lifetime. This excludes interactive windows too. Other pooled CPU jobs can use dev-ubuntu. The reservation covers participating queue clients only. Existing Linux `scripts/perf.sh` uses its own native quiet reservation.
+- This is a shared foreground queue for one Mac account. Keep clients open. Detached submission, interactive play, archives and cancellation by ID use named queues. Use Ctrl-C to stop your pooled client. Old Windows clients must be updated before they participate.
+
  dev-ubuntu with 1 November 2026 rolled out HTTP emblem service NPC [`gothic-embed`](../embed-service/README.md): FRIDA (`ai-forever/FRIDA`), port 47837, about 1,9 GB of video memory in the bf16. Measured during deployment, total occupied video memory increased from 13,4 to 15,3 GB;  Mac via Tailscale takes 25 ms over p50. Custom systemd unit is tied to cores 2–11; installation - `scripts/deploy-gpu.sh embed`, disconnection — `systemctl --user disable --now gothic-embed`. The contract and queue are also checked by a fake encoder without a model.
 
  [`gothic-laughter`](../laughter-service/README.md) Laughter Detector Moved to Separate GPU Service for dev-ubuntu  by the user 2026-11-03: Zencastr on ONNX Runtime CUDA, HTTP :47838, cores 2–11. Installation - `scripts/deploy-gpu.sh laughter`, address - `GOTHIC_LAUGHTER_URL`, disconnection — `systemctl --user disable --now gothic-laughter`. `asr-service` he stays in the machine with the game and transmits the sound windows to the HTTP; `--no-laughter` shutdown. Loading and heating are performed until ready `/health`; the contract is checked by a fake session without ORT. Deployed 2026-11-03: about 0,7 GB of video memory window 4 with GPU — 3,6 ms  Mac via Tailscale — 16 ms over median; the processor is almost not busy.
@@ -57,6 +74,8 @@ Installation with Mac — `scripts/ryzen-janitor.sh install`, disabling and dele
 Checks: `unittest` for Ryzen, pytest for `test_gq.py` and `test_gq_job.py`;  Ryzen – Single and Triple e2e `orders`, `fight_reactions_bandits`, `calm`. In three rounds with diluted windows, `orders` passed 1/3, `fight_reactions_bandits` — 2/3, `calm` — 3/3; all three are still running with `--display-exclusive` ([results](../reports/compute/2026-10-19-ryzen-three-windows/README.md)). Details of the admission - in the section ["queue gq"](#queue-gq), launches - in [ryzen.md](ryzen.md).
 
 ## Plan and log
+
+2026-12-26 — Added opt-in cross-worktree dispatch for portable commands, Linux functional benches and exclusive Ryzen measurement batches. Queue tests cover handoff, abandoned clients, host choice and no replay after transport failure.
 
 2026-12-26 — A mixed-version run exposed an older client reserving a new request. Verified deferred handoff with the previous Windows client and checked the flag before admission and before worker resume.
 
