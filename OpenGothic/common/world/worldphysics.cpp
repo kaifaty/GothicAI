@@ -65,11 +65,6 @@ bool World::npcUsesSimplifiedMovement(const Npc& npc) const { return npc.usesSim
 uint32_t World::npcCreationSeq(const Npc& npc) const { return npc.creationSeq(); }
 void World::finishNpcSupport(Npc& npc, uint64_t dt) { npc.finishCharacterVirtualSupport(dt); }
 
-HitZones::Zone World::npcRayHitZone(const Npc& npc, const Tempest::Vec3& from,
-                                  const Tempest::Vec3& to, float& distance) const {
-  return npc.rayHitZone(from,to,distance);
-  }
-
 bool World::npcBodySinks(const Npc& npc) const {
   const auto guild=npc.trueGuild();
   return guildTraits().has(guild,GuildTraits::SinkingBody);

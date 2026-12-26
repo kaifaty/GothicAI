@@ -40,6 +40,7 @@ namespace PhysicsContract {
 
   void testNpcContactDistance();
   void testNpcFrozenBodyReplacement();
+  void testNearestBodyZone();
   void testNpcScalarWitness();
   void testNpcSeparatedContactResponse();
   void testCharacterVirtual();

@@ -395,6 +395,9 @@ class DynamicWorld final {
       virtual void onSpellWorldHit(const BulletWorldHit& hit) { onCollide(hit.material); }
       // an arrow aimed by hand: hits an npc where it is (its bones), not its box; from-to: this step
       virtual bool isPrecise() const { return false; }
+      // whether that step meets the npc, and how far along it; changes nothing. distance comes as the whole step
+      virtual bool meetsPrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to, float& distance) const {
+        (void)other; (void)from; (void)to; (void)distance; return true; }
       virtual bool onCollidePrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to){(void)from; (void)to; return onCollide(other); }
       };
 
