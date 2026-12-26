@@ -195,6 +195,22 @@ class MoveAlgo final {
 
     // Opt-in native movement observation, scoped to one tick; absent outside a body trace.
     struct MovementTrace;
+    struct LegacyTickCtx;
+    enum class TickStep : uint8_t {
+      Continue,
+      ReturnFalse,
+      ReturnTrue,
+      };
+
+    void     applyWaterFlow(LegacyTickCtx& ctx);
+    void     guardBowEdgeMove(const LegacyTickCtx& ctx);
+    bool     tickVirtualWalking(LegacyTickCtx& ctx, const Tempest::Vec3& assist);
+    TickStep tryLegacyStationaryFastPath(const LegacyTickCtx& ctx);
+    TickStep stepLegacyMove(LegacyTickCtx& ctx);
+    TickStep sampleLegacySurfaceAndJump(LegacyTickCtx& ctx);
+    TickStep resolveLegacyWater(LegacyTickCtx& ctx);
+    TickStep resolveLegacyAirborne(LegacyTickCtx& ctx);
+    bool     resolveLegacyGround(LegacyTickCtx& ctx);
 
     void    tickMobsi (uint64_t dt);
     void    tickClimb (uint64_t dt);
