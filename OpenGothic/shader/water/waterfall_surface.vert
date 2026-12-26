@@ -44,10 +44,33 @@ void main() {
   // Above the lip all flight times clamp to zero. Only texture advection
   // uses the inlet projection. The travelling hole stays on packet time.
   float flowTime = t;
-  if(t<.5 && dot(spill.xyz,spill.xyz)>0.) {
+  vec2 across = vec2(spill.z,-spill.x);
+  bool directed = dot(across,across)>0.;
+  if(t<.5 && directed) {
     float inlet = dot(pos-lanes[lane].lip.xyz,spill.xyz)-.55;
     float w = t*2.;
     flowTime = inlet+(t-inlet)*(w*w*(3.-2.*w));
+    }
+  // Sample across the current in the undeformed sheet. A fixed world
+  // projection would sweep the pattern sideways as the water descends.
+  const vec2 projection = vec2(.0031,.0019);
+  float transverse = dot(pos.xz,projection);
+  if(directed) {
+    across = normalize(across);
+    float x = dot(pos.xz-centerPhase.xz,across);
+    transverse = dot(centerPhase.xz,projection)+length(projection)*x;
+    // Both faces share the same travelling gaps and lateral displacement.
+    float fall = smoothstep(.09,.42,t)*smoothstep(45.,220.,pos.y-centerPhase.y);
+    float release = (t-spill.w)*(6.28318530718/67.);
+    // At a given flight time the lateral gradient is bounded by 0.63.
+    float swell = sin(.023*x+39.*release);
+    float curl = sin(.039*x-108.*release+1.7);
+    pos.xz += across*fall*(17.*swell+6.*curl);
+    float strand = sin(.068*x+14.*release+1.4*swell);
+    // Break the solid side walls first, retaining denser cores.
+    float side = abs(dot(normal.xz,across));
+    float split = smoothstep(.54,1.22,strand+.48*curl-.26*swell+.42*side*side);
+    opacity *= 1.-fall*split;
     }
   gl_Position = scene.viewProject*vec4(pos,1.);
   // Project onto the same 3i+1 sample grid as the sharp spray pass.
@@ -55,8 +78,8 @@ void main() {
   gl_Position.xy = ((gl_Position.xy+gl_Position.w)*vec2(scene.screenRes))/(3.*extent)-gl_Position.w;
   outWorldPos = pos;
   outUv = vec2(flowTime-centerPhase.w,air);
-  outMeta = vec4(flowTime,0.,frame.weight*lanes[lane].live[cs]*opacity,0.);
-  outBasis = vec4(normal,0.);
+  outMeta = vec4(flowTime,transverse,frame.weight*lanes[lane].live[cs]*opacity,flowTime-spill.w);
+  outBasis = vec4(normal,pos.y-centerPhase.y);
   outKind = 4.;
   outRight = vec3(0.);
   }

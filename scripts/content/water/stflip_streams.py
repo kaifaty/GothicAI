@@ -546,8 +546,11 @@ def round_inlets(pos, tri, streams, meta):
             blend[mask] = weight
             pos[mask] += delta * (.96*weight*(1/np.maximum(scale,.35)-1))[:,None]
 
-    # Relax ridges at the seams of the emitters using only connected
-    # triangles. Never smooth across a gap between sheets.
+    relax_surface(pos, tri, blend)
+
+
+def relax_surface(pos, tri, blend):
+    """Relax connected triangles without bridging gaps between sheets."""
     faces = tri[(blend[tri] > 0).any(axis=1)]
     src = faces.ravel()
     dst = faces[:,[1,2,0]].ravel()
@@ -557,6 +560,50 @@ def round_inlets(pos, tri, streams, meta):
             total = np.bincount(src, axis[dst], minlength=len(pos))
             total += np.bincount(dst, axis[src], minlength=len(pos))
             axis += .5*blend*(total/np.maximum(degree,1)-axis)
+
+
+def fit_greg_crest(pos, tri):
+    """Meet both stream outlets in NEWWORLD chunk 7_-3 (Gothic cm)."""
+    # The simulation has one release height. The west and east rims of
+    # NW_MISC_SWAMPWATER_01_SEA_01 actually follow different bank profiles.
+    x, y, z = pos.T
+    stations = [47041,47147,47211,47342,47431,48075,48187,48378,48437]
+    rim = np.interp(x, stations, [2377,2336,2318,2313,2313,2384,2372,2359,2414])
+    edge = np.interp(x, stations, [-13050,-12977,-12964,-13058,-13150,
+                                    -13329,-13259,-13261,-13374])
+
+    def smooth(t):
+        t = np.clip(t,0.,1.)
+        return t*t*(3.-2.*t)
+
+    # Reuse the upstream rows of the sheet. Meet the stream below its
+    # surface, then roll over the final bend without exposing a back face.
+    weight = smooth((y-2000.)/400.)
+    # The right bank of the west outlet climbs faster and the simulated
+    # inlet ends earlier there. Stretch those rows farther into the bed.
+    bank = smooth((x-47225.)/145.)*smooth((48075.-x)/644.)
+    # On the opposite side the bank runs from (47041,-13050) to
+    # (46989,-13219). Pull the rounded inlet over the exposed bed.
+    flank = smooth((47200.-x)/145.)
+    z -= (125.+55.*bank+18.*flank)*weight*smooth((edge+135.-z)/160.)
+    upstream = edge-z
+    # Rise per cm along -Z, measured at the two banks of each outlet.
+    slope = np.interp(x, stations, [.22,.18,.13,.23,.41,.69,.43,.43,.36])
+    bed = rim+slope*np.clip(upstream,0.,180.)
+    # Ease the top into the slope. The clearance at the rim must cover
+    # the water depth fade, then decrease before the fully developed jet.
+    bend = smooth(1.-upstream/(145.+45.*bank))*smooth((upstream+190.)/190.)
+    y += (bed-2411.+54.*bend)*weight
+    shoulder = flank*weight*smooth((upstream+105.)/115.)
+    x -= shoulder*(24.+.36*np.clip(upstream,0.,150.))
+    y -= shoulder*16.*smooth((upstream+65.)/125.)
+
+    # Roll the high east bank into the crest. Keep the west seam, overlap
+    # and the freely falling rows in their original positions.
+    crest = weight*smooth((135.-upstream)/110.)*smooth((x-47100.)/105.)
+    ends = smooth((x-48365.)/75.)
+    y -= 18.*ends*crest
+    relax_surface(pos, tri, crest)
 
 
 def surface_nets(field):
@@ -740,6 +787,10 @@ def write_surface(mesh, baked, first, overlap, cache, lips, cell, native_run=Non
             if not len(tri) or len(pos)>65535 or len(tri)>150000:
                 raise ValueError(f"Invalid surface size at frame {frame}")
             round_inlets(pos, tri, streams, meta)
+            carriers = pos
+            if site == "greg":
+                carriers = pos.copy()
+                fit_greg_crest(pos, tri)
             if combined:
                 # The rounded crest compresses some faces. Flip their diagonal
                 # if centimetre packing would collapse a triangle to a line.
@@ -762,9 +813,9 @@ def write_surface(mesh, baked, first, overlap, cache, lips, cell, native_run=Non
             samples = left+(right-left)*(age-base)[:,:,None]
             xyz = guides[:,:,1:4].copy()
             xyz[:,:,[0,2]] += samples[:,:,:2]
-            _, nearest = cKDTree(xyz.reshape(-1,3)).query(pos)
+            _, nearest = cKDTree(xyz.reshape(-1,3)).query(carriers)
             lane, section = np.divmod(nearest,levels)
-            flight = times[lane,section]+(xyz[lane,section,1]-pos[:,1])/guides[lane,section,4]
+            flight = times[lane,section]+(xyz[lane,section,1]-carriers[:,1])/guides[lane,section,4]
             if site == "bengar" and (len(guides) > 255 or not np.isfinite(flight).all()
                                      or flight.max() > 2.55):
                 raise ValueError(f"Bengar stream exceeds packed vertex range at frame {frame}")
@@ -779,10 +830,10 @@ def write_surface(mesh, baked, first, overlap, cache, lips, cell, native_run=Non
             verts[:,10] = np.rint(flight*100).clip(0,255)
             # A coarse cell can turn detached spray into an opaque plate.
             # Keep its geometry, but fade it beyond the measured flow.
-            delta = pos[:,[0,2]]-xyz[lane,section][:,[0,2]]
+            delta = carriers[:,[0,2]]-xyz[lane,section][:,[0,2]]
             distance = np.linalg.norm(delta,axis=1)
             support = np.clip((180-distance)/100,0,1)
-            local = (pos-pivot)[:,[0,2,1]]*[-.01,-.01,.01]
+            local = (carriers-pivot)[:,[0,2,1]]*[-.01,-.01,.01]
             air = np.rint(surface_air(cache,frame,local)*31)
             verts[:,11] = air+32*np.rint(support*7)
             verts.tofile(out)
@@ -795,7 +846,7 @@ def write_surface(mesh, baked, first, overlap, cache, lips, cell, native_run=Non
             tri.astype("<u2").tofile(out)
             records.append([len(pos),len(tri)])
     streams["surface"] = records
-    if site == "xardas":
+    if site in ("xardas", "greg"):
         streams["spill_velocity"] = (-SPILL_SPEED*np.asarray(meta["flow_dir_blender_xy"])).tolist()
     path.write_text(json.dumps(streams,allow_nan=False))
 

@@ -37,7 +37,8 @@ layout(location = 4) out float outKind;   // 0=falling, 1=droplet, 2=boil, 3=cro
 layout(location = 5) out vec3  outRight;  // world +X_local axis (aligned with increasing cellU)
 
 void main() {
-  const WfParticle p = particles[uint(gl_InstanceIndex)+(flip.enabled==2u ? flip.cols : 0u)];
+  // Direct draws start at vertex zero. Indirect draws offset whole quads.
+  const WfParticle p = particles[uint(gl_InstanceIndex)+uint(gl_VertexIndex)/6u];
   const float maxL   = p.velLife.w;
   if(flip.enabled!=2u && (maxL <= 0.01 || p.posAge.w < 0.0 || p.posAge.w >= maxL)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

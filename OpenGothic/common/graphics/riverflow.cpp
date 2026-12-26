@@ -773,7 +773,10 @@ void RiverSystem::update(const Tempest::Vec3& camPos, uint64_t tickCount, bool e
 
     std::vector<Tri>         localWater;
     std::vector<ObstacleTri> localObs;
-    {
+    // The worker already owns the exact clipped geometry for this tile.
+    // Recollect only if streaming changed the inputs or the camera left it.
+    const bool current=completed && result.epoch==curEpoch && result.ox==ox && result.oz==oz;
+    if(!current) {
       std::lock_guard<std::mutex> guard(sync);
       const float maxX = ox + FlowExtentCm;
       const float maxZ = oz + FlowExtentCm;
@@ -798,9 +801,10 @@ void RiverSystem::update(const Tempest::Vec3& camPos, uint64_t tickCount, bool e
     auto matches=[&](const FlowMap& map) {
       return map.ox==ox && map.oz==oz && map.geometry.water==localWater && map.geometry.obstacles==localObs;
       };
-    const bool reuse=hasBuilt && matches(built);
-    if(!localWater.empty() && !reuse && !matches(result)) {
+    const bool reuse=!current && hasBuilt && matches(built);
+    if(!current && !localWater.empty() && !reuse && !matches(result)) {
       FlowMap next;
+      next.epoch=curEpoch;
       next.ox=ox;
       next.oz=oz;
       next.geometry.water=std::move(localWater);
@@ -815,7 +819,7 @@ void RiverSystem::update(const Tempest::Vec3& camPos, uint64_t tickCount, bool e
       builtEpoch   = curEpoch;
       hasBuilt     = true;
       if(!reuse) {
-        built=localWater.empty() ? FlowMap{} : std::move(result);
+        built=(!current && localWater.empty()) ? FlowMap{} : std::move(result);
         curFlow.active=false;
         waterYGrid=std::move(built.heights);
         if(built.active) {
