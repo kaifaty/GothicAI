@@ -119,12 +119,12 @@ struct Start {
   const WorldCatalogue* catalogue() const { return table.source ? table.source->catalogue() : nullptr; }
   };
 
-std::unique_ptr<Start> start(const fs::path& dir, const fs::path& over, bool catalogue) {
+std::unique_ptr<Start> start(const fs::path& dir, const fs::path& over, bool catalogue, const fs::path& out={}) {
   LogCapture log;
   auto s=std::make_unique<Start>();
   const auto started=Clock::now();
   const auto manifest=readWorldChunkManifest(dir);
-  s->landscape=catalogue ? startWorldChunks(dir,over,manifest,s->table,true) : readWorldChunks(dir,over,&s->table);
+  s->landscape=catalogue ? startWorldChunks(dir,over,manifest,s->table,true,out) : readWorldChunks(dir,over,&s->table);
   s->cloth=WorldCloth::extract(s->landscape,&s->table);
   s->ms=msSince(started);
   s->clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
@@ -882,8 +882,14 @@ void componentStreaming(const fs::path& root) {
 void fixtureSets(const fs::path& root) {
   const auto selection=root/"selection";
   writeWorldChunks(selectionMesh(),fixtureSource,selection);
+  const auto source=root/"uncooked";
+  fs::copy(selection,source,fs::copy_options::recursive);
   cookWorldChunks(selection);
   expectCatalogue("selection",selection);
+  const auto cached=start(source,{},true,selection);
+  require(cached->catalogue()!=nullptr,"external catalogue: "+cached->log);
+  compareStarts("external catalogue",*start(selection,{},false),*cached);
+  require(cached->table.source->reads().cooked==cached->table.entries.size(),"external cells fell back to GLB");
 
   const auto chunks=root/"chunks";
   writeWorldChunks(chunkFixtureMesh(),fixtureSource,chunks);

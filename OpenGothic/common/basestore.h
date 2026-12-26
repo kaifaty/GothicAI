@@ -34,6 +34,11 @@ std::filesystem::path cacheRoot();
 // Empty has the same meaning as unset: automatic resolution.
 // Import-only callers provide these hooks through basestoreimport.h; the game leaves them empty.
 using Import = std::function<void(const std::filesystem::path&)>;
+// Optional local derivative of a verified base. Never part of the published base.
+std::filesystem::path packedMeshPath(std::string_view fingerprint);
+void preparePackedMeshes(std::string_view fingerprint, const Import& verify, const Import& cook);
+std::filesystem::path worldCachePath(std::string_view fingerprint);
+void prepareWorld(std::string_view fingerprint, const std::filesystem::path& name, const Import& verify, const Import& cook);
 using IdentifyVideos = std::function<VideoData::Identity()>;
 struct Profile {
   // An empty value keeps the compatibility selection rules.

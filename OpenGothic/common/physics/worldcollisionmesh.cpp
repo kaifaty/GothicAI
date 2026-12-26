@@ -47,8 +47,7 @@ CookedWorld readLoaded(const CookedSet& set, const CookedIndex& index, const Wor
   for(size_t i=0;i<world.manifest.cells.size();++i) {
     const auto& name = world.manifest.cells[i].drawFile();
     const auto glb = chunkGlbPath(set.dir,set.overrideDir,name);
-    auto path = glb;
-    path.replace_extension(".wcb");
+    const auto path = set.chunkPath(glb);
     file = path.string();
     try {
       std::error_code error;

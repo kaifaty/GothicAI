@@ -60,6 +60,27 @@ with the current build to check cancellation, retry and one-time flags.
 
 ---
 
+### A standalone scene without a player
+
+[Solar Clock](../mods/fixtures/solar_clock/) uses the existing SDK v4 manifest. Set `"kind": "game"` and set `game.player_archetype` to the reserved value `"@none"`. An omitted or empty field still selects `PC_HERO`. Supply a player archetype to use the normal RPG path. Keep an existing game's choice consistent across saves.
+
+The first blocked operation was starting a session without creating an actor. A Luau callback runs too late to cancel that step. The manifest reader now recognizes the explicit opt-out, `ModGameRules` skips the hero alias and `GameSession` starts the free camera 200 cm above the world start point. Without a player the free camera drives landscape residency. The package uses `ui.register_hotkey`, `modkit:hotkey`, `tx:set_time` and `tx:set_state` for the clock. It needs no NPCs, inventory, guild data or chapters.
+
+From a configured build, use a fresh output directory. The generator adds the procedural meadow to the fixture. The source fixture alone has no terrain and is excluded from the store.
+
+```sh
+cmake --build OpenGothic/build --target gothic-standalone-game-contract Gothic2Notr
+root="$PWD"
+bin="$root/OpenGothic/build/opengothic"
+mkdir -p .bench-out
+run=$(mktemp -d "$root/.bench-out/solar-clock.XXXXXX") || exit 1
+"$bin/gothic-standalone-game-contract" &&
+"$bin/gothic-standalone-game-contract" --write-solar-clock "$run/game" &&
+(cd "$run" && "$bin/Gothic2Notr" --game "$run/game" --engine-core "$root/assets/engine-core" -nomenu -nointro)
+```
+
+Move the camera with the forward/back controls. Alt+7 selects midnight, then noon. After the first press use **Esc → Quick Save**, then **Esc → Load Quick Save** and press Alt+7 again. Keep the separate working directory so the quick slot cannot overwrite another game’s save. Expect noon and the saved viewpoint. The contract also checks full restart, data reload, absence of stock factions, session exit and the existing RPG template. A full reload starts a fresh game. The example still links the RPG library and does not provide a general camera scripting API.
+
 ## Quick start (5 minutes)
 
 ### 1. Create a fashion skeleton
@@ -128,7 +149,7 @@ Rules:
 - **Deterministic loading order:** topological sorting by `dependencies` (hard dependence) and `load_after` (soft if the mod is installed), with equality - lexicographically `id`. Cycles and active `conflicts` veer away.
 - **`state_schema`**: whole `>= 1`. If the save version is smaller than the current one, the engine will call `migrate(from_schema, to_schema, state)` from the `scripts/migrations.luau`.
 - **`scripts`** *(optionally)*: an array of Luau scripts relative paths (e.g, `["scripts/items.luau", "scripts/spells.luau"]`;  `..` paths or absolute deviations). If the field is not specified, the engine sequentially connects the found `scripts/items.luau`, `scripts/spells.luau` and `scripts/main.luau` to one isolated `lua_State` mode.
-- **`kind`** *(optionally)*: `"mod"` (default: addon over the game) or `"game"` (self-propelled RPG, run by the `--game <папка_или_id>` flag without files Gothic II).  `kind: "game"` requires `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, and v58+ saves are written `"game_id"`. Examples: [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) and full vertical slice [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
+- **`kind`** *(optionally)*: `"mod"` (default: addon over the game) or `"game"` (standalone game launched with `--game <directory_or_id>` without Gothic II files).  `kind: "game"` requires `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, and v58+ saves are written `"game_id"`. Examples: [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) and full vertical slice [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
 
 ---
 
@@ -320,6 +341,8 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+2026-12-26 — [Solar Clock](#a-standalone-scene-without-a-player) exercises playerless startup, camera input, hot reload and slot persistence (#2494).
 
 2026-12-25 — [#2492](https://github.com/kaifaty/GothicAI/issues/2492). M5d checks
 veto, nested presentation, source dialog patches and chapter persistence. M5b checks

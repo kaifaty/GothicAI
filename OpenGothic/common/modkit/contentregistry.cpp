@@ -361,8 +361,12 @@ bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& 
       cfg.entryWorld.assign(m->value.GetString(), m->value.GetStringLength());
     if(auto m = g.FindMember("start_waypoint"); m != g.MemberEnd() && m->value.IsString())
       cfg.startWaypoint.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0)
+    // SDK v4 treats both an omitted archetype and an empty string as the RPG default.
+    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0) {
       cfg.playerArchetype.assign(m->value.GetString(), m->value.GetStringLength());
+      if(cfg.playerArchetype == "@none")
+        cfg.playerArchetype.clear();
+      }
     if(auto m = g.FindMember("rules"); m != g.MemberEnd() && m->value.IsString())
       cfg.rulesFile.assign(m->value.GetString(), m->value.GetStringLength());
     if(auto m = g.FindMember("ai_pack"); m != g.MemberEnd() && m->value.IsString())

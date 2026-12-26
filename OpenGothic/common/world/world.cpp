@@ -268,7 +268,8 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     {
     Resources::TextureLoadScope textureLoadScope{bool(residency)};
     const auto* profile=std::getenv("OPENGOTHIC_VOB_STREAMING");
-    const bool stream=profile && std::string_view(profile)=="components";
+    const bool stream=profile ? std::string_view(profile)=="components" :
+                                streamLandscape && !Resources::isStandaloneMode();
     if(!world.scene.empty()) {
       if(stream && (!residency || (wview && !streamLandscape)))
         throw std::runtime_error("static components require chunk streaming");
@@ -454,8 +455,9 @@ void World::updateLandscape(const Camera& camera) {
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
     }
-  if(!residency || !npcPlayer) {
-    if(textureLoadingPending && npcPlayer) {
+  const bool hasFocus = npcPlayer || camera.isFree();
+  if(!residency || !hasFocus) {
+    if(textureLoadingPending && hasFocus) {
       Resources::finishTextureLoading();
       textureLoadingPending=false;
       textureStartup.end();
@@ -467,7 +469,8 @@ void World::updateLandscape(const Camera& camera) {
     wview->prepareLandscapeWork(transfer.phase!=Transfer::Idle);
   residency->setLookAhead(Resources::textureLookAhead());
   // While casting, keep the old camera cell and preload the destination as Near.
-  const auto focus=transfer.phase==Transfer::Idle ? npcPlayer->position() : transfer.goal();
+  const auto focus=!npcPlayer ? camera.originLwc() :
+                   transfer.phase==Transfer::Idle ? npcPlayer->position() : transfer.goal();
   residency->update(focus,teleporting() ? focus : camera.originLwc(),camera.zFar());
   if(staticParts && wview) wobj.detectMover([](MoveTrigger& mover){ mover.updateView(); });
   // Rendering has joined. Collect the latest camera, mover and attachment

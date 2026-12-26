@@ -1618,7 +1618,7 @@ void MainWindow::render(){
     if(auto world = Gothic::inst().world()) {
       auto hero = Gothic::inst().player();
       auto camera = Gothic::inst().camera();
-      if(hero!=nullptr && camera!=nullptr) {
+      if(camera!=nullptr && (hero!=nullptr || camera->isFree())) {
         { FrameProfile::Scope timing(FrameProfile::Zone::LandscapeUpdate); world->updateLandscape(*camera); }
         Bench::sampleStreaming(*world);
         }
