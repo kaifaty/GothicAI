@@ -24,6 +24,10 @@ using namespace Tempest;
 using namespace Tempest::Detail;
 
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
+// A stage that both waits between the queues block (VDevice::submit): a timestamp of a later one could pass them.
+static constexpr auto AfterAsyncWait = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+static constexpr std::string_view AsyncWait = "Async-wait";
+
 VFrameProfileQueries::~VFrameProfileQueries() {
   vkDestroyQueryPool(device,pool,nullptr);
   vkDestroyQueryPool(device,timestamps,nullptr);
@@ -36,6 +40,20 @@ bool VFrameProfileQueries::span(const uint64_t* ticks, uint32_t first, uint64_t&
     return false;
   ns=uint64_t(double((end-begin)&timestampMask)*timestampPeriod+0.5);
   return true;
+  }
+
+void VFrameProfileQueries::addAsync(const std::shared_ptr<VFrameProfileQueries>& query) {
+  query->gpuRecord=gpuRecord;
+  query->passRecord=passRecord;
+  FrameProfile::asyncSubmitted(query->gpuRecord);
+  async.push_back(query);
+  }
+
+bool VFrameProfileQueries::readTicks(uint64_t* ticks) const {
+  // The fence has signalled: the results are read without waiting, like the statistics.
+  return timestamps!=VK_NULL_HANDLE && timestampCount>=2 &&
+         vkGetQueryPoolResults(device,timestamps,0,timestampCount,sizeof(uint64_t)*timestampCount,ticks,
+                               sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS;
   }
 
 void VFrameProfileQueries::complete(bool success) {
@@ -52,16 +70,35 @@ void VFrameProfileQueries::complete(bool success) {
     record=nullptr;
     }
 
-  // The fence has signalled: the results are read without waiting, like the statistics above.
+  completeTimes(success,nullptr,nullptr);
+  }
+
+void VFrameProfileQueries::completeTimes(bool success, const VFrameProfileQueries* frame, const uint64_t* graphics) {
   uint64_t ticks[MaxTimestamps]={};
-  const bool timed=success && timestamps!=VK_NULL_HANDLE && timestampCount>=2 &&
-                   vkGetQueryPoolResults(device,timestamps,0,timestampCount,sizeof(uint64_t)*timestampCount,ticks,
-                                         sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS;
-  if(gpuRecord!=nullptr) {
-    uint64_t ns=0;
-    const bool ok=timed && span(ticks,0,ns);
-    FrameProfile::gpuCompletedNs(gpuRecord,ns,ok);
-    gpuRecord=nullptr;
+  uint64_t ns=0;
+  const bool timed=success && readTicks(ticks);
+  const bool whole=timed && span(ticks,0,ns);
+  if(frame==nullptr) {
+    for(auto& query:async)
+      query->completeTimes(success,this,whole ? ticks : nullptr);
+    async.clear();
+    if(gpuRecord!=nullptr)
+      FrameProfile::gpuCompletedNs(gpuRecord,ns,whole);
+    } else {
+    FrameProfile::asyncCompletedNs(gpuRecord,ns,whole);
+    }
+  gpuRecord=nullptr;
+
+  // Where this buffer stands in the frame. Queues of a device count the same clock, yet nothing promises that they
+  // agree, so the async span has to start after the frame does and end before the graphics queue stops waiting for it.
+  const uint64_t* const origin=frame==nullptr ? (whole ? ticks : nullptr) : graphics;
+  bool placed=origin!=nullptr && whole;
+  if(placed && frame!=nullptr) {
+    const auto at=[&](uint64_t tick) { return (tick-origin[0])&timestampMask; };
+    placed=frame->timestampMask==timestampMask && at(ticks[0])<=at(ticks[1]) && at(ticks[1])<=at(origin[1]);
+    for(const auto& r:frame->regions)
+      if(r.timed && r.labelView()==AsyncWait)
+        placed=placed && at(ticks[1])<=at(origin[r.first+1]);
     }
   if(passRecord!=nullptr) {
     std::vector<FrameProfile::GpuPass> out;
@@ -74,8 +111,11 @@ void VFrameProfileQueries::complete(bool success) {
       pass.drawCalls     = r.drawCalls;
       pass.dispatchCalls = r.dispatchCalls;
       pass.valid         = timed && r.timed && span(ticks,r.first,pass.gpuNs);
+      pass.async         = frame!=nullptr;
       if(!pass.valid)
         pass.gpuNs=0;
+      else if(placed)
+        pass.beginNs=uint64_t(double((ticks[r.first]-origin[0])&timestampMask)*timestampPeriod+0.5);
       out.emplace_back(std::move(pass));
       }
     FrameProfile::gpuPassesCompleted(passRecord,std::move(out));
@@ -84,10 +124,6 @@ void VFrameProfileQueries::complete(bool success) {
   }
 
 void VCommandBuffer::profileBegin() {
-  if(computeOnly) {
-    profileQueries.reset();
-    return;
-    }
   static const bool passTiming=[] {
     const auto* value=std::getenv("OPENGOTHIC_GPU_PASSES");
     return value!=nullptr && std::strcmp(value,"1")==0;
@@ -100,7 +136,7 @@ void VCommandBuffer::profileBegin() {
   if(profileQueries==nullptr || profileQueries.use_count()!=1) {
     auto query=std::make_shared<VFrameProfileQueries>();
     query->device=device.device.impl;
-    if(device.profilePipelineStatistics) {
+    if(device.profilePipelineStatistics && !computeOnly) {
       VkQueryPoolCreateInfo info={};
       info.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
       info.queryType=VK_QUERY_TYPE_PIPELINE_STATISTICS;
@@ -109,13 +145,14 @@ void VCommandBuffer::profileBegin() {
       info.pipelineStatistics=VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT;
       vkAssert(vkCreateQueryPool(device.device.impl,&info,nullptr,&query->pool));
       }
-    if(device.timestampBits>0) {
+    const uint32_t bits=computeOnly ? device.asyncTimestampBits : device.timestampBits;
+    if(bits>0) {
       VkQueryPoolCreateInfo info={};
       info.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
       info.queryType=VK_QUERY_TYPE_TIMESTAMP;
       info.queryCount=VFrameProfileQueries::MaxTimestamps;
       vkAssert(vkCreateQueryPool(device.device.impl,&info,nullptr,&query->timestamps));
-      query->timestampMask  =device.timestampBits>=64 ? ~uint64_t(0) : ((uint64_t(1)<<device.timestampBits)-1);
+      query->timestampMask  =bits>=64 ? ~uint64_t(0) : ((uint64_t(1)<<bits)-1);
       query->timestampPeriod=device.timestampPeriod;
       }
     if(vkEncodeBatchEnabled())
@@ -136,7 +173,7 @@ void VCommandBuffer::profileBegin() {
   if(query.timestamps!=VK_NULL_HANDLE) {
     vkCmdResetQueryPool(impl,query.timestamps,0,VFrameProfileQueries::MaxTimestamps);
     query.timestampCount=2;
-    profileTimestamp(0);
+    profileTimestamp(0,computeOnly ? AfterAsyncWait : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
     }
   }
 
@@ -172,7 +209,8 @@ void VCommandBuffer::profileRegion(std::string_view tag, VkPipelineStageFlagBits
   r.timed=query.timestamps!=VK_NULL_HANDLE && query.timestampCount+2<=VFrameProfileQueries::MaxTimestamps;
   if(r.timed) {
     query.timestampCount+=2;
-    profileTimestamp(r.first,stage);
+    // Nothing runs ahead of the first region of an async buffer but the wait for the graphics queue.
+    profileTimestamp(r.first,computeOnly && idx==0 ? AfterAsyncWait : stage);
     }
   query.region=idx;
   }
@@ -1904,9 +1942,19 @@ void VCommandBuffer::joinAsyncCompute() {
   if(state==RenderPass)
     endRendering();
   resState.finalize(*this);
+#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
+  // The wait stands apart from the pass that was open here and goes on after it.
+  std::string label;
+  if(profileQueries!=nullptr && profileQueries->region!=size_t(-1))
+    label = profileQueries->regions[profileQueries->region].labelView();
+  profileRegion(AsyncWait);
+#endif
   newChunk();
   if(!asyncJobs.empty() && asyncJobs.back().joinChunkIdx==~0u)
     asyncJobs.back().joinChunkIdx = uint32_t(chunks.size());
+#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
+  profileRegion(label,AfterAsyncWait);
+#endif
   state = PostRenderPass;
   }
 

@@ -534,6 +534,7 @@ The complete column set is:
 | `tree_bough_nodes`, `tree_bough_source_cards`, `tree_bough_parent_cards`, `tree_bough_triangles`, `tree_bough_height_mpx` | Main-view foliage from trees with the hierarchy enabled. The first four columns sum submissions and the height is the maximum across visible hierarchy trees in thousandths of a pixel. The readback is delayed by the frame slots, with all five values sampled from the same draw. |
 | `mesh_impostors` | Impostor cards submitted to the main G-buffer after frustum culling. Each card submits two triangles. |
 | `gpu_ns`, `gpu_done`, `gpu_buffers` | Sum of the attempt's command buffer GPU time in nanoseconds (Metal `GPUEndTime-GPUStartTime`, Vulkan a timestamp pair per buffer); 1 only when all submitted buffers have valid timing; submitted buffer count |
+| `async_ns`, `async_done`, `async_buffers`, `gpu_timestamp_bits`, `async_timestamp_bits` | The same for the async compute queue of Vulkan, whose work lies inside the span of `gpu_ns` and must not be added to it, and the `timestampValidBits` of both queues. See [Async compute on Vulkan](../../docs/performance.md#how-it-works-now) |
 
 The complete `<zone>` list (each produces all four columns above):
 `tick`, `finish_step`, `camera`, `observations`, `bench`, `fence_poll`, `recycle`, `ui`,
@@ -638,7 +639,8 @@ On Vulkan, `OPENGOTHIC_GPU_PASSES=1` writes the same `.gpu.csv` columns with one
 Each region is a pair of `BOTTOM_OF_PIPE` timestamps, so a row runs from the end of the earlier work to the
 end of its own: work running without a barrier overlaps, rows must not be added into `gpu_ns`.
 Up to 255 regions per command buffer are timed, later ones get `valid=0`. Without the variable no region
-queries are written. `scripts/perf_report.py run` sums a label's valid rows per frame into `gpu_passes`
+queries are written. `queue` tells the graphics queue from the async one and `begin_ns` is the start of the pass from
+the start of the frame, empty when unknown. `scripts/perf_report.py run` sums a label's valid rows per frame into `gpu_passes`
 (`{"frames", "mean_ms", "p95_ms"}` per label) and a table in `report.md`; no `.gpu.csv`, no key.
 
 ### Plan and log

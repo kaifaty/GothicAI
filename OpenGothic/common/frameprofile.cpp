@@ -98,7 +98,8 @@ struct RecordedPass {
   const std::string* type;
   const std::string* labels;
   uint64_t gpuNs, vertexNs, fragmentNs, drawCalls, dispatchCalls;
-  bool valid;
+  bool valid, async;
+  uint64_t beginNs;
   };
 
 struct Record {
@@ -112,6 +113,8 @@ struct Record {
   std::atomic<uint64_t> amounts[Amounts]{};
   std::atomic<uint64_t> gpuNs{0};
   std::atomic<uint32_t> gpuBuffers{0}, gpuCompleted{0}, gpuValid{0};
+  std::atomic<uint64_t> asyncNs{0};
+  std::atomic<uint32_t> asyncBuffers{0}, asyncCompleted{0}, asyncValid{0};
   std::atomic<uint64_t> triangles{0};
   std::atomic<uint32_t> geometryBuffers{0}, geometryCompleted{0}, geometryValid{0};
   std::mutex detailMutex;
@@ -172,6 +175,7 @@ struct Recorder {
   std::unique_ptr<TextureRecord[]> textures;
   std::atomic<size_t> textureCount{0}, textureOverflow{0};
   size_t count=0,overflow=0;
+  std::atomic<uint32_t> graphicsBits{0}, asyncBits{0};
   std::atomic<bool> closed{false};
   std::atomic<Record*> current{nullptr};
   std::atomic<Record*> latest{nullptr};
@@ -201,7 +205,8 @@ struct Recorder {
         for(const auto* policy:{"player","normal","far","far2"})
           for(const auto* visible:{"out","in"})
             std::fprintf(file,",npc_anim_%s_%s_%s_n,npc_anim_%s_%s_%s_ns",tier,policy,visible,tier,policy,visible);
-      std::fprintf(file,",gpu_ns,gpu_done,gpu_buffers,triangles,geometry_done\n");
+      std::fprintf(file,",gpu_ns,gpu_done,gpu_buffers,triangles,geometry_done,"
+                        "async_ns,async_done,async_buffers,gpu_timestamp_bits,async_timestamp_bits\n");
       for(size_t i=0;i<count;++i) {
         auto& r=recordAt(i);
         std::fprintf(file,"%zu,%u,%llu,%s,%llu,%llu,%llu,%llu,%u,%u,%zu",i,unsigned(r.commandId),
@@ -227,7 +232,13 @@ struct Recorder {
         const auto geometryBuffers=r.geometryBuffers.load(std::memory_order_relaxed);
         const bool geometryDone=geometryBuffers>0 && geometryCompleted==geometryBuffers &&
                                 r.geometryValid.load(std::memory_order_relaxed)==geometryBuffers;
-        std::fprintf(file,",%llu,%u\n",(unsigned long long)r.triangles.load(std::memory_order_relaxed),unsigned(geometryDone));
+        std::fprintf(file,",%llu,%u",(unsigned long long)r.triangles.load(std::memory_order_relaxed),unsigned(geometryDone));
+        const auto asyncCompleted=r.asyncCompleted.load(std::memory_order_acquire);
+        const auto asyncBuffers=r.asyncBuffers.load(std::memory_order_relaxed);
+        const bool asyncDone=asyncBuffers>0 && asyncCompleted==asyncBuffers &&
+                             r.asyncValid.load(std::memory_order_relaxed)==asyncBuffers;
+        std::fprintf(file,",%llu,%u,%u,%u,%u\n",(unsigned long long)(asyncDone ? r.asyncNs.load(std::memory_order_relaxed) : 0),
+                     unsigned(asyncDone),unsigned(asyncBuffers),graphicsBits.load(),asyncBits.load());
         }
       std::fclose(file);
       }
@@ -249,7 +260,7 @@ struct Recorder {
     // GPU callbacks append only in memory. Write the pass sidecar after rendering
     // has stopped, just like the main frame profile, without per-frame disk I/O.
     if(auto* file=std::fopen((path+".gpu.csv").c_str(),"w")) {
-      std::fprintf(file,"attempt,cmd_id,segment,frame,encoder,type,labels,gpu_ns,vertex_ns,fragment_ns,draw_calls,dispatch_calls,valid\n");
+      std::fprintf(file,"attempt,cmd_id,segment,frame,encoder,type,labels,gpu_ns,vertex_ns,fragment_ns,draw_calls,dispatch_calls,valid,queue,begin_ns\n");
       for(size_t i=0;i<count;++i) {
         auto& r=recordAt(i);
         std::lock_guard guard(r.detailMutex);
@@ -260,9 +271,13 @@ struct Recorder {
             if(ch=='\"') std::fputc('\"',file);
             std::fputc(ch,file);
             }
-          std::fprintf(file,"\",%llu,%llu,%llu,%llu,%llu,%u\n",(unsigned long long)p.gpuNs,
+          std::fprintf(file,"\",%llu,%llu,%llu,%llu,%llu,%u,%s,",(unsigned long long)p.gpuNs,
                        (unsigned long long)p.vertexNs,(unsigned long long)p.fragmentNs,
-                       (unsigned long long)p.drawCalls,(unsigned long long)p.dispatchCalls,unsigned(p.valid));
+                       (unsigned long long)p.drawCalls,(unsigned long long)p.dispatchCalls,unsigned(p.valid),
+                       p.async ? "async" : "graphics");
+          if(p.beginNs!=UINT64_MAX)
+            std::fprintf(file,"%llu",(unsigned long long)p.beginNs);
+          std::fputc('\n',file);
           }
         }
       std::fclose(file);
@@ -422,6 +437,23 @@ void FrameProfile::gpuCompletedNs(void* record, uint64_t gpuNs, bool valid) {
   r.gpuCompleted.fetch_add(1,std::memory_order_release);
   }
 
+void FrameProfile::gpuQueues(uint32_t graphicsBits, uint32_t asyncBits) {
+  recorder().graphicsBits.store(graphicsBits);
+  recorder().asyncBits.store(asyncBits);
+  }
+void FrameProfile::asyncSubmitted(void* record) {
+  if(record!=nullptr) static_cast<Record*>(record)->asyncBuffers.fetch_add(1,std::memory_order_relaxed);
+  }
+void FrameProfile::asyncCompletedNs(void* record, uint64_t gpuNs, bool valid) {
+  if(record==nullptr) return;
+  auto& r=*static_cast<Record*>(record);
+  if(valid) {
+    r.asyncNs.fetch_add(gpuNs,std::memory_order_relaxed);
+    r.asyncValid.fetch_add(1,std::memory_order_relaxed);
+    }
+  r.asyncCompleted.fetch_add(1,std::memory_order_release);
+  }
+
 void* FrameProfile::geometrySubmitted() {
   if(!enabled()) return nullptr;
   auto* record=curRecord();
@@ -454,7 +486,7 @@ void FrameProfile::gpuPassesCompleted(void* record, std::vector<GpuPass>&& passe
     // Rehashing an unordered_set preserves pointers to its elements.
     const auto* type=&*rec.passNames.insert(std::move(p.type)).first;
     const auto* labels=&*rec.passNames.insert(std::move(p.labels)).first;
-    r.gpuPasses.push_back({type,labels,p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid});
+    r.gpuPasses.push_back({type,labels,p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid,p.async,p.beginNs});
     }
   }
 

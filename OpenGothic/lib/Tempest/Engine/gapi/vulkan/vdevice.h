@@ -476,6 +476,7 @@ class VDevice : public AbstractGraphicsApi::Device {
     bool                    profilePipelineStatistics=false;
 #endif
     uint32_t                timestampBits   = 0; // timestampValidBits of the graphics queue family
+    uint32_t                asyncTimestampBits = 0; // the same of the compute queue family; 0 without one
     double                  timestampPeriod = 0; // nanoseconds per timestamp tick
     std::atomic<uint64_t>   gpuTimeNs{0};        // lastGpuTime, written by VCommandBuffer::collectGpuTime
     std::atomic<uint32_t>   gpuTimeSerial{0};
