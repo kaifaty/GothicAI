@@ -367,6 +367,9 @@ void testDryFrozenCellsCastNoRays() {
   auto lid = world.addCollisionBody(new JPH::BoxShape({4.f, .1f, 4.f}), at(-300.f), 0, DynamicWorld::C_Object, true);
   check(expected > 0u && rays(open) > 0u && dyn.elementalStats().iceSlabs == 0u, "no slab grows under a lid");
   check(rays(open) == 0u && dyn.elementalStats().iceSlabs == 0u, "a resting lid casts no ray");
+  lid->setObjMatrix(at(-280.f));
+  check(rays(open) > 0u && dyn.elementalStats().iceSlabs == 0u, "a lid shifted over the water is examined");
+  check(rays(open) == 0u && dyn.elementalStats().iceSlabs == 0u, "and costs nothing once it rests again");
   lid->setObjMatrix(at(2000.f));
   check(rays(open) > 0u && dyn.elementalStats().iceSlabs == expected, "the slab grows once the lid is gone");
   }

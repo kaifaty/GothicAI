@@ -438,7 +438,7 @@ class CollisionWorld final {
     uint64_t landscapeStaticEpoch() const;
     // Water and small things, which landscapeStaticEpoch leaves out.
     uint64_t occluderEpoch() const;
-    bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
+    bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z, uint64_t since = 0) const;
     // Counts the moves behind overlapsMovedLandscape. An answer computed at move
     // N already knows them: ask only for the boxes that grew since.
     uint64_t landscapeMoves() const;

@@ -225,7 +225,8 @@ void DynamicWorld::updateIceSlabs() {
       if(known != noSlab.end() &&
          (known->second.dry ||
           (known->second.groundY == fc.groundY &&
-           !world->overlapsMovedLandscape(cx, known->second.waterY + 120.f, known->second.waterY + 4.f, cz))))
+           !world->overlapsMovedLandscape(cx, known->second.waterY + 120.f, known->second.waterY + 4.f, cz,
+                                          known->second.moves))))
         continue;
       if(!mayMeetWater(cx, cz, -worldHeight))
         continue;
@@ -239,7 +240,7 @@ void DynamicWorld::updateIceSlabs() {
         waterHit = world->rayCast(Tempest::Vec3(cx, worldHeight, cz), Tempest::Vec3(cx, -worldHeight, cz), kWaterMask, true);
         }
       if(!waterHit.hasHit) {
-        noSlab[key] = {fc.groundY, 0.f, true};
+        noSlab[key] = {fc.groundY, 0.f, true, world->landscapeMoves()};
         continue;
         }
 
@@ -249,7 +250,7 @@ void DynamicWorld::updateIceSlabs() {
                                              Tempest::Vec3(cx, waterY + 4.f, cz),
                                              landscapeMask, false);
       if(solidAbove.hasHit) {
-        noSlab[key] = {fc.groundY, waterY, false};
+        noSlab[key] = {fc.groundY, waterY, false, world->landscapeMoves()};
         continue;
         }
 

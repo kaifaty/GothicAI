@@ -275,6 +275,7 @@ struct DynamicWorld::ElementalState {
     float groundY = 0.f;
     float waterY  = 0.f;
     bool  dry     = false;
+    uint64_t moves = 0; // CollisionWorld::landscapeMoves it already knows
     };
   std::unordered_map<uint64_t, NoSlab>    noSlab;
   uint64_t                                noSlabEpoch = 0;
