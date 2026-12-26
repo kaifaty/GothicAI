@@ -245,7 +245,7 @@ void Item::setObjMatrix(const Tempest::Matrix4x4 &m) {
   pos.z = m.at(3,2);
   setLocalTransform(m);
   if(visual) {
-    visual->setObjMatrix(m);
+    visual->setObjMatrix(localTransform());
     visual->setTextureOwner(pos,true);
     }
   if(isPlacedItem() && !isDynamic())
@@ -261,7 +261,7 @@ void Item::setPhysicsMatrix(const Tempest::Matrix4x4& m) {
   // on rounding differences, keeping the whole floating contact island awake.
   setGlobalTransform(m);
   if(visual) {
-    visual->setObjMatrix(m);
+    visual->setObjMatrix(transform());
     visual->setTextureOwner(pos,true);
     }
   }

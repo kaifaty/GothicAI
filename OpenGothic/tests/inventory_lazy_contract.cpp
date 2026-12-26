@@ -3375,6 +3375,15 @@ void testItemVisualAndPlacedPhysicsPosContract(World& world, const TestSymbols& 
     CHECK(std::abs(obj->position().x - 4.f) < 1e-4f);
     CHECK(obj->probeBaseBytes() == bytesWithoutPhys);
 
+    // Promoting a live pose to the authored pose preserves its matrix value.
+    obj->applyPhysics(phys2);
+    obj->setGlobalTransform(obj->transform());
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 71.f) < 1e-4f);
+    CHECK(std::abs(obj->position().y - 82.f) < 1e-4f);
+    CHECK(std::abs(obj->position().z - 93.f) < 1e-4f);
+    CHECK(obj->localTransform().at(3, 0) == 71.f);
+
     obj->applyPhysics(phys1);
     obj->setLocalTransform(authored1);
     CHECK(!obj->hasPhysicsTransform());

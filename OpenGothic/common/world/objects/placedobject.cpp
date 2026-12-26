@@ -43,8 +43,9 @@ Vec3 PlacedObject::position() const {
   }
 
 void PlacedObject::setGlobalTransform(const Matrix4x4& p) {
-  clearPhysicsTransform();
+  // The input can refer to the current transform; copy it before releasing the override.
   pos   = p;
+  clearPhysicsTransform();
   local = pos;
 
   if(parent!=nullptr) {
