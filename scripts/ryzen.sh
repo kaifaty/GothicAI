@@ -695,8 +695,8 @@ if [[ "${1:-}" == __remote ]]; then
   exit $?
 fi
 
-queue="${RYZEN_RUNNER:-$ROOT/scripts}/gq"
 ACTION="${1:-}"
+queue="${RYZEN_RUNNER:-$ROOT/scripts}/gq"
 case "$ACTION" in setup|e2e|pytest|bench|clean|clean-cache|du) shift ;; *) echo 'Usage: scripts/ryzen.sh setup|e2e|pytest [args...]|bench <scenario> <out>|clean|clean-cache|du' >&2; exit 2 ;; esac
 if [[ -z "$RYZEN_HOST" ]]; then
   case "$ACTION" in

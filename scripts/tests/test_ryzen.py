@@ -196,6 +196,8 @@ import os
 from pathlib import Path
 import sys
 root = Path(os.environ['TEST_SESSION'])
+if sys.argv[1] == 'resolve':
+    sys.exit(0 if sys.argv[2:] == ['dev-ubuntu', 'test-shared'] else 1)
 with (root / 'requests.jsonl').open('a') as stream:
     stream.write(json.dumps(sys.argv[1:]) + '\n')
 name = sys.argv[sys.argv.index('--name') + 1]
@@ -341,15 +343,15 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
 
     def test_dev_ubuntu_offscreen_uses_two_batch_slots(self):
         opts = {'TEMPEST_OFFSCREEN': '1'}
-        result, requests = self.run_game('bench', host='dev-ubuntu', window=opts, prepare=False)
+        result, requests = self.run_game('bench', host='test-shared', window=opts, prepare=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.queue_options(requests[0]), [
-            '--host', 'dev-ubuntu', 'run', '--class', 'batch', '--threads', '3', '--mem', '5G',
+            '--host', 'test-shared', 'run', '--class', 'batch', '--threads', '3', '--mem', '5G',
             '--gpu-mem', '2G', '--max', '9m', '--wait-max', '23', '--name', 'bench smoke'])
         self.assertIn('RYZEN_BENCH_OFFSCREEN=1', requests[0])
         for conflict in ({'RYZEN_BENCH_CLASS': 'quiet'}, {'RYZEN_BENCH_WINDOW': '1'},
                          {'TEMPEST_OFFSCREEN_FPS': '0'}):
-            result, requests = self.run_game('bench', host='dev-ubuntu', window=opts | conflict)
+            result, requests = self.run_game('bench', host='test-shared', window=opts | conflict)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(requests, [])
 
