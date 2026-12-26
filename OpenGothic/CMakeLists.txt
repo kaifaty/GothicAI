@@ -485,6 +485,10 @@ if(UNIX)
   add_executable(gothic-mechanics-contract EXCLUDE_FROM_ALL tests/mechanics_contract.cpp)
   target_link_libraries(gothic-mechanics-contract PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-mechanics-contract PRIVATE -Wall -Wconversion -Werror)
+  # The journeys of a resident district between its regions: refused and changed orders, over a save too. No game files.
+  add_executable(gothic-district-travel-contract EXCLUDE_FROM_ALL tests/district_travel_contract.cpp)
+  target_link_libraries(gothic-district-travel-contract PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-district-travel-contract PRIVATE -Wall -Wconversion -Werror)
   # Lazy ring-buffer AiQueue contract; no game data.
   add_executable(gothic-aiqueue-contract EXCLUDE_FROM_ALL tests/aiqueue_contract.cpp)
   target_link_libraries(gothic-aiqueue-contract PRIVATE OpenGothic AiBridge)
@@ -998,7 +1002,6 @@ endif()
   if(NOT MSVC)
     target_compile_options(gothic-world-catalogue-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
-  # ChunkResidency flat open-addressed ChunkIndex, 32B ChunkGeom + 1-Lipschitz O(1) fast path, zero-alloc re-entrant ListenerList & RingBuffer contract + paired A/B/B/A microbenchmarks; platform layer, CPU only.
   # The sleepers by chunk (world/interestcells.h) and the regions around the hero (world/nearregions.h) against plain
   # code, and no allocations; CPU only.
   add_executable(gothic-interest-cells-contract EXCLUDE_FROM_ALL tests/interest_cells_contract.cpp)
@@ -1006,6 +1009,7 @@ endif()
   if(NOT MSVC)
     target_compile_options(gothic-interest-cells-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
+  # ChunkResidency flat open-addressed ChunkIndex, 32B ChunkGeom + 1-Lipschitz O(1) fast path, zero-alloc re-entrant ListenerList & RingBuffer contract + paired A/B/B/A microbenchmarks; platform layer, CPU only.
   add_executable(gothic-chunkresidency-contract EXCLUDE_FROM_ALL tests/chunkresidency_contract.cpp)
   target_link_libraries(gothic-chunkresidency-contract PRIVATE engine-platform)
   if(NOT MSVC)
