@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -1219,6 +1220,25 @@ class WorldObjects final {
     std::vector<std::unique_ptr<Npc>>  npcInvalid; // dead or invalid TA
     std::vector<std::unique_ptr<Npc>>  npcRemoved; // removed, but may have a dangling references in game
     std::vector<Npc*>                  npcNear;
+    uint32_t                           npcNearIterDepth = 0;
+    std::vector<Npc*>                  npcNearPendingErase;
+    struct NpcNearIterGuard final {
+      WorldObjects& self;
+      explicit NpcNearIterGuard(WorldObjects& self) noexcept : self(self) {
+        ++self.npcNearIterDepth;
+        }
+      ~NpcNearIterGuard() noexcept {
+        if(--self.npcNearIterDepth==0 && !self.npcNearPendingErase.empty())
+          self.flushPendingNpcNearErase();
+        }
+      NpcNearIterGuard(const NpcNearIterGuard&) = delete;
+      NpcNearIterGuard& operator=(const NpcNearIterGuard&) = delete;
+      };
+    bool isPendingNpcNearErase(const Npc* ptr) const noexcept {
+      return !npcNearPendingErase.empty() &&
+             std::find(npcNearPendingErase.begin(),npcNearPendingErase.end(),ptr)!=npcNearPendingErase.end();
+      }
+    void flushPendingNpcNearErase() noexcept;
     std::unordered_map<uint64_t,Npc*>         npcByEntityId;
     std::unordered_map<uint64_t,Interactive*> mobsiByEntityId;
     std::unordered_map<uint64_t,Item*>        itemByEntityId;

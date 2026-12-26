@@ -457,21 +457,31 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
     return;
 
   FrameProfile::Scope perception(FrameProfile::Zone::NpcPerception);
-  for(auto& ptr:npcNear) {
-    Npc& i = *ptr;
-    if(i.isPlayer() || i.isDead())
-      continue;
+  {
+    NpcNearIterGuard nearGuard(*this);
+    for(Npc* ptr:npcNear) {
+      if(isPendingNpcNearErase(ptr))
+        continue;
+      Npc& i = *ptr;
+      if(i.isPlayer() || i.isDead())
+        continue;
 
-    const uint64_t percNextTime = i.percNextTime();
-    if(percNextTime<=owner.tickCount()) {
-      i.perceptionProcess(*pl);
-      }
+      const uint64_t percNextTime = i.percNextTime();
+      if(percNextTime<=owner.tickCount()) {
+        i.perceptionProcess(*pl);
+        if(isPendingNpcNearErase(ptr))
+          continue;
+        }
 
-    if(i.processPolicy()==NpcProcessPolicy::AiNormal) {
-      for(auto& r:passive)
-        passivePerceptionProcess(r, *ptr, *pl);
+      if(i.processPolicy()==NpcProcessPolicy::AiNormal) {
+        for(auto& r:passive) {
+          passivePerceptionProcess(r, i, *pl);
+          if(isPendingNpcNearErase(ptr))
+            break;
+          }
+        }
       }
-    }
+  }
   for(auto& r:passive)
     if(r.deed!=nullptr)
       GameHost::inst().emitHeroDeed(*r.deed);
@@ -1372,7 +1382,10 @@ void WorldObjects::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* i
   if(itm!=nullptr)
     r.item   = itm->clsId();
 
-  for(auto& ptr:npcNear) {
+  NpcNearIterGuard nearGuard(*this);
+  for(Npc* ptr:npcNear) {
+    if(isPendingNpcNearErase(ptr))
+      continue;
     passivePerceptionProcess(r, *ptr, *pl);
     }
   }
@@ -1409,7 +1422,10 @@ void WorldObjects::passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& p
 
 void WorldObjects::emitPhysicsNoise(const PhysicsNoise& noise) {
   // Only fully simulated NPCs can respond; the cheap radius/gate checks precede rays.
-  for(auto* npc:npcNear) {
+  NpcNearIterGuard nearGuard(*this);
+  for(Npc* npc:npcNear) {
+    if(isPendingNpcNearErase(npc))
+      continue;
     if(npc==noise.culprit || !npc->canHearPhysicsNoise())
       continue;
     const float distance = npc->qDistTo(noise.position);

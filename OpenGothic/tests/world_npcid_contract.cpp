@@ -114,6 +114,13 @@ struct WorldNpcIdContract final {
   static const WorldObjects::NpcCellMap& npcCells(const WorldObjects& wo) noexcept { return wo.npcCells; }
   static const std::vector<Npc*>& animLodPinned(const WorldObjects& wo) noexcept { return wo.animLodPinned; }
   static const std::vector<Npc*>& deadNpcs(const WorldObjects& wo) { return wo.deadNpcs(); }
+  using NpcNearIterGuard = WorldObjects::NpcNearIterGuard;
+  static bool isPendingNpcNearErase(const WorldObjects& wo, const Npc* ptr) noexcept {
+    return wo.isPendingNpcNearErase(ptr);
+    }
+  static size_t npcNearPendingEraseSize(const WorldObjects& wo) noexcept {
+    return wo.npcNearPendingErase.size();
+    }
 
   static bool inNpcArr(const Npc& n) noexcept { return n.inNpcArr; }
   static uint32_t societyDispatchIndex(const Npc& n) noexcept { return n.societyDispatchIndex; }
@@ -2207,7 +2214,67 @@ void testIncrementalTakeNpcAndChurnContract(Gothic& gothic) {
   CHECK(wobj.simTierStats().full == fullIncremental);
   CHECK(wobj.npcNearList() == nearIncremental);
 
-  // Case E: takeNpc(hero) forces npcTiersRebuild & npcPoliciesRebuild so pl==nullptr transitions cleanly.
+  // Case E: Removing nearby NPCs while iterating npcNear (e.g. perception callback -> removeNpc)
+  // defers npcNear erasure until the outermost NpcNearIterGuard exits, preserving iterators & order.
+  {
+    std::vector<Npc*> nearby;
+    for(int j = 0; j < 4; ++j) {
+      Npc* n = world->addNpc(hero->instanceSymbol(),
+                             hero->position() + Tempest::Vec3{120.f + float(j) * 40.f, 0.f, 60.f});
+      CHECK(n != nullptr);
+      if(n != nullptr)
+        nearby.push_back(n);
+      }
+    WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+    CHECK(nearby.size() == 4);
+    if(nearby.size() == 4) {
+      const size_t sizeBefore = wobj.npcNearList().size();
+      const auto*  dataBefore = wobj.npcNearList().data();
+      std::vector<Npc*> visited;
+      {
+        WorldNpcIdContract::NpcNearIterGuard outerGuard(wobj);
+        for(Npc* ptr : wobj.npcNearList()) {
+          if(WorldNpcIdContract::isPendingNpcNearErase(wobj, ptr))
+            continue;
+          visited.push_back(ptr);
+          if(ptr == nearby[0]) {
+            // Nested callback removes both a later NPC (nearby[1]) and self (nearby[0]).
+            WorldNpcIdContract::NpcNearIterGuard innerGuard(wobj);
+            world->removeNpc(*nearby[1]);
+            world->removeNpc(*nearby[0]);
+            CHECK(wobj.npcNearList().size() == sizeBefore);
+            CHECK(wobj.npcNearList().data() == dataBefore);
+            CHECK(WorldNpcIdContract::isPendingNpcNearErase(wobj, nearby[0]));
+            CHECK(WorldNpcIdContract::isPendingNpcNearErase(wobj, nearby[1]));
+            CHECK(!WorldNpcIdContract::isPendingNpcNearErase(wobj, nearby[2]));
+            }
+          // Inner guard exited, outer still active: npcNear must still remain untouched.
+          CHECK(wobj.npcNearList().size() == sizeBefore);
+          }
+      }
+      CHECK(WorldNpcIdContract::npcNearPendingEraseSize(wobj) == 0);
+      CHECK(wobj.npcNearList().size() + 2 == sizeBefore);
+      CHECK(std::find(visited.begin(), visited.end(), nearby[0]) != visited.end());
+      CHECK(std::find(visited.begin(), visited.end(), nearby[1]) == visited.end());
+      CHECK(std::find(visited.begin(), visited.end(), nearby[2]) != visited.end());
+      CHECK(std::find(visited.begin(), visited.end(), nearby[3]) != visited.end());
+      CHECK(std::find(wobj.npcNearList().begin(), wobj.npcNearList().end(), nearby[0]) == wobj.npcNearList().end());
+      CHECK(std::find(wobj.npcNearList().begin(), wobj.npcNearList().end(), nearby[1]) == wobj.npcNearList().end());
+      CHECK(std::find(wobj.npcNearList().begin(), wobj.npcNearList().end(), nearby[2]) != wobj.npcNearList().end());
+      CHECK(std::find(wobj.npcNearList().begin(), wobj.npcNearList().end(), nearby[3]) != wobj.npcNearList().end());
+      WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+      WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+      assertCellsAndDispatchParity(*world, false);
+      world->removeNpc(*nearby[2]);
+      world->removeNpc(*nearby[3]);
+      WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+      WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+      assertCellsAndDispatchParity(*world, false);
+      }
+  }
+
+  // Case F: takeNpc(hero) forces npcTiersRebuild & npcPoliciesRebuild so pl==nullptr transitions cleanly.
   {
     auto takenHero = WorldNpcIdContract::takeNpc(wobj, hero);
     CHECK(takenHero != nullptr);
