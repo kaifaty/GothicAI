@@ -178,9 +178,9 @@ struct ResidentDistrict::WorldTemplate {
     return Society::NoPoint;
     }
 
-  static std::shared_ptr<const WorldTemplate> build(const World& owner, std::string_view rawJson,
-                                                    const std::filesystem::path& configPath,
-                                                    std::string_view configBytes) {
+  // Everything the clocks need; what belongs to the loaded world (way points, symbols, functions) is left unknown.
+  static std::shared_ptr<WorldTemplate> parse(std::string_view rawJson, const std::filesystem::path& configPath,
+                                              std::string_view configBytes) {
     auto tpl = std::make_shared<WorldTemplate>();
     tpl->rawSourceBytes   = uint32_t(rawJson.size());
     tpl->compressedSource = residentdistrict_detail::compressBytes(rawJson);
@@ -196,11 +196,6 @@ struct ResidentDistrict::WorldTemplate {
       if(std::unordered_set<std::string_view>(keys.begin(),keys.end()).size()!=keys.size())
         throw std::runtime_error("duplicate resident keys");
       }
-    if(tpl->data.version!=3 || tpl->data.dataFingerprint.empty() ||
-       tpl->data.dataFingerprint!=Resources::selectedBaseFingerprint() ||
-       !std::ranges::equal(tpl->data.worldName,owner.name(),
-                           [](unsigned char a,unsigned char b) { return std::toupper(a)==std::toupper(b); }))
-      throw std::runtime_error("resident district belongs to a different world or base");
     tpl->shifts = residentdistrict_detail::computeShifts(tpl->data);
     tpl->caches = std::make_unique<Society::SharedCaches>(tpl->data);
     tpl->pointByName.reserve(tpl->data.points.size());
@@ -208,16 +203,11 @@ struct ResidentDistrict::WorldTemplate {
     tpl->pointOccCells.resize(tpl->data.points.size());
     for(uint32_t i=0; i<tpl->data.points.size(); ++i) {
       tpl->pointByName.emplace(tpl->data.points.name[i],i);
-      tpl->wayPoints[i] = owner.findPoint(tpl->data.points.name[i],false);
       const auto& pos = tpl->data.points.pos[i];
       tpl->pointOccCells[i] = residentdistrict_detail::OccupancyCell::fromPosition(pos[0],pos[2]);
       }
     tpl->clockInstanceSymbols.resize(tpl->data.npcs.size(),size_t(-1));
-    for(size_t c=0; c<tpl->data.npcs.size(); ++c)
-      tpl->clockInstanceSymbols[c] = owner.rules().findSymbolIndex(tpl->data.npcs.id[c]);
     tpl->stateFns.resize(tpl->data.stateNames.size());
-    for(size_t s=0; s<tpl->data.stateNames.size(); ++s)
-      tpl->stateFns[s] = owner.rules().findFunction(tpl->data.stateNames[s]);
     if(tpl->routineShared) {
       const size_t clocks = tpl->data.npcs.size();
       tpl->clockRowsOffset.assign(clocks+1,0u);
@@ -232,6 +222,24 @@ struct ResidentDistrict::WorldTemplate {
         tpl->clockRowsIds[writePos[c]++] = loc;
         }
       }
+    return tpl;
+    }
+
+  static std::shared_ptr<const WorldTemplate> build(const World& owner, std::string_view rawJson,
+                                                    const std::filesystem::path& configPath,
+                                                    std::string_view configBytes) {
+    auto tpl = parse(rawJson,configPath,configBytes);
+    if(tpl->data.version!=3 || tpl->data.dataFingerprint.empty() ||
+       tpl->data.dataFingerprint!=Resources::selectedBaseFingerprint() ||
+       !std::ranges::equal(tpl->data.worldName,owner.name(),
+                           [](unsigned char a,unsigned char b) { return std::toupper(a)==std::toupper(b); }))
+      throw std::runtime_error("resident district belongs to a different world or base");
+    for(size_t i=0; i<tpl->data.points.size(); ++i)
+      tpl->wayPoints[i] = owner.findPoint(tpl->data.points.name[i],false);
+    for(size_t c=0; c<tpl->data.npcs.size(); ++c)
+      tpl->clockInstanceSymbols[c] = owner.rules().findSymbolIndex(tpl->data.npcs.id[c]);
+    for(size_t s=0; s<tpl->data.stateNames.size(); ++s)
+      tpl->stateFns[s] = owner.rules().findFunction(tpl->data.stateNames[s]);
     return tpl;
     }
   };

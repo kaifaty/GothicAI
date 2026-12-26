@@ -165,6 +165,7 @@ jobs:
             gothic-scheduler-contract \
             gothic-mechanics-contract \
             gothic-aiqueue-contract \
+            gothic-district-travel-contract \
             gothic-pose-contract \
             gothic-reach-rig-contract \
             gothic-footik-rig-contract \
@@ -296,6 +297,7 @@ jobs:
             gothic-scheduler-contract
             gothic-mechanics-contract
             gothic-aiqueue-contract
+            gothic-district-travel-contract
             gothic-pose-contract
             gothic-reach-rig-contract
             gothic-footik-rig-contract
