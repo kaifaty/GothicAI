@@ -1658,6 +1658,17 @@ add_custom_target(check-movealgo-lazy
   COMMAND $<TARGET_FILE:gothic-movealgo-lazy-contract>
   DEPENDS gothic-movealgo-lazy-contract USES_TERMINAL)
 
+# A climb of the player when its support or its landing changes on the way (zero Gothic II files).
+add_executable(gothic-traversal-interrupt-contract EXCLUDE_FROM_ALL tests/traversal_interrupt_contract.cpp)
+target_link_libraries(gothic-traversal-interrupt-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-traversal-interrupt-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-traversal-interrupt-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-traversal-interrupt
+  COMMAND $<TARGET_FILE:gothic-traversal-interrupt-contract>
+  DEPENDS gothic-traversal-interrupt-contract USES_TERMINAL)
+
 # WayMatrix & WayPath indexing, query parity, single-alloc path reconstruction & 1k/5k/10k paired CI benchmarks (zero Gothic II files).
 add_executable(gothic-world-waymatrix-contract EXCLUDE_FROM_ALL tests/world_waymatrix_contract.cpp)
 target_link_libraries(gothic-world-waymatrix-contract PRIVATE OpenGothic AiBridge)
