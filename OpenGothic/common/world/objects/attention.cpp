@@ -12,7 +12,6 @@ using namespace Tempest;
 namespace {
 
 constexpr uint64_t CheckPeriod = 250;    // ms between choices of whom to look at
-constexpr float    NearHero    = 2500;   // further from the hero nobody sees the npc: no attention
 constexpr float    SeeRange    = 500;    // the hero is noticed that close...
 constexpr float    ArmedRange  = 1000;   // ...one with a weapon drawn much further
 constexpr float    HearRange   = 200;    // behind the back only steps heard that close
@@ -53,7 +52,7 @@ void Attention::clear() {
   restUntil = 0;
   }
 
-bool Attention::canLook(const Npc& self) const {
+bool Attention::canLook(const Npc& self) {
   if(self.isPlayer() || !self.isHuman() || self.isDown())
     return false;
   if(self.isInAir() || self.isSwim() || self.isDive())

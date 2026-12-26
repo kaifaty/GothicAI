@@ -118,6 +118,44 @@ struct WorldDeferredAnimContract final {
       total += slab.capacity() * sizeof(uint64_t);
     return total;
     }
+
+  static ScriptFn perceptionFn(const Npc& n, PercType t) { return n.perceptionFn(t); }
+  static void     clearPerceptions(Npc& n) noexcept { n.clearPerceptions(); }
+  static bool     hasPendingItemUse(const Npc& n) noexcept { return n.hasPendingItemUse(); }
+  static bool     hasActiveFoodPool(const Npc& n) noexcept { return n.hasActiveFoodPool(); }
+  static bool     hasAiQueueOverlay(const Npc& n) noexcept { return n.hasAiQueueOverlay(); }
+  static void     setItemUseFood(Npc& n, size_t item, uint64_t started, bool food, int hp, int mana) {
+    auto& st = n.ensureItemUseFood();
+    st.itemUse = {item, started, food};
+    if(hp > 0 || mana > 0)
+      Healing::add(st.foodPool, hp, mana);
+    }
+  static void     tickFoodPool(Npc& n) { n.tickFoodPool(); }
+  static void     expireFoodPool(Npc& n) {
+    if(n.itemUseFood) {
+      n.itemUseFood->foodPool.remaining = 1;
+      n.itemUseFood->foodPoolTick = 0;
+      }
+    }
+  static void     setCharacterVisualOffset(Npc& n, float yOffset) {
+    auto& cv = n.ensureCharacterVisual();
+    cv.yOffset = yOffset;
+    cv.hasSample = true;
+    }
+  static void     resetCharacterVisualHeight(Npc& n) { n.resetCharacterVisualHeight(); }
+  static void     pushOverlaySvm(Npc& n, std::string_view text) {
+    AiQueue::AiAction act;
+    act.act = AI_OutputSvmOverlay;
+    act.s0  = std::string(text);
+    n.aiPush(std::move(act));
+    }
+  static void     setPhysicsInvestigation(Npc& n, uint64_t untilTick) {
+    auto& pn = n.ensurePhysicsNoise();
+    pn.investigationUntil = untilTick;
+    pn.investigationPosition = n.position();
+    }
+  static void     tickAttention(Npc& n) { n.tickAttention(); }
+  static void     updateQuiver(Npc& n) { n.updateQuiver(); }
   static size_t idleDensePoolSize(const WorldObjects& wo) noexcept { return wo.idleDensePool.size(); }
   static bool   assertIdlePoolAllZero(const WorldObjects& wo) noexcept {
     for(const auto& slab : wo.idleDensePool)
@@ -2111,6 +2149,287 @@ void testIdleBitBucketUnitAnd1MScale() {
   }
   }
 
+void testNpcColdStateLazyAndInterning(Gothic& gothic) {
+  std::printf("INFO sizeof(Npc)=%zu sizeof(NpcPerceptionTables::Table)=%zu sizeof(NpcTalentTables::Table)=%zu "
+              "sizeof(Attention)=%zu sizeof(AiQueue)=%zu\n",
+              sizeof(Npc), sizeof(NpcPerceptionTables::Table), sizeof(NpcTalentTables::Table),
+              sizeof(Attention), sizeof(AiQueue));
+
+  // 1. Unit-test NpcPerceptionTables & NpcTalentTables deduplication, isolation, and OOB safety.
+  {
+    NpcPerceptionTables pt;
+    CHECK(pt.tableCount() == 1);
+    CHECK(!pt.get(0)[PERC_ASSESSPLAYER].isValid());
+    const uint32_t zeroId = pt.intern(NpcPerceptionTables::Table{});
+    CHECK(zeroId == 0);
+    CHECK(pt.tableCount() == 1);
+
+    const uint32_t idA = pt.set(0, PERC_ASSESSPLAYER, ScriptFn(111));
+    const uint32_t idB = pt.set(idA, PERC_ASSESSDAMAGE, ScriptFn(222));
+    CHECK(idA != 0 && idB != 0 && idB != idA);
+    CHECK(pt.tableCount() == 3);
+    // Re-applying identical slots returns the exact same interned ID without growing the table.
+    CHECK(pt.set(0, PERC_ASSESSPLAYER, ScriptFn(111)) == idA);
+    CHECK(pt.set(idA, PERC_ASSESSDAMAGE, ScriptFn(222)) == idB);
+    CHECK(pt.tableCount() == 3);
+    // Out-of-bounds PercType is a safe no-op.
+    CHECK(pt.set(idB, PERC_Count, ScriptFn(999)) == idB);
+    CHECK(pt.tableCount() == 3);
+    // Disabling all slots returns to canonical ID 0.
+    const uint32_t idBack = pt.set(pt.set(idB, PERC_ASSESSDAMAGE, ScriptFn()), PERC_ASSESSPLAYER, ScriptFn());
+    CHECK(idBack == 0);
+
+    NpcTalentTables tt;
+    CHECK(tt.tableCount() == 1);
+    CHECK(tt.intern(NpcTalentTables::Table{}) == 0);
+    const uint32_t t1 = tt.setSkill(0, TALENT_1H, 1);
+    const uint32_t t2 = tt.setValue(t1, TALENT_1H, 35);
+    CHECK(t1 != 0 && t2 != 0 && t2 != t1);
+    CHECK(tt.tableCount() == 3);
+    CHECK(tt.setValue(tt.setSkill(0, TALENT_1H, 1), TALENT_1H, 35) == t2);
+    CHECK(tt.setSkill(t2, TALENT_MAX_G2, 5) == t2);
+    CHECK(tt.setValue(t2, TALENT_MAX_G2, 50) == t2);
+    CHECK(tt.tableCount() == 3);
+    const uint32_t tZero = tt.setValue(tt.setSkill(t2, TALENT_1H, 0), TALENT_1H, 0);
+    CHECK(tZero == 0);
+  }
+
+  // 2. Live World 200-NPC interning, 0-alloc dormant lazy-box invariants, lifecycle, and save/load round-trip.
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  World* world = session->world();
+  Npc*   hero  = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  constexpr size_t kCount = 200;
+  std::vector<Npc*>             npcs;
+  std::vector<modkit::EntityId> ids;
+  npcs.reserve(kCount);
+  ids.reserve(kCount);
+  const Tempest::Vec3 farPos = hero->position() + Tempest::Vec3{9000.f, 0.f, 9000.f};
+
+  for(size_t i = 0; i < kCount; ++i) {
+    const float col = float(i % 20) * 120.f;
+    const float row = float(i / 20) * 120.f;
+    Npc* n = world->addNpc(hero->instanceSymbol(), farPos + Tempest::Vec3{col, 0.f, row});
+    CHECK(n != nullptr);
+    if(n == nullptr)
+      return;
+    n->setProcessPolicy(NpcProcessPolicy::AiFar2);
+    n->setPerceptionEnable(PERC_ASSESSPLAYER, 101);
+    n->setPerceptionEnable(PERC_ASSESSDAMAGE, 202);
+    n->setTalentSkill(TALENT_1H, 1);
+    n->setTalentValue(TALENT_1H, 35);
+    npcs.push_back(n);
+    ids.push_back(n->entityId());
+    }
+
+  const uint32_t sharedPercId   = npcs[3]->perceptionTableIdForContract();
+  const uint32_t sharedTalentId = npcs[3]->talentTableIdForContract();
+  CHECK(sharedPercId != 0);
+  CHECK(sharedTalentId != 0);
+  for(size_t i = 0; i < kCount; ++i) {
+    CHECK(npcs[i]->perceptionTableIdForContract() == sharedPercId);
+    CHECK(npcs[i]->talentTableIdForContract() == sharedTalentId);
+    }
+  const size_t percTablesAfter200   = world->npcPerceptionTables().tableCount();
+  const size_t talentTablesAfter200 = world->npcTalentTables().tableCount();
+  CHECK(percTablesAfter200 <= 5);
+  CHECK(talentTablesAfter200 <= 5);
+
+  // Isolate mutations on NPC #1 and clear-to-zero on NPC #2.
+  npcs[1]->setPerceptionEnable(PERC_ASSESSTALK, 303);
+  npcs[1]->setTalentSkill(TALENT_2H, 2);
+  CHECK(npcs[1]->perceptionTableIdForContract() != sharedPercId);
+  CHECK(npcs[1]->talentTableIdForContract() != sharedTalentId);
+  CHECK(!npcs[3]->hasPerc(PERC_ASSESSTALK));
+  CHECK(npcs[3]->talentSkill(TALENT_2H) == 0);
+
+  npcs[2]->setPerceptionDisable(PERC_ASSESSPLAYER);
+  npcs[2]->setPerceptionDisable(PERC_ASSESSDAMAGE);
+  npcs[2]->setTalentSkill(TALENT_1H, 0);
+  npcs[2]->setTalentValue(TALENT_1H, 0);
+  CHECK(npcs[2]->perceptionTableIdForContract() == 0);
+  CHECK(npcs[2]->talentTableIdForContract() == 0);
+
+  // Default read-only queries & no-op setters on dormant NPCs #5..#199 must NEVER allocate lazy boxes.
+  world->tick(16);
+  for(size_t i = 5; i < kCount; ++i) {
+    Npc& n = *npcs[i];
+    CHECK(n.bodyTrace().id == 0);
+    CHECK(n.bloodHitAt() == -1);
+    (void)n.bloodWound();
+    CHECK(!n.isPhysicsInvestigating());
+    CHECK(n.physicsInvestigationResult().empty());
+    n.stopPhysicsInvestigation(false);
+    CHECK(n.attentionTarget() == nullptr);
+    WorldDeferredAnimContract::tickAttention(n);
+    CHECK(n.isParkourSkillEnabled(0));
+    CHECK(!n.isParkourSkillEnabled(1));
+    n.setParkourSkillEnabled(1, false); // matches default -> 0-alloc
+    n.setBodyTrace(Npc::BodyTrace{});   // empty trace -> 0-alloc
+    CHECK(!n.hasCharacterVisualAllocated());
+    WorldDeferredAnimContract::resetCharacterVisualHeight(n);
+    n.clearAiQueue();
+    WorldDeferredAnimContract::updateQuiver(n);
+
+    CHECK(!n.hasPhysicsNoiseAllocated());
+    CHECK(!n.hasBodyBloodAllocated());
+    CHECK(!n.hasItemUseFoodAllocated());
+    CHECK(!n.hasCharacterVisualAllocated());
+    CHECK(!n.hasAttentionAllocated());
+    CHECK(!n.hasAiQueueOverlayAllocated());
+    CHECK(!n.hasParkourInputAllocated());
+    CHECK(!n.hasRangedAllocated());
+    CHECK(!n.hasServerDeedAllocated());
+    }
+
+  // First-use lazy activation and cleanup lifecycle on live NPC #0 and dead NPC #4.
+  {
+    Npc& a = *npcs[0];
+    a.setBloodHit(12345, Tempest::Vec3{1.f, 2.f, 3.f});
+    CHECK(a.hasBodyBloodAllocated());
+    CHECK(a.bloodHitAt() == 12345);
+
+    a.setParkourSkillEnabled(2, true);
+    CHECK(a.hasParkourInputAllocated());
+    CHECK(a.isParkourSkillEnabled(0));
+    CHECK(a.isParkourSkillEnabled(2));
+
+    WorldDeferredAnimContract::pushOverlaySvm(a, "SVM_CONTRACT_TEST");
+    CHECK(a.hasAiQueueOverlayAllocated());
+    CHECK(WorldDeferredAnimContract::hasAiQueueOverlay(a));
+
+    WorldDeferredAnimContract::setPhysicsInvestigation(a, world->tickCount() + 5000);
+    CHECK(a.hasPhysicsNoiseAllocated());
+    CHECK(a.isPhysicsInvestigating());
+    a.stopPhysicsInvestigation(false, "contract_done");
+    CHECK(!a.isPhysicsInvestigating());
+    CHECK(a.physicsInvestigationResult() == "contract_done");
+
+    WorldDeferredAnimContract::setCharacterVisualOffset(a, 7.5f);
+    CHECK(a.hasCharacterVisualAllocated());
+    WorldDeferredAnimContract::resetCharacterVisualHeight(a);
+    CHECK(!a.hasCharacterVisualAllocated());
+
+    // FoodPool allocation & automatic deallocation when drained.
+    WorldDeferredAnimContract::setItemUseFood(a, 0, 0, false, 20, 10);
+    CHECK(a.hasItemUseFoodAllocated());
+    CHECK(WorldDeferredAnimContract::hasActiveFoodPool(a));
+    WorldDeferredAnimContract::expireFoodPool(a);
+    WorldDeferredAnimContract::tickFoodPool(a);
+    CHECK(!a.hasItemUseFoodAllocated());
+
+    // Re-populate both itemUse and foodPool for save/load round-trip check.
+    WorldDeferredAnimContract::setItemUseFood(a, 9876, 4321, true, 30, 15);
+    CHECK(a.hasItemUseFoodAllocated());
+    CHECK(WorldDeferredAnimContract::hasPendingItemUse(a));
+    CHECK(WorldDeferredAnimContract::hasActiveFoodPool(a));
+
+    // Dead NPC #4: body-trace entry is only serialized when isDead() is true.
+    Npc& dead = *npcs[4];
+    const ScriptFn fdead = world->rules().findFunction("ZS_DEAD");
+    CHECK(fdead.isValid());
+    if(fdead.isValid()) {
+      dead.startState(fdead, "", gtime::endOfTime(), true);
+      CHECK(dead.isDead());
+      Npc::BodyTrace tr;
+      tr.id        = 77;
+      tr.diedAt    = 500;
+      tr.clockFrom = 500;
+      tr.culprit   = "PLAYER";
+      dead.setBodyTrace(tr);
+      CHECK(dead.hasBodyBloodAllocated());
+      CHECK(dead.bodyTrace().id == 77);
+      CHECK(dead.bodyTrace().culprit == "PLAYER");
+      }
+  }
+
+  // 3. Save/load round-trip: preserve active state AND keep dormant NPCs 0-alloc & interned.
+  std::vector<uint8_t> saveBytes;
+  {
+    Tempest::MemWriter writer(saveBytes);
+    Serialize          fout(writer);
+    Tempest::Pixmap    emptyThumb;
+    session->save(fout, "NpcColdState Contract Save", emptyThumb);
+  }
+  CHECK(!saveBytes.empty());
+  session.reset();
+
+  {
+    Tempest::MemReader reader(saveBytes);
+    Serialize          fin(reader);
+    auto               reloaded = std::make_unique<GameSession>(fin, gothic.createStandaloneRules());
+    World*             rw       = reloaded->world();
+    CHECK(rw != nullptr);
+    if(rw == nullptr)
+      return;
+
+    Npc* r0 = rw->findNpcByEntityId(ids[0]);
+    Npc* r1 = rw->findNpcByEntityId(ids[1]);
+    Npc* r2 = rw->findNpcByEntityId(ids[2]);
+    Npc* r4 = rw->findNpcByEntityId(ids[4]);
+    Npc* r5 = rw->findNpcByEntityId(ids[5]);
+    CHECK(r0 != nullptr && r1 != nullptr && r2 != nullptr && r4 != nullptr && r5 != nullptr);
+    if(r0 == nullptr || r1 == nullptr || r2 == nullptr || r4 == nullptr || r5 == nullptr)
+      return;
+
+    // Live active NPC #0 preserved across save/load (transient bloodHit is not serialized).
+    CHECK(!r0->hasBodyBloodAllocated());
+    CHECK(r0->hasItemUseFoodAllocated());
+    CHECK(WorldDeferredAnimContract::hasPendingItemUse(*r0));
+    CHECK(WorldDeferredAnimContract::hasActiveFoodPool(*r0));
+    CHECK(r0->hasAiQueueOverlayAllocated());
+    CHECK(WorldDeferredAnimContract::hasAiQueueOverlay(*r0));
+
+    // Dead NPC #4 preserves serialized bodyTrace across save/load.
+    CHECK(r4->isDead());
+    CHECK(r4->hasBodyBloodAllocated());
+    CHECK(r4->bodyTrace().id == 77);
+    CHECK(r4->bodyTrace().diedAt == 500);
+    CHECK(r4->bodyTrace().clockFrom == 500);
+    CHECK(r4->bodyTrace().culprit == "PLAYER");
+
+    // Isolated NPC #1 & cleared NPC #2 preserved across save/load.
+    CHECK(r1->hasPerc(PERC_ASSESSTALK));
+    CHECK(WorldDeferredAnimContract::perceptionFn(*r1, PERC_ASSESSTALK).ptr == 303);
+    CHECK(r1->talentSkill(TALENT_2H) == 2);
+    CHECK(r2->perceptionTableIdForContract() == 0);
+    CHECK(r2->talentTableIdForContract() == 0);
+    CHECK(!r2->hasPerc(PERC_ASSESSPLAYER));
+    CHECK(r2->talentSkill(TALENT_1H) == 0);
+
+    // Dormant NPCs #5..#199 remain interned to a single table ID each AND have 0 lazy boxes allocated.
+    const uint32_t reloadedPercId   = r5->perceptionTableIdForContract();
+    const uint32_t reloadedTalentId = r5->talentTableIdForContract();
+    CHECK(reloadedPercId != 0 && reloadedTalentId != 0);
+    CHECK(rw->npcPerceptionTables().tableCount() <= 5);
+    CHECK(rw->npcTalentTables().tableCount() <= 5);
+    for(size_t i = 5; i < kCount; ++i) {
+      Npc* rn = rw->findNpcByEntityId(ids[i]);
+      CHECK(rn != nullptr);
+      if(rn == nullptr)
+        continue;
+      CHECK(rn->perceptionTableIdForContract() == reloadedPercId);
+      CHECK(rn->talentTableIdForContract() == reloadedTalentId);
+      CHECK(WorldDeferredAnimContract::perceptionFn(*rn, PERC_ASSESSPLAYER).ptr == 101);
+      CHECK(WorldDeferredAnimContract::perceptionFn(*rn, PERC_ASSESSDAMAGE).ptr == 202);
+      CHECK(rn->talentSkill(TALENT_1H) == 1);
+      CHECK(rn->talentValue(TALENT_1H) == 35);
+      CHECK(!rn->hasPhysicsNoiseAllocated());
+      CHECK(!rn->hasBodyBloodAllocated());
+      CHECK(!rn->hasItemUseFoodAllocated());
+      CHECK(!rn->hasCharacterVisualAllocated());
+      CHECK(!rn->hasAttentionAllocated());
+      CHECK(!rn->hasAiQueueOverlayAllocated());
+      CHECK(!rn->hasParkourInputAllocated());
+      CHECK(!rn->hasRangedAllocated());
+      CHECK(!rn->hasServerDeedAllocated());
+      }
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -2140,6 +2459,7 @@ int main() {
     CHECK(gothic.isStandaloneGame());
 
     testCorrectnessAndSaveLoad(gothic);
+    testNpcColdStateLazyAndInterning(gothic);
     testIdleBitBucketUnitAnd1MScale();
     test10kScaleAndBenchmark(gothic);
     }

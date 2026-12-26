@@ -28,14 +28,18 @@ uint64_t Npc::perceptionTimeClampt() const {
   return std::max<uint64_t>(perceptionTime, 1);
   }
 
+ScriptFn Npc::perceptionFn(PercType t) const {
+  return owner.npcPerceptionTables().at(perceptionTableId,t);
+  }
+
 void Npc::setPerceptionEnable(PercType t, size_t fn) {
   if(t>0 && t<PERC_Count)
-    perception[t].func = fn;
+    perceptionTableId = owner.npcPerceptionTables().set(perceptionTableId,size_t(t),ScriptFn(fn));
   }
 
 void Npc::setPerceptionDisable(PercType t) {
   if(t>0 && t<PERC_Count)
-    perception[t].func = ScriptFn();
+    perceptionTableId = owner.npcPerceptionTables().set(perceptionTableId,size_t(t),ScriptFn());
   }
 
 void Npc::startDialog(Npc& pl) {
@@ -233,7 +237,7 @@ bool Npc::perceptionProcess(Npc &pl, Npc* victim, float quadDist, PercType perc,
     trace("native_callback",true,true);
     if(societySleeping)
       wakeSociety();
-    owner.rules().invokeState(this,&pl,victim,perception[perc].func);
+    owner.rules().invokeState(this,&pl,victim,perceptionFn(perc));
     return true;
     }
   if(perc==PERC_ASSESSMAGIC && isPlayer()) {
@@ -335,28 +339,31 @@ bool Npc::isNonlethalFight(const Npc& other) const {
 
 bool Npc::hearPhysicsNoise(const PhysicsNoise& noise) {
   const uint64_t now = owner.tickCount();
-  if(noise.culprit==this || !canHearPhysicsNoise() || isPhysicsInvestigating() || now<physicsNoiseNextTime)
+  if(noise.culprit==this || !canHearPhysicsNoise() || isPhysicsInvestigating() ||
+     (physicsNoise && now<physicsNoise->noiseNextTime))
     return false;
   wakeSociety();
   // The observer checks sight now, before either the native turn or a script callback.
   GameHost::inst().emitPhysicsNoiseHeard(*this,noise);
-  physicsNoiseNextTime = now+2001;
-  physicsNoisePosition = noise.position;
-  physicsNoiseUntil = now+2000;
+  auto& pn = ensurePhysicsNoise();
+  pn.noiseNextTime = now+2001;
+  pn.noisePosition = noise.position;
+  pn.noiseUntil = now+2000;
   // A native turn has no queued action. Recheck the poses whose Loop realigns after it.
   using Form = ActivityDefinitions::PointActivity::Form;
   const auto* point = activityEvents.activity ? activityEvents.activity->point : nullptr;
   if(point && (point->form==Form::ArmsCrossed || point->form==Form::Pee))
     activityEvents.awaitQueue = true;
   // Quiet sound needs a source NPC. Impacts without one still turn the listener.
-  const auto callback=perception[PERC_ASSESSQUIETSOUND].func;
+  const auto callback=perceptionFn(PERC_ASSESSQUIETSOUND);
   const bool callbackDispatched=noise.culprit!=nullptr && callback.isValid();
   if(auto* probe=NpcActivityProbe::instance)
     probe->physicsNoise(*this,noise.culprit,callbackDispatched && !owner.rules().usesNativeQuietSound(callback));
   if(callbackDispatched) {
-    physicsNoiseCallback = true;
+    pn.noiseCallback = true;
     owner.rules().invokeState(this,noise.culprit,nullptr,callback);
-    physicsNoiseCallback = false;
+    if(physicsNoise)
+      physicsNoise->noiseCallback = false;
     // B_AssessQuietSound clears perceptions before queuing its state. Run only
     // that transition and its initializer now; its queued actions still wait
     // for the native turn, rather than leaving perceptions disabled for 2 s.
@@ -374,24 +381,26 @@ bool Npc::startPhysicsInvestigation(const Tempest::Vec3& at, uint64_t scanMs) {
     return false;
   wakeSociety();
   clearAiQueue();
-  physicsInvestigationPosition = at;
-  physicsInvestigationUntil = owner.tickCount()+45000;
-  physicsInvestigationScanUntil = 0;
-  physicsInvestigationScanMs = std::clamp<uint64_t>(scanMs,2000,8000);
-  physicsInvestigationWalking = false;
-  physicsInvestigationReason = {};
+  auto& pn = ensurePhysicsNoise();
+  pn.investigationPosition = at;
+  pn.investigationUntil = owner.tickCount()+45000;
+  pn.investigationScanUntil = 0;
+  pn.investigationScanMs = std::clamp<uint64_t>(scanMs,2000,8000);
+  pn.investigationWalking = false;
+  pn.investigationReason = {};
   return true;
   }
 
 void Npc::stopPhysicsInvestigation(bool resume, std::string_view reason) {
-  if(physicsInvestigationUntil==0)
+  if(!physicsNoise || physicsNoise->investigationUntil==0)
     return;
-  physicsInvestigationUntil = 0;
-  physicsInvestigationScanUntil = 0;
-  physicsInvestigationReason = reason;
-  physicsNoiseUntil = 0;
+  auto& pn = *physicsNoise;
+  pn.investigationUntil = 0;
+  pn.investigationScanUntil = 0;
+  pn.investigationReason = reason;
+  pn.noiseUntil = 0;
   // A new owner or native state may already have installed its own movement.
-  if(go2.flag==GT_Point && (go2.pos-physicsInvestigationPosition).quadLength()<1.f)
+  if(go2.flag==GT_Point && (go2.pos-pn.investigationPosition).quadLength()<1.f)
     clearGoTo();
   if(resume) {
     clearAiQueue();
@@ -400,27 +409,28 @@ void Npc::stopPhysicsInvestigation(bool resume, std::string_view reason) {
   }
 
 bool Npc::tickPhysicsInvestigation(uint64_t dt) {
-  if(physicsInvestigationUntil==0)
+  if(!physicsNoise || physicsNoise->investigationUntil==0)
     return false;
   if(!canHearPhysicsNoise() || weaponState()!=WeaponState::NoWeapon) {
     stopPhysicsInvestigation(false);
     return false;
     }
+  auto& pn = *physicsNoise;
   const uint64_t now = owner.tickCount();
-  if(now>=physicsInvestigationUntil) {
+  if(now>=pn.investigationUntil) {
     stopPhysicsInvestigation(true,"timeout");
     return false;
     }
-  if(physicsInvestigationScanUntil!=0) {
-    if(now>=physicsInvestigationScanUntil) {
+  if(pn.investigationScanUntil!=0) {
+    if(now>=pn.investigationScanUntil) {
       stopPhysicsInvestigation(true,"done");
       return false;
       }
     // Look to either side of the impact, then back, while standing at the spot.
-    const uint64_t elapsed = physicsInvestigationScanMs-(physicsInvestigationScanUntil-now);
-    const float offset = elapsed<physicsInvestigationScanMs/3 ? -.7f :
-                         elapsed<2*physicsInvestigationScanMs/3 ? .7f : 0.f;
-    const float facing = physicsInvestigationFacing+offset;
+    const uint64_t elapsed = pn.investigationScanMs-(pn.investigationScanUntil-now);
+    const float offset = elapsed<pn.investigationScanMs/3 ? -.7f :
+                         elapsed<2*pn.investigationScanMs/3 ? .7f : 0.f;
+    const float facing = pn.investigationFacing+offset;
     implTurnTo(std::cos(facing),std::sin(facing),AnimationSolver::TurnType::Std,dt);
     mvAlgo.tick(dt,MoveAlgo::WaitMove);
     return true;
@@ -429,20 +439,20 @@ bool Npc::tickPhysicsInvestigation(uint64_t dt) {
     mvAlgo.tick(dt,MoveAlgo::WaitMove);
     return true;
     }
-  if((position()-physicsInvestigationPosition).quadLength()<140.f*140.f) {
+  if((position()-pn.investigationPosition).quadLength()<140.f*140.f) {
     clearGoTo();
     stopWalking();
-    physicsInvestigationFacing = rotationRad();
-    physicsInvestigationScanUntil = now+physicsInvestigationScanMs;
+    pn.investigationFacing = rotationRad();
+    pn.investigationScanUntil = now+pn.investigationScanMs;
     mvAlgo.tick(dt,MoveAlgo::WaitMove);
     return true;
     }
-  if(!physicsInvestigationWalking) {
+  if(!pn.investigationWalking) {
     wayPath.clear();
     attachToPoint(nullptr);
     go2.clear();
-    go2.set(physicsInvestigationPosition);
-    physicsInvestigationWalking = true;
+    go2.set(pn.investigationPosition);
+    pn.investigationWalking = true;
     }
   // Position targets use the same native movement/collision checks as AI_UseMob.
   // A blocked approach ends at the deadline; it never teleports the listener.
@@ -451,7 +461,7 @@ bool Npc::tickPhysicsInvestigation(uint64_t dt) {
   }
 
 bool Npc::hasPerc(PercType perc) const {
-  return perception[perc].func.isValid();
+  return perceptionFn(perc).isValid();
   }
 
 uint64_t Npc::percNextTime() const {

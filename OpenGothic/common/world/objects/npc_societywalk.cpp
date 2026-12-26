@@ -17,7 +17,7 @@ bool Npc::societyWalkReady() const {
     return false;
   const auto* point = go2.wp;
   if(!point->isConnected() || point->isGuarded() || point->isFreePoint() || point->ladder!=nullptr ||
-     aiQueue.size()!=0 || aiQueueOverlay.size()!=0)
+     aiQueue.size()!=0 || hasAiQueueOverlay())
     return false;
   const auto to = point->groundPos-position();
   // Return to the full tick even if X/Z reached the vertex before its height.
@@ -32,9 +32,9 @@ bool Npc::societyWalkReady() const {
   const auto now = owner.tickCount();
   // Exclude work that can interrupt the step or call into game scripts.
   if(waitTime>=now || nativeBodyAction() ||
-     currentLookAt!=nullptr || currentLookAtNpc!=nullptr || itemUse.item!=0 || foodPool.remaining!=0 ||
+     currentLookAt!=nullptr || currentLookAtNpc!=nullptr || hasPendingItemUse() || hasActiveFoodPool() ||
      castLevel!=CS_NoCast || peeStream || spellFrozen() || spellWhirling() ||
-     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 || nonlethalTarget!=size_t(-1) ||
+     physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() || nonlethalTarget!=size_t(-1) ||
      bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
      meleePosture.value!=0.f || meleeStunUntil!=0 || meleeParadeOrigin ||
      meleeChargePhase!=ChargePhase::None || meleeAiSpecial!=MeleeAi::Special::None ||
@@ -101,7 +101,7 @@ void Npc::stepSocietyWalk(uint64_t dt) {
   updateQuiver();
   updateSimpleMovement();
   NpcLogicalState::Tick logicalTick(*this,dt);
-  foodPoolTick = owner.tickCount();
+  syncFoodPoolTick(owner.tickCount());
   if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin || weaponState()!=WeaponState::NoWeapon)
     tickMeleeParry();
   tickMeleeStamina();
@@ -118,12 +118,7 @@ void Npc::stepSocietyWalk(uint64_t dt) {
     if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
       visual.updateBlink(*this,dt);
     }
-  if(aiPolicy==NpcProcessPolicy::AiFar2) {
-    if(attention.target()!=nullptr)
-      attention.clear();
-    } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
-    attention.tick(*this,owner);
-    }
+  tickAttention();
   if(ranged && !ranged->archAi.idle())
     ranged->archAi.tick(*this,dt);
   if(aniWaitTime==logicalBody.nativeWaitEnd)

@@ -46,21 +46,22 @@ void Npc::setParkourControlInput(float forwardInput, float strafeInput, bool wal
     vyLoc = -strafeInput * inv * maxSpeed;
     }
 
-  parkourDesiredVelX   = cy * vxLoc - sy * vyLoc;
-  parkourDesiredVelY   = sy * vxLoc + cy * vyLoc;
-  parkourDesiredYaw    = psi;
-  parkourHasDesiredYaw = true;
-  parkourLastInputTick = owner.tickCount();
+  auto& pi = ensureParkourInput();
+  pi.desiredVelX   = cy * vxLoc - sy * vyLoc;
+  pi.desiredVelY   = sy * vxLoc + cy * vyLoc;
+  pi.desiredYaw    = psi;
+  pi.hasDesiredYaw = true;
+  pi.lastInputTick = owner.tickCount();
   }
 
 void Npc::setParkourSkillEnabled(uint8_t skillBit, bool enabled) {
   if(skillBit == 0 || skillBit >= 64)
     return;
   const uint64_t mask = uint64_t(1) << skillBit;
-  if(enabled)
-    parkourEnabledSkills |= mask;
-  else
-    parkourEnabledSkills &= ~mask;
+  const uint64_t cur  = parkourInput ? parkourInput->enabledSkills : 0x1ull;
+  const uint64_t next = enabled ? (cur | mask) : (cur & ~mask);
+  if(next != cur)
+    ensureParkourInput().enabledSkills = next;
   if(ragdoll != nullptr) {
     if(auto* pk = ragdoll->parkourController())
       pk->setSkillEnabled(static_cast<Parkour::SkillBit>(skillBit), enabled);
@@ -68,7 +69,8 @@ void Npc::setParkourSkillEnabled(uint8_t skillBit, bool enabled) {
   }
 
 bool Npc::isParkourSkillEnabled(uint8_t skillBit) const {
-  return skillBit < 64 && ((parkourEnabledSkills >> skillBit) & 1ull) != 0ull;
+  const uint64_t mask = parkourInput ? parkourInput->enabledSkills : 0x1ull;
+  return skillBit < 64 && ((mask >> skillBit) & 1ull) != 0ull;
   }
 
 bool Npc::attachParkourSkillpacks(const Vec3* overrideVelocityCmS) {
@@ -89,7 +91,8 @@ bool Npc::attachParkourSkillpacks(const Vec3* overrideVelocityCmS) {
   if(!createRagdoll(overrideVelocityCmS))
     return false;
 
-  auto router = ParkourRuntime::createRouter(parkourEnabledSkills);
+  const uint64_t enabledSkills = parkourInput ? parkourInput->enabledSkills : 0x1ull;
+  auto router = ParkourRuntime::createRouter(enabledSkills);
   if(!router) {
     releaseRagdoll(false);
     return false;
@@ -114,12 +117,13 @@ bool Npc::attachParkourSkillpacks(const Vec3* overrideVelocityCmS) {
     return false;
     }
 
-  parkourActive        = true;
-  parkourDesiredVelX   = 0.f;
-  parkourDesiredVelY   = 0.f;
-  parkourDesiredYaw    = gothicRotRadToPolicyYaw(rotationRad());
-  parkourHasDesiredYaw = true;
-  parkourLastInputTick = owner.tickCount();
+  parkourActive = true;
+  auto& pi = ensureParkourInput();
+  pi.desiredVelX   = 0.f;
+  pi.desiredVelY   = 0.f;
+  pi.desiredYaw    = gothicRotRadToPolicyYaw(rotationRad());
+  pi.hasDesiredYaw = true;
+  pi.lastInputTick = owner.tickCount();
   const auto pelv = ragdoll->pelvisTransform();
   Log::i("[parkour] hybrid attach at pos=(",
          int(pelv.at(3,0)), ",", int(pelv.at(3,1)), ",", int(pelv.at(3,2)), ")");
@@ -252,19 +256,20 @@ bool Npc::tickParkourSkillpacks(uint64_t dt) {
   // Feed current player WASD + facing yaw into Push-Recovery stabilization.
   const float curPsi = gothicRotRadToPolicyYaw(rotationRad());
   const uint64_t now = owner.tickCount();
+  auto& pi = ensureParkourInput();
   Parkour::StepCommand cmd;
-  if(now >= parkourLastInputTick && (now - parkourLastInputTick) <= 120) {
-    cmd.desiredVelX   = parkourDesiredVelX;
-    cmd.desiredVelY   = parkourDesiredVelY;
-    cmd.desiredYaw    = parkourDesiredYaw;
-    cmd.hasDesiredYaw = parkourHasDesiredYaw;
+  if(now >= pi.lastInputTick && (now - pi.lastInputTick) <= 120) {
+    cmd.desiredVelX   = pi.desiredVelX;
+    cmd.desiredVelY   = pi.desiredVelY;
+    cmd.desiredYaw    = pi.desiredYaw;
+    cmd.hasDesiredYaw = pi.hasDesiredYaw;
     } else {
     cmd.desiredVelX   = 0.f;
     cmd.desiredVelY   = 0.f;
     cmd.desiredYaw    = curPsi;
     cmd.hasDesiredYaw = true;
-    parkourDesiredYaw    = curPsi;
-    parkourHasDesiredYaw = true;
+    pi.desiredYaw     = curPsi;
+    pi.hasDesiredYaw  = true;
     }
   pk->setCommand(cmd);
 

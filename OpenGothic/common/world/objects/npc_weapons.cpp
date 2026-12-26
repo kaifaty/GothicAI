@@ -246,8 +246,8 @@ Gaze::Source Npc::gazeTarget(Tempest::Vec3& at, const Npc** whom) const {
       *whom = other;
     return Gaze::Source::Talk;
     }
-  if(physicsNoiseUntil>owner.tickCount() && Settings::physicsFlags().physicsNoise && canHearPhysicsNoise()) {
-    at = physicsNoisePosition;
+  if(physicsNoise && physicsNoise->noiseUntil>owner.tickCount() && Settings::physicsFlags().physicsNoise && canHearPhysicsNoise()) {
+    at = physicsNoise->noisePosition;
     return Gaze::Source::Script;
     }
   if(currentLookAtNpc!=nullptr && currentLookAtNpc!=this) {
@@ -272,7 +272,7 @@ Gaze::Source Npc::gazeTarget(Tempest::Vec3& at, const Npc** whom) const {
       *whom = t;
     return Gaze::Source::Focus;
     }
-  if(auto t = attention.target()) {
+  if(auto t = attentionTarget()) {
     at = t->mapHeadBone() + eyes;
     if(whom!=nullptr)
       *whom = t;
