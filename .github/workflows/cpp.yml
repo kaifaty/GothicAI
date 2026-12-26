@@ -181,6 +181,7 @@ jobs:
             gothic-pose-animblend-lazy-contract \
             gothic-inventory-lazy-contract \
             gothic-movealgo-lazy-contract \
+            gothic-traversal-interrupt-contract \
             gothic-pose-combat-layers-contract \
             gothic-animation-lookup-contract \
             gothic-skeleton-lookup-contract \
@@ -315,6 +316,7 @@ jobs:
             gothic-pose-animblend-lazy-contract
             gothic-inventory-lazy-contract
             gothic-movealgo-lazy-contract
+            gothic-traversal-interrupt-contract
             gothic-pose-combat-layers-contract
             gothic-animation-lookup-contract
             gothic-skeleton-lookup-contract
