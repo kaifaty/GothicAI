@@ -65,7 +65,7 @@ events.on("modkit:hotkey", function(event)
       body = {
         { type = "text", text = "Target    " .. lamps(targets[round]) },
         { type = "text", text = "Lamps    " .. lamps(signal) },
-        { type = "text", text = "Round " .. round .. "     /     " .. moves .. " moves" },
+        { type = "text", text = "Round " .. round .. "     /     " .. moves .. (moves == 1 and " move" or " moves") },
       },
     })
   end)
