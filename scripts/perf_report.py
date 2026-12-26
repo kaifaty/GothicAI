@@ -201,7 +201,7 @@ def read_gpu_queues(path):
 
 def gpu_queue_summary(samples):
     """How the frames used the async compute queue; None from a profile without it (older, Metal)."""
-    known = [row["queues"] for row in samples if row["queues"]["graphics_bits"]]
+    known = [row["queues"] for row in samples if row["queues"]["graphics_bits"] and row["queues"]["buffers"]]
     if not known:
         return None
 
@@ -249,7 +249,7 @@ def queue_sample(row, passes):
     def ms(value):
         return None if value is None else value / 1e6
     return {"graphics_bits": row.get("gpu_timestamp_bits", 0), "async_bits": row.get("async_timestamp_bits", 0),
-            "async_buffers": row.get("async_buffers", 0),
+            "buffers": row.get("gpu_buffers", 0) + row.get("async_buffers", 0), "async_buffers": row.get("async_buffers", 0),
             "async_ms": ms(row["async_ns"]) if row.get("async_done") else None,
             "wait_ms": ms(passes.get("wait")), "overlap_ms": ms(passes.get("overlap")),
             "labels": passes.get("labels", {})}
@@ -900,8 +900,10 @@ def clock_table(report):
 def queue_lines(queues):
     def bits(count):
         return f"{count} bits" if count else "no timestamps"
-    lines = [f"Async compute: used in {queues['async_frames']}/{queues['frames']} frames. Graphics queue: "
-             f"{bits(queues['graphics_timestamp_bits'])}; compute queue: {bits(queues['async_timestamp_bits'])}.", ""]
+    used = queues["async_frames"] or queues["async_timestamp_bits"]
+    lines = [f"Async compute: used in {queues['async_frames']}/{queues['frames']} frames with GPU data. Graphics queue: "
+             f"{bits(queues['graphics_timestamp_bits'])}; compute queue: "
+             f"{bits(queues['async_timestamp_bits']) if used else 'not in use'}.", ""]
     if not queues["async_frames"]:
         return lines
     lines.extend(["The GPU time of a frame is its span on the graphics queue. It contains the async work and the wait for "

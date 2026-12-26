@@ -241,7 +241,7 @@ own timestamps and is read after the frame's fence, without a wait or a submit o
 
 `perf_report.py` writes `gpu_queues` and a table for each view: frames with async compute, timestamp bits, the async
 buffer, the time both queues worked and the wait, each with its number of measured frames. Passes of the async queue
-are marked `(async)`. Overlap and wait need `OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
+are marked `(async)`. Frames whose buffers did not reach the profile are not counted. Overlap and wait need `OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
 
 The `rt_scene` zone is
 `WorldView::updateRtScene`: objects changed over the frame, move to their slots
@@ -565,6 +565,21 @@ transpose
  `build-perf` build on Ryzen removed after check.
 
 ## Plan and log
+
+- 2026-12-26. [#2388](https://github.com/kaifaty/GothicAI/issues/2388): the profile of Vulkan shows async compute and
+  what the graphics queue waits for it. Khorinis market at noon on the Windows Ryzen (RTX 3080, 800×600, because a game
+  started over SSH has no desktop to size its window on), `perf-market.bench`, two rounds of the same build:
+
+  | GPU mean, ms | view-1 | view-2 | view-3 | view-4 |
+  |---|---:|---:|---:|---:|
+  | `OPENGOTHIC_ASYNC_COMPUTE=0` | 1.826 / 1.850 | 1.977 / 1.990 | 2.382 / 2.365 | 2.393 / 2.396 |
+  | `OPENGOTHIC_ASYNC_COMPUTE=1` | 1.770 / 1.709 | 1.847 / 1.876 | 2.260 / 2.295 | 2.248 / 2.223 |
+
+  With async compute its buffer takes 0.76–0.78 ms, both queues work for 0.65 ms and the graphics queue waits 0.16–0.18 ms.
+  The cost of measuring: the mean interval between frames of the whole second round was 2.783 ms with the profile and
+  pass timestamps and 2.712 ms without a profile. The first round was too noisy for this: its run without pass
+  timestamps was slower than the one with them. Now and then a frame of the recording thread does not reach the GPU
+  part of the profile (up to 7 of 7487), with async compute off too.
 
 - 2026-12-21. [Whole-water budget](../reports/engine/2026-12-water-architecture/gpu-plan.md) adds per-frame accounting, GPU reconstruction of visual particles and shared reflection mask sampling.
 

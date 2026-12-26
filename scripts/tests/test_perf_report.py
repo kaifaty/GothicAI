@@ -724,7 +724,8 @@ def test_vulkan_queues_overlap_and_missing_data(tmp_path):
     ms = 1_000_000
     frame = {"gpu_ns": 10 * ms, "gpu_done": 1, "gpu_buffers": 1, "gpu_timestamp_bits": 64, "async_timestamp_bits": 64}
     ran = {**frame, "async_ns": 4 * ms, "async_done": 1, "async_buffers": 1}
-    profile(tmp_path, [ran, ran, {**frame, "async_buffers": 1}, ran, frame, frame], gpu=True, queues=True)
+    profile(tmp_path, [ran, ran, {**frame, "async_buffers": 1}, ran, frame,
+                       {**frame, "gpu_ns": 0, "gpu_done": 0, "gpu_buffers": 0}, frame], gpu=True, queues=True)
     # attempt, queue, label, begin, length, valid; None is a pass without a place in the frame
     passes = [
         # 0: SSAO and GI overlap each other and two graphics passes; the graphics queue waits 1 ms for them.
@@ -759,15 +760,15 @@ def test_vulkan_queues_overlap_and_missing_data(tmp_path):
     assert summary["gpu_passes"]["SSAO"]["queue"] == "async"
     assert "queue" not in summary["gpu_passes"]["GBuffer"]
     text = report.report_markdown(result)
-    assert "Async compute: used in 4/5 frames. Graphics queue: 64 bits; compute queue: 64 bits." in text
+    assert "Async compute: used in 4/5 frames with GPU data. Graphics queue: 64 bits; compute queue: 64 bits." in text
     assert "| Both queues at work | 2/4 | 1.500 | 2.850 |" in text and "| SSAO (async) | 1 | 2.000 | 2.000 |" in text
 
-    # Async compute is off, and the family has no timestamps anyway.
+    # Async compute is off.
     profile(tmp_path / "off", [{**frame, "async_timestamp_bits": 0}] * 3, gpu=True, queues=True)
     result = report.build_report(tmp_path / "off")
     assert result["places"]["market"]["summary"]["gpu_queues"]["async"] == {"frames": 0, "mean_ms": None, "p95_ms": None}
     text = report.report_markdown(result)
-    assert "used in 0/2 frames. Graphics queue: 64 bits; compute queue: no timestamps." in text
+    assert "used in 0/2 frames with GPU data. Graphics queue: 64 bits; compute queue: not in use." in text
     assert "GPU queues" not in text
     # Older profiles have no queue columns.
     profile(tmp_path / "old", [{"gpu_ns": 10 * ms, "gpu_done": 1, "gpu_buffers": 1}] * 3, gpu=True)
