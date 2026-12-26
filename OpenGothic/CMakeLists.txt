@@ -1600,6 +1600,17 @@ add_custom_target(check-world-mobstate
   COMMAND $<TARGET_FILE:gothic-world-mobstate-contract>
   DEPENDS gothic-world-mobstate-contract USES_TERMINAL)
 
+# ContentRegistry::findMobPlacement / isFieldPatched & WorldObjects::ChestPlacementIndex contract (zero Gothic II files).
+add_executable(gothic-interactive-load-contract EXCLUDE_FROM_ALL tests/interactive_load_contract.cpp)
+target_link_libraries(gothic-interactive-load-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-interactive-load-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-interactive-load-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-interactive-load
+  COMMAND $<TARGET_FILE:gothic-interactive-load-contract>
+  DEPENDS gothic-interactive-load-contract USES_TERMINAL)
+
 # MobReservations O(1) lookup/waiter index & single-pass Interactive::isAvailable() contract (zero Gothic II files).
 add_executable(gothic-world-mobreservations-contract EXCLUDE_FROM_ALL tests/world_mobreservations_contract.cpp)
 target_link_libraries(gothic-world-mobreservations-contract PRIVATE OpenGothic AiBridge)

@@ -103,6 +103,7 @@ WorldObjects::~WorldObjects() {
   lastRagdollPrepareVisitedCount = 0;
   npcValidSet.clear();
   interactiveValidSet.clear();
+  chestPlacementIndex.clear();
   worldItemRefNpcs.clear();
   deadNpcArr.clear();
   deferredAnimations.clear();

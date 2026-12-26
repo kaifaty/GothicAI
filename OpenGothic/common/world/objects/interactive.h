@@ -20,6 +20,7 @@ class Npc;
 class World;
 class Trigger;
 struct HeroDeed;
+struct InteractiveLoadContract;
 
 class Interactive : public PlacedObject, public AnimationSound, public AnimationInteractive {
   public:
@@ -221,4 +222,5 @@ class Interactive : public PlacedObject, public AnimationSound, public Animation
   friend struct WorldMobsiIdContract;
   friend struct WorldMobStateContract;
   friend struct MobReservationsContract;
+  friend struct InteractiveLoadContract;
   };

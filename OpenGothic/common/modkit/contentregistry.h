@@ -18,6 +18,8 @@
 #include <unordered_set>
 #include <vector>
 
+struct InteractiveLoadContract;
+
 namespace modkit {
 
 struct ItemArchetype final {
@@ -215,6 +217,10 @@ class ContentRegistry final {
     const TrophyDef*                 findTrophy(std::string_view canonicalId) const;
     std::vector<const TrophyDef*>    trophiesForTarget(std::string_view targetOrSpecies) const;
     const PlacementDef*              findPlacement(std::string_view canonicalId) const;
+    const PlacementDef*              findMobPlacement(std::string_view worldName,
+                                                      std::string_view placementKey,
+                                                      std::string_view vobName,
+                                                      float x, float y, float z) const;
     std::vector<const PlacementDef*> placementsForWorld(std::string_view worldIdOrName) const;
     const RoutineDef*                findRoutine(std::string_view canonicalId) const;
     std::vector<const RoutineDef*>   routinesForNpc(std::string_view npcIdOrSymbol) const;
@@ -273,6 +279,9 @@ class ContentRegistry final {
 
     const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
     std::vector<PatchProvenanceRecord>        patchConflicts() const;
+    bool                                      isFieldPatched(std::string_view domain,
+                                                             std::string_view targetId,
+                                                             std::string_view field) const;
 
     // Until reset, every registered world, item, NPC and spell is also written to `sink`.
     void setDefinitionSink(std::vector<ReloadDefinition>* sink) noexcept { definitionSink = sink; }
@@ -305,6 +314,8 @@ class ContentRegistry final {
                         std::string& error) const;
 
   private:
+    friend struct ::InteractiveLoadContract;
+
     struct TransparentStringHash final {
       using is_transparent = void;
       size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
@@ -406,6 +417,22 @@ class ContentRegistry final {
     FrozenIndex<NpcArchetypeDef>      frozenNpcsByPersona;
     FrozenIndex<PlacementDef>         frozenPlacementsByWorld;
     FrozenIndex<RoutineDef>           frozenRoutinesByNpc;
+
+    struct MobPosFallbackEntry final {
+      const PlacementDef* def = nullptr;
+      float               x   = 0.f;
+      float               y   = 0.f;
+      float               z   = 0.f;
+      };
+    struct MobPlacementWorldBucket final {
+      FrozenIndex<PlacementDef>        byLocalId;
+      FrozenIndex<PlacementDef>        byArchetype;
+      std::vector<MobPosFallbackEntry> posFallback;
+      };
+    FrozenIndex<PlacementDef> frozenMobPlacementsByKey;
+    std::unordered_map<std::string, MobPlacementWorldBucket, TransparentStringHash, std::equal_to<>>
+                              frozenMobPlacementsByWorld;
+    MobPlacementWorldBucket   frozenMobPlacementsAnyWorld;
   };
 
 namespace detail {

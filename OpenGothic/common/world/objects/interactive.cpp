@@ -6,7 +6,6 @@
 #include <Tempest/Painter>
 #include <Tempest/Log>
 
-#include <cctype>
 #include <cmath>
 #include <cstdlib>
 
@@ -24,102 +23,15 @@
 
 namespace {
 
-bool eqIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
-  if(a.size() != b.size())
-    return false;
-  for(size_t i = 0; i < a.size(); ++i) {
-    if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-      return false;
-    }
-  return true;
-  }
-
-std::string_view stripWorldExt(std::string_view name) noexcept {
-  const size_t slash = name.find_last_of("\\/");
-  if(slash != std::string_view::npos)
-    name = name.substr(slash + 1);
-  const size_t dot = name.rfind('.');
-  return dot == std::string_view::npos ? name : name.substr(0, dot);
-  }
-
-bool placementMatchesWorld(std::string_view defWorldId, std::string_view worldName) noexcept {
-  if(defWorldId.empty())
-    return true;
-  if(eqIgnoreCaseAscii(defWorldId, worldName))
-    return true;
-  const std::string_view worldStem = stripWorldExt(worldName);
-  if(eqIgnoreCaseAscii(stripWorldExt(defWorldId), worldStem))
-    return true;
-  const size_t colon = defWorldId.find(':');
-  if(colon != std::string_view::npos) {
-    const std::string_view suffix = defWorldId.substr(colon + 1);
-    if(eqIgnoreCaseAscii(stripWorldExt(suffix), worldStem))
-      return true;
-    }
-  return false;
-  }
-
 bool placementFieldPatched(const modkit::ContentRegistry& reg, std::string_view targetId, std::string_view field) {
-  for(const auto& rec : reg.patchHistory()) {
-    if(rec.domain != "placements" || rec.targetId != targetId)
-      continue;
-    if(rec.field == field || rec.field.starts_with(std::string(field) + ".") ||
-       rec.field.starts_with(std::string(field) + "["))
-      return true;
-    }
-  return false;
+  return reg.isFieldPatched("placements", targetId, field);
   }
 
 const modkit::PlacementDef* findInteractivePlacement(const World& world,
                                                      const WorldEntities::SceneEntry& vob,
                                                      std::string_view vobName) {
-  const auto& reg = world.contentRegistry();
-  if(reg.placements().empty())
-    return nullptr;
-
-  const std::string_view worldName = world.name();
-  const std::string_view worldStem = stripWorldExt(worldName);
-  const long ix = std::lround(vob.position.x);
-  const long iy = std::lround(vob.position.y);
-  const long iz = std::lround(vob.position.z);
-  const std::string posSuffix = "pos_" + std::to_string(ix) + "_" + std::to_string(iy) + "_" + std::to_string(iz);
-
-  const modkit::PlacementDef* fallback = nullptr;
-  for(const auto& [id, def] : reg.placements()) {
-    if(def.kind != "mob" && !def.kind.empty())
-      continue;
-    if(!placementMatchesWorld(def.worldId, worldName))
-      continue;
-    if(!def.placementKey.empty()) {
-      if(def.placementKey==vob.placement.path) return &def;
-      continue;
-      }
-    const size_t colon = id.find(':');
-    const std::string_view localId = (colon != std::string_view::npos) ? std::string_view(id).substr(colon + 1) : std::string_view(id);
-    auto matchesWorldPrefixed = [&](std::string_view suffix) {
-      return eqIgnoreCaseAscii(localId, suffix) ||
-             (localId.size() == worldStem.size() + 1 + suffix.size() &&
-              eqIgnoreCaseAscii(localId.substr(0, worldStem.size()), worldStem) &&
-              localId[worldStem.size()] == '_' &&
-              eqIgnoreCaseAscii(localId.substr(worldStem.size() + 1), suffix));
-      };
-    if(matchesWorldPrefixed(posSuffix) ||
-       (!vobName.empty() && matchesWorldPrefixed(vobName))) {
-      return &def;
-      }
-    if(!def.archetypeId.empty() && !vobName.empty() && eqIgnoreCaseAscii(def.archetypeId, vobName)) {
-      fallback = &def;
-      continue;
-      }
-    if(fallback == nullptr && vobName.empty() && def.pos.has_value()) {
-      const float dx = def.pos->x - vob.position.x;
-      const float dy = def.pos->y - vob.position.y;
-      const float dz = def.pos->z - vob.position.z;
-      if(dx*dx + dy*dy + dz*dz <= 2500.f) // 50 cm
-        fallback = &def;
-      }
-    }
-  return fallback;
+  return world.contentRegistry().findMobPlacement(
+    world.name(), vob.placement.path, vobName, vob.position.x, vob.position.y, vob.position.z);
   }
 
 } // namespace
