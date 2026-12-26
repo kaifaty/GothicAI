@@ -343,8 +343,15 @@ bool payReward(Sim& sim, const Task& task) {
     const uint32_t from = slotOfResidentId(sim,task.giver);
     if(from>=gold.size())
       return false;
+    if(sim.world->config.social.strictEconomy && gold[from]<amount)
+      return false;
     amount = std::min(amount,gold[from]);
     gold[from] -= amount;
+    }
+  else if(sim.world->config.social.strictEconomy) {
+    if(sim.s.social.treasuryGold<amount)
+      return false;
+    sim.s.social.treasuryGold -= amount;
     }
   gold[to] += amount;
   return true;
@@ -471,6 +478,11 @@ bool passGossipBelief(Sim& sim, uint32_t fromNpc, uint32_t toNpc, uint8_t slotId
   return true;
   }
 
+// Keep a quarter of target stock available for individual meals.
+int32_t bulkThreshold(const SocialConfig& cfg) {
+  return 2+(cfg.strictEconomy ? cfg.merchantTargetFood/4 : 0);
+  }
+
 void payDutyShift(Sim& sim, uint32_t npc) {
   auto& ss = sim.s.social;
   const uint32_t dgIdx = ss.dutyGroupOf[npc];
@@ -483,7 +495,7 @@ void payDutyShift(Sim& sim, uint32_t npc) {
   const double frac = std::clamp(double(ss.dutyWorkSec[npc])/double(shiftSec),0.0,1.0);
   const int32_t wage = int32_t(std::lround(double(dg.payPerShift)*frac));
   ss.dutyWorkSec[npc] = 0;
-  if(wage>0) {
+  if(wage>0 && (!sim.world->config.social.strictEconomy || ss.treasuryGold>=wage)) {
     ss.gold[npc]     += wage;
     ss.treasuryGold  -= wage;
     ++ss.stats.shiftsPaid;
@@ -493,21 +505,30 @@ void payDutyShift(Sim& sim, uint32_t npc) {
 void runDailyMaintenance(Sim& sim) {
   auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
-  // Soft restock merchants + gentle treasury sink on excess merchant gold.
+  // Tax merchant surpluses in both modes. Strict stores have no external supply.
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
     if(!isHumanActive(sim,i))
       continue;
     const auto role = SocialRole(ss.socialRole[i]);
+    if(cfg.strictEconomy) {
+      // Preserve two personal rations. Excess perishables spoil daily, tools wear weekly.
+      if(ss.foodStock[i]>2)
+        --ss.foodStock[i];
+      if((sim.s.now-sim.world->startTime())/DaySeconds%7==0 && ss.goodsStock[i]>0)
+        --ss.goodsStock[i];
+      }
     if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
       auto& stock = ss.merchantFood[i];
-      if(stock<cfg.merchantTargetFood)
+      if(cfg.strictEconomy && stock>cfg.merchantTargetFood)
+        --stock;
+      if(!cfg.strictEconomy && stock<cfg.merchantTargetFood)
         stock = std::min(cfg.merchantTargetFood,stock+std::max(4,(cfg.merchantTargetFood-stock)/2));
       if(ss.gold[i]>500) {
         const int32_t tax = (ss.gold[i]-500)/5;
         ss.gold[i]      -= tax;
         ss.treasuryGold += tax;
         }
-      } else if(role==SocialRole::Outlaw) {
+      } else if(!cfg.strictEconomy && role==SocialRole::Outlaw) {
       // Off-city outlaw income (hunting/raiding/foraging) so outlaws participate without city treasury.
       ss.gold[i] += cfg.outlawDailyPay;
       if(ss.foodStock[i]<2)
@@ -518,6 +539,9 @@ void runDailyMaintenance(Sim& sim) {
     // Prune expired TTL beliefs.
     purgeExpiredBeliefs(sim,i);
     }
+  // Taxes and trade can fund outstanding rewards even when nobody travels.
+  if(cfg.strictEconomy)
+    std::erase_if(ss.unpaidTasks,[&](uint32_t tid) { return payReward(sim,ss.tasks[tid]); });
   // Prune expired cooldowns.
   for(auto it=ss.pairCooldowns.begin(); it!=ss.pairCooldowns.end(); )
     it = it->second<=sim.s.now ? ss.pairCooldowns.erase(it) : std::next(it);
@@ -575,7 +599,7 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
     if(ss.foodStock[a]>0 && ss.foodStock[b]<16) {
       --ss.foodStock[a];
       ss.foodStock[b] = uint8_t(std::min<int>(16,int(ss.foodStock[b])+1));
-      if(foodNeed<needCount(*sim.world))
+      if(!sim.world->config.social.strictEconomy && foodNeed<needCount(*sim.world))
         detail::adjustNeedLevel(sim,b,foodNeed,+0.45);
       upsertRelation(sim,a,residentIdOf(sim,b),10,+12,+10,+6);
       upsertRelation(sim,b,residentIdOf(sim,a),10,+18,+16,-6);
@@ -783,7 +807,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       if(!merchantAvailable(sim,npc,target))
         return false;
       const int32_t price = foodPrice(sim,target);
-      if(ss.gold[npc]<price || ss.merchantFood[target]<2 || ss.foodStock[npc]>=15)
+      if(ss.gold[npc]<price || ss.merchantFood[target]<bulkThreshold(w.config.social) || ss.foodStock[npc]>=15)
         return false;
       recordLastAction(ss,npc,o.socialAction);
       ss.gold[npc]      -= price;
@@ -798,15 +822,17 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     case SocialAction::TradeSellGoods: {
       if(!merchantAvailable(sim,npc,target) || ss.goodsStock[npc]==0)
         return false;
-      recordLastAction(ss,npc,o.socialAction);
       const int32_t price = goodsPrice(sim,target);
+      if(w.config.social.strictEconomy && ss.gold[target]<price)
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
       --ss.goodsStock[npc];
       ss.gold[npc] += price;
       if(ss.gold[target]>=price)
         ss.gold[target] -= price;
       else
         ss.treasuryGold -= price; // district trade clearing
-      ss.merchantFood[target] += 2;
+      ss.merchantFood[target] += 2; // The three-resource recipe converts one delivered good to two portions.
       upsertRelation(sim,npc,residentIdOf(sim,target),4,+3,+3,0);
       upsertRelation(sim,target,residentIdOf(sim,npc),4,+3,+3,0);
       ++ss.stats.tradesGoods;
@@ -1152,6 +1178,10 @@ void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> resu
           if(g>INT32_MAX || f>16) { reject(PatchRejectReason::InvalidArgs); return false; }
           return true;
           };
+        if(external && sim.world->config.social.strictEconomy) {
+          reject(PatchRejectReason::InvalidArgs);
+          continue;
+          }
         if(!validBalance(p.npc,gold,food) || (!external && !validBalance(p.otherNpc,-gold,-food)))
           continue;
         ss.gold[p.npc] += p.goldDelta;
@@ -1455,8 +1485,8 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
   // Foraging consumes the gathered food in place and earns no wage.
   if(state!=NoState && state==w.forageState)
     return;
-  // Other food-filling segments (e.g. cooking) still consume stock on exit.
-  if(foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
+  // Legacy cooking consumes stock on exit. Strict rations are charged on arrival.
+  if(!w.config.social.strictEconomy && foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
      durationSec>=60 && (ss.dutyFlags[npc] & DutyPaidMeal)==0 && ss.foodStock[npc]>0)
     --ss.foodStock[npc];
   if(workNeed<needCount(w) && state!=NoState && fills(w,state,workNeed)) {
@@ -1470,7 +1500,11 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
     // Produce goods/income on meaningful work blocks (>= 30 min).
     if(durationSec>=30*60) {
       const auto role = SocialRole(ss.socialRole[npc]);
-      if(role==SocialRole::Producer) {
+      const auto& cfg = w.config.social;
+      // Poor residents can take production work without changing their permanent role.
+      const bool labor = cfg.strictEconomy && ss.gold[npc]<cfg.baseMealPrice &&
+                         matchesAny(w.stateNames[state],cfg.productionStates);
+      if(role==SocialRole::Producer || labor) {
         if(ss.goodsStock[npc]<16)
           ++ss.goodsStock[npc];
         const bool isFoodProd = (w.socialIdx.ready && state<w.socialIdx.stateIsFoodProd.size())
@@ -1480,7 +1514,11 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
           ++ss.foodStock[npc];
         } else if((role==SocialRole::Citizen || role==SocialRole::Salaried) && ss.dutyGroupOf[npc]==NoDutyGroup) {
         const int32_t earn = std::max<int32_t>(4,int32_t(durationSec/600));
-        ss.gold[npc] += earn;
+        if(!cfg.strictEconomy || ss.treasuryGold>=earn) {
+          if(cfg.strictEconomy)
+            ss.treasuryGold -= earn;
+          ss.gold[npc] += earn;
+          }
         }
       }
     }
@@ -1960,7 +1998,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     // Buy food stock (free hours).
     const int32_t fp = foodPrice(sim,other);
-    if(!anchored && ss.gold[npc]>=fp && mStock>=2 && ss.foodStock[npc]<4) {
+    if(!anchored && ss.gold[npc]>=fp && mStock>=bulkThreshold(cfg) && ss.foodStock[npc]<4) {
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeBuyFood;
@@ -1975,6 +2013,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     // Sell goods stock (producers converting goods -> gold!).
     if(!anchored && ss.goodsStock[npc]>0) {
       const int32_t gp = goodsPrice(sim,other);
+      if(cfg.strictEconomy && ss.gold[other]<gp)
+        continue;
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeSellGoods;

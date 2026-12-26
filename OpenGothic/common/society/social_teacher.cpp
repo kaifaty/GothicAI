@@ -211,31 +211,28 @@ uint8_t relationTrust(const Sim& sim, uint32_t npc, uint32_t otherId) {
   return r ? r->trust : uint8_t(128);
   }
 
-int32_t mealPrice(const Sim& sim, uint32_t merchantNpc) {
+static double priceMultiplier(const Sim& sim, uint32_t merchantNpc, bool goods) {
   const auto& cfg = sim.world->config.social;
   auto it = sim.s.social.merchantFood.find(merchantNpc);
   const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
   const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
-  const double mult = ratio<0.5 ? 1.5 : ratio>1.5 ? 0.8 : 1.0 + (1.0-ratio)*0.4;
-  return std::max<int32_t>(1,int32_t(std::lround(double(cfg.baseMealPrice)*mult)));
+  if(cfg.strictEconomy)
+    return 1.0+0.2*std::clamp(1.0-ratio,-1.0,1.0);
+  if(goods)
+    return ratio<0.5 ? 1.25 : ratio>1.5 ? 0.85 : 1.0;
+  return ratio<0.5 ? 1.5 : ratio>1.5 ? 0.8 : 1.0 + (1.0-ratio)*0.4;
+  }
+
+int32_t mealPrice(const Sim& sim, uint32_t merchantNpc) {
+  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseMealPrice*priceMultiplier(sim,merchantNpc,false))));
   }
 
 int32_t foodPrice(const Sim& sim, uint32_t merchantNpc) {
-  const auto& cfg = sim.world->config.social;
-  auto it = sim.s.social.merchantFood.find(merchantNpc);
-  const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
-  const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
-  const double mult = ratio<0.5 ? 1.5 : ratio>1.5 ? 0.8 : 1.0 + (1.0-ratio)*0.4;
-  return std::max<int32_t>(1,int32_t(std::lround(double(cfg.baseFoodPrice)*mult)));
+  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseFoodPrice*priceMultiplier(sim,merchantNpc,false))));
   }
 
 int32_t goodsPrice(const Sim& sim, uint32_t merchantNpc) {
-  const auto& cfg = sim.world->config.social;
-  auto it = sim.s.social.merchantFood.find(merchantNpc);
-  const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
-  const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
-  const double mult = ratio<0.5 ? 1.25 : ratio>1.5 ? 0.85 : 1.0;
-  return std::max<int32_t>(1,int32_t(std::lround(double(cfg.baseGoodsPrice)*mult)));
+  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseGoodsPrice*priceMultiplier(sim,merchantNpc,true))));
   }
 
 bool isOnDutyShift(const Sim& sim, uint32_t npc, Time t) {

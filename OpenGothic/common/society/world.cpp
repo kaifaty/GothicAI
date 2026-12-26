@@ -751,6 +751,24 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
            "object_kinds "+c.objectKinds.id[k]+": fill_hours of "+c.needs.id[j]+" differ from its state "+c.objectKinds.state[k]);
     }
 
+  // The strict teacher must not count cooking or drinking as a free meal.
+  // Keep the advertised benefit for ration choices, settled once on arrival.
+  if(c.social.strictEconomy) {
+    for(size_t j=0; j<needs; ++j) {
+      if(c.needs.id[j]!="food")
+        continue;
+      const auto feeds = [&](const std::string& state) {
+        return state==c.social.mealState || (w.forageState!=NoState && state==w.stateNames[w.forageState]);
+        };
+      for(size_t row=0; row<c.states.name.size(); ++row)
+        if(!feeds(c.states.name[row]))
+          w.config.states.fill[row*needs+j] = 0;
+      for(size_t k=0; k<c.objectKinds.size(); ++k)
+        if(!feeds(c.objectKinds.state[k]))
+          w.config.objectKinds.fill[k*needs+j] = 0;
+      }
+    }
+
   // Owners: a room's NPC by its full instance, its guild by number; a mobsi's NPC by instance, its guild by GIL_* name.
   const auto ownerNpc = [&](const std::string& id) {
     if(id.empty())
@@ -891,7 +909,7 @@ void readSocial(Config& c, const Value& doc) {
   if(!doc.HasMember("social"))
     return;
   const auto& v = member(doc,"social");
-  onlyKeys(v,{"note","enabled","equal_simulation","paired_social_only","start_gold","start_food",
+  onlyKeys(v,{"note","enabled","strict_economy","equal_simulation","paired_social_only","start_gold","start_food",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
               "steal_cooldown_hours","gossip_ttl_days","major_ttl_days","merchant_refuse_aff",
@@ -947,6 +965,8 @@ void readSocial(Config& c, const Value& doc) {
     };
   optBool("enabled",s.enabled);
   need(!s.enabled || (c.decisions.loaded && c.decisions.menu>=2),"social decisions need at least two menu slots");
+  optBool("strict_economy",s.strictEconomy);
+  need(!s.strictEconomy || s.enabled,"strict_economy requires social.enabled");
   optBool("equal_simulation",s.equalSimulation);
   optBool("paired_social_only",s.pairedSocialOnly);
   int64_t tmp = 0;
