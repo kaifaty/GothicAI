@@ -543,6 +543,7 @@ void Shaders::compilePostProcessAndAaShaders() {
   taauResolve            = postEffect("triangle", "taau_resolve", RenderState::ZTestMode::Always);
 #endif
   taauPrepare            = postEffect("triangle", "taau_prepare", RenderState::ZTestMode::Always);
+  taauFoliage            = postEffect("triangle", "taau_foliage", RenderState::ZTestMode::Always);
   taaSharpen             = postEffect("triangle", "taa_sharpen", RenderState::ZTestMode::Always);
   motionCamera           = postEffect("triangle",    "motion_camera",     RenderState::ZTestMode::Always);
   tonemappingBloom       = postEffect("triangle_uv", "tonemapping_bloom", RenderState::ZTestMode::Always);

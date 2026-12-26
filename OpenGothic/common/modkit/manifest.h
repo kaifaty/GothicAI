@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,6 +32,7 @@ struct ModManifest final {
   std::string                    sdkApi;
   uint32_t                       stateSchema = 1;
   std::vector<std::string>       dependencies;
+  std::map<std::string, std::string> dependencyRanges; // package -> required version, see modversion.h
   std::vector<std::string>       loadAfter;
   std::vector<std::string>       conflicts;
   std::vector<std::string>       permissions;

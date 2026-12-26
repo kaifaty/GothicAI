@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <string>
 #include <vector>
 #include <memory>
 #include <map>
@@ -41,6 +42,7 @@ class PlacedObject;
 class StaticObj;
 class Interactive;
 class World;
+class SaveArchive;
 class Serialize;
 class TriggerEvent;
 class SceneComponents;
@@ -300,6 +302,10 @@ class WorldObjects final {
     void                      syncModBindings();
     void                      refreshAiStateStatus();
     void                      syncModBindingsIfNeeded();
+
+    // Placement keys of the interactive objects in a `worlds/<world>/entity-ids` entry. A world loads only with the
+    // same ones in the same order.
+    static std::vector<std::string> savedInteractives(SaveArchive& archive, const std::string& entry);
 
   private:
     friend class World;

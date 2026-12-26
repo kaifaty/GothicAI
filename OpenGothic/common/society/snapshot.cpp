@@ -658,14 +658,17 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
     for(const auto& [k,v]:ss.pendingTarget) { io.scalar(k); io.scalar(v); }
     io.scalar(uint32_t(ss.guestOriginTask.size()));
     for(const auto& [k,v]:ss.guestOriginTask) { io.scalar(k); io.scalar(v); }
+    require(ss.atPointHead.size()==pointCount && ss.atPointCount.size()==pointCount && ss.atPointNext.size()==total,
+            "social atPoint size mismatch");
     uint32_t nonEmpty = 0;
-    for(const auto& v:ss.atPoint) if(!v.empty()) ++nonEmpty;
+    for(uint32_t c:ss.atPointCount) if(c>0) ++nonEmpty;
     io.scalar(nonEmpty);
-    for(uint32_t g=0; g<ss.atPoint.size(); ++g) {
-      if(ss.atPoint[g].empty()) continue;
+    for(uint32_t g=0; g<ss.atPointCount.size(); ++g) {
+      if(ss.atPointCount[g]==0) continue;
       io.scalar(g);
-      io.scalar(uint32_t(ss.atPoint[g].size()));
-      for(uint32_t p:ss.atPoint[g]) io.scalar(p);
+      io.scalar(ss.atPointCount[g]);
+      for(uint32_t p=ss.atPointHead[g]; p!=NoNpc; p=ss.atPointNext[p])
+        io.scalar(p);
       }
     } else {
     ss.merchantFood.clear();
@@ -699,20 +702,28 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
     uint32_t gtSz = 0; io.scalar(gtSz);
     require(size_t(gtSz)<=io.bytes.size()/12,"invalid social guestOriginTask size");
     for(uint32_t i=0; i<gtSz; ++i) { uint32_t k = 0; uint64_t v = 0; io.scalar(k); io.scalar(v); ss.guestOriginTask.emplace(k,v); }
-    ss.atPoint.assign(pointCount,{});
-    ss.atPointPos.assign(total,NoNpc);
+    ss.atPointHead.assign(pointCount,NoNpc);
+    ss.atPointTail.assign(pointCount,NoNpc);
+    ss.atPointCount.assign(pointCount,0u);
+    ss.atPointPrev.assign(total,NoNpc);
+    ss.atPointNext.assign(total,NoNpc);
+    ss.atPointBucket.assign(total,NoPoint);
     uint32_t nonEmpty = 0; io.scalar(nonEmpty);
     require(size_t(nonEmpty)<=pointCount && size_t(nonEmpty)<=io.bytes.size()/8,"invalid social atPoint count");
     for(uint32_t b=0; b<nonEmpty; ++b) {
       uint32_t g = 0, cnt = 0; io.scalar(g); io.scalar(cnt);
-      require(g<pointCount && ss.atPoint[g].empty() && cnt<=total && size_t(cnt)<=io.bytes.size()/4,
+      require(g<pointCount && ss.atPointCount[g]==0 && cnt<=total && size_t(cnt)<=io.bytes.size()/4,
               "invalid social atPoint bucket");
-      ss.atPoint[g].reserve(cnt);
       for(uint32_t j=0; j<cnt; ++j) {
         uint32_t p = 0; io.scalar(p);
-        require(p<total && ss.atPointPos[p]==NoNpc,"invalid social atPoint resident");
-        ss.atPointPos[p] = j;
-        ss.atPoint[g].push_back(p);
+        require(p<total && ss.atPointBucket[p]==NoPoint,"invalid social atPoint resident");
+        const uint32_t tail = ss.atPointTail[g];
+        ss.atPointPrev[p]   = tail;
+        ss.atPointNext[p]   = NoNpc;
+        ss.atPointBucket[p] = g;
+        if(tail!=NoNpc) ss.atPointNext[tail] = p; else ss.atPointHead[g] = p;
+        ss.atPointTail[g] = p;
+        ++ss.atPointCount[g];
         }
       }
     }
@@ -792,18 +803,36 @@ void validateSocial(const State& s, const World& w) {
     const uint32_t localTid = uint32_t(v & 0xFFFFFFFFu);
     require(k<total && localTid<ss.tasks.size(),"invalid social guestOriginTask");
     }
-  require(ss.atPoint.size()==w.points.size() && ss.atPointPos.size()==total,"invalid social atPoint dimensions");
+  require(ss.atPointHead.size()==w.points.size() && ss.atPointTail.size()==w.points.size() &&
+          ss.atPointCount.size()==w.points.size() && ss.atPointPrev.size()==total &&
+          ss.atPointNext.size()==total && ss.atPointBucket.size()==total,
+          "invalid social atPoint dimensions");
+  size_t activeIndexed = 0;
   for(size_t i=0; i<total; ++i) {
     const bool active = (s.flags[i] & (Dead | Absent))==0 &&
                         (i<w.npcs.size() || (s.guests[i-w.npcs.size()].flags & Guest::Active)!=0);
     if(active && s.place[i]<w.points.size()) {
       const uint32_t g = w.points.graph[s.place[i]];
-      const uint32_t pos = ss.atPointPos[i];
-      require(pos<ss.atPoint[g].size() && ss.atPoint[g][pos]==i,"invalid social atPoint membership");
+      require(ss.atPointBucket[i]==g,"invalid social atPoint membership");
+      ++activeIndexed;
       } else {
-      require(ss.atPointPos[i]==NoNpc,"inactive resident in social atPoint");
+      require(ss.atPointBucket[i]==NoPoint && ss.atPointPrev[i]==NoNpc && ss.atPointNext[i]==NoNpc,
+              "inactive resident in social atPoint");
       }
     }
+  size_t bucketSum = 0;
+  for(uint32_t g=0; g<ss.atPointCount.size(); ++g) {
+    uint32_t walked = 0, prev = NoNpc;
+    for(uint32_t p=ss.atPointHead[g]; p!=NoNpc; p=ss.atPointNext[p]) {
+      require(p<total && ss.atPointBucket[p]==g && ss.atPointPrev[p]==prev && walked<total,
+              "corrupt social atPoint intrusive list");
+      prev = p;
+      ++walked;
+      }
+    require(walked==ss.atPointCount[g] && prev==ss.atPointTail[g],"invalid social atPoint bucket count or tail");
+    bucketSum += walked;
+    }
+  require(bucketSum==activeIndexed,"social atPoint count mismatch");
   }
 
 }
@@ -969,6 +998,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   validateActors(state,w,sim.config.decisions);
   validateQueue(state,w,sim.config.decisions);
   validateSocial(state,w);
+  detail::rebuildGuestSlotIndex(state,w.npcs.size());
   sim.s = std::move(state);
   detail::rebuildPlaces(sim);
   if(version<VersionV4)

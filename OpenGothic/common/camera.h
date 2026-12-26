@@ -75,6 +75,7 @@ class Camera final {
     void rotateLeft(uint64_t dt);
     void rotateRight(uint64_t dt);
 
+    void moveFree(uint64_t dt, bool left, bool right, float turn, float forward);
     void moveForward(uint64_t dt);
     void moveBack(uint64_t dt);
     void moveLeft(uint64_t dt);

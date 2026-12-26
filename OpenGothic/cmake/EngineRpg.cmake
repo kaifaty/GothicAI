@@ -23,9 +23,10 @@ get_target_property(remaining_game_sources OpenGothic SOURCES)
 list(REMOVE_ITEM remaining_game_sources ${rpg_sources} ${modkit_sources})
 set_property(TARGET OpenGothic PROPERTY SOURCES "${remaining_game_sources}")
 
-set(manifest_source "${CMAKE_CURRENT_SOURCE_DIR}/common/modkit/manifest.cpp")
-list(REMOVE_ITEM modkit_sources "${manifest_source}")
-add_library(engine-modkit STATIC "${manifest_source}")
+set(manifest_sources "${CMAKE_CURRENT_SOURCE_DIR}/common/modkit/manifest.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/modkit/modversion.cpp")
+list(REMOVE_ITEM modkit_sources ${manifest_sources})
+add_library(engine-modkit STATIC ${manifest_sources})
 target_include_directories(engine-modkit PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/common")
 target_include_directories(engine-modkit SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
 

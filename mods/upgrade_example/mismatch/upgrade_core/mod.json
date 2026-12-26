@@ -1,0 +1,8 @@
+{
+  "id": "upgrade_core",
+  "version": "1.0.0",
+  "sdk_api": "^4.0",
+  "title": "Upgrade example: guild",
+  "description": "Counts the standing of the player with the guild",
+  "state_schema": 1
+}

@@ -956,6 +956,65 @@ void readSocial(Config& c, const Value& doc) {
   if(v.HasMember("merchant_target_food")) { optInt("merchant_target_food",tmp,1,1000); s.merchantTargetFood = int32_t(tmp); }
   }
 
+void buildSocialIndices(World& w) {
+  auto& idx = w.socialIdx;
+  idx = World::SocialIndices{};
+  const auto findNeed = [&](std::string_view id) -> uint16_t {
+    for(size_t k=0; k<w.config.needs.id.size(); ++k)
+      if(w.config.needs.id[k]==id)
+        return uint16_t(k);
+    return World::SocialIndices::Missing;
+    };
+  const auto findScale = [&](std::string_view id) -> uint16_t {
+    for(size_t k=0; k<w.config.scales.size(); ++k)
+      if(w.config.scales[k]==id)
+        return uint16_t(k);
+    return World::SocialIndices::Missing;
+    };
+  const auto findState = [&](std::string_view name) -> uint16_t {
+    for(size_t k=0; k<w.stateNames.size(); ++k)
+      if(w.stateNames[k]==name)
+        return uint16_t(k);
+    return NoState;
+    };
+  idx.needFood       = findNeed("food");
+  idx.needSocial     = findNeed("social");
+  idx.needLeisure    = findNeed("leisure");
+  idx.needSafety     = findNeed("safety");
+  idx.needWork       = findNeed("work");
+  idx.scaleGreed     = findScale("greed");
+  idx.scaleHonesty   = findScale("honesty");
+  idx.scaleCourage   = findScale("courage");
+  idx.scaleTalk      = findScale("talk");
+  idx.scalePushy     = findScale("pushy");
+  idx.scaleStrangers = findScale("strangers");
+  idx.talkState      = findState(w.config.social.talkState);
+  idx.mealState      = findState(w.config.social.mealState);
+
+  idx.objectKindFlags.assign(w.config.objectKinds.id.size(),0u);
+  for(size_t k=0; k<w.config.objectKinds.id.size(); ++k) {
+    const auto& id = w.config.objectKinds.id[k];
+    uint8_t flags = 0u;
+    if(id=="smalltalk")
+      flags = uint8_t(flags | World::SocialIndices::ObjSmalltalk);
+    if(id=="eat_home" || id=="eat_campfire")
+      flags = uint8_t(flags | World::SocialIndices::ObjConsumesMeal);
+    if(id=="eat_tavern")
+      flags = uint8_t(flags | World::SocialIndices::ObjEatTavern);
+    idx.objectKindFlags[k] = flags;
+    }
+
+  idx.stateIsFoodProd.assign(w.stateNames.size(),0u);
+  for(size_t k=0; k<w.stateNames.size(); ++k) {
+    for(const auto& pat:w.config.social.foodStates)
+      if(w.stateNames[k].find(pat)!=std::string::npos) {
+        idx.stateIsFoodProd[k] = 1u;
+        break;
+        }
+    }
+  idx.ready = true;
+  }
+
 void readConfig(World& w, std::string_view json, const std::filesystem::path& dir) {
   rapidjson::Document doc;
   doc.Parse(json.data(),json.size());
@@ -986,6 +1045,7 @@ void readConfig(World& w, std::string_view json, const std::filesystem::path& di
       }
     }
   applyConfig(w,cards);
+  buildSocialIndices(w);
   if(c.decisions.loaded) {
     applyDecisions(w,protectedIds);
     detail::applyReach(w,readPlaces(c,c.decisions.placesPath));

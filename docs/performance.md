@@ -224,7 +224,27 @@ the end of the previous work until the end of the; barrierless work overlaps,
 so the lines are not stacked in `gpu_ns`. `perf_report.py run` drags them down
 marker `gpu_passes` (`frames`, `mean_ms`, `p95_ms`; per frame - sum of lines
  `valid=1` tags) and the passage table in `report.md`. Grass grasses of the meadow go in the aisle
-G-buffer-first marking `Grass`;  `GBuffer` - The rest of the world. The `rt_scene` zone is
+G-buffer-first marking `Grass`;  `GBuffer` - The rest of the world.
+
+**Async compute on Vulkan.** SSAO and GI go to a second queue unless `OPENGOTHIC_ASYNC_COMPUTE=0`. Its buffer has its
+own timestamps and is read after the frame's fence, without a wait or a submit of its own.
+
+- `gpu_ns` stays the span of the frame on the graphics queue. It contains the async work and the wait for it.
+- `async_ns`, `async_done` and `async_buffers` describe the second queue. `async_buffers=0` is a frame without it.
+  `async_done=0` next to buffers is a gap in the data. `gpu_timestamp_bits` and `async_timestamp_bits` are the
+  `timestampValidBits` of the queues, 0 means that a queue has no timestamps. On Metal all five are 0.
+- `.gpu.csv` has the `queue` of a pass (`graphics` or `async`) and `begin_ns`, its start from the start of the frame.
+  `begin_ns` is empty when the place is unknown. That covers queues with different bits and an async span that starts
+  before its frame or ends after the graphics queue has stopped waiting for it.
+- `Async-wait` is the time from the end of the graphics work before the join to the end of the async buffer. The queue
+  has nothing to do in it. `Swapchain-wait` is the same for the image of the window.
+
+`perf_report.py` writes `gpu_queues` and a table for each view: frames with async compute, timestamp bits, the async
+buffer, the time both queues worked and the wait, each with its number of measured frames. Passes of the async queue
+are marked `(async)`. Frames whose buffers did not reach the profile are not counted. Overlap and wait need
+`OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
+
+The `rt_scene` zone is
 `WorldView::updateRtScene`: objects changed over the frame, move to their slots
 scenes of rays, and in the frame with changes, a patch of slots and assembly are recorded TLAS
 (passageway `RT-TLAS`). The picture without changes does not write anything. Counters
@@ -546,6 +566,21 @@ transpose
  `build-perf` build on Ryzen removed after check.
 
 ## Plan and log
+
+- 2026-12-26. [#2388](https://github.com/kaifaty/GothicAI/issues/2388): the profile of Vulkan shows async compute and
+  what the graphics queue waits for it. Khorinis market at noon on the Windows Ryzen (RTX 3080, 800×600, because a game
+  started over SSH has no desktop to size its window on), `perf-market.bench`, two rounds of the same build:
+
+  | GPU mean, ms | view-1 | view-2 | view-3 | view-4 |
+  |---|---:|---:|---:|---:|
+  | `OPENGOTHIC_ASYNC_COMPUTE=0` | 1.826 / 1.850 | 1.977 / 1.990 | 2.382 / 2.365 | 2.393 / 2.396 |
+  | `OPENGOTHIC_ASYNC_COMPUTE=1` | 1.770 / 1.709 | 1.847 / 1.876 | 2.260 / 2.295 | 2.248 / 2.223 |
+
+  With async compute its buffer takes 0.76–0.78 ms, both queues work for 0.65 ms and the graphics queue waits 0.16–0.18 ms.
+  The cost of measuring: the mean interval between frames of the whole second round was 2.783 ms with the profile and
+  pass timestamps and 2.712 ms without a profile. The first round was too noisy for this: its run without pass
+  timestamps was slower than the one with them. A few submitted frames have no GPU data in the profile (up to 7 of
+  7487), with async compute off too. The cause is not known.
 
 - 2026-12-21. [Whole-water budget](../reports/engine/2026-12-water-architecture/gpu-plan.md) adds per-frame accounting, GPU reconstruction of visual particles and shared reflection mask sampling.
 

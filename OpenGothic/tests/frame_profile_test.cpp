@@ -36,6 +36,7 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
   try {
     require(setenv("OPENGOTHIC_FRAME_PROFILE",path.c_str(),1)==0,"cannot set profile path");
     require(FrameProfile::enabled(),"profiler must be enabled before allocating a chunk");
+    FrameProfile::gpuQueues(36,64);
     void* first=nullptr;
     void* geometry=nullptr;
     void* passes=nullptr;
@@ -53,15 +54,24 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
         first=record;
         geometry=FrameProfile::geometrySubmitted();
         passes=FrameProfile::gpuPassesSubmitted();
+        FrameProfile::asyncSubmitted(record);
+        FrameProfile::asyncSubmitted(record);
         }
       else
         FrameProfile::gpuCompletedNs(record,100+i,true);
+      if(i==1 || i==2)
+        FrameProfile::asyncSubmitted(record);
+      if(i==2)
+        FrameProfile::asyncCompletedNs(record,0,false); // the queue has no timestamps
       }
     // Complete the first chunk's work only after all subsequent chunks exist.
+    FrameProfile::asyncCompletedNs(first,40,true);
+    FrameProfile::asyncCompletedNs(first,2,true);
     FrameProfile::gpuCompletedNs(first,123456789,true);
     FrameProfile::geometryCompleted(geometry,42,true);
     FrameProfile::gpuPassesCompleted(passes,{{"render","first chunk",987,0,0,1,0,true}});
     FrameProfile::gpuPassesCompleted(passes,{{"compute","first chunk",12,3,4,0,2,true}});
+    FrameProfile::gpuPassesCompleted(passes,{{"compute","GI",40,0,0,0,1,true,true,500},{"compute","SSAO",0,0,0,0,1,false,true}});
     FrameProfile::flush();
     require(!FrameProfile::enabled(),"profiler must be closed after flush");
     // Shutdown callbacks must retain valid records even after output is closed.
@@ -84,6 +94,8 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     const auto draws=column("draw_calls"), triangles=column("triangles"), geometryDone=column("geometry_done");
     const auto meshLevel4=column("mesh_level4");
     const auto outside=column("physics_demand_outside");
+    const auto asyncNs=column("async_ns"), asyncDone=column("async_done"), asyncBuffers=column("async_buffers");
+    const auto gpuBits=column("gpu_timestamp_bits"), asyncBits=column("async_timestamp_bits");
     size_t rows=0;
     for(std::string line;std::getline(csv,line);++rows) {
       const auto cells=columns(line);
@@ -102,6 +114,10 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
       require(number(done)==1 && number(gpu)==(rows==0 ? 123456789 : 100+rows),"GPU callback recorded in wrong attempt");
       require(number(triangles)==(rows==0 ? 42u : 0u) && number(geometryDone)==(rows==0 ? 1u : 0u),
               "geometry callback recorded in wrong attempt");
+      // One attempt with two finished async buffers, one still running, one without timestamps, the rest without any.
+      require(number(asyncBuffers)==(rows==0 ? 2u : rows<3 ? 1u : 0u) && number(asyncDone)==(rows==0 ? 1u : 0u) &&
+              number(asyncNs)==(rows==0 ? 42u : 0u),"async queue recorded in wrong attempt");
+      require(number(gpuBits)==36 && number(asyncBits)==64,"wrong timestamp bits");
       }
     require(rows==expectedRows,"wrong CSV row count");
     std::ifstream sidecar(path.string()+".gpu.csv");
@@ -109,8 +125,11 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     require(bool(std::getline(sidecar,line)),"missing GPU sidecar header");
     require(bool(std::getline(sidecar,line)) && line.find("0,0,segment-0,0,0,render,\"first chunk\",987,")==0,
             "GPU passes recorded in wrong attempt");
-    require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,1,compute,\"first chunk\",12,3,4,0,2,1",
+    require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,1,compute,\"first chunk\",12,3,4,0,2,1,graphics,",
             "reused label changed the pass type, order or counters");
+    require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,2,compute,\"GI\",40,0,0,0,1,1,async,500","wrong async pass");
+    require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,3,compute,\"SSAO\",0,0,0,0,1,0,async,",
+            "wrong async pass without timestamps");
     require(!std::getline(sidecar,line),"unexpected GPU pass row");
     std::cout << "frame profile: " << rows << " rows, overflow=" << overflow << ", callbacks preserved\n";
     }

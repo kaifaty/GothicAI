@@ -258,6 +258,32 @@ struct World {
   std::vector<uint16_t>    followState;      // by state: its follow-on (FollowStates) or NoState
   uint16_t                 schedulerState = NoState; // ZS_MM_ALLSCHEDULER, when an NPC uses it
 
+  // Precomputed S6-a social lookup indices (populated once in parseWorld(); zero per-decision string scans).
+  struct SocialIndices {
+    static constexpr uint16_t Missing = 0xFFFFu;
+    enum ObjKindFlag : uint8_t {
+      ObjSmalltalk    = 1u << 0,
+      ObjConsumesMeal = 1u << 1, // eat_home || eat_campfire
+      ObjEatTavern    = 1u << 2,
+      };
+    bool                 ready          = false;
+    uint16_t             needFood       = Missing;
+    uint16_t             needSocial     = Missing;
+    uint16_t             needLeisure    = Missing;
+    uint16_t             needSafety     = Missing;
+    uint16_t             needWork       = Missing;
+    uint16_t             scaleGreed     = Missing;
+    uint16_t             scaleHonesty   = Missing;
+    uint16_t             scaleCourage   = Missing;
+    uint16_t             scaleTalk      = Missing;
+    uint16_t             scalePushy     = Missing;
+    uint16_t             scaleStrangers = Missing;
+    uint16_t             talkState      = NoState;
+    uint16_t             mealState      = NoState;
+    std::vector<uint8_t> objectKindFlags;
+    std::vector<uint8_t> stateIsFoodProd;
+    } socialIdx;
+
   // The config and what it gives this world (empty without a file).
   Config                   config;
   std::vector<uint16_t>    stateRow;         // by state: its row in config.states, NoState when the table has none
@@ -724,6 +750,7 @@ struct State {
   // Visiting travelers and sparse border travel goals (empty / 0 bytes when unused):
   std::vector<Guest>                    guests;      // slots [world->npcs.size(), place.size())
   std::vector<uint32_t>                 freeGuests;  // recycled guest slot indices (>= world->npcs.size())
+  std::unordered_map<uint32_t,uint32_t> guestSlotByResId; // active guest residentId -> local slot
   std::unordered_map<uint32_t,uint32_t> travelGoals; // native slot -> override goal waypoint (e.g. border gate)
   // S6-a social simulation state (empty / 0 bytes when config.social.enabled == false):
   SocialState                           social;

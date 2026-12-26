@@ -36,9 +36,10 @@ inline uint32_t slotOfResidentId(const Sim& sim, uint32_t resId) noexcept {
   const uint32_t local = resId-sim.config.residentOffset;
   if(local<base)
     return (sim.s.flags[local] & Absent)!=0 ? NoNpc : local;
-  for(size_t i=0; i<sim.s.guests.size(); ++i)
-    if((sim.s.guests[i].flags & Guest::Active)!=0 && sim.s.guests[i].residentId==resId)
-      return base+uint32_t(i);
+  if(sim.s.guestSlotByResId.empty())
+    return NoNpc;
+  if(const auto it = sim.s.guestSlotByResId.find(resId); it!=sim.s.guestSlotByResId.end())
+    return it->second;
   return NoNpc;
   }
 
@@ -217,13 +218,6 @@ void setCooldown(Sim& sim, uint32_t a, uint32_t b, Time dur) {
   const uint32_t ra = a<sim.s.place.size() ? residentIdOf(sim,a) : a;
   const uint32_t rb = b<sim.s.place.size() ? residentIdOf(sim,b) : b;
   sim.s.social.pairCooldowns[pairKey(ra,rb)] = detail::toSimTime(sim.s.now+dur);
-  }
-
-uint16_t stateOrDefault(const World& w, std::string_view name, uint16_t fallback) {
-  for(size_t i=0; i<w.stateNames.size(); ++i)
-    if(w.stateNames[i]==name)
-      return uint16_t(i);
-  return fallback;
   }
 
 Time walkTimeBetween(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
@@ -530,9 +524,10 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
   for(uint8_t i=0; i<ps.count; ++i)
     if(ps.participants[i]<ss.lastActions.size())
       recordLastAction(ss,ps.participants[i],ps.action);
-  const size_t socialNeed = detail::findNeedIndex(*sim.world,"social");
-  const size_t foodNeed   = detail::findNeedIndex(*sim.world,"food");
-  const size_t leisureNeed = detail::findNeedIndex(*sim.world,"leisure");
+  const auto& idx = sim.world->socialIdx;
+  const size_t socialNeed = detail::cachedNeedIndex(*sim.world,idx.needSocial,"social");
+  const size_t foodNeed   = detail::cachedNeedIndex(*sim.world,idx.needFood,"food");
+  const size_t leisureNeed = detail::cachedNeedIndex(*sim.world,idx.needLeisure,"leisure");
   const uint32_t a = ps.participants[0];
   const uint32_t b = ps.count>1 ? ps.participants[1] : NoNpc;
 
@@ -677,7 +672,8 @@ void startActivePaired(Sim& sim, uint32_t pairId) {
   ps.begin = detail::toSimTime(sim.s.now);
   const Time dur = (ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) ? 20*60 : 2*60;
   ps.deadline = detail::toSimTime(sim.s.now+dur);
-  const uint16_t talkState = stateOrDefault(*sim.world,sim.world->config.social.talkState,sim.s.state[ps.participants[0]]);
+  const uint16_t talkState = detail::cachedSocialState(*sim.world,sim.world->socialIdx.talkState,
+                                                       sim.world->config.social.talkState,sim.s.state[ps.participants[0]]);
   for(uint8_t i=0; i<ps.count; ++i) {
     const uint32_t p = ps.participants[i];
     detail::releaseForSocial(sim,p);
@@ -721,10 +717,11 @@ bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target) {
 bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
   auto& ss = sim.s.social;
   const auto& w = *sim.world;
-  const size_t foodNeed    = detail::findNeedIndex(w,"food");
-  const size_t leisureNeed = detail::findNeedIndex(w,"leisure");
-  const size_t socialNeed  = detail::findNeedIndex(w,"social");
-  const size_t safetyNeed  = detail::findNeedIndex(w,"safety");
+  const auto& idx = w.socialIdx;
+  const size_t foodNeed    = detail::cachedNeedIndex(w,idx.needFood,"food");
+  const size_t leisureNeed = detail::cachedNeedIndex(w,idx.needLeisure,"leisure");
+  const size_t socialNeed  = detail::cachedNeedIndex(w,idx.needSocial,"social");
+  const size_t safetyNeed  = detail::cachedNeedIndex(w,idx.needSafety,"safety");
   const uint32_t target    = o.targetNpc;
 
   const auto isNearNow = [&](uint32_t u) -> bool {
@@ -854,11 +851,11 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       if(safetyNeed<needCount(w))
         detail::adjustNeedLevel(sim,npc,safetyNeed,+0.35);
       const uint32_t g = w.points.graph[sim.s.place[npc]];
-      if(g<ss.atPoint.size()) {
-        for(uint32_t other:ss.atPoint[g])
-          if(other<ss.safety.size() && isNearNow(other))
-            clampSafety(ss.safety[other],+2000);
-        }
+      ss.forEachAtPoint(g,[&](uint32_t other) {
+        if(other<ss.safety.size() && isNearNow(other))
+          clampSafety(ss.safety[other],+2000);
+        return true;
+        });
       return true;
       }
     case SocialAction::TaskWork: {
@@ -912,10 +909,11 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       // Check awake witnesses at this point and 1-hop adjacent points within NearPointCm.
       std::vector<uint32_t> witnesses;
       auto scanWit = [&](uint32_t gp) {
-        if(gp>=ss.atPoint.size()) return;
-        for(uint32_t p:ss.atPoint[gp])
+        ss.forEachAtPoint(gp,[&](uint32_t p) {
           if(p!=npc && p!=target && !isAsleep(sim,p) && isNearNow(p))
             witnesses.push_back(p);
+          return true;
+          });
         };
       scanWit(g);
       if(g+1<w.edgeBegin.size())
@@ -1226,8 +1224,12 @@ void initSocial(Sim& sim) {
   ss.relCount.assign(n,0);
   ss.relCap.assign(n,0);
   ss.beliefBucket.assign(n,NoBeliefBucket);
-  ss.atPoint.assign(w.points.size(),{});
-  ss.atPointPos.assign(n,NoNpc);
+  ss.atPointHead.assign(w.points.size(),NoNpc);
+  ss.atPointTail.assign(w.points.size(),NoNpc);
+  ss.atPointCount.assign(w.points.size(),0u);
+  ss.atPointPrev.assign(n,NoNpc);
+  ss.atPointNext.assign(n,NoNpc);
+  ss.atPointBucket.assign(n,NoPoint);
 
   uint32_t totalRelSlots = 0;
   for(uint32_t i=0; i<n; ++i) {
@@ -1425,8 +1427,8 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
     return;
   auto& ss = sim.s.social;
   const auto& w = *sim.world;
-  const size_t workNeed = findNeedIndex(w,"work");
-  const size_t foodNeed = findNeedIndex(w,"food");
+  const size_t workNeed = cachedNeedIndex(w,w.socialIdx.needWork,"work");
+  const size_t foodNeed = cachedNeedIndex(w,w.socialIdx.needFood,"food");
   // Other food-filling segments (e.g. cooking) still consume stock on exit.
   if(foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
      durationSec>=60 && (ss.dutyFlags[npc] & DutyPaidMeal)==0 && ss.foodStock[npc]>0)
@@ -1445,8 +1447,10 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
       if(role==SocialRole::Producer) {
         if(ss.goodsStock[npc]<16)
           ++ss.goodsStock[npc];
-        const auto& sname = w.stateNames[state];
-        if(matchesAny(sname,w.config.social.foodStates) && ss.foodStock[npc]<16)
+        const bool isFoodProd = (w.socialIdx.ready && state<w.socialIdx.stateIsFoodProd.size())
+                                ? (w.socialIdx.stateIsFoodProd[state]!=0)
+                                : matchesAny(w.stateNames[state],w.config.social.foodStates);
+        if(isFoodProd && ss.foodStock[npc]<16)
           ++ss.foodStock[npc];
         } else if(role==SocialRole::Citizen || (role==SocialRole::Salaried && ss.dutyGroupOf[npc]==NoDutyGroup)) {
         const int32_t earn = std::max<int32_t>(4,int32_t(durationSec/600));
@@ -1509,7 +1513,7 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
     const auto& dg = ss.dutyGroups[ss.dutyGroupOf[npc]];
     const Time span = Time(std::max<uint8_t>(1u,dg.shiftHours))*3600;
     if(isShiftBoundary(sim.s.now,span) && sim.s.now>ss.dutyLastTick[npc]) {
-      const size_t workNeed = findNeedIndex(*sim.world,"work");
+      const size_t workNeed = cachedNeedIndex(*sim.world,sim.world->socialIdx.needWork,"work");
       if(workNeed<needCount(*sim.world) && sim.s.state[npc]!=NoState && !moving(sim.s,npc) &&
          fills(*sim.world,sim.s.state[npc],workNeed) &&
          isOnDutyShift(sim,npc,std::max<Time>(0,sim.s.now-1))) {
@@ -1560,7 +1564,7 @@ bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
                         (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
                          ss.dutyGroupOf[npc]==NoDutyGroup);
-  const size_t socIdx = findNeedIndex(w,"social");
+  const size_t socIdx = cachedNeedIndex(w,w.socialIdx.needSocial,"social");
   const bool socCrit  = socIdx<needCount(w) && needLevel(sim,npc,socIdx)<=w.config.needs.critical[socIdx];
   const bool mayAccept = !anchored || prop.action==SocialAction::ShiftHandoff ||
                          (prop.action==SocialAction::Chat && socCrit);
@@ -1630,9 +1634,10 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     return true;
     };
 
-  const size_t foodNeed   = findNeedIndex(w,"food");
-  const size_t socialNeed = findNeedIndex(w,"social");
-  const size_t safetyNeed = findNeedIndex(w,"safety");
+  const auto& idx = w.socialIdx;
+  const size_t foodNeed   = cachedNeedIndex(w,idx.needFood,"food");
+  const size_t socialNeed = cachedNeedIndex(w,idx.needSocial,"social");
+  const size_t safetyNeed = cachedNeedIndex(w,idx.needSafety,"safety");
   const double curFood    = foodNeed<needCount(w) ? needLevel(sim,npc,foodNeed) : 1.0;
   const double curSocial  = socialNeed<needCount(w) ? needLevel(sim,npc,socialNeed) : 1.0;
   const bool   foodCrit   = foodNeed<needCount(w) && curFood<=w.config.needs.critical[foodNeed];
@@ -1658,13 +1663,12 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   // 2. Bounded spatial scan at current graph point and 1-hop neighbors (cap 48).
   const uint32_t originG = w.points.graph[origin];
   auto scanG = [&](uint32_t g) {
-    if(g>=ss.atPoint.size())
-      return;
-    for(uint32_t p:ss.atPoint[g]) {
+    ss.forEachAtPoint(g,[&](uint32_t p) {
       if(candNpcs.size()>=48)
-        return;
+        return false;
       addCand(p);
-      }
+      return true;
+      });
     };
   scanG(originG);
   for(uint32_t e=w.edgeBegin[originG]; e<w.edgeBegin[originG+1] && candNpcs.size()<48; ++e)
@@ -1675,7 +1679,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const auto role = SocialRole(ss.socialRole[c]);
     if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) ++merchFound;
     }
-  if(merchFound<4 && originG<ss.atPoint.size()) {
+  if(merchFound<4 && originG<ss.atPointHead.size()) {
     uint32_t q[24]; size_t qh = 0, qt = 0, visited = 0;
     q[qt++] = originG;
     while(qh<qt && merchFound<4 && visited<64) {
@@ -1686,25 +1690,25 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         for(size_t k=0; k<qt; ++k) if(q[k]==nb) { seen = true; break; }
         if(!seen) {
           q[qt++] = nb;
-          if(nb<ss.atPoint.size()) {
-            for(uint32_t p:ss.atPoint[nb]) {
-              if(++visited>64 || merchFound>=4) break;
-              const auto role = SocialRole(ss.socialRole[p]);
-              if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
-                const size_t before = candNpcs.size();
-                addCand(p);
-                if(candNpcs.size()>before) ++merchFound;
-                }
+          ss.forEachAtPoint(nb,[&](uint32_t p) {
+            if(++visited>64 || merchFound>=4)
+              return false;
+            const auto role = SocialRole(ss.socialRole[p]);
+            if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
+              const size_t before = candNpcs.size();
+              addCand(p);
+              if(candNpcs.size()>before) ++merchFound;
               }
-            }
+            return true;
+            });
           }
         }
       }
     }
   std::sort(candNpcs.begin(),candNpcs.end());
 
-  const uint16_t talkState = stateOrDefault(w,cfg.talkState,sim.s.state[npc]);
-  const uint16_t eatState  = stateOrDefault(w,cfg.mealState,talkState);
+  const uint16_t talkState = cachedSocialState(w,idx.talkState,cfg.talkState,sim.s.state[npc]);
+  const uint16_t eatState  = cachedSocialState(w,idx.mealState,cfg.mealState,talkState);
 
   // --- Bucket 1: Social with NPCs (quota 8) ---
   size_t socialUsed = 0;
@@ -2033,7 +2037,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         }
       }
     // Brave / guard intervene.
-    const int courage = traitScale(w,npc,"courage");
+    const int courage = cachedTraitScale(w,npc,idx.scaleCourage,"courage");
     if(courage>=4 || ss.dutyGroupOf[npc]!=NoDutyGroup) {
       Option o;
       o.type         = OptionType::Social;
@@ -2046,8 +2050,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     }
 
   // Personality-gated Steal (honesty <= 2 AND (greed >= 4 OR critical hunger with gold==0 && foodStock==0)).
-  const int honesty = traitScale(w,npc,"honesty");
-  const int greed   = traitScale(w,npc,"greed");
+  const int honesty = cachedTraitScale(w,npc,idx.scaleHonesty,"honesty");
+  const int greed   = cachedTraitScale(w,npc,idx.scaleGreed,"greed");
   const bool desperate = foodCrit && ss.gold[npc]==0 && ss.foodStock[npc]==0;
   const bool stealReady = !ss.stealCooldown.count(npc) || sim.s.now>=ss.stealCooldown[npc];
   if(honesty<=2 && (greed>=4 || desperate) && stealReady && (!anchored || desperate)) {

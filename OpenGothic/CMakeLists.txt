@@ -1441,7 +1441,7 @@ add_custom_target(check-modkit-phase1
   DEPENDS gothic-modkit-phase1-contract USES_TERMINAL)
 
 # Phase 2/R2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner, build-world).
-add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_worldbuilder.cpp)
+add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_upgrade.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-mod-runner PRIVATE OpenGothic AiBridge)
 target_include_directories(gothic-mod-runner SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
 if(NOT MSVC)
@@ -1868,6 +1868,7 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM6eTests.cmake")
   include(cmake/ModkitM6eTests.cmake)
 endif()
+include(cmake/ModkitUpgradeTests.cmake)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM7Tests.cmake")
   include(cmake/ModkitM7Tests.cmake)
 endif()

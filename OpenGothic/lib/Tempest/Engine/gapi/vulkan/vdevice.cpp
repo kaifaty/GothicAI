@@ -309,7 +309,12 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     vkGetPhysicalDeviceQueueFamilyProperties(pdev,&familyCount,families.data());
     if(props.graphicsFamily<familyCount && devProps.limits.timestampPeriod>0)
       timestampBits=families[props.graphicsFamily].timestampValidBits;
+    if(props.computeFamily<familyCount && devProps.limits.timestampPeriod>0)
+      asyncTimestampBits=families[props.computeFamily].timestampValidBits;
     timestampPeriod=devProps.limits.timestampPeriod;
+#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
+    FrameProfile::gpuQueues(timestampBits,asyncTimestampBits);
+#endif
     }
 
   deviceFeatures.vertexPipelineStoresAndAtomics = supportedFeatures.vertexPipelineStoresAndAtomics;
@@ -1582,6 +1587,10 @@ std::shared_ptr<VFence> VDevice::submit(VCommandBuffer& cmd) {
       submitGraphicsSlice(cursor, forkIdx, pendingWaitVal, gfxVal, false, VK_NULL_HANDLE);
       pendingWaitVal = 0;
 
+#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
+      if(cmd.profileQueries!=nullptr && job.cmd->profileQueries!=nullptr)
+        cmd.profileQueries->addAsync(job.cmd->profileQueries);
+#endif
       // 2) Async compute batch on dedicated compute queue: waits for gfxVal, signals cmpVal.
       const uint32_t asyncChunkCnt = uint32_t(job.cmd->chunks.size());
       SmallArray<VkCommandBufferSubmitInfoKHR, MaxCmdChunks> asyncFlat(asyncChunkCnt);

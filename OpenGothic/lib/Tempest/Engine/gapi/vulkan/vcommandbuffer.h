@@ -49,7 +49,7 @@ struct VFrameProfileQueries {
     };
   VkDevice device=VK_NULL_HANDLE;
   VkQueryPool pool=VK_NULL_HANDLE;       // pipeline statistics; null without the device feature
-  VkQueryPool timestamps=VK_NULL_HANDLE; // null when the graphics queue has no timestampValidBits
+  VkQueryPool timestamps=VK_NULL_HANDLE; // null when the buffer's queue has no timestampValidBits
   uint32_t count=0, timestampCount=0;
   uint64_t timestampMask=0;
   double   timestampPeriod=0;
@@ -59,8 +59,15 @@ struct VFrameProfileQueries {
   void* record=nullptr;     // geometry (triangles)
   void* gpuRecord=nullptr;  // gpu_ns of the attempt
   void* passRecord=nullptr; // .gpu.csv rows
+  // Buffers this frame sent to the async compute queue. The frame's last graphics batch waits for them, so its fence
+  // covers their results too.
+  std::vector<std::shared_ptr<VFrameProfileQueries>> async;
   ~VFrameProfileQueries();
+  void addAsync(const std::shared_ptr<VFrameProfileQueries>& query);
   void complete(bool success);
+  // `graphics` holds the start and the end of the frame on the graphics queue; null when they are unknown.
+  void completeTimes(bool success, const VFrameProfileQueries* frame, const uint64_t* graphics);
+  bool readTicks(uint64_t* ticks) const;
   bool span(const uint64_t* ticks, uint32_t first, uint64_t& ns) const;
   };
 #endif

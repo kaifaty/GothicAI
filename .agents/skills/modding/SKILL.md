@@ -27,7 +27,7 @@ If SDK v4.0 lacks a hook or domain, identify the gap and check whether the subsy
 
 Scaffold with `python3 scripts/gothic_mod.py new <mod_id> --dir <parent_dir>` (`mod_id`: `^[a-z][a-z0-9_]{0,63}$`, `sdk_api: "^4.0"`). Follow namespace, idempotency, and scalar-state rules in `mods/AGENTS.md`.
 
-Mutate world state only inside `world.transaction(function(tx) ... end)`. Bump `state_schema` and provide `scripts/migrations.luau` when changing saved keys. Sandbox budgets: `8 MiB` RAM/mod, `2.0 ms` callback, `0.25 ms` sync read-only hooks ([modding.md](../../../docs/modding.md#tight-security-budgets-modhostconfig)). Preview the edits with `mod reload --check`. Use `mod reload` (`mod reload --data`) in-game for state-preserving data/UI/script hot reload, and `mod reload --full` for structural/content/`ai/*.json` changes.
+Mutate world state only inside `world.transaction(function(tx) ... end)`. Bump `state_schema` and provide `scripts/migrations.luau` when changing saved keys, and in every update that must keep saves. Check it with `gothic_mod.py check-upgrade` ([guide](../../../docs/modding.md#update-a-mod-without-losing-saves)). Sandbox budgets: `8 MiB` RAM/mod, `2.0 ms` callback, `0.25 ms` sync read-only hooks ([modding.md](../../../docs/modding.md#tight-security-budgets-modhostconfig)). Preview the edits with `mod reload --check`. Use `mod reload` (`mod reload --data`) in-game for state-preserving data/UI/script hot reload, and `mod reload --full` for structural/content/`ai/*.json` changes.
 
 ## 3. Reference templates (`mods/examples/`)
 

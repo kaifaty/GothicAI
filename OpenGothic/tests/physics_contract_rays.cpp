@@ -626,7 +626,9 @@ namespace PhysicsContract {
       };
     if(moving)
       stage(false);
-    auto wholeBody=whole.addCollisionBody(controlMesh.shape(true),at(0,0,0),0,DynamicWorld::C_Landscape,false,false,&controlMesh);
+    // The control differs only by having no cut. Without the same edge filter
+    // the box sinks up to 6 mm on internal edges of the whole mesh.
+    auto wholeBody=whole.addChunkedLandscape(controlMesh.shape(true),controlMesh,0);
     auto terrain=moving ? nullptr : mode==SeamMode::Legacy ?
         world.addCollisionBody(base,at(0,0,0),0,DynamicWorld::C_Landscape,false,false,&mesh) :
         world.addChunkedLandscape(base,mesh,0);
@@ -750,6 +752,7 @@ namespace PhysicsContract {
           const auto tick=[&]() {
             world.tick(dt);
             whole.tick(dt);
+            require(std::abs(control->position().y-10)<=.5f,"whole-body box control must stay at rest height");
             // Preserve the original upward-only baseline. The candidate must
             // also stay within tolerance below its settled height.
             const auto drift=box->position().y-boxStart.y;

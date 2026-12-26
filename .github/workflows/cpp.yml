@@ -199,6 +199,7 @@ jobs:
             gothic-ragdoll-contract \
             gothic-ragdoll-v2-contract \
             gothic-ragdoll-save-contract \
+            gothic-parkour-contract \
             gothic-fade-interval-test \
             gothic-cluster-lod-test \
             gothic-cluster-voxels-test \
@@ -217,6 +218,7 @@ jobs:
             gothic-world-spaceindex-contract \
             gothic-world-waymatrix-contract \
             gothic-chunkresidency-contract \
+            gothic-scene-contract \
             gothic-interest-cells-contract \
             gothic-worlddata-read-contract \
             gothic-npc-logical-state-contract \
@@ -233,6 +235,7 @@ jobs:
             gothic-modkit-assets-contract \
             gothic-modkit-patches-contract \
             gothic-modkit-m6c-contract \
+            gothic-modkit-upgrade-contract \
             gothic-bodyimpact-contract \
             gothic-healing-contract \
             gothic-meleestamina-contract \
@@ -292,6 +295,9 @@ jobs:
           locomatch_fixture="OpenGothic/build/motionmatch-fixture/locomatch.parkourclips"
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
             uv run --no-project --with numpy python -I scripts/locomatch_db.py fixture "$locomatch_fixture"
+          parkour_fixture="OpenGothic/build/parkour-fixture"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
+            uv run --no-project --with numpy python -I scripts/parkour_net.py fixture "$parkour_fixture"
           tests=(
             gothic-ai-bridge-contract
             gothic-ai-chesttake-contract
@@ -355,6 +361,7 @@ jobs:
             gothic-world-spaceindex-contract
             gothic-world-waymatrix-contract
             gothic-chunkresidency-contract
+            gothic-scene-contract
             gothic-interest-cells-contract
             gothic-worlddata-read-contract
             gothic-npc-logical-state-contract
@@ -371,6 +378,7 @@ jobs:
             gothic-modkit-assets-contract
             gothic-modkit-patches-contract
             gothic-modkit-m6c-contract
+            gothic-modkit-upgrade-contract
             gothic-bodyimpact-contract
             gothic-healing-contract
             gothic-meleestamina-contract
@@ -421,6 +429,16 @@ jobs:
               failed=$((failed + 1))
             fi
           done
+          echo "=== Running gothic-parkour-contract ==="
+          start=$(date +%s)
+          if "$out/gothic-parkour-contract" "$parkour_fixture"; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS gothic-parkour-contract (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL gothic-parkour-contract (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
           # Without --d4 this contract also needs an installed game.
           label="gothic-worldcollision-chunks-contract --d4"
           echo "=== Running $label ==="
@@ -464,3 +482,27 @@ jobs:
             echo "$failed C++ test(s) failed" >&2
             exit 1
           fi
+
+      - name: Run Release-ASan 17-body parkour contract regression
+        run: |
+          parkour_fixture="OpenGothic/build/parkour-fixture"
+          asan_flags=(
+            -G Ninja
+            -DCMAKE_BUILD_TYPE=Release
+            '-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -fsanitize=address -fno-omit-frame-pointer'
+            '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -fsanitize=address -fno-omit-frame-pointer'
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address'
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+            -DOPENGOTHIC_ENABLE_LTO=OFF
+          )
+          if [[ -d "$RUNNER_TEMP/fetchcontent/ixwebsocket-src" ]]; then
+            asan_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
+          else
+            asan_flags+=("-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fetchcontent")
+          fi
+          cmake -S OpenGothic -B OpenGothic/build-asan "${asan_flags[@]}"
+          cmake --build OpenGothic/build-asan --target gothic-parkour-contract
+          echo "=== Running Release-ASan gothic-parkour-contract ==="
+          ASAN_OPTIONS=abort_on_error=1 OpenGothic/build-asan/opengothic/gothic-parkour-contract "$parkour_fixture"
