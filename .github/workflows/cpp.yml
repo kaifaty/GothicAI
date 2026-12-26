@@ -242,6 +242,7 @@ jobs:
             gothic-xsoma-overlay-lazy-contract \
             gothic-xsoma-pose-slab-contract \
             gothic-xsoma-pose-perf-contract \
+            gothic-render-rig-test \
             gothic-stopfoot-contract \
             gothic-animsample-contract \
             gothic-leanaccel-contract \
@@ -368,6 +369,7 @@ jobs:
             gothic-xsoma-overlay-lazy-contract
             gothic-xsoma-pose-slab-contract
             gothic-xsoma-pose-perf-contract
+            gothic-render-rig-test
             gothic-stopfoot-contract
             gothic-animsample-contract
             gothic-leanaccel-contract

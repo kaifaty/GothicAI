@@ -36,6 +36,7 @@ constexpr float CarryFrom   = 0.35f, CarryTo   = 0.6f;
 constexpr float Sigma       = 3.f,  Slack      = 20.f, MaxShift = 10.f;
 constexpr float PitchMax    = 50.f*Degree;
 constexpr int   BandSteps   = 9;
+constexpr size_t MaxBends   = 4;     // hands whose bend one solve keeps; a rig with more computes it per phalanx
 // heel: a leg stands on its foot from ThighFrom to ThighTo of its thigh pointing down and from ShinFrom to ShinTo of
 // its shin; the foot rolls over its own ball up to RollFrom of Gothic's heel lift and has left the ground by RollTo;
 // its own heel lift fades out from ToesFrom to ToesTo of toes up; the root's lift follows over LiftTau seconds, a
@@ -654,6 +655,10 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
     socket.offset = s.offset;
     r->sockets.push_back(std::move(socket));
     }
+  r->socketForSource.assign(src.nodes.size(),None);
+  for(size_t i=0; i<r->sockets.size(); ++i)
+    if(size_t& first = r->socketForSource[r->sockets[i].source]; first==None)
+      first = i;
 
   // the source matrices solve() reads
   auto need = [&](size_t i) { r->sourceNeeded = std::max(r->sourceNeeded,i+1); };
@@ -695,10 +700,10 @@ bool RenderRig::solve(const Matrix4x4* source, size_t sourceCount, Matrix4x4* ou
   if(source==nullptr || out==nullptr || sourceCount<sourceNeeded)
     return false;
   float rise = 0;
-  float carry[MaxLegs] = {}, plant[MaxLegs] = {};
-  float lowBall = 0, scale = 1;
+  float carry[MaxLegs] = {};
+  Pivot pivots[MaxLegs];
   if(knees && !legs.empty()) {
-    rise = heel ? heelLift(source,carry,plant,lowBall,scale,gait,dt) : kneeLift(source,carry,lowBall,scale);
+    rise = heel ? heelLift(source,carry,pivots,gait,dt) : kneeLift(source,carry,pivots);
     }
   else if(lift>0 && !legs.empty()) {
     const float root = apply(source[rootSource],rootLocal).y;
@@ -707,21 +712,34 @@ bool RenderRig::solve(const Matrix4x4* source, size_t sourceCount, Matrix4x4* ou
       low = std::min(low,apply(source[l.sourceFoot],l.ankle).y);
     rise = lift*(root-low);
     }
+  Bend bends[MaxBends];
+  for(size_t n=0; n<std::min(fingers.size(),MaxBends); ++n)
+    bends[n] = bendOf(fingers[n],source);
+  const auto placed = [&](size_t i) {
+    Matrix4x4 m = place(i,source,out,rise);
+    if(bone[i].role==Role::Phalanx) {
+      const size_t n = bone[i].part;
+      const Bend   b = n<MaxBends ? bends[n] : bendOf(fingers[n],source);
+      if(b.angle>0)
+        setLinear(m,IkMath::mul(IkMath::axisAngle(b.axis,b.angle*bone[i].share),linear(m)));
+      }
+    return m;
+    };
   for(const size_t i:order) {
     const Role role = bone[i].role;
     if(role==Role::Calf || role==Role::Foot || role==Role::Twist || role==Role::ArmLower || role==Role::ArmHand ||
        bone[i].afterArms)
       continue;  // with their thigh or arm; the twists last
-    out[i] = place(i,source,out,rise);
+    out[i] = placed(i);
     if(role==Role::Thigh) {
       const size_t n = bone[i].part;
-      solveLeg(legs[n],source,out,knees && n<MaxLegs ? carry[n] : 0.f,lowBall,scale,n<MaxLegs ? plant[n] : 0.f);
+      solveLeg(legs[n],source,out,knees ? carry[n] : 0.f,knees ? &pivots[n] : nullptr);
       }
     }
   for(const auto& a:arms)
     solveArm(a,source,out,hands);
   for(const size_t i:afterArms) {
-    out[i] = place(i,source,out,rise);
+    out[i] = placed(i);
     const Bone& b    = bone[i];
     const float open = b.openHand!=None ? std::clamp(b.openLeft ? hands.openLeft : hands.openRight,0.f,1.f) : 0.f;
     if(open>0) {
@@ -862,7 +880,7 @@ bool RenderRig::transferSourceDeltaToRig(const Matrix4x4* srcBefore, const Matri
 
 // A bone by its parent: the place from the parent as in the bind pose, the turn of its source node from the bind
 // pose (R_source(t) * R_source_bind^T * align * R_bind) or the parent's; the root by its source node, raised by
-// `lift` cm; a phalanx turned further by its share of the finger's bend.
+// `lift` cm. solve() turns a phalanx further by its share of the finger's bend.
 Matrix4x4 RenderRig::place(size_t i, const Matrix4x4* source, const Matrix4x4* out, float lift) const {
   const Bone& b = bone[i];
   Matrix4x4 m = (b.parent!=None ? out[b.parent] : source[sourceRoot])*b.local;
@@ -872,17 +890,16 @@ Matrix4x4 RenderRig::place(size_t i, const Matrix4x4* source, const Matrix4x4* o
     setLinear(m,IkMath::mul(rhythm(shoulders[b.shoulder],m,source,out),linear(m)));
   if(i==rootBone)
     setPosition(m,apply(source[rootSource],rootLocal)+Vec3(0,lift,0));
-  if(b.role==Role::Phalanx) {
-    const auto& f = fingers[b.part];
-    // the finger's turn against the hand from the bind pose, in world: R_f(t) * R_f_bind^T * R_h_bind * R_h(t)^T
-    const Mat3 bend = IkMath::mul(IkMath::mul(IkMath::rotationOf(source[f.finger]),f.bind),
-                                  IkMath::transpose(IkMath::rotationOf(source[f.hand])));
-    Vec3        axis;
-    const float angle = turnOf(bend,axis);
-    if(angle>0)
-      setLinear(m,IkMath::mul(IkMath::axisAngle(axis,angle*b.share),linear(m)));
-    }
   return m;
+  }
+
+// R_f(t) * R_f_bind^T * R_h_bind * R_h(t)^T
+RenderRig::Bend RenderRig::bendOf(const Fingers& f, const Matrix4x4* source) const {
+  const Mat3 turn = IkMath::mul(IkMath::mul(IkMath::rotationOf(source[f.finger]),f.bind),
+                                IkMath::transpose(IkMath::rotationOf(source[f.hand])));
+  Bend b;
+  b.angle = turnOf(turn,b.axis);
+  return b;
   }
 
 // The lowest of the foot's two ends on Gothic's foot: our ball and, with heel, the point under Gothic's ankle.
@@ -949,17 +966,15 @@ RenderRig::Pivot RenderRig::pivot(const Leg& leg, const Matrix4x4* source, float
 // how much it stands under the hip; a weak total shrinks it towards 0 (lying, sitting). Each leg on the ground then
 // allows a band of shifts - its foot turning about the ball through its range - and the root takes the preferred
 // shift moved into the bands' overlap, or the middle of the gap. carry[n]: how much leg n is on the ground and
-// carries; lowBall: the lowest ball; scale: the npc's size against the rig's bind.
-float RenderRig::kneeLift(const Matrix4x4* source, float* carry, float& lowBall, float& scale) const {
+// carries; pivots[n]: its foot there. Inside, scale is the npc's size against the rig's bind.
+float RenderRig::kneeLift(const Matrix4x4* source, float* carry, Pivot* pivots) const {
   using IkMath::length;
   const Bone& root = bone[rootBone];
   const Mat3  rp   = IkMath::mul(linear(source[root.source]),root.turn);
   const Vec3  pos  = apply(source[rootSource],rootLocal);
-  Vec3  hip[MaxLegs], ankle[MaxLegs];
+  Vec3  hip[MaxLegs], ankles[MaxLegs];
   float reach[MaxLegs] = {};
-  float lowAnkle = std::numeric_limits<float>::max();
-  lowBall = lowAnkle;
-  scale   = 1;
+  float lowAnkle = std::numeric_limits<float>::max(), lowBall = lowAnkle, scale = 1;
   for(size_t n=0; n<legs.size(); ++n) {
     const Leg& l  = legs[n];
     const Bone& t = bone[l.thigh], &c = bone[l.calf];
@@ -972,9 +987,9 @@ float RenderRig::kneeLift(const Matrix4x4* source, float* carry, float& lowBall,
     lowBall  = std::min(lowBall,apply(source[l.sourceFoot],l.ballFoot).y);
     }
   for(size_t n=0; n<legs.size(); ++n) {
-    const Pivot p = pivot(legs[n],source,lowBall,scale,0);
-    ankle[n] = p.ball+p.r;
-    lowAnkle = std::min(lowAnkle,ankle[n].y);
+    const Pivot& p = pivots[n] = pivot(legs[n],source,lowBall,scale,0);
+    ankles[n] = p.ball+p.r;
+    lowAnkle = std::min(lowAnkle,ankles[n].y);
     }
   auto stands = [&](const Vec3& v) {  // the leg's line points down: it carries the body
     const float down = -v.y/std::max(length(v),IkMath::Eps);
@@ -991,13 +1006,13 @@ float RenderRig::kneeLift(const Matrix4x4* source, float* carry, float& lowBall,
 
   float num = 0, den = 0;
   for(size_t n=0; n<legs.size(); ++n) {
-    const Vec3  v    = ankle[n]-hip[n];
+    const Vec3  v    = ankles[n]-hip[n];
     const float disc = v.y*v.y - IkMath::dot(v,v) + reach[n]*reach[n];
     if(disc<0)
       continue;
     const float r  = std::sqrt(disc);
     const float dy = std::abs(v.y-r)<std::abs(v.y+r) ? v.y-r : v.y+r;
-    const float w  = std::exp(-(ankle[n].y-lowAnkle)/(Sigma*scale))*stands(v);
+    const float w  = std::exp(-(ankles[n].y-lowAnkle)/(Sigma*scale))*stands(v);
     num += w*dy;
     den += w;
     }
@@ -1005,15 +1020,15 @@ float RenderRig::kneeLift(const Matrix4x4* source, float* carry, float& lowBall,
 
   float lo = -std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::max();
   for(size_t n=0; n<legs.size(); ++n) {
-    const Pivot p = pivot(legs[n],source,lowBall,scale,0);
-    carry[n] = p.contact*stands(ankle[n]-hip[n]);
+    const Pivot& p = pivots[n];
+    carry[n] = p.contact*stands(ankles[n]-hip[n]);
     if(carry[n]<=0)
       continue;
     float bandLo = std::numeric_limits<float>::max(), bandHi = -bandLo;
-    for(int j=0; j<BandSteps; ++j) {
-      const float th = p.lo + (p.hi-p.lo)*float(j)/float(BandSteps-1);
+    IkMath::Sweep ankle(p.k,p.r,p.lo,(p.hi-p.lo)/float(BandSteps-1));
+    for(int j=0; j<BandSteps; ++j, ankle.next()) {
       float dy = 0;
-      if(shiftTo(p.ball + IkMath::mul(IkMath::axisAngle(p.k,th),p.r) - hip[n],reach[n],dy)) {
+      if(shiftTo(p.ball + ankle.now() - hip[n],reach[n],dy)) {
         bandLo = std::min(bandLo,dy);
         bandHi = std::max(bandHi,dy);
         }
@@ -1038,8 +1053,7 @@ float RenderRig::kneeLift(const Matrix4x4* source, float* carry, float& lowBall,
 // pose over PlantTau and only while the foot is near the ground, so a lunge that levels the thigh for a moment does
 // not drag the foot and a leg swung through the air comes down as it left. Without a valid gait: the goal and the
 // pose's shares at once.
-float RenderRig::heelLift(const Matrix4x4* source, float* carry, float* plant, float& lowFoot, float& scale,
-                          Gait* gait, float dt) const {
+float RenderRig::heelLift(const Matrix4x4* source, float* carry, Pivot* pivots, Gait* gait, float dt) const {
   using IkMath::length;
   const Bone& root = bone[rootBone];
   const Mat3  rp   = IkMath::mul(linear(source[root.source]),root.turn);
@@ -1047,9 +1061,8 @@ float RenderRig::heelLift(const Matrix4x4* source, float* carry, float* plant, f
   const bool  kept = gait!=nullptr && gait->valid;
   const float step = std::max(dt,0.f);
   Vec3  hip[MaxLegs];
-  float reach[MaxLegs] = {}, low[MaxLegs] = {};
-  lowFoot = std::numeric_limits<float>::max();
-  scale   = 1;
+  float reach[MaxLegs] = {}, low[MaxLegs] = {}, plant[MaxLegs] = {};
+  float lowFoot = std::numeric_limits<float>::max(), scale = 1;
   for(size_t n=0; n<legs.size(); ++n) {
     const Leg& l  = legs[n];
     const Bone& t = bone[l.thigh], &c = bone[l.calf];
@@ -1091,7 +1104,7 @@ float RenderRig::heelLift(const Matrix4x4* source, float* carry, float* plant, f
   bool  wishes[MaxLegs] = {}, bands[MaxLegs] = {};
   float lowAnkle = std::numeric_limits<float>::max(), standing = 0;
   for(size_t n=0; n<legs.size(); ++n) {
-    const Pivot p = pivot(legs[n],source,lowFoot,scale,plant[n]);
+    const Pivot& p = pivots[n] = pivot(legs[n],source,lowFoot,scale,plant[n]);
     const Vec3  v = p.ball + IkMath::mul(IkMath::axisAngle(p.k,p.match),p.r) - hip[n];
     ankleY[n] = v.y + hip[n].y;
     lowAnkle  = std::min(lowAnkle,ankleY[n]);
@@ -1100,10 +1113,10 @@ float RenderRig::heelLift(const Matrix4x4* source, float* carry, float* plant, f
     carry[n]  = p.contact*stand[n];
     wishes[n] = shiftTo(v,reach[n],wish[n]);
     bandLo[n] = std::numeric_limits<float>::max();
-    for(int j=0; j<BandSteps; ++j) {
-      const float th = p.lo + (p.hi-p.lo)*float(j)/float(BandSteps-1);
+    IkMath::Sweep ankle(p.k,p.r,p.lo,(p.hi-p.lo)/float(BandSteps-1));
+    for(int j=0; j<BandSteps; ++j, ankle.next()) {
       float dy = 0;
-      if(shiftTo(p.ball + IkMath::mul(IkMath::axisAngle(p.k,th),p.r) - hip[n],reach[n],dy)) {
+      if(shiftTo(p.ball + ankle.now() - hip[n],reach[n],dy)) {
         bandLo[n] = std::min(bandLo[n],dy);
         bands[n]  = true;
         }
@@ -1143,8 +1156,8 @@ float RenderRig::heelLift(const Matrix4x4* source, float* carry, float* plant, f
 // of reach come as 1 - e^-x: the foot stops short of a far target and the knee never snaps straight.
 // knees: on the ground the ankle goes where the foot, turned about Gothic's ball by the share `carry` of what our
 // knee needs, puts it; in the air the leg's own Gothic turns decide (FK), the knee to Gothic's side.
-void RenderRig::solveLeg(const Leg& leg, const Matrix4x4* source, Matrix4x4* out, float carry, float lowBall,
-                         float scale, float plant) const {
+void RenderRig::solveLeg(const Leg& leg, const Matrix4x4* source, Matrix4x4* out, float carry,
+                         const Pivot* pivot) const {
   using IkMath::length;
   using IkMath::normalize;
   Matrix4x4& thigh = out[leg.thigh];
@@ -1158,8 +1171,8 @@ void RenderRig::solveLeg(const Leg& leg, const Matrix4x4* source, Matrix4x4* out
   Vec3  target = apply(source[leg.sourceFoot],leg.ankle);
   float ground = 1;                 // knees: the foot on the ground (pivot) against in the air (FK)
   Mat3  footTurn = {{{1,0,0},{0,1,0},{0,0,1}}};
-  if(knees) {
-    const Pivot p = pivot(leg,source,lowBall,scale,plant);
+  if(pivot!=nullptr) {
+    const Pivot& p = *pivot;
     // the turn about the ball that puts the ankle at our reach from the hip: A cos + B sin = C on the circle
     const float reach = length(a1+a2);
     const Vec3  rpar  = p.k*IkMath::dot(p.k,p.r), rperp = p.r-rpar;
@@ -1358,21 +1371,19 @@ bool RenderRig::socket(std::string_view sourceNode, const Matrix4x4* palette, Ma
   }
 
 bool RenderRig::socket(size_t sourceNode, const Matrix4x4* palette, Matrix4x4& out) const {
-  for(const auto& s:sockets)
-    if(s.source==sourceNode) {
-      out = palette[s.bone]*s.offset;
-      return true;
-      }
-  return false;
+  const size_t i = sourceNode<socketForSource.size() ? socketForSource[sourceNode] : None;
+  if(i==None)
+    return false;
+  out = palette[sockets[i].bone]*sockets[i].offset;
+  return true;
   }
 
 bool RenderRig::socketBind(size_t sourceNode, Matrix4x4& out) const {
-  for(const auto& s:sockets)
-    if(s.source==sourceNode) {
-      out = own->tr[s.bone]*s.offset;
-      return true;
-      }
-  return false;
+  const size_t i = sourceNode<socketForSource.size() ? socketForSource[sourceNode] : None;
+  if(i==None)
+    return false;
+  out = own->tr[sockets[i].bone]*sockets[i].offset;
+  return true;
   }
 
 size_t RenderRig::sourceOf(size_t i) const {
@@ -1398,12 +1409,21 @@ void RenderRig::encodeDqsPalette(const Matrix4x4* pose, size_t count, Matrix4x4*
   const size_t n = std::min(count, bone.size());
   for(size_t i=0; i<n; ++i) {
     Matrix4x4 m = pose[i];
-    const Vec3 c0 = IkMath::normalize(Vec3(m.at(0,0), m.at(0,1), m.at(0,2)));
-    const Vec3 r1 = Vec3(m.at(1,0), m.at(1,1), m.at(1,2));
-    const Vec3 c1 = IkMath::normalize(r1 - c0*IkMath::dot(c0, r1));
+    const Vec3 r0 = Vec3(m.at(0,0), m.at(0,1), m.at(0,2)), r1 = Vec3(m.at(1,0), m.at(1,1), m.at(1,2));
+    const float l0 = IkMath::dot(r0,r0), l1 = IkMath::dot(r1,r1);
+    Vec3 c0, c1;
+    if(l0>IkMath::Eps && std::abs(l0-l1)<=1e-5f*l0 && std::abs(IkMath::dot(r0,r1))<=1e-5f*l0) {
+      const float inv = 1.f/std::sqrt(l0);
+      c0 = r0*inv;
+      c1 = r1*inv;
+      } else {
+      c0 = IkMath::normalize(r0);
+      c1 = IkMath::normalize(r1 - c0*IkMath::dot(c0, r1));
+      }
     const Vec3 c2 = IkMath::cross(c0, c1);
     IkMath::Quat q;
-    if(IkMath::length(c0)>=IkMath::Eps && IkMath::length(c1)>=IkMath::Eps) {
+    // normalize() gives a unit vector or none
+    if((c0.x!=0 || c0.y!=0 || c0.z!=0) && (c1.x!=0 || c1.y!=0 || c1.z!=0)) {
       const Mat3 rot = IkMath::fromColumns(c0, c1, c2);
       q = IkMath::toQuat(IkMath::mul(rot, bone[i].bindRotT));
       const float len = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
