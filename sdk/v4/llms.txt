@@ -144,6 +144,8 @@ The manifest and catalogue must declare SDK 4.0. In `data/placements.json` use `
 
 ---
 
+For a standalone scene without a player, explicitly set `game.player_archetype` to `"@none"`. Omitting it or supplying an empty string selects the legacy RPG default. The free camera uses the world start point. Use a package hotkey and persistent state without assuming a player ID. See [Solar Clock](../../docs/modding.md#a-standalone-scene-without-a-player) for the generator, controls and save test.
+
 ## 3. Declarative Data Domains (Pass 1) & Pass 2 Patches
 
 Every file below is validated against its Draft 2020-12 JSON Schema in `sdk/v4/schemas/` via `python3 scripts/gothic_mod.py validate <dir>`.
