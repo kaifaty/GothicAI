@@ -2,6 +2,7 @@
 #include "physics_contract_common.h"
 #include "asset/fromzenkit.h"
 #include "physics/collisionworld.h"
+#include "physics/elementalfield.h"
 #include "game/physicssave.h"
 #include "physics/physicvbo.h"
 #include "graphics/mesh/protomesh.h"
@@ -599,6 +600,33 @@ namespace PhysicsContract {
       world.setDestructionEnabled(false);
       require(swing({0,1000,0},{1,0,0},150)==0 && !object.isBroken(),
               "destruction=0 must ignore otherwise valid melee strikes");
+      }
+    {
+      // Fire and frost reach exactly the crates whose centre the field covers, wherever they were put or moved.
+      DynamicWorld world(nullptr,asset::WorldMesh{});
+      ElementalField field;
+      field.addFire({0,0,0},250,1);
+      field.addFrost({3000,0,0},250,1);
+      std::vector<DynamicWorld::Item> crates;
+      uint32_t burning=0,frozen=0;
+      for(float x=-1000;x<=4000;x+=50) {
+        const auto sample=field.sample({x,0,0});
+        burning+=sample.temp>.3f;
+        frozen+=sample.frost>=.35f;
+        // Above each other, so that they do not touch.
+        crates.push_back(world.addMovableVob(proto,"NW_HARBOUR_CRATE_01.MRM",at(x,float(crates.size())*300.f,0),.04f,true,
+                                             "crate",true,uint32_t(10000+crates.size())));
+        }
+      const auto check=[&](const char* message) {
+        world.tickElemental(field,0,{},false);
+        const auto stats=world.elementalStats();
+        require(burning>2 && frozen>2 && stats.burningProps==burning && stats.frozenProps==frozen,message);
+        };
+      check("the field must reach every crate it covers");
+      auto moved=at(0,40000,0);
+      crates[0].setObjMatrix(moved);
+      ++burning;
+      check("a crate put into the fire must burn at once");
       }
     {
       DynamicWorld world(nullptr,asset::WorldMesh{});

@@ -269,6 +269,17 @@ struct DynamicWorld::ElementalState {
     std::unique_ptr<CollisionWorld::CollisionBody> body;
     float waterY = 0.f;
     };
+  // Frozen cells that get no slab: dry ones and those under something solid.
+  // Kept until landscapeStaticEpoch changes, so they cost no rays every frame.
+  struct NoSlab {
+    float groundY = 0.f;
+    float waterY  = 0.f;
+    bool  dry     = false;
+    uint64_t moves = 0; // CollisionWorld::landscapeMoves it already knows
+    };
+  std::unordered_map<uint64_t, NoSlab>    noSlab;
+  uint64_t                                noSlabEpoch = 0;
+  std::vector<uint64_t>                   desired; // sorted keys, kept for its memory
   JPH::ShapeRefC                          slabShape;
   std::unordered_map<uint64_t, IceSlab>   iceSlabs;
   uint32_t                                burningProps = 0u;
@@ -447,6 +458,9 @@ struct DynamicWorld::NpcBodyList final {
     r.x    = b->pos.x;
     body.push_back(r);
     }
+
+  // Place in the active list followed by the frozen one.
+  size_t order(const NpcBody& b) const { return b.frozen==size_t(-1) ? b.activeSlot : body.size()+b.frozen; }
 
   void removeActive(size_t i) {
     if(cells)
@@ -848,6 +862,7 @@ struct DynamicWorld::NpcBodyList final {
   std::unique_ptr<NpcContactGrid> cells;
   mutable std::vector<size_t> querySlots;
   std::vector<ClipObstacle>   clipObstacles;
+  std::vector<std::pair<size_t,Npc*>> riders; // of moving supports, with their order
   std::vector<std::pair<float,NpcBody*>> rayHits;
 
   uint64_t              tick   = 0;

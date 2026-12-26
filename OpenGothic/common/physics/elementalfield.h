@@ -118,6 +118,8 @@ class ElementalField final {
     uint64_t epoch() const;
     void   collectSnapshot(std::vector<CellSnapshot>& out) const;
     void   collectFrozenCells(std::vector<FrozenCell>& out, float minFrost = 0.30f) const;
+    // The cells' box in world XZ. sample() is zero farther than half a cell from it. False when empty.
+    bool   boundsXZ(Tempest::Vec2& lo, Tempest::Vec2& hi) const;
     void   collectFireLights(std::vector<FireLight>& out, float timeSec, uint32_t maxLights = 8u) const;
     Stats  stats() const;
 

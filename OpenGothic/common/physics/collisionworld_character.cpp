@@ -49,6 +49,11 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
 
   // The character's capsule against a body, within `margin` metres.
   bool overlaps(const JPH::Body& body, float margin) const {
+    // Most of the world is nowhere near. The centimetre covers the tolerance of the exact test.
+    auto bounds=character->GetShape()->GetWorldSpaceBounds(JPH::Mat44(character->GetCenterOfMassTransform()),JPH::Vec3::sOne());
+    bounds.ExpandBy(JPH::Vec3::sReplicate(margin+.01f));
+    if(!bounds.Overlaps(body.GetWorldSpaceBounds()))
+      return false;
     JPH::CollideShapeSettings settings;
     settings.mMaxSeparationDistance=margin;
     JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
@@ -462,6 +467,9 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
   JPH::BodyID ground;
   JPH::RMat44 groundTransform = JPH::RMat44::sIdentity();
   bool groundDynamic = false;
+  VirtualCharacter* self = nullptr;
+  size_t slot = 0;        // in virtualCharacters
+  size_t supportSlot = 0; // in dynamicSupport, while groundDynamic
   bool staticRestValid = false;
   uint64_t staticRestEpoch = 0;
   float staticRestMaxSlope = -1.f;
@@ -473,10 +481,23 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
     if(groundDynamic==on)
       return;
     groundDynamic = on;
+    auto& list = world.impl->dynamicSupport;
     if(on)
-      ++world.impl->dynamicSupportCount;
+      add(list,&Impl::supportSlot);
     else
-      --world.impl->dynamicSupportCount;
+      remove(list,&Impl::supportSlot);
+    }
+
+  void add(std::vector<VirtualCharacter*>& list, size_t Impl::* slot) {
+    this->*slot = list.size();
+    list.push_back(self);
+    }
+
+  void remove(std::vector<VirtualCharacter*>& list, size_t Impl::* slot) {
+    const size_t at = this->*slot;
+    list[at] = list.back();
+    (*list[at]->impl).*slot = at;
+    list.pop_back();
     }
   };
 
@@ -498,15 +519,15 @@ CollisionWorld::VirtualCharacter::VirtualCharacter(CollisionWorld& owner, float 
   impl->character = std::make_unique<JPH::CharacterVirtual>(&settings,JPH::RVec3(toMeters(feet)),
                                                           JPH::Quat::sIdentity(),&owner.impl->system);
   impl->character->SetListener(impl.get());
-  owner.impl->virtualCharacters.push_back(this);
+  impl->self = this;
+  impl->add(owner.impl->virtualCharacters,&Impl::slot);
   impl->passDebrisInside();
   }
 
 CollisionWorld::VirtualCharacter::~VirtualCharacter() {
   impl->setGroundDynamic(false);
   impl->wakeLeaning();
-  auto& characters = impl->world.impl->virtualCharacters;
-  characters.erase(std::remove(characters.begin(),characters.end(),this),characters.end());
+  impl->remove(impl->world.impl->virtualCharacters,&Impl::slot);
   }
 
 void CollisionWorld::passCharacterOverlaps(const CollisionBody& body) {
@@ -522,8 +543,8 @@ void CollisionWorld::passCharacterOverlaps(const CollisionBody& body) {
       }
   }
 
-bool CollisionWorld::hasDynamicCharacterSupport() const {
-  return impl->dynamicSupportCount!=0;
+const std::vector<CollisionWorld::VirtualCharacter*>& CollisionWorld::dynamicSupportCharacters() const {
+  return impl->dynamicSupport;
   }
 
 std::unique_ptr<CollisionWorld::VirtualCharacter> CollisionWorld::createVirtualCharacter(
@@ -555,10 +576,6 @@ bool CollisionWorld::VirtualCharacter::diagnostics(CharacterVirtualDiagnostics& 
   out = *impl->diagnostic;
   out.groundNormalFallbacks = impl->groundNormalFallbacks;
   return true;
-  }
-
-bool CollisionWorld::VirtualCharacter::hasDynamicSupport() const {
-  return impl->groundDynamic;
   }
 
 CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
@@ -1038,8 +1055,12 @@ bool CollisionWorld::CollisionBody::keepSleepingItem(const Tempest::Vec3& positi
     return true;
   const auto position=toMeters(positionCm);
   const float range=toMeters(DynamicWorld::characterItemRange);
-  for(const auto* character:owner->impl->virtualCharacters)
-    if((position-character->impl->character->GetPosition()).LengthSq()<=range*range)
+  auto& positions=owner->impl->characterPositions;
+  if(positions.empty())
+    for(const auto* character:owner->impl->virtualCharacters)
+      positions.push_back(JPH::Vec3(character->impl->character->GetPosition()));
+  for(const auto& at:positions)
+    if((position-at).LengthSq()<=range*range)
       return true;
   return false;
   }

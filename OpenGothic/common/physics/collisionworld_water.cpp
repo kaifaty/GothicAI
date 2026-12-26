@@ -71,22 +71,6 @@ WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Ve
   return flow;
   }
 
-struct CollisionWorld::BuoyancyBody {
-  JPH::BodyID id;
-  const JPH::Shape* shape;
-  float fraction;
-  bool& initialized;
-  bool& inWater;
-  bool& sleepDisabled;
-  bool& preserveSleep;
-  float& restTime;
-  float& waterY;
-  uint64_t& nextSplashStep;
-  CollisionBody* wrapper;
-  Ragdoll* rig;
-  uint32_t bone;
-  };
-
 template<class F>
 void CollisionWorld::forEachBuoyancyBody(F&& callback, bool skipKinematic) const {
   for(auto* body:rigid) {
@@ -171,21 +155,20 @@ bool CollisionWorld::buoyancyEnabled() const { return buoyancy; }
 void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   flowContacts.clear();
   anyBuoyancyWet = false;
-  if(!buoyancy || !waterSurface) return;
+  auto& waterBodies = impl->waterBodies;
+  waterBodies.clear();
+  if(!buoyancy || (!waterSurface && waterField==nullptr)) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
   const bool anyActive = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0;
   const auto& bodyNoLock = impl->system.GetBodyInterfaceNoLock();
-  bool wetAny = false;
-  forEachBuoyancyBody([&](BuoyancyBody& target) {
+  const auto sample = [&](BuoyancyBody& target) {
     bool waveWake=false;
     if(target.initialized && target.inWater && streams && !bodyNoLock.IsActive(target.id)) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
       waveWake=streams->velocity(pos).quadLength()>.0025f;
       }
-    if(target.initialized && !waveWake && (!anyActive || !bodyNoLock.IsActive(target.id))) {
-      wetAny |= target.inWater;
+    if(target.initialized && !waveWake && (!anyActive || !bodyNoLock.IsActive(target.id)))
       return;
-      }
     // Never hold a native body lock while querying the world: rayCast obtains
     // its own locks, including for overlapping sensors.
     Tempest::Vec3 center;
@@ -206,10 +189,8 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       }
     // A group retained across a seam can have its COM beyond the prepared
     // water grid. Defer the sample, preserving its last wet state.
-    if(terrain && terrain->window() && !terrain->ready(center,center)) {
-      wetAny |= target.inWater;
+    if(terrain && terrain->window() && !terrain->ready(center,center))
       return;
-      }
     float surface=0;
     const bool hasWater=waterSurface(center,bottom,surface);
     bool activate=false;
@@ -229,7 +210,6 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       target.initialized=true;
       target.waterY=surface;
       target.inWater=wet;
-      wetAny |= wet;
       if(!wet) {
         target.restTime=0;
         if(target.sleepDisabled) body.SetAllowSleeping(true);
@@ -275,8 +255,17 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
         }
       }
     if(activate) impl->system.GetBodyInterface().ActivateBody(target.id);
+    };
+  forEachBuoyancyBody([&](BuoyancyBody& target) {
+    if(waterSurface) {
+      sample(target);
+      anyBuoyancyWet |= target.inWater;
+      }
+    // A sleeping float too: a neighbour can wake it during the update. A dry
+    // body only feels the air of a waterfall.
+    if(target.inWater || waterField!=nullptr)
+      waterBodies.push_back(target);
     },true);
-  anyBuoyancyWet = wetAny;
   }
 
 void CollisionWorld::applyBuoyancyStep(float seconds) {
@@ -284,29 +273,29 @@ void CollisionWorld::applyBuoyancyStep(float seconds) {
   // Jolt invokes step listeners while all body mutexes are held. Water rays
   // ran before Update; this callback only touches our cached wet rigid bodies
   // through the NoLock interface and never invokes game callbacks.
-  forEachBuoyancyBody([&](BuoyancyBody& target) {
+  for(auto& target:impl->waterBodies) {
     if(!target.inWater) {
-      if(waterField==nullptr) return;
+      if(waterField==nullptr) continue;
       JPH::BodyLockWrite lock(impl->system.GetBodyLockInterfaceNoLock(),target.id);
-      if(!lock.Succeeded()) return;
+      if(!lock.Succeeded()) continue;
       auto& body=lock.GetBody();
-      if(!body.IsDynamic() || !body.IsActive()) return;
+      if(!body.IsDynamic() || !body.IsActive()) continue;
       const auto flow=waterField->sample(toCentimeters(body.GetCenterOfMassPosition()));
-      if(flow.airDrag<=0.f || flow.velocityMs.quadLength()<=1.0f) return;
+      if(flow.airDrag<=0.f || flow.velocityMs.quadLength()<=1.0f) continue;
       const JPH::Vec3 fluidVel(flow.velocityMs.x,flow.velocityMs.y,flow.velocityMs.z);
       const float k=std::clamp(flow.airDrag*seconds*1.6f,0.f,0.35f);
       body.SetLinearVelocity(body.GetLinearVelocity()+(fluidVel-body.GetLinearVelocity())*k);
-      return;
+      continue;
       }
     JPH::BodyLockWrite lock(impl->system.GetBodyLockInterfaceNoLock(),target.id);
-    if(!lock.Succeeded()) return;
+    if(!lock.Succeeded()) continue;
     auto& body=lock.GetBody();
-    if(!body.IsActive()) return;
+    if(!body.IsActive()) continue;
     const auto* shape=target.shape!=nullptr ? target.shape : body.GetShape();
     float total=0,submerged=0;
     JPH::Vec3 buoyancyCenter=JPH::Vec3::sZero();
     submergedVolume(body,*shape,target.waterY*.01f,total,submerged,buoyancyCenter);
-    if(total<=0.f || submerged<=0.f) return;
+    if(total<=0.f || submerged<=0.f) continue;
     const float inverseMass=body.GetMotionProperties()->GetInverseMass();
     const float factor=target.fraction>0.f ? 1.f/target.fraction : 1000.f*total*inverseMass;
     JPH::Vec3 fluidVel=JPH::Vec3::sZero();
@@ -321,19 +310,19 @@ void CollisionWorld::applyBuoyancyStep(float seconds) {
     body.SetAngularVelocity(body.GetAngularVelocity()*damping);
     body.ApplyBuoyancyImpulse(total,submerged,buoyancyCenter,factor,.8f,.15f,
                               fluidVel,impl->system.GetGravity(),seconds);
-    });
+    }
   }
 
 void CollisionWorld::finishBuoyancy(float seconds) {
   if(!buoyancy || !anyBuoyancyWet || impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)==0) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
-  forEachBuoyancyBody([&](BuoyancyBody& target) {
-    if(!target.inWater) return;
+  for(auto& target:impl->waterBodies) {
+    if(!target.inWater) continue;
     {
       JPH::BodyLockWrite lock(impl->system.GetBodyLockInterface(),target.id);
-      if(!lock.Succeeded()) return;
+      if(!lock.Succeeded()) continue;
       auto& body=lock.GetBody();
-      if(!body.IsActive()) return;
+      if(!body.IsActive()) continue;
       const auto* shape=target.shape!=nullptr ? target.shape : body.GetShape();
       const float radius=shape->GetLocalBounds().GetExtent().Length();
       const float pointSpeed=body.GetLinearVelocity().Length()+radius*body.GetAngularVelocity().Length();
@@ -353,7 +342,7 @@ void CollisionWorld::finishBuoyancy(float seconds) {
         target.sleepDisabled=true;
         }
       }
-    });
+    }
   }
 
 std::vector<CollisionWorld::WaterBodySnapshot> CollisionWorld::waterBodySnapshot() const {

@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cassert>
 #include <cstddef>
+#include <iterator>
 #include <unordered_map>
 #include <chrono>
 #include <stdexcept>
@@ -415,23 +416,29 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
   return implWaterRay(from, Tempest::Vec3(from.x,from.y+worldHeight,from.z), stepHeight);
   }
 
+bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
+  if(const auto* terrain=world->terrainQueries()) {
+    if(const auto* window=terrain->window())
+      return terrain->starting() || window->mayHitWater(x,z,minY);
+    return terrain->water().body!=nullptr;
+    }
+  return bodies->water && bodies->waterGrid.mayHit(x,z,minY);
+  }
+
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight, uint32_t solidMask) const {
   RayWaterResult ret;
   ret.wdepth = -std::numeric_limits<float>::infinity();
   ret.hasCol = false;
   const auto sFrom = from-Tempest::Vec3(0,stepHeight,0);
-  if(const auto* terrain=world->terrainQueries()) {
+  const auto* terrain=world->terrainQueries();
+  if(terrain)
     terrain->requireReady(sFrom,to);
-    if(auto* window=terrain->window()) {
-      if(!terrain->starting() && from.x==to.x && from.z==to.z && !window->mayHitWater(from.x,from.z,std::min(sFrom.y,to.y)))
-        return ret;
-      }
-    else if(!terrain->water().body)
-      return ret;
-    } else {
-    if(!bodies->water || (from.x==to.x && from.z==to.z && !bodies->waterGrid.mayHit(from.x,from.z,std::min(sFrom.y,to.y))))
+  if(from.x==to.x && from.z==to.z) {
+    if(!mayMeetWater(from.x,from.z,std::min(sFrom.y,to.y)))
       return ret;
     }
+  else if(terrain ? !terrain->window() && !terrain->water().body : !bodies->water)
+    return ret;
   const auto hit = world->rayCast(sFrom,to,waterMask,false);
 
   if(hit.hasHit) {
@@ -530,20 +537,32 @@ float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3
   // Do not hear through unloaded buildings. Looping sounds retry next tick.
   if(!terrainReady(from,to))
     return 1.f;
-  std::vector<CollisionWorld::QueryResult> hits;
-  world->rayCast(from,to,visualMask | waterMask,true,&hits);
-  const size_t count = hits.size();
+  float hits[16];
+  const size_t count = world->rayCastFractions(from,to,visualMask | waterMask,true,hits);
   if(count<2)
     return 0;
-  if(count>=16)
+  if(count>=std::size(hits))
     return 1;
 
-  std::sort(hits.begin(),hits.end(),[](const auto& a, const auto& b) { return a.fraction<b.fraction; });
   const float tlen = CollisionWorld::toMeters((from-to).length());
   float tr = 1.f;
   for(size_t i=1; i<count; i+=2)
-    tr *= std::exp(-(hits[i].fraction-hits[i-1].fraction)*tlen/3.5f);
+    tr *= std::exp(-(hits[i]-hits[i-1])*tlen/3.5f);
   return std::clamp(1.f-tr, 0.f, 1.f);
+  }
+
+float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3& to, OcclusionCache& cache) const {
+  // Not an answer about the world: ask again once the terrain is there.
+  if(!terrainReady(from,to))
+    return 1.f;
+  constexpr float move = OcclusionMoveCm*OcclusionMoveCm;
+  const uint64_t landscape = world->landscapeStaticEpoch(), occluders = world->occluderEpoch();
+  if(cache.landscape==landscape && cache.occluders==occluders &&
+     (cache.from-from).quadLength()<=move && (cache.to-to).quadLength()<=move &&
+     !world->overlapsMovedLandscape(from,to,cache.moves))
+    return cache.value;
+  cache = {from,to,landscape,occluders,world->landscapeMoves(),soundOclusion(from,to)};
+  return cache.value;
   }
 
 DynamicWorld::NpcItem DynamicWorld::addGhostObj(const Skeleton* src,bool logical) {
@@ -893,16 +912,17 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
   // NPC walking runs before native body integration. Finish only the motion
   // of an already accepted moving support against the integrated world.
   // onMove may thaw a frozen entry, so collect pointers before updating them.
-  if(host!=nullptr && world->hasDynamicCharacterSupport()) {
-    std::vector<Npc*> riders;
-    for(const auto* records:{&npcList->body,&npcList->frozen})
-      for(const auto& record:*records)
-        if(record.body!=nullptr && record.body->virtualCharacter!=nullptr &&
-           record.body->virtualCharacter->hasDynamicSupport())
-          if(auto* npc=record.body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
-            riders.push_back(npc);
-    for(auto* npc:riders)
-      host->finishNpcSupport(*npc,dt);
+  if(host!=nullptr && !world->dynamicSupportCharacters().empty()) {
+    auto& riders = npcList->riders;
+    riders.clear();
+    for(const auto* character:world->dynamicSupportCharacters())
+      if(auto* body=static_cast<NpcBody*>(character->getUserPointer()); body!=nullptr)
+        if(auto* npc=body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
+          riders.emplace_back(npcList->order(*body),npc);
+    // Riders clip against each other, so they keep the order of the NPC lists.
+    std::sort(riders.begin(),riders.end(),[](const auto& a,const auto& b) { return a.first<b.first; });
+    for(const auto& rider:riders)
+      host->finishNpcSupport(*rider.second,dt);
     }
   if(stream) stream->refresh();
   else if(!movableVobs->platforms.empty()) {
