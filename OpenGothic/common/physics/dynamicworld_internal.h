@@ -978,18 +978,30 @@ struct DynamicWorld::BulletsList final {
       }
     }
 
-  void onMoveNpc(NpcBody& npc, NpcBodyList& list){
+  // An npc has moved from `from` to where it stands, the projectiles hung in the air meanwhile. For the npc each of them
+  // came by the same way backwards: only that way is tested here, the flights are in moveBullet.
+  void onMoveNpc(NpcBody& npc, NpcBodyList& list, const Tempest::Vec3& from) {
+    if(body.empty() || npc.toNpc()==nullptr)
+      return;
+    const auto  way = npc.pos-from;
+    const float len = way.length();
+    if(len<=0.f)
+      return;
     for(auto& i:body) {
-      float proj = 0;
-      auto  dp = i.pos - i.lastPos; // move is symetrical: move of npc and move of projectile is the same
       if(i.cb==nullptr || i.worldStopped)
         continue;
       const bool precise = i.cb->isPrecise();
-      if(precise ? list.nearTest(npc, i.pos, Tempest::Vec3::normalize(dp), dp.length(), i.tgRange, proj)
-                 : list.rayTest (npc, i.pos, Tempest::Vec3::normalize(dp), dp.length(), i.tgRange, proj)) {
+      // The ellipsoid of the npc reaches through a thin wall, the bones do not.
+      const auto clear   = [&](const Tempest::Vec3&, const Tempest::Vec3& mid) {
+        return !wrld.bulletObstacle(i.isSpell(),i.pos,mid).hasHit;
+        };
+      float proj = 0;
+      if(precise ? list.nearTest(npc,i.pos+way,way/-len,len,i.tgRange,proj)
+                 : npc.toNpc()!=i.cb->origin() && list.flightTest(npc,i.pos+way,way/-len,len,i.tgRange,false,clear,proj)) {
         if(wrld.bulletTrace!=nullptr)
           wrld.bulletTrace->write(i,i.cb,"moving_npc",0,npc.toNpc());
-        const bool hit = precise ? i.cb->onCollidePrecise(*npc.toNpc(),i.lastPos,i.pos) : i.cb->onCollide(*npc.toNpc());
+        // The bones follow after the move: they are still where the npc came from.
+        const bool hit = precise ? i.cb->onCollidePrecise(*npc.toNpc(),i.pos,i.pos-way) : i.cb->onCollide(*npc.toNpc());
         if(wrld.bulletTrace!=nullptr)
           wrld.bulletTrace->write(i,i.cb,hit ? "moving_npc_hit" : "moving_npc_pass",0,npc.toNpc());
         if(hit)

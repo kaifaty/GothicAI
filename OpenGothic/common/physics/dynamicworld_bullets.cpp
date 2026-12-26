@@ -18,6 +18,22 @@ DynamicWorld::BBoxBody DynamicWorld::bboxObj(BBoxCallback* cb, const Tempest::Ve
   return BBoxBody(this,cb,pos,R);
   }
 
+// What stops a flight: the world, for an arrow the Items and the remnants too. An arrow stops at a remnant before the
+// world behind it; single pieces it passes.
+CollisionWorld::QueryResult DynamicWorld::bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const {
+  const bool meetsItems = !isSpell && world->itemWakeEnabled();
+  auto       ret        = world->rayCast(from,to,visualMask | (meetsItems ? 1u<<C_Item : 0u),false);
+  if(!isSpell && movableVobs->destructionEnabled) {
+    std::vector<CollisionWorld::QueryResult> debris;
+    world->rayCast(from,to,fragmentMask,false,&debris);
+    uint32_t group=0;
+    for(const auto& entry:debris)
+      if((!ret.hasHit || entry.fraction<ret.fraction) && remnantOf(reinterpret_cast<uintptr_t>(entry.body),group)!=nullptr)
+        ret=entry;
+    }
+  return ret;
+  }
+
 void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t dt) {
   if(bulletTrace!=nullptr)
     bulletTrace->write(b,b.cb,"begin",dt);
@@ -33,22 +49,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
       ptr->cb->onCollide(b);
     }
   const bool attachAtWorldStop=!isSpell && b.cb!=nullptr && b.cb->stopsAtWorldHit();
-  // What stops this flight: the world, for an arrow the Items and the remnants too. An arrow stops at a remnant before
-  // the world behind it; single pieces it passes.
-  const bool meetsItems = !isSpell && world->itemWakeEnabled();
-  const auto obstacle = [&](const Tempest::Vec3& from, const Tempest::Vec3& end) {
-    auto ret = world->rayCast(from,end,visualMask | (meetsItems ? 1u<<C_Item : 0u),false);
-    if(!isSpell && movableVobs->destructionEnabled) {
-      std::vector<CollisionWorld::QueryResult> debris;
-      world->rayCast(from,end,fragmentMask,false,&debris);
-      uint32_t group=0;
-      for(const auto& entry:debris)
-        if((!ret.hasHit || entry.fraction<ret.fraction) && remnantOf(reinterpret_cast<uintptr_t>(entry.body),group)!=nullptr)
-          ret=entry;
-      }
-    return ret;
-    };
-  if(meetsItems) {
+  if(!isSpell && world->itemWakeEnabled()) {
     // Bodyless resting Items must become queryable before the projectile ray.
     // Stop the wake volume at the solid world hit, so walls shield Items too.
     const auto solid=world->rayCast(pos,to,visualMask,false);
@@ -58,7 +59,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
     const ItemWakeStroke way{pos,end,0};
     world->wakeItemsInBounds(min,max,{&way,1});
     }
-  const auto hit   = obstacle(pos,to);
+  const auto hit   = bulletObstacle(isSpell,pos,to);
   const auto matId = hit.hasHit ? hit.material : asset::MaterialGroup::NONE;
   if(bulletTrace!=nullptr)
     bulletTrace->write(b,b.cb,"world_query",dt,nullptr,hit.hasHit,hit.fraction,hit.point,hit.normal,
@@ -105,29 +106,32 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
     }
 
   // For the rest an npc is its box. The one met before the wall takes the hit, however the flight falls into steps.
-  bool  stopBullet  = false;
-  float npcDistance = 0;
+  // The hit is given from the place of the contact, and there the flight ends.
+  bool stopBullet = false;
   if(!precise) {
+    float      npcDistance = 0;
     const bool ends  = matId!=asset::MaterialGroup::NONE;
     const auto clear = [&](const Tempest::Vec3& from, const Tempest::Vec3& body) {
-      return !obstacle(from,body).hasHit;
+      return !bulletObstacle(isSpell,from,body).hasHit;
       };
     if(auto ptr = npcList->firstOnFlight(pos,ends ? pos+(to-pos)*hit.fraction : to,b.targetRange(),
                                          b.cb!=nullptr ? b.cb->origin() : nullptr,ends,clear,npcDistance)) {
       if(bulletTrace!=nullptr)
         bulletTrace->write(b,b.cb,"npc_collision",dt,ptr->toNpc());
-      stopBullet = b.cb!=nullptr ? b.cb->onCollide(*ptr->toNpc()) : true;
-      }
-    if(stopBullet && ends) {
-      const auto at = pos+Tempest::Vec3::normalize(to-pos)*npcDistance;
-      notifyCloth(at);
-      b.move(at);
+      const auto  at    = pos+Tempest::Vec3::normalize(to-pos)*npcDistance;
+      const float flown = b.totalL;
+      b.pos = at;
       b.addPathLen(npcDistance);
-      if(b.cb!=nullptr)
-        b.cb->onStop();
-      if(bulletTrace!=nullptr)
-        bulletTrace->write(b,b.cb,"end",dt);
-      return;
+      if(b.cb==nullptr || b.cb->onCollide(*ptr->toNpc())) {
+        notifyCloth(at);
+        if(b.cb!=nullptr)
+          b.cb->onStop();
+        if(bulletTrace!=nullptr)
+          bulletTrace->write(b,b.cb,"end",dt);
+        return;
+        }
+      b.pos    = pos; // let through: the step goes on
+      b.totalL = flown;
       }
     }
 
@@ -154,6 +158,10 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
     else if(!isSpell && hit.body!=nullptr && hit.body->ptrType()==P_Fragment)
       arrowRemnant(reinterpret_cast<uintptr_t>(hit.body),hit.point,b.direction(),b.cb!=nullptr ? b.cb->origin() : nullptr);
     if(isSpell){
+      // It bursts at the wall, not where the step began; 1 cm before it, a ray that starts on the face may miss it.
+      const float way = std::max((to-pos).length()*hit.fraction-1.f,0.f);
+      b.pos = pos+Tempest::Vec3::normalize(to-pos)*way;
+      b.addPathLen(way);
       if(b.cb!=nullptr) {
         BulletWorldHit result;
         result.point=hit.point;
@@ -181,7 +189,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
         reflected*=(l*0.5f); // slow-down
 
         float a = hit.fraction;
-        b.move(pos + (to-pos)*a);
+        b.pos = pos + (to-pos)*a;
         // Every touch is a glance, also one at the very start of a step: the ray ignores back faces, so the
         // reflected flight does not meet this face again, and hitCount()>3 stops the arrow after four glances.
         b.setDirection(reflected);
@@ -191,7 +199,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
           b.cb->onCollide(matId);
         } else {
         float a = hit.fraction;
-        b.move(pos + (to-pos)*a);
+        b.pos = pos + (to-pos)*a;
         b.addPathLen((to-pos).length()*a);
         b.addHit();
         if(b.cb!=nullptr)
@@ -200,12 +208,12 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
         }
       }
     } else {
-    notifyCloth(stopBullet ? pos+Tempest::Vec3::normalize(to-pos)*npcDistance : to);
+    notifyCloth(to);
     const float l = b.speed();
     auto        d = b.direction();
     if(!isSpell)
       d.y -= (gravity)*dtF;
-    b.move(to);
+    b.pos = to;
     b.setDirection(d);
     b.addPathLen(l*dtF);
     }
@@ -247,8 +255,7 @@ DynamicWorld::BulletBody::BulletBody(DynamicWorld* wrld, DynamicWorld::BulletCal
   }
 
 DynamicWorld::BulletBody::BulletBody(DynamicWorld::BulletBody&& other)
-  : pos(other.pos), lastPos(other.lastPos),
-    dir(other.dir), dirL(other.dirL), totalL(other.totalL), spl(other.spl), worldStopped(other.worldStopped){
+  : pos(other.pos), dir(other.dir), dirL(other.dirL), totalL(other.totalL), spl(other.spl), worldStopped(other.worldStopped){
   std::swap(owner,other.owner);
   std::swap(cb,other.cb);
   }
@@ -261,14 +268,8 @@ void DynamicWorld::BulletBody::setTargetRange(float t) {
   tgRange = t;
   }
 
-void DynamicWorld::BulletBody::move(const Tempest::Vec3& to) {
-  lastPos = pos;
-  pos     = to;
-  }
-
 void DynamicWorld::BulletBody::setPosition(const Tempest::Vec3& p) {
-  lastPos = p;
-  pos     = p;
+  pos = p;
   }
 
 void DynamicWorld::BulletBody::setDirection(const Tempest::Vec3& d) {

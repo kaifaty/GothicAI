@@ -1129,8 +1129,10 @@ void testProjectileWorldStopOptIn() {
     world.tick(100);
     require(callback.worlds==0 && callback.materials==1 && callback.stops==1 && callback.moves==1 && callback.order=="CSM",
             "arrow attachment must not change spell impact callbacks");
-    near((spell->position()-from).length(),0,0,"spell stop must preserve the original projectile position");
-    require(spell->hitCount()==0 && spell->pathLength()==0,"spell stop must preserve the original counters");
+    // The wall is 100 cm away: the burst is 1 cm before it, where the flight ended (#2404), not where the step began.
+    near((spell->position()-(from+Tempest::Vec3::normalize(direction)*99.f)).length(),0,.001f,"a spell must burst right before the wall it meets");
+    near(spell->pathLength(),99,.001f,"the way of a spell must end at its burst");
+    require(spell->hitCount()==0,"a spell stop is not a glance");
     world.deleteObj(spell);
     }
 
@@ -1182,8 +1184,8 @@ void testSpellWorldImpactMetadata() {
   near((callback.hit.point-expected.v).length(),0,0,"spell explosion metadata must use the exact selected impact point");
   near((callback.hit.normal-expected.n).length(),0,0,"spell metadata must retain the selected normal");
   require(callback.hit.material==expected.mat && callback.hit.ragdoll==nullptr,"spell metadata must preserve its old world query selection");
-  near((spell->position()-from).length(),0,0,"metadata must not change legacy spell position at world impact");
-  near(spell->pathLength(),0,0,"metadata must not change legacy spell travelled distance");
+  near((spell->position()-Tempest::Vec3(99,500,0)).length(),0,.001f,"a spell must burst 1 cm before the wall it meets");
+  near(spell->pathLength(),99,.001f,"the way of a spell must end at its burst");
   require(spell->hitCount()==0 && spell->direction().x==3,"spell metadata must not enter arrow stop/pin/bounce accounting");
   world.deleteObj(spell);
   }

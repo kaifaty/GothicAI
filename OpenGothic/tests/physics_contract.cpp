@@ -928,6 +928,8 @@ int main() {
     testNpcFrozenBodyReplacement();
     testNearestBodyZone();
     testFlightBeforeWall();
+    testFlightInLongFrames();
+    testBladeAndBodyInLongFrames();
     testNpcScalarWitness();
     testNpcSeparatedContactResponse();
     testFixedStepCarry();
