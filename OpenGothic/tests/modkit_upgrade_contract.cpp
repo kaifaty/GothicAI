@@ -9,6 +9,7 @@
 #include "modkit/modversion.h"
 #include "resources.h"
 #include "tools/mod_upgrade.h"
+#include "world/entitysimulation.h"
 #include "worldchunks.h"
 
 #include <Tempest/MemReader>
@@ -229,6 +230,122 @@ void game(Bench& b, Gothic& gothic, const fs::path& installed) {
     }
   }
 
+// The core mod of both versions owns a crate with a component and a mesh.
+void addCrate(const fs::path& mods) {
+  const auto core = mods / "upgrade_core";
+  fs::create_directories(core / "data");
+  fs::create_directories(core / "content/meshes");
+  std::ofstream(core / "content/meshes/crate.glb") << "hull";
+  std::ofstream(core / "data/placements.json") <<
+    R"({"placements":[{"id":"upgrade_core:crate","kind":"entity","world_id":"meadow.zen","pos":[0,0,0],"components":{"model":"CRATE"}}]})";
+  replace(core / "mod.json", R"("state_schema")", R"("data": ["data/placements.json"], "state_schema")");
+  std::ofstream(core / "scripts/main.luau", std::ios::app) << R"(
+components.define("upgrade_core:lock", {version=1, placements={["MEADOW.ZEN/upgrade_core/crate"]={}}, state={open=0},
+  events={trigger=function(ctx) end}})
+)";
+  }
+
+struct Update final {
+  const char*              name;
+  Edit                     was, now;  // on top of the example pair with the crate
+  const char*              game;      // what the game says, "" if it loads the save
+  std::vector<std::string> tool;      // what the tool says with the game named
+  };
+
+std::vector<Update> updates() {
+  const auto script = [](std::string from, std::string to) {
+    return [=](const fs::path& d) { replace(d / "upgrade_core/scripts/main.luau", from, to); };
+    };
+  const std::string second = "\ncomponents.define(\"upgrade_core:lock2\", {version=1, placements={"
+                             "[\"MEADOW.ZEN/upgrade_core/crate\"]={}}, events={trigger=function(ctx) end}})\n";
+  return {
+    {"same components", {}, {}, "", {"standing: none -> 30"}},
+    {"component version", {}, script("lock\", {version=1", "lock\", {version=2"), "component",
+     {"upgrade_core:lock on MEADOW.ZEN/upgrade_core/crate has another version", "no migration"}},
+    {"component defaults", {}, script("open=0", "open=1"), "component", {"upgrade_core:lock on ", "has another version"}},
+    {"component gone", {}, script("components.define(", "local _ = select('#', "), "component", {"upgrade_core:lock on ", " is gone"}},
+    {"component added", {}, script("components.define(", second + "components.define("), "component",
+     {"upgrade_core:lock2 on ", " is new in a world"}},
+    {"mesh gone", {}, [](const fs::path& d) { fs::remove(d / "upgrade_core/content/meshes/crate.glb"); },
+     "asset/meshes/crate.glb", {"asset/meshes/crate.glb"}},
+    {"schema zero", [](const fs::path& d) { replace(d / "upgrade_core/mod.json", R"("state_schema": 1)", R"("state_schema": 0)"); },
+     {}, "package/upgrade_core", {"package/upgrade_core"}},
+    };
+  }
+
+void sameVerdict(Bench& b, Gothic& gothic, const fs::path& installed, const fs::path& gameDir) {
+  for(const auto& u : updates()) {
+    const auto dir = b.root / ("update" + std::to_string(++b.number));
+    for(const char* side : {"old", "new"}) {
+      fs::create_directories(dir);
+      fs::copy(b.pair / side, dir / side, fs::copy_options::recursive);
+      addCrate(dir / side);
+      }
+    if(u.was)
+      u.was(dir / "old");
+    if(u.now)
+      u.now(dir / "new");
+
+    const auto file = dir / "game.sav";
+    std::string error;
+    try {
+      fs::remove_all(installed);
+      fs::copy(dir / "old", installed, fs::copy_options::recursive);
+      const auto bytes = saved(*std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules()));
+      std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+      fs::remove_all(installed);
+      fs::copy(dir / "new", installed, fs::copy_options::recursive);
+      Tempest::MemReader in(bytes);
+      Serialize          archive(in);
+      GameSession        updated(archive, gothic.createStandaloneRules());
+      }
+    catch(const std::exception& e) {
+      error = e.what();
+      }
+    const bool loads = *u.game == 0;
+    check(loads ? error.empty() : has(error, u.game), std::string("game, ") + u.name, error.empty() ? "loaded" : error);
+    const auto report = checkModUpgrade(file, dir / "new", {}, gameDir);
+    check(report.ok == loads, u.name, report.text());
+    for(const auto& s : u.tool)
+      check(has(report.text(), s), u.name, report.text());
+    check(!has(report.text(), "[warn] asset"), u.name, "warned about a resource with the game named");
+
+    // Without the game the owner of a missing mesh is unknown.
+    if(std::string(u.name) == "mesh gone") {
+      const auto blind = checkModUpgrade(file, dir / "new");
+      check(blind.ok && has(blind.text(), "[warn] asset/meshes/crate.glb"), "mesh gone, no game named", blind.text());
+      }
+    }
+  }
+
+// A save made in the original game, whose own resources are never in it.
+void original(Bench& b) {
+  const auto dir = b.mods([](const fs::path& d) { addCrate(d); });
+  for(const auto& [key, kept] : {std::pair<std::string, bool>{"data/base_gothic", true},
+                                 {"collision/base_gothic:barrel", true},
+                                 {"collision/upgrade_core:crate", false},
+                                 {"asset/meshes/gone.glb", false}}) {
+    auto required = WorldEntities::packageRequirements(dir);
+    required["package/base_gothic"] = "1.x schema 1";
+    required[key] = "was";
+    const auto file = b.root / ("original" + std::to_string(++b.number) + ".sav");
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter out(bytes);
+      Serialize          archive(out);
+      WorldEntities::saveRequirements(archive, required);
+      archive.setEntry("mods/manifest.json");
+      archive.write(std::string(R"({"format":1,"registry_map":{},"game_id":"base_gothic","mods":[{"id":"base_gothic","version":"1.0.0"},)"
+                                R"({"id":"upgrade_core","version":"1.1.0","state_schema":2},)"
+                                R"({"id":"upgrade_addon","version":"1.1.0","state_schema":2}]})"));
+      }
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    const auto report = checkModUpgrade(file, dir);
+    check(report.ok == kept && (kept || has(report.text(), key)), "original game, " + key, report.text());
+    check(has(report.text(), "no worlds to compare") == kept, "original game, " + key, report.text());
+    }
+  }
+
 asset::WorldMesh floorMesh() {
   constexpr float R = 3200;
   asset::WorldMesh mesh;
@@ -281,6 +398,8 @@ int main() {
     Gothic      gothic;
     gothic.setupGlobalScripts();
     game(b, gothic, installed);
+    sameVerdict(b, gothic, installed, gameDir);
+    original(b);
     rc = failures == 0 ? 0 : 1;
     }
   catch(const std::exception& e) {

@@ -119,6 +119,30 @@ std::string bindingHash(const modkit::ComponentType& type,const Key& key) {
   return BaseImport::sha256({reinterpret_cast<const char*>(out.out.data()),out.out.size()});
   }
 
+struct SavedSource {
+  EntityId id;
+  std::optional<bool> sound;
+  uint64_t readyAt=0;
+  };
+
+std::map<Key,SavedSource> readSources(Reader& data,uint64_t& nextEvent) {
+  std::map<Key,SavedSource> sources;
+  check(data.number(4)==1,"unknown component state version");
+  nextEvent=data.number(8);
+  check(nextEvent>0,"invalid event counter");
+  for(auto count=data.number(4);count>0;--count) {
+    auto [it,inserted]=sources.try_emplace(Key{data.text()});
+    auto& record=it->second;
+    record.id=EntityId{data.number(8)};
+    check(inserted && record.id && record.id.raw!=UINT64_MAX,"invalid component identity");
+    if(data.boolean()) {
+      record.sound=data.boolean();
+      record.readyAt=data.number(8);
+      }
+    }
+  return sources;
+  }
+
 template<class State>
 void writeBindings(Writer& out,const State& w) {
   out.count(w.bindings.size());
@@ -342,7 +366,8 @@ bool migrates(const Requirements& saved,const Requirements& active,const std::st
   if(was==saved.end() || now==active.end()) return false;
   const auto [oldMajor,oldSchema]=packageSchema(was->second);
   const auto [newMajor,newSchema]=packageSchema(now->second);
-  return oldMajor==newMajor && oldSchema<newSchema;
+  // ModHost runs no migration from schema 0.
+  return oldMajor==newMajor && oldSchema>0 && oldSchema<newSchema;
   }
 }
 
@@ -499,6 +524,33 @@ void loadMechanisms(Serialize& in,Mechanisms& records) {
   check(data.data.empty(),"trailing mechanism data");
   }
 
+Requirements savedComponents(SaveArchive& archive,const std::string& entry) {
+  check(archive.setEntry(entry),"missing component state");
+  std::vector<uint8_t> bytes;
+  archive.read(bytes);
+  Reader data{bytes};
+  uint64_t nextEvent=0;
+  readSources(data,nextEvent);
+  Requirements result;
+  for(auto n=data.number(4);n>0;--n) {
+    const auto path=data.text();
+    for(auto types=data.number(4);types>0;--types) {
+      const auto type=data.text();
+      const auto version=data.number(4);
+      result.emplace(type+" on "+path,"version "+std::to_string(version)+" defaults "+data.text());
+      }
+    }
+  return result;
+  }
+
+Requirements declaredComponents(const modkit::ModHost& scripts) {
+  Requirements result;
+  for(const auto& type:scripts.componentTypes())
+    for(const auto& [path,config]:type->placements)
+      result.emplace(type->id+" on "+path,"version "+std::to_string(type->version)+" defaults "+bindingHash(*type,Key{path}));
+  return result;
+  }
+
 void Simulation::saveSession(Serialize& out) const {
   check(!ticking,"cannot save an unfinished tick");
   const auto& w=worlds.at(active);
@@ -526,11 +578,6 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
                              const std::function<EntityId(const Key&,EntityId)>& resolve,
                              std::function<bool(EntityId)> open) {
   auto& w=current();
-  struct SavedSource {
-    EntityId id;
-    std::optional<bool> sound;
-    uint64_t readyAt=0;
-    };
   std::map<Key,SavedSource> previous;
   std::vector<uint8_t> bytes;
   if(saved) {
@@ -539,21 +586,11 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
     }
   Reader data{bytes};
   if(saved) {
-    check(data.number(4)==1,"unknown component state version");
-    nextEvent=data.number(8);
-    check(nextEvent>0,"invalid event counter");
-    for(auto count=data.number(4);count>0;--count) {
-      Key key{data.text()};
-      auto [it,inserted]=previous.try_emplace(key);
-      auto& record=it->second;
-      record.id=EntityId{data.number(8)};
-      check(inserted && record.id && record.id.raw!=UINT64_MAX,"invalid component identity");
-      if(data.boolean()) {
-        const auto* row=w.catalogue ? w.catalogue->find(key) : nullptr;
-        check(row && row->has(Kind::Sound),"unknown sound placement");
-        record.sound=data.boolean();
-        record.readyAt=data.number(8);
-        }
+    previous=readSources(data,nextEvent);
+    for(const auto& [key,record]:previous) {
+      if(!record.sound) continue;
+      const auto* row=w.catalogue ? w.catalogue->find(key) : nullptr;
+      check(row && row->has(Kind::Sound),"unknown sound placement");
       }
     // Discard events posted by scene construction before restoring the queue.
     w.pending.clear();

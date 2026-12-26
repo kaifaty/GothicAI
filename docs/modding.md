@@ -141,7 +141,7 @@ python3 scripts/gothic_mod.py make-save ./old_mods ./old.sav
 python3 scripts/gothic_mod.py check-upgrade ./old.sav ./new_mods
 ```
 
-`check-upgrade` needs the built `gothic-mod-runner`. It loads a copy of the save by the same rules as the game, prints what each migration changed, loads the converted copy once more to see that nothing is converted twice, and verifies that the save file is still the same. `--out <new.sav>` keeps the converted `mods/*` sections for `inspect-save`, not for playing. The exit code is 1 if the game would refuse the save.
+`check-upgrade` needs the built `gothic-mod-runner`. For a save made in the game, name the standalone game or the prepared base with `--game <dir>`: a save does not say whose geometry it uses, and without the game a resource missing from the mods gives only a warning. It loads a copy of the save by the same rules as the game, prints what each migration changed, loads the converted copy once more to see that nothing is converted twice, and verifies that the save file is still the same. An update must keep `components.define` declarations of worlds the player has visited: version, config, state, events, commands and placements have no migration. A migration starts from `state_schema` 1 or higher. `--out <new.sav>` keeps the converted `mods/*` sections for `inspect-save`, not for playing. The exit code is 1 if the game would refuse the save.
 
 [`mods/upgrade_example/`](../mods/upgrade_example/README.md) is a pair of dependent mods with a compatible and an incompatible update.
 

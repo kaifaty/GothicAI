@@ -311,9 +311,17 @@ int makeStateSave(const std::filesystem::path& modsDir, const std::filesystem::p
   return 0;
   }
 
-int checkUpgrade(const std::filesystem::path& save, const std::filesystem::path& modsDir,
-                 const std::filesystem::path& out) {
-  const auto report = checkModUpgrade(save, modsDir, out);
+int checkUpgrade(int argc, char** argv) {
+  std::filesystem::path out, game;
+  for(int i = 4; i < argc; i += 2) {
+    const std::string_view arg = argv[i];
+    if((arg != "--out" && arg != "--game") || i + 1 >= argc) {
+      std::cerr << "Unknown or incomplete --check-upgrade argument: " << arg << "\n";
+      return 1;
+      }
+    (arg == "--out" ? out : game) = argv[i + 1];
+    }
+  const auto report = checkModUpgrade(argv[2], argv[3], out, game);
   (report.ok ? std::cout : std::cerr) << report.text();
   return report.ok ? 0 : 1;
   }
@@ -380,7 +388,7 @@ void printUsage() {
             << "  gothic-mod-runner --validate-package <pkg_dir>\n"
             << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n"
             << "  gothic-mod-runner --make-save <mods_dir> <new.sav>\n"
-            << "  gothic-mod-runner --check-upgrade <save.sav> <mods_dir> [--out <new.sav>]\n"
+            << "  gothic-mod-runner --check-upgrade <save.sav> <mods_dir> [--game <game_dir>] [--out <new.sav>]\n"
             << "  gothic-mod-runner --build-world <scene.glb> --out <dir> [--world-name <name>] [--worlds-json <path> --mod-id <id>] [--no-navmesh]\n";
   }
 
@@ -403,8 +411,8 @@ int main(int argc, char** argv) {
     return runVerticalSlice(target);
   if(cmd == "--make-save" && argc == 4)
     return makeStateSave(target, argv[3]);
-  if(cmd == "--check-upgrade" && (argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--out")))
-    return checkUpgrade(target, argv[3], argc == 6 ? argv[5] : "");
+  if(cmd == "--check-upgrade" && argc >= 4)
+    return checkUpgrade(argc, argv);
   if(cmd == "--build-world")
     return buildWorldCli(argc, argv);
   printUsage();

@@ -439,9 +439,12 @@ def cmd_make_save(args: argparse.Namespace) -> int:
 
 
 def cmd_check_upgrade(args: argparse.Namespace) -> int:
-    out = ["--out", str(Path(args.out).resolve())] if args.out else []
+    options = [
+        value for name in ("game", "out") if getattr(args, name)
+        for value in (f"--{name}", str(Path(getattr(args, name)).resolve()))
+    ]
     return _run_runner(
-        "--check-upgrade", str(Path(args.save_path).resolve()), str(Path(args.mods_dir).resolve()), *out
+        "--check-upgrade", str(Path(args.save_path).resolve()), str(Path(args.mods_dir).resolve()), *options
     )
 
 
@@ -847,6 +850,7 @@ def main(argv: list[str] | None = None) -> int:
     p_upg = sub.add_parser("check-upgrade", help="Check updated mods against a save of the previous versions")
     p_upg.add_argument("save_path", help="Save written with the previous versions; it is only read")
     p_upg.add_argument("mods_dir", help="Directory with the updated mods")
+    p_upg.add_argument("--game", help="Directory of the standalone game or prepared base the save was made in")
     p_upg.add_argument("--out", help="New file for the converted mods/* sections")
     p_upg.set_defaults(func=cmd_check_upgrade)
 

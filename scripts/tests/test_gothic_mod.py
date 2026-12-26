@@ -208,11 +208,11 @@ def test_upgrade_commands_call_the_runner(tmp_path: Path, monkeypatch, capsys) -
     save, mods, out = str(tmp_path / "old.sav"), str(tmp_path / "mods"), str(tmp_path / "new.sav")
     assert gothic_mod.main(["make-save", mods, save]) == 7
     assert gothic_mod.main(["check-upgrade", save, mods]) == 7
-    assert gothic_mod.main(["check-upgrade", save, mods, "--out", out]) == 7
+    assert gothic_mod.main(["check-upgrade", save, mods, "--out", out, "--game", mods]) == 7
     assert calls == [
         ["--make-save", mods, save],
         ["--check-upgrade", save, mods],
-        ["--check-upgrade", save, mods, "--out", out],
+        ["--check-upgrade", save, mods, "--game", mods, "--out", out],
     ]
     monkeypatch.setattr(gothic_mod, "find_runner", lambda: None)
     assert gothic_mod.main(["check-upgrade", save, mods]) == 1

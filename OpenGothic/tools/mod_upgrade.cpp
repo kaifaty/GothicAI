@@ -12,8 +12,10 @@
 #include <Tempest/MemWriter>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -84,11 +86,17 @@ struct Session final {
     }
   };
 
+std::string upper(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+  return s;
+  }
+
 struct SavedMods final {
   Requirements                       required;
   std::string                        gameId;
   std::vector<modkit::SavedModEntry> mods;
   modkit::ModStateStore              state;
+  std::map<std::string, Requirements> components; // by world, in upper case
 
   explicit SavedMods(const std::vector<uint8_t>& bytes) {
     Tempest::MemReader in(bytes);
@@ -106,24 +114,64 @@ struct SavedMods final {
       ids.push_back(m.id);
     if(!state.load(archive, ids, err))
       throw std::runtime_error(err);
+    constexpr std::string_view Worlds = "worlds/", Components = "/components";
+    for(const auto& name : archive.entryNames())
+      if(name.starts_with(Worlds) && name.ends_with(Components))
+        components[upper(name.substr(Worlds.size(), name.size() - Worlds.size() - Components.size()))] =
+          WorldEntities::savedComponents(archive, name);
     }
 
   bool isGame(const std::string& id) const { return id == gameId || id == "base_gothic" || id == "gothic"; }
   };
 
-// What belongs to the game itself is not in the mod directory and cannot be compared here.
-Requirements withoutGame(const SavedMods& saved, const Requirements& active) {
+// What belongs to the game itself is not in the mod directory and cannot be compared here. A save names no owner of
+// a resource, and only the original game keeps its own out of the save: `unknown` gets what may have been a mod's.
+Requirements withoutGame(const SavedMods& saved, const Requirements& active, std::vector<std::string>& unknown) {
   auto out = saved.required;
   if(std::none_of(saved.mods.begin(), saved.mods.end(), [&](const auto& m) { return saved.isGame(m.id); }))
     return out;
   std::erase_if(out, [&](const auto& entry) {
     const auto slash = entry.first.find('/');
     const auto kind  = entry.first.substr(0, slash);
+    const auto name  = entry.first.substr(slash + 1);
     if(kind == "package" || kind == "data")
-      return saved.isGame(entry.first.substr(slash + 1));
-    return !active.contains(entry.first);
+      return saved.isGame(name);
+    if(kind == "collision")
+      return saved.isGame(std::string(modkit::ContentRegistry::namespaceOf(name)));
+    if(active.contains(entry.first) || saved.gameId == "base_gothic")
+      return false;
+    unknown.push_back(entry.first);
+    return true;
     });
   return out;
+  }
+
+// The game binds the components of a world again when it loads it, and they have no migration.
+void checkComponents(const SavedMods& saved, const modkit::ModHost& host, UpgradeReport& report) {
+  const auto declared = WorldEntities::declaredComponents(host);
+  if(saved.components.empty() && !declared.empty())
+    report.lines.push_back("  [warn] the mods define components, and this save has no worlds to compare them with: "
+                           "check a save of the game");
+  const auto problem = [&](const std::string& key, const char* what) {
+    if(!saved.isGame(std::string(modkit::ContentRegistry::namespaceOf(key))))
+      report.problems.push_back("The game will not load this save: component " + key + what);
+    };
+  for(const auto& [world, was] : saved.components) {
+    for(const auto& [key, value] : was) {
+      const auto it = declared.find(key);
+      if(it == declared.end())
+        problem(key, " is gone after the update");
+      else if(it->second != value)
+        problem(key, " has another version, config, state, events or commands");
+      }
+    for(const auto& [key, value] : declared) {
+      const auto path = key.substr(key.find(" on ") + 4);
+      if(upper(path.substr(0, path.find('/'))) == world && !was.contains(key))
+        problem(key, " is new in a world the player has already visited");
+      }
+    }
+  if(!report.problems.empty())
+    report.problems.push_back("Components have no migration: an update must keep them as they were.");
   }
 
 std::string text(const modkit::ItemPropValue& value) {
@@ -155,7 +203,8 @@ void describeState(const std::string& id, const modkit::ModStateStore& before, c
     }
   }
 
-void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const fs::path& out, UpgradeReport& report) {
+void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const fs::path& out, const fs::path& game,
+           UpgradeReport& report) {
   auto&     lines = report.lines;
   SavedMods saved(original);
   lines.push_back("Mods of the save:");
@@ -165,9 +214,10 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
 
   Session session(modsDir);
   std::set<std::string> migrations;
-  const auto active = WorldEntities::packageRequirements(modsDir, {}, &migrations);
+  const auto active = WorldEntities::packageRequirements(modsDir, game, &migrations);
+  std::vector<std::string> unknown;
   try {
-    WorldEntities::requireCompatible(withoutGame(saved, active), active, migrations);
+    WorldEntities::requireCompatible(game.empty() ? withoutGame(saved, active, unknown) : saved.required, active, migrations);
     }
   catch(const std::exception& e) {
     report.problems.push_back("The game will not load this save: " + std::string(e.what()));
@@ -175,6 +225,13 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
                               "ships scripts/migrations.luau. World geometry and collisions must stay as they were.");
     return;
     }
+
+  for(const auto& key : unknown)
+    lines.push_back("  [warn] " + key + " of the save is not in the mods: it belongs to the game, or the update removed "
+                    "it and the game will not load the save. Name the game with --game to know");
+  checkComponents(saved, session.host, report);
+  if(!report.problems.empty())
+    return;
 
   session.load(original);
   const auto& state = session.host.stateStore();
@@ -231,12 +288,14 @@ void writeStateSave(const fs::path& modsDir, const fs::path& save) {
   writeNew(save, session.save(WorldEntities::packageRequirements(modsDir)));
   }
 
-UpgradeReport checkModUpgrade(const fs::path& save, const fs::path& modsDir, const fs::path& out) {
+UpgradeReport checkModUpgrade(const fs::path& save, const fs::path& modsDir, const fs::path& out, const fs::path& game) {
   UpgradeReport report;
   try {
+    if(!game.empty() && !fs::is_directory(game))
+      throw std::runtime_error("no game directory " + game.string());
     const auto original = readBytes(save);
     try {
-      check(original, modsDir, out, report);
+      check(original, modsDir, out, game, report);
       }
     catch(const std::exception& e) {
       report.problems.emplace_back(e.what());

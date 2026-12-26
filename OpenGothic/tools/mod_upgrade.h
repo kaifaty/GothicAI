@@ -21,6 +21,7 @@ void writeStateSave(const std::filesystem::path& modsDir, const std::filesystem:
 
 // Loads the mods of `modsDir` with a copy of the save as the game does: dependency versions, the package check,
 // migrations, and one more load of what was converted. The save is only read. `out` receives the mods/* sections of
-// the converted copy; it must not exist.
+// the converted copy; it must not exist. `game` is the standalone game or the prepared base the save was made in:
+// a save does not say whose geometry it names, so without it a resource missing from the mods is only a warning.
 UpgradeReport checkModUpgrade(const std::filesystem::path& save, const std::filesystem::path& modsDir,
-                              const std::filesystem::path& out = {});
+                              const std::filesystem::path& out = {}, const std::filesystem::path& game = {});

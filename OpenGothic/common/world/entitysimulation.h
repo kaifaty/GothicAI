@@ -84,6 +84,11 @@ struct Delivery {
   bool operator==(const Delivery&) const = default;
   };
 
+// What a session's `worlds/<world>/components` entry was written with and what the scripts declare now: "<component>
+// on <placement key>" to its version and defaults. A session loads only when they match for that world.
+Requirements savedComponents(SaveArchive& archive,const std::string& entry);
+Requirements declaredComponents(const modkit::ModHost& scripts);
+
 // One logical session across worlds. Only the active world ticks. No view,
 // physics body or audio device is needed to edit, dispatch or save state.
 class Simulation final {
