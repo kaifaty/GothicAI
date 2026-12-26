@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| One text HUD and package key labels | Omit `tx:set_hud` for no widget. Run without `--script` for manual control | `common/modkit/packagehost.cpp`, `application/gamewindow.cpp` | `tests/beacon_relay.route` | [Beacon Relay](../modding.md#beacon-relay) |
 | Standalone package without RPG | Opt in with `engine-game --game DIR`. Omit `--script` and `--headless` for interactive play | `application/` | `tests/solar_clock.route` | [Modding](../modding.md#running-without-the-rpg-library) |
 | Prepared scene with a free camera, clock and landscape streaming | Opt in by constructing `FreeScene`. Requires chunk streaming | `common/freescene.*`, `common/camera.*` | `gothic-scene-contract`, standalone island | [Optional RPG, stage 3](../../reports/engine/2026-12-26-optional-rpg/README.md) |
 | Load flat scene placements and persist state by key | Mandatory in v65. `OPENGOTHIC_VOB_LAYERS=0` disables content layers | `common/import/worldentities.cpp`, `common/worlddata.cpp`, `common/world/scenecomponents.cpp` | `engine_layers.py check`, `engine-rpg-link`, `gothic-worlddata-contract`, `gothic-vob-layer-test`, `world-data` and `world-data-load` | [World data](../asset-migration.md#world-data), [Release checks](../../reports/engine/2026-12-20-world-components/stage-13.md) |

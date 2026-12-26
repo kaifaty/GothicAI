@@ -4,7 +4,9 @@
 #include "scriptvm.h"
 
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <vector>
 
 namespace modkit {
 
@@ -23,6 +25,9 @@ class PackageHost final {
     bool load(SaveArchive& in, std::string& error);
     const ModManifest& manifest() const;
     const PackageState& state() const;
+    const std::string& hudTitle() const;
+    const std::vector<std::string>& hudLines() const;
+    const std::map<std::string,std::string>& hotkeyLabels() const;
     std::function<void(int32_t,int32_t)> onSetTime;
 
   private:

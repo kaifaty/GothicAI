@@ -20,6 +20,8 @@ Animation step sounds – `common/animationsound.h`: `AnimationGroundSound` adds
 
 Particle Purpose `common/particletarget.h`: `ParticleTarget` gives the current target matrix; implemented `Npc`.
 
+[Beacon Relay](../../mods/fixtures/beacon_relay/scripts/main.luau) uses SDK v4 text HUD and hotkeys. The application displays the committed widget and key labels. [Player and author guide](../modding.md#beacon-relay).
+
 [engine-game](../../OpenGothic/application/main.cpp) binds the package VM to a prepared scene. [GameScene](../../OpenGothic/application/gamescene.cpp) owns reload and slot persistence. [GameWindow](../../OpenGothic/application/gamewindow.cpp) renders through platform services. The RPG application uses `Gothic::createRpgSession` and `GameSession::initRpg`.
 
 [FreeScene and SceneLandscape](../../OpenGothic/common/freescene.h) load prepared terrain, track camera focus and share landscape streaming with the island. The application supplies platform services, maps input to `Camera::moveFree` and stores scene snapshots. See the [scene contract](../../OpenGothic/tests/scene_contract.cpp).

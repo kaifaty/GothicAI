@@ -44,6 +44,10 @@ bool GameScript::step(GameScene& game, const SendKey& sendKey) {
     bool ok = false;
     if(parser>>extra)
       throw std::runtime_error("Unexpected argument: "+line);
+    if(op=="capture" && arg.empty()) {
+      sendKey("capture");
+      return true;
+      }
     if(op=="key" && !arg.empty() && value.empty()) {
       sendKey(arg);
       if(arg=="Esc") {
