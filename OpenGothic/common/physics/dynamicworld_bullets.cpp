@@ -32,25 +32,31 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
       ptr->cb->onCollide(b);
     }
   const bool attachAtWorldStop=!isSpell && b.cb!=nullptr && b.cb->stopsAtWorldHit();
-  auto hit = world->rayCast(pos,to,visualMask,false);
-  if(!isSpell && world->itemWakeEnabled()) {
+  // What stops this flight: the world, for an arrow the Items and the remnants too. An arrow stops at a remnant before
+  // the world behind it; single pieces it passes.
+  const bool meetsItems = !isSpell && world->itemWakeEnabled();
+  const auto obstacle = [&](const Tempest::Vec3& from, const Tempest::Vec3& end) {
+    auto ret = world->rayCast(from,end,visualMask | (meetsItems ? 1u<<C_Item : 0u),false);
+    if(!isSpell && movableVobs->destructionEnabled) {
+      std::vector<CollisionWorld::QueryResult> debris;
+      world->rayCast(from,end,fragmentMask,false,&debris);
+      uint32_t group=0;
+      for(const auto& entry:debris)
+        if((!ret.hasHit || entry.fraction<ret.fraction) && remnantOf(reinterpret_cast<uintptr_t>(entry.body),group)!=nullptr)
+          ret=entry;
+      }
+    return ret;
+    };
+  if(meetsItems) {
     // Bodyless resting Items must become queryable before the projectile ray.
     // Stop the wake volume at the solid world hit, so walls shield Items too.
-    const auto end=hit.hasHit ? hit.point : to;
+    const auto solid=world->rayCast(pos,to,visualMask,false);
+    const auto end=solid.hasHit ? solid.point : to;
     const Tempest::Vec3 min(std::min(pos.x,end.x)-50.f,std::min(pos.y,end.y)-50.f,std::min(pos.z,end.z)-50.f);
     const Tempest::Vec3 max(std::max(pos.x,end.x)+50.f,std::max(pos.y,end.y)+50.f,std::max(pos.z,end.z)+50.f);
     world->wakeItemsInBounds(min,max);
-    hit=world->rayCast(pos,to,visualMask|(1u<<C_Item),false);
     }
-  if(!isSpell && movableVobs->destructionEnabled) {
-    // An arrow stops at a remnant before the world behind it; single pieces it passes, as before.
-    std::vector<CollisionWorld::QueryResult> debris;
-    world->rayCast(pos,to,fragmentMask,false,&debris);
-    uint32_t group=0;
-    for(const auto& entry:debris)
-      if((!hit.hasHit || entry.fraction<hit.fraction) && remnantOf(reinterpret_cast<uintptr_t>(entry.body),group)!=nullptr)
-        hit=entry;
-    }
+  const auto hit   = obstacle(pos,to);
   const auto matId = hit.hasHit ? hit.material : asset::MaterialGroup::NONE;
   if(bulletTrace!=nullptr)
     bulletTrace->write(b,b.cb,"world_query",dt,nullptr,hit.hasHit,hit.fraction,hit.point,hit.normal,
@@ -102,7 +108,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
   if(!precise) {
     const bool ends  = matId!=asset::MaterialGroup::NONE;
     const auto clear = [&](const Tempest::Vec3& from, const Tempest::Vec3& body) {
-      return !world->rayCast(from,body,visualMask,false).hasHit;
+      return !obstacle(from,body).hasHit;
       };
     if(auto ptr = npcList->firstOnFlight(pos,ends ? pos+(to-pos)*hit.fraction : to,b.targetRange(),
                                          b.cb!=nullptr ? b.cb->origin() : nullptr,ends,clear,npcDistance)) {

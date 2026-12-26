@@ -315,6 +315,32 @@ namespace PhysicsContract {
               require(x<=c.walls[0].at.x,name.c_str());
             ++flights;
             }
+    // An Item hangs in front of the person: it takes an arrow, a spell passes it.
+    const Vec3 plank[2]={{-2,-40,-40},{2,40,40}};
+    Bounds bounds;
+    bounds.assign(plank);
+    for(const bool spell:{true,false})
+      for(const bool meets:{true,false})
+        for(const int steps:{1,2,3,4,7,20}) {
+          DynamicWorld world(nullptr,movableFloor());
+          world.setItemWakeEnabled(meets);
+          auto person=world.addGhostObj(&shape);
+          person.setPosition({100,910,0});
+          person.setUserPointer(a);
+          auto item=world.addDynamicObj(at(66,y,0),bounds,asset::MaterialGroup::WOOD);
+          Shot shot;
+          auto* body=world.bulletObj(&shot);
+          if(spell)
+            body->setSpellId(1);
+          body->setPosition({0,y,0});
+          body->setDirection(Vec3(200,0,0)/float(steps));
+          for(int i=0; i<steps && shot.stops==0 && shot.walls==0; ++i)
+            world.tick(1);
+          world.deleteObj(body);
+          const bool shielded = !spell && meets;
+          require(shot.taken.size()==(shielded ? 0u : 1u) && shot.walls==(shielded ? 1 : 0),"an Item in front of a person stops an arrow, not a spell");
+          ++flights;
+          }
     std::printf("Flight before a wall: %zu flights end alike in one step and in many\n",flights);
     }
 

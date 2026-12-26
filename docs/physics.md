@@ -175,7 +175,7 @@ This review describes the initial implementation of the Bullet; line links refer
   - It is driven by its own `NpcItem::implTryMove` (`dynamicworld_npc.cpp`), Bullet only answers whether there is an intersection (`contactTest`, `collisionworld.cpp:137`).
   - NPC among themselves, their ellipsoids (`NpcBodyList`, `dynamicworld_internal.h`).
 - **Arrows and spells** — its code (`moveBullet`, `dynamicworld_bullets.cpp`): against the world by the beam, against the NPC ellipsoid and `HitZones`.
-  - A spell and an arrow of an NPC take the first body before the wall in the same step (`NpcBodyList::firstOnFlight`). The ellipsoid of the hit is twice the box and reaches through a thin wall, so the way to the body must be clear where the flight enters it, where it passes the body or where it leaves. These places do not depend on the frame time. Checked by `testFlightBeforeWall` in `gothic-physics-contract`. An arrow aimed by hand is tested by the bones ([manual aim](manual-aim.md)).
+  - A spell and an arrow of an NPC take the first body before the wall in the same step (`NpcBodyList::firstOnFlight`). The ellipsoid of the hit is twice the box and reaches through a thin wall, so the way to the body must be clear of everything that stops the flight (the world, for an arrow also Items and remnants) where the flight enters it, where it passes the body or where it leaves. These places do not depend on the frame time. Checked by `testFlightBeforeWall` in `gothic-physics-contract`. An arrow aimed by hand is tested by the bones ([manual aim](manual-aim.md)).
 - **Simulation - only for discarded objects:**
   - box by frame, mass by density of material (`addDynamicObj`, `:940`);
   - `stepSimulation` it is only called when there are such (`collisionworld.cpp:310`);
