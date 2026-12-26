@@ -6,8 +6,12 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+
 #include "asset/worldmesh.h"
 #include "graphics/envfield.h"
+#include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
 #include "physics/elementalfield.h"
 #include "physics/fracture.h"
@@ -312,6 +316,61 @@ void testDynamicWorldIceBridgeOverWater() {
         "melted water restores open seabed raycast");
   }
 
+// Rays of one elemental tick of a steady field. The slabs must be the same as without any memory.
+void testDryFrozenCellsCastNoRays() {
+  constexpr float dt = 0.f;
+  const Tempest::Vec3 shore{800.f, 0.f, 0.f}; // the basin ends here
+  DynamicWorld dyn(nullptr, makeWaterBasinMesh());
+  auto& world = dyn.collision();
+  const auto tick = [&](DynamicWorld& w, ElementalField& f) { w.tickElemental(f, dt, shore, true); };
+  const auto rays = [&](ElementalField& f) {
+    world.tick(17);
+    tick(dyn, f);
+    world.tick(17);
+    return world.rayCount();
+    };
+  const auto fresh = [&](ElementalField& f) {
+    DynamicWorld other(nullptr, makeWaterBasinMesh());
+    tick(other, f);
+    return other.elementalStats().iceSlabs;
+    };
+
+  const auto frozen = [](const ElementalField& f) {
+    std::vector<ElementalField::FrozenCell> cells;
+    f.collectFrozenCells(cells, 0.55f);
+    return uint32_t(cells.size());
+    };
+
+  // Far from any water the grid answers, at once and without a ray.
+  ElementalField land;
+  land.addFrost({3000.f, 0.f, 0.f}, 400.f, 1.f);
+  check(frozen(land) > 20u, "the dry field has frozen cells");
+  check(rays(land) == 0u, "frost far from water casts no ray");
+  check(dyn.elementalStats().iceSlabs == 0u, "frost on land makes no slab");
+
+  // On the shore the grid is too coarse: the dry cells are asked once.
+  ElementalField edge;
+  edge.addFrost(shore, 400.f, 1.f);
+  check(rays(edge) > 0u, "a new frozen shore is examined");
+  const auto slabs = dyn.elementalStats().iceSlabs;
+  check(slabs > 0u && slabs < frozen(edge) && slabs == fresh(edge), "only the wet cells get slabs");
+  rays(edge); // the new slabs are a new landscape: one more look
+  check(rays(edge) == 0u, "a steady frozen shore casts no ray");
+  check(dyn.elementalStats().iceSlabs == slabs, "the slabs stay");
+
+  // A lid over the water keeps the slab out until it moves away, and costs a ray only when it moves.
+  ElementalField open;
+  open.addFrost({-300.f, 0.f, -300.f}, 240.f, 1.f);
+  const auto expected = fresh(open);
+  tick(dyn, land); // drops the slabs
+  auto at = [](float x) { auto m = Tempest::Matrix4x4::mkIdentity(); m.translate(x, 60.f, -300.f); return m; };
+  auto lid = world.addCollisionBody(new JPH::BoxShape({4.f, .1f, 4.f}), at(-300.f), 0, DynamicWorld::C_Object, true);
+  check(expected > 0u && rays(open) > 0u && dyn.elementalStats().iceSlabs == 0u, "no slab grows under a lid");
+  check(rays(open) == 0u && dyn.elementalStats().iceSlabs == 0u, "a resting lid casts no ray");
+  lid->setObjMatrix(at(2000.f));
+  check(rays(open) > 0u && dyn.elementalStats().iceSlabs == expected, "the slab grows once the lid is gone");
+  }
+
 void testFireLightClustering() {
   ElementalField f;
   std::vector<ElementalField::FireLight> lights;
@@ -413,6 +472,7 @@ int main() {
   testFractureElementalModifiers();
   testSpellElementClassification();
   testDynamicWorldIceBridgeOverWater();
+  testDryFrozenCellsCastNoRays();
   testFireLightClustering();
   testElementalStatusDefinitions();
   std::printf("gothic-elemental-test: %d passed, %d failed\n", passed, failed);

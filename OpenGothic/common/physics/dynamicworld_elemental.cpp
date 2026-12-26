@@ -5,8 +5,8 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
+#include <algorithm>
 #include <chrono>
-#include <unordered_set>
 
 // Stage 4 of docs/physics-fx-architecture.md:
 // 1. Temporary Jolt ice-crust colliders over frozen water cells (ice bridges).
@@ -26,6 +26,19 @@ constexpr float    kIceFriction       = 0.08f;  // slippery ice surface
 constexpr float    kFireBurnThreshold = 0.30f;
 constexpr float    kFireBurnDps       = 22.0f;  // wooden crate/barrel collapses in ~3.5-4.5 s of full fire
 constexpr float    kFrostThreshold    = 0.35f;
+
+// By the pose kept for drawing, without asking Jolt. It may be a frame old.
+bool outsideField(const Tempest::Matrix4x4& m, const Tempest::Vec3 (&bounds)[2], const Tempest::Vec2& lo, const Tempest::Vec2& hi) {
+  constexpr float slack = ElementalCfg::CellSizeCm + 300.f;
+  const auto  half  = (bounds[1] - bounds[0]) * 0.5f;
+  auto        c     = bounds[0] + half;
+  float       scale = 0.f;
+  for(int i = 0; i < 3; ++i)
+    scale = std::max(scale, Tempest::Vec3(m.at(i,0), m.at(i,1), m.at(i,2)).quadLength());
+  m.project(c);
+  const float r = half.length() * std::sqrt(scale) + slack;
+  return c.x < lo.x - r || c.x > hi.x + r || c.z < lo.y - r || c.z > hi.y + r;
+  }
 
 } // namespace
 
@@ -59,7 +72,7 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
   elemental->frozen.clear();
   if(!fieldEmpty)
     field.collectFrozenCells(elemental->frozen,kIceKeepFrost);
-  refreshTerrainObstacles();
+  updateIceSlabs();
 
   // ---------------------------------------------------------------------------
   // 2. Elemental destruction & frost embrittlement of FractureMesh v3 props
@@ -67,6 +80,8 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
   uint32_t burningProps = 0u;
   uint32_t frozenProps  = 0u;
   if(movableVobs != nullptr && movableVobs->destructionEnabled) {
+    Tempest::Vec2 lo, hi;
+    field.boundsXZ(lo, hi);
     for(auto* obj : movableVobs->bodies) {
       if(obj == nullptr || obj->body == nullptr || !obj->body->resident() || obj->fractureRule == nullptr ||
          obj->movableShape == nullptr || obj->movableShape->fracture == nullptr ||
@@ -74,6 +89,11 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
         continue;
 
       if(fieldEmpty) {
+        obj->frostBrittle = 0.f;
+        continue;
+        }
+
+      if(outsideField(obj->current, obj->localBounds, lo, hi)) {
         obj->frostBrittle = 0.f;
         continue;
         }
@@ -138,14 +158,19 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
 void DynamicWorld::refreshTerrainObstacles() {
   if(!elemental)
     return;
+  elemental->noSlab.clear(); // the water may be new under an old landscape
+  updateIceSlabs();
+  }
+
+void DynamicWorld::updateIceSlabs() {
   if(!ElementalCfg::enabled())
     elemental->frozen.clear();
   const auto& frozenCells=elemental->frozen;
   const auto& observerPos=elemental->observer;
   const bool hasObserver=elemental->hasObserver;
   const float maxDistSq=kObserverRadiusCm*kObserverRadiusCm;
-  std::unordered_set<uint64_t> desiredKeys;
-  desiredKeys.reserve(frozenCells.size());
+  auto& desired=elemental->desired;
+  desired.clear();
   for(const auto& fc : frozenCells) {
     const float cx = (float(fc.ix) + 0.5f) * ElementalCfg::CellSizeCm;
     const float cz = (float(fc.iz) + 0.5f) * ElementalCfg::CellSizeCm;
@@ -160,13 +185,15 @@ void DynamicWorld::refreshTerrainObstacles() {
     const uint64_t key = ElementalField::packKey(fc.ix, fc.iz);
     const bool alreadyExists = elemental->iceSlabs.find(key) != elemental->iceSlabs.end();
     if(fc.frost >= (alreadyExists ? kIceKeepFrost : kIceCreateFrost))
-      desiredKeys.insert(key);
+      desired.push_back(key);
     }
+  std::sort(desired.begin(), desired.end());
+  const auto isDesired = [&](uint64_t key) { return std::binary_search(desired.begin(), desired.end(), key); };
 
   // Remove melted or out-of-range ice slabs first so freed slots are available immediately.
   bool slabsChanged = false;
   for(auto it = elemental->iceSlabs.begin(); it != elemental->iceSlabs.end();) {
-    if(desiredKeys.find(it->first) == desiredKeys.end()) {
+    if(!isDesired(it->first)) {
       it = elemental->iceSlabs.erase(it);
       slabsChanged = true;
       } else {
@@ -175,16 +202,33 @@ void DynamicWorld::refreshTerrainObstacles() {
     }
 
   // Spawn new ice slabs over open water where frost >= kIceCreateFrost.
-  if(!desiredKeys.empty() && elemental->iceSlabs.size() < kMaxIceSlabs) {
+  auto& noSlab = elemental->noSlab;
+  if(desired.empty())
+    noSlab.clear();
+  if(!desired.empty() && elemental->iceSlabs.size() < kMaxIceSlabs) {
     for(const auto& fc : frozenCells) {
       if(elemental->iceSlabs.size() >= kMaxIceSlabs)
         break;
       const uint64_t key = ElementalField::packKey(fc.ix, fc.iz);
-      if(desiredKeys.find(key) == desiredKeys.end() || elemental->iceSlabs.find(key) != elemental->iceSlabs.end())
+      if(!isDesired(key) || elemental->iceSlabs.find(key) != elemental->iceSlabs.end())
         continue;
 
       const float cx = (float(fc.ix) + 0.5f) * ElementalCfg::CellSizeCm;
       const float cz = (float(fc.iz) + 0.5f) * ElementalCfg::CellSizeCm;
+
+      // A slab made in this very loop starts a new epoch and drops the moved boxes too.
+      if(elemental->noSlabEpoch != world->landscapeStaticEpoch()) {
+        noSlab.clear();
+        elemental->noSlabEpoch = world->landscapeStaticEpoch();
+        }
+      const auto known = noSlab.find(key);
+      if(known != noSlab.end() &&
+         (known->second.dry ||
+          (known->second.groundY == fc.groundY &&
+           !world->overlapsMovedLandscape(cx, known->second.waterY + 120.f, known->second.waterY + 4.f, cz))))
+        continue;
+      if(!mayMeetWater(cx, cz, -worldHeight))
+        continue;
 
       // Cast downward across water with backfaces enabled so any water plane winding hits cleanly.
       const float yTop = fc.groundY + 600.f;
@@ -194,16 +238,20 @@ void DynamicWorld::refreshTerrainObstacles() {
         // Fallback wide vertical cast if frost was deposited far from water elevation.
         waterHit = world->rayCast(Tempest::Vec3(cx, worldHeight, cz), Tempest::Vec3(cx, -worldHeight, cz), kWaterMask, true);
         }
-      if(!waterHit.hasHit)
+      if(!waterHit.hasHit) {
+        noSlab[key] = {fc.groundY, 0.f, true};
         continue;
+        }
 
       const float waterY = waterHit.point.y;
       // Do not place an ice slab inside dry solid ground/piers above the water surface.
       const auto solidAbove = world->rayCast(Tempest::Vec3(cx, waterY + 120.f, cz),
                                              Tempest::Vec3(cx, waterY + 4.f, cz),
                                              landscapeMask, false);
-      if(solidAbove.hasHit)
+      if(solidAbove.hasHit) {
+        noSlab[key] = {fc.groundY, waterY, false};
         continue;
+        }
 
       if(elemental->slabShape == nullptr)
         elemental->slabShape = new JPH::BoxShape(JPH::Vec3(kIceHalfExtentM, kIceHalfHeightM, kIceHalfExtentM));
@@ -231,6 +279,7 @@ void DynamicWorld::clearElemental() {
     const bool hadSlabs = !elemental->iceSlabs.empty();
     elemental->frozen.clear();
     elemental->iceSlabs.clear();
+    elemental->noSlab.clear();
     elemental->burningProps = 0u;
     elemental->frozenProps  = 0u;
     elemental->lastTickUs   = 0u;

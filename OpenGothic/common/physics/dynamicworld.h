@@ -886,6 +886,9 @@ class DynamicWorld final {
     void publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
     void resetDynamics();
     void refreshTerrainObstacles();
+    void updateIceSlabs();
+    // False only where no water can lie above minY.
+    bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,

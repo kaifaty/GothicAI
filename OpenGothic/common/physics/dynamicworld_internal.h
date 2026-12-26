@@ -269,6 +269,16 @@ struct DynamicWorld::ElementalState {
     std::unique_ptr<CollisionWorld::CollisionBody> body;
     float waterY = 0.f;
     };
+  // Frozen cells that get no slab: dry ones and those under something solid.
+  // Kept until landscapeStaticEpoch changes, so they cost no rays every frame.
+  struct NoSlab {
+    float groundY = 0.f;
+    float waterY  = 0.f;
+    bool  dry     = false;
+    };
+  std::unordered_map<uint64_t, NoSlab>    noSlab;
+  uint64_t                                noSlabEpoch = 0;
+  std::vector<uint64_t>                   desired; // sorted keys, kept for its memory
   JPH::ShapeRefC                          slabShape;
   std::unordered_map<uint64_t, IceSlab>   iceSlabs;
   uint32_t                                burningProps = 0u;

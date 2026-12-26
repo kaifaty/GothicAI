@@ -415,23 +415,29 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
   return implWaterRay(from, Tempest::Vec3(from.x,from.y+worldHeight,from.z), stepHeight);
   }
 
+bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
+  if(const auto* terrain=world->terrainQueries()) {
+    if(const auto* window=terrain->window())
+      return terrain->starting() || window->mayHitWater(x,z,minY);
+    return terrain->water().body!=nullptr;
+    }
+  return bodies->water && bodies->waterGrid.mayHit(x,z,minY);
+  }
+
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight, uint32_t solidMask) const {
   RayWaterResult ret;
   ret.wdepth = -std::numeric_limits<float>::infinity();
   ret.hasCol = false;
   const auto sFrom = from-Tempest::Vec3(0,stepHeight,0);
-  if(const auto* terrain=world->terrainQueries()) {
+  const auto* terrain=world->terrainQueries();
+  if(terrain)
     terrain->requireReady(sFrom,to);
-    if(auto* window=terrain->window()) {
-      if(!terrain->starting() && from.x==to.x && from.z==to.z && !window->mayHitWater(from.x,from.z,std::min(sFrom.y,to.y)))
-        return ret;
-      }
-    else if(!terrain->water().body)
-      return ret;
-    } else {
-    if(!bodies->water || (from.x==to.x && from.z==to.z && !bodies->waterGrid.mayHit(from.x,from.z,std::min(sFrom.y,to.y))))
+  if(from.x==to.x && from.z==to.z) {
+    if(!mayMeetWater(from.x,from.z,std::min(sFrom.y,to.y)))
       return ret;
     }
+  else if(terrain ? !terrain->window() && !terrain->water().body : !bodies->water)
+    return ret;
   const auto hit = world->rayCast(sFrom,to,waterMask,false);
 
   if(hit.hasHit) {
