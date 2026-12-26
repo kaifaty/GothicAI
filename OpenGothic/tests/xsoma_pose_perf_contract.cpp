@@ -894,6 +894,8 @@ class BaselinePreHotpathXsomaPose final {
         return false;
       if(skeletonDirty)
         rebuildSkeleton(pos, floorY);
+      if(gaze.isIdle())
+        gaze.syncFromSkeleton(tr.data(), numBones);
       const bool changed = gaze.update(in);
       if(changed)
         skeletonDirty = true;
@@ -1755,6 +1757,48 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
   }
   }
 
+// The first turn of the head is aimed from the head, wherever in the world the body stands.
+void testGazeStartsFromTheHead() {
+  const RigContext ctx(false);
+  primeSkeletonCaches(ctx);
+  const ClipBundle clip = makeXsomaClipAllBones(ctx.rigSkel(), "IDLE_GAZE", 8, 25.f, true, 0.12f, false, false);
+
+  const Tempest::Vec3 places[] = {{0.f, 0.f, 0.f}, {0.f, 0.f, -40000.f}, {-25000.f, 800.f, 100.f}, {30000.f, -300.f, 20000.f}};
+  Gaze::Probe first{};
+  for(size_t n = 0; n < std::size(places); ++n) {
+    const auto& at = places[n];
+    XsomaPose   pose;
+    pose.bind(ctx.renderRig.get(), &ctx.srcSkel);
+    Gaze::Probe start{};
+    for(int f = 0; f < 60; ++f) {
+      const uint64_t t = uint64_t(1000 + f * 16);
+      pose.evaluateXsomaClip(clip.seq, *clip.clip, uint64_t(f * 16), f == 0, t, makeOffset(at.x, at.y, at.z), 1);
+      Gaze::Input in{};
+      in.dt      = 16;
+      in.active  = f >= 10;
+      in.source  = in.active ? Gaze::Source::Talk : Gaze::Source::None;
+      in.forward = {0.f, 0.f, 1.f};
+      in.target  = {at.x + 60.f, at.y + 170.f, at.z + 150.f};
+      pose.updateGaze(in);
+      if(f == 10)
+        pose.gazeIk().probe(start);
+      pose.flushSkeleton();
+      }
+    if(n == 0)
+      first = start;
+    const std::string where = " at place " + std::to_string(n);
+    require(pose.gazeIk().isActive(), ("the gaze must start" + where).c_str());
+    require(std::fabs(start.yawGoal - first.yawGoal) < 0.1f && std::fabs(start.pitchGoal - first.pitchGoal) < 0.1f,
+            ("the first goal must not depend on the place" + where + ": " + std::to_string(start.yawGoal) + " " +
+            std::to_string(start.pitchGoal) + " not " + std::to_string(first.yawGoal) + " " + std::to_string(first.pitchGoal)).c_str());
+    Gaze::Probe end{};
+    pose.gazeIk().probe(end);
+    require(std::fabs(start.yawGoal - end.yawGoal) < 5.f && std::fabs(start.pitchGoal - end.pitchGoal) < 5.f,
+            ("the first goal must be the one of the drawn head" + where + ": " + std::to_string(start.yawGoal) + " " +
+            std::to_string(start.pitchGoal) + ", later " + std::to_string(end.yawGoal) + " " + std::to_string(end.pitchGoal)).c_str());
+    }
+  }
+
 // ============================================================================
 // 2. decomposeWorldToLocal Parent-Inverse Cache Parity & 0-Alloc Invariant
 // ============================================================================
@@ -2452,6 +2496,7 @@ void runBenchmarks() {
 int main() {
   testBoneSlabTrimAndLazyPrevPostIk();
   testDecomposeWorldToLocalParity();
+  testGazeStartsFromTheHead();
   testLazyPrevPostIkAndRebuildSkipParity();
   runBenchmarks();
   std::printf("PASS: gothic-xsoma-pose-perf-contract\n");

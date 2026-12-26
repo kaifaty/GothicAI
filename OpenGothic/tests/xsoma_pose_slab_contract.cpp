@@ -1220,6 +1220,8 @@ class BaselineInlineXsomaPose final {
         return false;
       if(skeletonDirty)
         rebuildSkeleton(pos, floorY);
+      if(gaze.isIdle())
+        gaze.syncFromSkeleton(tr.data(), numBones);
       const bool changed = gaze.update(in);
       if(changed)
         skeletonDirty = true;
