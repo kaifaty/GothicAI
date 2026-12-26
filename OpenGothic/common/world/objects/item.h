@@ -112,8 +112,9 @@ class Item : public PlacedObject {
     bool                checkCondRune(const Npc& other,int32_t& cPl,int32_t& cIt) const;
 
     const ItemRecord&                    handle() const { return *hitem; }
-    ItemRecord&                          handle() { return *hitem; }
-    const std::shared_ptr<ItemRecord>&    handlePtr()    { return hitem; }
+    ItemRecord&                          mutableHandle();
+    const std::shared_ptr<ItemRecord>&   handlePtr();
+    bool                                 isSharedRecord() const noexcept;
     size_t                              clsId() const;
 
     modkit::ItemUid                      uid() const { return itemUid; }
@@ -143,6 +144,7 @@ class Item : public PlacedObject {
     void                restorePhysics(const Tempest::Matrix4x4& matrix, const Tempest::Vec3& velocity,
                                        const Tempest::Vec3& angular, bool sleeping);
     void                updateMatrix();
+    void                ensureUniqueRecord();
     ObjVisual&          ensureVisual();
 
     std::shared_ptr<ItemRecord>     hitem={};

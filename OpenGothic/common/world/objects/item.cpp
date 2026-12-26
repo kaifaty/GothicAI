@@ -1,5 +1,6 @@
 #include "loadprobe.h"
 #include "item.h"
+#include "world/records/liveinstances.h"
 #include "graphics/inventoryrenderer.h"
 #include "graphics/mesh/protomesh.h"
 
@@ -219,6 +220,25 @@ ObjVisual& Item::ensureVisual() {
     visual = std::make_unique<ObjVisual>();
     }
   return *visual;
+  }
+
+bool Item::isSharedRecord() const noexcept {
+  return hitem!=nullptr && static_cast<const ItemInstance*>(hitem.get())->isImmutableTemplate();
+  }
+
+void Item::ensureUniqueRecord() {
+  if(isSharedRecord())
+    hitem = world.rules().cloneItem(*hitem,*this,itemInstanceSymbol);
+  }
+
+ItemRecord& Item::mutableHandle() {
+  ensureUniqueRecord();
+  return *hitem;
+  }
+
+const std::shared_ptr<ItemRecord>& Item::handlePtr() {
+  ensureUniqueRecord();
+  return hitem;
   }
 
 void Item::clearView() {

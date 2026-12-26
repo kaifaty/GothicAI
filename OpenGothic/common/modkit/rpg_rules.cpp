@@ -10,6 +10,7 @@
 #include "world/bullet.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/records/liveinstances.h"
 #include "world/simhooks.h"
 #include "world/world.h"
 #include "worldadapter.h"
@@ -1148,7 +1149,15 @@ TransferResult RpgInventoryTransfer::run(Npc* giver,
       giver->delItem(itemId, uint32_t(amount));
     if(taker != nullptr) {
       if(preparedRecord != nullptr && taker->getItem(itemId) == nullptr) {
-        auto rec = makePrepared ? makePrepared() : std::make_shared<ItemRecord>(*preparedRecord);
+        std::shared_ptr<ItemRecord> rec;
+        if(makePrepared) {
+          rec = makePrepared();
+          } else {
+          auto inst = std::make_shared<ItemInstance>();
+          static_cast<ItemRecord&>(*inst) = *preparedRecord;
+          inst->setRecordIdentity(itemId);
+          rec = std::move(inst);
+          }
         auto stack = std::make_unique<Item>(taker->world(), std::move(rec), itemId);
         stack->setCount(size_t(amount));
         result.item = taker->addItem(std::move(stack));

@@ -1323,7 +1323,9 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
     ptr.reset(new Item(owner,itemInstance,Item::T_WorldDyn,pos));
 
   auto* it=ptr.get();
-  it->handle().owner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
+  const int32_t newOwner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
+  if(it->handle().owner!=newOwner)
+    it->mutableHandle().owner = newOwner;
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
