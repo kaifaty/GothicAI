@@ -18,22 +18,23 @@ for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
-game_settings="$(ssh -o ConnectTimeout=10 ryzen "$game_command")"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
 for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-demos-v4" "$HOME"')"
-ssh ryzen 'df -h "$HOME"'
-ssh ryzen "mkdir -p '$task/source' '$task/input'"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-demos-v4" "$HOME"')"
+ssh "$queue_host" 'df -h "$HOME"'
+ssh "$queue_host" "mkdir -p '$task/source' '$task/input'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" \
   "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" \
-  "$ROOT/reports/navigation/2026-10-18-rl-env/holdout-cv.jsonl" "ryzen:$task/input/"
+  "$ROOT/reports/navigation/2026-10-18-rl-env/holdout-cv.jsonl" "$queue_host:$task/input/"
 # Historical datasets are read-only inputs. All new files belong to this task.
-ssh ryzen "bash -s -- '$task'" <<'INPUTS'
+ssh "$queue_host" "bash -s -- '$task'" <<'INPUTS'
 set -euo pipefail
 task="$1"
 copy_input() { test -f "$task/input/$2" || cp "$HOME/gothic-ai/$1" "$task/input/$2"; }
@@ -46,7 +47,7 @@ copy_input nav-teacher-v3/expanded-object-probes.jsonl object-probes.jsonl
 copy_input nav-jumps/routes/routes.jsonl jump-routes.jsonl
 copy_input nav-jumps/accepted-links-cv.txt jump-links.txt
 INPUTS
-ssh ryzen "cat > '$task/phase.sh'" <<'PHASE'
+ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

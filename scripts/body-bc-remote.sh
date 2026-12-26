@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/ryzen-venv.sh"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 REMOTE="gothic-ai/body"
 # Another engine workspace (source, build, provenance under ~/), e.g. a merged-main runner.
 ENGINE="${GOTHIC_BODY_ENGINE:-gothic-ai/body-api}"

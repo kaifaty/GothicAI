@@ -6,7 +6,40 @@
 
 ### Shared client queue
 
-On POSIX clients, `scripts/gq status`, `run` and `bench` default to `--host auto` across worktrees of the same account. Use `--host ryzen` for the native Linux queue, including its text status. Other subcommands still default to Ryzen. Install the current queue on Linux and keep `gq.py` and `winproc.py` together under `~/gothic-ai/bin` on Windows. The client uses the Windows Python 3.12 user installation. The existing `DEV_UBUNTU_HOST` selects an explicit SSH alias. Otherwise the LAN alias takes precedence over its Tailscale fallback.
+Queue configuration lives outside the checkout in `~/.config/gothic-ai/gq.json` (on Windows, under the user profile). A controller reads only `hosts`. A runner reads its own entry under `profiles`. A computer serving both roles can have both keys. There is no built-in SSH inventory. Without routes, automatic dispatch reports a configuration error before probing anything. Local game development does not require the queue.
+
+Example controller file with fictional SSH aliases. Include only the roles you use.
+
+```json
+{
+  "hosts": {
+    "dev-ubuntu": {"machine": "shared", "ssh": ["lab-lan", "lab-vpn"]},
+    "ryzen": {"machine": "desktop", "ssh": ["desk-linux"]},
+    "ryzen-win": {"machine": "desktop", "ssh": ["desk-windows"], "python": "python"}
+  }
+}
+```
+
+The keys are stable role identifiers for existing commands and tickets. They select shared Linux, dedicated Linux and Windows respectively. Give dual-boot systems the same machine ID. If both respond, dispatch stops. Different machines need distinct IDs. The first responding alias wins. Role order breaks load ties. The optional Windows Python executable must be available to non-interactive SSH. `DEV_UBUNTU_HOST` can pin a configured alias.
+
+Example runner file. Keep only the relevant profile on each system and choose limits for that host. Memory values use binary units. Linux CPU sets must be available to the systemd user manager. Size the profile for a cold build or lower `RYZEN_JOBS` to fit its thread budget.
+
+```json
+{
+  "profiles": {
+    "dev-ubuntu": {"cpus": "0-5", "threads": 6, "mem": "10G", "min_disk": "8G",
+                   "display": 0, "quiet": false, "gpu_reserve": "2G"},
+    "ryzen": {"cpus": "2-13", "threads": 12, "mem": "16G", "min_disk": "8G",
+              "display": 2, "display_columns": [[0], [1]], "quiet": true, "gpu_mem": "6G"},
+    "ryzen-win": {"threads": 8, "mem": "16G", "min_disk": "8G",
+                  "display": 1, "quiet": true, "gpu_mem": "6G"}
+  }
+}
+```
+
+Before upgrading, provision the runner file first. On Linux, run `scripts/gq install ROLE` from the controller. It validates the profile and preserves the private file. On Windows, keep `gq.py` and `winproc.py` together under `~/gothic-ai/bin`. Use `py -3 scripts/gq --local status` in a Windows checkout. Upgrade old checkouts before relying on changed limits. Drain jobs before changing the display layout or reducing capacity. Each new queue invocation reads the file. The controller probes current limits on each scheduling pass. Verify the reported `limits` with `scripts/gq status`.
+
+On POSIX clients, `status`, `run` and `bench` default to `--host auto`. Other subcommands default to the configured dedicated Linux route. Use `scripts/gq resolve ROLE` for its primary SSH alias. With an additional alias argument, the command checks membership by exit status. Explicit Linux SSH targets are also supported for direct commands.
 
 ```bash
 scripts/gq status
@@ -16,7 +49,7 @@ WORLD=NEWWORLD.ZEN scripts/bench.sh smoke .bench-out/smoke
 
 Automatic bench uploads to dev-ubuntu require the canonical GitHub origin and a baseline from origin/main or a branch pushed locally to that origin. Additional commits must appear as local commits in the worktree reflog. Fetched PRs, forks and checkouts without that evidence cannot use dev-ubuntu automatically. This check prevents accidental routing. It cannot authenticate local edits or protect against an untrusted launcher. Review inputs before running any scripts. Only pin a trusted checkout explicitly.
 
-Each foreground client holds one file lock in `~/.local/share/gothic-ai/dispatch`. Separate terminals can enqueue concurrently. The dispatcher drops abandoned tickets, probes the two machines in parallel and compares CPU and RAM load, disk and GPU reservations. Earlier compatible requests take precedence. The host checks admission under its own queue lock. A failed or disconnected command is never replayed on another machine. Busy waits expire with code 75. No compatible online runner returns 76.
+Each foreground client holds one file lock in `~/.local/share/gothic-ai/dispatch`. Separate terminals can enqueue concurrently. The dispatcher drops abandoned tickets, probes configured machines in parallel and compares CPU and RAM load, disk and GPU reservations. Earlier compatible requests take precedence. The host checks admission under its own queue lock. A failed or disconnected command is never replayed on another machine. Busy waits expire with code 75. No compatible online runner returns 76.
 
 - Use `run` for commands already installed on eligible hosts. Bare commands must be portable. The client maps `python3` on Windows. POSIX shell commands and absolute POSIX paths require Linux. Windows executables require Windows. Raw GPU and display commands stay on Ryzen.
 - Use `bench` for Linux game scenarios with the existing upload and result collection. On dev-ubuntu graphics checks use Vulkan offscreen at 640×480 and 5 FPS. Ryzen retains its normal graphics settings. Window, archive, custom resolution and timing requests require Ryzen. Use separate worktrees and output directories. Windows cannot run this Bash adapter. Model monitoring and limitations are in [the runner guide](ryzen.md#how-it-works-now).
@@ -37,7 +70,7 @@ On Windows, `py -3 scripts/gq status` uses the local `ryzen-win` queue shared by
 
 The hard Ryzen tests are going through `gq`.  `ryzen` profile gives 28 streams, 20 GB RAM, 10 GB VRAM and three window slots in two screen columns  0 column – 0 and 2 slots, 1 column – slot 1. `--display --display-shared` it takes up one free 0–2 slot, and with `--display-column`, it takes up a whole free column; `GQ_DISPLAY_SLOT` receives a slot or column number, `status` shows occupied slots (`слот=0,2`). `--display-layout TAG` — the customer window layout label: common applications with different labels do not go together, the absence of a label is the former grid of old customers; `--display-column` tagged. Old `--display` without `--display-shared` and explicit `--display-exclusive` occupy all slots (`окно=все`): current and earlier games are ending, new ones are waiting for an exclusive bid. This is compatible with worktree, which does not yet know how to share ports. In other profiles without explicit settings, the window capacity is one slot, there are no columns, and `--display-column` is deflected when served.  `quiet` priority and other class rules remain.
 
-The `dev-ubuntu` profile accepts headless lockstep and [Vulkan offscreen checks](ryzen.md#how-it-works-now). It shares eight vCPUs and 24 GiB RAM across `quick` and `batch`, with no display or `quiet`. Each unit receives a CPU quota based on requested threads. Admission checks free VRAM and active reservations. The offscreen monitor yields to model activity after admission. [Admission rules](#dev-ubuntu-and-mac).
+The `dev-ubuntu` profile accepts headless lockstep and [Vulkan offscreen checks](ryzen.md#how-it-works-now). It shares the runner's CPU and memory budgets across `quick` and `batch`, with no display or `quiet`. Each unit receives a CPU quota based on requested threads. Admission checks free VRAM and active reservations. The offscreen monitor yields to model activity after admission. [Admission rules](#dev-ubuntu-and-mac).
 
 Personal game of the user from `~/gothic-ai/play/` is served with explicit `--interactive`: only `quick --display-exclusive` on Ryzen, maximum 6 hours. It takes precedence over waiting windows, waits only for games already running, and does not wait for background `batch`, training, or `quiet` without a window;  RAM/VRAM aggregate ads and the old lock do not block this mode. Own `MemoryMax` is saved, free space check is also. The game and its `CPUWeight=1000` services, binding remains on the application cores, outside the application `0,1,16,17`. While the interactive application is waiting or working, the next games are waiting for you. Regular applications without a flag use the old rules. [User Launch and Session Resources](launcher.md#ryzen-linux).
 
@@ -77,7 +110,7 @@ Checks: `unittest` for Ryzen, pytest for `test_gq.py` and `test_gq_job.py`;  Ryz
 
 ## Plan and log
 
-2026-12-26 — Raised the shared dev-ubuntu queue budget to eight threads and 24 GiB. Individual job limits still apply.
+2026-12-26 — Moved queue inventory and capacity to private controller and runner files. Added coverage for missing routes and runner-reported limits.
 
 2026-12-26 — Enabled default cross-worktree dispatch for portable commands, Linux functional benches and exclusive Ryzen measurement batches. Queue tests cover handoff, abandoned clients, host choice and no replay after transport failure.
 
@@ -253,18 +286,14 @@ Main observation. Lockstep-learning doesn’t need to be isolated, it only needs
 
 ## queue `gq`
 
-| Profile | CPUAffinity | Application flows | RAM | Video memory | Slots of windows | quiet | Minimum free disk |
-|---|---|---|---|---|---|---|---|
-| `ryzen` | `2-15,18-31` | 28 summarily `batch`; `quick` it's not taking up the budget | 20 GiB | 10 GB on ads | 3 | yes | 20 GiB |
-| `dev-ubuntu` | `0-11` | 8 across active `quick` and `batch` jobs | 24 GiB |  `nvidia-smi` free at admission, minus 1 GB and active applications announcements | 0 | no | 20 GiB |
+See [local configuration](#shared-client-queue) for example profiles and installation.
 
 ### Resources and classes Ryzen
 
-- **Nuclei.** 16  0 and 1 ( `0,1,16,17` streams) – for live services  14 (28 streams) – for applications.
-- **Memory.** Under 20 GB applications, the rest - desktop and services.
-- **Window.** In the `ryzen` profile, the capacity of 3, the slots are arranged in the columns of `display_columns`:  0 column – 0 and 2 slots, 1 column – slot 1. `--display --display-shared` get the smallest free slot 0–2 (`GQ_DISPLAY_SLOT`);  `--display-column` is the first fully free column, `GQ_DISPLAY_SLOT` is its number (also the first slot). Older `--display` without shared and `--display-exclusive` occupy all three. In other profiles, the default 1 slot and no columns. The pending exclusive bid does not allow the next games to wait for the release of all slots; previous applications and `quiet` priority are not blocked by window barrier.
+- Dedicated Linux limits batch threads and total memory and GPU reservations. Windows uses a single desktop slot. Shared Linux limits all active jobs together and checks free GPU memory at admission.
+- **Window.** The local `display` count and `display_columns` define available slots. Columns must partition the slots. Shared games reserve one slot, column requests reserve a full column, and exclusive games reserve the entire display. The client window layout must match the configured grid.
 - **Window layout.** `--display-layout TAG` — the grid mark on which the client places windows. A general application does not start next to the general applications of another label; application without a label - the former grid (copies of `ryzen.sh` in the old ones worktree, `nav-*`, `capture-intent.sh`). The first bid, waiting for another layout, holds the barrier as a waiting exclusive: the following games wait until the running ones are completed. The label is accepted only with `--display --display-shared` without `--display-exclusive`. In `state.json`, the tagged application is stored with `display_shared=false`: so `gq` to columns, whose `_pump` and `run` after installation are still working with the old code, considers it exclusive for the transition time, and the new tag code considers the common code. The column application slots are derived from `display_slot` (column number), so allowed old `gq` with `display_slot=0` holds the column 0. Save applications without new fields are considered as before.
-- **GPU.** 10 GB video memory, applications announce how much they need.
+- **GPU.** Jobs declare their required memory against the configured GPU budget.
 - **Silence.** Special Resource: While it's busy, there's no one else on the application cores.
 
 | Class class | Admission | How it works |
@@ -272,7 +301,7 @@ Main observation. Lockstep-learning doesn’t need to be isolated, it only needs
 | live | stand out | user-unit, `CPUAffinity=0,1,16,17`, `CPUWeight=1000`, `MemoryLow` |
 | quick | start immediately if you have enough memory, windows and video memory |  2–15 nuclei and their twins, `CPUWeight=100` |
 | quick with `--interactive` |  Ryzen and `--display-exclusive` only: after the current games, without waiting for the background | the same cores, `CPUWeight=1000`, own `MemoryMax`, `--max` to 6 h |
-| batch | FIFO among batch; billing batch ≤ 28 |  `CPUWeight=10`, `Nice=19`: quick is supplanting it by a scheduler rather than a queue |
+| batch | FIFO within the configured batch budget |  `CPUWeight=10`, `Nice=19`: quick is supplanting it by a scheduler rather than a queue |
 | quiet | first quiet application suspends new tolerances; start when the application cores are empty | one on the entire machine except for live cores |
 
 Rules:
@@ -281,7 +310,7 @@ Rules:
 2. **Quick wait batch.** Training is inferior to the processor by the scales of the scheduler. Lockstep it only slows down, the result is the same.
 3. **Quiet starve.** While quiet is waiting, batch will not start. Quick it starts only if it is finished before the last employee batch.
 4. **Honesty between sessions.** Inside batch — FIFO. One session (worktree) does not trigger a second batch while another session's batch is in line.
-5. **Disc.** With a free space of less than 20 GB on the `~/gothic-ai` or `/` file system, applications will not start. `gq status` it shows both values and large folders;  `~/gothic-ai` reference to `/data/gothic-ai` allowed before verification.
+5. **Disc.** If free space falls below `min_disk` on the `~/gothic-ai` or `/` file system, applications will not start. `gq status` it shows both values and large folders;  `~/gothic-ai` reference to `/data/gothic-ai` allowed before verification.
 
 **Exception for the person for Ryzen — `--interactive`.** The flag is allowed only with the `--class quick --display-exclusive`. It bypasses waiting for background applications, total RAM/VRAM busy count and old `body-simulation.lock` so that the player does not wait for training. The windows are already open; expectant games are inferior to the interactive application. The application still announces resources, limited to its `MemoryMax` and free disk space. `--max` this is no more than 6 hours and is used without a multiplier 1,25;  systemd then stops cgroup session. `CPUWeight=1000` higher than normal quick (100) and batch (10). These are not live backup cores: the personal game remains on the same 28 order streams. Other classes and teams without `--interactive` are working under the same rules.
 
@@ -329,9 +358,9 @@ scripts/gq cancel <id>
 
 ### dev-ubuntu and Mac
 
-- **dev-ubuntu:** profile ready in code; `scripts/gq install dev-ubuntu` picks him up as a host. Installation and live inspection makes Claude. Applications use `CPUAffinity=0-11`, but the sum of all active `quick` and `batch` streams is limited 6; application for more 6 streams rejected when submitted. Total budget RAM — 12 GB, minimum free space – 20 GiB. Every unit gets `CPUQuota=<threads×100>%`; the lower explicitly defined `--cpu-quota` is retained. Product containers, Forgejo CI and our GPU services are unchanged.
+- **Shared Linux.** The local profile sets CPU affinity and the combined thread and memory budgets. Each systemd unit receives a quota of 100% per requested thread unless a smaller quota was requested.
 - **Windows and silence dev-ubuntu:** `--display`, `--display-shared`, `--display-exclusive`, `--display-layout`  `--interactive` is rejected when submitted with the message "No window on dev-ubuntu: go to Ryzen", `--display-column` – with the message " dev-ubuntu profile has no window columns". `quiet` deviated from "quiet unavailable: go to Ryzen".
-- **Video memory dev-ubuntu:**  `--gpu-mem N > 0` is performed at tolerance `nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits`, the first card is taken. Condition of admission: `N + 1 ГиБ + сумма --gpu-mem активных заявок ≤ свободная видеопамять`. If the team is not, it fell or the answer is illegible, the application is waiting, and `status` shows the reason. Applications without video memory do not cause a survey. `scripts/gq --host dev-ubuntu status` shows the profile and its ceilings. Old `flock`, magazine and `--archive` all work according to common rules; archiving requires an accessible storage facility.
+- **Video memory dev-ubuntu:**  `--gpu-mem N > 0` is performed at tolerance `nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits`, the first card is taken. Condition of admission: `N + gpu_reserve + active GPU reservations ≤ free GPU memory`. If the team is not, it fell or the answer is illegible, the application is waiting, and `status` shows the reason. Applications without video memory do not cause a survey. `scripts/gq --host dev-ubuntu status` shows the profile and its ceilings. Old `flock`, magazine and `--archive` all work according to common rules; archiving requires an accessible storage facility.
 - **Mac, willingly:** local mode with resources "window" (one game) and "heavy" (`pytest` or single game e2e). He'll replace the handheld `pgrep Gothic2Notr`. Make last.
 
 ## Where to live in the service of politics P30

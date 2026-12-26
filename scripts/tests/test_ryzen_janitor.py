@@ -810,6 +810,7 @@ def test_run_prints_summary_when_service_fails(tmp_path, monkeypatch):
     for executable in (ssh, systemctl):
         executable.chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("RYZEN_HOST", "test-runner")
     monkeypatch.setenv("PATH", str(binaries) + os.pathsep + os.environ["PATH"])
     result = subprocess.run(["bash", str(SCRIPT.with_name("ryzen-janitor.sh")), "run"],
                             capture_output=True, text=True)
@@ -833,6 +834,7 @@ def test_installed_janitor_keeps_private_archive_library(tmp_path, monkeypatch):
     for executable in binaries.iterdir():
         executable.chmod(0o755)
     monkeypatch.setenv("HOME", str(root.parent))
+    monkeypatch.setenv("RYZEN_HOST", "test-runner")
     monkeypatch.setenv("PATH", str(binaries) + os.pathsep + os.environ["PATH"])
     wrapper = ["bash", str(SCRIPT.with_name("ryzen-janitor.sh"))]
     result = subprocess.run([*wrapper, "install"], capture_output=True, text=True)

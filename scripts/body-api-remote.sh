@@ -3,7 +3,7 @@
 # Usage: scripts/body-api-remote.sh preflight|sync|build|run|smoke|collect|all [run-name]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 # An isolated stage 4 source/build cache keeps other worktrees and archived
 # stage 2/3 evidence intact. gq schedules work; older hosts keep the shared lock.
 REMOTE="gothic-ai/body-api"

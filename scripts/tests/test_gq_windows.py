@@ -65,6 +65,19 @@ def read_journal(home: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def windows_config(home):
+    path = home / ".config/gothic-ai/gq.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"profiles": {"ryzen-win": dict(
+        threads=8, mem="12G", display=1, gpu_mem="5G", quiet=True, min_disk="1G")}}))
+
+
+@pytest.fixture(autouse=True)
+def private_config(tmp_path, monkeypatch):
+    windows_config(tmp_path)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+
 @pytest.fixture
 def env(tmp_path):
     home = tmp_path / "queue"
@@ -518,12 +531,13 @@ def test_worker_is_recorded_before_worker_started(tmp_path, monkeypatch):
     finally:
         current = queue.get(job_id)
         if current["status"] in {"queued", "starting", "running"}:
-            gq_cli({"GQ_HOME": str(home), "GQ_PROFILE": "ryzen-win", "GQ_OWNER": "test-owner"},
+            gq_cli({**os.environ, "GQ_HOME": str(home), "GQ_PROFILE": "ryzen-win", "GQ_OWNER": "test-owner"},
                    "cancel", "--force", job_id)
 
 
 def test_default_queue_is_shared_between_checkouts(tmp_path):
     home = tmp_path / "home"
+    windows_config(home)
     (home / "gothic-ai" / "bin").mkdir(parents=True)
     # A stale POSIX profile file must not change the local Windows profile.
     (home / "gothic-ai" / "bin" / "gq.profile").write_text("ryzen\n", encoding="utf-8")

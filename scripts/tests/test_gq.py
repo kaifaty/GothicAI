@@ -31,6 +31,22 @@ SCRIPT = Path(__file__).resolve().parents[1] / "gq.py"
 GIB = 1024**3
 
 
+def write_config(home):
+    path = home / ".config/gothic-ai/gq.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "hosts": {"dev-ubuntu": {"ssh": ["service"], "machine": "b"},
+                  "ryzen-win": {"ssh": ["desktop"], "machine": "a"}},
+        "profiles": {
+            "ryzen": dict(cpus="1-14,17-30", threads=28, mem="20G", display=3,
+                          display_columns=[[0, 2], [1]], gpu_mem="10G", quiet=True, min_disk="20G"),
+            "dev-ubuntu": dict(cpus="0-7", threads=8, mem="18G", display=0,
+                               gpu_reserve="1G", quiet=False, min_disk="20G"),
+            "ryzen-win": dict(threads=4, mem="8G", display=1, gpu_mem="3G", quiet=True, min_disk="1G"),
+        },
+    }))
+
+
 @pytest.fixture(scope="module")
 def gq():
     spec = importlib.util.spec_from_file_location("gq_test_module", SCRIPT)
@@ -117,6 +133,9 @@ else:
 @pytest.fixture
 def host(tmp_path, monkeypatch):
     """All unit calls and compatibility-lock inspection are isolated fakes."""
+    write_config(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     binaries = tmp_path / "bin"
     binaries.mkdir()
     for name in ("systemd-run", "systemctl"):
@@ -211,7 +230,7 @@ def test_dev_ubuntu_shares_eight_threads_between_all_active_jobs(
 
 
 @pytest.mark.parametrize("overrides,message", [
-    ({"mem": 24 * GIB + 1}, "ресурсы заявки превышают ёмкость хоста"),
+    ({"mem": 18 * GIB + 1}, "ресурсы заявки превышают ёмкость хоста"),
     ({"threads": 9}, "ресурсы заявки превышают ёмкость хоста"),
     ({"display": True}, "окна на dev-ubuntu нет: иди на Ryzen"),
     ({"display_shared": True}, "окна на dev-ubuntu нет: иди на Ryzen"),
@@ -1229,7 +1248,7 @@ def test_systemd_launch_sets_affinity_limits_runtime_and_stop_callback(gq, host,
     assert arguments[arguments.index("--unit") + 1] == f"gq-{ident}"
     properties = dict(value.removeprefix("--property=").split("=", 1)
                       for value in arguments if value.startswith("--property="))
-    assert properties["CPUAffinity"] == "2-15 18-31"
+    assert properties["CPUAffinity"] == "1-14 17-30"
     assert "AllowedCPUs" not in properties
     assert "CPUQuota" not in properties
     assert properties["CPUWeight"] == str(weight)
@@ -1258,7 +1277,7 @@ def test_profile_cpu_quota_preserves_ryzen_and_caps_dev_ubuntu(gq, host, monkeyp
                       for value in calls(host, "systemd-run")[0] if value.startswith("--property="))
     expected = quota if profile == "ryzen" else "150%" if quota == "150%" else "200%"
     assert properties.get("CPUQuota") == expected
-    assert properties["CPUAffinity"] == ("2-15 18-31" if profile == "ryzen" else "0-11")
+    assert properties["CPUAffinity"] == ("1-14 17-30" if profile == "ryzen" else "0-7")
     assert properties["CPUWeight"] == ("10" if kind == "batch" else "100")
     assert properties["Nice"] == ("19" if kind == "batch" else "0")
 
@@ -1277,7 +1296,7 @@ def test_cli_interactive_uses_live_cpu_weight_and_exact_six_hour_limit(gq, host,
     properties = dict(value.removeprefix("--property=").split("=", 1)
                       for value in calls(host, "systemd-run")[0] if value.startswith("--property="))
     assert properties["CPUWeight"] == "1000"
-    assert properties["CPUAffinity"] == "2-15 18-31"
+    assert properties["CPUAffinity"] == "1-14 17-30"
     assert properties["MemoryMax"] == str(8 * GIB)
     assert properties["RuntimeMaxSec"] == "21600s"
 
@@ -2287,7 +2306,7 @@ def test_dev_ubuntu_status_shows_profile_and_resource_limits(gq, host, monkeypat
     q = make_queue(gq, host, monkeypatch)
     monkeypatch.setattr(q, "disk_space", lambda: {q.local_root: 100 * GIB, Path("/"): 100 * GIB})
     gq.status(q)
-    assert ("Profile dev-ubuntu: CPUs 0-11; threads 8 total; memory 24G; display 0; "
+    assert ("Profile dev-ubuntu: CPUs 0-7; threads 8 total; memory 18G; display 0; "
             "quiet disabled; GPU memory from nvidia-smi (1G reserve); minimum disk 20G") in capsys.readouterr().out
 
 
@@ -2678,6 +2697,7 @@ def test_profile_selection_uses_environment_then_platform_default(
         gq, host, monkeypatch, tmp_path, source):
     private_home = tmp_path / "profile-home"
     private_home.mkdir()
+    write_config(private_home)
     monkeypatch.setenv("HOME", str(private_home))
     monkeypatch.setenv("USERPROFILE", str(private_home))
     profile_path = private_home / "gothic-ai" / "bin" / "gq.profile"
@@ -2699,7 +2719,7 @@ def test_profile_selection_uses_environment_then_platform_default(
             gq.Queue(**kwargs)
     else:
         q = gq.Queue(**kwargs)
-        assert q.profile_name == "ryzen" and q.profile == gq.PROFILES["ryzen"]
+        assert q.profile_name == "ryzen" and q.profile == gq.runner_profile("ryzen")
 
 
 @requires_posix
@@ -2712,6 +2732,7 @@ def test_install_copies_executable_and_private_profile_to_remote_home(gq, monkey
     loader.exec_module(wrapper)
     remote_home = tmp_path / "remote-home"
     remote_home.mkdir()
+    write_config(remote_home)
     ssh_calls = []
 
     def local_ssh(args, *, stdin):
@@ -2758,6 +2779,35 @@ def test_started_records_systemd_invocation_for_gpu_monitor(queue, monkeypatch):
 
 
 @requires_posix
+def test_pool_requires_local_routes_and_uses_reported_limits(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import gq_pool as pool
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("DEV_UBUNTU_HOST", raising=False)
+    ssh = Mock()
+    monkeypatch.setattr(pool.subprocess, "run", ssh)
+    with pytest.raises(ValueError, match="gq.json"):
+        pool.hosts()
+    ssh.assert_not_called()
+    write_config(tmp_path)
+    ssh.return_value.stdout = json.dumps(dict(
+        profile="dev-ubuntu", limits=dict(threads=3, mem=5 * GIB, min_disk=GIB),
+        jobs=[], disk=9 * GIB, gpu=None))
+    states = pool.hosts()
+    request = dict(profiles=["dev-ubuntu"], threads=4, mem=GIB, gpu_mem=0, order=1)
+    request["class"] = "quick"
+    assert pool.choose(request, states, []) is None
+    states["service"]["limits"]["threads"] = 4
+    assert pool.choose(request, states, []) == "service"
+    older = dict(request, order=0, threads=5, profiles=["ryzen", "dev-ubuntu"])
+    assert pool.choose(request, states, [older]) == "service"
+    older["threads"] = 4
+    assert pool.choose(request, states, [older]) is None
+
+
+@requires_posix
 def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     import gq_pool as pool
@@ -2765,8 +2815,10 @@ def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, 
     monkeypatch.setenv("HOME", str(tmp_path))
     for key in ("GQ_HOME", "GQ_PROFILE", "GQ_LEGACY_LOCK"):
         monkeypatch.delenv(key, raising=False)
-    states = {p: dict(profile=p, jobs=[], disk=100 * GIB, gpu=7 * GIB)
-              for p in ("ryzen-win", "dev-ubuntu")}
+    write_config(tmp_path)
+    states = {route["ssh"][0]: dict(profile=p, jobs=[], disk=100 * GIB, gpu=7 * GIB,
+                                    limits=gq.runner_profile(p), machine=route["machine"])
+              for p, route in gq.routes().items() if p != "ryzen"}
     monkeypatch.setattr(pool, "hosts", lambda: states)
     calls = []
 
@@ -2780,18 +2832,18 @@ def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, 
         return 255
 
     def perf(host, argv, encoded):
-        assert host == "ryzen-win"
+        assert host == "desktop"
         assert len(encoded.splitlines()) == 1
         assert "--display-exclusive" in argv and "--display" in argv
         assert run("batch", fail) == 255
-        states["dev-ubuntu"]["jobs"] = [{"class": "batch", "threads": 8, "mem": GIB, "gpu_mem": 0}]
+        states["service"]["jobs"] = [{"class": "batch", "threads": 8, "mem": GIB, "gpu_mem": 0}]
         assert run("batch", fail) == 75
         return 0
 
     assert run("quiet", perf) == 0
-    assert calls == ["dev-ubuntu"]
+    assert calls == ["service"]
     assert run("batch", fail) == 255
-    assert calls == ["dev-ubuntu", "ryzen-win"]
+    assert calls == ["service", "desktop"]
     assert not list(tmp_path.rglob("*.job"))
 
 
@@ -2813,7 +2865,8 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
     scenario.write_text("shot first")
     argv = [str(scenario), str(tmp_path / "out")]
     assert pool.bench(argv) == 76
-    states["alias"] = dict(profile="dev-ubuntu", jobs=[], disk=100 * GIB, gpu=6 * GIB)
+    states["alias"] = dict(profile="dev-ubuntu", machine="service", jobs=[], disk=100 * GIB,
+                           gpu=6 * GIB, limits=dict(mem=9 * GIB, threads=4, min_disk=GIB))
     seen = {}
 
     def child(command, *, env, start_new_session):

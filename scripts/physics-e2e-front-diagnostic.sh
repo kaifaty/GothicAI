@@ -2,7 +2,7 @@
 # One bounded original-Bullet front scene; read-only snapshots, never an E2E pass verdict.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 RUN="${1:-bullet-front-snapshot-v1}"
 [[ "$RUN" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || exit 2
 printf -v quoted_run '%q' "$RUN"

@@ -15,9 +15,9 @@ USAGE = """Usage: scripts/gq [--host HOST] COMMAND [ARGS...]
        scripts/gq install [HOST]
 
 POSIX status, run and bench SCENARIO OUT default to --host auto.
-Other commands default to ryzen. --host is accepted before the command's -- separator.
+Other commands use the configured ryzen route. --host is accepted before the command's -- separator.
 On Windows, --local runs the local Windows backend and is the default.
-Commands: run, submit, status, wait, logs, cancel.
+Commands: run, submit, status, wait, logs, cancel, resolve ROLE.
 Run scripts/gq run --help for job options.
 """
 
@@ -81,8 +81,8 @@ def ssh_command(host, command):
             "--", host, command]
 
 
-def install(host):
-    profile = os.environ.get("GQ_PROFILE", host)
+def install(host, role=None):
+    profile = os.environ.get("GQ_PROFILE", role or host)
     if profile not in PROFILES:
         raise ValueError(f"unknown GQ_PROFILE {profile!r}; "
                          "use GQ_PROFILE=ryzen when installing through an SSH alias")
@@ -99,6 +99,8 @@ trap 'rm -f -- "$gq_upload" "$gq_profile_upload" "$gq_archive_upload"' EXIT HUP 
 gq_profile_upload=$(mktemp "$HOME/gothic-ai/bin/.gq-profile.XXXXXX")
 gq_archive_upload=$(mktemp "$HOME/gothic-ai/lib/.nas-archive.XXXXXX")
 cat > "$gq_upload"
+# Validate the runner's private profile before replacing any installed file.
+python3 -c 'import runpy,sys; runpy.run_path(sys.argv[1])["runner_profile"](sys.argv[2])' "$gq_upload" "$gq_profile"
 printf '%s\\n' "$gq_profile" > "$gq_profile_upload"
 printf '%s' "$gq_archive_source" > "$gq_archive_upload"
 chmod 755 "$gq_upload"
@@ -201,7 +203,27 @@ def main():
         if host == "auto":
             import gq_pool
             return gq_pool.run(argv, owner(), forward)
-        return install(host) if argv[0] == "install" else forward(host, argv)
+        import gq
+        if argv[0] == "resolve":
+            if len(argv) not in (2, 3):
+                raise ValueError("resolve needs a queue role and optional SSH alias")
+            host = argv[1]
+        role = None
+        if host in PROFILES or host == "ryzen-win" or argv[0] in ("install", "resolve"):
+            routes = gq.routes()
+            role = next((r for r, entry in routes.items() if host == r or host in entry["ssh"]), None)
+            if not role:
+                raise ValueError(f"No route for {host!r} in gq.json")
+            if host == role:
+                host = routes[role]["ssh"][0]
+        if argv[0] == "resolve":
+            if len(argv) == 3:
+                return 0 if argv[2] in routes[role]["ssh"] else 1
+            print(host)
+            return 0
+        if role == "ryzen-win":
+            raise ValueError("Use auto dispatch or run --local on Windows")
+        return install(host, role) if argv[0] == "install" else forward(host, argv)
     except (OSError, ValueError) as exc:
         print(f"gq: {exc}", file=sys.stderr)
         return 2

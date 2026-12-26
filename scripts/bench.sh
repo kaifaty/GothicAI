@@ -11,8 +11,8 @@
 #
 # env: GOTHIC_DIR    game data (default: /Volumes/DevSSD/Dev/games/Gothic II)
 #      BENCH_HOST    auto (default): functional jobs share Linux runners, windows and timing use Ryzen
-#      RYZEN_HOST    SSH host for Ryzen (default: ryzen)
-#      DEV_UBUNTU_HOST SSH host for headless and offscreen benches (default: dev-ubuntu)
+#      RYZEN_HOST    SSH host for Ryzen (default: configured Linux route)
+#      DEV_UBUNTU_HOST SSH host for headless and offscreen benches (default: configured shared route)
 #      RYZEN_LOCK_WAIT seconds to wait for the worktree lock and gq (default: auto 120, explicit host 900)
 #      RYZEN_MAX     gq job time limit, including the build (default: 30m)
 #      RYZEN_BENCH_CLASS quick (window default), batch (headless default), or quiet for timing
@@ -195,8 +195,11 @@ PY
       export RYZEN_LOCK_WAIT="${RYZEN_LOCK_WAIT:-120}"
       exec "$ROOT/scripts/gq" bench "$SCEN" "$OUT"
     fi
-    SSH_HOST="${RYZEN_HOST:-ryzen}"
-    if [[ "$BENCH_HOST" == dev-ubuntu ]]; then SSH_HOST="${DEV_UBUNTU_HOST:-dev-ubuntu}"; fi
+    SSH_HOST="${RYZEN_HOST:-}"
+    if [[ "$BENCH_HOST" == dev-ubuntu ]]; then
+      SSH_HOST="${DEV_UBUNTU_HOST:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
+      export DEV_UBUNTU_HOST="$SSH_HOST"
+    fi
     rm -f -- "$OUT/game.log" "$OUT/host.txt"
     RYZEN_RC=0
     RYZEN_HOST="$SSH_HOST" RYZEN_LOCK_WAIT="${RYZEN_LOCK_WAIT:-900}" "$ROOT/scripts/ryzen.sh" bench "$SCEN" "$OUT" 2>&1 | tee "$OUT/$BENCH_HOST.log" \

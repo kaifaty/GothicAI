@@ -3,7 +3,7 @@
 # Reuse this worktree's private incremental engine build; archive every run.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 REMOTE="gothic-ai/body-arena"
 ENGINE="gothic-ai/body-api"
 REFERENCE="gothic-ai/body-baseline/runs/melee-reference-stage1-v4"

@@ -141,30 +141,31 @@ def cmd_bake(args) -> int:
                 cwd=ROOT, stdout=subprocess.DEVNULL)
         return 0
     # Ryzen: a copy of the Blender scripts and the built models; the bake runs in one gq batch job.
-    remote = subprocess.run(['ssh', 'ryzen', 'printf %s "$HOME"'], check=True, capture_output=True, text=True).stdout
+    host = subprocess.check_output([ROOT / 'scripts/gq', 'resolve', 'ryzen'], text=True).strip()
+    remote = subprocess.run(['ssh', host, 'printf %s "$HOME"'], check=True, capture_output=True, text=True).stdout
     task = f'{remote}/{RYZEN_TASK}'
     staging = f'{task}/staging'
-    run(['ssh', 'ryzen', f'mkdir -p {task}/repo/scripts/content/mesh3d {task}/repo/data/content {staging}/rigging-build {staging}/market-set; df -h ~ | tail -1'])
-    run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{BLENDER_DIR}/', f'ryzen:{task}/repo/scripts/content/mesh3d/blender/'])
-    run(['rsync', '-a', f'{TILES}/', f'ryzen:{staging}/rigging-tiles/'])
-    run(['rsync', '-a', f'{MARKET}/crate-tiles/', f'ryzen:{staging}/market-set/crate-tiles/'])
+    run(['ssh', host, f'mkdir -p {task}/repo/scripts/content/mesh3d {task}/repo/data/content {staging}/rigging-build {staging}/market-set; df -h ~ | tail -1'])
+    run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{BLENDER_DIR}/', f'{host}:{task}/repo/scripts/content/mesh3d/blender/'])
+    run(['rsync', '-a', f'{TILES}/', f'{host}:{staging}/rigging-tiles/'])
+    run(['rsync', '-a', f'{MARKET}/crate-tiles/', f'{host}:{staging}/market-set/crate-tiles/'])
     lines = ['set -e', f'cd {task}/repo']
     for item in items:
-        run(['rsync', '-a', '--delete', f'{BUILD / item}/', f'ryzen:{staging}/rigging-build/{item}/'])
+        run(['rsync', '-a', '--delete', f'{BUILD / item}/', f'{host}:{staging}/rigging-build/{item}/'])
         cfg = atlas_config(item, staging)
         cfg_path = f'{staging}/rigging-build/{item}/atlas-config.json'
-        run(['ssh', 'ryzen', f'cat > {cfg_path}'], input=json.dumps(cfg, indent=1).encode())
+        run(['ssh', host, f'cat > {cfg_path}'], input=json.dumps(cfg, indent=1).encode())
         lines.append(f'{RYZEN_BLENDER} -b --factory-startup -t {args.threads} -P scripts/content/mesh3d/blender/bake_atlas.py -- '
                      f'{cfg_path} {staging}/rigging-build/{item}/atlas > {staging}/rigging-build/{item}/bake.log 2>&1 '
                      f'|| {{ tail -30 {staging}/rigging-build/{item}/bake.log; exit 1; }}')
         lines.append(f'grep ATLAS {staging}/rigging-build/{item}/bake.log | cut -c1-300')
     script = '\n'.join(lines) + '\n'
-    run(['ssh', 'ryzen', f'cat > {task}/bake.sh'], input=script.encode())
-    run([ROOT / 'scripts/gq', '--host', 'ryzen', 'run', '--class', 'batch', '--threads', str(args.threads), '--mem', '8G',
+    run(['ssh', host, f'cat > {task}/bake.sh'], input=script.encode())
+    run([ROOT / 'scripts/gq', '--host', host, 'run', '--class', 'batch', '--threads', str(args.threads), '--mem', '8G',
          '--max', '60m', '--wait-max', '3600', '--name', 'rigging atlas bake', '--', 'bash', f'{task}/bake.sh'],
         env={**os.environ, 'GQ_OWNER': 'rigging'})
     for item in items:
-        run(['rsync', '-a', '--delete', f'ryzen:{staging}/rigging-build/{item}/atlas/', f'{BUILD / item}/atlas/'])
+        run(['rsync', '-a', '--delete', f'{host}:{staging}/rigging-build/{item}/atlas/', f'{BUILD / item}/atlas/'])
     return 0
 
 

@@ -105,16 +105,17 @@ def load_snapshot():
 
 
 def launch_remote(args):
-    task = command("ssh", "ryzen", "printf '%s/gothic-ai/nav-sim-research/inference' \"$HOME\"")
+    host = command(str(ROOT / "scripts/gq"), "resolve", "ryzen")
+    task = command("ssh", host, "printf '%s/gothic-ai/nav-sim-research/inference' \"$HOME\"")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     output = f"{task}/{stamp}"
     archive = f"/mnt/shared/gothic-ai/nav-sim-research/inference/{stamp}"
-    command("ssh", "ryzen", f"mkdir -p {shlex.quote(task + '/scripts/navsim')}")
+    command("ssh", host, f"mkdir -p {shlex.quote(task + '/scripts/navsim')}")
     files = ["scripts/navsim/infer_bench.py", "scripts/nav_bc_model.py",
              "scripts/nav_bc_data.py", "scripts/nav_demos.py"]
     # Only the task's code is copied; no other worktree or remote task is touched.
     for name in files:
-        subprocess.run(["scp", str(ROOT / name), f"ryzen:{task}/{name}"], check=True)
+        subprocess.run(["scp", str(ROOT / name), f"{host}:{task}/{name}"], check=True)
     body = f"""set -eu
 df -h ~
 test $(df --output=avail -B1 ~ | tail -1) -ge {20 * GIB}
@@ -130,7 +131,7 @@ exec .venv/bin/python scripts/navsim/infer_bench.py --output {shlex.quote(output
     print(f"gq submitted {job}; reconnect with scripts/gq wait {job}", flush=True)
     subprocess.run([str(ROOT / "scripts/gq"), "wait", job], check=True)
     raw_path = f"{archive}/results.json"
-    raw = subprocess.check_output(["ssh", "ryzen", f"cat {shlex.quote(raw_path)}"])
+    raw = subprocess.check_output(["ssh", host, f"cat {shlex.quote(raw_path)}"])
     write_json(ROOT / REPORT, compact_report(json.loads(raw), raw_path, hashlib.sha256(raw).hexdigest()))
 
 

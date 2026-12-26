@@ -215,7 +215,7 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     if [[ "$VARIANT_MODE" == 1 ]]; then
       OUT="${PERF_OUT:-$OUT}"
     fi
-    RYZEN_HOST="${RYZEN_HOST:-ryzen}"
+    RYZEN_HOST="${RYZEN_HOST:-$("$runner/gq" resolve ryzen)}"
     remote() {
       local command='' value
       for value in "$@"; do printf -v command '%s %q' "$command" "$value"; done

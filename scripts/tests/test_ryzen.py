@@ -2336,6 +2336,12 @@ class ContentTests(unittest.TestCase):
         self.env = {name: value for name, value in os.environ.items()
                     if not name.startswith(('OPENGOTHIC_', 'GOTHIC_', 'TEMPEST_', 'BENCH_', 'RYZEN_'))}
         self.env['TEST_ROOT'] = str(self.root)
+        self.env['HOME'] = str(self.root)
+        cfg = self.root / '.config/gothic-ai/gq.json'
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({"hosts": {
+            "dev-ubuntu": {"machine": "service", "ssh": ["dev-ubuntu", "bench-dev"]},
+            "ryzen": {"machine": "desktop", "ssh": ["ryzen"]}}}))
         self.binaries = self.root / 'bin'
         self.binaries.mkdir()
         self.env['PATH'] = str(self.binaries) + os.pathsep + os.environ['PATH']
@@ -2555,7 +2561,8 @@ host = sys.argv[-2]
 if host not in json.loads(os.environ['TEST_REMOTE_RESULTS']):
     sys.exit(255)
 profile = 'dev-ubuntu' if host == 'bench-dev' else host
-print(json.dumps(dict(profile=profile, jobs=[], disk=100 << 30, gpu=6 << 30)))
+print(json.dumps(dict(profile=profile, jobs=[], disk=100 << 30, gpu=6 << 30,
+                      limits=dict(threads=8, mem=10 << 30, min_disk=1 << 30, gpu_mem=6 << 30, quiet=True))))
 ''')
             ssh.chmod(0o755)
             launcher = scripts / 'ryzen.sh'
@@ -2628,6 +2635,8 @@ if mode not in ('done', 'exit'):
                    GOTHIC_DIR=str(self.root / 'data'), GAME_BIN=str(game), TEST_MODE=mode,
                    TIMEOUT='10', BENCH_PROGRESS='0', BENCH_STALL='0', KEEP='')
         if remote_results is not None:
+            for name in ('GQ_HOME', 'GQ_PROFILE', 'GQ_LEGACY_LOCK', 'DEV_UBUNTU_HOST'):
+                env.pop(name, None)
             env['HOME'] = str(self.root)
             env['TEST_REMOTE_RESULTS'] = json.dumps(remote_results)
         env.update(settings)

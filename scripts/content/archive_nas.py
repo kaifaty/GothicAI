@@ -234,6 +234,12 @@ def archive_file(source, relative, source_info, directory, manifest, cutoff, dry
 
 
 def rsync_sources(source, host):
+    if host == 'dev-ubuntu':
+        result = subprocess.run([Path(__file__).resolve().parents[1] / 'gq', 'resolve', host],
+                                text=True, capture_output=True)
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip())
+        host = result.stdout.strip()
     result = subprocess.run(['rsync', '-a', '--', str(source) + '/',
         host + ':gothic-ai/content-backup/sources/'], capture_output=True, text=True)
     if result.returncode:

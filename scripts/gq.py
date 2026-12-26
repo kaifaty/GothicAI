@@ -35,40 +35,6 @@ else:
 FORMAT_VERSION = 1
 GIB = 1024**3
 CANCEL_GRACE = 5.0
-PROFILES = {
-    "ryzen": {
-        "live_cpus": "0,1,16,17",
-        "cpus": "2-15,18-31",
-        "threads": 28,
-        "mem": 20 * GIB,
-        "display": 3,
-        # --display-column takes a whole column: 0 = slots 0 and 2 (left, top
-        # and bottom), 1 = slot 1 (right). Column i starts at slot i, so
-        # GQ_DISPLAY_SLOT names both the column and its first slot.
-        "display_columns": [[0, 2], [1]],
-        "gpu_mem": 10 * GIB,
-        "quiet": True,
-        "min_disk": 20 * GIB,
-    },
-    "ryzen-win": {
-        # Windows Ryzen: one interactive desktop window; no cgroup/nice limits.
-        "cpus": "",
-        "threads": 28,
-        "mem": 20 * GIB,
-        "display": 1,
-        "gpu_mem": 10 * GIB,
-        "quiet": True,
-        "min_disk": 20 * GIB,
-    },
-    "dev-ubuntu": {
-        "cpus": "0-11",
-        "threads": 8,
-        "mem": 24 * GIB,
-        "display": 0,
-        "quiet": False,
-        "min_disk": 20 * GIB,
-    },
-}
 TERMINAL = {"done", "cancelled", "timeout", "failed"}
 ACTIVE = {"starting", "running"}
 SCRIPT = str(Path(__file__).resolve())
@@ -337,6 +303,84 @@ def cgroup_memory_stats(job_id, group=None, cgroup_root=None):
     return result
 
 
+def config():
+    path = Path.home() / ".config/gothic-ai/gq.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise ValueError(f"No queue configured. Set up {path} (see docs/compute.md).") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected an object in {path}")
+    return data
+
+
+def routes():
+    """SSH targets belong to the controller. Only the runner owns its limits."""
+    hosts = config().get("hosts")
+    if not isinstance(hosts, dict) or not hosts:
+        raise ValueError("No hosts configured in gq.json")
+    seen = set()
+    for role, route in hosts.items():
+        if role not in ("ryzen", "ryzen-win", "dev-ubuntu") or not isinstance(route, dict):
+            raise ValueError(f"Unknown queue route {role!r}")
+        names = route.get("ssh")
+        if not isinstance(names, list) or not names:
+            raise ValueError(f"Missing SSH aliases for {role}")
+        for alias in names:
+            if (not isinstance(alias, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", alias)
+                    or alias in seen or alias == "auto"
+                    or (alias in ("ryzen", "ryzen-win", "dev-ubuntu") and alias != role)):
+                raise ValueError(f"Invalid or duplicate SSH alias for {role}")
+            seen.add(alias)
+        if not isinstance(route.get("machine"), str) or not route["machine"]:
+            raise ValueError(f"Missing machine identity for {role}")
+    return hosts
+
+
+def runner_profile(name):
+    profiles = config().get("profiles")
+    if not isinstance(profiles, dict) or not isinstance(profiles.get(name), dict):
+        raise ValueError(f"Missing runner profile {name!r} in gq.json")
+    p = profiles[name]
+    allowed = {"threads", "mem", "min_disk", "display", "quiet"}
+    if name != "ryzen-win":
+        allowed.add("cpus")
+    if name == "ryzen":
+        allowed.add("display_columns")
+    allowed.add("gpu_reserve" if name == "dev-ubuntu" else "gpu_mem")
+    if p.keys() - allowed:
+        raise ValueError(f"Unknown settings for {name}: {sorted(p.keys() - allowed)}")
+    if name not in ("ryzen", "ryzen-win", "dev-ubuntu"):
+        raise ValueError(f"Unknown queue role {name!r}")
+    for key in ("threads", "display"):
+        if type(p.get(key)) is not int or p[key] < (0 if key == "display" else 1):
+            raise ValueError(f"Invalid {key} in profile {name}")
+    if name == "ryzen-win":
+        if p["display"] != 1:
+            raise ValueError("Windows requires one desktop slot")
+    elif not isinstance(p.get("cpus"), str) or not re.fullmatch(r"\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*", p["cpus"]):
+        raise ValueError(f"Invalid CPU affinity in profile {name}")
+    elif any(int(a) > int(b) for a, b in re.findall(r"(\d+)-(\d+)", p["cpus"])):
+        raise ValueError(f"Invalid CPU range in profile {name}")
+    shared = name == "dev-ubuntu"
+    if shared != (p["display"] == 0) or type(p.get("quiet")) is not bool or (shared and p["quiet"]):
+        raise ValueError(f"Incompatible display or quiet policy for {name}")
+    columns = p.get("display_columns")
+    if columns is not None:
+        if (not isinstance(columns, list) or not columns or
+                any(not isinstance(c, list) or not c or any(type(i) is not int for i in c) for c in columns)
+                or sorted(i for c in columns for i in c) != list(range(p["display"]))):
+            raise ValueError("Display columns must partition the available slots")
+    for key in ("mem", "min_disk", "gpu_reserve" if shared else "gpu_mem"):
+        try:
+            p[key] = memory(str(p.get(key)))
+        except (argparse.ArgumentTypeError, OverflowError):
+            raise ValueError(f"Invalid {key} in profile {name}") from None
+        if not p[key] and key != "gpu_mem":
+            raise ValueError(f"Invalid {key} in profile {name}")
+    return p
+
+
 class Queue:
     def __init__(self, home=None, profile=None, legacy_lock=None, proc_locks=None):
         default_home = "~/gothic-ai/queue"
@@ -369,9 +413,7 @@ class Queue:
             self.profile = key
             self.profile_name = "ryzen"
         else:
-            if key not in PROFILES:
-                raise QueueError(f"неизвестный профиль {key!r}; задайте GQ_PROFILE=ryzen")
-            self.profile = PROFILES[key]
+            self.profile = runner_profile(key)
             self.profile_name = key
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         (self.home / "logs").mkdir(exist_ok=True, mode=0o700)
@@ -906,9 +948,9 @@ class Queue:
                         batch_blocked = True
                     continue
                 if dev_ubuntu and job["gpu_mem"] > 0:
-                    required = job["gpu_mem"] + GIB + sum(j["gpu_mem"] for j in active)
+                    required = job["gpu_mem"] + self.profile["gpu_reserve"] + sum(j["gpu_mem"] for j in active)
                     if gpu_free is not None and required > gpu_free:
-                        job["wait_reason"] = (f"GPU memory: needs {required/GIB:g}G including 1G reserve "
+                        job["wait_reason"] = (f"GPU memory: needs {required/GIB:g}G including {self.profile['gpu_reserve']/GIB:g}G reserve "
                                               f"and active jobs; free {gpu_free/GIB:g}G")
                     if job.get("wait_reason"):
                         if kind == "batch":
@@ -1532,7 +1574,7 @@ def status(queue):
         p = queue.profile
         print(f"Profile dev-ubuntu: CPUs {p['cpus']}; threads {p['threads']} total; "
               f"memory {p['mem']/GIB:g}G; display {p['display']}; quiet disabled; "
-              f"GPU memory from nvidia-smi (1G reserve); minimum disk {p['min_disk']/GIB:g}G")
+              f"GPU memory from nvidia-smi ({p['gpu_reserve']/GIB:g}G reserve); minimum disk {p['min_disk']/GIB:g}G")
     print("ID           ВЛАДЕЛЕЦ         КЛАСС  СОСТОЯНИЕ  РЕСУРСЫ                         СТАРТ    ПОТОЛОК ОЦЕНКА")
     for job in queue.jobs():
         if job["status"] in TERMINAL:

@@ -9,8 +9,9 @@ if [[ "${1:-}" != run ]]; then
   baseline="$(git -C "$root" rev-parse origin/main)"
   [[ -z "$(git -C "$root" status --porcelain -- OpenGothic scripts)" ]] || {
     echo 'Commit OpenGothic/ and scripts/ before submitting revisioned runs' >&2; exit 2; }
-  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-sim-stand-package" "$HOME"')"
-  ssh ryzen "for target in '/mnt/shared/gothic-ai/nav-sim-research/stand/package/$revision' \
+  queue_host="$("$root/scripts/gq" resolve ryzen)"
+  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-sim-stand-package" "$HOME"')"
+  ssh "$queue_host" "for target in '/mnt/shared/gothic-ai/nav-sim-research/stand/package/$revision' \
     '/mnt/shared/gothic-ai/nav-sim-research/stand/determinism/$revision' \
     '/mnt/shared/gothic-ai/nav-sim-research/stand/reference/$revision'; do
     if [ -e \"\$target\" ] || [ -L \"\$target\" ]; then
@@ -21,19 +22,19 @@ if [[ "${1:-}" != run ]]; then
   raw="$task/raw-$revision-$attempt"
   source="$task/source/$revision"
   before="$task/main/$baseline"
-  if ! ssh ryzen "test -d '$source'"; then
+  if ! ssh "$queue_host" "test -d '$source'"; then
     incoming="$source.incoming-$$"
-    ssh ryzen "mkdir -p '$incoming'"
+    ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' \
       --exclude=__pycache__ --exclude=.pytest_cache --exclude=.venv --exclude=.git \
-      OpenGothic scripts "ryzen:$incoming/")
-    ssh ryzen "mv -T '$incoming' '$source' 2>/dev/null || { test -d '$source' && rm -rf '$incoming'; }"
+      OpenGothic scripts "$queue_host:$incoming/")
+    ssh "$queue_host" "mv -T '$incoming' '$source' 2>/dev/null || { test -d '$source' && rm -rf '$incoming'; }"
   fi
-  if ! ssh ryzen "test -d '$before'"; then
+  if ! ssh "$queue_host" "test -d '$before'"; then
     incoming="$before.incoming-$$"
-    ssh ryzen "mkdir -p '$incoming'"
-    git -C "$root" archive "$baseline" OpenGothic scripts | ssh ryzen "tar -xf - -C '$incoming'"
-    ssh ryzen "mv -T '$incoming' '$before' 2>/dev/null || { test -d '$before' && rm -rf '$incoming'; }"
+    ssh "$queue_host" "mkdir -p '$incoming'"
+    git -C "$root" archive "$baseline" OpenGothic scripts | ssh "$queue_host" "tar -xf - -C '$incoming'"
+    ssh "$queue_host" "mv -T '$incoming' '$before' 2>/dev/null || { test -d '$before' && rm -rf '$incoming'; }"
   fi
   GQ_OWNER=nav-sim-stand-package "$root/scripts/gq" submit \
     --class batch --threads 4 --cpu-quota 400% --mem 6G --max 2h \

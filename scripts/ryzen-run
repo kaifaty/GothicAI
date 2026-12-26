@@ -9,7 +9,7 @@ if git cat-file -e "$revision:scripts/ryzen-run" 2>/dev/null; then
   controller="$(mktemp -d)"
   trap 'rm -rf -- "$controller"' EXIT
   git -C "$RYZEN_SOURCE_ROOT" archive "$revision" \
-    scripts/{ryzen-run,ryzen.sh,ryzen-lock.py,ryzen-build.sh,ryzen_win.py,ryzen_game.py,bench.sh,gq} \
+    scripts/{ryzen-run,ryzen.sh,ryzen-lock.py,ryzen-build.sh,ryzen_win.py,ryzen_game.py,bench.sh,gq,gq.py} \
     scripts/{island.sh,island-remote.sh,island_check.py,windows} \
     scripts/{perf.sh,perf_lock.py,perf_report.py,perf_gpu_log.py,base-ensure.sh} |
     tar -xf - -C "$controller"

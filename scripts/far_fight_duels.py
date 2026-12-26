@@ -243,7 +243,8 @@ def run_benches(paths, out, *, smoke=False):
                "base=next(p for p in (h/'.cache/gothic-ai/base'/key, Path('/mnt/shared/gothic-ai/base')/key) "
                "if (p/'base.json').is_file()); print(json.dumps(dict(home=str(h),base=str(base))))")
     prepared = json.loads(subprocess.check_output(
-        ['ssh', '-o', 'ConnectTimeout=10', os.environ.get('RYZEN_HOST', 'ryzen'),
+        ['ssh', '-o', 'ConnectTimeout=10', os.environ.get('RYZEN_HOST') or
+         subprocess.check_output([ROOT / 'scripts/gq', 'resolve', 'ryzen'], text=True).strip(),
          shlex.join(['python3', '-c', inspect])], text=True))
     remote_home = prepared['home']
     out = Path(out).resolve()

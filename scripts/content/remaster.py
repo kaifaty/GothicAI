@@ -272,6 +272,8 @@ def compare_digests(local: dict[str, str], remote_text: str) -> tuple[int, list[
 
 def cmd_backup(args) -> int:
     manifest = load_manifest(args.asset)
+    if not args.host:
+        args.host = subprocess.check_output([ROOT / 'scripts/gq', 'resolve', 'dev-ubuntu'], text=True).strip()
     matched_total, bad_total = 0, []
     for namespace in manifest['namespaces']:
         local_dir = sources_root() / namespace
@@ -745,7 +747,7 @@ def main(argv=None) -> int:
     p = sub.add_parser('select'); p.add_argument('asset'); p.add_argument('--key', required=True)
     p.add_argument('--file', required=True); p.add_argument('--reason', required=True)
     p.set_defaults(func=cmd_select)
-    p = sub.add_parser('backup'); p.add_argument('asset'); p.add_argument('--host', default='dev-ubuntu')
+    p = sub.add_parser('backup'); p.add_argument('asset'); p.add_argument('--host')
     p.set_defaults(func=cmd_backup)
     p = sub.add_parser('pair'); p.add_argument('asset'); p.add_argument('--id', required=True)
     p.add_argument('--stage', required=True, choices=REVIEW_STAGES)

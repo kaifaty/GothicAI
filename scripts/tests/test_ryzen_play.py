@@ -197,7 +197,7 @@ class RyzenPlayTests(unittest.TestCase):
             content.mkdir(parents=True)
             for action in ("install", "update"):
                 with self.subTest(action=action), patch.object(install.Path, "home", return_value=home), \
-                        patch.object(install.subprocess, "check_output", return_value="origin\n"), \
+                        patch.object(install.subprocess, "check_output", side_effect=["ryzen", "origin\n"]), \
                         patch.object(install, "run") as sync, \
                         patch.object(install, "owned_process") as remote:
                     def after_sync(command, payload):
@@ -252,22 +252,22 @@ class RyzenPlayTests(unittest.TestCase):
 
             with patch.object(install.Path, "home", return_value=home), \
                     patch.object(install, "run", side_effect=local_sync):
-                install.sync_content()
+                install.sync_content("test-runner")
                 self.assertEqual({str(path.relative_to(incoming)) for path in incoming.rglob("*") if path.is_file()},
                                  {"materials/materials.json", "materials/albedo.dds", "meshes/meshes.json", "enabled.json"})
                 previous = texture.stat()
                 texture.write_bytes(b"other")
                 os.utime(texture, ns=(previous.st_atime_ns, previous.st_mtime_ns))
-                install.sync_content()
+                install.sync_content("test-runner")
                 self.assertEqual((incoming / "materials/albedo.dds").read_bytes(), b"other")
                 shutil.rmtree(materials)
                 shutil.rmtree(content / "meshes")
                 (content / "enabled.json").unlink()
-                install.sync_content()
+                install.sync_content("test-runner")
                 self.assertEqual(list(incoming.iterdir()), [])
                 (incoming / "stale.log").touch()
                 shutil.rmtree(content)
-                install.sync_content()
+                install.sync_content("test-runner")
                 self.assertEqual(list(incoming.iterdir()), [])
 
     @requires_posix
@@ -862,7 +862,7 @@ with patch.object(Path, "home", return_value=Path(sys.argv[2])):
                 self.assertIn(["systemctl", "--user", "list-timers", timer.name, "--all", "--no-pager"],
                               [call.args[0] for call in systemctl.call_args_list])
             with patch.object(install.Path, "home", return_value=home), \
-                    patch.object(install.subprocess, "check_output", return_value=str(upstream)), \
+                    patch.object(install.subprocess, "check_output", side_effect=["ryzen", str(upstream), "ryzen", "ryzen"]), \
                     patch.object(install, "sync_content") as sync, \
                     patch.object(install, "owned_process", return_value=0) as remote:
                 for action in ("install", "uninstall", "status"):

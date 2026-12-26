@@ -75,27 +75,28 @@ def cmd_bake(args) -> int:
                     cwd=ROOT, stdout=subprocess.DEVNULL)
         return 0
     # Ryzen: a copy of the Blender scripts, the tiles and the built models; the bake runs in one gq batch job
-    remote = subprocess.run(['ssh', 'ryzen', 'printf %s "$HOME"'], check=True, capture_output=True, text=True).stdout
+    host = subprocess.check_output([ROOT / 'scripts/gq', 'resolve', 'ryzen'], text=True).strip()
+    remote = subprocess.run(['ssh', host, 'printf %s "$HOME"'], check=True, capture_output=True, text=True).stdout
     task = f'{remote}/{RYZEN_TASK}'
     staging = f'{task}/staging'
-    rig.run(['ssh', 'ryzen', f'mkdir -p {task}/repo/scripts/content/mesh3d {staging}/life-build; df -h ~ | tail -1'])
-    rig.run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{BLENDER_DIR}/', f'ryzen:{task}/repo/scripts/content/mesh3d/blender/'])
-    rig.run(['rsync', '-a', '--delete', f'{STAGING / "life-tiles"}/', f'ryzen:{staging}/life-tiles/'])
+    rig.run(['ssh', host, f'mkdir -p {task}/repo/scripts/content/mesh3d {staging}/life-build; df -h ~ | tail -1'])
+    rig.run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{BLENDER_DIR}/', f'{host}:{task}/repo/scripts/content/mesh3d/blender/'])
+    rig.run(['rsync', '-a', '--delete', f'{STAGING / "life-tiles"}/', f'{host}:{staging}/life-tiles/'])
     lines = ['set -e', f'cd {task}/repo']
     for item in items:
-        rig.run(['rsync', '-a', '--delete', '--exclude=atlas', f'{BUILD / item}/', f'ryzen:{staging}/life-build/{item}/'])
+        rig.run(['rsync', '-a', '--delete', '--exclude=atlas', f'{BUILD / item}/', f'{host}:{staging}/life-build/{item}/'])
         cfg_path = f'{staging}/life-build/{item}/atlas-config.json'
-        rig.run(['ssh', 'ryzen', f'cat > {cfg_path}'], input=json.dumps(atlas_config(item, staging), indent=1).encode())
+        rig.run(['ssh', host, f'cat > {cfg_path}'], input=json.dumps(atlas_config(item, staging), indent=1).encode())
         lines.append(f'{rig.RYZEN_BLENDER} -b --factory-startup -t {args.threads} -P scripts/content/mesh3d/blender/bake_atlas.py -- '
                      f'{cfg_path} {staging}/life-build/{item}/atlas > {staging}/life-build/{item}/bake.log 2>&1 '
                      f'|| {{ tail -30 {staging}/life-build/{item}/bake.log; exit 1; }}')
         lines.append(f'grep ATLAS {staging}/life-build/{item}/bake.log | cut -c1-300')
-    rig.run(['ssh', 'ryzen', f'cat > {task}/bake.sh'], input=('\n'.join(lines) + '\n').encode())
-    rig.run([ROOT / 'scripts/gq', '--host', 'ryzen', 'run', '--class', 'batch', '--threads', str(args.threads), '--mem', '8G',
+    rig.run(['ssh', host, f'cat > {task}/bake.sh'], input=('\n'.join(lines) + '\n').encode())
+    rig.run([ROOT / 'scripts/gq', '--host', host, 'run', '--class', 'batch', '--threads', str(args.threads), '--mem', '8G',
              '--max', '40m', '--wait-max', '3600', '--name', 'harbour-life atlas bake', '--', 'bash', f'{task}/bake.sh'],
             env={**os.environ, 'GQ_OWNER': 'harbour-life'})
     for item in items:
-        rig.run(['rsync', '-a', '--delete', f'ryzen:{staging}/life-build/{item}/atlas/', f'{BUILD / item}/atlas/'])
+        rig.run(['rsync', '-a', '--delete', f'{host}:{staging}/life-build/{item}/atlas/', f'{BUILD / item}/atlas/'])
     return 0
 
 

@@ -6,6 +6,7 @@ import fcntl
 import json
 import math
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -26,29 +27,32 @@ q = backend['Queue']()
 q.reconcile()
 jobs = [dict((k, j[k]) for k in ('id','owner','name','class','status','threads','mem','gpu_mem'))
         for j in q.jobs() if j['status'] not in backend['TERMINAL']]
-print(json.dumps(dict(profile=q.profile_name, jobs=jobs, disk=q.disk_free(),
+print(json.dumps(dict(profile=q.profile_name, limits=q.profile, jobs=jobs, disk=q.disk_free(),
                       gpu=backend['gpu_memory_free']() if q.profile_name=='dev-ubuntu' else None)))
 """
 
 
-def remote(host, code):
-    # A single encoded argument works through both cmd.exe and POSIX shells,
-    # including when the job has quotes, shell operators or non-ASCII arguments.
-    python = (r'"%LOCALAPPDATA%\Programs\Python\Python312\python.exe"'
-              if host == "ryzen-win" else "python3")
+def remote(role, code, python=None):
+    if role == "ryzen-win":
+        python = python or "python"
+        if not isinstance(python, str) or not re.fullmatch(r"[a-zA-Z0-9_%.: \\-]+", python):
+            raise ValueError("Invalid Windows Python path")
+        python = f'"{python}"'
+    else:
+        python = "python3"
     data = base64.b64encode(code.encode()).decode()
     return f"""{python} -c "import base64;exec(base64.b64decode('{data}'))" """
 
 
-def probe(host):
-    filename = "gq.py" if host == "ryzen-win" else "gq"
-    command = remote(host, PROBE.replace("FILENAME", repr(filename)))
+def probe(role, route, host):
+    filename = "gq.py" if role == "ryzen-win" else "gq"
+    command = remote(role, PROBE.replace("FILENAME", repr(filename)), route.get("python"))
     try:
         result = subprocess.run(["ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=2", "--", host, command],
                                 capture_output=True, timeout=5, check=True)
         state = json.loads(result.stdout)
-        expected = host if host in ("ryzen", "ryzen-win") else "dev-ubuntu"
-        if state["profile"] == expected:
+        if state["profile"] == role and isinstance(state.get("limits"), dict):
+            state["machine"] = route["machine"]
             return state
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         pass
@@ -56,19 +60,28 @@ def probe(host):
 
 
 def hosts():
-    ubuntu = os.environ.get("DEV_UBUNTU_HOST", "dev-ubuntu")
-    if ubuntu in ("ryzen", "ryzen-win") or not ubuntu:
-        raise ValueError("Invalid DEV_UBUNTU_HOST")
-    names = ["ryzen", "ryzen-win", ubuntu]
-    if "DEV_UBUNTU_HOST" not in os.environ:
-        names.append("dev-ubuntu-ts")
-    with ThreadPoolExecutor(max_workers=len(names)) as pool:
-        states = dict(zip(names, pool.map(probe, names)))
-    if states[ubuntu] and "DEV_UBUNTU_HOST" not in os.environ:
-        del states["dev-ubuntu-ts"]
-    if states["ryzen"] and states["ryzen-win"]:
-        raise ValueError("Both Ryzen operating systems responded. Check SSH aliases.")
-    return {key: value for key, value in states.items() if value}
+    routes = gq.routes()
+    if "DEV_UBUNTU_HOST" in os.environ and "dev-ubuntu" in routes:
+        alias = os.environ["DEV_UBUNTU_HOST"]
+        if alias not in routes["dev-ubuntu"]["ssh"]:
+            raise ValueError("DEV_UBUNTU_HOST is not configured in gq.json")
+        routes["dev-ubuntu"]["ssh"] = [alias]
+    states = {}
+    machines = set()
+    with ThreadPoolExecutor(max_workers=len(routes) + 1) as pool:
+        probes = {host: pool.submit(probe, role, route, host)
+                  for role, route in routes.items() for host in route["ssh"]}
+        for route in routes.values():
+            for host in route["ssh"]:
+                state = probes[host].result()
+                if not state:
+                    continue
+                if state["machine"] in machines:
+                    raise ValueError("Multiple queues responded for the same machine. Check SSH aliases.")
+                machines.add(state["machine"])
+                states[host] = state
+                break
+    return states
 
 
 @contextlib.contextmanager
@@ -98,19 +111,25 @@ def priority(job):
     return job["class"] != "quiet", job["order"]
 
 
+def fits(request, limits):
+    return (request["threads"] <= limits["threads"] and request["mem"] <= limits["mem"]
+            and request["gpu_mem"] <= limits.get("gpu_mem", math.inf)
+            and (request["class"] != "quiet" or limits["quiet"]))
+
+
 def choose(request, states, others):
     options = []
     for host, state in states.items():
         profile = state["profile"]
         if profile not in request["profiles"]:
             continue
-        limits = gq.PROFILES[profile]
-        if state["disk"] < limits["min_disk"]:
+        limits = state["limits"]
+        if state["disk"] < limits["min_disk"] or not fits(request, limits):
             continue
         # Both Ryzen aliases refer to one physical machine.
-        machine = "ryzen" if profile == "ryzen-win" else profile
+        machine = state["machine"]
         reserved = [j for j in others if j.get("machine") == machine]
-        pending = [j for j in others if "machine" not in j and profile in j["profiles"]]
+        pending = [j for j in others if "machine" not in j and profile in j["profiles"] and fits(j, limits)]
         if any(priority(j) < priority(request) for j in pending):
             continue
         jobs = state["jobs"]
@@ -128,14 +147,14 @@ def choose(request, states, others):
         if request["gpu_mem"]:
             if profile == "dev-ubuntu":
                 required = max(gpu_required_mib(starting=True) * 1024**2,
-                               gq.GIB + used["gpu_mem"] + request["gpu_mem"])
+                               limits.get("gpu_reserve", gq.GIB) + used["gpu_mem"] + request["gpu_mem"])
                 if (state["gpu"] or 0) < required:
                     continue
             elif used["gpu_mem"] + request["gpu_mem"] > limits["gpu_mem"]:
                 continue
         load = max(used[k] / limits[k] for k in ("threads", "mem"))
-        options.append((load, profile != "dev-ubuntu", host))
-    return min(options)[2] if options else None
+        options.append((load, host))
+    return min(options, key=lambda pair: pair[0])[1] if options else None
 
 
 def dispatch(request, wait, launch):
@@ -160,14 +179,17 @@ def dispatch(request, wait, launch):
     try:
         while True:
             states = hosts()
-            if not any(s["profile"] in request["profiles"] for s in states.values()):
+            compatible = [s for s in states.values() if s["profile"] in request["profiles"]]
+            if not compatible:
                 print("gq: no compatible runner online", file=sys.stderr)
                 return 76
+            if not any(fits(request, s["limits"]) for s in compatible):
+                raise ValueError("Job exceeds available pool capacity")
             with locked(root):
                 host = choose(request, states, tickets(root, Path(stream.name)))
                 if host:
                     profile = states[host]["profile"]
-                    request["machine"] = "ryzen" if profile == "ryzen-win" else profile
+                    request["machine"] = states[host]["machine"]
                     request["host"] = host
                     stream.seek(0)
                     json.dump(request, stream)
@@ -175,7 +197,7 @@ def dispatch(request, wait, launch):
                     stream.flush()
             if host:
                 print(f"gq: {request['name']} -> {host}", file=sys.stderr, flush=True)
-                return launch(host, max(0, deadline - time.monotonic()))
+                return launch(host, profile, max(0, deadline - time.monotonic()))
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return 75
@@ -211,16 +233,14 @@ def run(argv, owner, forward):
         profiles.append("dev-ubuntu")
     if command[0].lower().endswith((".exe", ".cmd", ".bat")) or "\\" in command[0]:
         profiles = ["ryzen-win"]
-    profiles = [p for p in profiles if 0 < args.threads <= gq.PROFILES[p]["threads"]
-                and 0 < args.mem <= gq.PROFILES[p]["mem"] and args.gpu_mem <= gq.PROFILES[p].get("gpu_mem", 0)]
-    if not profiles:
+    if args.threads <= 0 or args.mem <= 0 or args.gpu_mem < 0:
         raise ValueError("Job exceeds pool capacity")
     if args.class_ == "batch" and args.max > 7200:
         raise ValueError("Batch jobs cannot exceed two hours")
     request = {"name": args.name, "profiles": profiles, "class": args.class_,
                "threads": args.threads, "mem": args.mem, "gpu_mem": args.gpu_mem}
 
-    def launch(host, remaining):
+    def launch(host, profile, remaining):
         options = ["run", "--class", args.class_, "--threads", str(args.threads), "--mem", str(args.mem),
                    "--gpu-mem", str(args.gpu_mem), "--max", str(args.max), "--wait-max", str(remaining),
                    "--name", args.name]
@@ -228,7 +248,7 @@ def run(argv, owner, forward):
             # Even an interactive game must wait for a performance run.
             options += ["--display", "--display-exclusive"]
         job = options + ["--"] + command
-        if host != "ryzen-win":
+        if profile != "ryzen-win":
             return forward(host, job)
         code = f"""
 import os, runpy, sys
@@ -239,7 +259,7 @@ if sys.argv[{len(options)+2}] == 'python3':
     sys.argv[{len(options)+2}] = sys.executable
 runpy.run_path(str(Path.home() / 'gothic-ai/bin/gq.py'), run_name='__main__')
 """
-        encoded = remote(host, code)
+        encoded = remote(profile, code, gq.routes()[profile].get("python"))
         if len(encoded) > 8000:
             raise ValueError("Command exceeds Windows SSH command length")
         return forward(host, job, encoded)
@@ -306,18 +326,17 @@ def bench(argv):
         mem = gq.memory(os.environ.get("BENCH_MEM", "6G")) if headless else 5 * gq.GIB
     except argparse.ArgumentTypeError as error:
         raise ValueError("Invalid BENCH_MEM") from error
-    profiles = [p for p in ("ryzen", "dev-ubuntu") if (shared or p == "ryzen")
-                and 0 < mem <= gq.PROFILES[p]["mem"]]
-    if not profiles:
+    profiles = ["ryzen", "dev-ubuntu"] if shared else ["ryzen"]
+    if mem <= 0:
         raise ValueError("Bench exceeds pool capacity")
     request = {"name": scenario.stem, "profiles": profiles, "class": kind,
                "threads": 3 if shared and not headless else 4, "mem": mem,
                "gpu_mem": 0 if headless else (2 if shared else 3) * gq.GIB}
 
-    def launch(host, remaining):
-        env = dict(os.environ, BENCH_HOST="ryzen" if host == "ryzen" else "dev-ubuntu",
+    def launch(host, profile, remaining):
+        env = dict(os.environ, BENCH_HOST=profile,
                    RYZEN_HOST=host, RYZEN_LOCK_WAIT=str(math.ceil(remaining)), RYZEN_BENCH_CLASS=kind)
-        if host != "ryzen":
+        if profile != "ryzen":
             if not head or trusted_head(root) != head:
                 raise ValueError("Checkout changed while queued")
             env["GQ_BENCH_HEAD"] = head

@@ -237,7 +237,8 @@ def launch(args):
         raise ValueError("perf-content requires BENCH_HOST=ryzen; no local fallback")
     for side in ("A", "B"):
         side_env(side)
-    host = os.environ.get("RYZEN_HOST", "ryzen")
+    host = os.environ.get("RYZEN_HOST") or subprocess.check_output(
+        [ROOT / "scripts/gq", "resolve", "ryzen"], text=True).strip()
     def remote(*command, **kwargs):
         return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
                                shlex.join(command)], check=True, **kwargs)

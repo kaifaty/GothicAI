@@ -93,7 +93,6 @@ if [[ "${1:-}" == --remote ]]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-HOST="${RYZEN_HOST:-ryzen}"
 SCENARIO=''; OUT=''; EXPECTED=71
 while (( $# )); do
   case "$1" in
@@ -112,6 +111,7 @@ for name in OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGER
   [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
 done
 printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
+HOST="${RYZEN_HOST:-$("$ROOT/scripts/gq" resolve ryzen)}"
 ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "$GAME_CHECK"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
