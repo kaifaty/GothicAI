@@ -320,10 +320,13 @@ size_t WorldObjects::nextNativeNpc(size_t first, bool persistent, bool idleCaden
   }
 
 void WorldObjects::noteIdleNpcChange(Npc& npc) {
-  if(idleCadenceInvalid)
+  if(idleCadenceInvalid || npcDispatchDirty || !npc.inNpcArr)
     return;
   const auto i = npc.societyDispatchIndex;
-  idleUrgent[i/64].fetch_or(uint64_t(1)<<(i%64),std::memory_order_relaxed);
+  const size_t word = i/64u;
+  if(word>=idleParked.size())
+    return;
+  idleUrgent[word].fetch_or(uint64_t(1)<<(i%64u),std::memory_order_relaxed);
   }
 
 uint32_t WorldObjects::IdleBitBucket::hashWord(uint32_t w) noexcept {
@@ -712,10 +715,11 @@ void WorldObjects::parkIdleNpc(Npc& npc, bool nativeCombat) {
   state.idleParked = true;
   const auto i = npc.societyDispatchIndex;
   const auto word = i/64;
+  const size_t words = idleParked.size();
+  assert(npc.inNpcArr && !npcDispatchDirty && i<npcArr.size() && word<words);
   const auto bit = uint64_t(1)<<(i%64);
   const auto phase = NpcSimTick::phase(npc,idlePeriod);
   const auto age = state.lastIdleTick+3*idlePeriod/2+1;
-  const size_t words = idleParked.size();
   if((idleParked[word]&bit)==0)
     ++idleParkedCount;
   idleParked[word] |= bit;
@@ -920,7 +924,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
       }
     const bool graphFallbackAfter = stepped ? npc.graphMovementFallback() : graphFallback;
     const bool nativeCombatAfter = simplified && (nativeCombat || (stepped && npc.nativeCombatMovement()));
-    if(idlePeriod!=0 && !idleCadenceInvalid && dt<idlePeriod && &npc!=pl && simplified &&
+    if(idlePeriod!=0 && !idleCadenceInvalid && !npcDispatchDirty && npc.inNpcArr && dt<idlePeriod && &npc!=pl && simplified &&
        (!hasSociety || state.walkScheduled || npc.weaponState()==WeaponState::Fist) &&
        !graphFallbackAfter && NpcSimTick::qualifies(npc,cfg.scope))
       parkIdleNpc(npc,nativeCombatAfter);

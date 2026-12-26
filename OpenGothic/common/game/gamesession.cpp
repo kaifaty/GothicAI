@@ -488,7 +488,6 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
     }
   Gothic::inst().setLoadingProgress(25);
 
-  World::SaveNpcIndexScope saveNpcIndex(*wrld);
   wrld->save(fout);
   wrld->saveSocietyProjection(fout);
   Gothic::inst().setLoadingProgress(60);

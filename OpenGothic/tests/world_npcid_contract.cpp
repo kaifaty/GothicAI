@@ -1,6 +1,6 @@
 // Headless contract test, caller audit verification, equivalence test, and
-// small/1k/10k benchmarks for WorldObjects::npcId(const Npc*) and SaveNpcIndex
-// (zero Gothic II assets, zero GPU/window).
+// small/1k/10k benchmarks for O(1) WorldObjects::npcId(const Npc*) / validateNpc
+// and incremental addNpc / takeNpc maintenance (zero Gothic II assets, zero GPU/window).
 
 #include "commandline.h"
 #include "game/gamesession.h"
@@ -14,6 +14,7 @@
 #include "world/statuseffects.h"
 #include "world/world.h"
 #include "world/worldobjects.h"
+#include "worldchunkmanifest.h"
 #include "worldchunks.h"
 
 #include <Tempest/MemReader>
@@ -37,9 +38,9 @@
 namespace fs = std::filesystem;
 
 struct WorldNpcIdContract final {
-  using NpcIdProbe        = WorldObjects::NpcIdProbe;
-  using SaveNpcIndex      = WorldObjects::SaveNpcIndex;
-  using SaveNpcIndexScope = WorldObjects::SaveNpcIndexScope;
+  using NpcIdProbe = WorldObjects::NpcIdProbe;
+  static constexpr size_t   SmallIndexThreshold = WorldObjects::NpcPtrIndex::SmallThreshold;
+  static constexpr uint32_t NpcCellEmpty        = WorldObjects::NpcCellMap::Empty;
 
   static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
   static void setClock(WorldObjects& wo, uint64_t clock) { wo.simTickClock=clock; }
@@ -59,15 +60,15 @@ struct WorldNpcIdContract final {
     wo.npcIdProbe = probe;
     }
 
-  static const SaveNpcIndex* activeSaveNpcIndex(const WorldObjects& wo) noexcept {
-    return wo.activeSaveNpcIndex;
+  static bool npcIdIndexBypass(const WorldObjects& wo) noexcept {
+    return wo.npcIdIndexBypass;
+    }
+  static void setNpcIdIndexBypass(const WorldObjects& wo, bool bypass) noexcept {
+    wo.npcIdIndexBypass = bypass;
     }
 
-  static bool saveNpcIndexBypass(const WorldObjects& wo) noexcept {
-    return wo.saveNpcIndexBypass;
-    }
-  static void setSaveNpcIndexBypass(const WorldObjects& wo, bool bypass) noexcept {
-    wo.saveNpcIndexBypass = bypass;
+  static void invalidateNpcValidSet(const WorldObjects& wo) noexcept {
+    wo.npcValidSet.invalidate();
     }
 
   static std::unique_ptr<Npc> takeNpc(WorldObjects& wo, const Npc* ptr) {
@@ -78,11 +79,50 @@ struct WorldNpcIdContract final {
     wo.updateSimTiers(true);
     }
 
+  static void updateNpcPolicies(WorldObjects& wo, const Npc* pl, const Tempest::Vec3& pos) {
+    wo.updateNpcPolicies(pl, pos);
+    }
+
+  static void refreshNpcCells(WorldObjects& wo) { wo.refreshNpcCells(); }
+  static void refreshSocietyDispatch(WorldObjects& wo) { wo.refreshSocietyDispatch(); }
+  static void refreshSocietyPoseDispatch(WorldObjects& wo) { wo.refreshSocietyPoseDispatch(); }
+  static void invalidateNpcOrder(WorldObjects& wo) { wo.invalidateNpcOrder(); }
+  static void pinAnimationLodTargets(WorldObjects& wo) { wo.pinAnimationLodTargets(); }
+  static void prepareIdleNpcCadence(WorldObjects& wo, uint64_t dt, uint64_t period) {
+    wo.prepareIdleNpcCadence(dt, period);
+    }
+  static void parkIdleNpc(WorldObjects& wo, Npc& n, bool nativeCombat) {
+    wo.parkIdleNpc(n, nativeCombat);
+    }
+  static size_t idleParkedCount(const WorldObjects& wo) noexcept { return wo.idleParkedCount; }
+  static uint64_t idlePeriod(const WorldObjects& wo) noexcept { return wo.idlePeriod; }
+
   static void setNpcSortDirty(WorldObjects& wo, bool dirty) noexcept {
     wo.npcSortDirty = dirty;
     }
 
+  static bool npcCellsDirty(const WorldObjects& wo) noexcept { return wo.npcCellsDirty; }
+  static bool npcDispatchDirty(const WorldObjects& wo) noexcept { return wo.npcDispatchDirty; }
+  static bool poseDispatchDirty(const WorldObjects& wo) noexcept { return wo.poseDispatchDirty; }
+  static bool npcSortDirty(const WorldObjects& wo) noexcept { return wo.npcSortDirty; }
+  static bool idleCadenceInvalid(const WorldObjects& wo) noexcept { return wo.idleCadenceInvalid; }
+  static bool npcTiersRebuild(const WorldObjects& wo) noexcept { return wo.npcTiersRebuild; }
+  static bool npcPoliciesRebuild(const WorldObjects& wo) noexcept { return wo.npcPoliciesRebuild; }
+  static const NpcSpatialTable& npcSpatial(const WorldObjects& wo) noexcept { return wo.npcSpatial; }
+  static const std::vector<uint64_t>& nativeNpcMask(const WorldObjects& wo) noexcept { return wo.nativeNpcMask; }
+  static const std::vector<size_t>& nativePoseIndices(const WorldObjects& wo) noexcept { return wo.nativePoseIndices; }
+  static const WorldObjects::NpcCellMap& npcCells(const WorldObjects& wo) noexcept { return wo.npcCells; }
+  static const std::vector<Npc*>& animLodPinned(const WorldObjects& wo) noexcept { return wo.animLodPinned; }
+  static const std::vector<Npc*>& deadNpcs(const WorldObjects& wo) { return wo.deadNpcs(); }
+
   static bool inNpcArr(const Npc& n) noexcept { return n.inNpcArr; }
+  static uint32_t societyDispatchIndex(const Npc& n) noexcept { return n.societyDispatchIndex; }
+  static uint32_t nativePoseSlot(const Npc& n) noexcept { return n.nativePoseSlot; }
+  static bool inNpcCellMembers(const Npc& n) noexcept { return n.inNpcCellMembers; }
+  static uint32_t npcCellPoolIdx(const Npc& n) noexcept { return n.npcCellPoolIdx; }
+  static uint32_t npcCellActorSlot(const Npc& n) noexcept { return n.npcCellActorSlot; }
+  static int32_t npcCellKeyX(const Npc& n) noexcept { return n.npcCellKeyX; }
+  static int32_t npcCellKeyZ(const Npc& n) noexcept { return n.npcCellKeyZ; }
 
   static void setTarget(Npc& n, Npc* t) { n.setTarget(t); }
   static Npc* currentTarget(const Npc& n) noexcept { return n.currentTarget; }
@@ -164,22 +204,22 @@ struct NpcIdProbeGuard final {
   NpcIdProbeGuard& operator=(const NpcIdProbeGuard&) = delete;
   };
 
-struct SaveNpcIndexBypassGuard final {
+struct NpcIdIndexBypassGuard final {
   const WorldObjects& wobj;
   bool                prev = false;
 
-  SaveNpcIndexBypassGuard(const WorldObjects& wo, bool bypass) noexcept
-    : wobj(wo), prev(WorldNpcIdContract::saveNpcIndexBypass(wo)) {
-    WorldNpcIdContract::setSaveNpcIndexBypass(wobj, bypass);
+  NpcIdIndexBypassGuard(const WorldObjects& wo, bool bypass) noexcept
+    : wobj(wo), prev(WorldNpcIdContract::npcIdIndexBypass(wo)) {
+    WorldNpcIdContract::setNpcIdIndexBypass(wobj, bypass);
     }
-  ~SaveNpcIndexBypassGuard() noexcept {
-    WorldNpcIdContract::setSaveNpcIndexBypass(wobj, prev);
+  ~NpcIdIndexBypassGuard() noexcept {
+    WorldNpcIdContract::setNpcIdIndexBypass(wobj, prev);
     }
-  SaveNpcIndexBypassGuard(const SaveNpcIndexBypassGuard&)            = delete;
-  SaveNpcIndexBypassGuard& operator=(const SaveNpcIndexBypassGuard&) = delete;
+  NpcIdIndexBypassGuard(const NpcIdIndexBypassGuard&)            = delete;
+  NpcIdIndexBypassGuard& operator=(const NpcIdIndexBypassGuard&) = delete;
   };
 
-// Fails ODevice::write() once SaveNpcIndex has been built (or after failAfterBytes)
+// Fails ODevice::write() once npcValidSet index has been built (or after failAfterBytes)
 // so SaveArchive::closeEntry() throws std::runtime_error cleanly in C++ without
 // unwinding exceptions through miniz C frames or leaking compressor state.
 class ThrowingODevice final : public Tempest::ODevice {
@@ -450,7 +490,6 @@ void testBaselineSanity(Gothic& gothic) {
   const Tempest::Vec3 camOrigin{0.f, 200.f, 0.f};
   configureHeadlessCamera(*session, camOrigin);
 
-  CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
   CHECK(world->npcId(nullptr) == uint32_t(-1));
   CHECK(WorldNpcIdContract::takeNpc(wobj, nullptr) == nullptr);
 
@@ -547,11 +586,11 @@ void testBaselineSanity(Gothic& gothic) {
     assertNpcArrParity(*world);
   }
 
-  // Save/load parity with active Npc* references (N <= SmallSaveThreshold uses linear scan).
+  // Save/load parity with active Npc* references (N <= SmallIndexThreshold uses linear scan).
   {
     const auto& arr = WorldNpcIdContract::npcArr(wobj);
     CHECK(arr.size() >= 10);
-    CHECK(arr.size() <= WorldNpcIdContract::SaveNpcIndexScope::SmallSaveThreshold);
+    CHECK(arr.size() <= WorldNpcIdContract::SmallIndexThreshold);
     Npc* srcA = arr[1].get();
     Npc* dstA = arr[arr.size() - 1].get();
     Npc* dstB = arr[arr.size() - 2].get();
@@ -584,7 +623,6 @@ void testBaselineSanity(Gothic& gothic) {
       Serialize          fout(writer);
       Tempest::Pixmap    emptyThumb;
       session->save(fout, "NpcId Sanity Save", emptyThumb);
-      CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
       CHECK(probeGuard.probe.calls >= 5);
       CHECK(probeGuard.probe.visited > 0);
       CHECK(probeGuard.probe.indexBuilds == 0);
@@ -732,9 +770,9 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
   CHECK(world->npcId(remNpc) == uint32_t(-1));
 
   if(expectIndexBuilt)
-    CHECK(arr.size() > WorldNpcIdContract::SaveNpcIndexScope::SmallSaveThreshold);
+    CHECK(arr.size() > WorldNpcIdContract::SmallIndexThreshold);
   else
-    CHECK(arr.size() <= WorldNpcIdContract::SaveNpcIndexScope::SmallSaveThreshold);
+    CHECK(arr.size() <= WorldNpcIdContract::SmallIndexThreshold);
 
   // Mutate handle().id and force updateSimTiers(true) to re-sort npcArr.
   hero->handle().id = -1000000;
@@ -804,7 +842,8 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
   assertNpcArrParity(*world);
   const uint32_t savedCount = world->npcCount();
 
-  // Save #1: normal SaveNpcIndex path.
+  // Save #1: normal indexed path (invalidate first to exercise lazy build during save).
+  WorldNpcIdContract::invalidateNpcValidSet(wobj);
   std::vector<uint8_t>  indexedBytes;
   std::vector<uint32_t> indexedIds;
   {
@@ -814,7 +853,6 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
     Serialize          fout(writer);
     Tempest::Pixmap    emptyThumb;
     session->save(fout, "NpcId Late-Slot Indexed Save", emptyThumb);
-    CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
     CHECK(!indexedIds.empty());
     if(expectIndexBuilt) {
       CHECK(probeGuard.probe.indexBuilds == 1);
@@ -827,18 +865,17 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
       }
   }
 
-  // Save #2: identical state with saveNpcIndexBypass = true (linear scan).
+  // Save #2: identical state with npcIdIndexBypass = true (linear scan).
   std::vector<uint8_t>  linearBytes;
   std::vector<uint32_t> linearIds;
   {
-    SaveNpcIndexBypassGuard bypassGuard(wobj, true);
+    NpcIdIndexBypassGuard   bypassGuard(wobj, true);
     NpcIdProbeGuard         probeGuard(wobj);
     probeGuard.probe.recordedIds = &linearIds;
     Tempest::MemWriter      writer(linearBytes);
     Serialize               fout(writer);
     Tempest::Pixmap         emptyThumb;
     session->save(fout, "NpcId Late-Slot Linear Save", emptyThumb);
-    CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
     CHECK(probeGuard.probe.indexBuilds == 0);
     CHECK(probeGuard.probe.indexBytes == 0);
   }
@@ -852,7 +889,7 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
   session.reset();
   otherSession.reset();
 
-  // Reload from SaveNpcIndex-produced bytes and verify exact identity & sentinels.
+  // Reload from indexed save bytes and verify exact identity & sentinels.
   Tempest::MemReader reader(indexedBytes);
   Serialize          fin(reader);
   auto               reloaded = std::make_unique<GameSession>(fin, gothic.createStandaloneRules());
@@ -862,7 +899,6 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
     return;
 
   auto& rwobj = WorldNpcIdContract::wobj(*rw);
-  CHECK(WorldNpcIdContract::activeSaveNpcIndex(rwobj) == nullptr);
   CHECK(rw->npcCount() == savedCount);
   assertNpcArrParity(*rw);
 
@@ -951,7 +987,7 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
     return;
 
   auto& wobj = WorldNpcIdContract::wobj(*world);
-  CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
+  CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
 
   // 1. Peaceful save (N = 256, 0 non-null Npc* refs): 0 builds, 0 bytes, 0 visited.
   std::vector<uint8_t> peacefulBytes;
@@ -967,7 +1003,7 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
     CHECK(probeGuard.probe.indexBuildNs == 0);
     CHECK(probeGuard.probe.indexBytes == 0);
     CHECK(probeGuard.probe.indexCapacity == 0);
-    CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
+    CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
   }
 
   // 2. Tick overhead: 0 npcId calls, 0 index builds, 0 index bytes.
@@ -979,7 +1015,6 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
     CHECK(probeGuard.probe.visited == 0);
     CHECK(probeGuard.probe.indexBuilds == 0);
     CHECK(probeGuard.probe.indexBytes == 0);
-    CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
   }
 
   // 3. Load overhead: 0 npcId calls, 0 index builds, 0 index bytes.
@@ -1001,12 +1036,11 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
       CHECK(probeGuard.probe.visited == 0);
       CHECK(probeGuard.probe.indexBuilds == 0);
       CHECK(probeGuard.probe.indexBytes == 0);
-      CHECK(WorldNpcIdContract::activeSaveNpcIndex(pwo) == nullptr);
       CHECK(pw->npcCount() == world->npcCount());
       }
   }
 
-  // 4. Exception safety during active save: SaveNpcIndexScope unwinds cleanly.
+  // 4. Exception safety during active save: persistent index stays clean and valid.
   {
     const auto& arr = WorldNpcIdContract::npcArr(wobj);
     CHECK(arr.size() >= 10);
@@ -1031,10 +1065,10 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
     CHECK(caught);
     CHECK(dev.didTrigger());
     CHECK(probeGuard.probe.indexBuilds == 1);
-    CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
   }
 
-  // 5. Consecutive saves after takeNpc + addNpc + updateSimTiers(true) sort (no stale index).
+  // 5. Consecutive saves reuse clean index (0 rebuilds), then invalidate cleanly after sort.
   {
     std::vector<uint8_t> firstSaveBytes;
     {
@@ -1043,8 +1077,9 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
       Serialize          fout(writer);
       Tempest::Pixmap    emptyThumb;
       session->save(fout, "NpcId Consecutive Save 1", emptyThumb);
-      CHECK(probeGuard.probe.indexBuilds == 1);
-      CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
+      CHECK(probeGuard.probe.indexBuilds == 0);
+      CHECK(probeGuard.probe.visited <= probeGuard.probe.calls * 4);
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
     }
 
     const auto& arr = WorldNpcIdContract::npcArr(wobj);
@@ -1067,7 +1102,9 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
     addedNpc->handle().id = 999999; // Place newly added NPC into the final slot after sort.
     WorldNpcIdContract::setNpcSortDirty(wobj, true);
     WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
     assertNpcArrParity(*world);
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
     CHECK(arr.back().get() == addedNpc);
 
     Npc* srcA = arr[1].get();
@@ -1088,8 +1125,8 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
       Serialize          fout(writer);
       Tempest::Pixmap    emptyThumb;
       session->save(fout, "NpcId Consecutive Save 2", emptyThumb);
-      CHECK(probeGuard.probe.indexBuilds == 1);
-      CHECK(WorldNpcIdContract::activeSaveNpcIndex(wobj) == nullptr);
+      CHECK(probeGuard.probe.indexBuilds == 0);
+      CHECK(probeGuard.probe.visited <= probeGuard.probe.calls * 4);
     }
     session.reset();
 
@@ -1311,7 +1348,7 @@ void runSaveLoadBench(Gothic& gothic, size_t targetN, bool includePartial) {
       }
       }
 
-    // Unprobed clean pass: indexed (saveNpcIndexBypass = false).
+    // Unprobed clean pass: indexed (npcIdIndexBypass = false).
     WorldNpcIdContract::setNpcIdProbe(wobj, nullptr);
     std::vector<double> saveCleanMs;
     saveCleanMs.reserve(numRounds);
@@ -1325,11 +1362,11 @@ void runSaveLoadBench(Gothic& gothic, size_t targetN, bool includePartial) {
       saveCleanMs.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
       }
 
-    // Unprobed clean pass: linear-bypassed (saveNpcIndexBypass = true).
+    // Unprobed clean pass: linear-bypassed (npcIdIndexBypass = true).
     std::vector<double> saveLinearCleanMs;
     saveLinearCleanMs.reserve(numRounds);
     {
-      SaveNpcIndexBypassGuard bypassGuard(wobj, true);
+      NpcIdIndexBypassGuard bypassGuard(wobj, true);
       for(size_t r = 0; r < numRounds; ++r) {
         saveBytes.clear();
         Tempest::MemWriter writer(saveBytes);
@@ -1610,7 +1647,7 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
     if(invNpc != nullptr)
       CHECK(wobj.validateNpc(invNpc) == nullptr);
 
-    // Invalidated on takeNpc & destroyed/dangling pointer must return nullptr without dereference.
+    // Middle takeNpc (> 64 tail) invalidates & freed/dangling pointer returns nullptr without dereference.
     Npc* victimPtr = arr[arr.size() / 2].get();
     {
       auto taken = WorldNpcIdContract::takeNpc(wobj, victimPtr);
@@ -1619,20 +1656,23 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
       taken.reset();
       }
     CHECK(wobj.validateNpc(victimPtr) == nullptr);
+    CHECK(world->npcId(victimPtr) == uint32_t(-1));
     CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
 
-    // Invalidated on addNpc and finds newly added NPC immediately.
+    // Incremental addNpc updates npcValidSet in O(1) without dirtying and finds new NPC immediately.
     Npc* added = world->addNpc(hero->instanceSymbol(), Tempest::Vec3{10.f, 0.f, 10.f});
     CHECK(added != nullptr);
     if(added != nullptr) {
-      CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
       CHECK(wobj.validateNpc(added) == added);
+      CHECK(world->npcId(added) == uint32_t(arr.size() - 1));
       CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
 
-      // Removed NPC (in npcRemoved) must return nullptr.
+      // Back removeNpc erases from npcValidSet in O(1) without dirtying and returns nullptr/-1.
       world->removeNpc(*added);
-      CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
       CHECK(wobj.validateNpc(added) == nullptr);
+      CHECK(world->npcId(added) == uint32_t(-1));
       }
 
     // Invalidated on updateSimTiers(true) real sort (perturb order first so std::is_sorted is false).
@@ -1703,6 +1743,486 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
   std::fflush(stdout);
   }
 
+void assertCellsAndDispatchParity(World& world, bool expectDispatchClean) {
+  auto&       wobj  = WorldNpcIdContract::wobj(world);
+  const auto& arr   = WorldNpcIdContract::npcArr(wobj);
+  const auto& cells = WorldNpcIdContract::npcCells(wobj);
+
+  // 1. npcId & validateNpc exact parity for every element.
+  for(size_t i = 0; i < arr.size(); ++i) {
+    Npc* p = arr[i].get();
+    CHECK(p != nullptr);
+    if(p == nullptr)
+      continue;
+    CHECK(WorldNpcIdContract::inNpcArr(*p));
+    CHECK(world.npcId(p) == uint32_t(i));
+    CHECK(wobj.validateNpc(p) == p);
+    }
+
+  // 2. NpcCellMap exact bijection with npcArr (when !npcCellsDirty).
+  CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+  CHECK(cells.size() == cells.active().size());
+  size_t totalCellActors = 0;
+  for(size_t a = 0; a < cells.active().size(); ++a) {
+    const uint32_t poolIdx = cells.active()[a];
+    const auto&    cell    = cells.at(poolIdx);
+    CHECK(cell.activeIdx == uint32_t(a));
+    CHECK(cells.findIndex(cell.cx, cell.cz) == poolIdx);
+    CHECK(!cell.actors.empty());
+    totalCellActors += cell.actors.size();
+    for(size_t s = 0; s < cell.actors.size(); ++s) {
+      const Npc* n = cell.actors[s];
+      CHECK(n != nullptr);
+      if(n == nullptr)
+        continue;
+      CHECK(WorldNpcIdContract::inNpcArr(*n));
+      CHECK(WorldNpcIdContract::inNpcCellMembers(*n));
+      CHECK(WorldNpcIdContract::npcCellKeyX(*n) == cell.cx);
+      CHECK(WorldNpcIdContract::npcCellKeyZ(*n) == cell.cz);
+      CHECK(WorldNpcIdContract::npcCellPoolIdx(*n) == poolIdx);
+      CHECK(WorldNpcIdContract::npcCellActorSlot(*n) == uint32_t(s));
+      }
+    }
+  CHECK(totalCellActors == arr.size());
+
+  // 3. deadNpcs exact parity with full npcArr scan.
+  std::vector<Npc*> expectedDead;
+  for(const auto& up : arr)
+    if(up->isDead())
+      expectedDead.push_back(up.get());
+  CHECK(WorldNpcIdContract::deadNpcs(wobj) == expectedDead);
+
+  // 4. Dispatch structures (npcSpatial, nativeNpcMask, nativePoseIndices, societyDispatchIndex).
+  if(expectDispatchClean) {
+    CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+    const auto& sp   = WorldNpcIdContract::npcSpatial(wobj);
+    const auto& mask = WorldNpcIdContract::nativeNpcMask(wobj);
+    CHECK(sp.size() == arr.size());
+    CHECK(mask.size() == (arr.size() + 63u) / 64u);
+    for(size_t i = 0; i < arr.size(); ++i) {
+      const Npc& n = *arr[i];
+      CHECK(WorldNpcIdContract::societyDispatchIndex(n) == uint32_t(i));
+      const auto p = n.position();
+      CHECK(sp.pos[i].x == p.x && sp.pos[i].y == p.y && sp.pos[i].z == p.z);
+      CHECK(sp.instanceSymbol[i] == uint32_t(n.instanceSymbol()));
+      }
+    if(!WorldNpcIdContract::poseDispatchDirty(wobj)) {
+      const auto& poses = WorldNpcIdContract::nativePoseIndices(wobj);
+      for(size_t k = 0; k < poses.size(); ++k) {
+        const size_t idx = poses[k];
+        CHECK(idx < arr.size());
+        if(idx < arr.size())
+          CHECK(WorldNpcIdContract::nativePoseSlot(*arr[idx]) == uint32_t(k));
+        }
+      }
+    }
+  }
+
+void testRuntimeNpcIdO1OutsideSave(Gothic& gothic) {
+  Tempest::Vec3 camOrigin;
+  Tempest::Vec3 farPos;
+  auto          session = createPopulatedSession(gothic, 200, camOrigin, farPos);
+  auto*         world   = session->world();
+  auto*         hero    = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  auto&       wobj = WorldNpcIdContract::wobj(*world);
+  const auto& arr  = WorldNpcIdContract::npcArr(wobj);
+  CHECK(arr.size() == 200);
+
+  Npc* invNpc = world->addNpc(hero->instanceSymbol(), "NONEXISTENT_WP_RUNTIME_NPCID");
+  CHECK(invNpc != nullptr);
+  auto otherSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  Npc* foreignNpc   = otherSession->player();
+  CHECK(foreignNpc != nullptr);
+
+  // Create a removed NPC and a destroyed/dangling pointer (never dereferenced!).
+  Npc* remNpc = world->addNpc(hero->instanceSymbol(), farPos + Tempest::Vec3{10.f, 0.f, 10.f});
+  CHECK(remNpc != nullptr);
+  if(remNpc != nullptr)
+    world->removeNpc(*remNpc);
+
+  Npc* danglingPtr = nullptr;
+  {
+    Npc* temp = world->addNpc(hero->instanceSymbol(), farPos + Tempest::Vec3{20.f, 0.f, 20.f});
+    CHECK(temp != nullptr);
+    danglingPtr = temp;
+    auto taken = WorldNpcIdContract::takeNpc(wobj, temp);
+    CHECK(taken != nullptr);
+    taken.reset();
+  }
+  Npc* bogusPtr = reinterpret_cast<Npc*>(uintptr_t(0xDEADBEE0u));
+
+  // Force dirty state, then probe O(1) runtime npcId OUTSIDE any save!
+  WorldNpcIdContract::invalidateNpcValidSet(wobj);
+  CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
+  {
+    NpcIdProbeGuard probeGuard(wobj);
+    CHECK(world->npcId(nullptr) == uint32_t(-1));
+    CHECK(probeGuard.probe.indexBuilds == 0);
+    CHECK(probeGuard.probe.visited == 0);
+
+    for(size_t i = 0; i < arr.size(); ++i)
+      CHECK(world->npcId(arr[i].get()) == uint32_t(i));
+    CHECK(world->npcId(invNpc) == uint32_t(-1));
+    CHECK(world->npcId(remNpc) == uint32_t(-1));
+    CHECK(world->npcId(foreignNpc) == uint32_t(-1));
+    CHECK(world->npcId(danglingPtr) == uint32_t(-1));
+    CHECK(world->npcId(bogusPtr) == uint32_t(-1));
+
+    // Built lazily exactly once, and every lookup was O(1) (NOT O(N) linear scan).
+    CHECK(probeGuard.probe.indexBuilds == 1);
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+    CHECK(probeGuard.probe.calls == arr.size() + 6u);
+    CHECK(probeGuard.probe.visited <= probeGuard.probe.calls * 4u);
+  }
+
+  // Exercise exact 64 <-> 65 threshold transitions for npcId().
+  {
+    auto  smallSess = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* sw        = smallSess->world();
+    auto* sh        = smallSess->player();
+    CHECK(sw != nullptr && sh != nullptr);
+    if(sw != nullptr && sh != nullptr) {
+      auto&       swo  = WorldNpcIdContract::wobj(*sw);
+      const auto& sarr = WorldNpcIdContract::npcArr(swo);
+      while(sarr.size() < WorldNpcIdContract::SmallIndexThreshold)
+        CHECK(sw->addNpc(sh->instanceSymbol(), sh->position() + Tempest::Vec3{100.f, 0.f, 0.f}) != nullptr);
+      CHECK(sarr.size() == 64);
+      CHECK(sw->npcId(sarr.back().get()) == 63u);
+      CHECK(WorldNpcIdContract::npcValidSetSlots(swo) == 0);
+
+      // Cross 64 -> 65: marks dirty, next npcId builds table.
+      Npc* n65 = sw->addNpc(sh->instanceSymbol(), sh->position() + Tempest::Vec3{110.f, 0.f, 0.f});
+      CHECK(n65 != nullptr && sarr.size() == 65);
+      CHECK(WorldNpcIdContract::npcValidSetDirty(swo));
+      CHECK(sw->npcId(n65) == 64u);
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(swo));
+      CHECK(WorldNpcIdContract::npcValidSetSlots(swo) > 65u);
+
+      // Shrink 65 -> 64: clears table, stays clean, linear scan accurate.
+      auto t65 = WorldNpcIdContract::takeNpc(swo, n65);
+      CHECK(t65 != nullptr);
+      t65.reset();
+      CHECK(sarr.size() == 64);
+      CHECK(WorldNpcIdContract::npcValidSetSlots(swo) == 0);
+      CHECK(sw->npcId(n65) == uint32_t(-1));
+      CHECK(sw->npcId(sarr.back().get()) == 63u);
+      }
+  }
+  }
+
+void testIncrementalAddNpcContract(Gothic& gothic) {
+  Tempest::Vec3 camOrigin;
+  Tempest::Vec3 farPos;
+  auto          session = createPopulatedSession(gothic, 120, camOrigin, farPos);
+  auto*         world   = session->world();
+  auto*         hero    = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  auto&       wobj = WorldNpcIdContract::wobj(*world);
+  const auto& arr  = WorldNpcIdContract::npcArr(wobj);
+
+  // Establish a completely clean steady state with sorted handle().id.
+  hero->handle().id = -1000000;
+  for(size_t i = 0; i < arr.size(); ++i)
+    if(!arr[i]->isPlayer())
+      arr[i]->handle().id = 0;
+  WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+  WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
+  WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+  CHECK(world->npcId(arr.back().get()) == uint32_t(arr.size() - 1));
+
+  CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+  CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+  CHECK(!WorldNpcIdContract::poseDispatchDirty(wobj));
+  CHECK(!WorldNpcIdContract::npcSortDirty(wobj));
+  CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+
+  // Spawn 12 NPCs across multiple cells (crossing the 128-NPC bitmask word boundary!).
+  // Because default handle().id == 0 >= back()->handle().id (0), every spawn takes the O(1) incremental path.
+  std::vector<Npc*> spawned;
+  {
+    NpcIdProbeGuard probeGuard(wobj);
+    for(size_t k = 0; k < 12; ++k) {
+      const Tempest::Vec3 pos = (k == 0)
+                                    ? (hero->position() + Tempest::Vec3{180.f, 0.f, 120.f})
+                                    : (farPos + Tempest::Vec3{float(k) * 700.f, 0.f, float(k) * 500.f});
+      Npc* n = world->addNpc(hero->instanceSymbol(), pos);
+      CHECK(n != nullptr);
+      if(n == nullptr)
+        return;
+      spawned.push_back(n);
+
+      CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+      CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+      CHECK(!WorldNpcIdContract::poseDispatchDirty(wobj));
+      CHECK(!WorldNpcIdContract::npcSortDirty(wobj));
+      CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+      CHECK(!WorldNpcIdContract::npcTiersRebuild(wobj));
+      CHECK(!WorldNpcIdContract::npcPoliciesRebuild(wobj));
+      CHECK(world->npcId(n) == uint32_t(arr.size() - 1));
+      CHECK(wobj.validateNpc(n) == n);
+      }
+    CHECK(probeGuard.probe.indexBuilds == 0);
+  }
+  CHECK(arr.size() == 132);
+  assertCellsAndDispatchParity(*world, true);
+
+  // Verify detectNpc and findNpcByInstance immediately see the newly added NPCs without rebuild.
+  {
+    bool foundNear = false;
+    const auto p0  = spawned[0]->position();
+    wobj.detectNpc(p0.x, p0.y, p0.z, 50.f, [&](Npc& hit) {
+      if(&hit == spawned[0])
+        foundNear = true;
+      });
+    CHECK(foundNear);
+    CHECK(wobj.findNpcByInstance(hero->instanceSymbol(), arr.size() - 1) == arr.back().get());
+  }
+
+  // Next updateSimTiers + updateNpcPolicies keep exact parity with a full rebuild.
+  WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+  WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+  CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+  CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+  const size_t fullBefore = wobj.simTierStats().full;
+  const auto   nearBefore = wobj.npcNearList();
+  CHECK(std::find(nearBefore.begin(), nearBefore.end(), spawned[0]) != nearBefore.end());
+
+  WorldNpcIdContract::invalidateNpcOrder(wobj);
+  WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+  WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+  CHECK(wobj.simTierStats().full == fullBefore);
+  CHECK(wobj.npcNearList() == nearBefore);
+  assertCellsAndDispatchParity(*world, false);
+
+  // Out-of-order handle().id (< back()->handle().id) sets npcSortDirty and sorts cleanly on next updateSimTiers.
+  arr.back()->handle().id = 500;
+  WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
+  WorldNpcIdContract::setNpcSortDirty(wobj, false);
+  Npc* outOfOrder = world->addNpc(hero->instanceSymbol(), farPos + Tempest::Vec3{900.f, 0.f, 900.f});
+  CHECK(outOfOrder != nullptr);
+  if(outOfOrder != nullptr) {
+    CHECK(outOfOrder->handle().id < 500);
+    CHECK(WorldNpcIdContract::npcSortDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    CHECK(world->npcId(outOfOrder) == uint32_t(arr.size() - 1));
+    WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    CHECK(!WorldNpcIdContract::npcSortDirty(wobj));
+    for(size_t i = 1; i < arr.size(); ++i)
+      CHECK(arr[i - 1]->handle().id <= arr[i]->handle().id);
+    assertNpcArrParity(*world);
+    }
+  }
+
+void testIncrementalTakeNpcAndChurnContract(Gothic& gothic) {
+  Tempest::Vec3 camOrigin;
+  Tempest::Vec3 farPos;
+  auto          session = createPopulatedSession(gothic, 140, camOrigin, farPos);
+  auto*         world   = session->world();
+  auto*         hero    = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  auto&       wobj = WorldNpcIdContract::wobj(*world);
+  const auto& arr  = WorldNpcIdContract::npcArr(wobj);
+
+  hero->handle().id = -1000000;
+  for(size_t i = 0; i < arr.size(); ++i)
+    if(!arr[i]->isPlayer())
+      arr[i]->handle().id = 0;
+
+  // Move last 3 NPCs into distinct test roles: near+dead, lone cell, idle-parked.
+  Npc* backA = arr[arr.size() - 1].get();
+  Npc* backB = arr[arr.size() - 2].get();
+  Npc* backC = arr[arr.size() - 3].get();
+  backA->setPosition(farPos + Tempest::Vec3{13000.f, 0.f, 13000.f});
+  backA->updateTransform();
+  backB->setPosition(hero->position() + Tempest::Vec3{200.f, 0.f, 50.f});
+  backB->updateTransform();
+  backB->changeAttribute(ATR_HITPOINTS, -backB->attribute(ATR_HITPOINTS), false);
+  CHECK(backB->isDead());
+  backC->setPosition(hero->position() + Tempest::Vec3{220.f, 0.f, 80.f});
+  backC->updateTransform();
+  backC->setTarget(arr[1].get());
+
+  WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+  WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
+  WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+  WorldNpcIdContract::pinAnimationLodTargets(wobj);
+  WorldNpcIdContract::setClock(wobj, 1000);
+  WorldNpcIdContract::prepareIdleNpcCadence(wobj, 16, 33);
+  WorldNpcIdContract::parkIdleNpc(wobj, *backA, false);
+  CHECK(WorldNpcIdContract::idleParkedCount(wobj) == 1);
+  CHECK(world->npcId(backA) == uint32_t(arr.size() - 1));
+  assertCellsAndDispatchParity(*world, true);
+
+  // Case A: Back erase (last element) — idle-parked in a lone cell. Zero dirty flags!
+  {
+    const auto loneChunk = ChunkId::fromPosition(backA->position().x, backA->position().z);
+    CHECK(WorldNpcIdContract::npcCells(wobj).find(loneChunk.x, loneChunk.z) != nullptr);
+    auto taken = WorldNpcIdContract::takeNpc(wobj, backA);
+    CHECK(taken != nullptr);
+    CHECK(!taken->simTick().idleParked);
+    CHECK(WorldNpcIdContract::idleParkedCount(wobj) == 0);
+    CHECK(!WorldNpcIdContract::idleCadenceInvalid(wobj));
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+    CHECK(!WorldNpcIdContract::poseDispatchDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcSortDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+    CHECK(WorldNpcIdContract::npcCells(wobj).find(loneChunk.x, loneChunk.z) == nullptr);
+    taken.reset();
+    CHECK(world->npcId(backA) == uint32_t(-1));
+    CHECK(wobj.validateNpc(backA) == nullptr);
+    assertCellsAndDispatchParity(*world, true);
+  }
+
+  // Case A2: Back erase of near + dead NPC (now arr.back()).
+  {
+    CHECK(arr.back().get() == backB);
+    auto taken = WorldNpcIdContract::takeNpc(wobj, backB);
+    CHECK(taken != nullptr);
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+    CHECK(!WorldNpcIdContract::poseDispatchDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+    CHECK(std::find(wobj.npcNearList().begin(), wobj.npcNearList().end(), backB) == wobj.npcNearList().end());
+    taken.reset();
+    CHECK(world->npcId(backB) == uint32_t(-1));
+    assertCellsAndDispatchParity(*world, true);
+  }
+
+  // Case A3: Back erase of pinned combat NPC (now arr.back()).
+  {
+    CHECK(arr.back().get() == backC);
+    auto taken = WorldNpcIdContract::takeNpc(wobj, backC);
+    CHECK(taken != nullptr);
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcDispatchDirty(wobj));
+    CHECK(std::find(WorldNpcIdContract::animLodPinned(wobj).begin(),
+                    WorldNpcIdContract::animLodPinned(wobj).end(), backC) ==
+          WorldNpcIdContract::animLodPinned(wobj).end());
+    taken.reset();
+    assertCellsAndDispatchParity(*world, true);
+  }
+
+  // Case B: Near-tail erase (tail <= 64) — npcCellsDirty stays false AND npcValidSet updates slots in O(tail)!
+  {
+    const size_t removeIdx = arr.size() - 10;
+    Npc*         victim    = arr[removeIdx].get();
+    Npc*         nextAfter = arr[removeIdx + 1].get();
+    auto         taken     = WorldNpcIdContract::takeNpc(wobj, victim);
+    CHECK(taken != nullptr);
+    taken.reset();
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcTiersRebuild(wobj));
+    CHECK(!WorldNpcIdContract::npcPoliciesRebuild(wobj));
+    CHECK(!WorldNpcIdContract::npcSortDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
+    {
+      NpcIdProbeGuard probeGuard(wobj);
+      CHECK(world->npcId(victim) == uint32_t(-1));
+      CHECK(world->npcId(nextAfter) == uint32_t(removeIdx));
+      CHECK(probeGuard.probe.indexBuilds == 0);
+    }
+    assertCellsAndDispatchParity(*world, false);
+    WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
+    assertCellsAndDispatchParity(*world, true);
+  }
+
+  // Case C: Middle & head (idx = 1) erase (tail > 64) — npcCellsDirty STILL stays false!
+  for(const size_t pick : {arr.size() / 2, size_t(1)}) {
+    Npc* victim    = arr[pick].get();
+    Npc* nextAfter = arr[pick + 1].get();
+    auto taken     = WorldNpcIdContract::takeNpc(wobj, victim);
+    CHECK(taken != nullptr);
+    taken.reset();
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    CHECK(!WorldNpcIdContract::npcTiersRebuild(wobj));
+    CHECK(!WorldNpcIdContract::npcPoliciesRebuild(wobj));
+    CHECK(!WorldNpcIdContract::npcSortDirty(wobj));
+    CHECK(world->npcId(victim) == uint32_t(-1));
+    CHECK(world->npcId(nextAfter) == uint32_t(pick));
+    assertCellsAndDispatchParity(*world, false);
+    WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
+    WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+    assertCellsAndDispatchParity(*world, true);
+    }
+
+  // Case D: Repeated ResidentDistrict-style materialize/dematerialize churn across ticks.
+  for(int round = 0; round < 16; ++round) {
+    std::vector<Npc*> batch;
+    for(int j = 0; j < 4; ++j) {
+      const Tempest::Vec3 pos = (j == 0)
+                                    ? (hero->position() + Tempest::Vec3{150.f + float(round) * 10.f, 0.f, 90.f})
+                                    : (farPos + Tempest::Vec3{float(round * 4 + j) * 400.f, 0.f, float(j) * 700.f});
+      Npc* n = world->addNpc(hero->instanceSymbol(), pos);
+      CHECK(n != nullptr);
+      if(n != nullptr)
+        batch.push_back(n);
+      CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+      }
+    if(batch.size() == 4) {
+      batch[1]->changeAttribute(ATR_HITPOINTS, -batch[1]->attribute(ATR_HITPOINTS), false);
+      batch[2]->setPosition(batch[2]->position() + Tempest::Vec3{6600.f, 0.f, 0.f});
+      batch[2]->updateTransform();
+      }
+    WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+
+    // Dematerialize in alternating orders: back-to-front on even rounds, front-to-back on odd rounds.
+    if((round & 1) == 0) {
+      for(auto it = batch.rbegin(); it != batch.rend(); ++it) {
+        world->removeNpc(**it);
+        CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+        }
+      } else {
+      for(Npc* n : batch) {
+        world->removeNpc(*n);
+        CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+        }
+      }
+    WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
+    WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    assertCellsAndDispatchParity(*world, true);
+    }
+
+  // Final full-rebuild parity check for simTiers.full and npcNear.
+  const size_t fullIncremental = wobj.simTierStats().full;
+  const auto   nearIncremental = wobj.npcNearList();
+  WorldNpcIdContract::invalidateNpcOrder(wobj);
+  WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+  WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
+  CHECK(wobj.simTierStats().full == fullIncremental);
+  CHECK(wobj.npcNearList() == nearIncremental);
+
+  // Case E: takeNpc(hero) forces npcTiersRebuild & npcPoliciesRebuild so pl==nullptr transitions cleanly.
+  {
+    auto takenHero = WorldNpcIdContract::takeNpc(wobj, hero);
+    CHECK(takenHero != nullptr);
+    CHECK(WorldNpcIdContract::npcTiersRebuild(wobj));
+    CHECK(WorldNpcIdContract::npcPoliciesRebuild(wobj));
+    CHECK(!WorldNpcIdContract::npcCellsDirty(wobj));
+    WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
+    WorldNpcIdContract::updateNpcPolicies(wobj, nullptr, camOrigin);
+    CHECK(!WorldNpcIdContract::npcTiersRebuild(wobj));
+    CHECK(!WorldNpcIdContract::npcPoliciesRebuild(wobj));
+    assertCellsAndDispatchParity(*world, false);
+    takenHero.reset();
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -1734,6 +2254,9 @@ int main() {
     testBaselineSanity(gothic);
     testSaveAfterDeleteAndSortLateSlot(gothic);
     testIndexLifecycleAndZeroOverhead(gothic);
+    testRuntimeNpcIdO1OutsideSave(gothic);
+    testIncrementalAddNpcContract(gothic);
+    testIncrementalTakeNpcAndChurnContract(gothic);
 
     std::printf("BENCH memory sizeof_npc=%zu sizeof_world_objects=%zu\n",
                 sizeof(Npc), sizeof(WorldObjects));
