@@ -835,7 +835,8 @@ void Npc::updateMeleeShadow() {
     pose.bone(bone).project(point);
     return point;
     };
-  std::vector<MeleeBladeSegment> blade;
+  thread_local std::vector<MeleeBladeSegment> blade; // one or two segments, every tick of a swing
+  blade.clear();
   if(weaponState()==WeaponState::Fist) {
     const auto hand = pose.findNode(window.left ? "BIP01 L HAND" : "BIP01 R HAND");
     const auto forearm = pose.findNode(window.left ? "BIP01 L FOREARM" : "BIP01 R FOREARM");
@@ -975,8 +976,7 @@ auto Npc::meleeStep(uint64_t dt) -> Vec3 {
     distance = std::clamp(left,-.6f*plannedMs,.6f*plannedMs);
     }
   const auto started = std::chrono::steady_clock::now();
-  const auto posedAtRoot = [](const Npc& npc) {
-    std::vector<HitZones::Posed> capsules;
+  const auto posedAtRoot = [](const Npc& npc, std::vector<HitZones::Posed>& capsules) {
     npc.visual.hitZonesPosed(capsules);
     // Bones still contain the previous published transform during movement.
     // Rebase to the live root, including an opponent that moved earlier this tick.
@@ -987,9 +987,10 @@ auto Npc::meleeStep(uint64_t dt) -> Vec3 {
       inverse.project(capsule.a); inverse.project(capsule.b);
       current.project(capsule.a); current.project(capsule.b);
       }
-    return capsules;
     };
-  const auto torso = posedAtRoot(*this), targetTorso = posedAtRoot(*magnet.target);
+  thread_local std::vector<HitZones::Posed> torso, targetTorso; // every tick of a swing
+  posedAtRoot(*this,torso);
+  posedAtRoot(*magnet.target,targetTorso);
   const float gap = HitZones::horizontalBodyGap(torso,targetTorso);
   magnet.minTorsoGapCm = std::min(magnet.minTorsoGapCm,gap);
   ++magnet.safetyFrames;

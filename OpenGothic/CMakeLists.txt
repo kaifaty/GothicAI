@@ -994,6 +994,13 @@ endif()
     target_compile_options(gothic-world-catalogue-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
   # ChunkResidency flat open-addressed ChunkIndex, 32B ChunkGeom + 1-Lipschitz O(1) fast path, zero-alloc re-entrant ListenerList & RingBuffer contract + paired A/B/B/A microbenchmarks; platform layer, CPU only.
+  # The sleepers by chunk (world/interestcells.h) and the regions around the hero (world/nearregions.h) against plain
+  # code, and no allocations; CPU only.
+  add_executable(gothic-interest-cells-contract EXCLUDE_FROM_ALL tests/interest_cells_contract.cpp)
+  target_link_libraries(gothic-interest-cells-contract PRIVATE engine-platform)
+  if(NOT MSVC)
+    target_compile_options(gothic-interest-cells-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
   add_executable(gothic-chunkresidency-contract EXCLUDE_FROM_ALL tests/chunkresidency_contract.cpp)
   target_link_libraries(gothic-chunkresidency-contract PRIVATE engine-platform)
   if(NOT MSVC)

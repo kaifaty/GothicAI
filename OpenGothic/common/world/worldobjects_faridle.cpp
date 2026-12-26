@@ -3,6 +3,7 @@
 #include "asset/activitydefinitions.h"
 #include "game/bodyobservations.h"
 #include "world/animationlod.h"
+#include "world/interestcells.h"
 #include "world/objects/npc.h"
 #include "world/societyprojection.h"
 #include "world/world.h"
@@ -11,7 +12,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -62,17 +62,12 @@ struct WorldObjects::FarIdleState final {
     int64_t                   routineAt         = 0;
     uint32_t                  stepHandle        = InvalidHandle;
     uint32_t                  routineHandle     = InvalidHandle;
-    std::pair<int32_t,int32_t> cell{};
+    InterestCells::Place      place;
     std::shared_ptr<PerceptionClock> monsterClock;
     };
 
-  struct Cell {
-    Tempest::Vec3         lo, hi;
-    std::vector<uint32_t> actors;
-    };
-
   std::unordered_map<uint32_t, SleepingActor>         sleeping;
-  std::map<std::pair<int32_t,int32_t>, Cell>          cells;
+  InterestCells                                       cells;
   std::vector<uint32_t>                               interestWakes;
   IndexedDeadlineHeap<uint64_t, uint32_t, uint32_t>   deadlines;
   IndexedDeadlineHeap<int64_t,  uint32_t, uint32_t>   routineDeadlines;
@@ -207,20 +202,11 @@ void WorldObjects::sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd,
 
   const auto position = npc.position();
   const auto chunk    = ChunkId::fromPosition(position.x,position.z);
-  record.cell         = {chunk.x,chunk.z};
-  auto& cell          = farIdle->cells[record.cell];
   Tempest::Vec3 lo, hi;
   AnimationLod::View::bodyBounds(npc,lo,hi);
   lo = Tempest::Vec3(std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z));
   hi = Tempest::Vec3(std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z));
-  if(cell.actors.empty()) {
-    cell.lo = lo;
-    cell.hi = hi;
-    } else {
-    cell.lo = Tempest::Vec3(std::min(cell.lo.x,lo.x),std::min(cell.lo.y,lo.y),std::min(cell.lo.z,lo.z));
-    cell.hi = Tempest::Vec3(std::max(cell.hi.x,hi.x),std::max(cell.hi.y,hi.y),std::max(cell.hi.z,hi.z));
-    }
-  cell.actors.push_back(seq);
+  record.place = farIdle->cells.add(chunk.x,chunk.z,seq,lo,hi);
 
   if(!record.monsterClock)
     scheduleFarIdle(seq,owner.tickCount());
@@ -255,12 +241,9 @@ void WorldObjects::wakeFarIdle(Npc& npc) {
     farIdle->deadlines.erase(record.stepHandle);
   if(record.routineHandle!=FarIdleState::InvalidHandle)
     farIdle->routineDeadlines.erase(record.routineHandle);
-  auto cell = farIdle->cells.find(record.cell);
-  if(cell!=farIdle->cells.end()) {
-    std::erase(cell->second.actors,seq);
-    if(cell->second.actors.empty())
-      farIdle->cells.erase(cell);
-    }
+  farIdle->cells.remove(record.place,[&](uint32_t actor, const InterestCells::Place& at) {
+    farIdle->sleeping.at(actor).place = at;
+    });
   farIdle->sleeping.erase(found);
   if(record.monsterClock && farIdle->monsterSleeping>0)
     --farIdle->monsterSleeping;
@@ -311,18 +294,14 @@ void WorldObjects::updateFarIdleInterest() {
     return;
   constexpr float FarDistance = SocietyProjection::FarDistance;
   farIdle->interestWakes.clear();
-  for(const auto& [key, cell] : farIdle->cells) {
-    const Tempest::Vec3 closest(std::clamp(at.x,cell.lo.x,cell.hi.x),
-                                std::clamp(at.y,cell.lo.y,cell.hi.y),
-                                std::clamp(at.z,cell.lo.z,cell.hi.z));
-    if((closest-at).quadLength()>=FarDistance*FarDistance && !next.couldSee(cell.lo,cell.hi))
-      continue;
-    for(const auto seq : cell.actors) {
-      const auto found = farIdle->sleeping.find(seq);
-      if(found!=farIdle->sleeping.end() && !owner.societyVisibilityBlocker(*found->second.npc,next).empty())
-        farIdle->interestWakes.push_back(seq);
-      }
-    }
+  farIdle->cells.visit([&](const Tempest::Vec3& lo, const Tempest::Vec3& hi) {
+    const Tempest::Vec3 closest(std::clamp(at.x,lo.x,hi.x),std::clamp(at.y,lo.y,hi.y),std::clamp(at.z,lo.z,hi.z));
+    return (closest-at).quadLength()<FarDistance*FarDistance || next.couldSee(lo,hi);
+    },[&](uint32_t seq) {
+    const auto found = farIdle->sleeping.find(seq);
+    if(found!=farIdle->sleeping.end() && !owner.societyVisibilityBlocker(*found->second.npc,next).empty())
+      farIdle->interestWakes.push_back(seq);
+    });
   std::sort(farIdle->interestWakes.begin(),farIdle->interestWakes.end());
   for(const auto seq : farIdle->interestWakes) {
     const auto found = farIdle->sleeping.find(seq);
