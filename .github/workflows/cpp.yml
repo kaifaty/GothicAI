@@ -288,6 +288,7 @@ jobs:
             gothic-render-lookup-contract \
             gothic-npccontactgrid-contract \
             gothic-melee-shadow-contract \
+            gothic-collisionbody-lazy-contract \
             gothic-worldcollision-chunks-contract \
             -- -k 0
 
@@ -433,6 +434,7 @@ jobs:
             gothic-render-lookup-contract
             gothic-npccontactgrid-contract
             gothic-melee-shadow-contract
+            gothic-collisionbody-lazy-contract
           )
           failed=0
           for t in "${tests[@]}"; do
