@@ -401,6 +401,8 @@ void Npc::applySimTier(NpcSimTier t) {
     wakeSociety();
   actorSimulation.tier = t;
   actorSimulation.assigned = true;
+  if(usesSimplifiedMovement() && characterVisual)
+    resetCharacterVisualHeight();
   if(t!=NpcSimTier::Simplified)
     owner.noteNpcRagdollPrepare(*this);
   if(!loadedFpReferences)

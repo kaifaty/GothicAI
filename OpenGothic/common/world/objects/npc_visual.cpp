@@ -11,6 +11,7 @@
 #include "game/gamerules.h"
 #include "world/animationlod.h"
 #include "world/animationtail.h"
+#include "world/simhooks.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"
@@ -916,6 +917,18 @@ void Npc::updateCharacterVisualHeight() {
     if(characterVisual && characterVisual->hasSample)
       resetCharacterVisualHeight();
     return;
+    }
+  if(!isPlayer() && !hasSteps && !mvAlgo.characterVirtualActive()) {
+    if(aiPolicy==NpcProcessPolicy::AiFar2) {
+      resetCharacterVisualHeight();
+      return;
+      }
+    const auto* hero = owner.player();
+    if(hero!=nullptr && !SimHooks::navDemosForceCharacterVirtual(*this) &&
+       !MeleeFighter::keepPhysics(true,!isDown(),isMeleeFighter(),false,qDistTo(*hero))) {
+      resetCharacterVisualHeight();
+      return;
+      }
     }
   auto& cv = ensureCharacterVisual();
   constexpr uint64_t blendMilliseconds = 100;

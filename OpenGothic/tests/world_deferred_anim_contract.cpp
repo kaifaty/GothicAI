@@ -2269,6 +2269,7 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
     CHECK(!n.isParkourSkillEnabled(1));
     n.setParkourSkillEnabled(1, false); // matches default -> 0-alloc
     n.setBodyTrace(Npc::BodyTrace{});   // empty trace -> 0-alloc
+    CHECK(!n.hasCharacterVisualAllocated());
     WorldDeferredAnimContract::resetCharacterVisualHeight(n);
     n.clearAiQueue();
     WorldDeferredAnimContract::updateQuiver(n);
