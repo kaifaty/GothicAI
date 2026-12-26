@@ -1066,6 +1066,7 @@ void reset(Sim& sim, uint64_t seed) {
   s.events.clear();
   s.guests.clear();
   s.freeGuests.clear();
+  s.guestSlotByResId.clear();
   s.travelGoals.clear();
   const size_t n = w.npcs.size();
   if(s.place.size()!=n) {
@@ -1249,9 +1250,14 @@ void restore(Sim& sim, const Snapshot& snapshot) {
      snapshot.state.mode.empty()!=sim.s.mode.empty())
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
+  rebuildGuestSlotIndex(sim.s,sim.world->npcs.size());
   rebuildPlaces(sim);
-  if(socialEnabled(sim) && (sim.s.social.atPoint.size()!=sim.world->points.size() ||
-                            sim.s.social.atPointPos.size()!=sim.s.place.size()))
+  if(socialEnabled(sim) && (sim.s.social.atPointHead.size()!=sim.world->points.size() ||
+                            sim.s.social.atPointTail.size()!=sim.world->points.size() ||
+                            sim.s.social.atPointCount.size()!=sim.world->points.size() ||
+                            sim.s.social.atPointPrev.size()!=sim.s.place.size() ||
+                            sim.s.social.atPointNext.size()!=sim.s.place.size() ||
+                            sim.s.social.atPointBucket.size()!=sim.s.place.size()))
     rebuildSocialIndex(sim);
   sim.sameSecCache.clear();
   sim.seed    = snapshot.seed;
@@ -1306,6 +1312,8 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
     if(npc>=w.npcs.size()) {
       auto& g = s.guests[npc-w.npcs.size()];
       if((g.flags & Guest::Active)!=0) {
+        if(auto it = s.guestSlotByResId.find(g.residentId); it!=s.guestSlotByResId.end() && it->second==npc)
+          s.guestSlotByResId.erase(it);
         g.flags = uint8_t(g.flags & ~Guest::Active);
         s.freeGuests.push_back(npc);
         }
@@ -1449,6 +1457,8 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   if(npc>=w.npcs.size()) {
     auto& g = s.guests[npc-w.npcs.size()];
     if((g.flags & Guest::Active)!=0) {
+      if(auto it = s.guestSlotByResId.find(g.residentId); it!=s.guestSlotByResId.end() && it->second==npc)
+        s.guestSlotByResId.erase(it);
       g.flags = uint8_t(g.flags & ~Guest::Active);
       s.freeGuests.push_back(npc);
       }
@@ -1516,6 +1526,8 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
   g.needMask   = traveler.needMask;
   g.noiseSeed  = traveler.noiseSeed;
   g.baseDecay  = traveler.baseDecay;
+  if(traveler.residentId!=NoNpc && traveler.residentId!=PlayerId)
+    s.guestSlotByResId[traveler.residentId] = slot;
 
   s.place[slot]      = entryPoint;
   s.dest[slot]       = NoPoint;

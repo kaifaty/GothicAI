@@ -298,3 +298,7 @@ The death of a hero or companion ends the wave with a save loaded in front of it
 ## ItemRecord COW shared immutable templates
 
 - **`gothic-inventory-lazy-contract`** (`testItemRecordCowContract`, [`inventory_lazy_contract.cpp`](../../OpenGothic/tests/inventory_lazy_contract.cpp)): verifies `sizeof(RecordInstance) <= 32 B`, 0-alloc warm `Item` creation sharing immutable `ItemInstance` templates, no-detach invariants (`setCount`, move, equal-owner stacking, ownerless `addItemDyn`), COW detach & isolation (`addItemDyn` with owner, differing-owner stacking, move `user_ptr` rebinding), `World::itmId()` + `Item::handlePtr()` StoryGraph detach/alias preservation, v65 save/load deduplication (0-alloc warm reload for unmodified items, exact fidelity for mutated items), hot-reload `setContentRegistry` safety, and measured baseline-vs-COW allocation/byte savings across 1,000 items.
+
+## Society::SocialState flat atPoint, SocialIndices, and guest index
+
+- **`gothic-society-social-contract`** ([`society_social_contract.cpp`](../../OpenGothic/tests/society_social_contract.cpp), sections `9bj`–`9bk`): verifies bit-for-bit journal/checkpoint parity of precomputed `World::SocialIndices` vs string-scan fallback over 12h runs, flat intrusive doubly-linked `SocialState::atPoint` exact swap-tail order & crowded-bucket (>48) candidate ID parity across removals and v5 serialize/deserialize/save/restore, and O(1) `State::guestSlotByResId` synchronization across import, export, death, slot reuse, reset, and restore.
