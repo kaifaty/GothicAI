@@ -568,11 +568,86 @@ void prune(const fs::path& cache, const fs::path& current, const std::atomic_boo
     Lock unused(cache/(older[i].path().filename().string()+".use"),Lock::TryExclusive);
     if(unused.acquired()) {
       if(cancelled) removeVideoDirectory(older[i].path(),cancelled);
-      else fs::remove_all(older[i].path());
+      else {
+        fs::remove_all(older[i].path());
+        // Video caches and external stores have independent lifetimes.
+        if(cache==BaseStore::cacheRoot()) {
+          std::error_code ignored;
+          const auto fingerprint=older[i].path().filename().string();
+          fs::remove(BaseStore::packedMeshPath(fingerprint),ignored);
+          fs::remove_all(cache/"worlds"/fingerprint,ignored);
+          }
+        }
       }
     }
   }
 }
+
+fs::path BaseStore::packedMeshPath(std::string_view fingerprint) {
+  if(!fingerprintName(fingerprint)) throw std::runtime_error("invalid PackedMesh base fingerprint");
+  return cacheRoot()/"packed"/(std::string(fingerprint)+".gpa");
+  }
+
+void BaseStore::preparePackedMeshes(std::string_view fingerprint, const Import& verify, const Import& cook) {
+  const auto archive=packedMeshPath(fingerprint);
+  const auto root=archive.parent_path();
+  fs::create_directories(root);
+  Lock lock(root/".lock");
+  removeInterrupted(root);
+  if(fs::is_regular_file(archive)) {
+    try {
+      verify(archive);
+      return;
+      }
+    catch(const std::exception&) {
+      // Keep the old file until the replacement passes the full round trip.
+      }
+    }
+  Temporary staging(root/std::string(fingerprint));
+  const auto file=staging.path/"models.gpa";
+  cook(file);
+  fs::rename(file,archive);
+  }
+
+fs::path BaseStore::worldCachePath(std::string_view fingerprint) {
+  if(!fingerprintName(fingerprint)) throw std::runtime_error("invalid world base fingerprint");
+  return cacheRoot()/"worlds"/std::string(fingerprint)/"d4-v1";
+  }
+
+void BaseStore::prepareWorld(std::string_view fingerprint, const fs::path& name, const Import& verify, const Import& cook) {
+  if(name.empty() || name!=name.filename() || name=="." || name=="..")
+    throw std::runtime_error("invalid world directory");
+  const auto worlds=worldCachePath(fingerprint);
+  const auto root=worlds.parent_path().parent_path();
+  const auto destination=worlds/name;
+  fs::create_directories(worlds);
+  Lock lock(root/".lock");
+  removeInterrupted(root);
+  if(fs::is_directory(destination)) {
+    try {
+      verify(destination);
+      return;
+      }
+    catch(const std::exception&) {
+      // Rebuild incomplete or incompatible worlds without touching the source base.
+      }
+    }
+  Temporary staging(root/std::string(fingerprint));
+  const auto next=staging.path/"next";
+  fs::create_directory(next);
+  cook(next);
+  verify(next);
+  const auto previous=staging.path/"previous";
+  if(fs::exists(destination))
+    fs::rename(destination,previous);
+  try {
+    fs::rename(next,destination);
+    }
+  catch(...) {
+    if(fs::exists(previous)) fs::rename(previous,destination);
+    throw;
+    }
+  }
 
 void BaseStore::setPublication(bool enabled) { publicationEnabled=enabled; }
 

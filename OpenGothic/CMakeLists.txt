@@ -558,7 +558,7 @@ if(UNIX)
   add_executable(gothic-gpuparticles-test EXCLUDE_FROM_ALL tests/gpu_particles_test.cpp)
   target_link_libraries(gothic-gpuparticles-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-gpuparticles-test PRIVATE -Wall -Wconversion -Werror)
-  # Stage 2 GPU XPBD cloth contract (graphics/clothgpu.h): GPU struct layout, rest mesh, pin modes, fade curve, teleport guard, capsule projection, switches; CPU only.
+  # Stage 2 GPU XPBD cloth contract (graphics/clothgpu.h): GPU struct layout, rest mesh, pin modes, fade curve, teleport guard, capsule projection, switches, who gets a cape in a crowd (graphics/clothgpu_capes.h); CPU only.
   add_executable(gothic-clothgpu-test EXCLUDE_FROM_ALL tests/cloth_gpu_test.cpp)
   target_link_libraries(gothic-clothgpu-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-clothgpu-test PRIVATE -Wall -Wconversion -Werror)
@@ -851,6 +851,7 @@ endif()
     tests/physics_contract_common.cpp
     tests/physics_contract_rays.cpp
     tests/physics_contract_npc.cpp
+    tests/physics_contract_getup.cpp
     tests/physics_contract_items.cpp
     tests/physics_contract_movables.cpp
     tests/physics_contract_noise.cpp
@@ -1250,6 +1251,15 @@ endif()
   add_custom_target(check-hitzones-shared-cache
     COMMAND $<TARGET_FILE:gothic-hitzones-shared-cache-contract>
     DEPENDS gothic-hitzones-shared-cache-contract USES_TERMINAL)
+  # Shared immutable FaceRig PreparedHead/PreparedLids & HeadSkin SharedTable caches + zero-alloc mix/updatePose/setRelativePose: pointer sharing, CSR delta bit-parity, memory accounting, ABA-safety & concurrency; no game data.
+  add_executable(gothic-facerig-shared-cache-contract EXCLUDE_FROM_ALL tests/facerig_shared_cache_contract.cpp)
+  target_link_libraries(gothic-facerig-shared-cache-contract PRIVATE OpenGothic AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-facerig-shared-cache-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-facerig-shared-cache
+    COMMAND $<TARGET_FILE:gothic-facerig-shared-cache-contract>
+    DEPENDS gothic-facerig-shared-cache-contract USES_TERMINAL)
   # ProtoMesh VertIdIndex morph remap, move-based shapeOfAttach, uint8_t occupancy & O(N+A) bindAttachIds contract + paired A/B/B/A microbenchmarks; no game data.
   add_executable(gothic-protomesh-contract EXCLUDE_FROM_ALL tests/protomesh_contract.cpp)
   target_link_libraries(gothic-protomesh-contract PRIVATE OpenGothic AiBridge)
@@ -1656,6 +1666,17 @@ endif()
 add_custom_target(check-movealgo-lazy
   COMMAND $<TARGET_FILE:gothic-movealgo-lazy-contract>
   DEPENDS gothic-movealgo-lazy-contract USES_TERMINAL)
+
+# A climb of the player when its support or its landing changes on the way (zero Gothic II files).
+add_executable(gothic-traversal-interrupt-contract EXCLUDE_FROM_ALL tests/traversal_interrupt_contract.cpp)
+target_link_libraries(gothic-traversal-interrupt-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-traversal-interrupt-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-traversal-interrupt-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-traversal-interrupt
+  COMMAND $<TARGET_FILE:gothic-traversal-interrupt-contract>
+  DEPENDS gothic-traversal-interrupt-contract USES_TERMINAL)
 
 # WayMatrix & WayPath indexing, query parity, single-alloc path reconstruction & 1k/5k/10k paired CI benchmarks (zero Gothic II files).
 add_executable(gothic-world-waymatrix-contract EXCLUDE_FROM_ALL tests/world_waymatrix_contract.cpp)

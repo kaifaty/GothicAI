@@ -416,6 +416,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
   totalResidents = offset;
   if(!regions.empty()) {
     lastAdvanceNow = regions.front()->front->sim.s.now;
+    lastTickNow    = lastAdvanceNow;
     initCombat(int64_t(lastAdvanceNow)*1000);
     }
 
@@ -456,6 +457,29 @@ void ResidentDistrict::waitRegionFront(Region& r) const {
     syncRegionEventHeap(r);
     recomputeNextWake();
     }
+  }
+
+// A tick may leave a region behind the clock: a worker still has it, or the tick has had its share. Whoever asks about
+// one resident gets the region of that one as it is now.
+void ResidentDistrict::catchUp(uint32_t id, Society::Time now) {
+  const auto loc = currentLocate(id);
+  if(loc.inTransit || !loc.region)
+    return;
+  Region& r = *loc.region;
+  waitRegionFront(r);
+  const bool shift = r.due<=now;
+  if(!shift && r.front->nextEventTime()>now)
+    return;
+  if(shift)
+    discardRegionPrepared(r);
+  r.front->advance(now);
+  if(shift) {
+    r.front->collectMassArrivals();
+    r.due = r.nextMassDeadline(now);
+    }
+  r.refreshCache();
+  syncRegionHeaps(r);
+  recomputeNextWake();
   }
 
 void ResidentDistrict::waitAllPrepCopies() const {
@@ -820,14 +844,18 @@ void ResidentDistrict::registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs
 
 void ResidentDistrict::advance(Society::Time now) {
   lastAdvancePublished = false;
+  const Society::Time tickedAt = std::exchange(lastTickNow,std::max(lastTickNow,now));
   pollBgWave();
   if(now<nextWake)
     return;
   const bool profile = FrameProfile::enabled();
   const auto start   = profile ? Clock::now() : Clock::time_point{};
 
+  if(regions.size()>1 && tickedAt>0 && now>tickedAt+SkipMin)
+    replayTravel(tickedAt,now);
+
   // Parallel fast-forward on large clock jumps (e.g. sleeping in bed or `set time`).
-  if(regions.size()>1 && lastAdvanceNow>0 && now>lastAdvanceNow+600) {
+  if(regions.size()>1 && tickedAt>0 && now>tickedAt+600) {
     syncBgWave();
     waitAllPrepCopies();
     std::vector<std::future<void>> jobs;
@@ -1372,11 +1400,7 @@ bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, 
     }
   const Vec3 side(-dir.z,0.f,dir.x);
 
-  const auto [homeR,homeLocal] = homeLocate(globalId);
-  const uint32_t homeClock = homeR->tpl->clockOf(homeLocal);
-  const auto instance = homeClock<homeR->tpl->clockInstanceSymbols.size()
-    ? homeR->tpl->clockInstanceSymbols[homeClock]
-    : owner.rules().findSymbolIndex(residentInstanceId(globalId));
+  const auto instance = instanceSymbol(owner,globalId);
   const auto* model   = owner.findNpcByInstance(instance);
   if(!model || !model->visualSkeleton()) {
     if(pinned)

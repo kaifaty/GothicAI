@@ -1,4 +1,5 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include "physics/itemwakepath.h"
 #include "physics_contract_common.h"
 #include "settings.h"
 #include "physics/collisionworld.h"
@@ -20,6 +21,8 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <random>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -298,7 +301,7 @@ namespace PhysicsContract {
       world.setItemWakeEnabled(enabled);
       std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> items(3);
       const Tempest::Vec3 rest[]{ {-40,115,0},{0,115,0},{40,115,0} };
-      world.setItemWakeCallback([&](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t budget) {
+      world.setItemWakeCallback([&](const Tempest::Vec3& min,const Tempest::Vec3& max,std::span<const ItemWakeStroke>,size_t budget) {
         size_t created=0;
         for(size_t i=0;i<items.size();++i) {
           const auto& p=rest[i];
@@ -355,14 +358,14 @@ namespace PhysicsContract {
       for(int i=0;i<40;++i)
         sources.push_back(world.addDynamicBody(new JPH::BoxShape({.1f,.1f,.1f}),at(1000.f*i,1000,0),.7f,1));
       size_t queries=0;
-      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,size_t) {++queries;return size_t(0);});
+      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t) {++queries;return size_t(0);});
       world.wakeItemsInBounds({-1,-1,-1},{1,1,1});
       world.tick(17);
       require(queries==32,"projectile and active-body wakes must share thirty-two queries before the native step");
       world.tick(17);
       require(queries==64,"the next native step must renew the shared wake budget exactly once");
       size_t created=0;
-      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,size_t budget) {
+      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t budget) {
         created+=budget;return budget;
         });
       world.wakeItemsInBounds({-1,-1,-1},{1,1,1});
@@ -372,7 +375,7 @@ namespace PhysicsContract {
     {
       CollisionWorld world;
       size_t queries=0;
-      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,size_t) {++queries;return size_t(0);});
+      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t) {++queries;return size_t(0);});
       for(size_t i=0;i<33;++i)
         world.wakeItemsInBounds({-1,-1,-1},{1,1,1});
       require(queries==32,"an empty world must retain the shared limit before its tick");
@@ -380,7 +383,7 @@ namespace PhysicsContract {
       world.wakeItemsInBounds({-1,-1,-1},{1,1,1});
       require(queries==33,"a bodyless world must renew projectile wake queries after its tick");
       size_t created=0;
-      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,size_t budget) {
+      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t budget) {
         created+=budget;return budget;
         });
       world.wakeItemsInBounds({-1,-1,-1},{1,1,1});
@@ -395,7 +398,7 @@ namespace PhysicsContract {
       auto source=world.addDynamicBody(new JPH::BoxShape({.1f,.1f,.1f}),at(10000,1000,0),.7f,1,
                                        DynamicWorld::C_Item,true);
       size_t queries=0;
-      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,size_t) {++queries;return size_t(0);});
+      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t) {++queries;return size_t(0);});
       int actorId=0;
       auto* actor=reinterpret_cast<Npc*>(&actorId);
       world.updateShadowBlade(actor,1,{{{-10,100,0},{-10,125,0},{0,0,1},2}},0,0,100);
@@ -404,6 +407,76 @@ namespace PhysicsContract {
       require(world.simulationStep()==1,"the blade query fixture must run one native step");
       require(queries==1,"one active blade must consume only one wake query in the frame");
       }
+    }
+
+  // Whatever a blade or an arrow would hit with every body in place, it hits with the bodies made on its way.
+  void testItemWakeOnTheWay() {
+    std::mt19937 rng(2403);
+    const auto real=[&](float lo,float hi) { return lo+(hi-lo)*float(uint32_t(rng()%10001u))/10000.f; };
+    const auto spot=[&](float r) { return Tempest::Vec3{real(-r,r),real(-r,r),real(-r,r)}; };
+    int actorId=0;
+    auto* actor=reinterpret_cast<Npc*>(&actorId);
+    size_t hits=0,met=0,beside=0;
+    for(int round=0;round<4000;++round) {
+      const Tempest::Vec3 half{real(1,30),real(1,8),real(1,8)};
+      const Tempest::Vec3 box[]={half*-1.f,half};
+      auto rest=at(0,0,0);
+      rest.translate(spot(60));
+      rest.rotateOX(real(0,360));rest.rotateOY(real(0,360));rest.rotateOZ(real(0,360));
+      if(round%2!=0)
+        rest.scale(real(.4f,2),real(.4f,2),real(.4f,2));
+      // a grip that moves up to a metre while the blade turns, longer or shorter in time
+      const auto grip=spot(90);
+      const auto turned=[&](const Tempest::Vec3& from) { return MeleeBladeSegment{from,from+Tempest::Vec3::normalize(spot(1)+Tempest::Vec3{0,.01f,0})*90.f,{0,0,1},2.f}; };
+      const std::vector before={turned(grip)},after={turned(grip+spot(50))};
+      const uint64_t begin=uint64_t(rng()%40u),end=begin+20u+uint64_t(rng()%60u);
+      bool hit[2]={};
+      for(const bool wake:{false,true}) {
+        CollisionWorld world;
+        std::unique_ptr<CollisionWorld::DynamicBody> item;
+        const auto add=[&] {
+          item=world.addDynamicBody(new JPH::BoxShape({half.x*.01f,half.y*.01f,half.z*.01f},0.f),rest,.7f,.2f,DynamicWorld::C_Item,true);
+          };
+        if(!wake)
+          add();
+        world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke> way,size_t) {
+          require(!way.empty() && way.size()<=64,"a blade must tell its way");
+          if(!wake)
+            return size_t(0);
+          const auto turn=ItemWakeTurn::of(way,rest,box);
+          met+=turn.met && !turn.beside;beside+=turn.beside;
+          if(!turn.met || turn.beside)
+            return size_t(0);
+          add();
+          return size_t(1);
+          });
+        world.updateShadowBlade(actor,1,before,0,begin,end,.7f,{},MeleeImpact::Weapon::OneHand);
+        world.updateShadowBlade(actor,1,after,100,begin,end,.7f,{},MeleeImpact::Weapon::OneHand);
+        world.flushShadowBlades();
+        hit[wake]=item!=nullptr && !item->isSleeping();
+        }
+      require(hit[0]==hit[1],"a blade must hit the same Item with a body made on its way");
+      hits+=hit[1];
+      }
+    std::printf("Item wake on the way of a blade: %zu hits, %zu bodies made, %zu more beside\n",hits,met,beside);
+    require(hits>100 && met<hits*2,"most of the bodies made for a blade must be hit by it");
+
+    const Tempest::Vec3 box[]={{-40,-2,-2},{40,2,2}};
+    auto turned=at(0,0,0);
+    turned.rotateOY(90);
+    const ItemWakeStroke way[]={{{-50,0,30},{0,0,30},0},{{0,0,30},{50,0,30},0}};
+    const auto along=ItemWakeTurn::of(way,at(0,0,0),box),across=ItemWakeTurn::of(way,turned,box);
+    require(!along.met && across.met && !across.beside,"the way must be compared with the Item as it lies");
+    const auto later=ItemWakeTurn::of({way+1,1},turned,box),near=ItemWakeTurn::of(way,at(0,0,18),box),earlier=ItemWakeTurn::of(way,at(-60,0,30),box);
+    // A small Item: the weapon keeps its thickness. A stick: its hull is 2 cm longer than the mesh.
+    const Tempest::Vec3 cube[]={{-20,-20,-20},{20,20,20}}, stick[]={{-40,-1,-1},{40,1,1}};
+    auto small=at(0,0,0);
+    small.scale(.5f,.5f,.5f);
+    const ItemWakeStroke over{{0,11.9f,-50},{0,11.9f,50},2.5f}, past{{0,14,-50},{0,14,50},2.5f}, end{{41.5f,0,-50},{41.5f,0,50},0};
+    const auto touched=ItemWakeTurn::of({&over,1},small,cube),missed=ItemWakeTurn::of({&past,1},small,cube);
+    require(touched.met && !touched.beside && (!missed.met || missed.beside),"the thickness of a weapon must be taken in the scale of the Item");
+    require(ItemWakeTurn::of({&end,1},at(0,0,0),stick).met,"the larger hull of a thin Item must be on the way too");
+    require(later.met && near.met && near.beside && earlier<across && across<near,"who is met earlier comes first, a box body beside the way last");
     }
 
   void testItemDeepestContact() {
@@ -603,7 +676,7 @@ namespace PhysicsContract {
                                             DynamicWorld::C_Landscape);
           std::unique_ptr<CollisionWorld::DynamicBody> item;
           const Tempest::Vec3 rest(0,16,0);
-          world.setItemWakeCallback([&](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t budget) {
+          world.setItemWakeCallback([&](const Tempest::Vec3& min,const Tempest::Vec3& max,std::span<const ItemWakeStroke>,size_t budget) {
             require(budget>0 && budget<=8,"item wake must bound new bodies per native step");
             if(rest.x<min.x || rest.x>max.x || rest.y<min.y || rest.y>max.y || rest.z<min.z || rest.z>max.z)
               return size_t(0);
@@ -639,7 +712,7 @@ namespace PhysicsContract {
         sources.push_back(world.addDynamicBody(new JPH::BoxShape({.1f,.1f,.1f}),at(1000.f*i,1000,0),.7f,1));
       size_t queries=0;
       std::vector<float> centers;
-      world.setItemWakeCallback([&](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t) {
+      world.setItemWakeCallback([&](const Tempest::Vec3& min,const Tempest::Vec3& max,std::span<const ItemWakeStroke>,size_t) {
         ++queries;
         requireNear(max.x-min.x,120,.01f,"wake bounds must pad the native AABB by fifty centimetres on each side");
         centers.push_back((min.x+max.x)*.5f);
@@ -655,7 +728,7 @@ namespace PhysicsContract {
       require(queries==64 && centers.size()==40,"bounded wake queries must rotate through all active bodies");
       size_t created=0;
       queries=0;
-      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,size_t budget) {
+      world.setItemWakeCallback([&](const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t budget) {
         ++queries;
         created+=budget;
         return budget;

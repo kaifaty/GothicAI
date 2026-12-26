@@ -7,6 +7,7 @@
 | [Return to Khorinis](../../reports/engine/2026-12-23-cluster-pages-return/README.md) | Compare VRAM, geometry page reloads, visible texture shortfalls and frame p99 with 384 and 80 MiB pools. | Benchmark |
 | [Waterfall benchmark](../../scripts/bench/falls59/README.md) | Reproduce the isolated waterfall comparison between OpenGothic and UE 5.9. | Benchmark |
 | [Forest benchmark](../../scripts/bench/forest59/README.md) | Reproduce the 1,024-spruce comparison between OpenGothic V4.5 and UE 5.9, inspect captures and interpret the RTX 3080 baseline. | Benchmark |
+| [Optional RPG audit](../../reports/engine/2026-12-26-optional-rpg/README.md) | Reproduce the link probes and follow the plan for building a Mod Kit game without the RPG library. | Refactoring plan |
 | [Game boundary audit](../../reports/engine/2026-12-24-game-boundaries/README.md) | Trace Gothic-specific rules in shared systems and plan their migration into packages and the SDK. | Refactoring plan |
 | [Engine, Mod Kit and games](../architecture.md) | Decide what belongs in a package, the SDK or an engine subsystem. | Architecture |
 | [Contributing to Gothic AI](../../CONTRIBUTING.md) | Find an issue, run checks without game data, build from source, submit a pull request or report a playtest. | Contributor guide (English) |

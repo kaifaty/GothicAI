@@ -175,12 +175,14 @@ jobs:
             gothic-bowdraw-rig-contract \
             gothic-bowdraw-contract \
             gothic-hitzones-shared-cache-contract \
+            gothic-facerig-shared-cache-contract \
             gothic-protomesh-contract \
             gothic-small-rigs-contract \
             gothic-pose-archery-lazy-contract \
             gothic-pose-animblend-lazy-contract \
             gothic-inventory-lazy-contract \
             gothic-movealgo-lazy-contract \
+            gothic-traversal-interrupt-contract \
             gothic-pose-combat-layers-contract \
             gothic-animation-lookup-contract \
             gothic-skeleton-lookup-contract \
@@ -249,6 +251,7 @@ jobs:
             gothic-animsample-contract \
             gothic-leanaccel-contract \
             gothic-knownroads-perf-contract \
+            gothic-clothgpu-test \
             gothic-elemental-test \
             gothic-elemental-perf-contract \
             gothic-render-lookup-contract \
@@ -308,12 +311,14 @@ jobs:
             gothic-bowdraw-rig-contract
             gothic-bowdraw-contract
             gothic-hitzones-shared-cache-contract
+            gothic-facerig-shared-cache-contract
             gothic-protomesh-contract
             gothic-small-rigs-contract
             gothic-pose-archery-lazy-contract
             gothic-pose-animblend-lazy-contract
             gothic-inventory-lazy-contract
             gothic-movealgo-lazy-contract
+            gothic-traversal-interrupt-contract
             gothic-pose-combat-layers-contract
             gothic-animation-lookup-contract
             gothic-skeleton-lookup-contract
@@ -379,6 +384,7 @@ jobs:
             gothic-animsample-contract
             gothic-leanaccel-contract
             gothic-knownroads-perf-contract
+            gothic-clothgpu-test
             gothic-elemental-test
             gothic-elemental-perf-contract
             gothic-render-lookup-contract

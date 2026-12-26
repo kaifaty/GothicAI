@@ -1906,6 +1906,27 @@ void CollisionWorld::wakeItems() {
     }
   }
 
+void CollisionWorld::releaseLoad(const Tempest::Vec3& min, const Tempest::Vec3& max) {
+  releasedLoads.push_back({min,max});
+  }
+
+void CollisionWorld::wakeReleasedLoads() {
+  // The budget of a tick, as for the Items on the way of a body: a whole bridge may melt at once.
+  constexpr size_t Loads = 32, Bodies = 8;
+  constexpr int    Tries = 8;
+  auto&  interface = impl->system.GetBodyInterface();
+  size_t done=0, created=0;
+  for(size_t i=0; i<releasedLoads.size() && i<Loads && created<Bodies; ++i) {
+    auto& load = releasedLoads[i];
+    if(itemWake && itemWakeCallback)
+      created += itemWakeCallback(load.min-Tempest::Vec3(50),load.max+Tempest::Vec3(50),{},Bodies-created);
+    interface.ActivateBodiesInAABox(JPH::AABox(toMeters(load.min),toMeters(load.max)),{},{});
+    if(created<Bodies || ++load.tries>=Tries)
+      ++done; // otherwise more Items may lie there
+    }
+  releasedLoads.erase(releasedLoads.begin(),releasedLoads.begin()+std::ptrdiff_t(done));
+  }
+
 void CollisionWorld::prepareItemSweeps() {
   itemSweeps.clear();
   itemSweepTraceBody=nullptr;
@@ -2151,6 +2172,7 @@ void CollisionWorld::tick(uint64_t dt, bool deferCloth) {
   constexpr float step = 1.f/60.f;
   bool advanced = false;
   std::vector<PhysicsNoise> splashes;
+  wakeReleasedLoads();
   wakeShadowItems();
   if(!rigid.empty() || !ragdolls.empty() || impl->meleeSubsteps!=0) {
     accumulatedTime += float(dt)/1000.f;
@@ -2807,7 +2829,7 @@ void CollisionWorld::setRagdollBirthGuardEnabled(bool enabled) {
     }
   }
 
-void CollisionWorld::setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback) {
+void CollisionWorld::setItemWakeCallback(ItemWake callback) {
   itemWakeCallback=std::move(callback);
   }
 

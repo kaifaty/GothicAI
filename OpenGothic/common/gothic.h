@@ -260,6 +260,7 @@ class Gothic final : public GameServices, public GameHost {
   private:
     void emitHeroDeed(const HeroDeed& deed) override;
     void emitCombatHit(Npc& npc, Npc& other, int32_t lost, std::string_view kind) override;
+    void emitNpcDied(Npc& npc, Npc* killer) override;
     void emitObservedPerception(Npc& npc, Npc& player, Npc* victim, PercType type) override;
     void emitExternalPerception(Npc& npc, Npc& player, Npc* victim, PercType type) override;
     void emitPhysicsNoiseHeard(Npc& npc, const PhysicsNoise& noise) override;

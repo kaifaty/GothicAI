@@ -9,6 +9,7 @@
 #include <unordered_map>
 
 #include "game/rpgvocabulary.h"
+#include "modkit/entityid.h"
 
 class Npc;
 class World;
@@ -33,7 +34,9 @@ class BeastWatch final {
     using Emit = std::function<void(std::string&&)>;
     explicit BeastWatch(Emit emit);
 
-    void tick(World& world);
+    void tick(World& world, bool active = true);
+    bool hasTracked() const { return !wolves.empty(); }
+    bool hasActiveWolves(uint64_t now) const;
     bool command(World& world, const rapidjson::Value& msg, std::string& err);
     // the console (`ai beast <do> [ms]`, the test bench): the word on the wolf nearest the hero, no server
     std::string console(World& world, std::string_view what, int64_t ms, bool sit);
@@ -41,33 +44,34 @@ class BeastWatch final {
     bool intercept(World& world, Npc& self, Npc& other, Npc* victim, PercType perc);
     // the server is gone: every wolf back to its scripts
     void releaseAll(World& world);
-    // the world is gone already: the pointers dangle
+    // the world is gone already: drop tracked EntityIds
     void clear();
     std::string status() const;
 
   private:
     enum class Mode : uint8_t { Free, Listen, Calm };
     struct Wolf final {
-      uint32_t    serial        = 0;
-      uint32_t    instance      = 0;  // a pointer reused by another npc is not taken for this wolf
-      Mode        mode          = Mode::Free;
-      uint64_t    since         = 0;  // listen, calm
-      uint64_t    until         = 0;
-      uint64_t    nextAni       = 0;  // its next growl or look
-      uint64_t    busyUntil     = 0;  // an animation of ours plays till then
-      uint64_t    loggedAt      = 0;
-      uint64_t    tolerateUntil = 0;  // it leaves the hero be till then
-      uint64_t    heroHitAt     = 0;  // the hero hit it last
-      uint64_t    seenAt        = 0;  // found near the hero last
-      int32_t     hp            = -1;
-      bool        sit           = false;  // calm: it sits down while he keeps his distance
-      bool        sitting       = false;
-      bool        warned        = false;  // calm: it growled at him for coming near
-      bool        backing       = false;  // calm: it steps back from him first (it was at his throat)
+      modkit::EntityId entityId;
+      uint32_t         serial        = 0;
+      uint32_t         instance      = 0;  // cross-check alongside monotonic EntityId
+      Mode             mode          = Mode::Free;
+      uint64_t         since         = 0;  // listen, calm
+      uint64_t         until         = 0;
+      uint64_t         nextAni       = 0;  // its next growl or look
+      uint64_t         busyUntil     = 0;  // an animation of ours plays till then
+      uint64_t         loggedAt      = 0;
+      uint64_t         tolerateUntil = 0;  // it leaves the hero be till then
+      uint64_t         heroHitAt     = 0;  // the hero hit it last
+      uint64_t         seenAt        = 0;  // found near the hero last
+      int32_t          hp            = -1;
+      bool             sit           = false;  // calm: it sits down while he keeps his distance
+      bool             sitting       = false;
+      bool             warned        = false;  // calm: it growled at him for coming near
+      bool             backing       = false;  // calm: it steps back from him first (it was at his throat)
       };
 
-    Wolf*       find(std::string_view id, Npc*& npc);
-    Npc*        locate(World& world, Npc* ptr, const Wolf& w);  // the wolf's npc if still in the world
+    Wolf*       find(std::string_view id);
+    Npc*        locate(World& world, const Wolf& w) const;  // O(1) EntityId lookup
     std::string idOf(World& world, const Npc& npc, const Wolf& w) const;
     std::string stateOf(World& world, Npc& npc, const Wolf& w, Npc& hero) const;
     bool        apply(World& world, Npc& npc, Wolf& w, std::string_view what, int64_t ms, bool sit, std::string& err);
@@ -78,9 +82,10 @@ class BeastWatch final {
     void        event(World& world, const Npc& npc, const Wolf& w, std::string_view kind, std::string_view detail);
     void        report(World& world, Npc& hero, uint64_t now);
 
-    Emit                          emit;
-    std::unordered_map<Npc*,Wolf> wolves;  // pointers are compared, followed only once found in the world
-    uint32_t                      serials    = 0;
-    uint64_t                      nextReport = 0;
-    bool                          listed     = false;  // the last report was not empty
+    Emit                                      emit;
+    std::unordered_map<modkit::EntityId,Wolf> wolves;  // keyed by EntityId to avoid raw-pointer ABA and O(N) scans
+    uint32_t                                  serials         = 0;
+    uint64_t                                  nextReport      = 0;
+    bool                                      listed          = false;  // the last report was not empty
+    bool                                      resumedFromGate = false;  // hp baselines invalidated while tick was gated
   };

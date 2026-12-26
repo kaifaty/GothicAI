@@ -316,7 +316,7 @@ Each step is a separate committ on the session thread. In main, only on command.
    - first NPC at the point of entry into the ground;
    - ellipsoid candidates sorted by distance;
    - spot-checking; miss - the arrow flies further.
-   - Same for NPC, which itself enters the arrow (`onMoveNpc`).
+   - Same for NPC, which itself enters the arrow (`onMoveNpc`): the bones are asked over the way the NPC made in that move.
    -  `½·g·dt²` drop for all projectiles. NPC-the archers will become a little more precise, this coincides with their own ballistics in the `bulletVelocity`.
 9. **`hitzones.{h,cpp}`** for the people and automatically for the rest of the; `Npc::rayHitZone(from,to,t)`.
 10. **Damage** (`damagecalculator.cpp`): for an accurate arrow there is no cube and decline in distance; damage × tension, after armor × zone multiplier.

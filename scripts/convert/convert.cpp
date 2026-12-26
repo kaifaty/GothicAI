@@ -1666,6 +1666,22 @@ int main(int argc, char** argv) {
           base=BaseStore::ensure(installation,archives,progress);
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
+        if(args[0]=="resolve") {
+          const auto baseKey=BaseImport::readIdentity(selected).fingerprint;
+          WorldCook::prepareWorlds(selected,baseKey);
+#if CONTENT_CONVERT_PACKED_MESH
+          if(!std::getenv("OPENGOTHIC_PACKED_MESHES")) {
+            try {
+              BaseStore::preparePackedMeshes(baseKey,
+                [](const auto& file) { PackedMesh::openCache(file); },
+                [&](const auto& file) { PackedMesh::cookCache(selected/"content"/"meshes",file,true); });
+              }
+            catch(const std::exception& e) {
+              std::cerr << "PackedMesh: " << e.what() << ", using source assets if unavailable\n";
+              }
+            }
+#endif
+          }
         }
       const auto* videoFingerprint=std::getenv("OPENGOTHIC_VIDEOS_FINGERPRINT");
       const bool videosDisabled=args[0]=="resolve" && videoFingerprint && !*videoFingerprint;

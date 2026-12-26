@@ -153,10 +153,10 @@ void Resources::loadBase(BaseStore::Profile profile) {
                                          [](std::string_view message) {
       Log::i(message);
       },{},profile);
-    inst->indexBaseContent();
     BaseImport::Files identityLoose;
     const auto identity=BaseImport::readIdentity(inst->automaticBase.path);
     inst->baseFingerprint=identity.fingerprint;
+    inst->indexBaseContent();
     rapidjson::Document metadata;
     metadata.Parse(identity.json.data(),identity.json.size());
     inst->baseArchives.clear();
@@ -318,16 +318,18 @@ void Resources::indexBaseContent() {
   baseWorlds.clear();
   packedMeshCache.reset();
   packedAssetDigests.clear();
-  if(const auto* path=std::getenv("OPENGOTHIC_PACKED_MESHES"); path && *path) {
-    try {
+  try {
+    const auto* path=std::getenv("OPENGOTHIC_PACKED_MESHES");
+    const auto archive=path ? FileUtil::pathFromUtf8(path) : BaseStore::packedMeshPath(baseFingerprint);
+    if(path ? (*path && std::string_view(path)!="0") : std::filesystem::is_regular_file(archive)) {
       const auto start=std::chrono::steady_clock::now();
-      packedMeshCache=PackedMesh::openCache(FileUtil::pathFromUtf8(path));
+      packedMeshCache=PackedMesh::openCache(archive);
       if(LoadProbe::enabled())
         Log::i("[static-cache] init_ns=",std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());
       }
-    catch(const std::exception& e) {
-      Log::e("PackedMesh: ",e.what(),", using source");
-      }
+    }
+  catch(const std::exception& e) {
+    Log::e("PackedMesh: ",e.what(),", using source");
     }
   std::ifstream manifestFile(root/"base-files.json",std::ios::binary);
   const std::string text{std::istreambuf_iterator<char>(manifestFile),std::istreambuf_iterator<char>()};
@@ -636,8 +638,10 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
     if(collisionMeshEnabled()) {
       const auto baseWorld = worldBaseDir(world);
       if(!baseWorld.empty()) {
-        const auto wcolPath = baseWorld/wcol::FileName;
         std::error_code ec;
+        auto wcolPath = baseWorld/wcol::FileName;
+        if(!fs::exists(baseWorld/"chunks.wci",ec))
+          wcolPath = BaseStore::worldCachePath(inst->baseFingerprint)/baseWorld.filename()/wcol::FileName;
         if(fs::is_regular_file(wcolPath,ec))
           files.push_back(wcolPath);
         }

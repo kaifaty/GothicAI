@@ -88,7 +88,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t placedItemZenId(const Item& item) const override;
     void setPhysicsMatrix(Item& item, const Tempest::Matrix4x4& matrix) override;
     void setPhysicsDisable(Item& item) override;
-    size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, size_t budget) override;
+    size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way, size_t budget) override;
     void itemHit(Item& item, asset::MaterialGroup material, float impulse, float mass) override;
 
     // inPfxRange: the visual is in the particles' range; out of it only stops and looped effects come
@@ -193,23 +193,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 load(Serialize& fin );
     void                 save(Serialize& fout);
-
-    class SaveNpcIndexScope final {
-      public:
-        static constexpr size_t SmallSaveThreshold = WorldObjects::SaveNpcIndexScope::SmallSaveThreshold;
-
-        explicit SaveNpcIndexScope(const World& world) noexcept
-          : scope(world.wobj) {}
-
-        SaveNpcIndexScope(const World&&) = delete;
-        SaveNpcIndexScope(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope& operator=(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope(SaveNpcIndexScope&&) = delete;
-        SaveNpcIndexScope& operator=(SaveNpcIndexScope&&) = delete;
-
-      private:
-        WorldObjects::SaveNpcIndexScope scope;
-      };
 
     uint32_t             npcId(const Npc* ptr) const;
     Npc*                 npcById(uint32_t id);
@@ -446,7 +429,12 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 elementalActorStatusCounts(uint32_t& outBurning, uint32_t& outChilled) const;
     void                 tickClothGpu(uint64_t dt);
     void                 clearClothGpu();
-    uint32_t             liveClothGpuCount() const;
+    struct ClothGpuCapes {
+      uint32_t wearers = 0;     // people near the hero, the hero too, in an armor with a cape
+      uint32_t live    = 0;     // of them with a simulated one
+      bool     hero    = false; // the hero has one
+      };
+    ClothGpuCapes        clothGpuCapes() const;
     void                 saveElementalField(SaveArchive& fout) const;
     void                 loadElementalField(SaveArchive& fin);
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);

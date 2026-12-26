@@ -295,6 +295,10 @@ Item* Npc::currentArmor() {
   return invent.currentArmor();
   }
 
+void Npc::autoEquipWeapons() {
+  invent.autoEquipWeapons(*this);
+  }
+
 Item* Npc::currentMeleeWeapon() {
   return invent.currentMeleeWeapon();
   }

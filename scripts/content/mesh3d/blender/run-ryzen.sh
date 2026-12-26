@@ -46,7 +46,7 @@ remote_scripts=$(printf '%s' "$remote_root/scripts" | sed "s/'/'\\\\''/g")
 ssh -T -o BatchMode=yes -o ConnectTimeout=10 ryzen "mkdir -p '$remote_scripts'"
 scp -q "$module_dir/"*.py "ryzen:$remote_root/scripts/"
 
-exec "$repo_root/scripts/gq" run --class batch --threads 6 --mem 8G \
+exec "$repo_root/scripts/gq" run --host ryzen --class batch --threads 6 --mem 8G \
     --gpu-mem 0 --max 30m --name "mesh3d-$mode" -- \
     env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
     MESA_LOADER_DRIVER_OVERRIDE=llvmpipe __GLX_VENDOR_LIBRARY_NAME=mesa \

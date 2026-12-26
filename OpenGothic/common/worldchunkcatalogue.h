@@ -91,13 +91,14 @@ class WorldCatalogue {
     asset::WorldMesh readOnce() const;
 
     friend asset::WorldMesh startWorldChunks(const std::filesystem::path&, const std::filesystem::path&,
-                                             const WorldCellManifest&, ChunkTable&, bool);
+                                             const WorldCellManifest&, ChunkTable&, bool, const std::filesystem::path&);
   };
 
 // The world load's chunk reading: with catalogue set, the catalogue start when the set allows it (above), else
 // readWorldChunks(dir, overrideDir, &chunks). Throws as readWorldChunks does.
 asset::WorldMesh startWorldChunks(const std::filesystem::path& dir, const std::filesystem::path& overrideDir,
-                                  const WorldCellManifest& manifest, ChunkTable& chunks, bool catalogue);
+                                  const WorldCellManifest& manifest, ChunkTable& chunks, bool catalogue,
+                                  const std::filesystem::path& outDir = {});
 
 // The triangles the world load read: the index's total after a catalogue start, else the landscape's.
 size_t loadedWorldTriangles(const asset::WorldMesh& landscape, const ChunkTable& chunks);

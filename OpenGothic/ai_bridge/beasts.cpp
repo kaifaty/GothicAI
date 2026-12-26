@@ -63,26 +63,46 @@ std::string_view modeName(uint8_t m) {
 BeastWatch::BeastWatch(Emit emit):emit(std::move(emit)) {
   }
 
-void BeastWatch::tick(World& world) {
+bool BeastWatch::hasActiveWolves(uint64_t now) const {
+  for(const auto& [eid,w]:wolves)
+    if(w.mode!=Mode::Free || now<w.tolerateUntil)
+      return true;
+  return false;
+  }
+
+void BeastWatch::tick(World& world, bool active) {
+  const uint64_t now = world.tickCount();
+  if(!active && !hasActiveWolves(now)) {
+    if(!resumedFromGate) {
+      for(auto& [eid,w]:wolves)
+        w.hp = -1;
+      resumedFromGate = true;
+      }
+    return;
+    }
+  resumedFromGate = false;
   Npc* hero = world.player();
   if(hero==nullptr)
     return;
-  const uint64_t now = world.tickCount();
 
   std::vector<std::pair<Npc*,Wolf*>> near;
   world.detectNpc(hero->position(),ScanRadius,[&](Npc& n) {
     if(&n==hero || !world.rules().isGuildWolf(n.guild()))
       return;
-    auto it = wolves.find(&n);
+    const auto eid = n.entityId();
+    if(!eid.valid())
+      return;
+    auto it = wolves.find(eid);
     if(it!=wolves.end() && it->second.instance!=n.instanceSymbol()) {
-      wolves.erase(it);  // the memory of a gone wolf, now another npc's
+      wolves.erase(it);
       it = wolves.end();
       }
     if(it==wolves.end()) {
       Wolf w;
+      w.entityId = eid;
       w.serial   = ++serials;
       w.instance = n.instanceSymbol();
-      it = wolves.emplace(&n,w).first;
+      it = wolves.emplace(eid,w).first;
       }
     Wolf&         w  = it->second;
     const int32_t hp = n.attribute(ATR_HITPOINTS);
@@ -126,7 +146,7 @@ void BeastWatch::tick(World& world) {
       continue;
       }
     if(w.mode!=Mode::Free) {
-      if(Npc* npc = locate(world,it->first,w))
+      if(Npc* npc = locate(world,w))
         release(world,*npc,w,"routine",now);
       w.mode = Mode::Free;
       }
@@ -245,9 +265,8 @@ bool BeastWatch::command(World& world, const rapidjson::Value& msg, std::string&
   const auto id   = JsonRead::str(msg,"npc");
   const auto what = JsonRead::str(msg,"do");
   const auto ms   = JsonRead::integer(msg,"ms",0);
-  Npc*  ptr = nullptr;
-  Wolf* w   = find(id,ptr);
-  Npc*  npc = w!=nullptr ? locate(world,ptr,*w) : nullptr;
+  Wolf* w   = find(id);
+  Npc*  npc = w!=nullptr ? locate(world,*w) : nullptr;
   if(npc==nullptr) {
     err = "no such wolf: " + std::string(id);
     return false;
@@ -303,13 +322,17 @@ std::string BeastWatch::console(World& world, std::string_view what, int64_t ms,
     });
   if(best==nullptr)
     return "no wolf near the hero";
-  auto it = wolves.find(best);
+  const auto eid = best->entityId();
+  if(!eid.valid())
+    return "no wolf near the hero";
+  auto it = wolves.find(eid);
   if(it==wolves.end() || it->second.instance!=best->instanceSymbol()) {
     Wolf w;
+    w.entityId = eid;
     w.serial   = ++serials;
     w.instance = best->instanceSymbol();
     w.seenAt   = world.tickCount();
-    it = wolves.insert_or_assign(best,w).first;
+    it = wolves.insert_or_assign(eid,w).first;
     }
   std::string err;
   if(!apply(world,*best,it->second,what,ms,sit,err))
@@ -388,7 +411,10 @@ void BeastWatch::release(World& world, Npc& npc, Wolf& w, std::string_view to, u
 bool BeastWatch::intercept(World& world, Npc& self, Npc& other, Npc* victim, PercType perc) {
   if(!world.rules().isGuildWolf(self.guild()))
     return false;
-  auto it = wolves.find(&self);
+  const auto eid = self.entityId();
+  if(!eid.valid())
+    return false;
+  auto it = wolves.find(eid);
   Npc* hero = world.player();
   if(it==wolves.end() || hero==nullptr || it->second.instance!=self.instanceSymbol())
     return false;
@@ -407,11 +433,12 @@ bool BeastWatch::intercept(World& world, Npc& self, Npc& other, Npc* victim, Per
 
 void BeastWatch::releaseAll(World& world) {
   const uint64_t now = world.tickCount();
-  for(auto& [ptr,w]:wolves) {
+  for(auto& [eid,w]:wolves) {
     w.tolerateUntil = 0;
+    w.hp            = -1;
     if(w.mode==Mode::Free)
       continue;
-    if(Npc* npc = locate(world,ptr,w))
+    if(Npc* npc = locate(world,w))
       release(world,*npc,w,"routine",now);
     w.mode = Mode::Free;
     }
@@ -419,13 +446,14 @@ void BeastWatch::releaseAll(World& world) {
 
 void BeastWatch::clear() {
   wolves.clear();
-  nextReport = 0;
-  listed = false;
+  nextReport      = 0;
+  listed          = false;
+  resumedFromGate = false;
   }
 
 std::string BeastWatch::status() const {
   size_t held = 0, tolerant = 0;
-  for(auto& [ptr,w]:wolves) {
+  for(auto& [eid,w]:wolves) {
     if(w.mode!=Mode::Free)
       ++held;
     if(w.tolerateUntil!=0)
@@ -435,25 +463,22 @@ std::string BeastWatch::status() const {
          std::to_string(tolerant) + " leave the hero be";
   }
 
-BeastWatch::Wolf* BeastWatch::find(std::string_view id, Npc*& npc) {
+BeastWatch::Wolf* BeastWatch::find(std::string_view id) {
   const auto at = id.find('#');
   if(at==std::string_view::npos)
     return nullptr;
   const auto serial = uint32_t(std::strtoul(std::string(id.substr(at+1)).c_str(),nullptr,10));
-  for(auto& [ptr,w]:wolves)
-    if(w.serial==serial) {
-      npc = ptr;
+  for(auto& [eid,w]:wolves)
+    if(w.serial==serial)
       return &w;
-      }
   return nullptr;
   }
 
-Npc* BeastWatch::locate(World& world, Npc* ptr, const Wolf& w) {
-  const uint32_t n = world.npcCount();
-  for(uint32_t i=0; i<n; ++i)
-    if(world.npcById(i)==ptr)
-      return ptr->instanceSymbol()==w.instance ? ptr : nullptr;
-  return nullptr;
+Npc* BeastWatch::locate(World& world, const Wolf& w) const {
+  if(!w.entityId.valid())
+    return nullptr;
+  Npc* npc = world.findNpcByEntityId(w.entityId);
+  return (npc!=nullptr && npc->instanceSymbol()==w.instance) ? npc : nullptr;
   }
 
 std::string BeastWatch::idOf(World& world, const Npc& npc, const Wolf& w) const {
@@ -489,10 +514,13 @@ void BeastWatch::report(World& world, Npc& hero, uint64_t now) {
   Npc* focus = hero.target();
   int  count = 0;
   j.array("wolves");
-  for(auto& [ptr,w]:wolves) {
+  for(auto& [eid,w]:wolves) {
     if(w.seenAt!=now)
       continue;
-    Npc& npc = *ptr;
+    Npc* npcPtr = locate(world,w);
+    if(npcPtr==nullptr)
+      continue;
+    Npc& npc = *npcPtr;
     if(npc.isDead())
       continue;
     const float d = std::sqrt(npc.qDistTo(hero));

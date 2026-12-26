@@ -14,6 +14,7 @@
 
 #include "chatoverlay.h"
 #include "linelibrary.h"
+#include "modkit/entityid.h"
 #include "npcfind.h"
 #include "playervoice.h"
 
@@ -69,16 +70,22 @@ class SpeechDirector final {
     std::string debugDeclineDeal();
     void        ensureChat();
 
+    // O(1) EntityId lookup with safe fallback to AiNpc::npcBySymbol on cache miss/invalidation.
+    static Npc* resolveNpc(World& world, std::string_view symbol, modkit::EntityId& cachedId,
+                           bool* missing = nullptr);
+
   private:
     struct Voice final {
       std::string                  line;
       std::string                  npc;
+      modkit::EntityId             npcId;
       std::shared_ptr<VoiceBuffer> buf;
       Tempest::SoundEffect         effect;
-      uint64_t                     startedAt = 0;  // world ticks
-      uint64_t                     drainedAt = 0;  // app ticks
-      bool                         sized     = false;  // the line got its real length
-      bool                         overlay   = false;  // said on the move: no output barrier to correct
+      uint64_t                     startedAt  = 0;      // world ticks
+      uint64_t                     drainedAt  = 0;      // app ticks
+      bool                         sized      = false;  // the line got its real length
+      bool                         overlay    = false;  // said on the move: no output barrier to correct
+      bool                         npcMissing = false;  // fallback scan confirmed entity is gone
       };
 
     struct OriginalLine final {
@@ -86,9 +93,11 @@ class SpeechDirector final {
       };
 
     struct Addressed final {
-      std::string to, line;    // the npc it is said to, the line
-      uint64_t    until = 0;   // tick: no longer
-      int32_t     heard = 0;   // accents it heard
+      std::string      to, line;    // the npc it is said to, the line
+      modkit::EntityId npcId;       // cached EntityId of the speaker (map key)
+      modkit::EntityId toId;        // cached EntityId of `to`
+      uint64_t         until = 0;   // tick: no longer
+      int32_t          heard = 0;   // accents it heard
       };
 
     static constexpr uint64_t ThinkMax = 12000;  // ms: no answer by then, it stops thinking
@@ -102,7 +111,7 @@ class SpeechDirector final {
     void        tickAddressed(World& world);
     bool        canSpeak() const;
     std::string focusSymbol(World& world) const;
-    Npc*        pickListener(World& world) const;
+    Npc*        pickListener(World& world);
     void        onLineStarted(const LineLibrary::Line& line);
     void        onOriginalLine(std::string_view id);
 
@@ -118,8 +127,11 @@ class SpeechDirector final {
     std::unordered_map<std::string,OriginalLine,AiNpc::StringHash,AiNpc::StringEqual> originalLines;
     std::unique_ptr<ChatOverlay>                                                  chat;
     std::string                                                                   listener;
+    modkit::EntityId                                                              listenerId;
     std::string                                                                   lastAddressee;
+    modkit::EntityId                                                              lastAddresseeId;
     std::string                                                                   thinker;
+    modkit::EntityId                                                              thinkerId;
     std::unordered_map<std::string,Addressed,AiNpc::StringHash,AiNpc::StringEqual>    addressed;
     bool                                                                          pttHeld     = false;
     uint64_t                                                                      listenUntil = 0;

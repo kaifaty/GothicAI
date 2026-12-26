@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
-#include <cstdio>
+#include <iostream>
 #include <cstring>
 #include <stdexcept>
 #include <fstream>
@@ -462,9 +462,9 @@ void PackedMesh::cookCache(const fs::path& meshes,const fs::path& output,bool co
         throw std::runtime_error("DDS tail round trip failed: "+path.string());
       }
     }
-  std::printf("verified_dds=%zu\n",tails.size());
+  std::cout << "verified_dds=" << tails.size() << '\n';
   auto ms=[](auto t){return std::chrono::duration<double,std::milli>(t).count();};
-  std::printf("verified=%zu glb_bytes=%zu cache_bytes=%zu read_ms=%.3f pack_ms=%.3f cache_ms=%.3f\n",
-              count,sourceBytes,packedBytes,ms(read),ms(pack),ms(load));
+  std::cout << "verified=" << count << " glb_bytes=" << sourceBytes << " cache_bytes=" << packedBytes
+            << " read_ms=" << ms(read) << " pack_ms=" << ms(pack) << " cache_ms=" << ms(load) << '\n';
   }
 #endif

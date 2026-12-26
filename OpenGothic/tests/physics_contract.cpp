@@ -928,6 +928,9 @@ int main() {
     testNpcFrozenBodyReplacement();
     testNearestBodyZone();
     testFlightBeforeWall();
+    testFlightInLongFrames();
+    testGetupRoom();
+    testBladeAndBodyInLongFrames();
     testNpcScalarWitness();
     testNpcSeparatedContactResponse();
     testFixedStepCarry();
@@ -935,6 +938,7 @@ int main() {
     testItemDeepestContact();
     testItemWake();
     testItemWeaponWake();
+    testItemWakeOnTheWay();
     testContracts();
     testCharacterVirtual();
     testVirtualFloorGuard();

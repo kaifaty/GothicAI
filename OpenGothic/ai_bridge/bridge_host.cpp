@@ -46,6 +46,7 @@ void AiBridge::Impl::bindHost() {
   host.onObservedPerception.bind(this,&AiBridge::Impl::onObservedPerception);
   host.onPhysicsNoiseHeard .bind(this,&AiBridge::Impl::onPhysicsNoiseHeard);
   host.onCombatHit         .bind(this,&AiBridge::Impl::onCombatHit);
+  host.onNpcDied           .bind(this,&AiBridge::Impl::onNpcDied);
   host.onHeroDeed          .bind(this,&AiBridge::Impl::onHeroDeed);
   host.onModFact           .bind(this,&AiBridge::Impl::onModFact);
   host.onModCatalogChanged .bind(this,&AiBridge::Impl::onModCatalogChanged);
@@ -132,6 +133,7 @@ void AiBridge::Impl::unbindHost() {
   host.onObservedPerception.ubind(this,&AiBridge::Impl::onObservedPerception);
   host.onPhysicsNoiseHeard .ubind(this,&AiBridge::Impl::onPhysicsNoiseHeard);
   host.onCombatHit         .ubind(this,&AiBridge::Impl::onCombatHit);
+  host.onNpcDied           .ubind(this,&AiBridge::Impl::onNpcDied);
   host.onHeroDeed          .ubind(this,&AiBridge::Impl::onHeroDeed);
   host.onModFact           .ubind(this,&AiBridge::Impl::onModFact);
   host.onModCatalogChanged .ubind(this,&AiBridge::Impl::onModCatalogChanged);
@@ -166,7 +168,6 @@ void AiBridge::Impl::onStartLoading() {
   runtime.clear();
   story.clear();
   deathScan.clear();
-  nextDeathScan = 0;
   necro.clear();
   fate.clear();
   if(auto world = GameHost::inst().activeWorld()) {
@@ -311,6 +312,16 @@ void AiBridge::Impl::onCombatHit(Npc& npc, Npc& by, int32_t damage, std::string_
          .integer("damage",damage).integer("hp",npc.attribute(ATR_HITPOINTS))
          .integer("hp_max",npc.attribute(ATR_HITPOINTSMAX))
          .boolean("down",npc.isDown()).boolean("dead",npc.isDead()).str("kind",kind).finish());
+  }
+
+void AiBridge::Impl::onNpcDied(Npc& dead, Npc* killer) {
+  auto& host = GameHost::inst();
+  if(host.loadState()!=GameHost::LoadState::Idle)
+    return;
+  World* world = host.activeWorld();
+  if(world==nullptr || &dead.world()!=world)
+    return;
+  deathScan.noteDeath(dead,killer);
   }
 
 bool AiBridge::Impl::onSvmLine(Npc& npc, std::string_view svm, std::string_view line, Npc* target, bool overlay) {

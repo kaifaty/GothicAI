@@ -918,6 +918,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       }
     void      delItem    (size_t id, uint32_t amount);
     void      delItemByUid(modkit::ItemUid uid, uint32_t amount);
+    void      autoEquipWeapons();
     void      useItem    (size_t item);
     void      useItem    (size_t item, uint8_t slotHint, bool force);
     void      useItemByUid(modkit::ItemUid uid);
@@ -1508,6 +1509,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       std::vector<Tempest::Matrix4x4> ragdollPose;
       Tempest::Matrix4x4              objectMatrix;
       HighFall                        highFall;
+      uint64_t                        getupBlockedTick = 0; // no room to stand up since then
+      uint64_t                        getupCheckTick   = 0;
       Tempest::Vec3                   pendingSpellImpulse = {};
       std::weak_ptr<NpcRecord>        spellImpulseCulprit;
       BodyImpactWindow                bodyImpactWindow;

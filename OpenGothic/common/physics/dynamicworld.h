@@ -147,6 +147,7 @@ class DynamicWorld final {
       P_Interactive,
       P_Editor,
       P_MovableVob,
+      P_IceSlab,
       P_Fragment // a body of debris; the payload is its prop's BodyData
       };
 
@@ -265,6 +266,13 @@ class DynamicWorld final {
         bool virtualDiagnostics(CharacterVirtualDiagnostics& out) const;
 
         bool  hasCollision() const;
+
+        struct GetupPlace {
+          Tempest::Vec3 at;
+          bool          floor = false; // something solid under the body
+          bool          room  = true;  // for a standing one at this place
+          };
+        GetupPlace getupPlace(const Tempest::Vec3& pelvis, float stepHeight) const;
 
       private:
         DynamicWorld*       owner  = nullptr;
@@ -409,7 +417,6 @@ class DynamicWorld final {
         void  setSpellId(int spl);
         void  setTargetRange(float tgRange);
 
-        void  move(const Tempest::Vec3& to);
         void  setPosition  (const Tempest::Vec3& pos);
         void  setDirection (const Tempest::Vec3& dir);
         float pathLength() const;
@@ -431,7 +438,6 @@ class DynamicWorld final {
         BulletCallback*     cb    = nullptr;
 
         Tempest::Vec3       pos={};
-        Tempest::Vec3       lastPos={};
 
         Tempest::Vec3       dir={};
         float               dirL=0.f;
@@ -870,6 +876,7 @@ class DynamicWorld final {
     void           tickElemental(ElementalField& field, float dtSec,
                                  const Tempest::Vec3& observerPos, bool hasObserver = true);
     void           clearElemental();
+    void           releaseIceLoads();
     ElementalStats elementalStats() const;
     bool           isOnFrozenWater(const Tempest::Vec3& pos) const;
 
@@ -905,6 +912,7 @@ class DynamicWorld final {
     bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
+    CollisionWorld::QueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,
                                  uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);

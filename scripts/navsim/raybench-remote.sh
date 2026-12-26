@@ -19,7 +19,7 @@ if [[ "$stage" != selftest ]]; then
   threads=28;memory=5G
   [[ "$stage" != run ]] || gpu=3G
   # quiet must fit in ~30 minutes; otherwise preserve the competing-job snapshot.
-  status="$("$root/scripts/gq" status)"
+  status="$("$root/scripts/gq" status --host ryzen)"
   if ! printf '%s\n' "$status" | rg -q 'running|queued'; then job_class=quiet; fi
 fi
 if [[ "$stage" == scaling ]]; then
@@ -30,7 +30,7 @@ if [[ "$stage" == scaling ]]; then
   quiet_deadline=$(( $(date +%s) + 2400 ))
   if (( CODEX_TASK_CHECK_DEADLINE < quiet_deadline )); then quiet_deadline=$CODEX_TASK_CHECK_DEADLINE; fi
   if CODEX_TASK_CHECK_DEADLINE="$quiet_deadline" CHECK_MIN_WORK=600 \
-      bash "$deadline_helper" "$root/scripts/gq" run --class quiet --threads "$threads" \
+      bash "$deadline_helper" "$root/scripts/gq" run --host ryzen --class quiet --threads "$threads" \
       --mem "$memory" --max 30m --name 'navsim raybench scaling quiet' \
       -- bash "$task/source/scripts/navsim/raybench/phase.sh" "$stage" "$threads" quiet 2>"$quiet_log"; then
     job_class=quiet
@@ -43,7 +43,7 @@ if [[ "$stage" == scaling ]]; then
   fi
 fi
 if [[ "$stage" != scaling || "$job_class" != quiet ]]; then
-  bash "$deadline_helper" "$root/scripts/gq" run --class "$job_class" --threads "$threads" \
+  bash "$deadline_helper" "$root/scripts/gq" run --host ryzen --class "$job_class" --threads "$threads" \
     --mem "$memory" --gpu-mem "$gpu" --max "$max_time" --name "navsim raybench $stage" \
     -- bash "$task/source/scripts/navsim/raybench/phase.sh" "$stage" "$threads" "$job_class"
 fi

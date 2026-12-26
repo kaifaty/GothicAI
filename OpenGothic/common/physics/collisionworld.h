@@ -31,6 +31,7 @@ class Skeleton;
 class HitZones;
 class Ragdoll;
 class Cloth;
+struct ItemWakeStroke;
 struct MeleeBladeSegment;
 struct MeleeBodyCapsule;
 struct MeleeShadowBody;
@@ -294,8 +295,12 @@ class CollisionWorld final {
     void setRagdollBirthGuardEnabled(bool enabled);
     void setBodyImpactEnabled(bool enabled);
     bool itemWakeEnabled() const { return itemWake; }
-    void setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback);
-    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max,
+    using ItemWake = std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t)>;
+    void setItemWakeCallback(ItemWake callback);
+    // A support is gone: what slept on it, with a body or without one, wakes from the next tick on. min, max: its bounds
+    // with a little room above. Jolt itself wakes nobody when a body is removed.
+    void releaseLoad(const Tempest::Vec3& min, const Tempest::Vec3& max);
+    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way = {},
                            PhysicsDemand::Site site=PhysicsDemand::Site::current());
     struct WaterBodySnapshot {
       const CollisionBody* body = nullptr;
@@ -344,6 +349,8 @@ class CollisionWorld final {
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
     bool hasCollision(const JPH::Shape* shape, const Tempest::Vec3& center, Tempest::Vec3& normal, Interactive*& vob,
                       const CapsuleContact& contact = {}) const;
+    // An upright capsule of this height on `feet` touches nothing solid; loose Items, debris and people do not count.
+    bool hasRoom(const Tempest::Vec3& feet, float radius, float height) const;
     bool capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::Vec3& firstCenter, const Tempest::Vec3& lastCenter) const;
 
     // Diagnostic: every contact of the body's own shape at its current pose,
@@ -494,6 +501,7 @@ class CollisionWorld final {
     void sampleMeleeBench();
     void wakeItems();
     void wakeShadowItems();
+    void wakeReleasedLoads();
     void recoverItems();
     void prepareItemSweeps();
     void recoverTunneledItems();
@@ -545,8 +553,13 @@ class CollisionWorld final {
     Cloth* cloth = nullptr;
     bool buoyancy = true;
     bool itemWake = true;
-    std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> itemWakeCallback;
+    ItemWake itemWakeCallback;
     size_t itemWakeCursor = 0;
+    struct ReleasedLoad {
+      Tempest::Vec3 min, max;
+      int           tries = 0;
+      };
+    std::vector<ReleasedLoad> releasedLoads;
     size_t itemSweepCursor = 0;
     std::vector<std::pair<CollisionBody*,Tempest::Vec3>> itemSweeps;
     const Item* itemTraceTarget = nullptr;

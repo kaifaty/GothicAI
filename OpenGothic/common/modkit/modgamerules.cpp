@@ -283,13 +283,12 @@ ModGameRules::ModGameRules(Config cfg)
 ModGameRules::~ModGameRules() = default;
 
 void ModGameRules::initDefaults() {
-  if(config.playerArchetype.empty())
-    config.playerArchetype = "PC_HERO";
-
-  const std::string heroSym = normalizeSymbol(config.playerArchetype);
-  symbolToId[heroSym]         = kPlayerSymbolId;
-  idToSymbol[kPlayerSymbolId] = heroSym;
-  symbolToId["PC_HERO"]       = kPlayerSymbolId;
+  if(!config.playerArchetype.empty()) {
+    const std::string heroSym = normalizeSymbol(config.playerArchetype);
+    symbolToId[heroSym]         = kPlayerSymbolId;
+    idToSymbol[kPlayerSymbolId] = heroSym;
+    symbolToId["PC_HERO"]       = kPlayerSymbolId;
+    }
 
   // Baseline Action-RPG guild traits, physics values, attitudes, and standalone state machine.
   guildTable.rebuild(nullptr);
