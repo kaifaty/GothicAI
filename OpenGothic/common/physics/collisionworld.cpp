@@ -2729,9 +2729,9 @@ uint64_t CollisionWorld::geometryEpoch() const { return impl->geometryEpoch; }
 void CollisionWorld::bumpGeometryEpoch() { ++impl->geometryEpoch; }
 uint64_t CollisionWorld::landscapeStaticEpoch() const { return impl->landscapeStaticEpoch; }
 uint64_t CollisionWorld::occluderEpoch() const { return impl->occluderEpoch; }
-bool CollisionWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float z) const {
+bool CollisionWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float z, uint64_t since) const {
   for(const auto& box : impl->movedLandscapeBoxes)
-    if(x>=box.minX && x<=box.maxX && z>=box.minZ && z<=box.maxZ &&
+    if(box.move>since && x>=box.minX && x<=box.maxX && z>=box.minZ && z<=box.maxZ &&
        yTop>=box.minY && yBot<=box.maxY)
       return true;
   return false;
