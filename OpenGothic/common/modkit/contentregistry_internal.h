@@ -53,6 +53,9 @@ bool hasWithAlias(const MapT& map, std::string_view id) {
   return findWithAlias(map, id) != map.end();
   }
 
+// What a reload compares about a world: it cannot move under a running session.
+inline std::string worldPlace(const WorldDef& w) { return w.worldFile + "\n" + w.contentDir; }
+
 bool parsePatchPath(std::string_view raw, std::vector<PathSeg>& out, std::string& error);
 
 std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view fallback = {});
