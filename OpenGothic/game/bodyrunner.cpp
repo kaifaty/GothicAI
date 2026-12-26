@@ -17,6 +17,7 @@
 #include "game/bodycontroller.h"
 #include "game/bodyarena.h"
 #include "game/bodyarenageometry.h"
+#include "import/groundmaterials.h"
 #include "game/bodytrajectory.h"
 #include "societyexport.h"
 #include "testbench.h"
@@ -1520,6 +1521,7 @@ int main(int argc, const char** argv) {
     CommandLine commandLine(argc,argv);
     Resources resources;
     Gothic gothic;
+    gothic.setUngroupedGround(UngroupedGround);
     auto stuckLogger = StuckLogger::fromEnvironment();
     gothic.isNpcInDialogFn = [](const Npc*) { return false; };
     gothic.setupGlobalScripts();

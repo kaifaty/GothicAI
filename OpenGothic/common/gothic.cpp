@@ -1161,6 +1161,10 @@ std::string_view Gothic::defaultOutputUnits() const {
   return ouDef;
   }
 
+std::span<const std::string_view> Gothic::ungroupedGround() const {
+  return Resources::isStandaloneMode() ? std::span<const std::string_view>{} : baseGround;
+  }
+
 std::string_view Gothic::menuMain() const {
   if(game && game->rules())
     return game->rules()->menuMain();

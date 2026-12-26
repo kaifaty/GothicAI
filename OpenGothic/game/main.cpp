@@ -17,6 +17,7 @@
 #include "mainwindow.h"
 #include "gothic.h"
 #include "gamemusic.h"
+#include "import/groundmaterials.h"
 #include "build.h"
 #include "commandline.h"
 #include "resources.h"
@@ -137,6 +138,7 @@ int main(int argc,const char** argv) {
   try {
   Resources            resources{device};
   Gothic               gothic;
+  gothic.setUngroupedGround(UngroupedGround);
   GameMusic            music;
   gothic.setupGlobalScripts();
   AiBridge             aiBridge;
