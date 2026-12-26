@@ -698,7 +698,7 @@ void onRoutineChange(Sim& sim, uint32_t npc) {
   if(e==s.entry[npc] || e==NoEntry)
     return;
   s.entry[npc] = e;
-  emit(sim,EventKind::RoutineEntry,npc,0,w.routines.state[w.entryIndex(npc,e)],entryPoint(sim,npc,e));
+  emit(sim,EventKind::RoutineEntry,npc,0,entryState(sim,npc,e),entryPoint(sim,npc,e));
   }
 
 void onArrival(Sim& sim, uint32_t npc) {
@@ -882,13 +882,29 @@ uint32_t entryPoint(const Sim& sim, uint32_t npc, uint16_t e) {
   if(!sim.s.travelGoals.empty())
     if(auto it = sim.s.travelGoals.find(npc); it!=sim.s.travelGoals.end())
       return it->second;
+  // Between shifts, staying with the routine means waiting where the last
+  // activity ended, not commuting back to an unattended post.
+  if(socialEnabled(sim) && sim.world->offDutyState!=NoState && e!=NoEntry &&
+     sim.s.social.dutyGroupOf[npc]!=NoDutyGroup && entryState(sim,npc,e)==sim.world->offDutyState &&
+     sim.world->routines.state[sim.world->entryIndex(npc,e)]!=sim.world->offDutyState)
+    return sim.s.place[npc];
   return e==NoEntry ? NoPoint : sim.world->routines.point[sim.world->entryIndex(npc,e)];
   }
 
 uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e) {
   if(npc>=sim.world->npcs.size())
     return sim.s.guests[npc-sim.world->npcs.size()].goalState;
-  return e==NoEntry ? NoState : sim.world->routines.state[sim.world->entryIndex(npc,e)];
+  if(e==NoEntry)
+    return NoState;
+  const auto& w = *sim.world;
+  const auto state = w.routines.state[w.entryIndex(npc,e)];
+  if(socialEnabled(sim) && w.offDutyState!=NoState &&
+     sim.s.social.dutyGroupOf[npc]!=NoDutyGroup && !isOnDutyShift(sim,npc,sim.s.now)) {
+    const auto work = cachedNeedIndex(w,w.socialIdx.needWork,"work");
+    if(work<needCount(w) && fills(w,state,work))
+      return w.offDutyState;
+    }
+  return state;
   }
 
 void adjustNeedLevel(Sim& sim, uint32_t npc, size_t need, double delta) {
@@ -1114,7 +1130,7 @@ void reset(Sim& sim, uint64_t seed) {
     Time next = 0;
     const auto e = entryAt(w,i,s.now,&next);
     s.entry[i] = e;
-    emit(sim,EventKind::RoutineEntry,i,0,w.routines.state[w.entryIndex(i,e)],entryPoint(sim,i,e));
+    emit(sim,EventKind::RoutineEntry,i,0,entryState(sim,i,e),entryPoint(sim,i,e));
     // The start does the entry in force where the engine's placement put the NPC: its point, or a free one
     // nearby when that freepoint is taken, or the point of the last entry with a point. It does not walk.
     startEntry(sim,i,s.place[i]);

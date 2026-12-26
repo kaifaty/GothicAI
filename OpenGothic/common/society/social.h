@@ -282,7 +282,7 @@ struct SocialConfig {
   std::unordered_map<uint32_t,SocialRole> guildRoles;
   std::unordered_map<uint32_t,DutyRole> dutyRoles;
   std::vector<std::string> merchantIds, innkeeperIds, productionStates, foodStates;
-  std::string talkState, mealState;
+  std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
   bool    equalSimulation  = true;    // simulate ALL human NPCs equally (no static plot ban)
   bool    pairedSocialOnly = true;    // mask empty-point standalone smalltalk in favor of paired Chat

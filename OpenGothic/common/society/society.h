@@ -254,6 +254,8 @@ struct World {
     size_t size() const { return state.size(); }
     } schedules;
 
+  uint16_t forageState = NoState;            // subsistence activity with no wage or stock debit
+  uint16_t offDutyState = NoState;           // free routine between guarded shifts
   std::vector<std::string> stateNames;       // ZS_* names, sorted
   std::vector<uint16_t>    followState;      // by state: its follow-on (FollowStates) or NoState
   uint16_t                 schedulerState = NoState; // ZS_MM_ALLSCHEDULER, when an NPC uses it
