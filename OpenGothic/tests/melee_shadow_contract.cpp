@@ -819,35 +819,38 @@ void testShadowGridZeroAllocSteadyState() {
   std::vector<size_t> out;
   out.reserve(256);
 
-  // Warm up 64 bodies across a 4x4 grid of 2m cells (0..8m) + 1 overflow body.
-  for(size_t i = 0; i < 64; ++i) {
+  // Warm up 1 overflow body (slot 0) + 64 bodies across a 4x4 grid of 2m cells (0..8m) at slots 1..64.
+  grid.addEmpty();
+  grid.update(0, BoxBounds{0.f, 0.f, 0.f, 20.f, 2.f, 20.f}.toAABox());
+  for(size_t i = 1; i <= 64; ++i) {
+    const size_t k = i - 1;
     grid.addEmpty();
-    const float x = static_cast<float>(i % 4u) * 2.0f + 0.5f;
-    const float z = static_cast<float>((i / 4u) % 4u) * 2.0f + 0.5f;
+    const float x = static_cast<float>(k % 4u) * 2.0f + 0.5f;
+    const float z = static_cast<float>((k / 4u) % 4u) * 2.0f + 0.5f;
     grid.update(i, BoxBounds{x, 0.f, z, x + 0.4f, 1.8f, z + 0.4f}.toAABox());
     }
-  grid.addEmpty();
-  grid.update(64, BoxBounds{0.f, 0.f, 0.f, 20.f, 2.f, 20.f}.toAABox());
 
   // Move several bodies to a second cell once and back so freeHead & all cell buckets are warm.
-  for(size_t i = 0; i < 16; ++i) {
-    const float x = static_cast<float>(i % 4u) * 2.0f + 0.5f;
-    const float z = static_cast<float>((i / 4u) % 4u) * 2.0f + 0.5f;
+  for(size_t i = 1; i <= 16; ++i) {
+    const size_t k = i - 1;
+    const float  x = static_cast<float>(k % 4u) * 2.0f + 0.5f;
+    const float  z = static_cast<float>((k / 4u) % 4u) * 2.0f + 0.5f;
     grid.update(i, BoxBounds{x + 2.0f, 0.f, z, x + 2.4f, 1.8f, z + 0.4f}.toAABox());
     grid.update(i, BoxBounds{x, 0.f, z, x + 0.4f, 1.8f, z + 0.4f}.toAABox());
     }
 
   ScopedAllocCounter ac;
   // 1. Same-cell updates must do 0 allocations (and return false).
-  for(size_t i = 0; i < 64; ++i) {
-    const float x = static_cast<float>(i % 4u) * 2.0f + 0.6f;
-    const float z = static_cast<float>((i / 4u) % 4u) * 2.0f + 0.6f;
+  for(size_t i = 1; i <= 64; ++i) {
+    const size_t k = i - 1;
+    const float  x = static_cast<float>(k % 4u) * 2.0f + 0.6f;
+    const float  z = static_cast<float>((k / 4u) % 4u) * 2.0f + 0.6f;
     CHECK(!grid.update(i, BoxBounds{x, 0.f, z, x + 0.3f, 1.8f, z + 0.3f}.toAABox()));
     }
   // 2. Cross-cell updates into warm buckets using freeHead nodes must do 0 allocations.
   for(int rep = 0; rep < 20; ++rep) {
     const float ox = (rep % 2 == 0) ? 2.0f : 0.0f;
-    CHECK(grid.update(0, BoxBounds{0.5f + ox, 0.f, 0.5f, 0.9f + ox, 1.8f, 0.9f}.toAABox()));
+    CHECK(grid.update(1, BoxBounds{0.5f + ox, 0.f, 0.5f, 0.9f + ox, 1.8f, 0.9f}.toAABox()));
     }
   // 3. eraseSwap + addEmpty + update within reserved capacities must do 0 allocations.
   for(int rep = 0; rep < 20; ++rep) {
