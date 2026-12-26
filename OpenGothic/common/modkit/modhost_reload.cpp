@@ -90,7 +90,7 @@ std::vector<std::string> quotedNames(std::string_view text) {
   return out;
   }
 
-// Tables GameSession re-reads after the host has accepted the data.
+// Files the game re-reads by their place, listed in mod.json or not, after the host has accepted the data.
 bool isLiveTable(const fs::path& rel) {
   if(rel.extension() != ".json")
     return false;
@@ -100,7 +100,7 @@ bool isLiveTable(const fs::path& rel) {
     return true;
   if(name == "cameras.json" || name == "fight_ai.json")
     return dir.empty() || dir == "data" || dir == "content";
-  return dir == "data" && (name == "sfx.json" || name == "music.json" ||
+  return dir == "data" && (name == "strings.json" || name == "sfx.json" || name == "music.json" ||
                            name == "visualfx.json" || name == "particles.json");
   }
 
@@ -597,7 +597,9 @@ std::vector<ReloadFile> ModHost::explainReload(const fs::path& modsRoot, const R
         return;
       const bool asset   = *rel.begin() == "content";
       const bool table   = isLiveTable(rel);
-      const auto since   = asset && !table ? assetsLoadedAt : dataLoadedAt;
+      const bool ai      = rel.lexically_relative(aiDir).generic_string().rfind("..", 0) != 0 && rel.extension() == ".json";
+      // A data reload reads neither the assets nor the AI pack, so their edits stay pending.
+      const auto since   = (asset && !table) || ai ? assetsLoadedAt : dataLoadedAt;
       const auto written = file.last_write_time(ec);
       if(ec || (!fresh && written <= since))
         return;
@@ -607,13 +609,13 @@ std::vector<ReloadFile> ModHost::explainReload(const fs::path& modsRoot, const R
       row.file   = relText;
       row.path   = file.path();
       row.change = fresh ? "added" : "changed";
-      if(rel.lexically_relative(aiDir).generic_string().rfind("..", 0) != 0 && rel.extension() == ".json") {
+      if(ai) {
         row.decision = ReloadDecision::Full;
-        row.reason   = "the AI session reads it when it connects; reconnect it or run 'mod reload --full'";
+        row.reason   = "the AI session reads it when it connects; reconnect it after the edit or run 'mod reload --full'";
         }
       else if(table) {
         row.decision = rejected ? ReloadDecision::Unchecked : ReloadDecision::Data;
-        row.reason   = rejected ? "read after the data is accepted" : "audio, effect, camera and fight tables are read again";
+        row.reason   = rejected ? "read after the data is accepted" : "audio, effect, camera and fight tables and UI strings are read again";
         }
       else if(asset) {
         row.decision = ReloadDecision::Full;

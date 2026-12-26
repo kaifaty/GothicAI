@@ -943,8 +943,10 @@ void testReloadPreview(const fs::path& tmpRoot) {
     writeFile(r / "mods/addon/content/.cache/a.bin", "x");
     writeFile(r / "mods/addon/content/.hidden", "x");
     writeFile(r / "game/ai/world.json", "{ }");
+    writeFile(r / "mods/addon/data/strings.json", R"({ "strings": { "HELLO": "Hi" } })");
     });
-  CHECK(p.accepted && !p.requiresFullReload && p.files.size() == 4);
+  CHECK(p.accepted && !p.requiresFullReload && p.files.size() == 5);
+  CHECK(is(p, "addon", "data/strings.json", "changed", ReloadDecision::Data, false));
   CHECK(is(p, "addon", "content/textures/a.txt", "changed", ReloadDecision::Full, false));
   CHECK(is(p, "addon", "content/sfx.d/hit.json", "changed", ReloadDecision::Data, false));
   CHECK(is(p, "addon", "README.md", "changed", ReloadDecision::Unused, false));
@@ -981,6 +983,29 @@ void testReloadPreview(const fs::path& tmpRoot) {
     });
   CHECK(p.accepted && p.files.size() == 2 && is(p, "pv", "data/recipes.json", "unlisted", ReloadDecision::Data, false));
 
+  // Items of base_gothic carry their own runtime id and take another path through the loader.
+  {
+    const auto dir = tmpRoot / "preview/fixed-id";
+    const auto items = [](const char* effects) {
+      return std::string(R"({ "items": [{ "id": "base_gothic:ring", "name": "Ring", "category": "ring", "base_value": 5, "runtime_id": 7)") +
+             effects + " }] }";
+      };
+    writeFile(dir / "base_gothic/mod.json", R"({ "id": "base_gothic", "version": "1.0.0", "sdk_api": "^4.0", "data": ["data/items.json"] })");
+    writeFile(dir / "base_gothic/data/items.json", items(""));
+    modkit::ContentRegistry  reg;
+    modkit::ModHost          host;
+    std::vector<std::string> warnings;
+    std::string              report, err;
+    CHECK(host.loadFromDirectory(dir, reg, warnings, err));
+    CHECK(reg.findItem("base_gothic:ring") != nullptr);
+    writeFile(dir / "base_gothic/data/items.json", items(R"(, "equip_effects": [{ "type": "stat_delta", "stat": "dex", "amount": 1 }])"));
+    const auto fixed = host.previewReload(reg, dir);
+    CHECK(!fixed.accepted && blockers(fixed) == 1);
+    CHECK(is(fixed, "base_gothic", "data/items.json", "changed", ReloadDecision::Full, true));
+    bool full = false;
+    CHECK(!host.reloadData(reg, dir, warnings, report, &full) && full);
+    }
+
   // An accepted reload becomes the new starting point. Cached assets still wait for the full one.
   {
     const auto dir = tmpRoot / "preview/after";
@@ -989,15 +1014,17 @@ void testReloadPreview(const fs::path& tmpRoot) {
     writeFile(dir / "game/data/items.json", newPrice);
     writeFile(dir / "mods/addon/content/textures/a.txt", "b");
     writeFile(dir / "mods/addon/content/sfx.d/hit.json", "{}");
-    for(const char* f : {"mods/addon/content/textures/a.txt", "mods/addon/content/sfx.d/hit.json"})
+    writeFile(dir / "game/ai/world.json", "{ }");
+    for(const char* f : {"mods/addon/content/textures/a.txt", "mods/addon/content/sfx.d/hit.json", "game/ai/world.json"})
       fs::last_write_time(dir / f, fs::file_time_type::clock::now());
-    CHECK(s.preview().files.size() == 3);
+    CHECK(s.preview().files.size() == 4);
     std::string report;
     bool full = false;
     CHECK(s.reload(report, full));
     const auto left = s.preview();
-    CHECK(left.accepted && left.files.size() == 1);
+    CHECK(left.accepted && left.files.size() == 2);
     CHECK(is(left, "addon", "content/textures/a.txt", "changed", ReloadDecision::Full, false));
+    CHECK(is(left, "pv", "ai/world.json", "changed", ReloadDecision::Full, false));
     writeFile(dir / "mods/addon/scripts/main.luau", std::string(PvScript) + "-- edited\n");
     CHECK(rowOf(s.preview(), "addon", "scripts/main.luau") != nullptr);
     CHECK(s.host.reloadScripts(report));

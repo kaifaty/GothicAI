@@ -992,6 +992,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           insIt->second.effects      = std::move(def.effects);
           insIt->second.onStateNames = std::move(def.onStateNames);
           insIt->second.disabled     = def.disabled;
+          noteDefinition(ReloadDomain::Item, itemKey, {}, &insIt->second.effects);
           }
         } else if(!registerItem(std::move(def), error)) {
         return false;
