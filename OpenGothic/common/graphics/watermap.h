@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/riverflow.h"
+#include "graphics/waterbed.h"
 #include "graphics/watershore.h"
 
 #include <Tempest/Vec>
@@ -28,12 +29,14 @@ class  WaterVelocityField;
 //   - exact water triangles with a grid index: swimming, buoyancy and plants ask them for the height
 //   - 1 m tiles of level and distance to water: WaterShore copies its window from them
 //   - 0.75 m tiles of flow, rapids, open water and level: RiverSystem copies its window from them
+//   - 0.5-1 m tiles of level, bed, body of water and distance to the shoreline for every sheet (WaterBed): the
+//     ground a flow solver and the sea need. Sheets above one another keep their own tiles
 // It is built once from the landscape after WorldCloth::extract and kept in the derived cache beside the collision
 // (<cache root>/derived/<base>/<WORLD>.water), so nothing depends on which chunks are loaded.
 class WaterMap final {
   public:
     // Bump when the classification, the rasterisers or the file layout change.
-    static constexpr uint32_t Version  = 1;
+    static constexpr uint32_t Version  = 2;
     static constexpr int      TileSize = 64; // cells per side, for both grids
 
     // What a triangle takes part in. One classification for every consumer.
@@ -41,6 +44,7 @@ class WaterMap final {
       Swim  = 1u << 0, // C_Water of the static collision: the WATER group without disable_collision
       Shore = 1u << 1, // the WATER group without near-vertical sheets
       Below = 1u << 2, // seen by an upward ray; the river's single-sided faces are not
+      Ocean = 1u << 3, // the sea: may have no ground below
       };
 
     struct Cache {
@@ -51,12 +55,29 @@ class WaterMap final {
     struct Stats {
       bool   cacheHit = false;
       size_t triangles = 0, shoreTiles = 0, shoreBlocks = 0, flowTiles = 0, flowBlocks = 0, bytes = 0;
+      size_t sheets = 0, bodies = 0, bedTiles = 0, bedBlocks = 0, bedBytes = 0;
       };
 
     struct Current {
       float vx = 0.f, vz = 0.f; // m/s
       float rapids    = 0.f;    // [0..1]
       float openWater = 0.f;    // [0..1], 0 on land and boulders
+      };
+
+    // One connected surface that bodies can swim in. Falling sheets have no collision and are not among them.
+    struct Sheet {
+      float    cellCm    = 0.f;
+      float    area      = 0.f; // m2, buried parts included
+      uint32_t firstTile = 0, tiles = 0;
+      uint32_t firstBody = 0, bodies = 0;
+      };
+
+    // The bed grid's cell under (x,z).
+    struct Ground {
+      uint32_t             body = 0;       // index of the water here, on a bank of the nearest water
+      std::optional<float> level, bed;     // cm; no level beside the sheet, no bed in the open sea
+      float                shoreCm = 0.f;  // to the shoreline, negative on land; +-WaterBed::ReachCm: none that near
+      float                dirX = 0.f, dirZ = 0.f; // towards the shoreline
       };
 
     // Gathers one landscape cell. Obstacles are the solid triangles near this cell's own water.
@@ -73,6 +94,7 @@ class WaterMap final {
         std::vector<uint32_t>               uses;
         std::vector<RiverFlow::Tri>         flow;
         std::vector<RiverFlow::ObstacleTri> obstacles;
+        std::vector<WaterBed::Solid>        solids;
       };
 
     // The world load: the derived cache, else every cell of the loaded table. Call before the table's triangle
@@ -97,13 +119,18 @@ class WaterMap final {
     float                height (float x, float z) const;
     Current              current(float x, float z) const;
 
-    // Windows of the two grids at a snapped origin. False when the window has no water.
+    // Of the sheets that cover or border (x,z) the one whose water is nearest to height y.
+    std::optional<Ground> ground (float x, float z, float y) const;
+
+    // Windows of the shore and flow grids at a snapped origin. False when the window has no water.
     bool shoreWindow(float originX, float originZ, std::vector<float>& rg32f) const;
     bool flowWindow (float originX, float originZ, std::vector<uint8_t>& rgba8, std::vector<float>& waterY) const;
 
     const Stats& stats() const { return info; }
     const std::vector<WaterShore::Tri>& triangles() const { return surface; }
     const std::vector<uint32_t>&        triangleUses() const { return uses; }
+    const std::vector<Sheet>&           waterSheets() const { return sheets; }
+    const std::vector<WaterBed::Body>&  waterBodies() const { return bodies; }
 
   private:
     static constexpr size_t TileCells = size_t(TileSize) * size_t(TileSize);
@@ -120,10 +147,16 @@ class WaterMap final {
       std::array<float,   TileCells>      waterY;
       std::array<uint8_t, TileCells * 4u> rgba;
       };
+    struct BedTile {
+      int32_t  x = 0, z = 0;
+      float    base = 0.f;
+      uint32_t block = 0;
+      };
     static_assert(sizeof(ShoreBlock) == TileCells * 8u && sizeof(FlowBlock) == TileCells * 8u);
 
     void bakeShore(std::span<const Cell> cells);
     void bakeFlow (std::span<const Cell> cells, const WaterVelocityField* currents);
+    void bakeBed  (std::span<const Cell> cells);
     void finish();
     static const Tile* find(const std::vector<Tile>& tiles, int32_t x, int32_t z);
     template<class F>
@@ -136,6 +169,10 @@ class WaterMap final {
     std::vector<Tile>            shoreTiles, flowTiles; // sorted by z, then x
     std::vector<ShoreBlock>      shoreBlocks;
     std::vector<FlowBlock>       flowBlocks;
+    std::vector<Sheet>           sheets;
+    std::vector<WaterBed::Body>  bodies;
+    std::vector<BedTile>         bedTiles; // by sheet, then z, then x
+    std::vector<WaterBed::Block> bedBlocks;
 
     // Triangle ids by index cell, ascending in each.
     float                 indexX = 0.f, indexZ = 0.f, indexCell = 800.f;

@@ -1324,6 +1324,103 @@ struct WorldCollisionChunksContract {
     require((missing+extra)*10000<=points.size(),std::string(name)+": the water map disagrees with the collision about where water is");
     }
 
+  // Every water sheet of the world: its bodies, level and bed, the bed against the collision's own downward ray.
+  static void waterBed(const char* name, const WaterMap& map, const asset::WorldMesh& collision) {
+    const auto& sheets = map.waterSheets();
+    const auto& bodies = map.waterBodies();
+    for(size_t i=0;i<sheets.size();++i) {
+      const auto& s = sheets[i];
+      std::printf("  sheet %zu: %.0f m2 in %.0f cm cells, %u tiles, %u bodies\n",i,double(s.area),double(s.cellCm),s.tiles,s.bodies);
+      size_t small = 0;
+      for(uint32_t b=s.firstBody;b<s.firstBody+s.bodies;++b) {
+        const auto& body = bodies[b];
+        if(body.area<20.f) {
+          ++small;
+          continue;
+          }
+        std::printf("    body %u: level %.2f..%.2f m, %.0f m2, mean depth %.2f m, %.0f m2 without ground\n",b,double(body.lowest)/100,
+                    double(body.highest)/100,double(body.area),double(body.depth)/100,double(body.openSea));
+        }
+      if(small>0)
+        std::printf("    and %zu under 20 m2\n",small);
+      }
+    std::printf("%s bed: %zu sheets, %zu bodies, %zu tiles in %zu blocks, %zu bytes\n",name,sheets.size(),bodies.size(),
+                map.stats().bedTiles,map.stats().bedBlocks,map.stats().bedBytes);
+
+    DynamicWorld world(nullptr,collision);
+    size_t open = 0, land = 0, unknown = 0, sea = 0, compared = 0, other = 0, differs = 0, overlaps = 0, deep = 0, buried = 0, unburied = 0;
+    for(size_t i=0;i<map.triangles().size();++i) {
+      if((map.triangleUses()[i] & (WaterMap::Swim|WaterMap::Shore))!=(WaterMap::Swim|WaterMap::Shore))
+        continue;
+      const auto& t = map.triangles()[i];
+      const float side = std::max({std::hypot(t.x[1]-t.x[0],t.z[1]-t.z[0]),std::hypot(t.x[2]-t.x[0],t.z[2]-t.z[0]),400.f});
+      const int   n    = std::min(int(side/400.f),64);
+      for(int a=0;a<n;++a)
+        for(int b=0;a+b<n;++b) {
+          const float u = (float(a)+0.33f)/float(n), v = (float(b)+0.33f)/float(n), w = 1.f-u-v;
+          const Tempest::Vec3 p(t.x[0]*w+t.x[1]*u+t.x[2]*v,t.y[0]*w+t.y[1]*u+t.y[2]*v,t.z[0]*w+t.z[1]*u+t.z[2]*v);
+          const auto at = map.ground(p.x,p.z,p.y);
+          if(!at) {
+            ++unknown;
+            continue;
+            }
+          // The cell's own centre, where its bed was taken.
+          const float cell = sheets[bodies[at->body].sheet].cellCm;
+          const Tempest::Vec3 c((std::floor(p.x/cell)+0.5f)*cell,p.y,(std::floor(p.z/cell)+0.5f)*cell);
+          if(!at->level || at->shoreCm<=0.f) {
+            ++land;
+            // Over a buried sheet lies the ground the map names, or the support that stands there.
+            if(at->level && at->bed) {
+              const auto hit = world.landRay({c.x,*at->bed+10.f,c.z},200.f);
+              if(!hit.hasCol || *at->bed<*at->level || std::abs(hit.v.y-*at->bed)>2.f)
+                ++unburied;
+              ++buried;
+              }
+            continue;
+            }
+          ++open;
+          if(std::abs(*at->level-p.y)>100.f)
+            ++overlaps;
+          if(!at->bed) {
+            ++sea;
+            continue;
+            }
+          Tempest::Vec3 from(c.x,*at->level,c.z);
+          bool found = false, plain = true;
+          DynamicWorld::RayLandResult hit;
+          for(int k=0;k<12 && !found;++k) {
+            hit = world.landRay(from,40000.f);
+            if(!hit.hasCol)
+              break;
+            found  = WaterBed::classify(hit.mat,"")==WaterBed::Ground::Bed;
+            plain &= found || hit.mat!=asset::MaterialGroup::UNDEFINED;
+            from.y = hit.v.y-1.f;
+            }
+          if(!found || !plain) {
+            ++other;
+            continue;
+            }
+          ++compared;
+          // Deeper ground is stored as the limit. A cell's centre can lie on an edge of two triangles of a cliff.
+          if(*at->level-*at->bed>=8191.f && hit.v.y<=*at->bed+2.f)
+            ++deep;
+          else if(std::abs(hit.v.y-*at->bed)>2.f && differs++<12)
+            std::printf("  bed differs at %.1f %.1f: level %.2f, map %.2f, ray %.2f\n",double(c.x),double(c.z),double(*at->level),
+                        double(*at->bed),double(hit.v.y));
+          }
+      }
+    std::printf("%s bed: %zu samples of open water, %zu of the buried sheet near it, %zu deeper in the ground; %zu open sea without ground, "
+                "%zu beds compared with the ray, %zu differ, %zu below the 82 m limit, %zu under other materials, %zu on another level; "
+                "%zu of %zu buried samples without that ground above\n",
+                name,open,land,unknown,sea,compared,differs,deep,other,overlaps,unburied,buried);
+    std::fflush(stdout);
+    for(size_t i=0;i<sheets.size();++i)
+      require(sheets[i].bodies>0 && sheets[i].tiles>0,std::string(name)+": water sheet "+std::to_string(i)+" has no body");
+    require(compared>1000 && differs*200<=compared,std::string(name)+": the bed differs from the collision");
+    require(buried>1000 && unburied*50<=buried,std::string(name)+": the map buries open water");
+    require(overlaps*200<=open,std::string(name)+": the bed grid's level differs from the sheet");
+    }
+
   // The world's water map against the collision's own upward ray and against the rasterisers it replaces.
   static std::shared_ptr<const WaterMap> waterMap(const char* name, const Loaded& loaded,
                                                   const std::shared_ptr<const WaterVelocityField>& currents = nullptr) {
@@ -1340,6 +1437,8 @@ struct WorldCollisionChunksContract {
                 name,ms(started,Clock::now()),s.triangles,s.shoreTiles,s.shoreBlocks,s.flowTiles,s.flowBlocks,s.bytes);
 
     waterHeight(name,map,loaded.landscape,1.f,currents);
+
+    waterBed(name,*map,loaded.landscape);
 
     // The windows the game used to rasterise from its loaded chunks.
     std::vector<WaterShore::Tri> shore;
