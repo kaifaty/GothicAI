@@ -3391,9 +3391,9 @@ struct ResidentItemsContract final {
     // the numbers against counting, the largest ones too
     for(int i=0; i<20000; ++i) {
       ItemCorrection c;
-      const uint32_t start = rng()%8u;
+      const uint32_t start = uint32_t(rng()%8u);
       uint32_t       n     = start;
-      for(uint32_t k=rng()%12u; k-->0;) {
+      for(uint32_t k=uint32_t(rng()%12u); k-->0;) {
         const int32_t d = int32_t(rng()%13u)-6;
         n = uint32_t(std::max(int32_t(n)+d,0));
         c.add(d);
