@@ -249,6 +249,7 @@ jobs:
             gothic-animsample-contract \
             gothic-leanaccel-contract \
             gothic-knownroads-perf-contract \
+            gothic-clothgpu-test \
             gothic-elemental-test \
             gothic-elemental-perf-contract \
             gothic-render-lookup-contract \
@@ -379,6 +380,7 @@ jobs:
             gothic-animsample-contract
             gothic-leanaccel-contract
             gothic-knownroads-perf-contract
+            gothic-clothgpu-test
             gothic-elemental-test
             gothic-elemental-perf-contract
             gothic-render-lookup-contract

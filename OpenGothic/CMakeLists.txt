@@ -558,7 +558,7 @@ if(UNIX)
   add_executable(gothic-gpuparticles-test EXCLUDE_FROM_ALL tests/gpu_particles_test.cpp)
   target_link_libraries(gothic-gpuparticles-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-gpuparticles-test PRIVATE -Wall -Wconversion -Werror)
-  # Stage 2 GPU XPBD cloth contract (graphics/clothgpu.h): GPU struct layout, rest mesh, pin modes, fade curve, teleport guard, capsule projection, switches; CPU only.
+  # Stage 2 GPU XPBD cloth contract (graphics/clothgpu.h): GPU struct layout, rest mesh, pin modes, fade curve, teleport guard, capsule projection, switches, who gets a cape in a crowd (graphics/clothgpu_capes.h); CPU only.
   add_executable(gothic-clothgpu-test EXCLUDE_FROM_ALL tests/cloth_gpu_test.cpp)
   target_link_libraries(gothic-clothgpu-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-clothgpu-test PRIVATE -Wall -Wconversion -Werror)
