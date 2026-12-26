@@ -315,8 +315,7 @@ WorldChunkMesh CookedChunkSource::readCell(size_t cell, std::span<const uint32_t
       retain(mesh->clusterHierarchy);
       if(mesh->clusterHierarchy) {
         if(!loggedHierarchy.test_and_set()) {
-          auto path = world.glb.path;
-          path.replace_extension(".wcb");
+          const auto path = set.chunkPath(world.glb.path);
           const auto graph = mesh->clusterHierarchy->hierarchy();
           Tempest::Log::i("[cluster-lod] read ",path.string()," (v",mesh->clusterHierarchy->version(),"): ",uint64_t(graph.clusters.size()),
                           " clusters, ",uint64_t(graph.groups.size())," groups");
@@ -367,8 +366,7 @@ std::optional<WorldChunkMesh> CookedChunkSource::readCooked(size_t cell, std::sp
   const auto mode = state.load(std::memory_order_relaxed);
   if(mode==Glb)
     return std::nullopt;
-  auto path = world.glb.path;
-  path.replace_extension(".wcb");
+  const auto path = set.chunkPath(world.glb.path);
   std::error_code error;
   if(!fs::is_regular_file(path,error)) {
     state.store(Glb,std::memory_order_relaxed);

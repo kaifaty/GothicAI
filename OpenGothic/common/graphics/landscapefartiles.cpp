@@ -114,7 +114,7 @@ std::unique_ptr<LandscapeFarTiles> LandscapeFarTiles::tryCreate(const ChunkMeshS
   if(set==nullptr)
     return nullptr;
 
-  const fs::path path = cookedFarTilesPath(set->dir,set->overrideDir);
+  const fs::path path = set->index.parent_path()/wft::FileName;
   std::error_code ec;
   if(!fs::is_regular_file(path,ec))
     return nullptr;

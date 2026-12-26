@@ -268,7 +268,8 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     {
     Resources::TextureLoadScope textureLoadScope{bool(residency)};
     const auto* profile=std::getenv("OPENGOTHIC_VOB_STREAMING");
-    const bool stream=profile && std::string_view(profile)=="components";
+    const bool stream=profile ? std::string_view(profile)=="components" :
+                                streamLandscape && !Resources::isStandaloneMode();
     if(!world.scene.empty()) {
       if(stream && (!residency || (wview && !streamLandscape)))
         throw std::runtime_error("static components require chunk streaming");

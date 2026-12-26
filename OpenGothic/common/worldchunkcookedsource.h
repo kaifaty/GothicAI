@@ -55,6 +55,14 @@ struct CookedSet {
   // Empty when every cell's GLB had at load its index entry's length; else the first that had not.
   std::string            stale;
   std::filesystem::path  dir, overrideDir; // the world and override directories it was loaded from
+
+  // A mod can mix GLBs from two roots, each with its own adjacent cell.
+  // An unmodified base can instead have a complete set rooted at the cached index.
+  std::filesystem::path chunkPath(const std::filesystem::path& glb) const {
+    auto path = overrideDir.empty() && index.parent_path()!=dir ? index.parent_path()/glb.lexically_relative(dir) : glb;
+    path.replace_extension(".wcb");
+    return path;
+    }
   };
 
 // The GLB readWorldChunks read for a cell, with its length and time then.
