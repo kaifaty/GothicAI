@@ -986,6 +986,7 @@ endif()
   # ShadowBodyGrid 2D XZ spatial hash, O(1) removeShadowBody & bit-identical stepShadowBlades parity contract; platform layer, CPU only.
   add_executable(gothic-melee-shadow-contract EXCLUDE_FROM_ALL tests/melee_shadow_contract.cpp)
   target_link_libraries(gothic-melee-shadow-contract PRIVATE engine-platform)
+  target_include_directories(gothic-melee-shadow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-melee-shadow-contract PRIVATE -Wall -Wconversion -Werror)
   endif()

@@ -1154,7 +1154,7 @@ class ReferenceShadowWorld final {
                   }
                 auto* object = reinterpret_cast<CollisionWorld::CollisionBody*>(nativeBody.GetUserData());
                 if(object != nullptr) {
-                  contact.material = object->ptrType() == DynamicWorld::P_Null ? asset::MaterialGroup::STONE : asset::MaterialGroup::STONE;
+                  contact.material = asset::MaterialGroup::STONE;
                   if(object->ptrType() == DynamicWorld::P_MovableVob)
                     contact.movableVob = reinterpret_cast<uintptr_t>(object->payload());
                   else if(object->ptrType() == DynamicWorld::P_Fragment)
@@ -1333,17 +1333,16 @@ void verifyBladeParity(CollisionWorld& world, ReferenceShadowWorld& ref,
     }
 
   for(Npc* attacker : attackers) {
-    const auto* fastBlade = [&]() -> const CollisionWorld::Impl::ShadowBlade* {
-      const auto it = bladeSlots.find(attacker);
-      return it != bladeSlots.end() ? &implBlades[it->second] : nullptr;
-      }();
+    const auto bladeIt = bladeSlots.find(attacker);
+    const bool hasFast = (bladeIt != bladeSlots.end());
     const auto* refBlade = ref.findBlade(attacker);
-    CHECK((fastBlade != nullptr) == (refBlade != nullptr));
-    if(fastBlade != nullptr && refBlade != nullptr) {
-      CHECK(fastBlade->blocked == refBlade->blocked);
-      CHECK(fastBlade->groundRecorded == refBlade->groundRecorded);
-      CHECK(fastBlade->hit == refBlade->hit);
-      CHECK(fastBlade->hitItems == refBlade->hitItems);
+    CHECK(hasFast == (refBlade != nullptr));
+    if(hasFast && refBlade != nullptr) {
+      const auto& fastBlade = implBlades[bladeIt->second];
+      CHECK(fastBlade.blocked == refBlade->blocked);
+      CHECK(fastBlade.groundRecorded == refBlade->groundRecorded);
+      CHECK(fastBlade.hit == refBlade->hit);
+      CHECK(fastBlade.hitItems == refBlade->hitItems);
       }
 
     const auto fastContacts = world.takeShadowBladeContacts(attacker);
@@ -1584,7 +1583,7 @@ void testEqualTimeBoneTieBreakingAfterSwapRemoves() {
   // Place symmetric targets (owners[5], owners[1], owners[2], owners[0]) at identical X=0
   // along the blade's vertical capsule so a pure +X translation hits ALL four at exact equal time
   // and exact equal bone=7 in the same substep!
-  // Make sure vector slot order != publishOrder: slot[5]=0, slot[1]=1, slot[2]=5, slot[0]=4,
+  // Make sure vector slot order != publishOrder: slot[5]=0, slot[1]=1, slot[0]=5, slot[2]=6,
   // whereas publishOrder is 1 < 5 < 0 < 2!
   const std::array<size_t, 4> symTargets = {5u, 1u, 2u, 0u};
   for(size_t idx = 0; idx < symTargets.size(); ++idx) {
