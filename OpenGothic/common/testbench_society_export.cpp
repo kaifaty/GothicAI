@@ -240,10 +240,12 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
       if(cls!=size_t(-1))
         liveCount = npc->itemCount(cls);
       }
+    const auto correction = w.residentDistrict()->itemCorrection(id,a[3]);
     event("resident_item","\"id\":"+std::to_string(id)+",\"symbol\":"+jsonStr(a[3])+
           ",\"delta\":"+std::to_string(delta)+",\"ok\":"+(ok ? "true" : "false")+
           ",\"live_count\":"+std::to_string(liveCount)+
-          ",\"override_delta\":"+std::to_string(w.residentDistrict()->itemDelta(id,a[3])));
+          ",\"override_delta\":"+std::to_string(correction.delta)+
+          ",\"override_at_least\":"+std::to_string(correction.atLeast));
     return true;
     }
   if((a.size()==4 || a.size()==5) && a[1]=="travel") {

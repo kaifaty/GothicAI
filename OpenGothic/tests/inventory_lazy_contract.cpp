@@ -19,6 +19,7 @@
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/records/liveinstances.h"
+#include "world/residentdistrict_internal.h"
 #include "world/world.h"
 #include "world_placement_fixture.h"
 #include "worldchunks.h"
@@ -3241,6 +3242,174 @@ void testPairedBenchmarks1kAnd10k(World& world, const TestSymbols& syms) {
               "do not extrapolate to full-game FPS or total engine RSS.\n");
   }
 
+} // namespace
+
+// The stock of a resident is the same whether it has a body or not when it is given and robbed (issue #2415).
+struct ResidentItemsContract final {
+  static constexpr const char* Meadow = R"({"format":"society-world","version":3,"world":"MEADOW","data_fingerprint":"x",
+"engine_commit":"x","start":{"day":0,"minute":480},"clock":{"game_seconds_per_real_second":1.0},
+"movement":{"walk_cm_per_s":100.0,"run_cm_per_s":300.0,"source":"test"},"rooms":[],
+"waypoints":[{"id":0,"name":"HOME","pos":[0,0,0],"freepoint":false,"near_waypoint":null,"room":null}],
+"edges":[],"objects":[],
+"npcs":[{"id":"empty_game:test_human","key":"T1","name":"t","guild":1,"person":true,"start_waypoint":0,"start_aistate":null,
+  "walk_cm_per_s":100.0,"mm_schedule":null,
+  "routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"HOME"},
+             {"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"HOME"}]}]})";
+  static constexpr const char* Item = "empty_game:gld";
+
+  World&                            world;
+  size_t                            cls, human;
+  uint32_t                          first; // what the resident is born with
+  std::unique_ptr<ResidentDistrict> it;
+
+  ResidentItemsContract(World& w, const TestSymbols& syms, uint32_t first)
+    : world(w), cls(syms.gld), human(syms.humanNpc), first(first), it(build()) {}
+  ~ResidentItemsContract() { leave(); }
+
+  static std::unique_ptr<ResidentDistrict> build() {
+    std::vector<std::shared_ptr<const ResidentDistrict::WorldTemplate>> tpl{ResidentDistrict::WorldTemplate::parse(Meadow,{},{})};
+    std::vector<ResidentDistrict::LoadedRegionSpec> specs;
+    specs.push_back({0,"A","a:",1,{}});
+    return std::unique_ptr<ResidentDistrict>(new ResidentDistrict(std::move(tpl),std::move(specs),false));
+    }
+
+  // as materializeResident and dematerializeResident do, without the place and the routine
+  void enter() {
+    auto* npc = world.addNpc(human,Tempest::Vec3(500.f,0.f,500.f));
+    if(npc==nullptr)
+      throw std::runtime_error("the resident has no body");
+    if(first>0)
+      npc->addItem(cls,first);
+    std::vector<std::pair<std::string,uint32_t>> base;
+    it->applyMaterializedOverrides(world,0,*npc,base);
+    it->registerBody(0,npc,world.tickCount(),false,std::move(base));
+    }
+  void leave() {
+    const auto at = it->bodies.find(0);
+    if(at==it->bodies.end())
+      return;
+    const auto body = std::move(at->second);
+    it->bodies.erase(at);
+    it->bodyByNpc.erase(body.npc);
+    it->recordDematerializedOverride(world,0,body,*body.npc);
+    world.removeNpc(*body.npc);
+    }
+
+  // plainItems: what a save of version 10 or 11 kept
+  void saveAndLoad(bool plainItems = false) {
+    CHECK(it->bodies.empty());
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          out(writer);
+      out.setEntry("items");
+      if(plainItems) {
+        const auto& ov = it->overrides.at(0);
+        out.write(uint32_t(0),Society::NoNpc,false,uint32_t(0),uint32_t(1),uint32_t(0),ov.hp,ov.dead,uint32_t(ov.inventoryDelta.size()));
+        for(const auto& [sym,c]:ov.inventoryDelta)
+          out.write(sym,c.delta);
+        out.write(ov.statusSavedAtMs,uint32_t(0));
+        } else {
+        it->saveBodiesAndOverrides(out);
+        }
+    }
+    it = build();
+    Tempest::MemReader reader(bytes);
+    Serialize          in(reader);
+    CHECK(in.setEntry("items"));
+    it->loadBodiesAndOverrides(in,world,!plainItems);
+    }
+
+  void     give(int32_t n) { CHECK(it->modifyInventory(world,0,Item,n)); }
+  uint32_t count() const   { return uint32_t(it->body(0)->itemCount(cls)); }
+  uint32_t look()          { enter(); const uint32_t n = count(); leave(); return n; }
+
+  static void test(World& world, const TestSymbols& syms) {
+    // the example of the issue: nothing there, two taken, one given
+    for(uint32_t first:{0u,1u,2u,5u}) {
+      ResidentItemsContract scene(world,syms,first), away(world,syms,first);
+      scene.enter();
+      for(auto* r:{&scene,&away}) {
+        r->give(-2);
+        r->give(1);
+        }
+      const uint32_t want = (first>2u ? first-2u : 0u)+1u;
+      CHECK(scene.count()==want);
+      CHECK(away.look()==want);
+      }
+
+    // the same orders to one that never leaves, one that never comes before the end and one that comes and goes
+    std::mt19937 rng(2415);
+    size_t       shortages = 0;
+    for(uint32_t round=0; round<40; ++round) {
+      const uint32_t first = round%4u;
+      ResidentItemsContract scene(world,syms,first), away(world,syms,first), both(world,syms,first);
+      scene.enter();
+      uint32_t have = first;
+      for(uint32_t step=0; step<24; ++step) {
+        int32_t n = int32_t(rng()%9u)-4;
+        if(n==0)
+          n = -20; // far more than there is
+        shortages += n<0 && uint32_t(-n)>have;
+        have = n>0 ? have+uint32_t(n) : have-std::min(have,uint32_t(-n));
+        for(auto* r:{&scene,&away,&both})
+          r->give(n);
+        CHECK(scene.count()==have);
+        away.saveAndLoad();
+        if(step%5u==1u) { // orders reach it with a body and without one
+          both.enter();
+          CHECK(both.count()==have);
+          }
+        if(step%5u==3u) {
+          both.leave();
+          both.saveAndLoad();
+          }
+        }
+      both.leave();
+      for(int cycle=0; cycle<2; ++cycle) {
+        CHECK(both.look()==have);
+        CHECK(away.look()==have);
+        }
+      }
+    CHECK(shortages>100);
+
+    // an older save knows only the sum; what it knew is read as before
+    ResidentItemsContract old(world,syms,3);
+    old.give(-2);
+    old.saveAndLoad(true);
+    CHECK(old.look()==1u);
+
+    // back at the first number nothing is kept, a shortage is
+    ResidentItemsContract kept(world,syms,0);
+    kept.give(3);
+    kept.give(-3);
+    CHECK(kept.it->overrides.empty());
+    kept.give(-3);
+    kept.give(3);
+    CHECK(!kept.it->overrides.empty() && kept.it->itemCorrection(0,Item)==(ItemCorrection{0,3}) && kept.look()==3u);
+
+    // the numbers against counting, the largest ones too
+    for(int i=0; i<20000; ++i) {
+      ItemCorrection c;
+      const uint32_t start = rng()%8u;
+      uint32_t       n     = start;
+      for(uint32_t k=rng()%12u; k-->0;) {
+        const int32_t d = int32_t(rng()%13u)-6;
+        n = uint32_t(std::max(int32_t(n)+d,0));
+        c.add(d);
+        }
+      CHECK(c.apply(start)==n);
+      }
+    ItemCorrection big;
+    big.add(std::numeric_limits<int32_t>::min());
+    CHECK(big.apply(7)==0u);
+    big.add(std::numeric_limits<int32_t>::max());
+    CHECK(big.apply(0)==uint32_t(std::numeric_limits<int32_t>::max()));
+    }
+  };
+
+namespace {
+
 void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   InventoryLazyContract::testLayoutAndTraits();
   std::fflush(stdout);
@@ -3289,6 +3458,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   testSaveFormatAndFunctionalParity(*world, syms);
   std::printf("PASS: section 5a-e (save format & corrupt/current/truncation)\n");
+  std::fflush(stdout);
+  ResidentItemsContract::test(*world, syms);
+  std::printf("PASS: section 5g (items of residents with and without a body)\n");
   std::fflush(stdout);
   testPairedBenchmarks1kAnd10k(*world, syms);
   std::printf("PASS: section 6 (paired 1k/10k benchmarks)\n");

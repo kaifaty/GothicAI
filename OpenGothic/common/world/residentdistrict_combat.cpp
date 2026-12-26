@@ -19,7 +19,7 @@ using namespace residentdistrict_detail;
 namespace {
 
 using InvList = std::vector<std::pair<std::string,uint32_t>>;
-using InvDelta = std::vector<std::pair<std::string,int32_t>>;
+using InvDelta = std::vector<std::pair<std::string,ItemCorrection>>;
 
 InvList snapshotInventory(const World& owner, const Npc& npc) {
   std::map<std::string,uint32_t> counts;
@@ -43,22 +43,31 @@ InvDelta diffInventory(const InvList& base, const InvList& cur) {
     if(j==cur.size() || (i<base.size() && base[i].first<cur[j].first)) {
       const int32_t d = -int32_t(base[i].second);
       if(d!=0)
-        out.emplace_back(base[i].first,d);
+        out.emplace_back(base[i].first,ItemCorrection{d});
       ++i;
       } else if(i==base.size() || cur[j].first<base[i].first) {
       const int32_t d = int32_t(cur[j].second);
       if(d!=0)
-        out.emplace_back(cur[j].first,d);
+        out.emplace_back(cur[j].first,ItemCorrection{d});
       ++j;
       } else {
       const int32_t d = int32_t(cur[j].second)-int32_t(base[i].second);
       if(d!=0)
-        out.emplace_back(cur[j].first,d);
+        out.emplace_back(cur[j].first,ItemCorrection{d});
       ++i;
       ++j;
       }
     }
   return out;
+  }
+
+void correctItems(Npc& npc, size_t cls, const ItemCorrection& c) {
+  const uint32_t have = uint32_t(npc.itemCount(cls));
+  const uint32_t want = c.apply(have);
+  if(want>have)
+    npc.addItem(cls,want-have);
+  else if(want<have)
+    npc.delItem(cls,have-want);
   }
 
 std::string_view fallbackSchemeForState(std::string_view state) {
@@ -263,21 +272,9 @@ void ResidentDistrict::applyMaterializedOverrides(World& owner, uint32_t globalI
     if(delta!=0)
       npc.changeAttribute(ATR_HITPOINTS,delta,false);
     }
-  for(const auto& [sym,delta]:ov->second.inventoryDelta) {
-    if(delta==0)
-      continue;
-    const size_t cls = owner.rules().findSymbolIndex(sym);
-    if(cls==size_t(-1))
-      continue;
-    if(delta>0) {
-      npc.addItem(cls,size_t(delta));
-      } else {
-      const uint32_t have = uint32_t(npc.itemCount(cls));
-      const uint32_t rem  = std::min(have,uint32_t(-delta));
-      if(rem>0)
-        npc.delItem(cls,rem);
-      }
-    }
+  for(const auto& [sym,correction]:ov->second.inventoryDelta)
+    if(const size_t cls = owner.rules().findSymbolIndex(sym); cls!=size_t(-1))
+      correctItems(npc,cls,correction);
   if(!ov->second.statuses.empty()) {
     const uint64_t nowMs   = owner.tickCount();
     const uint64_t elapsed = nowMs>ov->second.statusSavedAtMs ? (nowMs - ov->second.statusSavedAtMs) : uint64_t(0);
@@ -316,41 +313,31 @@ bool ResidentDistrict::modifyInventory(World& owner, uint32_t id, std::string_vi
   if(cls==size_t(-1))
     return false;
   if(auto it = bodies.find(id); it!=bodies.end() && it->second.npc!=nullptr) {
-    Npc& npc = *it->second.npc;
-    if(delta>0) {
-      npc.addItem(cls,size_t(delta));
-      } else {
-      const uint32_t have = uint32_t(npc.itemCount(cls));
-      const uint32_t rem  = std::min(have,uint32_t(-delta));
-      if(rem>0)
-        npc.delItem(cls,rem);
-      }
+    correctItems(*it->second.npc,cls,ItemCorrection{delta});
     return true;
     }
   auto& ov = overrides[id];
   const std::string sym(owner.rules().symbolName(cls));
   auto it = std::lower_bound(ov.inventoryDelta.begin(),ov.inventoryDelta.end(),sym,
                              [](const auto& kv, const std::string& k) { return kv.first<k; });
-  if(it!=ov.inventoryDelta.end() && it->first==sym) {
-    it->second += delta;
-    if(it->second==0)
-      ov.inventoryDelta.erase(it);
-    } else {
-    ov.inventoryDelta.emplace(it,sym,delta);
-    }
+  if(it==ov.inventoryDelta.end() || it->first!=sym)
+    it = ov.inventoryDelta.emplace(it,sym,ItemCorrection{});
+  it->second.add(delta);
+  if(it->second.isNone())
+    ov.inventoryDelta.erase(it);
   if(ov.hp<0 && !ov.dead && ov.inventoryDelta.empty())
     overrides.erase(id);
   return true;
   }
 
-int32_t ResidentDistrict::itemDelta(uint32_t id, std::string_view itemSym) const {
+ItemCorrection ResidentDistrict::itemCorrection(uint32_t id, std::string_view itemSym) const {
   auto it = overrides.find(id);
   if(it==overrides.end())
-    return 0;
+    return {};
   for(const auto& [sym,d]:it->second.inventoryDelta)
     if(sym==itemSym)
       return d;
-  return 0;
+  return {};
   }
 
 void ResidentDistrict::bindPlaceReservation(World& owner, const Society::Sim& sim, const Society::World& data,
@@ -698,15 +685,15 @@ void ResidentDistrict::saveBodiesAndOverrides(Serialize& out) const {
   for(uint32_t id:sortedIds) {
     const auto& ov = overrides.at(id);
     out.write(id,ov.hp,ov.dead,uint32_t(ov.inventoryDelta.size()));
-    for(const auto& [sym,delta]:ov.inventoryDelta)
-      out.write(sym,delta);
+    for(const auto& [sym,correction]:ov.inventoryDelta)
+      out.write(sym,correction.delta,correction.atLeast);
     out.write(ov.statusSavedAtMs,uint32_t(ov.statuses.size()));
     for(const auto& st:ov.statuses)
       out.write(st.statusId,st.stacks,st.magnitude,st.remainingMs,st.nextTickInMs);
     }
   }
 
-void ResidentDistrict::loadBodiesAndOverrides(Serialize& in, World& owner) {
+void ResidentDistrict::loadBodiesAndOverrides(Serialize& in, World& owner, bool itemsAtLeast) {
   uint32_t maxBodies = 0, sel = Society::NoNpc, bodyCount = 0;
   bool selTransferred = false;
   in.read(maxBodies,sel,selTransferred,bodyCount);
@@ -744,8 +731,11 @@ void ResidentDistrict::loadBodiesAndOverrides(Serialize& in, World& owner) {
     uint32_t dCount = 0;
     in.read(dCount);
     invDelta.resize(dCount);
-    for(uint32_t m=0; m<dCount; ++m)
-      in.read(invDelta[m].first,invDelta[m].second);
+    for(auto& [sym,correction]:invDelta) {
+      in.read(sym,correction.delta);
+      if(itemsAtLeast)
+        in.read(correction.atLeast);
+      }
     uint64_t statusSavedAtMs = 0;
     std::vector<StatusEffectSystem::SavedInstance> statuses;
     uint32_t sCount = 0;

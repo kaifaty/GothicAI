@@ -1935,7 +1935,7 @@ void ResidentDistrict::save(Serialize& out, const World& owner) {
   out.setEntry("worlds/",owner.name(),"/resident-district");
   const bool socialTransit = std::any_of(inTransitById.begin(),inTransitById.end(),
       [](const auto& entry) { return entry.second.traveler.hasSocial; });
-  out.write(socialTransit ? SocialTransitVersion : CheckpointVersion,decisions,uint32_t(templates.size()));
+  out.write(CheckpointVersion,socialTransit,decisions,uint32_t(templates.size()));
   for(const auto& tpl:templates)
     out.write(tpl->rawSourceBytes,tpl->compressedSource);
   out.write(uint32_t(regions.size()));
@@ -1952,8 +1952,11 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
     return {};
   uint32_t version = 0;
   in.read(version);
-  if(version!=CheckpointVersion && version!=SocialTransitVersion)
+  if(version!=CheckpointVersion && version!=SocialTransitVersion && version!=PlainItemsVersion)
     throw std::runtime_error("unsupported resident district checkpoint");
+  bool socialTransit = version==SocialTransitVersion;
+  if(version==CheckpointVersion)
+    in.read(socialTransit);
 
   bool decides = false;
   uint32_t tplCount = 0;
@@ -1992,9 +1995,9 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
     }
 
   std::unique_ptr<ResidentDistrict> district(new ResidentDistrict(std::move(tpls),std::move(specs),decides));
-  district->loadBodiesAndOverrides(in,owner);
+  district->loadBodiesAndOverrides(in,owner,version==CheckpointVersion);
 
-  district->loadTravel(in,version==SocialTransitVersion);
+  district->loadTravel(in,socialTransit);
   district->loadCombatState(in);
   district->rebuildLinkIndex();
   district->rebuildBorderIndices();
