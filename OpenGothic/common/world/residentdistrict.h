@@ -2,6 +2,7 @@
 
 #include "society/society.h"
 #include "utils/deadlineheap.h"
+#include "world/itemcorrection.h"
 #include "world/nearregions.h"
 #include "world/statuseffects.h"
 
@@ -53,10 +54,10 @@ class ResidentDistrict final {
 
     // Starts an off-screen combat encounter between two residents (zero native bodies required).
     bool startEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal = false);
-    // Applies a signed inventory item delta (works both when materialized and off-screen).
+    // Gives (delta>0) or takes (delta<0, as many as there are) items: the same with a body and without one.
     bool modifyInventory(World& owner, uint32_t id, std::string_view itemSym, int32_t delta);
-    // Counts an item in a resident's live inventory (if materialized) or effective off-screen override delta.
-    int32_t itemDelta(uint32_t id, std::string_view itemSym) const;
+    // What a resident without a body will find changed in its first items.
+    ItemCorrection itemCorrection(uint32_t id, std::string_view itemSym) const;
     // Checks whether resident `id` is currently engaged in an active off-screen combat encounter.
     bool inCombat(uint32_t id) const;
 
@@ -130,6 +131,7 @@ class ResidentDistrict final {
 
   private:
     friend struct DistrictTravelContract;
+    friend struct ResidentItemsContract;
 
     struct WorldTemplate;
     struct Timeline;
@@ -151,7 +153,7 @@ class ResidentDistrict final {
     struct ResidentOverride {
       int32_t  hp = -1;
       bool     dead = false;
-      std::vector<std::pair<std::string,int32_t>> inventoryDelta;
+      std::vector<std::pair<std::string,ItemCorrection>> inventoryDelta;
       uint64_t statusSavedAtMs = 0;
       std::vector<StatusEffectSystem::SavedInstance> statuses;
       };
@@ -299,7 +301,7 @@ class ResidentDistrict final {
     bool handoffEncounterToLive(World& owner, uint32_t encId, uint32_t triggerId, bool pinned);
     void tryHandoffDistantFights(World& owner, std::vector<uint32_t>& outDematerialize);
     void saveBodiesAndOverrides(Serialize& out) const;
-    void loadBodiesAndOverrides(Serialize& in, World& owner);
+    void loadBodiesAndOverrides(Serialize& in, World& owner, bool itemsAtLeast);
     void saveCombatState(Serialize& out, int64_t nowMs) const;
     void loadCombatState(Serialize& in);
     // Links, journeys, travelers, returns and migration streams of the checkpoint (residentdistrict_travel.cpp).
