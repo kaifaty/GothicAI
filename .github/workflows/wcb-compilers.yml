@@ -45,7 +45,7 @@ jobs:
       fail-fast: false
       matrix: &compilers
         include:
-          - {compiler: msvc, platform: windows-2022, binary: Release/content-convert.exe}
+          - {compiler: msvc, platform: windows-2022, binary: content-convert.exe}
           - {compiler: appleclang, platform: macos-15, binary: content-convert}
           - {compiler: gcc, platform: ubuntu-24.04, binary: content-convert}
     steps:
@@ -56,16 +56,29 @@ jobs:
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: "3.12"
+      # Ninja everywhere: the target names StoryGraph and storygraph meet in one folder of a Makefile build on macOS,
+      # and the Visual Studio generator finds a cycle in the project references.
+      - name: Load the MSVC environment
+        if: matrix.compiler == 'msvc'
+        shell: pwsh
+        run: |
+          . scripts/windows/common.ps1
+          Import-VsEnvironment (Find-VisualStudio)
+          foreach ($name in 'INCLUDE', 'LIB', 'LIBPATH', 'PATH') {
+            Add-Content $env:GITHUB_ENV "$name=$([Environment]::GetEnvironmentVariable($name))"
+          }
+          Add-Content $env:GITHUB_ENV 'CC=cl'
+          Add-Content $env:GITHUB_ENV 'CXX=cl'
       - name: Build content-convert
         run: |
-          cmake -S scripts/convert -B build -DCMAKE_BUILD_TYPE=Release
-          grep "CMAKE_CXX_COMPILER:" build/CMakeCache.txt || true
-          cmake --build build --config Release --target content-convert --parallel 4
+          cmake -S scripts/convert -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target content-convert
       - name: Cook and verify the set
         run: |
           python "$TOOL" set set
           python "$TOOL" cook "build/${{ matrix.binary }}" set "out/${{ matrix.compiler }}"
           cp "build/${{ matrix.binary }}" out/
+          python "$TOOL" compare "out/${{ matrix.compiler }}" "out/${{ matrix.compiler }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wcb-${{ matrix.compiler }}
@@ -98,7 +111,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python "$TOOL" set set
-          binary="cooked/wcb-${{ matrix.compiler }}/$(basename "${{ matrix.binary }}")"
+          binary="cooked/wcb-${{ matrix.compiler }}/${{ matrix.binary }}"
           chmod +x "$binary"
           failed=0
           for compiler in msvc appleclang gcc; do
