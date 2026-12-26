@@ -377,12 +377,19 @@ class Paths {
     size_t  cached() const { return cache.size(); }
     size_t  searches() const { return searchCount; }
 
+    struct CachedRoute {
+      std::vector<uint32_t> points;
+      std::vector<int32_t>  stepCm;
+      int64_t               totalCm = 0;
+      };
+
   private:
+    const CachedRoute& routeEntry(uint32_t from, uint32_t to);
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr);
 
     const World*                         world;
     std::unordered_map<uint64_t,int64_t> cache;
-    std::unordered_map<uint64_t,std::vector<uint32_t>> routes;
+    std::unordered_map<uint64_t,CachedRoute> routes;
     std::vector<uint32_t>                previous;
     std::vector<uint32_t>                walk;
     std::vector<int64_t>                 dist;
@@ -929,6 +936,7 @@ class SharedCaches {
     const Nearby::Index&             nearbyIndexAt(uint32_t waynetPoint);
 
   private:
+    const Paths::CachedRoute& routeEntry(uint32_t from, uint32_t to);
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const;
 
     const World*                                                     world = nullptr;
@@ -937,7 +945,7 @@ class SharedCaches {
     std::shared_mutex                                                lengthMu;
     std::unordered_map<uint64_t,int64_t>                             lengthCache;
     std::shared_mutex                                                routeMu;
-    std::unordered_map<uint64_t,std::unique_ptr<std::vector<uint32_t>>> routeCache;
+    std::unordered_map<uint64_t,std::unique_ptr<Paths::CachedRoute>> routeCache;
     std::mutex                                                       nearbyMu;
     std::vector<Nearby::Index>                                       nearbyLists;
     std::unique_ptr<std::atomic<uint8_t>[]>                          nearbyDone;

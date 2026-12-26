@@ -3562,6 +3562,85 @@ struct ResidentItemsContract final {
     CHECK(big.apply(7)==0u);
     big.add(std::numeric_limits<int32_t>::max());
     CHECK(big.apply(0)==uint32_t(std::numeric_limits<int32_t>::max()));
+
+    // Narrow ResidentDistrict::nearby() exclusion parity across bodies, dead overrides, and shared-clock migrated residents.
+    testNearbyExclusions(world,syms);
+    }
+
+  static void testNearbyExclusions(World& world, const TestSymbols& syms) {
+    static constexpr const char* TwoGroups = R"({"format":"society-world","version":3,"world":"MEADOW","data_fingerprint":"x",
+"engine_commit":"x","start":{"day":0,"minute":480},"clock":{"game_seconds_per_real_second":1.0},
+"movement":{"walk_cm_per_s":100.0,"run_cm_per_s":300.0,"source":"test"},"rooms":[],
+"waypoints":[
+  {"id":0,"name":"W0","pos":[200,0,0],"freepoint":false,"near_waypoint":null,"room":null},
+  {"id":1,"name":"W1","pos":[1200,0,0],"freepoint":false,"near_waypoint":null,"room":null}],
+"edges":[[0,1,1000],[1,0,1000]],"objects":[],
+"npcs":[
+  {"id":"empty_game:test_human","key":"A0","name":"a","guild":1,"person":true,"start_waypoint":0,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"}]},
+  {"id":"empty_game:test_human","key":"A1","name":"a","guild":1,"person":true,"start_waypoint":0,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"}]},
+  {"id":"empty_game:test_human","key":"A2","name":"a","guild":1,"person":true,"start_waypoint":0,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"}]},
+  {"id":"empty_game:test_human","key":"A3","name":"a","guild":1,"person":true,"start_waypoint":0,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"W0"}]},
+  {"id":"empty_game:test_human","key":"B0","name":"b","guild":1,"person":true,"start_waypoint":1,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":1,"waypoint_name":"W1"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":1,"waypoint_name":"W1"}]},
+  {"id":"empty_game:test_human","key":"B1","name":"b","guild":1,"person":true,"start_waypoint":1,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":1,"waypoint_name":"W1"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":1,"waypoint_name":"W1"}]},
+  {"id":"empty_game:test_human","key":"B2","name":"b","guild":1,"person":true,"start_waypoint":1,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":1,"waypoint_name":"W1"},{"start":1200,"end":480,"state":"ZS_STAND","waypoint":1,"waypoint_name":"W1"}]}]})";
+
+    auto parsed = ResidentDistrict::WorldTemplate::parse(TwoGroups,{},{});
+    std::fill(parsed->wayPoints.begin(),parsed->wayPoints.end(),&world.startPoint());
+    std::vector<std::shared_ptr<const ResidentDistrict::WorldTemplate>> tpl{std::move(parsed)};
+    std::vector<ResidentDistrict::LoadedRegionSpec> specs;
+    specs.push_back({0,"A","a:",1,{}});
+    specs.push_back({0,"B","b:",2,{}});
+    std::unique_ptr<ResidentDistrict> d(new ResidentDistrict(std::move(tpl),std::move(specs),false));
+
+    // Baseline: 2 regions x (4 + 3) = 14 residents, nearest is id 0 at W0.
+    const auto base = d->nearby(world,{200.f,0.f,0.f},2000.f);
+    CHECK(base.residents==14u && base.nearest==0u);
+
+    // Non-overlapping query skips exclusion bucketing cleanly.
+    const auto far = d->nearby(world,{90000.f,0.f,90000.f},100.f);
+    CHECK(far.residents==0u && far.nearest==Society::NoNpc);
+
+    // Combine live bodies, dead overrides (with and without body), and migrated shared-clock residents across both regions.
+    Npc* npc0 = world.addNpc(syms.humanNpc,Tempest::Vec3(200.f,0.f,0.f));
+    Npc* npc1 = world.addNpc(syms.humanNpc,Tempest::Vec3(8000.f,0.f,8000.f));
+    CHECK(npc0!=nullptr && npc1!=nullptr);
+    struct BodyCleanup final {
+      World&            w;
+      ResidentDistrict& dist;
+      Npc*              n0;
+      Npc*              n1;
+      ~BodyCleanup() {
+        dist.bodies.clear();
+        dist.bodyByNpc.clear();
+        if(n0!=nullptr) w.removeNpc(*n0);
+        if(n1!=nullptr) w.removeNpc(*n1);
+        }
+      } cleanup{world,*d,npc0,npc1};
+    if(npc0==nullptr || npc1==nullptr)
+      return;
+
+    d->registerBody(0u,npc0,world.tickCount(),false,{});
+    d->registerBody(1u,npc1,world.tickCount(),false,{});
+    d->overrides[1u].dead = true; // already has body -> must not double-exclude
+    d->overrides[2u].dead = true; // no body -> excluded once
+
+    // Load-bearing no-double-exclusion check: reg0_g0 has 3/4 excluded (ids 0, 1, 2), leaving id 3 active -> total = 12.
+    const auto partial = d->nearby(world,{200.f,0.f,0.f},2000.f);
+    CHECK(partial.residents==12u && partial.nearest==0u);
+
+    d->migrated[3u]       = {1u,Society::NoNpc,true}; // completes exclusion of region 0 group 0 (4/4)
+    d->migrated[4u]       = {1u,Society::NoNpc,true}; // excludes 1 from region 0 group 1 (1/3)
+    d->overrides[7u].dead = true;                     // excludes id 7 from region 1 group 0 (1/4)
+    d->migrated[11u]      = {0u,Society::NoNpc,true}; // excludes 1 from region 1 group 1 (1/3)
+
+    // Expected: live(1: id 0) + reg0_g0(0) + reg0_g1(2) + reg1_g0(3: ids 8,9,10) + reg1_g1(2) = 8; nearest = 0.
+    const auto mixed = d->nearby(world,{200.f,0.f,0.f},2000.f);
+    CHECK(mixed.residents==8u && mixed.nearest==0u);
+
+    // Move live body 0 outside radius: reg0_g0 stays fully excluded (0), reg1_g0 skips dead id 7 -> nearest must be 8.
+    npc0->setPosition(8000.f,0.f,8000.f);
+    const auto movedOut = d->nearby(world,{200.f,0.f,0.f},2000.f);
+    CHECK(movedOut.residents==7u && movedOut.nearest==8u);
     }
   };
 

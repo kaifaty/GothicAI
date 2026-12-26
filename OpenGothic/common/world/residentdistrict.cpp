@@ -1204,6 +1204,36 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
     }
 
   std::vector<uint32_t> candidates;
+  std::vector<uint32_t> groupExcluded;
+  bool exclusionsBuilt = false;
+  std::unordered_map<uint32_t,std::vector<uint32_t>> excludedSlotsByRegion;
+  const auto ensureExclusions = [&]() {
+    if(exclusionsBuilt)
+      return;
+    exclusionsBuilt = true;
+    if(bodies.empty() && overrides.empty() && migrated.empty())
+      return;
+    for(const auto& [bid,_]:bodies) {
+      const auto loc = currentLocate(bid);
+      if(!loc.inTransit && loc.region!=nullptr)
+        excludedSlotsByRegion[loc.regionIndex].push_back(loc.slot);
+      }
+    for(const auto& [oid,ov]:overrides)
+      if(ov.dead && !bodies.contains(oid)) {
+        const auto loc = currentLocate(oid);
+        if(!loc.inTransit && loc.region!=nullptr)
+          excludedSlotsByRegion[loc.regionIndex].push_back(loc.slot);
+        }
+    for(const auto& [mid,_]:migrated)
+      if(mid<totalResidents && !bodies.contains(mid) && !isDeadResident(mid)) {
+        const auto [hr,localId] = homeLocate(mid);
+        if(hr->tpl->routineShared) {
+          const uint32_t hc = hr->tpl->clockOf(localId);
+          if(hr->tpl->countOf(hc)>1)
+            excludedSlotsByRegion[hr->regionIndex].push_back(hc);
+          }
+        }
+    };
   for(auto& r:regions) {
     if(!r->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
@@ -1234,33 +1264,33 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
               candidates.push_back(gid);
               }
     result.testedGroups += candidates.size();
+    if(candidates.empty())
+      continue;
     const auto& data = r->tpl->data;
+
+    // Count residents per candidate group currently represented by live bodies, dead overrides, or migrated shared-clock residents.
+    bool hasRegionExclusions = false;
+    if(!bodies.empty() || !overrides.empty() || !migrated.empty()) {
+      ensureExclusions();
+      if(const auto exIt = excludedSlotsByRegion.find(r->regionIndex); exIt!=excludedSlotsByRegion.end() && !exIt->second.empty()) {
+        if(groupExcluded.size()<tl.groups.size())
+          groupExcluded.resize(tl.groups.size(),0u);
+        for(uint32_t gid:candidates)
+          groupExcluded[gid] = 0u;
+        for(uint32_t slot:exIt->second) {
+          if(slot<tl.groupOf.size()) {
+            const uint32_t gid = tl.groupOf[slot];
+            if(gid<tl.groups.size() && tl.groupStamp[gid]==stamp)
+              ++groupExcluded[gid];
+            }
+          }
+        hasRegionExclusions = true;
+        }
+      }
 
     for(uint32_t gid:candidates) {
       const auto& group = tl.groups[gid];
-      // Count residents of this group currently represented by live bodies, dead overrides, or migrated shared-clock residents.
-      size_t excluded = 0;
-      if(!bodies.empty() || !overrides.empty() || !migrated.empty()) {
-        for(const auto& [bid,_]:bodies) {
-          const auto loc = currentLocate(bid);
-          if(!loc.inTransit && loc.region==r.get() && loc.slot<tl.groupOf.size() && tl.groupOf[loc.slot]==gid)
-            ++excluded;
-          }
-        for(const auto& [oid,ov]:overrides)
-          if(ov.dead && !bodies.contains(oid)) {
-            const auto loc = currentLocate(oid);
-            if(!loc.inTransit && loc.region==r.get() && loc.slot<tl.groupOf.size() && tl.groupOf[loc.slot]==gid)
-              ++excluded;
-            }
-        if(r->tpl->routineShared)
-          for(const auto& [mid,_]:migrated)
-            if(!bodies.contains(mid) && !isDeadResident(mid) &&
-               mid>=r->idOffset && mid<r->idOffset+r->size()) {
-              const uint32_t hc = r->tpl->clockOf(mid-r->idOffset);
-              if(r->tpl->countOf(hc)>1 && tl.groupOf[hc]==gid)
-                ++excluded;
-              }
-        }
+      const size_t excluded = hasRegionExclusions ? size_t(groupExcluded[gid]) : 0u;
       if(group.residents<=excluded)
         continue;
       const uint32_t sampleClock = group.head;

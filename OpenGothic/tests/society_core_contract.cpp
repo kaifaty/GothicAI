@@ -1440,6 +1440,57 @@ void checkCheckpoint(const fs::path& root) {
   sameBytes("shared caches: journal diverges from local caches",jLocal,jShared);
   sameBytes("shared caches: checkpoint diverges from local caches",ckLocal,ckShared);
 
+  // Precomputed route step lengths in Paths::sample / SharedCaches::sample must match reference graph traversal bit-for-bit.
+  {
+    Society::Paths localPaths(w);
+    const auto refSample = [&](uint32_t from, uint32_t to, double fraction) -> Society::Paths::Sample {
+      const auto& r = localPaths.route(from,to);
+      if(r.size()<2)
+        return {w.points.pos[from],from,from};
+      const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
+        if(w.points.free[u] || w.points.free[v])
+          return w.points.free[u] ? w.points.graphCm[u] : w.points.graphCm[v];
+        for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k)
+          if(w.edgeTo[k]==v)
+            return w.edgeCm[k];
+        return 0;
+        };
+      int64_t total = 0;
+      for(size_t i=1; i<r.size(); ++i)
+        total += step(r[i-1],r[i]);
+      double left = std::clamp(fraction,0.0,1.0)*double(total);
+      for(size_t i=1; i<r.size(); ++i) {
+        const double l = double(step(r[i-1],r[i]));
+        if(left<=l || i+1==r.size()) {
+          const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
+          const auto& a = w.points.pos[r[i-1]];
+          const auto& b = w.points.pos[r[i]];
+          return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},r[i-1],r[i]};
+          }
+        left -= l;
+        }
+      return {w.points.pos[to],to,to};
+      };
+    const auto sameSample = [](const Society::Paths::Sample& a, const Society::Paths::Sample& b) {
+      return a.from==b.from && a.to==b.to && a.at[0]==b.at[0] && a.at[1]==b.at[1] && a.at[2]==b.at[2];
+      };
+    constexpr double fractions[] = {-0.5, 0.0, 0.1, 0.25, 0.5, 0.75, 0.999999, 1.0, 1.5};
+    const size_t nPts = std::min<size_t>(w.points.size(),32u);
+    for(uint32_t u=0; u<nPts; ++u)
+      for(uint32_t v=0; v<nPts; ++v) {
+        need(localPaths.route(u,v)==shared.route(u,v),"route cache: shared route differs from local Paths::route");
+        for(double frac:fractions) {
+          const auto ref = refSample(u,v,frac);
+          const auto loc = localPaths.sample(u,v,frac);
+          const auto sh1 = shared.sample(u,v,frac); // cold or warm
+          const auto sh2 = shared.sample(u,v,frac); // warm thread-local L1 hit
+          need(sameSample(loc,ref),"Paths::sample diverged from reference graph calculation");
+          need(sameSample(sh1,ref),"SharedCaches::sample diverged from reference graph calculation");
+          need(sameSample(sh2,ref),"SharedCaches::sample L1 hit diverged from reference graph calculation");
+          }
+        }
+  }
+
   // syncActor: return a live actor to another point (releasing its reservation) and mark dead; both survive serialize.
   auto synced = Society::makeSim(w,{Seed,true});
   Society::DecisionBatch sb;
