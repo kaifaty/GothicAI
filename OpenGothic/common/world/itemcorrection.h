@@ -9,14 +9,12 @@
 // the gifts and takings in their order come down to two numbers: max(first + delta, atLeast).
 struct ItemCorrection final {
   int32_t delta   = 0;
-  int32_t atLeast = 0; // 0 as well where delta alone tells the same
+  int32_t atLeast = 0; // what came after the last shortage, at the least
 
   // n>0: given, n<0: taken, as many as there are
   void add(int32_t n) {
     delta   = clamp(int64_t(delta)+n);
     atLeast = clamp(std::max<int64_t>(int64_t(atLeast)+n,0));
-    if(atLeast<=delta)
-      atLeast = 0;
     }
 
   uint32_t apply(uint32_t first) const {
