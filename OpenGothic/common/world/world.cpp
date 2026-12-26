@@ -193,8 +193,6 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
                     bb.first.x,bb.first.y,bb.first.z,bb.second.x,bb.second.y,bb.second.z);
       Tempest::Log::i(line);
       wview->setTextureResidency(residency.get());
-      if(residency && !GameHost::inst().isBenchmarkMode())
-        wview->startVobStreaming(*residency);
       }
     if(LoadProbe::enabled() && !streamLandscape)
       LoadProbe::mark("landscape_view",probeViewMs,"wait_ms="+std::to_string(LoadProbe::msSince(probeT)));
@@ -267,23 +265,19 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     LoadProbe::Vobs::Stage probe;
     {
     Resources::TextureLoadScope textureLoadScope{bool(residency)};
-    const auto* profile=std::getenv("OPENGOTHIC_VOB_STREAMING");
-    const bool stream=profile ? std::string_view(profile)=="components" :
-                                streamLandscape && !Resources::isStandaloneMode();
+    const bool stream=streamLandscape || (residency && !wview);
     if(!world.scene.empty()) {
-      if(stream && (!residency || (wview && !streamLandscape)))
-        throw std::runtime_error("static components require chunk streaming");
       const auto& catalogue=simulation->openCatalogue(Resources::worldBaseDir(wname));
       if(stream && wview) wsound.enableComponentStream();
-      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),stream,wsound.streamSources()!=nullptr);
+      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound.streamSources()!=nullptr);
       }
-    if(stream && residency && (!wview || streamLandscape)) {
+    if(stream) {
       using Stream=WorldEntities::ComponentStream;
       auto* audio=wsound.streamSources();
       constexpr uint64_t block=1024*1024;
       componentStream=std::make_unique<Stream>(components(),Stream::Limits{512,8*block,block},
                                                audio ? audio->owner() : Stream::Owner{});
-      if(wview) wview->setComponentQueue(componentStream.get());
+      if(wview) wview->startVisualStreaming(*residency,*componentStream);
       }
     for(const auto& placement:world.authored)
       scene().add(placement);
@@ -389,15 +383,15 @@ void World::adoptComponentThread() {
   }
 
 World::~World() {
-  if(componentStream) {
-    if(wview) wview->setComponentQueue(nullptr);
-    if(auto* terrain=wdynamic->collision().terrainQueries())
-      if(auto* objects=terrain->objects()) objects->setComponentQueue(nullptr);
-    }
   wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
   wobj.wakeAllFarIdle();
+  if(componentStream) {
+    if(wview) wview->detachVisualQueue();
+    if(auto* terrain=wdynamic->collision().terrainQueries())
+      if(auto* objects=terrain->objects()) objects->setComponentQueue(nullptr);
+    }
   }
 
 bool World::landscapeReady() const {
@@ -570,6 +564,8 @@ void World::load(Serialize &fin) {
     }
 
   loadTeleport(fin);
+  // Loading replaces the NPCs. Pose updates must not sample the previous hero.
+  npcPlayer = nullptr;
   wobj.load(fin);
   bindComponents(&fin);
   npcPlayer = wobj.findHero();

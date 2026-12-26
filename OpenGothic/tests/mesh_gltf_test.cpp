@@ -1,3 +1,4 @@
+#include "world/componentstream.h"
 #include "commandline.h"
 #include "gothic.h"
 #include "gamemusic.h"
@@ -121,7 +122,7 @@ struct MeshGltfTest {
     auto matrix=Tempest::Matrix4x4::mkIdentity();
     matrix.translate(position);
     visual.setObjMatrix(matrix);
-    view.addVob(visual,ChunkId::fromPosition(position.x,position.z));
+    view.addStreamedVisual(visual,ChunkId::fromPosition(position.x,position.z));
     }
 
   static const MeshObjects::Mesh& meshView(const ObjVisual& visual) {
@@ -144,7 +145,7 @@ struct MeshGltfTest {
     visual.setObjMatrix(matrix);
     visual.mdl.view->setTextureOwner(position,true);
     visual.mdl.view->clearVisualBody();
-    view.addVob(visual,ChunkId::fromPosition(position.x,position.z));
+    view.addStreamedVisual(visual,ChunkId::fromPosition(position.x,position.z));
     }
 
   static Pose& modelPose(ObjVisual& visual) { return visual.mdl.view->pose(); }
@@ -2665,8 +2666,7 @@ void landscapeRtLifetime(const Fixture& fixture) {
   device.waitIdle();
   }
 
-void staticVobLifetime(Tempest::Device& device) {
-  setenv("OPENGOTHIC_VOB_STREAMING","1",1);
+void staticVisualLifetime(Tempest::Device& device) {
   setenv("OPENGOTHIC_TEXTURE_STREAMING","1",1);
   setenv("OPENGOTHIC_TEXTURE_BUDGET_MB","0",1);
   Resources::configureTextures("0","0");
@@ -2676,7 +2676,9 @@ void staticVobLifetime(Tempest::Device& device) {
   ChunkResidency residency(table);
   WorldView view(std::pair{Tempest::Vec3{0,0,0},Tempest::Vec3{6400,1000,6400}},"CONTRACT.ZEN");
   view.setTextureResidency(&residency);
-  view.startVobStreaming(residency);
+  WorldEntities::Simulation simulation("CONTRACT.ZEN");
+  WorldEntities::ComponentStream stream(simulation,{8,65536,4096},{});
+  view.startVisualStreaming(residency,stream);
   const auto* proto=Resources::loadMesh("OWN_OPAQUE.3DS");
   asset::VisualDecal decal;
   decal.name="VOB_DECAL.TGA";
@@ -2700,10 +2702,11 @@ void staticVobLifetime(Tempest::Device& device) {
   require(!MeshGltfTest::drawable(meshVisual) && !MeshGltfTest::drawable(decalVisual),
           "Outside registration must retain prototypes without creating draw instances");
   require(physics->collision().bodyCount()==1,"an unpublished mesh must retain its collision");
-  const auto update=[&](const Tempest::Vec3& position, float range=1000) {
+  const auto update=[&](const Tempest::Vec3& position, float range=1000, bool publish=true) {
     const auto epoch=physics->geometryEpoch();
     view.prepareLandscapeWork();
     residency.update(position,position,range);
+    if(publish) stream.pump({65536,65536,WorldEntities::ComponentQueue::Time::max(),true});
     view.finishLandscapeUpdate();
     Resources::updateTextures(&residency);
     require(physics->geometryEpoch()==epoch && physics->collision().bodyCount()==1,
@@ -2722,7 +2725,7 @@ void staticVobLifetime(Tempest::Device& device) {
                                 "Resident Near/Far visuals must restore mesh/decal texture demand");
     };
   const Tempest::Vec3 near={100,100,100},outside={1000000,0,1000000};
-  update({25600,100,100},100000);
+  update({25600,100,100},100000,false);
   require(residency.stats().vobFar==2 && residency.stats().vobPending==2 &&
           residency.stats().vobNearMissing==0 && !view.landscapeReady(),
           "Far readiness must account for unpublished mesh and decal instances");
@@ -2780,15 +2783,13 @@ void staticVobLifetime(Tempest::Device& device) {
   update(outside);
   textureWidth(outside,1);
   device.waitIdle();
-  unsetenv("OPENGOTHIC_VOB_STREAMING");
   unsetenv("OPENGOTHIC_TEXTURE_STREAMING");
   unsetenv("OPENGOTHIC_TEXTURE_BUDGET_MB");
   Resources::configureTextures();
   std::cout << "static vob streaming lifetime: 2 Near/Outside/Near cycles, texture demand released\n";
   }
 
-void itemVobLifetime(Tempest::Device& device) {
-  setenv("OPENGOTHIC_VOB_STREAMING","1",1);
+void itemVisualLifetime(Tempest::Device& device) {
   setenv("OPENGOTHIC_TEXTURE_STREAMING","1",1);
   setenv("OPENGOTHIC_TEXTURE_BUDGET_MB","0",1);
   Resources::configureTextures("0","0");
@@ -2798,7 +2799,9 @@ void itemVobLifetime(Tempest::Device& device) {
   ChunkResidency residency(table);
   WorldView view(std::pair{Tempest::Vec3{0,0,0},Tempest::Vec3{6400,1000,6400}},"CONTRACT.ZEN");
   view.setTextureResidency(&residency);
-  view.startVobStreaming(residency);
+  WorldEntities::Simulation simulation("CONTRACT.ZEN");
+  WorldEntities::ComponentStream stream(simulation,{8,65536,4096},{});
+  view.startVisualStreaming(residency,stream);
   const auto* proto=Resources::loadMesh("OWN_OPAQUE.3DS");
   require(proto!=nullptr,"world item lifetime requires a mesh prototype");
   const auto* texture=proto->attach[0].sub[0].material.tex;
@@ -2809,9 +2812,10 @@ void itemVobLifetime(Tempest::Device& device) {
   ObjVisual visual;
   MeshGltfTest::attach(visual,view,proto,{100,100,100},true,3);
   require(!MeshGltfTest::drawable(visual),"Outside world item registration must not create a view");
-  const auto update=[&](const Tempest::Vec3& position, float range=1000) {
+  const auto update=[&](const Tempest::Vec3& position, float range=1000, bool publish=true) {
     view.prepareLandscapeWork();
     residency.update(position,position,range);
+    if(publish) stream.pump({65536,65536,WorldEntities::ComponentQueue::Time::max(),true});
     view.finishLandscapeUpdate();
     Resources::updateTextures(&residency);
     };
@@ -2824,7 +2828,7 @@ void itemVobLifetime(Tempest::Device& device) {
     require(texture->w()==width,"world item view residency must control its texture demand");
     };
   const Tempest::Vec3 near={100,100,100},outside={1000000,0,1000000};
-  update({25600,100,100},100000);
+  update({25600,100,100},100000,false);
   require(residency.stats().vobFar==1 && residency.stats().vobPending==1 &&
           !MeshGltfTest::drawable(visual),"Far world item views must use the publication queue");
   size_t clusters=0;
@@ -2884,15 +2888,13 @@ void itemVobLifetime(Tempest::Device& device) {
   update(near);
   textureWidth(near,1);
   device.waitIdle();
-  unsetenv("OPENGOTHIC_VOB_STREAMING");
   unsetenv("OPENGOTHIC_TEXTURE_STREAMING");
   unsetenv("OPENGOTHIC_TEXTURE_BUDGET_MB");
   Resources::configureTextures();
   std::cout << "world item streaming lifetime: 2 Near/Outside/Near cycles, move, pickup/drop, texture demand released\n";
   }
 
-void mobsiVobLifetime(Tempest::Device& device) {
-  setenv("OPENGOTHIC_VOB_STREAMING","1",1);
+void mobsiVisualLifetime(Tempest::Device& device) {
   setenv("OPENGOTHIC_TEXTURE_STREAMING","1",1);
   setenv("OPENGOTHIC_TEXTURE_BUDGET_MB","0",1);
   Resources::configureTextures("0","0");
@@ -2902,7 +2904,9 @@ void mobsiVobLifetime(Tempest::Device& device) {
   ChunkResidency residency(table);
   WorldView view(std::pair{Tempest::Vec3{0,0,0},Tempest::Vec3{6400,1000,6400}},"CONTRACT.ZEN");
   view.setTextureResidency(&residency);
-  view.startVobStreaming(residency);
+  WorldEntities::Simulation simulation("CONTRACT.ZEN");
+  WorldEntities::ComponentStream stream(simulation,{8,65536,4096},{});
+  view.startVisualStreaming(residency,stream);
   const auto* proto=Resources::loadMesh("OWN_MODEL_ROTATION.MDL");
   require(proto!=nullptr && proto->skeleton!=nullptr && proto->attach.size()==1 && !proto->submeshId.empty(),
           "mobsi lifetime requires a model with a skeleton and a drawable attachment");
@@ -2943,6 +2947,7 @@ void mobsiVobLifetime(Tempest::Device& device) {
   const auto update=[&](const Tempest::Vec3& position) {
     view.prepareLandscapeWork();
     residency.update(position,position,1000);
+    stream.pump({65536,65536,WorldEntities::ComponentQueue::Time::max(),true});
     view.finishLandscapeUpdate();
     Resources::updateTextures(&residency);
     };
@@ -3003,7 +3008,6 @@ void mobsiVobLifetime(Tempest::Device& device) {
   update(outside);
   textureWidth(outside,1);
   device.waitIdle();
-  unsetenv("OPENGOTHIC_VOB_STREAMING");
   unsetenv("OPENGOTHIC_TEXTURE_STREAMING");
   unsetenv("OPENGOTHIC_TEXTURE_BUDGET_MB");
   Resources::configureTextures();
@@ -3242,9 +3246,9 @@ void maskBc1Policy(const Fixture& fixture) {
             "material equality fixture must have the same visible alpha classification");
     require(!(legacyPolicy==forcedPolicy),"material equality must distinguish native and forced MASK policies");
     landscapeLifetime(fixture,device);
-    staticVobLifetime(device);
-    itemVobLifetime(device);
-    mobsiVobLifetime(device);
+    staticVisualLifetime(device);
+    itemVisualLifetime(device);
+    mobsiVisualLifetime(device);
     }
   multiModelGpuCases(fixture,device);
   device.waitIdle();
