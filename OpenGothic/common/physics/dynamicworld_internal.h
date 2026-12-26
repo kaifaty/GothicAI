@@ -459,6 +459,9 @@ struct DynamicWorld::NpcBodyList final {
     body.push_back(r);
     }
 
+  // Place in the active list followed by the frozen one.
+  size_t order(const NpcBody& b) const { return b.frozen==size_t(-1) ? b.activeSlot : body.size()+b.frozen; }
+
   void removeActive(size_t i) {
     if(cells)
       cells->eraseSwap(i);
@@ -859,6 +862,7 @@ struct DynamicWorld::NpcBodyList final {
   std::unique_ptr<NpcContactGrid> cells;
   mutable std::vector<size_t> querySlots;
   std::vector<ClipObstacle>   clipObstacles;
+  std::vector<std::pair<size_t,Npc*>> riders; // of moving supports, with their order
   std::vector<std::pair<float,NpcBody*>> rayHits;
 
   uint64_t              tick   = 0;
