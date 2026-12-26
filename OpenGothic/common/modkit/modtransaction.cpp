@@ -70,9 +70,8 @@ void TxPlan::addModifyAttr(EntityId entity, std::string attrName, int32_t delta)
 
 void TxPlan::addSetState(std::string key, ItemPropValue value) {
   Op op;
-  op.kind     = OpKind::SetState;
-  op.strA     = std::move(key);
-  op.stateVal = std::move(value);
+  op.kind = OpKind::Package;
+  op.command.action = PackageCommand::SetState{std::move(key), std::move(value)};
   ops.push_back(std::move(op));
   }
 
@@ -210,9 +209,8 @@ void TxPlan::addTeleport(EntityId entity, std::optional<Vec3f> pos, std::string 
 
 void TxPlan::addSetTime(int32_t hour, int32_t minute) {
   Op op;
-  op.kind = OpKind::SetTime;
-  op.intA = hour;
-  op.intB = minute;
+  op.kind = OpKind::Package;
+  op.command.action = PackageCommand::SetTime{hour,minute};
   ops.push_back(std::move(op));
   }
 
@@ -391,13 +389,14 @@ bool TxPlan::stageComponent(const ComponentType& type, ComponentUpdate& result, 
     }
   ComponentUpdate staged;
   for(const auto& op:ops) {
-    if(op.kind==OpKind::SetState) {
-      auto field=type.state.find(op.strA);
-      if(field==type.state.end() || field->second.index()!=op.stateVal.index()) {
-        error="unknown component field or wrong type: "+op.strA;
+    if(op.kind==OpKind::Package && std::holds_alternative<PackageCommand::SetState>(op.command.action)) {
+      const auto& entry = std::get<PackageCommand::SetState>(op.command.action);
+      auto field=type.state.find(entry.key);
+      if(field==type.state.end() || field->second.index()!=entry.value.index()) {
+        error="unknown component field or wrong type: "+entry.key;
         return false;
         }
-      staged.fields[op.strA]=op.stateVal;
+      staged.fields[entry.key]=entry.value;
       }
     else if(op.kind==OpKind::OpenDoor && type.openDoor)
       staged.openDoor=true;
@@ -570,7 +569,9 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         break;
         }
-      case OpKind::SetState:
+      case OpKind::Package:
+        if(!op.command.validate(error)) return false;
+        break;
       case OpKind::MarkOnce:
       case OpKind::EmitEvent:
       case OpKind::Toast:
@@ -719,13 +720,6 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         if((op.yaw && !std::isfinite(*op.yaw)) || !world.canTeleport(op.entity,op.pos,op.strA)) {
           error = "teleport: destination unavailable for synchronous transaction";
-          return false;
-          }
-        break;
-        }
-      case OpKind::SetTime: {
-        if(op.intA < 0 || op.intA > 23 || op.intB < 0 || op.intB > 59) {
-          error = "set_time: hour must be 0..23 and minute 0..59";
           return false;
           }
         break;
@@ -967,8 +961,8 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
           return false;
           }
         break;
-      case OpKind::SetState:
-        state.set(ownerMod, op.strA, op.stateVal);
+      case OpKind::Package:
+        if(!op.command.apply(world,state,ownerMod,error)) return false;
         break;
       case OpKind::MarkOnce:
         state.markOnceKey(ownerMod, op.strA);
@@ -1104,12 +1098,6 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
       case OpKind::Teleport:
         if(!world.teleportEntity(op.entity, op.pos, op.strA, op.yaw)) {
           error = "commit failed during teleport";
-          return false;
-          }
-        break;
-      case OpKind::SetTime:
-        if(!world.setTime(op.intA, op.intB)) {
-          error = "commit failed during set_time";
           return false;
           }
         break;
