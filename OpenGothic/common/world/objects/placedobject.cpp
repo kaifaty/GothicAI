@@ -43,8 +43,9 @@ Vec3 PlacedObject::position() const {
   }
 
 void PlacedObject::setGlobalTransform(const Matrix4x4& p) {
-  hasPhysicsPos = false;
+  // The input can refer to the current transform; copy it before releasing the override.
   pos   = p;
+  clearPhysicsTransform();
   local = pos;
 
   if(parent!=nullptr) {
@@ -75,10 +76,16 @@ bool PlacedObject::hasDynamicBody() const {
   return false;
   }
 
+void PlacedObject::setPhysicsTransformValue(const Matrix4x4& p) {
+  if(!physicsPos)
+    physicsPos = std::make_unique<Matrix4x4>(p);
+  else
+    *physicsPos = p;
+  }
+
 void PlacedObject::setPhysicsTransform(const Matrix4x4& p) {
   // Simulation never rewrites the authored/save pose or relative placement.
-  physicsPos = p;
-  hasPhysicsPos = true;
+  setPhysicsTransformValue(p);
   physicsMoveEvent();
   world.scene().move(*this,true);
   }
@@ -99,7 +106,7 @@ float PlacedObject::extendedSearchRadius() const {
 
 void PlacedObject::recalculateTransform() {
   auto old = position();
-  hasPhysicsPos = false;
+  clearPhysicsTransform();
   if(parent!=nullptr) {
     pos = parent->transform();
     pos.mul(local);
@@ -121,7 +128,7 @@ void PlacedObject::load(Serialize& fin) {
   if(!fin.setEntry("worlds/",fin.worldName(),"/placements/",placement.path,"/transform"))
     throw std::runtime_error("Missing transform: "+placement.path);
   fin.read(pos,local);
-  hasPhysicsPos=false;
+  clearPhysicsTransform();
   moveEvent();
   world.scene().move(*this);
   }
@@ -135,5 +142,7 @@ size_t PlacedObject::probeBaseBytes() const {
   bytes=malloc_usable_size(const_cast<void*>(dynamic_cast<const void*>(this)));
 #endif
   bytes+=placement.path.capacity();
+  if(physicsPos)
+    bytes+=sizeof(Matrix4x4);
   return bytes;
   }

@@ -553,8 +553,8 @@ using Clock = std::chrono::steady_clock;
 
 #if defined(__x86_64__) && defined(__LP64__)
 static_assert(sizeof(BaseSpaceIndex) == 128, "BaseSpaceIndex size must be 128 bytes on x86_64 LP64");
-static_assert(sizeof(PlacedObject) == 256, "PlacedObject size must remain 256 bytes on x86_64 LP64");
-static_assert(sizeof(Item) == 696, "Item size must remain 696 bytes on x86_64 LP64");
+static_assert(sizeof(PlacedObject) == 200, "PlacedObject size must remain 200 bytes on x86_64 LP64");
+static_assert(sizeof(Item) == 312, "Item size must remain 312 bytes on x86_64 LP64");
 static_assert(sizeof(SpaceIndexContract::BuildEntry) == 24,
               "BaseSpaceIndex::BuildEntry size must be 24 bytes on x86_64 LP64");
 #endif
@@ -2794,6 +2794,7 @@ void testWakeOnTheWay(Gothic& gothic) {
     for(size_t i : order) {
       items[i] = world->addItem(bladeSym, at[i]);
       CHECK(items[i] != nullptr && !items[i]->isDynamic());
+      CHECK(items[i]->hasVisualAllocated() && !items[i]->hasPhysicsTransform());
       }
     return items;
     };
@@ -2831,6 +2832,7 @@ void testWakeOnTheWay(Gothic& gothic) {
           CHECK(flight.collisions == 1 && flight.attachments == 0);
           }
         CHECK(moved(*items[0]));
+        CHECK(items[0]->hasVisualAllocated() && !items[0]->hasPhysicsTransform());
         CHECK(std::abs(items[0]->physicsVelocity().z) < items[0]->physicsVelocity().x * .05f);
         size_t bodies = 0;
         for(size_t i = 1; i < items.size(); ++i) {
