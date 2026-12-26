@@ -214,6 +214,7 @@ jobs:
             gothic-world-spaceindex-contract \
             gothic-world-waymatrix-contract \
             gothic-chunkresidency-contract \
+            gothic-interest-cells-contract \
             gothic-worlddata-read-contract \
             gothic-npc-logical-state-contract \
             gothic-hot-path-contract \
@@ -343,6 +344,7 @@ jobs:
             gothic-world-spaceindex-contract
             gothic-world-waymatrix-contract
             gothic-chunkresidency-contract
+            gothic-interest-cells-contract
             gothic-worlddata-read-contract
             gothic-npc-logical-state-contract
             gothic-hot-path-contract

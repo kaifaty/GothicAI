@@ -364,6 +364,9 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
   pool   = std::make_unique<PrepPool>(poolThreads);
   bgWave = std::make_unique<BgWave>();
 
+  scratch = std::make_unique<TickScratch>();
+  nearRegions.reset(specs.size());
+
   regions.reserve(specs.size());
   regionEventHeap.reserve(specs.size());
   regionPublishHeap.reserve(specs.size());
@@ -375,6 +378,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     auto r = std::make_unique<Region>();
     r->templateIndex = spec.templateIndex;
     r->regionIndex   = uint32_t(regions.size());
+    r->near          = &nearRegions;
     r->tpl           = templates.at(spec.templateIndex);
     r->prefix        = std::move(spec.prefix);
     r->name          = std::move(spec.name);
@@ -841,11 +845,12 @@ void ResidentDistrict::advance(Society::Time now) {
         rp->front->recomputeBounds();
         rp->front->collectMassArrivals();
         rp->due = rp->nextMassDeadline(now);
-        rp->refreshCache();
+        rp->cacheFront();
         }));
       }
     for(auto& f:jobs)
       f.get();
+    nearRegions.noteAllMoved();
     for(auto& r:regions)
       syncRegionHeaps(*r);
     resyncMigrationStreams(now);
@@ -1576,7 +1581,8 @@ void ResidentDistrict::tick(World& owner) {
   if(!bodies.empty()) {
     const auto hero = owner.player()->position();
     const uint64_t tickNow = owner.tickCount();
-    std::vector<uint32_t> toReturn;
+    auto& toReturn = scratch->toReturn;
+    toReturn.clear();
     tryHandoffDistantFights(owner,toReturn);
     for(const auto& [id,b]:bodies) {
       if(b.pinned)
@@ -1619,23 +1625,23 @@ void ResidentDistrict::tick(World& owner) {
       lastMatLoZ = loOcc.z;
       lastMatHiZ = hiOcc.z;
       }
-    struct Candidate { double dist2; uint32_t globalId; };
-    struct HorizGroup {
-      double                 horiz = 0;
-      uint32_t               gid   = 0;
-      Society::Paths::Sample point{};
-      };
-    struct DeferredRegion {
-      size_t                  regionIdx = 0;
-      std::vector<HorizGroup> groups;
-      size_t                  beginIdx  = 0;
-      };
-    std::vector<Candidate> cands;
-    std::vector<Candidate> fallbackCands;
-    std::vector<DeferredRegion> deferredRegions;
-    std::vector<uint32_t> groupList;
-    const size_t nRegions = regions.size();
-    const size_t startIdx = materializeScanCursor % nRegions;
+    using Candidate  = TickScratch::Candidate;
+    using HorizGroup = TickScratch::HorizGroup;
+    auto& cands           = scratch->cands;
+    auto& fallbackCands   = scratch->fallbackCands;
+    auto& deferredRegions = scratch->deferredRegions;
+    auto& groupList       = scratch->groupList;
+    auto& horizGroups     = scratch->horizGroups;
+    cands.clear();
+    fallbackCands.clear();
+    deferredRegions.clear();
+    horizGroups.clear();
+    // The regions with somebody around, from the cursor on.
+    const auto& around = nearRegions.update({loOcc.x,hiOcc.x,loOcc.z,hiOcc.z},[&](uint32_t idx) {
+      return regions[idx]->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z);
+      });
+    const size_t first = size_t(std::lower_bound(around.begin(),around.end(),
+                                                 uint32_t(materializeScanCursor % regions.size()))-around.begin());
     size_t spatialBuilds = 0;
     size_t overlapScanned = 0;
     bool budgetHit = false;
@@ -1672,12 +1678,10 @@ void ResidentDistrict::tick(World& owner) {
           }
         }
       };
-    for(size_t step=0; step<nRegions; ++step) {
-      const size_t idx = (startIdx+step) % nRegions;
+    for(size_t step=0; step<around.size(); ++step) {
+      const size_t idx = around[(first+step) % around.size()];
       auto& r = regions[idx];
       if(r->isBusy())
-        continue;
-      if(!r->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
         continue;
       auto& tl = *r->front;
       if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
@@ -1718,8 +1722,7 @@ void ResidentDistrict::tick(World& owner) {
                 tl.groupStamp[gid] = stamp;
                 groupList.push_back(gid);
                 }
-      std::vector<HorizGroup> horizGroups;
-      horizGroups.reserve(groupList.size());
+      const size_t horizBegin = horizGroups.size();
       for(uint32_t gid:groupList) {
         const auto& group = tl.groups[gid];
         const uint32_t sampleClock = group.head;
@@ -1732,7 +1735,7 @@ void ResidentDistrict::tick(World& owner) {
           continue;
         horizGroups.push_back({horiz,gid,point});
         }
-      std::sort(horizGroups.begin(),horizGroups.end(),[](const HorizGroup& a, const HorizGroup& b) {
+      std::sort(horizGroups.begin()+std::ptrdiff_t(horizBegin),horizGroups.end(),[](const HorizGroup& a, const HorizGroup& b) {
         return a.horiz!=b.horiz ? a.horiz<b.horiz : a.gid<b.gid;
         });
       const size_t targetCands = std::max<size_t>(autoMaxBodies*2,16);
@@ -1744,11 +1747,13 @@ void ResidentDistrict::tick(World& owner) {
         worstCandDist2 = cands[targetCands-1].dist2;
         haveTargetCands = true;
         }
-      for(size_t hi=0; hi<horizGroups.size(); ++hi) {
+      size_t horizKept = horizBegin;
+      for(size_t hi=horizBegin; hi<horizGroups.size(); ++hi) {
         const auto& hg = horizGroups[hi];
         // Every remaining group has d2 = horiz + dy^2 >= horiz > worstCandDist2; defer them for fallback only.
         if(haveTargetCands && hg.horiz>worstCandDist2) {
-          deferredRegions.push_back({idx,std::move(horizGroups),hi});
+          horizKept = horizGroups.size();
+          deferredRegions.push_back({idx,hi,horizKept});
           break;
           }
         const auto& group = tl.groups[hg.gid];
@@ -1770,6 +1775,7 @@ void ResidentDistrict::tick(World& owner) {
           haveTargetCands = true;
           }
         }
+      horizGroups.resize(horizKept);
       if(cands.size()>=autoMaxBodies*8)
         break;
       }
@@ -1790,8 +1796,8 @@ void ResidentDistrict::tick(World& owner) {
       for(const auto& dr:deferredRegions) {
         auto& r = regions[dr.regionIdx];
         auto& tl = *r->front;
-        for(size_t hi=dr.beginIdx; hi<dr.groups.size(); ++hi) {
-          const auto& hg = dr.groups[hi];
+        for(size_t hi=dr.begin; hi<dr.end; ++hi) {
+          const auto& hg = horizGroups[hi];
           const auto& group = tl.groups[hg.gid];
           const uint32_t sampleClock = group.head;
           const double dy = double(support(owner,*r->tpl,hg.point,Society::npcGuild(tl.sim,sampleClock)))-hero.y;

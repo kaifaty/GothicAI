@@ -16,6 +16,7 @@
 #include "blooddecalsource.h"
 #include "physics/physicshost.h"
 
+#include "graphics/foliageactors.h"
 #include "graphics/lightgroup.h"
 #include "graphics/meshobjects.h"
 #include "graphics/itemview.h"
@@ -570,6 +571,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       Tempest::Vec3 sightPoint;
       };
     std::vector<StuckArrow>               stuckArrows;
+    std::vector<FoliageActors::Candidate> foliageNear; // the npc's near the bushes, of one updateAnimation
     uint64_t                             nextArrowTraceId = 1;
     uint32_t                             nextBodyTraceId  = 1;
     int64_t                              bodySweepMinute  = -1;

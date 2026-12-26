@@ -679,6 +679,27 @@ struct ResidentDistrict::Timeline {
     }
   };
 
+// The lists of one ResidentDistrict::tick, kept for their memory.
+struct ResidentDistrict::TickScratch {
+  struct Candidate { double dist2; uint32_t globalId; };
+  struct HorizGroup {
+    double                 horiz = 0;
+    uint32_t               gid   = 0;
+    Society::Paths::Sample point{};
+    };
+  // the groups of a region left for the fallback: [begin,end) of horizGroups
+  struct DeferredRegion {
+    size_t regionIdx = 0, begin = 0, end = 0;
+    };
+
+  std::vector<uint32_t>                      toReturn;
+  std::vector<std::pair<uint32_t,uint32_t>>  fightPairs;
+  std::vector<Candidate>                     cands, fallbackCands;
+  std::vector<DeferredRegion>                deferredRegions;
+  std::vector<uint32_t>                      groupList;
+  std::vector<HorizGroup>                    horizGroups; // the deferred ones, then those of the region at hand
+  };
+
 struct ResidentDistrict::Region {
   struct PreparedBatch {
     std::shared_ptr<Timeline> first;
@@ -709,6 +730,7 @@ struct ResidentDistrict::Region {
   int32_t                                cachedMinX = 0, cachedMaxX = -1, cachedMinZ = 0, cachedMaxZ = -1;
   std::array<uint64_t,64>                cachedCellMask{};
   bool                                   cachedCellMaskFull = false;
+  NearRegions*                           near = nullptr;
 
   bool isBusy() const { return inBgStep || inPrepCopy; }
 
@@ -718,14 +740,27 @@ struct ResidentDistrict::Region {
     return residentdistrict_detail::testCellMaskRect(cachedCellMask,cachedCellMaskFull,loX,hiX,loZ,hiZ);
     }
 
+  // Main thread only. A worker calls cacheFront(), then the main thread nearRegions.noteAllMoved().
   void refreshCache() {
+    if(cacheFront() && near!=nullptr)
+      near->noteMoved(regionIndex);
+    }
+
+  // true: the occupancy is not what it was
+  bool cacheFront() {
+    const bool moved = cachedMinX!=front->minCellX || cachedMaxX!=front->maxCellX || cachedMinZ!=front->minCellZ ||
+                       cachedMaxZ!=front->maxCellZ || cachedCellMaskFull!=front->cellMaskFull ||
+                       cachedCellMask!=front->cellMask;
     cachedNextEvent    = front->nextEventTime();
+    if(!moved)
+      return false;
     cachedMinX         = front->minCellX;
     cachedMaxX         = front->maxCellX;
     cachedMinZ         = front->minCellZ;
     cachedMaxZ         = front->maxCellZ;
     cachedCellMask     = front->cellMask;
     cachedCellMaskFull = front->cellMaskFull;
+    return true;
     }
 
   Society::Time publishWakeTime() const {

@@ -66,8 +66,8 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
     if(changed && !walkEnds.empty()) {
       const auto* hero = owner.player();
       const auto  heroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
-      struct Release { uint64_t due; Npc* npc; };
-      std::vector<Release> toRelease;
+      auto& toRelease = interestEnds;
+      toRelease.clear();
       for(const auto& entry:walkEnds.entries()) {
         auto& npc = *entry.payload;
         Tempest::Vec3 lo,hi;
@@ -82,11 +82,11 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
           }
         if(!outside || owner.isInSfxRange(npc.walkInterval->anchor.position,250.f) ||
            view.couldSee(lo+(npc.walkInterval->lo-pos),hi+(npc.walkInterval->hi-pos)))
-          toRelease.push_back({entry.due,&npc});
+          toRelease.push_back({entry.due,uintptr_t(&npc),&npc});
         }
       if(toRelease.size()>1) {
-        std::sort(toRelease.begin(),toRelease.end(),[](const Release& a,const Release& b){
-          return a.due!=b.due ? a.due<b.due : uintptr_t(a.npc)<uintptr_t(b.npc);
+        std::sort(toRelease.begin(),toRelease.end(),[](const InterestEnd& a,const InterestEnd& b){
+          return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
           });
         }
       for(const auto& item:toRelease)

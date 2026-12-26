@@ -638,16 +638,17 @@ void World::updateAnimation(uint64_t dt) {
       const auto p = npcPlayer->position();
       const auto c = npcPlayer->navigationCapsule();
       const auto hero = FoliageActors::packCapsule(p, c.x, c.y);
-      std::vector<FoliageActors::Candidate> near;
+      auto& close = foliageNear;
+      close.clear();
       wobj.detectNpc(p.x, p.y, p.z, FoliageActors::MaxRangeCm, [&](Npc& n) {
         if(&n==npcPlayer || n.isDead())
           return;
         const auto np = n.position();
         const auto d  = np - p;
         const auto nc = n.navigationCapsule();
-        near.push_back({FoliageActors::packCapsule(np, nc.x, nc.y), d.quadLength()});
+        close.push_back({FoliageActors::packCapsule(np, nc.x, nc.y), d.quadLength()});
         });
-      count = FoliageActors::select(&hero, near.data(), near.size(), packed);
+      count = FoliageActors::select(&hero, close.data(), close.size(), packed);
       }
     wview->setFoliageActors(packed.data(), count);
     }

@@ -553,20 +553,11 @@ void SocietyProjection::sleep(World& world, Npc& npc) {
   ++sleepingCount;
   const auto position = npc.position();
   const auto chunk = ChunkId::fromPosition(position.x,position.z);
-  record.cell = {chunk.x,chunk.z};
-  auto& cell = cells[record.cell];
   Tempest::Vec3 lo, hi;
   AnimationLod::View::bodyBounds(npc,lo,hi);
   lo = Tempest::Vec3(std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z));
   hi = Tempest::Vec3(std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z));
-  if(cell.actors.empty()) {
-    cell.lo = lo;
-    cell.hi = hi;
-    } else {
-    cell.lo = Tempest::Vec3(std::min(cell.lo.x,lo.x),std::min(cell.lo.y,lo.y),std::min(cell.lo.z,lo.z));
-    cell.hi = Tempest::Vec3(std::max(cell.hi.x,hi.x),std::max(cell.hi.y,hi.y),std::max(cell.hi.z,hi.z));
-    }
-  cell.actors.push_back(actor);
+  record.place = cells.add(chunk.x,chunk.z,actor,lo,hi);
   schedule(actor,world.tickCount());
   if(start!=ProfileClock::time_point{})
     bridgeNs += elapsedNs(start);
@@ -605,12 +596,7 @@ void SocietyProjection::wake(World& world, Npc& npc) {
     deadlines.erase(record.stepHandle);
   if(record.routineHandle!=IndexedDeadlineHeap<int64_t,uint32_t,uint32_t>::InvalidHandle)
     routineDeadlines.erase(record.routineHandle);
-  auto cell = cells.find(record.cell);
-  if(cell!=cells.end()) {
-    std::erase(cell->second.actors,actor);
-    if(cell->second.actors.empty())
-      cells.erase(cell);
-    }
+  cells.remove(record.place,[&](uint32_t other, const InterestCells::Place& at) { sleeping[other].place = at; });
   record = {};
   --sleepingCount;
   ++wakeCount;
@@ -690,17 +676,16 @@ void SocietyProjection::updateInterest(World& world) {
     view = next;
     viewHero = at;
     interestWakes.clear();
-    for(const auto& [key,cell]:cells) {
-      const Tempest::Vec3 closest(std::clamp(at.x,cell.lo.x,cell.hi.x),
-                                  std::clamp(at.y,cell.lo.y,cell.hi.y),
-                                  std::clamp(at.z,cell.lo.z,cell.hi.z));
-      // The existing hero distance test is also applied on each candidate.
-      if((closest-at).quadLength()>=FarDistance*FarDistance && !next.couldSee(cell.lo,cell.hi))
-        continue;
-      for(const auto actor:cell.actors)
-        if(!world.societyVisibilityBlocker(*sleeping[actor].npc,next).empty())
-          interestWakes.push_back(actor);
-      }
+    // The existing hero distance test is also applied on each candidate.
+    cells.visit([&](const Tempest::Vec3& lo, const Tempest::Vec3& hi) {
+      const Tempest::Vec3 closest(std::clamp(at.x,lo.x,hi.x),std::clamp(at.y,lo.y,hi.y),std::clamp(at.z,lo.z,hi.z));
+      return (closest-at).quadLength()<FarDistance*FarDistance || next.couldSee(lo,hi);
+      },[&](uint32_t actor) {
+      if(!world.societyVisibilityBlocker(*sleeping[actor].npc,next).empty())
+        interestWakes.push_back(actor);
+      });
+    // one order, whatever the way they went to sleep
+    std::sort(interestWakes.begin(),interestWakes.end());
     for(const auto actor:interestWakes)
       wake(world,*sleeping[actor].npc);
     }

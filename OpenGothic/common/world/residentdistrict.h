@@ -2,6 +2,7 @@
 
 #include "society/society.h"
 #include "utils/deadlineheap.h"
+#include "world/nearregions.h"
 #include "world/statuseffects.h"
 
 #include <array>
@@ -132,6 +133,7 @@ class ResidentDistrict final {
     struct Timeline;
     struct Region;
     struct BgWave;
+    struct TickScratch;
     struct CombatState;
     class  PrepPool;
 
@@ -141,6 +143,7 @@ class ResidentDistrict final {
       uint64_t spawnedAtTick = 0;
       bool     pinned = false;
       std::vector<std::pair<std::string,uint32_t>> baseItems;
+      uint64_t handoffPass = 0; // the last tryHandoffDistantFights that has paired it
       };
 
     struct ResidentOverride {
@@ -344,6 +347,9 @@ class ResidentDistrict final {
     std::vector<uint8_t>                              dueRegionMarks;
     std::vector<Region*>                              bgBatchScratch;
     std::vector<Region*>                              activeBodyRegionsScratch;
+    NearRegions                                       nearRegions;
+    std::unique_ptr<TickScratch>                      scratch;
+    uint64_t                                          handoffPass = 0;
     size_t                                            materializeScanCursor = 0;
     int32_t                                           lastMatLoX = std::numeric_limits<int32_t>::max();
     int32_t                                           lastMatHiX = std::numeric_limits<int32_t>::min();

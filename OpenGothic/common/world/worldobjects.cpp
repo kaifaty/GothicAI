@@ -338,8 +338,9 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
                                  logic.early,logic.late,logic.events,logic.eventMismatch,
                                  logic.waitEarly,logic.waitLate,logic.reanchoredCount(),logic.bodySamples,logic.weaponSamples};
   tickPlacedItems();
-  auto passive=std::move(sndPerc);
-  sndPerc.clear();
+  auto& passive=passivePerc;
+  passive.clear();
+  passive.swap(sndPerc);
 
   auto       camera  = GameServices::inst().camera();
   const bool freeCam = (camera!=nullptr && camera->isFree());
@@ -476,6 +477,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   for(auto& r:passive)
     if(r.deed!=nullptr)
       GameHost::inst().emitHeroDeed(*r.deed);
+  passive.clear();
   }
 
 void WorldObjects::registerNpcEntity(Npc& npc) {
@@ -824,9 +826,9 @@ void WorldObjects::tickTriggers(uint64_t /*dt*/) {
   }
 
 void WorldObjects::execDelayedEvents() {
-  auto def = std::move(triggersDef);
-  triggersDef.clear();
-  for(auto id:def) {
+  triggersDefRun.clear();
+  triggersDefRun.swap(triggersDef);
+  for(auto id:triggersDefRun) {
     auto& t=*triggers[id];
     t.processDelayedEvents();
     if(t.hasDelayedEvents()) enableDefTrigger(t);
