@@ -11,20 +11,21 @@ for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
-game_settings="$(ssh -o ConnectTimeout=10 ryzen "$game_command")"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
 for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-perception" "$HOME"')"
-ssh ryzen "mkdir -p '$task/source' '$task/input'"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-perception" "$HOME"')"
+ssh "$queue_host" "mkdir -p '$task/source' '$task/input'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" \
-  "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" "ryzen:$task/input/"
-ssh ryzen "test -f '$task/input/save.sav' || cp \"\$HOME/gothic-ai/nav-teacher-v3/input/save.sav\" '$task/input/save.sav'"
-ssh ryzen "cat > '$task/phase.sh'" <<'PHASE'
+  "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" "$queue_host:$task/input/"
+ssh "$queue_host" "test -f '$task/input/save.sav' || cp \"\$HOME/gothic-ai/nav-teacher-v3/input/save.sav\" '$task/input/save.sav'"
+ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

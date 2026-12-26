@@ -36,10 +36,11 @@ stages='smoke|diagnose|replay|repeat-v5|follow-teacher-(on-aside|off-last-seen)|
 
 if [[ "$stage" != run ]]; then
   [[ $# == 1 && "$stage" =~ ^($stages)$ ]] || { echo "$usage" >&2; exit 2; }
-  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai" "$HOME"')/$task_name"
+  queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai" "$HOME"')/$task_name"
   if [[ "$stage" == clean ]]; then
     # gq keeps every job in its state file; a job that is not finished still needs the runtime.
-    ssh ryzen "python3 - '$task' '$task_name'" <<'ACTIVE'
+    ssh "$queue_host" "python3 - '$task' '$task_name'" <<'ACTIVE'
 import json
 from pathlib import Path
 import sys
@@ -52,7 +53,7 @@ active = [job["id"] for job in jobs if job.get("owner") == owner
 if active:
     sys.exit(f"Refusing to clean {task}: gq jobs {' '.join(active)} are queued, starting or running")
 ACTIVE
-    ssh ryzen "rm -rf '$task'; df -h ~ | tail -1"
+    ssh "$queue_host" "rm -rf '$task'; df -h ~ | tail -1"
     exit
   fi
   hash_tree() { # NAME...: a content hash of the files, without builds and caches
@@ -77,13 +78,13 @@ HASH
   }
   engine="$(hash_tree OpenGothic)"
   snapshot="$(hash_tree OpenGothic scripts)"
-  ssh ryzen "mkdir -p '$task/source' '$archive/logs'"
-  if ! ssh ryzen "test -d '$task/source/$snapshot'"; then
+  ssh "$queue_host" "mkdir -p '$task/source' '$archive/logs'"
+  if ! ssh "$queue_host" "test -d '$task/source/$snapshot'"; then
     incoming="$task/source/$snapshot.incoming-$$"
-    ssh ryzen "mkdir -p '$incoming'"
+    ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$ROOT" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git OpenGothic scripts "ryzen:$incoming/")
-    ssh ryzen "mv -T '$incoming' '$task/source/$snapshot' 2>/dev/null || rm -rf '$incoming'"
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git OpenGothic scripts "$queue_host:$incoming/")
+    ssh "$queue_host" "mv -T '$incoming' '$task/source/$snapshot' 2>/dev/null || rm -rf '$incoming'"
   fi
   case "$stage" in
     smoke) resources=(--class quick --threads 12 --cpu-quota 1200% --mem 8G --max 1h) ;;

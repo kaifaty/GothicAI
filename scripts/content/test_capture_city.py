@@ -410,7 +410,7 @@ def test_packed_set_rejects_dds_paths_escaping_material_directory(tmp_path, esca
     }))
     result = subprocess.run(
         ["bash", str(SCRIPT), "--content-root", str(source.parent), "--output", str(tmp_path / "output")],
-        capture_output=True, text=True, env={**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True, text=True, env={**os.environ, "RYZEN_HOST": "test-runner", "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"},
     )
     assert result.returncode != 0
     assert "unsafe DDS path" in result.stderr

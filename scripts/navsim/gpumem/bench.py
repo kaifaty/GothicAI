@@ -493,10 +493,14 @@ def ssh(host, script, check=True):
     return subprocess.run(["ssh", host, "bash -s"], input=script, text=True, capture_output=True, check=check)
 
 
+def resolve_host(role):
+    return subprocess.check_output([ROOT / "scripts/gq", "resolve", role], text=True).strip()
+
+
 def remote_command(args):
     memory = json.loads(MEMORY_REPORT.read_text())
     traces = memory["traces"]
-    host = args.host
+    host = resolve_host(args.host)
     home = ssh(host, 'printf %s "$HOME"').stdout
     task = f"{home}/{REMOTE_TASK}"
     stamp = run_stamp()
@@ -560,17 +564,18 @@ def stage(host, items):
     """Copy (NAS source, target, sha256) to the host. A file counts only when its
     sha256 matches the NAS (taken from there when not recorded); copies land in
     .part and are renamed after the check, so an interrupted scp is never used."""
+    storage = resolve_host("ryzen")
     for source, target, digest in items:
         if digest is None:
-            digest = subprocess.check_output(["ssh", "ryzen", f"sha256sum {shlex.quote(source)}"], text=True).split()[0]
+            digest = subprocess.check_output(["ssh", storage, f"sha256sum {shlex.quote(source)}"], text=True).split()[0]
         present = ssh(host, f"test -f {target} && sha256sum {target} | cut -d' ' -f1", check=False).stdout.strip()
         if present == digest:
             continue
         partial = f"{target}.{os.urandom(4).hex()}.part"  # unique: launches may stage at once
-        if host == "ryzen":  # the NAS is mounted there
+        if host == storage:  # the NAS is mounted there
             ssh(host, f"cp {shlex.quote(source)} {partial}")
         else:
-            subprocess.run(["scp", "-q", "-3", f"ryzen:{source}", f"{host}:{partial}"], check=True)
+            subprocess.run(["scp", "-q", "-3", f"{storage}:{source}", f"{host}:{partial}"], check=True)
         got = ssh(host, f"sha256sum {partial} | cut -d' ' -f1").stdout.strip()
         if got != digest:
             raise RuntimeError(f"{target}: sha256 {got} != {digest}")
@@ -608,10 +613,11 @@ def collect(host, run, stamp, args):
     subprocess.run(["scp", "-q", "-r", f"{host}:{run}/.", str(local)], check=True)
     digests = {p.name: sha256(p) for p in sorted(local.iterdir()) if p.is_file()}
     (local / "SHA256SUMS").write_text("".join(f"{d}  {n}\n" for n, d in digests.items()))
+    storage = resolve_host("ryzen")
     nas = f"{NAS}/{stamp}"
-    subprocess.run(["ssh", "ryzen", f"mkdir -p {nas}"], check=True)
-    subprocess.run(["scp", "-q", *[str(p) for p in sorted(local.iterdir())], f"ryzen:{nas}/"], check=True)
-    remote_sums = subprocess.check_output(["ssh", "ryzen", f"cd {nas} && sha256sum -c SHA256SUMS"], text=True)
+    subprocess.run(["ssh", storage, f"mkdir -p {nas}"], check=True)
+    subprocess.run(["scp", "-q", *[str(p) for p in sorted(local.iterdir())], f"{storage}:{nas}/"], check=True)
+    remote_sums = subprocess.check_output(["ssh", storage, f"cd {nas} && sha256sum -c SHA256SUMS"], text=True)
     print(remote_sums, flush=True)
     summarise(local, nas, digests, args)
 

@@ -274,7 +274,6 @@ if [[ "${1:-}" == --remote ]]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-HOST="${RYZEN_HOST:-ryzen}"
 CONTENT=''; FLUX=''; OUT=''; MAC=0; SET=city-1
 while (( $# )); do
   case "$1" in
@@ -304,6 +303,7 @@ if [[ "$MAC" == 0 ]]; then
     [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
   done
   printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
+  HOST="${RYZEN_HOST:-$("$ROOT/scripts/gq" resolve ryzen)}"
   ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "$GAME_CHECK"
 fi
 mkdir -p "$OUT"

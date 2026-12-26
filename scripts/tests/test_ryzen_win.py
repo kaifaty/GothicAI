@@ -25,10 +25,10 @@ def test_resolve_host_prefers_linux_ryzen_when_reachable():
 
 def test_resolve_host_falls_back_to_ryzen_win_when_linux_unreachable():
     with mock.patch.object(ryzen_win, "ssh_reachable", side_effect=[False, True]) as probe:
-        assert ryzen_win.resolve_host("ryzen") == ("windows", "ryzen-win")
+        assert ryzen_win.resolve_host("", "desk-win", "desk-linux") == ("windows", "desk-win")
         assert probe.call_args_list == [
-            mock.call("ryzen", is_windows=False),
-            mock.call("ryzen-win", is_windows=True),
+            mock.call("desk-linux", is_windows=False),
+            mock.call("desk-win", is_windows=True),
         ]
 
 
@@ -118,7 +118,11 @@ def test_shell_fallback_on_unreachable_linux_ryzen(tmp_path):
         "exit 255\n"
     )
     fake_ssh.chmod(0o755)
-    env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+    cfg = tmp_path / ".config/gothic-ai/gq.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('{"hosts":{"ryzen":{"machine":"pc","ssh":["ryzen"]},'
+                   '"ryzen-win":{"machine":"pc","ssh":["ryzen-win"]}}}')
+    env = dict(os.environ, HOME=str(tmp_path), PATH=f"{fake_bin}:{os.environ['PATH']}")
     env.pop("RYZEN_HOST", None)
 
     res_du = subprocess.run(
@@ -386,7 +390,7 @@ def test_cmd_island_preserves_remote_output_on_download_failure(tmp_path, capsys
         sync.assert_not_called()
         held.clear()
         for target in ("Gothic2Notr", "check-navmesh"):
-            assert ryzen_win.main(["build", str(tmp_path), "wt", target, "--benchmark"]) == 0
+            assert ryzen_win.main(["build", str(tmp_path), "wt", target, "--benchmark", "--host", "test-win"]) == 0
             assert not held
         assert sync.call_count == 2
         assert all(call.args[2] == second for call in sync.call_args_list)

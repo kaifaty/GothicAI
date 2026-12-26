@@ -14,7 +14,7 @@ native one. The output folder must be outside the repository.
     original_view.py NW_CITY_WOOD_ORNAMENT_01 [NAME ...] --out DIR [--upscale]
 
 env: GOTHIC_DIR      game data (default: /Volumes/DevSSD/Dev/games/Gothic II)
-     GOTHIC_GPU_SSH  ssh destination of the GPU server (default: dev-ubuntu); it needs
+     GOTHIC_GPU_SSH  ssh destination of the GPU server (default: configured shared runner); it needs
                      ~/gothic-ai/upscale/bin/realesrgan-ncnn-vulkan, as scripts/hd-textures.sh
 """
 from __future__ import annotations
@@ -126,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     paths = native(args.names, Path(os.environ.get('GOTHIC_DIR', GAME)), out)
     if args.upscale:
-        upscale(paths, out, os.environ.get('GOTHIC_GPU_SSH', 'dev-ubuntu'))
+        upscale(paths, out, os.environ.get('GOTHIC_GPU_SSH') or subprocess.check_output(
+            [ROOT / 'scripts/gq', 'resolve', 'dev-ubuntu'], text=True).strip())
     return 0
 
 

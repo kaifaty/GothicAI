@@ -840,7 +840,7 @@ def speed_command(args):
 def remote_command(args):
     memory = json.loads(bench.MEMORY_REPORT.read_text())
     traces = memory["traces"]
-    host = args.host
+    host = bench.resolve_host(args.host)
     home = bench.ssh(host, 'printf %s "$HOME"').stdout
     task = f"{home}/{REMOTE_TASK}"
     stamp = bench.run_stamp()

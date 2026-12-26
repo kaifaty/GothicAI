@@ -28,7 +28,7 @@ import json, os, subprocess, sys
 from pathlib import Path
 with Path(os.environ['BACKUP_TEST_LOG']).open('a') as stream:
     stream.write(json.dumps(sys.argv) + '\\n')
-assert sys.argv[1] == 'dev-ubuntu'
+assert sys.argv[1] == 'test-backup'
 env = dict(os.environ, HOME=os.environ['BACKUP_TEST_REMOTE_HOME'])
 raise SystemExit(subprocess.run(['bash', '-c', ' '.join(sys.argv[2:])], env=env).returncode)
 ''',
@@ -38,7 +38,7 @@ from pathlib import Path
 with Path(os.environ['BACKUP_TEST_LOG']).open('a') as stream:
     stream.write(json.dumps(sys.argv) + '\\n')
 assert sys.argv[1:4] == ['-a', '--checksum', '--']
-assert sys.argv[-1] == 'dev-ubuntu:gothic-ai/content-backup/sources/'
+assert sys.argv[-1] == 'test-backup:gothic-ai/content-backup/sources/'
 if os.environ.get('BACKUP_TEST_RSYNC_FAIL'):
     raise SystemExit(23)
 target = Path(os.environ['BACKUP_TEST_REMOTE_HOME']) / 'gothic-ai/content-backup/sources'
@@ -50,7 +50,10 @@ if os.environ.get('BACKUP_TEST_CORRUPT'):
         tool = bin_dir / name
         tool.write_text('#!/usr/bin/env python3\n' + body)
         tool.chmod(0o755)
-    env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'],
+    cfg = tmp_path / '.config/gothic-ai/gq.json'
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('{"hosts":{"dev-ubuntu":{"machine":"test","ssh":["test-backup"]}}}')
+    env = dict(os.environ, HOME=str(tmp_path), PATH=str(bin_dir) + os.pathsep + os.environ['PATH'],
         BACKUP_TEST_LOG=str(log), BACKUP_TEST_REMOTE_HOME=str(remote_home))
     return registry, source_root, source, remote_home, log, env
 

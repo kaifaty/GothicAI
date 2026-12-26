@@ -113,7 +113,7 @@ def prepare_command(source):
             sys.executable, "-c", source, "__prepare"]
 
 
-def sync_content():
+def sync_content(host):
     content = Path.home() / ".local/share/gothic-ai/content"
     with tempfile.TemporaryDirectory(prefix="gothic-play-content-") as empty:
         source = content if content.is_dir() else Path(empty)
@@ -121,7 +121,7 @@ def sync_content():
              "--include=/materials/***", "--include=/meshes/***", "--include=/enabled.json", "--exclude=*",
              "-e", "ssh -o BatchMode=yes -o ConnectTimeout=10",
              "--rsync-path=mkdir -p ~/.local/share/gothic-ai/play-content.incoming && rsync",
-             f"{source}/", "ryzen:.local/share/gothic-ai/play-content.incoming/"])
+             f"{source}/", f"{host}:.local/share/gothic-ai/play-content.incoming/"])
 
 
 def prepare():
@@ -452,6 +452,7 @@ def main(argv=None):
         args = arguments(argv)
         root = Path(__file__).resolve().parent.parent
         source = Path(__file__).read_text()
+        host = subprocess.check_output([root / "scripts/gq", "resolve", "ryzen"], text=True).strip()
         if args.action == "autoupdate":
             payload = {}
             if args.command == "install":
@@ -459,7 +460,7 @@ def main(argv=None):
                     ["git", "-C", root, "remote", "get-url", "origin"], text=True).strip()
             command = shlex.join(["python3", "-c", source, "__autoupdate", args.command])
             return owned_process(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                                  "ryzen", command], payload)
+                                  host, command], payload)
         origin = subprocess.check_output(["git", "-C", root, "remote", "get-url", "origin"], text=True).strip()
         with (Path.home() / ".config/gothic-ai/settings.toml").open("rb") as stream:
             settings = tomllib.load(stream)
@@ -467,13 +468,13 @@ def main(argv=None):
         game_helper = Path(__file__).with_name("ryzen_game.py").read_text()
         payload = {"origin": origin, "settings": {key: settings.get(key, {}) for key in ("game", "llm", "voice", "tts")},
                    "installer": source, "game_helper": game_helper}
-        run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "ryzen",
+        run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
              shlex.join(["python3", "-c", game_helper, "--check"])])
-        sync_content()
+        sync_content(host)
         command = shlex.join(["python3", "-c", source, "__remote", args.action])
         return owned_process(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                               "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-                              "ryzen", command], payload)
+                              host, command], payload)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"ryzen-play: {error}", file=sys.stderr)
         return 2

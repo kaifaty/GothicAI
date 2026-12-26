@@ -35,10 +35,11 @@ seed=18102027
 
 if [[ "$stage" != run ]]; then
   [[ $# == 1 && "$stage" =~ ^(point|teacher|repeat|live|liveset|replay|clean)$ ]] || { echo "$usage" >&2; exit 2; }
-  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai" "$HOME"')/$task_name"
+  queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai" "$HOME"')/$task_name"
   if [[ "$stage" == clean ]]; then
     # gq keeps every job in its state file; a job that is not finished still needs the runtime.
-    ssh ryzen "python3 - '$task' '$task_name'" <<'ACTIVE'
+    ssh "$queue_host" "python3 - '$task' '$task_name'" <<'ACTIVE'
 import json
 from pathlib import Path
 import sys
@@ -51,27 +52,27 @@ active = [job["id"] for job in jobs if job.get("owner") == owner
 if active:
     sys.exit(f"Refusing to clean {task}: gq jobs {' '.join(active)} are queued or running")
 ACTIVE
-    ssh ryzen "rm -rf '$task'; df -h ~ | tail -1"
+    ssh "$queue_host" "rm -rf '$task'; df -h ~ | tail -1"
     exit
   fi
   publish() { # DESTINATION ROOT PATH...: copy once; an existing snapshot is never rewritten.
     local destination="$1" root="$2" incoming
     shift 2
-    if ssh ryzen "test -d '$destination'"; then return; fi
+    if ssh "$queue_host" "test -d '$destination'"; then return; fi
     incoming="$destination.incoming-$$"
-    ssh ryzen "mkdir -p '$incoming'"
+    ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "ryzen:$incoming/")
-    ssh ryzen "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "$queue_host:$incoming/")
+    ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
   [[ -z "$(git -C "$ROOT" status --porcelain -- OpenGothic scripts)" ]] || {
     echo 'Commit OpenGothic/ and scripts/ first: the snapshot is named by HEAD' >&2; exit 2; }
   git -C "$ROOT" fetch -q origin main
   main_revision="$(git -C "$ROOT" rev-parse --short=12 "${NAV_ROADS_MAIN_REVISION:-origin/main}")"
-  ssh ryzen "mkdir -p '$task/source' '$task/main' '$archive/logs'"
+  ssh "$queue_host" "mkdir -p '$task/source' '$task/main' '$archive/logs'"
   publish "$task/source/$snapshot" "$ROOT" OpenGothic scripts AGENTS.md
-  if [[ "$stage" =~ ^(point|teacher|repeat)$ ]] && ! ssh ryzen "test -d '$task/main/$main_revision'"; then
+  if [[ "$stage" =~ ^(point|teacher|repeat)$ ]] && ! ssh "$queue_host" "test -d '$task/main/$main_revision'"; then
     main="$(mktemp -d)"
     GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
     trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT

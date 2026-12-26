@@ -13,14 +13,15 @@ if ! { [[ $# == 1 && ( "$stage" == smoke || "$stage" == calibrate || "$stage" ==
   exit 2
 fi
 export GQ_OWNER=nav-dagger4
-task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-dagger4" "$HOME"')"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-dagger4" "$HOME"')"
 archive=/mnt/shared/gothic-ai/nav-dagger4
 if [[ "$stage" == live-r1 ]]; then
   [[ "$phase" == "$archive/round1/run/policy.navbc" ]] || { echo 'Live R1 requires the selected round-one policy alone' >&2; exit 2; }
   live="${task%/nav-dagger4}/nav-live"
   source="$live/source/dagger4-r1"
   log_dir="$live/dagger4-r1/job-logs"
-  ssh ryzen "bash -s -- '$live' '$source' '$log_dir' '$archive'" <<'LIVE_R1_OWNER'
+  ssh "$queue_host" "bash -s -- '$live' '$source' '$log_dir' '$archive'" <<'LIVE_R1_OWNER'
 set -euo pipefail
 live="$1"; source="$2"; log_dir="$3"; archive="$4"
 if [[ ! -d "$live" ]]; then
@@ -30,8 +31,8 @@ fi
 test -f "$live/.dagger4-r1-owner" || { echo 'Refusing an existing nav-live runtime owned by another task' >&2; exit 1; }
 mkdir -p "$source/scripts" "$log_dir" "$archive/logs"
 LIVE_R1_OWNER
-  rsync -rt --no-links --exclude=__pycache__ --exclude=.pytest_cache "$ROOT/scripts/" "ryzen:$source/scripts/"
-  ssh ryzen "cat > '$source/live-r1.sh'" <<'LIVE_R1_PHASE'
+  rsync -rt --no-links --exclude=__pycache__ --exclude=.pytest_cache "$ROOT/scripts/" "$queue_host:$source/scripts/"
+  ssh "$queue_host" "cat > '$source/live-r1.sh'" <<'LIVE_R1_PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 source="$(cd "$(dirname "$0")" && pwd)"
@@ -269,7 +270,7 @@ LIVE_R1_PHASE
   exit
 fi
 if [[ "$stage" == train-r1 ]]; then
-  ssh ryzen "bash -s -- '$task' '$archive'" <<'TRAIN_INPUTS'
+  ssh "$queue_host" "bash -s -- '$task' '$archive'" <<'TRAIN_INPUTS'
 set -euo pipefail
 task="$1"; archive="$2"
 previous=/mnt/shared/gothic-ai/archive/nav-dagger4-20261031
@@ -326,12 +327,12 @@ print(json.dumps(dict(event="dagger4_round1_collection_preserved", **counts)))
 TRAIN_CHECK
 TRAIN_INPUTS
   rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.pytest_cache --exclude=.git \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
-  rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" "ryzen:$task/input/v5-compact.json"
-  ssh ryzen "mkdir -p '$task/source/reports/navigation/2026-10-31-eval-screen'"
+    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" "$queue_host:$task/input/v5-compact.json"
+  ssh "$queue_host" "mkdir -p '$task/source/reports/navigation/2026-10-31-eval-screen'"
   rsync -rt --no-links "$ROOT/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl" \
-    "ryzen:$task/source/reports/navigation/2026-10-31-eval-screen/"
-  ssh ryzen "cat > '$task/restart-r1.sh'" <<'RESTART_PHASE'
+    "$queue_host:$task/source/reports/navigation/2026-10-31-eval-screen/"
+  ssh "$queue_host" "cat > '$task/restart-r1.sh'" <<'RESTART_PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -391,7 +392,7 @@ RESTART_PHASE
   exit
 fi
 if [[ "$stage" == collect-r1 || "$stage" == calibrate ]]; then
-  ssh ryzen "bash -s -- '$task' '$archive' '$stage' '$phase'" <<'ROUND_INPUTS'
+  ssh "$queue_host" "bash -s -- '$task' '$archive' '$stage' '$phase'" <<'ROUND_INPUTS'
 set -euo pipefail
 task="$1"; archive="$2"; stage="$3"; phase="$4"
 df -h "$HOME" /mnt/shared
@@ -434,12 +435,12 @@ fi
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 70*1024**3, "Collection needs 70 GiB free including its reserve"'
 mkdir -p "$task/input" "$archive/round1" "$archive/logs"
 ROUND_INPUTS
-  rsync -rt --no-links --exclude=__pycache__ "$ROOT/scripts/" "ryzen:$task/source/scripts/"
-  rsync -rt --no-links "$ROOT/OpenGothic/common/navdemos.cpp" "ryzen:$task/source/OpenGothic/common/"
+  rsync -rt --no-links --exclude=__pycache__ "$ROOT/scripts/" "$queue_host:$task/source/scripts/"
+  rsync -rt --no-links "$ROOT/OpenGothic/common/navdemos.cpp" "$queue_host:$task/source/OpenGothic/common/"
   if [[ "$stage" == calibrate ]]; then
-    rsync -rt --no-links "$ROOT/OpenGothic/tests/navpolicy_contract.cpp" "ryzen:$task/source/OpenGothic/tests/"
+    rsync -rt --no-links "$ROOT/OpenGothic/tests/navpolicy_contract.cpp" "$queue_host:$task/source/OpenGothic/tests/"
   else
-  ssh ryzen "'$task/.venv/bin/python' -B -I - '$task' '${task%/*}/nav-demos-v4' '${task%/*}/nav-demos-v5' '/mnt/shared/gothic-ai/nav-demos-v5'" <<'ROUND_SELECT'
+  ssh "$queue_host" "'$task/.venv/bin/python' -B -I - '$task' '${task%/*}/nav-demos-v4' '${task%/*}/nav-demos-v5' '/mnt/shared/gothic-ai/nav-demos-v5'" <<'ROUND_SELECT'
 import json
 from collections import Counter
 from pathlib import Path
@@ -506,7 +507,7 @@ for phase in range(6):
         unused_in_v5=sum(value["unused_in_v5"] for value in group))))
 ROUND_SELECT
   fi
-  ssh ryzen "cat > '$task/collect-r1.sh'" <<'ROUND_PHASE'
+  ssh "$queue_host" "cat > '$task/collect-r1.sh'" <<'ROUND_PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -582,7 +583,7 @@ shutil.rmtree(source)
 print(json.dumps(dict(event="dagger4_round1_phase_complete", archive=str(target), **metrics)))
 ROUND_ARCHIVE
 ROUND_PHASE
-  ssh ryzen "cat > '$task/chain-r1.py'" <<'ROUND_CHAIN'
+  ssh "$queue_host" "cat > '$task/chain-r1.py'" <<'ROUND_CHAIN'
 #!/usr/bin/env python3
 """Run one DAgger allocation and submit its bounded continuation."""
 import argparse
@@ -673,7 +674,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ROUND_CHAIN
   if [[ "$stage" == calibrate ]]; then
-    ssh ryzen "cat > '$task/calibrate.sh'" <<'CALIBRATE_PHASE'
+    ssh "$queue_host" "cat > '$task/calibrate.sh'" <<'CALIBRATE_PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -799,7 +800,7 @@ CALIBRATE_PHASE
     exit
   fi
   if [[ "$phase" == 2 ]]; then
-    ssh ryzen "cat > '$task/follow-check.sh'" <<'FOLLOW_CHECK_PHASE'
+    ssh "$queue_host" "cat > '$task/follow-check.sh'" <<'FOLLOW_CHECK_PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -921,7 +922,7 @@ FOLLOW_CHECK_PHASE
     -X faulthandler -B -I "$task/chain-r1.py" --task "$task" --phase "$phase"
   exit
 fi
-ssh ryzen "bash -s -- '$task' '$archive'" <<'INPUTS'
+ssh "$queue_host" "bash -s -- '$task' '$archive'" <<'INPUTS'
 set -euo pipefail
 task="$1"; archive="$2"
 df -h "$HOME" /mnt/shared
@@ -964,8 +965,8 @@ target.write_text(content)
 SELECT
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
-ssh ryzen "cat > '$task/smoke.sh'" <<'PHASE'
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+ssh "$queue_host" "cat > '$task/smoke.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

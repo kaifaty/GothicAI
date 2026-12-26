@@ -11,20 +11,21 @@ for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
-game_settings="$(ssh -o ConnectTimeout=10 ryzen "$game_command")"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
 for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-teacher-v3b" "$HOME"')"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-teacher-v3b" "$HOME"')"
 results=/mnt/shared/gothic-ai/nav-teacher-v3b
 input_source="$(dirname "$task")/nav-memory-v4"
 if [[ "$stage" == retry ]]; then
   input_source="$results"
   results="$results/variant2"
 fi
-ssh ryzen "TASK='$task' RESULTS='$results' INPUT_SOURCE='$input_source' bash -s" <<'PREPARE'
+ssh "$queue_host" "TASK='$task' RESULTS='$results' INPUT_SOURCE='$input_source' bash -s" <<'PREPARE'
 set -euo pipefail
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 20*1024**3, "Less than 20 GiB free"'
@@ -57,7 +58,7 @@ for name in ("detour-val.jsonl", "detour-test.jsonl"):
 PY
 PREPARE
 if [[ "$stage" == measure || "$stage" == retry ]]; then
-  ssh ryzen "RESULTS='$results' INPUT_SOURCE='$input_source' STAGE='$stage' bash -s" <<'INPUT'
+  ssh "$queue_host" "RESULTS='$results' INPUT_SOURCE='$input_source' STAGE='$stage' bash -s" <<'INPUT'
 set -euo pipefail
 # Keep existing discovery and physics caches identical, in ordinary owned copies.
 for name in cache discovery bake-npcs; do
@@ -76,14 +77,14 @@ fi
 INPUT
 fi
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "ryzen:$task/source/"
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$queue_host:$task/source/"
 # Compile the same offline benchmark against the memory immediately before the
 # cache change. These hot files stay outside the repository and are never edited.
 for name in navigationmemory.h navigationmemory.cpp; do
   git -C "$ROOT" show "6bd8656c^:OpenGothic/common/game/$name" | \
-    ssh ryzen "cat > '$task/pre-cache/game/$name'"
+    ssh "$queue_host" "cat > '$task/pre-cache/game/$name'"
 done
-ssh ryzen "cat > '$task/phase.sh'" <<'PHASE'
+ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

@@ -50,11 +50,12 @@ hash.update(suite.read_bytes())
 print(hash.hexdigest()[:20])
 PY
 )"
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-live" "$HOME"')"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-live" "$HOME"')"
 output="/mnt/shared/gothic-ai/nav-live/$round"
 source="$task/source/$snapshot"
 export GQ_OWNER=nav-live
-ssh ryzen "bash -s -- '$task' '$source' '$output'" <<'PREFLIGHT'
+ssh "$queue_host" "bash -s -- '$task' '$source' '$output'" <<'PREFLIGHT'
 set -euo pipefail
 task="$1"; source="$2"; output="$3"
 python3 - <<'PY'
@@ -68,10 +69,10 @@ mkdir -p "$source" "$output" "$task/logs"
 PREFLIGHT
 # Own immutable snapshots only; neither game installations nor other tasks are synced.
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.pytest_cache --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "ryzen:$source/"
-rsync -rt --no-links "$suite" "ryzen:$source/suite.json"
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$queue_host:$source/"
+rsync -rt --no-links "$suite" "$queue_host:$source/suite.json"
 if [[ "$stage" == auto || "$stage" == baseline ]]; then
-  if ssh ryzen "python3 - '$source/scripts' '$task' '$output' '$weights'" <<'READY'
+  if ssh "$queue_host" "python3 - '$source/scripts' '$task' '$output' '$weights'" <<'READY'
 from pathlib import Path
 import sys
 sys.path.insert(0,sys.argv[1])
@@ -88,7 +89,7 @@ READY
   fi
 fi
 if [[ "$stage" == auto ]]; then
-  stage="$(ssh ryzen "bash -s -- '$task' '$output' '$snapshot'" <<'CHOOSE'
+  stage="$(ssh "$queue_host" "bash -s -- '$task' '$output' '$snapshot'" <<'CHOOSE'
 set -euo pipefail
 python3 - "$2" "$1/source/$3/suite.json" "$1/build/opengothic/Gothic2Notr" "$1" "$3" <<'GATE'
 import hashlib
@@ -132,7 +133,7 @@ CHOOSE
 fi
 run_suite="$source/suite.json"
 if [[ "$stage" == baseline ]]; then
-  run_suite="$(ssh ryzen "python3 - '$output/qualified-suite.json' '$source' '$task'" <<'FREEZE'
+  run_suite="$(ssh "$queue_host" "python3 - '$output/qualified-suite.json' '$source' '$task'" <<'FREEZE'
 import hashlib
 import json
 import os
@@ -177,7 +178,7 @@ FREEZE
 )"
 fi
 if [[ "$stage" == clean ]]; then
-  ssh ryzen "python3 - '$source/scripts' '$task' '$output'" <<'CLEAN'
+  ssh "$queue_host" "python3 - '$source/scripts' '$task' '$output'" <<'CLEAN'
 from pathlib import Path
 import sys
 sys.path.insert(0,sys.argv[1])
@@ -189,7 +190,7 @@ CLEAN
 fi
 log_prefix="$task/$round/job-logs/$stage-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 # The phase body belongs to the snapshot so a subsequent launcher cannot replace it.
-ssh ryzen "cat > '$source/phase.sh'" <<'PHASE'
+ssh "$queue_host" "cat > '$source/phase.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 source="$1"; task="$2"; output="$3"; weights="$4"; phase="$5"; snapshot="$6"; log_dir="$7"; shard="${8:-0}"; run_suite="$9"
@@ -359,7 +360,7 @@ PHASE
 if [[ "$stage" == baseline ]]; then shards=(-1); else shards=(0); fi
 for shard in "${shards[@]}"; do
   log_dir="$log_prefix-$shard"
-  ssh ryzen "mkdir -p '$log_dir'"
+  ssh "$queue_host" "mkdir -p '$log_dir'"
   display=()
   [[ "$stage" == qualify || "$stage" == requalify || "$stage" == extend || "$stage" == teacher || "$stage" == smoke || "$stage" == baseline ]] && display=(--display --display-shared)
   max_time=59m

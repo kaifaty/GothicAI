@@ -196,6 +196,8 @@ import os
 from pathlib import Path
 import sys
 root = Path(os.environ['TEST_SESSION'])
+if sys.argv[1] == 'resolve':
+    sys.exit(0 if sys.argv[2:] == ['dev-ubuntu', 'test-shared'] else 1)
 with (root / 'requests.jsonl').open('a') as stream:
     stream.write(json.dumps(sys.argv[1:]) + '\n')
 name = sys.argv[sys.argv.index('--name') + 1]
@@ -341,15 +343,15 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
 
     def test_dev_ubuntu_offscreen_uses_two_batch_slots(self):
         opts = {'TEMPEST_OFFSCREEN': '1'}
-        result, requests = self.run_game('bench', host='dev-ubuntu', window=opts, prepare=False)
+        result, requests = self.run_game('bench', host='test-shared', window=opts, prepare=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.queue_options(requests[0]), [
-            '--host', 'dev-ubuntu', 'run', '--class', 'batch', '--threads', '3', '--mem', '5G',
+            '--host', 'test-shared', 'run', '--class', 'batch', '--threads', '3', '--mem', '5G',
             '--gpu-mem', '2G', '--max', '9m', '--wait-max', '23', '--name', 'bench smoke'])
         self.assertIn('RYZEN_BENCH_OFFSCREEN=1', requests[0])
         for conflict in ({'RYZEN_BENCH_CLASS': 'quiet'}, {'RYZEN_BENCH_WINDOW': '1'},
                          {'TEMPEST_OFFSCREEN_FPS': '0'}):
-            result, requests = self.run_game('bench', host='dev-ubuntu', window=opts | conflict)
+            result, requests = self.run_game('bench', host='test-shared', window=opts | conflict)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(requests, [])
 
@@ -2336,6 +2338,12 @@ class ContentTests(unittest.TestCase):
         self.env = {name: value for name, value in os.environ.items()
                     if not name.startswith(('OPENGOTHIC_', 'GOTHIC_', 'TEMPEST_', 'BENCH_', 'RYZEN_'))}
         self.env['TEST_ROOT'] = str(self.root)
+        self.env['HOME'] = str(self.root)
+        cfg = self.root / '.config/gothic-ai/gq.json'
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({"hosts": {
+            "dev-ubuntu": {"machine": "service", "ssh": ["dev-ubuntu", "bench-dev"]},
+            "ryzen": {"machine": "desktop", "ssh": ["ryzen"]}}}))
         self.binaries = self.root / 'bin'
         self.binaries.mkdir()
         self.env['PATH'] = str(self.binaries) + os.pathsep + os.environ['PATH']
@@ -2555,7 +2563,8 @@ host = sys.argv[-2]
 if host not in json.loads(os.environ['TEST_REMOTE_RESULTS']):
     sys.exit(255)
 profile = 'dev-ubuntu' if host == 'bench-dev' else host
-print(json.dumps(dict(profile=profile, jobs=[], disk=100 << 30, gpu=6 << 30)))
+print(json.dumps(dict(profile=profile, jobs=[], disk=100 << 30, gpu=6 << 30,
+                      limits=dict(threads=8, mem=10 << 30, min_disk=1 << 30, gpu_mem=6 << 30, quiet=True))))
 ''')
             ssh.chmod(0o755)
             launcher = scripts / 'ryzen.sh'
@@ -2628,6 +2637,8 @@ if mode not in ('done', 'exit'):
                    GOTHIC_DIR=str(self.root / 'data'), GAME_BIN=str(game), TEST_MODE=mode,
                    TIMEOUT='10', BENCH_PROGRESS='0', BENCH_STALL='0', KEEP='')
         if remote_results is not None:
+            for name in ('GQ_HOME', 'GQ_PROFILE', 'GQ_LEGACY_LOCK', 'DEV_UBUNTU_HOST'):
+                env.pop(name, None)
             env['HOME'] = str(self.root)
             env['TEST_REMOTE_RESULTS'] = json.dumps(remote_results)
         env.update(settings)

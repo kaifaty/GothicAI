@@ -14,14 +14,16 @@ WORKTREE="$(basename "$ROOT")"
 if [[ "$ROOT" == */worktrees/*/* ]]; then WORKTREE="$(basename "$(dirname "$ROOT")")"; fi
 WORKTREE="${RYZEN_WORKTREE:-$WORKTREE}"
 [[ "$WORKTREE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo 'Unsafe worktree name' >&2; exit 76; }
-RYZEN_HOST="${RYZEN_HOST:-ryzen}"
-RYZEN_WIN_HOST="${RYZEN_WIN_HOST:-ryzen-win}"
-if [[ "$RYZEN_HOST" == "$RYZEN_WIN_HOST" ]]; then
+RYZEN_WIN_HOST="${RYZEN_WIN_HOST:-$("$runner/gq" resolve ryzen-win 2>/dev/null || true)}"
+if [[ -z "${RYZEN_HOST:-}" ]]; then
+  RYZEN_HOST=$("$runner/gq" resolve ryzen 2>/dev/null || "$runner/gq" resolve ryzen-win)
+fi
+if [[ "$RYZEN_HOST" == "$RYZEN_WIN_HOST" ]] || "$runner/gq" resolve ryzen-win "$RYZEN_HOST" 2>/dev/null; then
   exec python3 "$runner/ryzen_win.py" island "$ROOT" "$WORKTREE" "$OUT" --host "$RYZEN_HOST"
 fi
 REMOTE="gothic-ai/e2e/$WORKTREE"
 if ! remote_parent="$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$RYZEN_HOST" 'set -e; mkdir -p ~/gothic-ai/e2e; cd ~/gothic-ai/e2e; pwd -P')"; then
-  if [[ "$RYZEN_HOST" == ryzen ]] && python3 "$runner/ryzen_win.py" resolve-host --requested "$RYZEN_WIN_HOST" --win-host "$RYZEN_WIN_HOST" >/dev/null 2>&1; then
+  if [[ -n "$RYZEN_WIN_HOST" ]] && "$runner/gq" resolve ryzen "$RYZEN_HOST" 2>/dev/null && python3 "$runner/ryzen_win.py" resolve-host --requested "$RYZEN_WIN_HOST" --win-host "$RYZEN_WIN_HOST" >/dev/null 2>&1; then
     echo "island: Linux host ryzen unreachable, falling back to $RYZEN_WIN_HOST" >&2
     exec python3 "$runner/ryzen_win.py" island "$ROOT" "$WORKTREE" "$OUT" --host "$RYZEN_WIN_HOST"
   fi
