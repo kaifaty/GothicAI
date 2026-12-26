@@ -1087,10 +1087,11 @@ void testScaleAndBaselineOracleParity() {
   {
     const std::string longStem(540, 'x');
     modkit::PlacementDef longDef;
-    longDef.id      = "testmod:" + longStem;
-    longDef.worldId = "";
+    longDef.id      = "testmod:long_world_target";
+    longDef.worldId = longStem + ".zen";
     longDef.kind    = "mob";
     addPlacement(std::move(longDef));
+    queries.push_back({longStem + ".zen", "none", "LONG_WORLD_TARGET", 0.f, 0.f, 0.f});
     queries.push_back({"MEADOW.ZEN", "none", longStem, 0.f, 0.f, 0.f});
   }
 
@@ -1116,13 +1117,13 @@ void testScaleAndBaselineOracleParity() {
       def.id   = "testmod:meadow_pos_" + std::to_string(static_cast<long>(i) * 100L) + "_10_0";
       def.kind = (i % 20u == 2u) ? "" : "mob";
       } else if(bucket == 3u) {
-      def.id   = "testmod:Pos_" + std::to_string(static_cast<long>(i) * 100L) + "_20_5";
+      def.id   = "testmod:pos_" + std::to_string(static_cast<long>(i) * 100L) + "_20_5";
       def.kind = "mob";
       } else if(bucket == 4u) {
-      def.id   = "testmod:VobMixed_" + tag;
+      def.id   = "testmod:vobmixed_" + tag;
       def.kind = "mob";
       } else if(bucket == 5u) {
-      def.id      = "testmod:newworld_VobWorld_" + tag;
+      def.id      = "testmod:newworld_vobworld_" + tag;
       def.worldId = "testmod:newworld";
       def.kind    = "mob";
       } else if(bucket == 6u) {
@@ -1232,7 +1233,7 @@ void testScaleAndBaselineOracleParity() {
       } else if(bucket == 3u) {
       queries.push_back({worldNames[wIdx], "none", "", static_cast<float>(i) * 100.f, 20.f, 5.f});
       } else if(bucket == 4u) {
-      queries.push_back({worldNames[wIdx], "none", "vobmixed_" + tag, 0.f, 0.f, 0.f});
+      queries.push_back({worldNames[wIdx], "none", "VobMixed_" + tag, 0.f, 0.f, 0.f});
       } else if(bucket == 5u) {
       queries.push_back({"newworld.zen", "none", "VOBWORLD_" + tag, 0.f, 0.f, 0.f});
       } else if(bucket == 6u) {
