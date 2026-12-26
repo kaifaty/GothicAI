@@ -658,7 +658,7 @@ struct PreviewSession final {
     modkit::HeadlessWorldAdapter world(reg);
     const auto hero = world.addActor("HERO", true), trader = world.addActor("TRADER", false);
     std::string out = reg.serializeManifestJson(host.manifests(), host.activeGameId());
-    for(const char* mod : {"pv", "addon", "extra"})
+    for(const char* mod : {"pv", "addon", "plain", "extra"})
       out += "\n" + host.stateStore().serializeModJson(mod) + (host.stateStore().bucket(mod) ? "+" : "-");
     for(const char* id : {"pv:blade", "pv:potion", "pv:ring"})
       if(const auto* item = reg.findItem(id))
@@ -723,6 +723,8 @@ void writePreviewBase(const fs::path& root) {
       "value": { "type": "stat_delta", "stat": "dex", "amount": 1 } }]})");
   writeFile(root / "mods/addon/scripts/main.luau", PvScript);
   writeFile(root / "mods/addon/content/textures/a.txt", "a");
+  writeFile(root / "mods/plain/mod.json", R"({ "id": "plain", "version": "1.0.0", "sdk_api": "^4.0" })");
+  writeFile(root / "mods/plain/scripts/main.luau", "log.info(\"plain\")\n");
   // Written long before the session started.
   for(const auto& e : fs::recursive_directory_iterator(root))
     if(e.is_regular_file())
@@ -843,7 +845,7 @@ void testReloadPreview(const fs::path& tmpRoot) {
     writeFile(r / "mods/addon/patches/balance.json", R"({ "patches": [
       { "domain": "items", "target": "pv:potion", "op": "array_add", "field": "equip_effects",
         "value": { "type": "stat_delta", "stat": "dex", "amount": 1 } },
-      { "domain": "items", "target": "pv:blade", "op": "set", "field": "base_value", "value": 600 }]})");
+      { "domain": "items", "target": "pv:ring", "op": "set", "field": "base_value", "value": 600 }]})");
     });
   CHECK(!p.accepted && blockers(p) == 1 && is(p, "pv", "data/items.json", "changed", ReloadDecision::Full, true));
 
@@ -939,6 +941,7 @@ void testReloadPreview(const fs::path& tmpRoot) {
     writeFile(r / "mods/addon/README.md", "notes");
     writeFile(r / "mods/addon/.git/index", "x");
     writeFile(r / "mods/addon/content/.cache/a.bin", "x");
+    writeFile(r / "mods/addon/content/.hidden", "x");
     writeFile(r / "game/ai/world.json", "{ }");
     });
   CHECK(p.accepted && !p.requiresFullReload && p.files.size() == 4);
@@ -959,14 +962,24 @@ void testReloadPreview(const fs::path& tmpRoot) {
   CHECK(is(p, "extra", "scripts/main.luau", "added", ReloadDecision::Data, false));
   CHECK(is(p, "extra", "content/cup.txt", "added", ReloadDecision::Full, false));
 
-  p = previewCase(tmpRoot, "drop-mod", [&](const fs::path& r) { fs::remove_all(r / "mods/addon"); });
-  CHECK(p.accepted && p.files.size() == 3);
+  p = previewCase(tmpRoot, "drop-mod", [&](const fs::path& r) { fs::remove_all(r / "mods/plain"); });
+  CHECK(p.accepted && p.files.size() == 2);
+  CHECK(is(p, "plain", "scripts/main.luau", "removed", ReloadDecision::Data, false));
+  p = previewCase(tmpRoot, "drop-patching-mod", [&](const fs::path& r) { fs::remove_all(r / "mods/addon"); });
+  CHECK(!p.accepted && p.files.size() == 3 && blockers(p) == 1);
+  CHECK(is(p, "addon", "patches/balance.json", "removed", ReloadDecision::Full, true));
   CHECK(is(p, "addon", "scripts/main.luau", "removed", ReloadDecision::Data, false));
 
   p = previewCase(tmpRoot, "unlisted", [&](const fs::path& r) {
     writeFile(r / "mods/addon/mod.json", R"({ "id": "addon", "version": "1.0.0", "sdk_api": "^4.0" })");
     });
-  CHECK(p.accepted && is(p, "addon", "patches/balance.json", "unlisted", ReloadDecision::Data, false));
+  CHECK(!p.accepted && is(p, "addon", "patches/balance.json", "unlisted", ReloadDecision::Full, true));
+  p = previewCase(tmpRoot, "unlisted-free", [&](const fs::path& r) {
+    writeFile(r / "game/mod.json", R"({ "id": "pv", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game", "title": "Preview",
+      "game": { "entry_world": "valley.zen", "player_archetype": "pv:hero" },
+      "data": ["data/worlds.json", "data/npcs.json", "data/items.json", "data/spells.json"] })");
+    });
+  CHECK(p.accepted && p.files.size() == 2 && is(p, "pv", "data/recipes.json", "unlisted", ReloadDecision::Data, false));
 
   // An accepted reload becomes the new starting point. Cached assets still wait for the full one.
   {
