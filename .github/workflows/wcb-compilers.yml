@@ -72,7 +72,7 @@ jobs:
       - name: Build content-convert
         run: |
           cmake -S scripts/convert -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target content-convert
+          cmake --build build --target content-convert -- -k 0
       - name: Cook and verify the set
         run: |
           python "$TOOL" set set
