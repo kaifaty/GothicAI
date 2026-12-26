@@ -1070,11 +1070,20 @@ class BaselineInlineXsomaPose final {
                        const Tempest::Matrix4x4& worldPos,
                        const asset::AnimationSample* samples,
                        Tempest::Matrix4x4* outTr) {
+      const bool affine = isAffineMat(worldPos);
       if(sk.ordered) {
-        for(size_t i = 0; i < numBones; ++i) {
-          const size_t parent = sk.nodes[i].parent;
-          const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-          outTr[i] = pMat * mkMatrix(samples[i]);
+        if(affine) {
+          for(size_t i = 0; i < numBones; ++i) {
+            const size_t parent = sk.nodes[i].parent;
+            const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
+            mulSampleDirect(outTr[i], pMat, samples[i]);
+            }
+          } else {
+          for(size_t i = 0; i < numBones; ++i) {
+            const size_t parent = sk.nodes[i].parent;
+            const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
+            mulSample(outTr[i], pMat, samples[i]);
+            }
           }
         return;
         }
@@ -1087,7 +1096,10 @@ class BaselineInlineXsomaPose final {
         if(parent < numBones)
           self(self, parent);
         const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-        outTr[i] = pMat * mkMatrix(samples[i]);
+        if(affine)
+          mulSampleDirect(outTr[i], pMat, samples[i]);
+        else
+          mulSample(outTr[i], pMat, samples[i]);
         done[i]  = true;
         };
       for(size_t i = 0; i < numBones; ++i)

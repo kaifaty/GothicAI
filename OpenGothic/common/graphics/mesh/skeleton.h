@@ -309,6 +309,7 @@ class Skeleton final {
     const RigCacheSlot&             aimRigCache() const { return aimRigSlot; }
     const RigCacheSlot&             quiverHandRigCache() const { return quiverHandRigSlot; }
     const RigCacheSlot&             hitZonesCache() const { return hitZonesSlot; }
+    const RigCacheSlot&             xsomaSharedCache() const { return xsomaSharedSlot; }
     const HitZonesFitCache&         hitZonesFitCache() const { return hitZonesFitSlot; }
     const MotionMatchMapCache&      motionMatchMapCache() const { return motionMatchMapSlot; }
 
@@ -340,6 +341,7 @@ class Skeleton final {
     RigCacheSlot     aimRigSlot;
     RigCacheSlot     quiverHandRigSlot;
     RigCacheSlot        hitZonesSlot;
+    RigCacheSlot        xsomaSharedSlot;
     HitZonesFitCache    hitZonesFitSlot;
     MotionMatchMapCache motionMatchMapSlot;
 

@@ -45,8 +45,8 @@ static_assert(std::is_copy_constructible_v<XsomaPose> && std::is_copy_assignable
               "XsomaPose must preserve value copy semantics");
 static_assert(std::is_nothrow_move_constructible_v<XsomaPose> && std::is_nothrow_move_assignable_v<XsomaPose>,
               "XsomaPose must preserve nothrow move semantics");
-static_assert(sizeof(XsomaPose) <= 3072,
-              "sizeof(XsomaPose) must stay <= 3072 B with BoneSlab and lazy ReturnState/physicalTr");
+static_assert(sizeof(XsomaPose) <= 1024,
+              "sizeof(XsomaPose) must stay <= 1024 B with BoneSlab and lazy ReturnState/physicalTr/IK/AnimBlend");
 
 struct XsomaPoseSlabContract final {
   static size_t returnStateBytes() noexcept {
@@ -1349,11 +1349,20 @@ class BaselineInlineXsomaPose final {
                        const Tempest::Matrix4x4& worldPos,
                        const asset::AnimationSample* samples,
                        Tempest::Matrix4x4* outTr) {
+      const bool affine = isAffineMat(worldPos);
       if(sk.ordered) {
-        for(size_t i = 0; i < numBones; ++i) {
-          const size_t parent = sk.nodes[i].parent;
-          const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-          outTr[i] = pMat * mkMatrix(samples[i]);
+        if(affine) {
+          for(size_t i = 0; i < numBones; ++i) {
+            const size_t parent = sk.nodes[i].parent;
+            const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
+            mulSampleDirect(outTr[i], pMat, samples[i]);
+            }
+          } else {
+          for(size_t i = 0; i < numBones; ++i) {
+            const size_t parent = sk.nodes[i].parent;
+            const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
+            mulSample(outTr[i], pMat, samples[i]);
+            }
           }
         return;
         }
@@ -1366,7 +1375,10 @@ class BaselineInlineXsomaPose final {
         if(parent < numBones)
           self(self, parent);
         const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-        outTr[i] = pMat * mkMatrix(samples[i]);
+        if(affine)
+          mulSampleDirect(outTr[i], pMat, samples[i]);
+        else
+          mulSample(outTr[i], pMat, samples[i]);
         done[i]  = true;
         };
       for(size_t i = 0; i < numBones; ++i)
@@ -2256,8 +2268,14 @@ void writeSyntheticParkourBank(const std::filesystem::path& outPath, size_t fram
 void primeSkeletonCaches(const RigContext& ctx) {
   auto primer = std::make_unique<XsomaPose>();
   primer->bind(ctx.renderRig.get(), &ctx.srcSkel);
+  (void)primer->isFootIkValid();
+  (void)primer->isLeanValid();
+  (void)primer->isGazeValid();
+  (void)primer->isFlinchValid();
+  (void)primer->isReachValid();
   require(!primer->hasOverlayStateAllocated() && !primer->hasReturnStateAllocated() &&
-          !primer->hasPhysicalDeltaAllocated(),
+          !primer->hasPhysicalDeltaAllocated() && !primer->hasGroundIkAllocated() &&
+          !primer->hasReactionIkAllocated() && !primer->hasBlendAllocated(),
           "priming Skeleton RigCacheSlots must not allocate lazy states");
   }
 
@@ -2275,7 +2293,7 @@ void testLayoutAndFootprint() {
               "sizeof(XsomaPose)=%zu B (saved %zu B) | sizeof(ReturnState)=%zu B\n",
               baselineBytes, slabBytes, savedBytes, retStateBytes);
 
-  require(slabBytes <= 3072, "sizeof(XsomaPose) must be <= 3072 B");
+  require(slabBytes <= 1024, "sizeof(XsomaPose) must be <= 1024 B");
   require(savedBytes > 52000, "XsomaPose must save > 52,000 B vs BaselineInlineXsomaPose");
   require(retStateBytes > 0, "sizeof(ReturnState) must be > 0");
 
@@ -2404,15 +2422,16 @@ void testColdBindFootprintAndLaziness() {
     }
     require(xp->isBound() && xp->boneCount() == 110 && xp->shadowBoneCount() == 31,
             "cold 110/31 bind must report 110 rig and 31 shadow bones");
-    require(xp->boneSlabBytes() > 0 && xp->boneSlabBytes() <= 28672,
-            "110/31 BoneSlab must be <= 28,672 B");
+    require(xp->boneSlabBytes() > 0 && xp->boneSlabBytes() <= 21504,
+            "110/31 BoneSlab without shared bindSamples/upperBodyMask must be <= 21,504 B");
     require(isAligned16(xp->transform()) && isAligned16(xp->shadowTransform()),
             "110/31 BoneSlab transform() and shadowTransform() must be 16-byte aligned");
     require(xp->baseSamples() != nullptr && xp->composedSamples() != nullptr,
             "bound XsomaPose sample pointers must be non-null");
     require(!xp->hasOverlayStateAllocated() && !xp->hasReturnStateAllocated() &&
-            !xp->hasPhysicalDeltaAllocated() && xp->physicalBufferBytes() == 0,
-            "cold 110/31 bind must leave OverlayState, ReturnState, and physicalTr unallocated");
+            !xp->hasPhysicalDeltaAllocated() && !xp->hasGroundIkAllocated() &&
+            !xp->hasReactionIkAllocated() && !xp->hasBlendAllocated() && xp->physicalBufferBytes() == 0,
+            "cold 110/31 bind must leave all lazy states unallocated");
     if(kCanCountAllocs)
       require(allocs == 1 && bytes == xp->boneSlabBytes(),
               "cold 110/31 bind must perform exactly 1 contiguous BoneSlab allocation");
@@ -2428,12 +2447,13 @@ void testColdBindFootprintAndLaziness() {
     }
     require(xp->isBound() && xp->boneCount() == 23 && xp->shadowBoneCount() == 12,
             "cold 23/12 bind must report 23 rig and 12 shadow bones");
-    require(xp->boneSlabBytes() > 0 && xp->boneSlabBytes() <= 6144,
-            "23/12 BoneSlab must scale proportionally (<= 6,144 B)");
+    require(xp->boneSlabBytes() > 0 && xp->boneSlabBytes() <= 4992,
+            "23/12 BoneSlab must scale proportionally (<= 4,992 B)");
     require(isAligned16(xp->transform()) && isAligned16(xp->shadowTransform()),
             "23/12 BoneSlab transform() and shadowTransform() must be 16-byte aligned");
     require(!xp->hasOverlayStateAllocated() && !xp->hasReturnStateAllocated() &&
-            !xp->hasPhysicalDeltaAllocated(),
+            !xp->hasPhysicalDeltaAllocated() && !xp->hasGroundIkAllocated() &&
+            !xp->hasReactionIkAllocated() && !xp->hasBlendAllocated(),
             "cold 23/12 bind must leave all lazy states unallocated");
     if(kCanCountAllocs)
       require(allocs == 1 && bytes == xp->boneSlabBytes(),
@@ -3011,7 +3031,8 @@ void verifyMovedFromEmpty(const XsomaPose& m, const char* label) {
   require(!m.hasActiveOverlays() && !m.hasPhysicalDelta() && !m.isPelvisFloorClampActive(), label);
   require(m.boneCount() == 0 && m.shadowBoneCount() == 0, label);
   require(m.boneSlabBytes() == 0 && m.physicalBufferBytes() == 0, label);
-  require(!m.hasOverlayStateAllocated() && !m.hasReturnStateAllocated() && !m.hasPhysicalDeltaAllocated(), label);
+  require(!m.hasOverlayStateAllocated() && !m.hasReturnStateAllocated() && !m.hasPhysicalDeltaAllocated() &&
+          !m.hasGroundIkAllocated() && !m.hasReactionIkAllocated() && !m.hasBlendAllocated(), label);
   require(m.transform() == nullptr && m.shadowTransform() == nullptr &&
           m.baseSamples() == nullptr && m.composedSamples() == nullptr, label);
   require(XsomaPoseSlabContract::returnPtr(m) == nullptr &&
@@ -3495,7 +3516,7 @@ void testParityVsBaseline() {
   gazeIn.dt      = 80;
   require(slab->updateGaze(gazeIn) == base->updateGaze(gazeIn), "gaze parity");
 
-  slab->flinchIk().hit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
+  slab->flinchHit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
   base->flinchIk().hit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
   const Flinch::Input flinchIn{{0.f, 0.f, 1.f}, false, 16};
   require(slab->updateFlinch(flinchIn) == base->updateFlinch(flinchIn), "flinch parity");

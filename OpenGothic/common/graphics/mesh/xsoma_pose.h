@@ -53,7 +53,9 @@ class XsomaPose final {
 
     void bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton);
 
-    bool isBound() const { return rig != nullptr && skel != nullptr && numBones > 0 && bones.tr != nullptr; }
+    bool isBound() const {
+      return rig != nullptr && skel != nullptr && numBones > 0 && bones.tr != nullptr && sharedData != nullptr;
+      }
     bool isActive() const { return active && isBound(); }
     bool isReturning() const { return returning && isBound(); }
 
@@ -109,14 +111,16 @@ class XsomaPose final {
     bool hasActiveOverlays() const;
     bool hasOverlayStateAllocated() const noexcept { return bool(overlayState); }
     bool hasReturnStateAllocated() const noexcept;
+    bool hasGroundIkAllocated() const noexcept { return bool(groundIk); }
+    bool hasReactionIkAllocated() const noexcept { return bool(reactionIk); }
+    bool hasBlendAllocated() const noexcept { return bool(blend); }
+    bool isBlendPrepared() const noexcept { return blend.prepared; }
     bool hasPhysicalDeltaAllocated() const noexcept { return physicalTr.capacity() > 0; }
     bool hasPrevPostIkBufferAllocated() const noexcept { return prevPostIkTr.capacity() > 0; }
     size_t boneSlabBytes() const noexcept { return bones.byteSize(); }
     size_t physicalBufferBytes() const noexcept { return physicalTr.capacity() * sizeof(Tempest::Matrix4x4); }
     size_t prevPostIkBufferBytes() const noexcept { return prevPostIkTr.capacity() * sizeof(Tempest::Matrix4x4); }
-    bool isUpperBodyBone(size_t bone) const {
-      return bone < numBones && bones.upperBodyMask != nullptr && bones.upperBodyMask[bone] != 0;
-      }
+    bool isUpperBodyBone(size_t bone) const;
     const asset::AnimationSample* baseSamples() const { return numBones > 0 ? bones.base : nullptr; }
     const asset::AnimationSample* composedSamples() const { return numBones > 0 ? bones.composedLocal : nullptr; }
 
@@ -126,17 +130,30 @@ class XsomaPose final {
     void clearPelvisFloorClamp();
     bool isPelvisFloorClampActive() const { return pelvisClampActive; }
 
-    // Layer 3 post-pass state bound to HUM_RIG_SOMA.
-    FootIk&       footIk() { return ik; }
-    const FootIk& footIk() const { return ik; }
-    Lean&         leanIk() { return lean; }
-    const Lean&   leanIk() const { return lean; }
-    Reach&        reachIk() { return reach; }
-    const Reach&  reachIk() const { return reach; }
-    Gaze&         gazeIk() { return gaze; }
-    const Gaze&   gazeIk() const { return gaze; }
-    Flinch&       flinchIk() { return flinch; }
-    const Flinch& flinchIk() const { return flinch; }
+    // Layer 3 post-pass state bound to HUM_RIG_SOMA (lazily boxed in GroundIkState / ReactionIkState).
+    const FootIk&     footIk() const;
+    bool              isFootIkValid() const;
+    bool              isFootIkQuadruped() const;
+    void              probeFootIk(FootIk::Probe& p, const FootIk::Input& in) const;
+    void              debugLogFootIk(std::string_view name, const FootIk::Input& in, bool verbose);
+    const FootIk&     ensureFootIk();
+    const Lean&       leanIk() const;
+    bool              isLeanValid() const;
+    void              probeLean(Lean::Probe& p) const;
+    const Reach&      reachIk() const;
+    bool              isReachValid() const;
+    Reach::RigMetrics reachMetrics() const;
+    void              probeReach(Reach::Probe& p) const;
+    const Gaze&       gazeIk() const;
+    bool              isGazeValid() const;
+    void              clearGaze();
+    void              probeGaze(Gaze::Probe& p) const;
+    void              probeGaze(Gaze::Probe& p, const Tempest::Vec3& forward) const;
+    const Flinch&     flinchIk() const;
+    bool              isFlinchValid() const;
+    void              flinchHit(const Flinch::Hit& hit, const Tempest::Vec3& forward);
+    void              flinchBump(const Flinch::Bump& hit, const Tempest::Vec3& forward);
+    void              probeFlinch(Flinch::Probe& p) const;
 
     bool updateLean(const Lean::Input& in);
     void prepareFootIkCapture();
@@ -243,6 +260,82 @@ class XsomaPose final {
       ReturnState& ensure();
       };
 
+    struct SharedSkeletonData;
+    struct SharedSkeletonProbe final {
+      const void*            ptr        = nullptr;
+      size_t                 numBones   = 0;
+      asset::AnimationSample sample1    = {};
+      uint8_t                upperMask1 = 0;
+      };
+    static size_t sharedSkeletonDataBytes() noexcept;
+    const void*   sharedDataPtr() const noexcept;
+    static std::shared_ptr<const void> retainSharedSkeletonData(const Skeleton* sk);
+    static SharedSkeletonProbe         probeSharedSkeletonData(const Skeleton* sk);
+    static std::shared_ptr<const SharedSkeletonData> cachedSharedData(const Skeleton* sk);
+    static bool buildSubtreeMask(const Skeleton& sk, size_t numBones, std::string_view rootName,
+                                 bool fallbackToSpine, uint8_t* outMask);
+    const asset::AnimationSample* bindSamplesData() const noexcept;
+    const uint8_t*                upperBodyMaskData() const noexcept;
+
+    struct BlendPtr final {
+      std::unique_ptr<AnimBlend> ptr;
+      bool                       prepared = false;
+
+      BlendPtr() = default;
+      ~BlendPtr();
+      BlendPtr(const BlendPtr& other);
+      BlendPtr& operator=(const BlendPtr& other);
+      BlendPtr(BlendPtr&& other) noexcept;
+      BlendPtr& operator=(BlendPtr&& other) noexcept;
+
+      explicit operator bool() const noexcept { return ptr != nullptr; }
+      AnimBlend* get() const noexcept { return ptr.get(); }
+      AnimBlend* operator->() const noexcept { return ptr.get(); }
+      AnimBlend& operator*() const noexcept { return *ptr; }
+      void reset() noexcept;
+      AnimBlend& ensure();
+      };
+
+    struct GroundIkState;
+    static size_t groundIkStateBytes() noexcept;
+    struct GroundIkPtr final {
+      std::unique_ptr<GroundIkState> ptr;
+
+      GroundIkPtr() = default;
+      ~GroundIkPtr();
+      GroundIkPtr(const GroundIkPtr& other);
+      GroundIkPtr& operator=(const GroundIkPtr& other);
+      GroundIkPtr(GroundIkPtr&& other) noexcept;
+      GroundIkPtr& operator=(GroundIkPtr&& other) noexcept;
+
+      explicit operator bool() const noexcept { return ptr != nullptr; }
+      GroundIkState* get() const noexcept { return ptr.get(); }
+      GroundIkState* operator->() const noexcept { return ptr.get(); }
+      GroundIkState& operator*() const noexcept { return *ptr; }
+      void reset() noexcept;
+      GroundIkState& ensure();
+      };
+
+    struct ReactionIkState;
+    static size_t reactionIkStateBytes() noexcept;
+    struct ReactionIkPtr final {
+      std::unique_ptr<ReactionIkState> ptr;
+
+      ReactionIkPtr() = default;
+      ~ReactionIkPtr();
+      ReactionIkPtr(const ReactionIkPtr& other);
+      ReactionIkPtr& operator=(const ReactionIkPtr& other);
+      ReactionIkPtr(ReactionIkPtr&& other) noexcept;
+      ReactionIkPtr& operator=(ReactionIkPtr&& other) noexcept;
+
+      explicit operator bool() const noexcept { return ptr != nullptr; }
+      ReactionIkState* get() const noexcept { return ptr.get(); }
+      ReactionIkState* operator->() const noexcept { return ptr.get(); }
+      ReactionIkState& operator*() const noexcept { return *ptr; }
+      void reset() noexcept;
+      ReactionIkState& ensure();
+      };
+
     struct BoneSlab final {
       static constexpr size_t Align = std::max<size_t>(size_t(16), alignof(Tempest::Matrix4x4));
 
@@ -265,18 +358,18 @@ class XsomaPose final {
       void*                   storage        = nullptr;
       Tempest::Matrix4x4*     tr             = nullptr; // [boneCapacity], 16-byte aligned
       Tempest::Matrix4x4*     shadowTr       = nullptr; // [shadowCapacity], 16-byte aligned
-      asset::AnimationSample* bindSamples    = nullptr; // [boneCapacity]
       asset::AnimationSample* raw            = nullptr; // [boneCapacity]
       asset::AnimationSample* base           = nullptr; // [boneCapacity]
       asset::AnimationSample* composedLocal  = nullptr; // [boneCapacity]
       asset::AnimationSample* prevShown      = nullptr; // [boneCapacity]
-      uint8_t*                upperBodyMask  = nullptr; // [boneCapacity]
 
     private:
       void allocate(size_t capBones, size_t capShadow);
       };
 
-    void ensureBlendPrepared();
+    AnimBlend&       ensureBlendPrepared();
+    GroundIkState&   ensureGroundIk();
+    ReactionIkState& ensureReactionIk();
     void rebuildSkeleton(const Tempest::Matrix4x4& worldPos, float ikFloorY);
     void rebuildPreIk(const Tempest::Matrix4x4& worldPos);
     static void evalFk(const Skeleton& sk, size_t numBones,
@@ -284,7 +377,6 @@ class XsomaPose final {
                        const asset::AnimationSample* samples,
                        Tempest::Matrix4x4* outTr);
     void capturePrevFrame(uint64_t now);
-    void initUpperBodyMask();
     void composeOverlays(uint64_t now);
     const uint8_t* boneMaskFor(std::string_view maskRootBone);
 
@@ -321,7 +413,6 @@ class XsomaPose final {
     bool             physicalDeltaActive = false;
     bool             pelvisClampActive   = false;
     bool             preIkHasClamp       = false;
-    bool             blendPrepared       = false;
     size_t           rootBoneIdx         = size_t(-1);
     size_t           hipsBoneIdx         = size_t(-1);
     size_t           clipMotionBoneIdx   = size_t(-1);
@@ -348,18 +439,15 @@ class XsomaPose final {
     const Animation::Sequence* activeClipSeq = nullptr;
     RootCancelCache    rootCancelCache{};
 
-    AnimBlend blend;
-
+    std::shared_ptr<const SharedSkeletonData> sharedData;
+    BlendPtr                        blend;
     OverlayPtr                      overlayState;
     ReturnPtr                       returnState;
     BoneSlab                        bones;
     std::vector<Tempest::Matrix4x4> physicalTr;
     std::vector<Tempest::Matrix4x4> prevPostIkTr;
 
-    FootIk ik;
-    Lean   lean;
-    Reach  reach;
-    Gaze   gaze;
-    Flinch flinch;
-    MotionMatchBank::FootContacts footContacts{};
+    GroundIkPtr                     groundIk;
+    ReactionIkPtr                   reactionIk;
+    MotionMatchBank::FootContacts   footContacts{};
   };

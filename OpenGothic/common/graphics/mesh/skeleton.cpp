@@ -273,5 +273,6 @@ size_t Skeleton::probeCpuBytes() const {
          gazeRigSlot.cachedBytes()+flinchRigSlot.cachedBytes()+
          leanRigSlot.cachedBytes()+aimRigSlot.cachedBytes()+
          quiverHandRigSlot.cachedBytes()+hitZonesSlot.cachedBytes()+
+         xsomaSharedSlot.cachedBytes()+
          hitZonesFitSlot.cachedBytes()+motionMatchMapSlot.cachedBytes();
   }

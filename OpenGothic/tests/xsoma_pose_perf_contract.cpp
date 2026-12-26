@@ -47,8 +47,8 @@ static_assert(std::is_copy_constructible_v<XsomaPose> && std::is_copy_assignable
               "XsomaPose must preserve value copy semantics");
 static_assert(std::is_nothrow_move_constructible_v<XsomaPose> && std::is_nothrow_move_assignable_v<XsomaPose>,
               "XsomaPose must preserve nothrow move semantics");
-static_assert(sizeof(XsomaPose) <= 3072,
-              "sizeof(XsomaPose) must stay <= 3072 B");
+static_assert(sizeof(XsomaPose) <= 1024,
+              "sizeof(XsomaPose) must stay <= 1024 B");
 
 struct XsomaPosePerfContract final {
   static bool preIkBuilt(const XsomaPose& p) noexcept { return p.preIkBuilt; }
@@ -58,7 +58,31 @@ struct XsomaPosePerfContract final {
     }
   static bool isSteadySingleLayer(const XsomaPose& p, const Animation::Sequence& seq,
                                   uint64_t origin, uint64_t now) {
-    return p.blend.isSteadySingleLayer(&seq, origin, now);
+    return p.blend && p.blend.prepared && p.blend->isSteadySingleLayer(&seq, origin, now);
+    }
+  static const void* sharedDataPtr(const XsomaPose& p) noexcept {
+    return p.sharedDataPtr();
+    }
+  static size_t sharedSkeletonDataBytes() noexcept {
+    return XsomaPose::sharedSkeletonDataBytes();
+    }
+  static size_t groundIkStateBytes() noexcept {
+    return XsomaPose::groundIkStateBytes();
+    }
+  static size_t reactionIkStateBytes() noexcept {
+    return XsomaPose::reactionIkStateBytes();
+    }
+  static std::shared_ptr<const void> retainSharedSkeletonData(const Skeleton* sk) {
+    return XsomaPose::retainSharedSkeletonData(sk);
+    }
+  static XsomaPose::SharedSkeletonProbe probeSharedSkeletonData(const Skeleton* sk) {
+    return XsomaPose::probeSharedSkeletonData(sk);
+    }
+  static void evalFk(const Skeleton& sk, size_t numBones,
+                     const Tempest::Matrix4x4& worldPos,
+                     const asset::AnimationSample* samples,
+                     Tempest::Matrix4x4* outTr) {
+    XsomaPose::evalFk(sk, numBones, worldPos, samples, outTr);
     }
   };
 
@@ -249,6 +273,16 @@ bool sampleExact(const asset::AnimationSample& a, const asset::AnimationSample& 
 
 bool matricesExact(const Tempest::Matrix4x4& a, const Tempest::Matrix4x4& b) {
   return std::memcmp(a.data(), b.data(), 16 * sizeof(float)) == 0;
+  }
+
+bool matricesNear(const Tempest::Matrix4x4& a, const Tempest::Matrix4x4& b, float eps = 1e-4f) {
+  const float* ad = a.data();
+  const float* bd = b.data();
+  for(int k = 0; k < 16; ++k) {
+    if(!std::isfinite(ad[k]) || !std::isfinite(bd[k]) || std::fabs(ad[k] - bd[k]) > eps)
+      return false;
+    }
+  return true;
   }
 
 Tempest::Matrix4x4 makeOffset(float x, float y, float z, float yawDeg = 0.f) {
@@ -1449,6 +1483,11 @@ struct RigContext final {
 void primeSkeletonCaches(const RigContext& ctx) {
   XsomaPose tmp;
   tmp.bind(ctx.renderRig.get(), &ctx.srcSkel);
+  (void)tmp.isFootIkValid();
+  (void)tmp.isLeanValid();
+  (void)tmp.isGazeValid();
+  (void)tmp.isFlinchValid();
+  (void)tmp.isReachValid();
   }
 
 struct ClipBundle final {
@@ -1677,10 +1716,10 @@ void assertParity(const XsomaPose& opt, const BaselinePreHotpathXsomaPose& base,
   for(size_t b = 0; b < opt.boneCount(); ++b) {
     require(sampleExact(opt.baseSamples()[b], base.baseSamples()[b]), label);
     require(sampleExact(opt.composedSamples()[b], base.composedSamples()[b]), label);
-    require(matricesExact(opt.bone(b), base.bone(b)), label);
+    require(matricesNear(opt.bone(b), base.bone(b)), label);
     }
   for(size_t s = 0; s < opt.shadowBoneCount(); ++s)
-    require(matricesExact(opt.shadowBone(s), base.shadowBone(s)), label);
+    require(matricesNear(opt.shadowBone(s), base.shadowBone(s)), label);
   }
 
 FootIk::Input makeFootIkInput(float floorY, uint64_t dtMs = 16) {
@@ -1702,7 +1741,7 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
   primeSkeletonCaches(ctx110);
   primeSkeletonCaches(ctxSmall);
 
-  // Cold 110/31 bind trims 3,072 B off BoneSlab (27,616 B -> <= 24,576 B) and leaves prevPostIkTr unallocated
+  // Cold 110/31 bind trims shared bindSamples/upperBodyMask off BoneSlab (<= 21,504 B) and leaves lazy boxes null
   {
     XsomaPose xp;
     uint64_t allocs = 0, bytes = 0;
@@ -1710,11 +1749,12 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
       ScopedAllocCounter c(allocs, bytes);
       xp.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
     }
-    require(xp.boneSlabBytes() > 0 && xp.boneSlabBytes() <= 24576,
-            "cold 110/31 BoneSlab without prevPostIk must be <= 24576 B (trimmed >= 3072 B)");
+    require(xp.boneSlabBytes() > 0 && xp.boneSlabBytes() <= 21504,
+            "cold 110/31 BoneSlab without prevPostIk/bindSamples/upperBodyMask must be <= 21504 B");
     require(!xp.hasPrevPostIkBufferAllocated() && xp.prevPostIkBufferBytes() == 0,
             "cold bind must leave prevPostIkTr unallocated");
-    require(!xp.hasReturnStateAllocated() && !xp.hasOverlayStateAllocated() && !xp.hasPhysicalDeltaAllocated(),
+    require(!xp.hasReturnStateAllocated() && !xp.hasOverlayStateAllocated() && !xp.hasPhysicalDeltaAllocated() &&
+            !xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated() && !xp.hasBlendAllocated(),
             "cold bind must leave all lazy states unallocated");
     if(kCanCountAllocs)
       require(allocs == 1 && bytes == xp.boneSlabBytes(),
@@ -1741,7 +1781,7 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
             "unbind must free BoneSlab and prevPostIkTr");
   }
 
-  // Cold 23/12 bind trims BoneSlab to <= 5536 B
+  // Cold 23/12 bind trims BoneSlab to <= 4992 B
   {
     XsomaPose xp;
     uint64_t allocs = 0, bytes = 0;
@@ -1749,8 +1789,8 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
       ScopedAllocCounter c(allocs, bytes);
       xp.bind(ctxSmall.renderRig.get(), &ctxSmall.srcSkel);
     }
-    require(xp.boneSlabBytes() > 0 && xp.boneSlabBytes() <= 5536,
-            "cold 23/12 BoneSlab without prevPostIk must be <= 5536 B");
+    require(xp.boneSlabBytes() > 0 && xp.boneSlabBytes() <= 4992,
+            "cold 23/12 BoneSlab without prevPostIk/bindSamples/upperBodyMask must be <= 4992 B");
     require(!xp.hasPrevPostIkBufferAllocated(), "cold 23/12 bind must leave prevPostIkTr unallocated");
     if(kCanCountAllocs)
       require(allocs == 1 && bytes == xp.boneSlabBytes(), "cold 23/12 bind must do 1 slab alloc");
@@ -1953,7 +1993,7 @@ void testLazyPrevPostIkAndRebuildSkipParity() {
       base.updateGaze(gIn);
 
       if(f == 18) {
-        opt.flinchIk().hit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
+        opt.flinchHit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
         base.flinchIk().hit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
         }
       const Flinch::Input flIn{{0.f, 0.f, 1.f}, false, 16};
@@ -1988,7 +2028,7 @@ void testLazyPrevPostIkAndRebuildSkipParity() {
     require(opt.fillRenderPalette(pOpt.data(), pOpt.size(), RenderRig::Hands{}), "opt fillRenderPalette");
     require(base.fillRenderPalette(pBase.data(), pBase.size(), RenderRig::Hands{}), "base fillRenderPalette");
     for(size_t i = 0; i < 110; ++i)
-      require(matricesExact(pOpt[i], pBase[i]), "render palette parity");
+      require(matricesNear(pOpt[i], pBase[i]), "render palette parity");
     }
 
   // Verify steady single-layer fast path is genuinely active once initial transition finishes!
@@ -2130,8 +2170,8 @@ void testLazyPrevPostIkAndRebuildSkipParity() {
       const bool rB = base.blendReturnPalette(posB, pBase.data(), pBase.size(), t);
       require(rO == rB && rM == rB, "blendReturnPalette bool parity");
       for(size_t i = 0; i < 110; ++i) {
-        require(matricesExact(pOpt[i], pBase[i]), "lazy prevPostIk blendReturnPalette matrix parity");
-        require(matricesExact(pMov[i], pBase[i]), "moved pose blendReturnPalette matrix parity");
+        require(matricesNear(pOpt[i], pBase[i]), "lazy prevPostIk blendReturnPalette matrix parity");
+        require(matricesExact(pMov[i], pOpt[i]), "moved pose blendReturnPalette matrix parity");
         }
       }
   }
@@ -2166,7 +2206,7 @@ void testLazyPrevPostIkAndRebuildSkipParity() {
             hBase.blendReturnPalette(pos2, pBase.data(), pBase.size(), 7048),
             "hybrid->Layer2A->return parity bool");
     for(size_t i = 0; i < 110; ++i)
-      require(matricesExact(pOpt[i], pBase[i]), "hybrid->Layer2A->return velocity parity");
+      require(matricesNear(pOpt[i], pBase[i]), "hybrid->Layer2A->return velocity parity");
   }
 
   // E) Cold frame-1 return (hasPrevPostIkFrame==false) -> repeat 2-frame return (hasPrevPostIkFrame==true) must do 0 allocs!
@@ -2267,7 +2307,398 @@ void testLazyPrevPostIkAndRebuildSkipParity() {
   }
 
 // ============================================================================
-// 4. Paired A/B/B/A Microbenchmarks (synthetic 110-bone X-SOMA rig)
+// 4. Shared Skeleton Data, ABA Safety, Lazy IK/Blend 0-Alloc & Re-Bind Parity
+// ============================================================================
+void testSharedSkeletonDataAndLazyBoxes() {
+  EnableIkGuard ikGuard;
+
+  // A) Footprint savings: sizeof(XsomaPose) + BoneSlab savings >= 4,700 B/NPC vs pre-hotpath inline layout
+  const size_t sizeofSaved = (sizeof(BaselinePreHotpathXsomaPose) > sizeof(XsomaPose))
+                                 ? (sizeof(BaselinePreHotpathXsomaPose) - sizeof(XsomaPose))
+                                 : 0;
+  require(sizeof(XsomaPose) <= 1024, "sizeof(XsomaPose) with lazy IK/AnimBlend must be <= 1024 B");
+  require(sizeofSaved >= 1500, "lazy-boxing IK & AnimBlend must save >= 1500 B in sizeof(XsomaPose)");
+  require(XsomaPosePerfContract::sharedSkeletonDataBytes() > 0 &&
+          XsomaPosePerfContract::groundIkStateBytes() > 0 &&
+          XsomaPosePerfContract::reactionIkStateBytes() > 0,
+          "shared/lazy boxed state sizes must be positive");
+
+  // B) SharedSkeletonData pointer identity across multiple XsomaPose instances & probeCpuBytes accounting
+  {
+    const RigContext ctx(false);
+    const Skeleton&  sk      = ctx.rigSkel();
+    const size_t     baseCpu = sk.probeCpuBytes();
+    require(sk.xsomaSharedCache().cachedBytes() == 0, "fresh Skeleton must start with unpopulated xsomaSharedCache");
+
+    XsomaPose xpA;
+    xpA.bind(ctx.renderRig.get(), &ctx.srcSkel);
+    const size_t sharedBytes = sk.xsomaSharedCache().cachedBytes();
+    require(sharedBytes == XsomaPosePerfContract::sharedSkeletonDataBytes(),
+            "xsomaSharedCache().cachedBytes() must equal sizeof(SharedSkeletonData)");
+    require(sk.probeCpuBytes() == baseCpu + sharedBytes,
+            "Skeleton::probeCpuBytes() must include xsomaSharedCache().cachedBytes()");
+    require(XsomaPosePerfContract::sharedDataPtr(xpA) != nullptr,
+            "bound XsomaPose must hold SharedSkeletonData");
+
+    XsomaPose xpB;
+    uint64_t  allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      xpB.bind(ctx.renderRig.get(), &ctx.srcSkel);
+    }
+    require(XsomaPosePerfContract::sharedDataPtr(xpB) == XsomaPosePerfContract::sharedDataPtr(xpA),
+            "two XsomaPose instances on the same Skeleton must share the exact SharedSkeletonData pointer");
+    if(kCanCountAllocs)
+      require(allocs == 1 && bytes == xpB.boneSlabBytes(),
+              "second XsomaPose bind on cached Skeleton must only allocate its BoneSlab (0 shared-data allocs)");
+
+    const size_t slabSaved = (24544u > xpA.boneSlabBytes()) ? (24544u - xpA.boneSlabBytes()) : 0u;
+    require(slabSaved >= 3100u && (sizeofSaved + slabSaved) >= 4700u,
+            "combined sizeof(XsomaPose) + BoneSlab reduction must save >= 4700 B/NPC");
+  }
+
+  // C) ABA safety: destroying and recreating a Skeleton at the exact same address must never hit stale cache
+  {
+    auto makeTwoBoneHierarchy = [](const char* bone1Name, float bone1Y) {
+      asset::ModelHierarchy h{};
+      h.bbox           = {{-50.f, 0.f, -50.f}, {50.f, 200.f, 50.f}};
+      h.collision_bbox = h.bbox;
+      asset::ModelHierarchyNode n0{};
+      n0.name         = "Root";
+      n0.parent_index = int16_t(-1);
+      n0.transform    = toAssetMat4(Tempest::Matrix4x4::mkIdentity());
+      asset::ModelHierarchyNode n1{};
+      n1.name         = bone1Name;
+      n1.parent_index = int16_t(0);
+      n1.transform    = toAssetMat4(makeOffset(0.f, bone1Y, 0.f));
+      h.nodes.push_back(std::move(n0));
+      h.nodes.push_back(std::move(n1));
+      return h;
+      };
+
+    alignas(Skeleton) std::byte skStorage[sizeof(Skeleton)];
+    Skeleton* sk = new (skStorage) Skeleton(makeTwoBoneHierarchy("Spine1", 100.f), nullptr, "ABA_A.MDH");
+    const auto holdA  = XsomaPosePerfContract::retainSharedSkeletonData(sk);
+    const auto probeA = XsomaPosePerfContract::probeSharedSkeletonData(sk);
+    require(holdA != nullptr && probeA.ptr == holdA.get() && probeA.numBones == 2,
+            "ABA skeleton A must populate SharedSkeletonData");
+    require(std::fabs(probeA.sample1.position.y - 100.f) < 1e-4f && probeA.upperMask1 == 1,
+            "ABA skeleton A must record y=100 and Spine1 upperBodyMask=1");
+    sk->~Skeleton();
+
+    sk = new (skStorage) Skeleton(makeTwoBoneHierarchy("LeftLeg", 125.f), nullptr, "ABA_B.MDH");
+    const auto probeB = XsomaPosePerfContract::probeSharedSkeletonData(sk);
+    require(probeB.ptr != nullptr && probeB.ptr != probeA.ptr && probeB.numBones == 2,
+            "ABA skeleton B at same address must build a fresh SharedSkeletonData");
+    require(std::fabs(probeB.sample1.position.y - 125.f) < 1e-4f && probeB.upperMask1 == 0,
+            "ABA skeleton B must reflect new bindSamples (y=125) and upperBodyMask (0), never stale A data");
+    sk->~Skeleton();
+  }
+
+  // D) 0-alloc idle/inactive ticks across all procedural controllers & probes + lazy activation parity + re-bind
+  {
+    const RigContext ctx110(false);
+    const RigContext ctxSmall(true);
+    primeSkeletonCaches(ctx110);
+    primeSkeletonCaches(ctxSmall);
+
+    const ClipBundle clip110 = makeXsomaClipAllBones(ctx110.rigSkel(), "LAZY_110", 16, 25.f, true, 0.2f, false, false);
+    const Tempest::Matrix4x4 wPos = makeOffset(100.f, 0.f, -50.f, 20.f);
+    std::vector<Tempest::Matrix4x4> pal110(110);
+    for(size_t i = 0; i < 110; ++i)
+      pal110[i] = wPos * ctx110.rigSkel().tr[i];
+
+    XsomaPose                   xp;
+    BaselinePreHotpathXsomaPose base;
+    xp.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
+    base.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
+    require(!xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated() && !xp.hasBlendAllocated(),
+            "bind must keep GroundIkState, ReactionIkState, and AnimBlend unallocated");
+
+    uint64_t idleA = 0, idleB = 0;
+    {
+      ScopedAllocCounter c(idleA, idleB);
+      for(int step = 0; step < 4; ++step) {
+        xp.importWorldPalette(wPos, pal110.data(), pal110.size(), uint64_t(1000 + step * 16));
+        require(xp.isFootIkValid() && !xp.isFootIkQuadruped() && xp.isLeanValid() &&
+                xp.isGazeValid() && xp.isFlinchValid() && xp.isReachValid(),
+                "idle validity queries must succeed without allocating boxes");
+        const auto rm = xp.reachMetrics();
+        require(rm.armLength > 0.f, "idle reachMetrics() must resolve from cached Reach::Rig");
+        const auto rh = xp.reachHands(0.2f, 0.1f);
+        require(rh.hold == 0.2f && rh.world[0] == 0.1f && rh.world[1] == 0.1f &&
+                rh.openLeft == 0.f && rh.openRight == 0.f,
+                "idle reachHands() must match default inactive Reach");
+
+        FootIk::Input fiOff{};
+        fiOff.enable = false;
+        fiOff.dt     = 16;
+        require(!xp.updateFootIk(fiOff), "disabled FootIk must return false");
+        FootIk::Input fiNoGround{};
+        fiNoGround.enable = true;
+        fiNoGround.dt     = 16;
+        require(!xp.updateFootIk(fiNoGround), "FootIk without ground contact must return false");
+        FootIk::Input fiHardOff = makeFootIkInput(0.f);
+        fiHardOff.hardOff       = true;
+        require(!xp.updateFootIk(fiHardOff), "hardOff FootIk must return false when idle");
+
+        Lean::Input liOff{};
+        liOff.dt = 16;
+        require(!xp.updateLean(liOff), "inactive/ungrounded Lean must return false");
+        Gaze::Input giOff{};
+        giOff.dt = 16;
+        require(!xp.updateGaze(giOff), "inactive Gaze must return false");
+        xp.clearGaze();
+        Flinch::Input fliOff{{0.f, 0.f, 1.f}, false, 16};
+        require(!xp.updateFlinch(fliOff), "idle Flinch must return false");
+        Reach::Input riOff{};
+        riOff.dt = 16;
+        require(!xp.updateReach(riOff), "inactive Reach must return false");
+
+        FootIk::Probe fp{};
+        Lean::Probe   lp{};
+        Gaze::Probe   gp{};
+        Flinch::Probe flp{};
+        Reach::Probe  rp{};
+        {
+          struct FootIkProbingGuard final {
+            bool prev = FootIk::isProbing();
+            FootIkProbingGuard()  { FootIk::setProbing(true); }
+            ~FootIkProbingGuard() { FootIk::setProbing(prev); }
+            } probingGuard;
+          xp.probeFootIk(fp, fiOff);
+        }
+        xp.probeLean(lp);
+        xp.probeGaze(gp);
+        xp.probeGaze(gp, {0.f, 0.f, 1.f});
+        xp.probeFlinch(flp);
+        xp.probeReach(rp);
+        require(fp.valid && lp.valid && gp.valid && flp.valid && rp.valid,
+                "idle probe* calls must report valid=true");
+        xp.flushSkeleton();
+        }
+    }
+    if(kCanCountAllocs)
+      require(idleA == 0 && idleB == 0, "idle XsomaPose ticks across all inactive IK/probes must do 0 heap allocs");
+    require(!xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated() && !xp.hasBlendAllocated(),
+            "idle ticks must leave GroundIkState, ReactionIkState, and AnimBlend unallocated");
+
+    // Re-bind fresh so xp and base start from identical post-bind state for lazy activation parity
+    xp.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
+    base.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
+    require(!xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated() && !xp.hasBlendAllocated(),
+            "fresh bind must keep GroundIkState, ReactionIkState, and AnimBlend unallocated");
+
+    // Lazy activation of AnimBlend, GroundIk (Lean + FootIk), and ReactionIk (Gaze + Flinch hit/bump + Reach)
+    xp.evaluateXsomaClip(clip110.seq, *clip110.clip, 0, true, 2000, wPos, 1);
+    base.evaluateXsomaClip(clip110.seq, *clip110.clip, 0, true, 2000, wPos, 1);
+    require(xp.hasBlendAllocated() && xp.isBlendPrepared(), "evaluateXsomaClip must lazily allocate & prepare AnimBlend");
+    require(!xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated(),
+            "evaluateXsomaClip alone must not allocate IK boxes");
+
+    const Lean::Input leanIn{true, true, {wPos.at(3, 0), wPos.at(3, 1), wPos.at(3, 2)}, {0.f, 0.f, 1.f}, 16};
+    require(xp.updateLean(leanIn) == base.updateLean(leanIn), "lazy Lean activation parity");
+    require(xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated(), "Lean must lazily allocate GroundIkState only");
+
+    xp.prepareFootIkCapture();
+    base.prepareFootIkCapture();
+    const auto fi = makeFootIkInput(0.f);
+    require(xp.updateFootIk(fi) == base.updateFootIk(fi), "lazy FootIk parity");
+
+    Gaze::Input gIn{};
+    gIn.active  = true;
+    gIn.target  = {wPos.at(3, 0) + 100.f, 165.f, wPos.at(3, 2) + 80.f};
+    gIn.forward = {0.f, 0.f, 1.f};
+    gIn.source  = Gaze::Source::Talk;
+    gIn.dt      = 80;
+    require(xp.updateGaze(gIn) == base.updateGaze(gIn), "lazy Gaze activation parity");
+    require(xp.hasReactionIkAllocated(), "Gaze must lazily allocate ReactionIkState");
+
+    const Flinch::Bump bumpIn{Flinch::Bump::Wall, {0.f, 0.f, -1.f}, 0.75f};
+    xp.flinchBump(bumpIn, {0.f, 0.f, 1.f});
+    base.flinchIk().bump(bumpIn, {0.f, 0.f, 1.f});
+    require(xp.updateFlinch(Flinch::Input{{0.f, 0.f, 1.f}, false, 16}) ==
+            base.updateFlinch(Flinch::Input{{0.f, 0.f, 1.f}, false, 16}),
+            "lazy Flinch bump parity");
+
+    Reach::Input rIn{};
+    rIn.dt            = 16;
+    rIn.active        = true;
+    rIn.v2            = true;
+    rIn.toward        = {0.f, 0.f, 1.f};
+    rIn.facing        = {0.f, 0.f, 1.f};
+    rIn.approachSpeed = 240.f;
+    rIn.free          = {true, true};
+    rIn.target[0]     = {true, true, {wPos.at(3, 0) - 18.f, 120.f, wPos.at(3, 2) + 45.f}, {0.f, 0.f, -1.f}};
+    rIn.target[1]     = {true, true, {wPos.at(3, 0) + 18.f, 120.f, wPos.at(3, 2) + 45.f}, {0.f, 0.f, -1.f}};
+    require(xp.updateReach(rIn) == base.updateReach(rIn), "lazy Reach parity");
+
+    xp.flushSkeleton();
+    base.flushSkeleton();
+    assertParity(xp, base, "lazy activation full IK parity");
+
+    // Re-bind with already-allocated GroundIkState/ReactionIkState/AnimBlend onto a DIFFERENT skeleton (23/12)
+    xp.bind(ctxSmall.renderRig.get(), &ctxSmall.srcSkel);
+    require(xp.isBound() && xp.boneCount() == 23 && xp.shadowBoneCount() == 12 &&
+            !xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated() && !xp.isBlendPrepared(),
+            "re-binding to a different skeleton must reset IK boxes and blend preparation");
+    // Re-activate Lean/FootIk/Gaze on the new 23-bone skeleton -> must use new skeleton's indices cleanly
+    const ClipBundle clipSmall = makeXsomaClipAllBones(ctxSmall.rigSkel(), "LAZY_23", 8, 25.f, true, 0.15f, false, false);
+    BaselinePreHotpathXsomaPose baseSmall;
+    baseSmall.bind(ctxSmall.renderRig.get(), &ctxSmall.srcSkel);
+    xp.evaluateXsomaClip(clipSmall.seq, *clipSmall.clip, 0, true, 3000, wPos, 7);
+    baseSmall.evaluateXsomaClip(clipSmall.seq, *clipSmall.clip, 0, true, 3000, wPos, 7);
+    (void)xp.updateLean(leanIn);
+    (void)baseSmall.updateLean(leanIn);
+    xp.prepareFootIkCapture();
+    baseSmall.prepareFootIkCapture();
+    (void)xp.updateFootIk(fi);
+    (void)baseSmall.updateFootIk(fi);
+    (void)xp.updateGaze(gIn);
+    (void)baseSmall.updateGaze(gIn);
+    xp.flushSkeleton();
+    baseSmall.flushSkeleton();
+    assertParity(xp, baseSmall, "re-bound 23-bone skeleton lazy IK parity");
+
+    // Re-bind back to 110/31 and then unbind -> 0 allocs on unbind, all boxes freed
+    xp.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
+    require(!xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated(), "re-bind back to 110/31 must reset IK boxes");
+    uint64_t unbindA = 0, unbindB = 0;
+    {
+      ScopedAllocCounter c(unbindA, unbindB);
+      xp.bind(nullptr, nullptr);
+    }
+    if(kCanCountAllocs)
+      require(unbindA == 0 && unbindB == 0, "unbind must perform 0 heap allocs");
+    require(!xp.hasGroundIkAllocated() && !xp.hasReactionIkAllocated() && !xp.hasBlendAllocated() &&
+            XsomaPosePerfContract::sharedDataPtr(xp) == nullptr,
+            "unbind must release all lazy boxes and shared skeleton data");
+  }
+  }
+
+// ============================================================================
+// 5. SIMD mulSampleDirect in XsomaPose::evalFk() Numerical Parity
+// ============================================================================
+void testSimdEvalFkNumericalParity() {
+  const RigContext ctx(false);
+  const Skeleton&  sk = ctx.rigSkel();
+  const size_t     n  = sk.nodes.size();
+  require(n == 110 && sk.ordered, "110-node X-SOMA rig must be ordered");
+
+  std::vector<asset::AnimationSample> samples(n);
+  for(size_t i = 0; i < n; ++i) {
+    const float a  = 0.17f * float(i % 13) - 0.9f;
+    const float b  = 0.11f * float(i % 7) - 0.3f;
+    const float c  = 0.09f * float(i % 11) - 0.45f;
+    const float ca = std::cos(a * 0.5f), sa = std::sin(a * 0.5f);
+    const float cb = std::cos(b * 0.5f), sb = std::sin(b * 0.5f);
+    const float cc = std::cos(c * 0.5f), sc = std::sin(c * 0.5f);
+    const float qw = ca * cb * cc + sa * sb * sc;
+    const float qx = sa * cb * cc - ca * sb * sc;
+    const float qy = ca * sb * cc + sa * cb * sc;
+    const float qz = ca * cb * sc - sa * sb * cc;
+    const float invL = 1.f / std::sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+    samples[i].rotation = asset::Quat(qw * invL, qx * invL, qy * invL, qz * invL);
+    samples[i].position = asset::Vec3(float(int(i % 9) - 4) * 2.75f,
+                                      float(int(i % 5) + 1) * 4.25f,
+                                      float(int(i % 7) - 3) * 1.85f);
+    }
+
+  auto scalarEvalFk = [](const Skeleton& s, size_t count, const Tempest::Matrix4x4& worldPos,
+                         const asset::AnimationSample* smp, Tempest::Matrix4x4* out) {
+    bool done[XsomaPose::MaxBones] = {};
+    auto solve = [&](auto&& self, size_t idx) -> void {
+      if(done[idx])
+        return;
+      const size_t p = s.nodes[idx].parent;
+      if(p < count)
+        self(self, p);
+      const Tempest::Matrix4x4& pMat = (p < count) ? out[p] : worldPos;
+      out[idx] = pMat * mkMatrix(smp[idx]);
+      done[idx] = true;
+      };
+    for(size_t i = 0; i < count; ++i)
+      solve(solve, i);
+    };
+
+  auto checkMatricesNear = [](const Tempest::Matrix4x4& got, const Tempest::Matrix4x4& ref, float eps, const char* msg) {
+    const float* gd = got.data();
+    const float* rd = ref.data();
+    for(int k = 0; k < 16; ++k) {
+      if(!std::isfinite(gd[k]) || std::fabs(gd[k] - rd[k]) > eps) {
+        std::fprintf(stderr, "FAIL: %s (elem %d got=%g ref=%g diff=%g)\n",
+                     msg, k, double(gd[k]), double(rd[k]), double(std::fabs(gd[k] - rd[k])));
+        std::exit(EXIT_FAILURE);
+        }
+      }
+    };
+
+  // A) Ordered 110-bone skeleton with affine root (translate + rotate + non-uniform scale)
+  {
+    Tempest::Matrix4x4 root = makeOffset(325.5f, -42.25f, 810.75f, 37.5f);
+    root.rotateOX(12.5f);
+    root.scale(1.05f, 0.97f, 1.03f);
+
+    std::vector<Tempest::Matrix4x4> got(n), ref(n);
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      XsomaPosePerfContract::evalFk(sk, n, root, samples.data(), got.data());
+    }
+    if(kCanCountAllocs)
+      require(allocs == 0 && bytes == 0, "SIMD evalFk(ordered) must perform 0 heap allocs");
+    scalarEvalFk(sk, n, root, samples.data(), ref.data());
+    for(size_t i = 0; i < n; ++i)
+      checkMatricesNear(got[i], ref[i], 1e-4f, "SIMD evalFk(ordered, scaled affine root) parity");
+  }
+
+  // B) Unordered skeleton (children before parents) with affine root
+  {
+    asset::ModelHierarchy h{};
+    h.bbox           = {{-50.f, 0.f, -50.f}, {50.f, 200.f, 50.f}};
+    h.collision_bbox = h.bbox;
+    constexpr int UnorderedN = 16;
+    for(int i = 0; i < UnorderedN; ++i) {
+      asset::ModelHierarchyNode node{};
+      node.name         = "U" + std::to_string(i);
+      node.parent_index = (i == UnorderedN - 1) ? int16_t(-1) : int16_t(i + 1);
+      node.transform    = toAssetMat4(makeOffset(1.f, 6.f, -0.5f, float(i * 5)));
+      h.nodes.push_back(std::move(node));
+      }
+    Skeleton uSkel(h, nullptr, "UNORDERED16.MDH");
+    require(!uSkel.ordered, "reversed chain skeleton must have ordered==false");
+
+    const Tempest::Matrix4x4 root = makeOffset(-50.f, 12.f, 90.f, -63.f);
+    std::vector<Tempest::Matrix4x4> got(UnorderedN), ref(UnorderedN);
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      XsomaPosePerfContract::evalFk(uSkel, UnorderedN, root, samples.data(), got.data());
+    }
+    if(kCanCountAllocs)
+      require(allocs == 0 && bytes == 0, "SIMD evalFk(unordered) must perform 0 heap allocs");
+    scalarEvalFk(uSkel, UnorderedN, root, samples.data(), ref.data());
+    for(size_t i = 0; i < UnorderedN; ++i)
+      checkMatricesNear(got[i], ref[i], 1e-4f, "SIMD evalFk(unordered) parity");
+  }
+
+  // C) Non-affine worldPos must fall back cleanly to full matrix multiplication
+  {
+    Tempest::Matrix4x4 nonAffine = makeOffset(10.f, 20.f, 30.f, 15.f);
+    nonAffine.set(0, 3, 0.002f);
+    nonAffine.set(3, 3, 1.25f);
+    require(!isAffineMat(nonAffine), "test matrix must be non-affine");
+
+    std::vector<Tempest::Matrix4x4> got(n), ref(n);
+    XsomaPosePerfContract::evalFk(sk, n, nonAffine, samples.data(), got.data());
+    scalarEvalFk(sk, n, nonAffine, samples.data(), ref.data());
+    for(size_t i = 0; i < n; ++i)
+      require(matricesExact(got[i], ref[i]), "evalFk(non-affine worldPos) must match scalar fallback bit-for-bit");
+  }
+  }
+
+// ============================================================================
+// 6. Paired A/B/B/A Microbenchmarks (synthetic 110-bone X-SOMA rig)
 // ============================================================================
 struct BenchStats final {
   double medianUs = 0.0;
@@ -2485,8 +2916,10 @@ void runBenchmarks() {
 
   XsomaPose cold;
   cold.bind(ctx.renderRig.get(), &ctx.srcSkel);
-  std::printf("MEMORY sizeof(XsomaPose)=%zu B | cold 110/31 BoneSlab=%zu B (was 27616 B, delta=%+zd B)\n",
-              sizeof(XsomaPose), cold.boneSlabBytes(), ptrdiff_t(cold.boneSlabBytes()) - ptrdiff_t(27616));
+  std::printf("MEMORY sizeof(XsomaPose)=%zu B (was %zu B, delta=%+zd B) | cold 110/31 BoneSlab=%zu B (was 24544 B, delta=%+zd B)\n",
+              sizeof(XsomaPose), sizeof(BaselinePreHotpathXsomaPose),
+              ptrdiff_t(sizeof(XsomaPose)) - ptrdiff_t(sizeof(BaselinePreHotpathXsomaPose)),
+              cold.boneSlabBytes(), ptrdiff_t(cold.boneSlabBytes()) - ptrdiff_t(24544));
   std::printf("Scope note: timings measure synthetic 110-node X-SOMA + 31-node HUMANS headless CPU paths only "
               "(not full renderer/world frame time).\n");
   }
@@ -2498,6 +2931,8 @@ int main() {
   testDecomposeWorldToLocalParity();
   testGazeStartsFromTheHead();
   testLazyPrevPostIkAndRebuildSkipParity();
+  testSharedSkeletonDataAndLazyBoxes();
+  testSimdEvalFkNumericalParity();
   runBenchmarks();
   std::printf("PASS: gothic-xsoma-pose-perf-contract\n");
   return 0;
