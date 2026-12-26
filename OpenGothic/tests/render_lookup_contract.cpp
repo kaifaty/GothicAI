@@ -438,7 +438,7 @@ void testBirths() {
     PfxSlots::Births      state;
     for(int step=0; step<3000; ++step) {
       const uint64_t count = rng()%5==0 ? size*2 : rng()%4;
-      const uint32_t seed  = rng();
+      const uint32_t seed  = uint32_t(rng());
       orderA.clear();
       orderB.clear();
       Rng ra(seed), rb(seed);
