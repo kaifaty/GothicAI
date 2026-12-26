@@ -1377,11 +1377,7 @@ bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, 
     }
   const Vec3 side(-dir.z,0.f,dir.x);
 
-  const auto [homeR,homeLocal] = homeLocate(globalId);
-  const uint32_t homeClock = homeR->tpl->clockOf(homeLocal);
-  const auto instance = homeClock<homeR->tpl->clockInstanceSymbols.size()
-    ? homeR->tpl->clockInstanceSymbols[homeClock]
-    : owner.rules().findSymbolIndex(residentInstanceId(globalId));
+  const auto instance = instanceSymbol(owner,globalId);
   const auto* model   = owner.findNpcByInstance(instance);
   if(!model || !model->visualSkeleton()) {
     if(pinned)

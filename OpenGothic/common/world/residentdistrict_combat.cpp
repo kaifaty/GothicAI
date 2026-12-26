@@ -1,5 +1,6 @@
 #include "residentdistrict_internal.h"
 
+#include "game/aistatetraits.h"
 #include "game/gamerules.h"
 #include "game/inventory.h"
 #include "game/serialize.h"
@@ -264,7 +265,19 @@ std::optional<Society::Time> ResidentDistrict::nextCombatWakeSec() const {
 void ResidentDistrict::applyMaterializedOverrides(World& owner, uint32_t globalId, Npc& npc,
                                                   std::vector<std::pair<std::string,uint32_t>>& outBaseItems) {
   outBaseItems = snapshotInventory(owner,npc);
+  applyOverrideBody(owner,globalId,npc);
   auto ov = overrides.find(globalId);
+  if(ov!=overrides.end() && !ov->second.statuses.empty()) {
+    const uint64_t nowMs   = owner.tickCount();
+    const uint64_t elapsed = nowMs>ov->second.statusSavedAtMs ? (nowMs - ov->second.statusSavedAtMs) : uint64_t(0);
+    owner.statuses().fastForwardAndRestore(&npc,ov->second.statuses,elapsed,nowMs);
+    ov->second.statuses.clear();
+    ov->second.statusSavedAtMs = 0;
+    }
+  }
+
+void ResidentDistrict::applyOverrideBody(World& owner, uint32_t globalId, Npc& npc) const {
+  const auto ov = overrides.find(globalId);
   if(ov==overrides.end())
     return;
   if(ov->second.hp>=0) {
@@ -275,13 +288,6 @@ void ResidentDistrict::applyMaterializedOverrides(World& owner, uint32_t globalI
   for(const auto& [sym,correction]:ov->second.inventoryDelta)
     if(const size_t cls = owner.rules().findSymbolIndex(sym); cls!=size_t(-1))
       correctItems(npc,cls,correction);
-  if(!ov->second.statuses.empty()) {
-    const uint64_t nowMs   = owner.tickCount();
-    const uint64_t elapsed = nowMs>ov->second.statusSavedAtMs ? (nowMs - ov->second.statusSavedAtMs) : uint64_t(0);
-    owner.statuses().fastForwardAndRestore(&npc,ov->second.statuses,elapsed,nowMs);
-    ov->second.statuses.clear();
-    ov->second.statusSavedAtMs = 0;
-    }
   }
 
 void ResidentDistrict::recordDematerializedOverride(const World& owner, uint32_t globalId,
@@ -403,56 +409,141 @@ void ResidentDistrict::releasePlaceReservation(Npc& npc) {
   npc.attachToPoint(nullptr);
   }
 
-bool ResidentDistrict::startEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal) {
+std::string_view ResidentDistrict::name(FightStart start) {
+  switch(start) {
+    case FightStart::Started:   return "started";
+    case FightStart::Unknown:   return "unknown";
+    case FightStart::Dead:      return "dead";
+    case FightStart::Down:      return "down";
+    case FightStart::InFight:   return "in_fight";
+    case FightStart::HasBody:   return "has_body";
+    case FightStart::OnTheWay:  return "on_the_way";
+    case FightStart::Asleep:    return "asleep";
+    case FightStart::Apart:     return "apart";
+    case FightStart::NoProfile: return "no_profile";
+    case FightStart::OldTime:   return "old_time";
+    }
+  return "unknown";
+  }
+
+size_t ResidentDistrict::instanceSymbol(const World& owner, uint32_t id) const {
+  const auto [r,local]  = homeLocate(id);
+  const uint32_t clock  = r->tpl->clockOf(local);
+  const auto&    loaded = r->tpl->clockInstanceSymbols;
+  return clock<loaded.size() ? loaded[clock] : owner.rules().findSymbolIndex(residentInstanceId(id));
+  }
+
+// The resident as its body would come, outside the world: the actor of the same name there may be hurt or armed
+// otherwise, and World::removeNpc keeps what it removes.
+std::unique_ptr<Npc> ResidentDistrict::makeFighter(World& owner, uint32_t id, const std::array<float,3>& pos) const {
+  const size_t instance = instanceSymbol(owner,id);
+  if(instance==size_t(-1))
+    return nullptr;
+  auto npc = std::make_unique<Npc>(owner,instance,"");
+  npc->setPosition(pos[0],pos[1],pos[2]);
+  owner.rules().invokeRefreshAtInsert(*npc);
+  applyOverrideBody(owner,id,*npc);
+  npc->autoEquipWeapons();
+  // A new npc takes the name of its instance in the scripts: give it back.
+  if(auto* named = owner.findNpcByInstance(instance))
+    owner.rules().bindNpc(named->handlePtr());
+  return npc;
+  }
+
+std::array<float,3> ResidentDistrict::residentPosition(uint32_t id, int64_t nowMs) const {
+  if(const auto* npc = body(id)) {
+    const auto p = npc->position();
+    return {p.x,p.y,p.z};
+    }
+  const auto loc = currentLocate(id);
+  waitRegionFront(*loc.region);
+  auto& sim = loc.region->front->sim;
+  sim.s.now = std::max(sim.s.now,Society::Time(nowMs/1000));
+  return Society::location(sim,loc.slot,uint16_t(nowMs%1000)).at;
+  }
+
+// What keeps a resident without a body out of a fight of its own.
+ResidentDistrict::FightStart ResidentDistrict::fightObstacle(const World& owner, uint32_t id) const {
+  if(bodies.contains(id))
+    return FightStart::HasBody; // its fight is the native one
+  if(const int32_t hp = residentOverrideHp(id); hp>=0 && hp<=1)
+    return FightStart::Down;
+  const auto loc = currentLocate(id);
+  waitRegionFront(*loc.region);
+  const auto& s = loc.region->front->sim.s;
+  if((s.flags[loc.slot]&Society::Moving)!=0)
+    return FightStart::OnTheWay;
+  if(const auto state = s.state[loc.slot]; state!=Society::NoState) {
+    const auto traits = AiStateTraits::named(loc.region->tpl->data.stateNames.at(state));
+    if(traits.has(AiStateTraits::Asleep) || traits.has(AiStateTraits::RestingBody))
+      return FightStart::Asleep;
+    }
+  return instanceSymbol(owner,id)==size_t(-1) ? FightStart::NoProfile : FightStart::Started;
+  }
+
+ResidentDistrict::FightStart ResidentDistrict::startEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal) {
   if(idA==idB || idA>=totalResidents || idB>=totalResidents)
-    return false;
+    return FightStart::Unknown;
+  // Where they are now, not where the last tick has left them.
+  const int64_t nowMs = int64_t(owner.time().toInt());
+  advance(Society::Time(nowMs/1000));
+  tickCombat(nowMs);
   if(isDeadResident(idA) || isDeadResident(idB))
-    return false;
+    return FightStart::Dead;
+  if(inCombat(idA) || inCombat(idB))
+    return FightStart::InFight;
+  const auto locA = currentLocate(idA), locB = currentLocate(idB);
+  if(locA.inTransit || locB.inTransit || !locA.region || !locB.region)
+    return FightStart::OnTheWay;
+  for(const uint32_t id:{idA,idB})
+    if(const auto obstacle = fightObstacle(owner,id); obstacle!=FightStart::Started)
+      return obstacle;
+  // Regions may lie over each other in the coordinates.
+  if(locA.region!=locB.region)
+    return FightStart::Apart;
+  const auto a = residentPosition(idA,nowMs), b = residentPosition(idB,nowMs);
+  if(!((Tempest::Vec3(a[0],a[1],a[2])-Tempest::Vec3(b[0],b[1],b[2])).quadLength()<=MeetDistance*MeetDistance))
+    return FightStart::Apart;
+  return beginEncounter(owner,idA,idB,lethal,false);
+  }
+
+ResidentDistrict::FightStart ResidentDistrict::startTrainingEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal) {
+  return beginEncounter(owner,idA,idB,lethal,true);
+  }
+
+ResidentDistrict::FightStart ResidentDistrict::beginEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal, bool training) {
+  if(idA==idB || idA>=totalResidents || idB>=totalResidents)
+    return FightStart::Unknown;
+  if(isDeadResident(idA) || isDeadResident(idB))
+    return FightStart::Dead;
   const int64_t nowMs = int64_t(owner.time().toInt());
   if(!combat)
     initCombat(nowMs);
   if(inCombat(idA) || inCombat(idB))
-    return false;
-
-  const auto locA = currentLocate(idA);
-  const auto locB = currentLocate(idB);
-  if(locA.inTransit || locB.inTransit || !locA.region || !locB.region)
-    return false;
+    return FightStart::InFight;
+  for(const uint32_t id:{idA,idB})
+    if(const auto loc = currentLocate(id); loc.inTransit || !loc.region)
+      return FightStart::OnTheWay;
 
   tickCombat(nowMs);
   if(nowMs<combat->clockMs)
-    return false;
+    return FightStart::OldTime;
 
-  auto resolvePosAndNpc = [&](uint32_t gid, const CurrentLoc& loc, std::array<float,3>& pos) -> Npc* {
-    if(auto it = bodies.find(gid); it!=bodies.end() && it->second.npc!=nullptr) {
-      const auto p = it->second.npc->position();
-      pos = {p.x,p.y,p.z};
-      return it->second.npc;
-      }
-    Region* r = loc.region;
-    waitRegionFront(*r);
-    auto& sim = r->front->sim;
-    const Society::Time nowSec = Society::Time(nowMs/1000);
-    if(sim.s.now<nowSec)
-      sim.s.now = nowSec;
-    pos = Society::location(sim,loc.slot,uint16_t(nowMs%1000)).at;
-    const size_t inst = owner.rules().findSymbolIndex(residentInstanceId(gid));
-    return inst!=size_t(-1) ? owner.findNpcByInstance(inst) : nullptr;
-    };
-
-  std::array<float,3> posA{}, posB{};
-  Npc* npcA = resolvePosAndNpc(idA,locA,posA);
-  Npc* npcB = resolvePosAndNpc(idB,locB,posB);
-
-  const bool bothLive = bodies.contains(idA) && bodies.contains(idB);
-  if(!bothLive) {
+  const auto posA = residentPosition(idA,nowMs);
+  auto       posB = residentPosition(idB,nowMs);
+  Npc *npcA = body(idA), *npcB = body(idB);
+  if(training && (npcA==nullptr || npcB==nullptr)) {
     const float dx = posB[0]-posA[0], dz = posB[2]-posA[2];
-    if(dx*dx+dz*dz>1000.f*1000.f) {
-      posB[0] = posA[0]+200.f;
-      posB[1] = posA[1];
-      posB[2] = posA[2];
-      }
+    if(dx*dx+dz*dz>1000.f*1000.f)
+      posB = {posA[0]+200.f,posA[1],posA[2]};
     }
+  std::unique_ptr<Npc> ownA, ownB;
+  if(npcA==nullptr)
+    npcA = (ownA = makeFighter(owner,idA,posA)).get();
+  if(npcB==nullptr)
+    npcB = (ownB = makeFighter(owner,idB,posB)).get();
+  if(!training && (npcA==nullptr || npcB==nullptr))
+    return FightStart::NoProfile;
 
   std::array<Society::Combat::AttackProfile,2> profiles{};
   std::array<Society::Combat::Combatant,2>     actors{};
@@ -470,7 +561,7 @@ bool ResidentDistrict::startEncounter(World& owner, uint32_t idA, uint32_t idB, 
   combat->activeIds.insert(encId);
   combat->lethalByEnc[encId] = lethal;
   recomputeNextWake();
-  return true;
+  return FightStart::Started;
   }
 
 void ResidentDistrict::tickCombat(int64_t nowMs) {
@@ -650,7 +741,7 @@ void ResidentDistrict::tryHandoffDistantFights(World& owner, std::vector<uint32_
     if(!npcA || !npcB)
       continue;
     const bool lethal = !npcA->isNonlethalFight(*npcB) && !npcB->isNonlethalFight(*npcA);
-    if(startEncounter(owner,idA,idB,lethal)) {
+    if(beginEncounter(owner,idA,idB,lethal,false)==FightStart::Started) {
       ++combat->totalLiveToFar;
       npcA->setTarget(nullptr);
       npcB->setTarget(nullptr);
