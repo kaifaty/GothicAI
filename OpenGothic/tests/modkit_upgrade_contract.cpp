@@ -23,6 +23,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -367,6 +368,48 @@ void original(Bench& b) {
     }
   }
 
+// A migration converts the state of a mod, not where the saved bodies stand.
+void collisions(Bench& b) {
+  using WorldEntities::Requirements;
+  const auto required = [&](const char* side, const char* place, std::set<std::string>* migrations) {
+    const auto dir = b.root / ("collision" + std::to_string(++b.number));
+    fs::copy(b.pair / side, dir, fs::copy_options::recursive);
+    addCrate(dir);
+    replace(dir / "upgrade_core/data/placements.json", R"("pos":[0,0,0],"components":{)",
+            std::string(place) + R"(,"components":{"collision":"CRATE",)");
+    return WorldEntities::packageRequirements(dir, {}, migrations);
+    };
+  const auto refusal = [](const Requirements& saved, const Requirements& active, const std::set<std::string>& migrations) {
+    try {
+      WorldEntities::requireCompatible(saved, active, migrations);
+      }
+    catch(const std::exception& e) {
+      return std::string(e.what());
+      }
+    return std::string();
+    };
+  const char* here = R"("pos":[100,0,0.1],"yaw":90)";
+  const std::string key = "collision/upgrade_core:crate";
+  std::set<std::string> migrations;
+  const auto old   = required("old", here, nullptr);
+  const auto fresh = required("new", here, &migrations);
+  check(old.contains(key) && old.at(key) == fresh.at(key), "collision", old.contains(key) ? old.at(key) : "none");
+  check(refusal(old, fresh, migrations).empty(), "collision in place", refusal(old, fresh, migrations));
+  for(const char* moved : {R"("pos":[101,0,0.1],"yaw":90)", R"("pos":[100,1,0.1],"yaw":90)", R"("pos":[100,0,0.10001],"yaw":90)",
+                           R"("pos":[100,0,0.1],"yaw":91)"})
+    check(has(refusal(old, required("new", moved, &migrations), migrations), key), "collision moved", moved);
+
+  // Saves written before the place was recorded.
+  auto earlier = old;
+  auto& value  = earlier.at(key);
+  value.resize(value.find(" at "));
+  check(value == "meadow.zen/CRATE mass=0.000000 kg", "earlier save", value);
+  check(refusal(earlier, old, {}).empty(), "earlier save, same mods", refusal(earlier, old, {}));
+  check(has(refusal(earlier, fresh, migrations), key), "earlier save, updated mods", "loads with an unknown place");
+  value.insert(value.find(" mass"), "2");
+  check(has(refusal(earlier, old, {}), key), "earlier save, another mesh", "loads");
+  }
+
 asset::WorldMesh floorMesh() {
   constexpr float R = 3200;
   asset::WorldMesh mesh;
@@ -405,6 +448,7 @@ int main() {
     Bench b{root, repo / "mods" / "upgrade_example", root / "old.sav"};
     writeStateSave(b.pair / "old", b.save);
     tool(b);
+    collisions(b);
 
     const auto gameDir = root / "game", installed = root / "installed";
     fs::copy(repo / "mods" / "examples" / "empty_game", gameDir, fs::copy_options::recursive);

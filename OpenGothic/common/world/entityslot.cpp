@@ -349,6 +349,8 @@ void publish(const fs::path& path, const std::vector<uint8_t>& bytes) {
 }
 
 namespace {
+constexpr std::string_view CollisionEnd=" kg"; // the last word of a collision before " at <x> <y> <z> <yaw>"
+
 // "1.x schema 2" to {"1.x",2}
 std::pair<std::string_view,uint32_t> packageSchema(std::string_view value) {
   constexpr std::string_view Separator=" schema ";
@@ -406,7 +408,9 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root,s
       throw std::runtime_error(error);
     for(const auto& [id,p]:registry.placements()) {
       if(p.kind!="entity" || p.disabled || p.collision.empty()) continue;
-      result["collision/"+id]=p.worldId+"/"+p.collision+" mass="+std::to_string(p.massKg)+" kg";
+      auto& value=result["collision/"+id];
+      value=p.worldId+"/"+p.collision+" mass="+std::to_string(p.massKg)+std::string(CollisionEnd)+" at";
+      for(const float v:{p.pos->x,p.pos->y,p.pos->z,p.yaw}) value+=" "+gothicglb::jsonFloat(v);
       }
     }
   std::map<std::string,fs::path> assets;
@@ -458,12 +462,20 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root,s
 
 void requireCompatible(const Requirements& written,const Requirements& active,const std::set<std::string>& migrations) {
   auto saved=written;
+  bool changed=false;
   for(const auto& id:migrations) {
     if(!migrates(written,active,id)) continue;
+    changed=true;
     for(const auto& key:{"package/"+id,"data/"+id}) {
       saved.erase(key);
       if(const auto it=active.find(key);it!=active.end()) saved.insert(*it);
       }
+    }
+  // Earlier saves name a collision without its place. The place is the same only while the data is.
+  for(auto& [key,value]:saved) {
+    if(changed || !key.starts_with("collision/") || !value.ends_with(CollisionEnd)) continue;
+    const auto it=active.find(key);
+    if(it!=active.end() && it->second.starts_with(value+" at ")) value=it->second;
     }
   std::string missing;
   for(const auto& [key,version]:saved)
