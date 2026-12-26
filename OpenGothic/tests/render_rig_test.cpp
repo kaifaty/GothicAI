@@ -1434,6 +1434,258 @@ int main() {
           require(maxDiff(rest,m)==0,"the encoding leaves the matrix itself alone");
           }
         }
+
+      // 6) In-place aliasing (out == pose) produces identical DQS palette to out-of-place
+      {
+        Matrix4x4 inPlace[2] = {pose[0], pose[1]};
+        dqsRig->encodeDqsPalette(inPlace, 2, inPlace);
+        for(size_t b=0; b<2; ++b)
+          require(maxDiff(inPlace[b], gpu[b])==0, "encodeDqsPalette supports in-place aliasing");
+      }
+
+      // 7) Reflected bind frame (det < 0) falls back from bindQuatInv to Mat3 cleanly with exact parity
+      {
+        asset::ModelHierarchy reflH = dqsSkel.hierarchy();
+        Matrix4x4 m1 = dqsSkel.local[1];
+        m1.scale(-1.f, 1.f, 1.f);
+        std::memcpy(static_cast<void*>(&reflH.nodes[1].transform), static_cast<const void*>(&m1), sizeof(m1));
+        RenderRigSpec reflSpec = dqsSpec;
+        reflSpec.name = "DQS_REFL";
+        auto reflRig = RenderRig::build(reflSpec, reflH, source.hierarchy());
+        require(reflRig!=nullptr, "reflected bind frame rig must build");
+        Matrix4x4 encRefl[2];
+        reflRig->encodeDqsPalette(pose, 2, encRefl);
+        const Matrix4x4 reflWorld[2] = {dqsSkel.world[0], dqsSkel.world[0] * m1};
+        for(size_t b=0; b<2; ++b) {
+          const Vec3 c0 = IkMath::normalize(Vec3(pose[b].at(0,0), pose[b].at(0,1), pose[b].at(0,2)));
+          const Vec3 r1(pose[b].at(1,0), pose[b].at(1,1), pose[b].at(1,2));
+          const Vec3 c1 = IkMath::normalize(r1 - c0*IkMath::dot(c0, r1));
+          IkMath::Quat want = IkMath::toQuat(IkMath::mul(IkMath::fromColumns(c0, c1, IkMath::cross(c0, c1)),
+                                                         IkMath::transpose(IkMath::rotationOf(reflWorld[b]))));
+          const float len = std::sqrt(want.w*want.w + want.x*want.x + want.y*want.y + want.z*want.z);
+          if(len > IkMath::Eps) {
+            const float inv = (want.w < 0.f ? -2.f : 2.f) / len;
+            want = {want.w*inv, want.x*inv, want.y*inv, want.z*inv};
+            } else {
+            want = {2.f, 0.f, 0.f, 0.f};
+            }
+          const float got[4] = {encRefl[b].at(0,3), encRefl[b].at(1,3), encRefl[b].at(2,3), encRefl[b].at(3,3)};
+          const float ref[4] = {want.x, want.y, want.z, want.w};
+          double plus = 0, minus = 0;
+          for(int c=0; c<4; ++c) {
+            plus  = std::max(plus,  std::abs(double(got[c]) - ref[c]));
+            minus = std::max(minus, std::abs(double(got[c]) + ref[c]));
+            }
+          require(std::min(plus, minus) <= 4e-5 && got[3] >= 0.f,
+                  "reflected bind frame DQS fallback matches Gram-Schmidt Mat3 reference");
+          }
+      }
+    }
+
+    // (i) RenderRig hot-path parity: syncSourceFromRig (unit/uniform/non-uniform scale + sockets),
+    //     grouped applyTwistsOnly (shared drivers + zero-twist), and cached-hand applyOpenHandsOnly
+    {
+      const Skel hpSkel({
+        {"root",           -1, {0,   0, 0}},
+        {"pelvis",          0, {0,  94, 1}},
+        {"spine",           1, {0, 106, 0}},
+        {"upperarm_l",      2, {18, 140, 0}},
+        {"upper_twist_1",   3, {18, 128, 0}},
+        {"forearm_l",       3, {18, 114, 0}},
+        {"fore_twist_1",    5, {18, 105, 0}},
+        {"upper_twist_2",   3, {18, 120, 0}},
+        {"fore_twist_2",    5, {18,  98, 0}},
+        {"fore_twist_3",    5, {18,  92, 0}},
+        {"hand_l",          5, {18,  88, 0}},
+        {"idx_1",          10, {18,  84, 2}},
+        {"idx_2",          11, {18,  81, 2}},
+        {"idx_3",          12, {18,  78, 2}},
+        {"mid_1",          10, {18,  84, 0}},
+        {"mid_2",          14, {18,  81, 0}},
+        {"mid_3",          15, {18,  78, 0}},
+        });
+      RenderRigSpec hpSpec;
+      hpSpec.name       = "HOTPATH";
+      hpSpec.skeleton   = "HOTPATH.MDH";
+      hpSpec.source     = "SRC.MDH";
+      hpSpec.rootBone   = "pelvis";
+      hpSpec.rootSource = "BIP01 PELVIS";
+      hpSpec.bones = {
+        {"pelvis",     "BIP01 PELVIS",     IkMath::Quat()},
+        {"spine",      "BIP01 SPINE",      IkMath::Quat()},
+        {"upperarm_l", "BIP01 L UPPERARM", IkMath::Quat()},
+        {"forearm_l",  "BIP01 L UPPERARM", IkMath::Quat()},
+        {"hand_l",     "BIP01 L HAND",     IkMath::Quat()},
+        };
+      // Interleave forearm and upperarm twists to exercise stable_sort grouping by (of, against, parent)
+      hpSpec.twists = {
+        {"fore_twist_1",  "hand_l",     "forearm_l", "hand_l",    0.25f},
+        {"upper_twist_1", "upperarm_l", "spine",     "forearm_l", -0.30f},
+        {"fore_twist_2",  "hand_l",     "forearm_l", "hand_l",    0.50f},
+        {"upper_twist_2", "upperarm_l", "spine",     "forearm_l", -0.60f},
+        {"fore_twist_3",  "hand_l",     "forearm_l", "hand_l",    0.75f},
+        };
+      hpSpec.arms = {{"upperarm_l", "forearm_l", "hand_l", "BIP01 L HAND", "", 0.f}};
+      hpSpec.fingers = {{"BIP01 L HAND", "BIP01 L FINGER0",
+                         {{"idx_1", "idx_2", "idx_3"}, {"mid_1", "mid_2", "mid_3"}},
+                         {1.0f, 0.9f, 0.7f}}};
+      Matrix4x4 sockOff = placed({1.5f, -2.0f, 0.5f}, turn({0,1,0}, 25.f));
+      hpSpec.sockets = {{"ZS_LEFTHAND", "hand_l", sockOff}};
+
+      auto hpRig = RenderRig::build(hpSpec, hpSkel.hierarchy(), source.hierarchy());
+      require(hpRig!=nullptr, "hotpath parity rig must build");
+      const Skeleton srcSkel(source.hierarchy(), nullptr, "SRC.MDH");
+      const size_t nRig = hpRig->bones();
+      const size_t nSrc = srcSkel.nodes.size();
+
+      // Precompute naive reference data for syncSourceFromRig
+      std::vector<size_t> refRigForSrc(nSrc, size_t(-1));
+      std::vector<IkMath::Mat3> refTurn(nRig);
+      for(const auto& sb:hpSpec.bones) {
+        const size_t ri = hpSkel.find(sb.name);
+        const size_t si = source.find(sb.source);
+        if(refRigForSrc[si]==size_t(-1))
+          refRigForSrc[si] = ri;
+        IkMath::Mat3 linRig = {};
+        for(int r=0; r<3; ++r)
+          for(int c=0; c<3; ++c)
+            linRig.m[r][c] = hpSkel.world[ri].at(c,r);
+        refTurn[ri] = IkMath::mul(IkMath::transpose(IkMath::rotationOf(source.world[si])), linRig);
+        }
+      const size_t rootSrcIdx = source.find("BIP01 PELVIS");
+      const size_t rootRigIdx = hpSkel.find("pelvis");
+      const Vec3 refRootLocal = apply(inverse(source.world[rootSrcIdx]), position(hpSkel.world[rootRigIdx]));
+      const size_t sockSrcIdx = source.find("ZS_LEFTHAND");
+      const size_t sockRigIdx = hpSkel.find("hand_l");
+
+      // 1) syncSourceFromRig parity across unit, uniform (1.25x), and non-uniform (1.1, 1.0, 0.9) scales
+      const Vec3 testScales[3] = {{1.f, 1.f, 1.f}, {1.25f, 1.25f, 1.25f}, {1.1f, 1.0f, 0.9f}};
+      for(int sc=0; sc<3; ++sc) {
+        for(int trial=0; trial<12; ++trial) {
+          Matrix4x4 obj = randomObject();
+          obj.scale(testScales[sc].x, testScales[sc].y, testScales[sc].z);
+          const auto rigWorld = hpSkel.randomPose(35.f, obj);
+          std::vector<Matrix4x4> gotSrc(nSrc), refSrc(nSrc);
+          require(hpRig->syncSourceFromRig(obj, rigWorld.data(), nRig, srcSkel, gotSrc.data(), nSrc),
+                  "syncSourceFromRig must succeed");
+          for(size_t s=0; s<nSrc; ++s) {
+            const size_t p = srcSkel.nodes[s].parent;
+            Matrix4x4 m = (p<nSrc ? refSrc[p] : obj) * srcSkel.nodes[s].tr;
+            const size_t r = refRigForSrc[s];
+            if(r<nRig) {
+              const IkMath::Mat3 rs = IkMath::mul(IkMath::rotationOf(rigWorld[r]), IkMath::transpose(refTurn[r]));
+              const float sz = Vec3(rigWorld[r].at(0,0), rigWorld[r].at(0,1), rigWorld[r].at(0,2)).length();
+              const Vec3 pos = position(rigWorld[r]) - (s==rootSrcIdx ? IkMath::mul(rs, refRootLocal)*sz : Vec3());
+              for(int row=0; row<3; ++row)
+                for(int col=0; col<3; ++col)
+                  m.set(col, row, rs.m[row][col]*sz);
+              m.set(3,0,pos.x); m.set(3,1,pos.y); m.set(3,2,pos.z);
+              }
+            refSrc[s] = m;
+            }
+          refSrc[sockSrcIdx] = rigWorld[sockRigIdx] * sockOff;
+          for(size_t s=0; s<nSrc; ++s)
+            require(maxDiff(gotSrc[s], refSrc[s]) <= 1e-3,
+                    "syncSourceFromRig parity mismatch on scale case " + std::to_string(sc) +
+                    " bone " + std::to_string(s) + ": " + std::to_string(maxDiff(gotSrc[s], refSrc[s])));
+          }
+        }
+
+      // 2) Grouped applyTwistsOnly parity (zero-twist fast path + arbitrary twists + uniform scale)
+      {
+        auto refTwistOne = [&](const RenderRigSpec::Twist& tw, const std::vector<Matrix4x4>& pal) -> Matrix4x4 {
+          const size_t bi = hpSkel.find(tw.bone);
+          const size_t pi = size_t(hpSkel.joints[bi].parent);
+          const size_t oi = hpSkel.find(tw.of);
+          const size_t ai = hpSkel.find(tw.against);
+          const size_t xi = hpSkel.find(tw.axis);
+          const Vec3 dir = IkMath::normalize(position(hpSkel.world[xi]) - position(hpSkel.world[pi]));
+          const Vec3 axA = IkMath::mul(IkMath::transpose(IkMath::rotationOf(hpSkel.world[ai])), dir);
+          const Vec3 axP = IkMath::mul(IkMath::transpose(IkMath::rotationOf(hpSkel.world[pi])), dir);
+          const IkMath::Mat3 bindRel = IkMath::mul(IkMath::transpose(IkMath::rotationOf(hpSkel.world[ai])),
+                                                   IkMath::rotationOf(hpSkel.world[oi]));
+          Matrix4x4 m = pal[pi] * hpSkel.local[bi];
+          const IkMath::Mat3 rel = IkMath::mul(IkMath::mul(IkMath::transpose(IkMath::rotationOf(pal[ai])),
+                                                           IkMath::rotationOf(pal[oi])),
+                                               IkMath::transpose(bindRel));
+          IkMath::Quat q = IkMath::toQuat(rel);
+          if(q.w<0.f) q = {-q.w, -q.x, -q.y, -q.z};
+          const float along = q.x*axA.x + q.y*axA.y + q.z*axA.z;
+          const float ang = 2.f*std::atan2(along, q.w);
+          IkMath::Mat3 linP = {};
+          for(int r=0; r<3; ++r)
+            for(int c=0; c<3; ++c)
+              linP.m[r][c] = pal[pi].at(c,r);
+          const Vec3 wAxis = IkMath::normalize(IkMath::mul(linP, axP));
+          IkMath::Mat3 linM = {};
+          for(int r=0; r<3; ++r)
+            for(int c=0; c<3; ++c)
+              linM.m[r][c] = m.at(c,r);
+          const IkMath::Mat3 outL = IkMath::mul(IkMath::axisAngle(wAxis, tw.share*ang), linM);
+          for(int r=0; r<3; ++r)
+            for(int c=0; c<3; ++c)
+              m.set(c, r, outL.m[r][c]);
+          return m;
+          };
+
+        // Zero twist (bind pose under random rigid transform) -> fast path
+        auto zeroPal = hpSkel.pose(hpSkel.bindTurns(), randomObject());
+        auto zeroGot = zeroPal;
+        hpRig->applyTwistsOnly(zeroGot.data(), zeroGot.size());
+        for(const auto& tw:hpSpec.twists) {
+          const size_t bi = hpSkel.find(tw.bone);
+          require(maxDiff(zeroGot[bi], refTwistOne(tw, zeroPal)) <= 1e-4,
+                  "applyTwistsOnly zero-twist fast path mismatch on " + tw.bone);
+          }
+
+        // Twisted poses (unit and 1.2x uniform scale)
+        for(float sc:{1.f, 1.2f}) {
+          Matrix4x4 obj = randomObject();
+          obj.scale(sc, sc, sc);
+          auto pal = hpSkel.randomPose(75.f, obj);
+          auto got = pal;
+          hpRig->applyTwistsOnly(got.data(), got.size());
+          for(const auto& tw:hpSpec.twists) {
+            const size_t bi = hpSkel.find(tw.bone);
+            require(maxDiff(got[bi], refTwistOne(tw, pal)) <= 1e-3,
+                    "applyTwistsOnly grouped-driver parity mismatch on " + tw.bone);
+            }
+          }
+      }
+
+      // 3) Cached-hand applyOpenHandsOnly parity across 2 finger chains (unit and 1.25x scale)
+      {
+        const size_t handIdx = hpSkel.find("hand_l");
+        const size_t fingerBones[6] = {
+          hpSkel.find("idx_1"), hpSkel.find("idx_2"), hpSkel.find("idx_3"),
+          hpSkel.find("mid_1"), hpSkel.find("mid_2"), hpSkel.find("mid_3"),
+          };
+        for(float sc:{1.f, 1.25f}) {
+          Matrix4x4 obj = randomObject();
+          obj.scale(sc, sc, sc);
+          auto basePal = hpSkel.randomPose(45.f, obj);
+          auto gotPal  = basePal;
+          auto refPal  = basePal;
+          const float openL = 0.7f;
+          hpRig->applyOpenHandsOnly(gotPal.data(), gotPal.size(), openL, 0.f);
+          for(size_t fi:fingerBones) {
+            const size_t pi = size_t(hpSkel.joints[fi].parent);
+            const Vec3 childPos = apply(refPal[pi], position(hpSkel.local[fi]));
+            refPal[fi].set(3,0,childPos.x); refPal[fi].set(3,1,childPos.y); refPal[fi].set(3,2,childPos.z);
+            const IkMath::Mat3 openRel = IkMath::mul(IkMath::transpose(IkMath::rotationOf(hpSkel.world[handIdx])),
+                                                     IkMath::rotationOf(hpSkel.world[fi]));
+            const IkMath::Mat3 flat = IkMath::mul(IkMath::rotationOf(refPal[handIdx]), openRel);
+            IkMath::Mat3 turned = IkMath::toMat3(IkMath::slerp(IkMath::toQuat(IkMath::rotationOf(refPal[fi])),
+                                                               IkMath::toQuat(flat), openL));
+            const float sz = Vec3(refPal[fi].at(0,0), refPal[fi].at(0,1), refPal[fi].at(0,2)).length();
+            for(int r=0; r<3; ++r)
+              for(int c=0; c<3; ++c)
+                refPal[fi].set(c, r, turned.m[r][c]*sz);
+            require(maxDiff(gotPal[fi], refPal[fi]) <= 1e-3,
+                    "applyOpenHandsOnly parity mismatch on finger bone " + std::to_string(fi));
+            }
+          }
+      }
     }
 
     std::cout << "render rig test: " << assertions << " assertions passed (worst repeat " << worst << ", "

@@ -358,6 +358,7 @@ XsomaPose& XsomaPose::operator=(const XsomaPose& other) {
   active               = other.active;
   returning            = other.returning;
   skeletonDirty        = other.skeletonDirty;
+  shadowDirty          = other.shadowDirty;
   preIkBuilt           = other.preIkBuilt;
   hasContacts          = other.hasContacts;
   hasShownFrame        = other.hasShownFrame;
@@ -426,6 +427,7 @@ XsomaPose::XsomaPose(XsomaPose&& other) noexcept
     active(other.active),
     returning(other.returning),
     skeletonDirty(other.skeletonDirty),
+    shadowDirty(other.shadowDirty),
     preIkBuilt(other.preIkBuilt),
     hasContacts(other.hasContacts),
     hasShownFrame(other.hasShownFrame),
@@ -484,6 +486,7 @@ XsomaPose::XsomaPose(XsomaPose&& other) noexcept
   other.active               = false;
   other.returning            = false;
   other.skeletonDirty        = false;
+  other.shadowDirty          = false;
   other.preIkBuilt           = false;
   other.hasContacts          = false;
   other.hasShownFrame        = false;
@@ -536,6 +539,7 @@ XsomaPose& XsomaPose::operator=(XsomaPose&& other) noexcept {
   active               = other.active;
   returning            = other.returning;
   skeletonDirty        = other.skeletonDirty;
+  shadowDirty          = other.shadowDirty;
   preIkBuilt           = other.preIkBuilt;
   hasContacts          = other.hasContacts;
   hasShownFrame        = other.hasShownFrame;
@@ -595,6 +599,7 @@ XsomaPose& XsomaPose::operator=(XsomaPose&& other) noexcept {
   other.active               = false;
   other.returning            = false;
   other.skeletonDirty        = false;
+  other.shadowDirty          = false;
   other.preIkBuilt           = false;
   other.hasContacts          = false;
   other.hasShownFrame        = false;
@@ -716,6 +721,7 @@ void XsomaPose::bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton)
   active               = false;
   returning            = false;
   skeletonDirty        = false;
+  shadowDirty          = (srcSkel != nullptr && shadowCount > 0);
   preIkBuilt           = false;
   hasContacts          = false;
   hasShownFrame        = false;
@@ -854,8 +860,9 @@ void XsomaPose::decomposeWorldToLocal(const Skeleton& sk,
 void XsomaPose::setObjectMatrix(const Matrix4x4& worldPos, bool sync) {
   if(pos == worldPos)
     return;
-  pos    = worldPos;
-  floorY = worldPos.at(3, 1);
+  pos         = worldPos;
+  floorY      = worldPos.at(3, 1);
+  shadowDirty = true;
   if(sync && isActive()) {
     rebuildSkeleton(pos, floorY);
     syncShadowBasePose();
@@ -1426,6 +1433,7 @@ void XsomaPose::importWorldPalette(const Matrix4x4& worldPos,
   composeOverlays(now);
   evalFk(*skel, numBones, pos, bones.composedLocal, bones.tr);
   skeletonDirty = false;
+  shadowDirty   = true;
   preIkPos      = pos;
   preIkTick     = lastTick;
   preIkHasClamp = false;
@@ -1629,7 +1637,8 @@ void XsomaPose::flushSkeleton() {
     return;
   if(skeletonDirty)
     rebuildSkeleton(pos, floorY);
-  syncShadowBasePose();
+  if(shadowDirty)
+    syncShadowBasePose();
   }
 
 void XsomaPose::setPelvisFloorClamp(float minHipsWorldYCm, float nominalHipsWorldYCm,
@@ -1692,6 +1701,7 @@ void XsomaPose::rebuildPreIk(const Matrix4x4& worldPos) {
   preIkPos      = worldPos;
   preIkTick     = lastTick;
   preIkHasClamp = pelvisClampActive;
+  shadowDirty   = true;
   }
 
 void XsomaPose::rebuildSkeleton(const Matrix4x4& worldPos, float ikFloorY) {
@@ -1715,6 +1725,7 @@ void XsomaPose::rebuildSkeleton(const Matrix4x4& worldPos, float ikFloorY) {
       reach.apply(bones.tr, numBones);
     }
   skeletonDirty = false;
+  shadowDirty   = true;
   }
 
 const Matrix4x4& XsomaPose::bone(size_t i) const {
@@ -1734,7 +1745,10 @@ const Matrix4x4& XsomaPose::shadowBone(size_t i) const {
 bool XsomaPose::syncShadowBasePose() {
   if(!isBound() || srcSkel == nullptr || shadowCount == 0 || bones.shadowTr == nullptr)
     return false;
-  return rig->syncSourceFromRig(pos, bones.tr, numBones, *srcSkel, bones.shadowTr, shadowCount);
+  const bool ok = rig->syncSourceFromRig(pos, bones.tr, numBones, *srcSkel, bones.shadowTr, shadowCount);
+  if(ok)
+    shadowDirty = false;
+  return ok;
   }
 
 bool XsomaPose::applyPhysicalDelta(const Matrix4x4* srcAfter, size_t srcCount) {
@@ -1746,7 +1760,7 @@ bool XsomaPose::applyPhysicalDelta(const Matrix4x4* srcAfter, size_t srcCount) {
     }
   if(isActive() && skeletonDirty)
     rebuildSkeleton(pos, floorY);
-  if(!syncShadowBasePose()) {
+  if(shadowDirty && !syncShadowBasePose()) {
     physicalDeltaActive = false;
     physicalTr.clear();
     return false;
