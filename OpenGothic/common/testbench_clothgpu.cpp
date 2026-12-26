@@ -156,10 +156,13 @@ std::string clothGpuFields(const World& w, const ClothGpu* cg) {
   if(cg == nullptr)
     return "\"solver\":false";
   const auto s = cg->stats();
+  const auto c = w.clothGpuCapes();
   return "\"solver\":true,\"enabled\":" + std::string(s.enabled ? "true" : "false") +
          ",\"initialized\":" + std::string(s.initialized ? "true" : "false") +
          ",\"slots\":" + std::to_string(s.slotCount) +
-         ",\"live_capes\":" + std::to_string(w.liveClothGpuCount()) +
+         ",\"cape_wearers\":" + std::to_string(c.wearers) +
+         ",\"live_capes\":" + std::to_string(c.live) +
+         ",\"hero_cape\":" + std::string(c.hero ? "true" : "false") +
          ",\"active_cloths\":" + std::to_string(s.activeCloths) +
          ",\"active_verts\":" + std::to_string(s.activeVerts) +
          ",\"active_tris\":" + std::to_string(s.activeTris) +
