@@ -7,12 +7,20 @@ on:
       - "OpenGothic/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
+      - "scripts/engine_layers.py"
+      - "mods/fixtures/solar_clock/**"
+      - "mods/fixtures/beacon_relay/**"
+      - "assets/engine-core/**"
       - ".github/workflows/cpp.yml"
   pull_request:
     paths:
       - "OpenGothic/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
+      - "scripts/engine_layers.py"
+      - "mods/fixtures/solar_clock/**"
+      - "mods/fixtures/beacon_relay/**"
+      - "assets/engine-core/**"
       - ".github/workflows/cpp.yml"
   workflow_dispatch:
 
@@ -150,7 +158,23 @@ jobs:
           fi
 
           cmake -S OpenGothic -B OpenGothic/build "${opengothic_flags[@]}"
+          # Verify the standalone closure before building fixture tools or RPG targets.
+          cmake --build OpenGothic/build --target engine-game
+          test -s OpenGothic/build/engine-game-Release.map
+          python3 scripts/engine_link_census.py OpenGothic/build --check-standalone
+          cmake --build OpenGothic/build --target gothic-scene-contract
+          (
+            root="$PWD"
+            bin="$root/OpenGothic/build/opengothic"
+            cd "$(mktemp -d)"
+            for id in solar_clock beacon_relay; do
+              "$bin/gothic-scene-contract" --prepare "$root/mods/fixtures/$id" "$id"
+              "$bin/engine-game" --game "$id" --engine-core "$root/assets/engine-core" \
+                --headless --script "$root/OpenGothic/tests/$id.route"
+            done
+          )
           cmake --build OpenGothic/build --target \
+            engine-platform-link engine-island gothic-island-program-test gothic-standalone-game-contract \
             Gothic2Notr \
             content-convert \
             gothic-body-runner \
@@ -300,6 +324,8 @@ jobs:
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
             uv run --no-project --with numpy python -I scripts/parkour_net.py fixture "$parkour_fixture"
           tests=(
+            gothic-island-program-test
+            gothic-standalone-game-contract
             gothic-ai-bridge-contract
             gothic-ai-chesttake-contract
             gothic-ai-chronicle-contract

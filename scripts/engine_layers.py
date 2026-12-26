@@ -10,7 +10,7 @@ included file's layer is not in ALLOWED[layer of the including file].
     python3 scripts/engine_layers.py check --base origin/main
 
 `check` compares the committed HEAD with its merge-base and warns about every forbidden
-include or foreign member definition that HEAD adds. It only warns and always exits 0. The layer map is a proposal:
+include or foreign member definition that HEAD adds. Use --strict to fail on violations. See
 reports/engine/2026-11-10-engine-layers/README.md.
 """
 from __future__ import annotations
@@ -361,6 +361,37 @@ def layer_of(path: str) -> str:
         if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(stem, pattern):
             return layer
     raise SystemExit(f"no layer rule for {path}")
+
+
+def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, build: Path) -> Counter:
+    """Check all build inputs, even order-only dependencies and unreferenced archive members."""
+    forbidden = {
+        "OpenGothic", "Gothic2Notr", "engine-rpg", "AiBridge", "StoryGraph", "StoryGraphRuntime",
+        "StoryGraphLift", "society-core", "gothic-base-import", "gothic-video-import", "gothic-rpg-runtime",
+        "gothic-import-runtime", "gothic-daedalus", "gothic-program-codec", "gothic-script-data",
+        "gothic-script-state", "gothic-npc-snapshot", "gothic-offline-bindings",
+    }
+    counts = Counter()
+    for node in sorted(nodes):
+        name = Path(node).name
+        if name.removeprefix("lib").removesuffix(".a") in forbidden:
+            raise SystemExit(f"engine-game: forbidden build dependency {node}")
+        if not node.endswith((".o", ".obj")):
+            continue
+        if node not in compiled:
+            raise SystemExit(f"engine-game: missing compile input for {node}")
+        path = Path(compiled[node]).resolve()
+        if path.is_relative_to(build) or path.is_relative_to(engine / "lib") or not path.is_relative_to(engine):
+            continue  # Generated and third-party inputs.
+        source = path.relative_to(engine).as_posix()
+        layer = layer_of(source)
+        if layer not in ALLOWED["modkit"]:
+            raise SystemExit(f"engine-game: {node} compiles [{layer}] {source}")
+        counts[layer] += 1
+    for layer in ("platform", "modkit"):
+        if not counts[layer]:
+            raise SystemExit(f"engine-game: no {layer} objects in Ninja graph")
+    return counts
 
 
 def sources(engine: Path) -> list[Path]:

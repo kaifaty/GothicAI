@@ -90,7 +90,9 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     message(WARNING "Engine layer guard skipped: no layer rules at ${guard_rules}")
     return()
   endif()
-  set(guard_sources)
+  # engine-game is defined after the layer rules have split the runtime.
+  file(GLOB_RECURSE guard_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/application/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/application/*.h")
   foreach(target OpenGothic engine-modkit gothic-base-runtime gothic-video-runtime gothic-script-data gothic-script-state gothic-daedalus
                  AiBridge StoryGraphRuntime StoryGraphLift StoryGraph Gothic2Notr gothic-body-runner)
     if(NOT TARGET ${target})
@@ -102,7 +104,7 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
       if(source MATCHES "\\.(h|cpp|c|mm)$")
         get_filename_component(source "${source}" ABSOLUTE BASE_DIR "${source_dir}")
         file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
-        if(relative MATCHES "^(common|game|ai_bridge)/")
+        if(relative MATCHES "^(common|game|ai_bridge|application)/")
           list(APPEND guard_sources "${source}")
         endif()
       endif()
@@ -142,7 +144,7 @@ cmake_path(NORMAL_PATH root)
 string(REGEX REPLACE "(.)/$" "\\1" root "${root}")
 engine_layer_guard_read_rules("${ENGINE_LAYER_GUARD_RULES}" rule_patterns rule_layers rule_regexes)
 
-# A file is known to the census when it lies under common/, game/ or ai_bridge/ with a source
+# A file is known to the census when it lies under common/, game/, application/ or ai_bridge/ with a source
 # extension. Relative paths (from OpenGothic/) name the files from here on.
 set(pending)
 foreach(source IN LISTS ENGINE_LAYER_GUARD_SOURCES)
@@ -150,7 +152,7 @@ foreach(source IN LISTS ENGINE_LAYER_GUARD_SOURCES)
     continue()
   endif()
   file(RELATIVE_PATH relative "${root}" "${source}")
-  if(relative MATCHES "^(common|game|ai_bridge)/.*\\.(h|cpp|c|mm)$" AND EXISTS "${source}")
+  if(relative MATCHES "^(common|game|ai_bridge|application)/.*\\.(h|cpp|c|mm)$" AND EXISTS "${source}")
     list(APPEND pending "${relative}")
   endif()
 endforeach()
@@ -205,7 +207,7 @@ while(pending)
       cmake_path(SET candidate NORMALIZE "${prefix}${name}")
       if(NOT DEFINED "known_${candidate}")
         set(known 0)
-        if(candidate MATCHES "^(common|game|ai_bridge)/.*\\.(h|cpp|c|mm)$"
+        if(candidate MATCHES "^(common|game|ai_bridge|application)/.*\\.(h|cpp|c|mm)$"
             AND EXISTS "${root}/${candidate}" AND NOT IS_DIRECTORY "${root}/${candidate}")
           set(known 1)
         endif()
