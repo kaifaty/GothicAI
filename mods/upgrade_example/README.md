@@ -22,12 +22,31 @@ python3 scripts/gothic_mod.py check-upgrade .bench-out/upgrade-old.sav mods/upgr
 
 ```text
 Mods of the save:
+  upgrade_core 1.0.0, state schema 1
   upgrade_addon 1.0.0, state schema 1
-  ...
+After the update:
+  upgrade_core 1.0.0 -> 1.1.0, state schema 1 -> 2, migrated
+    rep: 30 -> none
+    standing: none -> 30
+  upgrade_addon 1.0.0 -> 1.1.0, state schema 1 -> 2, migrated
+    migrations: none -> 1
+    orders: none -> 7
+    orders_large: 2 -> none
+    orders_small: 5 -> none
+Second load of the converted copy: state is the same, no migration ran again.
+The save was not changed, sha256 ...
+Upgrade check PASSED
 ```
+
+The incompatible pair keeps the old core. The check, the game and the launcher refuse it:
 
 ```bash
 python3 scripts/gothic_mod.py check-upgrade .bench-out/upgrade-old.sav mods/upgrade_example/mismatch
+```
+
+```text
+[problem] Mod 'upgrade_addon' 1.1.0 requires 'upgrade_core' version ^1.1, installed version is 1.0.0
+Upgrade check FAILED
 ```
 
 The check only reads the save and prints its SHA-256 at the end. Keep saves out of Git.

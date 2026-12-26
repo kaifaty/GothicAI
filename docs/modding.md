@@ -116,6 +116,14 @@ python3 scripts/gothic_mod.py check ./my_mods
 
 If the engine is built locally (`OpenGothic/build`), `check` will additionally run the C++ headless runner `gothic-mod-runner` (download manifests check Pass 1 + Pass 2, compile and run Luau in the sandbox).
 
+### 3. Launch in the game or through the launcher
+
+- Directly via the engine: Transmit `--mods /абсолютный/путь/к/my_mods` (or `OPENGOTHIC_MODS=...`).
+- Through Launcher: copy the folder to `~/.local/share/gothic-ai/mods/` or pack it into `.gmod` and click **Settings → Mods → Install .gmod…**.
+- While playing, edit `data/*.json`, `patches/*.json`, `ui/*.json`, `strings.json`, or `scripts/*.luau` and hot-reload without restarting the world via **Mod Hub (`F11` / `Alt+M`) → Reload Data & Scripts** or Marvin `mod reload` (`mod reload --data`, state-preserving and transactional). For structural edits (adding/removing worlds, removing active item/NPC/spell archetypes, changing `state_schema`, changing an item's `equip_effects`/`unequip_effects`/`armor_set`/`on_equip_script`/`on_unequip_script`, or reloading `content/` assets), save first if needed and run `mod reload --full` — note that `--full` tears down the active session and starts a fresh session without preserving unsaved in-memory progress.
+
+---
+
 ### Update a mod without losing saves
 
 A save remembers the data and scripts of every package it was made with. To let players go on after an update of a mod:
@@ -138,14 +146,6 @@ python3 scripts/gothic_mod.py check-upgrade ./old.sav ./new_mods
 [`mods/upgrade_example/`](../mods/upgrade_example/README.md) is a pair of dependent mods with a compatible and an incompatible update.
 
 Limitations: only mods are checked, not a standalone game package or the base game. The stock items of Gothic are not known to the check, so a patch of one is not verified. An item that the update removed is only a warning: the player loses it.
-
-### 3. Launch in the game or through the launcher
-
-- Directly via the engine: Transmit `--mods /абсолютный/путь/к/my_mods` (or `OPENGOTHIC_MODS=...`).
-- Through Launcher: copy the folder to `~/.local/share/gothic-ai/mods/` or pack it into `.gmod` and click **Settings → Mods → Install .gmod…**.
-- While playing, edit `data/*.json`, `patches/*.json`, `ui/*.json`, `strings.json`, or `scripts/*.luau` and hot-reload without restarting the world via **Mod Hub (`F11` / `Alt+M`) → Reload Data & Scripts** or Marvin `mod reload` (`mod reload --data`, state-preserving and transactional). For structural edits (adding/removing worlds, removing active item/NPC/spell archetypes, changing `state_schema`, changing an item's `equip_effects`/`unequip_effects`/`armor_set`/`on_equip_script`/`on_unequip_script`, or reloading `content/` assets), save first if needed and run `mod reload --full` — note that `--full` tears down the active session and starts a fresh session without preserving unsaved in-memory progress.
-
----
 
 ##  `mod.json` Manifest and Loading Procedure
 

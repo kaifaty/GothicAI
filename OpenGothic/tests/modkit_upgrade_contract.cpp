@@ -160,10 +160,13 @@ void tool(Bench& b) {
     for(const auto& s : r.says)
       check(has(text, s), r.name, text);
     }
-  // A migration that depends on being run once more gives itself away.
+  // What a script writes while it starts gives way to the saved state, so it does not count as a second migration.
   report = checkModUpgrade(b.save, b.mods([](const fs::path& d) {
     replace(d / "upgrade_addon/scripts/main.luau", "events.on(", "state.set(\"starts\", (state.get(\"starts\") or 0) + 1)\nevents.on("); }));
   check(report.ok, "state written at start", report.text());
+  report = checkModUpgrade(b.save, b.mods([](const fs::path& d) {
+    replace(d / "upgrade_addon/scripts/main.luau", "events.on(", "error(\"typo\")\nevents.on("); }));
+  check(!report.ok && has(report.text(), "upgrade_addon") && has(report.text(), "typo"), "script that does not start", report.text());
   check(read(b.save) == original, "save", "changed by the checks");
   }
 
