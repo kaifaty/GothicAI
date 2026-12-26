@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOST="${MELEE_BALANCE_HOST:-ryzen}"
+HOST="${MELEE_BALANCE_HOST:-$("$ROOT/scripts/gq" resolve ryzen)}"
 # Each session that measures its own code needs its own folder: source and build there are shared by every run.
 TASK="${MELEE_BALANCE_TASK:-gothic-ai/melee-balance}"
 ACTION=all

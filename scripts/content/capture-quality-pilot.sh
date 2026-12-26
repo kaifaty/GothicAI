@@ -19,7 +19,6 @@
 # --compose-house-2 CAPTURES OUTPUT writes original / house-1 / house-2 boards.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-HOST="${RYZEN_HOST:-ryzen}"
 TASK="${QUALITY_PILOT_TASK:-gothic-ai/quality-pilot}"
 SCENARIO=quality-pilot.bench
 [[ "$TASK" != gothic-ai/market-house ]] || SCENARIO=market-house.bench
@@ -177,6 +176,7 @@ if [[ "${1:-}" == --prepare || "${1:-}" == --scenario || "${1:-}" == --capture ]
     [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
   done
   printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
+  HOST="${RYZEN_HOST:-$("$ROOT/scripts/gq" resolve ryzen)}"
   ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "$GAME_CHECK"
 fi
 

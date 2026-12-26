@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 REMOTE="gothic-ai/physics-stage1/e2e"
 ACTION="${1:-prepare}"
 ENGINE="${2:-jolt}"

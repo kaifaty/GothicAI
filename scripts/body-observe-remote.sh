@@ -3,7 +3,7 @@
 # Usage: scripts/body-observe-remote.sh preflight|sync|build|run|smoke|collect|all [run-name]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 # Reuse the mutable development build cache. Each stage 2/3 run archives its
 # own binary and source; archived evidence is never replaced by this sync.
 REMOTE="gothic-ai/body-headless"

@@ -102,6 +102,8 @@ int main() { modkit::ModHost h; }
 
 ### 5. Подключить RPG по выбору приложения и собрать Solar Clock без неё
 
+В #2600 выбор сделан на стороне приложения. [engine-game](../../../OpenGothic/application/main.cpp) связывает FreeScene с PackageHost. Полная сборка создаёт RPG-сессию и при `@none`. [Команды запуска](../../../docs/modding.md#running-without-the-rpg-library).
+
 Собрать общий путь из сцены и Mod Kit. Вынести создание `ModGameRules`, NPC, предметов, диалогов, боевых и сюжетных систем в подключение RPG на стороне приложения. В `CMakeLists.txt` и `cmake/EngineRpg.cmake` развести зависимости целей. `@none` задаёт отсутствие игрока и само по себе не отключает RPG.
 
 - Чистая сборка только общей игровой цели не собирает и не линкует OpenGothic, engine-rpg, Gothic-импортёр или AI bridge. Проверены граф целей, команды и карта. Подготовка контента проверяется отдельно.

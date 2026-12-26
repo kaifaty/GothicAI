@@ -16,9 +16,9 @@ layout(binding = 2, std430) buffer Pbo  { ProbesHeader probeHeader; Probe probe[
 layout(binding = 3, std430) buffer Fbo0 { int cursor; uint list[]; } freeList;
 #if defined(STATS)
 // read back by the CPU a frame slot later (FrameProfile: gi_probes_live, gi_probes_traced, gi_probes_from_hits,
-// gi_probes_freed)
+// gi_probes_freed, gi_probes_relit, gi_probes_integrated)
 layout(binding = 4, std430) writeonly buffer Stats {
-  uint live; uint traced; uint slots; uint freeSlots; uint fromHits; uint freed;
+  uint live; uint traced; uint relit; uint integrated; uint fromHits; uint freed;
   } stats;
 #endif
 layout(binding = 5, std430) buffer Nbo  { uint newList[]; };   // probes to trace, probe_allocation.comp
@@ -26,7 +26,7 @@ layout(binding = 6, std430) buffer Tbo  { uint voteTiles[]; }; // screen tiles w
 // the ages of the live probes after probe_prune (probe_clear picks what to free when places run out) and the requests
 // of probes at hits (probe_lighting.comp)
 layout(binding = 7, std430) buffer Rbo  { uint ageHistogram[probeAgeBuckets]; ProbeRequest request[]; } req;
-#if defined(CLEAR) || defined(MAKE_HASH)
+#if defined(CLEAR) || defined(MAKE_HASH) || defined(STATS)
 layout(binding = 8, std430) buffer Abo {
   uvec4 relightCmd;
   uvec4 relightNewCmd;
@@ -341,8 +341,8 @@ void main_stats() {
   const uint freeSlots = min(uint(max(freeList.cursor, 0)), slots-1);
   stats.live      = slots - 1 - freeSlots;
   stats.traced    = probeHeader.tracedCount;
-  stats.slots     = slots;
-  stats.freeSlots = freeSlots;
+  stats.relit     = activeProbes.relightCmd.w;
+  stats.integrated = activeProbes.lightingCmd.w;
   stats.fromHits  = probeHeader.hitCount;
   stats.freed     = probeHeader.freedCount;
   }

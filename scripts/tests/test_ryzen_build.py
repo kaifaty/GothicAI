@@ -142,7 +142,7 @@ def test_historical_checkout_uses_controller_from_main(tmp_path):
     (checkout / "main.cpp").write_text("local edits")
     for name in ("ryzen-run", "ryzen-build.sh", "island.sh"):
         shutil.copyfile(HELPER.with_name(name), scripts / name)
-    for name in ("ryzen.sh", "ryzen-lock.py", "ryzen_game.py", "bench.sh", "gq", "island-remote.sh", "island_check.py",
+    for name in ("ryzen.sh", "ryzen-lock.py", "ryzen_game.py", "bench.sh", "gq", "gq.py", "island-remote.sh", "island_check.py",
                  "perf.sh", "perf_lock.py", "perf_report.py", "perf_gpu_log.py", "base-ensure.sh"):
         (scripts / name).touch()
     (scripts / "windows").mkdir()
@@ -154,7 +154,7 @@ def test_historical_checkout_uses_controller_from_main(tmp_path):
         "assert pathlib.Path(__file__).parent != root / 'scripts'\n"
         "print('controller from main')\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "RYZEN_"))}
-    env["RYZEN_HOST"] = "ryzen-win"
+    env["RYZEN_HOST"] = env["RYZEN_WIN_HOST"] = "test-windows"
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, env=env)
