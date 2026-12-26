@@ -8,6 +8,7 @@
 #include "game/serialize.h"
 #include "graphics/mesh/skeleton.h"
 #include "physics/terrainqueries.h"
+#include "world/benchhooks.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/societyprojection.h"
@@ -124,6 +125,10 @@ bool WorldObjects::canFightFar(Npc& npc, Npc& other) const {
      npc.isLiveRagdollFall() || npc.isMeleeStunned() || npc.hasMeleeWindow() || npc.isAttackAnim() ||
      npc.castLevel!=Npc::CS_NoCast || BodyController::owns(npc) || BodyObservations::watched(npc) ||
      NpcKeys::enabled(npc) || keepsFullSimulation(npc) || hasActiveProjectileFrom(npc))
+    return false;
+  // Admission precedes the NPC tick, even on the first frame of a handoff.
+  // Do not schedule a second exchange for a duel owned by the bench.
+  if(auto* hooks=BenchHooks::get(); hooks && (hooks->ownsCombat(npc) || hooks->ownsCombat(other)))
     return false;
   auto w=npc.weaponState();
   const auto delta=npc.position()-other.position();

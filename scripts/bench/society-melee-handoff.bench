@@ -20,8 +20,8 @@ npcfight-handoff arm_melee BDT_1011_BANDIT_M BAU_904_BAUER
 fight BDT_1011_BANDIT_M BAU_904_BAUER
 fight BAU_904_BAUER BDT_1011_BANDIT_M
 npcfight-handoff wait native_hit
-# The first swing after this delay is the bandit's unopposed third swing in the control.
-wait 2400
+# Skip the farmer's missed lunge. The bandit's fourth swing lands in the near control.
+wait 4000
 npcfight-handoff wait native_swing
 mark leave_combat
 goto NW_XARDAS_TOWER_VALLEY_091

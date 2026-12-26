@@ -2,6 +2,8 @@
 
  Jolt contacts, moving and spaced objects, furniture, destruction, fabric, static collision and water. System summary - in [physics.md](physics.md#how-it-works-now).
 
+[CollisionWorld](../OpenGothic/common/physics/collisionworld.cpp) filters internal triangle edges when an item slides on a static landscape mesh. Jolt already filters the compound terrain used by streaming. On a single mesh the rule applies only to item contacts, since applying it to spinning fragments can increase penetration on uneven ground. This is automatic and independent of the deepest contact setting. Run `gothic-physics-contract` for both seam matrices and the rotating fragment check.
+
 For `C_Item` manifold Jolt retains the deepest point of EPA, if the depth of EPA exceeds the maximum depth of the pruning by more than 1 mm; `[GAME] item_deepest_contact=1` (by default,) Marvin `toggle item_deepest_contact` and `ITEM_DEEPEST_CONTACT=0|1` in the test benchs switch this from the next native step, OFF leaves upstream behavior.
 
 - Jolt counts the collisions of the world, objects and bodies; game requests go through `DynamicWorld`. Permission of contact penetration - 2 cm (silence Jolt); at contacts of pieces (`C_Fragment`) — 0,5 cm (`mFineSlopLayers` of the vendor Jolt, `CollisionWorld::fragmentPenetrationSlop`): 2 cm through the ground went the boards 1,9 cm.

@@ -139,6 +139,55 @@ void Bullet::setRemote(bool value) {
     remote.reset();
   }
 
+void Bullet::beforeTerrainChange() {
+  if(!precise || isSpell() || isFinished() || !wrld->npcPhysicsStreaming() ||
+     obj->speed()<=1.e-5f || pathLength()>=10000.f)
+    return;
+  projectFlight();
+  }
+
+void Bullet::projectFlight() {
+  const auto start=position();
+  const auto v=direction();
+  const float horizontal=v.x*v.x+v.z*v.z;
+  const float gravity=isSpell() ? 0.f : DynamicWorld::gravity;
+  const auto at=[&](float t){ return start+v*t-Vec3(0,.5f*gravity*t*t,0); };
+  elapsed=0;
+  flightMs=(10000.f-pathLength())/obj->speed();
+  aimed=false;
+  aimZone=HitZones::None;
+  if(auto* target=destination();target && horizontal>1.e-8f) {
+    const auto delta=target->collosionCenter()-start;
+    const auto t=(delta.x*v.x+delta.z*v.z)/horizontal;
+    if(t>0 && t<=flightMs) {
+      aimed=true;
+      if(precise) {
+        // A logical shot owns its hit test. Reconstructing the target's
+        // animation on load must not turn a torso hit into a limb hit.
+        aimPosition=target->position();
+        const float half=std::max(100.f,target->navigationCapsule().x)/obj->speed();
+        const auto from=at(std::max(0.f,t-half));
+        const auto to=at(std::min(flightMs,t+half));
+        float distance=0;
+        aimZone=target->rayHitZone(from,to,distance);
+        if(aimZone!=HitZones::None)
+          aimContact=from+Vec3::normalize(to-from)*distance;
+        }
+      flightMs=t;
+      }
+    }
+  // Only carry a confirmed contact across eviction. A missing tile is not a clear ray.
+  if(aimZone!=HitZones::None) {
+    auto& world=*wrld->physic();
+    if(!world.terrainReady(start,aimContact) || world.rayStatic(start,aimContact).hasCol)
+      aimZone=HitZones::None;
+    else {
+      verifiedStart=start;
+      verifiedVelocity=v;
+      }
+    }
+  }
+
 void Bullet::updateStreaming(const Vec3& focus,uint64_t dt) {
   const auto start=position();
   if(!remote && NpcSimTiers::inPhysicsRange(focus,start))
@@ -152,31 +201,10 @@ void Bullet::updateStreaming(const Vec3& focus,uint64_t dt) {
       onStop();
       return;
       }
-    // Freeze the trajectory once. Changing AI targets never redirects a shot.
-    elapsed=0;
-    flightMs=(10000.f-pathLength())/obj->speed();
-    aimed=false;
-    aimZone=HitZones::None;
-    if(auto* target=destination();target && horizontal>1.e-8f) {
-      const auto delta=target->collosionCenter()-start;
-      const auto t=(delta.x*v.x+delta.z*v.z)/horizontal;
-      if(t>0 && t<=flightMs) {
-        aimed=true;
-        if(precise) {
-          // A logical shot owns its hit test. Reconstructing the target's
-          // animation on load must not turn a torso hit into a limb hit.
-          aimPosition=target->position();
-          const float half=std::max(100.f,target->navigationCapsule().x)/obj->speed();
-          const auto from=at(std::max(0.f,t-half));
-          const auto to=at(std::min(flightMs,t+half));
-          float distance=0;
-          aimZone=target->rayHitZone(from,to,distance);
-          if(aimZone!=HitZones::None)
-            aimContact=from+Vec3::normalize(to-from)*distance;
-          }
-        flightMs=t;
-        }
-      }
+    const auto* target=destination();
+    if(aimZone==HitZones::None || verifiedStart!=start || verifiedVelocity!=v || !target ||
+       target->position()!=aimPosition || wrld->physic()->terrainReady(start,aimContact))
+      projectFlight();
     setRemote(true);
     }
 
@@ -212,7 +240,7 @@ void Bullet::updateStreaming(const Vec3& focus,uint64_t dt) {
   auto* target=aimed && !entering ? destination() : nullptr;
   if(precise && target && !target->isDown()) {
     if((target->position()-aimPosition).quadLength()<1.f) {
-      if(aimZone!=HitZones::None && world.terrainReady(start,aimContact) && !world.rayStatic(start,aimContact).hasCol) {
+      if(aimZone!=HitZones::None && (!world.terrainReady(start,aimContact) || !world.rayStatic(start,aimContact).hasCol)) {
         obj->addPathLen((aimContact-start).length());
         setPosition(aimContact);
         setDirection(v-Vec3(0,gravity*until,0));
@@ -255,6 +283,7 @@ void Bullet::updateStreaming(const Vec3& focus,uint64_t dt) {
   setDirection(v-Vec3(0,gravity*until,0));
   if(entering) {
     setRemote(false);
+    aimZone=HitZones::None;
     elapsed=flightMs=0;
     return;
     }
@@ -333,6 +362,7 @@ Npc *Bullet::origin() const {
 void Bullet::forgetTarget(const Npc& npc) {
   if(destination()==&npc) {
     intended.reset();
+    aimZone=HitZones::None;
     aimed=false;
     vfx.setTarget(nullptr);
     }
@@ -340,6 +370,8 @@ void Bullet::forgetTarget(const Npc& npc) {
 
 void Bullet::setTarget(const Npc* n) {
   if(wrld->npcPhysicsStreaming() && n) {
+    if(destination()!=n)
+      aimZone=HitZones::None;
     intended=n->handlePtr();
     clearSpellPath=0;
     if(isSpell() && wrld->physic()->movingTerrain()) {

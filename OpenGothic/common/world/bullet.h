@@ -83,6 +83,7 @@ class Bullet final : public DynamicWorld::BulletCallback {
     void     onSpellWorldHit(const DynamicWorld::BulletWorldHit& hit) override;
     void     onStop() override;
     void     onMove() override;
+    void     beforeTerrainChange() override;
     void     onCollide(asset::MaterialGroup matId) override;
     bool     onCollide(Npc& other) override;
     bool     meetsPrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to, float& distance) const override;
@@ -103,6 +104,8 @@ class Bullet final : public DynamicWorld::BulletCallback {
     bool aimed=false;
     Tempest::Vec3 aimPosition={},aimContact={};
     uint8_t aimZone=HitZones::None;
+    Tempest::Vec3 verifiedStart={},verifiedVelocity={};
+    void projectFlight();
     Npc* destination() const;
     void setRemote(bool value);
 

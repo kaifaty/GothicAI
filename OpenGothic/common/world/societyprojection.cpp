@@ -578,10 +578,14 @@ void SocietyProjection::resumePose(World& world, Npc& npc) {
   }
 
 void SocietyProjection::wake(World& world, Npc& npc) {
-  if(!npc.societySleeping)
+  if(!npc.societySleeping || !persistentEnabled())
+    return;
+  // FarIdle shares the sleep flag. Only the owner may restore the pose and remove deadlines.
+  const auto found = groupActors.find(npc.creationSeq());
+  if(found==groupActors.end() || sleeping[found->second].npc!=&npc)
     return;
   const auto start = beginEligibility();
-  const auto actor = groupActors.at(npc.creationSeq());
+  const auto actor = found->second;
   auto& record = sleeping[actor];
   resumePose(world,npc);
   npc.societySleeping = false;
